@@ -560,8 +560,15 @@ POST /__gofastr/live
   record the viewer cannot read or that no longer exists, so the answer
   does not tell which entities exist or what their keys look like. More
   than 1000 ids of one entity (one IN list) answer 413.
-- Each region renders once per sync for one name and params, however
-  many entries list it.
+- A sync that lists one name and params twice answers 400 before any
+  join or render, even when the two descriptors were signed under
+  different keys. The browser module sends each once and hands the
+  answer to every region on the page that shows it; when those regions
+  show different content it sends no tag, so the answer carries the HTML.
+- The answer holds at most 4 MiB (`MaxSyncAnswer`) of region HTML,
+  record fields and values, counted as JSON encodes them. Past that the
+  sync answers 413 and the browser module splits it. A region past the
+  cap on its own stays as rendered.
 - `values` names channel addresses. Each comes back read as the viewer's
   audience, or in `denied`.
 - A region whose render returns an error while the page renders comes
@@ -571,7 +578,9 @@ POST /__gofastr/live
   rendered for one user verifies for no other.
 - A caller that hung up answers 499 and logs nothing.
 - A sync gets 5 seconds for its joins, renders and reads. Past that it
-  answers 503 and the browser module retries it later.
+  answers 503, and the browser module splits it as it splits a 413, so a
+  page whose full re-read takes longer still finishes in smaller syncs.
+  A sync down to one region, one value and one record is retried later.
 
 ### Receipts
 
@@ -656,7 +665,7 @@ your user.
 | Addresses one stream joins | 64, each at most 256 bytes, `j` at most 4 KiB | The browser module joins the first 64 that fit and lists the rest as skipped; the server refuses a `j` past the bounds before the stream takes a seat. |
 | Join time at admission | 2 seconds | The addresses still waiting are denied. |
 | Join time for one receipt | 2 seconds, at most 64 joins, one per address the write's commits hit | The entries still waiting are left out. |
-| Time one sync takes | 5 seconds | The server answers 503 and the browser module syncs again later. |
+| Time one sync takes | 5 seconds | The server answers 503 and the browser module sends it again in halves, then retries later. |
 | Background rechecks | Per replica per minute, 256 joins per tenant, of them 128 per signed-in user and 64 for all anonymous streams; 256 tenants and 4096 users with a share of their own | The rest wait, and the streams that waited go first the next minute. Past the table bounds, the remaining tenants share one more share, and so do the remaining users. |
 | Joins named by one client's stream requests | 2048 at once, refilled at 256 a second, per client (the signed-in user in its tenant, else the address); 4096 clients with a rate of their own | The stream answers 429 before it takes a seat, and the page reconnects later. Past 4096 clients the rest share one rate. |
 | Regions in one sync | 256 | The browser module sends the rest in the next sync; the server answers 413. |
@@ -672,6 +681,8 @@ your user.
 | A channel value, a patch | 16 KiB and 16 deep, 4 KiB | The server refuses it. |
 | Receipt header | 4 KiB, counted after every non-ASCII character becomes a `\u` escape | The receipt says `{"r":1}` and the writer re-reads everything. |
 | Sync and mutation body | 64 KiB | 413 |
+| Sync answer, `MaxSyncAnswer` | 4 MiB of region HTML, record fields and values, as JSON encodes them | 413, and the browser module sends it again in halves. |
+| One name and params in one sync | Once | 400 |
 | Bump window, `framework.WithLiveWindow` | 25 ms, growing to 200 ms while bumps keep coming | A bump waits out the rest of the window since the last frame. One that comes later goes out at once, and a gap of 400 ms resets the window to 25 ms. |
 
 Closing a stream removes every index entry it held.
@@ -681,10 +692,12 @@ most 45 KiB of it, and the records past that are left out of the sync.
 Regions fill the rest, and those that do not fit wait for the next sync.
 A region too big to fit beside the records stays as rendered.
 
-A sync answered 413 anyway is sent again with half as many regions, or,
-when it carried no region, with records in half as many bytes. A region
-the server refuses on its own stays as rendered, and syncs again the
-next time a bump reaches it.
+A sync answered 413 anyway, or 503, is sent again with half as many
+regions and values, or, when it carried at most one of each, with records
+in half as many bytes. Each new stream starts again from the full bounds.
+A region the server refuses on its own with 413 stays as rendered, and
+syncs again the next time a bump reaches it; one answered 503 on its own
+is retried after the backoff.
 
 ## In the browser
 
@@ -699,6 +712,12 @@ When the page comes to follow a new address, for example after a region
 swap, it opens a second stream with the new set beside the open one and
 retires the old one when the new one's first frame arrives, so no bump
 falls between them. A set that only shrank waits 2 seconds first.
+
+A region that arrives after the stream was admitted, by a client
+navigation for example, is read once at once, since it may have been
+rendered before a change the stream already brought. One that follows an
+address the page did not follow yet waits instead for the new stream's
+first frame, which re-reads every region, so it is read once, not twice.
 
 A write that fails sets `data-state="error"` on the field and its trigger
 and shows the failure as an error toast, which screen readers announce:
@@ -764,6 +783,11 @@ live frames. When it reconnects to a new replica, the stream's first frame
 makes the page re-read every region, field and value it holds, so it
 catches up on what it missed.
 
+A page rendered by a new replica can show fields of an entity an old
+replica registers no field for; when it syncs on that old replica, the
+sync answers those records `lost` and the page removes their fields until
+it reloads.
+
 Builds of the live lane from before 2026-12-18 read the reset of every
 tenant, which a transaction too large for one envelope sends, as a reset
 of the empty tenant only. In a deploy that mixes such a build with a newer
@@ -802,9 +826,10 @@ address the write's commits hit, at most 64 joins in 2 seconds. A writer
 whose join refuses an address gets no entry for it, so a write cannot be
 used to probe which records sit on channels the writer cannot join.
 
-One sync renders each region once for one name and params, and stops
-after 5 seconds, so a body that lists one region 256 times costs one
-render.
+One sync refuses with 400 a body that lists one region and params twice,
+before any join or render, holds its answer to 4 MiB and stops after 5
+seconds, so a body that lists one large public region 256 times costs
+nothing, and 256 different ones cost at most 4 MiB of answer.
 
 A stream's admission stops running joins once its 2 seconds are up or
 the client hangs up. Before a stream takes a seat, the addresses it asks

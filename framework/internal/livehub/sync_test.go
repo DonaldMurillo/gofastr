@@ -453,12 +453,17 @@ func TestVersionPrefersTheDeclaredColumn(t *testing.T) {
 	mustPanic(t, "a second, different version column", func() { h.RegisterVersionColumn("docs", "other") })
 }
 
-// A sync renders each region once per name and params, however many
-// entries name it, and answers every entry from that one render.
+// A sync renders each region at most once: one that lists a name and
+// params twice, under one signing key or two, answers 400 before any
+// join or render, so 256 entries of one large region cost nothing; the
+// distinct regions of a sync render once each.
 func TestSyncRendersEachRegionOnce(t *testing.T) {
 	h := newTestHub(newMemStore())
-	c := testChannel(h, "grp/{grp}", nil)
-	var renders atomic.Int32
+	var joins, renders atomic.Int32
+	c := testChannel(h, "grp/{grp}", func(context.Context, map[string]string) (string, error) {
+		joins.Add(1)
+		return "member", nil
+	})
 	spec := &RegionSpec{Name: uniq("once"), Channels: []*ChannelSpec{c},
 		Render: func(context.Context, map[string]string) (render.HTML, error) {
 			renders.Add(1)
@@ -466,22 +471,29 @@ func TestSyncRendersEachRegionOnce(t *testing.T) {
 		}}
 	h.RegisterRegion(spec)
 	ctx := asUser("u1")
+	at := func(grp string) string {
+		return h.sign(ctx, descriptor{Name: spec.Name, Params: map[string]string{"grp": grp}})
+	}
 	regions := make([]syncRegion, MaxRegionsPerSync)
 	for i := range regions {
-		regions[i] = syncRegion{I: i, D: h.sign(ctx, descriptor{Name: spec.Name, Params: map[string]string{"grp": "x"}})}
+		regions[i] = syncRegion{I: i, D: at("x")}
 	}
-	regions[1].Tag = contentTag("box")
-	resp, code := syncAs(t, h, ctx, syncRequest{Regions: regions})
-	if code != http.StatusOK || renders.Load() != 1 {
-		t.Fatalf("%d entries of one region: status %d, %d renders, want 200 and 1", len(regions), code, renders.Load())
+	if _, code := syncAs(t, h, ctx, syncRequest{Regions: regions}); code != http.StatusBadRequest || joins.Load() != 0 || renders.Load() != 0 {
+		t.Fatalf("%d entries of one region: status %d, %d joins, %d renders, want 400 and none", len(regions), code, joins.Load(), renders.Load())
 	}
-	if _, ok := resp.Regions["1"]; ok || len(resp.Regions) != MaxRegionsPerSync-1 || resp.Regions["0"].HTML != "box" {
-		t.Fatalf("%d regions came back, want every entry but the unchanged one", len(resp.Regions))
+	old := at("x")
+	h.env.Keys = [][]byte{[]byte("next-key-0123456789abcdef0123456"), h.env.Keys[0]}
+	if _, code := syncAs(t, h, ctx, syncRequest{Regions: []syncRegion{{I: 0, D: old}, {I: 1, D: at("x")}}}); code != http.StatusBadRequest || renders.Load() != 0 {
+		t.Fatalf("one region under the old and the new key: status %d, %d renders, want 400 and none", code, renders.Load())
+	}
+	resp, code := syncAs(t, h, ctx, syncRequest{Regions: []syncRegion{{I: 0, D: at("x")}, {I: 1, D: at("y"), Tag: contentTag("box")}}})
+	if code != http.StatusOK || renders.Load() != 2 || len(resp.Regions) != 1 || resp.Regions["0"].HTML != "box" {
+		t.Fatalf("two regions: status %d, %d renders, answer %+v, want 200, 2 and the changed one", code, renders.Load(), resp.Regions)
 	}
 }
 
-// The renders a sync keeps for its duplicates stop at MaxRegionsPerSync,
-// even for a run that skipped the body bounds.
+// The names and params a sync keeps to refuse a second entry stop at
+// MaxRegionsPerSync, even for a run that skipped the body bounds.
 func TestSyncRenderMemoIsBounded(t *testing.T) {
 	h := newTestHub(newMemStore())
 	c := testChannel(h, "grp/{grp}", nil)
@@ -495,6 +507,61 @@ func TestSyncRenderMemoIsBounded(t *testing.T) {
 	if status := run.renderRegions(); status != http.StatusOK || len(run.renders) != MaxRegionsPerSync {
 		t.Fatalf("status %d, %d renders kept, want 200 and the cap %d", status, len(run.renders), MaxRegionsPerSync)
 	}
+}
+
+// A sync's answer stops at MaxSyncAnswer bytes as JSON encodes them,
+// region HTML, record fields and values together: past it the sync
+// answers 413, which the page splits, and one region past the cap alone
+// answers 413 too. An unchanged region adds nothing.
+func TestSyncAnswerIsBounded(t *testing.T) {
+	s := newMemStore()
+	h := newTestHub(s)
+	half := strings.Repeat("x", MaxSyncAnswer/2)
+	spec := &RegionSpec{Name: uniq("big"), Channels: []*ChannelSpec{testChannel(h, "grp/{grp}", nil)},
+		Render: func(_ context.Context, p map[string]string) (render.HTML, error) {
+			if p["grp"] == "lt" {
+				// A third of the cap, six times over once < is escaped.
+				return render.HTML(strings.Repeat("<", MaxSyncAnswer/3)), nil
+			}
+			return render.HTML(half), nil
+		}}
+	h.RegisterRegion(spec)
+	ctx := asUser("u1")
+	at := func(i int, grp, tag string) syncRegion {
+		return syncRegion{I: i, D: h.sign(ctx, descriptor{Name: spec.Name, Params: map[string]string{"grp": grp}}), Tag: tag}
+	}
+	valField(h, "docs")
+	for _, id := range []string{"1", "2"} {
+		s.put("docs", map[string]any{"id": id, "val": half})
+	}
+	recs := syncRequest{Recs: map[string]map[string]string{"docs": {"1": "old", "2": "old"}}, Fields: map[string][]string{"docs": {"val"}}}
+	for name, tc := range map[string]struct {
+		req  syncRequest
+		want int
+	}{
+		"one region at half the cap":    {syncRequest{Regions: []syncRegion{at(0, "a", "")}}, http.StatusOK},
+		"two regions at half the cap":   {syncRequest{Regions: []syncRegion{at(0, "a", ""), at(1, "b", "")}}, http.StatusRequestEntityTooLarge},
+		"one of them unchanged":         {syncRequest{Regions: []syncRegion{at(0, "a", ""), at(1, "b", contentTag(render.HTML(half)))}}, http.StatusOK},
+		"one region past the cap alone": {syncRequest{Regions: []syncRegion{at(0, "lt", "")}}, http.StatusRequestEntityTooLarge},
+		"two records at half the cap":   {recs, http.StatusRequestEntityTooLarge},
+		"a region and a record":         {syncRequest{Regions: []syncRegion{at(0, "a", "")}, Recs: map[string]map[string]string{"docs": {"1": "old"}}, Fields: recs.Fields}, http.StatusRequestEntityTooLarge},
+		"one record at half the cap":    {syncRequest{Recs: map[string]map[string]string{"docs": {"1": "old"}}, Fields: recs.Fields}, http.StatusOK},
+	} {
+		w := serveSync(h, ctx, must(json.Marshal(tc.req)))
+		if w.Code != tc.want {
+			t.Errorf("%s: status %d, want %d", name, w.Code, tc.want)
+		}
+		if w.Body.Len() > MaxSyncAnswer+64<<10 {
+			t.Errorf("%s: %d bytes answered, past the %d cap", name, w.Body.Len(), MaxSyncAnswer)
+		}
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
 
 // A sync stops at syncDeadline: a join, a region render or a value read

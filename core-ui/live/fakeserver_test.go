@@ -649,6 +649,15 @@ func (f *fakeLive) syncAnswer(req syncReq) (map[string]any, int) {
 			return map[string]any{"error": `{"error":"failed"}`}, code
 		}
 	}
+	// framework/live refuses a sync naming one region and params twice.
+	seen := map[string]bool{}
+	for _, s := range req.Regions {
+		k, _, _ := strings.Cut(s.D, ".")
+		if seen[k] {
+			return map[string]any{"error": `{"error":"a region listed twice"}`}, http.StatusBadRequest
+		}
+		seen[k] = true
+	}
 	// framework/live's bounds: 256 regions and 64 values a sync.
 	if len(req.Regions) > 256 || len(req.Values) > 64 || f.maxSubs > 0 && len(req.Regions) > f.maxSubs || f.refuse != nil && f.refuse(req) {
 		return map[string]any{"error": `{"error":"too many regions"}`}, http.StatusRequestEntityTooLarge

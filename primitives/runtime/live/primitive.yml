@@ -37,8 +37,9 @@ invariants:
       - test: core-ui/live.TestLiveSyncGapAfterASlowSyncIsCapped
       - test: core-ui/live.TestLiveBumpWithNothingToReadPostsNoSync
   - id: lost-frames-reread-everything
-    rule: A frame id that skips, a {"r":1} frame, a recheck frame or any stream's ready frame, a rejoin's beside the open stream included, re-reads every region, held record and value, at once whatever failed syncs backed off to, and a sync answer read before that ready applies nothing; a region, field or value module that loads after the ready frame reads what it holds again, and a region, record or feed that comes into the page after it, other than one a region swap brought, is read once.
+    rule: A frame id that skips, a {"r":1} frame, a recheck frame or any stream's ready frame, a rejoin's beside the open stream included, re-reads every region, held record and value, at once whatever failed syncs backed off to, and a sync answer read before that ready applies nothing; a region, field or value module that loads after the ready frame reads what it holds again, and a region, record or feed that comes into the page after it, other than one a region swap brought, is read once; a region that follows an address the page did not follow yet is read by the new stream's ready alone, not also at once beside it.
     enforced_by:
+      - test: core-ui/live.TestLiveNavigationReadsANewAddressOnce
       - test: core-ui/live.TestLiveIDGapAndResetFrameRereadEverything
       - test: core-ui/live.TestLiveRejoinRereadsWhatTheOldStreamStillHeld
       - test: core-ui/live.TestLiveRejoinRefusalEmptiesAtOnceAndDropsTheOldAnswer
@@ -82,10 +83,17 @@ invariants:
       - test: core-ui/live.TestLiveNewRegionAfterAFullSetLeavesSyncs
       - test: core-ui/live.TestLiveRecordBytesStayUnderTheBodyBound
   - id: refused-syncs-shrink
-    rule: A sync answered 413 is sent again with half as many regions, or, carrying no region, with records in half the bytes; a region the server refuses alone stays as rendered and syncs again the next time a bump reaches it.
+    rule: A sync answered 413 or 503 is sent again with half as many regions and values, or, carrying at most one of each, with records in half the bytes, and each new stream starts again from the full bounds, so a page whose full reread passes the server's deadline still finishes in smaller syncs; a region the server refuses alone with 413 stays as rendered and syncs again the next time a bump reaches it, and a sync answered 503 with one region, value and record is sent again after the backoff. The benchmark's headless client halves its regions on 413 and 503 alike.
     enforced_by:
       - test: core-ui/live.TestLiveTooManyRegionsSyncInSmallerBatches
       - test: core-ui/live.TestLiveRefusedLoneRegionStaysAndSyncsAgain
+      - test: core-ui/live.TestLiveSlowSyncFinishesInSmallerBatches
+      - test: benchmarks/reactive/internal/load.TestLiveClientSendsOneEntryPerDescriptor
+  - id: one-entry-per-region
+    rule: A sync lists each region name and params once, keyed by its descriptor up to the signature, and hands the answer, gone or new HTML, to every region on the page that shows it; when those regions show different content the entry names no tag, so the answer carries the HTML. The benchmark's headless client sends and applies its entries the same way.
+    enforced_by:
+      - test: core-ui/live.TestLiveRegionsOfOneDescriptorShareOneAnswer
+      - test: benchmarks/reactive/internal/load.TestLiveClientSendsOneEntryPerDescriptor
   - id: commits-apply-once
     rule: Every same-origin write the page sends carries X-Gofastr-Live-Want with the addresses it follows, and its X-Gofastr-Live-Changes answer is applied before the stream's frame for the same commit; the page remembers 1024 effects for 60 seconds, an effect being a commit's bump of one address or its patch to one revision there, and skips an entry whose effects it has all applied, whichever path brought it first.
     enforced_by:

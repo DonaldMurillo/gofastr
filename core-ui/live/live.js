@@ -20,17 +20,21 @@
   const RG = '[data-cui-live]';
   // WIN: the most time between two syncs. MAX: regions one sync holds
   // (the server's bound). BUD: bytes of a sync body, under the server's
-  // 64 KiB. JN, JB: addresses one stream joins and the bytes of their
-  // encoding. XS, XT: commit effects remembered, and for how long.
-  const WIN = 100, MAX = 256, BUD = 60 << 10, JN = 64, JB = 4096, XS = 1024, XT = 6e4;
+  // 64 KiB, RB of them records. JN, JB: addresses one stream joins and
+  // the bytes of their encoding. XS, XT: commit effects remembered, and
+  // for how long.
+  const WIN = 100, MAX = 256, BUD = 60 << 10, RB = BUD >> 1, JN = 64, JB = 4096, XS = 1024, XT = 6e4;
   const dirty = new Set(), xs = new Map(), last = new WeakMap(), cut = new Map(), seen = new WeakSet();
   const L = NS._liveW = {};
   // pj: what the newest stream asked to join. denied: addresses refused
   // or cleared; sk: those past the join bounds, which no stream carries.
-  // cg counts clears, gen the streams admitted.
-  let pj = [], denied = new Set(), sk = new Set(), allR = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, runs = 0, setT = 0, setG = false, cg = 0, gen = 0;
+  // cg counts clears, gen the streams admitted. lim (regions and values)
+  // and rb (record bytes) bound a sync until the next stream.
+  let pj = [], denied = new Set(), sk = new Set(), allR = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, runs = 0, setT = 0, setG = false, cg = 0, gen = 0;
 
   const chs = (el) => (el.getAttribute(CH) || '').split(' ').filter(Boolean);
+  // key: a region's descriptor up to its signature, its name and params.
+  const key = (el) => String(el.getAttribute('data-cui-live')).split('.')[0];
   const enc = (a) => btoa(JSON.stringify(a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
   // here is every address the page's content follows, in document order.
@@ -75,10 +79,15 @@
   // scan, after content came in: a region new to the page since a stream
   // was admitted is read once, as it may have been rendered before a
   // change the stream already brought; one a region swap brought (fresh)
-  // was rendered just now.
+  // was rendered just now, and one following an address the next stream
+  // adds is read by that stream's ready.
   function scan(root, fresh) {
+    let add;
     for (const el of [...(root?.matches?.(RG) ? [root] : []), ...(root?.querySelectorAll?.(RG) || [])]) {
-      if (!seen.has(el)) { seen.add(el); if (gen && !fresh) { dirty.add(el); need = true; } }
+      if (seen.has(el)) continue;
+      seen.add(el);
+      add ||= fit(here())[0].filter((x) => !pj.includes(x));
+      if (gen && !fresh && !chs(el).some((x) => add.includes(x))) { dirty.add(el); need = true; }
     }
     setChange();
     kick();
@@ -121,26 +130,36 @@
     end = Date.now();
     // Only a sync in flight reads cut, and none is.
     cut.clear();
-    const was = allR, c0 = cg, g = gen, want = (allR ? [...document.querySelectorAll(RG)] : [...dirty]).filter((el) => el.isConnected);
+    const was = allR, c0 = cg, g = gen, want = (allR ? [...document.querySelectorAll(RG)] : [...dirty]).filter((el) => el.isConnected), on = new Map();
     allR = false;
     dirty.clear();
-    // Records take what they need up to half the budget, then regions
-    // fill the body up to BUD; what does not fit waits for the next sync.
-    const vals = NS._liveV?.want() || [], h = L.held?.(size, BUD >> 1) || {};
-    let regs = want.slice(0, lim), body;
-    const mk = () => body = { regions: regs.map((el, i) => ({ i, ...L.desc(el) })), recs: h.recs, fields: h.fields, values: vals };
+    // One descriptor goes per name and params, as the server refuses a
+    // second; its answer reaches every region on the page showing it.
+    for (const el of document.querySelectorAll(RG)) { const k = key(el); on.has(k) ? on.get(k).push(el) : on.set(k, [el]); }
+    const grp = [...new Set(want.map(key))].map((k) => on.get(k)).filter(Boolean);
+    // Records take what they need up to rb bytes, then regions fill the
+    // body up to BUD; what does not fit waits for the next sync.
+    let vals = NS._liveV?.want() || [], regs = grp.slice(0, lim), body;
+    const h = L.held?.(size, rb) || {}, more = vals.more || vals.length > lim, nrec = Object.values(h.recs || {}).flatMap(Object.keys).length;
+    NS._liveV?.again(vals.slice(lim));
+    vals = vals.slice(0, lim);
+    const mk = () => body = { regions: regs.map((x, i) => ({ i, ...L.desc(x) })), recs: h.recs, fields: h.fields, values: vals };
     for (mk(); regs.length > 1 && size(body) > BUD; mk()) regs = regs.slice(0, regs.length >> 1);
-    for (const el of want.slice(regs.length)) dirty.add(el);
-    need = dirty.size || h.more || vals.more;
+    for (const el of grp.slice(regs.length).flat()) dirty.add(el);
+    need = dirty.size || h.more || more;
     try {
       // Nothing to read: a bump only regions and records elsewhere hear.
-      if (!regs.length && !vals.length && !Object.keys(h.recs || {}).length) return;
-      const res = await post('/__gofastr/live', body, 1);
-      // Over the server's bounds anyway: send half as many regions. One
-      // region refused alone stays as rendered.
-      if (res.status == 413) {
-        if (regs.length < 2) return;
-        lim = regs.length >> 1;
+      if (!regs.length && !vals.length && !nrec) return;
+      const res = await post('/__gofastr/live', body, 1), s = res.status;
+      // Past the server's bounds (413) or its deadline (503): send half
+      // as many regions and values, or, with one at most, records in
+      // half the bytes. With one of each, 413 leaves them as they are
+      // and 503 sends them again later.
+      if (s == 413 || s == 503) {
+        const n = Math.max(regs.length, vals.length);
+        if (n > 1) lim = n >> 1;
+        else if (nrec > 1) rb = size({ recs: h.recs, fields: h.fields }) >> 1;
+        else if (s == 413) return;
         throw 0;
       }
       if (!res.ok || res.redirected) {
@@ -158,7 +177,7 @@
       retry = 0;
     } catch {
       if (was) allR = true;
-      for (const el of regs) dirty.add(el);
+      for (const el of regs.flat()) dirty.add(el);
       h.back?.();
       NS._liveV?.again(vals);
       need = true;
@@ -215,7 +234,7 @@
   // ready starts a stream, a rejoin beside the open one included: the
   // old stream may have held a bump it never sent, and the viewer may
   // have changed, so the page reads everything again at once, whatever
-  // failed syncs backed off to, and an answer read before it applies
+  // failed syncs backed off or shrank to, and an answer read before it applies
   // nothing. What the stream refused empties at once.
   function ready(m) {
     const a = here(), j = fit(a)[0], skip = a.filter((x) => !j.includes(x));
@@ -226,6 +245,8 @@
     if (skip.length) console.warn('[gofastr] live: past the join bounds, not followed:', skip);
     clearTimeout(timer);
     timer = retry = 0;
+    lim = MAX;
+    rb = RB;
     all();
     setChange();
   }

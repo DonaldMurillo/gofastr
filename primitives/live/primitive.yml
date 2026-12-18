@@ -272,10 +272,11 @@ invariants:
       - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework.TestLiveRefusedSyncReadsNothing
   - id: sync-work-is-bounded
-    rule: A sync renders each region once per name and params, however many of its entries list it, keeping at most 256 renders, and gets 5 seconds (syncDeadline) for its joins, renders and reads; past that it answers 503, which the page retries, and no join, render or read starts after it.
+    rule: A sync renders each region at most once, as one that lists a region name and params twice, signed under one key or two, answers 400 before any join or render, keeping at most 256 names and params to check against; its answer holds at most 4 MiB (MaxSyncAnswer) of region HTML, record fields and values counted as JSON encodes them, an unchanged region counting nothing, and past that it answers 413, one region alone included; and it gets 5 seconds (syncDeadline) for its joins, renders and reads, past which it answers 503, which the page splits and retries, and no join, render or read starts after it.
     enforced_by:
       - test: framework/internal/livehub.TestSyncRendersEachRegionOnce
       - test: framework/internal/livehub.TestSyncRenderMemoIsBounded
+      - test: framework/internal/livehub.TestSyncAnswerIsBounded
       - test: framework/internal/livehub.TestSyncStopsAtItsDeadline
   - id: registry-per-app
     rule: Each App holds its own channels, regions, fields and mutations, so two Apps in one process register the same names and each serves only its own; the live endpoints and stream hooks attach on the App's first registration.

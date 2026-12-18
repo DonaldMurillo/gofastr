@@ -120,6 +120,10 @@ func errorJSON(w http.ResponseWriter, r *http.Request, status int) {
 // Sync bounds.
 const (
 	MaxRegionsPerSync = 256 // regions one sync renders
+	// MaxSyncAnswer is the bytes of region HTML, record fields and
+	// values one sync answers, counted as JSON encodes them; past it the
+	// sync answers 413.
+	MaxSyncAnswer = 4 << 20
 	// syncDeadline bounds one sync's joins, renders and reads, as
 	// admitDeadline bounds a stream's admission.
 	syncDeadline = 5 * time.Second
@@ -215,21 +219,25 @@ func (h *Hub) holdableIDs(entity string, held map[string]string) (ok map[string]
 
 // syncRun is one sync request as it is answered.
 type syncRun struct {
-	h       *Hub
-	ctx     context.Context
-	uid     string
-	req     syncRequest
-	resp    syncResponse
-	fields  map[string][]*FieldSpec
-	renders map[renderKey]regionRender
+	h      *Hub
+	ctx    context.Context
+	uid    string
+	req    syncRequest
+	resp   syncResponse
+	fields map[string][]*FieldSpec
+	// renders is the name and params of each region the sync lists, at
+	// most MaxRegionsPerSync, so a second entry of one is refused.
+	renders map[renderKey]bool
+	// size is the bytes the answer holds so far (MaxSyncAnswer).
+	size int
 }
 
 // renderKey names a region render in one sync: its name and its params
 // as JSON.
 type renderKey struct{ name, params string }
 
-// regionRender is a region rendered once in a sync: its HTML and content
-// tag, or gone.
+// regionRender is a region rendered in a sync: its HTML and content tag,
+// or gone.
 type regionRender struct {
 	html render.HTML
 	tag  string
@@ -237,13 +245,13 @@ type regionRender struct {
 }
 
 func (h *Hub) newSyncRun(ctx context.Context, req syncRequest) *syncRun {
-	return &syncRun{h: h, ctx: ctx, uid: viewer(ctx), req: req, renders: map[renderKey]regionRender{},
+	return &syncRun{h: h, ctx: ctx, uid: viewer(ctx), req: req, renders: map[renderKey]bool{},
 		resp: syncResponse{Regions: map[string]regionOut{}, Gone: []int{}, Recs: map[string]map[string]recordOut{},
 			Lost: map[string][]string{}, Values: map[string]valueOut{}, Denied: []string{}}}
 }
 
 // sync answers req within syncDeadline: past it 503, which the page
-// retries, and to a caller that hung up statusCanceled.
+// splits and retries, and to a caller that hung up statusCanceled.
 func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
 	caller := ctx
 	ctx, cancel := context.WithTimeout(WithJoinMemo(ctx), syncDeadline)
@@ -297,51 +305,74 @@ func (s *syncRun) admitted(spec *RegionSpec, p map[string]string) bool {
 // renderRegions renders each listed region the viewer is admitted to and
 // keeps the ones whose content tag changed; a region whose descriptor
 // does not verify, whose join refuses or whose render says gone is gone.
+// A sync listing one name and params twice answers 400 before any join
+// or render.
 func (s *syncRun) renderRegions() int {
-	for _, rg := range s.req.Regions {
+	ds, status := s.verifyRegions()
+	if status != http.StatusOK {
+		return status
+	}
+	for i, rg := range s.req.Regions {
 		if s.ctx.Err() != nil {
 			return statusCanceled
 		}
-		if status := s.renderRegion(rg); status != http.StatusOK {
+		if status := s.renderRegion(rg, ds[i]); status != http.StatusOK {
 			return status
 		}
 	}
 	return http.StatusOK
 }
 
-// renderRegion renders one listed region into the response or lists it
-// gone; a status other than 200 ends the sync with it.
-func (s *syncRun) renderRegion(rg syncRegion) int {
-	d, ok := s.h.verify(s.ctx, rg.D)
-	if !ok {
+// verifyRegions is the descriptor of each listed region, nil where it
+// does not verify, or 400 when two name the same region and params.
+func (s *syncRun) verifyRegions() ([]*descriptor, int) {
+	ds := make([]*descriptor, len(s.req.Regions))
+	for i, rg := range s.req.Regions {
+		d, ok := s.h.verify(s.ctx, rg.D)
+		if !ok {
+			continue
+		}
+		params, _ := json.Marshal(d.Params)
+		key := renderKey{d.Name, string(params)}
+		if s.renders[key] {
+			return nil, http.StatusBadRequest
+		}
+		if len(s.renders) < MaxRegionsPerSync {
+			s.renders[key] = true
+		}
+		ds[i] = &d
+	}
+	return ds, http.StatusOK
+}
+
+// renderRegion renders one listed region, its verified descriptor d, into
+// the response or lists it gone; a status other than 200 ends the sync
+// with it, 413 once the answer passes MaxSyncAnswer.
+func (s *syncRun) renderRegion(rg syncRegion, d *descriptor) int {
+	if d == nil {
 		s.resp.Gone = append(s.resp.Gone, rg.I)
 		return http.StatusOK
 	}
-	out, status := s.rendered(d)
+	out, status := s.render(*d)
 	switch {
 	case status != http.StatusOK:
 		return status
 	case out.gone:
 		s.resp.Gone = append(s.resp.Gone, rg.I)
 	case out.tag != rg.Tag:
+		if s.over(jsonLen(string(out.html))) {
+			return http.StatusRequestEntityTooLarge
+		}
 		s.resp.Regions[itoa(rg.I)] = regionOut{Tag: out.tag, HTML: out.html}
 	}
 	return http.StatusOK
 }
 
-// rendered is the region d names rendered as the viewer, once per name
-// and params of the sync; it keeps at most MaxRegionsPerSync renders.
-func (s *syncRun) rendered(d descriptor) (regionRender, int) {
-	params, _ := json.Marshal(d.Params)
-	key := renderKey{d.Name, string(params)}
-	if out, ok := s.renders[key]; ok {
-		return out, http.StatusOK
-	}
-	out, status := s.render(d)
-	if status == http.StatusOK && len(s.renders) < MaxRegionsPerSync {
-		s.renders[key] = out
-	}
-	return out, status
+// over adds n bytes to the answer's size and reports whether the answer
+// passed MaxSyncAnswer.
+func (s *syncRun) over(n int) bool {
+	s.size += n
+	return s.size > MaxSyncAnswer
 }
 
 // render runs the region d names as the viewer, after its joins.
@@ -389,6 +420,8 @@ func (s *syncRun) readValues() int {
 		}
 		rev, raw, err := s.h.readValue(s.ctx, ch, p, aud)
 		switch {
+		case err == nil && s.over(len(raw)):
+			return http.StatusRequestEntityTooLarge
 		case err == nil:
 			s.resp.Values[addr] = valueOut{V: utoa(rev), O: raw}
 		case s.ctx.Err() != nil:
@@ -414,14 +447,26 @@ func (s *syncRun) readAllRecords() int {
 			continue
 		}
 		if err := s.readEntity(entity, held); err != nil {
-			if s.ctx.Err() != nil {
-				return statusCanceled
-			}
-			s.h.env.Logger.Error("live: record read failed", "entity", entity, "err", err)
-			return http.StatusInternalServerError
+			return s.readFailed(entity, err)
 		}
 	}
 	return http.StatusOK
+}
+
+// errAnswerTooBig ends a record read whose fields passed MaxSyncAnswer.
+var errAnswerTooBig = errors.New("live: sync answer too big")
+
+// readFailed is the status a failed read of entity's records ends the
+// sync with, logging the failures that are the server's.
+func (s *syncRun) readFailed(entity string, err error) int {
+	switch {
+	case s.ctx.Err() != nil:
+		return statusCanceled
+	case errors.Is(err, errAnswerTooBig):
+		return http.StatusRequestEntityTooLarge
+	}
+	s.h.env.Logger.Error("live: record read failed", "entity", entity, "err", err)
+	return http.StatusInternalServerError
 }
 
 // readEntity answers the held records of entity: a new version with its
@@ -442,8 +487,8 @@ func (s *syncRun) readEntity(entity string, held map[string]string) error {
 			lost = append(lost, id)
 			continue
 		}
-		if v := s.h.Version(entity, row); v != held[id] {
-			s.putRecord(entity, id, v, row)
+		if v := s.h.Version(entity, row); v != held[id] && !s.putRecord(entity, id, v, row) {
+			return errAnswerTooBig
 		}
 	}
 	s.lose(entity, lost)
@@ -459,15 +504,21 @@ func (s *syncRun) lose(entity string, ids []string) {
 	sort.Strings(s.resp.Lost[entity])
 }
 
-func (s *syncRun) putRecord(entity, id, v string, row map[string]any) {
+// putRecord answers a record's new version and fields, or reports false
+// when they take the answer past MaxSyncAnswer.
+func (s *syncRun) putRecord(entity, id, v string, row map[string]any) bool {
 	out := recordOut{V: v, F: map[string]render.HTML{}}
 	for _, f := range s.fieldsOf(entity) {
 		out.F[f.Column] = f.Render(s.ctx, row)
+		if s.over(jsonLen(string(out.F[f.Column]))) {
+			return false
+		}
 	}
 	if s.resp.Recs[entity] == nil {
 		s.resp.Recs[entity] = map[string]recordOut{}
 	}
 	s.resp.Recs[entity][id] = out
+	return true
 }
 
 // fieldsOf is the registered fields the sync asked for on entity, each
