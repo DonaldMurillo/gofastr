@@ -101,10 +101,18 @@ mgr.SetSessionStore(auth.NewEntitySessionStore(db, "sessions"))
 - **Listing users:** Use `mgr.ListUsers(ctx, auth.ListUsersOptions{Limit: 50, Offset: 0})` from trusted admin code instead of raw SQL; returns `id`/`email`/`roles` (never `password_hash`).
 - **Data erasure:** `AuthManager.Init` binds `App.EraseUserData` to your configured user, session, OAuth, passkey, token, and rate-limit tables.
 - **DB vs. wire JSON casing:** Auth columns use `snake_case` in SQL; auto-CRUD converts to `camelCase` JSON by default (override via `AppConfig.JSONCase`).
+- **Extra user columns:** `auth.UserEntityFields()` returns the standard users fields (`email`, `password_hash`, `roles`, `password_set`, `email_verified`). Add domain columns with `With`, never a second users table:
+  ```go
+  Fields: auth.UserEntityFields().With(
+      schema.Field{Name: "username", Type: schema.String, Unique: true},
+      schema.Field{Name: "disabled_at", Type: schema.Timestamp},
+  ),
+  ```
 - **Bootstrap admin seeds:** When creating a user programmatically (e.g., via `App.WithSeed`), call `MarkEmailVerified` immediately if your store implements `auth.EmailVerifier` so a future magic link doesn't claim and clear the seeded password.
 
 ### Password hashing & password changes
 
+- `auth.HashPassword(pw)` returns a hash from `auth.DefaultHasher` (`auth.ErrPasswordEmpty` on an empty password); `auth.CheckPassword(pw, hash)` returns a bool. Use them for seeds and custom stores instead of calling bcrypt.
 - `auth.DefaultHasher` defaults to `auth.BcryptHasher{}`. Switch to `auth.Argon2Hasher{}` (64 MiB, t=3, p=2) before `Init`; `CheckPassword` checks the `$argon2id$` prefix so legacy bcrypt rows continue working.
 - `ValidatePasswordStrength` enforces at least `RecommendedMinPasswordBytes` (8) characters (up to 128 bytes).
 - `POST /auth/password` (`{"current_password", "password"}`, optional `"confirm_password"`) requires an interactive non-pending cookie session (never API tokens or embed grants) and refuses cross-site requests, missing sessions, and non-JSON content types (`415`) before counting against the shared per-IP login limiter. On success it rotates the caller's session cookie, revokes all other sessions, purges reset/magic-link tokens, and invalidates older JWTs (JWTs embed a tag derived from the password hash). API tokens stay active.
@@ -244,7 +252,7 @@ Every POST form must then carry the token:
 - `ui.Form(ui.FormConfig{Ctx: ctx, ...})` stamps it for you when `Ctx` is the render context.
 - In a hand-written form inside a screen's `RenderCtx`, add `render.HTML(auth.CSRFInputFromCtx(ctx))`; `auth.CSRFTokenFromCtx(ctx)` returns the bare token.
 - In a plain handler, use `auth.CSRFInputHTML(r)` or `auth.CSRFToken(r)`.
-- JavaScript sends the token in the `X-CSRF-Token` header (`auth.CSRFHeaderName`).
+- JavaScript sends the token in the `X-CSRF-Token` header (`auth.CSRFHeaderName`). Read it from the cookie, which is not HttpOnly: on HTTPS the middleware names it `__Host-auth_csrf`, on plain HTTP `auth_csrf` (`auth.CSRFCookieName`). Check the `__Host-` name first.
 
 Bearer tokens (`Authorization: Bearer`, `X-API-Key`), verified embed exchanges, and `App.InProcessHandler()` calls skip CSRF; Basic/Digest/Negotiate do not.
 

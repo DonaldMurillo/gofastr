@@ -47,14 +47,32 @@ Enqueue a job from any handler or hook:
 err := q.Enqueue(ctx, queue.Job{
 	Type:       "send_welcome",
 	Payload:    rawJSON,
-	UniqueKey:  "welcome:" + userID, // deduplicate while live
-	MaxRetries: 5,
+	UniqueKey:   "welcome:" + userID, // deduplicate while live
+	MaxAttempts: 5,
+	UserID:      userID, // App.EraseUserData reaches this job
 })
 ```
 
+`queue.Job` fields you set: `Type`, `Payload`, `Priority`, `Lane`, `MaxAttempts`, `ScheduledAt`, `UniqueKey`, `MaxAge`, `SequenceKey`, and `UserID`. The queue sets the rest: `ID`, `Attempts`, `CreatedAt`, `ClaimToken` (the claim `Dequeue` made; a fenced backend ignores an Ack or Nack of a stale claim), `OccurrenceID` (the durable scheduler's per-tick ID), and the browse fields `Status`, `UpdatedAt`, `LastError`.
+
+## Lanes and leases (`DBQueue`)
+
+`Priority` only orders pending jobs when a worker frees up. It cannot preempt a running handler, so a bulk backfill can take every worker. Reserve workers for a lane:
+
+```go
+q, err := queue.NewDBQueue(db,
+	queue.WithWorkers(4),              // shared pool, claims any lane
+	queue.WithDBLaneWorkers("high", 2), // claims only Job.Lane == "high"
+)
+```
+
+`queue.WithLaneWorkers` does the same for `MemoryQueue`. `RedisQueue` has no worker loop: run one instance per lane with its own `queueName`.
+
+Jobs live in the `queue_jobs` table (`queue.WithTable` renames it). `Dequeue` sets `status='claimed'` and stamps `claimed_at`. A claimed row whose `claimed_at` is older than the lease (default 5 minutes, `queue.WithLeaseTimeout`, or `DBQueue.SetLeaseTimeout` after construction) can be claimed again while it has attempts left. On the final attempt an expired lease is moved to `failed` instead, so `ReplayJob` can rescue it. The lease must be longer than `queue.WithDBHandlerTimeout`: `NewDBQueue` refuses a shorter one, and `SetLeaseTimeout` logs and keeps the old lease.
+
 ## Retries, permanent errors, and dead-letter replay
 
-- Return a normal error to retry with exponential backoff and jitter (up to `MaxRetries`, then moved to dead-letter `failed` state).
+- Return a normal error to retry, up to `Job.MaxAttempts` (3 when zero), then the job moves to the dead-letter `failed` state. A `DBQueue` retries at once by default. Add a delay with `queue.WithBackoff(base, max)` (`base*2^(attempts-1)`, capped at `max`) or `queue.WithRetrySchedule(steps...)` (one or the other), and spread it with `queue.WithRetryJitter(fraction)`.
 - A panic records its Go type in the job error. The separate panic diagnostic includes the panic value and stack. Keep sensitive data out of panic values and returned errors.
 - Wrap non-retryable failures (bad payload, deleted target) in `queue.Permanent(err)` (matching `queue.ErrPermanent`) to dead-letter immediately.
 - Return `queue.RetryAfter(delay, err)` to respect upstream rate-limit `Retry-After` headers.
@@ -79,13 +97,30 @@ if b, ok := qIface.(queue.Browsable); ok {
 
 ## Scheduler
 
-`queue.NewScheduler(q)` enqueues recurring jobs on intervals (`Every`) or standard 5-field cron specs (`Cron(spec)`), reusing GoFastr's cron parser (`cron.Parse`) with vixie-cron DST semantics. For restart continuity and cross-replica occurrence deduplication, use `queue.DurableScheduler.Cron(id, spec)` (see [Cron](cron.md)).
+`queue.NewScheduler(q)` enqueues recurring jobs on intervals (`Every`) or standard 5-field cron specs (`Cron(spec)`). Both return a `queue.ScheduleBuilder`; chain `Job(type, payload)`, then `Lane`, `Priority`, `MaxAttempts` or `UserID`, and finish with `Register()` (first run after now) or `RegisterAt(base)`. `queue.NewInMemoryScheduler(queues...)` is the same constructor under a clearer name, and `queue.NewSchedulerWithLogger(q, logger)` sets the logger. Each `ScheduledJob` reports its next fire time in `NextRun`.
+
+```go
+s := queue.NewScheduler(q)
+if err := s.Cron("0 3 * * *").Job("nightly_report", nil).Lane("bulk").Register(); err != nil {
+	return err
+}
+```
+
+The scheduler reuses GoFastr's cron parser (`cron.Parse`) with vixie-cron DST semantics. For restart continuity and cross-replica occurrence deduplication, use `queue.NewDurableScheduler(q, cfg)`: its `Every(id, interval)` and `Cron(id, spec)` return a `queue.DurableScheduleBuilder` with the same chain, and each fired job carries a stable `OccurrenceID` (see [Cron](cron.md)).
 
 The in-memory scheduler copies the payload at registration and again for each queue on each run, so changing the caller's buffer or a dispatched job's payload changes no other job.
 
 ## Redis backend and optional interfaces
 
-`queue.NewRedisQueue(client, queueName, opts...)` accepts a queue name string and any client implementing `queue.RedisClient` (no hardcoded Redis driver dependency). Adapters **must** translate their driver's empty-list sentinel (such as `redis.Nil`) to `queue.ErrRedisEmpty` so worker loops distinguish an empty queue from a backend outage.
+`queue.NewRedisQueue(client, queueName)` accepts a queue name string and any client implementing `queue.RedisClient` (no hardcoded Redis driver dependency). Adapters **must** translate their driver's empty-list sentinel (such as `redis.Nil`) to `queue.ErrRedisEmpty` so worker loops distinguish an empty queue from a backend outage.
+
+`RedisQueue` keeps a visibility timeout per in-flight job (30 seconds; `SetVisibilityTimeout` changes it). Call `RedisQueue.Reclaim(ctx)` on a ticker to re-deliver jobs whose worker died before Ack or Nack. Ack and Nack check `Job.ClaimToken` against the current claim, so a worker that outlived its timeout cannot delete or re-enqueue the newer claimant's job; `StaleClaimCount()` reports how many such late completions were refused.
+
+`MemoryQueue` times out each handler after 30 seconds. Pass `queue.WithHandlerTimeout(d)` to `NewMemoryQueue` for longer jobs (`queue.WithDBHandlerTimeout` is the `DBQueue` option):
+
+```go
+q := queue.NewMemoryQueue(4, queue.WithHandlerTimeout(5*time.Minute))
+```
 
 ### Optional: `ListLengther`
 

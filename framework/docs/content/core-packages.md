@@ -44,6 +44,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Key contracts:**
   - `SSEWriter` defaults `Cache-Control` and `Connection` only when absent. It preserves a valid `text/event-stream` content type, including any parameters, and sets `Content-Type: text/event-stream` otherwise.
   - `WebSocketConn` validates UTF-8 on both reads (`1007`) and text writes (`Write`/`WriteString` return `stream.ErrInvalidUTF8`; use `WriteBinary` / `Hub.BroadcastBinary` for arbitrary bytes), enforces `ReadLimit` (`1009`) and `MaxControlFramesPerSecond` (`1008`), drains queued writes on `Close`, and supports `CloseWithStatus(code, reason)`. A negative `WSConfig.PongTimeout` disables pong expiry and checks activity every quarter of `ReadIdleTimeout` (10ms floor). `CheckUpgradeRequest` requires one `Sec-WebSocket-Version: 13` line and one 24-character strict base64 `Sec-WebSocket-Key`, and a reserved opcode, a misordered continuation or a fragment chain past `ReadLimit` is refused on the frame header, before its payload is read.
+  - `stream.NewStateChannel(source)` builds one over your `SnapshotSource`; start `Run()` in a goroutine, then hand each upgraded socket to `Connect(role, conn)`.
   - `StateChannel` hydrates reconnecting clients with a role-filtered snapshot (`SnapshotFor` + `FilterEvent`) and strictly monotonic sequences paired with `__gofastr.createSequencedReducer`.
 
 ### `core/fanout`

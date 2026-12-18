@@ -57,6 +57,20 @@ Register sample payloads in `Config.EmailPreviews` so operators and developers c
 
 - Add custom entity columns, record tabs, views, and actions once via `app.EntityUI(entityui.Extensions{...})` and pass the returned `*entityui.UI` in `admin.Config.UI`.
 - Customize navigation, `AdminRole`/`Authorize`, `LoginPath`, email previews, and dashboard options via `admin.Config`.
+- Add pages of your own with `admin.Config.Pages`, a list of `admin.Page` (`Path`, `Title`, `Nav`, `Build`, and optional `Part` for a polled region). `Build` gets the caller's own context, never the admin's elevation. Set `Page.Access` to narrow who sees a page beyond the admin gate: it returns false for a caller who gets 403, and a panic in it counts as false. Nil admits every admin.
+  ```go
+  var payoutsTitle = i18n.Define("admin.payouts", "Payouts")
+
+  admin.Page{
+  	Path:  "/payouts",
+  	Title: payoutsTitle,
+  	Access: func(ctx context.Context) bool {
+  		u := auth.GetCurrentUser(ctx)
+  		return u != nil && slices.Contains(u.GetRoles(), "finance")
+  	},
+  	Build: payoutsPage,
+  }
+  ```
 
 ## Common mistakes
 

@@ -40,6 +40,8 @@ func main() {
 
 Like `battery/desktop`, `battery/service` opens an owner-only state directory (`app.db`, `secret`, `identity` via `framework/localapp`) and listens on loopback behind a local browser-auth gate so other local processes cannot freely call the daemon's UI or API. `svc.Run` closes the `app.db` that `rt.AppOptions()` opened before it returns, so don't use `app.DB` after `Run`.
 
+The state directory is `<os.UserConfigDir>/<ID>` (`<ID>.dev` for a dev run), created `0700`. It holds `control.sock`, `secret`, `logs/service.log` and the app's files. Set `GOFASTR_SERVICE_DATA_DIR` to an absolute path to move the base directory. Tests should set it to a short temp path before `Run` or `AppOptions`: the control socket path is capped at 103 bytes (the AF_UNIX limit), and a long `t.TempDir()` path can pass it.
+
 ## Verbs
 
 `svc.Run` adds a `service` subcommand to your binary:
