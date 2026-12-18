@@ -297,15 +297,15 @@ var (
 func TestCommentRatioStaysUnderCeiling(t *testing.T) {
 	root := filepath.Join("..", "..")
 	ceilings := []commentCeiling{
-		{dir: ".", codeBps: 576, testBps: 1136},
-		{dir: "core", codeBps: 611, testBps: 1126},
-		{dir: "core-ui", codeBps: 533, testBps: 1437},
-		{dir: "framework", codeBps: 579, testBps: 1139},
-		{dir: "battery", codeBps: 542, testBps: 1046},
-		{dir: "cmd", codeBps: 272, testBps: 988},
-		{dir: "internal", codeBps: 386, testBps: 948},
+		{dir: ".", codeBps: 576, testBps: 1134},
+		{dir: "core", codeBps: 611, testBps: 1125},
+		{dir: "core-ui", codeBps: 533, testBps: 1433},
+		{dir: "framework", codeBps: 579, testBps: 1137},
+		{dir: "battery", codeBps: 542, testBps: 1045},
+		{dir: "cmd", codeBps: 271, testBps: 984},
+		{dir: "internal", codeBps: 385, testBps: 947},
 		{dir: "kiln", codeBps: 1890, testBps: 1295},
-		{dir: "examples", codeBps: 959, testBps: 1333},
+		{dir: "examples", codeBps: 950, testBps: 1322},
 	}
 	for _, c := range ceilings {
 		codeC, codeT, testC, testT := countGoComments(t, filepath.Join(root, c.dir))
