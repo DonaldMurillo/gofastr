@@ -13,15 +13,12 @@ import (
 	ui "github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// The Layout API pieces: the shell (sidebar, crumbs, primary slot) wraps
-// every signed-in page, and the project layer under it carries the
-// project header, which a route area re-renders on every navigation so
-// its progress is never the layer's stale copy.
+// The shell wraps every signed-in page; the project layer under it carries the header, which
+// a route area rerenders on every navigation so its progress is never stale.
 var (
 	shellLayout   *uiapp.Layout
 	projectLayout *uiapp.Layout
-	// resolvedProject is the project a /projects/{project} page is about,
-	// read through the viewer's Reader; an unreadable one is a 404.
+	// resolvedProject is read through the viewer's Reader; an unreadable one is a 404.
 	resolvedProject = uiapp.NewKey[project]("project")
 )
 
@@ -50,16 +47,12 @@ func registerScreens(site *uiapp.App) {
 	group.Requires(resolvedProject)
 	group.Screen(uiapp.NewScreen("/projects/{project}", &IssueListScreen{}).WithTitle("Issues"), nil)
 	group.Screen(uiapp.NewScreen("/projects/{project}/board", &BoardScreen{}).WithTitle("Board"), nil)
-	// The issue detail is a page of its own on a direct load, and a
-	// drawer over the list or the board on an in-app navigation.
 	detail := uiapp.NewScreen("/projects/{project}/issues/{issue}", &IssueScreen{}).WithTitle("Issue")
 	uiapp.InterceptFrom("/projects/{project}", uiapp.ScreenDrawer, "/projects/{project}/board")(detail)
 	group.Screen(detail, nil)
 	site.Router.ScreenGroup(shell)
 }
 
-// sidebarConfig is the navigation, built per request so its footer names
-// the signed-in person.
 func sidebarConfig(ctx context.Context) ui.SidebarConfig {
 	name := "Signed out"
 	if me, ok := readsFor(ctx).people(); ok == nil {
@@ -87,8 +80,6 @@ func sidebarConfig(ctx context.Context) ui.SidebarConfig {
 	}
 }
 
-// buildShell is the signed-in frame: the sidebar, a toolbar row holding
-// the crumbs area, and the primary slot.
 func buildShell(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 	nav, _ := component.SafeRenderCtx(ctx, ui.Sidebar(sidebarConfig(ctx)))
 	return ui.ContentRow(ui.ContentRowConfig{
@@ -98,8 +89,7 @@ func buildShell(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 	}, l.Primary())
 }
 
-// crumbsArea follows the route: re-rendered by the server on every
-// navigation the shell survives.
+// crumbsArea is rerendered by the server on every navigation the shell survives.
 func crumbsArea(ctx context.Context, m uiapp.Match) render.HTML {
 	crumbs := []ui.Crumb{{Text: "Projects", Href: "/"}}
 	switch {
@@ -123,7 +113,6 @@ func crumbsArea(ctx context.Context, m uiapp.Match) render.HTML {
 	return ui.Breadcrumbs(ui.BreadcrumbsConfig{Label: "Breadcrumb", CompactMobile: true}, crumbs...)
 }
 
-// buildProject is the project layer: the header area above the page.
 func buildProject(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
 		l.RouteArea("project-head", projectHeadArea),
@@ -131,7 +120,6 @@ func buildProject(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 	)
 }
 
-// projectHeadArea renders the project header for the route's project.
 func projectHeadArea(ctx context.Context, m uiapp.Match) render.HTML {
 	p, err := readsFor(ctx).project(m.Param("project"))
 	if err != nil {
@@ -141,12 +129,8 @@ func projectHeadArea(ctx context.Context, m uiapp.Match) render.HTML {
 	return projectHeader(ctx, p, board)
 }
 
-// --- sign in ---------------------------------------------------------
-
-// SignInScreen is the dev picker: one button per demo person, each a form
-// posting that person's address and the shared demo password to the auth
-// battery's /auth/login. The battery sets the session cookie; every page
-// after reads the person from the session middleware's context.
+// SignInScreen is the dev picker: one form per demo person posting to the auth battery's
+// /auth/login, which sets the session cookie.
 type SignInScreen struct{ component.ContextOnly }
 
 func (s *SignInScreen) ScreenTitle(context.Context) string { return "Sign in" }

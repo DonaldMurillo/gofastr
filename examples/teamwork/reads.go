@@ -12,12 +12,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 )
 
-// Every read the screens make goes through this file, and every function
-// here reads through App.Reader: the entity gates in entities.go are the
-// only visibility rule, and nothing reads a table with a trusted handle on
-// behalf of a viewer.
+// Every read the screens make goes through App.Reader here: the gates in entities.go are the
+// only visibility rule, and no trusted handle reads on a viewer's behalf.
 
-// pageSize is the issue list's page length.
 const pageSize = 25
 
 type project struct {
@@ -28,11 +25,9 @@ type project struct {
 type issue struct {
 	ID, ProjectID, Title, Status, Priority, AssigneeID string
 	Number, Rank, Version                              int
-	// Blockers counts the open issues blocking this one that the viewer
-	// can read. It is filled after pagination, for the page only.
+	// Blockers counts open readable blockers, filled after pagination for the page only.
 	Blockers int
-	// Row is the record as read; live fields render from it and stamp its
-	// version.
+	// Row is the record as read; live fields render from it and stamp its version.
 	Row map[string]any
 }
 
@@ -48,7 +43,6 @@ type member struct {
 	MembershipID, UserID, Name, Role string
 }
 
-// reads is the viewer's scoped view of the data: one value per request.
 type reads struct {
 	app *framework.App
 	ctx context.Context
@@ -58,7 +52,6 @@ func readsFor(ctx context.Context) reads { return reads{app: theApp, ctx: ctx} }
 
 func (r reads) reader(entity string) (*crud.Reader, error) { return r.app.Reader(r.ctx, entity) }
 
-// projects lists the projects the viewer can read, by name.
 func (r reads) projects() ([]project, error) {
 	rd, err := r.reader("projects")
 	if err != nil {
@@ -75,8 +68,7 @@ func (r reads) projects() ([]project, error) {
 	return out, nil
 }
 
-// project reads one project; a project the viewer cannot read is the same
-// not-found as one that does not exist.
+// project reads one project; an unreadable one is the same not-found as a missing one.
 func (r reads) project(id string) (project, error) {
 	rd, err := r.reader("projects")
 	if err != nil {
@@ -89,8 +81,6 @@ func (r reads) project(id string) (project, error) {
 	return toProject(row), nil
 }
 
-// progress counts the project's done and total issues as the viewer sees
-// them.
 func (r reads) progress(projectID string) (done, total int, err error) {
 	rd, err := r.reader("issues")
 	if err != nil {
@@ -111,7 +101,6 @@ type listView struct {
 	Page int
 }
 
-// views are the saved views, in strip order.
 var views = []struct{ Key, Label string }{
 	{"open", "Open"}, {"mine", "Mine"}, {"urgent", "Urgent"},
 	{"blocked", "Blocked"}, {"done", "Done"}, {"all", "All"},
@@ -132,7 +121,6 @@ func parseListView(q url.Values) listView {
 	return v
 }
 
-// query renders v back to a query string, dropping defaults.
 func (v listView) query() url.Values {
 	q := url.Values{}
 	if v.View != "open" {
@@ -144,8 +132,7 @@ func (v listView) query() url.Values {
 	return q
 }
 
-// options turns a view into list options: every filter runs in SQL before
-// pagination, the blocked view included.
+// options runs every filter in SQL before pagination, the blocked view included.
 func (v listView) options(projectID, viewer string) crud.ListOptions {
 	opts := crud.ListOptions{
 		Filters: eq("project_id", projectID),
@@ -163,8 +150,7 @@ func (v listView) options(projectID, viewer string) crud.ListOptions {
 		opts.Filters = append(opts.Filters, neq("status", "done")...)
 	case "blocked":
 		opts.Filters = append(opts.Filters, neq("status", "done")...)
-		// Kept only when a blocker the viewer can read is still open:
-		// the Reader scopes the nested filter to readable blockers.
+		// The Reader scopes the nested filter to readable blockers.
 		opts.NestedFilters = []crud.NestedFilter{{Relation: "blockers", Field: "status", Op: filter.OpNe, Value: "done"}}
 	case "done":
 		opts.Filters = append(opts.Filters, eq("status", "done")...)
@@ -172,8 +158,7 @@ func (v listView) options(projectID, viewer string) crud.ListOptions {
 	return opts
 }
 
-// issuePage reads one page of a project's issues for v, then counts each
-// row's open blockers in one grouped query.
+// issuePage reads one page, then counts each row's open blockers in one grouped query.
 func (r reads) issuePage(projectID string, v listView) (rows []issue, pages int, err error) {
 	rd, err := r.reader("issues")
 	if err != nil {
@@ -197,8 +182,6 @@ func (r reads) issuePage(projectID string, v listView) (rows []issue, pages int,
 	return rows, pages, r.countBlockers(rd, rows)
 }
 
-// projectIssues reads every issue of a project for the board, ordered by
-// rank inside each status column.
 func (r reads) projectIssues(projectID string) ([]issue, error) {
 	rd, err := r.reader("issues")
 	if err != nil {
@@ -216,10 +199,8 @@ func (r reads) projectIssues(projectID string) ([]issue, error) {
 	return rows, r.countBlockers(rd, rows)
 }
 
-// countBlockers fills Blockers for rows: one grouped count over the
-// "blockers" relation, run after pagination, applying the issues entity's
-// own gate to every blocker, so a blocker in a project the viewer cannot
-// read never counts.
+// countBlockers runs one grouped count over the blockers relation after pagination; the
+// issues gate applies to every blocker, so one the viewer cannot read never counts.
 func (r reads) countBlockers(rd *crud.Reader, rows []issue) error {
 	if len(rows) == 0 {
 		return nil
@@ -238,8 +219,6 @@ func (r reads) countBlockers(rd *crud.Reader, rows []issue) error {
 	return nil
 }
 
-// issue reads one issue with the blockers and blocked issues the viewer
-// can read.
 func (r reads) issue(id string) (it issue, blockers, blocking []issue, err error) {
 	rd, err := r.reader("issues")
 	if err != nil {
@@ -260,7 +239,6 @@ func (r reads) issue(id string) (it issue, blockers, blocking []issue, err error
 	return it, blockers, blocking, nil
 }
 
-// people reads the users the viewer can see, by id.
 func (r reads) people() (map[string]person, error) {
 	rd, err := r.reader("users")
 	if err != nil {
@@ -278,7 +256,6 @@ func (r reads) people() (map[string]person, error) {
 	return out, nil
 }
 
-// teams reads the viewer's teams with their members.
 func (r reads) teams() ([]team, error) {
 	trd, err := r.reader("teams")
 	if err != nil {
@@ -315,8 +292,6 @@ func (r reads) teams() ([]team, error) {
 	}
 	return out, nil
 }
-
-// --- helpers ---------------------------------------------------------
 
 func eq(field, value string) []filter.ParsedFilter {
 	return []filter.ParsedFilter{{Field: field, Op: filter.OpEq, Value: value}}

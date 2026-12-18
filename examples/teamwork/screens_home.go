@@ -12,8 +12,6 @@ import (
 	ui "github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// HomeScreen lists the projects the viewer can read, each with its
-// progress.
 type HomeScreen struct {
 	component.ContextOnly
 }
@@ -53,8 +51,7 @@ func (s *HomeScreen) RenderCtx(ctx context.Context) render.HTML {
 	)
 }
 
-// TeamsScreen lists the viewer's teams and their members. A team's lead
-// can add a person they can see, or remove a member.
+// TeamsScreen lists the viewer's teams; a lead can add a person they can see or remove a member.
 type TeamsScreen struct {
 	component.ContextOnly
 }
@@ -119,7 +116,6 @@ func teamCard(ctx context.Context, t team, people map[string]person, me string) 
 	return ui.Card(ui.CardConfig{Heading: t.Name, HeadingLevel: 2, ExtraAttrs: html.Attrs{"data-test": "team-" + t.Name}}, body...)
 }
 
-// membershipForm is one membership command as a one-button form.
 func membershipForm(ctx context.Context, t team, userID, action, label string) render.HTML {
 	return ui.Form(ui.FormConfig{
 		Ctx: ctx, Action: "/commands/teams/" + t.ID + "/members", HideSubmit: true,

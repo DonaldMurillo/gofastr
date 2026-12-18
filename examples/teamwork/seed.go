@@ -9,12 +9,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 )
 
-// demoPassword is every demo account's password. The sign-in picker posts
-// it to the auth battery's own /auth/login, so the session comes from the
-// battery and nothing in the app mints cookies. A demo, not a pattern.
+// demoPassword is every demo account's password: a demo, not a pattern.
 const demoPassword = "teamwork-demo" // not-a-secret: shared password of the seeded demo accounts, posted in plain view by the sign-in picker
 
-// demoUser is one seeded person.
 type demoUser struct{ Key, Name, Email string }
 
 var demoUsers = []demoUser{
@@ -23,9 +20,7 @@ var demoUsers = []demoUser{
 	{"cleo", "Cleo Park", "cleo@teamwork.test"},
 }
 
-// The teams overlap so each pair of people shares exactly one team:
-// everyone sees two of the three projects, and no two people see the
-// same two.
+// Each pair of people shares exactly one team, so no two see the same two projects.
 var demoTeams = []struct {
 	Name    string
 	Members map[string]string // user key -> role
@@ -36,8 +31,7 @@ var demoTeams = []struct {
 	{"Growth", map[string]string{"ben": "lead", "cleo": "member"}, struct{ Name, Key string }{"Onboarding", "ONB"}},
 }
 
-// demoIssue is one seeded issue: project key, title, status, priority and
-// the assignee's user key ("" for none).
+// demoIssue is project key, title, status, priority and assignee key ("" for none).
 type demoIssue struct{ Project, Title, Status, Priority, Assignee string }
 
 var demoIssues = []demoIssue{
@@ -60,9 +54,8 @@ var demoIssues = []demoIssue{
 	{"ONB", "Measure day-one activation", "todo", "medium", "ben"},
 }
 
-// demoLinks are "blocker blocks blocked", by issue key. API-3 has one
-// blocker in its own project and one in Onboarding, which Ana cannot see:
-// Ana's board shows one blocker on API-3 and Ben's shows two.
+// demoLinks are "blocker blocks blocked". API-3's second blocker is in Onboarding, which Ana
+// cannot see: Ana's board shows one blocker on API-3 and Ben's shows two.
 var demoLinks = [][2]string{
 	{"API-1", "API-3"},
 	{"ONB-2", "API-3"},
@@ -71,9 +64,7 @@ var demoLinks = [][2]string{
 	{"API-2", "ONB-2"},
 }
 
-// seedDemo writes the demo data once, through the trusted handles: there
-// is no viewer at boot, so the read gates would hide every foreign key
-// target. Server writes skip them on purpose.
+// seedDemo writes through trusted handles: with no viewer at boot, the gates hide every row.
 func seedDemo(app *framework.App, mgr *auth.AuthManager) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		ctx = crud.WithServerWrites(ctx)

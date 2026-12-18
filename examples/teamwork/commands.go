@@ -20,15 +20,10 @@ import (
 	ui "github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// Commands are the only writes. Each runs in one App.InTx: it reads its
-// target through the viewer's Reader inside the transaction (a row the
-// viewer cannot read is not found), claims the row's version with a
-// compare-and-set UPDATE (a stale version is a conflict), then writes.
-// CRUD writes report themselves to framework/live; the plain SQL ones
-// call App.Live().Changed.
+// Commands are the only writes: each reads its target through the viewer's Reader inside one
+// App.InTx, claims the row's version with a compare-and-set UPDATE, then writes. CRUD writes
+// report to live themselves; the plain SQL ones call App.Live().Changed.
 
-// statusErr is a refusal with the HTTP status it answers. live mutations
-// read the status through StatusCode.
 type statusErr struct {
 	code int
 	msg  string
@@ -44,10 +39,7 @@ var (
 	errInvalid   = &statusErr{http.StatusBadRequest, "That value is not allowed."}
 )
 
-// setIssueField is the issue-status and issue-priority mutation: it
-// changes the issue's status or priority, whichever field the mutation
-// was registered on, at the version the caller saw. live runs it in a
-// transaction as the caller.
+// setIssueField is the status and priority mutation, at the version the caller saw.
 func setIssueField(ctx context.Context, c live.Change) error {
 	allowed := map[string][]string{"priority": issuePriorities, "status": issueStatuses}[c.Field]
 	if allowed == nil || !slices.Contains(allowed, c.Value) || c.Version == "" {
@@ -66,8 +58,7 @@ func setIssueField(ctx context.Context, c live.Change) error {
 			return errConflict
 		}
 		it := toIssue(row)
-		// The integer version closes the gap between this read and the
-		// write: a transaction that read the same row loses the claim.
+		// The integer version makes a concurrent writer of the same row lose the claim.
 		if err := claim(ctx, tx, "issues", "version", it.ID, it.Version); err != nil {
 			return err
 		}
@@ -77,8 +68,7 @@ func setIssueField(ctx context.Context, c live.Change) error {
 		if c.Field != "status" || c.Value == it.Status {
 			return nil
 		}
-		// A status change moves a card between board columns and can
-		// open or close a blocker of issues in other projects.
+		// A status change moves board cards and can open or close blockers in other projects.
 		if err := bump(ctx, tx, "projects", "board_version", it.ProjectID); err != nil {
 			return err
 		}
@@ -86,10 +76,8 @@ func setIssueField(ctx context.Context, c live.Change) error {
 	})
 }
 
-// touchBlocked tells live data the issues id blocks changed: their
-// blocked indicator counts id while it is open, so each one's project
-// channel is bumped. The links are read unscoped because only channel
-// addresses and opaque record tags leave this function, never a row.
+// touchBlocked bumps the project channels of the issues id blocks. It reads links unscoped:
+// only channel addresses and opaque record tags leave it, never a row.
 func touchBlocked(ctx context.Context, id string) error {
 	links, err := theApp.MustCrudHandler("issue_links").ListAll(ctx, crud.ListOptions{Filters: eq("blocker_id", id), Limit: 200})
 	if err != nil {
@@ -106,9 +94,7 @@ func touchBlocked(ctx context.Context, id string) error {
 	return nil
 }
 
-// moveCard applies a board commit: the destination column's new order,
-// and, for a drop from another column, the moved issue's new status. The
-// board token is the project's board_version.
+// moveCard applies a board commit; the board token is the project's board_version.
 func moveCard(ctx context.Context, projectID, status, moved, boardVersion string, order []string) (newVersion int, err error) {
 	if !slices.Contains(issueStatuses, status) {
 		return 0, errInvalid
@@ -160,8 +146,7 @@ func moveCard(ctx context.Context, projectID, status, moved, boardVersion string
 	return newVersion, err
 }
 
-// changeMembership adds a user to a team or removes one. Only the team's
-// lead may, and only at the team version they read.
+// changeMembership adds or removes a team member; only the lead may, at the version they read.
 func changeMembership(ctx context.Context, teamID, userID, action, teamVersion string) error {
 	if action != "add" && action != "remove" {
 		return errInvalid
@@ -207,8 +192,7 @@ func changeMembership(ctx context.Context, teamID, userID, action, teamVersion s
 		case at < 0:
 			return nil
 		case userID == me:
-			// A lead cannot remove themselves: the team would lose its
-			// only member who can change it.
+			// A lead removing themselves would leave the team with no one who can change it.
 			return errInvalid
 		default:
 			return theApp.MustCrudHandler("team_memberships").DeleteOne(ctx, t.Members[at].MembershipID)
@@ -216,8 +200,7 @@ func changeMembership(ctx context.Context, teamID, userID, action, teamVersion s
 	})
 }
 
-// claim is the version check: it advances table.column for id only when
-// it still holds want. No row means someone else wrote first.
+// claim advances table.column for id only while it still holds want; no row is a lost race.
 func claim(ctx context.Context, tx *sql.Tx, table, column, id string, want int) error {
 	res, err := tx.ExecContext(ctx,
 		fmt.Sprintf(`UPDATE %s SET %s = %s + 1 WHERE id = $1 AND %s = $2`, table, column, column, column), id, want)
@@ -234,7 +217,6 @@ func claim(ctx context.Context, tx *sql.Tx, table, column, id string, want int) 
 	return nil
 }
 
-// bump advances table.column for id unconditionally.
 func bump(ctx context.Context, tx *sql.Tx, table, column, id string) error {
 	_, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET %s = %s + 1 WHERE id = $1`, table, column, column), id)
 	return err
@@ -247,16 +229,9 @@ func notFoundOr(err error) error {
 	return err
 }
 
-// --- HTTP ------------------------------------------------------------
-
-// mountCommands registers the command routes that are not live
-// mutations. Each accepts a JSON body (the runtime's RPC) or a plain
-// form post (no JavaScript); a form post answers 303 to the page it came
-// from. Priority and status go through their live mutations in live.go
-// instead.
+// mountCommands registers the non-live commands. Each takes a JSON body or a plain form post,
+// and a form post answers 303 to the page it came from.
 func mountCommands(app *framework.App) {
-	// Every command needs a signed-in session; a signed-out form post goes
-	// to the picker.
 	r := app.Router().Group("/commands", auth.RequireSession(auth.WithRedirectOnFail("/sign-in")))
 	r.PostFunc("/teams/{id}/members", func(w http.ResponseWriter, req *http.Request) {
 		in, ok := readCommand(w, req)
@@ -266,7 +241,6 @@ func mountCommands(app *framework.App) {
 		err := changeMembership(req.Context(), req.PathValue("id"), in.Get("user_id"), in.Get("action"), in.Get("v"))
 		answer(w, req, in, err)
 	})
-	// The board commit is the sortable list's own urlencoded POST.
 	r.PostFunc("/projects/{id}/board", func(w http.ResponseWriter, req *http.Request) {
 		in, ok := readCommand(w, req)
 		if !ok {
@@ -285,7 +259,6 @@ func mountCommands(app *framework.App) {
 		ui.InvalidateScreens(w, projectPath(req.PathValue("id")))
 		w.WriteHeader(http.StatusNoContent)
 	})
-	// The conflict refresh: one column's fresh rows and token.
 	r.GetFunc("/projects/{id}/board/column", func(w http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 		p, err := readsFor(ctx).project(req.PathValue("id"))
@@ -304,7 +277,6 @@ func mountCommands(app *framework.App) {
 	})
 }
 
-// readCommand reads a JSON or form body into one value set.
 func readCommand(w http.ResponseWriter, req *http.Request) (url.Values, bool) {
 	if handler.IsJSONContentType(req.Header.Get("Content-Type")) {
 		var body map[string]any
@@ -327,9 +299,7 @@ func readCommand(w http.ResponseWriter, req *http.Request) (url.Values, bool) {
 	return req.PostForm, true
 }
 
-// answer finishes a command: JSON callers get a status and the error
-// envelope; a form post goes back to the page it named, with a notice on
-// a conflict so the page can say why nothing changed.
+// answer replies with JSON, or for a form post a 303 back with a conflict notice.
 func answer(w http.ResponseWriter, req *http.Request, in url.Values, err error) {
 	back := handler.SafeRelativePathOr(in.Get("return"), "/")
 	if in.Get("_json") == "" {
@@ -365,7 +335,6 @@ func writeCommandError(w http.ResponseWriter, req *http.Request, err error) {
 	}
 }
 
-// withNotice adds notice=<n> to a same-origin path.
 func withNotice(path, n string) string {
 	u, err := url.Parse(path)
 	if err != nil {
@@ -377,9 +346,7 @@ func withNotice(path, n string) string {
 	return u.String()
 }
 
-// rerank gives each id in order its position as rank, in one UPDATE, and
-// reports the rows that moved to live. Every id must be one of the
-// project's issues.
+// rerank sets each id's rank to its position in one UPDATE; every id must be the project's.
 func rerank(ctx context.Context, tx *sql.Tx, projectID string, order []string, byID map[string]issue) error {
 	var cases strings.Builder
 	var args []any
