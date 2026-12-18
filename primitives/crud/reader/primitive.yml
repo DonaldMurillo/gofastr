@@ -52,9 +52,19 @@ invariants:
       - test: framework/crud.TestCountRelatedSurvivesAwkwardTableNames
       - test: framework/crud.TestPGCountRelatedSurvivesAwkwardTableNames
   - id: reader-checks-every-related-target
-    rule: Under a Reader, ?include= nodes, nested filters and relation counts refuse a target or registered pivot the caller may not read, and reach one whose CRUD routes are off.
+    rule: Under a Reader, ?include= nodes, nested filters and relation counts refuse a target or registered pivot the caller may not read, and one whose CRUD routes are off unless it sets Exposure.ReaderRelations.
     enforced_by:
       - test: framework/crud.TestReaderIncludesAndNestedFiltersCheckTheTarget
+      - test: battery/auth.TestReaderRefusesCRUDOffTargetOnRelations
+      - test: battery/auth.TestReaderRelationsOptInIsReaderOnly
+  - id: reader-refuses-group-mounted
+    rule: App.Reader refuses an entity whose CRUD routes mount through App.GroupEntity, because the group's access and middleware run only on a request; a grouped entity with CRUD off reads.
+    enforced_by:
+      - test: framework.TestAppReaderRefusesGroupMountedEntity
+  - id: reader-relations-needs-crud-off
+    rule: ValidateExposure refuses Exposure.ReaderRelations on an entity whose CRUD routes are on, where it would mean nothing.
+    enforced_by:
+      - test: framework.TestSweepModulesValidateExposureRefusesMCPWithoutCRUD
   - id: reader-projects-only-its-entity
     rule: Reader.ProjectEvent projects through viewEvent only a lifecycle event naming the Reader's entity and version, mounted or not, and refuses every other event; App.ProjectEvent is unchanged.
     enforced_by:
@@ -114,12 +124,33 @@ decisions:
     upholds: [relation-counts-count-readable-rows, relation-counts-probe-targets-by-key, relation-counts-batch]
   - id: reader-reaches-crud-off-relations
     date: 2026-12-16
-    status: accepted
+    status: superseded
+    superseded_by: reader-relations-opt-in
     decision: Under a Reader, relationReachable skips the CRUD-off refusal for reads and keeps the token-scope check; HTTP and plain in-process reads keep refusing CRUD-off targets.
     rejected:
       - option: Keep refusing CRUD-off targets under a Reader.
         why: A headless app turns every entity's routes off, so no include, nested filter or relation count would ever be served.
+  - id: reader-relations-opt-in
+    date: 2026-12-18
+    status: accepted
+    decision: A Reader reaches a CRUD-off entity through a relation only when that entity sets Exposure.ReaderRelations; the token-scope check and the target's own gates still run, and HTTP keeps refusing it. The owner rejected the blanket skip in the PR 1123 review, because battery/auth's users (CRUD off, no Access rule) became readable through any entity's include or nested filter.
+    rejected:
+      - option: Skip the CRUD-off refusal for every Reader read.
+        why: A signed-in caller's Reader on posts, including author, read every user's email and roles.
+      - option: Turn the target's CRUD routes on with Access rules.
+        why: A headless app would then serve HTTP routes it chose not to have.
     upholds: [reader-checks-every-related-target]
+  - id: reader-refuses-group-mounted-entities
+    date: 2026-12-18
+    status: accepted
+    decision: App.Reader errors on an entity whose CRUD routes mount through GroupEntity, rather than reading it without the group's access and middleware, which need an http.Request.
+    rejected:
+      - option: Read it and document that group middleware does not run.
+        why: An admin-only group with no entity-level Access.Read would be readable by any signed-in caller, and live joins build on the Reader.
+      - option: Run the group's middleware against a synthetic request.
+        why: Middleware reads headers, cookies and the response writer, which an in-process read does not have.
+    revisit_if: A route group can declare its access as a predicate on the context instead of HTTP middleware.
+    upholds: [reader-refuses-group-mounted]
   - id: no-relation-count-sort
     date: 2026-12-16
     status: accepted

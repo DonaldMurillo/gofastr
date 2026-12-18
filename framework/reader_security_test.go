@@ -157,3 +157,32 @@ func readHandlersAfter(t *testing.T, app *App, user context.Context, n int) int 
 	app.readHandlers.Range(func(_, _ any) bool { held++; return true })
 	return held
 }
+
+// App.Reader refuses an entity whose CRUD routes mount in a route group,
+// because the group's access and middleware run only on a request; the
+// same entity registered with App.Entity, or grouped with CRUD off, reads.
+func TestAppReaderRefusesGroupMountedEntity(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	off := false
+	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
+	admin := app.Group("/admin")
+	app.GroupEntity(admin, "audit_notes", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "body", Type: schema.String}}}.WithTimestamps(false))
+	app.GroupEntity(admin, "drafts", entity.EntityConfig{
+		Fields:   []schema.Field{{Name: "body", Type: schema.String}},
+		Exposure: &entity.ExposureConfig{CRUD: &off}}.WithTimestamps(false))
+	app.Entity("notes", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "body", Type: schema.String}}}.WithTimestamps(false))
+	if err := AutoMigrate(db, app.Registry); err != nil {
+		t.Fatal(err)
+	}
+	user := handler.SetUser(context.Background(), &a2aTestUser{id: "u-alice"})
+	if _, err := app.Reader(user, "audit_notes"); err == nil {
+		t.Error("SECURITY: App.Reader read an entity whose routes sit behind a route group")
+	}
+	for _, name := range []string{"drafts", "notes"} {
+		if _, err := app.Reader(user, name); err != nil {
+			t.Errorf("App.Reader(%q): %v", name, err)
+		}
+	}
+}

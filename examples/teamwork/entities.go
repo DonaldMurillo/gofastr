@@ -21,6 +21,13 @@ func headless() *entity.ExposureConfig {
 	return &entity.ExposureConfig{CRUD: &off}
 }
 
+// blockerGraph is headless, and lets a Reader count and filter issues by their blockers.
+func blockerGraph() *entity.ExposureConfig {
+	x := headless()
+	x.ReaderRelations = true
+	return x
+}
+
 func registerEntities(app *framework.App) {
 	//gofastr:allow(GOFASTR1901) headless: CRUD and MCP are off, and reads go through the gates below
 	app.Entity("users", framework.EntityConfig{
@@ -84,7 +91,7 @@ func registerEntities(app *framework.App) {
 		},
 		SearchFields: []string{"title"},
 		Indices:      []entity.Index{{Columns: []string{"project_id", "status", "rank"}}},
-		Exposure:     headless(),
+		Exposure:     blockerGraph(),
 	})
 	app.Entity("issue_links", framework.EntityConfig{
 		Fields: []schema.Field{
@@ -92,7 +99,7 @@ func registerEntities(app *framework.App) {
 			{Name: "blocked_id", Type: schema.Relation, To: "issues", Required: true},
 		},
 		Indices:  []entity.Index{{Columns: []string{"blocker_id", "blocked_id"}, Unique: true}, {Columns: []string{"blocked_id"}}},
-		Exposure: headless(),
+		Exposure: blockerGraph(),
 	})
 	registerReadGates(app)
 }
