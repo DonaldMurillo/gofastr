@@ -69,8 +69,10 @@
       if (n) { n.scrollTop = top; n.scrollLeft = left; }
     }
     if (to && !f.isConnected) el.querySelector(to)?.focus({ preventScroll: true });
+    // What the swap brought was rendered just now: the scanners take it
+    // as fresh, so it is not read again.
     const M = NS._moduleScanners || {};
-    M['live-field']?.(el); M['live-value']?.(el); M.live?.(el);
+    M['live-field']?.(el, 1); M['live-value']?.(el, 1); M.live?.(el, 1);
   }
 
   // An edit that ends lets a waiting region in: a key (Escape, or the

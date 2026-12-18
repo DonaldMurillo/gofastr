@@ -252,8 +252,13 @@ func TestRuntimeModule_SSE(t *testing.T) {
 	// followers push targets once that module can name them, replacing
 	// the queued first frame (TestLiveSetChangeIsMakeBeforeBreak,
 	// TestLiveChannelsArePushTargetsOnceLiveCanJoin): 3140 plus 2.
-	if size := ModuleSize("sse"); size > 3142 {
-		t.Errorf("sse module is %d bytes — budget is 3142", size)
+	// A rejoin whose old stream fails before it answers takes over at its
+	// first live frame, and a failed rejoin's retry shares the one retry
+	// timer, so neither throws nor opens a second stream
+	// (TestLiveRejoinTakesOverWhenTheOldStreamFails, 2026-12-17): 3330
+	// plus 2.
+	if size := ModuleSize("sse"); size > 3332 {
+		t.Errorf("sse module is %d bytes — budget is 3332", size)
 	}
 }
 

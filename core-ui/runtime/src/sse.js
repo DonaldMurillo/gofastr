@@ -122,8 +122,17 @@
       } catch { /* ignore malformed SSE frames */ }
     });
     es.addEventListener('live', (e) => {
-      // A rejoined stream's first frame retires the one it replaces.
-      if (es == next) { source.close(); source = es; next = null; rj = 0; }
+      // A rejoined stream's first frame retires the one it replaces, or
+      // takes over from one that failed meanwhile: no reconnect is owed.
+      if (es == next) {
+        source?.close();
+        source = es;
+        next = null;
+        rj = 0;
+        clearTimeout(retryTimer);
+        retryTimer = 0;
+        status.connected || es.onopen();
+      }
       if (!on()) return;
       status.lastEventAt = Date.now();
       live(e, es);
@@ -131,18 +140,19 @@
 
     es.onerror = () => {
       // The error belongs to THIS stream: close it. A rejoin that failed
-      // leaves the open stream and tries again, later each time.
+      // beside the open stream tries again, later each time, on the one
+      // retry timer; with the open one gone too, the page reconnects.
       es.close();
       if (es == next) {
         next = null;
-        rj = Math.min(6e4, rj * 2 || 2e3);
-        setTimeout(rejoin, rj);
-      }
-      if (!on()) return;
+        if (source) return void (retryTimer = setTimeout(rejoin, rj = Math.min(6e4, rj * 2 || 2e3)));
+      } else if (!on()) return;
       status.connected = false;
       status.retryCount++;
       emit();
       source = null;
+      // A rejoin still opening takes over when it answers.
+      if (next) return;
       // After repeated failures the cause is more likely a dead token
       // than a flapping network, attempt a re-mint (throttled to every
       // other failure past the 2nd, so a genuine outage doesn't hammer
@@ -151,6 +161,7 @@
       // blocked on the re-mint (a hung fetch must not stall recovery).
       if (status.retryCount >= 2 && status.retryCount % 2 === 0) remintSession();
       const retryCeiling = Math.min(60000, 3000 * 2 ** Math.min(status.retryCount - 1, 5));
+      clearTimeout(retryTimer);
       retryTimer = setTimeout(connect, Math.round(retryCeiling * (0.5 + Math.random() / 2)));
     };
     return es;
@@ -158,17 +169,21 @@
 
   function connect() {
     // One stream at a time: a connect while one is open (a rescan
-    // racing the retry timer) must not orphan the open one.
-    if (source) return;
+    // racing the retry timer), or while a rejoin that will take over is
+    // opening, must not orphan it.
+    if (source || next) return;
     clearTimeout(retryTimer);
     retryTimer = 0;
     source = open();
   }
 
   // rejoin opens the stream for what the page now follows beside the
-  // open one; with none open, demand decides.
+  // open one, in place of a rejoin waiting to try again; with none open,
+  // demand decides.
   function rejoin() {
     if (!source) return demand();
+    clearTimeout(retryTimer);
+    retryTimer = 0;
     next?.close();
     next = open(1);
   }
