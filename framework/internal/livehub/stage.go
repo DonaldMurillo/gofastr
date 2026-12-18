@@ -270,16 +270,19 @@ func utoa(n uint64) string { return fmt.Sprint(n) }
 // MaxStagedPerTx specific changes, past which their entity goes wide;
 // at most MaxWideEntities wide entities in a group, past which the group
 // resets its tenant; and at most MaxEnvelope bytes, past which every
-// group resets, and when the resets alone pass it the batch is one reset
-// of every tenant. A savepoint's batch merges into its parent's when the
-// savepoint is released, under the same bounds, and is dropped with its
-// queue on a rollback; the outermost batch goes out after the commit.
+// group resets keeping its checks, then each tenant's checks become a
+// check of that whole tenant, and only when those resets do not fit
+// either is the batch one reset of every tenant. A savepoint's batch
+// merges into its parent's when the savepoint is released, under the
+// same bounds, and is dropped with its queue on a rollback; the
+// outermost batch goes out after the commit.
 type batch struct {
 	mu       sync.Mutex
 	groups   []*group
 	specific int
 	size     int  // bytes the groups take in the envelope, counted high
 	over     bool // size passed envelopeRoom: every group is a reset
+	whole    bool // the resets did not fit: every check is of a whole tenant
 	receipts []*Receipt
 	done     bool   // the batch went out; later changes go at once
 	into     *batch // the parent batch a released savepoint merged into
@@ -331,29 +334,47 @@ func (b *batch) groupLocked(t string) *group {
 	return g
 }
 
-// growLocked counts n more bytes of the groups. Past envelopeRoom every
-// group resets; when the resets alone pass it, the batch becomes one
-// reset of every tenant.
+// growLocked counts n more bytes of the groups. Past envelopeRoom it
+// takes one step at a time, the next only when the last did not fit:
+// every group resets and keeps its checks; each tenant's checks become
+// one check of that whole tenant; the batch becomes one reset of every
+// tenant. So a tenant's long check list resets that tenant alone.
 func (b *batch) growLocked(n int) {
 	b.size += n
 	if b.size <= envelopeRoom {
 		return
 	}
 	if !b.over {
-		b.over, b.size = true, 0
-		for _, g := range b.groups {
-			b.resetLocked(g)
-			b.size += groupSize(g)
-		}
+		b.over = true
+		b.refitLocked(func(g *group) { b.resetLocked(g) })
 		if b.size <= envelopeRoom {
 			return
 		}
 	}
-	all := &group{R: true, A: true}
-	if slices.ContainsFunc(b.groups, func(g *group) bool { return g.Check != nil }) {
-		all.Check = &wireCheck{All: true}
+	if !b.whole {
+		b.whole = true
+		b.refitLocked(func(g *group) { g.Check = wholeTenantCheck(g.Check) })
+		if b.size <= envelopeRoom {
+			return
+		}
 	}
-	b.groups, b.specific, b.size = []*group{all}, 0, groupSize(all)
+	b.everyTenantLocked()
+}
+
+// refitLocked applies step to every group and counts the groups again.
+func (b *batch) refitLocked(step func(*group)) {
+	b.size = 0
+	for _, g := range b.groups {
+		step(g)
+		b.size += groupSize(g)
+	}
+}
+
+// everyTenantLocked makes the batch, with more, one reset of every
+// tenant, which keeps any check as a check of every stream.
+func (b *batch) everyTenantLocked(more ...*group) {
+	b.groups = resetEverything(append(b.groups, more...))
+	b.over, b.whole, b.specific, b.size = true, true, 0, groupSize(b.groups[0])
 }
 
 // groupSize is the bytes g takes in the envelope while it names nothing
@@ -410,11 +431,16 @@ func (b *batch) addLocked(it staged) {
 	}
 }
 
+// mergeCheck adds c to g's check. A check of the whole tenant covers
+// every user and address, so it lists none.
 func mergeCheck(g *group, c *wireCheck) {
 	if g.Check == nil {
 		g.Check = &wireCheck{}
 	}
-	g.Check.All = g.Check.All || c.All
+	if g.Check.All = g.Check.All || c.All; g.Check.All {
+		g.Check.Users, g.Check.Addrs = nil, nil
+		return
+	}
 	for _, u := range c.Users {
 		if !slices.Contains(g.Check.Users, u) {
 			g.Check.Users = append(g.Check.Users, u)
@@ -454,17 +480,33 @@ func (b *batch) widenLocked(g *group, entity string) {
 // nothing else but the checks staged on it.
 func (b *batch) resetLocked(g *group) {
 	b.specific -= len(g.C)
-	*g = group{T: g.T, R: true, A: g.A, Check: g.Check}
+	*g = *resetOf(g)
 }
 
-// keepCheckLocked stages check c on g, a reset: the one reset of every
-// tenant keeps it as a check of every stream.
+// resetOf is g as a reset of its tenant, or of every tenant, that keeps
+// g's checks and sends nothing else.
+func resetOf(g *group) *group {
+	return &group{T: g.T, R: true, A: g.A, Check: g.Check}
+}
+
+// wholeTenantCheck is c as one check of every stream of its group's
+// tenant, nil when c is.
+func wholeTenantCheck(c *wireCheck) *wireCheck {
+	if c == nil {
+		return nil
+	}
+	return &wireCheck{All: true}
+}
+
+// keepCheckLocked stages check c on g, a reset: once the resets' checks
+// did not fit, as a check of g's whole tenant, and in the one reset of
+// every tenant as a check of every stream.
 func (b *batch) keepCheckLocked(g *group, c *wireCheck) {
 	if c == nil {
 		return
 	}
-	if g.A {
-		c = &wireCheck{All: true}
+	if g.A || b.whole {
+		c = wholeTenantCheck(c)
 	}
 	before := checkSize(g.Check)
 	mergeCheck(g, c)
@@ -476,7 +518,7 @@ func (b *batch) drain(into *batch) ([]*group, []*Receipt) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	groups, receipts := b.groups, b.receipts
-	b.groups, b.receipts, b.specific, b.size, b.over = nil, nil, 0, 0, false
+	b.groups, b.receipts, b.specific, b.size, b.over, b.whole = nil, nil, 0, 0, false, false
 	if into != nil {
 		b.into = into
 	} else {
@@ -486,7 +528,9 @@ func (b *batch) drain(into *batch) ([]*group, []*Receipt) {
 }
 
 // absorb takes a released savepoint's groups, reporting false when the
-// batch already went out.
+// batch already went out. A savepoint that became the one reset of every
+// tenant makes the batch that too, keeping every check as a check of
+// every stream.
 func (b *batch) absorb(groups []*group, receipts []*Receipt) bool {
 	b.mu.Lock()
 	if p := b.into; p != nil {
@@ -501,26 +545,35 @@ func (b *batch) absorb(groups []*group, receipts []*Receipt) bool {
 		b.receiptLocked(rc)
 	}
 	for _, sg := range groups {
-		g := b.groupLocked(sg.T)
-		if sg.R {
-			b.resetLocked(g)
+		switch {
+		case sg.A:
+			b.everyTenantLocked(sg)
+		case sg.R:
+			b.resetLocked(b.groupLocked(sg.T))
 			b.keepCheckLocked(b.groupLocked(sg.T), sg.Check)
-			continue
-		}
-		for _, e := range sg.W {
-			b.widenLocked(g, e)
-		}
-		for i := range sg.C {
-			b.addLocked(staged{tenant: sg.T, change: &sg.C[i]})
-		}
-		for i := range sg.B {
-			b.addLocked(staged{tenant: sg.T, bump: &sg.B[i]})
-		}
-		if sg.Check != nil {
-			b.addLocked(staged{tenant: sg.T, check: sg.Check})
+		default:
+			b.mergeLocked(sg)
 		}
 	}
 	return true
+}
+
+// mergeLocked adds a released savepoint's group sg, which is no reset,
+// to the batch under its bounds.
+func (b *batch) mergeLocked(sg *group) {
+	g := b.groupLocked(sg.T)
+	for _, e := range sg.W {
+		b.widenLocked(g, e)
+	}
+	for i := range sg.C {
+		b.addLocked(staged{tenant: sg.T, change: &sg.C[i]})
+	}
+	for i := range sg.B {
+		b.addLocked(staged{tenant: sg.T, bump: &sg.B[i]})
+	}
+	if sg.Check != nil {
+		b.addLocked(staged{tenant: sg.T, check: sg.Check})
+	}
 }
 
 // stage puts items on ctx's commit queue, or sends them at once outside

@@ -546,3 +546,79 @@ func TestReleasedWideEntitiesCountTowardTheEnvelope(t *testing.T) {
 		t.Fatalf("groups %+v, want t1 reset", b.groups)
 	}
 }
+
+// A savepoint that became the one reset of every tenant stays that once
+// it releases into its parent, with its check kept as a check of every
+// stream: a stream in a tenant the parent never wrote gets an explicit
+// recheck, then a reset.
+func TestEveryTenantResetSurvivesTheSavepointRelease(t *testing.T) {
+	h, _ := projectHub(t, nil)
+	acme := inTenant(asUser("u1"), "acme")
+	_, mb, _ := admit(t, h, acme, "project/1")
+	ctx, q := db.WithTxQueue(context.Background(), sqliteTx(t))
+	h.Changed(inTenant(ctx, "other"), "issues", "1", nil)
+	inSavepoint(t, ctx, true, func(ctx context.Context) {
+		if err := h.RecheckUser(inTenant(ctx, "acme"), "u1"); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 6000 {
+			h.Changed(inTenant(ctx, fmt.Sprintf("t%04d", i)), "issues", "1", nil)
+		}
+	})
+	b := h.batchOn(mustQueue(t, ctx))
+	if len(b.groups) != 1 || !b.groups[0].A || b.groups[0].Check == nil || !b.groups[0].Check.All {
+		t.Fatalf("the parent turned the savepoint's reset of every tenant into %d groups, first %+v", len(b.groups), b.groups[0])
+	}
+	q.RunAfterCommit()
+	if !explicitBeforeReset(mb.takeChecks()) {
+		t.Fatal("a stream in a tenant the savepoint checked got no explicit check before the reset")
+	}
+}
+
+// A commit whose checks of one tenant pass the envelope bound checks
+// and resets that tenant only, in the batch and on the lane: the check
+// list becomes a check of every stream of the tenant, and a stream in
+// another tenant gets no check at all.
+func TestManyChecksInOneTenantStayInIt(t *testing.T) {
+	h, c := projectHub(t, nil)
+	_, in, _ := admit(t, h, inTenant(asUser("u1"), "t1"), "project/1")
+	_, out, _ := admit(t, h, inTenant(asUser("u2"), "t2"), "project/1")
+	ctx, q := db.WithTxQueue(context.Background(), sqliteTx(t))
+	for i := range 6000 {
+		if err := h.RecheckAddress(inTenant(ctx, "t1"), c, map[string]string{"id": itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := h.batchOn(mustQueue(t, ctx))
+	checkWholeTenant(t, "the batch", b.groups)
+	q.RunAfterCommit()
+	if !explicitBeforeReset(in.takeChecks()) {
+		t.Fatal("the checked tenant's stream got no explicit check before its reset")
+	}
+	if got := out.takeChecks(); len(got) != 0 {
+		t.Fatalf("a stream in another tenant got checks %+v", got)
+	}
+	g := &group{T: "t1", Check: &wireCheck{}}
+	for i := range 6000 {
+		g.Check.Addrs = append(g.Check.Addrs, fmt.Sprintf("project/%d", i))
+	}
+	body, err := fitEnvelope(envelope{Ver: envelopeVersion, Seq: 1, Commit: "x", By: []*group{g}})
+	var env envelope
+	if err != nil || len(body) > MaxEnvelope || json.Unmarshal(body, &env) != nil {
+		t.Fatalf("the lane carried %d bytes, want at most %d: %v", len(body), MaxEnvelope, err)
+	}
+	checkWholeTenant(t, "the lane", env.By)
+}
+
+// checkWholeTenant fails t unless groups are one reset of t1 with a
+// check of every stream of t1.
+func checkWholeTenant(t *testing.T, where string, groups []*group) {
+	t.Helper()
+	if len(groups) != 1 {
+		t.Fatalf("%s: %d groups, want t1's", where, len(groups))
+	}
+	g := groups[0]
+	if g.T != "t1" || !g.R || g.A || g.Check == nil || !g.Check.All {
+		t.Fatalf("%s: group %q reset %v every tenant %v check %+v, want a reset of t1 checking all of it", where, g.T, g.R, g.A, g.Check)
+	}
+}

@@ -665,7 +665,7 @@ your user.
 | Values in one sync | 64 | The browser module reads the rest in the next sync. |
 | Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A released savepoint's changes join its parent's under the same bound; a rolled-back savepoint counts for nothing. |
 | Entities one transaction sends entity-wide | 64 | Every stream of the tenant re-reads everything. |
-| Envelope sent per transaction | 64 KiB as encoded | Every stream of the groups it names re-reads everything; when even that list does not fit, every stream of every tenant does. |
+| Envelope sent per transaction | 64 KiB as encoded | Every stream of the tenants it names re-reads everything, after the rechecks the transaction asked for. If those rechecks still do not fit, each tenant's become a recheck of every stream of that tenant, and other tenants see none. Only when one reset per tenant does not fit does every stream of every tenant recheck and re-read. |
 | Record tags per address per flush | 32 | The bump names no record. |
 | Commit ids per address per flush | 8 | The bump names no commit, so it is never skipped as a duplicate. |
 | Live work pending in one stream's mailbox | 256 addresses, 64 patches, 16 KiB | One reset frame. |
@@ -753,6 +753,25 @@ Descriptors and record tags are keyed from the app secret, so a page
 rendered on one replica syncs on any other; set `GOFASTR_SECRET` on every
 replica. Without a secret a single replica uses a per-boot key, and a
 restart makes open pages re-read from scratch.
+
+### Rolling deploys
+
+Live data travels on its own fanout topic, `gofastr.live`, which releases
+without live data never publish on or subscribe to. So during a deploy
+that adds live data, the old replicas and the new ones ignore each
+other's live traffic. A page whose stream lands on an old replica gets no
+live frames. When it reconnects to a new replica, the stream's first frame
+makes the page re-read every region, field and value it holds, so it
+catches up on what it missed.
+
+Builds of the live lane from before 2026-12-18 read the reset of every
+tenant, which a transaction too large for one envelope sends, as a reset
+of the empty tenant only. In a deploy that mixes such a build with a newer
+one, streams of other tenants on the old replicas miss that reset and its
+rechecks. Their joins run again at the next background recheck, and what
+they show stays stale until a later change bumps it. The envelope version
+stayed at 2 because a new version would make each side drop every commit
+of the other.
 
 ## Security
 

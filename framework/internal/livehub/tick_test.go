@@ -247,3 +247,29 @@ func TestTickAnswerFromBeforeACheckIsNotReused(t *testing.T) {
 		t.Fatalf("the second stream kept project/1 on an answer from before the check: clears %v", got)
 	}
 }
+
+// A stream that closes while its periodic recheck is under way never
+// waits in the budget's line: the stream closes right after the recheck
+// listed its memberships, with its user's share spent, and the line is
+// empty once the recheck returns.
+func TestClosedStreamNeverWaitsForTheBudget(t *testing.T) {
+	h, _ := clockedHub(t)
+	u1 := asUser("u1")
+	if !fullStream(t, h, u1).tick() || !fullStream(t, h, u1).tick() {
+		t.Fatal("a user's first two full streams did not fit its share")
+	}
+	late := fullStream(t, h, u1)
+	h.rechecking = func(s *stream) {
+		if s == late.s {
+			s.Close()
+		}
+	}
+	if late.tick() {
+		t.Fatal("a stream past its user's share was not put off")
+	}
+	h.ticks.mu.Lock()
+	defer h.ticks.mu.Unlock()
+	if w := h.ticks.waitOf(late.s); w != nil {
+		t.Fatalf("a closed stream waits in the budget's line for %d joins", w.need)
+	}
+}

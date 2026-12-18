@@ -216,16 +216,24 @@ func (s *stream) Recheck(ctx context.Context, addrs []string, tick bool) bool {
 		return true
 	}
 	list := s.recheckListLocked(addrs)
+	// The budget takes s under mu, as Close drops it from the budget under
+	// mu, so a closed stream never waits in the budget's line.
+	putOff := tick && len(list) > 0 && !h.ticks.take(h.now(), s, len(list))
 	h.mu.Unlock()
-	if len(list) == 0 {
-		return true
+	if h.rechecking != nil {
+		h.rechecking(s)
 	}
-	if tick && !h.ticks.take(h.now(), s, len(list)) {
-		return false
+	if putOff || len(list) == 0 {
+		return !putOff
 	}
 	ctx, cancel := context.WithTimeout(ctx, recheckWait)
 	defer cancel()
+	// Once ctx ends no join runs: the memberships not reached keep audience
+	// "" and are dropped as denied, as joinAll denies them.
 	for _, c := range list {
+		if ctx.Err() != nil {
+			break
+		}
 		c.aud = h.join(ctx, c.m.ch, c.m.params)
 	}
 	h.mu.Lock()
