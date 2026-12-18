@@ -48,7 +48,7 @@ On Apple Silicon (`darwin/arm64`, Go 1.27.5, `CGO_ENABLED=0 go build -ldflags="-
 
 ## The trade-offs
 
-Writing interfaces in Go means you can’t drop in most components built for JavaScript frameworks. You can [register your own JavaScript behavior](runtime-contract.md#registered-behaviours) for a component—the same mechanism that loads the interactive slider, stepper and date picker modules on demand. For a larger feature like an interactive map, you can [build a sandboxed UI plugin](plugin-platform.md#building-a-custom-ui-plugin). The plugin platform is experimental.
+Writing interfaces in Go means you can’t drop in most components built for JavaScript frameworks. You can [register your own JavaScript behavior](runtime-contract.md#registered-behaviours) for a component—the same mechanism that loads the interactive slider, stepper and date picker modules on demand. For a larger client-side widget like a rich-text or diagram editor, you can [build a UI plugin](plugin-platform.md#building-a-custom-ui-plugin) (most run in opaque-origin sandboxed iframes, while a few like maps opt into trusted host-page mounting). The plugin platform is experimental.
 
 If most of your application runs in the browser, a dedicated frontend framework may be a better fit.
 
