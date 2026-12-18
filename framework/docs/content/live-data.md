@@ -449,7 +449,11 @@ permission changes later, run the joins again:
 - `lv.Recheck(ctx, userID)` and `channel.Recheck(ctx, p)` cover a change
   the code knows about, such as a project made private.
 - Every replica also rechecks its streams in the background, at most 256
-  joins a minute, sharing one answer per tenant, user and address.
+  joins a minute per tenant: 128 for one signed-in user's streams and
+  64 for all of the tenant's anonymous streams together. A stream past
+  its share goes first the next minute. Each stream runs its own joins;
+  no answer is shared between streams. The three calls above never count
+  against this budget.
 
 An address that is now denied leaves the stream, and the page gets a
 clear frame before any later bump. It empties every region that follows
@@ -636,7 +640,8 @@ your user.
 |---|---|---|
 | Addresses one stream joins | 64, each at most 256 bytes, `j` at most 4 KiB | The browser module joins the first 64 that fit and lists the rest as skipped; the server refuses a `j` past the bounds before the stream takes a seat. |
 | Join time at admission | 2 seconds | The addresses still waiting are denied. |
-| Background rechecks | 256 joins per replica per minute, 4096 shared answers | The rest wait for the next minute. |
+| Background rechecks | Per replica per minute, 256 joins per tenant, of them 128 per signed-in user and 64 for all anonymous streams; 256 tenants and 4096 users with a share of their own | The rest wait, and the streams that waited go first the next minute. Past the table bounds, the remaining tenants share one more share, and so do the remaining users. |
+| Joins named by one client's stream requests | 2048 at once, refilled at 256 a second, per client (the signed-in user, else the address); 4096 clients with a rate of their own | The stream answers 429 before it takes a seat, and the page reconnects later. Past 4096 clients the rest share one rate. |
 | Regions in one sync | 256 | The browser module sends the rest in the next sync; the server answers 413. |
 | Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync; the server answers 413 to a sync that lists more. |
 | Records of one entity held in one sync | 1000, `filter.MaxINListEntries` | The server answers 413. The browser module sends at most 256 per entity. |
@@ -731,6 +736,33 @@ Descriptors and record tags are keyed from the app secret, so a page
 rendered on one replica syncs on any other; set `GOFASTR_SECRET` on every
 replica. Without a secret a single replica uses a per-boot key, and a
 restart makes open pages re-read from scratch.
+
+## Security
+
+The join is the one gate. A stream, a region render, a sync and a write's
+receipt each run it as the viewer before they hand over anything about an
+address. A refused address, an unknown one and one whose join failed look
+the same on the wire.
+
+A stream's admission stops running joins once its 2 seconds are up or
+the client hangs up. Before a stream takes a seat, the addresses it asks
+for are charged to its client, the signed-in user or else the caller's
+address: 2048 joins at once, then 256 a second. A client past that gets
+429 and the page reconnects later. One page with many regions stays far
+below it.
+
+The background recheck has a budget per tenant and, inside it, per
+signed-in user, with one small share for all anonymous streams of a
+tenant. One user, or a crowd of anonymous streams, cannot use up the
+rechecks of another user or another tenant, and a stream the budget put
+off goes first the next minute. `Recheck`, `Channel.Recheck` and
+`RecheckOn` never wait for this budget, and a commit big enough to reset
+its tenant still runs them first.
+
+A join runs on each stream's own request context, and no answer is shared
+between streams, not even two of one user's. So a join may depend on the
+request's session, such as a token's scopes or a step-up the session
+passed, and not only on the user id.
 
 ## Common mistakes
 

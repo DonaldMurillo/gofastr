@@ -45,8 +45,8 @@ func (m *Manager) ServeSSEWithPresence(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	hooks := m.liveHooks.Load()
-	if hooks != nil && hooks.Check != nil && hooks.Check(r.URL.Query()) != nil {
-		i18n.HTTPError(w, r, http.StatusBadRequest, reasonLiveQuery)
+	client := m.ClientKey(r, identity)
+	if !m.liveQueryAllowed(w, r, hooks, client) {
 		return
 	}
 
@@ -54,7 +54,7 @@ func (m *Manager) ServeSSEWithPresence(w http.ResponseWriter, r *http.Request, i
 
 	topics := m.admitTopics(r.Context(), pt)
 
-	mb, cancel, err := m.connect(sessionID, m.ClientKey(r, identity))
+	mb, cancel, err := m.connect(sessionID, client)
 	if err != nil {
 		m.refuseStream(w, r, err)
 		return
@@ -89,6 +89,26 @@ func (m *Manager) ServeSSEWithPresence(w http.ResponseWriter, r *http.Request, i
 		}
 	}()
 	s.run(streamCtx)
+}
+
+// liveQueryAllowed refuses, before the stream takes a seat, a malformed
+// live query with 400 and one past its client's join rate with 429.
+func (m *Manager) liveQueryAllowed(w http.ResponseWriter, r *http.Request, hooks *liveseam.Hooks, client string) bool {
+	if hooks == nil {
+		return true
+	}
+	q := r.URL.Query()
+	if hooks.Check != nil && hooks.Check(q) != nil {
+		i18n.HTTPError(w, r, http.StatusBadRequest, reasonLiveQuery)
+		return false
+	}
+	if hooks.Limit != nil {
+		if err := hooks.Limit(client, q); err != nil {
+			m.refuseStream(w, r, err)
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Manager) refuseStream(w http.ResponseWriter, r *http.Request, err error) {

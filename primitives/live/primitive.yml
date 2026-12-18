@@ -38,7 +38,7 @@ invariants:
       - test: framework/internal/livehub.TestSyncRendersOnlyWhatTheJoinAdmits
       - test: framework/internal/livehub.TestSyncReadsHeldRecordsAsTheViewer
   - id: lost-access-clears-at-once
-    rule: Recheck, RecheckOn and the periodic tick run the joins of the streams they cover again; an address now denied leaves the stream's indexes and its clear frame goes out before any later bump, so the page empties what follows it at once; a relabel, an audience that changed, clears the address too and asks the page to rejoin. The periodic recheck spends at most 256 joins per minute on a replica, shares one answer per tenant, user and address in a cache of at most 4096 answers, and a recheck that is past its budget retries after 5 seconds.
+    rule: Recheck, RecheckOn and the periodic tick run the joins of the streams they cover again; an address now denied leaves the stream's indexes and its clear frame goes out before any later bump, so the page empties what follows it at once; a relabel, an audience that changed, clears the address too and asks the page to rejoin. The periodic recheck spends the tick budget (tick-budget-is-fair), and a recheck that is past its share retries after 5 seconds.
     enforced_by:
       - test: framework/internal/livehub.TestRecheckClearsWhatIsNowDenied
       - test: framework/internal/livehub.TestRelabelClearsAndAsksForARecheck
@@ -46,9 +46,36 @@ invariants:
       - test: framework/internal/livehub.TestRecheckOnRechecksTheUsersItNames
       - test: framework/internal/livehub.TestExplicitRechecks
       - test: framework/internal/livehub.TestTickRecheckStaysInsideTheBudget
-      - test: framework/internal/livehub.TestTickRecheckSharesAnswersPerUser
-      - test: framework/internal/livehub.TestTickCacheIsBounded
+      - test: framework/internal/livehub.TestTickRecheckSharesNoAnswers
+      - test: framework/internal/livehub.TestTickBudgetTablesAreBounded
       - test: framework/internal/livehub.TestModelMembershipsTrackPermissions
+  - id: tick-budget-is-fair
+    rule: The periodic recheck and a reset's recheck spend a join budget per minute on each replica, 256 joins per tenant, of which at most 128 go to one signed-in user's streams and 64 to all anonymous streams of the tenant together, so one tenant or user never spends another's share; at most 256 tenants and 4096 users hold a share of their own, the rest share one more tenant share and one more user share. A stream the budget put off waits in line, at most 1024 streams and 2 per user or per tenant's anonymous streams, and the next minute grants the waiting streams their joins first, in order, before any other stream's; a grant its stream does not spend in that minute lapses, and closing a stream gives its grant back.
+    enforced_by:
+      - test: framework/internal/livehub.TestTickBudgetIsFairPerTenantAndPrincipal
+      - test: framework/internal/livehub.TestTickBudgetRotatesAcrossStreams
+      - test: framework/internal/livehub.TestTickRecheckStaysInsideTheBudget
+      - test: framework/internal/livehub.TestTickBudgetTablesAreBounded
+  - id: explicit-checks-skip-the-budget
+    rule: Live.Recheck, Channel.Recheck and RecheckOn never spend the tick budget, alone or merged with a reset check in a stream's mailbox. A commit that passes a bound and resets its tenant keeps the checks it staged, before and after the reset, in the batch, on the lane when it refits the envelope and on every replica, and they run outside the budget before the reset; the one reset of every tenant keeps them as a check of every stream.
+    enforced_by:
+      - test: framework/internal/livehub.TestExplicitChecksSpendNoTickBudget
+      - test: framework/internal/livehub.TestResetKeepsTheExplicitChecks
+      - test: framework/internal/livehub.TestEveryTenantResetKeepsItsChecks
+      - test: core-ui/island.TestMailboxExplicitCheckBesideAResetSpendsNoBudget
+  - id: no-join-answer-crosses-streams
+    rule: Each stream's recheck runs its own joins on its own refreshed request context; no answer is shared between streams, not even two of one user's, because no session or token identity reaches the hub and two sessions of one user may hold different rights. So a join may depend on the request's session, and an answer a join fetched before a check can never answer a recheck that runs after it.
+    enforced_by:
+      - test: framework/internal/livehub.TestTickRecheckSharesNoAnswers
+      - test: framework/internal/livehub.TestTickAnswerFromBeforeACheckIsNotReused
+  - id: admission-work-is-bounded
+    rule: Admission runs no join once its context ends, the 2 second deadline or a client that hung up, and denies the addresses it did not reach; a stream that closed during admission stops it at once instead of running its joins again. Before a stream takes a seat, the joins its j parameter names are charged to the request's ClientKey, at most 2048 at once and 256 a second after that; a request past it is refused with 429. At most 4096 clients hold a rate of their own, a client whose rate refilled leaves the table when it is full, and the clients past it share one more rate.
+    enforced_by:
+      - test: framework/internal/livehub.TestAdmissionStopsOnceItsContextEnds
+      - test: framework/internal/livehub.TestAdmissionStopsWhenTheStreamCloses
+      - test: framework/internal/livehub.TestAdmissionJoinsAreRateLimitedPerClient
+      - test: framework/internal/livehub.TestAdmissionRateTableIsBounded
+      - test: core-ui/island.TestLiveJoinsPastTheClientRateAreRefused
   - id: stream-keeps-its-admission-identity
     rule: Before each flush, heartbeat and recheck a stream compares the viewer and tenant of the refreshed request context with the pair admission ran as and closes on any difference, so no live frame reaches a viewer or tenant admission did not run as; a panicking identity check closes the stream.
     enforced_by:

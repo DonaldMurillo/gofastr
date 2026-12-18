@@ -329,8 +329,8 @@ func TestRecheckCoversOnlyItsAddresses(t *testing.T) {
 	}
 }
 
-// The periodic recheck spends at most tickBudgetMax joins per window on
-// one replica: past it, it checks nothing and reports false, until the
+// The periodic recheck spends at most tickBudgetMax joins per window for
+// one tenant: past it, it checks nothing and reports false, until the
 // window rolls.
 func TestTickRecheckStaysInsideTheBudget(t *testing.T) {
 	h := newTestHub(newMemStore())
@@ -344,8 +344,8 @@ func TestTickRecheckStaysInsideTheBudget(t *testing.T) {
 	s, _, _ := admit(t, h, asUser(""), "project/1", "project/2")
 	calls.Store(0)
 	h.ticks.mu.Lock()
-	h.ticks.roll(now)
-	h.ticks.spent = tickBudgetMax - 1
+	h.ticks.rollLocked(now)
+	h.ticks.tenants.add("", tickBudgetMax-1, tickTenantsMax)
 	h.ticks.mu.Unlock()
 	if s.Recheck(asUser(""), nil, true) || calls.Load() != 0 {
 		t.Fatalf("a tick past the budget ran %d joins", calls.Load())
@@ -359,10 +359,11 @@ func TestTickRecheckStaysInsideTheBudget(t *testing.T) {
 	}
 }
 
-// Within a window the periodic recheck shares one signed-in user's
-// answers across their streams; anonymous streams share nothing, and a
-// check forgets every shared answer.
-func TestTickRecheckSharesAnswersPerUser(t *testing.T) {
+// The periodic recheck shares no answer between streams, not even two
+// of one signed-in user's: no session identity reaches the hub, and two
+// sessions of one user may hold different rights. Each stream runs its
+// own joins, before and after a check.
+func TestTickRecheckSharesNoAnswers(t *testing.T) {
 	h := newTestHub(newMemStore())
 	var calls atomic.Int32
 	testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
@@ -376,31 +377,48 @@ func TestTickRecheckSharesAnswersPerUser(t *testing.T) {
 	calls.Store(0)
 	a.Recheck(asUser("u1"), nil, true)
 	b.Recheck(asUser("u1"), nil, true)
-	if calls.Load() != 1 {
-		t.Fatalf("two streams of one user ran %d joins, want 1", calls.Load())
+	if calls.Load() != 2 {
+		t.Fatalf("two streams of one user ran %d joins, want 2", calls.Load())
 	}
 	x.Recheck(asUser(""), nil, true)
 	y.Recheck(asUser(""), nil, true)
-	if calls.Load() != 3 {
-		t.Fatalf("two anonymous streams shared an answer: %d joins in all, want 3", calls.Load())
+	if calls.Load() != 4 {
+		t.Fatalf("two anonymous streams shared an answer: %d joins in all, want 4", calls.Load())
 	}
 	if err := h.RecheckUser(context.Background(), "u2"); err != nil {
 		t.Fatal(err)
 	}
 	a.Recheck(asUser("u1"), nil, true)
-	if calls.Load() != 4 {
-		t.Fatal("a check left the shared answers in place")
+	if calls.Load() != 5 {
+		t.Fatalf("a tick after a check ran %d joins in all, want 5", calls.Load())
 	}
 }
 
-// The shared answers are bounded.
-func TestTickCacheIsBounded(t *testing.T) {
+// The tick budget's tables are bounded: the tenants and users with a
+// share of their own, the streams waiting their turn, and the streams of
+// one principal among them.
+func TestTickBudgetTablesAreBounded(t *testing.T) {
 	var b tickBudget
 	now := time.Unix(1000, 0)
-	for i := range tickCacheMax + 10 {
-		b.store(now, "", "u", fmt.Sprint(i), "member")
+	for i := range tickPrincipalsMax + 10 {
+		b.take(now, &stream{tenant: fmt.Sprint("t", i%(tickTenantsMax+10)), user: fmt.Sprint("u", i)}, 1)
 	}
-	if len(b.cache) != tickCacheMax {
-		t.Fatalf("cache holds %d answers, bound %d", len(b.cache), tickCacheMax)
+	if len(b.tenants.spent) != tickTenantsMax || len(b.principals.spent) != tickPrincipalsMax {
+		t.Fatalf("%d tenants and %d users hold a share, bounds %d and %d", len(b.tenants.spent), len(b.principals.spent), tickTenantsMax, tickPrincipalsMax)
+	}
+	var w tickBudget
+	w.take(now, &stream{user: "a"}, tickPrincipalShare)
+	w.take(now, &stream{user: "b"}, tickPrincipalShare)
+	for range tickWaitPerPrincipal + 1 {
+		w.take(now, &stream{user: "p"}, 1)
+	}
+	if len(w.waiting) != tickWaitPerPrincipal {
+		t.Fatalf("one user has %d streams waiting, bound %d", len(w.waiting), tickWaitPerPrincipal)
+	}
+	for i := range tickWaitMax + 10 {
+		w.take(now, &stream{user: fmt.Sprint("w", i)}, 1)
+	}
+	if len(w.waiting) != tickWaitMax {
+		t.Fatalf("%d streams wait, bound %d", len(w.waiting), tickWaitMax)
 	}
 }

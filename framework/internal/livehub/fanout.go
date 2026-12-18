@@ -125,13 +125,18 @@ func fitEnvelope(env envelope) ([]byte, error) {
 func resetGroups(groups []*group) []*group {
 	out := make([]*group, len(groups))
 	for i, g := range groups {
-		out[i] = &group{T: g.T, R: true, A: g.A}
+		out[i] = &group{T: g.T, R: true, A: g.A, Check: g.Check}
 	}
 	return out
 }
 
-func resetEverything([]*group) []*group {
-	return []*group{{R: true, A: true}}
+// resetEverything keeps the checks of groups as a check of every stream.
+func resetEverything(groups []*group) []*group {
+	all := &group{R: true, A: true}
+	if slices.ContainsFunc(groups, func(g *group) bool { return g.Check != nil }) {
+		all.Check = &wireCheck{All: true}
+	}
+	return []*group{all}
 }
 
 // publish sends one commit's groups to the other replicas.

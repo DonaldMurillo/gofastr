@@ -11,10 +11,11 @@ invariants:
       - test: core-ui/island.TestSSESessionRedKeyBounded
       - test: core-ui/island.TestServeSSEMissingSession
   - id: refusal-is-429
-    rule: A stream the caps refuse is answered 429 with a Retry-After before any SSE header is written.
+    rule: A stream the caps refuse, or whose live joins the live hooks' Limit refuses for the request's ClientKey, is answered 429 with a Retry-After before any SSE header is written; a stream Limit refuses takes no seat and runs no admission.
     enforced_by:
       - test: core-ui/island.TestSSEStreamCapReturnsClearStatus
       - test: core-ui/island.TestRefusedStreamSaysWhenToRetry
+      - test: core-ui/island.TestLiveJoinsPastTheClientRateAreRefused
       - test: core-ui/island.TestSSEPeerCapAnswers429
   - id: admit-before-subscribe
     rule: Presence topics are admitted before the stream subscribes, so a panicking AuthorizeTopic hook leaves no subscription behind.
