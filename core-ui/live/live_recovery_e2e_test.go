@@ -220,7 +220,26 @@ func TestLiveWriteWithoutAnAnswerRereads(t *testing.T) {
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
 	waitFor(t, "the write", func() bool { m := f.mutations(); return len(m) > 0 && m[0].Status == statusAbort })
 	until(t, a, toasted("Could not save that change."))
-	// It committed; no answer and no bump came, so only a reread shows it.
+	// It committed but no answer came: the reread, or the sync its bump
+	// starts, shows it.
+	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === null`)
+}
+
+// The same write, but the page reads the committed version while the
+// write still waits for its answer: the field ends as it would had the
+// reread brought that version, with no error left on it.
+func TestLiveWriteWithoutAnAnswerSeenBySyncFirst(t *testing.T) {
+	f := newFake(t, fieldPage)
+	gate := make(chan struct{})
+	f.mutHook = func(int, mutReq) (chan struct{}, int) { return nil, statusAbort }
+	f.ackHook = func(int) chan struct{} { return gate }
+	a := openFields(t, f)
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
+	// The commit's bump makes the page sync v4 while the write is pending.
+	until(t, a, attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === 'pending'`)
+	close(gate)
+	waitFor(t, "the write", func() bool { m := f.mutations(); return len(m) > 0 && m[0].Status == statusAbort })
+	until(t, a, toasted("Could not save that change."))
 	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === null`)
 }
 
