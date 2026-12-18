@@ -173,6 +173,9 @@ func TestInitTemplateFlagConflicts(t *testing.T) {
 		{args: []string{"app", "--db", "postgres", "--template", "core"}, want: "--db applies to --template=fullstack only"},
 		{args: []string{"app", "--no-entity", "--db=postgres"}, want: "--db applies to --template=fullstack only"},
 		{args: []string{"app", "--reinit", "--template=ui"}, want: "--reinit refreshes only the onboarding files"},
+		{args: []string{"app", "--reinit", "--no-entity"}, want: "--no-entity picks what a new project scaffolds"},
+		{args: []string{"app", "--reinit", "--db=postgres"}, want: "--db picks what a new project scaffolds"},
+		{args: []string{"app", "--reinit", "--module=example.com/app"}, want: "--module picks what a new project scaffolds"},
 	} {
 		inPlaceDir(t, "work")
 		code, stderr := clitest.CovT_capUsage(t, func() { RunInit(tc.args) })
@@ -299,6 +302,9 @@ func TestReinitKeepsBarebonesLean(t *testing.T) {
 func TestReinitUpgradesBarebonesOnboarding(t *testing.T) {
 	root := scaffoldApp(t, "app", "--template=barebones")
 	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), agentscmd.BuildAgentsMD(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "CLAUDE.md")); err != nil {
 		t.Fatal(err)
 	}
 	if code := runInitCode(t, "app", "--reinit"); code != -1 {

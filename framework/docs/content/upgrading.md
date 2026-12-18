@@ -35,7 +35,8 @@ Notes on `gofastr upgrade`:
    go mod tidy
    ```
 4. Verify the resolved version (MVS may select a higher version): `go list -m github.com/DonaldMurillo/gofastr`
-5. Build, test, and review `go.mod` / `go.sum`: `go build ./... && go test ./...`
+5. Refresh the battery table in `AGENTS.md` (and the host skill) if your project uses coding-agent onboarding: `gofastr agents sync` (or `gofastr init . --reinit`).
+6. Build, test, and review `go.mod` / `go.sum`: `go build ./... && go test ./...`
 
 ## Locale calendars
 

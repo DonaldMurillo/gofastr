@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -382,18 +384,25 @@ func TestMainMigrateGenerateFromOwnedGo(t *testing.T) {
 	}
 }
 
+// signalOnInitPlugin sends a signal from its Init and stays in Init a
+// while after the stop lands, with inInit set, so a teardown that runs
+// under it is seen.
 type signalOnInitPlugin struct {
-	sigs chan<- os.Signal
+	sigs   chan<- os.Signal
+	inInit *atomic.Bool
 }
 
 func (signalOnInitPlugin) Name() string { return "signal-on-init" }
 
 func (p signalOnInitPlugin) Init(app *App) error {
+	p.inInit.Store(true)
+	defer p.inInit.Store(false)
 	p.sigs <- syscall.SIGTERM
 	deadline := time.Now().Add(5 * time.Second)
 	for !app.stopRequestedNow() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
+	time.Sleep(100 * time.Millisecond)
 	return nil
 }
 
@@ -404,10 +413,15 @@ func TestMainMigrateGenerateSignalStopsTheRun(t *testing.T) {
 	migrateSignals = func() (<-chan os.Signal, func()) { return sigs, func() {} }
 	t.Cleanup(func() { migrateSignals = prev })
 
-	hooked, stopped := false, false
+	hooked := false
+	var inInit, stopped, stopUnderInit atomic.Bool
 	app := generateTestApp(&hooked, WithDB(openTestDB(t, DialectSQLite)))
-	app.OnStop(func() error { stopped = true; return nil })
-	app.RegisterPlugin(signalOnInitPlugin{sigs: sigs})
+	app.OnStop(func() error {
+		stopped.Store(true)
+		stopUnderInit.Store(inInit.Load())
+		return nil
+	})
+	app.RegisterPlugin(signalOnInitPlugin{sigs: sigs, inInit: &inInit})
 	var stdout, stderr bytes.Buffer
 	if code := runMain(app, []string{"app", "migrate", "generate", "init"}, "127.0.0.1:0", &stdout, &stderr); code != 1 {
 		t.Fatalf("exit %d, want 1; stdout %q", code, stdout.String())
@@ -415,11 +429,84 @@ func TestMainMigrateGenerateSignalStopsTheRun(t *testing.T) {
 	if !strings.Contains(stderr.String(), "stopped before the migration was written") {
 		t.Fatalf("stderr %q", stderr.String())
 	}
-	if !stopped {
+	if !stopped.Load() {
 		t.Fatal("a signalled migrate generate skipped the OnStop hooks")
+	}
+	if stopUnderInit.Load() {
+		t.Fatal("OnStop ran while a plugin's Init was still running")
 	}
 	if _, err := os.Stat("migrations"); err == nil {
 		t.Fatal("migrate generate wrote a migration after the signal")
+	}
+}
+
+func TestMainMigrateGenerateRefusesStoppedApp(t *testing.T) {
+	t.Chdir(t.TempDir())
+	hooked := false
+	counter := &countingPlugin{name: "counting"}
+	app := generateTestApp(&hooked, WithDB(openTestDB(t, DialectSQLite)))
+	app.RegisterPlugin(counter)
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := runMain(app, []string{"app", "migrate", "generate", "init"}, "", &stdout, &stderr); code != 1 {
+		t.Fatalf("exit %d, want 1; stdout %q", code, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "stopped before the migration was written") {
+		t.Fatalf("stderr %q", stderr.String())
+	}
+	if counter.count != 0 {
+		t.Fatal("migrate generate initialized plugins on a stopped App")
+	}
+	if _, err := os.Stat("migrations"); err == nil {
+		t.Fatal("migrate generate wrote a migration for a stopped App")
+	}
+}
+
+func TestMainMigrateGenerateLeavesSignalsToHost(t *testing.T) {
+	t.Chdir(t.TempDir())
+	prev := migrateSignals
+	migrateSignals = func() (<-chan os.Signal, func()) {
+		t.Error("migrate generate listened for signals with DisableSignalHandling set")
+		return make(chan os.Signal), func() {}
+	}
+	t.Cleanup(func() { migrateSignals = prev })
+
+	hooked := false
+	app := generateTestApp(&hooked)
+	app.Config.DisableSignalHandling = true
+	var stdout, stderr bytes.Buffer
+	if code := runMain(app, []string{"app", "migrate", "generate", "init", "--driver=sqlite"}, "", &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+func TestMainMigrateGenerateOnStopErrorExitsOne(t *testing.T) {
+	t.Chdir(t.TempDir())
+	hooked := false
+	app := generateTestApp(&hooked)
+	app.OnStop(func() error { return errors.New("flush failed") })
+	var stdout, stderr bytes.Buffer
+	if code := runMain(app, []string{"app", "migrate", "generate", "init", "--driver=sqlite"}, "", &stdout, &stderr); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %q", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "flush failed") {
+		t.Fatalf("stderr %q", stderr.String())
+	}
+}
+
+func TestMainMigrateGenerateAcceptsPostgresql(t *testing.T) {
+	dir := t.TempDir()
+	hooked := false
+	app := generateTestApp(&hooked)
+	var stdout, stderr bytes.Buffer
+	argv := []string{"app", "migrate", "generate", "init", "--driver= PostgreSQL ", "--migrations=" + dir}
+	if code := runMain(app, argv, "", &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	if files := sqlFiles(t, dir); len(files) != 1 {
+		t.Fatalf("migration files %v, want one", files)
 	}
 }
 
@@ -487,6 +574,11 @@ func TestMainFuncRefusesBadGenerateBeforeBuild(t *testing.T) {
 		{"init", "--driver"},
 		{"init", "--migrations="},
 		{"init", "--group=bad group"},
+		{"init", "--dry-run"},
+		{"init", "-"},
+		{"init", "--"},
+		{"init", "-----driver=sqlite"},
+		{"init", "help"},
 	} {
 		var stdout, stderr bytes.Buffer
 		built := false

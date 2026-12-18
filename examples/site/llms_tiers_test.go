@@ -96,9 +96,7 @@ func assertFullTierLinks(t *testing.T, full string) {
 		t.Errorf("llms-full.txt keeps %d repo-relative ](../ links", n)
 	}
 	for _, m := range siblingDocLink.FindAllStringSubmatch(full, -1) {
-		if m[1] != "README" {
-			t.Errorf("llms-full.txt keeps a bare sibling link %q", m[0])
-		}
+		t.Errorf("llms-full.txt keeps a bare sibling link %q", m[0])
 	}
 	if strings.Contains(full, "](/") {
 		t.Error("llms-full.txt keeps a root-relative link, which misses an export's base path")
@@ -195,18 +193,25 @@ func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
 func TestRewriteOutsideFencesSkipsCodeBlocks(t *testing.T) {
 	in := "See [Start](/get-started) and [Arch](../../../core-ui/ARCHITECTURE.md).\n\n" +
 		"```markdown\n[Example](/get-started) and [Repo](../../../core-ui/ARCHITECTURE.md)\n```\n\n" +
-		"~~~\n[Tilde](/#anchor)\n~~~\n\nAfter [Home](/).\n"
+		"~~~\n[Tilde](/#anchor)\n~~~\n\n" +
+		"    ```indented-not-a-fence\n\n" +
+		"```bad`info\n" +
+		"After [Home](/) and [Proto](//example.com/x).\n"
 	got := string(exportedDocMarkdown([]byte(in)))
 	for _, want := range []string{
 		"[Start](../get-started)",
-		"core-ui/ARCHITECTURE.md)",
+		"[Arch](" + repoBlobURL + "core-ui/ARCHITECTURE.md)",
 		"[Example](/get-started)",
 		"[Repo](../../../core-ui/ARCHITECTURE.md)",
 		"[Tilde](/#anchor)",
 		"[Home](../)",
+		"[Proto](//example.com/x)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("exportedDocMarkdown missing %q in:\n%s", want, got)
 		}
+	}
+	if fullHome := string(rewriteRootRelativeLinks([]byte("[Home](/) [Start](/get-started) [Proto](//example.com/x)"), "", "./")); fullHome != "[Home](./) [Start](get-started) [Proto](//example.com/x)" {
+		t.Errorf("rewriteRootRelativeLinks root = %q", fullHome)
 	}
 }

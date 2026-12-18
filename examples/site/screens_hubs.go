@@ -494,7 +494,7 @@ func agentsHub() *TeachHubScreen {
 		Name:  "Agents",
 		Title: "Agents that build and use your app",
 		Desc:  "GoFastr's agent surface: dev MCP and contract verification while you build, plus /mcp tools and discovery endpoints once you ship.",
-		Lede:  "One MCP surface for coding agents while you build, and one for user agents once you ship. Under gofastr dev, your coding agent reads live routes, config, logs, and contract checks; in production, user agents call /mcp under the same login and permissions as your HTTP API.",
+		Lede:  "One MCP surface for coding agents while you build, and one for user agents once you ship. Under gofastr dev, your coding agent reads live routes, config, readiness (plus logs when battery/log is mounted), and contract checks; in production, user agents call /mcp under the same login and permissions as your HTTP API.",
 		Concepts: []hubConcept{
 			{
 				Title:    "Production MCP tools",
