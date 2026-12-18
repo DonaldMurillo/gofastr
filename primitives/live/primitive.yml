@@ -38,8 +38,9 @@ invariants:
       - test: framework/internal/livehub.TestSyncRendersOnlyWhatTheJoinAdmits
       - test: framework/internal/livehub.TestSyncReadsHeldRecordsAsTheViewer
   - id: lost-access-clears-at-once
-    rule: Recheck, RecheckOn and the periodic tick run the joins of the streams they cover again; an address now denied leaves the stream's indexes and its clear frame goes out before any later bump, so the page empties what follows it at once; a relabel, an audience that changed, clears the address too and asks the page to rejoin. The periodic recheck spends the tick budget (tick-budget-is-fair), and a recheck that is past its share retries after 5 seconds.
+    rule: Recheck, RecheckOn and the periodic tick run the joins of the streams they cover again; an address now denied leaves the stream's indexes and its clear frame goes out before any later bump, so the page empties what follows it at once; a relabel, an audience that changed, clears the address too and asks the page to rejoin. The periodic recheck spends the tick budget (tick-budget-is-fair), and a recheck that is past its share retries after 5 seconds. A recheck runs no join once its context ends, at its 2 second deadline or earlier, and clears the memberships it did not reach as denied.
     enforced_by:
+      - test: framework/internal/livehub.TestRecheckStopsOnceItsContextEnds
       - test: framework/internal/livehub.TestRecheckClearsWhatIsNowDenied
       - test: framework/internal/livehub.TestRelabelClearsAndAsksForARecheck
       - test: framework/internal/livehub.TestRecheckCoversOnlyItsAddresses
@@ -50,18 +51,21 @@ invariants:
       - test: framework/internal/livehub.TestTickBudgetTablesAreBounded
       - test: framework/internal/livehub.TestModelMembershipsTrackPermissions
   - id: tick-budget-is-fair
-    rule: The periodic recheck and a reset's recheck spend a join budget per minute on each replica, 256 joins per tenant, of which at most 128 go to one signed-in user's streams and 64 to all anonymous streams of the tenant together, so one tenant or user never spends another's share; at most 256 tenants and 4096 users hold a share of their own, the rest share one more tenant share and one more user share. A stream the budget put off waits in line, at most 1024 streams and 2 per user or per tenant's anonymous streams, and the next minute grants the waiting streams their joins first, in order, before any other stream's; a grant its stream does not spend in that minute lapses, and closing a stream gives its grant back.
+    rule: The periodic recheck and a reset's recheck spend a join budget per minute on each replica, 256 joins per tenant, of which at most 128 go to one signed-in user's streams and 64 to all anonymous streams of the tenant together, so one tenant or user never spends another's share; at most 256 tenants and 4096 users hold a share of their own, the rest share one more tenant share and one more user share. A stream the budget put off waits in line, at most 1024 streams and 2 per user or per tenant's anonymous streams, and the next minute grants the waiting streams their joins first, in order, before any other stream's; a grant its stream does not spend in that minute lapses, and closing a stream gives its grant back. A closed stream never waits in the line, not even one that closes while its recheck runs, because a recheck asks the budget under the hub lock that Close takes to leave it.
     enforced_by:
       - test: framework/internal/livehub.TestTickBudgetIsFairPerTenantAndPrincipal
       - test: framework/internal/livehub.TestTickBudgetRotatesAcrossStreams
       - test: framework/internal/livehub.TestTickRecheckStaysInsideTheBudget
       - test: framework/internal/livehub.TestTickBudgetTablesAreBounded
+      - test: framework/internal/livehub.TestClosedStreamNeverWaitsForTheBudget
   - id: explicit-checks-skip-the-budget
-    rule: Live.Recheck, Channel.Recheck and RecheckOn never spend the tick budget, alone or merged with a reset check in a stream's mailbox. A commit that passes a bound and resets its tenant keeps the checks it staged, before and after the reset, in the batch, on the lane when it refits the envelope and on every replica, and they run outside the budget before the reset; the one reset of every tenant keeps them as a check of every stream.
+    rule: Live.Recheck, Channel.Recheck and RecheckOn never spend the tick budget, alone or merged with a reset check in a stream's mailbox. A commit that passes a bound and resets its tenant keeps the checks it staged, before and after the reset, in the batch, on the lane when it refits the envelope and on every replica, and they run outside the budget before the reset; the one reset of every tenant keeps them as a check of every stream. A tenant whose check lists do not fit keeps them as one explicit check of every stream of that tenant (envelope-bound-escalates-in-steps), still outside the budget and before the reset.
     enforced_by:
       - test: framework/internal/livehub.TestExplicitChecksSpendNoTickBudget
       - test: framework/internal/livehub.TestResetKeepsTheExplicitChecks
       - test: framework/internal/livehub.TestEveryTenantResetKeepsItsChecks
+      - test: framework/internal/livehub.TestManyChecksInOneTenantStayInIt
+      - test: framework/internal/livehub.TestEveryTenantResetSurvivesTheSavepointRelease
       - test: core-ui/island.TestMailboxExplicitCheckBesideAResetSpendsNoBudget
   - id: no-join-answer-crosses-streams
     rule: Each stream's recheck runs its own joins on its own refreshed request context; no answer is shared between streams, not even two of one user's, because no session or token identity reaches the hub and two sessions of one user may hold different rights. So a join may depend on the request's session, and an answer a join fetched before a check can never answer a recheck that runs after it.
@@ -173,6 +177,13 @@ invariants:
       - test: framework/internal/livehub.TestOriginsAreBounded
       - test: framework/internal/livehub.TestCloseDropsEveryIndexEntry
       - test: framework/internal/livehub.TestConcurrentStreamsLeaveNothingBehind
+  - id: envelope-bound-escalates-in-steps
+    rule: A commit past the 64 KiB envelope bound takes one step at a time, in the batch and again when the lane refits the envelope, and takes the next step only when the last did not fit. First every group resets its tenant and keeps its checks; then each tenant's checks become one check of every stream of that tenant; only when one reset per tenant with at most that check does not fit is the commit one reset of every tenant. So the checks of one tenant, however many, recheck and reset that tenant alone, and a stream of another tenant gets no check. A released savepoint that became the one reset of every tenant makes its parent's batch one reset of every tenant too, keeping any check as a check of every stream.
+    enforced_by:
+      - test: framework/internal/livehub.TestManyChecksInOneTenantStayInIt
+      - test: framework/internal/livehub.TestEveryTenantResetSurvivesTheSavepointRelease
+      - test: framework/internal/livehub.TestManyTenantsKeepTheEnvelopeBounded
+      - test: framework/internal/livehub.TestEveryTenantResetKeepsItsChecks
   - id: sync-is-stateless
     rule: POST /__gofastr/live registers nothing; it runs the join of every address a region or value follows, answers gone for a region whose join denies, whose descriptor no longer verifies or whose render answers not found, 401 or 403, renders the rest and the held records as the caller, and a caller that hung up answers 499 and logs nothing; so a sync on any replica is as good as one on the stream's own.
     enforced_by:
@@ -429,3 +440,12 @@ decisions:
       - option: Run a dummy join for an address no pattern matches, so every address takes as long.
         why: The join is app code of unknown cost, so no dummy matches it, and the stream and sync bounds already cap a probe at 64 addresses per request.
     upholds: [held-records-are-checked]
+  - id: envelope-stays-version-2
+    date: 2026-12-18
+    status: accepted
+    decision: The one reset of every tenant, a group with the a flag, goes out in version-2 envelopes, the version older builds of the lane read. A build from before 2026-12-18, from a028468260 on, ignores the flag and reads the group as a reset of the empty tenant alone, so in a deploy that mixes it with a newer build, the streams of other tenants on the old replicas get neither the reset nor the check of such a commit; their joins rerun at the next periodic recheck, and what they show stays stale until a later change bumps it. No release shipped those builds. Main has no gofastr.live topic and neither publishes nor subscribes there, so a main replica and a replica of this build never read each other's live envelopes, and a page re-reads everything when a stream on a new replica sends it a ready frame.
+    rejected:
+      - option: Bump the envelope to version 3.
+        why: A replica ignores an envelope of another version and counts it only for gap detection, so in a deploy that mixes versions each side would drop every commit of the other with no reset, and open pages on old replicas would miss every write made on new ones until they reload; reading the flag as the empty tenant loses only the other tenants' part of one rare commit.
+    revisit_if: A release ships the live lane, after which a change that a replica of the last release would misread needs a new version and a reset on an envelope of an unknown version.
+    upholds: [commits-cross-replicas, envelope-bound-escalates-in-steps]
