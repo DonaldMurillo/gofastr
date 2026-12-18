@@ -654,15 +654,16 @@ func kCaps() render.HTML {
 		Heading: "Without an approved plan",
 		Action:  ui.StatusBadge(ui.StatusBadgeConfig{Label: "Blocked", Variant: ui.StatusDanger, Dot: true}),
 	}, list(
-		"Drop entities, fields, hooks, routes",
-		"Migrate down",
-		"Touch credentials, secrets, .env",
-		"Spawn external processes you didn't allow",
+		"Delete entities, fields, pages, hooks, or routes",
+		"Update an existing entity schema destructively",
+		"Read raw secrets from world_get (values are masked)",
+		"Replay an already-used plan id (plans are single-use)",
 	))
 	return ui.Section(ui.SectionConfig{
-		Eyebrow: "Plan-gated destructive ops",
-		Heading: "The agent acts within explicit limits",
-		Compact: true,
+		Eyebrow:     "Plan-gated destructive ops",
+		Heading:     "The agent acts within explicit IR limits",
+		Description: "Kiln plans gate destructive authoring tools and redact secrets in world_get. Kiln is a local dev tool bound to loopback—not an OS sandbox for the spawned agent CLI.",
+		Compact:     true,
 	},
 		ui.Grid(ui.GridConfig{Min: "20rem", Gap: ui.GapLG}, can, cant),
 	)

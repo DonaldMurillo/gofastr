@@ -108,7 +108,7 @@ func TestInitIgnoresSQLiteSidecars(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(string(b), "\n")
-	for _, want := range []string{"bin/", "*.db", "*.db-shm", "*.db-wal"} {
+	for _, want := range []string{"bin/", "*.db", "*.db-shm", "*.db-wal", ".env", ".env.*", "!.env.example"} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("init .gitignore does not ignore %s; got:\n%s", want, b)
 		}
