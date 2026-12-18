@@ -593,13 +593,22 @@ func TestHTML2MDTextNodeEdges(t *testing.T) {
 // A raw > inside a quoted attribute does not end the tag, so the rest of
 // the tag is not read as text, with or without hidden chrome on the page.
 func TestHTML2MDQuotedGTInAttribute(t *testing.T) {
-	const want = "[link](/p) after"
-	for _, in := range []string{
-		`<p><a title="x>y" href="/p">link</a> after</p>`,
-		`<p><a title="x>y" href="/p">link</a> after<span hidden>secret</span></p>`,
-	} {
-		if got := htmlToMarkdown(in); got != want {
-			t.Errorf("htmlToMarkdown(%q) = %q, want %q", in, got, want)
+	cases := []struct {
+		in, want string
+	}{
+		{`<p><a title="x>y" href="/p">link</a> after</p>`, "[link](/p) after"},
+		{`<p><a title="x>y" href="/p">link</a> after<span hidden>secret</span></p>`, "[link](/p) after"},
+		{`<p><span title="x>y">hello</span> after</p>`, "hello after"},
+		{`<p><span title="x>y">hello</span> after<span hidden>secret</span></p>`, "hello after"},
+		{`<h2 title="x>y">Section</h2>`, "## Section"},
+		{`<table><tr><th>H</th></tr><tr><td><span title="x>y">cell</span></td></tr></table>`, "| H |\n| --- |\n| cell |"},
+		{`<p><code data-x="a>b">x</code></p>`, "`x`"},
+		{`<p><img alt="a>b" src="/x.png"></p>`, "![a>b](/x.png)"},
+		{"<span title=\"a>\n# Forged\">ok</span>", "ok"},
+	}
+	for _, tc := range cases {
+		if got := htmlToMarkdown(tc.in); got != tc.want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }

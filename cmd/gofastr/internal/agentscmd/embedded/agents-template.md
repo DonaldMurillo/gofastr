@@ -29,7 +29,8 @@ before changing it.
 
 1. Per-user data: `Scope: &entity.ScopeConfig{OwnerField: "user_id"}`. Never
    hand-write `WHERE user_id`. CRUD needs a session; `Public: true` on
-   `Exposure` is the only anonymous opt-out.
+   `Exposure` opens every verb to anonymous callers, and `framework.Anyone`
+   in `Exposure.Access` opens one verb (`gofastr docs access-control`).
 2. Zero CSS: no `style=`, no global sheets, no app JS. Compose `framework/ui`.
    Custom look: `framework/headless` + an owned `<name>.style.css` +
    `gofastr generate styles`, tokens only. Use `ui.Link` for links.

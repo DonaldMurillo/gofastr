@@ -455,7 +455,7 @@ func TestStoreDeployShape(t *testing.T) {
 - [ ] Migrations run as a deploy step (`./app migrate` or `gofastr migrate up`), or additive auto-migrate accepted for a single replica.
 - [ ] `/healthz` and `/readyz` wired in your orchestrator; `/metrics` restricted to internal network.
 - [ ] TLS terminated at ingress or configured via `framework.WithTLS`.
-- [ ] Backups scheduled and restore tested (see [Backups and restore](backups.md)).
+- [ ] Database backups (`pg_dump` or SQLite `.backup` / `VACUUM INTO`) scheduled and restore tested.
 - [ ] `WriteTimeout` / `ReadTimeout` fit your slowest report, export, AI, or upload route.
 
 ## Common mistakes

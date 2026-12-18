@@ -91,6 +91,7 @@ func htmlToMarkdown(h string) string {
 
 	s = reScript.ReplaceAllString(s, "")
 	s = reStyle.ReplaceAllString(s, "")
+	s = escapeQuotedTagGT(s)
 	s = dropHiddenChrome(s)
 	s = dropChartTitles(s)
 	s = separateAdjacentRuns(s)
@@ -677,6 +678,41 @@ func restoreFences(s string, blocks []fencedBlock) string {
 		head, rest := escapeLeadingSplit(s[m[1]:])
 		b.WriteString(head)
 		s = rest
+	}
+	return b.String()
+}
+
+func escapeQuotedTagGT(s string) string {
+	if !strings.Contains(s, ">") || (!strings.Contains(s, `"`) && !strings.Contains(s, `'`)) {
+		return s
+	}
+	return reQuotedTag.ReplaceAllStringFunc(s, escapeTagAttrGT)
+}
+
+func escapeTagAttrGT(tag string) string {
+	if strings.HasPrefix(tag, "<!") || strings.HasPrefix(tag, "<?") || strings.Count(tag, ">") <= 1 {
+		return tag
+	}
+	var b strings.Builder
+	b.Grow(len(tag) + 8)
+	var quote byte
+	for i := 0; i < len(tag); i++ {
+		c := tag[i]
+		if quote == 0 {
+			if c == '"' || c == '\'' {
+				quote = c
+			}
+			b.WriteByte(c)
+			continue
+		}
+		if c == quote {
+			quote = 0
+			b.WriteByte(c)
+		} else if c == '>' {
+			b.WriteString("&gt;")
+		} else {
+			b.WriteByte(c)
+		}
 	}
 	return b.String()
 }

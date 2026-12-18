@@ -131,7 +131,6 @@ var docIntents = []docIntent{
 			{"sqlite-driver", "The SQLite driver", "Pure-Go SQLite (CGO_ENABLED=0) defaults and :memory: rules."},
 			{"audit-log", "Audit log", "Transactional audit rows for Create, Update, and Delete writes."},
 			{"data-export", "Data export & import", "Privileged NDJSON archive export/import and user erasure helpers."},
-			{"backups", "Backups and restore", "SQLite and Postgres backup commands and restore verification."},
 		},
 	},
 	{
@@ -215,7 +214,7 @@ var docIntents = []docIntent{
 	},
 	{
 		Num: "08", Slug: "reference", Title: "Reference",
-		Lede: "Look up packages, CLI commands, runtime behavior and release notes.",
+		Lede: "Look up packages, CLI commands, and runtime behavior.",
 		Docs: []docEntry{
 			{"cli", "The gofastr CLI", "Install, scaffold, dev loop, verification, migrations, deploy, and releases."},
 			{"core-packages", "Core packages", "Standalone core/* building blocks you can use without framework/."},
@@ -227,8 +226,6 @@ var docIntents = []docIntent{
 			{"stability", "API stability", "Pre-v1 breaking-change policy, deprecation rules, and the v1 promise."},
 			{"benchmarks", "Benchmarks", "Benchmark methodology and tiered suites."},
 			{"perf-results", "Performance results", "Latest throughput and latency measurements."},
-			{"release-0-87", "What changed in v0.87.0", "Zinc theme tokens, entity Display/States, and admin migration notes."},
-			{"release-0-86", "What changed in v0.86.0", "Headless components, fui-* classes, layouts, and owned styles migration notes."},
 			{"harness-architecture", "Harness architecture", "Internal AI coding-harness design reference."},
 			{"harness-e2e-testing", "Harness E2E testing", "How the harness drives end-to-end browser tests."},
 		},
@@ -472,9 +469,6 @@ var previousHeadings = map[string]map[string][]string{
 	"app-spec": {
 		"composite-keys-primary-key": {"composite-keys-primary_key"},
 		"additive-generation-add":    {"additive-generation---add"},
-	},
-	"release-0-87": {
-		"prefixes-data-cui-and-cui-belong-to-the-kernel": {"prefixes-data-cui--and-cui--belong-to-the-kernel"},
 	},
 	"browser-runtime": {
 		"hydration-and-navigation": {"how-the-browser-works"},
