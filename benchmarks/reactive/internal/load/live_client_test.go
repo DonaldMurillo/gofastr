@@ -6,6 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -157,9 +161,10 @@ func TestLiveClientResetAndGapRejoinRefused(t *testing.T) {
 	}
 }
 
-// Two regions of one name and params, signed apart, go in a sync once
-// with no content tag, as they show different content, and the answer
-// reaches both; a 503 sends half as many entries, as a 413 does.
+// Two regions of one descriptor go in a sync once with no content tag,
+// as they show different content, and the answer reaches both; a 503
+// sends half as many entries, as a 413 does. Copies signed apart go in
+// turn (TestLiveClientSendsCopiesSignedApartInTurn).
 func TestLiveClientSendsOneEntryPerDescriptor(t *testing.T) {
 	var got syncBody
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +173,7 @@ func TestLiveClientSendsOneEntryPerDescriptor(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := liveTestClient(srv.URL, twoRegions+
-		`<div data-cui-live="d1.other" data-cui-live-ch="B" data-cui-live-tag="old"></div>`)
+		`<div data-cui-live="d1" data-cui-live-ch="B" data-cui-live-tag="old"></div>`)
 	c.mu.Lock()
 	c.live.ready, c.live.all = true, true
 	c.mu.Unlock()
@@ -185,4 +190,125 @@ func TestLiveClientSendsOneEntryPerDescriptor(t *testing.T) {
 	if c.live.lim != 1 {
 		t.Fatalf("a 503 on 2 entries left lim at %d, want 1", c.live.lim)
 	}
+}
+
+// syncServer answers each sync with answer(body), or with status when
+// slow(body) says the body takes too long, and records the bodies.
+func syncServer(t *testing.T, slow func(syncBody) bool, answer func(syncBody) string) (*httptest.Server, *[]syncBody) {
+	var mu sync.Mutex
+	var got []syncBody
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b syncBody
+		json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		got = append(got, b)
+		mu.Unlock()
+		if slow(b) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		io.WriteString(w, answer(b))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &got
+}
+
+// newTags answers every region of a sync with tag "new".
+func newTags(b syncBody) string {
+	m := map[string]any{}
+	for _, r := range b.Regions {
+		m[strconv.Itoa(r.I)] = map[string]string{"tag": "new", "html": ""}
+	}
+	out, _ := json.Marshal(map[string]any{"regions": m})
+	return string(out)
+}
+
+// A region the server cannot read in time even alone (503) goes behind
+// the others, after a full reread too, so they still settle.
+func TestLiveClientSlowRegionWaitsBehindTheRest(t *testing.T) {
+	srv, _ := syncServer(t, func(b syncBody) bool {
+		return slices.ContainsFunc(b.Regions, func(r syncRegion) bool { return r.D == "d0" })
+	}, newTags)
+	c := liveTestClient(srv.URL, twoRegions+`<div data-cui-live="d2" data-cui-live-ch="B" data-cui-live-tag="t2"></div>`)
+	c.mu.Lock()
+	c.live.ready, c.live.all = true, true
+	c.mu.Unlock()
+	for range 8 {
+		c.sync(context.Background())
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if a, b, d := c.live.regions[0].tag, c.live.regions[1].tag, c.live.regions[2].tag; a != "t0" || b != "new" || d != "new" {
+		t.Fatalf("tags after 8 syncs = %q, %q, %q, want t0, new, new", a, b, d)
+	}
+}
+
+// A sync of one region and records the server refuses (503) sends the
+// region and the records apart, so the records still settle.
+func TestLiveClientSendsARegionAndRecordsApart(t *testing.T) {
+	srv, _ := syncServer(t, func(b syncBody) bool { return len(b.Regions) > 0 }, func(syncBody) string {
+		return `{"recs":{"issues":{"42":{"v":"v9","f":{"priority":"urgent"}}}}}`
+	})
+	c := liveTestClient(srv.URL, `<div data-cui-live="d0" data-cui-live-ch="A" data-cui-live-tag="t0"></div>`+
+		`<span data-cui-live-field="issues.priority" data-cui-live-id="42" data-cui-live-version="v1">high</span>`)
+	c.mu.Lock()
+	c.rereadAllLocked()
+	c.live.ready = true
+	c.mu.Unlock()
+	for range 4 {
+		c.sync(context.Background())
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if v := c.live.recs["issues#42"].v; v != "v9" {
+		t.Fatalf("the record is at %q after 4 syncs, want v9", v)
+	}
+}
+
+// Two regions of one name and params signed apart go in syncs of their
+// own, one signature each, as the server refuses one name and params
+// twice in a sync: the copy whose signature no longer verifies is gone
+// and empties, and the one that verifies takes the new content.
+func TestLiveClientSendsCopiesSignedApartInTurn(t *testing.T) {
+	srv, got := syncServer(t, func(syncBody) bool { return false }, staleGone)
+	c := liveTestClient(srv.URL, `<div data-cui-live="d0" data-cui-live-ch="A" data-cui-live-tag="t0"></div>`+
+		`<div data-cui-live="d1.stale" data-cui-live-ch="B" data-cui-live-tag="t1"></div>`+
+		`<div data-cui-live="d1.ok" data-cui-live-ch="B" data-cui-live-tag="t1"></div>`)
+	c.mu.Lock()
+	c.live.ready, c.live.all = true, true
+	c.mu.Unlock()
+	c.sync(context.Background())
+	c.sync(context.Background())
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if a, b := c.live.regions[1].tag, c.live.regions[2].tag; a != "" || b != "new" {
+		t.Fatalf("the stale copy is at tag %q and the valid one at %q, want empty and new", a, b)
+	}
+	for i, s := range *got {
+		var ds []string
+		for _, r := range s.Regions {
+			ds = append(ds, descKey(r.D))
+		}
+		if slices.Sort(ds); len(slices.Compact(slices.Clone(ds))) != len(ds) {
+			t.Fatalf("sync %d listed one name and params twice: %v", i, ds)
+		}
+	}
+}
+
+// staleGone answers a region signed ".stale" gone and every other row
+// region with tag "new". The screen's region (d0) keeps its content: new
+// content there would replace the row regions.
+func staleGone(b syncBody) string {
+	m, gone := map[string]any{}, []int{}
+	for _, r := range b.Regions {
+		switch {
+		case r.D == "d0":
+		case strings.HasSuffix(r.D, ".stale"):
+			gone = append(gone, r.I)
+		default:
+			m[strconv.Itoa(r.I)] = map[string]string{"tag": "new", "html": ""}
+		}
+	}
+	out, _ := json.Marshal(map[string]any{"regions": m, "gone": gone})
+	return string(out)
 }

@@ -313,9 +313,11 @@ func (f *fakeLive) option(id, col, value string) string {
 		col, id, value, col, col, id, value, html.EscapeString(value), f.ver(r.v), value)
 }
 
-// regionHTML renders a region's content by descriptor. "list" is every
-// live record with its fields, priority options and a summary line.
+// regionHTML renders a region's content by descriptor, its signature
+// left out. "list" is every live record with its fields, priority
+// options and a summary line.
 func (f *fakeLive) regionHTML(d string) (string, bool) {
+	d, _, _ = strings.Cut(d, ".")
 	switch {
 	case d == "list":
 		return f.listHTML(), true
@@ -676,14 +678,15 @@ func (f *fakeLive) syncAnswer(req syncReq) (map[string]any, int) {
 }
 
 // readRegions answers each region whose tag moved, and lists as gone
-// those whose descriptor the server will not render or whose address
-// the viewer may not join.
+// those whose descriptor the server will not render, whose signature
+// is "stale" (one that no longer verifies for the viewer) or whose
+// address the viewer may not join.
 func (f *fakeLive) readRegions(req syncReq) (map[string]any, []int) {
 	out := map[string]any{}
 	gone := []int{}
 	for _, s := range req.Regions {
 		h, ok := f.regionHTML(s.D)
-		if !ok || f.denied(regionAddr(s.D)) {
+		if _, sig, _ := strings.Cut(s.D, "."); !ok || sig == "stale" || f.denied(regionAddr(s.D)) {
 			gone = append(gone, s.I)
 			continue
 		}

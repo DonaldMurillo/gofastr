@@ -23,8 +23,20 @@
     for (const el of waiting) if (!el.isConnected) waiting.delete(el); else if (!busyIn(el)) { swap(el, later.get(el)); later.delete(el); waiting.delete(el); }
   }
 
-  // desc describes in a sync the regions els, which show one name and
-  // params. A region holding content it has not swapped in yet names
+  // grp groups the regions a sync wants: one group per descriptor, every
+  // region on the page showing it, and one descriptor per name and
+  // params, as the server refuses a second. A copy signed apart goes to
+  // wait, for a later sync on its own signature, so a signature that no
+  // longer verifies empties only its own copies.
+  L.grp = (want, wait) => {
+    const D = 'data-cui-live', on = new Map(), k = new Map();
+    for (const el of document.querySelectorAll('[data-cui-live]')) { const d = el.getAttribute(D); on.has(d) ? on.get(d).push(el) : on.set(d, [el]); }
+    for (const el of want) { const d = el.getAttribute(D), n = d.split('.')[0]; k.has(n) ? k.get(n) != d && wait(el) : k.set(n, d); }
+    return [...k.values()].map((d) => on.get(d));
+  };
+
+  // desc describes in a sync the regions els, which show one descriptor.
+  // A region holding content it has not swapped in yet names
   // that content's tag, so a change back to what it shows still answers;
   // regions that differ name none, so the answer brings the content.
   L.desc = (els) => {

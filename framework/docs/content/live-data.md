@@ -567,8 +567,12 @@ POST /__gofastr/live
 - A sync that lists one name and params twice answers 400 before any
   join or render, even when the two descriptors were signed under
   different keys. The browser module sends each once and hands the
-  answer to every region on the page that shows it; when those regions
-  show different content it sends no tag, so the answer carries the HTML.
+  answer to every region on the page with the same descriptor; when
+  those regions show different content it sends no tag, so the answer
+  carries the HTML. A region of the same name and params signed apart,
+  say for the viewer before a sign-in, goes in a later sync on its own
+  signature, so a signature that no longer verifies empties only the
+  regions that carry it.
 - The answer holds at most 4 MiB (`MaxSyncAnswer`) of region HTML,
   record fields and values, counted as JSON encodes them. Past that the
   sync answers 413 and the browser module splits it. A region past the
@@ -584,7 +588,8 @@ POST /__gofastr/live
 - A sync gets 5 seconds for its joins, renders and reads. Past that it
   answers 503, and the browser module splits it as it splits a 413, so a
   page whose full re-read takes longer still finishes in smaller syncs.
-  A sync down to one region, one value and one record is retried later.
+  A region, value or record that fails alone is retried later, behind
+  the rest of its kind, so it never holds the others up.
 
 ### Receipts
 
@@ -698,10 +703,14 @@ A region too big to fit beside the records stays as rendered.
 
 A sync answered 413 anyway, or 503, is sent again with half as many
 regions and values, or, when it carried at most one of each, with records
-in half as many bytes. Each new stream starts again from the full bounds.
-A region the server refuses on its own with 413 stays as rendered, and
-syncs again the next time a bump reaches it; one answered 503 on its own
-is retried after the backoff.
+in half as many bytes. When it carried one region, value or record of
+more than one kind, the next syncs send regions, values and records
+apart, one kind per sync in turn. Each new stream starts again from the
+full bounds and sends the kinds together. A region the server refuses on
+its own with 413 stays as rendered, and syncs again the next time a bump
+reaches it; the value and record that rode along with it still sync. A
+region, value or record answered 503 on its own is retried after the
+backoff, behind the rest of its kind.
 
 ## In the browser
 

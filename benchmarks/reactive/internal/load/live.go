@@ -39,9 +39,11 @@ import (
 //     last one ended, and bumps that land meanwhile ride the next sync;
 //   - regions of one name and params go in a sync once, the content tag
 //     left out when they show different content, and the answer reaches
-//     each of them;
-//   - a 5xx or 429 retries with a backoff from 250 ms to 10 s; a 413 or
-//     503 sends half as many regions.
+//     each region with the descriptor sent; a copy signed apart goes in
+//     a later sync;
+//   - a 5xx or 429 retries with a backoff from 250 ms to 10 s, the failed
+//     regions after the rest; a 413 or 503 sends half as many regions,
+//     or, with one region and records, the two apart.
 //
 // It sends the CSRF header when the page carries a csrf-token meta, and
 // the page's addresses in X-Gofastr-Live-Want on every write, as the
@@ -131,6 +133,12 @@ type liveState struct {
 	// and when it arrived, for the revocation check.
 	shows []show
 	syncs []span
+	// later holds the regions whose sync failed, which the next sync
+	// reads after the rest. solo, once a sync of one region and records
+	// failed, sends regions (odd) and records (even) in turn until the
+	// next stream.
+	later map[*liveRegion]bool
+	solo  int
 }
 
 type show struct {
@@ -250,11 +258,13 @@ func (c *client) livePage(page string) {
 	}
 	if l.dirty == nil {
 		l.dirty, l.denied, l.cut, l.lim = map[*liveRegion]bool{}, map[string]bool{}, map[string]int{}, liveMaxSubs
+		l.later = map[*liveRegion]bool{}
 	}
 	if m := csrfMeta.FindStringSubmatch(page); m != nil {
 		l.csrf = html.UnescapeString(m[1])
 	}
 	clear(l.dirty)
+	clear(l.later)
 	l.regions, l.addrs = regions, pageAddrs(page)
 	c.setChangeLocked()
 }
@@ -400,7 +410,7 @@ func (c *client) readyLocked(ctx context.Context, denied []string) {
 		l.wake = make(chan struct{}, 1)
 		go c.syncLoop(ctx)
 	}
-	l.retry = 0
+	l.retry, l.solo = 0, 0
 	c.rereadAllLocked()
 }
 
@@ -629,7 +639,6 @@ type syncAnswer struct {
 // sentSync is one sync as it went out, to apply its answer or send it
 // again.
 type sentSync struct {
-	all  bool            // it was a full resync
 	cg   int             // the clear count when it went out
 	gen  int             // the streams admitted when it went out
 	sent [][]*liveRegion // per entry, the page's regions of its name and params
@@ -639,48 +648,82 @@ type sentSync struct {
 }
 
 // nextSync takes what is stale into one sync body: at most lim regions,
-// the rest wait for the next. Called with c.mu held.
+// the rest wait for the next. In solo turns it takes the regions or the
+// records. Called with c.mu held.
 func (c *client) nextSync() sentSync {
 	l := &c.live
-	var want []*liveRegion
-	for _, r := range l.regions {
-		if l.all || l.dirty[r] {
-			want = append(want, r)
-		}
-	}
-	p := sentSync{all: l.all, cg: l.cg, gen: l.gen, csrf: l.csrf}
+	want := l.wanted()
+	p := sentSync{cg: l.cg, gen: l.gen, csrf: l.csrf}
 	l.all, l.busy = false, true
 	clear(l.dirty)
-	groups := byDesc(want, l.regions)
-	p.sent = groups[:min(len(groups), l.lim)]
-	for _, g := range groups[len(p.sent):] {
-		for _, r := range g {
-			l.dirty[r] = true
-		}
+	for _, r := range want {
+		l.dirty[r] = true
 	}
-	l.need = len(groups) > len(p.sent)
+	regions, records := true, true
+	if l.solo > 0 {
+		regions, records = l.solo%2 == 1, l.solo%2 == 0
+		l.solo++
+	}
+	if groups := byDesc(want, l.regions); regions {
+		p.sent = groups[:min(len(groups), l.lim)]
+	}
+	// What the sync does not send stays dirty: the groups past lim and
+	// the copies signed apart.
+	for _, r := range slices.Concat(p.sent...) {
+		delete(l.dirty, r)
+	}
+	l.need = len(l.dirty) > 0
 	p.body = syncBody{Regions: make([]syncRegion, 0, len(p.sent)), Values: []string{}}
 	for i, g := range p.sent {
 		p.body.Regions = append(p.body.Regions, syncRegion{I: i, D: g[0].desc, Tag: sameTag(g)})
 	}
-	p.body.Recs, p.body.Fields, p.recs = c.heldRecords()
+	if records {
+		p.body.Recs, p.body.Fields, p.recs = c.heldRecords()
+		return p
+	}
+	for _, r := range l.recs {
+		l.need = l.need || r.hit
+	}
 	return p
 }
 
-// byDesc groups want by name and params, a descriptor up to its
-// signature: one group per name and params, holding every region of page
-// with it, as the server refuses a sync listing one twice.
-func byDesc(want, page []*liveRegion) [][]*liveRegion {
-	at := map[string]int{}
-	var out [][]*liveRegion
-	for _, r := range want {
-		if _, ok := at[descKey(r.desc)]; !ok {
-			at[descKey(r.desc)] = len(out)
-			out = append(out, nil)
+// wanted is the regions a sync reads, in page order, those whose last
+// sync failed after the rest, so one that keeps failing holds up none
+// of the others.
+func (l *liveState) wanted() []*liveRegion {
+	var want, slow []*liveRegion
+	for _, r := range l.regions {
+		switch {
+		case !l.all && !l.dirty[r]:
+		case l.later[r]:
+			slow = append(slow, r)
+		default:
+			want = append(want, r)
 		}
 	}
+	clear(l.later)
+	return append(want, slow...)
+}
+
+// byDesc groups want by descriptor: one group per descriptor, holding
+// every region of page with it, and one descriptor per name and params
+// (a descriptor up to its signature), as the server refuses a sync
+// listing one twice. A region of want signed apart from the first of its
+// name and params is in no group: it waits for a later sync, so a
+// signature that no longer verifies empties only its own copies.
+func byDesc(want, page []*liveRegion) [][]*liveRegion {
+	at, keys := map[string]int{}, map[string]bool{}
+	var out [][]*liveRegion
+	for _, r := range want {
+		if keys[descKey(r.desc)] {
+			continue
+		}
+		keys[descKey(r.desc)] = true
+		at[r.desc] = len(out)
+		out = append(out, nil)
+	}
 	for _, r := range page {
-		if i, ok := at[descKey(r.desc)]; ok {
+		if i, ok := at[r.desc]; ok {
 			out[i] = append(out[i], r)
 		}
 	}
@@ -755,13 +798,18 @@ func (c *client) showDocSnapshot(onScreen func(*client, string)) {
 }
 
 // syncAnswered reports a 200. A transport error, a 5xx or a 429 sends the
-// sync again after a backoff; a 413 or 503 sends half as many regions;
-// any other status is an error the run reports. Called with c.mu held.
+// sync again after a backoff, its regions after the rest; a 413 or 503
+// sends half as many regions, or, with one region and records, the two
+// apart; any other status is an error the run reports. Called with c.mu
+// held.
 func (c *client) syncAnswered(p sentSync, status int, err error) bool {
 	l := &c.live
+	refused := status == http.StatusRequestEntityTooLarge || status == http.StatusServiceUnavailable
 	switch {
-	case (status == http.StatusRequestEntityTooLarge || status == http.StatusServiceUnavailable) && len(p.sent) > 1:
+	case refused && len(p.sent) > 1:
 		l.lim = len(p.sent) / 2
+	case refused && len(p.sent) == 1 && len(p.recs) > 0:
+		l.solo = 1
 	case err != nil, status >= 500, status == http.StatusTooManyRequests:
 	case status == http.StatusOK:
 		return true
@@ -771,9 +819,8 @@ func (c *client) syncAnswered(p sentSync, status int, err error) bool {
 		}
 		return false
 	}
-	l.all = l.all || p.all
 	for _, r := range slices.Concat(p.sent...) {
-		l.dirty[r] = true
+		l.dirty[r], l.later[r] = true, true
 	}
 	for _, r := range p.recs {
 		r.hit = true

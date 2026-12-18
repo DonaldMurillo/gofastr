@@ -137,7 +137,8 @@
     },
     // held picks the records a sync sends, at most n, MAX of an entity
     // and their body under b bytes, and takes them off the dirty set, so
-    // each sync reads ones the last did not; back puts them on again.
+    // each sync reads ones the last did not; back puts them on again,
+    // behind the others, so one that keeps failing never comes first.
     held(size, b) {
       prune();
       let held, fields, t, n = ALL, keys;
@@ -159,7 +160,7 @@
       };
       for (pick(); t > 1 && size({ recs: held, fields }) > b; pick()) n = t >> 1;
       for (const k of keys) dRecs.delete(k);
-      return { recs: held, fields, back: () => { for (const k of keys) dRecs.add(k); }, more: dRecs.size };
+      return { recs: held, fields, back: () => { for (const k of keys) { const r = recs.get(k); if (r) { recs.delete(k); recs.set(k, r); dRecs.add(k); } } }, more: dRecs.size };
     },
     // took applies a sync's records: newer versions move, lost records'
     // fields leave the page. stale (a clear came while the sync ran):
