@@ -98,8 +98,21 @@ blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
   case, is refused.
 - `Count` and `Exists` refuse an include the caller may not read, as `List`
   does.
-- `Get` and `List` includes, and `NestedFilters`, check that the caller may
-  read the target, and reach a target with CRUD off.
+- `Get` and `List` includes, `NestedFilters` and `CountRelated` check that
+  the caller may read the target. They refuse a target, or a many-to-many
+  join entity, with CRUD off unless it sets `Exposure.ReaderRelations`:
+
+  ```go
+  off := false
+  app.Entity("issues", framework.EntityConfig{
+      // ...
+      Exposure: &framework.ExposureConfig{CRUD: &off, ReaderRelations: true},
+  })
+  ```
+- `App.Reader` errors on an entity whose CRUD routes mount through
+  `App.GroupEntity`: the group's `WithAccess` and middleware need a request,
+  so a Reader cannot run them. Put the read rule in `Exposure.Access`, or
+  register the entity with `App.Entity`.
 - `ProjectEvent(ev)` shows a lifecycle event of this entity as `Get` would
   show its record, mounted or not. It refuses an event of another entity
   or version, and answers `false` for any other event, custom events

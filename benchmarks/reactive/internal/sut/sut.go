@@ -131,7 +131,7 @@ func (s *Server) registerEntities() error {
 	registerKeyed := func(name string, key []string, fields []schema.Field, rels ...entity.Relation) error {
 		return s.App.TryEntity(name, framework.EntityConfig{
 			Table: name, PrimaryKey: key, Fields: fields, Unmanaged: true, Relations: rels,
-			Timestamps: &off, Exposure: &framework.ExposureConfig{CRUD: &off},
+			Timestamps: &off, Exposure: &framework.ExposureConfig{CRUD: &off, ReaderRelations: true},
 		})
 	}
 	register := func(name string, fields []schema.Field, rels ...entity.Relation) error {

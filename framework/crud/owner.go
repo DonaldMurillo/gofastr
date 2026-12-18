@@ -105,9 +105,11 @@ func (ch *CrudHandler) canCascadeWrite(ctx context.Context, r *http.Request, op 
 
 // relationReachable reports whether another entity's route may reach this
 // entity's rows through a relation (?include=, ?rel.field=, a cascade write).
-// A Reader's read reaches an entity with CRUD off.
+// A Reader's read reaches an entity with CRUD off only when it sets
+// Exposure.ReaderRelations.
 func (ch *CrudHandler) relationReachable(ctx context.Context, verb string) bool {
-	if crud := ch.Entity.Config.Exposure.CRUD; crud != nil && !*crud && (verb != "read" || !inScopedReader(ctx)) {
+	x := ch.Entity.Config.Exposure
+	if x.CRUD != nil && !*x.CRUD && (verb != "read" || !x.ReaderRelations || !inScopedReader(ctx)) {
 		return false
 	}
 	return access.ScopeAllows(ctx, access.Permission(ch.Entity.GetTable()+":"+verb))
