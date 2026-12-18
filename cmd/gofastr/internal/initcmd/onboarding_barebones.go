@@ -19,9 +19,10 @@ database, entities, UI host or batteries; ` + "`main.go`" + ` is the whole app.
 ## Run and test
 
 - ` + "`go mod tidy`" + `: resolve dependencies.
-- ` + "`go run .`" + `: start the server. It reads ` + "`PORT`" + ` from ` + "`.env`" + `
-  (` + "`localhost:8080`" + `); a bare port such as ` + "`8080`" + ` listens on every
-  interface.
+- ` + "`go run .`" + `: start the server. ` + "`main.go`" + ` loads ` + "`.env.local`" + `
+  and ` + "`.env`" + ` directly via ` + "`core/dotenv`" + ` (without ` + "`framework`" + `'s
+  ` + "`.env.<APP_ENV>`" + ` stack) and reads ` + "`PORT`" + ` (` + "`localhost:8080`" + `);
+  a bare port such as ` + "`8080`" + ` listens on every interface.
 - ` + "`go test ./...`" + `: run the tests you add.
 - ` + "`go build -o bin/app .`" + `: build a binary.
 

@@ -722,10 +722,12 @@ func writeMainGo(name, appName, modulePath string, tmpl initTemplate, dbDriver, 
 			sqlDriver = "postgres"
 		}
 		dsnFallback := dbURL
+		dsnGuard := ""
 		if dsnredact.HasSecret(dbURL) {
 			dsnFallback = ""
+			dsnGuard = "\n\tif dsn == \"\" {\n\t\treturn nil, \"\", fmt.Errorf(\"DATABASE_URL is not set: the scaffolded .env (0600, gitignored) carries it; copy it next to the binary or export the variable\")\n\t}"
 		}
-		content = fmt.Sprintf(mainEntitiesGoTemplate+"\n", modulePath, appName, driverImport, sqlDriver, dsnFallback)
+		content = fmt.Sprintf(mainEntitiesGoTemplate+"\n", modulePath, appName, driverImport, sqlDriver, dsnFallback, dsnGuard)
 	}
 	if err := writeScaffoldFile(name, "main.go", []byte(content+project.GetEnvSource)); err != nil {
 		cli.Fail("Failed to write main.go: %v", err)
@@ -1051,12 +1053,13 @@ func addEntityGuidance(tmpl initTemplate) string {
   ~Scope: &entity.ScopeConfig{OwnerField: "user_id"}~ for per-user
   data). Auto-migrate creates the table at boot. Before a deploy, generate
   a versioned SQL migration from the Go declarations with
-  ~go run . migrate generate <name>~, then embed ~migrations/*.sql~
-  from ~package main~ (beside the root ~migrations/~ folder, never
-  from ~package entities~), register them with ~framework.WithMigrations~,
-  and remove the starter inline v1 migration in ~entities/entities.go~ so
-  version numbers do not collide (see ~gofastr docs migrations~ and
-  ~gofastr docs entity-declarations~).
+  ~go run . migrate generate <name>~ (runs ~buildApp~ and battery ~Init~
+  hooks against ~DATABASE_URL~, so use a dev DB or pass ~--driver=sqlite~),
+  then embed ~migrations/*.sql~ from ~package main~ (beside the root
+  ~migrations/~ folder, never from ~package entities~), register them with
+  ~framework.WithMigrations~, and remove the starter inline v1 migration in
+  ~entities/entities.go~ so version numbers do not collide (see
+  ~gofastr docs migrations~ and ~gofastr docs entity-declarations~).
 `
 	const withoutEntities = `- **Add an entity**: import the SQLite driver
   (~_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"~), open a database with
@@ -1066,9 +1069,10 @@ func addEntityGuidance(tmpl initTemplate) string {
   ~Scope: &entity.ScopeConfig{OwnerField: "user_id"}~ for per-user data), or
   set ~Exposure: &entity.ExposureConfig{Public: true}~ for public data.
   Auto-migrate creates the table at boot; generate versioned SQL migrations
-  from Go with ~go run . migrate generate <name>~ and embed ~migrations/*.sql~
-  from ~package main~ with ~framework.WithMigrations(...)~ (see
-  ~gofastr docs migrations~ and ~gofastr docs entity-declarations~).
+  from Go with ~go run . migrate generate <name>~ (against a dev DB or with
+  ~--driver=sqlite~) and embed ~migrations/*.sql~ from ~package main~ with
+  ~framework.WithMigrations(...)~ (see ~gofastr docs migrations~ and
+  ~gofastr docs entity-declarations~).
 `
 	raw := withoutEntities
 	if tmpl.hasEntities() {

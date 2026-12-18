@@ -209,6 +209,14 @@ See [Codegen](codegen.md) and [App specs](app-spec.md) for generating typed pack
 
 Entities can declare custom HTTP + MCP actions in `Endpoints: []entity.Endpoint{...}` alongside generated CRUD routes. Each endpoint can carry MCP tool annotations (`MCPAnnotations` in Go, or `hints:` in `gofastr.settings.yml`) and an independent `MCPGate`; see [Custom endpoints](endpoints.md#mcp-tool-hints).
 
+## Seeding (`Seed` and `SeedFS`)
+
+Attach an idempotent per-entity seed hook directly on `EntityConfig` instead of hand-rolling startup `db.Exec` helpers:
+
+- `Seed`: `func(ctx context.Context, db *sql.DB) error` — runs after auto-migrate (under a migration lock on Postgres/SQLite).
+- `SeedFS` + `SeedPath`: an optional `fs.FS` (for example an `embed.FS`) and file path within it; setting `SeedFS` requires a non-empty `SeedPath`. Inside `Seed`, call `entity.SeedDataFromContext(ctx)` to read the file's bytes.
+- For cross-entity or bootstrap seeds (such as an initial admin user), register `app.WithSeed(fn)` on the `framework.App`.
+
 ## Common mistakes
 
 - **Omitting `Scope.OwnerField` on user-owned data:** default auth blocks anonymous requests, but every authenticated user can still read and overwrite everyone else's rows until `OwnerField` is set.

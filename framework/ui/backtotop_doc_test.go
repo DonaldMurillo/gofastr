@@ -26,8 +26,15 @@ func TestBackToTopTargetDocs(t *testing.T) {
 	}
 	for _, target := range []string{"main-content", "#main-content", "article:résumé"} {
 		body := string(BackToTop(BackToTopConfig{ScrollTarget: target}))
-		if !strings.Contains(body, `data-hui-back-to-top-target="`+strings.TrimPrefix(target, "#")+`"`) {
+		id := strings.TrimPrefix(target, "#")
+		if !strings.Contains(body, `data-hui-back-to-top-target="`+id+`"`) {
 			t.Errorf("target %q missing from rendered control: %s", target, body)
 		}
+		if !strings.Contains(body, `href="#`+id+`"`) {
+			t.Errorf("target %q href mismatch in rendered control: %s", target, body)
+		}
+	}
+	if body := string(BackToTop(BackToTopConfig{})); !strings.Contains(body, `href="#top"`) {
+		t.Errorf("default BackToTop missing href=\"#top\": %s", body)
 	}
 }

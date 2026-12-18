@@ -22,8 +22,9 @@ mgr.Use(auth.NewCorePlugin())
 if err := mgr.Init(app); err != nil {
     return err
 }
-app.Use(auth.CSRF(auth.WithCSRFCookieSecure(isProd()), auth.WithCSRFAuthRoutes(mgr)))
 app.Use(auth.SessionMiddleware(mgr))
+// Optional: mount auth.CSRF when you add app-owned POST forms beyond /auth/login and /auth/register.
+// app.Use(auth.CSRF(auth.WithCSRFCookieSecure(!dev.Enabled()), auth.WithCSRFAuthRoutes(mgr)))
 ```
 
 ## Common primitives
