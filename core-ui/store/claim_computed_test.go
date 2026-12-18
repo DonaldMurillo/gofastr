@@ -19,7 +19,7 @@ func TestComputedOverClaimedSliceRefusesBindHTML(t *testing.T) {
 	free := Computed[string](ns, "free", "r", "cfeed.plain")
 
 	ctx := WithValues(context.Background())
-	if !Claim(ctx, note.Name(), "doc/1") {
+	if !claim(ctx, note.Name(), "doc/1") {
 		t.Fatal("the first claim was refused")
 	}
 	mustPanicNaming(t, note.Name(), "BindHTML of a computed over the fed slice", func() { _ = mid.BindHTML(ctx, "div", nil) })
@@ -30,7 +30,7 @@ func TestComputedOverClaimedSliceRefusesBindHTML(t *testing.T) {
 
 	other := WithValues(context.Background())
 	_ = top.BindHTML(other, "div", nil)
-	mustPanicNaming(t, top.Name(), "a claim after BindHTML rendered a computed over the slice", func() { Claim(other, note.Name(), "doc/1") })
+	mustPanicNaming(t, top.Name(), "a claim after BindHTML rendered a computed over the slice", func() { claim(other, note.Name(), "doc/1") })
 }
 
 // The dependency walk stops at a cycle a hand-built registry holds,
@@ -48,6 +48,6 @@ func TestFedWalkStopsOnCycles(t *testing.T) {
 	})
 	sl := &Slice[string]{name: "fcyc.c", comp: &computedCfg{reducer: "r", deps: []string{"fcyc.a"}}}
 	ctx := WithValues(context.Background())
-	Claim(ctx, "fcyc.fed", "doc/1")
+	claim(ctx, "fcyc.fed", "doc/1")
 	mustPanicNaming(t, "fcyc.fed", "BindHTML of a computed whose dependencies cycle", func() { _ = sl.BindHTML(ctx, "div", nil) })
 }

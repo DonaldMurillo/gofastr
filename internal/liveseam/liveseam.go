@@ -66,3 +66,16 @@ func IslandsOf(manager any) (Islands, bool) {
 	}
 	return islandsOf(manager)
 }
+
+var claimSlice func(ctx context.Context, name, owner string) bool
+
+// RegisterSliceClaim is how core-ui/store hands live.Feed its slice claim.
+func RegisterSliceClaim(fn func(ctx context.Context, name, owner string) bool) { claimSlice = fn }
+
+// ClaimSlice records owner as the one source of slice name on this request's page.
+func ClaimSlice(ctx context.Context, name, owner string) bool {
+	if claimSlice == nil {
+		panic("liveseam: core-ui/store registered no slice claim")
+	}
+	return claimSlice(ctx, name, owner)
+}

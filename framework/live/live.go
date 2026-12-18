@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
 func init() {
@@ -135,7 +136,7 @@ func Feed[T any](ctx context.Context, c *Channel, p Params, key string, dst *sto
 	if err != nil {
 		return "", fmt.Errorf("live: Feed of %s key %q into slice %s: %w", seed.Addr, key, dst.Name(), err)
 	}
-	if !store.Claim(ctx, dst.Name(), seed.Addr) {
+	if !liveseam.ClaimSlice(ctx, dst.Name(), seed.Addr) {
 		panic(fmt.Sprintf("live: slice %s is fed from two channel addresses on one page", dst.Name()))
 	}
 	dst.Seed(ctx, v)
