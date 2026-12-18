@@ -6,19 +6,13 @@ import (
 	"strings"
 )
 
-// Bounds on channel patterns and the addresses they make.
 const (
 	MaxAddr        = 256 // bytes of one channel address
 	maxPatternSegs = 16
 )
 
-// seg is one segment of a channel pattern: a literal, or a parameter
-// when param is set.
 type seg struct{ lit, param string }
 
-// parsePattern reads "project/{project_id}": slash-separated segments,
-// each a literal of URL-unreserved characters or one {name} parameter;
-// no empty segment and no parameter twice.
 func parsePattern(pattern string) ([]seg, error) {
 	if pattern == "" || len(pattern) > MaxAddr {
 		return nil, fmt.Errorf("live: channel pattern %q must be 1 to %d bytes", pattern, MaxAddr)
@@ -68,8 +62,6 @@ func unreserved(s string) bool {
 	return true
 }
 
-// overlaps reports whether some address matches both a and b: the same
-// number of segments, and at each one a parameter or equal literals.
 func overlaps(a, b []seg) bool {
 	if len(a) != len(b) {
 		return false
@@ -82,7 +74,6 @@ func overlaps(a, b []seg) bool {
 	return true
 }
 
-// params lists the pattern's parameter names in order.
 func patternParams(segs []seg) []string {
 	var out []string
 	for _, s := range segs {
@@ -93,8 +84,6 @@ func patternParams(segs []seg) []string {
 	return out
 }
 
-// address fills the pattern with p, each value percent-encoded as one
-// path segment. A missing parameter is an error naming it.
 func address(c *ChannelSpec, p map[string]string) (string, error) {
 	var b strings.Builder
 	for i, s := range c.segs {
@@ -117,8 +106,6 @@ func address(c *ChannelSpec, p map[string]string) (string, error) {
 	return b.String(), nil
 }
 
-// liveAddress is address, refusing the empty address a pattern whose
-// only param is "" makes: no page can join it.
 func liveAddress(c *ChannelSpec, p map[string]string) (string, error) {
 	addr, err := address(c, p)
 	if err == nil && addr == "" {
@@ -127,8 +114,6 @@ func liveAddress(c *ChannelSpec, p map[string]string) (string, error) {
 	return addr, err
 }
 
-// match reads addr against c's pattern: its params when every literal
-// matches and every value is in the one encoding address writes.
 func (c *ChannelSpec) match(addr string) (map[string]string, bool) {
 	parts := strings.Split(addr, "/")
 	if len(parts) != len(c.segs) {

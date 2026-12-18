@@ -35,8 +35,7 @@ type SortableListProps struct {
 	Container   string         // this column's id, sent as the container field
 	Version     string         // the concurrency token the rows rendered at; a 409 takes the conflict path
 	ConflictRPC string         // GET on a 409: its rows replace the list's and its version the token
-	// InteractiveItems renders a plain list whose rows may hold links, buttons and
-	// fields: each row's grip is a named button and the only control that moves it.
+	// InteractiveItems lets rows hold controls; only a row's grip button moves it.
 	InteractiveItems bool
 
 	ID         string
@@ -170,8 +169,7 @@ func sortableRows(p SortableListProps, b Box, fragment bool) []render.HTML {
 	return rows
 }
 
-// sortableField is a form list's hidden input carrying the row's key; it
-// closes the row, where the module finds it to rename on a crossing.
+// sortableField closes the row, where the module renames it on a crossing.
 func sortableField(p SortableListProps, liOwn html.Attrs) render.HTML {
 	if p.Name == "" {
 		return ""
@@ -179,9 +177,6 @@ func sortableField(p SortableListProps, liOwn html.Attrs) render.HTML {
 	return html.Input(html.InputConfig{Type: "hidden", Name: p.Name, Value: liOwn["data-hui-sort-key"], ExtraAttrs: Internal(nil)})
 }
 
-// sortableInteractiveRow renders one row of an InteractiveItems list: a plain <li>
-// whose grip is a named <button>, the row's only keyboard and pointer handle, so
-// the links, buttons and fields in Content keep their own tab stops and keys.
 func sortableInteractiveRow(p SortableListProps, b Box, it SortableItem, fragment bool) render.HTML {
 	w := p.Strings.Resolve()
 	liOwn := Attrs(map[string]string{"data-hui-sort-key": scrubControlBytes(it.Key)})

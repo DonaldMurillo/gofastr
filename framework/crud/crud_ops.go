@@ -827,8 +827,7 @@ func (ch *CrudHandler) selectPreImage(ctx context.Context, r *http.Request, id s
 	ch.ApplySoftDeleteFilter(qb, r)
 	sqlStr, args := qb.Build()
 	if ch.onPostgres(ctx) {
-		// The write holds the row from here, so a concurrent writer's
-		// committed change cannot slip in between this read and the write.
+		// FOR UPDATE holds the row from this read to the write.
 		sqlStr += " FOR UPDATE"
 	}
 	return ch.scanOwn(ctx, id, cols, sqlStr, args)

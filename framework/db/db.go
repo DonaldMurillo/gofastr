@@ -46,22 +46,16 @@ type Beginner interface {
 
 // CommitQueue holds work to run only after its transaction commits.
 type CommitQueue struct {
-	mu      sync.Mutex
-	work    []queued
-	drained bool
-	once    map[txqueue.Key]struct{}
-	// into is the queue a released savepoint's queue merged into; later
-	// work goes there.
-	into *CommitQueue
-	// root is the transaction's outermost queue, which holds its
-	// transaction-wide slots; nil on the outermost queue itself.
+	mu        sync.Mutex
+	work      []queued
+	drained   bool
+	once      map[txqueue.Key]struct{}
+	into      *CommitQueue
 	root      *CommitQueue
 	slots     map[*txqueue.Owner]any
 	onRelease []func(parent *CommitQueue)
 }
 
-// queued is one piece of after-commit work; keyed work carries its once
-// key and the bound it was queued under, so a merge can dedupe it.
 type queued struct {
 	fn    func()
 	keyed bool
@@ -76,8 +70,6 @@ func init() {
 	})
 }
 
-// seamQueue offers a queue's keys and slots to framework packages through
-// txqueue, keeping them off CommitQueue's public methods.
 type seamQueue struct{ q *CommitQueue }
 
 func (s seamQueue) AddOnce(key txqueue.Key, max int, fn func()) bool {
@@ -98,9 +90,6 @@ func (s seamQueue) TxSlot(owner *txqueue.Owner, mk func() any) any {
 	return r.slot(owner, mk)
 }
 
-// addOnRelease registers fn to run when this savepoint queue merges into
-// its parent, or runs it now when the queue was already released; false on
-// an outermost queue, which is never released.
 func (q *CommitQueue) addOnRelease(fn func(parent *CommitQueue)) bool {
 	q.mu.Lock()
 	parent := q.into
@@ -126,9 +115,6 @@ func (q *CommitQueue) Add(fn func()) {
 	}
 }
 
-// addOnce queues fn under key unless this queue already holds key or max
-// keys; it reports whether fn was queued or run. Keys live on the queue, so
-// work a rollback discards frees its keys too.
 func (q *CommitQueue) addOnce(key txqueue.Key, max int, fn func()) bool {
 	switch q.enqueue(queued{fn: fn, keyed: true, key: key, max: max}) {
 	case dropped:
@@ -147,8 +133,6 @@ const (
 	runNow            // the queue drained; the caller runs the work
 )
 
-// enqueue appends w, following a merge, unless the queue has drained or w
-// is keyed work its key or bound refuses.
 func (q *CommitQueue) enqueue(w queued) enqueued {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -176,8 +160,6 @@ func (q *CommitQueue) claimLocked(key txqueue.Key, max int) bool {
 	return true
 }
 
-// mergeInto moves a released savepoint's work into parent, in order,
-// dropping keyed work whose key parent holds or that passes its bound.
 func (q *CommitQueue) mergeInto(parent *CommitQueue) {
 	q.mu.Lock()
 	work := q.work
@@ -195,7 +177,6 @@ func (q *CommitQueue) mergeInto(parent *CommitQueue) {
 	}
 }
 
-// slot returns owner's value on this queue, made by mk the first time.
 func (q *CommitQueue) slot(owner *txqueue.Owner, mk func() any) any {
 	q.mu.Lock()
 	defer q.mu.Unlock()

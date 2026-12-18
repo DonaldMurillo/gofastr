@@ -1,17 +1,11 @@
-// Package changesink hands a CRUD handler the sink its writes report to,
-// so framework/crud exports no field an app could point elsewhere.
+// Package changesink hands a CRUD handler the sink its writes report to.
 package changesink
 
 import "context"
 
-// Sink is told about every write a CRUD handler makes, inside the write's
-// transaction; the App's live data hub is the one implementation.
+// Sink is told about every write a CRUD handler makes, inside its transaction.
 type Sink interface {
-	// ByColumns names the columns of entity whose old and new values
-	// the sink wants.
 	ByColumns(entity string) []string
-	// Changed stages the write to entity's record id. values maps each
-	// By column to every value it held across the write.
 	Changed(ctx context.Context, entity, id string, values map[string]any)
 }
 

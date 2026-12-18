@@ -1,9 +1,4 @@
-// Package livehub is the server half of framework/live: each App's
-// registry of channels, regions, fields and mutations, the channel
-// memberships of the streams this replica holds, change staging on the
-// commit queue, delivery to the streams' mailboxes, and the sync and
-// mutation endpoints. The public API lives in framework/live; the App
-// owns one Hub.
+// Package livehub is the server half of framework/live; each App owns one Hub.
 package livehub
 
 import (
@@ -22,14 +17,10 @@ import (
 // ErrConflict is returned by a mutation whose version no longer matches.
 var ErrConflict = errors.New("live: version conflict")
 
-// ChannelSpec is a registered channel: a pattern, the join that admits a
-// viewer and names its audience, the writes that bump it and the value
-// it may carry.
+// ChannelSpec is a registered channel.
 type ChannelSpec struct {
 	Pattern string
-	// Join runs as the viewer and returns the audience it gets, "" to
-	// refuse.
-	Join func(ctx context.Context, p map[string]string) (string, error)
+	Join    func(ctx context.Context, p map[string]string) (string, error)
 
 	segs    []seg
 	params  []string
@@ -44,8 +35,6 @@ type RegionSpec struct {
 	Channels []*ChannelSpec
 	Render   func(ctx context.Context, p map[string]string) (render.HTML, error)
 
-	// recEntity and recParam are ForRecord's: the region shows the
-	// record of recEntity whose key is its Params[recParam].
 	recEntity, recParam string
 }
 
@@ -55,12 +44,10 @@ type FieldSpec struct {
 	Render         func(ctx context.Context, row map[string]any) render.HTML
 }
 
-// Change is one mutation request: the field's entity and column, and the
-// record, value and version the client sent.
+// Change is one mutation request as the client sent it.
 type Change struct{ Entity, ID, Field, Value, Version string }
 
-// MutationSpec is a registered mutation: it writes Field and nothing
-// else.
+// MutationSpec is a registered mutation that writes Field and nothing else.
 type MutationSpec struct {
 	Name  string
 	Field *FieldSpec
@@ -98,8 +85,7 @@ func CheckName(kind, name string) {
 	}
 }
 
-// RegisterChannel adds c. An invalid pattern, or one some address of an
-// already registered pattern also matches, panics.
+// RegisterChannel adds c; an invalid or overlapping pattern panics.
 func (h *Hub) RegisterChannel(c *ChannelSpec) {
 	segs, err := parsePattern(c.Pattern)
 	if err != nil {
@@ -122,8 +108,7 @@ func (h *Hub) RegisterChannel(c *ChannelSpec) {
 	h.activate()
 }
 
-// AddSource makes writes to entity bump c, each column of colToParam
-// filling the parameter it maps to. A parameter the pattern lacks panics.
+// AddSource makes writes to entity bump c; a param the pattern lacks panics.
 func (h *Hub) AddSource(c *ChannelSpec, entity string, colToParam map[string]string) {
 	CheckName("entity", entity)
 	for col, p := range colToParam {
@@ -160,8 +145,7 @@ func (h *Hub) SetValues(c *ChannelSpec, read func(ctx context.Context, p map[str
 	h.reg.mu.Unlock()
 }
 
-// RegisterRecheckOn makes every write to entity recheck the users named
-// by column's old and new values.
+// RegisterRecheckOn makes every write to entity recheck the users column names.
 func (h *Hub) RegisterRecheckOn(entity, column string) {
 	CheckName("entity", entity)
 	CheckName("column", column)
@@ -196,8 +180,7 @@ func (h *Hub) RegisterRegion(r *RegionSpec) {
 	h.activate()
 }
 
-// SetForRecord marks r as showing the record of entity whose key is its
-// Params[param].
+// SetForRecord marks r as showing the record of entity keyed by Params[param].
 func (h *Hub) SetForRecord(r *RegionSpec, entity, param string) {
 	CheckName("entity", entity)
 	CheckName("param", param)
@@ -241,7 +224,6 @@ func (h *Hub) RegisterMutation(m *MutationSpec) {
 }
 
 // RegisterVersionColumn versions entity's records by its integer column.
-// Declaring a second, different column for one entity panics.
 func (h *Hub) RegisterVersionColumn(entity, column string) {
 	CheckName("entity", entity)
 	CheckName("column", column)
@@ -260,7 +242,6 @@ func (h *Hub) versionColumn(entity string) string {
 	return h.reg.versions[entity]
 }
 
-// activate runs Env.Activate once, on the first registration.
 func (h *Hub) activate() {
 	h.activateOnce.Do(func() {
 		if h.env.Activate != nil {
@@ -287,24 +268,19 @@ func (h *Hub) mutation(name string) *MutationSpec {
 	return h.reg.mutations[name]
 }
 
-// registered reports whether this hub declared any channel, region or
-// field: only then does a write cost a publish.
 func (h *Hub) registered() bool {
 	h.reg.mu.RLock()
 	defer h.reg.mu.RUnlock()
 	return len(h.reg.channels) > 0 || len(h.reg.regions) > 0 || len(h.reg.fields) > 0
 }
 
-// holdable reports whether a page may hold records of entity: some field
-// renders one of its columns.
 func (h *Hub) holdable(entity string) bool {
 	h.reg.mu.RLock()
 	defer h.reg.mu.RUnlock()
 	return h.reg.held[entity]
 }
 
-// ByColumns names the columns of entity whose values a change reports:
-// every From column of a channel and every RecheckOn column.
+// ByColumns names the From and RecheckOn columns of entity a change reports.
 func (h *Hub) ByColumns(entity string) []string {
 	h.reg.mu.RLock()
 	defer h.reg.mu.RUnlock()
@@ -317,7 +293,6 @@ func (h *Hub) recheckColumns(entity string) []string {
 	return h.reg.recheck[entity]
 }
 
-// channelFor is the channel whose pattern addr matches, with its params.
 func (h *Hub) channelFor(addr string) (*ChannelSpec, map[string]string, bool) {
 	if addr == "" || len(addr) > MaxAddr || !utf8.ValidString(addr) {
 		return nil, nil, false
@@ -332,8 +307,6 @@ func (h *Hub) channelFor(addr string) (*ChannelSpec, map[string]string, bool) {
 	return nil, nil, false
 }
 
-// sourcesOf lists every channel that writes to entity bump, with each
-// From's column → param map.
 func (h *Hub) sourcesOf(entity string) []channelSource {
 	h.reg.mu.RLock()
 	defer h.reg.mu.RUnlock()
@@ -346,7 +319,6 @@ func (h *Hub) sourcesOf(entity string) []channelSource {
 	return out
 }
 
-// sourcesOn is each From of ch that names entity, as column → param.
 func (h *Hub) sourcesOn(ch *ChannelSpec, entity string) []map[string]string {
 	h.reg.mu.RLock()
 	defer h.reg.mu.RUnlock()
@@ -358,11 +330,8 @@ type channelSource struct {
 	cols map[string]string
 }
 
-// maxIDLen bounds a held record id.
 const maxIDLen = 256
 
-// validID reports a record id a sync may hold: non-empty, bounded,
-// UTF-8, no control characters.
 func validID(id string) bool {
 	if id == "" || len(id) > maxIDLen || !utf8.ValidString(id) {
 		return false
@@ -377,7 +346,5 @@ func validID(id string) bool {
 
 func contains(list []string, s string) bool { return slices.Contains(list, s) }
 
-// NewLive wraps a hub in framework/live's handle; framework/live sets it
-// when it loads, so the App can build the handle without live exporting a
-// constructor.
+// NewLive wraps a hub in framework/live's handle; framework/live sets it.
 var NewLive func(*Hub) any

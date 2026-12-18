@@ -9,8 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
-// conn is the transaction ctx carries, else ch.DB, through the handler's
-// statement cache.
+// conn is the transaction ctx carries, else ch.DB, through the cache.
 func (ch *CrudHandler) conn(ctx context.Context) DBExecutor {
 	ex := ch.DB
 	if tx, ok := db.TxFromContext(ctx); ok {
@@ -19,8 +18,7 @@ func (ch *CrudHandler) conn(ctx context.Context) DBExecutor {
 	return ch.stmts.On(ex)
 }
 
-// pool is ch.DB through the handler's statement cache, for statements that
-// run on the handler's own executor whatever transaction ctx carries.
+// pool is ch.DB through the handler's statement cache.
 func (ch *CrudHandler) pool() DBExecutor { return ch.stmts.On(ch.DB) }
 
 // inTx runs fn in a transaction, or in a savepoint of the one ctx or

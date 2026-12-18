@@ -11,18 +11,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-// errValueShape refuses a patch or value past a bound or holding a key a
-// merge could use to reach an object's prototype.
 var errValueShape = errors.New("value breaks a bound")
 
-// forbiddenKey names the keys no patch or value may hold at any depth:
-// a browser merge must never reach an object's prototype through them.
 func forbiddenKey(k string) bool {
 	return k == "__proto__" || k == "constructor" || k == "prototype"
 }
 
-// checkShape refuses v nested past MaxValueDepth or holding a forbidden
-// key at any depth.
 func checkShape(v any, depth int) error {
 	if depth > MaxValueDepth {
 		return fmt.Errorf("%w: nested deeper than %d", errValueShape, MaxValueDepth)
@@ -36,8 +30,6 @@ func checkShape(v any, depth int) error {
 	return nil
 }
 
-// checkMapShape refuses a forbidden key of x or a value of x checkShape
-// refuses one level below depth.
 func checkMapShape(x map[string]any, depth int) error {
 	for _, k := range slices.Sorted(maps.Keys(x)) {
 		if forbiddenKey(k) {
@@ -50,8 +42,6 @@ func checkMapShape(x map[string]any, depth int) error {
 	return nil
 }
 
-// checkListShape refuses an element of x checkShape refuses one level
-// below depth.
 func checkListShape(x []any, depth int) error {
 	for _, e := range x {
 		if err := checkShape(e, depth+1); err != nil {
@@ -61,9 +51,7 @@ func checkListShape(x []any, depth int) error {
 	return nil
 }
 
-// encodeValue encodes obj as JSON, refusing it past limit bytes, past
-// MaxValueDepth or holding a forbidden key. obj is decoded back before
-// the check, so a struct or typed map is checked as the browser sees it.
+// encodeValue decodes obj back before the shape check, as the browser will read it.
 func encodeValue(obj map[string]any, limit int) (json.RawMessage, error) {
 	if obj == nil {
 		obj = map[string]any{}
@@ -85,8 +73,6 @@ func encodeValue(obj map[string]any, limit int) (json.RawMessage, error) {
 	return raw, nil
 }
 
-// readValue is c's value at p for audience aud: its revision and its
-// object encoded, within MaxValue.
 func (h *Hub) readValue(ctx context.Context, c *ChannelSpec, p map[string]string, aud string) (uint64, json.RawMessage, error) {
 	type out struct {
 		rev uint64
@@ -106,17 +92,14 @@ func (h *Hub) readValue(ctx context.Context, c *ChannelSpec, p map[string]string
 	return got.rev, raw, nil
 }
 
-// FeedSeed is what a Feed renders: the address, and the viewer's
-// revision and encoded object (nil for a channel with no Values).
+// FeedSeed is what a Feed renders: the address and the viewer's value.
 type FeedSeed struct {
 	Addr string
 	Rev  uint64
 	Obj  json.RawMessage
 }
 
-// ReadFeed runs c's join at p as the viewer on ctx and, when admitted,
-// reads its value. A refusal is an error wrapping errGone; a channel
-// with no Values feeds only its bump counter, with no object.
+// ReadFeed runs c's join at p as the viewer and, when admitted, reads its value.
 func (h *Hub) ReadFeed(ctx context.Context, c *ChannelSpec, p map[string]string) (FeedSeed, error) {
 	if p == nil {
 		p = map[string]string{}
@@ -142,6 +125,5 @@ func (h *Hub) ReadFeed(ctx context.Context, c *ChannelSpec, p map[string]string)
 // HasValues reports whether c carries a value.
 func (c *ChannelSpec) HasValues() bool { return c.values != nil }
 
-// IsGone reports whether err means the viewer may not read what it
-// asked for.
+// IsGone reports whether err means the viewer may not read what it asked for.
 func IsGone(err error) bool { return gone(err) }

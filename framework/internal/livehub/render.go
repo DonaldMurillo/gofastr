@@ -31,7 +31,6 @@ type descriptor struct {
 	Params map[string]string `json:"p,omitempty"`
 }
 
-// mac binds payload to the viewer's tenant and user id.
 func mac(key []byte, tnt, uid, payload string) string {
 	m := hmac.New(sha256.New, key)
 	for _, part := range []string{descriptorDomain, tnt, uid} {
@@ -42,10 +41,6 @@ func mac(key []byte, tnt, uid, payload string) string {
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil)[:16])
 }
 
-// sign binds a region name and params to the viewer on ctx and its
-// tenant, so a descriptor rendered for one user verifies for no other. A
-// descriptor locates a region; the joins of its channels decide whether
-// the viewer reads it.
 func (h *Hub) sign(ctx context.Context, d descriptor) string {
 	if len(h.env.Keys) == 0 {
 		return ""
@@ -79,8 +74,6 @@ func (h *Hub) verify(ctx context.Context, s string) (descriptor, bool) {
 	return d, true
 }
 
-// contentTag is a short hash of a region's HTML; a sync whose tag matches
-// sends nothing back for that region (live/content-tag-copies-nothing).
 func contentTag(html render.HTML) string {
 	h := sha256.New()
 	var buf [512]byte
@@ -93,9 +86,6 @@ func contentTag(html render.HTML) string {
 	return hex.EncodeToString(h.Sum(sum[:0])[:8])
 }
 
-// regionAddrs is every address spec follows at p. A pattern param p
-// lacks panics, naming both: the region would otherwise follow nothing
-// without saying so.
 func regionAddrs(spec *RegionSpec, p map[string]string) []string {
 	out := make([]string, 0, len(spec.Channels))
 	for _, c := range spec.Channels {
@@ -115,12 +105,10 @@ func regionAddrs(spec *RegionSpec, p map[string]string) []string {
 	return out
 }
 
-// maxJoinMemo bounds the join answers one request keeps.
 const maxJoinMemo = 1024
 
 type joinMemoKey struct{}
 
-// joinMemo is one request's join answers, by tenant, viewer and address.
 type joinMemo struct {
 	mu  sync.Mutex
 	aud map[memoKey]string
@@ -128,9 +116,7 @@ type joinMemo struct {
 
 type memoKey struct{ tenant, viewer, addr string }
 
-// WithJoinMemo is ctx carrying a fresh join memo, or ctx itself when it
-// already carries one. Every region rendered on it, nested ones
-// included, shares one join answer per tenant, viewer and address.
+// WithJoinMemo is ctx sharing one join answer per tenant, viewer and address.
 func WithJoinMemo(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(joinMemoKey{}).(*joinMemo); ok {
 		return ctx
@@ -138,9 +124,6 @@ func WithJoinMemo(ctx context.Context) context.Context {
 	return context.WithValue(ctx, joinMemoKey{}, &joinMemo{aud: map[memoKey]string{}})
 }
 
-// joinOnce is c's join at p, address addr, as the viewer on ctx, run once
-// per tenant, viewer and address of the memo ctx carries. A full memo
-// runs the join and keeps nothing more.
 func (h *Hub) joinOnce(ctx context.Context, c *ChannelSpec, p map[string]string, addr string) string {
 	m, _ := ctx.Value(joinMemoKey{}).(*joinMemo)
 	if m == nil {
@@ -162,8 +145,6 @@ func (h *Hub) joinOnce(ctx context.Context, c *ChannelSpec, p map[string]string,
 	return aud
 }
 
-// admits reports whether the viewer on ctx joins every channel spec
-// follows at p.
 func (h *Hub) admits(ctx context.Context, spec *RegionSpec, p map[string]string) bool {
 	for _, c := range spec.Channels {
 		addr, err := address(c, p)
@@ -174,11 +155,7 @@ func (h *Hub) admits(ctx context.Context, spec *RegionSpec, p map[string]string)
 	return true
 }
 
-// RenderRegion renders region name with params as the caller on ctx and
-// wraps it in the element core-ui/live syncs: its descriptor, content
-// tag, the addresses it follows and, with ForRecord, its record's tag.
-// The join of every channel it follows runs first; a refusal renders the
-// empty element a failed render does, and the region's render never runs.
+// RenderRegion renders a region as the caller after its joins, in the element core-ui/live syncs.
 func (h *Hub) RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) render.HTML {
 	if p == nil {
 		p = map[string]string{}
@@ -198,7 +175,6 @@ func (h *Hub) RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]s
 	}
 	d := h.sign(ctx, descriptor{Name: spec.Name, Params: p})
 	if len(d) > maxDescriptor {
-		// verify refuses it, so a sync would empty the region as gone.
 		h.env.Logger.Error("live: region params too long to sync; the region renders once and stays as rendered",
 			"region", spec.Name, "descriptor_bytes", len(d), "max", maxDescriptor)
 		return render.Tag("div", nil, html)
@@ -230,9 +206,7 @@ func (h *Hub) RenderField(ctx context.Context, spec *FieldSpec, row map[string]a
 	return render.Tag("span", attrs, spec.Render(ctx, row))
 }
 
-// OptionAttrs is the markup of a control that sets column of row to value
-// through mutation: a submit button core-ui/live turns into an
-// optimistic write, and a plain form post without script.
+// OptionAttrs is the markup of a submit button that sets column of row through m.
 func (h *Hub) OptionAttrs(ctx context.Context, spec *FieldSpec, row map[string]any, m *MutationSpec, value string) map[string]string {
 	id, _ := rowKey(row, h.keyColumn(spec.Entity))
 	version := h.Version(spec.Entity, row)
@@ -258,9 +232,6 @@ func (h *Hub) OptionAttrs(ctx context.Context, spec *FieldSpec, row map[string]a
 	}
 }
 
-// feedAttr is what a Feed element carries: the address, the key of the
-// value it feeds ("" for the bump counter), the slice it fills, and the
-// viewer's revision and object.
 type feedAttr struct {
 	A string          `json:"a"`
 	K string          `json:"k"`
@@ -269,10 +240,7 @@ type feedAttr struct {
 	O json.RawMessage `json:"o,omitempty"`
 }
 
-// RenderFeed is the inert element that wires slice to key of the value
-// seed read: a template the runtime reads and never shows. A seed whose
-// object does not encode renders nothing, so the page follows no
-// channel it could not seed.
+// RenderFeed is the inert template that wires slice to key of the value seed read.
 func RenderFeed(seed FeedSeed, key, slice string) render.HTML {
 	raw, err := json.Marshal(feedAttr{A: seed.Addr, K: key, S: slice, V: strconv.FormatUint(seed.Rev, 10), O: seed.Obj})
 	if err != nil {
@@ -281,7 +249,7 @@ func RenderFeed(seed FeedSeed, key, slice string) render.HTML {
 	return render.Tag("template", map[string]string{"data-cui-live-feed": string(raw), "data-cui-live-ch": seed.Addr}, "")
 }
 
-// SyncPath and MutationPath are the live endpoints.
+// SyncPath is the live sync endpoint.
 const SyncPath = "/__gofastr/live"
 
 // MutationPath is the endpoint of mutation name.
@@ -297,8 +265,6 @@ func (h *Hub) keyColumn(entity string) string {
 	return "id"
 }
 
-// recordKey is the one column whose value is entity's record id, "" for
-// an entity with no single key column.
 func (h *Hub) recordKey(entity string) string {
 	if h.env.KeyColumn == nil {
 		return "id"
@@ -324,11 +290,7 @@ func rowKey(row map[string]any, col string) (string, bool) {
 
 var timestampLayouts = []string{schema.TimestampLayout, time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00", "2006-01-02 15:04:05.999999999", "2006-01-02T15:04:05.999999999"}
 
-// Version is a record of entity's version. An entity with a declared
-// version column gets "w" and that column's value. Otherwise, or while
-// the column holds no non-negative integer, it is "v" and updated_at in
-// Unix microseconds, else "h" and a hash of the row, which changes with
-// the row but does not order.
+// Version is a record of entity's version (live/version-prefers-the-declared-column).
 func (h *Hub) Version(entity string, row map[string]any) string {
 	if col := h.versionColumn(entity); col != "" {
 		if v, ok := rowValue(row, col); ok {
@@ -340,8 +302,6 @@ func (h *Hub) Version(entity string, row map[string]any) string {
 	return timeVersion(row)
 }
 
-// counter reads v as a non-negative integer, as drivers and JSON return
-// one.
 func counter(v any) (uint64, bool) {
 	switch n := v.(type) {
 	case int64:
@@ -364,7 +324,6 @@ func counter(v any) (uint64, bool) {
 	return 0, false
 }
 
-// timeVersion is the version of a row without a version column.
 func timeVersion(row map[string]any) string {
 	if v, ok := rowValue(row, "updated_at"); ok {
 		switch t := v.(type) {

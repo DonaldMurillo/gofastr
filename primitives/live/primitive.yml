@@ -93,6 +93,11 @@ invariants:
       - test: framework/internal/livehub.TestAdmissionJoinsAreRateLimitedPerClient
       - test: framework/internal/livehub.TestAdmissionRateTableIsBounded
       - test: core-ui/island.TestLiveJoinsPastTheClientRateAreRefused
+  - id: stream-hooks-run-in-order
+    rule: A stream request runs the hub's hooks in order. Check refuses a malformed live query with 400 before the stream takes a seat, and Admit never runs for it; Limit then charges the request's joins to its client and refuses one past the client's rate with 429.
+    enforced_by:
+      - test: core-ui/island.TestStreamRefusesAMalformedLiveQuery
+      - test: core-ui/island.TestLiveJoinsPastTheClientRateAreRefused
   - id: stream-keeps-its-admission-identity
     rule: Before each flush, heartbeat and recheck a stream compares the viewer and tenant of the refreshed request context with the pair admission ran as and closes on any difference, so no live frame reaches a viewer or tenant admission did not run as; a panicking identity check closes the stream.
     enforced_by:

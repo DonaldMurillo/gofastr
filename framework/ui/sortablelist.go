@@ -31,10 +31,8 @@ type SortableListConfig struct {
 	Version string
 	// ConflictRPC answers fresh rows (SortableListItems) on a 409.
 	ConflictRPC string
-	// InteractiveItems is for rows that hold links, buttons or fields:
-	// the list keeps plain list semantics and each row's grip is a named
-	// button that alone moves the row. Set it on the ConflictRPC's
-	// SortableListItems too, so the refreshed rows match.
+	// InteractiveItems lets rows hold controls; only a row's grip moves it.
+	// Set it on the ConflictRPC's SortableListItems too.
 	InteractiveItems bool
 	ID               string
 	Class            string

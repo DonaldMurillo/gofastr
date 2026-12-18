@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// Admission's join rate per client: the joins a stream request names are
-// charged to its client (the island's ClientKey) before it takes a seat.
 const (
 	admitJoinBurst  = 2048 // joins a client's stream requests name at once: 32 full streams
 	admitJoinRate   = 256  // joins a second a client's rate refills
@@ -19,9 +17,7 @@ const (
 
 var errAdmitRate = errors.New("live: this client asked for too many channel joins; try again shortly")
 
-// LimitAdmission charges the joins q names to client, the stream
-// request's ClientKey, and refuses a request past the client's rate; the
-// stream then answers 429 before it takes a seat.
+// LimitAdmission charges the joins q names to client and refuses one past its rate.
 func (h *Hub) LimitAdmission(client string, q url.Values) error {
 	addrs, err := decodeJoin(q.Get(JoinParam))
 	if err != nil {
@@ -34,9 +30,6 @@ func (h *Hub) LimitAdmission(client string, q url.Values) error {
 	return nil
 }
 
-// admitRates is a join rate per client, for at most admitClientsMax
-// clients; a client whose rate refilled is as good as new and leaves the
-// table when it is full.
 type admitRates struct {
 	mu      sync.Mutex
 	clients map[string]*joinRate
@@ -44,8 +37,6 @@ type admitRates struct {
 	swept   time.Time
 }
 
-// joinRate is a token bucket of joins: admitJoinBurst at most, refilled
-// at admitJoinRate a second. The zero value is full.
 type joinRate struct {
 	tokens float64
 	at     time.Time
