@@ -208,7 +208,7 @@ func readSubmittedCSRFToken(w http.ResponseWriter, r *http.Request, cfg CSRFConf
 // CSRF returns middleware that sets a signed token cookie on safe methods and answers 403 to an unsafe method whose header or form token does not match a validly signed cookie.
 func CSRF(cfg CSRFConfig) Middleware {
 	normalizeCSRFConfig(&cfg)
-	trusted := clientip.ParseProxies(cfg.TrustedProxies)
+	trusted := clientip.MustParseProxies("middleware: CSRFConfig.TrustedProxies", cfg.TrustedProxies)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if (cfg.Skip != nil && cfg.Skip(r)) || isCSPReportPost(r) {

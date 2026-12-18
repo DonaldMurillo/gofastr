@@ -119,7 +119,8 @@ type SidebarConfig struct {
 	// Items is the navigation tree. None left after the role filter renders nothing.
 	Items []SidebarItem
 
-	// CurrentPath marks the current link on the server; empty leaves it to the runtime.
+	// CurrentPath marks the current link on the server; when empty, Sidebar
+	// falls back to render.RequestPath(ctx) and then leaves updates to the runtime.
 	CurrentPath string
 
 	// Variant defaults to SidebarPersistent.
@@ -309,18 +310,8 @@ func (s sidebarComponent) Render() render.HTML { return s.RenderCtx(context.Back
 
 func (s sidebarComponent) render(ctx context.Context) render.HTML {
 	cfg := s.cfg
-	classes := sidebarClasses(cfg.Variant)
-	drawerLabel := i18nui.SidebarOpenDrawer.Text(ctx)
-	if cfg.SectionLabels {
-		classes[headless.PartRoot] += " fui-sidebar--section-labels"
-	}
-	if cfg.RaisedCurrent {
-		classes[headless.PartRoot] += " fui-sidebar--raised-current"
-	}
-	if cfg.Compact {
-		classes[headless.PartRoot] += " fui-sidebar--compact"
-		drawerLabel = cfg.navLabel(ctx)
-		classes[headless.PartSidebarDrawer] += " fui-sidebar__hamburger--labelled"
+	if cfg.CurrentPath == "" {
+		cfg.CurrentPath = render.RequestPath(ctx)
 	}
 	checkSidebarVariant(cfg.Variant)
 	checkSidebarCollapse(cfg.Collapse)
@@ -329,43 +320,9 @@ func (s sidebarComponent) render(ctx context.Context) render.HTML {
 	if len(cfg.Items) == 0 {
 		return ""
 	}
-	if cfg.DrawerBreakpoint == StackBelowLG {
-		classes[headless.PartRoot] += " fui-sidebar--drawer-below-lg"
-		classes[headless.PartSidebarDrawer] += " fui-sidebar__hamburger--drawer-below-lg"
-	}
-
-	var serverCollapsed *bool
-	collapse := "none"
-	storageKey := ""
-	if cfg.Variant == SidebarCollapsible {
-		switch cfg.Collapse {
-		case SidebarCollapseAuto:
-			collapse = "auto"
-			storageKey = cfg.CollapseStorageKey
-			if storageKey == "" {
-				storageKey = "gofastr.sidebar." + cfg.DrawerName + ".collapsed"
-			}
-		case SidebarCollapseCollapsed:
-			v := true
-			serverCollapsed = &v
-		case SidebarCollapseExpanded:
-			v := false
-			serverCollapsed = &v
-		}
-	}
-
-	collapseLabel := cfg.CollapseLabel
-	if collapseLabel == "" {
-		collapseLabel = i18nui.HuiSidebarCollapse.Text(ctx)
-	}
-	expandLabel := cfg.ExpandLabel
-	if expandLabel == "" {
-		expandLabel = i18nui.HuiSidebarExpand.Text(ctx)
-	}
-	collapseText := cfg.CollapseText
-	if collapseText == "" {
-		collapseText = i18nui.HuiSidebarCollapseText.Text(ctx)
-	}
+	classes, drawerLabel := sidebarRenderClasses(ctx, cfg)
+	collapse, storageKey, serverCollapsed := sidebarCollapseState(cfg)
+	collapseLabel, expandLabel, collapseText := sidebarCollapseLabels(ctx, cfg)
 
 	out := headless.Sidebar(headless.SidebarProps{
 		NavLabel:           cfg.navLabel(ctx),
@@ -388,19 +345,82 @@ func (s sidebarComponent) render(ctx context.Context) render.HTML {
 		Footer:             cfg.Footer,
 		ExtraAttrs:         headless.Safe(cfg.ExtraAttrs),
 	}, classes)
-	if cfg.NativeMobile {
-		nativeClass := "fui-sidebar-native"
-		if cfg.DrawerBreakpoint == StackBelowLG {
-			nativeClass += " fui-sidebar-native--drawer-below-lg"
-		}
-		return html.Div(html.DivConfig{Class: nativeClass},
-			sidebarStyle.WrapHTML(out),
-			html.Div(html.DivConfig{Class: "fui-sidebar-native__mobile"},
-				Collapsible(CollapsibleConfig{Summary: cfg.navLabel(ctx)},
-					sidebarStyle.WrapHTML(sidebarBodyRegion(ctx, cfg, cfg.DrawerName+"-mobile", "fui-sidebar__body")))),
-		)
+	if !cfg.NativeMobile {
+		return sidebarStyle.WrapHTML(out)
 	}
-	return sidebarStyle.WrapHTML(out)
+	return wrapSidebarNativeMobile(ctx, cfg, out)
+}
+
+func sidebarRenderClasses(ctx context.Context, cfg SidebarConfig) (headless.Classes, string) {
+	classes := sidebarClasses(cfg.Variant)
+	drawerLabel := i18nui.SidebarOpenDrawer.Text(ctx)
+	if cfg.SectionLabels {
+		classes[headless.PartRoot] += " fui-sidebar--section-labels"
+	}
+	if cfg.RaisedCurrent {
+		classes[headless.PartRoot] += " fui-sidebar--raised-current"
+	}
+	if cfg.Compact {
+		classes[headless.PartRoot] += " fui-sidebar--compact"
+		drawerLabel = cfg.navLabel(ctx)
+		classes[headless.PartSidebarDrawer] += " fui-sidebar__hamburger--labelled"
+	}
+	if cfg.DrawerBreakpoint == StackBelowLG {
+		classes[headless.PartRoot] += " fui-sidebar--drawer-below-lg"
+		classes[headless.PartSidebarDrawer] += " fui-sidebar__hamburger--drawer-below-lg"
+	}
+	return classes, drawerLabel
+}
+
+func sidebarCollapseState(cfg SidebarConfig) (collapse, storageKey string, serverCollapsed *bool) {
+	if cfg.Variant != SidebarCollapsible {
+		return "none", "", nil
+	}
+	switch cfg.Collapse {
+	case SidebarCollapseAuto:
+		storageKey = cfg.CollapseStorageKey
+		if storageKey == "" {
+			storageKey = "gofastr.sidebar." + cfg.DrawerName + ".collapsed"
+		}
+		return "auto", storageKey, nil
+	case SidebarCollapseCollapsed:
+		v := true
+		return "none", "", &v
+	case SidebarCollapseExpanded:
+		v := false
+		return "none", "", &v
+	default:
+		return "none", "", nil
+	}
+}
+
+func sidebarCollapseLabels(ctx context.Context, cfg SidebarConfig) (collapseLabel, expandLabel, collapseText string) {
+	collapseLabel = cfg.CollapseLabel
+	if collapseLabel == "" {
+		collapseLabel = i18nui.HuiSidebarCollapse.Text(ctx)
+	}
+	expandLabel = cfg.ExpandLabel
+	if expandLabel == "" {
+		expandLabel = i18nui.HuiSidebarExpand.Text(ctx)
+	}
+	collapseText = cfg.CollapseText
+	if collapseText == "" {
+		collapseText = i18nui.HuiSidebarCollapseText.Text(ctx)
+	}
+	return collapseLabel, expandLabel, collapseText
+}
+
+func wrapSidebarNativeMobile(ctx context.Context, cfg SidebarConfig, out render.HTML) render.HTML {
+	nativeClass := "fui-sidebar-native"
+	if cfg.DrawerBreakpoint == StackBelowLG {
+		nativeClass += " fui-sidebar-native--drawer-below-lg"
+	}
+	return html.Div(html.DivConfig{Class: nativeClass},
+		sidebarStyle.WrapHTML(out),
+		html.Div(html.DivConfig{Class: "fui-sidebar-native__mobile"},
+			Collapsible(CollapsibleConfig{Summary: cfg.navLabel(ctx)},
+				sidebarStyle.WrapHTML(sidebarBodyRegion(ctx, cfg, cfg.DrawerName+"-mobile", "fui-sidebar__body")))),
+	)
 }
 
 func (c SidebarConfig) navLabel(ctx context.Context) string {
@@ -473,6 +493,9 @@ func SidebarBody(cfg SidebarConfig) render.HTML {
 }
 
 func sidebarBodyRegion(ctx context.Context, cfg SidebarConfig, idPrefix, rootClass string) render.HTML {
+	if cfg.CurrentPath == "" {
+		cfg.CurrentPath = render.RequestPath(ctx)
+	}
 	checkSidebarGroupMarkup(cfg.GroupMarkup)
 	if len(cfg.Items) == 0 {
 		return ""
@@ -678,11 +701,9 @@ func sidebarCSS(_ style.Theme) string {
 .fui-sidebar__hamburger--labelled { width: 100%; justify-content: flex-start; gap: var(--spacing-md); padding-inline: var(--spacing-md); font-size: var(--text-sm); }
 .fui-sidebar__hamburger--labelled::after { content: attr(aria-label); }
 /* The collapse toggle is the column's foot row: the panel icon and its
-   word, muted like a nav link, held at the bottom of a scrolling column
+   word, muted like a nav link, held at the bottom of the column
    on the column's own surface. */
 [data-cui-comp="ui-sidebar"] .fui-sidebar__collapse {
-  position: sticky;
-  inset-block-end: 0;
   margin-block: auto calc(-1 * var(--spacing-lg, 16px));
   margin-inline: calc(-1 * var(--spacing-lg, 16px));
   display: flex;

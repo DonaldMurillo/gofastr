@@ -30,13 +30,32 @@ func parityPanic(fn func()) (message string) {
 // a panic case or explain why its emitted config cannot panic.
 func TestRenderPanicParity(t *testing.T) {
 	ctx := context.Background()
-	type example struct {
-		name      string
-		block     AppSpecBlock
-		construct func(AppSpecBlock)
-		panicWant string
+	cases := append(renderPanicCatalogCases(ctx), renderPanicFieldCases(ctx)...)
+	covered := map[string]bool{}
+	for _, tc := range cases {
+		kind := tc.block.Kind
+		if kind == "" {
+			kind = tc.block.Type
+		}
+		covered[kind] = true
+		t.Run(tc.name, func(t *testing.T) { checkRenderPanicCase(t, tc) })
 	}
-	b := func(kind string, props map[string]any) AppSpecBlock { return AppSpecBlock{Kind: kind, Props: props} }
+	checkRenderPanicCoverage(t, covered)
+}
+
+type renderPanicCase struct {
+	name      string
+	block     AppSpecBlock
+	construct func(AppSpecBlock)
+	panicWant string
+}
+
+func parityBlock(kind string, props map[string]any) AppSpecBlock {
+	return AppSpecBlock{Kind: kind, Props: props}
+}
+
+func renderPanicCatalogCases(ctx context.Context) []renderPanicCase {
+	b := parityBlock
 	stat := func(b AppSpecBlock) {
 		ui.StatCard(ui.StatCardConfig{Label: AppSpecProp(b, "label"), Value: AppSpecProp(b, "value")})
 	}
@@ -68,9 +87,9 @@ func TestRenderPanicParity(t *testing.T) {
 		for i, c := range columns {
 			cols = append(cols, ui.Column{Key: fmt.Sprintf("c%d", i), Header: c})
 		}
-		ui.DataTable(ui.DataTableConfig{Ctx: ctx, Columns: cols, Caption: AppSpecProp(b, "caption"), CaptionHidden: AppSpecBoolProp(b, "caption_hidden")})
+		ui.DataTableRows(ui.DataTableConfig{Ctx: ctx, Caption: AppSpecProp(b, "caption"), CaptionHidden: AppSpecBoolProp(b, "caption_hidden")}, cols, nil)
 	}
-	cases := []example{
+	return []renderPanicCase{
 		{"stat_label", b("stat_card", map[string]any{"value": "1"}), stat, "requires Label"},
 		{"stat_value", b("stat_card", map[string]any{"label": "Count"}), stat, "requires Value"},
 		{"link_label", b("link_button", map[string]any{"href": "/"}), linkButton, "requires Label"},
@@ -105,6 +124,10 @@ func TestRenderPanicParity(t *testing.T) {
 		}, "Image requires Src"},
 		{"anchor_href", AppSpecBlock{Type: "link", Text: "Go"}, func(b AppSpecBlock) { ui.Link(ui.LinkConfig{Href: b.Href, Text: b.Text}) }, "requires Href"},
 	}
+}
+
+func renderPanicFieldCases(ctx context.Context) []renderPanicCase {
+	b := parityBlock
 	fields := map[string]func(AppSpecBlock){
 		"text_field": func(b AppSpecBlock) {
 			ui.TextField(ui.TextFieldConfig{Ctx: ctx, Name: AppSpecProp(b, "name"), Label: AppSpecProp(b, "label")})
@@ -135,16 +158,33 @@ func TestRenderPanicParity(t *testing.T) {
 			ui.RadioGroup(ui.RadioGroupConfig{Ctx: ctx, Name: AppSpecProp(b, "name"), Legend: AppSpecProp(b, "legend"), Options: options})
 		},
 	}
+	var cases []renderPanicCase
 	for _, kind := range slices.Sorted(maps.Keys(fields)) {
 		label, panicLabel := "label", "Label"
 		if kind == "radio_group" {
 			label, panicLabel = "legend", "Legend"
 		}
 		cases = append(cases,
-			example{kind + "_name", b(kind, map[string]any{label: "Choice", "options": []any{"One"}}), fields[kind], "requires Name"},
-			example{kind + "_label", b(kind, map[string]any{"name": "choice", "options": []any{"One"}}), fields[kind], "requires " + panicLabel},
+			renderPanicCase{kind + "_name", b(kind, map[string]any{label: "Choice", "options": []any{"One"}}), fields[kind], "requires Name"},
+			renderPanicCase{kind + "_label", b(kind, map[string]any{"name": "choice", "options": []any{"One"}}), fields[kind], "requires " + panicLabel},
 		)
 	}
+	return cases
+}
+
+func checkRenderPanicCase(t *testing.T, tc renderPanicCase) {
+	t.Helper()
+	bp := AppSpec{App: AppSpecApp{Name: "Demo"}, Screens: []AppSpecScreen{{Name: "parity", Route: "/", Body: []AppSpecBlock{tc.block}}}}
+	if err := ValidateAppSpec(bp); err == nil || !strings.Contains(err.Error(), `screen "parity"`) {
+		t.Errorf("validate accepted render-panic case %s or lost its spec path: %v", tc.name, err)
+	}
+	if got := parityPanic(func() { tc.construct(tc.block) }); !strings.Contains(got, tc.panicWant) {
+		t.Errorf("constructor panic = %q; want %q", got, tc.panicWant)
+	}
+}
+
+func checkRenderPanicCoverage(t *testing.T, covered map[string]bool) {
+	t.Helper()
 	noRenderPanic := map[string]string{
 		"stack":      "emitter maps gap and axes to known constants",
 		"cluster":    "emitter maps gap and axes to known constants",
@@ -158,23 +198,6 @@ func TestRenderPanicParity(t *testing.T) {
 		"pie_chart":  "source is checked at boot; chart accepts empty data",
 		"line_chart": "source is checked at boot; chart accepts empty data",
 		"item_list":  "native lists accept empty content",
-	}
-	covered := map[string]bool{}
-	for _, tc := range cases {
-		kind := tc.block.Kind
-		if kind == "" {
-			kind = tc.block.Type
-		}
-		covered[kind] = true
-		t.Run(tc.name, func(t *testing.T) {
-			bp := AppSpec{App: AppSpecApp{Name: "Demo"}, Screens: []AppSpecScreen{{Name: "parity", Route: "/", Body: []AppSpecBlock{tc.block}}}}
-			if err := ValidateAppSpec(bp); err == nil || !strings.Contains(err.Error(), `screen "parity"`) {
-				t.Errorf("validate accepted render-panic case %s or lost its spec path: %v", tc.name, err)
-			}
-			if got := parityPanic(func() { tc.construct(tc.block) }); !strings.Contains(got, tc.panicWant) {
-				t.Errorf("constructor panic = %q; want %q", got, tc.panicWant)
-			}
-		})
 	}
 	for _, kinds := range []map[string]bool{appSpecCatalogKinds, appSpecControlKinds} {
 		for _, kind := range slices.Sorted(maps.Keys(kinds)) {

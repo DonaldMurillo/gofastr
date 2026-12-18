@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 200" width="1200" height="200">
+  <defs>
+    <linearGradient id="ink" x1=".1" y1=".15" x2=".94" y2=".83">
+      <stop stop-color="#0fd4b9"/><stop offset=".41" stop-color="#06a9ed"/><stop offset=".86" stop-color="#5c5bff"/><stop offset="1" stop-color="#9859ff"/>
+    </linearGradient>
+    <linearGradient id="traces" gradientUnits="userSpaceOnUse" x1="10" x2="485">
+      <stop stop-color="#168cf8" stop-opacity="0"/><stop offset=".6" stop-color="#16cae1" stop-opacity=".52"/><stop offset="1" stop-color="#06a9ed"/>
+    </linearGradient>
+    <linearGradient id="exit" gradientUnits="userSpaceOnUse" x1="10" x2="485">
+      <stop stop-color="#8a77ff" stop-opacity="0"/><stop offset=".6" stop-color="#a163ff" stop-opacity=".52"/><stop offset="1" stop-color="#5459ff"/>
+    </linearGradient>
+    <pattern id="dots" width="9" height="9" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="1" fill="#6b91e6"/></pattern>
+    <radialGradient id="fade"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+    <mask id="mask"><ellipse cx="600" cy="100" rx="585" ry="100" fill="url(#fade)"/></mask>
+    <g id="lines" fill="none" stroke-linecap="round">
+      <path d="M65 10H339q23 0 42 19l19 19q16 16 38 16h60M30 18H336q24 0 43 19l16 16q18 18 40 18h52M150 26H331q24 0 43 19l13 13q20 20 42 20h23"/>
+      <path d="M50 51H310q21 0 34 13l6 6q15 15 37 15h104M4 58H296q18 0 33 15l3 3q17 16 35 16h78"/>
+      <path stroke-width="3" d="M103 43H313q24 0 37 13l6 6q16 16 37 16h28M100 99H480"/>
+      <path stroke-width="1.5" d="M0 78H310M73 85H267M279 85H321M358 18H400M94 92H220"/>
+    </g>
+    <g id="half"><use xlink:href="#lines"/><use xlink:href="#lines" transform="translate(0 200) scale(1 -1)"/></g>
+  </defs>
+  <rect width="1200" height="200" fill="url(#dots)" mask="url(#mask)" opacity=".52"/>
+  <use xlink:href="#half" stroke="url(#traces)"/>
+  <use xlink:href="#half" stroke="url(#exit)" transform="translate(1200 0) scale(-1 1)"/>
+  <g fill="#0dc3d0"><circle cx="310" cy="43" r="4"/><circle cx="434" cy="129" r="3"/><circle cx="266" cy="115" r="3"/><circle cx="397" cy="18" r="2"/></g>
+  <g fill="#7867ff"><circle cx="880" cy="157" r="4"/><circle cx="759" cy="85" r="3"/><circle cx="936" cy="85" r="3"/><circle cx="825" cy="39" r="2"/></g>
+  <g fill="url(#ink)" transform="translate(501 43) scale(.77) skewX(-8)">
+    <path d="M137 2H103V16C92 6 78 0 63 0C26 0 0 27 0 65C0 103 25 128 61 128C78 128 91 121 103 111V122C103 141 93 153 72 153C52 153 35 147 21 138L7 163C25 176 47 181 72 181C114 181 137 159 137 121V72L103 69C101 87 87 100 67 100C47 100 35 86 35 65C35 43 48 29 67 29C88 29 102 43 103 62L137 59ZM146 58C150 23 177 0 215 0C257 0 285 28 285 66C285 105 257 132 215 132C177 132 150 108 146 73L212 78L197 108L256 66L197 24L212 53Z"/>
+  </g>
+</svg>

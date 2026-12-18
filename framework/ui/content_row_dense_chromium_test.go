@@ -36,23 +36,19 @@ func TestContentRowDenseOnFinePointer(t *testing.T) {
 	// with the compact density: it declares the option value and leaves
 	// the touch target.
 	page := func(dense bool) string {
-		tbl := ui.DataTable(ui.DataTableConfig{
-			Path:    "/x",
-			Columns: []ui.Column{{Key: "pick", SelectAll: "ids", Fit: true}, {Key: "name", Header: "Name", Sortable: true}},
-			Rows: []ui.Row{{ID: "r1", Cells: map[string]render.HTML{
-				"pick": ui.Checkbox(ui.ToggleConfig{Name: "ids", Value: "1", ID: "sel", Label: "Select", LabelHidden: true}),
-				"name": render.Text("INV-1010"),
-			}}},
-		})
+		tbl := ui.DataTableRows(ui.DataTableConfig{
+			Path: "/x",
+		}, []ui.Column{{Key: "pick", SelectAll: "ids", Fit: true}, {Key: "name", Header: "Name", Sortable: true}}, []ui.Row{{ID: "r1", Cells: map[string]render.HTML{
+			"pick": ui.Checkbox(ui.ToggleConfig{Name: "ids", Value: "1", ID: "sel", Label: "Select", LabelHidden: true}),
+			"name": render.Text("INV-1010"),
+		}}})
 		btn := ui.Button(ui.ButtonConfig{Label: "New"})
 		search := ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: "q"})
 		row := ui.ContentRow(ui.ContentRowConfig{Dense: dense}, `<main><p>`+btn+`</p>`+search+tbl+`</main>`)
 		overlay := `<div id="overlay">` + string(ui.Button(ui.ButtonConfig{Label: "Save"})) + `</div>`
-		compact := `<div id="compact" style="--fui-density-control-h: 36px">` + string(ui.DataTable(ui.DataTableConfig{
-			Path:    "/x",
-			Columns: []ui.Column{{Key: "name", Header: "Name", Sortable: true}},
-			Rows:    []ui.Row{{ID: "r1", Cells: map[string]render.HTML{"name": render.Text("INV-1010")}}},
-		})) + `</div>`
+		compact := `<div id="compact" style="--fui-density-control-h: 36px">` + string(ui.DataTableRows(ui.DataTableConfig{
+			Path: "/x",
+		}, []ui.Column{{Key: "name", Header: "Name", Sortable: true}}, []ui.Row{{ID: "r1", Cells: map[string]render.HTML{"name": render.Text("INV-1010")}}})) + `</div>`
 		return `<div id="row">` + string(row) + `</div>` + overlay + compact
 	}
 	dense := themeTestPageWithHead(t, head, page(true))

@@ -24,6 +24,8 @@
   window.__gofastr = window.__gofastr || {};
   const NS = window.__gofastr;
   const A = 'data-cui-confirm';
+  const _ga = (el, k) => (NS._E ? NS._E('getAttribute', el, k) : el.getAttribute(k));
+  const _ok = () => (NS._ok ||= new WeakSet());
 
   function part(root, name) {
     for (const el of root.querySelectorAll('[data-cui-confirm-part]')) {
@@ -32,22 +34,31 @@
     return null;
   }
 
-  function ask(el) {
+  // ask asks el's question on page generation e (NS._navShown when the
+  // caller took it, before this module loaded). A navigation that
+  // committed since makes it the left page's question: it is not asked,
+  // and an accept given after one commits counts as a decline, since
+  // what it would send is a layout form holding the next page's edits.
+  function ask(el, e = NS._navShown) {
+    const live = () => e === NS._navShown;
+    if (!live()) return Promise.resolve(false);
     return askWords({
-      message: el.getAttribute(A) || '',
-      title: el.getAttribute(A + '-title'),
-      accept: el.getAttribute(A + '-accept'),
-      danger: el.getAttribute(A + '-tone') === 'danger',
-    });
+      message: _ga(el, A) || '',
+      title: _ga(el, A + '-title'),
+      accept: _ga(el, A + '-accept'),
+      danger: _ga(el, A + '-tone') === 'danger',
+    }, live).then((ok) => ok && live());
   }
 
   // One question at a time. A second ask while one waits on its sheets
   // or stands open (a double click, a second gated control) is declined:
   // two dialogs would mean two answers and two submits. A dialog that
   // was opened and has since left the page (a swap removed it without
-  // a close event) no longer counts.
+  // a close event) no longer counts, nor does one still waiting on its
+  // sheets for a page the reader has left (live): it will never open,
+  // and the next page's question must not wait out its sheet.
   let pending = null;
-  const busy = () => !!pending && (!pending.opened || pending.dlg.isConnected);
+  const busy = () => !!pending && (pending.opened ? pending.dlg.isConnected : pending.live());
 
   // sheetsReady resolves when every sheet the dialog names (its own root
   // included) has loaded or failed, each wait bounded like the kernel's.
@@ -73,8 +84,10 @@
   }
 
   // askWords: {message, title, accept, danger}; an empty title or
-  // accept keeps the template's own.
-  function askWords(w) {
+  // accept keeps the template's own. live reports whether the question
+  // is still the page's: one that stops being so while the dialog waits
+  // on its sheets is declined and never opens.
+  function askWords(w, live = () => true) {
     const msg = w.message || '';
     if (busy()) return Promise.resolve(false);
     const tpl = document.querySelector('template[data-cui-confirm-dialog]');
@@ -98,7 +111,7 @@
       text.textContent = label;
     }
     const back = document.activeElement;
-    const mine = { dlg, opened: false };
+    const mine = { dlg, opened: false, live };
     pending = mine;
     return new Promise((resolve) => {
       let answer = false;
@@ -125,6 +138,13 @@
       // unstyled clone paints the browser's default dialog for a round
       // trip.
       (NS.loadComponentCSS ? sheetsReady(dlg) : Promise.resolve()).then(() => {
+        // A navigation that committed during the wait made this the
+        // left page's question: opening it would take the next page's
+        // focus.
+        if (!live()) {
+          if (pending === mine) pending = null;
+          return resolve(false);
+        }
         document.body.appendChild(dlg);
         mine.opened = true;
         dlg.showModal();
@@ -138,16 +158,18 @@
   // confirmSubmit finishes a submit the boot gate cancelled. The
   // submitter's data-cui-confirm wins over the form's; on an accept the
   // form submits again, marked for the one synchronous re-dispatch
-  // requestSubmit makes so the gate lets it through.
-  function confirmSubmit(form, sub) {
-    const el = sub && sub.getAttribute(A) ? sub : form;
-    return ask(el).then((ok) => {
+  // requestSubmit makes so the gate lets it through. e is the page
+  // generation the submit was made on (see ask): nothing is asked or
+  // submitted once a navigation has committed past it.
+  function confirmSubmit(form, sub, e) {
+    const el = sub && _ga(sub, A) ? sub : form;
+    return ask(el, e).then((ok) => {
       if (!ok) return;
-      form._ok = true;
+      _ok().add(form);
       try {
         HTMLFormElement.prototype.requestSubmit.call(form, sub && sub.form === form ? sub : null);
       } finally {
-        delete form._ok;
+        _ok().delete(form);
       }
     });
   }

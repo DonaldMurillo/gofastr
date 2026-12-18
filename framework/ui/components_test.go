@@ -254,6 +254,10 @@ func TestFormFieldReserveErrorRendersAnEmptyWiredNode(t *testing.T) {
 	if !strings.Contains(s, `id="tok-error"`) {
 		t.Errorf("the reserved node must carry the stable id:\n%s", s)
 	}
+	css := formFieldCSS(style.DefaultTheme())
+	if !strings.Contains(css, "min-block-size: 1lh;") || !strings.Contains(css, "visibility: hidden;") {
+		t.Errorf("formFieldCSS must reserve one line of height for empty reserved error slots to prevent layout shift:\n%s", css)
+	}
 }
 
 // ─── Button (typed variants) ───

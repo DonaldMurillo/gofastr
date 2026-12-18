@@ -12,18 +12,21 @@ import (
 )
 
 const (
-	PartBadgeDismiss   Part = "badge-dismiss"
-	PartToolbarGroup   Part = "toolbar-group"
-	PartToolbarLabel   Part = "toolbar-label"
-	PartToolbarSpacer  Part = "toolbar-spacer"
-	PartToolbarSearch  Part = "toolbar-search"
-	PartPagination     Part = "pagination"
-	PartPaginationLink Part = "pagination-link"
-	PartPaginationGap  Part = "pagination-gap"
-	PartStep           Part = "step"
-	PartStepRow        Part = "step-row"
-	PartStepText       Part = "step-text"
-	PartStepHint       Part = "step-hint"
+	PartBadgeDismiss           Part = "badge-dismiss"
+	PartToolbarGroup           Part = "toolbar-group"
+	PartToolbarLabel           Part = "toolbar-label"
+	PartToolbarSpacer          Part = "toolbar-spacer"
+	PartToolbarSearch          Part = "toolbar-search"
+	PartToolbarOverflow        Part = "toolbar-overflow"
+	PartToolbarOverflowTrigger Part = "toolbar-overflow-trigger"
+	PartToolbarOverflowPanel   Part = "toolbar-overflow-panel"
+	PartPagination             Part = "pagination"
+	PartPaginationLink         Part = "pagination-link"
+	PartPaginationGap          Part = "pagination-gap"
+	PartStep                   Part = "step"
+	PartStepRow                Part = "step-row"
+	PartStepText               Part = "step-text"
+	PartStepHint               Part = "step-hint"
 )
 
 // BadgeTone selects a badge's colour; only the class map reads it.
@@ -152,15 +155,57 @@ func Tag(p TagProps, s Classes) render.HTML {
 
 // ToolbarProps configures a toolbar, which claims no role of its own.
 type ToolbarProps struct {
-	ID         string
-	ExtraAttrs html.Attrs
+	ID string
+	// Overflow appends a hidden disclosure that headless-toolbar populates
+	// with trailing unpinned children whenever the bar is narrower than its
+	// contents. Without script the disclosure stays hidden and controls wrap.
+	Overflow bool
+	// OverflowLabel names the overflow trigger; defaults to Strings.ToolbarMore.
+	OverflowLabel string
+	// OverflowTrigger replaces the default "⋯" glyph inside the overflow trigger.
+	OverflowTrigger render.HTML
+	Strings         *Strings
+	ExtraAttrs      html.Attrs
+}
+
+// ToolbarPinHooks returns the marker attribute that keeps a toolbar child
+// visible on the bar while headless-toolbar collapses unpinned siblings into
+// the overflow disclosure.
+func ToolbarPinHooks() html.Attrs {
+	return Mark(nil, "data-hui-toolbar-pin")
 }
 
 // Toolbar renders a row of control-height children: ToolbarGroup, ToolbarSpacer and ToolbarSearch.
 func Toolbar(p ToolbarProps, s Classes, children ...render.HTML) render.HTML {
-	return El("div", s, PartRoot,
-		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})),
-		children...)
+	rootAttrs := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID}))
+	if !p.Overflow {
+		return El("div", s, PartRoot, rootAttrs, children...)
+	}
+	w := p.Strings.Resolve()
+	label := p.OverflowLabel
+	if label == "" {
+		label = w.ToolbarMore
+	}
+	Mark(rootAttrs, "data-hui-toolbar-overflow")
+	triggerOwned := p.OverflowTrigger == "" || ownedSlot(p.OverflowTrigger)
+	trigger := p.OverflowTrigger
+	if trigger == "" {
+		trigger = render.Tag("span", Attrs(map[string]string{"aria-hidden": "true"}), render.Text("⋯"))
+	}
+	summaryAttrs := Attrs(map[string]string{"aria-label": label})
+	overflowAttrs := Mark(nil, "data-hui-disclosure", "data-hui-disclosure-dismiss", "data-hui-toolbar-overflow-menu", "hidden")
+	if triggerOwned {
+		summaryAttrs = Internal(summaryAttrs)
+		overflowAttrs = Internal(overflowAttrs)
+	}
+	summary := El("summary", s, PartToolbarOverflowTrigger, summaryAttrs, trigger)
+	panel := El("div", s, PartToolbarOverflowPanel,
+		Internal(Mark(nil, "data-hui-toolbar-overflow-panel")))
+	overflow := El("details", s, PartToolbarOverflow, overflowAttrs, summary, panel)
+	kids := make([]render.HTML, 0, len(children)+1)
+	kids = append(kids, children...)
+	kids = append(kids, overflow)
+	return El("div", s, PartRoot, rootAttrs, kids...)
 }
 
 // ToolbarGroup clusters controls under a visible label; an empty label renders none.
@@ -175,7 +220,7 @@ func ToolbarGroup(s Classes, label string, children ...render.HTML) render.HTML 
 
 // ToolbarSpacer pushes everything after it to the far end of the row.
 func ToolbarSpacer(s Classes) render.HTML {
-	return El("div", s, PartToolbarSpacer, nil)
+	return El("div", s, PartToolbarSpacer, Mark(nil, "data-hui-toolbar-spacer"))
 }
 
 // ToolbarSearchProps configures the toolbar's search form.
@@ -559,16 +604,33 @@ func init() {
 	})
 	Register(Spec{
 		Name:    "Toolbar",
-		Anatomy: []Part{PartRoot},
+		Anatomy: []Part{PartRoot, PartToolbarOverflow, PartToolbarOverflowTrigger, PartToolbarOverflowPanel},
+		Hooks: []string{
+			"data-hui-toolbar-overflow",
+			"data-hui-toolbar-overflow-menu",
+			"data-hui-toolbar-overflow-panel",
+			"data-hui-toolbar-pin",
+			"data-hui-disclosure",
+			"data-hui-disclosure-dismiss",
+		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "controls in a row",
-				Why:  "no role=toolbar: that role promises arrow-key roving with a single tab stop, and a promise a script-free component cannot keep is worse than saying nothing",
-				HTML: Toolbar(ToolbarProps{}, s,
-					Button(ButtonProps{Label: "New app", Variant: "secondary"}, k.For("Button")),
-					Button(ButtonProps{Label: "Refresh", Variant: "secondary"}, k.For("Button"))),
-			}}
+			return []Case{
+				{
+					Name: "controls in a row",
+					Why:  "no role=toolbar: that role promises arrow-key roving with a single tab stop, and a promise a script-free component cannot keep is worse than saying nothing",
+					HTML: Toolbar(ToolbarProps{}, s,
+						Button(ButtonProps{Label: "New app", Variant: "secondary"}, k.For("Button")),
+						Button(ButtonProps{Label: "Refresh", Variant: "secondary"}, k.For("Button"))),
+				},
+				{
+					Name: "collapsible overflow",
+					Why:  "opt-in overflow renders a single DOM with a hidden disclosure populated by headless-toolbar on narrow viewports while pinned children stay on the bar",
+					HTML: Toolbar(ToolbarProps{Overflow: true}, s,
+						render.Tag("div", ToolbarPinHooks(), Button(ButtonProps{Label: "Bold", Variant: "secondary"}, k.For("Button"))),
+						Button(ButtonProps{Label: "Export", Variant: "secondary"}, k.For("Button"))),
+				},
+			}
 		},
 	})
 
@@ -588,6 +650,7 @@ func init() {
 	Register(Spec{
 		Name:    "ToolbarSpacer",
 		Anatomy: []Part{PartToolbarSpacer},
+		Hooks:   []string{"data-hui-toolbar-spacer"},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
 			return []Case{{

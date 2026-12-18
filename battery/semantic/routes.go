@@ -169,7 +169,7 @@ func requireAuth(cfg handlerConfig) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			key := ratelimit.IPKey(ratelimit.ClientIP(r, false))
+			key := ratelimit.IPKey(ratelimit.ClientIP(r))
 			now := time.Now()
 			if blocked, retry := limiter.checkBlocked(key, now); blocked {
 				w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))

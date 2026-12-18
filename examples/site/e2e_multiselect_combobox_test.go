@@ -28,34 +28,33 @@ func waitModule(expr string) chromedp.Action[chromedp.Void] {
 func TestE2E_MultiselectChipShowsLabel(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
-	var bootChip, cppChip string
+	var bootChip, bothChips string
 	var chipCount int
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/multiselect"),
 		pageReady(),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-multiselect'])`),
 		waitFor(`(document.querySelector('[data-hui-multiselect-chip-text]')?.textContent || '') !== ''`),
-		// Go ships Selected:true, the boot scan must render its chip
+		// us-east-1 ships Selected:true, the boot scan must render its chip
 		// with the visible Label.
 		chromedptest.EvalInto(`document.querySelector('[data-hui-multiselect-chip-text]')?.textContent || ''`, &bootChip),
-		// Open the disclosure and pick C++ (Value "cpp").
-		chromedp.Click(chromedp.CSS(`[data-hui-multiselect] summary`)),
-		chromedp.Evaluate[chromedp.Void](`document.getElementById('demo-multiselect-opt-1').click()`),
+		// Pick EU Central (Frankfurt) (Value "eu-central-1").
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('guide-regions-opt-1').click()`),
 		waitFor(`document.querySelectorAll('[data-hui-multiselect-chip]').length === 2`),
 		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-multiselect-chip]').length`, &chipCount),
-		chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-hui-multiselect-chip-text]')).map(s => s.textContent).join('|')`, &cppChip),
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-hui-multiselect-chip-text]')).map(s => s.textContent).join('|')`, &bothChips),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if bootChip != "Go" {
-		t.Errorf("boot chip must show the Label %q, got %q", "Go", bootChip)
+	if bootChip != "US East (Virginia)" {
+		t.Errorf("boot chip must show the Label %q, got %q", "US East (Virginia)", bootChip)
 	}
 	if chipCount != 2 {
-		t.Errorf("expected 2 chips after picking C++, got %d", chipCount)
+		t.Errorf("expected 2 chips after picking EU Central, got %d", chipCount)
 	}
-	if cppChip != "Go|C++" {
-		t.Errorf("chips must show Labels, not Values — want Go|C++, got %q", cppChip)
+	if bothChips != "US East (Virginia)|EU Central (Frankfurt)" {
+		t.Errorf("chips must show Labels, not Values — want US East (Virginia)|EU Central (Frankfurt), got %q", bothChips)
 	}
 }
 
@@ -68,12 +67,12 @@ func TestE2E_MultiselectChipRemove(t *testing.T) {
 		chromedp.Navigate(base+"/components/multiselect"),
 		pageReady(),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-multiselect'])`),
-		waitFor(`!!document.querySelector('[data-hui-multiselect-remove="demo-multiselect-opt-0"]')`),
-		// Remove the pre-selected Go chip via its × button.
-		chromedp.Click(chromedp.CSS(`[data-hui-multiselect-remove="demo-multiselect-opt-0"]`)),
-		waitFor(`document.querySelectorAll('[data-hui-multiselect-chip]').length === 0 && !document.getElementById('demo-multiselect-opt-0').checked`),
+		waitFor(`!!document.querySelector('[data-hui-multiselect-remove="guide-regions-opt-0"]')`),
+		// Remove the pre-selected US East chip via its × button.
+		chromedp.Click(chromedp.CSS(`[data-hui-multiselect-remove="guide-regions-opt-0"]`)),
+		waitFor(`document.querySelectorAll('[data-hui-multiselect-chip]').length === 0 && !document.getElementById('guide-regions-opt-0').checked`),
 		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-multiselect-chip]').length`, &chipCount),
-		chromedptest.EvalInto(`document.getElementById('demo-multiselect-opt-0').checked`, &checked),
+		chromedptest.EvalInto(`document.getElementById('guide-regions-opt-0').checked`, &checked),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)

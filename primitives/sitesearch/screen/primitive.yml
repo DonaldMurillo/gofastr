@@ -2,6 +2,7 @@ primitive: sitesearch.screen
 summary: The search results page, built from framework/ui components, which works through a GET form without script.
 code:
   - battery/sitesearch/screen.go
+  - battery/sitesearch/sitesearch-page.js
 docs:
   - framework/docs/content/site-search.md
 invariants:

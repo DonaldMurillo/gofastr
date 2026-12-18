@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"log/slog"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -296,10 +295,8 @@ func (m *Manager) hintUntrustedProxy(r *http.Request) {
 	if !m.trustedFor(r).Empty() || ip == nil || !(ip.IsLoopback() || ip.IsPrivate()) {
 		return
 	}
-	m.proxyHint.Do(func() {
-		slog.Default().Warn("island: the per-client SSE stream cap refused a stream from a private address; behind a reverse proxy, list it in AppConfig.TrustedProxies or uihost.WithTrustedProxies or every visitor shares its budget",
-			"peer", ip.String(), "cap", m.caps.perPeer)
-	})
+	m.proxyHint.Warn("island: the per-client SSE stream cap refused a stream from a private address, so every visitor behind an unlisted proxy shares its budget",
+		"peer", ip.String(), "cap", m.caps.perPeer)
 }
 
 func (m *Manager) trustedFor(r *http.Request) clientip.Proxies {

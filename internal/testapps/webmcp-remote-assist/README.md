@@ -99,8 +99,11 @@ rooms, addressed signaling, per-peer TURN credentials, and the
 
 - **HTTPS and WSS.** `getUserMedia` and WebMCP are secure-context APIs.
   The pages build their WebSocket URL from the page scheme (`wss` under
-  HTTPS, `X-Forwarded-Proto` respected); terminate TLS at your proxy
-  and forward the upgrade headers for `/session/:id/ws` and
+  HTTPS); terminate TLS at your proxy, list it in
+  `AppConfig.TrustedProxies` (set `ASSIST_TRUSTED_PROXIES` to a
+  comma-separated list of its IPs or CIDRs) so its `X-Forwarded-Proto`
+  counts, and
+  forward the upgrade headers for `/session/:id/ws` and
   `/support/session/:id/ws`.
 - **STUN/TURN.** The example ships empty `iceServers` because its
   browser test runs both peers on one machine. Real deployments need at
@@ -110,9 +113,11 @@ rooms, addressed signaling, per-peer TURN credentials, and the
 - **Cookies.** Both role cookies are `HttpOnly` and `SameSite=Lax`.
   The support cookie is `Path=/` because the WebMCP assets live under
   `/__gofastr/`, outside the `/support` tree; the operator cookie is
-  `Path=/session`, so it never rides on a support URL. `Secure` is
-  decided per request from TLS or `X-Forwarded-Proto`, so plain-HTTP
-  localhost works and a TLS deployment never sends the cookie in clear.
+  `Path=/session`, so it never rides on a support URL. `Secure`, and the
+  join link's scheme, are decided per request by `handler.IsHTTPS`: TLS,
+  or `X-Forwarded-Proto: https` from a proxy in
+  `AppConfig.TrustedProxies`. Plain-HTTP localhost works, and a TLS
+  deployment never sends the cookie in clear once its proxy is listed.
 - **Caching.** The WebMCP mount uses `WithPrivateAssets()`
   (`Cache-Control: private, no-store`): the bridge and manifest are
   requester-dependent, and a shared cache must never replay an

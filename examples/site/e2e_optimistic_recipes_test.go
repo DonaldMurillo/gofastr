@@ -416,10 +416,10 @@ func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
 	sink := &consoleErrSink{}
 	sink.listen(ctx)
 
-	const listHTML = `document.querySelector('[data-cui-signal="opt-delete-list"]').innerHTML`
-	const listItemCount = `document.querySelectorAll('[data-cui-signal="opt-delete-list"] [data-opt-id]').length`
-	const n1Present = `!!document.querySelector('[data-cui-signal="opt-delete-list"] [data-opt-id="n1"]')`
-	const trigger = `document.querySelector('button[data-cui-open="opt-delete-fail-n1"]')`
+	const listHTML = `document.querySelector('[data-cui-signal="guide-opt-delete-fail-list"]').innerHTML`
+	const listItemCount = `document.querySelectorAll('[data-cui-signal="guide-opt-delete-fail-list"] [data-opt-id]').length`
+	const n1Present = `!!document.querySelector('[data-cui-signal="guide-opt-delete-fail-list"] [data-opt-id="n1"]')`
+	const trigger = `document.getElementById('guide-opt-delete-fail-btn')`
 
 	var beforeHTML, afterHTML string
 	var beforeCount, afterCount int
@@ -433,12 +433,12 @@ func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
 		chromedptest.EvalInto(listHTML, &beforeHTML),
 		chromedptest.EvalInto(listItemCount, &beforeCount),
 		chromedptest.EvalInto(n1Present, &n1Before),
-		// Open the dedicated "will fail" ConfirmAction modal.
+		// Open the dedicated "will fail" confirm dialog.
 		chromedp.Evaluate[chromedp.Void](trigger+`.click()`),
-		waitFor(`!!document.querySelector('[data-cui-widget="opt-delete-fail-n1"]')`),
-		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="opt-delete-fail-n1"]')`, &dialogVisible),
-		// Confirm is the danger button inside the modal's actions row.
-		chromedp.Click(chromedp.CSS(`[data-cui-widget="opt-delete-fail-n1"] .fui-confirm-action__actions button.fui-button--danger`)),
+		waitFor(`!!document.querySelector('dialog[role="alertdialog"][open]')`),
+		chromedptest.EvalInto(`!!document.querySelector('dialog[role="alertdialog"][open]')`, &dialogVisible),
+		// Confirm inside the alertdialog.
+		chromedp.Click(chromedp.CSS(`dialog[role="alertdialog"][open] [data-cui-confirm-part="accept-danger"]`)),
 		// Wait for the 422 to land, then give the response handler time
 		// to (wrongly) write the region.
 		waitRejectSeen(sink, "/__site/optimistic/delete/fail"),
@@ -451,11 +451,14 @@ func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
 		t.Fatalf("chromedp: %v", err)
 	}
 
+	if beforeCount == 0 {
+		t.Fatal("expected non-empty rendered list rows before delete")
+	}
 	if !n1Before {
-		t.Fatal("expected n1 to be present before delete")
+		t.Fatal("expected [data-opt-id=\"n1\"] row to be present before delete")
 	}
 	if !dialogVisible {
-		t.Fatal("ConfirmAction \"will fail\" modal did not open after clicking its trigger")
+		t.Fatal("confirm dialog did not open after clicking the failing delete trigger")
 	}
 	// The pinning assertion: the list region MUST be byte-identical.
 	// A regression that re-introduces writing the error object into
@@ -467,15 +470,27 @@ func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
 		t.Errorf("list item count changed after a failed delete: before=%d after=%d (want unchanged)", beforeCount, afterCount)
 	}
 	if !n1After {
-		t.Error("n1 disappeared from the list after a failed delete — the row MUST remain")
+		t.Error("[data-opt-id=\"n1\"] disappeared from the list after a failed delete — the row MUST remain")
 	}
 
-	if !sink.rejectSeen("/__site/optimistic/delete/fail") {
-		t.Error("expected a network-error entry for /__site/optimistic/delete/fail (the demo's 422); none was seen — the reject path may not have fired")
+	if !rejectStatusSeen(sink, "/__site/optimistic/delete/fail", 422) {
+		t.Error("expected an HTTP 422 network-error entry for /__site/optimistic/delete/fail; none was seen — the reject path may not have fired")
 	}
 	if errs := sink.errorsExcludingExpectedReject("/__site/optimistic/delete/fail"); len(errs) > 0 {
 		t.Errorf("failed delete produced %d non-reject console/CSP/network error(s):\n  %s",
 			len(errs), strings.Join(errs, "\n  "))
 	}
 	resetOptimisticNotes()
+}
+
+func rejectStatusSeen(sink *consoleErrSink, path string, status int) bool {
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	code := fmt.Sprintf("%d", status)
+	for _, e := range sink.errs {
+		if e.matchesReject([]string{path}) && strings.Contains(e.text, code) {
+			return true
+		}
+	}
+	return false
 }

@@ -12,8 +12,10 @@ import (
 type HeroConfig struct {
 	// Eyebrow is an optional kicker rendered as an accent pill above the title.
 	Eyebrow string
-	// Title is the display headline (rendered as the page <h1>).
+	// Title is the display headline (rendered as <h1> by default, or <hN> via HeadingLevel).
 	Title string
+	// HeadingLevel sets the title heading element (1-6); defaults to 1.
+	HeadingLevel int
 	// Subtitle is the supporting lede under the title.
 	Subtitle string
 	// Lede is an inline-markup lede that replaces Subtitle; it renders inside a <p>.
@@ -22,8 +24,9 @@ type HeroConfig struct {
 	Actions []render.HTML
 	// Footer is optional content under the actions, as wide as the copy column.
 	Footer render.HTML
-	// Media is an optional visual beside the copy; it makes the hero a two-column split.
-	Media render.HTML
+	// Media sits beside the copy by default, or above it when Centered is set.
+	Media    render.HTML
+	Centered bool
 	// AriaLabel names the hero <section>. Defaults to the Title.
 	AriaLabel string
 	// Class is appended to the ui-hero wrapper.
@@ -35,16 +38,18 @@ type HeroConfig struct {
 
 // HeroNodeConfig configures [HeroNode] with lazy [render.Node] slots.
 type HeroNodeConfig struct {
-	Eyebrow    string
-	Title      string
-	Subtitle   string
-	Lede       render.Node
-	Actions    []render.Node
-	Footer     render.Node
-	Media      render.Node
-	AriaLabel  string
-	Class      string
-	ExtraAttrs html.Attrs
+	Eyebrow      string
+	Title        string
+	HeadingLevel int
+	Subtitle     string
+	Lede         render.Node
+	Actions      []render.Node
+	Footer       render.Node
+	Media        render.Node
+	Centered     bool
+	AriaLabel    string
+	Class        string
+	ExtraAttrs   html.Attrs
 }
 
 type heroNode struct {
@@ -59,7 +64,9 @@ func (n heroNode) RenderTo(w *render.Buf) {
 		w.WriteAttr("aria-label", label)
 	}
 	w.WriteString(` class="fui-hero`)
-	if hasMedia {
+	if n.cfg.Centered {
+		w.WriteString(" fui-hero--centered")
+	} else if hasMedia {
 		w.WriteString(" fui-hero--split")
 	}
 	if n.cfg.Class != "" {
@@ -71,7 +78,12 @@ func (n heroNode) RenderTo(w *render.Buf) {
 		w.WriteAttrs(extra)
 	}
 	w.PutByte('>')
-	if hasMedia {
+	if n.cfg.Centered {
+		if hasMedia {
+			w.WriteHTML(mediaHTML)
+		}
+		n.writeCopy(w)
+	} else if hasMedia {
 		w.WriteString(`<div class="fui-hero__grid">`)
 		n.writeCopy(w)
 		w.WriteString(`<div class="fui-hero__media">`)
@@ -100,11 +112,18 @@ func (n heroNode) writeCopy(w *render.Buf) {
 		}
 		w.WriteHTML(pill)
 	}
+	level := n.cfg.HeadingLevel
+	if level == 0 {
+		level = 1
+	}
+	if level < 1 || level > 6 {
+		panic("ui: Hero HeadingLevel must be 1-6")
+	}
 	var hAttrs html.Attrs
 	if partsOwn {
 		hAttrs = html.Attrs{"data-cui-internal": ""}
 	}
-	html.HeadingNode(html.HeadingConfig{Level: 1, Class: "fui-hero__title", ExtraAttrs: hAttrs}, n.cfg.Title).RenderTo(w)
+	html.HeadingNode(html.HeadingConfig{Level: level, Class: "fui-hero__title", ExtraAttrs: hAttrs}, n.cfg.Title).RenderTo(w)
 	n.writeLedeAndTail(w, partsOwn, ledeHTML, hasLede, actionsHTML, hasActions, footerHTML, hasFooter)
 	w.WriteString(`</div>`)
 }
@@ -150,13 +169,15 @@ func Hero(cfg HeroConfig) render.HTML {
 		}
 	}
 	ncfg := HeroNodeConfig{
-		Eyebrow:    cfg.Eyebrow,
-		Title:      cfg.Title,
-		Subtitle:   cfg.Subtitle,
-		Actions:    actions,
-		AriaLabel:  cfg.AriaLabel,
-		Class:      cfg.Class,
-		ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label"),
+		Eyebrow:      cfg.Eyebrow,
+		Title:        cfg.Title,
+		HeadingLevel: cfg.HeadingLevel,
+		Subtitle:     cfg.Subtitle,
+		Actions:      actions,
+		Centered:     cfg.Centered,
+		AriaLabel:    cfg.AriaLabel,
+		Class:        cfg.Class,
+		ExtraAttrs:   html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label"),
 	}
 	if cfg.Lede != "" {
 		ncfg.Lede = cfg.Lede
@@ -231,6 +252,36 @@ func heroCSS(_ style.Theme) string {
   inline-size: 100%;
   height: auto;
   border-radius: var(--radii-lg, 10px);
+}
+[data-cui-comp="ui-hero"].fui-hero--centered {
+  flex-direction: column;
+  align-items: center;
+  padding-block-start: var(--spacing-xl);
+  gap: var(--spacing-lg);
+  text-align: center;
+}
+[data-cui-comp="ui-hero"].fui-hero--centered > img {
+  inline-size: min(100%, var(--size-page-width, 66rem));
+  block-size: auto;
+  min-block-size: var(--ui-hero-media-min-height, 7rem);
+  object-fit: cover;
+}
+[data-cui-comp="ui-hero"].fui-hero--centered .fui-hero__copy {
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  padding-inline: var(--size-page-gutter, clamp(20px, 5vw, 32px));
+  align-items: center;
+  gap: var(--spacing-xl);
+}
+[data-cui-comp="ui-hero"].fui-hero--centered .fui-hero__lede {
+  max-inline-size: 61ch;
+  text-wrap: balance;
+}
+[data-cui-comp="ui-hero"].fui-hero--centered .fui-hero__actions { justify-content: center; }
+[data-cui-comp="ui-hero"].fui-hero--centered .fui-hero__footer {
+  align-self: center;
+  max-inline-size: 100%;
+  text-align: start;
 }
 @container fui-hero (inline-size <= 980px) {
   [data-cui-comp="ui-hero"] > .fui-hero__grid { grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg, 16px); }

@@ -91,12 +91,10 @@ func TestSweepAgentsWellKnownIgnoresForwardedHost(t *testing.T) {
 	}
 }
 
-// A trusted proxy's X-Forwarded-Proto is honoured only as exactly "http"
-// or "https".
 func TestSweepAgentsForwardedProtoMustBeExactScheme(t *testing.T) {
 	app, cleanup := startApp(t, NewApp(WithMCP(), WithConfig(AppConfig{TrustedProxies: []string{"10.0.0.0/8"}})))
 	defer cleanup()
-	for _, proto := range []string{"https,http", "https://evil.example/p", "HTTPS", "ftp"} {
+	for _, proto := range []string{"https,http", "https://evil.example/p", "http\u017f", "ftp"} {
 		req := httptest.NewRequest(http.MethodGet, "/.well-known/mcp/server-card.json", nil)
 		req.Host = "app.example.com"
 		req.RemoteAddr = "10.1.2.3:4444"
@@ -104,6 +102,13 @@ func TestSweepAgentsForwardedProtoMustBeExactScheme(t *testing.T) {
 		if got := sweepAgentsCardURL(t, app, req); got != "http://app.example.com/mcp" {
 			t.Errorf("SECURITY: [wellknown-cache-poison] X-Forwarded-Proto %q gave card url %q, want http://app.example.com/mcp", proto, got)
 		}
+	}
+	req := httptest.NewRequest(http.MethodGet, "/.well-known/mcp/server-card.json", nil)
+	req.Host = "app.example.com"
+	req.RemoteAddr = "10.1.2.3:4444"
+	req.Header.Set("X-Forwarded-Proto", "HTTPS")
+	if got := sweepAgentsCardURL(t, app, req); got != "https://app.example.com/mcp" {
+		t.Errorf("X-Forwarded-Proto HTTPS gave card url %q, want https://app.example.com/mcp", got)
 	}
 }
 

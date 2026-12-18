@@ -123,7 +123,8 @@ diff --git a/resource.go b/resource.go
  		}
  	}
  	dt := ui.DataTableConfig{
- 		Columns: cols, Rows: uiRows, Responsive: ui.ResponsiveCards,
+-		Columns: cols, Rows: uiRows, Responsive: ui.ResponsiveCards,
++		Responsive: ui.ResponsiveCards,
 -		SortBy: sortCol, SortDir: ui.SortDir(q.Get("dir")),
 -		SortHrefPattern: "?" + carry + "sort=%s&dir=%s",
 -		Empty:           ui.EmptyStateConfig{Title: "No " + c.Title + " yet", Description: resEmptyDesc(c.EmptyText), HeadingLevel: 2},
@@ -134,8 +135,13 @@ diff --git a/resource.go b/resource.go
 -		dt.Pagination = &pagination.Config{Total: pages, Current: page, HrefPattern: "?" + carry + "p=%d"}
 +		dt.Pagination = &ui.PaginationConfig{Pages: pages, Page: page, Query: query}
  	}
- 	body = append(body, ui.DataTable(dt))
+-	body = append(body, ui.DataTable(dt))
++	body = append(body, ui.DataTableRows(dt, cols, uiRows))
  	return render.Join(body...)
+@@ -467,2 +474,2 @@
+-	return render.Join(head, ui.DataTable(ui.DataTableConfig{Columns: cols, Rows: uiRows, Responsive: ui.ResponsiveCards}))
++	return render.Join(head, ui.DataTableRows(ui.DataTableConfig{Responsive: ui.ResponsiveCards}, cols, uiRows))
+ }
 @@ -538,7 +545,13 @@ func (c ResourceConfig) Form(ctx context.Context, id string) render.HTML {
  			cur = resCell(resGet(row, f.Key))
  		}

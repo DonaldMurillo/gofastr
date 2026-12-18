@@ -23,6 +23,7 @@ func TestComboboxRendersStyledFieldWithHiddenStatus(t *testing.T) {
 		`class="fui-combobox__label"`,
 		`class="fui-combobox__input"`,
 		`class="fui-combobox__listbox"`,
+		`class="fui-combobox__empty"`,
 	} {
 		if !strings.Contains(h, want) {
 			t.Errorf("combobox missing %q:\n%s", want, h)
@@ -57,9 +58,29 @@ func TestComboboxCSSStylesFieldHidesStatusAndHonoursHidden(t *testing.T) {
 		// author display rules must not defeat the attribute (#337's
 		// shape, carried from the retired pattern).
 		"[data-cui-comp=\"ui-combobox\"] .fui-combobox__option[hidden]",
+		"[data-cui-comp=\"ui-combobox\"] .fui-combobox__empty {",
+		"[data-cui-comp=\"ui-combobox\"] .fui-combobox__empty[hidden] { display: none; }",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("comboboxCSS lost %q:\n%s", want, css)
+		}
+	}
+}
+
+func TestComboboxEmptyTextFlowsToMarkup(t *testing.T) {
+	h := string(Combobox(ComboboxConfig{
+		ID:        "c",
+		Name:      "q",
+		Label:     "Filter",
+		EmptyText: "No matching widgets.",
+		Options:   []ComboboxOption{{Label: "Card"}},
+	}))
+	for _, want := range []string{
+		`<p aria-hidden="true" class="fui-combobox__empty" data-cui-internal="" data-hui-combobox-empty="" hidden="">No matching widgets.</p>`,
+		`data-hui-combobox-no-results="No matching widgets."`,
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("combobox EmptyText missing %q:\n%s", want, h)
 		}
 	}
 }

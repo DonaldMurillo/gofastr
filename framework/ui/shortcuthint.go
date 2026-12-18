@@ -19,8 +19,12 @@ type ShortcutHintConfig struct {
 	BindTarget string
 	// SROnlyLabel overrides the screen-reader words. Default: the chord spelled out.
 	SROnlyLabel string
-	ID          string
-	Class       string
+	// AlwaysShow keeps keycaps visible on touch-only devices where ShortcutHint
+	// normally hides via @media (pointer: coarse) and (hover: none). Useful for
+	// shortcut reference sheets and documentation.
+	AlwaysShow bool
+	ID         string
+	Class      string
 	// ExtraAttrs land on the root; class, id, data-cui-* and aria-hidden are dropped.
 	ExtraAttrs html.Attrs
 	// Ctx resolves the keycap words and the sentence. Nil uses English.
@@ -50,6 +54,9 @@ func ShortcutHint(cfg ShortcutHintConfig) render.HTML {
 	}
 
 	cls := "fui-shortcut-hint"
+	if cfg.AlwaysShow {
+		cls += " fui-shortcut-hint--always"
+	}
 	if cfg.Class != "" {
 		cls += " " + cfg.Class
 	}
@@ -160,9 +167,12 @@ func renderChordPart(ctx context.Context, p chordPart) render.HTML {
 		}, render.Text("⇧"))
 	case "alt":
 		return html.Kbd(html.TextConfig{
-			Class:      "fui-shortcut-hint__key",
+			Class:      "fui-shortcut-hint__key fui-shortcut-hint__key--alt",
 			ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
-		}, render.Text("⌥"))
+		},
+			html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-mac"}, render.Text("⌥")),
+			html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-other"}, render.Text(i18nui.KeyAlt.Text(ctx))),
+		)
 	default:
 		return html.Kbd(html.TextConfig{
 			Class:      "fui-shortcut-hint__key",
@@ -274,9 +284,10 @@ html:not([data-cui-os]) [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__m
   color: inherit;
 }
 
-/* Touch devices have no physical keyboard — hide hints to avoid confusion. */
+/* Touch devices have no physical keyboard — hide hints to avoid confusion,
+   unless the caller opted into AlwaysShow (shortcut sheets, docs). */
 @media (pointer: coarse) and (hover: none) {
-  [data-cui-comp="ui-shortcut-hint"] { display: none; }
+  [data-cui-comp="ui-shortcut-hint"]:not(.fui-shortcut-hint--always) { display: none; }
 }
 `
 }

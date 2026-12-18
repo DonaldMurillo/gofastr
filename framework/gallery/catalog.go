@@ -736,14 +736,11 @@ var Catalog = []Entry{
 		)
 	}},
 	{"selection", "Selection", "Data", "A bar that acts on the checked rows below it; it shows only while a row is checked, with no script.", func() render.HTML {
-		row := func(id, label string) render.HTML {
-			return ui.Checkbox(ui.ToggleConfig{Name: "ids", ID: "demo-sel-" + id, Value: id, Label: label, ExtraAttrs: html.Attrs{"form": "demo-selection-bar"}})
-		}
-		return ui.Selection(ui.SelectionConfig{
-			Bar: ui.Form(ui.FormConfig{ID: "demo-selection-bar", Action: demoFormAction("selection"), Method: "POST", HideSubmit: true},
-				ui.Button(ui.ButtonConfig{Label: "Archive selected", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, Type: "button"})),
-			Body: ui.Stack(ui.StackConfig{}, row("a", "INV-1041"), row("b", "INV-1042"), row("c", "INV-1043")),
-		})
+		sel := ui.SelectionConfig{Form: "demo-selection-bar", Name: "ids"}
+		sel.Bar = ui.Form(ui.FormConfig{ID: sel.Form, Action: demoFormAction("selection"), Method: "POST", HideSubmit: true},
+			ui.Button(ui.ButtonConfig{Label: "Archive selected", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, Type: "button"}))
+		sel.Body = ui.Stack(ui.StackConfig{}, sel.Checkbox("a", "INV-1041"), sel.Checkbox("b", "INV-1042"), sel.Checkbox("c", "INV-1043"))
+		return ui.Selection(sel)
 	}},
 	{"jsonviewer", "JSONViewer", "Data", "Pretty-printed expandable JSON.", func() render.HTML {
 		return ui.JSONViewer(ui.JSONViewerConfig{
@@ -1496,7 +1493,7 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 			ui.Button(ui.ButtonConfig{Label: "Server: header", Variant: ui.ButtonSecondary, ExtraAttrs: interactive.Post("/__site/toast/push").WithBody("{}").Attrs()}),
 		)
 	}},
-	{"sortablelist", "SortableList", "Forms", "Drag + keyboard reorderable list: single list or linked kanban columns with version-aware 409 recovery.", func() render.HTML {
+	{"sortablelist", "SortableList", "Forms", "Drag or use the keyboard to reorder locally, submit with a form or autosave linked columns.", func() render.HTML {
 		return RenderKanbanBoard(InitialKanbanColumns(), 1)
 	}},
 
@@ -1783,10 +1780,10 @@ func stay(r *http.Request) ui.DatePickerConfig {
 // Page: ui.DatePicker(stay(r)) inside the booking form.
 // GET /book/month: w.Write([]byte(ui.DatePickerMonth(stay(r))))`,
 
-	"sortablelist": `ui.SortableList(ui.SortableListConfig{
-    Label: "Priorities", RPCPath: "/api/reorder",
-    Items: []ui.SortableItem{{Key: "a", Label: "A"}},
-})
+	"sortablelist": `ui.SortableList(ui.SortableListConfig{Label: "Agenda", Items: items})
+ui.Form(ui.FormConfig{Action: "/priorities", Ctx: ctx},
+    ui.SortableList(ui.SortableListConfig{Label: "Priorities", Name: "priorities", Items: items}),
+)
 // Kanban: one SortableList per column, same Group, unique Container
 ui.SortableList(ui.SortableListConfig{
     Label: "To do", Group: "board-1", Container: "todo",

@@ -73,3 +73,33 @@ func TestSortableListExtraAttrsCannotSetTheRole(t *testing.T) {
 		}
 	}
 }
+
+// An interactive row keeps the form and preview behaviour of the default
+// row: in a form (Name) the hidden key field closes the row, where the
+// module renames it on a crossing, and a Preview rides as the template
+// the drag shows.
+func TestSortableListInteractiveItemsKeepFieldAndPreview(t *testing.T) {
+	h := renderSortable(SortableListProps{
+		Label: "Backlog", Name: "rank", InteractiveItems: true,
+		Items: []SortableItem{
+			{Key: "a,b", Label: "First", Preview: render.HTML(`<strong>One</strong>`)},
+			{Key: "c", Label: "Second", Content: render.HTML(`<a href="/c">Second</a>`)},
+		},
+	})
+	if strings.Contains(h, `role=`) {
+		t.Errorf("a form list of interactive items must stay a plain list:\n%s", h)
+	}
+	if got := strings.Count(h, `type="hidden"`); got != 2 {
+		t.Errorf("want a hidden field per row, got %d:\n%s", got, h)
+	}
+	for _, row := range strings.Split(h, "</li>")[:2] {
+		if last := row[strings.LastIndex(row, "<"):]; !strings.HasPrefix(last, "<input") || !strings.Contains(last, `name="rank"`) {
+			t.Errorf("the hidden field must be the row's last child:\n%s", row)
+		}
+	}
+	for _, want := range []string{`name="rank"`, `value="a,b"`, `<template data-hui-sortable-preview`, `<strong>One</strong>`, `data-hui-sortable-preview="Second"`, `data-hui-sortable-name="rank"`} {
+		if !strings.Contains(h, want) {
+			t.Errorf("the interactive form list lost %q:\n%s", want, h)
+		}
+	}
+}

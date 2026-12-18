@@ -90,13 +90,15 @@ func tagInputCSS(_ style.Theme) string {
   color: var(--color-text, #09090B);
 }
 [data-cui-comp="ui-tag-input"] .fui-tag-input__zone {
+  position: relative;
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-sm, 4px);
   align-items: center;
   min-block-size: var(--spacing-touch-target, 44px);
   padding-block: var(--spacing-sm, 4px);
-  padding-inline: var(--spacing-md, 8px) var(--spacing-sm, 4px);
+  padding-inline: var(--spacing-md, 8px) calc(var(--ui-tag-input-add-size, 28px) + var(--spacing-md, 8px));
   border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
   border-radius: var(--radii-md, 8px);
   background: var(--color-surface, #FFFFFF);
@@ -148,6 +150,7 @@ func tagInputCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-tag-input"] .fui-tag-input__field {
   flex: 1 1 8rem;
+  min-inline-size: 0;
   border: 0;
   outline: 0;
   background: transparent;
@@ -163,6 +166,9 @@ func tagInputCSS(_ style.Theme) string {
   [data-cui-comp="ui-tag-input"] .fui-tag-input__field { font-size: var(--text-base, 1rem); }
 }
 [data-cui-comp="ui-tag-input"] .fui-tag-input__add {
+  position: absolute;
+  inset-inline-end: var(--spacing-sm, 4px);
+  inset-block-end: calc((var(--spacing-touch-target, 44px) - var(--ui-tag-input-add-size, 28px) - var(--stroke-thin, 1px) * 2) / 2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -190,7 +196,13 @@ func tagInputCSS(_ style.Theme) string {
   color: var(--color-text-muted, #52525B);
 }
 [data-cui-comp="ui-tag-input"].is-disabled .fui-tag-input__zone {
+  background: var(--color-surface-soft, #F4F4F5);
   opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+[data-cui-comp="ui-tag-input"] .fui-tag-input__field:disabled,
+[data-cui-comp="ui-tag-input"] .fui-tag-input__add:disabled,
+[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] > button:disabled {
   cursor: not-allowed;
 }
 /* Scoped copy of the visually-hidden recipe: the status live region

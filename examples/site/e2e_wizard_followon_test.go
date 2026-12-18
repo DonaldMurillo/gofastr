@@ -407,11 +407,11 @@ func TestE2E_PasswordInputToggle(t *testing.T) {
 			var btn = document.querySelector('[data-hui-reveal]');
 			var input = document.querySelector('[data-hui-affix-input]');
 			if (!btn || !input) return {ok: false};
-			var initial = {type: input.type, pressed: btn.getAttribute('aria-pressed')};
+			var initial = {type: input.type, text: btn.textContent, label: btn.getAttribute('aria-label'), pressed: btn.getAttribute('aria-pressed')};
 			btn.click();
-			var afterShow = {type: input.type, pressed: btn.getAttribute('aria-pressed')};
+			var afterShow = {type: input.type, text: btn.textContent, label: btn.getAttribute('aria-label'), pressed: btn.getAttribute('aria-pressed')};
 			btn.click();
-			var afterHide = {type: input.type, pressed: btn.getAttribute('aria-pressed')};
+			var afterHide = {type: input.type, text: btn.textContent, label: btn.getAttribute('aria-label'), pressed: btn.getAttribute('aria-pressed')};
 			return {ok: true, initial: initial, afterShow: afterShow, afterHide: afterHide};
 		})())`, &raw),
 	)
@@ -420,9 +420,9 @@ func TestE2E_PasswordInputToggle(t *testing.T) {
 	}
 	var r struct {
 		OK        bool
-		Initial   struct{ Type, Pressed string }
-		AfterShow struct{ Type, Pressed string }
-		AfterHide struct{ Type, Pressed string }
+		Initial   struct{ Type, Text, Label, Pressed string }
+		AfterShow struct{ Type, Text, Label, Pressed string }
+		AfterHide struct{ Type, Text, Label, Pressed string }
 	}
 	if err := json.Unmarshal([]byte(raw), &r); err != nil {
 		t.Fatalf("json: %v", err)
@@ -430,14 +430,14 @@ func TestE2E_PasswordInputToggle(t *testing.T) {
 	if !r.OK {
 		t.Fatal("password input or toggle missing")
 	}
-	if r.Initial.Type != "password" || r.Initial.Pressed != "false" {
-		t.Errorf("initial: want type=password pressed=false, got %+v", r.Initial)
+	if r.Initial.Type != "password" || r.Initial.Text != "Show" || r.Initial.Label != "Show password" || r.Initial.Pressed != "" {
+		t.Errorf("initial: want type=password Show/Show password (no aria-pressed), got %+v", r.Initial)
 	}
-	if r.AfterShow.Type != "text" || r.AfterShow.Pressed != "true" {
-		t.Errorf("after show: want type=text pressed=true, got %+v", r.AfterShow)
+	if r.AfterShow.Type != "text" || r.AfterShow.Text != "Hide" || r.AfterShow.Label != "Hide password" || r.AfterShow.Pressed != "" {
+		t.Errorf("after show: want type=text Hide/Hide password (no aria-pressed), got %+v", r.AfterShow)
 	}
-	if r.AfterHide.Type != "password" || r.AfterHide.Pressed != "false" {
-		t.Errorf("after hide: want type=password pressed=false, got %+v", r.AfterHide)
+	if r.AfterHide.Type != "password" || r.AfterHide.Text != "Show" || r.AfterHide.Label != "Show password" || r.AfterHide.Pressed != "" {
+		t.Errorf("after hide: want type=password Show/Show password (no aria-pressed), got %+v", r.AfterHide)
 	}
 }
 

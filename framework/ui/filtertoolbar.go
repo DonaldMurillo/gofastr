@@ -389,21 +389,15 @@ func renderSearchFacet(ctx context.Context, s FilterSearch) render.HTML {
 	if placeholder == "" {
 		placeholder = i18nui.SearchPlaceholder.Text(ctx)
 	}
-	extra := html.Attrs{}
-	if s.Value != "" {
-		extra["value"] = s.Value
-	}
-	if s.Label != "" {
-		extra["aria-label"] = s.Label
-	}
 	id := render.UniqueID(ctx, "filter-search-"+idslug.Make(s.Name))
 	wrap := html.Attrs{"data-cui-internal": ""}
 	kids := []render.HTML{SearchInput(SearchInputConfig{
 		Ctx:         ctx,
 		Name:        s.Name,
 		ID:          id,
+		Value:       s.Value,
+		Label:       s.Label,
 		Placeholder: placeholder,
-		ExtraAttrs:  extra,
 	})}
 	if s.Shortcut != "" {
 		wrap["data-hui-shortcut-focus"] = s.Shortcut

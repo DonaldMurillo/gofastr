@@ -17,7 +17,8 @@ import (
 // StaticPaths the way the static builder and sitemap do.
 func TestDocsCatchAllURLSetUnchanged(t *testing.T) {
 	site := coreapp.NewApp("parity")
-	registerDocsGroup(site)
+	group, _ := docsGroup()
+	site.Router.ScreenGroup(group)
 
 	// Expected: every flatDocs slug as /docs/<slug>, sorted.
 	want := make([]string, 0, len(flatDocs()))
@@ -79,7 +80,8 @@ func expandDocPattern(pattern string, params map[string]string) string {
 // unknown paths at all.
 func TestDocsCatchAllUnknownSlug404s(t *testing.T) {
 	site := coreapp.NewApp("parity")
-	registerDocsGroup(site)
+	group, _ := docsGroup()
+	site.Router.ScreenGroup(group)
 
 	_, err := site.RenderPageResult(context.Background(), "/docs/no-such-doc-xyz")
 	if !errors.Is(err, coreapp.ErrNotFound) {
@@ -101,7 +103,8 @@ func TestDocsCatchAllUnknownSlug404s(t *testing.T) {
 // DocPageScreen with the right entry wired through SetParams.
 func TestDocsCatchAllKnownSlugResolves(t *testing.T) {
 	site := coreapp.NewApp("parity")
-	registerDocsGroup(site)
+	group, _ := docsGroup()
+	site.Router.ScreenGroup(group)
 
 	doc := flatDocs()[0]
 	res, err := site.RenderPageResult(context.Background(), "/docs/"+doc.Slug)

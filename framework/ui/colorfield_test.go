@@ -219,3 +219,15 @@ func TestColorFieldExtraAttrsOnRoot(t *testing.T) {
 	})
 	wantRootHook(t, string(h), "root")
 }
+
+func TestColorFieldDisabled(t *testing.T) {
+	out := string(ColorField(ColorFieldConfig{
+		Name:        "brand",
+		Value:       "#2563EB",
+		SwatchLabel: "Brand color",
+		Disabled:    true,
+	}))
+	if strings.Count(out, `disabled=""`) != 2 {
+		t.Fatalf("expected both swatch and hex input to be disabled:\n%s", out)
+	}
+}

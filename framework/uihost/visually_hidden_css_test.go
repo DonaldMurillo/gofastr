@@ -18,3 +18,9 @@ func TestBuiltinCSSHidesWithClipPath(t *testing.T) {
 		t.Errorf("the visually-hidden helper and the skip link should both clip with clip-path: inset(50%%), found %d", n)
 	}
 }
+
+func TestBuiltinCSSStylesLeafKbd(t *testing.T) {
+	if !strings.Contains(frameworkBuiltinCSS, ":where(kbd:not(:has(kbd)))") {
+		t.Error("frameworkBuiltinCSS must style leaf <kbd> elements at zero specificity")
+	}
+}

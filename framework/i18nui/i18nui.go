@@ -77,7 +77,8 @@ var (
 	RepeaterAdd    = i18n.Define("ui.repeater.add", "Add item")
 	RepeaterRemove = i18n.Define("ui.repeater.remove", "Remove")
 
-	PasswordInputShow = i18n.Define("ui.passwordInput.show", "Show password")
+	PasswordInputShow = i18n.Define("ui.passwordInput.show", "Show password") // nosecret: UI label, not a credential
+	PasswordInputHide = i18n.Define("ui.passwordInput.hide", "Hide password") // nosecret: UI label, not a credential
 
 	LightboxLabel    = i18n.Define("ui.lightbox.label", "Image viewer")
 	LightboxPrev     = i18n.Define("ui.lightbox.previous", "Previous image")
@@ -227,6 +228,7 @@ var (
 	AvatarGroupMore     = i18n.Define("ui.avatarGroup.more", "{{count}} more")
 	ContentRowSidebar   = i18n.Define("ui.contentRow.sidebar", "Sidebar")
 	ContentRowToolbar   = i18n.Define("ui.contentRow.toolbar", "Toolbar")
+	ToolbarMore         = i18n.Define("ui.toolbar.more", "More actions")
 	ContentRowAside     = i18n.Define("ui.contentRow.aside", "Context")
 	FilterChipBarLabel  = i18n.Define("ui.filterChipBar.label", "Active filters")
 	GalleryLabel        = i18n.Define("ui.gallery.label", "Image gallery")
@@ -269,6 +271,7 @@ var (
 	ActionFailed            = i18n.Define("ui.action.failed", "Could not save. Try again.")
 	ColorPick               = i18n.Define("ui.color.pick", "Pick {{name}}")
 	PasswordRevealShow      = i18n.Define("ui.passwordInput.revealShow", "Show")
+	PasswordRevealHide      = i18n.Define("ui.passwordInput.revealHide", "Hide")
 	ToneInfo                = i18n.Define("ui.tone.info", "Information")
 	ToneSuccess             = i18n.Define("ui.tone.success", "Success")
 	ToneWarning             = i18n.Define("ui.tone.warning", "Warning")
@@ -330,6 +333,7 @@ var (
 	HuiSortableConflictReverted  = i18n.Define("ui.sortable.conflictReverted", "Conflict. Reverted.")
 	HuiSortableConflictRefreshed = i18n.Define("ui.sortable.conflictRefreshed", "Conflict. List refreshed from server.")
 	HuiMultiSelectPlaceholder    = i18n.Define("ui.multiselect.placeholder", "Choose…")
+	HuiOneTimeCodeDigit          = i18n.Define("ui.oneTimeCode.digit", "Digit {{n}} of {{total}}")
 )
 
 var (

@@ -90,10 +90,10 @@ func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
 		t.Errorf("reveal button has no visible word: %q", result.BtnText)
 	}
 
-	// Click the reveal button: the headless module retypes the input
-	// and flips aria-pressed. It is a toggle button (the APG pattern):
-	// the accessible name and the visible word stay as rendered.
-	var afterLabel, afterText, afterPressed string
+	// Click the reveal button: the headless module retypes the input and
+	// swaps both visible text and aria-label to Hide / Hide password (no aria-pressed).
+	var afterLabel, afterText string
+	var hasPressed bool
 	err = chromedp.Do(ctx,
 		chromedptest.EvalInto(`(() => {
 			var btn = document.querySelector('[data-hui-reveal]');
@@ -111,8 +111,8 @@ func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
 		})()`, &afterText),
 		chromedptest.EvalInto(`(() => {
 			var btn = document.querySelector('[data-hui-reveal]');
-			return btn ? btn.getAttribute('aria-pressed') : '';
-		})()`, &afterPressed),
+			return !!(btn && btn.hasAttribute('aria-pressed'));
+		})()`, &hasPressed),
 	)
 	if err != nil {
 		t.Fatalf("chromedp reveal click: %v", err)
@@ -120,14 +120,14 @@ func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
 	if result.Type != "text" {
 		t.Errorf("expected type=text after reveal, got %q", result.Type)
 	}
-	if afterPressed != "true" {
-		t.Errorf("expected aria-pressed=true after reveal, got %q", afterPressed)
+	if hasPressed {
+		t.Errorf("expected no aria-pressed on Show/Hide action button")
 	}
-	if afterLabel != result.Label {
-		t.Errorf("expected the accessible name to stay %q (aria-pressed carries the state), got %q", result.Label, afterLabel)
+	if !strings.Contains(strings.ToLower(afterLabel), "hide") {
+		t.Errorf("expected aria-label containing 'hide' after reveal, got %q", afterLabel)
 	}
-	if strings.TrimSpace(afterText) != strings.TrimSpace(result.BtnText) {
-		t.Errorf("expected the visible word to stay %q, got %q", result.BtnText, afterText)
+	if strings.TrimSpace(afterText) != "Hide" {
+		t.Errorf("expected visible word Hide after reveal, got %q", afterText)
 	}
 }
 
@@ -313,26 +313,26 @@ func TestE2EFieldOrderAndTitle(t *testing.T) {
 	if len(result.Hrefs) < 2 {
 		t.Fatalf("expected ≥2 anchor links, got %v", result.Hrefs)
 	}
-	// Field order must be deterministic: email before password.
-	// The site renders FieldOrder: ["email","password"].
-	emailIdx, pwIdx := -1, -1
+	// Field order must be deterministic: title before budget.
+	// The guide renders FieldOrder: ["guide-title", "guide-budget"].
+	titleIdx, budgetIdx := -1, -1
 	for i, h := range result.Hrefs {
-		if strings.Contains(h, "email") {
-			emailIdx = i
+		if strings.Contains(h, "title") {
+			titleIdx = i
 		}
-		if strings.Contains(h, "password") {
-			pwIdx = i
+		if strings.Contains(h, "budget") {
+			budgetIdx = i
 		}
 	}
-	if emailIdx < 0 {
-		t.Errorf("no email anchor found in hrefs %v", result.Hrefs)
+	if titleIdx < 0 {
+		t.Errorf("no title anchor found in hrefs %v", result.Hrefs)
 	}
-	if pwIdx < 0 {
-		t.Errorf("no password anchor found in hrefs %v", result.Hrefs)
+	if budgetIdx < 0 {
+		t.Errorf("no budget anchor found in hrefs %v", result.Hrefs)
 	}
-	if emailIdx >= 0 && pwIdx >= 0 && emailIdx > pwIdx {
-		t.Errorf("FieldOrder violated: email (%d) should come before password (%d), hrefs=%v",
-			emailIdx, pwIdx, result.Hrefs)
+	if titleIdx >= 0 && budgetIdx >= 0 && titleIdx > budgetIdx {
+		t.Errorf("FieldOrder violated: title (%d) should come before budget (%d), hrefs=%v",
+			titleIdx, budgetIdx, result.Hrefs)
 	}
 }
 

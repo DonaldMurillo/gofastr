@@ -190,15 +190,8 @@ func webhookTable(ctx context.Context, subs []webhook.Subscriber) render.HTML {
 			"created":  agoTime(ctx, now, sub.Created),
 		}}
 	}
-	return ui.DataTable(ui.DataTableConfig{
-		Ctx: ctx,
-		Columns: []ui.Column{
-			{Key: "endpoint", Header: whColEndpoint.Text(ctx), Truncate: true, Phone: ui.PhoneTitle},
-			{Key: "events", Header: whColEvents.Text(ctx), Wrap: true, Phone: ui.PhoneSubtitle},
-			{Key: "status", Header: whColStatus.Text(ctx), Fit: true, Phone: ui.PhoneMeta},
-			{Key: "created", Header: whColCreated.Text(ctx), Fit: true, Phone: ui.PhoneDetail},
-		},
-		Rows:          rows,
+	return ui.DataTableRows(ui.DataTableConfig{
+		Ctx:           ctx,
 		Caption:       whTitle.Text(ctx),
 		CaptionHidden: true,
 		Responsive:    ui.ResponsiveRows,
@@ -208,7 +201,12 @@ func webhookTable(ctx context.Context, subs []webhook.Subscriber) render.HTML {
 			HeadingLevel: 2,
 			Action:       ui.LinkButton(ui.LinkButtonConfig{Label: whNew.Text(ctx), Href: webhooksNewPath, Variant: ui.ButtonSecondary}),
 		},
-	})
+	}, []ui.Column{
+		{Key: "endpoint", Header: whColEndpoint.Text(ctx), Truncate: true, Phone: ui.PhoneTitle},
+		{Key: "events", Header: whColEvents.Text(ctx), Wrap: true, Phone: ui.PhoneSubtitle},
+		{Key: "status", Header: whColStatus.Text(ctx), Fit: true, Phone: ui.PhoneMeta},
+		{Key: "created", Header: whColCreated.Text(ctx), Fit: true, Phone: ui.PhoneDetail},
+	}, rows)
 }
 
 // webhookDetail is the opened webhook: what it is, its actions and its
@@ -305,17 +303,8 @@ func webhookDeliveryTable(ctx context.Context, ds []webhook.Delivery, id, page s
 			"actions":  actions,
 		}}
 	}
-	return ui.DataTable(ui.DataTableConfig{
-		Ctx: ctx,
-		Columns: []ui.Column{
-			{Key: "event", Header: whColEvent.Text(ctx), Phone: ui.PhoneTitle},
-			{Key: "status", Header: whColStatus.Text(ctx), Fit: true, Phone: ui.PhoneMeta},
-			{Key: "response", Header: whColResponse.Text(ctx), Fit: true, Phone: ui.PhoneDetail},
-			{Key: "when", Header: whColWhen.Text(ctx), Fit: true, Phone: ui.PhoneSubtitle},
-			{Key: "error", Header: whColError.Text(ctx), Wrap: true},
-			{Key: "actions", Header: whColActions.Text(ctx), Fit: true, Align: "end", Phone: ui.PhoneEnd},
-		},
-		Rows:          rows,
+	return ui.DataTableRows(ui.DataTableConfig{
+		Ctx:           ctx,
 		Caption:       whDeliveries.Text(ctx),
 		CaptionHidden: true,
 		Responsive:    ui.ResponsiveRows,
@@ -326,7 +315,14 @@ func webhookDeliveryTable(ctx context.Context, ds []webhook.Delivery, id, page s
 			HeadingLevel: 3,
 			Compact:      true,
 		},
-	})
+	}, []ui.Column{
+		{Key: "event", Header: whColEvent.Text(ctx), Phone: ui.PhoneTitle},
+		{Key: "status", Header: whColStatus.Text(ctx), Fit: true, Phone: ui.PhoneMeta},
+		{Key: "response", Header: whColResponse.Text(ctx), Fit: true, Phone: ui.PhoneDetail},
+		{Key: "when", Header: whColWhen.Text(ctx), Fit: true, Phone: ui.PhoneSubtitle},
+		{Key: "error", Header: whColError.Text(ctx), Wrap: true},
+		{Key: "actions", Header: whColActions.Text(ctx), Fit: true, Align: "end", Phone: ui.PhoneEnd},
+	}, rows)
 }
 
 // WebhookNewScreen is the create form. A script-off create that was

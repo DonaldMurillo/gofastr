@@ -73,15 +73,13 @@ func (b *Battery) renderModules(ctx context.Context, _ map[string]string) render
 			Subtitle: i18nui.AdminModulesSub.Text(ctx),
 		}),
 		resultNotice(ctx),
-		ui.DataTable(ui.DataTableConfig{
-			Columns:       cols,
-			Rows:          rows,
+		ui.DataTableRows(ui.DataTableConfig{
 			Caption:       i18nui.AdminModules.Text(ctx),
 			CaptionHidden: true,
 			Responsive:    ui.ResponsiveScroll,
 			Ctx:           ctx,
 			Empty:         ui.EmptyStateConfig{Title: i18nui.AdminNoModules.Text(ctx), HeadingLevel: 2},
-		}),
+		}, cols, rows),
 	)
 }
 

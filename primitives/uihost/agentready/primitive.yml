@@ -7,7 +7,7 @@ docs:
   - framework/docs/content/agent-ready.md
 invariants:
   - id: one-request-scheme
-    rule: The agent card base, the well-known base, a framed plugin asset's CSP origin and a record's copyable link take their scheme from the one clientip.Scheme, which reads X-Forwarded-Proto only from a trusted peer and only when it is exactly http or https; pluginhost alone refuses the request when a trusted peer sends any other value.
+    rule: The agent card base, the well-known base, a framed plugin asset's CSP origin and a record's copyable link take their scheme from the one clientip.Scheme, which reads X-Forwarded-Proto only from a trusted peer and only when it is http or https (ASCII case-insensitive, emitted lowercase); pluginhost alone refuses the request when a trusted peer sends any other value.
     enforced_by:
       - test: internal/clientip.TestSchemeTakesExactForwardedProtoFromTrustedPeer
       - test: framework/uihost.TestForwardedProtoNeedsTrustedPeer
@@ -83,7 +83,7 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestKidDefaultsToThumbprint
   - id: origin-not-spoofable
-    rule: resolveBaseURL never reads X-Forwarded-Host and takes X-Forwarded-Proto only from a trusted proxy and only when it is exactly http or https.
+    rule: resolveBaseURL never reads X-Forwarded-Host and takes X-Forwarded-Proto only from a trusted proxy and only when it is http or https (ASCII case-insensitive, emitted lowercase).
     enforced_by:
       - test: framework/uihost.TestDiscoveryURLsIgnoreForwardedProto
       - test: framework/uihost.TestForwardedProtoNeedsTrustedPeer

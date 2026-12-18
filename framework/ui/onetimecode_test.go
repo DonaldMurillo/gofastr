@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -25,6 +26,48 @@ func TestOneTimeCodeIsAFillableCodeField(t *testing.T) {
 	}
 	if eight := string(OneTimeCode(OneTimeCodeConfig{Field: headless.FieldControl{ID: "x"}, Digits: 8})); !strings.Contains(eight, `pattern="[0-9]{8}"`) || !strings.Contains(eight, `maxlength="8"`) {
 		t.Errorf("Digits does not set the pattern and length:\n%s", eight)
+	}
+}
+
+func TestOneTimeCodePlaceholderAndDisabled(t *testing.T) {
+	out := string(OneTimeCode(OneTimeCodeConfig{
+		Field:       headless.FieldControl{ID: "otp-d"},
+		Placeholder: "000000",
+		Disabled:    true,
+	}))
+	for _, want := range []string{`placeholder="000000"`, "disabled"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("OneTimeCode missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestOneTimeCodeSegmentedCellsAndGrouping(t *testing.T) {
+	out := string(OneTimeCode(OneTimeCodeConfig{
+		Field:     headless.FieldControl{ID: "otp-seg", Required: true},
+		Digits:    6,
+		GroupSize: 3,
+		Value:     "042819",
+	}))
+	for _, want := range []string{
+		`data-cui-comp="ui-onetimecode"`,
+		`data-hui-otp=""`,
+		`class="fui-otp"`,
+		`class="fui-otp__cells"`,
+		`class="fui-otp__cell"`,
+		`class="fui-otp__sep"`,
+		`class="fui-otp__input"`,
+		`value="042819"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("OneTimeCode segmented output missing %q:\n%s", want, out)
+		}
+	}
+	if got := strings.Count(out, `data-hui-otp-cell=`); got != 6 {
+		t.Errorf("expected 6 digit cells, got %d:\n%s", got, out)
+	}
+	if got := strings.Count(out, `class="fui-otp__sep"`); got != 1 {
+		t.Errorf("expected 1 group separator for 6 digits / GroupSize 3, got %d:\n%s", got, out)
 	}
 }
 
@@ -67,4 +110,15 @@ func TestControlAutoCapitalize(t *testing.T) {
 		}
 	}()
 	Control(ControlConfig{Field: headless.FieldControl{ID: "n"}, Name: "name", AutoCapitalize: "shout"})
+}
+
+func TestOneTimeCodeRequiresFieldAndWaitsForBinding(t *testing.T) {
+	assertPanics(t, "missing Field.ID", func() { OneTimeCode(OneTimeCodeConfig{}) })
+	css := oneTimeCodeCSS(style.Theme{})
+	if strings.Contains(css, "scripting: enabled") || !strings.Contains(css, "[data-hui-otp-ready] .fui-otp__input") {
+		t.Error("the submitted input must remain usable until the cells have been bound")
+	}
+	if !strings.Contains(css, ".fui-otp__cells {\n  direction: ltr;") || !strings.Contains(css, ".fui-otp__input {\n  direction: ltr;") {
+		t.Error("OTP cells and canonical input must stay left-to-right on RTL pages")
+	}
 }

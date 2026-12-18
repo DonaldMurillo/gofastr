@@ -321,12 +321,10 @@ be re-derived server-side per page is a route area instead.) Each page
 fills the crumbs, pager and rail outlets. Use `ui.Breadcrumbs` for the
 crumbs.
 
-The stylesheet collapses a rail and its column when the rail is empty
-or its only child is empty: an outlet left unfilled, or one whose fill
-returns `ErrNoFill`, renders an empty element. The selectors are `.toc:empty, .toc:has(> :only-child:empty)`
-for the contents rail and `.nav:empty, .nav:has(> :only-child:empty)`
-for the nav rail. They also apply after client navigation. With both
-rails collapsed, the article is one centred column at the prose measure.
+An unfilled outlet, or a fill that returns `ErrNoFill`, renders an empty
+element. The site's `.rail:has(> :empty)` selector hides that column on
+desktop and removes the **On this page** bar on phones. This also works
+when a navigation clears a previously filled outlet.
 
 Pass the request context in `PagerConfig.Ctx` to translate the pager's
 nav label and its default "Previous" and "Next" labels for the reader
@@ -336,8 +334,9 @@ default translator in its fallback locale. A label uses its built-in
 English text when there is no default translator or the translator
 has no translation for that label.
 
-From `examples/site` (`docs_catalog.go`, `registerDocsGroup`, and
-`layout.go`, `docsLayout`):
+Here’s a shorter version of `docsGroup` and `docsLayout` in `examples/site`.
+The group starts at `/` so guides, `/philosophy` and `/components/...` can
+share the same frame without changing their URLs:
 
 <!-- gofastr:compile
 import "context"
@@ -364,7 +363,7 @@ var site *uiapp.App
 docs := uiapp.NewLayout("docs", uiapp.LayoutSpec{
 	Outlets: []*uiapp.Outlet{crumbs, pager, rail},
 }, buildDocs)
-group := uiapp.NewScreenGroup("/docs", docs)
+group := uiapp.NewScreenGroup("/", docs)
 group.Screen(uiapp.NewScreen("/docs/", &DocsIndexScreen{}).
 	Fill(rail, &DocsIndexRail{}), nil)
 group.Screen(uiapp.NewScreen("/docs/{path...}", &DocPageScreen{}).
@@ -377,8 +376,11 @@ site.Router.ScreenGroup(group)
 
 ```go
 func buildDocs(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
+	menu := docsSectionMenuConfig()
+	menu.DrawerName = ""
+	menu.Ctx = ctx
 	return docpage.Layer(docpage.LayerConfig{
-		Nav:    interactive.SectionMenu(docsSectionMenuConfig()),
+		Nav:    interactive.SectionMenu(menu),
 		Crumbs: l.Place(crumbs),
 		Body:   l.Primary(),
 		Pager:  l.Place(pager),
@@ -387,7 +389,18 @@ func buildDocs(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 }
 ```
 
-Use `SidebarConfig.Compact` for article navigation: short rows and a thin
+The site builds one `interactive.SectionMenu` from its reading groups.
+Desktop readers can filter the list without opening individual topics.
+Mount `interactive.SectionMenuDrawer` once with the original configuration.
+Clearing `DrawerName` only on the desktop copy suppresses its floating
+trigger. The mobile header's menu button opens that drawer using
+`data-cui-open` with the original drawer name. For **On this page**, wrap
+the rail fill in `interactive.PhoneSheet` with `Top: true`. That puts
+the outline just below the header. On the live server,
+[delta navigation](browser-runtime.md)
+replaces the article and outlet contents without rebuilding that menu.
+
+If you use a sidebar instead, `SidebarConfig.Compact` gives articles short rows and a thin
 current-item marker instead of the application sidebar's filled item.
 Groups remain optional; use them only when the articles need categories.
 On phones the compact rail shows `NavLabel` on a full-width drawer trigger;

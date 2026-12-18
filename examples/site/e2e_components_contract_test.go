@@ -186,8 +186,8 @@ func TestE2E_Toast_ServerHeaderFiresToast(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toast"),
 		pageReady(),
-		// The server-toast button on site is labelled "Server: header".
-		chromedp.Evaluate[chromedp.Void](`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Server: header')).click()`),
+		// The server-toast button on site is #guide-toast-server-header ("Server X-Gofastr-Toast").
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('guide-toast-server-header').click()`),
 		waitFor(`Array.from(document.querySelectorAll('.fui-notification__title')).some(n => n.textContent.includes('Saved'))`),
 		chromedptest.EvalInto(`Array.from(document.querySelectorAll('.fui-notification__title')).map(n => n.textContent).join(',')`, &titles),
 	); err != nil {
@@ -265,11 +265,11 @@ func TestE2E_Menu_RolesAndKeyboardNav(t *testing.T) {
             document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'End', bubbles:true, cancelable:true}));
             return document.activeElement?.textContent.trim();
         })()`, &afterEnd),
-		// Type-ahead 's' from first item should jump to Settings.
+		// Type-ahead 'a' from first item should jump to Archive draft.
 		chromedptest.EvalInto(`(() => {
             const items = document.querySelectorAll('[role="menuitem"]');
             items[0].focus();
-            items[0].dispatchEvent(new KeyboardEvent('keydown', {key:'s', bubbles:true, cancelable:true}));
+            items[0].dispatchEvent(new KeyboardEvent('keydown', {key:'a', bubbles:true, cancelable:true}));
             return document.activeElement?.textContent.trim();
         })()`, &afterTypeS),
 	); err != nil {
@@ -281,24 +281,23 @@ func TestE2E_Menu_RolesAndKeyboardNav(t *testing.T) {
 	if panelRole != "menu" {
 		t.Errorf("panel role = %q", panelRole)
 	}
-	if afterArrowDown != "Settings" {
-		t.Errorf("ArrowDown from Profile should reach Settings, got %q", afterArrowDown)
+	if afterArrowDown != "Copy invoice ID" {
+		t.Errorf("ArrowDown from Browse components should reach Copy invoice ID, got %q", afterArrowDown)
 	}
-	if afterEnd != "Sign out" {
-		t.Errorf("End should jump to last item Sign out, got %q", afterEnd)
+	if afterEnd != "Archive draft" {
+		t.Errorf("End should jump to last item Archive draft, got %q", afterEnd)
 	}
-	if afterTypeS != "Settings" {
-		t.Errorf("Type-ahead 's' should jump to Settings, got %q", afterTypeS)
+	if afterTypeS != "Archive draft" {
+		t.Errorf("Type-ahead 'a' should jump to Archive draft, got %q", afterTypeS)
 	}
 }
 
 // --- Sidebar (mobile nav drawer) -----------------------------------
 //
 // The /components/sidebar showcase renders a ui.Sidebar whose hamburger
-// (< 900px) opens the ui-sidebar-drawer widget. That drawer must be mounted
-// for the hamburger to do anything, historically it was not, so the button
-// silently no-opened. This is the contract test for "the hamburger opens the
-// drawer".
+// (< 900px) opens the guide-sidebar-drawer widget mounted from the same
+// SidebarConfig. That drawer must open as a modal dialog and carry the
+// exact same destinations and current-page state as the inline rail.
 
 func TestE2E_Sidebar_HamburgerOpensDrawer(t *testing.T) {
 	if testing.Short() {
@@ -307,35 +306,67 @@ func TestE2E_Sidebar_HamburgerOpensDrawer(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
+	const extractNav = `(root) => [...document.querySelectorAll(root + ' nav a[href]')].map(a => ({
+		href: a.getAttribute('href') || '',
+		label: (a.querySelector('.fui-sidebar__label')?.textContent || a.textContent || '').trim(),
+		current: a.getAttribute('aria-current') || '',
+	}))`
+	type navLink struct {
+		Href    string `json:"href"`
+		Label   string `json:"label"`
+		Current string `json:"current"`
+	}
+
 	var triggerExists, drawerPresent bool
 	var role, ariaModal string
+	var inlineLinks, drawerLinks []navLink
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/sidebar"),
 		pageReady(),
-		chromedptest.EvalInto(`!!document.querySelector('button.fui-sidebar__hamburger[data-cui-open="ui-sidebar-drawer"]')`, &triggerExists),
+		chromedptest.EvalInto(`!!document.querySelector('button.fui-sidebar__hamburger[data-cui-open="guide-sidebar-drawer"]')`, &triggerExists),
+		chromedptest.EvalInto(`(`+extractNav+`)('#example [data-hui-sidebar] .fui-sidebar__inline')`, &inlineLinks),
 		// Click via JS so the test is viewport-independent, the open is gated
 		// on the runtime handler, not CSS visibility.
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('button.fui-sidebar__hamburger[data-cui-open="ui-sidebar-drawer"]')?.click()`),
-		waitFor(`!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')`),
-		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')`, &drawerPresent),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button.fui-sidebar__hamburger[data-cui-open="guide-sidebar-drawer"]')?.click()`),
+		waitFor(`!!document.querySelector('[data-cui-widget="guide-sidebar-drawer"]')`),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="guide-sidebar-drawer"]')`, &drawerPresent),
 		// Coalesce undefined→'' so an absent drawer fails on the assertion below
 		// rather than a chromedp "undefined value" error.
-		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')?.tagName.toLowerCase() ?? ''`, &role),
-		chromedptest.EvalInto(`String(!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')?.matches(':modal')) ?? ''`, &ariaModal),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="guide-sidebar-drawer"]')?.tagName.toLowerCase() ?? ''`, &role),
+		chromedptest.EvalInto(`String(!!document.querySelector('[data-cui-widget="guide-sidebar-drawer"]')?.matches(':modal')) ?? ''`, &ariaModal),
+		chromedptest.EvalInto(`(`+extractNav+`)('[data-cui-widget="guide-sidebar-drawer"]')`, &drawerLinks),
 	); err != nil {
 		t.Fatalf("sidebar hamburger: %v", err)
 	}
 	if !triggerExists {
-		t.Fatal("hamburger trigger button[data-cui-open=ui-sidebar-drawer] missing from the showcase")
+		t.Fatal("hamburger trigger button[data-cui-open=guide-sidebar-drawer] missing from the showcase")
 	}
 	if !drawerPresent {
-		t.Fatal("hamburger click did not open the sidebar drawer — ui-sidebar-drawer is not mounted")
+		t.Fatal("hamburger click did not open the sidebar drawer — guide-sidebar-drawer is not mounted")
 	}
 	if role != "dialog" {
 		t.Errorf("sidebar drawer root = <%s>, want <dialog>", role)
 	}
 	if ariaModal != "true" {
 		t.Errorf("sidebar drawer :modal = %q, want true", ariaModal)
+	}
+	if len(inlineLinks) == 0 {
+		t.Fatal("inline sidebar rendered no navigation links")
+	}
+	if len(drawerLinks) != len(inlineLinks) {
+		t.Fatalf("drawer link count = %d (%v), want %d matching inline rail (%v)", len(drawerLinks), drawerLinks, len(inlineLinks), inlineLinks)
+	}
+	foundCurrent := false
+	for i := range inlineLinks {
+		if drawerLinks[i] != inlineLinks[i] {
+			t.Errorf("drawer link[%d] = %+v, want %+v (matching inline rail)", i, drawerLinks[i], inlineLinks[i])
+		}
+		if drawerLinks[i].Href == "/components/sidebar" && drawerLinks[i].Current == "page" {
+			foundCurrent = true
+		}
+	}
+	if !foundCurrent {
+		t.Errorf("sidebar drawer missing aria-current=\"page\" on /components/sidebar: %+v", drawerLinks)
 	}
 }
 
@@ -346,7 +377,7 @@ func TestE2E_SidebarVariantsAdaptAndPersist(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
-	const storageKey = "gofastr.sidebar.ui-sidebar-drawer.collapsed"
+	const storageKey = "gofastr.sidebar.guide-sidebar-drawer.collapsed"
 	var collapsed, persisted, labelHidden, offCanvasHidden, hamburgerVisible bool
 	var offCanvasState []bool
 	var expanded string

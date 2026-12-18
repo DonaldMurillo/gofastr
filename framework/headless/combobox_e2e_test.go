@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -436,6 +437,73 @@ func TestE2E_ComboboxEscapeStaysInListbox(t *testing.T) {
 	}
 }
 
+// Typing a query that matches zero static options hides the empty
+// listbox, shows the non-clickable empty message with the custom text,
+// announces it through the status region, ignores clicks on the empty
+// message, dismisses it on Escape, and restores options when cleared.
+func TestE2E_ComboboxEmptyMessageOnNoMatches(t *testing.T) {
+	box := Combobox(ComboboxProps{
+		ID:        "emp",
+		Name:      "q",
+		Label:     "Search",
+		EmptyText: "No matching items",
+		Options: []ComboboxOption{
+			{Label: "Select"},
+			{Label: "Switch"},
+		},
+	}, nil)
+	b := startBehaviorServer(t, string(box))
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, comboboxLoaded) {
+		t.Fatal("the module never loaded")
+	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.Click(chromedp.CSS(`#emp`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const i = document.getElementById('emp');
+			i.value = 'zzz';
+			i.dispatchEvent(new Event('input', {bubbles: true}));
+		})()`),
+	)
+	if !pollTrue(ctx, `(() => {
+		const i = document.getElementById('emp');
+		const lb = document.getElementById('emp-listbox');
+		const empty = document.querySelector('[data-hui-combobox-empty]');
+		const st = document.querySelector('[data-hui-combobox-status]');
+		return lb.hidden === true && empty && empty.hidden === false &&
+			empty.textContent === 'No matching items' &&
+			i.getAttribute('aria-expanded') === 'false' &&
+			st && st.textContent === 'No matching items';
+	})()`) {
+		t.Fatalf("zero-match query did not hide the listbox and reveal the custom empty message: %s", evalString(t, ctx, `document.querySelector('[data-hui-combobox]').outerHTML`))
+	}
+	// Clicking the empty message must neither pick anything nor dismiss it.
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-combobox-empty]`)))
+	if !pollTrue(ctx, `document.getElementById('emp').value === 'zzz' &&
+		document.querySelector('[data-hui-combobox-empty]').hidden === false &&
+		document.activeElement === document.getElementById('emp')`) {
+		t.Fatal("clicking the empty message altered the input or dismissed the panel")
+	}
+	// Escape closes the empty message while keeping the typed query.
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](
+		`document.getElementById('emp').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`))
+	if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-empty]').hidden === true &&
+		document.getElementById('emp').getAttribute('aria-expanded') === 'false' &&
+		document.getElementById('emp').value === 'zzz'`) {
+		t.Fatal("Escape did not dismiss the empty panel while keeping the query")
+	}
+	// Clearing the query hides the empty panel and reopens the options.
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const i = document.getElementById('emp');
+		i.value = '';
+		i.dispatchEvent(new Event('input', {bubbles: true}));
+	})()`))
+	if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-empty]').hidden === true &&
+		document.getElementById('emp-listbox').hidden === false`) {
+		t.Fatal("clearing the query did not hide the empty panel and reopen the listbox")
+	}
+}
+
 // An inline island combobox with SSR initial Options shows them on
 // focus without fetching the endpoint, then swaps in RPC rows on input.
 func TestE2E_ComboboxIslandInitialOptionsThenRPC(t *testing.T) {
@@ -537,5 +605,63 @@ func TestE2E_ComboboxIslandEmptyHTMLThenRPC(t *testing.T) {
 	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(`#emp`), "bi"))
 	if !pollTrue(ctx, `document.querySelector('#emp-listbox [data-value="Billing"]') !== null && document.getElementById('emp-empty') === null`) {
 		t.Fatal("typing did not replace EmptyHTML with RPC results")
+	}
+}
+
+func TestE2E_ComboboxRepeatedEmptyIslandResults(t *testing.T) {
+	box := Combobox(ComboboxProps{ID: "lookup", Name: "q", Label: "Search", EmptyText: "Nothing here",
+		Island: &Island{Endpoint: "/lookup", Signal: "lookup-result"}, NoScriptAction: "/search", DebounceMS: 10}, nil)
+	var hits atomic.Int32
+	server := startBehaviorServer(t, string(box), func(mux *http.ServeMux) {
+		mux.HandleFunc("/lookup", func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(ComboboxRows("lookup-listbox", nil, nil)))
+		})
+	})
+	ctx := behaviorPage(t, server)
+	if !pollTrue(ctx, comboboxLoaded) {
+		t.Fatal("combobox not loaded")
+	}
+	for n, key := range []string{"x", "y"} {
+		chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.ID("lookup"), key))
+		if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-status]').textContent==='Nothing here' &&
+			!document.querySelector('[data-hui-combobox-empty]').hidden && document.getElementById('lookup-listbox').hidden &&
+			document.getElementById('lookup').getAttribute('aria-expanded')==='false'`) || hits.Load() != int32(n+1) {
+			t.Fatalf("empty response %d didn't replace loading with a collapsed, announced empty state (%d requests)", n+1, hits.Load())
+		}
+	}
+}
+
+func TestE2E_ComboboxDismissedIslandResults(t *testing.T) {
+	box := Combobox(ComboboxProps{ID: "lookup", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Recent"}},
+		Island: &Island{Endpoint: "/lookup", Signal: "lookup-result"}, NoScriptAction: "/search", DebounceMS: 10}, nil)
+	release := make(chan struct{})
+	server := startBehaviorServer(t, string(box), func(mux *http.ServeMux) {
+		mux.HandleFunc("/lookup", func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(ComboboxRows("lookup-listbox", []ComboboxOption{{Label: "Late"}}, nil)))
+		})
+	})
+	ctx := behaviorPage(t, server)
+	if !pollTrue(ctx, comboboxLoaded) {
+		t.Fatal("combobox not loaded")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.ID("lookup"), "a"), chromedp.KeyEvent(kb.Escape))
+	close(release)
+	if !pollTrue(ctx, `document.querySelector('#lookup-listbox [data-value="Late"]')!==null`) {
+		t.Fatal("late rows didn't arrive")
+	}
+	if got := evalString(t, ctx, `[document.activeElement.value,document.activeElement.getAttribute('aria-expanded'),document.getElementById('lookup-listbox').hidden].join(',')`); got != "a,false,true" {
+		t.Errorf("late response after Escape: %q", got)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.ID("lookup"), "b"))
+	if !pollTrue(ctx, `document.activeElement.getAttribute('aria-expanded')==='true'`) {
+		t.Fatal("new query did not reopen")
 	}
 }

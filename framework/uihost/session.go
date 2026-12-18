@@ -112,10 +112,6 @@ func useSecureSessionCookie(r *http.Request, trusted clientip.Proxies) bool {
 
 var plaintextRemoteWarnOnce sync.Once
 
-func setSessionCookie(w http.ResponseWriter, r *http.Request, id string) {
-	setSessionCookieWith(w, r, id, clientip.TrustedFrom(r.Context()))
-}
-
 func setSessionCookieWith(w http.ResponseWriter, r *http.Request, id string, trusted clientip.Proxies) {
 	secure := useSecureSessionCookie(r, trusted)
 	name := sessionCookieDevName
@@ -137,10 +133,6 @@ func setSessionCookieWith(w http.ResponseWriter, r *http.Request, id string, tru
 		Secure:   secure,
 		SameSite: http.SameSiteStrictMode,
 	})
-}
-
-func readSessionCookie(r *http.Request) string {
-	return readSessionCookieWith(r, clientip.TrustedFrom(r.Context()))
 }
 
 func readSessionCookieWith(r *http.Request, trusted clientip.Proxies) string {

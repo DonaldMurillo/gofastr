@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestStepRailRendersItemsAndMarksActive(t *testing.T) {
@@ -153,5 +155,20 @@ func TestStepRailExtraAttrsOnRoot(t *testing.T) {
 	}
 	if !strings.Contains(root, `role="complementary"`) {
 		t.Errorf("owned role must win over ExtraAttrs:\n%s", root)
+	}
+}
+
+func TestStepRailNumUsesMutedContrast(t *testing.T) {
+	css := stepRailCSS(style.Theme{})
+	i := strings.Index(css, ".fui-step-rail__num {")
+	if i < 0 {
+		t.Fatalf("missing .fui-step-rail__num rule:\n%s", css)
+	}
+	rule := css[i : i+strings.Index(css[i:], "}")]
+	if strings.Contains(rule, "--color-text-subtle") {
+		t.Fatalf(".fui-step-rail__num sits on --color-surface-soft and must use --color-text-muted, not --color-text-subtle:\n%s", rule)
+	}
+	if !strings.Contains(rule, "--color-text-muted") {
+		t.Fatalf(".fui-step-rail__num missing --color-text-muted:\n%s", rule)
 	}
 }

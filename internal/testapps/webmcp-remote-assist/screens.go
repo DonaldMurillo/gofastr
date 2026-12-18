@@ -379,7 +379,7 @@ func joinLink(r *http.Request, s *assistSession) string {
 		return "/join/" + s.joinToken
 	}
 	scheme := "https"
-	if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if !secureRequest(r) {
 		scheme = "http"
 	}
 	return fmt.Sprintf("%s://%s/join/%s", scheme, r.Host, s.joinToken)

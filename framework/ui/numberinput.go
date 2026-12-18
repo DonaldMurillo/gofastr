@@ -198,7 +198,16 @@ func numberInputCSS(_ style.Theme) string {
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-danger, #B91C1C);
 }
-[data-cui-comp="ui-number-input"].is-error .fui-number-input__row {
+[data-cui-comp="ui-number-input"] .fui-number-input__row:has(> .fui-number-input__input:disabled) {
+  background: var(--color-surface-soft, #F4F4F5);
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__input:disabled {
+  color: var(--color-text-muted, #52525B);
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+[data-cui-comp="ui-number-input"].is-error .fui-number-input__row,
+[data-cui-comp="ui-number-input"] .fui-number-input__row:has(> .fui-number-input__input:is(:user-invalid, [aria-invalid="true"])) {
   border-color: var(--color-danger, #B91C1C);
   box-shadow: inset 0 0 0 var(--stroke-thin, 1px) var(--color-danger, #B91C1C);
 }`

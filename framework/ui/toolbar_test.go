@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -109,6 +110,55 @@ func TestToolbarExtraAttrsCannotOverrideOwned(t *testing.T) {
 	} {
 		if !strings.Contains(root, want) {
 			t.Errorf("root missing %q:\n%s", want, root)
+		}
+	}
+}
+
+func TestToolbarCSSBetweenSuppressesSeparatorAndGroupsWrap(t *testing.T) {
+	css := toolbarCSS(style.DefaultTheme())
+	for _, want := range []string{
+		"flex-wrap: wrap;",
+		"gap: var(--spacing-md, 8px);",
+		"border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);",
+		`[data-cui-comp="ui-toolbar"].fui-toolbar--between > .fui-toolbar__group:has(+ .fui-toolbar__group)::after`,
+		"display: none;",
+		`[data-cui-comp="ui-toolbar"][data-hui-toolbar-ready]`,
+		"position-anchor: --hui-disclosure;",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("toolbarCSS missing %q:\n%s", want, css)
+		}
+	}
+	btnCSS := buttonStyle.Entry().CSSFor(style.DefaultTheme())
+	if !strings.Contains(btnCSS, `.fui-button--ghost:hover:not([aria-pressed="true"])`) {
+		t.Errorf("ghost button hover should not clobber aria-pressed=true background:\n%s", btnCSS)
+	}
+}
+
+func TestToolbarCollapsibleEmitsOverflowDisclosureAndPin(t *testing.T) {
+	h := string(Toolbar(ToolbarConfig{
+		Label:         "Formatting",
+		Collapsible:   true,
+		OverflowLabel: "More formatting",
+		Groups: []ToolbarGroup{
+			{Label: "Text", Pin: true, Children: []render.HTML{Button(ButtonConfig{Label: "Bold"})}},
+			{Label: "Insert", Children: []render.HTML{Button(ButtonConfig{Label: "Link"})}},
+		},
+	}))
+	for _, want := range []string{
+		`data-hui-toolbar-overflow=""`,
+		`data-hui-toolbar-pin=""`,
+		`data-hui-toolbar-overflow-menu=""`,
+		`data-hui-toolbar-overflow-panel=""`,
+		`data-hui-disclosure=""`,
+		`data-hui-disclosure-dismiss=""`,
+		`aria-label="More formatting"`,
+		`class="fui-toolbar__overflow"`,
+		`class="fui-toolbar__overflow-trigger"`,
+		`class="fui-toolbar__overflow-panel"`,
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("collapsible Toolbar missing %q:\n%s", want, h)
 		}
 	}
 }

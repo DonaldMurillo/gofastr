@@ -10,5 +10,5 @@ import (
 type tableConfig = ui.DataTableConfig
 
 func table() render.HTML {
-	return ui.DataTable(tableConfig{SortHrefPattern: "?sort=%s&dir=%s"}) // zoo:hit sorthref
+	return ui.DataTable(tableConfig{SortHrefPattern: "?sort=%s&dir=%s"}) // zoo:hit sorthref,table
 }

@@ -23,10 +23,14 @@ type LinkConfig struct {
 	Href    string // required
 	Text    string // required visible text
 	Variant LinkVariant
-	Class   string
-	ID      string
+	// External opens the link in a new tab with target="_blank" and
+	// rel="noopener noreferrer", and owns target and rel against ExtraAttrs.
+	External bool
+	Class    string
+	ID       string
 	// ExtraAttrs reach the <a>, data-cui-* wiring included; class, id,
-	// href, on* handlers and control-byte values are dropped.
+	// href, on* handlers and control-byte values are dropped, along with
+	// target and rel when External is set.
 	ExtraAttrs html.Attrs
 }
 
@@ -55,12 +59,24 @@ func Link(cfg LinkConfig) render.HTML {
 	if href == "" {
 		href = "#"
 	}
+	owned := []string{"href"}
+	if cfg.External {
+		owned = append(owned, "target", "rel")
+	}
+	extra := html.SafeCarrierAttrs(scrubAttrs(cfg.ExtraAttrs), owned...)
+	if cfg.External {
+		if extra == nil {
+			extra = html.Attrs{}
+		}
+		extra["target"] = "_blank"
+		extra["rel"] = "noopener noreferrer"
+	}
 	return linkStyle.WrapHTML(html.Link(html.LinkConfig{
 		Href:       href,
 		Text:       cfg.Text,
 		Class:      cls,
 		ID:         cfg.ID,
-		ExtraAttrs: html.SafeCarrierAttrs(scrubAttrs(cfg.ExtraAttrs), "href"),
+		ExtraAttrs: extra,
 	}))
 }
 
