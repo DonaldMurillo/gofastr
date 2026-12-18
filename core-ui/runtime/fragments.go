@@ -49,6 +49,7 @@ var fragmentAttrs = map[string][]string{
 		"data-cui-flash-duration-ms",
 		"data-cui-scroll-bottom-on-update",
 		"data-cui-tab-index",
+		"data-cui-live-feed",
 	},
 	"nav": {
 		"data-cui-spa",
