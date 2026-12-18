@@ -15,6 +15,13 @@ Use it when other people's writes should show up on an open page within a
 second. For a counter that can lag a few seconds, a `data-cui-poll` region
 is cheaper; see [Reactivity](reactivity.md).
 
+What it costs: while data changes, each open page posts one sync per
+batch window. A channel member learns that some record behind an address
+changed, though not what changed, and since a bump names opaque record
+tags, it can tell two changes of one hidden record from changes of two.
+The [reactive load benchmark](benchmarks.md#reactive-load-benchmark)
+measures the cost at 20 and 50 writers.
+
 ## A board that stays current
 
 Each App has its own live registry, `app.Live()`. Register channels,
@@ -955,3 +962,36 @@ passed, and not only on the user id.
   permission change after that needs `RecheckOn`, `Recheck` or
   `CheckEachChange`; the background recheck alone may take minutes on a
   busy replica.
+
+## Reference app
+
+`examples/teamwork` is a small issue tracker shared by three teams, with
+no generated CRUD route and no app JavaScript. Run it with
+`go run ./examples/teamwork`; it listens on `localhost:8090` (or `$PORT`)
+and seeds three people. Open two browsers as two of them to watch a
+change travel.
+
+- Its entities are headless, and each gets one SQL read gate as
+  `BeforeList` and `BeforeGet` hooks: you read a project if you are on
+  its team, an issue if you read its project, and a blocker link only if
+  you read both ends. Every read goes through `App.Reader`, so lists,
+  counts and `CountRelated` apply the gate.
+- A project page joins one channel, `project/{id}`, whose join admits a
+  member of the project's team. The list, the board and the issue drawer
+  are regions that follow it; priority and status are fields with
+  `Field.Option` buttons, written through the `issue-priority` and
+  `issue-status` mutations.
+- Each command runs in `App.InTx`, reads its target as the caller and
+  claims an integer `version` column with a conditional `UPDATE`; losing
+  the claim is a 409.
+- Removing someone from a team reruns their joins
+  (`RecheckOn("team_memberships", "user_id")`), which empties their open
+  pages of that team's projects at once.
+- `issue_links` has no project column, so closing a blocker calls
+  `Changed` for each issue it blocks (`touchBlocked` in `commands.go`).
+  The fields stay versioned by `updated_at`, not by `VersionColumn`,
+  because a board move through `UpdateOne` does not raise `version`.
+
+`go test ./examples/teamwork/` checks that no cross-team row reaches a
+list, a count, a detail page, a blocker badge or an SSE frame, and drives
+two people side by side in headless Chrome; `-short` skips the browser.
