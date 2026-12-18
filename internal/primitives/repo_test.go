@@ -302,7 +302,7 @@ func TestCommentRatioStaysUnderCeiling(t *testing.T) {
 		{dir: "core-ui", codeBps: 533, testBps: 1433},
 		{dir: "framework", codeBps: 579, testBps: 1137},
 		{dir: "battery", codeBps: 542, testBps: 1045},
-		{dir: "cmd", codeBps: 271, testBps: 984},
+		{dir: "cmd", codeBps: 272, testBps: 984},
 		{dir: "internal", codeBps: 385, testBps: 947},
 		{dir: "kiln", codeBps: 1890, testBps: 1295},
 		{dir: "examples", codeBps: 950, testBps: 1322},

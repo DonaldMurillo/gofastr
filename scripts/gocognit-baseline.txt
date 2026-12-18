@@ -861,8 +861,6 @@
 23 cmd/gofastr/internal/initcmd/init_windows_regression_test.go TestInitGoDirectives
 22 cmd/gofastr/internal/migratecmd/generate_security_test.go TestGenerateRejectsInvalidEntities
 26 cmd/gofastr/internal/migratecmd/migrate_cmd.go runMigrateStatus
-22 cmd/gofastr/internal/migratecmd/migrate_generate.go runMigrateGenerate
-46 cmd/gofastr/internal/migratecmd/migrate_generate.go walkSQL
 23 cmd/gofastr/internal/newcmd/new.go dirPackage
 23 cmd/gofastr/internal/newcmd/new.go resolveImportNames
 18 cmd/gofastr/internal/newcmd/new_compiles_test.go TestScaffoldHandlerPackageImports
@@ -2284,7 +2282,6 @@
 49 framework/migrate/foreign_key.go foreignKeyChanges
 44 framework/migrate/foreign_key.go incomingForeignKeys
 29 framework/migrate/foreign_key.go readLiveForeignKeysQ
-28 framework/migrate/generate_file.go GenerateMigrationFile
 45 framework/migrate/generate_file_atomic_security_test.go TestMigrationWritePublishesWholeFile
 16 framework/migrate/genfile_snapshot_crash_security_test.go TestGenFileRerunAfterSnapshotFail
 25 framework/migrate/index_fit_rename_test.go TestFittedIndexNameDropsNothing

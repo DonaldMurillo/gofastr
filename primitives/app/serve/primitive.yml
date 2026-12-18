@@ -194,9 +194,11 @@ invariants:
       - test: framework.TestMainMigrateStopsCatchingSignalsAfterTheFirst
       - test: framework.TestMainMigrateLeavesSignalsToTheHost
   - id: main-migrate-generate-from-owned-go
-    rule: Main and MainFunc with "migrate generate <name>" write the next numbered SQL migration and the schema snapshot from the App's MigrationPlan (its Go entity declarations and the schema its plugins and batteries add in Init), with no gofastr.yml, and exit 0 without binding, firing OnStart or OnReady, or running versioned migrations, auto-migrate or seeds, still running the OnStop hooks (setup in build or a battery Init that writes to the database, such as auth Init or admin SavedViews, still runs when configured); an unchanged schema prints "schema is up to date" and writes no file; the dialect comes from --driver (or --db) when given, else from the App's database, and with neither it exits 1 before writing; --driver takes sqlite, sqlite3, postgres, postgresql or pgx in any case; a missing name, an extra argument, an unknown flag (one or two leading dashes), a flag without a value, an unknown driver or an invalid group exits 2 before build runs; -h or --help anywhere, or a lone help, exits 0 before build runs. The run is a boot phase, so an App already stopped exits 1 before the dialect is read or any plugin's Init runs; SIGINT or SIGTERM (not listened for when DisableSignalHandling is set) or a Shutdown during the run exits 1, and the teardown, OnStop included, waits for the phase in flight to return; an error from the teardown exits 1.
+    rule: Main and MainFunc with "migrate generate <name>" write the next numbered SQL migration and the schema snapshot from the App's MigrationPlan (its Go entity declarations and the schema its plugins and batteries add in Init), with no gofastr.yml, through the same GenerateMigrationReport and ParseDialect helpers the gofastr CLI uses, and exit 0 without binding, firing OnStart or OnReady, or running versioned migrations, auto-migrate or seeds, still running the OnStop hooks (setup in build or a battery Init that writes to the database, such as auth Init or admin SavedViews, still runs when configured); destructive DROP TABLE / DROP COLUMN operations in Up warn on stderr naming each drop, and a file without a Down section prints an irreversibility note on stderr; an unchanged schema prints "schema is up to date" and writes no file; the dialect comes from --driver (or --db) when given, else from the App's database, and with neither it exits 1 before writing; --driver takes sqlite, sqlite3, postgres, postgresql or pgx in any case; a missing name, an extra argument, an unknown flag (one or two leading dashes), a flag without a value, an unknown driver or an invalid group exits 2 before build runs; -h or --help anywhere, or a lone help, exits 0 before build runs. The run is a boot phase, so an App already stopped exits 1 before the dialect is read or any plugin's Init runs; SIGINT or SIGTERM (not listened for when DisableSignalHandling is set) or a Shutdown during the run exits 1, and the teardown, OnStop included, waits for the phase in flight to return; an error from the teardown exits 1.
     enforced_by:
       - test: framework.TestMainMigrateGenerateFromOwnedGo
+      - test: framework.TestMainMigrateGenerateIncludesPluginSchema
+      - test: framework.TestMainMigrateGenerateWarnsOnDropsAndNoDown
       - test: framework.TestMainMigrateGenerateUnchangedIsUpToDate
       - test: framework.TestMainMigrateGenerateWithoutDB
       - test: framework.TestMainFuncRefusesBadGenerateBeforeBuild
@@ -416,11 +418,21 @@ decisions:
     upholds: [setup-errors-reach-mainfunc]
   - id: misplaced-migrate-refuses-over-flag-values
     date: 2026-12-07
-    status: accepted
+    status: superseded
+    superseded_by: migrate-generate-shares-cli-generator-and-flags
     decision: Main refuses with exit 2 any command line that has "migrate" after the first argument, and migrate itself takes no app flags, so a migrate run is configured through environment variables. A flag value that is the word "migrate" ("--name migrate") is refused too and is written "--name=migrate".
     rejected:
       - option: Serve whenever "migrate" is not the first argument.
         why: A mistyped "./app -v migrate" would start the server when the caller meant to migrate, and a pre-deploy step that serves never exits, so the deploy hangs.
       - option: Skip leading flags to find the command.
         why: Main cannot tell which flags take a value without the app's flag set, so it cannot know where the command starts.
-    upholds: [main-migrate-exits-without-serving]
+  - id: migrate-generate-shares-cli-generator-and-flags
+    date: 2026-12-18
+    status: accepted
+    decision: Main still refuses with exit 2 any command line that has "migrate" after the first argument (so "--name migrate" is written "--name=migrate") and "migrate" / "migrate up" still take no flags, while "migrate generate <name>" accepts the generate flags (--migrations, --snapshot, --driver/--db, --group) and shares the migration generator, dialect parser and destructive-drop / irreversibility inspection in framework/migrate with gofastr migrate generate.
+    rejected:
+      - option: Keep migrate generate in the gofastr CLI only.
+        why: Owned-Go apps scaffolded by gofastr init have no gofastr.yml, so without a binary subcommand they would need a hand-written CLI wrapper to diff their Go entities and plugin schemas.
+      - option: Maintain separate dialect parsing and output checks in Main and the CLI.
+        why: Two copies drift on driver aliases, destructive DROP warnings and irreversibility notes.
+    upholds: [main-migrate-exits-without-serving, main-migrate-generate-from-owned-go]
