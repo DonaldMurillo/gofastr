@@ -101,7 +101,7 @@ func TimePicker(cfg TimePickerConfig) render.HTML {
 
 var timePickerStyle = registry.RegisterStyle("ui-time-picker", timePickerCSS)
 
-func timePickerCSS(_ style.Theme) string {
+func timePickerCSS(theme style.Theme) string {
 	return `[data-cui-comp="ui-time-picker"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -112,6 +112,7 @@ func timePickerCSS(_ style.Theme) string {
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-text, #09090B);
 }
+` + style.TextControlCSS(`[data-cui-comp="ui-time-picker"] .fui-time-picker__input`, theme) + `
 [data-cui-comp="ui-time-picker"] .fui-time-picker__input {
   display: block;
   width: 100%;
@@ -127,8 +128,6 @@ func timePickerCSS(_ style.Theme) string {
   border-radius: var(--radii-md, 8px);
   background: var(--color-surface, #FFFFFF);
   box-shadow: var(--shadow-xs);
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
   color: var(--color-text, #09090B);
 }
 [data-cui-comp="ui-time-picker"] .fui-time-picker__input::-webkit-date-and-time-value {
@@ -138,10 +137,6 @@ func timePickerCSS(_ style.Theme) string {
 [data-cui-comp="ui-time-picker"] .fui-time-picker__input:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
-}
-/* Phones keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) {
-  [data-cui-comp="ui-time-picker"] .fui-time-picker__input { font-size: var(--text-base, 1rem); }
 }
 [data-cui-comp="ui-time-picker"].is-error .fui-time-picker__input,
 [data-cui-comp="ui-time-picker"] .fui-time-picker__input:is(:user-invalid, [aria-invalid="true"]) {

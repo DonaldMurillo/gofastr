@@ -1,6 +1,6 @@
 # Storage (`battery/storage`)
 
-`battery/storage` backs file uploads (`framework.WithFileStorage`) behind one `Storage` interface (`Save`, `Get`, `Delete`, `Exists`) with local-disk, in-memory, and S3-compatible backends.
+`battery/storage` backs file uploads (`framework.WithFileStorage`) behind one `Storage` interface (`Save`, `Get`, `Delete`, `Exists`) with local-disk, in-memory, and S3-compatible backends. `storage.Storage` is an alias of `upload.Storage` (`core/upload`), so any backend here passes wherever `upload.Storage` is asked for, `framework.WithFileStorage` included.
 
 ## Quickstart
 
@@ -66,6 +66,21 @@ Key safety guarantees across local, memory, and S3 backends:
 - Strict key validation (`DefaultKeyValidator`, enforced on every `MemoryStorage` operation; `checkObjectKey` on `S3Storage`): rejects empty keys, leading `/`, `..`, control bytes, and uncleaned aliases (`a//b`, `./a`, trailing `/`) with `upload.ErrInvalidKey` (plus backslashes in `DefaultKeyValidator` and `MemoryStorage`).
 - On case-insensitive/Unicode-folding filesystems (macOS APFS), `LocalStorage` refuses keys that fold onto an existing byte-different spelling so one key cannot overwrite or delete another.
 - For large S3 uploads/downloads or video streaming, configure `WithPresigner` to mint time-limited `PresignedPutURL` / `PresignedGetURL` links (positive expiry required).
+
+## Checksums
+
+`storage.SaveWithChecksum(ctx, s, key, r)` saves `r` and returns a `storage.SaveResult` with `Size` and `SHA256` (lowercase hex), computed while writing. Store the digest next to the record. `storage.VerifyChecksum(ctx, s, key, want)` reads the object back and returns an error wrapping `storage.ErrChecksumMismatch` when the digests differ:
+
+```go
+res, err := storage.SaveWithChecksum(ctx, store, key, file)
+if err != nil {
+	return err
+}
+// later
+if err := storage.VerifyChecksum(ctx, store, key, res.SHA256); errors.Is(err, storage.ErrChecksumMismatch) {
+	// the stored bytes changed
+}
+```
 
 ## Common mistakes
 

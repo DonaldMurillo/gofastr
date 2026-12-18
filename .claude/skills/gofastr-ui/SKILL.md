@@ -75,7 +75,8 @@ and always via the shared bus.
 |---|---|
 | Static HTML primitive (`<button>`, `<h1>`, `<table>`) | `core-ui/html` |
 | A composed UI pattern (accordion, tabs, pagination, breadcrumbs) | `framework/ui/<Name>` (on its `framework/headless` primitive) |
-| A semantic component (PageHeader, FormField, DataTable) | `framework/ui/` |
+| A semantic component (PageHeader, FormField, DataTable) | `framework/ui/` (or `gofastr new component <slug>` for a starter) |
+| A custom design system (unstyled structure + ARIA + behavior) | `framework/headless` + an app-owned stylesheet (`<name>.style.css` + `gofastr generate styles`) |
 | An island (server-rendered, server-state-owning, RPC-updatable) | `core-ui/widget` (builder API: `New(name).Slot(...).RPC(...)`) |
 | A theme token | `framework/ui/theme` (canonical typed `style.Theme`; mutate fields directly) |
 | An interactive component (RPC, signals, widget chaining) | `core-ui/interactive` (`OnClick(html, Post("/path").OnSuccess(...))`) |

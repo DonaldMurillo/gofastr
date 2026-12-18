@@ -1,6 +1,6 @@
 # Building screens
 
-In [Get started](/get-started) you put two screens inside a shared layout. Here you’ll work on what goes inside the layout: the screen’s markup, the data it can read from a request and the components that give it structure.
+In [Get started](get-started.md) you put two screens inside a shared layout. Here you’ll work on what goes inside the layout: the screen’s markup, the data it can read from a request and the components that give it structure.
 
 ## First component
 

@@ -1,8 +1,9 @@
 # UI composition recipes
 
 GoFastr's component catalog lists what components exist. This guide covers
-which layout pattern fits a given user task. Pick a recipe after filling out
-the project's `DESIGN.md`, then build it from framework primitives. Apps ship
+which layout pattern fits a given user task. Pick a recipe once you know each
+route's primary task and dominant element, then build it from framework
+primitives. Apps ship
 no CSS of their own and don't rebuild structural markup that already exists.
 
 These are decision recipes, not templates to copy unchanged. Preserve the
@@ -235,7 +236,7 @@ The build places the header, `l.Primary()` and the footer in a
 page-tall stack. The header and the footer are the site's own packages,
 not framework components. Each is a Go file that composes `core-ui/html`
 elements and framework parts, plus an owned style sheet
-(`siteheader.style.css`) that `gofastr gen styles` turns into typed
+(`siteheader.style.css`) that `gofastr generate styles` turns into typed
 class methods. Every shared dimension is a theme token: the page measure
 (`--size-page-width`, with `--size-page-gutter` outside it) and the bar
 height (`--size-header-height`) are built-ins, and a value only the

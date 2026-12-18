@@ -205,7 +205,7 @@ func TestColorFieldLaysOutAsARow(t *testing.T) {
 	if !strings.Contains(root, "display: flex") {
 		t.Fatalf("the field does not lay out as a row:\n%s", root)
 	}
-	text := sectionOf(t, css, ".fui-color__text")
+	text := sectionOf(t, css, ".fui-color__text {\n")
 	if !strings.Contains(text, "min-inline-size: 0") {
 		t.Fatalf("the text input keeps its intrinsic width and will overflow the rail:\n%s", text)
 	}

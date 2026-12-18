@@ -20,10 +20,13 @@ func TestDocsCatchAllURLSetUnchanged(t *testing.T) {
 	group, _ := docsGroup()
 	site.Router.ScreenGroup(group)
 
-	// Expected: every flatDocs slug as /docs/<slug>, sorted.
+	// Expected: every flatDocs slug served under /docs/, sorted. A doc
+	// with a page of its own is exported from that page's route.
 	want := make([]string, 0, len(flatDocs()))
 	for _, e := range flatDocs() {
-		want = append(want, "/docs/"+e.Slug)
+		if path := docPagePath(e.Slug); strings.HasPrefix(path, "/docs/") {
+			want = append(want, path)
+		}
 	}
 	sort.Strings(want)
 	if len(want) == 0 {
@@ -106,12 +109,29 @@ func TestDocsCatchAllKnownSlugResolves(t *testing.T) {
 	group, _ := docsGroup()
 	site.Router.ScreenGroup(group)
 
-	doc := flatDocs()[0]
-	res, err := site.RenderPageResult(context.Background(), "/docs/"+doc.Slug)
+	doc := readingGroups["ui"].Items[0]
+	_, entry, _ := findDocEntry(strings.TrimPrefix(doc.Href, "/docs/"))
+	res, err := site.RenderPageResult(context.Background(), doc.Href)
 	if err != nil {
-		t.Fatalf("known slug %q should render, got error: %v", doc.Slug, err)
+		t.Fatalf("known slug %q should render, got error: %v", entry.Slug, err)
 	}
-	if !strings.Contains(string(res.HTML), doc.Slug) && !strings.Contains(string(res.HTML), doc.Title) {
-		t.Errorf("rendered doc page should reference the doc slug/title; body missing %q/%q", doc.Slug, doc.Title)
+	if !strings.Contains(string(res.HTML), entry.Slug) && !strings.Contains(string(res.HTML), entry.Title) {
+		t.Errorf("rendered doc page should reference the doc slug/title; body missing %q/%q", entry.Slug, entry.Title)
+	}
+}
+
+// A doc with a page of its own has one URL: its page renders it, and
+// /docs/<slug> is not a second copy.
+func TestOwnPageDocsHaveOneURL(t *testing.T) {
+	for slug, page := range ownPageDocs {
+		if _, _, ok := findDocEntry(slug); !ok {
+			t.Errorf("ownPageDocs names %q, which is no catalog doc", slug)
+		}
+		if rec := serve(t, http.MethodGet, page); rec.Code != http.StatusOK {
+			t.Errorf("%s: got %d, want 200", page, rec.Code)
+		}
+		if rec := serve(t, http.MethodGet, "/docs/"+slug); rec.Code != http.StatusNotFound {
+			t.Errorf("/docs/%s: got %d, want 404 (the doc lives at %s)", slug, rec.Code, page)
+		}
 	}
 }

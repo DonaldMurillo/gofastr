@@ -64,8 +64,29 @@ func componentIndex(search, selected string) render.HTML {
 			Search:     &ui.FilterSearch{Name: "q", Label: "Search components", Placeholder: "Search components", Value: search},
 			Facets:     []ui.Facet{{Name: "group", Label: "Group", Options: options, Value: selected}},
 			ApplyLabel: "Search", ResetLabel: "Reset", HideReset: browse,
-		}), results)
+		}), results, componentDirectory(browse))
 }
+
+// componentDirectory lists every component page by group under the browse
+// tiles. The tiles filter through ?group=, which a static mirror ignores;
+// these plain links reach each page there and in llm.md.
+func componentDirectory(browse bool) render.HTML {
+	if !browse {
+		return ""
+	}
+	var groups []render.HTML
+	for _, group := range componentGroups {
+		var links []render.HTML
+		for _, entry := range group.Entries {
+			links = append(links, ui.Link(ui.LinkConfig{Href: "/components/" + entry.Slug, Text: entry.Name}))
+		}
+		groups = append(groups, ui.Collapsible(ui.CollapsibleConfig{Summary: group.Name + " (" + itoa(len(group.Entries)) + ")"},
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, links...)))
+	}
+	return ui.Section(ui.SectionConfig{Heading: "All components", Description: directoryDescription, Compact: true}, groups...)
+}
+
+const directoryDescription = "Browse every entry by group—works on static mirrors and offline docs too."
 
 func componentSearchTerm(raw string) string {
 	return strings.Map(func(char rune) rune {

@@ -34,14 +34,53 @@ pngBytes, err := placeholder.PNG().Bytes()
 ## Safety limits (image bombs)
 
 Decoding untrusted user uploads is a classic memory-exhaustion vector (a tiny compressed PNG that expands to a 50,000 × 50,000 pixel bitmap). `framework/image` enforces bounds **before** allocating pixel buffers:
-- Checks `image.DecodeConfig` dimensions first and refuses images exceeding maximum width, height, or total pixel count.
-- Caps input byte reads at `MaxSourceBytes` (`DefaultMaxSourceBytes`, 64 MiB by default) across `Decode`, `DecodeWithConfig`, `DecodeBytes`, `DecodeBytesWithConfig`, `Open`, and `OpenFS`, returning `ErrSourceTooLarge` before buffering or decoding oversized payloads.
+- Checks `image.DecodeConfig` dimensions first and refuses images exceeding maximum width, height, or total pixel count (`image.Config.MaxPixels`, `DefaultMaxPixels` 64 MP when zero).
+- Caps input byte reads at `image.Config.MaxSourceBytes` (`DefaultMaxSourceBytes`, 64 MiB by default) across `Decode`, `DecodeWithConfig`, `DecodeBytes`, `DecodeBytesWithConfig`, `Open`, and `OpenFS`, returning `ErrSourceTooLarge` before buffering or decoding oversized payloads.
 - Strips EXIF/ICC/comment metadata on output so user photos never leak camera location or embed polyglot payloads.
 
 ## Using with uploads and icons
 
 - Pair `framework/image` with `schema.Image` hooks or a background `battery/queue` job to generate thumbnails and responsive variants after upload (see [Uploads](uploads.md)).
 - `image.AppIcons(logoBytes)` (or `image.DeriveAppIcons(logoBytes)`) derives 32/180/192/512px PNGs from one source image to pass to `uihost.WithAppIcons`, keeping `framework/image` opt-in for apps that want icon derivation (see [SEO](seo.md)).
+
+## Upload pipeline (`framework/imagefield`)
+
+`framework.WithImagePipeline` runs a deriver on every `schema.Image` upload under auto-CRUD. It needs `framework.WithFileStorage`. `imagefield.MustNew` builds the deriver from an `imagefield.Config` and panics on a config that derives nothing:
+
+```go
+import (
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/image"
+	"github.com/DonaldMurillo/gofastr/framework/imagefield"
+)
+
+app := framework.NewApp(
+	framework.WithFileStorage(store),
+	framework.WithImagePipeline(imagefield.MustNew(imagefield.Config{
+		Variants: []image.Variant{
+			{Width: 480, Format: image.FormatWebP},
+			{Width: 1200, Format: image.FormatWebP},
+		},
+		BlurHashX: 4, BlurHashY: 3,
+	})),
+)
+```
+
+`imagefield.Config` fields: `Variants`, `BlurHashX`/`BlurHashY` (both 1..9, or both 0 for none), `Placeholder` (a `*image.PlaceholderOptions`), `RejectAnimated`, `AllowUpscale`, and `MaxPixels` (overrides the decode pixel cap, `image.DefaultMaxPixels`, 64 MP).
+
+The derived values go to sibling columns you declare on the entity. A sibling the entity does not declare is skipped:
+
+| Column | Type | Holds |
+|---|---|---|
+| `<field>_blurhash` | `schema.String` | the BlurHash string |
+| `<field>_placeholder` | `schema.String` | a small JPEG `data:` URL |
+| `<field>_variants` | `schema.JSON` | `[{"storage_ref","mime","width","height"}]`, ascending by width |
+
+`framework.WithImagePipelineFor(entity, field, d)` overrides the app-wide deriver for one field. A nil `d` opts that field out.
+
+To render, turn the BlurHash into a placeholder with `image.BlurHashDataURL(hash, image.BlurHashRenderConfig{})` and pass it with the variants to `ui.PipelineImage` (`PipelineImageConfig.Placeholder`, `Sources`, `Fallback`).
+
+Never hand-roll resize and encode in an upload handler.
 
 ## Common mistakes
 

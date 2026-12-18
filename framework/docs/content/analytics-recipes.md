@@ -12,6 +12,22 @@ If you use Plausible, Umami, PostHog, or another hosted analytics tool, proxy it
 - Under the default CSP's Trusted Types enforcement, load the vendor SDK as a server-rendered tag (`RegisterExternalScript` of its relay path, after your bootstrap) instead of creating a `<script>` from a string, and give the scripts the SDK loads itself a narrow `default` policy: `trustedTypes.createPolicy("default", {createScriptURL})` admitting only same-origin URLs under the relay's assets route, with `"default"` listed in `SecurityHeadersConfig.TrustedTypesPolicies` (see [Security](security.md#trusted-types)).
 - Remember to exempt the relay mount from global CSRF middleware (`auth.WithCSRFSkipPaths("/__gofastr/t/")`) because analytics beacons are cookie-free POSTs.
 
+### Your own bootstrap script
+
+A small script of your own (the analytics bootstrap, a consent check) goes in as a same-origin file, never inline. Serve the bytes with `uihost.ScriptHandler(js)`, which sets a strong ETag and caches immutably when the request's `?v=` matches the content hash. Name the URL with `uihost.ScriptURL(path, js)`, which appends that hash. Register it with `UIHost.RegisterExternalScript`, which adds a `<script defer src>` after `runtime.js` on every full page:
+
+```go
+//go:embed analytics.js
+var analyticsJS []byte
+
+app.Router().Get("/analytics.js", uihost.ScriptHandler(analyticsJS))
+if err := host.RegisterExternalScript(uihost.ScriptURL("/analytics.js", analyticsJS)); err != nil {
+	return err
+}
+```
+
+`RegisterExternalScript` takes only an absolute same-origin path, returns nil for a path already registered, and returns an error once the host has rendered a page, so call it during setup or from a plugin's `Init`.
+
 ## Recipe 2: Zero-vendor server-side pageviews and events
 
 For prototypes and small-to-medium apps, recording key business events directly in SQLite or PostgreSQL takes ~30 lines of Go and gives you 100% accuracy (unaffected by ad blockers or JS failures):

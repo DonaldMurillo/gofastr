@@ -2,10 +2,12 @@
 
 Every guide here ships inside the `gofastr` binary. Browse offline with `gofastr docs`, search with `gofastr docs --grep <term>`, or read them online at [donaldmurillo.github.io/gofastr](https://donaldmurillo.github.io/gofastr/).
 
-New to GoFastr? Run `gofastr docs browser-runtime` to follow a page from the server to the browser.
+New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofastr docs philosophy` to read why the framework works this way.
 
 ## Start here
 
+- [Why GoFastr?](philosophy.md): why GoFastr targets one developer working with coding agents on one Go binary.
+- [Get started](get-started.md): scaffold a project, add a shared layout, slider, local counter and server island, then verify and build.
 - [Hydration and navigation](browser-runtime.md): follow a date picker through hydration and see how two articles share a layout.
 - [Building with agents](building-with-agents.md): investigate a repeated writing prompt and review a coding agent’s fix.
 - [Building screens](ui-getting-started.md): inspect components, read request data, customize the theme and compose pages.
@@ -13,7 +15,7 @@ New to GoFastr? Run `gofastr docs browser-runtime` to follow a page from the ser
 - [The gofastr CLI](cli.md) and [CLI plugins](cli-plugins.md): install, scaffold, dev server, migrations, verification, releases, and extensible CLI commands.
 - [Backend capability map](backend-capability-map.md): pick a backend job and jump straight to the package and doc.
 - [UI capability map](ui-capability-map.md): pick a UI shape and see state ownership, delivery tier, and examples.
-- [Comparison](comparison.md): honest trade-offs vs PocketBase, Encore, Wasp, and hand-rolled Go.
+- [Comparison](comparison.md): honest trade-offs vs Next.js, HTMX, PocketBase, Encore, Wasp, and hand-rolled Go.
 - [API stability](stability.md) and [Upgrading](upgrading.md): pre-v1 breaking-change policy and `gofastr upgrade`.
 
 ## UI & interactivity
@@ -64,7 +66,7 @@ New to GoFastr? Run `gofastr docs browser-runtime` to follow a page from the ser
 - [Rate limiting](rate-limit.md) and [Idempotency](idempotency.md): abuse protection and safe mutation retries.
 - [Audit log](audit-log.md), [Server logs](log.md), and [Observability](observability.md): audit trails, JSON logs, and metrics.
 - [Health checks](health-checks.md) and [First-run setup](first-run.md): probes and initial-boot onboarding.
-- [Deployment](deploy.md), [Scaling](scaling.md), and [Backups](backups.md): single-binary deploys, multi-replica fanout, and backups.
+- [Deployment](deploy.md) and [Scaling](scaling.md): single-binary deploys and multi-replica fanout.
 - [Local network](local-network.md): serve an app to phones and laptops on a home or office network, with a `.local` name (`battery/mdns`) and HTTPS from a local certificate authority (`TLSConfig.LocalCA`).
 - [Data export & erasure](data-export.md): user data portability and deletion helpers.
 - [Project settings](settings.md), [Env / .env](dotenv.md), and [Worktree isolation](isolation.md): local config and parallel agent worktrees.
@@ -106,4 +108,4 @@ New to GoFastr? Run `gofastr docs browser-runtime` to follow a page from the ser
 - [Desktop host (experimental)](desktop.md), [OS service host (experimental)](service.md), and [On-disk telemetry (experimental)](telemetry.md).
 - [Core packages](core-packages.md): standalone `core/` utilities without dedicated guides.
 - [Compute workers](compute.md), [Dev livereload](dev-livereload.md), [Runtime minification](runtime-minification.md), [Unmounting packages](unmount.md), and [Auditing deps](audit-deps.md).
-- [Benchmarks](benchmarks.md), [Performance results](perf-results.md), release notes ([v0.87](release-0-87.md), [v0.86](release-0-86.md)), and the [Roadmap](../../../ROADMAP.md).
+- [Benchmarks](benchmarks.md), [Performance results](perf-results.md), and the [Roadmap](../../../ROADMAP.md).

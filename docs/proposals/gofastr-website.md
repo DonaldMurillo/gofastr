@@ -1,8 +1,8 @@
 # GoFastr website: one place to learn the framework
 
-**Implemented locally · December 13, 2026.** The rework lives in `examples/site`,
+**Shipped in v0.101.0 (PR #1116).** The rework lives in `examples/site`,
 the existing GitHub Pages target. The design brief below records the original
-navigation problem and the proposed reading paths. It has not been published.
+navigation problem and the proposed reading paths.
 
 ## One navigation tree
 

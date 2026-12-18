@@ -8,7 +8,7 @@ What "generative UI" means depends on the surface:
 
 When Claude Code, Codex, or another agent builds screens in your GoFastr repo, it composes typed `framework/ui` components:
 - **Enumerable catalog:** `framework/gallery` exposes self-contained component demos and snippets programmatically (`gallery.IsNoteOnly` marks note-only entries).
-- **Recipes & `DESIGN.md`:** [UI composition recipes](ui-composition-recipes.md) map common layouts to component hierarchies, and `gofastr init` generates an app-owned `DESIGN.md`.
+- **Recipes:** [UI composition recipes](ui-composition-recipes.md) map common layouts to component hierarchies.
 - **Automated enforcement:** [`gofastr verify`](contracts.md) catches bespoke CSS, inline styles, and hand-rolled navigation as failing diagnostics instead of review nits.
 
 When the catalog genuinely lacks a primitive, add a component or token upstream rather than dropping raw CSS into one screen.

@@ -79,7 +79,7 @@ func RunNew(args []string) {
 		runNewComponent(rest, overwrite)
 	case "entity":
 		cli.Fail("`gofastr new entity` has been removed.")
-		cli.Info("Declare entities in a gofastr.yml app spec instead. See `gofastr docs app-spec`.")
+		cli.Info("Declare entities in Go with app.Entity(...) in entities/entities.go (`gofastr docs entity-declarations`), or scaffold an app from a gofastr.yml app spec (`gofastr docs app-spec`).")
 		cli.OsExit(2)
 	case "handler":
 		runNewHandler(rest, overwrite)

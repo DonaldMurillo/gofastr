@@ -446,7 +446,7 @@ func commandPaletteCSS(_ style.Theme) string {
   flex: 0 0 auto;
 }
 [data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__input {
-  font-size: var(--text-base, 1rem);
+  font-size: ` + style.TouchFloor("var(--text-base, 1rem)") + `;
   border: none;
   background: transparent;
   padding: 0;

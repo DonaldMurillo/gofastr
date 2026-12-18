@@ -1,0 +1,63 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/dotenv"
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
+)
+
+type Status struct {
+	App    string `json:"app"`
+	Status string `json:"status"`
+}
+
+func main() {
+	// Apply .env files before reading PORT. A variable already set in the
+	// environment wins over the files.
+	if err := dotenv.LoadAndApply(".env.local", ".env"); err != nil {
+		log.Fatal(err)
+	}
+
+	r := router.New()
+
+	r.Get("/", render.HTMLHandler(func(req *http.Request) render.HTML {
+		return render.Tag("main", nil,
+			render.Tag("h1", nil, render.Text("%[1]s")),
+			render.Tag("p", nil, render.Text("Barebones GoFastr app using standalone core/ packages. Try GET /api/ping.")),
+		)
+	}))
+
+	r.Get("/api/ping", handler.HandlerAdapter(func(ctx context.Context, _ struct{}) (Status, error) {
+		return Status{App: "%[1]s", Status: "ok"}, nil
+	}))
+
+	addr := listenAddr(getEnv("PORT", "localhost:8080"))
+	fmt.Printf("  %%s Server running at %%s\n", "✓", serverURL(addr))
+	log.Fatal(http.ListenAndServe(addr, r))
+}
+
+// listenAddr turns a bare port such as "8080", the shape hosting platforms
+// inject, into ":8080", which listens on every interface.
+func listenAddr(port string) string {
+	if _, err := strconv.Atoi(port); err == nil {
+		return ":" + port
+	}
+	return port
+}
+
+// serverURL is the URL to open for addr: localhost when addr names no host.
+func serverURL(addr string) string {
+	if strings.HasPrefix(addr, ":") {
+		return "http://localhost" + addr
+	}
+	return "http://" + addr
+}

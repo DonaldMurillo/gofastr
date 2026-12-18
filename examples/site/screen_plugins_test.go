@@ -169,3 +169,22 @@ func TestPluginSummaryCutsAtFirstSentence(t *testing.T) {
 		}
 	}
 }
+
+// The map plugin runs in the host page and needs host CSP changes its
+// description spells out, yet its page said "CSP additions: none": the
+// registry's csp field lists a frame's script-src keywords only.
+func TestTrustedPluginPageOmitsFrameRows(t *testing.T) {
+	reg, err := pluginReg()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range reg.Plugins {
+		page := body(t, "/plugins/"+p.Name)
+		framed := p.Isolation != "trusted-host-page"
+		for _, label := range []string{"CSP additions", "Sandbox tokens"} {
+			if strings.Contains(page, label) != framed {
+				t.Errorf("/plugins/%s (%s): %q shown = %v, want %v", p.Name, p.Isolation, label, !framed, framed)
+			}
+		}
+	}
+}

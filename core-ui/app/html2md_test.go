@@ -452,3 +452,188 @@ func TestHTML2MD_TableCellCodeBlock(t *testing.T) {
 		t.Errorf("a code block outside a table lost its fence: %q", got)
 	}
 }
+
+// A chart's per-bar <title> tooltip repeats the value and label it draws as
+// <text>; keeping both and stripping the tags read "Open: 4" + "4" + "Open"
+// as "Open: 44Open", a value ten times too large.
+func TestHTML2MDChartTitlesDropped(t *testing.T) {
+	chart := `<figure><svg viewBox="0 0 10 10">` +
+		`<rect><title>Open: 4</title></rect><text>4</text><text><tspan>Open</tspan></text>` +
+		`<rect><title>In progress: 2</title></rect><text>2</text><text><tspan>In</tspan><tspan>progress</tspan></text>` +
+		`</svg></figure>`
+	got := htmlToMarkdown(chart)
+	if got != "4 Open 2 In progress" {
+		t.Errorf("chart markdown = %q, want %q", got, "4 Open 2 In progress")
+	}
+	// Chart and icon in the same document: dropChartTitles must inspect each
+	// <svg> on its own rather than stripping every <title> once <text> appears.
+	mixed := htmlToMarkdown(chart + `<p>Close<svg><title>Close dialog</title><path d="M0 0"/></svg></p>`)
+	if !strings.Contains(mixed, "Close dialog") {
+		t.Errorf("icon <title> dropped when a chart <svg> with <text> shares the page: %q", mixed)
+	}
+	if strings.Contains(mixed, "Open: 4") {
+		t.Errorf("chart <title> leaked alongside icon <svg>: %q", mixed)
+	}
+}
+
+// Options, key caps and buttons sit side by side with no whitespace in
+// their markup; their text must not run together once the tags go.
+func TestHTML2MDSeparatesAdjacentRuns(t *testing.T) {
+	for input, want := range map[string]string{
+		`<select><option>All groups</option><option>Buttons</option></select>`: "All groups Buttons",
+		`<kbd>⌘ K</kbd><span>9</span>`:                                         "⌘ K 9",
+		`<button>Save</button><button>Cancel</button>`:                         "Save Cancel",
+		`<kbd>Ctrl</kbd>+<kbd>K</kbd>`:                                         `Ctrl\+K`, // the converter escapes a text node that opens with +
+		`<p>Press <kbd>Esc</kbd>.</p>`:                                         "Press Esc.",
+		`<span>Mark</span><span>down</span>`:                                   "Markdown",
+		`<button>Go</button><a href="/next">Next</a>`:                          "Go [Next](/next)",
+		`<a href="/a">A</a><a href="/b">B</a>`:                                 "[A](/a) [B](/b)",
+		`<a href="/x">link</a>s`:                                               "[link](/x)s",
+		`<div><button>Go</button></div><p>Next</p>`:                            "Go\n\nNext",
+	} {
+		if got := htmlToMarkdown(input); got != want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+// A one-line ui.CodeBlock is still a code sample: its single
+// fui-code-block__line span is fenced, decoded once, not left as prose
+// whose escaped tags read &lt;button ...
+func TestHTML2MD_OneLineCodeBlockIsFenced(t *testing.T) {
+	for _, in := range []string{
+		`<pre class="fui-code-block__body" tabindex="0"><span class="fui-code-block__line">&lt;button type=&quot;button&quot;&gt;Save changes&lt;/button&gt;</span></pre>`,
+		`<figure><pre tabindex="0"><span class="fui-code-block__line fui-code-block__line--highlight"><span class="tk-tag">&lt;button type=&quot;button&quot;&gt;</span>Save changes&lt;/button&gt;</span></pre></figure>`,
+	} {
+		got := htmlToMarkdown(in)
+		want := "````\n<button type=\"button\">Save changes</button>\n````"
+		if got != want {
+			t.Errorf("one-line code block not fenced:\nin:   %s\ngot:  %q\nwant: %q", in, got, want)
+		}
+	}
+}
+
+// A decoded &lt; that opens no tag once read as one, swallowing the page to the next >.
+func TestHTML2MD_DecodedLTKeepsRestOfPage(t *testing.T) {
+	tests := []struct {
+		name, html, want string
+	}{
+		{"lt space", "<p>or indeterminate (<code>Value</code> &lt; 0)</p><h3>Next section</h3><p>Body</p>",
+			"or indeterminate (`Value` < 0)\n\n### Next section\n\nBody"},
+		{"lt eq", "<p>when &lt;= 0, and Value &gt;= 0 is clamped</p><p>After</p>",
+			"when <= 0, and Value >= 0 is clamped\n\nAfter"},
+		{"lt digit", "<p>&lt;0-based index&gt; and &lt;1..Max&gt;</p><h2>Tail</h2>",
+			"<0-based index> and <1..Max>\n\n## Tail"},
+		{"numeric refs", "<p>a &#60; b &#x3e; c</p><p><em>kept</em></p>",
+			"a < b > c\n\n*kept*"},
+		{"tags mixed", "<div><p>x &lt; <strong>y</strong> &gt; z</p><span>&lt;b&gt;w</span></div>",
+			"x < **y** \\> z\n&lt;b>w"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := htmlToMarkdown(tt.html); got != tt.want {
+				t.Errorf("htmlToMarkdown(%q)\n got %q\nwant %q", tt.html, got, tt.want)
+			}
+		})
+	}
+}
+
+// A hidden element whose end tag HTML5 implies (option, p, li, dt, dd,
+// tr, td) once swallowed the rest of the page, and an upper-case
+// HIDDEN or ARIA-HIDDEN slipped past the fast path.
+func TestHTML2MDHiddenImpliedEndTags(t *testing.T) {
+	for _, tc := range []struct{ in, want, leak string }{
+		{`<select><option hidden value="">Choose…<option value="a">Alpha</select><p>After</p>`, "Alpha\n\nAfter", "Choose"},
+		{`<p hidden>Draft<p>Published</p>`, "Published", "Draft"},
+		{`<ul><li hidden>Gone<li>Kept</ul><p>After</p>`, "- Kept\n\nAfter", "Gone"},
+		{`<dl><dt hidden>Term<dd>Value</dl><p>After</p>`, "Value", "Term"},
+		{`<table><tr hidden><td>Gone<tr><td>Kept</table><p>After</p>`, "| Kept |", "Gone"},
+		{`<table><tr><td hidden>Gone<td>Kept</table><p>After</p>`, "| Kept |", "Gone"},
+		{`<div HIDDEN>secret</div><p>After</p>`, "After", "secret"},
+		{`<p>Seen<span ARIA-HIDDEN="true">secret</span> text</p>`, "Seen text", "secret"},
+	} {
+		got := htmlToMarkdown(tc.in)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.leak) {
+			t.Errorf("htmlToMarkdown(%q) = %q; want %q without %q", tc.in, got, tc.want, tc.leak)
+		}
+		if strings.Contains(tc.in, "After") && !strings.Contains(got, "After") {
+			t.Errorf("htmlToMarkdown(%q) = %q lost the rest of the page", tc.in, got)
+		}
+	}
+}
+
+// The run separator read entity text and pre content as words, and
+// upper-case end tags skipped it.
+func TestHTML2MDRunSeparatorEdges(t *testing.T) {
+	for input, want := range map[string]string{
+		`<select><option>Caf&eacute;</option><option>Tea</option></select>`:   "Café Tea",
+		`<select><option>Tea</option><option>&Eacute;clair</option></select>`: "Tea Éclair",
+		`<SELECT><OPTION>One</OPTION><OPTION>Two</OPTION></SELECT>`:           "One Two",
+		`<pre><code><a href="#f">foo</a><a href="#b">bar</a></code></pre>`:    "````\nfoobar\n````",
+		`<pre><code><kbd>a</kbd><kbd>b</kbd></code></pre>`:                    "````\nab\n````",
+	} {
+		if got := htmlToMarkdown(input); got != want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+// Decoded text must not open a processing instruction, double-encoded
+// text stays encoded, and a bare < in prose eats nothing after it.
+func TestHTML2MDTextNodeEdges(t *testing.T) {
+	for input, want := range map[string]string{
+		`<p>&lt;?xml version="1.0"?&gt;</p>`: `&lt;?xml version="1.0"?>`,
+		`<p>&amp;lt;b&amp;gt; stays</p>`:     `&amp;lt;b&amp;gt; stays`,
+		`<p>&amp;#124; pipe</p>`:             `&amp;#124; pipe`,
+		`<p>A &amp; B</p>`:                   `A & B`,
+		`<p>a < b</p><p>c > d</p>`:           "a < b\n\nc > d",
+		`<p>x <3 y</p><p>Tail</p>`:           "x <3 y\n\nTail",
+		`<p>a < b > c</p>`:                   "a < b > c",
+		`<p><a href="/x">a < b > c</a></p>`:  "[a < b > c](/x)",
+	} {
+		if got := htmlToMarkdown(input); got != want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+// A raw > inside a quoted attribute does not end the tag, so the rest of
+// the tag is not read as text, with or without hidden chrome on the page.
+func TestHTML2MDQuotedGTInAttribute(t *testing.T) {
+	for in, want := range map[string]string{
+		`<p><a title="x>y" href="/p">link</a> after</p>`:                                    "[link](/p) after",
+		`<p><a title="x>y" href="/p">link</a> after<span hidden>secret</span></p>`:          "[link](/p) after",
+		`<p><span title="x>y">hello</span> after</p>`:                                       "hello after",
+		`<p><span title="x>y">hello</span> after<span hidden>secret</span></p>`:             "hello after",
+		`<h2 title="x>y">Section</h2>`:                                                      "## Section",
+		`<table><tr><th>H</th></tr><tr><td><span title="x>y">cell</span></td></tr></table>`: "| H |\n| --- |\n| cell |",
+		`<p><code data-x="a>b">x</code></p>`:                                                "`x`",
+		`<p><img alt="a>b" src="/x.png"></p>`:                                               "![a>b](/x.png)",
+		"<span title=\"a>\n# Forged\">ok</span>":                                            "ok",
+	} {
+		if got := htmlToMarkdown(in); got != want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The newline HTML drops after <pre> is dropped whether or not the page
+// carries hidden chrome, which re-renders the markup.
+func TestHTML2MDPreLeadingNewline(t *testing.T) {
+	const want = "````\nline1\nline2\n````"
+	for _, in := range []string{
+		"<pre>\nline1\nline2</pre>",
+		"<pre>\nline1\nline2</pre><span hidden>secret</span>",
+		"<pre><code>\nline1\nline2</code></pre>",
+		"<pre><code>\nline1\nline2</code></pre><span hidden>secret</span>",
+	} {
+		if got := htmlToMarkdown(in); got != want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, in := range []string{"<pre>\nonly line</pre>", "<pre>\nonly line</pre><span hidden>secret</span>"} {
+		if got := htmlToMarkdown(in); got != "only line" {
+			t.Errorf("htmlToMarkdown(%q) = %q, want the one line as text", in, got)
+		}
+	}
+}

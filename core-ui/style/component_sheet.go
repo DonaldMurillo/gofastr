@@ -15,10 +15,17 @@ func BelowMD(theme Theme) string {
 	return fmt.Sprintf("(max-width: %.2fpx)", float64(width)-0.02)
 }
 
+// TouchFloor wraps a font-size value so it never computes under 16px,
+// the size below which iOS Safari zooms the page into a focused control.
+func TouchFloor(size string) string { return "max(16px, " + size + ")" }
+
+// TextControlCSS sizes a text-entry control: text-sm under a fine
+// pointer at md and up, and text-base floored at 16px below md or on a
+// coarse pointer, so a phone in landscape or a tablet never zooms.
 func TextControlCSS(selector string, theme Theme) string {
-	return strings.NewReplacer("CONTROL", selector, "(--below-md)", BelowMD(theme)).Replace(`CONTROL { font: inherit; font-size: var(--text-sm, 0.875rem); }
-@media (--below-md) { CONTROL { font-size: var(--text-base, 1rem); } }
-@media (pointer: coarse) { CONTROL { font-size: var(--text-base, 1rem); } }`)
+	return strings.NewReplacer("CONTROL", selector, "(--below-md)", BelowMD(theme), "TOUCH", TouchFloor("var(--text-base, 1rem)")).Replace(`CONTROL { font: inherit; font-size: var(--text-sm, 0.875rem); }
+@media (--below-md) { CONTROL { font-size: TOUCH; } }
+@media (pointer: coarse) { CONTROL { font-size: TOUCH; } }`)
 }
 
 // ComponentSheet builds component-scoped CSS.

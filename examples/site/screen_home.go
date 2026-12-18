@@ -29,35 +29,43 @@ import (
 //go:embed flight.svg
 var homeAssets embed.FS
 
-const homeLayoutPath = "/tour/layout/"
+// The shared-layout demo lives under /tour: two screens share the "tour"
+// layout, which keeps the counter mounted while navigation swaps only the
+// code sample in tree.Primary().
+const (
+	tourCounterPath = "/tour/counter/"
+	tourLayoutPath  = "/tour/layout/"
+)
+
 const homeTitle = "Full-stack web apps in Go"
 const homeDescription = "GoFastr is a web framework for one developer working with coding agents. Write the UI and server in Go and ship one binary. No separate frontend build."
 
-type HomeScreen struct{ showLayout bool }
+// HomeScreen is the whole homepage, so GET /llm.md converts all of it.
+type HomeScreen struct{}
+
+// TourScreen is one code sample in the shared-layout demo.
+type TourScreen struct{ showLayout bool }
 
 func registerHome(site *app.App, docsLink *app.Outlet, intro render.HTML) {
+	fill := app.NewStaticComponent(intro)
+	site.Router.Screen(groupScreen("/", &HomeScreen{}).Fill(docsLink, fill), nil)
+
 	frame := app.NewLayout("tour", app.LayoutSpec{}, func(_ context.Context, tree *app.LayoutTree) render.HTML {
-		return homeTour(tree.Primary())
+		return tourDemo(tree.Primary())
 	})
-	group := app.NewScreenGroup("/", frame)
-	for _, path := range []string{"/", homeLayoutPath} {
-		screen := groupScreen(path, &HomeScreen{showLayout: path == homeLayoutPath})
-		group.Screen(screen.Fill(docsLink, app.NewStaticComponent(intro)), nil)
+	group := app.NewScreenGroup("/tour", frame)
+	for _, path := range []string{tourCounterPath, tourLayoutPath} {
+		screen := groupScreen(path, &TourScreen{showLayout: path == tourLayoutPath})
+		group.Screen(screen.Fill(docsLink, fill), nil)
 	}
 	site.Router.ScreenGroup(group)
 }
 
-func (screen *HomeScreen) ScreenTitle(context.Context) string {
-	if screen.showLayout {
-		return "Shared layout example"
-	}
-	return homeTitle
-}
-
+func (*HomeScreen) ScreenTitle(context.Context) string       { return homeTitle }
 func (*HomeScreen) ScreenDescription(context.Context) string { return homeDescription }
 func (*HomeScreen) ScreenType() app.ScreenType               { return app.ScreenPage }
 
-func homeTour(sample render.HTML) render.HTML {
+func (*HomeScreen) Render() render.HTML {
 	body := ui.Container(ui.ContainerConfig{Width: ui.ContainerPage, Pad: ui.ContainerPadEnd},
 		ui.Stack(ui.StackConfig{Gap: ui.Gap2XL},
 			ui.Divider(ui.DividerConfig{}),
@@ -65,11 +73,56 @@ func homeTour(sample render.HTML) render.HTML {
 			ui.Divider(ui.DividerConfig{}),
 			tourHydration(),
 			ui.Divider(ui.DividerConfig{}),
-			tourNavigation(sample),
+			tourNavigation(),
 			ui.Divider(ui.DividerConfig{}),
 			tourDevelopment(),
 		))
 	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, heroSection(), body)
+}
+
+func (screen *TourScreen) ScreenTitle(context.Context) string {
+	if screen.showLayout {
+		return "Shared layout demo: layout.go"
+	}
+	return "Shared layout demo: counter.go"
+}
+
+func (*TourScreen) ScreenDescription(context.Context) string {
+	return "Increment a counter inside a shared GoFastr layout, switch code samples, and watch the counter keep its value."
+}
+func (*TourScreen) ScreenType() app.ScreenType { return app.ScreenPage }
+
+func (screen *TourScreen) Render() render.HTML {
+	if screen.showLayout {
+		return tourCode("layout.go", tourLayoutSrc)
+	}
+	return tourCode("counter.go", `ui.Counter(ui.CounterConfig{
+    SignalName: "count",
+})`)
+}
+
+const tourLayoutSrc = `frame := app.NewLayout("tour", app.LayoutSpec{},
+    func(ctx context.Context, tree *app.LayoutTree) render.HTML {
+        return tourDemo(tree.Primary())
+    },
+)`
+
+// tourDemo is the "tour" layout: the counter and the file switch stay
+// mounted; only the sample in tree.Primary() changes between screens.
+func tourDemo(sample render.HTML) render.HTML {
+	return ui.Container(ui.ContainerConfig{Width: ui.ContainerPage, Pad: ui.ContainerPadEnd},
+		ui.Stack(ui.StackConfig{Gap: ui.GapXL},
+			tourLink("← Back to home", "/"),
+			ui.Section(ui.SectionConfig{ID: "tour-navigation", Label: "Shared layout demo", Compact: true}, tourStack(
+				html.Heading(html.HeadingConfig{Level: 1}, render.Text("Shared layout demo")),
+				hubP("Change the counter. A local signal updates its value without a request. Now switch files. The URL changes, but the counter stays right where you left it."),
+				ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL, Align: ui.AlignCenter},
+					ui.Counter(ui.CounterConfig{SignalName: "count"}),
+					ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+						ui.LinkButton(ui.LinkButtonConfig{Label: "counter.go", Href: tourCounterPath + "#tour-navigation", Variant: ui.ButtonSecondary}),
+						ui.LinkButton(ui.LinkButtonConfig{Label: "layout.go", Href: tourLayoutPath + "#tour-navigation", Variant: ui.ButtonSecondary}))),
+				sample,
+				html.Paragraph(html.TextConfig{}, render.Text("These two routes share a "), ui.Link(ui.LinkConfig{Text: "layout", Href: "/docs/layouts"}), render.Text(". The counter lives in that layout. Only the code sample changes. On a live server, delta navigation sends just the new sample. A static host serves a full HTML file."))))))
 }
 
 // container is the site's max-width wrapper: ui.Container at the theme's
@@ -142,35 +195,21 @@ func tourHydration() render.HTML {
 		html.Paragraph(html.TextConfig{}, render.Text("The shared runtime reads markers in the HTML and attaches behavior to the controls Go rendered. Only the modules those controls need get downloaded. We call this "), ui.Link(ui.LinkConfig{Text: "runtime tree shaking", Href: "/docs/browser-runtime"}), render.Text(".")))
 }
 
-func tourNavigation(example render.HTML) render.HTML {
+// tourNavigation is the homepage's pointer to the live demo under /tour.
+func tourNavigation() render.HTML {
 	return tourStep("tour-navigation", "Shared layouts",
-		hubP("Change the counter. A local signal updates its value without a request. Now switch files. The URL changes, but the counter stays right where you left it."),
-		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL, Align: ui.AlignCenter},
-			ui.Counter(ui.CounterConfig{SignalName: "count"}),
-			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
-				ui.LinkButton(ui.LinkButtonConfig{Label: "counter.go", Href: "/#tour-navigation", Variant: ui.ButtonSecondary}),
-				ui.LinkButton(ui.LinkButtonConfig{Label: "layout.go", Href: homeLayoutPath + "#tour-navigation", Variant: ui.ButtonSecondary}))),
-		example,
-		html.Paragraph(html.TextConfig{}, render.Text("These two routes share a "), ui.Link(ui.LinkConfig{Text: "layout", Href: "/docs/layouts"}), render.Text(". The counter lives in that layout. Only the code sample changes. On a live server, delta navigation sends just the new sample. A static host serves a full HTML file.")))
-}
-
-func (screen *HomeScreen) Render() render.HTML {
-	if screen.showLayout {
-		return tourCode("layout.go", `frame := app.NewLayout("tour", app.LayoutSpec{},
-    func(ctx context.Context, tree *app.LayoutTree) render.HTML {
-        return tourNavigation(tree.Primary())
-    },
-)`)
-	}
-	return tourCode("counter.go", `ui.Counter(ui.CounterConfig{
-    SignalName: "count",
-})`)
+		hubP("A shared layout keeps surrounding controls mounted while navigation swaps only the screen inside tree.Primary()."),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL},
+			tourLink("Try the shared layout demo →", tourCounterPath+"#tour-navigation"),
+			tourLink("Read layouts guide →", "/docs/layouts")),
+		tourCode("layout.go", tourLayoutSrc),
+		hubP("Open the live demo to increment a counter inside a shared layout, switch between counter.go and layout.go, and watch the counter keep its value. On a live server, delta navigation sends just the new sample. A static host serves a full HTML file."))
 }
 
 func tourDevelopment() render.HTML {
 	return tourStep("tour-dev", "Working with agents",
 		html.Paragraph(html.TextConfig{}, render.Text("An agent reading these docs can fetch "), ui.Link(ui.LinkConfig{Href: "/philosophy", Text: "Why GoFastr?"}), render.Text(" as "), ui.Link(ui.LinkConfig{Href: "/philosophy/llm.md", Text: "Markdown", ExtraAttrs: html.Attrs{"target": "_blank", "rel": "noopener"}}), render.Text(". An agent editing this site can inspect the routes and logs through "), codeText("gofastr dev"), render.Text(" and check its changes with "), codeText("gofastr verify"), render.Text(".")),
-		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL}, tourLink("Working with coding agents →", "/agents"), tourLink("Build your first app →", "/get-started")),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL}, tourLink("Working with coding agents →", "/docs/building-with-agents"), tourLink("Build your first app →", "/get-started")),
 		ui.Collapsible(ui.CollapsibleConfig{Summary: "Go examples: core, framework, full-stack"}, heroCodeTabs()))
 }
 
@@ -211,7 +250,7 @@ func mountHomeDemo(routes *router.Router) {
 			ui.Button(ui.ButtonConfig{Label: "Close", ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
 		)
 		widget.MountBuilder(routes, preset.Modal(name).LabelledBy(heading).
-			Slot("body", app.NewStaticComponent(body)).Hidden().Pages("/", homeLayoutPath))
+			Slot("body", app.NewStaticComponent(body)).Hidden().Pages("/"))
 	}
 	mount("home-slider", "Slider", ui.Slider(ui.SliderConfig{ID: "home-volume", Name: "volume", Label: "Volume", Value: 40, ShowValue: true}))
 	mount("home-stepper", "Stepper", ui.NumberInput(ui.NumberInputConfig{ID: "home-quantity", Name: "quantity", Label: "Quantity", Value: 1, Min: 1}))
@@ -281,14 +320,14 @@ func (s *HomeScreen) Render() render.HTML {
 }
 
 type Greeting struct {
-	Message string ` + "`json:\"message\"`" + `
+	Message string ` + "`" + `json:"message"` + "`" + `
 }
 
 func main() {
-	pages := app.NewApp("Demo")
-	pages.Register("/", &HomeScreen{}, nil)
+	site := app.NewApp("Demo")
+	site.Register("/", &HomeScreen{}, nil)
 
-	fw := framework.NewUIHostApp(uihost.New(pages),
+	fwApp := framework.NewApp(
 		framework.WithMCP(),
 		framework.WithMCPTools(func(s *mcp.Server) error {
 			return s.RegisterTool("greet", "Return a greeting", nil, func(ctx context.Context, _ map[string]any) (any, error) {
@@ -296,12 +335,13 @@ func main() {
 			})
 		}),
 	)
+	fwApp.Mount(uihost.New(site))
 
-	fw.Router().Get("/api/hello", handler.HandlerAdapter(func(ctx context.Context, _ struct{}) (Greeting, error) {
+	fwApp.Router().Get("/api/hello", handler.HandlerAdapter(func(ctx context.Context, _ struct{}) (Greeting, error) {
 		return Greeting{Message: "hello from go"}, nil
 	}))
 
-	log.Fatal(fw.Start(":8080")) // HTML at /, JSON at /api/hello, MCP at /mcp
+	log.Fatal(fwApp.Start(":8080")) // HTML at /, JSON at /api/hello, MCP at /mcp
 }`
 
 var heroDonaldSrc = `package main
@@ -333,11 +373,11 @@ func main() {
 	db, _ := sql.Open("sqlite3", "notes.db")
 
 	// Server-rendered screens.
-	ui := app.NewApp("Notes")
-	ui.Register("/", &HomeScreen{}, nil)
+	site := app.NewApp("Notes")
+	site.Register("/", &HomeScreen{}, nil)
 
 	// SEO and per-screen llm.md for those pages.
-	host := uihost.New(ui,
+	host := uihost.New(site,
 		uihost.WithPublicLLMMD(),
 		uihost.WithDescription("A tiny notes app."),
 		uihost.WithOpenGraph(uihost.OG{Title: "Notes", Type: "website"}),
@@ -345,7 +385,7 @@ func main() {
 	)
 
 	// MCP for agents.
-	fwApp := framework.NewUIHostApp(host,
+	fwApp := framework.NewApp(
 		framework.WithDB(db),
 		framework.WithAPIPrefix("/api"),
 		framework.WithMCP(),
@@ -360,7 +400,7 @@ func main() {
 
 	// Login + sessions.
 	authMgr := auth.New(auth.AuthConfig{
-		DevMode:      true, // dev only: mints a per-process JWT secret; set JWTSecret in prod
+		DevMode:      true, // local demo only: in production use DevMode: dev.Enabled() + JWTSecret
 		UserStore:    auth.NewEntityUserStore(db, "auth_users"),
 		SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 	})
@@ -369,6 +409,7 @@ func main() {
 		log.Fatal(err)
 	}
 	fwApp.Use(auth.SessionMiddleware(authMgr))
+	fwApp.Mount(host)
 
 	log.Fatal(fwApp.Start(":8080"))
 }`

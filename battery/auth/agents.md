@@ -7,17 +7,24 @@ stores. All the auth primitives a host app would otherwise hand-roll.
 bcrypt, CSRF, "require admin", "log out everywhere", role check,
 "who is the current user".
 
-**Import:** `github.com/DonaldMurillo/gofastr/battery/auth`
+**Import:** `github.com/DonaldMurillo/gofastr/battery/auth` (plus `github.com/DonaldMurillo/gofastr/framework/dev` for `dev.Enabled()`)
 
 ## Setup
 
 ```go
 mgr := auth.New(auth.AuthConfig{
-    SessionStore: auth.NewEntitySessionStore(db, "sessions"),
-    UserStore:    auth.NewEntityUserStore(db, "users"),
+    DevMode:      dev.Enabled(),
+    JWTSecret:    os.Getenv("JWT_SECRET"),
+    SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
+    UserStore:    auth.NewEntityUserStore(db, "auth_users"),
 })
-app.Router().Use(auth.CSRF(auth.WithCSRFCookieSecure(isProd())))
-app.Router().Use(auth.SessionMiddleware(mgr))
+mgr.Use(auth.NewCorePlugin())
+if err := mgr.Init(app); err != nil {
+    return err
+}
+app.Use(auth.SessionMiddleware(mgr))
+// Optional: mount auth.CSRF when you add app-owned POST forms beyond /auth/login and /auth/register.
+// app.Use(auth.CSRF(auth.WithCSRFCookieSecure(!dev.Enabled()), auth.WithCSRFAuthRoutes(mgr)))
 ```
 
 ## Common primitives
@@ -33,9 +40,13 @@ app.Router().Use(auth.SessionMiddleware(mgr))
 
 ## Hard rules
 
-- **Every `<form method="POST">` MUST include `auth.CSRFInputFromCtx(ctx)`.**
-  No exceptions. The CSRF middleware rejects POST/PUT/PATCH/DELETE
-  without a matching token cookie + header/form input.
+- **Every app `<form method="POST">` carries a CSRF token when `auth.CSRF` is mounted.**
+  Pass `Ctx: ctx` to `ui.Form` or include `auth.CSRFInputFromCtx(ctx)` in a
+  custom form; the CSRF middleware rejects POST/PUT/PATCH/DELETE without a
+  matching token cookie + header/form input. (`battery/auth`'s own
+  `/auth/login` and `/auth/register` handlers enforce Fetch Metadata / Origin
+  cross-site checks directly, so the scaffolded login/register forms stay safe
+  even without a separate CSRF middleware mount.)
 - **Never hand-roll bcrypt / session cookies / user table schema.** The
   battery owns those; rolling your own bypasses the threat model.
 - **`auth.UserEntityFields()` returns the canonical field list.** To add
@@ -55,4 +66,4 @@ app.Router().Use(auth.SessionMiddleware(mgr))
 - A session table + cookie issuance: the SessionStore + middleware
   handle minting, refresh, expiration, and "log out everywhere".
 - A login handler: auth-plugin lifecycle composes login/signup/oauth/
-  magic-link/2FA. See `framework/docs/content/auth.md`.
+  magic-link/2FA. See `gofastr docs auth`.

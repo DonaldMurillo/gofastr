@@ -169,6 +169,11 @@ func TestSearchFindsKnownTerm(t *testing.T) {
 var commonMistakesExempt = map[string]string{
 	"README":   "docs index page — meta, not a guide",
 	"overview": "the map of the docs — index, not a guide",
+	"philosophy": "the Why GoFastr? essay — design reasons, not a " +
+		"how-to surface",
+	"get-started": "step-by-step tutorial — each step says what you " +
+		"should see, and /get-started renders every level-two heading " +
+		"but Where next as a step",
 	"perf-results": "benchmark data artifact — measurements, not a " +
 		"how-to surface",
 	"harness-architecture": "architecture contract — its Hard rules / " +

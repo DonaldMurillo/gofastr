@@ -11,13 +11,13 @@ import (
 // ── init write-failure branches ───────────────────────────────────────
 
 func TestWriteCLAUDEmdFailure(t *testing.T) {
-	if err := writeCLAUDEmd(filepath.Join(t.TempDir(), "missing", "deep")); err == nil {
+	if err := writeCLAUDEmd(filepath.Join(t.TempDir(), "missing", "deep"), []byte(claudeMD)); err == nil {
 		t.Fatal("writeCLAUDEmd should fail for missing parent dir")
 	}
 }
 
 func TestRunReinitWriteFailureExits(t *testing.T) {
-	// Pass a path whose AGENTS detail dir can't be created.
+	// Pass a path that is a file, not a project directory.
 	blocker := filepath.Join(t.TempDir(), "blk")
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
