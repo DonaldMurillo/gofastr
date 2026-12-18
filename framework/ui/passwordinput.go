@@ -89,7 +89,7 @@ func PasswordInput(cfg PasswordInputConfig) render.HTML {
 
 var passwordInputStyle = registry.RegisterStyle("ui-password-input", passwordInputCSS)
 
-func passwordInputCSS(_ style.Theme) string {
+func passwordInputCSS(theme style.Theme) string {
 	return `.fui-password {
   display: flex;
   align-items: stretch;
@@ -104,13 +104,12 @@ func passwordInputCSS(_ style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
+` + style.TextControlCSS(".fui-password__input", theme) + `
 .fui-password__input {
   flex: 1;
   border: 0;
   background: transparent;
   color: var(--color-text, #09090B);
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
   padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
   min-block-size: var(--fui-density-control-h);
   min-inline-size: 0;
@@ -119,8 +118,6 @@ func passwordInputCSS(_ style.Theme) string {
 .fui-password__input:focus-visible {
   outline: none;
 }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) { .fui-password__input { font-size: var(--text-base, 1rem); } }
 /* A ghost button inset in the field, not a gray slab bolted on. */
 .fui-password__reveal {
   display: inline-grid;

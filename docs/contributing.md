@@ -295,11 +295,10 @@ Meridian screenshot `on_change` line on `ui` and `ui.styling`).
   (`ui.Stack{Screen: true}`, `ui.ContentRow`, `ui.Container`: the
   page column, the sidebar row, the centered container), and
   `core-ui/style` for tokens (incl. `DarkColors`).
-- Using a general design skill (`/impeccable`, `/shape`)? Its "implement
-  working code with aesthetic detail" means **extend `framework/ui` +
-  the theme tokens** here: never inline CSS into a page, an app, or the
-  generator. Aesthetics ship as components + tokens, so every surface
-  inherits them.
+- Applying general design or visual-polish guidance? Implementing
+  aesthetic detail here means **extending `framework/ui` and the theme
+  tokens**: never inline CSS into a page, an app, or the generator.
+  Aesthetics ship as components + tokens, so every surface inherits them.
 - New island? Use `core-ui/widget` builder.
 - Theme tokens? `framework/ui/theme` for the canonical theme;
   `core-ui/style` for the underlying machinery.

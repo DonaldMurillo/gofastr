@@ -72,7 +72,7 @@ t.DarkColors["brand-glow"] = "#FFB066"
 
 ### App tokens in CSS: `<name>.tokens.css`
 
-Declare app tokens in CSS right beside your `<name>.style.css` sheets and run `gofastr gen styles` to generate typed Go bindings (`<name>_tokens.gen.go`):
+Declare app tokens in CSS right beside your `<name>.style.css` sheets and run `gofastr generate styles` to generate typed Go bindings (`<name>_tokens.gen.go`):
 
 ```css
 /* acme.tokens.css */
@@ -91,7 +91,7 @@ site.WithTheme(theme.Default().Extend(ui.Tokens))
 ```
 
 - Only `@property --<type>-<name>` rules (matching the built-in prefixes, `inherits: true`) and one optional `@media (--dark) { :root { ... } }` block for dark colors are allowed.
-- `gofastr verify` and `gofastr gen styles` enforce token hygiene across owned sheets (`GOFASTR1806` unknown `var()`, `GOFASTR1807` hardcoded literal matching a token, `GOFASTR1821` duplicate token value, `GOFASTR1822` repeated literals across sheets, `GOFASTR1825` disallowed `@import`). Custom media queries like `(--above-md)` belong in `@media`, never `@container` (native `@container style(...)` queries remain valid).
+- `gofastr verify` and `gofastr generate styles` enforce token hygiene across owned sheets (`GOFASTR1806` unknown `var()`, `GOFASTR1807` hardcoded literal matching a token, `GOFASTR1821` duplicate token value, `GOFASTR1822` repeated literals across sheets, `GOFASTR1825` disallowed `@import`). Custom media queries like `(--above-md)` belong in `@media`, never `@container` (native `@container style(...)` queries remain valid).
 
 ## Live theme editor: `gofastr theme edit`
 

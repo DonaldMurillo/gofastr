@@ -487,3 +487,27 @@ func assertNoDeadHeadlessProps(t *testing.T) {
 		}
 	}
 }
+
+func TestHeadlessPagesLinkALiveThemeDemo(t *testing.T) {
+	app := newTestApp(t)
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "localhost:8083"
+		app.Router().ServeHTTP(rec, req)
+		return rec
+	}
+	const demo = "/examples/headless/default/dashboard"
+	for _, path := range []string{"/headless/", headlessPath("button")} {
+		page := get(path).Body.String()
+		if !strings.Contains(page, `href="`+demo+`"`) {
+			t.Errorf("%s does not link the theme demo %s", path, demo)
+		}
+		if strings.Contains(page, "/minimal/dashboard") {
+			t.Errorf("%s still links the missing minimal theme", path)
+		}
+	}
+	if rec := get(demo); rec.Code != http.StatusOK {
+		t.Errorf("GET %s = %d, want 200", demo, rec.Code)
+	}
+}

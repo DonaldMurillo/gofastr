@@ -102,7 +102,7 @@ func modifierClass(name string, on bool) string {
 
 var numberInputStyle = registry.RegisterStyle("ui-number-input", numberInputCSS)
 
-func numberInputCSS(_ style.Theme) string {
+func numberInputCSS(theme style.Theme) string {
 	return `[data-cui-comp="ui-number-input"] {
   display: grid;
   gap: var(--spacing-xs, 2px);
@@ -127,14 +127,13 @@ func numberInputCSS(_ style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
+` + style.TextControlCSS(`[data-cui-comp="ui-number-input"] .fui-number-input__input`, theme) + `
 [data-cui-comp="ui-number-input"] .fui-number-input__input {
   appearance: textfield;
   -moz-appearance: textfield;
   border: 0;
   background: transparent;
   text-align: center;
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
   font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
   color: var(--color-text, #09090B);
@@ -149,10 +148,6 @@ func numberInputCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-number-input"] .fui-number-input__input:focus {
   outline: none;
-}
-/* Phones keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) {
-  [data-cui-comp="ui-number-input"] .fui-number-input__input { font-size: var(--text-base, 1rem); }
 }
 [data-cui-comp="ui-number-input"] .fui-number-input__decrement,
 [data-cui-comp="ui-number-input"] .fui-number-input__increment {

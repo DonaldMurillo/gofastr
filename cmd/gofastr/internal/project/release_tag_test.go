@@ -126,6 +126,23 @@ func TestInstalledFrameworkVersionIsEmptyForADevBuild(t *testing.T) {
 	if got := InstalledFrameworkVersion(); got != "" {
 		t.Fatalf("InstalledFrameworkVersion() = %q for a dev build, want empty", got)
 	}
+	// A go build from a checkout stamps the VCS state: "+dirty" for
+	// uncommitted changes, a pseudo-version for a commit past a tag. Neither
+	// is a version go mod tidy can be sure to fetch, so init must not pin it.
+	checkout := []debug.BuildSetting{{Key: "vcs.revision", Value: "abcdefabcdef0123"}}
+	for _, stamped := range []string{"v0.101.0+dirty", "v0.101.1-0.20261217120000-abcdefabcdef", "v0.101.1-0.20261217120000-abcdefabcdef+dirty"} {
+		stubReadBuildInfo(t, &debug.BuildInfo{Main: debug.Module{Path: GofastrModule, Version: stamped}, Settings: checkout})
+		if got := InstalledFrameworkVersion(); got != "" {
+			t.Errorf("InstalledFrameworkVersion() = %q for a checkout build stamped %q, want empty", got, stamped)
+		}
+	}
+	// go install module@main builds from the module cache, with no VCS
+	// settings; its pseudo-version names a published commit.
+	const published = "v0.101.1-0.20261217120000-abcdefabcdef"
+	stubReadBuildInfo(t, &debug.BuildInfo{Main: debug.Module{Path: GofastrModule, Version: published}})
+	if got := InstalledFrameworkVersion(); got != published {
+		t.Errorf("InstalledFrameworkVersion() = %q from go install @main, want %q", got, published)
+	}
 	stubReadBuildInfo(t, &debug.BuildInfo{Main: debug.Module{Path: GofastrModule, Version: "v0.87.0"}})
 	if got := InstalledFrameworkVersion(); got != "v0.87.0" {
 		t.Fatalf("InstalledFrameworkVersion() = %q from go install build info, want v0.87.0", got)

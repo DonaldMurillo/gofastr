@@ -60,7 +60,7 @@ type hubConcept struct {
 func (c hubConcept) refLink() (href, label string) {
 	href = c.RefHref
 	if href == "" {
-		href = "/docs/" + c.RefSlug
+		href = docPagePath(c.RefSlug)
 	}
 	label = c.RefText
 	if label == "" {
@@ -230,8 +230,8 @@ company.Bind(ctx, "span", map[string]string{"id": "co-name"})`,
 				RefSlug: "signal-store",
 			},
 			{
-				Title:    "Push (SSE)",
-				Body:     []render.HTML{p("For background events, not user clicks. The server sends an update over a Server-Sent Events stream and connected pages react. Use it for a live who's-here roster, a job that finished, a number that changed somewhere else.")},
+				Title:    "Polling & Push (SSE)",
+				Body:     []render.HTML{p("For passive freshness—a job that finished or a dashboard counter—poll on an interval with data-cui-poll instead of holding a stream open. Reserve Server-Sent Events (on the single /__gofastr/sse bus) for sub-second background pushes like a live who's-here roster or shared editing, never for user clicks.")},
 				CodeFile: "presence.go",
 				CodeLang: "go",
 				Code: `// On a background change, re-render and push to each open session.
@@ -244,7 +244,7 @@ host.Islands.SetOnPresenceChange(func(topic string) {
         }, sid)
     }
 })`,
-				RefSlug: "runtime-contract",
+				RefSlug: "reactivity",
 			},
 			{
 				Title:    "Forms",
@@ -425,7 +425,8 @@ site.WithTheme(t)`,
 				CodeFile: "auth.go",
 				CodeLang: "go",
 				Code: `authMgr := auth.New(auth.AuthConfig{
-    DevMode:      true, // local development only
+    DevMode:      dev.Enabled(),
+    JWTSecret:    os.Getenv("JWT_SECRET"),
     UserStore:    auth.NewEntityUserStore(db, "auth_users"),
     SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 })
@@ -493,32 +494,33 @@ func agentsHub() *TeachHubScreen {
 		Name:  "Agents",
 		Title: "Agents that build and use your app",
 		Desc:  "GoFastr's agent surface: dev MCP and contract verification while you build, plus /mcp tools and discovery endpoints once you ship.",
-		Lede:  "One MCP surface for coding agents while you build, and one for user agents once you ship. Under gofastr dev, your coding agent reads live routes, config, logs, and contract checks; in production, user agents call /mcp under the same login and permissions as your HTTP API.",
+		Lede:  "One MCP surface for coding agents while you build, and one for user agents once you ship. Under gofastr dev, your coding agent reads live routes, config, readiness (plus logs when battery/log is mounted), and contract checks; in production, user agents call /mcp under the same login and permissions as your HTTP API.",
 		Concepts: []hubConcept{
 			{
 				Title:    "Production MCP tools",
 				Body:     []render.HTML{hubP("Turn on MCP to serve custom core/mcp tools and optional entity CRUD tools at /mcp. Entity tools run through the same router as your HTTP API, so an agent passes the same login, role, and owner checks a user does.")},
 				CodeFile: "main.go",
 				CodeLang: "go",
-				Code: `fwApp := framework.NewUIHostApp(host,
+				Code: `fwApp := framework.NewApp(
     framework.WithConfig(framework.AppConfig{Name: "app"}),
     framework.WithMCP(),              // mounts /mcp for custom and entity tools
     framework.WithMCPIntrospection(),
     framework.WithMCPTools(mcptools.Register), // framework_docs_* over the embedded docs
-)`,
+)
+fwApp.Mount(host)`,
 				RefSlug: "agent-ready",
 			},
 			{
 				Title: "Dev MCP",
 				Body: []render.HTML{html.Paragraph(html.TextConfig{},
 					codeText("gofastr dev"),
-					render.Text(" hands the running app to your coding agent, whether Claude Code or Codex, over MCP: it reads routes, config, readiness and recent logs, the framework docs when the app registers them (generated apps do), and it can write app data through the same entity tools your API serves. It's livereload for agents; opt out with "),
+					render.Text(" hands the running app to your coding agent, whether Claude Code or Codex, over MCP: it reads routes, config, readiness (plus recent logs when battery/log is mounted), the framework docs when the app registers them (generated apps do), and it can write app data through the same entity tools your API serves. It's livereload for agents; opt out with "),
 					codeText("GOFASTR_DEV_MCP=0"),
 					render.Text(".")),
 				},
 				CodeLang: "shell",
 				Code: `# GOFASTR_DEV=1 mounts the dev MCP tools for your coding agent:
-#   app_routes, app_config, app_readiness, log_recent
+#   app_routes, app_config, app_readiness (+ log_recent when battery/log is mounted)
 #   + every CRUD entity's data tools (posts_list, posts_create, …)
 #   + framework_docs_* when main.go has WithMCPTools(mcptools.Register)
 gofastr dev`,

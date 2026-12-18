@@ -135,6 +135,15 @@ invariants:
     rule: Every required-mark rule that writes content " *" / "" has the single-value content " *" line right before it.
     enforced_by:
       - test: framework/ui.TestRequiredMarkKeepsAFallback
+  - id: text-control-floor-on-touch
+    rule: "Every text-entry control (input, textarea, select) computes font-size of at least 16px below the theme's md breakpoint or under (pointer: coarse), floored with max(16px, ...) whatever --text-base is, so iOS Safari never zooms into a focused field on a phone in either orientation or a tablet; a text-sm control gets this from style.TextControlCSS and keeps 14px on a fine pointer at md and up."
+    enforced_by:
+      - test: core-ui/style.TestTextControlCSSFloorsTouchAt16px
+      - test: framework/ui.TestTextControlsFloorAt16pxOnTouch
+      - test: framework/ui.TestTextControlsFloorAt16pxInChrome
+    applies:
+      - core-ui/interactive/section_menu.go
+      - framework/ui/
 decisions:
   - id: generator-ships-no-css
     date: 2026-11-15

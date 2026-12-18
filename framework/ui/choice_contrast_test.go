@@ -42,7 +42,10 @@ func TestControlBordersMeetNonTextContrast(t *testing.T) {
 		{globalSearchStyle, ".fui-global-search__input {"},
 	} {
 		css := c.style.Entry().CSSFor(th)
-		i := strings.Index(css, c.selector)
+		// The rule that draws the box opens a multi-line block; a text
+		// control's one-line font-size rule from style.TextControlCSS
+		// comes first and draws no border.
+		i := strings.Index(css, c.selector+"\n")
 		if i < 0 {
 			t.Errorf("no %q rule", c.selector)
 			continue

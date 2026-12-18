@@ -24,6 +24,18 @@ app := framework.NewUIHostApp(host,
 )
 ```
 
+To list the skills on the card, pass `Skills: app.A2ASkills()` in `uihost.AgentCardConfig`. It returns the hand-written skills plus the entity skills an anonymous caller may list, sorted by ID, and nil without `WithA2A`. Call it after the entities are registered, so build the host last:
+
+```go
+app := framework.NewApp(framework.WithDB(db), framework.WithA2A(framework.A2AConfig{Skills: []a2a.Skill{triageSkill}}))
+// register entities ...
+app.Mount(uihost.New(site, uihost.WithAgentCard(uihost.AgentCardConfig{
+	Name:        "Support Triage Agent",
+	A2AEndpoint: "/a2a",
+	Skills:      app.A2ASkills(),
+})))
+```
+
 `App.Start` fails if neither hand-written `Skills` nor entity-derived skills are present. In a role-split deployment (`GOFASTR_ROLE=agent`), GoFastr serves `/a2a` alongside `/mcp`, `/healthz`, and `/readyz` without exposing browser pages or entity CRUD routes (see [Agent host](agent-host.md) and [Horizontal scaling](scaling.md)).
 
 ## Tasks and lifecycle
@@ -33,6 +45,23 @@ A2A v1.0 organizes asynchronous agent work around JSON-RPC methods `SendMessage`
 - **Streaming:** `SendStreamingMessage` streams status updates and partial artifacts over SSE.
 - **Persistence:** `A2AConfig.Store` defaults to an SQL store on `App.DB` (or an in-memory store when no DB is configured).
 - **Graceful shutdown:** `App.Shutdown` cancels in-flight A2A task contexts and waits for them to drain before closing batteries and the database.
+
+## Picking a skill
+
+The default router (`a2a.DefaultRouter`) reads the skill ID from `message.metadata.skill`, then from a `skill` key in the first data part that has one. With exactly one skill it picks that skill. A name that matches no skill fails the call. Callers with more than one skill to choose from should send `metadata.skill`:
+
+```json
+{"message": {"messageId": "m1", "role": "ROLE_USER", "metadata": {"skill": "triage"},
+  "parts": [{"text": "Printer on floor 3 is jammed"}]}}
+```
+
+## Stream and run limits
+
+`framework.WithA2A` builds the server with the `a2a.Config` defaults: 16 concurrent SSE streams per owner (`MaxStreamSeatsPerOwner`) and 16 concurrent skill runs per owner (`MaxConcurrentRunsPerOwner`). An owner at the stream cap gets `429` on its next stream (`stream.SeatOverflowRefuse`). To change the cap, or to close the owner's oldest stream instead (`StreamSeatOverflow: stream.SeatOverflowEvictOldest`), build the server yourself with `a2a.NewServer(a2a.Config{...})` and mount it on your router. A negative cap lifts it.
+
+## Signed Agent Card
+
+Set `uihost.AgentCardConfig.SigningKeys` to sign the card (A2A §8.4). Each `uihost.AgentCardSigningKey` holds a `crypto.Signer` (Ed25519, or ECDSA on P-256, P-384 or P-521) and an optional `KeyID` (the RFC 7638 thumbprint when empty). The card is canonicalized with RFC 8785 (JCS) before signing, and the public keys are served at `/.well-known/jwks.json`. List the old and new key during rotation. Signing needs a pinned `BaseURL`: mount panics without one, so a forged `Host` header cannot change a signed card. See [Agent-ready](agent-ready.md).
 
 ## Auth and owner scoping
 

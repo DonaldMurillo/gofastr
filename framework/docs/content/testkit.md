@@ -29,7 +29,14 @@ Built-in test guards active automatically in Go test binaries:
 - **CSS weight budget (`framework/testkit/cssweight`):** measures total and gzipped `<style>` + linked stylesheet bytes per page over plain HTTP (no browser required) so CSS bloat fails CI:
   ```go
   w, err := cssweight.Measure(srv.Client(), srv.URL+"/")
+  if err != nil {
+  	t.Fatal(err)
+  }
+  if got := w.Gzip(); got > 12<<10 {
+  	t.Errorf("home page ships %d gzipped CSS bytes, cap 12 KiB", got)
+  }
   ```
+  `Weight.Bytes()` is the raw total and `Weight.Gzip()` the total with each sheet gzipped on its own; `Weight.Sheets` lists them. `Measure` errors on a non-200 answer or a redirect.
 
 ## Isolated Postgres databases (`testkit.NewIsolatedDB`)
 

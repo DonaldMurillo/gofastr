@@ -29,45 +29,75 @@ func TestInitGeneratedProjectsBuild(t *testing.T) {
 		checkMainHandsOff(t, project)
 		vetWithRepoVettool(t, project)
 	})
-	cases := []struct {
-		name string
-		args []string
-	}{
+	cases := []initBuildCase{
 		{name: "no_entity", args: []string{"init", "uiapp", "--module=example.com/uiapp", "--no-entity"}},
 		{name: "postgres_compile", args: []string{"init", "pgapp", "--module=example.com/pgapp", "--db=postgres"}},
+		{name: "template_fullstack", args: []string{"init", "fsapp", "--module=example.com/fsapp", "--template=fullstack"}, verify: true},
+		{name: "template_ui", args: []string{"init", "storyapp", "--module=example.com/storyapp", "--template=ui"}, verify: true},
+		{name: "template_minimal", args: []string{"init", "minapp", "--module=example.com/minapp", "--template=minimal"}},
+		{name: "template_barebones", args: []string{"init", "coreapp", "--module=example.com/coreapp", "--template=barebones"}},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			work := t.TempDir()
-			cmd := exec.Command(bin, tc.args...)
-			cmd.Dir = work
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("gofastr %v: %v\n%s", tc.args, err, out)
-			}
-
-			project := filepath.Join(work, tc.args[1])
-			prepareGeneratedModule(t, repoRoot, project)
-
-			build := exec.Command("go", "build", ".")
-			build.Dir = project
-			build.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
-			out, err = build.CombinedOutput()
-			if err != nil {
-				t.Fatalf("generated project did not build: %v\n%s", err, out)
-			}
-			checkMainHandsOff(t, project)
-			// A handler from gofastr new handler is not setup code, so
-			// the vettool stays quiet on it: init, new handler, verify.
-			newHandler := exec.Command(bin, "new", "handler", "Hello")
-			newHandler.Dir = project
-			if out, err := newHandler.CombinedOutput(); err != nil {
-				t.Fatalf("gofastr new handler: %v\n%s", err, out)
-			}
-			vetWithRepoVettool(t, project)
+			checkInitBuildCase(t, bin, repoRoot, tc)
 		})
 	}
+}
+
+// initBuildCase is one set of init flags TestInitGeneratedProjectsBuild
+// builds.
+type initBuildCase struct {
+	name string
+	args []string
+	// verify runs `gofastr verify` on the project and fails on any
+	// finding it exits non-zero for.
+	verify bool
+}
+
+// checkInitBuildCase runs gofastr init with tc's flags, builds the
+// project, and checks it as TestInitGeneratedProjectsBuild describes.
+func checkInitBuildCase(t *testing.T, bin, repoRoot string, tc initBuildCase) {
+	t.Helper()
+	work := t.TempDir()
+	cmd := exec.Command(bin, tc.args...)
+	cmd.Dir = work
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("gofastr %v: %v\n%s", tc.args, err, out)
+	}
+
+	project := filepath.Join(work, tc.args[1])
+	prepareGeneratedModule(t, repoRoot, project)
+
+	build := exec.Command("go", "build", ".")
+	build.Dir = project
+	build.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+	out, err = build.CombinedOutput()
+	if err != nil {
+		t.Fatalf("generated project did not build: %v\n%s", err, out)
+	}
+	// The barebones main is a plain core/ router, with no
+	// framework.MainFunc to hand off to.
+	if !strings.Contains(tc.name, "barebones") {
+		checkMainHandsOff(t, project)
+	}
+	if tc.verify {
+		verify := exec.Command(bin, "verify")
+		verify.Dir = project
+		verify.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+		if out, err := verify.CombinedOutput(); err != nil {
+			t.Fatalf("gofastr verify failed on the %s scaffold: %v\n%s", tc.name, err, out)
+		}
+	}
+	// A handler from gofastr new handler is not setup code, so
+	// the vettool stays quiet on it: init, new handler, verify.
+	newHandler := exec.Command(bin, "new", "handler", "Hello")
+	newHandler.Dir = project
+	if out, err := newHandler.CombinedOutput(); err != nil {
+		t.Fatalf("gofastr new handler: %v\n%s", err, out)
+	}
+	vetWithRepoVettool(t, project)
 }
 
 // checkMainHandsOff fails unless the project's func main is the single
@@ -146,24 +176,21 @@ func TestInitWritesCLAUDEmd(t *testing.T) {
 
 	project := filepath.Join(work, "claudeapp")
 
-	// CLAUDE.md should exist and reference key surfaces
-	claude := filepath.Join(project, "CLAUDE.md")
-	data, err := os.ReadFile(claude)
+	// CLAUDE.md imports AGENTS.md, which names the lookups and the refresh.
+	data, err := os.ReadFile(filepath.Join(project, "CLAUDE.md"))
 	if err != nil {
 		t.Fatalf("CLAUDE.md not found: %v", err)
 	}
-	body := string(data)
-	for _, substr := range []string{
-		"AGENTS.md",
-		"DESIGN.md",
-		"gofastr-host",
-		"gofastr agents sync",
-		"gofastr docs",
-		"gofastr docs --grep",
-		"gofastr docs ui-composition-recipes",
-	} {
-		if !strings.Contains(body, substr) {
-			t.Errorf("CLAUDE.md missing %q", substr)
+	if string(data) != "@AGENTS.md\n" {
+		t.Errorf("CLAUDE.md = %q, want the AGENTS.md import", data)
+	}
+	agents, err := os.ReadFile(filepath.Join(project, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("AGENTS.md not found: %v", err)
+	}
+	for _, substr := range []string{"gofastr agents sync", "gofastr docs --grep", "gofastr docs <topic>"} {
+		if !strings.Contains(string(agents), substr) {
+			t.Errorf("AGENTS.md missing %q", substr)
 		}
 	}
 }

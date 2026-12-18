@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=0f4f3e7b35ca43a8
+//gofastr:generated generator=app kind=scaffold version=dev sum=124d1b3e12b0a491
 
 package main
 
@@ -43,8 +43,11 @@ func buildApp() (*framework.App, string, error) {
 	// framework.DefaultDotEnvPaths(), not a hardcoded pair: dotenv.Apply
 	// never overwrites an existing variable, so loading a SHORTER list
 	// here would pin .env's DATABASE_URL and NewApp's higher-precedence
-	// .env.<APP_ENV> could no longer win.
-	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
+	// .env.<APP_ENV> could no longer win. A malformed file fails here,
+	// before a fallback database opens.
+	if err := dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...); err != nil {
+		return nil, "", err
+	}
 	runtimeIsolation, err := isolation.Resolve(".")
 	if err != nil {
 		return nil, "", err

@@ -1,0 +1,108 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+)
+
+const pingIslandPath = "/islands/ping"
+
+var pingIslandHandler = render.HTMLHandler(func(_ *http.Request) render.HTML {
+	return render.Text("Rendered by Go at " + time.Now().UTC().Format(time.TimeOnly) + " UTC.")
+})
+
+type HomeScreen struct{}
+
+func (h *HomeScreen) Render() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapXL},
+		ui.PageHeader(ui.PageHeaderConfig{
+			Eyebrow:  "GoFastr",
+			Title:    "%[1]s",
+			Subtitle: "Server-rendered Go UI with shared layouts, progressive hydration, and zero frontend build.",%[3]s
+		}),
+		ui.Section(ui.SectionConfig{
+			Heading:     "See it work",
+			Description: "Open Interactive to watch a slider hydrate on demand, increment a local signal counter, and swap a server island without reloading the page.%[2]s",
+		},
+			ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+				ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+					ui.LinkButton(ui.LinkButtonConfig{Label: "Open interactive demo", Href: "/interactive"}),
+				),
+				ui.CodeBlock(ui.CodeBlockConfig{
+					Code:     "gofastr docs get-started\ngofastr new component\ngofastr verify",
+					Language: "shell",
+				}),
+			),
+		),
+	)
+}
+
+// No ScreenTitle here on purpose: the page renderer composes
+// "<title>SCREEN — APP NAME</title>", so a home screen titled after the
+// app itself ships "%[1]s — %[1]s". Untitled, the tab reads exactly the
+// app name. Add ScreenTitle (and ScreenDescription) on inner pages,
+// where the screen name differs from the site's.
+func (h *HomeScreen) ScreenType() app.ScreenType { return app.ScreenPage }
+
+type InteractiveScreen struct{}
+
+func (s *InteractiveScreen) ScreenTitle(context.Context) string { return "Interactive" }
+func (s *InteractiveScreen) ScreenDescription(context.Context) string {
+	return "Progressive hydration, a local signal, and a server island rendered from Go."
+}
+func (s *InteractiveScreen) ScreenType() app.ScreenType { return app.ScreenPage }
+
+func (s *InteractiveScreen) Render() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapXL},
+		ui.PageHeader(ui.PageHeaderConfig{
+			Eyebrow:  "Browser model",
+			Title:    "Interactive",
+			Subtitle: "Three browser patterns served from one Go binary. Switch back to Home and watch the navigation stay mounted.",
+		}),
+		ui.Section(ui.SectionConfig{
+			Heading:     "1. Progressive hydration",
+			Description: "Go rendered this slider and its initial value. Its JavaScript module loaded only when you visited this page.",
+		},
+			ui.Slider(ui.SliderConfig{
+				Name:      "minutes",
+				Label:     "Minutes per round",
+				Min:       5,
+				Max:       60,
+				Step:      5,
+				Value:     15,
+				ShowValue: true,
+			}),
+		),
+		ui.Section(ui.SectionConfig{
+			Heading:     "2. Local signal",
+			Description: "Press + or -. A client signal updates the count with no network request.",
+		},
+			ui.Counter(ui.CounterConfig{SignalName: "rounds"}),
+		),
+		ui.Section(ui.SectionConfig{
+			Heading:     "3. Server island",
+			Description: "Fetches HTML from GET /islands/ping and replaces only this paragraph—your slider and counter stay put.",
+		},
+			ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+				interactive.BindHTML(
+					html.Paragraph(html.TextConfig{}, render.Text("Click below to fetch fresh HTML from Go.")),
+					"server-ping",
+				),
+				ui.Cluster(ui.ClusterConfig{},
+					ui.Button(ui.ButtonConfig{
+						Label: "Fetch server HTML",
+						ExtraAttrs: interactive.Get(pingIslandPath).
+							OnSuccess(interactive.SetSignal("server-ping")).Attrs(),
+					}),
+				),
+			),
+		),
+	)
+}

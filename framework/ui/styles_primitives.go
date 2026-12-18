@@ -172,6 +172,12 @@ func cardCSS(t style.Theme) string {
   overflow: clip;
   text-decoration: none;
 }
+/* Anchored cards clear a sticky header on fragment and SPA pushState
+   scrollIntoView navigation, reading the same scroll-margin knob as
+   ui.Section and ui.Markdown headings. */
+[data-cui-comp="ui-card"][id] {
+  scroll-margin-block-start: var(--ui-section-scroll-margin, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-offset, 0px)));
+}
 [data-cui-comp="ui-card"].fui-card--outlined {
   box-shadow: none;
 }

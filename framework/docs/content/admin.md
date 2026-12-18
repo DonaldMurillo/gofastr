@@ -1,10 +1,10 @@
 # Admin panel (`battery/admin`)
 
-`battery/admin` mounts a role-gated back-office over your app's entities, audit log, background jobs, feature flags, and email templates — composed directly from `framework/entityui` and `framework/ui` with zero bespoke CSS.
+`battery/admin` mounts a role-gated back-office over your app's entities, audit log, background job queue, RBAC roles/users, process modules, and email previews — composed directly from `framework/entityui` and `framework/ui` with zero bespoke CSS.
 
 ## Quickstart
 
-Mount a `UIHost` first (`framework.NewUIHostApp`), build your `EntityUI` once, and opt into exposed entities with `Entities` or `AllEntities`:
+Mount a `UIHost` first — either with `framework.NewUIHostApp(uihost.New(site), ...)` or by calling `fwApp.Mount(uihost.New(site, ...))` (as `gofastr init` does) before startup — build your `EntityUI` once, and opt into exposed entities with `Entities` or `AllEntities`:
 
 ```go
 import "github.com/DonaldMurillo/gofastr/battery/admin"
@@ -28,20 +28,23 @@ Because `battery/admin` reuses your app's `*entityui.UI` (passed via `Config.UI`
 | Route | Purpose |
 | --- | --- |
 | `<prefix>` | Overview dashboard (entity counts, recent audit entries, queue stats) |
+| `<prefix>/search` | Global search across exposed entities and admin pages |
 | `<prefix>/entities/<name>` | List view with query box, columns menu, facets, trash view, saved views, bulk actions, and CSV export |
 | `<prefix>/entities/<name>/create` | Create record form |
 | `<prefix>/entities/<name>/<id>` | Record detail with Edit, Related, Activity (audit trail), and API JSON tabs |
+| `<prefix>/queue` | `battery/queue` job inspector and dead-letter replay (when `Config.Queue` is set) |
 | `<prefix>/audit` | Filterable audit log viewer (tenant-scoped when a tenant is in context) |
-| `<prefix>/jobs` | `battery/queue` job inspector and dead-letter replay |
-| `<prefix>/flags` | `core/featureflag` toggle/rollout manager (when a `MutableStore` is wired) |
-| `<prefix>/emails` | Preview registered email templates with sample data |
+| `<prefix>/rbac/roles` | Role permissions manager (when `Config.Policy` is set) |
+| `<prefix>/rbac/users` | User role assignments (when `Config.Auth` is set) |
+| `<prefix>/modules` | Process module status and controls (when `Config.ProcessModules` is set) |
+| `<prefix>/emails` | Preview registered email templates with sample data (when `Config.EmailPreviews` is set) |
 
 ## Security posture
 
 - **Fail-closed:** `battery/admin` requires an authenticated user holding `AdminRole` (default `"admin"`) or passing `Config.Authorize`. Anonymous callers get `401` (or redirect to `LoginPath` on HTML requests when `LoginPath` is set); signed-in users without access get `403`.
 - **Same entity pipeline:** admin reads and writes go through the entity's CRUD handlers, hooks, validation, and `AuditLog` — never raw SQL bypasses.
 - **Tenant scoping:** when the request context carries a tenant ID, `/admin/audit`, entity lists, and overview metrics scope strictly to that tenant (`WHERE tenant_id = $1`). Platform operators with no tenant context see cross-tenant records.
-- **CSRF & origin checks:** every form POST, bulk action, flag update, and job replay runs through GoFastr's CSRF and same-origin guards.
+- **CSRF & origin checks:** every form POST, bulk action, role update, and job replay runs through GoFastr's CSRF and same-origin guards.
 
 ## Email previews
 
@@ -54,6 +57,20 @@ Register sample payloads in `Config.EmailPreviews` so operators and developers c
 
 - Add custom entity columns, record tabs, views, and actions once via `app.EntityUI(entityui.Extensions{...})` and pass the returned `*entityui.UI` in `admin.Config.UI`.
 - Customize navigation, `AdminRole`/`Authorize`, `LoginPath`, email previews, and dashboard options via `admin.Config`.
+- Add pages of your own with `admin.Config.Pages`, a list of `admin.Page` (`Path`, `Title`, `Nav`, `Build`, and optional `Part` for a polled region). `Build` gets the caller's own context, never the admin's elevation. Set `Page.Access` to narrow who sees a page beyond the admin gate: it returns false for a caller who gets 403, and a panic in it counts as false. Nil admits every admin.
+  ```go
+  var payoutsTitle = i18n.Define("admin.payouts", "Payouts")
+
+  admin.Page{
+  	Path:  "/payouts",
+  	Title: payoutsTitle,
+  	Access: func(ctx context.Context) bool {
+  		u := auth.GetCurrentUser(ctx)
+  		return u != nil && slices.Contains(u.GetRoles(), "finance")
+  	},
+  	Build: payoutsPage,
+  }
+  ```
 
 ## Common mistakes
 

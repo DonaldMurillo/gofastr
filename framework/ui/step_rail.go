@@ -70,7 +70,7 @@ func StepRail(cfg StepRailConfig) render.HTML {
 		}
 		steps[i] = headless.Step{
 			Label:  item.Label,
-			Href:   "#" + item.Anchor,
+			Href:   "#" + fragmentEscape(item.Anchor),
 			Marker: render.Text(item.Number),
 			State:  state,
 		}
