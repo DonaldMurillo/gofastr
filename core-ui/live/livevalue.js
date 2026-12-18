@@ -102,7 +102,9 @@
       for (const [a, s] of S) if (s.d) { if (out.length < 64) { s.d = false; out.push(a); } else out.more = 1; }
       return out;
     },
-    again(list) { for (const a of list) dirt(a); },
+    // again puts values back to read, behind the others, so one that
+    // keeps failing never comes first.
+    again(list) { for (const a of list) { const s = S.get(a); if (s) { S.delete(a); S.set(a, s); } dirt(a); } },
     // take applies a sync's values while ok(a) says no clear raced it;
     // a value of a bad shape applies none of it.
     take(d, ok) {

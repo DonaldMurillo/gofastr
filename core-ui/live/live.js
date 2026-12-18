@@ -29,12 +29,11 @@
   // pj: what the newest stream asked to join. denied: addresses refused
   // or cleared; sk: those past the join bounds, which no stream carries.
   // cg counts clears, gen the streams admitted. lim (regions and values)
-  // and rb (record bytes) bound a sync until the next stream.
-  let pj = [], denied = new Set(), sk = new Set(), allR = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, runs = 0, setT = 0, setG = false, cg = 0, gen = 0;
+  // and rb (record bytes) bound a sync until the next stream, and so
+  // does solo, set when each kind goes alone (the next is solo % 3).
+  let pj = [], denied = new Set(), sk = new Set(), allR = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, solo = 0, runs = 0, setT = 0, setG = false, cg = 0, gen = 0;
 
   const chs = (el) => (el.getAttribute(CH) || '').split(' ').filter(Boolean);
-  // key: a region's descriptor up to its signature, its name and params.
-  const key = (el) => String(el.getAttribute('data-cui-live')).split('.')[0];
   const enc = (a) => btoa(JSON.stringify(a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
   // here is every address the page's content follows, in document order.
@@ -130,35 +129,43 @@
     end = Date.now();
     // Only a sync in flight reads cut, and none is.
     cut.clear();
-    const was = allR, c0 = cg, g = gen, want = (allR ? [...document.querySelectorAll(RG)] : [...dirty]).filter((el) => el.isConnected), on = new Map();
+    const c0 = cg, g = gen, want = (allR ? [...document.querySelectorAll(RG)] : [...dirty]).filter((el) => el.isConnected);
     allR = false;
     dirty.clear();
-    // One descriptor goes per name and params, as the server refuses a
-    // second; its answer reaches every region on the page showing it.
-    for (const el of document.querySelectorAll(RG)) { const k = key(el); on.has(k) ? on.get(k).push(el) : on.set(k, [el]); }
-    const grp = [...new Set(want.map(key))].map((k) => on.get(k)).filter(Boolean);
+    const grp = L.grp?.(want, (el) => dirty.add(el)) || [];
     // Records take what they need up to rb bytes, then regions fill the
     // body up to BUD; what does not fit waits for the next sync.
-    let vals = NS._liveV?.want() || [], regs = grp.slice(0, lim), body;
-    const h = L.held?.(size, rb) || {}, more = vals.more || vals.length > lim, nrec = Object.values(h.recs || {}).flatMap(Object.keys).length;
+    let vals = NS._liveV?.want() || [], regs = grp.slice(0, lim), h = L.held?.(size, rb) || {}, nrec = Object.values(h.recs || {}).flatMap(Object.keys).length, body;
+    const more = vals.more || vals.length > lim;
     NS._liveV?.again(vals.slice(lim));
     vals = vals.slice(0, lim);
+    // After a sync of one region, value and record failed, a sync sends
+    // regions, values or records, the next kind each time; a turn whose
+    // kind has nothing waiting posts nothing and passes to the next.
+    if (solo) {
+      const k = solo++ % 3;
+      if (k) regs = [];
+      if (k != 1) { NS._liveV?.again(vals); vals = []; }
+      if (k < 2) { h.back?.(); need ||= nrec; h = {}; nrec = 0; }
+    }
     const mk = () => body = { regions: regs.map((x, i) => ({ i, ...L.desc(x) })), recs: h.recs, fields: h.fields, values: vals };
     for (mk(); regs.length > 1 && size(body) > BUD; mk()) regs = regs.slice(0, regs.length >> 1);
     for (const el of grp.slice(regs.length).flat()) dirty.add(el);
-    need = dirty.size || h.more || more;
+    need ||= dirty.size || h.more || more;
     try {
       // Nothing to read: a bump only regions and records elsewhere hear.
       if (!regs.length && !vals.length && !nrec) return;
       const res = await post('/__gofastr/live', body, 1), s = res.status;
       // Past the server's bounds (413) or its deadline (503): send half
       // as many regions and values, or, with one at most, records in
-      // half the bytes. With one of each, 413 leaves them as they are
-      // and 503 sends them again later.
+      // half the bytes, or, with one of each kind, each kind alone. One
+      // item alone 413 leaves as it is; 503 sends it again, behind the
+      // rest of its kind.
       if (s == 413 || s == 503) {
         const n = Math.max(regs.length, vals.length);
         if (n > 1) lim = n >> 1;
         else if (nrec > 1) rb = size({ recs: h.recs, fields: h.fields }) >> 1;
+        else if (!!regs.length + !!vals.length + !!nrec > 1) solo = 3;
         else if (s == 413) return;
         throw 0;
       }
@@ -176,7 +183,8 @@
       await L.take?.(d, regs, (el) => ok() && chs(el).every(ok));
       retry = 0;
     } catch {
-      if (was) allR = true;
+      // What failed goes behind what waits of its kind, so one region,
+      // value or record that keeps failing holds up none of the rest.
       for (const el of regs.flat()) dirty.add(el);
       h.back?.();
       NS._liveV?.again(vals);
@@ -244,7 +252,7 @@
     clear(m.denied || []);
     if (skip.length) console.warn('[gofastr] live: past the join bounds, not followed:', skip);
     clearTimeout(timer);
-    timer = retry = 0;
+    timer = retry = solo = 0;
     lim = MAX;
     rb = RB;
     all();
