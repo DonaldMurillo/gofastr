@@ -38,6 +38,7 @@ type group struct {
 	B     []wireBump   `json:"b,omitempty"`
 	Check *wireCheck   `json:"check,omitempty"`
 	R     bool         `json:"r,omitempty"` // the commit passed a bound: every stream of the tenant rechecks and resets
+	A     bool         `json:"a,omitempty"` // with R, the resets did not fit either: every stream of every tenant rechecks and resets
 }
 
 // wireChange is one committed write: the entity, the record's id and,
@@ -153,7 +154,7 @@ func recheckFor(cols []string, vals map[string][]string) *wireCheck {
 
 // Notify bumps c's address at p for every audience, staged like Stage.
 func (h *Hub) Notify(ctx context.Context, c *ChannelSpec, p map[string]string) error {
-	addr, err := address(c, p)
+	addr, err := liveAddress(c, p)
 	if err != nil {
 		return err
 	}
@@ -162,7 +163,7 @@ func (h *Hub) Notify(ctx context.Context, c *ChannelSpec, p map[string]string) e
 
 // NotifyTo bumps c's address at p for the named audiences only.
 func (h *Hub) NotifyTo(ctx context.Context, c *ChannelSpec, p map[string]string, to []string) error {
-	addr, err := address(c, p)
+	addr, err := liveAddress(c, p)
 	if err != nil {
 		return err
 	}
@@ -190,7 +191,7 @@ func (h *Hub) Send(ctx context.Context, c *ChannelSpec, p map[string]string, pre
 	if rev <= prev {
 		return fmt.Errorf("live: Send on %s moves the value from revision %d to %d; rev must be newer", c.Pattern, prev, rev)
 	}
-	addr, err := address(c, p)
+	addr, err := liveAddress(c, p)
 	if err != nil {
 		return err
 	}
@@ -203,7 +204,7 @@ func (h *Hub) Send(ctx context.Context, c *ChannelSpec, p map[string]string, pre
 
 // RecheckAddress reruns join for every member of c's address at p.
 func (h *Hub) RecheckAddress(ctx context.Context, c *ChannelSpec, p map[string]string) error {
-	addr, err := address(c, p)
+	addr, err := liveAddress(c, p)
 	if err != nil {
 		return err
 	}
@@ -269,14 +270,16 @@ func utoa(n uint64) string { return fmt.Sprint(n) }
 // MaxStagedPerTx specific changes, past which their entity goes wide;
 // at most MaxWideEntities wide entities in a group, past which the group
 // resets its tenant; and at most MaxEnvelope bytes, past which every
-// group resets. A savepoint's batch merges into its parent's when the
+// group resets, and when the resets alone pass it the batch is one reset
+// of every tenant. A savepoint's batch merges into its parent's when the
 // savepoint is released, under the same bounds, and is dropped with its
 // queue on a rollback; the outermost batch goes out after the commit.
 type batch struct {
 	mu       sync.Mutex
 	groups   []*group
 	specific int
-	size     int
+	size     int  // bytes the groups take in the envelope, counted high
+	over     bool // size passed envelopeRoom: every group is a reset
 	receipts []*Receipt
 	done     bool   // the batch went out; later changes go at once
 	into     *batch // the parent batch a released savepoint merged into
@@ -307,29 +310,87 @@ func (b *batch) receiptLocked(rc *Receipt) {
 	}
 }
 
+// envelopeRoom is the bytes a batch's groups may take: the rest of
+// MaxEnvelope holds the envelope's version, number and commit id.
+const envelopeRoom = MaxEnvelope - 128
+
+// groupLocked is t's group, made when t has none: a reset once the
+// batch is over its bound, and the one reset of every tenant once even
+// the resets did not fit.
 func (b *batch) groupLocked(t string) *group {
 	for _, g := range b.groups {
-		if g.T == t {
+		if g.T == t || g.A {
 			return g
 		}
 	}
-	g := &group{T: t}
+	g := &group{T: t, R: b.over}
 	b.groups = append(b.groups, g)
+	if b.growLocked(groupSize(g)); b.groups[0].A {
+		return b.groups[0]
+	}
 	return g
+}
+
+// growLocked counts n more bytes of the groups. Past envelopeRoom every
+// group resets; when the resets alone pass it, the batch becomes one
+// reset of every tenant.
+func (b *batch) growLocked(n int) {
+	b.size += n
+	if b.size <= envelopeRoom {
+		return
+	}
+	if !b.over {
+		b.over, b.size = true, 0
+		for _, g := range b.groups {
+			b.resetLocked(g)
+			b.size += groupSize(g)
+		}
+		if b.size <= envelopeRoom {
+			return
+		}
+	}
+	all := &group{R: true, A: true}
+	if slices.ContainsFunc(b.groups, func(g *group) bool { return g.Check != nil }) {
+		all.Check = &wireCheck{All: true}
+	}
+	b.groups, b.specific, b.size = []*group{all}, 0, groupSize(all)
+}
+
+// groupSize is the bytes g takes in the envelope while it names nothing
+// but its tenant, its flags and its checks.
+func groupSize(g *group) int {
+	n := jsonLen(g.T) + len(`{"t":},`) + checkSize(g.Check)
+	if g.R {
+		n += len(`,"r":true`)
+	}
+	if g.A {
+		n += len(`,"a":true`)
+	}
+	return n
+}
+
+func checkSize(c *wireCheck) int {
+	if c == nil {
+		return 0
+	}
+	raw, _ := json.Marshal(c)
+	return len(raw) + len(`,"check":`)
+}
+
+func jsonLen(s string) int {
+	raw, _ := json.Marshal(s)
+	return len(raw)
 }
 
 func (b *batch) addLocked(it staged) {
 	g := b.groupLocked(it.tenant)
 	if g.R {
+		b.keepCheckLocked(g, it.check)
 		return
 	}
-	if n := it.size(); b.size+n > MaxEnvelope {
-		for _, g := range b.groups {
-			b.resetLocked(g)
-		}
+	if b.growLocked(it.size()); g.R {
+		b.keepCheckLocked(b.groupLocked(it.tenant), it.check)
 		return
-	} else {
-		b.size += n
 	}
 	switch {
 	case it.change != nil:
@@ -374,6 +435,9 @@ func (b *batch) widenLocked(g *group, entity string) {
 		b.resetLocked(g)
 		return
 	}
+	if b.growLocked(jsonLen(entity) + len(`,"w":[]`)); g.R {
+		return
+	}
 	g.W = append(g.W, entity)
 	kept := g.C[:0]
 	for _, c := range g.C {
@@ -386,10 +450,25 @@ func (b *batch) widenLocked(g *group, entity string) {
 	g.C = kept
 }
 
-// resetLocked makes g reset its tenant: it sends nothing else.
+// resetLocked makes g reset its tenant, or every tenant: it sends
+// nothing else but the checks staged on it.
 func (b *batch) resetLocked(g *group) {
 	b.specific -= len(g.C)
-	*g = group{T: g.T, R: true}
+	*g = group{T: g.T, R: true, A: g.A, Check: g.Check}
+}
+
+// keepCheckLocked stages check c on g, a reset: the one reset of every
+// tenant keeps it as a check of every stream.
+func (b *batch) keepCheckLocked(g *group, c *wireCheck) {
+	if c == nil {
+		return
+	}
+	if g.A {
+		c = &wireCheck{All: true}
+	}
+	before := checkSize(g.Check)
+	mergeCheck(g, c)
+	b.growLocked(checkSize(g.Check) - before)
 }
 
 // drain empties the batch; into, when set, receives every later change.
@@ -397,7 +476,7 @@ func (b *batch) drain(into *batch) ([]*group, []*Receipt) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	groups, receipts := b.groups, b.receipts
-	b.groups, b.receipts, b.specific, b.size = nil, nil, 0, 0
+	b.groups, b.receipts, b.specific, b.size, b.over = nil, nil, 0, 0, false
 	if into != nil {
 		b.into = into
 	} else {
@@ -425,6 +504,7 @@ func (b *batch) absorb(groups []*group, receipts []*Receipt) bool {
 		g := b.groupLocked(sg.T)
 		if sg.R {
 			b.resetLocked(g)
+			b.keepCheckLocked(b.groupLocked(sg.T), sg.Check)
 			continue
 		}
 		for _, e := range sg.W {

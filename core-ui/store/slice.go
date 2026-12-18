@@ -190,6 +190,7 @@ func (sl *Slice[T]) BindHTML(ctx context.Context, tag string, attrs map[string]s
 	if isRouteSliceName(sl.name) {
 		panic("store: route slices are text-only; BindHTML on " + sl.name + " would render user-influenced route state as markup")
 	}
+	markHTML(ctx, sl.name)
 	a := cloneAttrs(attrs)
 	a["data-cui-signal"] = sl.name
 	a["data-cui-signal-mode"] = "html"
@@ -198,6 +199,24 @@ func (sl *Slice[T]) BindHTML(ctx context.Context, tag string, attrs map[string]s
 }
 
 func isRouteSliceName(name string) bool { return IsRouteName(name) }
+
+// markHTML records that slice name renders as markup on this request's
+// page, and panics when a claim (a live feed) already fills it there.
+func markHTML(ctx context.Context, name string) {
+	b := valuesFrom(ctx)
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.claims[name]; ok {
+		panic("store: slice " + name + " is filled by a live feed on this page, whose value is text; BindHTML would render it as markup")
+	}
+	if b.html == nil {
+		b.html = map[string]bool{}
+	}
+	b.html[name] = true
+}
 
 // Publish makes a's 2xx answer the slice's new value on the client.
 func (sl *Slice[T]) Publish(a interactive.Action) interactive.Action {
@@ -210,13 +229,16 @@ type values struct {
 	mu        sync.Mutex
 	m         map[string]any
 	claims    map[string]string // slice name → the one source that fills it on this page
+	html      map[string]bool   // slice names BindHTML rendered on this page
 	routeRead bool
 	routeArea bool
 }
 
 // Claim records owner as the one source that fills slice name on this
 // request's page and reports false when another owner already claimed it;
-// outside the UI host it always reports true.
+// outside the UI host it always reports true. A claimed slice is text:
+// Claim panics when BindHTML already rendered the slice on this page, and
+// BindHTML panics on a claimed one.
 func Claim(ctx context.Context, name, owner string) bool {
 	b := valuesFrom(ctx)
 	if b == nil {
@@ -224,6 +246,9 @@ func Claim(ctx context.Context, name, owner string) bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.html[name] {
+		panic("store: slice " + name + " was rendered with BindHTML on this page; a live feed's value is text and must not fill it")
+	}
 	if prev, ok := b.claims[name]; ok {
 		return prev == owner
 	}

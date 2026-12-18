@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
@@ -290,5 +291,107 @@ func TestExplicitRechecks(t *testing.T) {
 	}
 	if h.RecheckUser(context.Background(), "") == nil {
 		t.Fatal("RecheckUser with no user was accepted")
+	}
+}
+
+// An empty param value is a value like any other: group/{name} joins
+// group/ for name "", and a record moving from "" to "blue" bumps group/
+// and group/blue, on the stream and in the writer's receipt, whether the
+// change spells the addresses out or matches the joined ones.
+func TestEmptyParamValueBumpsItsAddress(t *testing.T) {
+	h := newTestHub(newMemStore())
+	c := testChannel(h, "group/{name}", nil)
+	h.AddSource(c, "items", map[string]string{"grp": "name"})
+	org := testChannel(h, "org/{org}/group/{name}", nil)
+	h.AddSource(org, "items", map[string]string{"grp": "name"})
+	want := []string{"group/", "group/blue", "org/a/group/", "org/a/group/blue"}
+	_, mb, ready := admit(t, h, asUser("u1"), want...)
+	if r := parseReady(t, ready); len(r.Denied) != 0 {
+		t.Fatalf("ready %+v, want every address joined", r)
+	}
+	ctx, rc := receiptFor(t, asUser("u1"), want...)
+	h.Changed(ctx, "items", "9", map[string]any{"grp": []any{"", "blue"}})
+	if got := mb.bumped(); !slices.Equal(got, want) {
+		t.Fatalf("the stream got bumps on %v, want %v", got, want)
+	}
+	var keys []string
+	for _, e := range parseReceipt(t, h.ReceiptHeader(ctx, rc)).B {
+		keys = append(keys, e.K)
+	}
+	slices.Sort(keys)
+	if !slices.Equal(keys, want) {
+		t.Fatalf("the receipt names %v, want %v", keys, want)
+	}
+}
+
+// A pattern whose only param is "" makes the empty address: no stream
+// joins it, and Notify, NotifyTo, Send and RecheckAddress refuse it.
+func TestEmptyAddressIsRefused(t *testing.T) {
+	h := newTestHub(newMemStore())
+	c := testChannel(h, "{name}", nil)
+	h.SetValues(c, func(context.Context, map[string]string, string) (uint64, map[string]any, error) {
+		return 1, nil, nil
+	})
+	if _, _, ok := h.channelFor(""); ok {
+		t.Fatal("the empty address matched a channel")
+	}
+	ctx := context.Background()
+	p := map[string]string{"name": ""}
+	for name, err := range map[string]error{
+		"Notify":         h.Notify(ctx, c, p),
+		"NotifyTo":       h.NotifyTo(ctx, c, p, []string{"member"}),
+		"Send":           h.Send(ctx, c, p, 1, 2, nil),
+		"RecheckAddress": h.RecheckAddress(ctx, c, p),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "empty address") {
+			t.Errorf("%s on the empty address: %v, want it refused", name, err)
+		}
+	}
+	if err := h.Notify(ctx, c, map[string]string{"name": "x"}); err != nil {
+		t.Fatalf("Notify on x: %v", err)
+	}
+}
+
+// While keys rotate, a bump names the record's tag under every key the
+// hub still accepts, so a row rendered under the old key re-reads on the
+// next write to its record, on the stream and in the writer's receipt;
+// when those tags pass maxTagsPerKey the bump is unkeyed.
+func TestBumpNamesTheTagUnderEveryAcceptedKey(t *testing.T) {
+	h, c := projectHub(t, nil)
+	spec := &RegionSpec{Name: uniq("row"), Channels: []*ChannelSpec{c},
+		Render: func(context.Context, map[string]string) (render.HTML, error) { return "x", nil }}
+	h.RegisterRegion(spec)
+	h.SetForRecord(spec, "projects", "id")
+	ctx := asUser("u1")
+	old, ok := attr(string(h.RenderRegion(ctx, spec, map[string]string{"id": "1"})), "data-cui-live-rt")
+	if !ok || old == "" {
+		t.Fatal("the row carries no record tag")
+	}
+	h.env.Keys = [][]byte{[]byte("test-key-rotated-0123456789abcdef"), h.env.Keys[0]}
+	current := h.tag("", "projects", "1")
+	if current == old {
+		t.Fatal("the rotated key tags the record alike")
+	}
+	_, mb, _ := admit(t, h, ctx, "project/1")
+	rctx, rc := receiptFor(t, ctx, "project/1")
+	h.Changed(rctx, "projects", "1", nil)
+	got := mb.takeBumps()
+	if len(got) != 1 || !slices.Contains(got[0].Tags, old) || !slices.Contains(got[0].Tags, current) {
+		t.Fatalf("bumps %+v, want project/1 naming the tag under both keys", got)
+	}
+	if e := parseReceipt(t, h.ReceiptHeader(rctx, rc)).B; len(e) != 1 || !slices.Contains(e[0].R, old) {
+		t.Fatalf("receipt %+v, want project/1 naming the old key's tag", e)
+	}
+
+	for n, keyed := range map[int]bool{maxTagsPerKey / 2: true, maxTagsPerKey/2 + 1: false} {
+		g := &group{}
+		for i := range n {
+			g.C = append(g.C, wireChange{E: "projects", I: fmt.Sprint("r", i), V: map[string][]string{"id": {"1"}}})
+		}
+		h.deliver("c1", []*group{g})
+		got := mb.takeBumps()
+		if len(got) != 1 || (got[0].Tags != nil) != keyed || keyed && len(got[0].Tags) != 2*n {
+			t.Fatalf("%d records under two keys bumped %+v, want keyed %v", n, got, keyed)
+		}
 	}
 }

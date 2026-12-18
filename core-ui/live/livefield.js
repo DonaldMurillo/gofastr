@@ -15,8 +15,9 @@
   // MAX: records per entity one sync holds; ALL: records across
   // entities (the server's bounds).
   const MAX = 256, ALL = 1024;
+  // dRecs: the records the next syncs read, a full reconcile expanded
+  // into every one held.
   const recs = new Map(), seen = new WeakSet(), dRecs = new Set();
-  let allRecs = false;
 
   // newer: is version a newer than b? "v" or "w" and digits (an
   // updated_at, a version column) order as numbers against the same
@@ -74,12 +75,15 @@
   // this module confirmed, it becomes the confirmed value; older, or
   // with a write pending, the element is painted over. A different
   // unordered version cannot say which is newer, so the element is
-  // painted over and the next sync asks the server.
-  function adopt(el) {
+  // painted over and the next sync asks the server. A record new to the
+  // page since a stream was admitted is read once, unless a region swap
+  // just rendered it (just).
+  function adopt(el, just) {
     const [e, col] = split(el.getAttribute(F) || ''), id = el.getAttribute(ID);
     if (!e || !col || !id) return;
     sig(el);
     const known = recs.has(key(e, id)), r = rec(e, id), s = slot(r, col), v = el.getAttribute(V) || '';
+    if (!known && !just && L.rd()) { dRecs.add(key(e, id)); L.want(); }
     const fresh = s.c == null || ord(v) && newer(v, s.v), old = !fresh && v != s.v;
     if (fresh) { s.c = el.innerHTML; s.v = v; raise(r, v, known); }
     if (old || s.err || pending(r, col).length || fresh && nodes(r, col).length > 1) paint(r, col);
@@ -103,9 +107,9 @@
     raise(r, x.v, remote);
   }
 
-  function scan(root) {
+  function scan(root, fresh) {
     const at = root?.querySelectorAll ? root : document;
-    for (const el of [...(at.matches?.('[' + F + ']') ? [at] : []), ...at.querySelectorAll('[' + F + ']')]) if (!seen.has(el)) { seen.add(el); adopt(el); }
+    for (const el of [...(at.matches?.('[' + F + ']') ? [at] : []), ...at.querySelectorAll('[' + F + ']')]) if (!seen.has(el)) { seen.add(el); adopt(el, fresh); }
   }
 
   // prune forgets idle records no element shows.
@@ -127,22 +131,20 @@
     // hit marks the held records a bump's tags r name, every one when r
     // is absent (an unkeyed bump or a reconcile).
     hitRecs(r) {
-      if (!r) allRecs = true;
+      if (!r) for (const k of recs.keys()) dRecs.add(k);
       else for (const el of document.querySelectorAll('[' + F + '][' + RT + ']')) if (r.includes(el.getAttribute(RT))) dRecs.add(recKey(el));
-      return !r || dRecs.size;
     },
-    // held picks the records a sync sends, at most n and their body
-    // under b bytes, and takes them off the dirty set; back(keys)
-    // puts them on again.
+    // held picks the records a sync sends, at most n, MAX of an entity
+    // and their body under b bytes, and takes them off the dirty set, so
+    // each sync reads ones the last did not; back puts them on again.
     held(size, b) {
       prune();
-      const ar = allRecs;
       let held, fields, t, n = ALL, keys;
       const pick = () => {
         const per = {};
         held = {}; fields = {}; t = 0; keys = [];
         for (const [k, r] of recs) {
-          if (!ar && !dRecs.has(k) || t >= n || per[r.e] >= MAX) continue;
+          if (!dRecs.has(k) || t >= n || per[r.e] >= MAX) continue;
           per[r.e] = (per[r.e] || 0) + 1;
           t++;
           keys.push(k);
@@ -155,15 +157,19 @@
         }
       };
       for (pick(); t > 1 && size({ recs: held, fields }) > b; pick()) n = t >> 1;
-      allRecs = ar && t >= n;
       for (const k of keys) dRecs.delete(k);
-      return { recs: held, fields, back: () => { if (ar) allRecs = true; for (const k of keys) dRecs.add(k); }, more: allRecs || dRecs.size };
+      return { recs: held, fields, back: () => { for (const k of keys) dRecs.add(k); }, more: dRecs.size };
     },
     // took applies a sync's records: newer versions move, lost records'
-    // fields leave the page.
-    took(d) {
+    // fields leave the page. stale (a clear came while the sync ran):
+    // the records are read again instead of moving.
+    took(d, stale) {
       for (const [e, ids] of Object.entries(d.recs || {})) {
-        for (const [id, x] of Object.entries(ids || {})) if (recs.has(key(e, id))) learn(recs.get(key(e, id)), x, true);
+        for (const [id, x] of Object.entries(ids || {})) {
+          const k = key(e, id);
+          if (!recs.has(k)) continue;
+          if (stale) { dRecs.add(k); L.want(); } else learn(recs.get(k), x, true);
+        }
       }
       for (const [e, ids] of Object.entries(d.lost || {})) {
         for (const id of ids || []) {
@@ -176,5 +182,5 @@
   (NS._moduleScanners ||= {})['live-field'] = scan;
   scan(document);
   // Loaded after the stream's ready frame: reconcile what it missed.
-  if (L.rd()) { allRecs = true; L.want(); }
+  if (L.rd()) { L.hitRecs(); L.want(); }
 })();

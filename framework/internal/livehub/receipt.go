@@ -3,9 +3,12 @@ package livehub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
@@ -75,7 +78,7 @@ func (rc *Receipt) add(commit string, groups []*group) {
 	}
 	var mine []*group
 	for _, g := range groups {
-		if g.T == rc.tenant {
+		if g.T == rc.tenant || g.A {
 			mine = append(mine, g)
 		}
 	}
@@ -101,10 +104,10 @@ type receiptEntry struct {
 
 // ReceiptHeader is the ChangesHeader value of rc as the viewer on ctx,
 // after the request's commits: "" when they bumped nothing the page
-// follows, a reset past MaxReceipt or when a commit passed a bound. A
-// change or Notify on a wanted address goes in without a policy call;
-// a NotifyTo goes in only when the viewer's audience is one it names,
-// and a Send only when the viewer is admitted.
+// follows, a reset past MaxReceipt or when a commit passed a bound. An
+// entry goes in only when the viewer's join, run after the commit, admits
+// its address; a NotifyTo also needs the viewer's audience to be one it
+// names. The joins share one admitDeadline.
 func (h *Hub) ReceiptHeader(ctx context.Context, rc *Receipt) string {
 	rc.mu.Lock()
 	commits, over := rc.commits, rc.over
@@ -115,6 +118,8 @@ func (h *Hub) ReceiptHeader(ctx context.Context, rc *Receipt) string {
 	if len(commits) == 0 {
 		return ""
 	}
+	ctx, cancel := context.WithTimeout(ctx, admitDeadline)
+	defer cancel()
 	auds := &receiptAudiences{h: h, ctx: ctx, auds: map[string]string{}}
 	var out []any
 	for _, c := range commits {
@@ -129,20 +134,25 @@ func (h *Hub) ReceiptHeader(ctx context.Context, rc *Receipt) string {
 }
 
 // receiptAudiences runs the viewer's join at most once per wanted address
-// of one receipt and keeps the audience it returned.
+// of one receipt, and on at most MaxJoin addresses, and keeps the audience
+// it returned.
 type receiptAudiences struct {
 	h    *Hub
 	ctx  context.Context
 	auds map[string]string
 }
 
-// of is the viewer's audience on w, "" when the join denies it.
+// of is the viewer's audience on w, "" when the join denies it, the
+// deadline passed or the receipt already ran MaxJoin joins.
 func (a *receiptAudiences) of(w receiptWant) string {
-	aud, ok := a.auds[w.addr]
-	if !ok {
-		aud = a.h.join(a.ctx, w.ch, w.p)
-		a.auds[w.addr] = aud
+	if aud, ok := a.auds[w.addr]; ok {
+		return aud
 	}
+	if len(a.auds) >= MaxJoin || a.ctx.Err() != nil {
+		return ""
+	}
+	aud := a.h.join(a.ctx, w.ch, w.p)
+	a.auds[w.addr] = aud
 	return aud
 }
 
@@ -154,7 +164,7 @@ type receiptWant struct {
 }
 
 // receiptGroup appends to out the entries group g of commit owes each
-// address rc wants.
+// address rc wants. The join runs only for an address g hit.
 func (h *Hub) receiptGroup(out []any, rc *Receipt, auds *receiptAudiences, commit string, g *group) []any {
 	for _, addr := range rc.want {
 		ch, p, ok := h.channelFor(addr)
@@ -164,7 +174,7 @@ func (h *Hub) receiptGroup(out []any, rc *Receipt, auds *receiptAudiences, commi
 		w := receiptWant{addr, ch, p}
 		x := h.receiptHit(rc.tenant, ch, p, g)
 		out, x = auds.bumps(out, x, w, commit, g)
-		if x != nil {
+		if x != nil && auds.of(w) != "" {
 			e := receiptEntry{K: addr, X: commit}
 			if !x.unkeyed {
 				e.R = x.tags
@@ -177,7 +187,7 @@ func (h *Hub) receiptGroup(out []any, rc *Receipt, auds *receiptAudiences, commi
 
 // bumps applies g's explicit bumps on w: a value patch goes into out when
 // the viewer is admitted, a NotifyTo naming the viewer's audience or a
-// Notify makes x unkeyed.
+// Notify makes x unkeyed, which receiptGroup then gates on the join.
 func (a *receiptAudiences) bumps(out []any, x *hit, w receiptWant, commit string, g *group) ([]any, *hit) {
 	for _, b := range g.B {
 		if b.K != w.addr {
@@ -199,25 +209,51 @@ func (a *receiptAudiences) bumps(out []any, x *hit, w receiptWant, commit string
 	return out, x
 }
 
-// encodeReceipt is the header value carrying out: "" when out is empty,
-// a reset past MaxReceipt, when out does not encode or when the JSON
-// holds a line break.
+// encodeReceipt is the header value carrying out, in ASCII: "" when out
+// is empty, a reset past MaxReceipt once escaped, when out does not
+// encode or when the JSON holds a line break.
 func encodeReceipt(out []any) string {
 	if len(out) == 0 {
 		return ""
 	}
 	raw, err := json.Marshal(map[string]any{"b": out})
-	if err != nil || len(raw) > MaxReceipt || strings.ContainsAny(string(raw), "\r\n") {
+	if err != nil {
 		return `{"r":1}`
 	}
-	return string(raw)
+	s := asciiJSON(raw)
+	if len(s) > MaxReceipt || strings.ContainsAny(s, "\r\n") {
+		return `{"r":1}`
+	}
+	return s
+}
+
+// asciiJSON is the JSON raw with every character outside printable ASCII
+// written as a \u escape, a pair of them past U+FFFF: a browser reads a
+// header's bytes one per character, so UTF-8 there would not parse back.
+// Outside its strings JSON is ASCII, and json.Marshal already escapes
+// control characters inside them.
+func asciiJSON(raw []byte) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range string(raw) {
+		if r < utf8.RuneSelf && r != 0x7f {
+			b.WriteRune(r)
+			continue
+		}
+		if r1, r2 := utf16.EncodeRune(r); r1 != utf8.RuneError {
+			fmt.Fprintf(&b, `\u%04x\u%04x`, r1, r2)
+			continue
+		}
+		fmt.Fprintf(&b, `\u%04x`, r)
+	}
+	return b.String()
 }
 
 func (x *hit) orUnkeyed() *hit {
 	if x == nil {
 		x = &hit{}
 	}
-	x.add("", true)
+	x.add(nil, true)
 	return x
 }
 
@@ -225,15 +261,15 @@ func (x *hit) orUnkeyed() *hit {
 // nil when none: the same match deliver makes, against one address.
 func (h *Hub) receiptHit(tnt string, ch *ChannelSpec, p map[string]string, g *group) *hit {
 	var x *hit
-	mark := func(tag string, unkeyed bool) {
+	mark := func(tags []string, unkeyed bool) {
 		if x == nil {
 			x = &hit{}
 		}
-		x.add(tag, unkeyed)
+		x.add(tags, unkeyed)
 	}
 	for _, e := range g.W {
 		if len(h.sourcesOn(ch, e)) > 0 {
-			mark("", true)
+			mark(nil, true)
 		}
 	}
 	for i := range g.C {
@@ -241,7 +277,7 @@ func (h *Hub) receiptHit(tnt string, ch *ChannelSpec, p map[string]string, g *gr
 		key := h.recordKey(c.E)
 		for _, cols := range h.sourcesOn(ch, c.E) {
 			if match, unknown := receiptMatch(c, key, cols, p); match {
-				mark(h.tag(tnt, c.E, c.I), unknown)
+				mark(h.tags(tnt, c.E, c.I), unknown)
 			}
 		}
 	}

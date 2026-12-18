@@ -55,6 +55,8 @@ func (c *fakeConn) Recheck(_ context.Context, addrs []string, _ bool) bool {
 	return <-release
 }
 
+func (c *fakeConn) AdmittedAs(context.Context) bool { return true }
+
 func (c *fakeConn) Close() {
 	c.mu.Lock()
 	c.closed++

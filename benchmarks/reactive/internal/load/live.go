@@ -23,16 +23,18 @@ import (
 //
 //   - the stream joins the channel addresses the page follows
 //     (data-cui-live-ch), at most liveJoinMax of them in liveJoinBytes;
-//   - its ready frame reconciles every region; one beside a running
-//     stream (a rejoin) only the addresses it newly holds, and its first
+//   - its ready frame, a rejoin's beside a running stream included,
+//     reconciles every region, empties what follows a refused address at
+//     once, and drops the answer of a sync read before it; a rejoin's first
 //     live frame retires the old stream;
 //   - a batch frame {"b":[...]} marks the regions following each address,
-//     a row region only when the entry's record tags name it, and a commit
-//     seen already, on the stream or in a write's receipt, applies once;
+//     a row region only when the entry's record tags name it, and each
+//     effect of a commit (its bump of one address, or its patch to one
+//     revision) applies once, on the stream or in a write's receipt;
 //   - a clear frame empties the regions following its addresses at once,
 //     and a sync in flight when it came puts nothing back in them;
-//   - {"r":1}, a skipped event id or a recheck rereads every region, and
-//     a recheck joins the refused addresses again on a new stream;
+//   - {"r":1}, a skipped event id or a recheck rereads every region and
+//     joins the refused addresses again on a new stream;
 //   - one sync is in flight at a time, the next waits liveWindow after the
 //     last one ended, and bumps that land meanwhile ride the next sync;
 //   - a 5xx or 429 retries with a backoff from 250 ms to 10 s; a 413
@@ -77,13 +79,6 @@ type liveRegion struct {
 
 func (r *liveRegion) follows(a string) bool { return slices.Contains(r.chs, a) }
 
-// liveJoin is what a stream asked to join: j, the addresses past the
-// bounds it skipped, and whether it opened beside a running stream.
-type liveJoin struct {
-	j, skip []string
-	rejoin  bool
-}
-
 // liveState is a client's live data state, guarded by client.mu.
 type liveState struct {
 	on      bool
@@ -92,13 +87,13 @@ type liveState struct {
 	// addrs are the addresses the page itself names outside its regions
 	// (a feed, a field), in page order.
 	addrs []string
-	// ready: a stream was admitted and syncs may run. ask: what it asked
-	// for; denied: refused, skipped or cleared; pend: what the newest
-	// stream asks for, until its ready frame.
+	// ready: a stream was admitted and syncs may run. pj: what the newest
+	// stream asked to join; denied: refused or cleared. gen counts the
+	// streams admitted.
 	ready     bool
-	ask       []string
+	pj        []string
 	denied    map[string]bool
-	pend      *liveJoin
+	gen       int
 	rejoining bool
 	last      uint64 // last SSE event id of the current stream
 	// cg counts clears; cut is the clear count at which each address was
@@ -231,17 +226,10 @@ func fitJoin(addrs []string) ([]string, string) {
 
 // joinParam is the query a new stream adds to the bus URL, and notes what
 // it asks for. Called with c.mu held.
-func (c *client) joinParam(rejoin bool) string {
+func (c *client) joinParam() string {
 	l := &c.live
-	a := l.here()
-	j, enc := fitJoin(a)
-	p := &liveJoin{j: j, rejoin: rejoin}
-	for _, x := range a {
-		if !slices.Contains(j, x) {
-			p.skip = append(p.skip, x)
-		}
-	}
-	l.pend = p
+	j, enc := fitJoin(l.here())
+	l.pj = j
 	if enc == "" {
 		return ""
 	}
@@ -277,12 +265,8 @@ func (c *client) setChangeLocked() {
 		return
 	}
 	want, _ := fitJoin(l.here())
-	asked := l.ask
-	if l.pend != nil {
-		asked = l.pend.j
-	}
 	for _, a := range want {
-		if !slices.Contains(asked, a) {
+		if !slices.Contains(l.pj, a) {
 			c.rejoinLocked()
 			return
 		}
@@ -295,7 +279,6 @@ func (c *client) liveFrame(ctx context.Context, data string, id uint64, gen int)
 	var m struct {
 		Ready   int         `json:"ready"`
 		Denied  []string    `json:"denied"`
-		Skipped []string    `json:"skipped"`
 		B       []liveEntry `json:"b"`
 		Clear   []string    `json:"clear"`
 		Recheck int         `json:"recheck"`
@@ -314,7 +297,7 @@ func (c *client) liveFrame(ctx context.Context, data string, id uint64, gen int)
 	}
 	c.lastEvent = time.Now()
 	if l.last > 0 && id > l.last+1 {
-		c.rereadAllLocked()
+		c.redoLocked()
 	}
 	if id > 0 {
 		l.last = id
@@ -323,23 +306,28 @@ func (c *client) liveFrame(ctx context.Context, data string, id uint64, gen int)
 		c.clearLocked(m.Clear)
 	}
 	if m.Ready != 0 {
-		c.readyLocked(ctx, m.Denied, m.Skipped)
+		c.readyLocked(ctx, m.Denied)
 	}
 	if m.R != 0 {
 		l.noteMark(c.lastEvent)
-		c.rereadAllLocked()
 	}
 	if m.B != nil {
 		l.noteMark(c.lastEvent)
 		c.batchLocked(m.B)
 	}
-	if m.Recheck != 0 {
-		c.rereadAllLocked()
-		if len(l.denied) > 0 {
-			c.rejoinLocked()
-		}
+	if m.R != 0 || m.Recheck != 0 {
+		c.redoLocked()
 	}
 	c.kickLocked()
+}
+
+// redoLocked rereads every region and record and joins the refused
+// addresses again: a lost frame or a reset may have hidden a grant.
+func (c *client) redoLocked() {
+	c.rereadAllLocked()
+	if len(c.live.denied) > 0 {
+		c.rejoinLocked()
+	}
 }
 
 // adoptNextLocked lets a rejoined stream's first frame retire the one it replaces.
@@ -354,11 +342,27 @@ func (c *client) adoptNextLocked(gen int) {
 	c.live.last = 0
 }
 
-// liveEntry is one entry of a batch frame or a receipt.
+// liveEntry is one entry of a batch frame or a receipt. P and V are a
+// Send's patch and the revision it makes.
 type liveEntry struct {
 	K string          `json:"k"`
 	X json.RawMessage `json:"x"`
 	R *[]string       `json:"r"`
+	P json.RawMessage `json:"p"`
+	V string          `json:"v"`
+}
+
+// effects names what the entry applies, once per commit: the commit's
+// bump of the address, or its patch to one revision there.
+func (e liveEntry) effects() []string {
+	x := e.commits()
+	for i, id := range x {
+		x[i] = id + " " + e.K
+		if len(e.P) > 0 && string(e.P) != "null" {
+			x[i] += " " + e.V
+		}
+	}
+	return x
 }
 
 // commits reads an entry's commit ids: one id or a list.
@@ -377,54 +381,24 @@ func (e liveEntry) commits() []string {
 	return many
 }
 
-// readyLocked starts a stream: a reconnect reconciles everything at once,
-// whatever the old stream's failed syncs backed off to; a rejoin that ran
-// beside the old stream only the addresses it newly holds.
-func (c *client) readyLocked(ctx context.Context, denied, skipped []string) {
+// readyLocked starts a stream, a rejoin beside a running one included:
+// the old stream may have held a bump it never sent, and the viewer may
+// have changed, so the tab rereads everything at once, whatever failed
+// syncs backed off to, and a sync read before it applies nothing. What
+// the stream refused empties at once.
+func (c *client) readyLocked(ctx context.Context, denied []string) {
 	l := &c.live
-	p := l.pend
-	if p == nil {
-		p = &liveJoin{}
-	}
-	l.pend = nil
-	was := l.heldAddrs()
-	l.ask = p.j
+	l.gen++
 	l.denied = map[string]bool{}
-	for _, list := range [][]string{denied, skipped, p.skip} {
-		for _, a := range list {
-			l.denied[a] = true
-		}
-	}
+	c.clearLocked(denied)
 	l.ready = true
 	if !l.started {
 		l.started = true
 		l.wake = make(chan struct{}, 1)
 		go c.syncLoop(ctx)
 	}
-	if !p.rejoin {
-		l.retry = 0
-		c.rereadAllLocked()
-		return
-	}
-	for _, a := range l.ask {
-		if !l.denied[a] && !was[a] {
-			c.hitLocked(a, nil)
-		}
-	}
-}
-
-// heldAddrs returns the addresses a ready stream asked for and was not denied.
-func (l *liveState) heldAddrs() map[string]bool {
-	was := map[string]bool{}
-	if !l.ready {
-		return was
-	}
-	for _, a := range l.ask {
-		if !l.denied[a] {
-			was[a] = true
-		}
-	}
-	return was
+	l.retry = 0
+	c.rereadAllLocked()
 }
 
 // rereadAllLocked reconciles every region and record the page shows.
@@ -455,7 +429,7 @@ func (c *client) hitLocked(k string, tags *[]string) {
 }
 
 // batchLocked applies a batch frame's entries, or a write's receipt. An
-// entry whose commits all applied already (through the other path) is
+// entry whose effects all applied already (through the other path) is
 // skipped.
 func (c *client) batchLocked(list []liveEntry) {
 	l := &c.live
@@ -468,7 +442,7 @@ func (c *client) batchLocked(list []liveEntry) {
 		l.seenOrder = l.seenOrder[1:]
 	}
 	for _, e := range list {
-		x := e.commits()
+		x := e.effects()
 		if len(x) > 0 && !slices.ContainsFunc(x, func(id string) bool { _, ok := l.seen[id]; return !ok }) {
 			continue
 		}
@@ -557,7 +531,7 @@ func (c *client) liveIDFrame(id uint64, gen int) {
 		return
 	}
 	if l.last > 0 && id > l.last+1 {
-		c.rereadAllLocked()
+		c.redoLocked()
 		c.kickLocked()
 	}
 	l.last = id
@@ -654,6 +628,7 @@ type syncAnswer struct {
 type sentSync struct {
 	all  bool // it was a full resync
 	cg   int  // the clear count when it went out
+	gen  int  // the streams admitted when it went out
 	sent []*liveRegion
 	recs []*liveRec
 	body syncBody
@@ -670,7 +645,7 @@ func (c *client) nextSync() sentSync {
 			want = append(want, r)
 		}
 	}
-	p := sentSync{all: l.all, cg: l.cg, csrf: l.csrf}
+	p := sentSync{all: l.all, cg: l.cg, gen: l.gen, csrf: l.csrf}
 	l.all, l.busy = false, true
 	clear(l.dirty)
 	p.sent = want[:min(len(want), l.lim)]
@@ -709,7 +684,11 @@ func (c *client) sync(ctx context.Context) {
 	if (err == nil || ctx.Err() == nil) && c.syncAnswered(p, status, err) {
 		l.retry = 0
 		l.syncs = append(l.syncs, span{start, at})
-		c.takeAnswer(ans, p, start, at)
+		// A stream admitted since may have another viewer; its own
+		// reread brings what this one would have.
+		if p.gen == l.gen {
+			c.takeAnswer(ans, p, start, at)
+		}
 	}
 	c.kickLocked()
 	doc, onScreen := l.docDue, c.onScreen

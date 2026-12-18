@@ -68,9 +68,14 @@ type Mailbox interface {
 type Conn interface {
 	// Recheck reruns the join of addrs, nil meaning every membership,
 	// as the viewer on ctx, and clears what is now denied. tick marks the
-	// periodic recheck, which may share answers between one user's
-	// streams and may be put off: it reports false when it was.
+	// periodic or reset recheck, which spends the replica's join budget
+	// and may be put off: it reports false when it was.
 	Recheck(ctx context.Context, addrs []string, tick bool) bool
+	// AdmittedAs reports whether ctx runs as the viewer and in the
+	// tenant the stream was admitted as. The stream asks it of each
+	// refreshed request context and closes on false, so a page whose
+	// user or tenant moved reconnects and runs admission again.
+	AdmittedAs(ctx context.Context) bool
 	// Close drops every membership the stream holds.
 	Close()
 }
@@ -80,6 +85,10 @@ type Hooks struct {
 	// Check refuses a stream request whose live query is malformed,
 	// before the stream takes a seat; the stream answers 400.
 	Check func(q url.Values) error
+	// Limit charges the joins a stream request names to client, the
+	// request's ClientKey, after Check and before the stream takes a
+	// seat; an error refuses the request and the stream answers 429.
+	Limit func(client string, q url.Values) error
 	// Admit joins the channels a stream request names, as the viewer on
 	// ctx, after the stream took its seat. It returns the stream's
 	// memberships and the ready frame the stream writes first.

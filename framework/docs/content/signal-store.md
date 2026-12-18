@@ -103,7 +103,9 @@ SSE bus updates it, and a lost frame or a reconnect reads it again. It
 returns an inert `<template>` to put on the page; show the slice with
 its own `Bind`, `BindAttr` or `Computed`. Key `""` feeds the channel's
 bump counter into an `int` or `float64` slice. Feed values arrive as
-untrusted text, so `BindHTML` never renders them as markup. One slice
+untrusted text, so `BindHTML` never renders them as markup: on a page
+where `Feed` fills a slice, the slice's `BindHTML` panics, and a `Feed`
+into a slice `BindHTML` already rendered there panics too. One slice
 takes one channel address per page: a second address panics. See
 [Live data](live-data.md).
 

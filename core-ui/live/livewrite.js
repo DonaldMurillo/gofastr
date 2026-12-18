@@ -68,9 +68,9 @@
     if (r.fly || !r.q.length) return;
     const w = r.fly = r.q.shift();
     let res, d = {};
-    const g = runs();
+    const g = runs(), base = r.n == w.n ? r.v : w.b;
     try {
-      res = await post('/__gofastr/live/m/' + encodeURIComponent(w.m), { e: r.e, id: r.id, field: w.col, value: w.val, v: r.n == w.n ? r.v : w.b, fs: [...r.s.keys()] });
+      res = await post('/__gofastr/live/m/' + encodeURIComponent(w.m), { e: r.e, id: r.id, field: w.col, value: w.val, v: base, fs: [...r.s.keys()] });
       d = await res.json();
     } catch {}
     r.fly = null;
@@ -87,8 +87,11 @@
     // own version: the write may have committed unseen, so the records
     // sync again. So does an ack at an unordered version while a sync
     // ran: that sync's older answer may land after it and look newer.
-    if (!res || res.status >= 500 || ok && !(c && own) || own && !ord(own) && (g & 1 || runs() != g)) reread();
-    slot(r, w.col).err = !ok;
+    const lost = !res || res.status >= 500, s = slot(r, w.col);
+    if (lost || ok && !(c && own) || own && !ord(own) && (g & 1 || runs() != g)) reread();
+    // A write with no answer shows its error until a version past its
+    // base arrives; one that arrived while it flew counts the same.
+    s.err = !ok && !(lost && newer(s.v, base));
     // A trigger clicked again keeps its pending state; a success clears
     // the error a sibling trigger for the same field shows.
     if (!r.q.some((x) => x.t == w.t)) state(w.t, ok ? '' : 'error');

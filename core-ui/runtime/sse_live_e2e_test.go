@@ -68,6 +68,10 @@ func liveHookServer(t *testing.T, body string) (*httptest.Server, *liveStreams) 
 		for {
 			select {
 			case f := <-out:
+				// An empty frame ends the stream, as a dropped connection does.
+				if f == "" {
+					return
+				}
 				fmt.Fprint(w, f)
 				fl.Flush()
 			case <-r.Context().Done():
@@ -176,6 +180,50 @@ func TestLiveSetChangeIsMakeBeforeBreak(t *testing.T) {
 	}
 }
 
+// TestLiveRejoinTakesOverWhenTheOldStreamFails pins the handoff when the
+// old stream fails before the rejoin answers: the rejoin takes over at its
+// first live frame, nothing throws, the status reads connected again, and
+// no reconnect opens another stream beside it.
+func TestLiveRejoinTakesOverWhenTheOldStreamFails(t *testing.T) {
+	srv, ls := liveHookServer(t, `<div data-island="i" data-cui-push></div>`)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
+	waitOpen(t, ls)
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message)));`+liveStub+`window.__gofastr.sseRejoin()`))
+	a := waitOpen(t, ls)
+	ls.send(a, "id: 1\nevent: live\ndata: {\"ready\":1}\n\n")
+	if err := chromedptest.Poll(ctx, `window.__got.join() === '0:live:1'`, 15*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__j = 'J2'; window.__gofastr.sseRejoin()`))
+	b := waitOpen(t, ls)
+	// The old stream drops while the rejoin is still being admitted.
+	ls.send(a, "")
+	if err := chromedptest.Poll(ctx, `window.__gofastr.sseStatus.connected === false`, 15*time.Second); err != nil {
+		t.Fatalf("the old stream's failure went unnoticed: %v", err)
+	}
+	ls.send(b, "id: 1\nevent: live\ndata: {\"ready\":1}\n\n")
+	if err := chromedptest.Poll(ctx, `window.__got.join() === '0:live:1,1:live:1' && window.__gofastr.sseStatus.connected`, 15*time.Second); err != nil {
+		var got string
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.__got.join() + ' ' + window.__errs.join()`, &got))
+		t.Fatalf("the rejoin did not take over: frames and errors %q", got)
+	}
+	// Past the first reconnect delay (1.5 to 3 s): none may fire.
+	time.Sleep(4 * time.Second)
+	var errs string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.__errs.join()`, &errs))
+	if errs != "" {
+		t.Errorf("the handoff threw: %s", errs)
+	}
+	if n := ls.count(); n != 3 {
+		t.Errorf("%d streams opened, want 3: a reconnect ran beside the rejoin that took over", n)
+	}
+	ls.send(b, "id: 2\nevent: live\ndata: {\"b\":[]}\n\n")
+	if err := chromedptest.Poll(ctx, `window.__got.join() === '0:live:1,1:live:1,1:live:2'`, 15*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestLiveChannelsArePushTargetsOnceLiveCanJoin pins that content
 // following a channel keeps the stream open only once core-ui/live can
 // name what it joins, and that the stream closes when the last such
@@ -206,5 +254,35 @@ func TestLiveChannelsArePushTargetsOnceLiveCanJoin(t *testing.T) {
 	}
 	if n := ls.count(); n != 1 {
 		t.Errorf("%d stream connections, want 1", n)
+	}
+}
+
+// TestLiveFailedRejoinTriesTheRejoinAgain pins the retry of a rejoin that
+// fails beside the open stream, as one a relabel or a recheck asks for
+// does: after the retry delay the page opens the rejoin again for what it
+// now follows, and nothing throws.
+func TestLiveFailedRejoinTriesTheRejoinAgain(t *testing.T) {
+	srv, ls := liveHookServer(t, `<div data-island="i" data-cui-push></div>`)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
+	waitOpen(t, ls)
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message)));`+liveStub+`window.__gofastr.sseRejoin()`))
+	a := waitOpen(t, ls)
+	ls.send(a, "id: 1\nevent: live\ndata: {\"ready\":1}\n\n")
+	if err := chromedptest.Poll(ctx, `window.__got.join() === '0:live:1'`, 15*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__j = 'J2'; window.__gofastr.sseRejoin()`))
+	b := waitOpen(t, ls)
+	// The rejoin fails before it answers; the open stream stays.
+	ls.send(b, "")
+	c := waitOpen(t, ls)
+	if ls.js[c] != "J2" {
+		t.Fatalf("the retry asked to join %q, want J2", ls.js[c])
+	}
+	var errs string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.__errs.join()`, &errs))
+	if errs != "" {
+		t.Errorf("the retry threw: %s", errs)
 	}
 }
