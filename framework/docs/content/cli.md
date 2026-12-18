@@ -35,7 +35,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
   - `--no-entity`: alias for `--template=minimal` (omits the sample `posts` entity, auth screens, database wiring, and starter layout).
   - `--db=sqlite|postgres`: pick the database driver for `fullstack` (default `sqlite`).
   - `--module=<path>`: set the Go module path.
-  - `--reinit`: refresh agent onboarding files in an existing project without touching Go code (`--force` overwrites edits).
+  - `--reinit`: refresh agent onboarding files (`.agents/`, `.claude/skills/gofastr-host/SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`) in an existing project without touching Go code; hand-edited files are preserved unless `--force` is passed. When upgrading a `barebones` app to `framework/`, delete `AGENTS.md`, run `gofastr agents init`, then `gofastr init . --reinit` to add the host skill and replace the stock barebones `CLAUDE.md`.
 - **`gofastr new handler <name>`** / **`gofastr new route <path>`**: scaffold a single handler file or print a validated route registration (`--method`, `--path`, `--handler`).
 - **`gofastr new component [slug]`**: list available [component starters](codegen.md#component-starters) or write one Go file in the current package. Use `--dry-run` after the slug to print the source instead.
 - **`gofastr agents init|sync|skill [dir]`**: `init`/`sync` generate or refresh `AGENTS.md` and `.agents/`; `skill` writes the Claude Code host skill (`skill --force` overwrites a hand-edited skill).

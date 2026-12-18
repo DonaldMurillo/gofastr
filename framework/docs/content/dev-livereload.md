@@ -7,7 +7,7 @@ When you run `gofastr dev`, GoFastr watches your source files, rebuilds and rest
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `GOFASTR_DEV` | unset | Set to `1` by `gofastr dev`; activates livereload, dev MCP, and uncached static assets |
-| `GOFASTR_ENV` | unset | `production` acts as a hard kill switch disabling dev features even if `GOFASTR_DEV=1` |
+| `GOFASTR_ENV` | unset | `production`, `prod`, `live`, or `staging` acts as a hard kill switch disabling dev features even if `GOFASTR_DEV=1` |
 | `GOFASTR_DEV_LIVERELOAD` | unset (on) | Set to `0` to disable browser auto-reload while keeping rebuild-on-save |
 | `GOFASTR_DEV_LAYOUT` | unset (on) | Set to `0` to disable the layout overlay script |
 | `GOFASTR_DEV_MCP` | unset (on) | Set to `0` to disable dev-mode `/mcp` auto-mount |
@@ -30,6 +30,6 @@ Under `gofastr dev`, GoFastr mounts `/mcp` automatically with introspection tool
 
 ## Common mistakes
 
-- **Setting `GOFASTR_ENV=production` locally and wondering why livereload stopped:** `production` overrides `GOFASTR_DEV=1`.
+- **Setting `GOFASTR_ENV=production` (or `prod`/`live`/`staging`) locally and wondering why livereload stopped:** those values override `GOFASTR_DEV=1`.
 - **Registering `/__livereload` or adding `/__livereload.js` to `WithExtraScripts` manually:** already wired automatically in dev mode; doing it by hand causes route collisions or duplicate script tags.
 - **Using `GOFASTR_DEV_MCP_EXPOSE=1` on a shared network:** exposes unauthenticated dev MCP tools to anyone who can reach the port.

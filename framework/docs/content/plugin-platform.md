@@ -1,6 +1,6 @@
 # Plugin platform (sandboxed UI plugins)
 
-GoFastr keeps its core browser runtime tiny (~18 KB gzip). Heavy client-side features — rich text editors, diagram canvases, code editors, maps, or third-party UI extensions — live outside the core as sandboxed UI plugins running inside opaque-origin `<iframe>` containers over a versioned `postMessage` bridge.
+GoFastr keeps its core browser runtime tiny (~18 KB gzip). Heavy client-side features — rich text editors, diagram canvases, code editors, or third-party UI extensions — live outside the core as UI plugins. Most run inside opaque-origin sandboxed `<iframe>` containers over a versioned `postMessage` bridge (while a few plugins that require direct host-page capabilities, such as WebGL maps, opt into trusted host-page mounting).
 
 ## Why sandboxed iframes
 
