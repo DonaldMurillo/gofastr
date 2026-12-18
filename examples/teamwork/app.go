@@ -1,7 +1,5 @@
-// Command teamwork is the reference app for scoped headless data: users,
-// teams, projects and issues with no generated CRUD routes, read only
-// through App.Reader under per-team read gates, and written only through
-// transactional, version-checked commands. See README.md.
+// Command teamwork is the reference app for scoped headless data: reads go only through
+// App.Reader under per-team gates, writes only through transactional, versioned commands.
 package main
 
 import (
@@ -24,20 +22,15 @@ import (
 
 const appName = "Teamwork"
 
-// theApp is the running App. The commands and the read layer reach it
-// here; the process builds one App (tests build theirs one at a time).
+// theApp is the one running App; tests build theirs one at a time.
 var theApp *framework.App
 
-// config is what a build needs from its caller.
 type config struct {
 	DB *sql.DB
-	// CSRFKeyPath stores the dev CSRF key, so form tokens survive a
-	// restart. Empty puts it beside the working directory.
+	// CSRFKeyPath keeps the dev CSRF key across restarts; empty means .gofastr/teamwork-csrf.key.
 	CSRFKeyPath string
 }
 
-// build wires the App: entities and gates, the auth battery, the
-// commands, the screens and the UI host.
 func build(cfg config) (*framework.App, error) {
 	app := framework.NewApp(
 		framework.WithConfig(framework.AppConfig{Name: appName}),
@@ -47,9 +40,7 @@ func build(cfg config) (*framework.App, error) {
 	registerEntities(app)
 	registerLive(app)
 
-	// Sign-in is the auth battery's: its user and session tables, its
-	// /auth/login and /auth/logout, its session cookie. The app reads the
-	// signed-in user from the context the session middleware fills.
+	// Sign-in, sessions and /auth/login are the auth battery's.
 	authCfg := auth.AuthConfig{
 		DevMode:      true,
 		UserStore:    auth.NewEntityUserStore(cfg.DB, "auth_users"),
@@ -82,7 +73,6 @@ func build(cfg config) (*framework.App, error) {
 	return app, nil
 }
 
-// routerMounter adapts the App's router to ui.WidgetMounter.
 type routerMounter struct{ r *router.Router }
 
 func (m routerMounter) MountWidget(def *widget.Definition) { widget.Mount(m.r, def) }

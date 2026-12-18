@@ -10,20 +10,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
 
-// Issue states and priorities, in display order.
 var (
 	issueStatuses   = []string{"todo", "in_progress", "done"}
 	issuePriorities = []string{"low", "medium", "high", "urgent"}
 )
 
-// headless turns the generated CRUD routes and MCP tools off: every read
-// goes through App.Reader and every write through a command in commands.go.
+// headless turns the CRUD routes and MCP tools off; reads use App.Reader, writes the commands.
 func headless() *entity.ExposureConfig {
 	off := false
 	return &entity.ExposureConfig{CRUD: &off}
 }
 
-// registerEntities declares the six tables and their read gates.
 func registerEntities(app *framework.App) {
 	//gofastr:allow(GOFASTR1901) headless: CRUD and MCP are off, and reads go through the gates below
 	app.Entity("users", framework.EntityConfig{
@@ -81,8 +78,7 @@ func registerEntities(app *framework.App) {
 		Relations: []entity.Relation{
 			entity.BelongsTo("project", "projects", "project_id"),
 			entity.BelongsTo("assignee", "users", "assignee_id"),
-			// blockers: the issues that block this one; blocking: the
-			// issues this one blocks. Both run through issue_links.
+			// blockers block this issue; blocking are the issues it blocks. Both run through issue_links.
 			entity.ManyToMany("blockers", "issues", "issue_links", "blocked_id", "blocker_id"),
 			entity.ManyToMany("blocking", "issues", "issue_links", "blocker_id", "blocked_id"),
 		},
@@ -101,18 +97,15 @@ func registerEntities(app *framework.App) {
 	registerReadGates(app)
 }
 
-// The visibility rule, as SQL: a user reads the teams they belong to,
-// those teams' members and projects, those projects' issues, and links
-// whose two ends they can both read. Each predicate takes the viewer id
-// as its only argument.
+// The visibility rule: a user reads their teams, those teams' members, projects and issues,
+// and links whose two ends they can read.
 const (
 	myTeamsSQL    = `SELECT tm.team_id FROM team_memberships tm WHERE tm.user_id = $1`
 	myProjectsSQL = `SELECT p.id FROM projects p WHERE p.team_id IN (` + myTeamsSQL + `)`
 	myIssuesSQL   = `SELECT i.id FROM issues i WHERE i.project_id IN (` + myProjectsSQL + `)`
 )
 
-// gates maps each entity to the WHERE clause its reads get and how many
-// times the clause takes the viewer id.
+// gates maps each entity to its read WHERE clause and how many times it takes the viewer id.
 var gates = map[string]struct {
 	where string
 	args  int
@@ -128,9 +121,8 @@ var gates = map[string]struct {
 		`SELECT tm.team_id FROM team_memberships tm WHERE tm.user_id = $2)))`, 2},
 }
 
-// registerReadGates installs the visibility rule as BeforeList and
-// BeforeGet hooks, so a Reader, an include and a relation count all apply
-// it. A read with no viewer on the context matches nothing.
+// registerReadGates installs the rule as BeforeList and BeforeGet hooks, so a Reader, an
+// include and a relation count all apply it; a read with no viewer matches nothing.
 func registerReadGates(app *framework.App) {
 	for name, g := range gates {
 		g := g
@@ -157,9 +149,7 @@ func registerReadGates(app *framework.App) {
 	}
 }
 
-// viewerID is the signed-in user's id from the session middleware's
-// context, or "" for an anonymous request. Identity never comes from the
-// URL or the body.
+// viewerID is the session's user id, "" when anonymous; never from the URL or the body.
 func viewerID(ctx context.Context) string {
 	u, ok := handler.GetUser(ctx)
 	if !ok || u == nil {

@@ -18,10 +18,6 @@ import (
 	ui "github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// --- project header --------------------------------------------------
-
-// projectHeader is the project's summary: the live progress band and the
-// list/board switch.
 func projectHeader(ctx context.Context, p project, board bool) render.HTML {
 	return ui.RecordSummary(ui.RecordSummaryConfig{
 		Eyebrow:      teamName(ctx, p.TeamID),
@@ -35,8 +31,6 @@ func projectHeader(ctx context.Context, p project, board bool) render.HTML {
 	})
 }
 
-// progressRegion renders the project's done/total band and its blocked
-// count, read as the viewer.
 func progressRegion(ctx context.Context, p live.Params) (render.HTML, error) {
 	r := readsFor(ctx)
 	if _, err := r.project(p["project_id"]); err != nil {
@@ -73,10 +67,7 @@ func teamName(ctx context.Context, teamID string) string {
 	return str(row["name"])
 }
 
-// --- issue list ------------------------------------------------------
-
-// IssueListScreen is the project's issue list: saved views and search in
-// the query string, filtered and paged in SQL.
+// IssueListScreen keeps views and search in the query string, filtered and paged in SQL.
 type IssueListScreen struct {
 	component.ContextOnly
 	p project
@@ -101,8 +92,7 @@ func (s *IssueListScreen) RenderCtx(ctx context.Context) render.HTML {
 		next.View, next.Page = view.Key, 1
 		strip = append(strip, ui.SegmentLink{Text: view.Label, Href: hrefWith(projectPath(s.p.ID), next.query()), Current: view.Key == v.View})
 	}
-	// The region's params are the page's query, so a sync renders the
-	// same view, search and page the reader is on.
+	// The region's params are the page's query, so a sync renders the same view and page.
 	params := live.Params{"project_id": s.p.ID, "view": v.View, "q": v.Q, "p": strconv.Itoa(v.Page)}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween},
@@ -113,7 +103,6 @@ func (s *IssueListScreen) RenderCtx(ctx context.Context) render.HTML {
 	)
 }
 
-// issueListRegion renders one page of the list.
 func issueListRegion(ctx context.Context, p live.Params) (render.HTML, error) {
 	v := parseListView(url.Values{"view": {p["view"]}, "q": {p["q"]}, "p": {p["p"]}})
 	r := readsFor(ctx)
@@ -148,7 +137,6 @@ func issueListRegion(ctx context.Context, p live.Params) (render.HTML, error) {
 	), nil
 }
 
-// issueFacts is the badge row of a list row.
 func issueFacts(ctx context.Context, it issue, people map[string]person) render.HTML {
 	parts := []render.HTML{statusLive.Render(ctx, it.Row), priorityLive.Render(ctx, it.Row)}
 	if a, ok := people[it.AssigneeID]; ok {
@@ -158,9 +146,7 @@ func issueFacts(ctx context.Context, it issue, people map[string]person) render.
 	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, parts...)
 }
 
-// blockedIndicator says how many open issues the viewer can read block
-// this one. The count comes from Reader.CountRelated, so a blocker in a
-// project the viewer cannot see is never counted or named.
+// blockedIndicator counts through Reader.CountRelated, so an unreadable blocker never shows.
 func blockedIndicator(it issue) render.HTML {
 	if it.Blockers == 0 {
 		return ""
@@ -180,9 +166,7 @@ func priorityBadge(priority string) render.HTML {
 	return ui.StatusBadge(ui.StatusBadgeConfig{Label: priorityLabel(priority), Variant: priorityVariant(priority), Dot: true})
 }
 
-// propertyControl shows one property of an issue as a live field and
-// offers its other values in a dropdown. Each value is a Field.Option
-// button: an optimistic write with script, a plain form post without.
+// Each option is a Field.Option: an optimistic write with script, a form post without.
 func propertyControl(ctx context.Context, it issue, field string) render.HTML {
 	f, m, values, labelOf, name := priorityLive, priorityMutation, issuePriorities, priorityLabel, "Priority"
 	if field == "status" {
@@ -210,9 +194,6 @@ func propertyControl(ctx context.Context, it issue, field string) render.HTML {
 	)
 }
 
-// --- board -----------------------------------------------------------
-
-// BoardScreen is the project's board: one sortable column per status.
 type BoardScreen struct {
 	component.ContextOnly
 	p project
@@ -232,7 +213,6 @@ func (s *BoardScreen) RenderCtx(ctx context.Context) render.HTML {
 	return boardLive.Render(ctx, live.Params{"project_id": s.p.ID})
 }
 
-// boardRegion renders the three columns.
 func boardRegion(ctx context.Context, params live.Params) (render.HTML, error) {
 	r := readsFor(ctx)
 	p, err := r.project(params["project_id"])
@@ -300,10 +280,7 @@ func assigneeName(people map[string]person, it issue) render.HTML {
 	return ""
 }
 
-// --- issue detail ----------------------------------------------------
-
-// IssueScreen is one issue: a full page on a direct load, a drawer over
-// the list or the board on an in-app navigation.
+// IssueScreen is a full page on a direct load and a drawer on an in-app navigation.
 type IssueScreen struct {
 	component.ContextOnly
 	p     project
@@ -351,8 +328,6 @@ func (s *IssueScreen) RenderCtx(ctx context.Context) render.HTML {
 	)
 }
 
-// issueDetailRegion renders the issue's properties and its links, read
-// as the viewer.
 func issueDetailRegion(ctx context.Context, p live.Params) (render.HTML, error) {
 	r := readsFor(ctx)
 	pr, err := r.project(p["project_id"])
@@ -374,8 +349,7 @@ func issueDetailRegion(ctx context.Context, p live.Params) (render.HTML, error) 
 	if a, ok := people[it.AssigneeID]; ok {
 		assignee = render.Text(a.Name)
 	}
-	// The section scopes PageHeader's <header>: in a drawer, outside
-	// <main>, it would otherwise read as a second banner landmark.
+	// The section scopes PageHeader's <header>, which in a drawer would be a second banner.
 	return ui.Section(ui.SectionConfig{Label: issueKey(pr, it), Compact: true}, ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 		ui.PageHeader(ui.PageHeaderConfig{Eyebrow: issueKey(pr, it), Title: it.Title, Compact: true, HeadingLevel: 2}),
 		ui.DetailList(ui.DetailListConfig{Inline: true, Items: []ui.DetailItem{
@@ -388,8 +362,7 @@ func issueDetailRegion(ctx context.Context, p live.Params) (render.HTML, error) 
 	)), nil
 }
 
-// linkedIssues lists related issues the viewer can read; a link to an
-// issue in another project goes to that project's page for it.
+// A link to an issue in another project goes to that project's page for it.
 func linkedIssues(ctx context.Context, heading, empty string, rows []issue) render.HTML {
 	if len(rows) == 0 {
 		return ui.Section(ui.SectionConfig{Heading: heading, Compact: true}, ui.Muted(render.Text(empty)))
@@ -404,10 +377,6 @@ func linkedIssues(ctx context.Context, heading, empty string, rows []issue) rend
 	return ui.Section(ui.SectionConfig{Heading: heading, Compact: true}, ui.Stack(ui.StackConfig{Gap: ui.GapXS}, links...))
 }
 
-// --- shared ----------------------------------------------------------
-
-// blockedCount counts the project's open issues that have an open blocker
-// the viewer can read, in SQL.
 func (r reads) blockedCount(projectID string) (int, error) {
 	rd, err := r.reader("issues")
 	if err != nil {
@@ -421,7 +390,6 @@ func (r reads) blockedCount(projectID string) (int, error) {
 
 func issueKey(p project, it issue) string { return fmt.Sprintf("%s-%d", p.Key, it.Number) }
 
-// noticeCallout explains a form post that lost a version race.
 func noticeCallout(q url.Values) render.HTML {
 	if q.Get("notice") != "conflict" {
 		return ""
