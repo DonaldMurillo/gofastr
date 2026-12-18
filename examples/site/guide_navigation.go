@@ -221,7 +221,7 @@ var navigationGuides = map[string]componentGuide{
 	},
 	"backtotop": {
 		Use:     "Offer a floating return-to-top anchor on long pages that stays hidden until the reader scrolls past ThresholdPx.",
-		Notes:   "Renders a semantic <a> with href=\"#top\" (or href=\"#<ScrollTarget>\", fragment-escaped, when ScrollTarget is set) so it degrades without script. Defaults: Position BackToTopBottomRight, ThresholdPx 400, Smooth BackToTopSmooth, Size BackToTopMD, Variant BackToTopPrimary, and localized 'Back to top' aria-label. Set ScrollTarget to an element ID (with or without '#') to scroll to and focus a specific landmark instead of the top of the document, or Smooth: BackToTopInstant to disable smooth scrolling.",
+		Notes:   "Renders a semantic <a> with href=\"#top\" (or href=\"#<ScrollTarget>\", fragment-escaped, when ScrollTarget is set) so it degrades without script. Defaults: Position BackToTopBottomRight, ThresholdPx 400, Smooth BackToTopSmooth, Size BackToTopMD, Variant BackToTopPrimary, and localized 'Back to top' aria-label. Set ScrollTarget to an element ID (with or without '#') to scroll to a specific landmark instead of the top of the document, or Smooth: BackToTopInstant to disable smooth scrolling.",
 		Symbols: []string{"BackToTop", "BackToTopConfig", "BackToTopPosition", "BackToTopVariant"},
 		Related: []string{"skiplink", "toc", "anchoredrail"},
 		Examples: []componentExample{

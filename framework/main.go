@@ -381,6 +381,9 @@ func (a *App) generateMigration(g generateArgs) (string, error) {
 		return "", err
 	}
 	if a.stopRequestedNow() {
+		if path == "" {
+			return "", errStoppedBeforeWritten
+		}
 		return "", fmt.Errorf("stopped while the migration was written to %q", path)
 	}
 	return path, nil

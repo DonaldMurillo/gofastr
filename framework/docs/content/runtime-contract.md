@@ -103,7 +103,7 @@ own test suites.
 | `fui-*`, `data-fui-*`, `--fui-*` | the rest of `framework/`: `framework/ui` (classes, its own modules), `framework/uihost`, `framework/pluginhost` | framework code and app sheets; never the kernel or headless | `fui-notification`, `data-fui-lightbox`, `data-fui-plugin`, `data-fui-page-loading`, `--fui-button-bg` |
 | a plugin's own prefix | the plugin repository | the plugin | `gofastr-plugins` names its attributes after itself, not `data-fui-plugin*` |
 
-What this rules out, each a shape that shipped before v0.87.0: a
+What this rules out: a
 kernel module that names a kit class (`fui-notification__title`,
 `fui-field__error`, `fui-copied`), a headless module that mounts a kit
 container (`fui-toast-stack-auto`), and a kit class an app's owned
@@ -418,8 +418,8 @@ DEL, non-ASCII bytes and literal percent signs. Decode it once with
 runtime makes (the click's partial fetch, the envelope navigator,
 prefetch, intercepted overlays) names the markup generation its kernel
 reads in `X-Gofastr-Markup` (`window.__gofastr._markup`,
-`runtime.MarkupVersion` in Go: 2 is the `data-cui-*` spelling, 1 the
-`data-fui-*` one through v0.86). A tab opened before a deploy keeps its
+`runtime.MarkupVersion` in Go: generation 2 is the current `data-cui-*`
+spelling). A tab opened before a deploy keeps its
 runtime, and markup that kernel cannot read leaves every interactive
 marker dead: a `data-cui-rpc` form submits as a native GET with its
 fields in the URL. When a browser script fetch (`Sec-Fetch-Mode` of

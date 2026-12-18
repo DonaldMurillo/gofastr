@@ -66,7 +66,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Rate limiting](rate-limit.md) and [Idempotency](idempotency.md): abuse protection and safe mutation retries.
 - [Audit log](audit-log.md), [Server logs](log.md), and [Observability](observability.md): audit trails, JSON logs, and metrics.
 - [Health checks](health-checks.md) and [First-run setup](first-run.md): probes and initial-boot onboarding.
-- [Deployment](deploy.md), [Scaling](scaling.md), and [Backups](backups.md): single-binary deploys, multi-replica fanout, and backups.
+- [Deployment](deploy.md) and [Scaling](scaling.md): single-binary deploys and multi-replica fanout.
 - [Local network](local-network.md): serve an app to phones and laptops on a home or office network, with a `.local` name (`battery/mdns`) and HTTPS from a local certificate authority (`TLSConfig.LocalCA`).
 - [Data export & erasure](data-export.md): user data portability and deletion helpers.
 - [Project settings](settings.md), [Env / .env](dotenv.md), and [Worktree isolation](isolation.md): local config and parallel agent worktrees.
@@ -108,4 +108,4 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Desktop host (experimental)](desktop.md), [OS service host (experimental)](service.md), and [On-disk telemetry (experimental)](telemetry.md).
 - [Core packages](core-packages.md): standalone `core/` utilities without dedicated guides.
 - [Compute workers](compute.md), [Dev livereload](dev-livereload.md), [Runtime minification](runtime-minification.md), [Unmounting packages](unmount.md), and [Auditing deps](audit-deps.md).
-- [Benchmarks](benchmarks.md), [Performance results](perf-results.md), release notes ([v0.87](release-0-87.md), [v0.86](release-0-86.md)), and the [Roadmap](../../../ROADMAP.md).
+- [Benchmarks](benchmarks.md), [Performance results](perf-results.md), and the [Roadmap](../../../ROADMAP.md).

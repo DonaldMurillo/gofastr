@@ -2,8 +2,6 @@
 
 Your app's **Go module dependency** (`go.mod`) and the **`gofastr` CLI binary** version independently — keep both on the same release when upgrading.
 
-> Crossing `v0.87.0`? Read [What changed in v0.87.0](release-0-87.md) first. Crossing `v0.86.0`? Read [What changed in v0.86.0](release-0-86.md) first.
-
 ## Guided upgrades (`gofastr upgrade`)
 
 The CLI embeds a release-by-release migration registry that scans your codebase, YAML configs, stylesheets, and HTML attributes for breaking changes and prints exact `file:line` fix instructions:
@@ -35,7 +33,7 @@ Notes on `gofastr upgrade`:
    go mod tidy
    ```
 4. Verify the resolved version (MVS may select a higher version): `go list -m github.com/DonaldMurillo/gofastr`
-5. Refresh the battery table in `AGENTS.md` (and the host skill) if your project uses coding-agent onboarding: `gofastr agents sync` (or `gofastr init . --reinit`).
+5. Refresh coding-agent onboarding if your project uses it: `gofastr agents sync` updates only the battery table in `AGENTS.md`, while `gofastr init . --reinit` also refreshes the host skill and `CLAUDE.md` (preserving an edited `CLAUDE.md` or header-less skill unless `--force` is passed). To replace an older `AGENTS.md` preamble from a prior layout, delete `AGENTS.md`, run `gofastr agents init` and `gofastr init . --reinit`, and remove any old `DESIGN.md` or `.agents/` folder by hand.
 6. Build, test, and review `go.mod` / `go.sum`: `go build ./... && go test ./...`
 
 ## Locale calendars
