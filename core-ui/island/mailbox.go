@@ -11,7 +11,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
-// Bounds on what one connection's mailbox holds between flushes.
 const (
 	maxIslandSlots   = 64      // distinct island ids pending; a further id is dropped and counted
 	maxPendingBytes  = 1 << 20 // island payload bytes pending
@@ -32,10 +31,6 @@ type eventFrame struct {
 	event, data string
 }
 
-// tier is where queued work stands with the stream's checks. An address
-// queues at most one item per tier, in this order, so the work a check
-// reviewed goes out when it ends while work that came during it waits
-// for the next check.
 type tier uint8
 
 const (
@@ -44,7 +39,6 @@ const (
 	tierWait               // waits for a check that has not started
 )
 
-// liveItem is the work pending for one address in one tier.
 type liveItem struct {
 	gen      uint64
 	tier     tier
@@ -63,7 +57,6 @@ type patchRef struct {
 	raw               []byte
 }
 
-// liveCheck is a recheck the stream was asked for.
 type liveCheck struct {
 	all      bool
 	addrs    map[string]bool
@@ -95,10 +88,6 @@ func (c *liveCheck) merge(o *liveCheck) {
 	c.gated = c.gated || o.gated
 }
 
-// mailbox is one SSE connection's pending frames: island HTML keeps the
-// latest per island id and goes out at once; live work keeps, per channel
-// address, the bumps and value patches it owes and goes out on the
-// adaptive window. The connection's writer drains it.
 type mailbox struct {
 	mu   sync.Mutex
 	wake chan struct{} // capacity 1; the writer waits on it
@@ -153,8 +142,6 @@ func (mb *mailbox) countDrop() {
 	}
 }
 
-// island keeps html as the latest content of island id. A new id past the
-// slot or byte bound is dropped and counted.
 func (mb *mailbox) island(id, html string) {
 	mb.mu.Lock()
 	old, held := mb.islands[id]
@@ -176,7 +163,6 @@ func (mb *mailbox) island(id, html string) {
 	mb.signal()
 }
 
-// Join makes the mailbox accept work for each address at its generation.
 func (mb *mailbox) Join(gens map[string]uint64) {
 	mb.mu.Lock()
 	for a, g := range gens {
@@ -185,7 +171,6 @@ func (mb *mailbox) Join(gens map[string]uint64) {
 	mb.mu.Unlock()
 }
 
-// Bump queues b when its address is held at its generation.
 func (mb *mailbox) Bump(b liveseam.Bump) {
 	mb.mu.Lock()
 	defer mb.signal()
@@ -227,13 +212,8 @@ func (mb *mailbox) Bump(b liveseam.Bump) {
 	}
 }
 
-// itemHeader is the bytes an item of addr counts before any work.
 func itemHeader(addr string) int { return len(addr) + 16 }
 
-// itemLocked is the item b's work in tier t joins: free work joins the
-// address's free item, other work its newest item when that is in t or
-// a later tier, else a new item goes in tier order; nil when b would be
-// past maxLiveAddrs. Work of an older generation is dropped.
 func (mb *mailbox) itemLocked(b liveseam.Bump, t tier) *liveItem {
 	q := mb.items[b.Addr]
 	if len(q) > 0 && q[0].gen != b.Gen {
@@ -261,11 +241,6 @@ func (mb *mailbox) itemLocked(b liveseam.Bump, t tier) *liveItem {
 	return it
 }
 
-// arrivalTierLocked is the tier new work for b's address lands in: wait
-// when a check that has not started must see it first, review when the
-// running check covers the address, else free. Where only a reset check
-// the budget put off covers the address, the work goes ahead, free (see
-// aheadOf).
 func (mb *mailbox) arrivalTierLocked(b liveseam.Bump) (t tier, ahead bool) {
 	a := b.Addr
 	switch {
@@ -281,10 +256,6 @@ func (mb *mailbox) arrivalTierLocked(b liveseam.Bump) (t tier, ahead bool) {
 	return tierFree, false
 }
 
-// gatedLocked reports whether a's only checks are a reset check the
-// budget put off, waiting for its retry, asked for again or running
-// again, with at most the periodic check merged in: no explicit check
-// covers a.
 func (mb *mailbox) gatedLocked(a string) bool {
 	gated := false
 	for _, c := range []*liveCheck{&mb.want, mb.checking} {
@@ -299,10 +270,6 @@ func (mb *mailbox) gatedLocked(a string) bool {
 	return gated || d != nil && d.gated && d.covers(a)
 }
 
-// aheadOf is b as it goes ahead of a put-off check: a plain bump names
-// no record, and a value patch becomes a quiet bump that carries none of
-// its data and names no record, so the page reads the value again
-// through the sync, whose joins gate it, and counts no bump.
 func aheadOf(b liveseam.Bump) (_ liveseam.Bump, quiet bool) {
 	if b.Patch == nil {
 		b.Tags = nil
@@ -311,8 +278,6 @@ func aheadOf(b liveseam.Bump) (_ liveseam.Bump, quiet bool) {
 	return liveseam.Bump{Addr: b.Addr, Gen: b.Gen, Commit: b.Commit, Tags: []string{}}, true
 }
 
-// quietBump folds the quiet bump of b into it and returns the bytes it
-// added. The entry stays quiet only while every bump in it is.
 func (it *liveItem) quietBump(b liveseam.Bump) int {
 	quiet := !it.bumped || it.quiet
 	grow := it.bump(b)
@@ -320,7 +285,6 @@ func (it *liveItem) quietBump(b liveseam.Bump) int {
 	return grow
 }
 
-// bump folds a plain bump into it and returns the bytes it added.
 func (it *liveItem) bump(b liveseam.Bump) int {
 	it.bumped, it.quiet = true, false
 	grow := 0
@@ -337,8 +301,6 @@ func (it *liveItem) bump(b liveseam.Bump) int {
 	return grow
 }
 
-// addCommit names commit unless the item names none, and past
-// maxCommitsPerKey makes it name none. It returns the bytes it added.
 func (it *liveItem) addCommit(commit string) int {
 	switch {
 	case it.over || slices.Contains(it.commits, commit):
@@ -351,8 +313,6 @@ func (it *liveItem) addCommit(commit string) int {
 	return len(commit) + 3
 }
 
-// addTags names tags unless the item names no record, and past
-// maxTagsPerKey makes it name none. It returns the bytes it added.
 func (it *liveItem) addTags(tags []string) int {
 	if it.unkeyed {
 		return 0
@@ -371,7 +331,6 @@ func (it *liveItem) addTags(tags []string) int {
 	return grow
 }
 
-// absorb folds o, which came after it, into it.
 func (it *liveItem) absorb(o *liveItem) {
 	it.patches = append(it.patches, o.patches...)
 	switch {
@@ -394,9 +353,7 @@ func (it *liveItem) absorb(o *liveItem) {
 	}
 }
 
-// moveLocked moves the items of every address covers names to the tier
-// move gives, merging neighbours that end in one tier. move must keep
-// the tier order.
+// move must keep the tier order.
 func (mb *mailbox) moveLocked(covers func(string) bool, move func(tier) tier) {
 	for a, q := range mb.items {
 		if !covers(a) {
@@ -409,8 +366,6 @@ func (mb *mailbox) moveLocked(covers func(string) bool, move func(tier) tier) {
 	}
 }
 
-// settledLocked merges each item of a's queue q into the one before it
-// when both are in one tier.
 func (mb *mailbox) settledLocked(a string, q []*liveItem) []*liveItem {
 	out := q[:1]
 	for _, it := range q[1:] {
@@ -450,7 +405,6 @@ func holdReviewed(t tier) tier {
 	return t
 }
 
-// Clear forgets addrs, drops their work and owes a clear frame.
 func (mb *mailbox) Clear(addrs []string) {
 	if len(addrs) == 0 {
 		return
@@ -485,11 +439,6 @@ func (mb *mailbox) forgetLocked(a string) {
 	delete(mb.items, a)
 }
 
-// Check asks for a recheck of addrs, nil meaning all, then a frame. A
-// reset check spends the replica's join budget like the periodic one, so
-// a gap that reaches every stream is staggered. It is an explicit check,
-// such as a revocation: work of those addresses a check already reviewed
-// waits for it again.
 func (mb *mailbox) Check(addrs []string, then liveseam.Then) {
 	mb.mu.Lock()
 	tick := then == liveseam.ThenReset && (mb.want.empty() || mb.want.tick)
@@ -508,12 +457,8 @@ func (mb *mailbox) Check(addrs []string, then liveseam.Then) {
 	mb.signal()
 }
 
-// tickCheck asks for the periodic recheck of every address, and takes
-// back a check the join budget put off.
 func (mb *mailbox) tickCheck() { mb.fullCheck(true) }
 
-// retryCheck takes back a check the join budget put off, to spend the
-// budget again.
 func (mb *mailbox) retryCheck() { mb.fullCheck(false) }
 
 func (mb *mailbox) fullCheck(periodic bool) {
@@ -554,9 +499,6 @@ func (mb *mailbox) wantLocked(addrs []string, then liveseam.Then, tick bool) {
 	}
 }
 
-// startCheck takes the check the stream owes, nil when none is owed or
-// one is under way. The work waiting on the addresses it covers is what
-// it reviews; work that comes while it runs waits for the next check.
 func (mb *mailbox) startCheck() *liveCheck {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
@@ -570,12 +512,6 @@ func (mb *mailbox) startCheck() *liveCheck {
 	return &c
 }
 
-// checked ends the check under way: the work it reviewed may go and the
-// frames it owes are queued. It reports whether it was the periodic
-// check, done, so the next one is due, and whether the join budget put
-// it off (done false), so it runs again after the short wait. A reset
-// check put off sends its reset frame now; until the check runs, the
-// work of its addresses goes ahead of it (aheadOf).
 func (mb *mailbox) checked(done bool) (periodic, putOff bool) {
 	mb.mu.Lock()
 	if c := mb.checking; c != nil {
@@ -602,10 +538,6 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 	return c.periodic, false
 }
 
-// putOffLocked keeps c, which the join budget put off, for the retry. A
-// reset c owes its frame now, and the page rereads through the sync,
-// whose joins gate what it returns; the retry then owes no second reset.
-// Until a check of c's addresses runs, their work goes ahead (aheadOf).
 func (mb *mailbox) putOffLocked(c *liveCheck) {
 	if mb.deferred == nil {
 		mb.deferred = &liveCheck{}
@@ -626,7 +558,6 @@ func (mb *mailbox) putOffLocked(c *liveCheck) {
 	}
 }
 
-// Reset drops every queued item and owes one reset frame.
 func (mb *mailbox) Reset() {
 	mb.mu.Lock()
 	mb.resetLocked()
@@ -641,9 +572,6 @@ func (mb *mailbox) resetLocked() {
 	mb.liveBytes, mb.patches = 0, 0
 }
 
-// delay is how long the writer waits before draining, zero to drain now:
-// island HTML, clears, resets and recheck frames go at once, live bumps
-// wait out the window.
 func (mb *mailbox) delay() time.Duration {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
@@ -656,7 +584,6 @@ func (mb *mailbox) delay() time.Duration {
 	return mb.pace.wait(mb.now())
 }
 
-// readyLocked reports whether some live work may go now.
 func (mb *mailbox) readyLocked() bool {
 	for _, a := range mb.order {
 		if q := mb.items[a]; len(q) > 0 && q[0].tier == tierFree {
@@ -666,9 +593,6 @@ func (mb *mailbox) readyLocked() bool {
 	return false
 }
 
-// drain takes every frame that may go, in send order: clears, then a
-// reset or the batch of bumps, then a recheck, then island HTML in
-// first-arrival order. Work for an address a check holds stays.
 func (mb *mailbox) drain() []eventFrame {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
@@ -702,8 +626,6 @@ func (mb *mailbox) drain() []eventFrame {
 	return out
 }
 
-// batchLocked writes the batch frame of every address whose work may go
-// and removes that work.
 func (mb *mailbox) batchLocked() (string, int) {
 	var b strings.Builder
 	n := 0
@@ -731,9 +653,7 @@ func (mb *mailbox) batchLocked() (string, int) {
 	return b.String(), n
 }
 
-// takeFreeLocked removes and returns a's free item, nil when it has none,
-// and reports whether a still has work queued. Work of a generation the
-// stream moved past is dropped. It leaves mb.order to the caller.
+// takeFreeLocked leaves mb.order to the caller.
 func (mb *mailbox) takeFreeLocked(a string) (*liveItem, bool) {
 	q := mb.items[a]
 	switch {
@@ -756,8 +676,6 @@ func (mb *mailbox) takeFreeLocked(a string) (*liveItem, bool) {
 	return it, true
 }
 
-// writeItem writes one address's entries: the plain bump, then each
-// value patch in the order it was sent.
 func writeItem(b *strings.Builder, a string, it *liveItem, comma bool) {
 	key := jsonQuote(a)
 	if it.bumped || len(it.patches) == 0 {
@@ -800,8 +718,7 @@ func writeCommits(b *strings.Builder, commits []string, over bool) {
 	}
 }
 
-// jsonQuote is s as a JSON string. strconv.Quote is not: it writes
-// invalid UTF-8 as \x escapes JSON has no reading for.
+// strconv.Quote would write invalid UTF-8 as \x escapes JSON cannot read.
 func jsonQuote(s string) string {
 	raw, _ := json.Marshal(s)
 	return string(raw)
@@ -820,9 +737,6 @@ func jsonStrings(s []string) string {
 	return b.String()
 }
 
-// pacer decides when a connection's writer drains: at once after an idle
-// period, then after a window that grows from min to max while frames keep
-// coming and shrinks when they slow down.
 type pacer struct {
 	min, max time.Duration
 	window   time.Duration
@@ -839,10 +753,6 @@ func (p *pacer) wait(now time.Time) time.Duration {
 	return 0
 }
 
-// flushed sizes the next window after a live frame carrying keys
-// addresses: back to the minimum after an idle gap of twice the maximum,
-// halved when frames came slower than the window, otherwise grown by
-// half plus a step per batch of coalesced addresses.
 func (p *pacer) flushed(now time.Time, keys int) {
 	gap := now.Sub(p.last)
 	switch {

@@ -149,9 +149,7 @@ type Manager struct {
 	presenceWG        sync.WaitGroup
 }
 
-// DroppedUpdates returns the cumulative number of island updates a stream's mailbox dropped: a new
-// island id past its 64 pending ids or its 1 MiB byte budget. A pending island id keeps only its
-// latest HTML, which is not counted as a drop.
+// DroppedUpdates returns how many island updates the mailboxes dropped past a slot or byte bound.
 func (m *Manager) DroppedUpdates() int64 { return m.dropped.Load() }
 
 // SetOnPresenceChange installs the roster-change callback.
@@ -225,9 +223,7 @@ func (m *Manager) Subscribe(sessionID string) (<-chan IslandUpdate, func()) {
 	return ch, cancel
 }
 
-// subscribeChan adapts a connection's mailbox to the channel the public
-// Subscribe and ConnectSession return: one goroutine per subscription
-// moves island updates from the mailbox to the channel until cancel.
+// subscribeChan feeds the public channel from the mailbox, one goroutine per subscription.
 func (m *Manager) subscribeChan(sessionID, peer string) (<-chan IslandUpdate, func(), error) {
 	mb, cancel, err := m.connect(sessionID, peer)
 	if err != nil {
@@ -246,7 +242,6 @@ func (m *Manager) subscribeChan(sessionID, peer string) (<-chan IslandUpdate, fu
 	return ch, stop, nil
 }
 
-// pumpIslands moves the island updates mb holds to ch until done.
 func pumpIslands(mb *mailbox, ch chan<- IslandUpdate, done <-chan struct{}) {
 	for {
 		select {
@@ -308,8 +303,6 @@ func (m *Manager) connect(sessionID, peer string) (*mailbox, func(), error) {
 	return mb, cancel, nil
 }
 
-// streamCapLocked refuses a stream past the per-session, per-peer or
-// global cap. entry is the session's current entry, or nil.
 func (m *Manager) streamCapLocked(entry *streamEntry, peer string) error {
 	if m.caps.perSession > 0 && entry != nil && len(entry.subs) >= m.caps.perSession {
 		return ErrSessionStreamLimit
@@ -323,8 +316,6 @@ func (m *Manager) streamCapLocked(entry *streamEntry, peer string) error {
 	return nil
 }
 
-// disconnect removes subscription id from the session's stream and the
-// counts it held.
 func (m *Manager) disconnect(sessionID, peer string, id uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -461,8 +452,6 @@ func (m *Manager) attachFanout(f fanout.Fanout) (func(context.Context) error, er
 	return func(ctx context.Context) error { return m.detachFanout(ctx, l) }, nil
 }
 
-// fanoutLink is one attached fanout: its publish queues and the
-// subscriptions to cancel on detach.
 type fanoutLink struct {
 	f                        fanout.Fanout
 	nodeID                   string
@@ -489,7 +478,6 @@ func (l *fanoutLink) cancelAll() {
 	}
 }
 
-// claimFanout installs l, or reports false when a fanout is attached.
 func (m *Manager) claimFanout(l *fanoutLink) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -508,7 +496,6 @@ func (m *Manager) claimFanout(l *fanoutLink) bool {
 	return true
 }
 
-// releaseFanout undoes claimFanout after a subscribe failed.
 func (m *Manager) releaseFanout() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -546,8 +533,6 @@ func (m *Manager) onPresenceFanout(nodeID string) func([]byte) {
 	}
 }
 
-// detachFanout stops l: subscriptions first, then each queue once the
-// work that feeds it has finished.
 func (m *Manager) detachFanout(ctx context.Context, l *fanoutLink) error {
 	l.cancelAll()
 	m.mu.Lock()
@@ -569,8 +554,6 @@ func (m *Manager) detachFanout(ctx context.Context, l *fanoutLink) error {
 	return nil
 }
 
-// forgetRemoteRosters drops the other replicas' presence and tells the
-// roster callback which topics that changed.
 func (m *Manager) forgetRemoteRosters() {
 	m.mu.Lock()
 	topics := slices.Sorted(maps.Keys(m.remoteRosters))

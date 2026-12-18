@@ -1,18 +1,5 @@
-// Package live registers the browser modules for live data. A program
-// that serves live regions, fields, values or write triggers imports it
-// for the registrations alone:
-//
-//   - `live` follows the channels the page's content names on the SSE
-//     bus and syncs with the server (live.js);
-//   - `live-region` swaps fresh HTML into data-cui-live regions
-//     (liveregion.js);
-//   - `live-field` keeps data-cui-live-field values fresh (livefield.js);
-//   - `live-value` fills store slices from channel values a Feed wires
-//     (livevalue.js);
-//   - `live-write` runs the optimistic writes data-cui-live-m triggers
-//     start (livewrite.js), through live-field's record store.
-//
-// Each requires `live`, and `live` requires `sse`.
+// Package live registers the browser modules for live data: live, live-region, live-field,
+// live-value and live-write. A program serving live content imports it for the registrations.
 package live
 
 import (
@@ -23,7 +10,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
-// What live-write reads out in #cui-live-status when a write fails.
 var (
 	sayWriteFailed   = i18n.Define("live.write_failed", "Could not save that change.")
 	sayWriteConflict = i18n.Define("live.write_conflict", "Not saved: someone else changed this first.")
