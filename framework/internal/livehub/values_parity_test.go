@@ -13,8 +13,13 @@ import (
 // TestValueShapeParity runs one table of JSON shapes through checkShape
 // and the live-value module's shape check (core-ui/live/livevalue.js)
 // under Node, and requires each to give the answer the table holds.
+// Without Node it skips on a developer machine and fails on CI, as
+// pgtest does for Postgres, so the twin is never left unchecked there.
 func TestValueShapeParity(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
+		if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatal("CI runs this package without Node.js, so the browser's shape check goes untested")
+		}
 		t.Skip("running the browser's shape check requires Node.js")
 	}
 	src, err := os.ReadFile("../../../core-ui/live/livevalue.js")

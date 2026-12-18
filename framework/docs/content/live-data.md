@@ -678,7 +678,7 @@ your user.
 | Values in one sync | 64 | The browser module reads the rest in the next sync. |
 | Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A released savepoint's changes join its parent's under the same bound; a rolled-back savepoint counts for nothing. |
 | Entities one transaction sends entity-wide | 64 | Every stream of the tenant re-reads everything. |
-| Envelope sent per transaction | 64 KiB as encoded | Every stream of the tenants it names re-reads everything, after the rechecks the transaction asked for. If those rechecks still do not fit, each tenant's become a recheck of every stream of that tenant, and other tenants see none. Only when one reset per tenant does not fit does every stream of every tenant recheck and re-read. |
+| Envelope sent per transaction | 64 KiB as encoded | Every stream of the tenants it names re-reads everything, after the rechecks the transaction asked for. If those rechecks still do not fit, the tenant with the longest list of them gets a recheck of every stream of that tenant instead, then the next longest, until the envelope fits. Other tenants keep the rechecks they asked for, and tenants that asked for none see none. Only when one reset per tenant does not fit does every stream of every tenant recheck and re-read. |
 | Record tags per address per flush | 32 | The bump names no record. |
 | Commit ids per address per flush | 8 | The bump names no commit, so it is never skipped as a duplicate. |
 | Live work pending in one stream's mailbox | 256 addresses, 64 patches, 16 KiB | One reset frame. |

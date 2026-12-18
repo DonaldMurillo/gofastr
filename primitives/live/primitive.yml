@@ -15,7 +15,7 @@ on_change:
   - The join parameter, the live frames, the sync and mutation wire format, the receipt headers and the trigger attributes are read by core-ui/live (live.js, liveregion.js, livefield.js, livevalue.js, livewrite.js), its fake server test and the benchmark's headless client (benchmarks/reactive/internal/load); a change to a field name, an attribute, a header or a frame shape changes them there in the same commit.
 twins:
   - job: Refuse a channel value or patch nested past 16 or holding a __proto__, constructor or prototype key at any depth, in objects and arrays alike.
-    why: The hub checks what Values and Send hand it in Go before it encodes them, and the browser checks every value and patch it merges in the live-value module's JavaScript, and the two languages cannot share code.
+    why: The hub checks what Values and Send hand it in Go before it encodes them, and the browser checks every value and patch it merges in the live-value module's JavaScript, and the two languages cannot share code. The parity test runs the JavaScript under Node; without Node it skips on a developer machine and fails on CI (CI or GITHUB_ACTIONS set), so CI never passes it unchecked.
     status: apart
     parity:
       - framework/internal/livehub.TestValueShapeParity
@@ -72,12 +72,13 @@ invariants:
       - test: core-ui/island.TestEveryStreamGetsItsResetPastTheBudget
       - test: core-ui/island.TestPutOffStreamGetsEachValueWithoutItsData
   - id: explicit-checks-skip-the-budget
-    rule: Live.Recheck, Channel.Recheck and RecheckOn never spend the tick budget, alone or merged with a reset check in a stream's mailbox. A commit that passes a bound and resets its tenant keeps the checks it staged, before and after the reset, in the batch, on the lane when it refits the envelope and on every replica, and they run outside the budget before the reset; the one reset of every tenant keeps them as a check of every stream. A tenant whose check lists do not fit keeps them as one explicit check of every stream of that tenant (envelope-bound-escalates-in-steps), still outside the budget and before the reset.
+    rule: Live.Recheck, Channel.Recheck and RecheckOn never spend the tick budget, alone or merged with a reset check in a stream's mailbox. A commit that passes a bound and resets its tenant keeps the checks it staged, before and after the reset, in the batch, on the lane when it refits the envelope and on every replica, and they run outside the budget before the reset; the one reset of every tenant keeps them as a check of every stream. A tenant whose check lists do not fit keeps them as one explicit check of every stream of that tenant (envelope-bound-escalates-in-steps), still outside the budget and before the reset; only the tenants the commit needs to widen to fit are widened, largest list first, and every other tenant's checks, later ones included, stay explicit checks of what they named.
     enforced_by:
       - test: framework/internal/livehub.TestExplicitChecksSpendNoTickBudget
       - test: framework/internal/livehub.TestResetKeepsTheExplicitChecks
       - test: framework/internal/livehub.TestEveryTenantResetKeepsItsChecks
       - test: framework/internal/livehub.TestManyChecksInOneTenantStayInIt
+      - test: framework/internal/livehub.TestOnlyTheOverflowingTenantsChecksWiden
       - test: framework/internal/livehub.TestEveryTenantResetSurvivesTheSavepointRelease
       - test: core-ui/island.TestMailboxExplicitCheckBesideAResetSpendsNoBudget
   - id: no-join-answer-crosses-streams
@@ -191,9 +192,10 @@ invariants:
       - test: framework/internal/livehub.TestCloseDropsEveryIndexEntry
       - test: framework/internal/livehub.TestConcurrentStreamsLeaveNothingBehind
   - id: envelope-bound-escalates-in-steps
-    rule: A commit past the 64 KiB envelope bound takes one step at a time, in the batch and again when the lane refits the envelope, and takes the next step only when the last did not fit. First every group resets its tenant and keeps its checks; then each tenant's checks become one check of every stream of that tenant; only when one reset per tenant with at most that check does not fit is the commit one reset of every tenant. So the checks of one tenant, however many, recheck and reset that tenant alone, and a stream of another tenant gets no check. A released savepoint that became the one reset of every tenant makes its parent's batch one reset of every tenant too, keeping any check as a check of every stream.
+    rule: A commit past the 64 KiB envelope bound takes one step at a time, in the batch and again when the lane refits the envelope, and takes the next step only when the last did not fit. First every group resets its tenant and keeps its checks; then the tenants with the longest check lists, largest first and only as many as the commit needs to fit, have their checks become one check of every stream of that tenant, while every other tenant keeps its list, a check staged on it later in the same transaction included (lead decision in review round 7, narrowing the earlier step that widened every tenant's checks); only when one reset per tenant with at most that check does not fit is the commit one reset of every tenant. So the checks of one tenant, however many, recheck and reset that tenant alone, and a stream of another tenant gets no check. A released savepoint that became the one reset of every tenant makes its parent's batch one reset of every tenant too, keeping any check as a check of every stream.
     enforced_by:
       - test: framework/internal/livehub.TestManyChecksInOneTenantStayInIt
+      - test: framework/internal/livehub.TestOnlyTheOverflowingTenantsChecksWiden
       - test: framework/internal/livehub.TestEveryTenantResetSurvivesTheSavepointRelease
       - test: framework/internal/livehub.TestManyTenantsKeepTheEnvelopeBounded
       - test: framework/internal/livehub.TestEveryTenantResetKeepsItsChecks
