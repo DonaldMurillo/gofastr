@@ -102,11 +102,12 @@ invariants:
       - test: core-ui/live.TestLiveTwoPatchesOfOneCommitBothApply
       - test: core-ui/live.TestLiveReceiptAloneUpdatesTheWriter
   - id: values-patch-in-order
-    rule: A channel value feeds its keys into store slices as untrusted text; a patch applies only on top of the revision it was made from, any other one reads the value again, a snapshot older than what the page holds never applies, and a patch with a __proto__, constructor or prototype key, or nested past 16, is refused and the value read again; a bare bump counts on the feed's bump counter. The same shape check covers objects and arrays at every depth and runs on a patch, a sync's snapshot and a feed the page renders, and a value that fails it applies none of its keys.
+    rule: A channel value feeds its keys into store slices as untrusted text; a patch applies only on top of the revision it was made from, any other one reads the value again, a snapshot older than what the page holds never applies, and a patch with a __proto__, constructor or prototype key, or nested past 16, is refused and the value read again; a bare bump counts on the feed's bump counter, and a quiet bump ("q" set, a patch a put-off stream sent without its data) reads the value again through the sync without counting. The same shape check covers objects and arrays at every depth and runs on a patch, a sync's snapshot and a feed the page renders, and a value that fails it applies none of its keys.
     enforced_by:
       - test: core-ui/live.TestLiveValuesPatchInOrder
       - test: core-ui/live.TestLiveValuesRefuseABadShapeAtAnyDepth
       - test: core-ui/live.TestLiveValuesCountBumpsAndClear
+      - test: core-ui/live.TestLiveQuietValueBumpRereadsWithoutCounting
   - id: fields-only-move-forward
     rule: A field's confirmed value changes only to a newer version, whether it comes from a sync, a region swap, an ack or a 409, so an older answer that lands late never reverts a newer write; a write's own answer also applies at the same version. "v" or "w" and digits order as numbers against the same prefix; any other pair, a hash or two prefixes, has no order, so one the server sends that differs is applied, an element rendered with one that differs is painted over while the next sync asks the server, and a write trigger's is used only for a record the page knows nothing of. While a write to a field is pending the field shows the newest prediction.
     enforced_by:

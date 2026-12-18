@@ -521,7 +521,9 @@ show an older value for one sync.
 3. A committed write bumps the addresses it feeds:
    `{"b":[{"k":"project/7","x":"c1","r":["Zk3a..."]}]}`. `k` is the
    address, `x` the commit id, `r` the record tags (left out: every
-   record). A `Send` entry adds `pv`, `v` and `p`, the patch.
+   record). A `Send` entry adds `pv`, `v` and `p`, the patch. `"q":1`
+   marks a bump that stands for a patch sent without its data: the page
+   reads the value again and does not count it.
 4. The page posts `POST /__gofastr/live` with the regions, records and
    values a bump reached. The server runs the joins again and renders
    as the caller.
@@ -864,8 +866,14 @@ its tenant still runs them first.
 
 A reset whose check the budget puts off still sends its reset frame at
 once, so the page re-reads through the sync, which runs every join. Until
-the stream's own check runs, its bumps go out naming no record and its
-value patches wait for that check.
+the stream's own check runs, nothing waits for it: its bumps go out
+naming no record, and a value patch goes out as a quiet bump (`"q":1`)
+without its data, so the page reads the value again through the sync and
+does not count a bump on the feed's bump counter. A bump that names no
+record makes the page read every record it holds again, so while the
+check waits, each bump on a busy address costs a page with many fields a
+sync of all of them. We accept that cost: it stops when the stream's
+check runs, and the budget's shares bound how long that takes.
 
 A channel value other people wrote never becomes markup on the page. On
 the server, `BindHTML` panics on a fed slice and on any `store.Computed`

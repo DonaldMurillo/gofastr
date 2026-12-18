@@ -18,9 +18,12 @@ import (
 )
 
 // A reset check the join budget put off sends its reset frame at once.
-// Until a check of its addresses runs, bumps keep going out, naming no
-// record, and value patches wait; a second put-off keeps them waiting,
-// and the check that runs releases them without a second reset.
+// Until a check of its addresses runs, a second put-off included, bumps
+// keep going out naming no record, and a value patch goes with them
+// without its data; the check that runs owes no second reset and has
+// nothing left to release. The name is from before review round 7,
+// when patches waited; TestMailboxPutOffPatchGoesAsAQuietBump covers
+// the quiet bump itself.
 func TestMailboxPutOffResetHoldsOnlyPatches(t *testing.T) {
 	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
 	mb.Join(joined("a"))
@@ -38,8 +41,8 @@ func TestMailboxPutOffResetHoldsOnlyPatches(t *testing.T) {
 	patch("p1")
 	bump(mb, "a", 1, "c1", "secret")
 	got := strings.Join(eventsOf(mb.drain()), "|")
-	if got != `live {"b":[{"k":"a","x":"c1"}]}` {
-		t.Fatalf("drain while the check waits = %s, want the bump alone, naming no record", got)
+	if got != `live {"b":[{"k":"a","x":["p1","c1"]}]}` {
+		t.Fatalf("drain while the check waits = %s, want one bump naming no record and no patch data", got)
 	}
 	mb.retryCheck()
 	if c := mb.startCheck(); c == nil || !c.tick || c.then == liveseam.ThenReset {
@@ -49,17 +52,16 @@ func TestMailboxPutOffResetHoldsOnlyPatches(t *testing.T) {
 	bump(mb, "a", 1, "c2", "secret")
 	mb.checked(false)
 	got = strings.Join(eventsOf(mb.drain()), "|")
-	if got != `live {"b":[{"k":"a","x":"c2"}]}` {
-		t.Fatalf("drain after a second put-off = %s, want the bump alone, naming no record", got)
+	if got != `live {"b":[{"k":"a","x":["p2","c2"]}]}` {
+		t.Fatalf("drain after a second put-off = %s, want one bump naming no record and no patch data", got)
 	}
 	mb.retryCheck()
 	if mb.startCheck() == nil {
 		t.Fatal("the retried check did not start")
 	}
 	mb.checked(true)
-	got = strings.Join(eventsOf(mb.drain()), "|")
-	if strings.Contains(got, `{"r":1}`) || !strings.Contains(got, `"x":"p1"`) || !strings.Contains(got, `"x":"p2"`) {
-		t.Fatalf("drain after the check ran = %s, want both patches and no second reset", got)
+	if got = strings.Join(eventsOf(mb.drain()), "|"); got != "" {
+		t.Fatalf("drain after the check ran = %s, want no second reset and nothing held", got)
 	}
 }
 
@@ -78,8 +80,8 @@ func (budgetConn) AdmittedAs(context.Context) bool { return true }
 
 // More streams than the join budget has room for all get their reset
 // frame within a bound, with no retry in sight: a put-off check does not
-// freeze the page. Bumps reach every stream, and a value patch reaches
-// only a stream whose check ran.
+// freeze the page. Bumps reach every stream, and a value patch's data
+// reaches only a stream whose check ran.
 func TestEveryStreamGetsItsResetPastTheBudget(t *testing.T) {
 	const streams, share = 40, 8
 	m := NewManager()
@@ -123,10 +125,10 @@ func TestEveryStreamGetsItsResetPastTheBudget(t *testing.T) {
 		mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "p1", Prev: "1", Rev: "2", Patch: []byte(`{}`)})
 		mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "c1", Tags: []string{"t"}})
 	}
-	waitFor(t, 2*time.Second, "every stream's bump", every(`"x":"c1"`))
+	waitFor(t, 2*time.Second, "every stream's bump", every(`"c1"`))
 	patched := 0
 	for _, l := range logs {
-		if l.has(`"x":"p1"`) {
+		if l.has(`"pv"`) {
 			patched++
 		}
 	}

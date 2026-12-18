@@ -240,8 +240,9 @@ func TestMailboxCheckOwesItsFrame(t *testing.T) {
 }
 
 // A reset check spends the join budget like the periodic one; one the
-// budget put off sends its reset frame at once, holds the value patches
-// of its addresses, and runs again when the recheck timer takes it back.
+// budget put off sends its reset frame at once, sends a value patch of
+// its addresses as a quiet bump without the patch's data, and runs again
+// when the recheck timer takes it back.
 func TestMailboxDeferredResetWaitsForTheTimer(t *testing.T) {
 	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
 	mb.Join(joined("a"))
@@ -255,8 +256,8 @@ func TestMailboxDeferredResetWaitsForTheTimer(t *testing.T) {
 		t.Fatalf("drain after a deferred reset check = %v, want the reset at once", got)
 	}
 	mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "c1", Prev: "1", Rev: "2", Patch: []byte(`{}`)})
-	if got := mb.drain(); len(got) != 0 {
-		t.Fatalf("drain = %v, want the value patch held for the check", eventsOf(got))
+	if got := eventsOf(mb.drain()); len(got) != 1 || got[0] != `live {"b":[{"k":"a","x":"c1","r":[],"q":1}]}` {
+		t.Fatalf("drain = %v, want the value patch as a quiet bump", got)
 	}
 	if mb.startCheck() != nil {
 		t.Fatal("a deferred check started again before the timer")
@@ -266,8 +267,8 @@ func TestMailboxDeferredResetWaitsForTheTimer(t *testing.T) {
 		t.Fatalf("startCheck after the timer = %+v, want the budgeted check back", c)
 	}
 	mb.checked(true)
-	if got := eventsOf(mb.drain()); len(got) != 1 || !strings.Contains(got[0], `"x":"c1"`) {
-		t.Fatalf("drain = %v, want the held patch and no second reset", got)
+	if got := eventsOf(mb.drain()); len(got) != 0 {
+		t.Fatalf("drain = %v, want no second reset", got)
 	}
 }
 

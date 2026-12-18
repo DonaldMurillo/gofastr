@@ -211,7 +211,7 @@
       if (x.length && x.every((c) => xs.has(c))) continue;
       for (const c of x) { xs.delete(c); xs.set(c, now); if (xs.size > XS) xs.delete(xs.keys().next().value); }
       if (it.p) NS._liveV?.patch(it.k, it.pv, it.v, it.p);
-      else NS._liveV?.bump(it.k);
+      else NS._liveV?.bump(it.k, it.q); // q: a patch sent without its data, read again and not counted
       hit(it.k, it.r);
     }
   }
