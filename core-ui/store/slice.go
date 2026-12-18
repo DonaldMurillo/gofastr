@@ -207,9 +207,6 @@ func (sl *Slice[T]) BindHTML(ctx context.Context, tag string, attrs map[string]s
 
 func isRouteSliceName(name string) bool { return IsRouteName(name) }
 
-// markHTML records that slice name, and reach, every slice it reads
-// (htmlReach), renders as markup on this request's page, and panics when
-// a claim (a live feed) already fills one of them there.
 func markHTML(ctx context.Context, name string, reach []string) {
 	b := valuesFrom(ctx)
 	if b == nil {
@@ -232,9 +229,6 @@ func markHTML(ctx context.Context, name string, reach []string) {
 	}
 }
 
-// htmlReach is name followed by every slice deps reads, a computed's
-// declared dependencies followed transitively. Each name is visited once,
-// so a cycle in the registry ends the walk.
 func htmlReach(name string, deps []string) []string {
 	regMu.RLock()
 	defer regMu.RUnlock()
@@ -272,12 +266,8 @@ type values struct {
 	routeArea bool
 }
 
-// Claim records owner as the one source that fills slice name on this
-// request's page and reports false when another owner already claimed it;
-// outside the UI host it always reports true. A claimed slice is text:
-// Claim panics when BindHTML already rendered the slice, or a computed
-// reading it, on this page, and BindHTML panics on a claimed one or on a
-// computed reading one.
+// Claim records owner as the only source of slice name on this request's page, false when
+// another owner holds it and true outside the UI host. A claimed slice renders as text only.
 func Claim(ctx context.Context, name, owner string) bool {
 	b := valuesFrom(ctx)
 	if b == nil {

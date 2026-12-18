@@ -6,7 +6,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
-// liveIslands is the manager as live data sees it, through liveseam.
 type liveIslands struct{ m *Manager }
 
 func init() {
@@ -19,12 +18,8 @@ func init() {
 	})
 }
 
-// SetLiveHooks installs the hooks a stream runs to admit its channels;
-// nil removes them.
 func (l liveIslands) SetLiveHooks(h *liveseam.Hooks) { l.m.liveHooks.Store(h) }
 
-// SetStaleWindow bounds the window live frames wait out during a burst.
-// Non-positive or inverted bounds keep the defaults (25 ms to 200 ms).
 func (l liveIslands) SetStaleWindow(minWindow, maxWindow time.Duration) {
 	if minWindow <= 0 || maxWindow < minWindow {
 		return
