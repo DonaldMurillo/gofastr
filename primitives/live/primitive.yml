@@ -10,7 +10,6 @@ code:
 docs:
   - framework/docs/content/live-data.md
   - framework/docs/content/reactivity.md
-  - docs/proposals/live-data.md
 on_change:
   - The join parameter, the live frames, the sync and mutation wire format, the receipt headers and the trigger attributes are read by core-ui/live (live.js, liveregion.js, livefield.js, livevalue.js, livewrite.js), its fake server test and the benchmark's headless client (benchmarks/reactive/internal/load); a change to a field name, an attribute, a header or a frame shape changes them there in the same commit.
 twins:
@@ -445,6 +444,12 @@ decisions:
         why: A board of 500 cards would join 500 addresses; record tags give the same per-row precision on one address.
       - option: Send rendered rows on the bus.
         why: A frame would have to be projected per viewer at publish time, and a permission change between publish and delivery would leak the row.
+      - option: Infer which addresses a region follows from the SQL its render ran.
+        why: It misses reads made through hooks, and a region's freshness would depend on which branch of its render ran last; From and the region's channels declare it instead.
+      - option: Recover a stream's gap from a replay log of recent changes.
+        why: The log is per-tab history in server RAM; a gap costs one re-read through the stateless sync instead.
+      - option: A WebSocket transport, or an ephemeral or ordered lane, for page data.
+        why: The one /__gofastr/sse bus carries only bumps (runtime/sse-is-push-only), the read-back is a plain authorized HTTP request, and ephemeral data such as carets already rides island pushes.
     upholds: [join-is-the-one-gate, no-row-on-the-bus, lost-access-clears-at-once, sync-is-stateless, record-regions-ride-their-tag]
   - id: unknown-mutation-stays-404
     date: 2026-12-17

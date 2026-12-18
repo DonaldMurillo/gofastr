@@ -4,7 +4,7 @@
 # Runs the baseline delivery on the framework as it was before the live
 # data work (BEFORE, e89d80d8e), then the native delivery on this
 # checkout, back to back, with one load generator and the same flags.
-# Each run writes results/<label>/; COMPARE.md puts them side by side.
+# Each run writes _results/<label>/; COMPARE.md puts them side by side.
 #
 # The benchmark itself landed after BEFORE, so the "before" SUT is built
 # from a worktree of BEFORE with benchmarks/reactive checked out from
@@ -17,7 +17,7 @@
 #   WORK=D:/scratch  where the worktree, binaries and databases go
 #   STEADY=30s       measured window per scenario
 #   SCENARIOS=all    comma-separated scenario names
-#   OUT=...          results root (default benchmarks/reactive/results)
+#   OUT=...          results root (default benchmarks/reactive/_results)
 set -euo pipefail
 
 BEFORE=${BEFORE:-e89d80d8e}
@@ -28,7 +28,7 @@ LABEL_BEFORE=${LABEL_BEFORE:-baseline-before}
 LABEL_AFTER=${LABEL_AFTER:-native}
 
 root=$(git rev-parse --show-toplevel)
-OUT=${OUT:-$root/benchmarks/reactive/results}
+OUT=${OUT:-$root/benchmarks/reactive/_results}
 WORK=${WORK:-$(mktemp -d)}
 exe=$(go env GOEXE)
 mkdir -p "$WORK" "$OUT"

@@ -1,6 +1,6 @@
-// Command reactive-load runs the reactive benchmark: it builds the SUT,
-// starts it as a separate, resource-limited process per scenario, drives
-// it with headless clients and writes JSON results and REPORT.md.
+// Command reactive-load runs the reactive benchmark against a resource-limited
+// SUT process and writes JSON results and REPORT.md to
+// benchmarks/reactive/_results/<label>/, which git ignores.
 //
 //	go run ./benchmarks/reactive/cmd/reactive-load -label baseline
 package main
@@ -20,7 +20,7 @@ import (
 
 func main() {
 	label := flag.String("label", "baseline", "name of this run; results go to <out>/<label>")
-	out := flag.String("out", filepath.Join("benchmarks", "reactive", "results"), "results root")
+	out := flag.String("out", filepath.Join("benchmarks", "reactive", "_results"), "results root")
 	work := flag.String("work", "", "scratch directory for databases and SUT logs (default: a temp dir)")
 	delivery := flag.String("delivery", "baseline", "SUT delivery path")
 	scenarios := flag.String("scenarios", "all", "comma-separated scenario names, or all")
