@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-08T16:51:43Z",
+  "generated": "2026-12-18T21:13:12Z",
   "note": "recorded by gofastr verify --baseline-write",
   "counts": {
     "GOFASTR1003": {
@@ -24,7 +24,6 @@
       "framework/ui/passwordinput.go": 1,
       "framework/ui/record_summary.go": 2,
       "framework/ui/responsive.go": 4,
-      "framework/ui/searchinput.go": 1,
       "framework/ui/select.go": 1,
       "framework/ui/selection.go": 1,
       "framework/ui/sidebar.go": 6,
