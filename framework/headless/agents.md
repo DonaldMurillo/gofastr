@@ -47,11 +47,11 @@ accessibility must be pinned by a golden.
 ## Shape
 
 ```go
-// A component: props and a Classes value in, HTML out. Nil = no classes.
-headless.Button(headless.ButtonProps{Label: "Save", Type: "submit"}, classes)
-
 // Classes: part → class. The only coupling between the two layers.
 classes := headless.Classes{headless.PartRoot: "btn", headless.PartIcon: "btn__icon"}
+
+// A component: props and a Classes value in, HTML out. Nil = no classes.
+headless.Button(headless.ButtonProps{Label: "Save", Type: "submit"}, classes)
 
 // Parts: how a page reaches inside without forking, keyed by part.
 headless.Card(headless.CardProps{Title: "Apps", Parts: headless.Parts{

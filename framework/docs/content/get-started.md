@@ -200,13 +200,13 @@ Move the slider, change the count and click New prompt. Look for `GET /islands/p
 
 ## Save data (optional)
 
-To keep a history of writing sessions, continue in `myapp`. Follow the [SQLite driver guide](sqlite-driver.md) to open a database in `buildApp`. Pass `framework.WithDB(db)` to the existing `framework.NewApp` call.
+To keep a history of writing sessions, continue in your tutorial project directory. Follow the [SQLite driver guide](sqlite-driver.md) to open a database in `buildApp`. Pass `framework.WithDB(db)` to the existing `framework.NewApp` call.
 
 Follow the [entity guide](entity-declarations.md) to declare a `writing_sessions` entity with minutes and rounds using `fwApp.Entity`. Use [migrations](migrations.md) to create its table. You'll need a save action, too: the slider and counter don't write to the database on their own.
 
 ## Verify and build
 
-Stop the development server with Ctrl+C. From `myapp`, check the project and build the application:
+Stop the development server with Ctrl+C. From your project directory, check the project and build the application:
 
 ```shell terminal
 gofastr verify

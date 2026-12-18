@@ -469,8 +469,8 @@ row for your job first; open a topic only when a row points you at one.
 ## Secure by default
 
 Entity CRUD requires a signed-in session until you opt out: ` + "`" + `Public: true` + "`" + `
-on the entity's Exposure opens it to anonymous requests; wire battery/auth
-for a real login flow (` + "`" + `gofastr docs auth` + "`" + `). For per-user data, always set
+on the entity's Exposure opens it to anonymous requests (` + "`" + `gofastr docs entity-declarations` + "`" + `);
+wire battery/auth for a real login flow (` + "`" + `gofastr docs auth` + "`" + `). For per-user data, always set
 ` + "`" + `Scope: &entity.ScopeConfig{OwnerField: "user_id"}` + "`" + ` on ` + "`" + `EntityConfig` + "`" + `
 (re-exported as ` + "`" + `framework.ScopeConfig` + "`" + `): anonymous calls return ` + "`" + `401` + "`" + `,
 cross-user reads/writes return ` + "`" + `404` + "`" + `, and REST + ` + "`" + `/mcp` + "`" + ` share the same check.

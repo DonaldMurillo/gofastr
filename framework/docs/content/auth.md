@@ -6,9 +6,9 @@ GoFastr's authentication lives in `battery/auth`. An `AuthManager` holds shared 
 
 ```go
 mgr := auth.New(auth.AuthConfig{
-    JWTSecret:    os.Getenv("AUTH_JWT_SECRET"),
-    UserStore:    myUserStore,    // required; auth.NewEntityUserStore(db, "users")
-    SessionStore: mySessionStore, // required in prod; auth.NewEntitySessionStore(db, "sessions")
+    JWTSecret:    os.Getenv("JWT_SECRET"),
+    UserStore:    myUserStore,    // required; auth.NewEntityUserStore(db, "auth_users")
+    SessionStore: mySessionStore, // required in prod; auth.NewEntitySessionStore(db, "auth_sessions")
     LoginRateLimit: &auth.RateLimiterConfig{
         MaxAttempts:   10,
         Window:        15 * time.Minute,
@@ -117,7 +117,7 @@ All auth flows canonicalize emails via `auth.CanonicalEmail` (strip invisible/bi
 
 `/auth/login`, `/auth/register`, and `/auth/logout` branch on `Content-Type`:
 - `application/json`: JSON response (`200` with `{user, token}` on login; `202 {"accepted": true}` on register—uniform for free or taken emails, never auto-logs in, burns the same hash work either way; optional `AuthConfig.RegisterEmailSender` notifies existing holders async).
-- `application/x-www-form-urlencoded` or `multipart/form-data` (1 MiB cap, no file parts): `303` redirect to `?next=` (validated same-origin path starting with `/`) or `/`. Failed form posts redirect `303` back to same-origin `Referer` or configured fallbacks (`auth.SetDefaultLoginErrorPath("/login")`, `auth.SetDefaultRegisterErrorPath("/register")`) with `?error=<code>`.
+- `application/x-www-form-urlencoded` or `multipart/form-data` (1 MiB cap, no file parts): `303` redirect to `?next=` (validated same-origin path starting with `/`) or `/`. Failed form posts redirect `303` back to same-origin `Referer` or configured fallbacks (`auth.SetDefaultLoginErrorPath("/login")`, `auth.SetDefaultRegisterErrorPath("/register")`) with `?error=<code>`. Standard codes include `invalid_credentials`, `credentials_required`, `weak_password`, and `rate_limit`.
 
 Duplicate or case-folded JSON/form keys (and unknown JSON keys) are refused with `400`.
 
@@ -548,7 +548,7 @@ See [audit-log.md](audit-log.md#auth-security-events) for the full event taxonom
 ## Common mistakes
 
 - **Replacing the token store on only one plugin.** `MagicLinkPlugin`, `EmailVerificationPlugin`, and `PasswordResetPlugin` each default to an independent in-memory store (which fails `Init` in production). Wire a shared durable store (e.g., `NewSQLMagicLinkTokenStore`) on every link/code plugin you use.
-- **Forgetting `DevMode: true` over plain HTTP.** Production defaults to `__Host-session` (`Secure=true`), which browsers reject over plain HTTP—login returns 200, then `/auth/me` returns 401.
+- **Forgetting `DevMode: true` over non-localhost plain HTTP.** Production defaults to `__Host-session` (`Secure=true`), which browsers reject over non-localhost plain HTTP—login returns 200, then `/auth/me` returns 401. (`gofastr dev` sets `dev.Enabled()` automatically; Chrome and Firefox treat `localhost` as a secure context, while Safari or plain-HTTP LAN hosts need `DevMode: true` or HTTPS.)
 - **Leaving `EmailSender` nil in production.** Magic-link and email-verification return 503; password-reset still returns 200 to prevent enumeration, silently dropping reset emails. Never set `DevMode: true` in production to work around it.
 - **Trusting `X-Forwarded-For` without a controlled proxy.** Clients can spoof headers and bypass every per-IP rate limit.
 - **Treating `/auth/login` 200 as fully authenticated.** Users with 2FA enabled hold a `PendingTwoFactor` session until `/auth/2fa/challenge` succeeds.

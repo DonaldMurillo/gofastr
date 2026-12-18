@@ -144,8 +144,7 @@ always beats file values.
 
 **Disable:** `GOFASTR_DOTENV=off` in the real process env.
 
-**Don't** add a separate `godotenv.Load()` call before `NewApp`. It's
-already done.
+**Don't** add a third-party `godotenv.Load()` call. Only call `dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)` before `NewApp` when `main` reads `DATABASE_URL` or other config before constructing the app (see `gofastr docs dotenv`).
 
 ---
 
@@ -200,7 +199,7 @@ a running server, or "is this app healthy". See the
 
 - A custom audit log entity: `WithAuditLog` for CRUD; domain actions stay custom.
 - A livereload SSE handler: framework auto-wires it under `gofastr dev`.
-- A dotenv loader: `NewApp` does it.
+- A third-party dotenv loader: `NewApp` loads `.env` automatically; use `dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)` earlier only when `main` reads `DATABASE_URL` before `NewApp`.
 - Per-test PG isolation: see `framework/testkit` (`NewIsolatedDB`).
 - Resize/encode/thumbnail code in an upload handler: `WithImagePipeline`
   does it from the field declaration; `framework/image` is the manual path.
