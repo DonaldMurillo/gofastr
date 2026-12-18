@@ -77,10 +77,10 @@ var migrateSignals = func() (<-chan os.Signal, func()) {
 // migrate up") applies everything Start does to the database (versioned
 // migrations, auto-migrate, seeds) and exits without serving. "app migrate
 // generate <name>" writes the next versioned SQL file and schema snapshot
-// from the app's own entity declarations, with no gofastr.yml, and exits
-// without touching the database. Any other command line starts the app on
-// addr. It exits 0 on success, 1 when the run fails and 2 on a malformed
-// migrate command, including "migrate" after another argument.
+// from the app's own entity declarations, with no gofastr.yml, and skips
+// versioned migrations, auto-migrate, seeds and serving. Any other command
+// line starts the app on addr. It exits 0 on success, 1 when the run fails
+// and 2 on a malformed migrate command, including "migrate" after another argument.
 func Main(app *App, addr string) {
 	mainExit(runMain(app, os.Args, addr, os.Stdout, os.Stderr))
 }
@@ -120,9 +120,9 @@ func parseMain(argv []string, stdout, stderr io.Writer) (cmd mainCommand, code i
 	cmd.usage = fmt.Sprintf("usage: %[1]s migrate [up]\n       %[1]s migrate generate <name> [--migrations=dir] [--snapshot=path] [--driver=sqlite|postgres] [--group=name]\n\n"+
 		"migrate [up] applies the app's schema (versioned migrations, auto-migrate, seeds) and exits.\n"+
 		"migrate generate writes the next numbered SQL migration and the schema snapshot from the app's\n"+
-		"entity declarations, without touching the database. --migrations defaults to migrations,\n"+
-		"--snapshot to <migrations>/schema.snapshot.json; --db is a synonym for --driver, which\n"+
-		"defaults to the dialect of the app's database.\n", cmd.name)
+		"entity declarations, skipping versioned migrations, auto-migrate and seeds. --migrations defaults\n"+
+		"to migrations, --snapshot to <migrations>/schema.snapshot.json; --db is a synonym for --driver,\n"+
+		"which defaults to the dialect of the app's database.\n", cmd.name)
 	if len(argv) >= 2 && argv[1] == "migrate" {
 		return parseMigrate(cmd, argv[2:], stdout, stderr)
 	}
@@ -304,9 +304,10 @@ func runMigrate(app *App, addr, name string, stdout, stderr io.Writer) int {
 }
 
 // runMigrateGenerate writes the next migration from the app's migration
-// plan. It initializes plugins and batteries, so the schema they declare
-// is in the plan, but runs no start hook, binds no port and changes no
-// database; it shuts the app down before it returns, which runs OnStop.
+// plan. It initializes plugins and batteries for their schema, skips
+// versioned migrations, auto-migrate, seeds, start hooks and binding,
+// and shuts the app down (running OnStop); DB-writing setup or battery
+// Init (e.g. admin SavedViews, auth Init) still runs when configured.
 func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (code int) {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "%s migrate generate: %v\n", cmd.name, err)
