@@ -156,3 +156,33 @@ func TestLiveClientResetAndGapRejoinRefused(t *testing.T) {
 		})
 	}
 }
+
+// Two regions of one name and params, signed apart, go in a sync once
+// with no content tag, as they show different content, and the answer
+// reaches both; a 503 sends half as many entries, as a 413 does.
+func TestLiveClientSendsOneEntryPerDescriptor(t *testing.T) {
+	var got syncBody
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		io.WriteString(w, `{"regions":{"1":{"tag":"new","html":""}}}`)
+	}))
+	defer srv.Close()
+	c := liveTestClient(srv.URL, twoRegions+
+		`<div data-cui-live="d1.other" data-cui-live-ch="B" data-cui-live-tag="old"></div>`)
+	c.mu.Lock()
+	c.live.ready, c.live.all = true, true
+	c.mu.Unlock()
+	c.sync(context.Background())
+	if len(got.Regions) != 2 || got.Regions[1].D != "d1" || got.Regions[1].Tag != "" {
+		t.Fatalf("sync regions = %+v, want d0, then d1 once with no tag", got.Regions)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if a, b := c.live.regions[1].tag, c.live.regions[2].tag; a != "new" || b != "new" {
+		t.Fatalf("the answer left the regions at tags %q and %q, want both new", a, b)
+	}
+	c.syncAnswered(sentSync{sent: byDesc(c.live.regions, c.live.regions)}, http.StatusServiceUnavailable, nil)
+	if c.live.lim != 1 {
+		t.Fatalf("a 503 on 2 entries left lim at %d, want 1", c.live.lim)
+	}
+}
