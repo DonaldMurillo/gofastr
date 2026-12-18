@@ -21,9 +21,11 @@ type Status struct {
 }
 
 func main() {
-	// Apply .env before reading PORT. A variable already set in the
-	// environment wins over the file.
-	_ = dotenv.LoadAndApply(".env")
+	// Apply .env files before reading PORT. A variable already set in the
+	// environment wins over the files.
+	if err := dotenv.LoadAndApply(".env.local", ".env"); err != nil {
+		log.Fatal(err)
+	}
 
 	r := router.New()
 

@@ -514,10 +514,11 @@ func kHero() render.HTML {
 	// sits under the actions in the hero's Footer, scrolling inside its
 	// own frame on a phone, and the copy button carries it intact.
 	install := ui.CodeBlock(ui.CodeBlockConfig{
+		Code:     kInstallCmd,
 		Filename: "install",
 		Language: "shell",
-		Lines:    []render.HTML{ln(pn("$ "), render.Text(kInstallCmd))},
 		ShowCopy: true,
+		Wrap:     true,
 	})
 	return ui.Hero(ui.HeroConfig{
 		Eyebrow:   "kiln: agent build mode",

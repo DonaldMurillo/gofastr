@@ -425,7 +425,8 @@ site.WithTheme(t)`,
 				CodeFile: "auth.go",
 				CodeLang: "go",
 				Code: `authMgr := auth.New(auth.AuthConfig{
-    DevMode:      true, // local development only
+    DevMode:      dev.Enabled(),
+    JWTSecret:    os.Getenv("JWT_SECRET"),
     UserStore:    auth.NewEntityUserStore(db, "auth_users"),
     SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 })

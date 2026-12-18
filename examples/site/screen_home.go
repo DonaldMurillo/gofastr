@@ -400,7 +400,7 @@ func main() {
 
 	// Login + sessions.
 	authMgr := auth.New(auth.AuthConfig{
-		DevMode:      true, // dev only: mints a per-process JWT secret; set JWTSecret in prod
+		DevMode:      true, // local demo only: in production use DevMode: dev.Enabled() + JWTSecret
 		UserStore:    auth.NewEntityUserStore(db, "auth_users"),
 		SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 	})

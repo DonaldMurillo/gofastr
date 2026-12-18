@@ -98,7 +98,7 @@ Read [Hydration and navigation](framework/docs/content/browser-runtime.md), [lay
 GoFastr is split into layers so you pay only for what you import and can drop down to `net/http` or `database/sql` on any route:
 
 - **One layer or the whole stack.** Import `core/` standalone for routing, typed JSON handlers, HTML rendering, SQL queries, migrations, and MCP; add `framework/` for managed UI, layouts, entities, and contracts; add `battery/` packages (auth, admin, queues, search, storage, email, webhooks, and more) backed by pure-Go SQLite or Postgres.
-- **Built for working with coding agents.** `gofastr dev` exposes live routes, config, embedded docs, and logs over MCP; `gofastr verify` checks your app against 86 contract rules covering routing, layouts, permissions, security, rendering, and accessibility ([contracts](framework/docs/content/contracts.md)).
+- **Built for working with coding agents.** `gofastr dev` exposes live routes, config, embedded docs, and logs over MCP; `gofastr verify` checks your app against 86 contract rules covering routing, layouts, permissions, security, rendering, and accessibility (`gofastr verify --list`; [contracts](framework/docs/content/contracts.md)).
 - **Copyable component starters and headless primitives.** Run `gofastr new component` to list [component starters](framework/docs/content/ui-new-components.md#component-starters) (for example, `gofastr new component datatable` writes a [typed invoice table](framework/docs/content/ui-new-components.md#tables-from-go-structs) into your current package), or compose `framework/headless` with your own stylesheet ([headless components](framework/docs/content/ui-headless.md)).
 - **Own the code if you outgrow a package.** If you need to modify an eligible framework package directly, `gofastr unmount <package>` copies it into your repo and rewrites imports to your copy—from then on you maintain that copy and pull upstream security fixes yourself ([unmount](framework/docs/content/unmount.md)). Read the honest trade-offs in [Why GoFastr?](framework/docs/content/philosophy.md#the-trade-offs).
 
@@ -269,7 +269,7 @@ func main() {
 
 	// Login + sessions.
 	authMgr := auth.New(auth.AuthConfig{
-		DevMode:      true, // dev only: mints a per-process JWT secret; set JWTSecret in prod
+		DevMode:      true, // local demo only: in production use DevMode: dev.Enabled() + JWTSecret
 		UserStore:    auth.NewEntityUserStore(db, "auth_users"),
 		SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 	})
@@ -295,7 +295,7 @@ func main() {
 | `core/` | Stdlib-first building blocks: router, typed handlers, HTML render, SQL query builder, schema, migrate, OpenAPI, MCP. Usable standalone. |
 | `core-ui/` | Server-driven UI kernel: HTML builders, layouts (`NewLayout`, `RouteArea`), owned styles (`ownstyle`), islands, widgets, signals, and the vanilla JS runtime. |
 | `framework/` | Full-stack layer (`App`, UI host, styled component kit, headless primitives, CRUD/hooks/migrations, access control, contracts). |
-| `battery/` | Opt-in infrastructure: experimental AI, auth, admin, cache, email, log, mdns, notify, print, queue, relay, rtc, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/service/telemetry hosts. |
+| `battery/` | Opt-in infrastructure: experimental AI, auth, admin, cache, email, log, mdns, notify, print, queue, relay, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/rtc/service/telemetry packages. |
 | `cmd/gofastr` | CLI for scaffolding (`init`, `new`, `generate`), dev server (`dev`), verification (`verify`), migrations, SDK/CLI generation, releases, CLI plugins (`plugin`), and offline docs (`docs`). |
 | `examples/` | Reference apps: [`meridian`](examples/meridian) (SaaS app) and [`site`](examples/site) (docs site and component gallery). |
 

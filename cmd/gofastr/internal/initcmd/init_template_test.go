@@ -49,7 +49,7 @@ func TestInitTemplateFileSets(t *testing.T) {
 			mainHas: []string{`site.Register("/", &HomeScreen{}, nil)`}, mainLacks: []string{"SetDefaultLayout", "/interactive"}},
 		{name: "no_entity_and_minimal", flags: []string{"--no-entity", "--template=minimal"}, want: minimal},
 		{name: "barebones", flags: []string{"--template=barebones"}, want: barebones,
-			mainHas:   []string{`"github.com/DonaldMurillo/gofastr/core/router"`, "router.New()", "func getEnv(", `dotenv.LoadAndApply(".env")`},
+			mainHas:   []string{`"github.com/DonaldMurillo/gofastr/core/router"`, "router.New()", "func getEnv(", `dotenv.LoadAndApply(".env.local", ".env")`},
 			mainLacks: []string{"gofastr/framework", "uihost", "WithDB"}},
 		{name: "core_alias", flags: []string{"--template=core"}, want: barebones,
 			mainHas: []string{"router.New()"}},

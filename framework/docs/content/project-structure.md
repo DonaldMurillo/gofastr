@@ -28,7 +28,7 @@ Pick a smaller template with `--template`:
 
 - `--template=ui`: keeps the shared layout, progressive hydration, signal, and server island while omitting the database, entities, and auth.
 - `--template=minimal` (or `--no-entity`): scaffolds a single empty `HomeScreen` with no database or layout, matching [Get started](get-started.md).
-- `--template=barebones` (alias `core`): writes a single `main.go` using standalone `core/` packages (`core/router`, `core/handler`, `core/render`).
+- `--template=barebones` (alias `core`): writes a single `main.go` using standalone `core/` packages (`core/router`, `core/handler`, `core/render`, `core/dotenv`).
 
 ## How an app grows
 

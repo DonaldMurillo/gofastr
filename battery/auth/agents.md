@@ -13,9 +13,15 @@ bcrypt, CSRF, "require admin", "log out everywhere", role check,
 
 ```go
 mgr := auth.New(auth.AuthConfig{
+    DevMode:      dev.Enabled(),
+    JWTSecret:    os.Getenv("JWT_SECRET"),
     SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
     UserStore:    auth.NewEntityUserStore(db, "auth_users"),
 })
+mgr.Use(auth.NewCorePlugin())
+if err := mgr.Init(app); err != nil {
+    return err
+}
 app.Use(auth.CSRF(auth.WithCSRFCookieSecure(isProd()), auth.WithCSRFAuthRoutes(mgr)))
 app.Use(auth.SessionMiddleware(mgr))
 ```
