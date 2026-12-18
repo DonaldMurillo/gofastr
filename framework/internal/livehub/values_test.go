@@ -11,26 +11,38 @@ import (
 // MaxValueDepth, and hold no key a browser merge could use to reach a
 // prototype, at any depth.
 func TestValueShape(t *testing.T) {
-	deep := map[string]any{}
-	cur := deep
-	for range MaxValueDepth + 1 {
-		next := map[string]any{}
-		cur["a"] = next
-		cur = next
+	// nested is an object holding n objects inside each other.
+	nested := func(n int) map[string]any {
+		top := map[string]any{}
+		cur := top
+		for range n {
+			next := map[string]any{}
+			cur["a"] = next
+			cur = next
+		}
+		return top
+	}
+	if _, err := encodeValue(nested(MaxValueDepth), MaxValue); err != nil {
+		t.Fatalf("a value %d deep: %v, want it accepted", MaxValueDepth, err)
 	}
 	type typed struct {
 		Proto int `json:"__proto__"`
 	}
-	for name, obj := range map[string]map[string]any{
-		"past the limit":   {"s": strings.Repeat("x", 64)},
-		"too deep":         deep,
-		"__proto__":        {"__proto__": 1},
-		"constructor":      {"a": map[string]any{"constructor": 1}},
-		"prototype in arr": {"a": []any{map[string]any{"prototype": 1}}},
-		"typed struct":     {"a": typed{1}},
+	for name, c := range map[string]struct {
+		obj    map[string]any
+		limit  int
+		reason string
+	}{
+		"past the limit":   {map[string]any{"s": strings.Repeat("x", 64)}, 64, "bytes, past 64"},
+		"too deep":         {nested(MaxValueDepth + 1), MaxValue, "nested deeper than 16"},
+		"__proto__":        {map[string]any{"__proto__": 1}, MaxValue, `key "__proto__"`},
+		"constructor":      {map[string]any{"a": map[string]any{"constructor": 1}}, MaxValue, `key "constructor"`},
+		"prototype in arr": {map[string]any{"a": []any{map[string]any{"prototype": 1}}}, MaxValue, `key "prototype"`},
+		"typed struct":     {map[string]any{"a": typed{1}}, MaxValue, `key "__proto__"`},
 	} {
-		if _, err := encodeValue(obj, 64); !errors.Is(err, errValueShape) {
-			t.Errorf("%s: %v, want a shape error", name, err)
+		_, err := encodeValue(c.obj, c.limit)
+		if !errors.Is(err, errValueShape) || !strings.Contains(err.Error(), c.reason) {
+			t.Errorf("%s: %v, want a shape error naming %s", name, err, c.reason)
 		}
 	}
 	raw, err := encodeValue(nil, 64)

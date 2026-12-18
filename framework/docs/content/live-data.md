@@ -221,7 +221,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | Name | What it does |
 |---|---|
 | `App.Live()` | The App's live registry, a `*live.Live`. Each App has its own, so two Apps in one process can register the same names. The live endpoints and stream hooks attach on its first registration. |
-| `(*Live).Channel(pattern, join)` | Registers a channel. `pattern` is literal segments and `{param}` segments, such as `project/{project_id}`. `join func(ctx, live.Params) (live.Audience, error)` runs as the viewer and returns the viewer's audience; `live.Deny` or an error refuses. Two patterns that can match one address panic. |
+| `(*Live).Channel(pattern, join)` | Registers a channel. `pattern` is literal segments and `{param}` segments, such as `project/{project_id}`. An empty param value is a value: `group/{name}` with name `""` is the address `group/`, and a write that moves a row out of the empty group bumps it. A pattern that is one param alone cannot take an empty value, since the address would be empty; Notify, NotifyTo and Send refuse it. `join func(ctx, live.Params) (live.Audience, error)` runs as the viewer and returns the viewer's audience; `live.Deny` or an error refuses. Two patterns that can match one address panic. |
 | `(*Channel).From(entity, by...)` | A write to `entity` bumps the channel. Each `by` column fills the param of the same name, from the write's old and new values. With no `by` column, every write to `entity` bumps every joined address of the channel in the tenant. |
 | `(*Channel).FromMap(entity, columnToParam)` | `From` for columns whose param has another name. |
 | `(*Channel).CheckEachChange()` | Runs the join again for each member before every delivery batch, so a revoked viewer gets no bump between rechecks. It costs one join per member per batch. |
@@ -636,12 +636,12 @@ your user.
 | Values in one sync | 64 | The browser module reads the rest in the next sync. |
 | Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A released savepoint's changes join its parent's under the same bound; a rolled-back savepoint counts for nothing. |
 | Entities one transaction sends entity-wide | 64 | Every stream of the tenant re-reads everything. |
-| Envelope sent per transaction | 64 KiB | Every stream of the groups it names re-reads everything. |
+| Envelope sent per transaction | 64 KiB as encoded | Every stream of the groups it names re-reads everything; when even that list does not fit, every stream of every tenant does. |
 | Record tags per address per flush | 32 | The bump names no record. |
 | Commit ids per address per flush | 8 | The bump names no commit, so it is never skipped as a duplicate. |
 | Live work pending in one stream's mailbox | 256 addresses, 64 patches, 16 KiB | One reset frame. |
 | A channel value, a patch | 16 KiB and 16 deep, 4 KiB | The server refuses it. |
-| Receipt header | 4 KiB | The receipt says `{"r":1}` and the writer re-reads everything. |
+| Receipt header | 4 KiB, counted after every non-ASCII character becomes a `\u` escape | The receipt says `{"r":1}` and the writer re-reads everything. |
 | Sync and mutation body | 64 KiB | 413 |
 | Bump window, `framework.WithLiveWindow` | 25 ms, growing to 200 ms while bumps keep coming | A bump waits out the rest of the window since the last frame. One that comes later goes out at once, and a gap of 400 ms resets the window to 25 ms. |
 

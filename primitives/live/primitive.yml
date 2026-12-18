@@ -15,7 +15,7 @@ on_change:
   - The join parameter, the live frames, the sync and mutation wire format, the receipt headers and the trigger attributes are read by core-ui/live (live.js, liveregion.js, livefield.js, livevalue.js, livewrite.js), its fake server test and the benchmark's headless client (benchmarks/reactive/internal/load); a change to a field name, an attribute, a header or a frame shape changes them there in the same commit.
 invariants:
   - id: join-is-the-one-gate
-    rule: A stream follows an address only after that channel's join, run as the viewer in the viewer's tenant, admitted it; a denied address, one past the join bounds and one whose join failed or passed its 2 second deadline is listed in the ready frame and never joined. Joins run outside the hub's lock; an admission that raced a check of the same user, address or tenant runs again, at most 3 times, then denies everything it asked for. RenderRegion runs the join of every channel a region follows before the region's render, once per tenant, viewer and address for a GET or HEAD request, a sync, or one top-level render, keeping at most 1024 answers; a refusal renders an empty element with no descriptor and the render never runs.
+    rule: A stream follows an address only after that channel's join, run as the viewer in the viewer's tenant, admitted it; a denied address, one past the join bounds and one whose join failed or passed its 2 second deadline is listed in the ready frame and never joined. Joins run outside the hub's lock; an admission that raced a check of the same user, address or tenant runs again, at most 3 times, then denies everything it asked for. Admission installs its memberships and leaves the admitting index under one lock, so a check that waits for the lock reaches the stream. RenderRegion runs the join of every channel a region follows before the region's render, once per tenant, viewer and address for a GET or HEAD request, a sync, or one top-level render, keeping at most 1024 answers; a refusal renders an empty element with no descriptor and the render never runs.
     enforced_by:
       - test: framework/internal/livehub.TestAdmitReportsDeniedAndSkipped
       - test: framework/internal/livehub.TestDeniedRegionNeverRenders
@@ -26,6 +26,7 @@ invariants:
       - test: framework.TestLiveRegionJoinRunsOncePerPageLoad
       - test: framework/internal/livehub.TestAdmitJoinsOutsideTheLock
       - test: framework/internal/livehub.TestAdmissionRacingACheckRunsAgain
+      - test: framework/internal/livehub.TestRecheckWaitingAtTheInstallReachesTheStream
       - test: framework/internal/livehub.TestAdmissionDeadline
       - test: framework/internal/livehub.TestModelMembershipsTrackPermissions
   - id: no-row-on-the-bus
@@ -68,17 +69,20 @@ invariants:
       - test: framework.TestLiveRollbackAndSavepointDropChanges
       - test: framework.TestLiveChangedRefusesATransactionWithNoQueue
   - id: from-values-bump-old-and-new
-    rule: A change bumps every address its entity feeds through From or FromMap, for the old and the new value of each mapped column; a mapped column whose value is unknown bumps every joined address of the channel unkeyed; a param no column maps matches every joined address that agrees on the mapped ones; past 16 spelled-out addresses the change matches the joined addresses instead; an entity fed with no column bumps every address of its channel in the tenant.
+    rule: A change bumps every address its entity feeds through From or FromMap, for the old and the new value of each mapped column; a mapped column whose value is unknown bumps every joined address of the channel unkeyed; a param no column maps matches every joined address that agrees on the mapped ones; past 16 spelled-out addresses the change matches the joined addresses instead; an entity fed with no column bumps every address of its channel in the tenant. An empty value counts as a value and bumps the address it fills; a pattern whose only param is empty makes the empty address, which no stream joins and Notify, NotifyTo, Send and RecheckAddress refuse.
     enforced_by:
       - test: framework/internal/livehub.TestChangeBumpsItsAddressesWithRecordTags
       - test: framework/internal/livehub.TestUnknownByValueBumpsEveryJoinedAddressUnkeyed
       - test: framework/internal/livehub.TestUnmappedParamMatchesJoinedAddresses
       - test: framework/internal/livehub.TestManyValuesMatchTheJoinedAddresses
       - test: framework/internal/livehub.TestWideEntityBumpsEveryAddressItFeeds
+      - test: framework/internal/livehub.TestEmptyParamValueBumpsItsAddress
+      - test: framework/internal/livehub.TestEmptyAddressIsRefused
   - id: record-regions-ride-their-tag
-    rule: A ForRecord region and a field carry their record's tag (data-cui-live-rt), and a bump names the tags of the records that changed, at most 32 per address per flush and 8 commit ids, past which it names none and everything following the address re-reads; a page re-reads a tagged region or held record only for a bump that names its tag or names none.
+    rule: A ForRecord region and a field carry their record's tag (data-cui-live-rt), and a bump names the tags of the records that changed under every key the hub accepts, at most 32 per address per flush and 8 commit ids, past which it names none and everything following the address re-reads; a page re-reads a tagged region or held record only for a bump that names its tag or names none.
     enforced_by:
       - test: framework/internal/livehub.TestTagCapMakesTheBumpUnkeyed
+      - test: framework/internal/livehub.TestBumpNamesTheTagUnderEveryAcceptedKey
       - test: framework/internal/livehub.TestRenderRegionCarriesItsAddresses
       - test: framework.TestLiveKeyChannelBumpsOnlyItsRow
       - test: core-ui/live.TestLiveBoardOf500CardsRereadsOneCard
@@ -117,13 +121,18 @@ invariants:
       - framework/crud/live_seam.go
       - framework/crud/cascade_write.go
   - id: tables-are-bounded
-    rule: A stream joins at most 64 addresses of at most 256 bytes each, in a j parameter of at most 4 KiB, and a malformed or oversized j is refused before the stream takes a seat; a transaction's batch holds at most 256 specific changes, past which their entity goes wide, and 64 wide entities, past which the tenant's streams reset, and an envelope past 64 KiB resets every group it names; a released savepoint's batch merges into its parent's under the same bounds and a rolled-back one uses none; a sync body is at most 64 KiB, 256 regions and 1024 held records; a receipt's want list is at most 4 KiB and its header at most 4 KiB; a replica tracks at most 1024 senders; closing a stream drops every index entry it held.
+    rule: A stream joins at most 64 addresses of at most 256 bytes each, in a j parameter of at most 4 KiB, and a malformed or oversized j is refused before the stream takes a seat; a transaction's batch holds at most 256 specific changes, past which their entity goes wide, and 64 wide entities, past which the tenant's streams reset, and a transaction's envelope stays within 64 KiB as encoded, a released savepoint's wide entities counted, and past it every group it names resets, and when the resets do not fit the commit is one reset of every tenant, here, on every replica and in the writer's receipt; a released savepoint's batch merges into its parent's under the same bounds and a rolled-back one uses none; a sync body is at most 64 KiB, 256 regions and 1024 held records; a receipt's want list is at most 4 KiB and its header ASCII, every other character a \u escape, and at most 4 KiB once escaped; a replica tracks at most 1024 senders; closing a stream drops every index entry it held.
     enforced_by:
       - test: framework/internal/livehub.TestJoinQueryBounds
       - test: framework/internal/livehub.TestReleasedSavepointsMergeIntoOneBoundedBatch
       - test: framework/internal/livehub.TestRolledBackSavepointsUseNoneOfTheBound
       - test: framework/internal/livehub.TestWideEntitiesPastTheBudgetResetTheTenant
       - test: framework/internal/livehub.TestEnvelopeBoundResetsEveryGroup
+      - test: framework/internal/livehub.TestManyTenantsKeepTheEnvelopeBounded
+      - test: framework/internal/livehub.TestLaneRefitsAnOversizedEnvelope
+      - test: framework/internal/livehub.TestReleasedWideEntitiesCountTowardTheEnvelope
+      - test: framework/internal/livehub.TestEveryTenantResetReachesEveryReplica
+      - test: framework/internal/livehub.TestReceiptHeaderIsASCII
       - test: framework/internal/livehub.TestLateWritesFollowTheQueue
       - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework/internal/livehub.TestSyncRefusesRecordsItCannotHold

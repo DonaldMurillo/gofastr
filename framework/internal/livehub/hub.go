@@ -72,6 +72,9 @@ type Hub struct {
 	// that races them makes the admission run them again.
 	admitting map[*stream]struct{}
 	gen       uint64 // the last membership generation handed out
+	// installed, tests only, runs after an admission installs its
+	// memberships and lets go of mu.
+	installed func()
 
 	ticks      tickBudget
 	owner      txqueue.Owner // names this hub's batches on a commit queue

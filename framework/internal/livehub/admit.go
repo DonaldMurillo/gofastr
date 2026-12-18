@@ -143,20 +143,32 @@ func (h *Hub) admit(ctx context.Context, s *stream, addrs []string) (denied []st
 			h.mu.Unlock()
 			continue
 		}
-		gens := make(map[string]uint64, len(approved))
-		for a, m := range approved {
-			h.gen++
-			m.gen = h.gen
-			gens[a] = m.gen
-			h.addLocked(s, a, m)
-		}
-		// Under h.mu, so a delivery that sees the membership finds the
-		// mailbox already accepting its generation.
-		s.mb.Join(gens)
+		h.installLocked(s, approved)
 		h.mu.Unlock()
+		if h.installed != nil {
+			h.installed()
+		}
 		return denied
 	}
 	return addrs
+}
+
+// installLocked installs approved on s and ends its admission in the same
+// locked section, so a check waiting for h.mu finds the memberships and
+// reaches the mailbox instead of marking a finished admission dirty.
+func (h *Hub) installLocked(s *stream, approved map[string]*membership) {
+	gens := make(map[string]uint64, len(approved))
+	for a, m := range approved {
+		h.gen++
+		m.gen = h.gen
+		gens[a] = m.gen
+		h.addLocked(s, a, m)
+	}
+	// Under h.mu, so a delivery that sees the membership finds the
+	// mailbox already accepting its generation.
+	s.mb.Join(gens)
+	s.admitting = nil
+	delete(h.admitting, s)
 }
 
 func dedupe(in []string) []string {
@@ -212,6 +224,12 @@ func (s *stream) Recheck(ctx context.Context, addrs []string, tick bool) bool {
 		s.mb.Check([]string{}, liveseam.ThenRecheck)
 	}
 	return true
+}
+
+// AdmittedAs reports whether ctx runs as the viewer and in the tenant s
+// was admitted as: every index entry of s is under that pair.
+func (s *stream) AdmittedAs(ctx context.Context) bool {
+	return viewer(ctx) == s.user && tenant.GetTenantID(ctx) == s.tenant
 }
 
 // recheckItem is one membership a Recheck runs the join of again.

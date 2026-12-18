@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -234,6 +236,12 @@ func TestEnvelopeBoundResetsEveryGroup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The batch itself resets, not only the lane's copy of it.
+	for _, g := range h.batchOn(mustQueue(t, ctx)).groups {
+		if !g.R {
+			t.Fatalf("staged group %q past the envelope bound is no reset", g.T)
+		}
+	}
 	q.RunAfterCommit()
 	envs := sent()
 	if len(envs) != 1 || len(envs[0].By) != 2 {
@@ -394,5 +402,147 @@ func TestOnlyAnAppWithLiveDataPublishes(t *testing.T) {
 	h.Changed(context.Background(), "issues", "1", nil)
 	if len(sent()) != 1 {
 		t.Fatal("an App with a channel did not publish a write")
+	}
+}
+
+// sentBodies records the size of each envelope h publishes on the lane.
+func sentBodies(h *Hub) func() []int {
+	var mu sync.Mutex
+	var got []int
+	h.fan.mu.Lock()
+	h.fan.send, h.fan.nodeID = func(raw []byte, _ func(error)) {
+		_, body, _ := fanout.Unwrap(raw)
+		mu.Lock()
+		got = append(got, len(body))
+		mu.Unlock()
+	}, "node"
+	h.fan.mu.Unlock()
+	return func() []int {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+// A transaction that writes one row in each of many tenants stays within
+// MaxEnvelope bytes on the lane and in the batch: past the bound every
+// tenant's share is a reset, and when even the resets do not fit the
+// commit is one reset of every tenant, which this replica and the others
+// both apply.
+func TestManyTenantsKeepTheEnvelopeBounded(t *testing.T) {
+	manyTenantsCommit(t, 2000, false)
+	manyTenantsCommit(t, 6000, true)
+}
+
+// manyTenantsCommit commits one write in each of tenants tenants and
+// checks the batch, the lane, a stream and the writer's receipt.
+func manyTenantsCommit(t *testing.T, tenants int, all bool) {
+	t.Helper()
+	h, _ := projectHub(t, nil)
+	sizes := sentBodies(h)
+	ctx, q := db.WithTxQueue(context.Background(), sqliteTx(t))
+	viewer := inTenant(asUser("u1"), "t0007")
+	_, mb, _ := admit(t, h, viewer, "project/1")
+	_, rc := receiptFor(t, viewer, "project/1")
+	for i := range tenants {
+		h.Changed(WithReceipt(inTenant(ctx, fmt.Sprintf("t%04d", i)), rc), "issues", "1", map[string]any{"project_id": "1"})
+	}
+	b := h.batchOn(mustQueue(t, ctx))
+	b.mu.Lock()
+	raw, err := json.Marshal(envelope{Ver: envelopeVersion, Seq: math.MaxUint64, Commit: newCommitID(), By: b.groups})
+	groups := slices.Clone(b.groups)
+	b.mu.Unlock()
+	where := fmt.Sprintf("%d tenants staged", tenants)
+	if err != nil || len(raw) > MaxEnvelope {
+		t.Fatalf("%s: the batch encodes to %d bytes, past %d", where, len(raw), MaxEnvelope)
+	}
+	checkResets(t, where, groups, tenants, all)
+	q.RunAfterCommit()
+	if got := sizes(); len(got) != 1 || got[0] > MaxEnvelope {
+		t.Fatalf("%d tenants: the lane carried envelopes of %v bytes, want one within %d", tenants, got, MaxEnvelope)
+	}
+	if got := mb.resetChecks(); got != 1 {
+		t.Fatalf("%d tenants: the stream in t0007 got %d reset checks, want 1", tenants, got)
+	}
+	if got := h.ReceiptHeader(viewer, rc); got != `{"r":1}` {
+		t.Fatalf("%d tenants: the writer's receipt in t0007 is %q, want a reset", tenants, got)
+	}
+}
+
+// checkResets fails t unless groups are one reset per tenant, or the one
+// reset of every tenant when all is set.
+func checkResets(t *testing.T, where string, groups []*group, tenants int, all bool) {
+	t.Helper()
+	switch {
+	case all && (len(groups) != 1 || !groups[0].A):
+		t.Fatalf("%s: %d groups, want one reset of every tenant", where, len(groups))
+	case !all && len(groups) != tenants:
+		t.Fatalf("%s: %d groups, want a reset per tenant", where, len(groups))
+	}
+	for _, g := range groups {
+		if !g.R || len(g.C) != 0 {
+			t.Fatalf("%s: group %q is no reset", where, g.T)
+		}
+	}
+}
+
+// The lane re-encodes an envelope its batch let past MaxEnvelope: every
+// group as a reset, and when the resets do not fit either, one reset of
+// every tenant.
+func TestLaneRefitsAnOversizedEnvelope(t *testing.T) {
+	for _, c := range []struct {
+		tenants, changes int
+		all              bool
+	}{{50, 100, false}, {6000, 1, true}} {
+		h := newTestHub(newMemStore())
+		var body []byte
+		h.fan.mu.Lock()
+		h.fan.send, h.fan.nodeID = func(raw []byte, _ func(error)) { _, body, _ = fanout.Unwrap(raw) }, "node"
+		h.fan.mu.Unlock()
+		var groups []*group
+		for i := range c.tenants {
+			g := &group{T: fmt.Sprintf("t%04d", i)}
+			for j := range c.changes {
+				g.C = append(g.C, wireChange{E: "issues", I: itoa(j)})
+			}
+			groups = append(groups, g)
+		}
+		h.fan.publish("x", groups)
+		var env envelope
+		if err := json.Unmarshal(body, &env); err != nil || len(body) > MaxEnvelope {
+			t.Fatalf("%d tenants: the lane carried %d bytes, want at most %d: %v", c.tenants, len(body), MaxEnvelope, err)
+		}
+		checkResets(t, fmt.Sprintf("%d tenants on the lane", c.tenants), env.By, c.tenants, c.all)
+	}
+}
+
+// One reset of every tenant reaches every stream on another replica.
+func TestEveryTenantResetReachesEveryReplica(t *testing.T) {
+	h, _ := projectHub(t, nil)
+	_, a, _ := admit(t, h, inTenant(asUser("u1"), "t1"), "project/1")
+	_, b, _ := admit(t, h, inTenant(asUser("u2"), "t2"))
+	h.receive("other", envelope{Ver: envelopeVersion, Seq: 1, Commit: "x", By: []*group{{R: true, A: true}}})
+	if a.resetChecks() != 1 || b.resetChecks() != 1 {
+		t.Fatalf("reset checks %d and %d, want 1 on every stream", a.resetChecks(), b.resetChecks())
+	}
+}
+
+// A released savepoint's wide entities count toward MaxEnvelope in the
+// parent's batch.
+func TestReleasedWideEntitiesCountTowardTheEnvelope(t *testing.T) {
+	var b batch
+	g := &group{T: "t1"}
+	for i := range MaxWideEntities {
+		g.W = append(g.W, fmt.Sprintf("%04d%s", i, strings.Repeat("e", 1100)))
+	}
+	if !b.absorb([]*group{g}, nil) {
+		t.Fatal("the batch refused a released savepoint")
+	}
+	raw, err := json.Marshal(b.groups)
+	if err != nil || len(raw) > envelopeRoom {
+		t.Fatalf("the batch holds %d bytes of groups, past %d", len(raw), envelopeRoom)
+	}
+	if len(b.groups) != 1 || !b.groups[0].R {
+		t.Fatalf("groups %+v, want t1 reset", b.groups)
 	}
 }

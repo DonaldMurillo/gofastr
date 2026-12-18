@@ -3,9 +3,12 @@ package livehub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
@@ -75,7 +78,7 @@ func (rc *Receipt) add(commit string, groups []*group) {
 	}
 	var mine []*group
 	for _, g := range groups {
-		if g.T == rc.tenant {
+		if g.T == rc.tenant || g.A {
 			mine = append(mine, g)
 		}
 	}
@@ -199,25 +202,51 @@ func (a *receiptAudiences) bumps(out []any, x *hit, w receiptWant, commit string
 	return out, x
 }
 
-// encodeReceipt is the header value carrying out: "" when out is empty,
-// a reset past MaxReceipt, when out does not encode or when the JSON
-// holds a line break.
+// encodeReceipt is the header value carrying out, in ASCII: "" when out
+// is empty, a reset past MaxReceipt once escaped, when out does not
+// encode or when the JSON holds a line break.
 func encodeReceipt(out []any) string {
 	if len(out) == 0 {
 		return ""
 	}
 	raw, err := json.Marshal(map[string]any{"b": out})
-	if err != nil || len(raw) > MaxReceipt || strings.ContainsAny(string(raw), "\r\n") {
+	if err != nil {
 		return `{"r":1}`
 	}
-	return string(raw)
+	s := asciiJSON(raw)
+	if len(s) > MaxReceipt || strings.ContainsAny(s, "\r\n") {
+		return `{"r":1}`
+	}
+	return s
+}
+
+// asciiJSON is the JSON raw with every character outside printable ASCII
+// written as a \u escape, a pair of them past U+FFFF: a browser reads a
+// header's bytes one per character, so UTF-8 there would not parse back.
+// Outside its strings JSON is ASCII, and json.Marshal already escapes
+// control characters inside them.
+func asciiJSON(raw []byte) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range string(raw) {
+		if r < utf8.RuneSelf && r != 0x7f {
+			b.WriteRune(r)
+			continue
+		}
+		if r1, r2 := utf16.EncodeRune(r); r1 != utf8.RuneError {
+			fmt.Fprintf(&b, `\u%04x\u%04x`, r1, r2)
+			continue
+		}
+		fmt.Fprintf(&b, `\u%04x`, r)
+	}
+	return b.String()
 }
 
 func (x *hit) orUnkeyed() *hit {
 	if x == nil {
 		x = &hit{}
 	}
-	x.add("", true)
+	x.add(nil, true)
 	return x
 }
 
@@ -225,15 +254,15 @@ func (x *hit) orUnkeyed() *hit {
 // nil when none: the same match deliver makes, against one address.
 func (h *Hub) receiptHit(tnt string, ch *ChannelSpec, p map[string]string, g *group) *hit {
 	var x *hit
-	mark := func(tag string, unkeyed bool) {
+	mark := func(tags []string, unkeyed bool) {
 		if x == nil {
 			x = &hit{}
 		}
-		x.add(tag, unkeyed)
+		x.add(tags, unkeyed)
 	}
 	for _, e := range g.W {
 		if len(h.sourcesOn(ch, e)) > 0 {
-			mark("", true)
+			mark(nil, true)
 		}
 	}
 	for i := range g.C {
@@ -241,7 +270,7 @@ func (h *Hub) receiptHit(tnt string, ch *ChannelSpec, p map[string]string, g *gr
 		key := h.recordKey(c.E)
 		for _, cols := range h.sourcesOn(ch, c.E) {
 			if match, unknown := receiptMatch(c, key, cols, p); match {
-				mark(h.tag(tnt, c.E, c.I), unknown)
+				mark(h.tags(tnt, c.E, c.I), unknown)
 			}
 		}
 	}
