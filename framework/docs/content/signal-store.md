@@ -105,7 +105,10 @@ its own `Bind`, `BindAttr` or `Computed`. Key `""` feeds the channel's
 bump counter into an `int` or `float64` slice. Feed values arrive as
 untrusted text, so `BindHTML` never renders them as markup: on a page
 where `Feed` fills a slice, the slice's `BindHTML` panics, and a `Feed`
-into a slice `BindHTML` already rendered there panics too. One slice
+into a slice `BindHTML` already rendered there panics too. The same goes
+for a `Computed` that reads the fed slice, directly or through another
+computed, and in the browser an html-mode binding of either shows the
+value as text. One slice
 takes one channel address per page: a second address panics. See
 [Live data](live-data.md).
 

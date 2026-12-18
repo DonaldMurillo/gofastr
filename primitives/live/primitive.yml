@@ -13,6 +13,17 @@ docs:
   - docs/proposals/live-data.md
 on_change:
   - The join parameter, the live frames, the sync and mutation wire format, the receipt headers and the trigger attributes are read by core-ui/live (live.js, liveregion.js, livefield.js, livevalue.js, livewrite.js), its fake server test and the benchmark's headless client (benchmarks/reactive/internal/load); a change to a field name, an attribute, a header or a frame shape changes them there in the same commit.
+twins:
+  - job: Refuse a channel value or patch nested past 16 or holding a __proto__, constructor or prototype key at any depth, in objects and arrays alike.
+    why: The hub checks what Values and Send hand it in Go before it encodes them, and the browser checks every value and patch it merges in the live-value module's JavaScript, and the two languages cannot share code.
+    status: apart
+    parity:
+      - framework/internal/livehub.TestValueShapeParity
+    sites:
+      - path: framework/internal/livehub/values.go
+        note: checkShape, checkMapShape, checkListShape and forbiddenKey, for encodeValue.
+      - path: core-ui/live/livevalue.js
+        note: bad, shape and safe, for every value a feed, a sync or a patch brings.
 invariants:
   - id: join-is-the-one-gate
     rule: A stream follows an address only after that channel's join, run as the viewer in the viewer's tenant, admitted it; a denied address, one past the join bounds and one whose join failed or passed its 2 second deadline is listed in the ready frame and never joined. Joins run outside the hub's lock; an admission that raced a check of the same user, address or tenant runs again, at most 3 times, then denies everything it asked for. Admission installs its memberships and leaves the admitting index under one lock, so a check that waits for the lock reaches the stream. RenderRegion runs the join of every channel a region follows before the region's render, once per tenant, viewer and address for a GET or HEAD request, a sync, or one top-level render, keeping at most 1024 answers; a refusal renders an empty element with no descriptor and the render never runs.

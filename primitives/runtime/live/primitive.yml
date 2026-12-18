@@ -133,11 +133,12 @@ invariants:
       - test: core-ui/live.TestLiveAckKeepsAnotherSessionsChangeApart
       - test: core-ui/live.TestLiveWriteClickedDuringAFlightKeepsTheShownBase
   - id: writer-rereads-when-unsure
-    rule: The writing page hears its own commit through the receipt and its stream like every other page; a write with no answer, a 5xx, or an ack without cur or without its own v syncs the held records again, and so does an ack at an unordered version while a sync was in flight, whose older answer could land after it. A cur that comes without v still shows at once. A write with no answer or a 5xx keeps its error state only while the field shows its base version, so a version past the base clears it whether it arrived before or after the failure.
+    rule: The writing page hears its own commit through the receipt and its stream like every other page; a write with no answer, a 5xx, or an ack without cur or without its own v syncs the held records again, and so does an ack at an unordered version while a sync was in flight, whose older answer could land after it. A cur that comes without v still shows at once. A write with no answer or a 5xx keeps its error state on the field whatever version arrives, before or after the failure, until a later write of that field is answered; the page cannot tell its own commit from another session's on that path, since the answer and its receipt are lost, a stream entry's commit id is not tied to the request and a sync names no commit, so a version that may be another session's never clears the error.
     enforced_by:
       - test: core-ui/live.TestLiveTwoSessionsConverge
       - test: core-ui/live.TestLiveWriteWithoutAnAnswerRereads
       - test: core-ui/live.TestLiveWriteWithoutAnAnswerSeenBySyncFirst
+      - test: core-ui/live.TestLiveLostWriteKeepsItsErrorOnAnotherSessionsChange
       - test: core-ui/live.TestLiveAckWithoutTheRecordRereads
       - test: core-ui/live.TestLiveUnorderedAckRereadsAfterASyncBesideIt
       - test: core-ui/live.TestLiveAckWithCurAndNoOwnVersionShowsCur

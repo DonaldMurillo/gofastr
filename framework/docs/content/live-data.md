@@ -423,7 +423,9 @@ and arrays at every depth, on a patch, a sync's value and a `Feed` the
 page renders, and applies none of a value that fails. Values reach the
 page as text only: on a page where `Feed` fills a slice, the slice's
 `BindHTML` panics, and so does a `Feed` into a slice `BindHTML` already
-rendered there. Use `Bind`, which escapes the value.
+rendered there. A `store.Computed` that reads the fed slice, directly or
+through another computed, counts as fed too: its `BindHTML` panics on that
+page in either order. Use `Bind`, which escapes the value.
 
 `Feed` decodes the value under `key` into the slice's type with JSON
 rules, so a `store.String`, `store.Int` or `store.Bool` slice takes a
@@ -731,6 +733,14 @@ or without its own `v` may have committed unseen, so the page syncs its
 records again. An ack whose `cur` arrives without `v` still shows `cur`
 at once.
 
+Such a write keeps `data-state="error"` on its field even when the sync
+then shows a newer version, and even when that version is the write's
+own commit. The page cannot tell: the answer and its receipt are lost,
+a stream entry's commit id is not tied to the request that made it, and
+the sync names no commit. So a change another session made never clears
+the error, and the error stays until a later write of that field gets an
+answer.
+
 A write clicked while another write to the same record is in flight is
 based on the version the page shows. A sync that brought another
 session's change during the first write does not count, because the
@@ -856,6 +866,15 @@ A reset whose check the budget puts off still sends its reset frame at
 once, so the page re-reads through the sync, which runs every join. Until
 the stream's own check runs, its bumps go out naming no record and its
 value patches wait for that check.
+
+A channel value other people wrote never becomes markup on the page. On
+the server, `BindHTML` panics on a fed slice and on any `store.Computed`
+that reads one. In the browser, the runtime reads the page's `Feed`
+templates at boot and before each navigation's seed merge, and an
+html-mode binding of a fed slice, or of a computed over one, sets text
+instead. That holds for the first paint, a client navigation's seed, a
+navigation between two pages that feed the slice from one address, and
+a value a feed left behind after it leaves the page.
 
 A join runs on each stream's own request context, and no answer is shared
 between streams, not even two of one user's. So a join may depend on the
