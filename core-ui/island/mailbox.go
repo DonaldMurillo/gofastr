@@ -53,6 +53,7 @@ type liveItem struct {
 	over     bool     // more commits than maxCommitsPerKey
 	tags     []string
 	unkeyed  bool // a plain bump named no record
+	quiet    bool // every plain bump stands for a value patch a put-off check held back
 	patches  []patchRef
 	byteSize int
 }
@@ -70,7 +71,7 @@ type liveCheck struct {
 	recheck  bool          // a recheck frame was asked for, even if a reset was too
 	tick     bool          // only the periodic recheck or a reset asked: it spends the join budget
 	periodic bool          // it is the periodic check, whose end schedules the next
-	gated    bool          // a reset the budget put off sent its frame; value patches of its addresses wait for this check
+	gated    bool          // a reset the budget put off sent its frame; work of its addresses goes ahead of this check (aheadOf)
 }
 
 func (c *liveCheck) empty() bool {
@@ -193,8 +194,9 @@ func (mb *mailbox) Bump(b liveseam.Bump) {
 		return
 	}
 	t, ahead := mb.arrivalTierLocked(b)
+	quiet := false
 	if ahead {
-		b.Tags = nil
+		b, quiet = aheadOf(b)
 	}
 	it := mb.itemLocked(b, t)
 	if it == nil {
@@ -202,7 +204,9 @@ func (mb *mailbox) Bump(b liveseam.Bump) {
 		return
 	}
 	grow := 0
-	if b.Patch != nil {
+	if quiet {
+		grow += it.quietBump(b)
+	} else if b.Patch != nil {
 		if mb.patches >= maxLivePatches {
 			mb.resetLocked()
 			return
@@ -260,37 +264,65 @@ func (mb *mailbox) itemLocked(b liveseam.Bump, t tier) *liveItem {
 // arrivalTierLocked is the tier new work for b's address lands in: wait
 // when a check that has not started must see it first, review when the
 // running check covers the address, else free. Where only a reset check
-// the budget put off covers the address, a value patch waits for that
-// check and a plain bump goes ahead, free, naming no record (ahead).
+// the budget put off covers the address, the work goes ahead, free (see
+// aheadOf).
 func (mb *mailbox) arrivalTierLocked(b liveseam.Bump) (t tier, ahead bool) {
 	a := b.Addr
-	switch running := mb.checking != nil && mb.checking.covers(a); {
-	case b.Check || mb.want.covers(a):
+	switch {
+	case b.Check:
 		return tierWait, false
-	case b.Patch == nil && mb.gatedLocked(a):
-		return tierFree, true
-	case running:
-		return tierReview, false
 	case mb.gatedLocked(a):
+		return tierFree, true
+	case mb.want.covers(a):
 		return tierWait, false
+	case mb.checking != nil && mb.checking.covers(a):
+		return tierReview, false
 	}
 	return tierFree, false
 }
 
-// gatedLocked reports whether a's checks are only a reset check the
-// budget put off, running again or waiting for its retry: its value
-// patches wait for it, its bumps do not.
+// gatedLocked reports whether a's only checks are a reset check the
+// budget put off, waiting for its retry, asked for again or running
+// again, with at most the periodic check merged in: no explicit check
+// covers a.
 func (mb *mailbox) gatedLocked(a string) bool {
-	if c := mb.checking; c != nil && c.covers(a) {
-		return c.gated && c.tick
+	gated := false
+	for _, c := range []*liveCheck{&mb.want, mb.checking} {
+		if c != nil && c.covers(a) {
+			if !c.gated || !c.tick {
+				return false
+			}
+			gated = true
+		}
 	}
 	d := mb.deferred
-	return d != nil && d.gated && d.covers(a)
+	return gated || d != nil && d.gated && d.covers(a)
+}
+
+// aheadOf is b as it goes ahead of a put-off check: a plain bump names
+// no record, and a value patch becomes a quiet bump that carries none of
+// its data and names no record, so the page reads the value again
+// through the sync, whose joins gate it, and counts no bump.
+func aheadOf(b liveseam.Bump) (_ liveseam.Bump, quiet bool) {
+	if b.Patch == nil {
+		b.Tags = nil
+		return b, false
+	}
+	return liveseam.Bump{Addr: b.Addr, Gen: b.Gen, Commit: b.Commit, Tags: []string{}}, true
+}
+
+// quietBump folds the quiet bump of b into it and returns the bytes it
+// added. The entry stays quiet only while every bump in it is.
+func (it *liveItem) quietBump(b liveseam.Bump) int {
+	quiet := !it.bumped || it.quiet
+	grow := it.bump(b)
+	it.quiet = quiet
+	return grow
 }
 
 // bump folds a plain bump into it and returns the bytes it added.
 func (it *liveItem) bump(b liveseam.Bump) int {
-	it.bumped = true
+	it.bumped, it.quiet = true, false
 	grow := 0
 	if b.Commit == "" {
 		it.over, it.commits = true, nil
@@ -345,8 +377,9 @@ func (it *liveItem) absorb(o *liveItem) {
 	switch {
 	case !o.bumped:
 	case !it.bumped:
-		it.bumped, it.commits, it.over, it.tags, it.unkeyed = true, o.commits, o.over, o.tags, o.unkeyed
+		it.bumped, it.commits, it.over, it.tags, it.unkeyed, it.quiet = true, o.commits, o.over, o.tags, o.unkeyed, o.quiet
 	default:
+		it.quiet = it.quiet && o.quiet
 		for _, c := range o.commits {
 			it.addCommit(c)
 		}
@@ -542,8 +575,7 @@ func (mb *mailbox) startCheck() *liveCheck {
 // check, done, so the next one is due, and whether the join budget put
 // it off (done false), so it runs again after the short wait. A reset
 // check put off sends its reset frame now; until the check runs, the
-// value patches of its addresses wait and their bumps go naming no
-// record.
+// work of its addresses goes ahead of it (aheadOf).
 func (mb *mailbox) checked(done bool) (periodic, putOff bool) {
 	mb.mu.Lock()
 	if c := mb.checking; c != nil {
@@ -573,7 +605,7 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 // putOffLocked keeps c, which the join budget put off, for the retry. A
 // reset c owes its frame now, and the page rereads through the sync,
 // whose joins gate what it returns; the retry then owes no second reset.
-// Until a check of c's addresses runs, their value patches wait.
+// Until a check of c's addresses runs, their work goes ahead (aheadOf).
 func (mb *mailbox) putOffLocked(c *liveCheck) {
 	if mb.deferred == nil {
 		mb.deferred = &liveCheck{}
@@ -737,6 +769,9 @@ func writeItem(b *strings.Builder, a string, it *liveItem, comma bool) {
 		writeCommits(b, it.commits, it.over)
 		if !it.unkeyed {
 			b.WriteString(`,"r":` + jsonStrings(it.tags))
+		}
+		if it.quiet {
+			b.WriteString(`,"q":1`)
 		}
 		b.WriteByte('}')
 	}
