@@ -1,7 +1,5 @@
-// Command reactive-sut serves the reactive benchmark's system under test on
-// loopback. It prints "LISTEN <addr> PID <pid>" once it serves; the load
-// generator starts it, so its environment (GOMAXPROCS, GOMEMLIMIT) and
-// memory cap come from there.
+// Command reactive-sut serves the benchmark's SUT on loopback and prints
+// "LISTEN <addr> PID <pid>"; reactive-load starts it.
 package main
 
 import (
@@ -54,9 +52,7 @@ func main() {
 	}
 }
 
-// servePprof serves the profiling handlers on their own listener, so the
-// app's mux and HTTP counters never see them. It prints "PPROF <addr>"
-// before the app's LISTEN line.
+// servePprof keeps pprof off the app's mux and its HTTP counters.
 func servePprof(addr string) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {

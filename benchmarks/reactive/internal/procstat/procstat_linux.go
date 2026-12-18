@@ -9,13 +9,10 @@ import (
 	"strings"
 )
 
-// Of samples the process with this pid from /proc.
 func Of(pid int) (Sample, error) { return read(strconv.Itoa(pid)) }
 
-// Self samples the calling process.
 func Self() (Sample, error) { return read("self") }
 
-// clockTicks is USER_HZ, 100 on every Linux architecture Go supports.
 const clockTicks = 100
 
 func read(pid string) (Sample, error) {
@@ -61,14 +58,10 @@ func read(pid string) (Sample, error) {
 	return out, nil
 }
 
-// LimitMemory is not implemented on Linux: a hard cap there belongs to a
-// cgroup (systemd-run -p MemoryMax=1G, or docker --memory=1g), which the
-// caller can wrap the whole run in. The harness records the cap as not
-// enforced rather than faking one with RLIMIT_AS, which counts address
-// space the Go runtime reserves but never commits.
+// LimitMemory: a Linux cap belongs to a cgroup; RLIMIT_AS would count
+// address space the Go runtime reserves but never commits.
 func LimitMemory(int, uint64) (Limit, error) { return nil, ErrUnsupported }
 
-// CPUModel names the host processor.
 func CPUModel() string {
 	b, err := os.ReadFile("/proc/cpuinfo")
 	if err != nil {
@@ -82,7 +75,6 @@ func CPUModel() string {
 	return "unknown"
 }
 
-// TotalMemory is the host's physical memory in bytes.
 func TotalMemory() uint64 {
 	b, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
@@ -100,8 +92,6 @@ func TotalMemory() uint64 {
 	return 0
 }
 
-// System reads the machine's CPU time from the first line of /proc/stat;
-// idle and iowait count as idle.
 func System() (Host, error) {
 	b, err := os.ReadFile("/proc/stat")
 	if err != nil {
@@ -118,7 +108,7 @@ func System() (Host, error) {
 		if err != nil {
 			return Host{}, fmt.Errorf("procstat: /proc/stat: %w", err)
 		}
-		// guest and guest_nice (fields 9 and 10) are already in user.
+		// guest and guest_nice are already in user.
 		if i < 8 {
 			total += n
 		}

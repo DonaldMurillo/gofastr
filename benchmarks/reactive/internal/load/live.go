@@ -17,39 +17,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/wire"
 )
 
-// The headless copy of the browser's live data client (core-ui/live/live.js
-// and liveregion.js), for SUTs whose screens are live regions. It keeps the
-// rules that decide what a tab ends up showing:
-//
-//   - the stream joins the channel addresses the page follows
-//     (data-cui-live-ch), at most liveJoinMax of them in liveJoinBytes;
-//   - its ready frame, a rejoin's beside a running stream included,
-//     reconciles every region, empties what follows a refused address at
-//     once, and drops the answer of a sync read before it; a rejoin's first
-//     live frame retires the old stream;
-//   - a batch frame {"b":[...]} marks the regions following each address,
-//     a row region only when the entry's record tags name it, and each
-//     effect of a commit (its bump of one address, or its patch to one
-//     revision) applies once, on the stream or in a write's receipt;
-//   - a clear frame empties the regions following its addresses at once,
-//     and a sync in flight when it came puts nothing back in them;
-//   - {"r":1}, a skipped event id or a recheck rereads every region and
-//     joins the refused addresses again on a new stream;
-//   - one sync is in flight at a time, the next waits liveWindow after the
-//     last one ended, and bumps that land meanwhile ride the next sync;
-//   - regions of one name and params go in a sync once, the content tag
-//     left out when they show different content, and the answer reaches
-//     each region with the descriptor sent; a copy signed apart goes in
-//     a later sync;
-//   - a 5xx or 429 retries with a backoff from 250 ms to 10 s, the failed
-//     regions after the rest; a 413 or 503 sends half as many regions,
-//     or, with one region and records, the two apart.
-//
-// It sends the CSRF header when the page carries a csrf-token meta, and
-// the page's addresses in X-Gofastr-Live-Want on every write, as the
-// browser does. What it leaves out is what a headless tab has no use for:
-// focus, deferring a swap while an edit is open, and the byte budget,
-// which one region per screen never approaches.
+// The headless copy of core-ui/live's live.js and liveregion.js; a change
+// to their sync, frames or retries changes it in the same commit.
 const (
 	liveWindow    = 100 * time.Millisecond // WIN in live.js
 	liveMaxSubs   = 256                    // MAX in live.js and the server's bound
@@ -71,9 +40,7 @@ var (
 	csrfMeta     = regexp.MustCompile(`<meta name="csrf-token" content="([^"]+)"`)
 )
 
-// liveRegion is one [data-cui-live] element of the page. A child sits
-// inside the screen's region (a row region), and issue is the row it
-// shows.
+// liveRegion is one [data-cui-live] element; a row region shows issue.
 type liveRegion struct {
 	desc, tag string
 	chs       []string // the addresses it follows
@@ -84,25 +51,19 @@ type liveRegion struct {
 
 func (r *liveRegion) follows(a string) bool { return slices.Contains(r.chs, a) }
 
-// liveState is a client's live data state, guarded by client.mu.
 type liveState struct {
 	on      bool
 	csrf    string
 	regions []*liveRegion
-	// addrs are the addresses the page itself names outside its regions
-	// (a feed, a field), in page order.
-	addrs []string
-	// ready: a stream was admitted and syncs may run. pj: what the newest
-	// stream asked to join; denied: refused or cleared. gen counts the
-	// streams admitted.
+	addrs   []string
+	// pj: what the newest stream asked to join; denied: refused or cleared.
 	ready     bool
 	pj        []string
 	denied    map[string]bool
 	gen       int
 	rejoining bool
 	last      uint64 // last SSE event id of the current stream
-	// cg counts clears; cut is the clear count at which each address was
-	// last cleared, so an answer sent before it applies nothing there.
+	// cut is the clear count at which each address was last cleared.
 	cg         int
 	cut        map[string]int
 	seen       map[string]time.Time // commit ids applied, for liveSeenFor
@@ -119,24 +80,16 @@ type liveState struct {
 	recs       map[string]*liveRec
 	options    []liveOption
 	docDue     bool // a newer revision arrived; the snapshot is read after the sync
-	// marks are when bumps and resyncs arrived, to split time to visible
-	// into its parts.
-	marks []time.Time
-	gap   time.Duration // the wait after a sync; 0 is liveWindow
-	// rule replaces the fixed gap: "adaptive" waits as long as the last
-	// sync took, at most liveWindow; "flight" waits flightGap, or
-	// liveWindow when a bump arrived while the last sync was in flight.
+	marks      []time.Time
+	gap        time.Duration // the wait after a sync; 0 is liveWindow
+	// rule replaces the fixed gap: "adaptive" or "flight" (see syncGap).
 	rule             string
 	took             time.Duration
 	flight, inFlight bool
-	// shows records each sync answer that showed rows: when it was sent
-	// and when it arrived, for the revocation check.
-	shows []show
-	syncs []span
-	// later holds the regions whose sync failed, which the next sync
-	// reads after the rest. solo, once a sync of one region and records
-	// failed, sends regions (odd) and records (even) in turn until the
-	// next stream.
+	shows            []show
+	syncs            []span
+	// later: regions whose sync failed, read after the rest. solo: send
+	// regions and records in turn after a lone region with records failed.
 	later map[*liveRegion]bool
 	solo  int
 }
@@ -146,9 +99,6 @@ type show struct {
 	rows     int
 }
 
-// parseRegions reads the live regions of markup in page order. On a page
-// the first is the screen's region and the rest sit inside it (the SUT
-// nests only row regions); in a region's content every one is a child.
 func parseRegions(markup string, page bool) []*liveRegion {
 	var out []*liveRegion
 	at := liveRegionRe.FindAllStringIndex(markup, -1)
@@ -169,8 +119,6 @@ func parseRegions(markup string, page bool) []*liveRegion {
 	return out
 }
 
-// regionAttrs reads a region wrapper's descriptor, content tag, addresses
-// and record tag.
 func regionAttrs(r *liveRegion, tag string) {
 	for _, m := range liveAttrRe.FindAllStringSubmatch(tag, -1) {
 		v := html.UnescapeString(m[2])
@@ -187,7 +135,6 @@ func regionAttrs(r *liveRegion, tag string) {
 	}
 }
 
-// pageAddrs lists every address markup names, in order, each once.
 func pageAddrs(markup string) []string {
 	var out []string
 	for _, m := range liveChRe.FindAllStringSubmatch(markup, -1) {
@@ -200,8 +147,6 @@ func pageAddrs(markup string) []string {
 	return out
 }
 
-// here is every address the page follows, in page order. Called with
-// c.mu held.
 func (l *liveState) here() []string {
 	out := slices.Clone(l.addrs)
 	for _, r := range l.regions {
@@ -214,14 +159,11 @@ func (l *liveState) here() []string {
 	return out
 }
 
-// encodeJoin is the j parameter for addrs: base64url of their JSON array.
 func encodeJoin(addrs []string) string {
 	b, _ := json.Marshal(addrs)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// fitJoin keeps the first liveJoinMax addresses whose encoding fits
-// liveJoinBytes, and returns them with their encoding.
 func fitJoin(addrs []string) ([]string, string) {
 	var j []string
 	enc := ""
@@ -235,8 +177,6 @@ func fitJoin(addrs []string) ([]string, string) {
 	return j, enc
 }
 
-// joinParam is the query a new stream adds to the bus URL, and notes what
-// it asks for. Called with c.mu held.
 func (c *client) joinParam() string {
 	l := &c.live
 	j, enc := fitJoin(l.here())
@@ -247,7 +187,6 @@ func (c *client) joinParam() string {
 	return "&j=" + enc
 }
 
-// livePage takes the regions of a freshly read page. Called with c.mu held.
 func (c *client) livePage(page string) {
 	regions := parseRegions(page, true)
 	l := &c.live
@@ -269,9 +208,7 @@ func (c *client) livePage(page string) {
 	c.setChangeLocked()
 }
 
-// setChangeLocked rejoins when the page follows an address the stream
-// did not ask for. A set that only shrank keeps its stream, as live.js's
-// does until the 2 s timer, which a headless tab never needs.
+// A set that only shrank keeps its stream, as live.js's does.
 func (c *client) setChangeLocked() {
 	l := &c.live
 	if !l.ready {
@@ -286,8 +223,6 @@ func (c *client) setChangeLocked() {
 	}
 }
 
-// liveFrame handles one live event of stream gen with SSE id id. Called
-// from the stream reader.
 func (c *client) liveFrame(ctx context.Context, data string, id uint64, gen int) {
 	var m struct {
 		Ready   int         `json:"ready"`
@@ -334,8 +269,6 @@ func (c *client) liveFrame(ctx context.Context, data string, id uint64, gen int)
 	c.kickLocked()
 }
 
-// redoLocked rereads every region and record and joins the refused
-// addresses again: a lost frame or a reset may have hidden a grant.
 func (c *client) redoLocked() {
 	c.rereadAllLocked()
 	if len(c.live.denied) > 0 {
@@ -343,7 +276,6 @@ func (c *client) redoLocked() {
 	}
 }
 
-// adoptNextLocked lets a rejoined stream's first frame retire the one it replaces.
 func (c *client) adoptNextLocked(gen int) {
 	if gen != c.nextGen || c.next == nil {
 		return
@@ -355,8 +287,6 @@ func (c *client) adoptNextLocked(gen int) {
 	c.live.last = 0
 }
 
-// liveEntry is one entry of a batch frame or a receipt. P and V are a
-// Send's patch and the revision it makes.
 type liveEntry struct {
 	K string          `json:"k"`
 	X json.RawMessage `json:"x"`
@@ -365,8 +295,6 @@ type liveEntry struct {
 	V string          `json:"v"`
 }
 
-// effects names what the entry applies, once per commit: the commit's
-// bump of the address, or its patch to one revision there.
 func (e liveEntry) effects() []string {
 	x := e.commits()
 	for i, id := range x {
@@ -378,7 +306,6 @@ func (e liveEntry) effects() []string {
 	return x
 }
 
-// commits reads an entry's commit ids: one id or a list.
 func (e liveEntry) commits() []string {
 	var one string
 	if json.Unmarshal(e.X, &one) == nil {
@@ -394,11 +321,8 @@ func (e liveEntry) commits() []string {
 	return many
 }
 
-// readyLocked starts a stream, a rejoin beside a running one included:
-// the old stream may have held a bump it never sent, and the viewer may
-// have changed, so the tab rereads everything at once, whatever failed
-// syncs backed off to, and a sync read before it applies nothing. What
-// the stream refused empties at once.
+// readyLocked starts a stream: every region rereads and a sync read
+// before it applies nothing.
 func (c *client) readyLocked(ctx context.Context, denied []string) {
 	l := &c.live
 	l.gen++
@@ -414,7 +338,6 @@ func (c *client) readyLocked(ctx context.Context, denied []string) {
 	c.rereadAllLocked()
 }
 
-// rereadAllLocked reconciles every region and record the page shows.
 func (c *client) rereadAllLocked() {
 	l := &c.live
 	l.all, l.need = true, true
@@ -423,9 +346,7 @@ func (c *client) rereadAllLocked() {
 	}
 }
 
-// hitLocked marks what a bump on address k rereads: every region that
-// follows k, unless it shows one record whose tag tags leaves out, and
-// the records tags names, every one when tags is nil (an unkeyed bump).
+// hitLocked marks what a bump on k rereads; nil tags is an unkeyed bump.
 func (c *client) hitLocked(k string, tags *[]string) {
 	l := &c.live
 	for _, r := range l.regions {
@@ -441,9 +362,6 @@ func (c *client) hitLocked(k string, tags *[]string) {
 	l.need = true
 }
 
-// batchLocked applies a batch frame's entries, or a write's receipt. An
-// entry whose effects all applied already (through the other path) is
-// skipped.
 func (c *client) batchLocked(list []liveEntry) {
 	l := &c.live
 	now := time.Now()
@@ -474,8 +392,6 @@ func (c *client) batchLocked(list []liveEntry) {
 	}
 }
 
-// clearLocked empties, at once, everything that follows an address the
-// viewer lost.
 func (c *client) clearLocked(addrs []string) {
 	l := &c.live
 	l.cg++
@@ -492,8 +408,6 @@ func (c *client) clearLocked(addrs []string) {
 	}
 }
 
-// emptyRegion clears a region: a row region loses its row, the screen's
-// region shows the screen revoked. Called with c.mu held.
 func (c *client) emptyRegion(r *liveRegion, sent, at time.Time) {
 	r.tag = ""
 	if r.child {
@@ -503,7 +417,6 @@ func (c *client) emptyRegion(r *liveRegion, sent, at time.Time) {
 	c.showRegion(RegionContent{State: wire.ScreenRevoked}, sent, at)
 }
 
-// liveReceipt applies a write's X-Gofastr-Live-Changes header.
 func (c *client) liveReceipt(h string) {
 	if h == "" {
 		return
@@ -524,8 +437,6 @@ func (c *client) liveReceipt(h string) {
 	c.kickLocked()
 }
 
-// liveWant is the X-Gofastr-Live-Want header a write carries, "" for a
-// page without live data. Called with c.mu held.
 func (c *client) liveWant() string {
 	if !c.live.on {
 		return ""
@@ -534,8 +445,7 @@ func (c *client) liveWant() string {
 	return enc
 }
 
-// liveIDFrame notes the SSE id of a frame that is not a live frame, so a
-// skipped id still counts as a lost frame.
+// liveIDFrame notes a non-live frame's id, so a skipped id counts as lost.
 func (c *client) liveIDFrame(id uint64, gen int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -560,15 +470,11 @@ func (c *client) kickLocked() {
 	}
 }
 
-// noteMark records a bump's arrival, and whether it came while a sync
-// was in flight.
 func (l *liveState) noteMark(at time.Time) {
 	l.marks = append(l.marks, at)
 	l.inFlight = l.inFlight || l.busy
 }
 
-// syncGap is the wait after a sync: the browser's, unless a what-if run
-// set another.
 func (l *liveState) syncGap() time.Duration {
 	switch l.rule {
 	case "adaptive":
@@ -585,10 +491,8 @@ func (l *liveState) syncGap() time.Duration {
 	return liveWindow
 }
 
-// liveBusy reports a sync in flight or owed. Called with c.mu held.
 func (c *client) liveBusy() bool { return c.live.on && (c.live.busy || c.live.need) }
 
-// syncLoop runs one sync at a time for as long as the client lives.
 func (c *client) syncLoop(ctx context.Context) {
 	for {
 		select {
@@ -636,8 +540,6 @@ type syncAnswer struct {
 	Lost map[string][]string                     `json:"lost"`
 }
 
-// sentSync is one sync as it went out, to apply its answer or send it
-// again.
 type sentSync struct {
 	cg   int             // the clear count when it went out
 	gen  int             // the streams admitted when it went out
@@ -647,9 +549,6 @@ type sentSync struct {
 	csrf string
 }
 
-// nextSync takes what is stale into one sync body: at most lim regions,
-// the rest wait for the next. In solo turns it takes the regions or the
-// records. Called with c.mu held.
 func (c *client) nextSync() sentSync {
 	l := &c.live
 	want := l.wanted()
@@ -667,8 +566,6 @@ func (c *client) nextSync() sentSync {
 	if groups := byDesc(want, l.regions); regions {
 		p.sent = groups[:min(len(groups), l.lim)]
 	}
-	// What the sync does not send stays dirty: the groups past lim and
-	// the copies signed apart.
 	for _, r := range slices.Concat(p.sent...) {
 		delete(l.dirty, r)
 	}
@@ -687,9 +584,6 @@ func (c *client) nextSync() sentSync {
 	return p
 }
 
-// wanted is the regions a sync reads, in page order, those whose last
-// sync failed after the rest, so one that keeps failing holds up none
-// of the others.
 func (l *liveState) wanted() []*liveRegion {
 	var want, slow []*liveRegion
 	for _, r := range l.regions {
@@ -705,12 +599,8 @@ func (l *liveState) wanted() []*liveRegion {
 	return append(want, slow...)
 }
 
-// byDesc groups want by descriptor: one group per descriptor, holding
-// every region of page with it, and one descriptor per name and params
-// (a descriptor up to its signature), as the server refuses a sync
-// listing one twice. A region of want signed apart from the first of its
-// name and params is in no group: it waits for a later sync, so a
-// signature that no longer verifies empties only its own copies.
+// byDesc groups want by descriptor, one per name and params; a copy
+// signed apart waits for a later sync.
 func byDesc(want, page []*liveRegion) [][]*liveRegion {
 	at, keys := map[string]int{}, map[string]bool{}
 	var out [][]*liveRegion
@@ -735,8 +625,6 @@ func descKey(d string) string {
 	return k
 }
 
-// sameTag is the content tag the regions of g show, or none when they
-// differ, so the answer brings the content.
 func sameTag(g []*liveRegion) string {
 	for _, r := range g[1:] {
 		if r.tag != g[0].tag {
@@ -746,8 +634,6 @@ func sameTag(g []*liveRegion) string {
 	return g[0].tag
 }
 
-// sync posts one sync and applies its answer. A sync with nothing to
-// read is not sent, as live.js skips it.
 func (c *client) sync(ctx context.Context) {
 	c.mu.Lock()
 	p := c.nextSync()
@@ -769,8 +655,7 @@ func (c *client) sync(ctx context.Context) {
 	if (err == nil || ctx.Err() == nil) && c.syncAnswered(p, status, err) {
 		l.retry = 0
 		l.syncs = append(l.syncs, span{start, at})
-		// A stream admitted since may have another viewer; its own
-		// reread brings what this one would have.
+		// A newer stream rereads for its own viewer.
 		if p.gen == l.gen {
 			c.takeAnswer(ans, p, start, at)
 		}
@@ -779,15 +664,12 @@ func (c *client) sync(ctx context.Context) {
 	doc, onScreen := l.docDue, c.onScreen
 	l.docDue = false
 	c.mu.Unlock()
-	// A newer revision: the tab reads the snapshot, as after the
-	// baseline's notice.
 	if doc && onScreen != nil {
 		c.showDocSnapshot(onScreen)
 	}
 }
 
-// showDocSnapshot runs the run's screen callback under a recover: sync runs
-// on its own goroutine, so a panic there would end the whole load run.
+// showDocSnapshot recovers: a panic on the sync goroutine would end the run.
 func (c *client) showDocSnapshot(onScreen func(*client, string)) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -797,11 +679,8 @@ func (c *client) showDocSnapshot(onScreen func(*client, string)) {
 	onScreen(c, "doc")
 }
 
-// syncAnswered reports a 200. A transport error, a 5xx or a 429 sends the
-// sync again after a backoff, its regions after the rest; a 413 or 503
-// sends half as many regions, or, with one region and records, the two
-// apart; any other status is an error the run reports. Called with c.mu
-// held.
+// syncAnswered: 5xx, 429 or a transport error back off and retry; 413 or
+// 503 halve the regions, or split a lone region from records.
 func (c *client) syncAnswered(p sentSync, status int, err error) bool {
 	l := &c.live
 	refused := status == http.StatusRequestEntityTooLarge || status == http.StatusServiceUnavailable
@@ -857,10 +736,7 @@ func (c *client) postSync(ctx context.Context, body syncBody, csrf string) (int,
 	return res.StatusCode, ans, json.Unmarshal(raw, &ans)
 }
 
-// takeAnswer applies a sync's answer to the regions it sent: a gone
-// region is emptied, new region content replaces what the region showed.
-// An address cleared while the sync ran takes nothing from it. Called
-// with c.mu held.
+// takeAnswer skips an address cleared while the sync ran.
 func (c *client) takeAnswer(ans syncAnswer, p sentSync, sent, at time.Time) {
 	l := &c.live
 	for _, r := range p.entries(ans.Gone) {
@@ -868,8 +744,6 @@ func (c *client) takeAnswer(ans syncAnswer, p sentSync, sent, at time.Time) {
 			c.emptyRegion(r, sent, at)
 		}
 	}
-	// The screen's region first: new content replaces the row regions in
-	// it, and an answer for a row region that left is not applied.
 	var got []*liveRegion
 	parts := map[*liveRegion]int{}
 	for k := range ans.Regions {
@@ -899,8 +773,6 @@ func (c *client) takeAnswer(ans syncAnswer, p sentSync, sent, at time.Time) {
 	c.takeRecords(ans, at)
 }
 
-// entries is every region the sync's entries ns name; an index it did not
-// send names none.
 func (p sentSync) entries(ns []int) []*liveRegion {
 	var out []*liveRegion
 	for _, n := range ns {
@@ -911,7 +783,6 @@ func (p sentSync) entries(ns []int) []*liveRegion {
 	return out
 }
 
-// takes reports whether region r, sent at clear count cg, may take an answer.
 func (l *liveState) takes(r *liveRegion, cg int) bool {
 	for _, a := range r.chs {
 		if l.cut[a] > cg {
@@ -921,7 +792,6 @@ func (l *liveState) takes(r *liveRegion, cg int) bool {
 	return slices.Contains(l.regions, r)
 }
 
-// compareChild orders the screen's region before row regions.
 func compareChild(a, b *liveRegion) int {
 	ac, bc := a != nil && a.child, b != nil && b.child
 	switch {
@@ -933,9 +803,6 @@ func compareChild(a, b *liveRegion) int {
 	return 1
 }
 
-// replaceChildren swaps the row regions for those in the screen region's
-// new content, as an innerHTML swap does; they arrive rendered, so none
-// syncs. Called with c.mu held.
 func (c *client) replaceChildren(markup string) {
 	l := &c.live
 	kept := l.regions[:0]
@@ -950,9 +817,6 @@ func (c *client) replaceChildren(markup string) {
 	c.setChangeLocked()
 }
 
-// showRowRegion applies a row region's content: its row, or nothing when
-// the viewer can no longer read it. Rows wait while the screen is not
-// shown. Called with c.mu held.
 func (c *client) showRowRegion(r *liveRegion, markup string, sent, at time.Time) {
 	if c.state != wire.ScreenOK {
 		return
@@ -986,11 +850,6 @@ func parseRegionContent(markup string) RegionContent {
 	return rc
 }
 
-// showRegion applies a region's new content the way the tab shows it.
-// Rows that moved to a newer version are receipts timed at the answer; a
-// row whose version stayed but whose blocker count moved is a dependent
-// receipt. Rows coming back with the screen after a grant are a fresh
-// read, as the baseline's page read is, not receipts.
 func (c *client) showRegion(rc RegionContent, sent, at time.Time) {
 	prev := c.state
 	if rc.State != wire.ScreenOK {
@@ -1022,9 +881,8 @@ func (c *client) showRegion(rc RegionContent, sent, at time.Time) {
 	c.live.shows = append(c.live.shows, show{sent: sent, at: at, rows: len(rc.Rows)})
 }
 
-// showRow applies one row of a region and returns its id. A row at a
-// newer version is a receipt; one at the same version whose content moved
-// is a dependent receipt; a fresh screen's rows are neither.
+// showRow: a newer version is a receipt; same version, moved content is a
+// dependent receipt; a fresh screen's rows are neither.
 func (c *client) showRow(a map[string]string, fresh bool, sent, at time.Time) int {
 	id := wire.Int(a, "issue")
 	next := rowView{Version: wire.Int(a, "v"), Blocked: wire.Int(a, "blocked"), Assignee: wire.Int(a, "assignee"),
@@ -1042,7 +900,6 @@ func (c *client) showRow(a map[string]string, fresh bool, sent, at time.Time) in
 	return id
 }
 
-// showDoc notes a newer revision, which the sync then reads.
 func (c *client) showDoc(d map[string]string, at time.Time) {
 	rev := wire.Int(d, "rev")
 	if d == nil || rev <= c.live.docNoticed || rev <= c.docRev {

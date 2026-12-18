@@ -61,8 +61,6 @@ func intArgs(ids []int) []any {
 	return out
 }
 
-// openBlockers counts each issue's blockers that are not done, in one
-// batched query after the page was read.
 func (s *Server) openBlockers(ctx context.Context, ids []int) (map[int]int, error) {
 	out := make(map[int]int, len(ids))
 	if len(ids) == 0 {
@@ -116,14 +114,11 @@ func (s *Server) rows(ctx context.Context, ids []int) ([]Row, error) {
 	return out, nil
 }
 
-// visibleProject asks the scoped projects reader whether the caller may
-// see project.
 func (s *Server) visibleProject(ctx context.Context, project int) bool {
 	_, err := s.projects.GetOne(scoped(ctx), itoa(project), nil)
 	return err == nil
 }
 
-// projectRows reads a project's issues as the caller may see them.
 func (s *Server) projectRows(ctx context.Context, project int) ([]Row, error) {
 	where, err := dsl.ParsePredicate("project = "+itoa(project), s.fields)
 	if err != nil {
@@ -153,17 +148,12 @@ func (s *Server) projectRows(ctx context.Context, project int) ([]Row, error) {
 	return out, nil
 }
 
-// screenParam is the {id} route param; the app sets it on each fresh
-// screen instance.
 type screenParam struct{ id int }
 
 func (p *screenParam) SetParams(params map[string]string) {
 	p.id, _ = strconv.Atoi(params["id"])
 }
 
-// projectScreen is the list screen: every issue of one project with its
-// open-blocker count. A viewer who is not a team member gets the denied
-// marker and no rows.
 type projectScreen struct {
 	s *Server
 	screenParam
@@ -193,9 +183,7 @@ func (p *projectScreen) RenderCtx(ctx context.Context) render.HTML {
 	return render.Join(RenderScreenState(screen, wire.ScreenOK, seq), render.Tag("ul", nil, items...))
 }
 
-// PresenceTopics puts the viewer on this screen's topic even when the
-// screen is denied, so a later grant can reach the tab. Issue data never
-// travels on the topic without the per-change reader check.
+// PresenceTopics joins a denied viewer too, so a later grant reaches the tab.
 func (p *projectScreen) PresenceTopics(ctx context.Context) []string {
 	u, ok := userOf(ctx)
 	project := p.id
@@ -205,8 +193,6 @@ func (p *projectScreen) PresenceTopics(ctx context.Context) []string {
 	return []string{ProjectTopic(project, u)}
 }
 
-// issueScreen shows one issue with optimistic write controls, on a
-// delivery that has them.
 type issueScreen struct {
 	s *Server
 	screenParam
@@ -222,7 +208,6 @@ func (i *issueScreen) RenderCtx(ctx context.Context) render.HTML {
 	return RenderScreenState("i:"+itoa(i.id), wire.ScreenDenied, 0)
 }
 
-// docScreen shows one document's current revision.
 type docScreen struct {
 	s *Server
 	screenParam

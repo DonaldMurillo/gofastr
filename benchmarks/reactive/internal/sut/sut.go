@@ -1,11 +1,5 @@
-// Package sut is the system under test of the reactive benchmark: a small
-// issue tracker with users, teams, projects, issues that block each other,
-// team-scoped permissions and one collaborative document per project.
-//
-// Entities are headless (no CRUD routes), as in the reference app. Screens
-// read through in-process CrudHandler calls with read hooks; the read
-// hooks enforce team scope. Realtime goes over the framework's one SSE bus
-// through the Delivery seam.
+// Package sut is the reactive benchmark's system under test: a small
+// issue tracker with team-scoped permissions and one document per project.
 package sut
 
 import (
@@ -37,19 +31,15 @@ import (
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib" // registers "sqlite3"
 )
 
-// Config selects the database file and the delivery path.
 type Config struct {
-	// DSN is a sqlite3 DSN. The file is created and seeded when empty.
-	DSN      string
-	Delivery string
-	// MaxOpenConns bounds the pool; SQLite allows one writer at a time.
+	// DSN is a sqlite3 DSN; an empty file is created and seeded.
+	DSN          string
+	Delivery     string
 	MaxOpenConns int
-	// LiveWindow, when both are set, bounds the window live batch frames
-	// gather over (framework.WithLiveWindow). Zero keeps the defaults.
+	// LiveWindowMin and LiveWindowMax, when both set, bound the live window.
 	LiveWindowMin, LiveWindowMax time.Duration
 }
 
-// Server is a built SUT.
 type Server struct {
 	App      *framework.App
 	DB       *sql.DB
@@ -71,7 +61,6 @@ type httpCounters struct {
 	liveSyncs, liveSyncBytes, liveSyncNanos, liveMutations                                atomic.Uint64
 }
 
-// New opens the database, seeds it on first use and builds the app.
 func New(ctx context.Context, cfg Config) (*Server, error) {
 	if cfg.Delivery == "" {
 		cfg.Delivery = "baseline"
@@ -135,10 +124,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Serve runs the app on ln until it is shut down.
 func (s *Server) Serve(ln net.Listener) error { return s.App.Serve(ln) }
-
-// --- entities and read scope ---
 
 func (s *Server) registerEntities() error {
 	off := false
@@ -162,13 +148,9 @@ func (s *Server) registerEntities() error {
 		{Name: "updated_at", Type: schema.Int, Required: true},
 	}
 	if err := errors.Join(
-		// blockers: the issues that block this one, through issue_links.
-		// Only Reader.CountRelated reads it (the native path); the
-		// baseline counts open blockers with its own query.
+		// Only Reader.CountRelated reads blockers; the baseline uses its own query.
 		register("issues", s.fields, entity.ManyToMany("blockers", "issues", "issue_links", "blocked", "blocker")),
-		// The link table is the app's, like every other table here. Left
-		// unregistered, auto-migrate would take it for a pivot it owns and
-		// refuse to boot over its missing cascading foreign keys.
+		// Registered so auto-migrate does not take it for a pivot it owns.
 		registerKeyed("issue_links", []string{"blocker", "blocked"}, []schema.Field{
 			{Name: "blocker", Type: schema.Int, Required: true},
 			{Name: "blocked", Type: schema.Int, Required: true}}),
@@ -182,9 +164,7 @@ func (s *Server) registerEntities() error {
 	); err != nil {
 		return err
 	}
-	// The read hooks are the permission model: a caller reads rows of
-	// projects whose team it belongs to. The blocked view's filter has to
-	// be in SQL before pagination, so it rides the same hook.
+	// The read hooks are the permission model, the blocked filter included.
 	scope := map[string]string{
 		"issues":    "project IN (SELECT p.id FROM projects p JOIN memberships m ON m.team = p.team WHERE m.member = $1)",
 		"documents": "project IN (SELECT p.id FROM projects p JOIN memberships m ON m.team = p.team WHERE m.member = $1)",
@@ -224,12 +204,8 @@ func (s *Server) registerEntities() error {
 
 type blockedOnlyKey struct{}
 
-// --- auth ---
-
 type userKey struct{}
 
-// benchUser is the signed-in principal. GetID and GetEmail make it a
-// presence identity, so declared topics are signed for this user.
 type benchUser struct{ id int }
 
 func (u benchUser) GetID() string    { return itoa(u.id) }
@@ -262,9 +238,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 
 var _ router.Middleware = (*Server)(nil).authenticate
 
-// login issues the bench principal's token, sent back in the
-// Authorization header. The SUT listens on loopback only; this stands in
-// for a real sign-in.
+// login stands in for a sign-in; the SUT listens on loopback only.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	n, err := strconv.Atoi(r.URL.Query().Get("user"))
 	if err != nil || n < 1 {
@@ -274,8 +248,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"token": s.token(n)})
 }
 
-// countLive counts the live data endpoints' requests and the bytes a sync
-// answers, which the load generator reports next to the bus's pushes.
 func (s *Server) countLive(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -310,7 +282,6 @@ func (c *countingWriter) ReadFrom(r io.Reader) (int64, error) {
 
 func (c *countingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
-// scoped is a caller-scoped context for in-process entity reads.
 func scoped(ctx context.Context) context.Context { return framework.WithReadHooks(ctx) }
 
 func pathID(r *http.Request) (int, error) {

@@ -35,16 +35,11 @@ type tally struct {
 	lat      map[string][]time.Duration
 }
 
-// receiptKey names one pushed fragment by its island and the write that
-// caused it.
 type receiptKey struct {
 	island string
 	id, v  int
 }
 
-// account fills r.result from the ledger, the clients' receipts and the
-// SUT's counters at the start of the window (s0), its end (s1) and after
-// the drain (s2).
 func (r *run) account(s0, s1, s2 wire.Stats) {
 	t := &tally{r: r, res: r.result, steady: r.steady, end: r.end, window: max(r.result.Window, 0),
 		byKey: map[[2]int]*write{}, churned: map[int]bool{}, lat: map[string][]time.Duration{}}
@@ -80,8 +75,6 @@ func (t *tally) in(at time.Time) bool { return !at.Before(t.steady) && at.Before
 
 func (t *tally) add(name string, d time.Duration) { t.lat[name] = append(t.lat[name], d) }
 
-// resources fills the SUT's resource use over the steady window and
-// returns the load generator's, to finish once its lag is known.
 func (t *tally) resources(s0, s1 wire.Stats) Loadgen {
 	t.r.samplesMu.Lock()
 	samples := slices.Clone(t.r.samples)
@@ -120,8 +113,6 @@ func (t *tally) resources(s0, s1 wire.Stats) Loadgen {
 	return lg
 }
 
-// cpuPeak raises the peak CPU rates with the interval from p to s when it
-// overlaps the steady window.
 func (t *tally) cpuPeak(p, s *sample, sv *Server, lg *Loadgen) {
 	dt := s.At.Sub(p.At).Seconds()
 	if dt <= 0 || s.At.Before(t.steady) || p.At.After(t.end) {
@@ -131,8 +122,6 @@ func (t *tally) cpuPeak(p, s *sample, sv *Server, lg *Loadgen) {
 	lg.CPUCoresMax = max(lg.CPUCoresMax, (s.Loadgen.CPUSeconds-p.Loadgen.CPUSeconds)/dt)
 }
 
-// windowEnds is the first sample in the steady window and the last one
-// taken by half a second after it.
 func (t *tally) windowEnds(samples []sample) (first, last *sample) {
 	for i := range samples {
 		s := &samples[i]
@@ -187,8 +176,8 @@ func (t *tally) count(m *Mutations, a action, latency string) {
 	}
 }
 
-// counters fills the database and push numbers, counted from the start of
-// the window to the end of the drain so every write in it is whole.
+// counters run from the window's start to the drain's end, so every
+// write in it is whole.
 func (t *tally) counters(s0, s1, s2 wire.Stats) {
 	db := DBResult{
 		Queries: diff(s0.DB.Queries, s2.DB.Queries), Execs: diff(s0.DB.Execs, s2.DB.Execs),
@@ -214,7 +203,6 @@ func (t *tally) counters(s0, s1, s2 wire.Stats) {
 	t.res.DB, t.res.Push = db, push
 }
 
-// client checks everything c received against what it should have.
 func (t *tally) client(c *client) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -250,8 +238,6 @@ func (t *tally) client(c *client) {
 	}
 }
 
-// receipts counts the fragments c received twice or on a screen they do
-// not belong to.
 func (t *tally) receipts(c *client) {
 	dl := &t.res.Deliveries
 	got := map[receiptKey]int{}
@@ -288,10 +274,8 @@ func (t *tally) classify(c *client, rc receipt) {
 	}
 }
 
-// unauthorized counts the revocations rc broke. The server decided to send
-// the row between the write's start and its arrival. When that whole span
-// falls after the revoke was acknowledged and before the grant was even
-// sent, the user had no access when the decision was made.
+// unauthorized counts sends decided after a revoke's ack and before the
+// grant went out.
 func (t *tally) unauthorized(c *client, rc receipt) int {
 	wr := t.byKey[[2]int{rc.causeID, rc.causeV}]
 	if wr == nil || !t.churned[c.user] {
@@ -306,8 +290,6 @@ func (t *tally) unauthorized(c *client, rc receipt) int {
 	return n
 }
 
-// issueDeliveries checks that every successful write to c's project by
-// someone else reached c.
 func (t *tally) issueDeliveries(c *client) {
 	dl := &t.res.Deliveries
 	for _, wr := range t.writes {
@@ -346,12 +328,8 @@ func (t *tally) visible(c *client, wr *write, at time.Time) {
 	}
 }
 
-// arrival is the first fragment that showed island at version v or a
-// later one, whatever write caused it, and whether any fragment showed v
-// itself. Every delivery coalesces: the baseline's mailbox keeps the
-// newest frame per island and a live sync reads the newest row, so a
-// reader can skip a version and see the next. The skipped write counts as
-// delivered when the later version arrived.
+// arrival is the first fragment showing island at v or later; a reader
+// may skip a version, as every delivery coalesces.
 func (c *client) arrival(island string, v int) (first *receipt, seen bool) {
 	for i := range c.receipts {
 		rc := &c.receipts[i]
@@ -368,12 +346,8 @@ func (c *client) arrival(island string, v int) (first *receipt, seen bool) {
 	return first, false
 }
 
-// liveParts splits a live delivery's time to visible: the write until its
-// answer (live_part_write), the answer until the first bump after
-// it (live_part_mark: the bus and the batch window), that bump until the
-// sync that showed the row left (live_part_queue: the client's gap and a
-// sync already in flight), and that sync's round trip (live_part_sync).
-// A sync that left before the bump counts as no wait.
+// liveParts splits a live delivery's time to visible into write, mark,
+// queue and sync parts.
 func (t *tally) liveParts(c *client, wr *write, rc *receipt) {
 	i, _ := slices.BinarySearchFunc(c.live.marks, wr.end, func(m, end time.Time) int { return m.Compare(end) })
 	mark := rc.sent
@@ -386,10 +360,6 @@ func (t *tally) liveParts(c *client, wr *write, rc *receipt) {
 	t.add("live_part_sync", rc.at.Sub(rc.sent))
 }
 
-// shownWhileRevoked counts the rows a live client was shown by a sync that
-// started after its membership was revoked and answered before the grant
-// was sent. Such a sync read after the revoke committed, so it must show
-// none.
 func (t *tally) shownWhileRevoked(c *client) int {
 	n := 0
 	for _, s := range c.live.shows {
@@ -402,8 +372,7 @@ func (t *tally) shownWhileRevoked(c *client) int {
 	return n
 }
 
-// inGap reports whether a push at at fell while c had no stream. A push
-// queued just before the drop dies with the stream.
+// inGap: a push queued just before the drop dies with the stream.
 func (c *client) inGap(at time.Time) bool {
 	for _, g := range c.gaps {
 		if !at.Before(g[0].Add(-2*time.Second)) && at.Before(g[1]) {
@@ -439,8 +408,6 @@ func (t *tally) docDeliveries(c *client) {
 	}
 }
 
-// firstDocVisible is when c first showed revision rev or a later one
-// after start.
 func (c *client) firstDocVisible(rev int, start time.Time) (time.Time, bool) {
 	for _, v := range c.docVisible {
 		if v.id >= rev && v.at.After(start) {
@@ -472,8 +439,6 @@ func (t *tally) cursorDeliveries(c *client) {
 	}
 }
 
-// membershipLatencies records how long c took to show the revoke and the
-// grant of one revocation.
 func (t *tally) membershipLatencies(c *client, rv revocation) {
 	for _, v := range c.revokeVisible {
 		if !v.at.Before(rv.ack.Add(-time.Second)) && v.at.Before(rv.grantStart) {
@@ -514,8 +479,6 @@ func (t *tally) listQueries() {
 	t.res.Queries = q
 }
 
-// loadgen finishes the load generator's record and flags it when it may
-// have run short of CPU or fallen behind its schedule.
 func (t *tally) loadgen(lg Loadgen) {
 	lg.HostCPUs = runtime.NumCPU()
 	lg.ScheduleLag = dist(t.lags)

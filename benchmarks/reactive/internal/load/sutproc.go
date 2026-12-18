@@ -21,21 +21,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/wire"
 )
 
-// Limits are what the SUT runs under.
 type Limits struct {
 	GOMAXPROCS int    `json:"gomaxprocs"`
 	GOMEMLIMIT string `json:"gomemlimit"`
-	// MemoryCap is the hard per-process commit cap the harness tries to
-	// put on the SUT; MemoryCapEnforced says whether the OS holds it, and
-	// MemoryCapNote why not when it does not.
-	MemoryCap         uint64 `json:"memory_cap_bytes"`
-	MemoryCapEnforced bool   `json:"memory_cap_enforced"`
-	MemoryCapNote     string `json:"memory_cap_note,omitempty"`
-	// MemoryCapPeakCommit is the most the SUT committed under the cap.
+	// MemoryCapEnforced says whether the OS holds MemoryCap; MemoryCapNote why not.
+	MemoryCap           uint64 `json:"memory_cap_bytes"`
+	MemoryCapEnforced   bool   `json:"memory_cap_enforced"`
+	MemoryCapNote       string `json:"memory_cap_note,omitempty"`
 	MemoryCapPeakCommit uint64 `json:"memory_cap_peak_commit,omitempty"`
 }
 
-// BuildSUT compiles the SUT into dir.
 func BuildSUT(ctx context.Context, dir string) (string, error) {
 	bin := filepath.Join(dir, "reactive-sut")
 	if runtime.GOOS == "windows" {
@@ -110,8 +105,6 @@ func startSUT(ctx context.Context, bin, dir, delivery string, limits Limits, ext
 	return p, nil
 }
 
-// capMemory puts the SUT under the hard memory cap where the OS has one,
-// and records whether it holds.
 func (p *sutProc) capMemory() {
 	if p.limits.MemoryCap == 0 {
 		return
@@ -128,8 +121,6 @@ func (p *sutProc) capMemory() {
 	}
 }
 
-// watchStdout copies the SUT's output to its log and sends the address
-// from its LISTEN line.
 func watchStdout(out io.Reader, logf io.Writer, listen, pprofAt chan<- string) {
 	sc := bufio.NewScanner(out)
 	for sc.Scan() {
@@ -160,7 +151,6 @@ func watchStdout(out io.Reader, logf io.Writer, listen, pprofAt chan<- string) {
 
 func (p *sutProc) root() string { return "http://" + p.addr }
 
-// crashed reports an unexpected exit.
 func (p *sutProc) crashed() error {
 	select {
 	case <-p.exited:
@@ -192,7 +182,6 @@ func (p *sutProc) stats(ctx context.Context) (wire.Stats, error) {
 	return s, json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&s)
 }
 
-// peakCommit is the job's high-water mark, 0 without a cap.
 func (p *sutProc) peakCommit() (uint64, error) {
 	if p.limit == nil {
 		return 0, nil
@@ -214,8 +203,7 @@ func (p *sutProc) stop() {
 	p.log.Close()
 }
 
-// countingTransport counts every byte the load generator's clients send
-// and receive on the wire, headers and SSE framing included.
+// countingTransport counts wire bytes, headers and SSE framing included.
 type countingTransport struct {
 	*http.Transport
 	down, up atomic.Int64
@@ -255,7 +243,6 @@ func (c *countingConn) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// profile saves the SUT's pprof endpoint name (with its query) to path.
 func (p *sutProc) profile(ctx context.Context, name, path string) error {
 	if p.pprof == "" {
 		return nil

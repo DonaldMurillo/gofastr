@@ -13,10 +13,8 @@ func init() {
 	RegisterDelivery("native-screen", newNativeScreen)
 }
 
-// nativeScreen is the coarse live shape, kept to measure what per-row
-// regions save: the project screen is one region per project, following
-// the project's channel, so every write re-renders all 100 rows for every
-// viewer. Everything else is native's.
+// nativeScreen is one region per project, kept to measure what per-row
+// regions save.
 type nativeScreen struct {
 	*liveBase
 	screen *live.Region
@@ -43,8 +41,7 @@ func (n *nativeScreen) renderProject(ctx context.Context, p live.Params) (render
 	}
 	items := make([]render.HTML, len(rows))
 	for i, r := range rows {
-		// No sequence and no cause: the content tag must change only when
-		// a row does, or every sync would answer with the region.
+		// No sequence or cause: the content tag changes only when a row does.
 		items[i] = RenderRow(r, 0, "")
 	}
 	return render.Join(RenderScreenState(screen, wire.ScreenOK, 0), render.Tag("ul", nil, items...)), nil

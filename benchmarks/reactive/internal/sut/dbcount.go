@@ -9,9 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/wire"
 )
 
-// dbCounters counts statements at the driver boundary, under everything
-// the framework and the app run. It adds two atomic increments per call
-// and no allocation beyond the wrappers.
+// dbCounters counts statements at the driver boundary.
 type dbCounters struct {
 	queries, execs, prepares, begins, commits, rollbacks, conns atomic.Uint64
 }
@@ -23,7 +21,6 @@ func (c *dbCounters) snapshot() wire.DBStats {
 	}
 }
 
-// openCounted opens dsn with driverName behind a counting connector.
 func openCounted(driverName, dsn string, c *dbCounters) (*sql.DB, error) {
 	probe, err := sql.Open(driverName, dsn)
 	if err != nil {

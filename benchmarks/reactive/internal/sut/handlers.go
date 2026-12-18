@@ -41,10 +41,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 const memberOfProject = `SELECT 1 FROM projects p JOIN memberships m ON m.team = p.team WHERE p.id = ? AND m.member = ?`
 
-// mutateIssue changes one property under optimistic concurrency: the
-// write names the version it saw and fails with 409 when another write
-// got there first. A status change that opens or closes a blocker also
-// changes the rows it blocks, which the delivery path re-sends.
+// mutateIssue fails with 409 when another write got there first.
 func (s *Server) mutateIssue(w http.ResponseWriter, r *http.Request) {
 	s.http.mutations.Add(1)
 	user, ok := userOf(r.Context())
@@ -138,8 +135,6 @@ func (s *Server) applyIssue(ctx context.Context, user, id int, field, value stri
 	return project, version + 1, affected, 0, nil
 }
 
-// blockedBy lists the issues id blocks: their open-blocker count moves
-// when id opens or closes.
 func blockedBy(ctx context.Context, tx *sql.Tx, id int) ([]int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT blocked FROM issue_links WHERE blocker = ? ORDER BY blocked`, id)
 	if err != nil {
@@ -157,16 +152,12 @@ func blockedBy(ctx context.Context, tx *sql.Tx, id int) ([]int, error) {
 	return out, rows.Err()
 }
 
-// ListedIssue is one row of the relational list query.
 type ListedIssue struct {
 	Row
 	Blocks    []int `json:"blocks"`
 	BlockedBy []int `json:"blocked_by"`
 }
 
-// listIssues is the permission-aware relational list: one project's
-// issues under a named view, paginated after scope and filter, with
-// blocks / blocked-by resolved for the page in one batched query.
 func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 	s.http.lists.Add(1)
 	user, ok := userOf(r.Context())
@@ -202,8 +193,7 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"total": total, "issues": out})
 }
 
-// viewOptions turns a named view into list options. The blocked view is a
-// subquery the read hook adds, so it travels in the context.
+// The blocked view is a subquery the read hook adds, via the context.
 func (s *Server) viewOptions(ctx context.Context, view string, project, user int) (context.Context, framework.ListOptions, error) {
 	where := "project = " + itoa(project)
 	order := "id ASC"
@@ -228,8 +218,6 @@ func (s *Server) viewOptions(ctx context.Context, view string, project, user int
 	return ctx, framework.ListOptions{Where: pred, Sorts: sorts, Limit: 25}, nil
 }
 
-// resolveLinks fills blocks, blocked-by and the open-blocker count of
-// every row in one query.
 func (s *Server) resolveLinks(ctx context.Context, out []ListedIssue) error {
 	if len(out) == 0 {
 		return nil
@@ -286,8 +274,6 @@ func (s *Server) readDoc(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "title": toString(m["title"]), "body": toString(m["body"]), "revision": toInt(m["revision"])})
 }
 
-// writeDoc stores a whole snapshot when the writer saw the current
-// revision.
 func (s *Server) writeDoc(w http.ResponseWriter, r *http.Request) {
 	s.http.mutations.Add(1)
 	user, ok := userOf(r.Context())
@@ -348,7 +334,6 @@ func (s *Server) cursor(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// membership is a trusted admin edit, as a team owner's screen would make.
 func (s *Server) membership(w http.ResponseWriter, r *http.Request) {
 	s.http.membership.Add(1)
 	var body struct {
@@ -375,7 +360,6 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request) {
 
 var pauseMetric = []metrics.Sample{{Name: "/sched/pauses/total/gc:seconds"}}
 
-// Stats reads every counter the load generator diffs.
 func (s *Server) Stats() wire.Stats {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
@@ -385,7 +369,6 @@ func (s *Server) Stats() wire.Stats {
 	if samples[0].Value.Kind() == metrics.KindFloat64Histogram {
 		h := samples[0].Value.Float64Histogram()
 		hist = wire.Histogram{Counts: slices.Clone(h.Counts), Buckets: slices.Clone(h.Buckets)}
-		// JSON has no infinities; a pause is never negative or a day long.
 		for i, b := range hist.Buckets {
 			hist.Buckets[i] = min(max(b, 0), 86400)
 		}
@@ -410,5 +393,4 @@ func (s *Server) statsHandler(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.Stats())
 }
 
-// PID is reported so the load generator can sample this process.
 func PID() int { return os.Getpid() }

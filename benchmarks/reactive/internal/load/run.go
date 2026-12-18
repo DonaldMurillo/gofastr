@@ -33,22 +33,17 @@ type Options struct {
 	SUTBinary string
 	// SUTArgs are extra flags for the SUT, such as its live window.
 	SUTArgs []string
-	// Profile saves the SUT's CPU profile over the measured window and its
-	// allocation profile at both ends of it, beside the results.
+	// Profile saves CPU and allocation profiles of the measured window.
 	Profile bool
-	// ClientGap replaces the live client's 100 ms gap between syncs (WIN
-	// in live.js), to measure what it costs; 0 keeps the browser's.
+	// ClientGap replaces the client's 100 ms gap between syncs; 0 keeps it.
 	ClientGap time.Duration
-	// ClientRule replaces it with a rule: "adaptive" (as long as the last
-	// sync took, at most 100 ms) or "flight" (20 ms, or 100 ms when a mark
-	// arrived while the last sync was in flight).
+	// ClientRule replaces the gap with "adaptive" or "flight".
 	ClientRule string
 	Scenarios  []Scenario
 	Log        func(format string, args ...any)
 }
 
-// Run executes every scenario and writes one JSON file per scenario, a
-// summary and a report into Out.
+// Run executes every scenario and writes its results into Out.
 func Run(ctx context.Context, o Options) error {
 	if err := os.MkdirAll(o.Out, 0o700); err != nil {
 		return err
@@ -131,13 +126,11 @@ type query struct {
 	leaks, wrong  int
 }
 
-// revocation is one window in which a churned user had no membership:
-// from the revoke's acknowledgement to the moment the grant was sent.
+// revocation is a window from a revoke's ack until the grant was sent.
 type revocation struct {
 	ack, grantStart, grantAck time.Time
 }
 
-// skip counts a slot skipped because the previous action was pending.
 func (b *book) skip() {
 	b.mu.Lock()
 	b.busy++
@@ -254,8 +247,6 @@ func (r *run) kindOf(user int) string {
 	return "list"
 }
 
-// connectAll signs every client in, loads its screen and opens its
-// stream, ten at a time.
 func (r *run) connectAll(ctx context.Context) error {
 	r.clients = make([]*client, fixture.Users)
 	for u := 1; u <= fixture.Users; u++ {
@@ -288,7 +279,6 @@ func (r *run) connectAll(ctx context.Context) error {
 	return <-errs
 }
 
-// open signs c in, reads its screen and opens its stream.
 func (r *run) open(ctx context.Context, c *client) error {
 	if err := c.login(ctx); err != nil {
 		return err
@@ -299,8 +289,6 @@ func (r *run) open(ctx context.Context, c *client) error {
 	return c.connect(ctx, r.onScreen(ctx))
 }
 
-// onScreen reacts to a pushed state change the way a tab would: a grant
-// or refresh rereads the screen, a document notice reads the snapshot.
 func (r *run) onScreen(ctx context.Context) func(*client, string) {
 	return func(c *client, state string) {
 		switch state {
@@ -330,7 +318,6 @@ func (r *run) sample() {
 	r.samplesMu.Unlock()
 }
 
-// sampleEvery records a sample each second until stop closes.
 func (r *run) sampleEvery(stop <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	t := time.NewTicker(time.Second)
@@ -347,9 +334,8 @@ func (r *run) sampleEvery(stop <-chan struct{}, done chan<- struct{}) {
 	}
 }
 
-// schedule runs fn at start+phase+n*interval until end. A slot whose due
-// time passes while the previous call is still running is skipped and
-// counted busy, as a real tab with one outstanding action would.
+// schedule runs fn every interval; a slot due while the last call runs
+// is skipped and counted busy, as a tab with one outstanding action.
 func (r *run) schedule(ctx context.Context, rate float64, phase time.Duration, fn func(n int, due time.Time)) {
 	if rate <= 0 {
 		return
@@ -377,7 +363,6 @@ func (r *run) schedule(ctx context.Context, rate float64, phase time.Duration, f
 	}()
 }
 
-// sleepUntil waits for t and reports false if ctx ended first.
 func sleepUntil(ctx context.Context, t time.Time) bool {
 	wait := time.Until(t)
 	if wait <= 0 {
@@ -400,9 +385,7 @@ func (r *run) runLoad(ctx context.Context) {
 	go r.sampleEvery(stopSampling, sampled)
 	r.startActors(ctx)
 
-	// Counters bracket the steady window; the drain after it is counted
-	// in the statement totals (it finishes the window's work) but not in
-	// the rates.
+	// The drain counts in statement totals but not in rates.
 	time.Sleep(time.Until(r.steady))
 	profiled := r.profileWindow(ctx)
 	s0, err0 := r.sut.stats(ctx)
@@ -431,7 +414,6 @@ func (r *run) runLoad(ctx context.Context) {
 	r.verify(ctx)
 }
 
-// startActors schedules every action the scenario asks for.
 func (r *run) startActors(ctx context.Context) {
 	sc := r.sc
 	for w := 1; w <= sc.Writers; w++ {
@@ -466,8 +448,6 @@ func (r *run) startActors(ctx context.Context) {
 	}
 }
 
-// startDocActors makes the first client on each document its editor and
-// has every document client post its caret.
 func (r *run) startDocActors(ctx context.Context) {
 	editors := map[int]bool{}
 	for i, c := range r.clients {
@@ -483,8 +463,6 @@ func (r *run) startDocActors(ctx context.Context) {
 	}
 }
 
-// drain waits until no client that reads at full speed has received an
-// event for a second, or 20s pass.
 func (r *run) drain(ctx context.Context) time.Duration {
 	start := time.Now()
 	for time.Since(start) < 20*time.Second && ctx.Err() == nil {
@@ -535,10 +513,6 @@ func (r *run) writeIssue(ctx context.Context, c *client, n int, due time.Time) {
 	}
 }
 
-// contend sets the contended issue's status or priority through the live
-// mutation, as a click on the issue screen does: the page shows the new
-// value at once and the answer confirms it or, on a 409, hands back the
-// value another writer set first.
 func (r *run) contend(ctx context.Context, c *client, n int, due time.Time) {
 	field, value := fixture.WriteAction(n)
 	w := &write{writer: c.user, issue: c.issue, project: c.project, field: field, value: value}
@@ -618,8 +592,6 @@ func (r *run) listQuery(ctx context.Context, c *client, n int, due time.Time) {
 	r.book.mu.Unlock()
 }
 
-// check counts the rows of a list response, the ones c may not see and
-// the ones that fail the view's own filter.
 func (q *query) check(c *client, body []byte) {
 	var resp struct {
 		Issues []struct {
@@ -644,8 +616,6 @@ func (q *query) check(c *client, body []byte) {
 	}
 }
 
-// churn takes away the membership behind c's screen, waits half a
-// period, and gives it back.
 func (r *run) churn(ctx context.Context, c *client, due time.Time) {
 	team := fixture.ProjectTeam(c.project)
 	set := func(member bool) error {
@@ -684,8 +654,6 @@ func (r *run) churn(ctx context.Context, c *client, due time.Time) {
 	r.book.mu.Unlock()
 }
 
-// reconnect drops the stream, reopens it, and reads the screen again so
-// anything pushed in the gap is recovered by a fresh read.
 func (r *run) reconnect(ctx context.Context, c *client) {
 	closed := time.Now()
 	c.disconnect()
@@ -698,8 +666,6 @@ func (r *run) reconnect(ctx context.Context, c *client) {
 	c.mu.Lock()
 	live := c.live.on
 	c.mu.Unlock()
-	// A live page resyncs every region on the new stream's first frame,
-	// as the browser does; it reads no page.
 	if err == nil && !live {
 		err = c.loadPage(ctx)
 	}
@@ -722,7 +688,6 @@ func describeEnv(o Options) Env {
 	return e
 }
 
-// clockStep finds the smallest nonzero step of the monotonic clock.
 func clockStep() float64 {
 	least := time.Hour
 	for range 1_000_000 {
@@ -734,9 +699,6 @@ func clockStep() float64 {
 	return float64(least) / float64(time.Microsecond)
 }
 
-// profileWindow starts the CPU profile over the measured window and saves
-// the allocation profile at its start. The returned channel closes when
-// the CPU profile is saved.
 func (r *run) profileWindow(ctx context.Context) chan struct{} {
 	done := make(chan struct{})
 	if !r.o.Profile || r.sut.pprof == "" {
@@ -753,8 +715,6 @@ func (r *run) profileWindow(ctx context.Context) chan struct{} {
 	return done
 }
 
-// profileEnd saves the allocation profile at the window's end and waits
-// for the CPU profile; diff the two allocation profiles with -base.
 func (r *run) profileEnd(ctx context.Context, cpu chan struct{}) {
 	if r.o.Profile && r.sut.pprof != "" {
 		r.profileErr(r.sut.profile(ctx, "allocs", filepath.Join(r.o.Out, r.sc.Name)+".allocs1.pprof"))
@@ -768,7 +728,6 @@ func (r *run) profileErr(err error) {
 	}
 }
 
-// noteOptions records the run options that change what the numbers mean.
 func (r *run) noteOptions() {
 	if r.o.ClientRule != "" {
 		r.result.Notes = append(r.result.Notes, "what-if run: live clients pace syncs by the "+r.o.ClientRule+" rule, not the browser's fixed 100ms")

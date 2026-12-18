@@ -9,8 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/fixture"
 )
 
-// The app owns its DDL, as the reference app does: the entities are
-// Unmanaged and headless, and the indices match the queries below.
+// The app owns its DDL; the entities are Unmanaged and headless.
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -58,7 +57,6 @@ func migrateAndSeed(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-// seeder inserts the fixture, keeping the first error.
 type seeder struct {
 	ctx context.Context
 	tx  *sql.Tx

@@ -11,18 +11,13 @@ import (
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib" // registers "sqlite3"
 )
 
-// stored is the database's state at the end of a run.
 type stored struct {
 	issues    map[int]rowView
 	members   map[[2]int]bool
 	revisions map[int]int
 }
 
-// verify compares what every client shows with the database, read
-// directly from the SUT's file rather than through the SUT. A list client
-// must show every issue of its project exactly as stored, open-blocker
-// counts included, or show nothing when it lost access. A document client
-// must show the stored revision.
+// verify reads the SUT's database file directly, not through the SUT.
 func (r *run) verify(ctx context.Context) {
 	truth, err := readStored(ctx, filepath.Join(r.o.Work, r.sc.Name, "bench.db"))
 	if err != nil {
@@ -82,8 +77,6 @@ func readStored(ctx context.Context, path string) (*stored, error) {
 	})
 }
 
-// queryEach runs query and hands every row to scan, stopping at the first
-// error.
 func queryEach(ctx context.Context, db *sql.DB, query string, scan func(*sql.Rows) error) error {
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
@@ -98,8 +91,6 @@ func queryEach(ctx context.Context, db *sql.DB, query string, scan func(*sql.Row
 	return rows.Err()
 }
 
-// converged reports whether c shows what t stores, adding examples of the
-// first differences to cv.
 func (c *client) converged(t *stored, cv *Convergence) bool {
 	example := func(format string, args ...any) {
 		if len(cv.Examples) < 25 {
@@ -132,8 +123,6 @@ func (c *client) converged(t *stored, cv *Convergence) bool {
 	return c.rowsMatch(t, cv, example) && ok
 }
 
-// recordMatches compares the live fields an issue client shows with the
-// stored row.
 func (c *client) recordMatches(t *stored, example func(string, ...any)) bool {
 	want := t.issues[c.issue]
 	r := c.live.recs["issues#"+itoa(c.issue)]
@@ -149,7 +138,6 @@ func (c *client) recordMatches(t *stored, example func(string, ...any)) bool {
 	return false
 }
 
-// rowsMatch compares every issue of c's project with the stored row.
 func (c *client) rowsMatch(t *stored, cv *Convergence, example func(string, ...any)) bool {
 	ok := true
 	for k := 1; k <= fixture.IssuesPerProject; k++ {

@@ -16,42 +16,29 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
-// Delivery is the seam between the workloads and the realtime path. The
-// handlers commit a change, then hand it here; everything that decides
-// who sees it, renders it and moves it to a tab lives behind this
-// interface. "baseline" is the path an app writes by hand with today's
-// APIs. A later implementation registers under another name and is picked
-// with -delivery, so the workloads and the load generator stay unchanged.
+// Delivery is the seam between the workloads and the realtime path,
+// picked by name with -delivery.
 type Delivery interface {
-	// IssuesChanged runs after the write committed. Affected lists every
-	// issue whose rendered row changed: the written one and any whose
-	// open-blocker count moved.
+	// IssuesChanged lists every row that changed, dependents included.
 	IssuesChanged(ctx context.Context, c IssueChange)
-	// DocChanged runs after a snapshot commit.
 	DocChanged(ctx context.Context, c DocChange)
-	// CursorMoved relays an ephemeral caret position to the other readers
-	// of the document. It returns ErrDenied when the poster may not read it.
+	// CursorMoved returns ErrDenied when the poster may not read the document.
 	CursorMoved(ctx context.Context, c CursorMove) error
-	// MembershipChanged runs after a membership row was added or removed.
 	MembershipChanged(ctx context.Context, c MembershipChange)
 	Stats() wire.PushStats
 }
 
-// Screens is implemented by a delivery that renders the screens itself,
-// as live regions do. The screen still counts the page and resolves the
-// route; the delivery renders its content as the viewer on ctx.
+// Screens is a delivery that renders the screens itself as the viewer.
 type Screens interface {
 	ProjectScreen(ctx context.Context, project int) render.HTML
 	DocScreen(ctx context.Context, doc int) render.HTML
 }
 
-// IssueScreens is implemented by a delivery that can show one issue with
-// optimistic write controls (/i/{id}). Without it the screen is denied.
+// IssueScreens shows one issue with write controls; without it, denied.
 type IssueScreens interface {
 	IssueScreen(ctx context.Context, issue int) render.HTML
 }
 
-// ErrDenied is a permission refusal.
 var ErrDenied = errors.New("denied")
 
 type IssueChange struct {
@@ -75,18 +62,14 @@ type MembershipChange struct {
 	Member     bool
 }
 
-// Env is what a Delivery may use. Bus is the framework's one SSE bus
-// (/__gofastr/sse), reached through the UI host's island manager.
+// Env is what a Delivery may use.
 type Env struct {
 	DB  *sql.DB
 	App *framework.App
 	Bus *island.Manager
-	// Seq orders every fragment the SUT emits, initial renders included,
-	// so a tab keeps the newest copy of a row whatever order pushes and
-	// reads land in.
+	// Seq orders every fragment, so a tab keeps the newest copy of a row.
 	Seq *atomic.Uint64
-	// Rows reads rendered-row data for ids with no caller scope. It is a
-	// trusted read: the caller filters the audience.
+	// Rows is a trusted read: the caller filters the audience.
 	Rows func(ctx context.Context, ids []int) ([]Row, error)
 }
 
@@ -95,7 +78,6 @@ var (
 	deliveries   = map[string]func(*Env) (Delivery, error){}
 )
 
-// RegisterDelivery makes a delivery path selectable by name.
 func RegisterDelivery(name string, ctor func(*Env) (Delivery, error)) {
 	deliveriesMu.Lock()
 	defer deliveriesMu.Unlock()
@@ -105,7 +87,6 @@ func RegisterDelivery(name string, ctor func(*Env) (Delivery, error)) {
 	deliveries[name] = ctor
 }
 
-// Deliveries lists the registered names.
 func Deliveries() []string {
 	deliveriesMu.Lock()
 	defer deliveriesMu.Unlock()
@@ -127,7 +108,6 @@ func newDelivery(name string, env *Env) (Delivery, error) {
 	return ctor(env)
 }
 
-// Row is one issue as a list shows it.
 type Row struct {
 	ID       int    `json:"id"`
 	Project  int    `json:"project"`
@@ -139,16 +119,13 @@ type Row struct {
 	Priority string `json:"priority"`
 }
 
-// ProjectTopic and DocTopic name the presence topics a screen declares.
-// The bus has no session-to-user index, so the user is part of the
-// topic: routing a change to "readers of project P" means one topic
-// lookup per reader.
+// ProjectTopic names the user too: the bus has no session-to-user index.
 func ProjectTopic(project, user int) string { return "p:" + itoa(project) + ":u:" + itoa(user) }
 func DocTopic(doc, user int) string         { return "d:" + itoa(doc) + ":u:" + itoa(user) }
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// RenderRow is the one row renderer: the page and every push use it.
+// RenderRow is the one row renderer for the page and every push.
 func RenderRow(r Row, seq uint64, cause string) render.HTML {
 	return render.Tag("li", map[string]string{
 		"data-issue":    itoa(r.ID),
@@ -162,8 +139,6 @@ func RenderRow(r Row, seq uint64, cause string) render.HTML {
 	}, render.Text(r.Title))
 }
 
-// RenderScreenState is the marker a screen carries and a membership push
-// replaces.
 func RenderScreenState(screen, state string, seq uint64) render.HTML {
 	return render.Tag("div", map[string]string{
 		"data-screen": screen,
@@ -172,7 +147,6 @@ func RenderScreenState(screen, state string, seq uint64) render.HTML {
 	})
 }
 
-// RenderDocState is a document's revision marker.
 func RenderDocState(doc, revision int, seq uint64, cause string) render.HTML {
 	return render.Tag("div", map[string]string{
 		"data-doc":   itoa(doc),
@@ -182,7 +156,6 @@ func RenderDocState(doc, revision int, seq uint64, cause string) render.HTML {
 	})
 }
 
-// RenderCursor is a peer caret.
 func RenderCursor(c CursorMove) render.HTML {
 	return render.Tag("span", map[string]string{
 		"data-cursor": itoa(c.User),
