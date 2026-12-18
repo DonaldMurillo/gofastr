@@ -15,9 +15,15 @@ on_change:
   - The join parameter, the live frames, the sync and mutation wire format, the receipt headers and the trigger attributes are read by core-ui/live (live.js, liveregion.js, livefield.js, livevalue.js, livewrite.js), its fake server test and the benchmark's headless client (benchmarks/reactive/internal/load); a change to a field name, an attribute, a header or a frame shape changes them there in the same commit.
 invariants:
   - id: join-is-the-one-gate
-    rule: A stream follows an address only after that channel's join, run as the viewer in the viewer's tenant, admitted it; a denied address, one past the join bounds and one whose join failed or passed its 2 second deadline is listed in the ready frame and never joined. Joins run outside the hub's lock; an admission that raced a check of the same user, address or tenant runs again, at most 3 times, then denies everything it asked for.
+    rule: A stream follows an address only after that channel's join, run as the viewer in the viewer's tenant, admitted it; a denied address, one past the join bounds and one whose join failed or passed its 2 second deadline is listed in the ready frame and never joined. Joins run outside the hub's lock; an admission that raced a check of the same user, address or tenant runs again, at most 3 times, then denies everything it asked for. RenderRegion runs the join of every channel a region follows before the region's render, once per tenant, viewer and address for a GET or HEAD request, a sync, or one top-level render, keeping at most 1024 answers; a refusal renders an empty element with no descriptor and the render never runs.
     enforced_by:
       - test: framework/internal/livehub.TestAdmitReportsDeniedAndSkipped
+      - test: framework/internal/livehub.TestDeniedRegionNeverRenders
+      - test: framework/internal/livehub.TestDeniedNestedRegionNeverRenders
+      - test: framework/internal/livehub.TestDeniedRegionPastTheDescriptorBoundNeverRenders
+      - test: framework/internal/livehub.TestRegionJoinRunsOncePerAddressPerRequest
+      - test: framework/internal/livehub.TestJoinMemoIsBounded
+      - test: framework.TestLiveRegionJoinRunsOncePerPageLoad
       - test: framework/internal/livehub.TestAdmitJoinsOutsideTheLock
       - test: framework/internal/livehub.TestAdmissionRacingACheckRunsAgain
       - test: framework/internal/livehub.TestAdmissionDeadline
@@ -48,7 +54,7 @@ invariants:
       - test: framework/internal/livehub.TestDescriptorBindsViewerTenantAndParams
       - test: framework/internal/livehub.TestSyncRunsEachJoinOncePerAddress
   - id: descriptor-fits-its-verifier
-    rule: RenderRegion signs a descriptor only when it fits the 2048 bytes verify accepts; past that the region renders as static markup with no live attributes and the error log names the region, so a sync never empties a region SSR showed.
+    rule: RenderRegion signs a descriptor only when it fits the 2048 bytes verify accepts; past that the region renders as static markup with no live attributes and the error log names the region, so a sync never empties a region SSR showed after its joins admitted the viewer.
     enforced_by:
       - test: framework/internal/livehub.TestRegionPastTheDescriptorBoundRendersStatic
   - id: changes-follow-the-commit
@@ -87,8 +93,11 @@ invariants:
       - test: framework/internal/livehub.TestSendDeliversThePatch
       - test: framework/internal/livehub.TestCheckEachChangeHoldsTheBump
   - id: values-are-bounded-json
-    rule: A channel value is a JSON object at most 16 KiB and 16 deep, a patch at most 4 KiB, and neither carries __proto__, constructor or prototype at any depth; a sync reads a value as the audience its join returned, and a Feed renders the viewer's revision and object after running the join; a refused value names the same key every time, and a feed read with no params hands its join a map it may write.
+    rule: A channel value is a JSON object at most 16 KiB and 16 deep, a patch at most 4 KiB, and neither carries __proto__, constructor or prototype at any depth; a sync reads a value as the audience its join returned, and a Feed renders the viewer's revision and object after running the join; a refused value names the same key every time, and a feed read with no params hands its join a map it may write. Values(nil) panics; Feed returns an error and seeds nothing for a key on a channel with no Values and for a value under key that does not decode into the slice's type.
     enforced_by:
+      - test: framework.TestLiveFeedRefusesASeedThatDoesNotDecode
+      - test: framework.TestLiveFeedRefusesAKeyWithoutValues
+      - test: framework.TestLiveValuesNilPanics
       - test: framework/internal/livehub.TestValueShape
       - test: framework/internal/livehub.TestValueShapeErrorIsStable
       - test: framework/internal/livehub.TestReadFeedWithNilParams
@@ -131,7 +140,7 @@ invariants:
       - test: framework/internal/livehub.TestCanceledSyncAnswers499
       - test: framework.TestLiveSyncRendersWhatChanged
   - id: failed-render-signs-nothing
-    rule: A region whose render fails while the page renders comes out as an empty element with no descriptor, so a page that renders a region from a URL id it never checked cannot mint a signed descriptor for that record.
+    rule: A region whose render fails while the page renders, or one of whose joins refuses the viewer, comes out as an empty element with no descriptor, so a page that renders a region from a URL id it never checked cannot mint a signed descriptor for that record.
     enforced_by:
       - test: framework/internal/livehub.TestFailedRenderSignsNoDescriptor
   - id: version-prefers-the-declared-column
@@ -147,9 +156,10 @@ invariants:
       - test: framework/internal/livehub.TestRegistrationChecksNames
       - test: framework/internal/livehub.TestRegionWithoutItsParamPanics
   - id: writer-gets-its-receipt
-    rule: A write that sends X-Gofastr-Live-Want answers with X-Gofastr-Live-Changes, the bumps its own commits made on the addresses it named that the writer's join still admits, with values patches read as the writer's audience; the page applies them before the stream frame of the same commit, which it then skips, so a writer whose stream lags still sees its own write. The receipt writer starts the answer on every path a handler takes, io.Copy through its ReadFrom and http.ResponseController's flush with its error included.
+    rule: A write that sends X-Gofastr-Live-Want answers with X-Gofastr-Live-Changes, the bumps its own commits made on the addresses it named that the writer's join still admits, with values patches read as the writer's audience; the page applies them before the stream frame of the same commit, which it then skips, so a writer whose stream lags still sees its own write. The receipt writer starts the answer on every path a handler takes, io.Copy through its ReadFrom and http.ResponseController's flush with its error included. The receipt middleware runs innermost (UseInner), so it reads the viewer and tenant that every App.Use middleware set, whether added before or after the first registration.
     enforced_by:
       - test: framework/internal/livehub.TestReceiptNamesTheWritersBumps
+      - test: framework.TestLiveReceiptRunsInsideAuthAndTenant
       - test: framework.TestReceiptWriterForwardsCopyAndFlush
       - test: framework/internal/livehub.TestReceiptRunsTheJoinForAudiencesAndValues
       - test: framework.TestLiveMutation

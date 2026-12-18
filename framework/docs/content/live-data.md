@@ -131,8 +131,16 @@ func wireBoard(app *framework.App) {
 ```
 
 The join is the one gate. It runs when the page's stream joins, on every
-recheck, and before every sync render or value read, always as the
-viewer. Return `live.Deny` for a viewer who may not follow the address,
+recheck, before every `Feed` and value read, and before every region
+render, always as the viewer. That includes the first render in the
+page: `Region.Render` runs the join of every channel the region follows
+before it calls `fn`, so a denied viewer gets an empty element with no
+descriptor and `fn` never runs. A page load (a GET or HEAD) and a sync
+run each address's join once and share the answer across every region,
+nested ones included, keeping at most 1024 answers. On other requests
+each top-level `Render` shares one answer with the regions nested in it,
+since the handler's own writes may change what a join answers. Return
+`live.Deny` for a viewer who may not follow the address,
 and an error only for a failure; both refuse. Any other value is the
 viewer's audience, a label you choose ("member", "staff") that
 `NotifyTo` and `Values` can tell apart.
@@ -217,18 +225,18 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `(*Channel).From(entity, by...)` | A write to `entity` bumps the channel. Each `by` column fills the param of the same name, from the write's old and new values. With no `by` column, every write to `entity` bumps every joined address of the channel in the tenant. |
 | `(*Channel).FromMap(entity, columnToParam)` | `From` for columns whose param has another name. |
 | `(*Channel).CheckEachChange()` | Runs the join again for each member before every delivery batch, so a revoked viewer gets no bump between rechecks. It costs one join per member per batch. |
-| `(*Channel).Values(read)` | Lets the channel carry a JSON value. `read func(ctx, p, a live.Audience) (rev uint64, obj map[string]any, err error)` returns the current revision and the whole object audience `a` may see. It serves the first paint (`Feed`) and recovery (sync). |
+| `(*Channel).Values(read)` | Lets the channel carry a JSON value. `read func(ctx, p, a live.Audience) (rev uint64, obj map[string]any, err error)` returns the current revision and the whole object audience `a` may see. It serves the first paint (`Feed`) and recovery (sync). A nil `read` panics. |
 | `(*Channel).Notify(ctx, p)` | Bumps the address at `p` for every joined viewer, naming no record. Staged like `Changed`. |
 | `(*Channel).NotifyTo(ctx, p, to, more...)` | Bumps the address only for streams whose join returned one of the listed audiences. Staged like `Changed`. |
 | `(*Channel).Send(ctx, p, prev, rev, patch)` | Moves the value at `p` from revision `prev` to `rev` (`rev` must be larger) with an RFC 7396 merge patch, sent to every joined viewer, so it must be safe for all of them. Needs `Values`. Staged like `Changed`. |
 | `(*Channel).Recheck(ctx, p)` | Runs the join again, on every replica, for every stream that joined the address. Staged like `Changed`. |
 | `(*Live).Recheck(ctx, userID)` | Runs the joins again, on every replica, for every address `userID`'s streams joined; what is now denied is cleared, and the pages re-read and retry what they were refused. Staged like `Changed`. |
 | `(*Live).RecheckOn(entity, column)` | Calls `Recheck` for the old and new user ids in `column` whenever `entity` is written. A write whose old value is unknown rechecks every stream of the tenant. |
-| `live.Feed(ctx, c, p, key, dst)` | Fills the store slice `dst` from `key` of the channel value at `p` (`key` `""` is the channel's bump counter, for an `int` or `float64` slice) and returns the inert `<template>` that wires it. Show `dst` with its own `Bind`, `BindAttr` or `Computed`. It runs the join as the viewer: a refusal returns an error and no element. A second address for one slice on one page panics. |
-| `(*Live).Region(name, fn, channels...)` | Registers a region that follows each channel at the address its params fill in. `fn` renders it as the viewer, on the first page load and on every sync after a bump. A region with no channel renders once and never syncs. |
+| `live.Feed(ctx, c, p, key, dst)` | Fills the store slice `dst` from `key` of the channel value at `p` (`key` `""` is the channel's bump counter, for an `int` or `float64` slice) and returns the inert `<template>` that wires it. Show `dst` with its own `Bind`, `BindAttr` or `Computed`. It runs the join as the viewer: a refusal returns an error and no element. A non-empty `key` on a channel with no `Values`, or a value under `key` that does not decode into the slice's type, also returns an error and seeds nothing. A second address for one slice on one page panics. |
+| `(*Live).Region(name, fn, channels...)` | Registers a region that follows each channel at the address its params fill in. `fn` renders it as the viewer, on the first page load and on every sync after a bump, and only after the join of every channel it follows admitted the viewer. A region with no channel renders once and never syncs. |
 | `(*Region).ForRecord(entity, param)` | Marks the region as showing one record of `entity`, whose key is `Params[param]`. It re-reads only on bumps that name that record, or bumps that name no record. |
-| `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor), `data-cui-live-tag` (a hash of the content), `data-cui-live-ch` (the addresses it follows) and, with `ForRecord`, `data-cui-live-rt` (the record's tag). Rendering with params missing a pattern param panics. |
-| `live.Params` | The params of a region or a channel address, `map[string]string`. A region's travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates. The joins run before every sync render; the render must still check what the params name that no channel covers. |
+| `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor), `data-cui-live-tag` (a hash of the content), `data-cui-live-ch` (the addresses it follows) and, with `ForRecord`, `data-cui-live-rt` (the record's tag). It runs the joins first: when any of them refuses, the wrapper is empty, carries no descriptor, and `fn` never runs. Rendering with params missing a pattern param panics. |
+| `live.Params` | The params of a region or a channel address, `map[string]string`. A region's travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates. The joins run before every render, the first one in the page included; the render must still check what the params name that no channel covers. |
 | `live.Audience`, `live.Deny` | A join's answer. `Deny` (`""`) refuses. |
 | `(*Live).Field(entity, column, fn)` | Registers how one column renders. |
 | `(*Field).Render(ctx, row)` | The column inside a `<span>` carrying `data-cui-live-field="<entity>.<column>"`, `data-cui-live-id`, `data-cui-live-version` and `data-cui-live-rt`. A field refreshes when a bump on any address the page joined names its record, or names no record. |
@@ -412,6 +420,25 @@ A value is at most 16 KiB and 16 levels deep and a patch at most 4 KiB,
 and neither may hold a `__proto__`, `constructor` or `prototype` key; the
 server refuses both. Values reach the page as text only.
 
+`Feed` decodes the value under `key` into the slice's type with JSON
+rules, so a `store.String`, `store.Int` or `store.Bool` slice takes a
+JSON string, integer or boolean, and a `store.JSON[T]` slice takes
+whatever decodes into `T`. Key `""` feeds the bump counter and needs an
+`int` or `float64` slice. A value that does not decode, such as
+`"twelve"` for an `Int` slice, makes `Feed` return an error, as does a
+non-empty `key` on a channel with no `Values`.
+
+A key the value lacks, or holds as `null`, seeds the slice's zero value
+on the server. In the browser, a key the value lacks or a patch deletes
+(`null` in the patch) sets the slice to `null`.
+
+The revision must keep rising for the life of the address, across a
+deletion and recreation of the value too. A page drops any snapshot
+older than the one it holds, so a value recreated at revision 1 after
+reaching 40 stays stale on open pages until it passes 40. Keep the
+revision in a counter that outlives the row, or derive it from a
+sequence.
+
 ### Rechecks
 
 A join decides what a viewer may follow when the stream opens. When a
@@ -517,7 +544,8 @@ POST /__gofastr/live
 - `values` names channel addresses. Each comes back read as the viewer's
   audience, or in `denied`.
 - A region whose render returns an error while the page renders comes
-  out empty with no descriptor, so it never syncs.
+  out empty with no descriptor, so it never syncs. So does a region one
+  of whose joins refuses the viewer; its render never runs.
 - The descriptor binds the viewer's user id and tenant. A descriptor
   rendered for one user verifies for no other.
 - A caller that hung up answers 499 and logs nothing.
@@ -532,7 +560,11 @@ filtered by the writer's joins and with value patches read as the
 writer's audience. The page applies them before the stream delivers the
 same commit, and remembers the last 1024 commit ids for 60 seconds, so
 each commit applies once whichever path brings it first. A writer whose
-stream lags still sees its own write at once.
+stream lags still sees its own write at once. The receipt middleware runs
+innermost, inside every `App.Use` middleware whether it was added before
+or after the first live registration, so the receipt reads the user and
+tenant your auth and tenant middleware set, the same ones the handler
+commits under.
 
 ### Mutations
 
@@ -710,8 +742,8 @@ restart makes open pages re-read from scratch.
   CSRF field.
 - **Treating signed params as authorized.** A client cannot change
   them, but it can replay a descriptor from a page it kept. The joins run
-  before every sync render; check anything the params name that no
-  channel covers.
+  before every render, the first one in the page included; check
+  anything the params name that no channel covers.
 - **Trusting a mutation to check write access.** A mutation runs as the
   caller, but nothing runs `Access.Update` for it. Read the record through
   the caller's Reader and check the write yourself, as the example does.
