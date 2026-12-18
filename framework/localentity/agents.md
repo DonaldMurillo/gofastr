@@ -1,10 +1,6 @@
 # framework/localentity — records kept in the visitor's browser
 
-Use this when a page saves per-visitor data that has no business on
-the server (a game team, a wishlist, a draft, a checklist) and should
-survive reloads and stay in step across tabs. Do not reach for it for
-data other users, other devices, or server code need: that is a server
-entity (`framework.EntityConfig`).
+**Use this when** the prompt mentions: browser-local data, IndexedDB, offline list, per-visitor wishlist/draft/checklist saved without an account, or state that survives reloads and syncs across tabs. Do not reach for it for data other users, other devices, or server code need: that is a server entity (`framework.EntityConfig`).
 
 Shape:
 

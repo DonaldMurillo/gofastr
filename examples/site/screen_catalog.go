@@ -103,7 +103,17 @@ type CatalogItemScreen struct {
 }
 
 func (s *CatalogItemScreen) SetParams(p map[string]string) { s.id = p["id"] }
-func (s *CatalogItemScreen) ScreenType() app.ScreenType    { return app.ScreenPage }
+
+// StaticPaths lists every product, so the static export, the sitemap and
+// llm.md write the detail pages the list links to.
+func (s *CatalogItemScreen) StaticPaths(context.Context) []map[string]string {
+	out := make([]map[string]string, 0, len(catalogItems))
+	for _, it := range catalogItems {
+		out = append(out, map[string]string{"id": it.ID})
+	}
+	return out
+}
+func (s *CatalogItemScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 func (s *CatalogItemScreen) ScreenTitle(ctx context.Context) string {
 	if it, ok := catalogByID(s.id); ok {
 		return it.Name

@@ -235,7 +235,7 @@ The build places the header, `l.Primary()` and the footer in a
 page-tall stack. The header and the footer are the site's own packages,
 not framework components. Each is a Go file that composes `core-ui/html`
 elements and framework parts, plus an owned style sheet
-(`siteheader.style.css`) that `gofastr gen styles` turns into typed
+(`siteheader.style.css`) that `gofastr generate styles` turns into typed
 class methods. Every shared dimension is a theme token: the page measure
 (`--size-page-width`, with `--size-page-gutter` outside it) and the bar
 height (`--size-header-height`) are built-ins, and a value only the

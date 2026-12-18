@@ -60,7 +60,7 @@ type hubConcept struct {
 func (c hubConcept) refLink() (href, label string) {
 	href = c.RefHref
 	if href == "" {
-		href = "/docs/" + c.RefSlug
+		href = docPagePath(c.RefSlug)
 	}
 	label = c.RefText
 	if label == "" {
@@ -230,8 +230,8 @@ company.Bind(ctx, "span", map[string]string{"id": "co-name"})`,
 				RefSlug: "signal-store",
 			},
 			{
-				Title:    "Push (SSE)",
-				Body:     []render.HTML{p("For background events, not user clicks. The server sends an update over a Server-Sent Events stream and connected pages react. Use it for a live who's-here roster, a job that finished, a number that changed somewhere else.")},
+				Title:    "Polling & Push (SSE)",
+				Body:     []render.HTML{p("For passive freshness—a job that finished or a dashboard counter—poll on an interval with data-cui-poll instead of holding a stream open. Reserve Server-Sent Events (on the single /__gofastr/sse bus) for sub-second background pushes like a live who's-here roster or shared editing, never for user clicks.")},
 				CodeFile: "presence.go",
 				CodeLang: "go",
 				Code: `// On a background change, re-render and push to each open session.
@@ -244,7 +244,7 @@ host.Islands.SetOnPresenceChange(func(topic string) {
         }, sid)
     }
 })`,
-				RefSlug: "runtime-contract",
+				RefSlug: "reactivity",
 			},
 			{
 				Title:    "Forms",
@@ -500,12 +500,13 @@ func agentsHub() *TeachHubScreen {
 				Body:     []render.HTML{hubP("Turn on MCP to serve custom core/mcp tools and optional entity CRUD tools at /mcp. Entity tools run through the same router as your HTTP API, so an agent passes the same login, role, and owner checks a user does.")},
 				CodeFile: "main.go",
 				CodeLang: "go",
-				Code: `fwApp := framework.NewUIHostApp(host,
+				Code: `fwApp := framework.NewApp(
     framework.WithConfig(framework.AppConfig{Name: "app"}),
     framework.WithMCP(),              // mounts /mcp for custom and entity tools
     framework.WithMCPIntrospection(),
     framework.WithMCPTools(mcptools.Register), // framework_docs_* over the embedded docs
-)`,
+)
+fwApp.Mount(host)`,
 				RefSlug: "agent-ready",
 			},
 			{

@@ -6,7 +6,7 @@ docs:
   - framework/docs/content/cli.md
   - framework/docs/content/project-structure.md
 on_change:
-  - The files under scaffold/ are fmt.Sprintf formats where init passes arguments (main.go.tmpl, main_entities.go.tmpl, screens.go.tmpl), so a literal percent sign in them is written %%.
+  - The files under scaffold/ are fmt.Sprintf formats where init passes arguments (main.go.tmpl, main_ui.go.tmpl, main_entities.go.tmpl, main_barebones.go.tmpl, layout.go.tmpl, screens.go.tmpl, screens_story.go.tmpl), so a literal percent sign in them is written %%.
 invariants:
   - id: flags-before-anything
     rule: Every flag is checked before the project name, an unknown flag exits 2, and an invalid --module or --db value exits 1, all before any file is written.
@@ -18,6 +18,25 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestInitAcceptsDBDriverAliases
       - test: cmd/gofastr/internal/initcmd.TestInitModuleFlagSpaceForm
       - test: cmd/gofastr/internal/initcmd.TestSplitInitArgs
+  - id: templates-pick-the-file-set
+    rule: --template picks fullstack (the default), ui, minimal or barebones (alias core) and writes only that template's files, and --no-entity is minimal; barebones gets its own AGENTS.md and CLAUDE.md for a core/-only app and no .agents/, gofastr-host skill or DESIGN.md; fullstack and ui serve static/ through uihost.WithStaticDir; an unknown name exits 2, as do --no-entity with another template, --db with a template other than fullstack, or --template with --reinit, all before any file is written; init . guards only the files the chosen template writes.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestInitTemplateFileSets
+      - test: cmd/gofastr/internal/initcmd.TestInitRejectsUnknownTemplate
+      - test: cmd/gofastr/internal/initcmd.TestInitTemplateFlagConflicts
+      - test: cmd/gofastr/internal/initcmd.TestInitDotGuardsTemplateFiles
+      - test: cmd/gofastr/internal/initcmd.TestInitLayoutNavMatchesTemplate
+      - test: cmd/gofastr/internal/initcmd.TestInitTemplatesBuild
+      - test: cmd/gofastr/internal/initcmd.TestInitBarebonesOnboardingIsCoreOnly
+  - id: barebones-reads-env-and-bare-port
+    rule: The barebones main.go applies .env before it reads PORT, and listens on a bare port such as 8080 as ":8080" instead of failing with "missing port in address".
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestInitBarebonesServesOnBarePort
+  - id: sample-entity-is-owner-scoped
+    rule: The fullstack posts entity sets Scope.OwnerField user_id and its versioned migration creates that column, and the comment above its Exposure names Public as the anonymous opt-out.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestEntitiesScaffoldScopesPostsToOwner
+      - test: cmd/gofastr/internal/initcmd.TestWriteEntitiesGoTeachesPublicEscapeHatch
   - id: project-names
     rule: A project name is lowercase letters, digits and hyphens and never a name Windows reserves; init . takes the directory's name, or the last element of its module path when the directory's name is not valid.
     enforced_by:
@@ -75,6 +94,10 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestInitRaisesGoBelowFloor
       - test: cmd/gofastr/internal/initcmd.TestRunInitPinsFrameworkToCLIRelease
       - test: cmd/gofastr/internal/initcmd.TestInitReleaseWithoutGoModExits
+  - id: no-pin-from-a-checkout-build
+    rule: A CLI built inside a checkout pins no gofastr version, whether the go command stamped it +dirty or as a pseudo-version, since go mod tidy cannot be sure to fetch either; a pseudo-version from go install module@ref, which carries no VCS settings, is still pinned.
+    enforced_by:
+      - test: cmd/gofastr/internal/project.TestInstalledFrameworkVersionIsEmptyForADevBuild
   - id: scaffold-builds-and-composes
     rule: The scaffolded app builds, hands the process to framework.MainFunc(buildApp) with or without entities, passes the repo vettool, puts WithConfig first among the NewApp options, wires battery/auth and the /api prefix when it has entities, resolves its address through isolation, and composes framework/ui with no CSS of its own.
     enforced_by:
@@ -87,13 +110,18 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestInitGeneratedUIIsFrameworkComposed
       - test: cmd/gofastr/internal/initcmd.TestInitIsolationConfigOmitsDecorativeStrategy
   - id: reinit-per-file
-    rule: --reinit rewrites .agents and a generated host skill, syncs AGENTS.md between its markers, replaces CLAUDE.md only when it is the stock text of this or an older release, creates DESIGN.md only when missing, and with --force replaces customized files.
+    rule: For framework templates (fullstack, ui, minimal), --reinit rewrites .agents and a generated host skill, syncs AGENTS.md between its markers, replaces CLAUDE.md only when it is the stock text of this or an older release, creates DESIGN.md only when missing, and with --force replaces customized files.
     enforced_by:
       - test: cmd/gofastr/internal/initcmd.TestRunReinitFreshAndIdempotent
       - test: cmd/gofastr/internal/initcmd.TestRunReinitPreservesDesignDirection
       - test: cmd/gofastr/internal/initcmd.TestRunReinitModifiedClaude
       - test: cmd/gofastr/internal/initcmd.TestReinitRefreshesLegacyStockClaudeMD
       - test: cmd/gofastr/internal/initcmd.TestReinitBrokenAgentsMDAdvice
+  - id: reinit-keeps-barebones-lean
+    rule: In a project whose AGENTS.md carries the barebones marker, --reinit refreshes only AGENTS.md and CLAUDE.md, each when it is the stock barebones text or with --force, and writes no .agents, host skill or DESIGN.md; once AGENTS.md is the framework one, the stock barebones CLAUDE.md counts as stock text and is replaced.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestReinitKeepsBarebonesLean
+      - test: cmd/gofastr/internal/initcmd.TestReinitUpgradesBarebonesOnboarding
 decisions:
   - id: templates-are-embedded-files
     date: 2026-11-28

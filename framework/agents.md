@@ -52,8 +52,7 @@ declines (an article without headings leaves the TOC column empty).
 header copy, or a CSS-only chrome. There is no layout constructor in
 `framework/ui` and no ready-made layout export: declare the layout
 with `uiapp.NewLayout` and compose `ui.Sidebar`, `ui.ContentRow` and
-the app's own header, footer and docs-page packages (copy
-`examples/site/{siteheader,sitefooter,docpage}`) in its build
+the app's own header, footer and docs-page packages (`gofastr generate package siteheader`, `sitefooter`, or `docpage`) in its build
 function. The runtime's
 active-link sweep marks the current nav item — never read the route in
 the static chrome (the `layoutfunc` lint flags it). The four page
@@ -133,7 +132,7 @@ open tab refreshes when the new binary boots. No host code needed.
 **Disable:** `GOFASTR_DEV_LIVERELOAD=0` (keeps rebuild loop). Production
 is hard-killed by `GOFASTR_ENV=production`.
 
-**See:** [`framework/docs/content/dev-livereload.md`](docs/content/dev-livereload.md).
+**See:** `gofastr docs dev-livereload`.
 
 ---
 
@@ -207,9 +206,9 @@ a running server, or "is this app healthy". See the
   does it from the field declaration; `framework/image` is the manual path.
 - A JS BlurHash decoder: `image.BlurHashDataURL` decodes server-side and
   `ui.PipelineImage` paints it with no JavaScript.
-- Hand-rolled markup or CSS: `framework/ui` ships ~100 components;
-  see the `ui` row of AGENTS.md (`.agents/ui.md`) and
-  `gofastr docs ui-new-components`.
+- Hand-rolled markup or CSS: `framework/ui` ships 160+ components;
+  see the `ui` row of AGENTS.md (`.agents/ui.md`),
+  `gofastr new component`, and `gofastr docs ui-new-components`.
 - A hand-rolled page shell or per-screen chrome: `core-ui/app`'s tree
   layouts own the shell (`NewLayout` + outlets); see the section
   above and `gofastr docs layouts`.

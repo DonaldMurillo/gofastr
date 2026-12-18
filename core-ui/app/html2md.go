@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	nethtml "golang.org/x/net/html"
 )
@@ -48,10 +50,11 @@ var (
 	reDlBreak  = regexp.MustCompile(`(?is)<d[td](?:\s[^>]*)?>|</d[td]>`)
 	reCellSlot = regexp.MustCompile(slotOpen + "a([0-9]+)" + slotClose)
 
-	rePreBlock  = regexp.MustCompile(`(?is)<pre[^>]*>\s*<code[^>]*>(.*?)</code>\s*</pre>`)
-	rePreBare   = regexp.MustCompile(`(?is)<pre(?:\s[^>]*)?>(.*?)</pre>`)
-	reFenceSlot = regexp.MustCompile(slotOpen + "f([0-9]+)" + slotClose)
-	reTagStart  = regexp.MustCompile(`<([a-zA-Z!/` + slotOpen + `])`)
+	rePreBlock      = regexp.MustCompile(`(?is)<pre[^>]*>\s*<code[^>]*>(.*?)</code>\s*</pre>`)
+	rePreBare       = regexp.MustCompile(`(?is)<pre(?:\s[^>]*)?>(.*?)</pre>`)
+	reCodeBlockLine = regexp.MustCompile(`(?i)<span\s[^>]*class="[^"]*\bfui-code-block__line\b`)
+	reFenceSlot     = regexp.MustCompile(slotOpen + "f([0-9]+)" + slotClose)
+	reTagStart      = regexp.MustCompile(`<([a-zA-Z!/` + slotOpen + `])`)
 
 	textWS = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
@@ -81,6 +84,9 @@ func htmlToMarkdown(h string) string {
 
 	s = reScript.ReplaceAllString(s, "")
 	s = reStyle.ReplaceAllString(s, "")
+	s = dropHiddenChrome(s)
+	s = dropChartTitles(s)
+	s = separateAdjacentRuns(s)
 
 	s, fences := extractFencedBlocks(s)
 	var inlineCode []string
@@ -173,6 +179,293 @@ func htmlToMarkdown(h string) string {
 	s = restoreFences(s, fences)
 	s = strings.NewReplacer(parkedLT, "<", parkedGT, ">").Replace(s)
 	return strings.TrimSpace(s)
+}
+
+func dropHiddenChrome(s string) string {
+	if !strings.Contains(s, "hidden") && !strings.Contains(s, "data-hui-copy") {
+		return s
+	}
+	d := hiddenChromeDropper{}
+	d.b.Grow(len(s))
+	z := nethtml.NewTokenizer(strings.NewReader(s))
+	for {
+		tt := z.Next()
+		if tt == nethtml.ErrorToken {
+			return d.b.String()
+		}
+		if d.depth == 0 {
+			d.outside(z, tt)
+			continue
+		}
+		d.inside(z, tt)
+	}
+}
+
+type hiddenChromeDropper struct {
+	b        strings.Builder
+	skipName string
+	depth    int
+}
+
+func (d *hiddenChromeDropper) outside(z *nethtml.Tokenizer, tt nethtml.TokenType) {
+	if tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken {
+		name, hasAttr := z.TagName()
+		if hasAttr && isHiddenChrome(z) {
+			if tt == nethtml.StartTagToken && !voidElements[string(name)] {
+				d.skipName, d.depth = string(name), 1
+			}
+			return
+		}
+	}
+	d.b.Write(z.Raw())
+}
+
+func (d *hiddenChromeDropper) inside(z *nethtml.Tokenizer, tt nethtml.TokenType) {
+	name, _ := z.TagName()
+	if string(name) != d.skipName {
+		return
+	}
+	switch tt {
+	case nethtml.StartTagToken:
+		d.depth++
+	case nethtml.EndTagToken:
+		d.depth--
+	}
+}
+
+func dropChartTitles(s string) string {
+	if !strings.Contains(s, "<svg") || !strings.Contains(s, "<title") || !strings.Contains(s, "<text") {
+		return s
+	}
+	d := chartTitleDropper{}
+	d.b.Grow(len(s))
+	z := nethtml.NewTokenizer(strings.NewReader(s))
+	for {
+		tt := z.Next()
+		if tt == nethtml.ErrorToken {
+			d.flush()
+			return d.b.String()
+		}
+		name := tokenTagName(z, tt)
+		if d.depth == 0 && !(tt == nethtml.StartTagToken && name == "svg") {
+			d.b.Write(z.Raw())
+			continue
+		}
+		d.svg = append(d.svg, svgToken{tt, name, string(z.Raw())})
+		d.trackSVG(tt, name)
+	}
+}
+
+type svgToken struct {
+	tt   nethtml.TokenType
+	name string
+	raw  string
+}
+
+type chartTitleDropper struct {
+	b     strings.Builder
+	svg   []svgToken
+	depth int
+}
+
+func tokenTagName(z *nethtml.Tokenizer, tt nethtml.TokenType) string {
+	if tt == nethtml.StartTagToken || tt == nethtml.EndTagToken || tt == nethtml.SelfClosingTagToken {
+		n, _ := z.TagName()
+		return string(n)
+	}
+	return ""
+}
+
+func (d *chartTitleDropper) trackSVG(tt nethtml.TokenType, name string) {
+	if name != "svg" {
+		return
+	}
+	switch tt {
+	case nethtml.StartTagToken:
+		d.depth++
+	case nethtml.EndTagToken:
+		if d.depth--; d.depth == 0 {
+			d.flush()
+		}
+	}
+}
+
+func (d *chartTitleDropper) flush() {
+	hasText := svgDrawsText(d.svg)
+	inTitle := 0
+	for _, t := range d.svg {
+		if hasText && t.name == "title" {
+			if next, isTag := titleDepth(t.tt, inTitle); isTag {
+				inTitle = next
+				continue
+			}
+		}
+		if inTitle == 0 {
+			d.b.WriteString(t.raw)
+		}
+	}
+	d.svg = d.svg[:0]
+}
+
+func svgDrawsText(svg []svgToken) bool {
+	for _, t := range svg {
+		if t.tt == nethtml.StartTagToken && t.name == "text" {
+			return true
+		}
+	}
+	return false
+}
+
+func titleDepth(tt nethtml.TokenType, inTitle int) (int, bool) {
+	switch tt {
+	case nethtml.StartTagToken:
+		return inTitle + 1, true
+	case nethtml.EndTagToken:
+		return max(0, inTitle-1), true
+	}
+	return inTitle, false
+}
+
+var runEnds = map[string]bool{
+	"option": true, "kbd": true, "text": true, "tspan": true, "title": true,
+	"button": true, "summary": true, "label": true,
+}
+
+func separateAdjacentRuns(s string) string {
+	if !hasAdjacentRunCandidate(s) {
+		return s
+	}
+	r := runSeparator{last: ' '}
+	r.b.Grow(len(s) + 32)
+	z := nethtml.NewTokenizer(strings.NewReader(s))
+	for {
+		tt := z.Next()
+		afterLink := r.linkEnd
+		r.linkEnd = false
+		switch tt {
+		case nethtml.ErrorToken:
+			r.release(false)
+			return r.b.String()
+		case nethtml.TextToken:
+			r.text(z.Raw())
+			continue
+		case nethtml.StartTagToken, nethtml.EndTagToken, nethtml.SelfClosingTagToken:
+			if r.tag(z, tt, afterLink) {
+				continue
+			}
+		}
+		r.write(z.Raw())
+	}
+}
+
+func hasAdjacentRunCandidate(s string) bool {
+	if strings.Contains(s, "</a><a") {
+		return true
+	}
+	for name := range runEnds {
+		if strings.Contains(s, "</"+name) {
+			return true
+		}
+	}
+	return false
+}
+
+type runSeparator struct {
+	b, held strings.Builder
+	pending bool
+	last    rune
+	linkEnd bool
+}
+
+func (r *runSeparator) release(space bool) {
+	if space {
+		r.b.WriteByte(' ')
+	}
+	r.b.WriteString(r.held.String())
+	r.held.Reset()
+	r.pending = false
+}
+
+func (r *runSeparator) text(raw []byte) {
+	if len(raw) == 0 {
+		return
+	}
+	if r.pending {
+		first, _ := utf8.DecodeRune(raw)
+		r.release(isWordRune(r.last) && isWordRune(first))
+	}
+	r.last, _ = utf8.DecodeLastRune(raw)
+	r.b.Write(raw)
+}
+
+func (r *runSeparator) tag(z *nethtml.Tokenizer, tt nethtml.TokenType, afterLink bool) bool {
+	n, _ := z.TagName()
+	name := string(n)
+	if name == "a" {
+		if afterLink && tt == nethtml.StartTagToken && !r.pending {
+			r.b.WriteByte(' ')
+		}
+		r.linkEnd = tt == nethtml.EndTagToken
+	}
+	if r.pending && blockBoundaries[name] {
+		r.release(false)
+	}
+	if tt != nethtml.EndTagToken || !runEnds[name] {
+		return false
+	}
+	if r.pending {
+		r.release(false)
+	}
+	r.b.Write(z.Raw())
+	r.pending = true
+	return true
+}
+
+// write writes a token, holding it while a space decision is pending.
+func (r *runSeparator) write(raw []byte) {
+	if r.pending {
+		r.held.Write(raw)
+	} else {
+		r.b.Write(raw)
+	}
+}
+
+// blockBoundaries are the elements the converter turns into a line or
+// paragraph break, which already separate the text on either side.
+var blockBoundaries = map[string]bool{
+	"p": true, "div": true, "br": true, "hr": true, "li": true, "ul": true, "ol": true,
+	"dl": true, "dt": true, "dd": true, "table": true, "tr": true, "td": true, "th": true,
+	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "pre": true,
+}
+
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+func isHiddenChrome(z *nethtml.Tokenizer) bool {
+	for {
+		key, val, more := z.TagAttr()
+		switch string(key) {
+		case "hidden":
+			if !strings.EqualFold(strings.TrimSpace(string(val)), "until-found") {
+				return true
+			}
+		case "aria-hidden":
+			if strings.EqualFold(strings.TrimSpace(string(val)), "true") {
+				return true
+			}
+		case "data-hui-copy":
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
+var voidElements = map[string]bool{
+	"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true,
+	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true,
 }
 
 func tagAttributes(tag string) []nethtml.Attribute {
@@ -327,8 +620,9 @@ func extractFencedBlocks(s string) (string, []fencedBlock) {
 		return add(stripTags(rePreBlock.FindStringSubmatch(m)[1]))
 	})
 	s = rePreBare.ReplaceAllStringFunc(s, func(m string) string {
-		content := stripTags(rePreBare.FindStringSubmatch(m)[1])
-		if !strings.Contains(strings.TrimRight(content, "\r\n"), "\n") {
+		inner := rePreBare.FindStringSubmatch(m)[1]
+		content := stripTags(inner)
+		if !strings.Contains(strings.TrimRight(content, "\r\n"), "\n") && !reCodeBlockLine.MatchString(inner) {
 			return m
 		}
 		return add(content)

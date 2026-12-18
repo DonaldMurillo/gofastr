@@ -12,12 +12,26 @@ because each release lands the demo + the code together.
 
 | You want…                            | Look at                                                          |
 | ------------------------------------ | ---------------------------------------------------------------- |
-| Live behavior (click it, drag it)    | Run the website: `./scripts/dev-watch.sh` → `/components/<slug>` |
+| Copyable Go starter in your package  | `gofastr new component [slug]` (see [Component starters](#component-starters)) |
+| Live behavior (click it, drag it)    | Run `gofastr docs serve --full` → `/components/<slug>`           |
 | Constructor signature + every field  | `go doc github.com/DonaldMurillo/gofastr/framework/ui.<Name>`    |
 | Full-page composition choice          | `gofastr docs ui-composition-recipes`                           |
+| Unstyled primitives for custom CSS   | [Headless components](ui-headless.md) (`framework/headless`)    |
 | Widget presets (Modal, Drawer, …)    | `go doc github.com/DonaldMurillo/gofastr/core-ui/widget/preset`  |
 | Runtime data-cui-\* attributes       | [runtime-contract](runtime-contract.md)                          |
 | What's coming / roadmap              | [`ROADMAP.md`](../../../ROADMAP.md)                              |
+
+## Component starters
+
+Run these commands in the package that renders your screen to add a compiling starter file you can edit directly:
+
+```sh
+gofastr new component
+gofastr new component datatable --dry-run
+gofastr new component datatable
+```
+
+The first command lists all gallery slugs. The second prints the Go source. The third writes `datatable_component.go` into the current directory's package (`main` in an empty directory) without overwriting existing files or conflicting names. Edit the generated Go directly; `gofastr build` never regenerates it. See [Codegen](codegen.md#component-starters) for details.
 
 The website's components index page lists every component with a
 one-line description ([`examples/site/components.go`](../../../examples/site/components.go)
@@ -32,8 +46,7 @@ keeps every registered `/components/<slug>` paired with:
 
 ## Catalog
 
-Live demos at `http://localhost:8082/components/<slug>` once the
-dev server is up.
+Live demos at `http://127.0.0.1:8083/components/<slug>` once `gofastr docs serve --full` is running.
 
 Variant-taking components panic on unknown variants; apps extend the
 sets with `ui.RegisterButtonVariant` / `RegisterButtonSize` /
@@ -85,7 +98,7 @@ raw (enumerated in `framework/ui/extraattrs_contract_test.go`). See
 - **passwordinput**: `framework/ui.PasswordInput`, password field with a show/hide reveal action button rendered through `headless.Password` — no `aria-pressed`, swapping both its visible word ("Show" ↔ "Hide") and its accessible name ("Show password" ↔ "Hide password") from `ui.StringsFor` so sighted and screen-reader users both get the next action; the headless behaviour module binds the reveal; `Disabled` disables both the input and its reveal button; a control, not a field: the error belongs to the FormField around it
 - **onetimecode**: `framework/ui.OneTimeCode` (on `headless.OneTimeCode`), segmented per-digit one-time code inputs (separate, tabbable, pasteable cells with auto-advance, Backspace-to-previous, arrow navigation, and SMS autofill via the `headless-otp` module) backed by a canonical `<input type="text">` carrying `autocomplete="one-time-code"`, `inputmode="numeric"`, `pattern="[0-9]{N}"`, matching `minlength`/`maxlength` (`Digits`, default 6), `enterkeyhint="done"`, and no spell check so no-JS submission and native form validation keep one contract; supports optional `GroupSize` (e.g. `3` for `123 – 456` or `4` for `1234 – 5678`), `Value`, `Placeholder`, `Disabled`, and `Ctx`; `Name` defaults to `code`, the field `/auth/2fa/challenge` reads
 - **searchinput**: `framework/ui.SearchInput`, search field with an icon prefix and clear button. `Value` prefills the input (e.g. from the URL query) and `Label` sets its accessible `aria-label` (defaulting to the localized "Search"). The clear button tracks the value after input and native form reset, including a server-prefilled value. Clicking Clear or pressing Escape re-submits a plain GET form when the address carries a value for the field, including fields named `requestSubmit` or `submit`. Clearing unsubmitted text sends nothing.
-  `SearchInput` and the `SectionMenu` filter use `style.TextControlCSS(selector, theme)` from `core-ui/style` in their component sheets. Pass a fixed selector for the input. The rule uses `--text-sm` on desktop and `--text-base` below the theme's `md` breakpoint (768px by default) or on a coarse pointer to avoid focus zoom on phones.
+  Every kit text control (`TextField`, `TextArea`, `Select`, `Combobox`, `InputGroup`, `NumberInput`, `TagInput`, `TimePicker`, `PasswordInput`, `SearchInput`, `GlobalSearch`, `ColorField` and the `SectionMenu` filter) sizes its input with `style.TextControlCSS(selector, theme)` from `core-ui/style`. Pass a fixed selector for the input. The rule uses `--text-sm` (14px) on a mouse at `md` and up, and `max(16px, var(--text-base))` below the theme's `md` breakpoint (768px by default) or on a coarse pointer, so iOS Safari does not zoom into a focused field on a phone in either orientation or on a tablet, even when a theme sets `Typography.Base` under 1rem. `style.TouchFloor(size)` returns that `max(16px, size)` for a control drawn larger everywhere, such as the command palette search and the one-time code cells.
   For other kit controls, `style.BelowMD(theme)` returns the media condition for that same breakpoint. Dismissible tags and sortable grips combine it with `(pointer: coarse)` to give touch users a 44px target without enlarging read-only tags.
 - **searchresults**: `framework/ui.SearchResults`, a full search results page (GET form, match count, results with section links, pagination) that works without script
 - **inputgroup**: `framework/ui.InputGroup`, input with prepend / append addons

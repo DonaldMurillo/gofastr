@@ -2,10 +2,12 @@
 
 Every guide here ships inside the `gofastr` binary. Browse offline with `gofastr docs`, search with `gofastr docs --grep <term>`, or read them online at [donaldmurillo.github.io/gofastr](https://donaldmurillo.github.io/gofastr/).
 
-New to GoFastr? Run `gofastr docs browser-runtime` to follow a page from the server to the browser.
+New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofastr docs philosophy` to read why the framework works this way.
 
 ## Start here
 
+- [Why GoFastr?](philosophy.md): why GoFastr targets one developer working with coding agents on one Go binary.
+- [Get started](get-started.md): scaffold a project, add a shared layout, slider, local counter and server island, then verify and build.
 - [Hydration and navigation](browser-runtime.md): follow a date picker through hydration and see how two articles share a layout.
 - [Building with agents](building-with-agents.md): investigate a repeated writing prompt and review a coding agent’s fix.
 - [Building screens](ui-getting-started.md): inspect components, read request data, customize the theme and compose pages.
@@ -13,7 +15,7 @@ New to GoFastr? Run `gofastr docs browser-runtime` to follow a page from the ser
 - [The gofastr CLI](cli.md) and [CLI plugins](cli-plugins.md): install, scaffold, dev server, migrations, verification, releases, and extensible CLI commands.
 - [Backend capability map](backend-capability-map.md): pick a backend job and jump straight to the package and doc.
 - [UI capability map](ui-capability-map.md): pick a UI shape and see state ownership, delivery tier, and examples.
-- [Comparison](comparison.md): honest trade-offs vs PocketBase, Encore, Wasp, and hand-rolled Go.
+- [Comparison](comparison.md): honest trade-offs vs Next.js, HTMX, PocketBase, Encore, Wasp, and hand-rolled Go.
 - [API stability](stability.md) and [Upgrading](upgrading.md): pre-v1 breaking-change policy and `gofastr upgrade`.
 
 ## UI & interactivity

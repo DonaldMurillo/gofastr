@@ -8,259 +8,230 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/markdown"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/docs"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// codeText, the shared inline code span used by most pages: the kit's
-// ui.InlineCode, so it carries the themed mono chip.
 func codeText(s string) render.HTML { return ui.InlineCode(s) }
 
-// cardCopy keeps dense index-card summaries scannable. Canonical docs may use
-// em dashes for long-form prose; the index uses lighter sentence punctuation.
 func cardCopy(s string) string { return strings.ReplaceAll(s, " — ", ": ") }
 
-// tagAccent, the version pill used in multiple page heroes. Thin adapter
-// over the framework's ui.StatusPill (accent tone + dot).
 func tagAccent(label string) render.HTML {
 	return ui.StatusPill(ui.StatusPillConfig{Label: label, Tone: ui.StatusPillAccent, Dot: true})
 }
 
-// experimentalPill is the sitewide "this is experimental" marker for
-// Kiln surfaces. Neutral tone + dot so it reads as a status without
-// competing with the accent pills. Kiln is the framework's most
-// provisional surface: its in-memory IR, journal-freeze format, and
-// app spec graduation flow may still change. Used on the Kiln hero;
-// list/index entries (footer, palette, docs catalog) carry the word inline instead.
 func experimentalPill() render.HTML {
 	return ui.StatusPill(ui.StatusPillConfig{Label: "Experimental", Dot: true})
 }
 
-// pageBody is the vertical rhythm every page below shares: a stack whose
-// gap, not the sections' own margins, spaces the blocks.
 func pageBody(children ...render.HTML) render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, children...)
 }
 
-// =============================================================================
-// /get-started
-// =============================================================================
-
 type GetStartedScreen struct{}
 
-func (s *GetStartedScreen) ScreenTitle(ctx context.Context) string { return "Get started" }
+func (s *GetStartedScreen) ScreenTitle(ctx context.Context) string {
+	return mustDocEntry("get-started").Title
+}
 func (s *GetStartedScreen) ScreenDescription(ctx context.Context) string {
-	return "Create a GoFastr app with two screens, shared navigation, a local counter and a server-rendered writing prompt."
+	return mustDocEntry("get-started").Desc
 }
 func (s *GetStartedScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
-// Render is a tutorial article: the step rail beside it, the steps in the
-// reading column, and where to go next under them.
 func (s *GetStartedScreen) Render() render.HTML {
 	return pageBody(gsHero(), articleBookmarks("get-started", gsBody()), gsNext())
 }
 
-// gsPath is the tutorial's steps in order, the anchor and the heading
-// of each: the rail and the step sections both read it, so a rail entry
-// always names the section it scrolls to.
-var gsPath = []ui.TOCItem{
-	{ID: "install-gofastr", Label: "Install GoFastr"},
-	{ID: "create-an-application", Label: "Create an application"},
-	{ID: "edit-the-home-screen", Label: "Edit the home screen"},
-	{ID: "add-a-second-screen", Label: "Add a second screen"},
-	{ID: "share-a-layout", Label: "Share a layout"},
-	{ID: "add-a-slider", Label: "Add a slider"},
-	{ID: "count-with-a-signal", Label: "Count with a signal"},
-	{ID: "update-an-island", Label: "Update an island"},
-	{ID: "save-data", Label: "Save data (optional)"},
-	{ID: "verify-and-build", Label: "Verify and build"},
+type gsTutorial struct {
+	Title string
+	Intro []string
+	Steps []gsStep
+	Next  string
+}
+
+type gsStep struct {
+	ui.TOCItem
+	Body string
+}
+
+const gsNextHeading = "Where next"
+
+var gsDoc = parseGetStarted(mustDoc("get-started"))
+
+var gsPath = func() []ui.TOCItem {
+	items := make([]ui.TOCItem, len(gsDoc.Steps))
+	for i, step := range gsDoc.Steps {
+		items[i] = step.TOCItem
+	}
+	return items
+}()
+
+func mustDoc(name string) string {
+	body, err := docs.Get(name)
+	if err != nil {
+		panic(err)
+	}
+	return string(body)
+}
+
+func parseGetStarted(source string) gsTutorial {
+	var doc gsTutorial
+	var heading string
+	var body []string
+	flush := func() {
+		text := strings.TrimSpace(strings.Join(body, "\n"))
+		switch heading {
+		case "":
+			for para := range strings.SplitSeq(text, "\n\n") {
+				if para = strings.TrimSpace(para); para != "" {
+					doc.Intro = append(doc.Intro, para)
+				}
+			}
+		case gsNextHeading:
+			doc.Next = text
+		default:
+			doc.Steps = append(doc.Steps, gsStep{TOCItem: ui.TOCItem{ID: gsStepID(heading), Label: heading}, Body: text})
+		}
+		body = nil
+	}
+	fenced := false
+	for line := range strings.SplitSeq(source, "\n") {
+		if strings.HasPrefix(line, "```") {
+			fenced = !fenced
+		}
+		switch {
+		case !fenced && doc.Title == "" && heading == "" && strings.HasPrefix(line, "# "):
+			doc.Title = strings.TrimPrefix(line, "# ")
+		case !fenced && strings.HasPrefix(line, "## "):
+			flush()
+			heading = strings.TrimSpace(strings.TrimPrefix(line, "## "))
+		default:
+			body = append(body, line)
+		}
+	}
+	flush()
+	return doc
+}
+
+func gsStepID(heading string) string {
+	if i := strings.Index(heading, " ("); i > 0 {
+		heading = heading[:i]
+	}
+	var id strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(heading) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			if dash && id.Len() > 0 {
+				id.WriteByte('-')
+			}
+			dash = false
+			id.WriteRune(r)
+		case r == ' ', r == '-':
+			dash = true
+		}
+	}
+	return id.String()
+}
+
+// gsFenceInfo turns the tutorial's fence info strings, which name the
+// file after the language (```go screens.go, ```shell terminal), into the
+// options ui.Markdown frames a block with: the name as its title, line
+// numbers for Go, soft wrapping for commands.
+func gsFenceInfo(body string) string {
+	lines := strings.Split(body, "\n")
+	fenced := false
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "```") {
+			continue
+		}
+		if fenced {
+			fenced = false
+			continue
+		}
+		fenced = true
+		info := markdown.ParseFenceInfo(strings.TrimPrefix(line, "```"))
+		if info.Meta == "" || strings.Contains(info.Meta, "=") {
+			continue
+		}
+		option := "showLineNumbers"
+		if info.Lang == "shell" {
+			option = "wrap"
+		}
+		lines[i] = "```" + info.Lang + " title=" + info.Meta + " " + option
+	}
+	return strings.Join(lines, "\n")
+}
+
+// gsMarkdown renders tutorial markdown with the site's links.
+func gsMarkdown(source string) render.HTML {
+	return render.HTML(siteDocLinks(string(ui.Markdown(ui.MarkdownConfig{Source: gsFenceInfo(source)}))))
 }
 
 func gsHero() render.HTML {
-	return ui.Hero(ui.HeroConfig{
-		Title:    "Get started",
-		Subtitle: "You'll create a GoFastr application, change its home screen, add a second page and give both pages a shared layout.",
-		Footer:   html.Paragraph(html.TextConfig{}, render.Text("You'll need Go 1.27.5 or newer and Git.")),
-	})
+	hero := ui.HeroConfig{Title: gsDoc.Title}
+	if len(gsDoc.Intro) > 0 {
+		hero.Subtitle = gsDoc.Intro[0]
+	}
+	if len(gsDoc.Intro) > 1 {
+		hero.Footer = render.HTML(siteDocLinks(string(markdown.RenderHTML(strings.Join(gsDoc.Intro[1:], "\n\n")))))
+	}
+	return ui.Hero(hero)
 }
 
 func gsBody() render.HTML {
-	step := func(number int, body ...render.HTML) render.HTML {
-		return ui.Section(ui.SectionConfig{
-			ID:         gsPath[number-1].ID,
-			Heading:    gsPath[number-1].Label,
+	steps := make([]render.HTML, len(gsDoc.Steps))
+	for i, step := range gsDoc.Steps {
+		steps[i] = ui.Section(ui.SectionConfig{
+			ID:         step.ID,
+			Heading:    step.Label,
 			Compact:    true,
 			ExtraAttrs: html.Attrs{"tabindex": "-1"},
-		}, body...)
+		}, gsMarkdown(step.Body))
 	}
-	paragraph := func(parts ...render.HTML) render.HTML { return html.Paragraph(html.TextConfig{}, parts...) }
-	text := render.Text
-	shell := func(commands string) render.HTML {
-		return ui.CodeBlock(ui.CodeBlockConfig{Filename: "terminal", Code: commands, Language: "shell", ShowCopy: true, Wrap: true})
-	}
-	snippet := func(file, source string) render.HTML {
-		return codeBlock(file, ui.HighlightLines(source, "go"))
-	}
-	return ui.Stack(ui.StackConfig{ID: "gs-steps", Gap: ui.Gap2XL},
-		step(1,
-			shell("go install github.com/DonaldMurillo/gofastr/cmd/gofastr@latest"),
-			paragraph(text("Run "), codeText("gofastr --version"), text(" to check the installation. If your shell can't find the command, add Go's binary directory to your PATH.")),
-		),
-		step(2,
-			shell(`gofastr init myapp --no-entity
-cd myapp
-go mod tidy
-gofastr dev`),
-			paragraph(text("Open the address printed by the development server.")),
-			paragraph(text("The "), codeText("--no-entity"), text(" option leaves out the sample entity, database and authentication screens. We'll start with the UI.")),
-		),
-		step(3,
-			paragraph(text("Open "), codeText("screens.go"), text(". The "), codeText("HomeScreen"), text(" type describes the page you're looking at.")),
-			paragraph(text("Find "), codeText("ui.PageHeaderConfig"), text(", change its title and save the file. The development server rebuilds the application and refreshes your browser.")),
-			snippet("screens.go", `Title: "Writing room",`),
-			paragraph(text("You should see Writing room where the page used to say myapp.")),
-		),
-		step(4,
-			paragraph(text("Give writers a place to plan a session. Replace the contents of "), codeText("screens.go"), text(" with these two screens. Each "), codeText("Render"), text(" method returns the HTML for one page.")),
-			snippet("screens.go", `package main
-
-import (
-	"github.com/DonaldMurillo/gofastr/core/render"
-	"github.com/DonaldMurillo/gofastr/framework/ui"
-)
-
-type HomeScreen struct{}
-
-func (*HomeScreen) Render() render.HTML {
-	return ui.Stack(ui.StackConfig{},
-		ui.PageHeader(ui.PageHeaderConfig{Title: "Writing room"}),
-		ui.Link(ui.LinkConfig{Href: "/session", Text: "Start writing"}),
-	)
+	return ui.Stack(ui.StackConfig{ID: "gs-steps", Gap: ui.Gap2XL}, steps...)
 }
 
-type SessionScreen struct{}
+// gsNextItem is one Where next entry: "- [Title](doc.md): what it covers."
+var gsNextItem = regexp.MustCompile(`^- \[([^\]]+)\]\(([^)\s]+)\):\s*(.+)$`)
 
-func (*SessionScreen) Render() render.HTML {
-	return ui.Stack(ui.StackConfig{},
-		ui.PageHeader(ui.PageHeaderConfig{Title: "Writing session"}),
-	)
-}`),
-			paragraph(text("In "), codeText("main.go"), text(", add this line immediately after the existing "), codeText("site.Register"), text(" call for the home screen:")),
-			snippet("main.go", `site.Register("/session", &SessionScreen{}, nil)`),
-			paragraph(text("Click Start writing. The link takes you to "), codeText("/session"), text(", where you should see Writing session. Open that address directly and GoFastr serves the same page.")),
-		),
-		step(5,
-			paragraph(text("Add navigation once so you can get back home from either screen. Create "), codeText("layout.go"), text(" beside "), codeText("screens.go"), text(":")),
-			snippet("layout.go", `package main
-
-import (
-	"context"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/app"
-	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core/render"
-	"github.com/DonaldMurillo/gofastr/framework/ui"
-)
-
-func writingLayout(_ context.Context, layout *app.LayoutTree) render.HTML {
-	nav := html.Nav(html.NavConfig{Label: "Main"},
-		ui.Cluster(ui.ClusterConfig{},
-			ui.Link(ui.LinkConfig{Href: "/", Text: "Home"}),
-			ui.Link(ui.LinkConfig{Href: "/session", Text: "Session"}),
-		),
-	)
-	return ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow},
-		ui.Stack(ui.StackConfig{Gap: ui.GapXL}, nav, layout.Primary()),
-	)
-}`),
-			paragraph(text("In "), codeText("main.go"), text(", put this before the first "), codeText("site.Register"), text(" call:")),
-			snippet("main.go", `site.SetDefaultLayout(app.NewLayout("writing", app.LayoutSpec{}, writingLayout))`),
-			paragraph(text("Follow the Home and Session links. The navigation stays in place. GoFastr replaces the content at "), codeText("layout.Primary()"), text(" with the screen for the new address.")),
-		),
-		step(6,
-			paragraph(text("In "), codeText("screens.go"), text(", add this as the next child of "), codeText("ui.Stack"), text(" after the Writing session header in "), codeText("SessionScreen.Render"), text(":")),
-			snippet("screens.go", `ui.Slider(ui.SliderConfig{
-	Name: "minutes", Label: "Minutes per round",
-	Min: 5, Max: 60, Step: 5, Value: 15, ShowValue: true,
-}),`),
-			paragraph(text("Open your browser's Network panel and reload the home page. Filter for "), codeText("headless-controls"), text(", then click Session. The browser loads that module when the slider appears. Drag the thumb and watch the number change.")),
-			paragraph(text("That's progressive hydration: Go renders the slider and its initial value. The browser adds the behavior to that HTML.")),
-		),
-		step(7,
-			paragraph(text("A signal is a value the browser can update without asking the server. Add a counter after the slider in the same stack:")),
-			snippet("screens.go", `ui.Section(ui.SectionConfig{Heading: "Rounds completed"},
-	ui.Counter(ui.CounterConfig{SignalName: "rounds"}),
-),`),
-			paragraph(text("Clear the Network filter and press + twice. The counter displays 2. Both clicks changed the "), codeText("rounds"), text(" signal without sending a request. A full reload resets it to 0.")),
-		),
-		step(8,
-			paragraph(text("Now let the server suggest what to write. An island is a region of the page that can receive new HTML without replacing the rest of the screen. Create "), codeText("prompt.go"), text(":")),
-			snippet("prompt.go", `package main
-
-import (
-	"math/rand/v2"
-	"net/http"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
-	"github.com/DonaldMurillo/gofastr/core/render"
-	"github.com/DonaldMurillo/gofastr/framework/ui"
-)
-
-const promptPath = "/islands/prompt"
-
-var nextPrompt = render.HTMLHandler(func(_ *http.Request) render.HTML {
-	prompts := []string{
-		"A stranger returns a key you lost years ago.",
-		"The last train arrives with no passengers.",
-		"A postcard arrives from your future self.",
-	}
-	return render.Text(prompts[rand.IntN(len(prompts))])
-})
-
-func writingPrompt() render.HTML {
-	return ui.Stack(ui.StackConfig{},
-		interactive.BindHTML(
-			html.Paragraph(html.TextConfig{}, render.Text("The power goes out at noon.")),
-			"prompt",
-		),
-		ui.Button(ui.ButtonConfig{
-			Label: "New prompt",
-			ExtraAttrs: interactive.Get(promptPath).
-				OnSuccess(interactive.SetSignal("prompt")).Attrs(),
-		}),
-	)
-}`),
-			paragraph(text("In "), codeText("main.go"), text(", register the handler immediately before "), codeText("fwApp.Mount(uihost.New(site))"), text(":")),
-			snippet("main.go", `fwApp.Router().Get(promptPath, nextPrompt)`),
-			paragraph(text("In "), codeText("screens.go"), text(", add one more child after the counter section in "), codeText("SessionScreen.Render"), text(":")),
-			snippet("screens.go", `writingPrompt(),`),
-			paragraph(text("Move the slider, change the count and click New prompt. Look for "), codeText("GET /islands/prompt"), text(" in Network. The response replaces only the text bound to "), codeText("prompt"), text(". Your minutes and round count stay put.")),
-		),
-		step(9,
-			paragraph(text("To keep a history of writing sessions, continue in "), codeText("myapp"), text(". Follow the "), ui.Link(ui.LinkConfig{Href: "/docs/sqlite-driver", Text: "SQLite driver guide"}), text(" to open a database in "), codeText("buildApp"), text(". Pass "), codeText("framework.WithDB(db)"), text(" to the existing "), codeText("framework.NewApp"), text(" call.")),
-			paragraph(text("Follow the "), ui.Link(ui.LinkConfig{Href: "/docs/entity-declarations", Text: "entity guide"}), text(" to declare a "), codeText("writing_sessions"), text(" entity with minutes and rounds using "), codeText("fwApp.Entity"), text(". Use "), ui.Link(ui.LinkConfig{Href: "/docs/migrations", Text: "migrations"}), text(" to create its table. You'll need a save action, too: the slider and counter don't write to the database on their own.")),
-		),
-		step(10,
-			paragraph(text("Stop the development server with Ctrl+C. From "), codeText("myapp"), text(", check the project and build the application:")),
-			shell("gofastr verify\ngofastr build"),
-			paragraph(text("The first command checks your code against GoFastr's rules. The second produces a deployable binary. Run "), codeText("./bin/server"), text(" and open the address it prints to try both screens without the development server.")),
-		),
-	)
-}
-
+// gsNext renders the Where next list as cards, or as prose when a line
+// is not a card entry.
 func gsNext() render.HTML {
-	return ui.Section(ui.SectionConfig{ID: "next", Heading: "Where next", Compact: true},
-		ui.Grid(ui.GridConfig{Min: "16rem"},
-			ui.Card(ui.CardConfig{Href: "/docs/building-with-agents", Heading: "Building with agents", Description: "Ask an agent to fix repeating prompts in your writing room.", Variant: ui.CardOutlined}),
-			ui.Card(ui.CardConfig{Href: "/docs/project-structure", Heading: "Project structure", Description: "Decide when to move code out of the main package.", Variant: ui.CardOutlined}),
-			ui.Card(ui.CardConfig{Href: "/docs/deploy", Heading: "Deployment", Description: "Run the binary on a server and check its health.", Variant: ui.CardOutlined}),
-		),
-	)
+	var cards []render.HTML
+	for line := range strings.SplitSeq(gsDoc.Next, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		m := gsNextItem.FindStringSubmatch(line)
+		if m == nil {
+			cards = nil
+			break
+		}
+		href := m[2]
+		if to, ok := siteDocHref(href); ok {
+			href = to
+		}
+		desc := strings.ReplaceAll(m[3], "`", "")
+		cards = append(cards, ui.Card(ui.CardConfig{
+			Href:        href,
+			Heading:     m[1],
+			Description: strings.ToUpper(desc[:1]) + desc[1:],
+			Variant:     ui.CardOutlined,
+		}))
+	}
+	content := gsMarkdown(gsDoc.Next)
+	if cards != nil {
+		content = ui.Grid(ui.GridConfig{Min: "16rem"}, cards...)
+	}
+	return ui.Section(ui.SectionConfig{ID: "next", Heading: gsNextHeading, Compact: true}, content)
 }
 
 // =============================================================================
@@ -345,7 +316,7 @@ func intentSection(it docIntent) render.HTML {
 		}
 		cards = append(cards, ui.Card(ui.CardConfig{
 			ID:          bookmark,
-			Href:        "/docs/" + d.Slug,
+			Href:        docPagePath(d.Slug),
 			Heading:     d.Title,
 			Description: cardCopy(d.Desc),
 			Variant:     ui.CardOutlined,
@@ -725,11 +696,15 @@ func kCli() render.HTML {
 // /philosophy
 // =============================================================================
 
+// PhilosophyScreen renders framework/docs/content/philosophy.md, the
+// essay `gofastr docs` and /docs/philosophy.md serve.
 type PhilosophyScreen struct{}
 
-func (s *PhilosophyScreen) ScreenTitle(ctx context.Context) string { return "Why GoFastr?" }
+func (s *PhilosophyScreen) ScreenTitle(ctx context.Context) string {
+	return mustDocEntry("philosophy").Title
+}
 func (s *PhilosophyScreen) ScreenDescription(ctx context.Context) string {
-	return "Why we built GoFastr for one developer to maintain a full-stack application with coding agents and run it on small hardware."
+	return mustDocEntry("philosophy").Desc
 }
 func (s *PhilosophyScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
@@ -737,61 +712,8 @@ func (s *PhilosophyScreen) Render() render.HTML { return phArticle }
 
 func phTOC() render.HTML { return articleOutline(phArticle) }
 
-const phEssay = `# Why GoFastr?
-
-We built GoFastr because coding agents can now write more software than one person can afford to understand, verify, operate and maintain.
-
-**[Get started → Build your first app](/get-started)**
-
-We wanted one developer to have the productivity of a low-code platform and the convenience of a managed backend, while still owning an ordinary Go application. Whether you write every line yourself or work with an agent, you should be able to come back months later and understand how to change it.
-
-## Start small
-
-We wanted the complexity and cost of an application to grow in proportion to the capabilities it uses. The browser is a good example.
-
-Two people visiting the same URL can see different controls depending on their permissions and the data available to them. A bundler can’t know at build time which controls either person will see. By the time the server has rendered the HTML, we know exactly what’s on the page.
-
-GoFastr’s shared JavaScript core looks for markers in that HTML, loads the corresponding behavior modules and attaches them to the existing elements. As new HTML arrives, the core discovers new behaviors and reuses the modules it’s already loaded.
-
-We call this **render-driven progressive hydration**, with runtime tree shaking and no separate frontend build.
-
-Through the [Layout API](/docs/layouts), GoFastr knows which parts of the interface two screens share. On a live server, delta navigation sends only the regions that change. The sidebar on these docs, for instance, stays mounted as you move between articles.
-
-[Explore hydration and navigation →](/docs/browser-runtime)
-
-## Building applications
-
-One thing we liked about managed backends was how little work it took to go from describing a record to having a working API. We wanted that built into the framework.
-
-With a database configured, a single [entity declaration](/docs/entity-declarations) in Go gives you a database schema, automatic additive migrations, a REST API and OpenAPI documentation. The [entity screen builders](/docs/entityui) use that same definition to build forms, record views and lists with filters and pagination.
-
-You define relationships, validation and access control on the entity. For example, if you declare that each record belongs to an individual user, the generated HTTP endpoints enforce that restriction. Enable the corresponding MCP tools and they use the same handlers, with the same restriction.
-
-## Owning the software you build
-
-You shouldn’t need the conversation that produced an application to understand how to change it.
-
-GoFastr writes ordinary Go files into your project. You and your [coding agents](/docs/building-with-agents) can inspect the running application’s routes, configuration and logs with ` + "`gofastr dev`" + ` and check changes against the [framework’s contracts](/docs/contracts) with ` + "`gofastr verify`" + `.
-
-If you need to change how a framework package works, [gofastr unmount](/docs/unmount) copies an eligible package into your project and rewrites the imports to use your copy. From then on, you’re responsible for maintaining it, including bringing over fixes from upstream.
-
-## Running on small hardware
-
-A personal application, an internal tool or a small business system might spend most of its life waiting for someone to use it. Its idle memory consumption matters, particularly when you want to run several applications on the same machine.
-
-We wanted to be able to serve those apps from a spare computer, a Raspberry Pi or a small virtual machine. That’s a big part of why we chose Go. It gives us a small memory footprint, reasonable build times and a straightforward way to cross-compile on a laptop for the machine that will run the app.
-
-With SQLite, the database, web interface, authentication and background jobs can all run in one process. You can [deploy a single executable](/docs/deploy) to a Linux server, including an [ARM machine on your local network](/docs/local-network).
-
-## The trade-offs
-
-Writing interfaces in Go means you can’t drop in most components built for JavaScript frameworks. You can [register your own JavaScript behavior](/docs/runtime-contract#registered-behaviours) for a component. That’s how the request counter in our hydration guide works. For a larger feature like an interactive map, you can [build a sandboxed UI plugin](/docs/plugin-platform#building-a-custom-ui-plugin). The plugin platform is experimental.
-
-If most of your application runs in the browser, a dedicated frontend framework may be a better fit.
-
-GoFastr also has a substantial API surface. Making those capabilities optional doesn’t automatically make them easy to discover. That’s one of the reasons the framework includes searchable documentation, application introspection and automated contract checks.`
-
-var phArticle = articleBookmarks("philosophy", ui.Markdown(ui.MarkdownConfig{Source: phEssay, ID: "philosophy-essay"}))
+var phArticle = articleBookmarks("philosophy", render.HTML(siteDocLinks(string(
+	ui.Markdown(ui.MarkdownConfig{Source: mustDoc("philosophy"), ID: "philosophy-essay"})))))
 
 // =============================================================================
 // /404  (registered as the custom NotFound handler, see main.go)

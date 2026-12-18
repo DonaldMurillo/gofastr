@@ -114,9 +114,9 @@ This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file
 
 ## Owned-style rules (`*.style.css`)
 
-`gofastr verify` shares `core-ui/ownstyle` with `gofastr gen styles` so CSS checks never disagree with code generation:
+`gofastr verify` shares `core-ui/ownstyle` with `gofastr generate styles` so CSS checks never disagree with code generation:
 - **`GOFASTR1809`:** Non-owned `.css` files outside `*.style.css` / `*.tokens.css` (excluding pure custom-property sheets).
-- **`GOFASTR1814`:** Missing or out-of-date `<name>_style.gen.go` / `<name>_tokens.gen.go` (run `gofastr gen styles`).
+- **`GOFASTR1814`:** Missing or out-of-date `<name>_style.gen.go` / `<name>_tokens.gen.go` (run `gofastr generate styles`).
 - **`GOFASTR1806`–`1825`:** Unknown `var(--...)` tokens, hardcoded values that match a theme/app token, kit class overrides (`.fui-*`/`.cui-*`/`.hui-*`), `!important`, raw `@media` widths (use `(--above-md)`), missing `@media (--reduced-motion)`, non-placement CSS on kit component roots (`GOFASTR1817`), cross-package style handle leaks (`GOFASTR1818`), and disallowed top-level at-rules (`@import`).
 
 ## Dev loop & MCP integration

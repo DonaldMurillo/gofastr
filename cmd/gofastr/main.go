@@ -141,6 +141,8 @@ func printHelp() {
 
 %s:
   gofastr init myapp
+  gofastr init myapp --template=ui
+  gofastr init myapp --template=barebones
   gofastr init myapp --module=github.com/me/myapp
   gofastr init myapp --no-entity
   gofastr validate gofastr.yml

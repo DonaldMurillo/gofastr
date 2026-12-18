@@ -76,6 +76,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/agentscmd.TestEveryBatteryDirHasAgentsSection
       - test: cmd/gofastr/internal/agentscmd.TestBatteryAgentsMDContentReachesDetailFile
+  - id: barebones-sync-points-at-init
+    rule: agents sync on a barebones AGENTS.md exits 1 without modifying files and directs the caller to delete it and run gofastr agents init.
+    enforced_by:
+      - test: cmd/gofastr/internal/agentscmd.TestAgentsSyncPointsBarebonesAtInit
   - id: dev-loop-leads
     rule: The generated CLAUDE.md, AGENTS.md and host skill name gofastr dev before any go run and before their first framework section, and say that only gofastr dev sets GOFASTR_DEV=1.
     enforced_by:

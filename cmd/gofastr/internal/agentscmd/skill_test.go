@@ -21,16 +21,19 @@ func TestEmbeddedHostSkillMatchesRepo(t *testing.T) {
 	if gofastrHostSkill != string(repoCopy) {
 		t.Fatalf("embedded skill drifted from .claude/skills/gofastr-host/SKILL.md — copy the latter over cmd/gofastr/internal/agentscmd/embedded/gofastr-host-skill.md")
 	}
+	// Line breaks are folded so a reflow of the prose does not count as a
+	// lost rule.
+	flat := strings.Join(strings.Fields(gofastrHostSkill), " ")
 	for _, want := range []string{
 		"ui.RecordSummary` + `ui.MetricBand",
 		"description to one or two sentences",
-		"`Aside` for owner/presence context",
+		"compact owner/presence context in `Aside`",
 		"first useful phone viewport",
 		"gofastr generate package siteheader",
 		"ClusterConfig.NoWrap",
-		"Host apps ship zero bespoke CSS",
+		"Host apps ship zero inline `style=` attributes and zero bespoke CSS outside owned style sheets",
 	} {
-		if !strings.Contains(gofastrHostSkill, want) {
+		if !strings.Contains(flat, want) {
 			t.Errorf("embedded host skill missing %q", want)
 		}
 	}

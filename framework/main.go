@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -74,10 +75,12 @@ var migrateSignals = func() (<-chan os.Signal, func()) {
 
 // Main runs app as the program's entry point. "app migrate" (or "app
 // migrate up") applies everything Start does to the database (versioned
-// migrations, auto-migrate, seeds) and exits without serving; any other
-// command line starts the app on addr. It exits 0 on success, 1 when the
-// run fails and 2 on a malformed migrate command, including "migrate"
-// after another argument.
+// migrations, auto-migrate, seeds) and exits without serving. "app migrate
+// generate <name>" writes the next versioned SQL file and schema snapshot
+// from the app's own entity declarations, with no gofastr.yml, and exits
+// without touching the database. Any other command line starts the app on
+// addr. It exits 0 on success, 1 when the run fails and 2 on a malformed
+// migrate command, including "migrate" after another argument.
 func Main(app *App, addr string) {
 	mainExit(runMain(app, os.Args, addr, os.Stdout, os.Stderr))
 }
@@ -96,6 +99,15 @@ func MainFunc(build func() (*App, string, error)) {
 type mainCommand struct {
 	name, usage string
 	migrate     bool
+	generate    bool
+	gen         generateArgs
+}
+
+// generateArgs are the options of "migrate generate".
+type generateArgs struct {
+	name, migrationsDir, snapshotPath, group string
+	dialect                                  migrate.Dialect
+	dialectSet                               bool
 }
 
 // parseMain reads argv. done reports that the command was answered (help
@@ -105,25 +117,118 @@ func parseMain(argv []string, stdout, stderr io.Writer) (cmd mainCommand, code i
 	if len(argv) > 0 {
 		cmd.name = filepath.Base(argv[0])
 	}
-	cmd.usage = fmt.Sprintf("usage: %s migrate [up]\n\nApplies the app's schema (versioned migrations, auto-migrate, seeds) and exits.\n", cmd.name)
+	cmd.usage = fmt.Sprintf("usage: %[1]s migrate [up]\n       %[1]s migrate generate <name> [--migrations=dir] [--snapshot=path] [--driver=sqlite|postgres] [--group=name]\n\n"+
+		"migrate [up] applies the app's schema (versioned migrations, auto-migrate, seeds) and exits.\n"+
+		"migrate generate writes the next numbered SQL migration and the schema snapshot from the app's\n"+
+		"entity declarations, without touching the database. --migrations defaults to migrations,\n"+
+		"--snapshot to <migrations>/schema.snapshot.json; --db is a synonym for --driver, which\n"+
+		"defaults to the dialect of the app's database.\n", cmd.name)
 	if len(argv) >= 2 && argv[1] == "migrate" {
-		args := argv[2:]
-		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-			fmt.Fprint(stdout, cmd.usage)
-			return cmd, 0, true
-		}
-		if len(args) > 1 || (len(args) == 1 && args[0] != "up") {
-			fmt.Fprintf(stderr, "%s: unknown migrate arguments %q\n%s", cmd.name, args, cmd.usage)
-			return cmd, 2, true
-		}
-		cmd.migrate = true
-		return cmd, 0, false
+		return parseMigrate(cmd, argv[2:], stdout, stderr)
 	}
 	if len(argv) > 1 && slices.Contains(argv[2:], "migrate") {
 		fmt.Fprintf(stderr, "%s: migrate must be the first argument, got %q\n%s", cmd.name, argv[1:], cmd.usage)
 		return cmd, 2, true
 	}
 	return cmd, 0, false
+}
+
+// parseMigrate reads the arguments after "migrate".
+func parseMigrate(cmd mainCommand, args []string, stdout, stderr io.Writer) (mainCommand, int, bool) {
+	if len(args) == 1 && isHelpArg(args[0]) {
+		fmt.Fprint(stdout, cmd.usage)
+		return cmd, 0, true
+	}
+	if len(args) >= 1 && args[0] == "generate" {
+		return parseGenerate(cmd, args[1:], stdout, stderr)
+	}
+	if len(args) > 1 || (len(args) == 1 && args[0] != "up") {
+		fmt.Fprintf(stderr, "%s: unknown migrate arguments %q\n%s", cmd.name, args, cmd.usage)
+		return cmd, 2, true
+	}
+	cmd.migrate = true
+	return cmd, 0, false
+}
+
+// isHelpArg reports whether arg asks for the usage text.
+func isHelpArg(arg string) bool {
+	return arg == "-h" || arg == "--help" || arg == "help"
+}
+
+// parseGenerate reads the arguments after "migrate generate".
+func parseGenerate(cmd mainCommand, args []string, stdout, stderr io.Writer) (mainCommand, int, bool) {
+	refuse := func(format string, a ...any) (mainCommand, int, bool) {
+		fmt.Fprintf(stderr, "%s migrate generate: %s\n%s", cmd.name, fmt.Sprintf(format, a...), cmd.usage)
+		return cmd, 2, true
+	}
+	g := generateArgs{migrationsDir: "migrations"}
+	var positional []string
+	for _, arg := range args {
+		if isHelpArg(arg) {
+			fmt.Fprint(stdout, cmd.usage)
+			return cmd, 0, true
+		}
+		if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+			continue
+		}
+		if msg := g.setFlag(arg); msg != "" {
+			return refuse("%s", msg)
+		}
+	}
+	switch len(positional) {
+	case 0:
+		return refuse("missing the migration name")
+	case 1:
+		g.name = positional[0]
+	default:
+		return refuse("unexpected arguments %q after the migration name", positional[1:])
+	}
+	if g.snapshotPath == "" {
+		g.snapshotPath = filepath.Join(g.migrationsDir, "schema.snapshot.json")
+	}
+	cmd.generate, cmd.gen = true, g
+	return cmd, 0, false
+}
+
+// setFlag records one --key=value flag of "migrate generate" and returns
+// why it is refused, or "" when it is accepted.
+func (g *generateArgs) setFlag(arg string) string {
+	key, value, ok := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+	if !ok || value == "" {
+		return fmt.Sprintf("flag %q needs a value, as --%s=<value>", arg, key)
+	}
+	switch key {
+	case "migrations":
+		g.migrationsDir = value
+	case "snapshot":
+		g.snapshotPath = value
+	case "driver", "db":
+		dialect, ok := parseDialectFlag(value)
+		if !ok {
+			return fmt.Sprintf("--%s=%q: want sqlite or postgres", key, value)
+		}
+		g.dialect, g.dialectSet = dialect, true
+	case "group":
+		if err := coremig.ValidateGroupName(value); err != nil {
+			return fmt.Sprintf("--group=%q: %v", value, err)
+		}
+		g.group = value
+	default:
+		return fmt.Sprintf("unknown flag %q", arg)
+	}
+	return ""
+}
+
+// parseDialectFlag returns the dialect a --driver value names.
+func parseDialectFlag(value string) (migrate.Dialect, bool) {
+	switch value {
+	case "sqlite", "sqlite3":
+		return migrate.DialectSQLite, true
+	case "postgres", "pgx":
+		return migrate.DialectPostgres, true
+	}
+	return "", false
 }
 
 func runMain(app *App, argv []string, addr string, stdout, stderr io.Writer) int {
@@ -167,6 +272,9 @@ func (cmd mainCommand) run(app *App, addr string, stdout, stderr io.Writer) int 
 	if cmd.migrate {
 		return runMigrate(app, addr, cmd.name, stdout, stderr)
 	}
+	if cmd.generate {
+		return runMigrateGenerate(app, cmd, stdout, stderr)
+	}
 	if err := app.Start(addr); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintf(stderr, "%s: %v\n", cmd.name, err)
 		return 1
@@ -192,6 +300,54 @@ func runMigrate(app *App, addr, name string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s migrate: schema is up to date\n", name)
+	return 0
+}
+
+// runMigrateGenerate writes the next migration from the app's migration
+// plan. It initializes plugins and batteries, so the schema they declare
+// is in the plan, but runs no start hook, binds no port and changes no
+// database; it shuts the app down before it returns, which runs OnStop.
+func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (code int) {
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "%s migrate generate: %v\n", cmd.name, err)
+		return 1
+	}
+	app.ensureLifecycleContext()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), app.signalShutdownTimeout())
+		defer cancel()
+		if err := app.Shutdown(ctx); err != nil && code == 0 {
+			code = fail(fmt.Errorf("shutdown: %w", err))
+		}
+	}()
+	dialect := cmd.gen.dialect
+	if !cmd.gen.dialectSet {
+		if app.DB == nil {
+			return fail(errors.New("no dialect: pass --driver=sqlite|postgres, or give the app a database with framework.WithDB"))
+		}
+		d, err := migrate.DetectDialectStrictContext(app.appCtx, app.DB)
+		if err != nil {
+			return fail(err)
+		}
+		dialect = d
+	}
+	if err := app.InitPlugins(); err != nil {
+		return fail(fmt.Errorf("init plugins: %w", err))
+	}
+	path, err := migrate.GenerateMigrationFile(app.MigrationPlan(), cmd.gen.name, migrate.MigrationFileOptions{
+		MigrationsDir: cmd.gen.migrationsDir,
+		SnapshotPath:  cmd.gen.snapshotPath,
+		Dialect:       dialect,
+		Group:         cmd.gen.group,
+	})
+	if err != nil {
+		return fail(err)
+	}
+	if path == "" {
+		fmt.Fprintf(stdout, "%s migrate generate: schema is up to date\n", cmd.name)
+		return 0
+	}
+	fmt.Fprintf(stdout, "%s migrate generate: generated %s\n", cmd.name, path)
 	return 0
 }
 

@@ -44,6 +44,10 @@ const (
 	agentsAutoEnd   = "<!-- gofastr-batteries:end -->"
 )
 
+// BarebonesAgentsMarker heads the AGENTS.md gofastr init writes for
+// --template=barebones, which has no primitive table between markers.
+const BarebonesAgentsMarker = "<!-- gofastr-template: barebones -->"
+
 // RunAgents dispatches the `gofastr agents <subcommand>` family.
 func RunAgents(args []string) {
 	if cli.HasHelpFlag(args) {
@@ -157,6 +161,10 @@ func runAgentsSync(args []string) {
 	refreshed, changed, err := RefreshAgentsMD(existing)
 	if err != nil {
 		cli.Fail("Refresh failed: %v", err)
+		if bytes.Contains(existing, []byte(BarebonesAgentsMarker)) {
+			cli.Info("This is the barebones AGENTS.md, which has no primitive table to sync.")
+			cli.Info("Once the app imports framework/ or battery/, delete it and run `gofastr agents init`.")
+		}
 		cli.OsExit(1)
 	}
 	if err := WriteAgentDetailFiles(dir); err != nil {
@@ -462,25 +470,33 @@ row for your job first; open a topic only when a row points you at one.
 
 Entity CRUD requires a signed-in session until you opt out: ` + "`" + `Public: true` + "`" + `
 on the entity's Exposure opens it to anonymous requests; wire battery/auth
-for a real login flow (` + "`" + `gofastr docs auth` + "`" + `).
+for a real login flow (` + "`" + `gofastr docs auth` + "`" + `). For per-user data, always set
+` + "`" + `Scope: &entity.ScopeConfig{OwnerField: "user_id"}` + "`" + ` on ` + "`" + `EntityConfig` + "`" + `
+(re-exported as ` + "`" + `framework.ScopeConfig` + "`" + `): anonymous calls return ` + "`" + `401` + "`" + `,
+cross-user reads/writes return ` + "`" + `404` + "`" + `, and REST + ` + "`" + `/mcp` + "`" + ` share the same check.
 
 ## UI starts with product direction
 
-Before selecting UI components, complete or refresh ` + "`" + `DESIGN.md` + "`" + `: primary
-task, density, dominant element, composition model, mobile priority, and two
-patterns to avoid. Then read ` + "`" + `.agents/ui.md` + "`" + ` and
-` + "`" + `gofastr docs ui-composition-recipes` + "`" + `; use the recipe's named primitives rather
-than approximating its shape with Box/Card/Stack. For a dominant record or
-operational state, start with RecordSummary + MetricBand, keep actions in an
-Actions slot or Cluster, and do not repeat the same state in a Banner. Keep a
-RecordSummary description to one or two sentences; use its compact Aside for
-supporting owner/presence context and MetricBand hints for trends. Give a long
-product name a short phone wordmark in the app's header package. On wide detail routes, pair
-related bounded modules such as DetailLists in Grid rather than leaving a
-narrow stacked column beside an accidental empty rail; reflow the pair on
-phones. Cluster wraps whole controls by default; reserve ClusterConfig.NoWrap
-for compact chrome guaranteed to fit. Visual review at desktop and mobile is
-part of completion, not an optional polish pass.
+Read ` + "`" + `.agents/ui.md` + "`" + ` and run ` + "`" + `gofastr new component` + "`" + ` to see
+copyable Go starters you can add straight to your package. For a custom design
+system, pair ` + "`" + `framework/headless` + "`" + ` with an app-owned stylesheet
+(` + "`" + `<name>.style.css` + "`" + ` + ` + "`" + `gofastr generate styles` + "`" + `).
+
+For a new product or material redesign, complete or refresh ` + "`" + `DESIGN.md` + "`" + `
+first (primary task, density, dominant element, composition model, mobile
+priority, and two patterns to avoid), then read
+` + "`" + `gofastr docs ui-composition-recipes` + "`" + ` and compose named ` + "`" + `framework/ui` + "`" + `
+primitives rather than approximating them with Box/Card/Stack. When building a
+record, incident, or operational page, start with ` + "`" + `ui.RecordSummary` + "`" + ` +
+` + "`" + `ui.MetricBand` + "`" + ` (keep actions in an ` + "`" + `Actions` + "`" + ` slot or ` + "`" + `Cluster` + "`" + `,
+do not repeat the same state in a Banner, keep descriptions to one or two
+sentences, put compact owner/presence context in ` + "`" + `Aside` + "`" + `, and use
+` + "`" + `MetricBandItem.Hint` + "`" + ` for trends). Give a long product name a short phone
+wordmark in the app's header package, pair related bounded modules such as
+` + "`" + `DetailList` + "`" + `s in ` + "`" + `ui.Grid` + "`" + ` on wide detail routes (reflowing to one column
+on phones), and reserve ` + "`" + `ClusterConfig.NoWrap` + "`" + ` for compact chrome guaranteed
+to fit. Run ` + "`" + `gofastr verify` + "`" + ` and inspect desktop and mobile renders before
+calling UI work complete.
 
 ## Don't reinvent index
 
