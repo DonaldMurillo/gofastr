@@ -8,7 +8,7 @@ Try it with the writing room from [Get started](get-started.md). Open a new sess
 
 ## Finding the cause
 
-`gofastr init` writes `AGENTS.md` and `CLAUDE.md` into the project. They point the agent to the framework guides in `.agents/`. It can also read the docs bundled with the installed CLI. For example, `gofastr docs overview` explains how the counter and prompt work.
+`gofastr init` writes `AGENTS.md` into the project, with a `CLAUDE.md` that imports it. `AGENTS.md` holds the dev loop, the rules an agent tends to break, and a table naming the battery for each common need. It points the agent to the docs bundled with the installed CLI and to each package's `agents.md` in the Go module cache, both matching the installed version. For example, `gofastr docs overview` explains how the counter and prompt work.
 
 Run `gofastr dev` locally. An agent connected to the [development server](dev-livereload.md) through MCP can inspect the live routes with `app_routes` and read recent logs with `log_recent`. You can use those tools without exposing MCP in production. See [Agent-readiness](agent-ready.md) for production setup.
 

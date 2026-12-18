@@ -36,26 +36,12 @@ database, entities, UI host or batteries; ` + "`main.go`" + ` is the whole app.
 ## When the app imports framework/ or battery/
 
 Delete this file and run ` + "`gofastr agents init`" + `. It writes the framework's
-AGENTS.md, with a row and a detail file for every primitive and battery.
-` + "`gofastr init . --reinit`" + ` then adds the Claude Code skill and replaces the
-stock CLAUDE.md.
+AGENTS.md, with its rules and a row for every battery.
+` + "`gofastr init . --reinit`" + ` then adds the Claude Code skill.
 `)
 }
 
-func barebonesClaudeMD() []byte {
-	return []byte(`# CLAUDE.md: barebones GoFastr app
-
-This app uses only GoFastr's standalone ` + "`core/`" + ` packages. Read
-[AGENTS.md](AGENTS.md) for what it has and how to grow it.
-
-- ` + "`go mod tidy`" + `: resolve dependencies on a fresh scaffold.
-- ` + "`go run .`" + `: start the server on ` + "`PORT`" + ` from ` + "`.env`" + `.
-- ` + "`go test ./...`" + `: run the tests.
-- ` + "`gofastr docs core-packages`" + `: the ` + "`core/`" + ` package reference.
-- Once the app imports ` + "`framework/`" + ` or ` + "`battery/`" + `: delete AGENTS.md, run
-  ` + "`gofastr agents init`" + `, then ` + "`gofastr init . --reinit`" + `.
-`)
-}
+const legacyStockBarebonesAgentsMD = "1fc2ad1c1fe797c65bdb4dc022e0e2daf31525075bd8bd38eacf9b7e80e7ed2f"
 
 func isBarebonesProject(dir string) bool {
 	existing, err := agentscmd.ReadProjectFile(dir, "AGENTS.md")

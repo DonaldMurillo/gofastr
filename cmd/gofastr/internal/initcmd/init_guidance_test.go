@@ -73,14 +73,14 @@ func TestInitAdviceWorksOnInitApp(t *testing.T) {
 	clitest.CovT_capStdout(t, func() { RunInit([]string{"myapp"}) })
 	root := filepath.Join(dir, "myapp")
 	clitest.CovT_chdir(t, root)
-	guide := clitest.ReadFile(t, root, "CLAUDE.md")
-	for _, want := range []string{"entities/entities.go", "site.Register", "gofastr generate screen about"} {
+	guide := clitest.ReadFile(t, root, "AGENTS.md")
+	for _, want := range []string{"`entities/`", "`site.Register`", "`gofastr generate screen <name>`"} {
 		if !strings.Contains(guide, want) {
-			t.Errorf("CLAUDE.md does not name the init seam or command %q", want)
+			t.Errorf("AGENTS.md does not name the init seam or command %q", want)
 		}
 	}
 	if !strings.Contains(clitest.ReadFile(t, root, "entities/entities.go"), "func RegisterAll(") {
-		t.Fatal("the entity seam CLAUDE.md names is missing from the init output")
+		t.Fatal("the entity seam AGENTS.md names is missing from the init output")
 	}
 	if code := clitest.CovT_capExit(t, func() { appgen.GenerateScaffoldScreen([]string{"about"}) }); code > 0 {
 		t.Fatalf("the documented screen command refused the init app (exit %d)", code)

@@ -2,6 +2,9 @@ package agentscmd
 
 import (
 	"bytes"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	_ "github.com/DonaldMurillo/gofastr/battery/admin"
@@ -44,8 +48,17 @@ const (
 	agentsAutoEnd   = "<!-- gofastr-batteries:end -->"
 )
 
-// BarebonesAgentsMarker heads the AGENTS.md gofastr init writes for
-// --template=barebones, which has no primitive table between markers.
+//go:embed embedded/agents-template.md
+var agentsTemplate string
+
+var agentsPreamble, batteriesTable, agentsTail = splitAgentsTemplate(agentsTemplate)
+
+func splitAgentsTemplate(s string) (preamble, table, tail string) {
+	i, j := strings.Index(s, agentsAutoStart), strings.Index(s, agentsAutoEnd)
+	return s[:i], s[i+len(agentsAutoStart)+1 : j], s[j+len(agentsAutoEnd)+1:]
+}
+
+// BarebonesAgentsMarker heads the barebones AGENTS.md, which has no table.
 const BarebonesAgentsMarker = "<!-- gofastr-template: barebones -->"
 
 // RunAgents dispatches the `gofastr agents <subcommand>` family.
@@ -97,12 +110,21 @@ func runAgentsInit(args []string) {
 		cli.OsExit(1)
 		return
 	}
-	if err := WriteAgentDetailFiles(dir); err != nil {
-		cli.Fail("Failed to write .agents/ details: %v", err)
-		cli.OsExit(1)
-	}
-	cli.Success("Wrote %s and %d detail file(s) under .agents/", target, len(agentsinv.All()))
+	removeDetailDirsOrExit(dir)
+	cli.Success("Wrote %s", target)
 	warnMissingMarkdown()
+}
+
+func removeDetailDirsOrExit(dir string) {
+	removed, err := RemoveGeneratedDetailFiles(dir)
+	if err != nil {
+		cli.Fail("Failed to remove generated detail files: %v", err)
+		cli.OsExit(1)
+		return
+	}
+	if removed > 0 {
+		cli.Info("Removed %d generated detail file(s) an older release wrote under %s/ or %s/.", removed, AgentsDetailDir, LegacyAgentsDetailDir)
+	}
 }
 
 func createAgentsMD(dir string) error {
@@ -167,12 +189,9 @@ func runAgentsSync(args []string) {
 		}
 		cli.OsExit(1)
 	}
-	if err := WriteAgentDetailFiles(dir); err != nil {
-		cli.Fail("Failed to write .agents/ details: %v", err)
-		cli.OsExit(1)
-	}
+	removeDetailDirsOrExit(dir)
 	if !changed {
-		cli.Info("%s TOC already up to date (.agents/ details refreshed).", target)
+		cli.Info("%s already up to date.", target)
 		warnMissingMarkdown()
 		return
 	}
@@ -180,7 +199,7 @@ func runAgentsSync(args []string) {
 		cli.Fail("Failed to write %s: %v", target, err)
 		cli.OsExit(1)
 	}
-	cli.Success("Refreshed %s and %d detail file(s) under .agents/", target, len(agentsinv.All()))
+	cli.Success("Refreshed %s", target)
 	warnMissingMarkdown()
 }
 
@@ -203,320 +222,176 @@ func pluralY(n int) string {
 	return "ies"
 }
 
-// BuildAgentsMD assembles a fresh AGENTS.md: preamble, the generated table
-// between the markers, and tail.
-func BuildAgentsMD() []byte {
+// BuildAgentsMD assembles a fresh AGENTS.md.
+func BuildAgentsMD() []byte { return []byte(agentsTemplate) }
+
+// RefreshAgentsMD rewrites the table and older stock text; see cli.agents/sync-rewrites-only-between-markers.
+func RefreshAgentsMD(existing []byte) ([]byte, bool, error) {
+	startIdx, endIdx, err := agentsMarkerSpan(existing)
+	if err != nil {
+		return nil, false, err
+	}
+	head, tail := existing[:startIdx], existing[endIdx+len(agentsAutoEnd):]
+	if IsLegacyStock(head, legacyPreambleHashes...) {
+		head = []byte(agentsPreamble)
+	}
+	if IsLegacyStock(tail, legacyTailHashes...) {
+		tail = []byte("\n" + agentsTail)
+	}
 	var b bytes.Buffer
-	b.WriteString(agentsPreamble)
-	b.WriteString("\n")
+	b.Write(head)
 	b.WriteString(agentsAutoStart)
-	b.WriteString("\n\n")
 	writeAutoSection(&b)
 	b.WriteString(agentsAutoEnd)
-	b.WriteString("\n")
-	b.WriteString(agentsTail)
-	return b.Bytes()
-}
-
-// RefreshAgentsMD replaces the text between the markers in existing and
-// reports whether anything changed. It errors unless each marker occurs
-// exactly once, start before end.
-func RefreshAgentsMD(existing []byte) ([]byte, bool, error) {
-	startCount := bytes.Count(existing, []byte(agentsAutoStart))
-	endCount := bytes.Count(existing, []byte(agentsAutoEnd))
-	if startCount == 0 || endCount == 0 {
-		return nil, false, fmt.Errorf("missing %q / %q marker(s): was the file edited by hand without preserving them?", agentsAutoStart, agentsAutoEnd)
-	}
-	if startCount != 1 || endCount != 1 {
-		return nil, false, fmt.Errorf("expected exactly one occurrence of each marker (saw %d %q / %d %q); refusing to refresh", startCount, agentsAutoStart, endCount, agentsAutoEnd)
-	}
-	startIdx := bytes.Index(existing, []byte(agentsAutoStart))
-	endIdx := bytes.Index(existing, []byte(agentsAutoEnd))
-	if endIdx < startIdx {
-		return nil, false, fmt.Errorf("end marker %q appears before start marker %q; refusing to refresh", agentsAutoEnd, agentsAutoStart)
-	}
-	var b bytes.Buffer
-	b.Write(migrateLegacyAgentsRefs(existing[:startIdx+len(agentsAutoStart)]))
-	b.WriteString("\n\n")
-	writeAutoSection(&b)
-	b.Write(migrateLegacyAgentsRefs(existing[endIdx:]))
+	b.Write(tail)
 	out := b.Bytes()
 	return out, !bytes.Equal(NormalizeMD(out), NormalizeMD(existing)), nil
 }
 
-func migrateLegacyAgentsRefs(b []byte) []byte {
-	b = bytes.ReplaceAll(b, []byte("`"+LegacyAgentsDetailDir+"/"), []byte("`"+AgentsDetailDir+"/"))
-	return bytes.ReplaceAll(b, []byte("]("+LegacyAgentsDetailDir+"/"), []byte("]("+AgentsDetailDir+"/"))
+func agentsMarkerSpan(existing []byte) (int, int, error) {
+	startCount := bytes.Count(existing, []byte(agentsAutoStart))
+	endCount := bytes.Count(existing, []byte(agentsAutoEnd))
+	if startCount == 0 || endCount == 0 {
+		return 0, 0, fmt.Errorf("missing %q / %q marker(s): was the file edited by hand without preserving them?", agentsAutoStart, agentsAutoEnd)
+	}
+	if startCount != 1 || endCount != 1 {
+		return 0, 0, fmt.Errorf("expected exactly one occurrence of each marker (saw %d %q / %d %q); refusing to refresh", startCount, agentsAutoStart, endCount, agentsAutoEnd)
+	}
+	startIdx := bytes.Index(existing, []byte(agentsAutoStart))
+	endIdx := bytes.Index(existing, []byte(agentsAutoEnd))
+	if endIdx < startIdx {
+		return 0, 0, fmt.Errorf("end marker %q appears before start marker %q; refusing to refresh", agentsAutoEnd, agentsAutoStart)
+	}
+	return startIdx, endIdx, nil
 }
+
+// IsLegacyStock reports whether NormalizeMD(b) has one of the hex SHA-256 hashes.
+func IsLegacyStock(b []byte, hashes ...string) bool {
+	sum := sha256.Sum256(NormalizeMD(b))
+	return slices.Contains(hashes, hex.EncodeToString(sum[:]))
+}
+
+var (
+	legacyPreambleHashes = []string{
+		"d4088314aadc76802db47bd070147bfd815e91da9c46ed55e6f5386b5c3f6788",
+		"b5b98f0bbfd073c582435ca97b9c199b838cd1c463c5f6328f8d5a090ebc5e68",
+	}
+	legacyTailHashes = []string{
+		"54162619e7efca8133e7745c58a6f8969c6fc0eeedd858916fad42300f8e0f98",
+	}
+)
 
 var wsRun = regexp.MustCompile(`[ \t]+\n`)
 
-// NormalizeMD folds CRLF to LF and drops trailing blanks on each line, so a
-// compare ignores both.
+// NormalizeMD folds CRLF to LF and drops trailing blanks on each line.
 func NormalizeMD(b []byte) []byte {
 	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 	return wsRun.ReplaceAll(b, []byte("\n"))
 }
 
 func writeAutoSection(b *bytes.Buffer) {
-	entries := agentsinv.All()
-	if len(entries) == 0 {
-		b.WriteString("_No inventory entries registered._\n\n")
-		return
-	}
-	b.WriteString("| Section | Use this when | Details |\n")
-	b.WriteString("|---|---|---|\n")
-	for _, e := range entries {
-		title := sectionTitle(e)
-		usewhen := extractUseWhen(e.Markdown)
-		path := agentDetailRelPath(e)
-		fmt.Fprintf(b, "| **%s** | %s | [%s](%s) |\n", title, usewhen, path, path)
-	}
 	b.WriteString("\n")
+	b.WriteString(batteriesTable)
 }
 
-func sectionTitle(e agentsinv.Entry) string {
-	if e.Kind == agentsinv.KindBattery {
-		return "battery/" + e.Name
-	}
-	return e.Name
-}
-
-func agentDetailRelPath(e agentsinv.Entry) string {
-	if e.Kind == agentsinv.KindBattery {
-		return ".agents/battery-" + e.Name + ".md"
-	}
-	return ".agents/" + e.Name + ".md"
-}
-
-func extractUseWhen(md string) string {
-	const marker = "**Use this when**"
-	start := strings.Index(md, marker)
-	if start < 0 {
-		return "—"
-	}
-	rest := md[start+len(marker):]
-	lines := strings.Split(rest, "\n")
-	var collected []string
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if i > 0 && trimmed == "" {
-			break
-		}
-		if i > 0 && reBoldHeading.MatchString(trimmed) {
-			break
-		}
-		collected = append(collected, trimmed)
-	}
-	s := strings.Join(collected, " ")
-	s = strings.Join(strings.Fields(s), " ")
-	s = strings.TrimPrefix(s, "the prompt mentions: ")
-	s = strings.TrimPrefix(s, "the prompt mentions:")
-	s = strings.TrimSuffix(s, ".")
-	s = strings.ReplaceAll(s, "|", `\|`)
-	if s == "" {
-		return "—"
-	}
-	return s
-}
-
-var reBoldHeading = regexp.MustCompile(`^\*\*[A-Za-z][^*]*:\*\*`)
-
-const autoGenSentinel = "<!-- AUTO-GENERATED by `gofastr agents sync`"
-
-// CheckOnboardingFiles errors when a detail file or the host skill in dir
-// is hand-written, unreadable or linked out of dir. It writes nothing.
+// CheckOnboardingFiles errors when dir's host skill is unreadable or linked out.
 func CheckOnboardingFiles(dir string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	for _, entry := range agentsinv.All() {
-		if err := checkAgentDetailOverwrite(root, dir, agentDetailRelPath(entry)); err != nil {
-			return err
-		}
-	}
 	if _, err := readInRoot(root, hostSkillDir+"/SKILL.md"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("refusing to overwrite host skill: %w", err)
 	}
 	return nil
 }
 
-func checkAgentDetailOverwrite(root *os.Root, dir, name string) error {
-	existing, err := readInRoot(root, name)
-	if err == nil {
-		if !bytes.HasPrefix(existing, []byte(autoGenSentinel)) {
-			return fmt.Errorf("refusing to overwrite %s: it lacks the AUTO-GENERATED header, so it looks hand-written. Move or delete it first, then re-run", filepath.Join(dir, name))
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("refusing to overwrite %s: %w", filepath.Join(dir, name), err)
-	}
-	return nil
-}
+const autoGenSentinel = "<!-- AUTO-GENERATED by `gofastr agents sync`"
 
-// WriteAgentDetailFiles writes one generated file per inventory entry under
-// dir/.agents/, refuses to overwrite one without the generated header, and
-// removes the generated files an older release left in agents/.
-func WriteAgentDetailFiles(dir string) error {
-	root, err := openProjectRoot(dir)
-	if err != nil {
-		return fmt.Errorf("create %s dir: %w", AgentsDetailDir, err)
-	}
-	defer root.Close()
-	if err := root.MkdirAll(AgentsDetailDir, 0o755); err != nil {
-		return fmt.Errorf("create %s dir: %w", AgentsDetailDir, err)
-	}
-	for _, e := range agentsinv.All() {
-		name := agentDetailRelPath(e)
-		path := filepath.Join(dir, name)
-
-		if err := checkAgentDetailOverwrite(root, dir, name); err != nil {
-			return err
-		}
-
-		var b bytes.Buffer
-		fmt.Fprintf(&b,
-			"%s: edits to this file will be lost on next sync. Canonical source: %s/agents.md -->\n\n",
-			autoGenSentinel, e.ImportPath)
-		b.WriteString(strings.TrimRight(e.Markdown, "\n"))
-		b.WriteString("\n\n---\n\n")
-		b.WriteString("← Back to [AGENTS.md](../AGENTS.md)\n")
-		if err := replaceInRoot(root, name, b.Bytes(), 0o644); err != nil {
-			return fmt.Errorf("write %s: %w", path, err)
-		}
-	}
-	return removeLegacyAgentDetailFiles(root)
-}
-
-// AgentsDetailDir holds the generated detail files; releases before it
-// wrote them to LegacyAgentsDetailDir.
 const (
 	AgentsDetailDir       = ".agents"
 	LegacyAgentsDetailDir = "agents"
 )
 
-func removeLegacyAgentDetailFiles(root *os.Root) error {
-	fi, err := root.Lstat(LegacyAgentsDetailDir)
+// RemoveGeneratedDetailFiles follows cli.agents/generated-details-removed and reports the count.
+func RemoveGeneratedDetailFiles(dir string) (int, error) {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+		return 0, err
+	}
+	defer root.Close()
+	total := 0
+	for _, d := range []string{AgentsDetailDir, LegacyAgentsDetailDir} {
+		n, err := removeGeneratedIn(root, d)
+		total += n
+		if err != nil {
+			return total, err
 		}
-		return fmt.Errorf("stat %s: %w", LegacyAgentsDetailDir, err)
+	}
+	return total, nil
+}
+
+func removeGeneratedIn(root *os.Root, dir string) (int, error) {
+	fi, err := root.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("stat %s: %w", dir, err)
 	}
 	if !fi.IsDir() {
-		return nil
+		return 0, nil
 	}
-	d, err := root.Open(LegacyAgentsDetailDir)
+	entries, err := readDirInRoot(root, dir)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("open %s: %w", LegacyAgentsDetailDir, err)
-	}
-	entries, err := d.ReadDir(-1)
-	d.Close()
-	if err != nil {
-		return fmt.Errorf("read %s: %w", LegacyAgentsDetailDir, err)
+		return 0, err
 	}
 	removed := 0
 	for _, ent := range entries {
-		if !ent.Type().IsRegular() || !strings.HasSuffix(ent.Name(), ".md") {
-			continue
-		}
-		name := path.Join(LegacyAgentsDetailDir, ent.Name())
-		body, err := root.ReadFile(name)
+		ok, err := removeIfGenerated(root, dir, ent)
 		if err != nil {
-			return fmt.Errorf("read %s: %w", name, err)
+			return removed, err
 		}
-		if !bytes.HasPrefix(body, []byte(autoGenSentinel)) {
-			continue
-		}
-		if err := root.Remove(name); err != nil {
-			return fmt.Errorf("remove %s: %w", name, err)
-		}
-		removed++
-	}
-	if removed == len(entries) {
-		if err := root.Remove(LegacyAgentsDetailDir); err != nil {
-			return fmt.Errorf("remove %s: %w", LegacyAgentsDetailDir, err)
+		if ok {
+			removed++
 		}
 	}
-	return nil
+	if removed > 0 && removed == len(entries) {
+		if err := root.Remove(dir); err != nil {
+			return removed, fmt.Errorf("remove %s: %w", dir, err)
+		}
+	}
+	return removed, nil
 }
 
-const agentsPreamble = `# AGENTS.md
+func readDirInRoot(root *os.Root, dir string) ([]fs.DirEntry, error) {
+	d, err := root.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", dir, err)
+	}
+	defer d.Close()
+	entries, err := d.ReadDir(-1)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", dir, err)
+	}
+	return entries, nil
+}
 
-> **For AI agents (Claude Code / Cursor / Aider / anything else):**
-> Read this file FIRST before writing any code in this project. It
-> exists to keep you from reinventing primitives the framework
-> already provides.
-
-## Run the app while you work
-
-` + DevLoopGuidance + `
-## Two maps, then the detail
-
-Each is one page and cheaper than the topic docs it routes into. Land on the
-row for your job first; open a topic only when a row points you at one.
-
-- ` + "`" + `gofastr docs backend-capability-map` + "`" + `: data, auth, APIs, jobs,
-  deploys. Every row names the symbols to compose and a command that
-  proves the result.
-- ` + "`" + `gofastr docs ui-capability-map` + "`" + `: screens, state ownership, and
-  delivery.
-
-## Secure by default
-
-Entity CRUD requires a signed-in session until you opt out: ` + "`" + `Public: true` + "`" + `
-on the entity's Exposure opens it to anonymous requests (` + "`" + `gofastr docs entity-declarations` + "`" + `);
-wire battery/auth for a real login flow (` + "`" + `gofastr docs auth` + "`" + `). For per-user data, always set
-` + "`" + `Scope: &entity.ScopeConfig{OwnerField: "user_id"}` + "`" + ` on ` + "`" + `EntityConfig` + "`" + `
-(re-exported as ` + "`" + `framework.ScopeConfig` + "`" + `): anonymous calls return ` + "`" + `401` + "`" + `,
-cross-user reads/writes return ` + "`" + `404` + "`" + `, and REST + ` + "`" + `/mcp` + "`" + ` share the same check.
-
-## UI starts with product direction
-
-Read ` + "`" + `.agents/ui.md` + "`" + ` and run ` + "`" + `gofastr new component` + "`" + ` to see
-copyable Go starters you can add straight to your package. For a custom design
-system, pair ` + "`" + `framework/headless` + "`" + ` with an app-owned stylesheet
-(` + "`" + `<name>.style.css` + "`" + ` + ` + "`" + `gofastr generate styles` + "`" + `).
-
-For a new product or material redesign, complete or refresh ` + "`" + `DESIGN.md` + "`" + `
-first (primary task, density, dominant element, composition model, mobile
-priority, and two patterns to avoid), then read
-` + "`" + `gofastr docs ui-composition-recipes` + "`" + ` and compose named ` + "`" + `framework/ui` + "`" + `
-primitives rather than approximating them with Box/Card/Stack. When building a
-record, incident, or operational page, start with ` + "`" + `ui.RecordSummary` + "`" + ` +
-` + "`" + `ui.MetricBand` + "`" + ` (keep actions in an ` + "`" + `Actions` + "`" + ` slot or ` + "`" + `Cluster` + "`" + `,
-do not repeat the same state in a Banner, keep descriptions to one or two
-sentences, put compact owner/presence context in ` + "`" + `Aside` + "`" + `, and use
-` + "`" + `MetricBandItem.Hint` + "`" + ` for trends). Give a long product name a short phone
-wordmark in the app's header package, pair related bounded modules such as
-` + "`" + `DetailList` + "`" + `s in ` + "`" + `ui.Grid` + "`" + ` on wide detail routes (reflowing to one column
-on phones), and reserve ` + "`" + `ClusterConfig.NoWrap` + "`" + ` for compact chrome guaranteed
-to fit. Run ` + "`" + `gofastr verify` + "`" + ` and inspect desktop and mobile renders before
-calling UI work complete.
-
-## Don't reinvent index
-
-Scan the table below. When your task matches a **Use this when**
-phrase, open the linked detail file under ` + "`.agents/`" + ` for the
-full ` + "`Use this when` / `Import` / `Shape` / `Don't reinvent`" + `
-breakdown: short enough to load on demand, kept in sync by
-` + "`gofastr agents sync`" + `.
-
-The table between the markers below is auto-generated; every detail
-file under ` + "`.agents/`" + ` is too. Edit everything OUTSIDE the
-markers (and outside ` + "`.agents/`" + `) freely.
-`
-
-const agentsTail = `
-## Project conventions
-
-> Edit this section. Document app-specific rules an agent should
-> follow (PHI hygiene, env vars, schemas it must not touch, your
-> failure posture). Anything below this heading is preserved by
-> ` + "`gofastr agents sync`" + `.
-
-`
+func removeIfGenerated(root *os.Root, dir string, ent fs.DirEntry) (bool, error) {
+	if !ent.Type().IsRegular() || !strings.HasSuffix(ent.Name(), ".md") {
+		return false, nil
+	}
+	name := path.Join(dir, ent.Name())
+	body, err := root.ReadFile(name)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", name, err)
+	}
+	if !bytes.HasPrefix(body, []byte(autoGenSentinel)) {
+		return false, nil
+	}
+	if err := root.Remove(name); err != nil {
+		return false, fmt.Errorf("remove %s: %w", name, err)
+	}
+	return true, nil
+}

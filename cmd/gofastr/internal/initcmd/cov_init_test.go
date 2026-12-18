@@ -15,7 +15,7 @@ func TestRunInitFullProject(t *testing.T) {
 	clitest.CovT_chdir(t, dir)
 	clitest.CovT_capStdout(t, func() { RunInit([]string{"myapp"}) })
 	for _, rel := range []string{
-		"myapp/main.go", "myapp/screens.go", "myapp/DESIGN.md",
+		"myapp/main.go", "myapp/screens.go",
 		"myapp/entities/entities.go", "myapp/.env", "myapp/.gitignore",
 		"myapp/AGENTS.md", "myapp/CLAUDE.md", "myapp/go.mod",
 	} {
@@ -209,12 +209,9 @@ func TestInitRefusesWindowsDeviceNames(t *testing.T) {
 	}
 }
 
-func TestClaudeMDContentAndWrite(t *testing.T) {
-	if body := string(claudeMDContent(templateFullstack)); !strings.Contains(body, "GoFastr host project") || !strings.Contains(body, "DESIGN.md") {
-		t.Fatal("claudeMDContent")
-	}
+func TestClaudeMDWrite(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeCLAUDEmd(dir, claudeMDContent(templateFullstack)); err != nil {
+	if err := writeCLAUDEmd(dir, []byte(claudeMD)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "CLAUDE.md")); err != nil {
@@ -222,39 +219,28 @@ func TestClaudeMDContentAndWrite(t *testing.T) {
 	}
 }
 
-func TestDesignMDContentCapturesCompositionFailureModes(t *testing.T) {
-	body := string(designMDContent())
-	for _, want := range []string{
-		"Chosen recipe and named framework primitives",
-		"repeated across Banner/summary/header",
-		"actions stay natural-width",
-		"Opening summary is one or two sentences",
-		"Concise mobile header identity (a short wordmark",
-		"next decision/action appears in the first useful viewport",
-		"No narrow desktop detail column leaves an accidental empty half-canvas",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("DESIGN.md template missing %q", want)
-		}
-	}
-}
-
 func TestRunReinitFreshAndIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	// Fresh: no AGENTS.md / CLAUDE.md yet → both created.
 	clitest.CovT_capStdout(t, func() { runReinit(dir, false) })
-	for _, f := range []string{"AGENTS.md", "CLAUDE.md", "DESIGN.md"} {
+	for _, f := range []string{"AGENTS.md", "CLAUDE.md", ".claude/skills/gofastr-host/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("reinit did not create %s: %v", f, err)
+		}
+	}
+	for _, f := range []string{"DESIGN.md", ".agents"} {
+		if _, err := os.Lstat(filepath.Join(dir, f)); err == nil {
+			t.Errorf("reinit created %s, which no release writes now", f)
 		}
 	}
 	// Second run: files exist & unchanged → refresh path.
 	clitest.CovT_capStdout(t, func() { runReinit(dir, false) })
 }
 
-func TestRunReinitPreservesDesignDirection(t *testing.T) {
+// A DESIGN.md an older release wrote belongs to the project now: reinit,
+// even with --force, leaves it as it is.
+func TestRunReinitLeavesDesignMD(t *testing.T) {
 	dir := t.TempDir()
-	clitest.CovT_capStdout(t, func() { runReinit(dir, false) })
 	designPath := filepath.Join(dir, "DESIGN.md")
 	const custom = "# Product-specific direction\n\nKeep this exact composition decision.\n"
 	if err := os.WriteFile(designPath, []byte(custom), 0o644); err != nil {
@@ -266,7 +252,7 @@ func TestRunReinitPreservesDesignDirection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(got) != custom {
-		t.Fatalf("reinit must preserve app-owned DESIGN.md; got:\n%s", got)
+		t.Fatalf("reinit must leave DESIGN.md alone; got:\n%s", got)
 	}
 }
 

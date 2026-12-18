@@ -176,24 +176,21 @@ func TestInitWritesCLAUDEmd(t *testing.T) {
 
 	project := filepath.Join(work, "claudeapp")
 
-	// CLAUDE.md should exist and reference key surfaces
-	claude := filepath.Join(project, "CLAUDE.md")
-	data, err := os.ReadFile(claude)
+	// CLAUDE.md imports AGENTS.md, which names the lookups and the refresh.
+	data, err := os.ReadFile(filepath.Join(project, "CLAUDE.md"))
 	if err != nil {
 		t.Fatalf("CLAUDE.md not found: %v", err)
 	}
-	body := string(data)
-	for _, substr := range []string{
-		"AGENTS.md",
-		"DESIGN.md",
-		"gofastr-host",
-		"gofastr agents sync",
-		"gofastr docs",
-		"gofastr docs --grep",
-		"gofastr docs ui-composition-recipes",
-	} {
-		if !strings.Contains(body, substr) {
-			t.Errorf("CLAUDE.md missing %q", substr)
+	if string(data) != "@AGENTS.md\n" {
+		t.Errorf("CLAUDE.md = %q, want the AGENTS.md import", data)
+	}
+	agents, err := os.ReadFile(filepath.Join(project, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("AGENTS.md not found: %v", err)
+	}
+	for _, substr := range []string{"gofastr agents sync", "gofastr docs --grep", "gofastr docs <topic>"} {
+		if !strings.Contains(string(agents), substr) {
+			t.Errorf("AGENTS.md missing %q", substr)
 		}
 	}
 }

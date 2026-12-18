@@ -19,7 +19,7 @@ myapp/
 ├── gofastr.settings.yml    # CLI, contract, and worktree-isolation settings (fullstack, ui, and minimal)
 ├── .env, .gitignore        # local config/secrets (0600) and git ignores
 ├── go.mod
-└── AGENTS.md, CLAUDE.md    # coding-agent onboarding (fullstack, ui, and minimal also add DESIGN.md, .agents/, and the host skill)
+└── AGENTS.md, CLAUDE.md    # coding-agent onboarding; CLAUDE.md imports AGENTS.md (fullstack, ui, and minimal also add the host skill)
 ```
 
 Run `go mod tidy` and `gofastr dev` from the project root to rebuild the app as you edit it.

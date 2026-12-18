@@ -44,27 +44,32 @@ func TestRunAgentsInitAndSync(t *testing.T) {
 	}
 }
 
-func TestRunAgentsSyncRewritesDetailsWhenTOCUnchanged(t *testing.T) {
+// An AGENTS.md from an older release sits beside the .agents/ detail
+// files it linked. Sync deletes the generated ones, even when the table
+// is already current, and keeps a file the project wrote there.
+func TestRunAgentsSyncRemovesGeneratedDetailFiles(t *testing.T) {
 	dir := t.TempDir()
 	clitest.CovT_capStdout(t, func() { RunAgents([]string{"init", dir}) })
-	detail := filepath.Join(dir, agentDetailRelPath(agentsinv.All()[0]))
-	want, err := os.ReadFile(detail)
-	if err != nil {
-		t.Fatalf("init did not write the detail file: %v", err)
+	gen := filepath.Join(dir, AgentsDetailDir, "framework.md")
+	mine := filepath.Join(dir, AgentsDetailDir, "notes.md")
+	if err := os.MkdirAll(filepath.Dir(gen), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.WriteFile(detail, []byte(autoGenSentinel+" STALE\n"), 0o644); err != nil {
+	if err := os.WriteFile(gen, []byte(autoGenSentinel+": old -->\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("# ours\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out := clitest.CovT_capStdout(t, func() { RunAgents([]string{"sync", dir}) })
-	if !strings.Contains(out, "already up to date") {
-		t.Fatalf("sync of an unchanged TOC should say so: %s", out)
+	if !strings.Contains(out, "already up to date") || !strings.Contains(out, "Removed 1 generated detail file") {
+		t.Fatalf("sync should report the table current and the one removal: %s", out)
 	}
-	got, err := os.ReadFile(detail)
-	if err != nil {
-		t.Fatalf("sync left no detail file behind an unchanged TOC: %v", err)
+	if _, err := os.Stat(gen); !os.IsNotExist(err) {
+		t.Fatalf("generated %s survived sync: %v", gen, err)
 	}
-	if string(got) != string(want) {
-		t.Fatalf("sync did not restore the generated detail file:\ngot:\n%s\nwant:\n%s", got, want)
+	if got, err := os.ReadFile(mine); err != nil || string(got) != "# ours\n" {
+		t.Fatalf("sync touched the project's own %s: %q, %v", mine, got, err)
 	}
 }
 

@@ -21,14 +21,14 @@ import (
 func TestInitTemplateFileSets(t *testing.T) {
 	fullstack := []string{"main.go", "layout.go", "screens.go", "screens_auth.go", "entities/entities.go",
 		"migrations/.gitkeep", "static/.gitkeep", ".env", settings.FileName, ".gitignore",
-		"AGENTS.md", "CLAUDE.md", "DESIGN.md", ".agents", ".claude/skills/gofastr-host/SKILL.md", "go.mod", ".git"}
+		"AGENTS.md", "CLAUDE.md", ".claude/skills/gofastr-host/SKILL.md", "go.mod", ".git"}
 	ui := []string{"main.go", "layout.go", "screens.go", "static/.gitkeep", ".env", settings.FileName, ".gitignore",
-		"AGENTS.md", "CLAUDE.md", "DESIGN.md", ".agents", ".claude/skills/gofastr-host/SKILL.md", "go.mod", ".git"}
+		"AGENTS.md", "CLAUDE.md", ".claude/skills/gofastr-host/SKILL.md", "go.mod", ".git"}
 	minimal := []string{"main.go", "screens.go", "static/.gitkeep", ".env", settings.FileName, ".gitignore",
-		"AGENTS.md", "CLAUDE.md", "DESIGN.md", ".agents", ".claude/skills/gofastr-host/SKILL.md", "go.mod", ".git"}
+		"AGENTS.md", "CLAUDE.md", ".claude/skills/gofastr-host/SKILL.md", "go.mod", ".git"}
 	barebones := []string{"main.go", ".env", ".gitignore", "AGENTS.md", "CLAUDE.md", "go.mod", ".git"}
 	all := []string{"main.go", "layout.go", "screens.go", "screens_auth.go", "entities", "migrations", "static",
-		".env", settings.FileName, ".gitignore", "AGENTS.md", "CLAUDE.md", "DESIGN.md", ".agents", ".claude", "go.mod", ".git"}
+		".env", settings.FileName, ".gitignore", "AGENTS.md", "CLAUDE.md", ".claude", "go.mod", ".git"}
 
 	for _, tc := range []templateFileSetCase{
 		{name: "default", want: fullstack,
@@ -199,7 +199,7 @@ func TestInitDotGuardsTemplateFiles(t *testing.T) {
 		{flags: []string{"--template=ui"}, present: "layout.go", refused: true},
 		{flags: []string{"--template=minimal"}, present: "layout.go"},
 		{flags: []string{"--template=barebones"}, present: "screens.go"},
-		{flags: []string{"--template=barebones"}, present: "DESIGN.md"},
+		{present: "DESIGN.md"},
 		{flags: []string{"--template=barebones"}, present: "main.go", refused: true},
 	} {
 		inPlaceDir(t, "inplace-app")
@@ -238,17 +238,18 @@ func TestInitTemplatesBuild(t *testing.T) {
 
 func TestInitBarebonesOnboardingIsCoreOnly(t *testing.T) {
 	root := scaffoldApp(t, "app", "--template=barebones")
-	for _, f := range []string{"AGENTS.md", "CLAUDE.md"} {
-		body := clitest.ReadFile(t, root, f)
-		for _, want := range []string{"go run .", "go test ./...", "gofastr docs core-packages", "gofastr agents init"} {
-			if !strings.Contains(body, want) {
-				t.Errorf("barebones %s missing %q:\n%s", f, want, body)
-			}
+	if got := clitest.ReadFile(t, root, "CLAUDE.md"); got != claudeMD {
+		t.Errorf("barebones CLAUDE.md = %q, want %q", got, claudeMD)
+	}
+	body := clitest.ReadFile(t, root, "AGENTS.md")
+	for _, want := range []string{"go run .", "go test ./...", "gofastr docs core-packages", "gofastr agents init"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("barebones AGENTS.md missing %q:\n%s", want, body)
 		}
-		for _, absent := range []string{".agents/", "DESIGN.md", "gofastr dev", "gofastr-host", "entities/entities.go"} {
-			if strings.Contains(body, absent) {
-				t.Errorf("barebones %s mentions %q, which a core/ app does not have:\n%s", f, absent, body)
-			}
+	}
+	for _, absent := range []string{".agents/", "DESIGN.md", "CLAUDE.md", "gofastr dev", "gofastr-host", "entities/entities.go"} {
+		if strings.Contains(body, absent) {
+			t.Errorf("barebones AGENTS.md mentions %q, which a core/ app does not have:\n%s", absent, body)
 		}
 	}
 }
@@ -297,13 +298,14 @@ func TestReinitUpgradesBarebonesOnboarding(t *testing.T) {
 	if code := runInitCode(t, "app", "--reinit"); code != -1 {
 		t.Fatalf("init --reinit exited %d", code)
 	}
-	if got := clitest.ReadFile(t, root, "CLAUDE.md"); got != string(claudeMDContent(templateUI)) {
-		t.Errorf("--reinit kept the barebones CLAUDE.md after the framework AGENTS.md went in:\n%s", got)
+	if got := clitest.ReadFile(t, root, "CLAUDE.md"); got != claudeMD {
+		t.Errorf("--reinit left CLAUDE.md as %q after the framework AGENTS.md went in", got)
 	}
-	for _, f := range []string{".agents", ".claude/skills/gofastr-host/SKILL.md"} {
-		if !clitest.FileExists(root, f) {
-			t.Errorf("--reinit did not write %s for a framework project", f)
-		}
+	if !clitest.FileExists(root, ".claude/skills/gofastr-host/SKILL.md") {
+		t.Error("--reinit did not write the host skill for a framework project")
+	}
+	if clitest.FileExists(root, ".agents") {
+		t.Error("--reinit wrote .agents/, which no release writes now")
 	}
 }
 

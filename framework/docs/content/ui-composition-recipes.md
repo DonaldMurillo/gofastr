@@ -1,8 +1,9 @@
 # UI composition recipes
 
 GoFastr's component catalog lists what components exist. This guide covers
-which layout pattern fits a given user task. Pick a recipe after filling out
-the project's `DESIGN.md`, then build it from framework primitives. Apps ship
+which layout pattern fits a given user task. Pick a recipe once you know each
+route's primary task and dominant element, then build it from framework
+primitives. Apps ship
 no CSS of their own and don't rebuild structural markup that already exists.
 
 These are decision recipes, not templates to copy unchanged. Preserve the
