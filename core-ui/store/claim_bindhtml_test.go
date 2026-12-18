@@ -27,7 +27,7 @@ func mustPanicNaming(t *testing.T, name, what string, fn func()) {
 func TestClaimedSliceRefusesBindHTML(t *testing.T) {
 	sl := New("claimhtml").String("note", "<b>x</b>")
 	ctx := WithValues(context.Background())
-	if !Claim(ctx, sl.Name(), "doc/1") {
+	if !claim(ctx, sl.Name(), "doc/1") {
 		t.Fatal("the first claim was refused")
 	}
 	mustPanicNaming(t, sl.Name(), "BindHTML after the claim", func() { _ = sl.BindHTML(ctx, "div", nil) })
@@ -38,5 +38,5 @@ func TestClaimedSliceRefusesBindHTML(t *testing.T) {
 	if got := string(sl.BindHTML(other, "div", nil)); !strings.Contains(got, "<b>x</b>") {
 		t.Errorf("BindHTML on a page without the claim = %s", got)
 	}
-	mustPanicNaming(t, sl.Name(), "a claim after BindHTML", func() { Claim(other, sl.Name(), "doc/1") })
+	mustPanicNaming(t, sl.Name(), "a claim after BindHTML", func() { claim(other, sl.Name(), "doc/1") })
 }

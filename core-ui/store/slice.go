@@ -16,7 +16,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
+
+func init() { liveseam.RegisterSliceClaim(claim) }
 
 // Slice is a typed handle to one declared shared value.
 type Slice[T any] struct {
@@ -266,9 +269,10 @@ type values struct {
 	routeArea bool
 }
 
-// Claim records owner as the only source of slice name on this request's page, false when
+// claim records owner as the only source of slice name on this request's page, false when
 // another owner holds it and true outside the UI host. A claimed slice renders as text only.
-func Claim(ctx context.Context, name, owner string) bool {
+// framework/live reaches it through liveseam.ClaimSlice.
+func claim(ctx context.Context, name, owner string) bool {
 	b := valuesFrom(ctx)
 	if b == nil {
 		return true
