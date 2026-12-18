@@ -86,6 +86,10 @@ If you pass dependencies as `deps...`, later edits to that slice do not change
 which dependencies the binding uses.
 Redeclaring the same computed name panics if the reducer or the ordered list
 of dependencies differs from the first declaration.
+A computed may read a `route.*` signal, but its value then comes from the
+URL, so `BindHTML` on it panics, as it does on the route signal itself.
+That holds through another computed too: `BindHTML` on a computed over a
+computed over `route.query.q` panics. Use `Bind`.
 
 Register the reducer as a real JS function (**no `eval`, CSP-safe**) via `WithExtraScripts` so it loads **after** `runtime.js`:
 
@@ -108,7 +112,8 @@ where `Feed` fills a slice, the slice's `BindHTML` panics, and a `Feed`
 into a slice `BindHTML` already rendered there panics too. The same goes
 for a `Computed` that reads the fed slice, directly or through another
 computed, and in the browser an html-mode binding of either shows the
-value as text. One slice
+value as text, also when the `Feed` template arrives later, in a deferred
+outlet, a navigation's outlet fill or a live region's update. One slice
 takes one channel address per page: a second address panics. See
 [Live data](live-data.md).
 

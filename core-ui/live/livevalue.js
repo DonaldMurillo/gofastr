@@ -60,6 +60,8 @@
       const s = st(f.a), r = BigInt(f.v || 0), old = feeds.get(f.s);
       if (f.o) { s.v = true; if (safe(f.o) && (s.r == null || r >= s.r)) { s.o = f.o; s.r = r; } }
       feeds.set(f.s, { a: f.a, k: f.k, el });
+      // A feed any swap brought marks its slot fed, as core's _fedScan does.
+      NS._fed?.add(f.s);
       // A slice fed from a new address starts from that address's value.
       if (old?.a != f.a) pub(f.a);
       if (!fresh && L.rd()) dirt(f.a);

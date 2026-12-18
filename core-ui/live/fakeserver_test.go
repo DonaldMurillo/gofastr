@@ -324,6 +324,13 @@ func (f *fakeLive) regionHTML(d string) (string, bool) {
 		return fmt.Sprintf(`<p id="sum">urgent: %d</p><input id="note" type="text" value="">`, f.urgent()), true
 	case d == "sort":
 		return f.sortHTML(), true
+	case d == "feeds":
+		// Empty until doc/1 holds a value, then that value's Feed of
+		// its title into bench.title.
+		if f.vals["doc/1"] == nil {
+			return "", true
+		}
+		return f.feed("doc/1", "title", "bench.title"), true
 	case strings.HasPrefix(d, "count-"):
 		return fmt.Sprintf(`<span class="count">%d</span>`, len(f.recs)), true
 	case strings.HasPrefix(d, "card-") || strings.HasPrefix(d, "board-"):

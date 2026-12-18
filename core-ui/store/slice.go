@@ -187,14 +187,17 @@ func stripURLControlBytes(s string) string {
 
 // BindHTML binds in html mode, unescaped: trusted values only.
 func (sl *Slice[T]) BindHTML(ctx context.Context, tag string, attrs map[string]string) render.HTML {
-	if isRouteSliceName(sl.name) {
-		panic("store: route slices are text-only; BindHTML on " + sl.name + " would render user-influenced route state as markup")
-	}
 	var deps []string
 	if sl.comp != nil {
 		deps = sl.comp.deps
 	}
-	markHTML(ctx, sl.name, deps)
+	reach := htmlReach(sl.name, deps)
+	for _, n := range reach {
+		if isRouteSliceName(n) {
+			panic("store: route slices are text-only; BindHTML on " + sl.name + " would render user-influenced route state (" + n + ") as markup")
+		}
+	}
+	markHTML(ctx, sl.name, reach)
 	a := cloneAttrs(attrs)
 	a["data-cui-signal"] = sl.name
 	a["data-cui-signal-mode"] = "html"
@@ -204,15 +207,14 @@ func (sl *Slice[T]) BindHTML(ctx context.Context, tag string, attrs map[string]s
 
 func isRouteSliceName(name string) bool { return IsRouteName(name) }
 
-// markHTML records that slice name, and every slice a computed name reads
-// through deps, renders as markup on this request's page, and panics when
+// markHTML records that slice name, and reach, every slice it reads
+// (htmlReach), renders as markup on this request's page, and panics when
 // a claim (a live feed) already fills one of them there.
-func markHTML(ctx context.Context, name string, deps []string) {
+func markHTML(ctx context.Context, name string, reach []string) {
 	b := valuesFrom(ctx)
 	if b == nil {
 		return
 	}
-	reach := htmlReach(name, deps)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, n := range reach {
