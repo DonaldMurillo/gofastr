@@ -201,6 +201,7 @@ invariants:
       - test: framework.TestMainMigrateGenerateWithoutDB
       - test: framework.TestMainFuncRefusesBadGenerateBeforeBuild
       - test: framework.TestMainFuncGenerateHelpSkipsBuild
+      - test: framework.TestMainMigrateGenerateSignalStopsTheRun
   - id: mainfunc-reads-argv-before-building
     rule: MainFunc answers migrate's help and every malformed command line before it calls build, and once it calls build, a returned error, a panic or a nil App exits 1 with a first line naming the binary and the error (a panic adds its stack), and neither serves nor migrates, even an App returned with the error; otherwise it runs the built App as Main would.
     enforced_by:

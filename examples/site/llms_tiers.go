@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -71,7 +72,9 @@ func llmsFullText() string {
 			continue
 		}
 		b.WriteString("\n\n---\n\n<!-- /docs/" + t.Name + ".md -->\n\n")
-		b.Write(rootRelativeLink.ReplaceAll(siblingLinksUnderDocs(repoRelativeLinksToGitHub(body), served), []byte("](${1}")))
+		b.Write(rewriteOutsideFences(body, func(seg []byte) []byte {
+			return rootRelativeLink.ReplaceAll(siblingLinksUnderDocs(repoRelativeLinksToGitHubRaw(seg), served), []byte("](${1}"))
+		}))
 	}
 	return b.String()
 }
@@ -106,7 +109,7 @@ func registerDocMarkdownRoutes(r *router.Router) {
 			}
 			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")
-			w.Write(body)
+			w.Write(repoRelativeLinksToGitHub(body))
 		}))
 	}
 }
@@ -151,20 +154,19 @@ func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error)
 // destination; a protocol-relative "](//" is left alone.
 var rootRelativeLink = regexp.MustCompile(`\]\(/([^/])`)
 
-// exportedDocMarkdown is a doc as the export writes it under docs/: its
-// ../ links point at GitHub and its site links climb out of docs/, so
-// they resolve under any --base.
 func exportedDocMarkdown(md []byte) []byte {
-	return rootRelativeLink.ReplaceAll(repoRelativeLinksToGitHub(md), []byte("](../${1}"))
+	return rewriteOutsideFences(md, func(seg []byte) []byte {
+		return rootRelativeLink.ReplaceAll(repoRelativeLinksToGitHubRaw(seg), []byte("](../${1}"))
+	})
 }
 
-// repoRelativeLink is a markdown link destination that climbs out of the
-// docs directory: "](../" up to the closing parenthesis.
 var repoRelativeLink = regexp.MustCompile(`\]\((\.\./[^)\s]*)\)`)
 
-// repoRelativeLinksToGitHub points every ../ link in a doc at its GitHub
-// page through siteDocHref, the same mapping the rendered /docs pages use.
 func repoRelativeLinksToGitHub(md []byte) []byte {
+	return rewriteOutsideFences(md, repoRelativeLinksToGitHubRaw)
+}
+
+func repoRelativeLinksToGitHubRaw(md []byte) []byte {
 	return repoRelativeLink.ReplaceAllFunc(md, func(m []byte) []byte {
 		href := string(repoRelativeLink.FindSubmatch(m)[1])
 		if to, ok := siteDocHref(href); ok {
@@ -172,6 +174,59 @@ func repoRelativeLinksToGitHub(md []byte) []byte {
 		}
 		return m
 	})
+}
+
+func rewriteOutsideFences(md []byte, fn func([]byte) []byte) []byte {
+	lines := bytes.SplitAfter(md, []byte("\n"))
+	var out, prose bytes.Buffer
+	var fence byte
+	fenceLen := 0
+	flush := func() {
+		if prose.Len() > 0 {
+			out.Write(fn(prose.Bytes()))
+			prose.Reset()
+		}
+	}
+	for _, line := range lines {
+		marker, n := fenceLine(line)
+		if fence == 0 && marker != 0 {
+			flush()
+			fence, fenceLen = marker, n
+			out.Write(line)
+			continue
+		}
+		if fence != 0 {
+			out.Write(line)
+			if marker == fence && n >= fenceLen && fenceRestBlank(line, marker, n) {
+				fence, fenceLen = 0, 0
+			}
+			continue
+		}
+		prose.Write(line)
+	}
+	flush()
+	return out.Bytes()
+}
+
+func fenceLine(line []byte) (byte, int) {
+	trimmed := bytes.TrimLeft(line, " \t")
+	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return 0, 0
+	}
+	ch := trimmed[0]
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0
+	}
+	return ch, n
+}
+
+func fenceRestBlank(line []byte, ch byte, n int) bool {
+	trimmed := bytes.TrimLeft(line, " \t")
+	return len(bytes.TrimSpace(trimmed[n:])) == 0
 }
 
 var _ static.Contributor = (*llmsExport)(nil)

@@ -514,13 +514,13 @@ fwApp.Mount(host)`,
 				Title: "Dev MCP",
 				Body: []render.HTML{html.Paragraph(html.TextConfig{},
 					codeText("gofastr dev"),
-					render.Text(" hands the running app to your coding agent, whether Claude Code or Codex, over MCP: it reads routes, config, readiness and recent logs, the framework docs when the app registers them (generated apps do), and it can write app data through the same entity tools your API serves. It's livereload for agents; opt out with "),
+					render.Text(" hands the running app to your coding agent, whether Claude Code or Codex, over MCP: it reads routes, config, readiness (plus recent logs when battery/log is mounted), the framework docs when the app registers them (generated apps do), and it can write app data through the same entity tools your API serves. It's livereload for agents; opt out with "),
 					codeText("GOFASTR_DEV_MCP=0"),
 					render.Text(".")),
 				},
 				CodeLang: "shell",
 				Code: `# GOFASTR_DEV=1 mounts the dev MCP tools for your coding agent:
-#   app_routes, app_config, app_readiness, log_recent
+#   app_routes, app_config, app_readiness (+ log_recent when battery/log is mounted)
 #   + every CRUD entity's data tools (posts_list, posts_create, …)
 #   + framework_docs_* when main.go has WithMCPTools(mcptools.Register)
 gofastr dev`,

@@ -44,35 +44,6 @@ func TestRunAgentsInitAndSync(t *testing.T) {
 	}
 }
 
-// An AGENTS.md from an older release sits beside the .agents/ detail
-// files it linked. Sync deletes the generated ones, even when the table
-// is already current, and keeps a file the project wrote there.
-func TestRunAgentsSyncRemovesGeneratedDetailFiles(t *testing.T) {
-	dir := t.TempDir()
-	clitest.CovT_capStdout(t, func() { RunAgents([]string{"init", dir}) })
-	gen := filepath.Join(dir, AgentsDetailDir, "framework.md")
-	mine := filepath.Join(dir, AgentsDetailDir, "notes.md")
-	if err := os.MkdirAll(filepath.Dir(gen), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(gen, []byte(autoGenSentinel+": old -->\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(mine, []byte("# ours\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out := clitest.CovT_capStdout(t, func() { RunAgents([]string{"sync", dir}) })
-	if !strings.Contains(out, "already up to date") || !strings.Contains(out, "Removed 1 generated detail file") {
-		t.Fatalf("sync should report the table current and the one removal: %s", out)
-	}
-	if _, err := os.Stat(gen); !os.IsNotExist(err) {
-		t.Fatalf("generated %s survived sync: %v", gen, err)
-	}
-	if got, err := os.ReadFile(mine); err != nil || string(got) != "# ours\n" {
-		t.Fatalf("sync touched the project's own %s: %q, %v", mine, got, err)
-	}
-}
-
 func TestRunAgentsInitExistingExits(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("x"), 0o644); err != nil {

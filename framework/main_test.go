@@ -382,6 +382,47 @@ func TestMainMigrateGenerateFromOwnedGo(t *testing.T) {
 	}
 }
 
+type signalOnInitPlugin struct {
+	sigs chan<- os.Signal
+}
+
+func (signalOnInitPlugin) Name() string { return "signal-on-init" }
+
+func (p signalOnInitPlugin) Init(app *App) error {
+	p.sigs <- syscall.SIGTERM
+	deadline := time.Now().Add(5 * time.Second)
+	for !app.stopRequestedNow() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return nil
+}
+
+func TestMainMigrateGenerateSignalStopsTheRun(t *testing.T) {
+	t.Chdir(t.TempDir())
+	sigs := make(chan os.Signal, 1)
+	prev := migrateSignals
+	migrateSignals = func() (<-chan os.Signal, func()) { return sigs, func() {} }
+	t.Cleanup(func() { migrateSignals = prev })
+
+	hooked, stopped := false, false
+	app := generateTestApp(&hooked, WithDB(openTestDB(t, DialectSQLite)))
+	app.OnStop(func() error { stopped = true; return nil })
+	app.RegisterPlugin(signalOnInitPlugin{sigs: sigs})
+	var stdout, stderr bytes.Buffer
+	if code := runMain(app, []string{"app", "migrate", "generate", "init"}, "127.0.0.1:0", &stdout, &stderr); code != 1 {
+		t.Fatalf("exit %d, want 1; stdout %q", code, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "stopped before the migration was written") {
+		t.Fatalf("stderr %q", stderr.String())
+	}
+	if !stopped {
+		t.Fatal("a signalled migrate generate skipped the OnStop hooks")
+	}
+	if _, err := os.Stat("migrations"); err == nil {
+		t.Fatal("migrate generate wrote a migration after the signal")
+	}
+}
+
 func TestMainMigrateGenerateUnchangedIsUpToDate(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for i, want := range []string{"generated", "schema is up to date"} {

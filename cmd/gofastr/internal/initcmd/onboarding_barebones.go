@@ -41,8 +41,6 @@ AGENTS.md, with its rules and a row for every battery.
 `)
 }
 
-const legacyStockBarebonesAgentsMD = "1fc2ad1c1fe797c65bdb4dc022e0e2daf31525075bd8bd38eacf9b7e80e7ed2f"
-
 func isBarebonesProject(dir string) bool {
 	existing, err := agentscmd.ReadProjectFile(dir, "AGENTS.md")
 	return err == nil && bytes.Contains(existing, []byte(barebonesMarker))

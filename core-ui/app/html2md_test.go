@@ -530,3 +530,62 @@ func TestHTML2MD_DecodedLTKeepsRestOfPage(t *testing.T) {
 		})
 	}
 }
+
+// A hidden element whose end tag HTML5 implies (option, p, li, dt, dd,
+// tr, td) once swallowed the rest of the page, and an upper-case
+// HIDDEN or ARIA-HIDDEN slipped past the fast path.
+func TestHTML2MDHiddenImpliedEndTags(t *testing.T) {
+	for _, tc := range []struct{ in, want, leak string }{
+		{`<select><option hidden value="">Choose…<option value="a">Alpha</select><p>After</p>`, "Alpha\n\nAfter", "Choose"},
+		{`<p hidden>Draft<p>Published</p>`, "Published", "Draft"},
+		{`<ul><li hidden>Gone<li>Kept</ul><p>After</p>`, "- Kept\n\nAfter", "Gone"},
+		{`<dl><dt hidden>Term<dd>Value</dl><p>After</p>`, "Value", "Term"},
+		{`<table><tr hidden><td>Gone<tr><td>Kept</table><p>After</p>`, "| Kept |", "Gone"},
+		{`<table><tr><td hidden>Gone<td>Kept</table><p>After</p>`, "| Kept |", "Gone"},
+		{`<div HIDDEN>secret</div><p>After</p>`, "After", "secret"},
+		{`<p>Seen<span ARIA-HIDDEN="true">secret</span> text</p>`, "Seen text", "secret"},
+	} {
+		got := htmlToMarkdown(tc.in)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.leak) {
+			t.Errorf("htmlToMarkdown(%q) = %q; want %q without %q", tc.in, got, tc.want, tc.leak)
+		}
+		if strings.Contains(tc.in, "After") && !strings.Contains(got, "After") {
+			t.Errorf("htmlToMarkdown(%q) = %q lost the rest of the page", tc.in, got)
+		}
+	}
+}
+
+// The run separator read entity text and pre content as words, and
+// upper-case end tags skipped it.
+func TestHTML2MDRunSeparatorEdges(t *testing.T) {
+	for input, want := range map[string]string{
+		`<select><option>Caf&eacute;</option><option>Tea</option></select>`:   "Café Tea",
+		`<select><option>Tea</option><option>&Eacute;clair</option></select>`: "Tea Éclair",
+		`<SELECT><OPTION>One</OPTION><OPTION>Two</OPTION></SELECT>`:           "One Two",
+		`<pre><code><a href="#f">foo</a><a href="#b">bar</a></code></pre>`:    "````\nfoobar\n````",
+		`<pre><code><kbd>a</kbd><kbd>b</kbd></code></pre>`:                    "````\nab\n````",
+	} {
+		if got := htmlToMarkdown(input); got != want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+// Decoded text must not open a processing instruction, double-encoded
+// text stays encoded, and a bare < in prose eats nothing after it.
+func TestHTML2MDTextNodeEdges(t *testing.T) {
+	for input, want := range map[string]string{
+		`<p>&lt;?xml version="1.0"?&gt;</p>`: `&lt;?xml version="1.0"?>`,
+		`<p>&amp;lt;b&amp;gt; stays</p>`:     `&amp;lt;b&amp;gt; stays`,
+		`<p>&amp;#124; pipe</p>`:             `&amp;#124; pipe`,
+		`<p>A &amp; B</p>`:                   `A & B`,
+		`<p>a < b</p><p>c > d</p>`:           "a < b\n\nc > d",
+		`<p>x <3 y</p><p>Tail</p>`:           "x <3 y\n\nTail",
+		`<p>a < b > c</p>`:                   "a < b > c",
+		`<p><a href="/x">a < b > c</a></p>`:  "[a < b > c](/x)",
+	} {
+		if got := htmlToMarkdown(input); got != want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

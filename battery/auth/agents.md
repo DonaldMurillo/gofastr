@@ -7,7 +7,7 @@ stores. All the auth primitives a host app would otherwise hand-roll.
 bcrypt, CSRF, "require admin", "log out everywhere", role check,
 "who is the current user".
 
-**Import:** `github.com/DonaldMurillo/gofastr/battery/auth`
+**Import:** `github.com/DonaldMurillo/gofastr/battery/auth` (plus `github.com/DonaldMurillo/gofastr/framework/dev` for `dev.Enabled()`)
 
 ## Setup
 

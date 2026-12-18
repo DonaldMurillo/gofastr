@@ -471,3 +471,26 @@ func TestSEOBundleFallsThroughEmptyFields(t *testing.T) {
 		}
 	}
 }
+
+// The page head is read as HTML: quoting, case and spacing do not hide
+// a social tag, a commented-out one sets nothing, and twitter: counts
+// whether it is spelled with name or property.
+func TestSiteSocialOverrideReadsTheHeadAsHTML(t *testing.T) {
+	site := []string{
+		`<meta property="og:title" content="Site">`,
+		`<meta property="og:type" content="website">`,
+		`<meta name="twitter:card" content="summary">`,
+		`<meta name="twitter:title" content="Site">`,
+		`<meta property="og:image" content="https://x.test/i.png">`,
+	}
+	head := `<META PROPERTY='og:title' content='Page'>` +
+		`<!-- <meta property="og:type" content="article"> -->` +
+		`<meta name = "TWITTER:CARD" content="large">` +
+		`<meta property="twitter:title" content="Page">` +
+		`<meta content="x" property=og:image>`
+	got := strings.Join(siteTagsNotOverridden(site, head), "\n")
+	want := `<meta property="og:type" content="website">`
+	if got != want {
+		t.Errorf("siteTagsNotOverridden kept:\n%s\nwant only:\n%s", got, want)
+	}
+}

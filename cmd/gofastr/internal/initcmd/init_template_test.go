@@ -59,6 +59,11 @@ func TestInitTemplateFileSets(t *testing.T) {
 			want := checkTemplateFiles(t, root, tc.name, tc.want, all)
 			checkMainGoMentions(t, root, tc.mainHas, tc.mainLacks)
 			checkInitEnv(t, root, want["entities/entities.go"])
+			if want["screens.go"] {
+				if screens := clitest.ReadFile(t, root, "screens.go"); strings.Contains(screens, "DESIGN.md") {
+					t.Errorf("screens.go names DESIGN.md, which no template writes:\n%s", screens)
+				}
+			}
 		})
 	}
 }
@@ -166,6 +171,7 @@ func TestInitTemplateFlagConflicts(t *testing.T) {
 		{args: []string{"app", "--template=ui", "--db=postgres"}, want: "--db applies to --template=fullstack only"},
 		{args: []string{"app", "--template=minimal", "--db=sqlite"}, want: "--db applies to --template=fullstack only"},
 		{args: []string{"app", "--db", "postgres", "--template", "core"}, want: "--db applies to --template=fullstack only"},
+		{args: []string{"app", "--no-entity", "--db=postgres"}, want: "--db applies to --template=fullstack only"},
 		{args: []string{"app", "--reinit", "--template=ui"}, want: "--reinit refreshes only the onboarding files"},
 	} {
 		inPlaceDir(t, "work")

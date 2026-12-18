@@ -33,10 +33,10 @@
   function request(url, method) {
     if (!url) return Promise.resolve(false);
     if (!NS._originOK || !NS._originOK(url)) return Promise.resolve(false);
-    // A static export has no server: say so, as widgets.js does, and
-    // send no request.
+    // A static export has no server: say so through the page's toast
+    // stack (the fallback when it has none) and send no request.
     if (document.documentElement.hasAttribute('data-cui-static')) {
-      NS._fallbackToast?.({ title: NS.say('runtime.needs_server', 'Needs the Go server.') });
+      NS._toastOrFallback?.({ title: NS.say('runtime.needs_server', 'Needs the Go server.') });
       return Promise.resolve(false);
     }
     // CSRF: forward the page's <meta name="csrf-token"> as X-CSRF-Token

@@ -68,8 +68,11 @@ func TestDocMarkdownRoutesServeRawDocs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec.Body.String() != string(want) {
-			t.Errorf("/docs/%s.md did not serve the embedded markdown verbatim", tp.Name)
+		if rec.Body.String() != string(repoRelativeLinksToGitHub(want)) {
+			t.Errorf("/docs/%s.md did not serve the embedded markdown with GitHub repo links", tp.Name)
+		}
+		if strings.Contains(rec.Body.String(), "](../") {
+			t.Errorf("/docs/%s.md still contains repo-relative ](../ link", tp.Name)
 		}
 	}
 }
@@ -185,6 +188,25 @@ func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
 	for _, it := range catalogItems {
 		if page := read("examples/catalog/" + it.ID + "/index.html"); !strings.Contains(page, it.Name) {
 			t.Errorf("exported catalog page %s does not show %q", it.ID, it.Name)
+		}
+	}
+}
+
+func TestRewriteOutsideFencesSkipsCodeBlocks(t *testing.T) {
+	in := "See [Start](/get-started) and [Arch](../../../core-ui/ARCHITECTURE.md).\n\n" +
+		"```markdown\n[Example](/get-started) and [Repo](../../../core-ui/ARCHITECTURE.md)\n```\n\n" +
+		"~~~\n[Tilde](/#anchor)\n~~~\n\nAfter [Home](/).\n"
+	got := string(exportedDocMarkdown([]byte(in)))
+	for _, want := range []string{
+		"[Start](../get-started)",
+		"core-ui/ARCHITECTURE.md)",
+		"[Example](/get-started)",
+		"[Repo](../../../core-ui/ARCHITECTURE.md)",
+		"[Tilde](/#anchor)",
+		"[Home](../)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("exportedDocMarkdown missing %q in:\n%s", want, got)
 		}
 	}
 }

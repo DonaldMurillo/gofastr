@@ -36,7 +36,10 @@ func checkTemplateFlags(t initTemplate, templateSet, noEntity, dbSet, reinit boo
 	if noEntity && templateSet && t != templateMinimal {
 		return errors.New("--no-entity is the same as --template=minimal; pass one starter, not both")
 	}
-	if dbSet && templateSet && t != templateFullstack {
+	if noEntity {
+		t = templateMinimal
+	}
+	if dbSet && t != templateFullstack {
 		return errors.New("--db applies to --template=fullstack only; the " + string(t) + " template has no database")
 	}
 	return nil

@@ -1,8 +1,10 @@
 package gallery
 
 import (
+	stdhtml "html"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -41,5 +43,21 @@ func checkDocLink(t *testing.T, href string) {
 	}
 	if anchor != "" && !strings.Contains(string(markdown.RenderHTML(string(src))), `id="`+anchor+`"`) {
 		t.Errorf("%s: page has no heading #%s", href, anchor)
+	}
+}
+
+var docHref = regexp.MustCompile(`href="(/docs/[^"]*)"`)
+
+// The search results demo linked to /docs/forms, which is no docs page;
+// every showcase's /docs/ link must name a page and heading that exist.
+func TestShowcaseDocLinksNameDocPages(t *testing.T) {
+	for _, e := range Catalog {
+		for _, m := range docHref.FindAllStringSubmatch(string(e.Demo()), -1) {
+			href := stdhtml.UnescapeString(m[1])
+			if href == "/docs/" || strings.HasPrefix(href, "/docs/#") {
+				continue
+			}
+			t.Run(e.Slug, func(t *testing.T) { checkDocLink(t, href) })
+		}
 	}
 }

@@ -32,7 +32,7 @@ You define relationships, validation and access control on the entity. For examp
 
 You shouldn’t need the conversation that produced an application to understand how to change it.
 
-GoFastr writes ordinary Go files into your project. You and your [coding agents](building-with-agents.md) can inspect the running application’s routes, configuration and logs with `gofastr dev` and check changes against the [framework’s contracts](contracts.md) with `gofastr verify`.
+GoFastr writes ordinary Go files into your project. You and your [coding agents](building-with-agents.md) can inspect the running application’s routes, configuration and readiness (plus logs when `battery/log` is mounted) with `gofastr dev` and check changes against the [framework’s contracts](contracts.md) with `gofastr verify`.
 
 If you need to change how a framework package works, [gofastr unmount](unmount.md) copies an eligible package into your project and rewrites the imports to use your copy. From then on, you’re responsible for maintaining it, including bringing over fixes from upstream.
 
