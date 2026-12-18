@@ -10,6 +10,24 @@ GoFastr is a full-stack Go framework for prototypes and small-to-medium apps: pl
 
 MCP support by itself is table stakes today (Supabase, FastAPI-MCP, and community PocketBase plugins all offer it). The difference is having the UI, backend, auth, verification, and agent surfaces share one plain-Go codebase with no platform lock-in.
 
+## vs Next.js
+
+**Next.js** is a TypeScript and React framework with server rendering, file-based routing, a large library of third-party React components, and a Node build step.
+
+**The trade-off:** Next.js gives you React, npm packages, and complex client-side state when most of your application runs in the browser. GoFastr trades React and npm for plain Go components, a ~18 KB gzipped shared browser runtime that loads small behavior modules per control, and one compiled binary with SQLite or Postgres, auth, and MCP built in.
+
+- **Choose Next.js** when your app needs heavy client-side interaction, third-party React libraries, or a team that already works in TypeScript.
+- **Choose GoFastr** when you want to write the UI and backend in Go, skip the JS bundler, and ship one binary to a small server.
+
+## vs HTMX
+
+**HTMX** is a small browser library that adds HTTP requests and HTML swaps to any backend through HTML attributes. You bring your own router, templates, CSS setup, auth, and database layer.
+
+**The trade-off:** HTMX stays minimal and lets you pick every server library yourself, including Go `html/template` or `templ`. GoFastr includes the full stack around that HTML-over-the-wire model: typed Go components with per-page scoped CSS, progressive hydration for interactive controls (sliders, date pickers, comboboxes), shared layouts with partial swaps, entities, migrations, auth, and `gofastr verify` checks.
+
+- **Choose HTMX** when you already have a Go backend and CSS setup and only want HTML attributes for partial swaps.
+- **Choose GoFastr** when you want components, scoped CSS, shared layouts, auth, entities, and verification wired together in one Go module.
+
 ## vs PocketBase
 
 **PocketBase** is a prebuilt runtime BaaS: one binary with embedded SQLite, an admin dashboard, auth, files, and realtime. You configure collections at runtime and extend it with Go or JS hooks inside PocketBase's lifecycle.

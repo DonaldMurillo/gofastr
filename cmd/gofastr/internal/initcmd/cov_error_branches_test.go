@@ -11,7 +11,7 @@ import (
 // ── init write-failure branches ───────────────────────────────────────
 
 func TestWriteCLAUDEmdFailure(t *testing.T) {
-	if err := writeCLAUDEmd(filepath.Join(t.TempDir(), "missing", "deep")); err == nil {
+	if err := writeCLAUDEmd(filepath.Join(t.TempDir(), "missing", "deep"), claudeMDContent(templateFullstack)); err == nil {
 		t.Fatal("writeCLAUDEmd should fail for missing parent dir")
 	}
 }

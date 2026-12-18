@@ -26,9 +26,14 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 
 ## Scaffold
 
-- **`gofastr init <name>`** (or `gofastr init .`): scaffold a flat GoFastr app—`main.go`, `screens.go`, `DESIGN.md`, `gofastr.settings.yml`, `.env`, git, and agent onboarding files (`AGENTS.md`, `CLAUDE.md`, `.agents/`).
-  - `--no-entity`: skip the sample `posts` entity, auth screens, and database wiring for a barebones start.
-  - `--db=sqlite|postgres`: pick the database driver (default `sqlite`).
+- **`gofastr init <name>`** (or `gofastr init .`): scaffold a flat GoFastr app—`main.go`, `layout.go`, `screens.go` (shared layout, progressive hydration slider, local signal counter, and server island), `screens_auth.go`, `entities/entities.go`, `migrations/`, `static/`, `DESIGN.md`, `gofastr.settings.yml`, `.env`, git, and agent onboarding files (`AGENTS.md`, `CLAUDE.md`, `.agents/`, `.claude/skills/gofastr-host/SKILL.md`).
+  - `--template=<name>`: pick a starter template:
+    - `fullstack` (default): shared layout, progressive hydration, signal, server island, SQLite/Postgres, `posts` entity, auth screens, and MCP.
+    - `ui`: shared layout, progressive hydration, signal, and server island without database, entities, or auth.
+    - `minimal`: blank framework + UIHost `HomeScreen` with no database, entities, auth, or layout (used in [Get started](get-started.md)).
+    - `barebones` (alias `core`): standalone `core/` router, typed JSON handler, and HTML rendering in a single `main.go`.
+  - `--no-entity`: alias for `--template=minimal` (omits the sample `posts` entity, auth screens, database wiring, and starter layout).
+  - `--db=sqlite|postgres`: pick the database driver for `fullstack` (default `sqlite`).
   - `--module=<path>`: set the Go module path.
   - `--reinit`: refresh agent onboarding files in an existing project without touching Go code (`--force` overwrites edits).
 - **`gofastr new handler <name>`** / **`gofastr new route <path>`**: scaffold a single handler file or print a validated route registration (`--method`, `--path`, `--handler`).
@@ -78,8 +83,8 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 
 ## Database & shipping
 
-- **`gofastr migrate up|down|status|generate|force|repair`**: manage versioned SQL migrations with checksum and dirty-state guards ([migrations](migrations.md)); `repair` fixes legacy SQLite owner keys ([SQLite driver](sqlite-driver.md)). An app that ends `main` with `framework.Main` or `framework.MainFunc`, as `gofastr init` and `gofastr generate app` write it, also applies its schema with `./app migrate`, without this CLI: the versioned migrations it passes to `WithMigrations` (a generated app passes none), then auto-migrate and seeds ([deploy](deploy.md#running-migrations-from-the-app-binary)).
-- **`gofastr export [--base /sub] [--pkg ./cmd/web] <dir>`**: render every route to static HTML + assets (and site search index if mounted) ([static export](static-export.md)).
+- **`gofastr migrate up|down|status|generate|force|repair`**: manage versioned SQL migrations with checksum and dirty-state guards ([migrations](migrations.md)); `repair` fixes legacy SQLite owner keys ([SQLite driver](sqlite-driver.md)). An app that ends `main` with `framework.Main` or `framework.MainFunc`, as `gofastr init` and `gofastr generate app` write it, also applies its schema with `./app migrate` and generates SQL migrations directly from its Go entity declarations with `./app migrate generate <name>` (or `go run . migrate generate <name>`, no `gofastr.yml` needed), without this CLI ([deploy](deploy.md#running-migrations-from-the-app-binary)).
+- **`gofastr export [--base /sub] [--pkg ./cmd/web] <dir>`**: render every static route—and any dynamic route implementing `StaticPaths`—to static HTML + assets (and site search index if mounted) ([static export](static-export.md)).
 - **`gofastr deploy <user@host>`**: cross-build for the server's Linux CPU (x86_64, aarch64, 32-bit ARM), copy over SSH, install/restart a systemd unit, and verify `/healthz` with automatic rollback on failure ([deploy](deploy.md)).
   - Subcommands: `deploy rollback <user@host>`, `deploy status <user@host>`.
   - Flags: `--name`, `--pkg`, `--bin`, `--env-file`, `--port`, `--health`, `--wait`, `--keep`, `--ssh-port`, `-i`.

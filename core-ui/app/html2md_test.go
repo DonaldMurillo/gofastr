@@ -452,3 +452,56 @@ func TestHTML2MD_TableCellCodeBlock(t *testing.T) {
 		t.Errorf("a code block outside a table lost its fence: %q", got)
 	}
 }
+
+// A chart's per-bar <title> tooltip repeats the value and label it draws as
+// <text>; keeping both and stripping the tags read "Open: 4" + "4" + "Open"
+// as "Open: 44Open", a value ten times too large.
+func TestHTML2MDChartTitlesDropped(t *testing.T) {
+	got := htmlToMarkdown(`<figure><svg viewBox="0 0 10 10">` +
+		`<rect><title>Open: 4</title></rect><text>4</text><text><tspan>Open</tspan></text>` +
+		`<rect><title>In progress: 2</title></rect><text>2</text><text><tspan>In</tspan><tspan>progress</tspan></text>` +
+		`</svg></figure>`)
+	if got != "4 Open 2 In progress" {
+		t.Errorf("chart markdown = %q, want %q", got, "4 Open 2 In progress")
+	}
+	if icon := htmlToMarkdown(`<p>Close<svg><title>Close dialog</title><path d="M0 0"/></svg></p>`); !strings.Contains(icon, "Close dialog") {
+		t.Errorf("an svg with no <text> lost its title: %q", icon)
+	}
+}
+
+// Options, key caps and buttons sit side by side with no whitespace in
+// their markup; their text must not run together once the tags go.
+func TestHTML2MDSeparatesAdjacentRuns(t *testing.T) {
+	for input, want := range map[string]string{
+		`<select><option>All groups</option><option>Buttons</option></select>`: "All groups Buttons",
+		`<kbd>⌘ K</kbd><span>9</span>`:                                         "⌘ K 9",
+		`<button>Save</button><button>Cancel</button>`:                         "Save Cancel",
+		`<kbd>Ctrl</kbd>+<kbd>K</kbd>`:                                         `Ctrl\+K`, // the converter escapes a text node that opens with +
+		`<p>Press <kbd>Esc</kbd>.</p>`:                                         "Press Esc.",
+		`<span>Mark</span><span>down</span>`:                                   "Markdown",
+		`<button>Go</button><a href="/next">Next</a>`:                          "Go [Next](/next)",
+		`<a href="/a">A</a><a href="/b">B</a>`:                                 "[A](/a) [B](/b)",
+		`<a href="/x">link</a>s`:                                               "[link](/x)s",
+		`<div><button>Go</button></div><p>Next</p>`:                            "Go\n\nNext",
+	} {
+		if got := htmlToMarkdown(input); got != want {
+			t.Errorf("htmlToMarkdown(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+// A one-line ui.CodeBlock is still a code sample: its single
+// fui-code-block__line span is fenced, decoded once, not left as prose
+// whose escaped tags read &lt;button ...
+func TestHTML2MD_OneLineCodeBlockIsFenced(t *testing.T) {
+	for _, in := range []string{
+		`<pre class="fui-code-block__body" tabindex="0"><span class="fui-code-block__line">&lt;button type=&quot;button&quot;&gt;Save changes&lt;/button&gt;</span></pre>`,
+		`<figure><pre tabindex="0"><span class="fui-code-block__line fui-code-block__line--highlight"><span class="tk-tag">&lt;button type=&quot;button&quot;&gt;</span>Save changes&lt;/button&gt;</span></pre></figure>`,
+	} {
+		got := htmlToMarkdown(in)
+		want := "````\n<button type=\"button\">Save changes</button>\n````"
+		if got != want {
+			t.Errorf("one-line code block not fenced:\nin:   %s\ngot:  %q\nwant: %q", in, got, want)
+		}
+	}
+}

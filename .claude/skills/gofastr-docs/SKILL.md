@@ -13,10 +13,11 @@ skill applies. Docs are part of the change, not a follow-up.
 
 | File | Role | Update when |
 |------|------|-------------|
-| `README.md` | Canonical entry point. The quickstart, the "The code you don't write" table (auto-generated entity behaviour), and the "The repo in 60 seconds" table (batteries, CLI) are the source of truth for what the framework advertises. | A new auto-generated entity behaviour is added/renamed/removed. A battery or CLI subcommand is added/renamed/removed. |
-| `framework/docs/content/README.md` | The curated docs index: it links most reference pages, not all of them. | A file in `framework/docs/content/` is added, renamed or removed. |
+| `framework/docs/content/*.md` | **Canonical source of truth** for narrative guides (`philosophy.md`, `get-started.md`, `browser-runtime.md`, `building-with-agents.md`) and per-feature reference pages. Embedded in the `gofastr` binary (`gofastr docs`), served over MCP (`framework_docs_*`), and rendered on the docs site. | Any exported API, CLI flag, route, behavior, or onboarding path changes. |
+| `README.md` | Storefront entry point on GitHub: headline, Quickstart (`gofastr init --template`), progressive hydration overview, runnable layered examples (`### Core only`, `### Framework`, `### Full stack` — pinned to `examples/site/screen_home.go`), `What's in the repo` table, and `86 contract rules` count. | Major framing, CLI template/quickstart, battery/CLI summary row in `What's in the repo`, runnable layer examples, or contract rule count changes. |
+| `framework/docs/content/README.md` | Curated offline/GitHub docs index linking the guides in `framework/docs/content/`. | A file in `framework/docs/content/` is added, renamed, or removed. |
 | `core-ui/ARCHITECTURE.md` | UI/runtime contract. Authoritative for SSR/hydration/island/SSE model. | Any change to `core-ui/`, `framework/ui/`, `framework/uihost/`, `runtime.js`, or the `data-cui-*` attribute set. |
-| `framework/docs/content/entity-declarations.md` | JSON + Go entity declaration reference. | New field type, new option in `EntityConfig`, new declaration loader, new validator. |
+| `framework/docs/content/entity-declarations.md` | Go + YAML entity declaration reference. | New field type, new option in `EntityConfig`, new declaration loader, new validator. |
 | `framework/docs/content/query-dsl.md` | Query DSL parser surface. | New operator, new clause, new column type, change to DSL grammar. |
 | `framework/docs/content/migrations.md` | SQL-file migrate directives + CLI subcommands. | New directive, new CLI subcommand, dialect change. |
 | `framework/docs/content/search.md` | `battery/search` interface + backends. | New backend, interface change, new query option. |
@@ -24,13 +25,15 @@ skill applies. Docs are part of the change, not a follow-up.
 | `framework/docs/content/widgets.md` | `core-ui/widget` builder API. | New widget, new preset, new theme hook. |
 | `framework/docs/content/reactivity.md` | The reactivity ladder (client signals → RPC → poll → SSE push) + the stateless-interactive-layer contract. | Any change to signals, polling, the SSE bus, session tokens, `WithSecret`, or which rung a surface should use. |
 | `framework/docs/content/contracts.md` | `gofastr verify`: the rule catalog, capabilities, config/suppression, baselines, semantic coverage, and the machine-readable output. | A rule is added/renamed/retired, a capability changes, a `verify` flag or exit code changes, the JSON/SARIF shape changes, or a contract MCP tool is added. |
-| `examples/site/docs_catalog.go` | The public docs site's curated catalog. Every embedded topic must appear here or `/docs/<slug>` 404s. | **Any** new file in `framework/docs/content/`; there is a test for this, and it is the one people forget. |
+| `examples/site/docs_catalog.go` | The public docs site's curated catalog, reading groups, sidebar order, and legacy heading bookmarks (`previousHeadings`). Every embedded topic must appear here or `/docs/<slug>` 404s. | **Any** new file in `framework/docs/content/`, heading rename, or sidebar/reading-order change. `TestEveryEmbeddedDocIsInCatalog` enforces coverage. |
+| `examples/site/screen_home.go`, `screens_pages.go`, `screens_hubs.go` | Go-authored homepage tour, hero tabs (pinned byte-identical to `README.md`), `/philosophy` + `/get-started` wrappers over the embedded docs, and taught area hubs (`/primitives`, `/framework`, `/agents`, `/interactivity`, `/generator`). | Homepage copy/tour, README runnable layer examples, or hub snippets change. |
+| `examples/site/component_guides.go`, `guide_*.go`, `headless_docs.go`, `internal/componentstarter/` | Live component guides, headless primitive guides, and `gofastr new component <slug>` starters. | Any `framework/ui` or `framework/headless` component is added or its API/behavior changes. |
 | `examples/*/README.md` | Per-example walkthrough. | When the example's behaviour or wiring changes. |
 
-The public API is documented via README's "The code you don't write"
-table + the per-feature reference pages in `framework/docs/content/` + the
-`framework/doc.go` package doc. Keep these consistent. The repo-root
-`docs/` holds agent notes, proposals and reviews, not reference pages.
+The embedded markdown corpus (`framework/docs/content/*.md`) + `framework/doc.go`
+is the canonical documentation source; `README.md` and `examples/site` present
+it. The repo-root `docs/` holds agent notes, proposals, and contributor guides,
+not reference pages.
 
 ## The change→doc mapping (use this as a checklist)
 
@@ -40,29 +43,25 @@ change, and either edit it or note in the commit message why no edit
 was needed.
 
 **You added a new exported func/type/const in `framework/`:**
-- README "The code you don't write" table or per-feature section
 - The matching `framework/docs/content/<feature>.md` (or create it if the
-  surface is new enough to warrant its own page)
-- If the new symbol is referenced from a JSON entity declaration:
+  surface is new enough to warrant its own page, and add it to `docs_catalog.go`)
+- If the new symbol is referenced from an entity declaration:
   `framework/docs/content/entity-declarations.md`
+- If it changes one of the three layered examples in `README.md`, update
+  `examples/site/screen_home.go` in lockstep (`TestHeroTabsMatchReadmeQuickstart`)
 
 **You added a new entity field type** (e.g. `schema.JSON`, `schema.Money`):
 - `framework/docs/content/entity-declarations.md`: field type table
-- README "The code you don't write" `app.Entity` example if it changes
-  the canonical shape
 - `framework/entity/column.go` column constructors, same PR
 
 **You added a new auto-generated route or endpoint pattern**
 (e.g. `_batch`, `_events`, `_search`):
-- README's "The code you don't write" table
 - A page under `framework/docs/content/` updated in the same change;
   a reference page of its own if the surface has its own semantics
 
 **You added a new `EntityConfig` option** (e.g. `SoftDelete`, `MCP`,
 `CursorField`, `Endpoints`):
 - `framework/docs/content/entity-declarations.md`
-- README "The code you don't write" `app.Entity` example if it changes
-  the default story
 
 **You changed the query DSL grammar or operator set:**
 - `framework/docs/content/query-dsl.md`
@@ -107,12 +106,12 @@ was needed.
 - The battery's existing reference page in `framework/docs/content/`
   (find it through the docs index; create `<battery>.md` only when the
   battery has no page yet)
-- README "The repo in 60 seconds" `battery/` row if the package list
+- `README.md` "What's in the repo" `battery/` row if the package list
   changed
 
 **You added a new CLI subcommand:**
 - `framework/docs/content/cli.md`, which maps every subcommand to its doc
-- README "The repo in 60 seconds" `cmd/gofastr` row
+- `README.md` "What's in the repo" `cmd/gofastr` row
 - A reference page under `framework/docs/content/` if non-trivial
 
 **You ran an architecture review / security review:**
@@ -238,8 +237,8 @@ Run this mental check:
 ## Definition of done for a doc-touching PR
 
 - [ ] Every doc listed in the change→doc mapping above has been opened
-- [ ] README "The code you don't write" and "The repo in 60 seconds"
-  tables reflect reality
+- [ ] `README.md` "What's in the repo" table and `examples/site/docs_catalog.go`
+  reflect reality
 - [ ] No dangling references to removed symbols (`git grep` clean)
 - [ ] No new TODO in docs that aren't tracked elsewhere
 - [ ] If you created a new `framework/docs/content/<name>.md`, it has at least:

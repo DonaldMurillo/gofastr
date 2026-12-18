@@ -857,8 +857,6 @@
 17 cmd/gofastr/internal/harnesscmd/profile_cwd_security_test.go TestLoadProfileIgnoresWorkingDirectoryCopy
 23 cmd/gofastr/internal/harnesscmd/sweep_harness_test.go TestHTTPListenerPinsTheBoundAuthority
 31 cmd/gofastr/internal/initcmd/agent_preflight_security_test.go TestInitChecksAgentPathsBeforeWrites
-88 cmd/gofastr/internal/initcmd/init.go RunInit
-39 cmd/gofastr/internal/initcmd/init.go runReinit
 16 cmd/gofastr/internal/initcmd/init_auth_scaffold_test.go TestInitWiresAuthAndAPIPrefix
 28 cmd/gofastr/internal/initcmd/init_envperm_security_test.go TestEnvFileIsOwnerOnly
 45 cmd/gofastr/internal/initcmd/init_secretfile_symlink_security_test.go TestInitDotSecretFilesRefuseAnySymlink

@@ -180,7 +180,7 @@ invariants:
       - test: framework.TestTLSReloadsRenewedCert
       - test: framework.TestSweepServeTLSKeepsLastGoodPair
   - id: main-migrate-exits-without-serving
-    rule: Main with "migrate" or "migrate up" as the first arguments runs the boot's database steps (versioned migrations, auto-migrate, seeds, plugin schema) and exits 0 without binding or firing OnStart or OnReady, and still runs the OnStop hooks; other migrate arguments, or migrate anywhere but first, exit 2 before the database is touched; help exits 0; and a failed step, a panicking register function, a missing database, SIGINT or SIGTERM (caught once, so a second one kills the process; not caught at all under DisableSignalHandling), or any other stop before the schema is applied exits 1.
+    rule: Main with "migrate" or "migrate up" as the first arguments runs the boot's database steps (versioned migrations, auto-migrate, seeds, plugin schema) and exits 0 without binding or firing OnStart or OnReady, and still runs the OnStop hooks; migrate arguments other than "migrate", "migrate up" or "migrate generate", or migrate anywhere but first, exit 2 before the database is touched; help exits 0; and a failed step, a panicking register function, a missing database, SIGINT or SIGTERM (caught once, so a second one kills the process; not caught at all under DisableSignalHandling), or any other stop before the schema is applied exits 1.
     enforced_by:
       - test: framework.TestMainMigrateAppliesSchemaWithoutServing
       - test: framework.TestMainMigrateRefusesUnknownArguments
@@ -193,6 +193,14 @@ invariants:
       - test: framework.TestMainMigrateSignalStopsTheRun
       - test: framework.TestMainMigrateStopsCatchingSignalsAfterTheFirst
       - test: framework.TestMainMigrateLeavesSignalsToTheHost
+  - id: main-migrate-generate-from-owned-go
+    rule: Main and MainFunc with "migrate generate <name>" write the next numbered SQL migration and the schema snapshot from the App's MigrationPlan (its Go entity declarations and the schema its plugins and batteries add in Init), with no gofastr.yml, and exit 0 without binding, firing OnStart or OnReady, or changing the database, still running the OnStop hooks; an unchanged schema prints "schema is up to date" and writes no file; the dialect comes from --driver (or --db) when given, else from the App's database, and with neither it exits 1 before writing; a missing name, an extra argument, an unknown flag, a flag without a value, an unknown driver or an invalid group exits 2 before build runs, and help exits 0 before build runs.
+    enforced_by:
+      - test: framework.TestMainMigrateGenerateFromOwnedGo
+      - test: framework.TestMainMigrateGenerateUnchangedIsUpToDate
+      - test: framework.TestMainMigrateGenerateWithoutDB
+      - test: framework.TestMainFuncRefusesBadGenerateBeforeBuild
+      - test: framework.TestMainFuncGenerateHelpSkipsBuild
   - id: mainfunc-reads-argv-before-building
     rule: MainFunc answers migrate's help and every malformed command line before it calls build, and once it calls build, a returned error, a panic or a nil App exits 1 with a first line naming the binary and the error (a panic adds its stack), and neither serves nor migrates, even an App returned with the error; otherwise it runs the built App as Main would.
     enforced_by:

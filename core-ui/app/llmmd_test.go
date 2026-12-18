@@ -656,3 +656,31 @@ func TestAppLLMMDCtxGatesMetadata(t *testing.T) {
 		t.Errorf("index should still list the gated route's path:\n%s", md)
 	}
 }
+
+// The markup ui.CodeBlock renders with ShowCopy: a hidden status dot, a line
+// count, the copy button (label plus aria-hidden copied/failed states) and its
+// live region, then the code.
+const copyCodeBlockHTML = `<figure><div class="head"><span aria-hidden="true" class="status"></span>` +
+	`<span class="file">counter.go</span><div class="meta"><span>3 lines</span>` +
+	`<span class="wrap" data-hui-copy="" data-hui-copy-back="copy"><button type="button">` +
+	`<span class="label">copy</span><span aria-hidden="true">copied</span><span aria-hidden="true">not copied</span>` +
+	`</button><span aria-live="polite" data-hui-copy-status="" role="status"></span></span></div></div>` +
+	`<pre id="cb"><code>a := 1</code></pre></figure>`
+
+func TestLLMMDSkipsHiddenChrome(t *testing.T) {
+	got := htmlToMarkdown(copyCodeBlockHTML +
+		`<p>Seen<span hidden>secret one</span><span hidden="hidden"><b>secret two</b></span>` +
+		`<span aria-hidden="TRUE"><span>secret three</span> nested</span> text.</p>` +
+		`<div hidden="until-found"><p>Inactive tab panel</p></div>` +
+		`<p aria-hidden="false">Announced</p><input hidden name="x"><p>After</p>`)
+	for _, leak := range []string{"copy", "copied", "secret", "nested"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("markdown leaks %q from hidden or copy chrome:\n%s", leak, got)
+		}
+	}
+	for _, want := range []string{"counter.go", "3 lines", "```\na := 1\n```", "Seen text.", "Inactive tab panel", "Announced", "After"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("markdown lost %q:\n%s", want, got)
+		}
+	}
+}

@@ -14,13 +14,13 @@ func (h *HomeScreen) Render() render.HTML {
 			ui.PageHeader(ui.PageHeaderConfig{
 				Eyebrow:  "GoFastr",
 				Title:    "%[1]s",
-				Subtitle: "Your app is running. Replace this screen with a composition chosen from DESIGN.md.",%[3]s
+				Subtitle: "Your app is running. Edit screens.go to change this page, or follow gofastr docs get-started.",%[3]s
 			}),
 			ui.Section(ui.SectionConfig{
-				Heading:     "Start with intent",
-				Description: "Complete DESIGN.md before selecting components, then use the composition recipes embedded in the GoFastr CLI.%[2]s",
+				Heading:     "Next steps",
+				Description: "Scaffold copyable components into this package, read the embedded docs, or fill DESIGN.md before building out a larger product.%[2]s",
 			}, ui.CodeBlock(ui.CodeBlockConfig{
-				Code:     "gofastr docs ui-composition-recipes\ngofastr theme init",
+				Code:     "gofastr docs get-started\ngofastr new component\ngofastr verify",
 				Language: "shell",
 			})),
 		),

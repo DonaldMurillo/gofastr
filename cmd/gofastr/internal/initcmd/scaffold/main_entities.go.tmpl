@@ -22,8 +22,10 @@ import (
 
 // main reads the command line before buildApp opens the database, so
 // `migrate --help` and a bad argument answer without one. framework.MainFunc
-// then serves the App buildApp returns, or with `migrate` as the first
-// argument applies the schema and exits. A build error exits 1.
+// then serves the App buildApp returns. With `migrate` as the first argument
+// it applies the schema and exits; `migrate generate <name>` writes the next
+// SQL migration under migrations/ from the Go entity declarations. A build
+// error exits 1.
 func main() {
 	framework.MainFunc(buildApp)
 }
@@ -119,12 +121,19 @@ func buildApp() (*framework.App, string, error) {
 	fwApp.Use(auth.SessionMiddleware(authMgr))
 
 	// Wire the UI layer: site app + screens + host.
+	// The default layout (layout.go) keeps the navigation mounted while a
+	// client-side navigation swaps only the page.
 	site := app.NewApp("%[2]s").WithTheme(uitheme.Default())
+	site.SetDefaultLayout(app.NewLayout("app", app.LayoutSpec{}, appLayout))
 	site.Register("/", &HomeScreen{}, nil)
+	site.Register("/interactive", &InteractiveScreen{}, nil)
 	site.Register("/login", &LoginScreen{}, nil)
 	site.Register("/register", &RegisterScreen{}, nil)
 
-	fwApp.Mount(uihost.New(site))
+	// The server island the Interactive screen fetches (screens.go).
+	fwApp.Router().Get(pingIslandPath, pingIslandHandler)
+	// static/ is served at the site root: static/logo.svg is /logo.svg.
+	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static")))
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {

@@ -13,8 +13,8 @@ import (
 // reinit refreshes it to the .agents/ spelling without --force; an
 // edited one is still left alone.
 func TestReinitRefreshesLegacyStockClaudeMD(t *testing.T) {
-	legacy := bytes.ReplaceAll(claudeMDContent(), []byte(".agents/"), []byte("agents/"))
-	if bytes.Equal(legacy, claudeMDContent()) {
+	legacy := bytes.ReplaceAll(claudeMDContent(templateUI), []byte(".agents/"), []byte("agents/"))
+	if bytes.Equal(legacy, claudeMDContent(templateUI)) {
 		t.Fatal("claudeMDContent no longer names .agents/: the legacy fixture proves nothing")
 	}
 
@@ -24,7 +24,7 @@ func TestReinitRefreshesLegacyStockClaudeMD(t *testing.T) {
 		t.Fatal(err)
 	}
 	clitest.CovT_capStdout(t, func() { runReinit(dir, false) })
-	if got, _ := os.ReadFile(path); !bytes.Equal(got, claudeMDContent()) {
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, claudeMDContent(templateUI)) {
 		t.Fatalf("legacy stock CLAUDE.md was not refreshed:\n%s", got)
 	}
 

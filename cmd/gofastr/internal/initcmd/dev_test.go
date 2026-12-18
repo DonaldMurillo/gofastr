@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
 func TestInitGeneratedMainUsesIsolationHelpers(t *testing.T) {
@@ -21,7 +23,7 @@ func TestInitGeneratedMainUsesIsolationHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeMainGo("demo", "app", "example.com/demo", false, "sqlite", "file:demo.db")
+	writeMainGo("demo", "app", "example.com/demo", templateFullstack, "sqlite", "file:demo.db")
 	data, err := os.ReadFile(filepath.Join("demo", "main.go"))
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +56,7 @@ func TestInitSQLiteDriverAgreesEndToEnd(t *testing.T) {
 			if err := os.Mkdir(project, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			writeMainGo(project, "app", "example.com/app", false, dbDriver, "file:app.db")
+			writeMainGo(project, "app", "example.com/app", templateFullstack, dbDriver, "file:app.db")
 			got, err := os.ReadFile(filepath.Join(project, "main.go"))
 			if err != nil {
 				t.Fatal(err)
@@ -76,35 +78,44 @@ func TestInitSQLiteDriverAgreesEndToEnd(t *testing.T) {
 }
 
 func TestInitGeneratedUIIsFrameworkComposed(t *testing.T) {
-	dir := t.TempDir()
-	project := filepath.Join(dir, "demo")
+	for _, tmpl := range []initTemplate{templateMinimal, templateUI, templateFullstack} {
+		t.Run(string(tmpl), func(t *testing.T) {
+			mainBody, homeBody, shell := generateUISources(t, tmpl)
+			combined := mainBody + "\n" + homeBody + "\n" + shell
+			for _, forbidden := range []string{
+				"WithCustomCSS", "CreateStyleSheet", "style.NewStyleSheet", "render.Tag(",
+			} {
+				if strings.Contains(combined, forbidden) {
+					t.Errorf("generated UI must not contain app-owned styling or structural markup %q", forbidden)
+				}
+			}
+			for _, required := range []string{"ui.Container", "ui.Stack", "ui.PageHeader", "ui.Section"} {
+				if !strings.Contains(homeBody+shell, required) {
+					t.Errorf("generated home screen and layout missing framework primitive %q", required)
+				}
+			}
+		})
+	}
+}
+
+// generateUISources writes main.go, screens.go and, when tmpl has one,
+// layout.go into a new project and returns their text; shell is "" for
+// a template without a layout.
+func generateUISources(t *testing.T, tmpl initTemplate) (mainBody, homeBody, shell string) {
+	t.Helper()
+	project := filepath.Join(t.TempDir(), "demo")
 	if err := os.Mkdir(project, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeMainGo(project, "app", "example.com/demo", true, "sqlite", "")
-	writeScreensGo(project, "app", true)
-
-	mainBody, err := os.ReadFile(filepath.Join(project, "main.go"))
-	if err != nil {
-		t.Fatal(err)
+	writeMainGo(project, "app", "example.com/demo", tmpl, "sqlite", "file:demo.db")
+	writeScreensGo(project, "app", tmpl)
+	if tmpl.hasLayout() {
+		writeLayoutGo(project, tmpl)
+		shell = clitest.ReadFile(t, project, "layout.go")
 	}
-	homeBody, err := os.ReadFile(filepath.Join(project, "screens.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	combined := string(mainBody) + "\n" + string(homeBody)
-	for _, forbidden := range []string{
-		"WithCustomCSS", "CreateStyleSheet", "style.NewStyleSheet", "render.Tag(",
-	} {
-		if strings.Contains(combined, forbidden) {
-			t.Errorf("generated UI must not contain app-owned styling or structural markup %q", forbidden)
-		}
-	}
-	for _, required := range []string{"ui.Container", "ui.Stack", "ui.PageHeader", "ui.Section"} {
-		if !strings.Contains(string(homeBody), required) {
-			t.Errorf("generated home screen missing framework primitive %q", required)
-		}
-	}
+	mainBody = clitest.ReadFile(t, project, "main.go")
+	homeBody = clitest.ReadFile(t, project, "screens.go")
+	return mainBody, homeBody, shell
 }
 
 // The generated gofastr.yml must not advertise strategy values that the

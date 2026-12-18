@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -313,5 +314,165 @@ func TestMainMigrateLeavesSignalsToTheHost(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := runMain(app, []string{"app", "migrate"}, "127.0.0.1:0", &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+// generateTestApp declares posts in Go only; *hooked is set when an
+// OnStart or OnReady hook runs, which migrate generate must not do.
+func generateTestApp(hooked *bool, opts ...AppOption) *App {
+	app := NewApp(append([]AppOption{WithoutDefaultMiddleware()}, opts...)...)
+	app.Entity("posts", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "title", Type: schema.String}},
+	})
+	app.OnStart(func(context.Context) error { *hooked = true; return nil })
+	app.OnReady(func(string) { *hooked = true })
+	return app
+}
+
+func sqlFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return matches
+}
+
+func TestMainMigrateGenerateFromOwnedGo(t *testing.T) {
+	t.Chdir(t.TempDir())
+	db := openTestDB(t, DialectSQLite)
+	hooked, stopped := false, false
+	app := generateTestApp(&hooked, WithDB(db))
+	app.OnStop(func() error { stopped = true; return nil })
+	var stdout, stderr bytes.Buffer
+	exit := make(chan int, 1)
+	go func() {
+		exit <- runMain(app, []string{"/srv/shop", "migrate", "generate", "init"}, "127.0.0.1:0", &stdout, &stderr)
+	}()
+	select {
+	case code := <-exit:
+		if code != 0 {
+			t.Fatalf("exit %d, stderr %q", code, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("migrate generate kept running: it served instead of exiting")
+	}
+	if hooked {
+		t.Fatal("migrate generate ran an OnStart or OnReady hook")
+	}
+	if !stopped {
+		t.Fatal("migrate generate exited without running the OnStop hooks")
+	}
+	files := sqlFiles(t, "migrations")
+	if len(files) != 1 || !strings.HasSuffix(files[0], "_init.sql") {
+		t.Fatalf("migration files %v, want one *_init.sql", files)
+	}
+	body, err := os.ReadFile(files[0])
+	if err != nil || !strings.Contains(string(body), "posts") {
+		t.Fatalf("migration %s: %v\n%s", files[0], err, body)
+	}
+	if _, err := os.Stat(filepath.Join("migrations", "schema.snapshot.json")); err != nil {
+		t.Fatalf("no snapshot: %v", err)
+	}
+	if !strings.Contains(stdout.String(), "shop migrate generate: generated "+files[0]) {
+		t.Fatalf("stdout %q", stdout.String())
+	}
+	if migratedTable(t, db, "posts") {
+		t.Fatal("migrate generate changed the database")
+	}
+}
+
+func TestMainMigrateGenerateUnchangedIsUpToDate(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for i, want := range []string{"generated", "schema is up to date"} {
+		hooked := false
+		app := generateTestApp(&hooked)
+		var stdout, stderr bytes.Buffer
+		if code := runMain(app, []string{"app", "migrate", "generate", "init", "--driver=sqlite"}, "", &stdout, &stderr); code != 0 {
+			t.Fatalf("run %d: exit %d, stderr %q", i, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("run %d: stdout %q, want %q", i, stdout.String(), want)
+		}
+	}
+	if files := sqlFiles(t, "migrations"); len(files) != 1 {
+		t.Fatalf("migration files %v, want one", files)
+	}
+}
+
+func TestMainMigrateGenerateWithoutDB(t *testing.T) {
+	t.Run("driver flag", func(t *testing.T) {
+		dir := t.TempDir()
+		hooked := false
+		app := generateTestApp(&hooked)
+		var stdout, stderr bytes.Buffer
+		argv := []string{"app", "migrate", "generate", "init", "--driver=postgres", "--migrations=" + dir, "--group=billing"}
+		if code := runMain(app, argv, "", &stdout, &stderr); code != 0 {
+			t.Fatalf("exit %d, stderr %q", code, stderr.String())
+		}
+		files := sqlFiles(t, dir)
+		if len(files) != 1 {
+			t.Fatalf("migration files %v, want one", files)
+		}
+		body, _ := os.ReadFile(files[0])
+		if !strings.Contains(string(body), "-- +migrate Group billing") {
+			t.Fatalf("migration lacks the group directive:\n%s", body)
+		}
+	})
+	t.Run("no driver", func(t *testing.T) {
+		dir := t.TempDir()
+		hooked := false
+		app := generateTestApp(&hooked)
+		var stdout, stderr bytes.Buffer
+		if code := runMain(app, []string{"app", "migrate", "generate", "init", "--migrations=" + dir}, "", &stdout, &stderr); code != 1 {
+			t.Fatalf("exit %d, want 1", code)
+		}
+		if !strings.Contains(stderr.String(), "--driver=sqlite|postgres") || !strings.Contains(stderr.String(), "WithDB") {
+			t.Fatalf("stderr %q", stderr.String())
+		}
+		if files := sqlFiles(t, dir); len(files) != 0 {
+			t.Fatalf("wrote %v without a dialect", files)
+		}
+	})
+}
+
+func TestMainFuncRefusesBadGenerateBeforeBuild(t *testing.T) {
+	for _, args := range [][]string{
+		{},
+		{"init", "extra"},
+		{"init", "--verbose=1"},
+		{"init", "--driver=mysql"},
+		{"init", "--db=oracle"},
+		{"init", "--driver"},
+		{"init", "--migrations="},
+		{"init", "--group=bad group"},
+	} {
+		var stdout, stderr bytes.Buffer
+		built := false
+		build := func() (*App, string, error) { built = true; return NewApp(WithoutDefaultMiddleware()), "", nil }
+		argv := append([]string{"app", "migrate", "generate"}, args...)
+		if code := runMainFunc(build, argv, &stdout, &stderr); code != 2 {
+			t.Fatalf("%v: exit %d, want 2; stderr %q", args, code, stderr.String())
+		}
+		if built {
+			t.Fatalf("%v: build ran for a malformed command", args)
+		}
+		if !strings.Contains(stderr.String(), "usage: app migrate [up]") {
+			t.Fatalf("%v: stderr %q", args, stderr.String())
+		}
+	}
+}
+
+func TestMainFuncGenerateHelpSkipsBuild(t *testing.T) {
+	for _, flag := range []string{"--help", "-h", "help"} {
+		var stdout, stderr bytes.Buffer
+		built := false
+		build := func() (*App, string, error) { built = true; return nil, "", nil }
+		if code := runMainFunc(build, []string{"app", "migrate", "generate", flag}, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s: exit %d, want 0", flag, code)
+		}
+		if built || !strings.Contains(stdout.String(), "migrate generate <name>") {
+			t.Fatalf("%s: built %v, stdout %q", flag, built, stdout.String())
+		}
 	}
 }

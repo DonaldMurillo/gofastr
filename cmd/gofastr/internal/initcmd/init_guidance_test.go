@@ -53,7 +53,7 @@ func TestWriteEntitiesGoTeachesPublicEscapeHatch(t *testing.T) {
 }
 
 func TestPrintInitNextStepsTeachesPublicEscapeHatch(t *testing.T) {
-	out := clitest.CovT_capStdout(t, func() { printInitNextSteps("myapp", false) })
+	out := clitest.CovT_capStdout(t, func() { printInitNextSteps("myapp", templateFullstack) })
 	for _, want := range []string{"Public: true", "battery/auth"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("init next steps missing %q:\n%s", want, out)
@@ -61,7 +61,7 @@ func TestPrintInitNextStepsTeachesPublicEscapeHatch(t *testing.T) {
 	}
 	// --no-entity scaffolds no posts entity: the note would point at a
 	// file that was never generated.
-	noEntity := clitest.CovT_capStdout(t, func() { printInitNextSteps("myapp", true) })
+	noEntity := clitest.CovT_capStdout(t, func() { printInitNextSteps("myapp", templateMinimal) })
 	if strings.Contains(noEntity, "Public: true") {
 		t.Errorf("--no-entity next steps point at /posts CRUD guidance, but no entity was scaffolded:\n%s", noEntity)
 	}
@@ -111,6 +111,31 @@ func TestInitIgnoresSQLiteSidecars(t *testing.T) {
 	for _, want := range []string{"bin/", "*.db", "*.db-shm", "*.db-wal"} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("init .gitignore does not ignore %s; got:\n%s", want, b)
+		}
+	}
+}
+
+// The sample posts entity holds per-user rows, so it is owner-scoped like
+// every per-user entity (crud.scope/per-user-entity-is-scoped), and its
+// versioned migration creates the owner column.
+func TestEntitiesScaffoldScopesPostsToOwner(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "entities"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeEntitiesGo(dir)
+	src, err := os.ReadFile(filepath.Join(dir, "entities", "entities.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+	for _, want := range []string{
+		`Scope: &entity.ScopeConfig{OwnerField: "user_id"}`,
+		`user_id TEXT NOT NULL DEFAULT ''`,
+		"framework.WithMigrations(entities.RegisterMigrations)",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("scaffolded entities.go missing %q:\n%s", want, body)
 		}
 	}
 }

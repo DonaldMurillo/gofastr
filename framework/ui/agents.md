@@ -1,15 +1,17 @@
 # framework/ui — the component catalog
 
-The design system ships roughly 100 ready-made components — layout
+The design system ships 160+ ready-made components — layout
 (Hero, Grid, Stack, Sidebar, PageHeader, RecordSummary), forms (Form, FormField,
 Select, TagInput, step wizards), data (DataTable, MetricBand, StatCard, charts,
 DetailList), chrome (AuthCard, ThemeToggle, Card, Banner) —
 plus the layout primitive that owns page shells (`core-ui/app`:
 `app.NewLayout` with outlets and fills — `gofastr docs layouts`),
-the headless primitives every
-component is built on (`framework/headless`), overlay widgets (`core-ui/widget/preset`), and
-theme tokens (`framework/ui/theme`). All styling and structural markup
-lives in this system; apps ship zero bespoke CSS.
+the headless primitives every component is built on (`framework/headless`),
+overlay widgets (`core-ui/widget/preset`), copyable CLI starters
+(`gofastr new component [slug]`), and theme tokens (`framework/ui/theme`).
+All styling and structural markup lives in this system; apps bringing their own
+design system pair `framework/headless` with an app-owned stylesheet
+(`<name>.style.css` + `gofastr generate styles`).
 
 **Use this when** the prompt mentions: page, screen, layout, form,
 table, list, card, button, modal, drawer, dropdown, toast, chart,
@@ -55,8 +57,8 @@ Composition requirements:
   `Grid` instead of stacking them in a half-width column with an accidental
   empty rail. Reflow that authored desktop composition to one column on phones.
 - The site header, footer and docs page are the app's own packages, not
-  kit components: copy `examples/site/siteheader`, `sitefooter` and
-  `docpage` (Go plus an owned `<name>.style.css`, tokens for every
+  kit components: scaffold them with `gofastr generate package siteheader`,
+  `sitefooter`, or `docpage` (Go plus an owned `<name>.style.css`, tokens for every
   dimension). If the wordmark is long, give the phone row a shorter mark
   rather than squeezing status, identity, and navigation into one row.
 - Keep the scaffold's `WithTheme(theme.Default())`: it supplies a complete
@@ -84,13 +86,17 @@ complete a UI task.
 **Before hand-rolling any markup or CSS**, check the catalog — the
 component you want almost certainly exists:
 
-1. `gofastr docs ui-new-components` — one-page index of every
+1. `gofastr new component` — list copyable Go starters; `gofastr new component <slug> [--dry-run]`
+   writes a compiling starter directly into your current package.
+2. `gofastr docs ui-new-components` — one-page index of every
    component, with its package and demo slug.
-2. `go doc github.com/DonaldMurillo/gofastr/framework/ui` — the full
+3. `go doc github.com/DonaldMurillo/gofastr/framework/ui` — the full
    inventory; `go doc .../framework/ui.<Name>` for one component's
    config and constructor.
-3. Live demos at `/components/<slug>` on the docs site
-   (`examples/site`) — run it and click around.
+4. Live interactive guides with Go source at
+   `https://donaldmurillo.github.io/gofastr/components/<slug>` (and
+   `https://donaldmurillo.github.io/gofastr/headless/` for unstyled primitives),
+   or locally via `gofastr docs serve`.
 
 **Shape:**
 ```go
@@ -103,9 +109,9 @@ header := ui.PageHeader(ui.PageHeaderConfig{
 })
 ```
 
-**Don't reinvent** a styled `<div>`, a bespoke stylesheet, or a
-hand-rolled table/form/nav. Theming goes through the
-`framework/ui/theme` tokens (`--color-*`, `--font-*`), never direct
-CSS properties. If a component is genuinely missing, add it to the
-design system (`framework/ui` or `core-ui`) and compose it — don't
-patch around it locally.
+**Don't reinvent** a styled `<div>`, an unscoped stylesheet, or a
+hand-rolled table/form/nav. When using `framework/ui`, theming goes through the
+`framework/ui/theme` tokens (`--color-*`, `--font-*`), never direct CSS
+properties. If you are building a custom design system instead of using the
+kit's default styling, pair `framework/headless` with an app-owned stylesheet
+(`<name>.style.css` + `gofastr generate styles`).

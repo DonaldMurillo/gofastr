@@ -31,7 +31,7 @@ func covT_missingDir(t *testing.T) string {
 
 func TestWriteMainGoWriteFailureExits(t *testing.T) {
 	code := clitest.CovT_capExit(t, func() {
-		clitest.CovT_capStdout(t, func() { writeMainGo(covT_missingDir(t), "app", "m", false, "sqlite", "file:x.db") })
+		clitest.CovT_capStdout(t, func() { writeMainGo(covT_missingDir(t), "app", "m", templateFullstack, "sqlite", "file:x.db") })
 	})
 	if code != 1 {
 		t.Fatalf("want 1 got %d", code)
@@ -49,7 +49,7 @@ func TestWriteIsolationConfigWriteFailureExits(t *testing.T) {
 
 func TestWriteScreensGoWriteFailureExits(t *testing.T) {
 	code := clitest.CovT_capExit(t, func() {
-		clitest.CovT_capStdout(t, func() { writeScreensGo(covT_missingDir(t), "app", true) })
+		clitest.CovT_capStdout(t, func() { writeScreensGo(covT_missingDir(t), "app", templateMinimal) })
 	})
 	if code != 1 {
 		t.Fatalf("want 1 got %d", code)
@@ -72,24 +72,25 @@ func TestWriteEntitiesGoWriteFailureExits(t *testing.T) {
 }
 
 func TestWriteScreensGoNoEntityVsEntity(t *testing.T) {
-	d1 := t.TempDir()
-	// Both branches of the noEntity hint land in flat screens.go.
-	clitest.CovT_capStdout(t, func() { writeScreensGo(d1, "app", true) })
-	d2 := t.TempDir()
-	clitest.CovT_capStdout(t, func() { writeScreensGo(d2, "app", false) })
+	// Every template that has screens writes a flat screens.go; only
+	// fullstack carries the entity hint.
+	dirs := map[initTemplate]string{}
+	for _, tmpl := range []initTemplate{templateMinimal, templateUI, templateFullstack} {
+		dirs[tmpl] = t.TempDir()
+		clitest.CovT_capStdout(t, func() { writeScreensGo(dirs[tmpl], "app", tmpl) })
+	}
 
 	// The entity hint is prose. It must land in the Section description,
 	// never inside the shell CodeBlock; a sentence concatenated onto a
 	// command renders as a nonsense line a new user may copy-paste.
-	b, err := os.ReadFile(filepath.Join(d2, "screens.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(b)
-	if !strings.Contains(src, `Code:     "gofastr docs ui-composition-recipes\ngofastr theme init",`) {
-		t.Errorf("generated CodeBlock must contain shell commands only:\n%s", src)
-	}
-	if !strings.Contains(src, "entities/entities.go") || !strings.Contains(src, "/posts") {
-		t.Errorf("entity hint prose missing from generated screen:\n%s", src)
+	for tmpl, dir := range dirs {
+		src := clitest.ReadFile(t, dir, "screens.go")
+		if !strings.Contains(src, `Code:     "gofastr docs get-started\ngofastr new component\ngofastr verify",`) {
+			t.Errorf("%s: generated CodeBlock must contain shell commands only:\n%s", tmpl, src)
+		}
+		hasHint := strings.Contains(src, "entities/entities.go") && strings.Contains(src, "/posts")
+		if hasHint != (tmpl == templateFullstack) {
+			t.Errorf("%s: entity hint present = %v, want it only in fullstack:\n%s", tmpl, hasHint, src)
+		}
 	}
 }

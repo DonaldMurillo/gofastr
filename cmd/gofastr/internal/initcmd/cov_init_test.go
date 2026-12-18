@@ -210,11 +210,11 @@ func TestInitRefusesWindowsDeviceNames(t *testing.T) {
 }
 
 func TestClaudeMDContentAndWrite(t *testing.T) {
-	if body := string(claudeMDContent()); !strings.Contains(body, "GoFastr host project") || !strings.Contains(body, "DESIGN.md") {
+	if body := string(claudeMDContent(templateFullstack)); !strings.Contains(body, "GoFastr host project") || !strings.Contains(body, "DESIGN.md") {
 		t.Fatal("claudeMDContent")
 	}
 	dir := t.TempDir()
-	if err := writeCLAUDEmd(dir); err != nil {
+	if err := writeCLAUDEmd(dir, claudeMDContent(templateFullstack)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "CLAUDE.md")); err != nil {

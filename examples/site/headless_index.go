@@ -152,7 +152,7 @@ func headlessIndex(search, selected string) render.HTML {
 		Subtitle: "Unstyled structure, ARIA wiring, and data-hui-* behavior hooks for custom design systems.",
 		Actions: ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
 			tourLink("Headless guide", "/docs/ui-headless"),
-			tourLink("Live theme demo", "/examples/headless/minimal/dashboard"),
+			tourLink("Live theme demo", dashboardRoutePath("default")),
 		),
 	})
 	return ui.Stack(ui.StackConfig{Gap: ui.GapXL, Class: docpage.Style.Catalog()},
@@ -169,7 +169,25 @@ func headlessIndex(search, selected string) render.HTML {
 			HideReset:        browse,
 		}),
 		results,
+		headlessDirectory(browse),
 	)
+}
+
+// headlessDirectory is componentDirectory for the headless primitives.
+func headlessDirectory(browse bool) render.HTML {
+	if !browse {
+		return ""
+	}
+	var groups []render.HTML
+	for _, group := range headlessGroups {
+		var links []render.HTML
+		for _, spec := range group.Specs {
+			links = append(links, ui.Link(ui.LinkConfig{Href: headlessPath(spec.Name), Text: spec.Name}))
+		}
+		groups = append(groups, ui.Collapsible(ui.CollapsibleConfig{Summary: group.Name + " (" + itoa(len(group.Specs)) + ")"},
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, links...)))
+	}
+	return ui.Section(ui.SectionConfig{Heading: "All primitives", Description: directoryDescription, Compact: true}, groups...)
 }
 
 func matchesHeadless(spec headless.Spec, group, term string) bool {

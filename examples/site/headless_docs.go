@@ -803,7 +803,7 @@ func (s *HeadlessPrimitiveScreen) referenceSection() render.HTML {
 		ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
 			tourLink("All headless primitives", "/headless/"),
 			tourLink("Headless components guide", "/docs/ui-headless"),
-			tourLink("Live headless theme demo", "/examples/headless/minimal/dashboard"),
+			tourLink("Live headless theme demo", dashboardRoutePath("default")),
 		),
 	))
 }

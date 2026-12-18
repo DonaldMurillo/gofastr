@@ -29,12 +29,16 @@ func TestBuildAgentsMDIsThinTOC(t *testing.T) {
 	mustContain(t, body, "(.agents/ui.md)")
 	mustContain(t, body, "(.agents/battery-admin.md)")
 	mustContain(t, body, "(.agents/battery-ai.md)")
-	mustContain(t, body, "RecordSummary + MetricBand")
-	mustContain(t, body, "description to one or two sentences")
-	mustContain(t, body, "compact Aside")
-	mustContain(t, body, "short phone wordmark")
-	mustContain(t, body, "ClusterConfig.NoWrap")
-	mustContain(t, body, "do not repeat the same state in a Banner")
+	// The UI guidance survives as one paragraph; pin each idea in it,
+	// with line breaks folded so a reflow does not count as a loss.
+	flat := strings.Join(strings.Fields(body), " ")
+	mustContain(t, flat, "start with `ui.RecordSummary` + `ui.MetricBand`")
+	mustContain(t, flat, "keep descriptions to one or two sentences")
+	mustContain(t, flat, "compact owner/presence context in `Aside`")
+	mustContain(t, flat, "short phone wordmark")
+	mustContain(t, flat, "ClusterConfig.NoWrap")
+	mustContain(t, flat, "do not repeat the same state in a Banner")
+	mustContain(t, flat, "inspect desktop and mobile renders")
 
 	// AGENTS.md must NOT inline the full per-section bodies anymore.
 	// `**Shape:**` only appears in battery agents.md bodies (never in

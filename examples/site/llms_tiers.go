@@ -1,34 +1,23 @@
-// =============================================================================
-// llms_tiers.go, the two-tier llms.txt surface over the embedded docs.
-//
-// Tier 1: /llms.txt, an index built from the same docIntents catalog that
-// drives /docs/. Every entry links the RAW markdown at /docs/<slug>.md (not
-// the HTML page), so an agent reading the index can curl the source directly.
-//
-// Tier 2: /llms-full.txt, the whole embedded corpus concatenated into one
-// markdown file, for agents that want everything in a single request.
-//
-// Both are wired into uihost.WithAgentReady in setupServer; the raw
-// /docs/<slug>.md routes are registered on the app router right after the
-// framework app exists. llms_tiers_test.go pins the parity: every embedded
-// doc appears in the index, and every indexed URL resolves.
-// =============================================================================
+// llms_tiers.go serves /llms.txt, /llms-full.txt, /docs/<slug>.md, and their static export.
 
 package main
 
 import (
+	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/docs"
+	"github.com/DonaldMurillo/gofastr/framework/static"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
-// llmsSections builds the /llms.txt index: one section per reading intent
-// (same catalog as /docs/), each doc linking its raw markdown, plus the
-// full-corpus tier up top and the screen index under Optional.
 func llmsSections() []uihost.LLMsTxtSection {
 	sections := []uihost.LLMsTxtSection{{
 		Title: "Full corpus",
@@ -60,10 +49,6 @@ func llmsSections() []uihost.LLMsTxtSection {
 	return sections
 }
 
-// llmsFullText concatenates the embedded corpus into the /llms-full.txt
-// body. Each doc is preceded by a separator naming its raw-markdown URL,
-// so an agent can cite or re-fetch a single doc. README (the folder's own
-// index, not a page) is skipped, matching /docs/.
 func llmsFullText() string {
 	topics, err := docs.List()
 	if err != nil {
@@ -73,6 +58,10 @@ func llmsFullText() string {
 	b.WriteString("# GoFastr: full documentation\n\n")
 	b.WriteString("> All " + strconv.Itoa(len(topics)-1) + " embedded framework docs in one file. ")
 	b.WriteString("The index tier is /llms.txt; each doc is also served alone at the /docs/<name>.md URL named before it.\n")
+	served := map[string]bool{}
+	for _, t := range topics {
+		served[t.Name] = t.Name != "README"
+	}
 	for _, t := range topics {
 		if t.Name == "README" {
 			continue
@@ -82,14 +71,23 @@ func llmsFullText() string {
 			continue
 		}
 		b.WriteString("\n\n---\n\n<!-- /docs/" + t.Name + ".md -->\n\n")
-		b.Write(body)
+		b.Write(siblingLinksUnderDocs(repoRelativeLinksToGitHub(body), served))
 	}
 	return b.String()
 }
 
-// registerDocMarkdownRoutes serves each embedded doc's raw markdown at
-// /docs/<name>.md: the URLs /llms.txt links to. The HTML page for the
-// same doc stays at /docs/<name>.
+var siblingDocLink = regexp.MustCompile(`\]\(([a-z0-9][a-z0-9-]*)\.md(#[^)\s]*)?\)`)
+
+func siblingLinksUnderDocs(md []byte, served map[string]bool) []byte {
+	return siblingDocLink.ReplaceAllFunc(md, func(m []byte) []byte {
+		sub := siblingDocLink.FindSubmatch(m)
+		if !served[string(sub[1])] {
+			return m
+		}
+		return []byte("](docs/" + string(sub[1]) + ".md" + string(sub[2]) + ")")
+	})
+}
+
 func registerDocMarkdownRoutes(r *router.Router) {
 	topics, err := docs.List()
 	if err != nil {
@@ -112,3 +110,61 @@ func registerDocMarkdownRoutes(r *router.Router) {
 		}))
 	}
 }
+
+type llmsExport struct{ handler http.Handler }
+
+func (*llmsExport) Name() string                      { return "site-llms-export" }
+func (*llmsExport) Init(*framework.App) error         { return nil }
+func (*llmsExport) ExportStart(context.Context) error { return nil }
+func (*llmsExport) ExportPage(string, string) error   { return nil }
+
+func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	for _, p := range []string{"/llms.txt", "/llms-full.txt", "/.well-known/agent-card.json"} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil)
+		rec := httptest.NewRecorder()
+		e.handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			return nil, fmt.Errorf("site: GET %s answered %d", p, rec.Code)
+		}
+		files[p] = rec.Body.Bytes()
+	}
+	files["/llms.txt"] = rootRelativeLink.ReplaceAll(files["/llms.txt"], []byte("](${1}"))
+	topics, err := docs.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range topics {
+		if t.Name == "README" {
+			continue
+		}
+		body, err := docs.Get(t.Name)
+		if err != nil {
+			return nil, err
+		}
+		files["/docs/"+t.Name+".md"] = repoRelativeLinksToGitHub(body)
+	}
+	return files, nil
+}
+
+// rootRelativeLink is the "](/" that opens a root-relative markdown link
+// destination; a protocol-relative "](//" is left alone.
+var rootRelativeLink = regexp.MustCompile(`\]\(/([^/])`)
+
+// repoRelativeLink is a markdown link destination that climbs out of the
+// docs directory: "](../" up to the closing parenthesis.
+var repoRelativeLink = regexp.MustCompile(`\]\((\.\./[^)\s]*)\)`)
+
+// repoRelativeLinksToGitHub points every ../ link in a doc at its GitHub
+// page through siteDocHref, the same mapping the rendered /docs pages use.
+func repoRelativeLinksToGitHub(md []byte) []byte {
+	return repoRelativeLink.ReplaceAllFunc(md, func(m []byte) []byte {
+		href := string(repoRelativeLink.FindSubmatch(m)[1])
+		if to, ok := siteDocHref(href); ok {
+			return []byte("](" + to + ")")
+		}
+		return m
+	})
+}
+
+var _ static.Contributor = (*llmsExport)(nil)

@@ -13,11 +13,11 @@ bcrypt, CSRF, "require admin", "log out everywhere", role check,
 
 ```go
 mgr := auth.New(auth.AuthConfig{
-    SessionStore: auth.NewEntitySessionStore(db, "sessions"),
-    UserStore:    auth.NewEntityUserStore(db, "users"),
+    SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
+    UserStore:    auth.NewEntityUserStore(db, "auth_users"),
 })
-app.Router().Use(auth.CSRF(auth.WithCSRFCookieSecure(isProd())))
-app.Router().Use(auth.SessionMiddleware(mgr))
+app.Use(auth.CSRF(auth.WithCSRFCookieSecure(isProd())))
+app.Use(auth.SessionMiddleware(mgr))
 ```
 
 ## Common primitives
@@ -33,9 +33,13 @@ app.Router().Use(auth.SessionMiddleware(mgr))
 
 ## Hard rules
 
-- **Every `<form method="POST">` MUST include `auth.CSRFInputFromCtx(ctx)`.**
-  No exceptions. The CSRF middleware rejects POST/PUT/PATCH/DELETE
-  without a matching token cookie + header/form input.
+- **Every app `<form method="POST">` carries a CSRF token when `auth.CSRF` is mounted.**
+  Pass `Ctx: ctx` to `ui.Form` or include `auth.CSRFInputFromCtx(ctx)` in a
+  custom form; the CSRF middleware rejects POST/PUT/PATCH/DELETE without a
+  matching token cookie + header/form input. (`battery/auth`'s own
+  `/auth/login` and `/auth/register` handlers enforce Fetch Metadata / Origin
+  cross-site checks directly, so the scaffolded login/register forms stay safe
+  even without a separate CSRF middleware mount.)
 - **Never hand-roll bcrypt / session cookies / user table schema.** The
   battery owns those; rolling your own bypasses the threat model.
 - **`auth.UserEntityFields()` returns the canonical field list.** To add
@@ -55,4 +59,4 @@ app.Router().Use(auth.SessionMiddleware(mgr))
 - A session table + cookie issuance: the SessionStore + middleware
   handle minting, refresh, expiration, and "log out everywhere".
 - A login handler: auth-plugin lifecycle composes login/signup/oauth/
-  magic-link/2FA. See `framework/docs/content/auth.md`.
+  magic-link/2FA. See `gofastr docs auth`.
