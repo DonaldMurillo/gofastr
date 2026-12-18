@@ -37,7 +37,16 @@
   };
   const dirt = (a) => { const s = S.get(a); if (s?.v) { s.d = true; L.want(); } };
 
-  function scan(root) {
+  // prune forgets the feeds that left the page, and the values no feed reads.
+  const prune = () => {
+    for (const [name, f] of feeds) if (!f.el.isConnected) feeds.delete(name);
+    for (const a of S.keys()) if (![...feeds.values()].some((f) => f.a == a)) S.delete(a);
+  };
+
+  // scan takes the feeds content brought. One new to the page since a
+  // stream was admitted reads its value once, unless a region swap just
+  // rendered it (fresh).
+  function scan(root, fresh) {
     for (const [name, f] of feeds) if (!f.el.isConnected) feeds.delete(name);
     for (const el of [...(root.matches?.('[' + FD + ']') ? [root] : []), ...(root.querySelectorAll?.('[' + FD + ']') || [])]) {
       if (seen.has(el)) continue;
@@ -49,8 +58,9 @@
       feeds.set(f.s, { a: f.a, k: f.k, el });
       // A slice fed from a new address starts from that address's value.
       if (old?.a != f.a) pub(f.a);
+      if (!fresh && L.rd()) dirt(f.a);
     }
-    for (const a of S.keys()) if (![...feeds.values()].some((f) => f.a == a)) S.delete(a);
+    prune();
   }
 
   NS._liveV = {
@@ -78,9 +88,12 @@
       if (s) { s.o = s.r = null; pub(a); }
     },
     all() { for (const a of S.keys()) dirt(a); },
+    // want takes at most 64 values to read; more says some wait for
+    // the next sync.
     want() {
+      prune();
       const out = [];
-      for (const [a, s] of S) if (s.d && out.length < 64) { s.d = false; out.push(a); }
+      for (const [a, s] of S) if (s.d) { if (out.length < 64) { s.d = false; out.push(a); } else out.more = 1; }
       return out;
     },
     again(list) { for (const a of list) dirt(a); },

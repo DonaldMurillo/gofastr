@@ -270,7 +270,7 @@ func (c *client) applyDoc(a map[string]string) {
 func (c *client) connect(ctx context.Context, onScreen func(*client, string)) error {
 	c.mu.Lock()
 	c.onScreen, c.ctx = onScreen, ctx
-	u := c.root + c.sseURL + c.joinParam(false)
+	u := c.root + c.sseURL + c.joinParam()
 	c.mu.Unlock()
 	res, err := c.openStream(ctx, u)
 	if err != nil {
@@ -337,7 +337,7 @@ func (c *client) rejoin(ctx context.Context) {
 			c.mu.Unlock()
 			return
 		}
-		u := c.root + c.sseURL + c.joinParam(true)
+		u := c.root + c.sseURL + c.joinParam()
 		onScreen := c.onScreen
 		c.mu.Unlock()
 		res, err := c.openStream(ctx, u)

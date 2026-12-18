@@ -103,6 +103,9 @@ type fakeLive struct {
 	// quiet sends a write's bump on no stream, so the page hears it only
 	// through its receipt.
 	quiet bool
+	// keepLost answers a held record the fake does not know as unchanged,
+	// not lost, so its element stays on the page.
+	keepLost bool
 	// aborted holds the bodies of writes answered with a dropped
 	// connection; a browser retry of one, the same body, is dropped too.
 	aborted map[string]bool
@@ -157,6 +160,7 @@ type fakeConn struct {
 	next   int
 	joined []string
 	done   chan struct{}
+	ended  bool // its handler returned: the stream is closed
 }
 
 type syncRegion struct {
@@ -444,6 +448,11 @@ func (f *fakeLive) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	fmt.Fprint(w, ": connected\n\n")
 	fl.Flush()
+	defer func() {
+		f.mu.Lock()
+		c.ended = true
+		f.mu.Unlock()
+	}()
 	if gate := callGate(hook, i); gate != nil {
 		f.hold(gate)
 	}
@@ -678,6 +687,9 @@ func (f *fakeLive) readRecords(req syncReq) (map[string]any, map[string][]string
 		got := map[string]any{}
 		for id, v := range ids {
 			rec, ok := f.recs[id]
+			if (!ok || e != "issues") && f.keepLost {
+				continue
+			}
 			if !ok || e != "issues" {
 				lost[e] = append(lost[e], id)
 			} else if v != f.ver(rec.v) {
@@ -907,6 +919,19 @@ func (f *fakeLive) loaded(name string) bool {
 		}
 	}
 	return false
+}
+
+// openStreams counts the streams whose handler still runs.
+func (f *fakeLive) openStreams() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.conns {
+		if !c.ended {
+			n++
+		}
+	}
+	return n
 }
 
 // eachConn runs fn on every open stream under the lock.

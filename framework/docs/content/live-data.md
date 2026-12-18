@@ -512,8 +512,10 @@ show an older value for one sync.
    values a bump reached. The server runs the joins again and renders
    as the caller.
 5. `{"clear":[...]}` empties what follows those addresses at once.
-   `{"recheck":1}` makes the page re-read and rejoin what it was refused.
-   `{"r":1}`, an id gap or a reconnect makes it re-read everything.
+   `{"recheck":1}`, `{"r":1}` or an id gap makes the page re-read
+   everything and rejoin what it was refused. Every ready frame, a
+   rejoin's included, makes it re-read everything, empty what the ready
+   denies at once, and drop any sync answer read before it.
 
 ### Sync
 
@@ -562,8 +564,9 @@ answer carries `X-Gofastr-Live-Changes`: the bumps the write's own
 commits made on those addresses, `{"b":[...]}` in the frame's shape,
 filtered by the writer's joins and with value patches read as the
 writer's audience. The page applies them before the stream delivers the
-same commit, and remembers the last 1024 commit ids for 60 seconds, so
-each commit applies once whichever path brings it first. A writer whose
+same commit, and remembers the last 1024 effects for 60 seconds, an
+effect being a commit's bump of one address or its patch to one revision
+there, so each effect applies once whichever path brings it first. A writer whose
 stream lags still sees its own write at once. The receipt middleware runs
 innermost, inside every `App.Use` middleware whether it was added before
 or after the first live registration, so the receipt reads the user and

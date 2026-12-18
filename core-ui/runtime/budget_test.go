@@ -1613,7 +1613,11 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// a set change opens the new stream before closing the old (TestLiveSetChangeIsMakeBeforeBreak),
 		// and channel followers are push targets once the module can name them
 		// (TestLiveChannelsArePushTargetsOnceLiveCanJoin).
-		"sse": 1326,
+		// 1357 measured + 2 (2026-12-17): a rejoin whose old stream fails
+		// before it answers takes over without a second stream or a throw,
+		// and a failed rejoin's retry shares the one retry timer
+		// (TestLiveRejoinTakesOverWhenTheOldStreamFails).
+		"sse": 1359,
 		// envelope 7696 measured (7694 + 2 clearance; that measure
 		// already carries the seen-path tracking, the stable pane
 		// keys and the hash-carrying pending slot);
