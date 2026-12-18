@@ -458,6 +458,10 @@ values it fed. A viewer whose access comes back gets a recheck frame,
 and the page joins the addresses it was refused again on a new stream,
 so the regions fill without a reload.
 
+A stream also closes when the request's user or tenant is no longer the
+one it was admitted as, checked before every frame and every recheck. The
+page reconnects and joins again as the new one.
+
 ### Versions
 
 A record's version is `v` followed by its `updated_at` in Unix
