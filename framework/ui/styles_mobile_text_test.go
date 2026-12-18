@@ -30,16 +30,20 @@ func TestMobileControlsFollowThemeBreakpoint(t *testing.T) {
 
 // Text controls draw at text-sm on desktop, but iOS Safari zooms the
 // page into any focused control whose text is under 16px. Each sheet
-// that owns a text control restores text-base below the md breakpoint.
-func TestTextControlsAreBaseSizeOnPhones(t *testing.T) {
-	phoneBase := regexp.MustCompile(`@media \(max-width: 767\.98px\) \{\s*[^{}]+\{ font-size: var\(--text-base, 1rem\); \}`)
+// that owns a text control floors it at 16px below the theme's md
+// breakpoint and on a coarse pointer, which covers a phone in landscape.
+func TestTextControlsFloorAt16pxOnTouch(t *testing.T) {
+	floor := regexp.QuoteMeta("{ font-size: max(16px, var(--text-base, 1rem)); }")
+	below := regexp.MustCompile(`@media \(max-width: 839\.98px\) \{\s*[^{}]+` + floor)
+	coarse := regexp.MustCompile(`@media \(pointer: coarse\) \{\s*[^{}]+` + floor)
 	want := []string{
 		"ui-form-field", "ui-textarea", "ui-select", "ui-combobox",
 		"ui-tag-input", "ui-input-group", "ui-password-input",
 		"ui-number-input", "ui-time-picker", "ui-search-input",
-		"cui-section-menu",
+		"ui-global-search", "ui-color-field", "cui-section-menu",
 	}
 	thm := style.DefaultTheme()
+	thm.Breakpoints.MD.Value = 840
 	sheets := map[string]string{}
 	for _, e := range registry.All() {
 		sheets[e.Name] = e.CSSFor(thm)
@@ -50,8 +54,24 @@ func TestTextControlsAreBaseSizeOnPhones(t *testing.T) {
 			t.Errorf("sheet %s is not registered", name)
 			continue
 		}
-		if !phoneBase.MatchString(css) {
-			t.Errorf("%s has no phone rule restoring var(--text-base): iOS zooms into its focused control", name)
+		if !below.MatchString(css) {
+			t.Errorf("%s has no 16px floor below the theme's md breakpoint", name)
+		}
+		if !coarse.MatchString(css) {
+			t.Errorf("%s has no 16px floor on a coarse pointer", name)
+		}
+		if strings.Contains(css, "767.98px") {
+			t.Errorf("%s hard-codes the default md breakpoint instead of the theme's", name)
+		}
+	}
+	// Controls drawn at text-base or larger everywhere floor their size
+	// at 16px outright, so a compact theme cannot shrink them.
+	for name, size := range map[string]string{
+		"ui-cmd-palette": "max(16px, var(--text-base, 1rem))",
+		"ui-onetimecode": "max(16px, var(--text-lg, 1.125rem))",
+	} {
+		if !strings.Contains(sheets[name], "font-size: "+size+";") {
+			t.Errorf("%s does not floor its input at 16px", name)
 		}
 	}
 }

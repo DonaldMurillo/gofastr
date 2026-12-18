@@ -488,7 +488,7 @@ func sectionCSS(_ style.Theme) string {
 }`
 }
 
-func formFieldCSS(_ style.Theme) string {
+func formFieldCSS(theme style.Theme) string {
 	return `.fui-field {
   display: grid;
   grid-template-columns: var(--fui-field-columns);
@@ -573,6 +573,7 @@ func formFieldCSS(_ style.Theme) string {
   .fui-field__hint, .fui-field__error, .fui-field > [data-hui-field-error] { grid-column: auto; }
   .fui-field:has(> .fui-field__hint) > .fui-field__label { grid-row: auto; }
 }
+` + style.TextControlCSS(".fui-input", theme) + `
 .fui-input {
   /* Fill the field track: the control track is minmax(0, 1fr), so an
      unsized <input> otherwise keeps its intrinsic ~20ch width
@@ -592,8 +593,6 @@ func formFieldCSS(_ style.Theme) string {
   background: var(--color-surface);
   color: var(--color-text);
   box-shadow: var(--shadow-xs);
-  font: inherit;
-  font-size: var(--text-sm);
   transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
 }
 /* iOS Safari's default UA appearance on date/datetime/time inputs adds
@@ -610,9 +609,6 @@ func formFieldCSS(_ style.Theme) string {
   min-height: 1.5em;
 }
 .fui-input::placeholder { color: var(--color-text-subtle); }
-/* iOS Safari zooms the page into a focused control whose text is under
-   16px, so phones keep text-base; wider screens take the denser sm. */
-@media (max-width: 767.98px) { .fui-input { font-size: var(--text-base, 1rem); } }
 .fui-input:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);

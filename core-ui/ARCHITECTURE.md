@@ -2802,8 +2802,11 @@ breakpoint so the trail's text still determines its width in a toolbar.
 `StepRail` queries the nearest `ui.Container`, with the hosted page body as
 its fallback. Viewport queries still belong to behavior that depends on the
 browser window, such as the sidebar drawer and form controls' phone zoom
-floor. `interactive.SectionMenu` and `ui.SearchInput` share the native
-field in `internal/searchfield` and text sizing in `style.TextControlCSS`. Only the form control
+floor. Every kit text control sizes its input with `style.TextControlCSS`:
+14px on a mouse at `md` and up, and at least 16px below `md` or on a coarse
+pointer, which covers a phone in landscape and a tablet (registry invariant
+`ui.styling/text-control-floor-on-touch`). `interactive.SectionMenu` and
+`ui.SearchInput` also share the native field in `internal/searchfield`. Only the form control
 needs a name and ID. A filterable menu puts `cui-slot-fill` on its slot
 root so the bottom sheet stays at its 75vh limit when the list shrinks
 with the software keyboard open.

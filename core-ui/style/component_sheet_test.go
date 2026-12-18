@@ -294,3 +294,18 @@ func TestSplitTopLevelCommas(t *testing.T) {
 		}
 	}
 }
+
+func TestTextControlCSSFloorsTouchAt16px(t *testing.T) {
+	theme := DefaultTheme()
+	theme.Typography.Base.Value = "0.8125rem"
+	css := TextControlCSS(".x", theme)
+	for _, want := range []string{
+		".x { font: inherit; font-size: var(--text-sm, 0.875rem); }",
+		"@media " + BelowMD(theme) + " { .x { font-size: max(16px, var(--text-base, 1rem)); } }",
+		"@media (pointer: coarse) { .x { font-size: max(16px, var(--text-base, 1rem)); } }",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("TextControlCSS lacks %q in:\n%s", want, css)
+		}
+	}
+}

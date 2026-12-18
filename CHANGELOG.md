@@ -25,6 +25,19 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **`gofastr init --template=<fullstack|ui|minimal|barebones>`** lets new projects pick the full-stack starter (default, showcasing progressive hydration, shared layouts, auth, owner-scoped CRUD, and MCP), UI-only, minimal (`--no-entity`), or barebones (`core/` only, alias `core`). See `framework/docs/content/cli.md`.
+- **Owned-Go `migrate generate <name>` inside `framework.Main` / `framework.MainFunc`:** apps now run `go run . migrate generate <name>` (or `./app migrate generate <name>`) directly from their Go entity declarations with no `gofastr.yml`. See `framework/docs/content/migrations.md`.
+
+### Changed
+
+- **Unified README, docs site, coding-agent onboarding (`.agents/` + `gofastr-host` skill), and scaffolds** into one consistent story: canonical `framework/docs/content/philosophy.md` and `get-started.md`, static-friendly `/components/` and `/headless/` browse directories, rewritten `/llms.txt`, `/llms-full.txt`, and `html2md` fenced-code/chart output, owner-scoped starter `posts` entity, and aligned auth/migration/CSS guidance.
+
+### Fixed
+
+- **iOS no longer zooms into a focused form field on a phone in landscape or a tablet.** Most kit text controls kept 16px only below 768px wide, so an iPhone held sideways (932px) got 14px fields. Every text control now floors at 16px on a coarse pointer too, and at 16px even when a theme sets `Typography.Base` under 1rem; desktop fields stay 14px. New `style.TouchFloor`; see `framework/docs/content/ui-new-components.md`.
+
 ## [0.101.0] - 2026-12-17
 
 **BREAKING.** Run `gofastr upgrade` to find the breaking changes that touch your app's code. v0.101.0 reworks the GoFastr website and component guides/starters, adds durable OAuth state replay protection, typed `ui.DataTable`, SPA GET forms, segmented `OneTimeCode`, collapsible `ui.Toolbar`, reload state persistence, and `battery/ai`, and hardens `X-Forwarded-Proto` / `X-Forwarded-For` proxy trust (with construction-time `TrustedProxies` validation, `setup.Config.TrustAnyForwardedHTTPS`, and RFC 3986 ASCII case-insensitive scheme handling).
