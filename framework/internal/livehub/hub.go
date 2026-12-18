@@ -72,8 +72,12 @@ type Hub struct {
 	// that races them makes the admission run them again.
 	admitting map[*stream]struct{}
 	gen       uint64 // the last membership generation handed out
+	// installed, tests only, runs after an admission installs its
+	// memberships and lets go of mu.
+	installed func()
 
 	ticks      tickBudget
+	rates      admitRates
 	owner      txqueue.Owner // names this hub's batches on a commit queue
 	fan        fanoutLane
 	refuseOnce sync.Once
@@ -115,7 +119,7 @@ func (h *Hub) Attach(m *island.Manager) {
 	if h.minWindow > 0 {
 		isl.SetStaleWindow(h.minWindow, h.maxWindow)
 	}
-	isl.SetLiveHooks(&liveseam.Hooks{Check: h.CheckQuery, Admit: h.Admit})
+	isl.SetLiveHooks(&liveseam.Hooks{Check: h.CheckQuery, Limit: h.LimitAdmission, Admit: h.Admit})
 	if err := h.listen(); err != nil {
 		h.env.Logger.Error("live: subscribing to other replicas' changes failed", "err", err)
 	}
@@ -225,6 +229,7 @@ func (s *stream) Close() {
 		return
 	}
 	s.closed = true
+	h.ticks.drop(s)
 	for addr := range s.joined {
 		h.dropLocked(s, addr)
 	}

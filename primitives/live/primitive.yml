@@ -15,11 +15,18 @@ on_change:
   - The join parameter, the live frames, the sync and mutation wire format, the receipt headers and the trigger attributes are read by core-ui/live (live.js, liveregion.js, livefield.js, livevalue.js, livewrite.js), its fake server test and the benchmark's headless client (benchmarks/reactive/internal/load); a change to a field name, an attribute, a header or a frame shape changes them there in the same commit.
 invariants:
   - id: join-is-the-one-gate
-    rule: A stream follows an address only after that channel's join, run as the viewer in the viewer's tenant, admitted it; a denied address, one past the join bounds and one whose join failed or passed its 2 second deadline is listed in the ready frame and never joined. Joins run outside the hub's lock; an admission that raced a check of the same user, address or tenant runs again, at most 3 times, then denies everything it asked for.
+    rule: A stream follows an address only after that channel's join, run as the viewer in the viewer's tenant, admitted it; a denied address, one past the join bounds and one whose join failed or passed its 2 second deadline is listed in the ready frame and never joined. Joins run outside the hub's lock; an admission that raced a check of the same user, address or tenant runs again, at most 3 times, then denies everything it asked for. Admission installs its memberships and leaves the admitting index under one lock, so a check that waits for the lock reaches the stream. RenderRegion runs the join of every channel a region follows before the region's render, once per tenant, viewer and address for a GET or HEAD request, a sync, or one top-level render, keeping at most 1024 answers; a refusal renders an empty element with no descriptor and the render never runs.
     enforced_by:
       - test: framework/internal/livehub.TestAdmitReportsDeniedAndSkipped
+      - test: framework/internal/livehub.TestDeniedRegionNeverRenders
+      - test: framework/internal/livehub.TestDeniedNestedRegionNeverRenders
+      - test: framework/internal/livehub.TestDeniedRegionPastTheDescriptorBoundNeverRenders
+      - test: framework/internal/livehub.TestRegionJoinRunsOncePerAddressPerRequest
+      - test: framework/internal/livehub.TestJoinMemoIsBounded
+      - test: framework.TestLiveRegionJoinRunsOncePerPageLoad
       - test: framework/internal/livehub.TestAdmitJoinsOutsideTheLock
       - test: framework/internal/livehub.TestAdmissionRacingACheckRunsAgain
+      - test: framework/internal/livehub.TestRecheckWaitingAtTheInstallReachesTheStream
       - test: framework/internal/livehub.TestAdmissionDeadline
       - test: framework/internal/livehub.TestModelMembershipsTrackPermissions
   - id: no-row-on-the-bus
@@ -31,7 +38,7 @@ invariants:
       - test: framework/internal/livehub.TestSyncRendersOnlyWhatTheJoinAdmits
       - test: framework/internal/livehub.TestSyncReadsHeldRecordsAsTheViewer
   - id: lost-access-clears-at-once
-    rule: Recheck, RecheckOn and the periodic tick run the joins of the streams they cover again; an address now denied leaves the stream's indexes and its clear frame goes out before any later bump, so the page empties what follows it at once; a relabel, an audience that changed, clears the address too and asks the page to rejoin. The periodic recheck spends at most 256 joins per minute on a replica, shares one answer per tenant, user and address in a cache of at most 4096 answers, and a recheck that is past its budget waits for the next tick.
+    rule: Recheck, RecheckOn and the periodic tick run the joins of the streams they cover again; an address now denied leaves the stream's indexes and its clear frame goes out before any later bump, so the page empties what follows it at once; a relabel, an audience that changed, clears the address too and asks the page to rejoin. The periodic recheck spends the tick budget (tick-budget-is-fair), and a recheck that is past its share retries after 5 seconds.
     enforced_by:
       - test: framework/internal/livehub.TestRecheckClearsWhatIsNowDenied
       - test: framework/internal/livehub.TestRelabelClearsAndAsksForARecheck
@@ -39,16 +46,48 @@ invariants:
       - test: framework/internal/livehub.TestRecheckOnRechecksTheUsersItNames
       - test: framework/internal/livehub.TestExplicitRechecks
       - test: framework/internal/livehub.TestTickRecheckStaysInsideTheBudget
-      - test: framework/internal/livehub.TestTickRecheckSharesAnswersPerUser
-      - test: framework/internal/livehub.TestTickCacheIsBounded
+      - test: framework/internal/livehub.TestTickRecheckSharesNoAnswers
+      - test: framework/internal/livehub.TestTickBudgetTablesAreBounded
       - test: framework/internal/livehub.TestModelMembershipsTrackPermissions
+  - id: tick-budget-is-fair
+    rule: The periodic recheck and a reset's recheck spend a join budget per minute on each replica, 256 joins per tenant, of which at most 128 go to one signed-in user's streams and 64 to all anonymous streams of the tenant together, so one tenant or user never spends another's share; at most 256 tenants and 4096 users hold a share of their own, the rest share one more tenant share and one more user share. A stream the budget put off waits in line, at most 1024 streams and 2 per user or per tenant's anonymous streams, and the next minute grants the waiting streams their joins first, in order, before any other stream's; a grant its stream does not spend in that minute lapses, and closing a stream gives its grant back.
+    enforced_by:
+      - test: framework/internal/livehub.TestTickBudgetIsFairPerTenantAndPrincipal
+      - test: framework/internal/livehub.TestTickBudgetRotatesAcrossStreams
+      - test: framework/internal/livehub.TestTickRecheckStaysInsideTheBudget
+      - test: framework/internal/livehub.TestTickBudgetTablesAreBounded
+  - id: explicit-checks-skip-the-budget
+    rule: Live.Recheck, Channel.Recheck and RecheckOn never spend the tick budget, alone or merged with a reset check in a stream's mailbox. A commit that passes a bound and resets its tenant keeps the checks it staged, before and after the reset, in the batch, on the lane when it refits the envelope and on every replica, and they run outside the budget before the reset; the one reset of every tenant keeps them as a check of every stream.
+    enforced_by:
+      - test: framework/internal/livehub.TestExplicitChecksSpendNoTickBudget
+      - test: framework/internal/livehub.TestResetKeepsTheExplicitChecks
+      - test: framework/internal/livehub.TestEveryTenantResetKeepsItsChecks
+      - test: core-ui/island.TestMailboxExplicitCheckBesideAResetSpendsNoBudget
+  - id: no-join-answer-crosses-streams
+    rule: Each stream's recheck runs its own joins on its own refreshed request context; no answer is shared between streams, not even two of one user's, because no session or token identity reaches the hub and two sessions of one user may hold different rights. So a join may depend on the request's session, and an answer a join fetched before a check can never answer a recheck that runs after it.
+    enforced_by:
+      - test: framework/internal/livehub.TestTickRecheckSharesNoAnswers
+      - test: framework/internal/livehub.TestTickAnswerFromBeforeACheckIsNotReused
+  - id: admission-work-is-bounded
+    rule: Admission runs no join once its context ends, the 2 second deadline or a client that hung up, and denies the addresses it did not reach; a stream that closed during admission stops it at once instead of running its joins again. Before a stream takes a seat, the joins its j parameter names are charged to the request's ClientKey, at most 2048 at once and 256 a second after that; a request past it is refused with 429. At most 4096 clients hold a rate of their own, a client whose rate refilled leaves the table when it is full, and the clients past it share one more rate.
+    enforced_by:
+      - test: framework/internal/livehub.TestAdmissionStopsOnceItsContextEnds
+      - test: framework/internal/livehub.TestAdmissionStopsWhenTheStreamCloses
+      - test: framework/internal/livehub.TestAdmissionJoinsAreRateLimitedPerClient
+      - test: framework/internal/livehub.TestAdmissionRateTableIsBounded
+      - test: core-ui/island.TestLiveJoinsPastTheClientRateAreRefused
+  - id: stream-keeps-its-admission-identity
+    rule: Before each flush, heartbeat and recheck a stream compares the viewer and tenant of the refreshed request context with the pair admission ran as and closes on any difference, so no live frame reaches a viewer or tenant admission did not run as; a panicking identity check closes the stream.
+    enforced_by:
+      - test: framework/internal/livehub.TestStreamClosesWhenItsViewerOrTenantMoves
+      - test: core-ui/island.TestIdentityCheckPanicClosesTheStream
   - id: descriptor-binds-viewer
     rule: A region descriptor is an HMAC over the viewer's user id, the tenant, the region name and its params under a key derived from the app secret, verified with the previous secrets too; a sync answers gone for a descriptor another viewer or tenant presents, and runs each address's join once per sync whatever number of regions name it.
     enforced_by:
       - test: framework/internal/livehub.TestDescriptorBindsViewerTenantAndParams
       - test: framework/internal/livehub.TestSyncRunsEachJoinOncePerAddress
   - id: descriptor-fits-its-verifier
-    rule: RenderRegion signs a descriptor only when it fits the 2048 bytes verify accepts; past that the region renders as static markup with no live attributes and the error log names the region, so a sync never empties a region SSR showed.
+    rule: RenderRegion signs a descriptor only when it fits the 2048 bytes verify accepts; past that the region renders as static markup with no live attributes and the error log names the region, so a sync never empties a region SSR showed after its joins admitted the viewer.
     enforced_by:
       - test: framework/internal/livehub.TestRegionPastTheDescriptorBoundRendersStatic
   - id: changes-follow-the-commit
@@ -62,17 +101,20 @@ invariants:
       - test: framework.TestLiveRollbackAndSavepointDropChanges
       - test: framework.TestLiveChangedRefusesATransactionWithNoQueue
   - id: from-values-bump-old-and-new
-    rule: A change bumps every address its entity feeds through From or FromMap, for the old and the new value of each mapped column; a mapped column whose value is unknown bumps every joined address of the channel unkeyed; a param no column maps matches every joined address that agrees on the mapped ones; past 16 spelled-out addresses the change matches the joined addresses instead; an entity fed with no column bumps every address of its channel in the tenant.
+    rule: A change bumps every address its entity feeds through From or FromMap, for the old and the new value of each mapped column; a mapped column whose value is unknown bumps every joined address of the channel unkeyed; a param no column maps matches every joined address that agrees on the mapped ones; past 16 spelled-out addresses the change matches the joined addresses instead; an entity fed with no column bumps every address of its channel in the tenant. An empty value counts as a value and bumps the address it fills; a pattern whose only param is empty makes the empty address, which no stream joins and Notify, NotifyTo, Send and RecheckAddress refuse.
     enforced_by:
       - test: framework/internal/livehub.TestChangeBumpsItsAddressesWithRecordTags
       - test: framework/internal/livehub.TestUnknownByValueBumpsEveryJoinedAddressUnkeyed
       - test: framework/internal/livehub.TestUnmappedParamMatchesJoinedAddresses
       - test: framework/internal/livehub.TestManyValuesMatchTheJoinedAddresses
       - test: framework/internal/livehub.TestWideEntityBumpsEveryAddressItFeeds
+      - test: framework/internal/livehub.TestEmptyParamValueBumpsItsAddress
+      - test: framework/internal/livehub.TestEmptyAddressIsRefused
   - id: record-regions-ride-their-tag
-    rule: A ForRecord region and a field carry their record's tag (data-cui-live-rt), and a bump names the tags of the records that changed, at most 32 per address per flush and 8 commit ids, past which it names none and everything following the address re-reads; a page re-reads a tagged region or held record only for a bump that names its tag or names none.
+    rule: A ForRecord region and a field carry their record's tag (data-cui-live-rt), and a bump names the tags of the records that changed under every key the hub accepts, at most 32 per address per flush and 8 commit ids, past which it names none and everything following the address re-reads; a page re-reads a tagged region or held record only for a bump that names its tag or names none.
     enforced_by:
       - test: framework/internal/livehub.TestTagCapMakesTheBumpUnkeyed
+      - test: framework/internal/livehub.TestBumpNamesTheTagUnderEveryAcceptedKey
       - test: framework/internal/livehub.TestRenderRegionCarriesItsAddresses
       - test: framework.TestLiveKeyChannelBumpsOnlyItsRow
       - test: core-ui/live.TestLiveBoardOf500CardsRereadsOneCard
@@ -87,8 +129,11 @@ invariants:
       - test: framework/internal/livehub.TestSendDeliversThePatch
       - test: framework/internal/livehub.TestCheckEachChangeHoldsTheBump
   - id: values-are-bounded-json
-    rule: A channel value is a JSON object at most 16 KiB and 16 deep, a patch at most 4 KiB, and neither carries __proto__, constructor or prototype at any depth; a sync reads a value as the audience its join returned, and a Feed renders the viewer's revision and object after running the join; a refused value names the same key every time, and a feed read with no params hands its join a map it may write.
+    rule: A channel value is a JSON object at most 16 KiB and 16 deep, a patch at most 4 KiB, and neither carries __proto__, constructor or prototype at any depth; a sync reads a value as the audience its join returned, and a Feed renders the viewer's revision and object after running the join; a refused value names the same key every time, and a feed read with no params hands its join a map it may write. Values(nil) panics; Feed returns an error and seeds nothing for a key on a channel with no Values and for a value under key that does not decode into the slice's type.
     enforced_by:
+      - test: framework.TestLiveFeedRefusesASeedThatDoesNotDecode
+      - test: framework.TestLiveFeedRefusesAKeyWithoutValues
+      - test: framework.TestLiveValuesNilPanics
       - test: framework/internal/livehub.TestValueShape
       - test: framework/internal/livehub.TestValueShapeErrorIsStable
       - test: framework/internal/livehub.TestReadFeedWithNilParams
@@ -108,13 +153,18 @@ invariants:
       - framework/crud/live_seam.go
       - framework/crud/cascade_write.go
   - id: tables-are-bounded
-    rule: A stream joins at most 64 addresses of at most 256 bytes each, in a j parameter of at most 4 KiB, and a malformed or oversized j is refused before the stream takes a seat; a transaction's batch holds at most 256 specific changes, past which their entity goes wide, and 64 wide entities, past which the tenant's streams reset, and an envelope past 64 KiB resets every group it names; a released savepoint's batch merges into its parent's under the same bounds and a rolled-back one uses none; a sync body is at most 64 KiB, 256 regions and 1024 held records; a receipt's want list is at most 4 KiB and its header at most 4 KiB; a replica tracks at most 1024 senders; closing a stream drops every index entry it held.
+    rule: A stream joins at most 64 addresses of at most 256 bytes each, in a j parameter of at most 4 KiB, and a malformed or oversized j is refused before the stream takes a seat; a transaction's batch holds at most 256 specific changes, past which their entity goes wide, and 64 wide entities, past which the tenant's streams reset, and a transaction's envelope stays within 64 KiB as encoded, a released savepoint's wide entities counted, and past it every group it names resets, and when the resets do not fit the commit is one reset of every tenant, here, on every replica and in the writer's receipt; a released savepoint's batch merges into its parent's under the same bounds and a rolled-back one uses none; a sync body is at most 64 KiB, 256 regions and 1024 held records; a receipt's want list is at most 4 KiB and its header ASCII, every other character a \u escape, and at most 4 KiB once escaped; a replica tracks at most 1024 senders; closing a stream drops every index entry it held.
     enforced_by:
       - test: framework/internal/livehub.TestJoinQueryBounds
       - test: framework/internal/livehub.TestReleasedSavepointsMergeIntoOneBoundedBatch
       - test: framework/internal/livehub.TestRolledBackSavepointsUseNoneOfTheBound
       - test: framework/internal/livehub.TestWideEntitiesPastTheBudgetResetTheTenant
       - test: framework/internal/livehub.TestEnvelopeBoundResetsEveryGroup
+      - test: framework/internal/livehub.TestManyTenantsKeepTheEnvelopeBounded
+      - test: framework/internal/livehub.TestLaneRefitsAnOversizedEnvelope
+      - test: framework/internal/livehub.TestReleasedWideEntitiesCountTowardTheEnvelope
+      - test: framework/internal/livehub.TestEveryTenantResetReachesEveryReplica
+      - test: framework/internal/livehub.TestReceiptHeaderIsASCII
       - test: framework/internal/livehub.TestLateWritesFollowTheQueue
       - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework/internal/livehub.TestSyncRefusesRecordsItCannotHold
@@ -131,7 +181,7 @@ invariants:
       - test: framework/internal/livehub.TestCanceledSyncAnswers499
       - test: framework.TestLiveSyncRendersWhatChanged
   - id: failed-render-signs-nothing
-    rule: A region whose render fails while the page renders comes out as an empty element with no descriptor, so a page that renders a region from a URL id it never checked cannot mint a signed descriptor for that record.
+    rule: A region whose render fails while the page renders, or one of whose joins refuses the viewer, comes out as an empty element with no descriptor, so a page that renders a region from a URL id it never checked cannot mint a signed descriptor for that record.
     enforced_by:
       - test: framework/internal/livehub.TestFailedRenderSignsNoDescriptor
   - id: version-prefers-the-declared-column
@@ -147,11 +197,16 @@ invariants:
       - test: framework/internal/livehub.TestRegistrationChecksNames
       - test: framework/internal/livehub.TestRegionWithoutItsParamPanics
   - id: writer-gets-its-receipt
-    rule: A write that sends X-Gofastr-Live-Want answers with X-Gofastr-Live-Changes, the bumps its own commits made on the addresses it named that the writer's join still admits, with values patches read as the writer's audience; the page applies them before the stream frame of the same commit, which it then skips, so a writer whose stream lags still sees its own write. The receipt writer starts the answer on every path a handler takes, io.Copy through its ReadFrom and http.ResponseController's flush with its error included.
+    rule: A write that sends X-Gofastr-Live-Want answers with X-Gofastr-Live-Changes, the bumps its own commits made on the addresses it named, with values patches read as the writer's audience. Every entry, a From or FromMap change with its record tags, a Notify, a NotifyTo and a Send alike, goes in only when the writer's join, run after the commit as the writer in the writer's tenant, admits its address, so a writer never learns of a bump, record tag or commit id on an address it would not be admitted to, one its own write just revoked included; the joins run only for addresses the commits hit, once per address, at most 64 per receipt, under one 2 second deadline, and a join that refuses, fails or is still running then drops the entry. The page applies them before the stream frame of the same commit, which it then skips, so a writer whose stream lags still sees its own write. The receipt writer starts the answer on every path a handler takes, io.Copy through its ReadFrom and http.ResponseController's flush with its error included. The receipt middleware runs innermost (UseInner), so it reads the viewer and tenant that every App.Use middleware set, whether added before or after the first registration.
     enforced_by:
       - test: framework/internal/livehub.TestReceiptNamesTheWritersBumps
+      - test: framework.TestLiveReceiptRunsInsideAuthAndTenant
       - test: framework.TestReceiptWriterForwardsCopyAndFlush
       - test: framework/internal/livehub.TestReceiptRunsTheJoinForAudiencesAndValues
+      - test: framework/internal/livehub.TestReceiptEntryPassesTheWritersJoin
+      - test: framework/internal/livehub.TestReceiptJoinsOnlyTheAddressesItsCommitsHit
+      - test: framework/internal/livehub.TestReceiptJoinsStopAtTheDeadline
+      - test: framework.TestLiveReceiptNeedsTheWritersJoin
       - test: framework.TestLiveMutation
       - test: core-ui/live.TestLiveReceiptAloneUpdatesTheWriter
       - test: core-ui/live.TestLiveCommitAppliesOnceInEitherOrder
@@ -198,11 +253,18 @@ invariants:
       - test: framework/internal/livehub.TestOneSubscriptionTryAtATime
       - test: framework/internal/livehub.TestStopSendsTheLastBeat
   - id: held-records-are-checked
-    rule: A sync's held records must name an entity some field renders and ids that are non-empty, at most 256 bytes, free of control characters and values of the entity's key (an integer key takes canonical decimal, a UUID key a UUID, every typed key column a value its type binds), or it answers 400, and more than filter.MaxINListEntries ids of one entity answer 413, both before any read, so the read that follows never fails on what the caller sent.
+    rule: The read of a sync's held records takes only an entity some field renders and ids that are non-empty, at most 256 bytes, free of control characters and values of the entity's key (an integer key takes canonical decimal, a UUID key a UUID, every typed key column a value its type binds). Any other entity or id is answered lost with 200 and never read, the answer a record the viewer may not read gets, so the status names no entity and no key type; the well formed ids of the same entity are read as usual. More than filter.MaxINListEntries ids of one entity answer 413 before any read, so the read that follows never fails on what the caller sent.
     enforced_by:
       - test: framework/internal/livehub.TestSyncRefusesRecordsItCannotHold
+      - test: framework/internal/livehub.TestSyncAnswersRecordsItCannotHoldAsLost
       - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework.TestLiveRefusedSyncReadsNothing
+  - id: sync-work-is-bounded
+    rule: A sync renders each region once per name and params, however many of its entries list it, keeping at most 256 renders, and gets 5 seconds (syncDeadline) for its joins, renders and reads; past that it answers 503, which the page retries, and no join, render or read starts after it.
+    enforced_by:
+      - test: framework/internal/livehub.TestSyncRendersEachRegionOnce
+      - test: framework/internal/livehub.TestSyncRenderMemoIsBounded
+      - test: framework/internal/livehub.TestSyncStopsAtItsDeadline
   - id: registry-per-app
     rule: Each App holds its own channels, regions, fields and mutations, so two Apps in one process register the same names and each serves only its own; the live endpoints and stream hooks attach on the App's first registration.
     enforced_by:
@@ -357,3 +419,13 @@ decisions:
       - option: Send rendered rows on the bus.
         why: A frame would have to be projected per viewer at publish time, and a permission change between publish and delivery would leak the row.
     upholds: [join-is-the-one-gate, no-row-on-the-bus, lost-access-clears-at-once, sync-is-stateless, record-regions-ride-their-tag]
+  - id: unknown-mutation-stays-404
+    date: 2026-12-17
+    status: accepted
+    decision: An unknown mutation name answers 404 before the media type and body checks a registered one answers 415 or 400 from, and the time an address's join takes is left to tell a caller which channel patterns exist; live-data.md's Security section names both and points at a rate limit. A sync's held record of an unknown entity or with an id the key cannot hold answers lost, not 400.
+    rejected:
+      - option: Answer an unknown mutation like a registered one, 400 or 415 after the same checks.
+        why: Mutation names are public route names, written into the formaction of every page that renders an Option, so hiding them buys nothing and a 404 tells a developer the name is wrong.
+      - option: Run a dummy join for an address no pattern matches, so every address takes as long.
+        why: The join is app code of unknown cost, so no dummy matches it, and the stream and sync bounds already cap a probe at 64 addresses per request.
+    upholds: [held-records-are-checked]

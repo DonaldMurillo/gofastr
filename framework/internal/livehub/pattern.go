@@ -117,6 +117,16 @@ func address(c *ChannelSpec, p map[string]string) (string, error) {
 	return b.String(), nil
 }
 
+// liveAddress is address, refusing the empty address a pattern whose
+// only param is "" makes: no page can join it.
+func liveAddress(c *ChannelSpec, p map[string]string) (string, error) {
+	addr, err := address(c, p)
+	if err == nil && addr == "" {
+		err = fmt.Errorf("live: channel %s at those params is the empty address, which no page can join", c.Pattern)
+	}
+	return addr, err
+}
+
 // match reads addr against c's pattern: its params when every literal
 // matches and every value is in the one encoding address writes.
 func (c *ChannelSpec) match(addr string) (map[string]string, bool) {

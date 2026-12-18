@@ -131,8 +131,16 @@ func wireBoard(app *framework.App) {
 ```
 
 The join is the one gate. It runs when the page's stream joins, on every
-recheck, and before every sync render or value read, always as the
-viewer. Return `live.Deny` for a viewer who may not follow the address,
+recheck, before every `Feed` and value read, and before every region
+render, always as the viewer. That includes the first render in the
+page: `Region.Render` runs the join of every channel the region follows
+before it calls `fn`, so a denied viewer gets an empty element with no
+descriptor and `fn` never runs. A page load (a GET or HEAD) and a sync
+run each address's join once and share the answer across every region,
+nested ones included, keeping at most 1024 answers. On other requests
+each top-level `Render` shares one answer with the regions nested in it,
+since the handler's own writes may change what a join answers. Return
+`live.Deny` for a viewer who may not follow the address,
 and an error only for a failure; both refuse. Any other value is the
 viewer's audience, a label you choose ("member", "staff") that
 `NotifyTo` and `Values` can tell apart.
@@ -213,22 +221,22 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | Name | What it does |
 |---|---|
 | `App.Live()` | The App's live registry, a `*live.Live`. Each App has its own, so two Apps in one process can register the same names. The live endpoints and stream hooks attach on its first registration. |
-| `(*Live).Channel(pattern, join)` | Registers a channel. `pattern` is literal segments and `{param}` segments, such as `project/{project_id}`. `join func(ctx, live.Params) (live.Audience, error)` runs as the viewer and returns the viewer's audience; `live.Deny` or an error refuses. Two patterns that can match one address panic. |
+| `(*Live).Channel(pattern, join)` | Registers a channel. `pattern` is literal segments and `{param}` segments, such as `project/{project_id}`. An empty param value is a value: `group/{name}` with name `""` is the address `group/`, and a write that moves a row out of the empty group bumps it. A pattern that is one param alone cannot take an empty value, since the address would be empty; Notify, NotifyTo and Send refuse it. `join func(ctx, live.Params) (live.Audience, error)` runs as the viewer and returns the viewer's audience; `live.Deny` or an error refuses. Two patterns that can match one address panic. |
 | `(*Channel).From(entity, by...)` | A write to `entity` bumps the channel. Each `by` column fills the param of the same name, from the write's old and new values. With no `by` column, every write to `entity` bumps every joined address of the channel in the tenant. |
 | `(*Channel).FromMap(entity, columnToParam)` | `From` for columns whose param has another name. |
 | `(*Channel).CheckEachChange()` | Runs the join again for each member before every delivery batch, so a revoked viewer gets no bump between rechecks. It costs one join per member per batch. |
-| `(*Channel).Values(read)` | Lets the channel carry a JSON value. `read func(ctx, p, a live.Audience) (rev uint64, obj map[string]any, err error)` returns the current revision and the whole object audience `a` may see. It serves the first paint (`Feed`) and recovery (sync). |
+| `(*Channel).Values(read)` | Lets the channel carry a JSON value. `read func(ctx, p, a live.Audience) (rev uint64, obj map[string]any, err error)` returns the current revision and the whole object audience `a` may see. It serves the first paint (`Feed`) and recovery (sync). A nil `read` panics. |
 | `(*Channel).Notify(ctx, p)` | Bumps the address at `p` for every joined viewer, naming no record. Staged like `Changed`. |
 | `(*Channel).NotifyTo(ctx, p, to, more...)` | Bumps the address only for streams whose join returned one of the listed audiences. Staged like `Changed`. |
 | `(*Channel).Send(ctx, p, prev, rev, patch)` | Moves the value at `p` from revision `prev` to `rev` (`rev` must be larger) with an RFC 7396 merge patch, sent to every joined viewer, so it must be safe for all of them. Needs `Values`. Staged like `Changed`. |
 | `(*Channel).Recheck(ctx, p)` | Runs the join again, on every replica, for every stream that joined the address. Staged like `Changed`. |
 | `(*Live).Recheck(ctx, userID)` | Runs the joins again, on every replica, for every address `userID`'s streams joined; what is now denied is cleared, and the pages re-read and retry what they were refused. Staged like `Changed`. |
 | `(*Live).RecheckOn(entity, column)` | Calls `Recheck` for the old and new user ids in `column` whenever `entity` is written. A write whose old value is unknown rechecks every stream of the tenant. |
-| `live.Feed(ctx, c, p, key, dst)` | Fills the store slice `dst` from `key` of the channel value at `p` (`key` `""` is the channel's bump counter, for an `int` or `float64` slice) and returns the inert `<template>` that wires it. Show `dst` with its own `Bind`, `BindAttr` or `Computed`. It runs the join as the viewer: a refusal returns an error and no element. A second address for one slice on one page panics. |
-| `(*Live).Region(name, fn, channels...)` | Registers a region that follows each channel at the address its params fill in. `fn` renders it as the viewer, on the first page load and on every sync after a bump. A region with no channel renders once and never syncs. |
+| `live.Feed(ctx, c, p, key, dst)` | Fills the store slice `dst` from `key` of the channel value at `p` (`key` `""` is the channel's bump counter, for an `int` or `float64` slice) and returns the inert `<template>` that wires it. Show `dst` with its own `Bind`, `BindAttr` or `Computed`; `BindHTML` on it panics on that page. It runs the join as the viewer: a refusal returns an error and no element. A non-empty `key` on a channel with no `Values`, or a value under `key` that does not decode into the slice's type, also returns an error and seeds nothing. A second address for one slice on one page panics. |
+| `(*Live).Region(name, fn, channels...)` | Registers a region that follows each channel at the address its params fill in. `fn` renders it as the viewer, on the first page load and on every sync after a bump, and only after the join of every channel it follows admitted the viewer. A region with no channel renders once and never syncs. |
 | `(*Region).ForRecord(entity, param)` | Marks the region as showing one record of `entity`, whose key is `Params[param]`. It re-reads only on bumps that name that record, or bumps that name no record. |
-| `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor), `data-cui-live-tag` (a hash of the content), `data-cui-live-ch` (the addresses it follows) and, with `ForRecord`, `data-cui-live-rt` (the record's tag). Rendering with params missing a pattern param panics. |
-| `live.Params` | The params of a region or a channel address, `map[string]string`. A region's travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates. The joins run before every sync render; the render must still check what the params name that no channel covers. |
+| `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor), `data-cui-live-tag` (a hash of the content), `data-cui-live-ch` (the addresses it follows) and, with `ForRecord`, `data-cui-live-rt` (the record's tag). It runs the joins first: when any of them refuses, the wrapper is empty, carries no descriptor, and `fn` never runs. Rendering with params missing a pattern param panics. |
+| `live.Params` | The params of a region or a channel address, `map[string]string`. A region's travel signed, so a client cannot change them. Signing stops tampering, not replay: a descriptor has no issue time and verifies until the app secret rotates. The joins run before every render, the first one in the page included; the render must still check what the params name that no channel covers. |
 | `live.Audience`, `live.Deny` | A join's answer. `Deny` (`""`) refuses. |
 | `(*Live).Field(entity, column, fn)` | Registers how one column renders. |
 | `(*Field).Render(ctx, row)` | The column inside a `<span>` carrying `data-cui-live-field="<entity>.<column>"`, `data-cui-live-id`, `data-cui-live-version` and `data-cui-live-rt`. A field refreshes when a bump on any address the page joined names its record, or names no record. |
@@ -410,7 +418,31 @@ other patch, a lost frame or a reconnect reads the value again through
 the sync, and a snapshot older than what the page holds never applies.
 A value is at most 16 KiB and 16 levels deep and a patch at most 4 KiB,
 and neither may hold a `__proto__`, `constructor` or `prototype` key; the
-server refuses both. Values reach the page as text only.
+server refuses both. The browser checks the same shape again, in objects
+and arrays at every depth, on a patch, a sync's value and a `Feed` the
+page renders, and applies none of a value that fails. Values reach the
+page as text only: on a page where `Feed` fills a slice, the slice's
+`BindHTML` panics, and so does a `Feed` into a slice `BindHTML` already
+rendered there. Use `Bind`, which escapes the value.
+
+`Feed` decodes the value under `key` into the slice's type with JSON
+rules, so a `store.String`, `store.Int` or `store.Bool` slice takes a
+JSON string, integer or boolean, and a `store.JSON[T]` slice takes
+whatever decodes into `T`. Key `""` feeds the bump counter and needs an
+`int` or `float64` slice. A value that does not decode, such as
+`"twelve"` for an `Int` slice, makes `Feed` return an error, as does a
+non-empty `key` on a channel with no `Values`.
+
+A key the value lacks, or holds as `null`, seeds the slice's zero value
+on the server. In the browser, a key the value lacks or a patch deletes
+(`null` in the patch) sets the slice to `null`.
+
+The revision must keep rising for the life of the address, across a
+deletion and recreation of the value too. A page drops any snapshot
+older than the one it holds, so a value recreated at revision 1 after
+reaching 40 stays stale on open pages until it passes 40. Keep the
+revision in a counter that outlives the row, or derive it from a
+sequence.
 
 ### Rechecks
 
@@ -422,14 +454,25 @@ permission changes later, run the joins again:
 - `lv.Recheck(ctx, userID)` and `channel.Recheck(ctx, p)` cover a change
   the code knows about, such as a project made private.
 - Every replica also rechecks its streams in the background, at most 256
-  joins a minute, sharing one answer per tenant, user and address.
+  joins a minute per tenant: 128 for one signed-in user's streams and
+  64 for all of the tenant's anonymous streams together. A stream past
+  its share goes first the next minute. Each stream runs its own joins;
+  no answer is shared between streams. The three calls above never count
+  against this budget.
 
 An address that is now denied leaves the stream, and the page gets a
 clear frame before any later bump. It empties every region that follows
 the address at once, a form with unsent edits included, and drops the
-values it fed. A viewer whose access comes back gets a recheck frame,
+values it fed. A field follows no address, so the clear also re-reads
+every record the page holds: a field outside every region whose record
+the viewer lost leaves the page, and a sync answer read before the clear
+moves no field. A viewer whose access comes back gets a recheck frame,
 and the page joins the addresses it was refused again on a new stream,
 so the regions fill without a reload.
+
+A stream also closes when the request's user or tenant is no longer the
+one it was admitted as, checked before every frame and every recheck. The
+page reconnects and joins again as the new one.
 
 ### Versions
 
@@ -481,8 +524,10 @@ show an older value for one sync.
    values a bump reached. The server runs the joins again and renders
    as the caller.
 5. `{"clear":[...]}` empties what follows those addresses at once.
-   `{"recheck":1}` makes the page re-read and rejoin what it was refused.
-   `{"r":1}`, an id gap or a reconnect makes it re-read everything.
+   `{"recheck":1}`, `{"r":1}` or an id gap makes the page re-read
+   everything and rejoin what it was refused. Every ready frame, a
+   rejoin's included, makes it re-read everything, empty what the ready
+   denies at once, and drop any sync answer read before it.
 
 ### Sync
 
@@ -508,19 +553,25 @@ POST /__gofastr/live
 - A region whose join denies, whose descriptor fails to verify, or whose
   render answers not-found, 401 or 403, goes in `gone` with no html. The
   page empties it and keeps its element.
-- `recs` must name entities with a registered field and ids that are
+- `recs` names entities with a registered field and ids that are
   non-empty, at most 256 bytes, free of control characters and a value of
   the entity's key (canonical decimal for an integer key, a UUID for a
-  UUID key), or the sync answers 400 before it reads anything. More than
-  1000 ids of one entity (one IN list) answer 413. A held record the
-  viewer cannot read, or that no longer exists, goes in `lost`.
+  UUID key). Any other entity or id goes in `lost` unread, as does a held
+  record the viewer cannot read or that no longer exists, so the answer
+  does not tell which entities exist or what their keys look like. More
+  than 1000 ids of one entity (one IN list) answer 413.
+- Each region renders once per sync for one name and params, however
+  many entries list it.
 - `values` names channel addresses. Each comes back read as the viewer's
   audience, or in `denied`.
 - A region whose render returns an error while the page renders comes
-  out empty with no descriptor, so it never syncs.
+  out empty with no descriptor, so it never syncs. So does a region one
+  of whose joins refuses the viewer; its render never runs.
 - The descriptor binds the viewer's user id and tenant. A descriptor
   rendered for one user verifies for no other.
 - A caller that hung up answers 499 and logs nothing.
+- A sync gets 5 seconds for its joins, renders and reads. Past that it
+  answers 503 and the browser module retries it later.
 
 ### Receipts
 
@@ -528,11 +579,18 @@ Every same-origin write the runtime sends carries
 `X-Gofastr-Live-Want`, the page's addresses in the `j` encoding. The
 answer carries `X-Gofastr-Live-Changes`: the bumps the write's own
 commits made on those addresses, `{"b":[...]}` in the frame's shape,
-filtered by the writer's joins and with value patches read as the
-writer's audience. The page applies them before the stream delivers the
-same commit, and remembers the last 1024 commit ids for 60 seconds, so
-each commit applies once whichever path brings it first. A writer whose
-stream lags still sees its own write at once.
+with value patches read as the writer's audience. Every entry passes the
+writer's join, run after the commit, so a writer never learns of a bump,
+record tag or commit on an address its join refuses, one its own write
+just revoked included. The page applies them before the stream delivers the
+same commit, and remembers the last 1024 effects for 60 seconds, an
+effect being a commit's bump of one address or its patch to one revision
+there, so each effect applies once whichever path brings it first. A writer whose
+stream lags still sees its own write at once. The receipt middleware runs
+innermost, inside every `App.Use` middleware whether it was added before
+or after the first live registration, so the receipt reads the user and
+tenant your auth and tenant middleware set, the same ones the handler
+commits under.
 
 ### Mutations
 
@@ -597,19 +655,22 @@ your user.
 |---|---|---|
 | Addresses one stream joins | 64, each at most 256 bytes, `j` at most 4 KiB | The browser module joins the first 64 that fit and lists the rest as skipped; the server refuses a `j` past the bounds before the stream takes a seat. |
 | Join time at admission | 2 seconds | The addresses still waiting are denied. |
-| Background rechecks | 256 joins per replica per minute, 4096 shared answers | The rest wait for the next minute. |
+| Join time for one receipt | 2 seconds, at most 64 joins, one per address the write's commits hit | The entries still waiting are left out. |
+| Time one sync takes | 5 seconds | The server answers 503 and the browser module syncs again later. |
+| Background rechecks | Per replica per minute, 256 joins per tenant, of them 128 per signed-in user and 64 for all anonymous streams; 256 tenants and 4096 users with a share of their own | The rest wait, and the streams that waited go first the next minute. Past the table bounds, the remaining tenants share one more share, and so do the remaining users. |
+| Joins named by one client's stream requests | 2048 at once, refilled at 256 a second, per client (the signed-in user, else the address); 4096 clients with a rate of their own | The stream answers 429 before it takes a seat, and the page reconnects later. Past 4096 clients the rest share one rate. |
 | Regions in one sync | 256 | The browser module sends the rest in the next sync; the server answers 413. |
 | Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync; the server answers 413 to a sync that lists more. |
 | Records of one entity held in one sync | 1000, `filter.MaxINListEntries` | The server answers 413. The browser module sends at most 256 per entity. |
 | Values in one sync | 64 | The browser module reads the rest in the next sync. |
 | Changes sent per transaction, savepoints included | 256 | The rest collapse to one entity-wide change per entity. A released savepoint's changes join its parent's under the same bound; a rolled-back savepoint counts for nothing. |
 | Entities one transaction sends entity-wide | 64 | Every stream of the tenant re-reads everything. |
-| Envelope sent per transaction | 64 KiB | Every stream of the groups it names re-reads everything. |
+| Envelope sent per transaction | 64 KiB as encoded | Every stream of the groups it names re-reads everything; when even that list does not fit, every stream of every tenant does. |
 | Record tags per address per flush | 32 | The bump names no record. |
 | Commit ids per address per flush | 8 | The bump names no commit, so it is never skipped as a duplicate. |
 | Live work pending in one stream's mailbox | 256 addresses, 64 patches, 16 KiB | One reset frame. |
 | A channel value, a patch | 16 KiB and 16 deep, 4 KiB | The server refuses it. |
-| Receipt header | 4 KiB | The receipt says `{"r":1}` and the writer re-reads everything. |
+| Receipt header | 4 KiB, counted after every non-ASCII character becomes a `\u` escape | The receipt says `{"r":1}` and the writer re-reads everything. |
 | Sync and mutation body | 64 KiB | 413 |
 | Bump window, `framework.WithLiveWindow` | 25 ms, growing to 200 ms while bumps keep coming | A bump waits out the rest of the window since the last frame. One that comes later goes out at once, and a gap of 400 ms resets the window to 25 ms. |
 
@@ -693,6 +754,59 @@ rendered on one replica syncs on any other; set `GOFASTR_SECRET` on every
 replica. Without a secret a single replica uses a per-boot key, and a
 restart makes open pages re-read from scratch.
 
+## Security
+
+The join is the one gate. A stream, a region render, a sync and a write's
+receipt each run it as the viewer before they hand over anything about an
+address. A refused address, an unknown one and one whose join failed look
+the same on the wire.
+
+The answers look the same, but the time they take does not. An address
+that matches no channel pattern is refused without a join, while one that
+matches runs its join, which usually reads the database. So a caller who
+times many stream or sync requests can learn which channel patterns
+exist. A value address on a channel without `Values` is refused just as
+fast, and a held record of an entity no field renders is answered `lost`
+with no read. Keep secrets out of channel patterns and entity names, and
+put a [rate limit](rate-limit.md) in front of `/__gofastr/sse` and
+`/__gofastr/live` if this probing matters to you.
+
+The sync answers `lost`, not an error, for a held record of an unknown
+entity or with an id the entity's key cannot hold, so its status says
+nothing about your schema. The mutation endpoint answers 404 for a name
+no mutation has and 400 or 415 for a bad request to one that exists.
+Mutation names are not secret: every page that renders an `Option` puts
+its name in the button's `formaction`.
+
+A write's receipt runs the writer's join after the commit, once for each
+address the write's commits hit, at most 64 joins in 2 seconds. A writer
+whose join refuses an address gets no entry for it, so a write cannot be
+used to probe which records sit on channels the writer cannot join.
+
+One sync renders each region once for one name and params, and stops
+after 5 seconds, so a body that lists one region 256 times costs one
+render.
+
+A stream's admission stops running joins once its 2 seconds are up or
+the client hangs up. Before a stream takes a seat, the addresses it asks
+for are charged to its client, the signed-in user or else the caller's
+address: 2048 joins at once, then 256 a second. A client past that gets
+429 and the page reconnects later. One page with many regions stays far
+below it.
+
+The background recheck has a budget per tenant and, inside it, per
+signed-in user, with one small share for all anonymous streams of a
+tenant. One user, or a crowd of anonymous streams, cannot use up the
+rechecks of another user or another tenant, and a stream the budget put
+off goes first the next minute. `Recheck`, `Channel.Recheck` and
+`RecheckOn` never wait for this budget, and a commit big enough to reset
+its tenant still runs them first.
+
+A join runs on each stream's own request context, and no answer is shared
+between streams, not even two of one user's. So a join may depend on the
+request's session, such as a token's scopes or a step-up the session
+passed, and not only on the user id.
+
 ## Common mistakes
 
 - **Reading with the unscoped handler in a region or a join.** Read
@@ -710,8 +824,8 @@ restart makes open pages re-read from scratch.
   CSRF field.
 - **Treating signed params as authorized.** A client cannot change
   them, but it can replay a descriptor from a page it kept. The joins run
-  before every sync render; check anything the params name that no
-  channel covers.
+  before every render, the first one in the page included; check
+  anything the params name that no channel covers.
 - **Trusting a mutation to check write access.** A mutation runs as the
   caller, but nothing runs `Access.Update` for it. Read the record through
   the caller's Reader and check the write yourself, as the example does.

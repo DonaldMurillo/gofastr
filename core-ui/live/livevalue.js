@@ -16,17 +16,21 @@
   // v: carries a value, d: dirty}. feeds: per slice {a, k, el}.
   const S = new Map(), feeds = new Map(), seen = new WeakSet();
   const bad = (k) => k == '__proto__' || k == 'constructor' || k == 'prototype';
-  // merge is RFC 7396 on a copy: null deletes, an object merges, any
-  // other value replaces. A key that could reach a prototype, or nesting
-  // past 16, refuses the whole patch.
-  const merge = (t, p, d) => {
+  // shape throws on a value holding a key that could reach a prototype,
+  // or nested past 16, in objects and arrays alike, as the server's
+  // check does; safe says whether v passes.
+  const shape = (v, d) => {
     if (d > 16) throw 0;
+    if (v && typeof v == 'object') for (const k of Object.keys(v)) { if (bad(k)) throw 0; shape(v[k], d + 1); }
+    return v;
+  };
+  const safe = (v) => { try { return shape(v, 0), 1; } catch {} };
+  // merge is RFC 7396 on a copy: null deletes, an object merges, any
+  // other value replaces. The patch passed shape first, whole.
+  const merge = (t, p) => {
     if (!p || typeof p != 'object' || Array.isArray(p)) return p;
     const nx = new Map(t && typeof t == 'object' && !Array.isArray(t) ? Object.entries(t) : []);
-    for (const [k, v] of Object.entries(p)) {
-      if (bad(k)) throw 0;
-      if (v === null) nx.delete(k); else nx.set(k, merge(nx.get(k), v, d + 1));
-    }
+    for (const [k, v] of Object.entries(p)) if (v === null) nx.delete(k); else nx.set(k, merge(nx.get(k), v));
     return Object.fromEntries(nx);
   };
   const st = (a) => S.get(a) || S.set(a, { r: null, o: null, n: 0, v: false, d: false }).get(a);
@@ -37,7 +41,16 @@
   };
   const dirt = (a) => { const s = S.get(a); if (s?.v) { s.d = true; L.want(); } };
 
-  function scan(root) {
+  // prune forgets the feeds that left the page, and the values no feed reads.
+  const prune = () => {
+    for (const [name, f] of feeds) if (!f.el.isConnected) feeds.delete(name);
+    for (const a of S.keys()) if (![...feeds.values()].some((f) => f.a == a)) S.delete(a);
+  };
+
+  // scan takes the feeds content brought. One new to the page since a
+  // stream was admitted reads its value once, unless a region swap just
+  // rendered it (fresh).
+  function scan(root, fresh) {
     for (const [name, f] of feeds) if (!f.el.isConnected) feeds.delete(name);
     for (const el of [...(root.matches?.('[' + FD + ']') ? [root] : []), ...(root.querySelectorAll?.('[' + FD + ']') || [])]) {
       if (seen.has(el)) continue;
@@ -45,12 +58,13 @@
       let f;
       try { f = JSON.parse(el.getAttribute(FD)); } catch { continue; }
       const s = st(f.a), r = BigInt(f.v || 0), old = feeds.get(f.s);
-      if (f.o) { s.v = true; if (s.r == null || r >= s.r) { s.o = f.o; s.r = r; } }
+      if (f.o) { s.v = true; if (safe(f.o) && (s.r == null || r >= s.r)) { s.o = f.o; s.r = r; } }
       feeds.set(f.s, { a: f.a, k: f.k, el });
       // A slice fed from a new address starts from that address's value.
       if (old?.a != f.a) pub(f.a);
+      if (!fresh && L.rd()) dirt(f.a);
     }
-    for (const a of S.keys()) if (![...feeds.values()].some((f) => f.a == a)) S.delete(a);
+    prune();
   }
 
   NS._liveV = {
@@ -59,7 +73,7 @@
       const s = S.get(a);
       if (!s) return;
       try {
-        if (s.r != null && s.o && BigInt(pv) == s.r) { s.o = merge(s.o, p, 0); s.r = BigInt(v); pub(a); return; }
+        if (s.r != null && s.o && BigInt(pv) == s.r) { s.o = merge(s.o, shape(p, 0)); s.r = BigInt(v); pub(a); return; }
         if (s.r != null && BigInt(v) <= s.r) return;
       } catch {}
       dirt(a);
@@ -78,17 +92,21 @@
       if (s) { s.o = s.r = null; pub(a); }
     },
     all() { for (const a of S.keys()) dirt(a); },
+    // want takes at most 64 values to read; more says some wait for
+    // the next sync.
     want() {
+      prune();
       const out = [];
-      for (const [a, s] of S) if (s.d && out.length < 64) { s.d = false; out.push(a); }
+      for (const [a, s] of S) if (s.d) { if (out.length < 64) { s.d = false; out.push(a); } else out.more = 1; }
       return out;
     },
     again(list) { for (const a of list) dirt(a); },
-    // take applies a sync's values while ok(a) says no clear raced it.
+    // take applies a sync's values while ok(a) says no clear raced it;
+    // a value of a bad shape applies none of it.
     take(d, ok) {
       for (const [a, x] of Object.entries(d.values || {})) {
         const s = S.get(a);
-        if (!s || !ok(a)) continue;
+        if (!s || !ok(a) || !safe(x.o)) continue;
         const r = BigInt(x.v);
         if (s.r == null || r >= s.r) { s.o = x.o; s.r = r; pub(a); }
       }

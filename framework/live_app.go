@@ -75,13 +75,18 @@ func (a *App) buildLive() {
 
 // activateLive serves the live endpoints and tracks the streams of every
 // mounted UI host from the next request on, when every host is mounted.
+// Its middleware runs innermost, inside every App.Use middleware added
+// before or after it, so the receipt reads the viewer and tenant the
+// handler commits under.
 func (a *App) activateLive() {
 	h := a.live.hub
-	a.router.Use(func(next http.Handler) http.Handler {
+	a.router.UseInner(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			a.live.attach.Do(a.attachLive)
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
-				next.ServeHTTP(w, r)
+				// A page load writes nothing, so its regions share one
+				// join answer per address.
+				next.ServeHTTP(w, r.WithContext(livehub.WithJoinMemo(r.Context())))
 				return
 			}
 			rc, ok := livehub.NewReceipt(r.Context(), r.Header.Get(livehub.WantHeader))
