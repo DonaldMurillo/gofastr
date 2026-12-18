@@ -30,10 +30,10 @@ func TestWriteEntitiesGoTeachesPublicEscapeHatch(t *testing.T) {
 	}
 	body := string(src)
 	for _, want := range []string{
-		"Public: true",      // the concrete opt-out, verbatim as it compiles
-		"session",           // why the 401 happens
-		"battery/auth",      // the production path
-		"gofastr docs auth", // where the full story lives
+		"Public: true",                     // the concrete opt-out, verbatim as it compiles
+		"session",                          // why the 401 happens
+		"battery/auth",                     // the production path
+		"gofastr docs entity-declarations", // where the Public opt-out is documented
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("scaffolded entities.go missing %q — a newcomer's first CRUD call 401s with no path out:\n%s", want, body)

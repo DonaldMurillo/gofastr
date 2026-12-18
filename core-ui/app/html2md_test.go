@@ -505,3 +505,28 @@ func TestHTML2MD_OneLineCodeBlockIsFenced(t *testing.T) {
 		}
 	}
 }
+
+// A decoded &lt; that opens no tag once read as one, swallowing the page to the next >.
+func TestHTML2MD_DecodedLTKeepsRestOfPage(t *testing.T) {
+	tests := []struct {
+		name, html, want string
+	}{
+		{"lt space", "<p>or indeterminate (<code>Value</code> &lt; 0)</p><h3>Next section</h3><p>Body</p>",
+			"or indeterminate (`Value` < 0)\n\n### Next section\n\nBody"},
+		{"lt eq", "<p>when &lt;= 0, and Value &gt;= 0 is clamped</p><p>After</p>",
+			"when <= 0, and Value >= 0 is clamped\n\nAfter"},
+		{"lt digit", "<p>&lt;0-based index&gt; and &lt;1..Max&gt;</p><h2>Tail</h2>",
+			"<0-based index> and <1..Max>\n\n## Tail"},
+		{"numeric refs", "<p>a &#60; b &#x3e; c</p><p><em>kept</em></p>",
+			"a < b > c\n\n*kept*"},
+		{"tags mixed", "<div><p>x &lt; <strong>y</strong> &gt; z</p><span>&lt;b&gt;w</span></div>",
+			"x < **y** \\> z\n&lt;b>w"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := htmlToMarkdown(tt.html); got != tt.want {
+				t.Errorf("htmlToMarkdown(%q)\n got %q\nwant %q", tt.html, got, tt.want)
+			}
+		})
+	}
+}

@@ -16,7 +16,7 @@ mgr := auth.New(auth.AuthConfig{
     SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
     UserStore:    auth.NewEntityUserStore(db, "auth_users"),
 })
-app.Use(auth.CSRF(auth.WithCSRFCookieSecure(isProd())))
+app.Use(auth.CSRF(auth.WithCSRFCookieSecure(isProd()), auth.WithCSRFAuthRoutes(mgr)))
 app.Use(auth.SessionMiddleware(mgr))
 ```
 

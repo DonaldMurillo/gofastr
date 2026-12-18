@@ -60,7 +60,7 @@ Most web stacks make you choose between a build-time JS/CSS bundler (Vite, Next,
 Because GoFastr renders UI from typed Go components (`core-ui/` and `framework/ui/`), each component registers its own scoped CSS and small JavaScript behavior module right beside its Go code. By the time the server renders a page, it knows every control on that page:
 
 1. **Runtime tree shaking with zero bundler.**
-   On first load, the server scans the rendered HTML and ships only the scoped CSS used on that page (combining active component CSS into one content-hashed stylesheet, or inlining it into `<head>` when it fits the 16 KiB compressed first-paint budget with CSP SHA-256 hashes). Static pages load only the shared browser core (~18 KB gzipped, size-budgeted in CI) and zero optional behavior modules.
+   On first load, the server scans the rendered HTML and ships only the scoped CSS used on that page (combining active component CSS into one content-hashed stylesheet, or inlining it into `<head>` when it fits the 16 KiB compressed first-paint budget with CSP SHA-256 hashes). Pages without interactive controls load only the shared browser core (~18 KB gzipped, size-budgeted in CI) and zero optional behavior modules.
 2. **Progressive hydration and delta navigation.**
    The shared JavaScript core scans HTML markers (`data-cui-*` / `data-hui-*`), loads only the behavior modules the current page uses, and reuses modules already in memory across navigations. On a live GoFastr server, clicking a link fetches only the changing regions plus any missing CSS or JS deltas; a static export fetches full HTML files while keeping loaded behavior modules in memory.
 3. **Shared layouts with `Layout` and `RouteArea`.**
@@ -91,7 +91,7 @@ shell := app.NewLayout("shell", app.LayoutSpec{
 })
 ```
 
-Read [Hydration and navigation](framework/docs/content/browser-runtime.md), [layouts](framework/docs/content/layouts.md), [reactivity](framework/docs/content/reactivity.md), [runtime contract](framework/docs/content/runtime-contract.md), [static export](framework/docs/content/static-export.md), and [how GoFastr compares to PocketBase, Encore, Wasp, and hand-rolled Go](framework/docs/content/comparison.md).
+Read [Hydration and navigation](framework/docs/content/browser-runtime.md), [layouts](framework/docs/content/layouts.md), [reactivity](framework/docs/content/reactivity.md), [runtime contract](framework/docs/content/runtime-contract.md), [static export](framework/docs/content/static-export.md), and [how GoFastr compares to Next.js, HTMX, PocketBase, Encore, Wasp, and hand-rolled Go](framework/docs/content/comparison.md).
 
 ## Start at any layer, own the Go
 

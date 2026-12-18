@@ -63,6 +63,8 @@ var (
 	mdCellEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `|`, `\|`)
 
 	headingRes [7]*regexp.Regexp // index 1-6 used
+
+	angleParker = strings.NewReplacer("<", parkedLT, ">", parkedGT)
 )
 
 const (
@@ -101,7 +103,7 @@ func htmlToMarkdown(h string) string {
 	s = reCode.ReplaceAllStringFunc(s, func(string) string {
 		content := inlineCode[inlineIndex]
 		inlineIndex++
-		return mdCodeSpan(strings.NewReplacer("<", parkedLT, ">", parkedGT).Replace(content))
+		return mdCodeSpan(angleParker.Replace(content))
 	})
 
 	for i := 6; i >= 1; i-- {
@@ -535,7 +537,7 @@ func mdTableCellHTML(cellHTML string, fences []fencedBlock) string {
 			return ""
 		}
 		code := strings.ReplaceAll(textWS.Replace(strings.TrimRight(fences[idx].code, "\r\n")), "|", `\|`)
-		return park(strings.NewReplacer("<", parkedLT, ">", parkedGT).Replace(mdCodeSpan(code)))
+		return park(angleParker.Replace(mdCodeSpan(code)))
 	})
 	text := func(v string) string {
 		return strings.ReplaceAll(mdLinkText(stripTags(reBR.ReplaceAllString(v, " "))), "|", `\|`)
@@ -677,7 +679,7 @@ func decodeTextNode(t string) string {
 	}
 	d = textWS.Replace(d)
 	head, rest := escapeLeadingSplit(d)
-	return head + rest
+	return angleParker.Replace(head + rest)
 }
 
 func decodeAroundFenceSlots(t string) string {
