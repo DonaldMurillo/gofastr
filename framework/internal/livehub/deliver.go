@@ -91,6 +91,14 @@ func (h *Hub) deliver(commit string, groups []*group) {
 func (h *Hub) deliverGroup(commit string, g *group) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// A reset keeps the explicit checks staged with it: they run outside
+	// the tick budget, the reset inside it.
+	switch {
+	case g.Check != nil && g.A:
+		h.checkEveryStreamLocked(liveseam.ThenRecheck)
+	case g.Check != nil:
+		h.checkLocked(g.T, g.Check)
+	}
 	switch {
 	case g.R && g.A:
 		h.checkEveryStreamLocked(liveseam.ThenReset)
@@ -98,9 +106,6 @@ func (h *Hub) deliverGroup(commit string, g *group) {
 	case g.R:
 		h.checkTenantLocked(g.T, liveseam.ThenReset)
 		return
-	}
-	if g.Check != nil {
-		h.checkLocked(g.T, g.Check)
 	}
 	hits := h.hitsLocked(g)
 	for _, addr := range hits.order {
@@ -296,7 +301,6 @@ func (h *Hub) bumpLocked(tnt string, b liveseam.Bump, to []string) {
 // checkLocked asks the streams a check names to rerun their joins; an
 // admission it races runs its joins again.
 func (h *Hub) checkLocked(tnt string, c *wireCheck) {
-	h.ticks.forget()
 	if c.All {
 		h.checkTenantLocked(tnt, liveseam.ThenRecheck)
 		return
@@ -339,7 +343,6 @@ func (h *Hub) checkAddrsLocked(tnt string, addrs []string) {
 // checkTenantLocked asks every stream of tnt to rerun its joins, then
 // send then's frame.
 func (h *Hub) checkTenantLocked(tnt string, then liveseam.Then) {
-	h.ticks.forget()
 	for s := range h.tenants[tnt] {
 		if s.admitting != nil {
 			s.dirty++
@@ -358,7 +361,6 @@ func (h *Hub) checkEveryStream(then liveseam.Then) {
 }
 
 func (h *Hub) checkEveryStreamLocked(then liveseam.Then) {
-	h.ticks.forget()
 	for s := range h.streams {
 		if s.admitting != nil {
 			s.dirty++

@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -25,9 +24,6 @@ const (
 	admitDeadline  = 2 * time.Second
 	recheckWait    = 2 * time.Second
 	admitTries     = 3
-	tickWindow     = 60 * time.Second
-	tickBudgetMax  = 256  // join calls the periodic recheck may make per window on one replica
-	tickCacheMax   = 4096 // (tenant, user, address) answers one window shares
 )
 
 var errJoinQuery = errors.New("live: malformed j parameter")
@@ -86,7 +82,8 @@ type readyFrame struct {
 // viewer's recheck wakeup first, runs each address's join outside every
 // lock under one deadline, and installs the approved memberships at once
 // unless a check for the viewer or an address raced the joins, in which
-// case it runs them again, and past admitTries denies them all. Unknown,
+// case it runs them again, and past admitTries denies them all. It runs
+// no join once ctx ends and none again for a stream that closed. Unknown,
 // failed and denied addresses all come back in denied.
 func (h *Hub) Admit(ctx context.Context, q url.Values, mb liveseam.Mailbox) (liveseam.Conn, string) {
 	addrs, _ := decodeJoin(q.Get(JoinParam))
@@ -104,7 +101,7 @@ func (h *Hub) Admit(ctx context.Context, q url.Values, mb liveseam.Mailbox) (liv
 	return s, string(raw)
 }
 
-func (h *Hub) admit(ctx context.Context, s *stream, addrs []string) (denied []string) {
+func (h *Hub) admit(ctx context.Context, s *stream, addrs []string) []string {
 	if len(addrs) == 0 {
 		return nil
 	}
@@ -124,22 +121,13 @@ func (h *Hub) admit(ctx context.Context, s *stream, addrs []string) (denied []st
 		h.mu.Lock()
 		start := s.dirty
 		h.mu.Unlock()
-		approved := map[string]*membership{}
-		denied = denied[:0]
-		for _, a := range addrs {
-			ch, p, ok := h.channelFor(a)
-			aud := ""
-			if ok {
-				aud = h.join(ctx, ch, p)
-			}
-			if aud == "" {
-				denied = append(denied, a)
-				continue
-			}
-			approved[a] = &membership{ch: ch, params: p, audience: aud}
-		}
+		approved, denied := h.joinAll(ctx, addrs)
 		h.mu.Lock()
-		if s.dirty != start || s.closed {
+		if s.closed {
+			h.mu.Unlock()
+			return addrs
+		}
+		if s.dirty != start {
 			h.mu.Unlock()
 			continue
 		}
@@ -151,6 +139,29 @@ func (h *Hub) admit(ctx context.Context, s *stream, addrs []string) (denied []st
 		return denied
 	}
 	return addrs
+}
+
+// joinAll runs the join of each address as the viewer on ctx and stops
+// once ctx ends, denying the addresses it did not reach.
+func (h *Hub) joinAll(ctx context.Context, addrs []string) (map[string]*membership, []string) {
+	approved := map[string]*membership{}
+	var denied []string
+	for i, a := range addrs {
+		if ctx.Err() != nil {
+			return approved, append(denied, addrs[i:]...)
+		}
+		ch, p, ok := h.channelFor(a)
+		aud := ""
+		if ok {
+			aud = h.join(ctx, ch, p)
+		}
+		if aud == "" {
+			denied = append(denied, a)
+			continue
+		}
+		approved[a] = &membership{ch: ch, params: p, audience: aud}
+	}
+	return approved, denied
 }
 
 // installLocked installs approved on s and ends its admission in the same
@@ -194,10 +205,9 @@ func nonNil(s []string) []string {
 // when nil, as the viewer on ctx under recheckWait, and drops each one
 // now denied or given another audience: the page gets a clear for it,
 // and for a new audience a recheck frame, so it joins again under the
-// new label on a new stream. A periodic check (tick) shares answers per
-// (tenant, user, address) across the window and stays inside the
-// replica's join budget; it reports false, checking nothing, when the
-// budget is spent.
+// new label on a new stream. A periodic or reset check (tick) spends the
+// stream's share of the tick budget; it reports false, checking nothing,
+// when the share is spent. An explicit check spends none.
 func (s *stream) Recheck(ctx context.Context, addrs []string, tick bool) bool {
 	h := s.h
 	h.mu.Lock()
@@ -210,12 +220,14 @@ func (s *stream) Recheck(ctx context.Context, addrs []string, tick bool) bool {
 	if len(list) == 0 {
 		return true
 	}
-	if tick && !s.tickAnswers(list) {
+	if tick && !h.ticks.take(h.now(), s, len(list)) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, recheckWait)
 	defer cancel()
-	s.runRecheckJoins(ctx, list, tick)
+	for _, c := range list {
+		c.aud = h.join(ctx, c.m.ch, c.m.params)
+	}
 	h.mu.Lock()
 	cleared, relabeled := s.dropChangedLocked(list)
 	h.mu.Unlock()
@@ -237,7 +249,6 @@ type recheckItem struct {
 	addr string
 	m    *membership
 	aud  string
-	done bool
 }
 
 // recheckListLocked lists the stream's memberships in addrs, every one
@@ -250,36 +261,6 @@ func (s *stream) recheckListLocked(addrs []string) []*recheckItem {
 		}
 	}
 	return list
-}
-
-// tickAnswers fills each item the tick cache answers and spends the
-// budget for the rest, false when the budget is spent.
-func (s *stream) tickAnswers(list []*recheckItem) bool {
-	h := s.h
-	need := 0
-	for _, c := range list {
-		if aud, ok := h.ticks.cached(h.now(), s.tenant, s.user, c.addr); ok {
-			c.aud, c.done = aud, true
-		} else {
-			need++
-		}
-	}
-	return h.ticks.take(h.now(), need)
-}
-
-// runRecheckJoins runs the join of each item no cached answer settled,
-// storing a tick's answers in the cache.
-func (s *stream) runRecheckJoins(ctx context.Context, list []*recheckItem, tick bool) {
-	h := s.h
-	for _, c := range list {
-		if c.done {
-			continue
-		}
-		c.aud = h.join(ctx, c.m.ch, c.m.params)
-		if tick {
-			h.ticks.store(h.now(), s.tenant, s.user, c.addr, c.aud)
-		}
-	}
 }
 
 // dropChangedLocked drops each still-held membership whose audience
@@ -295,70 +276,4 @@ func (s *stream) dropChangedLocked(list []*recheckItem) (cleared []string, relab
 		relabeled = relabeled || c.aud != ""
 	}
 	return cleared, relabeled
-}
-
-// tickBudget is the periodic recheck's share of join calls per window on
-// one replica, and the answers it shares within the window.
-type tickBudget struct {
-	mu    sync.Mutex
-	start time.Time
-	spent int
-	cache map[tickKey]string
-}
-
-type tickKey struct{ tenant, user, addr string }
-
-func (b *tickBudget) roll(now time.Time) {
-	if now.Sub(b.start) >= tickWindow || now.Before(b.start) {
-		b.start, b.spent, b.cache = now, 0, nil
-	}
-}
-
-// cached is an answer the window already holds. Anonymous viewers share
-// none: two anonymous streams may be two people.
-func (b *tickBudget) cached(now time.Time, tnt, user, addr string) (string, bool) {
-	if user == "" {
-		return "", false
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.roll(now)
-	aud, ok := b.cache[tickKey{tnt, user, addr}]
-	return aud, ok
-}
-
-// take spends n join calls, false when the window has fewer left.
-func (b *tickBudget) take(now time.Time, n int) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.roll(now)
-	if b.spent+n > tickBudgetMax {
-		return false
-	}
-	b.spent += n
-	return true
-}
-
-func (b *tickBudget) store(now time.Time, tnt, user, addr, aud string) {
-	if user == "" {
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.roll(now)
-	if b.cache == nil {
-		b.cache = map[tickKey]string{}
-	}
-	if len(b.cache) >= tickCacheMax {
-		return
-	}
-	b.cache[tickKey{tnt, user, addr}] = aud
-}
-
-// forget drops every shared answer: a check was asked for, so an answer
-// from before it may be stale.
-func (b *tickBudget) forget() {
-	b.mu.Lock()
-	b.cache = nil
-	b.mu.Unlock()
 }

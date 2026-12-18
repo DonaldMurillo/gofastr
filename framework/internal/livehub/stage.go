@@ -350,13 +350,16 @@ func (b *batch) growLocked(n int) {
 		}
 	}
 	all := &group{R: true, A: true}
+	if slices.ContainsFunc(b.groups, func(g *group) bool { return g.Check != nil }) {
+		all.Check = &wireCheck{All: true}
+	}
 	b.groups, b.specific, b.size = []*group{all}, 0, groupSize(all)
 }
 
 // groupSize is the bytes g takes in the envelope while it names nothing
-// but its tenant and flags.
+// but its tenant, its flags and its checks.
 func groupSize(g *group) int {
-	n := jsonLen(g.T) + len(`{"t":},`)
+	n := jsonLen(g.T) + len(`{"t":},`) + checkSize(g.Check)
 	if g.R {
 		n += len(`,"r":true`)
 	}
@@ -364,6 +367,14 @@ func groupSize(g *group) int {
 		n += len(`,"a":true`)
 	}
 	return n
+}
+
+func checkSize(c *wireCheck) int {
+	if c == nil {
+		return 0
+	}
+	raw, _ := json.Marshal(c)
+	return len(raw) + len(`,"check":`)
 }
 
 func jsonLen(s string) int {
@@ -374,9 +385,11 @@ func jsonLen(s string) int {
 func (b *batch) addLocked(it staged) {
 	g := b.groupLocked(it.tenant)
 	if g.R {
+		b.keepCheckLocked(g, it.check)
 		return
 	}
 	if b.growLocked(it.size()); g.R {
+		b.keepCheckLocked(b.groupLocked(it.tenant), it.check)
 		return
 	}
 	switch {
@@ -438,10 +451,24 @@ func (b *batch) widenLocked(g *group, entity string) {
 }
 
 // resetLocked makes g reset its tenant, or every tenant: it sends
-// nothing else.
+// nothing else but the checks staged on it.
 func (b *batch) resetLocked(g *group) {
 	b.specific -= len(g.C)
-	*g = group{T: g.T, R: true, A: g.A}
+	*g = group{T: g.T, R: true, A: g.A, Check: g.Check}
+}
+
+// keepCheckLocked stages check c on g, a reset: the one reset of every
+// tenant keeps it as a check of every stream.
+func (b *batch) keepCheckLocked(g *group, c *wireCheck) {
+	if c == nil {
+		return
+	}
+	if g.A {
+		c = &wireCheck{All: true}
+	}
+	before := checkSize(g.Check)
+	mergeCheck(g, c)
+	b.growLocked(checkSize(g.Check) - before)
 }
 
 // drain empties the batch; into, when set, receives every later change.
@@ -477,6 +504,7 @@ func (b *batch) absorb(groups []*group, receipts []*Receipt) bool {
 		g := b.groupLocked(sg.T)
 		if sg.R {
 			b.resetLocked(g)
+			b.keepCheckLocked(b.groupLocked(sg.T), sg.Check)
 			continue
 		}
 		for _, e := range sg.W {

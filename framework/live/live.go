@@ -60,8 +60,11 @@ type Channel struct {
 // runs as the viewer and returns the audience the viewer gets. Deny, or
 // any non-nil error, refuses. join runs when a page joins, on every
 // recheck, and before every region render (the first one in the page
-// included), Feed or value read. Invalid,
-// duplicate or overlapping patterns panic.
+// included), Feed or value read. Each stream's recheck runs join on that
+// stream's own request context and shares no answer with another stream,
+// so join may depend on the request's session (a token's scopes, a
+// step-up), not only on the user id. Invalid, duplicate or overlapping
+// patterns panic.
 func (l *Live) Channel(pattern string, join func(ctx context.Context, p Params) (Audience, error)) *Channel {
 	if join == nil {
 		panic("live: channel " + pattern + " needs a join function")
