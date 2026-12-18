@@ -13,9 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/wire"
 )
 
-// OpCost is what one operation costs the server when it runs alone, with
-// the 100 clients connected and idle (so a write still fans out to its
-// audience). The first call is reported apart from the rest.
+// OpCost is one operation run alone, with every client connected and idle.
 type OpCost struct {
 	Name               string  `json:"name"`
 	N                  int     `json:"n"`
@@ -38,13 +36,11 @@ type OpCost struct {
 	Latency            Dist    `json:"latency_ms"`
 }
 
-// op is one operation; fn returns the status and the response size.
 type op struct {
 	name string
 	fn   func(i int) (int, int, error)
 }
 
-// opClient runs every operation as one user.
 type opClient struct {
 	ctx    context.Context
 	c      *client
@@ -61,8 +57,6 @@ func (o *opClient) get(path string) func(int) (int, int, error) {
 	return func(int) (int, int, error) { return o.call("GET", path, nil) }
 }
 
-// mutate changes one field of the user's issue at the version it shows,
-// and shows the row the server answers with.
 func (o *opClient) mutate(field, value string) (int, int, error) {
 	o.c.mu.Lock()
 	version := o.c.rows[o.issue].Version
@@ -99,8 +93,6 @@ func (o *opClient) ops() []op {
 		{"stats", o.get("/__bench/stats")},
 		{"page_load", o.loadPage},
 		{"mutate_priority", func(i int) (int, int, error) { return o.mutate("priority", fixture.Priorities[i%4]) }},
-		// Every call flips the blocker between open and done, so its
-		// dependents' rows change and are pushed too.
 		{"mutate_status_with_dependents", func(i int) (int, int, error) { return o.mutate("status", []string{"done", "todo"}[i%2]) }},
 		{"list_query_blocked", o.get(list + "blocked")},
 		{"list_query_priority", o.get(list + "priority")},
@@ -114,9 +106,7 @@ func (o *opClient) ops() []op {
 	}
 }
 
-// runOps measures each operation in turn. The stats read between calls
-// allocates on the server too; its cost (one call, measured first as
-// "stats") is in every other line's allocation figure.
+// runOps: the stats read between calls is in every line's allocations.
 func (r *run) runOps(ctx context.Context) {
 	reps := max(r.o.OpsReps, 2)
 	o := &opClient{ctx: ctx, c: r.clients[0], issue: fixture.WriterIssue(r.clients[0].user), docRev: 1}
@@ -140,8 +130,6 @@ func (r *run) runOps(ctx context.Context) {
 		"statements count database/sql driver calls (Query + Exec, prepared or not); prepares count driver-level statement prepares")
 }
 
-// measureOp calls op reps times. The first call is counted on its own; the
-// rest are averaged between two stats reads.
 func (r *run) measureOp(ctx context.Context, op op, reps int) (OpCost, error) {
 	cost := OpCost{Name: op.name, N: reps}
 	before, err := r.sut.stats(ctx)
@@ -164,7 +152,6 @@ func (r *run) measureOp(ctx context.Context, op op, reps int) (OpCost, error) {
 			continue
 		}
 		cost.LatencyFirstMs = float64(d.Microseconds()) / 1e3
-		// The stats read itself is one request with no statements.
 		s, err := r.sut.stats(ctx)
 		if err != nil {
 			return cost, err
@@ -172,8 +159,7 @@ func (r *run) measureOp(ctx context.Context, op op, reps int) (OpCost, error) {
 		cost.StatementsFirst = diff(before.DB.Queries+before.DB.Execs, s.DB.Queries+s.DB.Execs)
 		before = s
 	}
-	// Let the last write's fan-out finish before reading counters: a live
-	// bump can wait out a 400 ms batch window before its readers sync.
+	// A live bump can wait out a 400 ms batch window.
 	time.Sleep(800 * time.Millisecond)
 	after, err := r.sut.stats(ctx)
 	if err != nil {
@@ -191,8 +177,6 @@ func (r *run) opError(name string, code int, err error) {
 	}
 }
 
-// perOp fills the averages over n calls from the counters before and
-// after them.
 func (cost *OpCost) perOp(before, after wire.Stats, n int) {
 	per := func(a, b uint64) float64 { return float64(diff(a, b)) / float64(n) }
 	cost.StatementsPerOp = per(before.DB.Queries+before.DB.Execs, after.DB.Queries+after.DB.Execs)

@@ -21,9 +21,8 @@ type Result struct {
 	Delivery string   `json:"delivery"`
 	Status   string   `json:"status"` // ok, failed, pending
 	Errors   []string `json:"errors,omitempty"`
-	// Violations are correctness failures: any one fails the scenario.
-	Violations []string `json:"violations,omitempty"`
-	// Warnings are findings that do not fail it on their own.
+	// Violations fail the scenario; Warnings do not on their own.
+	Violations   []string        `json:"violations,omitempty"`
 	Warnings     []string        `json:"warnings,omitempty"`
 	Notes        []string        `json:"notes,omitempty"`
 	Limits       Limits          `json:"limits"`
@@ -44,7 +43,6 @@ type Result struct {
 	ClientErrors []string        `json:"client_errors,omitempty"`
 }
 
-// Dist is a latency distribution in milliseconds.
 type Dist struct {
 	N    int     `json:"n"`
 	Mean float64 `json:"mean"`
@@ -69,7 +67,6 @@ func dist(ds []time.Duration) Dist {
 	return Dist{N: len(s), Mean: ms(sum / time.Duration(len(s))), P50: pct(50), P95: pct(95), P99: pct(99), Max: ms(s[len(s)-1])}
 }
 
-// Server is the SUT's resource use over the steady window.
 type Server struct {
 	GOMAXPROCS      int     `json:"gomaxprocs"`
 	GOMEMLIMIT      int64   `json:"gomemlimit"`
@@ -90,8 +87,7 @@ type Server struct {
 	GCPauseMaxUs    float64 `json:"gc_pause_max_us"`
 }
 
-// DBResult counts statements from the start of the steady window to the
-// end of the drain, so the window's writes are counted whole.
+// DBResult counts from the window's start to the drain's end.
 type DBResult struct {
 	Queries            uint64  `json:"queries"`
 	Execs              uint64  `json:"execs"`
@@ -111,13 +107,10 @@ type PushResult struct {
 	Dropped         int64   `json:"dropped"`
 	AudienceQueries uint64  `json:"audience_queries"`
 	PushesPerWrite  float64 `json:"pushes_per_write"`
-	// Syncs are live data syncs (POST /__gofastr/live) and the bytes they
-	// answered; zero on a path that pushes rows instead.
-	Syncs         uint64  `json:"live_syncs"`
-	SyncBytes     uint64  `json:"live_sync_bytes"`
-	SyncsPerWrite float64 `json:"live_syncs_per_write"`
-	// SyncMillis is the mean wall time the SUT spent answering one sync.
-	SyncMillis float64 `json:"live_sync_ms"`
+	Syncs           uint64  `json:"live_syncs"`
+	SyncBytes       uint64  `json:"live_sync_bytes"`
+	SyncsPerWrite   float64 `json:"live_syncs_per_write"`
+	SyncMillis      float64 `json:"live_sync_ms"`
 }
 
 type Wire struct {
@@ -127,8 +120,6 @@ type Wire struct {
 	UpPerSecond   float64 `json:"up_bytes_per_s"`
 }
 
-// Deliveries checks every pushed issue row against the writes that caused
-// it. Expected counts each (write, client allowed to see it) pair.
 type Deliveries struct {
 	Expected      int `json:"expected"`
 	Delivered     int `json:"delivered"`
@@ -139,11 +130,8 @@ type Deliveries struct {
 	Unauthorized  int `json:"unauthorized"`
 	Misrouted     int `json:"misrouted"`
 	DependentRows int `json:"dependent_rows"`
-	// Superseded counts the delivered writes the client never saw at
-	// their own version: a later version of the same row arrived first and
-	// stood in for them, timed at its arrival.
-	Superseded int `json:"superseded"`
-	// Doc notices and cursors.
+	// Superseded writes were never seen at their own version.
+	Superseded       int `json:"superseded"`
 	DocExpected      int `json:"doc_expected"`
 	DocDelivered     int `json:"doc_delivered"`
 	DocSuperseded    int `json:"doc_superseded"`
@@ -179,18 +167,14 @@ type Convergence struct {
 	Examples         []string `json:"examples,omitempty"`
 }
 
-// Loadgen is the load generator's own saturation, kept apart from the
-// server's.
 type Loadgen struct {
-	HostCPUs       int     `json:"host_cpus"`
-	CPUCoresAvg    float64 `json:"cpu_cores_avg"`
-	CPUCoresMax    float64 `json:"cpu_cores_max"`
-	PeakRSS        uint64  `json:"peak_rss"`
-	ScheduleLag    Dist    `json:"schedule_lag_ms"`
-	Saturated      bool    `json:"saturated"`
-	SaturationNote string  `json:"saturation_note,omitempty"`
-	// HostBusyCoresAvg is the whole machine's CPU use over the window;
-	// OtherCoresAvg is the part neither the SUT nor the load generator used.
+	HostCPUs         int     `json:"host_cpus"`
+	CPUCoresAvg      float64 `json:"cpu_cores_avg"`
+	CPUCoresMax      float64 `json:"cpu_cores_max"`
+	PeakRSS          uint64  `json:"peak_rss"`
+	ScheduleLag      Dist    `json:"schedule_lag_ms"`
+	Saturated        bool    `json:"saturated"`
+	SaturationNote   string  `json:"saturation_note,omitempty"`
 	HostBusyCoresAvg float64 `json:"host_busy_cores_avg"`
 	OtherCoresAvg    float64 `json:"other_processes_cores_avg"`
 }
@@ -235,7 +219,6 @@ func pauseQuantiles(a, b wire.Histogram) (p50, p99, max float64) {
 	return q(0.5), q(0.99), max
 }
 
-// judge lists what failed and what deserves a note.
 func (r *Result) judge() {
 	v := func(cond bool, format string, args ...any) {
 		if cond {
@@ -284,7 +267,7 @@ func gitCommit() string {
 		return "unknown"
 	}
 	commit := strings.TrimSpace(string(out))
-	// The run writes its own results while it goes, so they do not count.
+	// The run's own results do not count.
 	if st, err := exec.Command("git", "status", "--porcelain", "--", ":(top,exclude)benchmarks/reactive/results").Output(); err == nil && len(bytes.TrimSpace(st)) > 0 {
 		commit += "-dirty"
 	}

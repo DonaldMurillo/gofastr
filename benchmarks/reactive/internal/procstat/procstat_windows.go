@@ -13,7 +13,6 @@ import (
 
 var getProcessMemoryInfo = windows.NewLazySystemDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
 
-// processMemoryCountersEx is PROCESS_MEMORY_COUNTERS_EX.
 type processMemoryCountersEx struct {
 	Size                       uint32
 	PageFaultCount             uint32
@@ -28,7 +27,6 @@ type processMemoryCountersEx struct {
 	PrivateUsage               uintptr
 }
 
-// Of samples the process with this pid.
 func Of(pid int) (Sample, error) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
@@ -38,7 +36,6 @@ func Of(pid int) (Sample, error) {
 	return sample(h)
 }
 
-// Self samples the calling process.
 func Self() (Sample, error) { return sample(windows.CurrentProcess()) }
 
 func sample(h windows.Handle) (Sample, error) {
@@ -62,10 +59,7 @@ func sample(h windows.Handle) (Sample, error) {
 
 type jobLimit struct{ job windows.Handle }
 
-// LimitMemory puts the process in a new Job Object whose per-process
-// committed memory limit is bytes, and reads the limit back to prove the
-// OS holds it. Windows fails any allocation past the limit, which the Go
-// runtime reports as a fatal out-of-memory error.
+// LimitMemory reads the Job Object limit back to prove the OS holds it.
 func LimitMemory(pid int, bytes uint64) (Limit, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
@@ -118,7 +112,6 @@ func (l *jobLimit) Close() error { return windows.CloseHandle(l.job) }
 
 var globalMemoryStatusEx = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
 
-// CPUModel names the host processor.
 func CPUModel() string {
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `HARDWARE\DESCRIPTION\System\CentralProcessor\0`, registry.QUERY_VALUE)
 	if err != nil {
@@ -132,7 +125,6 @@ func CPUModel() string {
 	return strings.TrimSpace(name)
 }
 
-// TotalMemory is the host's physical memory in bytes.
 func TotalMemory() uint64 {
 	var m struct {
 		Length, MemoryLoad                        uint32
@@ -149,7 +141,7 @@ func TotalMemory() uint64 {
 
 var getSystemTimes = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetSystemTimes")
 
-// System reads the machine's CPU time. Kernel time includes idle time.
+// Kernel time includes idle time.
 func System() (Host, error) {
 	var idle, kernel, user windows.Filetime
 	if ok, _, err := getSystemTimes.Call(uintptr(unsafe.Pointer(&idle)), uintptr(unsafe.Pointer(&kernel)), uintptr(unsafe.Pointer(&user))); ok == 0 {

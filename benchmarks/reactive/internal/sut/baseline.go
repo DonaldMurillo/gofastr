@@ -14,18 +14,8 @@ func init() {
 	RegisterDelivery("baseline", func(env *Env) (Delivery, error) { return &baseline{env: env}, nil })
 }
 
-// baseline is permission-filtered delivery written by hand with the APIs
-// the framework has today, the way the reference app does it:
-//
-//   - after commit, the handler calls in synchronously;
-//   - one hand-written query lists the users who may read the change;
-//   - for each such user, a presence-topic lookup finds the sessions
-//     looking at the screen, and the bus queues the fragment on each;
-//   - every change is pushed whole: nothing is coalesced or deduplicated,
-//     and the bus drops an update when a session's queue (64) is full.
-//
-// App.ProjectEvent cannot do the filtering: it refuses entities whose
-// CRUD routes are not mounted, and these entities are headless.
+// baseline is permission-filtered delivery written by hand with today's
+// APIs: a query lists the readers and each change goes out whole.
 type baseline struct {
 	env   *Env
 	stats struct{ events, pushes, bytes, audience atomic.Uint64 }
@@ -60,10 +50,7 @@ func (b *baseline) push(id, html, sid string) {
 
 func (b *baseline) IssuesChanged(ctx context.Context, c IssueChange) {
 	b.stats.events.Add(1)
-	// Take the sequence before reading: a read that starts after its
-	// sequence was taken sees every commit with a lower sequence, so a
-	// tab that keeps the highest sequence keeps the newest row even when
-	// two writes move the same dependent row at once.
+	// Take the sequence before reading, so the highest sequence is the newest row.
 	seq := b.env.Seq.Add(1)
 	rows, err := b.env.Rows(ctx, c.Affected)
 	if err != nil {
@@ -85,8 +72,6 @@ func (b *baseline) IssuesChanged(ctx context.Context, c IssueChange) {
 	for _, u := range readers {
 		for _, sid := range b.env.Bus.PresenceSessions(ProjectTopic(c.Project, u)) {
 			for i, r := range rows {
-				// The RPC response answers the writer's tab with the row it
-				// wrote; the rows it moved as a side effect still go there.
 				if sid == c.Origin && r.ID == c.Issue {
 					continue
 				}
@@ -171,7 +156,6 @@ func (b *baseline) MembershipChanged(ctx context.Context, c MembershipChange) {
 		for _, sid := range b.env.Bus.PresenceSessions(ProjectTopic(p, c.User)) {
 			b.push(wire.ScreenIsland, frag, sid)
 		}
-		// The project's document screen shares its id.
 		docFrag := string(RenderScreenState("d:"+strconv.Itoa(p), state, seq))
 		for _, sid := range b.env.Bus.PresenceSessions(DocTopic(p, c.User)) {
 			b.push(wire.ScreenIsland, docFrag, sid)

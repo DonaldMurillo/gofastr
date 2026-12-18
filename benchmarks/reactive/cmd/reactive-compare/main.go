@@ -1,8 +1,5 @@
-// Command reactive-compare puts two or more reactive-load runs side by
-// side: one markdown table per scenario, a column per run, and with two
-// runs the second's change against the first.
-//
-//	go run ./benchmarks/reactive/cmd/reactive-compare -o results/COMPARE.md results/baseline results/native
+// Command reactive-compare puts reactive-load runs side by side, a table
+// per scenario.
 package main
 
 import (
@@ -17,16 +14,13 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
-// run is one results directory: its summary and, when the comparison
-// script wrote one, where its SUT was built from.
 type run struct {
 	dir    string
 	sum    load.Summary
 	source string
 }
 
-// metric is one row of a scenario table. num gives a number the change
-// column can compare; text, when set, is shown instead and is not compared.
+// metric: num is compared; text, when set, is shown instead.
 type metric struct {
 	name string
 	num  func(load.ScenarioDigest) float64
@@ -196,8 +190,6 @@ func metricRow(b *strings.Builder, runs []run, scenario string, m metric) {
 	b.WriteString(" |\n")
 }
 
-// change is the second value against the first: a ratio when both are
-// positive, otherwise blank.
 func change(vals []float64) string {
 	if len(vals) != 2 || vals[0] <= 0 || vals[1] < 0 {
 		return ""
@@ -214,8 +206,6 @@ func find(r run, name string) (load.ScenarioDigest, bool) {
 	return load.ScenarioDigest{}, false
 }
 
-// scenarios lists every scenario any run has, in the order they first
-// appear.
 func scenarios(runs []run) []string {
 	var out []string
 	seen := map[string]bool{}

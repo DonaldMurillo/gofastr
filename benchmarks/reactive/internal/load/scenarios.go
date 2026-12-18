@@ -7,59 +7,42 @@ import (
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/fixture"
 )
 
-// Scenario is one workload. Every scenario connects all fixture.Users
-// clients; the fields say what they do once connected.
+// Scenario is one workload; every scenario connects all fixture.Users.
 type Scenario struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 
-	// Writers are users 1..Writers, each changing its own issue at
-	// WriteRate actions per second. Burst fires every writer at the same
-	// instant instead of spreading them over the interval.
+	// Writers are users 1..Writers; Burst fires them at the same instant.
 	Writers   int     `json:"writers"`
 	WriteRate float64 `json:"write_rate"`
 	Burst     bool    `json:"burst,omitempty"`
 
-	// DocClients puts users 61..100 on their project's document screen.
-	// One of them per document is its editor and saves a snapshot at
-	// DocEditRate; every document client posts its caret at CursorRate.
+	// DocClients puts users 61..100 on their document screen.
 	DocClients  bool    `json:"doc_clients,omitempty"`
 	DocEditRate float64 `json:"doc_edit_rate,omitempty"`
 	CursorRate  float64 `json:"cursor_rate,omitempty"`
 
-	// QueryClients are users after the writers that run the relational
-	// list query at QueryRate.
 	QueryClients int     `json:"query_clients,omitempty"`
 	QueryRate    float64 `json:"query_rate,omitempty"`
 
-	// Churn users lose and regain their membership of the team whose
-	// project their screen shows, once per ChurnPeriod.
+	// Churn users lose and regain their membership once per ChurnPeriod.
 	Churn       []int         `json:"churn,omitempty"`
 	ChurnPeriod time.Duration `json:"churn_period,omitempty"`
 
-	// Slow clients read their stream at slowBytesPerSecond. Reconnect
-	// clients drop their stream every ReconnectEvery, reconnect and read
-	// the screen again.
 	Slow           []int         `json:"slow,omitempty"`
 	Reconnect      []int         `json:"reconnect,omitempty"`
 	ReconnectEvery time.Duration `json:"reconnect_every,omitempty"`
 
-	// Contention puts this many viewers of each project on its contended
-	// issue's screen, each setting its status or priority at WriteRate
-	// through the live mutation endpoint with the version it shows. They
-	// fire at the same instant.
+	// Contention viewers per project write the contended issue at once.
 	Contention int `json:"contention,omitempty"`
 
-	// Ops runs every operation serially, alone, to count its statements.
 	Ops bool `json:"ops,omitempty"`
 
-	// Pending marks a workload the harness does not run, on every delivery
-	// path, or only on the paths other than OnlyFor when that is set.
+	// Pending skips the scenario, or only off OnlyFor when that is set.
 	Pending string `json:"pending,omitempty"`
 	OnlyFor string `json:"only_for,omitempty"`
 }
 
-// pendingOn is the reason the scenario does not run on delivery, or "".
 func (s Scenario) pendingOn(delivery string) string {
 	if s.OnlyFor != "" && s.OnlyFor == delivery {
 		return ""
@@ -70,8 +53,7 @@ func (s Scenario) pendingOn(delivery string) string {
 func span91to100() []int { return []int{91, 92, 93, 94, 95, 96, 97, 98, 99, 100} }
 func span81to90() []int  { return []int{81, 82, 83, 84, 85, 86, 87, 88, 89, 90} }
 
-// churnUsers are overlapping users that neither write nor query, so a
-// revoked membership never fails a scheduled action.
+// churnUsers neither write nor query, so a revoke fails no action.
 func churnUsers(after, n int) []int {
 	var out []int
 	for u := after + 1; u <= fixture.Users && len(out) < n; u++ {
@@ -82,7 +64,6 @@ func churnUsers(after, n int) []int {
 	return out
 }
 
-// Scenarios is the suite, in run order.
 func Scenarios() []Scenario {
 	return []Scenario{
 		{Name: "ops", Description: "100 idle clients connected; every operation run serially, alone, to count statements, prepares and pushes per operation", Ops: true},
@@ -105,7 +86,6 @@ func Scenarios() []Scenario {
 	}
 }
 
-// Select returns the named scenarios, or all of them for "all".
 func Select(names []string) []Scenario {
 	all := Scenarios()
 	if len(names) == 0 || slices.Contains(names, "all") {

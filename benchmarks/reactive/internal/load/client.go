@@ -1,8 +1,5 @@
-// Package load is the reactive benchmark's load generator. It runs in its
-// own process, starts the SUT as a child with the resource limits applied,
-// drives headless clients that speak the SUT's real protocol (page load,
-// the one SSE bus, JSON actions) and checks what every client ends up
-// seeing against the database.
+// Package load is the reactive benchmark's load generator: headless
+// clients drive the SUT and check what each one sees against the database.
 package load
 
 import (
@@ -26,26 +23,20 @@ import (
 	"github.com/DonaldMurillo/gofastr/benchmarks/reactive/internal/wire"
 )
 
-// rowView is what a client shows for one issue.
 type rowView struct {
 	Version, Blocked, Assignee int
 	Seq                        uint64
 	Status, Priority           string
 }
 
-// receipt is one pushed fragment as it arrived.
 type receipt struct {
 	at      time.Time
 	island  string
 	causeID int
 	causeV  int
-	// version is what the fragment shows: the row's version, the doc's
-	// revision or the cursor's sequence, whatever write caused the push.
 	version int
 	attrs   map[string]string
-	// sent is when the live sync that brought it started; dependent marks
-	// a row a sync re-sent at the same version because its blocker count
-	// moved. Both are unset on the baseline's pushes.
+	// sent and dependent are unset on the baseline's pushes.
 	sent      time.Time
 	dependent bool
 }
@@ -74,19 +65,13 @@ type client struct {
 	stream    io.Closer
 	streamErr error
 	streamGen int
-	// next is a stream opened beside stream to join a new set of
-	// addresses; its first live frame retires stream. gens numbers every
-	// stream the client opens.
-	next      io.Closer
-	nextGen   int
-	gens      int
-	ctx       context.Context // the run's, for rejoins
-	lastEvent time.Time
-	// gaps are the windows in which this client had no stream, for
-	// reconnect accounting: [closed, resynced).
-	gaps [][2]time.Time
-	// fetching is the doc snapshot fetch in flight; refetch is set when a
-	// newer notice arrived meanwhile.
+	// next is a rejoin's stream; its first live frame retires stream.
+	next              io.Closer
+	nextGen           int
+	gens              int
+	ctx               context.Context // the run's, for rejoins
+	lastEvent         time.Time
+	gaps              [][2]time.Time
 	fetching, refetch bool
 	docReads          []span
 	docVisible        []stamp // revision visible after a snapshot read
@@ -157,8 +142,6 @@ func (c *client) do(ctx context.Context, method, path string, body any) (*http.R
 		req.Header.Set(wire.SessionHeader, c.session)
 	}
 	c.authorize(req)
-	// Writes carry the page's addresses, and their answers what the
-	// write's commits bumped there, as the runtime's fetch does.
 	want := ""
 	if method != "GET" && method != "HEAD" {
 		c.mu.Lock()
@@ -175,7 +158,6 @@ func (c *client) do(ctx context.Context, method, path string, body any) (*http.R
 	return res, err
 }
 
-// call runs a request and reads the whole body.
 func (c *client) call(ctx context.Context, method, path string, body any) (int, []byte, error) {
 	res, err := c.do(ctx, method, path, body)
 	if err != nil {
@@ -205,7 +187,6 @@ func (c *client) authorize(req *http.Request) {
 	}
 }
 
-// loadPage reads the screen and applies it as the newest state it has.
 func (c *client) loadPage(ctx context.Context) error {
 	start := time.Now()
 	code, b, err := c.call(ctx, "GET", c.screen, nil)
@@ -265,8 +246,6 @@ func (c *client) applyDoc(a map[string]string) {
 	}
 }
 
-// connect opens the SSE stream, joining the addresses the page follows,
-// and starts its reader.
 func (c *client) connect(ctx context.Context, onScreen func(*client, string)) error {
 	c.mu.Lock()
 	c.onScreen, c.ctx = onScreen, ctx
@@ -316,10 +295,8 @@ func (c *client) throttle(body io.Reader) io.Reader {
 	return body
 }
 
-// rejoinLocked opens a stream beside the running one, joining what the
-// page follows now; the old one keeps delivering until the new one's
-// first live frame. One rejoin runs at a time, and a failed one tries
-// again later each time, as sse.js does. Called with c.mu held.
+// rejoinLocked keeps the old stream until the new one's first live frame,
+// and a failed rejoin retries later, as sse.js does.
 func (c *client) rejoinLocked() {
 	if c.live.rejoining || c.stream == nil || c.ctx == nil {
 		return
@@ -363,7 +340,6 @@ func (c *client) rejoin(ctx context.Context) {
 	}
 }
 
-// disconnect closes the stream, as a tab losing its network would.
 func (c *client) disconnect() {
 	c.mu.Lock()
 	s, n := c.stream, c.next
@@ -410,8 +386,6 @@ func (c *client) read(ctx context.Context, body io.Reader, gen int, ready chan s
 	}
 }
 
-// line handles one line of the event stream and returns the event name in
-// force after it. The first comment line means the stream is connected.
 func (c *client) line(line, event string, connected func(), onScreen func(*client, string)) string {
 	switch {
 	case strings.HasPrefix(line, ":"):
@@ -453,8 +427,6 @@ func (c *client) receive(island, fragment string, onScreen func(*client, string)
 			c.applyRow(a)
 		}
 	case strings.HasPrefix(island, wire.DocIsland):
-		// A notice only says a newer revision exists; the tab reads the
-		// snapshot to show it.
 		if wire.Int(a, "rev") > c.docRev {
 			screenState = "doc"
 		}
@@ -475,8 +447,6 @@ func (c *client) receive(island, fragment string, onScreen func(*client, string)
 	}
 }
 
-// fetchDoc reads the snapshot after a notice, keeping one read in flight
-// and reading again when a newer notice arrived meanwhile.
 func (c *client) fetchDoc(ctx context.Context) {
 	c.mu.Lock()
 	if c.fetching {
@@ -510,7 +480,6 @@ func (c *client) fetchDoc(ctx context.Context) {
 	}
 }
 
-// readDoc reads the document snapshot and returns its revision.
 func (c *client) readDoc(ctx context.Context) (int, error) {
 	code, b, err := c.call(ctx, "GET", "/api/documents/"+strconv.Itoa(c.doc), nil)
 	if err != nil {
@@ -524,8 +493,6 @@ func (c *client) readDoc(ctx context.Context) (int, error) {
 	return snap.Revision, err
 }
 
-// throttled reads at most rate bytes per second, the way a client on a
-// congested link drains its stream.
 type throttled struct {
 	r    io.Reader
 	rate int
