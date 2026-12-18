@@ -197,12 +197,16 @@ invariants:
       - test: framework/internal/livehub.TestRegistrationChecksNames
       - test: framework/internal/livehub.TestRegionWithoutItsParamPanics
   - id: writer-gets-its-receipt
-    rule: A write that sends X-Gofastr-Live-Want answers with X-Gofastr-Live-Changes, the bumps its own commits made on the addresses it named that the writer's join still admits, with values patches read as the writer's audience; the page applies them before the stream frame of the same commit, which it then skips, so a writer whose stream lags still sees its own write. The receipt writer starts the answer on every path a handler takes, io.Copy through its ReadFrom and http.ResponseController's flush with its error included. The receipt middleware runs innermost (UseInner), so it reads the viewer and tenant that every App.Use middleware set, whether added before or after the first registration.
+    rule: A write that sends X-Gofastr-Live-Want answers with X-Gofastr-Live-Changes, the bumps its own commits made on the addresses it named, with values patches read as the writer's audience. Every entry, a From or FromMap change with its record tags, a Notify, a NotifyTo and a Send alike, goes in only when the writer's join, run after the commit as the writer in the writer's tenant, admits its address, so a writer never learns of a bump, record tag or commit id on an address it would not be admitted to, one its own write just revoked included; the joins run only for addresses the commits hit, once per address, at most 64 per receipt, under one 2 second deadline, and a join that refuses, fails or is still running then drops the entry. The page applies them before the stream frame of the same commit, which it then skips, so a writer whose stream lags still sees its own write. The receipt writer starts the answer on every path a handler takes, io.Copy through its ReadFrom and http.ResponseController's flush with its error included. The receipt middleware runs innermost (UseInner), so it reads the viewer and tenant that every App.Use middleware set, whether added before or after the first registration.
     enforced_by:
       - test: framework/internal/livehub.TestReceiptNamesTheWritersBumps
       - test: framework.TestLiveReceiptRunsInsideAuthAndTenant
       - test: framework.TestReceiptWriterForwardsCopyAndFlush
       - test: framework/internal/livehub.TestReceiptRunsTheJoinForAudiencesAndValues
+      - test: framework/internal/livehub.TestReceiptEntryPassesTheWritersJoin
+      - test: framework/internal/livehub.TestReceiptJoinsOnlyTheAddressesItsCommitsHit
+      - test: framework/internal/livehub.TestReceiptJoinsStopAtTheDeadline
+      - test: framework.TestLiveReceiptNeedsTheWritersJoin
       - test: framework.TestLiveMutation
       - test: core-ui/live.TestLiveReceiptAloneUpdatesTheWriter
       - test: core-ui/live.TestLiveCommitAppliesOnceInEitherOrder
@@ -249,11 +253,18 @@ invariants:
       - test: framework/internal/livehub.TestOneSubscriptionTryAtATime
       - test: framework/internal/livehub.TestStopSendsTheLastBeat
   - id: held-records-are-checked
-    rule: A sync's held records must name an entity some field renders and ids that are non-empty, at most 256 bytes, free of control characters and values of the entity's key (an integer key takes canonical decimal, a UUID key a UUID, every typed key column a value its type binds), or it answers 400, and more than filter.MaxINListEntries ids of one entity answer 413, both before any read, so the read that follows never fails on what the caller sent.
+    rule: The read of a sync's held records takes only an entity some field renders and ids that are non-empty, at most 256 bytes, free of control characters and values of the entity's key (an integer key takes canonical decimal, a UUID key a UUID, every typed key column a value its type binds). Any other entity or id is answered lost with 200 and never read, the answer a record the viewer may not read gets, so the status names no entity and no key type; the well formed ids of the same entity are read as usual. More than filter.MaxINListEntries ids of one entity answer 413 before any read, so the read that follows never fails on what the caller sent.
     enforced_by:
       - test: framework/internal/livehub.TestSyncRefusesRecordsItCannotHold
+      - test: framework/internal/livehub.TestSyncAnswersRecordsItCannotHoldAsLost
       - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework.TestLiveRefusedSyncReadsNothing
+  - id: sync-work-is-bounded
+    rule: A sync renders each region once per name and params, however many of its entries list it, keeping at most 256 renders, and gets 5 seconds (syncDeadline) for its joins, renders and reads; past that it answers 503, which the page retries, and no join, render or read starts after it.
+    enforced_by:
+      - test: framework/internal/livehub.TestSyncRendersEachRegionOnce
+      - test: framework/internal/livehub.TestSyncRenderMemoIsBounded
+      - test: framework/internal/livehub.TestSyncStopsAtItsDeadline
   - id: registry-per-app
     rule: Each App holds its own channels, regions, fields and mutations, so two Apps in one process register the same names and each serves only its own; the live endpoints and stream hooks attach on the App's first registration.
     enforced_by:
@@ -408,3 +419,13 @@ decisions:
       - option: Send rendered rows on the bus.
         why: A frame would have to be projected per viewer at publish time, and a permission change between publish and delivery would leak the row.
     upholds: [join-is-the-one-gate, no-row-on-the-bus, lost-access-clears-at-once, sync-is-stateless, record-regions-ride-their-tag]
+  - id: unknown-mutation-stays-404
+    date: 2026-12-17
+    status: accepted
+    decision: An unknown mutation name answers 404 before the media type and body checks a registered one answers 415 or 400 from, and the time an address's join takes is left to tell a caller which channel patterns exist; live-data.md's Security section names both and points at a rate limit. A sync's held record of an unknown entity or with an id the key cannot hold answers lost, not 400.
+    rejected:
+      - option: Answer an unknown mutation like a registered one, 400 or 415 after the same checks.
+        why: Mutation names are public route names, written into the formaction of every page that renders an Option, so hiding them buys nothing and a 404 tells a developer the name is wrong.
+      - option: Run a dummy join for an address no pattern matches, so every address takes as long.
+        why: The join is app code of unknown cost, so no dummy matches it, and the stream and sync bounds already cap a probe at 64 addresses per request.
+    upholds: [held-records-are-checked]

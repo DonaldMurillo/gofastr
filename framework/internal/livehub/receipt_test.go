@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // receiptFor starts a receipt wanting addrs on the viewer ctx.
@@ -190,5 +192,101 @@ func TestReceiptHeaderIsASCII(t *testing.T) {
 	}
 	if got := h.ReceiptHeader(ctx, rc); got != `{"r":1}` {
 		t.Fatalf("a receipt past MaxReceipt once escaped is %d bytes, want a reset", len(got))
+	}
+}
+
+// Every receipt entry passes the writer's join after the commit: a
+// change's bump and record tags, a Notify, and an address the write
+// itself just revoked stay out for a writer the join refuses.
+func TestReceiptEntryPassesTheWritersJoin(t *testing.T) {
+	var revoked atomic.Bool
+	h, c := projectHub(t, func(ctx context.Context, _ map[string]string) (string, error) {
+		if viewer(ctx) == "stranger" || revoked.Load() {
+			return Deny, nil
+		}
+		return "member", nil
+	})
+	write := func(ctx context.Context) {
+		h.Changed(ctx, "issues", "9", map[string]any{"project_id": "1"})
+		if err := h.Notify(ctx, c, map[string]string{"id": "2"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, rc := receiptFor(t, asUser("member"), "project/1", "project/2")
+	write(ctx)
+	if got := len(parseReceipt(t, h.ReceiptHeader(ctx, rc)).B); got != 2 {
+		t.Fatalf("an admitted writer's receipt has %d entries, want 2", got)
+	}
+	ctx, rc = receiptFor(t, asUser("stranger"), "project/1", "project/2")
+	write(ctx)
+	if got := h.ReceiptHeader(ctx, rc); got != "" {
+		t.Fatalf("a writer the join refuses got the receipt %s", got)
+	}
+	ctx, rc = receiptFor(t, asUser("member"), "project/1", "project/2")
+	write(ctx)
+	revoked.Store(true)
+	if got := h.ReceiptHeader(ctx, rc); got != "" {
+		t.Fatalf("a writer whose write revoked its access got the receipt %s", got)
+	}
+}
+
+// A receipt runs the join only for addresses its commits hit, once per
+// address however many commits hit it, and at most MaxJoin joins.
+func TestReceiptJoinsOnlyTheAddressesItsCommitsHit(t *testing.T) {
+	var calls atomic.Int32
+	h, c := projectHub(t, func(context.Context, map[string]string) (string, error) {
+		calls.Add(1)
+		return "member", nil
+	})
+	want := make([]string, MaxJoin)
+	for i := range want {
+		want[i] = "project/" + itoa(i)
+	}
+	ctx, rc := receiptFor(t, asUser("u1"), want...)
+	for range 3 {
+		h.Changed(ctx, "issues", "9", map[string]any{"project_id": "1"})
+	}
+	if err := h.Notify(ctx, c, map[string]string{"id": "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(parseReceipt(t, h.ReceiptHeader(ctx, rc)).B); got != 4 || calls.Load() != 1 {
+		t.Fatalf("4 commits on one of %d wanted addresses: %d entries, %d joins, want 4 and 1", MaxJoin, got, calls.Load())
+	}
+
+	h.AddSource(c, "everything", map[string]string{})
+	calls.Store(0)
+	rc = &Receipt{want: append(want, "project/x1", "project/x2")}
+	ctx = WithReceipt(asUser("u1"), rc)
+	h.Changed(ctx, "everything", "1", map[string]any{})
+	h.ReceiptHeader(ctx, rc)
+	if n := calls.Load(); n != MaxJoin {
+		t.Fatalf("a commit hitting %d wanted addresses ran %d joins, want the cap %d", len(rc.want), n, MaxJoin)
+	}
+}
+
+// A receipt's joins share the admission deadline: a join still running
+// then drops its entries, no join starts after it, and the answer does
+// not wait for one deadline per address.
+func TestReceiptJoinsStopAtTheDeadline(t *testing.T) {
+	var calls atomic.Int32
+	h, _ := projectHub(t, func(ctx context.Context, _ map[string]string) (string, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return "member", nil
+	})
+	ctx, rc := receiptFor(t, asUser("u1"), "project/1", "project/2", "project/3")
+	for _, id := range []string{"1", "2", "3"} {
+		h.Changed(ctx, "issues", id, map[string]any{"project_id": id})
+	}
+	start := time.Now()
+	got := h.ReceiptHeader(ctx, rc)
+	if took := time.Since(start); took > admitDeadline+time.Second {
+		t.Fatalf("the receipt took %v, want at most the %v deadline", took, admitDeadline)
+	}
+	if got != "" {
+		t.Fatalf("joins past the deadline let entries through: %s", got)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("%d joins ran, want 1: none starts after the deadline", n)
 	}
 }

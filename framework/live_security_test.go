@@ -3,6 +3,7 @@ package framework
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -129,11 +130,11 @@ func TestLiveRefusesCrossSiteWrites(t *testing.T) {
 	})
 }
 
-// Security F1 (review round 2): a held id the read would refuse, or more
-// ids of one entity than an IN list takes, is refused before anything is
-// read, so the answer carries none of the held records. A write to a
-// record u1 cannot read reaches u1's stream only as its channel's
-// address and an opaque record tag.
+// Security F1 (review round 2): more ids of one entity than an IN list
+// takes is refused before anything is read, and a held id the read would
+// refuse is answered lost unread, so neither answer carries a record u1
+// cannot read. A write to a record u1 cannot read reaches u1's stream
+// only as its channel's address and an opaque record tag.
 func TestLiveRefusedSyncReadsNothing(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, db)
@@ -149,13 +150,17 @@ func TestLiveRefusedSyncReadsNothing(t *testing.T) {
 			want int
 		}{
 			"more ids than an IN list takes": {junk, http.StatusRequestEntityTooLarge},
-			"an id the key cannot hold":      {map[string]string{"x1": ""}, http.StatusBadRequest},
+			"an id the key cannot hold":      {map[string]string{"x1": ""}, http.StatusOK},
 		} {
 			rec := f.postJSON("u1", livehub.SyncPath, map[string]any{
 				"recs":   map[string]map[string]string{f.ent: {secret: ""}, nums: tc.held},
 				"fields": map[string][]string{f.ent: {"title"}, nums: {"title"}}}, nil)
 			if rec.Code != tc.want {
 				t.Errorf("%s: sync answered %d, want %d", name, rec.Code, tc.want)
+			}
+			var lost struct{ Lost map[string][]string }
+			if rec.Code == http.StatusOK && (json.Unmarshal(rec.Body.Bytes(), &lost) != nil || len(lost.Lost[nums]) != 1 || len(lost.Lost[f.ent]) != 1) {
+				t.Errorf("%s: answer %s, want the bad id and u2's record lost", name, rec.Body)
 			}
 			assertNoCanary(t, name, rec.Body.String())
 		}
