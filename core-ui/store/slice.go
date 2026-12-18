@@ -190,7 +190,11 @@ func (sl *Slice[T]) BindHTML(ctx context.Context, tag string, attrs map[string]s
 	if isRouteSliceName(sl.name) {
 		panic("store: route slices are text-only; BindHTML on " + sl.name + " would render user-influenced route state as markup")
 	}
-	markHTML(ctx, sl.name)
+	var deps []string
+	if sl.comp != nil {
+		deps = sl.comp.deps
+	}
+	markHTML(ctx, sl.name, deps)
 	a := cloneAttrs(attrs)
 	a["data-cui-signal"] = sl.name
 	a["data-cui-signal-mode"] = "html"
@@ -200,22 +204,54 @@ func (sl *Slice[T]) BindHTML(ctx context.Context, tag string, attrs map[string]s
 
 func isRouteSliceName(name string) bool { return IsRouteName(name) }
 
-// markHTML records that slice name renders as markup on this request's
-// page, and panics when a claim (a live feed) already fills it there.
-func markHTML(ctx context.Context, name string) {
+// markHTML records that slice name, and every slice a computed name reads
+// through deps, renders as markup on this request's page, and panics when
+// a claim (a live feed) already fills one of them there.
+func markHTML(ctx context.Context, name string, deps []string) {
 	b := valuesFrom(ctx)
 	if b == nil {
 		return
 	}
+	reach := htmlReach(name, deps)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, ok := b.claims[name]; ok {
-		panic("store: slice " + name + " is filled by a live feed on this page, whose value is text; BindHTML would render it as markup")
+	for _, n := range reach {
+		if _, ok := b.claims[n]; ok {
+			panic("store: slice " + n + " is filled by a live feed on this page, whose value is text; BindHTML of " + name + " would render it as markup")
+		}
 	}
 	if b.html == nil {
-		b.html = map[string]bool{}
+		b.html = map[string]string{}
 	}
-	b.html[name] = true
+	for _, n := range reach {
+		if _, ok := b.html[n]; !ok {
+			b.html[n] = name
+		}
+	}
+}
+
+// htmlReach is name followed by every slice deps reads, a computed's
+// declared dependencies followed transitively. Each name is visited once,
+// so a cycle in the registry ends the walk.
+func htmlReach(name string, deps []string) []string {
+	regMu.RLock()
+	defer regMu.RUnlock()
+	seen := map[string]bool{name: true}
+	out := []string{name}
+	queue := slices.Clone(deps)
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+		if d, ok := declRegistry[n]; ok && d.computed {
+			queue = append(queue, d.deps...)
+		}
+	}
+	return out
 }
 
 // Publish makes a's 2xx answer the slice's new value on the client.
@@ -229,7 +265,7 @@ type values struct {
 	mu        sync.Mutex
 	m         map[string]any
 	claims    map[string]string // slice name → the one source that fills it on this page
-	html      map[string]bool   // slice names BindHTML rendered on this page
+	html      map[string]string // slice name → the BindHTML on this page whose markup reads it
 	routeRead bool
 	routeArea bool
 }
@@ -237,8 +273,9 @@ type values struct {
 // Claim records owner as the one source that fills slice name on this
 // request's page and reports false when another owner already claimed it;
 // outside the UI host it always reports true. A claimed slice is text:
-// Claim panics when BindHTML already rendered the slice on this page, and
-// BindHTML panics on a claimed one.
+// Claim panics when BindHTML already rendered the slice, or a computed
+// reading it, on this page, and BindHTML panics on a claimed one or on a
+// computed reading one.
 func Claim(ctx context.Context, name, owner string) bool {
 	b := valuesFrom(ctx)
 	if b == nil {
@@ -246,8 +283,8 @@ func Claim(ctx context.Context, name, owner string) bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.html[name] {
-		panic("store: slice " + name + " was rendered with BindHTML on this page; a live feed's value is text and must not fill it")
+	if via, ok := b.html[name]; ok {
+		panic("store: slice " + name + " is read by " + via + ", rendered with BindHTML on this page; a live feed's value is text and must not fill it")
 	}
 	if prev, ok := b.claims[name]; ok {
 		return prev == owner

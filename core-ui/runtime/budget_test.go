@@ -747,7 +747,11 @@ const (
 	// Kernel fetchPage and _serverActionFor refuse redirects (redirect:'error')
 	// instead of following 3xx with cookies/action payloads
 	// (TestCredentialedFetchRefusesRedirects): 17063 → 17087, plus 2.
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24
+	// A slice a live feed fills is text on every seed path: the kernel
+	// reads the page's feed templates at boot and before each navigation's
+	// seed merge, and the html paint and the computed module ask that set
+	// (TestFedSignalIsUntrustedOnEverySeedPath): 17082 → 17193, the line +111.
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 111
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1295,7 +1299,14 @@ const (
 	// loaded before each of them. Two bytes of clearance, cliff fixture re-run.
 	// The signal paint's one value-to-string expression (see coreGoalGZ)
 	// measures 19735 at level 1 (-27). Two bytes of clearance, cliff fixture re-run.
-	coreCongestionWindowGZ = 19737
+	// The fed-slot scan (_fedScan, see coreGoalGZ) measures 19775 at level 1
+	// (+93 on 19682). It cannot carve: the boot seed must be marked before
+	// the computed module's first compute, and core's navigator merges a
+	// navigation's seed with no module loaded. Reading the attribute through
+	// the kernel's _json was measured smallest (a try/catch, +11; leaving
+	// out the init of _fed was larger at level 1, +28). Two bytes of
+	// clearance, cliff fixture re-run.
+	coreCongestionWindowGZ = 19777
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1482,6 +1493,8 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		"text and attr paint share one value-to-string expression": -30,
 		// Measured 17063 → 17087: TestCredentialedFetchRefusesRedirects.
 		"kernel fetchPage and _serverActionFor pass redirect:'error'": 24,
+		// Measured 17082 → 17193: TestFedSignalIsUntrustedOnEverySeedPath.
+		"a slot a live feed fills is text on every seed path (_fedScan)": 111,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -1718,7 +1731,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// TestRedirectLocationOffOriginLoadsNothing), plus 2 clearance.
 		// 8263 measured (+7) after nav() checks NS._originOK at entry
 		// (TestNavLocationRefusesCrossOrigin), plus 2 clearance.
-		"envelope": 8265,
+		// 8285 measured (+22) after its seed merges ask core's _fedScan
+		// first, so a fed slice is text on an envelope navigation too
+		// (TestFedSignalIsUntrustedOnEverySeedPath), plus 2 clearance.
+		"envelope": 8287,
 		// widgets 3077 measured (2026-10-07): a widget-scoped form's
 		// data-cui-confirm gate cancels the submit and hands it to the
 		// confirm demand module, the same synchronous gate core runs for
@@ -2291,7 +2307,9 @@ func TestEmbedSizeBudgets(t *testing.T) {
 		// 12418 measured + 2 (2026-11-30): the kernel's _raise ships here too.
 		// 12387 measured + 2 the same day: the signal paint's one expression.
 		// 12413 measured + 2: kernel fetchPage/_serverActionFor and boot-embed refresh pass redirect:'error'.
-		frameBudgetGZ = 12*1024 + 127
+		// 12401 → 12519 measured, the line +118: the kernel's _fedScan
+		// (TestFedSignalIsUntrustedOnEverySeedPath) ships here too.
+		frameBudgetGZ = 12*1024 + 127 + 118
 	)
 
 	loader, err := EmbedLoaderJS()
