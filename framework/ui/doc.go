@@ -9,7 +9,7 @@
 // Collapsible, CollapsibleNode, ColorField, ColorPicker, ColorScheme,
 // ColumnPicker, Combobox, CommandPalette, CommentThread, ConditionalField,
 // ConfirmAction, Container, ContainerNode, ContentRow, Control, CopyButton,
-// Counter, DataTable, DataTableNode, DateField, DatePicker, DatePickerMonth,
+// Counter, DataTable, DataTableNode, DataTableRows, DateField, DatePicker, DatePickerMonth,
 // DateTimeField, DetailList, DiffViewer, Divider, DrawerBar, Dropdown,
 // EmptyState, EntryList, FactBox, FileDropzone, FileUpload, FilterChipBar,
 // FilterRows, FilterToolbar, Form, FormField, FormFrame, FormRepeater,

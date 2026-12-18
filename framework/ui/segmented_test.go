@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestSegmentedControlBasic(t *testing.T) {
@@ -117,6 +119,14 @@ func TestSegmentedControlRPC(t *testing.T) {
 		if !strings.Contains(out, w) {
 			t.Errorf("missing %q in: %s", w, out)
 		}
+	}
+}
+
+func TestSegmentedDisabledOptionDoesNotHoverHighlight(t *testing.T) {
+	css := segmentedCSS(style.Theme{})
+	want := `.fui-segmented__option:not(:has(.fui-segmented__input:disabled)):hover`
+	if !strings.Contains(css, want) {
+		t.Errorf("segmentedCSS must exclude disabled segments from hover highlight (%q):\n%s", want, css)
 	}
 }
 

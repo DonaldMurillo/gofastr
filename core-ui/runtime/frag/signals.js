@@ -202,7 +202,7 @@
   // loads. It serves widget roots too: their scoped listener handles only RPC
   // and close, and leaves a node carrying a signal mutation to this one.
   document.addEventListener('click', (e) => {
-    const node = e.target.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
+    const node = _E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
     if (!node) return;
     // Tag only prevention this delegate initiates; an earlier page
     // listener's cancellation still owns a signal-bearing link.

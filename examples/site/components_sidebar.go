@@ -1,92 +1,91 @@
 package main
 
-// ComponentsSidebar, category navigation for /components/*. A single
-// interactive.SectionMenu: a filterable rail filling the pinned column on
-// desktop, a floating pill and bottom sheet on mobile. The active component is highlighted by the runtime's
-// active-link pass (exact-href aria-current) since the sidebar persists across
-// the screen-group's client-side navigation.
-//
-// The catalog this iterates is owned by framework/gallery; the helpers below
-// re-export gallery's data so the rest of examples/site keeps using the same
-// names (groupCatalog, demoSectionMenuConfig, componentGroup) it did when the
-// catalog was local.
-
 import (
-	"fmt"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
-	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/gallery"
 )
 
-type ComponentsSidebar struct{}
-
-func (s *ComponentsSidebar) Render() render.HTML {
-	// The components shell pins the nav column under the header
-	// (ContentRow Sticky under the StickyHeader page stack), so the rail fills that column
-	// instead of sticking on its own, and swaps for the trigger where
-	// the row stacks (the default 48rem breakpoint).
-	cfg := componentsSectionMenuConfig()
-	cfg.FillColumn = true
-	cfg.SwapAt = interactive.SwapMD
-	return interactive.SectionMenu(cfg)
+type componentGroup struct {
+	ID, Name, Icon string
+	Entries        []componentEntry
 }
 
-// componentsSectionMenuConfig is the single source of truth for the components
-// nav, shared by the inline rail (ComponentsSidebar.Render) and the mounted
-// mobile drawer (SectionMenuDrawer in main.go). Active state is left to the
-// runtime's client-side aria-current pass since the sidebar persists across
-// the screen group's navigation.
-func componentsSectionMenuConfig() interactive.SectionMenuConfig {
-	groups := groupCatalog()
-	menuGroups := make([]interactive.SectionGroup, 0, len(groups))
-	for _, g := range groups {
-		items := make([]interactive.SectionItem, 0, len(g.Entries))
-		for _, c := range g.Entries {
-			items = append(items, interactive.SectionItem{
-				Label: c.Name,
-				Href:  "/components/" + c.Slug,
-			})
+var componentGroups = []componentGroup{
+	newComponentGroup("buttons-links", "Actions and shortcuts", "mouse-pointer",
+		"button link copybutton toolbar actionlist shortcuthint kbd optimisticaction toggleaction"),
+	newComponentGroup("inputs", "Text and number inputs", "type",
+		"textfield textarea searchinput passwordinput onetimecode numberfield numberinput inputgroup counter"),
+	newComponentGroup("choices", "Choices and sliders", "sliders",
+		"checkbox checkboxgroup radio switch toggle select combobox multiselect taginput segmented slider rangeslider rating colorpicker colorfield"),
+	newComponentGroup("dates", "Dates and time", "calendar",
+		"datefield datepicker datetimefield timepicker"),
+	newComponentGroup("forms", "Forms and uploads", "upload-cloud",
+		"form formfield formsection formframe validationsummary conditionalfield formrepeater repeater fileupload dropzone stepwizard progresssteps"),
+	newComponentGroup("layout", "Layout and structure", "layout",
+		"container stack cluster grid center box divider aspectratio sticky card pageheader listdetail workbench panehost"),
+	newComponentGroup("navigation", "Navigation", "compass",
+		"breadcrumbs tabs tabnav segmentedlinks sidebar sidebardrawertrigger sidebarbrand section-menu toc anchoredrail steprail backtotop skiplink tree languagemenu"),
+	newComponentGroup("data", "Search and tables", "search",
+		"globalsearch commandpalette searchresults filtertoolbar filterchipbar filterrows datatable pagination selection columnpicker sortablelist"),
+	newComponentGroup("disclosure", "Menus and dialogs", "layers",
+		"menu dropdown tooltip collapsible disclosure modal confirmaction drawer drawerbar bottomsheet"),
+	newComponentGroup("feedback", "Feedback and loading", "bell",
+		"banner callout notification notificationbell toast emptystate spinner progress skeleton skeletontimeline skeletonline pollingindicator networkretrybanner"),
+	newComponentGroup("tags-badges", "Records and activity", "list",
+		"recordsummary detaillist factbox entrylist timeline commentthread changelist shortid tag statusbadge statuspill rating-display"),
+	newComponentGroup("charts", "Metrics and charts", "activity",
+		"statcard statstrip metricband animatedcounter gauge barchart linechart piechart scatterchart heatmap sparkline waterfall"),
+	newComponentGroup("media", "Images and icons", "image",
+		"icon image pipelineimage thumbnail avatar avatargroup gallery lightbox carousel"),
+	newComponentGroup("code", "Code and documents", "code",
+		"codeblock codetabs diffviewer jsonviewer markdown terminalblock"),
+	newComponentGroup("marketing", "Patterns and themes", "sun",
+		"hero herosplit pricingcard authcard themetoggle themepicker"),
+	newComponentGroup("clientside-interactivity", "Interaction recipes", "zap",
+		"rpc-signal rpc-open-widget rpc-form-signal rpc-navigate optimisticinlineedit optimisticcreate optimisticdelete optimisticslow signal-store signal-animate scroll-reveal"),
+}
+
+func newComponentGroup(id, name, icon, slugs string) componentGroup {
+	group := componentGroup{ID: id, Name: name, Icon: icon}
+	for _, slug := range strings.Fields(slugs) {
+		entry, ok := gallery.Lookup(slug)
+		if !ok {
+			panic("unknown component: " + slug)
 		}
-		// Collapsed by default so the mobile drawer stays scannable (the desktop
-		// rail force-expands every group via CSS regardless).
-		menuGroups = append(menuGroups, interactive.SectionGroup{
-			Label:     g.Name,
-			Items:     items,
-			Collapsed: true,
-		})
+		group.Entries = append(group.Entries, entry)
 	}
-	total := 0
-	for _, g := range groups {
-		total += len(g.Entries)
-	}
-	return interactive.SectionMenuConfig{
-		AriaLabel:         "Components navigation",
-		TriggerLabel:      "Components",
-		DrawerName:        "components-section-menu",
-		Filter:            true,
-		FilterPlaceholder: fmt.Sprintf("Filter %d components", total),
-		Lead:              &interactive.SectionItem{Label: "Overview", Href: "/components/"},
-		Groups:            menuGroups,
-	}
+	return group
 }
 
-// demoSectionMenuConfig powers the /components/section-menu showcase, a small
-// self-contained menu whose drawer is mounted in main.go like any real menu.
-//
-// Re-exported here as a wrapper because main.go and the catalog both call it
-// by this name; gallery owns the actual config.
+func groupForComponent(slug string) componentGroup {
+	for _, group := range componentGroups {
+		for _, entry := range group.Entries {
+			if entry.Slug == slug {
+				return group
+			}
+		}
+	}
+	panic("missing component group: " + slug)
+}
+
+func componentBranches() (interactive.SectionGroup, []interactive.SectionItem) {
+	branch := interactive.SectionGroup{Label: "Components", Href: "/components/", Collapsed: true}
+	var recipes []interactive.SectionItem
+	for _, group := range componentGroups {
+		for _, entry := range group.Entries {
+			item := interactive.SectionItem{Label: entry.Name, Href: "/components/" + entry.Slug, Subgroup: group.Name}
+			if group.ID == "clientside-interactivity" {
+				recipes = append(recipes, item)
+			} else {
+				branch.Items = append(branch.Items, item)
+			}
+		}
+	}
+	return branch, recipes
+}
+
 func demoSectionMenuConfig() interactive.SectionMenuConfig {
 	return gallery.DemoSectionMenuConfig()
 }
-
-// groupCatalog, category-grouped catalog. Shared here to keep navigation
-// in lock-step with the showcase.
-func groupCatalog() []componentGroup {
-	return gallery.Grouped()
-}
-
-// componentGroup is the category-grouped slice the sidebar and the index
-// screen iterate. Alias of gallery.Group so callers can keep using the
-// unexported name they did when the catalog was local.
-type componentGroup = gallery.Group

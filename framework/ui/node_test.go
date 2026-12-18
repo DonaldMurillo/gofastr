@@ -147,11 +147,10 @@ func testDataTableNodesParity(t *testing.T, ctx context.Context) {
 	}
 	q := map[string][]string{"q": {"alpha"}}
 	for _, resp := range []ResponsiveMode{ResponsiveScroll, ResponsiveCards, ResponsiveRows} {
-		htmlDT := DataTable(DataTableConfig{
+		htmlDT := DataTableRows(DataTableConfig{
 			Ctx:        ctx,
 			Caption:    "Services (Prod)",
 			Summary:    "1–1 of 1",
-			Columns:    tableCols,
 			Path:       "/catalog",
 			Query:      q,
 			SortBy:     "name",
@@ -161,15 +160,14 @@ func testDataTableNodesParity(t *testing.T, ctx context.Context) {
 			ID:         "tbl-1",
 			Class:      "custom-tbl",
 			ExtraAttrs: html.Attrs{"aria-label": "Tbl", "data-t": "1"},
-			Rows: []Row{{
-				ID: "svc-7",
-				Cells: map[string]render.HTML{
-					"sel":     render.HTML(`<input type="checkbox">`),
-					"name":    html.Link(html.LinkConfig{Href: "/items/7", Text: "Alpha"}),
-					"latency": render.Text("12 ms"),
-				},
-			}},
-		})
+		}, tableCols, []Row{{
+			ID: "svc-7",
+			Cells: map[string]render.HTML{
+				"sel":     render.HTML(`<input type="checkbox">`),
+				"name":    html.Link(html.LinkConfig{Href: "/items/7", Text: "Alpha"}),
+				"latency": render.Text("12 ms"),
+			},
+		}})
 		nodeDT := render.Render(DataTableNode(DataTableNodeConfig{
 			Ctx:        ctx,
 			Caption:    "Services (Prod)",
@@ -236,11 +234,9 @@ func testHeroAndStatStripNodesParity(t *testing.T) {
 			Responsive: ResponsiveCards,
 			Rows:       []NodeRow{{ID: "r1", Cells: []render.Node{render.TextNode("only-a")}}},
 		})),
-		DataTable(DataTableConfig{
-			Columns:    missCols,
+		DataTableRows(DataTableConfig{
 			Responsive: ResponsiveCards,
-			Rows:       []Row{{ID: "r1", Cells: map[string]render.HTML{"a": render.Text("only-a")}}},
-		}),
+		}, missCols, []Row{{ID: "r1", Cells: map[string]render.HTML{"a": render.Text("only-a")}}}),
 	)
 	assertNodeMatchesHTML(t, "StatStripNode",
 		render.Render(StatStripNode(StatStripNodeConfig{
@@ -403,16 +399,14 @@ func TestDataTableNodeSortableHeaders(t *testing.T) {
 		{Key: "name", Header: "Name", Sortable: true, RowHeader: true},
 		{Key: "latency", Header: "Latency", Sortable: true, Align: "right"},
 	}
-	want := DataTable(DataTableConfig{
+	want := DataTableRows(DataTableConfig{
 		Caption: "Services",
-		Columns: cols,
-		Rows: []Row{
-			{ID: "r1", Cells: map[string]render.HTML{"name": render.Text("Alpha"), "latency": render.Text("12ms")}},
-		},
 		Path:    "/catalog",
 		Query:   q,
 		SortBy:  "name",
 		SortDir: SortAsc,
+	}, cols, []Row{
+		{ID: "r1", Cells: map[string]render.HTML{"name": render.Text("Alpha"), "latency": render.Text("12ms")}},
 	})
 	got := render.Render(DataTableNode(DataTableNodeConfig{
 		Caption: "Services",
@@ -479,4 +473,38 @@ func TestEmptyLazyNodesMatchHTMLBuildersAndRenderOnce(t *testing.T) {
 
 	statCfg := StatCardConfig{Label: "Latency", Value: "4ms", Plain: true, Tile: false, Class: "metric"}
 	assertNodeMatchesHTML(t, "StatCardNode plain+class", render.Render(StatCardNode(statCfg)), StatCard(statCfg))
+}
+
+func TestDataTableNodeOwnership(t *testing.T) {
+	cols := []Column{{Key: "a", Header: "A", Phone: PhoneTitle}, {Key: "b", Header: "B"}}
+	for _, mode := range []ResponsiveMode{"", ResponsiveCards, ResponsiveRows} {
+		for _, value := range []render.HTML{"", "filled"} {
+			cfg := DataTableConfig{Caption: "Records", Responsive: mode}
+			want := DataTableRows(cfg, cols, []Row{
+				{ID: "blank"}, {ID: "explicit", Cells: map[string]render.HTML{"a": "", "b": ""}},
+				{ID: "partial", Cells: map[string]render.HTML{"b": value}},
+			})
+			calls := 0
+			empty := render.Func(func(*render.Buf) { calls++ })
+			node := DataTableNodeConfig{Caption: cfg.Caption, Responsive: mode, Columns: cols, Rows: []NodeRow{
+				{ID: "blank"}, {ID: "explicit", Cells: []render.Node{render.HTML(""), empty}},
+				{ID: "partial", Cells: []render.Node{nil, value}},
+			}}
+			assertNodeMatchesHTML(t, "declarative "+string(mode), render.Render(DataTableNode(node)), want)
+			node.RowCount = len(node.Rows)
+			node.RenderRow = func(i int, rw *DataTableRowWriter) {
+				rw.Start(node.Rows[i].ID)
+				for j, cell := range node.Rows[i].Cells {
+					if cell != nil {
+						rw.Cell(j, cell.RenderTo)
+					}
+				}
+				rw.End()
+			}
+			assertNodeMatchesHTML(t, "streamed "+string(mode), render.Render(DataTableNode(node)), want)
+			if calls != 2 {
+				t.Errorf("rendered empty lazy cells %d times, want once per table", calls)
+			}
+		}
+	}
 }

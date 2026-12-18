@@ -221,9 +221,7 @@ func (b *Battery) jobsTable(ctx context.Context, jobs []queue.Job, listed, page 
 		}
 		rows[i] = ui.Row{ID: j.ID, Cells: cells}
 	}
-	return ui.DataTable(ui.DataTableConfig{
-		Columns:       cols,
-		Rows:          rows,
+	return ui.DataTableRows(ui.DataTableConfig{
 		Caption:       i18nui.AdminQueue.Text(ctx),
 		CaptionHidden: true,
 		Responsive:    ui.ResponsiveRows,
@@ -235,7 +233,7 @@ func (b *Battery) jobsTable(ctx context.Context, jobs []queue.Job, listed, page 
 			Description:  i18nui.AdminQueueEmptyDesc.Text(ctx),
 			HeadingLevel: emptyLevel,
 		},
-	})
+	}, cols, rows)
 }
 
 func (b *Battery) handleReplay(w http.ResponseWriter, r *http.Request) {

@@ -19,6 +19,8 @@ type PasswordInputConfig struct {
 	ID          string
 	Placeholder string
 	Required    bool
+	// Disabled disables both the password input and its reveal toggle.
+	Disabled bool
 	// Autocomplete lands on the inner input.
 	Autocomplete string
 	// MinLength and EnterKeyHint land on the inner input.
@@ -64,21 +66,24 @@ func PasswordInput(cfg PasswordInputConfig) render.HTML {
 		ctx = context.Background()
 	}
 
+	words := StringsFor(ctx).Resolve()
 	return passwordInputStyle.WrapHTML(headless.Password(headless.PasswordProps{
 		Name:        cfg.Name,
 		Placeholder: cfg.Placeholder,
 		Required:    cfg.Required || cfg.Field.Required,
+		Disabled:    cfg.Disabled,
 		Invalid:     cfg.Field.Invalid,
 		ID:          id,
 		DescribedBy: cfg.Field.DescribedBy,
 		Extra:       inputExtra,
 		Parts: headless.Parts{Attrs: headless.PartAttrs{
+			headless.PartAffixButton: html.Attrs{"data-label": words.RevealShow},
 			headless.PartRoot: html.SafeExtraAttrs(cfg.ExtraAttrs,
-				"type", "name", "placeholder", "required", "autocomplete",
+				"type", "name", "placeholder", "required", "disabled", "autocomplete",
 				"minlength", "enterkeyhint", "spellcheck", "autocapitalize",
 				"aria-invalid", "aria-describedby"),
 		}},
-		Strings: StringsFor(ctx),
+		Strings: words,
 	}, withRootClass(passwordClasses, cfg.Class)))
 }
 
@@ -118,13 +123,15 @@ func passwordInputCSS(_ style.Theme) string {
 @media (max-width: 767.98px) { .fui-password__input { font-size: var(--text-base, 1rem); } }
 /* A ghost button inset in the field, not a gray slab bolted on. */
 .fui-password__reveal {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-grid;
+  place-content: center;
+  justify-items: center;
+  max-inline-size: 50%;
+  overflow-wrap: anywhere;
   align-self: center;
   margin-inline-end: var(--spacing-sm, 4px);
   min-block-size: calc(var(--fui-density-control-h) - 2 * var(--spacing-sm, 4px));
-  min-inline-size: var(--spacing-touch-target, 44px);
+  min-inline-size: max(var(--spacing-touch-target, 44px), var(--ui-password-reveal-min-width, 3.75rem));
   padding-inline: var(--spacing-md, 8px);
   background: transparent;
   border: 0;
@@ -136,8 +143,16 @@ func passwordInputCSS(_ style.Theme) string {
   cursor: pointer;
   user-select: none;
 }
-.fui-password__reveal:hover,
-.fui-password__reveal[aria-pressed="true"] {
+/* One column reserves the wider translation in both states. */
+.fui-password__reveal::before { content: attr(data-label); }
+.fui-password__reveal::after { content: attr(data-hui-reveal-hide); }
+.fui-password__reveal::before,
+.fui-password__reveal::after {
+  visibility: hidden;
+  block-size: 0;
+  overflow: clip;
+}
+.fui-password__reveal:hover {
   background: var(--color-surface-soft, #F4F4F5);
   color: var(--color-text, #09090B);
 }
@@ -146,6 +161,14 @@ func passwordInputCSS(_ style.Theme) string {
   outline-offset: 0;
 }
 .fui-password__reveal:disabled {
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+.fui-password:has(> .fui-password__input:disabled) {
+  background: var(--color-surface-soft, #F4F4F5);
+}
+.fui-password__input:disabled {
+  color: var(--color-text-muted, #52525B);
   opacity: var(--opacity-muted, 0.6);
   cursor: not-allowed;
 }

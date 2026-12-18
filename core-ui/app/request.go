@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 type requestContextKey struct{}
@@ -72,7 +73,31 @@ func WithRequest(ctx context.Context, r *http.Request) context.Context {
 	if r == nil {
 		return ctx
 	}
-	return context.WithValue(render.WithIDScope(ctx), requestContextKey{}, r)
+	ctx = render.WithIDScope(ctx)
+	if r.URL != nil && r.URL.Path != "" {
+		ctx = render.WithRequestPath(ctx, r.URL.Path)
+		ctx = render.WithRequestEscapedPath(ctx, r.URL.EscapedPath())
+		ctx = render.WithRequestQuery(ctx, r.URL.RawQuery)
+	}
+	if r.Host != "" {
+		ctx = render.WithRequestOrigin(ctx, requestOrigin(ctx, r))
+	}
+	return context.WithValue(ctx, requestContextKey{}, r)
+}
+
+func requestOrigin(ctx context.Context, r *http.Request) string {
+	scheme := ""
+	if r.URL != nil {
+		scheme = strings.ToLower(r.URL.Scheme)
+	}
+	if scheme == "" {
+		trusted := clientip.TrustedFrom(ctx)
+		if trusted.Empty() {
+			trusted = clientip.TrustedFrom(r.Context())
+		}
+		scheme, _ = clientip.Scheme(r, trusted)
+	}
+	return scheme + "://" + r.Host
 }
 
 // RequestFromContext returns the *http.Request associated with ctx, or nil if none was set.

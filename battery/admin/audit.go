@@ -281,9 +281,7 @@ func (b *Battery) auditTable(ctx context.Context, rows []auditRow, emptyLevel in
 			"changes": changes,
 		}}
 	}
-	return ui.DataTable(ui.DataTableConfig{
-		Columns:       cols,
-		Rows:          data,
+	return ui.DataTableRows(ui.DataTableConfig{
 		Caption:       i18nui.AdminAudit.Text(ctx),
 		CaptionHidden: true,
 		Responsive:    ui.ResponsiveCards,
@@ -294,7 +292,7 @@ func (b *Battery) auditTable(ctx context.Context, rows []auditRow, emptyLevel in
 			Description:  i18nui.AdminAuditEmptyDesc.Text(ctx),
 			HeadingLevel: emptyLevel,
 		},
-	})
+	}, cols, data)
 }
 
 func (b *Battery) auditRecord(ctx context.Context, r auditRow, before, after map[string]any) (record, changes render.HTML) {

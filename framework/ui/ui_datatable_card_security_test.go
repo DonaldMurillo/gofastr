@@ -25,10 +25,7 @@ func TestDataTable_ColumnKeyXSS(t *testing.T) {
 	t.Parallel()
 	// Column Key with script tags: the typed sort props put it through
 	// url.Values.Encode, so it lands percent-encoded in the href.
-	h := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "<script>alert(1)</script>", Header: "X", Sortable: true}},
-		Rows:    []ui.Row{{Cells: map[string]render.HTML{"<script>alert(1)</script>": render.Text("ok")}}},
-	})
+	h := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "<script>alert(1)</script>", Header: "X", Sortable: true}}, []ui.Row{{Cells: map[string]render.HTML{"<script>alert(1)</script>": render.Text("ok")}}})
 	s := string(h)
 	if strings.Contains(s, "?sort=<script>") {
 		t.Errorf("SECURITY: [datatable-column-key] sort href contains raw script tag in key\n  got: %s", truncate(s, 300))
@@ -40,10 +37,7 @@ func TestDataTable_ColumnKeyXSS(t *testing.T) {
 
 func TestDataTable_ColumnHeaderXSS(t *testing.T) {
 	t.Parallel()
-	h := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "name", Header: "<script>alert('xss')</script>"}},
-		Rows:    []ui.Row{{Cells: map[string]render.HTML{"name": render.Text("safe")}}},
-	})
+	h := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "name", Header: "<script>alert('xss')</script>"}}, []ui.Row{{Cells: map[string]render.HTML{"name": render.Text("safe")}}})
 	s := string(h)
 	// render.Text escapes the header, so <script> must not appear literally.
 	if strings.Contains(s, "<script>") {
@@ -59,10 +53,7 @@ func TestDataTable_CellContentXSS(t *testing.T) {
 	// Cell content is render.HTML (raw). Callers control it.
 	// We document that raw HTML passes through without escaping.
 	malicious := render.HTML("<script>alert('cell-xss')</script>")
-	h := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "data", Header: "Data"}},
-		Rows:    []ui.Row{{Cells: map[string]render.HTML{"data": malicious}}},
-	})
+	h := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "data", Header: "Data"}}, []ui.Row{{Cells: map[string]render.HTML{"data": malicious}}})
 	s := string(h)
 	if strings.Contains(s, "<script>alert('cell-xss')</script>") {
 		t.Logf("SECURITY: [datatable-cell-content] raw script tag in cell content was NOT escaped — caller MUST sanitize cell HTML")
@@ -74,10 +65,7 @@ func TestDataTable_CellContentXSS(t *testing.T) {
 
 func TestDataTable_RowIDXSS(t *testing.T) {
 	t.Parallel()
-	h := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "x", Header: "X"}},
-		Rows:    []ui.Row{{ID: `<img src=x onerror=alert(1)>`, Cells: map[string]render.HTML{"x": render.Text("v")}}},
-	})
+	h := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "x", Header: "X"}}, []ui.Row{{ID: `<img src=x onerror=alert(1)>`, Cells: map[string]render.HTML{"x": render.Text("v")}}})
 	s := string(h)
 	// Row ID goes into an HTML attribute via html.TableRowConfig{ID: r.ID}.
 	// render.Tag escapes attribute values.
@@ -101,17 +89,14 @@ func TestDataTable_EmptyColumnsHandled(t *testing.T) {
 			t.Errorf("SECURITY: [datatable-empty-columns] unexpected panic value: %v", r)
 		}
 	}()
-	ui.DataTable(ui.DataTableConfig{Columns: []ui.Column{}})
+	ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{}, nil)
 }
 
 func TestDataTable_NilRowsHandled(t *testing.T) {
 	t.Parallel()
 	// Nil rows render the table with its head and the empty row: an
 	// empty result still has named columns and usable sort controls.
-	h := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "x", Header: "X"}},
-		Rows:    nil,
-	})
+	h := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "x", Header: "X"}}, nil)
 	s := string(h)
 	if !strings.Contains(s, `"fui-empty-state`) {
 		t.Errorf("SECURITY: [datatable-nil-rows] expected empty state for nil rows, got:\n  %s", truncate(s, 300))
@@ -124,10 +109,7 @@ func TestDataTable_NilRowsHandled(t *testing.T) {
 func TestDataTable_VeryLongCellContent(t *testing.T) {
 	t.Parallel()
 	longText := strings.Repeat("A<>&\"", 10000) // 50000 chars with HTML-special chars
-	h := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "big", Header: "Big"}},
-		Rows:    []ui.Row{{Cells: map[string]render.HTML{"big": render.Text(longText)}}},
-	})
+	h := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "big", Header: "Big"}}, []ui.Row{{Cells: map[string]render.HTML{"big": render.Text(longText)}}})
 	s := string(h)
 	if len(s) < 50000 {
 		t.Errorf("SECURITY: [datatable-long-cell] output unexpectedly short (%d bytes)", len(s))
@@ -140,10 +122,7 @@ func TestDataTable_VeryLongCellContent(t *testing.T) {
 
 func TestDataTable_ColumnAlignInjection(t *testing.T) {
 	t.Parallel()
-	h := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "x", Header: "X", Align: `start"><script>alert(1)</script>`}},
-		Rows:    []ui.Row{{Cells: map[string]render.HTML{"x": render.Text("v")}}},
-	})
+	h := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "x", Header: "X", Align: `start"><script>alert(1)</script>`}}, []ui.Row{{Cells: map[string]render.HTML{"x": render.Text("v")}}})
 	s := string(h)
 	if strings.Contains(s, "<script>alert(1)</script>") {
 		t.Errorf("SECURITY: [datatable-align-injection] align value with script tag injected into output:\n  %s", truncate(s, 300))
@@ -158,9 +137,7 @@ func TestDataTable_PaginationLinksXSS(t *testing.T) {
 	// and control bytes are scrubbed before the anchor policy reads
 	// the URL. A hostile carry must not inject markup or a raw
 	// control byte into any href on the page.
-	h := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "x", Header: "X"}},
-		Rows:    []ui.Row{{Cells: map[string]render.HTML{"x": render.Text("v")}}},
+	h := ui.DataTableRows(ui.DataTableConfig{
 		Pagination: &ui.PaginationConfig{
 			Pages: 2, Page: 1,
 			Query: url.Values{
@@ -169,7 +146,7 @@ func TestDataTable_PaginationLinksXSS(t *testing.T) {
 				"p":  {"9"},
 			},
 		},
-	})
+	}, []ui.Column{{Key: "x", Header: "X"}}, []ui.Row{{Cells: map[string]render.HTML{"x": render.Text("v")}}})
 	s := string(h)
 	if strings.Contains(s, "<script>alert(1)</script>") {
 		t.Errorf("SECURITY: [datatable-pagination-xss] hostile query value injected into output:\n  %s", truncate(s, 300))
@@ -188,11 +165,9 @@ func TestDataTable_PaginationLinksXSS(t *testing.T) {
 
 func TestDataTable_EmptyStateMessageXSS(t *testing.T) {
 	t.Parallel()
-	h := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "x", Header: "X"}},
-		Rows:    nil,
-		Empty:   ui.EmptyStateConfig{Title: "<script>alert('empty')</script>", Description: "<img src=x onerror=prompt(1)>"},
-	})
+	h := ui.DataTableRows(ui.DataTableConfig{
+		Empty: ui.EmptyStateConfig{Title: "<script>alert('empty')</script>", Description: "<img src=x onerror=prompt(1)>"},
+	}, []ui.Column{{Key: "x", Header: "X"}}, nil)
 	s := string(h)
 	if strings.Contains(s, "<script>alert('empty')</script>") {
 		t.Errorf("SECURITY: [datatable-empty-state-xss] script tag in empty state title not escaped")
@@ -209,10 +184,7 @@ func TestDataTable_SortKeyInjection(t *testing.T) {
 	t.Parallel()
 	// SQL-like content in sort key, should be URL-encoded in href.
 	sqlPayload := "1; DROP TABLE users--"
-	h := ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: sqlPayload, Header: "ID", Sortable: true}},
-		Rows:    []ui.Row{{Cells: map[string]render.HTML{sqlPayload: render.Text("1")}}},
-	})
+	h := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: sqlPayload, Header: "ID", Sortable: true}}, []ui.Row{{Cells: map[string]render.HTML{sqlPayload: render.Text("1")}}})
 	s := string(h)
 	// The raw SQL should NOT appear in an href value unencoded.
 	if strings.Contains(s, "sort=1; DROP TABLE") {
@@ -231,10 +203,7 @@ func TestDataTable_ConcurrentRender(t *testing.T) {
 		{Key: "b", Header: "B"},
 	}
 	rows := []ui.Row{{Cells: map[string]render.HTML{"a": render.Text("1"), "b": render.Text("2")}}}
-	cfg := ui.DataTableConfig{
-		Columns: cols,
-		Rows:    rows,
-	}
+	cfg := ui.DataTableConfig{}
 
 	var wg sync.WaitGroup
 	for i := range 20 {
@@ -244,7 +213,7 @@ func TestDataTable_ConcurrentRender(t *testing.T) {
 			// Mutate config slightly per goroutine
 			localCfg := cfg
 			localCfg.ID = fmt.Sprintf("table-%d", idx)
-			h := ui.DataTable(localCfg)
+			h := ui.DataTableRows(localCfg, cols, rows)
 			s := string(h)
 			if !strings.Contains(s, fmt.Sprintf(`id="table-%d"`, idx)) {
 				t.Errorf("SECURITY: [datatable-concurrent] goroutine %d: expected ID in output", idx)
@@ -254,20 +223,13 @@ func TestDataTable_ConcurrentRender(t *testing.T) {
 	wg.Wait()
 }
 
-// oneColumnTable is the minimal DataTableConfig the attribute-injection
-// tests poison: one column, one row, then a Class or ID payload.
-func oneColumnTable() ui.DataTableConfig {
-	return ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "x", Header: "X"}},
-		Rows:    []ui.Row{{Cells: map[string]render.HTML{"x": render.Text("v")}}},
-	}
+func oneColumnTable(cfg ui.DataTableConfig) render.HTML {
+	return ui.DataTable(cfg, []string{"v"}, ui.TextColumn(ui.Column{Header: "X"}, func(value string) string { return value }))
 }
 
 func TestDataTable_ClassInjection(t *testing.T) {
 	t.Parallel()
-	cfg := oneColumnTable()
-	cfg.Class = `"><script>alert("class-xss")</script><div class="`
-	s := string(ui.DataTable(cfg))
+	s := string(oneColumnTable(ui.DataTableConfig{Class: `"><script>alert("class-xss")</script><div class="`}))
 	if strings.Contains(s, `<script>alert("class-xss")</script>`) {
 		t.Errorf("SECURITY: [datatable-class] class attribute with script tag not escaped:\n  %s", truncate(s, 300))
 	}
@@ -276,9 +238,7 @@ func TestDataTable_ClassInjection(t *testing.T) {
 
 func TestDataTable_IDInjection(t *testing.T) {
 	t.Parallel()
-	cfg := oneColumnTable()
-	cfg.ID = `" onclick="alert('id-xss')" data-x="`
-	s := string(ui.DataTable(cfg))
+	s := string(oneColumnTable(ui.DataTableConfig{ID: `" onclick="alert('id-xss')" data-x="`}))
 	// Attribute values should be escaped by render.Tag.
 	if strings.Contains(s, `onclick="alert('id-xss')"`) {
 		t.Errorf("SECURITY: [datatable-id] ID attribute with event handler not escaped:\n  %s", truncate(s, 300))
@@ -655,11 +615,9 @@ func TestDataTable_QueryCarrySurvivesSortHref(t *testing.T) {
 				"sort": {"old"},
 				"dir":  {"desc"},
 			}
-			h := string(ui.DataTable(ui.DataTableConfig{
-				Columns: []ui.Column{{Key: "title", Header: "Title", Sortable: true}},
-				Rows:    []ui.Row{{Cells: map[string]render.HTML{"title": render.Text("x")}}},
-				Query:   query,
-			}))
+			h := string(ui.DataTableRows(ui.DataTableConfig{
+				Query: query,
+			}, []ui.Column{{Key: "title", Header: "Title", Sortable: true}}, []ui.Row{{Cells: map[string]render.HTML{"title": render.Text("x")}}}))
 			const needle = `<a class="fui-data-table__sort" href="`
 			i := strings.Index(h, needle)
 			if i < 0 {
@@ -667,23 +625,28 @@ func TestDataTable_QueryCarrySurvivesSortHref(t *testing.T) {
 			}
 			rest := h[i+len(needle):]
 			href := strings.ReplaceAll(rest[:strings.IndexByte(rest, '"')], "&amp;", "&")
-			got, err := url.ParseQuery(strings.TrimPrefix(href, "?"))
-			if err != nil {
-				t.Fatalf("SECURITY: [query-carry] href %q does not parse: %v", href, err)
-			}
-			if got.Get("q") != tc.search {
-				t.Errorf("SECURITY: [query-carry] search %q did not round-trip (href %s)", tc.search, href)
-			}
-			if got.Get("page") != "3" {
-				t.Errorf("SECURITY: [query-carry] carried page lost (href %s)", href)
-			}
-			if len(got["sort"]) != 1 || got.Get("sort") != "title" {
-				t.Errorf("SECURITY: [query-carry] sort must be replaced by the clicked column once, got %v (href %s)", got["sort"], href)
-			}
-			if len(got["dir"]) != 1 || got.Get("dir") != "asc" {
-				t.Errorf("SECURITY: [query-carry] dir must be replaced by the next direction once, got %v (href %s)", got["dir"], href)
-			}
+			checkQueryCarryHref(t, href, tc.search)
 		})
+	}
+}
+
+func checkQueryCarryHref(t *testing.T, href, search string) {
+	t.Helper()
+	got, err := url.ParseQuery(strings.TrimPrefix(href, "?"))
+	if err != nil {
+		t.Fatalf("SECURITY: [query-carry] href %q does not parse: %v", href, err)
+	}
+	if got.Get("q") != search {
+		t.Errorf("SECURITY: [query-carry] search %q did not round-trip (href %s)", search, href)
+	}
+	if got.Get("page") != "3" {
+		t.Errorf("SECURITY: [query-carry] carried page lost (href %s)", href)
+	}
+	if len(got["sort"]) != 1 || got.Get("sort") != "title" {
+		t.Errorf("SECURITY: [query-carry] sort must be replaced by the clicked column once, got %v (href %s)", got["sort"], href)
+	}
+	if len(got["dir"]) != 1 || got.Get("dir") != "asc" {
+		t.Errorf("SECURITY: [query-carry] dir must be replaced by the next direction once, got %v (href %s)", got["dir"], href)
 	}
 }
 
@@ -695,13 +658,11 @@ func TestDataTable_QueryCarrySurvivesSortHref(t *testing.T) {
 // the sort anchors, and the page renders with the scrubbed search.
 func TestDataTable_ControlBytesInQueryCarry(t *testing.T) {
 	t.Parallel()
-	h := string(ui.DataTable(ui.DataTableConfig{
-		Columns: []ui.Column{{Key: "title", Header: "Title", Sortable: true}},
-		Rows:    []ui.Row{{Cells: map[string]render.HTML{"title": render.Text("x")}}},
+	h := string(ui.DataTableRows(ui.DataTableConfig{
 		Query: url.Values{
 			"q": {"ev\r\nSet-Cookie: pwn=1\r\n\x00tail"},
 		},
-	}))
+	}, []ui.Column{{Key: "title", Header: "Title", Sortable: true}}, []ui.Row{{Cells: map[string]render.HTML{"title": render.Text("x")}}}))
 	const needle = `<a class="fui-data-table__sort" href="`
 	i := strings.Index(h, needle)
 	if i < 0 {

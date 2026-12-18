@@ -39,6 +39,8 @@ type PickerConfig struct {
 	// Endpoint is the same-origin path a search POSTs {"q": …} to; it
 	// answers with PickerRows.
 	Endpoint string
+	// EmptyText is the non-clickable message shown when no rows match.
+	EmptyText string
 	// Action sits after the input on its row.
 	Action render.HTML
 	Class  string
@@ -67,6 +69,7 @@ func Picker(cfg PickerConfig) render.HTML {
 		headless.PartComboboxInput:   "fui-combobox__input",
 		headless.PartComboboxListbox: "fui-combobox__listbox",
 		headless.PartComboboxOption:  "fui-combobox__option",
+		headless.PartComboboxEmpty:   "fui-combobox__empty",
 		headless.PartComboboxStatus:  "fui-visually-hidden",
 		headless.PartText:            "fui-combobox__option-label",
 		headless.PartComboboxMeta:    "fui-combobox__option-meta",
@@ -81,6 +84,7 @@ func Picker(cfg PickerConfig) render.HTML {
 			Pick:        &headless.ComboboxPick{Name: cfg.Name, Value: cfg.Value, Label: cfg.ValueLabel, Form: cfg.Form},
 			Options:     pickerOptions(cfg.Options, cfg.More),
 			Control:     &c,
+			EmptyText:   cfg.EmptyText,
 			ExtraAttrs:  headless.Safe(cfg.ExtraAttrs),
 			Strings:     StringsFor(ctx),
 		}, classes))

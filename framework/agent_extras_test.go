@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/webbotauth"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 func TestWebBotAuth_ServesJWKS(t *testing.T) {
@@ -76,7 +77,7 @@ func TestACP_ServesDiscovery(t *testing.T) {
 // caller is its IP, and the verifier installed by WithWebBotAuth runs
 // before a limiter the app adds afterwards, so the key sees the agent.
 func TestAgentRateLimitKeySplitsAgentFromIP(t *testing.T) {
-	key := AgentRateLimitKey(false)
+	key := AgentRateLimitKey()
 	r := httptest.NewRequest(http.MethodGet, "/api/feed", nil)
 	r.RemoteAddr = "198.51.100.7:9"
 	r.Header.Set("X-Forwarded-For", "10.0.0.1")
@@ -87,7 +88,27 @@ func TestAgentRateLimitKeySplitsAgentFromIP(t *testing.T) {
 	if got := key(verified); got != "agent:https://crawler.example/.well-known/http-message-signatures-directory" {
 		t.Fatalf("verified key = %q, want the agent identity", got)
 	}
-	if got := AgentRateLimitKey(true)(r); got != "10.0.0.1" {
-		t.Fatalf("trustXFF key = %q, want the forwarded IP", got)
+	proxied := r.WithContext(clientip.WithTrusted(r.Context(), clientip.ParseProxies([]string{"198.51.100.7"})))
+	if got := key(proxied); got != "10.0.0.1" {
+		t.Fatalf("key behind a trusted proxy = %q, want the forwarded IP", got)
+	}
+}
+
+// A peer outside AppConfig.TrustedProxies sending X-Forwarded-For is keyed
+// by its own address, so it cannot mint a fresh budget per request.
+func TestAgentRateLimitKeyIgnoresUntrustedXFF(t *testing.T) {
+	app := NewApp(WithoutDefaultMiddleware(), WithConfig(AppConfig{TrustedProxies: []string{"10.0.0.0/8"}}))
+	var got []string
+	app.Router().Get("/k", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, AgentRateLimitKey()(r))
+	}))
+	for _, peer := range []string{"203.0.113.5:1", "10.1.2.3:1"} {
+		r := httptest.NewRequest(http.MethodGet, "/k", nil)
+		r.RemoteAddr = peer
+		r.Header.Set("X-Forwarded-For", "1.2.3.4")
+		app.Router().ServeHTTP(httptest.NewRecorder(), r)
+	}
+	if len(got) != 2 || got[0] != "203.0.113.5" || got[1] != "1.2.3.4" {
+		t.Fatalf("keys = %q, want the untrusted peer 203.0.113.5, then the forwarded 1.2.3.4 from the listed proxy", got)
 	}
 }

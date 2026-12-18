@@ -747,7 +747,18 @@ const (
 	// Kernel fetchPage and _serverActionFor refuse redirects (redirect:'error')
 	// instead of following 3xx with cookies/action payloads
 	// (TestCredentialedFetchRefusesRedirects): 17063 → 17087, plus 2.
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24
+	// Reload state restore at runtime boot (usually before first paint)
+	// (2026-12-15) adds 605: synchronous boot restoration of
+	// details[data-hui-disclosure-persist], keyed scroll containers
+	// ([data-cui-scroll-persist]) and the active TOC/rail anchor
+	// ([data-hui-toc]/[data-hui-rail]), stored with the history entry in
+	// sessionStorage['gofastr:scroll'] on scrollend/visibilitychange/pagehide,
+	// and immediate window.scrollTo with a guarded rAF settle. Cannot
+	// demand-load: restoring after first paint causes visible sidebar
+	// collapse/scroll flicker and TOC flash on every reload
+	// (TestReloadRestoresDisclosuresAndElementScrollBeforePaint):
+	// 17087 → 17692, plus 2.
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1295,7 +1306,23 @@ const (
 	// loaded before each of them. Two bytes of clearance, cliff fixture re-run.
 	// The signal paint's one value-to-string expression (see coreGoalGZ)
 	// measures 19735 at level 1 (-27). Two bytes of clearance, cliff fixture re-run.
-	coreCongestionWindowGZ = 19737
+	// Pre-paint reload state restore (see coreGoalGZ) measures 20436 at level 1
+	// (+701). Cannot carve: restoring disclosures, scroll containers, active TOC
+	// anchor, and window scroll must execute synchronously at runtime boot
+	// (usually before first paint).
+	// Cold-submit snapshot, prototype-safe form helpers, and dirty-form fallback
+	// guard in boot.js (see coreGoalGZ) measure 21012 at level 1 (+576). Cannot
+	// carve: the snapshot must run synchronously at submit time before rpc.js
+	// loads, and the fallback guard runs when rpc.js fails to load.
+	// Prototype-safe closest/target handling and FormData payload fallback guard
+	// in boot.js measure 21179 at level 1 (+167).
+	// _ok WeakSet, non-Element _E null guard, and prototype-safe closestAttr /
+	// collectParams measure 21248 at level 1 (+69).
+	// data-action-submit defaultPrevented + data-cui-confirm defer measures 21313
+	// at level 1 (+65).
+	// [data-action] click delegator non-click guard measures 21363 at level 1 (+50).
+	// Two bytes of clearance, cliff fixture re-run.
+	coreCongestionWindowGZ = 21365
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1482,6 +1509,25 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		"text and attr paint share one value-to-string expression": -30,
 		// Measured 17063 → 17087: TestCredentialedFetchRefusesRedirects.
 		"kernel fetchPage and _serverActionFor pass redirect:'error'": 24,
+		// Measured 17087 → 17692 (2026-12-15): TestReloadRestoresDisclosuresAndElementScrollBeforePaint.
+		"boot reload restore for disclosures, scroll containers, active TOC and window scroll": 605,
+		// Measured 17694 → 18238 (+2 clearance, 2026-12-16): cold-submit control/attribute
+		// snapshot, prototype-safe form helpers, and dirty-form fallback guard in boot.js
+		// (TestColdQueuedSavesKeepLaterEdits, TestFailedColdLoadSkipsReplayWhenEdited,
+		// TestColdUnnamedEditStaysDirty).
+		"cold-submit snapshot, prototype-safe form helpers and dirty-form fallback guard": 546,
+		// Measured 18240 → 18364 (+2 clearance, 2026-12-16): prototype-safe closest/target
+		// handling and FormData payload comparison in boot.js fallback guard.
+		"prototype-safe closest and FormData payload fallback guard": 126,
+		// Measured 18366 → 18443 (+2 clearance, 2026-12-16): _ok WeakSet, non-Element _E
+		// null guard, and prototype-safe closestAttr/collectParams in kernel.js.
+		"prototype-safe confirm WeakSet, _E non-Element guard and closestAttr": 79,
+		// Measured 18445 → 18485 (+2 clearance, 2026-12-17): data-action-submit honors
+		// defaultPrevented and defers to data-cui-confirm before triggering.
+		"data-action-submit honors defaultPrevented and data-cui-confirm": 42,
+		// Measured 18487 → 18510 (+2 clearance, 2026-12-17): [data-action] click
+		// delegator ignores non-click data-action-type (html.OnSubmit/OnInput/OnChange).
+		"data-action click delegator skips non-click data-action-type": 25,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -1811,7 +1857,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// stale trigger comes back on any cached Back, whatever modules
 		// loaded, and a reset at capture time would be wrong for a panel
 		// that stays open across the navigation.
-		"widgets": 4092,
+		// 4122 measured + 2 (2026-12-16): widget-scoped click/submit listeners use
+		// prototype-safe NS._isF and NS._E so controls named tagName/closest cannot
+		// bypass form identity or submission interception.
+		"widgets": 4124,
 		// intercept 3104 measured (2026-10-07, the drawer's open-as-page
 		// link): a data-cui-intercept-page link in the top pane closes
 		// the stack and hands its target to the router over the top
@@ -2120,11 +2169,15 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// elements or enctype cannot shadow them (2026-11-26, the
 		// formclobber lint in core-ui/check).
 		// 4349 measured (+35) after _kilnPost refuses redirects, safe
-		// GET/HEAD RPCs omit X-CSRF-Token, and _dispatchPlainForm refuses
+		// GET/HEAD RPCs omit X-CSRF-Token, and _plainForm refuses
 		// cross-origin location.assign (TestCredentialedFetchRefusesRedirects,
 		// TestSafeRPCOmitsCSRFHeader, TestPlainFormRefusesCrossOriginAssign),
 		// plus 2 clearance.
-		"rpc": 4351,
+		// 4361 measured (+10) after RPC form retries keep prior field errors
+		// in place until the response settles instead of clearing before fetch
+		// and clear synchronously on 2xx with a stale guard (2026-12-16,
+		// TestDispatchRPC_RetryKeepsErrorsUntilResponse).
+		"rpc": 4361,
 	}
 	const coreOverride = 0
 
@@ -2245,7 +2298,17 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// keyed-transition pick and param-key substitution, un-carvable for
 	// the reasons the core line names; widgets unchanged.
 	// +85 on 2026-09-26: the core's part reset rule; measured 22079.
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85
+	// +246 on 2026-12-16: boot.js cold-submit snapshot, prototype-safe form helpers,
+	// and dirty-form fallback guard; measured 22325 (+8 clearance).
+	// +161 on 2026-12-16: prototype-safe closest/FormData fallback guard in boot.js
+	// and widget click/submit listeners; measured 22486 (+8 clearance).
+	// +80 on 2026-12-16: _ok WeakSet, non-Element _E guard, and prototype-safe
+	// closestAttr/collectParams in kernel.js; measured 22566 (+8 clearance).
+	// +42 on 2026-12-17: data-action-submit honors defaultPrevented and data-cui-confirm;
+	// measured 22608 (+8 clearance).
+	// +25 on 2026-12-17: [data-action] click delegator skips non-click data-action-type;
+	// measured 22633 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25
 
 	core, err := RuntimeJS()
 	if err != nil {
@@ -2287,7 +2350,13 @@ func TestEmbedSizeBudgets(t *testing.T) {
 		// 12418 measured + 2 (2026-11-30): the kernel's _raise ships here too.
 		// 12387 measured + 2 the same day: the signal paint's one expression.
 		// 12413 measured + 2: kernel fetchPage/_serverActionFor and boot-embed refresh pass redirect:'error'.
-		frameBudgetGZ = 12*1024 + 127
+		// 12977 measured + 2 (2026-12-16): boot.js cold-submit snapshot, prototype-safe form helpers,
+		// and dirty-form fallback guard.
+		// 13120 measured + 2 (2026-12-16): prototype-safe closest and FormData payload fallback guard.
+		// 13171 measured + 2 (2026-12-16): _ok WeakSet, non-Element _E guard, and closestAttr/collectParams.
+		// 13211 measured + 2 (2026-12-17): data-action-submit honors defaultPrevented and data-cui-confirm.
+		// 13288 measured + 2 (2026-12-17): boot-embed allows handled data-action submit forms.
+		frameBudgetGZ = 12*1024 + 1002
 	)
 
 	loader, err := EmbedLoaderJS()

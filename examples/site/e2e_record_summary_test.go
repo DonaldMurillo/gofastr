@@ -103,7 +103,7 @@ func TestE2ERecordSummaryResponsiveContract(t *testing.T) {
   });
   const band = root.querySelector('[data-cui-comp="ui-metric-band"]');
   const lastMetric = band.querySelector('.fui-metric-band__item:last-child');
-  const layout = document.querySelector('.layout-components .fui-content-row');
+  const layout = document.querySelector('[data-cui-layout-key="g:/:docs"]');
   const content = layout.querySelector('.layout-content');
   const doc = document.querySelector('[data-cui-scope="docsite-docpage"]');
   const docStyle = getComputedStyle(doc);

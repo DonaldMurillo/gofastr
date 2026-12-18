@@ -2,6 +2,7 @@ package clientip
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -43,5 +44,55 @@ func TestProxiesZeroValueTrustsNothing(t *testing.T) {
 	}
 	if !ParseProxies([]string{"10.0.0.1"}).ContainsAddr("10.0.0.1:80") {
 		t.Fatal("bare IP with a port must match")
+	}
+}
+
+func TestMustParseProxiesPanicsOnMalformed(t *testing.T) {
+	if p := MustParseProxies("test", []string{"", " ", "10.0.0.1"}); !p.ContainsAddr("10.0.0.1:80") {
+		t.Fatal("blank entries should be skipped while valid entries parse")
+	}
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("expected panic on malformed proxy entry")
+		}
+		if s, ok := r.(string); !ok || s != `test.TrustedProxies: "not-an-ip" is neither an IP address nor a CIDR` {
+			t.Fatalf("unexpected panic: %v", r)
+		}
+	}()
+	MustParseProxies("test.TrustedProxies", []string{"10.0.0.1", "not-an-ip"})
+}
+
+func TestSchemeFoldsASCIICaseAndEmitsLowercase(t *testing.T) {
+	trusted := ParseProxies([]string{"10.0.0.1"})
+	cases := []struct {
+		name   string
+		protos []string
+		want   string
+		ok     bool
+	}{
+		{"lowercase https", []string{"https"}, "https", true},
+		{"uppercase HTTPS", []string{"HTTPS"}, "https", true},
+		{"mixed Https", []string{"Https"}, "https", true},
+		{"uppercase HTTP", []string{"HTTP"}, "http", true},
+		{"matching mixed lines", []string{"HTTPS", "https"}, "https", true},
+		{"disagreeing lines", []string{"HTTPS", "http"}, "http", false},
+		{"non-ASCII homoglyph", []string{"http\u017f"}, "http", false},
+		{"padded", []string{" https"}, "http", false},
+		{"list", []string{"https,http"}, "http", false},
+		{"non-http scheme", []string{"ftp"}, "http", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = "10.0.0.1:4444"
+			for _, p := range tc.protos {
+				r.Header.Add("X-Forwarded-Proto", p)
+			}
+			got, ok := Scheme(r, trusted)
+			if got != tc.want || ok != tc.ok {
+				t.Fatalf("Scheme(%v) = %q, %v; want %q, %v", tc.protos, got, ok, tc.want, tc.ok)
+			}
+		})
 	}
 }

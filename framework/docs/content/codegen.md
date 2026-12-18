@@ -7,6 +7,29 @@ Every generator runs via `gofastr generate <name>` and falls into one of two cat
 
 Plain `gofastr generate` (also run by `gofastr build` and `gofastr generate --watch`) runs derived generators and project extensions configured in [`gofastr.settings.yml`](settings.md), plus automatically refreshes `entities/endpoints.gen.go` (when `endpoints:` is present) and `entities/client/client.go` (when it exists). Scaffold generators are refused inside `codegen:` so builds can never clobber owned code.
 
+## Component starters
+
+Run these commands in the package that renders your screen:
+
+```sh
+gofastr new component
+gofastr new component datatable --dry-run
+gofastr new component datatable
+```
+
+The first command lists the gallery slugs. The second prints the Go source. The third creates `datatable_component.go` with `InvoiceRow` and `DataTable`. Call it from your screen:
+
+```go
+return DataTable([]InvoiceRow{
+    {Customer: "North Pier", Amount: "$1,250.00"},
+    {Customer: "Juniper Co.", Amount: "$475.00"},
+})
+```
+
+Replace `InvoiceRow` with your own type and point each `ui.TextColumn` at the field to display. See [Tables from Go structs](ui-new-components.md#tables-from-go-structs) for links, badges and sorting. The starter doesn't copy the gallery's invoice app, register routes or add dependencies. For controls that take endpoints or widget names, provide the corresponding handlers or mounts in your app.
+
+The file uses the directory's package name (`main` in an empty directory). Hyphens become underscores: `rpc-signal` creates `rpc_signal_component.go`. Existing files and conflicting declarations are refused. Edit the file directly; `gofastr build` never regenerates it.
+
 ## Configuring `gofastr.settings.yml`
 
 ```yaml

@@ -445,24 +445,24 @@ func TestE2E_Analytics_SPANav(t *testing.T) {
 
 	// Click a real site link in the desktop header nav. The data-fui
 	// router intercepts it, swaps the page content client-side, and fires
-	// gofastr:navigate; the destination hub hero is the "DOM appeared"
+	// gofastr:navigate; the destination article is the "DOM appeared"
 	// marker.
 	if err := chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-header"] .links a[href="/primitives"]').click()`),
-		chromedp.WaitVisible(chromedp.CSS(`section[data-cui-comp="ui-hero"][aria-label="Primitives"]`)),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-header"] a[href="/philosophy"]').click()`),
+		chromedp.WaitVisible(chromedp.CSS(`[data-cui-comp="ui-markdown"]`)),
 	); err != nil {
-		t.Fatalf("SPA nav to /primitives: %v", err)
+		t.Fatalf("SPA nav to /philosophy: %v", err)
 	}
 
 	var pathname string
 	if err := chromedp.Do(ctx, chromedptest.EvalInto(`location.pathname`, &pathname)); err != nil {
 		t.Fatal(err)
 	}
-	if pathname != "/primitives" {
-		t.Fatalf("after nav, pathname = %q, want /primitives", pathname)
+	if pathname != "/philosophy" {
+		t.Fatalf("after nav, pathname = %q, want /philosophy", pathname)
 	}
 
-	waitForAnalytics(t, "$pageview for /primitives", 10*time.Second, func() bool {
+	waitForAnalytics(t, "$pageview for /philosophy", 10*time.Second, func() bool {
 		return len(upstream.pageviews()) >= baseline+1
 	})
 	// Bounded stray window: a double-fire (navigate listener + something
@@ -475,8 +475,8 @@ func TestE2E_Analytics_SPANav(t *testing.T) {
 	if len(got) != baseline+1 {
 		t.Errorf("pageviews after nav = %v, want exactly one more than baseline %d", got, baseline)
 	}
-	if len(got) > 0 && got[len(got)-1] != "/primitives" {
-		t.Errorf("nav pageview path = %q, want /primitives", got[len(got)-1])
+	if len(got) > 0 && got[len(got)-1] != "/philosophy" {
+		t.Errorf("nav pageview path = %q, want /philosophy", got[len(got)-1])
 	}
 	sdkFetches := 0
 	for _, q := range upstream.requests() {
@@ -514,7 +514,7 @@ func TestE2E_Analytics_CancelledNav(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`window.__bnCancelled = false;
 			document.addEventListener('gofastr:beforenavigate', function (e) {
 				var a = e.target && e.target.closest ? e.target.closest('a') : null;
-				if (a && a.getAttribute('href') === '/framework') {
+				if (a && a.getAttribute('href') === '/philosophy') {
 					e.preventDefault();
 					window.__bnCancelled = true;
 				}
@@ -528,7 +528,7 @@ func TestE2E_Analytics_CancelledNav(t *testing.T) {
 	before := len(upstream.pageviews())
 
 	if err := chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-header"] .links a[href="/framework"]').click()`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-header"] a[href="/philosophy"]').click()`),
 		// Bounded settle: a pageview that should not exist cannot be
 		// waited for, so give the (suppressed) nav room to misfire.
 		chromedp.Sleep(1200*time.Millisecond), // negative window: the cancelled nav must fire no pageview and move no URL

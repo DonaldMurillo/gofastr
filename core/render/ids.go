@@ -2,6 +2,7 @@ package render
 
 import (
 	"context"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,99 @@ import (
 )
 
 type idScopeKey struct{}
+
+type requestPathKey struct{}
+
+// WithRequestPath returns ctx carrying path, the current request's URL path,
+// so navigation components can mark the active link and open its ancestor
+// groups during SSR without each call site threading CurrentPath by hand.
+func WithRequestPath(ctx context.Context, path string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestPathKey{}, path)
+}
+
+// RequestPath returns the request path attached to ctx by WithRequestPath, or "".
+func RequestPath(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	p, _ := ctx.Value(requestPathKey{}).(string)
+	return p
+}
+
+type requestOriginKey struct{}
+
+// WithRequestOrigin returns ctx carrying origin, the current request's scheme and host
+// ("https://example.com"), so a navigation component can tell a link that spells out this site's
+// own origin from a link to another site, as the browser's URL.origin does.
+func WithRequestOrigin(ctx context.Context, origin string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestOriginKey{}, origin)
+}
+
+// RequestOrigin returns the origin attached to ctx by WithRequestOrigin, or "".
+func RequestOrigin(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	o, _ := ctx.Value(requestOriginKey{}).(string)
+	return o
+}
+
+type requestQueryKey struct{}
+
+// WithRequestQuery returns ctx carrying query, the current request's raw URL query (no leading
+// "?"), so a navigation component resolving its current link from RequestPath can tell
+// /orders?status=open from /orders.
+func WithRequestQuery(ctx context.Context, query string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestQueryKey{}, query)
+}
+
+// RequestQuery returns the raw query attached to ctx by WithRequestQuery, or "".
+func RequestQuery(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	q, _ := ctx.Value(requestQueryKey{}).(string)
+	return q
+}
+
+type requestEscapedPathKey struct{}
+
+// WithRequestEscapedPath returns ctx carrying path, the current request's URL path as the browser
+// sent it (url.URL.EscapedPath), so RequestURI keeps an escaped %3F or %2F apart from the ? and /
+// that RequestPath's decoded form turns them into.
+func WithRequestEscapedPath(ctx context.Context, path string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestEscapedPathKey{}, path)
+}
+
+// RequestURI returns the request path, then "?" and RequestQuery when the query is non-empty: the
+// page URL a navigation component marks current, spelled as the browser's location spells it. The
+// path is the one WithRequestEscapedPath attached while it still decodes to RequestPath, else
+// RequestPath. "" when ctx carries no path.
+func RequestURI(ctx context.Context) string {
+	p := RequestPath(ctx)
+	if ctx != nil {
+		e, _ := ctx.Value(requestEscapedPathKey{}).(string)
+		if d, err := url.PathUnescape(e); err == nil && e != "" && d == p {
+			p = e
+		}
+	}
+	if q := RequestQuery(ctx); p != "" && q != "" {
+		return p + "?" + q
+	}
+	return p
+}
 
 type idScope struct {
 	mu      sync.Mutex

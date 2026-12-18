@@ -3,16 +3,22 @@ package interactive
 import (
 	"context"
 	_ "embed"
+	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/searchfield"
+	"golang.org/x/net/idna"
 )
 
 //go:embed section_menu.js
@@ -24,14 +30,16 @@ var _ = registry.RegisterBehavior("sectionmenu", sectionMenuJS,
 
 // SectionItem is one navigable link in a SectionMenu group.
 type SectionItem struct {
-	Label  string
-	Href   string
-	Active bool // marks the current page (aria-current="page" + .is-active)
+	Subgroup string
+	Label    string
+	Href     string
+	Active   bool // marks the current page (aria-current="page" + .is-active)
 }
 
 // SectionGroup is a labelled, collapsible cluster of items.
 type SectionGroup struct {
 	Label   string
+	Href    string
 	Eyebrow string // optional ordinal/kicker shown before the label (e.g. "01")
 	Items   []SectionItem
 	// Collapsed starts the group closed in the sheet unless it holds the active item.
@@ -61,14 +69,22 @@ type SectionMenuConfig struct {
 	FillColumn bool
 	// SwapAt is the width below which the rail gives way to the pill and sheet.
 	SwapAt SwapWidth
-	Class  string
-	ID     string
+	// CurrentPath marks the matching link active and opens its ancestor groups
+	// during SSR. When empty and no item sets Active, SectionMenu falls back to
+	// render.RequestURI(Ctx), the request's path and query.
+	CurrentPath string
+	// NoPersist disables sessionStorage persistence of the desktop rail's
+	// subgroup disclosure state and scroll offset across reloads.
+	NoPersist bool
+	Class     string
+	ID        string
 	// Ctx is the request context the default words are written in; nil is English.
 	Ctx context.Context
 }
 
 // SectionMenu renders the desktop rail plus the mobile trigger pill.
 func SectionMenu(cfg SectionMenuConfig) render.HTML {
+	cfg, resolvedPath := resolveSectionMenuActive(cfg)
 	aria := cfg.AriaLabel
 	if aria == "" {
 		aria = sectionsLabel.Text(cfg.Ctx)
@@ -82,7 +98,7 @@ func SectionMenu(cfg SectionMenuConfig) render.HTML {
 	if cfg.Filter {
 		rail = append(rail, sectionMenuFilter(cfg))
 	}
-	rail = append(rail, sectionMenuBody(cfg, true))
+	rail = append(rail, sectionMenuBody(cfg, true, resolvedPath))
 	children = append(children, html.Div(html.DivConfig{Class: "cui-section-menu__rail"}, rail...))
 
 	cls := "cui-section-menu"
@@ -115,12 +131,12 @@ func triggerLabel(cfg SectionMenuConfig) string {
 }
 
 func activeItem(cfg SectionMenuConfig) (SectionItem, string, bool) {
-	if cfg.Lead != nil && cfg.Lead.Active {
+	if cfg.Lead != nil && cfg.Lead.marked() {
 		return *cfg.Lead, "", true
 	}
 	for _, g := range cfg.Groups {
 		for _, it := range g.Items {
-			if it.Active {
+			if it.marked() {
 				return it, g.Label, true
 			}
 		}
@@ -128,22 +144,33 @@ func activeItem(cfg SectionMenuConfig) (SectionItem, string, bool) {
 	return SectionItem{}, "", false
 }
 
+// marked reports whether it renders as the current page: Active, unless its href names no page
+// the matcher would mark (sectionMenuLinksAPage): one the link renders without (urlsafe refuses
+// /a\b), a fragment once its ends are trimmed (" #sec") or blank ("   "). Marked there, the link
+// stood beside the one the matcher, which skips it, would have chosen, and hydration lit that one
+// too: two current pages.
+func (it SectionItem) marked() bool {
+	return it.Active && (it.Href == "" || sectionMenuLinksAPage(it.Href))
+}
+
 func sectionMenuFilter(cfg SectionMenuConfig) render.HTML {
 	ph := cfg.FilterPlaceholder
 	if ph == "" {
 		ph = filterLabel.Text(cfg.Ctx)
 	}
-	return html.Div(html.DivConfig{Class: "cui-section-menu__filter"},
-		render.Raw(`<svg class="cui-section-menu__filter-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>`),
-		render.VoidTag("input", map[string]string{
-			"class":        "cui-section-menu__filter-input",
-			"type":         "search",
-			"placeholder":  ph,
-			"aria-label":   ph,
+	field := searchfield.Field{
+		Class:       "cui-section-menu__filter-input",
+		Label:       ph,
+		Placeholder: ph,
+		SafeAttrs: html.Attrs{
 			"autocomplete": "off",
 			"spellcheck":   "false",
 			"enterkeyhint": "search",
-		}),
+		},
+	}
+	return html.Div(html.DivConfig{Class: "cui-section-menu__filter"},
+		render.Raw(`<svg class="cui-section-menu__filter-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>`),
+		field.Render(),
 	)
 }
 
@@ -198,33 +225,448 @@ func (s sectionMenuDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 	if ctx != nil {
 		s.cfg.Ctx = ctx
 	}
-	top := []render.HTML{sheetHead(s.cfg.Ctx, triggerLabel(s.cfg), sheetTitleID(s.cfg),
+	cfg, resolvedPath := resolveSectionMenuActive(s.cfg)
+	top := []render.HTML{sheetHead(cfg.Ctx, triggerLabel(cfg), sheetTitleID(cfg),
 		map[string]string{"data-cui-action": "close"})}
 	cls := "cui-section-menu cui-section-menu--drawer"
-	if s.cfg.Filter {
-		top = append(top, sectionMenuFilter(s.cfg))
-		cls += " cui-section-menu--filter"
+	if cfg.Filter {
+		top = append(top, sectionMenuFilter(cfg))
+		cls += " cui-section-menu--filter cui-slot-fill"
 	}
-	aria := s.cfg.AriaLabel
+	aria := cfg.AriaLabel
 	if aria == "" {
-		aria = sectionsLabel.Text(s.cfg.Ctx)
+		aria = sectionsLabel.Text(cfg.Ctx)
 	}
 	return sectionMenuStyle.WrapHTML(render.Tag("nav",
 		map[string]string{"class": cls, "aria-label": aria},
 		html.Div(html.DivConfig{Class: "cui-section-menu__sheet-top"}, top...),
-		sectionMenuBody(s.cfg, false),
+		sectionMenuBody(cfg, false, resolvedPath),
 	))
 }
 
 var _ component.Component = sectionMenuDrawerSlot{}
 
-func sectionMenuBody(cfg SectionMenuConfig, rail bool) render.HTML {
+func sectionMenuBarePath(p string) string {
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	p = sectionMenuPathEscape(p)
+	if len(p) > 1 {
+		p = strings.TrimSuffix(p, "/")
+	}
+	return p
+}
+
+func sectionMenuPathEscape(p string) string { return sectionMenuEscape(p, "\"<>`{}|^") }
+
+func sectionMenuQueryEscape(q string) string { return sectionMenuEscape(q, "\"#<>'") }
+
+func sectionMenuEscape(s, set string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c > ' ' && c < 0x7f && !strings.ContainsRune(set, rune(c)) {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte("0123456789ABCDEF"[c>>4])
+		b.WriteByte("0123456789ABCDEF"[c&15])
+	}
+	return b.String()
+}
+
+func sectionMenuLinksAPage(href string) bool {
+	t := sectionMenuTrim(href)
+	return t != "" && t[0] != '#' && urlsafe.OK(href, urlsafe.Anchor)
+}
+
+func sectionMenuTrim(href string) string {
+	return strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
+}
+
+func sectionMenuResolve(origin, base, href string) (u string, external bool) {
+	href, _, _ = strings.Cut(sectionMenuTrim(href), "#")
+	path, query, hasQuery := strings.Cut(href, "?")
+	path = strings.ReplaceAll(path, "\\", "/")
+	if local, ok := sectionMenuLocal(origin, path); ok {
+		path = local
+	} else if strings.HasPrefix(path, "//") || sectionMenuHasScheme(path) {
+		return href, true
+	}
+	basePath, _, _ := strings.Cut(base, "#")
+	basePath, baseQuery, baseHasQuery := strings.Cut(basePath, "?")
+	switch {
+	case path == "" && !hasQuery:
+		path, query, hasQuery = basePath, baseQuery, baseHasQuery
+	case path == "":
+		path = basePath
+	case path[0] != '/':
+		path = basePath[:strings.LastIndexByte(basePath, '/')+1] + path
+	}
+	path = sectionMenuRemoveDots(path)
+	if hasQuery {
+		return path + "?" + query, false
+	}
+	return path, false
+}
+
+func sectionMenuLocal(origin, p string) (path string, ok bool) {
+	originScheme, _, _ := strings.Cut(origin, "://")
+	scheme := originScheme
+	rest, relative := strings.CutPrefix(p, "//")
+	if !relative {
+		s, after, hasColon := strings.Cut(p, ":")
+		if !hasColon || !sectionMenuHasScheme(p) {
+			return "", false
+		}
+		if !strings.HasPrefix(after, "//") {
+			if origin != "" && strings.EqualFold(s, originScheme) {
+				return after, true
+			}
+			return "", false
+		}
+		scheme, rest = s, after[2:]
+	}
+	if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+		rest = strings.TrimLeft(rest, "/")
+	}
+	host, path, _ := strings.Cut(rest, "/")
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		host = host[i+1:]
+	}
+	if origin == "" || sectionMenuOrigin(scheme, host) != origin {
+		return "", false
+	}
+	return "/" + path, true
+}
+
+func sectionMenuOrigin(scheme, host string) string {
+	scheme, host = strings.ToLower(scheme), strings.ToLower(host)
+	def := map[string]string{"http": "80", "https": "443"}[scheme]
+	if def == "" {
+		return ""
+	}
+	host, ok := sectionMenuHostPort(host, def)
+	if !ok || host == "" {
+		return ""
+	}
+	return scheme + "://" + host
+}
+
+func sectionMenuHostName(name string) (string, bool) {
+	if name == "" {
+		return "", false
+	}
+	if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
+		addr, err := netip.ParseAddr(name[1 : len(name)-1])
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return "", false
+		}
+		return "[" + addr.String() + "]", true
+	}
+	decoded, ok := sectionMenuDecodeHost(name)
+	if !ok {
+		return "", false
+	}
+	return sectionMenuNormalizeIPv4(decoded)
+}
+
+var sectionMenuIDNA = idna.New(idna.MapForLookup())
+
+func sectionMenuDecodeHost(name string) (string, bool) {
+	decoded, err := url.PathUnescape(name)
+	if err != nil || decoded == "" {
+		return "", false
+	}
+	ascii, err := sectionMenuIDNA.ToASCII(decoded)
+	if err != nil || ascii == "" {
+		return "", false
+	}
+	ascii = strings.ToLower(ascii)
+	for i := 0; i < len(ascii); i++ {
+		c := ascii[i]
+		if c <= ' ' || c == 0x7f || strings.IndexByte(":[]/?#@\\%<>^|", c) >= 0 {
+			return "", false
+		}
+	}
+	return ascii, true
+}
+
+func sectionMenuNormalizeIPv4(host string) (string, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) > 1 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	if _, _, isNum := sectionMenuIPv4Number(parts[len(parts)-1]); !isNum {
+		return host, true
+	}
+	if len(parts) > 4 {
+		return "", false
+	}
+	var vals [4]uint64
+	for i, part := range parts {
+		v, valid, isNum := sectionMenuIPv4Number(part)
+		if !isNum || !valid {
+			return "", false
+		}
+		vals[i] = v
+	}
+	last := len(parts) - 1
+	for i := 0; i < last; i++ {
+		if vals[i] > 255 {
+			return "", false
+		}
+	}
+	shift := uint((4 - len(parts)) * 8)
+	if vals[last] >= uint64(1)<<(shift+8) {
+		return "", false
+	}
+	ip := vals[last]
+	for i := 0; i < last; i++ {
+		ip += vals[i] << uint((3-i)*8)
+	}
+	b := [4]byte{byte(ip >> 24), byte(ip >> 16), byte(ip >> 8), byte(ip)}
+	return netip.AddrFrom4(b).String(), true
+}
+
+func sectionMenuIPv4Number(part string) (v uint64, valid, isNum bool) {
+	if part == "" {
+		return 0, false, false
+	}
+	base, digits := 10, part
+	if strings.HasPrefix(part, "0x") {
+		base, digits = 16, part[2:]
+		if digits == "" {
+			return 0, true, true
+		}
+	} else if len(part) > 1 && part[0] == '0' {
+		base, digits = 8, part[1:]
+	}
+	for i := 0; i < len(digits); i++ {
+		if !sectionMenuDigitInBase(digits[i], base) {
+			return 0, false, base == 8 && sectionMenuAllDigits(digits)
+		}
+	}
+	n, err := strconv.ParseUint(digits, base, 64)
+	return n, err == nil, true
+}
+
+func sectionMenuAllDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func sectionMenuDigitInBase(c byte, base int) bool {
+	if c >= '0' && c <= '7' {
+		return true
+	}
+	if base >= 10 && (c == '8' || c == '9') {
+		return true
+	}
+	return base == 16 && c >= 'a' && c <= 'f'
+}
+
+func sectionMenuHostPort(host, def string) (string, bool) {
+	name, port, hasPort := host, "", false
+	if i := strings.LastIndexByte(host, ':'); i >= 0 && !strings.Contains(host[i:], "]") {
+		name, port, hasPort = host[:i], host[i+1:], true
+	}
+	name, ok := sectionMenuHostName(name)
+	if !ok {
+		return "", false
+	}
+	if !hasPort || port == "" {
+		return name, true
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return "", false
+	}
+	if p := strconv.FormatUint(n, 10); p != def {
+		return name + ":" + p, true
+	}
+	return name, true
+}
+
+func sectionMenuRequestOrigin(ctx context.Context) string {
+	scheme, host, _ := strings.Cut(render.RequestOrigin(ctx), "://")
+	return sectionMenuOrigin(scheme, host)
+}
+
+func sectionMenuHasScheme(p string) bool {
+	i := strings.IndexByte(p, ':')
+	if i < 1 {
+		return false
+	}
+	if c := p[0] | 0x20; c < 'a' || c > 'z' {
+		return false
+	}
+	for j := 1; j < i; j++ {
+		if !sectionMenuSchemeByte(p[j]) {
+			return false
+		}
+	}
+	return true
+}
+
+func sectionMenuSchemeByte(c byte) bool {
+	l := c | 0x20
+	return l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'
+}
+
+func sectionMenuRemoveDots(p string) string {
+	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	out := make([]string, 0, len(segs))
+	for i, s := range segs {
+		last := i == len(segs)-1
+		switch strings.ToLower(strings.ReplaceAll(strings.ToLower(s), "%2e", ".")) {
+		case "..":
+			if len(out) > 0 {
+				out = out[:len(out)-1]
+			}
+			if last {
+				out = append(out, "")
+			}
+		case ".":
+			if last {
+				out = append(out, "")
+			}
+		default:
+			out = append(out, s)
+		}
+	}
+	return "/" + strings.Join(out, "/")
+}
+
+func sectionMenuURLKey(origin, base, href string) string {
+	u, external := sectionMenuResolve(origin, base, href)
+	if external {
+		return u
+	}
+	path, query, _ := strings.Cut(u, "?")
+	if query = sectionMenuQueryEscape(query); query != "" {
+		return sectionMenuBarePath(path) + "?" + query
+	}
+	return sectionMenuBarePath(path)
+}
+
+func sectionMenuMatcher(cfg SectionMenuConfig, currentPath string) func(href string) (match, exact bool) {
+	if i := strings.IndexByte(currentPath, '#'); i >= 0 {
+		currentPath = currentPath[:i]
+	}
+	origin := sectionMenuRequestOrigin(cfg.Ctx)
+	cur := sectionMenuURLKey(origin, currentPath, currentPath)
+	bare, _, _ := strings.Cut(cur, "?")
+	strip := false
+	sectionMenuEachHref(cfg, func(href string) {
+		if p, _, ok := strings.Cut(sectionMenuURLKey(origin, currentPath, href), "?"); ok && p == bare && sectionMenuLinksAPage(href) {
+			strip = true
+		}
+	})
+	return func(href string) (bool, bool) {
+		if currentPath == "" || !sectionMenuLinksAPage(href) {
+			return false, false
+		}
+		k := sectionMenuURLKey(origin, currentPath, href)
+		if k == cur {
+			return true, true
+		}
+		return !strings.Contains(k, "?") && !strip && k == bare, false
+	}
+}
+
+// sectionMenuEachHref visits every link the menu renders, in document order.
+func sectionMenuEachHref(cfg SectionMenuConfig, visit func(string)) {
+	if cfg.Lead != nil {
+		visit(cfg.Lead.Href)
+	}
+	for _, g := range cfg.Groups {
+		visit(g.Href)
+		for _, it := range g.Items {
+			visit(it.Href)
+		}
+	}
+}
+
+func resolveSectionMenuActive(cfg SectionMenuConfig) (SectionMenuConfig, string) {
+	path := cfg.CurrentPath
+	if path == "" {
+		path = render.RequestURI(cfg.Ctx)
+	}
+	if _, _, hasActive := activeItem(cfg); hasActive || path == "" {
+		return cfg, path
+	}
+	match := sectionMenuMatcher(cfg, path)
+	// The exact URL first: on /orders?status=open the "Open" link is current, not an earlier
+	// link to the same screen.
+	for _, wantExact := range []bool{true, false} {
+		hit := func(href string) bool { ok, exact := match(href); return ok && exact == wantExact }
+		if marked, ok := markSectionMenuActive(cfg, hit); ok {
+			return marked, path
+		}
+	}
+	return cfg, path
+}
+
+// markSectionMenuActive marks the first link hit accepts, lead first, on copies of the slices it
+// changes, so the caller's config is never mutated.
+func markSectionMenuActive(cfg SectionMenuConfig, hit func(href string) bool) (SectionMenuConfig, bool) {
+	if cfg.Lead != nil && hit(cfg.Lead.Href) {
+		lead := *cfg.Lead
+		lead.Active = true
+		cfg.Lead = &lead
+		return cfg, true
+	}
+	for gi, g := range cfg.Groups {
+		for ii, it := range g.Items {
+			if !hit(it.Href) {
+				continue
+			}
+			groups := append([]SectionGroup(nil), cfg.Groups...)
+			items := append([]SectionItem(nil), g.Items...)
+			items[ii].Active = true
+			groups[gi].Items = items
+			cfg.Groups = groups
+			return cfg, true
+		}
+	}
+	return cfg, false
+}
+
+func sectionMenuScope(cfg SectionMenuConfig) string {
+	switch {
+	case cfg.ID != "":
+		return cfg.ID
+	case cfg.DrawerName != "":
+		return cfg.DrawerName
+	case cfg.AriaLabel != "":
+		return cfg.AriaLabel
+	default:
+		return "nav"
+	}
+}
+
+func sectionMenuBody(cfg SectionMenuConfig, rail bool, resolvedPath string) render.HTML {
 	children := []render.HTML{}
 	if cfg.Lead != nil {
 		children = append(children, sectionMenuLink(*cfg.Lead, "cui-section-menu__lead"))
 	}
+	scope := ""
+	if rail && !cfg.NoPersist {
+		scope = sectionMenuScope(cfg)
+	}
+	match := sectionMenuMatcher(cfg, resolvedPath)
+	// One current link per menu: a lead or item mark wins over every group heading, and among
+	// the headings the first that matches wins, the rule the activelink module keeps after
+	// hydration.
+	_, _, claimed := activeItem(cfg)
 	for _, g := range cfg.Groups {
-		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail))
+		children = append(children, sectionMenuGroup(cfg.Ctx, g, rail, scope, match, &claimed))
 	}
 	if cfg.Filter {
 		empty := cfg.FilterEmpty
@@ -235,56 +677,97 @@ func sectionMenuBody(cfg SectionMenuConfig, rail bool) render.HTML {
 			"class": "cui-section-menu__empty", "role": "status", "hidden": "",
 		}, render.Text(empty)))
 	}
-	return html.Div(html.DivConfig{Class: "cui-section-menu__body"}, children...)
+	bodyCfg := html.DivConfig{Class: "cui-section-menu__body"}
+	if scope != "" {
+		bodyCfg.ExtraAttrs = html.Attrs{"data-cui-scroll-persist": "sm:" + scope}
+	}
+	return html.Div(bodyCfg, children...)
 }
 
-func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool) render.HTML {
+func sectionMenuItems(g SectionGroup, scope string) (render.HTML, bool) {
 	items := make([]render.HTML, 0, len(g.Items))
 	hasActive := false
-	for _, it := range g.Items {
-		if it.Active {
-			hasActive = true
+	for start := 0; start < len(g.Items); {
+		name := g.Items[start].Subgroup
+		var links []render.HTML
+		active := false
+		for start < len(g.Items) && g.Items[start].Subgroup == name {
+			item := g.Items[start]
+			active = active || item.marked()
+			links = append(links, html.ListItem(html.ListItemConfig{Class: "cui-section-menu__item"},
+				sectionMenuLink(item, "cui-section-menu__link")))
+			start++
 		}
-		items = append(items, html.ListItem(html.ListItemConfig{Class: "cui-section-menu__item"},
-			sectionMenuLink(it, "cui-section-menu__link")))
+		hasActive = hasActive || active
+		if name == "" {
+			items = append(items, links...)
+			continue
+		}
+		attrs := map[string]string{"class": "cui-section-menu__subgroup", "data-hui-disclosure": ""}
+		if scope != "" {
+			attrs["data-hui-disclosure-persist"] = "sm:" + scope + ":" + g.Label + ":" + name
+		}
+		if active {
+			attrs["open"] = ""
+		}
+		items = append(items, html.ListItem(html.ListItemConfig{}, render.Tag("details", attrs,
+			render.Tag("summary", nil, render.Text(name)),
+			html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, links...))))
 	}
 
+	return html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, items...), hasActive
+}
+
+func sectionMenuGroup(ctx context.Context, g SectionGroup, rail bool, scope string, match func(string) (bool, bool), claimed *bool) render.HTML {
+	list, hasActive := sectionMenuItems(g, scope)
 	labelChildren := []render.HTML{}
 	if g.Eyebrow != "" {
 		labelChildren = append(labelChildren,
 			html.Span(html.TextConfig{Class: "cui-section-menu__eyebrow"}, render.Text(g.Eyebrow)))
 	}
-	labelChildren = append(labelChildren,
-		html.Span(html.TextConfig{Class: "cui-section-menu__group-label"}, render.Text(g.Label)),
+	label := html.Span(html.TextConfig{Class: "cui-section-menu__group-label"}, render.Text(g.Label))
+	if g.Href != "" {
+		current, _ := match(g.Href)
+		groupActive := !*claimed && current
+		*claimed = *claimed || groupActive
+		label = sectionMenuLink(SectionItem{Label: g.Label, Href: g.Href, Active: groupActive}, "cui-section-menu__group-label")
+	}
+	labelChildren = append(labelChildren, label,
 		html.Span(html.TextConfig{Class: "cui-section-menu__count"}, render.Text(i18n.Number(ctx, len(g.Items)))))
-	list := html.UnorderedList(html.ListConfig{Class: "cui-section-menu__list"}, items...)
 
-	if rail {
+	group := func(children ...render.HTML) render.HTML {
 		return render.Tag("div", map[string]string{
 			"class": "cui-section-menu__group", "role": "group", "aria-label": g.Label,
-		}, html.Div(html.DivConfig{Class: "cui-section-menu__group-summary"}, labelChildren...), list)
+		}, children...)
+	}
+	header := html.Div(html.DivConfig{Class: "cui-section-menu__group-summary"}, labelChildren...)
+	if rail {
+		return group(header, list)
 	}
 
-	labelChildren = append(labelChildren,
-		render.Raw(`<svg class="cui-section-menu__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`))
-
-	attrs := map[string]string{
-		"class":               "cui-section-menu__group",
-		"data-hui-disclosure": "",
-	}
+	chevron := render.Raw(`<svg class="cui-section-menu__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`)
+	attrs := map[string]string{"data-hui-disclosure": ""}
 	if !g.Collapsed || hasActive {
 		attrs["open"] = ""
 	}
+	if g.Href != "" {
+		toggle := render.Tag("summary", map[string]string{"class": "cui-section-menu__group-summary", "aria-label": g.Label}, chevron)
+		return group(header, render.Tag("details", attrs, toggle, list))
+	}
+	attrs["class"] = "cui-section-menu__group"
 	return render.Tag("details", attrs,
-		render.Tag("summary", map[string]string{"class": "cui-section-menu__group-summary"}, labelChildren...),
+		render.Tag("summary", map[string]string{"class": "cui-section-menu__group-summary"}, append(labelChildren, chevron)...),
 		list,
 	)
 }
 
 func sectionMenuLink(it SectionItem, cls string) render.HTML {
 	attrs := html.Attrs{}
+	if it.Href != "" {
+		attrs["data-cui-activelink"] = ""
+	}
 	c := cls
-	if it.Active {
+	if it.marked() {
 		c += " is-active"
 		attrs["aria-current"] = "page"
 	}
@@ -293,6 +776,9 @@ func sectionMenuLink(it SectionItem, cls string) render.HTML {
 
 func mapWith(m map[string]string, k, v string) map[string]string {
 	if v != "" {
+		if m == nil {
+			m = map[string]string{}
+		}
 		m[k] = v
 	}
 	return m
@@ -300,7 +786,7 @@ func mapWith(m map[string]string, k, v string) map[string]string {
 
 var sectionMenuStyle = registry.RegisterStyle("cui-section-menu", sectionMenuCSS)
 
-func sectionMenuCSS(_ style.Theme) string {
+func sectionMenuCSS(theme style.Theme) string {
 	return `[data-cui-comp="cui-section-menu"] {
   --cui-section-menu-inset: var(--ui-section-menu-inset, calc(var(--spacing-sm, 4px) * 3));
   --cui-section-menu-bg: var(--ui-section-menu-bg, var(--color-background, #fff));
@@ -377,8 +863,41 @@ func sectionMenuCSS(_ style.Theme) string {
 }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__group-summary::-webkit-details-marker { display: none; }
 [data-cui-comp="cui-section-menu"] summary.cui-section-menu__group-summary:hover { color: var(--color-text, currentColor); }
-/* A rail header is a label, not a control. */
 [data-cui-comp="cui-section-menu"] div.cui-section-menu__group-summary { cursor: default; }
+[data-cui-comp="cui-section-menu"] a.cui-section-menu__group-label {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--spacing-touch-target, 44px);
+  color: inherit;
+  text-decoration: none;
+  text-underline-offset: 0.25em;
+}
+[data-cui-comp="cui-section-menu"] a.cui-section-menu__group-label:is(:hover, :focus-visible) { text-decoration: underline; }
+[data-cui-comp="cui-section-menu"] a.cui-section-menu__group-label:is(:hover, [aria-current="page"]) { color: var(--color-accent, #2563EB); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__rail a.cui-section-menu__group-label {
+  min-block-size: calc(var(--text-sm, 0.875rem) * var(--leading-snug, 1.4) + var(--spacing-sm, 4px) * 2.5);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group-summary:has(a) { align-items: center; padding-block: 0; }
+[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__group + .cui-section-menu__group { margin-block-start: 0; }
+[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__group-summary {
+  min-block-size: var(--spacing-touch-target, 44px);
+  align-items: center;
+  padding-block: 0;
+  padding-inline-end: 0;
+}
+[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__chevron { flex: 0 0 var(--spacing-touch-target, 44px); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group:has(> details:not([hidden])) > .cui-section-menu__group-summary {
+  margin-inline-end: var(--spacing-touch-target, 44px);
+  padding-inline-end: calc(var(--spacing-sm, 4px) * 1.5);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group > details { margin-block-start: calc(-1 * var(--spacing-touch-target, 44px)); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group > details > summary {
+  margin-inline-start: auto;
+  padding: 0;
+  inline-size: var(--spacing-touch-target, 44px);
+  block-size: var(--spacing-touch-target, 44px);
+  justify-content: center;
+}
 /* The group holding the current page names itself in the accent. */
 [data-cui-comp="cui-section-menu"] .cui-section-menu__group:has(.cui-section-menu__link[aria-current="page"]) > .cui-section-menu__group-summary { color: var(--color-accent, #2563EB); }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__eyebrow { color: var(--fui-section-menu-eyebrow-color, var(--color-text-subtle, #71717A)); font-family: var(--font-mono, ui-monospace, monospace); letter-spacing: 0; }
@@ -395,7 +914,7 @@ func sectionMenuCSS(_ style.Theme) string {
   transition: transform var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
   opacity: var(--ui-section-menu-chevron-opacity, 0.7);
 }
-[data-cui-comp="cui-section-menu"] .cui-section-menu__group[open] > .cui-section-menu__group-summary .cui-section-menu__chevron {
+[data-cui-comp="cui-section-menu"] details[open] > .cui-section-menu__group-summary .cui-section-menu__chevron {
   transform: rotate(180deg);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -405,6 +924,21 @@ func sectionMenuCSS(_ style.Theme) string {
   list-style: none;
   margin: 0;
   padding: 0 0 var(--spacing-sm, 4px);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > summary {
+  cursor: pointer;
+  padding: var(--spacing-sm) var(--cui-section-menu-inset);
+  font-weight: var(--font-weight-medium, 500);
+  line-height: var(--leading-snug, 1.4);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > summary::marker { color: var(--color-text-subtle); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > ul { padding-inline-start: var(--spacing-md); }
+@media (pointer: coarse) {
+  [data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup > summary,
+  [data-cui-comp="cui-section-menu"] .cui-section-menu__subgroup .cui-section-menu__link {
+    min-block-size: var(--spacing-touch-target, 44px);
+    padding-block: var(--spacing-md);
+  }
 }
 
 /* ── Filter ───────────────────────────────────────────────────────── */
@@ -433,9 +967,9 @@ func sectionMenuCSS(_ style.Theme) string {
   border-radius: var(--radii-md, 8px);
   background: var(--color-background, #fff);
   color: var(--color-text, currentColor);
-  font: inherit;
   outline: none;
 }
+` + style.TextControlCSS(`[data-cui-comp="cui-section-menu"] .cui-section-menu__filter-input`, theme) + `
 [data-cui-comp="cui-section-menu"] .cui-section-menu__filter-input:focus-visible {
   border-color: var(--color-accent, #2563EB);
   box-shadow: 0 0 0 calc(var(--stroke-thin, 1px) * 3) var(--cui-section-menu-dot-ring);

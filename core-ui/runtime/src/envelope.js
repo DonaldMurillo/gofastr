@@ -228,27 +228,26 @@
     return el;
   };
   const _settleScroll = (fn) => NS._settleScroll(fn);
-  // The fragment as written in location.hash, then decoded (the
-  // browser's own order): #caf%C3%A9 names id="café". A fragment that
-  // does not decode (#100%) stays raw. Same as core's scrollToHash.
-  const scrollToHash = () => {
-    const id = (location.hash || '').replace(/^#/, '');
-    _settleScroll(() => {
-      if (id) {
-        let el = document.getElementById(id);
-        if (!el) try { el = document.getElementById(decodeURIComponent(id)); } catch (_) {}
-        if (el) { el.scrollIntoView({ block: 'start' }); return; }
-      }
-      window.scrollTo(0, 0);
-    });
-  };
   const finishNav = (path, prevPath, cached, root, ps, skipCSRF) => {
+    // As in core's finishNav: the restore target is the record of the
+    // entry the browser is on at commit, and the page generation moves.
+    ps &&= ps();
+    NS._navShown++;
     NS._applyDocShell(root, cached || skipCSRF);
-    if (!ps && (location.hash || (prevPath || '').split('?')[0] != path.split('?')[0])) scrollToHash();
-    window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root } }));
+    // Core's fragment scroll, one copy (frag/nav.js scrollToHash).
+    if (!ps && (location.hash || (prevPath || '').split('?')[0] != path.split('?')[0])) NS._scrollToHash();
+    // As in core's finishNav: a Back/Forward puts the entry's keyed
+    // containers back before the navigate listeners look, and again
+    // after the pane anchors, so the entry's own offset (0 included) wins
+    // over the path's generic pane record.
+    if (ps) NS._restoreKeyed(ps[2]);
+    // As in core's finishNav: the page shown is the destination now.
+    NS._navBase = null;
+    window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root, restored: !!ps } }));
     if (ps) {
       _settleScroll(() => {
         if (!restoreScroll(path, ps)) window.scrollTo(ps[0], ps[1]);
+        NS._restoreKeyed(ps[2]);
       });
     }
   };
@@ -678,8 +677,14 @@
     } catch (_) { /* ancient browsers: location is the best guess */ }
     return location.pathname + location.search;
   })();
+  // _liveStale: an invalidation named the page shown since it painted
+  // (a write on it answered). Its live DOM is no truer than the cache
+  // entry the write evicted, so the leave-capture skips it until a
+  // navigation paints a page again: recaptured, Back replayed a copy
+  // the write had already outdated.
+  let _liveStale = 0;
   const _done = (path, prevPath, cached, root, ps, notOk, skipCSRF) => {
-    if (!notOk) _liveDomPath = path;
+    if (!notOk) _liveDomPath = path, _liveStale = 0;
     finishNav(path, prevPath, cached, root, ps, skipCSRF);
   };
   const sseMeta = (d) => (d || document).querySelector('meta[name="gofastr-sse"]');
@@ -799,7 +804,7 @@
           // The seed carries forward from the page's own entry: the
           // live DOM has merged its island away, and the snapshot's
           // fallback is the route keys alone.
-          if (prevPath && prevPath !== path && _liveDomPath === prevPath) {
+          if (prevPath && prevPath !== path && _liveDomPath === prevPath && !_liveStale) {
             const prevEntry = getCachedScreen(prevPath);
             const lsnap = captureEnvelopeSnapshot(busySlot);
             const ps0 = P && P.leaveSnap(prevEntry);
@@ -1183,8 +1188,8 @@
       // A newer navigation that marked the same region owns its mark.
       for (const el of marks) if (el._cuiBusy === myEpoch) el.removeAttribute('aria-busy');
       if (NS._navLive(myEpoch)) {
-        NS.doc.removeHtmlAttr('aria-busy');
         NS._navBase = null;
+        NS.doc.removeHtmlAttr('aria-busy');
       }
     }
   };
@@ -1332,7 +1337,10 @@
   // the entry.
   {
     const m = document.querySelector('[role="main"]') ?? document.querySelector('main');
-    if (m && _liveDomPath) {
+    // Core cached the served page at boot; gone from there, a write on
+    // it answered before this module loaded (_liveStale).
+    if (m && NS._cached?.(_liveDomPath) === false) _liveStale = 1;
+    if (m && _liveDomPath && !_liveStale) {
       const snap = captureEnvelopeSnapshot(m);
       cacheScreen(_liveDomPath, NS._docCarrier(document) + captureHTML(m), document.title,
         m.getAttribute('data-cui-layout-slot') || '', snap.fills, pageSeedIsland() || snap.seed);
@@ -1345,12 +1353,14 @@
   const _origInval = NS.invalidate;
   NS.invalidate = function (...sels) {
     for (const s of sels) {
-      if (s === '*') { screenCache.clear(); break; }
-      if (!s || s[0] !== '/') continue;
-      // Keys keep the locale prefix; selectors never carry one.
-      for (const k of screenCache.keys()) {
+      // Keys keep the locale prefix; selectors never carry one. The page
+      // shown is matched like a key: a hit outdates its live DOM too.
+      for (const k of [_liveDomPath || '', ...screenCache.keys()]) {
         const u = NS._unlocalize?.(k) ?? k;
-        if (s.includes('?') ? u === s : u === s || u.startsWith(s + '?')) screenCache.delete(k);
+        if (s === '*' || s?.[0] === '/' && (s.includes('?') ? u === s : u === s || u.startsWith(s + '?'))) {
+          screenCache.delete(k);
+          if (k === _liveDomPath) _liveStale = 1;
+        }
       }
     }
     return _origInval.apply(this, sels);

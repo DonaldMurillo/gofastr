@@ -75,6 +75,36 @@ few lines, and link the PR or the docs page for the rest.
   returns, not before, and two pushes to one island that land together
   may arrive as the newer one alone. Every frame on `/__gofastr/sse` carries an SSE `id:`.
 
+### Fixed
+
+- `ContentRow.Dense` now tightens controls in a served app. Its root rule sits in the kit cascade layer, where the theme's unlayered root tokens outranked it, so a dense row kept 44px controls on a mouse. The rule's values are now important.
+- An open `ui.Menu` fills its trigger the way an open `ui.Dropdown` does, so a table's row menus show which row's menu is open.
+
+## [0.101.0] - 2026-12-17
+
+**BREAKING.** Run `gofastr upgrade` to find the breaking changes that touch your app's code. v0.101.0 reworks the GoFastr website and component guides/starters, adds durable OAuth state replay protection, typed `ui.DataTable`, SPA GET forms, segmented `OneTimeCode`, collapsible `ui.Toolbar`, reload state persistence, and `battery/ai`, and hardens `X-Forwarded-Proto` / `X-Forwarded-For` proxy trust (with construction-time `TrustedProxies` validation, `setup.Config.TrustAnyForwardedHTTPS`, and RFC 3986 ASCII case-insensitive scheme handling).
+
+### Added
+
+- **`gofastr new component [slug] [--dry-run]`** scaffolds starter components wired to GoFastr's headless/UI conventions.
+- **New headless & UI capabilities:** `headless.CopyButton`, segmented `headless.OneTimeCode` / `ui.OneTimeCode` (`headless-otp`), collapsible `ui.Toolbar` (`Collapsible: true`, `ToolbarGroup.Pin`, `headless.ToolbarPinHooks`, `headless-toolbar`), fractional `ui.Rating` displays (`RatingDisplayConfig.Icon`), `ui.SortableList` local/form modes and `SortableItem.Preview`, `ui.HeroConfig.Centered` / `HeadingLevel`, `headless.SelectionItem` and `ui.SelectionConfig` helpers (`CustomBar`, `Name`, `SignalName`, `SelectAll`, `Checkbox`, `RowCheckbox`, `Item`), `ui.LinkConfig.External`, `ui.GlobalSearchRows`, `interactive.SectionMenu` subgroups/group links/SSR current-path matching (`SectionItem.Subgroup`, `SectionGroup.Href`, `SectionMenuConfig.CurrentPath`, `NoPersist`), additional component/style config options (`CodeTabsConfig.Scroll`, `ComboboxConfig.EmptyText` / `PickerConfig.EmptyText`, `ActionListItem` description/disabled/external/separator, `Disabled` on `ColorField`/`OptimisticAction`/`PasswordInput`, `SearchInputConfig.Label`/`Value`, `TextAreaConfig.LabelHidden`, `ShortcutHintConfig.AlwaysShow`, `style.BelowMD`, `style.TextControlCSS` — see `framework/docs/content/ui-new-components.md`), `core/render` request-context helpers (`WithRequestPath`, `RequestPath`, `WithRequestQuery`, `RequestQuery`, `WithRequestEscapedPath`, `RequestURI`, `WithRequestOrigin`, `RequestOrigin`), `headless.ValidateRepeatedIcon`, and reload/history scroll, disclosure, and TOC state preservation.
+
+### Changed
+
+- **BREAKING: `ui.ActionListItem.Do` was renamed to `Action`.**
+  Replace `ui.ActionListItem{..., Do: act}` with `Action: act`.
+- **BREAKING: `ui.RatingDisplayConfig.Value` changed from `int` to `float64` to support fractional ratings.**
+  Untyped integer literals still compile; convert typed `int` variables with `float64(score)`.
+- **BREAKING: `ui.RatingInput` and `headless.Rating` now panic at render when a custom `Icon` contains an `id` attribute.**
+  Custom rating icons repeat once per star/choice (and twice in a partial `ui.Rating` slot), so `id` attributes produce duplicate DOM IDs. Remove `id` attributes from custom SVG icons passed to `RatingConfig.Icon`, `RatingProps.Icon`, or `RatingDisplayConfig.Icon`.
+- **BREAKING: `ui.Form` GET forms default to client-side SPA submission (`data-cui-spa`).**
+  GET forms without `data-cui-rpc` now submit through the client router unless `NativeSubmit: true` is set; setting `NativeSubmit: true` alongside `SPA: true` or `data-cui-spa` panics at render.
+- **BREAKING: `headless.Password` and `ui.PasswordInput` reveal buttons dropped `aria-pressed` and added four required `ui.*` i18n keys.**
+  The reveal control now swaps its visible label (`Show` ↔ `Hide`) and accessible name (`Show password` ↔ `Hide password`) without `aria-pressed`. Update any CSS or test selectors targeting `[aria-pressed]`, and add translations for `ui.passwordInput.hide`, `ui.passwordInput.revealHide`, `ui.oneTimeCode.digit`, and `ui.toolbar.more` in translated catalogs checked with `i18n.CheckCatalog(..., i18n.Require("ui."))`.
+- **BREAKING: `ui.OneTimeCode` switched from a single `ui.Control` `<input>` to segmented `headless.OneTimeCode` cells (`[data-hui-otp]`) backed by a canonical `[data-hui-otp-input]`.**
+  Update tests or selectors that assumed single-input `ui.Control` markup.
+- **BREAKING: `ui.DataTable` now takes Go records and typed columns.**
+  Remove `Columns` and `Rows` from `ui.DataTableConfig`. Use [typed columns](framework/docs/content/ui-new-components.md#tables-from-go-structs) with `ui.DataTable(cfg, items, columns...)` or pass prebuilt rows to `ui.DataTableRows(cfg, columns, rows)`.
 - **BREAKING: OAuth replay protection requires durable storage in production.**
   `EntityUserStore` supplies SQL replay storage automatically; custom user stores
   must set `OAuth2Config.StateStore` using `auth.NewSQLOAuthStateStore(db)` or
@@ -90,7 +120,6 @@ few lines, and link the PR or the docs page for the rest.
 - **BREAKING** Role resolution denies a present blank or non-string auth tenant. Pass a nonblank string ID to `handler.SetTenant`.
 - **BREAKING** Disabled modules no longer run their HTTP middleware or fallback handlers. Keep mandatory middleware outside toggleable modules.
 - An explicit `WithMCPControlGate` now also restricts control tool discovery and calls in development.
-
 - **BREAKING: `ui.FilterToolbar.Action` and non-empty `ui.SearchInput.Action` now panic at render on URLs refused by `urlsafe.CleanAnchor`.**
   Matching `headless.Form`, `ui.Form`, and `ui.StepWizard`, malformed or unsafe developer-configured form actions fail closed at render instead of silently degrading to `action="#"`.
 - **Standardized JSON media-type, body-limit, and auth-order responses across `core/a2a`, `framework/crud`, `battery/desktop`, and the harness web client.**
@@ -107,6 +136,11 @@ few lines, and link the PR or the docs page for the rest.
   Anonymous callers on the `core/mcp` notification stream are counted by `clientip`: an IPv4 address as is, an IPv6 address by its /64, and the forwarded address only when the peer is in `TrustedProxies`. Many clients in one IPv6 /64 now share the 16-stream cap; raise it with `Server.SetSSESeatCap` if they are separate users ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
 - **BREAKING: `X-Forwarded-Proto: https` now requires `TrustedProxies` in `middleware.SecurityHeaders`, `middleware.CSRF`, and `uihost` session cookies.**
   Spoofed `X-Forwarded-Proto: https` headers from untrusted peers are now ignored instead of minting HSTS or `__Host-`/Secure cookies. Behind a TLS-terminating reverse proxy, configure `AppConfig.TrustedProxies` (automatically propagated before default middleware), `SecurityHeadersConfig.TrustedProxies`, `CSRFConfig.TrustedProxies`, `uihost.WithTrustedProxies`, or set `Secure: true` / `CookieSecure: true`.
+- **BREAKING: `ratelimit.ClientIP(r)` and `framework.AgentRateLimitKey()` drop their `trustXFF` bool.**
+  With `true`, any client could pick its own rate-limit key by sending a made-up `X-Forwarded-For`. Both now read the header only when the TCP peer is listed in `AppConfig.TrustedProxies`; otherwise they key on the peer. See [Rate limiting](framework/docs/content/rate-limit.md#proxies-and-x-forwarded-for).
+- **BREAKING: a `TrustedProxies` entry that is neither an IP nor a CIDR panics at construction.**
+  This covers `AppConfig`, `uihost.WithTrustedProxies`, `island.WithTrustedProxies`, the `SecurityHeaders`, `CSRF` and `RateLimit` middleware configs, and `ratelimit.Config`. Before, a typo was dropped without a word, and each surface handled the empty result differently.
+- **A request with `X-Forwarded-Proto: https` from a peer not in `TrustedProxies` logs a one-time warning** naming the peer and, if it is your proxy, `AppConfig.TrustedProxies` or `uihost.WithTrustedProxies` to list it in, since HSTS and Secure or `__Host-` cookies turn off without an error behind an unlisted proxy. The setup wizard's cookie now follows the same trusted-proxy rule, through the new `handler.IsHTTPS(r)` that your own handlers can call too. See [Security](framework/docs/content/security.md).
 - **Reject ineffective `//gofastr:allow-file(<analyzer>)` directives and unwired `gofastr harness` flags.**
   `gofastr verify` now flags `//gofastr:allow-file(<analyzer>)` with `GOFASTR0004` (vettool analyzers only honor line-level `//gofastr:allow(<analyzer>)`), and `gofastr harness` now refuses the unwired `--auto-approve` and `--no-listen` flags with exit 2 instead of silently ignoring them.
 - **Promoted `bodylimit`, `bom`, `mountpath`, and `settle` from `internal/` to `core/`.**
@@ -374,9 +408,9 @@ few lines, and link the PR or the docs page for the rest.
 - **Role-gated sidebar items are filtered on every render path.**
   With `SetRolesExtractor` installed, `Sidebar.Render()`, `SidebarBody` and the drawer slot's `Render()` skipped the filter and sent a link such as `/admin/billing` to viewers without the role.
 
-- **BREAKING: Go 1.27.5 and `golang.org/x/net v0.64.0` are the minimum floor.**
+- **BREAKING: Go 1.27.5 and `golang.org/x/net v0.65.0` are the minimum floor.**
   `go.mod` and `battery/print/chromepdf/go.mod` now declare `go 1.27.5` and
-  `golang.org/x/net v0.64.0` (with `golang.org/x/crypto v0.60.0`), clearing
+  `golang.org/x/net v0.65.0` (with `golang.org/x/crypto v0.61.0`), clearing
   GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and
   GO-2026-7052 in `net/http`, `encoding/json`, `mime/multipart`, and
   `golang.org/x/net`. With default `GOTOOLCHAIN=auto`, Go downloads 1.27.5;
@@ -385,8 +419,6 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
-- `ContentRow.Dense` now tightens controls in a served app. Its root rule sits in the kit cascade layer, where the theme's unlayered root tokens outranked it, so a dense row kept 44px controls on a mouse. The rule's values are now important.
-- An open `ui.Menu` fills its trigger the way an open `ui.Dropdown` does, so a table's row menus show which row's menu is open.
 - **A panic with a cyclic value no longer kills the server.**
   `middleware.Recovery`, Timeout's late-panic log and the `battery/log`
   recovery middleware formatted the value with `fmt.Sprint`, which

@@ -38,6 +38,7 @@ import (
 	"strings"
 
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -74,6 +75,14 @@ func main() {
 	if err := fwApp.Start(listenAddr); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+func trustedProxiesFromEnv() []string {
+	v := os.Getenv("ASSIST_TRUSTED_PROXIES")
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, ",")
 }
 
 // buildApp wires the site, the host, the routes, and the WebMCP mount,
@@ -118,7 +127,7 @@ func buildApp() *framework.App {
 	)
 
 	fwApp := framework.NewApp(
-		framework.WithConfig(framework.AppConfig{Name: "webmcp-remote-assist"}),
+		framework.WithConfig(framework.AppConfig{Name: "webmcp-remote-assist", TrustedProxies: trustedProxiesFromEnv()}),
 		// The default Permissions-Policy denies the camera outright;
 		// the operator page needs it, so the policy opens camera to
 		// this origin only. The microphone stays denied at the header
@@ -381,13 +390,8 @@ func (a *assistApp) handleJoin(host *uihost.UIHost) http.Handler {
 	})
 }
 
-// secureRequest reports whether the request arrived over TLS, directly
-// or through a proxy that says so, which is the same signal the
-// framework's CSRF middleware and battery/auth use to decide a cookie's
-// Secure flag per request: on plain-HTTP localhost the cookie works,
-// behind TLS it is never sent in clear.
 func secureRequest(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return handler.IsHTTPS(r)
 }
 
 // ── WebMCP tool declarations ─────────────────────────────────────

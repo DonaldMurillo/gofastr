@@ -45,16 +45,17 @@ func validateScaffoldName(name string) error {
 func newUsage() {
 	fmt.Println("Usage: gofastr new <resource> <name> [flags]")
 	fmt.Println("Resources:")
+	fmt.Println("  component [slug] [--dry-run]   List starters or write one in the current package")
 	fmt.Println("  handler  <Name> [--method=GET] [--path=/x] [-overwrite]   Scaffold an HTTP handler")
 	fmt.Println("  route    <path>  [--method=GET] [--handler=Name]   Print a route registration snippet")
 	fmt.Println("Use a handler name other than http. Overwriting a handler preserves its package.")
 	fmt.Println("Route paths use Go's http.ServeMux pattern syntax.")
 	fmt.Println("Flags:")
-	fmt.Println("  -overwrite   Rewrite the target file if it already exists")
+	fmt.Println("  -overwrite   Rewrite an existing handler file")
+	fmt.Println("  --dry-run    Print the component source without writing a file")
 	fmt.Println("  -h, --help   Show this help")
 }
 
-// RunNew implements `gofastr new handler` and `gofastr new route`.
 func RunNew(args []string) {
 	for _, a := range args {
 		if a == "-h" || a == "--help" {
@@ -74,6 +75,8 @@ func RunNew(args []string) {
 	overwrite, rest := extractOverwriteFlag(rest)
 
 	switch resource {
+	case "component":
+		runNewComponent(rest, overwrite)
 	case "entity":
 		cli.Fail("`gofastr new entity` has been removed.")
 		cli.Info("Declare entities in a gofastr.yml app spec instead. See `gofastr docs app-spec`.")
@@ -84,7 +87,7 @@ func RunNew(args []string) {
 		runNewRoute(rest)
 	default:
 		cli.Fail("Unknown resource: %s", resource)
-		cli.Info("Supported: handler, route")
+		cli.Info("Supported: handler, route, component")
 		cli.OsExit(2)
 	}
 }

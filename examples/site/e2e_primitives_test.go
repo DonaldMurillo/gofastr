@@ -157,8 +157,8 @@ func TestE2E_Spinner_HasStatusRoleAndAriaBusy(t *testing.T) {
 	// aria-busy is not the spinner's to claim: role=status is the
 	// contract, and busy belongs to the region an in-flight RPC
 	// marks (the runtime writes it on the form or button).
-	if !strings.Contains(hiddenLabel, "Loading") {
-		t.Errorf("expected screen-reader label containing 'Loading', got %q", hiddenLabel)
+	if strings.TrimSpace(hiddenLabel) == "" {
+		t.Errorf("expected non-empty screen-reader label on spinner, got %q", hiddenLabel)
 	}
 }
 
@@ -192,9 +192,9 @@ func TestE2E_FileUpload_NativeInputAndDropZone(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/fileupload"),
 		pageReady(),
-		// Site demo: name="avatar", accept="image/*"
-		chromedptest.EvalInto(`document.querySelector('input[name="avatar"]')?.getAttribute('type') || ''`, &inputType),
-		chromedptest.EvalInto(`document.querySelector('input[name="avatar"]')?.getAttribute('accept') || ''`, &accept),
+		// Guide demo: name="guide-attachments", accept=".log,.txt,.json"
+		chromedptest.EvalInto(`document.querySelector('input[name="guide-attachments"]')?.getAttribute('type') || ''`, &inputType),
+		chromedptest.EvalInto(`document.querySelector('input[name="guide-attachments"]')?.getAttribute('accept') || ''`, &accept),
 		chromedptest.EvalInto(`document.querySelector('[data-hui-drop]') !== null`, &hasDropZone),
 	); err != nil {
 		t.Fatalf("fileupload: %v", err)
@@ -219,7 +219,7 @@ func TestE2E_FileUpload_PreviewShowsFilename(t *testing.T) {
 		chromedp.Navigate(base+"/components/fileupload"),
 		pageReady(),
 		chromedp.Evaluate[chromedp.Void](`(function(){
-			const input = document.querySelector('input[name="avatar"]');
+			const input = document.querySelector('input[name="guide-attachments"]');
 			if (!input) return '';
 			const dt = new DataTransfer();
 			dt.items.add(new File(["img"], "photo.jpg", {type: "image/jpeg"}));

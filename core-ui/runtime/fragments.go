@@ -63,6 +63,7 @@ var fragmentAttrs = map[string][]string{
 		"data-cui-strings",
 		"data-cui-page-meta",
 		"data-cui-screen-group",
+		"data-cui-scroll-persist",
 	},
 	"widgets-boot": {
 		"data-cui-open",

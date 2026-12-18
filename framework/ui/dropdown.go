@@ -150,9 +150,7 @@ func dropdownCSS(_ style.Theme) string {
 [data-cui-comp="ui-dropdown"] .fui-dropmenu__trigger svg { flex: none; color: var(--color-text-muted); }
 /* Avatar: the avatar is the whole trigger, round, with the focus ring
    as the only chrome. A coarse pointer keeps the touch target. */
-[data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger--avatar,
-[data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger--avatar:hover,
-[data-cui-comp="ui-dropdown"][open] > summary.fui-dropmenu__trigger--avatar {
+[data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger--avatar {
   justify-content: center;
   padding: 0;
   min-height: 0;
@@ -161,6 +159,11 @@ func dropdownCSS(_ style.Theme) string {
   background: transparent;
   box-shadow: none;
   --ui-avatar-size: 2rem;
+}
+[data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger--avatar:hover,
+[data-cui-comp="ui-dropdown"][open] > summary.fui-dropmenu__trigger--avatar {
+  background: transparent;
+  box-shadow: none;
 }
 @media (pointer: coarse) {
   [data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger--avatar { min-inline-size: var(--spacing-touch-target, 44px); min-block-size: var(--spacing-touch-target, 44px); }

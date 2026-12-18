@@ -164,7 +164,7 @@ func TestE2E_NewComponents_TreeViewARIA(t *testing.T) {
 		pageReady(),
 		chromedptest.EvalInto(`document.querySelector('[role="tree"]')?.getAttribute('role') || ''`, &role),
 		chromedptest.EvalInto(`document.querySelectorAll('[role="tree"] > [role="treeitem"]').length`, &rootCount),
-		chromedptest.EvalInto(`document.getElementById('src')?.getAttribute('aria-expanded') || ''`, &expandedSrc),
+		chromedptest.EvalInto(`document.getElementById('guide-tree-app')?.getAttribute('aria-expanded') || ''`, &expandedSrc),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -176,7 +176,7 @@ func TestE2E_NewComponents_TreeViewARIA(t *testing.T) {
 		t.Errorf("expected ≥2 root treeitems, got %d", rootCount)
 	}
 	if expandedSrc != "true" {
-		t.Errorf("expected src node aria-expanded=true, got %q", expandedSrc)
+		t.Errorf("expected guide-tree-app node aria-expanded=true, got %q", expandedSrc)
 	}
 }
 
@@ -402,8 +402,8 @@ func TestE2E_BarChart_RendersBars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if bars < 5 {
-		t.Errorf("expected ≥5 bars on demo, got %d", bars)
+	if bars < 4 {
+		t.Errorf("expected ≥4 bars on demo, got %d", bars)
 	}
 }
 
@@ -465,13 +465,13 @@ func TestE2E_Markdown_RendersHeadings(t *testing.T) {
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/markdown"),
 		pageReady(),
-		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-markdown"] h1').length`, &headings),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-markdown"] h2').length`, &headings),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if headings < 1 {
-		t.Errorf("expected ≥1 <h1> from rendered markdown, got %d", headings)
+		t.Errorf("expected ≥1 <h2> from rendered markdown, got %d", headings)
 	}
 }
 

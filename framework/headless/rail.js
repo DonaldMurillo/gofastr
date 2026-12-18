@@ -189,8 +189,10 @@
       }
     };
     const markActive = (id) => {
-      clearActive();
       const a = Object.prototype.hasOwnProperty.call(anchorByID, id) ? anchorByID[id] : undefined;
+      if (a && a.classList.contains('is-active') && a.getAttribute('aria-current') === 'true' &&
+          nav.querySelectorAll('a.is-active, a[aria-current]').length === 1) return;
+      clearActive();
       if (a) {
         a.classList.add('is-active');
         a.setAttribute('aria-current', 'true');
@@ -208,7 +210,7 @@
     // section above one scrolled to the top can keep a sliver. With
     // nothing in the band, the last target scrolled above it is the
     // one being read past (the page's tail after the last section);
-    // above every target, the mark stays.
+    // above every target, the mark stays. It says whether it marked.
     let bandTop = stickyTop(nav);
     const pick = () => {
       const bandBottom = innerHeight * 0.3;
@@ -216,10 +218,11 @@
       for (const t of targets) {
         if (!drawn(t)) continue;
         const r = t.getBoundingClientRect();
-        if (r.bottom - bandTop >= 1 && bandBottom - r.top >= 1) { markActive(t.id); return; }
+        if (r.bottom - bandTop >= 1 && bandBottom - r.top >= 1) { markActive(t.id); return true; }
         if (r.bottom - bandTop < 1) passed = t;
       }
       if (passed) markActive(passed.id);
+      return !!passed;
     };
 
     // Document order, so the bootstrap below picks the DOM-topmost
@@ -251,23 +254,18 @@
       arm();
     });
 
-    // Bootstrap an initial active anchor: on a page whose sections all
-    // start below a tall header the observer never fires, and no anchor
-    // would be marked. Pick the last target above the midline, else the
-    // first, so something is always marked once the module is here.
-    requestAnimationFrame(() => {
-      if (nav.querySelector('a.is-active')) return;
-      const midY = window.innerHeight * 0.5;
-      let picked = null;
-      for (const t of targets) {
-        if (!drawn(t)) continue;
-        const r = t.getBoundingClientRect();
-        if (r.top <= midY) picked = t;
-        else break;
-      }
-      if (!picked) picked = targets.find(drawn);
-      if (picked) markActive(picked.id);
-    });
+    // Bootstrap an initial active anchor synchronously using the same
+    // pick() band rule the observer uses, falling back to the first drawn
+    // target when every section starts below the top band. Running pick()
+    // immediately avoids the visible jump where a delayed midline guess
+    // marked one heading and IntersectionObserver then jumped to another.
+    // A view above every section reads the first one: a mark already
+    // there (a restore made for another offset) is replaced, so a deep
+    // heading never stays lit at the top of the page.
+    if (!pick()) {
+      const first = targets.find(drawn);
+      if (first) markActive(first.id);
+    }
   }
   NS._huiRailWatch = watch;
 

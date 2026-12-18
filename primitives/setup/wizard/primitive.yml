@@ -23,10 +23,15 @@ invariants:
     enforced_by:
       - analyzer: secretcompare
   - id: cookie-flags
-    rule: The setup cookie is HttpOnly and SameSite=Strict, and Secure exactly when the request came over TLS or with X-Forwarded-Proto https.
+    rule: The setup cookie is HttpOnly and SameSite=Strict, and by default Secure exactly when handler.IsHTTPS holds under the App's TrustedProxies, that is over TLS or with X-Forwarded-Proto https from a listed peer (unless Config.TrustAnyForwardedHTTPS is set).
     enforced_by:
       - test: battery/setup.TestToken_ValidTokenSetsCookie
       - test: battery/setup.TestCookie_SecureFlagFromRequest
+      - test: framework.TestSetupWizardSeesAppTrustedProxies
+  - id: cookie-trust-any-forwarded-https-opt-out
+    rule: Setting Config.TrustAnyForwardedHTTPS opts in to marking the setup cookie Secure on any single ASCII case-insensitive X-Forwarded-Proto https value without listing the peer in AppConfig.TrustedProxies, while still refusing lists, disagreeing lines and non-ASCII look-alikes.
+    enforced_by:
+      - test: battery/setup.TestCookie_TrustAnyForwardedHTTPSOptOut
   - id: cross-site-form-is-refused
     rule: A forgeable POST to the wizard that handler.IsCrossSiteRequest calls cross-site, same-site included, answers 403.
     enforced_by:
@@ -111,3 +116,11 @@ decisions:
       - option: Use the URL token as the cookie value.
         why: Anyone who saw the URL in a proxy or access log could replay it as the cookie for the life of the process.
     upholds: [cookie-secret-is-not-the-token]
+  - id: setup-cookie-strict-default-with-opt-out
+    date: 2026-12-17
+    status: accepted
+    decision: The setup cookie defaults to handler.IsHTTPS (TLS or a listed AppConfig.TrustedProxies peer), matching security/forwarding-headers-require-trusted-proxies, with Config.TrustAnyForwardedHTTPS as the explicit opt-out for deployments behind an unlisted TLS proxy.
+    rejected:
+      - option: Trust any peer's X-Forwarded-Proto by default and opt into strictness.
+        why: It conflicts with the north star security/forwarding-headers-require-trusted-proxies.
+    upholds: [cookie-flags, cookie-trust-any-forwarded-https-opt-out]

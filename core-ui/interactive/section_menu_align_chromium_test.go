@@ -148,6 +148,35 @@ func TestSectionMenuSwapAtMatchesRow(t *testing.T) {
 	}
 }
 
+func TestSectionMenuRevealsSubgroupHeading(t *testing.T) {
+	cfg := longMenu()
+	cfg.FillColumn = true
+	items := cfg.Groups[1].Items
+	for index := 0; index < 6; index++ {
+		items[index].Subgroup = "Menus, dialogs and disclosure"
+	}
+	items[1].Active = true
+	url := menuPage(t, `<div style="width:185px;height:360px;display:flex;flex-direction:column">`+string(SectionMenu(cfg))+`</div>`, true)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
+	var visible bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(url+"/beta/1"),
+		chromedptest.EvalInto(`(() => {
+			const rail = document.querySelector('.cui-section-menu__rail > .cui-section-menu__body');
+			const link = rail.querySelector('a[href="/beta/1"]');
+			const heading = link.closest('details').querySelector('summary');
+			const pinned = link.closest('.cui-section-menu__group').querySelector('.cui-section-menu__group-summary');
+			return rail.scrollTop > 0 && heading.getBoundingClientRect().top >= pinned.getBoundingClientRect().bottom - 1 &&
+				link.getBoundingClientRect().bottom <= rail.getBoundingClientRect().bottom;
+		})()`, &visible),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !visible {
+		t.Fatal("expected the subgroup heading and current link below the pinned group header")
+	}
+}
+
 // Headers and links sit inset from the rail's edge: a header 12px in
 // (16px in a filled column, drawn edge to edge), and the lead and links
 // 14px deeper, where the current page's dot sits.
@@ -374,6 +403,7 @@ func TestSectionMenuPillFollowsNavigation(t *testing.T) {
 		chromedptest.EvalInto(nav+`('/elsewhere')`, &off),
 		// A menu the navigation swapped in carries the server's mark
 		// (Entities, Active on a URL its href does not spell).
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('a[href="/docs/entities"]').setAttribute('aria-current', 'page')`),
 		chromedptest.EvalInto(nav+`('/docs/entities/42', true)`, &fresh),
 	); err != nil {
 		t.Fatal(err)
@@ -472,12 +502,14 @@ func TestSectionMenuSheetFilterRestoresGroups(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(390, 800))
 	const open = `[...document.querySelectorAll('details.cui-section-menu__group')].map(d => d.open ? 'open' : 'shut').join('|')`
 	var before, typed, cleared string
+	var fontSize float64
 	var first, second int
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners.sectionmenu(document.body)`),
 		chromedptest.EvalInto(open, &before),
 		chromedp.SendKeys(chromedp.CSS(`.cui-section-menu__filter-input`), "http"),
+		chromedptest.EvalInto(`parseFloat(getComputedStyle(document.activeElement).fontSize)`, &fontSize),
 		chromedptest.EvalInto(open, &typed),
 		chromedp.KeyEvent(""),
 		chromedptest.EvalInto(open, &cleared),
@@ -486,6 +518,9 @@ func TestSectionMenuSheetFilterRestoresGroups(t *testing.T) {
 		chromedptest.EvalInto(`window.escapes`, &second),
 	); err != nil {
 		t.Fatal(err)
+	}
+	if fontSize < 16 {
+		t.Errorf("focused sheet filter uses %gpx text; want at least 16px to avoid iOS focus zoom", fontSize)
 	}
 	if before != "open|shut" || typed != "open|open" || cleared != "open|shut" {
 		t.Errorf("groups before/typing/after Escape: %s, %s, %s; want open|shut, open|open, open|shut", before, typed, cleared)
@@ -531,5 +566,42 @@ func TestSectionMenuSheetRevealsBelowChrome(t *testing.T) {
 	}
 	if m["gap"] < 0 || m["below"] < 8 {
 		t.Errorf("current page sits %.1fpx below the pinned chrome and %.1fpx above the sheet's bottom; want it clear of both", m["gap"], m["below"])
+	}
+}
+
+// Navigating to another page via SPA navigation must reveal the newly active
+// link in the desktop rail, scrolling down to an off-screen destination and
+// back up when returning to an earlier section.
+func TestSectionMenuRailRevealsOnNavigate(t *testing.T) {
+	cfg := longMenu()
+	cfg.FillColumn = true
+	cfg.Groups[0].Items[0].Href = "/top"
+	cfg.Groups[1].Items[12].Href = "/deep"
+	url := menuPage(t, `<div style="width:240px;height:260px;display:flex;flex-direction:column">`+string(SectionMenu(cfg))+`</div>`, true)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
+	const checkInView = `((href) => {
+		const body = document.querySelector('.cui-section-menu__rail > .cui-section-menu__body');
+		const a = body.querySelector('a[href="' + href + '"]');
+		const b = body.getBoundingClientRect();
+		const r = a.getBoundingClientRect();
+		const head = a.closest('.cui-section-menu__group').querySelector('.cui-section-menu__group-summary');
+		const top = b.top + (head ? head.getBoundingClientRect().height : 0);
+		return { scrollTop: body.scrollTop, gap: r.top - top, below: b.bottom - r.bottom };
+	})`
+	var down, up map[string]float64
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(url+"/top"),
+		chromedp.Evaluate[chromedp.Void](`history.pushState({}, '', '/deep'); window.dispatchEvent(new CustomEvent('gofastr:navigate', {detail: {path: '/deep'}}));`),
+		chromedptest.EvalInto(checkInView+`('/deep')`, &down),
+		chromedp.Evaluate[chromedp.Void](`history.pushState({}, '', '/top'); window.dispatchEvent(new CustomEvent('gofastr:navigate', {detail: {path: '/top'}}));`),
+		chromedptest.EvalInto(checkInView+`('/top')`, &up),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if down["scrollTop"] <= 0 || down["gap"] < -1 || down["below"] < 8 {
+		t.Errorf("after navigating to /deep, rail did not reveal active link: %+v", down)
+	}
+	if up["gap"] < -1 || up["below"] < 8 {
+		t.Errorf("after navigating back to /top, rail did not reveal active link: %+v", up)
 	}
 }

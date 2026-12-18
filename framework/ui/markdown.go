@@ -251,6 +251,9 @@ func markdownCSS(_ style.Theme) string {
 
 /* Headings — generous space ABOVE (section separation, scaled by level),
    tight space BELOW (the heading binds to the text it introduces). */
+[data-cui-comp="ui-markdown"] :is(h1,h2,h3,h4,h5,h6)[id] {
+  scroll-margin-block-start: var(--ui-section-scroll-margin, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-offset, 0px)));
+}
 [data-cui-comp="ui-markdown"] h1,
 [data-cui-comp="ui-markdown"] h2,
 [data-cui-comp="ui-markdown"] h3,

@@ -197,6 +197,9 @@ func TestSortableListRefusesBrokenConfiguration(t *testing.T) {
 		{"blank label", func() {
 			SortableList(SortableListProps{Items: []SortableItem{{Key: "a", Label: "A"}}}, nil)
 		}},
+		{"form and autosave", func() {
+			SortableList(SortableListProps{Label: "L", Name: "rank", RPCPath: "/save"}, nil)
+		}},
 		{"empty key", func() {
 			SortableList(SortableListProps{Label: "L", Items: []SortableItem{{Key: "", Label: "A"}}}, nil)
 		}},

@@ -1160,7 +1160,12 @@
       "secondary": "Secundario",
       "tertiary": "Terciario"
     },
+    "oneTimeCode": {
+      "digit": "Dígito {{n}} de {{total}}"
+    },
     "passwordInput": {
+      "hide": "Ocultar contraseña",
+      "revealHide": "Ocultar",
       "revealShow": "Mostrar",
       "show": "Mostrar contraseña"
     },
@@ -1306,6 +1311,9 @@
     },
     "toc": {
       "label": "En esta página"
+    },
+    "toolbar": {
+      "more": "Más acciones"
     },
     "tone": {
       "danger": "Error",

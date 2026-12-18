@@ -164,7 +164,7 @@ func stepRailCSS(_ style.Theme) string {
 [data-cui-comp="ui-step-rail"] .fui-step-rail__num {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
   font-size: var(--text-xs, 0.75rem);
-  color: var(--color-text-subtle, currentColor);
+  color: var(--color-text-muted, currentColor);
   font-variant-numeric: tabular-nums;
 }
 [data-cui-comp="ui-step-rail"] .fui-step-rail__link[data-state="current"] .fui-step-rail__num {

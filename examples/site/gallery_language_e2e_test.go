@@ -12,7 +12,7 @@ func TestLanguageDemoHasNoDeadLinks(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var choices, deadLinks int
 	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/components/languagemenu"), pageReady(),
-		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-menu-radio="language"]').length`, &choices),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-menu-radio="guide-locale"]').length`, &choices),
 		chromedptest.EvalInto(`Array.from(document.querySelectorAll('a[hreflang]')).filter(link=>/^\/(es|pt-BR)(\/|$)/.test(link.getAttribute('href'))).length`, &deadLinks),
 	); err != nil {
 		t.Fatal(err)

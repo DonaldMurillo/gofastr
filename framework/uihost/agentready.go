@@ -553,10 +553,20 @@ func (ds *UIHost) resolveBaseURL(req *http.Request) string {
 }
 
 func (ds *UIHost) trustedFor(req *http.Request) clientip.Proxies {
-	if len(ds.trustedProxies) > 0 {
+	if !ds.proxies.Empty() {
 		return ds.proxies
 	}
+	if req == nil {
+		return clientip.Proxies{}
+	}
 	return clientip.TrustedFrom(req.Context())
+}
+
+func (ds *UIHost) requestCtx(ctx context.Context, req *http.Request) context.Context {
+	if !ds.proxies.Empty() {
+		ctx = clientip.WithTrusted(ctx, ds.proxies)
+	}
+	return app.WithRequest(ctx, req)
 }
 
 func (ds *UIHost) baseURLPinned() bool {
@@ -716,7 +726,7 @@ func (ds *UIHost) serveMarkdownForPage(w http.ResponseWriter, r *http.Request) b
 	if !ok || screen.NoLLMMD {
 		return false
 	}
-	ctx, recorded := app.TrackStatus(app.WithRequest(r.Context(), r))
+	ctx, recorded := app.TrackStatus(ds.requestCtx(r.Context(), r))
 	res, ok := app.ScreenLLMMDForPath(ctx, ds.App, routePath(r))
 	if res.Err != nil {
 		setPageMarkdownHeaders(w)

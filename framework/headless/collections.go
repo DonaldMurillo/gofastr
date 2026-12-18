@@ -76,15 +76,17 @@ func TagInput(p TagInputProps, s Classes) render.HTML {
 				v = string(r[:p.MaxLength])
 			}
 		}
+		removeBtn := html.Attrs{
+			"type":       "button",
+			"aria-label": w.fill(w.RemoveLabelled, "label", v),
+		}
+		Flag(removeBtn, "disabled", p.Disabled)
 		chips = append(chips, b.El("li", PartTagInputTag, html.Attrs{
 			"data-hui-tag-input-remove": "",
 			"aria-label":                w.fill(w.RemoveLabelled, "label", v),
 		},
 			render.Text(v),
-			b.El("button", PartDismiss, html.Attrs{
-				"type":       "button",
-				"aria-label": w.fill(w.RemoveLabelled, "label", v),
-			}, render.Text("×")),
+			b.El("button", PartDismiss, removeBtn, render.Text("×")),
 			b.El("input", PartControl, html.Attrs{
 				"type":  "hidden",
 				"name":  p.Name,

@@ -192,6 +192,30 @@ func TestComboboxRows(t *testing.T) {
 	}
 }
 
+func TestComboboxEmptyTextRendersSiblingAndStatusHook(t *testing.T) {
+	def := renderCombobox(ComboboxProps{ID: "q", Name: "q", Label: "Search",
+		Options: []ComboboxOption{{Label: "Card"}}})
+	for _, want := range []string{
+		`<p aria-hidden="true" data-cui-internal="" data-hui-combobox-empty="" hidden="">No matches</p>`,
+		`data-hui-combobox-no-results="No matches"`,
+	} {
+		if !strings.Contains(def, want) {
+			t.Errorf("default combobox missing %q:\n%s", want, def)
+		}
+	}
+	custom := renderCombobox(ComboboxProps{ID: "q", Name: "q", Label: "Search",
+		EmptyText: "Nothing matched\r\nthat query",
+		Options:   []ComboboxOption{{Label: "Card"}}})
+	for _, want := range []string{
+		`<p aria-hidden="true" data-cui-internal="" data-hui-combobox-empty="" hidden="">Nothing matchedthat query</p>`,
+		`data-hui-combobox-no-results="Nothing matchedthat query"`,
+	} {
+		if !strings.Contains(custom, want) {
+			t.Errorf("custom EmptyText combobox missing %q:\n%s", want, custom)
+		}
+	}
+}
+
 func TestComboboxIslandSeedsInitialOptions(t *testing.T) {
 	h := renderCombobox(ComboboxProps{
 		ID:             "hub",

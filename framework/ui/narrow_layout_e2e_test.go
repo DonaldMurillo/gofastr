@@ -42,23 +42,17 @@ func TestE2E_ComponentsFitAPhone(t *testing.T) {
 		`<div style="inline-size:180px">` + string(ui.FilterToolbar(ui.FilterToolbarConfig{Action: "/x", Label: "Filters", HideReset: true,
 		Search: &ui.FilterSearch{Name: "q", Value: "artifact", Placeholder: "Message, request ID or any text"}})) + `</div>` +
 		`<div id="idbox">` + string(ui.ShortID(ui.ShortIDConfig{Value: "7e22a54e248aba13f8000d30851799ba", Length: 32})) + `</div>` +
-		string(ui.DataTable(ui.DataTableConfig{Caption: "Log", CaptionHidden: true, Responsive: ui.ResponsiveRows,
-			Columns: []ui.Column{{Key: "msg", Header: "Message", Phone: ui.PhoneTitle, Wrap: true}, {Key: "t", Header: "Time", Phone: ui.PhoneMeta}},
-			Rows: []ui.Row{{ID: "r1", Cells: map[string]render.HTML{
-				"msg": render.Text("payment declined by the issuer after three attempts and a timeout on the fourth"), "t": render.Text("1:15 AM")}}}})) +
-		`<div id="cards">` + string(ui.DataTable(ui.DataTableConfig{Caption: "Routes", Responsive: ui.ResponsiveCards,
-		Columns: []ui.Column{{Key: "route", Header: "Route", Wrap: true}, {Key: "n", Header: "Requests", Align: "end"}},
-		Rows: []ui.Row{{ID: "c1", Cells: map[string]render.HTML{
-			"route": render.Text("GET " + strings.ReplaceAll(long, "acme", "{tenant}")), "n": render.Text("127")}}}})) + `</div>` +
+		string(ui.DataTableRows(ui.DataTableConfig{Caption: "Log", CaptionHidden: true, Responsive: ui.ResponsiveRows}, []ui.Column{{Key: "msg", Header: "Message", Phone: ui.PhoneTitle, Wrap: true}, {Key: "t", Header: "Time", Phone: ui.PhoneMeta}}, []ui.Row{{ID: "r1", Cells: map[string]render.HTML{
+			"msg": render.Text("payment declined by the issuer after three attempts and a timeout on the fourth"), "t": render.Text("1:15 AM")}}})) +
+		`<div id="cards">` + string(ui.DataTableRows(ui.DataTableConfig{Caption: "Routes", Responsive: ui.ResponsiveCards}, []ui.Column{{Key: "route", Header: "Route", Wrap: true}, {Key: "n", Header: "Requests", Align: "end"}}, []ui.Row{{ID: "c1", Cells: map[string]render.HTML{
+		"route": render.Text("GET " + strings.ReplaceAll(long, "acme", "{tenant}")), "n": render.Text("127")}}})) + `</div>` +
 		`<div id="chart">` + string(ui.BarChart(ui.BarChartConfig{Width: 340, Height: 160, ShowAxis: true, HideValues: true,
 		Bars: []ui.BarChartBar{{Label: "a", Value: 1200000}, {Label: "b", Value: 48000000}}})) + `</div>` +
 		// A truncated cell holds its code box to its width and leaves
 		// every other child as it was.
-		`<div id="trunc">` + string(ui.DataTable(ui.DataTableConfig{Caption: "Jobs",
-		Columns: []ui.Column{{Key: "err", Header: "Error", Truncate: true}, {Key: "act", Header: "Actions", Truncate: true}},
-		Rows: []ui.Row{{ID: "t1", Cells: map[string]render.HTML{
-			"err": ui.InlineCode(strings.Repeat("dial tcp 10.0.0.1:5432: connect: connection refused ", 6)),
-			"act": render.HTML(`<span hidden id="gone">secret</span>` + string(ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, render.HTML(`<b id="in-cluster">a</b>`), render.HTML(`<b>b</b>`))))}}}})) + `</div>` +
+		`<div id="trunc">` + string(ui.DataTableRows(ui.DataTableConfig{Caption: "Jobs"}, []ui.Column{{Key: "err", Header: "Error", Truncate: true}, {Key: "act", Header: "Actions", Truncate: true}}, []ui.Row{{ID: "t1", Cells: map[string]render.HTML{
+		"err": ui.InlineCode(strings.Repeat("dial tcp 10.0.0.1:5432: connect: connection refused ", 6)),
+		"act": render.HTML(`<span hidden id="gone">secret</span>` + string(ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, render.HTML(`<b id="in-cluster">a</b>`), render.HTML(`<b>b</b>`))))}}})) + `</div>` +
 		string(ui.Waterfall(ui.WaterfallConfig{Label: "steps", Steps: []ui.WaterfallStep{
 			{Label: "SELECT", Detail: "SELECT sum(total) FROM orders WHERE month = 11", Dur: time.Second}}})) +
 		`</div>`

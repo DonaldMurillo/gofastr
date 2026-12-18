@@ -8,5 +8,5 @@ import (
 type tableConfig = ui.DataTableConfig
 
 func table() render.HTML {
-	return ui.DataTable(tableConfig{})
+	return ui.DataTableRows(tableConfig{}, []ui.Column{{Key: "name", Header: "Name"}}, nil)
 }

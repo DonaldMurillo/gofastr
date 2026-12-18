@@ -103,6 +103,10 @@ invariants:
     rule: Rating renders RatingInput's fui-rating--<shape> modifier, so one --ui-rating-color override recolours both.
     enforced_by:
       - test: framework/ui.TestRatingLabelAndMax
+  - id: rating-display-icon-forbids-ids
+    rule: Rating and RatingInput panic when a custom Icon carries an id attribute, because the glyph repeats once per slot (and twice in a partial slot).
+    enforced_by:
+      - test: framework/ui.TestRatingCustomIconRejectsIDs
   - id: segmented-unlisted-selected-checks-none
     rule: An empty Selected checks the first segment and a Selected no option lists checks none.
     enforced_by:

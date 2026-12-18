@@ -7,10 +7,11 @@
 
   // Event delegation: [data-action]
   document.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-action]');
-    if (!target) return;
+    const target = _E('closest', e.target, '[data-action]');
+    const at = _E('getAttribute', target, 'data-action-type');
+    if (!target || (at && at !== 'click')) return;
 
-    const action = target.getAttribute('data-action');
+    const action = _E('getAttribute', target, 'data-action');
     const name = closestAttr(e.target, 'data-component')
       ?? closestAttr(e.target, 'data-widget');
 
@@ -23,10 +24,16 @@
   // Event delegation: [data-action-type]
   for (const eventType of ['input', 'change', 'submit']) {
     document.addEventListener(eventType, (e) => {
-      const target = e.target.closest(`[data-action-type="${eventType}"], [data-action-${eventType}]`);
+      if (e.defaultPrevented) return;
+      const target = _E('closest', e.target, `[data-action-type="${eventType}"], [data-action-${eventType}]`);
       if (!target) return;
+      if (eventType === 'submit') {
+        const form = _isF(e.target) ? e.target : _E('closest', e.target, 'form');
+        if (form && !document.__fuiStaticDispatch && !_ok.has(form) &&
+            (e.submitter?.getAttribute('data-cui-confirm') || _E('getAttribute', form, 'data-cui-confirm'))) return;
+      }
 
-      const action = target.getAttribute(`data-action-${eventType}`) || target.getAttribute('data-action');
+      const action = _E('getAttribute', target, `data-action-${eventType}`) || _E('getAttribute', target, 'data-action');
       if (!action) return;
 
       const name = closestAttr(e.target, 'data-component')
@@ -34,17 +41,16 @@
 
       if (name) {
         e.preventDefault();
-        const params = { ...collectParams(target), value: e.target.value ?? '', eventType };
-        window.__gofastr.trigger(name, action, params);
+        window.__gofastr.trigger(name, action, { ...collectParams(target), value: e.target.value ?? '', eventType });
       }
     });
   }
 
   // Two-way binding: [data-bind]
   document.addEventListener('input', (e) => {
-    const target = e.target.closest('[data-bind]');
+    const target = _E('closest', e.target, '[data-bind]');
     if (!target) return;
-    const key = target.getAttribute('data-bind');
+    const key = _E('getAttribute', target, 'data-bind');
     if (!key) return;
     window.__gofastr.setState(key, target.value);
   });
@@ -85,9 +91,7 @@
   function _runScanners(root) {
     const G = window.__gofastr;
     for (const name in G?._moduleScanners) {
-      if (_isModuleLoaded(name)) {
-        try { G._moduleScanners[name](root); } catch (_) {}
-      }
+      if (_isModuleLoaded(name)) try { G._moduleScanners[name](root); } catch (_) {}
     }
   }
 
@@ -122,16 +126,9 @@
   // reads it once; if a name is missing from the manifest, we fall
   // back to an un-versioned URL (works in dev, may pollute caches in
   // prod, the manifest is the source of truth).
-  const _moduleManifest = (() => {
-    // Live pages assign the global via /__gofastr/manifest.js (loaded
-    // before runtime.js); export mode keeps the inline JSON block.
-    if (window.__gofastr_runtime_modules) return window.__gofastr_runtime_modules;
-    try {
-      const el = document.getElementById('gofastr-runtime-modules');
-      if (!el) return {};
-      return JSON.parse(el.textContent || '{}');
-    } catch (_) { return {}; }
-  })();
+  // Live pages assign the global via /__gofastr/manifest.js (loaded
+  // before runtime.js); export mode keeps the inline JSON block.
+  const _moduleManifest = window.__gofastr_runtime_modules || _readInlineJSON('gofastr-runtime-modules') || {};
   // Map-keyed, not {}: module names arrive through DOM attributes
   // (data-cui-prefetch, data-behavior) and a plain-object cache keyed by
   // "__proto__" re-parents through the setter while "constructor" reads
@@ -142,9 +139,7 @@
     return lm && own(lm, name) && lm[name];
   }
   function loadModule(name) {
-    if (_isModuleLoaded(name)) {
-      return Promise.resolve();
-    }
+    if (_isModuleLoaded(name)) return Promise.resolve();
     const cached = _modulePromises.get(name);
     if (cached) return cached;
     const modPromise = new Promise((resolve, reject) => {
@@ -174,14 +169,11 @@
         s.src = _scriptURL(url);
         s.async = false;
         s.onload = () => {
-          if (!_isModuleLoaded(name)) {
-            // The script ran and never registered: not loaded. Drop
-            // the cached promise so a retry fetches again.
-            _modulePromises.delete(name);
-            reject(new Error('module failed to register'));
-            return;
-          }
-          resolve();
+          if (_isModuleLoaded(name)) return resolve();
+          // The script ran and never registered: not loaded. Drop
+          // the cached promise so a retry fetches again.
+          _modulePromises.delete(name);
+          reject(new Error('module failed to register'));
         };
         s.onerror = failed;
         document.head.appendChild(s);
@@ -203,75 +195,100 @@
   // the user's click or submit in silence. When RPC was compiled into
   // core that could not happen; carving it out reintroduced the risk, so
   // failure has to be loud, and a form has to still go somewhere.
-  const _rpcUnavailable = () => {
-    console.warn('[gofastr] RPC module unavailable — serve /__gofastr/runtime/rpc.js');
+  const _rpcUnavailable = () => console.warn('[gofastr] RPC module unavailable — serve /__gofastr/runtime/rpc.js');
+  const _E = (m, el, a, b) => (typeof Element === 'function' ? (el instanceof Element ? Element.prototype[m] : null) : el?.[m])?.call(el, a, b);
+  const _isF = (n) => typeof HTMLFormElement === 'function' ? n instanceof HTMLFormElement : n?.tagName === 'FORM';
+  const _conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
+  const _els = (f) => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(f);
+  const _eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const _res = (f, ok) => {
+    try { f && _E('dispatchEvent', f, new CustomEvent('gofastr:formresult', { bubbles: true, detail: { ok } })); } catch (_) {}
   };
+  const _edit = (f) => [..._els(f)]
+    .filter((c) => c.matches('input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type))
+    .flatMap((c) => [c, /^(checkbox|radio)$/.test(c.type) ? c.checked : c.value, ...(c.files || []), ...(c.selectedOptions || [])]);
   // A submit button can override the form's action, encoding and browsing
   // context. Resolve those before deciding whether the browser should own it.
-  const _formAttr = (form, submitter, name) => submitter && submitter.hasAttribute('form' + name)
-    ? submitter.getAttribute('form' + name) : form.getAttribute(name);
-  window.__gofastr._formAttr = _formAttr;
-  const _rpcFormFallback = (form, submitter) => {
+  const _formAttr = (form, submitter, name) => submitter?.hasAttribute('form' + name)
+    ? submitter.getAttribute('form' + name) : _E('getAttribute', form, name);
+  const _formAttrs = (f, s) => [
+    _formAttr(f, s, 'action') || location.href,
+    _formAttr(f, s, 'method'),
+    _formAttr(f, s, 'enctype') || '',
+    _E('getAttribute', f, 'data-cui-rpc'),
+    _E('getAttribute', f, 'data-cui-rpc-method'),
+    _E('getAttribute', f, 'data-cui-rpc-body'),
+    _formAttr(f, s, 'target') ?? document.querySelector('base[target]')?.getAttribute('target') ?? '',
+  ];
+  const _fdSig = (fd) => [...fd].flatMap(([k, v]) => [k, typeof v === 'string' ? v : (!v.name && !v.size ? 0 : v)]);
+  const _ok = new WeakSet();
+  Object.assign(window.__gofastr, { _E, _isF, _conn, _els, _eq, _res, _edit, _formAttr, _ok });
+  const _rpcFormFallback = (form, submitter, o) => {
     _rpcUnavailable();
+    if (!_conn(form)) return;
+    const sub = submitter?.form === form ? submitter : null;
+    const a = _formAttrs(form, sub);
+    const method = (a[1] || '').toLowerCase();
+    let curFd;
+    try { curFd = o?.fd && _fdSig(new FormData(form, sub)); } catch (_) {}
     // Native submit is correct ONLY for a form the browser could have
-    // submitted itself, a data-cui-spa form with an ordinary enctype.
-    //
-    // A data-cui-rpc form targets a JSON API: the resource engine emits it
-    // with no enctype at all and rpc.js builds the JSON body, so submitting
-    // it natively posts urlencoded (415) or cannot issue its declared
-    // PUT/PATCH at all (405). Either way the user is navigated off the page
-    // to a raw error and everything they typed is gone, strictly worse
-    // than staying put. An application/json enctype is unsendable natively
-    // for the same reason. In those cases the warning is the whole remedy.
-    if (form.hasAttribute('data-cui-rpc') || form.hasAttribute('data-kiln-tool')) return;
-    // The bridge POSTs a form with no method and fetches PUT/PATCH as given;
-    // the browser would send either as a GET with the fields in the URL.
-    // A GET carries no body, so its enctype never blocks the replay.
-    const method = (_formAttr(form, submitter, 'method') || '').toLowerCase();
-    if (method !== 'get' && (method !== 'post' || (_formAttr(form, submitter, 'enctype') || '').toLowerCase() === 'application/json')) return;
+    // submitted itself: a plain GET/POST data-cui-spa form whose controls,
+    // payload, submitter, and target attributes have not changed since submission.
+    // Otherwise keep the form dirty and surface a visible failure toast.
+    if (a[3] !== null || _E('matches', form, '[data-kiln-tool]') ||
+        (method !== 'get' && (method !== 'post' || a[2].toLowerCase() === 'application/json')) ||
+        (o && ((o.submitter && (!sub || sub.disabled)) || !_eq(o.ed, _edit(form)) || !_eq(o.a, a) ||
+               (o.fd && (!curFd || !_eq(_fdSig(o.fd), curFd)))))) {
+      _res(form, false);
+      window.__gofastr._toastOrFallback?.({ variant: 'error', title: say('runtime.submit_failed', 'Could not complete that submission.'), ttl: 6000 });
+      return;
+    }
     // Call the prototype method, not form.submit: HTML named-property
-    // lookup shadows it with any control named "submit", so a form
-    // carrying <button name="submit"> would throw here and the catch
-    // would swallow the user's submission after we already prevented it.
-    // Re-enter the native submission algorithm with the original submitter:
-    // its name/value and form* overrides are lost by form.submit(). The flag
-    // lets both delegated bridges stand down on this synchronous replay.
+    // lookup shadows it with any control named "submit".
     form._cuiNativeSubmit = true;
     try { HTMLFormElement.prototype.requestSubmit.call(form, submitter || undefined); }
     catch (_) {}
     finally { delete form._cuiNativeSubmit; }
   };
   // Widget-scoped listeners live in the widgets MODULE and prevent the
-  // default before awaiting rpc too, so they need the same recovery. The
-  // document bridge respects their preventDefault, while handling plain
-  // SPA forms that widget listeners leave to the document.
+  // default before awaiting rpc too, so they need the same recovery.
   window.__gofastr._rpcUnavailable = _rpcUnavailable;
   window.__gofastr._rpcFormFallback = _rpcFormFallback;
+  // _rpc hands an interaction to the RPC module once it is in. One that
+  // a navigation committed past meanwhile (_navShown moved) is dropped.
+  // A confirmed form submission snapshots its FormData, edit baseline, and
+  // target attributes before awaiting module load.
+  const _rpc = window.__gofastr._rpc = (n, s, o, G = window.__gofastr, e = G._navShown) => {
+    if (o?.confirmed) {
+      const sub = o.submitter?.form === n ? o.submitter : null;
+      o.fd ||= new FormData(n, sub);
+      o.ed ||= _edit(n);
+      o.a ||= _formAttrs(n, sub);
+    }
+    return loadModule('rpc').then(() => e === G._navShown && G.dispatchRPC(n, s, o), (x) => { if (e === G._navShown) throw x; });
+  };
 
   if (!document.__fuiStaticDispatch && !document.__fuiGlobalDispatch) {
     document.__fuiGlobalDispatch = true;
-    document.addEventListener('click', async (e) => {
+    document.addEventListener('click', (e) => {
       // A MOUNTED widget root (its own listener wired: __fuiW, set and
       // cleared by the widgets module) owns its RPC clicks. SSR-inlined
       // chrome the catalog has not mounted yet has no listener, so the
       // bridge serves it rather than swallow the click.
-      if (e.target.closest('[data-cui-widget]')?.__fuiW) return;
+      if (_E('closest', e.target, '[data-cui-widget]')?.__fuiW) return;
       // Signal mutations win, as they did when one delegator owned both:
       // the old handler set the signal and RETURNED without consulting
       // data-cui-rpc. Two listeners would otherwise both fire on an
       // element carrying each attribute.
-      if (e.target.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
-      const node = e.target.closest('[data-cui-rpc],[data-kiln-tool]');
-      if (!node || node.tagName === 'FORM' || node.matches('[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
+      if (_E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
+      const node = _E('closest', e.target, '[data-cui-rpc],[data-kiln-tool]');
+      if (!node || _isF(node) || _E('matches', node, '[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
       e.preventDefault();
-      try {
-        await loadModule('rpc');
-        await window.__gofastr.dispatchRPC(node);
-      } catch (_) { _rpcUnavailable(); }
+      _rpc(node).catch(_rpcUnavailable);
     });
 
-    document.addEventListener('submit', async (e) => {
-      const form = e.target.closest('form');
+    document.addEventListener('submit', (e) => {
+      const form = _isF(e.target) ? e.target : _E('closest', e.target, 'form');
       if (!form || e.defaultPrevented || form._cuiNativeSubmit === true) return;
       // Confirm gate runs BEFORE every branch below, so a plain native
       // POST form (which leaves at the enctype check) is gated too. The
@@ -279,16 +296,21 @@
       // buttons of different destructive weight. Callers that already
       // gated pass {confirmed:true} so rpc.js does not prompt twice.
       // The gate cancels the submit and lets the confirm module ask and
-      // submit again (marked form._ok); a module that cannot load fails
-      // closed.
+      // submit again (marked in the _ok WeakSet so <input name="_ok"> cannot
+      // bypass confirmation); a module that cannot load fails closed.
       const sub = e.submitter;
-      const msg = sub?.getAttribute('data-cui-confirm') || form.getAttribute('data-cui-confirm');
-      if (msg && !form._ok) {
+      const msg = sub?.getAttribute('data-cui-confirm') || _E('getAttribute', form, 'data-cui-confirm');
+      if (msg && !_ok.has(form)) {
         e.preventDefault();
-        loadModule('confirm').then(() => window.__gofastr.confirm(form, sub));
+        // The page generation rides to the confirm module, taken before
+        // it loads: a navigation that commits during the load or while
+        // the dialog is open drops the question and the replay.
+        const G = window.__gofastr, g = G._navShown;
+        loadModule('confirm').then(() => G.confirm(form, sub, g));
         return;
       }
-      if (!form.hasAttribute('data-cui-rpc') && !form.hasAttribute('data-kiln-tool')) {
+      // A control named matches shadows the form's method (see above).
+      if (!_E('matches', form, '[data-cui-rpc],[data-kiln-tool]')) {
         const target = _formAttr(form, sub, 'target') ?? document.querySelector('base[target]')?.getAttribute('target');
         const method = (_formAttr(form, sub, 'method') || '').toLowerCase();
         const enctype = (_formAttr(form, sub, 'enctype') || '').toLowerCase();
@@ -296,15 +318,12 @@
         // and plain-text POSTs before any asynchronous module loading.
         if ((target && target.toLowerCase() !== '_self') || method === 'dialog' ||
             sub?.type === 'image' || (method !== 'get' && enctype === 'text/plain')) return;
-        const action = _formAttr(form, sub, 'action') || location.href;
-        if (!window.__gofastr._sameOrigin(new URL(action, document.baseURI))) return;
-        if (enctype !== 'application/json' && !form.hasAttribute('data-cui-spa')) return;
+        if (!window.__gofastr._sameOrigin(new URL(_formAttr(form, sub, 'action') || location.href, document.baseURI))) return;
+        if (enctype !== 'application/json' && !_E('hasAttribute', form, 'data-cui-spa')) return;
       }
       e.preventDefault();
-      try {
-        await loadModule('rpc');
-        await window.__gofastr.dispatchRPC(form, null, { confirmed: true, submitter: sub });
-      } catch (_) { _rpcFormFallback(form, sub); }
+      const o = { confirmed: true, submitter: sub };
+      _rpc(form, null, o).catch(() => _rpcFormFallback(form, sub, o));
     });
 
     document.addEventListener('input', (e) => {
@@ -313,18 +332,16 @@
       // before the response arrives.
       const combo = e.target?.closest?.('[role="combobox"]');
       if (combo) {
-        const lbId = combo.getAttribute('aria-controls');
-        const lb = lbId ? document.getElementById(lbId) : null;
+        // An empty id matches nothing.
+        const lb = document.getElementById(combo.getAttribute('aria-controls') || '');
         if (lb) {
           combo.setAttribute('aria-expanded', 'true');
           lb.removeAttribute('hidden');
         }
       }
-      const form = e.target.closest('[data-cui-rpc][data-cui-rpc-trigger="input"]');
+      const form = _E('closest', e.target, '[data-cui-rpc][data-cui-rpc-trigger="input"]');
       if (!form) return;
-      loadModule('rpc')
-        .then(() => window.__gofastr.dispatchRPC(form, 'input'))
-        .catch(() => {});
+      _rpc(form, 'input').catch(() => {});
     });
   }
 
@@ -346,7 +363,7 @@
     // while a fetch is in flight cost nothing: loadModule dedups.
     const names = node.getAttribute('data-cui-prefetch').split(/\s+/).filter(Boolean);
     for (const n of names) {
-      loadModule(n).then(() => { _prefetchAttempted.add(node); }, () => {});
+      loadModule(n).then(() => _prefetchAttempted.add(node), () => {});
     }
   }
   document.addEventListener('pointerover', _prefetch, { capture: true, passive: true });
@@ -435,8 +452,7 @@
   // its listeners at boot and reads this list in the same pass.
   const _registered = (() => {
     try {
-      const o = window.__gofastr_behaviors ||
-        JSON.parse((document.getElementById('gofastr-behaviors') || {}).textContent || '{}');
+      const o = window.__gofastr_behaviors || _readInlineJSON('gofastr-behaviors') || {};
       // Own entries only: the block is JSON from the host, but the
       // kernel never reads a registry through the prototype chain.
       // requires is the r array: the modules loadModule'd before this
@@ -475,9 +491,7 @@
   // always-loaded runtime, and the loop body below is the same for
   // both tables: what it does with a descriptor is already right.
   const _interactionReplay = new WeakSet();
-  const _warnModuleUnavailable = (name) => {
-    console.warn('[gofastr] ' + name + ' module unavailable — retrying may help');
-  };
+  const _warnModuleUnavailable = (name) => console.warn('[gofastr] ' + name + ' module unavailable — retrying may help');
   // The selector is guarded, not trusted. The Go registry validates
   // every descriptor it builds, but the behaviours block is JSON the
   // host hands the page, and a hand-written or corrupted one can carry
@@ -503,9 +517,9 @@
     const init = { bubbles: true, cancelable: true, composed: true };
     if (evt.type === 'click') {
       init.view = window;
-      for (const k of ['detail', 'button', 'buttons', 'clientX', 'clientY']) init[k] = evt[k];
+      for (const k of 'detail button buttons clientX clientY'.split(' ')) init[k] = evt[k];
     } else if (evt.type === 'keydown') {
-      for (const k of ['key', 'code', 'location', 'repeat', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey']) init[k] = evt[k];
+      for (const k of 'key code location repeat ctrlKey altKey shiftKey metaKey'.split(' ')) init[k] = evt[k];
     }
     let replay;
     try {
@@ -535,8 +549,7 @@
   }
   function _scanForModules(root) {
     const scope = root && root.querySelectorAll ? root : document;
-    for (const m of _moduleMarkers.concat(_registered)) {
-      const { name, selector, idle } = m;
+    for (const { name, selector, idle } of _moduleMarkers.concat(_registered)) {
       // rpc-stub owns static-export clicks. The marker table is shared by all
       // compositions, so skip this one entry instead of fetching dead code.
       if (name === 'rpc' && document.__fuiStaticDispatch) continue;
@@ -566,12 +579,15 @@
   //     toast stacks on the new page get their TTL timers armed,
   //     without it, `_initToasts` would have run only once at module
   //     load before that DOM existed.
-  window.addEventListener('gofastr:navigate', () => {
+  window.addEventListener('gofastr:navigate', (e) => {
     const G = window.__gofastr;
-    // The idle-loaded activelink module reads this at load: only a
+    // The idle-loaded activelink module reads these at load: only a
     // document that already navigated client-side has a server mark
-    // for it to clear (src/activelink.js).
-    if (G) G._navigated = true;
+    // for it to clear (src/activelink.js), and the latest swapped root
+    // holds the marks that navigation's server just wrote, which stay.
+    // The module drops the root as it takes it, at load and on each
+    // later navigation, so no detached root is kept.
+    if (G) G._navigated = true, G._navRoot = e.detail?.root;
     _scanForModules(document);
     // Task A: re-inject aria-live onto any new signal nodes from the swapped page.
     _injectSignalAria();
@@ -598,8 +614,7 @@
       // failed sheet is an empty one (the browser still gives it a
       // CSSStyleSheet), and a bundle is never empty.
       if (l.tagName === 'LINK') try { if (!l.sheet || !l.sheet.cssRules.length) return; } catch (_) {}
-      const names = (l.getAttribute('data-cui-bundle') || '').split(',');
-      for (const n of names) if (n) G._pendingLinks.add(n);
+      for (const n of (l.getAttribute('data-cui-bundle') || '').split(',')) if (n) G._pendingLinks.add(n);
     });
     G.scanAndLoadCSS(docEl);
     G.scheduleIdleLoads();
@@ -630,13 +645,12 @@
   // Runs at boot and after SPA navigation.
   const _injectSignalAria = () => {
     document.querySelectorAll('[data-cui-signal]').forEach((node) => {
-      const mode = node.getAttribute('data-cui-signal-mode') || 'text';
-      if (mode !== 'text') return;
+      if ((node.getAttribute('data-cui-signal-mode') || 'text') !== 'text') return;
       // role is a token list (padding, fallbacks): any alert or status
       // token already carries live semantics, so polite would downgrade it.
       const role = node.getAttribute('role');
       if (!role) node.setAttribute('role', 'status');
-      if (role && !/(^|\s)(alert|status)(\s|$)/i.test(role) && !node.getAttribute('aria-live')) node.setAttribute('aria-live', 'polite');
+      else if (!/(^|\s)(alert|status)(\s|$)/i.test(role) && !node.getAttribute('aria-live')) node.setAttribute('aria-live', 'polite');
       if (!node.getAttribute('aria-atomic')) node.setAttribute('aria-atomic', 'true');
     });
   };
@@ -730,7 +744,7 @@
     // `deferred` list loads the parallel-parts machinery. The address
     // walk that decides whether the ENVELOPE module boot-loads too
     // lives in src/parts.js (module-side: a plain page never runs it).
-    if (routes.some((r) => r.deferred && r.deferred.length)) loadModule('parts');
+    if (routes.some((r) => r.deferred?.length)) loadModule('parts');
     // Compiled server actions: the manifest names each screen's action
     // hash; the loader module fetches per-screen scripts on navigation.
     // Pages without actions load nothing.
@@ -743,7 +757,7 @@
     // identifier is the one safe probe for a fragment symbol.
     if (typeof loadPage === 'function') {
       (window.requestIdleCallback || ((fn) => setTimeout(fn, 150)))(
-        () => { loadModule('activelink').catch(() => {}); });
+        () => loadModule('activelink').catch(() => {}));
     }
     _injectSignalAria();
     _runMountActions(document);

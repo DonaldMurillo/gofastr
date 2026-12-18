@@ -2,7 +2,6 @@ package entityui
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
@@ -13,6 +12,7 @@ import (
 
 type listBulk struct {
 	form    string
+	sel     ui.SelectionConfig
 	actions []bulkAction
 }
 
@@ -24,7 +24,12 @@ func (b *ListBuilder) bulkFor(ctx context.Context, s *listState) *listBulk {
 	if len(actions) == 0 {
 		return nil
 	}
-	return &listBulk{form: "eui-" + listIDSafe(s.key, s.m.name) + "-bulk", actions: actions}
+	form := "eui-" + listIDSafe(s.key, s.m.name) + "-bulk"
+	return &listBulk{
+		form:    form,
+		sel:     ui.SelectionConfig{Form: form, Name: "ids", Floating: true, Ctx: ctx},
+		actions: actions,
+	}
 }
 
 func (b *ListBuilder) bulkBar(ctx context.Context, s *listState, lb *listBulk, rows []map[string]any, total int, known bool) render.HTML {
@@ -112,15 +117,8 @@ func (b *ListBuilder) bulkBar(ctx context.Context, s *listState, lb *listBulk, r
 	}, fields...)
 }
 
-func selectCell(ctx context.Context, s *listState, lb *listBulk, row map[string]any, i int) render.HTML {
-	return ui.Checkbox(ui.ToggleConfig{Ctx: ctx,
-		Name:        "ids",
-		ID:          lb.form + "-sel-" + strconv.Itoa(i),
-		Value:       s.m.rowID(row),
-		Label:       i18nui.EntityBulkSelect.Text(ctx, map[string]any{"title": s.rowTitle(ctx, row)}),
-		LabelHidden: true,
-		ExtraAttrs:  html.Attrs{"form": lb.form},
-	})
+func selectCell(ctx context.Context, s *listState, lb *listBulk, row map[string]any) render.HTML {
+	return lb.sel.RowCheckbox(s.m.rowID(row), i18nui.EntityBulkSelect.Text(ctx, map[string]any{"title": s.rowTitle(ctx, row)}))
 }
 
 func exportLink(ctx context.Context, s *listState) render.HTML {

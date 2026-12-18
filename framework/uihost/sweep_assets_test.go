@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 func TestSweepAssetsHostlessOriginRefused(t *testing.T) {
@@ -42,12 +43,12 @@ func TestSweepAssetsReadsOnlyTheOriginsCookieName(t *testing.T) {
 	sess := ds.CreateSession()
 	remote := httptest.NewRequest(http.MethodGet, "http://app.example/", nil)
 	remote.AddCookie(&http.Cookie{Name: sessionCookieDevName, Value: sess.Token})
-	if got := readSessionCookie(remote); got != "" {
+	if got := readSessionCookieWith(remote, clientip.Proxies{}); got != "" {
 		t.Errorf("a remote origin read the dev cookie: %q", got)
 	}
 	loop := httptest.NewRequest(http.MethodGet, "http://localhost:8080/", nil)
 	loop.AddCookie(&http.Cookie{Name: sessionCookieSecureName, Value: sess.Token})
-	if got := readSessionCookie(loop); got != "" {
+	if got := readSessionCookieWith(loop, clientip.Proxies{}); got != "" {
 		t.Errorf("a plaintext loopback origin read the __Host- cookie: %q", got)
 	}
 }

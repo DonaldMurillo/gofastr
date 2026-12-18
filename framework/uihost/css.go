@@ -109,6 +109,22 @@ body {
 }
 body:has([data-cui-comp="ui-step-rail"]) { container: gofastr-page / inline-size; }
 h1, h2, h3, h4 { font-family: var(--font-heading, var(--font-body, inherit)); }
+/* Semantic <kbd> elements (html.Kbd, markdown) read as inline keycaps
+   out of the box; zero specificity lets ShortcutHint and component
+   classes override every property, and :not(:has(kbd)) keeps nested
+   chord wrappers (<kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd>) unboxed. */
+:where(kbd:not(:has(kbd))) {
+  font-family: var(--font-mono, ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", monospace);
+  font-size: 0.85em;
+  font-weight: var(--font-weight-semibold, 600);
+  padding: 0.05em var(--spacing-sm, 4px);
+  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  border-bottom-width: var(--stroke-thick, 2px);
+  border-radius: var(--radii-sm, 6px);
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text, #09090B);
+  white-space: nowrap;
+}
 /* Native checkboxes, radios, ranges and progress bars take the brand
    colour instead of the browser's blue, and selected text a tint of it. */
 :root { accent-color: var(--color-primary, #18181B); }

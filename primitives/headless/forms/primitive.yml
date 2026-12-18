@@ -7,6 +7,9 @@ code:
   - framework/headless/choice.go
   - framework/headless/validation.go
   - framework/headless/upload.go
+  - framework/headless/otp.go
+  - framework/headless/otp_behavior.go
+  - framework/headless/otp.js
   - framework/headless/leaveguard_behavior.go
   - framework/headless/when_behavior.go
 invariants:
@@ -145,10 +148,11 @@ invariants:
     rule: Password puts ID, Extra, the description and aria-invalid on the inner input, and the shell carries only data-hui-affix and, when invalid, data-invalid.
     enforced_by:
       - test: framework/headless.TestSweepFormsPasswordWiresTheInputNotTheShell
-  - id: password-reveal-keeps-one-name
-    rule: The Password reveal is a type=button toggle with one constant aria-label, one constant visible word and aria-pressed false at render.
+  - id: password-reveal-swaps-show-and-hide
+    rule: The Password reveal is a type=button action without aria-pressed that carries its initial Show word and Show password aria-label alongside data-hui-reveal-hide and data-hui-reveal-hide-label, and swaps both visible word and accessible name on click.
     enforced_by:
-      - test: framework/headless.TestToggleButtonsKeepOneName
+      - test: framework/headless.TestPasswordRevealNamesTheNextAction
+      - test: framework/headless.TestE2E_PasswordRevealSwapsAccessibleName
   - id: color-text-submits
     rule: Color's hex text input carries the name and the value as written, and the swatch carries no name and sits out of the tab order.
     enforced_by:
@@ -237,6 +241,14 @@ invariants:
     enforced_by:
       - test: framework/headless.TestUploadAnnouncesWhatWasChosen
       - test: framework/headless.TestSweepFormsFileUploadRefusesWhatItCannotLabel
+  - id: one-time-code-submits-canonical-value
+    rule: OneTimeCode renders a single named canonical input with autocomplete="one-time-code" alongside segmented digit cells synced by headless-otp, panics on invalid Name, Digits or GroupSize, and sanitizes initial values to ASCII digits.
+    enforced_by:
+      - test: framework/headless.TestOneTimeCodeStructureAndDefaults
+      - test: framework/headless.TestOneTimeCodeGroupSizeAndValueSanitization
+      - test: framework/headless.TestOneTimeCodePanicsOnInvalidProps
+      - test: framework/headless.TestE2E_OneTimeCodeTypingPasteKeyboardAndFormSubmit
+      - test: framework/headless.TestE2E_OneTimeCodeCanonicalAutofill
 decisions:
   - id: request-is-its-own-seam
     date: 2026-11-16
@@ -350,12 +362,22 @@ decisions:
     upholds: [color-text-submits, color-keeps-an-unpickable-value]
   - id: reveal-name-is-constant
     date: 2026-11-16
-    status: accepted
+    status: superseded
+    superseded_by: reveal-action-swaps-show-and-hide
     decision: The Password reveal keeps one name and one word and carries its state in aria-pressed, the APG toggle-button pattern.
     rejected:
       - option: Swap the name to Hide password while pressed.
         why: It read as Hide password, pressed, the state said twice and the second time backwards.
-    upholds: [password-reveal-keeps-one-name]
+  - id: reveal-action-swaps-show-and-hide
+    date: 2026-12-16
+    status: accepted
+    decision: The Password reveal is an action button without aria-pressed that swaps both its visible word (Show / Hide) and its accessible name (Show password / Hide password) from data-hui-reveal-hide and data-hui-reveal-hide-label.
+    rejected:
+      - option: Keep aria-pressed and freeze the visible word to Show.
+        why: Sighted users expect Hide once plaintext is visible, and the pressed pill background matched the hover background so clicking gave no button-level feedback while the pointer remained over it.
+      - option: Swap the visible word to Hide while keeping aria-label as Show password with aria-pressed.
+        why: Violates WCAG 2.5.3 Label in Name for voice-control users because visible Hide is not in accessible name Show password.
+    upholds: [password-reveal-swaps-show-and-hide]
   - id: upload-drag-is-an-enhancement
     date: 2026-11-16
     status: accepted

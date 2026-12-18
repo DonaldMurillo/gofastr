@@ -37,6 +37,9 @@ type FormProps struct {
 	Island Island
 	// Request is the form's RPC contract; an unknown key, or Island too, panics.
 	Request Action
+	// SPA marks the form with data-cui-spa so the runtime submits it over
+	// client-side navigation without a full document reload.
+	SPA bool
 
 	Parts Parts
 
@@ -67,6 +70,7 @@ func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
 	if p.Multipart {
 		own["enctype"] = "multipart/form-data"
 	}
+	Flag(own, "data-cui-spa", p.SPA)
 	Flag(own, "novalidate", p.NoValidate)
 	if p.LeaveGuard != "" {
 		Mark(own, "data-hui-leave-guard")
@@ -93,63 +97,71 @@ func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
 }
 
 func formRequestAttrs(a html.Attrs) html.Attrs {
-	out := rpcAttrs("Form Request", "a Form Request", a, func(out html.Attrs, k, v string) {
-		switch k {
-		case "data-cui-rpc-signal":
-			if v == "" {
-				panic("headless: Form Request carries an empty data-cui-rpc-signal — a success with nowhere to land")
-			}
-			checkSignalName(v)
-			out[k] = v
-		case "data-cui-rpc-open", "data-cui-rpc-refresh":
-			if v == "" {
-				panic("headless: Form Request carries an empty " + k + " — it names a widget, and empty names nothing")
-			}
-			out[k] = v
-		case "data-cui-rpc-trigger":
-			if v != "input" {
-				panic("headless: Form Request carries data-cui-rpc-trigger " + strconv.Quote(v) + " — \"input\" is the only trigger a form's runtime reads")
-			}
-			out[k] = v
-		case "data-cui-rpc-debounce-ms":
-			if v == "" {
-				panic("headless: Form Request carries an empty data-cui-rpc-debounce-ms — say the window or leave it to the default")
-			}
-			for i := range len(v) {
-				if v[i] < '0' || v[i] > '9' {
-					panic("headless: Form Request carries data-cui-rpc-debounce-ms " + strconv.Quote(v) + ", which is not a number of milliseconds")
-				}
-			}
-			out[k] = v
-		case "data-cui-rpc-success-toast":
-			if v == "" {
-				panic("headless: Form Request carries an empty data-cui-rpc-success-toast — say the title or leave the toast off")
-			}
-			out[k] = v
-		case "data-cui-confirm":
-			if v == "" {
-				panic("headless: Form Request carries an empty data-cui-confirm — a confirmation with no message confirms nothing")
-			}
-			out[k] = v
-		case "data-action-mount":
-			if v == "" {
-				panic("headless: Form Request carries an empty data-action-mount — it names the compiled action that runs on mount, and empty names nothing")
-			}
-			for i := range len(v) {
-				c := v[i]
-				if c <= ' ' || c == 0x7f {
-					panic("headless: Form Request carries data-action-mount " + strconv.Quote(v) + ", which is not an action name the dispatcher knows")
-				}
-			}
-			out[k] = v
-		case "data-cui-rpc-body":
-			panic("headless: Form Request carries data-cui-rpc-body — a form serializes itself; a static body would drop every field")
-		default:
-			panic("headless: Form Request carries " + k + ", which is not a request attribute a form admits (the wiring vocabulary lives on FormProps.Request; decoration belongs in ExtraAttrs)")
-		}
-	})
+	out := rpcAttrs("Form Request", "a Form Request", a, applyFormRequestAttr)
 	checkToastActionRides("Form Request", out)
 	return out
+}
+
+func applyFormRequestAttr(out html.Attrs, k, v string) {
+	switch k {
+	case "data-cui-rpc-signal":
+		requireFormAttrNonEmpty(k, v, "a success with nowhere to land")
+		checkSignalName(v)
+		out[k] = v
+	case "data-cui-rpc-open", "data-cui-rpc-refresh":
+		requireFormAttrNonEmpty(k, v, "it names a widget, and empty names nothing")
+		out[k] = v
+	case "data-cui-rpc-trigger":
+		if v != "input" {
+			panic("headless: Form Request carries data-cui-rpc-trigger " + strconv.Quote(v) + " — \"input\" is the only trigger a form's runtime reads")
+		}
+		out[k] = v
+	case "data-cui-rpc-debounce-ms":
+		checkFormDebounceMS(v)
+		out[k] = v
+	case "data-cui-rpc-success-toast":
+		requireFormAttrNonEmpty(k, v, "say the title or leave the toast off")
+		out[k] = v
+	case "data-cui-confirm":
+		requireFormAttrNonEmpty(k, v, "a confirmation with no message confirms nothing")
+		out[k] = v
+	case "data-action-mount":
+		checkFormActionMount(v)
+		out[k] = v
+	case "data-cui-spa":
+		if v != "" && v != "true" {
+			panic("headless: Form Request carries data-cui-spa " + strconv.Quote(v) + " — data-cui-spa is a presence flag")
+		}
+		out[k] = ""
+	case "data-cui-rpc-body":
+		panic("headless: Form Request carries data-cui-rpc-body — a form serializes itself; a static body would drop every field")
+	default:
+		panic("headless: Form Request carries " + k + ", which is not a request attribute a form admits (the wiring vocabulary lives on FormProps.Request; decoration belongs in ExtraAttrs)")
+	}
+}
+
+func requireFormAttrNonEmpty(k, v, why string) {
+	if v == "" {
+		panic("headless: Form Request carries an empty " + k + " — " + why)
+	}
+}
+
+func checkFormDebounceMS(v string) {
+	requireFormAttrNonEmpty("data-cui-rpc-debounce-ms", v, "say the window or leave it to the default")
+	for i := range len(v) {
+		if v[i] < '0' || v[i] > '9' {
+			panic("headless: Form Request carries data-cui-rpc-debounce-ms " + strconv.Quote(v) + ", which is not a number of milliseconds")
+		}
+	}
+}
+
+func checkFormActionMount(v string) {
+	requireFormAttrNonEmpty("data-action-mount", v, "it names the compiled action that runs on mount, and empty names nothing")
+	for i := range len(v) {
+		if v[i] <= ' ' || v[i] == 0x7f {
+			panic("headless: Form Request carries data-action-mount " + strconv.Quote(v) + ", which is not an action name the dispatcher knows")
+		}
+	}
 }
 
 // InputGroupProps joins controls into one visual control.

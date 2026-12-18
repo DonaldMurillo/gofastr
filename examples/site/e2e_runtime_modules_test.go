@@ -50,6 +50,53 @@ func collectRuntimeModuleURLs(ctx context.Context) (*sync.Map, func()) {
 	return urls, cancel
 }
 
+func TestE2E_BrowserGuide(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+	const status = `document.querySelector('[data-site-browser-guide]')?.textContent || ''`
+	const count = `performance.getEntriesByType('resource').filter(entry => entry.name.includes('/runtime/headless-datepicker.js')).length`
+	var initial string
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(320, 568),
+		chromedp.Navigate(base+"/docs/browser-runtime"), pageReady(),
+		waitFor(`!!window.__gofastr?.loadedModules?.['site-browser-guide']`),
+		chromedptest.EvalInto(status, &initial),
+	); err != nil || !strings.Contains(initial, "Not loaded") || !strings.Contains(initial, "0 requests") {
+		t.Fatalf("cold guide: %q, err=%v", initial, err)
+	}
+	for index, dates := range [][2]string{{"2026-11-15", "2026-11-16"}, {"2026-11-17", "2026-11-18"}} {
+		var requests int
+		var report string
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.CSS(`#browser-guide a[href^="/components/datepicker"]`)),
+			waitFor(`document.querySelector('[data-hui-datepicker]') && window.__gofastr.loadedModules['headless-datepicker']`),
+			waitFor(`!document.querySelector('[data-cui-outlet$="#pager"] a') && !document.querySelector('[data-cui-outlet$="#rail"] a[href="#delta-navigation"]')`),
+			chromedp.Click(chromedp.CSS(`#range [data-hui-date="`+dates[0]+`"]`)),
+			chromedp.Click(chromedp.CSS(`#range [data-hui-date="`+dates[1]+`"]`)),
+			waitFor(`document.querySelector('#range [data-hui-datepicker-input="start"]').value === '`+dates[0]+`' && document.querySelector('#range [data-hui-datepicker-input="end"]').value === '`+dates[1]+`'`),
+			chromedp.Evaluate[chromedp.Void](`history.back()`),
+			waitFor(`!!document.querySelector('#browser-guide') && !!document.querySelector('[data-cui-outlet$="#pager"] a[href="/get-started"]') && !!document.querySelector('[data-cui-outlet$="#rail"] a[href="#delta-navigation"]')`),
+			chromedptest.EvalInto(count, &requests), chromedptest.EvalInto(status, &report),
+		); err != nil {
+			t.Fatalf("visit %d: %v", index+1, err)
+		}
+		if requests != 1 || !strings.Contains(report, "1 request") || !strings.Contains(report, "Sidebar preserved") || !strings.Contains(report, "Shared runtime reused") || !strings.Contains(report, "Date picker: "+[]string{"Loaded", "Reused"}[index]) {
+			t.Fatalf("visit %d: %d requests, report %q", index+1, requests, report)
+		}
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#inspect-the-response summary`)),
+		waitFor(`document.querySelector('#inspect-the-response').innerText.includes('X-Gofastr-Swap')`),
+		chromedp.Click(chromedp.CSS(`#try-a-shared-layout summary`)),
+		waitFor(`document.querySelector('#try-a-shared-layout').innerText.includes('tree.Primary()')`),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Visiting a page with no hooks (/philosophy) must NOT trigger fetches for runtime
 // modules whose markers aren't on the page. The site mounts a
 // site-wide toast stack on every page, so headless-feedback.js (the

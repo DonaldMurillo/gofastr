@@ -22,10 +22,12 @@ type SortableItem struct {
 	Key     string      // required: the server applies the order by it; data, rendered escaped and scrubbed
 	Label   string      // required: the row's text and its drag name
 	Content render.HTML // replaces the label as the row's body; the grip and announcements keep Label
+	Preview render.HTML
 }
 
 // SortableListProps configures one list.
 type SortableListProps struct {
+	Name        string
 	Items       []SortableItem // in initial order; may be empty, and an empty list stays a drop target
 	Label       string         // required: the list's accessible name
 	RPCPath     string         // POSTed after every reorder: order, container, version and moved
@@ -79,6 +81,12 @@ func sortableRootAttrs(p SortableListProps) html.Attrs {
 		"role":       role,
 	}))
 	Mark(own, "data-hui-sortable")
+	if p.Name != "" {
+		if p.RPCPath != "" {
+			panic("headless: SortableList accepts Name or RPCPath, not both")
+		}
+		own["data-hui-sortable-name"] = p.Name
+	}
 	if p.RPCPath != "" {
 		checkSameOrigin("SortableList", "RPCPath", p.RPCPath)
 		own["data-hui-sortable-rpc"] = p.RPCPath
@@ -106,6 +114,16 @@ func sortableRootAttrs(p SortableListProps) html.Attrs {
 	own["data-hui-sortable-s-conflict-reverted"] = w.SortableConflictReverted
 	own["data-hui-sortable-s-conflict-refreshed"] = w.SortableConflictRefreshed
 	return own
+}
+
+func sortablePreview(item SortableItem, attrs html.Attrs) render.HTML {
+	if item.Preview != "" {
+		return html.Template(html.TemplateConfig{ExtraAttrs: Mark(nil, "data-hui-sortable-preview")}, item.Preview)
+	}
+	if item.Content != "" {
+		attrs["data-hui-sortable-preview"] = scrubControlBytes(item.Label)
+	}
+	return ""
 }
 
 // sortableRows renders the rows; fragment is true when they have no wrapping <ol>.
@@ -137,7 +155,7 @@ func sortableRows(p SortableListProps, b Box, fragment bool) []render.HTML {
 		switch {
 		case body != "":
 			gripOwn = Internal(gripOwn)
-		case fragment:
+		case fragment || it.Preview != "":
 			gripOwn = Internal(gripOwn)
 			body = b.El("span", PartLabel, Internal(nil), render.Text(scrubControlBytes(it.Label)))
 		default:
@@ -146,10 +164,19 @@ func sortableRows(p SortableListProps, b Box, fragment bool) []render.HTML {
 		}
 		rows = append(rows, b.El("li", PartSortableItem, liOwn,
 			b.El("span", PartSortableGrip, gripOwn, sortableGripIcon),
-			body,
+			body, sortablePreview(it, liOwn), sortableField(p, liOwn),
 		))
 	}
 	return rows
+}
+
+// sortableField is a form list's hidden input carrying the row's key; it
+// closes the row, where the module finds it to rename on a crossing.
+func sortableField(p SortableListProps, liOwn html.Attrs) render.HTML {
+	if p.Name == "" {
+		return ""
+	}
+	return html.Input(html.InputConfig{Type: "hidden", Name: p.Name, Value: liOwn["data-hui-sort-key"], ExtraAttrs: Internal(nil)})
 }
 
 // sortableInteractiveRow renders one row of an InteractiveItems list: a plain <li>
@@ -169,7 +196,7 @@ func sortableInteractiveRow(p SortableListProps, b Box, it SortableItem, fragmen
 	switch {
 	case body != "":
 		gripOwn = Internal(gripOwn)
-	case fragment:
+	case fragment || it.Preview != "":
 		gripOwn = Internal(gripOwn)
 		body = b.El("span", PartLabel, Internal(nil), render.Text(scrubControlBytes(it.Label)))
 	default:
@@ -178,7 +205,7 @@ func sortableInteractiveRow(p SortableListProps, b Box, it SortableItem, fragmen
 	}
 	return b.El("li", PartSortableItem, liOwn,
 		b.El("button", PartSortableGrip, gripOwn, sortableGripIcon),
-		body,
+		body, sortablePreview(it, liOwn), sortableField(p, liOwn),
 	)
 }
 
@@ -188,9 +215,9 @@ func init() {
 		Anatomy: []Part{PartRoot, PartSortableItem, PartSortableGrip, PartLabel},
 		Hooks: []string{
 			"data-hui-sortable", "data-hui-sortable-item", "data-hui-sortable-grip", "data-hui-sort-key",
-			"data-hui-sortable-rpc", "data-hui-sortable-group",
+			"data-hui-sortable-rpc", "data-hui-sortable-group", "data-hui-sortable-name",
 			"data-hui-sortable-container", "data-hui-sortable-version",
-			"data-hui-sortable-conflict",
+			"data-hui-sortable-conflict", "data-hui-sortable-preview",
 			"data-hui-sortable-s-grabbed", "data-hui-sortable-s-position",
 			"data-hui-sortable-s-moved", "data-hui-sortable-s-saved",
 			"data-hui-sortable-s-reverted", "data-hui-sortable-s-cancelled",
@@ -216,12 +243,18 @@ func init() {
 					{Key: "b", Label: "Second"},
 				}}, s),
 			}, {
+				Name: "a draft in a form",
+				Why:  "each row submits its own key in document order without splitting keys on commas",
+				HTML: SortableList(SortableListProps{Label: "Priorities", Name: "rank", Items: []SortableItem{
+					{Key: "a,b", Label: "First"}, {Key: "c", Label: "Second"},
+				}}, s),
+			}, {
 				Name: "a linked column on a kanban board",
 				Why:  "one column of a board: the shared Group lets rows cross between lists, the Container routes the write, and Version plus the conflict endpoint reconcile a 409 with the server's own rows instead of a rollback",
 				HTML: SortableList(SortableListProps{
 					Label: "To do", Group: "board-1", Container: "todo",
 					RPCPath: "/api/move", Version: "v1", ConflictRPC: "/api/conflict?col=todo",
-					Items: []SortableItem{{Key: "k1", Label: "Design API"}},
+					Items: []SortableItem{{Key: "k1", Label: "Design API", Preview: render.Tag("strong", nil, render.Text("API design"))}},
 				}, s),
 			}, {
 				Name: "an empty column",
@@ -249,7 +282,7 @@ func init() {
 	Register(Spec{
 		Name:    "SortableItems",
 		Anatomy: []Part{PartSortableItem, PartSortableGrip, PartLabel},
-		Hooks:   []string{"data-hui-sortable-item", "data-hui-sortable-grip", "data-hui-sort-key"},
+		Hooks:   []string{"data-hui-sortable-item", "data-hui-sortable-grip", "data-hui-sort-key", "data-hui-sortable-preview"},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
 			return []Case{{
@@ -257,7 +290,7 @@ func init() {
 				Why:  "a versioned 409 replaces the list's rows with the server's own — this is that fragment, the rows without the wrapper (empty items render it empty, a column honestly emptied)",
 				HTML: SortableItems(SortableListProps{
 					Label: "To do", Items: []SortableItem{
-						{Key: "k1", Label: "Design API"},
+						{Key: "k1", Label: "Design API", Preview: render.Tag("strong", nil, render.Text("API design"))},
 						{Key: "k2", Label: "Write tests"},
 					},
 				}, s),
