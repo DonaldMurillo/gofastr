@@ -824,7 +824,13 @@ func (f *fakeLive) apply(i int, m mutReq, rec *fakeRec, status int) (int, []map[
 		f.mutAfter(i)
 	}
 	if status == statusAbort {
-		// Committed, but the answer never arrives.
+		// Committed, but the answer never arrives: after ackHook's gate,
+		// so a test can let the page hear of the commit first.
+		if gate := callGate(f.ackHook, i); gate != nil {
+			f.mu.Unlock()
+			f.hold(gate)
+			f.mu.Lock()
+		}
 		f.muts[i].Status = statusAbort
 		if f.aborted == nil {
 			f.aborted = map[string]bool{}
