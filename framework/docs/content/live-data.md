@@ -816,15 +816,6 @@ replica registers no field for; when it syncs on that old replica, the
 sync answers those records `lost` and the page removes their fields until
 it reloads.
 
-Builds of the live lane from before 2026-12-18 read the reset of every
-tenant, which a transaction too large for one envelope sends, as a reset
-of the empty tenant only. In a deploy that mixes such a build with a newer
-one, streams of other tenants on the old replicas miss that reset and its
-rechecks. Their joins run again at the next background recheck, and what
-they show stays stale until a later change bumps it. The envelope version
-stayed at 2 because a new version would make each side drop every commit
-of the other.
-
 ## Security
 
 The join is the one gate. A stream, a region render, a sync and a write's

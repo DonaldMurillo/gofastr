@@ -516,6 +516,42 @@ carries a warning when the generator ran short of cores or other
 processes used more than a quarter of the host's CPU, because the SUT
 then saw less load, or worse latency, than a quiet machine would give.
 
+### Results, 2026-12-18
+
+The setup:
+
+- **Host:** an i9-11900K with 16 threads on Windows 10. The SUT ran under GOMAXPROCS 2, GOMEMLIMIT 128 MiB and a 1 GiB job cap.
+- **Before:** `baseline` on the framework at `f8e2ac393`, from before live data.
+- **After:** `baseline` and `native` on the branch that added live data.
+- **Repeats:** each run went twice, interleaved. Each number below is the mean of the two runs.
+
+Every scenario in all six runs passed: no missed rows, no unauthorized rows, and every client matched the database at the end.
+
+| Scenario | Path | SUT CPU (cores) | Peak RSS (MiB) | Visible p50 / p95 / p99 (ms) | Syncs per write |
+|---|---|---:|---:|---:|---:|
+| `writers-20` | before, `baseline` | 0.04 | 56 | 1.6 / 2.6 / 3.0 | 0 |
+| | `native` | 0.22 | 96 | 5.9 / 62.8 / 71.6 | 13.7 |
+| `writers-50` | before, `baseline` | 0.10 | 57 | 1.7 / 35.7 / 51.2 | 0 |
+| | `native` | 0.42 | 97 | 28.0 / 124.4 / 129.5 | 12.9 |
+| `burst-50` | before, `baseline` | 0.05 | 64 | 26.8 / 81.4 / 108.0 | 0 |
+| | `native` | 0.22 | 98 | 157.7 / 208.1 / 245.0 | 4.0 |
+| `membership-churn` | before, `baseline` | 0.09 | 57 | 4.5 / 76.8 / 101.2 | 0 |
+| | `native` | 0.38 | 98 | 8.0 / 75.8 / 158.1 | 14.0 |
+| `slow-and-reconnect` | before, `baseline` | 0.13 | 57 | 3.8 / 33.3 / 967.7 | 0 |
+| | `native` | 0.50 | 96 | 28.6 / 124.7 / 173.2 | 12.8 |
+
+`native` uses three to five times the CPU of `baseline` and adds 40 MiB of peak memory. Updates reach readers later: the batch window is 25 to 200 ms, and each reader reads its rows again as itself. In return:
+
+- The app writes no permission filtering or fan-out code.
+- Slow and reconnecting clients all converged, against 94 to 97 of 100 with `baseline`. Their p99 time to visible was 173 ms instead of about a second.
+- Contended writes resolve to one winner and a 409 for the rest.
+
+`baseline` on the new framework stayed within run-to-run noise of `baseline` on the old one.
+
+The peak memory comes from page loads, not from writes. When a stream opens, its ready frame makes the page read everything it shows once more, which covers any write between the render and the join. With 100 row regions per page, 100 clients joining at once render about 10,000 regions in a few seconds. RSS at the end of a window was 68 to 84 MiB.
+
+The CPU is mostly re-rendering each row for each reader. A sync renders every row region with its own query, because a region can't yet render from rows its parent already read.
+
 ## See also
 
 - [UI capability map](ui-capability-map.md) separates composed capability from packaged convenience and measured performance.
