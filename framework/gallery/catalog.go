@@ -1687,11 +1687,11 @@ ui.Counter(ui.CounterConfig{Slice: store.New("cart").Int("count", 0)})`,
     Lead:         &interactive.SectionItem{Label: "Overview", Href: "/docs/"},
     Groups: []interactive.SectionGroup{
         {Eyebrow: "01", Label: "Modeling", Items: []interactive.SectionItem{
-            {Label: "Entities", Href: "/docs/entities", Active: true},
-            {Label: "Filter DSL", Href: "/docs/dsl"},
+            {Label: "Entities", Href: "/docs/entity-declarations", Active: true},
+            {Label: "Filter DSL", Href: "/docs/query-dsl"},
         }},
         {Eyebrow: "02", Label: "Serving", Collapsed: true, Items: []interactive.SectionItem{
-            {Label: "Screens", Href: "/docs/screens"},
+            {Label: "Layouts", Href: "/docs/layouts"},
         }},
     },
 })

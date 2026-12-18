@@ -648,7 +648,8 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 	}
 
 	var headParts []string
-	if screenHead := ds.screenHeadHTML(ctx, pagePath, comp); screenHead != "" {
+	screenHead := ds.screenHeadHTML(ctx, pagePath, comp)
+	if screenHead != "" {
 		headParts = append(headParts, markScreenHead(screenHead))
 	}
 	if host, _ := scanDescriptions(stripInlineScripts(ds.headHTML), 0); host != "" {
@@ -657,7 +658,7 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 	if ds.pwaConfig != nil {
 		headParts = append(headParts, pwaManifestLink(ctx))
 	}
-	headParts = append(headParts, ds.headTags...)
+	headParts = append(headParts, siteTagsNotOverridden(ds.headTags, screenHead)...)
 	if ld := ds.organizationJSONLD(); ld != "" {
 		headParts = append(headParts, ld)
 	}

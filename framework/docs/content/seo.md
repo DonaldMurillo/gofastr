@@ -19,7 +19,7 @@ Other options: `WithRobotsMeta("noindex")` (staging), `WithFavicon`, `WithThemeC
 
 ## Per-screen metadata and Reader Mode
 
-Implement individual interfaces (`ScreenTitle`, `ScreenDescription`, `ScreenCanonical`, `ScreenRobots`, `ScreenHreflangs`, `ScreenSchema`) or the combined `ScreenSEO(ctx) uihost.SEO` bundle on any screen component. Per-screen tags precede sitewide tags (and replace the sitewide `<meta name="description">`).
+Implement individual interfaces (`ScreenTitle`, `ScreenDescription`, `ScreenCanonical`, `ScreenRobots`, `ScreenHreflangs`, `ScreenSchema`) or the combined `ScreenSEO(ctx) uihost.SEO` bundle on any screen component. Per-screen tags precede sitewide tags and replace the sitewide `<meta name="description">`, and each sitewide `og:` or `twitter:` tag whose property the page sets itself (an article's `og:type`, say) is left out, so a crawler reads one value.
 
 - **Typed JSON-LD (`core-ui/seo`):** `NewArticle`, `NewBreadcrumbList`, `NewFAQPage`, `NewOrganization`, `NewPerson`, `NewWebSite`, `NewWebPage`, `NewProduct`/`Offer` — rendered as `<script type="application/ld+json">` with `</` neutralized. `seo.Render` skips nil `Thing` entries, including typed-nil pointers.
 - **Browser Reader Mode:** register a screen with `app.AsArticle()` (or implement `ScreenArticle() app.ArticleMeta` for author, date, and cover image) to wrap content in `<article>`, emit `Article` JSON-LD, and set `og:type=article`.

@@ -22,6 +22,11 @@ invariants:
       - test: framework/static.TestRewriteBaseURLs_PrefixesCatalogJSON
       - test: framework/static.TestBuildBasePathRewritesRouteGraph
       - test: framework/static.TestExportWritesLocaleTrees
+  - id: base-path-prefixes-poll-action-and-intercept
+    rule: With BasePath set, every root-absolute data-cui-poll-src and data-hui-action-endpoint value and each route-graph intercept's from and also paths gain the prefix, so a subpath export polls, posts and intercepts at its own URLs.
+    enforced_by:
+      - test: framework/static.TestBasePrefixesPollAndActionEndpoint
+      - test: framework/static.TestBasePrefixesInterceptFrom
   - id: js-assets-take-base-path
     rule: With BasePath set, the /__gofastr/ literals in runtime JS assets and fetched rail scripts are prefixed.
     enforced_by:

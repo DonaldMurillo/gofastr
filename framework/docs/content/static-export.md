@@ -13,6 +13,7 @@ gofastr export --base /docs _site    # deploy under a subpath (e.g. GitHub Pages
 - **Dynamic screens** (`/docs/:slug`, `/posts/:slug`) whose component implements `StaticPathsProvider` (`StaticPaths(ctx context.Context) []map[string]string`). Dynamic routes without `StaticPathsProvider` are skipped with a warning.
 - **Locale-prefixed trees** when `framework.WithLocalePrefixes` is enabled (`/es/...` alongside the default locale).
 - **Exact redirects** write a stub at the file the old URL maps to (for example, `/caf%C3%A9` uses `café/index.html`), plus a 308 rule in `_redirects` for hosts that support it. The target is the one the live server sends, so a chain stops before a hop the server refuses, and a redirect the resolver refuses (such as a cycle) is skipped with a warning.
+- **Widget files:** `/__gofastr/widgets.json`, and for each widget offered to anonymous callers its chrome, its style sheet and, when it declares signals, its `/state` JSON as read at export time (`widget.RenderState`), so opening it fetches no missing file. A gated widget gets its style sheet only.
 - **Assets & metadata:** `/__gofastr/app.css`, per-component CSS, runtime JS, icons from `WithAppIcons`, `/sitemap.xml`, `/robots.txt`, `/llm-pages.md` and per-page `llm.md`, static files from `WithStaticDir`, PWA files (`WithPWA`), and `battery/sitesearch` shards.
 - **Custom contributors:** any battery implementing `static.Contributor` (`ExportStart`, `ExportPage`, `ExportFiles`) can write additional files alongside exported pages. A contributor file takes precedence over a static source file at the same path. A `404.html` in the static source replaces the generated not-found page.
 
@@ -20,12 +21,12 @@ gofastr export --base /docs _site    # deploy under a subpath (e.g. GitHub Pages
 
 - **Auth-gated, redirected, or excluded screens:** every page is evaluated as an anonymous `GET` (`PagePolicy`). Screens that block, redirect, return non-200 (such as `app.SetStatus(ctx, 404)`), or match `ExcludeRoutes` are skipped: the export writes neither their HTML nor their `llm.md`, removes them (and their loading markup) from the inline `gofastr-routes` script in exported pages and `404.html`, and leaves them out of `Result.Assets` and the PWA precache list. Rebuilding into the same output directory prunes stale pages and `llm.md` files once a route becomes gated. Screens that answer `DecisionRenderAlt` still export their alternate HTML and a withheld `llm.md`.
 - **Widgets scoped to unexported pages:** a widget scoped with `.Pages`, `.PagesPrefix`, or `.PagesMatch` that matches no exported page is left out of `/__gofastr/widgets.json`, writes no chrome or CSS files, and stays out of `Result.Assets` and the PWA precache list. Rebuilding into the same output directory prunes previously exported widget chrome (including locale copies) and styles once a widget becomes gated or its pages leave the export.
-- **Server-only features:** API CRUD routes, SSE (`/__gofastr/sse`), server-action RPCs, and live form POSTs do not run on a static host. Static exports support client-side navigation, theme switching, headless disclosure/tabs/modals, `core-ui/localdb` / `localentity`, and `battery/sitesearch`.
+- **Server-only features:** API CRUD routes, SSE (`/__gofastr/sse`), server-action RPCs, and live form POSTs do not run on a static host. Polling regions start no timer, and an optimistic action shows a "Needs the Go server" notice instead of sending its request. Static exports support client-side navigation, theme switching, headless disclosure/tabs/modals, `core-ui/localdb` / `localentity`, and `battery/sitesearch`.
 
 ## Subpath hosting (`--base`)
 
 Pass `--base /my-project` (or pass `"/my-project"` as the third argument to `app.ExportStatic(ctx, dir, "/my-project")`) when hosting below a domain root:
-- Rewrites internal links, asset URLs, sitemap `<loc>` URLs, robots `Sitemap:`, PWA manifest `start_url`/`scope`/icons, and site-search shard paths cleanly without double-prefixing.
+- Rewrites internal links, asset URLs, `data-cui-poll-src` and `data-hui-action-endpoint` values, route-graph paths with each intercepting route's `from` and `also` paths, sitemap `<loc>` URLs, robots `Sitemap:`, PWA manifest `start_url`/`scope`/icons, and site-search shard paths cleanly without double-prefixing.
 - Adds the base path before any locale prefix in `llm-pages.md` links to exported page documents, and in the root-relative links inside each page's `llm.md`.
 - Preserves trailing-slash compatibility for static hosts (`dir/index.html`).
 
