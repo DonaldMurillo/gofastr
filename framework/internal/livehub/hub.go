@@ -13,7 +13,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
-// Bounds. Every table the hub keeps is held to one of these.
 const (
 	MaxStagedPerTx   = 256      // specific changes one transaction sends, savepoints included; past it their entity goes wide
 	MaxWideEntities  = 64       // entities one transaction sends wide; past it the transaction resets its scopes
@@ -23,8 +22,7 @@ const (
 	MaxValuesPerSync = 64       // channel values one sync reads
 )
 
-// Reader reads one entity as the caller on the context it was made for,
-// running every gate a GET runs.
+// Reader reads one entity as the caller, running every gate a GET runs.
 type Reader interface {
 	List(opts crud.ListOptions) ([]map[string]any, error)
 	Get(id string, includes ...string) (map[string]any, error)
@@ -32,51 +30,32 @@ type Reader interface {
 
 // Env is what the App hands the hub.
 type Env struct {
-	// Keys sign descriptors and record tags with the first and verify
-	// descriptors with any.
-	Keys [][]byte
-	// Reader returns a scoped reader of entity for the caller on ctx.
-	Reader func(ctx context.Context, entity string) (Reader, error)
-	// KeyColumn names the key column of entity, for id IN lists.
+	Keys      [][]byte
+	Reader    func(ctx context.Context, entity string) (Reader, error)
 	KeyColumn func(entity string) string
-	// CheckID refuses an id that is not a value of entity's key; a sync
-	// holding one answers 400 before anything is read. Nil checks only
-	// the id's length and characters.
-	CheckID func(entity, id string) error
-	// InTx runs fn in a transaction on the App's DB.
-	InTx func(ctx context.Context, fn func(ctx context.Context) error) error
-	// Activate runs once, on the first registration.
-	Activate func()
-	Logger   *slog.Logger
+	CheckID   func(entity, id string) error
+	InTx      func(ctx context.Context, fn func(ctx context.Context) error) error
+	Activate  func()
+	Logger    *slog.Logger
 }
 
-// scope names one key within one tenant. Every index is partitioned by
-// tenant, so two tenants with equal ids never meet.
 type scope struct{ tenant, key string }
 
-// Hub is one App's live data state: its registry, the channel
-// memberships of the streams this replica holds, and the changes waiting
-// on commit queues.
+// Hub is one App's live data state.
 type Hub struct {
 	env          Env
 	reg          *registry
 	activateOnce sync.Once
 
-	mu       sync.Mutex
-	streams  map[*stream]struct{}
-	members  map[scope]map[string]map[*stream]uint64 // (tenant, address) → audience → stream → membership generation
-	patterns map[scope]map[string]int                // (tenant, pattern) → joined address → members
-	users    map[scope]map[*stream]struct{}          // (tenant, user id) → streams
-	tenants  map[string]map[*stream]struct{}
-	// admitting holds the streams whose joins are running, so a check
-	// that races them makes the admission run them again.
-	admitting map[*stream]struct{}
-	gen       uint64 // the last membership generation handed out
-	// installed, tests only, runs after an admission installs its
-	// memberships and lets go of mu.
-	installed func()
-	// rechecking, tests only, runs after a Recheck lists the memberships
-	// it reruns and lets go of mu, before it runs any join.
+	mu         sync.Mutex
+	streams    map[*stream]struct{}
+	members    map[scope]map[string]map[*stream]uint64 // (tenant, address) → audience → stream → membership generation
+	patterns   map[scope]map[string]int                // (tenant, pattern) → joined address → members
+	users      map[scope]map[*stream]struct{}          // (tenant, user id) → streams
+	tenants    map[string]map[*stream]struct{}
+	admitting  map[*stream]struct{}
+	gen        uint64 // the last membership generation handed out
+	installed  func()
 	rechecking func(*stream)
 
 	ticks      tickBudget
@@ -107,8 +86,7 @@ func New(env Env) *Hub {
 	}
 }
 
-// SetWindow records the live-frame window Attach hands each island
-// manager.
+// SetWindow records the live-frame window Attach hands each island manager.
 func (h *Hub) SetWindow(minWindow, maxWindow time.Duration) {
 	h.minWindow, h.maxWindow = minWindow, maxWindow
 }
@@ -128,14 +106,10 @@ func (h *Hub) Attach(m *island.Manager) {
 	}
 }
 
-// viewer is the user id a request runs as, "" when anonymous.
 func viewer(ctx context.Context) string {
 	return island.UserIDFromContext(ctx)
 }
 
-// stream is one admitted SSE stream as the hub holds it. Its memberships
-// are fixed at admission and only shrink: a page joins more by opening a
-// new stream.
 type stream struct {
 	h            *Hub
 	tenant, user string
@@ -153,7 +127,6 @@ type membership struct {
 	gen      uint64
 }
 
-// addLocked records s's membership of addr.
 func (h *Hub) addLocked(s *stream, addr string, m *membership) {
 	s.joined[addr] = m
 	k := scope{s.tenant, addr}
@@ -175,8 +148,6 @@ func (h *Hub) addLocked(s *stream, addr string, m *membership) {
 	h.patterns[pk][addr]++
 }
 
-// dropLocked removes s's membership of addr and every index entry only it
-// needed.
 func (h *Hub) dropLocked(s *stream, addr string) {
 	m := s.joined[addr]
 	if m == nil {
@@ -206,8 +177,7 @@ func (h *Hub) dropLocked(s *stream, addr string) {
 	}
 }
 
-// registerLocked indexes s by tenant and user before it joins anything,
-// so a check of its user during admission reaches it.
+// registerLocked indexes s before it joins anything, so a check of its user reaches it.
 func (h *Hub) registerLocked(s *stream) {
 	h.streams[s] = struct{}{}
 	if h.tenants[s.tenant] == nil {
@@ -254,8 +224,6 @@ func (s *stream) Close() {
 	}
 }
 
-// guard runs a join or a value read, turning a panic into an error, so
-// one app callback cannot take a stream or a sync down.
 func guard[T any](name string, fn func() (T, error)) (out T, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -265,8 +233,6 @@ func guard[T any](name string, fn func() (T, error)) (out T, err error) {
 	return fn()
 }
 
-// join runs c's join for p as the viewer on ctx: its audience, "" when it
-// refused, failed or panicked.
 func (h *Hub) join(ctx context.Context, c *ChannelSpec, p map[string]string) string {
 	aud, err := guard("join of "+c.Pattern, func() (string, error) { return c.Join(ctx, p) })
 	if err != nil || ctx.Err() != nil {
@@ -278,8 +244,6 @@ func (h *Hub) join(ctx context.Context, c *ChannelSpec, p map[string]string) str
 	return aud
 }
 
-// localCount reports the streams and memberships this replica holds, for
-// tests and leak checks.
 func (h *Hub) localCount() (streams, members int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -291,7 +255,6 @@ func (h *Hub) localCount() (streams, members int) {
 	return len(h.streams), members
 }
 
-// emptyIndexes reports whether every index is empty, for leak tests.
 func (h *Hub) emptyIndexes() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -78,13 +78,11 @@ type CoordinatorPlan struct {
 // MigrationCoordinator runs a process module's migrations on the host's
 // behalf. Construct one per Apply.
 type MigrationCoordinator struct {
-	store    ProcessModuleStore
-	adminDB  *sql.DB
-	dialect  migrate.Dialect
-	adminDSN string
-	now      func() time.Time
-	// afterApply runs once a module's migrations finish; the App resets
-	// its statement cache there.
+	store      ProcessModuleStore
+	adminDB    *sql.DB
+	dialect    migrate.Dialect
+	adminDSN   string
+	now        func() time.Time
 	afterApply func()
 }
 

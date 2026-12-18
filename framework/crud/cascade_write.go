@@ -100,8 +100,7 @@ func (ch *CrudHandler) writePivotLink(ctx context.Context, r *http.Request, rel 
 	return nil
 }
 
-// insertPivotLink inserts the link row, through the pivot's own create when
-// it is registered; the created record is nil for a raw insert.
+// insertPivotLink runs the registered pivot's create, else a raw insert.
 func (ch *CrudHandler) insertPivotLink(ctx context.Context, r *http.Request, rel entity.Relation, pivot *entity.Entity, pivotHandler *CrudHandler, fieldPrefix string, l pivotLink) (map[string]any, error) {
 	if pivotHandler == nil {
 		//gofastr:allow(emitident) each name went through query.SafeIdent in newPivotLink, the only constructor

@@ -12,10 +12,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
 
-// fanoutTopic carries each outer commit's changes, bumps, value patches
-// and checks to the other replicas. A change names an entity, a record
-// id and By column values; a Send carries its patch, so brokers see
-// channel values.
 const fanoutTopic = "gofastr.live"
 
 const (
@@ -27,8 +23,6 @@ const (
 	lastBeatWait   = 5 * time.Second // how long a stopping replica waits for its last beat to leave
 )
 
-// errNotListening is what listen answers while a try runs or the wait
-// after a failed one lasts.
 var errNotListening = errors.New("live: not hearing the other replicas yet")
 
 type fanoutLane struct {
@@ -51,15 +45,8 @@ type fanoutLane struct {
 	order []string             // origins in the order first seen, for the bound
 }
 
-// envelopeVersion is the version of the envelope this build sends; a
-// message of another version counts for gap detection and is otherwise
-// ignored.
 const envelopeVersion = 2
 
-// envelope is one message on the lane: one outer commit, grouped by
-// tenant, or a beat. Seq numbers this replica's messages from 1; a beat
-// repeats the last one without adding a message, so a receiver notices a
-// lost message even when nothing follows it.
 type envelope struct {
 	Ver    int      `json:"ver"`
 	Seq    uint64   `json:"n"`
@@ -74,10 +61,7 @@ func (l *fanoutLane) active() bool {
 	return l.send != nil
 }
 
-// emit numbers env, queues it and returns its number, 0 when no lane is
-// set. Numbering and queueing happen under one lock, so the queue holds
-// messages in sequence order. done, when set, hears how the publish
-// went; otherwise a failure is logged.
+// emit numbers and queues env under one lock, so the queue holds sequence order.
 func (l *fanoutLane) emit(env envelope, done func(error)) uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -107,11 +91,6 @@ func (l *fanoutLane) emit(env envelope, done func(error)) uint64 {
 	return env.Seq
 }
 
-// fitEnvelope encodes env within MaxEnvelope bytes, in the batch's steps,
-// the next only when the last did not fit: every group goes as a reset of
-// its tenant with its checks; then the longest check lists, largest
-// first, go as one check of their whole tenant until the envelope fits;
-// then the envelope is one reset of every tenant.
 func fitEnvelope(env envelope) ([]byte, error) {
 	body, err := json.Marshal(env)
 	over := func() bool { return err == nil && len(body) > MaxEnvelope }
@@ -138,7 +117,6 @@ func resetGroups(groups []*group) []*group {
 	return out
 }
 
-// resetEverything keeps the checks of groups as a check of every stream.
 func resetEverything(groups []*group) []*group {
 	all := &group{R: true, A: true}
 	if slices.ContainsFunc(groups, func(g *group) bool { return g.Check != nil }) {
@@ -147,14 +125,10 @@ func resetEverything(groups []*group) []*group {
 	return []*group{all}
 }
 
-// publish sends one commit's groups to the other replicas.
 func (l *fanoutLane) publish(commit string, groups []*group) {
 	l.emit(envelope{Commit: commit, By: groups}, nil)
 }
 
-// lastBeat says this replica's last number on its way out and waits, at
-// most the lane's wait, for the backend to take it, so a replica that
-// missed its last commit sees the gap and resets.
 func (l *fanoutLane) lastBeat() {
 	if !l.active() {
 		return
@@ -164,7 +138,6 @@ func (l *fanoutLane) lastBeat() {
 	_ = l.await(res)
 }
 
-// await waits for res, at most the lane's wait.
 func (l *fanoutLane) await(res <-chan error) error {
 	l.mu.Lock()
 	wait := l.wait
@@ -182,9 +155,6 @@ func (l *fanoutLane) await(res <-chan error) error {
 	}
 }
 
-// gap records seq from origin, heard at now. It reports whether a
-// message from it went missing: a number skipped, a beat past the last
-// message, or a first message that is not origin's first.
 func (l *fanoutLane) gap(origin string, seq uint64, beat bool, now time.Time) (missed, first bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -201,10 +171,7 @@ func (l *fanoutLane) gap(origin string, seq uint64, beat bool, now time.Time) (m
 	return seq > last+1 || beat && seq > last, !known
 }
 
-// addOriginLocked starts tracking origin, first forgetting the oldest
-// origins past maxOrigins. An origin forgotten while it still sends comes
-// back as a first message that is not its first, so the streams here
-// reset for whatever it sent meanwhile.
+// addOriginLocked forgets the oldest origins past maxOrigins; one that sends again resets.
 func (l *fanoutLane) addOriginLocked(origin string) {
 	if l.seen == nil {
 		l.seen, l.heard = map[string]uint64{}, map[string]time.Time{}
@@ -224,8 +191,6 @@ func (l *fanoutLane) forgetLocked(origin string) {
 	}
 }
 
-// silent forgets the origins not heard from since before cutoff and
-// returns them.
 func (l *fanoutLane) silent(cutoff time.Time) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -239,9 +204,7 @@ func (l *fanoutLane) silent(cutoff time.Time) []string {
 	return gone
 }
 
-// SetFanout attaches the cross-replica lane: commits here go out on it,
-// and once a UI host is attached (Attach) messages from other replicas
-// reach this one. It returns the stop that detaches it.
+// SetFanout attaches the cross-replica lane and returns the stop that detaches it.
 func (h *Hub) SetFanout(f fanout.Fanout) (stop func(), err error) {
 	if f == nil {
 		return nil, errors.New("live: SetFanout: nil fanout")
@@ -284,7 +247,6 @@ func (h *Hub) SetFanout(f fanout.Fanout) (stop func(), err error) {
 	}, nil
 }
 
-// beat runs tick every beatEvery until done closes.
 func (h *Hub) beat(done <-chan struct{}) {
 	t := time.NewTicker(beatEvery)
 	defer t.Stop()
@@ -298,10 +260,6 @@ func (h *Hub) beat(done <-chan struct{}) {
 	}
 }
 
-// tick sends one beat, tries again a subscription that failed, and
-// resets every stream here when another replica went silent: it may have
-// dropped a commit it never sent. A panic in any of them is logged and
-// the next tick runs.
 func (h *Hub) tick() {
 	defer func() {
 		if r := recover(); r != nil {
@@ -317,8 +275,6 @@ func (h *Hub) tick() {
 	}
 }
 
-// retryListen subscribes again, with a growing wait between tries, when
-// a UI host is attached and the subscription failed.
 func (h *Hub) retryListen(now time.Time) {
 	h.fan.mu.Lock()
 	due := h.fan.attached && h.fan.f != nil && h.fan.cancel == nil && !h.fan.trying && !now.Before(h.fan.retryAt)
@@ -331,11 +287,6 @@ func (h *Hub) retryListen(now time.Time) {
 	}
 }
 
-// listen subscribes to the other replicas' messages, once. A failure
-// sets when the next try is due, and until then, or while a try is under
-// way, it answers errNotListening without trying; the first success
-// after a failure resets every stream here, which heard nothing
-// meanwhile.
 func (h *Hub) listen() error {
 	f, node, err := h.fan.startTry(h.now())
 	if f == nil {
@@ -370,8 +321,6 @@ func (h *Hub) listen() error {
 	recovered := h.fan.deaf
 	h.fan.deaf, h.fan.retryGap = false, 0
 	h.fan.mu.Unlock()
-	// Say this replica's number at once, so the others track it from its
-	// first commit.
 	h.fan.emit(envelope{Beat: true}, nil)
 	if recovered {
 		h.checkEveryStream(liveseam.ThenReset)
@@ -379,10 +328,6 @@ func (h *Hub) listen() error {
 	return nil
 }
 
-// startTry marks a subscription under way and returns the fanout and
-// node to make it with, or a nil fanout when none is due: nil error when
-// the lane is down or already subscribed, errNotListening while another
-// try runs or the wait after a failed one lasts.
 func (l *fanoutLane) startTry(now time.Time) (fanout.Fanout, string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -397,12 +342,9 @@ func (l *fanoutLane) startTry(now time.Time) (fanout.Fanout, string, error) {
 	return l.f, l.nodeID, nil
 }
 
-// receive applies one message from another replica: a gap rechecks and
-// resets every stream here first, then a commit is delivered.
 func (h *Hub) receive(origin string, env envelope) {
 	missed, first := h.fan.gap(origin, env.Seq, env.Beat, h.now())
 	if first {
-		// A new replica learns this one's number before its next commit.
 		h.fan.emit(envelope{Beat: true}, nil)
 	}
 	if missed {

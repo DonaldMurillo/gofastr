@@ -1,5 +1,4 @@
-// Package sqlcount wraps a database/sql driver to count statement compiles,
-// for tests and benchmarks that measure prepared statement reuse.
+// Package sqlcount wraps a database/sql driver to count statement compiles.
 package sqlcount
 
 import (
@@ -11,8 +10,7 @@ import (
 	"sync/atomic"
 )
 
-// Counter counts how often the driver compiled SQL: a Prepare, or a direct
-// Query or Exec that compiles and discards its statement.
+// Counter counts compiles: each Prepare and each direct Query or Exec.
 type Counter struct {
 	compiles atomic.Int64
 	mu       sync.Mutex
@@ -20,8 +18,7 @@ type Counter struct {
 	record   bool
 }
 
-// Statement is one recorded compile: its SQL, and its arguments when the
-// driver ran it directly.
+// Statement is one recorded compile; Args is set only for a direct run.
 type Statement struct {
 	SQL  string
 	Args []any

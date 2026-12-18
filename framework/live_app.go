@@ -20,7 +20,6 @@ import (
 
 const livePurpose = "gofastr/live/region/v1"
 
-// liveState is the App's live data hub and how it was configured.
 type liveState struct {
 	hub                  *livehub.Hub
 	handle               *live.Live
@@ -28,22 +27,14 @@ type liveState struct {
 	attach               sync.Once
 }
 
-// WithLiveWindow bounds the window over which live batch frames gather: a
-// frame goes out at once after a quiet spell, then frames batch over a
-// window that grows from min to max under load. The defaults are 25 ms
-// and 200 ms. Island updates are never held back by it.
+// WithLiveWindow bounds the window live batch frames gather over (default 25 to 200 ms).
 func WithLiveWindow(min, max time.Duration) AppOption {
 	return func(a *App) { a.live.minWindow, a.live.maxWindow = min, max }
 }
 
-// Live returns the App's live data registry: its regions, fields and
-// mutations, and Changed for writes outside the CRUD routes. The sync and
-// mutation endpoints and the stream hooks attach on the first
-// registration.
+// Live returns the App's live data registry.
 func (a *App) Live() *live.Live { return a.live.handle }
 
-// buildLive creates the hub and joins it to the fanout, so a replica that
-// registers nothing still sends its writes to the replicas that do.
 func (a *App) buildLive() {
 	h := livehub.New(livehub.Env{
 		Keys:      a.liveKeys(),
@@ -73,19 +64,12 @@ func (a *App) buildLive() {
 	}
 }
 
-// activateLive serves the live endpoints and tracks the streams of every
-// mounted UI host from the next request on, when every host is mounted.
-// Its middleware runs innermost, inside every App.Use middleware added
-// before or after it, so the receipt reads the viewer and tenant the
-// handler commits under.
 func (a *App) activateLive() {
 	h := a.live.hub
 	a.router.UseInner(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			a.live.attach.Do(a.attachLive)
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
-				// A page load writes nothing, so its regions share one
-				// join answer per address.
 				next.ServeHTTP(w, r.WithContext(livehub.WithJoinMemo(r.Context())))
 				return
 			}
@@ -104,9 +88,6 @@ func (a *App) activateLive() {
 	}))
 }
 
-// receiptWriter puts the live receipt of a write on its answer: what the
-// request's commits bumped on the addresses its page follows, read as the
-// viewer once the handler starts its answer.
 type receiptWriter struct {
 	http.ResponseWriter
 	h      *livehub.Hub
@@ -132,8 +113,7 @@ func (w *receiptWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// ReadFrom starts the answer, receipt included, and copies src through
-// the writer underneath, keeping its sendfile path.
+// ReadFrom starts the answer, receipt included, and keeps the sendfile path.
 func (w *receiptWriter) ReadFrom(src io.Reader) (int64, error) {
 	if !w.headed {
 		w.WriteHeader(http.StatusOK)
@@ -151,8 +131,7 @@ func (w *receiptWriter) Flush() {
 	}
 }
 
-// FlushError is Flush for http.ResponseController, with the flush error
-// of the writer underneath.
+// FlushError is Flush for http.ResponseController.
 func (w *receiptWriter) FlushError() error {
 	if !w.headed {
 		w.WriteHeader(http.StatusOK)
@@ -163,9 +142,7 @@ func (w *receiptWriter) FlushError() error {
 // Unwrap lets http.ResponseController reach the writer underneath.
 func (w *receiptWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// liveKeys signs with the current secret and verifies with the previous
-// ones. Without a secret it uses a per-boot key, which is enough for one
-// replica: a restart only makes pages resync from scratch.
+// liveKeys falls back to a per-boot key without a secret: a restart only makes pages resync.
 func (a *App) liveKeys() [][]byte {
 	if len(a.secret) == 0 {
 		key := make([]byte, 32)
@@ -179,7 +156,6 @@ func (a *App) liveKeys() [][]byte {
 	return keys
 }
 
-// attachLive tracks the streams of every mounted UI host.
 func (a *App) attachLive() {
 	for _, m := range a.mountables {
 		if ui, ok := m.(*uihost.UIHost); ok && ui.Islands != nil {
@@ -188,9 +164,6 @@ func (a *App) attachLive() {
 	}
 }
 
-// liveCheckID refuses an id that is not a value of name's key, as the
-// record routes read it: an integer key takes canonical decimal, and
-// every typed key column takes only a value its type binds.
 func (a *App) liveCheckID(name, id string) error {
 	ent, err := a.Registry.Get(name)
 	if err != nil {

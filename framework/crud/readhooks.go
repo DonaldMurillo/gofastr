@@ -52,8 +52,7 @@ func readHooksEnabled(ctx context.Context) bool {
 	return v
 }
 
-// hookCtx is ctx without the read-hook opt-in or a Reader's mark, for a
-// hook to run under.
+// hookCtx is ctx without the read-hook opt-in or a Reader's mark.
 func hookCtx(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, readHooksKey{}, false)
 	if inScopedReader(ctx) {

@@ -10,9 +10,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 )
 
-// Metrics returns the app's metrics store, or nil without WithMetrics. It
-// attaches the DB pool, statement cache and outbox collectors; batteries add their own
-// with RegisterCollector.
+// Metrics returns the app's metrics store, or nil without WithMetrics.
+// Batteries add their own collectors with RegisterCollector.
 func (a *App) Metrics() *middleware.Metrics {
 	m := a.metrics
 	if m == nil {

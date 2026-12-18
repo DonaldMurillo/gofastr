@@ -13,11 +13,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
-// Receipt headers. The runtime names the addresses its page follows in
-// WantHeader on a write; the answer carries what the write's commits
-// bumped on them in ChangesHeader, in the stream's batch frame format, so
-// the writer's tab need not wait for its stream.
 const (
+	// Receipt headers: the addresses a page follows, and what a write's commits bumped there.
 	WantHeader    = "X-Gofastr-Live-Want"
 	ChangesHeader = "X-Gofastr-Live-Changes"
 	MaxReceipt    = 4 << 10 // bytes of either header
@@ -41,8 +38,7 @@ type receiptCommit struct {
 
 type receiptKey struct{}
 
-// NewReceipt starts the receipt of a request on ctx whose want header is
-// want; false when the header is missing or breaks a bound.
+// NewReceipt starts a receipt for want; false when the header is missing or too big.
 func NewReceipt(ctx context.Context, want string) (*Receipt, bool) {
 	if want == "" || len(want) > MaxReceipt {
 		return nil, false
@@ -58,8 +54,7 @@ func NewReceipt(ctx context.Context, want string) (*Receipt, bool) {
 	return &Receipt{tenant: tenant.GetTenantID(ctx), want: addrs}, true
 }
 
-// WithReceipt carries rc on ctx, so every write staged on it records its
-// commit there.
+// WithReceipt carries rc on ctx, so every write staged on it records its commit.
 func WithReceipt(ctx context.Context, rc *Receipt) context.Context {
 	return context.WithValue(ctx, receiptKey{}, rc)
 }
@@ -69,7 +64,6 @@ func receiptOf(ctx context.Context) *Receipt {
 	return rc
 }
 
-// add records one commit's share of the receipt's tenant.
 func (rc *Receipt) add(commit string, groups []*group) {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
@@ -92,7 +86,6 @@ func (rc *Receipt) add(commit string, groups []*group) {
 	rc.commits = append(rc.commits, receiptCommit{commit, mine})
 }
 
-// receiptEntry is one entry of a receipt, as a batch frame writes it.
 type receiptEntry struct {
 	K  string          `json:"k"`
 	X  string          `json:"x"`
@@ -102,12 +95,7 @@ type receiptEntry struct {
 	P  json.RawMessage `json:"p,omitempty"`
 }
 
-// ReceiptHeader is the ChangesHeader value of rc as the viewer on ctx,
-// after the request's commits: "" when they bumped nothing the page
-// follows, a reset past MaxReceipt or when a commit passed a bound. An
-// entry goes in only when the viewer's join, run after the commit, admits
-// its address; a NotifyTo also needs the viewer's audience to be one it
-// names. The joins share one admitDeadline.
+// ReceiptHeader is the ChangesHeader value of rc as the viewer on ctx.
 func (h *Hub) ReceiptHeader(ctx context.Context, rc *Receipt) string {
 	rc.mu.Lock()
 	commits, over := rc.commits, rc.over
@@ -133,17 +121,12 @@ func (h *Hub) ReceiptHeader(ctx context.Context, rc *Receipt) string {
 	return encodeReceipt(out)
 }
 
-// receiptAudiences runs the viewer's join at most once per wanted address
-// of one receipt, and on at most MaxJoin addresses, and keeps the audience
-// it returned.
 type receiptAudiences struct {
 	h    *Hub
 	ctx  context.Context
 	auds map[string]string
 }
 
-// of is the viewer's audience on w, "" when the join denies it, the
-// deadline passed or the receipt already ran MaxJoin joins.
 func (a *receiptAudiences) of(w receiptWant) string {
 	if aud, ok := a.auds[w.addr]; ok {
 		return aud
@@ -156,15 +139,12 @@ func (a *receiptAudiences) of(w receiptWant) string {
 	return aud
 }
 
-// receiptWant is one wanted address with its channel and params.
 type receiptWant struct {
 	addr string
 	ch   *ChannelSpec
 	p    map[string]string
 }
 
-// receiptGroup appends to out the entries group g of commit owes each
-// address rc wants. The join runs only for an address g hit.
 func (h *Hub) receiptGroup(out []any, rc *Receipt, auds *receiptAudiences, commit string, g *group) []any {
 	for _, addr := range rc.want {
 		ch, p, ok := h.channelFor(addr)
@@ -185,9 +165,6 @@ func (h *Hub) receiptGroup(out []any, rc *Receipt, auds *receiptAudiences, commi
 	return out
 }
 
-// bumps applies g's explicit bumps on w: a value patch goes into out when
-// the viewer is admitted, a NotifyTo naming the viewer's audience or a
-// Notify makes x unkeyed, which receiptGroup then gates on the join.
 func (a *receiptAudiences) bumps(out []any, x *hit, w receiptWant, commit string, g *group) ([]any, *hit) {
 	for _, b := range g.B {
 		if b.K != w.addr {
@@ -209,9 +186,6 @@ func (a *receiptAudiences) bumps(out []any, x *hit, w receiptWant, commit string
 	return out, x
 }
 
-// encodeReceipt is the header value carrying out, in ASCII: "" when out
-// is empty, a reset past MaxReceipt once escaped, when out does not
-// encode or when the JSON holds a line break.
 func encodeReceipt(out []any) string {
 	if len(out) == 0 {
 		return ""
@@ -227,11 +201,6 @@ func encodeReceipt(out []any) string {
 	return s
 }
 
-// asciiJSON is the JSON raw with every character outside printable ASCII
-// written as a \u escape, a pair of them past U+FFFF: a browser reads a
-// header's bytes one per character, so UTF-8 there would not parse back.
-// Outside its strings JSON is ASCII, and json.Marshal already escapes
-// control characters inside them.
 func asciiJSON(raw []byte) string {
 	var b strings.Builder
 	b.Grow(len(raw))
@@ -257,8 +226,6 @@ func (x *hit) orUnkeyed() *hit {
 	return x
 }
 
-// receiptHit is the plain bump g's changes owe the address of ch at p,
-// nil when none: the same match deliver makes, against one address.
 func (h *Hub) receiptHit(tnt string, ch *ChannelSpec, p map[string]string, g *group) *hit {
 	var x *hit
 	mark := func(tags []string, unkeyed bool) {
@@ -284,8 +251,6 @@ func (h *Hub) receiptHit(tnt string, ch *ChannelSpec, p map[string]string, g *gr
 	return x
 }
 
-// receiptMatch reports whether change c's values on cols agree with p,
-// and whether some mapped column's value is unknown.
 func receiptMatch(c *wireChange, key string, cols, p map[string]string) (match, unknown bool) {
 	for col, param := range cols {
 		vals, ok := changeValues(c, key, col)

@@ -20,10 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
-// syntheticRequest is the placeholder request an in-process call feeds
-// the request-taking scope helpers, marked as in-process. It has the fields
-// httptest.NewRequest gives one, built directly: httptest parses a request
-// line through a new 4 KiB reader, a quarter of a Reader read's bytes.
+// syntheticRequest is an in-process call's placeholder request.
 func syntheticRequest(ctx context.Context, method, path string) *http.Request {
 	r := &http.Request{
 		Method: method, URL: &url.URL{Path: path}, RequestURI: path,
@@ -504,8 +501,6 @@ func (ch *CrudHandler) CountAll(ctx context.Context, opts ListOptions) (int, err
 	return total, nil
 }
 
-// countSelect is the key-only SELECT of the rows ListAll would return for
-// opts, after refusing what ListAll refuses.
 func (ch *CrudHandler) countSelect(ctx context.Context, op string, opts ListOptions) (*query.QueryBuilder, error) {
 	if len(opts.Fields) > 0 {
 		if _, err := ch.projectListFields(opts.Fields); err != nil {

@@ -128,7 +128,6 @@ func NewCrudHandler(ent *entity.Entity, db DBExecutor) *CrudHandler {
 }
 
 func init() {
-	// The App hands each handler it builds its own statement cache.
 	stmtcache.RegisterHandlerBinder(func(h any, c *stmtcache.Cache) {
 		if ch, ok := h.(*CrudHandler); ok {
 			ch.stmts = c

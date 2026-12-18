@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// Bounds of the periodic recheck's join budget, per window on one
-// replica. A reset check spends it too.
 const (
 	tickWindow           = 60 * time.Second
 	tickBudgetMax        = 256  // joins for one tenant's streams
@@ -19,15 +17,8 @@ const (
 	tickWaitPerPrincipal = 2    // of those, the streams of one user or one tenant's anonymous streams
 )
 
-// tickPrincipal is one signed-in user of a tenant, or, with user "",
-// every anonymous stream of the tenant.
 type tickPrincipal struct{ tenant, user string }
 
-// tickBudget is the periodic recheck's join budget on one replica: a
-// share per tenant and, inside it, per principal. A stream it puts off
-// waits its turn, and the next window grants the waiting streams their
-// joins, in the order they were put off, before anyone else's. It shares
-// no join answer between streams.
 type tickBudget struct {
 	mu         sync.Mutex
 	start      time.Time
@@ -36,16 +27,12 @@ type tickBudget struct {
 	waiting    []*tickWait
 }
 
-// tickWait is a stream the budget put off and the joins it asked for.
-// granted marks the joins the window set aside for it.
 type tickWait struct {
 	s       *stream
 	need    int
 	granted bool
 }
 
-// tickCounts is what each key spent in the window, for at most max keys;
-// the keys past that spend one shared count.
 type tickCounts[K comparable] struct {
 	spent map[K]int
 	over  int
@@ -81,15 +68,11 @@ func principalOf(s *stream) (tickPrincipal, int) {
 	return tickPrincipal{s.tenant, s.user}, tickPrincipalShare
 }
 
-// take spends n joins of s's shares, false when they hold fewer: s then
-// waits its turn. A stream the window granted its turn spends the joins
-// set aside for it.
 func (b *tickBudget) take(now time.Time, s *stream, n int) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rollLocked(now)
 	if w := b.waitOf(s); w != nil && w.granted {
-		// Give the grant back: n no larger than it fits below.
 		b.spendLocked(s, -w.need)
 		w.granted = false
 	}
@@ -102,7 +85,6 @@ func (b *tickBudget) take(now time.Time, s *stream, n int) bool {
 	return false
 }
 
-// drop forgets s, a closed stream, and gives back a grant it held.
 func (b *tickBudget) drop(s *stream) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -112,9 +94,6 @@ func (b *tickBudget) drop(s *stream) {
 	b.leaveLocked(s)
 }
 
-// rollLocked starts a new window when the last one is over: the waiting
-// streams are granted their joins first, in order, while the shares hold
-// them; a grant the last window made and its stream never spent lapses.
 func (b *tickBudget) rollLocked(now time.Time) {
 	if now.Sub(b.start) < tickWindow && !now.Before(b.start) {
 		return
@@ -150,9 +129,6 @@ func (b *tickBudget) waitOf(s *stream) *tickWait {
 	return nil
 }
 
-// waitLocked puts s in line for n joins, unless the line is full or holds
-// as many streams of its principal as one may have waiting; s then asks
-// again like any other stream.
 func (b *tickBudget) waitLocked(s *stream, n int) {
 	if w := b.waitOf(s); w != nil {
 		w.need = n

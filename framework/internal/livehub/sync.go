@@ -17,8 +17,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 )
 
-// syncRegion is one region a page holds: its number in the request,
-// its descriptor and the content tag it shows.
 type syncRegion struct {
 	I   int    `json:"i"`
 	D   string `json:"d"`
@@ -42,7 +40,6 @@ type recordOut struct {
 	F map[string]render.HTML `json:"f,omitempty"`
 }
 
-// valueOut is a channel value as the viewer's audience reads it.
 type valueOut struct {
 	V string          `json:"v"`
 	O json.RawMessage `json:"o"`
@@ -57,18 +54,13 @@ type syncResponse struct {
 	Denied  []string                        `json:"denied"` // value addresses the viewer may not read
 }
 
-// errGone marks a region or record the caller may no longer read.
 var errGone = errors.New("live: gone")
 
-// statusCanceled answers a sync whose caller hung up mid-read. Nobody
-// reads the answer; it is not a server fault, so it logs nothing.
+// statusCanceled answers a sync whose caller hung up; it logs nothing.
 const statusCanceled = 499
 
-// statusError is an error carrying the HTTP status a handler answers.
 type statusError interface{ StatusCode() int }
 
-// gone reports whether err means the caller cannot read what it asked
-// for: not found, refused, 401 or 403.
 func gone(err error) bool {
 	if errors.Is(err, errGone) || errors.Is(err, sql.ErrNoRows) || errors.Is(err, crud.ErrForbidden) || crud.IsNotFound(err) {
 		return true
@@ -83,16 +75,12 @@ func gone(err error) bool {
 	return false
 }
 
-// crossSite reports a request another origin made. The live endpoints
-// answer it 403, so a forged form post cannot write as its victim.
 func crossSite(r *http.Request) bool {
 	return !netguard.OriginAllowed(r, nil) || handler.IsCrossSiteRequest(r)
 }
 
-// reasonUpdatedElsewhere is the error a 409 mutation answer carries.
 var reasonUpdatedElsewhere = i18n.Define("live.updated_elsewhere", "Updated elsewhere")
 
-// reasonBackToPage links a failed form post back to its page.
 var reasonBackToPage = i18n.Define("live.back_to_page", "Back to the page")
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -107,8 +95,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = w.Write(append(body, '\n'))
 }
 
-// errorJSON answers status with the shared error body, in the request's
-// locale.
 func errorJSON(w http.ResponseWriter, r *http.Request, status int) {
 	msg := i18n.StatusPhrase(status).Text(r.Context())
 	if msg == "" {
@@ -117,23 +103,14 @@ func errorJSON(w http.ResponseWriter, r *http.Request, status int) {
 	writeJSON(w, handler.ErrorStatus(status), handler.ErrorBody(status, msg, ""))
 }
 
-// Sync bounds.
 const (
 	MaxRegionsPerSync = 256 // regions one sync renders
-	// MaxSyncAnswer is the bytes of region HTML, record fields and
-	// values one sync answers, counted as JSON encodes them; past it the
-	// sync answers 413.
+	// MaxSyncAnswer is the bytes one sync answers before it answers 413.
 	MaxSyncAnswer = 4 << 20
-	// syncDeadline bounds one sync's joins, renders and reads, as
-	// admitDeadline bounds a stream's admission.
-	syncDeadline = 5 * time.Second
+	syncDeadline  = 5 * time.Second
 )
 
-// ServeSync answers POST /__gofastr/live. It holds no state: it runs the
-// join of every channel a listed region follows, once per address, and
-// renders as the viewer each region every join admits, returning only
-// what changed; then it reads the held records through the scoped reader
-// and the listed channel values as the viewer's audience.
+// ServeSync answers POST /__gofastr/live, statelessly, as the viewer.
 func (h *Hub) ServeSync(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -169,10 +146,6 @@ func (h *Hub) ServeSync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// checkSync refuses, before anything is read, a sync past a bound (413)
-// or naming an empty value address or one past MaxAddr (400). A held
-// record nobody can hold is not refused: the sync answers it lost, as it
-// answers a record the viewer may not read.
 func (h *Hub) checkSync(req syncRequest) int {
 	if len(req.Regions) > MaxRegionsPerSync || len(req.Values) > MaxJoin {
 		return http.StatusRequestEntityTooLarge
@@ -185,8 +158,6 @@ func (h *Hub) checkSync(req syncRequest) int {
 	return h.checkRecs(req.Recs)
 }
 
-// checkRecs checks a sync's held records against the bounds: more ids of
-// one entity than an IN list takes, or more than MaxRecsPerSync in all.
 func (h *Hub) checkRecs(recs map[string]map[string]string) int {
 	n := 0
 	for _, ids := range recs {
@@ -197,10 +168,7 @@ func (h *Hub) checkRecs(recs map[string]map[string]string) int {
 	return http.StatusOK
 }
 
-// holdableIDs splits held into the ids the read may take, well formed
-// values of the key of an entity some field renders, and the rest,
-// sorted. The read takes every held id of an entity in one IN list, so
-// an id it would refuse never reaches it.
+// holdableIDs keeps every id the one IN-list read would refuse out of it.
 func (h *Hub) holdableIDs(entity string, held map[string]string) (ok map[string]string, bad []string) {
 	if !h.holdable(entity) {
 		return nil, sortedKeys(held)
@@ -217,27 +185,19 @@ func (h *Hub) holdableIDs(entity string, held map[string]string) (ok map[string]
 	return ok, bad
 }
 
-// syncRun is one sync request as it is answered.
 type syncRun struct {
-	h      *Hub
-	ctx    context.Context
-	uid    string
-	req    syncRequest
-	resp   syncResponse
-	fields map[string][]*FieldSpec
-	// renders is the name and params of each region the sync lists, at
-	// most MaxRegionsPerSync, so a second entry of one is refused.
+	h       *Hub
+	ctx     context.Context
+	uid     string
+	req     syncRequest
+	resp    syncResponse
+	fields  map[string][]*FieldSpec
 	renders map[renderKey]bool
-	// size is the bytes the answer holds so far (MaxSyncAnswer).
-	size int
+	size    int
 }
 
-// renderKey names a region render in one sync: its name and its params
-// as JSON.
 type renderKey struct{ name, params string }
 
-// regionRender is a region rendered in a sync: its HTML and content tag,
-// or gone.
 type regionRender struct {
 	html render.HTML
 	tag  string
@@ -250,8 +210,6 @@ func (h *Hub) newSyncRun(ctx context.Context, req syncRequest) *syncRun {
 			Lost: map[string][]string{}, Values: map[string]valueOut{}, Denied: []string{}}}
 }
 
-// sync answers req within syncDeadline: past it 503, which the page
-// splits and retries, and to a caller that hung up statusCanceled.
 func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
 	caller := ctx
 	ctx, cancel := context.WithTimeout(WithJoinMemo(ctx), syncDeadline)
@@ -274,15 +232,12 @@ func (s *syncRun) answer() (syncResponse, int) {
 	if status := s.readValues(); status != http.StatusOK {
 		return s.resp, status
 	}
-	// A caller that hung up mid-read gets nothing, and nothing logs.
 	if s.ctx.Err() != nil {
 		return s.resp, statusCanceled
 	}
 	return s.resp, http.StatusOK
 }
 
-// audience runs the join of ch at p once per address per request, for
-// the regions nested in a listed one too.
 func (s *syncRun) audience(ch *ChannelSpec, p map[string]string) (string, string) {
 	addr, err := address(ch, p)
 	if err != nil {
@@ -291,8 +246,6 @@ func (s *syncRun) audience(ch *ChannelSpec, p map[string]string) (string, string
 	return addr, s.h.joinOnce(s.ctx, ch, p, addr)
 }
 
-// admitted reports whether the viewer joins every channel spec follows
-// at p.
 func (s *syncRun) admitted(spec *RegionSpec, p map[string]string) bool {
 	for _, ch := range spec.Channels {
 		if _, aud := s.audience(ch, p); aud == "" {
@@ -302,11 +255,6 @@ func (s *syncRun) admitted(spec *RegionSpec, p map[string]string) bool {
 	return true
 }
 
-// renderRegions renders each listed region the viewer is admitted to and
-// keeps the ones whose content tag changed; a region whose descriptor
-// does not verify, whose join refuses or whose render says gone is gone.
-// A sync listing one name and params twice answers 400 before any join
-// or render.
 func (s *syncRun) renderRegions() int {
 	ds, status := s.verifyRegions()
 	if status != http.StatusOK {
@@ -323,8 +271,6 @@ func (s *syncRun) renderRegions() int {
 	return http.StatusOK
 }
 
-// verifyRegions is the descriptor of each listed region, nil where it
-// does not verify, or 400 when two name the same region and params.
 func (s *syncRun) verifyRegions() ([]*descriptor, int) {
 	ds := make([]*descriptor, len(s.req.Regions))
 	for i, rg := range s.req.Regions {
@@ -345,9 +291,6 @@ func (s *syncRun) verifyRegions() ([]*descriptor, int) {
 	return ds, http.StatusOK
 }
 
-// renderRegion renders one listed region, its verified descriptor d, into
-// the response or lists it gone; a status other than 200 ends the sync
-// with it, 413 once the answer passes MaxSyncAnswer.
 func (s *syncRun) renderRegion(rg syncRegion, d *descriptor) int {
 	if d == nil {
 		s.resp.Gone = append(s.resp.Gone, rg.I)
@@ -368,14 +311,11 @@ func (s *syncRun) renderRegion(rg syncRegion, d *descriptor) int {
 	return http.StatusOK
 }
 
-// over adds n bytes to the answer's size and reports whether the answer
-// passed MaxSyncAnswer.
 func (s *syncRun) over(n int) bool {
 	s.size += n
 	return s.size > MaxSyncAnswer
 }
 
-// render runs the region d names as the viewer, after its joins.
 func (s *syncRun) render(d descriptor) (regionRender, int) {
 	spec := s.h.region(d.Name)
 	if spec == nil || !s.admitted(spec, d.Params) {
@@ -398,8 +338,6 @@ func (s *syncRun) render(d descriptor) (regionRender, int) {
 	return regionRender{html: html, tag: contentTag(html)}, http.StatusOK
 }
 
-// readValues reads each listed channel value as the viewer's audience; an
-// address the viewer may not join is denied.
 func (s *syncRun) readValues() int {
 	for _, addr := range dedupe(s.req.Values) {
 		if s.ctx.Err() != nil {
@@ -453,11 +391,8 @@ func (s *syncRun) readAllRecords() int {
 	return http.StatusOK
 }
 
-// errAnswerTooBig ends a record read whose fields passed MaxSyncAnswer.
 var errAnswerTooBig = errors.New("live: sync answer too big")
 
-// readFailed is the status a failed read of entity's records ends the
-// sync with, logging the failures that are the server's.
 func (s *syncRun) readFailed(entity string, err error) int {
 	switch {
 	case s.ctx.Err() != nil:
@@ -469,8 +404,6 @@ func (s *syncRun) readFailed(entity string, err error) int {
 	return http.StatusInternalServerError
 }
 
-// readEntity answers the held records of entity: a new version with its
-// fields, or lost when the caller can no longer read the record.
 func (s *syncRun) readEntity(entity string, held map[string]string) error {
 	rows, err := s.h.readRecords(s.ctx, entity, held)
 	if gone(err) {
@@ -495,7 +428,6 @@ func (s *syncRun) readEntity(entity string, held map[string]string) error {
 	return nil
 }
 
-// lose answers ids of entity lost, keeping the list sorted.
 func (s *syncRun) lose(entity string, ids []string) {
 	if len(ids) == 0 {
 		return
@@ -504,8 +436,6 @@ func (s *syncRun) lose(entity string, ids []string) {
 	sort.Strings(s.resp.Lost[entity])
 }
 
-// putRecord answers a record's new version and fields, or reports false
-// when they take the answer past MaxSyncAnswer.
 func (s *syncRun) putRecord(entity, id, v string, row map[string]any) bool {
 	out := recordOut{V: v, F: map[string]render.HTML{}}
 	for _, f := range s.fieldsOf(entity) {
@@ -521,8 +451,6 @@ func (s *syncRun) putRecord(entity, id, v string, row map[string]any) bool {
 	return true
 }
 
-// fieldsOf is the registered fields the sync asked for on entity, each
-// once, worked out once per entity.
 func (s *syncRun) fieldsOf(entity string) []*FieldSpec {
 	if fs, ok := s.fields[entity]; ok {
 		return fs
@@ -551,7 +479,6 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// readRecords loads the held records of entity in one scoped list read.
 func (h *Hub) readRecords(ctx context.Context, entity string, held map[string]string) (map[string]map[string]any, error) {
 	rd, err := h.env.Reader(ctx, entity)
 	if err != nil {

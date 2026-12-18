@@ -10,23 +10,15 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-// relationBatchSize is how many parent ids one relation-count query binds.
-// Each id binds twice (the relation's key and the parent's gate), so a chunk
-// stays under SQLite's oldest 999-variable limit with room for scope args.
+// relationBatchSize binds each id twice and stays under SQLite's 999 limit.
 const relationBatchSize = 400
 
-// CountRelated counts, for each id, the rows of relation the caller may
-// read, as many as GET /<target> would list for opts. A parent the caller
-// may not read counts zero. opts takes Filters, Where and Search over the
-// target; Fields, Sorts, Limit, Offset, Includes, NestedFilters and Deleted
-// are refused. Every id comes back, so the map has one entry per distinct
-// id.
+// CountRelated counts, for each id, the rows of relation the caller may read,
+// as GET /<target> would list them for opts.
 func (r *Reader) CountRelated(relation string, ids []string, opts ListOptions) (map[string]int, error) {
 	return r.countRelated("CountRelated", relation, ids, opts)
 }
 
-// zeroCounts starts every requested id at zero and returns the distinct,
-// non-empty ids worth a query.
 func zeroCounts(ids []string) (map[string]int, []string) {
 	out := make(map[string]int, len(ids))
 	var keys []string
@@ -42,8 +34,6 @@ func zeroCounts(ids []string) (map[string]int, []string) {
 	return out, keys
 }
 
-// relatedRead is one relation count's resolved handlers: the target and,
-// for a many_to_many with a registered join entity, the pivot.
 type relatedRead struct {
 	op            string
 	rel           entity.Relation
@@ -80,8 +70,6 @@ func (r *Reader) countRelated(op, relation string, ids []string, opts ListOption
 	return out, nil
 }
 
-// resolveRelated finds relation and refuses it when the caller may not read
-// its target or its registered pivot.
 func (r *Reader) resolveRelated(op, relation string, opts ListOptions) (*relatedRead, error) {
 	ch, ctx := r.ch, r.ctx
 	rel, ok := relationByName(ch.Entity, relation)
@@ -122,8 +110,6 @@ func (r *Reader) resolveRelated(op, relation string, opts ListOptions) (*related
 	return rr, nil
 }
 
-// relatedHandler is a handler for ent carrying ent's own hooks, so its
-// scopedSelect runs the BeforeList a GET of ent runs.
 func (ch *CrudHandler) relatedHandler(ent *entity.Entity) (*CrudHandler, error) {
 	h := ch.forEntity(ent)
 	h.ChildHooks = ch.ChildHooks
@@ -138,18 +124,12 @@ func (ch *CrudHandler) relatedHandler(ent *entity.Entity) (*CrudHandler, error) 
 	return h, nil
 }
 
-// relatedRows is one chunk's related keys before grouping: inner selects
-// the group columns (and, for a many_to_many, the target key count reads).
 type relatedRows struct {
 	inner *query.QueryBuilder
 	group []string
 	count string
 }
 
-// countQuery is one chunk's grouped count: "SELECT <parent key>, COUNT FROM
-// (<related keys>) GROUP BY <parent key>", where every table's gates render
-// as its own key subquery. group names the parent-key columns scanned back;
-// an empty stmt means the chunk names no usable key.
 func (rr *relatedRead) countQuery(ctx context.Context, parent *CrudHandler, ids []string) (stmt string, args []any, group []string, err error) {
 	visibleParents, err := gatedKeys(ctx, parent, rr.op, ListOptions{}, parent.keyCols(), ids)
 	if err != nil {
@@ -175,8 +155,6 @@ func (rr *relatedRead) countQuery(ctx context.Context, parent *CrudHandler, ids 
 	return stmt, args, rows.group, nil
 }
 
-// childRows is a has_one or has_many chunk: the target's readable rows whose
-// foreign key names a readable parent.
 func (rr *relatedRead) childRows(ctx context.Context, parent *CrudHandler, visibleParents gatedSQL, ids []string) (*relatedRows, error) {
 	fks, err := relationFKs(rr.rel)
 	if err != nil {
@@ -193,8 +171,6 @@ func (rr *relatedRead) childRows(ctx context.Context, parent *CrudHandler, visib
 	return &relatedRows{inner: inner, group: fks, count: "COUNT(*)"}, nil
 }
 
-// referencedRows is a many_to_one chunk: the readable parents whose foreign
-// key names a readable target.
 func (rr *relatedRead) referencedRows(ctx context.Context, parent *CrudHandler, visibleParents gatedSQL, ids []string) (*relatedRows, error) {
 	fks, err := relationFKs(rr.rel)
 	if err != nil {
@@ -215,9 +191,6 @@ func (rr *relatedRead) referencedRows(ctx context.Context, parent *CrudHandler, 
 	return &relatedRows{inner: inner, group: parentKey, count: "COUNT(*)"}, nil
 }
 
-// referencingAlias names the parent table in a many_to_one count onto
-// target, so the target's EXISTS reaches the outer row even when the
-// relation points at its own table.
 func referencingAlias(target string) string {
 	if strings.EqualFold(target[strings.LastIndex(target, ".")+1:], "gofastr_ref") {
 		return "gofastr_ref2"
@@ -225,8 +198,6 @@ func referencingAlias(target string) string {
 	return "gofastr_ref"
 }
 
-// linkedRows is a many_to_many chunk: the readable link rows joining a
-// readable parent to a readable target, counted once per target.
 func (rr *relatedRead) linkedRows(ctx context.Context, parent *CrudHandler, visibleParents gatedSQL, ids []string) (*relatedRows, error) {
 	if len(parent.keyCols()) != 1 {
 		return nil, fmt.Errorf("%s: relation %q: %w", rr.op, rr.rel.Name, entity.ErrCompositeKey)
@@ -253,8 +224,6 @@ func (rr *relatedRead) linkedRows(ctx context.Context, parent *CrudHandler, visi
 		count: "COUNT(DISTINCT " + query.QuoteKeyword(pk.foreignKeyTarget) + ")"}, nil
 }
 
-// linkSelect reads the pivot's two keys under its registered entity's list
-// gates, or plain when the migrator made the table.
 func (rr *relatedRead) linkSelect(ctx context.Context, pk pivotIdentifiers) (*query.QueryBuilder, error) {
 	cols := []string{pk.localKey, pk.foreignKeyTarget}
 	if rr.pivot == nil {
@@ -264,13 +233,11 @@ func (rr *relatedRead) linkSelect(ctx context.Context, pk pivotIdentifiers) (*qu
 	return qb, err
 }
 
-// gatedSQL is a built subquery and its args.
 type gatedSQL struct {
 	sql  string
 	args []any
 }
 
-// gatedKeys is "SELECT key FROM <entity> WHERE <list gates> AND key IN ids".
 func gatedKeys(ctx context.Context, h *CrudHandler, op string, opts ListOptions, key, ids []string) (gatedSQL, error) {
 	qb, _, err := h.scopedSelect(ctx, op, opts, key)
 	if err != nil {
@@ -283,9 +250,6 @@ func gatedKeys(ctx context.Context, h *CrudHandler, op string, opts ListOptions,
 	return gatedSQL{sql: sql, args: args}, nil
 }
 
-// targetSelect is SELECT cols over the target's rows the caller may read
-// under rr.opts: its list gates, plus BeforeGet for a to-one relation as
-// ?include= runs it.
 func (rr *relatedRead) targetSelect(ctx context.Context, cols []string, toOne bool) (*query.QueryBuilder, error) {
 	qb, req, err := rr.target.scopedSelect(ctx, rr.op, rr.opts, cols)
 	if err != nil {
@@ -304,12 +268,6 @@ func (rr *relatedRead) targetSelect(ctx context.Context, cols []string, toOne bo
 	return qb, nil
 }
 
-// targetExists is "EXISTS (SELECT key FROM <target> WHERE <gates> AND
-// <target>.key = outer.fks)": the outer row's reference names a target row
-// the caller may read. The probe runs per outer row on the target's key,
-// where "fks IN (<every readable target>)" made SQLite seek the outer index
-// once per readable target. The gates stay unqualified, so they bind to the
-// target, the innermost table.
 func (rr *relatedRead) targetExists(ctx context.Context, outer string, fks []string, toOne bool) (gatedSQL, error) {
 	targetKey := rr.target.keyCols()
 	if len(fks) != len(targetKey) {
@@ -327,8 +285,6 @@ func (rr *relatedRead) targetExists(ctx context.Context, outer string, fks []str
 	return gatedSQL{sql: "EXISTS (" + sql + ")", args: args}, nil
 }
 
-// restrictToKeys adds "cols IN (ids)" to qb; false when no id splits into
-// len(cols) parts.
 func restrictToKeys(qb *query.QueryBuilder, cols, ids []string) bool {
 	where, args, ok, err := keyInClause(cols, ids, 1)
 	if err != nil || !ok {
@@ -338,7 +294,6 @@ func restrictToKeys(qb *query.QueryBuilder, cols, ids []string) bool {
 	return true
 }
 
-// keyList renders cols as "a" or "(a, b)".
 func keyList(cols []string) string {
 	quoted := query.QuoteKeywords(cols)
 	if len(quoted) == 1 {
@@ -347,7 +302,6 @@ func keyList(cols []string) string {
 	return "(" + strings.Join(quoted, ", ") + ")"
 }
 
-// scanRelatedCounts adds each grouped row's count to out under its key.
 func scanRelatedCounts(ctx context.Context, ch *CrudHandler, stmt string, args []any, group []string, out map[string]int) error {
 	rows, err := ch.conn(ctx).QueryContext(ctx, stmt, args...)
 	if err != nil {
