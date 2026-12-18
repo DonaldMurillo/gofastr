@@ -270,9 +270,10 @@ func utoa(n uint64) string { return fmt.Sprint(n) }
 // MaxStagedPerTx specific changes, past which their entity goes wide;
 // at most MaxWideEntities wide entities in a group, past which the group
 // resets its tenant; and at most MaxEnvelope bytes, past which every
-// group resets keeping its checks, then each tenant's checks become a
-// check of that whole tenant, and only when those resets do not fit
-// either is the batch one reset of every tenant. A savepoint's batch
+// group resets keeping its checks, then the longest check lists, largest
+// first, become a check of their whole tenant until the batch fits, and
+// only when those resets do not fit either is the batch one reset of
+// every tenant. A savepoint's batch
 // merges into its parent's when the savepoint is released, under the
 // same bounds, and is dropped with its queue on a rollback; the
 // outermost batch goes out after the commit.
@@ -282,7 +283,6 @@ type batch struct {
 	specific int
 	size     int  // bytes the groups take in the envelope, counted high
 	over     bool // size passed envelopeRoom: every group is a reset
-	whole    bool // the resets did not fit: every check is of a whole tenant
 	receipts []*Receipt
 	done     bool   // the batch went out; later changes go at once
 	into     *batch // the parent batch a released savepoint merged into
@@ -336,9 +336,11 @@ func (b *batch) groupLocked(t string) *group {
 
 // growLocked counts n more bytes of the groups. Past envelopeRoom it
 // takes one step at a time, the next only when the last did not fit:
-// every group resets and keeps its checks; each tenant's checks become
-// one check of that whole tenant; the batch becomes one reset of every
-// tenant. So a tenant's long check list resets that tenant alone.
+// every group resets and keeps its checks; the tenants with the longest
+// check lists, largest first and only as many as the batch needs to
+// fit, get one check of their whole tenant; the batch becomes one reset
+// of every tenant. So a tenant's long check list resets that tenant
+// alone and widens no other tenant's checks.
 func (b *batch) growLocked(n int) {
 	b.size += n
 	if b.size <= envelopeRoom {
@@ -351,12 +353,8 @@ func (b *batch) growLocked(n int) {
 			return
 		}
 	}
-	if !b.whole {
-		b.whole = true
-		b.refitLocked(func(g *group) { g.Check = wholeTenantCheck(g.Check) })
-		if b.size <= envelopeRoom {
-			return
-		}
+	if b.size -= widenLargestFirst(b.groups, b.size-envelopeRoom); b.size <= envelopeRoom {
+		return
 	}
 	b.everyTenantLocked()
 }
@@ -374,7 +372,7 @@ func (b *batch) refitLocked(step func(*group)) {
 // tenant, which keeps any check as a check of every stream.
 func (b *batch) everyTenantLocked(more ...*group) {
 	b.groups = resetEverything(append(b.groups, more...))
-	b.over, b.whole, b.specific, b.size = true, true, 0, groupSize(b.groups[0])
+	b.over, b.specific, b.size = true, 0, groupSize(b.groups[0])
 }
 
 // groupSize is the bytes g takes in the envelope while it names nothing
@@ -498,14 +496,46 @@ func wholeTenantCheck(c *wireCheck) *wireCheck {
 	return &wireCheck{All: true}
 }
 
-// keepCheckLocked stages check c on g, a reset: once the resets' checks
-// did not fit, as a check of g's whole tenant, and in the one reset of
-// every tenant as a check of every stream.
+// whole reports whether g checks every stream of its tenant, so a check
+// merged into it later lists nothing.
+func (g *group) whole() bool { return g.Check != nil && g.Check.All }
+
+// widenLargestFirst turns the checks of groups into checks of their
+// whole tenant, the one that lists the most bytes first, until they shed
+// excess bytes or none lists any; it returns the bytes they shed. It
+// sets a new check on each group it widens and changes no check in
+// place.
+func widenLargestFirst(groups []*group, excess int) int {
+	type listed struct {
+		g *group
+		n int
+	}
+	var todo []listed
+	for _, g := range groups {
+		if g.Check != nil && !g.whole() {
+			todo = append(todo, listed{g, checkSize(g.Check)})
+		}
+	}
+	slices.SortStableFunc(todo, func(a, b listed) int { return b.n - a.n })
+	shed := 0
+	for _, l := range todo {
+		if shed >= excess {
+			break
+		}
+		l.g.Check = wholeTenantCheck(l.g.Check)
+		shed += l.n - checkSize(l.g.Check)
+	}
+	return shed
+}
+
+// keepCheckLocked stages check c on g, a reset: in the one reset of
+// every tenant as a check of every stream, and on a group whose checks
+// were widened as nothing more, since its check covers every stream.
 func (b *batch) keepCheckLocked(g *group, c *wireCheck) {
 	if c == nil {
 		return
 	}
-	if g.A || b.whole {
+	if g.A {
 		c = wholeTenantCheck(c)
 	}
 	before := checkSize(g.Check)
@@ -518,7 +548,7 @@ func (b *batch) drain(into *batch) ([]*group, []*Receipt) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	groups, receipts := b.groups, b.receipts
-	b.groups, b.receipts, b.specific, b.size, b.over, b.whole = nil, nil, 0, 0, false, false
+	b.groups, b.receipts, b.specific, b.size, b.over = nil, nil, 0, 0, false
 	if into != nil {
 		b.into = into
 	} else {

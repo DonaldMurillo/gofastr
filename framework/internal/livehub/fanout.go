@@ -109,15 +109,22 @@ func (l *fanoutLane) emit(env envelope, done func(error)) uint64 {
 
 // fitEnvelope encodes env within MaxEnvelope bytes, in the batch's steps,
 // the next only when the last did not fit: every group goes as a reset of
-// its tenant with its checks; then each tenant's checks go as one check of
-// that whole tenant; then the envelope is one reset of every tenant.
+// its tenant with its checks; then the longest check lists, largest
+// first, go as one check of their whole tenant until the envelope fits;
+// then the envelope is one reset of every tenant.
 func fitEnvelope(env envelope) ([]byte, error) {
 	body, err := json.Marshal(env)
-	for _, shrink := range []func([]*group) []*group{resetGroups, wholeTenantChecks, resetEverything} {
-		if err != nil || len(body) <= MaxEnvelope {
-			break
-		}
-		env.By = shrink(env.By)
+	over := func() bool { return err == nil && len(body) > MaxEnvelope }
+	if over() {
+		env.By = resetGroups(env.By)
+		body, err = json.Marshal(env)
+	}
+	if over() {
+		widenLargestFirst(env.By, len(body)-MaxEnvelope)
+		body, err = json.Marshal(env)
+	}
+	if over() {
+		env.By = resetEverything(env.By)
 		body, err = json.Marshal(env)
 	}
 	return body, err
@@ -127,16 +134,6 @@ func resetGroups(groups []*group) []*group {
 	out := make([]*group, len(groups))
 	for i, g := range groups {
 		out[i] = resetOf(g)
-	}
-	return out
-}
-
-// wholeTenantChecks is resetGroups with each tenant's checks as one check
-// of every stream of that tenant.
-func wholeTenantChecks(groups []*group) []*group {
-	out := resetGroups(groups)
-	for _, g := range out {
-		g.Check = wholeTenantCheck(g.Check)
 	}
 	return out
 }
