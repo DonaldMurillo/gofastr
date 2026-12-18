@@ -1,6 +1,7 @@
 package initcmd
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,22 +120,6 @@ func checkGoLines(t *testing.T, name, mod string) {
 	}
 }
 
-func TestRunInitNoEntityPostgres(t *testing.T) {
-	dir := t.TempDir()
-	clitest.CovT_chdir(t, dir)
-	clitest.CovT_capStdout(t, func() { RunInit([]string{"pgapp", "--no-entity", "--db=postgres", "--module=example.com/pgapp"}) })
-	env, err := os.ReadFile(filepath.Join(dir, "pgapp", ".env"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(env), "DATABASE_URL") {
-		t.Fatal("no-entity .env should omit DATABASE_URL")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "pgapp", "entities")); !os.IsNotExist(err) {
-		t.Fatal("entities dir should not exist with --no-entity")
-	}
-}
-
 func TestRunInitNoNameExits(t *testing.T) {
 	code := clitest.CovT_capExit(t, func() {
 		clitest.CovT_capStdout(t, func() { RunInit(nil) })
@@ -233,8 +218,14 @@ func TestRunReinitFreshAndIdempotent(t *testing.T) {
 			t.Errorf("reinit created %s, which no release writes now", f)
 		}
 	}
-	// Second run: files exist & unchanged → refresh path.
-	clitest.CovT_capStdout(t, func() { runReinit(dir, false) })
+	before, _ := os.ReadFile(filepath.Join(dir, "CLAUDE.md"))
+	out := clitest.CovT_capStdout(t, func() { runReinit(dir, false) })
+	if !strings.Contains(out, "CLAUDE.md already up to date") {
+		t.Errorf("a second reinit should report CLAUDE.md up to date:\n%s", out)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "CLAUDE.md")); !bytes.Equal(after, before) {
+		t.Errorf("a second reinit changed CLAUDE.md: %q -> %q", before, after)
+	}
 }
 
 // A DESIGN.md an older release wrote belongs to the project now: reinit,

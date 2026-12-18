@@ -30,7 +30,4 @@ func TestAgentsSyncPointsBarebonesAtInit(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(dir, "AGENTS.md")); string(got) != body {
 		t.Errorf("agents sync changed the barebones AGENTS.md:\n%s", got)
 	}
-	if _, err := os.Stat(filepath.Join(dir, AgentsDetailDir)); err == nil {
-		t.Errorf("agents sync wrote %s/ for a barebones project", AgentsDetailDir)
-	}
 }

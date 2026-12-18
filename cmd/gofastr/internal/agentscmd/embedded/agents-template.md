@@ -21,8 +21,9 @@ file, so open the URL `gofastr dev` prints.
 - `gofastr generate screen <name>` adds a screen file and its `site.Register` line.
 - Under `gofastr dev`, `/mcp` serves `framework_docs_*`, `app_routes`, `contracts_verify`.
 
-The scaffold (`main.go`, `layout.go`, `screens*.go`, `entities/`) is the
-reference wiring. Read its comments before changing it.
+The scaffold (`main.go`, `screens*.go`, plus `layout.go` in fullstack and
+ui, `entities/` in fullstack) is the reference wiring. Read its comments
+before changing it.
 
 ## Rules you will break unless you read them
 
@@ -46,8 +47,8 @@ reference wiring. Read its comments before changing it.
    comes after the `app.Entity` calls; audit failure fails the write.
 7. Migrations: `go run . migrate generate <name>` against a dev `DATABASE_URL`
    (it runs `buildApp` and battery `Init`). `//go:embed migrations/*.sql` lives
-   in `package main`, registered with `framework.WithMigrations`; then delete
-   the inline v1 in `entities/`.
+   in `package main`, registered with `framework.WithMigrations`. Fullstack
+   only: then delete the inline v1 in `entities/`.
 8. Keep `WithTheme(uitheme.Default())`. A custom theme defines every
    `DarkColors` key.
 9. After a mutation, `ui.InvalidateScreens(w, "/path")`. Never `_, _ = db.Exec`.

@@ -3,6 +3,7 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
 	"html"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	nethtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 const tagEnd = `(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>`
@@ -38,7 +40,7 @@ var (
 	reDivOpen  = regexp.MustCompile(`(?is)<div[^>]*>`)
 	reDivClose = regexp.MustCompile(`(?is)</div>`)
 	reBR       = regexp.MustCompile(`(?is)<br[^>]*/?\s*>`)
-	reAnyTag   = regexp.MustCompile(`(?is)<[^>]+>`)
+	reAnyTag   = regexp.MustCompile(`</?[a-zA-Z!?][^>]*>`)
 	reStripTag = regexp.MustCompile(`<[^>]+>`)
 
 	reTable   = regexp.MustCompile(`(?is)<table[^>]*>(.*?)</table>`)
@@ -54,7 +56,8 @@ var (
 	rePreBare       = regexp.MustCompile(`(?is)<pre(?:\s[^>]*)?>(.*?)</pre>`)
 	reCodeBlockLine = regexp.MustCompile(`(?i)<span\s[^>]*class="[^"]*\bfui-code-block__line\b`)
 	reFenceSlot     = regexp.MustCompile(slotOpen + "f([0-9]+)" + slotClose)
-	reTagStart      = regexp.MustCompile(`<([a-zA-Z!/` + slotOpen + `])`)
+	reTagStart      = regexp.MustCompile(`<([a-zA-Z!/?` + slotOpen + `])`)
+	reEntityAmp     = regexp.MustCompile(`&(#[0-9]+;|#[xX][0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)`)
 
 	textWS = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
@@ -183,56 +186,49 @@ func htmlToMarkdown(h string) string {
 	return strings.TrimSpace(s)
 }
 
+// dropHiddenChrome parses s the way a browser does, so an end tag HTML
+// implies (option, p, li, tr, ...) closes a hidden element, and renders
+// it back only when something was dropped.
 func dropHiddenChrome(s string) string {
-	if !strings.Contains(s, "hidden") && !strings.Contains(s, "data-hui-copy") {
+	lower := strings.ToLower(s)
+	if !strings.Contains(lower, "hidden") && !strings.Contains(lower, "data-hui-copy") {
 		return s
 	}
-	d := hiddenChromeDropper{}
-	d.b.Grow(len(s))
-	z := nethtml.NewTokenizer(strings.NewReader(s))
-	for {
-		tt := z.Next()
-		if tt == nethtml.ErrorToken {
-			return d.b.String()
-		}
-		if d.depth == 0 {
-			d.outside(z, tt)
-			continue
-		}
-		d.inside(z, tt)
+	ctx := &nethtml.Node{Type: nethtml.ElementNode, Data: "body", DataAtom: atom.Body}
+	nodes, err := nethtml.ParseFragment(strings.NewReader(s), ctx)
+	if err != nil {
+		return s
 	}
-}
-
-type hiddenChromeDropper struct {
-	b        strings.Builder
-	skipName string
-	depth    int
-}
-
-func (d *hiddenChromeDropper) outside(z *nethtml.Tokenizer, tt nethtml.TokenType) {
-	if tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken {
-		name, hasAttr := z.TagName()
-		if hasAttr && isHiddenChrome(z) {
-			if tt == nethtml.StartTagToken && !voidElements[string(name)] {
-				d.skipName, d.depth = string(name), 1
-			}
-			return
+	root := &nethtml.Node{Type: nethtml.DocumentNode}
+	for _, n := range nodes {
+		root.AppendChild(n)
+	}
+	if !pruneHiddenChrome(root) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for n := root.FirstChild; n != nil; n = n.NextSibling {
+		if err := nethtml.Render(&b, n); err != nil {
+			return s
 		}
 	}
-	d.b.Write(z.Raw())
+	return b.String()
 }
 
-func (d *hiddenChromeDropper) inside(z *nethtml.Tokenizer, tt nethtml.TokenType) {
-	name, _ := z.TagName()
-	if string(name) != d.skipName {
-		return
+func pruneHiddenChrome(n *nethtml.Node) bool {
+	dropped := false
+	for c := n.FirstChild; c != nil; {
+		next := c.NextSibling
+		if c.Type == nethtml.ElementNode && isHiddenChrome(c.Attr) {
+			n.RemoveChild(c)
+			dropped = true
+		} else if pruneHiddenChrome(c) {
+			dropped = true
+		}
+		c = next
 	}
-	switch tt {
-	case nethtml.StartTagToken:
-		d.depth++
-	case nethtml.EndTagToken:
-		d.depth--
-	}
+	return dropped
 }
 
 func dropChartTitles(s string) string {
@@ -361,6 +357,7 @@ func separateAdjacentRuns(s string) string {
 }
 
 func hasAdjacentRunCandidate(s string) bool {
+	s = strings.ToLower(s)
 	if strings.Contains(s, "</a><a") {
 		return true
 	}
@@ -377,6 +374,7 @@ type runSeparator struct {
 	pending bool
 	last    rune
 	linkEnd bool
+	pre     int
 }
 
 func (r *runSeparator) release(space bool) {
@@ -392,17 +390,24 @@ func (r *runSeparator) text(raw []byte) {
 	if len(raw) == 0 {
 		return
 	}
+	text := raw
+	if bytes.IndexByte(raw, '&') >= 0 {
+		text = []byte(html.UnescapeString(string(raw)))
+	}
 	if r.pending {
-		first, _ := utf8.DecodeRune(raw)
+		first, _ := utf8.DecodeRune(text)
 		r.release(isWordRune(r.last) && isWordRune(first))
 	}
-	r.last, _ = utf8.DecodeLastRune(raw)
+	r.last, _ = utf8.DecodeLastRune(text)
 	r.b.Write(raw)
 }
 
 func (r *runSeparator) tag(z *nethtml.Tokenizer, tt nethtml.TokenType, afterLink bool) bool {
 	n, _ := z.TagName()
 	name := string(n)
+	if r.inPre(name, tt) {
+		return false
+	}
 	if name == "a" {
 		if afterLink && tt == nethtml.StartTagToken && !r.pending {
 			r.b.WriteByte(' ')
@@ -420,6 +425,25 @@ func (r *runSeparator) tag(z *nethtml.Tokenizer, tt nethtml.TokenType, afterLink
 	}
 	r.b.Write(z.Raw())
 	r.pending = true
+	return true
+}
+
+// inPre tracks pre nesting: a code sample's runs are kept as written.
+func (r *runSeparator) inPre(name string, tt nethtml.TokenType) bool {
+	if name == "pre" {
+		switch tt {
+		case nethtml.StartTagToken:
+			r.pre++
+		case nethtml.EndTagToken:
+			r.pre = max(0, r.pre-1)
+		}
+	}
+	if r.pre == 0 {
+		return false
+	}
+	if r.pending {
+		r.release(false)
+	}
 	return true
 }
 
@@ -444,30 +468,23 @@ func isWordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-func isHiddenChrome(z *nethtml.Tokenizer) bool {
-	for {
-		key, val, more := z.TagAttr()
-		switch string(key) {
+func isHiddenChrome(attrs []nethtml.Attribute) bool {
+	for _, a := range attrs {
+		val := strings.TrimSpace(a.Val)
+		switch a.Key {
 		case "hidden":
-			if !strings.EqualFold(strings.TrimSpace(string(val)), "until-found") {
+			if !strings.EqualFold(val, "until-found") {
 				return true
 			}
 		case "aria-hidden":
-			if strings.EqualFold(strings.TrimSpace(string(val)), "true") {
+			if strings.EqualFold(val, "true") {
 				return true
 			}
 		case "data-hui-copy":
 			return true
 		}
-		if !more {
-			return false
-		}
 	}
-}
-
-var voidElements = map[string]bool{
-	"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true,
-	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true,
+	return false
 }
 
 func tagAttributes(tag string) []nethtml.Attribute {
@@ -657,7 +674,7 @@ func decodeTextNodes(s string) string {
 	var b strings.Builder
 	pos := 0
 	for {
-		loc := reStripTag.FindStringIndex(s[pos:])
+		loc := reAnyTag.FindStringIndex(s[pos:])
 		if loc == nil {
 			b.WriteString(decodeTextNode(s[pos:]))
 			break
@@ -675,7 +692,7 @@ func decodeTextNode(t string) string {
 	}
 	d := t
 	if strings.Contains(d, "&") {
-		d = reTagStart.ReplaceAllString(decodeAroundFenceSlots(d), "&lt;$1")
+		d = reTagStart.ReplaceAllString(reEntityAmp.ReplaceAllString(decodeAroundFenceSlots(d), "&amp;$1"), "&lt;$1")
 	}
 	d = textWS.Replace(d)
 	head, rest := escapeLeadingSplit(d)

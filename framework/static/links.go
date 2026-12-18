@@ -44,7 +44,7 @@ func stampStatic(page string) string {
 	return page
 }
 
-var baseAttrURL = regexp.MustCompile(`(?i)([\s])(src|href|action|data-cui-push-state|data-cui-match-prefix|data-cui-poll-src|data-hui-action-endpoint)="/([^/])`)
+var baseAttrURL = regexp.MustCompile(`(?i)([\s])(src|href|action|data-cui-push-state|data-cui-match-prefix|data-cui-poll-src|data-hui-action-endpoint|data-hui-action-untoggle|data-cui-rpc|data-cui-rpc-navigate|data-cui-intercept-panel|data-search-page)="/([^/])`)
 
 var pageLinkAttr = regexp.MustCompile(`(?i)([\s](?:href|action|data-cui-push-state)=")(/[^"?#]*)([?#][^"]*)?"`)
 
@@ -171,11 +171,11 @@ func (b *Builder) rewriteBaseURLs(page string) string {
 		sub := baseSrcsetAttr.FindStringSubmatch(m)
 		return sub[1] + prefixSrcset(sub[2], b.BasePath) + `"`
 	})
-	page = strings.ReplaceAll(page, `"/__gofastr/`, `"`+b.BasePath+`/__gofastr/`)
 	page = baseRouteGraph.ReplaceAllStringFunc(page, func(block string) string {
 		m := baseRouteGraph.FindStringSubmatch(block)
 		return m[1] + prefixRouteGraph(m[2], b.BasePath) + m[3]
 	})
+	page = strings.ReplaceAll(page, `"/__gofastr/`, `"`+b.BasePath+`/__gofastr/`)
 	base, _ := json.Marshal(b.BasePath)
 	page = baseLocales.ReplaceAllStringFunc(page, func(m string) string {
 		return baseLocales.FindStringSubmatch(m)[1] + `"base":` + string(base)
@@ -189,7 +189,7 @@ func prefixRouteGraph(body, base string) string {
 		return strings.ReplaceAll(body, `"path":"/`, `"path":"`+base+`/`)
 	}
 	for _, e := range entries {
-		prefixJSONPaths(e, base, "path")
+		prefixJSONPaths(e, base, "path", "docScripts", "redirect")
 		if raw, ok := e["intercept"]; ok {
 			var ic map[string]json.RawMessage
 			if json.Unmarshal(raw, &ic) == nil {
@@ -229,6 +229,9 @@ func prefixJSONPaths(obj map[string]json.RawMessage, base string, keys ...string
 }
 
 func prefixRoot(p, base string) string {
+	if strings.HasPrefix(p, base+"/__gofastr/") {
+		return p
+	}
 	if strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") {
 		return base + p
 	}

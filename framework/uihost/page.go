@@ -449,19 +449,19 @@ func (ds *UIHost) injectChrome(ctx context.Context, page, pagePath, sessionID, p
 	return ds.injectChromeModeFor(ctx, page, pagePath, sessionID, presenceTopic, true, nil)
 }
 
+// screenHeadHTML is the head a client navigation swaps: the page's own
+// tags plus the site description and site social tags it does not set.
 func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp component.Component) string {
 	head, own := scanDescriptions(ds.screenOwnHead(ctx, pagePath, comp), 1)
-	if own != "" {
-		return head
+	var parts []string
+	if site := ds.siteDescriptionTag(); own == "" && site != "" {
+		parts = append(parts, site)
 	}
-	site := ds.siteDescriptionTag()
-	if site == "" {
-		return head
+	if head != "" {
+		parts = append(parts, head)
 	}
-	if head == "" {
-		return site
-	}
-	return site + "\n" + head
+	parts = append(parts, siteTagsNotOverridden(ds.socialTags, head)...)
+	return strings.Join(parts, "\n")
 }
 
 func (ds *UIHost) screenOwnHead(ctx context.Context, pagePath string, comp component.Component) string {
@@ -658,7 +658,7 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 	if ds.pwaConfig != nil {
 		headParts = append(headParts, pwaManifestLink(ctx))
 	}
-	headParts = append(headParts, siteTagsNotOverridden(ds.headTags, screenHead)...)
+	headParts = append(headParts, ds.headTags...)
 	if ld := ds.organizationJSONLD(); ld != "" {
 		headParts = append(headParts, ld)
 	}

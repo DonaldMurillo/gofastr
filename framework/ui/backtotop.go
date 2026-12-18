@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -123,7 +124,7 @@ func BackToTop(cfg BackToTopConfig) render.HTML {
 
 	href := "#top"
 	if target != "" {
-		href = "#" + target
+		href = "#" + fragmentEscape(target)
 	}
 
 	return backToTopStyle.WrapHTML(headless.BackToTop(headless.BackToTopProps{
@@ -139,6 +140,21 @@ func BackToTop(cfg BackToTopConfig) render.HTML {
 		Parts:   parts,
 		Strings: StringsFor(cfg.Ctx),
 	}, backToTopClasses))
+}
+
+// fragmentEscape percent-encodes the bytes an id may hold but a URL
+// fragment may not; the browser decodes them again to find the element.
+func fragmentEscape(id string) string {
+	var b strings.Builder
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if c <= ' ' || c == 0x7f || strings.IndexByte("%\\\"<>`#", c) >= 0 {
+			fmt.Fprintf(&b, "%%%02X", c)
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 var backToTopClasses = headless.Classes{

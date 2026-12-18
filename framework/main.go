@@ -306,8 +306,9 @@ func runMigrate(app *App, addr, name string, stdout, stderr io.Writer) int {
 // runMigrateGenerate writes the next migration from the app's migration
 // plan. It initializes plugins and batteries for their schema, skips
 // versioned migrations, auto-migrate, seeds, start hooks and binding,
-// and shuts the app down (running OnStop); DB-writing setup or battery
-// Init (e.g. admin SavedViews, auth Init) still runs when configured.
+// and shuts the app down (running OnStop), on SIGINT or SIGTERM too;
+// DB-writing setup or battery Init (e.g. admin SavedViews, auth Init)
+// still runs when configured.
 func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (code int) {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "%s migrate generate: %v\n", cmd.name, err)
@@ -321,6 +322,9 @@ func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (co
 			code = fail(fmt.Errorf("shutdown: %w", err))
 		}
 	}()
+	if !app.Config.DisableSignalHandling {
+		defer app.shutdownOnSignal()()
+	}
 	dialect := cmd.gen.dialect
 	if !cmd.gen.dialectSet {
 		if app.DB == nil {
@@ -334,6 +338,9 @@ func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (co
 	}
 	if err := app.InitPlugins(); err != nil {
 		return fail(fmt.Errorf("init plugins: %w", err))
+	}
+	if app.stopRequestedNow() {
+		return fail(errors.New("stopped before the migration was written"))
 	}
 	path, err := migrate.GenerateMigrationFile(app.MigrationPlan(), cmd.gen.name, migrate.MigrationFileOptions{
 		MigrationsDir: cmd.gen.migrationsDir,

@@ -899,23 +899,12 @@ func windowsDeviceName(name string) bool {
 
 const claudeMD = "@AGENTS.md\n"
 
-// Hashes of every stock CLAUDE.md through v0.101.
-var legacyStockClaudeMD = []string{
-	"23f0687c7b70d980d88fcfa082ae8b3d77fc4f8da265ad24d9c38aa36e890816",
-	"d0403b641a7bcd51fd96344d6f38cb79471e7b21bbf678796d8a06606a9fe3e2",
-	"3b37a4028567d88130421b82d86fa3b8a3d1e76b0c08d584abc1b85f035d91f9",
-	"8c8cd2168532191ab512b7d18ab7410cb742cd31cb3de3c0efc81ee6b04338bb",
-	"3ecb6423fe06032b0d3e5cfb74800fd9b5ca4fb67905bf9f04c3ec0c0b43032f",
-}
-
 func runReinit(dir string, force bool) {
 	cli.Printf("\n  "+cli.Bold("Refreshing")+" AI onboarding files in "+cli.Bold("%s")+"\n\n", dir)
 	if isBarebonesProject(dir) {
 		reinitBarebones(dir, force)
 		return
 	}
-
-	reinitRemoveDetailFiles(dir)
 
 	if err := agentscmd.WriteHostSkill(dir, force); err != nil {
 		cli.Fail("Failed to refresh gofastr-host skill: %v", err)
@@ -926,7 +915,7 @@ func runReinit(dir string, force bool) {
 	if !reinitAgentsMD(dir, force) {
 		return
 	}
-	refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force, legacyStockClaudeMD...)
+	refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force)
 
 	fmt.Println()
 	cli.Success("Reinit complete. All AI onboarding files refreshed.")
@@ -970,21 +959,9 @@ func writeReinitAgentsMD(dir string, content []byte) {
 	}
 }
 
-func reinitRemoveDetailFiles(dir string) {
-	removed, err := agentscmd.RemoveGeneratedDetailFiles(dir)
-	if err != nil {
-		cli.Fail("Failed to remove generated detail files: %v", err)
-		cli.OsExit(1)
-		return
-	}
-	if removed > 0 {
-		cli.Info("  ✓ removed %d generated detail file(s) under %s/ (AGENTS.md now holds the table)", removed, agentscmd.AgentsDetailDir)
-	}
-}
-
 func reinitBarebones(dir string, force bool) {
-	refreshStockFile(dir, "AGENTS.md", barebonesAgentsMD(), force, legacyStockBarebonesAgentsMD)
-	refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force, legacyStockClaudeMD...)
+	refreshStockFile(dir, "AGENTS.md", barebonesAgentsMD(), force)
+	refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force)
 	fmt.Println()
 	cli.Info("  This is a barebones (core/ only) project, so the gofastr-host skill is")
 	cli.Info("  not written. Once it imports framework/ or")
@@ -993,36 +970,32 @@ func reinitBarebones(dir string, force bool) {
 	cli.Success("Reinit complete. AGENTS.md and CLAUDE.md refreshed.")
 }
 
-func refreshStockFile(dir, name string, generated []byte, force bool, legacy ...string) {
+func refreshStockFile(dir, name string, generated []byte, force bool) {
 	existing, err := agentscmd.ReadProjectFile(dir, name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		cli.Fail("Cannot read %s: %v", name, err)
 		cli.OsExit(1)
 		return
 	}
-	write := func() {
-		if err := agentscmd.WriteProjectFile(dir, name, generated); err != nil {
-			cli.Fail("Failed to write %s: %v", name, err)
-			cli.OsExit(1)
-		}
-	}
-	if err != nil {
-		write()
-		cli.Info("  ✓ %s created", name)
-		return
-	}
-	isStock := bytes.Equal(agentscmd.NormalizeMD(existing), agentscmd.NormalizeMD(generated)) ||
-		agentscmd.IsLegacyStock(existing, legacy...)
 	switch {
-	case isStock:
-		write()
-		cli.Info("  ✓ %s refreshed (unchanged from generated)", name)
+	case err != nil:
+		writeStockFile(dir, name, generated)
+		cli.Info("  ✓ %s created", name)
+	case bytes.Equal(agentscmd.NormalizeMD(existing), agentscmd.NormalizeMD(generated)):
+		cli.Info("  ✓ %s already up to date", name)
 	case force:
-		write()
+		writeStockFile(dir, name, generated)
 		cli.Warn("  ⚠ %s overwritten (--force): your customizations were replaced", name)
 	default:
 		cli.Warn("  ⚠ %s has been modified: not overwriting", name)
 		cli.Info("     To overwrite: gofastr init --reinit --force")
 		cli.Info("     To keep your version: no action needed")
+	}
+}
+
+func writeStockFile(dir, name string, content []byte) {
+	if err := agentscmd.WriteProjectFile(dir, name, content); err != nil {
+		cli.Fail("Failed to write %s: %v", name, err)
+		cli.OsExit(1)
 	}
 }

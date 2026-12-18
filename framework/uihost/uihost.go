@@ -50,6 +50,7 @@ type UIHost struct {
 	lang                string
 	langFunc            func(path string) string
 	headTags            []string
+	socialTags          []string
 	faviconURL          string
 	noLiveChannel       bool
 	trustedProxies      []string

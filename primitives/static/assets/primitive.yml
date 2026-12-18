@@ -16,9 +16,10 @@ invariants:
       - test: framework/static.TestGatedWidgetTestsLeaveNoWidgets
       - test: framework/static.TestExportSkipsUnexportedScopedWidget
   - id: anonymous-widget-state-exported
-    rule: A widget offered to anonymous callers that declares signals gets its /state JSON, as widget.RenderState reads it, written at its state URL and recorded in Result.Assets; a gated widget gets none.
+    rule: A widget offered to anonymous callers that declares signals gets its /state JSON, as widget.RenderState reads it, written at its state URL (and under /<tag>/ for each prefixed locale) and recorded in Result.Assets; a gated widget gets none.
     enforced_by:
       - test: framework/static.TestExportWritesWidgetStateFile
+      - test: framework/static.TestExportWritesLocaleWidgetState
   - id: widget-chrome-per-locale-tree
     rule: A widget's root chrome renders in the default locale with the base-path and slash rewrites, and each prefixed locale gets its own copy under /<tag>/.
     enforced_by:

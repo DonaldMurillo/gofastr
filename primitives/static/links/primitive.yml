@@ -23,10 +23,12 @@ invariants:
       - test: framework/static.TestBuildBasePathRewritesRouteGraph
       - test: framework/static.TestExportWritesLocaleTrees
   - id: base-path-prefixes-poll-action-and-intercept
-    rule: With BasePath set, every root-absolute data-cui-poll-src and data-hui-action-endpoint value and each route-graph intercept's from and also paths gain the prefix, so a subpath export polls, posts and intercepts at its own URLs.
+    rule: With BasePath set, every root-absolute data-cui-poll-src, data-hui-action-endpoint, data-hui-action-untoggle, data-cui-rpc, data-cui-rpc-navigate, data-cui-intercept-panel and data-search-page value and each route-graph intercept's from/also, docScripts and redirect paths gain the prefix once, so a subpath export polls, posts, navigates and intercepts at its own URLs.
     enforced_by:
       - test: framework/static.TestBasePrefixesPollAndActionEndpoint
       - test: framework/static.TestBasePrefixesInterceptFrom
+      - test: framework/static.TestBasePrefixesRouteGraphScriptsAndRedirect
+      - test: framework/static.TestBasePrefixesRuntimeURLAttributes
   - id: js-assets-take-base-path
     rule: With BasePath set, the /__gofastr/ literals in runtime JS assets and fetched rail scripts are prefixed.
     enforced_by:

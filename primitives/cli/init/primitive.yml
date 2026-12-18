@@ -110,19 +110,17 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestInitGeneratedUIIsFrameworkComposed
       - test: cmd/gofastr/internal/initcmd.TestInitIsolationConfigOmitsDecorativeStrategy
   - id: reinit-per-file
-    rule: For framework templates (fullstack, ui, minimal), --reinit deletes the generated .agents/ and agents/ detail files, rewrites a generated host skill, syncs AGENTS.md between its markers, replaces CLAUDE.md with @AGENTS.md only when it is that text or the stock text of an older release, never creates or changes DESIGN.md, and with --force replaces customized files.
+    rule: For framework templates (fullstack, ui, minimal), --reinit rewrites a generated host skill, syncs AGENTS.md between its markers, creates a missing CLAUDE.md as @AGENTS.md and keeps an edited one, never creates or changes DESIGN.md, and with --force replaces customized files.
     enforced_by:
       - test: cmd/gofastr/internal/initcmd.TestRunReinitFreshAndIdempotent
       - test: cmd/gofastr/internal/initcmd.TestRunReinitLeavesDesignMD
       - test: cmd/gofastr/internal/initcmd.TestRunReinitModifiedClaude
-      - test: cmd/gofastr/internal/initcmd.TestReinitRefreshesLegacyStockClaudeMD
       - test: cmd/gofastr/internal/initcmd.TestReinitBrokenAgentsMDAdvice
   - id: reinit-keeps-barebones-lean
-    rule: In a project whose AGENTS.md carries the barebones marker, --reinit refreshes only AGENTS.md and CLAUDE.md, each when it is the generated text, the stock text of an older release, or with --force, and writes no .agents, host skill or DESIGN.md; once AGENTS.md is the framework one, the host skill is written and CLAUDE.md is the @AGENTS.md import.
+    rule: In a project whose AGENTS.md carries the barebones marker, --reinit refreshes only AGENTS.md and CLAUDE.md, each only when it is missing or with --force, and writes no .agents, host skill or DESIGN.md; once AGENTS.md is the framework one, the host skill is written and CLAUDE.md is the @AGENTS.md import.
     enforced_by:
       - test: cmd/gofastr/internal/initcmd.TestReinitKeepsBarebonesLean
       - test: cmd/gofastr/internal/initcmd.TestReinitUpgradesBarebonesOnboarding
-      - test: cmd/gofastr/internal/initcmd.TestReinitRefreshesLegacyBarebonesAgentsMD
   - id: onboarding-budget
     rule: Every template writes CLAUDE.md as exactly "@AGENTS.md" and a newline, writes no DESIGN.md and no .agents/ or agents/, and keeps all the Markdown it writes under 10 KiB.
     enforced_by:

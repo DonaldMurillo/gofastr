@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"html"
 	"strings"
 	"testing"
 )
@@ -36,5 +37,24 @@ func TestBackToTopTargetDocs(t *testing.T) {
 	}
 	if body := string(BackToTop(BackToTopConfig{})); !strings.Contains(body, `href="#top"`) {
 		t.Errorf("default BackToTop missing href=\"#top\": %s", body)
+	}
+}
+
+// An HTML5 id may hold a backslash or a percent-encoded newline; the
+// href encodes them so the anchor check passes, and the scroll target
+// keeps the raw id getElementById reads.
+func TestBackToTopEncodesUnsafeTargetInHref(t *testing.T) {
+	for target, href := range map[string]string{
+		`a\b`:   `#a%5Cb`,
+		"x%0ay": `#x%250ay`,
+		"q`<t>": "#q%60%3Ct%3E",
+	} {
+		body := string(BackToTop(BackToTopConfig{ScrollTarget: target}))
+		if !strings.Contains(body, `href="`+href+`"`) {
+			t.Errorf("target %q: want href %q in %s", target, href, body)
+		}
+		if !strings.Contains(body, `data-hui-back-to-top-target="`+html.EscapeString(target)+`"`) {
+			t.Errorf("target %q: scroll target is not the raw id: %s", target, body)
+		}
 	}
 }

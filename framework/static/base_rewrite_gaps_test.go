@@ -37,3 +37,43 @@ func TestBasePrefixesInterceptFrom(t *testing.T) {
 		}
 	}
 }
+
+// The route graph's docScripts and redirect are site paths too, and a
+// /__gofastr/ path in it is prefixed once, not twice.
+func TestBasePrefixesRouteGraphScriptsAndRedirect(t *testing.T) {
+	b := &Builder{BasePath: "/gofastr"}
+	in := `<script type="application/json" id="gofastr-routes">[{"path":"/old","redirect":"/new"},` +
+		`{"path":"/docs","docScripts":["/static/a.js","/__gofastr/b.js"]},{"path":"/__gofastr/x"}]</script>`
+	out := b.rewriteBaseURLs(in)
+	for _, want := range []string{
+		`"redirect":"/gofastr/new"`,
+		`"docScripts":["/gofastr/static/a.js","/gofastr/__gofastr/b.js"]`,
+		`"path":"/gofastr/__gofastr/x"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in %s", want, out)
+		}
+	}
+	if strings.Contains(out, "/gofastr/gofastr/") {
+		t.Errorf("a path was prefixed twice: %s", out)
+	}
+}
+
+func TestBasePrefixesRuntimeURLAttributes(t *testing.T) {
+	b := &Builder{BasePath: "/gofastr"}
+	in := `<button data-hui-action-untoggle="/api/unlike"></button>` +
+		`<button data-cui-rpc="/api/save" data-cui-rpc-navigate="/done"></button>` +
+		`<main data-cui-intercept-panel="/records/7"></main><form data-search-page="/search"></form>`
+	out := b.rewriteBaseURLs(in)
+	for _, want := range []string{
+		`data-hui-action-untoggle="/gofastr/api/unlike"`,
+		`data-cui-rpc="/gofastr/api/save"`,
+		`data-cui-rpc-navigate="/gofastr/done"`,
+		`data-cui-intercept-panel="/gofastr/records/7"`,
+		`data-search-page="/gofastr/search"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in %s", want, out)
+		}
+	}
+}

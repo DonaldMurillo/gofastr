@@ -19,14 +19,12 @@ import (
 // wrote with os.WriteFile / atomicfile.Rewrite, both of which follow
 // links: a cloned repo carrying .claude/skills/gofastr-host/SKILL.md ->
 // ~/.bashrc had `gofastr agents skill` overwrite the user's .bashrc with
-// the skill markdown. The cleanup of generated detail files skips a
-// .agents or agents/ that is a link, so it never deletes through one.
+// the skill markdown.
 func TestAgentFilesStayInsideTheProject(t *testing.T) {
 	t.Run("skill file linked out", func(t *testing.T) { escSkillFileLinkedOut(t, false) })
 	t.Run("forced skill file linked out", func(t *testing.T) { escSkillFileLinkedOut(t, true) })
 	t.Run("project file read through a link out", escProjectFileReadOut)
 	t.Run("skill directory linked out", escSkillDirLinkedOut)
-	t.Run("detail directory linked out", escDetailDirLinkedOut)
 	t.Run("init AGENTS.md dangling out", escInitAgentsDangling)
 	t.Run("sync AGENTS.md linked out", escSyncAgentsLinkedOut)
 	// GREEN guard: a link that stays in the project is still written
@@ -88,20 +86,6 @@ func escSkillDirLinkedOut(t *testing.T) {
 	}
 	if len(ents) != 0 {
 		t.Errorf("SECURITY: [agents-symlink-escape] files were created outside the project through a symlink: %v", ents)
-	}
-}
-
-func escDetailDirLinkedOut(t *testing.T) {
-	dir, out := t.TempDir(), t.TempDir()
-	victim := filepath.Join(out, "framework.md")
-	body := autoGenSentinel + ": theirs -->\n"
-	if err := os.WriteFile(victim, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	escSymlink(t, out, filepath.Join(dir, AgentsDetailDir))
-	_, _ = RemoveGeneratedDetailFiles(dir)
-	if got, err := os.ReadFile(victim); err != nil || string(got) != body {
-		t.Errorf("SECURITY: [agents-symlink-escape] the detail cleanup deleted a file outside the project through a symlink: %q, %v", got, err)
 	}
 }
 

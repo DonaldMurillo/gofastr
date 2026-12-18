@@ -595,9 +595,9 @@ var Catalog = []Entry{
 			Results: []ui.SearchResult{
 				{URL: "/components/form", Title: "Form", Group: "Components",
 					Excerpt: []ui.SearchSegment{{Text: "Form", Hit: true}, {Text: " container with submit and validation."}}},
-				{URL: "/docs/forms", Title: "Forms", Group: "Docs",
+				{URL: "/docs/form-module", Title: "Forms", Group: "Docs",
 					Excerpt: []ui.SearchSegment{{Text: "Build a "}, {Text: "form", Hit: true}, {Text: " from fields; the server validates it."}},
-					Sections: []ui.SearchSection{{URL: "/docs/forms#validation", Heading: "Validation",
+					Sections: []ui.SearchSection{{URL: "/docs/form-module#validation", Heading: "Validation",
 						Excerpt: []ui.SearchSegment{{Text: "Errors render beside each "}, {Text: "form", Hit: true}, {Text: " field."}}}}},
 			},
 		})
