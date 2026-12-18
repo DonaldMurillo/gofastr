@@ -88,7 +88,7 @@ func (l *fanoutLane) emit(env envelope, done func(error)) uint64 {
 		l.seq++
 	}
 	env.Ver, env.Seq = envelopeVersion, l.seq
-	body, err := json.Marshal(env)
+	body, err := fitEnvelope(env)
 	if err != nil {
 		if done != nil {
 			done(err)
@@ -105,6 +105,33 @@ func (l *fanoutLane) emit(env envelope, done func(error)) uint64 {
 	}
 	l.send(fanout.Wrap(l.nodeID, body), done)
 	return env.Seq
+}
+
+// fitEnvelope encodes env within MaxEnvelope bytes: past them every group
+// goes as a reset of its tenant, and past them still as one reset of
+// every tenant.
+func fitEnvelope(env envelope) ([]byte, error) {
+	body, err := json.Marshal(env)
+	for _, shrink := range []func([]*group) []*group{resetGroups, resetEverything} {
+		if err != nil || len(body) <= MaxEnvelope {
+			break
+		}
+		env.By = shrink(env.By)
+		body, err = json.Marshal(env)
+	}
+	return body, err
+}
+
+func resetGroups(groups []*group) []*group {
+	out := make([]*group, len(groups))
+	for i, g := range groups {
+		out[i] = &group{T: g.T, R: true, A: g.A}
+	}
+	return out
+}
+
+func resetEverything([]*group) []*group {
+	return []*group{{R: true, A: true}}
 }
 
 // publish sends one commit's groups to the other replicas.

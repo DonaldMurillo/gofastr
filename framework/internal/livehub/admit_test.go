@@ -175,6 +175,44 @@ func raceAdmission(t *testing.T, check func(h *Hub, c *ChannelSpec) error, races
 	}
 }
 
+// joinSpy is a mailbox that calls onJoin, under the hub's lock, when
+// admission installs memberships.
+type joinSpy struct {
+	*fakeMailbox
+	onJoin func()
+}
+
+func (m joinSpy) Join(gens map[string]uint64) {
+	m.fakeMailbox.Join(gens)
+	m.onJoin()
+}
+
+// A check that waits for the hub's lock while admission installs the
+// memberships reaches the stream's mailbox: admission leaves the
+// admitting index in the same locked section, so the check never marks
+// a finished admission dirty and goes unread.
+func TestRecheckWaitingAtTheInstallReachesTheStream(t *testing.T) {
+	h, _ := projectHub(t, nil)
+	waited := make(chan struct{})
+	mb := joinSpy{fakeMailbox: newMailbox(), onJoin: func() {
+		go func() {
+			defer close(waited)
+			if err := h.RecheckUser(asUser("admin"), "u1"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}}
+	h.installed = func() { <-waited }
+	conn, ready := h.Admit(asUser("u1"), joinQuery("project/1"), mb)
+	t.Cleanup(conn.Close)
+	if r := parseReady(t, ready); len(r.Denied) != 0 {
+		t.Fatalf("ready %+v, want project/1 joined", r)
+	}
+	if got := mb.takeChecks(); len(got) != 1 || got[0].then != liveseam.ThenRecheck {
+		t.Fatalf("checks %+v, want the waiting recheck on the stream", got)
+	}
+}
+
 // Admission waits at most admitDeadline for the joins; a join still
 // running then is denied.
 func TestAdmissionDeadline(t *testing.T) {

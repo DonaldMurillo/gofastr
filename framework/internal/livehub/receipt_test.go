@@ -153,3 +153,42 @@ func TestReceiptBounds(t *testing.T) {
 		t.Fatalf("a commit that passed a bound gave the receipt %q, want a reset", got)
 	}
 }
+
+// A receipt header is ASCII: every other character of its JSON goes as a
+// \u escape, an emoji as a surrogate pair, so a fetch that reads the
+// header's bytes one per character parses the strings the stream
+// carries. The 4 KiB bound counts the escaped header.
+func TestReceiptHeaderIsASCII(t *testing.T) {
+	h, c := projectHub(t, nil)
+	h.SetValues(c, func(context.Context, map[string]string, string) (uint64, map[string]any, error) {
+		return 1, nil, nil
+	})
+	p := map[string]string{"id": "1"}
+	ctx, rc := receiptFor(t, asUser("u1"), "project/1")
+	patch := map[string]any{"title": "Café résumé", "mood": "ship it 🚀"}
+	if err := h.Send(ctx, c, p, 1, 2, patch); err != nil {
+		t.Fatal(err)
+	}
+	raw := h.ReceiptHeader(ctx, rc)
+	for i := range len(raw) {
+		if raw[i] < 0x20 || raw[i] > 0x7e {
+			t.Fatalf("receipt byte %d is %#x, want printable ASCII: %s", i, raw[i], raw)
+		}
+	}
+	if !strings.Contains(raw, `\ud83d\ude80`) {
+		t.Fatalf("the emoji is not a surrogate pair: %s", raw)
+	}
+	out := parseReceipt(t, raw)
+	var got map[string]any
+	if len(out.B) != 1 || json.Unmarshal(out.B[0].P, &got) != nil || got["title"] != patch["title"] || got["mood"] != patch["mood"] {
+		t.Fatalf("receipt %s decodes to %+v, want the patch %v", raw, got, patch)
+	}
+
+	ctx, rc = receiptFor(t, asUser("u1"), "project/1")
+	if err := h.Send(ctx, c, p, 2, 3, map[string]any{"s": strings.Repeat("é", 1500)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.ReceiptHeader(ctx, rc); got != `{"r":1}` {
+		t.Fatalf("a receipt past MaxReceipt once escaped is %d bytes, want a reset", len(got))
+	}
+}

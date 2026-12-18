@@ -18,11 +18,30 @@ const (
 // tag is the opaque record tag of entity's record id in tenant: a
 // member learns that some record changed, and can tell repeat changes of
 // one record apart, but not its id.
+// Markup carries the tag under the current key.
 func (h *Hub) tag(tnt, entity, id string) string {
 	if len(h.env.Keys) == 0 || id == "" {
 		return ""
 	}
-	m := hmac.New(sha256.New, h.env.Keys[0])
+	return recordTag(h.env.Keys[0], tnt, entity, id)
+}
+
+// tags is the record's tag under every key the hub accepts, the current
+// one first, nil when there is no key or no id: a node rendered before a
+// key rotation still carries an older key's tag.
+func (h *Hub) tags(tnt, entity, id string) []string {
+	if len(h.env.Keys) == 0 || id == "" {
+		return nil
+	}
+	out := make([]string, len(h.env.Keys))
+	for i, k := range h.env.Keys {
+		out[i] = recordTag(k, tnt, entity, id)
+	}
+	return out
+}
+
+func recordTag(key []byte, tnt, entity, id string) string {
+	m := hmac.New(sha256.New, key)
 	for _, part := range []string{tagDomain, tnt, entity, id} {
 		m.Write([]byte(part))
 		m.Write([]byte{0})
@@ -36,13 +55,25 @@ type hit struct {
 	unkeyed bool
 }
 
-func (x *hit) add(tag string, unkeyed bool) {
-	switch {
-	case x.unkeyed:
-	case unkeyed || tag == "" || len(x.tags) >= maxTagsPerKey:
+// add names tags on the bump; no tags, an unkeyed change or more than
+// maxTagsPerKey tags in all make it unkeyed.
+func (x *hit) add(tags []string, unkeyed bool) {
+	if x.unkeyed {
+		return
+	}
+	if unkeyed || len(tags) == 0 {
 		x.unkeyed, x.tags = true, nil
-	case !slices.Contains(x.tags, tag):
-		x.tags = append(x.tags, tag)
+		return
+	}
+	for _, t := range tags {
+		if slices.Contains(x.tags, t) {
+			continue
+		}
+		if len(x.tags) >= maxTagsPerKey {
+			x.unkeyed, x.tags = true, nil
+			return
+		}
+		x.tags = append(x.tags, t)
 	}
 }
 
@@ -60,7 +91,11 @@ func (h *Hub) deliver(commit string, groups []*group) {
 func (h *Hub) deliverGroup(commit string, g *group) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if g.R {
+	switch {
+	case g.R && g.A:
+		h.checkEveryStreamLocked(liveseam.ThenReset)
+		return
+	case g.R:
 		h.checkTenantLocked(g.T, liveseam.ThenReset)
 		return
 	}
@@ -94,8 +129,8 @@ type hitSet struct {
 	order []string
 }
 
-// add records tag on addr when a stream here joined addr in the set's tenant.
-func (s *hitSet) add(addr, tag string, unkeyed bool) {
+// add records tags on addr when a stream here joined addr in the set's tenant.
+func (s *hitSet) add(addr string, tags []string, unkeyed bool) {
 	x := s.hits[addr]
 	if x == nil {
 		if _, joined := s.h.members[scope{s.tnt, addr}]; !joined {
@@ -105,7 +140,7 @@ func (s *hitSet) add(addr, tag string, unkeyed bool) {
 		s.hits[addr] = x
 		s.order = append(s.order, addr)
 	}
-	x.add(tag, unkeyed)
+	x.add(tags, unkeyed)
 }
 
 // hitsLocked gathers the plain bumps g's changes and wide entities owe the
@@ -118,7 +153,7 @@ func (h *Hub) hitsLocked(g *group) *hitSet {
 	for _, e := range g.W {
 		for _, src := range h.sourcesOf(e) {
 			for addr := range h.patterns[scope{g.T, src.ch.Pattern}] {
-				set.add(addr, "", true)
+				set.add(addr, nil, true)
 			}
 		}
 	}
@@ -130,18 +165,21 @@ func (h *Hub) hitsLocked(g *group) *hitSet {
 // change does not know, or more addresses than maxFanAddrs, matches
 // every address of the pattern joined here instead, and an unknown value
 // makes the bump unkeyed.
-func (h *Hub) resolveLocked(tnt string, c *wireChange, add func(addr, tag string, unkeyed bool)) {
-	tag := h.tag(tnt, c.E, c.I)
+func (h *Hub) resolveLocked(tnt string, c *wireChange, add addHit) {
+	tags := h.tags(tnt, c.E, c.I)
 	key := h.recordKey(c.E)
 	for _, src := range h.sourcesOf(c.E) {
 		known, unknown := knownValues(c, key, src.cols)
 		if n := fanCount(src.ch.params, known); n >= 0 && n <= maxFanAddrs && !unknown {
-			spellAddrs(src.ch, known, tag, add)
+			spellAddrs(src.ch, known, tags, add)
 			continue
 		}
-		h.matchJoinedLocked(tnt, src.ch, known, tag, unknown, add)
+		h.matchJoinedLocked(tnt, src.ch, known, tags, unknown, add)
 	}
 }
+
+// addHit records a change's record tags on one address it bumps.
+type addHit func(addr string, tags []string, unkeyed bool)
 
 // changeValues is the values change c names for col, its record id when
 // col is the record key and the change left it out; false when unknown.
@@ -153,8 +191,8 @@ func changeValues(c *wireChange, key, col string) ([]string, bool) {
 	return vals, ok
 }
 
-// knownValues is the non-empty values change c names for each param cols
-// maps, and whether some mapped column's value is unknown.
+// knownValues is the values change c names for each param cols maps, ""
+// included, and whether some mapped column's value is unknown.
 func knownValues(c *wireChange, key string, cols map[string]string) (map[string][]string, bool) {
 	known := map[string][]string{}
 	unknown := false
@@ -165,7 +203,7 @@ func knownValues(c *wireChange, key string, cols map[string]string) (map[string]
 			continue
 		}
 		for _, v := range vals {
-			if v != "" && !slices.Contains(known[param], v) {
+			if !slices.Contains(known[param], v) {
 				known[param] = append(known[param], v)
 			}
 		}
@@ -190,22 +228,22 @@ func fanCount(params []string, known map[string][]string) int {
 	return n
 }
 
-// spellAddrs adds every address of ch that known spells out, keyed by tag.
-func spellAddrs(ch *ChannelSpec, known map[string][]string, tag string, add func(addr, tag string, unkeyed bool)) {
+// spellAddrs adds every address of ch that known spells out, keyed by tags.
+func spellAddrs(ch *ChannelSpec, known map[string][]string, tags []string, add addHit) {
 	for _, p := range combos(ch.params, known) {
-		if addr, err := address(ch, p); err == nil {
-			add(addr, tag, false)
+		if addr, err := liveAddress(ch, p); err == nil {
+			add(addr, tags, false)
 		}
 	}
 }
 
 // matchJoinedLocked adds every address of ch joined here in tnt that
 // agrees with known.
-func (h *Hub) matchJoinedLocked(tnt string, ch *ChannelSpec, known map[string][]string, tag string, unknown bool, add func(addr, tag string, unkeyed bool)) {
+func (h *Hub) matchJoinedLocked(tnt string, ch *ChannelSpec, known map[string][]string, tags []string, unknown bool, add addHit) {
 	for addr := range h.patterns[scope{tnt, ch.Pattern}] {
 		p, ok := ch.match(addr)
 		if ok && matchesKnown(p, known) {
-			add(addr, tag, unknown)
+			add(addr, tags, unknown)
 		}
 	}
 }
@@ -316,6 +354,10 @@ func (h *Hub) checkTenantLocked(tnt string, then liveseam.Then) {
 func (h *Hub) checkEveryStream(then liveseam.Then) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.checkEveryStreamLocked(then)
+}
+
+func (h *Hub) checkEveryStreamLocked(then liveseam.Then) {
 	h.ticks.forget()
 	for s := range h.streams {
 		if s.admitting != nil {
