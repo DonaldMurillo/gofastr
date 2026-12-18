@@ -79,7 +79,7 @@ func TagInput(cfg TagInputConfig) render.HTML {
 
 var tagInputStyle = registry.RegisterStyle("ui-tag-input", tagInputCSS)
 
-func tagInputCSS(_ style.Theme) string {
+func tagInputCSS(theme style.Theme) string {
 	return `[data-cui-comp="ui-tag-input"] {
   display: grid;
   gap: var(--spacing-xs, 2px);
@@ -148,23 +148,18 @@ func tagInputCSS(_ style.Theme) string {
   color: var(--color-text, #09090B);
   background: color-mix(in oklab, var(--color-text, #09090B) 8%, transparent);
 }
+` + style.TextControlCSS(`[data-cui-comp="ui-tag-input"] .fui-tag-input__field`, theme) + `
 [data-cui-comp="ui-tag-input"] .fui-tag-input__field {
   flex: 1 1 8rem;
   min-inline-size: 0;
   border: 0;
   outline: 0;
   background: transparent;
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
   color: var(--color-text, #09090B);
   min-block-size: var(--ui-tag-input-field-min-height, 28px);
   padding: 0;
 }
 [data-cui-comp="ui-tag-input"] .fui-tag-input__field::placeholder { color: var(--color-text-subtle); }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) {
-  [data-cui-comp="ui-tag-input"] .fui-tag-input__field { font-size: var(--text-base, 1rem); }
-}
 [data-cui-comp="ui-tag-input"] .fui-tag-input__add {
   position: absolute;
   inset-inline-end: var(--spacing-sm, 4px);
