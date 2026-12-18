@@ -2,11 +2,9 @@ package livehub
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/island"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	"github.com/DonaldMurillo/gofastr/internal/streamtest"
 )
 
 // refreshed runs next as the user and in the tenant the two pointers
@@ -28,43 +27,6 @@ func refreshed(uid, tnt *atomic.Pointer[string], next http.Handler) http.Handler
 		ctx, _ = handler.RecheckPrincipal(ctx)
 		inTenant.ServeHTTP(w, r.WithContext(ctx))
 	})
-}
-
-// streamText is what a stream sent so far.
-type streamText struct {
-	mu    sync.Mutex
-	b     strings.Builder
-	ended bool
-}
-
-func readStream(body io.Reader) *streamText {
-	s := &streamText{}
-	go func() {
-		buf := make([]byte, 4096)
-		for {
-			n, err := body.Read(buf)
-			s.mu.Lock()
-			s.b.Write(buf[:n])
-			s.ended = err != nil
-			s.mu.Unlock()
-			if err != nil {
-				return
-			}
-		}
-	}()
-	return s
-}
-
-func (s *streamText) text() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
-
-func (s *streamText) done() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.ended
 }
 
 // A stream keeps the viewer and tenant it was admitted as. Once the
@@ -108,8 +70,8 @@ func streamAfterMove(t *testing.T, move string, each bool) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	got := readStream(resp.Body)
-	waitFor(t, "the ready frame", func() bool { return strings.Contains(got.text(), `{"ready":1,"denied":[]`) })
+	got := streamtest.Read(resp.Body)
+	waitFor(t, "the ready frame", func() bool { return strings.Contains(got.Text(), `{"ready":1,"denied":[]`) })
 	if move == "tenant" {
 		tnt.Store(&t2)
 	} else {
@@ -118,9 +80,9 @@ func streamAfterMove(t *testing.T, move string, each bool) {
 	for _, in := range []string{"t1", "t2"} {
 		h.Changed(inTenant(context.Background(), in), "issues", "9", map[string]any{"project_id": "7"})
 	}
-	leaked := func() bool { return strings.Contains(got.text(), `"b":[`) }
-	waitFor(t, "the stream to close or send a bump", func() bool { return got.done() || leaked() })
+	leaked := func() bool { return strings.Contains(got.Text(), `"b":[`) }
+	waitFor(t, "the stream to close or send a bump", func() bool { return got.Done() || leaked() })
 	if leaked() {
-		t.Fatalf("a live frame reached the stream after its %s moved:\n%s", move, got.text())
+		t.Fatalf("a live frame reached the stream after its %s moved:\n%s", move, got.Text())
 	}
 }
