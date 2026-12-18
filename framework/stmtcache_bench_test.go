@@ -94,6 +94,11 @@ func BenchmarkStmtCacheSQL(b *testing.B) {
 	ch := stmtBenchHandler(b, app)
 	ctx := benchContexts(b).authed
 	for _, op := range stmtBenchOps(b, ch) {
+		// A first call runs one-time probes (the dialect probe on update);
+		// record the statements of a call after it.
+		if err := op.run(ctx, ch, 0); err != nil {
+			b.Fatalf("%s: %v", op.name, err)
+		}
 		counter.Record()
 		if err := op.run(ctx, ch, 1); err != nil {
 			b.Fatalf("%s: %v", op.name, err)
