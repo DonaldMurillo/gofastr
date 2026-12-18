@@ -351,6 +351,8 @@ func writeScaffoldConfig(name, dbURL string, opts initOptions) {
 *.db-shm
 *.db-wal
 .env
+.env.*
+!.env.example
 bin/
 `
 	if err := writeGitignore(name, gitignoreContent); err != nil {
@@ -922,8 +924,8 @@ This project uses the [GoFastr](https://github.com/DonaldMurillo/gofastr) framew
 - **[DESIGN.md](DESIGN.md)**: app-owned product direction. Complete its user
   task, density, hierarchy, composition, and mobile decisions before choosing
   UI components.
-- **[.claude/skills/gofastr-host/SKILL.md](.claude/skills/gofastr-host/SKILL.md)**
-  : Auto-loaded skill that encodes the "reach for the battery first" rule and
+- **[.claude/skills/gofastr-host/SKILL.md](.claude/skills/gofastr-host/SKILL.md)**:
+  auto-loaded skill that encodes the "reach for the battery first" rule and
   the import paths you need.
 
 ## Run the app while you work
@@ -1053,26 +1055,30 @@ func addEntityGuidance(tmpl initTemplate) string {
   ~Scope: &entity.ScopeConfig{OwnerField: "user_id"}~ for per-user
   data). Auto-migrate creates the table at boot. Before a deploy, generate
   a versioned SQL migration from the Go declarations with
-  ~go run . migrate generate <name>~ (runs ~buildApp~ and battery ~Init~
-  hooks against ~DATABASE_URL~, so use a dev DB or pass ~--driver=sqlite~),
-  then embed ~migrations/*.sql~ from ~package main~ (beside the root
-  ~migrations/~ folder, never from ~package entities~), register them with
-  ~framework.WithMigrations~, and remove the starter inline v1 migration in
-  ~entities/entities.go~ so version numbers do not collide (see
-  ~gofastr docs migrations~ and ~gofastr docs entity-declarations~).
+  ~go run . migrate generate <name>~ (always run against a local/dev
+  ~DATABASE_URL~: ~buildApp~ and battery ~Init~ hooks still run against the
+  configured database), then embed ~migrations/*.sql~ from ~package main~
+  (beside the root ~migrations/~ folder, never from ~package entities~),
+  register them with ~framework.WithMigrations~, and remove the starter
+  inline v1 migration in ~entities/entities.go~ so version numbers do not
+  collide (see ~gofastr docs migrations~ and
+  ~gofastr docs entity-declarations~).
 `
 	const withoutEntities = `- **Add an entity**: import the SQLite driver
-  (~_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"~), open a database with
-  ~framework.WithDB(db)~ in ~main.go~, and declare entities with
-  ~fwApp.Entity("<table>", entity.EntityConfig{...})~. Entity CRUD requires a
-  signed-in session by default: wire ~battery/auth~ (and set
-  ~Scope: &entity.ScopeConfig{OwnerField: "user_id"}~ for per-user data), or
-  set ~Exposure: &entity.ExposureConfig{Public: true}~ for public data.
+  (~_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"~), preload ~.env~
+  with ~dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)~ before
+  reading ~DATABASE_URL~, pass the DSN through
+  ~runtimeIsolation.Database("sqlite3", dsn)~ before ~sql.Open~, attach the
+  database with ~framework.WithDB(db)~ in ~main.go~, and declare entities
+  with ~fwApp.Entity("<table>", entity.EntityConfig{...})~. Entity CRUD
+  requires a signed-in session by default: wire ~battery/auth~ (and set
+  ~Scope: &entity.ScopeConfig{OwnerField: "user_id"}~ for per-user data),
+  or set ~Exposure: &entity.ExposureConfig{Public: true}~ for public data.
   Auto-migrate creates the table at boot; generate versioned SQL migrations
-  from Go with ~go run . migrate generate <name>~ (against a dev DB or with
-  ~--driver=sqlite~) and embed ~migrations/*.sql~ from ~package main~ with
-  ~framework.WithMigrations(...)~ (see ~gofastr docs migrations~ and
-  ~gofastr docs entity-declarations~).
+  from Go with ~go run . migrate generate <name>~ (against a local/dev
+  ~DATABASE_URL~) and embed ~migrations/*.sql~ from ~package main~ with
+  ~framework.WithMigrations(...)~ (see ~gofastr docs migrations~,
+  ~gofastr docs dotenv~, and ~gofastr docs entity-declarations~).
 `
 	raw := withoutEntities
 	if tmpl.hasEntities() {

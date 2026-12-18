@@ -23,10 +23,10 @@ import (
 // `migrate --help` and a bad argument answer without one. framework.MainFunc
 // then serves the App buildApp returns. With `migrate` as the first argument
 // it applies the schema and exits; `migrate generate <name>` writes the next
-// SQL migration under migrations/ from the Go entity declarations (it runs
-// buildApp and battery Init hooks against DATABASE_URL unless you pass
-// --driver=sqlite or use a dev DB; see `gofastr docs migrations`). A build
-// error exits 1.
+// SQL migration under migrations/ from the Go entity declarations (run it
+// against a local/dev DATABASE_URL: buildApp and battery Init hooks still
+// run against the configured database; see `gofastr docs migrations`). A
+// build error exits 1.
 func main() {
 	framework.MainFunc(buildApp)
 }

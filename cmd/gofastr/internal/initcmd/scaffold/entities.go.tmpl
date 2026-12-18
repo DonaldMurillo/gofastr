@@ -27,9 +27,10 @@ func RegisterAll(app *framework.App) {
 		// like the REST routes, never a bypass.
 		//
 		// Secure by default: CRUD requires a signed-in session, which
-		// battery/auth (wired in main.go) issues at /login. For posts anyone
-		// can read and write, delete Scope above and add Public: true
-		// on Exposure (gofastr docs entity-declarations).
+		// battery/auth (wired in main.go) issues via POST /auth/login (the
+		// form lives at /login). For posts anyone can read and write, delete
+		// Scope above and add Public: true on Exposure
+		// (gofastr docs entity-declarations).
 		Exposure: &entity.ExposureConfig{CRUD: boolPtr(true), MCP: true},
 	})
 }
@@ -47,16 +48,17 @@ func RegisterAll(app *framework.App) {
 // declarations, run "go run . migrate generate <name>" (or
 // "./<app> migrate generate <name>" on a built binary; no gofastr.yml
 // needed). Because it runs buildApp and battery Init hooks (including
-// authMgr.Init), run it against a dev database or pass --driver=sqlite so
-// it does not touch a production DATABASE_URL. It writes the next numbered
-// file and a schema snapshot under migrations/ at the module root. Embed
-// them from package main, beside that folder (//go:embed migrations/*.sql
-// there: Go embed cannot reach ../migrations from package entities), and
-// register them with framework.WithMigrations(...) in main.go
-// (gofastr docs migrations). Then remove this inline v1 migration so version
-// numbers do not collide, and start from a fresh dev database or baseline an
-// one with "gofastr migrate force". Pass framework.WithoutAutoMigrate() in
-// production if every change should go through a file.
+// authMgr.Init) against DATABASE_URL, always run it against a local/dev
+// database rather than a production DATABASE_URL (--driver=sqlite alone
+// does not skip buildApp). It writes the next numbered file and a schema
+// snapshot under migrations/ at the module root. Embed them from package main,
+// beside that folder (//go:embed migrations/*.sql there: Go embed cannot reach
+// ../migrations from package entities), and register them with
+// framework.WithMigrations(...) in main.go (gofastr docs migrations). Then
+// remove this inline v1 migration so version numbers do not collide, and
+// start from a fresh dev database or baseline an existing one with
+// "gofastr migrate force". Pass framework.WithoutAutoMigrate() in production if
+// every change should go through a file.
 //
 // To rely on auto-migrate alone, delete this function and the
 // framework.WithMigrations(entities.RegisterMigrations) line in main.go.
