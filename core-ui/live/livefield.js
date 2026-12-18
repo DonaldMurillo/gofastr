@@ -100,7 +100,8 @@
       if (typeof html == 'string' && (s.c == null || newer(x.v, s.v) || eq && !newer(s.v, x.v))) {
         s.c = html;
         s.v = x.v;
-        s.err = false;
+        // A lost write's error stays: this version may be anyone's.
+        if (!s.lost) s.err = false;
         if (col != skip) paint(r, col);
       }
     }

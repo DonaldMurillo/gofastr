@@ -328,11 +328,11 @@ func TestRecheckIsBoundedAndRecovered(t *testing.T) {
 		d, ok := ctx.Deadline()
 		return ok && ctx.Err() == nil && time.Until(d) <= liveRecheckBound
 	}}
-	if !runRecheck(req, bounded, nil, false) {
+	if runRecheck(req, bounded, nil, false) != checkDone {
 		t.Fatal("the check ran without a live, bounded context")
 	}
 	panicky := &recheckConn{fn: func(context.Context) bool { panic("boom") }}
-	if runRecheck(context.Background(), panicky, nil, false) {
+	if runRecheck(context.Background(), panicky, nil, false) != checkFailed {
 		t.Fatal("a panicking check kept the stream")
 	}
 }

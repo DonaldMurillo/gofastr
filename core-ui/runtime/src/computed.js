@@ -62,7 +62,8 @@
       const vals = {};
       // A result derived from an untrusted value (one seeded from the
       // URL) is untrusted too, or the reducer would launder it into
-      // markup for an html-mode binding.
+      // markup for an html-mode binding. So is one over a slot a live
+      // feed on the page fills (G._fed), however its value got in.
       let untrusted = false;
       for (const d of deps) {
         // Reserved keys never key the vals object handed to the reducer:
@@ -70,7 +71,7 @@
         // isReservedSignalKey guard, spelled inline (demand module).
         if (d === '__proto__' || d === 'constructor' || d === 'prototype') continue;
         vals[d] = G.getSignal(d);
-        if (Object.prototype.hasOwnProperty.call(G._signals, d) && G._signals[d] && G._signals[d].untrusted) untrusted = true;
+        if ((Object.prototype.hasOwnProperty.call(G._signals, d) && G._signals[d] && G._signals[d].untrusted) || G._fed?.has(d)) untrusted = true;
       }
       let out;
       try { out = fn(vals); } catch (_) { return; } // a throwing reducer never breaks the page

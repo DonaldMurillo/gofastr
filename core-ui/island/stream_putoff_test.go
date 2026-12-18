@@ -1,0 +1,237 @@
+package island
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
+)
+
+// A reset check the join budget put off sends its reset frame at once.
+// Until a check of its addresses runs, bumps keep going out, naming no
+// record, and value patches wait; a second put-off keeps them waiting,
+// and the check that runs releases them without a second reset.
+func TestMailboxPutOffResetHoldsOnlyPatches(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a"))
+	patch := func(commit string) {
+		mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: commit, Prev: "1", Rev: "2", Patch: []byte(`{}`)})
+	}
+	mb.Check(nil, liveseam.ThenReset)
+	if c := mb.startCheck(); c == nil || !c.tick {
+		t.Fatalf("startCheck = %+v, want a budgeted check", c)
+	}
+	mb.checked(false)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"r":1}` {
+		t.Fatalf("drain after the put-off = %s, want the reset frame at once", got)
+	}
+	patch("p1")
+	bump(mb, "a", 1, "c1", "secret")
+	got := strings.Join(eventsOf(mb.drain()), "|")
+	if got != `live {"b":[{"k":"a","x":"c1"}]}` {
+		t.Fatalf("drain while the check waits = %s, want the bump alone, naming no record", got)
+	}
+	mb.retryCheck()
+	if c := mb.startCheck(); c == nil || !c.tick || c.then == liveseam.ThenReset {
+		t.Fatalf("startCheck after the retry = %+v, want the budgeted check without a second reset", c)
+	}
+	patch("p2")
+	bump(mb, "a", 1, "c2", "secret")
+	mb.checked(false)
+	got = strings.Join(eventsOf(mb.drain()), "|")
+	if got != `live {"b":[{"k":"a","x":"c2"}]}` {
+		t.Fatalf("drain after a second put-off = %s, want the bump alone, naming no record", got)
+	}
+	mb.retryCheck()
+	if mb.startCheck() == nil {
+		t.Fatal("the retried check did not start")
+	}
+	mb.checked(true)
+	got = strings.Join(eventsOf(mb.drain()), "|")
+	if strings.Contains(got, `{"r":1}`) || !strings.Contains(got, `"x":"p1"`) || !strings.Contains(got, `"x":"p2"`) {
+		t.Fatalf("drain after the check ran = %s, want both patches and no second reset", got)
+	}
+}
+
+// budgetConn is a stream's memberships on a replica whose join budget
+// has left joins for the first few checks only, as a share past its
+// bound does: every later budgeted check is put off.
+type budgetConn struct{ left *atomic.Int32 }
+
+func (c budgetConn) Recheck(_ context.Context, _ []string, tick bool) bool {
+	return !tick || c.left.Add(-1) >= 0
+}
+
+func (budgetConn) Close() {}
+
+func (budgetConn) AdmittedAs(context.Context) bool { return true }
+
+// More streams than the join budget has room for all get their reset
+// frame within a bound, with no retry in sight: a put-off check does not
+// freeze the page. Bumps reach every stream, and a value patch reaches
+// only a stream whose check ran.
+func TestEveryStreamGetsItsResetPastTheBudget(t *testing.T) {
+	const streams, share = 40, 8
+	m := NewManager()
+	m.recheckEvery, m.recheckSoon = time.Hour, time.Hour
+	left := &atomic.Int32{}
+	left.Store(share)
+	mbs := make(chan liveseam.Mailbox, streams)
+	isl, _ := liveseam.IslandsOf(m)
+	isl.SetLiveHooks(&liveseam.Hooks{Admit: func(_ context.Context, _ url.Values, mb liveseam.Mailbox) (liveseam.Conn, string) {
+		mb.Join(map[string]uint64{"a": 1})
+		mbs <- mb
+		return budgetConn{left}, `{"ready":1,"denied":[],"skipped":[]}`
+	}})
+	server := httptest.NewServer(http.HandlerFunc(m.ServeSSE))
+	t.Cleanup(server.Close)
+	logs := make([]*sseLog, streams)
+	for i := range logs {
+		resp, cancel := openStream(t, server.URL+"?session=s"+strconv.Itoa(i))
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		t.Cleanup(cancel)
+		logs[i] = collectSSE(resp.Body)
+	}
+	every := func(frame string) func() bool {
+		return func() bool {
+			for _, l := range logs {
+				if !l.has(frame) {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	waitFor(t, 5*time.Second, "every ready frame", every(`"ready":1`))
+	all := make([]liveseam.Mailbox, streams)
+	for i := range all {
+		all[i] = <-mbs
+		all[i].Check(nil, liveseam.ThenReset)
+	}
+	waitFor(t, 2*time.Second, "every stream's reset frame", every(`{"r":1}`))
+	for _, mb := range all {
+		mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "p1", Prev: "1", Rev: "2", Patch: []byte(`{}`)})
+		mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "c1", Tags: []string{"t"}})
+	}
+	waitFor(t, 2*time.Second, "every stream's bump", every(`"x":"c1"`))
+	patched := 0
+	for _, l := range logs {
+		if l.has(`"x":"p1"`) {
+			patched++
+		}
+	}
+	if patched > share {
+		t.Fatalf("%d streams got a value patch, want at most the %d whose check ran", patched, share)
+	}
+}
+
+// panicConn is a Conn whose Recheck panics.
+type panicConn struct{ scriptedConn }
+
+func (*panicConn) Recheck(context.Context, []string, bool) bool { panic("join blew up") }
+
+// A panicking recheck closes the stream without sending the work it
+// held: it is neither a check that ran nor one the budget put off.
+func TestRecheckPanicClosesWithoutHeldWork(t *testing.T) {
+	m := NewManager()
+	log, mb := serveJoined(t, m, &panicConn{})
+	mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "held", Tags: []string{"t"}, Check: true})
+	waitFor(t, 2*time.Second, "the stream to close", func() bool {
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		return log.ended
+	})
+	if log.has(`"held"`) {
+		t.Fatal("the bump the panicking check held went out")
+	}
+}
+
+// Two tenants whose users share an id never share an admission bucket:
+// the signed-in client key names the tenant. An anonymous address keeps
+// one key across tenants, so naming another tenant does not buy an
+// address a second bucket.
+func TestTenantsWithOneUserIDDoNotShareTheAdmissionRate(t *testing.T) {
+	m := NewManager()
+	isl, _ := liveseam.IslandsOf(m)
+	var mu sync.Mutex
+	charged := map[string]bool{}
+	isl.SetLiveHooks(&liveseam.Hooks{Limit: func(client string, _ url.Values) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if charged[client] {
+			return errors.New("past the rate")
+		}
+		charged[client] = true
+		return nil
+	}})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		r = r.WithContext(handler.SetTenantID(r.Context(), q.Get("tenant")))
+		m.ServeSSEWithPresence(w, r, PresenceIdentity{UserID: q.Get("user")}, PresenceTopics{})
+	}))
+	t.Cleanup(server.Close)
+	status := func(session, tnt, user string) int {
+		resp, cancel := openStream(t, server.URL+"?session="+session+"&tenant="+tnt+"&user="+user)
+		t.Cleanup(cancel)
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := status("s1", "t1", "1"); got != http.StatusOK {
+		t.Fatalf("tenant t1's user 1: status %d, want 200", got)
+	}
+	if got := status("s2", "t2", "1"); got != http.StatusOK {
+		t.Fatalf("tenant t2's user 1: status %d, want 200; it shared t1's bucket", got)
+	}
+	if got := status("s3", "t1", "1"); got != http.StatusTooManyRequests {
+		t.Fatalf("tenant t1's user 1 again: status %d, want 429 from its own bucket", got)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/__gofastr/sse?session=s", nil)
+	anonA := m.ClientKey(r.WithContext(handler.SetTenantID(r.Context(), "t1")), PresenceIdentity{})
+	anonB := m.ClientKey(r.WithContext(handler.SetTenantID(r.Context(), "t2")), PresenceIdentity{})
+	if anonA != anonB {
+		t.Fatalf("one address in two tenants has keys %q and %q, want one", anonA, anonB)
+	}
+}
+
+// A stream whose tenant moved after it connected closes before its next
+// frame: its seat and join rate count under the old tenant's key.
+func TestStreamClosesWhenItsTenantMoves(t *testing.T) {
+	m := NewManager()
+	var tnt atomic.Value
+	tnt.Store("t1")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := handler.SetTenantID(r.Context(), "t1")
+		ctx = handler.AddPrincipalCheck(ctx, func(c context.Context) (context.Context, bool) {
+			return handler.SetTenantID(c, tnt.Load().(string)), true
+		})
+		m.ServeSSEWithPresence(w, r.WithContext(ctx), PresenceIdentity{UserID: "u1"}, PresenceTopics{})
+	}))
+	t.Cleanup(server.Close)
+	resp, cancel := openStream(t, server.URL+"?session=s1")
+	t.Cleanup(cancel)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	log := collectSSE(resp.Body)
+	waitForStreams(t, m, "s1", 1)
+	m.PushUpdate(IslandUpdate{IslandID: "i", HTML: "before"}, "s1")
+	waitFor(t, 2*time.Second, "the first update", func() bool { return log.has("before") })
+	tnt.Store("t2")
+	m.PushUpdate(IslandUpdate{IslandID: "i", HTML: "after"}, "s1")
+	waitFor(t, 2*time.Second, "the stream to close", func() bool {
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		return log.ended
+	})
+	if log.has("after") {
+		t.Fatal("a stream sent a frame after its tenant moved")
+	}
+}
