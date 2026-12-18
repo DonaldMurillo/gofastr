@@ -168,7 +168,7 @@ Changing an entity's `PrimaryKey` (for example moving a join table from `id` to 
 
 ### Generating programmatically (custom options)
 
-`framework.Main` and `framework.MainFunc` handle `migrate generate <name>` (`--migrations`, `--snapshot`, `--driver`/`--db`, `--group`) directly with no extra code in `main.go`. If you need custom options or a custom subcommand layout, call `migrate.GenerateMigrationFile` directly using the same snapshot format and diff engine:
+`framework.Main` and `framework.MainFunc` handle `migrate generate <name>` (`--migrations`, `--snapshot`, `--driver`/`--db`, `--group`) directly with no extra code in `main.go`, sharing `migrate.GenerateMigrationReport`, `migrate.ParseDialect`, and `migrate.DestructiveDrops` with `gofastr migrate generate` (including destructive `DROP TABLE`/`DROP COLUMN` warnings and no-`Down` irreversibility notices). If you need custom options or a custom subcommand layout, call `migrate.GenerateMigrationFile` (or `migrate.GenerateMigrationReport` for the `MigrationReport` drops/reversibility summary) directly using the same snapshot format and diff engine:
 
 <!-- gofastr:compile
 import "fmt"

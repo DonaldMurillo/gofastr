@@ -384,6 +384,82 @@ func TestMainMigrateGenerateFromOwnedGo(t *testing.T) {
 	}
 }
 
+type schemaDeclaringPlugin struct{}
+
+func (schemaDeclaringPlugin) Name() string { return "schema-declaring" }
+
+func (schemaDeclaringPlugin) Init(app *App) error {
+	app.Table(Table{
+		Name: "plugin_audit",
+		Columns: []Column{
+			{Name: "id", Type: schema.UUID, PrimaryKey: true},
+			{Name: "event", Type: schema.String, NotNull: true},
+		},
+	})
+	return nil
+}
+
+func TestMainMigrateGenerateIncludesPluginSchema(t *testing.T) {
+	dir := t.TempDir()
+	hooked := false
+	app := generateTestApp(&hooked)
+	app.RegisterPlugin(schemaDeclaringPlugin{})
+	var stdout, stderr bytes.Buffer
+	argv := []string{"app", "migrate", "generate", "init", "--driver=sqlite", "--migrations=" + dir}
+	if code := runMain(app, argv, "", &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	files := sqlFiles(t, dir)
+	if len(files) != 1 {
+		t.Fatalf("migration files %v, want one", files)
+	}
+	body, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "plugin_audit") {
+		t.Fatalf("plugin-declared table missing from migration:\n%s", body)
+	}
+}
+
+func TestMainMigrateGenerateWarnsOnDropsAndNoDown(t *testing.T) {
+	dir := t.TempDir()
+	makeApp := func(withExtras bool) *App {
+		app := NewApp(WithoutDefaultMiddleware())
+		fields := []schema.Field{{Name: "title", Type: schema.String}}
+		if withExtras {
+			fields = append(fields, schema.Field{Name: "slug", Type: schema.String, Unique: true})
+			app.Entity("tags", entity.EntityConfig{
+				Fields: []schema.Field{{Name: "label", Type: schema.String}},
+			})
+		}
+		app.Entity("posts", entity.EntityConfig{Fields: fields})
+		return app
+	}
+
+	var stdout, stderr bytes.Buffer
+	argv1 := []string{"app", "migrate", "generate", "init", "--driver=sqlite", "--migrations=" + dir}
+	if code := runMain(makeApp(true), argv1, "", &stdout, &stderr); code != 0 {
+		t.Fatalf("v1 exit %d, stderr %q", code, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("additive reversible v1 wrote to stderr: %q", stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	argv2 := []string{"app", "migrate", "generate", "trim", "--driver=sqlite", "--migrations=" + dir}
+	if code := runMain(makeApp(false), argv2, "", &stdout, &stderr); code != 0 {
+		t.Fatalf("v2 exit %d, stderr %q", code, stderr.String())
+	}
+	warn := stderr.String()
+	for _, want := range []string{"DROP TABLE tags", "DROP COLUMN posts.slug", "no Down section"} {
+		if !strings.Contains(warn, want) {
+			t.Fatalf("stderr missing %q:\n%s", want, warn)
+		}
+	}
+}
+
 // signalOnInitPlugin sends a signal from its Init and stays in Init a
 // while after the stop lands, with inInit set, so a teardown that runs
 // under it is seen.

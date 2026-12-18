@@ -457,15 +457,22 @@ func TestHTML2MD_TableCellCodeBlock(t *testing.T) {
 // <text>; keeping both and stripping the tags read "Open: 4" + "4" + "Open"
 // as "Open: 44Open", a value ten times too large.
 func TestHTML2MDChartTitlesDropped(t *testing.T) {
-	got := htmlToMarkdown(`<figure><svg viewBox="0 0 10 10">` +
+	chart := `<figure><svg viewBox="0 0 10 10">` +
 		`<rect><title>Open: 4</title></rect><text>4</text><text><tspan>Open</tspan></text>` +
 		`<rect><title>In progress: 2</title></rect><text>2</text><text><tspan>In</tspan><tspan>progress</tspan></text>` +
-		`</svg></figure>`)
+		`</svg></figure>`
+	got := htmlToMarkdown(chart)
 	if got != "4 Open 2 In progress" {
 		t.Errorf("chart markdown = %q, want %q", got, "4 Open 2 In progress")
 	}
-	if icon := htmlToMarkdown(`<p>Close<svg><title>Close dialog</title><path d="M0 0"/></svg></p>`); !strings.Contains(icon, "Close dialog") {
-		t.Errorf("an svg with no <text> lost its title: %q", icon)
+	// Chart and icon in the same document: dropChartTitles must inspect each
+	// <svg> on its own rather than stripping every <title> once <text> appears.
+	mixed := htmlToMarkdown(chart + `<p>Close<svg><title>Close dialog</title><path d="M0 0"/></svg></p>`)
+	if !strings.Contains(mixed, "Close dialog") {
+		t.Errorf("icon <title> dropped when a chart <svg> with <text> shares the page: %q", mixed)
+	}
+	if strings.Contains(mixed, "Open: 4") {
+		t.Errorf("chart <title> leaked alongside icon <svg>: %q", mixed)
 	}
 }
 

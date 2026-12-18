@@ -215,7 +215,7 @@ func (g *generateArgs) setFlag(arg string) string {
 	case "snapshot":
 		g.snapshotPath = value
 	case "driver", "db":
-		dialect, ok := parseDialectFlag(value)
+		dialect, ok := migrate.ParseDialect(value)
 		if !ok {
 			return fmt.Sprintf("--%s=%q: want sqlite or postgres", key, value)
 		}
@@ -231,17 +231,6 @@ func (g *generateArgs) setFlag(arg string) string {
 
 // generateFlags are the flag names "migrate generate" accepts.
 var generateFlags = []string{"migrations", "snapshot", "driver", "db", "group"}
-
-// parseDialectFlag returns the dialect a --driver value names, in any case.
-func parseDialectFlag(value string) (migrate.Dialect, bool) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "sqlite", "sqlite3":
-		return migrate.DialectSQLite, true
-	case "postgres", "postgresql", "pgx":
-		return migrate.DialectPostgres, true
-	}
-	return "", false
-}
 
 func runMain(app *App, argv []string, addr string, stdout, stderr io.Writer) int {
 	cmd, code, done := parseMain(argv, stdout, stderr)
@@ -346,47 +335,54 @@ func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (co
 	if !app.Config.DisableSignalHandling {
 		defer app.shutdownOnSignal()()
 	}
-	path, err := app.generateMigration(cmd.gen)
+	rep, err := app.generateMigration(cmd.gen)
 	if err != nil {
 		return fail(err)
 	}
-	if path == "" {
+	if rep.Path == "" {
 		fmt.Fprintf(stdout, "%s migrate generate: schema is up to date\n", cmd.name)
 		return 0
 	}
-	fmt.Fprintf(stdout, "%s migrate generate: generated %s\n", cmd.name, path)
+	fmt.Fprintf(stdout, "%s migrate generate: generated %s\n", cmd.name, rep.Path)
+	if len(rep.Drops) > 0 {
+		fmt.Fprintf(stderr, "%s migrate generate: warning: destructive: migrate up will run %s\n", cmd.name, strings.Join(rep.Drops, ", "))
+		fmt.Fprintf(stderr, "%s migrate generate: review data-copy and rename steps: a drop can lose data, and Down restores the shape, not deleted data; declare Renames on the entity instead of dropping and re-adding\n", cmd.name)
+	}
+	if !rep.Reversible {
+		fmt.Fprintf(stderr, "%s migrate generate: note: this migration has no Down section (no safe inverse): it is not reversible\n", cmd.name)
+	}
 	return 0
 }
 
 // generateMigration resolves the dialect, initializes the plugins and
 // writes the migration file, refusing to go on once a stop was requested.
-func (a *App) generateMigration(g generateArgs) (string, error) {
+func (a *App) generateMigration(g generateArgs) (migrate.MigrationReport, error) {
 	dialect, err := a.generateDialect(g)
 	if err != nil {
-		return "", err
+		return migrate.MigrationReport{}, err
 	}
 	if err := a.InitPlugins(); err != nil {
-		return "", fmt.Errorf("init plugins: %w", err)
+		return migrate.MigrationReport{}, fmt.Errorf("init plugins: %w", err)
 	}
 	if a.stopRequestedNow() {
-		return "", errStoppedBeforeWritten
+		return migrate.MigrationReport{}, errStoppedBeforeWritten
 	}
-	path, err := migrate.GenerateMigrationFile(a.MigrationPlan(), g.name, migrate.MigrationFileOptions{
+	rep, err := migrate.GenerateMigrationReport(a.MigrationPlan(), g.name, migrate.MigrationFileOptions{
 		MigrationsDir: g.migrationsDir,
 		SnapshotPath:  g.snapshotPath,
 		Dialect:       dialect,
 		Group:         g.group,
 	})
 	if err != nil {
-		return "", err
+		return migrate.MigrationReport{}, err
 	}
 	if a.stopRequestedNow() {
-		if path == "" {
-			return "", errStoppedBeforeWritten
+		if rep.Path == "" {
+			return migrate.MigrationReport{}, errStoppedBeforeWritten
 		}
-		return "", fmt.Errorf("stopped while the migration was written to %q", path)
+		return migrate.MigrationReport{}, fmt.Errorf("stopped while the migration was written to %q", rep.Path)
 	}
-	return path, nil
+	return rep, nil
 }
 
 // generateDialect is the --driver dialect, else the app database's.

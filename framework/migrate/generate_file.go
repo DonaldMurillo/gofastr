@@ -33,100 +33,137 @@ type MigrationFileOptions struct {
 // last committed migration already holds this delta and only the snapshot
 // was repaired. An invalid opts.Group is refused before anything is written.
 func GenerateMigrationFile(plan Plan, name string, opts MigrationFileOptions) (string, error) {
-	if opts.Group != "" {
-		if err := coremig.ValidateGroupName(opts.Group); err != nil {
-			return "", err
-		}
-	}
+	rep, err := GenerateMigrationReport(plan, name, opts)
+	return rep.Path, err
+}
 
-	snapPath := opts.SnapshotPath
-	if snapPath == "" {
-		snapPath = filepath.Join(opts.MigrationsDir, "schema.snapshot.json")
+// GenerateMigrationReport writes the next versioned migration file like
+// GenerateMigrationFile and reports its path, destructive drops and whether
+// it includes a Down section.
+func GenerateMigrationReport(plan Plan, name string, opts MigrationFileOptions) (MigrationReport, error) {
+	if err := validateMigrationGroup(opts.Group); err != nil {
+		return MigrationReport{}, err
 	}
-
+	snapPath := resolveSnapshotPath(opts)
 	prev, err := LoadSnapshot(snapPath)
 	if err != nil {
-		return "", fmt.Errorf("read snapshot %s: %w", snapPath, err)
+		return MigrationReport{}, fmt.Errorf("read snapshot %s: %w", snapPath, err)
 	}
-
 	up, down, next, err := GeneratePlan(plan, prev, opts.Dialect)
 	if err != nil {
-		return "", fmt.Errorf("generate: %w", err)
+		return MigrationReport{}, fmt.Errorf("generate: %w", err)
 	}
 	if up == "" {
-		return "", nil // schema is up to date
+		return MigrationReport{}, nil // schema is up to date
 	}
-
 	if err := os.MkdirAll(opts.MigrationsDir, 0o755); err != nil {
-		return "", fmt.Errorf("create %s: %w", opts.MigrationsDir, err)
+		return MigrationReport{}, fmt.Errorf("create %s: %w", opts.MigrationsDir, err)
 	}
-
-	if lastUp, lastDown, ok := lastCommittedSections(opts.MigrationsDir); ok &&
-		strings.TrimSpace(lastUp) == strings.TrimSpace(up) &&
-		strings.TrimSpace(lastDown) == strings.TrimSpace(down) {
-		if err := atomicfile.SyncDir(opts.MigrationsDir); err != nil {
-			return "", fmt.Errorf("sync migrations before snapshot repair: %w", err)
-		}
-		if err := SaveSnapshot(snapPath, next); err != nil {
-			return "", fmt.Errorf("snapshot repair failed (migration already committed): %w", err)
-		}
-		return "", nil
+	if repaired, err := reconcileLastCommitted(opts.MigrationsDir, snapPath, up, down, next); err != nil || repaired {
+		return MigrationReport{}, err
 	}
 
 	version := nextMigrationVersion(opts.MigrationsDir)
 	slug := sanitizeMigrationName(name)
 	filename := fmt.Sprintf("%04d_%s.sql", version, slug)
 	path := filepath.Join(opts.MigrationsDir, filename)
-	content, err := RenderMigrationFileChecked(version, slug, up, down)
+	content, err := renderMigrationContent(version, slug, up, down, opts.Group)
 	if err != nil {
-		return "", err
+		return MigrationReport{}, err
 	}
 	if afterVersionScan != nil {
 		afterVersionScan(opts.MigrationsDir, filename)
 	}
-	if opts.Group != "" {
-		stamped := strings.Replace(content, "-- +migrate Up\n",
-			"-- +migrate Group "+opts.Group+"\n-- +migrate Up\n", 1)
-		if stamped == content {
-			return "", fmt.Errorf("could not stamp group %q: no -- +migrate Up directive in the rendered migration", opts.Group)
-		}
-		content = stamped
+	if err := writeMigrationFile(opts.MigrationsDir, filename, path, content); err != nil {
+		return MigrationReport{}, err
 	}
-	root, oerr := os.OpenRoot(opts.MigrationsDir)
+	if err := SaveSnapshot(snapPath, next); err != nil {
+		return MigrationReport{}, fmt.Errorf("snapshot update failed (migration written): %w", err)
+	}
+	return MigrationReport{
+		Path:       path,
+		Drops:      DestructiveDrops(content),
+		Reversible: strings.TrimSpace(down) != "",
+	}, nil
+}
+
+func validateMigrationGroup(group string) error {
+	if group == "" {
+		return nil
+	}
+	return coremig.ValidateGroupName(group)
+}
+
+func resolveSnapshotPath(opts MigrationFileOptions) string {
+	if opts.SnapshotPath != "" {
+		return opts.SnapshotPath
+	}
+	return filepath.Join(opts.MigrationsDir, "schema.snapshot.json")
+}
+
+func reconcileLastCommitted(dir, snapPath, up, down string, next SchemaSnapshot) (bool, error) {
+	lastUp, lastDown, ok := lastCommittedSections(dir)
+	if !ok || strings.TrimSpace(lastUp) != strings.TrimSpace(up) || strings.TrimSpace(lastDown) != strings.TrimSpace(down) {
+		return false, nil
+	}
+	if err := atomicfile.SyncDir(dir); err != nil {
+		return false, fmt.Errorf("sync migrations before snapshot repair: %w", err)
+	}
+	if err := SaveSnapshot(snapPath, next); err != nil {
+		return false, fmt.Errorf("snapshot repair failed (migration already committed): %w", err)
+	}
+	return true, nil
+}
+
+func renderMigrationContent(version uint64, slug, up, down, group string) (string, error) {
+	content, err := RenderMigrationFileChecked(version, slug, up, down)
+	if err != nil {
+		return "", err
+	}
+	if group == "" {
+		return content, nil
+	}
+	stamped := strings.Replace(content, "-- +migrate Up\n",
+		"-- +migrate Group "+group+"\n-- +migrate Up\n", 1)
+	if stamped == content {
+		return "", fmt.Errorf("could not stamp group %q: no -- +migrate Up directive in the rendered migration", group)
+	}
+	return stamped, nil
+}
+
+func writeMigrationFile(dir, filename, path, content string) error {
+	root, oerr := os.OpenRoot(dir)
 	if oerr != nil {
-		return "", fmt.Errorf("open %s: %w", opts.MigrationsDir, oerr)
+		return fmt.Errorf("open %s: %w", dir, oerr)
 	}
 	defer root.Close()
 	temporary := ".gofastr-migration-" + rand.Text() + ".tmp"
 	w, werr := root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if werr != nil {
-		return "", fmt.Errorf("write %s: %w", path, werr)
+		return fmt.Errorf("write %s: %w", path, werr)
 	}
 	defer root.Remove(temporary)
 	if _, werr = w.Write([]byte(content)); werr != nil {
 		w.Close()
-		return "", fmt.Errorf("write %s: %w", path, werr)
+		return fmt.Errorf("write %s: %w", path, werr)
 	}
 	if werr = w.Sync(); werr != nil {
 		w.Close()
-		return "", fmt.Errorf("sync %s: %w", path, werr)
+		return fmt.Errorf("sync %s: %w", path, werr)
 	}
 	if werr = w.Close(); werr != nil {
-		return "", fmt.Errorf("write %s: %w", path, werr)
+		return fmt.Errorf("write %s: %w", path, werr)
 	}
 	if err := root.Link(temporary, filename); err != nil {
-		return "", fmt.Errorf("publish %s: %w", path, err)
+		return fmt.Errorf("publish %s: %w", path, err)
 	}
 	if err := root.Remove(temporary); err != nil {
-		return "", fmt.Errorf("remove migration temporary file: %w", err)
+		return fmt.Errorf("remove migration temporary file: %w", err)
 	}
-	if err := atomicfile.SyncDir(opts.MigrationsDir); err != nil {
-		return "", fmt.Errorf("sync migrations before snapshot update: %w", err)
+	if err := atomicfile.SyncDir(dir); err != nil {
+		return fmt.Errorf("sync migrations before snapshot update: %w", err)
 	}
-	if err := SaveSnapshot(snapPath, next); err != nil {
-		return "", fmt.Errorf("snapshot update failed (migration written): %w", err)
-	}
-	return path, nil
+	return nil
 }
 
 // afterVersionScan is a test seam run between choosing the filename and
