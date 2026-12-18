@@ -545,12 +545,15 @@ POST /__gofastr/live
 - A region whose join denies, whose descriptor fails to verify, or whose
   render answers not-found, 401 or 403, goes in `gone` with no html. The
   page empties it and keeps its element.
-- `recs` must name entities with a registered field and ids that are
+- `recs` names entities with a registered field and ids that are
   non-empty, at most 256 bytes, free of control characters and a value of
   the entity's key (canonical decimal for an integer key, a UUID for a
-  UUID key), or the sync answers 400 before it reads anything. More than
-  1000 ids of one entity (one IN list) answer 413. A held record the
-  viewer cannot read, or that no longer exists, goes in `lost`.
+  UUID key). Any other entity or id goes in `lost` unread, as does a held
+  record the viewer cannot read or that no longer exists, so the answer
+  does not tell which entities exist or what their keys look like. More
+  than 1000 ids of one entity (one IN list) answer 413.
+- Each region renders once per sync for one name and params, however
+  many entries list it.
 - `values` names channel addresses. Each comes back read as the viewer's
   audience, or in `denied`.
 - A region whose render returns an error while the page renders comes
@@ -559,6 +562,8 @@ POST /__gofastr/live
 - The descriptor binds the viewer's user id and tenant. A descriptor
   rendered for one user verifies for no other.
 - A caller that hung up answers 499 and logs nothing.
+- A sync gets 5 seconds for its joins, renders and reads. Past that it
+  answers 503 and the browser module retries it later.
 
 ### Receipts
 
@@ -566,8 +571,10 @@ Every same-origin write the runtime sends carries
 `X-Gofastr-Live-Want`, the page's addresses in the `j` encoding. The
 answer carries `X-Gofastr-Live-Changes`: the bumps the write's own
 commits made on those addresses, `{"b":[...]}` in the frame's shape,
-filtered by the writer's joins and with value patches read as the
-writer's audience. The page applies them before the stream delivers the
+with value patches read as the writer's audience. Every entry passes the
+writer's join, run after the commit, so a writer never learns of a bump,
+record tag or commit on an address its join refuses, one its own write
+just revoked included. The page applies them before the stream delivers the
 same commit, and remembers the last 1024 effects for 60 seconds, an
 effect being a commit's bump of one address or its patch to one revision
 there, so each effect applies once whichever path brings it first. A writer whose
@@ -640,6 +647,8 @@ your user.
 |---|---|---|
 | Addresses one stream joins | 64, each at most 256 bytes, `j` at most 4 KiB | The browser module joins the first 64 that fit and lists the rest as skipped; the server refuses a `j` past the bounds before the stream takes a seat. |
 | Join time at admission | 2 seconds | The addresses still waiting are denied. |
+| Join time for one receipt | 2 seconds, at most 64 joins, one per address the write's commits hit | The entries still waiting are left out. |
+| Time one sync takes | 5 seconds | The server answers 503 and the browser module syncs again later. |
 | Background rechecks | Per replica per minute, 256 joins per tenant, of them 128 per signed-in user and 64 for all anonymous streams; 256 tenants and 4096 users with a share of their own | The rest wait, and the streams that waited go first the next minute. Past the table bounds, the remaining tenants share one more share, and so do the remaining users. |
 | Joins named by one client's stream requests | 2048 at once, refilled at 256 a second, per client (the signed-in user, else the address); 4096 clients with a rate of their own | The stream answers 429 before it takes a seat, and the page reconnects later. Past 4096 clients the rest share one rate. |
 | Regions in one sync | 256 | The browser module sends the rest in the next sync; the server answers 413. |
@@ -743,6 +752,32 @@ The join is the one gate. A stream, a region render, a sync and a write's
 receipt each run it as the viewer before they hand over anything about an
 address. A refused address, an unknown one and one whose join failed look
 the same on the wire.
+
+The answers look the same, but the time they take does not. An address
+that matches no channel pattern is refused without a join, while one that
+matches runs its join, which usually reads the database. So a caller who
+times many stream or sync requests can learn which channel patterns
+exist. A value address on a channel without `Values` is refused just as
+fast, and a held record of an entity no field renders is answered `lost`
+with no read. Keep secrets out of channel patterns and entity names, and
+put a [rate limit](rate-limit.md) in front of `/__gofastr/sse` and
+`/__gofastr/live` if this probing matters to you.
+
+The sync answers `lost`, not an error, for a held record of an unknown
+entity or with an id the entity's key cannot hold, so its status says
+nothing about your schema. The mutation endpoint answers 404 for a name
+no mutation has and 400 or 415 for a bad request to one that exists.
+Mutation names are not secret: every page that renders an `Option` puts
+its name in the button's `formaction`.
+
+A write's receipt runs the writer's join after the commit, once for each
+address the write's commits hit, at most 64 joins in 2 seconds. A writer
+whose join refuses an address gets no entry for it, so a write cannot be
+used to probe which records sit on channels the writer cannot join.
+
+One sync renders each region once for one name and params, and stops
+after 5 seconds, so a body that lists one region 256 times costs one
+render.
 
 A stream's admission stops running joins once its 2 seconds are up or
 the client hangs up. Before a stream takes a seat, the addresses it asks

@@ -104,10 +104,10 @@ type receiptEntry struct {
 
 // ReceiptHeader is the ChangesHeader value of rc as the viewer on ctx,
 // after the request's commits: "" when they bumped nothing the page
-// follows, a reset past MaxReceipt or when a commit passed a bound. A
-// change or Notify on a wanted address goes in without a policy call;
-// a NotifyTo goes in only when the viewer's audience is one it names,
-// and a Send only when the viewer is admitted.
+// follows, a reset past MaxReceipt or when a commit passed a bound. An
+// entry goes in only when the viewer's join, run after the commit, admits
+// its address; a NotifyTo also needs the viewer's audience to be one it
+// names. The joins share one admitDeadline.
 func (h *Hub) ReceiptHeader(ctx context.Context, rc *Receipt) string {
 	rc.mu.Lock()
 	commits, over := rc.commits, rc.over
@@ -118,6 +118,8 @@ func (h *Hub) ReceiptHeader(ctx context.Context, rc *Receipt) string {
 	if len(commits) == 0 {
 		return ""
 	}
+	ctx, cancel := context.WithTimeout(ctx, admitDeadline)
+	defer cancel()
 	auds := &receiptAudiences{h: h, ctx: ctx, auds: map[string]string{}}
 	var out []any
 	for _, c := range commits {
@@ -132,20 +134,25 @@ func (h *Hub) ReceiptHeader(ctx context.Context, rc *Receipt) string {
 }
 
 // receiptAudiences runs the viewer's join at most once per wanted address
-// of one receipt and keeps the audience it returned.
+// of one receipt, and on at most MaxJoin addresses, and keeps the audience
+// it returned.
 type receiptAudiences struct {
 	h    *Hub
 	ctx  context.Context
 	auds map[string]string
 }
 
-// of is the viewer's audience on w, "" when the join denies it.
+// of is the viewer's audience on w, "" when the join denies it, the
+// deadline passed or the receipt already ran MaxJoin joins.
 func (a *receiptAudiences) of(w receiptWant) string {
-	aud, ok := a.auds[w.addr]
-	if !ok {
-		aud = a.h.join(a.ctx, w.ch, w.p)
-		a.auds[w.addr] = aud
+	if aud, ok := a.auds[w.addr]; ok {
+		return aud
 	}
+	if len(a.auds) >= MaxJoin || a.ctx.Err() != nil {
+		return ""
+	}
+	aud := a.h.join(a.ctx, w.ch, w.p)
+	a.auds[w.addr] = aud
 	return aud
 }
 
@@ -157,7 +164,7 @@ type receiptWant struct {
 }
 
 // receiptGroup appends to out the entries group g of commit owes each
-// address rc wants.
+// address rc wants. The join runs only for an address g hit.
 func (h *Hub) receiptGroup(out []any, rc *Receipt, auds *receiptAudiences, commit string, g *group) []any {
 	for _, addr := range rc.want {
 		ch, p, ok := h.channelFor(addr)
@@ -167,7 +174,7 @@ func (h *Hub) receiptGroup(out []any, rc *Receipt, auds *receiptAudiences, commi
 		w := receiptWant{addr, ch, p}
 		x := h.receiptHit(rc.tenant, ch, p, g)
 		out, x = auds.bumps(out, x, w, commit, g)
-		if x != nil {
+		if x != nil && auds.of(w) != "" {
 			e := receiptEntry{K: addr, X: commit}
 			if !x.unkeyed {
 				e.R = x.tags
@@ -180,7 +187,7 @@ func (h *Hub) receiptGroup(out []any, rc *Receipt, auds *receiptAudiences, commi
 
 // bumps applies g's explicit bumps on w: a value patch goes into out when
 // the viewer is admitted, a NotifyTo naming the viewer's audience or a
-// Notify makes x unkeyed.
+// Notify makes x unkeyed, which receiptGroup then gates on the join.
 func (a *receiptAudiences) bumps(out []any, x *hit, w receiptWant, commit string, g *group) ([]any, *hit) {
 	for _, b := range g.B {
 		if b.K != w.addr {

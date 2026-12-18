@@ -169,3 +169,31 @@ func TestLiveValuesNilPanics(t *testing.T) {
 	ch := a.Live().Channel("nilvalues/{x}", func(context.Context, live.Params) (live.Audience, error) { return "member", nil })
 	assertLivePanic(t, "Values(nil)", func() { ch.Values(nil) })
 }
+
+// A writer learns of a Notify on an address only when its own join, run
+// after the commit, admits it: u2 in t1 writes rcpt/1 but memberInT1
+// refuses u2, so its answer carries no receipt.
+func TestLiveReceiptNeedsTheWritersJoin(t *testing.T) {
+	a := NewApp()
+	a.Use(headerAuth)
+	ch := a.Live().Channel("rcptjoin/{x}", memberInT1)
+	a.router.Post("/rcpt-notify", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := ch.Notify(r.Context(), live.Params{"x": "1"}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for uid, want := range map[string]bool{"u1": true, "u2": false} {
+		req := httptest.NewRequest(http.MethodPost, "/rcpt-notify", nil)
+		req.Header.Set("X-Test-User", uid)
+		req.Header.Set("X-Test-Tenant", "t1")
+		req.Header.Set(livehub.WantHeader, livehub.EncodeJoin([]string{"rcptjoin/1"}))
+		rec := httptest.NewRecorder()
+		a.router.ServeHTTP(rec, req)
+		raw := rec.Header().Get(livehub.ChangesHeader)
+		if rec.Code != http.StatusNoContent || (raw != "") != want {
+			t.Errorf("%s: write answered %d with receipt %q, want a receipt %v", uid, rec.Code, raw, want)
+		}
+	}
+}

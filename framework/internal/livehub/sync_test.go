@@ -91,8 +91,8 @@ func TestSyncBodyBounds(t *testing.T) {
 }
 
 // A held record of an entity no field renders, an empty id, or a
-// malformed id is refused before anything is read; the record cap counts
-// every entity together.
+// malformed id is answered lost without a read, and past the record cap,
+// which counts every entity together, the sync is refused before any.
 func TestSyncRefusesRecordsItCannotHold(t *testing.T) {
 	h := newTestHub(newMemStore())
 	e, other := uniq("ent"), uniq("ent")
@@ -115,18 +115,24 @@ func TestSyncRefusesRecordsItCannotHold(t *testing.T) {
 		recs map[string]map[string]string
 		want int
 	}{
-		"unregistered entity":          {map[string]map[string]string{"nope": {"1": ""}}, http.StatusBadRequest},
-		"empty id":                     {map[string]map[string]string{e: {"": ""}}, http.StatusBadRequest},
-		"control in id":                {map[string]map[string]string{e: {"1\n2": ""}}, http.StatusBadRequest},
-		"long id":                      {map[string]map[string]string{e: {string(make([]byte, maxIDLen+1)): ""}}, http.StatusBadRequest},
+		"unregistered entity":          {map[string]map[string]string{"nope": {"1": ""}}, http.StatusOK},
+		"empty id":                     {map[string]map[string]string{e: {"": ""}}, http.StatusOK},
+		"control in id":                {map[string]map[string]string{e: {"1\n2": ""}}, http.StatusOK},
+		"long id":                      {map[string]map[string]string{e: {string(make([]byte, maxIDLen+1)): ""}}, http.StatusOK},
 		"over the cap across entities": {map[string]map[string]string{e: half("a"), other: half("b")}, http.StatusRequestEntityTooLarge},
 	} {
-		if _, code := syncAs(t, h, asUser("u1"), syncRequest{Recs: tc.recs}); code != tc.want {
+		resp, code := syncAs(t, h, asUser("u1"), syncRequest{Recs: tc.recs})
+		if code != tc.want {
 			t.Errorf("%s: status %d, want %d", name, code, tc.want)
+		}
+		for entity, ids := range tc.recs {
+			if code == http.StatusOK && !slices.Equal(resp.Lost[entity], sortedKeys(ids)) {
+				t.Errorf("%s: lost %q, want every held id", name, resp.Lost[entity])
+			}
 		}
 	}
 	if reads.Load() != 0 {
-		t.Fatalf("refused syncs read %d times", reads.Load())
+		t.Fatalf("records nobody can hold were read %d times", reads.Load())
 	}
 }
 
@@ -445,4 +451,186 @@ func TestVersionPrefersTheDeclaredColumn(t *testing.T) {
 	}
 	h.RegisterVersionColumn("docs", "rev")
 	mustPanic(t, "a second, different version column", func() { h.RegisterVersionColumn("docs", "other") })
+}
+
+// A sync renders each region once per name and params, however many
+// entries name it, and answers every entry from that one render.
+func TestSyncRendersEachRegionOnce(t *testing.T) {
+	h := newTestHub(newMemStore())
+	c := testChannel(h, "grp/{grp}", nil)
+	var renders atomic.Int32
+	spec := &RegionSpec{Name: uniq("once"), Channels: []*ChannelSpec{c},
+		Render: func(context.Context, map[string]string) (render.HTML, error) {
+			renders.Add(1)
+			return "box", nil
+		}}
+	h.RegisterRegion(spec)
+	ctx := asUser("u1")
+	regions := make([]syncRegion, MaxRegionsPerSync)
+	for i := range regions {
+		regions[i] = syncRegion{I: i, D: h.sign(ctx, descriptor{Name: spec.Name, Params: map[string]string{"grp": "x"}})}
+	}
+	regions[1].Tag = contentTag("box")
+	resp, code := syncAs(t, h, ctx, syncRequest{Regions: regions})
+	if code != http.StatusOK || renders.Load() != 1 {
+		t.Fatalf("%d entries of one region: status %d, %d renders, want 200 and 1", len(regions), code, renders.Load())
+	}
+	if _, ok := resp.Regions["1"]; ok || len(resp.Regions) != MaxRegionsPerSync-1 || resp.Regions["0"].HTML != "box" {
+		t.Fatalf("%d regions came back, want every entry but the unchanged one", len(resp.Regions))
+	}
+}
+
+// The renders a sync keeps for its duplicates stop at MaxRegionsPerSync,
+// even for a run that skipped the body bounds.
+func TestSyncRenderMemoIsBounded(t *testing.T) {
+	h := newTestHub(newMemStore())
+	c := testChannel(h, "grp/{grp}", nil)
+	spec := listRegion(h, c, "items", "grp")
+	ctx := asUser("u1")
+	regions := make([]syncRegion, MaxRegionsPerSync+8)
+	for i := range regions {
+		regions[i] = syncRegion{I: i, D: h.sign(ctx, descriptor{Name: spec.Name, Params: map[string]string{"grp": itoa(i)}})}
+	}
+	run := h.newSyncRun(WithJoinMemo(ctx), syncRequest{Regions: regions})
+	if status := run.renderRegions(); status != http.StatusOK || len(run.renders) != MaxRegionsPerSync {
+		t.Fatalf("status %d, %d renders kept, want 200 and the cap %d", status, len(run.renders), MaxRegionsPerSync)
+	}
+}
+
+// A sync stops at syncDeadline: a join, a region render or a value read
+// still running then ends it with 503, which the page retries, and no
+// later join, render or read starts.
+func TestSyncStopsAtItsDeadline(t *testing.T) {
+	slow := func(calls *atomic.Int32, ctx context.Context) {
+		calls.Add(1)
+		<-ctx.Done()
+	}
+	// late is a join that counts a call starting after the deadline.
+	late := func(calls *atomic.Int32) func(context.Context, map[string]string) (string, error) {
+		return func(ctx context.Context, _ map[string]string) (string, error) {
+			if ctx.Err() != nil {
+				calls.Add(1)
+			}
+			return "member", nil
+		}
+	}
+	for name, setup := range map[string]func(h *Hub, calls *atomic.Int32) syncRequest{
+		"join": func(h *Hub, calls *atomic.Int32) syncRequest {
+			c := testChannel(h, "grp/{grp}", func(ctx context.Context, _ map[string]string) (string, error) {
+				slow(calls, ctx)
+				return "member", nil
+			})
+			return manyRegions(h, listRegion(h, c, "items", "grp"))
+		},
+		"region": func(h *Hub, calls *atomic.Int32) syncRequest {
+			spec := &RegionSpec{Name: uniq("slow"), Channels: []*ChannelSpec{testChannel(h, "grp/{grp}", late(calls))},
+				Render: func(ctx context.Context, _ map[string]string) (render.HTML, error) {
+					slow(calls, ctx)
+					return "late", nil
+				}}
+			h.RegisterRegion(spec)
+			return manyRegions(h, spec)
+		},
+		"value": func(h *Hub, calls *atomic.Int32) syncRequest {
+			c := testChannel(h, "grp/{grp}", late(calls))
+			h.SetValues(c, func(ctx context.Context, _ map[string]string, _ string) (uint64, map[string]any, error) {
+				slow(calls, ctx)
+				return 1, nil, nil
+			})
+			return syncRequest{Values: []string{"grp/1", "grp/2", "grp/3"}}
+		},
+		"record read": func(h *Hub, calls *atomic.Int32) syncRequest {
+			read := h.env.Reader
+			h.env.Reader = func(ctx context.Context, entity string) (Reader, error) {
+				slow(calls, ctx)
+				return read(ctx, entity)
+			}
+			valField(h, "a")
+			valField(h, "b")
+			return syncRequest{Recs: map[string]map[string]string{"a": {"1": ""}, "b": {"1": ""}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestHub(newMemStore())
+			var calls atomic.Int32
+			req := setup(h, &calls)
+			start := time.Now()
+			_, code := syncAs(t, h, asUser("u1"), req)
+			if took := time.Since(start); took > syncDeadline+time.Second || code != http.StatusServiceUnavailable {
+				t.Fatalf("a slow %s held the sync %v and it answered %d, want at most %v and 503", name, took, code, syncDeadline)
+			}
+			if n := calls.Load(); n != 1 {
+				t.Fatalf("%d slow calls ran, want 1: none starts after the deadline", n)
+			}
+		})
+	}
+}
+
+// manyRegions is a sync of 3 entries of spec, each at its own grp.
+func manyRegions(h *Hub, spec *RegionSpec) syncRequest {
+	var req syncRequest
+	for i := range 3 {
+		req.Regions = append(req.Regions, syncRegion{I: i, D: h.sign(asUser("u1"), descriptor{Name: spec.Name, Params: map[string]string{"grp": itoa(i)}})})
+	}
+	return req
+}
+
+// A held record of an entity no field renders, or with an id that is not
+// a value of the entity's key, comes back lost, as an id the viewer may
+// not read does, so the answer names no private entity or key type; the
+// well formed ids of the same entity are read as usual.
+func TestSyncAnswersRecordsItCannotHoldAsLost(t *testing.T) {
+	s := newMemStore()
+	h := newTestHub(s)
+	e := uniq("ent")
+	valField(h, e)
+	h.env.CheckID = func(_, id string) error {
+		if _, err := strconv.Atoi(id); err != nil {
+			return errors.New("not an integer")
+		}
+		return nil
+	}
+	s.put(e, map[string]any{"id": "1", "val": "a"})
+	var asked []string
+	read := h.env.Reader
+	h.env.Reader = func(ctx context.Context, entity string) (Reader, error) {
+		rd, err := read(ctx, entity)
+		return askedReader{rd, entity, &asked}, err
+	}
+	resp, code := syncAs(t, h, asUser("u1"), syncRequest{
+		Recs:   map[string]map[string]string{e: {"1": "old", "2": "old", "x1": "", "1\n2": ""}, "nope": {"1": "", "x": ""}},
+		Fields: map[string][]string{e: {"val"}},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("status %d, want 200", code)
+	}
+	if want := []string{"1\n2", "2", "x1"}; !slices.Equal(resp.Lost[e], want) {
+		t.Fatalf("lost of %s: %q, want %q", e, resp.Lost[e], want)
+	}
+	if want := []string{"1", "x"}; !slices.Equal(resp.Lost["nope"], want) {
+		t.Fatalf("lost of an unregistered entity: %q, want %q", resp.Lost["nope"], want)
+	}
+	if r := resp.Recs[e]["1"]; r.F["val"] != "a" {
+		t.Fatalf("the readable record came back as %+v", r)
+	}
+	if want := []string{e + ":1", e + ":2"}; !slices.Equal(asked, want) {
+		t.Fatalf("the read was asked for %q, want only the well formed ids %q", asked, want)
+	}
+}
+
+// askedReader records, as entity:id, each id a list read asks for.
+type askedReader struct {
+	Reader
+	entity string
+	asked  *[]string
+}
+
+func (r askedReader) List(opts crud.ListOptions) ([]map[string]any, error) {
+	if opts.Where != nil {
+		for _, id := range opts.Where.Values {
+			*r.asked = append(*r.asked, r.entity+":"+fmt.Sprint(id))
+		}
+	}
+	return r.Reader.List(opts)
 }
