@@ -71,6 +71,11 @@ type Conn interface {
 	// periodic recheck, which may share answers between one user's
 	// streams and may be put off: it reports false when it was.
 	Recheck(ctx context.Context, addrs []string, tick bool) bool
+	// AdmittedAs reports whether ctx runs as the viewer and in the
+	// tenant the stream was admitted as. The stream asks it of each
+	// refreshed request context and closes on false, so a page whose
+	// user or tenant moved reconnects and runs admission again.
+	AdmittedAs(ctx context.Context) bool
 	// Close drops every membership the stream holds.
 	Close()
 }

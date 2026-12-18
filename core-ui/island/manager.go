@@ -119,6 +119,8 @@ type Manager struct {
 
 	sseHeartbeat   time.Duration
 	sseStreamBound time.Duration
+	recheckEvery   time.Duration // liveRecheckEvery; tests shorten it
+	recheckSoon    time.Duration // liveRecheckSoon; tests shorten it
 
 	presenceConns  map[uint64]*presenceConn
 	nextPresenceID atomic.Uint64
@@ -196,6 +198,8 @@ func NewManager(opts ...ManagerOption) *Manager {
 		},
 		sseHeartbeat:   DefaultSSEHeartbeat,
 		sseStreamBound: DefaultSSEStreamBound,
+		recheckEvery:   liveRecheckEvery,
+		recheckSoon:    liveRecheckSoon,
 	}
 	for _, o := range opts {
 		o(m)

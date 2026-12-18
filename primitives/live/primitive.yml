@@ -38,7 +38,7 @@ invariants:
       - test: framework/internal/livehub.TestSyncRendersOnlyWhatTheJoinAdmits
       - test: framework/internal/livehub.TestSyncReadsHeldRecordsAsTheViewer
   - id: lost-access-clears-at-once
-    rule: Recheck, RecheckOn and the periodic tick run the joins of the streams they cover again; an address now denied leaves the stream's indexes and its clear frame goes out before any later bump, so the page empties what follows it at once; a relabel, an audience that changed, clears the address too and asks the page to rejoin. The periodic recheck spends at most 256 joins per minute on a replica, shares one answer per tenant, user and address in a cache of at most 4096 answers, and a recheck that is past its budget waits for the next tick.
+    rule: Recheck, RecheckOn and the periodic tick run the joins of the streams they cover again; an address now denied leaves the stream's indexes and its clear frame goes out before any later bump, so the page empties what follows it at once; a relabel, an audience that changed, clears the address too and asks the page to rejoin. The periodic recheck spends at most 256 joins per minute on a replica, shares one answer per tenant, user and address in a cache of at most 4096 answers, and a recheck that is past its budget retries after 5 seconds.
     enforced_by:
       - test: framework/internal/livehub.TestRecheckClearsWhatIsNowDenied
       - test: framework/internal/livehub.TestRelabelClearsAndAsksForARecheck
@@ -49,6 +49,11 @@ invariants:
       - test: framework/internal/livehub.TestTickRecheckSharesAnswersPerUser
       - test: framework/internal/livehub.TestTickCacheIsBounded
       - test: framework/internal/livehub.TestModelMembershipsTrackPermissions
+  - id: stream-keeps-its-admission-identity
+    rule: Before each flush, heartbeat and recheck a stream compares the viewer and tenant of the refreshed request context with the pair admission ran as and closes on any difference, so no live frame reaches a viewer or tenant admission did not run as; a panicking identity check closes the stream.
+    enforced_by:
+      - test: framework/internal/livehub.TestStreamClosesWhenItsViewerOrTenantMoves
+      - test: core-ui/island.TestIdentityCheckPanicClosesTheStream
   - id: descriptor-binds-viewer
     rule: A region descriptor is an HMAC over the viewer's user id, the tenant, the region name and its params under a key derived from the app secret, verified with the previous secrets too; a sync answers gone for a descriptor another viewer or tenant presents, and runs each address's join once per sync whatever number of regions name it.
     enforced_by:

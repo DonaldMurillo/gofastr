@@ -32,9 +32,22 @@ type eventFrame struct {
 	event, data string
 }
 
-// liveItem is the work pending for one address.
+// tier is where queued work stands with the stream's checks. An address
+// queues at most one item per tier, in this order, so the work a check
+// reviewed goes out when it ends while work that came during it waits
+// for the next check.
+type tier uint8
+
+const (
+	tierFree   tier = iota // waits only for the window
+	tierReview             // the running check, or a reset check the budget put off, reviews it
+	tierWait               // waits for a check that has not started
+)
+
+// liveItem is the work pending for one address in one tier.
 type liveItem struct {
 	gen      uint64
+	tier     tier
 	bumped   bool     // a plain bump is pending
 	commits  []string // of the plain bumps; nil with commitsOver
 	over     bool     // more commits than maxCommitsPerKey
@@ -51,10 +64,12 @@ type patchRef struct {
 
 // liveCheck is a recheck the stream was asked for.
 type liveCheck struct {
-	all   bool
-	addrs map[string]bool
-	then  liveseam.Then
-	tick  bool // only the periodic recheck asked
+	all      bool
+	addrs    map[string]bool
+	then     liveseam.Then // the strongest frame asked for
+	recheck  bool          // a recheck frame was asked for, even if a reset was too
+	tick     bool          // only the periodic recheck or a reset asked: it spends the join budget
+	periodic bool          // it is the periodic check, whose end schedules the next
 }
 
 func (c *liveCheck) empty() bool {
@@ -62,6 +77,20 @@ func (c *liveCheck) empty() bool {
 }
 
 func (c *liveCheck) covers(addr string) bool { return c.all || c.addrs[addr] }
+
+// merge adds what o asks for to c, all but tick.
+func (c *liveCheck) merge(o *liveCheck) {
+	c.all = c.all || o.all
+	for a := range o.addrs {
+		if c.addrs == nil {
+			c.addrs = map[string]bool{}
+		}
+		c.addrs[a] = true
+	}
+	c.then = max(c.then, o.then)
+	c.recheck = c.recheck || o.recheck
+	c.periodic = c.periodic || o.periodic
+}
 
 // mailbox is one SSE connection's pending frames: island HTML keeps the
 // latest per island id and goes out at once; live work keeps, per channel
@@ -76,8 +105,8 @@ type mailbox struct {
 	islandOrder []string
 	bytes       int // pending island payload bytes
 
-	gens      map[string]uint64 // the addresses the stream holds, at their membership generation
-	items     map[string]*liveItem
+	gens      map[string]uint64      // the addresses the stream holds, at their membership generation
+	items     map[string][]*liveItem // per address, one item per tier in tier order; never empty
 	order     []string
 	liveBytes int
 	patches   int
@@ -86,7 +115,7 @@ type mailbox struct {
 	recheck   bool // a {"recheck":1} frame is owed
 	want      liveCheck
 	checking  *liveCheck // the check under way, nil when none
-	deferred  *liveCheck // a reset check the join budget put off until the recheck timer
+	deferred  *liveCheck // a check the join budget put off until the retry timer
 
 	pace pacer
 
@@ -102,7 +131,7 @@ func newMailbox(now func() time.Time, minWindow, maxWindow time.Duration, droppe
 		now:     now,
 		islands: make(map[string]string),
 		gens:    make(map[string]uint64),
-		items:   make(map[string]*liveItem),
+		items:   make(map[string][]*liveItem),
 		pace:    pacer{min: minWindow, max: maxWindow},
 		dropped: dropped,
 	}
@@ -161,16 +190,10 @@ func (mb *mailbox) Bump(b liveseam.Bump) {
 	if g, ok := mb.gens[b.Addr]; !ok || g != b.Gen || mb.reset {
 		return
 	}
-	it := mb.items[b.Addr]
+	it := mb.itemLocked(b)
 	if it == nil {
-		if len(mb.items) >= maxLiveAddrs {
-			mb.resetLocked()
-			return
-		}
-		it = &liveItem{gen: b.Gen, byteSize: len(b.Addr) + 16}
-		mb.items[b.Addr] = it
-		mb.order = append(mb.order, b.Addr)
-		mb.liveBytes += it.byteSize
+		mb.resetLocked()
+		return
 	}
 	grow := 0
 	if b.Patch != nil {
@@ -194,35 +217,174 @@ func (mb *mailbox) Bump(b liveseam.Bump) {
 	}
 }
 
+// itemHeader is the bytes an item of addr counts before any work.
+func itemHeader(addr string) int { return len(addr) + 16 }
+
+// itemLocked is the item b's work joins: the address's newest item when
+// b lands in its tier or an earlier one, else a new item; nil when b
+// would be past maxLiveAddrs. Work of an older generation is dropped.
+func (mb *mailbox) itemLocked(b liveseam.Bump) *liveItem {
+	q := mb.items[b.Addr]
+	if len(q) > 0 && q[0].gen != b.Gen {
+		mb.dropItemLocked(b.Addr)
+		q = nil
+	}
+	t := mb.arrivalTierLocked(b)
+	if n := len(q); n > 0 && q[n-1].tier >= t {
+		return q[n-1]
+	}
+	if len(q) == 0 {
+		if len(mb.items) >= maxLiveAddrs {
+			return nil
+		}
+		mb.order = append(mb.order, b.Addr)
+	}
+	it := &liveItem{gen: b.Gen, tier: t, byteSize: itemHeader(b.Addr)}
+	mb.items[b.Addr] = append(q, it)
+	mb.liveBytes += it.byteSize
+	return it
+}
+
+// arrivalTierLocked is the tier new work for b's address lands in: wait
+// when a check that has not started must see it first, review when the
+// running check covers the address, else free.
+func (mb *mailbox) arrivalTierLocked(b liveseam.Bump) tier {
+	switch a := b.Addr; {
+	case b.Check || mb.want.covers(a) || mb.deferredHoldsLocked(a):
+		return tierWait
+	case mb.checking != nil && mb.checking.covers(a):
+		return tierReview
+	}
+	return tierFree
+}
+
+// deferredHoldsLocked reports whether a reset check the budget put off
+// covers a: its work waits for the reset.
+func (mb *mailbox) deferredHoldsLocked(a string) bool {
+	d := mb.deferred
+	return d != nil && d.then == liveseam.ThenReset && d.covers(a)
+}
+
 // bump folds a plain bump into it and returns the bytes it added.
 func (it *liveItem) bump(b liveseam.Bump) int {
-	grow := 0
 	it.bumped = true
-	switch {
-	case it.over:
-	case b.Commit == "":
+	grow := 0
+	if b.Commit == "" {
 		it.over, it.commits = true, nil
-	case !slices.Contains(it.commits, b.Commit):
-		if len(it.commits) >= maxCommitsPerKey {
-			it.over, it.commits = true, nil
-		} else {
-			it.commits = append(it.commits, b.Commit)
-			grow += len(b.Commit) + 3
-		}
+	} else {
+		grow += it.addCommit(b.Commit)
 	}
-	switch {
-	case it.unkeyed:
-	case b.Tags == nil || len(it.tags)+len(b.Tags) > maxTagsPerKey:
+	if b.Tags == nil {
 		it.unkeyed, it.tags = true, nil
-	default:
-		for _, t := range b.Tags {
-			if !slices.Contains(it.tags, t) {
-				it.tags = append(it.tags, t)
-				grow += len(t) + 3
-			}
+	} else {
+		grow += it.addTags(b.Tags)
+	}
+	return grow
+}
+
+// addCommit names commit unless the item names none, and past
+// maxCommitsPerKey makes it name none. It returns the bytes it added.
+func (it *liveItem) addCommit(commit string) int {
+	switch {
+	case it.over || slices.Contains(it.commits, commit):
+		return 0
+	case len(it.commits) >= maxCommitsPerKey:
+		it.over, it.commits = true, nil
+		return 0
+	}
+	it.commits = append(it.commits, commit)
+	return len(commit) + 3
+}
+
+// addTags names tags unless the item names no record, and past
+// maxTagsPerKey makes it name none. It returns the bytes it added.
+func (it *liveItem) addTags(tags []string) int {
+	if it.unkeyed {
+		return 0
+	}
+	if len(it.tags)+len(tags) > maxTagsPerKey {
+		it.unkeyed, it.tags = true, nil
+		return 0
+	}
+	grow := 0
+	for _, t := range tags {
+		if !slices.Contains(it.tags, t) {
+			it.tags = append(it.tags, t)
+			grow += len(t) + 3
 		}
 	}
 	return grow
+}
+
+// absorb folds o, which came after it, into it.
+func (it *liveItem) absorb(o *liveItem) {
+	it.patches = append(it.patches, o.patches...)
+	switch {
+	case !o.bumped:
+	case !it.bumped:
+		it.bumped, it.commits, it.over, it.tags, it.unkeyed = true, o.commits, o.over, o.tags, o.unkeyed
+	default:
+		for _, c := range o.commits {
+			it.addCommit(c)
+		}
+		if o.over {
+			it.over, it.commits = true, nil
+		}
+		if o.unkeyed {
+			it.unkeyed, it.tags = true, nil
+		} else {
+			it.addTags(o.tags)
+		}
+	}
+}
+
+// moveLocked moves the items of every address covers names to the tier
+// move gives, merging neighbours that end in one tier. move must keep
+// the tier order.
+func (mb *mailbox) moveLocked(covers func(string) bool, move func(tier) tier) {
+	for a, q := range mb.items {
+		if !covers(a) {
+			continue
+		}
+		for _, it := range q {
+			it.tier = move(it.tier)
+		}
+		mb.items[a] = mb.settledLocked(a, q)
+	}
+}
+
+// settledLocked merges each item of a's queue q into the one before it
+// when both are in one tier.
+func (mb *mailbox) settledLocked(a string, q []*liveItem) []*liveItem {
+	out := q[:1]
+	for _, it := range q[1:] {
+		last := out[len(out)-1]
+		if last.tier != it.tier {
+			out = append(out, it)
+			continue
+		}
+		last.absorb(it)
+		last.byteSize += it.byteSize - itemHeader(a)
+		mb.liveBytes -= itemHeader(a)
+	}
+	clear(q[len(out):])
+	return out
+}
+
+func toWait(tier) tier { return tierWait }
+
+func reviewWaiting(t tier) tier {
+	if t == tierWait {
+		return tierReview
+	}
+	return t
+}
+
+func freeReviewed(t tier) tier {
+	if t == tierReview {
+		return tierFree
+	}
+	return t
 }
 
 // Clear forgets addrs, drops their work and owes a clear frame.
@@ -244,46 +406,64 @@ func (mb *mailbox) Clear(addrs []string) {
 }
 
 func (mb *mailbox) dropItemLocked(a string) {
-	it := mb.items[a]
-	if it == nil {
+	if _, ok := mb.items[a]; !ok {
 		return
 	}
-	mb.liveBytes -= it.byteSize
-	mb.patches -= len(it.patches)
-	delete(mb.items, a)
+	mb.forgetLocked(a)
 	mb.order = slices.DeleteFunc(mb.order, func(x string) bool { return x == a })
+}
+
+// forgetLocked drops a's queued work but leaves mb.order to the caller.
+func (mb *mailbox) forgetLocked(a string) {
+	for _, it := range mb.items[a] {
+		mb.liveBytes -= it.byteSize
+		mb.patches -= len(it.patches)
+	}
+	delete(mb.items, a)
 }
 
 // Check asks for a recheck of addrs, nil meaning all, then a frame. A
 // reset check spends the replica's join budget like the periodic one, so
-// a gap that reaches every stream is staggered.
+// a gap that reaches every stream is staggered. It is an explicit check,
+// such as a revocation: work of those addresses a check already reviewed
+// waits for it again.
 func (mb *mailbox) Check(addrs []string, then liveseam.Then) {
 	mb.mu.Lock()
 	tick := then == liveseam.ThenReset && (mb.want.empty() || mb.want.tick)
+	covers := func(a string) bool { return slices.Contains(addrs, a) }
 	if addrs == nil {
 		mb.want.all = true
 		mb.want.tick = false
+		covers = func(string) bool { return true }
 	}
 	mb.wantLocked(addrs, then, false)
 	if tick {
 		mb.want.tick = true
 	}
+	mb.moveLocked(covers, toWait)
 	mb.mu.Unlock()
 	mb.signal()
 }
 
 // tickCheck asks for the periodic recheck of every address, and takes
-// back a reset check the join budget put off.
-func (mb *mailbox) tickCheck() {
+// back a check the join budget put off.
+func (mb *mailbox) tickCheck() { mb.fullCheck(true) }
+
+// retryCheck takes back a check the join budget put off, to spend the
+// budget again.
+func (mb *mailbox) retryCheck() { mb.fullCheck(false) }
+
+func (mb *mailbox) fullCheck(periodic bool) {
 	mb.mu.Lock()
-	if mb.want.empty() {
-		mb.want.tick = true
-	}
-	mb.want.all = true
-	if d := mb.deferred; d != nil {
-		mb.deferred = nil
-		if d.then > mb.want.then {
-			mb.want.then = d.then
+	if d := mb.deferred; periodic || d != nil {
+		if mb.want.empty() {
+			mb.want.tick = true
+		}
+		mb.want.all = true
+		mb.want.periodic = mb.want.periodic || periodic
+		if d != nil {
+			mb.deferred = nil
+			mb.want.merge(d)
 		}
 	}
 	mb.mu.Unlock()
@@ -303,13 +483,17 @@ func (mb *mailbox) wantLocked(addrs []string, then liveseam.Then, tick bool) {
 	if then > mb.want.then {
 		mb.want.then = then
 	}
+	if then == liveseam.ThenRecheck {
+		mb.want.recheck = true
+	}
 	if then != liveseam.ThenNothing {
 		mb.want.tick = false
 	}
 }
 
 // startCheck takes the check the stream owes, nil when none is owed or
-// one is under way.
+// one is under way. The work waiting on the addresses it covers is what
+// it reviews; work that comes while it runs waits for the next check.
 func (mb *mailbox) startCheck() *liveCheck {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
@@ -319,27 +503,47 @@ func (mb *mailbox) startCheck() *liveCheck {
 	c := mb.want
 	mb.want = liveCheck{}
 	mb.checking = &c
+	mb.moveLocked(c.covers, reviewWaiting)
 	return &c
 }
 
-// checked ends the check under way: its addresses' work may go and the
-// frame it owes is queued. A reset check the join budget put off (done
-// false) keeps holding its work until the recheck timer takes it back.
-func (mb *mailbox) checked(done bool) {
+// checked ends the check under way: the work it reviewed may go and the
+// frames it owes are queued. It reports whether it was the periodic
+// check, done, so the next one is due, and whether the join budget put
+// it off (done false), so it runs again after the short wait. A reset
+// check put off keeps holding its work until then.
+func (mb *mailbox) checked(done bool) (periodic, putOff bool) {
 	mb.mu.Lock()
 	if c := mb.checking; c != nil {
-		switch {
-		case !done && c.then == liveseam.ThenReset:
-			mb.deferred = c
-		case c.then == liveseam.ThenRecheck:
-			mb.recheck = true
-		case c.then == liveseam.ThenReset:
-			mb.resetLocked()
-		}
+		mb.checking = nil
+		periodic, putOff = mb.endCheckLocked(c, done)
 	}
-	mb.checking = nil
 	mb.mu.Unlock()
 	mb.signal()
+	return periodic, putOff
+}
+
+func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff bool) {
+	if !done {
+		if mb.deferred == nil {
+			mb.deferred = &liveCheck{}
+		}
+		mb.deferred.merge(c)
+		if c.then == liveseam.ThenReset {
+			return false, true
+		}
+	}
+	mb.moveLocked(c.covers, freeReviewed)
+	if !done {
+		return false, true
+	}
+	if c.recheck {
+		mb.recheck = true
+	}
+	if c.then == liveseam.ThenReset {
+		mb.resetLocked()
+	}
+	return c.periodic, false
 }
 
 // Reset drops every queued item and owes one reset frame.
@@ -355,11 +559,6 @@ func (mb *mailbox) resetLocked() {
 	clear(mb.items)
 	mb.order = mb.order[:0]
 	mb.liveBytes, mb.patches = 0, 0
-}
-
-// held reports whether a's work waits for a check.
-func (mb *mailbox) heldLocked(a string) bool {
-	return mb.want.covers(a) || mb.checking != nil && mb.checking.covers(a) || mb.deferred != nil && mb.deferred.covers(a)
 }
 
 // delay is how long the writer waits before draining, zero to drain now:
@@ -380,7 +579,7 @@ func (mb *mailbox) delay() time.Duration {
 // readyLocked reports whether some live work may go now.
 func (mb *mailbox) readyLocked() bool {
 	for _, a := range mb.order {
-		if !mb.heldLocked(a) {
+		if q := mb.items[a]; len(q) > 0 && q[0].tier == tierFree {
 			return true
 		}
 	}
@@ -430,16 +629,11 @@ func (mb *mailbox) batchLocked() (string, int) {
 	n := 0
 	kept := mb.order[:0]
 	for _, a := range mb.order {
-		it := mb.items[a]
-		if it == nil {
-			continue
+		it, stays := mb.takeFreeLocked(a)
+		if stays {
+			kept = append(kept, a)
 		}
-		if mb.heldLocked(a) || mb.gens[a] != it.gen {
-			if mb.gens[a] == it.gen {
-				kept = append(kept, a)
-			} else {
-				mb.dropItemLocked(a)
-			}
+		if it == nil {
 			continue
 		}
 		if n == 0 {
@@ -447,9 +641,6 @@ func (mb *mailbox) batchLocked() (string, int) {
 		}
 		n++
 		writeItem(&b, a, it, n > 1)
-		mb.liveBytes -= it.byteSize
-		mb.patches -= len(it.patches)
-		delete(mb.items, a)
 	}
 	clear(mb.order[len(kept):])
 	mb.order = kept
@@ -458,6 +649,31 @@ func (mb *mailbox) batchLocked() (string, int) {
 	}
 	b.WriteString(`]}`)
 	return b.String(), n
+}
+
+// takeFreeLocked removes and returns a's free item, nil when it has none,
+// and reports whether a still has work queued. Work of a generation the
+// stream moved past is dropped. It leaves mb.order to the caller.
+func (mb *mailbox) takeFreeLocked(a string) (*liveItem, bool) {
+	q := mb.items[a]
+	switch {
+	case len(q) == 0:
+		return nil, false
+	case q[0].gen != mb.gens[a]:
+		mb.forgetLocked(a)
+		return nil, false
+	case q[0].tier != tierFree:
+		return nil, true
+	}
+	it := q[0]
+	mb.liveBytes -= it.byteSize
+	mb.patches -= len(it.patches)
+	if len(q) == 1 {
+		delete(mb.items, a)
+		return it, false
+	}
+	mb.items[a] = q[1:]
+	return it, true
 }
 
 // writeItem writes one address's entries: the plain bump, then each
