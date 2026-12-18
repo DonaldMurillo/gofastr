@@ -18,6 +18,7 @@ rooms := rtc.New(rtc.Config{
 		return rtc.Join{Room: r.URL.Query().Get("room"), User: user.GetID()}, nil
 	},
 })
+app.RegisterPlugin(rooms) // or rooms.Mount(router) without framework.App
 ```
 
 - **Bidirectional WebSocket frames:** both outbound signaling (join, offer/answer, ICE candidate) and inbound notifications (peer joined/left, incoming signals) flow as WebSocket frames on `GET /__gofastr/rtc` (not HTTP POST + SSE). Across multiple replicas, pair with `framework.WithFanout`.

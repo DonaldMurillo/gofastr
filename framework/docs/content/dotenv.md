@@ -5,9 +5,9 @@
 ## Precedence and load order
 
 1. **Real process `os.Environ` always wins:** `dotenv.Apply` only sets variables not already present in the environment, so operator-supplied `DATABASE_URL=...` always overrides dotfiles.
-2. `.env.local` (gitignored per-developer secrets)
+2. `.env.local` (gitignored per-developer overrides and local secrets)
 3. `.env.<APP_ENV>` (only when `APP_ENV` is set, e.g. `.env.production`)
-4. `.env` (committed shared defaults)
+4. `.env` (gitignored by `gofastr init` at `0600` because it holds a generated `JWT_SECRET`—never commit a `.env` with secrets; commit a secret-free `.env.example` if you want shared defaults in git)
 
 `NewApp` skips missing files. If loading fails (for example on a malformed assignment), `NewApp` **panics** before applying any file values or running app options; the error names the file and line number without printing the line's text so secrets don't leak.
 

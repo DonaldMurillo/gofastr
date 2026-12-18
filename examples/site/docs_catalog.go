@@ -156,7 +156,7 @@ var docIntents = []docIntent{
 			{"relay", "First-party relay", "Same-origin reverse proxy for third-party scripts under strict CSP."},
 			{"analytics-recipes", "Analytics recipes", "First-party PostHog and Statsig recipes over battery/relay."},
 			{"embed", "Embeddable surfaces", "Embed screens on external sites with origin allowlists and handshake nonces."},
-			{"rtc", "WebRTC rooms", "Signaling rooms over StateChannel with peer-to-peer media."},
+			{"rtc", "WebRTC rooms", "Experimental: signaling rooms over StateChannel with peer-to-peer media."},
 			{"plugins", "Plugins", "The lifecycle interface every battery and extension implements."},
 			{"modules", "Modules", "Manifest-backed modules with runtime enable/disable."},
 		},
@@ -238,7 +238,7 @@ var docIntents = []docIntent{
 		Lede: "Provisional hosts, agent protocols, and isolation layers—usable today, APIs still evolving.",
 		Docs: []docEntry{
 			{"desktop", "Desktop host", "Experimental: run your app in the OS WebView with CGO_ENABLED=0."},
-			{"ai", "AI providers", "Pick a provider explicitly, stream text and validate the finished result."},
+			{"ai", "AI providers", "Experimental: pick a provider explicitly, stream text and validate the finished result."},
 			{"service", "OS service host", "Experimental: install your binary as a per-user launchd/systemd/Windows service."},
 			{"telemetry", "Logs and traces on disk", "Experimental: zero-infra local log and trace files with CLI inspection."},
 			{"kiln", "Kiln overview", "Experimental: live agent-driven app builder that freezes to plain Go."},

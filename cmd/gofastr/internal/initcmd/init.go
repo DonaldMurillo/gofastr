@@ -1053,19 +1053,22 @@ func addEntityGuidance(tmpl initTemplate) string {
   a versioned SQL migration from the Go declarations with
   ~go run . migrate generate <name>~, then embed ~migrations/*.sql~
   from ~package main~ (beside the root ~migrations/~ folder, never
-  from ~package entities~) and apply the files with
-  ~framework.WithMigrations~ (see ~gofastr docs migrations~). See
-  ~gofastr docs entity-declarations~.
+  from ~package entities~), register them with ~framework.WithMigrations~,
+  and remove the starter inline v1 migration in ~entities/entities.go~ so
+  version numbers do not collide (see ~gofastr docs migrations~ and
+  ~gofastr docs entity-declarations~).
 `
-	const withoutEntities = `- **Add an entity**: open a database with ~framework.WithDB(db)~ in
-  ~main.go~, then declare entities with
-  ~fwApp.Entity("<table>", entity.EntityConfig{...})~ (set
-  ~Scope: &entity.ScopeConfig{OwnerField: "user_id"}~ for per-user
-  data). Auto-migrate creates the table at boot. Generate versioned SQL
-  migrations from Go with ~go run . migrate generate <name>~ and wire
-  ~framework.WithMigrations(...)~ in ~main.go~ to embed and apply
-  ~migrations/*.sql~ (see ~gofastr docs migrations~). See
-  ~gofastr docs entity-declarations~.
+	const withoutEntities = `- **Add an entity**: import the SQLite driver
+  (~_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"~), open a database with
+  ~framework.WithDB(db)~ in ~main.go~, and declare entities with
+  ~fwApp.Entity("<table>", entity.EntityConfig{...})~. Entity CRUD requires a
+  signed-in session by default: wire ~battery/auth~ (and set
+  ~Scope: &entity.ScopeConfig{OwnerField: "user_id"}~ for per-user data), or
+  set ~Exposure: &entity.ExposureConfig{Public: true}~ for public data.
+  Auto-migrate creates the table at boot; generate versioned SQL migrations
+  from Go with ~go run . migrate generate <name>~ and embed ~migrations/*.sql~
+  from ~package main~ with ~framework.WithMigrations(...)~ (see
+  ~gofastr docs migrations~ and ~gofastr docs entity-declarations~).
 `
 	raw := withoutEntities
 	if tmpl.hasEntities() {
