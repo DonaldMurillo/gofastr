@@ -23,21 +23,26 @@
     for (const el of waiting) if (!el.isConnected) waiting.delete(el); else if (!busyIn(el)) { swap(el, later.get(el)); later.delete(el); waiting.delete(el); }
   }
 
-  // desc describes a region in a sync. A region holding content it has
-  // not swapped in yet names that content's tag, so a change back to
-  // what it shows still answers.
-  L.desc = (el) => ({ d: el.getAttribute('data-cui-live'), tag: later.get(el)?.tag ?? el.getAttribute('data-cui-live-tag') ?? '' });
+  // desc describes in a sync the regions els, which show one name and
+  // params. A region holding content it has not swapped in yet names
+  // that content's tag, so a change back to what it shows still answers;
+  // regions that differ name none, so the answer brings the content.
+  L.desc = (els) => {
+    const t = new Set(els.map((el) => later.get(el)?.tag ?? el.getAttribute('data-cui-live-tag') ?? ''));
+    return { d: els[0].getAttribute('data-cui-live'), tag: t.size > 1 ? '' : [...t][0] };
+  };
 
   // empty clears a region at once, an edit in it included: the viewer
   // lost the channel it follows, or may no longer read it.
   L.empty = (el) => { later.delete(el); waiting.delete(el); el.replaceChildren(); el.setAttribute('data-cui-live-tag', ''); };
 
   // take applies the regions' part of a sync's answer to regs, the
-  // regions the sync sent, while ok(el) says no clear raced it. New
-  // content waits in later until the region is free.
+  // regions the sync sent, one list of elements per entry, while ok(el)
+  // says no clear raced it. New content waits in later until the region
+  // is free.
   L.take = async (d, regs, ok) => {
-    for (const n of d.gone || []) { const el = regs[n]; if (el && ok(el)) L.empty(el); }
-    const parts = Object.entries(d.regions || {}).map(([n, p]) => [regs[+n], p]).filter(([el, p]) => el && typeof p?.html == 'string');
+    for (const n of d.gone || []) for (const el of regs[n] || []) if (ok(el)) L.empty(el);
+    const parts = Object.entries(d.regions || {}).flatMap(([n, p]) => typeof p?.html == 'string' ? (regs[+n] || []).map((el) => [el, p]) : []);
     if (parts.length) await NS._cssReady?.(parts.map((x) => x[1].html).join(''));
     for (const [el, p] of parts) if (ok(el)) { later.set(el, p); waiting.add(el); }
     flush();

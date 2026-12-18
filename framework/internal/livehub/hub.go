@@ -75,6 +75,9 @@ type Hub struct {
 	// installed, tests only, runs after an admission installs its
 	// memberships and lets go of mu.
 	installed func()
+	// rechecking, tests only, runs after a Recheck lists the memberships
+	// it reruns and lets go of mu, before it runs any join.
+	rechecking func(*stream)
 
 	ticks      tickBudget
 	rates      admitRates

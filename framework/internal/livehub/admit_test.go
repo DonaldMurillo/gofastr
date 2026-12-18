@@ -422,3 +422,32 @@ func TestTickBudgetTablesAreBounded(t *testing.T) {
 		t.Fatalf("%d streams wait, bound %d", len(w.waiting), tickWaitMax)
 	}
 }
+
+// A recheck runs no join once its context ends, and the memberships it
+// did not reach count as denied: the first join ends the context, the
+// rest never run, and every address is cleared.
+func TestRecheckStopsOnceItsContextEnds(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var calls atomic.Int32
+	var cancel context.CancelFunc
+	testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
+		if calls.Add(1) > MaxJoin && cancel != nil {
+			cancel()
+		}
+		return "member", nil
+	})
+	ctx := asUser("u1")
+	s, mb, _ := admit(t, h, ctx, projectAddrs(1, MaxJoin)...)
+	rctx, stop := context.WithCancel(ctx)
+	defer stop()
+	cancel = stop
+	if !s.Recheck(rctx, nil, false) {
+		t.Fatal("an explicit recheck was put off")
+	}
+	if got := calls.Load() - MaxJoin; got != 1 {
+		t.Fatalf("the recheck ran %d joins after its context ended, want only the one that ended it", got-1)
+	}
+	if got := mb.takeClears(); len(got) != MaxJoin {
+		t.Fatalf("the recheck cleared %d addresses, want all %d it did not finish", len(got), MaxJoin)
+	}
+}

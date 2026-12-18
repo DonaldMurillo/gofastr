@@ -37,8 +37,11 @@ import (
 //     joins the refused addresses again on a new stream;
 //   - one sync is in flight at a time, the next waits liveWindow after the
 //     last one ended, and bumps that land meanwhile ride the next sync;
-//   - a 5xx or 429 retries with a backoff from 250 ms to 10 s; a 413
-//     sends half as many regions.
+//   - regions of one name and params go in a sync once, the content tag
+//     left out when they show different content, and the answer reaches
+//     each of them;
+//   - a 5xx or 429 retries with a backoff from 250 ms to 10 s; a 413 or
+//     503 sends half as many regions.
 //
 // It sends the CSRF header when the page carries a csrf-token meta, and
 // the page's addresses in X-Gofastr-Live-Want on every write, as the
@@ -626,10 +629,10 @@ type syncAnswer struct {
 // sentSync is one sync as it went out, to apply its answer or send it
 // again.
 type sentSync struct {
-	all  bool // it was a full resync
-	cg   int  // the clear count when it went out
-	gen  int  // the streams admitted when it went out
-	sent []*liveRegion
+	all  bool            // it was a full resync
+	cg   int             // the clear count when it went out
+	gen  int             // the streams admitted when it went out
+	sent [][]*liveRegion // per entry, the page's regions of its name and params
 	recs []*liveRec
 	body syncBody
 	csrf string
@@ -648,17 +651,56 @@ func (c *client) nextSync() sentSync {
 	p := sentSync{all: l.all, cg: l.cg, gen: l.gen, csrf: l.csrf}
 	l.all, l.busy = false, true
 	clear(l.dirty)
-	p.sent = want[:min(len(want), l.lim)]
-	for _, r := range want[len(p.sent):] {
-		l.dirty[r] = true
+	groups := byDesc(want, l.regions)
+	p.sent = groups[:min(len(groups), l.lim)]
+	for _, g := range groups[len(p.sent):] {
+		for _, r := range g {
+			l.dirty[r] = true
+		}
 	}
-	l.need = len(want) > len(p.sent)
+	l.need = len(groups) > len(p.sent)
 	p.body = syncBody{Regions: make([]syncRegion, 0, len(p.sent)), Values: []string{}}
-	for i, r := range p.sent {
-		p.body.Regions = append(p.body.Regions, syncRegion{I: i, D: r.desc, Tag: r.tag})
+	for i, g := range p.sent {
+		p.body.Regions = append(p.body.Regions, syncRegion{I: i, D: g[0].desc, Tag: sameTag(g)})
 	}
 	p.body.Recs, p.body.Fields, p.recs = c.heldRecords()
 	return p
+}
+
+// byDesc groups want by name and params, a descriptor up to its
+// signature: one group per name and params, holding every region of page
+// with it, as the server refuses a sync listing one twice.
+func byDesc(want, page []*liveRegion) [][]*liveRegion {
+	at := map[string]int{}
+	var out [][]*liveRegion
+	for _, r := range want {
+		if _, ok := at[descKey(r.desc)]; !ok {
+			at[descKey(r.desc)] = len(out)
+			out = append(out, nil)
+		}
+	}
+	for _, r := range page {
+		if i, ok := at[descKey(r.desc)]; ok {
+			out[i] = append(out[i], r)
+		}
+	}
+	return out
+}
+
+func descKey(d string) string {
+	k, _, _ := strings.Cut(d, ".")
+	return k
+}
+
+// sameTag is the content tag the regions of g show, or none when they
+// differ, so the answer brings the content.
+func sameTag(g []*liveRegion) string {
+	for _, r := range g[1:] {
+		if r.tag != g[0].tag {
+			return ""
+		}
+	}
+	return g[0].tag
 }
 
 // sync posts one sync and applies its answer. A sync with nothing to
@@ -713,14 +755,14 @@ func (c *client) showDocSnapshot(onScreen func(*client, string)) {
 }
 
 // syncAnswered reports a 200. A transport error, a 5xx or a 429 sends the
-// sync again after a backoff; a 413 sends half as many regions; any other
-// status is an error the run reports. Called with c.mu held.
+// sync again after a backoff; a 413 or 503 sends half as many regions;
+// any other status is an error the run reports. Called with c.mu held.
 func (c *client) syncAnswered(p sentSync, status int, err error) bool {
 	l := &c.live
 	switch {
-	case err != nil, status >= 500, status == http.StatusTooManyRequests:
-	case status == http.StatusRequestEntityTooLarge && len(p.sent) > 1:
+	case (status == http.StatusRequestEntityTooLarge || status == http.StatusServiceUnavailable) && len(p.sent) > 1:
 		l.lim = len(p.sent) / 2
+	case err != nil, status >= 500, status == http.StatusTooManyRequests:
 	case status == http.StatusOK:
 		return true
 	default:
@@ -730,7 +772,7 @@ func (c *client) syncAnswered(p sentSync, status int, err error) bool {
 		return false
 	}
 	l.all = l.all || p.all
-	for _, r := range p.sent {
+	for _, r := range slices.Concat(p.sent...) {
 		l.dirty[r] = true
 	}
 	for _, r := range p.recs {
@@ -774,9 +816,9 @@ func (c *client) postSync(ctx context.Context, body syncBody, csrf string) (int,
 // with c.mu held.
 func (c *client) takeAnswer(ans syncAnswer, p sentSync, sent, at time.Time) {
 	l := &c.live
-	for _, n := range ans.Gone {
-		if n >= 0 && n < len(p.sent) && l.takes(p.sent[n], p.cg) {
-			c.emptyRegion(p.sent[n], sent, at)
+	for _, r := range p.entries(ans.Gone) {
+		if l.takes(r, p.cg) {
+			c.emptyRegion(r, sent, at)
 		}
 	}
 	// The screen's region first: new content replaces the row regions in
@@ -785,11 +827,13 @@ func (c *client) takeAnswer(ans syncAnswer, p sentSync, sent, at time.Time) {
 	parts := map[*liveRegion]int{}
 	for k := range ans.Regions {
 		n, err := strconv.Atoi(k)
-		if err != nil || n < 0 || n >= len(p.sent) {
+		if err != nil {
 			continue
 		}
-		got = append(got, p.sent[n])
-		parts[p.sent[n]] = n
+		for _, r := range p.entries([]int{n}) {
+			got = append(got, r)
+			parts[r] = n
+		}
 	}
 	slices.SortFunc(got, compareChild)
 	for _, r := range got {
@@ -806,6 +850,18 @@ func (c *client) takeAnswer(ans syncAnswer, p sentSync, sent, at time.Time) {
 		c.replaceChildren(a.HTML)
 	}
 	c.takeRecords(ans, at)
+}
+
+// entries is every region the sync's entries ns name; an index it did not
+// send names none.
+func (p sentSync) entries(ns []int) []*liveRegion {
+	var out []*liveRegion
+	for _, n := range ns {
+		if n >= 0 && n < len(p.sent) {
+			out = append(out, p.sent[n]...)
+		}
+	}
+	return out
 }
 
 // takes reports whether region r, sent at clear count cg, may take an answer.

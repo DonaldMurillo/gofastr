@@ -67,7 +67,7 @@ func (m *Manager) ServeSSEWithPresence(w http.ResponseWriter, r *http.Request, i
 	}
 
 	reqCtx := r.Context()
-	s := &sseStream{m: m, sse: sse, mb: mb, reqCtx: reqCtx, topics: topics}
+	s := &sseStream{m: m, sse: sse, mb: mb, reqCtx: reqCtx, topics: topics, tenant: handler.GetTenantID(reqCtx)}
 	if hooks != nil && hooks.Admit != nil {
 		conn, ready := hooks.Admit(reqCtx, r.URL.Query(), mb)
 		if conn != nil {
@@ -138,12 +138,22 @@ type sseStream struct {
 	mb     *mailbox
 	reqCtx context.Context
 	topics []string
+	tenant string        // the tenant it connected in, part of its ClientKey
 	conn   liveseam.Conn // the stream's channel memberships, nil without live data
 	seq    uint64
 	pace   *time.Timer
 	paced  bool
-	checks chan bool // a check under way reports here
+	checks chan checkEnd // a check under way reports here
 }
+
+// checkEnd is how a check under way ended.
+type checkEnd uint8
+
+const (
+	checkDone   checkEnd = iota // it ran
+	checkPutOff                 // the join budget put it off
+	checkFailed                 // it panicked: the stream closes, sending nothing it held
+)
 
 func (s *sseStream) run(ctx context.Context) {
 	heartbeat := time.NewTicker(s.m.sseHeartbeat)
@@ -164,7 +174,7 @@ func (s *sseStream) run(ctx context.Context) {
 	retry := time.NewTimer(time.Hour)
 	retry.Stop()
 	defer retry.Stop()
-	s.checks = make(chan bool, 1)
+	s.checks = make(chan checkEnd, 1)
 	// A check still running when the stream ends finishes on its own
 	// deadline and reports to the buffered channel nobody reads.
 
@@ -185,16 +195,27 @@ func (s *sseStream) run(ctx context.Context) {
 			s.mb.tickCheck()
 		case <-retry.C:
 			s.mb.retryCheck()
-		case done := <-s.checks:
-			wasPeriodic, putOff := s.mb.checked(done)
-			if wasPeriodic {
-				periodic.Reset(recheckDelay(s.m.recheckEvery))
-			}
-			if putOff {
-				retry.Reset(recheckDelay(s.m.recheckSoon))
-			}
+		case end := <-s.checks:
+			ok = s.checkEnded(end, periodic, retry)
 		}
 	}
+}
+
+// checkEnded takes the end of the check under way to the mailbox and
+// moves the timer that check's end schedules. False when the check
+// failed: the stream then closes without draining what it held.
+func (s *sseStream) checkEnded(end checkEnd, periodic, retry *time.Timer) bool {
+	if end == checkFailed {
+		return false
+	}
+	wasPeriodic, putOff := s.mb.checked(end == checkDone)
+	if wasPeriodic {
+		periodic.Reset(recheckDelay(s.m.recheckEvery))
+	}
+	if putOff {
+		retry.Reset(recheckDelay(s.m.recheckSoon))
+	}
+	return true
 }
 
 // woken starts an owed check, then flushes now or holds live work for the
@@ -251,27 +272,32 @@ func (s *sseStream) startCheck() bool {
 const liveRecheckBound = 10 * time.Second
 
 // runRecheck runs one check on a context detached from the request but
-// bounded, and reports a panicking check as a lost stream.
-func runRecheck(fresh context.Context, conn liveseam.Conn, addrs []string, tick bool) (ok bool) {
+// bounded, and reports a panicking check as failed, which loses the
+// stream.
+func runRecheck(fresh context.Context, conn liveseam.Conn, addrs []string, tick bool) (end checkEnd) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("island: live recheck panic: %s\n%s", textsafe.Recovered(r), debug.Stack())
-			ok = false
+			end = checkFailed
 		}
 	}()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(fresh), liveRecheckBound)
 	defer cancel()
-	return conn.Recheck(ctx, addrs, tick)
+	if !conn.Recheck(ctx, addrs, tick) {
+		return checkPutOff
+	}
+	return checkDone
 }
 
 // refresh is the request context as the principal check sees it now,
-// false when the viewer is gone or, on a stream with live data, when the
-// viewer or tenant is no longer the one admission ran as: its
-// memberships belong to that pair, so only a new stream may follow the
-// new one.
+// false when the viewer is gone, when the tenant is no longer the one
+// the stream connected in (its seat and join rate count under that
+// tenant's ClientKey), or, on a stream with live data, when the viewer
+// is no longer the one admission ran as: its memberships belong to that
+// pair, so only a new stream may follow the new one.
 func (s *sseStream) refresh() (context.Context, bool) {
 	fresh, ok := handler.RecheckPrincipal(s.reqCtx)
-	if !ok || s.conn != nil && !admittedAs(s.conn, fresh) {
+	if !ok || handler.GetTenantID(fresh) != s.tenant || s.conn != nil && !admittedAs(s.conn, fresh) {
 		return nil, false
 	}
 	return fresh, true
@@ -360,10 +386,14 @@ func (m *Manager) trustedFor(r *http.Request) clientip.Proxies {
 	return clientip.TrustedFrom(r.Context())
 }
 
-// ClientKey is the client a stream request counts under for the per-client cap: the signed-in user
-// when identity names one, otherwise the caller's address.
+// ClientKey is the client a stream request counts under for the per-client cap and the live
+// admission rate: the signed-in user of the request's tenant when identity names one, otherwise
+// the caller's address in every tenant.
 func (m *Manager) ClientKey(r *http.Request, identity PresenceIdentity) string {
 	if identity.UserID != "" {
+		if tnt := handler.GetTenantID(r.Context()); tnt != "" {
+			return "user:" + strconv.Quote(tnt) + ":" + identity.UserID
+		}
 		return "user:" + identity.UserID
 	}
 	ip := clientip.ParseHop(r.RemoteAddr)

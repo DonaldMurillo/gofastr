@@ -161,6 +161,7 @@
 
   const mergeSeedFromDOM = (root) => {
     if (!root || !root.querySelector) return;
+    G._fedScan?.();
     const el = root.querySelector('#gofastr-signals-partial');
     let data = null;
     if (el) {
@@ -1306,7 +1307,7 @@
     // The seed merge and the cache read, module-to-module (the parts
     // module merges a part's seed and records landed parts on this
     // cache's entries; core exports neither).
-    applySeed: (data) => applyPartialSeed(data, true),
+    applySeed: (data) => (G._fedScan?.(), applyPartialSeed(data, true)),
     cacheGet: getCachedScreen,
 
     // Restore a recorded state after a swap — every position

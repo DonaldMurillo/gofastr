@@ -40,7 +40,7 @@ type tier uint8
 
 const (
 	tierFree   tier = iota // waits only for the window
-	tierReview             // the running check, or a reset check the budget put off, reviews it
+	tierReview             // the running check reviews it
 	tierWait               // waits for a check that has not started
 )
 
@@ -70,6 +70,7 @@ type liveCheck struct {
 	recheck  bool          // a recheck frame was asked for, even if a reset was too
 	tick     bool          // only the periodic recheck or a reset asked: it spends the join budget
 	periodic bool          // it is the periodic check, whose end schedules the next
+	gated    bool          // a reset the budget put off sent its frame; value patches of its addresses wait for this check
 }
 
 func (c *liveCheck) empty() bool {
@@ -90,6 +91,7 @@ func (c *liveCheck) merge(o *liveCheck) {
 	c.then = max(c.then, o.then)
 	c.recheck = c.recheck || o.recheck
 	c.periodic = c.periodic || o.periodic
+	c.gated = c.gated || o.gated
 }
 
 // mailbox is one SSE connection's pending frames: island HTML keeps the
@@ -190,7 +192,11 @@ func (mb *mailbox) Bump(b liveseam.Bump) {
 	if g, ok := mb.gens[b.Addr]; !ok || g != b.Gen || mb.reset {
 		return
 	}
-	it := mb.itemLocked(b)
+	t, ahead := mb.arrivalTierLocked(b)
+	if ahead {
+		b.Tags = nil
+	}
+	it := mb.itemLocked(b, t)
 	if it == nil {
 		mb.resetLocked()
 		return
@@ -220,49 +226,66 @@ func (mb *mailbox) Bump(b liveseam.Bump) {
 // itemHeader is the bytes an item of addr counts before any work.
 func itemHeader(addr string) int { return len(addr) + 16 }
 
-// itemLocked is the item b's work joins: the address's newest item when
-// b lands in its tier or an earlier one, else a new item; nil when b
-// would be past maxLiveAddrs. Work of an older generation is dropped.
-func (mb *mailbox) itemLocked(b liveseam.Bump) *liveItem {
+// itemLocked is the item b's work in tier t joins: free work joins the
+// address's free item, other work its newest item when that is in t or
+// a later tier, else a new item goes in tier order; nil when b would be
+// past maxLiveAddrs. Work of an older generation is dropped.
+func (mb *mailbox) itemLocked(b liveseam.Bump, t tier) *liveItem {
 	q := mb.items[b.Addr]
 	if len(q) > 0 && q[0].gen != b.Gen {
 		mb.dropItemLocked(b.Addr)
 		q = nil
 	}
-	t := mb.arrivalTierLocked(b)
-	if n := len(q); n > 0 && q[n-1].tier >= t {
+	n := len(q)
+	switch {
+	case n > 0 && t == tierFree && q[0].tier == tierFree:
+		return q[0]
+	case n > 0 && t != tierFree && q[n-1].tier >= t:
 		return q[n-1]
-	}
-	if len(q) == 0 {
-		if len(mb.items) >= maxLiveAddrs {
-			return nil
-		}
+	case n == 0 && len(mb.items) >= maxLiveAddrs:
+		return nil
+	case n == 0:
 		mb.order = append(mb.order, b.Addr)
 	}
 	it := &liveItem{gen: b.Gen, tier: t, byteSize: itemHeader(b.Addr)}
-	mb.items[b.Addr] = append(q, it)
+	if t == tierFree {
+		mb.items[b.Addr] = append([]*liveItem{it}, q...)
+	} else {
+		mb.items[b.Addr] = append(q, it)
+	}
 	mb.liveBytes += it.byteSize
 	return it
 }
 
 // arrivalTierLocked is the tier new work for b's address lands in: wait
 // when a check that has not started must see it first, review when the
-// running check covers the address, else free.
-func (mb *mailbox) arrivalTierLocked(b liveseam.Bump) tier {
-	switch a := b.Addr; {
-	case b.Check || mb.want.covers(a) || mb.deferredHoldsLocked(a):
-		return tierWait
-	case mb.checking != nil && mb.checking.covers(a):
-		return tierReview
+// running check covers the address, else free. Where only a reset check
+// the budget put off covers the address, a value patch waits for that
+// check and a plain bump goes ahead, free, naming no record (ahead).
+func (mb *mailbox) arrivalTierLocked(b liveseam.Bump) (t tier, ahead bool) {
+	a := b.Addr
+	switch running := mb.checking != nil && mb.checking.covers(a); {
+	case b.Check || mb.want.covers(a):
+		return tierWait, false
+	case b.Patch == nil && mb.gatedLocked(a):
+		return tierFree, true
+	case running:
+		return tierReview, false
+	case mb.gatedLocked(a):
+		return tierWait, false
 	}
-	return tierFree
+	return tierFree, false
 }
 
-// deferredHoldsLocked reports whether a reset check the budget put off
-// covers a: its work waits for the reset.
-func (mb *mailbox) deferredHoldsLocked(a string) bool {
+// gatedLocked reports whether a's checks are only a reset check the
+// budget put off, running again or waiting for its retry: its value
+// patches wait for it, its bumps do not.
+func (mb *mailbox) gatedLocked(a string) bool {
+	if c := mb.checking; c != nil && c.covers(a) {
+		return c.gated && c.tick
+	}
 	d := mb.deferred
-	return d != nil && d.then == liveseam.ThenReset && d.covers(a)
+	return d != nil && d.gated && d.covers(a)
 }
 
 // bump folds a plain bump into it and returns the bytes it added.
@@ -383,6 +406,13 @@ func reviewWaiting(t tier) tier {
 func freeReviewed(t tier) tier {
 	if t == tierReview {
 		return tierFree
+	}
+	return t
+}
+
+func holdReviewed(t tier) tier {
+	if t == tierReview {
+		return tierWait
 	}
 	return t
 }
@@ -511,7 +541,9 @@ func (mb *mailbox) startCheck() *liveCheck {
 // frames it owes are queued. It reports whether it was the periodic
 // check, done, so the next one is due, and whether the join budget put
 // it off (done false), so it runs again after the short wait. A reset
-// check put off keeps holding its work until then.
+// check put off sends its reset frame now; until the check runs, the
+// value patches of its addresses wait and their bumps go naming no
+// record.
 func (mb *mailbox) checked(done bool) (periodic, putOff bool) {
 	mb.mu.Lock()
 	if c := mb.checking; c != nil {
@@ -525,18 +557,10 @@ func (mb *mailbox) checked(done bool) (periodic, putOff bool) {
 
 func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff bool) {
 	if !done {
-		if mb.deferred == nil {
-			mb.deferred = &liveCheck{}
-		}
-		mb.deferred.merge(c)
-		if c.then == liveseam.ThenReset {
-			return false, true
-		}
-	}
-	mb.moveLocked(c.covers, freeReviewed)
-	if !done {
+		mb.putOffLocked(c)
 		return false, true
 	}
+	mb.moveLocked(c.covers, freeReviewed)
 	if c.recheck {
 		mb.recheck = true
 	}
@@ -544,6 +568,30 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 		mb.resetLocked()
 	}
 	return c.periodic, false
+}
+
+// putOffLocked keeps c, which the join budget put off, for the retry. A
+// reset c owes its frame now, and the page rereads through the sync,
+// whose joins gate what it returns; the retry then owes no second reset.
+// Until a check of c's addresses runs, their value patches wait.
+func (mb *mailbox) putOffLocked(c *liveCheck) {
+	if mb.deferred == nil {
+		mb.deferred = &liveCheck{}
+	}
+	d := mb.deferred
+	d.merge(c)
+	switch {
+	case c.then == liveseam.ThenReset:
+		d.then, d.gated = liveseam.ThenNothing, true
+		if d.recheck {
+			d.then = liveseam.ThenRecheck
+		}
+		mb.resetLocked()
+	case c.gated:
+		mb.moveLocked(c.covers, holdReviewed)
+	default:
+		mb.moveLocked(c.covers, freeReviewed)
+	}
 }
 
 // Reset drops every queued item and owes one reset frame.

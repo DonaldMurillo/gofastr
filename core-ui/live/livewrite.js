@@ -89,9 +89,13 @@
     // ran: that sync's older answer may land after it and look newer.
     const lost = !res || res.status >= 500, s = slot(r, w.col);
     if (lost || ok && !(c && own) || own && !ord(own) && (g & 1 || runs() != g)) reread();
-    // A write with no answer shows its error until a version past its
-    // base arrives; one that arrived while it flew counts the same.
-    s.err = !ok && !(lost && newer(s.v, base));
+    // A write with no answer or a 5xx may have committed, but no version
+    // that arrives says by which commit: its answer and receipt are gone,
+    // a stream entry's commit id is not tied to this request, and a sync
+    // names none. So its error stays (lost keeps learn from clearing it)
+    // until a later write of the field is answered.
+    s.err = !ok;
+    s.lost = lost;
     // A trigger clicked again keeps its pending state; a success clears
     // the error a sibling trigger for the same field shows.
     if (!r.q.some((x) => x.t == w.t)) state(w.t, ok ? '' : 'error');

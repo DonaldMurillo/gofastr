@@ -221,13 +221,14 @@ func TestLiveWriteWithoutAnAnswerRereads(t *testing.T) {
 	waitFor(t, "the write", func() bool { m := f.mutations(); return len(m) > 0 && m[0].Status == statusAbort })
 	until(t, a, toasted("Could not save that change."))
 	// It committed but no answer came: the reread, or the sync its bump
-	// starts, shows it.
-	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === null`)
+	// starts, shows it. The error stays, since nothing tells the page
+	// that v4 is this write's commit and not another session's.
+	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === 'error'`)
 }
 
 // The same write, but the page reads the committed version while the
 // write still waits for its answer: the field ends as it would had the
-// reread brought that version, with no error left on it.
+// reread brought that version, its error kept the same way.
 func TestLiveWriteWithoutAnAnswerSeenBySyncFirst(t *testing.T) {
 	f := newFake(t, fieldPage)
 	gate := make(chan struct{})
@@ -240,7 +241,40 @@ func TestLiveWriteWithoutAnAnswerSeenBySyncFirst(t *testing.T) {
 	close(gate)
 	waitFor(t, "the write", func() bool { m := f.mutations(); return len(m) > 0 && m[0].Status == statusAbort })
 	until(t, a, toasted("Could not save that change."))
-	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === null`)
+	until(t, a, texts("42", "priority")+` === 'urgent' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === 'error'`)
+}
+
+// A write answered with a 5xx did not commit here, and another session
+// then changes the field: the page shows that change, and the write's
+// error stays, whether the change arrived after the failure or while the
+// write was in flight. Nothing that arrives names the write's commit, so
+// no version past the base clears it.
+func TestLiveLostWriteKeepsItsErrorOnAnotherSessionsChange(t *testing.T) {
+	for name, during := range map[string]bool{"after the failure": false, "while in flight": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, fieldPage)
+			gate := make(chan struct{})
+			f.mutHook = func(int, mutReq) (chan struct{}, int) {
+				if during {
+					return gate, 500
+				}
+				return nil, 500
+			}
+			a := openFields(t, f)
+			chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](click("priority-42-urgent")))
+			if during {
+				waitFor(t, "the write", func() bool { return len(f.mutations()) > 0 })
+				f.set("42", "priority", "low", true)
+				until(t, a, attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === 'pending'`)
+				close(gate)
+			}
+			until(t, a, toasted("refused"))
+			if !during {
+				f.set("42", "priority", "low", true)
+			}
+			until(t, a, texts("42", "priority")+` === 'low' && `+attr("42", "priority", "data-cui-live-version")+` === 'v4' && `+attr("42", "priority", "data-state")+` === 'error'`)
+		})
+	}
 }
 
 func TestLiveAckWithoutTheRecordRereads(t *testing.T) {

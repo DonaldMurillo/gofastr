@@ -153,7 +153,10 @@ func TestDeferredResetRetriesBesideABusyEachChangeAddress(t *testing.T) {
 	mb.Check(nil, liveseam.ThenReset)
 	waitFor(t, 2*time.Second, "the reset check", func() bool { return len(conn.fullRuns()) == 1 })
 	busy(t, mb)
-	waitFor(t, 3*time.Second, "the reset frame after the retry", func() bool { return log.has(`{"r":1}`) })
+	waitFor(t, 3*time.Second, "the retry of the put-off check", func() bool { return len(conn.fullRuns()) >= 2 })
+	if !log.has(`{"r":1}`) {
+		t.Fatal("the put-off reset check sent no reset frame")
+	}
 	runs := conn.fullRuns()
 	if len(runs) < 2 || !runs[0].tick {
 		t.Fatalf("full checks %+v, want the put-off tick and its retry", runs)
