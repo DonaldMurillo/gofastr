@@ -874,7 +874,14 @@ templates at boot and before each navigation's seed merge, and an
 html-mode binding of a fed slice, or of a computed over one, sets text
 instead. That holds for the first paint, a client navigation's seed, a
 navigation between two pages that feed the slice from one address, and
-a value a feed left behind after it leaves the page.
+a value a feed left behind after it leaves the page. A `Feed` template
+that arrives after the page loaded counts as soon as it lands, before
+any value that came with it: in an outlet fill of a client navigation, in
+a deferred outlet's part (with or without a seed), in a live region's
+update, or in any other swap the live-value module reads. The server
+check runs per request, so it cannot see a `BindHTML` on the page and a
+`Feed` in a deferred part, which are two requests; the browser covers
+that case.
 
 A join runs on each stream's own request context, and no answer is shared
 between streams, not even two of one user's. So a join may depend on the

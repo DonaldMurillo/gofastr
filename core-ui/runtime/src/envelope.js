@@ -330,8 +330,10 @@
   // whose DOM must persist lives in a nested layout layer the chain
   // keeps), never through fill bytes.
   const applyFillTargets = (resolved) => {
-    for (const [t, f] of resolved) {
-      t.innerHTML = NS._html?.(f.html) ?? f.html;
+    for (const [t, f] of resolved) t.innerHTML = NS._html?.(f.html) ?? f.html;
+    // The feeds every fill brought mark their slots before a value lands.
+    G._fedScan?.();
+    for (const [t] of resolved) {
       G._paintGlobals?.(t);
       NS.scanAndLoadCSS?.(t);
     }

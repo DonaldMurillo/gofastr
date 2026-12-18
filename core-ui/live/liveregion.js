@@ -66,6 +66,8 @@
     const open = new Map([...el.querySelectorAll('details[id]')].map((n) => [n.id, n.open]));
     const scroll = [[el, el.scrollTop, el.scrollLeft], ...[...el.querySelectorAll('[id]')].filter((n) => n.scrollTop || n.scrollLeft).map((n) => [n.id, n.scrollTop, n.scrollLeft])];
     el.innerHTML = NS._html?.(p.html) ?? p.html;
+    // The feeds it brought mark their slots fed (core's _fedScan).
+    NS._fedScan?.();
     el.setAttribute('data-cui-live-tag', p.tag ?? '');
     NS.scanAndLoadCSS?.(el);
     for (const n of el.querySelectorAll('details[id]')) if (open.has(n.id)) n.open = open.get(n.id);
