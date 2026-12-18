@@ -256,3 +256,33 @@ func TestLiveChannelsArePushTargetsOnceLiveCanJoin(t *testing.T) {
 		t.Errorf("%d stream connections, want 1", n)
 	}
 }
+
+// TestLiveFailedRejoinTriesTheRejoinAgain pins the retry of a rejoin that
+// fails beside the open stream, as one a relabel or a recheck asks for
+// does: after the retry delay the page opens the rejoin again for what it
+// now follows, and nothing throws.
+func TestLiveFailedRejoinTriesTheRejoinAgain(t *testing.T) {
+	srv, ls := liveHookServer(t, `<div data-island="i" data-cui-push></div>`)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
+	waitOpen(t, ls)
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message)));`+liveStub+`window.__gofastr.sseRejoin()`))
+	a := waitOpen(t, ls)
+	ls.send(a, "id: 1\nevent: live\ndata: {\"ready\":1}\n\n")
+	if err := chromedptest.Poll(ctx, `window.__got.join() === '0:live:1'`, 15*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__j = 'J2'; window.__gofastr.sseRejoin()`))
+	b := waitOpen(t, ls)
+	// The rejoin fails before it answers; the open stream stays.
+	ls.send(b, "")
+	c := waitOpen(t, ls)
+	if ls.js[c] != "J2" {
+		t.Fatalf("the retry asked to join %q, want J2", ls.js[c])
+	}
+	var errs string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.__errs.join()`, &errs))
+	if errs != "" {
+		t.Errorf("the retry threw: %s", errs)
+	}
+}

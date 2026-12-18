@@ -149,8 +149,10 @@
       }
       // An address cleared while the sync ran takes nothing from it, and
       // after a stream admitted since, whose viewer may differ, nothing does.
+      // A record follows no address: after any clear its answer is read
+      // again, and only what it lost applies.
       const d = await res.json(), ok = (a) => g == gen && !(cut.get(a) > c0);
-      if (ok()) L.took?.(d);
+      if (ok()) L.took?.(d, cg != c0);
       NS._liveV?.take(d, ok);
       await L.take?.(d, regs, (el) => ok() && chs(el).every(ok));
       retry = 0;
@@ -196,7 +198,8 @@
   }
 
   // clear empties, at once, everything that follows an address the
-  // viewer lost, a dirty form included.
+  // viewer lost, a dirty form included, and reads every held record
+  // again: a field outside the regions follows no address.
   function clear(list) {
     cg++;
     for (const a of list) {
@@ -205,6 +208,8 @@
       for (const el of document.querySelectorAll(RG + '[' + CH + '~="' + CSS.escape(a) + '"]')) { dirty.delete(el); L.empty?.(el); }
       NS._liveV?.clear(a);
     }
+    L.hitRecs?.();
+    need = true;
   }
 
   // ready starts a stream, a rejoin beside the open one included: the

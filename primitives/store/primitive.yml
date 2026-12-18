@@ -78,6 +78,11 @@ invariants:
     rule: BindHTML panics on a route.* slice.
     enforced_by:
       - test: core-ui/store.TestRouteFamilyRefusesBindHTML
+  - id: claimed-slices-are-text-only
+    rule: A slice a live feed claims on a request's page (Claim, which live.Feed calls) is text there - BindHTML panics on it, and Claim panics on a slice BindHTML already rendered on that page, so a channel value other people wrote never reaches the first paint as markup; Bind still renders it escaped, and a request without the claim may still bind the slice as HTML.
+    enforced_by:
+      - test: core-ui/store.TestClaimedSliceRefusesBindHTML
+      - test: framework.TestLiveFeedSliceRefusesBindHTML
   - id: computed-binds-wire-the-module
     rule: Every bind of a Computed slice stamps data-cui-computed with its reducer and data-cui-computed-deps with its validated dependency snapshot comma-joined, unaffected by later caller changes, and a computed slice is never seeded while its dependencies are.
     enforced_by:

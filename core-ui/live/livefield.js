@@ -161,10 +161,15 @@
       return { recs: held, fields, back: () => { for (const k of keys) dRecs.add(k); }, more: dRecs.size };
     },
     // took applies a sync's records: newer versions move, lost records'
-    // fields leave the page.
-    took(d) {
+    // fields leave the page. stale (a clear came while the sync ran):
+    // the records are read again instead of moving.
+    took(d, stale) {
       for (const [e, ids] of Object.entries(d.recs || {})) {
-        for (const [id, x] of Object.entries(ids || {})) if (recs.has(key(e, id))) learn(recs.get(key(e, id)), x, true);
+        for (const [id, x] of Object.entries(ids || {})) {
+          const k = key(e, id);
+          if (!recs.has(k)) continue;
+          if (stale) { dRecs.add(k); L.want(); } else learn(recs.get(k), x, true);
+        }
       }
       for (const [e, ids] of Object.entries(d.lost || {})) {
         for (const id of ids || []) {

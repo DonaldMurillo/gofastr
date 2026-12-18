@@ -232,7 +232,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 | `(*Channel).Recheck(ctx, p)` | Runs the join again, on every replica, for every stream that joined the address. Staged like `Changed`. |
 | `(*Live).Recheck(ctx, userID)` | Runs the joins again, on every replica, for every address `userID`'s streams joined; what is now denied is cleared, and the pages re-read and retry what they were refused. Staged like `Changed`. |
 | `(*Live).RecheckOn(entity, column)` | Calls `Recheck` for the old and new user ids in `column` whenever `entity` is written. A write whose old value is unknown rechecks every stream of the tenant. |
-| `live.Feed(ctx, c, p, key, dst)` | Fills the store slice `dst` from `key` of the channel value at `p` (`key` `""` is the channel's bump counter, for an `int` or `float64` slice) and returns the inert `<template>` that wires it. Show `dst` with its own `Bind`, `BindAttr` or `Computed`. It runs the join as the viewer: a refusal returns an error and no element. A non-empty `key` on a channel with no `Values`, or a value under `key` that does not decode into the slice's type, also returns an error and seeds nothing. A second address for one slice on one page panics. |
+| `live.Feed(ctx, c, p, key, dst)` | Fills the store slice `dst` from `key` of the channel value at `p` (`key` `""` is the channel's bump counter, for an `int` or `float64` slice) and returns the inert `<template>` that wires it. Show `dst` with its own `Bind`, `BindAttr` or `Computed`; `BindHTML` on it panics on that page. It runs the join as the viewer: a refusal returns an error and no element. A non-empty `key` on a channel with no `Values`, or a value under `key` that does not decode into the slice's type, also returns an error and seeds nothing. A second address for one slice on one page panics. |
 | `(*Live).Region(name, fn, channels...)` | Registers a region that follows each channel at the address its params fill in. `fn` renders it as the viewer, on the first page load and on every sync after a bump, and only after the join of every channel it follows admitted the viewer. A region with no channel renders once and never syncs. |
 | `(*Region).ForRecord(entity, param)` | Marks the region as showing one record of `entity`, whose key is `Params[param]`. It re-reads only on bumps that name that record, or bumps that name no record. |
 | `(*Region).Render(ctx, p)` | The region's HTML inside a wrapper carrying `data-cui-live` (the signed descriptor), `data-cui-live-tag` (a hash of the content), `data-cui-live-ch` (the addresses it follows) and, with `ForRecord`, `data-cui-live-rt` (the record's tag). It runs the joins first: when any of them refuses, the wrapper is empty, carries no descriptor, and `fn` never runs. Rendering with params missing a pattern param panics. |
@@ -418,7 +418,12 @@ other patch, a lost frame or a reconnect reads the value again through
 the sync, and a snapshot older than what the page holds never applies.
 A value is at most 16 KiB and 16 levels deep and a patch at most 4 KiB,
 and neither may hold a `__proto__`, `constructor` or `prototype` key; the
-server refuses both. Values reach the page as text only.
+server refuses both. The browser checks the same shape again, in objects
+and arrays at every depth, on a patch, a sync's value and a `Feed` the
+page renders, and applies none of a value that fails. Values reach the
+page as text only: on a page where `Feed` fills a slice, the slice's
+`BindHTML` panics, and so does a `Feed` into a slice `BindHTML` already
+rendered there. Use `Bind`, which escapes the value.
 
 `Feed` decodes the value under `key` into the slice's type with JSON
 rules, so a `store.String`, `store.Int` or `store.Bool` slice takes a
@@ -458,7 +463,10 @@ permission changes later, run the joins again:
 An address that is now denied leaves the stream, and the page gets a
 clear frame before any later bump. It empties every region that follows
 the address at once, a form with unsent edits included, and drops the
-values it fed. A viewer whose access comes back gets a recheck frame,
+values it fed. A field follows no address, so the clear also re-reads
+every record the page holds: a field outside every region whose record
+the viewer lost leaves the page, and a sync answer read before the clear
+moves no field. A viewer whose access comes back gets a recheck frame,
 and the page joins the addresses it was refused again on a new stream,
 so the regions fill without a reload.
 
