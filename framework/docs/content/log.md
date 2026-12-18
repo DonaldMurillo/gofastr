@@ -37,7 +37,17 @@ type Sink interface {
 }
 ```
 
-Pull the logger anywhere in app code via `framework.PluginGetAs[*log.Plugin](app.Plugins, "log")`. When `framework.WithTracing()` is enabled, passing `r.Context()` (`logger.InfoContext(r.Context(), ...)`) stamps top-level `trace_id` and `span_id` on every entry.
+In handlers and hooks, log through `App.Logger()`: the plugin installs its logger there with `App.SetLogger`, and it is never nil and does not depend on `slog.Default`. Pull the plugin itself via `framework.PluginGetAs[*log.Plugin](app.Plugins, "log")`. When `framework.WithTracing()` is enabled, passing `r.Context()` (`logger.InfoContext(r.Context(), ...)`) stamps top-level `trace_id` and `span_id` on every entry.
+
+## Console output
+
+`Config.Console` decides whether a colored, human-readable console sink is attached beside the other sinks:
+
+- `log.ConsoleAuto` (the zero value): attached when stderr is a terminal and `NO_COLOR` is unset or empty.
+- `log.ConsoleOn`: always attached, terminal or not.
+- `log.ConsoleOff`: never attached automatically.
+
+The attached sink colors its output under the same terminal and `NO_COLOR` checks in every mode, so piping to a file drops the ANSI codes. An explicit `log.ConsoleSink(log.ConsoleOpts{...})` in `Sinks` sets its own writer and color.
 
 ## MCP debugging tools and metrics
 
