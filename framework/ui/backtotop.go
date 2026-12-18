@@ -121,8 +121,13 @@ func BackToTop(cfg BackToTopConfig) render.HTML {
 		icon = headless.Own(Icon("chevron-up", IconConfig{Size: "20"}))
 	}
 
+	href := "#top"
+	if target != "" {
+		href = "#" + target
+	}
+
 	return backToTopStyle.WrapHTML(headless.BackToTop(headless.BackToTopProps{
-		Href:      "#top",
+		Href:      href,
 		Target:    target,
 		Label:     cfg.Label,
 		Threshold: threshold,

@@ -97,6 +97,8 @@ func authError(ctx context.Context) render.HTML {
 		return render.Text("Invalid email or password.")
 	case "credentials_required":
 		return render.Text("Enter your email and password.")
+	case "invalid_email":
+		return render.Text("Enter a valid email address.")
 	case "weak_password":
 		return render.Text("Use a password of at least 8 characters.")
 	case "rate_limit":

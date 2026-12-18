@@ -46,14 +46,16 @@ func RegisterAll(app *framework.App) {
 // When you want versioned .sql files generated from the Go entity
 // declarations, run "go run . migrate generate <name>" (or
 // "./<app> migrate generate <name>" on a built binary; no gofastr.yml
-// needed). It writes the next numbered file and a schema snapshot under
-// migrations/ at the module root. Embed them from package main, beside
-// that folder (//go:embed migrations/*.sql there: Go embed cannot reach
-// ../migrations from package entities), and register them with
-// framework.WithMigrations(...) in main.go (gofastr docs migrations).
-// Then remove this inline v1 migration so version numbers do not collide,
-// and start from a fresh dev database or baseline an existing one with
-// "gofastr migrate force". Pass framework.WithoutAutoMigrate() in
+// needed). Because it runs buildApp and battery Init hooks (including
+// authMgr.Init), run it against a dev database or pass --driver=sqlite so
+// it does not touch a production DATABASE_URL. It writes the next numbered
+// file and a schema snapshot under migrations/ at the module root. Embed
+// them from package main, beside that folder (//go:embed migrations/*.sql
+// there: Go embed cannot reach ../migrations from package entities), and
+// register them with framework.WithMigrations(...) in main.go
+// (gofastr docs migrations). Then remove this inline v1 migration so version
+// numbers do not collide, and start from a fresh dev database or baseline an
+// one with "gofastr migrate force". Pass framework.WithoutAutoMigrate() in
 // production if every change should go through a file.
 //
 // To rely on auto-migrate alone, delete this function and the

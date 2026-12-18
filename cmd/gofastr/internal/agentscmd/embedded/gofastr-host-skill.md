@@ -202,20 +202,24 @@ a `featureflag.Store` adapter for server-side boolean gates.
 
 - Start flat at the module root (`gofastr docs project-structure`): `main.go`
   builds the App (`framework.NewApp(...)` + `fwApp.Mount(uihost.New(site))`);
-  chained methods like `fwApp.WithAuditLog(cfg)` come after.
+  chained methods like `fwApp.WithAuditLog(cfg)` come after your
+  `app.Entity(...)` registrations (see `gofastr docs audit-log`).
 - `layout.go` defines the shared `app.NewLayout` shell; `screens.go` (and
   `screens_auth.go` when auth is enabled) hold screens in `package main`. Move
   to `internal/<domain>/` only when real feature boundaries appear. In-page
   state changes stay in the query string or use island RPCs, never new routes.
 - `entities/` declares `EntityConfig`s; use `Seed` + `SeedFS` instead
-  of hand-rolled `seedIfEmpty` helpers.
+  of hand-rolled `seedIfEmpty` helpers (see `gofastr docs entity-declarations`).
 - Migrations: `App.Start` auto-migrates additive entity changes in development;
   register versioned migrations via `framework.WithMigrations(...)` (embed
   `migrations/*.sql` in `package main` at the module root) and generate SQL
   files directly from your compiled Go declarations with
-  `go run . migrate generate <name>` before a deploy (or
-  `gofastr migrate generate <name> --from=gofastr.yml` for app-spec projects;
-  see `gofastr docs migrations`).
+  `go run . migrate generate <name>` before a deploy (it runs `buildApp` and
+  battery `Init` hooks against `DATABASE_URL`, so run against a dev DB or pass
+  `--driver=sqlite`). Init projects use `gofastr.settings.yml` and need no
+  `gofastr.yml`; app-spec projects can also run
+  `gofastr migrate generate <name> --from=gofastr.yml` (see
+  `gofastr docs migrations`).
 - Run `gofastr verify` before committing to check routing, layouts,
   permissions, security, rendering, and accessibility contracts.
 - Tests against Postgres: `framework/testkit.NewIsolatedDB(t, adminDSN, migrate)`

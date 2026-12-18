@@ -7,4 +7,6 @@ const DevLoopGuidance = "Start `gofastr dev` once, in the background, and leave 
 	"rebuilds the app on every save and reloads the open browser tab, so you\n" +
 	"never restart the server between edits. `go run .` and a binary you build\n" +
 	"and launch yourself never reload: `gofastr dev` is the only command that\n" +
-	"sets `GOFASTR_DEV=1`. Stop it when you finish.\n"
+	"sets `GOFASTR_DEV=1`. In linked git worktrees, `gofastr.settings.yml`\n" +
+	"isolates the port and SQLite path, so open the URL `gofastr dev` prints.\n" +
+	"Stop it when you finish.\n"

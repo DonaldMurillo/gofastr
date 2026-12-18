@@ -523,7 +523,7 @@ func kHero() render.HTML {
 	return ui.Hero(ui.HeroConfig{
 		Eyebrow:   "kiln: agent build mode",
 		Title:     "Talk an app into being.",
-		Subtitle:  "Kiln is experimental: a separate binary that mounts a chat panel on your running GoFastr app. The agent calls typed tools; the in-memory IR mutates; the schema migrates; the app re-renders, all in-process. Freeze the journal when done to emit the canonical entity files you commit.",
+		Subtitle:  "Kiln is experimental: a separate binary that mounts a chat panel on your running GoFastr app. The agent calls typed tools; the in-memory IR mutates; the schema migrates; the app re-renders, all in-process. Freeze the journal when done to emit gofastr.yml and world.json, then generate owned Go when you graduate.",
 		AriaLabel: "Kiln",
 		Media:     kDemo(),
 		Actions: []render.HTML{
@@ -561,11 +561,9 @@ func kDemo() render.HTML {
 	})
 
 	plan := ui.CodeBlock(ui.CodeBlockConfig{
-		Filename: "Plan #4 · 3 ops",
+		Filename: "Plan #4 · 1 destructive op",
 		Lines: []render.HTML{
-			ln(pn("+ "), fn_("add_entity"), render.Text("("), str_(`"posts"`), render.Text(")")),
-			ln(pn("+ "), fn_("add_field"), render.Text("("), str_(`"posts"`), render.Text(", title)")),
-			ln(pn("+ "), fn_("add_field"), render.Text("("), str_(`"posts"`), render.Text(", status)")),
+			ln(pn("- "), fn_("delete_entity"), render.Text("("), str_(`"notes"`), render.Text(")")),
 		},
 	})
 	// Real OptimisticAction buttons: the framework's runtime fires the
@@ -603,10 +601,9 @@ func kDemo() render.HTML {
 		Footer: ask,
 	},
 		ui.Stack(ui.StackConfig{Gap: ui.GapLG},
-			kMessage("you", "add a posts entity with title, body, status enum", ""),
-			kMessage("claude-code", "Reading your existing schema. Three new tools required, no destructive changes.", "add_entity"),
-			kMessage("you", "looks good, ship it", ""),
-			kMessage("claude-code", "Proposing a plan. Approve below to apply.", "propose_plan"),
+			kMessage("you", "add a posts entity with title, body, status enum, and drop the old notes table", ""),
+			kMessage("claude-code", "Added posts(title, body, status) directly—additive changes need no plan.", "add_entity"),
+			kMessage("claude-code", "Dropping notes is destructive, so Kiln requires an approved plan. Approve below to apply.", "propose_plan"),
 			plan,
 			actions,
 		),
@@ -627,11 +624,11 @@ func kTimeline() render.HTML {
 		ui.Timeline(ui.TimelineConfig{Events: []ui.TimelineEvent{
 			evt("0s", ui.TimelineNeutral, "Agent connects", "kiln subscribes to its own SSE bus and spawns the configured CLI."),
 			evt("3s", ui.TimelineInfo, "Agent calls world_get", "Reads the in-memory IR: current entities, fields, hooks, routes."),
-			evt("8s", ui.TimelineInfo, "Agent calls add_entity", "Mutates the IR: posts(title, body, status). No DB write yet."),
-			evt("12s", ui.TimelineInfo, "Agent calls propose_plan", "Lists destructive targets (none) and the three add_* operations."),
+			evt("8s", ui.TimelineInfo, "Agent calls add_entity", "Adds posts(title, body, status) to the IR and migrates up; additive ops need no plan."),
+			evt("12s", ui.TimelineInfo, "Agent calls propose_plan", "Lists destructive targets (delete_entity \"notes\"), which Kiln blocks until approved."),
 			evt("18s", ui.TimelineSuccess, "You click Approve", "Plan id is stamped onto the agent's retry call."),
-			evt("19s", ui.TimelineNeutral, "Schema auto-migrates", "The plan applies and the schema auto-migrates in-process; the posts table is live."),
-			evt("25s", ui.TimelineNeutral, "Journal freezable", "kiln freeze --dir build/ snapshots the world; graduate to Go via a gofastr.yml app spec."),
+			evt("19s", ui.TimelineNeutral, "Plan applies in-process", "The approved destructive change runs and the live app re-renders."),
+			evt("25s", ui.TimelineNeutral, "Journal freezable", "kiln freeze --dir build/ writes gofastr.yml and world.json; graduate to owned Go with gofastr generate app."),
 		}}),
 	)
 }
