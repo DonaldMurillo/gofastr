@@ -1,6 +1,6 @@
 # Components: find a control, try it, copy the Go
 
-Proposal only · December 13, 2026 · Follow-up to [the website rework](gofastr-website.md).
+Shipped in v0.101.0 (PR #1116) · Follow-up to [the website rework](gofastr-website.md).
 
 ## Baseline before the rework
 

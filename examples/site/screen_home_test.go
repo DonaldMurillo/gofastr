@@ -15,7 +15,7 @@ import (
 )
 
 func TestHomeMarkupUsesOnlyKitClasses(t *testing.T) {
-	out := string(homeTour((&HomeScreen{}).Render()))
+	out := string((&HomeScreen{}).Render()) + string(tourDemo((&TourScreen{}).Render())) + string(tourDemo((&TourScreen{showLayout: true}).Render()))
 	classRe := regexp.MustCompile(`class="([^"]*)"`)
 	for _, m := range classRe.FindAllStringSubmatch(out, -1) {
 		for _, c := range strings.Fields(m[1]) {
@@ -40,8 +40,10 @@ func TestHomeKeepsCopyAndLinks(t *testing.T) {
 		"Get started", `href="/get-started"`, "Why GoFastr?", `href="/philosophy"`,
 		"A tour of GoFastr", fmt.Sprintf("Browse %d components", len(gallery.Catalog)),
 		"Progressive hydration", "runtime tree shaking", "Shared layouts", "delta navigation", measuredRuntimeGz(),
+		"A shared layout keeps surrounding controls mounted while navigation swaps only the screen inside tree.Primary().",
+		"NewLayout", "layout.go", "watch the counter keep its value",
 		"Working with agents", "gofastr dev", "gofastr verify", `href="/philosophy/llm.md"`,
-		`href="/#tour-navigation"`, `href="/tour/layout/#tour-navigation"`, `src="/flight.svg"`,
+		`href="/tour/counter/#tour-navigation"`, "Try the shared layout demo →", "Read layouts guide →", `src="/flight.svg"`,
 		"core", "framework", "full-stack",
 		"go install github.com/DonaldMurillo/gofastr/cmd/gofastr@",
 	} {
@@ -49,7 +51,7 @@ func TestHomeKeepsCopyAndLinks(t *testing.T) {
 			t.Errorf("home page lost %q", want)
 		}
 	}
-	for _, unwanted := range []string{"Meridian", "meridian.local", "Built with GoFastr.", "Numbers you can check.", `href="/docs/states"`} {
+	for _, unwanted := range []string{"Meridian", "meridian.local", "Built with GoFastr.", "Numbers you can check.", `href="/docs/states"`, "fui-counter"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("home page still shows %q", unwanted)
 		}
@@ -61,23 +63,51 @@ func TestHomeLinksToGuides(t *testing.T) {
 	for _, link := range []struct{ path, label string }{
 		{"/components/", fmt.Sprintf("Browse %d components →", len(gallery.Catalog))},
 		{"/docs/browser-runtime", "runtime tree shaking"},
-		{"/docs/layouts", "layout"},
-		{"/agents", "Working with coding agents →"},
+		{"/docs/layouts", "Read layouts guide →"},
+		{"/tour/counter/#tour-navigation", "Try the shared layout demo →"},
+		{"/docs/building-with-agents", "Working with coding agents →"},
 		{"/get-started", "Build your first app →"},
 	} {
 		anchor := regexp.MustCompile(`<a\b[^>]*href="` + regexp.QuoteMeta(link.path) + `"[^>]*>` + regexp.QuoteMeta(link.label) + `</a>`)
 		if !anchor.MatchString(home) {
 			t.Errorf("home page missing %q link to %s", link.label, link.path)
 		}
-		body(t, link.path)
+		body(t, strings.TrimSuffix(link.path, "#tour-navigation"))
+	}
+}
+
+// TestHomeLLMMDCarriesHomepage pins that /llm.md converts the whole
+// homepage, since the HomeScreen renders all of it rather than a layout.
+func TestHomeLLMMDCarriesHomepage(t *testing.T) {
+	md := body(t, "/llm.md")
+	for _, want := range []string{
+		homeTitle, "one developer working with coding agents",
+		"go install github.com/DonaldMurillo/gofastr/cmd/gofastr@",
+		"/philosophy", "/get-started", "/components/",
+		"Progressive hydration", "Shared layouts", "/tour/counter/", "Working with agents",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("/llm.md lost %q", want)
+		}
+	}
+}
+
+func TestTourPagesShareTheCounter(t *testing.T) {
+	for path, sample := range map[string]string{tourCounterPath: "SignalName", tourLayoutPath: "NewLayout"} {
+		page := body(t, path)
+		for _, want := range []string{"fui-counter", sample, `href="/"`, `href="/tour/counter/#tour-navigation"`, `href="/tour/layout/#tour-navigation"`, `href="/docs/layouts"`} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s lost %q", path, want)
+			}
+		}
 	}
 }
 
 func TestHomeTourDelta(t *testing.T) {
 	site := newTestApp(t).Router()
 	for _, step := range []struct{ from, to, sample string }{
-		{"/", "/tour/layout/", "NewLayout"},
-		{"/tour/layout/", "/", "SignalName"},
+		{"/tour/counter/", "/tour/layout/", "NewLayout"},
+		{"/tour/layout/", "/tour/counter/", "SignalName"},
 	} {
 		request := httptest.NewRequest(http.MethodGet, step.to, nil)
 		request.Host = "localhost:8083"
@@ -86,12 +116,12 @@ func TestHomeTourDelta(t *testing.T) {
 		request.Header.Set("X-Gofastr-Fills", "2")
 		response := httptest.NewRecorder()
 		site.ServeHTTP(response, request)
-		if response.Code != http.StatusOK || response.Header().Get("X-Gofastr-Partial") != "true" || response.Header().Get("X-Gofastr-Swap") != "g:/:tour" {
+		if response.Code != http.StatusOK || response.Header().Get("X-Gofastr-Partial") != "true" || response.Header().Get("X-Gofastr-Swap") != "g:/tour/:tour" {
 			t.Fatalf("%s → %s: expected a partial response for the tour slot, got %d %q", step.from, step.to, response.Code, response.Header().Get("X-Gofastr-Swap"))
 		}
 		markup := response.Body.String()
-		if !strings.Contains(markup, step.sample) || strings.Contains(markup, "fui-counter") || strings.Contains(markup, "flight.svg") {
-			t.Errorf("%s: expected the %s sample without the shared hero or counter", step.to, step.sample)
+		if !strings.Contains(markup, step.sample) || strings.Contains(markup, "fui-counter") || strings.Contains(markup, "Back to home") {
+			t.Errorf("%s: expected the %s sample without the shared counter or back link", step.to, step.sample)
 		}
 	}
 }
@@ -162,7 +192,7 @@ func TestE2EHomeTourPreservesCounter(t *testing.T) {
 	var forward, back bool
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 844),
-		chromedp.Navigate(base+"/"), pageReady(),
+		chromedp.Navigate(base+"/tour/counter/"), pageReady(),
 		chromedp.Click(chromedp.CSS(`#tour-navigation .fui-counter__inc`)),
 		waitFor(`document.querySelector('.fui-counter__value').textContent === '1'`),
 		chromedp.Evaluate[chromedp.Void](`window.tourCounter = document.querySelector('#tour-navigation .fui-counter')`),
@@ -170,7 +200,7 @@ func TestE2EHomeTourPreservesCounter(t *testing.T) {
 		waitFor(`location.pathname === '/tour/layout/' && document.querySelector('#tour-navigation pre')?.textContent.includes('NewLayout')`),
 		chromedptest.EvalInto(kept, &forward),
 		chromedp.Evaluate[chromedp.Void](`history.back()`),
-		waitFor(`location.pathname === '/' && document.querySelector('#tour-navigation pre')?.textContent.includes('SignalName')`),
+		waitFor(`location.pathname === '/tour/counter/' && document.querySelector('#tour-navigation pre')?.textContent.includes('SignalName')`),
 		chromedptest.EvalInto(kept, &back),
 	); err != nil {
 		t.Fatal(err)

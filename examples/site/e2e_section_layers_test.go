@@ -220,8 +220,8 @@ func TestE2E_SectionLayers_PagerKeepsCurrentTopicVisible(t *testing.T) {
 		sectionLayerClick(`header a[href="/philosophy"]`),
 		chromedp.WaitVisible(`.cui-section-menu__rail a[aria-current="page"]`),
 		pageReady(),
-		sectionLayerClick(`nav[aria-label="Docs pages"] a[href="/docs/browser-runtime"]`),
-		chromedptest.EvalInto(`document.querySelector('.cui-section-menu__rail a[href="/docs/browser-runtime"][aria-current="page"]')?.checkVisibility() ?? false`, &visible),
+		sectionLayerClick(`nav[aria-label="Docs pages"] a[href="/get-started"]`),
+		chromedptest.EvalInto(`document.querySelector('.cui-section-menu__rail a[href="/get-started"][aria-current="page"]')?.checkVisibility() ?? false`, &visible),
 	); err != nil {
 		t.Fatal(err)
 	}

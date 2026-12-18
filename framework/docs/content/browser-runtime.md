@@ -34,7 +34,7 @@ These guides share a [persistent layout](layouts.md) defined with `app.NewLayout
 
 On a live GoFastr server, the server finds the deepest layout both screens share and returns HTML for the changing regions. The sidebar stays mounted. The layout defines those regions, so the browser doesn’t need to compare two entire DOM trees.
 
-Try [Shared layouts](/#tour-navigation) on the homepage. Increment the counter, switch from **counter.go** to **layout.go**, then go Back. The counter belongs to the layout, so it keeps its value. Only the code sample occupies `tree.Primary()`.
+Try [Shared layouts](/tour/counter/#tour-navigation) in the tour. Increment the counter, switch from **counter.go** to **layout.go**, then go Back. The counter belongs to the layout, so it keeps its value. Only the code sample occupies `tree.Primary()`.
 
 GitHub Pages serves a [static export](static-export.md). The browser fetches a complete HTML file on an uncached visit and can replace the sidebar too. It still reuses the date picker module. Selecting dates works locally; requesting another month needs a live Go handler.
 
@@ -103,7 +103,8 @@ func main() {
 	article("/docs/intro", "Introduction", layouts)
 	article("/docs/layouts", "Layouts", intro)
 	pages.Router.ScreenGroup(group)
-	server := framework.NewUIHostApp(uihost.New(pages))
+	server := framework.NewApp()
+	server.Mount(uihost.New(pages))
 	if err := server.Start("localhost:8080"); err != nil {
 		log.Fatal(err)
 	}

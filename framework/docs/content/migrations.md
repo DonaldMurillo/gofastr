@@ -100,9 +100,10 @@ A register function can also call `m.Register(migrate.Migration{...})` directly.
 |---|---|---|
 | `./app` | `Start(addr)`: applies pending migrations, auto-migrates, seeds, serves | `0` after a clean shutdown, `1` if `Start` fails |
 | `./app migrate`, `./app migrate up` | The same database steps (versioned migrations, auto-migrate, seeds, schema a battery declares in `Init`), then exits without binding a port or running `OnStart` or `OnReady` hooks | `0` when done, `1` when a step fails, the app has no database, or a signal stops it first |
+| `./app migrate generate <name>` | Diffs the app's compiled Go schema (`app.Entity`, `App.Table`, `App.View`, `App.Routine`, and battery/plugin schema) against `migrations/schema.snapshot.json`, writes the next numbered `.sql` file, and updates the snapshot—skips versioned migrations, auto-migrate, seeds, and serving; no `gofastr.yml` needed | `0` when generated or up to date, `1` on generation/dialect error, `2` on bad arguments |
 | `./app migrate <anything else>`, `./app -v migrate` | Prints usage and touches nothing | `2` (`-h`, `--help` and `help` print usage and exit `0`) |
 
-`migrate` must be the first argument: a command line that has `migrate` anywhere else exits `2` instead of serving, so a mistyped `./app -v migrate` cannot start the server by accident. The check reads arguments, not flags, so a flag whose value is `migrate` (`./app --name migrate`) is refused too; write it as `--name=migrate`. `migrate` takes no app flags, so configure a migrate run (the database URL, for one) through environment variables. An app with its own commands checks them before calling `Main`, as in the example below. `OnStop` hooks still run when `migrate` exits, so a hook that closes a connection or flushes a buffer works the same as after serving. SIGINT or SIGTERM during `migrate` shuts the app down and exits `1`, unless `AppConfig.DisableSignalHandling` is set. A second signal kills the process if that shutdown hangs.
+`migrate` must be the first argument: a command line that has `migrate` anywhere else exits `2` instead of serving, so a mistyped `./app -v migrate` cannot start the server by accident. The check reads arguments, not flags, so a flag whose value is `migrate` (`./app --name migrate`) is refused too; write it as `--name=migrate`. `./app migrate` and `./app migrate up` take no app flags, so configure a migrate run (the database URL, for one) through environment variables; `./app migrate generate <name>` accepts `--migrations`, `--snapshot`, `--driver`/`--db`, and `--group`. Note that `migrate generate` still runs your `build` function and plugin/battery `Init` hooks to collect schema declarations: setup code or batteries that create their own tables during initialization (such as an auth manager's `Init`, `WithAuditLog`, or `battery/admin` with `SavedViews`) will still run against the configured database unless you skip DB-writing setup and pass `--driver=sqlite|postgres`. An app with its own commands checks them before calling `Main`, as in the example below. `OnStop` hooks still run when `migrate` exits, so a hook that closes a connection or flushes a buffer works the same as after serving. SIGINT or SIGTERM during `migrate` shuts the app down and exits `1`, unless `AppConfig.DisableSignalHandling` is set. A second signal kills the process if that shutdown hangs.
 
 The binary has no `down`, `status` or `force`. Run those with the `gofastr migrate` CLI against the same database. The CLI reads the SQL files in `migrations/`, not the Go code that `WithMigrations` registers: without that directory it exits `1` with `directory 'migrations/' not found`, and `down` rolls back only versions that a file there registers, in the same group, with `Down` SQL.
 
@@ -133,13 +134,23 @@ func buildApp() (*framework.App, string, error) {
 }
 ```
 
-`gofastr init` and `gofastr generate app` write `main.go` this way. With `Main`, a panic in the setup before it exits `2`, the code Go gives an unrecovered panic.
+`gofastr init` and `gofastr generate app` write `main.go` this way. With `Main`, a panic in setup before `Main` runs exits `2`, the exit code Go gives an unrecovered panic.
 
 Return setup errors from `buildApp` and from every function it calls. `log.Fatal` or `os.Exit` in a helper ends the process inside `build`, so `MainFunc` never prints the error and deferred cleanup never runs. The `setupexit` check reports `log.Fatal`, `log.Fatalf`, `log.Fatalln`, `os.Exit` and `syscall.Exit` outside the body of `func main` (a function literal inside `main` counts as outside) in a package whose code refers to `framework.Main` or `framework.MainFunc`. In setup code it also reports a call statement that drops the error it returns. Setup code is `func main`, the build function passed to `MainFunc`, and the functions of the package they call directly, including a function literal called on the spot or deferred. A handler, or any other function setup only passes along, is not followed, since it runs later. Nor is a call through an interface or a func variable. `fmt.Print*`, `fmt.Fprint*` to `os.Stdout` or `os.Stderr`, and the `Write`, `WriteByte`, `WriteRune` and `WriteString` methods of `strings.Builder` and `bytes.Buffer` are exempt, and `_ = f()` drops an error on purpose. It skips `_test.go` files. `gofastr verify` runs it with the other analyzers. A panic is not reported: `MainFunc` recovers one in `build` and prints its stack.
 
 ## Declarative migration generation
 
-`gofastr migrate generate <name> --from=gofastr.yml` diffs your app spec entities offline against `migrations/schema.snapshot.json`, writes the next numbered `.sql` file, and updates the snapshot. Commit both files, review the SQL, then run `gofastr migrate up`.
+From any GoFastr app that uses `framework.Main` or `framework.MainFunc` (including apps created with `gofastr init`), run `migrate generate` directly from your own Go code—no `gofastr.yml` needed:
+
+```bash
+go run . migrate generate add_email
+# or with a built binary:
+./myapp migrate generate add_email --migrations=migrations --driver=postgres
+```
+
+It diffs your compiled Go schema (`app.Entity`, `App.Table`, `App.View`, `App.Routine`, and plugin-declared schema) against `migrations/schema.snapshot.json`, writes the next numbered `.sql` file, and updates the snapshot. Commit both files, review the SQL, then run `./myapp migrate` or `gofastr migrate up`.
+
+If your project starts from an optional `gofastr.yml` app spec, `gofastr migrate generate <name> --from=gofastr.yml` runs the same diff engine offline against that YAML file.
 
 - **Adds & drops:** Emits `CREATE TABLE`, `ADD COLUMN`, `DROP COLUMN`, `DROP TABLE`, and index/unique changes. New `Required` columns without defaults are added nullable first (backfill rows, then tighten in the next migration). Table drops referenced by remaining foreign keys are refused.
 - **Renames:** Undeclared renames look like drop + add and print a warning. Declare renames explicitly (`EntityConfig.Renames: {"old": "new"}` or `renames:` in `gofastr.yml`) to emit a non-destructive `RENAME COLUMN`.
@@ -155,9 +166,9 @@ Changing an entity's `PrimaryKey` (for example moving a join table from `id` to 
 - **SQLite:** Rebuilds the table (forward-only, no `Down`). Refused by boot and `migrate generate` if other tables reference the old key.
 - **Boot safety:** Auto-migrate only applies a primary-key change to an empty table; a populated table fails boot and directs you to `gofastr migrate generate`.
 
-### Generating from a host binary (owned-Go path)
+### Generating programmatically (custom options)
 
-`gofastr migrate generate` reads only `gofastr.yml`. Once your app owns its schema in Go (`app.Entity`, `App.Table`, `App.View`, `App.Routine`), emit versioned migrations directly from your own binary via `migrate.GenerateMigrationFile` (using the exact same snapshot format and diff engine):
+`framework.Main` and `framework.MainFunc` handle `migrate generate <name>` (`--migrations`, `--snapshot`, `--driver`/`--db`, `--group`) directly with no extra code in `main.go`, sharing `migrate.GenerateMigrationReport`, `migrate.ParseDialect`, and `migrate.DestructiveDrops` with `gofastr migrate generate` (including destructive `DROP TABLE`/`DROP COLUMN` warnings and no-`Down` irreversibility notices). If you need custom options or a custom subcommand layout, call `migrate.GenerateMigrationFile` (or `migrate.GenerateMigrationReport` for the `MigrationReport` drops/reversibility summary) directly using the same snapshot format and diff engine:
 
 <!-- gofastr:compile
 import "fmt"
@@ -313,7 +324,7 @@ Use `RegisterFromReader` to load directive `.sql` files from an `embed.FS`.
 - **Cross-replica locking:** Postgres uses `pg_advisory_lock`; SQLite uses a leased lock row in `_gofastr_migrate_lock` (60s lease renewed per migration). Dialect detection fails closed if the DB is unreachable rather than silently guessing SQLite.
 - **SQLite lock waits:** SQLite migrations in the same process are serialized through `core/migrate.AcquireGate`, even across different databases. Waiting for that lock returns the caller's context error (wrapped) if the context is canceled or reaches its deadline. SQLite `RunSeeds` uses `AcquireGate` on a separate process lock, so seeds do not contend for the migration process lock. SQLite still allows only one writer at a time.
 - **Atomicity & immutability:** Auto-migrate runs in one transaction; each versioned migration runs in its own transaction (unless `NoTransaction`). Applied migrations are SHA-256 checksummed in `_migrations`—editing an applied file fails with `ChecksumMismatchError`.
-- **SQLite vs. Postgres:** SQLite serializes writes—set `MaxOpenConns(1)` for SQLite and switch to Postgres for concurrent write workloads. For pure-Go builds without CGO (smaller binaries, scratch containers), import `_ "modernc.org/sqlite"`.
+- **SQLite vs. Postgres:** SQLite serializes writes—set `MaxOpenConns(1)` for SQLite and switch to Postgres for concurrent write workloads. For pure-Go builds without CGO (smaller binaries, scratch containers), import `_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"` ([The SQLite driver](sqlite-driver.md)).
 
 ## Common mistakes
 

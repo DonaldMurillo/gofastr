@@ -131,19 +131,19 @@ func WithRobotsMeta(directives string) Option {
 func WithOpenGraph(og OG) Option {
 	return func(ds *UIHost) {
 		if og.Title != "" {
-			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta property="og:title" content="%s">`, stdhtml.EscapeString(og.Title)))
+			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta property="og:title" content="%s">`, stdhtml.EscapeString(og.Title)))
 		}
 		if og.Description != "" {
-			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta property="og:description" content="%s">`, stdhtml.EscapeString(og.Description)))
+			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta property="og:description" content="%s">`, stdhtml.EscapeString(og.Description)))
 		}
 		if og.Image != "" && isSafeHeadURL(og.Image) {
-			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta property="og:image" content="%s">`, stdhtml.EscapeString(og.Image)))
+			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta property="og:image" content="%s">`, stdhtml.EscapeString(og.Image)))
 		}
 		if og.URL != "" && isSafeHeadURL(og.URL) {
-			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta property="og:url" content="%s">`, stdhtml.EscapeString(og.URL)))
+			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta property="og:url" content="%s">`, stdhtml.EscapeString(og.URL)))
 		}
 		if og.Type != "" {
-			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta property="og:type" content="%s">`, stdhtml.EscapeString(og.Type)))
+			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta property="og:type" content="%s">`, stdhtml.EscapeString(og.Type)))
 		}
 	}
 }
@@ -153,19 +153,19 @@ func WithOpenGraph(og OG) Option {
 func WithTwitterCard(tc TwitterCard) Option {
 	return func(ds *UIHost) {
 		if tc.Card != "" {
-			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta name="twitter:card" content="%s">`, stdhtml.EscapeString(tc.Card)))
+			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta name="twitter:card" content="%s">`, stdhtml.EscapeString(tc.Card)))
 		}
 		if tc.Title != "" {
-			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta name="twitter:title" content="%s">`, stdhtml.EscapeString(tc.Title)))
+			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta name="twitter:title" content="%s">`, stdhtml.EscapeString(tc.Title)))
 		}
 		if tc.Description != "" {
-			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta name="twitter:description" content="%s">`, stdhtml.EscapeString(tc.Description)))
+			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta name="twitter:description" content="%s">`, stdhtml.EscapeString(tc.Description)))
 		}
 		if tc.Image != "" && isSafeHeadURL(tc.Image) {
-			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta name="twitter:image" content="%s">`, stdhtml.EscapeString(tc.Image)))
+			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta name="twitter:image" content="%s">`, stdhtml.EscapeString(tc.Image)))
 		}
 		if tc.Site != "" {
-			ds.headTags = append(ds.headTags, fmt.Sprintf(`<meta name="twitter:site" content="%s">`, stdhtml.EscapeString(tc.Site)))
+			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta name="twitter:site" content="%s">`, stdhtml.EscapeString(tc.Site)))
 		}
 	}
 }

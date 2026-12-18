@@ -12,8 +12,9 @@ import (
 // On the site a sibling resolved to /docs/entity-declarations.md, the
 // raw-markdown route, and on the static export, which has no .md paths,
 // to a 404; a repo path resolved outside /docs entirely. siteDocLinks
-// rewrites each relative href in a rendered doc: a sibling to its page,
-// /docs/<slug>, and a repo file to its GitHub page. Every other href (a
+// rewrites each relative href in a rendered doc: a sibling to its page
+// (docPagePath: /docs/<slug>, or /philosophy and /get-started), and a repo
+// file to its GitHub page. Every other href (a
 // scheme, a root path, a bare anchor) is left as written.
 
 // docHref matches an href attribute as core/markdown writes it.
@@ -48,7 +49,7 @@ func siteDocHref(href string) (string, bool) {
 		frag = "#" + frag
 	}
 	if docSibling.MatchString(p) {
-		return "/docs/" + strings.TrimSuffix(p, ".md") + frag, true
+		return docPagePath(strings.TrimSuffix(p, ".md")) + frag, true
 	}
 	file := path.Join(docsContentDir, p)
 	if file == ".." || strings.HasPrefix(file, "../") {

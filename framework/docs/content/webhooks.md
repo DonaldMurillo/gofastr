@@ -7,7 +7,12 @@
 ```go
 import "github.com/DonaldMurillo/gofastr/battery/webhook"
 
-store, err := webhook.NewSQLStore(db)
+// Seal subscriber secrets at rest; key is 16, 24 or 32 bytes from your secret store.
+codec, err := webhook.NewAESGCMSecretCodec(key)
+if err != nil {
+	return err
+}
+store, err := webhook.NewSQLStore(db, webhook.WithSQLSecretCodec(codec))
 if err != nil {
 	return err
 }
@@ -28,6 +33,8 @@ mgr.Start()
 // Emit an event (persisted and delivered asynchronously; use PublishFor when scoped to a user):
 _, err = mgr.Publish(ctx, "order.paid", []byte(`{"order_id":"ord_123"}`))
 ```
+
+`webhook.NewSQLStore` errors without a `SecretCodec`. `webhook.NewAESGCMSecretCodec(key)` seals each subscriber secret and credential with AES-GCM (stored with a `wbenc:v1:` prefix; an unprefixed value reads back as itself, so an older plaintext table keeps working). Keep the key out of the database. `webhook.WithSQLAllowPlaintext()` stores secrets in clear instead, for development only.
 
 Use a SQL-backed `LeasedStore` in production so multiple replicas share a single durable queue and claim deliveries with leases (see [Horizontal scaling](scaling.md)). Delivery is **at-least-once**: a crash or lease expiry after an endpoint receives a request can cause a retry, so receivers must deduplicate by the delivery ID header.
 

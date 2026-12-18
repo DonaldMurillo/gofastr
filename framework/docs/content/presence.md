@@ -13,6 +13,16 @@ Presence tracks **who is currently connected** to a topic on the server so pages
 
 ## Wiring a presence page
 
+Every presence call below goes to the island manager that `uihost.New` creates. It is the host's `Islands` field, an `*island.Manager`; there is no separate constructor:
+
+```go
+host := uihost.New(site, uihost.WithStaticDir("static"))
+mgr := host.Islands // SetAuthorizeTopic, SetOnPresenceChange, PresenceRoster, PresenceSessions, PushUpdate
+fwApp.Mount(host)
+```
+
+A screen that renders the roster needs the same manager, so keep `host.Islands` where the screen can reach it (a field on the screen struct, or the dependency you pass to its constructor).
+
 1. **Declare topics on the screen (`uihost.PresenceScreen`):**
 
 ```go
@@ -31,7 +41,7 @@ html.Div(html.DivConfig{
 }, renderRoster(mgr.PresenceRoster(topic)))
 ```
 
-3. **Wire `SetOnPresenceChange` (and `SetAuthorizeTopic` if access can change mid-session or clients pass `?presence=`):**
+3. **Wire `host.Islands.SetOnPresenceChange` (and `SetAuthorizeTopic` if access can change mid-session or clients pass `?presence=`), with `mgr := host.Islands` as above:**
 
 ```go
 mgr.SetAuthorizeTopic(func(ctx context.Context, topic string) bool {

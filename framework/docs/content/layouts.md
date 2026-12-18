@@ -303,7 +303,7 @@ fwApp.Mount(uihost.New(site))
 
 ### Owned styles (`*.style.css`)
 
-Attach generated CSS handles from `gofastr gen styles` to a layout, screen, or the whole app:
+Attach generated CSS handles from `gofastr generate styles` to a layout, screen, or the whole app:
 
 <!-- gofastr:compile
 import "context"

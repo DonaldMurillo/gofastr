@@ -249,6 +249,61 @@ func ogTags(og OG) []string {
 	return out
 }
 
+// siteTagsNotOverridden drops each site-wide og: or twitter: tag whose
+// property the page's own head already sets, so a crawler sees one value.
+func siteTagsNotOverridden(tags []string, screenHead string) []string {
+	set := socialKeys(screenHead)
+	if len(set) == 0 {
+		return tags
+	}
+	out := make([]string, 0, len(tags))
+	for _, t := range tags {
+		if setsAny(set, socialKeys(t)) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// socialKeys reads the og: and twitter: keys the meta tags in head set,
+// from property or name, lower-cased; a commented-out tag sets none.
+func socialKeys(head string) map[string]bool {
+	keys := map[string]bool{}
+	z := xhtml.NewTokenizer(strings.NewReader(head))
+	for {
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			return keys
+		}
+		if tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
+			continue
+		}
+		tok := z.Token()
+		if tok.Data != "meta" {
+			continue
+		}
+		for _, a := range tok.Attr {
+			if k := strings.ToLower(strings.TrimSpace(a.Val)); (a.Key == "property" || a.Key == "name") && isSocialKey(k) {
+				keys[k] = true
+			}
+		}
+	}
+}
+
+func isSocialKey(k string) bool {
+	return strings.HasPrefix(k, "og:") || strings.HasPrefix(k, "twitter:")
+}
+
+func setsAny(set, keys map[string]bool) bool {
+	for k := range keys {
+		if set[k] {
+			return true
+		}
+	}
+	return false
+}
+
 func twitterTags(tc TwitterCard) []string {
 	var out []string
 	if tc.Card != "" {

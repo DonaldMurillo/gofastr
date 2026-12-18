@@ -36,7 +36,7 @@ func (s *LoginScreen) RenderCtx(ctx context.Context) render.HTML {
 			Title:  "Sign in",
 			Alert:  authError(ctx),
 			Notice: notice,
-			Body: ui.Form(ui.FormConfig{Action: "/auth/login", Method: "POST", SubmitLabel: "Sign in", SubmitFullWidth: true},
+			Body: ui.Form(ui.FormConfig{Ctx: ctx, Action: "/auth/login", Method: "POST", SubmitLabel: "Sign in", SubmitFullWidth: true},
 				html.Input(html.InputConfig{Type: "hidden", Name: "next", Value: next}),
 				emailField(),
 				passwordField(ctx, "current-password", 0),
@@ -62,7 +62,7 @@ func (s *RegisterScreen) RenderCtx(ctx context.Context) render.HTML {
 		ui.AuthCard(ui.AuthCardConfig{
 			Title: "Create your account",
 			Alert: authError(ctx),
-			Body: ui.Form(ui.FormConfig{Action: "/auth/register", Method: "POST", SubmitLabel: "Create account", SubmitFullWidth: true},
+			Body: ui.Form(ui.FormConfig{Ctx: ctx, Action: "/auth/register", Method: "POST", SubmitLabel: "Create account", SubmitFullWidth: true},
 				html.Input(html.InputConfig{Type: "hidden", Name: "next", Value: "/login?registered=1"}),
 				emailField(),
 				passwordField(ctx, "new-password", 8),
@@ -97,6 +97,8 @@ func authError(ctx context.Context) render.HTML {
 		return render.Text("Invalid email or password.")
 	case "credentials_required":
 		return render.Text("Enter your email and password.")
+	case "invalid_email":
+		return render.Text("Enter a valid email address.")
 	case "weak_password":
 		return render.Text("Use a password of at least 8 characters.")
 	case "rate_limit":

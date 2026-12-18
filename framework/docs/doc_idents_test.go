@@ -335,9 +335,7 @@ var (
 // identExemptTopics name APIs that no longer exist on purpose: the
 // upgrade and release notes say what a version removed or renamed.
 var identExemptTopics = map[string]bool{
-	"upgrading":    true,
-	"release-0-86": true,
-	"release-0-87": true,
+	"upgrading": true,
 	// The harness lives under framework/experimental, which this gate's
 	// sweeps leave alone until the harness is picked up again.
 	"harness-architecture": true,

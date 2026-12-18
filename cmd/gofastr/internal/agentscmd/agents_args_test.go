@@ -11,7 +11,7 @@ import (
 
 // `gofastr agents init --force` (and sync, skill) took the flag as the
 // project directory: init and skill created a directory named "--force",
-// wrote AGENTS.md, .agents/ and the skill into it, and reported success
+// wrote AGENTS.md and the skill into it, and reported success
 // with exit 0. A second positional was dropped without a word. Each verb
 // now refuses a flag and a second argument before it writes anything.
 func TestAgentsVerbsRefuseFlagsAndExtraArgs(t *testing.T) {
