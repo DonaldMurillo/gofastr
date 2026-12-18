@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -114,14 +115,79 @@ func regionAddrs(spec *RegionSpec, p map[string]string) []string {
 	return out
 }
 
+// maxJoinMemo bounds the join answers one request keeps.
+const maxJoinMemo = 1024
+
+type joinMemoKey struct{}
+
+// joinMemo is one request's join answers, by tenant, viewer and address.
+type joinMemo struct {
+	mu  sync.Mutex
+	aud map[memoKey]string
+}
+
+type memoKey struct{ tenant, viewer, addr string }
+
+// WithJoinMemo is ctx carrying a fresh join memo, or ctx itself when it
+// already carries one. Every region rendered on it, nested ones
+// included, shares one join answer per tenant, viewer and address.
+func WithJoinMemo(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(joinMemoKey{}).(*joinMemo); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, joinMemoKey{}, &joinMemo{aud: map[memoKey]string{}})
+}
+
+// joinOnce is c's join at p, address addr, as the viewer on ctx, run once
+// per tenant, viewer and address of the memo ctx carries. A full memo
+// runs the join and keeps nothing more.
+func (h *Hub) joinOnce(ctx context.Context, c *ChannelSpec, p map[string]string, addr string) string {
+	m, _ := ctx.Value(joinMemoKey{}).(*joinMemo)
+	if m == nil {
+		return h.join(ctx, c, p)
+	}
+	key := memoKey{tenant.GetTenantID(ctx), viewer(ctx), addr}
+	m.mu.Lock()
+	aud, ok := m.aud[key]
+	m.mu.Unlock()
+	if ok {
+		return aud
+	}
+	aud = h.join(ctx, c, p)
+	m.mu.Lock()
+	if len(m.aud) < maxJoinMemo {
+		m.aud[key] = aud
+	}
+	m.mu.Unlock()
+	return aud
+}
+
+// admits reports whether the viewer on ctx joins every channel spec
+// follows at p.
+func (h *Hub) admits(ctx context.Context, spec *RegionSpec, p map[string]string) bool {
+	for _, c := range spec.Channels {
+		addr, err := address(c, p)
+		if err != nil || h.joinOnce(ctx, c, p, addr) == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // RenderRegion renders region name with params as the caller on ctx and
 // wraps it in the element core-ui/live syncs: its descriptor, content
 // tag, the addresses it follows and, with ForRecord, its record's tag.
+// The join of every channel it follows runs first; a refusal renders the
+// empty element a failed render does, and the region's render never runs.
 func (h *Hub) RenderRegion(ctx context.Context, spec *RegionSpec, p map[string]string) render.HTML {
 	if p == nil {
 		p = map[string]string{}
 	}
 	addrs := regionAddrs(spec, p)
+	ctx = WithJoinMemo(ctx)
+	if !h.admits(ctx, spec, p) {
+		return render.Tag("div", nil, "")
+	}
 	html, err := spec.Render(ctx, p)
 	if err != nil {
 		h.env.Logger.Warn("live: region render failed", "region", spec.Name, "err", err)

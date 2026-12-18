@@ -211,12 +211,12 @@ type syncRun struct {
 	uid    string
 	req    syncRequest
 	resp   syncResponse
-	joins  map[string]string // address → the viewer's audience, "" refused
 	fields map[string][]*FieldSpec
 }
 
 func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
-	run := &syncRun{h: h, ctx: ctx, uid: viewer(ctx), req: req, joins: map[string]string{},
+	ctx = WithJoinMemo(ctx)
+	run := &syncRun{h: h, ctx: ctx, uid: viewer(ctx), req: req,
 		resp: syncResponse{Regions: map[string]regionOut{}, Gone: []int{}, Recs: map[string]map[string]recordOut{},
 			Lost: map[string][]string{}, Values: map[string]valueOut{}, Denied: []string{}}}
 	if status := run.renderRegions(); status != http.StatusOK {
@@ -236,18 +236,14 @@ func (h *Hub) sync(ctx context.Context, req syncRequest) (syncResponse, int) {
 	return run.resp, http.StatusOK
 }
 
-// audience runs the join of ch at p once per address per request.
+// audience runs the join of ch at p once per address per request, for
+// the regions nested in a listed one too.
 func (s *syncRun) audience(ch *ChannelSpec, p map[string]string) (string, string) {
 	addr, err := address(ch, p)
 	if err != nil {
 		return "", ""
 	}
-	aud, done := s.joins[addr]
-	if !done {
-		aud = s.h.join(s.ctx, ch, p)
-		s.joins[addr] = aud
-	}
-	return addr, aud
+	return addr, s.h.joinOnce(s.ctx, ch, p, addr)
 }
 
 // admitted reports whether the viewer joins every channel spec follows

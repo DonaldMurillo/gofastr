@@ -39,8 +39,9 @@ type Live struct{ h *livehub.Hub }
 // channel pattern. A region's travel signed in the page, so a client
 // cannot change them, but it can send them again: a descriptor carries no
 // issue time and verifies until the app secret rotates. The joins of the
-// channels the region follows run before every sync render; Render must
-// still check what the params name that no channel covers.
+// channels the region follows run before every render, the first one in
+// the page and every sync; the region's fn must still check what the
+// params name that no channel covers.
 type Params map[string]string
 
 // Audience names one allowed view of a channel. Deny refuses.
@@ -58,7 +59,8 @@ type Channel struct {
 // Channel registers pattern ("project/{project_id}") with join, which
 // runs as the viewer and returns the audience the viewer gets. Deny, or
 // any non-nil error, refuses. join runs when a page joins, on every
-// recheck, and before every sync render or value read. Invalid,
+// recheck, and before every region render (the first one in the page
+// included), Feed or value read. Invalid,
 // duplicate or overlapping patterns panic.
 func (l *Live) Channel(pattern string, join func(ctx context.Context, p Params) (Audience, error)) *Channel {
 	if join == nil {
@@ -101,8 +103,13 @@ func (c *Channel) CheckEachChange() *Channel {
 
 // Values lets the channel carry a value. read returns the current
 // revision and the complete object audience a may see; it serves first
-// paint (Feed) and recovery (sync).
+// paint (Feed) and recovery (sync). The revision must keep rising, across
+// a deletion and recreation of the value too: the page drops a snapshot
+// older than the one it holds. A nil read panics.
 func (c *Channel) Values(read func(ctx context.Context, p Params, a Audience) (rev uint64, obj map[string]any, err error)) *Channel {
+	if read == nil {
+		panic("live: channel " + c.spec.Pattern + ": Values needs a read function")
+	}
 	c.h.SetValues(c.spec, func(ctx context.Context, p map[string]string, a string) (uint64, map[string]any, error) {
 		return read(ctx, p, Audience(a))
 	})
@@ -160,17 +167,27 @@ func (l *Live) RecheckOn(entity, column string) {
 // is the channel's bump counter) and returns the inert wiring element.
 // Show dst with its own Bind, BindAttr or Computed. It runs the
 // channel's join as the viewer: a refusal returns an error and no
-// element. One address per slice per page; a second one panics.
+// element. A key the value lacks, or holds as null, seeds dst's zero
+// value; a key on a channel with no Values, or a value that does not
+// decode into T, returns an error and seeds nothing. One address per
+// slice per page; a second one panics.
 func Feed[T any](ctx context.Context, c *Channel, p Params, key string, dst *store.Slice[T]) (render.HTML, error) {
 	checkFeedCounter(c, key, dst)
+	if key != "" && !c.spec.HasValues() {
+		return "", fmt.Errorf("live: Feed of %s with key %q: the channel has no Values", c.spec.Pattern, key)
+	}
 	seed, err := c.h.ReadFeed(ctx, c.spec, p)
 	if err != nil {
 		return "", err
 	}
+	v, err := feedValue[T](key, seed.Obj)
+	if err != nil {
+		return "", fmt.Errorf("live: Feed of %s key %q into slice %s: %w", seed.Addr, key, dst.Name(), err)
+	}
 	if !store.Claim(ctx, dst.Name(), seed.Addr) {
 		panic(fmt.Sprintf("live: slice %s is fed from two channel addresses on one page", dst.Name()))
 	}
-	dst.Seed(ctx, feedValue[T](key, seed.Obj))
+	dst.Seed(ctx, v)
 	return livehub.RenderFeed(seed, key, dst.Name()), nil
 }
 
@@ -190,22 +207,25 @@ func checkFeedCounter[T any](c *Channel, key string, dst *store.Slice[T]) {
 	panic(fmt.Sprintf("live: Feed of %s with key \"\" fills the bump counter; slice %s must be int or float64", c.spec.Pattern, dst.Name()))
 }
 
-// feedValue is key of the channel object obj decoded as a T, the zero T
-// when key is "", obj is nil or the key's value does not decode.
-func feedValue[T any](key string, obj json.RawMessage) T {
+// feedValue is key of the channel object obj decoded as a T: the zero T
+// when key is "", obj is nil or the object lacks key, an error when the
+// key's value does not decode into T.
+func feedValue[T any](key string, obj json.RawMessage) (T, error) {
 	var v T
 	if key == "" || obj == nil {
-		return v
+		return v, nil
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(obj, &fields) != nil {
-		return v
+	if err := json.Unmarshal(obj, &fields); err != nil {
+		return v, err
 	}
-	if raw, ok := fields[key]; ok && jsonexact.Unmarshal(raw, &v) != nil {
-		var zero T
-		return zero
+	if raw, ok := fields[key]; ok {
+		if err := jsonexact.Unmarshal(raw, &v); err != nil {
+			var zero T
+			return zero, err
+		}
 	}
-	return v
+	return v, nil
 }
 
 // Region is a named piece of a page that re-renders when a channel it
@@ -217,7 +237,8 @@ type Region struct {
 
 // Region registers region name, which follows each channel at the
 // address its Params fill in. fn runs as the viewer, on the first page
-// load and on every sync after a bump. Rendering with Params missing a
+// load and on every sync after a bump, and only once the join of every
+// channel it follows admitted the viewer. Rendering with Params missing a
 // pattern param panics. A second region of the same name on this App
 // panics.
 func (l *Live) Region(name string, fn func(ctx context.Context, p Params) (render.HTML, error), channels ...*Channel) *Region {
@@ -244,7 +265,9 @@ func (r *Region) ForRecord(entity, param string) *Region {
 }
 
 // Render renders the region with p as the caller on ctx, wrapped in the
-// element the client syncs.
+// element the client syncs. It runs the join of every channel the region
+// follows first, once per address per request; a refusal, like a failed
+// render, gives an empty element with no descriptor, and fn never runs.
 func (r *Region) Render(ctx context.Context, p Params) render.HTML {
 	return r.h.RenderRegion(ctx, r.spec, p)
 }
