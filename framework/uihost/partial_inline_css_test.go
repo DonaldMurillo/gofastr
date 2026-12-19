@@ -437,3 +437,31 @@ func TestPartialInlineCSS_PlainNavSlicesCSSPrefix(t *testing.T) {
 		t.Fatalf("framed CSS prefix leaked into document.body.textContent: %q", result.Text)
 	}
 }
+
+func TestPartialThemeHashUnknownAndRegisteredVariant(t *testing.T) {
+	a := app.NewApp("ThemeVariantHash")
+	a.RegisterScreen(app.NewScreen("/", &rawHTMLComp{html: `<p>ok</p>`}).WithTitle("Home"), nil)
+	host := New(a)
+
+	activeTheme, activeHash := host.activeThemeHash()
+
+	// Unknown ?t= (e.g. a normal page query param) must fall back to the active
+	// theme and hash rather than hashing the zero style.Theme{}.
+	gotTheme, gotHash := host.partialThemeHash(httptest.NewRequest("GET", "/search?t=books", nil))
+	if gotHash != activeHash || gotTheme.Colors.Primary.Value != activeTheme.Colors.Primary.Value {
+		t.Fatalf("unknown ?t=books returned hash=%q primary=%q, want active hash=%q primary=%q",
+			gotHash, gotTheme.Colors.Primary.Value, activeHash, activeTheme.Colors.Primary.Value)
+	}
+
+	// Registered theme variant ?t=<key> must resolve to that variant's theme and hash.
+	variant := style.DefaultTheme()
+	variant.Colors.Primary.Value = "#0f766e"
+	key := host.RegisterThemeVariant(variant)
+	t.Cleanup(func() { host.ReleaseThemeVariant(key) })
+
+	varTheme, varHash := host.partialThemeHash(httptest.NewRequest("GET", "/search?t="+key, nil))
+	if varHash != style.ThemeHash(variant) || varTheme.Colors.Primary.Value != "#0f766e" {
+		t.Fatalf("registered ?t=%s returned hash=%q primary=%q, want variant hash=%q primary=#0f766e",
+			key, varHash, varTheme.Colors.Primary.Value, style.ThemeHash(variant))
+	}
+}
