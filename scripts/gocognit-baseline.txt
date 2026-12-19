@@ -3138,7 +3138,6 @@
 19 internal/primitives/gen.go (*Registry).Generate
 20 internal/primitives/gen.go (*Registry).Stale
 23 internal/primitives/lint.go (*linter).decisions
-18 internal/primitives/lint.go (*linter).enforcer
 20 internal/primitives/lint.go catalogRuleIDs
 29 internal/primitives/repo_test.go TestCoveredPackagesHaveNoUnownedFile
 32 internal/retired/scan.go Scan

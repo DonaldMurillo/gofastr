@@ -77,6 +77,15 @@ invariants:
     rule: Non-website markdown files outside framework/docs/content/ and examples/site/ (and under docs/) stay at or below their locked ceilings, keeping new documentation on the website and architectural rules in primitives/.
     enforced_by:
       - test: internal/primitives.TestNonWebsiteDocsStayUnderCeiling
+  - id: formal-enforcers-lint-and-rank
+    rule: Lint accepts property (Test* or Fuzz*), exhaustive (Test*) and model (Test*) enforcers alongside test, analyzer and contract, rejects missing or malformed refs, and Assurance ranks each invariant by its strongest enforcer tier.
+    enforced_by:
+      - test: internal/primitives.TestAssuranceTiersAndFuzzProperty
+      - test: internal/primitives.TestLintRefuses
+  - id: formal-assurance-floors-do-not-regress
+    rule: Locked formal and property assurance counts for the repository and verified primitives (crud.scope, stream.hub) stay at or above their floors.
+    enforced_by:
+      - test: internal/primitives.TestFormalAssuranceFloor
 decisions:
   - id: a-twin-is-marked-apart-by-status
     date: 2026-11-29
