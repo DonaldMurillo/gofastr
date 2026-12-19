@@ -322,9 +322,17 @@ func TestMailboxStaleAndFreshFrames(t *testing.T) {
 	if got := unanswered(); got != "" {
 		t.Fatalf("drain after a second unanswered check of a = %s, want no repeated stale frame", got)
 	}
-	mb.retryCheck() // the retry checks every address
+	mb.retryCheck() // the retry checks only what was put off
+	if c := mb.startCheck(); c == nil || c.all || !c.covers("a") || c.covers("b") {
+		t.Fatalf("the retry = %+v, want a check of a alone", c)
+	}
+	mb.checked(false)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != "" {
+		t.Fatalf("drain after an unanswered retry of a = %s, want no repeated stale frame", got)
+	}
+	mb.Check([]string{"b"}, liveseam.ThenNothing)
 	if got := unanswered(); got != `live {"stale":["a","b"]}` {
-		t.Fatalf("drain after an unanswered retry = %s, want a stale frame naming a and b", got)
+		t.Fatalf("drain after an unanswered check of b = %s, want a stale frame naming a and b", got)
 	}
 	mb.retryCheck()
 	mb.startCheck()
@@ -392,5 +400,30 @@ func TestMailboxFreshWaitsForTheRetry(t *testing.T) {
 	mb.checked(true)
 	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"fresh":1}` {
 		t.Fatalf("drain after the answered retry = %s, want fresh", got)
+	}
+}
+
+// While an explicit check of an address waits for an answer, a later
+// value patch of a channel without CheckEachChange goes out as a quiet
+// bump carrying none of its data; once the retry answers, patches carry
+// their data again.
+func TestMailboxStaleAddressSendsNoPatchData(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a"))
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	mb.startCheck()
+	mb.checked(false)
+	mb.drain()
+	secretPatch(mb, "c1")
+	if got := strings.Join(eventsOf(mb.drain()), "|"); strings.Contains(got, "secret") || !strings.Contains(got, `"q":1`) {
+		t.Fatalf("drain of a patch while a is stale = %s, want a quiet bump without the data", got)
+	}
+	mb.retryCheck()
+	mb.startCheck()
+	mb.checked(true)
+	mb.drain()
+	secretPatch(mb, "c2")
+	if got := strings.Join(eventsOf(mb.drain()), "|"); !strings.Contains(got, "secret") {
+		t.Fatalf("drain of a patch after the answered retry = %s, want its data", got)
 	}
 }

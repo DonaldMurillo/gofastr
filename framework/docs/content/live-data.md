@@ -486,7 +486,7 @@ leaves the address as it was, and so does an audience a join returns
 after the deadline, and the stream runs the check again about
 5 seconds later. Bumps a `CheckEachChange` channel held for that check
 stay held until a check gets an answer. A sync whose join fails the same
-way answers 500, and the page retries it without emptying anything. The
+way, a nested region's join included, answers 500, and the page retries it without emptying anything. The
 page keeps what it shows, stale until the database answers, and a viewer
 whose access went away during the outage loses it on the first check
 that gets an answer.
@@ -506,8 +506,15 @@ part of the page stale:
   those addresses, and a fresh frame once the retry of that check
   answers or the addresses are cleared. Another check that answers
   first does not make the page fresh.
-- A sync failed (an error status, a timeout or no network). The regions
-  it carried stay stale until a sync of them gets an answer.
+  While it waits, later changes of the address reach the page without
+  their data: a value patch arrives as a plain "read this again" bump,
+  and the sync that reads it runs the join first.
+- A sync failed (an error status, a refusal the page does not retry, a
+  timeout or no network). The regions it carried stay stale until a
+  sync of them gets an answer or a clear empties them.
+
+A region stays stale while either cause holds. One that comes into the
+page while its address is stale is marked as it arrives.
 
 A stale region carries `data-cui-live-stale`. `window.__gofastr.liveStatus`
 holds `{stale, addresses, syncFailing}`, updated in place, and
