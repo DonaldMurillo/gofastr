@@ -60,22 +60,27 @@ func demoModalSlot(ctx context.Context) render.HTML {
 				{Value: "viewer", Text: "Viewer"},
 			},
 		}),
-		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyEnd, Gap: ui.GapSM},
+		demoOverlayActions(ctx, "Cancel", "Save changes",
+			interactive.Toast{Variant: "success", Title: "User updated", Body: "Saved changes for Ada Lovelace."}),
+	)
+}
+
+func demoOverlayActions(ctx context.Context, dismissLabel, primaryLabel string, toast interactive.Toast) render.HTML {
+	return ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyEnd, Gap: ui.GapSM},
+		ui.Button(ui.ButtonConfig{
+			Ctx:        ctx,
+			Label:      dismissLabel,
+			Variant:    ui.ButtonGhost,
+			ExtraAttrs: html.Attrs{"data-cui-action": "close"},
+		}),
+		interactive.ToastOnClick(
 			ui.Button(ui.ButtonConfig{
 				Ctx:        ctx,
-				Label:      "Cancel",
-				Variant:    ui.ButtonGhost,
+				Label:      primaryLabel,
+				Variant:    ui.ButtonPrimary,
 				ExtraAttrs: html.Attrs{"data-cui-action": "close"},
 			}),
-			interactive.ToastOnClick(
-				ui.Button(ui.ButtonConfig{
-					Ctx:        ctx,
-					Label:      "Save changes",
-					Variant:    ui.ButtonPrimary,
-					ExtraAttrs: html.Attrs{"data-cui-action": "close"},
-				}),
-				interactive.Toast{Variant: "success", Title: "User updated", Body: "Saved changes for Ada Lovelace."},
-			),
+			toast,
 		),
 	)
 }
@@ -113,23 +118,8 @@ func demoDrawerSlot(ctx context.Context) render.HTML {
 				Checked: true,
 			}),
 		),
-		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyEnd, Gap: ui.GapSM},
-			ui.Button(ui.ButtonConfig{
-				Ctx:        ctx,
-				Label:      "Reset",
-				Variant:    ui.ButtonGhost,
-				ExtraAttrs: html.Attrs{"data-cui-action": "close"},
-			}),
-			interactive.ToastOnClick(
-				ui.Button(ui.ButtonConfig{
-					Ctx:        ctx,
-					Label:      "Apply filters",
-					Variant:    ui.ButtonPrimary,
-					ExtraAttrs: html.Attrs{"data-cui-action": "close"},
-				}),
-				interactive.Toast{Variant: "info", Title: "Filters applied", Body: "Showing open items assigned to you."},
-			),
-		),
+		demoOverlayActions(ctx, "Reset", "Apply filters",
+			interactive.Toast{Variant: "info", Title: "Filters applied", Body: "Showing open items assigned to you."}),
 	)
 }
 

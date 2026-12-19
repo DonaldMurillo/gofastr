@@ -1,41 +1,6 @@
 package app
 
-import (
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
-)
-
-var _ = registry.RegisterStyle("cui-intercept-handle", interceptHandleCSS)
-
-func interceptHandleCSS(t style.Theme) string {
-	return `[data-cui-intercept-overlay] > * > [data-cui-drag-handle="true"] {
-  display: none;
-  position: sticky;
-  inset-block-start: calc(var(--cui-intercept-pad, 0px) * -1);
-  z-index: 2;
-  align-items: center;
-  justify-content: center;
-  block-size: var(--cui-intercept-handle-h, 28px);
-  margin-inline: calc(var(--cui-intercept-pad, 0px) * -1);
-  margin-block: calc(var(--cui-intercept-pad, 0px) * -1) var(--cui-intercept-pad, 0px);
-  background: var(--color-surface, #fff);
-  cursor: grab;
-  touch-action: none;
-}
-[data-cui-intercept-overlay] > [data-cui-intercept-as="sheet"] > [data-cui-drag-handle="true"] { display: flex; }
-[data-cui-intercept-overlay] > * > [data-cui-drag-handle="true"]::before {
-  content: "";
-  inline-size: var(--ui-intercept-handle-width, 36px);
-  block-size: var(--ui-intercept-handle-height, 4px);
-  border-radius: var(--radii-full, 9999px);
-  background: var(--color-border-strong, var(--color-border, #d4d4d8));
-}
-[data-cui-intercept-overlay] > [data-cui-dragging="true"] { animation: none; transition: none; }
-[data-cui-intercept-overlay] > [data-cui-dragging="true"] > [data-cui-drag-handle="true"] { cursor: grabbing; }
-@media ` + style.BelowMD(t) + ` {
-  [data-cui-intercept-overlay] > [data-cui-intercept-as="drawer"] > [data-cui-drag-handle="true"] { display: flex; }
-}`
-}
+import "github.com/DonaldMurillo/gofastr/core-ui/style"
 
 // InterceptOverlayCSS returns the chrome for an intercepted route's overlay, the drawer or sheet
 // that a soft navigation from a declared origin presents instead of a full page (see intercept.go).
@@ -58,7 +23,7 @@ func InterceptOverlayCSS() string {
    instead of sharing the host's width. */
 [data-cui-intercept-overlay] > * {
   position: absolute;
-  background-color: var(--color-surface, #fff);
+  background: var(--color-surface, #fff);
   color: var(--color-text, #09090B);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -102,9 +67,32 @@ func InterceptOverlayCSS() string {
   inset-inline: 0;
   inset-block-end: 0;
   max-height: var(--ui-intercept-sheet-h, 85vh);
-  border-top: ` + style.OverlayBorder + `;
+  border-block-start: ` + style.OverlayBorder + `;
   border-radius: ` + style.OverlayRadius + ` ` + style.OverlayRadius + ` 0 0;
 }
+[data-cui-intercept-overlay] > * > [data-cui-drag-handle="true"] {
+  display: none;
+  position: sticky;
+  inset-block-start: calc(var(--cui-intercept-pad) * -1);
+  z-index: 2;
+  align-items: center;
+  justify-content: center;
+  block-size: var(--cui-intercept-handle-h, 28px);
+  margin: calc(var(--cui-intercept-pad) * -1) calc(var(--cui-intercept-pad) * -1) var(--cui-intercept-pad);
+  background: var(--color-surface, #fff);
+  cursor: grab;
+  touch-action: none;
+}
+[data-cui-intercept-overlay] > [data-cui-intercept-as="sheet"] > [data-cui-drag-handle="true"] { display: flex; }
+[data-cui-intercept-overlay] > * > [data-cui-drag-handle="true"]::before {
+  content: "";
+  inline-size: var(--ui-intercept-handle-width, 36px);
+  block-size: var(--ui-intercept-handle-height, 4px);
+  border-radius: var(--radii-full, 9999px);
+  background: var(--color-border-strong, var(--color-border, #E4E4E7));
+}
+[data-cui-intercept-overlay] > [data-cui-dragging="true"] { animation: none; transition: none; }
+[data-cui-intercept-overlay] > [data-cui-dragging="true"] > [data-cui-drag-handle="true"] { cursor: grabbing; }
 /* Below the drawer breakpoint a side drawer is a poor fit; present it
    as a sheet instead. Matches the pane-host collapse at the same width. */
 @media (max-width: 768px) {
@@ -117,9 +105,10 @@ func InterceptOverlayCSS() string {
     height: auto;
     max-height: var(--ui-intercept-sheet-h, 85vh);
     border-inline-start: none;
-    border-top: ` + style.OverlayBorder + `;
+    border-block-start: ` + style.OverlayBorder + `;
     border-radius: ` + style.OverlayRadius + ` ` + style.OverlayRadius + ` 0 0;
   }
+  [data-cui-intercept-overlay] > [data-cui-intercept-as="drawer"] > [data-cui-drag-handle="true"] { display: flex; }
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-cui-intercept-overlay] > * { animation: cui-intercept-in ` + style.OverlayEnterDuration + ` ` + style.OverlayEnterEasing + `; }
