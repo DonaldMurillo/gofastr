@@ -3,11 +3,13 @@ summary: The primitives command - it lists north stars and primitives, answers w
 code:
   - cmd/primitives/main.go
   - cmd/primitives/about.go
+  - cmd/primitives/assurance.go
   - cmd/primitives/check.go
   - cmd/primitives/index.go
   - cmd/primitives/enforcement_test.go
   - cmd/primitives/main_test.go
   - cmd/primitives/about_test.go
+  - cmd/primitives/assurance_test.go
   - cmd/primitives/check_test.go
 docs:
   - primitives/README.md
@@ -76,3 +78,7 @@ invariants:
       - test: cmd/primitives.TestHookReadsTheEventRunIsGiven
       - test: cmd/primitives.TestStopBlocksOnARegistryThatDoesNotParse
       - test: cmd/primitives.TestStopBlocksOnARegistryThatCannotBeRead
+  - id: assurance-reports-verification-tiers
+    rule: assurance reports the verification tier breakdown (formal, property, example, judged) for the whole registry, a north star, or a primitive subtree, as text or JSON, and exits 2 on unknown targets or flags.
+    enforced_by:
+      - test: cmd/primitives.TestAssuranceCommand
