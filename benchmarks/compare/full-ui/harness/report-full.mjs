@@ -36,10 +36,10 @@ function countAppLOCAndDeps(fullUIDir, stack) {
   function walk(d) {
     if (!fs.existsSync(d)) return;
     for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
-      if (ent.name === "node_modules" || ent.name === ".next" || ent.name === "dist" || ent.name === ".astro") continue;
+      if (ent.name === "node_modules" || ent.name === ".next" || ent.name === "dist" || ent.name === ".astro" || ent.name === ".gofastr") continue;
       const p = path.join(d, ent.name);
       if (ent.isDirectory()) walk(p);
-      else if (/\.(go|ts|tsx|astro|js|mjs|css)$/.test(ent.name) && !ent.name.endsWith(".min.js") && !ent.name.endsWith("_test.go") && ent.name !== "app.css") {
+      else if (/\.(go|ts|tsx|astro|js|mjs|css)$/.test(ent.name) && !ent.name.endsWith(".min.js") && !ent.name.endsWith("_test.go") && !ent.name.endsWith(".gen.go") && ent.name !== "app.css") {
         files++;
         const text = fs.readFileSync(p, "utf8");
         loc += text.split("\n").filter((l) => l.trim().length > 0).length;
@@ -172,6 +172,43 @@ function main() {
     );
   }
   lines.push("");
+
+  // 4b. Navigation Breakdown: Painted vs. Behaviours Attached vs. Network Quiet
+  const hasNavPhases = stacks.some((s) =>
+    Number.isFinite(data[s].loopback?.median?.nav_catalog?.painted_ms) ||
+    Number.isFinite(data[s].mobile4g?.median?.nav_catalog?.painted_ms)
+  );
+  if (hasNavPhases) {
+    for (const [profileKey, title] of [
+      ["loopback", "4a. Navigation Phases (Painted / Behaviours / Quiet) — Loopback"],
+      ["mobile4g", "4b. Navigation Phases (Painted / Behaviours / Quiet) — Throttled 4G"],
+    ]) {
+      lines.push(`## ${title}`);
+      lines.push("");
+      lines.push("| Stack | Step | Painted | Behaviours | Quiet | Reqs (pre-paint / total) | CSS reqs | Wire |");
+      lines.push("|---|---|---:|---:|---:|---:|---:|---:|");
+      for (const s of stacks) {
+        const m = data[s][profileKey]?.median;
+        if (!m) continue;
+        for (const [key, label] of [
+          ["nav_catalog", "`/` → `/catalog`"],
+          ["nav_item", "`/catalog` → `/items/{id}`"],
+          ["nav_settings", "`→ /settings`"],
+        ]) {
+          const st = m[key];
+          if (!st || !Number.isFinite(st.painted_ms)) continue;
+          const reqCol = Number.isFinite(st.before_paint_reqs)
+            ? `${st.before_paint_reqs} / ${st.requests}`
+            : String(st.requests);
+          const cssCol = Number.isFinite(st.css_reqs) ? String(st.css_reqs) : "—";
+          lines.push(
+            `| **${s}** | ${label} | ${fmtNum(st.painted_ms, 0)} ms | ${fmtNum(st.behaviours_ms, 0)} ms | ${fmtNum(st.quiet_ms ?? st.duration_ms, 0)} ms | ${reqCol} | ${cssCol} | ${fmtBytes(st.transfer_bytes)} |`
+          );
+        }
+      }
+      lines.push("");
+    }
+  }
 
   // 5. Sustained Constrained Server Load
   lines.push("## 5. Sustained Constrained Server Load (1 vCPU / 1 GiB)");

@@ -507,6 +507,9 @@
     // Component CSS: three modes share _pendingLinks + data-cui-style dedup.
     // See core-ui/ARCHITECTURE.md for the model. Catalog seeded by /__gofastr/catalog.js.
     _pendingLinks: new Set(),
+    // Maps a component name to its active bundled <link> (Option A fallback) so
+    // _sheetsFor awaits the exact bundle link rather than only the first one.
+    _sheetLinks: new Map(),
     // Sheet links a wait has already settled on (loaded, failed or
     // timed out), so a sheet that never answers stalls one wait, not
     // every later one.
@@ -546,13 +549,20 @@
     // caller whose swapped element may itself be a root scans its
     // parent (swapShell).
     scanAndLoadCSS(root, names) {
+      const miss = [];
       root?.querySelectorAll?.('[data-cui-comp],[data-cui-scope]').forEach(({dataset}) => {
         for (const name of [dataset.cuiComp, dataset.cuiScope]) {
           if (!name) continue;
-          this.loadComponentCSS(name);
           names?.push(name);
+          if (!this._pendingLinks.has(name) &&
+              !document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]') &&
+              window.__gofastr_catalog?.[name] && !miss.includes(name)) {
+            miss.push(name);
+          }
         }
       });
+      if (miss.length > 1 && this._loadBundleCSS) this._loadBundleCSS(miss);
+      else for (const n of miss) this.loadComponentCSS(n);
     },
     // Starts the sheets of the components under root and resolves once
     // each one root renders has loaded: its own link, or, for a name a
@@ -570,7 +580,7 @@
       this.scanAndLoadCSS(root, names);
       const links = new Set();
       for (const name of names) {
-        const link = document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]') || document.querySelector('link[data-cui-bundle]');
+        const link = this._sheetLinks.get(name) || document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]') || document.querySelector('link[data-cui-bundle]');
         if (link && !link.sheet && !this._sheetDone.has(link)) links.add(link);
       }
       return Promise.all([...links].map((l) => new Promise((r) => {

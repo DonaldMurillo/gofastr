@@ -758,7 +758,7 @@ const (
 	// collapse/scroll flicker and TOC flash on every reload
 	// (TestReloadRestoresDisclosuresAndElementScrollBeforePaint):
 	// 17087 → 17692, plus 2.
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 908
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1321,8 +1321,11 @@ const (
 	// data-action-submit defaultPrevented + data-cui-confirm defer measures 21313
 	// at level 1 (+65).
 	// [data-action] click delegator non-click guard measures 21363 at level 1 (+50).
-	// Two bytes of clearance, cliff fixture re-run.
-	coreCongestionWindowGZ = 21365
+	// Partial inline CSS adoption, Option A single-bundle CSS fallback, parallel
+	// loadModule preload, global widgets skip, and hover prewarm of envelope.js
+	// (#1118) measure 22360 at level 1 (+997). Two bytes of clearance, cliff
+	// fixture re-run.
+	coreCongestionWindowGZ = 22451
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1528,6 +1531,12 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		// Measured 18487 → 18510 (+2 clearance, 2026-12-17): [data-action] click
 		// delegator ignores non-click data-action-type (html.OnSubmit/OnInput/OnChange).
 		"data-action click delegator skips non-click data-action-type": 25,
+		// Measured 18512 → 19418 (+2 clearance, 2026-12-18, #1118): header-framed
+		// inline partial CSS adoption and Option A single-bundle fallback in nav.js,
+		// parallel loadModule requirement preload (boot.js), global-widget nav skip
+		// (X-Gofastr-Widgets-Global in widgets-boot.js), and hover prewarm of
+		// envelope.js (_warmEnv in nav.js).
+		"partial inline CSS adoption, single-bundle CSS fallback, parallel module preload, global widgets skip and envelope prewarm": 908,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -1755,7 +1764,9 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// TestRedirectLocationOffOriginLoadsNothing), plus 2 clearance.
 		// 8263 measured (+7) after nav() checks NS._originOK at entry
 		// (TestNavLocationRefusesCrossOrigin), plus 2 clearance.
-		"envelope": 8265,
+		// 8303 measured (+40, 2026-12-18, #1118) after forwarding NS._styleHdr and
+		// NS._adoptPartialCSS on partial navigation fetches, plus 2 clearance.
+		"envelope": 8305,
 		// widgets 3077 measured (2026-10-07): a widget-scoped form's
 		// data-cui-confirm gate cancels the submit and hands it to the
 		// confirm demand module, the same synchronous gate core runs for
@@ -2303,7 +2314,9 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// measured 22608 (+8 clearance).
 	// +25 on 2026-12-17: [data-action] click delegator skips non-click data-action-type;
 	// measured 22633 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25
+	// +908 on 2026-12-18 (#1118): partial inline CSS adoption, Option A single-bundle
+	// CSS fallback, parallel module preload, global widgets skip and envelope prewarm.
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 908
 
 	core, err := RuntimeJS()
 	if err != nil {
@@ -2351,7 +2364,9 @@ func TestEmbedSizeBudgets(t *testing.T) {
 		// 13171 measured + 2 (2026-12-16): _ok WeakSet, non-Element _E guard, and closestAttr/collectParams.
 		// 13211 measured + 2 (2026-12-17): data-action-submit honors defaultPrevented and data-cui-confirm.
 		// 13288 measured + 2 (2026-12-17): boot-embed allows handled data-action submit forms.
-		frameBudgetGZ = 12*1024 + 1002
+		// 13700 measured + 2 (2026-12-18, #1118): Option A single-bundle CSS fallback in
+		// kernel.js and parallel loadModule requirement preload in boot.js.
+		frameBudgetGZ = 12*1024 + 1414
 	)
 
 	loader, err := EmbedLoaderJS()

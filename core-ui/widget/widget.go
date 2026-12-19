@@ -192,6 +192,19 @@ func AvailableOn(path string) []*Definition {
 	return out
 }
 
+// AllGlobal reports whether every registered widget is globally available on
+// every page with no per-request listing or authentication gate. When true,
+// the browser catalog fetched at boot is identical for every route and soft
+// navigations need not re-fetch /__gofastr/widgets.
+func AllGlobal() bool {
+	for _, d := range allWidgets() {
+		if len(d.Routes) > 0 || d.ListedFor != nil || d.RequireAuthenticated {
+			return false
+		}
+	}
+	return true
+}
+
 // RenderChrome returns a widget's chrome HTML, rendered with context.Background().
 func RenderChrome(d *Definition) string {
 	return RenderChromeCtx(context.Background(), d)
