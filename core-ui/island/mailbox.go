@@ -66,7 +66,7 @@ type liveCheck struct {
 	tick     bool          // only the periodic recheck or a reset asked: it spends the join budget
 	periodic bool          // it is the periodic check, whose end schedules the next
 	gated    bool          // a reset the budget put off sent its frame; work of its addresses goes ahead of this check (aheadOf)
-	retry    bool          // it carries a put-off check, so its answer ends the stale state
+	retry    bool          // it carries an explicit check put off without an answer; its answer ends the stale state
 }
 
 func (c *liveCheck) empty() bool {
@@ -547,7 +547,7 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 		return false, true
 	}
 	mb.moveLocked(c.covers, freeReviewed)
-	if c.retry && len(mb.stale) > 0 && mb.deferred == nil {
+	if c.retry && len(mb.stale) > 0 && (mb.deferred == nil || !mb.deferred.retry) {
 		mb.stale, mb.freshOwed = nil, true
 	}
 	if c.recheck {
@@ -561,7 +561,7 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 
 func (mb *mailbox) putOffLocked(c *liveCheck) {
 	if mb.deferred == nil {
-		mb.deferred = &liveCheck{tick: true, retry: true}
+		mb.deferred = &liveCheck{tick: true}
 	}
 	d := mb.deferred
 	d.merge(c)
@@ -573,14 +573,16 @@ func (mb *mailbox) putOffLocked(c *liveCheck) {
 			d.then = liveseam.ThenRecheck
 		}
 		mb.resetLocked()
-	case c.gated || !d.tick:
+	case c.gated || !c.tick:
 		// An explicit check is put off only when a join gave no answer, so
 		// what it reviewed, CheckEachChange work included, waits for one.
-		// A tick put off while such a check waits holds what it reviewed
-		// too: that can be the work the explicit check held.
 		mb.moveLocked(c.covers, holdReviewed)
 		mb.markStaleLocked(c)
+		d.retry = true
 	default:
+		// A stale address's work waits for an explicit check, wherever
+		// that check is queued.
+		mb.moveLocked(func(a string) bool { return c.covers(a) && mb.stale[a] }, holdReviewed)
 		mb.moveLocked(c.covers, freeReviewed)
 	}
 }

@@ -2,9 +2,11 @@ package livehub
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -177,10 +179,15 @@ func TestSyncFailsWhenANestedJoinGivesNoAnswer(t *testing.T) {
 		return Deny, nil
 	})
 	var runs atomic.Int32
+	var parentGone atomic.Bool
 	child := countedRegion(h, &runs, "child", inner)
 	parent := &RegionSpec{Name: uniq("parent"), Channels: []*ChannelSpec{open},
 		Render: func(ctx context.Context, p map[string]string) (render.HTML, error) {
-			return "parent:" + h.RenderRegion(ctx, child, p), nil
+			html := "parent:" + h.RenderRegion(ctx, child, p)
+			if parentGone.Load() {
+				return "", sql.ErrNoRows
+			}
+			return html, nil
 		}}
 	h.RegisterRegion(parent)
 	desc := h.sign(asUser("u1"), descriptor{Name: parent.Name, Params: map[string]string{"grp": "a"}})
@@ -194,6 +201,10 @@ func TestSyncFailsWhenANestedJoinGivesNoAnswer(t *testing.T) {
 	}
 	if runs.Load() != 0 {
 		t.Fatalf("the refused child rendered %d times", runs.Load())
+	}
+	parentGone.Store(true) // the parent's own refusal is an answer
+	if resp, code := syncAs(t, h, asUser("u1"), req); code != http.StatusOK || !slices.Equal(resp.Gone, []int{0}) {
+		t.Fatalf("a parent that answered gone over an unanswered nested join got %d %+v, want it gone", code, resp)
 	}
 }
 

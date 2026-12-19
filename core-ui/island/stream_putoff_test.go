@@ -450,3 +450,28 @@ func TestMailboxUnansweredTickHoldsThroughItsExplicitCheck(t *testing.T) {
 		t.Fatalf("drain after the explicit check got no answer = %s, want the patch held and a stale", got)
 	}
 }
+
+// A periodic check put off while the retry of an unanswered explicit check
+// waits in want, not in deferred, still holds the work that check held.
+func TestMailboxPutOffTickHoldsAStaleAddressAfterTheRetryQueued(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a"))
+	mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "c1", Prev: "1", Rev: "2", Patch: []byte(`{"secret":1}`), Check: true})
+	mb.startCheck()
+	mb.tickCheck() // queued behind the explicit check
+	mb.checked(false)
+	mb.drain()
+	if c := mb.startCheck(); c == nil || !c.tick {
+		t.Fatalf("startCheck = %+v, want the queued periodic check", c)
+	}
+	mb.retryCheck() // the explicit retry moves into want while the tick runs
+	mb.checked(false)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); strings.Contains(got, "secret") {
+		t.Fatalf("drain after the put-off tick = %s, want the stale address's patch held", got)
+	}
+	mb.startCheck()
+	mb.checked(true)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); !strings.Contains(got, "secret") || !strings.HasSuffix(got, `live {"fresh":1}`) {
+		t.Fatalf("drain after the answered retry = %s, want the patch, then fresh", got)
+	}
+}
