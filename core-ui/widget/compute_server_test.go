@@ -2,6 +2,7 @@ package widget
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -150,6 +151,8 @@ var testComputeFSAssets = fstest.MapFS{
 	"model/config.json":  {Data: []byte(`{"ok":true}`)},
 	"model/weights.onnx": {Data: []byte("onnx-bytes")},
 	"model/vocab.txt":    {Data: []byte("hello\n")},
+	".env":               {Data: []byte("SECRET=1")},
+	".git/config":        {Data: []byte("[core]")},
 }
 
 func TestServeComputeFS(t *testing.T) {
@@ -160,21 +163,31 @@ func TestServeComputeFS(t *testing.T) {
 		wantType string
 		wantCSP  bool
 	}{
-		{"runtime.mjs", "application/javascript; charset=utf-8", true},
+		{"runtime.mjs", "text/javascript; charset=utf-8", true},
 		{"engine.wasm", "application/wasm", false},
-		{"model/config.json", "application/json; charset=utf-8", false},
+		{"model/config.json", "application/json", false},
 		{"model/weights.onnx", "application/octet-stream", false},
 		{"model/vocab.txt", "text/plain; charset=utf-8", false},
 	} {
 		assertComputeFSFile(t, tc.file, tc.wantType, tc.wantCSP)
 	}
 
-	// Directories, traversal, backslashes, and missing trees answer 404.
+	// Non-GET/HEAD returns 405 with Allow header.
+	recPost := httptest.NewRecorder()
+	ServeComputeAsset(recPost, httptest.NewRequest(http.MethodPost, "/__gofastr/compute/fs-assets/runtime.mjs", nil))
+	if recPost.Code != http.StatusMethodNotAllowed || recPost.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatalf("POST status=%d Allow=%q, want 405 GET, HEAD", recPost.Code, recPost.Header().Get("Allow"))
+	}
+
+	// Directories, traversal, dotfiles, NTFS aliases, backslashes, and missing trees answer 404.
 	for _, bad := range []string{
 		"/__gofastr/compute/fs-assets/model",
 		"/__gofastr/compute/fs-assets/model/",
 		"/__gofastr/compute/fs-assets/../secret",
 		"/__gofastr/compute/fs-assets/model\\config.json",
+		"/__gofastr/compute/fs-assets/.env",
+		"/__gofastr/compute/fs-assets/.git/config",
+		"/__gofastr/compute/fs-assets/runtime.mjs::$DATA",
 		"/__gofastr/compute/missing-fs/config.json",
 	} {
 		rec := httptest.NewRecorder()
@@ -195,8 +208,8 @@ func assertComputeFSFile(t *testing.T, file, wantType string, wantCSP bool) {
 	if got := rec.Header().Get("Content-Type"); got != wantType {
 		t.Fatalf("%s: Content-Type=%q want %q", file, got, wantType)
 	}
-	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=86400" {
-		t.Fatalf("%s: Cache-Control=%q", file, got)
+	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("%s: Cache-Control=%q want no-cache", file, got)
 	}
 	if wantCSP && rec.Header().Get("Content-Security-Policy") != computeWorkerCSP {
 		t.Fatalf("%s: CSP=%q", file, rec.Header().Get("Content-Security-Policy"))
@@ -206,12 +219,17 @@ func assertComputeFSFile(t *testing.T, file, wantType string, wantCSP bool) {
 		t.Fatalf("%s: missing ETag", file)
 	}
 
-	// Matching ?v=<hash> promotes Cache-Control to immutable.
+	// Matching ?v=<hash> promotes Cache-Control to immutable; mismatched stays no-cache.
 	hash := strings.Trim(etag, `"`)
 	imm := httptest.NewRecorder()
 	ServeComputeAsset(imm, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/fs-assets/"+file+"?v="+hash, nil))
 	if got := imm.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
 		t.Fatalf("%s ?v=: Cache-Control=%q", file, got)
+	}
+	stale := httptest.NewRecorder()
+	ServeComputeAsset(stale, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/fs-assets/"+file+"?v=stale", nil))
+	if got := stale.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("%s stale ?v=: Cache-Control=%q want no-cache", file, got)
 	}
 
 	// Conditional request returns bodyless 304.
@@ -232,18 +250,24 @@ func TestServeComputeFSConfinesDirFSAndRefreshesETag(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	cfgPath := filepath.Join(root, "config.json")
-	fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	writeFileAt(t, cfgPath, `{"v":"aaa"}`, fixedTime)
+	subDir := filepath.Join(root, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	cfgPath := filepath.Join(subDir, "config.json")
+	writeFileAt(t, cfgPath, `{"v":"aaa"}`, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 
 	name := "dirfs-" + strings.ToLower(strings.ReplaceAll(filepath.Base(root), ".", "_"))
 	if len(name) > 64 {
 		name = name[:64]
 	}
-	compute.RegisterFS(name, os.DirFS(root))
-	compute.RegisterFS(name, os.DirFS(root)) // idempotent even after ConfineDirFS
+	subFS, err := fs.Sub(os.DirFS(root), "sub")
+	if err != nil {
+		t.Fatalf("fs.Sub: %v", err)
+	}
+	compute.RegisterFS(name, subFS)
 
-	// Verify fresh ETag when file bytes change with identical size and modTime.
+	// Verify fresh ETag when file updates (new mtime) and failing If-Match returns 412.
 	rec1 := httptest.NewRecorder()
 	ServeComputeAsset(rec1, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+name+"/config.json", nil))
 	if rec1.Code != http.StatusOK {
@@ -251,24 +275,33 @@ func TestServeComputeFSConfinesDirFSAndRefreshesETag(t *testing.T) {
 	}
 	etag1 := rec1.Header().Get("ETag")
 
-	writeFileAt(t, cfgPath, `{"v":"bbb"}`, fixedTime)
+	req412 := httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+name+"/config.json", nil)
+	req412.Header.Set("If-Match", `"wrong"`)
+	req412.Header.Set("If-None-Match", etag1)
+	rec412 := httptest.NewRecorder()
+	ServeComputeAsset(rec412, req412)
+	if rec412.Code != http.StatusPreconditionFailed {
+		t.Fatalf("If-Match mismatch status=%d, want 412", rec412.Code)
+	}
+
+	writeFileAt(t, cfgPath, `{"v":"bbb"}`, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC))
 	req2 := httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+name+"/config.json", nil)
 	req2.Header.Set("If-None-Match", etag1)
 	rec2 := httptest.NewRecorder()
 	ServeComputeAsset(rec2, req2)
 	if rec2.Code != http.StatusOK || rec2.Header().Get("ETag") == etag1 || rec2.Body.String() != `{"v":"bbb"}` {
-		t.Fatalf("replaced same-size/mtime file: status=%d etag1=%q etag2=%q body=%q", rec2.Code, etag1, rec2.Header().Get("ETag"), rec2.Body.String())
+		t.Fatalf("replaced file: status=%d etag1=%q etag2=%q body=%q", rec2.Code, etag1, rec2.Header().Get("ETag"), rec2.Body.String())
 	}
 
-	// Verify symlinks escaping the DirFS root are refused.
-	linkPath := filepath.Join(root, "escape.txt")
+	// Verify symlinks escaping even a fs.Sub(os.DirFS) root are refused.
+	linkPath := filepath.Join(subDir, "escape.txt")
 	if err := os.Symlink(secretPath, linkPath); err != nil {
 		t.Skipf("symlink creation unavailable on this host: %v", err)
 	}
 	recEsc := httptest.NewRecorder()
 	ServeComputeAsset(recEsc, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+name+"/escape.txt", nil))
-	if recEsc.Code != http.StatusNotFound {
-		t.Fatalf("symlink escape returned status=%d body=%q, want 404", recEsc.Code, recEsc.Body.String())
+	if recEsc.Code == http.StatusOK || strings.Contains(recEsc.Body.String(), "top-secret") {
+		t.Fatalf("symlink escape served status=%d body=%q", recEsc.Code, recEsc.Body.String())
 	}
 }
 

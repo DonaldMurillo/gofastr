@@ -521,7 +521,7 @@ func formFieldCSS(theme style.Theme) string {
 }
 .fui-field--label-hidden { grid-template-columns: minmax(0, 1fr); }
 /* One column: the messages sit in it, never in an implicit second one. */
-.fui-field--label-hidden > :is(.fui-field__hint, .fui-field__error, [data-hui-field-error]) { grid-column: 1 / -1; }
+.fui-field--label-hidden > :is(.fui-field__hint, .fui-field__error, [data-hui-field-error], [data-cui-dictate-auto]) { grid-column: 1 / -1; }
 /* The required mark is drawn from the state attribute: an asterisk
    whose alternative text is empty, so the label's accessible name
    stays clean (the parser is told the rule by the control's own
@@ -533,6 +533,10 @@ func formFieldCSS(theme style.Theme) string {
   content: " *";
   content: " *" / "";
   color: var(--color-danger, #B91C1C);
+}
+.fui-field > [data-cui-dictate-auto] {
+  grid-column: var(--fui-field-message-column);
+  justify-self: start;
 }
 .fui-field__hint,
 .fui-field__error,
@@ -570,7 +574,7 @@ func formFieldCSS(theme style.Theme) string {
    2 of a one-column grid makes an implicit second column. */
 @media (max-width: 33rem) {
   .fui-field { grid-template-columns: minmax(0, 1fr); }
-  .fui-field__hint, .fui-field__error, .fui-field > [data-hui-field-error] { grid-column: auto; }
+  .fui-field__hint, .fui-field__error, .fui-field > [data-hui-field-error], .fui-field > [data-cui-dictate-auto] { grid-column: auto; }
   .fui-field:has(> .fui-field__hint) > .fui-field__label { grid-row: auto; }
 }
 ` + style.TextControlCSS(".fui-input", theme) + `

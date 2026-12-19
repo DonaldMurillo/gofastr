@@ -698,5 +698,6 @@ func (ds *UIHost) handleEmbedContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	res.HTML = appendDictateTemplate(r.Context(), res.HTML)
 	_, _ = w.Write([]byte(app.EmbedLayout().WrapCtx(r.Context(), res.HTML)))
 }

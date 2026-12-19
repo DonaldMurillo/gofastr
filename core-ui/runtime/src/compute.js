@@ -29,10 +29,13 @@
   const assetURL = (name, extension, hash) =>
     '/__gofastr/compute/' + encodeURIComponent(name) + '.' + extension + '?v=' + encodeURIComponent(hash);
 
-  const failWorker = (name, error) => {
+  const failWorker = (name, error, expected) => {
     const record = workers[name];
-    if (!record) return;
+    if (!record || (expected && record !== expected)) return;
     delete workers[name];
+    record.worker.onmessage = null;
+    record.worker.onerror = null;
+    record.worker.onmessageerror = null;
     record.worker.terminate();
     record.pending.forEach((pending) => {
       if (pending.timer) clearTimeout(pending.timer);
@@ -62,6 +65,7 @@
     workers[name] = record;
 
     worker.onmessage = (event) => {
+      if (workers[name] !== record) return;
       const message = event.data;
       if (!message || typeof message !== 'object') return;
       if (Object.prototype.hasOwnProperty.call(message, 'id') && record.pending.has(message.id)) {
@@ -90,7 +94,7 @@
     const onWorkerError = (event) => {
       if (event && event.preventDefault) event.preventDefault();
       const detail = event && event.message ? ': ' + event.message : '';
-      failWorker(name, new Error('compute worker failed: ' + name + detail));
+      failWorker(name, new Error('compute worker failed: ' + name + detail), record);
     };
     worker.onerror = onWorkerError;
     worker.onmessageerror = onWorkerError;
@@ -117,11 +121,12 @@
         let record;
         let timeoutMs;
         try {
-          record = workerFor(workerName);
-          timeoutMs = resolveTimeout(record.entry, options);
+          const entry = entryFor(workerName, 'js');
+          timeoutMs = resolveTimeout(entry, options);
           if (options.transfer !== undefined && !Array.isArray(options.transfer)) {
             throw new Error('compute task transfer must be an array');
           }
+          record = workerFor(workerName);
         } catch (error) {
           reject(error);
           return;
@@ -132,7 +137,7 @@
         record.pending.set(id, pending);
         if (timeoutMs > 0) {
           pending.timer = setTimeout(() => {
-            failWorker(workerName, new Error('compute task timed out: ' + workerName));
+            failWorker(workerName, new Error('compute task timed out: ' + workerName), record);
           }, timeoutMs);
         }
         try {

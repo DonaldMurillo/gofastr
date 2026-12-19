@@ -1,265 +1,190 @@
 // GoFastr dictate behaviour, on-device speech-to-text over core-ui/compute.
 (() => {
   'use strict';
-
   const NS = window.__gofastr = window.__gofastr || {};
   if (NS.loadedModules && NS.loadedModules.dictate) return;
   (NS.loadedModules = NS.loadedModules || {}).dictate = true;
 
-  const TARGET_RATE = 16000;
   const wired = new WeakMap();
+  const byBtn = new WeakMap();
   const active = new Set();
   let navEpoch = 0;
+  let annTimer = 0;
+  let obs = null;
 
-  const readConfig = () => {
+  const say = (key, def, params) => NS.say('ui.dictate.' + key, def, params);
+  const cfgOf = () => {
     try {
       const el = document.getElementById('gofastr-dictate');
       return el ? JSON.parse(el.textContent || '{}') : {};
-    } catch (_) {
-      return {};
-    }
+    } catch (_) { return {}; }
   };
-
+  const clearStatus = () => {
+    clearTimeout(annTimer);
+    annTimer = 0;
+    const region = document.getElementById('cui-dictate-status');
+    if (region) region.textContent = '';
+  };
   const announce = (text) => {
     let region = document.getElementById('cui-dictate-status');
     if (!region) {
       region = document.createElement('div');
       region.id = 'cui-dictate-status';
+      region.className = 'cui-visually-hidden';
       region.setAttribute('role', 'status');
       region.setAttribute('aria-live', 'polite');
       region.setAttribute('aria-atomic', 'true');
-      region.className = 'cui-visually-hidden';
       document.body.append(region);
     }
+    clearTimeout(annTimer);
     region.textContent = '';
-    setTimeout(() => { region.textContent = text; }, 20);
+    annTimer = setTimeout(() => { annTimer = 0; region.textContent = text; }, 20);
   };
 
   const setState = (field, btn, state, busy, pressed) => {
+    const busyStr = busy ? 'true' : 'false';
     field.setAttribute('data-state', state);
     btn.setAttribute('data-state', state);
-    field.setAttribute('aria-busy', busy ? 'true' : 'false');
-    btn.setAttribute('aria-busy', busy ? 'true' : 'false');
+    field.setAttribute('aria-busy', busyStr);
+    btn.setAttribute('aria-busy', busyStr);
     btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
   };
 
-  const insertAtCursor = (field, text) => {
-    if (!text) return;
+  const insertText = (field, text) => {
     const val = field.value || '';
     const start = typeof field.selectionStart === 'number' ? field.selectionStart : val.length;
     const end = typeof field.selectionEnd === 'number' ? field.selectionEnd : start;
-    const before = val.slice(0, start);
-    const after = val.slice(end);
-    const sep = before.length > 0 && !/\s$/.test(before) && !/^\s/.test(text) ? ' ' : '';
-    const chunk = sep + text;
-    field.value = before + chunk + after;
-    const caret = start + chunk.length;
-    try {
-      field.setSelectionRange(caret, caret);
-    } catch (_) {}
+    const pre = val.slice(0, start);
+    const chunk = (pre && !/\s$/.test(pre) && !/^\s/.test(text) ? ' ' : '') + text;
+    field.value = pre + chunk + val.slice(end);
+    try { field.setSelectionRange(start + chunk.length, start + chunk.length); } catch (_) {}
     field.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
-  const resampleMono = (mono, srcRate) => {
-    const totalLen = mono.length;
-    if (!srcRate || srcRate === TARGET_RATE || totalLen === 0) return mono;
-    const ratio = srcRate / TARGET_RATE;
-    const outLen = Math.max(1, Math.round(totalLen / ratio));
-    const out = new Float32Array(outLen);
-    if (ratio > 1) {
-      for (let i = 0; i < outLen; i++) {
-        const s0 = Math.floor(i * ratio);
-        const s1 = Math.min(totalLen, Math.max(s0 + 1, Math.floor((i + 1) * ratio)));
-        let sum = 0;
-        for (let j = s0; j < s1; j++) sum += mono[j];
-        out[i] = sum / (s1 - s0);
-      }
-    } else {
-      for (let i = 0; i < outLen; i++) {
-        const pos = i * ratio;
-        const i0 = Math.floor(pos);
-        const i1 = Math.min(totalLen - 1, i0 + 1);
-        const frac = pos - i0;
-        out[i] = mono[i0] * (1 - frac) + mono[i1] * frac;
-      }
-    }
-    return out;
-  };
-
-  const decodeTo16kMono = async (blob) => {
-    const raw = await blob.arrayBuffer();
-    if (!raw || raw.byteLength === 0) return new Float32Array(0);
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const ctx = new AudioCtx();
-    try {
-      const audioBuf = await ctx.decodeAudioData(raw);
-      const channels = audioBuf.numberOfChannels || 1;
-      const len = audioBuf.length;
-      const mono = new Float32Array(len);
-      if (channels === 1) {
-        mono.set(audioBuf.getChannelData(0));
-      } else {
-        for (let c = 0; c < channels; c++) {
-          const ch = audioBuf.getChannelData(c);
-          for (let i = 0; i < len; i++) mono[i] += ch[i] / channels;
-        }
-      }
-      return resampleMono(mono, audioBuf.sampleRate);
-    } finally {
-      try { await ctx.close(); } catch (_) {}
-    }
-  };
-
-  const describeMicError = (err) => {
-    const name = err && err.name ? err.name : '';
+  const micErr = (err) => {
+    const name = (err && err.name) || '';
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-      return 'Microphone permission denied.';
+      return say('denied', 'Microphone permission denied.');
     }
-    if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
-      return 'No microphone found.';
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return say('no_mic', 'No microphone found.');
     }
-    return 'Microphone error: ' + (err && err.message ? err.message : name || 'unavailable');
+    return say('mic_error', 'Microphone error: {{error}}', { error: (err && err.message) || name || 'unavailable' });
   };
 
-  const findTrigger = (field) => {
+  const findTrigger = (field, scope) => {
     const id = field.id;
     if (id) {
-      const buttons = document.querySelectorAll('[data-cui-dictate-trigger]');
-      for (let i = 0; i < buttons.length; i++) {
-        if (buttons[i].getAttribute('data-cui-dictate-trigger') === id) {
-          return buttons[i];
-        }
+      for (const b of document.querySelectorAll('[data-cui-dictate-trigger]')) {
+        if (b.getAttribute('data-cui-dictate-trigger') === id) return b;
       }
     }
-    const tpl = document.querySelector('template[data-cui-dictate-button]');
+    const next = field.nextElementSibling;
+    if (next && next.hasAttribute('data-cui-dictate-auto')) {
+      next.disabled = !!(field.disabled || field.readOnly);
+      return next;
+    }
+    const loc = scope && scope.querySelectorAll ? scope.querySelectorAll('template[data-cui-dictate-button]') : [];
+    const all = loc.length ? loc : document.querySelectorAll('template[data-cui-dictate-button]');
+    const tpl = all[all.length - 1];
     let btn = tpl && tpl.content.firstElementChild ? tpl.content.firstElementChild.cloneNode(true) : null;
     if (!btn) {
       btn = document.createElement('button');
       btn.type = 'button';
-      const label = NS.say('ui.dictate.label', 'Dictate');
-      btn.setAttribute('aria-label', label);
-      btn.textContent = label;
+      const lbl = say('label', 'Dictate');
+      btn.setAttribute('aria-label', lbl);
+      btn.textContent = lbl;
     }
-    if (id) btn.setAttribute('data-cui-dictate-trigger', id);
+    btn.setAttribute('data-cui-dictate-auto', '');
+    if (id) {
+      btn.setAttribute('data-cui-dictate-trigger', id);
+      btn.setAttribute('aria-controls', id);
+    }
+    btn.disabled = !!(field.disabled || field.readOnly);
     field.insertAdjacentElement('afterend', btn);
     if (typeof NS.loadComponentCSS === 'function') {
-      const comp = btn.getAttribute('data-cui-comp');
-      if (comp) NS.loadComponentCSS(comp);
-      btn.querySelectorAll('[data-cui-comp]').forEach((el) => {
-        const name = el.getAttribute('data-cui-comp');
-        if (name) NS.loadComponentCSS(name);
-      });
+      for (const el of [btn, ...btn.querySelectorAll('[data-cui-comp]')]) {
+        const comp = el.getAttribute('data-cui-comp');
+        if (comp) NS.loadComponentCSS(comp);
+      }
     }
     return btn;
   };
 
-  const stopStream = (stream) => {
-    if (!stream) return;
-    stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+  const syncObs = () => {
+    if (!active.size) { if (obs) { obs.disconnect(); obs = null; } return; }
+    if (!obs && typeof MutationObserver === 'function' && document.body) {
+      obs = new MutationObserver(prune);
+      obs.observe(document.body, { childList: true, subtree: true });
+    }
   };
-
-  const stopRec = (rec) => {
-    if (!rec) return;
-    try {
-      if (rec.recorder.state !== 'inactive') rec.recorder.stop();
-    } catch (_) {}
-    stopStream(rec.stream);
-  };
-
+  const drop = (entry) => { active.delete(entry); syncObs(); };
   const abortEntry = (entry) => {
     if (!entry) return;
-    active.delete(entry);
-    const { field, btn, state } = entry;
-    const rec = state.rec;
-    state.rec = null;
-    state.busy = false;
-    stopRec(rec);
-    setState(field, btn, 'idle', false, false);
+    drop(entry);
+    entry.state.gen++;
+    const rec = entry.state.rec;
+    entry.state.rec = null;
+    entry.state.busy = false;
+    if (NS._dictateAudio) NS._dictateAudio.stop(rec);
+    setState(entry.field, entry.btn, 'idle', false, false);
   };
-
-  const finishCapture = (rec) => new Promise((resolve, reject) => {
-    const done = () => { stopStream(rec.stream); };
-    if (rec.recorder.state === 'inactive') {
-      done();
-      resolve(new Blob(rec.chunks, { type: rec.mimeType }));
-      return;
-    }
-    rec.recorder.onstop = () => {
-      done();
-      resolve(new Blob(rec.chunks, { type: rec.mimeType }));
-    };
-    rec.recorder.onerror = (ev) => {
-      done();
-      reject(ev && ev.error ? ev.error : new Error('audio recording failed'));
-    };
-    rec.recorder.stop();
-  });
-
-  const startCapture = async (epoch) => {
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      const err = new Error('Microphone unavailable');
-      err.name = 'NotFoundError';
-      throw err;
-    }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (epoch !== navEpoch) {
-      stopStream(stream);
-      return null;
-    }
-    try {
-      const chunks = [];
-      const recorder = new MediaRecorder(stream);
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-      };
-      recorder.start();
-      return { stream, recorder, chunks, mimeType: recorder.mimeType || 'audio/webm' };
-    } catch (err) {
-      stopStream(stream);
-      throw err;
+  const prune = () => {
+    for (const entry of [...active]) {
+      if (!entry.field.isConnected) abortEntry(entry);
     }
   };
 
-  const wire = (field) => {
-    if (!field || wired.has(field)) return;
-    if (field.tagName !== 'INPUT' && field.tagName !== 'TEXTAREA') return;
-    const btn = findTrigger(field);
-    const state = { btn, rec: null, busy: false };
+  const wire = (field, scope) => {
+    if (!field || wired.has(field) || (field.tagName !== 'INPUT' && field.tagName !== 'TEXTAREA')) return;
+    const btn = findTrigger(field, scope);
+    const prev = byBtn.get(btn);
+    if (prev) {
+      prev.ctrl.abort();
+      if (prev.entry.field !== field) abortEntry(prev.entry);
+    }
+    const ctrl = new AbortController();
+    const state = { rec: null, busy: false, gen: 0 };
     const entry = { field, btn, state };
     wired.set(field, state);
+    byBtn.set(btn, { ctrl, entry });
     setState(field, btn, 'idle', false, false);
 
     btn.addEventListener('click', async () => {
-      if (state.busy || field.disabled || field.readOnly) return;
-      const epoch = navEpoch;
+      if (state.busy || field.disabled || field.readOnly || !field.isConnected) return;
+      const ep = navEpoch;
+      const gen = state.rec ? state.gen : ++state.gen;
+      const current = () => ep === navEpoch && gen === state.gen;
+      const stale = () => !current() || !field.isConnected;
       if (!state.rec) {
+        for (const other of [...active]) { if (other !== entry) abortEntry(other); }
         state.busy = true;
         active.add(entry);
+        syncObs();
         try {
-          const rec = await startCapture(epoch);
-          if (!rec || epoch !== navEpoch || !field.isConnected) {
-            stopRec(rec);
-            if (epoch === navEpoch) {
-              active.delete(entry);
-              state.busy = false;
-              setState(field, btn, 'idle', false, false);
-            }
+          if (!NS._dictateAudio) await NS.loadModule('dictate-audio');
+          if (stale()) { if (current()) { drop(entry); state.busy = false; setState(field, btn, 'idle', false, false); } return; }
+          const rec = await NS._dictateAudio.start(stale, (err) => {
+            if (stale() || !state.rec) return;
+            abortEntry(entry);
+            setState(field, btn, 'error', false, false);
+            announce(micErr(err));
+          });
+          if (!rec || stale()) {
+            NS._dictateAudio.stop(rec);
+            if (current()) { drop(entry); state.busy = false; setState(field, btn, 'idle', false, false); }
             return;
           }
           state.rec = rec;
           state.busy = false;
           setState(field, btn, 'recording', false, true);
-          announce('Recording');
+          announce(say('recording', 'Recording'));
         } catch (err) {
-          if (epoch === navEpoch) {
-            active.delete(entry);
+          if (current()) {
+            drop(entry);
             state.busy = false;
-            if (field.isConnected) {
-              setState(field, btn, 'error', false, false);
-              announce(describeMicError(err));
-            } else {
-              setState(field, btn, 'idle', false, false);
-            }
+            setState(field, btn, field.isConnected ? 'error' : 'idle', false, false);
+            if (field.isConnected) announce(micErr(err));
           }
         }
         return;
@@ -269,32 +194,30 @@
       state.rec = null;
       state.busy = true;
       setState(field, btn, 'transcribing', true, false);
-      announce('Transcribing');
-
+      announce(say('transcribing', 'Transcribing'));
       try {
-        const blob = await finishCapture(rec);
-        if (epoch !== navEpoch || !field.isConnected) return;
-        const pcm = await decodeTo16kMono(blob);
-        if (epoch !== navEpoch || !field.isConnected) return;
-        const cfg = readConfig();
-        const worker = field.getAttribute('data-cui-dictate-worker') || cfg.worker || '';
-        if (!worker) {
-          throw new Error('no speech worker configured');
+        const audio = NS._dictateAudio;
+        const pcm = await audio.decode16k(await audio.finish(rec));
+        if (stale()) return;
+        if (!pcm.length) {
+          setState(field, btn, 'idle', false, false);
+          announce(say('no_speech', 'No speech detected.'));
+          return;
         }
-        const model = field.getAttribute('data-cui-dictate') || cfg.model || '';
-        const language = field.getAttribute('data-cui-dictate-lang') || '';
+        const cfg = cfgOf();
+        const worker = field.getAttribute('data-cui-dictate-worker') || cfg.worker || '';
+        if (!worker) throw new Error('no speech worker configured');
         await NS.loadModule('compute');
-        if (epoch !== navEpoch || !field.isConnected) return;
+        if (stale()) return;
         const res = await NS.compute.task(worker, 'transcribe', {
           audio: pcm.buffer,
-          model,
-          language,
+          model: field.getAttribute('data-cui-dictate') || cfg.model || '',
+          language: field.getAttribute('data-cui-dictate-lang') || '',
           config: cfg.config || null,
         }, {
           transfer: [pcm.buffer],
-          timeoutMs: 0,
           onProgress: (ev) => {
-            if (epoch !== navEpoch || !field.isConnected || !ev) return;
+            if (stale() || !ev) return;
             if (ev.status === 'download' || ev.status === 'progress' || ev.status === 'initiate') {
               setState(field, btn, 'loading', true, false);
             } else if (ev.status === 'transcribing' || ev.status === 'ready') {
@@ -302,40 +225,40 @@
             }
           },
         });
-        if (epoch !== navEpoch || !field.isConnected) return;
-        const text = typeof res === 'string' ? res.trim() : (res && typeof res.text === 'string' ? res.text.trim() : '');
+        if (stale()) return;
+        const text = (typeof res === 'string' ? res : (res && typeof res.text === 'string' ? res.text : '')).trim();
         setState(field, btn, 'idle', false, false);
         if (text) {
-          insertAtCursor(field, text);
-          announce('Dictated: ' + text);
+          insertText(field, text);
+          announce(say('dictated', 'Dictated: {{text}}', { text }));
         } else {
-          announce('No speech detected.');
+          announce(say('no_speech', 'No speech detected.'));
         }
       } catch (err) {
-        if (epoch !== navEpoch || !field.isConnected) return;
+        if (stale()) return;
         setState(field, btn, 'error', false, false);
-        announce('Transcription failed: ' + (err && err.message ? err.message : 'model failed to load'));
+        announce(say('failed', 'Transcription failed: {{error}}', { error: (err && err.message) || 'model failed to load' }));
       } finally {
-        if (epoch === navEpoch) {
-          active.delete(entry);
-          state.busy = false;
-        }
+        if (current()) { drop(entry); state.busy = false; }
       }
-    });
+    }, { signal: ctrl.signal });
   };
 
   const scan = (root) => {
-    const scope = root && root.querySelectorAll ? root : document;
+    prune();
+    const sc = root && root.querySelectorAll ? root : document;
     const sel = 'input[data-cui-dictate],textarea[data-cui-dictate]';
-    if (scope.matches && scope.matches(sel)) wire(scope);
-    scope.querySelectorAll(sel).forEach(wire);
+    if (sc.matches && sc.matches(sel)) wire(sc, sc);
+    sc.querySelectorAll(sel).forEach((el) => wire(el, sc));
   };
 
-  window.addEventListener('gofastr:navigate', () => {
+  const abortAll = () => {
     navEpoch++;
-    for (const entry of Array.from(active)) abortEntry(entry);
-  });
-
+    clearStatus();
+    for (const entry of [...active]) abortEntry(entry);
+  };
+  window.addEventListener('gofastr:navigate', abortAll);
+  window.addEventListener('pagehide', abortAll);
   (NS._moduleScanners = NS._moduleScanners || {}).dictate = scan;
   scan(document);
 })();

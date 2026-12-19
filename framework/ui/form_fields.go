@@ -28,9 +28,15 @@ type TextFieldConfig struct {
 	Required     bool
 	Disabled     bool
 	// Dictate enables on-device speech-to-text dictation on the input (data-cui-dictate).
-	Dictate   bool
-	MinLength int
-	MaxLength int
+	Dictate bool
+	// DictateModel overrides the model name in data-cui-dictate="<model>".
+	DictateModel string
+	// DictateWorker overrides the compute worker in data-cui-dictate-worker.
+	DictateWorker string
+	// DictateLang sets the language code in data-cui-dictate-lang.
+	DictateLang string
+	MinLength   int
+	MaxLength   int
 
 	// ExtraAttrs lands on the <input>; keys the input owns are dropped.
 	ExtraAttrs html.Attrs
@@ -61,17 +67,20 @@ func TextField(cfg TextFieldConfig) render.HTML {
 		Required: cfg.Required, Class: labelHiddenClass(cfg.LabelHidden, cfg.Class),
 		Input: func(c headless.FieldControl) render.HTML {
 			return headless.Own(inputHTML(headless.InputProps{
-				Type:        "text",
-				DescribedBy: c.DescribedBy,
-				Name:        cfg.Name,
-				Value:       cfg.Value,
-				Placeholder: cfg.Placeholder,
-				Disabled:    cfg.Disabled,
-				Dictate:     cfg.Dictate,
-				ID:          c.ID,
-				Invalid:     c.Invalid,
-				Required:    c.Required,
-				Extra:       extra,
+				Type:          "text",
+				DescribedBy:   c.DescribedBy,
+				Name:          cfg.Name,
+				Value:         cfg.Value,
+				Placeholder:   cfg.Placeholder,
+				Disabled:      cfg.Disabled,
+				Dictate:       cfg.Dictate,
+				DictateModel:  cfg.DictateModel,
+				DictateWorker: cfg.DictateWorker,
+				DictateLang:   cfg.DictateLang,
+				ID:            c.ID,
+				Invalid:       c.Invalid,
+				Required:      c.Required,
+				Extra:         extra,
 			}, ""))
 		},
 	})

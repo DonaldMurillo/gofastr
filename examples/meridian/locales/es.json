@@ -1077,6 +1077,17 @@
     "gallery": {
       "label": "Galería de imágenes"
     },
+    "dictate": {
+      "denied": "Permiso de micrófono denegado.",
+      "dictated": "Dictado: {{text}}",
+      "failed": "Error de transcripción: {{error}}",
+      "label": "Dictar",
+      "mic_error": "Error de micrófono: {{error}}",
+      "no_mic": "No se encontró ningún micrófono.",
+      "no_speech": "No se detectó voz.",
+      "recording": "Grabando",
+      "transcribing": "Transcribiendo"
+    },
     "duration": {
       "micros": "{{n}} µs",
       "millis": "{{n}} ms",
