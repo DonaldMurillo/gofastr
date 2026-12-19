@@ -118,12 +118,6 @@ func formFrameCSS(_ style.Theme) string {
      frame. */
   min-inline-size: 0;
 }
-/* Fields read best at a line length an eye can track: past ~45rem a
-   text input is mostly empty box. The main column stops there and the
-   rest of its track is air before the rail. */
-[data-cui-comp="ui-form-frame"] .fui-form-frame__main {
-  max-inline-size: var(--ui-form-frame-main-max, 45rem);
-}
 /* The panel rail: the record's facts on their own surface. */
 [data-cui-comp="ui-form-frame"].fui-form-frame--side-panel .fui-form-frame__side {
   padding: var(--spacing-lg, 16px);
@@ -150,6 +144,12 @@ func formFrameCSS(_ style.Theme) string {
    read a custom property — the same posture as the carousel's and
    the filter toolbar's thresholds. */
 @container (min-width: 48rem) {
+  /* Fields read best at a line length an eye can track: past ~45rem a
+     text input is mostly empty box. Applied at >= 48rem so stacked Main
+     and Side keep flush right edges between 45rem and 48rem. */
+  [data-cui-comp="ui-form-frame"] .fui-form-frame__main {
+    max-inline-size: var(--ui-form-frame-main-max, 45rem);
+  }
   [data-cui-comp="ui-form-frame"] .fui-form-frame__columns.fui-form-frame--with-side {
     grid-template-columns: minmax(0, 1fr) var(--ui-form-frame-side, 16rem);
   }

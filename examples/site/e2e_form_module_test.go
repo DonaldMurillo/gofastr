@@ -232,7 +232,7 @@ func TestE2E_ValidationSummary_RendersLinks(t *testing.T) {
 		chromedp.Navigate(base+"/components/validationsummary"),
 		pageReady(),
 		chromedptest.EvalInto(`JSON.stringify((() => {
-			var summaries = document.querySelectorAll('[data-cui-comp="ui-validation-summary"]');
+			var summaries = document.querySelectorAll('[data-cui-comp="ui-validation-summary"]:not([hidden])');
 			if (summaries.length === 0) return {links:0, anchor:false, minHeight:0};
 			var last = summaries[summaries.length - 1];
 			var links = last.querySelectorAll('a[href^="#"]');
@@ -285,7 +285,7 @@ func TestE2EFieldOrderAndTitle(t *testing.T) {
 		chromedp.Navigate(base+"/components/validationsummary"),
 		pageReady(),
 		chromedptest.EvalInto(`JSON.stringify((() => {
-			var sums = document.querySelectorAll('[data-cui-comp="ui-validation-summary"]');
+			var sums = document.querySelectorAll('[data-cui-comp="ui-validation-summary"]:not([hidden])');
 			if (sums.length === 0) return {found: false};
 			var last = sums[sums.length - 1];
 			var links = Array.from(last.querySelectorAll('a[href^="#"]'));

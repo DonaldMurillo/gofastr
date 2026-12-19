@@ -638,31 +638,36 @@ func formFieldCSS(theme style.Theme) string {
 func formSectionCSS(_ style.Theme) string {
 	return `.fui-form-section {
   /* Reset the fieldset UA box: a 2px side margin and a min-content
-     floor that let long fields push the card past its column. */
+     floor that let long fields push the card past its column.
+     flow-root (instead of grid) ensures float: inline-start on the
+     <legend> genuinely un-notches the top border in WebKit/iOS Safari
+     as well as Blink and Gecko. */
   margin: 0;
   min-inline-size: 0;
-  display: grid;
-  gap: var(--spacing-lg, 16px);
+  display: flow-root;
   padding: var(--spacing-xl, 24px);
   border: var(--stroke-thin, 1px) solid var(--color-border);
   border-radius: var(--radii-xl);
   background: var(--color-surface);
   box-shadow: var(--shadow-xs);
 }
-/* A floated legend leaves the fieldset border and becomes the first
-   grid item, so the heading sits inside the card like a card title
-   instead of notching the top border. */
+/* A floated legend leaves the fieldset border and becomes a block-flow
+   card title across WebKit, Blink, and Gecko instead of notching the
+   top border. */
 .fui-form-section__heading {
   float: inline-start;
   inline-size: 100%;
-  margin: 0;
+  margin: 0 0 var(--spacing-lg, 16px);
   padding: 0;
   font-size: var(--text-base, 1rem);
   font-weight: var(--font-weight-semibold);
   color: var(--color-text, #09090B);
 }
+.fui-form-section__heading + * {
+  clear: both;
+}
 .fui-form-section__description {
-  margin: 0;
+  margin: 0 0 var(--spacing-lg, 16px);
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-text-muted, #52525B);
 }
@@ -671,8 +676,8 @@ func formSectionCSS(_ style.Theme) string {
   gap: var(--spacing-md, 8px);
 }
 /* Title and description read as one header block. */
-.fui-form-section__heading + .fui-form-section__description {
-  margin-block-start: calc(var(--spacing-sm, 4px) - var(--spacing-lg, 16px));
+.fui-form-section__heading:has(+ .fui-form-section__description) {
+  margin-block-end: var(--spacing-sm, 4px);
 }`
 }
 
@@ -1963,8 +1968,6 @@ html[data-color-scheme="dark"] [data-cui-comp="ui-theme-toggle"] .fui-theme-togg
 }
 [data-cui-comp="ui-theme-toggle"] .fui-theme-toggle__option {
   flex-shrink: 0;
-}
-[data-cui-comp="ui-theme-toggle"] .fui-theme-toggle__option {
   border: none;
   border-radius: var(--radii-full, 9999px);
   padding: 0 var(--ui-theme-toggle-option-pad-inline, 0.75rem);
@@ -1980,7 +1983,10 @@ html[data-color-scheme="dark"] [data-cui-comp="ui-theme-toggle"] .fui-theme-togg
 }
 /* Fill: the pill spans its container and the options share it. */
 :where([data-cui-comp="ui-theme-toggle"]).fui-theme-toggle--fill { display: flex; inline-size: 100%; box-sizing: border-box; }
-[data-cui-comp="ui-theme-toggle"].fui-theme-toggle--fill .fui-theme-toggle__option { flex: 1 1 0; }` + inlineScrollEdgesCSS(`:where([data-cui-comp="ui-theme-toggle"]).fui-theme-toggle--pill`)
+[data-cui-comp="ui-theme-toggle"].fui-theme-toggle--fill .fui-theme-toggle__option { flex: 1 1 0; }
+@media (pointer: coarse) {
+  [data-cui-comp="ui-theme-toggle"] .fui-theme-toggle__option { min-block-size: var(--spacing-touch-target, 44px); }
+}` + inlineScrollEdgesCSS(`:where([data-cui-comp="ui-theme-toggle"]).fui-theme-toggle--pill`)
 }
 
 func inlineScrollEdgesCSS(selector string) string {

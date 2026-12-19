@@ -239,14 +239,10 @@
     return o;
   }
 
-  // The pane's tabbables, over the kernel's shared focus selector.
-  function tabbables(pane) {
-    return Array.from(pane.querySelectorAll(NS._focusSel || 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(NS._isTabStop);
-  }
+  // Focus handoff delegates to the shared runtime overlay module
+  // (Requires("overlay")).
   function focusIn(pane, last) {
-    const items = tabbables(pane);
-    const el = items[last ? items.length - 1 : 0];
-    if (el) { try { el.focus({ preventScroll: true }); } catch (_) {} }
+    NS._overlay?.focusFirst(pane, last);
   }
 
   // The responsive overlay. data-hui-pane-mode="overlay" is set ONLY
@@ -348,19 +344,7 @@
     if (!slot) return;
     const pane = paneOf(host, slot);
     if (!pane) return;
-    const items = tabbables(pane);
-    if (!items.length) { e.preventDefault(); return; }
-    const a = document.activeElement, first = items[0], last = items[items.length - 1];
-    // Focus outside the drawer (the body, background nav) re-enters it
-    // at the end Tab moves toward, never the page behind the scrim.
-    if (!items.includes(a)) {
-      const next = pane.contains(a) && (e.shiftKey
-        ? items.findLast(el => el.compareDocumentPosition(a) & 4)
-        : items.find(el => el.compareDocumentPosition(a) & 2));
-      e.preventDefault(); (next || (e.shiftKey ? last : first)).focus();
-    }
-    else if (e.shiftKey && a === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+    NS._overlay?.trapTab(e, pane);
   });
 
   // Programmatic API mirroring openWidget / closeWidget: the host by

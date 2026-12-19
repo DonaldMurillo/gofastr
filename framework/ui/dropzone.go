@@ -49,6 +49,69 @@ type FileDropzoneConfig struct {
 	Ctx context.Context
 }
 
+func dropzoneInputAttrs(cfg FileDropzoneConfig, id, help string) map[string]string {
+	attrs := map[string]string{
+		"type":       "file",
+		"name":       cfg.Name,
+		"id":         id,
+		"class":      "fui-drop__input",
+		"aria-label": cfg.Label,
+	}
+	if cfg.Accept != "" {
+		attrs["accept"] = cfg.Accept
+	}
+	for _, flag := range []struct {
+		on  bool
+		key string
+	}{
+		{cfg.Multiple, "multiple"},
+		{cfg.Required, "required"},
+		{cfg.Disabled, "disabled"},
+		{cfg.ShowPreview, "data-fui-dropzone-preview"},
+	} {
+		if flag.on {
+			attrs[flag.key] = ""
+		}
+	}
+	var described []string
+	if cfg.Error != "" {
+		attrs["aria-invalid"] = "true"
+		described = append(described, id+"-error")
+	}
+	if help != "" {
+		described = append(described, id+"-help")
+	}
+	if len(described) > 0 {
+		attrs["aria-describedby"] = strings.Join(described, " ")
+	}
+	return attrs
+}
+
+func dropzoneRootAttrs(cfg FileDropzoneConfig, id string, ctx context.Context) map[string]string {
+	cls := "fui-drop"
+	if cfg.Error != "" {
+		cls += " is-error"
+	}
+	if cfg.Disabled {
+		cls += " is-disabled"
+	}
+	if cfg.Class != "" {
+		cls += " " + cfg.Class
+	}
+	rootAttrs := headless.DropHooks(id, StringsFor(ctx))
+	rootAttrs["class"] = cls
+	merged := map[string]string{}
+	for k, v := range html.SafeExtraAttrs(cfg.ExtraAttrs) {
+		if !strings.HasPrefix(strings.ToLower(k), "data-hui-") {
+			merged[k] = v
+		}
+	}
+	for k, v := range rootAttrs {
+		merged[k] = v
+	}
+	return merged
+}
+
 // FileDropzone renders a hero file-drop surface.
 func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 	if cfg.Name == "" {
@@ -65,66 +128,22 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 	if id == "" {
 		id = cfg.Name
 	}
-	prompt := cfg.Prompt
-	if prompt == "" {
-		if cfg.Multiple {
-			prompt = i18nui.DropzoneDropFiles.Text(ctx)
-		} else {
-			prompt = i18nui.DropzoneDropFile.Text(ctx)
-		}
-	}
+	prompt := dropzonePrompt(cfg, ctx)
+	help := dropzoneHelp(cfg, ctx)
 
-	inputAttrs := map[string]string{
-		"type":       "file",
-		"name":       cfg.Name,
-		"id":         id,
-		"class":      "fui-drop__input",
-		"aria-label": cfg.Label,
-	}
-	if cfg.Accept != "" {
-		inputAttrs["accept"] = cfg.Accept
-	}
-	if cfg.Multiple {
-		inputAttrs["multiple"] = ""
-	}
-	if cfg.Required {
-		inputAttrs["required"] = ""
-	}
-	if cfg.Disabled {
-		inputAttrs["disabled"] = ""
-	}
-	if cfg.ShowPreview {
-		inputAttrs["data-fui-dropzone-preview"] = ""
-	}
-	if cfg.Error != "" {
-		inputAttrs["aria-invalid"] = "true"
-	}
-	var described []string
-	if cfg.Error != "" {
-		described = append(described, id+"-error")
-	}
-	if dropzoneHelp(cfg, ctx) != "" {
-		described = append(described, id+"-help")
-	}
-	if len(described) > 0 {
-		inputAttrs["aria-describedby"] = strings.Join(described, " ")
-	}
-
-	zoneChildren := []render.HTML{
-		render.Tag("input", inputAttrs),
-		render.Tag("div", map[string]string{"class": "fui-drop__icon", "aria-hidden": "true"},
-			render.HTML(dropzoneIcon())),
-		html.Heading(html.HeadingConfig{Level: 3, Class: "fui-drop__label"},
-			render.Text(cfg.Label)),
-		html.Paragraph(html.TextConfig{Class: "fui-drop__prompt"}, render.Text(prompt)),
-	}
 	zone := render.Tag("label",
 		map[string]string{"for": id, "class": "fui-drop__label-wrap", "data-cui-internal": ""},
-		render.Tag("div", map[string]string{
+		render.Tag("span", map[string]string{
 			"class":      "fui-drop__zone",
 			"role":       "region",
 			"aria-label": cfg.Label,
-		}, zoneChildren...),
+		},
+			render.Tag("input", dropzoneInputAttrs(cfg, id, help)),
+			render.Tag("span", map[string]string{"class": "fui-drop__icon", "aria-hidden": "true"},
+				render.HTML(dropzoneIcon())),
+			render.Tag("span", map[string]string{"class": "fui-drop__label"}, render.Text(cfg.Label)),
+			render.Tag("span", map[string]string{"class": "fui-drop__prompt"}, render.Text(prompt)),
+		),
 	)
 
 	list, status := headless.DropListHooks(), headless.DropStatusHooks()
@@ -138,8 +157,7 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 			"data-cui-internal":             "",
 		}))
 	}
-
-	if help := dropzoneHelp(cfg, ctx); help != "" {
+	if help != "" {
 		children = append(children, render.Tag("p", map[string]string{
 			"id": id + "-help", "class": "fui-drop__help", "data-cui-internal": "",
 		}, render.Text(help)))
@@ -149,31 +167,17 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 			"id": id + "-error", "class": "fui-drop__error", "data-cui-internal": "",
 		}, render.Text(cfg.Error)))
 	}
+	return dropzoneStyle.WrapHTML(render.Tag("div", dropzoneRootAttrs(cfg, id, ctx), children...))
+}
 
-	cls := "fui-drop"
-	if cfg.Error != "" {
-		cls += " is-error"
+func dropzonePrompt(cfg FileDropzoneConfig, ctx context.Context) string {
+	if cfg.Prompt != "" {
+		return cfg.Prompt
 	}
-	if cfg.Disabled {
-		cls += " is-disabled"
+	if cfg.Multiple {
+		return i18nui.DropzoneDropFiles.Text(ctx)
 	}
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
-
-	rootAttrs := headless.DropHooks(id, StringsFor(ctx))
-	rootAttrs["class"] = cls
-	merged := map[string]string{}
-	for k, v := range html.SafeExtraAttrs(cfg.ExtraAttrs) {
-		if strings.HasPrefix(strings.ToLower(k), "data-hui-") {
-			continue
-		}
-		merged[k] = v
-	}
-	for k, v := range rootAttrs {
-		merged[k] = v
-	}
-	return dropzoneStyle.WrapHTML(render.Tag("div", merged, children...))
+	return i18nui.DropzoneDropFile.Text(ctx)
 }
 
 // dropzoneHelp joins the caller's Help with the localized size hint.

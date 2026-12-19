@@ -239,7 +239,7 @@ func (s sectionMenuDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 	}
 	return sectionMenuStyle.WrapHTML(render.Tag("nav",
 		map[string]string{"class": cls, "aria-label": aria},
-		html.Div(html.DivConfig{Class: "cui-section-menu__sheet-top"}, top...),
+		sectionMenuDrawerStyle.WrapHTML(html.Div(html.DivConfig{Class: "cui-section-menu__sheet-top"}, top...)),
 		sectionMenuBody(cfg, false, resolvedPath),
 	))
 }
@@ -784,7 +784,10 @@ func mapWith(m map[string]string, k, v string) map[string]string {
 	return m
 }
 
-var sectionMenuStyle = registry.RegisterStyle("cui-section-menu", sectionMenuCSS)
+var (
+	sectionMenuStyle       = registry.RegisterStyle("cui-section-menu", sectionMenuCSS)
+	sectionMenuDrawerStyle = registry.RegisterStyle("cui-section-menu-drawer", sectionMenuDrawerCSS)
+)
 
 func sectionMenuCSS(theme style.Theme) string {
 	return `[data-cui-comp="cui-section-menu"] {
@@ -800,8 +803,7 @@ func sectionMenuCSS(theme style.Theme) string {
 [data-cui-comp="cui-section-menu"] .cui-section-menu__body { display: block; }
 /* Links (and the lead, which reads as one) start 14px in from their
    group's header: the gap holds the current page's dot. */
-[data-cui-comp="cui-section-menu"] .cui-section-menu__lead,
-[data-cui-comp="cui-section-menu"] .cui-section-menu__link {
+[data-cui-comp="cui-section-menu"] :is(.cui-section-menu__lead, .cui-section-menu__link) {
   position: relative;
   display: block;
   padding-block: calc(var(--spacing-sm, 4px) * 1.25);
@@ -812,19 +814,14 @@ func sectionMenuCSS(theme style.Theme) string {
   border-radius: var(--radii-sm, 6px);
 }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__lead { margin-bottom: var(--spacing-sm, 4px); }
-[data-cui-comp="cui-section-menu"] .cui-section-menu__lead:hover,
-[data-cui-comp="cui-section-menu"] .cui-section-menu__link:hover { color: var(--color-text, currentColor); }
-[data-cui-comp="cui-section-menu"] .cui-section-menu__lead.is-active,
-[data-cui-comp="cui-section-menu"] .cui-section-menu__lead[aria-current="page"],
-[data-cui-comp="cui-section-menu"] .cui-section-menu__link.is-active,
-[data-cui-comp="cui-section-menu"] .cui-section-menu__link[aria-current="page"] {
+[data-cui-comp="cui-section-menu"] :is(.cui-section-menu__lead, .cui-section-menu__link):hover { color: var(--color-text, currentColor); }
+[data-cui-comp="cui-section-menu"] :is(.cui-section-menu__lead, .cui-section-menu__link):is(.is-active, [aria-current="page"]) {
   color: var(--color-text, #09090B);
   font-weight: var(--font-weight-semibold, 600);
 }
 /* The current page's dot sits in the gap before its label, on the
    inline-start side, so a right-to-left rail draws it on the right. */
-[data-cui-comp="cui-section-menu"] .cui-section-menu__lead[aria-current="page"]::before,
-[data-cui-comp="cui-section-menu"] .cui-section-menu__link[aria-current="page"]::before {
+[data-cui-comp="cui-section-menu"] :is(.cui-section-menu__lead, .cui-section-menu__link)[aria-current="page"]::before {
   content: "";
   position: absolute;
   inset-inline-start: calc(var(--cui-section-menu-inset) + 1px);
@@ -878,26 +875,6 @@ func sectionMenuCSS(theme style.Theme) string {
   min-block-size: calc(var(--text-sm, 0.875rem) * var(--leading-snug, 1.4) + var(--spacing-sm, 4px) * 2.5);
 }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__group-summary:has(a) { align-items: center; padding-block: 0; }
-[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__group + .cui-section-menu__group { margin-block-start: 0; }
-[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__group-summary {
-  min-block-size: var(--spacing-touch-target, 44px);
-  align-items: center;
-  padding-block: 0;
-  padding-inline-end: 0;
-}
-[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__chevron { flex: 0 0 var(--spacing-touch-target, 44px); }
-[data-cui-comp="cui-section-menu"] .cui-section-menu__group:has(> details:not([hidden])) > .cui-section-menu__group-summary {
-  margin-inline-end: var(--spacing-touch-target, 44px);
-  padding-inline-end: calc(var(--spacing-sm, 4px) * 1.5);
-}
-[data-cui-comp="cui-section-menu"] .cui-section-menu__group > details { margin-block-start: calc(-1 * var(--spacing-touch-target, 44px)); }
-[data-cui-comp="cui-section-menu"] .cui-section-menu__group > details > summary {
-  margin-inline-start: auto;
-  padding: 0;
-  inline-size: var(--spacing-touch-target, 44px);
-  block-size: var(--spacing-touch-target, 44px);
-  justify-content: center;
-}
 /* The group holding the current page names itself in the accent. */
 [data-cui-comp="cui-section-menu"] .cui-section-menu__group:has(.cui-section-menu__link[aria-current="page"]) > .cui-section-menu__group-summary { color: var(--color-accent, #2563EB); }
 [data-cui-comp="cui-section-menu"] .cui-section-menu__eyebrow { color: var(--fui-section-menu-eyebrow-color, var(--color-text-subtle, #71717A)); font-family: var(--font-mono, ui-monospace, monospace); letter-spacing: 0; }
@@ -986,6 +963,34 @@ func sectionMenuCSS(theme style.Theme) string {
   color: var(--color-text-muted, #52525B);
 }
 
+/* ── Desktop rail (at or above the swap width; SwapAt picks it, 900px
+      by default; the pill hides itself there): a sticky column with every
+      group expanded. The filter stays put above a body that scrolls,
+      so the group headers pin to the body's top. The sheet is never
+      opened there. Generated per swap width by sectionMenuSwap.css. ── */` + sectionMenuSwapCSS()
+}
+
+func sectionMenuDrawerCSS(_ style.Theme) string {
+	return `[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__group + .cui-section-menu__group { margin-block-start: 0; }
+[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__group-summary {
+  min-block-size: var(--spacing-touch-target, 44px);
+  align-items: center;
+  padding-block: 0;
+  padding-inline-end: 0;
+}
+[data-cui-comp="cui-section-menu"].cui-section-menu--drawer .cui-section-menu__chevron { flex: 0 0 var(--spacing-touch-target, 44px); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group:has(> details:not([hidden])) > .cui-section-menu__group-summary {
+  margin-inline-end: var(--spacing-touch-target, 44px);
+  padding-inline-end: calc(var(--spacing-sm, 4px) * 1.5);
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group > details { margin-block-start: calc(-1 * var(--spacing-touch-target, 44px)); }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__group > details > summary {
+  margin-inline-start: auto;
+  padding: 0;
+  inline-size: var(--spacing-touch-target, 44px);
+  block-size: var(--spacing-touch-target, 44px);
+  justify-content: center;
+}
 /* ── Sheet: a top bar (title, close, filter) pinned over the groups,
       whose headers pin under it. The bar's height is fixed so the
       headers know where to stop: the title row, plus the filter box
@@ -1007,17 +1012,38 @@ func sectionMenuCSS(theme style.Theme) string {
   padding-block-end: var(--spacing-md, 8px);
   background: var(--cui-section-menu-bg);
   --ui-sheet-head-inset: var(--cui-section-menu-inset);
-}
-
-/* ── Desktop rail (at or above the swap width; SwapAt picks it, 900px
-      by default; the pill hides itself there): a sticky column with every
-      group expanded. The filter stays put above a body that scrolls,
-      so the group headers pin to the body's top. The sheet is never
-      opened there. Generated per swap width by sectionMenuSwap.css. ── */` + sectionMenuSwapCSS()
+}`
 }
 
 func sectionMenuSwapCSS() string {
 	var b strings.Builder
+	b.WriteString(`
+[data-cui-comp="cui-section-menu"] .cui-section-menu__rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md, 8px);
+  position: sticky;
+  inset-block-start: calc(var(--ui-sticky-top, 0px) + var(--fui-section-menu-top, 1rem));
+  align-self: start;
+  max-height: calc(100vh - var(--ui-sticky-top, 0px) - var(--fui-section-menu-top, 1rem) - var(--spacing-md, 8px));
+  max-height: calc(100dvh - var(--ui-sticky-top, 0px) - var(--fui-section-menu-top, 1rem) - var(--spacing-md, 8px));
+}
+[data-cui-comp="cui-section-menu"] .cui-section-menu__rail .cui-section-menu__filter { flex: 0 0 auto; }
+[data-cui-comp="cui-section-menu"] .cui-section-menu__rail > .cui-section-menu__body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+[data-cui-comp="cui-section-menu"].cui-section-menu--fill .cui-section-menu__rail {
+  position: static;
+  padding-block: var(--spacing-lg, 16px) 0;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  max-height: none;
+}
+[data-cui-comp="cui-section-menu"].cui-section-menu--fill .cui-section-menu__rail > .cui-section-menu__body { padding-block-end: var(--spacing-xl, 24px); }`)
 	for _, w := range swapWidths {
 		root := swapScope(`[data-cui-comp="cui-section-menu"]`, "cui-section-menu", w.w)
 		b.WriteString(sectionMenuSwap{root, w.maxw, w.minw}.css())
@@ -1029,39 +1055,10 @@ type sectionMenuSwap struct{ root, maxw, minw string }
 
 func (w sectionMenuSwap) css() string {
 	return strings.NewReplacer("ROOT", w.root, "MAXW", w.maxw, "MINW", w.minw).Replace(`
-ROOT .cui-section-menu__rail { display: flex; flex-direction: column; gap: var(--spacing-md, 8px); }
 @media (max-width: MAXW) {
   ROOT .cui-section-menu__rail { display: none; }
 }
 @media (min-width: MINW) {
-  ROOT .cui-section-menu__rail {
-    position: sticky;
-    inset-block-start: calc(var(--ui-sticky-top, 0px) + var(--fui-section-menu-top, 1rem));
-    align-self: start;
-    max-height: calc(100vh - var(--ui-sticky-top, 0px) - var(--fui-section-menu-top, 1rem) - var(--spacing-md, 8px));
-    max-height: calc(100dvh - var(--ui-sticky-top, 0px) - var(--fui-section-menu-top, 1rem) - var(--spacing-md, 8px));
-  }
-  ROOT .cui-section-menu__filter { flex: 0 0 auto; }
-  ROOT .cui-section-menu__rail > .cui-section-menu__body {
-    flex: 1 1 auto;
-    min-block-size: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-  }
-  /* FillColumn: the host pins the column, so the menu fills it and the
-     body scrolls inside, with no sticky offset or viewport cap of its
-     own. In a column that grows with the page, 100% resolves to auto.
-     The host column is drawn edge to edge, so the rail insets its
-     parts (the headers' backgrounds still reach the column's edges). */
   :where(ROOT).cui-section-menu--fill { display: flex; flex-direction: column; block-size: 100%; box-sizing: border-box; --cui-section-menu-inset: var(--ui-section-menu-inset, var(--spacing-lg, 16px)); --cui-section-menu-bg: var(--ui-section-menu-bg, var(--color-surface, #fff)); }
-  ROOT.cui-section-menu--fill .cui-section-menu__rail {
-    position: static;
-    padding-block: var(--spacing-lg, 16px) 0;
-    flex: 1 1 auto;
-    min-block-size: 0;
-    max-height: none;
-  }
-  ROOT.cui-section-menu--fill .cui-section-menu__rail > .cui-section-menu__body { padding-block-end: var(--spacing-xl, 24px); }
 }`)
 }

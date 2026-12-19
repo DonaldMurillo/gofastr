@@ -149,6 +149,15 @@ func validateButtonActionPane(k, v string) bool {
 			panic("headless: Action carries an empty data-hui-pane-host-target — it names the host the trigger drives, and empty names nothing")
 		}
 		checkNoControlBytes("a Button Action", k, v)
+	case "data-hui-overlay-open":
+		if v == "" {
+			panic("headless: Action carries an empty data-hui-overlay-open — it names the overlay id the trigger opens, and empty names nothing")
+		}
+		checkNoControlBytes("a Button Action", k, v)
+	case "data-hui-overlay-close":
+		if v != "" {
+			checkNoControlBytes("a Button Action", k, v)
+		}
 	default:
 		return false
 	}

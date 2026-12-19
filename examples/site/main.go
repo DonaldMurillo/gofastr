@@ -50,6 +50,7 @@ import (
 	fwimage "github.com/DonaldMurillo/gofastr/framework/image"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
@@ -656,10 +657,25 @@ func setupServer() *framework.App {
 	}))
 	// Modal for the "RPC → Open Widget" demo.
 	// Hidden by default, only appears when data-cui-rpc-open triggers it.
-	modalBody := ui.Stack(ui.StackConfig{},
-		html.Paragraph(html.TextConfig{}, render.Text("🎉")),
-		html.Heading(html.HeadingConfig{Level: 3, ID: "demo-modal-heading"}, render.Text("Congratulations!")),
-		html.Paragraph(html.TextConfig{}, render.Text("This modal was triggered from an in-browser action. The server returned 2xx, so the runtime opened the widget. No JavaScript required.")),
+	modalBody := ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, NoWrap: true, Gap: ui.GapMD},
+			html.Heading(html.HeadingConfig{Level: 3, ID: "demo-modal-heading"}, render.Text("Action confirmed")),
+			ui.Button(ui.ButtonConfig{
+				Label:      "Close",
+				Icon:       icons.X,
+				IconOnly:   true,
+				Variant:    ui.ButtonGhost,
+				ExtraAttrs: html.Attrs{"data-cui-action": "close"},
+			}),
+		),
+		html.Paragraph(html.TextConfig{}, render.Text("The server accepted the request (2xx) and opened this dialog in place.")),
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyEnd, Gap: ui.GapSM},
+			ui.Button(ui.ButtonConfig{
+				Label:      "Done",
+				Variant:    ui.ButtonPrimary,
+				ExtraAttrs: html.Attrs{"data-cui-action": "close"},
+			}),
+		),
 	)
 	widget.MountBuilder(fwApp.Router(), preset.Modal("demo-result-modal").
 		LabelledBy("demo-modal-heading").
@@ -674,6 +690,8 @@ func setupServer() *framework.App {
 		Sidebar:     []string{"/components/sidebardrawertrigger"},
 	})
 	ui.MountSidebar(widgetMounter{fwApp.Router()}, guideSidebarConfig(), "/components/sidebar")
+	ui.MountSidebar(widgetMounter{fwApp.Router()}, guideSidebarCompactConfig(), "/components/sidebar")
+	ui.MountSidebar(widgetMounter{fwApp.Router()}, guideSidebarBrandRailConfig(), "/components/sidebarbrand")
 	gallery.MountDemoFormRoute(fwApp.Router(), func(slug string) string { return "/components/" + slug })
 
 	// Toast stack anchored top-right; auto-mount so every page can fire one.
@@ -866,7 +884,7 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 	// the full page, the deep link stays the canonical render.
 	group.Screen(groupScreen("/examples/catalog", &CatalogScreen{}), nil)
 	group.Screen(groupScreen("/examples/catalog/:id", &CatalogItemScreen{},
-		app.InterceptFrom("/examples/catalog", app.ScreenDrawer)), nil)
+		app.InterceptFrom("/examples/catalog", app.ScreenDrawer, "/components/drawerbar")), nil)
 	// ── Presence demo ──────────────────────────────────────────────
 	// /examples/presence, a live avatar roster. The screen declares its
 	// topic (PresenceTopics), and handlePage signs it into the SSE <meta>

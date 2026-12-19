@@ -174,6 +174,25 @@ func TestCenterPanelBareOptOut(t *testing.T) {
 	}
 }
 
+// Edge drawers pad their slots by default so callers don't get text flush
+// against the panel edges, while full-bleed drawer bodies (like MountSidebar)
+// opt out with .cui-slot-bare.
+func TestEdgeDrawerDefaultSlotPadding(t *testing.T) {
+	def := preset.Drawer("drawer-pad-probe").
+		Slot("body", stubComponent{`<p>filters</p>`}).
+		Build()
+	css := fetchWidgetCSS(t, &def)
+	for _, want := range []string{
+		".cui-pos-edge-left > .cui-slot:not(:has(> .cui-slot-bare))",
+		".cui-pos-edge-right > .cui-slot:not(:has(> .cui-slot-bare))",
+		minify.ServedCSS("padding: var(--spacing-lg)"),
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("drawer slot padding rule missing %q:\n%s", want, css)
+		}
+	}
+}
+
 // A corner-mounted preset.Popover (no anchor attribute on its trigger)
 // and a preset.FloatingPanel paint the same surface an anchored popover
 // does. The surface rule keyed only on data-cui-popover-side, which the
