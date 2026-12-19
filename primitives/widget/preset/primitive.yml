@@ -1,5 +1,5 @@
 primitive: widget.preset
-summary: The one-call widget builders (FloatingPanel, Modal, Drawer, BottomSheet, Banner, Popover, ToastStack), the toast stack container, and the registry names of the toast row and confirm dialog templates a kit registers.
+summary: The one-call widget builders (FloatingPanel, Modal, Drawer, BottomSheet, Banner, Popover, ToastStack), the toast stack container, and the registry names of the toast row, confirm dialog, and dictate button templates a kit registers.
 code:
   - core-ui/widget/preset/
 docs:

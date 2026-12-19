@@ -5,7 +5,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/fstest"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/compute"
@@ -20,8 +22,15 @@ import (
 func TestBuildExportsComputeAssets(t *testing.T) {
 	worker := []byte("self.onmessage=(e)=>postMessage(e.data)")
 	wasm := []byte("\x00asm\x01\x00\x00\x00/__gofastr/")
+	modelJSON := []byte(`{"token":"/__gofastr/untouched"}`)
+	runtimeMJS := []byte(`export const url = "/__gofastr/compute/export-fs/engine.wasm";`)
 	compute.RegisterWorker("export-echo", worker)
 	compute.RegisterWASM("export-echo", wasm)
+	compute.RegisterFS("export-fs", fstest.MapFS{
+		"runtime.mjs":       {Data: runtimeMJS},
+		"model/config.json": {Data: modelJSON},
+		".env":              {Data: []byte("SECRET=1")},
+	})
 
 	a := coreapp.NewApp("SSGCompute")
 	a.Register("/", &homeScreen{}, nil)
@@ -42,5 +51,36 @@ func TestBuildExportsComputeAssets(t *testing.T) {
 	}
 	if !bytes.Equal(got, wasm) {
 		t.Errorf("exported wasm = %q, want the registered bytes %q untouched by the base-path rewrite", got, wasm)
+	}
+	got, err = os.ReadFile(filepath.Join(out, "__gofastr", "compute", "export-fs", "model", "config.json"))
+	if err != nil {
+		t.Fatalf("compute FS config.json not exported: %v", err)
+	}
+	if !bytes.Equal(got, modelJSON) {
+		t.Errorf("exported config.json = %q, want %q untouched by base-path rewrite", got, modelJSON)
+	}
+	got, err = os.ReadFile(filepath.Join(out, "__gofastr", "compute", "export-fs", "runtime.mjs"))
+	if err != nil {
+		t.Fatalf("compute FS runtime.mjs not exported: %v", err)
+	}
+	if !strings.Contains(string(got), "/docs/__gofastr/compute/export-fs/engine.wasm") {
+		t.Errorf("exported runtime.mjs = %q, want BasePath-rewritten URL", got)
+	}
+	if _, err := os.Stat(filepath.Join(out, "__gofastr", "compute", "export-fs", ".env")); !os.IsNotExist(err) {
+		t.Fatalf("dotfile .env was exported (stat err=%v)", err)
+	}
+}
+
+func TestCollectComputeFSAssetsRefusesBackslashAndPropagatesErrors(t *testing.T) {
+	badFS := fstest.MapFS{
+		`..\..\..\_headers`: {Data: []byte("/*\n  Content-Security-Policy: *\n")},
+	}
+	if _, err := collectComputeFSAssets("bad", badFS); err == nil || !strings.Contains(err.Error(), "backslash") {
+		t.Fatalf("expected backslash refusal error, got %v", err)
+	}
+
+	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
+	if _, err := collectComputeFSAssets("missing", os.DirFS(missingDir)); err == nil {
+		t.Fatal("expected walk error for unopenable os.DirFS, got nil")
 	}
 }

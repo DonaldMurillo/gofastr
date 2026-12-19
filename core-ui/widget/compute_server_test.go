@@ -146,11 +146,13 @@ func TestServeComputeStaleVersionIsNotImmutable(t *testing.T) {
 }
 
 var testComputeFSAssets = fstest.MapFS{
+	"worker.js":          {Data: []byte("self.onmessage = () => {};")},
 	"runtime.mjs":        {Data: []byte("export const x = 1;")},
 	"engine.wasm":        {Data: []byte("\x00asm\x01\x00\x00\x00")},
 	"model/config.json":  {Data: []byte(`{"ok":true}`)},
 	"model/weights.onnx": {Data: []byte("onnx-bytes")},
 	"model/vocab.txt":    {Data: []byte("hello\n")},
+	"pipe":               {Data: []byte("x"), Mode: fs.ModeNamedPipe},
 	".env":               {Data: []byte("SECRET=1")},
 	".git/config":        {Data: []byte("[core]")},
 }
@@ -163,6 +165,7 @@ func TestServeComputeFS(t *testing.T) {
 		wantType string
 		wantCSP  bool
 	}{
+		{"worker.js", "text/javascript; charset=utf-8", true},
 		{"runtime.mjs", "text/javascript; charset=utf-8", true},
 		{"engine.wasm", "application/wasm", false},
 		{"model/config.json", "application/json", false},
@@ -179,10 +182,13 @@ func TestServeComputeFS(t *testing.T) {
 		t.Fatalf("POST status=%d Allow=%q, want 405 GET, HEAD", recPost.Code, recPost.Header().Get("Allow"))
 	}
 
-	// Directories, traversal, dotfiles, NTFS aliases, backslashes, and missing trees answer 404.
+	// Directories, traversal, uncleaned dot segments, FIFOs, dotfiles, NTFS aliases, backslashes, and missing trees answer 404.
 	for _, bad := range []string{
 		"/__gofastr/compute/fs-assets/model",
 		"/__gofastr/compute/fs-assets/model/",
+		"/__gofastr/compute/fs-assets/runtime.mjs/.",
+		"/__gofastr/compute/fs-assets/./runtime.mjs",
+		"/__gofastr/compute/fs-assets/pipe",
 		"/__gofastr/compute/fs-assets/../secret",
 		"/__gofastr/compute/fs-assets/model\\config.json",
 		"/__gofastr/compute/fs-assets/.env",
@@ -293,15 +299,39 @@ func TestServeComputeFSConfinesDirFSAndRefreshesETag(t *testing.T) {
 		t.Fatalf("replaced file: status=%d etag1=%q etag2=%q body=%q", rec2.Code, etag1, rec2.Header().Get("ETag"), rec2.Body.String())
 	}
 
-	// Verify symlinks escaping even a fs.Sub(os.DirFS) root are refused.
+	assertComputeFSSymlinkRefusal(t, root, subDir, outside, secretPath, name)
+}
+
+func assertComputeFSSymlinkRefusal(t *testing.T, root, subDir, outside, secretPath, name string) {
+	t.Helper()
 	linkPath := filepath.Join(subDir, "escape.txt")
 	if err := os.Symlink(secretPath, linkPath); err != nil {
 		t.Skipf("symlink creation unavailable on this host: %v", err)
 	}
 	recEsc := httptest.NewRecorder()
 	ServeComputeAsset(recEsc, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+name+"/escape.txt", nil))
-	if recEsc.Code == http.StatusOK || strings.Contains(recEsc.Body.String(), "top-secret") {
-		t.Fatalf("symlink escape served status=%d body=%q", recEsc.Code, recEsc.Body.String())
+	if recEsc.Code != http.StatusNotFound || strings.Contains(recEsc.Body.String(), "top-secret") {
+		t.Fatalf("symlink escape served status=%d body=%q, want 404", recEsc.Code, recEsc.Body.String())
+	}
+
+	// Verify a symlinked sub-directory itself (fs.Sub(os.DirFS(base), "sublink")) cannot escape base.
+	subLink := filepath.Join(root, "sublink")
+	if err := os.Symlink(outside, subLink); err != nil {
+		return
+	}
+	subEscFS, err := fs.Sub(os.DirFS(root), "sublink")
+	if err != nil {
+		t.Fatalf("fs.Sub(sublink): %v", err)
+	}
+	escName := name + "-sub"
+	if len(escName) > 64 {
+		escName = escName[:64]
+	}
+	compute.RegisterFS(escName, subEscFS)
+	recSubEsc := httptest.NewRecorder()
+	ServeComputeAsset(recSubEsc, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+escName+"/secret.txt", nil))
+	if recSubEsc.Code != http.StatusNotFound || strings.Contains(recSubEsc.Body.String(), "top-secret") {
+		t.Fatalf("symlinked sub-dir escape served status=%d body=%q, want 404", recSubEsc.Code, recSubEsc.Body.String())
 	}
 }
 

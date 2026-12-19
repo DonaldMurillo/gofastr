@@ -57,7 +57,7 @@ func (ds *UIHost) handlePartRequest(w http.ResponseWriter, r *http.Request, path
 			}
 		}
 	}
-	fill.HTML = appendDictateTemplate(r.Context(), fill.HTML)
+	fill.HTML = appendDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), fill.HTML)
 	if seed := partialSeedIslandDelta(ctx, string(fill.HTML), sent); seed != "" {
 		b.WriteString(seed)
 	}
@@ -198,7 +198,7 @@ func (ds *UIHost) writePartialResult(w http.ResponseWriter, r *http.Request, ctx
 		ds.writePartialEnvelope(w, r, ctx, res, headCarrier, status)
 		return
 	}
-	res.HTML = render.Join(appendDictateTemplate(r.Context(), res.HTML), headCarrier)
+	res.HTML = render.Join(appendDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), res.HTML), headCarrier)
 	htmlStr := string(res.HTML)
 	cssPrefix := ds.writePartialCSSHeader(w, r, htmlStr)
 	if status != 0 {
@@ -250,7 +250,7 @@ func (ds *UIHost) writePartialEnvelope(w http.ResponseWriter, r *http.Request, c
 		scanned += string(f.HTML)
 	}
 	if strings.Contains(scanned, "data-cui-dictate") {
-		tpl := preset.DictateButtonTemplateHTML(r.Context())
+		tpl := preset.DictateButtonTemplateHTML(render.WithIDScopeFrom(ctx, context.Background()))
 		res.HTML = render.Join(res.HTML, tpl)
 		scanned += string(tpl)
 	}

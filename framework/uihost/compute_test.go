@@ -83,12 +83,29 @@ func TestDictateTemplateInPartialsPartsAndStatic(t *testing.T) {
 	}
 	body := rec.Body.String()
 	tplAt := strings.Index(body, `<template data-cui-dictate-button="">`)
-	headAt := strings.Index(body, `<template data-cui-partial-head="">`)
-	if tplAt < 0 {
-		t.Fatalf("partial missing dictate template:\n%s", body)
+	headAt := strings.Index(body, "data-cui-page-head=")
+	if tplAt < 0 || headAt < 0 || tplAt > headAt {
+		t.Fatalf("envelope dictate template ordering invalid (tplAt=%d headAt=%d):\n%s", tplAt, headAt, body)
 	}
-	if headAt >= 0 && tplAt > headAt {
-		t.Fatalf("dictate template appeared after partial head carrier:\n%s", body)
+
+	// Plain (non-envelope) partial also emits dictate template BEFORE the partial head carrier.
+	plainApp := app.NewApp("dictate-plain")
+	plainApp.Register("/", &partsPage{html: "HOME"}, nil)
+	plainApp.Register("/write", dictateMarkupScreen{}, nil)
+	plainHost := New(plainApp)
+	plainReq := httptest.NewRequest(http.MethodGet, "http://localhost/write", nil)
+	plainReq.Header.Set("X-Gofastr-Navigate", "1")
+	plainReq.Header.Set("X-Gofastr-From", "/")
+	plainRec := httptest.NewRecorder()
+	plainHost.ServeHTTP(plainRec, plainReq)
+	if plainRec.Code != http.StatusOK {
+		t.Fatalf("plain partial status=%d", plainRec.Code)
+	}
+	plainBody := plainRec.Body.String()
+	plainTplAt := strings.Index(plainBody, `<template data-cui-dictate-button="">`)
+	plainHeadAt := strings.Index(plainBody, "data-cui-page-head=")
+	if plainTplAt < 0 || plainHeadAt < 0 || plainTplAt > plainHeadAt {
+		t.Fatalf("plain partial dictate template ordering invalid (tplAt=%d headAt=%d):\n%s", plainTplAt, plainHeadAt, plainBody)
 	}
 
 	// Deferred part request includes dictate template when part emits data-cui-dictate.
@@ -107,12 +124,14 @@ func TestDictateTemplateInPartialsPartsAndStatic(t *testing.T) {
 		t.Fatalf("part missing dictate template:\n%s", partRec.Body.String())
 	}
 
-	// Static page render includes dictate template.
+	// Static page render includes dictate template INSIDE </body> (never after </html>).
 	htmlOut, _, err := ds.RenderStaticPageResult(context.Background(), "/write")
 	if err != nil {
 		t.Fatalf("RenderStaticPageResult: %v", err)
 	}
-	if !strings.Contains(htmlOut, `<template data-cui-dictate-button="">`) {
-		t.Fatalf("static page missing dictate template:\n%s", htmlOut)
+	staticTplAt := strings.Index(htmlOut, `<template data-cui-dictate-button="">`)
+	bodyEnd := strings.Index(htmlOut, "</body>")
+	if staticTplAt < 0 || bodyEnd < 0 || staticTplAt > bodyEnd {
+		t.Fatalf("static page dictate template not before </body> (tplAt=%d bodyEnd=%d):\n%s", staticTplAt, bodyEnd, htmlOut)
 	}
 }

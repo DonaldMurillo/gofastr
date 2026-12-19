@@ -233,15 +233,7 @@ func TestRegisterFS(t *testing.T) {
 	if !ok || got == nil {
 		t.Fatal("LookupFS miss")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ok.txt"), []byte("hello"), 0o600); err != nil {
-		t.Fatalf("write ok.txt: %v", err)
-	}
-	if data, err := fs.ReadFile(got, "ok.txt"); err != nil || string(data) != "hello" {
-		t.Fatalf("confined dir ReadFile(ok.txt) = (%q, %v), want (hello, nil)", data, err)
-	}
-	if _, err := got.Open("no-such-file.txt"); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("confined dir missing Open err = %v, want fs.ErrNotExist", err)
-	}
+	assertConfinedDirFSRead(t, dir, got)
 	if got, ok := LookupFS("missing"); ok || got != nil {
 		t.Fatalf("LookupFS(missing) = (%v, %v), want (nil, false)", got, ok)
 	}
@@ -264,6 +256,28 @@ func TestRegisterFS(t *testing.T) {
 	// Idempotent MapFS and fs.Sub re-registrations succeed.
 	assertRegisterFSSubAndConfinement(t, dir)
 	assertRegisterFSPanics(t)
+}
+
+func assertConfinedDirFSRead(t *testing.T, dir string, got fs.FS) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "ok.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatalf("write ok.txt: %v", err)
+	}
+	if data, err := fs.ReadFile(got, "ok.txt"); err != nil || string(data) != "hello" {
+		t.Fatalf("confined dir ReadFile(ok.txt) = (%q, %v), want (hello, nil)", data, err)
+	}
+	if ents, err := fs.ReadDir(got, "."); err != nil || len(ents) == 0 {
+		t.Fatalf("confined dir ReadDir(.) = (%d, %v), want >=1", len(ents), err)
+	}
+	if f, err := got.Open("ok.txt"); err == nil {
+		if rs, ok := f.(io.ReadSeeker); ok {
+			_, _ = rs.Seek(0, io.SeekStart)
+		}
+		_ = f.Close()
+	}
+	if _, err := got.Open("no-such-file.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("confined dir missing Open err = %v, want fs.ErrNotExist", err)
+	}
 }
 
 func assertRegisterFSSubAndConfinement(t *testing.T, dir string) {
@@ -295,6 +309,14 @@ func assertRegisterFSSubAndConfinement(t *testing.T, dir string) {
 			t.Fatal("missing sub-directory FS unexpectedly opened a file")
 		}
 	}
+
+	// Struct FS with unexported scalar/array fields re-registers idempotently without panicking.
+	rich := richStructFS{f: mem, ok: true, n: -3, u: 7, fl: 1.5, cx: 1 + 2i, arr: [2]int{4, 5}}
+	RegisterFS("rich", rich)
+	RegisterFS("rich", rich)
+	expectPanic(t, func() {
+		RegisterFS("rich", richStructFS{f: mem, ok: false, n: -3, u: 7, fl: 1.5, cx: 1 + 2i, arr: [2]int{4, 5}})
+	})
 }
 
 func assertRegisterFSPanics(t *testing.T) {
@@ -307,10 +329,12 @@ func assertRegisterFSPanics(t *testing.T) {
 		reset()
 		var nilMap fstest.MapFS
 		expectPanic(t, func() { RegisterFS("nilmap", nilMap) })
-		var nilSub *os.Root
-		_ = nilSub
 		var typedNil fs.FS = (*nonComparableFS)(nil)
 		expectPanic(t, func() { RegisterFS("typednil", typedNil) })
+		var nilFunc funcFS
+		expectPanic(t, func() { RegisterFS("nilfunc", nilFunc) })
+		var nilSlice sliceFS
+		expectPanic(t, func() { RegisterFS("nilslice", nilSlice) })
 	})
 	t.Run("invalid name panics", func(t *testing.T) {
 		reset()
@@ -340,6 +364,26 @@ func (p plainFS) Open(name string) (fs.File, error) { return p.f.Open(name) }
 type nonComparableFS struct{ tags []string }
 
 func (nonComparableFS) Open(string) (fs.File, error) { return nil, fs.ErrNotExist }
+
+type funcFS func(string) (fs.File, error)
+
+func (fn funcFS) Open(name string) (fs.File, error) { return fn(name) }
+
+type sliceFS []fs.FS
+
+func (sliceFS) Open(string) (fs.File, error) { return nil, fs.ErrNotExist }
+
+type richStructFS struct {
+	f   fs.FS
+	ok  bool
+	n   int
+	u   uint
+	fl  float64
+	cx  complex128
+	arr [2]int
+}
+
+func (r richStructFS) Open(name string) (fs.File, error) { return r.f.Open(name) }
 
 func expectPanic(t *testing.T, fn func()) {
 	t.Helper()

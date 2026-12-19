@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
@@ -698,6 +700,6 @@ func (ds *UIHost) handleEmbedContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	res.HTML = appendDictateTemplate(r.Context(), res.HTML)
-	_, _ = w.Write([]byte(app.EmbedLayout().WrapCtx(r.Context(), res.HTML)))
+	res.HTML = appendDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), res.HTML)
+	_, _ = w.Write([]byte(app.EmbedLayout().WrapCtx(ctx, res.HTML)))
 }

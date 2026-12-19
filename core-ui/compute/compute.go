@@ -5,11 +5,14 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	stdpath "path"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -129,48 +132,80 @@ func isNilFS(fsys fs.FS) bool {
 	if fsys == nil {
 		return true
 	}
-	v := reflect.ValueOf(fsys)
-	return (v.Kind() == reflect.Pointer || v.Kind() == reflect.Map) && v.IsNil()
+	switch v := reflect.ValueOf(fsys); v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
+		return v.IsNil()
+	}
+	return false
 }
+
+var dirFSType = reflect.TypeOf(os.DirFS(""))
 
 func confineComputeFS(fsys fs.FS) fs.FS {
-	confined := rootfs.ConfineDirFS(fsys)
-	if _, isDisk := rootfs.DiskFS(confined); !isDisk {
-		if _, wasDisk := rootfs.DiskFS(fsys); wasDisk {
-			return confinedRootFS{fsys: confined}
+	baseVal, subDir, hasSub := unwrapSubFSChain(reflect.ValueOf(fsys))
+	if !baseVal.IsValid() || baseVal.Type() != dirFSType {
+		return fsys
+	}
+	root, err := rootfs.Open(baseVal.String())
+	if err != nil {
+		return failClosedFS{err: err}
+	}
+	confined := root.FS()
+	if hasSub {
+		sub, err := fs.Sub(confined, subDir)
+		if err != nil {
+			return failClosedFS{err: err}
 		}
-		return confined
+		confined = sub
 	}
-	f, err := confined.Open(".")
-	if err != nil {
-		return failClosedFS{err: err}
-	}
-	of, ok := f.(*os.File)
-	name := ""
-	if ok {
-		name = of.Name()
-	}
-	_ = f.Close()
-	if !ok || name == "" {
-		return failClosedFS{err: fs.ErrPermission}
-	}
-	root, err := rootfs.Open(name)
-	if err != nil {
-		return failClosedFS{err: err}
-	}
-	return confinedRootFS{fsys: root.FS()}
+	return confinedRootFS{fsys: confined}
 }
 
-// confinedRootFS normalizes kernel root-escape open errors to fs.ErrNotExist
-// so static handlers answer 404 (anti-enumeration) instead of 500.
+func unwrapSubFSChain(v reflect.Value) (reflect.Value, string, bool) {
+	var parts []string
+	for {
+		dir, inner, ok := unwrapSubFS(v)
+		if !ok {
+			break
+		}
+		if dir != "." {
+			parts = append([]string{dir}, parts...)
+		}
+		v = inner
+	}
+	if len(parts) == 0 {
+		return v, "", false
+	}
+	return v, stdpath.Join(parts...), true
+}
+
+// confinedRootFS hides raw *os.File handles so static handlers route every Open
+// through the kernel-confined os.Root FS, and normalizes root-escape errors to
+// fs.ErrNotExist so escaping symlinks answer 404 instead of 500.
 type confinedRootFS struct{ fsys fs.FS }
 
 func (c confinedRootFS) Open(name string) (fs.File, error) {
 	f, err := c.fsys.Open(name)
 	if err != nil {
-		return nil, fs.ErrNotExist
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) || strings.Contains(err.Error(), "escapes from parent") {
+			return nil, fs.ErrNotExist
+		}
+		return nil, err
+	}
+	if of, ok := f.(*os.File); ok {
+		return confinedRootFile{f: of}, nil
 	}
 	return f, nil
+}
+
+type confinedRootFile struct{ f *os.File }
+
+func (c confinedRootFile) Stat() (fs.FileInfo, error)         { return c.f.Stat() }
+func (c confinedRootFile) Read(p []byte) (int, error)         { return c.f.Read(p) }
+func (c confinedRootFile) Close() error                       { return c.f.Close() }
+func (c confinedRootFile) Seek(o int64, w int) (int64, error) { return c.f.Seek(o, w) }
+func (c confinedRootFile) ReadDir(n int) ([]fs.DirEntry, error) {
+	return c.f.ReadDir(n)
 }
 
 type failClosedFS struct{ err error }
@@ -190,20 +225,22 @@ func sameFSValue(va, vb reflect.Value) bool {
 		return okB && dirA == dirB && sameFSValue(innerA, innerB)
 	}
 	switch va.Kind() {
-	case reflect.String:
-		return va.String() == vb.String()
-	case reflect.Pointer, reflect.Map:
-		return va.Pointer() == vb.Pointer()
 	case reflect.Interface:
-		if va.IsNil() || vb.IsNil() {
-			return va.IsNil() && vb.IsNil()
-		}
-		return sameFSValue(va.Elem(), vb.Elem())
+		return sameInterfaceFS(va, vb)
 	case reflect.Struct:
 		return sameStructFS(va, vb)
+	case reflect.Array:
+		return sameArrayFS(va, vb)
 	default:
-		return va.CanInterface() && va.Type().Comparable() && va.Interface() == vb.Interface()
+		return sameScalarFS(va, vb)
 	}
+}
+
+func sameInterfaceFS(va, vb reflect.Value) bool {
+	if va.IsNil() || vb.IsNil() {
+		return va.IsNil() && vb.IsNil()
+	}
+	return sameFSValue(va.Elem(), vb.Elem())
 }
 
 func sameStructFS(va, vb reflect.Value) bool {
@@ -213,6 +250,35 @@ func sameStructFS(va, vb reflect.Value) bool {
 		}
 	}
 	return true
+}
+
+func sameArrayFS(va, vb reflect.Value) bool {
+	for i := range va.Len() {
+		if !sameFSValue(va.Index(i), vb.Index(i)) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameScalarFS(va, vb reflect.Value) bool {
+	switch va.Kind() {
+	case reflect.String:
+		return va.String() == vb.String()
+	case reflect.Bool:
+		return va.Bool() == vb.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return va.Int() == vb.Int()
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return va.Uint() == vb.Uint()
+	case reflect.Float32, reflect.Float64:
+		return va.Float() == vb.Float()
+	case reflect.Complex64, reflect.Complex128:
+		return va.Complex() == vb.Complex()
+	case reflect.Pointer, reflect.Map, reflect.Chan, reflect.Func, reflect.UnsafePointer:
+		return va.Pointer() == vb.Pointer()
+	}
+	return false
 }
 
 func unwrapSubFS(v reflect.Value) (string, reflect.Value, bool) {
