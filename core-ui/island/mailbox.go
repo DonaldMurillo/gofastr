@@ -464,15 +464,15 @@ func (mb *mailbox) retryCheck() { mb.fullCheck(false) }
 func (mb *mailbox) fullCheck(periodic bool) {
 	mb.mu.Lock()
 	if d := mb.deferred; periodic || d != nil {
-		if mb.want.empty() {
-			mb.want.tick = true
-		}
+		tick := mb.want.empty() || mb.want.tick
 		mb.want.all = true
 		mb.want.periodic = mb.want.periodic || periodic
 		if d != nil {
 			mb.deferred = nil
 			mb.want.merge(d)
+			tick = tick && d.tick
 		}
+		mb.want.tick = tick
 	}
 	mb.mu.Unlock()
 	mb.signal()
@@ -540,10 +540,11 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 
 func (mb *mailbox) putOffLocked(c *liveCheck) {
 	if mb.deferred == nil {
-		mb.deferred = &liveCheck{}
+		mb.deferred = &liveCheck{tick: true}
 	}
 	d := mb.deferred
 	d.merge(c)
+	d.tick = d.tick && c.tick
 	switch {
 	case c.then == liveseam.ThenReset:
 		d.then, d.gated = liveseam.ThenNothing, true
@@ -551,7 +552,9 @@ func (mb *mailbox) putOffLocked(c *liveCheck) {
 			d.then = liveseam.ThenRecheck
 		}
 		mb.resetLocked()
-	case c.gated:
+	case c.gated || !c.tick:
+		// An explicit check is put off only when a join gave no answer, so
+		// what it reviewed, CheckEachChange work included, waits for one.
 		mb.moveLocked(c.covers, holdReviewed)
 	default:
 		mb.moveLocked(c.covers, freeReviewed)

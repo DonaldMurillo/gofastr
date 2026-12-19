@@ -230,3 +230,29 @@ func TestStreamClosesWhenItsTenantMoves(t *testing.T) {
 		t.Fatal("a stream sent a frame after its tenant moved")
 	}
 }
+
+// An explicit check is put off only when a join gave no answer. It holds
+// the CheckEachChange work it reviewed, patch data included, until a
+// check that gets an answer runs, and its retry stays outside the join
+// budget.
+func TestMailboxUnansweredCheckHoldsWhatItReviewed(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a"))
+	mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "c1", Prev: "1", Rev: "2", Patch: []byte(`{"secret":1}`), Check: true})
+	c := mb.startCheck()
+	if c == nil || c.tick {
+		t.Fatalf("startCheck = %+v, want an explicit check", c)
+	}
+	mb.checked(false)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != "" {
+		t.Fatalf("drain after an unanswered check = %s, want the reviewed patch held", got)
+	}
+	mb.retryCheck()
+	if c := mb.startCheck(); c == nil || c.tick {
+		t.Fatalf("startCheck after the retry = %+v, want an explicit check outside the budget", c)
+	}
+	mb.checked(true)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); !strings.Contains(got, `secret`) {
+		t.Fatalf("drain after the answered check = %s, want the patch released", got)
+	}
+}

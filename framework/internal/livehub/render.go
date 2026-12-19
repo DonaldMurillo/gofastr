@@ -111,7 +111,7 @@ type joinMemoKey struct{}
 
 type joinMemo struct {
 	mu  sync.Mutex
-	aud map[memoKey]string
+	aud map[memoKey]string // answered joins only
 }
 
 type memoKey struct{ tenant, viewer, addr string }
@@ -125,24 +125,30 @@ func WithJoinMemo(ctx context.Context) context.Context {
 }
 
 func (h *Hub) joinOnce(ctx context.Context, c *ChannelSpec, p map[string]string, addr string) string {
+	aud, _ := h.joinOnceAnswer(ctx, c, p, addr)
+	return aud
+}
+
+// joinOnceAnswer is joinAnswer through ctx's memo.
+func (h *Hub) joinOnceAnswer(ctx context.Context, c *ChannelSpec, p map[string]string, addr string) (string, bool) {
 	m, _ := ctx.Value(joinMemoKey{}).(*joinMemo)
 	if m == nil {
-		return h.join(ctx, c, p)
+		return h.joinAnswer(ctx, c, p)
 	}
 	key := memoKey{tenant.GetTenantID(ctx), viewer(ctx), addr}
 	m.mu.Lock()
 	aud, ok := m.aud[key]
 	m.mu.Unlock()
 	if ok {
-		return aud
+		return aud, true
 	}
-	aud = h.join(ctx, c, p)
+	aud, ok = h.joinAnswer(ctx, c, p)
 	m.mu.Lock()
-	if len(m.aud) < maxJoinMemo {
+	if ok && len(m.aud) < maxJoinMemo {
 		m.aud[key] = aud
 	}
 	m.mu.Unlock()
-	return aud
+	return aud, ok
 }
 
 func (h *Hub) admits(ctx context.Context, spec *RegionSpec, p map[string]string) bool {

@@ -243,12 +243,12 @@ func (h *Hub) join(ctx context.Context, c *ChannelSpec, p map[string]string) str
 func (h *Hub) joinAnswer(ctx context.Context, c *ChannelSpec, p map[string]string) (aud string, ok bool) {
 	aud, err := guard("join of "+c.Pattern, func() (string, error) { return c.Join(ctx, p) })
 	switch {
+	case err != nil && gone(err):
+		return "", true
 	case ctx.Err() != nil:
 		return "", false
 	case err == nil:
 		return aud, true
-	case gone(err):
-		return "", true
 	}
 	h.env.Logger.Warn("live: a channel join failed", "channel", c.Pattern, "err", err)
 	return "", false

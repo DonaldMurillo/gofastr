@@ -2,6 +2,7 @@ package livehub
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -500,5 +501,30 @@ func TestRecheckKeepsMembershipWhenAJoinFails(t *testing.T) {
 		if got := mb.takeClears(); !slices.Equal(got, []string{"project/1"}) {
 			t.Fatalf("a %q answer cleared %v, want project/1", deny, got)
 		}
+	}
+}
+
+// A gone answer clears even when the recheck's deadline ends as the join
+// returns it: a refusal is an answer.
+func TestRecheckClearsAGoneAnswerAtTheDeadline(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var cancel atomic.Pointer[context.CancelFunc]
+	testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
+		if f := cancel.Load(); f != nil {
+			(*f)()
+			return "", sql.ErrNoRows
+		}
+		return "member", nil
+	})
+	ctx := asUser("u1")
+	s, mb, _ := admit(t, h, ctx, "project/1")
+	rctx, stop := context.WithCancel(ctx)
+	defer stop()
+	cancel.Store(&stop)
+	if !s.Recheck(rctx, nil, false) {
+		t.Fatal("a recheck whose join answered gone asked for a retry")
+	}
+	if got := mb.takeClears(); !slices.Equal(got, []string{"project/1"}) {
+		t.Fatalf("cleared %v, want project/1", got)
 	}
 }
