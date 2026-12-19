@@ -479,9 +479,11 @@ moves no field. A viewer whose access comes back gets a recheck frame,
 and the page joins the addresses it was refused again on a new stream,
 so the regions fill without a reload.
 
-Only a real refusal clears. A join that returns an error, other than
-not found, 401 or 403, or one the recheck's 2 second deadline cuts off,
-leaves the address as it was, and the stream runs the check again about
+Only a real refusal clears. A refusal counts even when it comes back
+just after the recheck's 2 second deadline. A join that returns an
+error, other than not found, 401 or 403, or one the deadline cuts off,
+leaves the address as it was, and so does an audience a join returns
+after the deadline, and the stream runs the check again about
 5 seconds later. Bumps a `CheckEachChange` channel held for that check
 stay held until a check gets an answer. A sync whose join fails the same
 way answers 500, and the page retries it without emptying anything. The
@@ -501,8 +503,9 @@ part of the page stale:
 
 - The server holds the changes of an address because a check of the
   viewer's access got no answer. The stream sends a stale frame naming
-  those addresses, and a fresh frame once a check answers or the
-  addresses are cleared.
+  those addresses, and a fresh frame once the retry of that check
+  answers or the addresses are cleared. Another check that answers
+  first does not make the page fresh.
 - A sync failed (an error status, a timeout or no network). The regions
   it carried stay stale until a sync of them gets an answer.
 

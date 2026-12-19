@@ -339,3 +339,58 @@ func TestMailboxStaleAndFreshFrames(t *testing.T) {
 		t.Fatalf("drain after the stale a is cleared = %s, want the clear, then fresh", got)
 	}
 }
+
+// A tick queued behind an explicit check that gets no answer reviews the
+// work that check held. When the tick is put off too, that work stays
+// held: no patch data goes out before a check gets an answer.
+func TestMailboxPutOffTickKeepsWhatAnUnansweredCheckHeld(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a"))
+	mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "c1", Prev: "1", Rev: "2", Patch: []byte(`{"secret":1}`), Check: true})
+	if c := mb.startCheck(); c == nil || c.tick {
+		t.Fatalf("startCheck = %+v, want an explicit check", c)
+	}
+	mb.tickCheck() // the periodic check comes due while the explicit one runs
+	mb.checked(false)
+	if c := mb.startCheck(); c == nil || !c.tick {
+		t.Fatalf("startCheck = %+v, want the queued tick", c)
+	}
+	mb.checked(false)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); strings.Contains(got, "secret") || got != `live {"stale":["a"]}` {
+		t.Fatalf("drain after the put-off tick = %s, want the patch held and a stale frame naming a", got)
+	}
+	mb.retryCheck()
+	mb.startCheck()
+	mb.checked(true)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); !strings.Contains(got, "secret") || !strings.HasSuffix(got, `live {"fresh":1}`) {
+		t.Fatalf("drain after the answered retry = %s, want the patch released, then fresh", got)
+	}
+}
+
+// The page hears fresh only when the check that carries the put-off work
+// gets its answer. Another check that answers first, even after the retry
+// timer has queued that work, leaves the page stale.
+func TestMailboxFreshWaitsForTheRetry(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a", "b"))
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	mb.startCheck()
+	mb.checked(false)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"stale":["a"]}` {
+		t.Fatalf("drain after an unanswered check of a = %s, want a stale frame naming a", got)
+	}
+	mb.Check([]string{"b"}, liveseam.ThenNothing)
+	mb.startCheck()
+	mb.retryCheck() // the retry is queued behind the check of b
+	mb.checked(true)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != "" {
+		t.Fatalf("drain after the check of b answered = %s, want nothing while the retry waits", got)
+	}
+	if c := mb.startCheck(); c == nil || !c.retry {
+		t.Fatalf("startCheck = %+v, want the retry", c)
+	}
+	mb.checked(true)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"fresh":1}` {
+		t.Fatalf("drain after the answered retry = %s, want fresh", got)
+	}
+}
