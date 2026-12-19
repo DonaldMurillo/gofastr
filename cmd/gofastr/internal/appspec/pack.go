@@ -357,7 +357,11 @@ func PackEntityDeclFromCall(call *ast.CallExpr) (framework.EntityDeclaration, er
 	packEntityExtras(&decl, cfg)
 	decl.Timestamps = packTimestamps(cfg, builders)
 	if v, ok := cfg["Exposure"]; ok {
-		decl.Exposure = packExposureDecl(v)
+		exposure, err := packExposureDecl(v)
+		if err != nil {
+			return decl, fmt.Errorf("entity %q: %w", decl.Name, err)
+		}
+		decl.Exposure = exposure
 	}
 	return packEntityLists(decl, cfg)
 }
@@ -429,9 +433,19 @@ func packTimestamps(cfg map[string]ast.Expr, builders map[string][]ast.Expr) *bo
 	return nil
 }
 
-func packExposureDecl(v ast.Expr) *framework.ExposureDeclaration {
+func packExposureDecl(v ast.Expr) (*framework.ExposureDeclaration, error) {
 	x := FieldVals(v)
-	exposure := &framework.ExposureDeclaration{MCP: AstBool(x["MCP"]), Public: AstBool(x["Public"]), Reader: AstBool(x["Reader"])}
+	exposure := &framework.ExposureDeclaration{}
+	for _, flag := range []struct {
+		key string
+		dst *bool
+	}{{"MCP", &exposure.MCP}, {"Public", &exposure.Public}, {"Reader", &exposure.Reader}} {
+		on, err := astLiteralFlag(x[flag.key])
+		if err != nil {
+			return nil, fmt.Errorf("Exposure.%s: %w", flag.key, err)
+		}
+		*flag.dst = on
+	}
 	if b, ok := astPtrCallBool(x["CRUD"]); ok {
 		exposure.CRUD = &b
 	}
@@ -446,9 +460,19 @@ func packExposureDecl(v ast.Expr) *framework.ExposureDeclaration {
 		exposure.ReadScope = packReadScopeDecl(rsExpr)
 	}
 	if *exposure == (framework.ExposureDeclaration{}) {
-		return nil
+		return nil, nil
 	}
-	return exposure
+	return exposure, nil
+}
+
+func astLiteralFlag(e ast.Expr) (bool, error) {
+	if e == nil {
+		return false, nil
+	}
+	if id, ok := e.(*ast.Ident); ok && (id.Name == "true" || id.Name == "false") {
+		return id.Name == "true", nil
+	}
+	return false, fmt.Errorf("pack reads only the literal true or false here; write the value inline")
 }
 
 func packReadScopeDecl(v ast.Expr) *framework.ReadScopeDeclaration {
