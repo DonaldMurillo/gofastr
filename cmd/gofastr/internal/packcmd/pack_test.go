@@ -1009,12 +1009,16 @@ func TestPack_ReaderEntityRoundTrips(t *testing.T) {
 	if err != nil || len(got) != 1 {
 		t.Fatalf("packReadEntities = %d entities, %v", len(got), err)
 	}
-	if got[0].Exposure == nil || !got[0].Exposure.Reader {
-		t.Errorf("reader flag lost on read-back: %#v", got[0].Exposure)
+	if x := got[0].Exposure; x == nil || !x.Reader || x.CRUD == nil || *x.CRUD {
+		t.Errorf("reader flag or crud: false lost on read-back: %#v", got[0].Exposure)
 	}
-	exposure, ok := entityToMap(got[0])["exposure"].(map[string]any)
-	if !ok || exposure["reader"] != true {
-		t.Errorf("entityToMap exposure = %#v, want reader: true", exposure)
+	m := entityToMap(got[0])
+	if _, ok := m["reader"]; ok {
+		t.Errorf("entityToMap emitted a flat reader key: %#v", m)
+	}
+	exposure, ok := m["exposure"].(map[string]any)
+	if !ok || exposure["reader"] != true || exposure["crud"] != false {
+		t.Errorf("entityToMap exposure = %#v, want crud: false and reader: true", exposure)
 	}
 }
 
