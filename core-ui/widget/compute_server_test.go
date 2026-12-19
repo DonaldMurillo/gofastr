@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/compute"
 )
@@ -218,5 +221,63 @@ func assertComputeFSFile(t *testing.T, file, wantType string, wantCSP bool) {
 	ServeComputeAsset(rec304, req304)
 	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
 		t.Fatalf("%s 304: status=%d body=%d", file, rec304.Code, rec304.Body.Len())
+	}
+}
+
+func TestServeComputeFSConfinesDirFSAndRefreshesETag(t *testing.T) {
+	outside := t.TempDir()
+	secretPath := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secretPath, []byte("top-secret"), 0o600); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+
+	root := t.TempDir()
+	cfgPath := filepath.Join(root, "config.json")
+	fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	writeFileAt(t, cfgPath, `{"v":"aaa"}`, fixedTime)
+
+	name := "dirfs-" + strings.ToLower(strings.ReplaceAll(filepath.Base(root), ".", "_"))
+	if len(name) > 64 {
+		name = name[:64]
+	}
+	compute.RegisterFS(name, os.DirFS(root))
+	compute.RegisterFS(name, os.DirFS(root)) // idempotent even after ConfineDirFS
+
+	// Verify fresh ETag when file bytes change with identical size and modTime.
+	rec1 := httptest.NewRecorder()
+	ServeComputeAsset(rec1, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+name+"/config.json", nil))
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("initial get status=%d", rec1.Code)
+	}
+	etag1 := rec1.Header().Get("ETag")
+
+	writeFileAt(t, cfgPath, `{"v":"bbb"}`, fixedTime)
+	req2 := httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+name+"/config.json", nil)
+	req2.Header.Set("If-None-Match", etag1)
+	rec2 := httptest.NewRecorder()
+	ServeComputeAsset(rec2, req2)
+	if rec2.Code != http.StatusOK || rec2.Header().Get("ETag") == etag1 || rec2.Body.String() != `{"v":"bbb"}` {
+		t.Fatalf("replaced same-size/mtime file: status=%d etag1=%q etag2=%q body=%q", rec2.Code, etag1, rec2.Header().Get("ETag"), rec2.Body.String())
+	}
+
+	// Verify symlinks escaping the DirFS root are refused.
+	linkPath := filepath.Join(root, "escape.txt")
+	if err := os.Symlink(secretPath, linkPath); err != nil {
+		t.Skipf("symlink creation unavailable on this host: %v", err)
+	}
+	recEsc := httptest.NewRecorder()
+	ServeComputeAsset(recEsc, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+name+"/escape.txt", nil))
+	if recEsc.Code != http.StatusNotFound {
+		t.Fatalf("symlink escape returned status=%d body=%q, want 404", recEsc.Code, recEsc.Body.String())
+	}
+}
+
+func writeFileAt(t *testing.T, path, content string, ts time.Time) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+	if err := os.Chtimes(path, ts, ts); err != nil {
+		t.Fatalf("chtimes %s: %v", path, err)
 	}
 }

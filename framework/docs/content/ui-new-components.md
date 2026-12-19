@@ -517,7 +517,7 @@ navigates to `<action>?facet=value&sort=…&q=…`; the screen's `Load(ctx)`
 reads those params and renders the filtered list server-side. Refresh,
 share, and back-button all reduce to "same URL → same view" with no client
 state. This is the "URL params are the source of truth" contract from
-`core-ui/ARCHITECTURE.md`. Reset is a plain link back to the bare action, so
+[runtime-contract](runtime-contract.md). Reset is a plain link back to the bare action, so
 it clears every param with zero JavaScript. It works with the runtime
 disabled. `ClientNavigation: true` opts submit into client navigation through
 `data-cui-spa`; its successful controls become the destination URL query.
@@ -722,8 +722,8 @@ helpful pre-flight read for human reviewers.
    or `e2e_new_components_interactions_test.go`, ARIA shape for
    static components, real interaction (click / type / drag) for
    runtime-driven ones.
-6. **`core-ui/ARCHITECTURE.md`**: any new `data-cui-*` attribute the
-   runtime reads must land in the table here OR in the drift-test
+6. **`framework/docs/content/runtime-contract.md`**: any new `data-cui-*` attribute the
+   runtime reads must land in the table there OR in the drift-test
    whitelist (with a justification comment). The
    `TestRuntimeAttrsAreDocumented` gate in
    `core-ui/runtime/internal/treegate/attrdoc_test.go` enforces it.
@@ -756,7 +756,7 @@ helpful pre-flight read for human reviewers.
    or `Array.prototype.<m>.call`; a class body, never an assignment to
    `<Ctor>.prototype` (`core-ui/check`, found through your
    `//go:embed`). See
-   `core-ui/ARCHITECTURE.md` "Component behaviour".
+   [runtime-contract](runtime-contract.md) § Registered behaviours.
 
 ---
 
@@ -926,7 +926,7 @@ See [`layouts`](layouts.md) and [`core-packages`](core-packages.md) for `app.New
   fails the build on any axe-core violation for every catalog page.
   Register the page and you've signed up for all three.
 - **Adding a `data-cui-*` attribute without documenting it.** The
-  runtime contract lives in `core-ui/ARCHITECTURE.md`; every attribute
+  runtime contract lives in [runtime-contract](runtime-contract.md); every attribute
   the runtime reads must be in its table (or an explicitly justified
   whitelist) before the change lands.
 
@@ -936,6 +936,5 @@ See [`layouts`](layouts.md) and [`core-packages`](core-packages.md) for `app.New
 
 - [`docs/widgets.md`](widgets.md): widget framework (mount, deeplink, signal lifecycle).
 - [`docs/ui-getting-started.md`](ui-getting-started.md): building screens and composing pages.
-- [runtime-contract](runtime-contract.md): the SSR/hydration/island/SSE model + `data-cui-*` attribute reference (embedded extract of `core-ui/ARCHITECTURE.md`).
-- [`framework/ARCHITECTURE.md`](../../../framework/ARCHITECTURE.md): package layout + extraction rules.
+- [runtime-contract](runtime-contract.md): the SSR/hydration/island/SSE model, `data-cui-*` attribute reference, and `DOC_MANIFEST` table.
 - [`ROADMAP.md`](../../../ROADMAP.md): forward-looking framework roadmap.

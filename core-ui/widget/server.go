@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -208,22 +207,6 @@ func ServeComputeAsset(w http.ResponseWriter, r *http.Request) {
 	_, _ = asset.WriteTo(w)
 }
 
-type computeFSHashEntry struct {
-	size    int64
-	modTime time.Time
-	hash    string
-}
-
-type computeFSHashKey struct {
-	name string
-	path string
-}
-
-var (
-	computeFSHashMu sync.RWMutex
-	computeFSHashes = map[computeFSHashKey]computeFSHashEntry{}
-)
-
 func serveComputeFSAsset(w http.ResponseWriter, r *http.Request, name, filePath string) {
 	if !validComputeFSPath(filePath) {
 		http.NotFound(w, r)
@@ -247,7 +230,7 @@ func serveComputeFSAsset(w http.ResponseWriter, r *http.Request, name, filePath 
 	}
 
 	setComputeFSHeaders(w.Header(), filePath)
-	hash := computeFSFileHash(name, filePath, fsys, info)
+	hash := computeFSFileHash(f, filePath, fsys)
 	if serveComputeFSCache(w, r, hash) {
 		return
 	}
@@ -311,28 +294,27 @@ func serveComputeFSCache(w http.ResponseWriter, r *http.Request, hash string) bo
 	return false
 }
 
-func computeFSFileHash(name, filePath string, fsys fs.FS, info fs.FileInfo) string {
-	key := computeFSHashKey{name: name, path: filePath}
-	computeFSHashMu.RLock()
-	cached, ok := computeFSHashes[key]
-	computeFSHashMu.RUnlock()
-	if ok && cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
-		return cached.hash
+func computeFSFileHash(f fs.File, filePath string, fsys fs.FS) string {
+	h := sha256.New()
+	if rs, ok := f.(io.ReadSeeker); ok {
+		if _, err := io.Copy(h, rs); err != nil {
+			_, _ = rs.Seek(0, io.SeekStart)
+			return ""
+		}
+		if _, err := rs.Seek(0, io.SeekStart); err != nil {
+			return ""
+		}
+		return hex.EncodeToString(h.Sum(nil))
 	}
-	f, err := fsys.Open(filePath)
+	r, err := fsys.Open(filePath)
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	defer r.Close()
+	if _, err := io.Copy(h, r); err != nil {
 		return ""
 	}
-	sum := hex.EncodeToString(h.Sum(nil))
-	computeFSHashMu.Lock()
-	computeFSHashes[key] = computeFSHashEntry{size: info.Size(), modTime: info.ModTime(), hash: sum}
-	computeFSHashMu.Unlock()
-	return sum
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 type server struct {

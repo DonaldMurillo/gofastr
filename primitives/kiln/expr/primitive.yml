@@ -1,0 +1,43 @@
+primitive: kiln.expr
+summary: Bounded, JSON-shaped declarative expression lexer, parser, evaluator, and standard builtin environment for Kiln world rules.
+code:
+  - kiln/expr/
+invariants:
+  - id: source-size-bounded-before-lexing
+    rule: Compile rejects sources larger than MaxSourceBytes before lexing so untrusted world-IR expressions cannot force unbounded token allocation.
+    enforced_by:
+      - test: kiln/expr.TestOversizeSourceRejected
+  - id: ast-depth-and-node-count-bounded
+    rule: The parser caps both nesting depth (maxDepth) and total AST node count (maxNodes), including iterative left-deep operator and member chains, so evaluation cannot overflow the goroutine stack.
+    enforced_by:
+      - test: kiln/expr.TestDeepNestingRejected
+      - test: kiln/expr.TestDeepBracketNestingRejected
+      - test: kiln/expr.TestFlatChainDepthRejected
+  - id: uncomparable-equals-never-panics
+    rule: Equality checks guard dynamic comparability before Go == so slice and map operands evaluate to false instead of panicking.
+    enforced_by:
+      - test: kiln/expr.TestUncomparableOperandsNoPanic
+      - test: kiln/expr.TestUncomparableEqualsIsFalse
+  - id: big-integers-stay-exact
+    rule: Scope lookups, list indexing, numeric comparisons, and min/max preserve int64 precision on json.Number values instead of rounding through float64.
+    enforced_by:
+      - test: kiln/expr.TestScopeBigIntegersStayExact
+      - test: kiln/expr.TestMinMaxCompareIntsExactly
+      - test: kiln/expr.TestMixedMaxPreservesExactInteger
+  - id: abs-never-returns-negative
+    rule: builtinAbs saturates math.MinInt64 to math.MaxInt64 so abs never wraps to a negative value.
+    enforced_by:
+      - test: kiln/expr.TestAbsNeverReturnsNegative
+  - id: index-checked-at-int64-width
+    rule: List indexing checks bounds at int64 width before indexing so out-of-range or oversized indices return an error rather than panicking or truncating on 32-bit builds.
+    enforced_by:
+      - test: kiln/expr.TestHostileIndexErrorsNotPanics
+decisions:
+  - id: saturate-abs-minint64
+    date: 2026-12-19
+    status: accepted
+    decision: builtinAbs saturates math.MinInt64 to math.MaxInt64 rather than wrapping to a negative int64 or returning an error.
+    rejected:
+      - option: Allow two's-complement negation to wrap back to math.MinInt64.
+        why: Returning a negative value from abs breaks threshold guards like abs(x) < N.
+    upholds: [abs-never-returns-negative]

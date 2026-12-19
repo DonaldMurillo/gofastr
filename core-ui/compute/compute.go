@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/rootfs"
 )
 
 // NoTimeout disables the default per-task timeout for a registered worker.
@@ -67,6 +69,7 @@ type entry struct {
 	worker *Asset
 	wasm   *Asset
 	fsys   fs.FS
+	rawFS  fs.FS
 }
 
 var (
@@ -109,12 +112,13 @@ func RegisterFS(name string, fsys fs.FS) {
 		entries[name] = e
 	}
 	if e.fsys != nil {
-		if sameFS(e.fsys, fsys) {
+		if sameFS(e.rawFS, fsys) {
 			return
 		}
 		panic(fmt.Sprintf("compute.RegisterFS: duplicate name %q with different filesystem", name))
 	}
-	e.fsys = fsys
+	e.rawFS = fsys
+	e.fsys = rootfs.ConfineDirFS(fsys)
 }
 
 func sameFS(a, b fs.FS) bool {

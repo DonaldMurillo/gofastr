@@ -1,9 +1,9 @@
 # Bugbot review rules for GoFastr
 
 The repo's `AGENTS.md` hard rules are the review contract. Flag a change that
-breaks one of them and name the rule by number. Read
-`core-ui/ARCHITECTURE.md` and `framework/ARCHITECTURE.md` when a change
-touches UI, the runtime, or the `framework/` package layout.
+breaks one of them and name the rule by number. Check `primitives/`
+(`go run ./cmd/primitives for <path>`) and `framework/docs/content/runtime-contract.md`
+when a change touches UI, the runtime, or the `framework/` package layout.
 
 ## What is already checked
 
@@ -38,7 +38,7 @@ shape on purpose. Flag it only when the stated reason is wrong.
    kiln build mode) is the only exception.
 4. Flag `location.href = ...` or a full page reload added as a fix.
 5. A new `data-cui-*` attribute needs matching changes to
-   `core-ui/ARCHITECTURE.md` and the runtime tests in the same PR.
+   `framework/docs/content/runtime-contract.md` and the runtime tests in the same PR.
 6. An entity that holds per-user data and is exposed through auto-CRUD
    must set `EntityConfig.Scope.OwnerField`. A missing owner scope is a
    data leak between users. Treat it as high severity.

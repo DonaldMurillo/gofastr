@@ -277,7 +277,7 @@ func namedTests(c *primitives.Registry, file string) (here, elsewhere []string) 
 	for _, inv := range invariants {
 		for _, e := range inv.EnforcedBy {
 			i := strings.LastIndex(e.Ref, ".")
-			if e.Kind != primitives.KindTest || i < 0 {
+			if !e.IsGoTest() || i < 0 {
 				continue
 			}
 			if e.Ref[:i] == dir {

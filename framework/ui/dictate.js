@@ -9,6 +9,7 @@
   const TARGET_RATE = 16000;
   const wired = new WeakMap();
   const active = new Set();
+  let navEpoch = 0;
 
   const readConfig = () => {
     try {
@@ -152,52 +153,71 @@
     return btn;
   };
 
-  const abortCapture = (rec) => {
+  const stopStream = (stream) => {
+    if (!stream) return;
+    stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+  };
+
+  const stopRec = (rec) => {
     if (!rec) return;
-    active.delete(rec);
     try {
       if (rec.recorder.state !== 'inactive') rec.recorder.stop();
     } catch (_) {}
-    rec.stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+    stopStream(rec.stream);
+  };
+
+  const abortEntry = (entry) => {
+    if (!entry) return;
+    active.delete(entry);
+    const { field, btn, state } = entry;
+    const rec = state.rec;
+    state.rec = null;
+    state.busy = false;
+    stopRec(rec);
+    setState(field, btn, 'idle', false, false);
   };
 
   const finishCapture = (rec) => new Promise((resolve, reject) => {
-    active.delete(rec);
-    const stopTracks = () => {
-      rec.stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
-    };
+    const done = () => { stopStream(rec.stream); };
     if (rec.recorder.state === 'inactive') {
-      stopTracks();
+      done();
       resolve(new Blob(rec.chunks, { type: rec.mimeType }));
       return;
     }
     rec.recorder.onstop = () => {
-      stopTracks();
+      done();
       resolve(new Blob(rec.chunks, { type: rec.mimeType }));
     };
     rec.recorder.onerror = (ev) => {
-      stopTracks();
+      done();
       reject(ev && ev.error ? ev.error : new Error('audio recording failed'));
     };
     rec.recorder.stop();
   });
 
-  const startCapture = async () => {
+  const startCapture = async (epoch) => {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       const err = new Error('Microphone unavailable');
       err.name = 'NotFoundError';
       throw err;
     }
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const chunks = [];
-    const recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-    };
-    recorder.start();
-    const rec = { stream, recorder, chunks, mimeType: recorder.mimeType || 'audio/webm' };
-    active.add(rec);
-    return rec;
+    if (epoch !== navEpoch) {
+      stopStream(stream);
+      return null;
+    }
+    try {
+      const chunks = [];
+      const recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.start();
+      return { stream, recorder, chunks, mimeType: recorder.mimeType || 'audio/webm' };
+    } catch (err) {
+      stopStream(stream);
+      throw err;
+    }
   };
 
   const wire = (field) => {
@@ -205,19 +225,42 @@
     if (field.tagName !== 'INPUT' && field.tagName !== 'TEXTAREA') return;
     const btn = findTrigger(field);
     const state = { btn, rec: null, busy: false };
+    const entry = { field, btn, state };
     wired.set(field, state);
     setState(field, btn, 'idle', false, false);
 
     btn.addEventListener('click', async () => {
       if (state.busy || field.disabled || field.readOnly) return;
+      const epoch = navEpoch;
       if (!state.rec) {
+        state.busy = true;
+        active.add(entry);
         try {
-          state.rec = await startCapture();
+          const rec = await startCapture(epoch);
+          if (!rec || epoch !== navEpoch || !field.isConnected) {
+            stopRec(rec);
+            if (epoch === navEpoch) {
+              active.delete(entry);
+              state.busy = false;
+              setState(field, btn, 'idle', false, false);
+            }
+            return;
+          }
+          state.rec = rec;
+          state.busy = false;
           setState(field, btn, 'recording', false, true);
           announce('Recording');
         } catch (err) {
-          setState(field, btn, 'error', false, false);
-          announce(describeMicError(err));
+          if (epoch === navEpoch) {
+            active.delete(entry);
+            state.busy = false;
+            if (field.isConnected) {
+              setState(field, btn, 'error', false, false);
+              announce(describeMicError(err));
+            } else {
+              setState(field, btn, 'idle', false, false);
+            }
+          }
         }
         return;
       }
@@ -230,7 +273,9 @@
 
       try {
         const blob = await finishCapture(rec);
+        if (epoch !== navEpoch || !field.isConnected) return;
         const pcm = await decodeTo16kMono(blob);
+        if (epoch !== navEpoch || !field.isConnected) return;
         const cfg = readConfig();
         const worker = field.getAttribute('data-cui-dictate-worker') || cfg.worker || '';
         if (!worker) {
@@ -239,6 +284,7 @@
         const model = field.getAttribute('data-cui-dictate') || cfg.model || '';
         const language = field.getAttribute('data-cui-dictate-lang') || '';
         await NS.loadModule('compute');
+        if (epoch !== navEpoch || !field.isConnected) return;
         const res = await NS.compute.task(worker, 'transcribe', {
           audio: pcm.buffer,
           model,
@@ -248,7 +294,7 @@
           transfer: [pcm.buffer],
           timeoutMs: 0,
           onProgress: (ev) => {
-            if (!field.isConnected || !ev) return;
+            if (epoch !== navEpoch || !field.isConnected || !ev) return;
             if (ev.status === 'download' || ev.status === 'progress' || ev.status === 'initiate') {
               setState(field, btn, 'loading', true, false);
             } else if (ev.status === 'transcribing' || ev.status === 'ready') {
@@ -256,7 +302,7 @@
             }
           },
         });
-        if (!field.isConnected) return;
+        if (epoch !== navEpoch || !field.isConnected) return;
         const text = typeof res === 'string' ? res.trim() : (res && typeof res.text === 'string' ? res.text.trim() : '');
         setState(field, btn, 'idle', false, false);
         if (text) {
@@ -266,11 +312,14 @@
           announce('No speech detected.');
         }
       } catch (err) {
-        if (!field.isConnected) return;
+        if (epoch !== navEpoch || !field.isConnected) return;
         setState(field, btn, 'error', false, false);
         announce('Transcription failed: ' + (err && err.message ? err.message : 'model failed to load'));
       } finally {
-        state.busy = false;
+        if (epoch === navEpoch) {
+          active.delete(entry);
+          state.busy = false;
+        }
       }
     });
   };
@@ -283,7 +332,8 @@
   };
 
   window.addEventListener('gofastr:navigate', () => {
-    for (const rec of Array.from(active)) abortCapture(rec);
+    navEpoch++;
+    for (const entry of Array.from(active)) abortEntry(entry);
   });
 
   (NS._moduleScanners = NS._moduleScanners || {}).dictate = scan;

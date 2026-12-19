@@ -1,10 +1,4 @@
 // Package effect runs declarative actions described by world.Action.
-//
-// Effects are the runtime side of Kiln's "no Go code from the agent"
-// stance: every behavior the agent can author: validators, hooks,
-// computed defaults, audit emits, is one of a closed set of action
-// kinds whose parameters are themselves expressions. effect.Run is the
-// single dispatcher.
 package effect
 
 import (
@@ -15,10 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// Scope is the runtime context an action sees. Entity is the data being
-// operated on (typically map[string]any for create/update, string id for
-// delete). Ctx exposes request-derived values (user, tenant, request).
-// Audit and Emit are hooks the host wires for ActionAudit / ActionEmitEvent.
+// Scope is the runtime context an action sees.
 type Scope struct {
 	Entity any
 	Ctx    map[string]any
@@ -39,8 +30,7 @@ type EventRecord struct {
 	Data  any
 }
 
-// Run dispatches an action. Errors from the action propagate; for
-// validate-style actions, the error is the validation message.
+// Run dispatches a side-effect action in scope.
 func Run(ctx context.Context, a world.Action, scope Scope) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -61,8 +51,7 @@ func Run(ctx context.Context, a world.Action, scope Scope) error {
 	}
 }
 
-// RunHook gates a hook on its Condition (if any) and then runs its Action.
-// Returns nil if the condition is false (no error, no side effect).
+// RunHook evaluates h.Condition (if set) and runs h.Action when true.
 func RunHook(ctx context.Context, h *world.Hook, scope Scope) error {
 	if h == nil {
 		return nil
@@ -78,8 +67,6 @@ func RunHook(ctx context.Context, h *world.Hook, scope Scope) error {
 	}
 	return Run(ctx, h.Action, scope)
 }
-
-// --- internals ---------------------------------------------------------
 
 func exprScope(s Scope) expr.Scope {
 	out := expr.MapScope{}

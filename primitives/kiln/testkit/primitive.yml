@@ -1,0 +1,4 @@
+primitive: kiln.testkit
+summary: Shared test fixtures and scripted ACP pipe-dialog client for Kiln adapter tests.
+code:
+  - kiln/internal/kilntest/

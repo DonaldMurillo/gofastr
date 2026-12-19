@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-//gofastr:test-reads /core-ui/ARCHITECTURE.md /framework/docs/content/runtime-contract.md
+//gofastr:test-reads /framework/docs/content/runtime-contract.md
 func TestEnvelopeFillDocsHaveNoHash(t *testing.T) {
-	for _, path := range []string{"../../core-ui/ARCHITECTURE.md", "../docs/content/runtime-contract.md"} {
+	for _, path := range []string{"../docs/content/runtime-contract.md"} {
 		source, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

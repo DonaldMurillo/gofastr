@@ -4,9 +4,9 @@
 
 Read before you start:
 - UI, the runtime, `framework/uihost`, or anything that emits markup or
-  CSS (the app generator, batteries): `core-ui/ARCHITECTURE.md`.
-- Adding, moving or extracting anything under `framework/`:
-  `framework/ARCHITECTURE.md`.
+  CSS: `framework/docs/content/runtime-contract.md` and the owning primitive.
+- Adding, moving, or extracting packages under `framework/`:
+  the `architecture` north star in the registry.
 - An exported API, route, CLI subcommand, JSON field or generated
   artifact changes: the `gofastr-docs` skill. Docs ship in the same
   commit, in `framework/docs/content/*.md`.

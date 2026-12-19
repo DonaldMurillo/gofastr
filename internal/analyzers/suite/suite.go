@@ -90,6 +90,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/hookedread"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/nilmapwrite"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/nullarray"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/readscopebuilder"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/sanitizefix"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/siblingresult"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/silentskip"
@@ -182,6 +183,7 @@ var repoAnalyzers = []*analysis.Analyzer{
 	allow.Guard(hygiene.ClientTimeoutAnalyzer),
 	allow.Guard(reqparamlimit.Analyzer),
 	allow.Guard(discardmutator.Analyzer),
+	allow.Guard(readscopebuilder.Analyzer),
 
 	// Held back: fixture-tested and not registered, for the reason after
 	// each name.

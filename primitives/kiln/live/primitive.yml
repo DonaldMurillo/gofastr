@@ -1,0 +1,68 @@
+primitive: kiln.live
+summary: Live build-mode runtime coordinating the session, journal, hot-rebuilt framework.App, SQLite convergence, HTML fallback, and SSE reload bus.
+code:
+  - kiln/live/
+invariants:
+  - id: apply-validates-and-runs-side-effects-before-append
+    rule: Live.Apply mutates the session, rebuilds the app recovering mux/mount panics as errors, and runs DB side effects before appending to the journal, rolling back on any failure.
+    enforced_by:
+      - test: kiln/live.TestApplyInvalidEntryDoesNotPersist
+      - test: kiln/live.TestApplyPoisonRouteDoesNotWedge
+      - test: kiln/live.TestApplyPoisonPageDoesNotWedge
+      - test: kiln/live.TestFailedSeedSideEffectRollsBack
+      - test: kiln/live.TestFailedSeedKeepsLiveRows
+      - test: kiln/live.TestRefusedDeleteKeepsCRUDRows
+      - test: kiln/live.TestApplyRollsBackOnAppendFailure
+      - test: kiln/live.TestRefusedEntryLeavesPlanUnspent
+  - id: db-is-journal-derived-on-boot-reset-and-undo
+    rule: New, Reload, TruncateAndReload, and UndoLast re-derive the runtime SQLite database from the journal under l.mu and return an error if table drop or migration fails.
+    enforced_by:
+      - test: kiln/live.TestResetLeavesNoStaleRowsInDB
+      - test: kiln/live.TestResetDropsLinkedTables
+      - test: kiln/live.TestResetReportsRederiveFailure
+      - test: kiln/live.TestBootFailsWhenRederiveFails
+      - test: kiln/live.TestUndoBroadcastsEvent
+  - id: undo-cuts-world-edit-and-tool-envelope-atomically
+    rule: UndoLast reads the journal, cuts at the last KindWorldEdit (including its immediately preceding KindToolCall envelope), reloads, and broadcasts EventUndo under one lock hold.
+    enforced_by:
+      - test: kiln/live.TestUndoBroadcastsEvent
+      - test: kiln/protocol.TestUndoSerializesApply
+  - id: sse-streams-seat-capped-and-scrub-event-names
+    rule: ServeSSE enforces the per-peer-host seat cap before writing headers, emits a ready event with the world stamp read after subscribing, and writes frames through stream.SSEWriter so control bytes in Event.Kind cannot inject SSE frames.
+    enforced_by:
+      - test: kiln/live.TestSSESeatsRefuseAtTheSharedCap
+      - test: kiln/chat.TestKilnEventsSeatCapped
+      - test: kiln/live.TestServeSSEScrubEventKind
+      - test: kiln/live.TestSSEHandlerStreamsEvents
+  - id: serve-http-sets-identity-and-security-headers
+    rule: ServeHTTP sets the X-Kiln-Server identity header and wraps every auxiliary and fallback response in securityHeaders (nosniff, X-Frame-Options, and CSP).
+    enforced_by:
+      - test: kiln/live.TestFallbackHTMLCarriesNoSniff
+  - id: reload-client-handles-all-edits-and-shell-reloads
+    rule: The build-mode reload script SPA-refreshes on every world edit and undo, and full-reloads on shell-changing ops, session_reset, reconnect after disconnect, or world-stamp mismatch.
+    enforced_by:
+      - test: kiln/live.TestReloadClientCoversEveryEdit
+decisions:
+  - id: validate-side-effects-before-journal-append
+    date: 2026-12-19
+    status: accepted
+    decision: Live.Apply runs app rebuild and database side effects before appending the entry to the durable journal.
+    rejected:
+      - option: Append to the journal before rebuilding the app and applying database side effects.
+        why: A failed seed or table drop left a broken entry in the durable log that re-failed on every restart and freeze.
+    upholds: [apply-validates-and-runs-side-effects-before-append]
+  - id: skip-rederive-when-table-restored-or-seed-rolled-back
+    date: 2026-12-19
+    status: accepted
+    decision: On a failed OpAddSeed or an error wrapping kilndb.ErrTableRestored, Apply skips rederiveDB because the database transaction or rollback already left the tables intact.
+    rejected:
+      - option: Always drop and re-derive every table after any failed side effect.
+        why: Drops all tables and destroys live CRUD rows that are not stored in the journal.
+    upholds: [apply-validates-and-runs-side-effects-before-append]
+  - id: skip-bad-seed-during-boot-rederive
+    date: 2026-12-19
+    status: accepted
+    decision: rederiveDB logs a warning and skips an individual unapplicable seed during boot or reload while still returning drop and migrate errors.
+    rejected:
+      - option: Fail Live.New whenever any historical seed row fails to insert.
+        why: A hand-authored or legacy bad seed would brick booting the session before the user could repair it, while freeze refuses it separately.
