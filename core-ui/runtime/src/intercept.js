@@ -229,7 +229,10 @@
       // A redirect, signalled or followed, falls back to the navigator,
       // which takes it.
       if (!r.ok || !as || r.redirected || r.headers.get('X-Gofastr-Location')) return null;
-      return r.text().then(async (html) => { await NS._cssReady?.(html); return { html, as }; });
+      return r.text().then(async (html) => {
+        await Promise.all([NS._cssReady?.(html), NS.loadModule?.('overlay')]);
+        return { html, as };
+      });
     }).then((v) => n === NS._navEpoch ? v : new Promise(() => {}), (err) => {
       if (n !== NS._navEpoch) return new Promise(() => {});
       throw err;
@@ -637,11 +640,13 @@
   // underneath or the inert layers. Capture phase, like the widget
   // focus module's trap; a modal widget opened inside the layer keeps
   // its own trap, so defer to it.
-  NS.loadModule?.('overlay');
+  NS.loadModule?.('overlay')?.catch(() => {});
 
   document.addEventListener('keydown', (e) => {
     if (!layers.length || e.key !== 'Tab' || modalOwnsKeys()) return;
-    NS._overlay?.trapTab(e, top().el);
+    if (NS._overlay) { NS._overlay.trapTab(e, top().el); return; }
+    e.preventDefault();
+    NS.loadModule?.('overlay')?.catch(() => {});
   }, true);
 
   document.addEventListener('click', (e) => {

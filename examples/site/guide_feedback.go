@@ -1150,15 +1150,16 @@ func exampleFactBoxBesideAndBelow() render.HTML {
 
 func exampleEntryListRankedAndWrapping(ctx context.Context) render.HTML {
 	q := guideQuery(ctx)
-	author := strings.TrimSpace(q.Get("author"))
-	topic := strings.TrimSpace(q.Get("topic"))
-	list := ui.EntryList(ui.EntryListConfig{
-		ID:     "guide-entry-list-ranked",
-		Label:  "Engineering reading list",
-		Ranked: true,
-		Start:  11,
-		Entries: []ui.Entry{
-			{
+	author, topic := q.Get("author"), q.Get("topic")
+	type taggedEntry struct {
+		author string
+		topic  string
+		entry  ui.Entry
+	}
+	all := []taggedEntry{
+		{
+			author: "mina",
+			entry: ui.Entry{
 				ID:     "guide-entry-11",
 				Title:  "Designing server-first interfaces with islands and query strings",
 				Href:   "/docs/reactivity",
@@ -1169,36 +1170,60 @@ func exampleEntryListRankedAndWrapping(ctx context.Context) render.HTML {
 					render.Text(" · 2 hours ago"),
 				),
 			},
-			{
+		},
+		{
+			entry: ui.Entry{
 				ID:     "guide-entry-12",
 				Title:  "Long wrapping title: lessons from running deterministic end-to-end accessibility and layout overflow checks across every route at 320px and desktop viewports",
 				Href:   "/docs/",
 				Source: "engineering.example.org",
 			},
-			{
+		},
+		{
+			topic: "audit",
+			entry: ui.Entry{
 				ID:    "guide-entry-13",
 				Title: "Ask: how do you structure audit trails for multi-tenant billing updates?",
 				Href:  "/components/entrylist?topic=audit",
 				Meta:  render.Text("42 comments · 5 hours ago"),
 			},
 		},
+	}
+	entries := make([]ui.Entry, 0, len(all))
+	for _, item := range all {
+		if (author != "" && item.author != author) || (topic != "" && item.topic != topic) {
+			continue
+		}
+		entries = append(entries, item.entry)
+	}
+	list := ui.EntryList(ui.EntryListConfig{
+		ID:      "guide-entry-list-ranked",
+		Label:   "Engineering reading list",
+		Ranked:  true,
+		Start:   11,
+		Entries: entries,
 	})
 	if author == "" && topic == "" {
 		return list
 	}
-	filterLabel := "author=" + author
-	if topic != "" {
-		filterLabel = "topic=" + topic
+	filterParts := make([]string, 0, 2)
+	if author != "" {
+		filterParts = append(filterParts, "author="+author)
 	}
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Active query filter: " + filterLabel},
-			render.Join(
-				render.Text("URL-driven filter received over GET. "),
-				ui.Link(ui.LinkConfig{Href: "/components/entrylist", Text: "Clear filter"}),
-			),
+	if topic != "" {
+		filterParts = append(filterParts, "topic="+topic)
+	}
+	filterLabel := strings.Join(filterParts, "&")
+	banner := ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Active query filter: " + filterLabel},
+		render.Join(
+			render.Text("Showing matching entries for ?"+filterLabel+". "),
+			ui.Link(ui.LinkConfig{Href: "/components/entrylist", Text: "Clear filter"}),
 		),
-		list,
 	)
+	if len(entries) == 0 {
+		return banner
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD}, banner, list)
 }
 
 func exampleEntryListUnrankedDirectory() render.HTML {
@@ -1230,10 +1255,13 @@ func exampleEntryListUnrankedDirectory() render.HTML {
 
 func exampleTimelineDatedAndDetailed(ctx context.Context) render.HTML {
 	actor := guideQuery(ctx).Get("actor")
-	timeline := ui.Timeline(ui.TimelineConfig{
-		ID: "guide-timeline-deploy",
-		Events: []ui.TimelineEvent{
-			{
+	type actorEvent struct {
+		actor string
+		event ui.TimelineEvent
+	}
+	all := []actorEvent{
+		{
+			event: ui.TimelineEvent{
 				Title:   "Production rollout completed",
 				When:    "Dec 13, 14:32 UTC",
 				Machine: "2026-12-13T14:32:00Z",
@@ -1241,7 +1269,9 @@ func exampleTimelineDatedAndDetailed(ctx context.Context) render.HTML {
 				Icon:    "check",
 				Body:    render.Text("All regions serving release v2.14.0 with nominal latency."),
 			},
-			{
+		},
+		{
+			event: ui.TimelineEvent{
 				Title:   "Canary paused for inspection",
 				When:    "Dec 13, 14:18 UTC",
 				Machine: "2026-12-13T14:18:00Z",
@@ -1249,7 +1279,10 @@ func exampleTimelineDatedAndDetailed(ctx context.Context) render.HTML {
 				Icon:    "warning",
 				Body:    render.Text("Authorization p95 rose to 620 ms during initial 10% traffic shift. Traffic held automatically while connection pools warmed and read replicas caught up before resuming the rollout."),
 			},
-			{
+		},
+		{
+			actor: "mina",
+			event: ui.TimelineEvent{
 				Lead: render.Join(
 					ui.Link(ui.LinkConfig{Href: "/components/timeline?actor=mina", Text: "Mina Chen"}),
 					render.Text(" promoted build "),
@@ -1260,7 +1293,9 @@ func exampleTimelineDatedAndDetailed(ctx context.Context) render.HTML {
 				Machine: "2026-12-13T13:55:00Z",
 				Variant: ui.TimelineInfo,
 			},
-			{
+		},
+		{
+			event: ui.TimelineEvent{
 				Title:   "Prior attempt aborted",
 				When:    "Dec 12, 22:05 UTC",
 				Machine: "2026-12-12T22:05:00Z",
@@ -1269,65 +1304,75 @@ func exampleTimelineDatedAndDetailed(ctx context.Context) render.HTML {
 				Body:    render.Text("Schema migration dry-run detected a missing index; rolled back cleanly."),
 			},
 		},
-	})
+	}
+	events := make([]ui.TimelineEvent, 0, len(all))
+	for _, item := range all {
+		if actor != "" && item.actor != actor {
+			continue
+		}
+		events = append(events, item.event)
+	}
 	if actor == "" {
-		return timeline
+		return ui.Timeline(ui.TimelineConfig{ID: "guide-timeline-deploy", Events: events})
+	}
+	banner := ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Filtering events by actor: " + actor},
+		render.Join(
+			render.Text("Showing matching events for ?actor="+actor+". "),
+			ui.Link(ui.LinkConfig{Href: "/components/timeline", Text: "Show all actors"}),
+		),
+	)
+	if len(events) == 0 {
+		return banner
 	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Filtering events by actor: " + actor},
-			render.Join(
-				render.Text("Actor link routed via ?actor="+actor+". "),
-				ui.Link(ui.LinkConfig{Href: "/components/timeline", Text: "Show all actors"}),
-			),
-		),
-		timeline,
+		banner,
+		ui.Timeline(ui.TimelineConfig{ID: "guide-timeline-deploy", Events: events}),
 	)
 }
 
+func commentByline(handle, when, selected string) render.HTML {
+	parts := []render.HTML{
+		ui.Link(ui.LinkConfig{Href: "/components/commentthread?user=" + handle, Text: handle}),
+		render.Text(" · " + when),
+	}
+	if selected == handle {
+		parts = append(parts, render.Text(" "), ui.StatusBadge(ui.StatusBadgeConfig{Label: "Selected", Variant: ui.StatusInfo, Dot: true}))
+	}
+	return render.Join(parts...)
+}
+
 func exampleCommentThreadNested(ctx context.Context) render.HTML {
-	user := strings.TrimSpace(guideQuery(ctx).Get("user"))
+	user := guideQuery(ctx).Get("user")
 	thread := ui.CommentThread(ui.CommentThreadConfig{
 		ID:    "guide-comment-thread",
 		Label: "Architecture review comments",
 		Comments: []ui.Comment{
 			{
-				ID: "guide-comment-1",
-				Byline: render.Join(
-					ui.Link(ui.LinkConfig{Href: "/components/commentthread?user=mina", Text: "mina"}),
-					render.Text(" · 2 hours ago"),
-				),
+				ID:     "guide-comment-1",
+				Byline: commentByline("mina", "2 hours ago", user),
 				Body: render.Join(
 					html.Paragraph(html.TextConfig{}, render.Text("Keeping filter state in the URL made sharing views and Back navigation work without extra client code.")),
 					html.Paragraph(html.TextConfig{}, render.Text("Should we also preserve sort order on reset?")),
 				),
 				Replies: []ui.Comment{
 					{
-						ID: "guide-comment-2",
-						Byline: render.Join(
-							ui.Link(ui.LinkConfig{Href: "/components/commentthread?user=devon", Text: "devon"}),
-							render.Text(" · 1 hour ago"),
-						),
-						Body: html.Paragraph(html.TextConfig{}, render.Text("Reset should clear filters back to the default view, including sort.")),
+						ID:     "guide-comment-2",
+						Byline: commentByline("devon", "1 hour ago", user),
+						Body:   html.Paragraph(html.TextConfig{}, render.Text("Reset should clear filters back to the default view, including sort.")),
 						Replies: []ui.Comment{
 							{
-								ID: "guide-comment-3",
-								Byline: render.Join(
-									ui.Link(ui.LinkConfig{Href: "/components/commentthread?user=aiko", Text: "aiko"}),
-									render.Text(" · 35 minutes ago"),
-								),
-								Body: html.Paragraph(html.TextConfig{}, render.Text("Agreed. Below 30rem container width, reply indentation tightens automatically so nested levels stay readable.")),
+								ID:     "guide-comment-3",
+								Byline: commentByline("aiko", "35 minutes ago", user),
+								Body:   html.Paragraph(html.TextConfig{}, render.Text("Agreed. Below 30rem container width, reply indentation tightens automatically so nested levels stay readable.")),
 							},
 						},
 					},
 				},
 			},
 			{
-				ID: "guide-comment-4",
-				Byline: render.Join(
-					ui.Link(ui.LinkConfig{Href: "/components/commentthread?user=luis", Text: "luis"}),
-					render.Text(" · 3 hours ago"),
-				),
-				Body: html.Paragraph(html.TextConfig{}, render.Text("Tested on a 320px phone viewport with zero horizontal overflow.")),
+				ID:     "guide-comment-4",
+				Byline: commentByline("luis", "3 hours ago", user),
+				Body:   html.Paragraph(html.TextConfig{}, render.Text("Tested on a 320px phone viewport with zero horizontal overflow.")),
 			},
 		},
 	})
@@ -1337,7 +1382,7 @@ func exampleCommentThreadNested(ctx context.Context) render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 		ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Viewing participant: @" + user},
 			render.Join(
-				render.Text("Author link routed via ?user="+user+". "),
+				render.Text("Highlighted matching comments for ?user="+user+". "),
 				ui.Link(ui.LinkConfig{Href: "/components/commentthread", Text: "Clear participant"}),
 			),
 		),
