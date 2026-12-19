@@ -13,13 +13,23 @@ import (
 
 //gofastr:test-reads internal/analyzers/ cmd/vettool/
 func TestSDKRepoParity(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and tests a generated SDK module; skipped under -short")
+	}
 	repoRoot, err := filepath.Abs("../../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
+	directory := writeSDKRepoModule(t, repoRoot, sdkRepoDeclarations())
+	runSDKRepoModule(t, directory)
+}
+
+// sdkRepoDeclarations is an owner-scoped tenant entity, an integer-keyed
+// one and a composite-keyed one whose key columns shadow Go names.
+func sdkRepoDeclarations() []framework.EntityDeclaration {
 	timestamps := false
 	crud := true
-	declaration := framework.EntityDeclaration{
+	return []framework.EntityDeclaration{{
 		Name: "notes", Table: "notes", Timestamps: &timestamps,
 		Scope:    &framework.ScopeDeclaration{OwnerField: "owner_id", MultiTenant: true},
 		Exposure: &framework.ExposureDeclaration{CRUD: &crud},
@@ -29,13 +39,19 @@ func TestSDKRepoParity(t *testing.T) {
 			{Name: "score", Type: "int"},
 			{Name: "owner_id", Type: "string", Hidden: true},
 		},
-	}
-	declarations := []framework.EntityDeclaration{declaration, {
+	}, {
 		Name: "counters", Fields: []framework.FieldDeclaration{{Name: "id", Type: "int", AutoGenerate: "increment"}},
 	}, {
 		Name: "memberships", PrimaryKey: []string{"repo", "http", "context"},
 		Fields: []framework.FieldDeclaration{{Name: "repo", Type: "string"}, {Name: "http", Type: "string"}, {Name: "context", Type: "string"}},
 	}}
+}
+
+// writeSDKRepoModule renders the SDK for declarations into a module with
+// the conformance fixtures, replacing gofastr with repoRoot, and returns
+// its directory.
+func writeSDKRepoModule(t *testing.T, repoRoot string, declarations []framework.EntityDeclaration) string {
+	t.Helper()
 	projectDir := t.TempDir()
 	clitest.WriteTestFile(t, filepath.Join(projectDir, "gofastr.yml"), "app:\n  name: repo\n")
 	opts := SdkOptions{module: "example.com/repo"}
@@ -64,16 +80,8 @@ func TestSDKRepoParity(t *testing.T) {
 			t.Fatalf("SDK is missing %s", name)
 		}
 	}
-	fixture, err := os.ReadFile("testdata/repository/conformance.go.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	clitest.WriteTestFile(t, filepath.Join(directory, "repository_test.go"), string(fixture))
-	transportFixture, err := os.ReadFile("testdata/repository/transport_test.go.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	clitest.WriteTestFile(t, filepath.Join(directory, "local", "transport_test.go"), string(transportFixture))
+	copySDKRepoFixture(t, "conformance.go.txt", filepath.Join(directory, "repository_test.go"))
+	copySDKRepoFixture(t, "transport_test.go.txt", filepath.Join(directory, "local", "transport_test.go"))
 	goVersion, err := clitest.RepoGoVersion(repoRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -82,30 +90,47 @@ func TestSDKRepoParity(t *testing.T) {
 	if err := clitest.CopyGoSum(repoRoot, directory); err != nil {
 		t.Fatal(err)
 	}
+	return directory
+}
+
+func copySDKRepoFixture(t *testing.T, name, dst string) {
+	t.Helper()
+	fixture, err := os.ReadFile(filepath.Join("testdata", "repository", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clitest.WriteTestFile(t, dst, string(fixture))
+}
+
+// runSDKRepoModule tests and vets the module, then checks its build does
+// not link the framework.
+func runSDKRepoModule(t *testing.T, directory string) {
+	t.Helper()
 	vettool, err := clitest.RepoVettool()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, arguments := range [][]string{{"test", "-count=1", "-v", "./..."}, {"vet", "-vettool=" + vettool, "./..."}} {
-		command := exec.Command("go", arguments...)
-		command.Dir = directory
-		command.Env = append(os.Environ(), "GOPROXY=off", "GOFLAGS=-mod=mod")
-		output, err := command.CombinedOutput()
+		output, err := sdkRepoGo(directory, arguments...)
 		if err != nil {
 			t.Fatalf("go %s: %v\n%s", strings.Join(arguments, " "), err, output)
 		}
 		t.Logf("go %s:\n%s", strings.Join(arguments, " "), output)
 	}
-	command := exec.Command("go", "list", "-deps", "./...")
-	command.Dir = directory
-	command.Env = append(os.Environ(), "GOPROXY=off", "GOFLAGS=-mod=mod")
-	output, err := command.CombinedOutput()
+	output, err := sdkRepoGo(directory, "list", "-deps", "./...")
 	if err != nil {
 		t.Fatalf("client dependencies: %v\n%s", err, output)
 	}
 	if strings.Contains(string(output), "github.com/DonaldMurillo/gofastr") {
 		t.Fatalf("generated SDK build links the framework:\n%s", output)
 	}
+}
+
+func sdkRepoGo(directory string, arguments ...string) ([]byte, error) {
+	command := exec.Command("go", arguments...)
+	command.Dir = directory
+	command.Env = append(os.Environ(), "GOPROXY=off", "GOFLAGS=-mod=mod")
+	return command.CombinedOutput()
 }
 
 func TestSDKRepoNames(t *testing.T) {

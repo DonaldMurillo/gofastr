@@ -789,7 +789,11 @@ func (g *appSpecGeneration) refuseLegacyLayout() {
 }
 
 func (g *appSpecGeneration) mergeProjectEntities() []framework.EntityDeclaration {
-	recovered, _ := PackReadEntities(g.writeRoot)
+	recovered, err := PackReadEntities(g.writeRoot)
+	if err != nil {
+		failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", err))
+		cli.OsExit(1)
+	}
 	have := make(map[string]bool, len(recovered))
 	for _, d := range recovered {
 		have[entityFileName(d.Name)] = true
