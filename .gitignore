@@ -200,3 +200,7 @@ __pycache__/
 # Telemetry files the Meridian example writes beside its database when run
 # from its own directory (TELEMETRY_DIR overrides the place).
 meridian-telemetry/
+
+# Reactive benchmark runs (reactive-load, compare.sh); the leading
+# underscore also keeps their REPORT.md out of the markdown count.
+/benchmarks/reactive/_results/

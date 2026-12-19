@@ -48,7 +48,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
   - `StateChannel` hydrates reconnecting clients with a role-filtered snapshot (`SnapshotFor` + `FilterEvent`) and strictly monotonic sequences paired with `__gofastr.createSequencedReducer`.
 
 ### `core/fanout`
-- **What:** Lossy, best-effort pub/sub (`Fanout` interface: `Publish`/`Subscribe`) for cross-replica real-time fan-out, with an in-process default, a library-agnostic Redis adapter (`NewRedis(RedisPubSub)`), `UnwrapForeign` self-echo filtering, and non-blocking `PublishQueue` / `PublishQueueReporting`.
+- **What:** Lossy, best-effort pub/sub (`Fanout` interface: `Publish`/`Subscribe`) for cross-replica real-time fan-out, with an in-process default, a library-agnostic Redis adapter (`NewRedis(RedisPubSub)`), `UnwrapForeign` self-echo filtering, and non-blocking `PublishQueue` / `PublishQueueReporting` / `PublishQueueAcked` (the last also reports a payload the backend took, so a caller can wait on its own message).
 - **Use:** Mostly indirect (`framework.WithFanout` wires the event bus, island manager, and `SSEBroker`). Start at `core/fanout/fanout.go` (`Fanout`).
 
 ## API surface

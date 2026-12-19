@@ -161,6 +161,7 @@
 
   const mergeSeedFromDOM = (root) => {
     if (!root || !root.querySelector) return;
+    G._fedScan?.();
     const el = root.querySelector('#gofastr-signals-partial');
     let data = null;
     if (el) {
@@ -329,8 +330,10 @@
   // whose DOM must persist lives in a nested layout layer the chain
   // keeps), never through fill bytes.
   const applyFillTargets = (resolved) => {
-    for (const [t, f] of resolved) {
-      t.innerHTML = NS._html?.(f.html) ?? f.html;
+    for (const [t, f] of resolved) t.innerHTML = NS._html?.(f.html) ?? f.html;
+    // The feeds every fill brought mark their slots before a value lands.
+    G._fedScan?.();
+    for (const [t] of resolved) {
       G._paintGlobals?.(t);
       NS.scanAndLoadCSS?.(t);
     }
@@ -1307,7 +1310,7 @@
     // The seed merge and the cache read, module-to-module (the parts
     // module merges a part's seed and records landed parts on this
     // cache's entries; core exports neither).
-    applySeed: (data) => applyPartialSeed(data, true),
+    applySeed: (data) => (G._fedScan?.(), applyPartialSeed(data, true)),
     cacheGet: getCachedScreen,
 
     // Restore a recorded state after a swap — every position

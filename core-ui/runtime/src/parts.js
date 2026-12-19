@@ -141,8 +141,10 @@
     const target = E?.target(addr);
     if (!target) return;
     if (L) L.claim(st.entries.get(addr));
-    if (p.seed && E) E.applySeed(p.seed);
     target.innerHTML = NS._html?.(p.html) ?? p.html;
+    // After the html: the part's feeds mark their slots (applySeed
+    // scans first) before its seed lands, and with no seed at all.
+    p.seed ? E.applySeed(p.seed) : NS._fedScan?.();
     NS.scanAndLoadCSS?.(target);
     st.parts.set(addr, p.html);
     window.dispatchEvent(new CustomEvent('gofastr:fill', {
@@ -207,8 +209,8 @@
     if (!target) return; // deploy skew on one part: skip it, the page stands
     if (L) await L.holdExit(st.entries.get(addr));
     if (st.dead || !NS._navLive(st.epoch)) return;
-    if (p.seed && E) E.applySeed(p.seed);
     target.innerHTML = NS._html?.(p.html) ?? p.html;
+    p.seed ? E.applySeed(p.seed) : NS._fedScan?.();
     if (NS.scanAndLoadCSS) NS.scanAndLoadCSS(target);
     st.parts.set(addr, p.html);
     const ce = E && E.cacheGet && E.cacheGet(st.path);

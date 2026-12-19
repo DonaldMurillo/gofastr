@@ -1077,6 +1077,8 @@
   // the user already mutated (cart count) survives navigation.
   const mergeSeedFromDOM = (root) => {
     if (!root || !root.querySelector) return;
+    // The feeds the swap brought mark their slots before any value lands.
+    window.__gofastr._fedScan();
     const el = root.querySelector('#gofastr-signals-partial');
     if (!el) return paintGlobals(root);
     const data = _json(el.textContent);

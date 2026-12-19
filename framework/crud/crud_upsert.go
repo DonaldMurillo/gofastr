@@ -440,8 +440,12 @@ func (ch *CrudHandler) upsertExistingRow(ctx context.Context, body map[string]an
 	}
 	kc, ka := ch.keyCond(key)
 	columns := ch.visibleFields()
-	row, err := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx,
-		fmt.Sprintf("SELECT %s FROM %s WHERE %s", strings.Join(query.QuoteKeywords(columns), ", "), query.QuoteKeyword(ch.Entity.GetTable()), kc), ka...), columns)
+	stmt := fmt.Sprintf("SELECT %s FROM %s WHERE %s", strings.Join(query.QuoteKeywords(columns), ", "), query.QuoteKeyword(ch.Entity.GetTable()), kc)
+	if ch.onPostgres(ctx) {
+		// Hold the row to the write, so the pre-image is the row it updates.
+		stmt += " FOR UPDATE"
+	}
+	row, err := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, stmt, ka...), columns)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, nil

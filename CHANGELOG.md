@@ -27,16 +27,65 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Live data.** `framework/live` regions, fields and values update as the
+  viewer after a committed write. Register them on `App.Live()`; each App
+  has its own registry. A page joins permission-checked channels
+  (`Live.Channel(pattern, join)`) on its `/__gofastr/sse` stream, and the
+  join function decides each viewer's audience. The bus carries bumps with
+  opaque record tags and no row data; the page reads fresh HTML through a
+  stateless `POST /__gofastr/live`. `Region.ForRecord` limits a region to
+  one record's bumps. `Channel.Recheck` and `Live.Recheck` rerun joins
+  after a permission change, and a refused address is cleared at once.
+  `Channel.Notify`, `NotifyTo`, `Send` and `live.Feed` push values to a
+  channel's audiences. A mutation, which `Field.Mutation` binds to one
+  field, posts to `/__gofastr/live/m/<name>`, answering 200 with the
+  committed and current versions or 409 for `live.ErrConflict`, and the
+  writer gets its own changes in the `X-Gofastr-Live-Changes` header. CRUD
+  writes stage their change themselves; app SQL calls
+  `App.Live().Changed`. With `WithFanout`, each committed write's bumps
+  cross replicas on the `gofastr.live` fanout topic, so every replica must
+  run the same live registration. `framework.WithLiveWindow` sets the
+  batch window. `App.Live().VersionColumn` versions an entity by an
+  integer column, and `App.Live().Version(entity, row)` reads a version.
+  Pages served behind `middleware.CSRF` carry a masked `csrf-token` meta.
+  See [Live data](framework/docs/content/live-data.md).
+- **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
+  `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,
+  `Count`, `Exists`, `CountRelated` and `ProjectEvent`
+  run every gate a GET runs for the caller on `ctx`, whether or not the
+  entity's CRUD routes are mounted. `CountRelated` counts a page's related
+  rows in one grouped query and never counts a row the caller cannot read.
+  A Reader reaches a CRUD-off entity through a relation only when that
+  entity sets `Exposure.ReaderRelations`, and `App.Reader` refuses an entity
+  whose routes mount through `App.GroupEntity`.
+  See [Scoped reads](framework/docs/content/hooks-and-transactions.md#scoped-reads-appreader).
+- A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off; `App.StatementCache()` reads its counters and resets it after your own DDL. Each App owns its cache. See [Statement cache](framework/docs/content/statement-cache.md).
+- `SortableListConfig.InteractiveItems` (and `headless.SortableListProps.InteractiveItems`) for rows that hold links, buttons or fields. The list keeps plain `<ol>`/`<li>` semantics and each row's grip is a named button, the only control that grabs or drags the row (Space or Enter, with `aria-pressed` true while it holds the row), so a card's own controls keep their tab stops and keys. Set it on the `SortableListItems` your `ConflictRPC` returns too. See [interactive patterns](framework/docs/content/interactive-patterns.md#rows-that-hold-links-buttons-or-fields).
 - **`gofastr init --template=<fullstack|ui|minimal|barebones>`** lets new projects pick the full-stack starter (default, showcasing progressive hydration, shared layouts, auth, owner-scoped CRUD, and MCP), UI-only, minimal (`--no-entity`), or barebones (`core/` only, alias `core`). See `framework/docs/content/cli.md`.
 - **Owned-Go `migrate generate <name>` inside `framework.Main` / `framework.MainFunc`:** apps now run `go run . migrate generate <name>` (or `./app migrate generate <name>`) directly from their Go entity declarations with no `gofastr.yml`. It stops on SIGINT or SIGTERM, runs the `OnStop` hooks after the step in flight returns, and writes no migration once stopped. See `framework/docs/content/migrations.md`.
 
 ### Changed
 
+- **On Postgres a CRUD update or delete locks its row when it reads the
+  pre-image.** A second writer of the same row now waits at that read
+  instead of at its UPDATE, so its audit pre-image and live data's old
+  values are what the first writer committed.
+- **Island updates keep the newest HTML per island.** Each SSE stream now has
+  a mailbox instead of a buffered channel: a slow tab gets the latest HTML of
+  each island rather than losing the newest push, and `DroppedUpdates` counts
+  only a distinct island past 64 pending. Island updates still go out at
+  once; only live data's batch frames wait out a window. The channels
+  `Subscribe` and `ConnectSession` return are fed by a goroutine and
+  coalesce the same way: an update arrives shortly after `PushUpdate`
+  returns, not before, and two pushes to one island that land together
+  may arrive as the newer one alone. Every frame on `/__gofastr/sse` carries an SSE `id:`.
 - **Unified README, docs site, coding-agent onboarding, and scaffolds** into one consistent story: canonical `framework/docs/content/philosophy.md` and `get-started.md`, static-friendly `/components/` and `/headless/` browse directories, rewritten `/llms.txt`, `/llms-full.txt`, and `html2md` fenced-code/chart output, owner-scoped starter `posts` entity, and aligned auth/migration/CSS guidance.
 - **`gofastr init` writes about 6 KB of agent onboarding instead of 166 KB.** `AGENTS.md` now holds the dev loop, where to look things up, ten rules and a one-row-per-need battery table; `CLAUDE.md` is `@AGENTS.md` on every template; the `gofastr-host` skill is 23 lines. `DESIGN.md` and the `.agents/` detail files are no longer written; full API reference lives in `gofastr docs` and each package's `agents.md` in the module cache. `gofastr agents sync` rewrites only the battery table between its markers; `gofastr init . --reinit` also refreshes the host skill and `CLAUDE.md` (keeping an existing `CLAUDE.md` other than `@AGENTS.md` unless `--force` is given). To move an older project onto the compact guide, delete `AGENTS.md`, run `gofastr agents init` and `gofastr init . --reinit` (add `--force` to replace an edited `CLAUDE.md` or header-less skill), and delete `DESIGN.md` and `.agents/` by hand. See `framework/docs/content/cli.md`.
 
 ### Fixed
 
+- `ContentRow.Dense` now tightens controls in a served app. Its root rule sits in the kit cascade layer, where the theme's unlayered root tokens outranked it, so a dense row kept 44px controls on a mouse. The rule's values are now important.
+- An open `ui.Menu` fills its trigger the way an open `ui.Dropdown` does, so a table's row menus show which row's menu is open.
 - **Static export:** `--export-base` now rewrites poll, action and route-graph URLs; poll and action fetches are off on pages marked `data-cui-static`; anonymous widget `/state` is exported; and a page's own `og:` and `twitter:` tags replace the site defaults instead of repeating them. See `framework/docs/content/static-export.md`.
 - **`gofastr init` no longer pins `gofastr` to the version of a CLI built from a checkout** (`+dirty` or a pseudo-version), which `go mod tidy` could not fetch.
 - **`gofastr init --no-entity --db=<driver>` exits 2** like `--template=minimal --db=<driver>`, instead of ignoring `--db`.

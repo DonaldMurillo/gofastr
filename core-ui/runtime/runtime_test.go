@@ -243,9 +243,23 @@ func TestRuntimeModule_SSE(t *testing.T) {
 	}
 	// TestSSERetriesBackOffWithJitter pins retry policy, ownership and restore:
 	// 2603 minified bytes plus 2 bytes of clearance. The pushed fragment is
-	// written through the Trusted Types policy: 2621 plus 2.
-	if size := ModuleSize("sse"); size > 2623 {
-		t.Errorf("sse module is %d bytes — budget is 2623", size)
+	// written through the Trusted Types policy: 2621 plus 2. Live regions
+	// and fields are push targets and every frame reaches core-ui/live
+	// (TestLiveChunkGetsFramesAndIDs): 2746 plus 2. Until core-ui/live
+	// loads, the connection's first frame stays queued ahead of the
+	// last three live frames (TestLiveChunkGetsFramesAndIDs): 2786 plus 2.
+	// A stream joins the channel addresses core-ui/live names, opens the
+	// new stream before closing the old on a set change, and makes channel
+	// followers push targets once that module can name them, replacing
+	// the queued first frame (TestLiveSetChangeIsMakeBeforeBreak,
+	// TestLiveChannelsArePushTargetsOnceLiveCanJoin): 3140 plus 2.
+	// A rejoin whose old stream fails before it answers takes over at its
+	// first live frame, and a failed rejoin's retry shares the one retry
+	// timer, so neither throws nor opens a second stream
+	// (TestLiveRejoinTakesOverWhenTheOldStreamFails, 2026-12-17): 3330
+	// plus 2.
+	if size := ModuleSize("sse"); size > 3332 {
+		t.Errorf("sse module is %d bytes — budget is 3332", size)
 	}
 }
 

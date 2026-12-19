@@ -23,6 +23,10 @@ func InSavepoint(ctx context.Context, tx *sql.Tx, fn func(ctx context.Context, t
 	var queue *CommitQueue
 	if hasParent {
 		spCtx, queue = WithTxQueue(ctx, tx)
+		queue.root = parent.root
+		if queue.root == nil {
+			queue.root = parent
+		}
 	}
 	done := false
 	defer func() {
@@ -42,7 +46,7 @@ func InSavepoint(ctx context.Context, tx *sql.Tx, fn func(ctx context.Context, t
 	}
 	done = true
 	if hasParent {
-		parent.Add(queue.RunAfterCommit)
+		queue.mergeInto(parent)
 	}
 	return nil
 }

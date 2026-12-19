@@ -457,6 +457,7 @@ signals	4	seed
 signals	4	set
 signals	4	store
 signals	4	toggle
+signals	6	S
 signals	6	current
 signals	6	delta
 signals	6	mode

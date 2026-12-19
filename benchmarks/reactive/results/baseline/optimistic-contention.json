@@ -1,0 +1,123 @@
+{
+  "scenario": {
+    "name": "optimistic-contention",
+    "description": "several writers changing the same issue at once with optimistic local updates",
+    "writers": 0,
+    "write_rate": 0,
+    "pending": "the baseline has no optimistic mutation runtime to drive; the workload lands with the native path"
+  },
+  "label": "baseline",
+  "delivery": "baseline",
+  "status": "pending",
+  "notes": [
+    "the baseline has no optimistic mutation runtime to drive; the workload lands with the native path"
+  ],
+  "limits": {
+    "gomaxprocs": 0,
+    "gomemlimit": "",
+    "memory_cap_bytes": 0,
+    "memory_cap_enforced": false
+  },
+  "window_seconds": 0,
+  "drain_seconds": 0,
+  "server": {
+    "gomaxprocs": 0,
+    "gomemlimit": 0,
+    "cpu_cores_avg": 0,
+    "cpu_cores_max": 0,
+    "peak_rss": 0,
+    "peak_private": 0,
+    "rss_end": 0,
+    "heap_end": 0,
+    "goroutines_start": 0,
+    "goroutines_end": 0,
+    "alloc_bytes_per_s": 0,
+    "mallocs_per_s": 0,
+    "gc_count": 0,
+    "gc_pause_total_ms": 0,
+    "gc_pause_p50_us": 0,
+    "gc_pause_p99_us": 0,
+    "gc_pause_max_us": 0
+  },
+  "db": {
+    "queries": 0,
+    "execs": 0,
+    "prepares": 0,
+    "begins": 0,
+    "commits": 0,
+    "rollbacks": 0,
+    "statements_per_s": 0,
+    "statements_per_write": 0,
+    "prepares_per_write": 0
+  },
+  "push": {
+    "events": 0,
+    "pushes": 0,
+    "push_bytes": 0,
+    "dropped": 0,
+    "audience_queries": 0,
+    "pushes_per_write": 0
+  },
+  "wire": {
+    "down_bytes": 0,
+    "up_bytes": 0,
+    "down_bytes_per_s": 0,
+    "up_bytes_per_s": 0
+  },
+  "latency_ms": null,
+  "deliveries": {
+    "expected": 0,
+    "delivered": 0,
+    "missed": 0,
+    "missed_in_reconnect_gap": 0,
+    "missed_slow_client": 0,
+    "duplicates": 0,
+    "unauthorized": 0,
+    "misrouted": 0,
+    "dependent_rows": 0,
+    "doc_expected": 0,
+    "doc_delivered": 0,
+    "cursor_expected": 0,
+    "cursor_delivered": 0
+  },
+  "mutations": {
+    "attempted": 0,
+    "ok": 0,
+    "failed": 0,
+    "conflicts": 0,
+    "skipped_busy": 0,
+    "cursor_failed": 0
+  },
+  "queries": {
+    "attempted": 0,
+    "failed": 0,
+    "rows": 0,
+    "rows_outside_scope": 0,
+    "rows_failing_view_filter": 0,
+    "bytes_avg": 0
+  },
+  "convergence": {
+    "clients": 0,
+    "converged": 0,
+    "not_converged": 0,
+    "not_converged_slow": 0,
+    "mismatched_rows": 0
+  },
+  "loadgen": {
+    "host_cpus": 0,
+    "cpu_cores_avg": 0,
+    "cpu_cores_max": 0,
+    "peak_rss": 0,
+    "schedule_lag_ms": {
+      "n": 0,
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "p99": 0,
+      "max": 0
+    },
+    "saturated": false,
+    "host_busy_cores_avg": 0,
+    "other_processes_cores_avg": 0
+  }
+}

@@ -1131,10 +1131,7 @@
 17 core-ui/html/html_test.go TestMergeAttrs
 24 core-ui/html/url_security_test.go TestHTMLBuildersDropJSSchemes
 25 core-ui/island/island_test.go TestServeSSE
-23 core-ui/island/manager.go (*Manager).attachFanout
-30 core-ui/island/manager.go (*Manager).subscribeImpl
 16 core-ui/island/presence_fanout.go (*Manager).mergeRemotePresence
-28 core-ui/island/stream.go (*Manager).ServeSSEWithPresence
 16 core-ui/localdb/localdb.go addIndex
 66 core-ui/noderender/node.go renderKind
 20 core-ui/noderender/noderender_security_test.go TestIRDropsScriptAndURLGadgets
@@ -1186,7 +1183,6 @@
 16 core-ui/runtime/intercept_return_e2e_test.go TestUncoveredStaleLayerRetriesSupersededRefresh
 27 core-ui/runtime/intercept_stack_e2e_test.go startInterceptStackServer
 17 core-ui/runtime/internal/treegate/attrdoc_test.go TestInteractionSelectorsInTheTreeUseDocumentedDataFuiAttrs
-24 core-ui/runtime/internal/treegate/attrdoc_test.go goEmittedAttrs
 19 core-ui/runtime/internal/treegate/attrdoc_test.go registrySources
 22 core-ui/runtime/internal/treegate/attrdoc_test.go stripGoLineComments
 48 core-ui/runtime/internal/treegate/treegate.go Interactions
@@ -1738,7 +1734,6 @@
 63 framework/crud/cascade_undeclared_security_test.go TestBelongsToNeedsDeclaredKey
 47 framework/crud/cascade_write.go (*CrudHandler).processBelongsToCascadeWrites
 216 framework/crud/cascade_write.go (*CrudHandler).processDependentCascadeWrites
-22 framework/crud/cascade_write.go (*CrudHandler).writePivotLink
 27 framework/crud/cascade_write.go coerceLinkPK
 38 framework/crud/cascade_write.go coercePKValue
 54 framework/crud/conflict_fields.go conflictColumns

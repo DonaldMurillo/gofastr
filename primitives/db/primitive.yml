@@ -1,7 +1,8 @@
 primitive: db
-summary: The shared low-level database seams - the Executor and Beginner interfaces, the transaction on the context, the after-commit queue and nested savepoints.
+summary: The shared low-level database seams - the Executor and Beginner interfaces, the transaction on the context, the after-commit queue and nested savepoints, and the internal txqueue bridge that gives framework packages once-keyed work, release hooks and slots on a queue.
 code:
   - framework/db/*.go
+  - framework/internal/txqueue/
 docs:
   - framework/docs/content/hooks-and-transactions.md
 invariants:
@@ -42,6 +43,29 @@ invariants:
     rule: Work staged inside a released savepoint joins the outer queue and runs only when it drains, and work staged inside a rolled-back one never runs.
     enforced_by:
       - test: framework/db.TestInSavepointStagesWorkOnTheOuterQueue
+  - id: keyed-work-dedupes-on-merge
+    rule: Once-keyed work queues at most once per key and at most its bound of keys per queue, and a released savepoint's keyed work merges into the parent deduped against the parent's keys and under the same bound, while a rolled-back savepoint's keys never reach the parent.
+    enforced_by:
+      - test: framework/db.TestAddOnceDedupesAndBounds
+      - test: framework/db.TestReleasedSavepointsMergeKeyedWorkOnce
+      - test: framework/db.TestRolledBackSavepointKeysDoNotReachTheOuterQueue
+  - id: release-hooks-run-only-on-release
+    rule: A savepoint queue's release hooks run with the parent queue when the savepoint is released and never when it rolls back, and an outermost queue refuses them.
+    enforced_by:
+      - test: framework/db.TestOnReleaseRunsOnlyWhenASavepointIsReleased
+  - id: released-queue-acts-as-its-parent
+    rule: Once a savepoint is released, its queue forwards Add and once-keyed work to the parent and runs a release hook added after the release at once with the parent, while its Slot stays its own, so a value taken before the release and its hook added after it still merge and work staged on the queue late still runs at the outer commit; a rolled-back savepoint's queue never runs anything staged on it.
+    enforced_by:
+      - test: framework/db.TestReleasedSavepointQueueActsAsItsParent
+      - test: framework/internal/livehub.TestSavepointReleasedBeforeItsHookStillMerges
+      - test: framework/internal/livehub.TestFirstWriteAfterReleaseMergesIntoTheParent
+  - id: tx-slot-spans-savepoints
+    rule: A transaction slot is one value for the outermost queue and every savepoint queue under it, and a queue's own slot is not shared with its parent.
+    enforced_by:
+      - test: framework/db.TestTxSlotIsSharedAcrossSavepointsAndSlotIsNot
+  - id: queue-internals-stay-internal
+    rule: Once keys, release hooks and slots reach other packages only through framework/internal/txqueue, whose keys are comparable structs, and CommitQueue exports none of them.
+    judge: Does this change add an exported CommitQueue method or db function that exposes once keys, release hooks or slots?
   - id: drain-despite-callback-panic
     rule: A panic in an after-commit callback leaves later callbacks in registration order and propagates the first panic after they run.
     enforced_by:

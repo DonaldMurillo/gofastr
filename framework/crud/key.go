@@ -139,7 +139,7 @@ func (ch *CrudHandler) onPostgres(ctx context.Context) bool {
 // forEntity is a handler for another entity on this handler's database,
 // sharing what it knows of the dialect; for posture and gate probes.
 func (ch *CrudHandler) forEntity(ent *entity.Entity) *CrudHandler {
-	return &CrudHandler{Entity: ent, DB: ch.DB, Registry: ch.Registry, root: ch.root, dialect: ch.dialect}
+	return &CrudHandler{Entity: ent, DB: ch.DB, Registry: ch.Registry, root: ch.root, dialect: ch.dialect, stmts: ch.stmts}
 }
 
 // probeDialect asks q for SELECT version(); certain is false for an

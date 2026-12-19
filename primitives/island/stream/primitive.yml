@@ -11,10 +11,11 @@ invariants:
       - test: core-ui/island.TestSSESessionRedKeyBounded
       - test: core-ui/island.TestServeSSEMissingSession
   - id: refusal-is-429
-    rule: A stream the caps refuse is answered 429 with a Retry-After before any SSE header is written.
+    rule: A stream the caps refuse, or whose live joins the live hooks' Limit refuses for the request's ClientKey, is answered 429 with a Retry-After before any SSE header is written; a stream Limit refuses takes no seat and runs no admission.
     enforced_by:
       - test: core-ui/island.TestSSEStreamCapReturnsClearStatus
       - test: core-ui/island.TestRefusedStreamSaysWhenToRetry
+      - test: core-ui/island.TestLiveJoinsPastTheClientRateAreRefused
       - test: core-ui/island.TestSSEPeerCapAnswers429
   - id: admit-before-subscribe
     rule: Presence topics are admitted before the stream subscribes, so a panicking AuthorizeTopic hook leaves no subscription behind.
@@ -28,14 +29,21 @@ invariants:
       - test: core-ui/island.TestSSEStreamBoundReclaimsStream
       - test: core-ui/island.TestSSEStreamClosesOnClientDisconnect
   - id: viewer-is-rechecked
-    rule: Before each push and each heartbeat the stream re-checks the principal and its topics, and closes when the session was revoked or a joined topic is no longer authorized.
+    rule: Before each push and each heartbeat the stream re-checks the principal and its topics, and closes when the session was revoked, a joined topic is no longer authorized, or the request's tenant is no longer the one the stream connected in, since its seat and join rate count under that tenant's ClientKey.
     enforced_by:
       - test: core-ui/island.TestIslandStreamClosesOnRevocation
       - test: core-ui/island.TestPresenceLeavesRevokedTopic
+      - test: core-ui/island.TestStreamClosesWhenItsTenantMoves
   - id: client-key
-    rule: ClientKey is the signed-in user when there is one, else the caller's address read through trusted proxies only, an IPv6 address masked to its /64.
+    rule: ClientKey is the signed-in user of the request's tenant when there is one, so two tenants' users with one id never share a seat count or a join rate, else the caller's address read through trusted proxies only, an IPv6 address masked to its /64, one key in every tenant so naming another tenant buys an address no second budget.
     enforced_by:
       - test: core-ui/island.TestClientKey
+      - test: core-ui/island.TestTenantsWithOneUserIDDoNotShareTheAdmissionRate
+  - id: frames-are-numbered
+    rule: Every frame a stream writes carries an SSE id one above the last, and with live hooks set the first frame is the ready frame of the stream's admission and the stream's Conn closes when the stream ends.
+    enforced_by:
+      - test: core-ui/island.TestStreamSendsReadyFirstAndClosesItsConn
+      - test: core-ui/island.TestStreamWithoutHooksSendsNoLiveFrame
   - id: unlisted-proxy-hint
     rule: When the per-client cap refuses a stream from a private or loopback peer while no proxy is trusted, the manager logs one warning naming the trusted-proxy settings.
     enforced_by:
