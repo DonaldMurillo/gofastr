@@ -441,21 +441,12 @@ func (s *catalogScreen) RenderCtx(ctx context.Context) render.HTML {
 			},
 			ExtraAttrs: html.Attrs{"data-bench-filter-form": "1"},
 		}),
-		ui.DataTable(ui.DataTableConfig{
+		ui.DataTableRows(ui.DataTableConfig{
 			Ctx:     ctx,
 			Caption: "Registered services",
 			Summary: fmt.Sprintf("%d–%d of %d services", startIdx, endIdx, total),
 			Path:    "/catalog",
 			Query:   baseQuery,
-			Columns: []ui.Column{
-				{Key: "name", Header: "Service", RowHeader: true},
-				{Key: "category", Header: "Category"},
-				{Key: "region", Header: "Region"},
-				{Key: "status", Header: "Status"},
-				{Key: "latency", Header: "Latency", Align: "end"},
-				{Key: "fav", Header: "Favorite", Fit: true},
-			},
-			Rows: rows,
 			Pagination: &ui.PaginationConfig{
 				Ctx:        ctx,
 				Page:       page,
@@ -466,7 +457,14 @@ func (s *catalogScreen) RenderCtx(ctx context.Context) render.HTML {
 				ExtraAttrs: html.Attrs{"data-bench-pagination": "1"},
 			},
 			ExtraAttrs: html.Attrs{"data-bench-table": "1"},
-		}),
+		}, []ui.Column{
+			{Key: "name", Header: "Service", RowHeader: true},
+			{Key: "category", Header: "Category"},
+			{Key: "region", Header: "Region"},
+			{Key: "status", Header: "Status"},
+			{Key: "latency", Header: "Latency", Align: "end"},
+			{Key: "fav", Header: "Favorite", Fit: true},
+		}, rows),
 	)
 }
 
