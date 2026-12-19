@@ -48,14 +48,17 @@ invariants:
       - test: framework/internal/livehub.TestSyncRendersOnlyWhatTheJoinAdmits
       - test: framework/internal/livehub.TestSyncReadsHeldRecordsAsTheViewer
   - id: lost-access-clears-at-once
-    rule: Recheck, RecheckOn and the periodic tick run the joins of the streams they cover again; an address now denied leaves the stream's indexes and its clear frame goes out before any later bump, so the page empties what follows it at once; a relabel, an audience that changed, clears the address too and asks the page to rejoin. The periodic recheck spends the tick budget (tick-budget-is-fair), and a recheck that is past its share retries after 5 seconds. A recheck runs no join once its context ends, at its 2 second deadline or earlier; a membership whose join it did not reach, or whose join failed with an error other than gone, stays as it was, and the stream retries the check after 5 seconds outside the tick budget when the check was explicit, holding the work it reviewed, CheckEachChange patches included, until a check gets an answer; a refusal, gone or a deny, clears even as the deadline ends while an audience a join returns after it is not trusted, and a sync whose join gives no answer answers 500, which the page retries keeping what it shows; so a failure leaves the page stale, never empty (owner decision on the PR 1123 review).
+    rule: Recheck, RecheckOn and the periodic tick run the joins of the streams they cover again; an address now denied leaves the stream's indexes and its clear frame goes out before any later bump, so the page empties what follows it at once; a relabel, an audience that changed, clears the address too and asks the page to rejoin. The periodic recheck spends the tick budget (tick-budget-is-fair), and a recheck that is past its share retries after 5 seconds. A recheck runs no join once its context ends, at its 2 second deadline or earlier; a membership whose join it did not reach, or whose join failed with an error other than gone, stays as it was, and the stream retries the check after 5 seconds outside the tick budget when the check was explicit, covering only the addresses that check covered, holding the work it reviewed, CheckEachChange patches included, until a check gets an answer; a refusal, gone or a deny, clears even as the deadline ends while an audience a join returns after it is not trusted, and a sync whose join gives no answer, a nested region's join included, answers 500, the join memo keeping no unanswered join, which the page retries keeping what it shows; so a failure leaves the page stale, never empty (owner decision on the PR 1123 review).
     enforced_by:
       - test: framework/internal/livehub.TestRecheckStopsOnceItsContextEnds
       - test: framework/internal/livehub.TestRecheckKeepsMembershipWhenAJoinFails
       - test: framework/internal/livehub.TestRecheckClearsARefusalAtTheDeadline
       - test: framework/internal/livehub.TestSyncFailsWhenAJoinGivesNoAnswer
+      - test: framework/internal/livehub.TestSyncFailsWhenANestedJoinGivesNoAnswer
+      - test: framework/internal/livehub.TestJoinMemoKeepsNoUnansweredJoin
       - test: core-ui/island.TestMailboxUnansweredCheckHoldsWhatItReviewed
       - test: core-ui/island.TestUnansweredCheckRetriesOutsideASpentBudget
+      - test: core-ui/island.TestMailboxStaleAndFreshFrames
       - test: framework/internal/livehub.TestUnansweredEachChangeCheckRetriesPastASpentBudget
       - test: framework/internal/livehub.TestRecheckClearsWhatIsNowDenied
       - test: framework/internal/livehub.TestRelabelClearsAndAsksForARecheck

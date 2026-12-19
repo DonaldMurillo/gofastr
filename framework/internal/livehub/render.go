@@ -110,8 +110,20 @@ const maxJoinMemo = 1024
 type joinMemoKey struct{}
 
 type joinMemo struct {
-	mu  sync.Mutex
-	aud map[memoKey]string // answered joins only
+	mu         sync.Mutex
+	aud        map[memoKey]string // answered joins only
+	unanswered bool               // some join through the memo gave no answer
+}
+
+// joinUnanswered reports whether a join through ctx's memo gave no answer.
+func joinUnanswered(ctx context.Context) bool {
+	m, _ := ctx.Value(joinMemoKey{}).(*joinMemo)
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.unanswered
 }
 
 type memoKey struct{ tenant, viewer, addr string }
@@ -144,6 +156,7 @@ func (h *Hub) joinOnceAnswer(ctx context.Context, c *ChannelSpec, p map[string]s
 	}
 	aud, ok = h.joinAnswer(ctx, c, p)
 	m.mu.Lock()
+	m.unanswered = m.unanswered || !ok
 	if ok && len(m.aud) < maxJoinMemo {
 		m.aud[key] = aud
 	}

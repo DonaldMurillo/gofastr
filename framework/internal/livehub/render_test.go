@@ -2,6 +2,7 @@ package livehub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -159,5 +160,69 @@ func TestJoinMemoIsBounded(t *testing.T) {
 	h.joinOnce(ctx, ch, map[string]string{"grp": last}, "grp/"+last)
 	if joins.Load() != 1 {
 		t.Fatalf("after the memo filled, a kept and an unkept address ran %d joins, want 1", joins.Load())
+	}
+}
+
+// A nested region whose join gives no answer fails the sync that renders
+// its parent, so its empty element never replaces what the page shows;
+// a nested region whose join answers with a refusal still renders empty.
+func TestSyncFailsWhenANestedJoinGivesNoAnswer(t *testing.T) {
+	h := newTestHub(newMemStore())
+	open := testChannel(h, "open/{grp}", nil)
+	var down atomic.Bool
+	inner := testChannel(h, "inner/{grp}", func(context.Context, map[string]string) (string, error) {
+		if down.Load() {
+			return "", errors.New("database is down")
+		}
+		return Deny, nil
+	})
+	var runs atomic.Int32
+	child := countedRegion(h, &runs, "child", inner)
+	parent := &RegionSpec{Name: uniq("parent"), Channels: []*ChannelSpec{open},
+		Render: func(ctx context.Context, p map[string]string) (render.HTML, error) {
+			return "parent:" + h.RenderRegion(ctx, child, p), nil
+		}}
+	h.RegisterRegion(parent)
+	desc := h.sign(asUser("u1"), descriptor{Name: parent.Name, Params: map[string]string{"grp": "a"}})
+	req := syncRequest{Regions: []syncRegion{{I: 0, D: desc, Tag: "old"}}}
+	if resp, code := syncAs(t, h, asUser("u1"), req); code != http.StatusOK || len(resp.Regions) != 1 {
+		t.Fatalf("a parent whose nested join refused answered %d %+v, want the parent rendered", code, resp)
+	}
+	down.Store(true)
+	if resp, code := syncAs(t, h, asUser("u1"), req); code != http.StatusInternalServerError {
+		t.Fatalf("a parent whose nested join gave no answer answered %d %+v, want 500", code, resp)
+	}
+	if runs.Load() != 0 {
+		t.Fatalf("the refused child rendered %d times", runs.Load())
+	}
+}
+
+// The memo keeps answers only: a join that gave no answer runs again on
+// the next call, while an answered refusal is kept.
+func TestJoinMemoKeepsNoUnansweredJoin(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var joins atomic.Int32
+	ch := testChannel(h, "grp/{grp}", func(_ context.Context, p map[string]string) (string, error) {
+		n := joins.Add(1)
+		if p["grp"] == "down" && n == 1 {
+			return "", errors.New("database is down")
+		}
+		if p["grp"] == "shut" {
+			return Deny, nil
+		}
+		return "member", nil
+	})
+	ctx := WithJoinMemo(asUser("u1"))
+	down := map[string]string{"grp": "down"}
+	if _, ok := h.joinOnceAnswer(ctx, ch, down, "grp/down"); ok {
+		t.Fatal("a failed join reported an answer")
+	}
+	if aud, ok := h.joinOnceAnswer(ctx, ch, down, "grp/down"); !ok || aud != "member" || joins.Load() != 2 {
+		t.Fatalf("after a failed join the next call got %q %v after %d joins, want member from a second join", aud, ok, joins.Load())
+	}
+	shut := map[string]string{"grp": "shut"}
+	h.joinOnceAnswer(ctx, ch, shut, "grp/shut")
+	if aud, ok := h.joinOnceAnswer(ctx, ch, shut, "grp/shut"); !ok || aud != Deny || joins.Load() != 3 {
+		t.Fatalf("an answered refusal got %q %v after %d joins, want it kept after one join", aud, ok, joins.Load())
 	}
 }

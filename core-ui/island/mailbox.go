@@ -261,6 +261,10 @@ func (mb *mailbox) arrivalTierLocked(b liveseam.Bump) (t tier, ahead bool) {
 		return tierWait, false
 	case mb.checking != nil && mb.checking.covers(a):
 		return tierReview, false
+	case mb.stale[a]:
+		// An explicit check of a got no answer: until one does, its later
+		// work goes out naming no record and carrying no patch data.
+		return tierFree, true
 	}
 	return tierFree, false
 }
@@ -478,8 +482,9 @@ func (mb *mailbox) fullCheck(periodic bool) {
 	mb.mu.Lock()
 	if d := mb.deferred; periodic || d != nil {
 		tick := mb.want.empty() || mb.want.tick
-		mb.want.all = true
-		mb.want.periodic = mb.want.periodic || periodic
+		if periodic {
+			mb.want.all, mb.want.periodic = true, true
+		}
 		if d != nil {
 			mb.deferred = nil
 			mb.want.merge(d)

@@ -103,6 +103,7 @@
       add ||= fit(here())[0].filter((x) => !pj.includes(x));
       if (gen && !fresh && !chs(el).some((x) => add.includes(x))) { dirty.add(el); need = true; }
     }
+    if (st.size) mark(); // a region that came in follows an address still stale
     setChange();
     kick();
   }
@@ -167,9 +168,12 @@
     for (mk(); regs.length > 1 && size(body) > BUD; mk()) regs = regs.slice(0, regs.length >> 1);
     for (const el of grp.slice(regs.length).flat()) dirty.add(el);
     need ||= dirty.size || h.more || more;
+    // fail: what this sync carried stays stale, retried or not.
+    const fail = () => { for (const el of regs.flat()) bad.add(el); failing = true; };
     try {
       // Nothing to read: a bump only regions and records elsewhere hear.
-      if (!regs.length && !vals.length && !nrec) return;
+      // With every kind gathered, no failed work waits any more.
+      if (!regs.length && !vals.length && !nrec) { if (!solo) failing = false; return; }
       const res = await post('/__gofastr/live', body, 1), s = res.status;
       // Past the server's bounds (413) or its deadline (503): send half
       // as many regions and values, or, with one at most, records in
@@ -181,12 +185,12 @@
         if (n > 1) lim = n >> 1;
         else if (nrec > 1) rb = size({ recs: h.recs, fields: h.fields }) >> 1;
         else if (!!regs.length + !!vals.length + !!nrec > 1) solo = 3;
-        else if (s == 413) return;
+        else if (s == 413) return fail();
         throw 0;
       }
       if (!res.ok || res.redirected) {
         if (res.status >= 500 || res.status == 429) throw 0;
-        return;
+        return fail();
       }
       // An address cleared while the sync ran takes nothing from it, and
       // after a stream admitted since, whose viewer may differ, nothing does.
@@ -200,8 +204,7 @@
       for (const el of regs.flat()) bad.delete(el);
       failing = false;
     } catch {
-      for (const el of regs.flat()) bad.add(el);
-      failing = true;
+      fail();
       // What failed goes behind what waits of its kind, so one region,
       // value or record that keeps failing holds up none of the rest.
       for (const el of regs.flat()) dirty.add(el);
@@ -253,7 +256,7 @@
       st.delete(a);
       denied.add(a);
       cut.set(a, cg);
-      for (const el of document.querySelectorAll(RG + '[' + CH + '~="' + CSS.escape(a) + '"]')) { dirty.delete(el); L.empty?.(el); }
+      for (const el of document.querySelectorAll(RG + '[' + CH + '~="' + CSS.escape(a) + '"]')) { dirty.delete(el); bad.delete(el); L.empty?.(el); }
       NS._liveV?.clear(a);
     }
     L.hitRecs?.();
