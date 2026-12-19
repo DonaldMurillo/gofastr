@@ -10,11 +10,11 @@ const (
 	OverlayScrim         = "var(--ui-overlay-scrim, var(--ui-scrim, color-mix(in oklab, #09090b 62%, transparent)))"
 	OverlayBlur          = "var(--ui-overlay-blur, 4px)"
 	OverlayBorder        = "var(--stroke-thin, 1px) solid var(--color-border-strong, var(--color-border, #E4E4E7))"
-	OverlayShadow        = "var(--shadow-xl, 0 16px 40px rgba(0, 0, 0, 0.28)), 0 0 0 var(--stroke-thin, 1px) color-mix(in oklab, var(--color-text, #09090B) 10%, transparent)"
+	OverlayShadow        = "var(--shadow-xl, 0 16px 40px rgba(0, 0, 0, 0.28)), 0 0 0 var(--stroke-thin, 1px) var(--color-border-strong, var(--color-border, #E4E4E7))"
 	OverlayRadius        = "var(--radii-xl, 14px)"
 	OverlayDrawerWidth   = "min(85vw, var(--ui-overlay-drawer-width, var(--ui-widget-drawer-width, 400px)))"
 	OverlayEnterDuration = "var(--duration-overlay-enter, 200ms)"
-	OverlayEnterEasing   = "var(--easing-ease-out, cubic-bezier(0.16, 1, 0.3, 1))"
+	OverlayEnterEasing   = "var(--easing-ease-out, ease-out)"
 )
 
 // OverlayBackdropProps returns property/value pairs for the dimmed, frosted backdrop scrim.

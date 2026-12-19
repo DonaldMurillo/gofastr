@@ -90,6 +90,17 @@ func Resizable(cfg ResizableConfig, children ...render.HTML) render.HTML {
 		mod = strings.TrimSpace("fui-resizable--vertical " + mod)
 	}
 
+	partAttrs := headless.PartAttrs{}
+	if mod != "" {
+		partAttrs[headless.PartRoot] = html.Attrs{"class": mod}
+	}
+	if axis == "vertical" || cfg.Secondary != "" {
+		partAttrs[headless.PartResizablePane] = html.Attrs{"tabindex": "0"}
+	}
+	if cfg.Secondary != "" {
+		partAttrs[headless.PartResizableSecondary] = html.Attrs{"tabindex": "0"}
+	}
+
 	return resizableStyle.WrapHTML(headless.Resizable(headless.ResizableProps{
 		ID:            cfg.ID,
 		Axis:          axis,
@@ -104,7 +115,7 @@ func Resizable(cfg ResizableConfig, children ...render.HTML) render.HTML {
 		Presets:       cfg.Presets,
 		ShowSize:      cfg.ShowSize,
 		ExtraAttrs:    headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts:         rootClassParts(mod),
+		Parts:         headless.Parts{Attrs: partAttrs},
 		Strings:       StringsFor(ctx),
 	}, resizableClasses, children...))
 }

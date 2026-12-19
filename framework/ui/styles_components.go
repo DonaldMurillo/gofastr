@@ -1968,8 +1968,6 @@ html[data-color-scheme="dark"] [data-cui-comp="ui-theme-toggle"] .fui-theme-togg
 }
 [data-cui-comp="ui-theme-toggle"] .fui-theme-toggle__option {
   flex-shrink: 0;
-}
-[data-cui-comp="ui-theme-toggle"] .fui-theme-toggle__option {
   border: none;
   border-radius: var(--radii-full, 9999px);
   padding: 0 var(--ui-theme-toggle-option-pad-inline, 0.75rem);

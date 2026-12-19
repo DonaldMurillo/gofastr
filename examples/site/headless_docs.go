@@ -59,6 +59,22 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "Compose headless.Textarea inside headless.Field to inherit ID, DescribedBy, Invalid, and Required from FieldControl. Enable Autogrow to delegate vertical resizing to the core textarea runtime module, and set JSON to a localized validation sentence to enable live JSON.parse checks via headless-controls.",
 		Source:      []string{"headlessTextareaExample"},
 		Notes:       "Name is required so the control submits a value. Value is escaped as the element body (with a leading newline preserved via html.TextAreaContent), not an attribute. Empty text is left to Required; the server remains the authority on JSON validity.",
+		Demo: func() render.HTML {
+			return headless.Field(headless.FieldProps{
+				Label: "Incident notes",
+				For:   "headless-demo-notes",
+				Hint:  "Expands automatically as you type.",
+			}, nil, func(c headless.FieldControl) render.HTML {
+				return headless.Textarea(headless.TextareaProps{
+					ID:          c.ID,
+					Name:        "notes",
+					Value:       "Restarted after the 4am alert.",
+					Rows:        2,
+					Autogrow:    true,
+					DescribedBy: c.DescribedBy,
+				}, nil)
+			})
+		},
 	},
 	"Password": {
 		Summary:     "Renders a password input and show/hide reveal button inside an affix shell, with spellcheck and autocapitalize disabled and clipboard protection.",
@@ -113,6 +129,7 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "Compose headless.Select inside headless.Field to inherit ID, DescribedBy, Required, and Invalid. When Placeholder is non-empty, Select prepends a disabled <option value=\"\"> so native required validation refuses empty submission until a real option is picked.",
 		Source:      []string{"headlessSelectExample"},
 		Notes:       "Name is required so the control submits a value. If Selected holds a value not present in Options, Select emits an option for it rather than silently dropping the server's value.",
+		Demo:        headlessSelectExample,
 	},
 	"MultiSelect": {
 		Summary:     "Renders a native checkbox group inside a Disclosure paired with a live chips strip rebuilt by headless-multiselect.",
@@ -203,6 +220,21 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "Supply your own headless.Classes map to style the wrapper and action bar, or set Floating and CustomBar to render your own Bar while keeping the counter, SelectAll, signal sync, and Clear behavior.",
 		Source:      []string{"headlessSelectionExample"},
 		Notes:       "Pair with headless.SelectionItem for clickable custom visuals (avatars, cards, tiles), or regular checkboxes carrying form=\"invite-form\". Every change updates Signal and dispatches a bubbling selection:change CustomEvent with detail { count, values }.",
+		Demo: func() render.HTML {
+			items := headlesspreview.Stack(
+				headless.Choice(headless.ChoiceProps{Type: "checkbox", Name: "ids", Value: "1", Label: "Order #1042", Extra: html.Attrs{"form": "headless-bulk"}}, nil),
+				headless.Choice(headless.ChoiceProps{Type: "checkbox", Name: "ids", Value: "2", Label: "Order #1043", Extra: html.Attrs{"form": "headless-bulk"}}, nil),
+			)
+			bar := render.Tag("form", html.Attrs{"id": "headless-bulk", "action": "/headless/selection", "method": "GET"},
+				render.Tag("button", html.Attrs{"type": "submit"}, render.Text("Archive selected")),
+			)
+			return headless.Selection(headless.SelectionProps{
+				ID:   "headless-demo-selection",
+				Form: "headless-bulk",
+				Body: items,
+				Bar:  bar,
+			}, nil)
+		},
 	},
 	"SelectionItem": {
 		Summary:     "Turns any custom visual (avatar, card, tile) into an accessible selectable checkbox inside a headless.Selection scope.",
@@ -465,6 +497,16 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "Items (each with fragment ID and Label, plus Level 1..6 defaulting to 2) is required. TableOfContents applies \"toc-item--h<level>\" variants onto PartTOCItem for indentation and sets data-hui-toc-target when TargetSelector is provided so headless-toc marks the active heading aria-current=\"true\".",
 		Source:      []string{"headlessTableOfContentsExample"},
 		Notes:       "Pass the headings your server rendered in document order so the outline works on first paint and without JavaScript.",
+		Demo: func() render.HTML {
+			return headless.TableOfContents(headless.TableOfContentsProps{
+				ID:    "headless-demo-toc",
+				Label: "Example table of contents",
+				Items: []headless.TOCItem{
+					{ID: "overview", Label: "Overview", Level: 2},
+					{ID: "config", Label: "Configuration", Level: 3},
+				},
+			}, nil)
+		},
 	},
 	"Sidebar": {
 		Summary:     "Renders an application navigation sidebar shell with collapsible rail toggle, drawer trigger, active-link matching, and nested groups.",
