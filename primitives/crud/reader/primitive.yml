@@ -52,7 +52,7 @@ invariants:
       - test: framework/crud.TestCountRelatedSurvivesAwkwardTableNames
       - test: framework/crud.TestPGCountRelatedSurvivesAwkwardTableNames
   - id: reader-checks-every-related-target
-    rule: Under a Reader, ?include= nodes, nested filters and relation counts refuse a target or registered pivot the caller may not read, and one whose CRUD routes are off unless it sets Exposure.Reader.
+    rule: Under a Reader, ?include= nodes, nested filters and relation counts refuse a target or registered pivot the caller may not read, and one whose CRUD routes are off unless it sets Exposure.Reader, with an error wrapping ErrForbidden.
     enforced_by:
       - test: framework/crud.TestReaderIncludesAndNestedFiltersCheckTheTarget
       - test: battery/auth.TestReaderRefusesCRUDOffTargetOnRelations
@@ -63,6 +63,10 @@ invariants:
       - test: battery/auth.TestReaderRefusesCRUDOffEntityDirectly
       - test: battery/auth.TestReaderOptInReadsDirectly
       - test: framework.TestAppReaderReadsAHeadlessEntity
+  - id: reader-honors-token-scopes
+    rule: A Reader whose caller is scope-restricted (an API token, an embed grant) refuses every method of an entity, CRUD on or off, unless the caller's scopes grant <table>:read; Get, List, Count, Exists and CountRelated answer an error wrapping ErrForbidden, and ProjectEvent projects nothing. An unrestricted caller (a session, a JWT, server code) is not affected.
+    enforced_by:
+      - test: battery/auth.TestReaderHonorsTokenScopes
   - id: reader-refuses-group-mounted
     rule: App.Reader refuses an entity whose CRUD routes mount through App.GroupEntity, because the group's access and middleware run only on a request; a grouped entity with CRUD off and Exposure.Reader reads.
     enforced_by:
@@ -166,7 +170,7 @@ decisions:
       - option: Turn the entity's CRUD routes on with Access rules.
         why: A headless app would then serve HTTP routes it chose not to have.
     revisit_if: An app needs an entity readable directly but not through relations, or the reverse.
-    upholds: [reader-refuses-crud-off-unless-opted-in, reader-checks-every-related-target, reader-opt-in-needs-crud-off, reader-opt-in-is-declarable, reader-runs-the-route-gates, reader-projects-only-its-entity]
+    upholds: [reader-refuses-crud-off-unless-opted-in, reader-honors-token-scopes, reader-checks-every-related-target, reader-opt-in-needs-crud-off, reader-opt-in-is-declarable, reader-runs-the-route-gates, reader-projects-only-its-entity]
   - id: reader-refuses-group-mounted-entities
     date: 2026-12-18
     status: accepted
