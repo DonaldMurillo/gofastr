@@ -4,7 +4,7 @@ code:
   - core-ui/uinodev1/
 docs:
   - framework/docs/content/process-modules.md
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 on_change:
   - A new component needs a Comp constant and a prop struct in types.go, a componentDecoders entry in registry.go and a case in framework/uihost/uinoderender's renderNode; TestEscapeInventoryMatchesSchema cross-checks only the first three.
   - A change that makes Validate refuse a tree it used to accept (a removed component or prop, a narrower enum, a lower default limit) is breaking and gets an upgrade note.

@@ -11,10 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// RenderNode renders current design-system component kinds directly and falls
-// back to the leaf noderender package for one-to-one semantic HTML nodes. This
-// keeps Kiln's live preview on the same component/CSS surface as generated Go
-// without pulling the authoring engine into generated apps.
+// RenderNode renders n using design-system components or leaf semantic HTML.
 func RenderNode(n world.Node) render.HTML {
 	children := renderChildren(n.Children)
 	switch strings.ToLower(strings.TrimSpace(n.Kind)) {
@@ -56,8 +53,6 @@ func RenderNode(n world.Node) render.HTML {
 		}
 		variant, ok := ui.ParseButtonVariant(propString(n.Props, "variant"))
 		if !ok {
-			// An unknown variant string from the IR still renders a
-			// button; primary is that default.
 			variant = ui.ButtonPrimary
 		}
 		return ui.LinkButton(ui.LinkButtonConfig{
@@ -109,19 +104,11 @@ func RenderNode(n world.Node) render.HTML {
 	}
 }
 
-// renderLeaf keeps legacy journals renderable without letting them reintroduce
-// app-local styling. Structural classes belong to typed design-system
-// components; one-to-one semantic HTML nodes receive only their safe props.
-// It renders just this node's element around the already-kiln-rendered
-// children, so typed design-system kinds nested inside a semantic container
-// still dispatch through their components (and the class strip applies at
-// every depth, since every node passes through here).
 func renderLeaf(n world.Node, children []render.HTML) render.HTML {
 	props := n.Props
 	if len(props) > 0 {
 		props = make(map[string]any, len(n.Props))
 		for key, value := range n.Props {
-			// Structural styling belongs to the typed design-system kinds.
 			if strings.EqualFold(key, "class") {
 				continue
 			}
@@ -137,29 +124,6 @@ func renderLeaf(n world.Node, children []render.HTML) render.HTML {
 	return noderender.RenderKind(n.Kind, props, children)
 }
 
-// safeToolName bounds the value of data-kiln-tool to a bare tool
-// identifier.
-//
-// The runtime's delegator builds `fetch('/kiln/tool/' + attr)` with no
-// encodeURIComponent (core-ui/runtime frag/rpc.js), and dispatch is gated
-// only on a data-cui-trusted ancestor, which worldScreen.Render puts around
-// the entire agent-authored tree. core-ui/noderender allows data-kiln-tool
-// through its data-* rule on the stated grounds that "the delegator
-// additionally requires a data-cui-trusted ancestor, which this IR cannot
-// produce" (noderender_security_test.go); in kiln's only render path the IR
-// always produces one, so that justification does not hold here and the
-// value has to be checked at ingestion.
-//
-// Unchecked, a tool name of "../../api/posts" has its dot-segments removed
-// by the URL parser and the click becomes a same-origin POST to /api/posts,
-// carrying the operator's cookies and the page's CSRF token, against routes
-// the kiln tool API does not otherwise expose. "x?y=z" and "x#f" inject a
-// query and a fragment the same way.
-//
-// A real kiln tool name is a lowercase identifier (chat, add_page,
-// update_page_element), so anything else is dropped rather than rendered.
-// The attribute itself stays supported: TestBrowser_ButtonToolCallFires
-// pins that an agent-authored button naming a genuine tool still fires it.
 func safeToolName(name string) bool {
 	if name == "" || len(name) > 64 {
 		return false
@@ -176,21 +140,11 @@ func safeToolName(name string) bool {
 	return true
 }
 
-// safeHref filters an agent-authored href before it reaches a design-system
-// component. The components disagree on what to do with a hostile scheme,
-// ui.Card drops to "#" while ui.LinkButton panics (framework/ui:
-// components.go), and a panic on the typed path 500s the page on every
-// request until the IR is edited. Both contracts are right for a Go author
-// passing a literal; neither is right for request-authored IR, so the
-// scheme decision happens here instead. Mirrors the degrade-don't-panic
-// choice core-ui/noderender already made for the leaf path.
 func safeHref(href string) string {
 	trimmed := strings.TrimSpace(href)
 	if trimmed == "" {
 		return ""
 	}
-	// Strip the C0 range + DEL before testing: a browser ignores them when
-	// resolving a scheme, so "\tjava\nscript:" is still javascript:.
 	var b strings.Builder
 	for _, r := range trimmed {
 		if r <= 0x20 || r == 0x7f {
@@ -201,7 +155,7 @@ func safeHref(href string) string {
 	clean := strings.ToLower(b.String())
 	scheme, _, hasScheme := strings.Cut(clean, ":")
 	if !hasScheme || strings.ContainsAny(scheme, "/?#") {
-		return trimmed // relative, absolute-path, query, or fragment
+		return trimmed
 	}
 	switch scheme {
 	case "http", "https", "mailto", "tel":
@@ -251,9 +205,6 @@ func propInt(props map[string]any, keys ...string) int {
 		case float64:
 			return int(value)
 		case json.Number:
-			// The journal keeps an integer past 2^53 as a json.Number.
-			// Read the integer it spells; one past int64 has no int and
-			// reads as unset.
 			if i, err := value.Int64(); err == nil {
 				return int(i)
 			}

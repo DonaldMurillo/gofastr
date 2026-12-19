@@ -17,7 +17,7 @@ code:
   - core-ui/style/theme_override.go
 docs:
   - framework/docs/content/theming.md
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 invariants:
   - id: token-values-cannot-break-a-declaration
     rule: ApplyTokens, ParseToken and the component and knob setters refuse an unknown key and any value holding a declaration-breaking sequence, matched without case, a colour value must fit the colour grammar, and a web font family loses every quote, backslash, semicolon, brace and angle bracket.

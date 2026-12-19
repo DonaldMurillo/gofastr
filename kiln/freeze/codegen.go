@@ -10,13 +10,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// generateWaitDelay bounds cmd.Wait once the generator has exited or ctx
-// is done.
 const generateWaitDelay = 2 * time.Second
 
-// FreezeAndGenerate writes gofastr.yml + world.json, then invokes the current
-// one-shot generator under ctx. pkgPath is an optional relative --out
-// directory.
+// FreezeAndGenerate writes gofastr.yml and world.json under dir and runs gofastr generate app.
 func FreezeAndGenerate(ctx context.Context, w *world.World, dir, pkgPath string) error {
 	if err := Freeze(w, dir); err != nil {
 		return err
@@ -31,9 +27,6 @@ func FreezeAndGenerate(ctx context.Context, w *world.World, dir, pkgPath string)
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
-	// A generator that exits while a child it started still holds the
-	// output pipe would otherwise wedge CombinedOutput until that child
-	// exits too.
 	cmd.WaitDelay = generateWaitDelay
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("freeze: gofastr generate: %w\n%s", err, output)

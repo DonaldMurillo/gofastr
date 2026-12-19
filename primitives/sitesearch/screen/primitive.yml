@@ -14,3 +14,7 @@ invariants:
     rule: ScreenPath panics on a path that does not start with a slash.
     enforced_by:
       - test: battery/sitesearch.TestScreenPathRefusesRelative
+  - id: live-results-adopt-all-nodes
+    rule: Updating search results in place spreads live childNodes collections before passing them to replaceChildren so every matched node moves without skipping alternate items.
+    enforced_by:
+      - test: battery/sitesearch.TestPageUpdatesInPlace

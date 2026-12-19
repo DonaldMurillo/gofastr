@@ -1,0 +1,77 @@
+primitive: kiln.freeze
+summary: Graduation of a Kiln world IR to deterministic gofastr.yml app-spec YAML, owner-only world.json snapshots, and owned-Go generation.
+code:
+  - kiln/freeze/
+invariants:
+  - id: freeze-substitutes-secret-env-refs-and-keeps-worldjson-owner-only
+    rule: Freeze replaces non-empty JWTSecret, Admin.SeedPassword, and credentialed DBURL values with env-var references in gofastr.yml and world.json, keeps credential-free DSNs verbatim, and writes world.json owner-only on both create and overwrite.
+    enforced_by:
+      - test: kiln/freeze.TestFreezeEmitsSecretEnvRefs
+      - test: kiln/freeze.TestFreezeOmitsDSNPassword
+      - test: kiln/freeze.TestFreezeKeepsCredentialFreeDSNVerbatim
+      - test: kiln/freeze.TestFreezeWorldJSONOwnerOnlyOnOverwrite
+      - test: kiln/freeze.TestFreezeWorldSnapshotWindowsACLIsOwnerOnly
+  - id: freeze-validates-graduation-parity-with-live
+    rule: validateGraduation refuses multi_tenant entities, forbidden page props, production auth without jwt_secret, seeds with missing entities or unsafe SQL identifiers, conflicting seed weights, and cross-origin PWA paths.
+    enforced_by:
+      - test: kiln/freeze.TestFreezeRejectsAppSpecThatCannotGraduate
+      - test: kiln/freeze.TestProdAuthWithoutSecretRefused
+      - test: kiln/freeze.TestFreezeRefusesSeedsLiveRefuses
+      - test: kiln/freeze.TestFreezeRefusesWeightConflict
+      - test: kiln/freeze.TestFreezePWACrossOriginRefused
+      - test: kiln/freeze.TestFreezePWANamesStartURLFirst
+  - id: freeze-carries-hooks-and-validates-entity-endpoints
+    rule: hookMaps graduates every world hook with a valid Go handler identifier and condition metadata, while freezeEndpoints refuses entityless routes, routes outside their entity table prefix, and duplicate endpoint names or handlers.
+    enforced_by:
+      - test: kiln/freeze.TestFreezeHookNotSilentlyDropped
+      - test: kiln/freeze.TestHandlerNamesAreGoIdentifiers
+      - test: kiln/freeze.TestHookConditionSurvivesAppSpec
+      - test: kiln/freeze.TestFreezeEndpointsSettingsShape
+      - test: kiln/freeze.TestFreezeRefusesEntitylessRoutes
+      - test: kiln/freeze.TestFreezeStripsTheEntityTable
+      - test: kiln/freeze.TestFreezeRefusesOneRouteTwice
+  - id: freeze-dedupes-screens-and-merges-seeds
+    rule: screenMaps disambiguates colliding derived screen names with numeric suffixes and mergeSeeds folds multiple seeds per entity into one ordered block.
+    enforced_by:
+      - test: kiln/freeze.TestFreezeScreenNamesUnique
+      - test: kiln/freeze.TestFreezeMergesSeedsPerEntity
+  - id: yaml-emitter-roundtrips-scalars-maps-and-bigints
+    rule: AppSpecYAML rejects structures core/yaml cannot represent, emits empty maps as bare block keys, quotes ambiguous strings, and writes json.Number integers past 2^53 without float rounding.
+    enforced_by:
+      - test: kiln/freeze.TestAppSpecQuotesCommaInList
+      - test: kiln/freeze.TestAppSpecQuotesApostropheInList
+      - test: kiln/freeze.TestAppSpecStringScalarsRoundTrip
+      - test: kiln/freeze.TestAppSpecSeedRowScalarListOnly
+      - test: kiln/freeze.TestAppSpecRejectsMapOnlySeedRow
+      - test: kiln/freeze.TestAppSpecQuotesBareColonScalar
+      - test: kiln/freeze.TestAppSpecKeepsBigIntegers
+      - test: kiln/freeze.TestAppSpecEmptyMapRoundTrips
+  - id: freeze-and-generate-bounds-child-pipes
+    rule: FreezeAndGenerate writes gofastr.yml before invoking gofastr generate and sets cmd.WaitDelay so a descendant process holding stdio pipes cannot hang generation.
+    enforced_by:
+      - test: kiln/freeze.TestFreezeAndGenerateAlwaysWritesAppSpecBeforeCommand
+      - test: kiln/freeze.TestFreezeGenerateBoundsAHeldPipe
+decisions:
+  - id: refuse-entityless-routes-at-freeze
+    date: 2026-12-19
+    status: accepted
+    decision: freezeEndpoints refuses world routes not scoped under an entity table path instead of silently dropping them or moving their URLs.
+    rejected:
+      - option: Silently drop custom routes or relocate them under an entity prefix during freeze.
+        why: Dropping or moving routes breaks the URL contract verified in Kiln preview; operators should register entityless routes explicitly in owned Go.
+    upholds: [freeze-carries-hooks-and-validates-entity-endpoints]
+  - id: leave-empty-secret-empty-not-env-ref
+    date: 2026-12-19
+    status: accepted
+    decision: envRef leaves an empty secret value empty rather than emitting a ${NAME} env-var reference.
+    rejected:
+      - option: Emit ${JWT_SECRET} or ${ADMIN_SEED_PASSWORD} unconditionally even when the field is empty.
+        why: Turns an unconfigured feature into a misconfigured missing-env requirement in the generated app.
+    upholds: [freeze-substitutes-secret-env-refs-and-keeps-worldjson-owner-only]
+  - id: explicit-api-prefix-in-appspec
+    date: 2026-12-19
+    status: accepted
+    decision: appMap emits api_prefix explicitly even when empty so a deliberate root-mount opt-out does not re-default to api during app generation.
+    rejected:
+      - option: Omit api_prefix when empty.
+        why: App generation defaults an omitted api_prefix to api, silently moving every entity's CRUD mount path.

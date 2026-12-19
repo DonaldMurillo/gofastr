@@ -22,7 +22,7 @@ func docManifest(t *testing.T) map[string][]string {
 		re := regexp.MustCompile(key + `:\s*Object\.freeze\('([^']*)'\.split`)
 		m := re.FindStringSubmatch(string(raw))
 		if m == nil {
-			t.Fatalf("doc MANIFEST.%s not found in runtime.js — the doc module's frozen manifest is a contract (core-ui/ARCHITECTURE.md, Global document state)", key)
+			t.Fatalf("doc MANIFEST.%s not found in runtime.js — the doc module's frozen manifest is a contract (framework/docs/content/runtime-contract.md, Global document state)", key)
 		}
 		out[key] = strings.Fields(m[1])
 		sort.Strings(out[key])
@@ -31,23 +31,23 @@ func docManifest(t *testing.T) map[string][]string {
 }
 
 // architectureDocTable parses the "Global document state" table in
-// core-ui/ARCHITECTURE.md and returns name-sets keyed like the JS
+// framework/docs/content/runtime-contract.md and returns name-sets keyed like the JS
 // manifest. Rows look like:
 //
 //	| `<html>` attr | `aria-busy` | ... |
 //	| `<body>` class | `cui-sse-up` | ... |
 //	| `<body>` singleton | `cui-nav-toast` | ... |
 //
-//gofastr:test-reads core-ui/ARCHITECTURE.md
+//gofastr:test-reads framework/docs/content/runtime-contract.md
 func architectureDocTable(t *testing.T) map[string][]string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "ARCHITECTURE.md"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "framework", "docs", "content", "runtime-contract.md"))
 	if err != nil {
-		t.Fatalf("read ARCHITECTURE.md: %v", err)
+		t.Fatalf("read runtime-contract.md: %v", err)
 	}
 	sections := strings.Split(string(raw), "### Global document state")
 	if len(sections) < 2 {
-		t.Fatal(`core-ui/ARCHITECTURE.md has no "Global document state" section — it must document the runtime DOC_MANIFEST`)
+		t.Fatal(`framework/docs/content/runtime-contract.md has no "Global document state" section — it must document the runtime DOC_MANIFEST`)
 	}
 	// Stop at the next heading so unrelated tables aren't swept in.
 	body := sections[1]
@@ -73,7 +73,7 @@ func architectureDocTable(t *testing.T) map[string][]string {
 
 // TestDocManifestMatchesArchitectureTable enforces hard rule 5 for
 // global document state: the frozen DOC_MANIFEST in runtime.js and the
-// "Global document state" table in core-ui/ARCHITECTURE.md must list
+// "Global document state" table in framework/docs/content/runtime-contract.md must list
 // exactly the same html attributes, body classes, and body singleton
 // ids, in both directions.
 func TestDocManifestMatchesArchitectureTable(t *testing.T) {
@@ -81,7 +81,7 @@ func TestDocManifestMatchesArchitectureTable(t *testing.T) {
 	md := architectureDocTable(t)
 	for _, key := range []string{"htmlAttrs", "bodyClasses", "singletons"} {
 		if got, want := strings.Join(md[key], ", "), strings.Join(js[key], ", "); got != want {
-			t.Errorf("%s drift between runtime.js DOC_MANIFEST and the ARCHITECTURE.md Global-document-state table:\n  runtime.js:      %s\n  ARCHITECTURE.md: %s",
+			t.Errorf("%s drift between runtime.js DOC_MANIFEST and the runtime-contract.md Global-document-state table:\n  runtime.js:          %s\n  runtime-contract.md: %s",
 				key, want, got)
 		}
 	}

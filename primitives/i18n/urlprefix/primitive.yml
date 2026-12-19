@@ -5,7 +5,7 @@ code:
   - internal/mediatype/html*.go
 docs:
   - framework/docs/content/i18n.md
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 on_change:
   - A URL a handler writes into a JSON body or an SSE push is not rewritten; code that writes one reads i18n.PathPrefix itself.
 invariants:
@@ -31,7 +31,7 @@ invariants:
       - test: core-ui/urlprefix.TestTemplateFillsKeepPrefix
       - test: core-ui/urlprefix.TestMetaRefreshGainsPrefix
   - id: url-attrs-follow-the-attribute-table
-    rule: Every data-cui-* attribute the core-ui/ARCHITECTURE.md table documents as taking a <path> or <url> is in URLAttrs or named, with its reason, in the test's notRewritten list.
+    rule: Every data-cui-* attribute the framework/docs/content/runtime-contract.md table documents as taking a <path> or <url> is in URLAttrs or named, with its reason, in the test's notRewritten list.
     enforced_by:
       - test: core-ui/urlprefix.TestURLAttrsAllCovered
   - id: middleware-rewrites-prefixed-responses

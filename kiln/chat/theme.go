@@ -6,39 +6,21 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// pageCSS resolves the compatibility host stylesheet through
-// core-ui/widget/theme. Current world pages are rendered by UIHost and use
-// /__gofastr/app.css; this remains for direct legacy widget embeds.
 func pageCSS() string {
 	return pageCSSFor(nil)
 }
 
-// pageCSSFor resolves the page CSS with optional world-level overrides.
-// Used by the compatibility /kiln/theme.css endpoint when the kiln server has
-// access to the live session and can pull the current world.App.Theme.
 func pageCSSFor(app *world.AppConfig) string {
 	t := theme.PageTheme()
 	applyAppOverrides(&t, app)
 	return theme.PageCSS(t)
 }
 
-// applyAppOverrides walks world.App.Theme (a flat name→value map)
-// and overrides matching canonical color tokens in t. Keys are
-// matched against the Color.Name field of each color in t.Colors.
-//
-// Today only color overrides are exposed via set_theme; spacing /
-// radii / font overrides can land later by extending this function.
 func applyAppOverrides(t *style.Theme, app *world.AppConfig) {
 	if app == nil || len(app.Theme) == 0 {
 		return
 	}
 	for k, v := range app.Theme {
-		// Emission-side guard, mirroring the one kiln/render applies on the
-		// /__gofastr/app.css path. This endpoint had none, so a set_theme
-		// value like `red;} @import url(//evil/x.css); :root{--x:0` was
-		// copied straight into the stylesheet. Checked here as well as at
-		// ingestion so a journal already holding a hostile value cannot
-		// render it on replay.
 		if !world.SafeThemeValue(v) {
 			continue
 		}

@@ -3,10 +3,10 @@ summary: The browser runtime that hydrates server-rendered pages, routes cross-p
 code:
   - core-ui/runtime/
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
   - framework/docs/content/reactivity.md
 on_change:
-  - A new or renamed data-cui-* attribute gets its row in the core-ui/ARCHITECTURE.md attribute table and a runtime test in the same change.
+  - A new or renamed data-cui-* attribute gets its row in the framework/docs/content/runtime-contract.md attribute table and a runtime test in the same change.
 twins:
   - job: Hide a floating element while the trigger it points at is scrolled out of view or clipped by a box that scrolls, and show it again when the trigger comes back.
     why: The sites cannot share code, since core-ui/runtime sits below framework/headless and each headless behaviour loads on its own. The tooltip and the disclosure panel measure the clip themselves, per axis, on each placement; the anchored popover asks an IntersectionObserver, which also notices a trigger leaving the page without a scroll, and reads in view as some of the trigger showing (a positive ratio), so a trigger only touching the edge or straddling an empty box is out, as at the other two sites. The popover and the panel stay drawn while they hold focus, since hiding them would drop focus to <body>; a tooltip's pop never holds focus.
@@ -43,11 +43,21 @@ invariants:
       - battery/sitesearch/*.js
       - framework/uihost/pwa.go
   - id: attributes-are-documented
-    rule: Every data-cui-* attribute the runtime or a registered behaviour reads has a row in the core-ui/ARCHITECTURE.md attribute table, named in the row's first column; a mention in a description cell or in prose does not count.
+    rule: Every data-cui-* attribute the runtime or a registered behaviour reads has a row in the framework/docs/content/runtime-contract.md attribute table, named in the row's first column; a mention in a description cell or in prose does not count.
     enforced_by:
       - test: core-ui/runtime/internal/treegate.TestRuntimeAttrsAreDocumented
       - test: core-ui/runtime/internal/treegate.TestProseMentionIsNotARow
       - test: core-ui/runtime/internal/treegate.TestPrivilegedAttrsAreDocumented
+  - id: doc-manifest-matches-contract-table
+    rule: The frozen DOC_MANIFEST in runtime.js (htmlAttrs, bodyClasses, singletons) and the Global document state table in framework/docs/content/runtime-contract.md list the exact same names in both directions.
+    enforced_by:
+      - test: core-ui/runtime.TestDocManifestMatchesArchitectureTable
+  - id: async-triggers-use-aria-busy-not-disabled
+    rule: Async runtime modules mark triggers aria-busy="true" and ignore re-entry while an RPC is in flight instead of setting disabled, so keyboard focus is not dropped to body and conditional-region owners are not overwritten.
+    judge: Does this change set disabled on a trigger button to guard against re-entry during an async RPC instead of using aria-busy="true" and a pending guard?
+  - id: per-instance-weakmap-and-navigate-cleanup
+    rule: Runtime and behaviour modules store per-instance state in a WeakMap keyed by the root element (never module-globals) with a sibling active-instance Set whose observers and intervals are disconnected and cleared on gofastr:navigate.
+    judge: Does this change store per-instance widget or behaviour state in module-level globals or fail to disconnect observers and clear timers on gofastr:navigate?
   - id: refused-submit-focuses-first-invalid
     rule: A refused form submit, on the data-cui-rpc path and the plain-form bridge alike, moves focus to the first refused control in form.elements order that can take it, a control associated from outside the form included and a hidden input or disabled control (a disabled fieldset's included) skipped, a radio group on its checked or first enabled radio, while focus is still on the body, in the form or on one of its controls; a click-dispatched control or an as-you-type dispatch never moves focus.
     enforced_by:
@@ -268,6 +278,22 @@ invariants:
       - test: framework/uihost.TestPartialInlineCSS_PlainNavSlicesCSSPrefix
       - test: framework/uihost.TestPartialInlineCSS_HTMLInjectionCannotForgeAdoptedCSS
       - test: framework/uihost.TestPartialInlineCSS_FallbackToSingleBundleLink
+  - id: inline-bundle-seeds-before-observing
+    rule: The runtime seeds the SSR inline bundle before observing body mutations, so a synchronous head script never fetches component sheets twice.
+    enforced_by:
+      - test: core-ui/runtime.TestInlineBundleLoadsNoLink
+  - id: envelope-seeds-prototype-named-globals
+    rule: Envelope navigation and cached replay seed first-seen prototype-named globals such as toString and valueOf as own slots rather than resolving inherited Object.prototype functions.
+    enforced_by:
+      - test: core-ui/runtime.TestEnvelopeSeedsPrototypeNamedGlobals
+  - id: selectors-escape-interpolation
+    rule: Dynamic runtime CSS selectors escape interpolated values and SSE subscription anchors match both the push marker and island ID.
+    enforced_by:
+      - test: core-ui/runtime.TestSelectorInterpolationEscaped
+  - id: stale-chrome-skips-next-page
+    rule: Navigating away while a widget chrome or stylesheet fetch is in flight drops the stale answer so it never mounts on the next page.
+    enforced_by:
+      - test: core-ui/runtime.TestStaleChromeSkipsNextPage
 decisions:
   - id: anchored-popover-placement-stays-in-script
     date: 2026-11-28
@@ -351,3 +377,12 @@ decisions:
         why: framework/dev's overlay hides and re-shows its host to stay on top and keeps the attribute on a refusal; it is a dev tool, not a runtime module.
     revisit_if: A module that raises a manual popover can load without the kernel.
     upholds: [one-manual-popover-step]
+  - id: carve-demand-modules-never-raise-core-budget
+    date: 2026-12-19
+    status: accepted
+    decision: When the core runtime gzip budget trips, carve features into demand-loaded modules rather than raising the budget, keeping core near TCP's initial congestion window while pinning typical-page (core plus widgets) weight too.
+    rejected:
+      - option: Raise coreGoalGZ or move core code into widgets without a combined budget.
+        why: Pushing core past the initial congestion window costs an extra round trip on cold loads, and moving bytes into widgets without a typical-page budget hides real page bloat.
+    revisit_if: Transport defaults raise the initial congestion window across supported networks.
+    upholds: [runtime.bundle/served-code-is-minified]

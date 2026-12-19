@@ -4,7 +4,7 @@ code:
   - core-ui/widget/*.go
 docs:
   - framework/docs/content/widgets.md
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 on_change:
   - A signal source takes no context, so its value is the same for every caller; a widget that needs per-user data sets RequireAuthenticated and reads it in a context-aware slot, never in a signal.
 invariants:

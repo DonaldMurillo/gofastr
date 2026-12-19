@@ -23,36 +23,15 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// maxPanelBody caps an inbound body: panel RPC bodies are a text box and two ids. Past this, the
-// request is refused rather than buffered.
 const maxPanelBody = 1 << 20
 
-// AgentStateFn returns the JSON-shaped agent state consumed by the
-// gear modal. Shape: { current: {name, display}, available: [{name,
-// display, installed}, ...], in_flight: bool }. Concretely supplied
-// by cmd/kiln (which owns the AdapterStore); kept as a callback so
-// the chat package doesn't depend on cmd/kiln. Pass nil to render an
-// empty modal (development / tests without an adapter registry).
+// AgentStateFn returns the JSON-shaped agent registry snapshot for the panel settings modal.
 type AgentStateFn func() any
 
-// MountPanel registers the kiln chat panel as a core-ui/widget on r.
-// The widget is a framework-managed FloatingPanel; kiln contributes:
-//   - slot HTML for header / log / input (rendered server-side from session)
-//   - a 2s /state poll that keeps the chat_html/agent/world signals fresh
-//   - RPC handlers for chat send, reset, approve/reject, agent control
-//
-// agentState is read by the gear modal's agent_list_html signal at
-// mount time so the user sees the actual adapter list (claude-code,
-// omp, claude-code, pi, codex, ...) instead of a Loading… placeholder. nil → no list.
-//
-// All bespoke kiln widget plumbing (vanilla JS DOM, hand-rolled CSS,
-// per-route HTTP handlers) is replaced by this single declaration.
+// MountPanel registers Kiln's floating chat panel and companion modals on r.
 func MountPanel(r *router.Router, l *live.Live, tools *protocol.Tools, agentState AgentStateFn) {
 	pe := &panelEnv{live: l, tools: tools, agentState: agentState}
 
-	// Build slot HTML once per Mount call. The /state poll drives signal
-	// updates that re-render the chat log via data-cui-signal="chat_html"
-	// (HTML mode); page-structure refresh is kiln/live/reload.go's job.
 	def := preset.FloatingPanel("kiln-panel").
 		Slot("header", htmlComp{html: pe.headerHTML()}).
 		Slot("log", htmlComp{html: pe.logHTMLForCurrent()}).
@@ -70,24 +49,7 @@ func MountPanel(r *router.Router, l *live.Live, tools *protocol.Tools, agentStat
 		Signal("build_status", widget.SignalFunc(func() (any, error) {
 			return pe.buildStatusHTML(), nil
 		})).
-		// All three signals render server-side from the live session /
-		// world, so a 2s poll of /state keeps the whole panel fresh,
-		// chat log, agent chip, and world-snapshot pill alike. This
-		// replaced the per-event widget SSE bindings when those were
-		// removed from the builder (reactivity.md: passive freshness
-		// polls). Kiln is a localhost dev tool: a 2s poll of an
-		// in-memory snapshot costs nothing, and Builder.Poll trusts Go
-		// callers below the page-attribute 5s clamp. Page-STRUCTURE
-		// world edits (add/delete page/route) are not a panel-signal
-		// concern, kiln/live/reload.go's dev-mode client forces the
-		// SPA refresh of the current page for those.
 		Poll(2*time.Second).
-		// RPC: chat send, reset, approve/reject, undo.
-		// The /state poll owns log updates (a successful RPC also
-		// triggers an immediate re-fetch); the synchronous RPC response
-		// is just an ack. Binding chat_html to the response was a
-		// footgun: on error (or even on success) the JSON ack got
-		// stringified into the log innerHTML.
 		RPC("POST", "/kiln/panel/send", sameOriginOnly(http.HandlerFunc(pe.serveSend))).
 		RPC("POST", "/kiln/panel/reset", sameOriginOnly(http.HandlerFunc(pe.serveReset))).
 		RPC("POST", "/kiln/panel/approve_plan", sameOriginOnly(http.HandlerFunc(pe.serveApprove))).
@@ -95,21 +57,13 @@ func MountPanel(r *router.Router, l *live.Live, tools *protocol.Tools, agentStat
 		RPC("POST", "/kiln/panel/undo", sameOriginOnly(http.HandlerFunc(pe.serveUndo))).
 		Build()
 
-	def.ExtraCSS = widgetCSS // appends panel content CSS after framework chrome
+	def.ExtraCSS = widgetCSS
 	widget.Mount(r, &def)
 
-	// Hidden Modal: agent-settings, opened by the gear button via
-	// data-cui-open="kiln-agent-settings". Loads the same panel CSS
-	// (widgetCSS) so .kiln-modal-card, .kiln-modal-title, .kiln-button
-	// and friends are styled. Without this the modal renders as
-	// transparent floating text, looks like the gear "doesn't work".
 	settings := preset.Modal("kiln-agent-settings").
 		Hidden().
 		DeepLink("modal", "agent-settings").
 		Slot("body", htmlComp{html: pe.agentSettingsHTML()}).
-		// Server-rendered HTML for the adapter list. The runtime
-		// hydrates [data-cui-signal="agent_list_html"][mode="html"]
-		// on modal mount, replacing the Loading… placeholder.
 		Signal("agent_list_html", widget.SignalFunc(func() (any, error) {
 			return pe.agentListHTML(), nil
 		})).
@@ -117,7 +71,6 @@ func MountPanel(r *router.Router, l *live.Live, tools *protocol.Tools, agentStat
 	settings.ExtraCSS = widgetCSS
 	widget.Mount(r, &settings)
 
-	// Hidden Modal: keyboard-shortcuts help.
 	help := preset.Modal("kiln-help").
 		Hidden().
 		DeepLink("modal", "help").
@@ -126,10 +79,6 @@ func MountPanel(r *router.Router, l *live.Live, tools *protocol.Tools, agentStat
 	help.ExtraCSS = widgetCSS
 	widget.Mount(r, &help)
 
-	// Hidden Modal: reset confirmation, opened by the ↺ button via
-	// data-cui-open="kiln-reset-confirm". Reset is destructive
-	// (truncates journal + drops DB schema) so a single misclick
-	// shouldn't lose work, the modal forces an explicit Confirm.
 	resetConfirm := preset.Modal("kiln-reset-confirm").
 		Hidden().
 		DeepLink("modal", "reset-confirm").
@@ -138,7 +87,7 @@ func MountPanel(r *router.Router, l *live.Live, tools *protocol.Tools, agentStat
 	resetConfirm.ExtraCSS = widgetCSS
 	widget.Mount(r, &resetConfirm)
 
-	widget.MountRuntime(r) // idempotent, the framework runtime URL goes here
+	widget.MountRuntime(r)
 }
 
 func (pe *panelEnv) helpHTML() string {
@@ -171,8 +120,6 @@ func (pe *panelEnv) helpHTML() string {
 func (pe *panelEnv) resetConfirmHTML() string {
 	return `<div class="kiln-modal">` +
 		`<h2 class="kiln-modal-title">Reset session?</h2>` +
-		// Live count updates via the world_snapshot signal which
-		// refreshes on every world_edit / session_reset.
 		`<p class="kiln-modal-sub">Currently live: <strong data-cui-signal="world_snapshot">` + render.Escape(pe.worldSnapshotText()) + `</strong>. Reset wipes the journal, drops the live DB schema, and clears the chat. Anything not frozen is gone.</p>` +
 		`<p class="kiln-modal-tip">Snapshot first with <code>kiln freeze --diff</code> in your terminal: emits a review summary you can paste into a commit message before resetting.</p>` +
 		`<div class="kiln-modal-actions">` +
@@ -182,12 +129,6 @@ func (pe *panelEnv) resetConfirmHTML() string {
 		`</div>`
 }
 
-// agentSettingsHTML is the modal body. The list itself is server-
-// rendered via the agent_list_html signal, the runtime hydrates
-// the placeholder on widget mount.
-//
-// Uses kiln-modal-* classes that already have styled rules in
-// kiln/chat/style.go (.kiln-modal, the card container, etc.).
 func (pe *panelEnv) agentSettingsHTML() string {
 	return `<div class="kiln-modal">` +
 		`<h2 class="kiln-modal-title">Agent settings</h2>` +
@@ -199,10 +140,6 @@ func (pe *panelEnv) agentSettingsHTML() string {
 		`</div>`
 }
 
-// agentListHTML renders the adapter list as HTML. Each row is a label
-// containing a radio + name + description + installed flag. The
-// "current" adapter is checked. Apply happens via the /kiln/panel/agent_select
-// RPC bound on the form (see serveAgentSelect).
 func (pe *panelEnv) agentListHTML() string {
 	if pe.agentState == nil {
 		return `<p class="kiln-modal-sub">No agent registry mounted.</p>`
@@ -222,8 +159,6 @@ func (pe *panelEnv) agentListHTML() string {
 		b.WriteString(`<p class="kiln-modal-tip">A turn is running. Changing the agent applies to the next turn.</p>`)
 	}
 
-	// If zero adapters are installed, prepend an install hint,
-	// otherwise the modal looks like a list of broken options.
 	anyInstalled := false
 	for _, a := range available {
 		if installed, _ := a["installed"].(bool); installed {
@@ -238,14 +173,7 @@ func (pe *panelEnv) agentListHTML() string {
 			`or <code>npm i -g @openai/codex</code>.</p>`)
 	}
 
-	// Form posts directly to /kiln/agent (registered by cmd/kiln).
-	// data-cui-rpc-close dismisses the modal on a successful 2xx so
-	// the user gets visible feedback that Apply landed. Re-open to
-	// see the new "current" mark; the panel header chip refreshes on
-	// the next /state poll tick (the RPC also triggers one).
 	b.WriteString(`<form class="kiln-adapter-list" data-cui-rpc="/kiln/agent" data-cui-rpc-close>`)
-
-	// "none" sentinel, always present, always installed.
 	writeAdapterRow(&b, "none", "(no agent: chat goes to journal but nothing runs)", true, curName == "none" || curName == "")
 
 	for _, a := range available {
@@ -291,10 +219,6 @@ func writeAdapterRow(b *strings.Builder, name, display string, installed, isCurr
 	b.WriteString(`</label>`)
 }
 
-// skeleton renders the kiln panel chrome with the floating-panel
-// classes the existing CSS already targets (.kiln-widget,
-// .kiln-panel.kiln-open, etc.). The fui-* classes are added alongside
-// so the framework's positioning + bootstrap behavior also applies.
 func (pe *panelEnv) skeleton(slots map[string]render.HTML) render.HTML {
 	var b strings.Builder
 	b.WriteString(`<div class="cui-widget cui-pos-bottom-right kiln-widget kiln-corner-bottom-right" data-cui-widget="kiln-panel">`)
@@ -308,10 +232,6 @@ func (pe *panelEnv) skeleton(slots map[string]render.HTML) render.HTML {
 		b.WriteString(string(h))
 	}
 	if l, ok := slots["log"]; ok {
-		// data-cui-scroll-bottom-on-update=".kiln-log" pushes the inner
-		// scrollable list to bottom after each chat_html refresh; the
-		// wrap itself has overflow:hidden, so the scroll is on .kiln-log.
-		// aria-live="polite" announces new content to screen readers.
 		b.WriteString(`<div class="kiln-log-wrap" role="log" aria-live="polite" aria-relevant="additions text" data-cui-signal="chat_html" data-cui-signal-mode="html" data-cui-scroll-bottom-on-update=".kiln-log">`)
 		b.WriteString(string(l))
 		b.WriteString(`</div>`)
@@ -323,30 +243,21 @@ func (pe *panelEnv) skeleton(slots map[string]render.HTML) render.HTML {
 	return render.HTML(b.String())
 }
 
-// panelEnv carries the live + tools refs into RPC handlers and HTML
-// rendering. One per widget mount.
 type panelEnv struct {
 	live       *live.Live
 	tools      *protocol.Tools
 	agentState AgentStateFn
 }
 
-// htmlComp is a render.HTML-valued Component for slot composition.
 type htmlComp struct{ html string }
 
 func (h htmlComp) Render() render.HTML { return render.HTML(h.html) }
-
-// --- HTML rendering --------------------------------------------------
 
 func (pe *panelEnv) headerHTML() string {
 	return `<div class="kiln-panel-head">` +
 		`<span class="kiln-panel-conn" title="Live connection status" aria-label="Live connection status"></span>` +
 		`<span class="kiln-panel-title">Kiln</span>` +
 		`<span class="kiln-panel-page">/</span>` +
-		// When there's no agent wired, render the chip as a button
-		// that opens the gear modal directly, the user has a one-
-		// click path to fix it from where they noticed the problem.
-		// kiln-panel-agent-none CSS already styles it distinctly.
 		(func() string {
 			label := pe.agentLabel()
 			if label == "no agent" {
@@ -364,20 +275,12 @@ func (pe *panelEnv) headerHTML() string {
 		`</div>`
 }
 
-// worldSnapshotText returns a glanceable summary of the live world:
-// "3 entities · 1 page · 2 routes · 5 hooks". Singular forms collapse
-// (1 entity, not 1 entities). Empty world returns "empty world" so
-// the pill is never blank.
 func (pe *panelEnv) worldSnapshotText() string {
 	var out string
 	pe.live.ReadSession(func(sess *journal.Session) { out = worldSnapshotTextLocked(sess.World) })
 	return out
 }
 
-// buildStatusHTML changes whenever a world edit is journaled. Binding it to
-// the top-of-page status banner lets the shared widget runtime flash visible
-// feedback even when the panel itself is collapsed. The hidden timestamp makes
-// consecutive edits of the same kind distinct without leaking noise into UI.
 func (pe *panelEnv) buildStatusHTML() string {
 	entries, err := pe.live.Journal().Read()
 	if err != nil {
@@ -393,10 +296,6 @@ func (pe *panelEnv) buildStatusHTML() string {
 	return "agent is building…"
 }
 
-// worldSnapshotTextLocked is the body of worldSnapshotText, run under
-// Live.ReadSession's held read lock. It must not let the *world.World
-// (or anything reachable from it: Entities, Pages, …) escape, only
-// the rendered string leaves the closure.
 func worldSnapshotTextLocked(w *world.World) string {
 	if w == nil {
 		return "empty world"
@@ -429,19 +328,12 @@ func worldSnapshotTextLocked(w *world.World) string {
 	return strings.Join(parts, " · ")
 }
 
-// worldSnapshotTooltip is the longer-form world summary shown on
-// hover of the snapshot pill, always lists every entity by name
-// regardless of count, so even sprawling worlds reveal their full
-// contents without opening /kiln/world.
 func (pe *panelEnv) worldSnapshotTooltip() string {
 	var out string
 	pe.live.ReadSession(func(sess *journal.Session) { out = worldSnapshotTooltipLocked(sess.World) })
 	return out
 }
 
-// worldSnapshotTooltipLocked is the body of worldSnapshotTooltip, run
-// under Live.ReadSession's held read lock. Must not let *world.World
-// escape, only the rendered string.
 func worldSnapshotTooltipLocked(w *world.World) string {
 	if w == nil || (len(w.Entities) == 0 && len(w.Pages) == 0 && len(w.Routes) == 0 && len(w.Hooks) == 0) {
 		return "Empty world: open /kiln/world for the IR"
@@ -480,10 +372,6 @@ func pluralize(n int, singular, plural string) string {
 	return fmt.Sprintf("%d %s", n, plural)
 }
 
-// agentLabel returns the current adapter name for the header chip:
-// the adapter Name (e.g. "claude-code", "pi", "custom"), or "no
-// agent" when none is wired. Read from the AgentStateFn so the
-// truth lives in cmd/kiln (AdapterStore) without panel knowing.
 func (pe *panelEnv) agentLabel() string {
 	if pe.agentState == nil {
 		return "no agent"
@@ -503,9 +391,6 @@ func (pe *panelEnv) agentLabel() string {
 	return name
 }
 
-// lastUserMessageMillisLocked returns the UnixMillis timestamp of the
-// most recent user chat event, or 0. Run under Live.ReadSession, the
-// chat slice is session-reachable and must not escape.
 func lastUserMessageMillisLocked(chat []journal.ChatEvent) int64 {
 	for _, c := range slices.Backward(chat) {
 		if c.Kind == journal.KindChatUser {
@@ -515,12 +400,6 @@ func lastUserMessageMillisLocked(chat []journal.ChatEvent) int64 {
 	return 0
 }
 
-// quickstartExamplesLocked picks 3 prompts tailored to the current world
-// state. Empty world → first-time onboarding suggestions. Once an
-// entity exists → suggest building on it (page, hook, relation).
-// Returns nil when the world is rich enough that suggestions would
-// just be noise (any chat history triggers an empty list upstream).
-// Run under Live.ReadSession, *world.World must not escape.
 func quickstartExamplesLocked(w *world.World) []string {
 	if w == nil || len(w.Entities) == 0 {
 		return []string{
@@ -529,7 +408,6 @@ func quickstartExamplesLocked(w *world.World) []string {
 			"add a page at /dashboard listing all entities with row counts",
 		}
 	}
-	// Pick the first entity (sorted) to anchor world-aware suggestions.
 	names := make([]string, 0, len(w.Entities))
 	for k := range w.Entities {
 		names = append(names, k)
@@ -553,10 +431,6 @@ func quickstartExamplesLocked(w *world.World) []string {
 	return suggestions
 }
 
-// toolCountsLocked returns (totalCalls, pendingCalls) in the current
-// turn. Pending = tool_call without a matching tool_result yet. Drives
-// the 'N tools (M done · K running)' split in the in-flight indicator.
-// Run under Live.ReadSession, the chat slice must not escape.
 func toolCountsLocked(chat []journal.ChatEvent) (calls, pending int) {
 	lastUser := -1
 	for i, c := range slices.Backward(chat) {
@@ -590,67 +464,60 @@ func (pe *panelEnv) inputHTML() string {
 		`</form>`
 }
 
-// logHTMLForCurrent returns the chat log + plan cards + world_edit
-// rows as HTML, ready for innerHTML insertion via the chat_html
-// signal. Walks the journal so world_edits surface as synthetic
-// system rows (".kiln-msg-tool") even when no tool_call envelope
-// was journaled (in-process tools.X() calls fire world_edit only).
-//
-// First-run UX: when nothing has happened yet (empty chat + empty
-// world + no plans) we render a quick-start tray with example
-// prompts so users have a click-path forward instead of an empty
-// box. The buttons set the textarea value via a tiny on-page hook
-// (data-cui-fill-input) and focus it.
 func (pe *panelEnv) logHTMLForCurrent() string {
 	var out string
 	pe.live.ReadSession(func(sess *journal.Session) { out = pe.logHTMLForCurrentLocked(sess) })
 	return out
 }
 
-// logHTMLForCurrentLocked is the body of logHTMLForCurrent, run under
-// Live.ReadSession's held read lock. It reads sess.Chat / sess.Plans
-// and the journal directly; the composed sub-reads (quickstart tray,
-// in-flight thinking row) use their *Locked forms taking the already-
-// locked data, NOT the panelEnv wrapper methods. Go's RWMutex is not
-// reentrant, so calling pe.quickstartExamples() / pe.thinkingRowHTML()
-// (each of which would re-RLock) from inside this closure would
-// deadlock against a pending Live.Apply writer. The session pointer
-// and everything reachable from it (World, Chat, Plans) must not
-// escape; only the rendered HTML string does.
+type timelineItem struct {
+	ts      time.Time
+	kind    string
+	chat    *journal.ChatEvent
+	plan    *journal.Plan
+	op      journal.Op
+	payload json.RawMessage
+}
+
 func (pe *panelEnv) logHTMLForCurrentLocked(sess *journal.Session) string {
 	var b strings.Builder
-
-	if len(sess.Chat) == 0 && len(sess.Plans) == 0 {
-		examples := quickstartExamplesLocked(sess.World)
-		if len(examples) > 0 {
-			b.WriteString(`<div class="kiln-quickstart">`)
-			b.WriteString(`<div class="kiln-quickstart-label">try one of these:</div>`)
-			for _, ex := range examples {
-				fmt.Fprintf(&b, `<button type="button" class="kiln-quickstart-btn" data-cui-fill-input=".kiln-input">%s</button>`, render.Escape(ex))
-			}
-			b.WriteString(`</div>`)
-		}
-	}
-
+	writeQuickstartTray(&b, sess)
 	b.WriteString(`<ol class="kiln-log" id="kiln-log">`)
 
-	type item struct {
-		ts      time.Time
-		kind    string // "chat" | "plan" | "world_edit"
-		chat    *journal.ChatEvent
-		plan    *journal.Plan
-		op      journal.Op
-		payload json.RawMessage
+	items, resultByCall, callByID := pe.collectTimelineItemsLocked(sess)
+	latestUnresolvedID := latestUnresolvedPlanID(items)
+	writeTimelineItems(&b, items, latestUnresolvedID, resultByCall, callByID)
+	if pe.isInFlight() {
+		calls, pending := toolCountsLocked(sess.Chat)
+		b.WriteString(thinkingRowHTMLLocked(calls, pending, lastUserMessageMillisLocked(sess.Chat)))
 	}
-	items := make([]item, 0, len(sess.Chat)+len(sess.Plans))
-	// Index tool_results by their call_id so each tool_call row can
-	// annotate elapsed time and the matching tool_result row can
-	// echo the tool name.
+	b.WriteString(`</ol>`)
+	return b.String()
+}
+
+func writeQuickstartTray(b *strings.Builder, sess *journal.Session) {
+	if len(sess.Chat) != 0 || len(sess.Plans) != 0 {
+		return
+	}
+	examples := quickstartExamplesLocked(sess.World)
+	if len(examples) == 0 {
+		return
+	}
+	b.WriteString(`<div class="kiln-quickstart">`)
+	b.WriteString(`<div class="kiln-quickstart-label">try one of these:</div>`)
+	for _, ex := range examples {
+		fmt.Fprintf(b, `<button type="button" class="kiln-quickstart-btn" data-cui-fill-input=".kiln-input">%s</button>`, render.Escape(ex))
+	}
+	b.WriteString(`</div>`)
+}
+
+func (pe *panelEnv) collectTimelineItemsLocked(sess *journal.Session) ([]timelineItem, map[string]*journal.ChatEvent, map[string]*journal.ChatEvent) {
+	items := make([]timelineItem, 0, len(sess.Chat)+len(sess.Plans))
 	resultByCall := map[string]*journal.ChatEvent{}
 	callByID := map[string]*journal.ChatEvent{}
 	for i := range sess.Chat {
 		e := sess.Chat[i]
-		items = append(items, item{ts: e.Timestamp, kind: "chat", chat: &e})
+		items = append(items, timelineItem{ts: e.Timestamp, kind: "chat", chat: &e})
 		if e.Call != nil {
 			callByID[e.Call.CallID] = &e
 		}
@@ -660,81 +527,69 @@ func (pe *panelEnv) logHTMLForCurrentLocked(sess *journal.Session) string {
 	}
 	for _, p := range sess.Plans {
 		//gofastr:allow(mapwriter) items is sorted by timestamp right below with an insertion sort
-		items = append(items, item{ts: p.ProposedAt, kind: "plan", plan: p})
+		items = append(items, timelineItem{ts: p.ProposedAt, kind: "plan", plan: p})
 	}
-	// Pull world_edit entries from the journal so add_entity / add_page
-	// etc. show as "✦ <op>" rows even when no tool_call envelope exists.
-	if entries, err := pe.live.Journal().Read(); err == nil {
-		for _, e := range entries {
-			if e.Kind == journal.KindWorldEdit {
-				items = append(items, item{ts: e.Timestamp, kind: "world_edit", op: e.Op, payload: e.Payload})
-			}
+	items = appendWorldEditItems(items, pe.live.Journal())
+	sortTimelineItems(items)
+	return items, resultByCall, callByID
+}
+
+func appendWorldEditItems(items []timelineItem, j journal.Journal) []timelineItem {
+	entries, err := j.Read()
+	if err != nil {
+		return items
+	}
+	for _, e := range entries {
+		if e.Kind == journal.KindWorldEdit {
+			items = append(items, timelineItem{ts: e.Timestamp, kind: "world_edit", op: e.Op, payload: e.Payload})
 		}
 	}
+	return items
+}
+
+func sortTimelineItems(items []timelineItem) {
 	for i := 1; i < len(items); i++ {
 		for j := i; j > 0 && items[j].ts.Before(items[j-1].ts); j-- {
 			items[j], items[j-1] = items[j-1], items[j]
 		}
 	}
+}
 
-	// Find the most recent unresolved plan id; its Approve/Reject
-	// buttons get Y/N keyboard shortcuts.
-	var latestUnresolvedID string
-	var latestUnresolvedAt time.Time
+func latestUnresolvedPlanID(items []timelineItem) string {
+	var latestID string
+	var latestAt time.Time
 	for _, it := range items {
-		if it.kind != "plan" || it.plan == nil {
+		if it.kind != "plan" || it.plan == nil || it.plan.Approved || it.plan.Rejected {
 			continue
 		}
-		if it.plan.Approved || it.plan.Rejected {
-			continue
-		}
-		if it.plan.ProposedAt.After(latestUnresolvedAt) {
-			latestUnresolvedAt = it.plan.ProposedAt
-			latestUnresolvedID = it.plan.PlanID
+		if it.plan.ProposedAt.After(latestAt) {
+			latestAt = it.plan.ProposedAt
+			latestID = it.plan.PlanID
 		}
 	}
+	return latestID
+}
 
+func writeTimelineItems(b *strings.Builder, items []timelineItem, latestUnresolvedID string, resultByCall, callByID map[string]*journal.ChatEvent) {
 	prevWasUser := false
 	for i, it := range items {
-		// Insert a turn divider when a new user message starts a
-		// new turn (skip the very first row to avoid a leading line).
-		if i > 0 && it.kind == "chat" && it.chat != nil && it.chat.Kind == journal.KindChatUser && !prevWasUser {
+		isUser := it.kind == "chat" && it.chat != nil && it.chat.Kind == journal.KindChatUser
+		if i > 0 && isUser && !prevWasUser {
 			b.WriteString(`<li class="kiln-turn-divider" aria-hidden="true"></li>`)
 		}
 		switch it.kind {
 		case "chat":
-			renderChatEvent(&b, it.chat, resultByCall, callByID)
+			renderChatEvent(b, it.chat, resultByCall, callByID)
 		case "plan":
-			renderPlanCard(&b, it.plan, it.plan.PlanID == latestUnresolvedID)
+			renderPlanCard(b, it.plan, it.plan.PlanID == latestUnresolvedID)
 		case "world_edit":
-			fmt.Fprintf(&b, `<li class="kiln-msg kiln-msg-tool" data-tool="%s">✦ %s %s</li>`,
+			fmt.Fprintf(b, `<li class="kiln-msg kiln-msg-tool" data-tool="%s">✦ %s %s</li>`,
 				render.Escape(string(it.op)), render.Escape(string(it.op)), render.Escape(summarizeWorldEdit(it.payload)))
 		}
-		prevWasUser = it.kind == "chat" && it.chat != nil && it.chat.Kind == journal.KindChatUser
+		prevWasUser = isUser
 	}
-	// Typing-bubble: render an in-flight indicator as the last list
-	// item when an agent turn is running. Auto-scroll-on-update
-	// already pins the view to the bottom so this is naturally
-	// visible. Hidden the moment the turn ends (signal re-renders
-	// chat_html on agent_turn_ended). Reads happen via the *Locked
-	// cores on sess.Chat so no nested read lock is taken.
-	if pe.isInFlight() {
-		calls, pending := toolCountsLocked(sess.Chat)
-		b.WriteString(thinkingRowHTMLLocked(calls, pending, lastUserMessageMillisLocked(sess.Chat)))
-	}
-	b.WriteString(`</ol>`)
-	return b.String()
 }
 
-// thinkingRowHTMLLocked renders the in-flight 'typing bubble': a single
-// kiln-msg-assistant-style row with the existing .kiln-thinking
-// indicator inside (animated dots), the per-turn elapsed-time
-// ticker, and the live tool counter. Lives at the bottom of the
-// chat log so it reads as 'the agent is composing the next reply'.
-//
-// Pure renderer: the caller computes calls/pending/startMs under the
-// Live read lock (via toolCountsLocked / lastUserMessageMillisLocked)
-// so this function never touches the session itself.
 func thinkingRowHTMLLocked(calls, pending int, startMs int64) string {
 	parts := []string{`agent thinking`}
 	if startMs > 0 {
@@ -755,9 +610,6 @@ func thinkingRowHTMLLocked(calls, pending int, startMs int64) string {
 		`</span></li>`
 }
 
-// isInFlight reads the AgentStateFn's in_flight bit (same source as
-// the prior header indicator, just consumed by the chat-log
-// renderer now).
 func (pe *panelEnv) isInFlight() bool {
 	if pe.agentState == nil {
 		return false
@@ -771,122 +623,115 @@ func (pe *panelEnv) isInFlight() bool {
 }
 
 func renderChatEvent(b *strings.Builder, e *journal.ChatEvent, resultByCall, callByID map[string]*journal.ChatEvent) {
-	if e.Message != nil {
-		role := "user"
-		if e.Kind == journal.KindChatAssistant {
-			role = "assistant"
-		}
-		page, body := splitPagePrefix(e.Message.Text)
-		var pageChip string
-		if page != "" {
-			pageChip = fmt.Sprintf(`<span class="kiln-msg-page">%s</span>`, render.Escape(page))
-		}
-		fmt.Fprintf(b, `<li class="kiln-msg kiln-msg-%s" title="%s">%s%s</li>`,
-			role, render.Escape(formatRowTime(e.Timestamp)), pageChip, render.Escape(body))
-		return
-	}
-	if e.Call != nil {
-		// Pair with the matching tool_result for elapsed time + status.
-		// Pending (no result yet) is shown as "(running…)" so users
-		// see the in-flight state instead of a silent "→".
-		var suffix string
-		if r, ok := resultByCall[e.Call.CallID]; ok {
-			d := r.Timestamp.Sub(e.Timestamp)
-			suffix = ` <span class="kiln-msg-tool-elapsed">(` + render.Escape(formatElapsed(d)) + `)</span>`
-		} else {
-			// Live ticker, runtime rewrites text every 200ms relative
-			// to the call timestamp so pending tools surface their age.
-			suffix = fmt.Sprintf(` <span class="kiln-msg-tool-elapsed kiln-msg-tool-pending">(running… <span data-cui-tick-elapsed="%d">…</span>)</span>`,
-				e.Timestamp.UnixMilli())
-		}
-		fmt.Fprintf(b, `<li class="kiln-msg kiln-msg-tool" data-call-id="%s" data-tool="%s" title="%s">%s %s %s%s</li>`,
-			render.Escape(e.Call.CallID), render.Escape(e.Call.Name), render.Escape(formatRowTime(e.Timestamp)),
-			render.Escape(toolIcon(e.Call.Name)), render.Escape(e.Call.Name),
-			render.Escape(summarizeArgs(e.Call.Args)), suffix)
-		return
-	}
-	if e.Result != nil {
-		cls := "kiln-msg-tool"
-		if !e.Result.OK {
-			cls = "kiln-msg-tool-error"
-		}
-		// Echo the tool name on the result row so a long log is
-		// readable without scrolling up to find the matching call.
-		var name string
-		if c, ok := callByID[e.Result.CallID]; ok && c.Call != nil {
-			name = c.Call.Name
-		}
-		var txt string
-		if e.Result.OK {
-			if name != "" {
-				txt = "← ok · " + name
-			} else {
-				txt = "← ok"
-			}
-		} else {
-			// Errors: distinct ✗ prefix so a long log scans for failures
-			// without reading every word; tool name + kind + message;
-			// hint appended if the protocol surfaced one (e.g.
-			// 'add a propose_plan first' for destructive ops).
-			if name != "" {
-				txt = "✗ " + name + " · " + e.Result.Kind + ": " + e.Result.Error
-			} else {
-				txt = "✗ " + e.Result.Kind + ": " + e.Result.Error
-			}
-			if e.Result.Hint != "" {
-				txt += " — " + e.Result.Hint
-			}
-		}
-		// On failure with a known matching call, append a small
-		// retry shortcut that pre-fills the chat input with a
-		// retry prompt referencing the original tool + args.
-		var retryBtn string
-		if !e.Result.OK {
-			if c, ok := callByID[e.Result.CallID]; ok && c.Call != nil {
-				prompt := "retry the failed " + c.Call.Name + " call (" + summarizeArgs(c.Call.Args) + "): "
-				retryBtn = fmt.Sprintf(` <button type="button" class="kiln-msg-retry" data-cui-fill-input=".kiln-input" data-cui-fill-text="%s" title="Retry this tool with edits">↻ retry</button>`,
-					render.Escape(prompt))
-			}
-		}
-		fmt.Fprintf(b, `<li class="kiln-msg %s" data-call-id="%s" title="%s">%s%s</li>`,
-			cls, render.Escape(e.Result.CallID), render.Escape(formatRowTime(e.Timestamp)), render.Escape(txt), retryBtn)
-		return
+	switch {
+	case e.Message != nil:
+		renderChatMessageRow(b, e)
+	case e.Call != nil:
+		renderToolCallRow(b, e, resultByCall)
+	case e.Result != nil:
+		renderToolResultRow(b, e, callByID)
 	}
 }
 
-// formatRowTime renders a timestamp the way users want to read it
-// when hovering: 'Mon 15:04:05.123' for recent rows, dropping the
-// weekday once it's irrelevant. Local time so it matches the wall
-// clock in the user's terminal.
+func renderChatMessageRow(b *strings.Builder, e *journal.ChatEvent) {
+	role := "user"
+	if e.Kind == journal.KindChatAssistant {
+		role = "assistant"
+	}
+	page, body := splitPagePrefix(e.Message.Text)
+	var pageChip string
+	if page != "" {
+		pageChip = fmt.Sprintf(`<span class="kiln-msg-page">%s</span>`, render.Escape(page))
+	}
+	fmt.Fprintf(b, `<li class="kiln-msg kiln-msg-%s" title="%s">%s%s</li>`,
+		role, render.Escape(formatRowTime(e.Timestamp)), pageChip, render.Escape(body))
+}
+
+func renderToolCallRow(b *strings.Builder, e *journal.ChatEvent, resultByCall map[string]*journal.ChatEvent) {
+	var suffix string
+	if r, ok := resultByCall[e.Call.CallID]; ok {
+		d := r.Timestamp.Sub(e.Timestamp)
+		suffix = ` <span class="kiln-msg-tool-elapsed">(` + render.Escape(formatElapsed(d)) + `)</span>`
+	} else {
+		suffix = fmt.Sprintf(` <span class="kiln-msg-tool-elapsed kiln-msg-tool-pending">(running… <span data-cui-tick-elapsed="%d">…</span>)</span>`,
+			e.Timestamp.UnixMilli())
+	}
+	fmt.Fprintf(b, `<li class="kiln-msg kiln-msg-tool" data-call-id="%s" data-tool="%s" title="%s">%s %s %s%s</li>`,
+		render.Escape(e.Call.CallID), render.Escape(e.Call.Name), render.Escape(formatRowTime(e.Timestamp)),
+		render.Escape(toolIcon(e.Call.Name)), render.Escape(e.Call.Name),
+		render.Escape(summarizeArgs(e.Call.Args)), suffix)
+}
+
+func renderToolResultRow(b *strings.Builder, e *journal.ChatEvent, callByID map[string]*journal.ChatEvent) {
+	cls := "kiln-msg-tool"
+	if !e.Result.OK {
+		cls = "kiln-msg-tool-error"
+	}
+	var matchedCall *journal.ToolCallPayload
+	if c, ok := callByID[e.Result.CallID]; ok && c.Call != nil {
+		matchedCall = c.Call
+	}
+	txt := formatToolResultText(e.Result, matchedCall)
+	retryBtn := formatToolRetryButton(e.Result, matchedCall)
+	fmt.Fprintf(b, `<li class="kiln-msg %s" data-call-id="%s" title="%s">%s%s</li>`,
+		cls, render.Escape(e.Result.CallID), render.Escape(formatRowTime(e.Timestamp)), render.Escape(txt), retryBtn)
+}
+
+func formatToolResultText(res *journal.ToolResultPayload, call *journal.ToolCallPayload) string {
+	name := ""
+	if call != nil {
+		name = call.Name
+	}
+	if res.OK {
+		if name != "" {
+			return "← ok · " + name
+		}
+		return "← ok"
+	}
+	txt := "✗ " + res.Kind + ": " + res.Error
+	if name != "" {
+		txt = "✗ " + name + " · " + res.Kind + ": " + res.Error
+	}
+	if res.Hint != "" {
+		txt += " — " + res.Hint
+	}
+	return txt
+}
+
+func formatToolRetryButton(res *journal.ToolResultPayload, call *journal.ToolCallPayload) string {
+	if res.OK || call == nil {
+		return ""
+	}
+	prompt := "retry the failed " + call.Name + " call (" + summarizeArgs(call.Args) + "): "
+	return fmt.Sprintf(` <button type="button" class="kiln-msg-retry" data-cui-fill-input=".kiln-input" data-cui-fill-text="%s" title="Retry this tool with edits">↻ retry</button>`,
+		render.Escape(prompt))
+}
+
 func formatRowTime(t time.Time) string {
 	return t.Local().Format("Mon 15:04:05.000")
 }
 
-// toolIcon returns a category-distinguishing prefix for a tool name
-// so a long log scans by shape, not by reading every word. Mutating
-// vs read vs plan vs meta show different glyphs; unknown tools fall
-// back to the neutral "→".
 func toolIcon(name string) string {
 	switch name {
 	case "add_entity", "update_entity", "delete_entity",
 		"add_field", "delete_field":
-		return "▢" // entity-shape
+		return "▢"
 	case "add_page", "delete_page":
-		return "◇" // page-shape
+		return "◇"
 	case "add_hook", "delete_hook":
-		return "⌖" // hook-shape
+		return "⌖"
 	case "add_route", "delete_route":
-		return "⚙" // route-shape
+		return "⚙"
 	case "add_seed":
-		return "✿" // seed-shape
+		return "✿"
 	case "propose_plan", "approve_plan", "reject_plan":
-		return "❘" // plan-shape
+		return "❘"
 	case "world_get":
-		return "◈" // read-only
+		return "◈"
 	case "set_app_config", "set_scaffold", "set_theme":
-		return "✦" // app-meta
+		return "✦"
 	case "undo", "reset_session":
-		return "↶" // history meta
+		return "↶"
 	case "chat":
 		return "💬"
 	}
@@ -906,9 +751,6 @@ func formatElapsed(d time.Duration) string {
 	return fmt.Sprintf("%ds", int(d.Seconds()))
 }
 
-// formatRelTime returns a brief relative-time string like '12s ago',
-// '4m ago', '1h ago', enough context for plan cards / chat rows
-// to convey freshness without taking too much space.
 func formatRelTime(t time.Time) string {
 	d := time.Since(t)
 	if d < 0 {
@@ -933,6 +775,16 @@ func renderPlanCard(b *strings.Builder, p *journal.Plan, primary bool) {
 		cls += " kiln-msg-plan-collapsed"
 	}
 	b.WriteString(`<li class="` + cls + `" data-plan-id="` + render.Escape(p.PlanID) + `">`)
+	writePlanHead(b, p, collapsed)
+	if !collapsed {
+		writePlanSteps(b, p.Steps)
+		writePlanTargets(b, p.Targets)
+	}
+	writePlanFooter(b, p, primary)
+	b.WriteString(`</li>`)
+}
+
+func writePlanHead(b *strings.Builder, p *journal.Plan, collapsed bool) {
 	fmt.Fprintf(b, `<div class="kiln-plan-head"><span class="kiln-plan-title">Plan: %s</span>`, render.Escape(p.PlanID))
 	fmt.Fprintf(b, `<span class="kiln-plan-when" title="%s">proposed %s</span>`,
 		render.Escape(formatRowTime(p.ProposedAt)), render.Escape(formatRelTime(p.ProposedAt)))
@@ -943,83 +795,82 @@ func renderPlanCard(b *strings.Builder, p *journal.Plan, primary bool) {
 		fmt.Fprintf(b, `<span class="kiln-plan-reason">%s</span>`, render.Escape(p.Reason))
 	}
 	b.WriteString(`</div>`)
-	if !collapsed && len(p.Steps) > 0 {
-		b.WriteString(`<ol class="kiln-plan-steps">`)
-		for _, s := range p.Steps {
-			fmt.Fprintf(b, `<li>%s</li>`, render.Escape(s))
-		}
-		b.WriteString(`</ol>`)
+}
+
+func writePlanSteps(b *strings.Builder, steps []string) {
+	if len(steps) == 0 {
+		return
 	}
-	if !collapsed && len(p.Targets) > 0 {
-		b.WriteString(`<div class="kiln-plan-targets"><span class="kiln-plan-targets-label">Will run: </span>`)
-		for i, t := range p.Targets {
-			if i > 0 {
-				b.WriteString(`, `)
-			}
-			cls := "kiln-plan-target"
-			if strings.HasPrefix(t.Op, "delete_") {
-				cls += " kiln-plan-target-destructive"
-			}
-			fmt.Fprintf(b, `<span class="%s">%s %s</span>`, cls, render.Escape(t.Op), render.Escape(t.Name))
-		}
-		b.WriteString(`</div>`)
+	b.WriteString(`<ol class="kiln-plan-steps">`)
+	for _, s := range steps {
+		fmt.Fprintf(b, `<li>%s</li>`, render.Escape(s))
 	}
-	switch {
-	case p.Approved:
+	b.WriteString(`</ol>`)
+}
+
+func writePlanTargets(b *strings.Builder, targets []journal.PlanTarget) {
+	if len(targets) == 0 {
+		return
+	}
+	b.WriteString(`<div class="kiln-plan-targets"><span class="kiln-plan-targets-label">Will run: </span>`)
+	for i, t := range targets {
+		if i > 0 {
+			b.WriteString(`, `)
+		}
+		cls := "kiln-plan-target"
+		if strings.HasPrefix(t.Op, "delete_") {
+			cls += " kiln-plan-target-destructive"
+		}
+		fmt.Fprintf(b, `<span class="%s">%s %s</span>`, cls, render.Escape(t.Op), render.Escape(t.Name))
+	}
+	b.WriteString(`</div>`)
+}
+
+func writePlanFooter(b *strings.Builder, p *journal.Plan, primary bool) {
+	if p.Approved {
 		b.WriteString(`<div class="kiln-plan-status kiln-plan-status-approved">✓ Approved</div>`)
-	case p.Rejected:
+		return
+	}
+	if p.Rejected {
 		b.WriteString(`<div class="kiln-plan-status kiln-plan-status-rejected">✕ Rejected`)
 		if p.RejectReason != "" {
 			b.WriteString(`: ` + render.Escape(p.RejectReason))
 		}
 		b.WriteString(`</div>`)
-	default:
-		// Approve / Reject / Modify. Modify pre-fills the input with
-		// a refinement prompt so the user has a one-click path to
-		// nudge the plan instead of binary accept/decline. The
-		// most recent unresolved plan ('primary') gets Y/N keyboard
-		// shortcuts on its Approve/Reject buttons + a kbd hint badge.
-		approveExtra := ""
-		rejectExtra := ""
-		modifyExtra := ""
-		approveLabel := "Approve"
-		rejectLabel := "Reject"
-		modifyLabel := "Modify…"
-		if primary {
-			approveExtra = ` data-hui-shortcut-click="y" aria-keyshortcuts="y"`
-			rejectExtra = ` data-hui-shortcut-click="n" aria-keyshortcuts="n"`
-			modifyExtra = ` data-hui-shortcut-click="m" aria-keyshortcuts="m"`
-			approveLabel = `Approve <kbd class="kiln-kbd">Y</kbd>`
-			rejectLabel = `Reject <kbd class="kiln-kbd">N</kbd>`
-			modifyLabel = `Modify… <kbd class="kiln-kbd">M</kbd>`
-		}
-		fmt.Fprintf(b,
-			`<div class="kiln-plan-actions">`+
-				`<button type="button" class="kiln-plan-btn kiln-plan-btn-approve" `+
-				`data-plan-action="approve" data-plan-id="%s" `+
-				`data-cui-rpc="/kiln/panel/approve_plan"  `+
-				`data-cui-rpc-body='%s'%s>%s</button>`+
-				`<button type="button" class="kiln-plan-btn kiln-plan-btn-reject" `+
-				`data-plan-action="reject" data-plan-id="%s" `+
-				`data-cui-rpc="/kiln/panel/reject_plan"  `+
-				`data-cui-rpc-body='%s'%s>%s</button>`+
-				`<button type="button" class="kiln-plan-btn kiln-plan-btn-modify" `+
-				`data-cui-fill-input=".kiln-input" `+
-				`data-cui-fill-text="Refine plan %s: "%s>%s</button>`+
-				`</div>`,
-			render.Escape(p.PlanID), attrJSON(map[string]string{"plan_id": p.PlanID}), approveExtra, approveLabel,
-			render.Escape(p.PlanID), attrJSON(map[string]string{"plan_id": p.PlanID}), rejectExtra, rejectLabel,
-			render.Escape(p.PlanID), modifyExtra, modifyLabel)
+		return
 	}
-	b.WriteString(`</li>`)
+	writePlanActions(b, p.PlanID, primary)
 }
 
-// --- RPC handlers ----------------------------------------------------
-
-// All RPC handlers return a small JSON ack. The actual log update flows
-// to the panel via the /state poll (a successful RPC triggers an
-// immediate re-fetch), that's the only path that should write to
-// chat_html.
+func writePlanActions(b *strings.Builder, planID string, primary bool) {
+	approveExtra, rejectExtra, modifyExtra := "", "", ""
+	approveLabel, rejectLabel, modifyLabel := "Approve", "Reject", "Modify…"
+	if primary {
+		approveExtra = ` data-hui-shortcut-click="y" aria-keyshortcuts="y"`
+		rejectExtra = ` data-hui-shortcut-click="n" aria-keyshortcuts="n"`
+		modifyExtra = ` data-hui-shortcut-click="m" aria-keyshortcuts="m"`
+		approveLabel = `Approve <kbd class="kiln-kbd">Y</kbd>`
+		rejectLabel = `Reject <kbd class="kiln-kbd">N</kbd>`
+		modifyLabel = `Modify… <kbd class="kiln-kbd">M</kbd>`
+	}
+	fmt.Fprintf(b,
+		`<div class="kiln-plan-actions">`+
+			`<button type="button" class="kiln-plan-btn kiln-plan-btn-approve" `+
+			`data-plan-action="approve" data-plan-id="%s" `+
+			`data-cui-rpc="/kiln/panel/approve_plan"  `+
+			`data-cui-rpc-body='%s'%s>%s</button>`+
+			`<button type="button" class="kiln-plan-btn kiln-plan-btn-reject" `+
+			`data-plan-action="reject" data-plan-id="%s" `+
+			`data-cui-rpc="/kiln/panel/reject_plan"  `+
+			`data-cui-rpc-body='%s'%s>%s</button>`+
+			`<button type="button" class="kiln-plan-btn kiln-plan-btn-modify" `+
+			`data-cui-fill-input=".kiln-input" `+
+			`data-cui-fill-text="Refine plan %s: "%s>%s</button>`+
+			`</div>`,
+		render.Escape(planID), attrJSON(map[string]string{"plan_id": planID}), approveExtra, approveLabel,
+		render.Escape(planID), attrJSON(map[string]string{"plan_id": planID}), rejectExtra, rejectLabel,
+		render.Escape(planID), modifyExtra, modifyLabel)
+}
 
 func (pe *panelEnv) serveSend(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -1031,8 +882,6 @@ func (pe *panelEnv) serveSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(body.Text) == "" {
-		// Don't 4xx on empty, that would surface as an RPC failure
-		// in the runtime. Silent ack: nothing to do, no journal write.
 		ack(w)
 		return
 	}
@@ -1082,17 +931,10 @@ func ack(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(`{"ok":true}`))
 }
 
-// --- helpers ---------------------------------------------------------
-
 func summarizeArgs(args map[string]any) string {
 	if len(args) == 0 {
 		return "{}"
 	}
-	// The preview renders journaled envelopes AND journaled world-edit
-	// payloads; both can carry credential-shaped values (set_app_config
-	// with a db_url/jwt_secret). Mask before previewing: the row must
-	// stay diagnosable (name, api_prefix visible) without quoting the
-	// credential's first bytes.
 	args = maskCredentialArgs(args)
 	if ent, ok := args["entity"].(map[string]any); ok {
 		name, _ := ent["name"].(string)
@@ -1119,7 +961,6 @@ func summarizeArgs(args map[string]any) string {
 		rows, _ := seed["rows"].([]any)
 		return "entity=" + entity + " rows=" + strconv.Itoa(len(rows))
 	}
-	// fallback: short JSON
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -1137,8 +978,6 @@ func summarizeWorldEdit(payload json.RawMessage) string {
 	if len(payload) == 0 {
 		return ""
 	}
-	// jsonexact: the fallback preview re-encodes the payload, and a plain
-	// decode printed 9007199254740993 as 9007199254740992.
 	var args map[string]any
 	if err := jsonexact.Unmarshal(payload, &args); err != nil {
 		return ""
@@ -1154,9 +993,6 @@ func stripPagePrefix(s string) string {
 	return rest
 }
 
-// splitPagePrefix peels the "[page=/foo] " context header that the
-// widget prepends so the panel can render the page as a chip alongside
-// the message text. Returns ("", s) when no prefix is present.
 func splitPagePrefix(s string) (page, rest string) {
 	if !strings.HasPrefix(s, "[page=") {
 		return "", s
@@ -1167,19 +1003,11 @@ func splitPagePrefix(s string) (page, rest string) {
 	}
 	body := s[len("[page="):end]
 	if i := strings.Index(body, " "); i >= 0 {
-		// "[page=/x ?q=1]". Drop the query suffix from the chip text.
 		body = body[:i]
 	}
 	return body, s[end+2:]
 }
 
-// attrJSON renders v as JSON for embedding in an HTML attribute.
-//
-// Hand-building the JSON and escaping the pieces cannot work: render.Escape
-// turns a `"` inside a value into &quot;, which the browser decodes
-// back to a bare quote INSIDE the JSON string, corrupting the document
-// the runtime then parses. Encoding first and escaping the whole
-// result round-trips exactly.
 func attrJSON(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {

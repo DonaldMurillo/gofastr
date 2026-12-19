@@ -1,0 +1,94 @@
+primitive: kiln.journal
+summary: Append-only JSONL and in-memory session event logs, entry payload types, and deterministic replay for Kiln sessions.
+code:
+  - kiln/journal/
+invariants:
+  - id: jsonl-refuses-symlinks-and-stays-owner-only
+    rule: OpenJSONL creates parent directories 0700 and journal files 0600 via fileperm.OpenOwnerOnly, and both OpenJSONL and ReadFile refuse symlinked leaf paths.
+    enforced_by:
+      - test: kiln/journal.TestOpenJournalRefusesSymlinkLeaf
+      - test: kiln/journal.TestJournalRestrictsSecretFile
+  - id: torn-tail-healed-on-open-untouched-by-readfile
+    rule: OpenJSONL truncates and fsyncs any unterminated trailing line before appending, while ReadFile reads complete lines without modifying the file.
+    enforced_by:
+      - test: kiln/journal.TestTornTailLosesOnlyInFlightEntry
+      - test: kiln/journal.TestReadFileLeavesTornTail
+  - id: append-enforces-scan-limit-and-undoes-failures
+    rule: JSONL.Append refuses entries over maxLineBytes before writing, truncates failed writes or fsyncs back to the prior offset, and marks the journal broken if truncation fails.
+    enforced_by:
+      - test: kiln/journal.TestAppendRejectsUnscannableLines
+      - test: kiln/journal.TestFailedAppendLeavesNoFragment
+      - test: kiln/journal.TestUncutFragmentRefusesAppends
+  - id: truncate-rewrites-atomically-and-checks-bounds
+    rule: TruncateAfter rejects out-of-range offsets, rewrites the prefix atomically via an owner-only temp file and rename, and reopens the original file if rename fails.
+    enforced_by:
+      - test: kiln/journal.TestTruncateBoundsRefused
+      - test: kiln/journal.TestTruncatePreservesPrefix
+      - test: kiln/journal.TestFailedTruncateLeavesJournalUsable
+      - test: kiln/journal.TestMemoryTruncateReleasesRemovedEntries
+  - id: entry-decode-keeps-big-integers-exact
+    rule: Entry.Decode unmarshals payloads with jsonexact.Unmarshal so integers past 2^53 are never rounded through float64.
+    enforced_by:
+      - test: kiln/journal.TestReplayKeepsBigIntegers
+  - id: memory-journal-isolates-payload-bytes
+    rule: Memory.Append and Memory.Read clone Entry.Payload slices so caller mutations cannot alter stored entries.
+    enforced_by:
+      - test: kiln/journal.TestMemoryJournalOwnsPayloads
+  - id: plan-gating-enforced-in-replay
+    rule: Destructive world edits require an approved, unrejected plan listing the exact target, spend each plan target once derived from the log, and never spend a plan when the target is absent.
+    enforced_by:
+      - test: kiln/journal.TestReplayRefusesUnauthorizedDelete
+      - test: kiln/journal.TestReplayRefusesUnapprovedPlan
+      - test: kiln/journal.TestReplayRefusesPlanTargetMismatch
+      - test: kiln/journal.TestReplayEnforcesPlanSingleUse
+      - test: kiln/journal.TestReplayRefusesEmptyPlanID
+      - test: kiln/journal.TestReplayGatesEveryDestructiveOp
+      - test: kiln/journal.TestFailedDeleteLeavesPlanUnspent
+      - test: kiln/journal.TestReplayPlanVerdictIsFinal
+  - id: replay-matches-live-world-validation
+    rule: applyWorldEdit rejects multi_tenant entities, unsupported actions, forbidden page styling/handler props, invalid scaffolds, invalid app configs, and entity-page or mux route collisions on both live apply and replay.
+    enforced_by:
+      - test: kiln/journal.TestReplayRefusesMultiTenantEntity
+      - test: kiln/journal.TestReplayRefusesStylingPropsInPages
+      - test: kiln/journal.TestReplayRefusesInvalidScaffold
+      - test: kiln/journal.TestReplayValidatesAppConfigLikeLive
+      - test: kiln/journal.TestReplayRefusesEntityPageCollision
+      - test: kiln/journal.TestReplayRefusesMuxCollisions
+      - test: kiln/journal.TestReplayRefusesDegeneratePageEdits
+  - id: optimistic-concurrency-on-live-patches
+    rule: Live OpUpdatePageElement enforces Prev.Version and Prev.Gen with PageConflictError and live OpSetAppConfig enforces Prev with ErrAppConfigChanged, while replay skips both so historical logs still load.
+    enforced_by:
+      - test: kiln/journal.TestStalePagePatchIsConflict
+      - test: kiln/journal.TestPatchAfterReaddIsConflict
+      - test: kiln/journal.TestRecordedPatchRaceReplays
+      - test: kiln/journal.TestStaleAppConfigIsConflict
+      - test: kiln/journal.TestAppConfigPrevComparesAsJSON
+  - id: deletes-cascade-seeds-and-hooks
+    rule: OpDeleteEntity removes the entity's seeds and hooks, and OpDeleteField and OpUpdateEntity prune dropped columns from seed rows and weights in the same edit.
+    enforced_by:
+      - test: kiln/journal.TestDeleteEntityDropsItsSeeds
+      - test: kiln/live.TestDropFieldStripsSeedRows
+decisions:
+  - id: derive-plan-consumption-from-log
+    date: 2026-12-19
+    status: accepted
+    decision: Session.Consumed is derived during Apply from journaled PlanID fields rather than tracked only in an in-memory map on the live tool layer.
+    rejected:
+      - option: Track consumed plan targets only in process memory on protocol.Tools.
+        why: Every server restart re-armed already-spent plan approvals on journal replay.
+    upholds: [plan-gating-enforced-in-replay]
+  - id: journal-full-post-patch-page-snapshot
+    date: 2026-12-19
+    status: accepted
+    decision: OpUpdatePageElement journals the complete post-patch Page snapshot rather than the patch operations so replay performs a deterministic swap with no patch logic.
+    rejected:
+      - option: Journal patch operations and re-execute patch semantics during replay.
+        why: Couples replay to protocol patch implementation and risks replay drift.
+  - id: cascade-delete-seeds-instead-of-refusing
+    date: 2026-12-19
+    status: accepted
+    decision: Deleting an entity or field prunes its dependent seeds and hooks in the same edit rather than refusing deletion while seeds exist.
+    rejected:
+      - option: Refuse entity or field deletion while seed rows reference them.
+        why: Because Kiln exposes no delete_seed tool, seeded entities and fields would become impossible to delete.
+    upholds: [deletes-cascade-seeds-and-hooks]
