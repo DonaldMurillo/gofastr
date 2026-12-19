@@ -343,8 +343,25 @@ func displayIsEmpty(d *fwentity.DisplayConfig) bool {
 }
 
 // PackEntityDeclFromCall rebuilds an EntityDeclaration from an app.Entity(name, config) call.
+// UnreadableError is a declaration pack cannot read in full: the entity
+// config itself, or a key in its Exposure. pack and --add stop on it;
+// generators that never use the key may read on without it.
+type UnreadableError struct {
+	Entity, Key string
+	Err         error
+}
+
+func (e *UnreadableError) Error() string {
+	return fmt.Sprintf("entity %q: %s: %v", e.Entity, e.Key, e.Err)
+}
+
+func (e *UnreadableError) Unwrap() error { return e.Err }
+
 func PackEntityDeclFromCall(call *ast.CallExpr) (framework.EntityDeclaration, error) {
 	decl := framework.EntityDeclaration{Name: AstString(call.Args[0])}
+	if _, err := keyedLiteralFields(call.Args[1]); err != nil {
+		return decl, &UnreadableError{Entity: decl.Name, Key: "config", Err: err}
+	}
 	_, builders := unwrapBuilderCalls(call.Args[1])
 	cfg := FieldVals(call.Args[1])
 	packEntityKeys(&decl, cfg)
@@ -356,14 +373,19 @@ func PackEntityDeclFromCall(call *ast.CallExpr) (framework.EntityDeclaration, er
 	}
 	packEntityExtras(&decl, cfg)
 	decl.Timestamps = packTimestamps(cfg, builders)
+	var unreadable error
 	if v, ok := cfg["Exposure"]; ok {
 		exposure, err := packExposureDecl(v)
 		if err != nil {
-			return decl, fmt.Errorf("entity %q: %w", decl.Name, err)
+			unreadable = &UnreadableError{Entity: decl.Name, Key: "Exposure", Err: err}
 		}
 		decl.Exposure = exposure
 	}
-	return packEntityLists(decl, cfg)
+	decl, err := packEntityLists(decl, cfg)
+	if err != nil {
+		return decl, err
+	}
+	return decl, unreadable
 }
 
 func packEntityKeys(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
@@ -471,6 +493,15 @@ func literalFields(e ast.Expr) (map[string]ast.Expr, error) {
 	if e == nil || isNilIdent(e) {
 		return map[string]ast.Expr{}, nil
 	}
+	if _, builders := unwrapBuilderCalls(e); len(builders) > 0 {
+		return nil, fmt.Errorf("pack cannot read what a method call sets here; write the value as a struct literal")
+	}
+	return keyedLiteralFields(e)
+}
+
+// keyedLiteralFields reads an inline struct literal, & and method calls
+// stripped, every field keyed.
+func keyedLiteralFields(e ast.Expr) (map[string]ast.Expr, error) {
 	inner, _ := unwrapBuilderCalls(e)
 	if ptr, ok := inner.(*ast.UnaryExpr); ok && ptr.Op == token.AND {
 		inner = ptr.X
@@ -485,6 +516,13 @@ func literalFields(e ast.Expr) (map[string]ast.Expr, error) {
 		}
 	}
 	return FieldVals(e), nil
+}
+
+// isPtrHelper reports whether fun is a helper known to return a pointer
+// to its argument unchanged: the generated boolPtr, or new.
+func isPtrHelper(fun ast.Expr) bool {
+	id, ok := fun.(*ast.Ident)
+	return ok && (id.Name == "boolPtr" || id.Name == "new")
 }
 
 func isIdent(e ast.Expr) bool {
@@ -515,8 +553,8 @@ func astCRUDFlag(e ast.Expr) (*bool, error) {
 		return nil, nil
 	}
 	call, ok := e.(*ast.CallExpr)
-	if !ok || len(call.Args) != 1 {
-		return nil, fmt.Errorf("pack reads only boolPtr(true) or boolPtr(false) here; write the value inline")
+	if !ok || len(call.Args) != 1 || !isPtrHelper(call.Fun) {
+		return nil, fmt.Errorf("pack reads only boolPtr(true|false) or new(true|false) here; write the value inline")
 	}
 	on, err := astLiteralFlag(call.Args[0])
 	if err != nil {
@@ -589,8 +627,7 @@ func packRowPredicates(v ast.Expr) ([]framework.RowPredicateDeclaration, error) 
 	if v == nil || isNilIdent(v) {
 		return nil, nil
 	}
-	inner, _ := unwrapBuilderCalls(v)
-	cl, ok := inner.(*ast.CompositeLit)
+	cl, ok := v.(*ast.CompositeLit)
 	if !ok {
 		return nil, fmt.Errorf("pack reads only an inline slice literal here; write the value inline")
 	}
