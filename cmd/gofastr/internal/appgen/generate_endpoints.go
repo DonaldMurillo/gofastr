@@ -94,7 +94,7 @@ func (p appEndpointsPlan) unchanged() bool {
 }
 
 func planAppEndpoints(dir string) (plan appEndpointsPlan, ok bool, err error) {
-	decls, err := PackReadEntities(dir)
+	decls, err := readEntitiesForCodegen(dir)
 	if err != nil {
 		return plan, false, fmt.Errorf("read entities: %w", err)
 	}
