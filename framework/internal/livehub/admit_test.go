@@ -504,27 +504,46 @@ func TestRecheckKeepsMembershipWhenAJoinFails(t *testing.T) {
 	}
 }
 
-// A gone answer clears even when the recheck's deadline ends as the join
-// returns it: a refusal is an answer.
-func TestRecheckClearsAGoneAnswerAtTheDeadline(t *testing.T) {
-	h := newTestHub(newMemStore())
-	var cancel atomic.Pointer[context.CancelFunc]
-	testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
-		if f := cancel.Load(); f != nil {
-			(*f)()
-			return "", sql.ErrNoRows
-		}
-		return "member", nil
-	})
-	ctx := asUser("u1")
-	s, mb, _ := admit(t, h, ctx, "project/1")
-	rctx, stop := context.WithCancel(ctx)
-	defer stop()
-	cancel.Store(&stop)
-	if !s.Recheck(rctx, nil, false) {
-		t.Fatal("a recheck whose join answered gone asked for a retry")
-	}
-	if got := mb.takeClears(); !slices.Equal(got, []string{"project/1"}) {
-		t.Fatalf("cleared %v, want project/1", got)
+// A refusal clears even when the recheck's deadline ends as the join
+// returns it, whether the join answers gone or Deny: a refusal is an
+// answer. An audience a join returns after the deadline is not trusted:
+// the membership stays as it was and the check asks for a retry.
+func TestRecheckClearsARefusalAtTheDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		aud      string
+		err      error
+		answered bool
+		cleared  []string
+	}{
+		{"gone", "", sql.ErrNoRows, true, []string{"project/1"}},
+		{"deny", Deny, nil, true, []string{"project/1"}},
+		{"late relabel", "editor", nil, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHub(newMemStore())
+			var cancel atomic.Pointer[context.CancelFunc]
+			testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
+				if f := cancel.Load(); f != nil {
+					(*f)()
+					return tc.aud, tc.err
+				}
+				return "member", nil
+			})
+			ctx := asUser("u1")
+			s, mb, _ := admit(t, h, ctx, "project/1")
+			rctx, stop := context.WithCancel(ctx)
+			defer stop()
+			cancel.Store(&stop)
+			if got := s.Recheck(rctx, nil, false); got != tc.answered {
+				t.Fatalf("Recheck answered = %v, want %v", got, tc.answered)
+			}
+			if got := mb.takeClears(); !slices.Equal(got, tc.cleared) {
+				t.Fatalf("cleared %v, want %v", got, tc.cleared)
+			}
+			if len(mb.takeChecks()) != 0 {
+				t.Fatal("a late answer asked the page to recheck")
+			}
+		})
 	}
 }

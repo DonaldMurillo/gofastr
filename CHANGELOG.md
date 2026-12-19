@@ -52,7 +52,8 @@ few lines, and link the PR or the docs page for the rest.
   fails, the page keeps what it shows and marks it stale: the region gets
   `data-cui-live-stale`, `window.__gofastr.liveStatus` names what is
   stale, and `gofastr:live-status` fires. The runtime draws nothing, and
-  the page refreshes on its own once the server answers.
+  the page refreshes on its own once the server answers. A refusal that
+  comes back just after the check's 2 second deadline still clears.
   See [Live data](framework/docs/content/live-data.md).
 - **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
   `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,

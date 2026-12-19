@@ -66,6 +66,7 @@ type liveCheck struct {
 	tick     bool          // only the periodic recheck or a reset asked: it spends the join budget
 	periodic bool          // it is the periodic check, whose end schedules the next
 	gated    bool          // a reset the budget put off sent its frame; work of its addresses goes ahead of this check (aheadOf)
+	retry    bool          // it carries a put-off check, so its answer ends the stale state
 }
 
 func (c *liveCheck) empty() bool {
@@ -87,6 +88,7 @@ func (c *liveCheck) merge(o *liveCheck) {
 	c.recheck = c.recheck || o.recheck
 	c.periodic = c.periodic || o.periodic
 	c.gated = c.gated || o.gated
+	c.retry = c.retry || o.retry
 }
 
 type mailbox struct {
@@ -540,7 +542,7 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 		return false, true
 	}
 	mb.moveLocked(c.covers, freeReviewed)
-	if len(mb.stale) > 0 && mb.deferred == nil {
+	if c.retry && len(mb.stale) > 0 && mb.deferred == nil {
 		mb.stale, mb.freshOwed = nil, true
 	}
 	if c.recheck {
@@ -554,7 +556,7 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 
 func (mb *mailbox) putOffLocked(c *liveCheck) {
 	if mb.deferred == nil {
-		mb.deferred = &liveCheck{tick: true}
+		mb.deferred = &liveCheck{tick: true, retry: true}
 	}
 	d := mb.deferred
 	d.merge(c)
@@ -566,9 +568,11 @@ func (mb *mailbox) putOffLocked(c *liveCheck) {
 			d.then = liveseam.ThenRecheck
 		}
 		mb.resetLocked()
-	case c.gated || !c.tick:
+	case c.gated || !d.tick:
 		// An explicit check is put off only when a join gave no answer, so
 		// what it reviewed, CheckEachChange work included, waits for one.
+		// A tick put off while such a check waits holds what it reviewed
+		// too: that can be the work the explicit check held.
 		mb.moveLocked(c.covers, holdReviewed)
 		mb.markStaleLocked(c)
 	default:
