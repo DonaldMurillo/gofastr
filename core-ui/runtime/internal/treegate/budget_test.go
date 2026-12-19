@@ -41,6 +41,12 @@ func TestRegisteredBehaviorSizeBudgets(t *testing.T) {
 	// outside core qualifies: it ships in a binary only when its
 	// package is imported, and on a page only when asked for.
 	behaviorOverrides := map[string]int{
+		// Live data is niche, and the owner said not to chase its bytes:
+		// telling the page what is stale (data-cui-live-stale,
+		// liveStatus, gofastr:live-status) took live from 2992 to about
+		// 3300. A separate module would lose a stale frame that came
+		// before it loaded (decision runtime.live/stale-signal-without-ui).
+		"core-ui/live/live.js": 3400,
 		// TestIslandToastReturnsFocus: focused-row detach observation and
 		// origin recovery share the toast lifecycle; a toast action
 		// refuses a non-string label or endpoint and copies only string

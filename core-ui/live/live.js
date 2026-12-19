@@ -33,6 +33,21 @@
   // does solo, set when each kind goes alone (the next is solo % 3).
   let pj = [], denied = new Set(), sk = new Set(), allR = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, solo = 0, runs = 0, setT = 0, setG = false, cg = 0, gen = 0;
 
+  // Staleness. st: the addresses the stream says wait for a check that got
+  // no answer; bad: regions whose last sync failed. A region in either
+  // carries data-cui-live-stale; NS.liveStatus mirrors the state, mutated
+  // in place, and gofastr:live-status fires on document when it changes.
+  // The page refreshes on its own once the server answers.
+  const ST = 'data-cui-live-stale', st = new Set(), bad = new Set();
+  let failing = false; // the last sync failed, regions or not
+  const LS = NS.liveStatus = { stale: false, addresses: [], syncFailing: false };
+  function mark() {
+    for (const el of bad) if (!el.isConnected) bad.delete(el);
+    for (const el of document.querySelectorAll(RG)) el.toggleAttribute(ST, bad.has(el) || chs(el).some((a) => st.has(a)));
+    const a = [...st].sort(), f = failing || bad.size > 0, was = JSON.stringify([LS.addresses, LS.syncFailing]);
+    Object.assign(LS, { stale: a.length > 0 || f, addresses: a, syncFailing: f });
+    if (JSON.stringify([a, f]) != was) document.dispatchEvent(new CustomEvent('gofastr:live-status', { detail: LS }));
+  }
   const chs = (el) => (el.getAttribute(CH) || '').split(' ').filter(Boolean);
   const enc = (a) => btoa(JSON.stringify(a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
@@ -182,7 +197,11 @@
       NS._liveV?.take(d, ok);
       await L.take?.(d, regs, (el) => ok() && chs(el).every(ok));
       retry = 0;
+      for (const el of regs.flat()) bad.delete(el);
+      failing = false;
     } catch {
+      for (const el of regs.flat()) bad.add(el);
+      failing = true;
       // What failed goes behind what waits of its kind, so one region,
       // value or record that keeps failing holds up none of the rest.
       for (const el of regs.flat()) dirty.add(el);
@@ -191,6 +210,7 @@
       need = true;
       retry = Math.min(1e4, retry * 2 || 250);
     } finally {
+      mark();
       busy = false;
       runs++;
       end = 2 * Date.now() - end;
@@ -230,6 +250,7 @@
   function clear(list) {
     cg++;
     for (const a of list) {
+      st.delete(a);
       denied.add(a);
       cut.set(a, cg);
       for (const el of document.querySelectorAll(RG + '[' + CH + '~="' + CSS.escape(a) + '"]')) { dirty.delete(el); L.empty?.(el); }
@@ -247,6 +268,7 @@
   function ready(m) {
     const a = here(), j = fit(a)[0], skip = a.filter((x) => !j.includes(x));
     gen++;
+    st.clear();
     sk = new Set([...(m.skipped || []), ...skip]);
     denied = new Set();
     clear(m.denied || []);
@@ -274,6 +296,9 @@
     if (m?.ready) ready(m);
     if (m?.b) batch(m.b);
     if (m?.r || m?.recheck) redo();
+    if (m?.stale) { st.clear(); for (const a of m.stale) st.add(a); }
+    if (m?.fresh) st.clear();
+    if (m?.clear || m?.ready || m?.stale || m?.fresh) mark();
     kick();
   }
 

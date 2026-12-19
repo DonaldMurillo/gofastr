@@ -6,6 +6,11 @@ docs:
   - framework/docs/content/reactivity.md
   - framework/docs/content/live-dashboards.md
 invariants:
+  - id: unanswered-check-says-stale
+    rule: A check put off with the work it reviewed held, because a join gave no answer, sends one {"stale":[...]} frame naming, sorted, every address still waiting, and another only when that set grows; once a check gets an answer with no put-off check left, or the last waiting address is cleared, it sends {"fresh":1}.
+    enforced_by:
+      - test: core-ui/island.TestMailboxStaleAndFreshFrames
+      - test: core-ui/island.TestMailboxUnansweredCheckHoldsWhatItReviewed
   - id: background-push-is-explicit
     rule: An Island keeps its data-island RPC identity without demanding SSE; WithPush adds data-cui-push to both rendering paths to opt into background delivery and is harmless on a nil island.
     enforced_by:

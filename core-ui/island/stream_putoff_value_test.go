@@ -54,7 +54,7 @@ func TestMailboxPutOffPatchGoesAsAQuietBump(t *testing.T) {
 	}
 	secretPatch(mb, "p4")
 	mb.checked(false)
-	if got := drained(); got != `live {"b":[{"k":"a","x":["p3","p4"],"r":[],"q":1}]}` {
+	if got := drained(); got != `live {"b":[{"k":"a","x":["p3","p4"],"r":[],"q":1}]}|live {"stale":["a","b"]}` {
 		t.Fatalf("drain across the retry and a second put-off = %s, want one quiet bump", got)
 	}
 	mb.Check([]string{"a"}, liveseam.ThenNothing)

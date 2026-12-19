@@ -48,6 +48,11 @@ few lines, and link the PR or the docs page for the rest.
   batch window. `App.Live().VersionColumn` versions an entity by an
   integer column, and `App.Live().Version(entity, row)` reads a version.
   Pages served behind `middleware.CSRF` carry a masked `csrf-token` meta.
+  When the server cannot answer a check of the viewer's access, or a sync
+  fails, the page keeps what it shows and marks it stale: the region gets
+  `data-cui-live-stale`, `window.__gofastr.liveStatus` names what is
+  stale, and `gofastr:live-status` fires. The runtime draws nothing, and
+  the page refreshes on its own once the server answers.
   See [Live data](framework/docs/content/live-data.md).
 - **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
   `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,

@@ -493,6 +493,31 @@ A stream also closes when the request's user or tenant is no longer the
 one it was admitted as, checked before every frame and every recheck. The
 page reconnects and joins again as the new one.
 
+### Knowing the page is stale
+
+The runtime tells the page when what it shows may be out of date, and
+draws nothing: each app shows it the way it wants. Two things make a
+part of the page stale:
+
+- The server holds the changes of an address because a check of the
+  viewer's access got no answer. The stream sends a stale frame naming
+  those addresses, and a fresh frame once a check answers or the
+  addresses are cleared.
+- A sync failed (an error status, a timeout or no network). The regions
+  it carried stay stale until a sync of them gets an answer.
+
+A stale region carries `data-cui-live-stale`. `window.__gofastr.liveStatus`
+holds `{stale, addresses, syncFailing}`, updated in place, and
+`gofastr:live-status` fires on `document` each time the addresses or
+`syncFailing` change, with that object as `detail`. The page refreshes on
+its own when the server answers, so the app only has to say so:
+
+```js
+document.addEventListener('gofastr:live-status', (e) => {
+  document.getElementById('stale-note').hidden = !e.detail.stale;
+});
+```
+
 ### Versions
 
 A record's version is `v` followed by its `updated_at` in Unix
@@ -549,6 +574,9 @@ show an older value for one sync.
    everything and rejoin what it was refused. Every ready frame, a
    rejoin's included, makes it re-read everything, empty what the ready
    denies at once, and drop any sync answer read before it.
+6. `{"stale":[...]}` names every address whose changes the server holds
+   because a check got no answer; `{"fresh":1}` says none waits any
+   more. A new stream starts fresh. See [Knowing the page is stale](#knowing-the-page-is-stale).
 
 ### Sync
 

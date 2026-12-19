@@ -53,16 +53,16 @@ func TestMailboxPutOffResetHoldsOnlyPatches(t *testing.T) {
 	bump(mb, "a", 1, "c2", "secret")
 	mb.checked(false)
 	got = strings.Join(eventsOf(mb.drain()), "|")
-	if got != `live {"b":[{"k":"a","x":["p2","c2"]}]}` {
-		t.Fatalf("drain after a second put-off = %s, want one bump naming no record and no patch data", got)
+	if got != `live {"b":[{"k":"a","x":["p2","c2"]}]}|live {"stale":["a"]}` {
+		t.Fatalf("drain after a second put-off = %s, want one bump naming no record and no patch data, then a stale frame", got)
 	}
 	mb.retryCheck()
 	if mb.startCheck() == nil {
 		t.Fatal("the retried check did not start")
 	}
 	mb.checked(true)
-	if got = strings.Join(eventsOf(mb.drain()), "|"); got != "" {
-		t.Fatalf("drain after the check ran = %s, want no second reset and nothing held", got)
+	if got = strings.Join(eventsOf(mb.drain()), "|"); got != `live {"fresh":1}` {
+		t.Fatalf("drain after the check ran = %s, want no second reset, nothing held and a fresh frame", got)
 	}
 }
 
@@ -244,16 +244,16 @@ func TestMailboxUnansweredCheckHoldsWhatItReviewed(t *testing.T) {
 		t.Fatalf("startCheck = %+v, want an explicit check", c)
 	}
 	mb.checked(false)
-	if got := strings.Join(eventsOf(mb.drain()), "|"); got != "" {
-		t.Fatalf("drain after an unanswered check = %s, want the reviewed patch held", got)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"stale":["a"]}` {
+		t.Fatalf("drain after an unanswered check = %s, want the reviewed patch held and a stale frame naming a", got)
 	}
 	mb.retryCheck()
 	if c := mb.startCheck(); c == nil || c.tick {
 		t.Fatalf("startCheck after the retry = %+v, want an explicit check outside the budget", c)
 	}
 	mb.checked(true)
-	if got := strings.Join(eventsOf(mb.drain()), "|"); !strings.Contains(got, `secret`) {
-		t.Fatalf("drain after the answered check = %s, want the patch released", got)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); !strings.Contains(got, `secret`) || !strings.HasSuffix(got, `live {"fresh":1}`) {
+		t.Fatalf("drain after the answered check = %s, want the patch released, then a fresh frame", got)
 	}
 }
 
@@ -300,5 +300,42 @@ func TestUnansweredCheckRetriesOutsideASpentBudget(t *testing.T) {
 	waitFor(t, 2*time.Second, "the held patch after the join answered", func() bool { return log.Has(`"secret"`) })
 	if _, budget := conn.counts(); budget != 0 {
 		t.Fatalf("the retry of an explicit check went through the spent budget %d times", budget)
+	}
+}
+
+// A check that gets no answer sends a stale frame naming the addresses
+// whose work waits, again only when that set grows; the page hears fresh
+// once a check gets an answer, or once every waiting address is cleared.
+func TestMailboxStaleAndFreshFrames(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a", "b"))
+	unanswered := func() string {
+		mb.startCheck()
+		mb.checked(false)
+		return strings.Join(eventsOf(mb.drain()), "|")
+	}
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	if got := unanswered(); got != `live {"stale":["a"]}` {
+		t.Fatalf("drain after an unanswered check of a = %s, want a stale frame naming a", got)
+	}
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	if got := unanswered(); got != "" {
+		t.Fatalf("drain after a second unanswered check of a = %s, want no repeated stale frame", got)
+	}
+	mb.retryCheck() // the retry checks every address
+	if got := unanswered(); got != `live {"stale":["a","b"]}` {
+		t.Fatalf("drain after an unanswered retry = %s, want a stale frame naming a and b", got)
+	}
+	mb.retryCheck()
+	mb.startCheck()
+	mb.checked(true)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"fresh":1}` {
+		t.Fatalf("drain after an answered retry = %s, want fresh", got)
+	}
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	unanswered()
+	mb.Clear([]string{"a"})
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"clear":["a"]}|live {"fresh":1}` {
+		t.Fatalf("drain after the stale a is cleared = %s, want the clear, then fresh", got)
 	}
 }
