@@ -356,3 +356,32 @@ decisions:
 		t.Fatalf("DiffRules deleted northstar:\ngot  %+v\nwant %+v", gotDeleted, wantDeleted)
 	}
 }
+
+func TestDiffRulesFlagsTierRise(t *testing.T) {
+	before := []byte(`primitive: sample
+summary: Sample.
+code:
+  - sample/
+invariants:
+  - id: rule-a
+    rule: Always holds.
+    enforced_by:
+      - test: sample.TestA
+`)
+	after := []byte(`primitive: sample
+summary: Sample.
+code:
+  - sample/
+invariants:
+  - id: rule-a
+    rule: Always holds.
+    enforced_by:
+      - test: sample.TestA
+      - exhaustive: sample.TestAllA
+`)
+	got := DiffRules("primitives/sample/primitive.yml", before, after)
+	want := []RuleEdit{{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "rule-a", Change: "edited"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("DiffRules tier rise:\ngot  %+v\nwant %+v", got, want)
+	}
+}

@@ -1840,7 +1840,6 @@
 64 framework/crud/query_read_parity_security_test.go TestReadQueryParity
 24 framework/crud/query_reserved_names_test.go TestReservedNamesMCPListTool
 18 framework/crud/query_undecodable_security_test.go TestListRefusesUndecodableQuery
-25 framework/crud/read_scope.go (*CrudHandler).readScopeAllowsRecord
 22 framework/crud/read_scope_security_test.go TestReadScope_EveryOperatorFiltersRealRows
 30 framework/crud/readhook_parity_security_test.go TestReadHookParityCrud
 21 framework/crud/readhook_parity_security_test.go parityCrud

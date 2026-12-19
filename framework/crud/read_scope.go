@@ -2,10 +2,11 @@ package crud
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,23 +46,36 @@ func readScopeFilters(ctx context.Context, ent *entity.Entity) []filter.ParsedFi
 	}
 	var out []filter.ParsedFilter
 	for pi, p := range rs.Filter {
-		ft := types[p.Field]
-		switch p.Op {
-		case "", "eq":
-			out = append(out, filter.ParsedFilter{Field: p.Field, Op: filter.OpEq, Value: p.Value}.Coerced(ft))
-		case "neq":
-			out = append(out, filter.ParsedFilter{Field: p.Field, Op: readOpNeq, Value: p.Value}.Coerced(ft))
-		case "in":
-			for _, v := range p.Values {
-				out = append(out, filter.ParsedFilter{Field: p.Field, Op: filter.OpIn, Value: v}.Coerced(ft).InList("scope."+strconv.Itoa(pi)))
-			}
-		case "not_in":
-			for _, v := range p.Values {
-				out = append(out, filter.ParsedFilter{Field: p.Field, Op: readOpNotIn, Value: v}.Coerced(ft))
-			}
-		}
+		out = appendReadScopePredicate(out, pi, p, types[p.Field])
 	}
 	return out
+}
+
+func appendReadScopePredicate(out []filter.ParsedFilter, pi int, p entity.RowPredicate, ft schema.FieldType) []filter.ParsedFilter {
+	switch p.Op {
+	case "", "eq":
+		return append(out, filter.ParsedFilter{Field: p.Field, Op: filter.OpEq, Value: p.Value}.Coerced(ft))
+	case "neq":
+		return append(out, filter.ParsedFilter{Field: p.Field, Op: readOpNeq, Value: p.Value}.Coerced(ft))
+	case "in":
+		if len(p.Values) == 0 {
+			return append(out, filter.ParsedFilter{Field: p.Field, Op: readOpFailClosed})
+		}
+		for _, v := range p.Values {
+			out = append(out, filter.ParsedFilter{Field: p.Field, Op: filter.OpIn, Value: v}.Coerced(ft).InList("scope."+strconv.Itoa(pi)))
+		}
+		return out
+	case "not_in":
+		if len(p.Values) == 0 {
+			return append(out, filter.ParsedFilter{Field: p.Field, Op: readOpFailClosed})
+		}
+		for _, v := range p.Values {
+			out = append(out, filter.ParsedFilter{Field: p.Field, Op: readOpNotIn, Value: v}.Coerced(ft))
+		}
+		return out
+	default:
+		return append(out, filter.ParsedFilter{Field: p.Field, Op: readOpFailClosed})
+	}
 }
 
 func readScopeUnrestricted(ctx context.Context, ent *entity.Entity) bool {
@@ -170,50 +184,69 @@ func (ch *CrudHandler) readScopeAllowsRecord(record any) bool {
 		types[f.Name] = f.Type
 	}
 	for _, p := range rs.Filter {
-		ft := types[p.Field]
-		v, found := row[p.Field]
-		if !found {
-			v, found = row[ch.convertKey(p.Field)]
-		}
-		if !found {
+		v, ok := ch.readScopeRowValue(row, p.Field)
+		if !ok || v == nil {
 			return false
 		}
-		if v == nil {
-			return false
-		}
-		got := scopeText(ft, v)
-		in := func() bool {
-			return slices.ContainsFunc(p.Values, func(s string) bool { return scopeText(ft, s) == got })
-		}
-		switch p.Op {
-		case "", "eq":
-			if got != scopeText(ft, p.Value) {
-				return false
-			}
-		case "neq":
-			if got == scopeText(ft, p.Value) {
-				return false
-			}
-		case "in":
-			if !in() {
-				return false
-			}
-		case "not_in":
-			if in() {
-				return false
-			}
-		default:
+		got, ok := scopeText(types[p.Field], v)
+		if !ok || !readScopePredicateMatches(types[p.Field], got, p) {
 			return false
 		}
 	}
 	return true
 }
 
+func (ch *CrudHandler) readScopeRowValue(row map[string]any, field string) (any, bool) {
+	if v, ok := row[field]; ok {
+		return v, true
+	}
+	v, ok := row[ch.convertKey(field)]
+	return v, ok
+}
+
+func readScopePredicateMatches(ft schema.FieldType, got string, p entity.RowPredicate) bool {
+	switch p.Op {
+	case "", "eq":
+		want, ok := scopeText(ft, p.Value)
+		return ok && got == want
+	case "neq":
+		want, ok := scopeText(ft, p.Value)
+		return ok && got != want
+	case "in":
+		matched, ok := scopeTextIn(ft, got, p.Values)
+		return ok && matched
+	case "not_in":
+		matched, ok := scopeTextIn(ft, got, p.Values)
+		return ok && !matched
+	default:
+		return false
+	}
+}
+
+func scopeTextIn(ft schema.FieldType, got string, values []string) (matched, ok bool) {
+	if len(values) == 0 {
+		return false, false
+	}
+	for _, s := range values {
+		want, valid := scopeText(ft, s)
+		if !valid {
+			return false, false
+		}
+		if want == got {
+			matched = true
+		}
+	}
+	return matched, true
+}
+
 // scopeText spells v the way readScopeAllowsRecord compares it.
-func scopeText(ft schema.FieldType, v any) string {
+func scopeText(ft schema.FieldType, v any) (string, bool) {
+	if n, ok := v.(json.Number); ok {
+		v = string(n)
+	}
 	if ft == schema.Decimal {
 		if r, ok := decimalRat(v); ok {
-			return "\x00" + r.RatString()
+			return "\x00" + r.RatString(), true
 		}
 	}
 	if s, ok := v.(string); ok {
@@ -222,22 +255,40 @@ func scopeText(ft schema.FieldType, v any) string {
 	switch x := v.(type) {
 	case time.Time:
 		if ft == schema.Timestamp {
-			return schema.FormatTimestamp(x)
+			return schema.FormatTimestamp(x), true
 		}
 	case int64:
 		if ft == schema.Bool {
-			return strconv.FormatBool(x != 0)
+			return strconv.FormatBool(x != 0), true
 		}
 	case float64:
-		if ft == schema.Bool {
-			return strconv.FormatBool(x != 0)
-		}
+		return scopeFloatText(ft, x)
 	}
-	return fmt.Sprint(v)
+	return fmt.Sprint(v), true
+}
+
+func scopeFloatText(ft schema.FieldType, x float64) (string, bool) {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return "", false
+	}
+	if ft == schema.Bool {
+		return strconv.FormatBool(x != 0), true
+	}
+	if ft == schema.Int {
+		if math.Abs(x) < 1<<53 {
+			if r := new(big.Rat).SetFloat64(x); r != nil && r.IsInt() {
+				return r.Num().String(), true
+			}
+		}
+		return "", false
+	}
+	return fmt.Sprint(x), true
 }
 
 func decimalRat(v any) (*big.Rat, bool) {
 	switch x := v.(type) {
+	case json.Number:
+		return decimalRat(string(x))
 	case string:
 		if _, err := filter.CoerceValue("", schema.Decimal, x); err != nil {
 			return nil, false

@@ -407,7 +407,8 @@ fuzz:
 		"framework/pagination FuzzDecodeMultiCursor" \
 		"framework/dsl FuzzParseDSL" \
 		"core/markdown FuzzRenderHTML" \
-		"framework/filter FuzzParseFilters"; do \
+		"framework/filter FuzzParseFilters" \
+		"framework/crud FuzzReadScopeSQLMatchesEvents"; do \
 		set -- $$t; \
 		echo "  → fuzzing $$2 ($$1) for $(FUZZTIME)"; \
 		go test ./$$1/ -run='^$$' -fuzz="^$$2$$" -fuzztime=$(FUZZTIME) \
