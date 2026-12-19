@@ -25,6 +25,7 @@ invariants:
       - test: framework/crud.TestReadScope_EagerLoadHidesScopedRows
       - test: framework/crud.TestReadScope_InProcessAPIScopes
       - test: framework/crud.TestReadScope_TypedQueryScopes
+      - analyzer: readscopebuilder
     judge: Does this change build or render a ReadScope predicate anywhere other than readScopeFilters and renderReadScope?
     applies:
       - framework/crud/eager.go
@@ -46,6 +47,7 @@ invariants:
       - test: framework/crud.TestAnonymousCreateRejectedByDefault
       - test: framework/crud.TestAnonymousListRejectedByDefault
       - test: framework/crud.TestEventStream_EntityWithoutOwnerFieldStillRejectsAnonymous
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
   - id: per-user-entity-is-scoped
     rule: An entity holding per-user data that auto-CRUD exposes sets Scope.OwnerField.
     enforced_by:
@@ -64,6 +66,7 @@ invariants:
       - test: framework/crud.TestRequireReadRefusesAsListRoute
       - test: framework/crud.TestWriteGatesRequireScope
       - test: framework/crud.TestAnonymousListRejectedByDefault
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
   - id: write-read-back-hidden-by-scope
     rule: A write whose resulting row the caller's ReadScope would hide answers with the primary key only, and the write stands.
     enforced_by:
@@ -75,20 +78,24 @@ invariants:
     enforced_by:
       - test: framework/crud.TestBlankWriteRefused
       - test: framework/crud.TestElevationLiftsBlankWrite
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
   - id: gates-ignore-cross-owner-marker
     rule: The routes' owner gate and the Can*Scoped predicates do not honour owner.AllowCrossOwner; only the in-process requireOwnerContext does.
     enforced_by:
       - test: framework/crud.TestCanReadScoped_IgnoresCrossOwnerMarker
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
   - id: gate-order
     rule: scopeGate answers owner, tenant, the baseline session and then the permission, so a caller with no owner on an owner-scoped, Access-gated entity gets 401, not 403.
     enforced_by:
       - test: framework/crud.TestScopeGateOrderOwnerBeforePermission
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
   - id: missing-owner-or-tenant-is-401
     rule: A request with no owner on an OwnerField entity, or no tenant and no cross-tenant grant on a MultiTenant entity, is refused 401 by the routes and false by the Can*Scoped predicates.
     enforced_by:
       - test: framework/crud.TestOwnerScope_AnonymousListIsRejected
       - test: framework/crud.TestOwnerScope_AnonymousCreateIsRejected
       - test: framework/crud.TestCanReadScopedRefusesMissingTenant
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
   - id: in-process-scope-fails-closed
     rule: An in-process call on an OwnerField entity with no owner (and no AllowCrossOwner), or on a MultiTenant entity with no tenant, errors instead of running unscoped.
     enforced_by:
@@ -96,6 +103,7 @@ invariants:
       - test: framework/crud.TestUpsert_AnonymousCallerRejectedOnOwnerScopedEntity
       - test: framework/crud.TestCrud_MissingTenantContextRejects
       - test: framework/crud.TestTypedQuery_FindFailsClosedNoTenant
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
   - id: decider-asked-per-record
     rule: The record-level gates ask a Decider about the record id, the batch update and delete routes ask it about every item, and CanReadScoped asks about the collection only.
     enforced_by:
@@ -132,6 +140,7 @@ invariants:
       - test: framework/crud.TestCrossOwnerReadHonorsDecider
       - test: framework/crud.TestElevationKeepsOwnerScope
       - test: framework/crud.TestBrokeredCallKeepsOwnerScope
+      - exhaustive: framework/crud.TestExhaustiveCrossOwnerRead
   - id: elevation-lifts-access-only
     rule: WithElevation lifts the Exposure.Access checks of the entities it names and nothing else; a Decider's deny still refuses, lifecycle hooks run without it, and a later call replaces the set.
     enforced_by:
@@ -140,6 +149,7 @@ invariants:
       - test: framework/crud.TestElevationKeepsDeciderDeny
       - test: framework/crud.TestElevationSkipsHooks
       - test: framework/crud.TestElevationReplacesItsSet
+      - exhaustive: framework/crud.TestExhaustiveScopeGatePostures
   - id: read-scope-lift
     rule: A ReadScope with Unrestricted set is lifted only for a caller the Decider-aware access check grants; with Unrestricted empty any signed-in caller lifts it and an anonymous caller is filtered.
     enforced_by:
@@ -152,12 +162,16 @@ invariants:
       - test: framework/crud.TestReadScopeTwoInPredicatesStayApart
       - test: framework/crud.TestRenderReadScopeUnsafeIdentifierMatchesNothing
       - test: framework/crud.TestReadScopeNilExposure
+      - property: framework/crud.TestPropertyReadScopeSQLMatchesEvents
+      - property: framework/crud.FuzzReadScopeSQLMatchesEvents
   - id: events-read-scope-fails-closed
     rule: The _events read-scope evaluator excludes a record it cannot evaluate (not a map, a missing column, an unknown operator) and a NULL value under every operator, finds a column under its wire key, and compares values as the SQL side binds them.
     enforced_by:
       - test: framework/crud.TestReadScopeAllowsRecordEveryBranch
       - test: framework/crud.TestReadScopeAllowsRecordFindsTheWireKey
       - test: framework/crud.TestReadScopeAllowsRecordComparesTyped
+      - property: framework/crud.TestPropertyReadScopeSQLMatchesEvents
+      - property: framework/crud.FuzzReadScopeSQLMatchesEvents
   - id: before-hook-check-fails-closed
     rule: The Before-hook visibility check reads a row as hidden when its key does not fit, the table or key is unsafe, the query fails, or a hook errors.
     enforced_by:

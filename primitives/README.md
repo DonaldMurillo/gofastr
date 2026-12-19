@@ -22,6 +22,7 @@ go run ./cmd/primitives for <path>...    # what governs these files
 go run ./cmd/primitives show <id>        # one north star or primitive's details and its children
 go run ./cmd/primitives check [--staged] # lint, gen --check (exit 1 on failure), and advisory review packet (rule edits, twins, docs, on_change, judged, north stars)
 go run ./cmd/primitives prove            # break the guards your change touched against their named tests
+go run ./cmd/primitives assurance [id]   # verification tier breakdown (formal, property, example, judged)
 ```
 
 ## Enforcement across harnesses
@@ -132,7 +133,7 @@ invariants:
   - id: match-by-primary-key
     rule: One present-tense sentence that is either true or false of the code.
     enforced_by:
-      # <package dir>.<TestName>
+      # <package dir>.<TestName> (example test; also supports property, exhaustive, model)
       - test: framework/crud.TestEagerLoadScrubsSoftDeleteAndHidden
       # A registered internal/analyzers package.
       - analyzer: mapwriter
@@ -247,9 +248,9 @@ in `.claude/settings.json`).
   `parity` test that does not exist, or one listed twice. Lint checks that
   a parity test exists, not that it runs every site; that is a reviewer's
   question.
-- An `enforced_by` or `parity` test that does not exist or whose package
+- An `enforced_by` (`test`, `property`, `exhaustive`, `model`) or `parity` test that does not exist or whose package
   directory is not a plain path (a glob, or one that `path.Clean` would
-  change). Test files starting with a dot or underscore do not count, because
+  change). `property` accepts `Test*` or `Fuzz*` top-level functions; `test`, `exhaustive`, `model`, and `parity` accept `Test*` only. Test files starting with a dot or underscore do not count, because
   Go always ignores them. OS-specific and build-tagged test files still count
   so lint can validate references for other platforms and opt-in test runs.
 - An analyzer that is not registered or a contract rule that is not in
