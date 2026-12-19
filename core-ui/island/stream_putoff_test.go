@@ -427,3 +427,26 @@ func TestMailboxStaleAddressSendsNoPatchData(t *testing.T) {
 		t.Fatalf("drain of a patch after the answered retry = %s, want its data", got)
 	}
 }
+
+// A periodic check whose join gave no answer asks for an explicit check of
+// that address while it runs. From then on the address's work waits for
+// that check: a value patch is held, and when the explicit check gets no
+// answer either, the address is stale and the patch stays held.
+func TestMailboxUnansweredTickHoldsThroughItsExplicitCheck(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a"))
+	mb.tickCheck()
+	if c := mb.startCheck(); c == nil || !c.tick {
+		t.Fatalf("startCheck = %+v, want the periodic check", c)
+	}
+	mb.Check([]string{"a"}, liveseam.ThenNothing) // the hub, inside Recheck
+	mb.checked(true)
+	secretPatch(mb, "c1")
+	if c := mb.startCheck(); c == nil || c.tick || !c.covers("a") {
+		t.Fatalf("startCheck = %+v, want the explicit check of a", c)
+	}
+	mb.checked(false)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); strings.Contains(got, "secret") || got != `live {"stale":["a"]}` {
+		t.Fatalf("drain after the explicit check got no answer = %s, want the patch held and a stale", got)
+	}
+}

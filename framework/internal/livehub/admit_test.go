@@ -547,3 +547,35 @@ func TestRecheckClearsARefusalAtTheDeadline(t *testing.T) {
 		})
 	}
 }
+
+// A periodic check whose joins run and give no answer asks the stream for
+// an explicit check of just those addresses, which holds their work and
+// strips their data until one answers. The periodic check itself counts
+// as done, so it is not retried as well. A periodic check the budget put
+// off ran no join and asks for nothing.
+func TestUnansweredTickAsksForAnExplicitCheck(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var down atomic.Bool
+	testChannel(h, "project/{id}", func(_ context.Context, p map[string]string) (string, error) {
+		if down.Load() && p["id"] == "1" {
+			return "", errors.New("database is down")
+		}
+		return "member", nil
+	})
+	s, mb, _ := admit(t, h, asUser("u1"), "project/1", "project/2")
+	mb.takeChecks()
+	down.Store(true)
+	if !s.Recheck(asUser("u1"), nil, true) {
+		t.Fatal("a periodic check that asked for an explicit check also asked for its own retry")
+	}
+	got := mb.takeChecks()
+	if len(got) != 1 || !slices.Equal(got[0].addrs, []string{"project/1"}) || got[0].then != liveseam.ThenNothing {
+		t.Fatalf("checks %+v, want one explicit check of project/1", got)
+	}
+	if s.Recheck(asUser("u1"), nil, false) {
+		t.Fatal("an explicit check whose join failed did not ask for a retry")
+	}
+	if got := mb.takeChecks(); len(got) != 0 {
+		t.Fatalf("an explicit check asked for %+v, want nothing more", got)
+	}
+}

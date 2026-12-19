@@ -485,7 +485,10 @@ error, other than not found, 401 or 403, or one the deadline cuts off,
 leaves the address as it was, and so does an audience a join returns
 after the deadline, and the stream runs the check again about
 5 seconds later. Bumps a `CheckEachChange` channel held for that check
-stay held until a check gets an answer. A sync whose join fails the same
+stay held until a check gets an answer. The periodic check works the
+same way: when its joins get no answer, the stream checks those
+addresses again at once, and holds their changes if that check gets no
+answer either. A sync whose join fails the same
 way, a nested region's join included, answers 500, and the page retries it without emptying anything. The
 page keeps what it shows, stale until the database answers, and a viewer
 whose access went away during the outage loses it on the first check
