@@ -130,9 +130,9 @@ func TestAgentsMDNamesRealRules(t *testing.T) {
 	}
 }
 
-// sweptTrees are the trees PLAN.md steps 2 and 4 cover: every non-test Go
+// sweptTrees are the trees PLAN.md steps 2 and 4 cover (plus kiln): every non-test Go
 // file under one has an owner (app/every-file-has-an-owner).
-var sweptTrees = []string{"framework", "core", "core-ui", "battery", "cmd", "internal"}
+var sweptTrees = []string{"framework", "core", "core-ui", "battery", "cmd", "internal", "kiln"}
 
 //gofastr:test-reads primitives/ *.go
 func TestCoveredPackagesHaveNoUnownedFile(t *testing.T) {
@@ -297,14 +297,14 @@ var (
 func TestCommentRatioStaysUnderCeiling(t *testing.T) {
 	root := filepath.Join("..", "..")
 	ceilings := []commentCeiling{
-		{dir: ".", codeBps: 576, testBps: 1134},
+		{dir: ".", codeBps: 530, testBps: 1134},
 		{dir: "core", codeBps: 611, testBps: 1125},
 		{dir: "core-ui", codeBps: 533, testBps: 1433},
 		{dir: "framework", codeBps: 579, testBps: 1137},
 		{dir: "battery", codeBps: 542, testBps: 1045},
 		{dir: "cmd", codeBps: 272, testBps: 984},
 		{dir: "internal", codeBps: 385, testBps: 947},
-		{dir: "kiln", codeBps: 1890, testBps: 1295},
+		{dir: "kiln", codeBps: 265, testBps: 1295},
 		{dir: "examples", codeBps: 950, testBps: 1322},
 	}
 	for _, c := range ceilings {
@@ -396,8 +396,8 @@ func scanGoFileComments(t *testing.T, path string) (comments, total int, generat
 }
 
 const (
-	nonWebsiteMarkdownCeiling = 84
-	docsDirMarkdownCeiling    = 9
+	nonWebsiteMarkdownCeiling = 81
+	docsDirMarkdownCeiling    = 8
 )
 
 //gofastr:test-reads *.md

@@ -67,6 +67,11 @@ invariants:
     rule: When the app seeds an admin and .env holds no ADMIN_SEED_PASSWORD, pack says the packed spec seeds no admin before the check names app.go and main.go.
     enforced_by:
       - test: cmd/gofastr/internal/packcmd.TestPackNamesMissingSeedPassword
+  - id: pack-preserves-multi-word-form-fields
+    rule: Scoped form control IDs preserve declared multi-word YAML field names when gofastr pack recovers generated create forms.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestPackFormKeepsMultiWordFields
+      - test: cmd/gofastr/internal/packcmd.TestEntityFormControlFieldIDs
 decisions:
   - id: pack-is-best-effort
     date: 2026-11-28

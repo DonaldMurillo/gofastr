@@ -1,0 +1,30 @@
+primitive: kiln.effect
+summary: Declarative action dispatcher and JSON response writer for Kiln hooks and custom routes.
+code:
+  - kiln/effect/
+  - kiln/internal/responsestatus/
+invariants:
+  - id: closed-action-kind-dispatch
+    rule: Run dispatches only the closed set of declared side-effect action kinds and rejects unknown kinds with an error.
+    enforced_by:
+      - test: kiln/effect.TestUnknownActionKindRefused
+      - test: kiln/effect.TestSurfaceKindsMatchDispatch
+  - id: hook-condition-errors-fail-loud
+    rule: RunHook returns any expression error from evaluating a hook condition rather than treating the condition as false.
+    enforced_by:
+      - test: kiln/effect.TestRunHookHostileConditionFailsLoud
+  - id: set-field-confined-to-entity-map
+    rule: runSetField mutates only when Scope.Entity is a map[string]any and errors on any other entity type.
+    enforced_by:
+      - test: kiln/effect.TestSetFieldConfinedToEntityMap
+  - id: response-status-validated-at-resolve-and-write
+    rule: Both Resolve and Response.WriteTo reject out-of-range HTTP status codes via responsestatus.Valid before WriteHeader can panic or emit an implicit 200.
+    enforced_by:
+      - test: kiln/effect.TestOutOfRangeStatusRejected
+      - test: kiln/effect.TestInformationalStatusRejected
+      - test: kiln/effect.TestWriteToRejectsOutOfRangeStatus
+  - id: marshal-before-writing-headers
+    rule: Response.WriteTo marshals JSON before writing headers or status so encode errors leave the response uncommitted, and omits bodies on 204, 205, and 304 responses.
+    enforced_by:
+      - test: kiln/effect.TestResponseEncodeErrorLeavesStatusUncommitted
+      - test: kiln/effect.TestResponseNoContentWritesNoBody

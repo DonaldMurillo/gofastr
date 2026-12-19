@@ -1,0 +1,34 @@
+primitive: kiln.agent
+summary: Transport-agnostic LLM tool-use loop, layered prompt assembly, semantic context retrieval hook, and MCP server adapter over protocol.Tools.
+code:
+  - kiln/agent/
+invariants:
+  - id: cancelled-loop-runs-no-tools-and-balances-history
+    rule: Loop.Run checks ctx.Err before streaming, after streaming, and before each tool call so a cancelled run journals no post-cancel text, executes no remaining tools, and appends synthetic cancelled tool results.
+    enforced_by:
+      - test: kiln/agent.TestLoopCancelledTurnRunsNoTools
+      - test: kiln/agent.TestLoopCancelStopsRemainingCalls
+  - id: project-slab-filters-control-and-line-break-runes
+    rule: BuildProjectSlab omits any journal-derived app name, entity name, page path, or entry ID containing C0 controls, DEL, or Unicode line/paragraph separators.
+    enforced_by:
+      - test: kiln/agent.TestProjectSlabResistsJournalInject
+  - id: semantic-context-sanitizes-headings-and-fences-chunks
+    rule: NewSemanticContextHook truncates Source and DocID headings at the first unsafe rune via slabLine and wraps chunk bodies in a backtick fence longer than any backtick run in the chunk.
+    enforced_by:
+      - test: kiln/agent.TestSemanticHookSourceSlotInject
+      - test: kiln/agent.TestSemanticHookFenceHoldsChunk
+  - id: mcp-registers-every-tool-with-annotations
+    rule: mcp.Register exposes every protocol.List tool through agent.Dispatch with matching read-only, destructive, idempotent, and closed-world annotations.
+    enforced_by:
+      - test: kiln/agent/mcp.TestRegisterAllTools
+      - test: kiln/agent/mcp.TestSameDispatchAsNative
+      - test: kiln/agent/mcp.TestEveryToolCarriesListingHints
+decisions:
+  - id: omit-hostile-slab-identifiers
+    date: 2026-12-19
+    status: accepted
+    decision: BuildProjectSlab omits journal-derived identifiers containing line breaks or control characters rather than flattening them, whereas NewSemanticContextHook keeps the clean single-line prefix via slabLine.
+    rejected:
+      - option: Flatten newlines to spaces in BuildProjectSlab.
+        why: Flattening still allows hostile directive text from a crafted journal to land in the system prompt.
+    upholds: [project-slab-filters-control-and-line-break-runes]

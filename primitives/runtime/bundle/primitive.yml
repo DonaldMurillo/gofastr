@@ -5,7 +5,6 @@ code:
   - core-ui/runtime/doc.go
   - core-ui/runtime/markup.go
 docs:
-  - core-ui/ARCHITECTURE.md
   - framework/docs/content/runtime-contract.md
   - framework/docs/content/runtime-minification.md
 on_change:

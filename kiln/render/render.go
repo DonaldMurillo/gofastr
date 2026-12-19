@@ -23,14 +23,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// Apply registers every world surface onto app: entities (with CRUD),
-// pages, custom routes, hooks, seeds, and middleware. Hooks and routes
-// carry declarative actions that effect evaluates; entity endpoints carry
-// actions too, but rendering a custom entity endpoint needs run-then-
-// respond semantics plus entity-row scope binding that kiln/effect does
-// not provide, so applyEntities screams (slog.Warn) per dropped endpoint
-// rather than mounting a handler that would 500. Those endpoints still
-// graduate to owned-Go handler stubs via freeze.
+// Apply registers all world surfaces (config, entities, middleware, hooks, routes, and pages) onto app.
 func Apply(app *framework.App, w *world.World) error {
 	if app == nil {
 		return fmt.Errorf("kiln/render: nil app")
@@ -71,7 +64,7 @@ func applyHooks(app *framework.App, w *world.World) error {
 		if !ok {
 			return fmt.Errorf("hook %q: unknown hook event %q", h.ID, h.When)
 		}
-		hk := h // capture
+		hk := h
 		app.HookRegistry(h.Entity).RegisterHook(hookType, func(ctx context.Context, data any) error {
 			return effect.RunHook(ctx, hk, effect.Scope{Entity: data})
 		})
@@ -118,7 +111,7 @@ func applyRoutes(app *framework.App, w *world.World) error {
 		if r == nil || r.Method == "" || r.Path == "" {
 			continue
 		}
-		rt := r // capture
+		rt := r
 		app.Router().Handle(rt.Method, rt.Path, http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 			scope := effect.Scope{
 				Ctx: map[string]any{
@@ -162,8 +155,6 @@ func applyAppConfig(app *framework.App, c world.AppConfig) error {
 }
 
 func applyEntities(app *framework.App, w *world.World) error {
-	// Sort by name for deterministic registration order, matters for
-	// migrate file naming and for deterministic test output.
 	names := make([]string, 0, len(w.Entities))
 	for n := range w.Entities {
 		names = append(names, n)
@@ -178,13 +169,6 @@ func applyEntities(app *framework.App, w *world.World) error {
 		if err != nil {
 			return fmt.Errorf("entity %q: %w", name, err)
 		}
-		// Entity endpoints carry declarative actions, but mounting one needs
-		// run-then-respond semantics plus entity-row scope binding that
-		// kiln/effect does not provide (routes can use effect.Resolve because
-		// they only produce a response; an endpoint action like set_field
-		// mutates and then must respond). Rather than silently dropping them,
-		// scream per endpoint: they are NOT served by the live build-mode app,
-		// but they still graduate to owned-Go handler stubs via freeze.
 		for _, ep := range ent.Endpoints {
 			slog.Warn("kiln/render: entity endpoint not mounted in build-mode preview",
 				"entity", ent.Name, "method", ep.Method, "path", ep.Path, "name", ep.Name,
@@ -196,24 +180,16 @@ func applyEntities(app *framework.App, w *world.World) error {
 	return nil
 }
 
-// entityConfig converts the JSON-only world shape into the framework's
-// current declaration contract. It is intentionally explicit: relation
-// types are strings in the authoring IR and enums in framework code, so a
-// JSON round-trip silently drifted as the framework surface evolved.
 func entityConfig(e *world.Entity) (framework.EntityConfig, error) {
-	decl := framework.EntityDeclaration{Exposure:
-	// Every kiln entity is public, even one declaring OwnerField or
-	// MultiTenant, which hard rule 6 forbids anywhere else. Kiln has no
-	// session concept to scope against, and this is a deliberate
-	// exception rather than an oversight: kiln is the in-app build-mode
-	// runtime for someone assembling a world over HTTP, not a way to
-	// serve an application. A kiln world is a preview, treat its
-	// database as readable by anyone who can reach the port, and freeze
-	// to a real app (which does honour these fields) before it holds
-	// anything that matters.
-	&framework.ExposureDeclaration{Public: true, CRUD: e.CRUD, MCP: e.MCP}, Name: e.Name,
-		Table: e.Table, Scope: &framework.ScopeDeclaration{SoftDelete: e.SoftDelete, MultiTenant: e.MultiTenant, OwnerField: e.OwnerField, CrossOwnerRead: e.CrossOwnerRead}, SearchFields: append([]string(nil), e.SearchFields...),
-		Timestamps: e.Timestamps, Pagination: &framework.PaginationDeclaration{CursorField: e.CursorField, CursorFields: append([]string(nil), e.CursorFields...)}, Properties: e.Properties,
+	decl := framework.EntityDeclaration{
+		Exposure:     &framework.ExposureDeclaration{Public: true, CRUD: e.CRUD, MCP: e.MCP},
+		Name:         e.Name,
+		Table:        e.Table,
+		Scope:        &framework.ScopeDeclaration{SoftDelete: e.SoftDelete, MultiTenant: e.MultiTenant, OwnerField: e.OwnerField, CrossOwnerRead: e.CrossOwnerRead},
+		SearchFields: append([]string(nil), e.SearchFields...),
+		Timestamps:   e.Timestamps,
+		Pagination:   &framework.PaginationDeclaration{CursorField: e.CursorField, CursorFields: append([]string(nil), e.CursorFields...)},
+		Properties:   e.Properties,
 	}
 	for _, f := range e.Fields {
 		decl.Fields = append(decl.Fields, framework.FieldDeclaration{
@@ -230,7 +206,7 @@ func entityConfig(e *world.Entity) (framework.EntityConfig, error) {
 		}
 		target := r.Entity
 		if target == "" {
-			target = r.To // pre-parity journal compatibility
+			target = r.To
 		}
 		var fk []string
 		if r.ForeignKey != "" {
@@ -272,21 +248,7 @@ func relationType(value string) (framework.RelationType, error) {
 	}
 }
 
-// ApplySeeds inserts the world's seed rows into db. It's a separate call
-// because seeding requires migrations to have run first, and Kiln owns
-// the migration step: Apply registers the entities, the caller migrates,
-// the caller seeds.
-//
-// A seed names its entity, and its rows go into that entity's table
-// (world.Entity.TableName: the declared Table, else the framework's
-// default), so w must carry the entities its seeds name. The INSERT used
-// to target the entity name itself, which is a different table for
-// {name:"post", table:"posts"} and for every camelCase name.
-//
-// Each seed's rows go in one transaction: a seed the database refuses
-// part way lands none of its rows, so the caller can report the refusal
-// without rebuilding the database (kiln/live used to drop every table to
-// clear a half-applied seed, taking the CRUD rows with it).
+// ApplySeeds inserts each seed's rows transactionally into db after migrations.
 func ApplySeeds(db *sql.DB, w *world.World) error {
 	if db == nil || len(w.Seeds) == 0 {
 		return nil
@@ -334,52 +296,56 @@ func insertSeed(tx *sql.Tx, w *world.World, s *world.Seed) error {
 		if len(row) == 0 {
 			continue
 		}
-		// Sorted, so a row that names one column twice is refused naming
-		// the same spelling on every apply.
-		folded := make(map[string]bool, len(row))
-		for _, k := range slices.Sorted(maps.Keys(row)) {
-			if _, err := query.SafeIdent(k); err != nil {
-				return fmt.Errorf("seed column: %w", err)
-			}
-			// Two keys that fold to one column would both reach the
-			// INSERT, and SQLite accepts that and keeps one silently.
-			if folded[strings.ToLower(k)] { //gofastr:allow(asciifold) k cleared SafeIdent, an ASCII-only identifier pattern
-				return fmt.Errorf("seed column %q is named twice", k)
-			}
-			folded[strings.ToLower(k)] = true //gofastr:allow(asciifold) k cleared SafeIdent, an ASCII-only identifier pattern
-		}
-		row = withAutoFields(row, auto)
-		cols := make([]string, 0, len(row))
-		for k := range row {
-			cols = append(cols, k)
-		}
-		sort.Strings(cols)
-		placeholders := make([]string, len(cols))
-		args := make([]any, len(cols))
-		for i, c := range cols {
-			placeholders[i] = "?"
-			args[i] = row[c]
-			if jsonCols[c] {
-				if args[i], err = seedJSONValue(row[c]); err != nil {
-					return fmt.Errorf("seed column %q: %w", c, err)
-				}
-			}
-		}
-		q := buildInsert(table, cols, placeholders)
-		if _, err := tx.Exec(q, args...); err != nil {
-			return fmt.Errorf("insert %v: %w", row, err)
+		if err := insertSeedRow(tx, table, row, auto, jsonCols); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// seedFields returns the entity's UUID and timestamp fields, the values
-// crud's create path generates, which a seed row's raw INSERT would
-// otherwise leave NULL (an implicit id is a TEXT primary key, and SQLite
-// stores NULL in one), and its JSON columns, whose decoded values the
-// INSERT must encode first. An AutoIncrement field is left to the
-// database. Define panics on a config it refuses, so that is recovered
-// into the seed's error.
+func validateSeedRowKeys(row map[string]any) error {
+	folded := make(map[string]bool, len(row))
+	for _, k := range slices.Sorted(maps.Keys(row)) {
+		if _, err := query.SafeIdent(k); err != nil {
+			return fmt.Errorf("seed column: %w", err)
+		}
+		if folded[strings.ToLower(k)] { //gofastr:allow(asciifold) k cleared SafeIdent, an ASCII-only identifier pattern
+			return fmt.Errorf("seed column %q is named twice", k)
+		}
+		folded[strings.ToLower(k)] = true //gofastr:allow(asciifold) k cleared SafeIdent, an ASCII-only identifier pattern
+	}
+	return nil
+}
+
+func insertSeedRow(tx *sql.Tx, table string, row map[string]any, auto []schema.Field, jsonCols map[string]bool) error {
+	if err := validateSeedRowKeys(row); err != nil {
+		return err
+	}
+	row = withAutoFields(row, auto)
+	cols := slices.Sorted(maps.Keys(row))
+	placeholders := make([]string, len(cols))
+	args := make([]any, len(cols))
+	for i, c := range cols {
+		placeholders[i] = "?"
+		val, err := seedColumnValue(row[c], jsonCols[c])
+		if err != nil {
+			return fmt.Errorf("seed column %q: %w", c, err)
+		}
+		args[i] = val
+	}
+	if _, err := tx.Exec(buildInsert(table, cols, placeholders), args...); err != nil {
+		return fmt.Errorf("insert %v: %w", row, err)
+	}
+	return nil
+}
+
+func seedColumnValue(v any, isJSON bool) (any, error) {
+	if !isJSON {
+		return v, nil
+	}
+	return seedJSONValue(v)
+}
+
 func seedFields(ent *world.Entity) (auto []schema.Field, jsonCols map[string]bool, err error) {
 	cfg, err := entityConfig(ent)
 	if err != nil {
@@ -402,10 +368,6 @@ func seedFields(ent *world.Entity) (auto []schema.Field, jsonCols map[string]boo
 	return auto, jsonCols, nil
 }
 
-// seedJSONValue is a json column's seed value as the text the driver
-// binds. database/sql refuses a map or a non-byte slice, so a decoded
-// object or array is encoded, as crud's write path encodes it; a string
-// is JSON text already and is stored as written (2026-10-27 K21).
 func seedJSONValue(v any) (any, error) {
 	switch v.(type) {
 	case nil, string, []byte:
@@ -418,11 +380,6 @@ func seedJSONValue(v any) (any, error) {
 	return string(raw), nil
 }
 
-// withAutoFields returns row with a generated value for each auto field
-// it leaves out or sets to null. A value the row gives is kept, under
-// whatever case it was spelled in: a seed names its own ids so other
-// seeds can reference them. Keys have cleared SafeIdent and are unique
-// after folding (insertSeed), so the fold match is exact.
 func withAutoFields(row map[string]any, auto []schema.Field) map[string]any {
 	out := maps.Clone(row)
 	for _, f := range auto {
@@ -446,22 +403,7 @@ func withAutoFields(row map[string]any, auto []schema.Field) map[string]any {
 	return out
 }
 
-// StampSeed returns s with the generated values the journal must keep
-// written into its rows: a UUID for each auto-UUID field (the implicit
-// id included) and a timestamp for each declared auto-timestamp field,
-// wherever a row leaves one out or sets it null. kiln/live journals the
-// stamped seed, so replay inserts the ids the live database handed out
-// and a seed that references one (a book naming its author's id) still
-// lands after a restart; ApplySeeds alone generated fresh ids on every
-// replay.
-//
-// The implicit created_at/updated_at are not written: they are not
-// fields of the entity, and the app spec generator refuses a seed key
-// that names no declared column, so a stamped one would fail the freeze.
-// ApplySeeds stamps them at insert, and nothing references them. An
-// empty row stays empty (insertSeed skips it), a seed whose entity is
-// not in ents comes back as it was (ApplySeeds refuses it), and s itself
-// is not changed.
+// StampSeed returns a copy of s with missing auto-UUID and declared auto-timestamp fields populated.
 func StampSeed(ents map[string]*world.Entity, s *world.Seed) (*world.Seed, error) {
 	if s == nil {
 		return nil, nil
@@ -495,19 +437,8 @@ func StampSeed(ents map[string]*world.Entity, s *world.Seed) (*world.Seed, error
 	return &out, nil
 }
 
-// seedNow is the clock withAutoFields stamps timestamps from; a test
-// pins it to check the stored layout.
 var seedNow = time.Now
 
-// buildInsert assumes table and cols have already cleared query.SafeIdent,
-// insertSeed is the only caller and validates both up front. Seed entity
-// names and row keys are agent-authored world IR, so validation (not just
-// quoting) is the contract: kiln used to carry a private quoteIdent that
-// escaped `"` and then wrote each rune with `append(out, byte(r))`,
-// truncating to the low byte AFTER the escape test, so U+2022 and every
-// other rune ending in 0x22 became a literal quote that closed the
-// identifier. core/query is the one correct implementation; there is no
-// second copy here any more.
 func buildInsert(table string, cols, placeholders []string) string {
 	return "INSERT INTO " + query.QuoteFolded(table) + " (" + joinIdents(cols) + ") VALUES (" + join(placeholders) + ")"
 }

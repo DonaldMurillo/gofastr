@@ -4,7 +4,7 @@ code:
   - framework/uihost/
   - framework/internal/layouttest/
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 imports:
   - deny: framework/gallery
     from: [framework/uihost]

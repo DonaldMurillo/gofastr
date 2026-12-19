@@ -37,7 +37,7 @@ func runtimeJSAttrs(t *testing.T) []string {
 // data-cui-* markup, and every package that registers a behaviour; none
 // of them is an import of this package.
 //
-//gofastr:test-reads core-ui/ARCHITECTURE.md core-ui/interactive/ core-ui/html/ core-ui/widget/ core-ui/app/
+//gofastr:test-reads framework/docs/content/runtime-contract.md core-ui/interactive/ core-ui/html/ core-ui/widget/ core-ui/app/
 //gofastr:test-reads framework/ui/ framework/headless/ framework/pluginhost/ framework/uihost/
 //gofastr:test-reads importers:github.com/DonaldMurillo/gofastr/core-ui/registry
 
@@ -104,12 +104,12 @@ func registeredBehaviorAttrs(t *testing.T) []string {
 }
 
 // documentedAttrs returns the set of data-cui-* attributes named anywhere in
-// core-ui/ARCHITECTURE.md (the attribute table is the source of truth).
+// framework/docs/content/runtime-contract.md (the attribute table is the source of truth).
 func documentedAttrs(t *testing.T) map[string]struct{} {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(coreUI, "ARCHITECTURE.md"))
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "framework", "docs", "content", "runtime-contract.md"))
 	if err != nil {
-		t.Fatalf("read ARCHITECTURE.md: %v", err)
+		t.Fatalf("read runtime-contract.md: %v", err)
 	}
 	set := map[string]struct{}{}
 	for _, m := range AttrPattern.FindAllString(string(raw), -1) {
@@ -299,8 +299,9 @@ func TestGoInteractiveAttrs_F3NameAbsent(t *testing.T) {
 }
 
 // TestRuntimeAttrsAreDocumented enforces hard rule 5: every data-cui-*
-// attribute the runtime JS references must appear in the core-ui/ARCHITECTURE.md
-// attribute table. This makes the doc the source of truth and fails the build
+// attribute the runtime JS references must appear in the
+// framework/docs/content/runtime-contract.md attribute table. This makes the
+// doc the source of truth and fails the build
 // the moment a new runtime attribute ships without a doc entry, preventing the
 // drift that previously left animate/dropdown/reveal/multiselect markers
 // undocumented.
@@ -309,9 +310,9 @@ func TestGoInteractiveAttrs_F3NameAbsent(t *testing.T) {
 // via the camelCase `dataset` API, matched by CSS, or emitted by Go SSR, so a
 // literal doc→JS check would false-positive on legitimate markers.
 func TestRuntimeAttrsAreDocumented(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(coreUI, "ARCHITECTURE.md"))
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "framework", "docs", "content", "runtime-contract.md"))
 	if err != nil {
-		t.Fatalf("read ARCHITECTURE.md: %v", err)
+		t.Fatalf("read runtime-contract.md: %v", err)
 	}
 	doc := tableRowAttrs(string(raw))
 	var missing []string
@@ -324,7 +325,7 @@ func TestRuntimeAttrsAreDocumented(t *testing.T) {
 	}
 	if len(missing) > 0 {
 		t.Errorf("%d data-cui-* attribute(s) used by the runtime JS but missing "+
-			"from the core-ui/ARCHITECTURE.md attribute table (hard rule 5):\n  %s\n"+
+			"from the framework/docs/content/runtime-contract.md attribute table (hard rule 5):\n  %s\n"+
 			"Add a row for each to the attribute table.",
 			len(missing), strings.Join(missing, "\n  "))
 	}
@@ -335,18 +336,18 @@ func TestRuntimeAttrsAreDocumented(t *testing.T) {
 //
 // The parity gate matched only `data-cui-*`, so the runtime's single
 // most privileged attribute, `data-behavior`, which becomes a
-// `<script src>`, appeared zero times in ARCHITECTURE.md and nobody
+// `<script src>`, appeared zero times in the runtime contract and nobody
 // noticed. Same for data-widget / data-component / data-bind. The rule
 // was satisfied in letter and defeated in spirit.
 func TestPrivilegedAttrsAreDocumented(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(coreUI, "ARCHITECTURE.md"))
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "framework", "docs", "content", "runtime-contract.md"))
 	if err != nil {
-		t.Fatalf("read ARCHITECTURE.md: %v", err)
+		t.Fatalf("read runtime-contract.md: %v", err)
 	}
 	arch := string(raw)
 	for _, a := range privilegedAttrs {
 		if !strings.Contains(arch, "`"+a) {
-			t.Errorf("privileged runtime attribute %q is not documented in core-ui/ARCHITECTURE.md (hard rule 5)", a)
+			t.Errorf("privileged runtime attribute %q is not documented in framework/docs/content/runtime-contract.md (hard rule 5)", a)
 		}
 	}
 }
@@ -426,7 +427,7 @@ func TestDocumentedAttrsHaveAnOwner(t *testing.T) {
 	sort.Strings(drift)
 	if len(drift) > 0 {
 		t.Errorf("doc/code drift: %d data-cui-* attribute(s) are documented in "+
-			"ARCHITECTURE.md but neither read by the runtime JS nor emitted by any "+
+			"framework/docs/content/runtime-contract.md but neither read by the runtime JS nor emitted by any "+
 			"Go component — remove the stale doc row or implement the surface:\n  %s",
 			len(drift), strings.Join(drift, "\n  "))
 	}
@@ -636,6 +637,16 @@ func TestRegistrySourcesSkipsGoIgnoredDirs(t *testing.T) {
 	}
 }
 
+func undocumentedInteractionAttrs(attrs []string, doc map[string]struct{}) []string {
+	var missing []string
+	for _, a := range attrs {
+		if _, ok := doc[a]; !ok {
+			missing = append(missing, a)
+		}
+	}
+	return missing
+}
+
 // TestInteractionSelectorsInTheTreeUseDocumentedDataFuiAttrs is the
 // hard-rule-5 gate for the interaction half of a descriptor: a click's
 // node selector and a keydown's scope selector name attributes the
@@ -662,14 +673,8 @@ func TestInteractionSelectorsInTheTreeUseDocumentedDataFuiAttrs(t *testing.T) {
 	if len(nonLiteral) != 0 {
 		t.Fatalf("registry.Interactions called with arguments this gate cannot read; declare selector, scope and key literals:\n  %s", strings.Join(nonLiteral, "\n  "))
 	}
-	var missing []string
-	for _, a := range interactionAttrNames(specs) {
-		if _, ok := doc[a]; !ok {
-			missing = append(missing, a)
-		}
-	}
-	if len(missing) != 0 {
-		t.Fatalf("interaction selectors in the tree name data-cui-* attributes not in core-ui/ARCHITECTURE.md's table (hard rule 5): %v", missing)
+	if missing := undocumentedInteractionAttrs(interactionAttrNames(specs), doc); len(missing) != 0 {
+		t.Fatalf("interaction selectors in the tree name data-cui-* attributes not in framework/docs/content/runtime-contract.md's table (hard rule 5): %v", missing)
 	}
 	// The walk itself, on fixtures: a composite literal is read field
 	// by field, a non-literal field and an unknown field are refused
@@ -689,13 +694,7 @@ func TestInteractionSelectorsInTheTreeUseDocumentedDataFuiAttrs(t *testing.T) {
 	if !reflect.DeepEqual(attrs, want) {
 		t.Fatalf("fixture attrs = %v, want %v", attrs, want)
 	}
-	undoc := []string{}
-	for _, a := range attrs {
-		if _, ok := doc[a]; !ok {
-			undoc = append(undoc, a)
-		}
-	}
-	if len(undoc) != 1 || undoc[0] != "data-cui-not-in-the-table-probe" {
+	if undoc := undocumentedInteractionAttrs(attrs, doc); len(undoc) != 1 || undoc[0] != "data-cui-not-in-the-table-probe" {
 		t.Fatalf("the check missed the undocumented attribute or flagged a documented one: %v", undoc)
 	}
 	// A field the bridge grows is refused rather than skipped.
@@ -749,7 +748,7 @@ func TestMarkersInTheTreeUseDocumentedDataFuiAttrs(t *testing.T) {
 		t.Fatalf("registry.Markers called with arguments that are not string literals, which this gate cannot read; declare markers as literals:\n  %s", strings.Join(nonLiteral, "\n  "))
 	}
 	if got := undocumentedDataFuiMarkers(selectors, doc); len(got) != 0 {
-		t.Fatalf("registered behaviours in the tree carry data-cui-* markers not in core-ui/ARCHITECTURE.md's table (hard rule 5): %v", got)
+		t.Fatalf("registered behaviours in the tree carry data-cui-* markers not in framework/docs/content/runtime-contract.md's table (hard rule 5): %v", got)
 	}
 	// The scan itself, on fixtures: the plain import, an alias, a dot
 	// import, a same-named function from another package (ignored), a

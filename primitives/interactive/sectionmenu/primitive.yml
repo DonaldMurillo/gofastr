@@ -46,6 +46,11 @@ invariants:
       - test: core-ui/interactive.TestSectionMenuOriginHostValidationAndIPv6
       - test: core-ui/interactive.TestSectionMenuRefusedHrefIgnoresActive
       - test: core-ui/interactive.TestSectionMenuServerAndBrowserKeyAlike
+  - id: subgroup-heading-and-sheet-filter-preserved
+    rule: Scrolling the rail to the first link in a subgroup reveals its heading too when both fit, and clearing the sheet filter restores the menu's groups.
+    enforced_by:
+      - test: core-ui/interactive.TestSectionMenuRevealsSubgroupHeading
+      - test: core-ui/interactive.TestSectionMenuSheetFilterRestoresGroups
 decisions:
   - id: rail-headers-not-summaries
     date: 2026-11-20

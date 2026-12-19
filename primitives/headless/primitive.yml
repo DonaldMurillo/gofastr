@@ -5,7 +5,7 @@ code:
   - internal/reservedkey/
 docs:
   - framework/docs/content/ui-headless.md
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 on_change:
   - A change to a component's markup moves its nil-Classes golden; regenerate it in the same change and read the diff.
   - Screenshot the rendered examples/meridian (marketing, app, auth, admin, phone width, light and dark) and look at it; a DOM dump or computed style cannot show layout.
