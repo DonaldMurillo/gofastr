@@ -334,13 +334,10 @@ func (s *syncRun) render(d descriptor) (regionRender, int) {
 		return regionRender{gone: true}, http.StatusOK
 	}
 	html, err := spec.Render(s.ctx, d.Params)
-	if joinUnanswered(s.ctx) {
+	if err == nil && joinUnanswered(s.ctx) {
 		// A nested region's join gave no answer: its empty element must
 		// not replace what the page shows.
-		if s.ctx.Err() != nil {
-			return regionRender{}, statusCanceled
-		}
-		return regionRender{}, http.StatusInternalServerError
+		err = errors.New("a nested region's join gave no answer")
 	}
 	if err != nil {
 		if s.ctx.Err() != nil {

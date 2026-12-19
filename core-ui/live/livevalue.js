@@ -96,6 +96,7 @@
     all() { for (const a of S.keys()) dirt(a); },
     // want takes at most 64 values to read; more says some wait for
     // the next sync.
+    has(a) { prune(); return S.has(a); },
     want() {
       prune();
       const out = [];

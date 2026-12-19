@@ -182,3 +182,85 @@ func TestLiveSplitSyncKeepsAnotherKindFailing(t *testing.T) {
 		t.Fatalf("after the regions answered alone the page shows %s, want the records still failing", got)
 	}
 }
+
+// A sync refused after a clear emptied its region does not mark that
+// region again: the clear settled it.
+func TestLiveFailureAfterAClearMarksNothing(t *testing.T) {
+	f := newFake(t, listPage)
+	a := open(t, f)
+	gate, arrived := make(chan struct{}), make(chan struct{}, 4)
+	f.mu.Lock()
+	held := len(f.syncs)
+	f.status = func(syncReq) int { return 403 }
+	f.syncHook = func(i int) chan struct{} {
+		if i != held {
+			return nil
+		}
+		arrived <- struct{}{}
+		return gate
+	}
+	f.mu.Unlock()
+	f.set("42", "priority", "urgent", true)
+	<-arrived
+	f.clearAddr(regionAddr("list"))
+	until(t, a, `document.getElementById('list').children.length === 0 || document.getElementById('list').textContent.trim() === ''`)
+	close(gate)
+	// The refused answer has landed once record 42, which no clear
+	// touched, counts as failing.
+	until(t, a, `window.__gofastr.liveStatus.syncFailing`)
+	if got := eval[string](t, a, `String(document.getElementById('list').hasAttribute('data-cui-live-stale'))`); got != "false" {
+		t.Fatal("a refusal after the clear marked the emptied region stale")
+	}
+}
+
+// A record whose sync was refused for good stays failing until a sync
+// reads it: a later sync of another record leaves syncFailing set.
+func TestLiveRefusedRecordStaysFailing(t *testing.T) {
+	f := newFake(t, listPage)
+	a := open(t, f)
+	f.mu.Lock()
+	refuse := true
+	f.status = func(r syncReq) int {
+		if refuse && len(r.Recs) > 0 {
+			return 403
+		}
+		return 0
+	}
+	f.mu.Unlock()
+	f.set("42", "priority", "urgent", true)
+	until(t, a, `window.__gofastr.liveStatus.syncFailing`)
+	f.mu.Lock()
+	refuse = false
+	f.mu.Unlock()
+	f.set("43", "status", "done", true)
+	until(t, a, `document.getElementById('aside').textContent.includes('done')`)
+	if got := eval[bool](t, a, `window.__gofastr.liveStatus.syncFailing`); !got {
+		t.Fatal("a sync of record 43 cleared the failure of record 42, which no sync read")
+	}
+}
+
+// A failed record that leaves the page stops counting: once the regions
+// sync again without it, syncFailing goes false though no sync read it.
+func TestLiveDepartedFailureStopsCounting(t *testing.T) {
+	f := newFake(t, listPage)
+	a := open(t, f)
+	f.mu.Lock()
+	refuse := true
+	f.status = func(syncReq) int {
+		if refuse {
+			return 403
+		}
+		return 0
+	}
+	f.mu.Unlock()
+	f.set("42", "priority", "urgent", true)
+	until(t, a, `window.__gofastr.liveStatus.syncFailing`)
+	eval[any](t, a, `document.getElementById('aside').remove()`)
+	f.mu.Lock()
+	refuse = false
+	delete(f.recs, "42") // the list drops its row: record 42 leaves the page
+	f.mu.Unlock()
+	f.set("43", "status", "done", true)
+	until(t, a, `!document.getElementById('row-42')`)
+	until(t, a, `!window.__gofastr.liveStatus.syncFailing && !document.getElementById('list').hasAttribute('data-cui-live-stale')`)
+}
