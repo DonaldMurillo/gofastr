@@ -475,10 +475,21 @@ func literalFields(e ast.Expr) (map[string]ast.Expr, error) {
 	if ptr, ok := inner.(*ast.UnaryExpr); ok && ptr.Op == token.AND {
 		inner = ptr.X
 	}
-	if _, ok := inner.(*ast.CompositeLit); !ok {
+	cl, ok := inner.(*ast.CompositeLit)
+	if !ok {
 		return nil, fmt.Errorf("pack reads only an inline struct literal here; write the value inline")
 	}
+	for _, el := range cl.Elts {
+		if kv, ok := el.(*ast.KeyValueExpr); !ok || !isIdent(kv.Key) {
+			return nil, fmt.Errorf("pack reads only keyed struct fields here; name each field")
+		}
+	}
 	return FieldVals(e), nil
+}
+
+func isIdent(e ast.Expr) bool {
+	_, ok := e.(*ast.Ident)
+	return ok
 }
 
 func isNilIdent(e ast.Expr) bool {
