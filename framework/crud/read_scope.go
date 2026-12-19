@@ -7,7 +7,6 @@ import (
 	"math"
 	"math/big"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -189,7 +188,8 @@ func (ch *CrudHandler) readScopeAllowsRecord(record any) bool {
 		if !ok || v == nil {
 			return false
 		}
-		if !readScopePredicateMatches(types[p.Field], scopeText(types[p.Field], v), p) {
+		got, ok := scopeText(types[p.Field], v)
+		if !ok || !readScopePredicateMatches(types[p.Field], got, p) {
 			return false
 		}
 	}
@@ -205,31 +205,48 @@ func (ch *CrudHandler) readScopeRowValue(row map[string]any, field string) (any,
 }
 
 func readScopePredicateMatches(ft schema.FieldType, got string, p entity.RowPredicate) bool {
-	in := func() bool {
-		return slices.ContainsFunc(p.Values, func(s string) bool { return scopeText(ft, s) == got })
-	}
 	switch p.Op {
 	case "", "eq":
-		return got == scopeText(ft, p.Value)
+		want, ok := scopeText(ft, p.Value)
+		return ok && got == want
 	case "neq":
-		return got != scopeText(ft, p.Value)
+		want, ok := scopeText(ft, p.Value)
+		return ok && got != want
 	case "in":
-		return len(p.Values) > 0 && in()
+		matched, ok := scopeTextIn(ft, got, p.Values)
+		return ok && matched
 	case "not_in":
-		return len(p.Values) > 0 && !in()
+		matched, ok := scopeTextIn(ft, got, p.Values)
+		return ok && !matched
 	default:
 		return false
 	}
 }
 
+func scopeTextIn(ft schema.FieldType, got string, values []string) (matched, ok bool) {
+	if len(values) == 0 {
+		return false, false
+	}
+	for _, s := range values {
+		want, valid := scopeText(ft, s)
+		if !valid {
+			return false, false
+		}
+		if want == got {
+			matched = true
+		}
+	}
+	return matched, true
+}
+
 // scopeText spells v the way readScopeAllowsRecord compares it.
-func scopeText(ft schema.FieldType, v any) string {
+func scopeText(ft schema.FieldType, v any) (string, bool) {
 	if n, ok := v.(json.Number); ok {
 		v = string(n)
 	}
 	if ft == schema.Decimal {
 		if r, ok := decimalRat(v); ok {
-			return "\x00" + r.RatString()
+			return "\x00" + r.RatString(), true
 		}
 	}
 	if s, ok := v.(string); ok {
@@ -238,30 +255,34 @@ func scopeText(ft schema.FieldType, v any) string {
 	switch x := v.(type) {
 	case time.Time:
 		if ft == schema.Timestamp {
-			return schema.FormatTimestamp(x)
+			return schema.FormatTimestamp(x), true
 		}
 	case int64:
 		if ft == schema.Bool {
-			return strconv.FormatBool(x != 0)
+			return strconv.FormatBool(x != 0), true
 		}
 	case float64:
-		if s, ok := scopeFloatText(ft, x); ok {
-			return s
-		}
+		return scopeFloatText(ft, x)
 	}
-	return fmt.Sprint(v)
+	return fmt.Sprint(v), true
 }
 
 func scopeFloatText(ft schema.FieldType, x float64) (string, bool) {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return "", false
+	}
 	if ft == schema.Bool {
 		return strconv.FormatBool(x != 0), true
 	}
-	if ft == schema.Int && math.Abs(x) < 1<<53 {
-		if r := new(big.Rat).SetFloat64(x); r != nil && r.IsInt() {
-			return r.Num().String(), true
+	if ft == schema.Int {
+		if math.Abs(x) < 1<<53 {
+			if r := new(big.Rat).SetFloat64(x); r != nil && r.IsInt() {
+				return r.Num().String(), true
+			}
 		}
+		return "", false
 	}
-	return "", false
+	return fmt.Sprint(x), true
 }
 
 func decimalRat(v any) (*big.Rat, bool) {
