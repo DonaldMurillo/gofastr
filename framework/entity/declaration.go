@@ -106,6 +106,7 @@ func (e *ExposureDeclaration) declFields() []declField {
 		declFieldOf("crud", &e.CRUD),
 		declFieldOf("mcp", &e.MCP),
 		declFieldOf("public", &e.Public),
+		declFieldOf("reader", &e.Reader),
 		declFieldOf("access", &e.Access),
 		declFieldOf("read_scope", &e.ReadScope),
 	}
@@ -196,6 +197,7 @@ type ExposureDeclaration struct {
 	CRUD      *bool                 `json:"crud,omitempty"`
 	MCP       bool                  `json:"mcp,omitempty"`
 	Public    bool                  `json:"public,omitempty"`
+	Reader    bool                  `json:"reader,omitempty"`
 	Access    *AccessDeclaration    `json:"access,omitempty"`
 	ReadScope *ReadScopeDeclaration `json:"read_scope,omitempty"`
 }
@@ -276,6 +278,7 @@ func (d EntityDeclaration) Config() (EntityConfig, error) {
 		exposure.CRUD = d.Exposure.CRUD
 		exposure.MCP = d.Exposure.MCP
 		exposure.Public = d.Exposure.Public
+		exposure.Reader = d.Exposure.Reader
 		if d.Exposure.Access != nil {
 			exposure.Access = AccessControl{
 				Read: d.Exposure.Access.Read, Create: d.Exposure.Access.Create,

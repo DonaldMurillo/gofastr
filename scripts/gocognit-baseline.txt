@@ -645,7 +645,6 @@
 52 cmd/gofastr/internal/appgen/generate_cli_watch_test.go TestGeneratedCLIWatchPrintsJSONLines
 24 cmd/gofastr/internal/appgen/generate_client_endpoints.go writeDTSEndpoints
 21 cmd/gofastr/internal/appgen/generate_endpoints.go renderAppEndpoints
-59 cmd/gofastr/internal/appgen/generate_entities.go RenderEntityRegistration
 105 cmd/gofastr/internal/appgen/generate_entities.go renderDisplayLiteral
 19 cmd/gofastr/internal/appgen/generate_entities.go renderFieldLiteral
 22 cmd/gofastr/internal/appgen/generate_entities.go renderGoLiteral
@@ -674,7 +673,6 @@
 80 cmd/gofastr/internal/appgen/generate_sdk_openapi_types.go (*oaTypeSet).typeOf
 29 cmd/gofastr/internal/appgen/generate_sdk_openapi_wire_test.go oaWireHandler
 50 cmd/gofastr/internal/appgen/generate_sdk_prefix_test.go TestSDKAppPrefixDefaults
-20 cmd/gofastr/internal/appgen/generate_sdk_repo_test.go TestSDKRepoParity
 21 cmd/gofastr/internal/appgen/generate_sdk_security_test.go TestSDKConfigValuesLoseEachByteTheRuleNames
 17 cmd/gofastr/internal/appgen/generate_sdk_security_test.go TestSDKJSIdentSlotRefusesTables
 30 cmd/gofastr/internal/appgen/generate_sdk_security_test.go TestSDKReadmeScrubConfigName
@@ -753,7 +751,6 @@
 27 cmd/gofastr/internal/appspec/load.go decodeJSONValue
 19 cmd/gofastr/internal/appspec/load.go mergeAppNode
 30 cmd/gofastr/internal/appspec/pack.go AstAny
-60 cmd/gofastr/internal/appspec/pack.go PackEntityDeclFromCall
 32 cmd/gofastr/internal/appspec/pack.go packDisplayFromExpr
 41 cmd/gofastr/internal/appspec/pack.go packReadFields
 18 cmd/gofastr/internal/appspec/screenroute.go screenRouteOnFrameworkRoute
@@ -879,7 +876,6 @@
 16 cmd/gofastr/internal/packcmd/output_flag_security_test.go TestPackRefusesFlagAsOutput
 40 cmd/gofastr/internal/packcmd/pack.go appSpecToMap
 18 cmd/gofastr/internal/packcmd/pack.go displayToMap
-53 cmd/gofastr/internal/packcmd/pack.go entityToMap
 24 cmd/gofastr/internal/packcmd/pack.go invalidUTF8At
 20 cmd/gofastr/internal/packcmd/pack.go packResolveOmits
 26 cmd/gofastr/internal/packcmd/pack.go parsePackArgs

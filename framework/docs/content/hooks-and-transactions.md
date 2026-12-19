@@ -56,8 +56,24 @@ owner and the tenant. Then it reads under `ReadScope`, soft delete, the
 `BeforeList`/`BeforeGet` hooks, the masks and the `AfterList`/`AfterGet`
 hooks. The entity's CRUD routes do not have to be mounted, so an app that
 turns routes off (`Exposure.CRUD: false`) still gets the routes' checks on
-its own screens. `CrudHandler.Reader(ctx)` builds the same thing from a
-handler you already hold.
+its own screens, once the entity sets `Exposure.Reader`. `CrudHandler.Reader(ctx)`
+builds the same thing from a handler you already hold.
+
+An entity with CRUD off is closed to a Reader until it sets
+`Exposure.Reader: true`. Without it, every method refuses before its query
+with an error wrapping `crud.ErrForbidden`, and `ProjectEvent` answers
+`false`. A CRUD-off entity often has no `Access.Read` rule, owner or tenant
+scope, because nothing was meant to read it over HTTP. Its gates would
+pass any signed-in caller, so the flag is how you say you wrote them for
+callers. An entity with CRUD on needs no flag.
+
+```go
+off := false
+app.Entity("issues", framework.EntityConfig{
+    // ...
+    Exposure: &framework.ExposureConfig{CRUD: &off, Reader: true},
+})
+```
 
 ```go
 issues, err := app.Reader(r.Context(), "issues")
@@ -100,15 +116,7 @@ blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
   does.
 - `Get` and `List` includes, `NestedFilters` and `CountRelated` check that
   the caller may read the target. They refuse a target, or a many-to-many
-  join entity, with CRUD off unless it sets `Exposure.ReaderRelations`:
-
-  ```go
-  off := false
-  app.Entity("issues", framework.EntityConfig{
-      // ...
-      Exposure: &framework.ExposureConfig{CRUD: &off, ReaderRelations: true},
-  })
-  ```
+  join entity, with CRUD off unless it sets `Exposure.Reader`.
 - `App.Reader` errors on an entity whose CRUD routes mount through
   `App.GroupEntity`: the group's `WithAccess` and middleware need a request,
   so a Reader cannot run them. Put the read rule in `Exposure.Access`, or

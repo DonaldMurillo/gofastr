@@ -226,7 +226,7 @@ func TestSweepModulesColumnNamesFoldCase(t *testing.T) {
 	}
 }
 
-// ValidateExposure refuses MCP with CRUD off and ReaderRelations with CRUD on,
+// ValidateExposure refuses MCP with CRUD off and Reader with CRUD on,
 // and nothing else.
 func TestSweepModulesValidateExposureRefusesMCPWithoutCRUD(t *testing.T) {
 	off, on := false, true
@@ -239,9 +239,9 @@ func TestSweepModulesValidateExposureRefusesMCPWithoutCRUD(t *testing.T) {
 		{&entity.ExposureConfig{MCP: true, CRUD: &on}, false},
 		{&entity.ExposureConfig{CRUD: &off}, false},
 		{&entity.ExposureConfig{MCP: true, CRUD: &off}, true},
-		{&entity.ExposureConfig{CRUD: &off, ReaderRelations: true}, false},
-		{&entity.ExposureConfig{ReaderRelations: true}, true},
-		{&entity.ExposureConfig{CRUD: &on, ReaderRelations: true}, true},
+		{&entity.ExposureConfig{CRUD: &off, Reader: true}, false},
+		{&entity.ExposureConfig{Reader: true}, true},
+		{&entity.ExposureConfig{CRUD: &on, Reader: true}, true},
 	} {
 		err := ValidateExposure("gadgets", EntityConfig{Exposure: c.x})
 		if c.fail != (err != nil) {
