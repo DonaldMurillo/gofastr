@@ -13,8 +13,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/sitesearch"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/examples/site/docpage"
+	"github.com/DonaldMurillo/gofastr/examples/site/headlesspreview"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -24,6 +26,7 @@ type headlessGuide struct {
 	Description string
 	Source      []string
 	Notes       string
+	Demo        func() render.HTML
 }
 
 var headlessGuides = map[string]headlessGuide{
@@ -234,8 +237,20 @@ var headlessGuides = map[string]headlessGuide{
 	"Repeater": {
 		Summary:     "Renders a dynamic group of repeated field rows with named Add and Remove submit controls, floor/ceiling disable rules, and optional Island swaps.",
 		Description: "Name is required and drives default submit names (<Name>_add=1 and <Name>_remove=<0-based index>) so adding and removing rows works with plain server forms. Set Action and Island together to upgrade Add and Remove to in-place POST swaps (?op=add and ?op=remove&index=<i>) while headless-collections restores focus to the new row or Add button.",
-		Source:      []string{"headlessRepeaterExample"},
-		Notes:       "At MinItems every Remove button renders disabled rather than disappearing; at MaxItems (> 0) the Add button renders disabled. A hidden PartDefaultAction submit button precedes the rows so pressing Enter in a row submits the enclosing form instead of triggering Remove on row 0.",
+		Source:      []string{"headlessRepeaterExample", "headlessRepeaterCustomPlacementExample"},
+		Notes:       "At MinItems every Remove button renders disabled rather than disappearing; at MaxItems (> 0) the Add button renders disabled. A hidden PartDefaultAction submit button precedes the rows so pressing Enter in a row submits the enclosing form instead of triggering Remove on row 0. Pass AddContent/RemoveContent to put icons or custom markup inside the built-in buttons, or set HideAdd/HideRemove with Header and standalone headless.RepeaterAdd / headless.RepeaterRemove controls to place Add and Remove anywhere inside the repeater while keeping full focus-restore and island behavior.",
+	},
+	"RepeaterAdd": {
+		Summary:     "Renders a standalone Add submit button wired to headless-collections for custom placement inside a Repeater with HideAdd: true.",
+		Description: "Pass the enclosing Repeater's Name (defaulting the submit name to <Name>_add=1) and arbitrary child markup (text, icons, or both). Pass Action and Island matching the Repeater when using in-place island swaps.",
+		Source:      []string{"headlessRepeaterCustomPlacementExample"},
+		Notes:       "Place RepeaterAdd in RepeaterProps.Header or anywhere inside the Repeater root so headless-collections finds it for focus restoration after adding or removing rows.",
+	},
+	"RepeaterRemove": {
+		Summary:     "Renders a standalone per-row Remove submit button wired to headless-collections for custom placement inside a Repeater row with HideRemove: true.",
+		Description: "Pass the enclosing Repeater's Name and the 0-based row Index (submitting <Name>_remove=<Index>) plus arbitrary button content such as an icon. AriaLabel defaults to the localized 1-based row label so icon-only buttons stay accessible.",
+		Source:      []string{"headlessRepeaterCustomPlacementExample"},
+		Notes:       "Set Disabled when the row count is at MinItems, and pass Action and Island matching the Repeater when using in-place island swaps.",
 	},
 	"FileUpload": {
 		Summary:     "Renders a drag-and-drop file picker built around a real <input type=\"file\"> and a <label> drop zone, paired with a filename list and live status region.",
@@ -279,6 +294,84 @@ var headlessGuides = map[string]headlessGuide{
 		Source:      []string{"headlessGridExample"},
 		Notes:       "Capping each track with min(track, 100%) in CSS guarantees single-column stacking without horizontal overflow on narrow phones.",
 	},
+	"Resizable": {
+		Summary:     "Renders a horizontally or vertically resizable container (single-pane or two-pane split view) with a pointer/touch/keyboard role=\"separator\" handle, custom handle content, and optional width presets.",
+		Description: "headless-resizable writes --hui-resizable-size on PartResizablePane when the handle is dragged (mouse or touch with touch-action: none), stepped with Arrow keys (ArrowLeft/ArrowRight or ArrowUp/ArrowDown for Axis: \"vertical\"), double-clicked, or snapped via preset buttons. Passing Secondary turns the stage into a split view trading space between PartResizablePane and PartResizableSecondary.",
+		Source:      []string{"headlessResizableExample"},
+		Notes:       "SSR renders with no inline style so panes start at full width (single) or 50/50 (split) until interacted with (or until Initial applies on arrival). Pass HandleContent to render custom grip icons or markup inside PartResizableHandle; Preset Width == 0 resets to default size.",
+		Demo: func() render.HTML {
+			return headless.Resizable(headless.ResizableProps{
+				ID:            "headless-demo-resizable",
+				Min:           220,
+				ShowSize:      true,
+				HandleContent: html.Span(html.TextConfig{Class: headlesspreview.Style.ResGrip()}),
+				Presets: []headless.ResizablePreset{
+					{Label: "Phone (320px)", Width: 320},
+					{Label: "Tablet (480px)", Width: 480},
+					{Label: "Full", Width: 0},
+				},
+			}, headlesspreview.ResizableClasses(),
+				html.Paragraph(html.TextConfig{}, render.Text("Drag the right handle, use Arrow keys on the separator, or click a width preset above to resize this pane live.")),
+			)
+		},
+	},
+	"Fullscreen": {
+		Summary:     "Promotes a single live DOM subtree from its inline slot into a native full-viewport top-layer <dialog> on open and moves it back inline on close or Escape.",
+		Description: "Because headless-fullscreen moves the live PartFullscreenContent node into PartFullscreenBody instead of duplicating markup, IDs never collide and interactive state (open panes, form input values, scroll offset) survives entering and exiting fullscreen seamlessly on both desktop and iOS Safari.",
+		Source:      []string{"headlessFullscreenExample"},
+		Notes:       "Set TriggerOnly: true to hide the inline slot and launch heavy shells directly in the fullscreen overlay. When nested overlays (such as PaneHost's mobile drawer or a Popover) are open inside the dialog, Escape closes the inner overlay first.",
+		Demo: func() render.HTML {
+			return headless.Fullscreen(headless.FullscreenProps{
+				ID:    "headless-demo-fullscreen",
+				Title: "Live headless fullscreen",
+			}, headlesspreview.FullscreenClasses(),
+				html.Paragraph(html.TextConfig{}, render.Text("Open fullscreen to promote this exact live DOM node into a top-layer 100dvw × 100dvh dialog, then exit to return it inline.")),
+			)
+		},
+	},
+	"Overlay": {
+		Summary:     "Renders an inline top-layer <dialog> overlay (centered modal, start/end side drawer, or drag-dismissible bottom sheet) backed by GoFastr's shared runtime overlay primitive.",
+		Description: "headless-overlay opens the native <dialog> via showModal(), locks viewport scroll via NS.doc.lockScroll, delegates Tab focus containment and focus handoff to the shared __gofastr._overlay primitive (also used by widgetfocus, intercept, PaneHost, and Disclosure), supports Escape, backdrop-click, close-button, and optional bottom-sheet DragDismiss gestures, and restores focus to the opening trigger on close.",
+		Source:      []string{"headlessOverlayExample"},
+		Notes:       "Choose Placement (OverlayCenter, OverlayEnd, OverlayStart, or OverlayBottom). Omit TriggerLabel to open only from external [data-hui-overlay-open=\"<id>\"] triggers or __gofastr.openOverlay(id); set DragDismiss: true on bottom sheets to wire into the shared dragdismiss gesture module.",
+		Demo: func() render.HTML {
+			span := func(s string) render.HTML { return html.Span(html.TextConfig{}, render.Text(s)) }
+			return headlesspreview.Row(
+				headless.Overlay(headless.OverlayProps{
+					ID:             "headless-demo-drawer",
+					Placement:      headless.OverlayEnd,
+					Title:          "Release details",
+					TriggerLabel:   "Open drawer",
+					TriggerContent: span("Open drawer"),
+					CloseContent:   span("Close"),
+				}, headlesspreview.OverlayClasses(headless.OverlayEnd),
+					html.Paragraph(html.TextConfig{}, render.Text("Trailing-edge drawer styled purely through headless.Classes. Press Tab to test focus containment, or tap the backdrop / Escape / Close to dismiss.")),
+				),
+				headless.Overlay(headless.OverlayProps{
+					ID:             "headless-demo-sheet",
+					Placement:      headless.OverlayBottom,
+					Title:          "Quick actions",
+					TriggerLabel:   "Open bottom sheet",
+					TriggerContent: span("Open bottom sheet"),
+					CloseContent:   span("Close"),
+					DragDismiss:    true,
+					HandleContent:  html.Span(html.TextConfig{Class: headlesspreview.Style.OvHandlePill()}),
+				}, headlesspreview.OverlayClasses(headless.OverlayBottom),
+					html.Paragraph(html.TextConfig{}, render.Text("Grab the top handle bar and swipe down to dismiss via GoFastr's shared dragdismiss module, or tap Close / backdrop.")),
+				),
+				headless.Overlay(headless.OverlayProps{
+					ID:             "headless-demo-modal",
+					Placement:      headless.OverlayCenter,
+					Title:          "Confirm deploy",
+					TriggerLabel:   "Open modal",
+					TriggerContent: span("Open modal"),
+					CloseContent:   span("Close"),
+				}, headlesspreview.OverlayClasses(headless.OverlayCenter),
+					html.Paragraph(html.TextConfig{}, render.Text("Centered top-layer modal dialog using headless.Overlay with OverlayCenter placement.")),
+				),
+			)
+		},
+	},
 	"Section": {
 		Summary:     "Renders a titled <section> landmark linked by aria-labelledby to its heading, with optional aria-hidden Eyebrow, Description, and Actions.",
 		Description: "When Title is set, Section renders a heading (default <h2>, configurable via Level), derives or uses <ID>-title, and points <section aria-labelledby> at it. When Title is empty and Label is set, it emits <section aria-label>; with neither, it falls back to a plain <div>.",
@@ -314,6 +407,34 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "Primary is required; Secondary and Tertiary render as named role=\"region\" panes marked hidden until opened via data-hui-pane-open or interactive.*PaneOnClick controls. Set DeepLinkParam to persist open pane state in a query parameter.",
 		Source:      []string{"headlessPaneHostExample"},
 		Notes:       "PaneHost pairs with the headless-panehost runtime module so mobile viewports promote open side panes into focus-trapped overlay drawers that return focus to the opening trigger on Escape or close.",
+		Demo: func() render.HTML {
+			primary := headlesspreview.Stack(
+				html.Strong(html.TextConfig{}, render.Text("Primary pane")),
+				headlesspreview.Row(
+					interactive.OpenPaneOnClick(render.Tag("button", map[string]string{"type": "button"}, render.Text("Open inspector")), "secondary"),
+					interactive.OpenPaneOnClick(render.Tag("button", map[string]string{"type": "button"}, render.Text("Open activity")), "tertiary"),
+				),
+			)
+			secondary := headlesspreview.Stack(
+				html.Strong(html.TextConfig{}, render.Text("Inspector")),
+				headlesspreview.Row(
+					interactive.SwapPaneOnClick(render.Tag("button", map[string]string{"type": "button"}, render.Text("Swap to activity")), "tertiary"),
+					interactive.ClosePaneOnClick(render.Tag("button", map[string]string{"type": "button"}, render.Text("Close")), "secondary"),
+				),
+			)
+			tertiary := headlesspreview.Stack(
+				html.Strong(html.TextConfig{}, render.Text("Activity")),
+				interactive.ClosePaneOnClick(render.Tag("button", map[string]string{"type": "button"}, render.Text("Close")), ""),
+			)
+			return headless.PaneHost(headless.PaneHostProps{
+				ID:             "headless-demo-panehost",
+				Primary:        primary,
+				Secondary:      secondary,
+				Tertiary:       tertiary,
+				SecondaryLabel: "Inspector",
+				TertiaryLabel:  "Activity",
+			}, headlesspreview.PaneHostClasses())
+		},
 	},
 	"Breadcrumbs": {
 		Summary:     "Renders a semantic <nav aria-label> breadcrumb trail with an ordered list, aria-current=\"page\" on the final step, and optional CSS-drawn separators.",
@@ -611,11 +732,94 @@ func (s *HeadlessPrimitiveScreen) crumbs(ctx context.Context) render.HTML {
 	})
 }
 
-func (s *HeadlessPrimitiveScreen) outline() render.HTML {
-	items := []ui.TOCItem{
-		{ID: "usage", Label: "Class map and usage"},
-		{ID: "anatomy", Label: "Anatomy and hooks"},
+var headlessNoInlinePreview = map[string]bool{
+	"BackToTop":            true,
+	"ComboboxRows":         true,
+	"DatePickerMonth":      true,
+	"FieldRow":             true,
+	"LightboxViewer":       true,
+	"PageHeader":           true,
+	"RepeaterAdd":          true,
+	"RepeaterRemove":       true,
+	"SelectionItem":        true,
+	"Sidebar":              true,
+	"SidebarDrawerTrigger": true,
+	"SidebarRegion":        true,
+	"SortableItems":        true,
+	"SystemBanner":         true,
+	"ToastStack":           true,
+	"ToastTemplate":        true,
+	"ToolbarGroup":         true,
+	"ToolbarSpacer":        true,
+}
+
+func (s *HeadlessPrimitiveScreen) previewHTML() render.HTML {
+	if guide, ok := headlessGuides[s.Spec.Name]; ok && guide.Demo != nil {
+		return guide.Demo()
 	}
+	if headlessNoInlinePreview[s.Spec.Name] || s.Spec.Cases == nil {
+		return ""
+	}
+	cases := s.Spec.Cases(headless.Kit{})
+	if len(cases) == 0 {
+		return ""
+	}
+	raw := string(cases[0].HTML)
+	if strings.Contains(raw, "<h1") || strings.Contains(raw, "<template") {
+		return ""
+	}
+	return cases[0].HTML
+}
+
+func (s *HeadlessPrimitiveScreen) previewSection() render.HTML {
+	live := s.previewHTML()
+	if live == "" {
+		return ""
+	}
+	guide := headlessGuides[s.Spec.Name]
+	var heading, desc string
+	switch {
+	case guide.Demo != nil:
+		heading = "Live preview"
+		desc = "Live interactive preview of headless." + s.Spec.Name + " styled via headless.Classes with its real behavior module wired."
+	case len(s.Spec.Hooks) > 0:
+		heading = "Unstyled live preview"
+		desc = "Raw browser-default HTML from headless." + s.Spec.Name + " (headless.Classes is nil, zero CSS) with its live behavior module wired."
+	default:
+		heading = "Unstyled HTML preview"
+		desc = "Raw browser-default HTML from headless." + s.Spec.Name + " (headless.Classes is nil, zero CSS, zero JS) before attaching your own stylesheet."
+	}
+	content := live
+	if guide.Demo != nil {
+		content = headlesspreview.Wrap(live)
+	}
+	return ui.Section(ui.SectionConfig{
+		ID:          "preview",
+		Heading:     heading,
+		Description: desc,
+		Compact:     true,
+	}, ui.Box(ui.BoxConfig{
+		Pad:        ui.BoxPadMD,
+		Outlined:   true,
+		ExtraAttrs: html.Attrs{sitesearch.IgnoreAttr: "true"},
+	}, content))
+}
+
+func (s *HeadlessPrimitiveScreen) outline() render.HTML {
+	var items []ui.TOCItem
+	if s.previewHTML() != "" {
+		label := "Unstyled HTML preview"
+		if guide, ok := headlessGuides[s.Spec.Name]; ok && guide.Demo != nil {
+			label = "Live preview"
+		} else if len(s.Spec.Hooks) > 0 {
+			label = "Unstyled live preview"
+		}
+		items = append(items, ui.TOCItem{ID: "preview", Label: label})
+	}
+	items = append(items,
+		ui.TOCItem{ID: "usage", Label: "Class map and usage"},
+		ui.TOCItem{ID: "anatomy", Label: "Anatomy and hooks"},
+	)
 	if s.Spec.Cases != nil && len(s.Spec.Cases(headless.Kit{})) > 0 {
 		items = append(items, ui.TOCItem{ID: "markup", Label: "Rendered HTML"})
 	}
@@ -638,11 +842,14 @@ func (s *HeadlessPrimitiveScreen) RenderCtx(ctx context.Context) render.HTML {
 			External: true,
 		}),
 	})
-	blocks := []render.HTML{
-		head,
+	blocks := []render.HTML{head}
+	if preview := s.previewSection(); preview != "" {
+		blocks = append(blocks, preview)
+	}
+	blocks = append(blocks,
 		s.usageSection(),
 		s.anatomySection(),
-	}
+	)
 	if markup := s.markupSection(); markup != "" {
 		blocks = append(blocks, markup)
 	}

@@ -84,8 +84,8 @@ func treeCSS(_ style.Theme) string {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 1.5em;
-  block-size: 1.5em;
+  min-inline-size: var(--spacing-xl, 24px);
+  min-block-size: var(--spacing-xl, 24px);
   border: none;
   background: transparent;
   color: var(--color-text-muted, #52525B);
@@ -93,6 +93,12 @@ func treeCSS(_ style.Theme) string {
   font-size: var(--text-xs, 0.75rem);
   cursor: pointer;
   transition: transform var(--duration-fast, 150ms) var(--easing-ease-out, ease);
+}
+@media (pointer: coarse) {
+  [data-cui-comp="ui-tree"] .fui-tree__toggle {
+    min-inline-size: var(--spacing-touch-target, 44px);
+    min-block-size: var(--spacing-touch-target, 44px);
+  }
 }
 [data-cui-comp="ui-tree"] .fui-tree__item[aria-expanded="true"] > .fui-tree__row > .fui-tree__toggle {
   transform: rotate(90deg);

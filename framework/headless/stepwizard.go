@@ -31,6 +31,7 @@ type StepWizardProps struct {
 	Errors       render.HTML   // the failed submit's validation summary; requires ID
 
 	Island Island // makes the submit a region update
+	SPA    bool   // emits data-cui-spa when Island is unset
 
 	ID         string
 	ExtraAttrs html.Attrs
@@ -72,18 +73,29 @@ func StepWizard(p StepWizardProps, s Classes) render.HTML {
 	w := p.Strings.Resolve()
 	b := p.Parts.Box(s)
 	total := len(p.Steps)
+	dots := stepWizardDots(b, p.Steps, p.Current, w)
+	step := p.Steps[p.Current]
+	nextWord := w.StepNext
+	if p.Current == total-1 {
+		nextWord = w.StepSubmit
+	}
+	kids := stepWizardBodyKids(b, p, step, dots, nextWord, w)
+	own := stepWizardRootAttrs(p, method)
+	return b.El("form", PartRoot, own, kids...)
+}
 
-	dots := make([]render.HTML, 0, total)
-	for i, st := range p.Steps {
-		state, current := "todo", false
+func stepWizardDots(b Box, steps []WizardStep, current int, w *Strings) []render.HTML {
+	dots := make([]render.HTML, 0, len(steps))
+	for i, st := range steps {
+		state, isCurrent := "todo", false
 		switch {
-		case i < p.Current:
+		case i < current:
 			state = "done"
-		case i == p.Current:
-			state, current = "current", true
+		case i == current:
+			state, isCurrent = "current", true
 		}
 		attrs := html.Attrs{"data-state": state}
-		if current {
+		if isCurrent {
 			attrs["aria-current"] = "step"
 		}
 		marker := "✓"
@@ -99,12 +111,11 @@ func StepWizard(p StepWizardProps, s Classes) render.HTML {
 			),
 		))
 	}
+	return dots
+}
 
-	step := p.Steps[p.Current]
-	nextWord := w.StepNext
-	if p.Current == total-1 {
-		nextWord = w.StepSubmit
-	}
+func stepWizardBodyKids(b Box, p StepWizardProps, step WizardStep, dots []render.HTML, nextWord string, w *Strings) []render.HTML {
+	total := len(p.Steps)
 	kids := []render.HTML{
 		b.El("button", PartDefaultAction, Internal(html.Attrs{
 			"type":                        "submit",
@@ -148,14 +159,16 @@ func StepWizard(p StepWizardProps, s Classes) render.HTML {
 		"value":                       "next",
 		"data-hui-step-wizard-action": "next",
 	}, render.Text(nextWord))
-	kids = append(kids,
+	return append(kids,
 		b.El("div", PartActions, Internal(nil), back, next),
 		b.El("span", PartStatus, Internal(html.Attrs{
 			"role":                        "status",
 			"data-hui-step-wizard-status": "",
 		}), render.Text(w.fill(w.StepOf, "step", p.Current+1, "total", total))),
 	)
+}
 
+func stepWizardRootAttrs(p StepWizardProps, method string) html.Attrs {
 	own := Merge(Safe(p.ExtraAttrs, "method", "action"), Attrs(map[string]string{
 		"id":     p.ID,
 		"action": p.Action,
@@ -168,8 +181,10 @@ func StepWizard(p StepWizardProps, s Classes) render.HTML {
 	}
 	if !p.Island.zero() {
 		own = Merge(own, p.Island.attrs("", method))
+	} else if p.SPA {
+		Mark(own, "data-cui-spa")
 	}
-	return b.El("form", PartRoot, own, kids...)
+	return own
 }
 
 func init() {

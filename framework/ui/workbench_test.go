@@ -26,6 +26,10 @@ func TestWorkbenchRailScrollsIndependently(t *testing.T) {
 	if !strings.Contains(root, "overflow: clip") {
 		t.Fatalf("the shell scrolls as a page, which defeats the rail's own scroll:\n%s", root)
 	}
+	bounded := sectionOf(t, css, `:where(.fui-box--bounded) > [data-cui-comp="ui-workbench"] {`)
+	if !strings.Contains(bounded, "var(--ui-box-bounded-size, 20rem)") {
+		t.Fatalf("bounded workbench must cap its height so the rail scrolls inside Box{Bounded: true}:\n%s", bounded)
+	}
 }
 
 // An <iframe> is the pane's motivating occupant and defaults to a ~300x150

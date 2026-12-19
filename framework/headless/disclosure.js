@@ -437,22 +437,7 @@
     releaseStaleTraps();
     const traps = document.querySelectorAll(HOOK + '[data-hui-disclosure-trap][open]');
     if (traps.length === 0) return;
-    const d = traps[traps.length - 1];
-    const sel = NS._focusSel || 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
-    const nodes = Array.from(d.querySelectorAll(sel)).filter(NS._isTabStop);
-    if (nodes.length === 0) { e.preventDefault(); return; }
-    const first = nodes[0], last = nodes[nodes.length - 1];
-    const active = document.activeElement;
-    if (!nodes.includes(active)) {
-      const next = d.contains(active) && (e.shiftKey
-        ? nodes.findLast(el => el.compareDocumentPosition(active) & 4)
-        : nodes.find(el => el.compareDocumentPosition(active) & 2));
-      e.preventDefault(); (next || (e.shiftKey ? last : first)).focus();
-    } else if (e.shiftKey && active === first) {
-      e.preventDefault(); last.focus();
-    } else if (!e.shiftKey && active === last) {
-      e.preventDefault(); first.focus();
-    }
+    NS._overlay?.trapTab(e, traps[traps.length - 1]);
   });
 
   // Light dismiss: a click outside an open popup disclosure closes it.

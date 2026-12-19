@@ -154,8 +154,9 @@ func selectCSS(_ style.Theme) string {
   opacity: var(--opacity-disabled, 0.5);
   cursor: not-allowed;
 }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
+/* Phones and touch devices keep text-base so iOS does not zoom into the focused control. */
 @media (max-width: 767.98px) { .fui-select { font-size: var(--text-base, 1rem); } }
+@media (pointer: coarse) { .fui-select { font-size: var(--text-base, 1rem); } }
 /* An Action sits after the select on one row; the select takes the
    rest of it. */
 .fui-select__row {

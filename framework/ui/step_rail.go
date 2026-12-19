@@ -31,6 +31,11 @@ type StepRailConfig struct {
 	Items []StepRailItem
 	// ActiveIndex is the current step, or -1 for none; outside that range it panics.
 	ActiveIndex int
+	// ObserveSelector is the container headless-rail watches so clicking or
+	// scrolling updates the active step live; empty leaves the rail static.
+	ObserveSelector string
+	// TargetSelector overrides the observed targets, .fui-section[id] by default.
+	TargetSelector string
 	// Meta is optional small text below the list.
 	Meta string
 	// MetaHref makes Meta a link.
@@ -49,6 +54,23 @@ var stepRailClasses = headless.Classes{
 	headless.PartLabel:   "fui-step-rail__label",
 }
 
+func buildStepRailSteps(items []StepRailItem, activeIndex int) []headless.Step {
+	steps := make([]headless.Step, len(items))
+	for i, item := range items {
+		state := ""
+		if i == activeIndex {
+			state = "current"
+		}
+		steps[i] = headless.Step{
+			Label:  item.Label,
+			Href:   "#" + item.Anchor,
+			Marker: render.Text(item.Number),
+			State:  state,
+		}
+	}
+	return steps
+}
+
 // StepRail renders a sticky numbered nav of in-page anchors for a multi-step page.
 func StepRail(cfg StepRailConfig) render.HTML {
 	if len(cfg.Items) == 0 {
@@ -62,21 +84,8 @@ func StepRail(cfg StepRailConfig) render.HTML {
 		aria = i18nui.StepRailLabel.Text(cfg.Ctx)
 	}
 
-	steps := make([]headless.Step, len(cfg.Items))
-	for i, item := range cfg.Items {
-		state := ""
-		if i == cfg.ActiveIndex {
-			state = "current"
-		}
-		steps[i] = headless.Step{
-			Label:  item.Label,
-			Href:   "#" + item.Anchor,
-			Marker: render.Text(item.Number),
-			State:  state,
-		}
-	}
 	list, err := registry.InjectAttribute(
-		headless.Steps(headless.StepsProps{Steps: steps, Strings: StringsFor(cfg.Ctx)}, stepRailClasses),
+		headless.Steps(headless.StepsProps{Steps: buildStepRailSteps(cfg.Items, cfg.ActiveIndex), Strings: StringsFor(cfg.Ctx)}, stepRailClasses),
 		"data-cui-internal", "")
 	if err != nil {
 		panic(err)
@@ -102,11 +111,18 @@ func StepRail(cfg StepRailConfig) render.HTML {
 	if attrs == nil {
 		attrs = html.Attrs{}
 	}
-	base := "fui-step-rail"
-	cls := joinNonEmpty(base, cfg.Class)
-	attrs["class"] = cls
+	attrs["class"] = joinNonEmpty("fui-step-rail", cfg.Class)
 	attrs["role"] = "complementary"
 	attrs["aria-label"] = aria
+	if cfg.ObserveSelector != "" {
+		target := cfg.TargetSelector
+		if target == "" {
+			target = ".fui-section[id]"
+		}
+		attrs["data-hui-rail"] = ""
+		attrs["data-hui-rail-observe"] = cfg.ObserveSelector
+		attrs["data-hui-rail-target"] = target
+	}
 	return stepRailStyle.WrapHTML(render.Tag("aside", attrs, body...))
 }
 
@@ -158,8 +174,11 @@ func stepRailCSS(_ style.Theme) string {
   background: var(--color-surface-soft, #F4F4F5);
   color: var(--color-text, currentColor);
 }
-[data-cui-comp="ui-step-rail"] .fui-step-rail__link[data-state="current"] {
+[data-cui-comp="ui-step-rail"] .fui-step-rail__item[data-state="current"] .fui-step-rail__link,
+[data-cui-comp="ui-step-rail"] .fui-step-rail__link:is(.is-active, [aria-current]) {
   color: var(--color-text, currentColor);
+  font-weight: var(--font-weight-semibold);
+  background: var(--color-surface, #FFFFFF);
 }
 [data-cui-comp="ui-step-rail"] .fui-step-rail__num {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
@@ -167,7 +186,8 @@ func stepRailCSS(_ style.Theme) string {
   color: var(--color-text-muted, currentColor);
   font-variant-numeric: tabular-nums;
 }
-[data-cui-comp="ui-step-rail"] .fui-step-rail__link[data-state="current"] .fui-step-rail__num {
+[data-cui-comp="ui-step-rail"] .fui-step-rail__item[data-state="current"] .fui-step-rail__num,
+[data-cui-comp="ui-step-rail"] .fui-step-rail__link:is(.is-active, [aria-current]) .fui-step-rail__num {
   color: var(--ui-step-rail-active-color, var(--color-primary, currentColor));
 }
 [data-cui-comp="ui-step-rail"] .fui-step-rail__label {
@@ -183,15 +203,32 @@ func stepRailCSS(_ style.Theme) string {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+[data-cui-comp="ui-step-rail"] .fui-step-rail__meta a {
+  color: var(--color-text, currentColor);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+[data-cui-comp="ui-step-rail"] .fui-step-rail__meta a:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+  border-radius: var(--radii-sm, 6px);
+}
 
 /* On phones the rail can't be sticky next to body content because
-   the body collapses to a single column. We drop the sticky pin so
-   the rail flows inline. Hosts that want it hidden behind a
-   disclosure can override .fui-step-rail with display: none in their
-   mobile breakpoint. */
+   the body collapses to a single column. We drop the sticky pin and
+   stretch full-width so the rail flows cleanly inline. */
 @container gofastr-page (inline-size <= 720px) {
   [data-cui-comp="ui-step-rail"] {
     position: static;
+    align-self: stretch;
+    inline-size: 100%;
+  }
+}
+@container (inline-size <= 720px) {
+  [data-cui-comp="ui-step-rail"] {
+    position: static;
+    align-self: stretch;
+    inline-size: 100%;
   }
 }`
 }

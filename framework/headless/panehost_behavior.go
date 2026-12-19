@@ -13,4 +13,5 @@ var panehostJS string
 const PaneHostBehaviorName = "headless-panehost"
 
 var _ = uiregistry.RegisterBehavior(PaneHostBehaviorName, panehostJS,
-	uiregistry.Markers("[data-hui-panehost]"))
+	uiregistry.Markers("[data-hui-panehost]"),
+	uiregistry.Requires("overlay"))

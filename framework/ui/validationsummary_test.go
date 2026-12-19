@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestSummaryEmpty(t *testing.T) {
@@ -147,5 +149,21 @@ func TestValidationSummaryExtraAttrsOnRoot(t *testing.T) {
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `data-test="hook"`) {
 		t.Errorf("validation summary root missing data-test:\n%s", root)
+	}
+}
+
+func TestValidationSummaryLiveRendersHiddenShell(t *testing.T) {
+	got := string(ValidationSummary(ValidationSummaryConfig{
+		ID:   "tsum-live",
+		Live: true,
+	}))
+	for _, want := range []string{`id="tsum-live"`, `data-hui-validation-live=""`, ` hidden`, `role="alert"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("live empty summary missing %q:\n%s", want, got)
+		}
+	}
+	css := validationSummaryCSS(style.Theme{})
+	if !strings.Contains(css, ".fui-validation-summary[hidden] {\n  display: none;\n}") {
+		t.Errorf("validationSummaryCSS missing [hidden] display:none rule:\n%s", css)
 	}
 }

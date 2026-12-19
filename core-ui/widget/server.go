@@ -534,36 +534,31 @@ func widgetCSS(def Definition) string {
 		End()
 
 	ss.Rule(".cui-pos-edge-left").
-		Set("top", "0", "inset-inline-start", "0", "bottom", "0",
-			"width", "min(var(--ui-widget-drawer-width, 360px), 90vw)",
-			"background", "{colors.surface}",
-			"box-shadow", "{shadows.xl}",
-			"overflow", "auto",
-		).
+		Set(append([]string{"top", "0", "inset-inline-start", "0", "bottom", "0"},
+			style.OverlayEdgeDrawerProps("start", "min(85vw, var(--ui-widget-drawer-width, 360px))")...)...).
 		End()
 	ss.Rule(".cui-pos-edge-right").
-		Set("top", "0", "inset-inline-end", "0", "bottom", "0",
-			"width", "min(var(--ui-widget-drawer-width, 360px), 90vw)",
-			"background", "{colors.surface}",
-			"box-shadow", "{shadows.xl}",
-			"overflow", "auto",
-		).
+		Set(append([]string{"top", "0", "inset-inline-end", "0", "bottom", "0"},
+			style.OverlayEdgeDrawerProps("end", "min(85vw, var(--ui-widget-drawer-width, 360px))")...)...).
+		End()
+	ss.Rule(".cui-pos-edge-left > .cui-slot:not(:has(> .cui-slot-bare)), .cui-pos-edge-right > .cui-slot:not(:has(> .cui-slot-bare))").
+		Set("padding", "{spacing.lg}").
+		End()
+	ss.Rule(".cui-pos-edge-left > .cui-slot:not(:has(> .cui-slot-bare)):first-child, .cui-pos-edge-right > .cui-slot:not(:has(> .cui-slot-bare)):first-child").
+		Set("padding-block-start", "max({spacing.lg}, env(safe-area-inset-top, 0px))").
+		End()
+	ss.Rule(".cui-pos-edge-left > .cui-slot:not(:has(> .cui-slot-bare)):last-child, .cui-pos-edge-right > .cui-slot:not(:has(> .cui-slot-bare)):last-child").
+		Set("padding-block-end", "max({spacing.lg}, env(safe-area-inset-bottom, 0px))").
 		End()
 
 	ss.Rule(".cui-pos-bottom").
-		Set(
-			"background", "{colors.surface}",
-			"box-shadow", "{shadows.xl}",
-			"border-radius", "{radii.lg} {radii.lg} 0 0",
-			"max-block-size", "75vh",
-			"overflow", "auto",
-		).
+		Set(style.OverlayBottomSheetProps("75vh")...).
 		End()
 	ss.Rule(".cui-pos-bottom:has(> .cui-slot > .cui-slot-fill)").
 		Set("block-size", "100%").
 		End()
-	ss.Rule(".cui-pos-bottom > .cui-slot").
-		Set("padding", "{spacing.md} {spacing.lg} {spacing.lg}").
+	ss.Rule(".cui-pos-bottom > .cui-slot:not(:has(> .cui-slot-bare))").
+		Set("padding", "{spacing.md} {spacing.lg} calc({spacing.lg} + env(safe-area-inset-bottom, 0px))").
 		End()
 
 	ss.Rule(".cui-pos-center").
@@ -591,20 +586,18 @@ func widgetCSS(def Definition) string {
 		End()
 	ss.Rule("dialog.cui-pos-center").Set("pointer-events", "auto").End()
 	ss.Rule("dialog.cui-widget::backdrop").
-		Set(
-			"background", "var(--ui-scrim, rgba(0,0,0,0.45))",
+		Set(append(style.OverlayBackdropProps(),
 			"animation", "cui-backdrop-in {durations.overlay-enter} {easings.ease-out}",
-		).
+		)...).
 		End()
 
 	ss.Rule(".cui-backdrop").
-		Set(
-			"position", "fixed", "inset", "0",
-			"background", "var(--ui-scrim, rgba(0,0,0,0.45))",
+		Set(append(append([]string{"position", "fixed", "inset", "0"},
+			style.OverlayBackdropProps()...),
 			//gofastr:allow(GOFASTR1823) one below the widget layer above, outside the theme's z steps for the same reason
 			"z-index", "2147483599",
 			"animation", "cui-backdrop-in {durations.overlay-enter} {easings.ease-out}",
-		).
+		)...).
 		End()
 
 	ss.Rule(".cui-pos-center").

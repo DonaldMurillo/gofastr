@@ -3,6 +3,7 @@
 (function () {
   'use strict';
   const G = window.__gofastr;
+  G.loadModule?.('overlay');
   // A modal <dialog> outside the top layer's root (the confirm module's,
   // opened with showModal over a widget) owns the keyboard while it
   // shows: the browser makes everything else inert and closes it on
@@ -10,6 +11,7 @@
   // Widget roots that are themselves <dialog>s are layers of the stacks
   // below, not foreign.
   const foreign = (root) => {
+    if (G._overlay) return G._overlay.hasForeignModal(root, 'data-cui-widget');
     let d = [];
     try { d = document.querySelectorAll('dialog:modal:not([data-cui-widget])'); } catch (_) {}
     return [...d].some(x => !(root && root.contains(x)));
@@ -53,20 +55,8 @@
       // opens, so before this module loads Tab can reach only the browser
       // UI, never the page (#753); once loaded, Tab wraps inside it.
       if (!root || foreign(root)) return;
-      const nodes = Array.from(root.querySelectorAll(G._focusSel)).filter(G._isTabStop);
-      if (!nodes.length) { e.preventDefault(); return; }
-      const first = nodes[0], last = nodes[nodes.length - 1];
-      const active = document.activeElement;
-      if (!nodes.includes(active)) {
-        const next = root.contains(active) && (e.shiftKey
-          ? nodes.findLast(el => el.compareDocumentPosition(active) & 4)
-          : nodes.find(el => el.compareDocumentPosition(active) & 2));
-        e.preventDefault(); (next || (e.shiftKey ? last : first)).focus();
-      } else if (e.shiftKey && active === first) {
-        e.preventDefault(); last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault(); first.focus();
-      }
+      if (G._overlay) { G._overlay.trapTab(e, root); return; }
+      G.loadModule?.('overlay');
     }, true);
   }
 

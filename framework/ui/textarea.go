@@ -152,6 +152,7 @@ func textAreaCSS(_ style.Theme) string {
   cursor: not-allowed;
   resize: none;
 }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) { .fui-textarea { font-size: var(--text-base, 1rem); } }`
+/* Phones and touch devices keep text-base so iOS does not zoom into the focused control. */
+@media (max-width: 767.98px) { .fui-textarea { font-size: var(--text-base, 1rem); } }
+@media (pointer: coarse) { .fui-textarea { font-size: var(--text-base, 1rem); } }`
 }

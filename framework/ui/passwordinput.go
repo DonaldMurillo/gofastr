@@ -119,8 +119,9 @@ func passwordInputCSS(_ style.Theme) string {
 .fui-password__input:focus-visible {
   outline: none;
 }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
+/* Phones and touch devices keep text-base so iOS does not zoom into the focused control. */
 @media (max-width: 767.98px) { .fui-password__input { font-size: var(--text-base, 1rem); } }
+@media (pointer: coarse) { .fui-password__input { font-size: var(--text-base, 1rem); } }
 /* A ghost button inset in the field, not a gray slab bolted on. */
 .fui-password__reveal {
   display: inline-grid;

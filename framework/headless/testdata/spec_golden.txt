@@ -326,6 +326,14 @@ errors set the hook that moves focus to the summary, so a screen reader hears wh
 multipart sets the encoding a file input needs, because without it the browser submits the file's name and no contents, which looks like a server bug and is not one
 <form action="/apps/definition" enctype="multipart/form-data" method="post"><div><div data-hui-drop="" data-hui-drop-input="definition-file" data-hui-drop-many="{{n}} files selected: {{names}}." data-hui-drop-one="{{name}} selected."><label data-cui-internal="" for="definition-file"><span>Captain definition</span><span>Choose a file</span></label><input data-cui-internal="" id="definition-file" name="definition" type="file"><ul data-cui-internal="" data-hui-drop-list="" role="list"></ul><span data-cui-internal="" data-hui-drop-status="" role="status"></span></div></div><div><button type="submit">Upload</button></div></form>
 
+=== Fullscreen / inline preview with fullscreen overlay dialog ===
+renders one live copy of the content inline and promotes that exact DOM node into a top-layer <dialog> on open, avoiding duplicate IDs and preserving interactive state
+<div data-hui-fullscreen=""><div data-cui-internal=""><button aria-expanded="false" aria-haspopup="dialog" aria-label="Open fullscreen" data-cui-internal="" data-hui-fullscreen-trigger="" type="button">Open fullscreen</button></div><div data-hui-fullscreen-slot=""><div data-hui-fullscreen-content=""><p>Live interactive workspace.</p></div></div><dialog aria-label="Studio preview" data-cui-internal="" data-hui-fullscreen-dialog=""><div data-cui-internal=""><span data-cui-internal="">Studio preview</span><button aria-label="Exit fullscreen" data-cui-internal="" data-hui-fullscreen-close="" type="button">Exit fullscreen</button></div><div data-cui-internal="" data-hui-fullscreen-body=""></div></dialog></div>
+
+=== Fullscreen / trigger-only fullscreen launcher ===
+TriggerOnly hides the inline slot so heavy full-viewport shells can stay inside the dialog until the user clicks the launcher button
+<div data-hui-fullscreen=""><div data-cui-internal=""><button aria-expanded="false" aria-haspopup="dialog" aria-label="Open fullscreen" data-cui-internal="" data-hui-fullscreen-trigger="" type="button">Open fullscreen</button></div><div data-cui-internal="" data-hui-fullscreen-slot="" hidden=""></div><dialog aria-label="Launch full shell" data-hui-fullscreen-dialog=""><div data-cui-internal=""><span data-cui-internal="">Launch full shell</span><button aria-label="Exit fullscreen" data-cui-internal="" data-hui-fullscreen-close="" type="button">Exit fullscreen</button></div><div data-hui-fullscreen-body=""><div data-hui-fullscreen-content=""><p>Full-viewport shell.</p></div></div></dialog></div>
+
 === Gallery / a gallery with captions ===
 every item is a real link to the full image, so the gallery works with no script at all
 <ul aria-label="Screenshots"><li data-cui-internal=""><figure><a href="/one.png"><img alt="The dashboard" height="150" src="/one.png" width="200"></a><figcaption>Overview</figcaption></figure></li><li data-cui-internal=""><a href="/two.png"><img alt="The settings" height="150" src="/two-thumb.png" width="200"></a></li></ul>
@@ -466,6 +474,18 @@ a method other than POST is published as an attribute, because the runtime defau
 a disabled optimistic button still ships both labels and its announcement hook — disabling is a state of the click, not of the contract, and the runtime re-enables the button itself while a mutation is in flight
 <button data-hui-action="" data-hui-action-endpoint="/apps/blog/redeploy" data-hui-action-failed="Could not save. Try again." data-state="idle" disabled="" type="button"><span data-cui-internal="" data-hui-action-idle="">Redeploy</span><span data-cui-internal="" data-hui-action-done="" hidden="">Redeploying</span><span data-cui-internal="" data-hui-action-status="" role="status"></span></button>
 
+=== Overlay / trailing-edge side drawer ===
+renders a top-layer <dialog> docked to the inline-end edge with an inline trigger, labelled heading, close button, and shared __gofastr._overlay Tab containment
+<div data-hui-overlay="" data-hui-overlay-placement="end" id="details-drawer"><button aria-expanded="false" aria-haspopup="dialog" data-cui-internal="" data-hui-overlay-trigger="" type="button">Inspect release</button><dialog aria-labelledby="details-drawer-title" data-hui-overlay-dialog="" data-hui-overlay-placement="end"><div data-hui-overlay-panel=""><div data-cui-internal=""><h2 data-cui-internal="" id="details-drawer-title">Release details</h2><button aria-label="Close" data-cui-internal="" data-hui-overlay-close="" type="button">Close</button></div><div><p>Side drawer body.</p></div></div></dialog></div>
+
+=== Overlay / drag-dismissible bottom sheet ===
+DragDismiss adds data-cui-drag-dismiss and a drag handle so mobile users can swipe the bottom sheet down to close via the shared dragdismiss module
+<div data-hui-overlay="" data-hui-overlay-placement="bottom" id="actions-sheet"><button aria-expanded="false" aria-haspopup="dialog" data-cui-internal="" data-hui-overlay-trigger="" type="button">Open actions</button><dialog aria-labelledby="actions-sheet-title" data-cui-drag-dismiss="true" data-hui-overlay-dialog="" data-hui-overlay-placement="bottom"><div data-hui-overlay-panel=""><div aria-hidden="true" data-cui-drag-handle="true" data-cui-internal=""></div><div data-cui-internal=""><h2 data-cui-internal="" id="actions-sheet-title">Quick actions</h2><button aria-label="Close" data-cui-internal="" data-hui-overlay-close="" type="button">Close</button></div><div><p>Swipe down to close.</p></div></div></dialog></div>
+
+=== Overlay / centered modal with external trigger ===
+omitting TriggerLabel and Title renders an untitled top-layer dialog using Strings.OverlayDialog, opened by an external [data-hui-overlay-open] trigger or __gofastr.openOverlay(id)
+<button data-hui-overlay-open="confirm-modal" type="button">Open modal</button><div data-hui-overlay="" data-hui-overlay-no-backdrop-close="" data-hui-overlay-placement="center" id="confirm-modal"><dialog aria-label="Dialog" data-hui-overlay-dialog="" data-hui-overlay-placement="center"><div data-hui-overlay-panel=""><div data-cui-internal=""><button aria-label="Close" data-cui-internal="" data-hui-overlay-close="" type="button">Close</button></div><div><p>Modal dialog content.</p></div></div></dialog></div>
+
 === PageHeader / page top ===
 the title is the page's h1 and the actions beside it are the page's own — a reader who lands mid-scroll jumps here to learn where they are
 <header><div data-cui-internal=""><h1>Apps</h1><p>Eleven apps across three workers.</p></div><div><button type="button">New app</button></div></header>
@@ -577,6 +597,38 @@ the same buttons carry the framework's RPC contract beside their submit semantic
 === Repeater / at the floor ===
 a min of one disables the single row's remove control rather than hiding it — the row is real, and the control says it cannot go
 <div aria-label="Owners" data-hui-repeater="owners" role="group"><button data-cui-internal="" data-hui-repeater-default="" hidden="" tabindex="-1" type="submit"></button><span data-cui-internal="">Owners</span><ul aria-label="Owners" id="owners-items" role="list"><li data-hui-repeater-index="0" data-hui-repeater-item=""><div><input aria-label="Link label" name="links-label" type="text"></div><div data-cui-internal=""><button aria-label="Remove item 1" data-hui-repeater-action="remove" disabled="" name="owners_remove" type="submit" value="0">Remove item 1</button></div></li></ul><button data-cui-internal="" data-hui-repeater-action="add" name="owners_add" type="submit" value="1">Add item</button><span data-cui-internal="" data-hui-repeater-status="" role="status">One owner is required.</span></div>
+
+=== Repeater / custom-placed controls (HideAdd / HideRemove) ===
+suppressing the built-in Add and Remove controls lets callers render RepeaterAdd in Header and RepeaterRemove anywhere inside a row while keeping the exact data-hui-repeater-action contract
+<div aria-label="targets" data-hui-repeater="targets" role="group"><button data-cui-internal="" data-hui-repeater-default="" hidden="" tabindex="-1" type="submit"></button><button data-hui-repeater-action="add" name="targets_add" type="submit" value="1">+ Add target</button><ul id="targets-items" role="list"><li data-hui-repeater-index="0" data-hui-repeater-item=""><div><input aria-label="Link label" name="links-label" type="text"><button aria-label="Remove item 1" data-hui-repeater-action="remove" disabled="" name="targets_remove" type="submit" value="0">×</button></div></li></ul><span data-cui-internal="" data-hui-repeater-status="" role="status"></span></div>
+
+=== RepeaterAdd / named submit button ===
+renders a standalone submit control wired to data-hui-repeater-action="add" so callers can place it in a Repeater Header or toolbar
+<button data-hui-repeater-action="add" name="targets_add" type="submit" value="1">+ Add target</button>
+
+=== RepeaterAdd / island add button at ceiling ===
+wires the same POST ?op=add island endpoint and disables cleanly when MaxItems is reached
+<button data-cui-rpc="/island/targets?op=add" data-cui-rpc-method="POST" data-cui-rpc-signal="targets-items" data-hui-repeater-action="add" disabled="" name="targets_add" type="submit" value="1">+ Add target</button>
+
+=== RepeaterRemove / row remove submit button ===
+carries the 0-based row index as its submit value and derives a 1-based accessible name so icon-only buttons stay clear to assistive technology
+<button aria-label="Remove item 2" data-hui-repeater-action="remove" name="targets_remove" type="submit" value="1">×</button>
+
+=== RepeaterRemove / island remove button at floor ===
+wires POST ?op=remove&index=0 and disables cleanly when MinItems is reached
+<button aria-label="Remove item 1" data-cui-rpc="/island/targets?index=0&amp;op=remove" data-cui-rpc-method="POST" data-cui-rpc-signal="targets-items" data-hui-repeater-action="remove" disabled="" name="targets_remove" type="submit" value="0">×</button>
+
+=== Resizable / drag handle with width presets and readout ===
+the pane starts at full width in SSR and adjusts through --hui-resizable-size when dragged, keyboard-stepped on the role=separator handle, or switched with preset buttons
+<div data-hui-resizable="" data-hui-resizable-axis="horizontal" data-hui-resizable-initial="480" data-hui-resizable-max="960" data-hui-resizable-min="240" data-hui-resizable-step="32"><div data-cui-internal=""><button aria-pressed="false" data-cui-internal="" data-hui-resizable-preset="360" type="button">360px</button><button aria-pressed="false" data-cui-internal="" data-hui-resizable-preset="540" type="button">540px</button><button aria-pressed="false" data-cui-internal="" data-hui-resizable-preset="0" type="button">Full</button><span data-cui-internal="" data-hui-resizable-size="">480px</span></div><div><div data-hui-resizable-pane=""><p>Resizable body.</p></div><div aria-label="Resize width" aria-orientation="vertical" aria-valuemax="960" aria-valuemin="240" aria-valuenow="480" aria-valuetext="480px" data-cui-internal="" data-hui-resizable-handle="" role="separator" tabindex="0"></div></div></div>
+
+=== Resizable / vertical up-and-down resize ===
+Axis vertical switches the separator to aria-orientation=horizontal and binds vertical drag plus ArrowUp/ArrowDown stepping
+<div data-hui-resizable="" data-hui-resizable-axis="vertical" data-hui-resizable-initial="220" data-hui-resizable-min="120" data-hui-resizable-step="24"><div data-cui-internal=""><span data-cui-internal="" data-hui-resizable-size="">220px</span></div><div><div data-hui-resizable-pane=""><p>Vertical resizable body.</p></div><div aria-label="Resize height" aria-orientation="horizontal" aria-valuemin="120" aria-valuenow="220" aria-valuetext="220px" data-cui-internal="" data-hui-resizable-handle="" role="separator" tabindex="0"></div></div></div>
+
+=== Resizable / split view with custom handle ===
+passing Secondary renders two panes separated by the draggable handle while HandleContent replaces the default grip markup
+<div data-hui-resizable="" data-hui-resizable-axis="horizontal" data-hui-resizable-min="160" data-hui-resizable-min-secondary="160" data-hui-resizable-split="" data-hui-resizable-step="24"><div><div data-hui-resizable-pane=""><p>Editor pane.</p></div><div aria-label="Resize width" aria-orientation="vertical" aria-valuemin="160" data-hui-resizable-handle="" role="separator" tabindex="0">⋮</div><div data-hui-resizable-secondary=""><p>Inspector pane.</p></div></div></div>
 
 === Section / named ===
 a name is what makes it a landmark, and the name comes from the heading itself rather than a second string that can drift from it
@@ -969,6 +1021,10 @@ it interrupts and can take focus, and every error is a link to the field it is a
 === ValidationSummary / nothing wrong ===
 no errors renders nothing at all, so a page can ask for the summary unconditionally and not get an empty red box on first load
 <p>Nothing to report.</p>
+
+=== ValidationSummary / live empty shell ===
+Live renders the summary hidden when empty so headless-validity can populate native client-side constraint errors immediately without a round-trip
+<div aria-labelledby="errors-live-title" data-hui-validation-live="" hidden="" id="errors-live" role="alert" tabindex="-1"><h2 data-cui-internal="" id="errors-live-title">There is a problem</h2><ul data-cui-internal=""></ul></div>
 
 === ValidationSummary / two summaries on one page ===
 two forms that failed on one page label two summaries, and the required ids are what keep the titles from sharing one name — the reference gate reads both labels and both resolve to their own heading

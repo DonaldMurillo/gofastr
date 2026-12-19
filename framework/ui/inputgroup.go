@@ -99,8 +99,12 @@ func inputGroupCSS(_ style.Theme) string {
 .fui-input-group > select:focus-visible {
   outline: none;
 }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
+/* Phones and touch devices keep text-base so iOS does not zoom into the focused control. */
 @media (max-width: 767.98px) {
+  .fui-input-group > input,
+  .fui-input-group > select { font-size: var(--text-base, 1rem); }
+}
+@media (pointer: coarse) {
   .fui-input-group > input,
   .fui-input-group > select { font-size: var(--text-base, 1rem); }
 }

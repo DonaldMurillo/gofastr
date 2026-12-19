@@ -1959,7 +1959,12 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// (TestSaveInPaneRefreshesTheListOnClose,
 		// TestSaveInUpperPaneRefreshesTheLayersUnder,
 		// TestUncoveredStale*). Measured plus 2.
-		"intercept": 4232,
+		// 4273 measured (+43): each intercepted layer prepends a
+		// data-cui-drag-handle, stamps data-cui-drag-dismiss="true" so
+		// dragdismiss demand-loads for bottom-docked sheets, skips the
+		// handle on fallback focus, and exposes _closeInterceptTop
+		// (TestInterceptSheetHandleResizeAndDismiss). Measured plus 2.
+		"intercept": 4275,
 
 		// loading 1367 measured after the area-address lookup
 		// (2026-09-26, "Areas take loading content"): the scheduler

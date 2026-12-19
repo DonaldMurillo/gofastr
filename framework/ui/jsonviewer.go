@@ -87,6 +87,11 @@ func jsonViewerCSS(_ style.Theme) string {
   align-items: center;
   gap: var(--spacing-sm, 4px);
 }
+@media (pointer: coarse) {
+  [data-cui-comp="ui-json-viewer"] .fui-json-viewer__summary {
+    min-block-size: var(--spacing-touch-target, 44px);
+  }
+}
 [data-cui-comp="ui-json-viewer"] .fui-json-viewer__summary::-webkit-details-marker {
   display: none;
 }
