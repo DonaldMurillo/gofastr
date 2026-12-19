@@ -259,18 +259,14 @@ func (ds *UIHost) serveOrRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
-	if path == "/favicon.ico" {
-		w.Header().Set("Cache-Control", "public, max-age=86400")
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
 	if ds.redirectTrailingSlash(w, r) {
 		return
 	}
 	if ds.serveStaticRoot(w, r, path) || ds.serveStaticFS(w, r, path) {
 		return
 	}
-	if ds.faviconURL != "" && path == ds.faviconURL {
+	if path == "/favicon.ico" || (ds.faviconURL != "" && path == ds.faviconURL) {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

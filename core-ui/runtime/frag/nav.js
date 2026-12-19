@@ -1147,8 +1147,7 @@
     if (!h || /^(http|\/\/|#|mailto:|tel:)/.test(h)) return null;
     if (a.matches('[download],[data-cui-rpc],[data-cui-open],[data-cui-nav="off"]')) return null;
     if (a.target && String(a.target).toLowerCase() !== '_self') return null;
-    const p = resolvePath(h);
-    return routeEntry(p) && !crossesDocBoundary(p) ? a : null;
+    return routeEntry(resolvePath(h)) ? a : null;
   };
 
   document.addEventListener('click', (e) => {
@@ -1160,6 +1159,7 @@
     const anchor = _navLink(e.target);
     if (!anchor) return;
     const href = anchor.getAttribute('href'), fullPath = resolvePath(href);
+    if (crossesDocBoundary(fullPath)) return;
     // Preserve the #fragment: resolvePath strips it (path-only is what
     // route matching + cache keys want), but the URL bar and the
     // post-nav scroll target need it. loadPage reads location.hash, so

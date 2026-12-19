@@ -60,7 +60,20 @@
   }
 
   const showing = lb => lb && (!lb.hidden || partOf(lb, EMPTY)?.hidden === false);
-  const syncPanel = (input, lb) => setPanel(input, lb, lb.querySelector('[role="option"]:not([hidden])') ? 1 : input.value.trim() ? 2 : 0);
+  function syncPanel(input, lb, all) {
+    if (all) {
+      let first, q = input.value.toLowerCase().trim();
+      for (const opt of lb.querySelectorAll('[role="option"]')) {
+        const match = !q || opt.textContent.toLowerCase().includes(q);
+        opt.hidden = !match;
+        if (match && !first) first = opt;
+      }
+      if (first) { setPanel(input, lb, 1); highlight(lb, first); }
+      else setPanel(input, lb, 2);
+      return announce(lb);
+    }
+    setPanel(input, lb, lb.querySelector('[role="option"]:not([hidden])') ? 1 : input.value.trim() ? 2 : 0);
+  }
 
   // sameOriginDest for the pre-boot pick path: a javascript: or data:
   // URL resolves to the opaque "null" origin and is refused.
@@ -239,17 +252,7 @@
     }
     // Static options filter in place.
     const lb = lbOf(input);
-    if (!lb?.hasAttribute('data-hui-combobox-static')) return;
-    const q = input.value.toLowerCase().trim();
-    let first = null;
-    for (const opt of lb.querySelectorAll('[role="option"]')) {
-      const match = !q || opt.textContent.toLowerCase().includes(q);
-      opt.hidden = !match;
-      if (match && !first) first = opt;
-    }
-    if (first) { setPanel(input, lb, 1); highlight(lb, first); }
-    else setPanel(input, lb, 2);
-    announce(lb);
+    if (lb?.hasAttribute('data-hui-combobox-static')) syncPanel(input, lb, 1);
   });
 
   // Signal callbacks run before the HTML write. Read the finished DOM in
@@ -285,9 +288,14 @@
     for (const lb of list) {
       const input = inputOf(lb);
       if (lb.hasAttribute('data-hui-combobox-static')) {
-        if (!watched.has(lb) && watched.add(lb) && input && !dismissed.has(input) && doc.activeElement === input && input.value.trim()) { input.dispatchEvent(new Event('input', { bubbles: true })); continue; }
+        const first = !watched.has(lb);
+        watched.add(lb);
+        if (input && !dismissed.has(input) && doc.activeElement === input) syncPanel(input, lb, first && input.value.trim());
         announce(lb);
-      } else { watchIsland(lb); if (options(lb).length) announce(lb); }
+        continue;
+      }
+      watchIsland(lb);
+      if (options(lb).length) announce(lb);
       if (input && !dismissed.has(input) && doc.activeElement === input && (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild))) setPanel(input, lb, 1);
     }
   }
