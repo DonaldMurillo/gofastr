@@ -102,3 +102,83 @@ func TestLiveRegionAddedWhileStaleIsMarked(t *testing.T) {
 	})()`)
 	until(t, a, `document.getElementById('list2').hasAttribute('data-cui-live-stale')`)
 }
+
+// syncFailingOf is the list region's stale mark and syncFailing, for polling.
+const syncFailingOf = `[document.getElementById('list').hasAttribute('data-cui-live-stale'), window.__gofastr.liveStatus.syncFailing].join()`
+
+// An answer a new stream made moot settles nothing: the regions and
+// records whose sync failed stay stale until the new stream's read
+// answers.
+func TestLiveDiscardedSyncKeepsTheFailure(t *testing.T) {
+	f := newFake(t, listPage)
+	a := open(t, f)
+	f.mu.Lock()
+	failing := true
+	f.status = func(syncReq) int {
+		if failing {
+			return 500
+		}
+		return 0
+	}
+	f.mu.Unlock()
+	f.set("42", "priority", "urgent", true)
+	until(t, a, syncFailingOf+` === 'true,true'`)
+	first, rest := make(chan struct{}), make(chan struct{})
+	arrived := make(chan int, 8)
+	f.mu.Lock()
+	failing = false
+	held := len(f.syncs)
+	f.syncHook = func(i int) chan struct{} {
+		if i < held {
+			return nil
+		}
+		arrived <- i
+		if i == held {
+			return first
+		}
+		return rest
+	}
+	f.mu.Unlock()
+	t.Cleanup(func() { close(rest) })
+	<-arrived // the retry, held
+	f.mu.Lock()
+	f.live("", map[string]any{"ready": 1}) // a new stream: the held answer is moot
+	f.mu.Unlock()
+	close(first)
+	<-arrived // the new stream's read, held
+	if got := eval[string](t, a, syncFailingOf); got != "true,true" {
+		t.Fatalf("after a moot answer the page shows %s, want the failure kept", got)
+	}
+}
+
+// A sync split by kind settles only the kind it carried: regions that
+// answer leave syncFailing set while failed records still wait.
+func TestLiveSplitSyncKeepsAnotherKindFailing(t *testing.T) {
+	f := newFake(t, listPage)
+	a := open(t, f)
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	f.mu.Lock()
+	tries := 0
+	f.status = func(r syncReq) int {
+		if len(r.Recs) > 0 && tries == 0 {
+			tries++
+			return 503 // split the sync by kind
+		}
+		return 0
+	}
+	f.syncHook = func(i int) chan struct{} {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if tries > 0 && len(f.syncs[i].Recs) > 0 && len(f.syncs[i].Regions) == 0 {
+			return never // the records, alone, wait
+		}
+		return nil
+	}
+	f.mu.Unlock()
+	f.set("42", "priority", "urgent", true)
+	until(t, a, `document.getElementById('sum').textContent === 'urgent: 1'`)
+	if got := eval[string](t, a, syncFailingOf); got != "false,true" {
+		t.Fatalf("after the regions answered alone the page shows %s, want the records still failing", got)
+	}
+}

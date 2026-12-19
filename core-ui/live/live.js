@@ -39,12 +39,12 @@
   // in place, and gofastr:live-status fires on document when it changes.
   // The page refreshes on its own once the server answers.
   const ST = 'data-cui-live-stale', st = new Set(), bad = new Set();
-  let failing = false; // the last sync failed, regions or not
+  let fv = false, fr = false; // values, records: some failed and wait to be sent again
   const LS = NS.liveStatus = { stale: false, addresses: [], syncFailing: false };
   function mark() {
     for (const el of bad) if (!el.isConnected) bad.delete(el);
     for (const el of document.querySelectorAll(RG)) el.toggleAttribute(ST, bad.has(el) || chs(el).some((a) => st.has(a)));
-    const a = [...st].sort(), f = failing || bad.size > 0, was = JSON.stringify([LS.addresses, LS.syncFailing]);
+    const a = [...st].sort(), f = fv || fr || bad.size > 0, was = JSON.stringify([LS.addresses, LS.syncFailing]);
     Object.assign(LS, { stale: a.length > 0 || f, addresses: a, syncFailing: f });
     if (JSON.stringify([a, f]) != was) document.dispatchEvent(new CustomEvent('gofastr:live-status', { detail: LS }));
   }
@@ -169,11 +169,11 @@
     for (const el of grp.slice(regs.length).flat()) dirty.add(el);
     need ||= dirty.size || h.more || more;
     // fail: what this sync carried stays stale, retried or not.
-    const fail = () => { for (const el of regs.flat()) bad.add(el); failing = true; };
+    const fail = () => { for (const el of regs.flat()) bad.add(el); fv ||= !!vals.length; fr ||= !!nrec; };
     try {
       // Nothing to read: a bump only regions and records elsewhere hear.
       // With every kind gathered, no failed work waits any more.
-      if (!regs.length && !vals.length && !nrec) { if (!solo) failing = false; return; }
+      if (!regs.length && !vals.length && !nrec) { if (!solo) fv = fr = false; return; }
       const res = await post('/__gofastr/live', body, 1), s = res.status;
       // Past the server's bounds (413) or its deadline (503): send half
       // as many regions and values, or, with one at most, records in
@@ -201,8 +201,13 @@
       NS._liveV?.take(d, ok);
       await L.take?.(d, regs, (el) => ok() && chs(el).every(ok));
       retry = 0;
-      for (const el of regs.flat()) bad.delete(el);
-      failing = false;
+      // An answer a new stream made moot settles nothing; a kind is
+      // settled once all of it that waited went out and got an answer.
+      if (g == gen) {
+        for (const el of regs.flat()) bad.delete(el);
+        if (vals.length && !more) fv = false;
+        if (nrec && !h.more) fr = false;
+      }
     } catch {
       fail();
       // What failed goes behind what waits of its kind, so one region,
