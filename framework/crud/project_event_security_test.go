@@ -43,6 +43,18 @@ func projectedEvent(ch *CrudHandler, record map[string]any) event.Event {
 // reader's. Each case was shown to an anonymous or wrong reader.
 func TestProjectEventAppliesTheReadGates(t *testing.T) {
 	fields := []schema.Field{{Name: "title", Type: schema.String}}
+	t.Run("table-read-scope", func(t *testing.T) {
+		cfg := makeEntityConfig("notes", "private_notes", "", fields)
+		ch, _ := setupSecurityTestHandler(t, cfg, `CREATE TABLE private_notes (id TEXT PRIMARY KEY, title TEXT);`)
+		ev := projectedEvent(ch, map[string]any{"id": "n1", "title": "x"})
+		ctx := projectCtx("u1")
+		if _, ok := ch.ProjectEvent(access.WithHeldScopes(ctx, []string{"notes:read"}), ev); ok {
+			t.Error("a token without private_notes:read was shown the record")
+		}
+		if _, ok := ch.ProjectEvent(access.WithHeldScopes(ctx, []string{"private_notes:read"}), ev); !ok {
+			t.Error("a token holding private_notes:read was refused")
+		}
+	})
 	t.Run("read-permission", func(t *testing.T) {
 		cfg := makeEntityConfig("payslips", "payslips", "", fields)
 		cfg.Exposure = &entity.ExposureConfig{Access: entity.AccessControl{Read: "hr:read"}}
