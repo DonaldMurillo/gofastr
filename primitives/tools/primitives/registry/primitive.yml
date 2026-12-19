@@ -78,12 +78,13 @@ invariants:
     enforced_by:
       - test: internal/primitives.TestNonWebsiteDocsStayUnderCeiling
   - id: formal-enforcers-lint-and-rank
-    rule: Lint accepts property (Test* or Fuzz*), exhaustive (Test*) and model (Test*) enforcers alongside test, analyzer and contract, rejects missing or malformed refs, and Assurance ranks each invariant by its strongest enforcer tier.
+    rule: Lint accepts property (Test* or Fuzz*), exhaustive (Test*) and model (Test*) enforcers alongside test, analyzer and contract, rejects missing, malformed or Fuzz-on-non-property refs, DiffRules flags tier rises for review, and Assurance ranks each invariant by its strongest enforcer tier (formal for analyzer/contract/exhaustive, property for property/model).
     enforced_by:
       - test: internal/primitives.TestAssuranceTiersAndFuzzProperty
       - test: internal/primitives.TestLintRefuses
+      - test: internal/primitives.TestDiffRulesFlagsTierRise
   - id: formal-assurance-floors-do-not-regress
-    rule: Locked formal and property assurance counts for the repository and verified primitives (crud.scope, stream.hub) stay at or above their floors.
+    rule: Pinned invariant claims across crud.scope, stream.hub, and readscopebuilder stay at or above their required formal or property verification tier.
     enforced_by:
       - test: internal/primitives.TestFormalAssuranceFloor
 decisions:
