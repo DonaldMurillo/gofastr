@@ -898,7 +898,7 @@ func exampleCardActions() render.HTML {
 		ui.Grid(ui.GridConfig{Min: "16rem", Gap: ui.GapMD},
 			ui.Card(ui.CardConfig{
 				Heading:     "Production webhook",
-				Description: "Delivers invoice.paid events to billing.internal.",
+				Description: "Delivers invoice.paid events to billing.example.com.",
 				Article:     true,
 				Variant:     ui.CardOutlined,
 				Action: ui.CopyButton(ui.CopyButtonConfig{
@@ -920,7 +920,7 @@ func exampleCardActions() render.HTML {
 				),
 			},
 				ui.Stack(ui.StackConfig{Gap: ui.GapXS},
-					html.Code(html.TextConfig{ID: "guide-card-webhook-url"}, render.Text("https://billing.internal/hooks/invoices")),
+					html.Code(html.TextConfig{ID: "guide-card-webhook-url"}, render.Text("https://billing.example.com/hooks/invoices")),
 					ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
 						ui.StatusBadge(ui.StatusBadgeConfig{Label: "Active", Variant: ui.StatusSuccess, Dot: true}),
 						ui.Tag(ui.TagConfig{Label: "99.98% delivered"}),

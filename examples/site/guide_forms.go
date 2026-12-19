@@ -1163,7 +1163,7 @@ func exampleFormRepeaterRows(ctx context.Context) render.HTML {
 func exampleFormRepeaterIconsAndCustomPlacement(ctx context.Context) render.HTML {
 	q := guideQuery(ctx)
 	submitted := q.Has("guide-urls[0]") || q.Has("guide-urls_add") || q.Has("guide-urls_remove")
-	urls := []string{"https://hooks.acme.io/billing", "https://hooks.acme.io/audit"}
+	urls := []string{"https://hooks.example.com/billing", "https://hooks.example.com/audit"}
 	if submitted {
 		urls = nil
 		for i := 0; i < 4; i++ {
@@ -1174,11 +1174,11 @@ func exampleFormRepeaterIconsAndCustomPlacement(ctx context.Context) render.HTML
 			urls = append(urls, q.Get(k))
 		}
 		if len(urls) == 0 {
-			urls = []string{"https://hooks.acme.io/billing"}
+			urls = []string{"https://hooks.example.com/billing"}
 		}
 		switch {
 		case q.Get("guide-urls_add") == "1" && len(urls) < 4:
-			urls = append(urls, fmt.Sprintf("https://hooks.acme.io/hook-%d", len(urls)+1))
+			urls = append(urls, fmt.Sprintf("https://hooks.example.com/hook-%d", len(urls)+1))
 		case q.Has("guide-urls_remove"):
 			if idx, err := strconv.Atoi(q.Get("guide-urls_remove")); err == nil && idx >= 0 && idx < len(urls) && len(urls) > 1 {
 				urls = append(urls[:idx], urls[idx+1:]...)
@@ -1800,7 +1800,7 @@ func exampleValidationSummaryLiveHybrid(ctx context.Context) render.HTML {
 						Type:        "email",
 						Name:        "guide-email",
 						Value:       email,
-						Placeholder: "ops@acme.io",
+						Placeholder: "ops@example.com",
 					})
 				},
 			}),
