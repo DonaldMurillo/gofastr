@@ -960,7 +960,7 @@ func TestPack_GroupedEntityConfigsRoundTrip(t *testing.T) {
 	for _, flat := range []string{
 		"soft_delete", "multi_tenant", "tenant_field", "owner_field",
 		"cross_owner_read", "cursor_field", "cursor_fields", "max_list_limit",
-		"crud", "mcp", "public", "access",
+		"crud", "mcp", "public", "reader", "access",
 	} {
 		if _, ok := m[flat]; ok {
 			t.Errorf("packed YAML map contains removed flat key %q: %#v", flat, m)
