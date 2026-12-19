@@ -160,15 +160,24 @@
       // idle queue, hover prefetch, the interaction bridge) honors
       // them without each knowing about the block.
       const reqs = _registered.find((m) => m.name === name)?.requires || [];
+      let pl;
+      if (reqs.length) {
+        pl = document.createElement('link');
+        pl.rel = 'preload';
+        pl.as = 'script';
+        pl.href = url;
+        document.head.appendChild(pl);
+      }
       const failed = () => {
+        pl?.remove();
         _modulePromises.delete(name);
         reject(new Error('module failed'));
       };
       Promise.all(reqs.map(loadModule)).then(() => {
         const s = document.createElement('script');
         s.src = _scriptURL(url);
-        s.async = false;
         s.onload = () => {
+          pl?.remove();
           if (_isModuleLoaded(name)) return resolve();
           // The script ran and never registered: not loaded. Drop
           // the cached promise so a retry fetches again.

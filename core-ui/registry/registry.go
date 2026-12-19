@@ -77,6 +77,10 @@ func (e *Entry) layerCSS(css string) string {
 	return CSSLayerOrder + "\n@layer " + kitLayer + " {\n" + css + "\n}"
 }
 
+// IsUnlayered reports whether this entry was registered without the default
+// gofastr-kit cascade layer (for example, an @scope-owned style sheet).
+func (e *Entry) IsUnlayered() bool { return e.unlayered }
+
 // ServedCSSFor returns browser CSS, layered by default and minified when minify.Enabled.
 func (e *Entry) ServedCSSFor(theme style.Theme) string {
 	return e.ServedCSSForHash(theme, themeHash(theme))

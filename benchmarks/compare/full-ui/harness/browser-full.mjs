@@ -9,6 +9,8 @@ import {
   hasNewVisibleToast,
   computePostFCPTBT,
   verifyCatalogPostArchiveState,
+  isIgnorableBenchmarkUrl,
+  summarizeStepRequests,
 } from "../../harness/browser/harness-checks.mjs";
 
 // Reuse playwright-core installed in benchmarks/compare/harness/browser/node_modules
@@ -101,7 +103,7 @@ async function getPerfMetrics(cdp) {
   };
 }
 
-async function runSingleIteration(browser, base, profile) {
+async function runSingleIteration(browser, base, profile, stack) {
   await resetServer(base);
 
   const context = await browser.newContext({
@@ -157,67 +159,123 @@ async function runSingleIteration(browser, base, profile) {
 
   const reqMeta = new Map();
   const reqStep = new Map();
+  const reqRec = new Map();
   const inFlight = new Set();
   let lastActivityAt = Date.now();
   let stepNet = makeStepNet();
   function makeStepNet() {
-    return { requests: 0, failed_requests: 0, transfer_bytes: 0, html_bytes: 0, css_bytes: 0, js_bytes: 0, other_bytes: 0 };
+    return {
+      t0: performance.now(),
+      requests: 0,
+      failed_requests: 0,
+      transfer_bytes: 0,
+      html_bytes: 0,
+      css_bytes: 0,
+      js_bytes: 0,
+      other_bytes: 0,
+      request_log: [],
+    };
   }
   function startStepNet() {
     stepNet = makeStepNet();
     return stepNet;
   }
 
+  function formatInitiator(init) {
+    if (!init) return "other";
+    const frame = init.stack?.callFrames?.[0];
+    if (init.type === "script" && frame) {
+      const file = (frame.url || "").split("/").pop() || "";
+      return `script:${frame.functionName || "<anon>"}@${file}:${(frame.lineNumber || 0) + 1}`;
+    }
+    if (init.url) {
+      return `${init.type || "other"}:${init.url.split("/").pop()}`;
+    }
+    return init.type || "other";
+  }
+
   cdp.on("Network.requestWillBeSent", (evt) => {
     const url = evt.request?.url || "";
-    if (url.includes("/__bench/") || url.includes("/api/bench/") || url.includes("/__gofastr/sse")) return;
+    if (isIgnorableBenchmarkUrl(url)) return;
     if (evt.type === "EventSource" || evt.type === "WebSocket") return;
     lastActivityAt = Date.now();
     inFlight.add(evt.requestId);
     if (!reqStep.has(evt.requestId)) {
       stepNet.requests += 1;
       reqStep.set(evt.requestId, stepNet);
+      const rec = {
+        url: url.startsWith(base) ? url.slice(base.length) || "/" : url,
+        method: evt.request?.method || "GET",
+        type: evt.type || "Other",
+        kind: classifyAsset("", url),
+        status: null,
+        bytes: 0,
+        start_ms: round(Math.max(0, performance.now() - stepNet.t0)),
+        end_ms: null,
+        initiator: formatInitiator(evt.initiator),
+      };
+      reqRec.set(evt.requestId, rec);
+      stepNet.request_log.push(rec);
     }
   });
 
   cdp.on("Network.responseReceived", (evt) => {
-    if (evt.response.url.includes("/__bench/") || evt.response.url.includes("/api/bench/")) return;
+    if (isIgnorableBenchmarkUrl(evt.response.url)) return;
     if (reqStep.has(evt.requestId)) {
       lastActivityAt = Date.now();
     }
+    const kind = classifyAsset(evt.response.mimeType, evt.response.url);
     reqMeta.set(evt.requestId, {
       url: evt.response.url,
       mime: evt.response.mimeType,
       status: evt.response.status,
+      kind,
     });
+    const rec = reqRec.get(evt.requestId);
+    if (rec) {
+      rec.status = evt.response.status;
+      rec.kind = kind;
+    }
   });
 
   cdp.on("Network.loadingFinished", (evt) => {
     const hadInFlight = inFlight.delete(evt.requestId);
     const targetNet = reqStep.get(evt.requestId);
     const meta = reqMeta.get(evt.requestId);
+    const rec = reqRec.get(evt.requestId);
     reqStep.delete(evt.requestId);
     reqMeta.delete(evt.requestId);
+    reqRec.delete(evt.requestId);
     if (hadInFlight || targetNet) {
       lastActivityAt = Date.now();
     }
     if (!targetNet || !meta) return;
     const bytes = Math.max(0, evt.encodedDataLength || 0);
     targetNet.transfer_bytes += bytes;
-    const kind = classifyAsset(meta.mime, meta.url);
+    const kind = meta.kind || classifyAsset(meta.mime, meta.url);
     targetNet[`${kind}_bytes`] += bytes;
+    if (rec) {
+      rec.bytes = bytes;
+      rec.end_ms = round(Math.max(0, performance.now() - targetNet.t0));
+    }
   });
 
   cdp.on("Network.loadingFailed", (evt) => {
     const hadInFlight = inFlight.delete(evt.requestId);
     const targetNet = reqStep.get(evt.requestId);
+    const rec = reqRec.get(evt.requestId);
     reqStep.delete(evt.requestId);
     reqMeta.delete(evt.requestId);
+    reqRec.delete(evt.requestId);
     if (hadInFlight || targetNet) {
       lastActivityAt = Date.now();
     }
     if (targetNet) {
       targetNet.failed_requests += 1;
+    }
+    if (rec) {
+      rec.status = 0;
+      rec.end_ms = round(Math.max(0, performance.now() - targetNet.t0));
     }
   });
 
@@ -237,9 +295,129 @@ async function runSingleIteration(browser, base, profile) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (await fn()) return;
-      await page.waitForTimeout(25);
+      await page.waitForTimeout(15);
     }
     throw new Error(`waitUntil timed out after ${timeoutMs}ms (url=${page.url()})`);
+  }
+
+  async function waitForStyledPaint(destSelector, styleKind) {
+    await waitUntil(async () => {
+      return page.evaluate(({ sel, kind }) => {
+        const el = document.querySelector(sel);
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        const st = window.getComputedStyle(el);
+        if (st.display === "none" || st.visibility === "hidden" || Number.parseFloat(st.opacity) <= 0) return false;
+        if (kind === "table") {
+          const cell = el.querySelector("th, td");
+          if (!cell) return false;
+          const cs = window.getComputedStyle(cell);
+          const pad = Number.parseFloat(cs.paddingLeft) + Number.parseFloat(cs.paddingTop);
+          const styledBorder =
+            (st.borderTopStyle !== "none" && Number.parseFloat(st.borderTopWidth) > 0) ||
+            (cs.borderBottomStyle !== "none" && Number.parseFloat(cs.borderBottomWidth) > 0);
+          return pad >= 8 && styledBorder;
+        }
+        if (kind === "tabs") {
+          const tab = el.querySelector('[role="tab"]');
+          if (!tab) return false;
+          const ts = window.getComputedStyle(tab);
+          const list = tab.parentElement ? window.getComputedStyle(tab.parentElement) : null;
+          return (
+            Number.parseFloat(ts.paddingLeft) > 0 ||
+            Number.parseFloat(ts.paddingTop) > 0 ||
+            (list && (list.display.includes("flex") || list.display.includes("grid")))
+          );
+        }
+        if (kind === "form") {
+          const inp = el.querySelector("input, select, button");
+          if (!inp) return false;
+          const is = window.getComputedStyle(inp);
+          return Number.parseFloat(is.paddingLeft) > 0 || Number.parseFloat(is.borderTopWidth) > 0;
+        }
+        return true;
+      }, { sel: destSelector, kind: styleKind });
+    });
+    // Wait one animation frame so the styled layout has actually been presented.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+  }
+
+  async function waitForBehavioursAttached(probeSelector) {
+    await waitUntil(async () => {
+      return page.evaluate(({ stackName, probeSel }) => {
+        if (stackName === "gofastr") {
+          const G = window.__gofastr;
+          if (!G || !G.loadedModules) return false;
+          const loaded = G.loadedModules;
+          const coreMarkers = [
+            ["rpc", "[data-cui-rpc],[data-kiln-tool]"],
+            ["widgethelpers", "[data-cui-fill-input],[data-cui-tick-elapsed],[data-cui-persist-storage],[data-cui-charcount-source],[data-cui-clear-on-esc],form[data-cui-submit-on-enter],[data-cui-disable-when-invalid]"],
+            ["computed", "[data-cui-computed]"],
+            ["compute", "[data-cui-compute]"],
+            ["popover", "[data-cui-popover-anchor]"],
+            ["textarea", "textarea[data-cui-autogrow]"],
+            ["dragdismiss", '[data-cui-drag-dismiss="true"]'],
+            ["dropdown", "[data-cui-dropdown-wrap]"],
+            ["reveal", "[data-cui-reveal]"],
+            ["animate", "[data-cui-animate-signal]"],
+            ["poll", "[data-cui-poll]"],
+          ];
+          for (const [name, sel] of coreMarkers) {
+            if (document.querySelector(sel) && !loaded[name]) return false;
+          }
+          const beh = window.__gofastr_behaviors || {};
+          for (const [name, desc] of Object.entries(beh)) {
+            if (desc?.i) continue; // idle-loaded modules are non-blocking
+            const sel = Array.isArray(desc?.s) ? desc.s.join(",") : "";
+            if (!sel) continue;
+            if (document.querySelector(sel)) {
+              if (!loaded[name]) return false;
+              for (const req of desc.r || []) {
+                if (!loaded[req]) return false;
+              }
+            }
+          }
+          return true;
+        }
+        if (stackName === "astro") {
+          return document.querySelectorAll("astro-island[ssr]").length === 0;
+        }
+        if (stackName === "htmx") {
+          if (!window.htmx) return false;
+          for (const el of document.querySelectorAll("[x-data]")) {
+            if (!el._x_dataStack) return false;
+          }
+          return true;
+        }
+        if (stackName === "nextjs") {
+          const el = probeSel ? document.querySelector(probeSel) : null;
+          if (!el) return true;
+          return Object.keys(el).some((k) => k.startsWith("__reactProps$") || k.startsWith("__reactFiber$"));
+        }
+        return true;
+      }, { stackName: stack, probeSel: probeSelector });
+    });
+  }
+
+  async function measureNavStep({ stepNet: net, trigger, destSelector, styleKind, probeSelector }) {
+    const tStart = performance.now();
+    net.t0 = tStart;
+    await trigger();
+    await waitForStyledPaint(destSelector, styleKind);
+    const paintedMs = performance.now() - tStart;
+    await waitForBehavioursAttached(probeSelector);
+    const behavioursMs = performance.now() - tStart;
+    await settle();
+    const quietMs = performance.now() - tStart;
+    const breakdown = summarizeStepRequests(net.request_log, paintedMs, behavioursMs);
+    return {
+      painted_ms: round(paintedMs),
+      behaviours_ms: round(behavioursMs),
+      quiet_ms: round(quietMs),
+      duration_ms: round(quietMs),
+      ...breakdown,
+    };
   }
 
   async function markShell() {
@@ -495,11 +673,13 @@ async function runSingleIteration(browser, base, profile) {
   // --- Step 3: Navigate / -> /catalog ---
   await markShell();
   const navCatalogNet = startStepNet();
-  const tNavCatalog = performance.now();
-  await page.click('nav[data-bench-nav] a[href="/catalog"]');
-  await page.waitForSelector("[data-bench-table]");
-  await settle();
-  const navCatalogMs = performance.now() - tNavCatalog;
+  const navCatalogTiming = await measureNavStep({
+    stepNet: navCatalogNet,
+    trigger: () => page.click('nav[data-bench-nav] a[href="/catalog"]'),
+    destSelector: "[data-bench-table]",
+    styleKind: "table",
+    probeSelector: "[data-bench-fav]",
+  });
   const navCatalogCheck = await checkShellAndCrumbs("Catalog");
   if (!navCatalogCheck.shell_preserved) {
     throw new Error("navigation to /catalog did not preserve <header> shell");
@@ -680,11 +860,13 @@ async function runSingleIteration(browser, base, profile) {
   const expectedItemHref = (await firstItemLink.getAttribute("href")) || "";
   const expectedItemId = expectedItemHref.split("/").filter(Boolean).pop() || "";
   const navItemNet = startStepNet();
-  const tNavItem = performance.now();
-  await firstItemLink.click();
-  await page.waitForSelector("[data-bench-tabs]");
-  await settle();
-  const navItemMs = performance.now() - tNavItem;
+  const navItemTiming = await measureNavStep({
+    stepNet: navItemNet,
+    trigger: () => firstItemLink.click(),
+    destSelector: "[data-bench-tabs]",
+    styleKind: "tabs",
+    probeSelector: '[data-bench-tabs] [role="tab"]',
+  });
   const navItemCheck = await checkShellAndCrumbs([expectedItemName, expectedItemId ? `Item #${expectedItemId}` : ""]);
   if (!navItemCheck.shell_preserved) {
     throw new Error("navigation to /items/{id} did not preserve <header> shell");
@@ -751,11 +933,13 @@ async function runSingleIteration(browser, base, profile) {
   // --- Step 8: Navigate -> /settings + Password toggle + Focus-on-Invalid + Valid Save + Toast ---
   await markShell();
   const navSettingsNet = startStepNet();
-  const tNavSettings = performance.now();
-  await page.click('nav[data-bench-nav] a[href="/settings"]');
-  await page.waitForSelector("[data-bench-form]");
-  await settle();
-  const navSettingsMs = performance.now() - tNavSettings;
+  const navSettingsTiming = await measureNavStep({
+    stepNet: navSettingsNet,
+    trigger: () => page.click('nav[data-bench-nav] a[href="/settings"]'),
+    destSelector: "[data-bench-form]",
+    styleKind: "form",
+    probeSelector: '[data-bench-pw-toggle], [data-bench-pw] button, [data-bench-form] button[type="submit"]',
+  });
   const navSettingsCheck = await checkShellAndCrumbs("Settings");
   if (!navSettingsCheck.shell_preserved) {
     throw new Error("navigation to /settings did not preserve <header> shell");
@@ -829,40 +1013,45 @@ async function runSingleIteration(browser, base, profile) {
   const endPerf = await getPerfMetrics(cdp);
   await context.close();
 
+  function finalizeNet(net) {
+    const { t0: _t0, ...rest } = net;
+    return rest;
+  }
+
   // Materialize step results AFTER context close so all attributed completions
   // are reflected in both per-step metrics and journey totals.
-  const firstLoad = { ...firstLoadBase, ...firstLoadNet };
+  const firstLoad = { ...firstLoadBase, ...finalizeNet(firstLoadNet) };
   const cmdPalette = {
     theme_ms: round(themeMs),
     theme_requests: themeNet.requests,
     palette_ms: round(cmdMs),
-    ...cmdPaletteNet,
+    ...finalizeNet(cmdPaletteNet),
   };
   const navCatalog = {
-    duration_ms: round(navCatalogMs),
-    ...navCatalogNet,
+    ...navCatalogTiming,
+    ...finalizeNet(navCatalogNet),
     ...navCatalogCheck,
   };
   const catalogFilterPaginate = {
     duration_ms: round(filterMs),
-    ...filterNet,
+    ...finalizeNet(filterNet),
     shell_preserved: filterCheck.shell_preserved,
   };
   const favToggle = {
     duration_ms: round(favMs),
-    ...favNet,
+    ...finalizeNet(favNet),
     state_flipped: true,
   };
   const confirmDialog = {
     duration_ms: round(confirmMs),
     focus_restored_on_escape: focusRestored,
     toast_shown: true,
-    ...confirmNet,
+    ...finalizeNet(confirmNet),
   };
   const navItem = {
-    duration_ms: round(navItemMs),
+    ...navItemTiming,
     has_chart_svg: hasChartSVG,
-    ...navItemNet,
+    ...finalizeNet(navItemNet),
     ...navItemCheck,
   };
   const clientControls = {
@@ -870,11 +1059,11 @@ async function runSingleIteration(browser, base, profile) {
     keyboard_tabs_ok: true,
     disclosure_ok: true,
     copy_ok: true,
-    ...clientNet,
+    ...finalizeNet(clientNet),
   };
   const navSettings = {
-    duration_ms: round(navSettingsMs),
-    ...navSettingsNet,
+    ...navSettingsTiming,
+    ...finalizeNet(navSettingsNet),
     ...navSettingsCheck,
   };
   const settingsInvalid = {
@@ -882,11 +1071,11 @@ async function runSingleIteration(browser, base, profile) {
     status: invalidResp.status(),
     pw_toggle_requests: pwToggleNet.requests,
     focus_moved_to_invalid: focusMovedToInvalid,
-    ...settingsInvalidNet,
+    ...finalizeNet(settingsInvalidNet),
   };
   const settingsValid = {
     duration_ms: round(validMs),
-    ...settingsValidNet,
+    ...finalizeNet(settingsValidNet),
   };
 
   const totalJourneyBytes =
@@ -940,6 +1129,7 @@ function summarizeIterations(runs) {
     const items = runs.map(selector);
     const out = {};
     for (const key of Object.keys(items[0])) {
+      if (key === "request_log") continue;
       const sample = items[0][key];
       if (typeof sample === "number") {
         out[key] = round(median(items.map((x) => x[key])));
@@ -982,11 +1172,11 @@ async function main() {
 
   try {
     // 1 unrecorded warmup iteration
-    await runSingleIteration(browser, base, args.profile);
+    await runSingleIteration(browser, base, args.profile, args.stack);
 
     const iterations = [];
     for (let i = 0; i < args.runs; i++) {
-      iterations.push(await runSingleIteration(browser, base, args.profile));
+      iterations.push(await runSingleIteration(browser, base, args.profile, args.stack));
     }
 
     const report = {

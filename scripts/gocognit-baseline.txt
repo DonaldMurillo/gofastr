@@ -2638,7 +2638,6 @@
 34 framework/uihost/notfound_effective_title_test.go TestNotFoundEffectiveTitles
 18 framework/uihost/notfound_route_meta_test.go TestNotFoundOutcomeCarriesNoRouteMeta
 21 framework/uihost/page.go (*UIHost).screenOwnHead
-25 framework/uihost/partial.go (*UIHost).writePartialResult
 51 framework/uihost/partial_lang_test.go TestPartialScreenLanguageMatchesPage
 19 framework/uihost/partial_redirect_test.go TestPartialRedirect_RejectsUnsafeURLs
 20 framework/uihost/policy_redirect_location_test.go TestPolicyRedirectEscapesLocationOnTheWire
