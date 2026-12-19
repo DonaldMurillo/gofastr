@@ -4,6 +4,7 @@ package readscopebuilder
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"strings"
 
@@ -93,6 +94,11 @@ func inspectNode(pass *analysis.Pass, root ast.Node, role scopeRole) {
 			checkSelector(pass, role, x)
 		case *ast.CallExpr:
 			checkConversion(pass, x)
+			checkGenericCall(pass, x)
+		case *ast.AssignStmt:
+			checkAssign(pass, x)
+		case *ast.ValueSpec:
+			checkValueSpec(pass, x)
 		case *ast.Ident:
 			checkEntityReadScopeUse(pass, role, x)
 		}
@@ -108,10 +114,81 @@ func checkConversion(pass *analysis.Pass, call *ast.CallExpr) {
 	if !ok || !tv.IsType() {
 		return
 	}
-	argType := pass.TypesInfo.TypeOf(call.Args[0])
+	reportTypeLaunder(pass, call.Pos(), pass.TypesInfo.TypeOf(call.Args[0]), tv.Type)
+}
+
+func checkGenericCall(pass *analysis.Pass, call *ast.CallExpr) {
+	id := calledIdent(call.Fun)
+	if id == nil {
+		return
+	}
+	if _, ok := pass.TypesInfo.Instances[id]; !ok {
+		return
+	}
+	fn, ok := pass.TypesInfo.Uses[id].(*types.Func)
+	if !ok {
+		return
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok {
+		return
+	}
+	params := sig.Params()
+	for i, arg := range call.Args {
+		if i >= params.Len() {
+			break
+		}
+		if _, isTP := unwrapAliasAndPtr(params.At(i).Type()).(*types.TypeParam); isTP {
+			reportTypeLaunder(pass, call.Pos(), pass.TypesInfo.TypeOf(arg), params.At(i).Type())
+		}
+	}
+}
+
+func calledIdent(fun ast.Expr) *ast.Ident {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		return f
+	case *ast.SelectorExpr:
+		return f.Sel
+	case *ast.IndexExpr:
+		return calledIdent(f.X)
+	case *ast.IndexListExpr:
+		return calledIdent(f.X)
+	}
+	return nil
+}
+
+func checkAssign(pass *analysis.Pass, stmt *ast.AssignStmt) {
+	if len(stmt.Lhs) != len(stmt.Rhs) {
+		return
+	}
+	for i, rhs := range stmt.Rhs {
+		reportTypeLaunder(pass, stmt.Pos(), pass.TypesInfo.TypeOf(rhs), pass.TypesInfo.TypeOf(stmt.Lhs[i]))
+	}
+}
+
+func checkValueSpec(pass *analysis.Pass, spec *ast.ValueSpec) {
+	if spec.Type == nil {
+		return
+	}
+	dst := pass.TypesInfo.TypeOf(spec.Type)
+	for _, rhs := range spec.Values {
+		reportTypeLaunder(pass, spec.Pos(), pass.TypesInfo.TypeOf(rhs), dst)
+	}
+}
+
+func reportTypeLaunder(pass *analysis.Pass, pos token.Pos, src, dst types.Type) {
+	if src == nil || dst == nil {
+		return
+	}
+	if _, isTP := unwrapAliasAndPtr(dst).(*types.TypeParam); !isTP {
+		if _, isIface := dst.Underlying().(*types.Interface); isIface {
+			return
+		}
+	}
 	for _, target := range []string{"ExposureConfig", "ReadScopeConfig"} {
-		if isEntityType(argType, target) && !isEntityType(tv.Type, target) {
-			pass.Reportf(call.Pos(), "converting %s to another type bypasses readscopebuilder", target)
+		if isEntityType(src, target) && !isEntityType(dst, target) {
+			pass.Reportf(pos, "converting %s to another type bypasses readscopebuilder", target)
 		}
 	}
 }

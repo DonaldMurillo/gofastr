@@ -104,3 +104,26 @@ func badEmbeddedExposure(w embeddedExposure) *entity.ReadScopeConfig {
 func badEmbeddedFilter(w embeddedScope) int {
 	return len(w.Filter) // want "ReadScope.Filter must be built only by readScopeFilters"
 }
+
+func badUnnamedStructAssign(ent *entity.Entity) []entity.RowPredicate {
+	var ex struct { // want "converting ExposureConfig to another type bypasses readscopebuilder"
+		ReadScope *entity.ReadScopeConfig
+	} = *ent.Config.Exposure
+	var rs struct { // want "converting ReadScopeConfig to another type bypasses readscopebuilder"
+		Filter       []entity.RowPredicate
+		Unrestricted string
+	} = *ex.ReadScope
+	_ = rs.Unrestricted
+	return rs.Filter
+}
+
+func launderGeneric[A ~struct {
+	Filter       []entity.RowPredicate
+	Unrestricted string
+}](x A) localScope {
+	return localScope(x)
+}
+
+func badGenericLaunder(rs *entity.ReadScopeConfig) int {
+	return len(launderGeneric(*rs).Filter) // want "converting ReadScopeConfig to another type bypasses readscopebuilder"
+}

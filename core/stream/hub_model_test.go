@@ -223,41 +223,75 @@ func checkConnSetWatcherExitsWithoutStop(t *testing.T) {
 func checkHubConcurrentBursts(t *testing.T) {
 	t.Helper()
 	for range 24 {
-		synctest.Test(t, func(t *testing.T) {
-			h := NewHub()
-			go h.Run()
-			conns := make([]*WebSocketConn, 6)
-			for i := range conns {
-				conns[i] = newChannelConn(1)
-			}
-			var wg sync.WaitGroup
-			for i, c := range conns {
-				wg.Add(1)
-				go func(idx int, conn *WebSocketConn) {
-					defer wg.Done()
-					h.Register(conn)
-					_ = h.Broadcast([]byte("race"))
-					if idx%2 == 0 {
-						h.Unregister(conn)
-					}
-				}(i, c)
-			}
+		runHubConcurrentBurst(t)
+	}
+}
+
+func runHubConcurrentBurst(t *testing.T) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHub()
+		go h.Run()
+		conns := make([]*WebSocketConn, 6)
+		for i := range conns {
+			conns[i] = newChannelConn(1)
+		}
+		var wg sync.WaitGroup
+		for i, c := range conns {
 			wg.Add(1)
-			go func() {
+			go func(idx int, conn *WebSocketConn) {
 				defer wg.Done()
-				h.Stop()
-			}()
-			wg.Wait()
-			synctest.Wait()
-			time.Sleep(2 * time.Second)
-			if h.Count() != 0 {
-				t.Fatalf("after concurrent Stop, Count() = %d, want 0", h.Count())
-			}
-		})
+				h.Register(conn)
+				_ = h.Broadcast([]byte("race"))
+				if idx%2 == 0 {
+					h.Unregister(conn)
+				}
+			}(i, c)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			h.Stop()
+		}()
+		wg.Wait()
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		assertHubStoppedClean(t, h)
+	})
+}
+
+func assertHubStoppedClean(t *testing.T, h *Hub) {
+	t.Helper()
+	if h.Count() != 0 {
+		t.Fatalf("after concurrent Stop, Count() = %d, want 0", h.Count())
+	}
+	h.conns.mu.RLock()
+	connsNil := h.conns.conns == nil
+	h.conns.mu.RUnlock()
+	if !connsNil {
+		t.Fatal("after concurrent Stop, connSet.conns must be nil")
+	}
+}
+
+func checkHubStopWithoutRun(t *testing.T) {
+	t.Helper()
+	h := NewHub()
+	h.Stop()
+	c := newChannelConn(2)
+	h.Register(c)
+	if h.Count() != 0 {
+		t.Fatalf("Register after Stop without Run left Count() = %d, want 0", h.Count())
+	}
+	if err := h.Broadcast([]byte("after-stop")); err != nil {
+		t.Fatalf("Broadcast after Stop returned error: %v", err)
+	}
+	if got := len(c.sendBuffer); got != 0 {
+		t.Fatalf("Broadcast after Stop delivered %d frames, want 0", got)
 	}
 }
 
 func TestModelHubConnSetLifecycle(t *testing.T) {
+	checkHubStopWithoutRun(t)
 	checkHubNonBlockingQueueAndSlowConn(t)
 	checkConnSetWatcherExitsWithoutStop(t)
 	checkHubConcurrentBursts(t)

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -15,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
@@ -414,6 +416,9 @@ func checkScopeState(t *testing.T, ch *CrudHandler, ep scopeEntityPosture, cp sc
 	if canScopedForOp(ch, ctx, op) != (got == nil) {
 		t.Fatalf("Can*Scoped disagreed with scopeGate for (%+v, %+v, op=%d)", ep, cp, op)
 	}
+	if op == opRead && ch.CanReadRecordScoped(ctx, "rec-1") != (got == nil) {
+		t.Fatalf("CanReadRecordScoped disagreed with scopeGate for (%+v, %+v)", ep, cp)
+	}
 }
 
 func checkStreamAndHelpers(t *testing.T, ch *CrudHandler, ep scopeEntityPosture, cp scopeCallerPosture, ctx context.Context) {
@@ -486,7 +491,7 @@ func checkAllAccessControlShapes(t *testing.T, db *sql.DB, pol formalPolicies) {
 			}
 		}
 	}
-	const wantAccessStates = 81 * 6 * 4 * 4 * 4
+	const wantAccessStates = 81 * 2 * 6 * 4 * 4 * 4
 	if checked != wantAccessStates {
 		t.Fatalf("checked %d access control states, want %d", checked, wantAccessStates)
 	}
@@ -497,38 +502,53 @@ func checkOneAccessShape(
 	roles []formalRoleMode, decs []formalDeciderMode, elevs []formalElevMode, ops []crudOp,
 ) int {
 	t.Helper()
-	cfg := entity.EntityConfig{
-		Fields:   []schema.Field{{Name: "title", Type: schema.String}},
-		Scope:    &entity.ScopeConfig{},
-		Exposure: &entity.ExposureConfig{CRUD: new(true), Public: true, Access: ac},
-	}.WithTimestamps(false)
-	ent := entity.Define("things", cfg)
-	ent.SetDB(db)
-	ch := NewCrudHandler(ent, db)
+	n := 0
+	for _, pub := range []bool{false, true} {
+		cfg := entity.EntityConfig{
+			Fields:   []schema.Field{{Name: "title", Type: schema.String}},
+			Scope:    &entity.ScopeConfig{},
+			Exposure: &entity.ExposureConfig{CRUD: new(true), Public: pub, Access: ac},
+		}.WithTimestamps(false)
+		ent := entity.Define("things", cfg)
+		ent.SetDB(db)
+		ch := NewCrudHandler(ent, db)
+		n += checkAccessShapeCallers(t, ch, ac, pol, pub, roles, decs, elevs, ops)
+	}
+	return n
+}
+
+func checkAccessShapeCallers(
+	t *testing.T, ch *CrudHandler, ac entity.AccessControl, pol formalPolicies, pub bool,
+	roles []formalRoleMode, decs []formalDeciderMode, elevs []formalElevMode, ops []crudOp,
+) int {
+	t.Helper()
 	n := 0
 	for _, role := range roles {
 		for _, dec := range decs {
 			for _, elev := range elevs {
-				cp := scopeCallerPosture{hasUser: true, role: role, decider: dec, elev: elev}
-				n += checkAccessOps(t, ch, ac, cp, cp.context(pol), ops)
+				cp := scopeCallerPosture{hasUser: pub, role: role, decider: dec, elev: elev}
+				n += checkAccessOps(t, ch, ac, pub, cp, cp.context(pol), ops)
 			}
 		}
 	}
 	return n
 }
 
-func checkAccessOps(t *testing.T, ch *CrudHandler, ac entity.AccessControl, cp scopeCallerPosture, ctx context.Context, ops []crudOp) int {
+func checkAccessOps(t *testing.T, ch *CrudHandler, ac entity.AccessControl, pub bool, cp scopeCallerPosture, ctx context.Context, ops []crudOp) int {
 	t.Helper()
 	for _, op := range ops {
 		want := expectedPermOutcome(ac, cp, op)
+		if !ac.Declared() && !pub && !cp.hasUser {
+			want = expectedOutcome{http.StatusUnauthorized, handler.ReasonAuthenticationRequired}
+		}
 		got := ch.scopeGate(ctx, op, "rec-1")
 		var gotOut expectedOutcome
 		if got != nil {
 			gotOut = expectedOutcome{got.status, got.reason}
 		}
 		if gotOut != want {
-			t.Fatalf("access(%+v, role=%d, dec=%d, elev=%d, op=%d) = %+v, want %+v",
-				ac, cp.role, cp.decider, cp.elev, op, gotOut, want)
+			t.Fatalf("access(%+v, pub=%v, role=%d, dec=%d, elev=%d, op=%d) = %+v, want %+v",
+				ac, pub, cp.role, cp.decider, cp.elev, op, gotOut, want)
 		}
 	}
 	return len(ops)
@@ -579,11 +599,21 @@ func appendCrossOwnerCombos(dst []crossOwnerState, ownerField, crossPerm, hasOwn
 	return dst
 }
 
-func checkOwnerBuilderArgs(t *testing.T, label string, s crossOwnerState, args []any, wantBound bool) {
+func checkOwnerBuilderArgs(t *testing.T, label string, s crossOwnerState, sqlStr string, args []any, wantBound bool) {
 	t.Helper()
 	gotBound := slices.Contains(args, any("u1"))
 	if gotBound != wantBound {
-		t.Fatalf("%s(%+v) bound u1=%v (args=%v), want %v", label, s, gotBound, args, wantBound)
+		t.Fatalf("%s(%+v) bound u1=%v (sql=%q args=%v), want %v", label, s, gotBound, sqlStr, args, wantBound)
+	}
+	if wantBound {
+		_, after, hasWhere := strings.Cut(sqlStr, "WHERE ")
+		if !hasWhere || (after != "(user_id = $1)" && after != "(user_id = $2)") {
+			t.Fatalf("%s(%+v) unexpected owner predicate sql=%q", label, s, sqlStr)
+		}
+		return
+	}
+	if strings.Contains(sqlStr, "WHERE ") {
+		t.Fatalf("%s(%+v) unexpected WHERE clause sql=%q", label, s, sqlStr)
 	}
 }
 
@@ -629,26 +659,39 @@ func checkCrossOwnerState(t *testing.T, db *sql.DB, s crossOwnerState, pol forma
 
 	qb := query.Select("id").From("things")
 	ch.ApplyOwnerScope(qb, req)
-	_, args := qb.Build()
-	checkOwnerBuilderArgs(t, "ApplyOwnerScope", s, args, wantReadBound)
+	sqlStr, args := qb.Build()
+	checkOwnerBuilderArgs(t, "ApplyOwnerScope", s, sqlStr, args, wantReadBound)
 
 	cb := query.Count("things")
 	ch.ApplyOwnerScopeCount(cb, req)
-	_, args = cb.Build()
-	checkOwnerBuilderArgs(t, "ApplyOwnerScopeCount", s, args, wantReadBound)
+	sqlStr, args = cb.Build()
+	checkOwnerBuilderArgs(t, "ApplyOwnerScopeCount", s, sqlStr, args, wantReadBound)
 
 	ub := query.Update("things").Set("user_id", "other")
 	ch.ApplyOwnerScopeUpdate(ub, req)
-	_, args = ub.Build()
-	checkOwnerBuilderArgs(t, "ApplyOwnerScopeUpdate", s, args, wantWriteBound)
+	sqlStr, args = ub.Build()
+	checkOwnerBuilderArgs(t, "ApplyOwnerScopeUpdate", s, sqlStr, args, wantWriteBound)
 
 	delb := query.Delete("things")
 	ch.ApplyOwnerScopeDelete(delb, req)
-	_, args = delb.Build()
-	checkOwnerBuilderArgs(t, "ApplyOwnerScopeDelete", s, args, wantWriteBound)
+	sqlStr, args = delb.Build()
+	checkOwnerBuilderArgs(t, "ApplyOwnerScopeDelete", s, sqlStr, args, wantWriteBound)
 
 	checkEagerOwnerFilter(t, ctx, ent, s, wantGranted)
 	checkEventReadableCrossOwner(t, ch, ctx, s, wantGranted)
+	checkBeforeScopeHiddenCrossOwner(t, ch, ctx, req, s)
+}
+
+func checkBeforeScopeHiddenCrossOwner(t *testing.T, ch *CrudHandler, ctx context.Context, req *http.Request, s crossOwnerState) {
+	t.Helper()
+	reg := hook.NewHookRegistry()
+	reg.RegisterHook(hook.BeforeUpdate, func(context.Context, any) error { return nil })
+	ch.Hooks = reg
+	wantHidden := s.ownerField && s.hasOwner && !s.allowCrossOwner
+	err := ch.refuseHiddenTarget(ctx, req, "r-foreign", targetLive, hook.BeforeUpdate)
+	if (err != nil) != wantHidden {
+		t.Fatalf("refuseHiddenTarget(%+v) err=%v, wantHidden=%v", s, err, wantHidden)
+	}
 }
 
 func checkEventReadableCrossOwner(t *testing.T, ch *CrudHandler, ctx context.Context, s crossOwnerState, wantGranted bool) {
@@ -687,6 +730,9 @@ func checkEagerOwnerFilter(t *testing.T, ctx context.Context, ent *entity.Entity
 func TestExhaustiveCrossOwnerRead(t *testing.T) {
 	installFormalOwnerExtractor(t)
 	db := sqltest.OpenMemory(t)
+	if _, err := db.Exec(`CREATE TABLE things (id TEXT PRIMARY KEY, user_id TEXT); INSERT INTO things (id, user_id) VALUES ('r-foreign', 'u2')`); err != nil {
+		t.Fatal(err)
+	}
 	pol := newFormalPolicies(t)
 	states := allCrossOwnerStates()
 	for _, s := range states {
