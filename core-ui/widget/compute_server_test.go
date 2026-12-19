@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/compute"
 )
@@ -137,5 +138,85 @@ func TestServeComputeStaleVersionIsNotImmutable(t *testing.T) {
 	ServeComputeAsset(rec, req)
 	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
 		t.Errorf("conditional request: status=%d body=%d bytes, want a bodyless 304", rec.Code, rec.Body.Len())
+	}
+}
+
+var testComputeFSAssets = fstest.MapFS{
+	"runtime.mjs":        {Data: []byte("export const x = 1;")},
+	"engine.wasm":        {Data: []byte("\x00asm\x01\x00\x00\x00")},
+	"model/config.json":  {Data: []byte(`{"ok":true}`)},
+	"model/weights.onnx": {Data: []byte("onnx-bytes")},
+	"model/vocab.txt":    {Data: []byte("hello\n")},
+}
+
+func TestServeComputeFS(t *testing.T) {
+	compute.RegisterFS("fs-assets", testComputeFSAssets)
+
+	for _, tc := range []struct {
+		file     string
+		wantType string
+		wantCSP  bool
+	}{
+		{"runtime.mjs", "application/javascript; charset=utf-8", true},
+		{"engine.wasm", "application/wasm", false},
+		{"model/config.json", "application/json; charset=utf-8", false},
+		{"model/weights.onnx", "application/octet-stream", false},
+		{"model/vocab.txt", "text/plain; charset=utf-8", false},
+	} {
+		assertComputeFSFile(t, tc.file, tc.wantType, tc.wantCSP)
+	}
+
+	// Directories, traversal, backslashes, and missing trees answer 404.
+	for _, bad := range []string{
+		"/__gofastr/compute/fs-assets/model",
+		"/__gofastr/compute/fs-assets/model/",
+		"/__gofastr/compute/fs-assets/../secret",
+		"/__gofastr/compute/fs-assets/model\\config.json",
+		"/__gofastr/compute/missing-fs/config.json",
+	} {
+		rec := httptest.NewRecorder()
+		ServeComputeAsset(rec, httptest.NewRequest(http.MethodGet, bad, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%q: status=%d want 404", bad, rec.Code)
+		}
+	}
+}
+
+func assertComputeFSFile(t *testing.T, file, wantType string, wantCSP bool) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	ServeComputeAsset(rec, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/fs-assets/"+file, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: status=%d", file, rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != wantType {
+		t.Fatalf("%s: Content-Type=%q want %q", file, got, wantType)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=86400" {
+		t.Fatalf("%s: Cache-Control=%q", file, got)
+	}
+	if wantCSP && rec.Header().Get("Content-Security-Policy") != computeWorkerCSP {
+		t.Fatalf("%s: CSP=%q", file, rec.Header().Get("Content-Security-Policy"))
+	}
+	etag := rec.Header().Get("ETag")
+	if len(etag) < 3 {
+		t.Fatalf("%s: missing ETag", file)
+	}
+
+	// Matching ?v=<hash> promotes Cache-Control to immutable.
+	hash := strings.Trim(etag, `"`)
+	imm := httptest.NewRecorder()
+	ServeComputeAsset(imm, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/fs-assets/"+file+"?v="+hash, nil))
+	if got := imm.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("%s ?v=: Cache-Control=%q", file, got)
+	}
+
+	// Conditional request returns bodyless 304.
+	req304 := httptest.NewRequest(http.MethodGet, "/__gofastr/compute/fs-assets/"+file, nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	ServeComputeAsset(rec304, req304)
+	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+		t.Fatalf("%s 304: status=%d body=%d", file, rec304.Code, rec304.Body.Len())
 	}
 }

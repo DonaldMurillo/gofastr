@@ -64,7 +64,7 @@ func (ds *UIHost) Mount(r *router.Router) {
 	widget.SetAuthenticatedCheck(ds.widgetAuthenticated)
 
 	r.Get("/__gofastr/runtime/{name}", http.HandlerFunc(widget.ServeRuntimeModule))
-	r.Get("/__gofastr/compute/{name}", http.HandlerFunc(widget.ServeComputeAsset))
+	r.Get("/__gofastr/compute/{path...}", http.HandlerFunc(widget.ServeComputeAsset))
 
 	ds.mountDiscoveryAndPWA(r)
 

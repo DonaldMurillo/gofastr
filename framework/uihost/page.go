@@ -259,6 +259,9 @@ func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx
 	}
 
 	confirmTpl := string(preset.ConfirmTemplateHTML(r.Context()))
+	if strings.Contains(page, "data-cui-dictate") {
+		confirmTpl += string(preset.DictateButtonTemplateHTML(r.Context()))
+	}
 	widgets, toastSheets := widgetSSRHTMLCtx(render.WithIDScopeFrom(ctx, context.Background()), r)
 	inline := &inlineHead{
 		allow:      func(styles, scripts []string) bool { return allowInlineHashes(w.Header(), styles, scripts) },

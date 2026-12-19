@@ -99,16 +99,11 @@ func validateButtonActionWiring(k, v string) bool {
 		}
 		checkSameOrigin("a Button Action", "data-cui-push-state", v)
 	case "data-cui-open", "data-cui-deeplink", "data-cui-toast":
-		if v == "" {
-			panic("headless: Action carries an empty " + k + " — it names what opens or fires, and empty names nothing")
-		}
-		if k == "data-cui-toast" && !json.Valid([]byte(v)) {
-			panic("headless: Action carries a data-cui-toast that is not JSON — the runtime parses it at click time and would fail there instead")
-		}
+		validateNamedTargetAttr(k, v)
 	case "data-cui-confirm-part":
-		if v != "accept" && v != "accept-danger" && v != "cancel" {
-			panic("headless: Action carries data-cui-confirm-part " + strconv.Quote(v) + ", and a confirm dialog's buttons are accept, accept-danger and cancel")
-		}
+		validateConfirmPartAttr(v)
+	case "data-cui-dictate-trigger":
+		validateDictateTriggerAttr(k, v)
 	case "data-cui-prefetch":
 		validatePrefetchModules(v)
 	case "data-cui-live-m", "data-cui-live-set", "data-cui-live-id", "data-cui-live-value", "data-cui-live-version", "data-cui-live-html":
@@ -116,6 +111,28 @@ func validateButtonActionWiring(k, v string) bool {
 		return false
 	}
 	return true
+}
+
+func validateNamedTargetAttr(k, v string) {
+	if v == "" {
+		panic("headless: Action carries an empty " + k + " — it names what opens or fires, and empty names nothing")
+	}
+	if k == "data-cui-toast" && !json.Valid([]byte(v)) {
+		panic("headless: Action carries a data-cui-toast that is not JSON — the runtime parses it at click time and would fail there instead")
+	}
+}
+
+func validateConfirmPartAttr(v string) {
+	if v != "accept" && v != "accept-danger" && v != "cancel" {
+		panic("headless: Action carries data-cui-confirm-part " + strconv.Quote(v) + ", and a confirm dialog's buttons are accept, accept-danger and cancel")
+	}
+}
+
+func validateDictateTriggerAttr(k, v string) {
+	if v == "" {
+		panic("headless: Action carries an empty data-cui-dictate-trigger — it names the target input id")
+	}
+	checkNoControlBytes("a Button Action", k, v)
 }
 
 func validatePrefetchModules(v string) {

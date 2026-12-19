@@ -12,6 +12,7 @@
     }
   })();
   const workers = Object.create(null);
+  const listeners = Object.create(null);
   let nextID = 0;
   const TIMEOUT_MS = 30000;
 
@@ -19,7 +20,8 @@
     if (typeof name !== 'string' ||
         !Object.prototype.hasOwnProperty.call(manifest, name) ||
         !manifest[name] || !manifest[name][kind]) {
-      throw new Error('unknown compute ' + (kind === 'js' ? 'worker' : 'WASM asset') + ': ' + name);
+      const label = kind === 'js' ? 'worker' : (kind === 'wasm' ? 'WASM asset' : 'asset filesystem');
+      throw new Error('unknown compute ' + label + ': ' + name);
     }
     return manifest[name];
   };
@@ -33,30 +35,56 @@
     delete workers[name];
     record.worker.terminate();
     record.pending.forEach((pending) => {
-      clearTimeout(pending.timer);
+      if (pending.timer) clearTimeout(pending.timer);
       pending.reject(error);
     });
     record.pending.clear();
+  };
+
+  const emitEvent = (name, eventName, data) => {
+    const set = listeners[name];
+    if (!set || !set.size) return;
+    for (const fn of Array.from(set)) {
+      try {
+        fn(eventName, data);
+      } catch (_) {}
+    }
   };
 
   const workerFor = (name) => {
     if (workers[name]) return workers[name];
     const entry = entryFor(name, 'js');
     const url = assetURL(name, 'js', entry.js);
-    const worker = new Worker(NS._scriptURL?.(url) ?? url);
-    const record = { worker: worker, pending: new Map() };
+    const worker = entry.module
+      ? new Worker(NS._scriptURL?.(url) ?? url, { type: 'module' })
+      : new Worker(NS._scriptURL?.(url) ?? url);
+    const record = { worker: worker, entry: entry, pending: new Map() };
     workers[name] = record;
 
     worker.onmessage = (event) => {
       const message = event.data;
-      if (!message || !record.pending.has(message.id)) return;
-      const pending = record.pending.get(message.id);
-      record.pending.delete(message.id);
-      clearTimeout(pending.timer);
-      if (message.ok) {
-        pending.resolve(message.result);
-      } else {
-        pending.reject(new Error(typeof message.error === 'string' ? message.error : 'compute task failed'));
+      if (!message || typeof message !== 'object') return;
+      if (Object.prototype.hasOwnProperty.call(message, 'id') && record.pending.has(message.id)) {
+        const pending = record.pending.get(message.id);
+        if (Object.prototype.hasOwnProperty.call(message, 'ok')) {
+          record.pending.delete(message.id);
+          if (pending.timer) clearTimeout(pending.timer);
+          if (message.ok) {
+            pending.resolve(message.result);
+          } else {
+            pending.reject(new Error(typeof message.error === 'string' ? message.error : 'compute task failed'));
+          }
+          return;
+        }
+        if (Object.prototype.hasOwnProperty.call(message, 'progress') && typeof pending.onProgress === 'function') {
+          try {
+            pending.onProgress(message.progress);
+          } catch (_) {}
+        }
+        return;
+      }
+      if (typeof message.event === 'string') {
+        emitEvent(name, message.event, message.data);
       }
     };
     const onWorkerError = (event) => {
@@ -69,35 +97,86 @@
     return record;
   };
 
+  const resolveTimeout = (entry, opts) => {
+    if (opts.timeoutMs !== undefined) {
+      if (typeof opts.timeoutMs !== 'number' || !Number.isFinite(opts.timeoutMs) || opts.timeoutMs < 0) {
+        throw new Error('compute task timeoutMs must be a non-negative finite number');
+      }
+      return opts.timeoutMs;
+    }
+    if (typeof entry.timeoutMs === 'number' && Number.isFinite(entry.timeoutMs) && entry.timeoutMs >= 0) {
+      return entry.timeoutMs;
+    }
+    return TIMEOUT_MS;
+  };
+
   NS.compute = {
-    task(workerName, fn, payload) {
+    task(workerName, fn, payload, opts) {
       return new Promise((resolve, reject) => {
+        const options = opts && typeof opts === 'object' ? opts : {};
         let record;
+        let timeoutMs;
         try {
           record = workerFor(workerName);
+          timeoutMs = resolveTimeout(record.entry, options);
+          if (options.transfer !== undefined && !Array.isArray(options.transfer)) {
+            throw new Error('compute task transfer must be an array');
+          }
         } catch (error) {
           reject(error);
           return;
         }
         const id = ++nextID;
-        const pending = { resolve: resolve, reject: reject, timer: 0 };
+        const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+        const pending = { resolve: resolve, reject: reject, timer: 0, onProgress: onProgress };
         record.pending.set(id, pending);
-        pending.timer = setTimeout(() => {
-          failWorker(workerName, new Error('compute task timed out: ' + workerName));
-        }, TIMEOUT_MS);
+        if (timeoutMs > 0) {
+          pending.timer = setTimeout(() => {
+            failWorker(workerName, new Error('compute task timed out: ' + workerName));
+          }, timeoutMs);
+        }
         try {
-          record.worker.postMessage({ id: id, fn: fn, payload: payload });
+          const msg = { id: id, fn: fn, payload: payload };
+          if (options.transfer && options.transfer.length > 0) {
+            record.worker.postMessage(msg, options.transfer);
+          } else {
+            record.worker.postMessage(msg);
+          }
         } catch (error) {
           record.pending.delete(id);
-          clearTimeout(pending.timer);
+          if (pending.timer) clearTimeout(pending.timer);
           reject(error);
         }
       });
     },
 
+    on(workerName, handler) {
+      if (typeof workerName !== 'string' || typeof handler !== 'function') {
+        throw new TypeError('compute.on requires a worker name and listener function');
+      }
+      const set = listeners[workerName] || (listeners[workerName] = new Set());
+      set.add(handler);
+      return () => {
+        const cur = listeners[workerName];
+        if (!cur) return;
+        cur.delete(handler);
+        if (cur.size === 0) delete listeners[workerName];
+      };
+    },
+
+    workerURL(name) {
+      const entry = entryFor(name, 'js');
+      return assetURL(name, 'js', entry.js);
+    },
+
     wasmURL(name) {
       const entry = entryFor(name, 'wasm');
       return assetURL(name, 'wasm', entry.wasm);
+    },
+
+    assetBase(name) {
+      entryFor(name, 'fs');
+      return '/__gofastr/compute/' + encodeURIComponent(name) + '/';
     },
 
     dispose(workerName) {

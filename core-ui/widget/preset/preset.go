@@ -37,6 +37,9 @@ const ToastTemplate = "toast-stack"
 // ConfirmTemplate is the registry name of the data-cui-confirm dialog a kit registers.
 const ConfirmTemplate = "confirm-dialog"
 
+// DictateButtonTemplate is the registry name of the data-cui-dictate mic button a kit registers.
+const DictateButtonTemplate = "dictate-button"
+
 // ConfirmTemplateHTML wraps the registered confirm dialog in <template data-cui-confirm-dialog>, or is "".
 func ConfirmTemplateHTML(ctx context.Context) render.HTML {
 	tpl, ok := registry.Template(ctx, ConfirmTemplate)
@@ -44,6 +47,15 @@ func ConfirmTemplateHTML(ctx context.Context) render.HTML {
 		return ""
 	}
 	return render.Tag("template", map[string]string{"data-cui-confirm-dialog": ""}, tpl)
+}
+
+// DictateButtonTemplateHTML wraps the registered dictate mic button in <template data-cui-dictate-button>, or is "".
+func DictateButtonTemplateHTML(ctx context.Context) render.HTML {
+	tpl, ok := registry.Template(ctx, DictateButtonTemplate)
+	if !ok || tpl == "" {
+		return ""
+	}
+	return render.Tag("template", map[string]string{"data-cui-dictate-button": ""}, tpl)
 }
 
 // ToastSlotHTML renders the stack container, with the kit's row template when one is registered.

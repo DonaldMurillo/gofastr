@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
+	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"time"
 )
 
 func TestRegisterWorker(t *testing.T) {
@@ -127,4 +131,139 @@ func TestWriteToReportsShortWrite(t *testing.T) {
 	if n != 2 || err != io.ErrShortWrite {
 		t.Fatalf("WriteTo = (%d, %v), want (2, %v)", n, err, io.ErrShortWrite)
 	}
+}
+
+func TestRegisterWorkerWithOptions(t *testing.T) {
+	reset()
+	js := []byte(`export {}; self.onmessage = () => {};`)
+	RegisterWorkerWithOptions("mod-worker", js, WorkerOptions{Module: true, Timeout: 2 * time.Minute})
+	RegisterWorkerWithOptions("mod-worker", js, WorkerOptions{Module: true, Timeout: 2 * time.Minute})
+
+	asset, ok := LookupWorker("mod-worker")
+	if !ok {
+		t.Fatal("LookupWorker miss")
+	}
+	if !asset.Module() {
+		t.Fatal("Module() = false, want true")
+	}
+	ms, set := asset.TimeoutMS()
+	if !set || ms != 120000 {
+		t.Fatalf("TimeoutMS() = (%d, %v), want (120000, true)", ms, set)
+	}
+
+	manifest := Manifest()
+	entry := manifest["mod-worker"]
+	if !entry.Module || entry.TimeoutMS == nil || *entry.TimeoutMS != 120000 {
+		t.Fatalf("manifest entry = %+v", entry)
+	}
+}
+
+func TestRegisterWorkerWithOptionsManifestEncoding(t *testing.T) {
+	reset()
+	RegisterWorker("classic", []byte("a"))
+	RegisterWorkerWithOptions("notimeout", []byte("b"), WorkerOptions{Module: true, Timeout: NoTimeout})
+	RegisterWorkerWithOptions("subms", []byte("c"), WorkerOptions{Timeout: 500 * time.Microsecond})
+
+	raw, err := json.Marshal(Manifest())
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var got map[string]map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if _, has := got["classic"]["module"]; has {
+		t.Fatalf("classic worker should omit module: %v", got["classic"])
+	}
+	if _, has := got["classic"]["timeoutMs"]; has {
+		t.Fatalf("classic worker should omit timeoutMs: %v", got["classic"])
+	}
+	if got["notimeout"]["module"] != true || got["notimeout"]["timeoutMs"] != float64(0) {
+		t.Fatalf("notimeout manifest = %v", got["notimeout"])
+	}
+	if got["subms"]["timeoutMs"] != float64(1) {
+		t.Fatalf("subms timeoutMs = %v, want 1", got["subms"]["timeoutMs"])
+	}
+}
+
+func TestRegisterWorkerWithOptionsRejectsConflictsAndNegativeTimeout(t *testing.T) {
+	t.Run("negative timeout panics", func(t *testing.T) {
+		reset()
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected panic")
+			}
+		}()
+		RegisterWorkerWithOptions("bad-timeout", []byte("x"), WorkerOptions{Timeout: -2 * time.Second})
+	})
+
+	t.Run("different module flag panics", func(t *testing.T) {
+		reset()
+		RegisterWorker("flip-mod", []byte("x"))
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected panic")
+			}
+		}()
+		RegisterWorkerWithOptions("flip-mod", []byte("x"), WorkerOptions{Module: true})
+	})
+
+	t.Run("different timeout panics", func(t *testing.T) {
+		reset()
+		RegisterWorkerWithOptions("flip-timeout", []byte("x"), WorkerOptions{Timeout: time.Second})
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected panic")
+			}
+		}()
+		RegisterWorkerWithOptions("flip-timeout", []byte("x"), WorkerOptions{Timeout: 2 * time.Second})
+	})
+}
+
+func TestRegisterFS(t *testing.T) {
+	reset()
+	dir := t.TempDir()
+	RegisterFS("models", os.DirFS(dir))
+	RegisterFS("models", os.DirFS(dir))
+
+	got, ok := LookupFS("models")
+	if !ok || got == nil {
+		t.Fatal("LookupFS miss")
+	}
+	RegisterWorker("models", []byte("w"))
+	entry := Manifest()["models"]
+	if !entry.FS || entry.JS == "" {
+		t.Fatalf("manifest entry = %+v, want FS=true and JS set", entry)
+	}
+
+	t.Run("nil fs panics", func(t *testing.T) {
+		reset()
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected panic")
+			}
+		}()
+		RegisterFS("empty", nil)
+	})
+
+	t.Run("invalid name panics", func(t *testing.T) {
+		reset()
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected panic")
+			}
+		}()
+		RegisterFS("Bad/Name", fstest.MapFS{})
+	})
+
+	t.Run("conflict panics", func(t *testing.T) {
+		reset()
+		RegisterFS("dup", os.DirFS(t.TempDir()))
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected panic")
+			}
+		}()
+		RegisterFS("dup", os.DirFS(t.TempDir()))
+	})
 }

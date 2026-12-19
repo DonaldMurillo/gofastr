@@ -28,6 +28,27 @@ func TestTextFieldWiresLabelHelpAndTypedAttributes(t *testing.T) {
 	}
 }
 
+func TestTextFieldDictateAddsMarker(t *testing.T) {
+	on := string(TextField(TextFieldConfig{Name: "note", Label: "Note", Dictate: true}))
+	if !strings.Contains(on, "data-cui-dictate") {
+		t.Errorf("Dictate=true should emit data-cui-dictate: %s", on)
+	}
+	off := string(TextField(TextFieldConfig{Name: "note", Label: "Note"}))
+	if strings.Contains(off, "data-cui-dictate") {
+		t.Errorf("Dictate=false should not emit data-cui-dictate: %s", off)
+	}
+	btn := string(Button(ButtonConfig{
+		Label:      "Dictate",
+		Icon:       "mic",
+		IconOnly:   true,
+		Variant:    ButtonGhost,
+		ExtraAttrs: html.Attrs{"data-cui-dictate-trigger": "note"},
+	}))
+	if !strings.Contains(btn, `data-cui-dictate-trigger="note"`) {
+		t.Errorf("Button dictate trigger missing: %s", btn)
+	}
+}
+
 func TestNumberFieldWiresBoundsAndError(t *testing.T) {
 	min, max, step := -10.5, 25.0, 0.5
 	h := string(NumberField(NumberFieldConfig{

@@ -6,14 +6,18 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
 	"log"
 	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
+	stdpath "path"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -159,15 +163,20 @@ func serveContentAddressed(w http.ResponseWriter, r *http.Request, hash string) 
 
 const computeWorkerCSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'"
 
-// ServeComputeAsset serves /__gofastr/compute/<name>.js and .wasm.
+// ServeComputeAsset serves /__gofastr/compute/<name>.js, .wasm, and
+// registered compute filesystems at /__gofastr/compute/<name>/<filepath...>.
 func ServeComputeAsset(w http.ResponseWriter, r *http.Request) {
 	const prefix = "/__gofastr/compute/"
-	path := r.URL.Path
-	if !strings.HasPrefix(path, prefix) {
+	p := r.URL.Path
+	if !strings.HasPrefix(p, prefix) {
 		http.NotFound(w, r)
 		return
 	}
-	relative := strings.TrimPrefix(path, prefix)
+	relative := strings.TrimPrefix(p, prefix)
+	if name, filePath, hasSlash := strings.Cut(relative, "/"); hasSlash {
+		serveComputeFSAsset(w, r, name, filePath)
+		return
+	}
 
 	var (
 		asset       *compute.Asset
@@ -197,6 +206,133 @@ func ServeComputeAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = asset.WriteTo(w)
+}
+
+type computeFSHashEntry struct {
+	size    int64
+	modTime time.Time
+	hash    string
+}
+
+type computeFSHashKey struct {
+	name string
+	path string
+}
+
+var (
+	computeFSHashMu sync.RWMutex
+	computeFSHashes = map[computeFSHashKey]computeFSHashEntry{}
+)
+
+func serveComputeFSAsset(w http.ResponseWriter, r *http.Request, name, filePath string) {
+	if !validComputeFSPath(filePath) {
+		http.NotFound(w, r)
+		return
+	}
+	fsys, ok := compute.LookupFS(name)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := fsys.Open(filePath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+
+	setComputeFSHeaders(w.Header(), filePath)
+	hash := computeFSFileHash(name, filePath, fsys, info)
+	if serveComputeFSCache(w, r, hash) {
+		return
+	}
+	if rs, ok := f.(io.ReadSeeker); ok {
+		http.ServeContent(w, r, info.Name(), info.ModTime(), rs)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	_, _ = io.Copy(w, f)
+}
+
+func validComputeFSPath(p string) bool {
+	if p == "" || !fs.ValidPath(p) {
+		return false
+	}
+	for i := range len(p) {
+		c := p[i]
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+func setComputeFSHeaders(h http.Header, filePath string) {
+	switch strings.ToLower(stdpath.Ext(filePath)) {
+	case ".js", ".mjs":
+		h.Set("Content-Type", "application/javascript; charset=utf-8")
+		h.Set("Content-Security-Policy", computeWorkerCSP)
+	case ".wasm":
+		h.Set("Content-Type", "application/wasm")
+	case ".json":
+		h.Set("Content-Type", "application/json; charset=utf-8")
+	case ".txt":
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+	default:
+		h.Set("Content-Type", "application/octet-stream")
+	}
+}
+
+func serveComputeFSCache(w http.ResponseWriter, r *http.Request, hash string) bool {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	etag := ""
+	if hash != "" {
+		etag = `"` + hash + `"`
+		h.Set("ETag", etag)
+	}
+	if hash != "" && r.URL.Query().Get("v") == hash {
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "public, max-age=86400")
+	}
+	if etag != "" && corestatic.IfNoneMatch(r, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return true
+	}
+	return false
+}
+
+func computeFSFileHash(name, filePath string, fsys fs.FS, info fs.FileInfo) string {
+	key := computeFSHashKey{name: name, path: filePath}
+	computeFSHashMu.RLock()
+	cached, ok := computeFSHashes[key]
+	computeFSHashMu.RUnlock()
+	if ok && cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
+		return cached.hash
+	}
+	f, err := fsys.Open(filePath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	computeFSHashMu.Lock()
+	computeFSHashes[key] = computeFSHashEntry{size: info.Size(), modTime: info.ModTime(), hash: sum}
+	computeFSHashMu.Unlock()
+	return sum
 }
 
 type server struct {
