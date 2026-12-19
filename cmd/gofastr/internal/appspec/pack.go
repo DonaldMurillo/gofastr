@@ -396,9 +396,6 @@ func packEntityKeys(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) 
 	if v, ok := cfg["SearchFields"]; ok {
 		decl.SearchFields = AstStringSlice(v)
 	}
-	if v, ok := cfg["Indices"]; ok {
-		decl.Indices = packReadIndices(v)
-	}
 }
 
 func packEntityExtras(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
@@ -675,9 +672,16 @@ func packEntityLists(decl framework.EntityDeclaration, cfg map[string]ast.Expr) 
 		}
 	}
 	if v, ok := cfg["Relations"]; ok {
-		decl.Relations, err = packReadRelations(v)
+		if decl.Relations, err = packReadRelations(v); err != nil {
+			return decl, err
+		}
 	}
-	return decl, err
+	if v, ok := cfg["Indices"]; ok {
+		if decl.Indices, err = packReadIndices(v); err != nil {
+			return decl, &UnreadableError{Entity: decl.Name, Key: "Indices", Err: err}
+		}
+	}
+	return decl, nil
 }
 
 var packHeldFieldKeys = map[string]bool{
@@ -777,22 +781,27 @@ func autoGenerateToYAML(constName string) string {
 	}
 }
 
-func packReadIndices(e ast.Expr) []framework.Index {
+func packReadIndices(e ast.Expr) ([]framework.Index, error) {
 	cl, ok := e.(*ast.CompositeLit)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	out := make([]framework.Index, 0, len(cl.Elts))
-	for _, el := range cl.Elts {
+	for i, el := range cl.Elts {
 		iv := FieldVals(el)
+		name := AstString(iv["Name"])
+		expression, err := astLiteralString(iv["Expression"])
+		if err != nil {
+			return nil, fmt.Errorf("index %d %q: cannot read a non-literal Expression", i, name)
+		}
 		out = append(out, framework.Index{
-			Name:       AstString(iv["Name"]),
+			Name:       name,
 			Columns:    AstStringSlice(iv["Columns"]),
 			Unique:     AstBool(iv["Unique"]),
-			Expression: AstString(iv["Expression"]),
+			Expression: expression,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func packReadRelations(e ast.Expr) ([]framework.Relation, error) {
