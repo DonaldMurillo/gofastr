@@ -13,6 +13,9 @@ import (
 
 //gofastr:test-reads internal/analyzers/ cmd/vettool/
 func TestSDKRepoParity(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and tests a generated SDK module; skipped under -short")
+	}
 	repoRoot, err := filepath.Abs("../../../..")
 	if err != nil {
 		t.Fatal(err)
