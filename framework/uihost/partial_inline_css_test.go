@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 	"unicode/utf16"
 
@@ -167,6 +168,16 @@ func TestFavicon204IsCached(t *testing.T) {
 	}
 	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "max-age=") {
 		t.Fatalf("/favicon.ico 204 missing Cache-Control max-age (got %q) — Chrome will re-request on every SPA nav", cc)
+	}
+
+	// A static favicon.ico registered via SetStaticFS must still be served
+	// instead of being shadowed by the cached 204 fallback.
+	hostWithStatic := New(a)
+	hostWithStatic.SetStaticFS(fstest.MapFS{"favicon.ico": &fstest.MapFile{Data: []byte("ICO")}})
+	recStatic := httptest.NewRecorder()
+	hostWithStatic.ServeHTTP(recStatic, httptest.NewRequest("GET", "/favicon.ico", nil))
+	if recStatic.Code != http.StatusOK || recStatic.Body.String() != "ICO" {
+		t.Fatalf("static /favicon.ico = %d %q, want 200 \"ICO\"", recStatic.Code, recStatic.Body.String())
 	}
 }
 

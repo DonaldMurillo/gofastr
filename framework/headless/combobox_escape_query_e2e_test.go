@@ -63,4 +63,19 @@ func TestComboboxRetainedDismissedStaysClosedOnRescan(t *testing.T) {
 	if !ok {
 		t.Fatal("rescanning a retained, dismissed static combobox with non-empty text reopened it or replayed input")
 	}
+
+	// Zero-match focused state must remain in empty-message mode (mode 2) on
+	// rescan instead of reopening the hidden listbox (mode 1).
+	var zeroOK bool
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`retained`)),
+		chromedp.SendKeys(chromedp.ID(`retained`), "zzz"),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners['headless-combobox'](document)`),
+		chromedptest.EvalInto(`document.getElementById('retained').getAttribute('aria-expanded') === 'false' && document.getElementById('retained-listbox').hidden && document.querySelector('[data-hui-combobox-empty]')?.hidden === false`, &zeroOK),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !zeroOK {
+		t.Fatal("rescanning a focused static combobox in zero-match state hid the empty message or set aria-expanded=true")
+	}
 }
