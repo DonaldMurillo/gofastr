@@ -3,7 +3,7 @@ summary: The attribute splice on a component's first opening tag - the data-cui-
 code:
   - core-ui/registry/inject.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 invariants:
   - id: splice-into-the-first-open-tag
     rule: The splice skips leading whitespace and comments (<!--> and <!---> are whole comments, --!> closes one), refuses output whose first token is not an element open tag or whose tag never ends, inserts before a self-closing / (one between attributes, not one ending an unquoted value) keeping a space before it, gives a last attribute left as a bare = its empty "" first, and writes every spliced value HTML-escaped, the data-cui-comp name included, after InjectAttribute refuses an unsafe attribute name; AppendAttributes adds sorted render.Attr pairs and returns a fragment with no usable root unchanged.

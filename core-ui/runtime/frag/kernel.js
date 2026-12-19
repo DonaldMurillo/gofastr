@@ -11,7 +11,7 @@
   // The ONE place the runtime writes persistent state onto <html>/<body>.
   // DOC_MANIFEST is the frozen inventory of every allowed <html>
   // attribute, <body> class, and <body> singleton id; the table in
-  // core-ui/ARCHITECTURE.md ("Global document state") mirrors it and a
+  // framework/docs/content/runtime-contract.md ("Global document state") mirrors it and a
   // parity test (doc_manifest_test.go) fails the build on drift, hard
   // rule 5 applied to document-level state. Writes outside the manifest
   // still land (never break the page) but console.warn the offender.
@@ -227,7 +227,7 @@
   // reads it at CALL time, so a host can set it at document start or from
   // a deferred rail script. Absent, it is plain fetch. The contract
   // (Request in, Response out with url and redirected as a browser's
-  // fetch reports them) is core-ui/ARCHITECTURE.md "Host transport".
+  // fetch reports them) is framework/docs/content/runtime-contract.md.
   // -----------------------------------------------------------------------
   const _fetch = (input, init) => {
     const t = window.__gofastr_transport;
@@ -505,7 +505,7 @@
     loadCSS(_screenPath) { /* no-op */ },
 
     // Component CSS: three modes share _pendingLinks + data-cui-style dedup.
-    // See core-ui/ARCHITECTURE.md for the model. Catalog seeded by /__gofastr/catalog.js.
+    // See framework/docs/content/runtime-contract.md for the model. Catalog seeded by /__gofastr/catalog.js.
     _pendingLinks: new Set(),
     // Maps a component name to its active bundled <link> (Option A fallback) so
     // _sheetsFor awaits the exact bundle link rather than only the first one.

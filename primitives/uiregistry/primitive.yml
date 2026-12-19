@@ -4,7 +4,7 @@ code:
   - core-ui/registry/registry.go
   - core-ui/registry/render.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
   - framework/docs/content/ui-new-components.md
   - framework/docs/content/testkit.md
 invariants:

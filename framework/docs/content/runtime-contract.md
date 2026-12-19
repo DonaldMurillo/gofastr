@@ -1,22 +1,11 @@
 # Runtime contract: SSR, hydration, islands, and the `data-cui-*` reference
 
-<!--
-  SYNC NOTE: this doc is an embedded extract of core-ui/ARCHITECTURE.md,
-  which is the repo's source of truth for the UI/runtime contract. The
-  two must be kept in sync: when the model or the attribute table
-  changes there, update this file in the same commit.
-  framework/docs/doc_sync_test.go fails when an attribute documented in
-  core-ui/ARCHITECTURE.md is missing here.
--->
-
-This page carries the runtime contract for readers of the embedded
-docs (`gofastr docs`, the `framework_docs_*` MCP tools from
-`framework/docs/mcptools`): the
-SSR/hydration/island/SSE model and the full `data-cui-*` attribute
-reference. If you are working inside the framework repo, read
-`core-ui/ARCHITECTURE.md` instead; it is the authoritative version
-and adds the recipes, the styling contract, and the component
-cheat sheet.
+This page is the authoritative runtime contract for both contributors and
+readers of the embedded docs (`gofastr docs`, the `framework_docs_*` MCP
+tools from `framework/docs/mcptools`): the SSR/hydration/island/SSE model,
+the full `data-cui-*` / `data-hui-*` / `data-fui-*` attribute reference, and
+the `DOC_MANIFEST` global document state table. Architectural invariants and
+design decisions live in `primitives/` (`go run ./cmd/primitives for <path>`).
 
 ## The model in one paragraph
 
@@ -80,6 +69,14 @@ Islands are built with the `core-ui/widget` builder (see
 [widgets](widgets.md)) or wired by hand with the attributes below (see
 [interactive-patterns](interactive-patterns.md) → "Writing a
 hand-written island, end to end").
+
+- `core-ui/noderender`: walks a `node.Node` tree and emits HTML via
+  `core-ui/html`. Two entry points, split by trust: `RenderNode` (and
+  `RenderKind`) treats the IR as untrusted and strips `data-action`,
+  `data-action-*`, `data-param-*`, and registered behaviour markers
+  (`registry.IsMarkerAttr`), while refusing `data-island` outright (the
+  SSE swap target). `RenderTrustedNode` and `RenderTrustedKind` are the
+  first-party pair that keep action attributes for generated apps.
 
 ---
 
@@ -182,6 +179,7 @@ requests carry no content type. Multipart RPC forms let the browser set
 | `data-cui-fill="<addr>"` | On the `<template>` elements of a fills-envelope partial body (`X-Gofastr-Envelope: 2`): the primary payload is addressed by the bare swap key (no hash, always applied), every non-primary fill by its `data-cui-outlet`/`data-cui-area` address. Parsed inert in a detached template. No fill-hash attribute exists: every kept-layer fill is re-applied on every navigation; outlet DOM that must persist lives in a nested layout layer the chain keeps. |
 | `data-cui-vt="<name>"` | On a tree-layout placed cell (primary, outlet, or route area) whose Go placement names a view transition (`app.PrimaryConfig.Transition` on the LayoutSpec primary / `app.OutletOptions.Transition` (the typed `app.Outlet` handle's options) / `app.AreaSpec.Transition`, typed `app.Transition` values). The server renders the name (the author's raw `Transition.Name`, or a generated `vt-<layout>-<slot>`); the transition demand module (runtime `src/transition.js`, loaded when the document holds a `data-cui-vt` cell or a `data-cui-vt-kinds` vocabulary, at boot or after any apply) mirrors every `data-cui-vt` cell onto the CSSOM `view-transition-name` before a client navigation's view-transition snapshots (a `style` attribute is refused by the framework's default CSP, a CSSOM write is not), and wraps the swap in `document.startViewTransition({update, types})` with types `forward` / `back` / `reload`. Before that module loads — and on every page that declares no transition — the swap applies directly, with no view transition at all. `Layout.TransitionCSS()` generates the animation rules (enter/exit, back-direction variants, the name assignment), which `NewLayout` registers as the layout's own component sheet, loaded by the pages that render the layer (its root carries the sheet's `data-cui-comp` marker); a raw `Transition.Name` with zero anims generates only the assignment and leaves the animation to author CSS (the platform's full power: shared-element morphs, geometry, custom keyframes); root-wide presets ship as `app.ViewTransitionPresetCSS` (fade / slide / none). Under `prefers-reduced-motion: reduce` the runtime starts no transition at all. A cancelable `gofastr:transition` event (detail `{from, to, types}`) fires on `document` before each transition; `preventDefault()` commits the swap with no transition. A streamed envelope's first unit (seed + primary + ready fills) commits through the same wrapper, so loading content being replaced by the real fill rides the same transition; late units apply directly ( merge). |
 | `data-cui-vt-when="<media condition>"` | Beside `data-cui-vt` on a placed cell, or on the region the layout build marks via `app.LayoutTree.VTRegion()`, when the transition declares `app.Transition.Narrow` ("920px"): the name is breakpoint-conditional — the placed cell owns it at `(width >= Narrow)`, the region below it. The master-detail collapse: below the breakpoint list and detail are one pane and the whole pane must transition; a detail-only snapshot there would morph its group geometry across the list. The runtime mirror writes the CSSOM `view-transition-name` only while the condition matches and CLEARS it otherwise, so a viewport resize across the breakpoint moves the name instead of duplicating it (two live names of one spelling make the browser skip the whole transition); `Layout.TransitionCSS()` wraps the two assignment rules in the same `@media` conditions, keyed on this attribute. |
+| `data-cui-vt-kinds="<names>"` | On `<html>` at first paint and on the doc shell every swapped payload's root layer carries (copied onto the documentElement after a swap): the document's declared keyed-transition vocabulary, the sorted union of the chain's `Transitions` map keys (`app.PrimaryConfig` / `app.OutletOptions` `.Transitions`). The runtime gates the page answer's `X-Gofastr-Transition` pick against it — a name outside the vocabulary is ignored and the navigation keeps the direction type only. After a swap the transition demand module copies the vocabulary off the payload's doc shell with a direct `setAttribute`; the attribute is module-owned, so the `__gofastr.doc` manifest does not list it. |
 | `data-cui-loading="<addr>"` | On the inert `<template>` the server renders BESIDE an outlet cell, an area cell, or the primary slot's cell (addressed by the bare layer key) when that region declares `Loading` (`app.OutletOptions.Loading` / `app.AreaSpec.Loading` / `app.PrimaryConfig.Loading`): the browser already holds the loading content before any navigation fetch starts. A loading template also opts a bare-primary layout with no outlets or route areas into the envelope navigator at navigation time; the envelope and loading modules remain demand-loaded, and a layout without these declarations fetches neither. The envelope navigator checks live templates before scheduling, including templates first received by client navigation; no full reload is required. On a navigation that will change the region, after `data-cui-after` ms of in-flight wait the runtime moves the region's old nodes into an in-document hidden park and clones the template's content in; on apply the response replaces it (honoring `data-cui-min`), and on failure, abort or a superseded navigation the parked nodes come back exactly — same nodes, so input values, listeners and island state survive. Inert with JavaScript off: SSR pages never show loading content, the real content is in the region. |
 | `data-cui-after="<ms>"` / `data-cui-min="<ms>"` | On the loading template: `after` is how long the navigation must be in flight before the loading content shows (default 120 ms, the dim's delay — a faster response paints nothing extra); `min` keeps it, once shown, at least this long before the apply replaces it (no skeleton flash). Emitted by the server from `app.Loading.After` / `.Min`. |
 | `data-cui-loadstate="shown\|exit\|error"` | Runtime-written, on the outlet/slot cell across the loading content's lifecycle: `shown` while it holds the cloned content (the enter animation runs now — author CSS keys richer enter/exit effects off the same states; the framework ships a default fade in `frameworkDimCSS`), `exit` while the apply waits for the region's own `animationend` (capped at 400 ms, child animations ignored) before replacing it, `error` on a deferred outlet whose part request failed twice (the request and its one retry): the runtime's `runtime.part_failed` phrase replaces the loading content, and the mark stays while that phrase does (a later navigation that refills the region drops it), absent otherwise. The framework CSS also exempts the region from the aria-busy dim (the loading content replaces the old content; dimming it would double the signal). Removed when the content is replaced or restored. |
@@ -389,8 +387,29 @@ requests carry no content type. Multipart RPC forms let the browser set
 
 
 For the authoritative list, grep `data-cui-` in
-`core-ui/runtime/frag/` and `core-ui/runtime/src/`. Adding a new attribute requires updating
-`core-ui/ARCHITECTURE.md`, this extract, and a runtime test.
+`core-ui/runtime/frag/` and `core-ui/runtime/src/`. Adding a new attribute
+requires updating the table above and a runtime test.
+
+### Global document state (`__gofastr.doc`)
+
+Persistent state on `<html>`/`<body>` (attributes, classes, and
+runtime-created body children) goes through `window.__gofastr.doc`. Its
+frozen `MANIFEST` enumerates every allowed name; the table below mirrors it
+and `core-ui/runtime/doc_manifest_test.go` fails the build when they drift
+(hard rule 5 applied to document-level state).
+
+| Surface | Name | Writer | Consumer |
+|---|---|---|---|
+| `<html>` attr | `aria-busy` | core runtime during an in-flight SPA-nav fetch (`doc.setHtmlAttr`), removed when the nav settles | CSS progress strip and assistive tech region busy state |
+| `<html>` attr | `data-color-scheme` | `colorscheme.js`, the synchronous `<head>` bootstrap (and theme toggle via `window.__gofastr_colorScheme.set`) | every `--color-*` token block; `<meta name="color-scheme">` mirrors it |
+| `<html>` attr | `data-cui-os` | core runtime at boot (`doc.setHtmlAttr`) | `framework/ui.ShortcutHint` CSS picks ⌘ vs Ctrl glyphs |
+| `<html>` attr | `data-cui-static` | static exporter (`framework/static.Builder`), server-side only | runtime static-mode guards read it at boot |
+| `<html>` attr | `lang` | core runtime after an SPA swap (`doc.setHtmlAttr`), copying `data-cui-lang` | `documentElement.lang` for screen readers and indexers |
+| `<body>` class | `cui-sse-down` | kiln dev-mode reload client (`kiln/live/reload.go`) on EventSource error | CSS connection-state styling (kiln panel dot) |
+| `<body>` class | `cui-sse-up` | kiln dev-mode reload client (`kiln/live/reload.go`) | CSS connection-state styling |
+| `<body>` singleton | `cui-backtotop-sentinel` | `headless-navigation` (`doc.singleton`): shared scroll sentinel for BackToTop | its own IntersectionObserver |
+| `<body>` singleton | `cui-nav-toast` | core `_showNavToast` (`doc.singleton`): nav-failure / static-mode notices | `.cui-nav-toast` mini toast |
+| `<body>` singleton | `cui-toast-fallback` | core `_fallbackToast` (`doc.singleton`): degraded toast region when `headless-feedback` fails to load | `data-cui-toast-fallback` fallback notices |
 
 **Component-action attributes** (the compiled `data-action` family, distinct
 from the `data-cui-*` runtime primitives above): `data-action="<name>"` on an
@@ -1026,8 +1045,8 @@ behaviour through its `//go:embed` directive. `LintLegacyIdioms` holds
 out the pre-ES2015 spellings: `.push.apply` (spread the list),
 `Array.prototype.<m>.call` (`[...list]` or `Array.from`), the
 `arguments` object (rest parameters) and assignments to
-`<Ctor>.prototype` (a class body). Contract and rules:
-`core-ui/ARCHITECTURE.md` "Component behaviour".
+`<Ctor>.prototype` (a class body). Contract and rules live in
+`primitives/runtime/modules/` and `primitives/uiregistry/behavior/`.
 
 A behaviour may declare dependencies:
 `registry.Requires("action")` names the modules that must be loaded and
@@ -1144,8 +1163,7 @@ interception, which carries a GET with no body.
 
 ## Common mistakes
 
-These are the misreadings of the model that have already cost rework
-(they are cataloged as "failure modes" in `core-ui/ARCHITECTURE.md`):
+These are the misreadings of the model that have already cost rework:
 
 - **Intercepting all link clicks for SPA.** State-change interactions
   like pagination should not be `<a href="?p=2">` links at all; they

@@ -3,7 +3,7 @@ summary: RegisterBehavior, which registers a component's runtime module beside i
 code:
   - core-ui/registry/behavior.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
   - framework/docs/content/ui-new-components.md
 on_change:
   - A field added to Interaction must also be read, or refused as unreadable, by core-ui/runtime/internal/treegate.Interactions.

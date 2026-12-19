@@ -10,18 +10,19 @@ primitives registry; `AGENTS.md` says how to look a file's rules up.
 The original form of the guide's reading list, with the history behind it.
 
 **Before writing any UI, runtime, `framework/uihost`, OR code that *emits*
-UI, read [`core-ui/ARCHITECTURE.md`](../core-ui/ARCHITECTURE.md). Emitting UI
+UI, read [`framework/docs/content/runtime-contract.md`](../framework/docs/content/runtime-contract.md)
+and check the `frontend` north star in the primitives registry. Emitting UI
 covers the app generator (`cmd/gofastr`), batteries, and anything
 that produces markup or CSS. This is mandatory.
 Emitting a styled `<div>` is writing UI. A generator that ships CSS is a
 generator writing UI badly.**
 
-**Before adding, moving, or extracting anything under `framework/`, read
-[`framework/ARCHITECTURE.md`](../framework/ARCHITECTURE.md).** It captures the
-package layout, the layering rules, the cycle-breaking interfaces
-(`entity.Registry`, `db.Executor`), and the recipe for new extractions.
+**Before adding, moving, or extracting anything under `framework/`, check
+the `architecture` north star in the primitives registry.** It captures the
+layering rules, scaffold-and-own policy, facade, and cycle-breaking
+interfaces (`entity.Registry`, `db.Executor`).
 
-The architecture document is the contract. It captures failure *classes*
+The primitives registry and runtime contract capture failure *classes*
 caught the hard way so they don't repeat:
 - **Navigation**: three wrong attempts before the SSR/island/SSE model
   was written down.
@@ -284,7 +285,8 @@ Meridian screenshot `on_change` line on `ui` and `ui.styling`).
 
 ## Where to look first
 
-- Durable regression approaches and pitfalls: [docs/agent-notes.md](agent-notes.md).
+- Architecture rules, invariants, and design decisions live in the primitives
+  registry (`AGENTS.md` shows how to query it).
 
 - New UI / any styling decision? It goes in the design system, full stop
   (Hard rules 7–8). Start in `framework/ui/` if it composes intent
@@ -315,5 +317,5 @@ Meridian screenshot `on_change` line on `ui` and `ui.styling`).
 - Cron, events, file-field upload helper, slow-query logger?
   `framework/{cron,event,file,slowquery}/`.
 - App lifecycle, plugins, registry, typed hooks? Stay in `framework/`
-  root. These are the App spine. See `framework/ARCHITECTURE.md` for
-  why each remaining root file is glued to App.
+  root. These are the App spine (see `primitives/northstars/architecture.yml`
+  and `primitives/app/`).

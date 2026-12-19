@@ -4,7 +4,7 @@ code:
   - core-ui/runtime/behaviors.go
   - core-ui/runtime/preload.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
   - framework/docs/content/ui-new-components.md
 twins:
   - job: Map a page's data-cui-* markers to the demand modules they load.

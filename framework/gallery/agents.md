@@ -60,7 +60,7 @@ into an importable surface. Like `sdkdocs`, it is **NOT** part of
 styles would leak into every host's CSS bundle). `framework/gallery`
 imports only `framework/ui`, `core-ui/*`, and `core/render`; it does not
 import the framework root facade, `framework/crud`, `framework/entity`, or
-anything higher up the L1–L5 diagram in `framework/ARCHITECTURE.md`, so it
+anything higher up the framework layering boundary (`primitives/northstars/architecture.yml`), so it
 introduces no cycle and is importable from `cmd/gofastr`, `examples/site`,
 and host apps alike.
 

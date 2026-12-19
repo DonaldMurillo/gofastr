@@ -5,7 +5,7 @@ code:
   - framework/uihost/routescript.go
   - framework/uihost/errorpages.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 invariants:
   - id: part-answers-no-store
     rule: Every answer to a deferred part request carries Cache-Control no-store.

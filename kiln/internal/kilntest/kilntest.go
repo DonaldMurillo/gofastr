@@ -1,7 +1,4 @@
-// Package kilntest holds the fixtures shared by the kiln adapter tests
-// (protocol, acp, agent/mcp): the protocol.Tools harness and the ACP
-// scripted-provider / pipe-dialog client. Tests only: nothing outside a
-// _test.go file imports it.
+// Package kilntest holds test fixtures shared by Kiln adapter tests.
 package kilntest
 
 import (
@@ -16,8 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
 )
 
-// NewTools returns protocol.Tools over a live session backed by an
-// ephemeral SQLite database named for the calling test suite.
+// NewTools returns protocol.Tools over an ephemeral SQLite-backed live session.
 func NewTools(t *testing.T, suite string) *protocol.Tools {
 	t.Helper()
 	d, cleanup, err := db.EphemeralSQLite(suite)

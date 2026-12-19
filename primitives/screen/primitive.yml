@@ -4,7 +4,7 @@ code:
   - core-ui/app/
 docs:
   - framework/docs/content/layouts.md
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 on_change:
   - framework/uihost serves what this package renders; a change to RenderResult, the route manifest or the partial answer moves with uihost and the runtime.
 invariants:

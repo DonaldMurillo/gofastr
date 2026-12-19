@@ -44,10 +44,7 @@ var (
 	ErrType  = errors.New("expr: wrong argument type")
 )
 
-// MaxSourceBytes is the largest expression source [Compile] accepts.
-// Expression strings arrive from the world IR, which kiln's build mode
-// accepts over HTTP, so the lexer's allocation must be bounded before it
-// runs.
+// MaxSourceBytes is the largest expression source Compile accepts.
 const MaxSourceBytes = 64 << 10
 
 // Expression is a compiled, ready-to-evaluate expression tree.
@@ -59,16 +56,11 @@ type Expression struct {
 // Source returns the original source string the expression was compiled from.
 func (e *Expression) Source() string { return e.src }
 
-// Compile parses src into an Expression. The expression can then be Eval'd
-// repeatedly with different scopes.
+// Compile parses src into an Expression.
 func Compile(src string) (*Expression, error) {
 	if src == "" {
 		return nil, fmt.Errorf("expr: empty source")
 	}
-	// Bound the input before lexing. lex allocates a token per lexeme, so a
-	// multi-megabyte source costs hundreds of MB before the parser's node
-	// budget ever gets a vote. World-IR conditions are one-liners; 64 KiB
-	// is far above anything an author writes by hand.
 	if len(src) > MaxSourceBytes {
 		return nil, fmt.Errorf("expr: source too large (%d bytes, limit %d)", len(src), MaxSourceBytes)
 	}
@@ -87,8 +79,7 @@ func Compile(src string) (*Expression, error) {
 	return &Expression{root: root, src: src}, nil
 }
 
-// Eval evaluates the compiled expression with the given scope and env.
-// A nil env means DefaultEnv. A nil scope means an empty scope.
+// Eval evaluates e with scope (empty if nil) and env (DefaultEnv if nil).
 func (e *Expression) Eval(scope Scope, env *Env) (any, error) {
 	if env == nil {
 		env = DefaultEnv()

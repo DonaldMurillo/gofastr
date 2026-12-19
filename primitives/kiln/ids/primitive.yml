@@ -1,0 +1,20 @@
+primitive: kiln.ids
+summary: Unpredictable hex identifier minting for Kiln journal entries, tool calls, and ACP sessions.
+code:
+  - kiln/internal/kid/
+invariants:
+  - id: ids-are-crypto-random-hex
+    rule: kid.Hex mints 2n lowercase hex characters from crypto/rand so journal entry, tool-call, and ACP session IDs carry 128 unpredictable bits instead of enumerable timestamps or counters.
+    enforced_by:
+      - test: kiln/acp.TestAcpSessionIDUnpredictable
+      - test: kiln/protocol.TestNextEntryIDUnpredictable
+      - test: kiln/chat.TestToolCallIDsUnpredictable
+decisions:
+  - id: panic-on-rand-failure
+    date: 2026-12-19
+    status: accepted
+    decision: kid.Hex panics on a non-positive byte count or crypto/rand failure instead of falling back to a timestamp or counter.
+    rejected:
+      - option: Fall back to a wall-clock timestamp or monotonic counter.
+        why: Capability identifiers such as ACP session IDs would silently become enumerable.
+    upholds: [ids-are-crypto-random-hex]

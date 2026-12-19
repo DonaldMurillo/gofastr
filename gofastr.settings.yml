@@ -157,7 +157,7 @@ contracts:
     # than one repository-wide number.
 
   architecture:
-    # The layering from framework/ARCHITECTURE.md, made enforceable.
+    # The layering from primitives/northstars/architecture.yml, made enforceable.
     # Layers are ordered top-first: a package may import its own layer and
     # anything below it, never above.
     layers:

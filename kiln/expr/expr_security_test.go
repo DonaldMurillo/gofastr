@@ -68,11 +68,12 @@ func TestUncomparableEqualsIsFalse(t *testing.T) {
 func TestFlatChainDepthRejected(t *testing.T) {
 	const n = 200000
 	for name, src := range map[string]string{
-		"binary": "1" + strings.Repeat("+1", n),       // parseAdd loop
-		"member": "a" + strings.Repeat(".b", n),       // parsePostfix '.'
-		"index":  "a" + strings.Repeat("[0]", n),      // parsePostfix '['
-		"unary":  strings.Repeat("!", n) + "true",     // parseUnary recursion
-		"mixed":  "1" + strings.Repeat("+a.b*2", n/4), // interleaved loops
+		"binary":              "1" + strings.Repeat("+1", n),       // parseAdd loop
+		"member":              "a" + strings.Repeat(".b", n),       // parsePostfix '.'
+		"index":               "a" + strings.Repeat("[0]", n),      // parsePostfix '['
+		"unary":               strings.Repeat("!", n) + "true",     // parseUnary recursion
+		"mixed":               "1" + strings.Repeat("+a.b*2", n/4), // interleaved loops
+		"binary_within_bytes": "1" + strings.Repeat("+1", 6000),
 	} {
 		if _, err := expr.Compile(src); err == nil {
 			t.Errorf("%s chain of %d compiled; eval would recurse that deep", name, n)
@@ -84,9 +85,13 @@ func TestFlatChainDepthRejected(t *testing.T) {
 // lexing. Without a cap, a 20 MB source allocates a token per byte and a
 // node per term before any depth check can run.
 func TestOversizeSourceRejected(t *testing.T) {
-	src := "1" + strings.Repeat("+1", 5_000_000) // ~10 MB
-	if _, err := expr.Compile(src); err == nil {
-		t.Fatal("oversize source compiled")
+	for _, src := range []string{
+		"1" + strings.Repeat("+1", 5_000_000),
+		`"` + strings.Repeat("a", expr.MaxSourceBytes) + `"`,
+	} {
+		if _, err := expr.Compile(src); err == nil {
+			t.Fatal("oversize source compiled")
+		}
 	}
 }
 

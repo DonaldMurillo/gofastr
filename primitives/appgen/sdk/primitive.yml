@@ -47,6 +47,13 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestSDKReadmeExamplesMatchOpMatrix
       - test: cmd/gofastr/internal/appgen.TestSDKJSReadmeExampleSkipsLeadingNoQueryField
       - test: cmd/gofastr/internal/appgen.TestSDKReadmesNameCollidingKeys
+  - id: local-and-remote-repos-match
+    rule: Generated Local and Remote repositories enforce the same session, CSRF, owner, tenant, and API prefix contracts through App.InProcessHandler, preserving explicit empty prefixes.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSDKRepoParity
+      - test: cmd/gofastr/internal/appgen.TestSDKAppPrefixDefaults
+      - test: battery/auth.TestInProcessSessionAndCSRF
+      - test: battery/auth.TestCSRFChecksBrowserAttachedAuthorization
 decisions:
   - id: no-npm-packaging
     date: 2026-11-28
