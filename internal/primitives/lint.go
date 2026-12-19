@@ -332,9 +332,12 @@ func (l *linter) checkGoTestRef(e Enforcer, allowFuzz bool) {
 		l.errf(e.Line, "%s %q must name a plain package directory", e.Kind, e.Ref)
 		return
 	}
-	ok := l.testsIn(dir)[name] && (allowFuzz || isTestName(name))
-	if !ok {
+	if !l.testsIn(dir)[name] {
 		l.errf(e.Line, "%s %s does not exist in %s", e.Kind, name, dir)
+		return
+	}
+	if !allowFuzz && !isTestName(name) {
+		l.errf(e.Line, "%s %s is a Fuzz function; only property accepts Fuzz*", e.Kind, name)
 	}
 }
 
