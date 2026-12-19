@@ -55,6 +55,7 @@ invariants:
       - test: framework/internal/livehub.TestRecheckClearsAGoneAnswerAtTheDeadline
       - test: framework/internal/livehub.TestSyncFailsWhenAJoinGivesNoAnswer
       - test: core-ui/island.TestMailboxUnansweredCheckHoldsWhatItReviewed
+      - test: core-ui/island.TestUnansweredCheckRetriesOutsideASpentBudget
       - test: framework/internal/livehub.TestRecheckClearsWhatIsNowDenied
       - test: framework/internal/livehub.TestRelabelClearsAndAsksForARecheck
       - test: framework/internal/livehub.TestRecheckCoversOnlyItsAddresses
