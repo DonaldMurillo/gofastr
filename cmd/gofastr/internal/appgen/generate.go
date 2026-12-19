@@ -791,7 +791,7 @@ func (g *appSpecGeneration) refuseLegacyLayout() {
 func (g *appSpecGeneration) mergeProjectEntities() []framework.EntityDeclaration {
 	recovered, err := PackReadEntities(g.writeRoot)
 	if err != nil {
-		failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", err))
+		failGenerate(g.options.json, fmt.Errorf("--add cannot read an existing entity back from entities/ (%v), and extending the project without it would drop it. Fix that declaration, or generate only the new pieces into a scratch directory and copy the needed Go declarations and registration calls", err))
 		cli.OsExit(1)
 	}
 	have := make(map[string]bool, len(recovered))
