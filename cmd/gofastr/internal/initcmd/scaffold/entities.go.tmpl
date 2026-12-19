@@ -15,32 +15,53 @@ func RegisterAll(app *framework.App) {
 			{Name: "body", Type: schema.Text},
 			{Name: "published", Type: schema.Bool},
 		},
+		// Each post belongs to the user who created it. OwnerField adds a
+		// user_id column, stamps the signed-in user's ID on create and scopes
+		// every list, get, update and delete to that user: an anonymous call gets
+		// 401 and another user's post answers 404, on the REST routes and
+		// on /mcp alike. Set it on every entity that holds per-user data.
+		Scope: &entity.ScopeConfig{OwnerField: "user_id"},
 		// MCP: true registers posts_list/get/create/update/delete as MCP tools
 		// at /mcp (see framework.WithMCP in main.go). The tools reuse the CRUD
-		// handlers and this same Exposure, so they are gated exactly like the
-		// REST routes: an unauthenticated tools/call gets the same 401, never
-		// a bypass.
+		// handlers, this Scope and this Exposure, so they are gated exactly
+		// like the REST routes, never a bypass.
 		//
 		// Secure by default: CRUD requires a signed-in session, which
-		// battery/auth (wired in main.go) issues at /login. Add
-		// Public: true for anonymous access (gofastr docs auth).
+		// battery/auth (wired in main.go) issues via POST /auth/login (the
+		// form lives at /login). For posts anyone can read and write, delete
+		// Scope above and add Public: true on Exposure
+		// (gofastr docs entity-declarations).
 		Exposure: &entity.ExposureConfig{CRUD: boolPtr(true), MCP: true},
 	})
 }
 
-// RegisterMigrations registers all entity migrations.
+// RegisterMigrations registers the app's versioned SQL migrations.
 //
-// This migration is deliberately redundant with the entity declaration above:
-// App.Start auto-migrates from EntityConfig, so adding a field to Fields is
-// enough for the column to appear on the next boot; you do NOT have to edit
-// this file to change the schema.
+// During development App.Start auto-migrates additive entity changes, so a
+// field added to Fields above gets its column on the next boot.
+// RegisterMigrations runs before auto-migrate as the hook for versioned
+// migrations. This starter registers v1 inline with m.Register; once you move
+// migrations to .sql files under migrations/, "gofastr migrate status" and
+// "gofastr migrate down" can inspect and roll them back.
 //
-// It is scaffolded anyway because versioned migrations are what a real
-// deployment reviews and rolls back, and auto-migrate only applies additive
-// changes. Keep both and let auto-migrate handle development, run
-// "gofastr migrate generate" to turn the current declaration into an explicit
-// migration before a deploy, or delete this function and pass
-// framework.WithoutAutoMigrate() to require explicit migrations for everything.
+// When you want versioned .sql files generated from the Go entity
+// declarations, run "go run . migrate generate <name>" (or
+// "./<app> migrate generate <name>" on a built binary; no gofastr.yml
+// needed). Because it runs buildApp and battery Init hooks (including
+// authMgr.Init) against DATABASE_URL, always run it against a local/dev
+// database rather than a production DATABASE_URL (--driver=sqlite alone
+// does not skip buildApp). It writes the next numbered file and a schema
+// snapshot under migrations/ at the module root. Embed them from package main,
+// beside that folder (//go:embed migrations/*.sql there: Go embed cannot reach
+// ../migrations from package entities), and register them with
+// framework.WithMigrations(...) in main.go (gofastr docs migrations). Then
+// remove this inline v1 migration so version numbers do not collide, and
+// start from a fresh dev database or baseline an existing one with
+// "gofastr migrate force". Pass framework.WithoutAutoMigrate() in production if
+// every change should go through a file.
+//
+// To rely on auto-migrate alone, delete this function and the
+// framework.WithMigrations(entities.RegisterMigrations) line in main.go.
 func RegisterMigrations(m *migrate.Migrator) {
 	if err := m.Register(migrate.Migration{
 		Version: 1,
@@ -50,6 +71,7 @@ func RegisterMigrations(m *migrate.Migrator) {
 			title TEXT NOT NULL,
 			body TEXT DEFAULT '',
 			published BOOLEAN DEFAULT FALSE,
+			user_id TEXT NOT NULL DEFAULT '',
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`,

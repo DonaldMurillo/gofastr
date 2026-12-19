@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"sync"
+
+	"github.com/DonaldMurillo/gofastr/framework/internal/txqueue"
 )
 
 // Executor is satisfied by *sql.DB, *sql.Tx and wrappers that delegate to one.
@@ -44,40 +46,168 @@ type Beginner interface {
 
 // CommitQueue holds work to run only after its transaction commits.
 type CommitQueue struct {
-	mu      sync.Mutex
-	fns     []func()
-	drained bool
+	mu        sync.Mutex
+	work      []queued
+	drained   bool
+	once      map[txqueue.Key]struct{}
+	into      *CommitQueue
+	root      *CommitQueue
+	slots     map[*txqueue.Owner]any
+	onRelease []func(parent *CommitQueue)
+}
+
+type queued struct {
+	fn    func()
+	keyed bool
+	key   txqueue.Key
+	max   int
+}
+
+func init() {
+	txqueue.Register(func(queue any) (txqueue.Queue, bool) {
+		q, ok := queue.(*CommitQueue)
+		return seamQueue{q}, ok && q != nil
+	})
+}
+
+type seamQueue struct{ q *CommitQueue }
+
+func (s seamQueue) AddOnce(key txqueue.Key, max int, fn func()) bool {
+	return s.q.addOnce(key, max, fn)
+}
+
+func (s seamQueue) OnRelease(fn func(parent txqueue.Queue)) bool {
+	return s.q.addOnRelease(func(parent *CommitQueue) { fn(seamQueue{parent}) })
+}
+
+func (s seamQueue) Slot(owner *txqueue.Owner, mk func() any) any { return s.q.slot(owner, mk) }
+
+func (s seamQueue) TxSlot(owner *txqueue.Owner, mk func() any) any {
+	r := s.q
+	if r.root != nil {
+		r = r.root
+	}
+	return r.slot(owner, mk)
+}
+
+func (q *CommitQueue) addOnRelease(fn func(parent *CommitQueue)) bool {
+	q.mu.Lock()
+	parent := q.into
+	switch {
+	case parent != nil:
+	case q.root == nil:
+		q.mu.Unlock()
+		return false
+	default:
+		q.onRelease = append(q.onRelease, fn)
+		q.mu.Unlock()
+		return true
+	}
+	q.mu.Unlock()
+	fn(parent)
+	return true
 }
 
 // Add queues fn, or runs it at once when the queue has already drained; safe for concurrent use.
 func (q *CommitQueue) Add(fn func()) {
-	q.mu.Lock()
-	if q.drained {
-		q.mu.Unlock()
+	if q.enqueue(queued{fn: fn}) == runNow {
 		fn()
-		return
 	}
-	q.fns = append(q.fns, fn)
+}
+
+func (q *CommitQueue) addOnce(key txqueue.Key, max int, fn func()) bool {
+	switch q.enqueue(queued{fn: fn, keyed: true, key: key, max: max}) {
+	case dropped:
+		return false
+	case runNow:
+		fn()
+	}
+	return true
+}
+
+type enqueued int
+
+const (
+	queuedUp enqueued = iota
+	dropped           // keyed work whose key is held or past its bound
+	runNow            // the queue drained; the caller runs the work
+)
+
+func (q *CommitQueue) enqueue(w queued) enqueued {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.into != nil {
+		return q.into.enqueue(w)
+	}
+	if q.drained {
+		return runNow
+	}
+	if w.keyed && !q.claimLocked(w.key, w.max) {
+		return dropped
+	}
+	q.work = append(q.work, w)
+	return queuedUp
+}
+
+func (q *CommitQueue) claimLocked(key txqueue.Key, max int) bool {
+	if _, dup := q.once[key]; dup || len(q.once) >= max {
+		return false
+	}
+	if q.once == nil {
+		q.once = map[txqueue.Key]struct{}{}
+	}
+	q.once[key] = struct{}{}
+	return true
+}
+
+func (q *CommitQueue) mergeInto(parent *CommitQueue) {
+	q.mu.Lock()
+	work := q.work
+	hooks := q.onRelease
+	q.work, q.onRelease = nil, nil
+	q.into = parent
 	q.mu.Unlock()
+	for _, fn := range hooks {
+		fn(parent)
+	}
+	for _, w := range work {
+		if parent.enqueue(w) == runNow {
+			w.fn()
+		}
+	}
+}
+
+func (q *CommitQueue) slot(owner *txqueue.Owner, mk func() any) any {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if v, ok := q.slots[owner]; ok {
+		return v
+	}
+	if q.slots == nil {
+		q.slots = map[*txqueue.Owner]any{}
+	}
+	v := mk()
+	q.slots[owner] = v
+	return v
 }
 
 // RunAfterCommit runs the queued work once, in Add order. Call it only after Commit succeeds.
 // If callbacks panic, it finishes the queue and propagates the first panic.
 func (q *CommitQueue) RunAfterCommit() {
 	q.mu.Lock()
-	fns := q.fns
-	q.fns = nil
+	work := q.work
+	q.work = nil
 	q.drained = true
 	q.mu.Unlock()
 	// Let the first panic unwind with its original stack.
 	defer func() {
-		for _, fn := range fns {
-			runAfterPanic(fn)
+		for _, w := range work {
+			runAfterPanic(w.fn)
 		}
 	}()
-	for len(fns) > 0 {
-		fn := fns[0]
-		fns = fns[1:]
+	for len(work) > 0 {
+		fn := work[0].fn
+		work = work[1:]
 		fn()
 	}
 }

@@ -133,7 +133,7 @@ func axePages(t *testing.T) []string {
 	// Every registered docs page, derived from the same catalog the routes
 	// come from (flatDocs), so the gate and the router cannot drift.
 	for _, d := range flatDocs() {
-		out = append(out, "/docs/"+d.Slug)
+		out = append(out, docPagePath(d.Slug))
 	}
 	for _, g := range headlessGroups {
 		for _, spec := range g.Specs {
@@ -141,8 +141,8 @@ func axePages(t *testing.T) []string {
 		}
 	}
 	out = append(out,
-		"/", "/get-started", "/docs/", "/examples", "/examples/workspace", "/kiln",
-		"/philosophy", "/seo", "/seo-bundle", "/components/", "/headless/",
+		"/", "/docs/", "/examples", "/examples/workspace", "/kiln",
+		"/seo", "/seo-bundle", "/components/", "/headless/",
 	)
 	// Acme Tracker, the tree-layout showcase: the overview (deferred
 	// aside), a project list and an issue (the project layer and its

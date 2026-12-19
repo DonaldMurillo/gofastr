@@ -8,9 +8,8 @@ import (
 )
 
 // #669: `gofastr agents skill` overwrote a hand-edited SKILL.md without
-// asking, while the .agents/ detail files already refused. The generated
-// SKILL.md carries its header in the frontmatter, and an existing file
-// without it is refused unless --force.
+// asking. The generated SKILL.md carries its header in the frontmatter,
+// and an existing file without it is refused unless --force.
 
 func TestWriteHostSkillRefusesHandWritten(t *testing.T) {
 	dir := t.TempDir()

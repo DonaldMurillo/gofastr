@@ -195,8 +195,11 @@
     } catch (_) { /* a selector the browser refuses: leave focus be */ }
   }
 
+  // A static export has no server to answer a poll, so no timer starts.
+  const onStaticHost = () => document.documentElement.hasAttribute('data-cui-static');
+
   function wireOne(el) {
-    if (!el || !el.getAttribute || el.__fuiPollWired) return;
+    if (!el || !el.getAttribute || el.__fuiPollWired || onStaticHost()) return;
     const raw = el.getAttribute('data-cui-poll') || '';
     const src = el.getAttribute('data-cui-poll-src') || '';
     if (!src) return;
@@ -349,7 +352,7 @@
   // the page-level poller above (jitter, hidden-pause, back-off,
   // pollStatus) and installs pollStop/pollNow on the widget entry.
   NS._widgetPoll = (cfg, entry) => {
-    if (!entry || entry.pollStop) return; // already wired (or gone)
+    if (!entry || entry.pollStop || onStaticHost()) return; // already wired (or gone)
     // Math.trunc, NOT `| 0`: bitwise coercion is 32-bit signed, so a
     // legitimate long interval (e.g. Poll(30*24*time.Hour) → 2.59e9 ms)
     // wraps NEGATIVE and Math.max floors it to 100 ms, a monthly poll

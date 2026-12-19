@@ -27,6 +27,7 @@ covers:
   - outputtest
   - reexectest
   - scrubtest
+  - streamtest
   - semver
   - sourcewalk
   - treetest

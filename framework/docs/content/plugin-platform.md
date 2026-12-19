@@ -1,6 +1,6 @@
 # Plugin platform (sandboxed UI plugins)
 
-GoFastr keeps its core browser runtime tiny (~14 KB gzip). Heavy client-side features — rich text editors, diagram canvases, code editors, maps, or third-party UI extensions — live outside the core as sandboxed UI plugins running inside opaque-origin `<iframe>` containers over a versioned `postMessage` bridge.
+GoFastr keeps its core browser runtime tiny (~18 KB gzip). Heavy client-side features — rich text editors, diagram canvases, code editors, or third-party UI extensions — live outside the core as UI plugins. Most run inside opaque-origin sandboxed `<iframe>` containers over a versioned `postMessage` bridge (while a few plugins that require direct host-page capabilities, such as WebGL maps, opt into trusted host-page mounting).
 
 ## Why sandboxed iframes
 
@@ -32,6 +32,41 @@ Every plugin mounted through `framework/pluginhost` runs inside an opaque-origin
 2. **Mount the iframe** through the framework's plugin container component, passing only initial props and allowed action names.
 3. **Handle host actions in Go:** when the iframe posts an action message, the host runtime routes it through an authenticated GoFastr endpoint or island RPC so auth, owner scoping, and validation run on the server.
 4. **Keep state durable:** persist edits on the server (or `localdb`), never solely inside transient iframe memory.
+
+Describe the client half with `pluginhost.NewClientModule(name, manifest, assets)`. It validates the `pluginhost.Manifest` and returns a `pluginhost.ClientModule`.
+
+### Serving assets with the manifest's CSP
+
+Build the asset server from the module with `ClientModule.AssetServer(prefix, specs)`. It is `pluginhost.NewAssetServer(module.Assets, prefix, specs).WithCSP(manifest.CSP)`, so the framed script-src keywords in `Manifest.CSP` reach the frame. `Manifest.CSP` accepts only `'wasm-unsafe-eval'`. Use `NewAssetServer` directly only for assets that belong to no module.
+
+```go
+mod, err := pluginhost.NewClientModule("diagram", pluginhost.Manifest{
+	Entry: "/plugins/diagram/frame.html",
+	CSP:   []string{"'wasm-unsafe-eval'"},
+}, assetsFS)
+if err != nil {
+	return err
+}
+mod.AssetServer("/plugins/diagram", []pluginhost.AssetSpec{
+	{Name: "frame.html", Framed: true},
+	{Name: "diagram.wasm", Framed: true},
+}).Register(app.Router())
+```
+
+Bytes built at startup go in with `AssetServer.AddBytes(route, contentType, framed, b, opts...)`. Two options apply per asset:
+
+- `pluginhost.WithWorkerCSP(pluginhost.WorkerCSP{WASM: true})` marks a trusted worker script (OpenCV, ONNX) and gives its own response a narrow CSP that allows `'wasm-unsafe-eval'` (or `'unsafe-eval'` in `ScriptKeywords`) and `connect-src 'self'` at most. The host page's CSP stays as it is. It panics on a framed asset or a keyword outside that list.
+- `pluginhost.WithCache(profile)` sets `Cache-Control`: `CacheDefault` (`no-store`), `CachePublicImmutable` (a year, immutable; only for content-hashed URLs with no secrets in them), `CachePrivateRevalidate`, or `CachePrivateNoStore`.
+
+```go
+assets.AddBytes("/plugins/vision/worker.js", "text/javascript", false, workerJS,
+	pluginhost.WithWorkerCSP(pluginhost.WorkerCSP{WASM: true}),
+	pluginhost.WithCache(pluginhost.CachePublicImmutable))
+```
+
+### Host-page permissions
+
+A plugin that calls `getUserMedia` or the geolocation API on the host page fails when the page's `Permissions-Policy` denies the feature, and the only sign is a browser console error. Declare what the module needs in `Manifest.HostRequirements` as `permissions-policy:<feature>` tokens (`permissions-policy:camera`, `permissions-policy:microphone`). `Validate` refuses an unknown feature. Call `pluginhost.CheckHostRequirements(logger, policy, modules...)` at boot with the page's policy string: it logs a warning for each requirement the policy denies. An empty policy is checked as the default `geolocation=(), microphone=(), camera=()`.
 
 This is also the sanctioned boundary for runtime generative UI plugins (see [Generative UI](generative-ui.md)).
 

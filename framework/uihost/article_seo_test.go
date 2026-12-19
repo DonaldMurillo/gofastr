@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/seo"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	xhtml "golang.org/x/net/html"
 )
 
 // screenArticleComp declares itself an article via ScreenArticle only; the
@@ -272,5 +274,82 @@ func TestArticleHeadlineTitlePanicServes(t *testing.T) {
 	rec := ssrGetNoPanic(t, "article-headline-title", New(a), "/p", nil)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "The prose.") {
 		t.Fatalf("GET /p = %d, want 200 with the body; got %q", rec.Code, rec.Body.String())
+	}
+}
+
+// A site-wide og:type website and og:url sat beside an article's own
+// og:type article and its page og:url, two conflicting values each.
+func TestArticleOGTypeReplacesSiteOGType(t *testing.T) {
+	a := app.NewApp("art")
+	a.Register("/post", &screenArticleComp{}, nil)
+	ds := New(a, WithOpenGraph(OG{Type: "website", Title: "Site", Image: "https://x.test/i.png"}),
+		WithTwitterCard(TwitterCard{Card: "summary"}))
+	w := httptest.NewRecorder()
+	ds.ServeHTTP(w, httptest.NewRequest("GET", "/post", nil))
+	body := withoutPageMetadataMarkers(w.Body.String())
+	for prop, want := range map[string]int{"og:type": 1, "og:title": 1, "og:image": 1} {
+		if n := strings.Count(body, `property="`+prop+`"`); n != want {
+			t.Errorf("%s: %d tags; want %d", prop, n, want)
+		}
+	}
+	if strings.Contains(body, `content="website"`) || strings.Contains(body, `content="Site"`) {
+		t.Error("a site-wide og value the article overrides is still emitted")
+	}
+	if !strings.Contains(body, `name="twitter:card" content="summary"`) {
+		t.Error("a site-wide twitter tag the page does not set was dropped")
+	}
+}
+
+type plainHomeComp struct{}
+
+func (plainHomeComp) Render() render.HTML { return render.Raw("<p>Home</p>") }
+
+// partialPageHead returns the head a client navigation swaps in.
+func partialPageHead(t *testing.T, ds *UIHost, path string, comp component.Component) string {
+	t.Helper()
+	tag := ds.partialHead(context.Background(), path, "en", comp).String()
+	z := xhtml.NewTokenizer(strings.NewReader(tag))
+	z.Next()
+	for _, a := range z.Token().Attr {
+		if a.Key == "data-cui-page-head" {
+			return a.Val
+		}
+	}
+	t.Fatalf("partial head carries no data-cui-page-head: %s", tag)
+	return ""
+}
+
+// Site-wide social tags ride the swapped page metadata, so a client
+// navigation from an article back to a plain page puts them back, and
+// one into the article leaves no second og:type behind.
+func TestSiteSocialTagsRideThePartialHead(t *testing.T) {
+	a := app.NewApp("art")
+	post, home := &screenArticleComp{}, plainHomeComp{}
+	a.Register("/post", post, nil)
+	a.Register("/", home, nil)
+	ds := New(a, WithOpenGraph(OG{Type: "website", Title: "Site"}), WithTwitterCard(TwitterCard{Card: "summary"}))
+
+	homeHead := partialPageHead(t, ds, "/", home)
+	for _, want := range []string{
+		`<meta data-cui-page-meta="" property="og:type" content="website">`,
+		`<meta data-cui-page-meta="" property="og:title" content="Site">`,
+		`<meta data-cui-page-meta="" name="twitter:card" content="summary">`,
+	} {
+		if !strings.Contains(homeHead, want) {
+			t.Errorf("partial head for / lacks %s:\n%s", want, homeHead)
+		}
+	}
+	postHead := withoutPageMetadataMarkers(partialPageHead(t, ds, "/post", post))
+	if n := strings.Count(postHead, `property="og:type"`); n != 1 || strings.Contains(postHead, `content="website"`) {
+		t.Errorf("partial head for /post carries %d og:type tags or the site's:\n%s", n, postHead)
+	}
+	if !strings.Contains(postHead, `name="twitter:card" content="summary"`) {
+		t.Errorf("partial head for /post lost the site twitter:card:\n%s", postHead)
+	}
+
+	w := httptest.NewRecorder()
+	ds.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if !strings.Contains(w.Body.String(), `<meta data-cui-page-meta="" property="og:type" content="website">`) {
+		t.Error("full page / does not mark the site og:type as page metadata the runtime swaps")
 	}
 }

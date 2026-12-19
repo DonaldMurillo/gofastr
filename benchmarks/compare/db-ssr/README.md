@@ -1,6 +1,6 @@
 # FieldNotes — SQLite DB + Markdown-to-HTML SSR Comparative Benchmark
 
-This third comparative suite measures a realistic database-backed content and engineering knowledge base across **GoFastr**, **HTMX + Go (`html/template`)**, **Next.js 15**, and **Astro 5** under the same **1 vCPU / 1 GiB RAM (no swap)** Docker constraint.
+This third comparative suite measures a realistic database-backed content and engineering knowledge base across **GoFastr**, **HTMX + Go (`html/template`)**, **Next.js 15**, and **Astro 7.4** under the same **1 vCPU / 1 GiB RAM (no swap)** Docker constraint.
 
 ## Why this suite exists
 
@@ -19,7 +19,7 @@ Every stack seeds an identical SQLite database at startup (`WAL` mode, `synchron
 | **GoFastr** | `modernc.org/sqlite` (pure Go) | `ui.MarkdownNode` (`core/markdown` + syntax-highlighted `CodeBlock` + scrollable table wrappers) | `render.Node` + full default security/CSP/timeout/session middleware |
 | **HTMX + Go** | `modernc.org/sqlite` (pure Go) | `github.com/yuin/goldmark` (GFM) | Go `html/template` + gzip |
 | **Next.js 15** | Node 22 built-in `node:sqlite` (`DatabaseSync`, C `libsqlite3`) | `marked` (GFM) | React 19 Server Components (`force-dynamic`, standalone) |
-| **Astro 5** | Node 22 built-in `node:sqlite` (`DatabaseSync`, C `libsqlite3`) | `marked` (GFM) | Astro Node SSR adapter + gzip |
+| **Astro 7.4** | Node 22 built-in `node:sqlite` (`DatabaseSync`, C `libsqlite3`) | `marked` (GFM) | Astro Node SSR adapter + gzip |
 
 ## Workloads
 
@@ -30,7 +30,7 @@ Every stack seeds an identical SQLite database at startup (`WAL` mode, `synchron
 
 ## Committed Results
 
-- Latest 4-stack constrained run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/amd64`): [`results/2026-12-12-docker-1vcpu-1gib/REPORT.md`](results/2026-12-12-docker-1vcpu-1gib/REPORT.md) (with raw `*.load.json` captures alongside it).
+- Latest 4-stack constrained run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/amd64`): [`results/2026-12-12-docker-1vcpu-1gib/REPORT.md`](results/2026-12-12-docker-1vcpu-1gib/REPORT.md) (with raw `*.load.json` captures alongside it). That run used Astro 5.9.3 with `@astrojs/node` 9.2.2; the app has since moved to Astro 7.4.7 with `@astrojs/node` 11.1.12.
 - Unified results across all three suites: [`../RESULTS.md`](../RESULTS.md).
 
 ## Reproducing

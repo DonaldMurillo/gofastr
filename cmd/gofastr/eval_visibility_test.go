@@ -50,125 +50,100 @@ func TestEvalNewUserPlansSite(t *testing.T) {
 	}
 	project := filepath.Join(work, "my-blog")
 
-	// Step 2: verify onboarding files exist (what an agent sees first)
+	// Step 2: verify onboarding files exist (what an agent sees first);
+	// .git/HEAD means git init ran.
 	t.Run("onboarding_files_present", func(t *testing.T) {
-		for _, f := range []string{
-			"CLAUDE.md",
-			"AGENTS.md",
-			"DESIGN.md",
-			".claude/skills/gofastr-host/SKILL.md",
-			".gitignore",
-			".git/HEAD", // git init ran
-		} {
-			p := filepath.Join(project, f)
-			if _, err := os.Stat(p); err != nil {
-				t.Errorf("missing %q: %v", f, err)
-			}
-		}
+		requireFiles(t, project, "CLAUDE.md", "AGENTS.md", ".claude/skills/gofastr-host/SKILL.md", ".gitignore", ".git/HEAD")
 	})
 
-	// Step 3: verify CLAUDE.md surfaces docs (agent reads this first)
+	// Step 3: CLAUDE.md imports AGENTS.md, which surfaces the docs (an
+	// agent reads this first).
 	t.Run("claude_md_points_to_docs", func(t *testing.T) {
-		data, err := os.ReadFile(filepath.Join(project, "CLAUDE.md"))
-		if err != nil {
-			t.Fatalf("read CLAUDE.md: %v", err)
-		}
-		body := string(data)
-		for _, want := range []string{
-			"gofastr docs",
-			"gofastr docs --grep",
-			"gofastr docs ui-composition-recipes",
-			"AGENTS.md",
-			"DESIGN.md",
-			"gofastr-host",
-		} {
-			if !strings.Contains(body, want) {
-				t.Errorf("CLAUDE.md missing %q", want)
-			}
-		}
+		requireClaudeImportsAgents(t, project)
+		requireContains(t, "AGENTS.md", readProjectFile(t, project, "AGENTS.md"),
+			"gofastr docs --grep", "backend-capability-map", "ui-capability-map", "battery/auth")
 	})
 
 	// Step 4: simulate "I need auth for my blog" → search docs
 	t.Run("docs_search_auth", func(t *testing.T) {
-		cmd := exec.Command(bin, "docs", "--grep", "auth")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("gofastr docs --grep auth: %v\n%s", err, out)
-		}
-		body := string(out)
-		// Must surface auth-related topics
-		for _, want := range []string{"auth", "session"} {
-			if !strings.Contains(strings.ToLower(body), strings.ToLower(want)) {
-				t.Errorf("docs grep 'auth' missing %q in output:\n%s", want, body)
-			}
-		}
+		body := strings.ToLower(runGofastr(t, bin, "docs", "--grep", "auth"))
+		requireContains(t, "docs grep 'auth'", body, "auth", "session")
 	})
 
 	// Step 5: simulate "show me the auth docs" → read a topic
 	t.Run("docs_read_auth", func(t *testing.T) {
-		cmd := exec.Command(bin, "docs", "auth")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("gofastr docs auth: %v\n%s", err, out)
-		}
-		body := string(out)
-		for _, want := range []string{
-			"battery/auth",
-			"EntityUserStore",
-			"SessionMiddleware",
-		} {
-			if !strings.Contains(body, want) {
-				t.Errorf("auth doc missing %q", want)
-			}
-		}
+		requireContains(t, "auth doc", runGofastr(t, bin, "docs", "auth"), "battery/auth", "EntityUserStore", "SessionMiddleware")
 	})
 
 	// Step 6: simulate "I need an admin panel" → search + read
 	t.Run("docs_search_admin", func(t *testing.T) {
-		cmd := exec.Command(bin, "docs", "admin")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("gofastr docs admin: %v\n%s", err, out)
-		}
-		body := string(out)
-		if !strings.Contains(body, "battery/admin") {
-			t.Errorf("admin doc missing battery/admin reference:\n%s", body)
-		}
+		requireContains(t, "admin doc", runGofastr(t, bin, "docs", "admin"), "battery/admin")
 	})
 
 	// Step 7: simulate "how do I style my pages?" → UI docs
 	t.Run("docs_search_ui", func(t *testing.T) {
-		cmd := exec.Command(bin, "docs", "--grep", "StyleSheet theme")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("gofastr docs --grep StyleSheet theme: %v\n%s", err, out)
-		}
-		body := string(out)
-		// Should surface UI-related docs
-		found := false
-		for _, topic := range []string{"ui-getting-started", "ui-new-components", "theme"} {
-			if strings.Contains(body, topic) {
-				found = true
-				break
-			}
-		}
-		if !found {
+		body := runGofastr(t, bin, "docs", "--grep", "StyleSheet theme")
+		if !containsAny(body, "ui-getting-started", "ui-new-components", "theme") {
 			t.Errorf("docs grep 'StyleSheet theme' found no UI topics:\n%s", body)
 		}
 	})
 
-	// Step 8: verify AGENTS.md links to battery details
+	// Step 8: AGENTS.md names the auth battery (critical for planning).
 	t.Run("agents_md_has_battery_details", func(t *testing.T) {
-		data, err := os.ReadFile(filepath.Join(project, "AGENTS.md"))
-		if err != nil {
-			t.Fatalf("read AGENTS.md: %v", err)
-		}
-		body := string(data)
-		// Must reference at least auth (critical for planning)
-		if !strings.Contains(strings.ToLower(body), "auth") {
-			t.Error("AGENTS.md doesn't reference auth battery")
-		}
+		requireContains(t, "AGENTS.md", strings.ToLower(readProjectFile(t, project, "AGENTS.md")), "auth")
 	})
+}
+
+func runGofastr(t *testing.T, bin string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command(bin, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("gofastr %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return string(out)
+}
+
+func readProjectFile(t *testing.T, project, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(project, name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return string(data)
+}
+
+func requireFiles(t *testing.T, project string, files ...string) {
+	t.Helper()
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Join(project, f)); err != nil {
+			t.Errorf("missing %q: %v", f, err)
+		}
+	}
+}
+
+func requireContains(t *testing.T, label, body string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(body, want) {
+			t.Errorf("%s missing %q", label, want)
+		}
+	}
+}
+
+func requireClaudeImportsAgents(t *testing.T, project string) {
+	t.Helper()
+	if got := readProjectFile(t, project, "CLAUDE.md"); got != "@AGENTS.md\n" {
+		t.Errorf("CLAUDE.md = %q, want the AGENTS.md import", got)
+	}
+}
+
+func containsAny(body string, subs ...string) bool {
+	for _, s := range subs {
+		if strings.Contains(body, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestEvalNewUserPlansSiteNoEntity verifies the same docs pipeline
@@ -188,7 +163,6 @@ func TestEvalNewUserPlansSiteNoEntity(t *testing.T) {
 		for _, f := range []string{
 			"CLAUDE.md",
 			"AGENTS.md",
-			"DESIGN.md",
 			".claude/skills/gofastr-host/SKILL.md",
 			".git/HEAD",
 		} {
@@ -236,15 +210,12 @@ func TestReinitRefreshesOnboarding(t *testing.T) {
 		t.Fatalf("gofastr init --reinit (clean): %v\n%s", err, reinitOut)
 	}
 	out := string(reinitOut)
-	if !strings.Contains(out, "agents/ detail files refreshed") {
-		t.Error("reinit should mention agents/ refresh")
-	}
 	if !strings.Contains(out, "gofastr-host/SKILL.md refreshed") {
 		t.Error("reinit should mention skill refresh")
 	}
 
 	// Verify files still exist
-	for _, f := range []string{"CLAUDE.md", "AGENTS.md", "DESIGN.md", ".claude/skills/gofastr-host/SKILL.md"} {
+	for _, f := range []string{"CLAUDE.md", "AGENTS.md", ".claude/skills/gofastr-host/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(project, f)); err != nil {
 			t.Errorf("missing %q after reinit: %v", f, err)
 		}
@@ -332,8 +303,8 @@ func TestReinitForceOverwritesModifiedClaudeMD(t *testing.T) {
 	if strings.Contains(string(afterForce), "My custom CLAUDE.md") {
 		t.Error("--force did not overwrite CLAUDE.md")
 	}
-	if !strings.Contains(string(afterForce), "gofastr docs") {
-		t.Error("--force overwrote but content doesn't match generated template")
+	if string(afterForce) != "@AGENTS.md\n" {
+		t.Errorf("--force overwrote CLAUDE.md with %q, want the AGENTS.md import", afterForce)
 	}
 }
 

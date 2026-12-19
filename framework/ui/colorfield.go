@@ -103,7 +103,7 @@ func ColorField(cfg ColorFieldConfig) render.HTML {
 
 var colorFieldStyle = registry.RegisterStyle("ui-color-field", colorFieldCSS)
 
-func colorFieldCSS(_ style.Theme) string {
+func colorFieldCSS(theme style.Theme) string {
 	return `.fui-color {
   display: flex;
   align-items: center;
@@ -123,6 +123,7 @@ func colorFieldCSS(_ style.Theme) string {
   cursor: pointer;
 }
 
+` + style.TextControlCSS(".fui-color__text", theme) + `
 .fui-color__text {
   /* The value is the point, so the text input takes the room. min-inline-size
      resets the intrinsic width an <input> otherwise insists on, which would
@@ -137,7 +138,6 @@ func colorFieldCSS(_ style.Theme) string {
   border-radius: var(--fui-field-radius);
   background: var(--color-surface, #fff);
   color: var(--color-text, #09090B);
-  font-size: var(--text-base, 1rem);
 }
 .fui-color__text:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);

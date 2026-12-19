@@ -107,6 +107,7 @@ invariants:
     rule: An entity with Exposure.CRUD=false is unreachable through another entity's relations (include, nested filter, cascade, related screens), and a scope-restricted request reaches it only holding "<table>:<verb>".
     enforced_by:
       - test: battery/auth.TestCRUDOffTargetRefusedOnRelations
+      - test: battery/auth.TestReaderRefusesCRUDOffTargetOnRelations
       - test: battery/auth.TestCRUDOffTargetRefusedOnCascade
       - test: battery/auth.TestScopedTokenIncludeNeedsTargetScope
       - test: battery/auth.TestScopedTokenCascadeNeedsTargetScope

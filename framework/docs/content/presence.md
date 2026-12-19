@@ -4,7 +4,7 @@ Presence tracks **who is currently connected** to a topic on the server so pages
 
 ## Security model
 
-- **Identity is strictly server-derived.** Roster entries `{UserID, DisplayName}` come exclusively from `island.PresenceIdentityFromContext(ctx)` (reading `handler.GetUser(ctx)` set by `battery/auth`). Query parameters like `?user=` are ignored. Unauthenticated sessions receive a deterministic pseudo-identity per session cookie (`anon:<session>` / `Guest <tail>`), so two tabs in one browser deduplicate into one viewer.
+- **Identity is strictly server-derived.** Roster entries `{UserID, DisplayName}` come exclusively from `island.PresenceIdentityFromContext(ctx)` (reading `handler.GetUser(ctx)` set by `battery/auth`). Query parameters like `?user=` are ignored. Unauthenticated sessions receive a deterministic pseudo-identity per session cookie (`anon:<session>` / `Guest <tail>`), so two tabs in one browser deduplicate into one viewer. Live data reads the user id through `island.UserIDFromContext`, which needs only `GetID()`, so a user type without `GetEmail()` is anonymous in rosters but still bound to its own live streams.
 - **No built-in HTTP roster endpoint.** Exposing "who is viewing topic X" over an ungated URL would leak user identities. Access rosters in-process via `Manager.PresenceRoster(topic)` and push rendered HTML to authorized viewers—or build your own auth-gated endpoint.
 - **Topic bounds:** Up to 16 topics per connection, 128 bytes per topic, duplicates collapsed (`island.ParsePresenceTopics`).
 - **Topic authorization:**
@@ -12,6 +12,16 @@ Presence tracks **who is currently connected** to a topic on the server so pages
   - **Client-requested topics** (`?presence=...`) are **refused by default** unless `Manager.SetAuthorizeTopic` admits them. Once installed, `SetAuthorizeTopic` governs *all* topics (declared and requested) at connect time and on every heartbeat, silently dropping unauthorized topics so callers can't probe topic existence.
 
 ## Wiring a presence page
+
+Every presence call below goes to the island manager that `uihost.New` creates. It is the host's `Islands` field, an `*island.Manager`; there is no separate constructor:
+
+```go
+host := uihost.New(site, uihost.WithStaticDir("static"))
+mgr := host.Islands // SetAuthorizeTopic, SetOnPresenceChange, PresenceRoster, PresenceSessions, PushUpdate
+fwApp.Mount(host)
+```
+
+A screen that renders the roster needs the same manager, so keep `host.Islands` where the screen can reach it (a field on the screen struct, or the dependency you pass to its constructor).
 
 1. **Declare topics on the screen (`uihost.PresenceScreen`):**
 
@@ -31,7 +41,7 @@ html.Div(html.DivConfig{
 }, renderRoster(mgr.PresenceRoster(topic)))
 ```
 
-3. **Wire `SetOnPresenceChange` (and `SetAuthorizeTopic` if access can change mid-session or clients pass `?presence=`):**
+3. **Wire `host.Islands.SetOnPresenceChange` (and `SetAuthorizeTopic` if access can change mid-session or clients pass `?presence=`), with `mgr := host.Islands` as above:**
 
 ```go
 mgr.SetAuthorizeTopic(func(ctx context.Context, topic string) bool {

@@ -2,7 +2,7 @@
 
 GoFastr gives you schema-aware archive export/import and GDPR/CCPA user erasure straight from your entity declarations: `App.ExportData`, `App.ImportData`, and `App.EraseUserData`.
 
-These tools complement — and do **not** replace — native database backups (`pg_dump`, SQLite `.backup`). Use database backups for disaster recovery (see [Backups](backups.md)), `ExportData` / `ImportData` for privileged full-database archives and SQLite-to-Postgres migrations, and `EraseUserData` for user account deletion.
+These tools complement — and do **not** replace — native database backups (`pg_dump`, SQLite `.backup`). Use native database tooling for disaster recovery, `ExportData` / `ImportData` for privileged full-database archives and SQLite-to-Postgres migrations, and `EraseUserData` for user account deletion.
 
 ## Exporting data (privileged archive)
 

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"time"
@@ -21,10 +20,14 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
-// syntheticRequest is the placeholder request an in-process call feeds
-// the request-taking scope helpers, marked as in-process.
+// syntheticRequest is an in-process call's placeholder request.
 func syntheticRequest(ctx context.Context, method, path string) *http.Request {
-	r := httptest.NewRequest(method, path, nil)
+	r := &http.Request{
+		Method: method, URL: &url.URL{Path: path}, RequestURI: path,
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+		Header: http.Header{}, Body: http.NoBody,
+		Host: "example.com", RemoteAddr: "192.0.2.1:1234",
+	}
 	return r.WithContext(context.WithValue(ctx, inProcessKey{}, true))
 }
 
@@ -486,16 +489,8 @@ func (ch *CrudHandler) BatchDeleteMany(ctx context.Context, ids []string) ([]str
 // CountAll counts the rows ListAll would return for opts, ignoring
 // Limit and Offset, and refuses what ListAll refuses.
 func (ch *CrudHandler) CountAll(ctx context.Context, opts ListOptions) (int, error) {
-	if len(opts.Fields) > 0 {
-		if _, err := ch.projectListFields(opts.Fields); err != nil {
-			return 0, fmt.Errorf("CountAll: %w", err)
-		}
-	}
-	qb, _, err := ch.scopedSelect(ctx, "CountAll", opts, ch.keyCols()[:1])
+	qb, err := ch.countSelect(ctx, "CountAll", opts)
 	if err != nil {
-		return 0, err
-	}
-	if _, err := buildIncludeNodesFromNames(ch.Entity, ch.Registry, opts.Includes); err != nil {
 		return 0, err
 	}
 	inner, args := qb.Build()
@@ -504,6 +499,22 @@ func (ch *CrudHandler) CountAll(ctx context.Context, opts ListOptions) (int, err
 		return 0, err
 	}
 	return total, nil
+}
+
+func (ch *CrudHandler) countSelect(ctx context.Context, op string, opts ListOptions) (*query.QueryBuilder, error) {
+	if len(opts.Fields) > 0 {
+		if _, err := ch.projectListFields(opts.Fields); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+	}
+	qb, _, err := ch.scopedSelect(ctx, op, opts, ch.keyCols()[:1])
+	if err != nil {
+		return nil, err
+	}
+	if _, err := buildIncludeNodesFromNames(ch.Entity, ch.Registry, opts.Includes); err != nil {
+		return nil, err
+	}
+	return qb, nil
 }
 
 // validateWherePredicate returns a validated, resolved copy of p.

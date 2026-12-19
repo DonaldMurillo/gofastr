@@ -329,7 +329,7 @@ var formGuides = map[string]componentGuide{
 			{
 				ID:          "final-review",
 				Title:       "Final review step and live POST wizard",
-				Description: "On the final step the primary action becomes Submit while earlier answers stay in HiddenFields; try Submit or Back independently here, or open the full POST + Island wizard at /forms/wizard.",
+				Description: "On the final step the primary action becomes Submit while earlier answers stay in HiddenFields; try Submit or Back independently here, or open the full POST + Island wizard at /forms/wizard when the site is served live (go run ./examples/site).",
 				RenderCtx:   exampleStepWizardFinal,
 				Source:      []string{"exampleStepWizardFinal"},
 			},

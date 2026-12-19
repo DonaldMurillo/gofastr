@@ -4,6 +4,7 @@ code:
   - framework/migrate/schema_diff.go
   - framework/migrate/snapshot.go
   - framework/migrate/generate_file.go
+  - framework/migrate/generate_inspect.go
 twins:
   - job: Keep the declared views that read a table usable across a change of one of its columns' types.
     why: The two engines need different DDL; Postgres alters the column in place and refuses under a view, so the views are dropped and recreated around the ALTER, while SQLite has no ALTER COLUMN TYPE and rebuilds the table, renaming the replacement in under legacy_alter_table.

@@ -8,22 +8,27 @@ GoFastr does not force a directory layout. `gofastr init` scaffolds a flat proje
 
 ```text
 myapp/
-├── main.go                 # entrypoint, wiring, and framework.MainFunc
-├── screens.go              # sample home screen (package main)
-├── screens_auth.go         # /login and /register screens (skipped with --no-entity)
-├── entities/               # optional Go entity declarations (skipped with --no-entity)
+├── main.go                 # entrypoint and wiring (framework.MainFunc; plain core/router in barebones)
+├── layout.go               # shared app.NewLayout shell (fullstack and ui templates)
+├── screens.go              # HomeScreen and InteractiveScreen (fullstack and ui; minimal has HomeScreen only)
+├── screens_auth.go         # /login and /register screens (fullstack template)
+├── entities/               # Go entity declarations and RegisterMigrations (fullstack template)
 │   └── entities.go
-├── migrations/             # versioned SQL migrations (skipped with --no-entity)
-├── static/                 # static assets (serve via uihost.WithStaticDir)
-├── gofastr.settings.yml    # CLI and contract settings
-├── .env, .gitignore        # local secrets (0600) and git ignores
+├── migrations/             # SQL migration directory for `./<app> migrate generate` (fullstack template)
+├── static/                 # static assets (wired via uihost.WithStaticDir in fullstack and ui; empty folder in minimal)
+├── gofastr.settings.yml    # CLI, contract, and worktree-isolation settings (fullstack, ui, and minimal)
+├── .env, .gitignore        # local config/secrets (0600) and git ignores
 ├── go.mod
-└── AGENTS.md, CLAUDE.md, DESIGN.md, .agents/, .claude/skills/gofastr-host/SKILL.md  # coding-agent onboarding
+└── AGENTS.md, CLAUDE.md    # coding-agent onboarding; CLAUDE.md imports AGENTS.md (fullstack, ui, and minimal also add the host skill)
 ```
 
-Run `gofastr dev` from the project root to rebuild the app as you edit it.
+Run `go mod tidy` and `gofastr dev` from the project root to rebuild the app as you edit it.
 
-If you want a completely barebones start without the sample entity, auth screens, or database wiring, run `gofastr init myapp --no-entity`—or skip `init` altogether and import `core/` packages in a single `main.go`.
+Pick a smaller template with `--template`:
+
+- `--template=ui`: keeps the shared layout, progressive hydration, signal, and server island while omitting the database, entities, and auth.
+- `--template=minimal` (or `--no-entity`): scaffolds a single empty `HomeScreen` with no database or layout, matching [Get started](get-started.md).
+- `--template=barebones` (alias `core`): writes a single `main.go` using standalone `core/` packages (`core/router`, `core/handler`, `core/render`, `core/dotenv`).
 
 ## How an app grows
 

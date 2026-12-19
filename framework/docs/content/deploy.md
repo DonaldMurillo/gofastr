@@ -104,11 +104,12 @@ Both session and JWT keys support dual verification during a rotation window—s
 Pass versioned migrations to the app with `framework.WithMigrations` and end `main` with `framework.Main` instead of `app.Start`. The binary then has a `migrate` command:
 
 ```bash
-./app             # serve on addr; Start applies pending migrations first
-./app migrate     # apply the schema and exit without serving (same as: ./app migrate up)
+./app                         # serve on addr; Start applies pending migrations first
+./app migrate                 # apply the schema and exit without serving (same as: ./app migrate up)
+./app migrate generate <name> # diff compiled Go schema against snapshot and write the next SQL file
 ```
 
-`./app migrate` runs the same database steps as a boot: versioned migrations, then auto-migrate, seeds and the schema batteries add in `Init`. It exits `0` when the schema is current, `1` when a step fails, the app has no database or a signal stops it first, and `2` on any other `migrate` argument or when `migrate` is not the first argument. It needs no `gofastr` CLI and no shell, so it works as a platform's pre-deploy or release command in the distroless image above. With `framework.Main`, what `main` does before it runs for every argument, and a panic there exits `2`. An app whose setup writes to the database before serving (`WithAuditLog`, `authMgr.Init`, `queue.NewDBQueue`) calls `framework.MainFunc(build)` instead: it reads the command line before it calls `build`, so `./app migrate --help` and a bad argument need no database, and an error or panic in `build` exits `1`. `gofastr init`, with or without `--no-entity`, and `gofastr generate app` write `main.go` that way, and their setup returns errors to `buildApp` instead of calling `log.Fatal`. A generated app passes no `WithMigrations`, so its `./app migrate` applies auto-migrate and seeds only; add `WithMigrations` to `buildApp` in `main.go` to apply files from `gofastr migrate generate` too. See [Migrations](migrations.md#versioned-migrations-in-the-app-binary) for the code.
+`./app migrate` runs the same database steps as a boot: versioned migrations, then auto-migrate, seeds and the schema batteries add in `Init`. It exits `0` when the schema is current, `1` when a step fails, the app has no database or a signal stops it first, and `2` on an unknown `migrate` argument or when `migrate` is not the first argument. `./app migrate generate <name>` (or `go run . migrate generate <name>`) emits the next numbered `.sql` file directly from your compiled Go entity declarations with no `gofastr.yml`. It needs no `gofastr` CLI and no shell, so `./app migrate` works as a platform's pre-deploy or release command in the distroless image above. With `framework.Main`, setup code runs before `Main` inspects the command line, and an unrecovered panic there exits `2`. An app whose setup writes to the database before serving (`WithAuditLog`, `authMgr.Init`, `queue.NewDBQueue`) calls `framework.MainFunc(build)` instead: it reads the command line before it calls `build`, so `./app migrate --help` and a bad argument need no database, and an error or panic in `build` exits `1`. `gofastr init` (framework templates) and `gofastr generate app` write `main.go` that way, and their setup returns errors to `buildApp` instead of calling `log.Fatal`. The default `gofastr init` fullstack starter wires `WithMigrations` to its `RegisterMigrations` function; an app scaffolded by `gofastr generate app` passes no `WithMigrations` by default, so add `WithMigrations` to `buildApp` in `main.go` when you adopt versioned SQL files from `./app migrate generate` (or `gofastr migrate generate --from=gofastr.yml`). See [Migrations](migrations.md#versioned-migrations-in-the-app-binary) for the code.
 
 Run it before the new release starts serving. Postgres takes an advisory lock and SQLite a lease row, so replicas that boot at the same time still apply each migration once.
 
@@ -454,13 +455,13 @@ func TestStoreDeployShape(t *testing.T) {
 - [ ] Migrations run as a deploy step (`./app migrate` or `gofastr migrate up`), or additive auto-migrate accepted for a single replica.
 - [ ] `/healthz` and `/readyz` wired in your orchestrator; `/metrics` restricted to internal network.
 - [ ] TLS terminated at ingress or configured via `framework.WithTLS`.
-- [ ] Backups scheduled and restore tested (see [Backups and restore](backups.md)).
+- [ ] Database backups (`pg_dump` or SQLite `.backup` / `VACUUM INTO`) scheduled and restore tested.
 - [ ] `WriteTimeout` / `ReadTimeout` fit your slowest report, export, AI, or upload route.
 
 ## Common mistakes
 
 - **Shipping `.env` files in container images.** `.env` is for local dev only—inject production secrets via real environment variables and set `GOFASTR_DOTENV=off` if you want file loading disabled entirely.
-- **Expecting boot auto-migrate to drop or rename columns.** Auto-migrate is additive only. Destructive changes require `gofastr migrate generate` and `gofastr migrate up`.
+- **Expecting boot auto-migrate to drop or rename columns.** Auto-migrate is additive only. Destructive changes require `./app migrate generate <name>` (or `gofastr migrate generate --from=gofastr.yml`) and `./app migrate` / `gofastr migrate up`.
 - **CGO flag and base image mismatch.** `CGO_ENABLED=0` fails with `mattn/go-sqlite3`, and a `CGO_ENABLED=1` binary crashes on `distroless/static` (missing libc—use `base-debian12`).
 - **Booting production auth without `JWTSecret`.** With `DevMode=false`, `auth.Init` fails closed instead of minting an ephemeral key.
 - **Slow endpoints dying at 60s.** The server `WriteTimeout` defaults to 60s regardless of handler `ctx` deadlines. Raise it via `WithHTTPServerTimeouts` for reports, exports, or LLM endpoints.

@@ -52,6 +52,9 @@ func TestRegisteredBehaviorSources_FindsTheTreesModules(t *testing.T) {
 		"framework/headless/navigation.js",
 		"examples/site/behavior_ping.js",
 		"core-ui/localdb/localdb.js",
+		"core-ui/live/live.js",
+		"core-ui/live/liveregion.js",
+		"core-ui/live/livewrite.js",
 		"framework/localentity/localentity.js",
 		"framework/localentity/localform.js",
 	} {

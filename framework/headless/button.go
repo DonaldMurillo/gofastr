@@ -111,6 +111,7 @@ func validateButtonActionWiring(k, v string) bool {
 		}
 	case "data-cui-prefetch":
 		validatePrefetchModules(v)
+	case "data-cui-live-m", "data-cui-live-set", "data-cui-live-id", "data-cui-live-value", "data-cui-live-version", "data-cui-live-html":
 	default:
 		return false
 	}

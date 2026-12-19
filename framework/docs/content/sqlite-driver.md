@@ -35,7 +35,7 @@ The driver does **not** inject `journal_mode(WAL)` or `synchronous(NORMAL)` auto
 SQLite allows one writer at a time (and many concurrent readers once WAL mode is enabled):
 - Keep write transactions short; never make outbound HTTP calls inside a SQL transaction.
 - Under heavy concurrent writes, keep `db.SetMaxOpenConns(1)` (or separate read/write pools) so Go serializes writers cleanly rather than racing on `busy_timeout`.
-- Mount a persistent disk volume in production (never ephemeral container storage or NFS), and use online backups instead of copying files directly (see [Backups](backups.md)).
+- Mount a persistent disk volume in production (never ephemeral container storage or NFS), and use SQLite's online backup API (`.backup` or `VACUUM INTO`) instead of copying files directly.
 
 ## Moving to PostgreSQL later
 
@@ -46,4 +46,4 @@ Entities, migrations, hooks, query DSL, includes, and cursor pagination target t
 - **Opening `"sqlite3"` without importing `_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"`:** either the driver is unregistered or you miss the automatic `_time_format=sqlite`, `busy_timeout(5000)`, `foreign_keys(1)`, and `_txlock=immediate` defaults.
 - **Using `:memory:` without `?cache=shared` across multiple connections:** each pooled connection gets its own empty database, causing "no such table" errors in tests.
 - **Running SQLite on an ephemeral container disk or NFS share:** ephemeral disks wipe data on redeploy, and network filesystems break SQLite file locking.
-- **Copying `app.db` with `cp` while the server is running:** a raw file copy can miss `-wal`/`-shm` or capture a torn snapshot. Use `VACUUM INTO` or [Backups](backups.md).
+- **Copying `app.db` with `cp` while the server is running:** a raw file copy can miss `-wal`/`-shm` or capture a torn snapshot. Use `VACUUM INTO` or SQLite's `.backup` command while the server is up.

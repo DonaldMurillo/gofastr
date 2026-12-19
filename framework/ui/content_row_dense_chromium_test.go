@@ -23,8 +23,11 @@ func TestContentRowDenseOnFinePointer(t *testing.T) {
 	}
 	th := theme.Default()
 	var css strings.Builder
+	// The served sheets, in the kit cascade layer, under the unlayered
+	// theme tokens: the order a real page has, where the theme's root
+	// declarations outrank a layered :root rule that is not important.
 	for _, e := range registry.All() {
-		css.WriteString(e.CSSFor(th))
+		css.WriteString(e.ServedCSSFor(th))
 		css.WriteString("\n")
 	}
 	head := "<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"

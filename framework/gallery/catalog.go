@@ -616,9 +616,9 @@ var Catalog = []Entry{
 			Results: []ui.SearchResult{
 				{URL: "/components/form", Title: "Form", Group: "Components",
 					Excerpt: []ui.SearchSegment{{Text: "Form", Hit: true}, {Text: " container with submit and validation."}}},
-				{URL: "/docs/forms", Title: "Forms", Group: "Docs",
+				{URL: "/docs/form-module", Title: "Forms", Group: "Docs",
 					Excerpt: []ui.SearchSegment{{Text: "Build a "}, {Text: "form", Hit: true}, {Text: " from fields; the server validates it."}},
-					Sections: []ui.SearchSection{{URL: "/docs/forms#validation", Heading: "Validation",
+					Sections: []ui.SearchSection{{URL: "/docs/form-module#validation", Heading: "Validation",
 						Excerpt: []ui.SearchSegment{{Text: "Errors render beside each "}, {Text: "form", Hit: true}, {Text: " field."}}}}},
 			},
 		})
@@ -1708,11 +1708,11 @@ ui.Counter(ui.CounterConfig{Slice: store.New("cart").Int("count", 0)})`,
     Lead:         &interactive.SectionItem{Label: "Overview", Href: "/docs/"},
     Groups: []interactive.SectionGroup{
         {Eyebrow: "01", Label: "Modeling", Items: []interactive.SectionItem{
-            {Label: "Entities", Href: "/docs/entities", Active: true},
-            {Label: "Filter DSL", Href: "/docs/dsl"},
+            {Label: "Entities", Href: "/docs/entity-declarations", Active: true},
+            {Label: "Filter DSL", Href: "/docs/query-dsl"},
         }},
         {Eyebrow: "02", Label: "Serving", Collapsed: true, Items: []interactive.SectionItem{
-            {Label: "Screens", Href: "/docs/screens"},
+            {Label: "Layouts", Href: "/docs/layouts"},
         }},
     },
 })

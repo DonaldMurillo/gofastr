@@ -161,7 +161,7 @@ func (cfg GlobalSearchConfig) Rows(opts []ComboboxOption) render.HTML {
 
 var globalSearchStyle = registry.RegisterStyle("ui-global-search", globalSearchCSS)
 
-func globalSearchCSS(_ style.Theme) string {
+func globalSearchCSS(theme style.Theme) string {
 	return `:where([data-cui-comp="ui-global-search"]).fui-global-search {
   display: flex;
   align-items: flex-start;
@@ -176,6 +176,7 @@ func globalSearchCSS(_ style.Theme) string {
   flex: 1;
   min-inline-size: 0;
 }
+` + style.TextControlCSS(`[data-cui-comp="ui-global-search"] .fui-global-search__input`, theme) + `
 [data-cui-comp="ui-global-search"] .fui-global-search__input {
   width: 100%;
   padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
@@ -183,7 +184,6 @@ func globalSearchCSS(_ style.Theme) string {
   border-radius: var(--radii-md, 8px);
   background: var(--color-surface, #FFF);
   color: var(--color-text, #09090B);
-  font: inherit;
   min-height: var(--spacing-touch-target, 44px);
   box-sizing: border-box;
 }

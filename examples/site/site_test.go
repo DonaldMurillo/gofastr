@@ -144,7 +144,7 @@ func TestEveryEmbeddedDocIsInCatalog(t *testing.T) {
 			continue
 		}
 		if _, _, ok := findDocEntry(top.Name); !ok {
-			t.Errorf("embedded doc %q.md is not in docIntents — the A–Z index links /docs/%s but no route is registered (404)", top.Name, top.Name)
+			t.Errorf("embedded doc %q.md is not in docIntents — the A–Z index links %s but no route is registered (404)", top.Name, docPagePath(top.Name))
 		}
 	}
 }
@@ -168,8 +168,8 @@ func TestDocIndexCardsAreLinks(t *testing.T) {
 	html := between(body(t, "/docs/"), "<article", "</article>")
 	for _, it := range docIntents {
 		for _, d := range it.Docs {
-			if !strings.Contains(html, `href="/docs/`+d.Slug+`"`) {
-				t.Errorf("/docs/ missing link to /docs/%s", d.Slug)
+			if !strings.Contains(html, `href="`+docPagePath(d.Slug)+`"`) {
+				t.Errorf("/docs/ missing link to %s", docPagePath(d.Slug))
 			}
 		}
 	}
@@ -479,7 +479,7 @@ func TestDocumentationTree(t *testing.T) {
 		t.Error("Headless must link to the primitives index instead of listing it as a child")
 	}
 	for _, entry := range flatDocs() {
-		if seen["/docs/"+entry.Slug] != 1 {
+		if seen[docPagePath(entry.Slug)] != 1 {
 			t.Errorf("expected one link for %s", entry.Slug)
 		}
 	}
@@ -501,7 +501,7 @@ func TestDocumentationTree(t *testing.T) {
 	if !strings.Contains(body(t, "/docs/overview"), `id="introduction"`) {
 		t.Error("lost the original Introduction bookmark")
 	}
-	for index, path := range []string{"/philosophy", "/docs/browser-runtime", "/get-started", "/docs/building-with-agents", "/docs/project-structure"} {
+	for index, path := range []string{"/philosophy", "/get-started", "/docs/browser-runtime", "/docs/building-with-agents", "/docs/project-structure"} {
 		items := menu.Groups[0].Items
 		if index >= len(items) || items[index].Href != path {
 			t.Fatalf("reading order at %d: want %s", index, path)

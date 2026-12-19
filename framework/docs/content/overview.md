@@ -2,7 +2,7 @@
 
 In the tutorial app, the browser counts your writing rounds. A Go handler supplies the next writing prompt.
 
-**[Get started → Run your first application](/get-started)**
+**[Get started → Run your first application](get-started.md)**
 
 ## Counting rounds
 
@@ -27,4 +27,4 @@ Press **New prompt** and the browser sends `GET /islands/prompt`. The handler in
 
 Only the prompt changes. Your counter still reads **2**.
 
-See [the handler and button together](/get-started#update-an-island), or follow [Hydration and navigation](browser-runtime.md) to see how GoFastr adds behavior to the HTML.
+See [the handler and button together](get-started.md#update-an-island), or follow [Hydration and navigation](browser-runtime.md) to see how GoFastr adds behavior to the HTML.

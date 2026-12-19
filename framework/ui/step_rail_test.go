@@ -195,3 +195,11 @@ func TestStepRailObserveSelectorArmsHeadlessRailOnlyWhenSet(t *testing.T) {
 		}
 	}
 }
+
+// An anchor holding a backslash once failed the anchor policy and panicked.
+func TestStepRailEncodesUnsafeAnchor(t *testing.T) {
+	got := string(StepRail(StepRailConfig{Items: []StepRailItem{{Number: "1", Anchor: `a\b`, Label: "T"}}}))
+	if !strings.Contains(got, `href="#a%5Cb"`) {
+		t.Errorf("step anchor not encoded: %s", got)
+	}
+}

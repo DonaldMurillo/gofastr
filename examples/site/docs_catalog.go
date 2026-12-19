@@ -5,7 +5,8 @@
 // embedded framework doc (framework/docs/content/<slug>.md). The index page
 // (/docs/) renders the catalog as a grid of links; each link resolves to
 // /docs/<slug>, a DocPageScreen that renders the embedded markdown through
-// framework/ui.Markdown. There are no dead cards and no 404 doc pages, the
+// framework/ui.Markdown, or to the page of its own named in ownPageDocs
+// (/philosophy, /get-started). There are no dead cards and no 404 doc pages, the
 // catalog and the registered routes are generated from the same slice.
 // Both routes live in one screen group on the docs layer (docsGroup,
 // docsLayout in layout.go).
@@ -59,6 +60,8 @@ var docIntents = []docIntent{
 		Num: "00", Slug: "start", Title: "Start here",
 		Lede: "Meet the framework, run an app and see where the files go.",
 		Docs: []docEntry{
+			{"philosophy", "Why GoFastr?", "Why we built GoFastr for one developer to maintain a full-stack application with coding agents and run it on small hardware."},
+			{"get-started", "Get started", "Create a GoFastr app with two screens, shared navigation, a local counter and a server-rendered writing prompt."},
 			{"browser-runtime", "Hydration and navigation", "See when the date picker loads its JavaScript and what the server sends when you follow a link."},
 			{"building-with-agents", "Building with agents", "Give a coding agent a bug in the writing room and check its fix."},
 			{"project-structure", "Project structure", "Start flat; extract domain packages only when real boundaries appear."},
@@ -83,6 +86,7 @@ var docIntents = []docIntent{
 			{"optimistic-ui", "Optimistic UI", "Immediate client projection, rollback, and conflict reconciliation."},
 			{"signal-store", "Signal store", "Typed, namespaced client state shared across components with SSR seeding."},
 			{"live-dashboards", "Live dashboards", "Keeping dashboards fresh with polling, signals, and SSE push."},
+			{"live-data", "Live data", "Regions and fields that re-render as the viewer after other people's writes."},
 			{"pane-host", "Pane host", "Master-detail split-pane workspace that adapts to mobile drawers."},
 			{"presence", "Presence", "Live 'who's here' rosters over SSE, with cross-replica aggregation via WithFanout."},
 			{"localdb", "Browser-local databases", "IndexedDB stores declared in Go, kept in the visitor's browser."},
@@ -116,6 +120,7 @@ var docIntents = []docIntent{
 			{"entity-declarations", "Entity declarations", "Opt-in declarations that wire tables, REST CRUD, validation, OpenAPI, and MCP."},
 			{"migrations", "Migrations", "Versioned, checksum-guarded SQL migrations plus dev auto-migrate."},
 			{"hooks-and-transactions", "Hooks & transactions", "Before/After lifecycle hooks, TxFromContext, and App.InTx."},
+			{"statement-cache", "Statement cache", "Prepared statement reuse for CRUD, typed queries and includes; on by default for SQLite."},
 			{"query-dsl", "Filter DSL", "?status=published&views_gte=10&sort=-created_at parses to a typed Where."},
 			{"includes", "Eager loading", "Nested ?include= preloading without N+1 queries."},
 			{"cursor-pagination", "Cursor pagination", "Opt-in keyset pagination with composite cursors."},
@@ -128,7 +133,6 @@ var docIntents = []docIntent{
 			{"sqlite-driver", "The SQLite driver", "Pure-Go SQLite (CGO_ENABLED=0) defaults and :memory: rules."},
 			{"audit-log", "Audit log", "Transactional audit rows for Create, Update, and Delete writes."},
 			{"data-export", "Data export & import", "Privileged NDJSON archive export/import and user erasure helpers."},
-			{"backups", "Backups and restore", "SQLite and Postgres backup commands and restore verification."},
 		},
 	},
 	{
@@ -153,7 +157,7 @@ var docIntents = []docIntent{
 			{"relay", "First-party relay", "Same-origin reverse proxy for third-party scripts under strict CSP."},
 			{"analytics-recipes", "Analytics recipes", "First-party PostHog and Statsig recipes over battery/relay."},
 			{"embed", "Embeddable surfaces", "Embed screens on external sites with origin allowlists and handshake nonces."},
-			{"rtc", "WebRTC rooms", "Signaling rooms over StateChannel with peer-to-peer media."},
+			{"rtc", "WebRTC rooms", "Experimental: signaling rooms over StateChannel with peer-to-peer media."},
 			{"plugins", "Plugins", "The lifecycle interface every battery and extension implements."},
 			{"modules", "Modules", "Manifest-backed modules with runtime enable/disable."},
 		},
@@ -212,7 +216,7 @@ var docIntents = []docIntent{
 	},
 	{
 		Num: "08", Slug: "reference", Title: "Reference",
-		Lede: "Look up packages, CLI commands, runtime behavior and release notes.",
+		Lede: "Look up packages, CLI commands, and runtime behavior.",
 		Docs: []docEntry{
 			{"cli", "The gofastr CLI", "Install, scaffold, dev loop, verification, migrations, deploy, and releases."},
 			{"core-packages", "Core packages", "Standalone core/* building blocks you can use without framework/."},
@@ -220,12 +224,10 @@ var docIntents = []docIntent{
 			{"runtime-minification", "Runtime minification", "How GoFastr minifies embedded JavaScript and CSS."},
 			{"backend-capability-map", "Backend capability map", "Pick a backend job and jump straight to the package, check, and doc."},
 			{"ui-capability-map", "UI capability map", "Pick a UI shape and see state ownership, delivery tier, and live examples."},
-			{"comparison", "Comparison", "Trade-offs vs PocketBase, Encore, Wasp, and hand-rolled Go."},
+			{"comparison", "Comparison", "Trade-offs vs Next.js, HTMX, PocketBase, Encore, Wasp, and hand-rolled Go."},
 			{"stability", "API stability", "Pre-v1 breaking-change policy, deprecation rules, and the v1 promise."},
 			{"benchmarks", "Benchmarks", "Benchmark methodology and tiered suites."},
 			{"perf-results", "Performance results", "Latest throughput and latency measurements."},
-			{"release-0-87", "What changed in v0.87.0", "Zinc theme tokens, entity Display/States, and admin migration notes."},
-			{"release-0-86", "What changed in v0.86.0", "Headless components, fui-* classes, layouts, and owned styles migration notes."},
 			{"harness-architecture", "Harness architecture", "Internal AI coding-harness design reference."},
 			{"harness-e2e-testing", "Harness E2E testing", "How the harness drives end-to-end browser tests."},
 		},
@@ -235,7 +237,7 @@ var docIntents = []docIntent{
 		Lede: "Provisional hosts, agent protocols, and isolation layers—usable today, APIs still evolving.",
 		Docs: []docEntry{
 			{"desktop", "Desktop host", "Experimental: run your app in the OS WebView with CGO_ENABLED=0."},
-			{"ai", "AI providers", "Pick a provider explicitly, stream text and validate the finished result."},
+			{"ai", "AI providers", "Experimental: pick a provider explicitly, stream text and validate the finished result."},
 			{"service", "OS service host", "Experimental: install your binary as a per-user launchd/systemd/Windows service."},
 			{"telemetry", "Logs and traces on disk", "Experimental: zero-infra local log and trace files with CLI inspection."},
 			{"kiln", "Kiln overview", "Experimental: live agent-driven app builder that freezes to plain Go."},
@@ -258,6 +260,22 @@ func docCount() int {
 	return n
 }
 
+// ownPageDocs are the catalog docs the site serves on a page of their own
+// instead of /docs/<slug>: the screen renders the same embedded markdown,
+// so the doc has one URL and one source.
+var ownPageDocs = map[string]string{
+	"philosophy":  "/philosophy",
+	"get-started": "/get-started",
+}
+
+// docPagePath is the site page a catalog doc renders on.
+func docPagePath(slug string) string {
+	if path, ok := ownPageDocs[slug]; ok {
+		return path
+	}
+	return "/docs/" + slug
+}
+
 func findDocEntry(slug string) (docIntent, docEntry, bool) {
 	for _, it := range docIntents {
 		for _, d := range it.Docs {
@@ -267,6 +285,16 @@ func findDocEntry(slug string) (docIntent, docEntry, bool) {
 		}
 	}
 	return docIntent{}, docEntry{}, false
+}
+
+// mustDocEntry is the catalog entry a screen reads its title and
+// description from.
+func mustDocEntry(slug string) docEntry {
+	_, entry, ok := findDocEntry(slug)
+	if !ok {
+		panic("docs catalog: no entry for " + slug)
+	}
+	return entry
 }
 
 // flatDocs returns every entry in catalog order.
@@ -279,7 +307,7 @@ func flatDocs() []docEntry {
 }
 
 // allDocsSection renders the flat A–Z reference: every embedded doc, sorted by
-// name (docs.List already sorts), each linked to /docs/<slug>. This is the
+// name (docs.List already sorts), each linked to its page. This is the
 // "nothing is hidden" index, it lists docs whether or not they're featured in
 // one of the reading intents above. README (the docs folder's own index) is
 // skipped since it isn't a page. Used at the bottom of /docs/.
@@ -293,7 +321,7 @@ func allDocsSection() render.HTML {
 		if t.Name == "README" {
 			continue
 		}
-		links = append(links, ui.Link(ui.LinkConfig{Href: "/docs/" + t.Name, Text: t.Title}))
+		links = append(links, ui.Link(ui.LinkConfig{Href: docPagePath(t.Name), Text: t.Title}))
 	}
 	return ui.Section(ui.SectionConfig{
 		ID:          "all-az",
@@ -325,6 +353,9 @@ func resolveDoc(ctx context.Context) (docRef, error) {
 	_, entry, ok := findDocEntry(slug)
 	if !ok {
 		return docRef{}, fmt.Errorf("docs: no catalog entry for %q: %w", slug, app.ErrNotFound)
+	}
+	if _, own := ownPageDocs[slug]; own {
+		return docRef{}, fmt.Errorf("docs: %q is served at %s: %w", slug, docPagePath(slug), app.ErrNotFound)
 	}
 	body, err := renderDoc(slug)
 	if err != nil {
@@ -385,13 +416,15 @@ func (s *DocPageScreen) Load(ctx context.Context) error {
 	return nil
 }
 
-// StaticPaths enumerates every catalog doc so static export, sitemap,
-// llm.md, and the strict coverage gate keep producing one page per doc,
-// the same URL set the per-slug registration loop emitted.
+// StaticPaths enumerates every catalog doc served under /docs/ so static
+// export, sitemap, llm.md, and the strict coverage gate keep producing one
+// page per doc. A doc in ownPageDocs is exported from its own route.
 func (s *DocPageScreen) StaticPaths(ctx context.Context) []map[string]string {
 	out := make([]map[string]string, 0, len(flatDocs()))
 	for _, e := range flatDocs() {
-		out = append(out, map[string]string{"path": e.Slug})
+		if _, own := ownPageDocs[e.Slug]; !own {
+			out = append(out, map[string]string{"path": e.Slug})
+		}
 	}
 	return out
 }
@@ -427,8 +460,10 @@ var previousHeadings = map[string]map[string][]string{
 		"add-a-slider-title":          {"slider"},
 		"count-with-a-signal-title":   {"signal"},
 		"update-an-island-title":      {"island"},
-		"save-data-title":             {"s5"},
-		"verify-and-build-title":      {"s6"},
+		// save-data-optional is the heading's markdown slug, the anchor
+		// GitHub and `gofastr docs` give "Save data (optional)".
+		"save-data-title":        {"s5", "save-data-optional"},
+		"verify-and-build-title": {"s6"},
 	},
 	"auth": {
 		"service-accounts-scoped-api-tokens": {"service-accounts--scoped-api-tokens"},
@@ -436,9 +471,6 @@ var previousHeadings = map[string]map[string][]string{
 	"app-spec": {
 		"composite-keys-primary-key": {"composite-keys-primary_key"},
 		"additive-generation-add":    {"additive-generation---add"},
-	},
-	"release-0-87": {
-		"prefixes-data-cui-and-cui-belong-to-the-kernel": {"prefixes-data-cui--and-cui--belong-to-the-kernel"},
 	},
 	"browser-runtime": {
 		"hydration-and-navigation": {"how-the-browser-works"},
@@ -538,24 +570,19 @@ func (intent docIntent) readingGroup() interactive.SectionGroup {
 		group.Items = append(group.Items, interactive.SectionItem{Label: label, Href: href})
 	}
 	switch intent.Slug {
-	case "start":
-		add("Why GoFastr?", "/philosophy")
-	case "routing":
+	case "reference":
+		add("Core primitives", "/primitives")
 		add("Framework overview", "/framework")
 	case "agents":
-		add("Agents in practice", "/agents")
+		add("Agent overview", "/agents")
 	case "generators":
 		add("Generator overview", "/generator")
 	case "experimental":
 		add("Kiln", "/kiln")
 	}
 	for _, entry := range intent.Docs {
-		add(entry.Title, "/docs/"+entry.Slug)
+		add(entry.Title, docPagePath(entry.Slug))
 		switch entry.Slug {
-		case "browser-runtime":
-			add("Get started", "/get-started")
-		case "layouts":
-			add("Core primitives", "/primitives")
 		case "reactivity":
 			add("Interactivity in practice", "/interactivity")
 		}

@@ -207,7 +207,7 @@ var navigationGuides = map[string]componentGuide{
 	},
 	"steprail": {
 		Use:     "Sticky numbered side-rail jump list for a long single-page tutorial, setup checklist, or onboarding guide (like /get-started). Pair it beside numbered sections so readers see which step is active and can jump directly to any #anchor section. Use ProgressSteps for multi-step form progression or TOC for auto-extracted doc headings.",
-		Notes:   "Requires at least one StepRailItem; ActiveIndex selects the initial highlighted step (0-based, or -1 for none) and panics if out of range. Set ObserveSelector (and optional TargetSelector, default .fui-section[id]) to arm headless-rail so clicking any rail entry or scrolling through sections updates the active step live. Each Anchor renders href=\"#<Anchor>\". Meta and MetaHref append a supplemental text or link line below the list. Renders as a sticky complementary aside that drops stickiness automatically inside containers <= 720px.",
+		Notes:   "Requires at least one StepRailItem; ActiveIndex selects the initial highlighted step (0-based, or -1 for none) and panics if out of range. Set ObserveSelector (and optional TargetSelector, default .fui-section[id]) to arm headless-rail so clicking any rail entry or scrolling through sections updates the active step live. Each Anchor becomes href=\"#<Anchor>\" with fragment-unsafe characters percent-encoded. Meta and MetaHref append a supplemental text or link line below the list. Renders as a sticky complementary aside that drops stickiness automatically inside containers <= 720px.",
 		Symbols: []string{"StepRail", "StepRailConfig", "StepRailItem"},
 		Related: []string{"anchoredrail", "toc", "progresssteps", "stepwizard"},
 		Examples: []componentExample{
@@ -222,7 +222,7 @@ var navigationGuides = map[string]componentGuide{
 	},
 	"backtotop": {
 		Use:     "Offer a floating return-to-top anchor on long pages that stays hidden until the reader scrolls past ThresholdPx.",
-		Notes:   "Renders a semantic <a> with href=\"#top\" so it degrades without script. Defaults: Position BackToTopBottomRight, ThresholdPx 400, Smooth BackToTopSmooth, Size BackToTopMD, Variant BackToTopPrimary, and localized 'Back to top' aria-label. Set ScrollTarget to an element ID (with or without '#') to scroll to and focus a specific landmark instead of the top of the document, or Smooth: BackToTopInstant to disable smooth scrolling.",
+		Notes:   "Renders a semantic <a> with href=\"#top\" (or href=\"#<ScrollTarget>\", fragment-escaped, when ScrollTarget is set) so it degrades without script. Defaults: Position BackToTopBottomRight, ThresholdPx 400, Smooth BackToTopSmooth, Size BackToTopMD, Variant BackToTopPrimary, and localized 'Back to top' aria-label. Set ScrollTarget to an element ID (with or without '#') to scroll to a specific landmark instead of the top of the document, or Smooth: BackToTopInstant to disable smooth scrolling.",
 		Symbols: []string{"BackToTop", "BackToTopConfig", "BackToTopPosition", "BackToTopVariant"},
 		Related: []string{"skiplink", "toc", "anchoredrail"},
 		Examples: []componentExample{

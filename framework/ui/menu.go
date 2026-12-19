@@ -257,6 +257,13 @@ func menuCSS(_ style.Theme) string {
   box-shadow: var(--ui-menu-trigger-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-xs)));
   translate: var(--ui-menu-trigger-hover-translate, var(--ui-press-hover-translate, none));
 }
+/* An open menu keeps its trigger filled, as an open dropdown does, so
+   the reader sees which trigger owns the panel; the avatar trigger
+   keeps its ring as its only chrome. */
+details[data-cui-comp="ui-menu"][open] > summary.fui-menu__trigger:not(.fui-menu__trigger--avatar) {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text, #09090B);
+}
 [data-cui-comp="ui-menu"] > summary.fui-menu__trigger:active {
   box-shadow: var(--ui-menu-trigger-active-shadow, var(--ui-press-active-shadow, var(--ui-menu-trigger-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-xs)))));
   translate: var(--ui-menu-trigger-active-translate, var(--ui-press-active-translate, var(--ui-menu-trigger-hover-translate, var(--ui-press-hover-translate, none))));

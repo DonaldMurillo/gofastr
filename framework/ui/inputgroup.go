@@ -54,7 +54,7 @@ func InputGroup(cfg InputGroupConfig) render.HTML {
 
 var inputGroupStyle = registry.RegisterStyle("ui-input-group", inputGroupCSS)
 
-func inputGroupCSS(_ style.Theme) string {
+func inputGroupCSS(theme style.Theme) string {
 	return `.fui-input-group {
   display: inline-flex;
   align-items: stretch;
@@ -70,13 +70,12 @@ func inputGroupCSS(_ style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
+` + style.TextControlCSS(".fui-input-group > input, .fui-input-group > select", theme) + `
 .fui-input-group > input,
 .fui-input-group > select {
   flex: 1;
   border: 0;
   background: transparent;
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
   padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
   color: var(--color-text, #09090B);
   min-block-size: var(--fui-density-control-h);
@@ -98,15 +97,6 @@ func inputGroupCSS(_ style.Theme) string {
 .fui-input-group > input:focus-visible,
 .fui-input-group > select:focus-visible {
   outline: none;
-}
-/* Phones and touch devices keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) {
-  .fui-input-group > input,
-  .fui-input-group > select { font-size: var(--text-base, 1rem); }
-}
-@media (pointer: coarse) {
-  .fui-input-group > input,
-  .fui-input-group > select { font-size: var(--text-base, 1rem); }
 }
 .fui-input-group .fui-input-group__prepend,
 .fui-input-group .fui-input-group__append {

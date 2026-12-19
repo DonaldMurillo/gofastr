@@ -21,6 +21,23 @@ invariants:
     rule: The converter drops script and style blocks with their contents.
     enforced_by:
       - test: core-ui/app.TestHTML2MD_ScriptStyleStripped
+  - id: hidden-chrome-dropped
+    rule: The converter drops elements carrying hidden (other than hidden="until-found"), aria-hidden="true", or data-hui-copy with their contents so decorative and copy-button UI chrome does not leak into llm.md.
+    enforced_by:
+      - test: core-ui/app.TestLLMMDSkipsHiddenChrome
+  - id: chart-titles-dropped
+    rule: The converter drops the title elements of an svg that also draws text, so a chart's tooltips do not repeat and run into the values and labels it draws; an svg with no text keeps its title.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDChartTitlesDropped
+  - id: adjacent-runs-separated
+    rule: The converter puts a space after an option, kbd, text, tspan, title, button, summary or label element when the next text would join a letter or digit to the one before it, puts one between a link and a link that opens right where it closes, and adds none before punctuation, across a block break, or between plain spans.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDSeparatesAdjacentRuns
+  - id: code-blocks-are-fenced
+    rule: The converter fences every pre with a code child, every pre whose text spans more than one line, and a one-line pre holding a ui.CodeBlock fui-code-block__line span; a one-line pre without one, such as a diff viewer cell, stays flowing text.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MD_PreWithoutCodeKeepsItsLines
+      - test: core-ui/app.TestHTML2MD_OneLineCodeBlockIsFenced
   - id: markdown-is-private
     rule: The llm.md handlers answer Cache-Control private, no-store.
     enforced_by:
