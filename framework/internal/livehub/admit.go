@@ -182,7 +182,9 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// Recheck reruns the join of addrs, nil for every membership, and drops what changed.
+// Recheck reruns the join of addrs, nil for every membership, and drops what
+// changed. A join with no answer keeps its membership, and Recheck reports
+// false so the stream retries the check soon.
 func (s *stream) Recheck(ctx context.Context, addrs []string, tick bool) bool {
 	h := s.h
 	h.mu.Lock()
@@ -201,11 +203,18 @@ func (s *stream) Recheck(ctx context.Context, addrs []string, tick bool) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, recheckWait)
 	defer cancel()
+	answered := true
 	for _, c := range list {
+		c.aud = c.m.audience
 		if ctx.Err() != nil {
-			break
+			answered = false
+			continue
 		}
-		c.aud = h.join(ctx, c.m.ch, c.m.params)
+		if aud, ok := h.joinAnswer(ctx, c.m.ch, c.m.params); ok {
+			c.aud = aud
+		} else {
+			answered = false
+		}
 	}
 	h.mu.Lock()
 	cleared, relabeled := s.dropChangedLocked(list)
@@ -214,7 +223,7 @@ func (s *stream) Recheck(ctx context.Context, addrs []string, tick bool) bool {
 	if relabeled {
 		s.mb.Check([]string{}, liveseam.ThenRecheck)
 	}
-	return true
+	return answered
 }
 
 // AdmittedAs reports whether ctx runs as the viewer and tenant s was admitted as.
