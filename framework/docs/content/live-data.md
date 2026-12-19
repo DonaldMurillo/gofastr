@@ -479,6 +479,13 @@ moves no field. A viewer whose access comes back gets a recheck frame,
 and the page joins the addresses it was refused again on a new stream,
 so the regions fill without a reload.
 
+Only a real refusal clears. A join that returns an error, other than
+not found, 401 or 403, or one the recheck's 2 second deadline cuts off,
+leaves the address as it was, and the stream runs the check again about
+5 seconds later. The page keeps what it shows, stale until the database
+answers, and a viewer whose access went away during the outage loses it
+on the first check that gets an answer.
+
 A stream also closes when the request's user or tenant is no longer the
 one it was admitted as, checked before every frame and every recheck. The
 page reconnects and joins again as the new one.
