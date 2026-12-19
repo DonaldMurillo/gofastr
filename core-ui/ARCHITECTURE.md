@@ -324,6 +324,9 @@ Every other attribute the runtime reads is `data-cui-*`, in the table below.
 | `data-cui-computed="<reducer>"` | Marks a `core-ui/store` computed slice. The `computed` runtime module subscribes the node to its dependency signals and, on any change, runs the host-registered JS reducer `window.__gofastr._reducers[<reducer>]` over the current dep values and broadcasts the result to this node's `data-cui-signal`. CSP-safe: the reducer is a real function the host registers (no `eval`). |
 | `data-cui-computed-deps="<a,b>"` | Comma-separated dependency signal names a `data-cui-computed` node recomputes from. A node never recomputes inside its own recompute, so a dependency cycle stops after one pass; `store.Computed` refuses one at declaration. |
 | `data-cui-compute` | Loads the `compute` demand module, which exposes `window.__gofastr.compute`. It is a trigger marker only; worker name, function, and payload stay in the imperative `compute.task(...)` call. |
+| `data-cui-dictate` | On an `<input>` or `<textarea>`: enables on-device speech-to-text dictation via `framework/ui`'s `dictate` behaviour (which requires the `compute` module). Captures microphone audio with `getUserMedia` + `MediaRecorder`, decodes and resamples to 16 kHz mono, transfers the `Float32Array` buffer to the configured `core-ui/compute` worker (`data-cui-dictate-worker` or the `#gofastr-dictate` JSON data block `{worker, model, config}` published by a speech plugin), inserts the transcribed text at the cursor, fires `input`, tracks `data-state` (`idle`, `recording`, `loading`, `transcribing`, `error`) and `aria-busy`, and announces status and errors in `#cui-dictate-status` (`role="status"`, `aria-live="polite"`). An optional attribute value overrides `model` from `#gofastr-dictate`. Set from Go with `TextFieldConfig.Dictate`, `TextAreaConfig.Dictate`, or `headless.InputProps.Dictate` / `TextareaProps.Dictate`. |
+| `data-cui-dictate-worker="<name>"` / `data-cui-dictate-lang="<lang>"` | Optional companions beside `data-cui-dictate` on the input or textarea: `data-cui-dictate-worker` selects a registered `core-ui/compute` worker (overriding `#gofastr-dictate`'s `worker`), and `data-cui-dictate-lang` passes a language code to multilingual speech workers. |
+| `data-cui-dictate-trigger="<id>"` / `<template data-cui-dictate-button>` | Associates a `<button>` (for example `ui.Button` with `icons.Mic`) with the `[data-cui-dictate]` control whose `id` matches `<id>`. When a dictated control has no matching trigger in the document, the `dictate` behaviour clones `<template data-cui-dictate-button>` (registered by `framework/ui` under `preset.DictateButtonTemplate`, emitted by `uihost` only on pages carrying `data-cui-dictate`) and inserts it after the control, loading its component stylesheet. |
 | `data-cui-open="<widget-name>"` | Click opens a registered widget surface. The runtime keeps the trigger's `aria-controls` and `aria-expanded` in step with the widget, and after every client navigation sets every trigger's `aria-expanded` from whether its widget is open, so a page brought back from the screen cache does not announce a widget closed since it was saved as expanded, and a freshly fetched trigger for a panel still open says so. |
 | `data-cui-ctx="<opaque>"` | On a `data-cui-open` trigger: per-trigger context for the opened widget's chrome (#321). The runtime forwards it as `?ctx=` on the chrome fetch and keys the client chrome cache by `(name, ctx)` (LRU, capped at 32 entries, cleared on SPA navigation). Opaque to the framework — never parsed. `serveChrome` is the validation boundary: it bounds a URL-carried `ctx` at 256 bytes and rejects invalid UTF-8 and control runes before rendering. The slot reads the accepted value with `widget.ChromeContext(ctx)`, which only reads, decides what it means, and MUST authorise the entity it names against the request context. `WithChromeContext` takes an unrestricted string: an in-process caller is trusted, the URL is not. Use for per-entity dialogs: `data-cui-open="layout-remove" data-cui-ctx="inv-42"`. |
 | `data-cui-push-state="<path>"` | After the RPC succeeds, apply this URL via `history.pushState` (no re-fetch). Useful when the button knows the canonical URL ahead of time (e.g. pagination button "page 3" → `data-cui-push-state="?p=3"`). Server-supplied `X-Gofastr-Push-State` header takes precedence. The runtime also refuses a destination that is not same-origin: the SPA navigator applies its own origin check, and the pre-boot `location.href` fallback applies the same one inline, so a `javascript:` or cross-origin value in this attribute navigates nowhere. |
@@ -1703,34 +1706,50 @@ with the hash changing whenever the bytes do.
 
 ### Background compute (`core-ui/compute`)
 
-Applications register self-contained worker JavaScript and WebAssembly bytes
-at process startup with `compute.RegisterWorker` and `compute.RegisterWASM`.
-Names use the same URL-safe grammar as runtime modules (1–64 lowercase
-letters, digits, `-`, `_`). Registration copies the bytes and calculates a
-full SHA-256 hash. Identical re-registration is a no-op; conflicting content
-under the same name panics.
+Applications register self-contained worker JavaScript, WebAssembly bytes, and
+read-only asset filesystems at process startup with `compute.RegisterWorker`,
+`compute.RegisterWorkerWithOptions`, `compute.RegisterWASM`, and
+`compute.RegisterFS`. Names use the same URL-safe grammar as runtime modules
+(1–64 lowercase letters, digits, `-`, `_`). Byte registration copies the bytes
+and calculates a full SHA-256 hash. Identical re-registration (bytes and
+options, or comparable `fs.FS`) is a no-op; conflicting registrations under the
+same name panic.
 
-The UI host serves registered assets at content-addressed same-origin URLs:
+The UI host serves registered assets at same-origin URLs:
 
 ```
 /__gofastr/compute/<name>.js?v=<sha256>
 /__gofastr/compute/<name>.wasm?v=<sha256>
+/__gofastr/compute/<name>/<filepath...>
 ```
 
-Both responses are immutable for one year. SSR emits the inert
-`#gofastr-compute-assets` JSON manifest beside
+Single-file JS/WASM responses are immutable for one year when `?v=` matches the
+hash. Registered `fs.FS` trees (`compute.RegisterFS`) serve regular files only
+(no directory listings or traversal), attach `computeWorkerCSP` to `.js`/`.mjs`
+modules, compute lazy SHA-256 ETags (`If-None-Match` → 304), and answer
+`immutable` on matching `?v=<hash>` or `public, max-age=86400` otherwise. SSR
+emits the inert `#gofastr-compute-assets` JSON manifest beside
 `#gofastr-runtime-modules`; the `compute` demand module uses it to build
-versioned URLs. A page opts in with the single `data-cui-compute` marker.
-That marker only loads the module. It does not declare a task or construct
-DOM. Island/widget code calls `window.__gofastr.compute.task(worker, fn,
-payload)`, `wasmURL(name)`, and `dispose(worker)`.
+versioned URLs and choose worker options (`module`, `timeoutMs`). A page opts in
+with the single `data-cui-compute` marker (or a behaviour that declares
+`registry.Requires("compute")`). That marker only loads the module. It does not
+declare a task or construct DOM. Island/widget code calls
+`window.__gofastr.compute.task(worker, fn, payload, opts)`, `on(worker, fn)`,
+`workerURL(name)`, `wasmURL(name)`, `assetBase(name)`, and `dispose(worker)`.
 
-One classic Worker instance is cached per registered name. Requests use
-`{id, fn, payload}` and responses use `{id, ok, result}` or
-`{id, ok, error}`. Worker errors reject every pending request and discard
-the failed instance. A request that receives no response for 30 seconds
-rejects, terminates that worker, and lets the next call create a fresh one.
-`dispose` applies the same termination/rejection behavior explicitly.
+One Worker instance (classic by default, or `{ type: "module" }` when registered
+with `WorkerOptions{Module: true}`) is cached per registered name. Requests use
+`{id, fn, payload}` with optional `opts.transfer` for zero-copy transferables
+such as audio `ArrayBuffer`s. Workers may emit progress messages
+`{id, progress}` (delivered to `opts.onProgress` without settling the task),
+worker-scoped events `{event, data}` (delivered to `compute.on` subscribers),
+and a terminal reply `{id, ok: true, result}` or `{id, ok: false, error}`.
+Worker errors reject every pending request and discard the failed instance.
+Tasks time out after 30 seconds by default unless the worker registered a custom
+`WorkerOptions.Timeout` (or `compute.NoTimeout`) or the caller passed
+`opts.timeoutMs` (`0` disables the timer); a timeout rejects, terminates that
+worker, and lets the next call create a fresh one. `dispose` applies the same
+termination/rejection behavior explicitly.
 
 The document CSP still permits only same-origin worker scripts (no `blob:`).
 Dedicated workers enforce the CSP on their own script response, so worker

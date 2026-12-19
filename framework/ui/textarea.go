@@ -25,6 +25,8 @@ type TextAreaConfig struct {
 	Rows int
 	// Autogrow grows the height with the content as it is typed.
 	Autogrow bool
+	// Dictate enables on-device speech-to-text dictation on the textarea (data-cui-dictate).
+	Dictate bool
 	// Monospace draws the text in the mono font token.
 	Monospace bool
 	// JSON checks the text as JSON in the browser; the server still validates.
@@ -77,6 +79,7 @@ func TextArea(cfg TextAreaConfig) render.HTML {
 			Disabled:    cfg.Disabled,
 			Invalid:     c.Invalid,
 			Autogrow:    cfg.Autogrow,
+			Dictate:     cfg.Dictate,
 			JSON:        jsonSentence(cfg.JSON, cfg.Ctx),
 			ID:          c.ID,
 			Extra:       extra,

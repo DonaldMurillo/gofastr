@@ -1,0 +1,313 @@
+package ui_test
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+
+	"github.com/chromedp/chromedp"
+
+	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core-ui/compute"
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	gofastrruntime "github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+)
+
+const stubDictateWorkerJS = `
+self.onmessage = async (event) => {
+  const { id, fn, payload } = event.data;
+  if (fn !== 'transcribe') {
+    self.postMessage({ id, ok: false, error: 'unexpected fn' });
+    return;
+  }
+  if (payload.model === 'broken-model') {
+    self.postMessage({ id, progress: { status: 'download', file: 'config.json', progress: 10 } });
+    await new Promise((r) => setTimeout(r, 25));
+    self.postMessage({ id, ok: false, error: 'model failed to load: 404' });
+    return;
+  }
+  self.postMessage({ id, progress: { status: 'download', file: 'model.onnx', progress: 50 } });
+  await new Promise((r) => setTimeout(r, 30));
+  self.postMessage({ id, progress: { status: 'transcribing' } });
+  await new Promise((r) => setTimeout(r, 30));
+  const samples = payload.audio instanceof ArrayBuffer ? new Float32Array(payload.audio) : null;
+  if (!samples || samples.length === 0) {
+    self.postMessage({ id, ok: false, error: 'empty audio buffer' });
+    return;
+  }
+  let suffix = '';
+  if (payload.config && payload.config.modelsBase) {
+    const res = await fetch(payload.config.modelsBase + payload.model + '/config.json');
+    if (!res.ok) {
+      self.postMessage({ id, ok: false, error: 'model config missing: ' + res.status });
+      return;
+    }
+    const cfg = await res.json();
+    suffix = cfg.tag ? ' ' + cfg.tag : '';
+  }
+  self.postMessage({ id, ok: true, result: { text: 'spoken words' + suffix } });
+};`
+
+var (
+	dictateTestDataBlock atomic.Pointer[[]byte]
+	dictateStubModelsFS  = fstest.MapFS{
+		"demo-model/config.json": {Data: []byte(`{"tag":"ok"}`)},
+	}
+)
+
+func init() {
+	registry.RegisterDataBlock("gofastr-dictate", func() []byte {
+		p := dictateTestDataBlock.Load()
+		if p == nil {
+			return nil
+		}
+		return *p
+	})
+}
+
+type dictateScreen struct {
+	body func() render.HTML
+}
+
+func (s dictateScreen) Render() render.HTML {
+	return html.Main(html.MainConfig{}, s.body())
+}
+
+var _ component.Component = dictateScreen{}
+
+func TestDictatePreloadsComputeAndDictate(t *testing.T) {
+	got := gofastrruntime.NeededModules(`<textarea data-cui-dictate></textarea>`)
+	if want := []string{"compute", "dictate"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("NeededModules=%v want %v", got, want)
+	}
+}
+
+func TestDictateBehaviorAndPluginSeamE2E(t *testing.T) {
+	compute.RegisterWorkerWithOptions("dictate-stub", []byte(stubDictateWorkerJS), compute.WorkerOptions{
+		Module:  true,
+		Timeout: compute.NoTimeout,
+	})
+	compute.RegisterFS("dictate-stub-models", dictateStubModelsFS)
+
+	block := []byte(`{"worker":"dictate-stub","model":"demo-model","config":{"modelsBase":"/__gofastr/compute/dictate-stub-models/"}}`)
+	dictateTestDataBlock.Store(&block)
+	t.Cleanup(func() { dictateTestDataBlock.Store(nil) })
+
+	coreApp := coreapp.NewApp("DictateTest")
+	coreApp.RegisterScreen(coreapp.NewScreen("/", dictateScreen{body: func() render.HTML {
+		return render.Join(
+			html.Div(html.DivConfig{},
+				html.TextArea(html.TextAreaConfig{
+					ID:         "note",
+					Name:       "note",
+					Content:    "Hello world",
+					ExtraAttrs: html.Attrs{"data-cui-dictate": ""},
+				}),
+			),
+			html.Div(html.DivConfig{},
+				ui.TextField(ui.TextFieldConfig{
+					ID:      "explicit-input",
+					Name:    "explicit",
+					Label:   "Explicit field",
+					Dictate: true,
+				}),
+				ui.Button(ui.ButtonConfig{
+					ID:       "explicit-btn",
+					Label:    "Dictate explicit",
+					Icon:     icons.Mic,
+					IconOnly: true,
+					Variant:  ui.ButtonGhost,
+					ExtraAttrs: html.Attrs{
+						"data-cui-dictate-trigger": "explicit-input",
+					},
+				}),
+			),
+			html.Div(html.DivConfig{},
+				html.Input(html.InputConfig{
+					ID:   "broken",
+					Name: "broken",
+					Type: "text",
+					ExtraAttrs: html.Attrs{
+						"data-cui-dictate":        "broken-model",
+						"data-cui-dictate-worker": "dictate-stub",
+					},
+				}),
+			),
+		)
+	}}).WithTitle("Dictate"), nil)
+
+	host := uihost.New(coreApp)
+	r := router.New()
+	host.Mount(r)
+	handler := middleware.SecurityHeaders(middleware.SecurityHeadersConfig{
+		PermissionsPolicy: "geolocation=(), microphone=(self), camera=()",
+	})(r)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(
+		chromedp.Flag("use-fake-ui-for-media-stream", true),
+		chromedp.Flag("use-fake-device-for-media-stream", true),
+		chromedp.Flag("autoplay-policy", "no-user-gesture-required"),
+	))
+
+	var raw string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.dictate`),
+		chromedp.Evaluate[chromedp.Void](`window.__dictateResult = 'pending'; (async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const field = document.getElementById('note');
+  const btn = document.querySelector('[data-cui-dictate-trigger="note"]');
+  const explicitCount = document.querySelectorAll('[data-cui-dictate-trigger="explicit-input"]').length;
+  const tplButtonComp = btn ? btn.getAttribute('data-cui-comp') : '';
+
+  let inputFired = 0;
+  field.addEventListener('input', () => { inputFired++; });
+  field.focus();
+  field.setSelectionRange(5, 5);
+
+  const states = [];
+  const busies = [];
+  const obs = new MutationObserver(() => {
+    states.push(field.getAttribute('data-state'));
+    busies.push(field.getAttribute('aria-busy'));
+  });
+  obs.observe(field, { attributes: true, attributeFilter: ['data-state', 'aria-busy'] });
+
+  const initialState = field.getAttribute('data-state');
+  btn.click();
+  await sleep(300);
+  const recState = field.getAttribute('data-state');
+  const recPressed = btn.getAttribute('aria-pressed');
+  btn.click();
+  for (let i = 0; i < 60 && field.getAttribute('data-state') !== 'idle' && field.getAttribute('data-state') !== 'error'; i++) await sleep(50);
+  await sleep(60);
+  const okValue = field.value;
+  const okLive = (document.getElementById('cui-dictate-status') || {}).textContent || '';
+  const liveRole = (document.getElementById('cui-dictate-status') || {}).getAttribute('role') || '';
+  const livePolite = (document.getElementById('cui-dictate-status') || {}).getAttribute('aria-live') || '';
+  obs.disconnect();
+
+  const broken = document.getElementById('broken');
+  const brokenBtn = document.querySelector('[data-cui-dictate-trigger="broken"]');
+  brokenBtn.click();
+  await sleep(250);
+  brokenBtn.click();
+  for (let i = 0; i < 60 && broken.getAttribute('data-state') !== 'error'; i++) await sleep(50);
+  await sleep(60);
+  const brokenState = broken.getAttribute('data-state');
+  const brokenBusy = broken.getAttribute('aria-busy');
+  const brokenLive = (document.getElementById('cui-dictate-status') || {}).textContent || '';
+
+  const origGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = async () => {
+    const e = new Error('Permission denied');
+    e.name = 'NotAllowedError';
+    throw e;
+  };
+  btn.click();
+  await sleep(80);
+  const deniedState = field.getAttribute('data-state');
+  const deniedLive = (document.getElementById('cui-dictate-status') || {}).textContent || '';
+
+  navigator.mediaDevices.getUserMedia = async () => {
+    const e = new Error('Device not found');
+    e.name = 'NotFoundError';
+    throw e;
+  };
+  btn.click();
+  await sleep(80);
+  const noMicState = field.getAttribute('data-state');
+  const noMicLive = (document.getElementById('cui-dictate-status') || {}).textContent || '';
+  navigator.mediaDevices.getUserMedia = origGUM;
+
+  return JSON.stringify({
+    explicitCount, tplButtonComp, initialState, recState, recPressed,
+    states, busies, inputFired, okValue, okLive, liveRole, livePolite,
+    brokenState, brokenBusy, brokenLive, deniedState, deniedLive, noMicState, noMicLive,
+  });
+})().then((r) => { window.__dictateResult = r; }, (e) => { window.__dictateResult = 'ERROR:' + e.message; });`),
+		chromedp.Poll[chromedp.Void](`window.__dictateResult !== 'pending'`),
+		chromedptest.EvalInto(`window.__dictateResult`, &raw),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+
+	var got dictateE2EResult
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("result JSON %q: %v", raw, err)
+	}
+	assertDictateE2EResult(t, got)
+}
+
+type dictateE2EResult struct {
+	ExplicitCount int      `json:"explicitCount"`
+	TplButtonComp string   `json:"tplButtonComp"`
+	InitialState  string   `json:"initialState"`
+	RecState      string   `json:"recState"`
+	RecPressed    string   `json:"recPressed"`
+	States        []string `json:"states"`
+	Busies        []string `json:"busies"`
+	InputFired    int      `json:"inputFired"`
+	OkValue       string   `json:"okValue"`
+	OkLive        string   `json:"okLive"`
+	LiveRole      string   `json:"liveRole"`
+	LivePolite    string   `json:"livePolite"`
+	BrokenState   string   `json:"brokenState"`
+	BrokenBusy    string   `json:"brokenBusy"`
+	BrokenLive    string   `json:"brokenLive"`
+	DeniedState   string   `json:"deniedState"`
+	DeniedLive    string   `json:"deniedLive"`
+	NoMicState    string   `json:"noMicState"`
+	NoMicLive     string   `json:"noMicLive"`
+}
+
+func assertDictateE2EResult(t *testing.T, got dictateE2EResult) {
+	t.Helper()
+	if got.ExplicitCount != 1 {
+		t.Fatalf("explicit button duplicated: count=%d want 1", got.ExplicitCount)
+	}
+	if got.TplButtonComp != "ui-button" {
+		t.Fatalf("cloned mic button data-cui-comp=%q want ui-button", got.TplButtonComp)
+	}
+	if got.InitialState != "idle" || got.RecState != "recording" || got.RecPressed != "true" {
+		t.Fatalf("states initial=%q rec=%q pressed=%q", got.InitialState, got.RecState, got.RecPressed)
+	}
+	if !strings.Contains(strings.Join(got.States, ","), "transcribing") || !strings.Contains(strings.Join(got.Busies, ","), "true") {
+		t.Fatalf("missing transcribing/busy states: states=%v busies=%v", got.States, got.Busies)
+	}
+	if got.OkValue != "Hello spoken words ok world" || got.InputFired != 1 {
+		t.Fatalf("value=%q inputFired=%d live=%q states=%v", got.OkValue, got.InputFired, got.OkLive, got.States)
+	}
+	if got.LiveRole != "status" || got.LivePolite != "polite" || !strings.Contains(got.OkLive, "spoken words ok") {
+		t.Fatalf("live region role=%q polite=%q text=%q", got.LiveRole, got.LivePolite, got.OkLive)
+	}
+	assertDictateE2EErrors(t, got)
+}
+
+func assertDictateE2EErrors(t *testing.T, got dictateE2EResult) {
+	t.Helper()
+	if got.BrokenState != "error" || got.BrokenBusy != "false" || !strings.Contains(got.BrokenLive, "model failed to load") {
+		t.Fatalf("broken state=%q busy=%q live=%q", got.BrokenState, got.BrokenBusy, got.BrokenLive)
+	}
+	if got.DeniedState != "error" || !strings.Contains(got.DeniedLive, "permission denied") {
+		t.Fatalf("denied state=%q live=%q", got.DeniedState, got.DeniedLive)
+	}
+	if got.NoMicState != "error" || !strings.Contains(got.NoMicLive, "No microphone") {
+		t.Fatalf("noMic state=%q live=%q", got.NoMicState, got.NoMicLive)
+	}
+}

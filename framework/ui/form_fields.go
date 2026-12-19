@@ -27,8 +27,10 @@ type TextFieldConfig struct {
 	Class        string
 	Required     bool
 	Disabled     bool
-	MinLength    int
-	MaxLength    int
+	// Dictate enables on-device speech-to-text dictation on the input (data-cui-dictate).
+	Dictate   bool
+	MinLength int
+	MaxLength int
 
 	// ExtraAttrs lands on the <input>; keys the input owns are dropped.
 	ExtraAttrs html.Attrs
@@ -54,8 +56,25 @@ func TextField(cfg TextFieldConfig) render.HTML {
 	if cfg.MaxLength > 0 {
 		extra["maxlength"] = strconv.Itoa(cfg.MaxLength)
 	}
-	return typedFormField(cfg.Label, cfg.Name, id, "text", cfg.Value, cfg.Placeholder,
-		cfg.Help, cfg.Error, labelHiddenClass(cfg.LabelHidden, cfg.Class), cfg.Required, cfg.Disabled, extra, nil)
+	return FormField(FormFieldConfig{
+		Label: cfg.Label, For: id, Help: cfg.Help, Error: cfg.Error,
+		Required: cfg.Required, Class: labelHiddenClass(cfg.LabelHidden, cfg.Class),
+		Input: func(c headless.FieldControl) render.HTML {
+			return headless.Own(inputHTML(headless.InputProps{
+				Type:        "text",
+				DescribedBy: c.DescribedBy,
+				Name:        cfg.Name,
+				Value:       cfg.Value,
+				Placeholder: cfg.Placeholder,
+				Disabled:    cfg.Disabled,
+				Dictate:     cfg.Dictate,
+				ID:          c.ID,
+				Invalid:     c.Invalid,
+				Required:    c.Required,
+				Extra:       extra,
+			}, ""))
+		},
+	})
 }
 
 // NumberFieldConfig configures a NumberField; a nil bound is omitted, a zero one is not.

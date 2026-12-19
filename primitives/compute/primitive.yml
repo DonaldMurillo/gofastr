@@ -22,6 +22,20 @@ invariants:
     rule: A worker and a WASM module registered under one name are two assets that Manifest lists side by side under that name.
     enforced_by:
       - test: core-ui/compute.TestWorkerAndWASMShareName
+  - id: worker-options-are-validated-and-idempotent
+    rule: RegisterWorkerWithOptions accepts Module and a non-negative Timeout (or NoTimeout to disable the default timeout), panics on any other negative duration, and treats re-registration as a no-op only when bytes and options both match.
+    enforced_by:
+      - test: core-ui/compute.TestRegisterWorkerWithOptions
+      - test: core-ui/compute.TestRegisterWorkerWithOptionsRejectsConflictsAndNegativeTimeout
+  - id: manifest-encodes-worker-options-compatibly
+    rule: Manifest omits module and timeoutMs for classic default workers, encodes NoTimeout as 0, and clamps positive sub-millisecond timeouts to 1 ms so a positive timeout never disables the timer.
+    enforced_by:
+      - test: core-ui/compute.TestRegisterWorkerWithOptionsManifestEncoding
+  - id: compute-fs-is-validated-and-confined
+    rule: RegisterFS rejects invalid names, nil filesystems, and conflicting re-registrations, and ServeComputeAsset serves only regular files under valid paths (no directory listings, traversal, or backslashes) with ETag/304 caching and computeWorkerCSP on JS/MJS modules.
+    enforced_by:
+      - test: core-ui/compute.TestRegisterFS
+      - test: core-ui/widget.TestServeComputeFS
 decisions:
   - id: one-name-grammar
     date: 2026-11-20
@@ -31,3 +45,11 @@ decisions:
       - option: A validator per package.
         why: The compute registry and the runtime each had one, identical by design, and two copies of a URL-safety rule drift.
     upholds: [name-grammar]
+  - id: extend-compute-for-ml-workers
+    date: 2026-12-19
+    status: accepted
+    decision: Extend core-ui/compute with ES module workers, per-worker and per-task timeouts (including NoTimeout / timeoutMs 0), task progress frames, worker event listeners, and transferable payloads rather than introducing a second Web Worker primitive.
+    rejected:
+      - option: A separate worker primitive for ML or speech workloads.
+        why: Violates hard rules 8 and 14 by duplicating worker lifecycle, CSP serving, content-addressed caching, and Trusted Types wiring.
+    upholds: [worker-options-are-validated-and-idempotent, manifest-encodes-worker-options-compatibly]

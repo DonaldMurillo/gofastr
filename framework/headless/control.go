@@ -29,6 +29,8 @@ type InputProps struct {
 	Invalid     bool
 	// AriaLabel names the control where a visible label cannot go.
 	AriaLabel string
+	// Dictate renders data-cui-dictate for on-device speech-to-text dictation.
+	Dictate bool
 
 	ID    string
 	Extra html.Attrs
@@ -48,6 +50,7 @@ func Input(p InputProps, s Classes) render.HTML {
 	attrsSet(attrs, "placeholder", p.Placeholder)
 	attrsSet(attrs, "id", p.ID)
 	attrsSet(attrs, "aria-describedby", p.DescribedBy)
+	Flag(attrs, "data-cui-dictate", p.Dictate)
 	Flag(attrs, "required", p.Required)
 	Flag(attrs, "disabled", p.Disabled)
 	if p.Invalid {
@@ -85,6 +88,8 @@ type TextareaProps struct {
 	Invalid     bool
 	// Autogrow renders data-cui-autogrow, the runtime's auto-resize.
 	Autogrow bool
+	// Dictate renders data-cui-dictate for on-device speech-to-text dictation.
+	Dictate bool
 	// JSON is the sentence said when the text is not JSON.
 	JSON string
 
@@ -106,6 +111,7 @@ func Textarea(p TextareaProps, s Classes) render.HTML {
 	attrsSet(attrs, "id", p.ID)
 	attrsSet(attrs, "aria-describedby", p.DescribedBy)
 	Flag(attrs, "data-cui-autogrow", p.Autogrow)
+	Flag(attrs, "data-cui-dictate", p.Dictate)
 	if p.JSON != "" {
 		attrs["data-hui-json"] = scrubControlBytes(p.JSON)
 	}
