@@ -29,6 +29,13 @@ func decodeAppSpecString(yml string) (appspec.AppSpec, error) {
 }
 
 func encodeAppSpecYAML(bp appspec.AppSpec) (string, error) {
+	for _, entity := range bp.Entities {
+		for i, index := range entity.Indices {
+			if index.Expression != "" {
+				return "", fmt.Errorf("entity %q: indices[%d] %q: the app spec supports only column indexes, so it cannot store Expression", entity.Name, i, index.Name)
+			}
+		}
+	}
 	root := appSpecToMap(bp)
 	if at := invalidUTF8At(reflect.ValueOf(root), "app spec"); at != "" {
 		return "", fmt.Errorf("%s holds a byte that is not UTF-8; YAML cannot carry it", at)
