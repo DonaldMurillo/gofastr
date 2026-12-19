@@ -2187,7 +2187,6 @@
 28 framework/headless/behavior_test.go TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers
 19 framework/headless/behavior_test.go TestEveryRenderedHookInGoIsDeclared
 37 framework/headless/carousel.go Carousel
-33 framework/headless/collections.go Repeater
 22 framework/headless/confirm_wording_test.go TestConfirmWordingRefusals
 16 framework/headless/controls.go RangeSlider
 20 framework/headless/counter.go Counter
@@ -2217,7 +2216,6 @@
 31 framework/headless/sidebar.go Sidebar
 33 framework/headless/sidebar.go sidebarItem
 19 framework/headless/sortablelist_version_e2e_test.go (*versionBoard).routes
-28 framework/headless/stepwizard.go StepWizard
 61 framework/headless/strings_test.go TestHeadlessSaysNothingInEnglishOutsideStrings
 44 framework/headless/surface.go Card
 18 framework/headless/surface.go holdsInteractiveContent
@@ -2569,12 +2567,10 @@
 22 framework/ui/css_wellformed_test.go TestRegisteredStylesheetsAreWellFormed
 50 framework/ui/diffviewer.go DiffViewer
 19 framework/ui/diffviewer.go diffFileHeaders
-27 framework/ui/dropzone.go FileDropzone
 16 framework/ui/entrylist.go EntryList
 65 framework/ui/extraattrs_contract_test.go TestEveryComponentConfigHasExtraAttrs
 67 framework/ui/extraattrs_contract_test.go TestExtraAttrsForwardingIsSanitized
 20 framework/ui/filtertoolbar_test.go TestFacetKeepsUnlistedValue
-21 framework/ui/form.go ValidationSummary
 26 framework/ui/gallery.go Gallery
 20 framework/ui/gauge.go Gauge
 17 framework/ui/grid_min_chromium_test.go TestGridMinSetsColumnCount
@@ -2606,7 +2602,6 @@
 25 framework/ui/placement_lowering_test.go selectorSpecificity
 25 framework/ui/placement_lowering_test.go subjectRootClass
 16 framework/ui/pricing.go PricingCard
-17 framework/ui/progresssteps.go ProgressSteps
 23 framework/ui/record_summary.go RecordSummary
 19 framework/ui/reduced_motion_test.go mediaBlocks
 44 framework/ui/scatterchart.go ScatterChart

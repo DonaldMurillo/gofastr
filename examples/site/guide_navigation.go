@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -205,16 +206,16 @@ var navigationGuides = map[string]componentGuide{
 		},
 	},
 	"steprail": {
-		Use:     "Show an ordered, numbered jump list for a multi-step guide or onboarding flow with one active step and an optional footer link.",
-		Notes:   "Requires at least one StepRailItem; ActiveIndex selects the current step (0-based, or -1 for none) and panics if out of range. Each Anchor becomes href=\"#<Anchor>\". Meta and MetaHref append a supplemental text or link line below the list. Renders as a sticky complementary aside that drops stickiness automatically inside containers <= 720px.",
+		Use:     "Sticky numbered side-rail jump list for a long single-page tutorial, setup checklist, or onboarding guide (like /get-started). Pair it beside numbered sections so readers see which step is active and can jump directly to any #anchor section. Use ProgressSteps for multi-step form progression or TOC for auto-extracted doc headings.",
+		Notes:   "Requires at least one StepRailItem; ActiveIndex selects the initial highlighted step (0-based, or -1 for none) and panics if out of range. Set ObserveSelector (and optional TargetSelector, default .fui-section[id]) to arm headless-rail so clicking any rail entry or scrolling through sections updates the active step live. Each Anchor renders href=\"#<Anchor>\". Meta and MetaHref append a supplemental text or link line below the list. Renders as a sticky complementary aside that drops stickiness automatically inside containers <= 720px.",
 		Symbols: []string{"StepRail", "StepRailConfig", "StepRailItem"},
 		Related: []string{"anchoredrail", "toc", "progresssteps", "stepwizard"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
-				Title:       "Numbered steps linked to real sections with MetaHref",
-				Description: "Each numbered entry jumps to a matching section ID, with step 2 marked active and a docs link in Meta.",
-				Demo:        exampleStepRailLinked,
+				Title:       "Interactive 4-step deployment guide with live active-step tracking",
+				Description: "Tap any step in the rail to jump to that section and move the active highlight immediately; ObserveSelector also updates the active step as you scroll.",
+				RenderCtx:   exampleStepRailLinked,
 				Source:      []string{"exampleStepRailLinked"},
 			},
 		},
@@ -430,22 +431,22 @@ var navigationGuides = map[string]componentGuide{
 		},
 	},
 	"drawerbar": {
-		Use:     "Render the sticky top chrome bar inside an intercepted detail drawer (app.InterceptFrom), offering close, mono URL path, prev/next stepping, copy link, full-page link, and trailing actions.",
-		Notes:   "Path is required and panics if empty. Setting either Prev or Next renders both step buttons (an empty side renders disabled) using data-cui-intercept-swap. CopyURL wires an icon-only CopyButton with a success toast, PageURL adds a full-page link with data-cui-intercept-page, and the close button emits data-cui-intercept-close for an active intercepted drawer (open any item at /examples/catalog to test closing in a live drawer).",
+		Use:     "The sticky top header bar inside a slide-over detail drawer opened from a list (app.InterceptFrom). Gives the user Close (×), the record's URL path, Previous/Next record stepping (^/v), Copy link, and Open as full page — while the underlying list stays mounted.",
+		Notes:   "Render DrawerBar at the top of a detail screen when _, ok := app.OverlayFromContext(ctx); ok is true. Path is required and panics if empty. Setting either Prev or Next renders both step buttons (an omitted side draws disabled) with data-cui-intercept-swap so stepping swaps records inside the drawer. CopyURL wires an icon-only CopyButton with toast feedback, PageURL opens the canonical standalone page via data-cui-intercept-page, and the close button carries data-cui-intercept-close.",
 		Symbols: []string{"DrawerBar", "DrawerBarConfig"},
 		Related: []string{"drawer", "copybutton", "pageheader", "listdetail"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
-				Title:       "Full bar with prev/next stepping, copy link, and full-page link",
-				Description: "All links point to real /examples/catalog routes and CopyURL copies with toast feedback.",
-				Demo:        exampleDrawerBarFullControls,
-				Source:      []string{"exampleDrawerBarFullControls"},
+				Title:       "Try it live: tap a product to open an intercepted drawer",
+				Description: "Tap any row below to slide open a real intercepted drawer with DrawerBar at the top — test × close, ^/v prev/next stepping between products, Copy link, and Open as full page.",
+				Demo:        exampleDrawerBarLiveIntercept,
+				Source:      []string{"exampleDrawerBarLiveIntercept"},
 			},
 			{
 				ID:          "boundary-step",
-				Title:       "First-record boundary with disabled Previous button",
-				Description: "Setting only Next renders Previous disabled automatically.",
+				Title:       "Bar anatomy and first-record boundary state",
+				Description: "Standalone preview of DrawerBar when Prev is omitted (Previous draws disabled automatically) alongside Next, CopyURL, PageURL, and a trailing action.",
 				Demo:        exampleDrawerBarBoundaryStep,
 				Source:      []string{"exampleDrawerBarBoundaryStep"},
 			},
@@ -507,7 +508,7 @@ func exampleTabsThreePanels() render.HTML {
 				Label: "Overview",
 				Content: ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 					ui.StatusBadge(ui.StatusBadgeConfig{Label: "Healthy", Variant: ui.StatusSuccess}),
-					html.Paragraph(html.TextConfig{}, render.Text("All three panels ship in the initial HTML and switch locally without a round-trip.")),
+					html.Paragraph(html.TextConfig{}, render.Text("Primary API serving orders, billing, and webhook delivery across three availability zones.")),
 				),
 			},
 			{
@@ -664,21 +665,24 @@ func exampleSidebarActiveAndOpenGroup() render.HTML {
 	)
 }
 
+func guideSidebarCompactConfig() ui.SidebarConfig {
+	return ui.SidebarConfig{
+		Title:      "Documentation",
+		NavLabel:   "Guide documentation navigation",
+		Variant:    ui.SidebarPersistent,
+		Compact:    true,
+		DrawerName: "guide-sidebar-compact",
+		Items: []ui.SidebarItem{
+			{Label: "Overview", Href: "/docs/"},
+			{Label: "Sidebar", Href: "/components/sidebar", Active: true},
+			{Label: "Section Menu", Href: "/components/section-menu"},
+		},
+	}
+}
+
 func exampleSidebarCompactDocs() render.HTML {
 	return ui.Box(ui.BoxConfig{Outlined: true},
-		ui.Sidebar(ui.SidebarConfig{
-			Title:                 "Documentation",
-			NavLabel:              "Guide documentation navigation",
-			Variant:               ui.SidebarPersistent,
-			Compact:               true,
-			DrawerName:            "guide-sidebar-compact",
-			SuppressDrawerTrigger: true,
-			Items: []ui.SidebarItem{
-				{Label: "Overview", Href: "/docs/"},
-				{Label: "Sidebar", Href: "/components/sidebar", Active: true},
-				{Label: "Section Menu", Href: "/components/section-menu"},
-			},
-		}).Render(),
+		ui.Sidebar(guideSidebarCompactConfig()).Render(),
 	)
 }
 
@@ -711,24 +715,28 @@ func exampleSidebarBrandLogoAndInitial() render.HTML {
 	)
 }
 
+func guideSidebarBrandRailConfig() ui.SidebarConfig {
+	return ui.SidebarConfig{
+		DrawerTitle: "Meridian",
+		NavLabel:    "Guide collapsed brand rail",
+		Variant:     ui.SidebarCollapsible,
+		Collapse:    ui.SidebarCollapseCollapsed,
+		DrawerName:  "guide-brand-rail",
+		Prepend: app.NewStaticComponent(ui.SidebarBrand(ui.SidebarBrandConfig{
+			Name: "Meridian",
+			Sub:  "Back office",
+		})),
+		Items: []ui.SidebarItem{
+			{Label: "Home", Href: "/", Icon: ui.Icon(icons.Home, ui.IconConfig{Size: "16"})},
+			{Label: "Components", Href: "/components/", Icon: ui.Icon(icons.Grid, ui.IconConfig{Size: "16"}), Active: true},
+			{Label: "Docs", Href: "/docs/", Icon: ui.Icon(icons.BookOpen, ui.IconConfig{Size: "16"})},
+		},
+	}
+}
+
 func exampleSidebarBrandCollapsedRail() render.HTML {
 	return ui.Box(ui.BoxConfig{Outlined: true},
-		ui.Sidebar(ui.SidebarConfig{
-			NavLabel:              "Guide collapsed brand rail",
-			Variant:               ui.SidebarCollapsible,
-			Collapse:              ui.SidebarCollapseCollapsed,
-			DrawerName:            "guide-brand-rail",
-			SuppressDrawerTrigger: true,
-			Prepend: app.NewStaticComponent(ui.SidebarBrand(ui.SidebarBrandConfig{
-				Name: "Meridian",
-				Sub:  "Back office",
-			})),
-			Items: []ui.SidebarItem{
-				{Label: "Home", Href: "/", Icon: ui.Icon(icons.Home, ui.IconConfig{Size: "16"})},
-				{Label: "Components", Href: "/components/", Icon: ui.Icon(icons.Grid, ui.IconConfig{Size: "16"}), Active: true},
-				{Label: "Docs", Href: "/docs/", Icon: ui.Icon(icons.BookOpen, ui.IconConfig{Size: "16"})},
-			},
-		}).Render(),
+		ui.Sidebar(guideSidebarBrandRailConfig()).Render(),
 	)
 }
 
@@ -825,31 +833,55 @@ func exampleAnchoredRailObserved() render.HTML {
 	)
 }
 
-func exampleStepRailLinked() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.StepRail(ui.StepRailConfig{
-			Title:       "Deploy guide",
-			ActiveIndex: 1,
-			Meta:        "Read full documentation",
-			MetaHref:    "/docs/",
-			Items: []ui.StepRailItem{
-				{Number: "01", Label: "Build binary", Anchor: "guide-step-build"},
-				{Number: "02", Label: "Run migrations", Anchor: "guide-step-migrate"},
-				{Number: "03", Label: "Verify readiness", Anchor: "guide-step-verify"},
-			},
-		}),
-		ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-			ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-				ui.Section(ui.SectionConfig{ID: "guide-step-build", Heading: "01 · Build binary", Compact: true},
-					html.Paragraph(html.TextConfig{}, render.Text("Compile one self-contained Go binary with embedded assets and templates.")),
-				),
-				ui.Section(ui.SectionConfig{ID: "guide-step-migrate", Heading: "02 · Run migrations", Compact: true},
-					html.Paragraph(html.TextConfig{}, render.Text("Apply forward SQL migrations before routing traffic to the new instance.")),
-				),
-				ui.Section(ui.SectionConfig{ID: "guide-step-verify", Heading: "03 · Verify readiness", Compact: true},
-					html.Paragraph(html.TextConfig{}, render.Text("Poll the readiness endpoint to confirm database and embedded corpus health.")),
-				),
+func exampleStepRailLinked(ctx context.Context) render.HTML {
+	guideSteps := []struct {
+		num, anchor, label, summary, cmd string
+	}{
+		{"01", "guide-step-scaffold", "Scaffold app", "Create a new server-first GoFastr workspace with embedded assets and migrations.", "gofastr new acme-billing"},
+		{"02", "guide-step-schema", "Define schema", "Declare typed entities and per-user ownership scopes in Go; SQL migrations generate automatically.", "gofastr generate migrations"},
+		{"03", "guide-step-migrate", "Run migrations", "Apply pending forward migrations to SQLite or Postgres before routing traffic.", "gofastr migrate up"},
+		{"04", "guide-step-verify", "Verify readiness", "Start the single binary and confirm the /healthz readiness check returns 200 OK.", "curl -fsS http://localhost:8080/healthz"},
+	}
+	active := 1
+	if n, err := strconv.Atoi(guideQuery(ctx).Get("guide-step")); err == nil && n >= 0 && n < len(guideSteps) {
+		active = n
+	}
+	railItems := make([]ui.StepRailItem, len(guideSteps))
+	sections := make([]render.HTML, len(guideSteps))
+	for i, s := range guideSteps {
+		railItems[i] = ui.StepRailItem{Number: s.num, Label: s.label, Anchor: s.anchor}
+		var stateRow render.HTML
+		if i == active {
+			stateRow = ui.StatusBadge(ui.StatusBadgeConfig{Label: "Active in rail", Variant: ui.StatusInfo, Dot: true})
+		} else {
+			stateRow = ui.LinkButton(ui.LinkButtonConfig{
+				Label:   "Mark step " + s.num + " active",
+				Href:    "/components/steprail?guide-step=" + strconv.Itoa(i) + "#" + s.anchor,
+				Variant: ui.ButtonGhost,
+				Size:    ui.ButtonSizeSmall,
+			})
+		}
+		sections[i] = ui.Section(ui.SectionConfig{ID: s.anchor, Heading: s.num + " · " + s.label, Compact: true},
+			ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+				html.Paragraph(html.TextConfig{}, render.Text(s.summary)),
+				html.Code(html.TextConfig{}, render.Text(s.cmd)),
+				ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter}, stateRow),
 			),
+		)
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		html.Div(html.DivConfig{},
+			ui.StepRail(ui.StepRailConfig{
+				Title:           "Deploy walkthrough",
+				ActiveIndex:     active,
+				ObserveSelector: "#guide-step-rail-sections",
+				Meta:            "Read /get-started guide",
+				MetaHref:        "/get-started",
+				Items:           railItems,
+			}),
+		),
+		ui.Box(ui.BoxConfig{ID: "guide-step-rail-sections", Pad: ui.BoxPadMD, Outlined: true, Bounded: true},
+			ui.Stack(ui.StackConfig{Gap: ui.GapXL}, sections...),
 		),
 	)
 }
@@ -1180,36 +1212,39 @@ func exampleDrawerTriggers() render.HTML {
 	)
 }
 
-func exampleDrawerBarFullControls() render.HTML {
+func exampleDrawerBarLiveIntercept() render.HTML {
+	rows := make([]render.HTML, 0, len(catalogItems))
+	for _, it := range catalogItems {
+		rows = append(rows, ui.Card(ui.CardConfig{
+			Variant:      ui.CardRow,
+			Heading:      it.Name,
+			HeadingLevel: 3,
+			Description:  it.Category + " · " + it.Price + " — tap to open in drawer",
+			Href:         "/examples/catalog/" + it.ID,
+		}))
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM}, rows...)
+}
+
+func exampleDrawerBarBoundaryStep() render.HTML {
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
 		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 			ui.DrawerBar(ui.DrawerBarConfig{
-				Path:    "/examples/catalog/grinder",
-				Prev:    "/examples/catalog/kettle",
-				Next:    "/examples/catalog/scale",
-				CopyURL: siteOrigin + "/examples/catalog/grinder",
-				PageURL: "/examples/catalog/grinder",
+				Path:    "/examples/catalog/kettle",
+				Next:    "/examples/catalog/grinder",
+				CopyURL: siteOrigin + "/examples/catalog/kettle",
+				PageURL: "/examples/catalog/kettle",
 				Actions: []render.HTML{
 					ui.LinkButton(ui.LinkButtonConfig{
-						Label:   "Try live drawer",
+						Label:   "Full catalog",
 						Href:    "/examples/catalog",
 						Variant: ui.ButtonSecondary,
 						Size:    ui.ButtonSizeSmall,
 					}),
 				},
 			}),
-			html.Paragraph(html.TextConfig{}, render.Text("Conical burrs, 36 clicks per rotation. Use Copy link to copy the canonical URL or open /examples/catalog to test close inside a live intercepted drawer.")),
+			ui.Muted(render.Text("Inline preview: Close (×), mono path, disabled Previous (first item), enabled Next, Copy link, Open as full page, and an optional trailing action.")),
 		),
-	)
-}
-
-func exampleDrawerBarBoundaryStep() render.HTML {
-	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-		ui.DrawerBar(ui.DrawerBarConfig{
-			Path:    "/examples/catalog/kettle",
-			Next:    "/examples/catalog/grinder",
-			PageURL: "/examples/catalog/kettle",
-		}),
 	)
 }
 
@@ -1238,9 +1273,15 @@ func exampleBottomSheetTriggers() render.HTML {
 
 func guideRegisterModal(r *router.Router) {
 	body := ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-modal-heading"}, render.Text("Edit user")),
-		html.Paragraph(html.TextConfig{}, render.Text("Modal focus traps Tab, closes on Escape or backdrop click, and returns focus to the trigger.")),
-		ui.Button(ui.ButtonConfig{Label: "Close", ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, NoWrap: true},
+			html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-modal-heading"}, render.Text("Edit user")),
+			ui.Button(ui.ButtonConfig{Label: "Close", Icon: icons.X, IconOnly: true, Variant: ui.ButtonGhost, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		),
+		ui.TextField(ui.TextFieldConfig{ID: "edit-name", Name: "display_name", Label: "Display name", Value: "Ada Lovelace"}),
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyEnd, Gap: ui.GapSM},
+			ui.Button(ui.ButtonConfig{Label: "Cancel", Variant: ui.ButtonGhost, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+			ui.Button(ui.ButtonConfig{Label: "Save changes", Variant: ui.ButtonPrimary, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		),
 	)
 	widget.MountBuilder(r, preset.Modal("site-demo-modal").
 		DeepLink("modal", "user-edit").
@@ -1251,17 +1292,24 @@ func guideRegisterModal(r *router.Router) {
 }
 
 func guideRegisterDrawer(r *router.Router) {
-	body := ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-drawer-heading"}, render.Text("Filter results")),
+	body := ui.Stack(ui.StackConfig{Gap: ui.GapLG},
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, NoWrap: true},
+			html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-drawer-heading"}, render.Text("Filters")),
+			ui.Button(ui.ButtonConfig{Label: "Close", Icon: icons.X, IconOnly: true, Variant: ui.ButtonGhost, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		),
 		ui.Select(ui.SelectConfig{
 			Name:  "status",
 			Label: "Status",
 			Options: []ui.SelectOption{
 				{Value: "all", Text: "All statuses"},
-				{Value: "active", Text: "Active"},
+				{Value: "open", Text: "Open"},
+				{Value: "shipped", Text: "Shipped"},
 			},
 		}),
-		ui.Button(ui.ButtonConfig{Label: "Done", ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyEnd, Gap: ui.GapSM},
+			ui.Button(ui.ButtonConfig{Label: "Reset", Variant: ui.ButtonGhost, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+			ui.Button(ui.ButtonConfig{Label: "Apply filters", Variant: ui.ButtonPrimary, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		),
 	)
 	widget.MountBuilder(r, preset.Drawer("site-demo-drawer").
 		LabelledBy("site-demo-drawer-heading").
@@ -1271,9 +1319,14 @@ func guideRegisterDrawer(r *router.Router) {
 
 func guideRegisterBottomSheet(r *router.Router) {
 	body := ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-sheet-heading"}, render.Text("Share page")),
-		html.Paragraph(html.TextConfig{}, render.Text("Drag down on the handle, press Escape, or click Close to dismiss.")),
-		ui.Button(ui.ButtonConfig{Label: "Close", ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, NoWrap: true},
+			html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-sheet-heading"}, render.Text("Share")),
+			ui.Button(ui.ButtonConfig{Label: "Close", Icon: icons.X, IconOnly: true, Variant: ui.ButtonGhost, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		),
+		ui.CopyButton(ui.CopyButtonConfig{Target: "share-url", Label: "Copy link", Icon: icons.Copy, ToastOnCopy: true}),
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyEnd},
+			ui.Button(ui.ButtonConfig{Label: "Done", Variant: ui.ButtonSecondary, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		),
 	)
 	widget.MountBuilder(r, preset.BottomSheet("site-demo-bottomsheet").
 		LabelledBy("site-demo-sheet-heading").

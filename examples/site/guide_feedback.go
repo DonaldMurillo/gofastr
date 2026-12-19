@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
@@ -308,17 +309,24 @@ var feedbackGuides = map[string]componentGuide{
 		},
 	},
 	"entrylist": {
-		Use:     "Dense feed of clickable titles with optional domain source and metadata lines. Use ActionList for interactive panel rows or DataTable for multi-column tabular data.",
-		Notes:   "Label is required and sets aria-label on the list. Ranked: true renders an ordered <ol> starting at Start (minimum 1, suited to paginated lists); otherwise renders <ul role=\"list\">. Each Entry requires Title and Href; Source and Meta are optional, and long titles wrap cleanly with overflow-wrap: anywhere.",
+		Use:     "Dense, scannable feed of linked items — like Hacker News, Lobsters, a forum index, or a release directory — where each row pairs a title link with an optional inline source/domain tag and a compact metadata line (points, author, comments, date). Use ActionList for interactive command panels or DataTable for multi-column records.",
+		Notes:   "Label is required and sets aria-label on the list. Ranked: true renders an ordered <ol> numbered from Start (minimum 1, suited to paginated feeds like page 2 starting at 11); Ranked: false renders an unnumbered <ul role=\"list\"> for directories or changelogs. Each Entry requires Title and Href; Source and Meta are optional, and long titles wrap cleanly with overflow-wrap: anywhere.",
 		Symbols: []string{"EntryList", "EntryListConfig", "Entry"},
 		Related: []string{"actionlist", "timeline", "commentthread", "pagination"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
-				Title:       "Ranked links, optional metadata, and wrapping titles",
-				Description: "Start numbering at 11 for page two, mix entries with and without Source or Meta, and wrap a long title.",
-				Demo:        exampleEntryListRankedAndWrapping,
+				Title:       "Ranked news or forum feed (page 2, starting at 11)",
+				Description: "Hacker News / Lobsters-style ranked list: Start: 11 continues numbering on page two, Source appends the domain inline, and Meta holds points, author, and comment links (tap mina or the topic to test live query filtering).",
+				RenderCtx:   exampleEntryListRankedAndWrapping,
 				Source:      []string{"exampleEntryListRankedAndWrapping"},
+			},
+			{
+				ID:          "unranked",
+				Title:       "Unranked changelog and reading directory",
+				Description: "Omit Ranked to render a clean unnumbered directory of release notes, RFCs, or bookmarks with source tags and dates.",
+				Demo:        exampleEntryListUnrankedDirectory,
+				Source:      []string{"exampleEntryListUnrankedDirectory"},
 			},
 		},
 	},
@@ -331,8 +339,8 @@ var feedbackGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Dated events with icons and long descriptions",
-				Description: "Combine RFC 3339 timestamps, registered icons, rich Lead markup, and a multi-sentence incident note.",
-				Demo:        exampleTimelineDatedAndDetailed,
+				Description: "Combine RFC 3339 timestamps, registered icons, rich Lead markup, and a multi-sentence incident note. Clicking the actor link filters the preview over GET.",
+				RenderCtx:   exampleTimelineDatedAndDetailed,
 				Source:      []string{"exampleTimelineDatedAndDetailed"},
 			},
 		},
@@ -346,8 +354,8 @@ var feedbackGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Nested replies and narrow-container indentation",
-				Description: "Multi-level replies with distinct comment IDs and multi-paragraph bodies.",
-				Demo:        exampleCommentThreadNested,
+				Description: "Multi-level replies with distinct comment IDs and multi-paragraph bodies. Clicking any author handle highlights that participant via ?user=.",
+				RenderCtx:   exampleCommentThreadNested,
 				Source:      []string{"exampleCommentThreadNested"},
 			},
 		},
@@ -484,7 +492,7 @@ func exampleBannerVariants() render.HTML {
 		ui.Banner(ui.BannerConfig{
 			ID:      "guide-banner-strip",
 			Title:   "Release notes",
-			Body:    "GoFastr docs cover SSR, islands, and polling.",
+			Body:    "v1.4 adds drag-dismiss drawers, container-aware layouts, and improved keyboard navigation.",
 			Variant: ui.BannerInfo,
 			Strip:   true,
 			Action: ui.Link(ui.LinkConfig{
@@ -1140,8 +1148,11 @@ func exampleFactBoxBesideAndBelow() render.HTML {
 	)
 }
 
-func exampleEntryListRankedAndWrapping() render.HTML {
-	return ui.EntryList(ui.EntryListConfig{
+func exampleEntryListRankedAndWrapping(ctx context.Context) render.HTML {
+	q := guideQuery(ctx)
+	author := strings.TrimSpace(q.Get("author"))
+	topic := strings.TrimSpace(q.Get("topic"))
+	list := ui.EntryList(ui.EntryListConfig{
 		ID:     "guide-entry-list-ranked",
 		Label:  "Engineering reading list",
 		Ranked: true,
@@ -1172,10 +1183,54 @@ func exampleEntryListRankedAndWrapping() render.HTML {
 			},
 		},
 	})
+	if author == "" && topic == "" {
+		return list
+	}
+	filterLabel := "author=" + author
+	if topic != "" {
+		filterLabel = "topic=" + topic
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Active query filter: " + filterLabel},
+			render.Join(
+				render.Text("URL-driven filter received over GET. "),
+				ui.Link(ui.LinkConfig{Href: "/components/entrylist", Text: "Clear filter"}),
+			),
+		),
+		list,
+	)
 }
 
-func exampleTimelineDatedAndDetailed() render.HTML {
-	return ui.Timeline(ui.TimelineConfig{
+func exampleEntryListUnrankedDirectory() render.HTML {
+	return ui.EntryList(ui.EntryListConfig{
+		ID:    "guide-entry-list-directory",
+		Label: "Release notes and architecture reading list",
+		Entries: []ui.Entry{
+			{
+				Title:  "Reactivity ladder: when to use query strings, islands, polling, or SSE",
+				Href:   "/docs/reactivity",
+				Source: "docs",
+				Meta:   render.Text("Architecture guide · updated Dec 2026"),
+			},
+			{
+				Title:  "Intercepting routes: opening detail screens as drawers over lists",
+				Href:   "/examples/catalog",
+				Source: "example",
+				Meta:   render.Text("Live catalog demo · canonical URL + slide-over drawer"),
+			},
+			{
+				Title:  "Headless primitives: accessible behavior without opinionated CSS",
+				Href:   "/headless/",
+				Source: "reference",
+				Meta:   render.Text("86 primitives · WAI-ARIA + keyboard contracts"),
+			},
+		},
+	})
+}
+
+func exampleTimelineDatedAndDetailed(ctx context.Context) render.HTML {
+	actor := guideQuery(ctx).Get("actor")
+	timeline := ui.Timeline(ui.TimelineConfig{
 		ID: "guide-timeline-deploy",
 		Events: []ui.TimelineEvent{
 			{
@@ -1215,10 +1270,23 @@ func exampleTimelineDatedAndDetailed() render.HTML {
 			},
 		},
 	})
+	if actor == "" {
+		return timeline
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Filtering events by actor: " + actor},
+			render.Join(
+				render.Text("Actor link routed via ?actor="+actor+". "),
+				ui.Link(ui.LinkConfig{Href: "/components/timeline", Text: "Show all actors"}),
+			),
+		),
+		timeline,
+	)
 }
 
-func exampleCommentThreadNested() render.HTML {
-	return ui.CommentThread(ui.CommentThreadConfig{
+func exampleCommentThreadNested(ctx context.Context) render.HTML {
+	user := strings.TrimSpace(guideQuery(ctx).Get("user"))
+	thread := ui.CommentThread(ui.CommentThreadConfig{
 		ID:    "guide-comment-thread",
 		Label: "Architecture review comments",
 		Comments: []ui.Comment{
@@ -1263,6 +1331,18 @@ func exampleCommentThreadNested() render.HTML {
 			},
 		},
 	})
+	if user == "" {
+		return thread
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Viewing participant: @" + user},
+			render.Join(
+				render.Text("Author link routed via ?user="+user+". "),
+				ui.Link(ui.LinkConfig{Href: "/components/commentthread", Text: "Clear participant"}),
+			),
+		),
+		thread,
+	)
 }
 
 func exampleChangeListAddedRemovedChanged() render.HTML {
@@ -1326,20 +1406,29 @@ func exampleTagDismissibleRegion(dismissed bool) render.HTML {
 }
 
 func exampleTagStaticLinkedAndDismissible(ctx context.Context) render.HTML {
-	dismissed := guideQuery(ctx).Get("dismissed") == "beta"
+	q := guideQuery(ctx)
+	dismissed := q.Get("dismissed") == "beta"
+	filter := strings.TrimSpace(q.Get("filter"))
 	dismissible := interactive.BindHTML(
 		ui.Box(ui.BoxConfig{}, exampleTagDismissibleRegion(dismissed)),
 		"guide-tag-dismiss",
 	)
-	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
-		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
-				ui.Tag(ui.TagConfig{ID: "guide-tag-plain", Label: "go", Icon: ui.Icon("tag", ui.IconConfig{Size: "14"})}),
-				ui.Tag(ui.TagConfig{ID: "guide-tag-link", Label: "filter: ssr", Variant: ui.StatusInfo, Href: "/components/tag?filter=ssr"}),
-				ui.Tag(ui.TagConfig{ID: "guide-tag-warn", Label: "deprecated", Variant: ui.StatusWarning}),
-			),
-			dismissible,
+	items := []render.HTML{
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+			ui.Tag(ui.TagConfig{ID: "guide-tag-plain", Label: "go", Icon: ui.Icon("tag", ui.IconConfig{Size: "14"})}),
+			ui.Tag(ui.TagConfig{ID: "guide-tag-link", Label: "filter: ssr", Variant: ui.StatusInfo, Href: "/components/tag?filter=ssr"}),
+			ui.Tag(ui.TagConfig{ID: "guide-tag-warn", Label: "deprecated", Variant: ui.StatusWarning}),
 		),
+		dismissible,
+	}
+	if filter != "" {
+		items = append(items, ui.Muted(render.Join(
+			render.Text("Active tag filter: "+filter+" · "),
+			ui.Link(ui.LinkConfig{Href: "/components/tag", Text: "Clear"}),
+		)))
+	}
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD}, items...),
 	)
 }
 

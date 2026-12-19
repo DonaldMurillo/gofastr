@@ -49,6 +49,10 @@ type ContainerConfig struct {
 	// Start pins the column to the inline start with no gutter, for a frame that pads
 	// its own content. The default centers it.
 	Start bool
+	// Query opts this container into CSS container queries by setting
+	// container-type: inline-size on the root (.fui-container--query).
+	// Off by default so containment and fixed-positioning contexts stay explicit.
+	Query bool
 	// As picks the tag, "div" by default.
 	As    string
 	ID    string
@@ -77,6 +81,9 @@ func containerModifierClass(cfg ContainerConfig) string {
 	}
 	if cfg.Start {
 		class = strings.TrimSpace("fui-container--start " + class)
+	}
+	if cfg.Query {
+		class = strings.TrimSpace("fui-container--query " + class)
 	}
 	return class
 }
@@ -164,6 +171,7 @@ func containerCSS(_ style.Theme) string {
    so it wins at every width. It pads nothing, so the page measure's
    cap drops the gutters too, the has-nav rule's reasoning. */
 :where([data-cui-comp="ui-container"]).fui-container--start { --ui-layout-gutter: 0px; margin-inline: 0 auto; padding-inline: 0; }
+:where([data-cui-comp="ui-container"]).fui-container--query { container-type: inline-size; }
 [data-cui-comp="ui-container"].fui-container--pad-page { padding-block: var(--ui-container-pad-start, clamp(40px, 6vw, 64px)) var(--ui-container-pad-end, clamp(48px, 7vw, 80px)); }
 [data-cui-comp="ui-container"].fui-container--pad-end { padding-block-end: var(--ui-container-pad-end, clamp(48px, 7vw, 80px)); }`
 }

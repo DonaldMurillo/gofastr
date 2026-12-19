@@ -133,6 +133,7 @@ func sheetPillCSS(_ style.Theme) string {
   gap: var(--spacing-md, 8px);
   max-inline-size: calc(100vi - 2 * var(--spacing-lg, 16px));
   box-sizing: border-box;
+  min-block-size: var(--spacing-touch-target, 44px);
   cursor: pointer;
   padding-block: calc(var(--spacing-sm, 4px) * 2.25);
   padding-inline: calc(var(--spacing-sm, 4px) * 3) calc(var(--spacing-sm, 4px) * 3.5);
@@ -367,13 +368,14 @@ func phoneSheetCSS(_ style.Theme) string {
   padding-inline-start: max(var(--spacing-lg, 16px), var(--fui-safe-inline-start, 0px));
   padding-inline-end: max(var(--spacing-lg, 16px), var(--fui-safe-inline-end, 0px));
   border: 0;
-  border-radius: var(--radii-lg, 10px) var(--radii-lg, 10px) 0 0;
+  border-block-start: ` + style.OverlayBorder + `;
+  border-radius: ` + style.OverlayRadius + ` ` + style.OverlayRadius + ` 0 0;
   background: var(--color-surface, #fff);
-  box-shadow: var(--shadow-xl, 0 20px 40px rgba(0,0,0,0.2));
+  box-shadow: ` + style.OverlayShadow + `;
   color: var(--color-text, currentColor);
-  transition: translate var(--duration-normal, 250ms) var(--easing-ease-out, ease-out),
-    overlay var(--duration-normal, 250ms),
-    display var(--duration-normal, 250ms);
+  transition: translate ` + style.OverlayEnterDuration + ` ` + style.OverlayEnterEasing + `,
+    overlay ` + style.OverlayEnterDuration + `,
+    display ` + style.OverlayEnterDuration + `;
     transition-behavior: allow-discrete;
 }
 [data-cui-comp="cui-phone-sheet"] .cui-phone-sheet__sheet:not(:popover-open) { translate: 0 100%; }
@@ -383,7 +385,8 @@ func phoneSheetCSS(_ style.Theme) string {
 @media (prefers-reduced-motion: reduce) {
   [data-cui-comp="cui-phone-sheet"] .cui-phone-sheet__sheet { transition: none; }
 }
-[data-cui-comp="cui-phone-sheet"] .cui-phone-sheet__sheet::backdrop { background: var(--ui-scrim, rgba(0,0,0,0.45)); }
+[data-cui-comp="cui-phone-sheet"] .cui-phone-sheet__sheet::backdrop {
+` + style.OverlayBackdropCSS("  ") + `}
 /* Top: the sheet hangs from the bar's bottom edge instead of rising
    from the bottom. The header and the bar stay lit above the dim, the
    bar names the list (its title row would repeat it; the title still

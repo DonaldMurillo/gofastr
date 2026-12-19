@@ -161,8 +161,11 @@ func tagInputCSS(_ style.Theme) string {
   padding: 0;
 }
 [data-cui-comp="ui-tag-input"] .fui-tag-input__field::placeholder { color: var(--color-text-subtle); }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
+/* Phones and touch devices keep text-base so iOS does not zoom into the focused control. */
 @media (max-width: 767.98px) {
+  [data-cui-comp="ui-tag-input"] .fui-tag-input__field { font-size: var(--text-base, 1rem); }
+}
+@media (pointer: coarse) {
   [data-cui-comp="ui-tag-input"] .fui-tag-input__field { font-size: var(--text-base, 1rem); }
 }
 [data-cui-comp="ui-tag-input"] .fui-tag-input__add {

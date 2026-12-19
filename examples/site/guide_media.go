@@ -1244,11 +1244,11 @@ func exampleCarouselLoop() render.HTML {
 		AutoRotateMs: 6000,
 		Slides: []ui.CarouselSlide{
 			{
-				Label: "Zero-build SSR",
+				Label: "Fast first paint",
 				Content: ui.Card(ui.CardConfig{
-					Heading:      "Server-rendered first",
+					Heading:      "Instant first paint",
 					HeadingLevel: 4,
-					Description:  "Every slide renders in HTML and scrolls natively without script.",
+					Description:  "Every slide arrives ready to scroll smoothly with native snap points.",
 				}),
 			},
 			{

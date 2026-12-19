@@ -14,4 +14,4 @@ var validityJS string
 const ValidityBehaviorName = "headless-validity"
 
 var _ = uiregistry.RegisterBehavior(ValidityBehaviorName, validityJS,
-	uiregistry.Markers("[data-hui-field]", "[data-hui-choice]"))
+	uiregistry.Markers("[data-hui-field]", "[data-hui-choice]", "[data-hui-validation-live]"))

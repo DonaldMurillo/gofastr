@@ -134,6 +134,8 @@ func codeTabsCSS(_ style.Theme) string {
     padding-inline: var(--spacing-md, 8px);
     font-size: var(--text-sm, 0.875rem);
     min-block-size: var(--spacing-touch-target, 44px);
+    min-inline-size: var(--spacing-touch-target, 44px);
+    justify-content: center;
   }
 }
 [data-cui-comp="ui-code-tabs"] .fui-code-tabs__tab:hover { color: var(--color-text, #09090B); }

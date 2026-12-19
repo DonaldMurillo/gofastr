@@ -26,9 +26,14 @@ type FieldError struct {
 // ValidationSummaryProps is the list of everything wrong with a form.
 type ValidationSummaryProps struct {
 	// Title defaults to "There is a problem"; Level, its heading, to 2.
-	Title      string
-	Level      int
-	Errors     []FieldError
+	Title  string
+	Level  int
+	Errors []FieldError
+	// Live renders the summary shell hidden when Errors is empty and marks
+	// it with data-hui-validation-live so headless-validity populates native
+	// client-side constraint errors (required, pattern, min/max, type) on
+	// blur/submit while keeping server-rendered errors authoritative.
+	Live       bool
 	ID         string
 	ExtraAttrs html.Attrs
 
@@ -44,7 +49,7 @@ func ValidationSummary(p ValidationSummaryProps, s Classes) render.HTML {
 	if p.ID == "" {
 		panic("headless: ValidationSummary requires ID — two summaries on one page would share one title id, breaking both labels")
 	}
-	if len(p.Errors) == 0 {
+	if len(p.Errors) == 0 && !p.Live {
 		return ""
 	}
 	items := make([]render.HTML, 0, len(p.Errors))
@@ -65,11 +70,15 @@ func ValidationSummary(p ValidationSummaryProps, s Classes) render.HTML {
 		}
 		items = append(items, b.El("li", PartErrorItem, nil, inner))
 	}
-	own := Merge(Safe(p.ExtraAttrs, "role", "tabindex"), Attrs(map[string]string{
+	own := Merge(Safe(p.ExtraAttrs, "role", "tabindex", "hidden"), Attrs(map[string]string{
 		"id": p.ID, "aria-labelledby": titleIDFor(p.ID),
 	}))
 	own["role"] = "alert"
 	own["tabindex"] = "-1"
+	if p.Live {
+		own = Mark(own, "data-hui-validation-live")
+		own = Flag(own, "hidden", len(p.Errors) == 0)
+	}
 
 	return b.El("div", PartRoot, own,
 		b.El(headingTag(p.Level), PartTitle,
@@ -184,6 +193,7 @@ func init() {
 	Register(Spec{
 		Name:    "ValidationSummary",
 		Anatomy: []Part{PartRoot, PartTitle, PartErrorList, PartErrorItem, PartErrorLink},
+		Hooks:   []string{"data-hui-validation-live"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return ValidationSummary(ValidationSummaryProps{ID: "errors",
 				Errors: []FieldError{{For: "name", Message: "Enter an app name."}},
@@ -211,6 +221,10 @@ func init() {
 				Why:  "no errors renders nothing at all, so a page can ask for the summary unconditionally and not get an empty red box on first load",
 				HTML: group(ValidationSummary(ValidationSummaryProps{Title: "x", ID: "errors-empty"}, s),
 					render.HTML("<p>Nothing to report.</p>")),
+			}, {
+				Name: "live empty shell",
+				Why:  "Live renders the summary hidden when empty so headless-validity can populate native client-side constraint errors immediately without a round-trip",
+				HTML: ValidationSummary(ValidationSummaryProps{ID: "errors-live", Live: true}, s),
 			}, {
 				Name: "two summaries on one page",
 				Why: "two forms that failed on one page label two summaries, and the required ids are what keep the titles from " +

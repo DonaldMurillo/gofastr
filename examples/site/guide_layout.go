@@ -7,12 +7,13 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
 )
 
 var layoutGuides = map[string]componentGuide{
 	"container": {
 		Use:     "Cap line length and align content to a consistent measure. Use ContainerNarrow for reading or forms, ContainerDefault or ContainerWide for denser layouts, and ContainerPage to align with site header and footer bands.",
-		Notes:   "Width defaults to ContainerDefault (~1080px); ContainerNarrow (~640px), ContainerPage (66rem content plus --size-page-gutter), ContainerWide (~1280px), and ContainerFull are the other valid tokens (unknown values panic). Pad adds vertical page spacing (ContainerPadPage or ContainerPadEnd) and drops its inline gutter inside a Sidebar app frame. Set Start: true when an outer shell already pads the gutter, and As to emit a semantic landmark such as \"section\" or \"main\".",
+		Notes:   "Width defaults to ContainerDefault (~1080px); ContainerNarrow (~640px), ContainerPage (66rem content plus --size-page-gutter), ContainerWide (~1280px), and ContainerFull are the other valid tokens (unknown values panic). Pad adds vertical page spacing (ContainerPadPage or ContainerPadEnd) and drops its inline gutter inside a Sidebar app frame. Set Start: true when an outer shell already pads the gutter, Query: true to opt the container into CSS container queries (container-type: inline-size), and As to emit a semantic landmark such as \"section\" or \"main\".",
 		Symbols: []string{"Container", "ContainerConfig", "ContainerWidth", "ContainerPad"},
 		Related: []string{"box", "stack", "grid", "center"},
 		Examples: []componentExample{
@@ -29,6 +30,13 @@ var layoutGuides = map[string]componentGuide{
 				Description: "Set Start: true inside a shell that already provides gutters, and As to choose the wrapper element.",
 				Demo:        exampleContainerStart,
 				Source:      []string{"exampleContainerStart"},
+			},
+			{
+				ID:          "container-query",
+				Title:       "Opt-in container query context",
+				Description: "Set Query: true to declare container-type: inline-size (.fui-container--query) so descendants can query this wrapper with @container rules without enabling containment everywhere by default.",
+				Demo:        exampleContainerQuery,
+				Source:      []string{"exampleContainerQuery"},
 			},
 		},
 	},
@@ -80,21 +88,59 @@ var layoutGuides = map[string]componentGuide{
 		Use:     "Lay out equal-weight cards or panels in responsive columns without hand-written media queries. Use Cluster when children have uneven natural widths.",
 		Notes:   "Min defaults to \"16rem\" and caps each track with min(Min, 100%) so narrow viewports never overflow. Whole-rem values from 1rem through 64rem work across every browser under strict CSP via data-min rules. Set Fill: true to switch from auto-fit to auto-fill so a short last row keeps the same column width as a full row.",
 		Symbols: []string{"Grid", "GridConfig"},
-		Related: []string{"cluster", "stack", "card", "container"},
+		Related: []string{"resizable", "cluster", "stack", "card", "container"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
 				Title:       "Minimum track width changes column count",
-				Description: "Four identical tiles pack into more columns at Min 10rem than at Min 20rem in the same container.",
+				Description: "Drag the right handle or tap width presets to watch four tiles pack into more columns at Min 10rem than at Min 20rem.",
 				Demo:        exampleGridMinWidth,
 				Source:      []string{"exampleGridMinWidth"},
 			},
 			{
 				ID:          "auto-fill",
 				Title:       "Auto-fill preserves track width",
-				Description: "With Fill: true, two items keep their grid track width instead of stretching across the entire row.",
+				Description: "Drag or switch width presets: with Fill: true, two items keep their 14rem grid track width instead of stretching across the entire row.",
 				Demo:        exampleGridAutoFill,
 				Source:      []string{"exampleGridAutoFill"},
+			},
+		},
+	},
+	"resizable": {
+		Use:     "Wrap responsive content in an interactive drag-resizable container-query stage, an up-and-down vertical height box, or a two-pane split view.",
+		Notes:   "Each pane declares container-type: inline-size so descendants respond to @container queries as sizes change. Axis defaults to ResizableHorizontal (left/right width); set Axis: ResizableVertical for up/down height dragging (with ArrowUp/ArrowDown keyboard stepping). Set Secondary to turn Resizable into a two-pane split view (left/right or top/bottom) with optional MinSecondary floor. Customize the drag separator with HandleIcon (e.g. icons.MoreVertical / icons.MoreHorizontal) or arbitrary Handle markup, and reset to default/full size by double-clicking the handle or pressing End/Enter.",
+		Symbols: []string{"Resizable", "ResizableConfig", "ResizableAxis", "ResizablePreset"},
+		Related: []string{"container", "grid", "cluster", "formframe"},
+		Examples: []componentExample{
+			{
+				ID:          "example",
+				Title:       "Horizontal drag handle, presets, and container-query reflow",
+				Description: "Drag the right edge handle (or use keyboard arrows / preset pills) to watch Grid columns and Cluster chips reflow inside the pane.",
+				Demo:        exampleResizablePresets,
+				Source:      []string{"exampleResizablePresets"},
+			},
+			{
+				ID:               "split-view",
+				Title:            "Horizontal split view with custom icon handle",
+				Description:      "Set Secondary to split into two panes separated by the draggable handle, and HandleIcon to swap the default grip bar for a registered icon.",
+				Demo:             exampleResizableSplit,
+				Fullscreen:       true,
+				FullscreenPadded: true,
+				Source:           []string{"exampleResizableSplit"},
+			},
+			{
+				ID:          "vertical",
+				Title:       "Vertical up-and-down resize",
+				Description: "Set Axis: ResizableVertical to drag the bottom handle up and down (or press ArrowUp / ArrowDown) with a live height readout.",
+				Demo:        exampleResizableVertical,
+				Source:      []string{"exampleResizableVertical"},
+			},
+			{
+				ID:          "vertical-split",
+				Title:       "Vertical split view (top and bottom panes)",
+				Description: "Combine Axis: ResizableVertical with Secondary and custom Handle markup to trade height between an upper pane and a lower console pane.",
+				Demo:        exampleResizableVerticalSplit,
+				Source:      []string{"exampleResizableVerticalSplit"},
 			},
 		},
 	},
@@ -188,15 +234,22 @@ var layoutGuides = map[string]componentGuide{
 		},
 	},
 	"card": {
-		Use:     "Group related summary text, metadata, and actions on a themed surface. Set Href when the whole card navigates to one destination, or HeadingHref when a clickable card also holds independent controls.",
-		Notes:   "Variant defaults to CardElevated; CardOutlined, CardFlat, and CardRow are built in (register more with ui.RegisterCardVariant; unknown names panic). HeadingLevel defaults to 3. Never nest interactive controls inside a Card with Href—use HeadingHref instead so Action and Footer remain independently focusable. Combining Href with Action, HeadingHref, or Article panics.",
+		Use:     "Group related summary text, metadata, and actions on a themed surface. Prefer HeadingHref over whole-card Href for rich cards so screen readers hear a concise link name and users can select text or trigger nested buttons; reserve Href for short, link-only nav tiles or CardRow items.",
+		Notes:   "Variant defaults to CardElevated; CardOutlined, CardFlat, and CardRow are built in (register more with ui.RegisterCardVariant; unknown names panic). HeadingLevel defaults to 3. Action, body, and Footer accept any non-link controls (buttons, menus, copy buttons, forms) on both plain cards and HeadingHref stretched-link cards. Never nest interactive controls inside a whole-card Href—combining Href with Action, HeadingHref, or Article panics.",
 		Symbols: []string{"Card", "CardConfig", "CardVariant"},
 		Related: []string{"box", "grid", "link", "recordsummary"},
 		Examples: []componentExample{
 			{
+				ID:          "actions",
+				Title:       "Non-link actions (buttons and copy controls)",
+				Description: "Place real buttons, menus, or CopyButton controls in Action and Footer—both on plain cards and over HeadingHref stretched links without triggering navigation.",
+				Demo:        exampleCardActions,
+				Source:      []string{"exampleCardActions"},
+			},
+			{
 				ID:          "example",
-				Title:       "Whole-card link vs independent actions",
-				Description: "Contrast Href for a single destination with HeadingHref plus separate footer links.",
+				Title:       "Stretched heading link vs compact whole-card link",
+				Description: "Prefer HeadingHref for cards with descriptions or controls (concise accessible name, selectable text); reserve whole-card Href for brief link-only nav tiles.",
 				Demo:        exampleCardLinkPatterns,
 				Source:      []string{"exampleCardLinkPatterns"},
 			},
@@ -210,24 +263,26 @@ var layoutGuides = map[string]componentGuide{
 		},
 	},
 	"pageheader": {
-		Use:     "Introduce a screen or embedded pane with an eyebrow, title, optional badge, subtitle, and trailing actions. Set HeadingLevel to 2 or 3 inside nested panes so the document keeps one <h1>.",
-		Notes:   "Title is required and HeadingLevel defaults to 1. Pass Compact: true to remove outer padding and the bottom divider in side panes or cards. Title balances lines and breaks long words with overflow-wrap: anywhere, and Actions wraps beneath the title on narrow viewports.",
+		Use:     "Place PageHeader at the very top of a screen (below navigation/breadcrumbs and above the screen's content) to give every page a uniform title, status badge, subtitle, and right-aligned actions. Unlike Section, PageHeader takes no body children; for a single record's identity + metadata strip, use RecordSummary.",
+		Notes:   "Title is required and HeadingLevel defaults to 1 (set 2 or 3 inside a nested pane or drawer so the document keeps one <h1>). Compact: true drops outer vertical padding for cards and side panes. Title balances lines and breaks long words with overflow-wrap: anywhere, while Actions sit on the right on wide screens and wrap beneath the title on narrow viewports.",
 		Symbols: []string{"PageHeader", "PageHeaderConfig"},
-		Related: []string{"recordsummary", "breadcrumbs", "cluster", "container"},
+		Related: []string{"recordsummary", "breadcrumbs", "section", "card"},
 		Examples: []componentExample{
 			{
-				ID:          "example",
-				Title:       "Compact title-only header",
-				Description: "Set HeadingLevel: 3 and Compact: true for a clean sub-section or pane title without an extra <h1>.",
-				Demo:        examplePageHeaderMinimal,
-				Source:      []string{"examplePageHeaderMinimal"},
+				ID:               "example",
+				Title:            "Full app screen (breadcrumbs → PageHeader → page content)",
+				Description:      "PageHeader is the highlighted title band between breadcrumbs and the main screen content. Click Open fullscreen to experience it across the whole viewport, or drag the resize handle to watch actions wrap on phones.",
+				Demo:             examplePageHeaderScreen,
+				Fullscreen:       true,
+				FullscreenPadded: true,
+				Source:           []string{"examplePageHeaderScreen"},
 			},
 			{
-				ID:          "wrapping-actions",
-				Title:       "Long title with badge and wrapping actions",
-				Description: "Badge and Actions wrap gracefully under a long title on narrow screens without overflowing.",
-				Demo:        examplePageHeaderLongActions,
-				Source:      []string{"examplePageHeaderLongActions"},
+				ID:          "compact-pane",
+				Title:       "Compact sub-header inside a drawer or card",
+				Description: "Pass Compact: true and HeadingLevel: 3 when reusing PageHeader as the header of a side pane, drawer, or card without introducing a second <h1>.",
+				Demo:        examplePageHeaderCompact,
+				Source:      []string{"examplePageHeaderCompact"},
 			},
 		},
 	},
@@ -238,32 +293,35 @@ var layoutGuides = map[string]componentGuide{
 		Related: []string{"panehost", "workbench", "card", "sidebar"},
 		Examples: []componentExample{
 			{
-				ID:          "example",
-				Title:       "Interactive record selection with MobileSinglePane back link",
-				Description: "Click another topic in the list to route Detail via ?guide-topic=; below 48rem MobileSinglePane displays the selected detail alone with BackHref above it.",
-				RenderCtx:   exampleListDetailSelected,
-				Source:      []string{"exampleListDetailSelected"},
+				ID:               "example",
+				Title:            "Interactive record selection with MobileSinglePane back link",
+				Description:      "Click another topic in the list to route Detail via ?guide-topic=; open fullscreen to try the full-viewport split on desktop or phone.",
+				RenderCtx:        exampleListDetailSelected,
+				Fullscreen:       true,
+				FullscreenPadded: true,
+				Source:           []string{"exampleListDetailSelected"},
 			},
 			{
 				ID:          "placeholder",
 				Title:       "Index placeholder for narrow screens",
-				Description: "Wrap the unselected prompt in ui.ListDetailPlaceholder so phones show the list instead of an empty detail pane.",
-				Demo:        exampleListDetailPlaceholder,
+				Description: "Starts unselected with ui.ListDetailPlaceholder so phones show the list first; click Theming or Accessibility to load its detail in place, then Clear selection to return to the placeholder.",
+				RenderCtx:   exampleListDetailPlaceholder,
 				Source:      []string{"exampleListDetailPlaceholder"},
 			},
 		},
 	},
 	"workbench": {
-		Use:     "Build a two-pane inspector or editor screen with a fixed-width scrolling rail beside a preview pane. Prefer ListDetail for routed record lists and PaneHost when side panes open on demand.",
-		Notes:   "RailWidth accepts WorkbenchRailNarrow (240px), WorkbenchRailDefault (320px), or WorkbenchRailWide (480px); unknown values panic. Workbench is a 100dvh viewport shell whose rail scrolls independently while a direct <iframe> in Pane fills edge to edge; below 720px the rail stacks above the pane. Wrap in Box{Bounded: true} when embedding inline previews.",
+		Use:     "Full-screen studio / inspector shell: a tall scrolling controls rail on the left beside a pinned live preview or <iframe> canvas on the right (like a theme editor, Storybook, or report builder). Prefer ListDetail for routed master/detail record lists and PaneHost when side panes open on demand.",
+		Notes:   "RailWidth accepts WorkbenchRailNarrow (240px), WorkbenchRailDefault (320px), or WorkbenchRailWide (480px); unknown values panic. Workbench is a 100dvh viewport shell whose rail scrolls independently so the preview pane never scrolls off-screen, and a direct <iframe> in Pane fills edge to edge; below 720px the rail stacks above the pane. Inside Box{Bounded: true}, Workbench caps to --ui-box-bounded-size (20rem) so inline previews keep independent rail scrolling.",
 		Symbols: []string{"Workbench", "WorkbenchConfig", "WorkbenchRailWidth"},
-		Related: []string{"listdetail", "panehost", "box", "sticky"},
+		Related: []string{"listdetail", "panehost", "resizable", "box"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
-				Title:       "Overflowing inspector rail beside a preview pane",
-				Description: "Populate the narrow rail with enough controls to scroll while the preview pane stays anchored beside it.",
+				Title:       "Interactive inspector rail beside a pinned live preview",
+				Description: "Scroll the left rail and click controls to update the preview card on the right. Click Open fullscreen to expand Workbench into its full-viewport studio shell.",
 				Demo:        exampleWorkbenchInspector,
+				Fullscreen:  true,
 				Source:      []string{"exampleWorkbenchInspector"},
 			},
 		},
@@ -272,14 +330,38 @@ var layoutGuides = map[string]componentGuide{
 		Use:     "Compose a master-detail workspace where secondary and tertiary panes open beside the primary view on desktop and adapt into overlay drawers on phones.",
 		Notes:   "Primary is required (empty panics). Wire buttons with interactive.OpenPaneOnClick, interactive.SwapPaneOnClick, and interactive.ClosePaneOnClick (pass \"\" to close the topmost pane). At or below 768px, open side panes switch to fixed overlay drawers with a Tab focus trap, scroll lock, Escape and backdrop dismissal, and focus restoration to the opening trigger. Add DeepLinkParam with interactive.PaneKey and ui.PaneDeepLink on the server to sync open panes with the URL.",
 		Symbols: []string{"PaneHost", "PaneHostConfig", "PaneDeepLink"},
-		Related: []string{"listdetail", "workbench", "drawer", "modal"},
+		Related: []string{"fullscreen", "listdetail", "workbench", "drawer", "modal"},
+		Examples: []componentExample{
+			{
+				ID:               "example",
+				Title:            "Release queue with inspector and activity panes",
+				Description:      "Inspect any release to open the side inspector beside the queue on desktop, or as a slide-over drawer with a frosted backdrop on phones. Swap between Inspector and Activity, or click Open fullscreen to try the full-viewport workspace.",
+				Demo:             examplePaneHostWorkspace,
+				Fullscreen:       true,
+				FullscreenPadded: true,
+				Source:           []string{"examplePaneHostWorkspace"},
+			},
+		},
+	},
+	"fullscreen": {
+		Use:     "Promote any live workspace, chart, table, or full-viewport shell into a top-layer 100dvw × 100dvh overlay dialog so users can experience it edge to edge on both desktop and iOS Safari, then return it inline on close or Escape.",
+		Notes:   "headless-fullscreen moves the single live content node into the native <dialog> on open and moves it straight back inline on close—preventing duplicate IDs and preserving open panes, scroll offsets, and typed inputs. Set Padded: true for padded document content (leave false for edge-to-edge shells like Workbench), or TriggerOnly: true to hide the inline preview and launch directly into fullscreen.",
+		Symbols: []string{"Fullscreen", "FullscreenConfig"},
+		Related: []string{"panehost", "workbench", "resizable", "modal"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
-				Title:       "Secondary and tertiary panes with swap and focus return",
-				Description: "Open either side pane, swap between them, and close with the button or Escape to return focus to the trigger.",
-				Demo:        examplePaneHostWorkspace,
-				Source:      []string{"examplePaneHostWorkspace"},
+				Title:       "Inline workspace promoted to fullscreen with live state preserved",
+				Description: "Click controls inline, then click Open fullscreen—the exact same live DOM node moves into the top-layer overlay with your state intact, and returns inline on Exit fullscreen or Escape.",
+				Demo:        exampleFullscreenInline,
+				Source:      []string{"exampleFullscreenInline"},
+			},
+			{
+				ID:          "trigger-only",
+				Title:       "Trigger-only launcher for full-viewport shells",
+				Description: "Set TriggerOnly: true when a heavy full-screen shell should launch directly into the fullscreen overlay without occupying inline vertical space.",
+				Demo:        exampleFullscreenTriggerOnly,
+				Source:      []string{"exampleFullscreenTriggerOnly"},
 			},
 		},
 	},
@@ -410,18 +492,33 @@ var layoutGuides = map[string]componentGuide{
 	},
 }
 
+func guideResizablePresets() []ui.ResizablePreset {
+	return []ui.ResizablePreset{
+		{Label: "320px", Width: 320},
+		{Label: "480px", Width: 480},
+		{Label: "720px", Width: 720},
+		{Width: 0},
+	}
+}
+
 func exampleContainerWidths() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow},
-			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true},
-				html.Strong(html.TextConfig{}, render.Text("ContainerNarrow (~640px)")),
-				html.Paragraph(html.TextConfig{}, render.Text("Keeps long-form reading and forms at a comfortable line length.")),
+	return ui.Resizable(ui.ResizableConfig{
+		Min:      260,
+		ShowSize: true,
+		Presets:  guideResizablePresets(),
+	},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow},
+				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true},
+					html.Strong(html.TextConfig{}, render.Text("ContainerNarrow (~640px)")),
+					html.Paragraph(html.TextConfig{}, render.Text("Keeps long-form reading and forms at a comfortable line length.")),
+				),
 			),
-		),
-		ui.Container(ui.ContainerConfig{Width: ui.ContainerWide},
-			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true},
-				html.Strong(html.TextConfig{}, render.Text("ContainerWide (~1280px)")),
-				html.Paragraph(html.TextConfig{}, render.Text("Opens up horizontal room for multi-column dashboards and tables.")),
+			ui.Container(ui.ContainerConfig{Width: ui.ContainerWide},
+				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true},
+					html.Strong(html.TextConfig{}, render.Text("ContainerWide (~1280px)")),
+					html.Paragraph(html.TextConfig{}, render.Text("Opens up horizontal room for multi-column dashboards and tables.")),
+				),
 			),
 		),
 	)
@@ -435,6 +532,21 @@ func exampleContainerStart() render.HTML {
 	},
 		ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
 			html.Paragraph(html.TextConfig{}, render.Text("Start: true aligns this column to the inline start with zero extra gutter.")),
+		),
+	)
+}
+
+func exampleContainerQuery() render.HTML {
+	return ui.Container(ui.ContainerConfig{
+		Width: ui.ContainerNarrow,
+		Query: true,
+		As:    "section",
+	},
+		ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true},
+			ui.Stack(ui.StackConfig{Gap: ui.GapXS},
+				html.Strong(html.TextConfig{}, render.Text("Query: true (container-type: inline-size)")),
+				html.Paragraph(html.TextConfig{}, render.Text("Descendants inside this Container can match @container (min-width: ...) rules against its inline width, and you can layer container-name in your app stylesheet via Class.")),
+			),
 		),
 	)
 }
@@ -479,61 +591,184 @@ func exampleStackAlign() render.HTML {
 }
 
 func exampleClusterActions() render.HTML {
-	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
-		ui.LinkButton(ui.LinkButtonConfig{Label: "Layouts", Href: "/docs/layouts", Variant: ui.ButtonPrimary}),
-		ui.LinkButton(ui.LinkButtonConfig{Label: "Theming", Href: "/docs/theming", Variant: ui.ButtonSecondary}),
-		ui.LinkButton(ui.LinkButtonConfig{Label: "Reactivity", Href: "/docs/reactivity", Variant: ui.ButtonSecondary}),
-		ui.LinkButton(ui.LinkButtonConfig{Label: "All components", Href: "/components/", Variant: ui.ButtonGhost}),
-		ui.StatusBadge(ui.StatusBadgeConfig{Label: "Wraps cleanly", Variant: ui.StatusNeutral}),
+	return ui.Resizable(ui.ResizableConfig{
+		Min:      240,
+		ShowSize: true,
+		Presets:  guideResizablePresets(),
+	},
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+			ui.LinkButton(ui.LinkButtonConfig{Label: "Layouts", Href: "/docs/layouts", Variant: ui.ButtonPrimary}),
+			ui.LinkButton(ui.LinkButtonConfig{Label: "Theming", Href: "/docs/theming", Variant: ui.ButtonSecondary}),
+			ui.LinkButton(ui.LinkButtonConfig{Label: "Reactivity", Href: "/docs/reactivity", Variant: ui.ButtonSecondary}),
+			ui.LinkButton(ui.LinkButtonConfig{Label: "All components", Href: "/components/", Variant: ui.ButtonGhost}),
+			ui.StatusBadge(ui.StatusBadgeConfig{Label: "Wraps cleanly", Variant: ui.StatusNeutral}),
+		),
 	)
 }
 
 func exampleClusterSpacer() render.HTML {
-	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-		ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
-			ui.StatusBadge(ui.StatusBadgeConfig{Label: "Healthy", Variant: ui.StatusSuccess, Dot: true}),
-			html.Span(html.TextConfig{}, render.Text("eu-west-1")),
-			ui.Spacer(),
-			ui.Link(ui.LinkConfig{Href: "/docs/layouts", Text: "View layout docs"}),
+	return ui.Resizable(ui.ResizableConfig{
+		Min:      240,
+		ShowSize: true,
+		Presets:  guideResizablePresets(),
+	},
+		ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+				ui.StatusBadge(ui.StatusBadgeConfig{Label: "Healthy", Variant: ui.StatusSuccess, Dot: true}),
+				html.Span(html.TextConfig{}, render.Text("eu-west-1")),
+				ui.Spacer(),
+				ui.Link(ui.LinkConfig{Href: "/docs/layouts", Text: "View layout docs"}),
+			),
 		),
 	)
 }
 
 func exampleGridMinWidth() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
-		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
-			ui.Muted(render.Text("Min: 10rem")),
-			ui.Grid(ui.GridConfig{Min: "10rem", Gap: ui.GapSM},
-				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track A")),
-				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track B")),
-				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track C")),
-				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track D")),
+	return ui.Resizable(ui.ResizableConfig{
+		ID:       "guide-grid-resizable",
+		Min:      240,
+		ShowSize: true,
+		Presets:  guideResizablePresets(),
+	},
+		ui.Stack(ui.StackConfig{Gap: ui.GapLG},
+			ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+				ui.Muted(render.Text("Min: 10rem")),
+				ui.Grid(ui.GridConfig{Min: "10rem", Gap: ui.GapSM},
+					ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track A")),
+					ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track B")),
+					ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track C")),
+					ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track D")),
+				),
 			),
-		),
-		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
-			ui.Muted(render.Text("Min: 20rem")),
-			ui.Grid(ui.GridConfig{Min: "20rem", Gap: ui.GapSM},
-				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track A")),
-				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track B")),
-				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track C")),
-				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track D")),
+			ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+				ui.Muted(render.Text("Min: 20rem")),
+				ui.Grid(ui.GridConfig{Min: "20rem", Gap: ui.GapSM},
+					ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track A")),
+					ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track B")),
+					ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track C")),
+					ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Track D")),
+				),
 			),
 		),
 	)
 }
 
 func exampleGridAutoFill() render.HTML {
-	return ui.Grid(ui.GridConfig{Min: "14rem", Gap: ui.GapMD, Fill: true},
-		ui.Card(ui.CardConfig{
-			Heading:     "Starter",
-			Description: "Keeps its 14rem track width instead of stretching across the row.",
-			Variant:     ui.CardOutlined,
-		}),
-		ui.Card(ui.CardConfig{
-			Heading:     "Team",
-			Description: "Matches the column width a full row would produce.",
-			Variant:     ui.CardOutlined,
-		}),
+	return ui.Resizable(ui.ResizableConfig{
+		Min:      240,
+		ShowSize: true,
+		Presets:  guideResizablePresets(),
+	},
+		ui.Grid(ui.GridConfig{Min: "14rem", Gap: ui.GapMD, Fill: true},
+			ui.Card(ui.CardConfig{
+				Heading:     "Starter",
+				Description: "Keeps its 14rem track width instead of stretching across the row.",
+				Variant:     ui.CardOutlined,
+			}),
+			ui.Card(ui.CardConfig{
+				Heading:     "Team",
+				Description: "Matches the column width a full row would produce.",
+				Variant:     ui.CardOutlined,
+			}),
+		),
+	)
+}
+
+func exampleResizablePresets() render.HTML {
+	return ui.Resizable(ui.ResizableConfig{
+		ID:       "guide-resizable-main",
+		Min:      240,
+		ShowSize: true,
+		Presets:  guideResizablePresets(),
+	},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
+				ui.Tag(ui.TagConfig{Label: "Container query"}),
+				ui.Tag(ui.TagConfig{Label: "Pointer & touch drag"}),
+				ui.Tag(ui.TagConfig{Label: "Arrow keys"}),
+			),
+			ui.Grid(ui.GridConfig{Min: "10rem", Gap: ui.GapSM},
+				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Panel 1")),
+				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Panel 2")),
+				ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true}, render.Text("Panel 3")),
+			),
+		),
+	)
+}
+
+func exampleResizableSplit() render.HTML {
+	return ui.Resizable(ui.ResizableConfig{
+		ID:           "guide-resizable-split",
+		Min:          140,
+		MinSecondary: 140,
+		HandleIcon:   icons.MoreVertical,
+		ShowSize:     true,
+		Secondary: ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			html.Strong(html.TextConfig{}, render.Text("Inspector")),
+			ui.DetailList(ui.DetailListConfig{
+				Items: []ui.DetailItem{
+					{Label: "Region", Value: render.Text("eu-west-1")},
+					{Label: "Replicas", Value: render.Text("3 healthy")},
+					{Label: "Latency", Value: render.Text("18 ms p95")},
+				},
+			}),
+		),
+	},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			html.Strong(html.TextConfig{}, render.Text("Workspace")),
+			html.Paragraph(html.TextConfig{}, render.Text("Drag the dotted grip handle left or right to trade width between Workspace and Inspector. Double-click the handle to reset to 50/50.")),
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
+				ui.StatusBadge(ui.StatusBadgeConfig{Label: "Live", Variant: ui.StatusSuccess, Dot: true}),
+				ui.Tag(ui.TagConfig{Label: "Split view"}),
+			),
+		),
+	)
+}
+
+func exampleResizableVertical() render.HTML {
+	return ui.Resizable(ui.ResizableConfig{
+		ID:         "guide-resizable-vertical",
+		Axis:       ui.ResizableVertical,
+		Min:        120,
+		Max:        440,
+		Initial:    180,
+		HandleIcon: icons.MoreHorizontal,
+		ShowSize:   true,
+	},
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			html.Strong(html.TextConfig{}, render.Text("Release notes preview")),
+			html.Paragraph(html.TextConfig{}, render.Text("Drag the bottom handle up or down (or focus it and press ArrowUp / ArrowDown) to resize this box vertically. Overflow scrolls cleanly when shrunk.")),
+			ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Surface: true, Outlined: true}, render.Text("v1.4.0 — Added vertical and split-view resizing with custom handle icons.")),
+			ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Surface: true, Outlined: true}, render.Text("v1.3.0 — Added opt-in container query mode on ui.Container.")),
+		),
+	)
+}
+
+func exampleResizableVerticalSplit() render.HTML {
+	return ui.Resizable(ui.ResizableConfig{
+		ID:           "guide-resizable-vsplit",
+		Axis:         ui.ResizableVertical,
+		Min:          110,
+		MinSecondary: 110,
+		ShowSize:     true,
+		Handle: ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter},
+			ui.Icon(icons.ChevronsUpDown, ui.IconConfig{Size: "14"}),
+		),
+		Secondary: ui.Stack(ui.StackConfig{Gap: ui.GapXS},
+			ui.Muted(render.Text("Build output")),
+			ui.TerminalBlock(ui.TerminalBlockConfig{
+				Label: "$ go test ./framework/ui",
+			},
+				ui.TerminalOut("running resizable tests...\n"),
+				ui.TerminalOK("ok  github.com/DonaldMurillo/gofastr/framework/ui 0.36s"),
+			),
+		),
+	},
+		ui.Stack(ui.StackConfig{Gap: ui.GapXS},
+			ui.Muted(render.Text("Source buffer")),
+			html.Paragraph(html.TextConfig{}, render.Text("Drag the horizontal divider between the upper buffer and the lower build output pane.")),
+			ui.Tag(ui.TagConfig{Label: "Vertical split"}),
+		),
 	)
 }
 
@@ -658,6 +893,69 @@ func exampleStickyBounded() render.HTML {
 	)
 }
 
+func exampleCardActions() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+		ui.Grid(ui.GridConfig{Min: "16rem", Gap: ui.GapMD},
+			ui.Card(ui.CardConfig{
+				Heading:     "Production webhook",
+				Description: "Delivers invoice.paid events to billing.internal.",
+				Article:     true,
+				Variant:     ui.CardOutlined,
+				Action: ui.CopyButton(ui.CopyButtonConfig{
+					Target: "guide-card-webhook-url",
+					Label:  "Copy URL",
+					Ghost:  true,
+				}),
+				Footer: ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+					interactive.SetLocal(ui.Button(ui.ButtonConfig{
+						Label:   "Send test",
+						Variant: ui.ButtonPrimary,
+						Size:    ui.ButtonSizeSmall,
+					}), "guide-card-action", "Queued test webhook"),
+					interactive.SetLocal(ui.Button(ui.ButtonConfig{
+						Label:   "Pause",
+						Variant: ui.ButtonSecondary,
+						Size:    ui.ButtonSizeSmall,
+					}), "guide-card-action", "Paused Production webhook"),
+				),
+			},
+				ui.Stack(ui.StackConfig{Gap: ui.GapXS},
+					html.Code(html.TextConfig{ID: "guide-card-webhook-url"}, render.Text("https://billing.internal/hooks/invoices")),
+					ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
+						ui.StatusBadge(ui.StatusBadgeConfig{Label: "Active", Variant: ui.StatusSuccess, Dot: true}),
+						ui.Tag(ui.TagConfig{Label: "99.98% delivered"}),
+					),
+				),
+			),
+			ui.Card(ui.CardConfig{
+				Heading:     "Deploy pipeline",
+				HeadingHref: "/docs/layouts",
+				Description: "Click the card to open docs, or use the action buttons without navigating.",
+				Article:     true,
+				Variant:     ui.CardOutlined,
+				Action: ui.CopyButton(ui.CopyButtonConfig{
+					Target: "guide-card-deploy-cmd",
+					Label:  "Copy CLI",
+					Ghost:  true,
+				}),
+				Footer: ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+					interactive.SetLocal(ui.Button(ui.ButtonConfig{
+						Label:   "Pin to dashboard",
+						Variant: ui.ButtonSecondary,
+						Size:    ui.ButtonSizeSmall,
+					}), "guide-card-action", "Pinned Deploy pipeline"),
+				),
+			},
+				html.Code(html.TextConfig{ID: "guide-card-deploy-cmd"}, render.Text("gofastr deploy --env prod")),
+			),
+		),
+		html.Paragraph(html.TextConfig{},
+			render.Text("Last card action: "),
+			interactive.BindText(html.Strong(html.TextConfig{}, render.Text("None yet")), "guide-card-action"),
+		),
+	)
+}
+
 func exampleCardLinkPatterns() render.HTML {
 	return ui.Grid(ui.GridConfig{Min: "16rem", Gap: ui.GapMD},
 		ui.Card(ui.CardConfig{
@@ -707,30 +1005,70 @@ func exampleCardVariants() render.HTML {
 	)
 }
 
-func examplePageHeaderMinimal() render.HTML {
-	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-		ui.PageHeader(ui.PageHeaderConfig{
-			Title:        "Billing invoices",
-			HeadingLevel: 3,
-			Compact:      true,
-		}),
+func examplePageHeaderScreen() render.HTML {
+	return ui.Resizable(ui.ResizableConfig{
+		Min:      300,
+		ShowSize: true,
+		Presets:  guideResizablePresets(),
+	},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Breadcrumbs(ui.BreadcrumbsConfig{
+				Items: []ui.Crumb{
+					{Text: "Acme Corp", Href: "/components/pageheader"},
+					{Text: "Billing", Href: "/components/pageheader"},
+					{Text: "Invoices", Current: true},
+				},
+			}),
+			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true},
+				ui.PageHeader(ui.PageHeaderConfig{
+					Eyebrow:      "Billing · Q4 2026",
+					Title:        "Invoices",
+					Badge:        ui.StatusBadge(ui.StatusBadgeConfig{Label: "3 overdue", Variant: ui.StatusWarning, Dot: true}),
+					Subtitle:     "Monthly statements and payment receipts for Acme Corp.",
+					HeadingLevel: 2,
+					Compact:      true,
+					Actions: ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Export CSV", Variant: ui.ButtonSecondary}), "guide-ph-action", "Exported 24 invoices"),
+						interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "New invoice", Variant: ui.ButtonPrimary}), "guide-ph-action", "Opened new invoice draft"),
+					),
+				}),
+			),
+			ui.Grid(ui.GridConfig{Min: "11rem", Gap: ui.GapSM},
+				ui.StatCard(ui.StatCardConfig{Label: "Collected", Value: "$48,200", Trend: "+12%", Direction: ui.TrendUp}),
+				ui.StatCard(ui.StatCardConfig{Label: "Outstanding", Value: "$6,450"}),
+				ui.StatCard(ui.StatCardConfig{Label: "Paid this month", Value: "24"}),
+			),
+			html.Paragraph(html.TextConfig{},
+				render.Text("Action feedback: "),
+				interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Click Export CSV or New invoice above")), "guide-ph-action"),
+			),
+		),
 	)
 }
 
-func examplePageHeaderLongActions() render.HTML {
+func examplePageHeaderCompact() render.HTML {
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-		ui.PageHeader(ui.PageHeaderConfig{
-			Eyebrow:      "Workspaces · EU-West",
-			Title:        "Automated database backup and point-in-time recovery policy",
-			Subtitle:     "Applies to every production cluster provisioned after January 2026.",
-			Badge:        ui.StatusBadge(ui.StatusBadgeConfig{Label: "Active", Variant: ui.StatusSuccess, Dot: true}),
-			HeadingLevel: 3,
-			Compact:      true,
-			Actions: ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
-				ui.LinkButton(ui.LinkButtonConfig{Label: "Layout docs", Href: "/docs/layouts", Variant: ui.ButtonSecondary}),
-				ui.LinkButton(ui.LinkButtonConfig{Label: "Theming", Href: "/docs/theming", Variant: ui.ButtonPrimary}),
-			),
-		}),
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+			ui.PageHeader(ui.PageHeaderConfig{
+				Eyebrow:      "Workspaces · EU-West",
+				Title:        "Database backup policy",
+				Subtitle:     "Applies to every production cluster.",
+				Badge:        ui.StatusBadge(ui.StatusBadgeConfig{Label: "Active", Variant: ui.StatusSuccess, Dot: true}),
+				HeadingLevel: 3,
+				Compact:      true,
+				Actions: ui.Button(ui.ButtonConfig{
+					Label:   "Edit",
+					Variant: ui.ButtonSecondary,
+					Size:    ui.ButtonSizeSmall,
+				}),
+			}),
+			ui.DetailList(ui.DetailListConfig{
+				Items: []ui.DetailItem{
+					{Label: "Retention", Value: render.Text("30 days point-in-time")},
+					{Label: "Last snapshot", Value: render.Text("12 minutes ago")},
+				},
+			}),
+		),
 	)
 }
 
@@ -753,11 +1091,16 @@ func exampleListDetailSelected(ctx context.Context) render.HTML {
 	}
 	cards := make([]render.HTML, len(topics))
 	for i, t := range topics {
+		var extra html.Attrs
+		if t.Slug == selected.Slug {
+			extra = html.Attrs{"aria-current": "page"}
+		}
 		cards[i] = ui.Card(ui.CardConfig{
 			Heading:     t.Title,
 			Description: t.Summary,
 			Href:        "/components/listdetail?guide-topic=" + t.Slug,
 			Variant:     ui.CardRow,
+			ExtraAttrs:  extra,
 		})
 	}
 	return ui.ListDetail(ui.ListDetailConfig{
@@ -776,21 +1119,57 @@ func exampleListDetailSelected(ctx context.Context) render.HTML {
 	})
 }
 
-func exampleListDetailPlaceholder() render.HTML {
+func exampleListDetailPlaceholder(ctx context.Context) render.HTML {
+	type topic struct {
+		Slug, Title, Summary, DocHref string
+	}
+	topics := []topic{
+		{"theming", "Theming", "Design tokens, color schemes, and scoped theme overrides.", "/docs/theming"},
+		{"accessibility", "Accessibility", "Keyboard navigation, focus management, and semantic landmarks.", "/docs/accessibility"},
+	}
+	want := guideQuery(ctx).Get("guide-ph")
+	var selected *topic
+	cards := make([]render.HTML, len(topics))
+	for i := range topics {
+		t := topics[i]
+		var extra html.Attrs
+		if t.Slug == want {
+			selected = &topics[i]
+			extra = html.Attrs{"aria-current": "page"}
+		}
+		cards[i] = ui.Card(ui.CardConfig{
+			Heading:    t.Title,
+			Href:       "/components/listdetail?guide-ph=" + t.Slug + "#placeholder",
+			Variant:    ui.CardRow,
+			ExtraAttrs: extra,
+		})
+	}
+	detail := ui.ListDetailPlaceholder(
+		ui.EmptyState(ui.EmptyStateConfig{
+			Title:       "Select a topic",
+			Description: "On phones, MobileSinglePane hides this placeholder and shows the list first.",
+			Compact:     true,
+		}),
+	)
+	if selected != nil {
+		detail = ui.Card(ui.CardConfig{
+			Heading:     selected.Title,
+			Description: selected.Summary,
+			Variant:     ui.CardOutlined,
+			ExtraAttrs:  html.Attrs{"data-guide-ld-ph-detail": selected.Slug},
+			Footer: ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD},
+				ui.Link(ui.LinkConfig{Href: "/components/listdetail#placeholder", Text: "Clear selection"}),
+				ui.Link(ui.LinkConfig{Href: selected.DocHref, Text: "Open full guide"}),
+			),
+		})
+	}
 	return ui.ListDetail(ui.ListDetailConfig{
 		ListLabel:        "Guide release topics",
 		MobileSinglePane: true,
-		List: ui.Stack(ui.StackConfig{Gap: ui.GapSM},
-			ui.Card(ui.CardConfig{Heading: "Theming", Href: "/docs/theming", Variant: ui.CardRow}),
-			ui.Card(ui.CardConfig{Heading: "Accessibility", Href: "/docs/accessibility", Variant: ui.CardRow}),
-		),
-		Detail: ui.ListDetailPlaceholder(
-			ui.EmptyState(ui.EmptyStateConfig{
-				Title:       "Select a topic",
-				Description: "On phones, MobileSinglePane hides this placeholder and shows the list first.",
-				Compact:     true,
-			}),
-		),
+		BackHref:         "/components/listdetail#placeholder",
+		BackLabel:        "All topics",
+		List:             ui.Stack(ui.StackConfig{Gap: ui.GapSM}, cards...),
+		Detail:           detail,
 	})
 }
 
@@ -798,27 +1177,59 @@ func exampleWorkbenchInspector() render.HTML {
 	rail := ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 		ui.Sticky(ui.StickyConfig{Edge: ui.StickyTop},
 			ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Surface: true, Outlined: true},
-				html.Strong(html.TextConfig{}, render.Text("Theme tokens (scroll)")),
+				html.Strong(html.TextConfig{}, render.Text("Inspector controls (scroll)")),
 			),
 		),
+		ui.Muted(render.Text("Preset scenario")),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Deploy", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-wb-title", "Production deploy"),
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Billing", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-wb-title", "Monthly invoicing"),
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Backups", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-wb-title", "Snapshot restore"),
+		),
+		ui.Muted(render.Text("Status pill")),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Healthy", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-wb-status", "Healthy · 99.98%"),
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Degraded", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-wb-status", "Degraded · elevated p95"),
+		),
+		ui.Muted(render.Text("Primary CTA")),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Run check", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-wb-cta", "Run readiness check"),
+			interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Rollback", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-wb-cta", "Rollback release"),
+		),
+		ui.Divider(ui.DividerConfig{Label: "Theme tokens"}),
 		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("color.primary · #18181B")),
 		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("color.surface · #FFFFFF")),
-		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("color.border · #E4E4E7")),
-		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("color.text · #09090B")),
-		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("color.text-muted · #52525B")),
-		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("color.success · #166534")),
-		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("color.warning · #854D0E")),
-		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("color.danger · #B91C1C")),
-		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("spacing.sm · 4px")),
 		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("spacing.md · 8px")),
 		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("spacing.lg · 16px")),
 		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("radii.md · 8px")),
 	)
 	pane := ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG},
-		ui.Stack(ui.StackConfig{Gap: ui.GapSM, TrimMargins: true},
-			html.Heading(html.HeadingConfig{Level: 3, ID: "guide-workbench-pane-heading"}, render.Text("Live preview pane")),
-			html.Paragraph(html.TextConfig{}, render.Text("The rail scrolls independently on wide screens while this pane fills the remaining width. A direct <iframe> here expands edge to edge.")),
-			ui.Link(ui.LinkConfig{Href: "/docs/theming", Text: "Read theming documentation"}),
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD, TrimMargins: true},
+			ui.Muted(render.Text("Pinned live preview canvas")),
+			ui.Card(ui.CardConfig{
+				HeadingContent: interactive.BindText(html.Span(html.TextConfig{}, render.Text("Production deploy")), "guide-wb-title"),
+				Description:    "Click controls in the scrolling left rail to update this pinned preview.",
+				Variant:        ui.CardOutlined,
+				Footer: ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter},
+					ui.StatusBadge(ui.StatusBadgeConfig{
+						Label:   "Live",
+						Variant: ui.StatusSuccess,
+						Dot:     true,
+					}),
+					interactive.BindText(html.Span(html.TextConfig{}, render.Text("Healthy · 99.98%")), "guide-wb-status"),
+					ui.Spacer(),
+					ui.Button(ui.ButtonConfig{
+						Label:   "Action",
+						Variant: ui.ButtonPrimary,
+						Size:    ui.ButtonSizeSmall,
+					}),
+				),
+			},
+				html.Paragraph(html.TextConfig{},
+					render.Text("Next action: "),
+					interactive.BindText(html.Strong(html.TextConfig{}, render.Text("Run readiness check")), "guide-wb-cta"),
+				),
+			),
 		),
 	)
 	return ui.Box(ui.BoxConfig{Bounded: true, Outlined: true},
@@ -832,55 +1243,248 @@ func exampleWorkbenchInspector() render.HTML {
 }
 
 func examplePaneHostWorkspace() render.HTML {
+	type releaseItem struct {
+		Name    string
+		Status  string
+		Tone    ui.StatusVariant
+		Meta    string
+		Primary bool
+	}
+	releases := []releaseItem{
+		{
+			Name:    "v2.14.0 · Checkout API",
+			Status:  "Healthy",
+			Tone:    ui.StatusSuccess,
+			Meta:    "us-east-1 · 4m ago · Maya Lin",
+			Primary: true,
+		},
+		{
+			Name:   "v2.13.9 · Billing webhooks",
+			Status: "Canary 25%",
+			Tone:   ui.StatusWarning,
+			Meta:   "eu-west-1 · 18m ago · Devon Park",
+		},
+		{
+			Name:   "v2.13.8 · Search indexer",
+			Status: "Queued",
+			Tone:   ui.StatusNeutral,
+			Meta:   "ap-south-1 · 42m ago · Priya Nair",
+		},
+	}
+
+	rows := make([]render.HTML, 0, len(releases))
+	for _, rel := range releases {
+		variant := ui.ButtonSecondary
+		if rel.Primary {
+			variant = ui.ButtonPrimary
+		}
+		inspectBtn := interactive.OpenPaneOnClick(
+			interactive.SetLocal(
+				ui.Button(ui.ButtonConfig{
+					Label:   "Inspect",
+					Variant: variant,
+					Size:    ui.ButtonSizeSmall,
+				}),
+				"guide-ph-release",
+				rel.Name,
+			),
+			"secondary",
+		)
+		rows = append(rows, ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Surface: true, Outlined: true},
+			ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, Gap: ui.GapSM},
+				ui.Stack(ui.StackConfig{Gap: ui.GapXS, TrimMargins: true},
+					ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter},
+						html.Strong(html.TextConfig{}, render.Text(rel.Name)),
+						ui.StatusBadge(ui.StatusBadgeConfig{
+							Label:   rel.Status,
+							Variant: rel.Tone,
+							Dot:     true,
+						}),
+					),
+					ui.Muted(render.Text(rel.Meta)),
+				),
+				inspectBtn,
+			),
+		))
+	}
+
 	primary := ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
 		ui.Stack(ui.StackConfig{Gap: ui.GapMD, TrimMargins: true},
-			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+			ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, Gap: ui.GapSM},
+				ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter},
+					html.Strong(html.TextConfig{}, render.Text("Releases")),
+					ui.StatusBadge(ui.StatusBadgeConfig{Label: "3 active", Variant: ui.StatusNeutral}),
+				),
 				interactive.OpenPaneOnClick(ui.Button(ui.ButtonConfig{
-					Label:   "Open inspector",
-					Variant: ui.ButtonPrimary,
-				}), "secondary"),
-				interactive.OpenPaneOnClick(ui.Button(ui.ButtonConfig{
-					Label:   "Open activity",
+					Label:   "Activity",
+					Icon:    icons.Activity,
 					Variant: ui.ButtonSecondary,
+					Size:    ui.ButtonSizeSmall,
 				}), "tertiary"),
 			),
-			html.Paragraph(html.TextConfig{}, render.Text("Open either side pane on desktop for a multi-column split, or below 768px for an overlay drawer that traps Tab focus and restores focus on close.")),
+			ui.Stack(ui.StackConfig{Gap: ui.GapSM}, rows...),
 		),
 	)
-	secondary := ui.Stack(ui.StackConfig{Gap: ui.GapSM, TrimMargins: true},
-		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Gap: ui.GapSM},
-			html.Heading(html.HeadingConfig{Level: 3, ID: "guide-pane-inspector-heading"}, render.Text("Inspector")),
+
+	secondary := ui.Stack(ui.StackConfig{Gap: ui.GapMD, TrimMargins: true},
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, Gap: ui.GapSM},
+			ui.Stack(ui.StackConfig{Gap: ui.GapXS, TrimMargins: true},
+				ui.Muted(render.Text("Release inspector")),
+				interactive.BindText(
+					html.Heading(html.HeadingConfig{Level: 3, ID: "guide-pane-inspector-heading"}, render.Text("v2.14.0 · Checkout API")),
+					"guide-ph-release",
+				),
+			),
 			interactive.ClosePaneOnClick(ui.Button(ui.ButtonConfig{
-				Label:   "Close",
-				Variant: ui.ButtonGhost,
+				Label:    "Close inspector",
+				Icon:     icons.X,
+				IconOnly: true,
+				Variant:  ui.ButtonGhost,
+				Size:     ui.ButtonSizeSmall,
 			}), "secondary"),
 		),
-		html.Paragraph(html.TextConfig{}, render.Text("Inspect or edit the selected record without leaving the primary list.")),
-		ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
+		ui.Divider(ui.DividerConfig{}),
+		ui.DetailList(ui.DetailListConfig{
+			Spread: true,
+			Items: []ui.DetailItem{
+				{Label: "Status", Value: ui.StatusBadge(ui.StatusBadgeConfig{Label: "Healthy", Variant: ui.StatusSuccess, Dot: true})},
+				{Label: "Region", Value: render.Text("us-east-1")},
+				{Label: "Commit", Value: html.Code(html.TextConfig{}, render.Text("a4f9c21"))},
+				{Label: "Latency p99", Value: render.Text("42 ms")},
+				{Label: "Error rate", Value: render.Text("0.01%")},
+			},
+		}),
+		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true},
+			ui.Muted(render.Text("All 6 smoke checks passed. Ready to promote to 100% traffic.")),
+		),
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, Gap: ui.GapSM},
 			interactive.SwapPaneOnClick(ui.Button(ui.ButtonConfig{
-				Label:   "Swap to activity",
+				Label:   "Activity",
+				Icon:    icons.Clock,
 				Variant: ui.ButtonSecondary,
+				Size:    ui.ButtonSizeSmall,
 			}), "tertiary"),
-		),
-	)
-	tertiary := ui.Stack(ui.StackConfig{Gap: ui.GapSM, TrimMargins: true},
-		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Gap: ui.GapSM},
-			html.Heading(html.HeadingConfig{Level: 3, ID: "guide-pane-activity-heading"}, render.Text("Activity")),
 			interactive.ClosePaneOnClick(ui.Button(ui.ButtonConfig{
-				Label:   "Close",
-				Variant: ui.ButtonGhost,
-			}), ""),
+				Label:   "Done",
+				Variant: ui.ButtonPrimary,
+				Size:    ui.ButtonSizeSmall,
+			}), "secondary"),
 		),
-		html.Paragraph(html.TextConfig{}, render.Text("ClosePaneOnClick with an empty pane closes the topmost open pane and returns focus to its trigger.")),
 	)
+
+	tertiary := ui.Stack(ui.StackConfig{Gap: ui.GapMD, TrimMargins: true},
+		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, Gap: ui.GapSM},
+			html.Heading(html.HeadingConfig{Level: 3, ID: "guide-pane-activity-heading"}, render.Text("Activity")),
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter},
+				interactive.SwapPaneOnClick(ui.Button(ui.ButtonConfig{
+					Label:   "Inspector",
+					Variant: ui.ButtonGhost,
+					Size:    ui.ButtonSizeSmall,
+				}), "secondary"),
+				interactive.ClosePaneOnClick(ui.Button(ui.ButtonConfig{
+					Label:    "Close activity",
+					Icon:     icons.X,
+					IconOnly: true,
+					Variant:  ui.ButtonGhost,
+					Size:     ui.ButtonSizeSmall,
+				}), ""),
+			),
+		),
+		ui.Divider(ui.DividerConfig{}),
+		ui.Timeline(ui.TimelineConfig{
+			Events: []ui.TimelineEvent{
+				{
+					Title:   "Maya Lin promoted v2.14.0",
+					Meta:    "us-east-1",
+					When:    "4m ago",
+					Variant: ui.TimelineSuccess,
+				},
+				{
+					Title:   "Smoke suite passed (6/6)",
+					Meta:    "Checkout API",
+					When:    "6m ago",
+					Variant: ui.TimelineInfo,
+				},
+				{
+					Title:   "Devon Park paused v2.13.9",
+					Meta:    "Canary 25% · eu-west-1",
+					When:    "18m ago",
+					Variant: ui.TimelineWarn,
+				},
+				{
+					Title: "Priya Nair queued v2.13.8",
+					Meta:  "ap-south-1",
+					When:  "42m ago",
+				},
+			},
+		}),
+	)
+
 	return ui.PaneHost(ui.PaneHostConfig{
 		ID:             "guide-pane-host",
 		Primary:        primary,
 		Secondary:      secondary,
 		Tertiary:       tertiary,
-		SecondaryLabel: "Inspector",
+		SecondaryLabel: "Release inspector",
 		TertiaryLabel:  "Activity",
 	})
+}
+
+func exampleFullscreenInline() render.HTML {
+	return ui.Fullscreen(ui.FullscreenConfig{
+		ID:     "guide-fullscreen-inline",
+		Title:  "Live deployment studio",
+		Padded: true,
+	},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter},
+				html.Strong(html.TextConfig{}, render.Text("Active environment:")),
+				interactive.BindText(ui.StatusBadge(ui.StatusBadgeConfig{Label: "Staging", Variant: ui.StatusInfo}), "guide-fs-env"),
+				ui.Spacer(),
+				interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Staging", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-fs-env", "Staging"),
+				interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Production", Variant: ui.ButtonPrimary, Size: ui.ButtonSizeSmall}), "guide-fs-env", "Production"),
+			),
+			ui.Grid(ui.GridConfig{Min: "12rem", Gap: ui.GapSM},
+				ui.StatCard(ui.StatCardConfig{Label: "Requests / min", Value: "14,820", Trend: "+8%", Direction: ui.TrendUp}),
+				ui.StatCard(ui.StatCardConfig{Label: "Error rate", Value: "0.02%"}),
+				ui.StatCard(ui.StatCardConfig{Label: "p95 latency", Value: "24 ms"}),
+			),
+		),
+	)
+}
+
+func exampleFullscreenTriggerOnly() render.HTML {
+	return ui.Fullscreen(ui.FullscreenConfig{
+		ID:           "guide-fullscreen-launcher",
+		Title:        "Full-screen studio shell",
+		TriggerLabel: "Launch full-screen studio",
+		TriggerOnly:  true,
+	},
+		ui.Workbench(ui.WorkbenchConfig{
+			RailWidth: ui.WorkbenchRailNarrow,
+			Rail: ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+				html.Strong(html.TextConfig{}, render.Text("Studio tools")),
+				ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("Layout grid")),
+				ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("Color tokens")),
+				ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true}, render.Text("Typography scale")),
+			),
+			Pane: ui.Box(ui.BoxConfig{Pad: ui.BoxPadXL},
+				ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+					ui.PageHeader(ui.PageHeaderConfig{
+						Eyebrow:      "Fullscreen shell",
+						Title:        "Edge-to-edge workspace",
+						Subtitle:     "TriggerOnly keeps the inline page compact until you launch the full-viewport overlay.",
+						HeadingLevel: 2,
+						Compact:      true,
+					}),
+					ui.Grid(ui.GridConfig{Min: "14rem", Gap: ui.GapMD},
+						ui.Card(ui.CardConfig{Heading: "Canvas A", Description: "Fills the full viewport width.", Variant: ui.CardOutlined}),
+						ui.Card(ui.CardConfig{Heading: "Canvas B", Description: "Press Escape or Exit fullscreen to return.", Variant: ui.CardOutlined}),
+					),
+				),
+			),
+		}),
+	)
 }
 
 func exampleCodeBlockFramed() render.HTML {
@@ -1055,7 +1659,6 @@ func exampleTerminalBlockCopyable() render.HTML {
 				ID:     "guide-terminal-copy",
 				Target: "guide-terminal-cmd",
 				Label:  "Copy command",
-				Inline: true,
 			}),
 		),
 		ui.TerminalBlock(ui.TerminalBlockConfig{

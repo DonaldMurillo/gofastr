@@ -138,8 +138,11 @@ func comboboxCSS(_ style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
-/* Phones keep text-base so iOS does not zoom into the focused control. */
+/* Phones and touch devices keep text-base so iOS does not zoom into the focused control. */
 @media (max-width: 767.98px) {
+  [data-cui-comp="ui-combobox"] .fui-combobox__input { font-size: var(--text-base, 1rem); }
+}
+@media (pointer: coarse) {
   [data-cui-comp="ui-combobox"] .fui-combobox__input { font-size: var(--text-base, 1rem); }
 }
 [data-cui-comp="ui-combobox"] .fui-combobox__listbox {

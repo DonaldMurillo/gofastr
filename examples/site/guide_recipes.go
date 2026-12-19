@@ -7,6 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/examples/site/headlesspreview"
 	"github.com/DonaldMurillo/gofastr/framework/gallery"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -842,19 +843,17 @@ func exampleSignalAnimateTargets() render.HTML {
 		sig,
 	)
 	targetA := interactive.AnimateOnSignal(
-		html.Div(html.DivConfig{ID: "guide-anim-target-a"},
-			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-				render.Text("Target A toggles class is-open when guide-anim-active is truthy."),
-			),
+		html.Div(html.DivConfig{ID: "guide-anim-target-a", Class: headlesspreview.Style.AnimCard()},
+			html.Strong(html.TextConfig{}, render.Text("Release notes drawer")),
+			html.Paragraph(html.TextConfig{}, render.Text("Elevates and highlights when the signal turns on.")),
 		),
 		sig,
 		"is-open",
 	)
 	targetB := interactive.AnimateOnSignal(
-		html.Div(html.DivConfig{ID: "guide-anim-target-b"},
-			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-				render.Text("Target B toggles class is-highlighted from the same signal; guard transitions with prefers-reduced-motion: reduce."),
-			),
+		html.Div(html.DivConfig{ID: "guide-anim-target-b", Class: headlesspreview.Style.AnimCard()},
+			html.Strong(html.TextConfig{}, render.Text("Linked summary card")),
+			html.Paragraph(html.TextConfig{}, render.Text("Reacts in sync to the same client signal without a network request.")),
 		),
 		sig,
 		"is-highlighted",
@@ -865,7 +864,7 @@ func exampleSignalAnimateTargets() render.HTML {
 			resetBtn,
 			html.Paragraph(html.TextConfig{}, render.Text("Signal: "), stateOut),
 		),
-		ui.Grid(ui.GridConfig{Min: "14rem", Gap: ui.GapMD}, targetA, targetB),
+		headlesspreview.Wrap(html.Div(html.DivConfig{Class: headlesspreview.Style.AnimGrid()}, targetA, targetB)),
 	)
 }
 
@@ -873,7 +872,7 @@ func exampleSignalAnimateSwitch() render.HTML {
 	const sig = "guide-anim-switch"
 	toggle := ui.SignalToggle(ui.SignalToggleConfig{
 		SignalName: sig,
-		Label:      "Toggle animated panel class",
+		Label:      "Highlight preview panel",
 	})
 	stateOut := interactive.BindText(
 		render.Tag("strong", map[string]string{
@@ -884,10 +883,9 @@ func exampleSignalAnimateSwitch() render.HTML {
 		sig,
 	)
 	panel := interactive.AnimateOnSignal(
-		html.Div(html.DivConfig{ID: "guide-anim-switch-panel"},
-			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-				render.Text("SignalToggle flips aria-checked and toggles class is-shown on this container."),
-			),
+		html.Div(html.DivConfig{ID: "guide-anim-switch-panel", Class: headlesspreview.Style.AnimCard()},
+			html.Strong(html.TextConfig{}, render.Text("Deployment preview")),
+			html.Paragraph(html.TextConfig{}, render.Text("Flip the switch above to animate this panel's active state.")),
 		),
 		sig,
 		"is-shown",
@@ -897,40 +895,52 @@ func exampleSignalAnimateSwitch() render.HTML {
 			toggle,
 			html.Paragraph(html.TextConfig{}, render.Text("Active: "), stateOut),
 		),
-		panel,
+		headlesspreview.Wrap(panel),
 	)
 }
 
 func exampleScrollRevealVariants() render.HTML {
 	fadeUp := interactive.Reveal(
 		html.Div(html.DivConfig{ID: "guide-reveal-fade-up"},
-			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-				render.Text("fade-up: translates up 24px as opacity reaches 1."),
-			),
+			ui.Card(ui.CardConfig{
+				Heading:      "Fade up",
+				HeadingLevel: 4,
+				Description:  "Subtle vertical lift as the card enters the viewport.",
+				Variant:      ui.CardOutlined,
+			}),
 		),
 		"fade-up",
 	)
 	fadeIn := interactive.Reveal(
 		html.Div(html.DivConfig{ID: "guide-reveal-fade-in"},
-			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-				render.Text("fade-in: opacity transition without translation."),
-			),
+			ui.Card(ui.CardConfig{
+				Heading:      "Fade in",
+				HeadingLevel: 4,
+				Description:  "Pure opacity reveal without positional movement.",
+				Variant:      ui.CardOutlined,
+			}),
 		),
 		"fade-in",
 	)
 	slideLeft := interactive.Reveal(
 		html.Div(html.DivConfig{ID: "guide-reveal-slide-left"},
-			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-				render.Text("slide-left: translates from +24px on the X axis."),
-			),
+			ui.Card(ui.CardConfig{
+				Heading:      "Slide left",
+				HeadingLevel: 4,
+				Description:  "Glides in from the trailing edge once visible.",
+				Variant:      ui.CardOutlined,
+			}),
 		),
 		"slide-left",
 	)
 	slideRight := interactive.Reveal(
 		html.Div(html.DivConfig{ID: "guide-reveal-slide-right"},
-			ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
-				render.Text("slide-right: translates from -24px on the X axis."),
-			),
+			ui.Card(ui.CardConfig{
+				Heading:      "Slide right",
+				HeadingLevel: 4,
+				Description:  "Glides in from the leading edge once visible.",
+				Variant:      ui.CardOutlined,
+			}),
 		),
 		"slide-right",
 	)
@@ -940,8 +950,8 @@ func exampleScrollRevealVariants() render.HTML {
 func exampleScrollRevealResilience() render.HTML {
 	card := ui.Card(ui.CardConfig{
 		ID:          "guide-reveal-resilient-card",
-		Heading:     "Visible without script and under reduced motion",
-		Description: "SSR renders data-cui-reveal at opacity 1; without JS .cui-hidden is never added, and prefers-reduced-motion: reduce disables both hidden opacity and transitions.",
+		Heading:     "Accessible by default",
+		Description: "Stays visible without JavaScript and disables motion automatically when Reduced Motion is enabled.",
 		Variant:     ui.CardOutlined,
 	})
 	return interactive.Reveal(html.Div(html.DivConfig{ID: "guide-reveal-resilient"}, card), "fade-in")

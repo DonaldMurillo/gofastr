@@ -24,7 +24,7 @@ var componentGroups = []componentGroup{
 	newComponentGroup("forms", "Forms and uploads", "upload-cloud",
 		"form formfield formsection formframe validationsummary conditionalfield formrepeater repeater fileupload dropzone stepwizard progresssteps"),
 	newComponentGroup("layout", "Layout and structure", "layout",
-		"container stack cluster grid center box divider aspectratio sticky card pageheader listdetail workbench panehost"),
+		"container stack cluster grid resizable center box divider aspectratio sticky card pageheader listdetail workbench panehost fullscreen"),
 	newComponentGroup("navigation", "Navigation", "compass",
 		"breadcrumbs tabs tabnav segmentedlinks sidebar sidebardrawertrigger sidebarbrand section-menu toc anchoredrail steprail backtotop skiplink tree languagemenu"),
 	newComponentGroup("data", "Search and tables", "search",

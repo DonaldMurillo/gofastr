@@ -122,9 +122,14 @@
     NS._closeInterceptWidgets?.(t.el);
     t.el._cuiGen = (t.el._cuiGen || 0) + 1;
     t.el.innerHTML = NS._html?.(res.html) ?? res.html;
+    const h = document.createElement('div');
+    h.setAttribute('data-cui-drag-handle', 'true');
+    h.setAttribute('aria-hidden', 'true');
+    t.el.prepend(h);
     // The pane's page signals, as an in-page navigation seeds them.
     NS._mergeSeed?.(t.el);
     t.el.setAttribute('data-cui-intercept-as', res.as);
+    t.el.setAttribute('data-cui-drag-dismiss', 'true');
     NS.scanAndLoadCSS?.(t.el);
     t.stale = false;
   }
@@ -161,7 +166,7 @@
 
   function focusFirst(el) {
     const first = NS._firstStop(el);
-    const target = first || el.firstElementChild;
+    const target = first || el.querySelector(':scope > :not([data-cui-drag-handle])') || el.firstElementChild;
     if (!target) return;
     if (!first) target.setAttribute('tabindex', '-1');
     refocus(target);
@@ -632,20 +637,11 @@
   // underneath or the inert layers. Capture phase, like the widget
   // focus module's trap; a modal widget opened inside the layer keeps
   // its own trap, so defer to it.
+  NS.loadModule?.('overlay');
+
   document.addEventListener('keydown', (e) => {
     if (!layers.length || e.key !== 'Tab' || modalOwnsKeys()) return;
-    const items = [...top().el.querySelectorAll(NS._focusSel || 'a[href],button:not([disabled])')].filter(NS._isTabStop);
-    if (!items.length) { e.preventDefault(); return; }
-    const first = items[0], last = items.at(-1);
-    const active = document.activeElement;
-    if (!items.includes(active)) {
-      const next = top().el.contains(active) && (e.shiftKey
-        ? items.findLast(el => el.compareDocumentPosition(active) & 4)
-        : items.find(el => el.compareDocumentPosition(active) & 2));
-      e.preventDefault(); (next || (e.shiftKey ? last : first)).focus();
-    } else if (active === (e.shiftKey ? first : last)) {
-      e.preventDefault(); (e.shiftKey ? last : first).focus();
-    }
+    NS._overlay?.trapTab(e, top().el);
   }, true);
 
   document.addEventListener('click', (e) => {
@@ -657,6 +653,8 @@
       closeTopDirect();
     }
   });
+
+  NS._closeInterceptTop = () => closeTopDirect();
 
   (NS.loadedModules ||= {}).intercept = true;
 })();

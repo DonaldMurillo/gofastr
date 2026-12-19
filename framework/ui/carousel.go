@@ -361,6 +361,14 @@ func carouselCSS(_ style.Theme) string {
   font: inherit;
   font-size: 0;
 }
+@media (pointer: coarse) {
+  [data-cui-comp="ui-carousel"] .fui-carousel__dots { gap: 0; }
+  [data-cui-comp="ui-carousel"] .fui-carousel__dot,
+  [data-cui-comp="ui-carousel"] .fui-carousel__pause {
+    inline-size: var(--spacing-touch-target, 44px);
+    block-size: var(--spacing-touch-target, 44px);
+  }
+}
 [data-cui-comp="ui-carousel"] .fui-carousel__pause:hover { color: var(--color-text, #09090B); }
 [data-cui-comp="ui-carousel"] .fui-carousel__pause:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
