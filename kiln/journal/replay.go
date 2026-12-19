@@ -257,11 +257,14 @@ func applyAddEntity(s *Session, e Entry) error {
 	if err := e.Decode(&p); err != nil {
 		return err
 	}
-	if err := validateWorldEntity("add_entity", p.Entity); err != nil {
-		return err
+	if p.Entity == nil {
+		return fmt.Errorf("add_entity: nil entity")
 	}
 	if p.Entity.Name == "" {
 		return fmt.Errorf("add_entity: entity has empty name")
+	}
+	if err := validateWorldEntity("add_entity", p.Entity); err != nil {
+		return err
 	}
 	w := s.World
 	if _, exists := w.Entities[p.Entity.Name]; exists {

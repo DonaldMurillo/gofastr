@@ -79,6 +79,21 @@ invariants:
       - test: core-ui/style.TestRegisterThemeOverrideDoesNotHash
       - test: core-ui/style.TestAllThemeOverridesCSSDeterministic
       - test: core-ui/style.TestRegisterThemeOverrideIdempotent
+  - id: motion-uses-theme-duration-and-easing-tokens
+    rule: Component CSS reads animation durations and easings from Theme.Durations and Theme.Easings via var(--duration-*) and var(--easing-*) tokens rather than hard-coding literal transition timings or easing curves.
+    enforced_by:
+      - contract: GOFASTR1807
+    judge: Does this change hard-code literal transition or animation durations or easing curves in component CSS instead of reading var(--duration-*) and var(--easing-*) theme tokens?
+  - id: components-emit-var-references-only
+    rule: Style resolution and utility CSS emit var(--*) CSS custom property references rather than build-time literal substitutions so section-level .cui-theme-<hash> overrides cascade cleanly, and CSSCustomPropertiesOf walks embedded style.Theme structs and app extension fields into one :root block.
+    enforced_by:
+      - test: core-ui/style.TestResolveAllEmitsVarRefs
+      - test: core-ui/style.TestUtilityCSSEmitsVarRefs
+      - test: core-ui/style.TestCSSCustomPropertiesOfEmbeddedTheme
+  - id: component-options-compiler-registers-before-emit
+    rule: RegisterComponentOptionsCompiler must run before the first Theme.CSSCustomProperties or ThemeOverrideCSS call freezes compiler registration (even when no compiler is registered), while RegisterThemeOverride snapshots without freezing and ThemeRef.Hash and Class remain safe before registration.
+    enforced_by:
+      - test: core-ui/style.TestComponentOptionsCompilerRegistrationRules
 decisions:
   - id: hash-without-the-compiler
     date: 2026-11-20
@@ -88,3 +103,10 @@ decisions:
       - option: Hash the compiled custom properties.
         why: The compiled block exists only once framework/ui registers its compiler, so a theme would hash differently by which layers a binary links, and a hash taken during init could freeze the hook.
     upholds: [theme-hash-is-identity]
+  - id: direct-mutation-no-merge-themes
+    date: 2026-12-19
+    status: accepted
+    decision: Apps override themes by mutating fields on style.DefaultTheme() directly or via theme.Default(theme.Overrides{...}) rather than through a MergeThemes helper.
+    rejected:
+      - option: Ship a reflective MergeThemes(base, patch) helper.
+        why: Zero values in Go structs are ambiguous with intentional clears, whereas direct field mutation and explicit theme.Overrides keep every token change visible and type-checked.

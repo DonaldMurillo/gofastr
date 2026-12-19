@@ -266,6 +266,11 @@ invariants:
     rule: Safe GET and HEAD data-cui-rpc dispatches omit X-CSRF-Token while unsafe write methods attach the page meta token.
     enforced_by:
       - test: core-ui/runtime.TestSafeRPCOmitsCSRFHeader
+  - id: state-changing-runtime-fetches-forward-csrf
+    rule: Every state-changing fetch from a runtime or behaviour module reads document.querySelector('meta[name="csrf-token"]') per fetch and forwards it in the X-CSRF-Token request header (while safe GET/HEAD dispatches omit it).
+    enforced_by:
+      - test: core-ui/runtime.TestSafeRPCOmitsCSRFHeader
+    judge: Does this change add or modify a state-changing fetch in a runtime or behaviour module without reading meta[name="csrf-token"] and sending X-CSRF-Token?
   - id: plain-form-redirect-stays-same-origin
     rule: The plain-form submit bridge refuses a cross-origin response URL instead of passing it to location.assign.
     enforced_by:

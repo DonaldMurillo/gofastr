@@ -76,7 +76,7 @@ func TestFlatChainDepthRejected(t *testing.T) {
 		"binary_within_bytes": "1" + strings.Repeat("+1", 6000),
 	} {
 		if _, err := expr.Compile(src); err == nil {
-			t.Errorf("%s chain of %d compiled; eval would recurse that deep", name, n)
+			t.Errorf("%s chain (%d bytes) compiled; eval would recurse too deep", name, len(src))
 		}
 	}
 }
