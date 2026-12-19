@@ -9,6 +9,9 @@ import {
   computePostFCPTBT,
   verifyCatalogPostArchiveState,
   selectReportStacks,
+  isIgnorableBenchmarkUrl,
+  classifyNavRequestPhase,
+  summarizeStepRequests,
 } from "./harness-checks.mjs";
 import * as bareNextValidation from "../../apps/nextjs/src/lib/validation.ts";
 import * as fullNextValidation from "../../full-ui/apps/nextjs/src/lib/validation.ts";
@@ -392,5 +395,37 @@ test("selectReportStacks honors run manifest stacks and excludes stale unmention
   assert.deepEqual(
     selectReportStacks({ git_sha: "old1234" }, allowed, (s) => s === "gofastr" || s === "htmx"),
     ["gofastr", "htmx"]
+  );
+});
+
+test("isIgnorableBenchmarkUrl excludes data:/blob: URIs and bench/SSE telemetry endpoints", () => {
+  assert.equal(isIgnorableBenchmarkUrl("data:image/svg+xml,%3Csvg/%3E"), true);
+  assert.equal(isIgnorableBenchmarkUrl("blob:http://127.0.0.1:18080/abc"), true);
+  assert.equal(isIgnorableBenchmarkUrl("http://127.0.0.1:18080/__bench/reset"), true);
+  assert.equal(isIgnorableBenchmarkUrl("http://127.0.0.1:18080/__gofastr/sse?s=1"), true);
+  assert.equal(isIgnorableBenchmarkUrl("http://127.0.0.1:18080/catalog"), false);
+  assert.equal(isIgnorableBenchmarkUrl("http://127.0.0.1:18080/__gofastr/comp/ui-data-table.css"), false);
+});
+
+test("summarizeStepRequests classifies requests by painted and behaviours milestones", () => {
+  const log = [
+    { url: "/catalog", kind: "html", start_ms: 2, end_ms: 180 },
+    { url: "/__gofastr/comp/ui-data-table.css", kind: "css", start_ms: 182, end_ms: 340 },
+    { url: "/__gofastr/runtime/rpc.js", kind: "js", start_ms: 355, end_ms: 520 },
+    { url: "/__gofastr/widgets?page=%2Fcatalog", kind: "other", start_ms: 600, end_ms: 750 },
+  ];
+  const summary = summarizeStepRequests(log, 350, 540);
+  assert.deepEqual(summary, {
+    before_paint_reqs: 2,
+    before_behaviours_reqs: 1,
+    after_behaviours_reqs: 1,
+    html_reqs: 1,
+    css_reqs: 1,
+    js_reqs: 1,
+    other_reqs: 1,
+  });
+  assert.deepEqual(
+    log.map((r) => r.phase),
+    ["before_paint", "before_paint", "before_behaviours", "after_behaviours"]
   );
 });

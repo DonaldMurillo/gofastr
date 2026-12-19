@@ -37,6 +37,7 @@ All benchmark tables in Sections 3, 4, and 5 come verbatim from the committed re
 | **Suite 1: Barebones** | 3-stack baseline (`gofastr`, `htmx`, `nextjs`) — pre-optimization | 2026-12-11 | `6e6dc10b8`\* | [`REPORT.md`](results/2026-12-11-docker-1vcpu-1gib/REPORT.md) | [`results/2026-12-11-docker-1vcpu-1gib/`](results/2026-12-11-docker-1vcpu-1gib/) | [`run.ps1`](run.ps1) / [`run.sh`](run.sh) |
 | **Suite 2: Full-UI** | 4-stack baseline (`gofastr`, `htmx`, `nextjs`, `astro`) — pre-optimization | 2026-12-11 | `6e6dc10b8`\* | [`REPORT.md`](full-ui/results/2026-12-11-docker-1vcpu-1gib/REPORT.md) | [`full-ui/results/2026-12-11-docker-1vcpu-1gib/`](full-ui/results/2026-12-11-docker-1vcpu-1gib/) | [`full-ui/run.ps1`](full-ui/run.ps1) / [`full-ui/run.sh`](full-ui/run.sh) |
 | **Suite 2: Full-UI** | Post-optimization `gofastr` (`render.Node` single-buffer streaming) | 2026-12-12 | `c23c175a0`\* | [`REPORT.md`](full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md) | [`full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/`](full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/) | [`full-ui/run.ps1`](full-ui/run.ps1) |
+| **Suite 2: Full-UI** | 4-stack post-nav optimization + visual parity (with painted / behaviours / quiet phase splits, Docker `arm64`) | 2026-12-19 | `fedcc1d0a`\* | [Section 3.4](#34-post-navigation-optimization--visual-parity-2026-12-19-docker-arm64) | [`full-ui/results/2026-12-19-docker-1vcpu-1gib/`](full-ui/results/2026-12-19-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
 | **Suite 3: DB + Markdown SSR** | 4-stack FieldNotes (`gofastr`, `htmx`, `nextjs`, `astro`) — SQLite WAL + live GFM Markdown | 2026-12-12 | `58b58b3a2`\* | [`REPORT.md`](db-ssr/results/2026-12-12-docker-1vcpu-1gib/REPORT.md) | [`db-ssr/results/2026-12-12-docker-1vcpu-1gib/`](db-ssr/results/2026-12-12-docker-1vcpu-1gib/) | [`db-ssr/run.ps1`](db-ssr/run.ps1) |
 
 *\*Transparency note on recorded `HEAD` provenance:* Each capture's `env.json` / `REPORT.md` stamps `git rev-parse --short HEAD` at the moment the benchmark ran, while the corresponding benchmark suite or optimization work was still uncommitted in the working tree before being committed later on this branch:
@@ -84,6 +85,17 @@ This is the clearest apples-to-apples view because all four stacks ship the same
 | `interactive_settings` (`POST`) | 17,910.0 req/s | **10,153.3 req/s** (`0.61 ms` p50) | 19,466.4 req/s | 2,552.9 req/s | 675.8 req/s | **4.0×** Astro / **15.0×** Next.js |
 
 > **Allocation highlight:** On the heavy 20-row `ssr_catalog_filter` route, GoFastr (`render.Node`) dropped from `3.42 MiB / 17,300 mallocs` per request down to **`321.1 KiB / 1,723 mallocs`** — **fewer heap allocations per request than hand-written Go `html/template` + HTMX (`2,483 mallocs`)**, while reaching **51.5%** of bare `html/template` RPS with full design-system markup, security headers + SHA-256 CSP hashes, timeout/session middleware, and first-paint CSS pruning still enabled.
+
+### 3.4 Post-Navigation Optimization & Visual Parity (`2026-12-19`, Docker `arm64`)
+
+Following `#1118` (inline navigation CSS via `X-Gofastr-CSS` + Constructable Stylesheets, cached `/favicon.ico` 204, skipped global-widget re-fetch, parallel JS dependency preload, and pixel-matched visual parity across all four stacks; raw JSON in [`full-ui/results/2026-12-19-docker-1vcpu-1gib/`](full-ui/results/2026-12-19-docker-1vcpu-1gib/)):
+
+| Stack | Direct npm deps | Handwritten App LOC | 4G FCP | `/` → `/catalog` (4G Painted / Behaviours / Quiet) | `/catalog` → `/items/{id}` (4G) | `→ /settings` (4G) | 4G Nav Total | Journey Total |
+|---|---:|---:|---:|---|---|---|---:|---:|
+| **GoFastr** | **0** | 1,328 | **260 ms** | 467 / 704 / 832 ms (`8r`, 0 CSS) | **240 / 441 / 574 ms** (`5r`, 0 CSS) | **228 / 229 / 362 ms** (`2r`, 0 CSS) | **1,769 ms** | 150.3 KiB (`45r`) |
+| **HTMX + Alpine + TW4** | 5 | 1,271 | 388 ms | 204 / 206 / 341 ms (`1r`, 0 CSS) | 216 / 217 / 347 ms (`1r`, 0 CSS) | 197 / 197 / 332 ms (`1r`, 0 CSS) | 1,016 ms | 64.0 KiB (`17r`) |
+| **Astro 7 + React Islands** | 17 | 1,492 | 384 ms | 251 / 399 / 527 ms (`3r`, 0 CSS) | 313 / 506 / 636 ms (`3r`, 0 CSS) | 210 / 372 / 509 ms (`3r`, 0 CSS) | 1,678 ms | 146.8 KiB (`24r`) |
+| **Next.js 15 + Radix + TW4** | 15 | 1,459 | 396 ms | 389 / 389 / 1,020 ms (`15r`, 0 CSS) | 558 / 558 / 850 ms (`5r`, 0 CSS) | 557 / 558 / 692 ms (`3r`, 0 CSS) | 2,561 ms | 230.6 KiB (`71r`) |
 
 ---
 

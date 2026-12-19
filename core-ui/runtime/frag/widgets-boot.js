@@ -21,7 +21,7 @@
   // is assigned further down) can settle it. Stash on the IIFE-local
   // bag below; the namespace assignment at __gofastr = { … } would
   // otherwise wipe direct assignments here.
-  let _wcr;
+  let _wcr, _wg;
   const _wready = new Promise((resolve) => { _wcr = resolve; });
   // gofastr:widgets-synced: one page's catalog fetch settled, its
   // widgets mounted and its deep links synced, or nothing to do.
@@ -36,7 +36,11 @@
   _fetch(_lp('/__gofastr/widgets') + '?page=' + encodeURIComponent(_unlocalize(_bootPath)),
         { headers: { 'X-Gofastr-Widget-Discovery': '1' } })
     // A followed 3xx is another URL's list: no catalog.
-    .then((r) => (r.ok && !r.redirected ? r.json() : null))
+    .then((r) => {
+      if (!r.ok || r.redirected) return null;
+      _wg = r.headers.get('X-Gofastr-Widgets-Global') === '1';
+      return r.json();
+    })
     .then(async (list) => {
       // No catalog, an empty one, or a widgets module that failed to
       // load: settle readiness and stop. The catalog is stored before
@@ -171,6 +175,13 @@
   window.addEventListener('gofastr:navigate', (e) => {
     // detail.path carries the query; the catalog and the event name the page.
     const path = ((e && e.detail && e.detail.path) || location.pathname).split('?')[0];
+    if (_wg) {
+      const G = window.__gofastr;
+      Promise.resolve(G?._widgetCatalog && G._catalogPass && G._catalogPass(Object.values(G._widgetCatalog)))
+        .catch(() => {})
+        .then(() => _wsynced(path));
+      return;
+    }
     _fetch(_lp('/__gofastr/widgets') + '?page=' + encodeURIComponent(_unlocalize(path)),
           { headers: { 'X-Gofastr-Widget-Discovery': '1' } })
       .then((r) => (r.ok && !r.redirected ? r.json() : null))

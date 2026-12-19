@@ -310,13 +310,16 @@
   // island listbox for its swaps. A static list whose input already has
   // focus opens: a widget that focuses its input on open (the command
   // palette) does so before this module binds, so the focusin that
-  // would open the list never reaches it.
+  // would open the list never reaches it. Replay input if the user
+  // already typed while the module was loading.
   function scan(root) {
     const list = root.matches?.(LIST) ? [root] : root.querySelectorAll(LIST);
     for (const lb of list) {
-      if (lb.hasAttribute('data-hui-combobox-static')) announce(lb);
-      else { watchIsland(lb); if (options(lb).length) announce(lb); }
       const input = inputOf(lb);
+      if (lb.hasAttribute('data-hui-combobox-static')) {
+        if (input?.value.trim()) { input.dispatchEvent(new Event('input', { bubbles: true })); continue; }
+        announce(lb);
+      } else { watchIsland(lb); if (options(lb).length) announce(lb); }
       if (input && !dismissed.has(input) && doc.activeElement === input && (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild))) setPanel(input, lb, 1);
     }
   }

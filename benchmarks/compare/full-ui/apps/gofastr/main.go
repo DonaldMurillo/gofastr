@@ -36,7 +36,46 @@ func main() {
 	store := NewStore()
 
 	pages := uiapp.NewApp("PulseBench")
-	pages.WithTheme(theme.Default(theme.Overrides{}))
+	pages.WithTheme(theme.Default(theme.Overrides{
+		Background:   "#ffffff",
+		Surface:      "#ffffff",
+		SurfaceSoft:  "#f8fafc",
+		Border:       "#e2e8f0",
+		BorderStrong: "#cbd5e1",
+		Text:         "#0f172a",
+		TextMuted:    "#475569",
+		TextSubtle:   "#64748b",
+		Primary:      "#0f766e",
+		PrimaryFg:    "#ffffff",
+		Accent:       "#0f766e",
+		Success:      "#059669",
+		Warning:      "#d97706",
+		Danger:       "#dc2626",
+		DangerFg:     "#ffffff",
+		Info:         "#0284c7",
+		RadiusSm:     6,
+		RadiusMd:     8,
+		RadiusLg:     12,
+		Components:   theme.ComponentOptions{Density: theme.Compact},
+		Dark: &theme.Overrides{
+			Background:   "#020617",
+			Surface:      "#0f172a",
+			SurfaceSoft:  "#1e293b",
+			Border:       "#1e293b",
+			BorderStrong: "#334155",
+			Text:         "#f1f5f9",
+			TextMuted:    "#94a3b8",
+			TextSubtle:   "#64748b",
+			Primary:      "#14b8a6",
+			PrimaryFg:    "#042f2e",
+			Accent:       "#2dd4bf",
+			Success:      "#10b981",
+			Warning:      "#f59e0b",
+			Danger:       "#dc2626",
+			DangerFg:     "#ffffff",
+			Info:         "#38bdf8",
+		},
+	}).Extend(Tokens))
 
 	// Global command palette wired into the shell header (Ctrl+K / Meta+K).
 	paletteItems := store.PaletteCommands()
@@ -65,11 +104,12 @@ func main() {
 
 	shell := uiapp.NewNodeLayout("shell", uiapp.LayoutSpec{
 		Areas: []uiapp.AreaSpec{{Name: "crumbs"}},
+		Style: Style,
 	}, func(ctx context.Context, l *uiapp.LayoutTree) render.Node {
 		return html.DivNode(html.DivConfig{ExtraAttrs: html.Attrs{"data-bench-shell": "main"}},
 			renderHeaderNode(ctx, paletteTrigger),
-			ui.ContainerNode(ui.ContainerConfig{},
-				ui.StackNode(ui.StackConfig{Gap: "md"},
+			html.DivNode(html.DivConfig{Class: Style.ShellCol() + " " + Style.Body()},
+				ui.StackNode(ui.StackConfig{Gap: "lg"},
 					l.RouteAreaNode("crumbs", func(ctx context.Context, m uiapp.Match) render.Node {
 						return renderBreadcrumbs(ctx, store, m)
 					}),
@@ -309,28 +349,24 @@ func writeValidationErrorStatus(w http.ResponseWriter, status int, fields map[st
 }
 
 func renderHeaderNode(ctx context.Context, paletteTrigger render.HTML) render.Node {
-	return html.HeaderNode(html.HeaderConfig{ExtraAttrs: html.Attrs{"data-bench-header": "1"}},
-		ui.ContainerNode(ui.ContainerConfig{},
-			ui.ClusterNode(ui.ClusterConfig{Gap: "md", Justify: "between", Align: "center"},
-				ui.ClusterNode(ui.ClusterConfig{Gap: "md", Align: "center"},
-					html.LinkNode(html.LinkConfig{Href: "/", Text: "PulseBench"}),
-					render.El("nav", html.Attrs{"aria-label": "Primary", "data-bench-nav": "1"},
-						ui.ClusterNode(ui.ClusterConfig{Gap: "md"},
-							html.LinkNode(html.LinkConfig{Href: "/", Text: "Overview"}),
-							html.LinkNode(html.LinkConfig{Href: "/catalog", Text: "Catalog"}),
-							html.LinkNode(html.LinkConfig{Href: "/items/1", Text: "Featured Item"}),
-							html.LinkNode(html.LinkConfig{Href: "/settings", Text: "Settings"}),
-						),
-					),
+	return html.HeaderNode(html.HeaderConfig{Class: Style.Header(), ExtraAttrs: html.Attrs{"data-bench-header": "1"}},
+		html.DivNode(html.DivConfig{Class: Style.ShellCol() + " " + Style.HeaderRow()},
+			html.DivNode(html.DivConfig{Class: Style.HeaderLeft()},
+				html.LinkNode(html.LinkConfig{Href: "/", Text: "PulseBench", Class: Style.Brand()}),
+				render.El("nav", html.Attrs{"aria-label": "Primary", "data-bench-nav": "1", "class": Style.Nav()},
+					html.LinkNode(html.LinkConfig{Href: "/", Text: "Overview"}),
+					html.LinkNode(html.LinkConfig{Href: "/catalog", Text: "Catalog"}),
+					html.LinkNode(html.LinkConfig{Href: "/items/1", Text: "Featured Item"}),
+					html.LinkNode(html.LinkConfig{Href: "/settings", Text: "Settings"}),
 				),
-				ui.ClusterNode(ui.ClusterConfig{Gap: "sm", Align: "center"},
-					html.SpanNode(html.TextConfig{ExtraAttrs: html.Attrs{"data-bench-cmd-trigger": "1"}}, paletteTrigger),
-					ui.ThemeToggle(ui.ThemeToggleConfig{
-						Ctx:        ctx,
-						Variant:    ui.ThemeToggleIcon,
-						ExtraAttrs: html.Attrs{"data-bench-theme-toggle": "1"},
-					}),
-				),
+			),
+			html.DivNode(html.DivConfig{Class: Style.HeaderRight()},
+				html.SpanNode(html.TextConfig{ExtraAttrs: html.Attrs{"data-bench-cmd-trigger": "1"}}, paletteTrigger),
+				ui.ThemeToggle(ui.ThemeToggleConfig{
+					Ctx:        ctx,
+					Variant:    ui.ThemeToggleLabel,
+					ExtraAttrs: html.Attrs{"data-bench-theme-toggle": "1"},
+				}),
 			),
 		),
 	)
@@ -373,26 +409,31 @@ type overviewScreen struct {
 
 func (s *overviewScreen) RenderNode(ctx context.Context) render.Node {
 	st := s.store.Stats()
-	return ui.StackNode(ui.StackConfig{Gap: "lg"},
-		ui.HeroNode(ui.HeroNodeConfig{
-			Eyebrow:  "PulseBench Full-UI",
-			Title:    "PulseBench Operations",
-			Subtitle: "Apples-to-apples rich UI benchmark comparing design systems, modals, command palettes, charts, keyboard a11y, and runtime tree-shaking under 1 vCPU / 1 GiB.",
-			Actions: []render.Node{
+	statCell := func(label, value string) render.Node {
+		return html.DivNode(html.DivConfig{},
+			html.DivNode(html.DivConfig{Class: Style.StatLabel()}, render.TextNode(label)),
+			html.DivNode(html.DivConfig{Class: Style.StatValue()}, render.TextNode(value)),
+		)
+	}
+	return ui.StackNode(ui.StackConfig{Gap: "xl"},
+		render.El("section", html.Attrs{"class": Style.HeroCard(), "aria-label": "PulseBench Operations"},
+			html.SpanNode(html.TextConfig{Class: Style.Eyebrow()}, render.TextNode("PulseBench Full-UI")),
+			html.HeadingNode(html.HeadingConfig{Level: 1, Class: Style.HeroTitle()}, "PulseBench Operations"),
+			html.ParagraphNode(html.TextConfig{Class: Style.HeroSub()},
+				render.TextNode("Apples-to-apples rich UI benchmark comparing design systems, modals, command palettes, charts, keyboard a11y, and runtime tree-shaking under 1 vCPU / 1 GiB."),
+			),
+			ui.ClusterNode(ui.ClusterConfig{Gap: "md", Class: Style.HeroActions()},
 				ui.LinkButton(ui.LinkButtonConfig{Label: "Browse Catalog", Href: "/catalog", Variant: ui.ButtonPrimary}),
 				ui.LinkButton(ui.LinkButtonConfig{Label: "Workspace Settings", Href: "/settings", Variant: ui.ButtonSecondary}),
-			},
-		}),
-		ui.StatStripNode(ui.StatStripNodeConfig{
-			Label: "Fleet summary",
-			Cells: []render.Node{
-				ui.StatCardNode(ui.StatCardConfig{Label: "Active Services", Value: strconv.Itoa(st.Total), Plain: true}),
-				ui.StatCardNode(ui.StatCardConfig{Label: "Healthy", Value: strconv.Itoa(st.Healthy), Plain: true}),
-				ui.StatCardNode(ui.StatCardConfig{Label: "Favorited", Value: strconv.Itoa(st.Favorited), Plain: true}),
-				ui.StatCardNode(ui.StatCardConfig{Label: "Avg Latency", Value: strconv.Itoa(st.AvgLatency) + " ms", Plain: true}),
-			},
-		}),
-		ui.GridNode(ui.GridConfig{Gap: "md"},
+			),
+		),
+		render.El("section", html.Attrs{"class": Style.StatsGrid(), "aria-label": "Fleet summary"},
+			statCell("Active Services", strconv.Itoa(st.Total)),
+			statCell("Healthy", strconv.Itoa(st.Healthy)),
+			statCell("Favorited", strconv.Itoa(st.Favorited)),
+			statCell("Avg Latency", strconv.Itoa(st.AvgLatency)+" ms"),
+		),
+		ui.GridNode(ui.GridConfig{Gap: "lg"},
 			ui.CardNode(ui.CardNodeConfig{Heading: "Cluster Health", Description: "Live status summary across regions."},
 				ui.ClusterNode(ui.ClusterConfig{Gap: "sm"},
 					ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: strconv.Itoa(st.Healthy) + " healthy", Variant: ui.StatusSuccess, Dot: true}),
@@ -482,13 +523,14 @@ func (s *catalogScreen) RenderNode(ctx context.Context) render.Node {
 				html.LinkNode(html.LinkConfig{
 					Href:       "/items/" + idStr,
 					Text:       it.Name,
+					Class:      Style.ItemLink(),
 					ExtraAttrs: html.Attrs{"data-bench-item-link": idStr},
 				}),
 				render.TextNode(it.Category),
 				render.TextNode(it.Region),
 				ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: it.Status, Variant: statusVariant(it.Status), Dot: true}),
 				render.Group(render.IntNode(it.LatencyMs), render.TextNode(" ms")),
-				ui.ClusterNode(ui.ClusterConfig{Gap: "xs"},
+				ui.ClusterNode(ui.ClusterConfig{Gap: "xs", NoWrap: true},
 					ui.ToggleActionNode(ui.ToggleActionConfig{
 						Ctx:              ctx,
 						Endpoint:         "/api/items/" + idStr + "/favorite",
@@ -521,36 +563,38 @@ func (s *catalogScreen) RenderNode(ctx context.Context) render.Node {
 		endIdx = startIdx + len(items) - 1
 	}
 
-	return ui.StackNode(ui.StackConfig{Gap: "md"},
-		html.HeadingNode(html.HeadingConfig{Level: 1}, "Service Catalog"),
-		ui.FilterToolbar(ui.FilterToolbarConfig{
-			Ctx:              ctx,
-			Action:           "/catalog",
-			ClientNavigation: true,
-			ApplyLabel:       "Apply Filters",
-			HideReset:        true,
-			Search: &ui.FilterSearch{
-				Name:        "q",
-				Label:       "Search",
-				Value:       search,
-				Placeholder: "Filter by name, category, or region",
-			},
-			Facets: []ui.Facet{
-				{
-					Name:     "category",
-					Label:    "Category",
-					Value:    category,
-					AllLabel: "All categories",
-					Options: []ui.FacetOption{
-						{Value: "compute", Label: "Compute"},
-						{Value: "storage", Label: "Storage"},
-						{Value: "network", Label: "Network"},
-						{Value: "security", Label: "Security"},
+	return html.DivNode(html.DivConfig{Class: Style.SectionStack()},
+		html.HeadingNode(html.HeadingConfig{Level: 1, Class: Style.PageTitle()}, "Service Catalog"),
+		html.DivNode(html.DivConfig{Class: Style.FilterBox()},
+			ui.FilterToolbar(ui.FilterToolbarConfig{
+				Ctx:              ctx,
+				Action:           "/catalog",
+				ClientNavigation: true,
+				ApplyLabel:       "Apply Filters",
+				HideReset:        true,
+				Search: &ui.FilterSearch{
+					Name:        "q",
+					Label:       "Search",
+					Value:       search,
+					Placeholder: "Filter by name, category, or region",
+				},
+				Facets: []ui.Facet{
+					{
+						Name:     "category",
+						Label:    "Category",
+						Value:    category,
+						AllLabel: "All categories",
+						Options: []ui.FacetOption{
+							{Value: "compute", Label: "Compute"},
+							{Value: "storage", Label: "Storage"},
+							{Value: "network", Label: "Network"},
+							{Value: "security", Label: "Security"},
+						},
 					},
 				},
-			},
-			ExtraAttrs: html.Attrs{"data-bench-filter-form": "1"},
-		}),
+				ExtraAttrs: html.Attrs{"data-bench-filter-form": "1"},
+			}),
+		),
 		ui.DataTableNode(ui.DataTableNodeConfig{
 			Ctx:     ctx,
 			Caption: "Registered services",
@@ -603,48 +647,51 @@ func (s *itemDetailScreen) RenderNode(ctx context.Context) render.Node {
 	idStr := strconv.Itoa(it.ID)
 	labels := []string{"00h", "02h", "04h", "06h", "08h", "10h", "12h", "14h", "16h", "18h", "20h", "22h"}
 
-	return ui.StackNode(ui.StackConfig{Gap: "lg"},
-		ui.CardNode(ui.CardNodeConfig{
-			Heading:      it.Name,
-			HeadingLevel: 1,
-			Description:  it.Category + " · " + it.Region + " · " + it.Version,
-			Action: ui.ClusterNode(ui.ClusterConfig{Gap: "sm"},
-				ui.CopyButton(ui.CopyButtonConfig{
-					Ctx:         ctx,
-					Target:      "service-slug",
-					Label:       "Copy slug",
-					CopiedLabel: "Copied",
-					ToastOnCopy: true,
-					ToastTitle:  "Copied slug",
-					ExtraAttrs:  html.Attrs{"data-bench-copy": "1"},
-				}),
-				ui.ToggleActionNode(ui.ToggleActionConfig{
-					Ctx:              ctx,
-					Endpoint:         "/api/items/" + idStr + "/favorite",
-					UntoggleEndpoint: "/api/items/" + idStr + "/favorite",
-					IdleLabel:        "Star",
-					CommittedLabel:   "Starred",
-					Committed:        it.Favorited,
-					AllowUntoggle:    true,
-					Variant:          ui.ButtonSecondary,
-					ExtraAttrs:       html.Attrs{"data-bench-fav": idStr},
-				}),
+	return ui.StackNode(ui.StackConfig{Gap: "xl"},
+		html.DivNode(html.DivConfig{Class: Style.ItemCard()},
+			html.DivNode(html.DivConfig{Class: Style.ItemHead()},
+				html.DivNode(html.DivConfig{},
+					html.HeadingNode(html.HeadingConfig{Level: 1, Class: Style.PageTitle()}, it.Name),
+					html.ParagraphNode(html.TextConfig{Class: Style.CardSubtitle()}, render.TextNode(it.Category+" · "+it.Region+" · "+it.Version)),
+				),
+				ui.ClusterNode(ui.ClusterConfig{Gap: "sm"},
+					ui.CopyButton(ui.CopyButtonConfig{
+						Ctx:         ctx,
+						Target:      "service-slug",
+						Label:       "Copy slug",
+						CopiedLabel: "Copied",
+						ToastOnCopy: true,
+						ToastTitle:  "Copied slug",
+						ExtraAttrs:  html.Attrs{"data-bench-copy": "1"},
+					}),
+					ui.ToggleActionNode(ui.ToggleActionConfig{
+						Ctx:              ctx,
+						Endpoint:         "/api/items/" + idStr + "/favorite",
+						UntoggleEndpoint: "/api/items/" + idStr + "/favorite",
+						IdleLabel:        "Star",
+						CommittedLabel:   "Starred",
+						Committed:        it.Favorited,
+						AllowUntoggle:    true,
+						Variant:          ui.ButtonSecondary,
+						ExtraAttrs:       html.Attrs{"data-bench-fav": idStr},
+					}),
+				),
 			),
-		},
-			ui.ClusterNode(ui.ClusterConfig{Gap: "sm", Align: "center"},
+			ui.ClusterNode(ui.ClusterConfig{Gap: "sm", Align: "center", Class: Style.ItemMeta()},
 				ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: it.Status, Variant: statusVariant(it.Status), Dot: true}),
 				ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: strconv.Itoa(it.LatencyMs) + " ms p50", Variant: ui.StatusInfo}),
 				ui.StatusBadgeNode(ui.StatusBadgeConfig{Label: "Owner: " + it.Owner, Variant: ui.StatusNeutral}),
-				render.El("code", html.Attrs{"id": "service-slug"}, render.TextNode(it.Slug)),
+				render.El("code", html.Attrs{"id": "service-slug", "class": Style.CodePill()}, render.TextNode(it.Slug)),
 			),
 		),
-		ui.CardNode(ui.CardNodeConfig{Heading: "24h Latency (ms)", ID: "latency-chart-card"},
-			html.DivNode(html.DivConfig{ExtraAttrs: html.Attrs{"data-bench-chart": "1"}},
+		html.DivNode(html.DivConfig{Class: Style.ItemCard(), ID: "latency-chart-card"},
+			html.HeadingNode(html.HeadingConfig{Level: 2, ID: "latency-chart-card-title", Class: Style.ChartTitle()}, "24h Latency (ms)"),
+			html.DivNode(html.DivConfig{Class: Style.ChartWrap(), ExtraAttrs: html.Attrs{"data-bench-chart": "1"}},
 				ui.LineChart(ui.LineChartConfig{
 					Ctx:        ctx,
 					Width:      640,
 					Height:     200,
-					ShowLegend: true,
+					ShowLegend: false,
 					Labels:     labels,
 					LabelledBy: "latency-chart-card-title",
 					Series: []ui.LineSeries{
@@ -653,31 +700,35 @@ func (s *itemDetailScreen) RenderNode(ctx context.Context) render.Node {
 				}),
 			),
 		),
-		ui.Tabs(ui.TabsConfig{
-			Ctx:        ctx,
-			SignalName: "item_detail_tab",
-			StateAttrs: true,
-			ExtraAttrs: html.Attrs{"data-bench-tabs": "1"},
-			Tabs: []ui.TabItem{
-				{
-					Label:   "Overview",
-					Content: html.Paragraph(html.TextConfig{}, render.Text(it.Name+" serves traffic in "+it.Region+" under the "+it.Owner+" team.")),
+		html.DivNode(html.DivConfig{Class: Style.TabsCard()},
+			ui.Tabs(ui.TabsConfig{
+				Ctx:        ctx,
+				SignalName: "item_detail_tab",
+				StateAttrs: true,
+				ExtraAttrs: html.Attrs{"data-bench-tabs": "1"},
+				Tabs: []ui.TabItem{
+					{
+						Label:   "Overview",
+						Content: html.Paragraph(html.TextConfig{}, render.Text(it.Name+" serves traffic in "+it.Region+" under the "+it.Owner+" team.")),
+					},
+					{
+						Label:   "Metrics",
+						Content: html.Paragraph(html.TextConfig{}, render.Text("Steady-state p50 latency is "+strconv.Itoa(it.LatencyMs)+" ms across 1 vCPU / 1 GiB nodes.")),
+					},
+					{
+						Label:   "Audit",
+						Content: html.Paragraph(html.TextConfig{}, render.Text("Release "+it.Version+" verified with zero failing health checks.")),
+					},
 				},
-				{
-					Label:   "Metrics",
-					Content: html.Paragraph(html.TextConfig{}, render.Text("Steady-state p50 latency is "+strconv.Itoa(it.LatencyMs)+" ms across 1 vCPU / 1 GiB nodes.")),
-				},
-				{
-					Label:   "Audit",
-					Content: html.Paragraph(html.TextConfig{}, render.Text("Release "+it.Version+" verified with zero failing health checks.")),
-				},
+			}),
+		),
+		html.DivNode(html.DivConfig{Class: Style.DisclosureCard()},
+			ui.CollapsibleNode(ui.CollapsibleConfig{
+				Summary:    "Technical specifications",
+				ExtraAttrs: html.Attrs{"data-bench-disclosure": "1"},
 			},
-		}),
-		ui.CollapsibleNode(ui.CollapsibleConfig{
-			Summary:    "Technical specifications",
-			ExtraAttrs: html.Attrs{"data-bench-disclosure": "1"},
-		},
-			html.ParagraphNode(html.TextConfig{}, render.TextNode("Slug: "+it.Slug+" | Category: "+it.Category+" | Region: "+it.Region+" | Version: "+it.Version)),
+				html.ParagraphNode(html.TextConfig{}, render.TextNode("Slug: "+it.Slug+" | Category: "+it.Category+" | Region: "+it.Region+" | Version: "+it.Version)),
+			),
 		),
 	)
 }
@@ -694,68 +745,78 @@ func (s *settingsScreen) Render() render.HTML {
 
 func (s *settingsScreen) RenderCtx(ctx context.Context) render.HTML {
 	cur := s.store.Settings()
-	return ui.Stack(ui.StackConfig{Gap: "md"},
-		html.Heading(html.HeadingConfig{Level: 1}, render.Text("Workspace Settings")),
+	return html.Div(html.DivConfig{Class: Style.SectionStack()},
+		html.Heading(html.HeadingConfig{Level: 1, Class: Style.PageTitle()}, render.Text("Workspace Settings")),
 		ui.Card(ui.CardConfig{Heading: "General", Description: "Server-validated workspace configuration with accessible focus management and toast feedback."},
-			ui.Form(ui.FormConfig{
-				Ctx:         ctx,
-				Action:      "/api/settings",
-				Method:      "POST",
-				ID:          "workspace-settings",
-				SubmitLabel: "Save Settings",
-				NoValidate:  true,
-				ExtraAttrs: html.Attrs{
-					"data-bench-form":            "1",
-					"data-cui-rpc":               "/api/settings",
-					"data-cui-rpc-signal":        "settings_status",
-					"data-cui-rpc-success-toast": "Settings saved",
+			html.Div(html.DivConfig{Class: Style.SettingsForm()},
+				ui.Form(ui.FormConfig{
+					Ctx:        ctx,
+					Action:     "/api/settings",
+					Method:     "POST",
+					ID:         "workspace-settings",
+					HideSubmit: true,
+					NoValidate: true,
+					ExtraAttrs: html.Attrs{
+						"data-bench-form":            "1",
+						"data-cui-rpc":               "/api/settings",
+						"data-cui-rpc-signal":        "settings_status",
+						"data-cui-rpc-success-toast": "Settings saved",
+					},
 				},
-			},
-				ui.TextField(ui.TextFieldConfig{
-					Ctx:        ctx,
-					Name:       "workspace_name",
-					Label:      "Workspace name",
-					Value:      cur.WorkspaceName,
-					Required:   true,
-					ExtraAttrs: html.Attrs{"data-bench-input": "workspace_name"},
-				}),
-				ui.Select(ui.SelectConfig{
-					Ctx:      ctx,
-					Name:     "region",
-					Label:    "Default region",
-					Selected: cur.Region,
-					Options: []ui.SelectOption{
-						{Value: "us-east", Text: "US East"},
-						{Value: "eu-west", Text: "EU West"},
-						{Value: "ap-south", Text: "AP South"},
-					},
-				}),
-				ui.TextField(ui.TextFieldConfig{
-					Ctx:        ctx,
-					Name:       "alerts_email",
-					Label:      "Alerts email",
-					Value:      cur.AlertsEmail,
-					ExtraAttrs: html.Attrs{"data-bench-input": "alerts_email"},
-				}),
-				ui.FormField(ui.FormFieldConfig{
-					Label: "Webhook API key",
-					For:   "f-api-key",
-					Input: func(c headless.FieldControl) render.HTML {
-						return ui.PasswordInput(ui.PasswordInputConfig{
-							Ctx:         ctx,
-							Name:        "api_key",
-							Field:       c,
-							Placeholder: "pb_live_…",
-							ExtraAttrs:  map[string]string{"data-bench-pw": "1"},
-						})
-					},
-				}),
-				ui.DateField(ui.DateFieldConfig{
-					Ctx:   ctx,
-					Name:  "maintenance_date",
-					Label: "Next maintenance window",
-					Value: cur.MaintenanceDate,
-				}),
+					ui.TextField(ui.TextFieldConfig{
+						Ctx:        ctx,
+						Name:       "workspace_name",
+						Label:      "Workspace name",
+						Value:      cur.WorkspaceName,
+						Required:   true,
+						ExtraAttrs: html.Attrs{"data-bench-input": "workspace_name"},
+					}),
+					ui.Select(ui.SelectConfig{
+						Ctx:      ctx,
+						Name:     "region",
+						Label:    "Default region",
+						Selected: cur.Region,
+						Options: []ui.SelectOption{
+							{Value: "us-east", Text: "US East"},
+							{Value: "eu-west", Text: "EU West"},
+							{Value: "ap-south", Text: "AP South"},
+						},
+					}),
+					ui.TextField(ui.TextFieldConfig{
+						Ctx:        ctx,
+						Name:       "alerts_email",
+						Label:      "Alerts email",
+						Value:      cur.AlertsEmail,
+						ExtraAttrs: html.Attrs{"data-bench-input": "alerts_email"},
+					}),
+					ui.FormField(ui.FormFieldConfig{
+						Label: "Webhook API key",
+						For:   "f-api-key",
+						Input: func(c headless.FieldControl) render.HTML {
+							return ui.PasswordInput(ui.PasswordInputConfig{
+								Ctx:         ctx,
+								Name:        "api_key",
+								Field:       c,
+								Placeholder: "pb_live_…",
+								ExtraAttrs:  map[string]string{"data-bench-pw": "1"},
+							})
+						},
+					}),
+					ui.DateField(ui.DateFieldConfig{
+						Ctx:   ctx,
+						Name:  "maintenance_date",
+						Label: "Next maintenance window",
+						Value: cur.MaintenanceDate,
+					}),
+					html.Div(html.DivConfig{Class: Style.SubmitRow()},
+						ui.Button(ui.ButtonConfig{
+							Ctx:     ctx,
+							Label:   "Save Settings",
+							Type:    "submit",
+							Variant: ui.ButtonPrimary,
+						}),
+					),
+				),
 			),
 			html.Paragraph(html.TextConfig{
 				ExtraAttrs: html.Attrs{

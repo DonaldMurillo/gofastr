@@ -146,7 +146,7 @@ its own registry entry.
 | `core-ui/check` | The `.ui.go` subset lint and the `core-ui/html` accessibility lint. | `check` |
 | `core-ui/check` | No inline script or style under the default CSP: LintNoInlineScripts, LintNoInlineStyles. | `check.csp` |
 | `core-ui/check` | JavaScript idioms in the runtime and every registered behaviour: LintNoVarJS, LintLegacyIdioms, LintLayerPrefixJS, LintLayerPrefixGo, LintKeyGuard, LintClipboardAwait, LintFormClobber, LintDateUTCYear, LintNumberFill, LintReplaceFill, LintRuntimeProse. | `check.js` |
-| `core-ui/check` | Runtime bug shapes: LintSelectorInterpolation, LintRegistryOwnProps, LintResponseMountedAfterOK, LintAttributePathSegments, LintSelectorBareArgGuarded, LintCookieConcat, LintModuleURLShape, LintStorageKeyRaw, LintDecodeURIRaw, LintProtoKeyWrite, LintTrustedTypesSinks. | `check.runtimeshapes` |
+| `core-ui/check` | Runtime bug shapes: LintSelectorInterpolation, LintRegistryOwnProps, LintResponseMountedAfterOK, LintAttributePathSegments, LintSelectorBareArgGuarded, LintCookieConcat, LintModuleURLShape, LintStorageKeyRaw, LintDecodeURIRaw, LintProtoKeyWrite, LintTrustedTypesSinks, LintAdoptedStylesSinks, LintPartialCSSHeaderWriter. | `check.runtimeshapes` |
 
 Some bugs live only in code the repo generates, where no analyzer over
 the repo can see them. These tests write the output to a temp module

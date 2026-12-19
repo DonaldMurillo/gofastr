@@ -930,7 +930,7 @@
       // the kernel's _markup, spelled as a literal here (it costs fewer
       // gzip bytes than the property read; TestKernelMarkupMatchesGo
       // holds both spellings to runtime.MarkupVersion).
-      const hdrs = { 'X-Gofastr-Navigate': '1', 'X-Gofastr-Markup': '2' };
+      const hdrs = Object.assign({ 'X-Gofastr-Navigate': '1', 'X-Gofastr-Markup': '2' }, G._styleHdr());
       const fromPath = (prevPath || '').split('?')[0];
       if (fromPath && routeEntry(fromPath)) hdrs['X-Gofastr-From'] = fromPath;
       const resp = await _fetch(path, { headers: hdrs });
@@ -982,8 +982,9 @@
 
       // After the redirect legs: their 200s carry no body.
       htmlOnly(resp);
-      const html = await resp.text();
+      const rawHtml = await resp.text();
       if (!_navLive(myEpoch)) return;
+      const html = G._adoptPartialCSS(resp, rawHtml, !!hdrs['X-Gofastr-Styles']);
 
       // Compute title BEFORE swapping content so document.title is
       // already correct when AT or extensions observe the new state.
@@ -1134,56 +1135,29 @@
   //
   // Cmd/Ctrl/Shift/Alt-click, target=_blank, external links, and
   // unknown routes fall through to default browser navigation.
+  // Resolve an internal SPA-eligible anchor from an event target; shared by
+  // click interception and envelope hover/focus prewarm so both follow the
+  // exact same exclusions (downloads, RPC/widget triggers, non-_self targets,
+  // unknown routes, and document-boundary crossings).
+  const _navLink = (target) => {
+    const a = _E('closest', target, 'a[href]');
+    const h = a && a.getAttribute('href');
+    if (!h || /^(http|\/\/|#|mailto:|tel:)/.test(h)) return null;
+    if (a.matches('[download],[data-cui-rpc],[data-cui-open],[data-cui-nav="off"]')) return null;
+    if (a.target && String(a.target).toLowerCase() !== '_self') return null;
+    const p = resolvePath(h);
+    return routeEntry(p) && !crossesDocBoundary(p) ? a : null;
+  };
+
   document.addEventListener('click', (e) => {
     // A page listener that ran first (on the anchor or an ancestor)
     // and prevented the click owns it, as it would without the router.
     // The signal delegate's own prevent (_cuiSig) is not one of those.
     if (e.defaultPrevented && !e._cuiSig) return;
-    const anchor = _E('closest', e.target, 'a[href]');
-    if (!anchor) return;
-    const href = anchor.getAttribute('href');
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    // An internal link: no scheme, protocol-relative or bare #fragment.
-    if (!href || /^(http|\/\/|#|mailto:|tel:)/.test(href)) return;
-    // Skip downloads, <a download> needs the native click to trigger
-    // the save dialog; intercepting fetches the bytes silently into
-    // the SPA and the file never reaches the user.
-    // data-cui-rpc anchors are RPC triggers, not navigation.
-    // data-cui-open anchors are widget triggers, not navigation: the
-    // widgets-boot delegator preventDefaults the click and opens the
-    // widget, and the no-script page keeps the href as the fallback
-    // destination. A hijacked SPA navigation here meant one click BOTH
-    // navigated and opened the widget.
-    // data-cui-nav="off" opts a link out of SPA navigation entirely:
-    // hosts whose destination page depends on full-load scripts (legacy
-    // page-runtime initializers) need a real document load.
-    if (anchor.matches('[download],[data-cui-rpc],[data-cui-open],[data-cui-nav="off"]')) return;
-    // Skip any non-_self target (covers _blank, _top, _parent, named
-    // frames). Previously only _blank was checked, so <a target="_top">
-    // inside an iframe got hijacked instead of breaking out.
-    // Lowercased because HTML matches the underscore keywords
-    // ASCII-case-insensitively: target="_SELF" IS _self, and comparing
-    // raw sent it down the skip path, so a link that should have been a
-    // soft navigation became a full page load.
-    //
-    // String() first because this is not always an HTMLAnchorElement.
-    // An SVG <a href> matches a[href] and closest() reaches it, and
-    // SVGAElement.target is an SVGAnimatedString, not a string: calling
-    // .toLowerCase() on it throws, and a throw here kills the whole
-    // delegated click handler. Stringifying keeps the old outcome for
-    // those (it cannot equal '_self', so the click falls through to the
-    // browser) instead of turning a rare element into a broken page.
-    if (anchor.target && String(anchor.target).toLowerCase() !== '_self') return;
-    // Resolved against the current location, so a query-only link
-    // ("?p=2") matches its owning route; an unknown route is the
-    // browser's.
-    const fullPath = resolvePath(href);
-    if (!routeEntry(fullPath)) return;
-    // A document-lifetime script's scope edge is a document boundary.
-    // Stand down BEFORE preventDefault so the browser performs a real
-    // navigation with ordinary link semantics (history, focus, target),
-    // exactly like a data-cui-nav="off" link.
-    if (crossesDocBoundary(fullPath)) return;
+    const anchor = _navLink(e.target);
+    if (!anchor) return;
+    const href = anchor.getAttribute('href'), fullPath = resolvePath(href);
     // Preserve the #fragment: resolvePath strips it (path-only is what
     // route matching + cache keys want), but the URL bar and the
     // post-nav scroll target need it. loadPage reads location.hash, so
@@ -1466,4 +1440,66 @@
         if (Array.isArray(a)) this.invalidate(...a);
       } catch (_) {}
     },
+
+    _styleHdr() {
+      const ok = typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in document &&
+        typeof CSSStyleSheet.prototype.replaceSync === 'function';
+      const cat = ok && window.__gofastr_catalog;
+      if (!cat) return {};
+      const s = [...this._pendingLinks].filter((n) => own(cat, n)).join(',');
+      return s.length > 4096 ? {} : { 'X-Gofastr-Styles': s || '-' };
+    },
+    _adoptPartialCSS(r, t, opt) {
+      const h = opt && r.headers.get('X-Gofastr-Partial') === 'true' && this._sameOrigin(r.url) && r.headers.get('X-Gofastr-CSS');
+      const m = h && /^(\d+);\s*names=([A-Za-z0-9_.:,-]+)$/.exec(h), len = m ? +m[1] : 0;
+      if (!len || len > t.length) return t;
+      try {
+        const s = new CSSStyleSheet();
+        s.replaceSync(t.slice(0, len));
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
+        for (const n of m[2].split(',')) if (n) this._pendingLinks.add(n);
+      } catch (_) {}
+      return t.slice(len);
+    },
+    _loadBundleCSS(names) {
+      const cat = window.__gofastr_catalog, b = [];
+      let q = '';
+      if (!cat || document.__fuiStaticDispatch || !document.getElementById('cui-app-css')) {
+        for (const n of names) this.loadComponentCSS(n);
+        return;
+      }
+      for (const n of names) {
+        const p = own(cat, n) && cat[n].stylePath;
+        if (p && p.startsWith('/__gofastr/comp/')) {
+          if (!q) { const m = /[?&](t=[^&]+)/.exec(p); if (m) q = '&' + m[1]; }
+          b.push(n);
+        } else this.loadComponentCSS(n);
+      }
+      if (b.length < 2) { for (const n of b) this.loadComponentCSS(n); return; }
+      b.sort();
+      const l = document.createElement('link');
+      l.rel = 'stylesheet';
+      l.href = '/__gofastr/comp-bundle.css?names=' + b.join(',') + q;
+      l.setAttribute('data-cui-bundle', b.join(','));
+      for (const n of b) this._pendingLinks.add(n), this._sheetLinks.set(n, l);
+      l.onerror = () => {
+        l.remove();
+        for (const n of b) {
+          if (this._sheetLinks.get(n) === l) this._sheetLinks.delete(n);
+          this._pendingLinks.delete(n);
+          this.loadComponentCSS(n);
+        }
+      };
+      l.onload = () => { if (!l.sheet) l.onerror(); };
+      this._insertSheet(l);
+    },
   });
+
+  const _warmEnv = (e) => {
+    const G = window.__gofastr;
+    if (!G._navHooks.envelope && document.querySelector('[data-cui-outlet],[data-cui-area],template[data-cui-loading]') && _navLink(e.target)) {
+      G.loadModule('envelope').catch(() => {});
+    }
+  };
+  document.addEventListener('pointerover', _warmEnv, { capture: true, passive: true });
+  document.addEventListener('focusin', _warmEnv, { capture: true });

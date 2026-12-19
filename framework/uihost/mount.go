@@ -260,6 +260,7 @@ func (ds *UIHost) serveOrRender(w http.ResponseWriter, r *http.Request) {
 	}
 	path := r.URL.Path
 	if path == "/favicon.ico" {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
