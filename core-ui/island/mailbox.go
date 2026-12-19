@@ -2,6 +2,7 @@ package island
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -105,6 +106,12 @@ type mailbox struct {
 	clears    []string
 	reset     bool
 	recheck   bool // a {"recheck":1} frame is owed
+	// stale holds the addresses whose work waits for a check that got no
+	// answer; staleOwed and freshOwed are the {"stale":[...]} and
+	// {"fresh":1} frames owed.
+	stale     map[string]bool
+	staleOwed bool
+	freshOwed bool
 	want      liveCheck
 	checking  *liveCheck // the check under way, nil when none
 	deferred  *liveCheck // a check the join budget put off until the retry timer
@@ -417,6 +424,10 @@ func (mb *mailbox) Clear(addrs []string) {
 		delete(mb.gens, a)
 		mb.dropItemLocked(a)
 		mb.clears = append(mb.clears, a)
+		if mb.stale[a] {
+			delete(mb.stale, a)
+			mb.freshOwed = mb.freshOwed || len(mb.stale) == 0
+		}
 	}
 	mb.mu.Unlock()
 	mb.signal()
@@ -529,6 +540,9 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 		return false, true
 	}
 	mb.moveLocked(c.covers, freeReviewed)
+	if len(mb.stale) > 0 && mb.deferred == nil {
+		mb.stale, mb.freshOwed = nil, true
+	}
 	if c.recheck {
 		mb.recheck = true
 	}
@@ -556,8 +570,22 @@ func (mb *mailbox) putOffLocked(c *liveCheck) {
 		// An explicit check is put off only when a join gave no answer, so
 		// what it reviewed, CheckEachChange work included, waits for one.
 		mb.moveLocked(c.covers, holdReviewed)
+		mb.markStaleLocked(c)
 	default:
 		mb.moveLocked(c.covers, freeReviewed)
+	}
+}
+
+// markStaleLocked records that the work c reviewed waits for an answer,
+// so the page learns which addresses it shows may be out of date.
+func (mb *mailbox) markStaleLocked(c *liveCheck) {
+	if mb.stale == nil {
+		mb.stale = map[string]bool{}
+	}
+	for a := range mb.gens {
+		if c.covers(a) && !mb.stale[a] {
+			mb.stale[a], mb.staleOwed = true, true
+		}
 	}
 }
 
@@ -578,7 +606,7 @@ func (mb *mailbox) resetLocked() {
 func (mb *mailbox) delay() time.Duration {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
-	if len(mb.islandOrder) > 0 || len(mb.clears) > 0 || mb.reset || mb.recheck {
+	if len(mb.islandOrder) > 0 || len(mb.clears) > 0 || mb.reset || mb.recheck || mb.staleOwed || mb.freshOwed {
 		return 0
 	}
 	if !mb.readyLocked() {
@@ -620,12 +648,26 @@ func (mb *mailbox) drain() []eventFrame {
 		out = append(out, eventFrame{liveEvent, `{"recheck":1}`})
 		mb.recheck = false
 	}
+	out = mb.staleFrameLocked(out)
 	for _, id := range mb.islandOrder {
 		out = append(out, eventFrame{islandEvent, islandJSON(id, mb.islands[id])})
 	}
 	clear(mb.islands)
 	mb.islandOrder = mb.islandOrder[:0]
 	mb.bytes = 0
+	return out
+}
+
+// staleFrameLocked appends the owed stale or fresh frame: stale names
+// every address still waiting, and fresh goes out only once none is.
+func (mb *mailbox) staleFrameLocked(out []eventFrame) []eventFrame {
+	switch {
+	case len(mb.stale) > 0 && mb.staleOwed:
+		out = append(out, eventFrame{liveEvent, `{"stale":` + jsonStrings(slices.Sorted(maps.Keys(mb.stale))) + `}`})
+	case len(mb.stale) == 0 && mb.freshOwed:
+		out = append(out, eventFrame{liveEvent, `{"fresh":1}`})
+	}
+	mb.staleOwed, mb.freshOwed = false, false
 	return out
 }
 
