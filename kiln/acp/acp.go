@@ -150,8 +150,8 @@ func (s *session) runTurns(ctx context.Context, userText string, out *acpcore.Cl
 		if ctx.Err() != nil {
 			return acpcore.StopCancelled, nil
 		}
-		t, err := s.streamTurn(ctx, turn, messages, out)
-		if ctx.Err() != nil {
+		t, cancelled, err := s.streamTurn(ctx, turn, messages, out)
+		if cancelled {
 			return acpcore.StopCancelled, nil
 		}
 		if err != nil {
@@ -170,7 +170,7 @@ func (s *session) runTurns(ctx context.Context, userText string, out *acpcore.Cl
 	return acpcore.StopMaxTurnRequests, nil
 }
 
-func (s *session) streamTurn(ctx context.Context, turn int, messages []agent.Message, out *acpcore.Client) (agent.Turn, error) {
+func (s *session) streamTurn(ctx context.Context, turn int, messages []agent.Message, out *acpcore.Client) (agent.Turn, bool, error) {
 	system := agent.BuildPromptLive(s.agent.tools.Live(), s.agent.tools.List()).String()
 	msgID := s.messageID()
 	streamed := false
@@ -187,10 +187,10 @@ func (s *session) streamTurn(ctx context.Context, turn int, messages []agent.Mes
 	}
 	t, err := s.agent.provider.Stream(ctx, req)
 	if ctx.Err() != nil {
-		return agent.Turn{}, nil
+		return agent.Turn{}, true, nil
 	}
 	if err != nil {
-		return agent.Turn{}, fmt.Errorf("provider turn %d: %w", turn, err)
+		return agent.Turn{}, false, fmt.Errorf("provider turn %d: %w", turn, err)
 	}
 	if t.Text != "" {
 		if !streamed {
@@ -198,7 +198,7 @@ func (s *session) streamTurn(ctx context.Context, turn int, messages []agent.Mes
 		}
 		_ = s.agent.tools.Chat(ctx, protocol.ChatArgs{Role: "assistant", Text: t.Text, ACPSession: s.id})
 	}
-	return t, nil
+	return t, false, nil
 }
 
 func (s *session) runTurnToolCalls(ctx context.Context, calls []agent.ToolCall, messages []agent.Message, out *acpcore.Client) ([]agent.Message, string) {
