@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -296,33 +297,46 @@ func checkReadScopeFailClosedProperties(t *testing.T, db *sql.DB) {
 
 func checkReadScopeNumericCoercions(t *testing.T, db *sql.DB) {
 	t.Helper()
-	bigIntEnt := entity.Define("items", entity.EntityConfig{
-		Fields: propReadScopeFields(),
-		Exposure: &entity.ExposureConfig{
-			Public:    true,
-			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "rank_score", Op: "eq", Value: "9007199254740993"}}},
-		},
-	}.WithTimestamps(false))
-	ch := NewCrudHandler(bigIntEnt, db)
-	if !ch.readScopeAllowsRecord(map[string]any{"rank_score": json.Number("9007199254740993")}) {
+	preds := []entity.RowPredicate{
+		{Field: "rank_score", Op: "eq", Value: "9007199254740992"},
+		{Field: "rank_score", Op: "neq", Value: "9007199254740992"},
+		{Field: "rank_score", Op: "in", Values: []string{"9007199254740992"}},
+		{Field: "rank_score", Op: "not_in", Values: []string{"9007199254740992"}},
+	}
+	untrustworthy := []float64{float64(1 << 53), -float64(1 << 53), 1.5, math.NaN(), math.Inf(1)}
+	for _, p := range preds {
+		ch := newReadScopePropHandler(db, p)
+		for _, v := range untrustworthy {
+			if ch.readScopeAllowsRecord(map[string]any{"rank_score": v}) {
+				t.Fatalf("untrustworthy int float64(%v) failed open under %+v", v, p)
+			}
+		}
+	}
+	bigEq := newReadScopePropHandler(db, entity.RowPredicate{Field: "rank_score", Op: "eq", Value: "9007199254740993"})
+	if !bigEq.readScopeAllowsRecord(map[string]any{"rank_score": json.Number("9007199254740993")}) {
 		t.Fatal("json.Number exact int64 > 2^53 must match eq predicate")
 	}
-	if ch.readScopeAllowsRecord(map[string]any{"rank_score": float64(9007199254740992)}) {
-		t.Fatal("lossy float64 >= 2^53 must not match neighbor int64")
+	maxExactEq := newReadScopePropHandler(db, entity.RowPredicate{Field: "rank_score", Op: "eq", Value: "9007199254740991"})
+	if !maxExactEq.readScopeAllowsRecord(map[string]any{"rank_score": float64((1 << 53) - 1)}) {
+		t.Fatal("exact float64 (2^53 - 1) must match eq predicate")
 	}
-	boolEnt := entity.Define("items", entity.EntityConfig{
-		Fields: propReadScopeFields(),
-		Exposure: &entity.ExposureConfig{
-			Public:    true,
-			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "is_private", Op: "eq", Value: "true"}}},
-		},
-	}.WithTimestamps(false))
-	bch := NewCrudHandler(boolEnt, db)
+	bch := newReadScopePropHandler(db, entity.RowPredicate{Field: "is_private", Op: "eq", Value: "true"})
 	for _, truthy := range []any{int64(1), float64(1), json.Number("1")} {
 		if !bch.readScopeAllowsRecord(map[string]any{"is_private": truthy}) {
 			t.Fatalf("truthy bool value %T(%v) rejected by eq true", truthy, truthy)
 		}
 	}
+}
+
+func newReadScopePropHandler(db *sql.DB, p entity.RowPredicate) *CrudHandler {
+	ent := entity.Define("items", entity.EntityConfig{
+		Fields: propReadScopeFields(),
+		Exposure: &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{p}},
+		},
+	}.WithTimestamps(false))
+	return NewCrudHandler(ent, db)
 }
 
 func checkReadScopeBadPreds(t *testing.T, db *sql.DB, baseCfg entity.EntityConfig) {
