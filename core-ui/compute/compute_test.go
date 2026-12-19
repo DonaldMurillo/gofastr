@@ -5,8 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -230,40 +233,120 @@ func TestRegisterFS(t *testing.T) {
 	if !ok || got == nil {
 		t.Fatal("LookupFS miss")
 	}
+	if err := os.WriteFile(filepath.Join(dir, "ok.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatalf("write ok.txt: %v", err)
+	}
+	if data, err := fs.ReadFile(got, "ok.txt"); err != nil || string(data) != "hello" {
+		t.Fatalf("confined dir ReadFile(ok.txt) = (%q, %v), want (hello, nil)", data, err)
+	}
+	if _, err := got.Open("no-such-file.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("confined dir missing Open err = %v, want fs.ErrNotExist", err)
+	}
+	if got, ok := LookupFS("missing"); ok || got != nil {
+		t.Fatalf("LookupFS(missing) = (%v, %v), want (nil, false)", got, ok)
+	}
+	if _, ok := LookupWorker("bad/name"); ok {
+		t.Fatal("LookupWorker accepted invalid name")
+	}
+	if _, ok := LookupWASM("bad/name"); ok {
+		t.Fatal("LookupWASM accepted invalid name")
+	}
 	RegisterWorker("models", []byte("w"))
+	asset, _ := LookupWorker("models")
+	if asset.Len() != 1 {
+		t.Fatalf("Asset.Len() = %d, want 1", asset.Len())
+	}
 	entry := Manifest()["models"]
 	if !entry.FS || entry.JS == "" {
 		t.Fatalf("manifest entry = %+v, want FS=true and JS set", entry)
 	}
 
+	// Idempotent MapFS and fs.Sub re-registrations succeed.
+	assertRegisterFSSubAndConfinement(t, dir)
+	assertRegisterFSPanics(t)
+}
+
+func assertRegisterFSSubAndConfinement(t *testing.T, dir string) {
+	t.Helper()
+	mem := fstest.MapFS{"sub/a.txt": {Data: []byte("ok")}}
+	RegisterFS("mem", mem)
+	RegisterFS("mem", mem)
+	plain := plainFS{mem}
+	sub1, _ := fs.Sub(plain, "sub")
+	sub2, _ := fs.Sub(plain, "sub")
+	RegisterFS("memsub", sub1)
+	RegisterFS("memsub", sub2)
+
+	// fs.Sub(os.DirFS) is confined and idempotent.
+	subDir := filepath.Join(dir, "nested")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	diskSub1, _ := fs.Sub(os.DirFS(dir), "nested")
+	diskSub2, _ := fs.Sub(os.DirFS(dir), "nested")
+	RegisterFS("disksub", diskSub1)
+	RegisterFS("disksub", diskSub2)
+
+	// Unopenable sub-directory fails closed without panicking at registration.
+	missingSub, _ := fs.Sub(os.DirFS(filepath.Join(dir, "does-not-exist")), "nested")
+	RegisterFS("missingsub", missingSub)
+	if fsGot, _ := LookupFS("missingsub"); fsGot != nil {
+		if _, err := fsGot.Open("a.txt"); err == nil {
+			t.Fatal("missing sub-directory FS unexpectedly opened a file")
+		}
+	}
+}
+
+func assertRegisterFSPanics(t *testing.T) {
+	t.Helper()
 	t.Run("nil fs panics", func(t *testing.T) {
 		reset()
-		defer func() {
-			if recover() == nil {
-				t.Fatal("expected panic")
-			}
-		}()
-		RegisterFS("empty", nil)
+		expectPanic(t, func() { RegisterFS("empty", nil) })
 	})
-
+	t.Run("typed nil fs panics", func(t *testing.T) {
+		reset()
+		var nilMap fstest.MapFS
+		expectPanic(t, func() { RegisterFS("nilmap", nilMap) })
+		var nilSub *os.Root
+		_ = nilSub
+		var typedNil fs.FS = (*nonComparableFS)(nil)
+		expectPanic(t, func() { RegisterFS("typednil", typedNil) })
+	})
 	t.Run("invalid name panics", func(t *testing.T) {
 		reset()
-		defer func() {
-			if recover() == nil {
-				t.Fatal("expected panic")
-			}
-		}()
-		RegisterFS("Bad/Name", fstest.MapFS{})
+		expectPanic(t, func() { RegisterFS("Bad/Name", fstest.MapFS{"a": {}}) })
 	})
-
 	t.Run("conflict panics", func(t *testing.T) {
 		reset()
 		RegisterFS("dup", os.DirFS(t.TempDir()))
-		defer func() {
-			if recover() == nil {
-				t.Fatal("expected panic")
-			}
-		}()
-		RegisterFS("dup", os.DirFS(t.TempDir()))
+		expectPanic(t, func() { RegisterFS("dup", os.DirFS(t.TempDir())) })
 	})
+	t.Run("different type conflict panics", func(t *testing.T) {
+		reset()
+		RegisterFS("mix", os.DirFS(t.TempDir()))
+		expectPanic(t, func() { RegisterFS("mix", fstest.MapFS{"a": {}}) })
+	})
+	t.Run("non-comparable non-map conflict panics", func(t *testing.T) {
+		reset()
+		RegisterFS("nc", nonComparableFS{tags: []string{"a"}})
+		expectPanic(t, func() { RegisterFS("nc", nonComparableFS{tags: []string{"a"}}) })
+	})
+}
+
+type plainFS struct{ f fs.FS }
+
+func (p plainFS) Open(name string) (fs.File, error) { return p.f.Open(name) }
+
+type nonComparableFS struct{ tags []string }
+
+func (nonComparableFS) Open(string) (fs.File, error) { return nil, fs.ErrNotExist }
+
+func expectPanic(t *testing.T, fn func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic")
+		}
+	}()
+	fn()
 }

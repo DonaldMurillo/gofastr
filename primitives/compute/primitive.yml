@@ -32,7 +32,9 @@ invariants:
     enforced_by:
       - test: core-ui/compute.TestRegisterWorkerWithOptionsManifestEncoding
   - id: compute-fs-is-validated-and-confined
-    rule: RegisterFS rejects invalid names, nil filesystems, and conflicting re-registrations, confines os.DirFS trees with rootfs.ConfineDirFS so in-tree symlinks cannot escape, and ServeComputeAsset serves only regular files under valid paths (no directory listings, traversal, or backslashes) with fresh SHA-256 ETag/304 caching and computeWorkerCSP on JS/MJS modules.
+    rule: RegisterFS rejects invalid names, nil or typed-nil filesystems, and conflicting re-registrations, confines os.DirFS and fs.Sub(os.DirFS) trees with kernel roots so in-tree symlinks cannot escape, and ServeComputeAsset delegates FS serving to core/static (rejecting non-GET/HEAD, dotfiles, NTFS aliases, FIFOs, and directories) with computeWorkerCSP on JS/MJS modules and immutable caching only at matching ?v=<etag>.
+    applies:
+      - core-ui/widget/server.go
     enforced_by:
       - test: core-ui/compute.TestRegisterFS
       - test: core-ui/widget.TestServeComputeFS

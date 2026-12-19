@@ -45,6 +45,8 @@ compute.RegisterWorkerWithOptions("ml-worker", mlWorkerJS, compute.WorkerOptions
 compute.RegisterFS("ml-models", os.DirFS("./models"))
 ```
 
+Filesystem trees registered with `RegisterFS` are served through `core/static`: `os.DirFS` and `fs.Sub(os.DirFS(...), ...)` trees are kernel-confined via `os.Root` so symlinks cannot escape the directory, dotfiles and non-regular files are refused, `.js`/`.mjs` files carry the strict worker CSP header, and responses default to `Cache-Control: no-cache` with ETag revalidation (promoting to `immutable` only when `?v=` matches the response `ETag`).
+
 Add the `data-cui-compute` marker on the screen (or register a behaviour with `registry.Requires("compute")`):
 
 <!-- gofastr:compile

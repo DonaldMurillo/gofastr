@@ -27,6 +27,12 @@ type TextAreaConfig struct {
 	Autogrow bool
 	// Dictate enables on-device speech-to-text dictation on the textarea (data-cui-dictate).
 	Dictate bool
+	// DictateModel overrides the model name in data-cui-dictate="<model>".
+	DictateModel string
+	// DictateWorker overrides the compute worker in data-cui-dictate-worker.
+	DictateWorker string
+	// DictateLang sets the language code in data-cui-dictate-lang.
+	DictateLang string
 	// Monospace draws the text in the mono font token.
 	Monospace bool
 	// JSON checks the text as JSON in the browser; the server still validates.
@@ -70,19 +76,22 @@ func TextArea(cfg TextAreaConfig) render.HTML {
 
 	control := func(c headless.FieldControl) render.HTML {
 		return headless.Own(textAreaStyle.WrapHTML(headless.Textarea(headless.TextareaProps{
-			Name:        cfg.Name,
-			DescribedBy: c.DescribedBy,
-			Value:       cfg.Value,
-			Placeholder: cfg.Placeholder,
-			Rows:        rows,
-			Required:    c.Required,
-			Disabled:    cfg.Disabled,
-			Invalid:     c.Invalid,
-			Autogrow:    cfg.Autogrow,
-			Dictate:     cfg.Dictate,
-			JSON:        jsonSentence(cfg.JSON, cfg.Ctx),
-			ID:          c.ID,
-			Extra:       extra,
+			Name:          cfg.Name,
+			DescribedBy:   c.DescribedBy,
+			Value:         cfg.Value,
+			Placeholder:   cfg.Placeholder,
+			Rows:          rows,
+			Required:      c.Required,
+			Disabled:      cfg.Disabled,
+			Invalid:       c.Invalid,
+			Autogrow:      cfg.Autogrow,
+			Dictate:       cfg.Dictate,
+			DictateModel:  cfg.DictateModel,
+			DictateWorker: cfg.DictateWorker,
+			DictateLang:   cfg.DictateLang,
+			JSON:          jsonSentence(cfg.JSON, cfg.Ctx),
+			ID:            c.ID,
+			Extra:         extra,
 		}, textAreaClasses)))
 	}
 	class := labelHiddenClass(cfg.LabelHidden, cfg.Class)

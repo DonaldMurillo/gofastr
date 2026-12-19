@@ -227,6 +227,24 @@ func TestComputeModuleProgressEventsTransferAndTimeouts(t *testing.T) {
   } catch (err) {
     badTimeoutErr = err.message;
   }
+  let nanTimeoutErr = '';
+  try {
+    await c.task('e2e-module-worker', 'slow', { ms: 1 }, { timeoutMs: Number.NaN });
+  } catch (err) {
+    nanTimeoutErr = err.message;
+  }
+  let badTransferErr = '';
+  try {
+    await c.task('e2e-module-worker', 'slow', { ms: 1 }, { transfer: 'nope' });
+  } catch (err) {
+    badTransferErr = err.message;
+  }
+  let badOnErr = '';
+  try {
+    c.on('e2e-module-worker', 'not-a-fn');
+  } catch (err) {
+    badOnErr = err.message;
+  }
   const workerURL = c.workerURL('e2e-module-worker');
   const assetBase = c.assetBase('e2e-fs');
   const fsMsg = await c.task('e2e-module-worker', 'fetchfs', { base: assetBase });
@@ -241,6 +259,9 @@ func TestComputeModuleProgressEventsTransferAndTimeouts(t *testing.T) {
     workerDefaultTimeoutErr: workerDefaultTimeoutErr,
     slowDone: slowDone,
     badTimeoutErr: badTimeoutErr,
+    nanTimeoutErr: nanTimeoutErr,
+    badTransferErr: badTransferErr,
+    badOnErr: badOnErr,
     workerURL: workerURL,
     assetBase: assetBase,
     fsMsg: fsMsg,
@@ -252,47 +273,48 @@ func TestComputeModuleProgressEventsTransferAndTimeouts(t *testing.T) {
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	var got struct {
-		Tripled                 int      `json:"tripled"`
-		Progresses              []int    `json:"progresses"`
-		Events                  []string `json:"events"`
-		XferLen                 int      `json:"xferLen"`
-		XferSum                 float64  `json:"xferSum"`
-		DetachedLen             int      `json:"detachedLen"`
-		ShortTimeoutErr         string   `json:"shortTimeoutErr"`
-		WorkerDefaultTimeoutErr string   `json:"workerDefaultTimeoutErr"`
-		SlowDone                string   `json:"slowDone"`
-		BadTimeoutErr           string   `json:"badTimeoutErr"`
-		WorkerURL               string   `json:"workerURL"`
-		AssetBase               string   `json:"assetBase"`
-		FSMsg                   string   `json:"fsMsg"`
-	}
+	var got computeExtResult
 	if err := json.Unmarshal([]byte(raw), &got); err != nil {
 		t.Fatalf("result JSON %q: %v", raw, err)
 	}
-	if got.Tripled != 21 {
-		t.Fatalf("tripled=%d want 21", got.Tripled)
-	}
-	if !reflect.DeepEqual(got.Progresses, []int{50, 100}) {
-		t.Fatalf("progresses=%v want [50 100]", got.Progresses)
-	}
-	if !reflect.DeepEqual(got.Events, []string{"started:a"}) {
-		t.Fatalf("events=%v want [started:a]", got.Events)
+	assertComputeExtResult(t, got)
+}
+
+type computeExtResult struct {
+	Tripled                 int      `json:"tripled"`
+	Progresses              []int    `json:"progresses"`
+	Events                  []string `json:"events"`
+	XferLen                 int      `json:"xferLen"`
+	XferSum                 float64  `json:"xferSum"`
+	DetachedLen             int      `json:"detachedLen"`
+	ShortTimeoutErr         string   `json:"shortTimeoutErr"`
+	WorkerDefaultTimeoutErr string   `json:"workerDefaultTimeoutErr"`
+	SlowDone                string   `json:"slowDone"`
+	BadTimeoutErr           string   `json:"badTimeoutErr"`
+	NaNTimeoutErr           string   `json:"nanTimeoutErr"`
+	BadTransferErr          string   `json:"badTransferErr"`
+	BadOnErr                string   `json:"badOnErr"`
+	WorkerURL               string   `json:"workerURL"`
+	AssetBase               string   `json:"assetBase"`
+	FSMsg                   string   `json:"fsMsg"`
+}
+
+func assertComputeExtResult(t *testing.T, got computeExtResult) {
+	t.Helper()
+	if got.Tripled != 21 || !reflect.DeepEqual(got.Progresses, []int{50, 100}) || !reflect.DeepEqual(got.Events, []string{"started:a"}) {
+		t.Fatalf("progress/events mismatch: %+v", got)
 	}
 	if got.XferLen != 3 || got.XferSum != 7 || got.DetachedLen != 0 {
 		t.Fatalf("transfer len=%d sum=%v detached=%d", got.XferLen, got.XferSum, got.DetachedLen)
 	}
-	if !strings.Contains(got.ShortTimeoutErr, "timed out") {
-		t.Fatalf("shortTimeoutErr=%q", got.ShortTimeoutErr)
+	if !strings.Contains(got.ShortTimeoutErr, "timed out") || !strings.Contains(got.WorkerDefaultTimeoutErr, "timed out") || got.SlowDone != "done" {
+		t.Fatalf("timeout mismatch: %+v", got)
 	}
-	if !strings.Contains(got.WorkerDefaultTimeoutErr, "timed out") {
-		t.Fatalf("workerDefaultTimeoutErr=%q", got.WorkerDefaultTimeoutErr)
+	if !strings.Contains(got.BadTimeoutErr, "timeoutMs") || !strings.Contains(got.NaNTimeoutErr, "timeoutMs") {
+		t.Fatalf("badTimeoutErr=%q nanTimeoutErr=%q", got.BadTimeoutErr, got.NaNTimeoutErr)
 	}
-	if got.SlowDone != "done" {
-		t.Fatalf("slowDone=%q want done", got.SlowDone)
-	}
-	if !strings.Contains(got.BadTimeoutErr, "timeoutMs") {
-		t.Fatalf("badTimeoutErr=%q", got.BadTimeoutErr)
+	if !strings.Contains(got.BadTransferErr, "transfer") || !strings.Contains(got.BadOnErr, "listener") {
+		t.Fatalf("badTransferErr=%q badOnErr=%q", got.BadTransferErr, got.BadOnErr)
 	}
 	modAsset, _ := compute.LookupWorker("e2e-module-worker")
 	if want := "/__gofastr/compute/e2e-module-worker.js?v=" + modAsset.Hash(); got.WorkerURL != want {

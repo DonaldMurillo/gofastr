@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"log/slog"
 	"maps"
@@ -15,6 +14,7 @@ import (
 	"net/url"
 	stdpath "path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -165,6 +165,11 @@ const computeWorkerCSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eva
 // ServeComputeAsset serves /__gofastr/compute/<name>.js, .wasm, and
 // registered compute filesystems at /__gofastr/compute/<name>/<filepath...>.
 func ServeComputeAsset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		i18n.HTTPError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
+		return
+	}
 	const prefix = "/__gofastr/compute/"
 	p := r.URL.Path
 	if !strings.HasPrefix(p, prefix) {
@@ -198,6 +203,7 @@ func ServeComputeAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Length", strconv.Itoa(asset.Len()))
 	if strings.HasSuffix(relative, ".js") {
 		w.Header().Set("Content-Security-Policy", computeWorkerCSP)
 	}
@@ -207,46 +213,47 @@ func ServeComputeAsset(w http.ResponseWriter, r *http.Request) {
 	_, _ = asset.WriteTo(w)
 }
 
+var computeFSHandlers sync.Map // map[string]http.Handler
+
+func computeFSHandlerFor(name string) (http.Handler, bool) {
+	if h, ok := computeFSHandlers.Load(name); ok {
+		return h.(http.Handler), true
+	}
+	fsys, ok := compute.LookupFS(name)
+	if !ok {
+		return nil, false
+	}
+	h := corestatic.Handler(corestatic.Config{
+		FS:        fsys,
+		Prefix:    "/__gofastr/compute/" + name,
+		IndexFile: "\x00", // refuse directory paths and index.html fallbacks
+		MaxAge:    0,
+	})
+	actual, _ := computeFSHandlers.LoadOrStore(name, h)
+	return actual.(http.Handler), true
+}
+
 func serveComputeFSAsset(w http.ResponseWriter, r *http.Request, name, filePath string) {
 	if !validComputeFSPath(filePath) {
 		http.NotFound(w, r)
 		return
 	}
-	fsys, ok := compute.LookupFS(name)
+	h, ok := computeFSHandlerFor(name)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := fsys.Open(filePath)
-	if err != nil {
-		http.NotFound(w, r)
-		return
+	ext := strings.ToLower(stdpath.Ext(filePath))
+	cw := &computeFSWriter{
+		ResponseWriter: w,
+		versionParam:   r.URL.Query().Get("v"),
+		isScript:       ext == ".js" || ext == ".mjs",
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.IsDir() {
-		http.NotFound(w, r)
-		return
-	}
-
-	setComputeFSHeaders(w.Header(), filePath)
-	hash := computeFSFileHash(f, filePath, fsys)
-	if serveComputeFSCache(w, r, hash) {
-		return
-	}
-	if rs, ok := f.(io.ReadSeeker); ok {
-		http.ServeContent(w, r, info.Name(), info.ModTime(), rs)
-		return
-	}
-	if r.Method == http.MethodHead {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	_, _ = io.Copy(w, f)
+	h.ServeHTTP(cw, r)
 }
 
 func validComputeFSPath(p string) bool {
-	if p == "" || !fs.ValidPath(p) {
+	if p == "" || strings.HasSuffix(p, "/") {
 		return false
 	}
 	for i := range len(p) {
@@ -258,63 +265,46 @@ func validComputeFSPath(p string) bool {
 	return true
 }
 
-func setComputeFSHeaders(h http.Header, filePath string) {
-	switch strings.ToLower(stdpath.Ext(filePath)) {
-	case ".js", ".mjs":
-		h.Set("Content-Type", "application/javascript; charset=utf-8")
-		h.Set("Content-Security-Policy", computeWorkerCSP)
-	case ".wasm":
-		h.Set("Content-Type", "application/wasm")
-	case ".json":
-		h.Set("Content-Type", "application/json; charset=utf-8")
-	case ".txt":
-		h.Set("Content-Type", "text/plain; charset=utf-8")
-	default:
-		h.Set("Content-Type", "application/octet-stream")
-	}
+type computeFSWriter struct {
+	http.ResponseWriter
+	versionParam string
+	isScript     bool
+	wroteHeader  bool
 }
 
-func serveComputeFSCache(w http.ResponseWriter, r *http.Request, hash string) bool {
-	h := w.Header()
-	h.Set("X-Content-Type-Options", "nosniff")
-	etag := ""
-	if hash != "" {
-		etag = `"` + hash + `"`
-		h.Set("ETag", etag)
+func (cw *computeFSWriter) WriteHeader(code int) {
+	if cw.wroteHeader {
+		return
 	}
-	if hash != "" && r.URL.Query().Get("v") == hash {
-		h.Set("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
-		h.Set("Cache-Control", "public, max-age=86400")
+	cw.wroteHeader = true
+	if code == http.StatusOK || code == http.StatusPartialContent || code == http.StatusNotModified {
+		h := cw.Header()
+		if cw.isScript {
+			h.Set("Content-Security-Policy", computeWorkerCSP)
+		}
+		if etag := h.Get("ETag"); etag != "" && cw.versionParam != "" && strings.Trim(etag, `"`) == cw.versionParam {
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
 	}
-	if etag != "" && corestatic.IfNoneMatch(r, etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return true
-	}
-	return false
+	cw.ResponseWriter.WriteHeader(code)
 }
 
-func computeFSFileHash(f fs.File, filePath string, fsys fs.FS) string {
-	h := sha256.New()
-	if rs, ok := f.(io.ReadSeeker); ok {
-		if _, err := io.Copy(h, rs); err != nil {
-			_, _ = rs.Seek(0, io.SeekStart)
-			return ""
-		}
-		if _, err := rs.Seek(0, io.SeekStart); err != nil {
-			return ""
-		}
-		return hex.EncodeToString(h.Sum(nil))
+func (cw *computeFSWriter) Write(p []byte) (int, error) {
+	if !cw.wroteHeader {
+		cw.WriteHeader(http.StatusOK)
 	}
-	r, err := fsys.Open(filePath)
-	if err != nil {
-		return ""
+	return cw.ResponseWriter.Write(p)
+}
+
+func (cw *computeFSWriter) ReadFrom(src io.Reader) (int64, error) {
+	if !cw.wroteHeader {
+		cw.WriteHeader(http.StatusOK)
 	}
-	defer r.Close()
-	if _, err := io.Copy(h, r); err != nil {
-		return ""
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	return io.Copy(cw.ResponseWriter, src)
+}
+
+func (cw *computeFSWriter) Unwrap() http.ResponseWriter {
+	return cw.ResponseWriter
 }
 
 type server struct {

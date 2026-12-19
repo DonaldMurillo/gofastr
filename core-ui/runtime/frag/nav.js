@@ -911,6 +911,8 @@
           // whole-main fallback) keeps the page's language and words.
           (nm || sourceRoot)?.insertAdjacentHTML("afterbegin", _html(docCarrier(pdoc) + docSeed(pdoc)));
           const el = swapShell(sourceRoot);
+          const dt = pdoc.querySelector('template[data-cui-dictate-button]');
+          if (dt) { document.querySelectorAll('template[data-cui-dictate-button]').forEach((o) => o.remove()); document.body.append(document.importNode(dt, true)); }
           if (!el) {
             // No live shell to replace (layout-less origin), fall back to
             // a whole-main swap; chain markers arrive with the content.

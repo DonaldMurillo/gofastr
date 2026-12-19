@@ -6,18 +6,22 @@ GoFastr ships the client behaviour, UI controls, and compute-worker primitives n
 
 - **`core-ui/compute`:** ES module workers (`compute.RegisterWorkerWithOptions`), long-running tasks (`compute.NoTimeout` or per-task `timeoutMs`), progress frames (`onProgress`), worker events (`compute.on`), zero-copy `Transferable` payloads (`opts.transfer`), and read-only `fs.FS` asset serving (`compute.RegisterFS`) under `/__gofastr/compute/<name>/<filepath...>` with ETag/304 caching and `computeWorkerCSP`.
 - **`framework/ui` `dictate` behaviour:** demand-loaded when `[data-cui-dictate]` appears (requiring `compute`), captures microphone audio via `getUserMedia` + `MediaRecorder`, decodes and resamples to 16 kHz mono `Float32Array`, transfers the buffer to the configured worker, inserts text at the cursor, fires `input`, tracks `data-state` / `aria-busy` / `aria-pressed`, and announces results and errors in `#cui-dictate-status` (`role="status"`, `aria-live="polite"`).
-- **Kit mic button (zero bespoke CSS):** `framework/ui` registers `<template data-cui-dictate-button>` (a `ui.Button` with `icons.Mic`, `IconOnly: true`, `Variant: ui.ButtonGhost`), which `uihost` emits on full documents and client-navigation partials carrying `data-cui-dictate`. `ui.TextFieldConfig.Dictate` and `ui.TextAreaConfig.Dictate` opt controls in, and `data-cui-dictate-trigger="<field-id>"` binds an explicit `ui.Button`.
+- **Kit mic button (zero bespoke CSS):** `framework/ui` registers `<template data-cui-dictate-button>` (a `ui.Button` with `icons.Mic`, `IconOnly: true`, `Variant: ui.ButtonGhost`), which `uihost` emits on full documents, client-navigation partials, deferred parts, embeds, and static exports carrying `data-cui-dictate`. `ui.TextFieldConfig` and `ui.TextAreaConfig` expose `Dictate`, `DictateModel`, `DictateWorker`, and `DictateLang`, and `data-cui-dictate-trigger="<field-id>"` binds an explicit `ui.Button`.
 - **Plugin data-block seam (`#gofastr-dictate`):** a speech plugin publishes its default `{ worker, model, config }` JSON via `registry.RegisterDataBlock("gofastr-dictate", ...)` so fields only need `Dictate: true` (`data-cui-dictate`) without repeating worker names or asset URLs.
 
 ## Opening the microphone in `Permissions-Policy`
 
-GoFastr's default `SecurityHeaders` middleware closes the microphone (`geolocation=(), microphone=(), camera=()`). Open `microphone=(self)` in `middleware.SecurityHeadersConfig.PermissionsPolicy` (or use `rtc.PermissionsPolicy(rtc.Microphone)` if you also use `battery/rtc`):
+GoFastr's default `SecurityHeaders` middleware closes the microphone (`geolocation=(), microphone=(), camera=()`). On a `framework.NewApp`, open `microphone=(self)` via `framework.WithSecurityHeaders` so the app's built-in security middleware does not overwrite it:
 
 ```go
-handler := middleware.SecurityHeaders(middleware.SecurityHeadersConfig{
-	PermissionsPolicy: "geolocation=(), microphone=(self), camera=()",
-})(r)
+app := framework.NewApp(
+	framework.WithSecurityHeaders(middleware.SecurityHeadersConfig{
+		PermissionsPolicy: "geolocation=(), microphone=(self), camera=()",
+	}),
+)
 ```
+
+For standalone `uihost` setups mounted on a bare `router.New()`, wrap the router with `middleware.SecurityHeaders(middleware.SecurityHeadersConfig{PermissionsPolicy: "geolocation=(), microphone=(self), camera=()"})(r)`.
 
 Plugins using `framework/pluginhost` can declare `"permissions-policy:microphone"` in `Manifest.HostRequirements` and call `pluginhost.CheckHostRequirements` at boot so a closed policy logs a startup warning.
 
@@ -64,9 +68,9 @@ ui.Cluster(ui.ClusterConfig{},
 
 | Attribute | Target | Purpose |
 | --- | --- | --- |
-| `data-cui-dictate` | `<input>`, `<textarea>` | Enables dictation; optional value overrides `model` from `#gofastr-dictate` |
-| `data-cui-dictate-worker` | `<input>`, `<textarea>` | Overrides the compute worker name from `#gofastr-dictate` |
-| `data-cui-dictate-lang` | `<input>`, `<textarea>` | Optional language code for multilingual speech models (e.g. `en`, `es`) |
+| `data-cui-dictate` | `<input>`, `<textarea>` | Enables dictation; optional value overrides `model` from `#gofastr-dictate` (`Dictate` / `DictateModel`) |
+| `data-cui-dictate-worker` | `<input>`, `<textarea>` | Overrides the compute worker name from `#gofastr-dictate` (`DictateWorker`) |
+| `data-cui-dictate-lang` | `<input>`, `<textarea>` | Optional language code for multilingual speech models (`DictateLang`, e.g. `en`, `es`) |
 | `data-cui-dictate-trigger` | `<button>` | Binds an existing button to the dictated field with the matching `id` |
 
 While active, both the field and trigger track:

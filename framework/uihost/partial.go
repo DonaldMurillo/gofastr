@@ -57,6 +57,7 @@ func (ds *UIHost) handlePartRequest(w http.ResponseWriter, r *http.Request, path
 			}
 		}
 	}
+	fill.HTML = appendDictateTemplate(r.Context(), fill.HTML)
 	if seed := partialSeedIslandDelta(ctx, string(fill.HTML), sent); seed != "" {
 		b.WriteString(seed)
 	}
@@ -192,12 +193,12 @@ func (ds *UIHost) writePartialResult(w http.ResponseWriter, r *http.Request, ctx
 		return
 	}
 	ds.writePartialMetaHeaders(w, r, path, res, overlay)
-	res.HTML = render.Join(res.HTML, ds.partialHead(withRenderAlt(ctx, res), path, res.DocumentLanguage, res.Component))
+	headCarrier := ds.partialHead(withRenderAlt(ctx, res), path, res.DocumentLanguage, res.Component)
 	if r.Header.Get("X-Gofastr-Fills") == "2" && len(res.Fills) > 0 {
-		ds.writePartialEnvelope(w, r, ctx, res, status)
+		ds.writePartialEnvelope(w, r, ctx, res, headCarrier, status)
 		return
 	}
-	res.HTML = appendDictateTemplate(r.Context(), res.HTML)
+	res.HTML = render.Join(appendDictateTemplate(r.Context(), res.HTML), headCarrier)
 	htmlStr := string(res.HTML)
 	cssPrefix := ds.writePartialCSSHeader(w, r, htmlStr)
 	if status != 0 {
@@ -242,7 +243,7 @@ func (ds *UIHost) resolvePartialTitle(path string, res app.RenderResult) string 
 	return suffixTitle(title, ds.App.Name)
 }
 
-func (ds *UIHost) writePartialEnvelope(w http.ResponseWriter, r *http.Request, ctx context.Context, res app.RenderResult, status int) {
+func (ds *UIHost) writePartialEnvelope(w http.ResponseWriter, r *http.Request, ctx context.Context, res app.RenderResult, headCarrier render.HTML, status int) {
 	w.Header().Set("X-Gofastr-Envelope", "2")
 	scanned := string(res.HTML)
 	for _, f := range res.Fills {
@@ -253,6 +254,8 @@ func (ds *UIHost) writePartialEnvelope(w http.ResponseWriter, r *http.Request, c
 		res.HTML = render.Join(res.HTML, tpl)
 		scanned += string(tpl)
 	}
+	res.HTML = render.Join(res.HTML, headCarrier)
+	scanned += string(headCarrier)
 	cssPrefix := ds.writePartialCSSHeader(w, r, scanned)
 	var b strings.Builder
 	b.WriteString(cssPrefix)

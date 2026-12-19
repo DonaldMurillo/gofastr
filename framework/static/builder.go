@@ -24,6 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	corestatic "github.com/DonaldMurillo/gofastr/core/static"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/rootfs"
@@ -428,7 +429,41 @@ func collectComputeAssets() []generatedAsset {
 			_, _ = a.WriteTo(&buf)
 			assets = append(assets, generatedAsset{urlPath: "/__gofastr/compute/" + name + ".wasm", body: bytes.Clone(buf.Bytes()), binary: true})
 		}
+		if fsys, ok := compute.LookupFS(name); ok {
+			assets = append(assets, collectComputeFSAssets(name, fsys)...)
+		}
 	}
+	return assets
+}
+
+func collectComputeFSAssets(name string, fsys fs.FS) []generatedAsset {
+	var assets []generatedAsset
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == "." {
+			return nil
+		}
+		if d.IsDir() {
+			if corestatic.RefusesIn(fsys, p) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || corestatic.RefusesIn(fsys, p) {
+			return nil
+		}
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil
+		}
+		ext := strings.ToLower(path.Ext(p))
+		isText := ext == ".js" || ext == ".mjs" || ext == ".json" || ext == ".txt"
+		assets = append(assets, generatedAsset{
+			urlPath: "/__gofastr/compute/" + name + "/" + p,
+			body:    data,
+			binary:  !isText,
+		})
+		return nil
+	})
 	return assets
 }
 

@@ -90,7 +90,7 @@ var _ component.Component = dictateScreen{}
 
 func TestDictatePreloadsComputeAndDictate(t *testing.T) {
 	got := gofastrruntime.NeededModules(`<textarea data-cui-dictate></textarea>`)
-	if want := []string{"compute", "dictate"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"compute", "dictate", "dictate-audio"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("NeededModules=%v want %v", got, want)
 	}
 }
@@ -404,11 +404,56 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   for (let i = 0; i < 60 && field.getAttribute('data-state') !== 'idle' && field.getAttribute('data-state') !== 'error'; i++) await sleep(50);
   const freshVal = field.value;
 
+  // 5) Detaching a recording field from the DOM aborts its microphone stream.
+  let stoppedOnDetach = 0;
+  navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop: () => { stoppedOnDetach++; } }] });
+  const detachWrap = document.createElement('div');
+  const detachInput = document.createElement('input');
+  detachInput.setAttribute('data-cui-dictate', '');
+  detachWrap.append(detachInput);
+  document.body.append(detachWrap);
+  window.__gofastr._moduleScanners.dictate(detachWrap);
+  // Re-scanning an ID-less field must not inject a second auto button.
+  window.__gofastr._moduleScanners.dictate(detachWrap);
+  const idlessAutoCount = detachWrap.querySelectorAll('[data-cui-dictate-auto]').length;
+  detachWrap.querySelector('[data-cui-dictate-auto]').click();
+  await sleep(30);
+  detachWrap.remove();
+  await sleep(30);
+
+  // 6) Replacing a field sharing an explicit trigger does not stack click listeners.
+  let rebindCalls = 0;
+  navigator.mediaDevices.getUserMedia = async () => {
+    rebindCalls++;
+    return { getTracks: () => [{ stop: () => {} }] };
+  };
+  const expWrap = document.createElement('div');
+  const expBtn = document.createElement('button');
+  expBtn.type = 'button';
+  expBtn.setAttribute('data-cui-dictate-trigger', 'rebind-field');
+  const expA = document.createElement('input');
+  expA.id = 'rebind-field';
+  expA.setAttribute('data-cui-dictate', '');
+  expWrap.append(expA, expBtn);
+  document.body.append(expWrap);
+  window.__gofastr._moduleScanners.dictate(expWrap);
+  expA.remove();
+  const expB = document.createElement('input');
+  expB.id = 'rebind-field';
+  expB.setAttribute('data-cui-dictate', '');
+  expWrap.prepend(expB);
+  window.__gofastr._moduleScanners.dictate(expWrap);
+  expBtn.click();
+  await sleep(30);
+  window.dispatchEvent(new CustomEvent('gofastr:navigate'));
+  expWrap.remove();
+  navigator.mediaDevices.getUserMedia = origGUM;
+
   return JSON.stringify({
     homeLoaded: window.__dictateHomeLoaded,
     spaBtnComp, reentrantCalls, stoppedPending, afterPendingNavState,
     stoppedOnMRFail, mrFailState, beforeNavState, afterRecNavState, afterRecNavPressed,
-    freshRecState, freshVal,
+    freshRecState, freshVal, stoppedOnDetach, idlessAutoCount, rebindCalls,
   });
 })().then((r) => { window.__dictateEdge = r; }, (e) => { window.__dictateEdge = 'ERROR:' + e.message; });`),
 		chromedp.Poll[chromedp.Void](`window.__dictateEdge !== 'pending'`),
@@ -437,6 +482,9 @@ type dictateEdgeResult struct {
 	AfterRecNavPressed   string `json:"afterRecNavPressed"`
 	FreshRecState        string `json:"freshRecState"`
 	FreshVal             string `json:"freshVal"`
+	StoppedOnDetach      int    `json:"stoppedOnDetach"`
+	IDLessAutoCount      int    `json:"idlessAutoCount"`
+	RebindCalls          int    `json:"rebindCalls"`
 }
 
 func assertDictateEdgeResult(t *testing.T, got dictateEdgeResult) {
@@ -455,5 +503,8 @@ func assertDictateEdgeResult(t *testing.T, got dictateEdgeResult) {
 	}
 	if got.FreshRecState != "recording" || got.FreshVal != "spoken words ok" {
 		t.Fatalf("fresh capture after nav failed: %+v", got)
+	}
+	if got.StoppedOnDetach != 1 || got.IDLessAutoCount != 1 || got.RebindCalls != 1 {
+		t.Fatalf("detach/idless/rebind failed: %+v", got)
 	}
 }

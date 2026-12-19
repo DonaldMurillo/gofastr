@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"reflect"
 	"sync"
 	"time"
@@ -46,6 +47,9 @@ func (a *Asset) Module() bool { return a.module }
 // TimeoutMS returns the worker's configured default timeout in milliseconds
 // (0 means no timeout) and whether an explicit timeout was configured.
 func (a *Asset) TimeoutMS() (int64, bool) { return a.timeoutMS, a.hasTimeout }
+
+// Len returns the asset's byte length.
+func (a *Asset) Len() int { return len(a.content) }
 
 // WriteTo writes the registered bytes without copying them.
 func (a *Asset) WriteTo(w io.Writer) (int64, error) {
@@ -101,7 +105,7 @@ func RegisterFS(name string, fsys fs.FS) {
 	if !ValidName(name) {
 		panic(fmt.Sprintf("compute: invalid asset name %q (use 1-64 lowercase letters, digits, '-' or '_')", name))
 	}
-	if fsys == nil {
+	if isNilFS(fsys) {
 		panic(fmt.Sprintf("compute.RegisterFS: nil fs.FS for %q", name))
 	}
 	mu.Lock()
@@ -118,21 +122,113 @@ func RegisterFS(name string, fsys fs.FS) {
 		panic(fmt.Sprintf("compute.RegisterFS: duplicate name %q with different filesystem", name))
 	}
 	e.rawFS = fsys
-	e.fsys = rootfs.ConfineDirFS(fsys)
+	e.fsys = confineComputeFS(fsys)
 }
 
+func isNilFS(fsys fs.FS) bool {
+	if fsys == nil {
+		return true
+	}
+	v := reflect.ValueOf(fsys)
+	return (v.Kind() == reflect.Pointer || v.Kind() == reflect.Map) && v.IsNil()
+}
+
+func confineComputeFS(fsys fs.FS) fs.FS {
+	confined := rootfs.ConfineDirFS(fsys)
+	if _, isDisk := rootfs.DiskFS(confined); !isDisk {
+		if _, wasDisk := rootfs.DiskFS(fsys); wasDisk {
+			return confinedRootFS{fsys: confined}
+		}
+		return confined
+	}
+	f, err := confined.Open(".")
+	if err != nil {
+		return failClosedFS{err: err}
+	}
+	of, ok := f.(*os.File)
+	name := ""
+	if ok {
+		name = of.Name()
+	}
+	_ = f.Close()
+	if !ok || name == "" {
+		return failClosedFS{err: fs.ErrPermission}
+	}
+	root, err := rootfs.Open(name)
+	if err != nil {
+		return failClosedFS{err: err}
+	}
+	return confinedRootFS{fsys: root.FS()}
+}
+
+// confinedRootFS normalizes kernel root-escape open errors to fs.ErrNotExist
+// so static handlers answer 404 (anti-enumeration) instead of 500.
+type confinedRootFS struct{ fsys fs.FS }
+
+func (c confinedRootFS) Open(name string) (fs.File, error) {
+	f, err := c.fsys.Open(name)
+	if err != nil {
+		return nil, fs.ErrNotExist
+	}
+	return f, nil
+}
+
+type failClosedFS struct{ err error }
+
+func (f failClosedFS) Open(string) (fs.File, error) { return nil, f.err }
+
 func sameFS(a, b fs.FS) bool {
-	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
-	if va.Type() != vb.Type() {
+	return sameFSValue(reflect.ValueOf(a), reflect.ValueOf(b))
+}
+
+func sameFSValue(va, vb reflect.Value) bool {
+	if !va.IsValid() || !vb.IsValid() || va.Type() != vb.Type() {
 		return false
 	}
-	if va.Type().Comparable() {
-		return a == b
+	if dirA, innerA, okA := unwrapSubFS(va); okA {
+		dirB, innerB, okB := unwrapSubFS(vb)
+		return okB && dirA == dirB && sameFSValue(innerA, innerB)
 	}
-	if va.Kind() == reflect.Map {
+	switch va.Kind() {
+	case reflect.String:
+		return va.String() == vb.String()
+	case reflect.Pointer, reflect.Map:
 		return va.Pointer() == vb.Pointer()
+	case reflect.Interface:
+		if va.IsNil() || vb.IsNil() {
+			return va.IsNil() && vb.IsNil()
+		}
+		return sameFSValue(va.Elem(), vb.Elem())
+	case reflect.Struct:
+		return sameStructFS(va, vb)
+	default:
+		return va.CanInterface() && va.Type().Comparable() && va.Interface() == vb.Interface()
 	}
-	return false
+}
+
+func sameStructFS(va, vb reflect.Value) bool {
+	for i := range va.NumField() {
+		if !sameFSValue(va.Field(i), vb.Field(i)) {
+			return false
+		}
+	}
+	return true
+}
+
+func unwrapSubFS(v reflect.Value) (string, reflect.Value, bool) {
+	if v.Kind() != reflect.Pointer || v.IsNil() {
+		return "", reflect.Value{}, false
+	}
+	elem := v.Type().Elem()
+	if elem.PkgPath() != "io/fs" || elem.Name() != "subFS" || elem.Kind() != reflect.Struct {
+		return "", reflect.Value{}, false
+	}
+	dir := v.Elem().FieldByName("dir")
+	inner := v.Elem().FieldByName("fsys")
+	if !dir.IsValid() || dir.Kind() != reflect.String || !inner.IsValid() || inner.Kind() != reflect.Interface || inner.IsNil() {
+		return "", reflect.Value{}, false
+	}
+	return dir.String(), inner.Elem(), true
 }
 
 func normalizeTimeout(name string, d time.Duration) (bool, int64) {
