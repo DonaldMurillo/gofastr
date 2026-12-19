@@ -342,10 +342,7 @@ func displayIsEmpty(d *fwentity.DisplayConfig) bool {
 		d.Nav == nil && d.Form == nil && d.Card == nil
 }
 
-// PackEntityDeclFromCall rebuilds an EntityDeclaration from an app.Entity(name, config) call.
-// UnreadableError is a declaration pack cannot read in full: the entity
-// config itself, or a key in its Exposure. pack and --add stop on it;
-// generators that never use the key may read on without it.
+// UnreadableError names the entity and key pack could not read.
 type UnreadableError struct {
 	Entity, Key string
 	Err         error
@@ -357,6 +354,7 @@ func (e *UnreadableError) Error() string {
 
 func (e *UnreadableError) Unwrap() error { return e.Err }
 
+// PackEntityDeclFromCall rebuilds an EntityDeclaration from an app.Entity(name, config) call.
 func PackEntityDeclFromCall(call *ast.CallExpr) (framework.EntityDeclaration, error) {
 	decl := framework.EntityDeclaration{Name: AstString(call.Args[0])}
 	if _, err := keyedLiteralFields(call.Args[1]); err != nil {
@@ -486,9 +484,6 @@ func packExposureDecl(v ast.Expr) (*framework.ExposureDeclaration, error) {
 	return exposure, nil
 }
 
-// literalFields is FieldVals for a value pack must read in full: nil, or an
-// inline composite literal. Anything else (a helper call, a variable) is an
-// error, since dropping it would drop the access rules it holds.
 func literalFields(e ast.Expr) (map[string]ast.Expr, error) {
 	if e == nil || isNilIdent(e) {
 		return map[string]ast.Expr{}, nil
@@ -499,8 +494,6 @@ func literalFields(e ast.Expr) (map[string]ast.Expr, error) {
 	return keyedLiteralFields(e)
 }
 
-// keyedLiteralFields reads an inline struct literal, & and method calls
-// stripped, every field keyed.
 func keyedLiteralFields(e ast.Expr) (map[string]ast.Expr, error) {
 	inner, _ := unwrapBuilderCalls(e)
 	if ptr, ok := inner.(*ast.UnaryExpr); ok && ptr.Op == token.AND {
@@ -518,8 +511,6 @@ func keyedLiteralFields(e ast.Expr) (map[string]ast.Expr, error) {
 	return FieldVals(e), nil
 }
 
-// isPtrHelper reports whether fun is a helper known to return a pointer
-// to its argument unchanged: the generated boolPtr, or new.
 func isPtrHelper(fun ast.Expr) bool {
 	id, ok := fun.(*ast.Ident)
 	return ok && (id.Name == "boolPtr" || id.Name == "new")
@@ -545,9 +536,6 @@ func astLiteralFlag(e ast.Expr) (bool, error) {
 	return false, fmt.Errorf("pack reads only the literal true or false here; write the value inline")
 }
 
-// astCRUDFlag reads Exposure.CRUD: absent or nil is unset, and a one-argument
-// call such as boolPtr(false) must carry a literal. &off and other forms are
-// refused, because reading them as unset would turn CRUD routes back on.
 func astCRUDFlag(e ast.Expr) (*bool, error) {
 	if e == nil || isNilIdent(e) {
 		return nil, nil
@@ -563,8 +551,6 @@ func astCRUDFlag(e ast.Expr) (*bool, error) {
 	return &on, nil
 }
 
-// astLiteralString reads a string literal; absent is "". Anything else is an
-// error, since reading it as "" would drop the rule it names.
 func astLiteralString(e ast.Expr) (string, error) {
 	if e == nil {
 		return "", nil
