@@ -6,9 +6,9 @@ GoFastr's authentication lives in `battery/auth`. An `AuthManager` holds shared 
 
 ```go
 mgr := auth.New(auth.AuthConfig{
-    JWTSecret:    os.Getenv("AUTH_JWT_SECRET"),
-    UserStore:    myUserStore,    // required; auth.NewEntityUserStore(db, "users")
-    SessionStore: mySessionStore, // required in prod; auth.NewEntitySessionStore(db, "sessions")
+    JWTSecret:    os.Getenv("JWT_SECRET"),
+    UserStore:    myUserStore,    // required; auth.NewEntityUserStore(db, "auth_users")
+    SessionStore: mySessionStore, // required in prod; auth.NewEntitySessionStore(db, "auth_sessions")
     LoginRateLimit: &auth.RateLimiterConfig{
         MaxAttempts:   10,
         Window:        15 * time.Minute,
@@ -101,10 +101,18 @@ mgr.SetSessionStore(auth.NewEntitySessionStore(db, "sessions"))
 - **Listing users:** Use `mgr.ListUsers(ctx, auth.ListUsersOptions{Limit: 50, Offset: 0})` from trusted admin code instead of raw SQL; returns `id`/`email`/`roles` (never `password_hash`).
 - **Data erasure:** `AuthManager.Init` binds `App.EraseUserData` to your configured user, session, OAuth, passkey, token, and rate-limit tables.
 - **DB vs. wire JSON casing:** Auth columns use `snake_case` in SQL; auto-CRUD converts to `camelCase` JSON by default (override via `AppConfig.JSONCase`).
+- **Extra user columns:** `auth.UserEntityFields()` returns the standard users fields (`email`, `password_hash`, `roles`, `password_set`, `email_verified`). Add domain columns with `With`, never a second users table:
+  ```go
+  Fields: auth.UserEntityFields().With(
+      schema.Field{Name: "username", Type: schema.String, Unique: true},
+      schema.Field{Name: "disabled_at", Type: schema.Timestamp},
+  ),
+  ```
 - **Bootstrap admin seeds:** When creating a user programmatically (e.g., via `App.WithSeed`), call `MarkEmailVerified` immediately if your store implements `auth.EmailVerifier` so a future magic link doesn't claim and clear the seeded password.
 
 ### Password hashing & password changes
 
+- `auth.HashPassword(pw)` returns a hash from `auth.DefaultHasher` (`auth.ErrPasswordEmpty` on an empty password); `auth.CheckPassword(pw, hash)` returns a bool. Use them for seeds and custom stores instead of calling bcrypt.
 - `auth.DefaultHasher` defaults to `auth.BcryptHasher{}`. Switch to `auth.Argon2Hasher{}` (64 MiB, t=3, p=2) before `Init`; `CheckPassword` checks the `$argon2id$` prefix so legacy bcrypt rows continue working.
 - `ValidatePasswordStrength` enforces at least `RecommendedMinPasswordBytes` (8) characters (up to 128 bytes).
 - `POST /auth/password` (`{"current_password", "password"}`, optional `"confirm_password"`) requires an interactive non-pending cookie session (never API tokens or embed grants) and refuses cross-site requests, missing sessions, and non-JSON content types (`415`) before counting against the shared per-IP login limiter. On success it rotates the caller's session cookie, revokes all other sessions, purges reset/magic-link tokens, and invalidates older JWTs (JWTs embed a tag derived from the password hash). API tokens stay active.
@@ -117,7 +125,7 @@ All auth flows canonicalize emails via `auth.CanonicalEmail` (strip invisible/bi
 
 `/auth/login`, `/auth/register`, and `/auth/logout` branch on `Content-Type`:
 - `application/json`: JSON response (`200` with `{user, token}` on login; `202 {"accepted": true}` on register—uniform for free or taken emails, never auto-logs in, burns the same hash work either way; optional `AuthConfig.RegisterEmailSender` notifies existing holders async).
-- `application/x-www-form-urlencoded` or `multipart/form-data` (1 MiB cap, no file parts): `303` redirect to `?next=` (validated same-origin path starting with `/`) or `/`. Failed form posts redirect `303` back to same-origin `Referer` or configured fallbacks (`auth.SetDefaultLoginErrorPath("/login")`, `auth.SetDefaultRegisterErrorPath("/register")`) with `?error=<code>`.
+- `application/x-www-form-urlencoded` or `multipart/form-data` (1 MiB cap, no file parts): `303` redirect to `?next=` (validated same-origin path starting with `/`) or `/`. Failed form posts redirect `303` back to same-origin `Referer` or configured fallbacks (`auth.SetDefaultLoginErrorPath("/login")`, `auth.SetDefaultRegisterErrorPath("/register")`) with `?error=<code>`. Standard codes include `invalid_credentials`, `credentials_required`, `weak_password`, and `rate_limit`.
 
 Duplicate or case-folded JSON/form keys (and unknown JSON keys) are refused with `400`.
 
@@ -218,11 +226,33 @@ Inside a component's `RenderCtx`, call `auth.SessionFrom(ctx)` for conditional U
 
 ### CSRF & Browser-Backend (BFF) posture
 
-Mount CSRF middleware and embed `auth.CSRFInputHTML(r)` (or `ui.Form`, which stamps it automatically):
+`auth.CSRF(opts ...auth.CSRFOption)` returns signed double-submit-cookie middleware that checks every unsafe method (POST, PUT, PATCH, DELETE). Mount it once:
 
 ```go
-app.Use(auth.CSRF(auth.WithCSRFSecret(secret), auth.WithCSRFAuthRoutes(mgr)))
+app.Use(auth.CSRF(
+	auth.WithCSRFSecret(secret),          // []byte HMAC key; without it each process picks a random one
+	auth.WithCSRFCookieSecure(!devMode),  // Secure cookie; on HTTPS the name gains the __Host- prefix
+	auth.WithCSRFAuthRoutes(mgr),         // exempt POST {BasePath}/logout and form-post OAuth callbacks
+))
 ```
+
+The options, all `auth.CSRFOption`:
+
+| Option | Effect |
+|---|---|
+| `WithCSRFSecret(key []byte)` | HMAC key for the token. Set it in production so tokens survive restarts and match across replicas. |
+| `WithDevCSRFKey(path string)` | Loads or creates a stable dev key at `path`. Development only. |
+| `WithCSRFCookieSecure(secure bool)` | Marks the cookie `Secure`. |
+| `WithCSRFCookieName(name string)` | Renames the cookie (default `auth_csrf`). |
+| `WithCSRFSkipPaths(prefixes ...string)` | Exempts path prefixes, keeping the built-in skips. |
+| `WithCSRFAuthRoutes(mgr *auth.AuthManager)` | Exempts the logout POST and form-post OAuth callbacks, which check origin themselves. Panics on a nil manager. |
+
+Every POST form must then carry the token:
+
+- `ui.Form(ui.FormConfig{Ctx: ctx, ...})` stamps it for you when `Ctx` is the render context.
+- In a hand-written form inside a screen's `RenderCtx`, add `render.HTML(auth.CSRFInputFromCtx(ctx))`; `auth.CSRFTokenFromCtx(ctx)` returns the bare token.
+- In a plain handler, use `auth.CSRFInputHTML(r)` or `auth.CSRFToken(r)`.
+- JavaScript sends the token in the `X-CSRF-Token` header (`auth.CSRFHeaderName`). Read it from the cookie, which is not HttpOnly: on HTTPS the middleware names it `__Host-auth_csrf`, on plain HTTP `auth_csrf` (`auth.CSRFCookieName`). Check the `__Host-` name first.
 
 Bearer tokens (`Authorization: Bearer`, `X-API-Key`), verified embed exchanges, and `App.InProcessHandler()` calls skip CSRF; Basic/Digest/Negotiate do not.
 
@@ -548,7 +578,7 @@ See [audit-log.md](audit-log.md#auth-security-events) for the full event taxonom
 ## Common mistakes
 
 - **Replacing the token store on only one plugin.** `MagicLinkPlugin`, `EmailVerificationPlugin`, and `PasswordResetPlugin` each default to an independent in-memory store (which fails `Init` in production). Wire a shared durable store (e.g., `NewSQLMagicLinkTokenStore`) on every link/code plugin you use.
-- **Forgetting `DevMode: true` over plain HTTP.** Production defaults to `__Host-session` (`Secure=true`), which browsers reject over plain HTTP—login returns 200, then `/auth/me` returns 401.
+- **Forgetting `DevMode: true` over non-localhost plain HTTP.** Production defaults to `__Host-session` (`Secure=true`), which browsers reject over non-localhost plain HTTP—login returns 200, then `/auth/me` returns 401. (`gofastr dev` sets `dev.Enabled()` automatically; Chrome and Firefox treat `localhost` as a secure context, while Safari or plain-HTTP LAN hosts need `DevMode: true` or HTTPS.)
 - **Leaving `EmailSender` nil in production.** Magic-link and email-verification return 503; password-reset still returns 200 to prevent enumeration, silently dropping reset emails. Never set `DevMode: true` in production to work around it.
 - **Trusting `X-Forwarded-For` without a controlled proxy.** Clients can spoof headers and bypass every per-IP rate limit.
 - **Treating `/auth/login` 200 as fully authenticated.** Users with 2FA enabled hold a `PendingTwoFactor` session until `/auth/2fa/challenge` succeeds.

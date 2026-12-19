@@ -98,7 +98,7 @@ func Combobox(cfg ComboboxConfig) render.HTML {
 
 var comboboxStyle = registry.RegisterStyle("ui-combobox", comboboxCSS)
 
-func comboboxCSS(_ style.Theme) string {
+func comboboxCSS(theme style.Theme) string {
 	return `:where([data-cui-comp="ui-combobox"]).fui-combobox {
   position: relative;
   display: block;
@@ -120,6 +120,7 @@ func comboboxCSS(_ style.Theme) string {
   display: block;
   margin: 0;
 }
+` + style.TextControlCSS(`[data-cui-comp="ui-combobox"] .fui-combobox__input`, theme) + `
 [data-cui-comp="ui-combobox"] .fui-combobox__input {
   inline-size: 100%;
   min-block-size: var(--spacing-touch-target, 44px);
@@ -129,21 +130,12 @@ func comboboxCSS(_ style.Theme) string {
   background: var(--color-surface, #fff);
   color: var(--color-text, #09090B);
   box-shadow: var(--shadow-xs);
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
   box-sizing: border-box;
 }
 [data-cui-comp="ui-combobox"] .fui-combobox__input::placeholder { color: var(--color-text-subtle); }
 [data-cui-comp="ui-combobox"] .fui-combobox__input:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
-}
-/* Phones and touch devices keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) {
-  [data-cui-comp="ui-combobox"] .fui-combobox__input { font-size: var(--text-base, 1rem); }
-}
-@media (pointer: coarse) {
-  [data-cui-comp="ui-combobox"] .fui-combobox__input { font-size: var(--text-base, 1rem); }
 }
 [data-cui-comp="ui-combobox"] .fui-combobox__listbox {
   position: absolute;

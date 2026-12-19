@@ -52,22 +52,23 @@ func TestE2E_HeadInjection_AllGlobalTagsPresent(t *testing.T) {
 	headHTML := collectHeadHTML(t, ctx, base+"/")
 
 	// Every typed helper configured in main.go must appear in the DOM.
+	headDoc := "<head>" + headHTML + "</head>"
 	checks := []struct {
 		label string
-		want  string
+		attrs map[string]string
 	}{
 		// WithOpenGraph (3 fields set)
-		{"og:title", `<meta property="og:title" content="GoFastr">`},
-		{"og:url", `<meta property="og:url" content="` + siteOrigin + `">`},
-		{"og:type", `<meta property="og:type" content="website">`},
+		{"og:title", map[string]string{"property": "og:title", "content": "GoFastr"}},
+		{"og:url", map[string]string{"property": "og:url", "content": siteOrigin}},
+		{"og:type", map[string]string{"property": "og:type", "content": "website"}},
 		// WithDescription
-		{"description", `name="description"`},
+		{"description", map[string]string{"name": "description"}},
 	}
 
 	for _, tc := range checks {
 		t.Run(tc.label, func(t *testing.T) {
-			if !strings.Contains(headHTML, tc.want) {
-				t.Errorf("head missing %s tag:\n  want: %s\n  head:\n%s", tc.label, tc.want, headHTML)
+			if !hasHeadElement(t, headDoc, "meta", tc.attrs) {
+				t.Errorf("head missing %s tag:\n  want attrs: %v\n  head:\n%s", tc.label, tc.attrs, headHTML)
 			}
 		})
 	}
@@ -117,8 +118,8 @@ func TestE2E_HeadInjection_NoSEOLeakageAcrossPages(t *testing.T) {
 
 	// Global og:title is fine; but /seo-specific per-page og:description
 	// with "SEO" context should not bleed onto collapsible.
-	ogTitleCount := strings.Count(headHTML, `<meta property="og:title"`)
-	if ogTitleCount > 1 {
+	ogTitleCount := strings.Count(headHTML, `property="og:title"`)
+	if ogTitleCount != 1 {
 		t.Errorf("expected 1 og:title on /components/collapsible (global only), got %d", ogTitleCount)
 	}
 }
@@ -137,7 +138,7 @@ func TestE2E_HeadInjection_MultiplePagesAllGetGlobalTags(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			headHTML := collectHeadHTML(t, ctx, base+path)
 			// All pages should carry the global OG title.
-			if !strings.Contains(headHTML, `<meta property="og:title" content="GoFastr">`) {
+			if !hasHeadElement(t, "<head>"+headHTML+"</head>", "meta", map[string]string{"property": "og:title", "content": "GoFastr"}) {
 				t.Errorf("%s: head missing global og:title; head:\n%s", path, headHTML)
 			}
 		})

@@ -103,7 +103,7 @@ func Select(cfg SelectConfig) render.HTML {
 
 var selectStyle = registry.RegisterStyle("ui-select", selectCSS)
 
-func selectCSS(_ style.Theme) string {
+func selectCSS(theme style.Theme) string {
 	return `.fui-select__control { position: relative; min-inline-size: 0; }
 .fui-select__control::after {
   content: "";
@@ -122,9 +122,8 @@ func selectCSS(_ style.Theme) string {
 @media (forced-colors: active) {
   .fui-select__control::after { forced-color-adjust: none; background: CanvasText; }
 }
+` + style.TextControlCSS(".fui-select", theme) + `
 .fui-select {
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
   padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
   border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
   box-shadow: var(--shadow-xs);
@@ -154,9 +153,6 @@ func selectCSS(_ style.Theme) string {
   opacity: var(--opacity-disabled, 0.5);
   cursor: not-allowed;
 }
-/* Phones and touch devices keep text-base so iOS does not zoom into the focused control. */
-@media (max-width: 767.98px) { .fui-select { font-size: var(--text-base, 1rem); } }
-@media (pointer: coarse) { .fui-select { font-size: var(--text-base, 1rem); } }
 /* An Action sits after the select on one row; the select takes the
    rest of it. */
 .fui-select__row {

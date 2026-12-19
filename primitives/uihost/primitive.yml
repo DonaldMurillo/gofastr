@@ -90,6 +90,10 @@ invariants:
     rule: A page carries the gofastr-sse meta unless the host was built WithNoLiveChannel.
     enforced_by:
       - test: framework/uihost.TestSweepCoreNoLiveChannelOmitsTheSSEMeta
+  - id: page-carries-csrf-meta
+    rule: A page served behind middleware.CSRF carries one <meta name="csrf-token"> whose content is the request's token under MaskCSRFToken, never the raw cookie value, so runtime writers such as live.js send X-CSRF-Token without app code; a page with no token on its context carries none.
+    enforced_by:
+      - test: framework/uihost.TestPageCarriesTheMaskedCSRFToken
   - id: page-loading-renders-into-every-page
     rule: WithPageLoading renders its component into every full page inside the data-fui-page-loading container.
     enforced_by:

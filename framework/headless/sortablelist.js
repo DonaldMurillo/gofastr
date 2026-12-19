@@ -1,8 +1,10 @@
 // headless-sortablelist: the behaviour module for this package's
-// sortable lists: the keyboard model (Space grabs, Arrow Up/Down
+// sortable lists: the keyboard model, on the row or, in a list with
+// interactive items, on the row's grip button (Space grabs, as Enter
+// does on the grip, which says aria-pressed while it holds the row; Arrow Up/Down
 // moves within the column, Arrow Left/Right crosses to an adjacent
 // column of the same group, the one on screen to that side in RTL,
-// Space drops, Escape or focus leaving the row cancels, a new grab
+// Space drops, Enter too on the grip, Escape or focus leaving the row cancels, a new grab
 // cancels the old) and the optional server round trip after a move, the
 // pointer drag's too (headless-sortabledrag), with the server
 // authoritative: non-2xx reverts the DOM to the last order the server
@@ -45,7 +47,7 @@
   NS.loadedModules[NAME] = true;
 
   const doc = document;
-  const listOf = (item) => item?.closest?.('[data-hui-sortable]');
+  const listOf = item => item?.closest?.('[data-hui-sortable]');
 
   const rowsOf = list => [...list.querySelectorAll(':scope > [data-hui-sortable-item]')];
 
@@ -157,16 +159,13 @@
   // held before it; src and moved are set for a crossing.
   function commit(dest, prev, src, moved) {
     const lists = src ? [dest, src] : [dest];
-    const pres = src ? [rowsOf(dest).filter((r) => r !== moved), prev] : [prev];
+    const pres = src ? [rowsOf(dest).filter(r => r !== moved), prev] : [prev];
     lists.forEach((l, i) => { if (!l.__huiN) l.__huiAck = pres[i]; l.__huiN = (l.__huiN || 0) + 1; });
-    const sent = lists.map(rowsOf);
-    const mine = lists.map((l) => (l.__huiSeq = (l.__huiSeq || 0) + 1));
-    const was = attr(dest, VERSION);
-    const p = post(dest, moved, was);
+    const sent = lists.map(rowsOf), mine = lists.map(l => (l.__huiSeq = (l.__huiSeq || 0) + 1)), was = attr(dest, VERSION), p = post(dest, moved, was);
     // record notes the outcome on every list the commit sent and
     // reports whether it was the newest on all of them, the one whose
     // outcome is announced.
-    const record = (ok) => lists.map((l, i) => {
+    const record = ok => lists.map((l, i) => {
       l.__huiN--;
       const latest = mine[i] === l.__huiSeq;
       if (ok && mine[i] > (l.__huiOk || 0)) {
@@ -191,8 +190,8 @@
       }
       return latest;
     }).every(Boolean);
-    const fail = (key) => { if (record(false) && key) announce(dest, key, null, null, mine[0]); };
-    p.then((res) => {
+    const fail = key => { if (record(false) && key) announce(dest, key, null, null, mine[0]); };
+    p.then(res => {
       // A followed 3xx (an expired session sent the commit to the
       // sign-in page) is another URL's 200, not this commit's: the
       // order was not saved, so it reverts like any failed commit. No
@@ -201,7 +200,7 @@
       // failed; the reader's next navigation meets the same redirect.
       if (res?.ok && !res.redirected) {
         const next = was && renewed(res);
-        if (next) peers(dest).forEach((peer) => { if (attr(peer, VERSION) === was) peer.setAttribute(VERSION, next); });
+        if (next) peers(dest).forEach(peer => { if (attr(peer, VERSION) === was) peer.setAttribute(VERSION, next); });
         record(true);
         NS._inval?.(res);
         announce(dest, 'data-hui-sortable-s-saved');
@@ -209,9 +208,8 @@
       }
       const is409 = res?.status === 409;
       if (!is409 || !was) return fail(is409 ? 'data-hui-sortable-s-conflict-reverted' : 'data-hui-sortable-s-reverted');
-      const ownsDest = () => mine[0] === dest.__huiSeq;
-      const newerAck = () => dest.__huiOk > mine[0];
-      conflictMessage(res).then((msg) => {
+      const ownsDest = () => mine[0] === dest.__huiSeq, newerAck = () => dest.__huiOk > mine[0];
+      conflictMessage(res).then(msg => {
         if (newerAck()) return record(false);
         const crpc = attr(dest, 'data-hui-sortable-conflict');
         // A real server message is the announcement AND an error
@@ -219,12 +217,23 @@
         // toast a sighted reader learns nothing of the conflict. The
         // generic copies never toast, and a message replaces them the
         // way the retired module's finishConflict did.
-        if (msg && ownsDest()) { announce(dest, '', null, msg, mine[0]); fireToast(msg, ownsDest); }
+        // The toast goes through the framework's toast surface: NS.toast
+        // once the feedback module is loaded, else the kernel's
+        // loadModule('headless-feedback') first, whose promise is cached,
+        // so the loaded case costs no round trip. The optional chains
+        // short-circuit on a page with no kernel (a bare test page),
+        // where the live region stays the always-on surface.
+        if (msg && ownsDest()) {
+          announce(dest, '', null, msg, mine[0]);
+          NS.loadModule?.('headless-feedback').then(() => {
+            if (ownsDest()) NS.toast?.({ variant: 'danger', title: msg, ttl: 6000 });
+          }, () => {});
+        }
         const reverted = msg ? '' : 'data-hui-sortable-s-conflict-reverted';
         if (!crpc || !NS._originOK?.(crpc)) return fail(reverted);
         let next = '';
         NS.fetch(crpc, { credentials: 'same-origin' })
-          .then((r) => {
+          .then(r => {
             // Same convention as poll.js/rpc.js: an HTTP error must
             // reach the rejection, never the innerHTML mount — an error
             // body reflects the request URL and would replace live page
@@ -234,27 +243,12 @@
             next = renewed(r);
             return r.text();
           })
-          .then((html) => {
+          .then(html => {
             if (!newerAck() && !(dest.__huiRefresh?.seq > mine[0])) dest.__huiRefresh = { seq: mine[0], html, next, msg };
             record(false);
           }, () => fail(reverted));
       });
     }, () => fail('data-hui-sortable-s-reverted'));
-  }
-
-  // fireToast: the visible half of a conflict message, through the
-  // framework's toast surface (the retired module's #83 path):
-  // NS.toast when the feedback module is already loaded, else the
-  // kernel's loadModule('headless-feedback') first — its promise is
-  // cached, so the already-loaded case costs no round trip. The
-  // optional chains short-circuit the whole expression on a page
-  // with no kernel (a bare test page): the live region stays the
-  // always-on surface, this is the one a sighted reader sees. Never
-  // called with the generic copy.
-  function fireToast(msg, ownsDest) {
-    NS.loadModule?.('headless-feedback').then(() => {
-      if (ownsDest()) NS.toast?.({ variant: 'danger', title: msg, ttl: 6000 });
-    }, () => {});
   }
 
   // settle commits a finished move when it changed anything: item is
@@ -279,10 +273,10 @@
     else if (changed) commit(dest, prev);
   }
 
-  doc.addEventListener('reset', event => queueMicrotask(() => {
-    if (event.defaultPrevented) return;
-    if (kbGrab && scope(kbSrc) === event.target) kbEnd(false);
-    for (const list of event.target.querySelectorAll('[data-hui-sortable-name]')) putBack(list, list.__huiInitial);
+  doc.addEventListener('reset', ev => queueMicrotask(() => {
+    if (ev.defaultPrevented) return;
+    if (kbGrab && scope(kbSrc) === ev.target) kbEnd();
+    for (const list of ev.target.querySelectorAll('[data-hui-sortable-name]')) putBack(list, list.__huiInitial);
   }));
 
   // putBack undoes a live move: every row of the source list returns
@@ -295,36 +289,42 @@
   }
 
   // ── Keyboard ───────────────────────────────────────────────────────
-  let kbGrab, kbPrev, kbSrc; // kbPrev: the source list's rows at grab
+  // kbKey: the focused control, the row or an interactive list's grip button.
+  let kbGrab, kbKey, kbPrev, kbSrc; // kbPrev: the source list's rows at grab
 
-  // kbEnd ends the grab: commit keeps the move, else it reverts.
-  function kbEnd(commitIt) {
-    const t = kbGrab;
+  // kbEnd ends the grab: keep commits the move, else it reverts and
+  // says so. It returns the control that held the grab.
+  function kbEnd(keep) {
+    const t = kbGrab, k = kbKey;
     t.classList.remove('is-grabbed');
-    if (commitIt) settle(t, kbSrc, kbPrev);
-    else putBack(kbSrc, kbPrev);
-    kbGrab = kbPrev = kbSrc = null;
-    if (!commitIt) announce(listOf(t), 'data-hui-sortable-s-cancelled');
-    return t;
+    // An interactive list's grip says with aria-pressed that it holds the row.
+    if (k !== t) k.ariaPressed = false;
+    if (keep) settle(t, kbSrc, kbPrev);
+    else putBack(kbSrc, kbPrev), announce(listOf(t), 'data-hui-sortable-s-cancelled');
+    kbGrab = kbKey = kbPrev = kbSrc = null;
+    return k;
   }
 
-  // A grabbed row that loses focus (Tab away, a click elsewhere) is
-  // cancelled the way Escape cancels it. The check waits a microtask:
-  // an arrow move re-inserts the row, which can blur it, and the
-  // handler focuses it again straight after.
-  doc.addEventListener('focusout', (ev) => {
-    if (!kbGrab || ev.target !== kbGrab) return;
-    queueMicrotask(() => {
-      if (kbGrab && doc.activeElement !== kbGrab) kbEnd(false);
+  // A grabbed row whose control loses focus (Tab away, a click
+  // elsewhere) is cancelled the way Escape cancels it. The check waits
+  // a microtask: an arrow move re-inserts the row, which can blur its
+  // control, and the handler focuses it again straight after.
+  doc.addEventListener('focusout', ev => {
+    if (ev.target === kbKey) queueMicrotask(() => {
+      if (kbGrab && doc.activeElement !== kbKey) kbEnd();
     });
   });
 
-  doc.addEventListener('keydown', (ev) => {
+  doc.addEventListener('keydown', ev => {
     if (ev.isComposing || ev.keyCode === 229) return;
-    const t = ev.target, key = ev.key;
-    if (!t?.matches?.('[data-hui-sortable-item]')) return;
+    // The control is the row itself, or in an interactive list the
+    // row's grip button (only that grip can take focus); keys on
+    // anything else in the row are that element's own.
+    const k = ev.target, t = k.closest?.('[data-hui-sortable-item]'), key = ev.key;
+    if (!t || (k !== t && !k.hasAttribute('data-hui-sortable-grip'))) return;
 
-    if (key === ' ' || key === 'Spacebar') {
+    // Enter is the grip button's key too; on a listbox row it is not.
+    if (key === ' ' || (key === 'Enter' && k !== t)) {
       ev.preventDefault();
       // No grab starts under a held pointer drag: it would outlive the
       // drop and its Escape would revert the committed move.
@@ -332,18 +332,20 @@
       if (kbGrab === t) { kbEnd(true); return; }
       // A grab still held on another row is cancelled first, so the
       // next drop commits only its own move.
-      if (kbGrab) kbEnd(false);
+      if (kbGrab) kbEnd();
       kbGrab = t;
+      kbKey = k;
       kbSrc = listOf(t);
       kbPrev = rowsOf(kbSrc);
       t.classList.add('is-grabbed');
-      announce(kbSrc, 'data-hui-sortable-s-grabbed', { label: attr(t, 'aria-label') });
+      if (k !== t) k.ariaPressed = true;
+      announce(kbSrc, 'data-hui-sortable-s-grabbed', { label: attr(k, 'aria-label') });
       return;
     }
 
     if (key === 'Escape' && kbGrab === t) {
       ev.preventDefault();
-      kbEnd(false).focus();
+      kbEnd().focus();
       return;
     }
 
@@ -353,18 +355,15 @@
       ev.preventDefault();
       const sib = key === 'ArrowUp' ? t.previousElementSibling : t.nextElementSibling;
       if (!sib?.hasAttribute('data-hui-sortable-item')) return;
-      if (key === 'ArrowUp') sib.before(t);
-      else sib.after(t);
-      t.focus();
+      sib[key === 'ArrowUp' ? 'before' : 'after'](t);
+      k.focus();
       position(t);
       return;
     }
 
     if (key === 'ArrowLeft' || key === 'ArrowRight') {
       ev.preventDefault();
-      const list = listOf(t);
-      const cols = peers(list, t);
-      const idx = cols.indexOf(list);
+      const list = listOf(t), cols = peers(list, t), idx = cols.indexOf(list);
       if (idx < 0) return;
       // The columns run in document order along the inline axis: in a
       // right-to-left board the next column sits on the left, so the
@@ -372,7 +371,7 @@
       const target = cols[idx + ((key === 'ArrowRight') === (getComputedStyle(list).direction !== 'rtl') ? 1 : -1)];
       if (!target) return;
       target.append(t);
-      t.focus();
+      k.focus();
       position(t, true);
       return;
     }
@@ -385,7 +384,7 @@
   function scan() {}
   // The pointer drag (headless-sortabledrag, which requires this
   // module) ends its drags through the same commit and announcements.
-  NS._sortable = { settle, announce, listOf, rowsOf, peers, cancelGrab: () => kbGrab && kbEnd(false) };
+  NS._sortable = { settle, announce, listOf, rowsOf, peers, cancelGrab: () => kbGrab && kbEnd() };
   NS._moduleScanners ||= {};
   NS._moduleScanners[NAME] = scan;
 })();

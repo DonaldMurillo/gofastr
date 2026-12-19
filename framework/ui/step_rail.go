@@ -63,7 +63,7 @@ func buildStepRailSteps(items []StepRailItem, activeIndex int) []headless.Step {
 		}
 		steps[i] = headless.Step{
 			Label:  item.Label,
-			Href:   "#" + item.Anchor,
+			Href:   "#" + fragmentEscape(item.Anchor),
 			Marker: render.Text(item.Number),
 			State:  state,
 		}

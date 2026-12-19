@@ -44,7 +44,7 @@
 
   // The live transport and any pending reconnect timer, held at module
   // scope so the pagehide handler below can tear them down.
-  let source = null;
+  let source = null, next = null, rj = 0;
   let retryTimer = 0;
 
   // One live status object. Mutated in place, never reassigned, so
@@ -72,28 +72,35 @@
       .catch(() => {});
   }
 
-  function connect() {
-    // One stream at a time: a connect while one is open (a rescan
-    // racing the retry timer) must not orphan the open one.
-    if (source) return;
-    clearTimeout(retryTimer);
-    retryTimer = 0;
+  // The live-data module (core-ui/live) gets every frame of the stream
+  // it reads, with that stream, for its ids, and reads the live ones.
+  const live = (e, es) => NS._live?.(e, es);
+
+  // open starts a stream joining the channel addresses core-ui/live
+  // names (again: beside the open one). The newest stream to answer
+  // replaces the one it was opened beside, so a change of what the page
+  // follows never leaves a gap (make-before-break); until then the open
+  // one keeps delivering, and island frames from both apply.
+  function open(again) {
     const sseUrl = document.querySelector('meta[name="gofastr-sse"]')?.content;
-    if (!sseUrl) return;
+    if (!sseUrl) return null;
+    const j = NS._liveJ?.(again);
+    const es = new EventSource(sseUrl + (j ? '&j=' + j : ''));
+    const on = () => es == source;
 
-    const es = new EventSource(sseUrl);
-    source = es;
-
-    source.onopen = () => {
+    es.onopen = () => {
+      if (!on()) return;
       status.connected = true;
       status.retryCount = 0;
       status.lastEventAt = Date.now();
       emit();
     };
 
-    source.addEventListener('island', (event) => {
+    es.addEventListener('island', (event) => {
+      if (!on() && es != next) return;
       // Refresh on every frame; no event dispatch (too chatty).
       status.lastEventAt = Date.now();
+      if (on()) live(event, es);
       try {
         const { island, html } = JSON.parse(event.data);
         if (island === undefined || html === undefined) return;
@@ -109,23 +116,43 @@
         // A server-pushed island can introduce a [data-cui-comp] the
         // page hadn't carried, load its component CSS, same as every
         // other innerHTML swap path (nav/signals/poll/widgets).
-        // This used to be the only swap that skipped
-        // scanAndLoadCSS, so pushed islands rendered unstyled.
         NS.scanAndLoadCSS?.(el);
         el.classList.add('island-updated');
         setTimeout(() => el.classList.remove('island-updated'), 1000);
       } catch { /* ignore malformed SSE frames */ }
     });
+    es.addEventListener('live', (e) => {
+      // A rejoined stream's first frame retires the one it replaces, or
+      // takes over from one that failed meanwhile: no reconnect is owed.
+      if (es == next) {
+        source?.close();
+        source = es;
+        next = null;
+        rj = 0;
+        clearTimeout(retryTimer);
+        retryTimer = 0;
+        status.connected || es.onopen();
+      }
+      if (!on()) return;
+      status.lastEventAt = Date.now();
+      live(e, es);
+    });
 
-    source.onerror = () => {
-      // The error belongs to THIS stream: close it, and only forget
-      // the module's source when it is still this one.
+    es.onerror = () => {
+      // The error belongs to THIS stream: close it. A rejoin that failed
+      // beside the open stream tries again, later each time, on the one
+      // retry timer; with the open one gone too, the page reconnects.
       es.close();
-      if (source !== es) return;
+      if (es == next) {
+        next = null;
+        if (source) return void (retryTimer = setTimeout(rejoin, rj = Math.min(6e4, rj * 2 || 2e3)));
+      } else if (!on()) return;
       status.connected = false;
       status.retryCount++;
       emit();
       source = null;
+      // A rejoin still opening takes over when it answers.
+      if (next) return;
       // After repeated failures the cause is more likely a dead token
       // than a flapping network, attempt a re-mint (throttled to every
       // other failure past the 2nd, so a genuine outage doesn't hammer
@@ -134,8 +161,31 @@
       // blocked on the re-mint (a hung fetch must not stall recovery).
       if (status.retryCount >= 2 && status.retryCount % 2 === 0) remintSession();
       const retryCeiling = Math.min(60000, 3000 * 2 ** Math.min(status.retryCount - 1, 5));
+      clearTimeout(retryTimer);
       retryTimer = setTimeout(connect, Math.round(retryCeiling * (0.5 + Math.random() / 2)));
     };
+    return es;
+  }
+
+  function connect() {
+    // One stream at a time: a connect while one is open (a rescan
+    // racing the retry timer), or while a rejoin that will take over is
+    // opening, must not orphan it.
+    if (source || next) return;
+    clearTimeout(retryTimer);
+    retryTimer = 0;
+    source = open();
+  }
+
+  // rejoin opens the stream for what the page now follows beside the
+  // open one, in place of a rejoin waiting to try again; with none open,
+  // demand decides.
+  function rejoin() {
+    if (!source) return demand();
+    clearTimeout(retryTimer);
+    retryTimer = 0;
+    next?.close();
+    next = open(1);
   }
 
   // The push-target selector, kept in one place with the kernel's
@@ -143,7 +193,10 @@
   // explicit subscribers plus the offline banner that reads sseStatus.
   // A new stream-status reader is a new push target and belongs here AND
   // there — a target the selector misses is a page whose stream never
-  // opens.
+  // opens. The live-data markers are the exception: core-ui/live
+  // requires this module, so loading it loads this one, and content that
+  // follows a channel ([data-cui-live-ch]) counts only once that module
+  // can name what the stream joins.
   const PUSH_TARGETS = '[data-cui-push],[data-hui-system-offline]';
 
   // demand is the open/close decision: the stream exists only while
@@ -159,12 +212,14 @@
   // retry count plus connected:false would read as an outage to a
   // banner arriving on the reopening page).
   function demand() {
-    if (document.querySelector(PUSH_TARGETS)) {
+    if (document.querySelector(PUSH_TARGETS) || NS._liveJ && document.querySelector('[data-cui-live-ch]')) {
       if (!source && !retryTimer) connect();
       return;
     }
     clearTimeout(retryTimer);
     retryTimer = 0;
+    next?.close();
+    next = null;
     if (source) {
       source.close();
       source = null;
@@ -209,6 +264,8 @@
   addEventListener('pagehide', () => {
     clearTimeout(retryTimer);
     retryTimer = 0;
+    next?.close();
+    next = null;
     if (source) {
       source.close();
       source = null;
@@ -235,6 +292,7 @@
   // module because a push target was on the page, but an idle-slot
   // delay or a fast navigation may have removed it by now.
   NS.connectSSE = connect;
+  NS.sseRejoin = rejoin;
   demand();
 
   (NS.loadedModules ||= {}).sse = true;

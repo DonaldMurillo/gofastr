@@ -127,9 +127,14 @@ func (f *unsubscribeSignal) Subscribe(topic string, fn func([]byte)) (func(), er
 	if err != nil {
 		return cancel, err
 	}
-	ch := f.island
-	if topic == presenceFanoutTopic {
+	var ch chan struct{}
+	switch topic {
+	case islandFanoutTopic:
+		ch = f.island
+	case presenceFanoutTopic:
 		ch = f.presence
+	default:
+		return cancel, nil
 	}
 	return func() {
 		cancel()

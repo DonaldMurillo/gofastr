@@ -1,0 +1,52 @@
+// Package live registers the browser modules for live data: live, live-region, live-field,
+// live-value and live-write. A program serving live content imports it for the registrations.
+package live
+
+import (
+	_ "embed"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
+)
+
+var (
+	sayWriteFailed   = i18n.Define("live.write_failed", "Could not save that change.")
+	sayWriteConflict = i18n.Define("live.write_conflict", "Not saved: someone else changed this first.")
+)
+
+func init() { runtime.RegisterStrings(sayWriteFailed, sayWriteConflict) }
+
+//go:embed live.js
+var liveJS string
+
+//go:embed liveregion.js
+var regionJS string
+
+//go:embed livewrite.js
+var writeJS string
+
+//go:embed livefield.js
+var fieldJS string
+
+//go:embed livevalue.js
+var valueJS string
+
+var (
+	_ = registry.RegisterBehavior("live", liveJS,
+		registry.Markers("[data-cui-live-ch]"),
+		registry.Requires("sse"))
+	_ = registry.RegisterBehavior("live-region", regionJS,
+		registry.Markers("[data-cui-live]"),
+		registry.Requires("live"))
+	_ = registry.RegisterBehavior("live-field", fieldJS,
+		registry.Markers("[data-cui-live-field]"),
+		registry.Requires("live"))
+	_ = registry.RegisterBehavior("live-value", valueJS,
+		registry.Markers("[data-cui-live-feed]"),
+		registry.Requires("live"))
+	_ = registry.RegisterBehavior("live-write", writeJS,
+		registry.Markers("[data-cui-live-m]"),
+		registry.Interactions(registry.Interaction{Event: "click", Selector: "[data-cui-live-m]"}),
+		registry.Requires("live-field"))
+)

@@ -78,11 +78,12 @@ type CoordinatorPlan struct {
 // MigrationCoordinator runs a process module's migrations on the host's
 // behalf. Construct one per Apply.
 type MigrationCoordinator struct {
-	store    ProcessModuleStore
-	adminDB  *sql.DB
-	dialect  migrate.Dialect
-	adminDSN string
-	now      func() time.Time
+	store      ProcessModuleStore
+	adminDB    *sql.DB
+	dialect    migrate.Dialect
+	adminDSN   string
+	now        func() time.Time
+	afterApply func()
 }
 
 // CoordinatorOption configures a [MigrationCoordinator].
@@ -229,6 +230,9 @@ func (c *MigrationCoordinator) applyPostgres(ctx context.Context, desc ProcessMo
 
 func (c *MigrationCoordinator) applyWithMigrator(ctx context.Context, db *sql.DB, dialect migrate.Dialect, group string, plan *CoordinatorPlan, _ string) error {
 	m := coremig.New(db, coremig.WithDialect(dialect), coremig.WithTableName("_migrations"))
+	if c.afterApply != nil {
+		defer c.afterApply()
+	}
 	for _, step := range plan.Steps {
 		if err := m.Register(coremig.Migration{
 			Version: step.Version,

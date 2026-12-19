@@ -1,0 +1,211 @@
+primitive: runtime.live
+summary: The browser half of live data - the live, live-region, live-field, live-value and live-write behaviours core-ui/live registers, which name the channel addresses the page's stream joins, read ready, batch, clear, recheck and reset frames off the one SSE bus, re-read regions, fields and channel values with POST /__gofastr/live, apply write receipts, swap region HTML without losing the reader's place, and run optimistic field writes.
+code:
+  - core-ui/live/
+docs:
+  - core-ui/ARCHITECTURE.md
+on_change:
+  - The j parameter, the frame shapes, the sync and mutation bodies and the X-Gofastr-Live-Want and X-Gofastr-Live-Changes headers are shared with framework/live and the benchmark's headless client (benchmarks/reactive/internal/load); change every side in one commit.
+  - A new data-cui-live-* attribute gets its row in the core-ui/ARCHITECTURE.md attribute table and a browser test here.
+invariants:
+  - id: loads-only-where-marked
+    rule: Each live behaviour loads only on a page carrying its marker (data-cui-live-ch, data-cui-live, data-cui-live-field, data-cui-live-feed or data-cui-live-m), and the SSE stream opens for live data only on a page that follows a channel once live can name what it joins; a page with only a write trigger, or only island pushes, opens no live stream and names no addresses.
+    enforced_by:
+      - test: core-ui/live.TestLiveModulesStayOffPagesWithoutMarkers
+      - test: core-ui/live.TestLiveWriteTriggerAloneLoadsWithoutAStream
+      - test: core-ui/live.TestLivePushOnlyStreamCarriesNoLiveData
+      - test: core-ui/runtime.TestLiveChannelsArePushTargetsOnceLiveCanJoin
+  - id: frames-reach-the-module
+    rule: sse.js hands every frame of the open stream to __gofastr._live with that stream, island frames included so their ids count, and a rejoined stream's first live frame retires the one it replaced, and a rejoin whose old stream failed takes over at its first live frame without a reconnect beside it; a rejoin that fails beside the open stream, as one a recheck asks for, is opened again for what the page follows once its retry delay passes.
+    enforced_by:
+      - test: core-ui/runtime.TestLiveGetsFramesWithTheirStream
+      - test: core-ui/runtime.TestLiveRejoinTakesOverWhenTheOldStreamFails
+      - test: core-ui/runtime.TestLiveFailedRejoinTriesTheRejoinAgain
+      - test: core-ui/runtime.TestLiveSetChangeIsMakeBeforeBreak
+  - id: joins-what-the-page-follows
+    rule: A stream joins the addresses the page's data-cui-live-ch attributes name, in document order, each once, at most 64 whose encoding fits 4 KiB, the rest skipped with a console warning; a page that comes to follow a new address rejoins on a new stream beside the open one after 25 ms, and one that only stopped following addresses, a removal included, after 2 s; the skipped addresses are re-read after every write the page sends, never after a sync, and when the tab comes back into view.
+    enforced_by:
+      - test: core-ui/live.TestLiveStreamJoinsWhatThePageFollows
+      - test: core-ui/live.TestLiveRemovalAloneShrinksTheJoin
+      - test: core-ui/live.TestLiveEveryValueFeedIsReadPast64
+      - test: core-ui/live.TestLiveNewAddressRejoins
+      - test: core-ui/runtime.TestLiveSetChangeIsMakeBeforeBreak
+  - id: one-sync-in-flight
+    rule: At most one POST /__gofastr/live is in flight per page; bumps that arrive during it lead to exactly one more sync after it settles, which starts as long after it as it took, never more than 100 ms; a sync with no region, record or value to read is not posted.
+    enforced_by:
+      - test: core-ui/live.TestLiveCoalescesFramesIntoOneSyncInFlight
+      - test: core-ui/live.TestLiveSyncGapAfterASlowSyncIsCapped
+      - test: core-ui/live.TestLiveBumpWithNothingToReadPostsNoSync
+  - id: lost-frames-reread-everything
+    rule: A frame id that skips, a {"r":1} frame, a recheck frame or any stream's ready frame, a rejoin's beside the open stream included, re-reads every region, held record and value, at once whatever failed syncs backed off to, and a sync answer read before that ready applies nothing; a region, field or value module that loads after the ready frame reads what it holds again, and a region, record or feed that comes into the page after it, other than one a region swap brought, is read once; a region that follows an address the page did not follow yet is read by the new stream's ready alone, not also at once beside it.
+    enforced_by:
+      - test: core-ui/live.TestLiveNavigationReadsANewAddressOnce
+      - test: core-ui/live.TestLiveIDGapAndResetFrameRereadEverything
+      - test: core-ui/live.TestLiveRejoinRereadsWhatTheOldStreamStillHeld
+      - test: core-ui/live.TestLiveRejoinRefusalEmptiesAtOnceAndDropsTheOldAnswer
+      - test: core-ui/live.TestLiveReinsertedRegionIsReadAgain
+      - test: core-ui/live.TestLiveOldStreamFailingDuringARejoinConverges
+      - test: core-ui/live.TestLiveReconnectRereadsEverything
+      - test: core-ui/live.TestLiveReconnectSyncsWithoutTheOldBackoff
+      - test: core-ui/live.TestLiveWritesAroundAdmissionAndTheFirstRead
+      - test: core-ui/live.TestLiveModuleLoadedAfterReadyReconciles
+  - id: tags-pick-the-rows
+    rule: A bump re-reads every region that follows its address unless the region shows one record (data-cui-live-rt) the bump's tags leave out, and the held records whose tag it names, every one when it names none.
+    enforced_by:
+      - test: core-ui/live.TestLiveBoardOf500CardsRereadsOneCard
+  - id: clear-empties-at-once
+    rule: A clear frame, an address a ready frame denies, or a region the sync answers gone, empties what follows the address at once, a dirty form or a pending edit included, drops a channel value to null, and keeps the region's element; a sync in flight when the clear came applies nothing to what the clear touched; a public viewer refused an address shows none of it through the stream, a receipt or a sync. A record follows no address, so a clear also reads every held record again, and a field outside every region whose record the viewer lost leaves the page; a sync answer read before a clear moves no field, applies only the records it lost and reads its records again.
+    enforced_by:
+      - test: core-ui/live.TestLiveClearRereadsFieldsOutsideRegions
+      - test: core-ui/live.TestLiveSyncAnswerAfterAClearShowsNoRecord
+      - test: core-ui/live.TestLiveClearEmptiesAtOnceAndStaysEmpty
+      - test: core-ui/live.TestLiveRejoinRefusalEmptiesAtOnceAndDropsTheOldAnswer
+      - test: core-ui/live.TestLiveLostRecordsLeaveAndGoneRegionsStop
+      - test: core-ui/live.TestLiveValuesCountBumpsAndClear
+      - test: core-ui/live.TestLiveStaffAndPublicSeeOnlyTheirOwn
+  - id: recheck-rejoins-what-was-refused
+    rule: A recheck frame, a {"r":1} frame or a frame id that skips re-reads what the page shows and, when some address was refused or cleared, rejoins on a new stream, so access granted while the page stays open comes back without a reload.
+    enforced_by:
+      - test: core-ui/live.TestLiveRecheckJoinsDeniedAddressesAgain
+      - test: core-ui/live.TestLiveResetAndGapJoinRefusedAddressesAgain
+  - id: answers-land-on-their-regions
+    rule: A sync answer is applied by index only to the region elements that sync sent, checked after every wait (the response body, the stylesheet wait), so a late answer never lands on a region added since.
+    enforced_by:
+      - test: core-ui/live.TestLiveLateAnswerLandsOnlyOnItsOwnRegions
+  - id: syncs-are-bounded
+    rule: A sync carries at most 256 regions, 256 records per entity and 1024 records in all, and 64 values, in a body under 60 KiB of which records take at most 45 KiB; records past a bound are left out of that sync, an entity with none in it has no key, and regions that do not fit wait for the next sync; a region that left the page is never sent; a full reconcile reads each held record once over as many syncs as the bounds take, values past 64 go in the next sync, and then the page goes idle.
+    enforced_by:
+      - test: core-ui/live.TestLiveBoundsRegionsAndRecordsPerSync
+      - test: core-ui/live.TestLiveFullReconcileReadsEveryRecordOnce
+      - test: core-ui/live.TestLiveEveryValueFeedIsReadPast64
+      - test: core-ui/live.TestLiveRecordsPerSyncAreBoundedAcrossEntities
+      - test: core-ui/live.TestLiveRegionsThatLeaveAreNotSynced
+      - test: core-ui/live.TestLiveNewRegionAfterAFullSetLeavesSyncs
+      - test: core-ui/live.TestLiveRecordBytesStayUnderTheBodyBound
+  - id: refused-syncs-shrink
+    rule: A sync answered 413 or 503 is sent again with half as many regions and values, or, carrying at most one of each, with records in half the bytes, or, carrying one region, value or record of more than one kind, with regions, values and records apart, one kind per sync in turn, and each new stream starts again from the full bounds, so a page whose full reread passes the server's deadline still finishes in smaller syncs. A region, value or record that fails alone goes back behind the rest of its kind, a full reread's regions included, so one that keeps failing never holds up the others; a region the server refuses alone with 413 stays as rendered and syncs again the next time a bump reaches it, while the value and record that rode along with it still sync. The benchmark's headless client halves its regions on 413 and 503 alike, sends a failed region after the rest, and sends one region and its records apart once they fail together.
+    enforced_by:
+      - test: core-ui/live.TestLiveTooManyRegionsSyncInSmallerBatches
+      - test: core-ui/live.TestLiveRefusedLoneRegionStaysAndSyncsAgain
+      - test: core-ui/live.TestLiveSlowSyncFinishesInSmallerBatches
+      - test: core-ui/live.TestLiveSlowItemsWaitBehindTheRest
+      - test: core-ui/live.TestLiveRefusedSyncSendsRegionValueAndRecordApart
+      - test: benchmarks/reactive/internal/load.TestLiveClientSendsOneEntryPerDescriptor
+      - test: benchmarks/reactive/internal/load.TestLiveClientSlowRegionWaitsBehindTheRest
+      - test: benchmarks/reactive/internal/load.TestLiveClientSendsARegionAndRecordsApart
+  - id: one-entry-per-region
+    rule: A sync lists each region name and params once and hands the answer, gone or new HTML, to every region on the page with the descriptor it sent; when those regions show different content the entry names no tag, so the answer carries the HTML. A region of the same name and params signed apart goes in a later sync on its own descriptor, so a signature that no longer verifies empties only the regions that carry it and never a copy whose signature verifies. The benchmark's headless client sends and applies its entries the same way.
+    enforced_by:
+      - test: core-ui/live.TestLiveRegionsOfOneDescriptorShareOneAnswer
+      - test: core-ui/live.TestLiveStaleSignatureEmptiesOnlyItsCopy
+      - test: benchmarks/reactive/internal/load.TestLiveClientSendsOneEntryPerDescriptor
+      - test: benchmarks/reactive/internal/load.TestLiveClientSendsCopiesSignedApartInTurn
+  - id: commits-apply-once
+    rule: Every same-origin write the page sends carries X-Gofastr-Live-Want with the addresses it follows, and its X-Gofastr-Live-Changes answer is applied before the stream's frame for the same commit; the page remembers 1024 effects for 60 seconds, an effect being a commit's bump of one address or its patch to one revision there, and skips an entry whose effects it has all applied, whichever path brought it first.
+    enforced_by:
+      - test: core-ui/live.TestLiveCommitAppliesOnceInEitherOrder
+      - test: core-ui/live.TestLiveEachEffectOfACommitAppliesOnce
+      - test: core-ui/live.TestLiveTwoPatchesOfOneCommitBothApply
+      - test: core-ui/live.TestLiveReceiptAloneUpdatesTheWriter
+  - id: values-patch-in-order
+    rule: A channel value feeds its keys into store slices as untrusted text; a patch applies only on top of the revision it was made from, any other one reads the value again, a snapshot older than what the page holds never applies, and a patch with a __proto__, constructor or prototype key, or nested past 16, is refused and the value read again; a bare bump counts on the feed's bump counter, and a quiet bump ("q" set, a patch a put-off stream sent without its data) reads the value again through the sync without counting. The same shape check covers objects and arrays at every depth and runs on a patch, a sync's snapshot and a feed the page renders, and a value that fails it applies none of its keys.
+    enforced_by:
+      - test: core-ui/live.TestLiveValuesPatchInOrder
+      - test: core-ui/live.TestLiveValuesRefuseABadShapeAtAnyDepth
+      - test: core-ui/live.TestLiveValuesCountBumpsAndClear
+      - test: core-ui/live.TestLiveQuietValueBumpRereadsWithoutCounting
+  - id: fields-only-move-forward
+    rule: A field's confirmed value changes only to a newer version, whether it comes from a sync, a region swap, an ack or a 409, so an older answer that lands late never reverts a newer write; a write's own answer also applies at the same version. "v" or "w" and digits order as numbers against the same prefix; any other pair, a hash or two prefixes, has no order, so one the server sends that differs is applied, an element rendered with one that differs is painted over while the next sync asks the server, and a write trigger's is used only for a record the page knows nothing of. While a write to a field is pending the field shows the newest prediction.
+    enforced_by:
+      - test: core-ui/live.TestLiveStaleSyncNeverRevertsAnAck
+      - test: core-ui/live.TestLiveRemoteChangeDuringAPendingWrite
+      - test: core-ui/live.TestLiveConflictAppliesTheAuthoritativeValue
+      - test: core-ui/live.TestLiveRejectShowsTheNextPendingWriteAndNeverRevertsANewerSuccess
+      - test: core-ui/live.TestLiveHashVersionsMoveFields
+      - test: core-ui/live.TestLiveHashVersionLateSyncIsCorrected
+      - test: core-ui/live.TestLiveOlderHashElementIsPaintedOver
+      - test: core-ui/live.TestLiveAckAtTheSameVersionApplies
+  - id: writes-serialize-per-record
+    rule: One write request is in flight per record and one more waits per field, a newer click replacing the waiting one; a rejection drops only its own write; a client navigation drops the waiting writes and marks their triggers data-state=error while the one in flight settles. A trigger stays pending while another write from it waits, and a success clears the error the field's other triggers show.
+    enforced_by:
+      - test: core-ui/live.TestLiveSerializesWritesAndReplacesTheWaitingOne
+      - test: core-ui/live.TestLiveNavigationDropsUnsentWrites
+      - test: core-ui/live.TestLiveWaitingWriteIsNotRebasedOverAnotherSessionsChange
+      - test: core-ui/live.TestLiveTriggerStatesFollowTheirOwnWrites
+      - test: core-ui/live.TestLiveSuccessClearsASiblingTriggersError
+  - id: own-version-is-not-remote
+    rule: An ack's v is the write's own version and counts as this page's progress; a cur, or a version a sync brought while the write was in flight, counts as another session's change only when it is past the write's own, so a waiting write is based on another session's change only after the reader could have seen it. A write clicked while another is in flight is based on the version the page showed before any change that write's prediction hid.
+    enforced_by:
+      - test: core-ui/live.TestLiveOwnWriteSeenBySyncFirstIsNotRemote
+      - test: core-ui/live.TestLiveAckKeepsAnotherSessionsChangeApart
+      - test: core-ui/live.TestLiveWriteClickedDuringAFlightKeepsTheShownBase
+  - id: writer-rereads-when-unsure
+    rule: The writing page hears its own commit through the receipt and its stream like every other page; a write with no answer, a 5xx, or an ack without cur or without its own v syncs the held records again, and so does an ack at an unordered version while a sync was in flight, whose older answer could land after it. A cur that comes without v still shows at once. A write with no answer or a 5xx keeps its error state on the field whatever version arrives, before or after the failure, until a later write of that field is answered; the page cannot tell its own commit from another session's on that path, since the answer and its receipt are lost, a stream entry's commit id is not tied to the request and a sync names no commit, so a version that may be another session's never clears the error.
+    enforced_by:
+      - test: core-ui/live.TestLiveTwoSessionsConverge
+      - test: core-ui/live.TestLiveWriteWithoutAnAnswerRereads
+      - test: core-ui/live.TestLiveWriteWithoutAnAnswerSeenBySyncFirst
+      - test: core-ui/live.TestLiveLostWriteKeepsItsErrorOnAnotherSessionsChange
+      - test: core-ui/live.TestLiveAckWithoutTheRecordRereads
+      - test: core-ui/live.TestLiveUnorderedAckRereadsAfterASyncBesideIt
+      - test: core-ui/live.TestLiveAckWithCurAndNoOwnVersionShowsCur
+  - id: failed-writes-are-announced
+    rule: A failed write shows as an error toast through the kernel's _toastOrFallback, which screen readers announce; on a page without it the failure is read out once in the polite, visually hidden region whose id is cui-live-status, emptied first so the same words twice are read twice. Never both. The words are the server's error text, else the live.write_failed or live.write_conflict phrase.
+    enforced_by:
+      - test: core-ui/live.TestLiveFailedWriteIsShownAndAnnounced
+      - test: core-ui/live.TestLiveWriteWithoutAnAnswerRereads
+  - id: edits-hold-region-swaps
+    rule: A region holding the focused text control, changed text the reader has not sent, a dirty form, an open menu, or a sortable list (an empty one included) while a drag is under way keeps its content until the edit ends, which a focus change, a key release, a pointer drag ending or losing its capture, a closed menu or a form result signals; while it waits its syncs name the waiting content's tag, so a change back to what it shows still answers; a swap keeps open details, scroll offsets and focus, found again by id, by aria-controls, by a sortable row's data-hui-sort-key (its grip when the grip had focus), or for a write trigger by its mutation, field, record and value.
+    enforced_by:
+      - test: core-ui/live.TestLiveDefersARegionWhileEditing
+      - test: core-ui/live.TestLiveDefersARegionDuringADragAndAnOpenMenu
+      - test: core-ui/live.TestLiveSortableDropsLetAWaitingRegionIn
+      - test: core-ui/live.TestLiveDeferredRegionSettlesOnTheRevertedContent
+      - test: core-ui/live.TestLiveSwapKeepsFocusDetailsAndScroll
+      - test: core-ui/live.TestLiveRegionSwapKeepsFocusOnGripsAndTriggers
+  - id: agrees-with-the-real-server
+    rule: In a browser against framework/live itself, with two people signed in through battery/auth on a uihost page whose region follows a channel, a mutation from one session reaches the other's region and field without a reload, an optimistic write shows at once and commits, a write against a version changed elsewhere answers 409 and shows the value that won, and a stream that drops and comes back re-reads the page.
+    enforced_by:
+      - test: framework/uie2e.TestLiveE2E_RealServerTwoSessions
+decisions:
+  - id: behaviours-beside-their-package
+    date: 2026-12-16
+    status: accepted
+    decision: The client ships as registered behaviours in core-ui/live, which a program imports for the registrations, and sse.js keeps one hook that hands frames to it.
+    rejected:
+      - option: A src/live.js module in core-ui/runtime.
+        why: A src module is loaded through a row in the kernel's marker table, which grows the core runtime every page downloads.
+  - id: three-modules
+    date: 2026-12-16
+    status: superseded
+    superseded_by: five-modules
+    decision: Syncing and fields (live), region swaps (live-region) and writes (live-write) are three behaviours, each within the per-module gzip goal.
+    rejected:
+      - option: One module with a budget override.
+        why: It measured 3976 bytes gzipped, over the 3 KB goal, and a page of live fields with no write triggers would download the write code.
+  - id: regions-sync-through-live-region
+    date: 2026-12-16
+    status: accepted
+    decision: live-region describes each region in a sync and takes the regions' part of the answer (gone regions, new content, the stylesheet wait), and live sends regions only once live-region has loaded; a page with regions holds its first sync until then.
+    rejected:
+      - option: Keep the region half of the sync in live and raise its gzip budget.
+        why: The byte budget, the drop bound and the 413 handling took live past 3072 bytes, and the size gate forbids an override to silence growth.
+      - option: Sync regions before live-region loads and keep their answers waiting.
+        why: A record-only sync before the regions' one costs every region page an extra request at load.
+    upholds: [syncs-are-bounded, answers-land-on-their-regions]
+  - id: waiting-write-keeps-its-base
+    date: 2026-12-16
+    status: accepted
+    decision: A waiting write is sent on the newest version only when every version raise since its click came from this page's own acks; once another session's change has arrived it is sent on the version it was clicked against, so the server answers 409.
+    rejected:
+      - option: Always send the newest known version.
+        why: The reader clicked before seeing the other session's change, and rebasing would overwrite it without the reader ever having seen it. Tally (orbit/internal/web/updates.js) learned the same rule in production.
+  - id: five-modules
+    date: 2026-12-17
+    status: accepted
+    decision: Joining and syncing (live), region swaps (live-region), held records (live-field), channel values (live-value) and writes (live-write) are five behaviours, each within the per-module gzip goal and loaded by its own marker.
+    rejected:
+      - option: Keep fields inside live.
+        why: Joins, receipts, dedupe and clears took live past the 3 KB goal, and a page of regions with no field would download the record store.
+      - option: Values inside live-field.
+        why: A Feed page with no field would download the record store and the write path it serves.

@@ -36,6 +36,11 @@ invariants:
       - test: core/fanout.TestPublishQueueCallbackPanicContained
       - test: core/fanout.TestPublishPanicDoesNotKillProcess
       - test: core/fanout.TestSweepFanoutStopDropsWithoutReporting
+  - id: acked-queue-reports-success
+    rule: PublishQueueAcked calls done once for each payload the running queue handles, with nil once the backend took it and the failure PublishQueueReporting would report otherwise, and calls nothing for a payload stop itself drops; PublishQueueReporting is PublishQueueAcked with the nil calls left out.
+    enforced_by:
+      - test: core/fanout.TestPublishQueueAckedReportsSuccessAndFailure
+      - test: core/fanout.TestSweepFanoutStopDropsWithoutReporting
   - id: failure-callback-can-stop
     rule: A failure callback can stop the publish queue after the failed backend call returns.
     enforced_by:

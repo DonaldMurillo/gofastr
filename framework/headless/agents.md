@@ -47,11 +47,11 @@ accessibility must be pinned by a golden.
 ## Shape
 
 ```go
-// A component: props and a Classes value in, HTML out. Nil = no classes.
-headless.Button(headless.ButtonProps{Label: "Save", Type: "submit"}, classes)
-
 // Classes: part → class. The only coupling between the two layers.
 classes := headless.Classes{headless.PartRoot: "btn", headless.PartIcon: "btn__icon"}
+
+// A component: props and a Classes value in, HTML out. Nil = no classes.
+headless.Button(headless.ButtonProps{Label: "Save", Type: "submit"}, classes)
 
 // Parts: how a page reaches inside without forking, keyed by part.
 headless.Card(headless.CardProps{Title: "Apps", Parts: headless.Parts{
@@ -68,6 +68,7 @@ headless.Pagination(headless.PaginationProps{
     Page: 2, Pages: 9, Path: "/apps",
     Island: headless.Island{Endpoint: "/island/apps", Signal: "apps"},
 }, classes)
+```
 
 Every component registers a `Spec`: its name, the parts it draws, the
 parts a slot may fill, the hooks it publishes, and the cases worth
@@ -92,9 +93,11 @@ the fixtures are handed is harness infrastructure, not caller surface.
   announces the swap through the `data-hui-table*` and `data-hui-page`
   hooks the components render. Every href goes through the
   framework's anchor policy (`urlsafe.CleanAnchor`).
-- **A request through `ExtraAttrs`.** `Safe` drops every `data-cui-*`
-  key. A request is `ButtonProps.Action`; a signal is a `Bind`; a
-  region's refresh is an `Island`. Action also admits the wiring
+- **A request through `ExtraAttrs`.** In `framework/headless`, `Safe` drops
+  every `data-cui-*` key: a request is `ButtonProps.Action`, a signal is a
+  `Bind`, and a region's refresh is an `Island`. (Styled `framework/ui`
+  components do accept `interactive.*.Attrs()` through `ExtraAttrs`.) Action
+  also admits the wiring
   keys a page can put on any clickable — widget and pane open/close,
   toast, push-state, deeplink, prefetch, intercept-close — each
   checked for what it deserves; on an anchor only the four that say
@@ -121,10 +124,8 @@ the fixtures are handed is harness infrastructure, not caller surface.
   hooks, arms everything twice.
 - **Using painted counter text as its source of truth.** The arrival
   animation reads the signal before every frame, including the first:
-  a live value can equal the last interpolated text. Next time, hold
-  the browser's animation callbacks rather than sleeping; run
-  `go test -count=20 -run TestE2E_CounterAnimationDoesNotOverwriteALiveValue ./framework/headless/`
-  to pin writes before the first frame and between frames.
+  a live value can equal the last interpolated text. Hold the browser's
+  animation callbacks in browser tests rather than sleeping.
 - **Saying a sentence in the behaviour module.** Strings travel as
   `data-hui-*` attributes from `Strings`, so the module itself writes no
   sentence a translated page would say in English.

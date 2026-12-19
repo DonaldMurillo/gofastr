@@ -2,15 +2,15 @@
 
 We designed GoFastr so a coding agent could write most of an application and one developer could still understand and maintain it. A good test of that design is to start a fresh conversation. Can another agent pick up the work from the repository and the running app alone?
 
-Try it with the writing room from [Get started](/get-started). Open a new session with your coding agent and ask:
+Try it with the writing room from [Get started](get-started.md). Open a new session with your coding agent and ask:
 
 > Sometimes I press **New prompt** and it looks like nothing happened. Find out why. Make sure I never get the same prompt twice in a row in a writing session. Keep my round count and minutes intact.
 
 ## Finding the cause
 
-`gofastr init` writes `AGENTS.md` and `CLAUDE.md` into the project. They point the agent to the framework guides in `.agents/`. It can also read the docs bundled with the installed CLI. For example, `gofastr docs overview` explains how the counter and prompt work.
+`gofastr init` writes `AGENTS.md` into the project, with a `CLAUDE.md` that imports it. `AGENTS.md` holds the dev loop, the rules an agent tends to break, and a table naming the battery for each common need. It points the agent to the docs bundled with the installed CLI and to each package's `agents.md` in the Go module cache, both matching the installed version. For example, `gofastr docs overview` explains how the counter and prompt work.
 
-Run `gofastr dev` locally. An agent connected to the [development server](dev-livereload.md) through MCP can inspect the live routes with `app_routes` and read recent logs with `log_recent`. You can use those tools without exposing MCP in production. See [Agents in practice](/agents) for setup.
+Run `gofastr dev` locally. An agent connected to the [development server](dev-livereload.md) through MCP can inspect the live routes with `app_routes` and config with `app_config` (plus recent logs with `log_recent` when `battery/log` is mounted). You can use those tools without exposing MCP in production. See [Agent-readiness](agent-ready.md) for production setup.
 
 Here the button works. It sends `GET /islands/prompt`, and the handler in `prompt.go` picks one of three lines at random. It has no idea which line you’re looking at. Once you’ve drawn a prompt, the next click has a one-in-three chance of giving you the same one.
 

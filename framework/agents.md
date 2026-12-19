@@ -52,8 +52,7 @@ declines (an article without headings leaves the TOC column empty).
 header copy, or a CSS-only chrome. There is no layout constructor in
 `framework/ui` and no ready-made layout export: declare the layout
 with `uiapp.NewLayout` and compose `ui.Sidebar`, `ui.ContentRow` and
-the app's own header, footer and docs-page packages (copy
-`examples/site/{siteheader,sitefooter,docpage}`) in its build
+the app's own header, footer and docs-page packages (`gofastr generate package siteheader`, `sitefooter`, or `docpage`) in its build
 function. The runtime's
 active-link sweep marks the current nav item — never read the route in
 the static chrome (the `layoutfunc` lint flags it). The four page
@@ -133,7 +132,7 @@ open tab refreshes when the new binary boots. No host code needed.
 **Disable:** `GOFASTR_DEV_LIVERELOAD=0` (keeps rebuild loop). Production
 is hard-killed by `GOFASTR_ENV=production`.
 
-**See:** [`framework/docs/content/dev-livereload.md`](docs/content/dev-livereload.md).
+**See:** `gofastr docs dev-livereload`.
 
 ---
 
@@ -145,8 +144,7 @@ always beats file values.
 
 **Disable:** `GOFASTR_DOTENV=off` in the real process env.
 
-**Don't** add a separate `godotenv.Load()` call before `NewApp`. It's
-already done.
+**Don't** add a third-party `godotenv.Load()` call. Only call `dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)` before `NewApp` when `main` reads `DATABASE_URL` or other config before constructing the app (see `gofastr docs dotenv`).
 
 ---
 
@@ -201,14 +199,14 @@ a running server, or "is this app healthy". See the
 
 - A custom audit log entity: `WithAuditLog` for CRUD; domain actions stay custom.
 - A livereload SSE handler: framework auto-wires it under `gofastr dev`.
-- A dotenv loader: `NewApp` does it.
+- A third-party dotenv loader: `NewApp` loads `.env` automatically; use `dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)` earlier only when `main` reads `DATABASE_URL` before `NewApp`.
 - Per-test PG isolation: see `framework/testkit` (`NewIsolatedDB`).
 - Resize/encode/thumbnail code in an upload handler: `WithImagePipeline`
   does it from the field declaration; `framework/image` is the manual path.
 - A JS BlurHash decoder: `image.BlurHashDataURL` decodes server-side and
   `ui.PipelineImage` paints it with no JavaScript.
-- Hand-rolled markup or CSS: `framework/ui` ships ~100 components;
-  see the `ui` row of AGENTS.md (`.agents/ui.md`) and
+- Hand-rolled markup or CSS: `framework/ui` ships 160+ components;
+  see `framework/ui/agents.md`, `gofastr new component`, and
   `gofastr docs ui-new-components`.
 - A hand-rolled page shell or per-screen chrome: `core-ui/app`'s tree
   layouts own the shell (`NewLayout` + outlets); see the section

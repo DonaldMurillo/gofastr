@@ -121,6 +121,11 @@ invariants:
     rule: The sortable list sheet sets touch-action none on the grip rule alone, and draws every drag landing mark with a border or outline, never a background.
     enforced_by:
       - test: framework/ui.TestSortableListGripAloneTakesTheTouch
+  - id: sortable-interactive-items-scan-clean
+    rule: A SortableList with InteractiveItems whose rows hold a link and a button scans clean under axe with target-size on, at rest and with a row grabbed, in both color schemes, while the same rows in the default listbox fail nested-interactive.
+    enforced_by:
+      - test: framework/ui.TestSortableInteractiveItemsAxeClean
+      - test: framework/ui.TestSortableListboxAroundCardsFailsAxe
   - id: sortable-items-fragment-is-bare
     rule: SortableListItems returns the rows alone, with no list element and no component wrapper, for a conflict response to drop into an existing list.
     enforced_by:

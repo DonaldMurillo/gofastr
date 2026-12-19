@@ -23,6 +23,26 @@ mux.Handle("/semantic/", http.StripPrefix("/semantic",
 	semantic.Handler(idx, semantic.WithAuthToken(os.Getenv("SEMANTIC_TOKEN")))))
 ```
 
+## Building the index
+
+`semantic.Open(semantic.Options{...})` returns the `Index`. `Embedder` is required; the rest have defaults.
+
+```go
+emb := semantic.NewOllamaEmbedder(semantic.OllamaConfig{
+	Model: "nomic-embed-text", // default; BaseURL defaults to http://localhost:11434
+	Dim:   768,
+})
+store, err := semantic.NewPgVector(db, semantic.PgVectorConfig{Dim: emb.Dim(), Model: emb.Name()})
+if err != nil {
+	return err
+}
+idx, err := semantic.Open(semantic.Options{Embedder: emb, Store: store, Keyword: store.Keyword()})
+```
+
+- **Embedders:** `semantic.OllamaEmbedder` (`NewOllamaEmbedder`) calls a local Ollama server and makes no network call until the first `Embed`. With `Dim` zero, the first response sets the dimension. `semantic.StubEmbedder` (`NewStubEmbedder(dim)`, 128 when `dim <= 0`) is a deterministic hashed bag-of-words embedder for tests and offline development.
+- **Stores:** the default is an in-memory `FlatStore`; set `Options.Path` to keep a snapshot and WAL on disk. `semantic.PgVectorStore` (`NewPgVector(db, cfg)`) stores vectors in PostgreSQL in the `embed_chunks` table (`PgVectorConfig.Table`). `PgVectorConfig.Dim` is required. It runs `CREATE EXTENSION IF NOT EXISTS vector`, so the database user may need an admin to install `pgvector` first. Its `Keyword()` method returns a full-text `KeywordBackend` over the same table; pass it as `Options.Keyword` for hybrid (vector plus keyword) queries instead of writing retrieval SQL.
+- **Changing the model:** vectors from one embedder model or dimension cannot be compared with another's. An index whose stored vectors came from a different model or dimension returns a `*semantic.ModelMismatchError` (`SnapshotModel`, `StoreModel`, `SnapshotDim`, `StoreDim`). Re-index after a model change.
+
 ## HTTP routes and authentication
 
 **Every HTTP route requires a bearer token.** The handler fails closed: if no token is configured, every request returns `401 Unauthorized` so an unconfigured mount can never expose your index.

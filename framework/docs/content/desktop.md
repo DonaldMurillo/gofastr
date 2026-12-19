@@ -38,7 +38,17 @@ func main() {
 }
 ```
 
-Use `desktop.AppOptions(id)` to wire the per-app data directory (`app.db`, `secret`, `identity` via `framework/localapp`). Never call both `app.Start` and `d.Run` (`d.Run` owns the full lifecycle).
+Use `desktop.AppOptions(id)` to wire the per-app data directory (`app.db`, `secret`, `identity` via `framework/localapp`). The directory is `<os.UserConfigDir>/<id>`, created `0700`; set `GOFASTR_DESKTOP_DATA_DIR` (`desktop.DataDirEnv`) to an absolute path to move the base, for example in tests. Never call both `app.Start` and `d.Run` (`d.Run` owns the full lifecycle).
+
+`desktop.Config` fields to know:
+
+- `Shell` is the native layer. `native.New(cfg)` fills it with the shell for the current GOOS. `desktop.New` with a nil `Shell` uses `desktop.NewUnsupportedShell()`, which answers `unsupported` on every platform; nothing registers a shell through `init`.
+- `KeepIsolation` stops `Run` from setting `GOFASTR_ISOLATION=off` for the whole process. Leave it false unless the app runs its own process isolation.
+- `Settings` is a `*desktop.WindowSpec` that turns on the app menu's Settings item and `windows.openSettings`. `New` panics on an invalid `Settings.Path`, menu or `Preferences` entry.
+
+The main window's ID is `desktop.MainWindowID` (`"main"`).
+
+The package layout: `battery/desktop` is the contract (`Shell`, `Window`, `NativeDriver`) plus capabilities, grants, app state and updates. `battery/desktop/macos`, `.../windows` and `.../linux` are the native shells, and `battery/desktop/native` picks one by GOOS. The contract never imports a platform package; a platform needs something from the contract exported from `battery/desktop` instead (`desktop.MenuPlan` and `desktop.PlanMenuBar` resolve the menu bar for native rendering).
 
 For a server-only Linux image (Alpine / `scratch`) that shares code with a desktop app, build with `-tags gofastr_nodesktop` so no GTK dynamic loader dependency is linked.
 
@@ -89,7 +99,11 @@ Pages call native capabilities over the authenticated bridge (`__gofastr.desktop
 - `openFile` and `saveFile` grant only the exact returned file paths for `fs.stat`, `fs.readText`, and `fs.writeText` — never siblings or parent directories.
 - `openFolder` grants `fs.stat`, `fs.readText` and `fs.list` on the picked folder and everything under it, and never `fs.writeText` (saving requires a `saveFile` dialog). Reads inside an allowed folder execute through an `os.Root` pinned at pick time so symlinks or `..` cannot escape.
 
-Register custom Go capabilities before `Run` with `Register(Capability)` (the registry freezes when the window opens).
+Register custom Go capabilities before `Run` with `Register(Capability)` (the registry freezes when the window opens). A plugin does it from its `Init`: `desktop.FromApp(app)` returns the battery (and an error when none is registered), then call `Register` on it.
+
+Every call goes through one POST route (`/__gofastr/desktop/call/{cap}/{method}`) and fails with one of a closed set of error codes: `denied` (`desktop.CodeDenied`), `unsupported`, `invalid_input`, `cancelled`, `not_found`, or `internal`. A 5xx body never carries internal error text.
+
+`state` keys a page can reach start with `page.`; the battery's own `windows` and `settings` entries are never page-reachable. Every `state.set` and `state.delete` broadcasts a `state_changed` event with the key, so other windows can listen with `__gofastr.desktop.on('state_changed', fn)`.
 
 ## Chrome, menus, widgets, and deep links
 
@@ -114,7 +128,15 @@ Register custom Go capabilities before `Run` with `Register(Capability)` (the re
 
 ## Testing
 
-Use `battery/desktop/desktoptest` (`desktoptest.Run(t, app, d)`) to test the real boot handshake, cookie gate, Host pin, menus, tray, permissions, and capabilities in pure Go on any OS with no native window (`h.Call`, `h.ClickMenu`, `h.Answer`, `h.Stranger()`). For full WebView e2e runs on macOS, use `desktoptest.NativeMain` with `-tags desktop_e2e`.
+Use `battery/desktop/desktoptest` (`desktoptest.Run(t, app, d)` with `desktop.Config{Shell: desktoptest.NewShell()}`) to test the real boot handshake, cookie gate, Host pin, menus, tray, permissions, and capabilities in pure Go on any OS with no native window. Set `GOFASTR_DESKTOP_DATA_DIR` (for example `t.Setenv(desktop.DataDirEnv, t.TempDir())`) before calling `desktop.AppOptions`.
+
+The harness plays three roles:
+
+- the page: `h.Get`, `h.Post`, `h.Call(cap, method, input)` (then `AssertOK(t)` or `AssertCode(t, desktop.CodeDenied)`), and `h.Stranger()` for a local caller with no window cookie;
+- the user: `h.ClickMenu`, `h.ClickTray`, `h.PressKey`, `h.OpenSettings`, `h.CloseWindow`, and `h.Answer` for the next permission prompts;
+- the record: `h.Shell.Notifications()`, `h.Events()`, `h.Navigations()`.
+
+For full WebView e2e runs on macOS, use `desktoptest.NativeMain` and `desktoptest.Native(t)` with `-tags desktop_e2e`; the native shell exposes a `desktop.NativeDriver` that fires menus and tray rows by title.
 
 ## Common mistakes
 

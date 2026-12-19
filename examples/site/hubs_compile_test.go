@@ -82,9 +82,11 @@ func wrapHubFrameworkSnippet(source string) (string, bool) {
 			"import (\n" +
 			"\t\"database/sql\"\n" +
 			"\t\"log\"\n" +
+			"\t\"os\"\n" +
 			"\n" +
 			"\t\"github.com/DonaldMurillo/gofastr/battery/auth\"\n" +
 			"\t\"github.com/DonaldMurillo/gofastr/framework\"\n" +
+			"\t\"github.com/DonaldMurillo/gofastr/framework/dev\"\n" +
 			")\n\n" +
 			"func setupAuth(db *sql.DB, fwApp *framework.App) {\n" +
 			source + "\n" +

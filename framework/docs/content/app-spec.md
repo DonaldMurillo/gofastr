@@ -295,7 +295,7 @@ be used as an edit/regenerate sync loop over an owned app.
 
 ## Quick scaffolds (`generate entity`/`screen`)
 
-For small additions without writing YAML at all, scaffold a single entity or screen directly from the CLI (supported flags: `--out`, `--dry-run`, `--json`, and `--from-a11y=<file>` on `screen`):
+For small additions in an app-spec project without editing YAML, scaffold a single entity or screen directly from the CLI (`generate screen` also works after `gofastr init`; `generate entity` requires the app-spec layout; supported flags: `--out`, `--dry-run`, `--json`, and `--from-a11y=<file>` on `screen`):
 
 ```bash
 gofastr generate entity invoices

@@ -26,6 +26,12 @@ twins:
       - path: core-ui/runtime/src/popover.js
         note: anchorSeen, an IntersectionObserver on the trigger while the popover is open, with anchorSize, a ResizeObserver that notices a trigger removed while already out of view.
 invariants:
+  - id: fed-signals-are-text
+    rule: A signal a <template data-cui-live-feed> on the page names is text in every html-mode binding and taints every computed that reads it, whatever path set its value - the boot seed, a navigation's page or global seed, a navigation between two pages that feed it from one address, or a client write - because the kernel reads the page's feed templates at boot and before each seed merge (_fedScan) and the html paint and the computed module ask that set; a value a feed left behind stays untrusted after the feed leaves the page until a trusted write replaces it. A feed that arrives after the page loaded marks its slot before any value of the same answer lands, with or without a seed beside it; the envelope module scans once every fill of a navigation is in the page and before it paints globals or merges the seed, the parts module writes a deferred part's html and then scans (inside applySeed when the part carries a seed), a live region's swap scans the content it brought, and the live-value module adds to _fed the slot of every feed its scan takes, so a feed any other swap brings registers too.
+    enforced_by:
+      - test: core-ui/runtime.TestFedSignalIsUntrustedOnEverySeedPath
+      - test: core-ui/runtime.TestFedTemplateInAFillOrPartIsText
+      - test: core-ui/live.TestLiveFeedBroughtBySwapIsText
   - id: sinks-go-through-the-trusted-types-policy
     rule: The kernel creates exactly one Trusted Types policy, named middleware.TrustedTypesPolicy, and every HTML string and script URL the runtime, its modules and the shipped behaviours hand the DOM passes through it, so a page under the default CSP raises no Trusted Types violation on first load, module loads, a poll swap, an html-mode signal, a navigation inside or across shells, or Back.
     enforced_by:
@@ -71,6 +77,11 @@ invariants:
     rule: A data-cui-poll region more than 200px outside the viewport is not fetched, and the tick that came due while it was away fetches once the region comes near.
     enforced_by:
       - test: core-ui/runtime.TestPoll_PausesOffScreen
+  - id: static-page-starts-no-poll-or-action
+    rule: On a page whose html carries data-cui-static, no data-cui-poll region or widget poll arms a timer, and action.request shows the needs-server notice and resolves false without a request.
+    enforced_by:
+      - test: core-ui/runtime.TestStaticPageStartsNoPollOrAction
+      - test: core-ui/runtime.TestLivePageStillPollsAndActs
   - id: scroll-store-persists-per-gesture
     rule: The router writes its scroll store to sessionStorage once per scroll gesture, on scrollend, and whenever the page goes hidden, so a reloaded page, or a background tab the browser discards, keeps its position even where scrollend never fires.
     enforced_by:

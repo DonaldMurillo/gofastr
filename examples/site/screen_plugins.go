@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 
@@ -377,14 +378,19 @@ func (s *PluginScreen) Render() render.HTML {
 		{Label: "Plugin version", Value: render.Text(p.Version)},
 		{Label: "Framework compat", Value: render.Text(p.FrameworkCompat)},
 		{Label: "Isolation", Value: render.Text(p.Isolation)},
-		{Label: "Sandbox tokens", Value: list(p.Sandbox)},
 		{Label: "Capabilities", Value: list(p.Capabilities)},
 		{Label: "Optional capabilities", Value: list(p.OptionalCapabilities)},
-		{Label: "CSP additions", Value: list(p.CSP)},
 		{Label: "Route prefix", Value: codeText(p.RoutePrefix)},
 		{Label: "Entry", Value: codeText(p.Entry)},
 		{Label: "Schema", Value: render.Text(p.Schema)},
 		{Label: "Min height", Value: render.Text(p.MinHeight)},
+	}
+	if p.Isolation != "trusted-host-page" {
+		// Sandbox tokens and CSP keywords describe the frame; a host-page
+		// plugin has neither, and "none" read as "needs no CSP".
+		items = slices.Insert(items, 4,
+			ui.DetailItem{Label: "Sandbox tokens", Value: list(p.Sandbox)},
+			ui.DetailItem{Label: "CSP additions", Value: list(p.CSP)})
 	}
 	if u := pluginDocsURL(reg, p); u != "" {
 		items = append(items, ui.DetailItem{Label: "Docs", Value: html.LinkHTML(html.LinkHTMLConfig{

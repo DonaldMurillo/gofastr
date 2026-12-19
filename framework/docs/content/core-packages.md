@@ -44,10 +44,11 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Key contracts:**
   - `SSEWriter` defaults `Cache-Control` and `Connection` only when absent. It preserves a valid `text/event-stream` content type, including any parameters, and sets `Content-Type: text/event-stream` otherwise.
   - `WebSocketConn` validates UTF-8 on both reads (`1007`) and text writes (`Write`/`WriteString` return `stream.ErrInvalidUTF8`; use `WriteBinary` / `Hub.BroadcastBinary` for arbitrary bytes), enforces `ReadLimit` (`1009`) and `MaxControlFramesPerSecond` (`1008`), drains queued writes on `Close`, and supports `CloseWithStatus(code, reason)`. A negative `WSConfig.PongTimeout` disables pong expiry and checks activity every quarter of `ReadIdleTimeout` (10ms floor). `CheckUpgradeRequest` requires one `Sec-WebSocket-Version: 13` line and one 24-character strict base64 `Sec-WebSocket-Key`, and a reserved opcode, a misordered continuation or a fragment chain past `ReadLimit` is refused on the frame header, before its payload is read.
+  - `stream.NewStateChannel(source)` builds one over your `SnapshotSource`; start `Run()` in a goroutine, then hand each upgraded socket to `Connect(role, conn)`.
   - `StateChannel` hydrates reconnecting clients with a role-filtered snapshot (`SnapshotFor` + `FilterEvent`) and strictly monotonic sequences paired with `__gofastr.createSequencedReducer`.
 
 ### `core/fanout`
-- **What:** Lossy, best-effort pub/sub (`Fanout` interface: `Publish`/`Subscribe`) for cross-replica real-time fan-out, with an in-process default, a library-agnostic Redis adapter (`NewRedis(RedisPubSub)`), `UnwrapForeign` self-echo filtering, and non-blocking `PublishQueue` / `PublishQueueReporting`.
+- **What:** Lossy, best-effort pub/sub (`Fanout` interface: `Publish`/`Subscribe`) for cross-replica real-time fan-out, with an in-process default, a library-agnostic Redis adapter (`NewRedis(RedisPubSub)`), `UnwrapForeign` self-echo filtering, and non-blocking `PublishQueue` / `PublishQueueReporting` / `PublishQueueAcked` (the last also reports a payload the backend took, so a caller can wait on its own message).
 - **Use:** Mostly indirect (`framework.WithFanout` wires the event bus, island manager, and `SSEBroker`). Start at `core/fanout/fanout.go` (`Fanout`).
 
 ## API surface
@@ -68,6 +69,10 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **What:** Parameterized SQL builders (`Select`/`QueryBuilder`, `Insert`/`InsertBuilder`, `Update`/`UpdateBuilder`, `Delete`/`DeleteBuilder`, `Count`/`CountBuilder`), transaction helper (`Transaction`), dialect detection (`IsPostgres`, `ProbePostgres`), and identifier validation/quoting (`SafeIdent`, `IsSafeSingleIdent`, `SafeQuote`, `QuoteIdent`, `SafeColumns`, `SafeTableName`).
 - **Use:** Direct for custom SQL queries and repositories; `framework/crud` and `framework/migrate` build on it. Start at `core/query/query.go` (`QueryBuilder`).
 
+### `core/migrate`
+- **What:** Versioned SQL migration runner (`New`, `Register`, `RegisterFromReader`, `Up`, `Down`, `Status`, `Force`, `EnsureDatabase`) with SHA-256 checksums, dialect support (`DialectSQLite`, `DialectPostgres`), migration groups, and cross-replica locks.
+- **Use:** Direct in standalone `core/` apps or via `framework.WithMigrations` in framework apps. See [migrations.md](migrations.md). Start at `core/migrate/migrate.go` (`Migrator`).
+
 ### `core/schema`
 - **What:** Entity field definitions, value validation (including precise `json.Number`), and JSON Schema / OpenAPI property generation (`WireName`, character bounds, patterns, enums).
 - **Use:** Direct in entity declarations. Start at `core/schema/schema.go` (`Field`, `Validate`, `JSONSchema`). `FieldProperty` is the one field-to-property mapping that `JSONSchema` and `openapi.FieldToSchema` both start from; they differ only in a relation's and a file's `format`, a UUID's `pattern` (JSONSchema) and `readOnly` (OpenAPI).
@@ -79,8 +84,8 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 ## Content & rendering
 
 ### `core/render`
-- **What:** Auto-escaping HTML engine (`HTML`, `Tag`, `Text`, `Raw`, `Attr` with an allow-list that drops `on*` event attributes, `SafeAttrName` exposing that allow-list, `Component[T]`, `Layout`) plus single-buffer top-down streaming (`Buf`, `Node`, `El`, `VoidEl`, `TextNode`, `IntNode`, `Group`, `Func`, `Render`) where `HTML` implements `Node`.
-- **Use:** Direct for all SSR markup. Start at `core/render/html.go` (`HTML`) or `core/render/node.go` (`Node` / `Buf` for single-buffer streaming).
+- **What:** Auto-escaping HTML engine (`HTML`, `Tag`, `Text`, `Raw`, `HTMLHandler` for `http.HandlerFunc` pages, `Attr` with an allow-list that drops `on*` event attributes, `SafeAttrName` exposing that allow-list, `Component[T]`, `Layout`) plus single-buffer top-down streaming (`Buf`, `Node`, `El`, `VoidEl`, `TextNode`, `IntNode`, `Group`, `Func`, `Render`) where `HTML` implements `Node`.
+- **Use:** Direct for all SSR markup. Start at `core/render/html.go` (`HTML`, `HTMLHandler`) or `core/render/node.go` (`Node` / `Buf` for single-buffer streaming).
 
 ### `core/markdown`
 - **What:** Dependency-free CommonMark-subset renderer emitting `render.HTML` with all raw HTML escaped, safe URL filtering (`core-ui/urlsafe`), frontmatter stripping, table `\|` escapes, and `ParseFenceInfo` (`Lang` + `Meta` on `data-meta`, consumed by `ui.Markdown` / `CodeBlock`).
@@ -97,6 +102,10 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Direct at startup. Start at `core/config/config.go` (`Load`).
 - **Key contracts:** Named nested structs get `SCREAMING_SNAKE_` prefixes; embedded structs promote keys without a prefix (like `encoding/json`); `encoding.TextUnmarshaler` fields bind via `UnmarshalText`; `sensitive` values are redacted from all error strings; integer overflow fails `Load`.
 - **Bounds validation:** Repeated `min` or `max` rules use the highest minimum and lowest maximum, regardless of tag order. Both endpoints are included. If the highest minimum exceeds the lowest maximum, `Load` reports the field and both bounds before reading any source, even for fields in unset optional nested structs. String bounds count Unicode code points, not bytes.
+
+### `core/dotenv`
+- **What:** Layered `.env` loader (`Load`, `Parse`, `ReadFile`) that reads `.env`, `.env.<APP_ENV>`, and `.env.local` without overwriting environment variables already set in the process.
+- **Use:** Direct at startup in `core/` apps (scaffolded in `--template=barebones`); `framework.NewApp` loads `framework.DefaultDotEnvPaths()` automatically at boot. See [dotenv.md](dotenv.md). Start at `core/dotenv/dotenv.go` (`Load`).
 
 ### `core/netguard`
 - **What:** Shared SSRF & origin checks: `IsInternal` (loopback, private, link-local, CGNAT, metadata, IPv4-mapped/NAT64/SIIT/6to4/Teredo), `IsInternalName` (internal names in any spelling, a trailing dot or a Unicode look-alike included), `ParseHostIP` (every IPv4 and IPv6 spelling of a host, zone ids and legacy decimal, octal and hex literals included), `CheckHostLiteral` (refuses internal names, ambiguous leading-zero IPv4 hosts, and internal IP literals before DNS, skipping lookup only for canonical public IP literals), `GuardedTransport` (ignores `HTTP_PROXY`/`HTTPS_PROXY` so dial-time checks aren't bypassed), `GuardPlainTransport`, `GuardRoundTripper`, `CheckOutboundURL`, `OriginAllowed` (absent `Origin`, or one non-empty `Origin` line that is an `http`/`https` origin with no userinfo, path, `?`, or `#`, or an allow-list match), `IsLoopbackAuthority`, and for a local-only server `LoopbackGuards` (the Host authorities and Origins of the address it bound) with `HostAllowed` and `IsWildcardHost`. Every refusal of an internal name or address, from `CheckOutboundURL`, `ResolveGuard` or a guarded dial, matches `ErrInternalTarget` through `errors.Is`; its message names the address, so show an end user a fixed text instead.
