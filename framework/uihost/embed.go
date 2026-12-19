@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
@@ -549,6 +550,14 @@ func (ds *UIHost) handleEmbedShell(w http.ResponseWriter, r *http.Request) {
 	}
 	if strs := runtimeStringsScript(r.Context()); strs != "" {
 		b.WriteString(strs)
+		b.WriteByte('\n')
+	}
+	if cm := widget.ComputeManifestScript(); cm != "" {
+		b.WriteString(string(cm))
+		b.WriteByte('\n')
+	}
+	if db := registry.DataBlocksHTML(); db != "" {
+		b.WriteString(string(db))
 		b.WriteByte('\n')
 	}
 	b.WriteString("</head>\n<body>\n")

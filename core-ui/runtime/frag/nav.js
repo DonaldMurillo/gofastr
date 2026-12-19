@@ -250,13 +250,6 @@
     return carrier.outerHTML;
   };
   window.__gofastr._docCarrier = docCarrier;
-  const adoptDictateTpl = (source) => {
-    const dt = source?.querySelector('template[data-cui-dictate-button]');
-    if (!dt) return;
-    document.querySelectorAll('template[data-cui-dictate-button]').forEach((o) => o.remove());
-    document.body.append(document.importNode(dt, true));
-  };
-  window.__gofastr._adoptDictateTpl = adoptDictateTpl;
   // docSeed is a whole document's page-scoped signal seed, as the
   // #gofastr-signals-partial island a partial carries. The head seed
   // mixes scopes; #gofastr-signals-page names its page-scoped keys, so
@@ -918,7 +911,6 @@
           // whole-main fallback) keeps the page's language and words.
           (nm || sourceRoot)?.insertAdjacentHTML("afterbegin", _html(docCarrier(pdoc) + docSeed(pdoc)));
           const el = swapShell(sourceRoot);
-          adoptDictateTpl(pdoc);
           if (!el) {
             // No live shell to replace (layout-less origin), fall back to
             // a whole-main swap; chain markers arrive with the content.
@@ -1003,15 +995,14 @@
       // reads header bytes as Latin-1; a key an older server sent raw
       // stays as it came.
       try { swapKey = decodeURIComponent(swapKey); } catch (_) {}
-      let fullDoc = null;
       if (partial) {
         title = G._title(resp);
         body = html;
       } else {
-        fullDoc = parseDoc(html);
-        const nm = fullDoc.querySelector('main');
-        title = fullDoc.querySelector('title')?.textContent || document.title;
-        body = docCarrier(fullDoc) + docSeed(fullDoc) + (nm?.innerHTML ?? '');
+        const pdoc = parseDoc(html);
+        const nm = pdoc.querySelector('main');
+        title = pdoc.querySelector('title')?.textContent || document.title;
+        body = docCarrier(pdoc) + docSeed(pdoc) + (nm?.innerHTML ?? '');
         swapKey = nm?.getAttribute('data-cui-layout-slot') || '';
       }
       // The swap boundary must be live in the DOM; a miss means the
@@ -1023,7 +1014,6 @@
         return loadPage(path, { bypassCache: true, forceFull: true, from: prevPath, restore: ps });
       }
       await _swapCommit(myEpoch, prevPath, path, () => {
-        if (fullDoc) adoptDictateTpl(fullDoc);
         const root = swapAtSlot(slot, body);
         if (!notOk) cacheScreen(path, body, title, swapKey);
         finishNav(path, prevPath, false, root, ps);
