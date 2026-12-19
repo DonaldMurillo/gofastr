@@ -72,15 +72,10 @@ func FuncBody(file *ast.File, name string) []ast.Stmt {
 }
 
 // PackReadEntities reads the entity declarations back from dir/entities, in declaration order, or nil when there is none.
-// A declaration it cannot read in full is an error: pack and --add would otherwise write it back open.
 func PackReadEntities(dir string) ([]framework.EntityDeclaration, error) {
 	return packReadEntities(dir, appspec.PackEntityDeclFromCall)
 }
 
-// readEntitiesForCodegen is PackReadEntities for the client, SDK, CLI and
-// endpoint generators, which never use Exposure: a declaration pack
-// cannot read in full (appspec.UnreadableError) comes back without the
-// part it could not read instead of failing the build.
 func readEntitiesForCodegen(dir string) ([]framework.EntityDeclaration, error) {
 	return packReadEntities(dir, func(call *ast.CallExpr) (framework.EntityDeclaration, error) {
 		decl, err := appspec.PackEntityDeclFromCall(call)
