@@ -52,3 +52,61 @@ func TestE2E_FullscreenMovesLiveContentIntoDialogAndRestores(t *testing.T) {
 		t.Fatal("closing fullscreen did not restore live node inline and return focus to trigger")
 	}
 }
+
+func TestE2E_FullscreenUsesSharedScrollLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	markup := string(Fullscreen(FullscreenProps{
+		ID:    "fs-lock",
+		Title: "Scroll lock",
+	}, nil, render.HTML(`<p>body</p>`)))
+
+	b := startBehaviorServer(t, markup)
+	ctx := behaviorPage(t, b)
+
+	if !pollTrue(ctx, `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-fullscreen'])`) {
+		t.Fatal("headless-fullscreen did not load")
+	}
+
+	// Open fullscreen, then acquire a nested overlay scroll lock via shared NS.doc.
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#fs-lock [data-hui-fullscreen-trigger]`)),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.documentElement.style.overflow === 'hidden'`) {
+		t.Fatal("opening fullscreen did not lock document scroll")
+	}
+
+	// Nested lock opens and closes while fullscreen stays open -> scroll MUST remain locked.
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.doc.lockScroll('nested-overlay'); window.__gofastr.doc.unlockScroll('nested-overlay');`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.documentElement.style.overflow === 'hidden'`) {
+		t.Fatal("closing a nested overlay unlocked scroll while fullscreen was still open")
+	}
+
+	// Re-acquire nested lock, close fullscreen first -> scroll MUST stay locked until nested unlocks.
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.doc.lockScroll('nested-overlay')`),
+		chromedp.Click(chromedp.CSS(`#fs-lock [data-hui-fullscreen-close]`)),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `!document.querySelector('#fs-lock [data-hui-fullscreen-dialog]').open && document.documentElement.style.overflow === 'hidden'`) {
+		t.Fatal("closing fullscreen cleared a still-held nested scroll lock")
+	}
+
+	// Release nested lock -> scroll MUST now unlock cleanly.
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.doc.unlockScroll('nested-overlay')`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.documentElement.style.overflow === ''`) {
+		t.Fatal("scroll stayed locked after both fullscreen and nested overlay unlocked")
+	}
+}

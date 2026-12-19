@@ -11,6 +11,14 @@
   NS.loadedModules[NAME] = true;
 
   const armed = new WeakSet();
+  const owners = new WeakMap();
+  let seq = 0;
+
+  function lockOwner(root) {
+    let id = owners.get(root);
+    if (!id) { id = 'fullscreen:' + (++seq); owners.set(root, id); }
+    return id;
+  }
 
   function within(root, sel) {
     const out = [];
@@ -31,7 +39,6 @@
     armed.add(root);
 
     const triggerOnly = slot.hasAttribute('hidden');
-    let prevOverflow = '';
 
     function open() {
       if (dialog.open) return;
@@ -39,8 +46,7 @@
       root.setAttribute('data-hui-fullscreen-open', '');
       content.setAttribute('data-hui-fullscreen-open', '');
       trigger.setAttribute('aria-expanded', 'true');
-      prevOverflow = document.documentElement.style.overflow;
-      document.documentElement.style.overflow = 'hidden';
+      NS.doc?.lockScroll(lockOwner(root));
       try {
         dialog.showModal();
       } catch {
@@ -54,7 +60,7 @@
       root.removeAttribute('data-hui-fullscreen-open');
       content.removeAttribute('data-hui-fullscreen-open');
       trigger.setAttribute('aria-expanded', 'false');
-      document.documentElement.style.overflow = prevOverflow;
+      NS.doc?.unlockScroll(lockOwner(root));
       window.dispatchEvent(new Event('resize'));
       try { trigger.focus({ preventScroll: true }); } catch {}
     }

@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const G = window.__gofastr;
-  G.loadModule?.('overlay');
+  G.loadModule?.('overlay')?.catch(() => {});
   // A modal <dialog> outside the top layer's root (the confirm module's,
   // opened with showModal over a widget) owns the keyboard while it
   // shows: the browser makes everything else inert and closes it on
@@ -56,7 +56,8 @@
       // UI, never the page (#753); once loaded, Tab wraps inside it.
       if (!root || foreign(root)) return;
       if (G._overlay) { G._overlay.trapTab(e, root); return; }
-      G.loadModule?.('overlay');
+      e.preventDefault();
+      G.loadModule?.('overlay')?.catch(() => {});
     }, true);
   }
 
