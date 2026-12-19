@@ -86,6 +86,10 @@ If you pass dependencies as `deps...`, later edits to that slice do not change
 which dependencies the binding uses.
 Redeclaring the same computed name panics if the reducer or the ordered list
 of dependencies differs from the first declaration.
+A computed may read a `route.*` signal, but its value then comes from the
+URL, so `BindHTML` on it panics, as it does on the route signal itself.
+That holds through another computed too: `BindHTML` on a computed over a
+computed over `route.query.q` panics. Use `Bind`.
 
 Register the reducer as a real JS function (**no `eval`, CSP-safe**) via `WithExtraScripts` so it loads **after** `runtime.js`:
 
@@ -93,6 +97,25 @@ Register the reducer as a real JS function (**no `eval`, CSP-safe**) via `WithEx
 (window.__gofastr._reducers = window.__gofastr._reducers || {}).greet =
     (v) => 'Hello ' + v['org.companyName'];
 ```
+
+## Slices fed from a live channel
+
+`live.Feed(ctx, channel, params, key, slice)` seeds a slice from one key
+of a live channel's value, read as the viewer through the channel's
+join, and keeps it current while the page is open: a patch sent on the
+SSE bus updates it, and a lost frame or a reconnect reads it again. It
+returns an inert `<template>` to put on the page; show the slice with
+its own `Bind`, `BindAttr` or `Computed`. Key `""` feeds the channel's
+bump counter into an `int` or `float64` slice. Feed values arrive as
+untrusted text, so `BindHTML` never renders them as markup: on a page
+where `Feed` fills a slice, the slice's `BindHTML` panics, and a `Feed`
+into a slice `BindHTML` already rendered there panics too. The same goes
+for a `Computed` that reads the fed slice, directly or through another
+computed, and in the browser an html-mode binding of either shows the
+value as text, also when the `Feed` template arrives later, in a deferred
+outlet, a navigation's outlet fill or a live region's update. One slice
+takes one channel address per page: a second address panics. See
+[Live data](live-data.md).
 
 ## XSS safety
 
@@ -107,3 +130,4 @@ Register the reducer as a real JS function (**no `eval`, CSP-safe**) via `WithEx
 - **Loading computed reducers before `runtime.js`.** `runtime.js` initializes `window.__gofastr` on boot and overwrites earlier `_reducers` maps; ship reducers via `WithExtraScripts`.
 - **Calling `Bind(ctx, ...)` outside `RenderCtx(ctx)`.** Passing `context.Background()` stamps the default instead of the seeded request value.
 - **Using `BindHTML` with user-controlled strings.** Always use `Bind` (text mode) unless you control every byte of the HTML.
+- **Feeding one slice from two channel addresses on a page.** `live.Feed` panics; declare a slice per address.

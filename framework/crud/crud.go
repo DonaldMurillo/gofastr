@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 	"maps"
 	"math/big"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/framework/internal/stmtcache"
 	"github.com/DonaldMurillo/gofastr/framework/pagination"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/internal/casing"
@@ -111,7 +113,9 @@ type CrudHandler struct {
 	// stream.SeatOverflowRefuse (429, the default) or SeatOverflowEvictOldest.
 	EventStreamSeatOverflow stream.SeatOverflowPolicy
 	seats                   *streamSeatRegistry
+	changes                 changesink.Sink // told about every write; the App's live data hub
 	fcache                  *fieldCache
+	stmts                   *stmtcache.Cache
 }
 
 // NewCrudHandler creates a CrudHandler for the entity and database.
@@ -121,6 +125,14 @@ func NewCrudHandler(ent *entity.Entity, db DBExecutor) *CrudHandler {
 	ch.seats = newStreamSeatRegistry()
 	ch.dialect = &dialectMemo{}
 	return ch
+}
+
+func init() {
+	stmtcache.RegisterHandlerBinder(func(h any, c *stmtcache.Cache) {
+		if ch, ok := h.(*CrudHandler); ok {
+			ch.stmts = c
+		}
+	})
 }
 
 // WithMaxOffset sets MaxOffset; n below 1 is ignored.

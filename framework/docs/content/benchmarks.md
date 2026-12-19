@@ -394,6 +394,164 @@ benchstat dist/bench/before.txt dist/bench/all.txt
 `benchstat` (`go install golang.org/x/perf/cmd/benchstat@latest`) reports
 geometric mean + p-value so noise doesn't show up as a regression.
 
+## Reactive load benchmark
+
+`benchmarks/reactive` measures what live updates cost a server when many
+people work on the same data at once. A small issue tracker, the SUT,
+runs as a child process under fixed limits. A separate load generator
+drives 100 headless clients against it through the real protocol: page
+loads, the one `/__gofastr/sse` bus and JSON actions. When a run ends, it
+compares what every client shows with the database.
+
+### Running it
+
+From the repository root, on Linux or Windows:
+
+```bash
+go run ./benchmarks/reactive/cmd/reactive-load -label native -delivery native
+```
+
+Each run writes `env.json`, one JSON file per scenario, `summary.json`
+and `REPORT.md` to `benchmarks/reactive/_results/<label>/`, which git
+ignores. A full run takes about ten minutes; run it on a quiet machine.
+
+On Windows the generator puts the SUT in a Job Object with a 1 GiB memory
+limit and reads the limit back before it trusts it. On Linux it sets no
+hard cap, and the report says so, because a cgroup around the child alone
+is not built and `systemd-run -p MemoryMax=1G` would also cap the
+generator. GOMAXPROCS and GOMEMLIMIT apply on both.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-label` | `baseline` | results go to `<out>/<label>/` |
+| `-out` | `benchmarks/reactive/_results` | results root |
+| `-delivery` | `baseline` | the SUT's delivery path: `baseline`, `native` or `native-screen` |
+| `-scenarios` | `all` | comma-separated subset, such as `writers-20,membership-churn` |
+| `-warmup`, `-steady` | `3s`, `30s` | unmeasured warmup, then the measured window per scenario |
+| `-gomaxprocs`, `-gomemlimit` | `2`, `128MiB` | set on the SUT and read back from it |
+| `-memory-cap-mib` | `1024` | hard cap where the OS supports one, `0` for none |
+| `-profile` | off | save the SUT's CPU profile over each window and its allocation profile at both ends (`<scenario>.cpu.pprof`, `.allocs0.pprof`, `.allocs1.pprof`) |
+| `-live-window-min`, `-live-window-max` | framework default | the SUT's `framework.WithLiveWindow` |
+| `-client-gap` | `100ms` | a what-if for the live clients' wait between syncs: a duration, `adaptive` (as long as the last sync took, at most 100 ms) or `flight` (20 ms, or 100 ms when a bump arrived during the last sync). The report notes it |
+
+`benchmarks/reactive/compare.sh` runs `baseline` on the framework from
+before live data (`e89d80d8e`), then `native` on your checkout, back to
+back, with your checkout's load generator and the same flags. It builds
+the old SUT in a temporary worktree and refuses to run if the
+benchmark's first commit changed anything outside `benchmarks/`. It
+writes both runs and `COMPARE.md`, one table per scenario with the ratio
+of the second run to the first. `WORK` (scratch space), `STEADY`,
+`SCENARIOS`, `OUT`, `LABEL_BEFORE` and `LABEL_AFTER` override its
+defaults. To compare two runs you already have:
+
+```bash
+go run ./benchmarks/reactive/cmd/reactive-compare -o _results/COMPARE.md _results/<label> _results/<label>
+```
+
+`go test ./benchmarks/reactive/...` runs a smoke test only: one SUT in
+process per delivery path, a few clients, a few seconds. It checks that a
+write reaches readers of the project and never an outsider or a revoked
+member, that a grant brings rows back without a page read, and, on
+`native`, that the contention mutation commits one writer and answers the
+other 409.
+
+### The app
+
+The fixture is deterministic: 100 users, 4 teams, 8 projects, 800 issues
+with blocker links, and one 4 KiB document per project. 30 users belong
+to two teams, so 30% of audiences overlap. Each writer owns one issue on
+its screen, so the steady workloads have no version conflicts. SQLite
+runs in WAL mode with `synchronous=NORMAL` and 4 connections.
+
+Every delivery path shares the handlers, schema, screens and wire format
+behind the `Delivery` interface in `internal/sut/delivery.go`:
+
+- `baseline` uses only island pushes. Each screen has a per-user topic;
+  after a write the handler reads the changed rows, asks the database who
+  may read the project, and pushes every row to every session of every
+  reader with `island.Manager.PushUpdate`.
+- `native` uses `App.Live()`. A screen joins `project/{project}`, whose
+  join asks `App.Reader` whether the viewer may read the project. Each
+  row is a region with `ForRecord("issues", "id")`, so a write re-renders
+  about 0.3 KiB per reader. A membership change calls `Recheck`. Carets
+  stay on island pushes, because live data has no ephemeral lane.
+- `native-screen` renders the whole project screen as one region, so
+  every write re-renders all 100 rows, about 17 KiB, for every viewer. It
+  measures what per-row regions save.
+
+The live clients follow `core-ui/live`: one sync in flight, 100 ms
+between syncs, a reread on `{"r":1}` or a skipped event id, and backoff
+from 250 ms to 10 s on a 5xx or 429.
+
+### Scenarios
+
+| Name | Load |
+|---|---|
+| `ops` | every operation alone, 50 times, to count statements, prepares, pushes and allocations per operation |
+| `idle-100` | 100 connected clients, no writes |
+| `writers-20`, `writers-50` | 100 clients, 20 or 50 of them writing at 1 action/s |
+| `burst-50` | 50 writers firing at the same instant once per second |
+| `hot-properties` | 20 writers at 5 actions/s |
+| `collab-docs` | 40 clients on 8 documents, one editor per document saving every 250 ms, carets every 100 ms, plus 20 list writers |
+| `relational-queries` | 20 writers plus 20 clients running the permission-aware list query at 2/s |
+| `membership-churn` | 20 writers; 10 users lose and regain the membership behind their open screen every 2 s |
+| `slow-and-reconnect` | 50 writers; 10 clients read their stream at 2 KiB/s, 10 others drop and reopen it every 5 s |
+| `optimistic-contention` | `native` only: 3 viewers of each project set the same issue's status or priority at the same instant, twice a second |
+
+### What it measures
+
+From the SUT, over the measured window: CPU time, peak RSS and commit,
+allocations, GC cycles and pauses, database queries, execs, prepares and
+transactions, pushes and bus drops, and live syncs with their bytes and
+mean time. From the clients: mutation latency and the time until each
+reader sees a write, split on the live paths into the write, the bump,
+the client's wait and the sync. A write counts as delivered when its
+version or a newer one of the same row reaches the reader.
+
+A scenario fails if a reader at full speed misses a row, a row reaches a
+user after revocation, a fragment arrives twice or on the wrong screen, a
+mutation fails, a list returns a row outside the caller's scope, or a
+client does not match the database after the drain. A scenario also
+carries a warning when the generator ran short of cores or other
+processes used more than a quarter of the host's CPU, because the SUT
+then saw less load, or worse latency, than a quiet machine would give.
+
+### Results, 2026-12-18
+
+The setup:
+
+- **Host:** an i9-11900K with 16 threads on Windows 10. The SUT ran under GOMAXPROCS 2, GOMEMLIMIT 128 MiB and a 1 GiB job cap.
+- **Before:** `baseline` on the framework at `f8e2ac393`, from before live data.
+- **After:** `baseline` and `native` on the branch that added live data.
+- **Repeats:** each run went twice, interleaved. Each number below is the mean of the two runs.
+
+Every scenario in all six runs passed: no missed rows, no unauthorized rows, and every client matched the database at the end.
+
+| Scenario | Path | SUT CPU (cores) | Peak RSS (MiB) | Visible p50 / p95 / p99 (ms) | Syncs per write |
+|---|---|---:|---:|---:|---:|
+| `writers-20` | before, `baseline` | 0.04 | 56 | 1.6 / 2.6 / 3.0 | 0 |
+| | `native` | 0.22 | 96 | 5.9 / 62.8 / 71.6 | 13.7 |
+| `writers-50` | before, `baseline` | 0.10 | 57 | 1.7 / 35.7 / 51.2 | 0 |
+| | `native` | 0.42 | 97 | 28.0 / 124.4 / 129.5 | 12.9 |
+| `burst-50` | before, `baseline` | 0.05 | 64 | 26.8 / 81.4 / 108.0 | 0 |
+| | `native` | 0.22 | 98 | 157.7 / 208.1 / 245.0 | 4.0 |
+| `membership-churn` | before, `baseline` | 0.09 | 57 | 4.5 / 76.8 / 101.2 | 0 |
+| | `native` | 0.38 | 98 | 8.0 / 75.8 / 158.1 | 14.0 |
+| `slow-and-reconnect` | before, `baseline` | 0.13 | 57 | 3.8 / 33.3 / 967.7 | 0 |
+| | `native` | 0.50 | 96 | 28.6 / 124.7 / 173.2 | 12.8 |
+
+`native` uses three to five times the CPU of `baseline` and adds 40 MiB of peak memory. Updates reach readers later: the batch window is 25 to 200 ms, and each reader reads its rows again as itself. In return:
+
+- The app writes no permission filtering or fan-out code.
+- Slow and reconnecting clients all converged, against 94 to 97 of 100 with `baseline`. Their p99 time to visible was 173 ms instead of about a second.
+- Contended writes resolve to one winner and a 409 for the rest.
+
+`baseline` on the new framework stayed within run-to-run noise of `baseline` on the old one.
+
+The peak memory comes from page loads, not from writes. When a stream opens, its ready frame makes the page read everything it shows once more, which covers any write between the render and the join. With 100 row regions per page, 100 clients joining at once render about 10,000 regions in a few seconds. RSS at the end of a window was 68 to 84 MiB.
+
+The CPU is mostly re-rendering each row for each reader. A sync renders every row region with its own query, because a region can't yet render from rows its parent already read.
+
 ## See also
 
 - [UI capability map](ui-capability-map.md) separates composed capability from packaged convenience and measured performance.

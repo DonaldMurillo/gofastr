@@ -1,0 +1,317 @@
+// Live data: follows the channels the page's content names and keeps it
+// fresh. core-ui/live registers this file as the `live` behaviour; it
+// requires `sse`, which hands it every frame of the one bus and asks it
+// (NS._liveJ) which addresses a new stream joins. A `live` frame only
+// says which addresses moved; regions, fields and values read their
+// fresh content back from POST /__gofastr/live, as the viewer. Swapping
+// region HTML is `live-region` (liveregion.js), fields `live-field`
+// (livefield.js), channel values `live-value` (livevalue.js) and
+// optimistic writes `live-write` (livewrite.js); all work through
+// window.__gofastr._liveW. The wire format is
+// framework/docs/content/live-data.md.
+(() => {
+  'use strict';
+  const NS = window.__gofastr ||= {};
+  if (NS.loadedModules?.live) return;
+  (NS.loadedModules ||= {}).live = true;
+
+  const CH = 'data-cui-live-ch';
+  const RT = 'data-cui-live-rt';
+  const RG = '[data-cui-live]';
+  // WIN: the most time between two syncs. MAX: regions one sync holds
+  // (the server's bound). BUD: bytes of a sync body, under the server's
+  // 64 KiB, RB of them records. JN, JB: addresses one stream joins and
+  // the bytes of their encoding. XS, XT: commit effects remembered, and
+  // for how long.
+  const WIN = 100, MAX = 256, BUD = 60 << 10, RB = BUD >> 1, JN = 64, JB = 4096, XS = 1024, XT = 6e4;
+  const dirty = new Set(), xs = new Map(), last = new WeakMap(), cut = new Map(), seen = new WeakSet();
+  const L = NS._liveW = {};
+  // pj: what the newest stream asked to join. denied: addresses refused
+  // or cleared; sk: those past the join bounds, which no stream carries.
+  // cg counts clears, gen the streams admitted. lim (regions and values)
+  // and rb (record bytes) bound a sync until the next stream, and so
+  // does solo, set when each kind goes alone (the next is solo % 3).
+  let pj = [], denied = new Set(), sk = new Set(), allR = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, solo = 0, runs = 0, setT = 0, setG = false, cg = 0, gen = 0;
+
+  const chs = (el) => (el.getAttribute(CH) || '').split(' ').filter(Boolean);
+  const enc = (a) => btoa(JSON.stringify(a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+  // here is every address the page's content follows, in document order.
+  const here = () => {
+    const a = [];
+    for (const el of document.querySelectorAll('[' + CH + ']')) for (const x of chs(el)) if (!a.includes(x)) a.push(x);
+    return a;
+  };
+  // The first JN addresses whose encoding fits JB join; the rest are
+  // skipped and refresh on reconnect, focus and the page's own writes.
+  const fit = (a) => {
+    const j = [];
+    let s = '';
+    for (const x of a.slice(0, JN)) { const t = enc([...j, x]); if (t.length > JB) break; j.push(x); s = t; }
+    return [j, s];
+  };
+
+  // differ compares the joinable addresses with what the newest stream
+  // asked for: [grew, shrank].
+  const differ = () => {
+    const a = fit(here())[0];
+    return [a.some((x) => !pj.includes(x)), pj.some((x) => !a.includes(x))];
+  };
+  const fire = () => { setT = 0; if (differ().some(Boolean)) NS.sseRejoin?.(); };
+  // setChange, after a DOM change: a new address rejoins after 25 ms, a
+  // set that only shrank after 2 s, the same set not at all.
+  function setChange() {
+    const [grow, shrink] = differ();
+    if (!grow && !shrink || setT && (setG || !grow)) return;
+    clearTimeout(setT);
+    setG = grow;
+    setT = setTimeout(fire, grow ? 25 : 2e3);
+  }
+
+  // NS._liveJ is the j parameter of a new stream.
+  NS._liveJ = () => {
+    const [j, s] = fit(here());
+    pj = j;
+    return s;
+  };
+
+  // scan, after content came in: a region new to the page since a stream
+  // was admitted is read once, as it may have been rendered before a
+  // change the stream already brought; one a region swap brought (fresh)
+  // was rendered just now, and one following an address the next stream
+  // adds is read by that stream's ready.
+  function scan(root, fresh) {
+    let add;
+    for (const el of [...(root?.matches?.(RG) ? [root] : []), ...(root?.querySelectorAll?.(RG) || [])]) {
+      if (seen.has(el)) continue;
+      seen.add(el);
+      add ||= fit(here())[0].filter((x) => !pj.includes(x));
+      if (gen && !fresh && !chs(el).some((x) => add.includes(x))) { dirty.add(el); need = true; }
+    }
+    setChange();
+    kick();
+  }
+  // A removal can only shrink the set: look again in 2 s, and drop the
+  // regions that left.
+  new MutationObserver((ms) => {
+    if (!ms.some((m) => m.removedNodes.length)) return;
+    for (const el of dirty) if (!el.isConnected) dirty.delete(el);
+    if (!setT) { setG = false; setT = setTimeout(fire, 2e3); }
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
+  const hdr = () => {
+    const t = document.querySelector('meta[name="csrf-token"]')?.content;
+    return { 'Content-Type': 'application/json', ...(t && { 'X-CSRF-Token': t }) };
+  };
+  const size = (b) => new Blob([JSON.stringify(b)]).size;
+  // raw: a sync, which writes nothing, so it skips the write path below.
+  const post = (url, body, raw) => (raw ? f0 : NS.fetch)((NS._lp || String)(url), { method: 'POST', credentials: 'same-origin', headers: hdr(), body: JSON.stringify(body) });
+
+  // kick schedules the next sync: at once after a quiet spell, else as
+  // long after the last one ended as that one took, at most WIN. One
+  // sync is in flight at a time.
+  function kick() {
+    if (need && !busy && !timer && !document.hidden) timer = setTimeout(sync, Math.max(retry, Math.min(end - Date.now(), WIN), 0));
+  }
+
+  // all reconciles everything the page shows.
+  const all = () => { allR = need = true; L.hitRecs?.(); NS._liveV?.all(); };
+
+  async function sync() {
+    timer = 0;
+    // A page with regions waits for live-region, which describes them
+    // and takes their answers; it syncs everything once loaded.
+    if (!need || busy || document.hidden || !L.take && document.querySelector(RG)) return;
+    need = false;
+    busy = true;
+    runs++;
+    // end: when this sync started, then when it ended plus how long it took.
+    end = Date.now();
+    // Only a sync in flight reads cut, and none is.
+    cut.clear();
+    const c0 = cg, g = gen, want = (allR ? [...document.querySelectorAll(RG)] : [...dirty]).filter((el) => el.isConnected);
+    allR = false;
+    dirty.clear();
+    const grp = L.grp?.(want, (el) => dirty.add(el)) || [];
+    // Records take what they need up to rb bytes, then regions fill the
+    // body up to BUD; what does not fit waits for the next sync.
+    let vals = NS._liveV?.want() || [], regs = grp.slice(0, lim), h = L.held?.(size, rb) || {}, nrec = Object.values(h.recs || {}).flatMap(Object.keys).length, body;
+    const more = vals.more || vals.length > lim;
+    NS._liveV?.again(vals.slice(lim));
+    vals = vals.slice(0, lim);
+    // After a sync of one region, value and record failed, a sync sends
+    // regions, values or records, the next kind each time; a turn whose
+    // kind has nothing waiting posts nothing and passes to the next.
+    if (solo) {
+      const k = solo++ % 3;
+      if (k) regs = [];
+      if (k != 1) { NS._liveV?.again(vals); vals = []; }
+      if (k < 2) { h.back?.(); need ||= nrec; h = {}; nrec = 0; }
+    }
+    const mk = () => body = { regions: regs.map((x, i) => ({ i, ...L.desc(x) })), recs: h.recs, fields: h.fields, values: vals };
+    for (mk(); regs.length > 1 && size(body) > BUD; mk()) regs = regs.slice(0, regs.length >> 1);
+    for (const el of grp.slice(regs.length).flat()) dirty.add(el);
+    need ||= dirty.size || h.more || more;
+    try {
+      // Nothing to read: a bump only regions and records elsewhere hear.
+      if (!regs.length && !vals.length && !nrec) return;
+      const res = await post('/__gofastr/live', body, 1), s = res.status;
+      // Past the server's bounds (413) or its deadline (503): send half
+      // as many regions and values, or, with one at most, records in
+      // half the bytes, or, with one of each kind, each kind alone. One
+      // item alone 413 leaves as it is; 503 sends it again, behind the
+      // rest of its kind.
+      if (s == 413 || s == 503) {
+        const n = Math.max(regs.length, vals.length);
+        if (n > 1) lim = n >> 1;
+        else if (nrec > 1) rb = size({ recs: h.recs, fields: h.fields }) >> 1;
+        else if (!!regs.length + !!vals.length + !!nrec > 1) solo = 3;
+        else if (s == 413) return;
+        throw 0;
+      }
+      if (!res.ok || res.redirected) {
+        if (res.status >= 500 || res.status == 429) throw 0;
+        return;
+      }
+      // An address cleared while the sync ran takes nothing from it, and
+      // after a stream admitted since, whose viewer may differ, nothing does.
+      // A record follows no address: after any clear its answer is read
+      // again, and only what it lost applies.
+      const d = await res.json(), ok = (a) => g == gen && !(cut.get(a) > c0);
+      if (ok()) L.took?.(d, cg != c0);
+      NS._liveV?.take(d, ok);
+      await L.take?.(d, regs, (el) => ok() && chs(el).every(ok));
+      retry = 0;
+    } catch {
+      // What failed goes behind what waits of its kind, so one region,
+      // value or record that keeps failing holds up none of the rest.
+      for (const el of regs.flat()) dirty.add(el);
+      h.back?.();
+      NS._liveV?.again(vals);
+      need = true;
+      retry = Math.min(1e4, retry * 2 || 250);
+    } finally {
+      busy = false;
+      runs++;
+      end = 2 * Date.now() - end;
+      kick();
+    }
+  }
+
+  // hit marks what a bump on address k re-reads: every region that
+  // follows k, unless it shows one record whose tag r leaves out, and the
+  // held records r names, every one when r is absent (an unkeyed bump).
+  function hit(k, r) {
+    for (const el of document.querySelectorAll(RG + '[' + CH + '~="' + CSS.escape(k) + '"]')) if (!r || !el.hasAttribute(RT) || r.includes(el.getAttribute(RT))) dirty.add(el);
+    L.hitRecs?.(r);
+    need = true;
+  }
+
+  // batch applies a batch frame's entries, or a write's receipt. An
+  // effect is a commit's bump of one address, or its patch to one
+  // revision there; an entry whose effects all applied already (through
+  // the other path) is skipped.
+  function batch(list) {
+    const now = Date.now();
+    for (const [x, t] of xs) if (now - t > XT) xs.delete(x);
+    for (const it of list || []) {
+      const x = (it.x == null ? [] : [].concat(it.x)).map((c) => c + ' ' + it.k + (it.p ? ' ' + it.v : ''));
+      if (x.length && x.every((c) => xs.has(c))) continue;
+      for (const c of x) { xs.delete(c); xs.set(c, now); if (xs.size > XS) xs.delete(xs.keys().next().value); }
+      if (it.p) NS._liveV?.patch(it.k, it.pv, it.v, it.p);
+      else NS._liveV?.bump(it.k, it.q); // q: a patch sent without its data, read again and not counted
+      hit(it.k, it.r);
+    }
+  }
+
+  // clear empties, at once, everything that follows an address the
+  // viewer lost, a dirty form included, and reads every held record
+  // again: a field outside the regions follows no address.
+  function clear(list) {
+    cg++;
+    for (const a of list) {
+      denied.add(a);
+      cut.set(a, cg);
+      for (const el of document.querySelectorAll(RG + '[' + CH + '~="' + CSS.escape(a) + '"]')) { dirty.delete(el); L.empty?.(el); }
+      NS._liveV?.clear(a);
+    }
+    L.hitRecs?.();
+    need = true;
+  }
+
+  // ready starts a stream, a rejoin beside the open one included: the
+  // old stream may have held a bump it never sent, and the viewer may
+  // have changed, so the page reads everything again at once, whatever
+  // failed syncs backed off or shrank to, and an answer read before it applies
+  // nothing. What the stream refused empties at once.
+  function ready(m) {
+    const a = here(), j = fit(a)[0], skip = a.filter((x) => !j.includes(x));
+    gen++;
+    sk = new Set([...(m.skipped || []), ...skip]);
+    denied = new Set();
+    clear(m.denied || []);
+    if (skip.length) console.warn('[gofastr] live: past the join bounds, not followed:', skip);
+    clearTimeout(timer);
+    timer = retry = solo = 0;
+    lim = MAX;
+    rb = RB;
+    all();
+    setChange();
+  }
+
+  // redo re-reads everything, and joins the refused addresses again: a
+  // lost frame or a reset may have hidden a grant.
+  const redo = () => { all(); if (denied.size) NS.sseRejoin?.(); };
+
+  function frame(e, es) {
+    const id = +e.lastEventId || 0, l = last.get(es);
+    // A skipped id on this stream is a lost frame: everything may be stale.
+    if (l && id > l + 1) redo();
+    if (id) last.set(es, id);
+    let m;
+    if (e.type == 'live') try { m = JSON.parse(e.data); } catch {}
+    if (m?.clear) clear(m.clear);
+    if (m?.ready) ready(m);
+    if (m?.b) batch(m.b);
+    if (m?.r || m?.recheck) redo();
+    kick();
+  }
+
+  // stale re-reads what follows an address past the join bounds, which
+  // no stream carries.
+  const stale = () => { for (const a of sk) { hit(a); NS._liveV?.bump(a, 1); } };
+
+  // Writes carry the page's addresses, and their answers what the
+  // write's commits bumped on them, applied before the stream's frame.
+  // The addresses past the join bounds have no receipt: a write re-reads
+  // them.
+  const f0 = NS.fetch;
+  NS.fetch = (u, o) => {
+    const m = String(o?.method || 'GET').toUpperCase(), j = /^(GET|HEAD)$/.test(m) || o.headers instanceof Headers || new URL(u.url || u, location.href).origin != location.origin ? '' : fit(here())[1];
+    if (!j) return f0(u, o);
+    return f0(u, { ...o, headers: { ...o.headers, 'X-Gofastr-Live-Want': j } }).then((r) => {
+      try {
+        const d = JSON.parse(r.headers.get('X-Gofastr-Live-Changes') || '{}');
+        if (d.r) all();
+        batch(d.b);
+      } catch {}
+      stale();
+      kick();
+      return r;
+    });
+  };
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) stale(); kick(); });
+
+  // What live-region, live-value and live-write work through.
+  // rd: a stream was admitted, so a module loading later reconciles
+  // what it holds. reread: a write whose answer did not carry the record
+  // syncs the records again; reread(1) syncs every region too. runs: odd while a
+  // sync is in flight, and moves with every one.
+  Object.assign(L, { post, chs, kick, rd: () => gen, want: () => { need = true; kick(); }, reread: (a) => { if (a) allR = true; L.hitRecs?.(); need = true; kick(); }, runs: () => runs });
+  (NS._moduleScanners ||= {}).live = scan;
+  NS._live = frame;
+  scan(document);
+  // The stream opens once this module can name what it joins.
+  NS._moduleScanners.sse?.();
+})();

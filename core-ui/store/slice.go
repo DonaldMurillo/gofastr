@@ -16,7 +16,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 )
+
+func init() { liveseam.RegisterSliceClaim(claim) }
 
 // Slice is a typed handle to one declared shared value.
 type Slice[T any] struct {
@@ -187,9 +190,17 @@ func stripURLControlBytes(s string) string {
 
 // BindHTML binds in html mode, unescaped: trusted values only.
 func (sl *Slice[T]) BindHTML(ctx context.Context, tag string, attrs map[string]string) render.HTML {
-	if isRouteSliceName(sl.name) {
-		panic("store: route slices are text-only; BindHTML on " + sl.name + " would render user-influenced route state as markup")
+	var deps []string
+	if sl.comp != nil {
+		deps = sl.comp.deps
 	}
+	reach := htmlReach(sl.name, deps)
+	for _, n := range reach {
+		if isRouteSliceName(n) {
+			panic("store: route slices are text-only; BindHTML on " + sl.name + " would render user-influenced route state (" + n + ") as markup")
+		}
+	}
+	markHTML(ctx, sl.name, reach)
 	a := cloneAttrs(attrs)
 	a["data-cui-signal"] = sl.name
 	a["data-cui-signal-mode"] = "html"
@@ -198,6 +209,49 @@ func (sl *Slice[T]) BindHTML(ctx context.Context, tag string, attrs map[string]s
 }
 
 func isRouteSliceName(name string) bool { return IsRouteName(name) }
+
+func markHTML(ctx context.Context, name string, reach []string) {
+	b := valuesFrom(ctx)
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, n := range reach {
+		if _, ok := b.claims[n]; ok {
+			panic("store: slice " + n + " is filled by a live feed on this page, whose value is text; BindHTML of " + name + " would render it as markup")
+		}
+	}
+	if b.html == nil {
+		b.html = map[string]string{}
+	}
+	for _, n := range reach {
+		if _, ok := b.html[n]; !ok {
+			b.html[n] = name
+		}
+	}
+}
+
+func htmlReach(name string, deps []string) []string {
+	regMu.RLock()
+	defer regMu.RUnlock()
+	seen := map[string]bool{name: true}
+	out := []string{name}
+	queue := slices.Clone(deps)
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+		if d, ok := declRegistry[n]; ok && d.computed {
+			queue = append(queue, d.deps...)
+		}
+	}
+	return out
+}
 
 // Publish makes a's 2xx answer the slice's new value on the client.
 func (sl *Slice[T]) Publish(a interactive.Action) interactive.Action {
@@ -209,8 +263,33 @@ type valuesKey struct{}
 type values struct {
 	mu        sync.Mutex
 	m         map[string]any
+	claims    map[string]string // slice name → the one source that fills it on this page
+	html      map[string]string // slice name → the BindHTML on this page whose markup reads it
 	routeRead bool
 	routeArea bool
+}
+
+// claim records owner as the only source of slice name on this request's page, false when
+// another owner holds it and true outside the UI host. A claimed slice renders as text only.
+// framework/live reaches it through liveseam.ClaimSlice.
+func claim(ctx context.Context, name, owner string) bool {
+	b := valuesFrom(ctx)
+	if b == nil {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if via, ok := b.html[name]; ok {
+		panic("store: slice " + name + " is read by " + via + ", rendered with BindHTML on this page; a live feed's value is text and must not fill it")
+	}
+	if prev, ok := b.claims[name]; ok {
+		return prev == owner
+	}
+	if b.claims == nil {
+		b.claims = map[string]string{}
+	}
+	b.claims[name] = owner
+	return true
 }
 
 // WithValues installs a fresh request value bag, and an id scope when ctx has none.

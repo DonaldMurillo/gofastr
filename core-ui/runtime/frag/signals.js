@@ -23,6 +23,7 @@
   // MUST run before the seed application below, which reads window.__gofastr._signals.
   Object.assign(window.__gofastr, {
     _signals: {},
+    _fed: new Set(),
 
     /** Read the current value of a named signal. Returns undefined for
         unset signals. Used by data-cui-signal-inc and data-cui-signal-toggle
@@ -52,7 +53,9 @@
       // opts.untrusted marks a value that came from the URL (the
       // deep-link seed in widgets.js). Recorded on the signal so the
       // html render mode below refuses to treat it as markup, and reset
-      // whenever the same signal is next set from a trusted source.
+      // whenever the same signal is next set from a trusted source. A
+      // slot a live feed on the page fills is text whatever this says:
+      // its readers ask _fed too (see _fedScan).
       s.untrusted = !!(opts && opts.untrusted);
       s.value = value;
       for (const fn of s.listeners) {
@@ -120,7 +123,8 @@
         // construction, `?x=<img onerror=…>` on any page carrying an
         // html-mode binding of `x`. Render it as text instead. The
         // value still reaches the node; it just stops being markup.
-        if (slot.untrusted) { node.textContent = value; return true; }
+        // A fed slot is text too, however its value got in.
+        if (slot.untrusted || this._fed.has(node.getAttribute('data-cui-signal'))) { node.textContent = value; return true; }
         node.innerHTML = _html(value);
         window.__gofastr.scanAndLoadCSS(node);
         // Wire any toast items the freshly-swapped HTML brought in.
@@ -191,6 +195,18 @@
       return true;
     },
 
+    // _fedScan sets _fed to the slots a <template data-cui-live-feed> on
+    // the page names: what other people wrote, text whatever path set it.
+    // Every seed path runs it before it sets values, so a fed value is
+    // text from the first paint and across navigations. It marks the
+    // slots fed now or until now untrusted, so a value a feed left
+    // behind stays text until a trusted write replaces it.
+    _fedScan() {
+      const S = this._signals, old = this._fed, f = this._fed = new Set();
+      for (const el of document.querySelectorAll('[data-cui-live-feed]')) f.add(_json(el.getAttribute('data-cui-live-feed'))?.s);
+      for (const k of [...old, ...f]) own(S, k) && (S[k].untrusted = 1);
+    },
+
     /** Read the current value of a named signal. */
     signal(name) {
       return (own(this._signals, name) ? this._signals[name] : undefined)?.value;
@@ -255,3 +271,4 @@
       if (!(Array.isArray(pageNames) && pageNames.includes(k))) store[k].global = true;
     }
   }
+  window.__gofastr._fedScan();

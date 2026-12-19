@@ -2,6 +2,7 @@ package crud
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
 	"strings"
@@ -79,4 +80,23 @@ func upsertHookMock(t *testing.T) (*CrudHandler, sqlmock.Sqlmock) {
 		Fields: []schema.Field{{Name: "id", Type: schema.String}, {Name: "title", Type: schema.String}},
 	}.WithTimestamps(false))
 	return NewCrudHandler(ent, database).WithJSONCase(CaseSnake), mock
+}
+
+// R2 old 5: on Postgres the upsert's read of the existing row holds it to
+// the write, so the change names the old values of the row it updates.
+func TestUpsertReadLocksTheRowOnPostgres(t *testing.T) {
+	handler, mock := upsertHookMock(t)
+	rememberDialect(handler.DB.(*sql.DB), true)
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT id, title FROM notes WHERE id = \$1 FOR UPDATE`).WithArgs("existing").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "title"}).AddRow("existing", "old"))
+	mock.ExpectQuery(`INSERT INTO notes .* ON CONFLICT .* DO UPDATE SET`).WithArgs("existing", "new").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "title"}).AddRow("existing", "new"))
+	mock.ExpectCommit()
+	if _, err := handler.UpsertOne(context.Background(), map[string]any{"id": "existing", "title": "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
 }

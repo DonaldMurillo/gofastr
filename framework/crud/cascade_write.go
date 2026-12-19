@@ -57,7 +57,7 @@ func (ch *CrudHandler) pivotLinked(ctx context.Context, r *http.Request, pivotHa
 	}
 	q, args := cb.Build()
 	var n int
-	if err := ch.DB.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+	if err := ch.pool().QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
 		return false, err
 	}
 	return n > 0, nil
@@ -76,27 +76,9 @@ func (ch *CrudHandler) writePivotLink(ctx context.Context, r *http.Request, rel 
 	}
 	var created map[string]any
 	insert := func(ctx context.Context) error {
-		if pivotHandler == nil {
-			//gofastr:allow(emitident) each name went through query.SafeIdent in newPivotLink, the only constructor
-			insQ := fmt.Sprintf("INSERT INTO %s (%s, %s) VALUES ($1, $2)", query.QuoteKeyword(l.through), query.QuoteKeyword(l.localKey), query.QuoteKeyword(l.fkTarget))
-			if _, err := ch.DB.ExecContext(ctx, insQ, l.parent, l.child); err != nil {
-				return fmt.Errorf("pivot insert into %s: %w", rel.Through, err)
-			}
-			return nil
-		}
-		lw := pivotHandler.linkWrite(map[string]any{rel.LocalKey: l.parent, rel.ForeignKeyTarget: l.child})
-		if err := pivotHandler.checkBelongsToScope(ctx, r, lw); err != nil {
-			return wrapCascadeChildError(fieldPrefix, err)
-		}
-		if !pivotHandler.canCascadeWrite(ctx, r, opCreate, "") {
-			return fmt.Errorf("%w: permission denied to create %s", errNotFound, pivot.GetName())
-		}
-		res, err := pivotHandler.doCreate(ctx, r, maps.Clone(lw.body))
-		if err != nil {
-			return wrapCascadeChildError(fieldPrefix, err)
-		}
-		created = res
-		return nil
+		var err error
+		created, err = ch.insertPivotLink(ctx, r, rel, pivot, pivotHandler, fieldPrefix, l)
+		return err
 	}
 	if tx, ok := fwdb.TxFromContext(ctx); ok {
 		err = fwdb.InSavepoint(ctx, tx, func(ctx context.Context, _ *sql.Tx) error { return insert(ctx) })
@@ -118,6 +100,30 @@ func (ch *CrudHandler) writePivotLink(ctx context.Context, r *http.Request, rel 
 	return nil
 }
 
+// insertPivotLink runs the registered pivot's create, else a raw insert.
+func (ch *CrudHandler) insertPivotLink(ctx context.Context, r *http.Request, rel entity.Relation, pivot *entity.Entity, pivotHandler *CrudHandler, fieldPrefix string, l pivotLink) (map[string]any, error) {
+	if pivotHandler == nil {
+		//gofastr:allow(emitident) each name went through query.SafeIdent in newPivotLink, the only constructor
+		insQ := fmt.Sprintf("INSERT INTO %s (%s, %s) VALUES ($1, $2)", query.QuoteKeyword(l.through), query.QuoteKeyword(l.localKey), query.QuoteKeyword(l.fkTarget))
+		if _, err := ch.pool().ExecContext(ctx, insQ, l.parent, l.child); err != nil {
+			return nil, fmt.Errorf("pivot insert into %s: %w", rel.Through, err)
+		}
+		return nil, nil
+	}
+	lw := pivotHandler.linkWrite(map[string]any{rel.LocalKey: l.parent, rel.ForeignKeyTarget: l.child})
+	if err := pivotHandler.checkBelongsToScope(ctx, r, lw); err != nil {
+		return nil, wrapCascadeChildError(fieldPrefix, err)
+	}
+	if !pivotHandler.canCascadeWrite(ctx, r, opCreate, "") {
+		return nil, fmt.Errorf("%w: permission denied to create %s", errNotFound, pivot.GetName())
+	}
+	res, err := pivotHandler.doCreate(ctx, r, maps.Clone(lw.body))
+	if err != nil {
+		return nil, wrapCascadeChildError(fieldPrefix, err)
+	}
+	return res, nil
+}
+
 func (ch *CrudHandler) childHandlerFor(target *entity.Entity) *CrudHandler {
 	child := NewCrudHandler(target, ch.DB).WithJSONCase(ch.JSONCase)
 	child.Registry = ch.Registry
@@ -127,6 +133,8 @@ func (ch *CrudHandler) childHandlerFor(target *entity.Entity) *CrudHandler {
 	child.Events = ch.Events
 	child.Outbox = ch.Outbox
 	child.ChildHooks = ch.ChildHooks
+	child.stmts = ch.stmts
+	child.changes = ch.changes
 	if ch.ChildHooks != nil {
 		child.Hooks = ch.ChildHooks(target.GetName())
 	}
@@ -294,7 +302,7 @@ func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request,
 	coercedParentID := coercePKValue(ch.Registry, ch.Entity, parentPK, parentID)
 	q, allArgs := scopedTargetQuery(ctx, target, table, "1", conds, []any{coercedChildID, coercedParentID})
 	var belongs int
-	if err := ch.DB.QueryRowContext(ctx, q, allArgs...).Scan(&belongs); err != nil {
+	if err := ch.pool().QueryRowContext(ctx, q, allArgs...).Scan(&belongs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: child %s/%v does not belong to parent %v",
 				errNotFound, target.GetName(), childIDVal, parentID)
@@ -337,7 +345,7 @@ func (ch *CrudHandler) findExistingHasOneChild(ctx context.Context, r *http.Requ
 	q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(pkCol),
 		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(foreignCol))}, []any{coercedParentID})
 	var existingID any
-	if err := ch.DB.QueryRowContext(ctx, q, allArgs...).Scan(&existingID); err != nil {
+	if err := ch.pool().QueryRowContext(ctx, q, allArgs...).Scan(&existingID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -376,7 +384,7 @@ func (ch *CrudHandler) checkTargetRowScope(ctx context.Context, r *http.Request,
 	q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(pkCol),
 		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(pkCol))}, []any{coercedID})
 	var hit any
-	if err := ch.DB.QueryRowContext(ctx, q, allArgs...).Scan(&hit); err != nil {
+	if err := ch.pool().QueryRowContext(ctx, q, allArgs...).Scan(&hit); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: target %s/%v is not readable by this caller", errNotFound, target.GetName(), idVal)
 		}
