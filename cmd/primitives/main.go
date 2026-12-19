@@ -20,6 +20,8 @@
 //	primitives prove [--base <ref>] [--plan]
 //	                            break each guard the change adds or edits and run the tests
 //	                            the registry names for its file against it
+//	primitives assurance [id] [--json]
+//	                            report verification tiers across the registry, a north star, or a primitive
 package main
 
 import (
@@ -128,8 +130,10 @@ func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string,
 		return judge(c, args, stdout, stderr)
 	case "prove":
 		return prove(c, args, stdout, stderr)
+	case "assurance":
+		return assurance(c, args, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "primitives: unknown command %q (list, about, for, show, lint, gen, check, hook, stop, judge, prove)\n", cmd)
+	fmt.Fprintf(stderr, "primitives: unknown command %q (list, about, for, show, lint, gen, check, hook, stop, judge, prove, assurance)\n", cmd)
 	return 2
 }
 

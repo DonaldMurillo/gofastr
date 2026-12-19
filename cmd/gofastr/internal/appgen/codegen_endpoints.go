@@ -500,7 +500,7 @@ func (ep AppEndpoint) framework() framework.Endpoint {
 
 // ReadAppDecls is PackReadEntities plus the settings endpoints, the view the client, SDK and CLI generators render.
 func ReadAppDecls(dir string) ([]framework.EntityDeclaration, error) {
-	decls, err := PackReadEntities(dir)
+	decls, err := readEntitiesForCodegen(dir)
 	if err != nil || len(decls) == 0 {
 		return decls, err
 	}

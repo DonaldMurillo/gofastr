@@ -457,3 +457,34 @@ func skipDocDir(rel, name string) bool {
 	}
 	return rel == "evals" || rel == "framework/docs/content" || rel == "examples/site"
 }
+
+//gofastr:test-reads primitives/
+func TestFormalAssuranceFloor(t *testing.T) {
+	c, findings, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if len(findings) != 0 {
+		t.Fatalf("registry parse findings: %v", findings)
+	}
+	floors := []struct {
+		target      string
+		minFormal   int
+		minProperty int
+	}{
+		{"", 39, 2},
+		{"crud.scope", 11, 2},
+		{"stream.hub", 4, 0},
+	}
+	for _, f := range floors {
+		rep, ok := c.Assurance(f.target)
+		if !ok {
+			t.Fatalf("Assurance(%q) returned false", f.target)
+		}
+		if rep.Formal < f.minFormal || rep.Property < f.minProperty {
+			t.Errorf("assurance floor regressed for %q: got formal=%d property=%d, want >= formal=%d property=%d",
+				rep.Target, rep.Formal, rep.Property, f.minFormal, f.minProperty)
+		}
+	}
+}

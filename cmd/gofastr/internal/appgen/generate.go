@@ -1531,7 +1531,7 @@ func readLegacyRegisterUnder(writeRoot string) ([]framework.EntityDeclaration, e
 		return nil, nil
 	}
 	defer root.Close()
-	return packReadLegacyRegister(root, "entities/register.go")
+	return packReadLegacyRegister(root, "entities/register.go", appspec.PackEntityDeclFromCall)
 }
 
 func registeredScreenRoutes(writeRoot string) map[string]bool {

@@ -114,10 +114,21 @@ type Enforcer struct {
 }
 
 const (
-	KindTest     = "test"
-	KindAnalyzer = "analyzer"
-	KindContract = "contract"
+	KindTest       = "test"
+	KindProperty   = "property"
+	KindExhaustive = "exhaustive"
+	KindModel      = "model"
+	KindAnalyzer   = "analyzer"
+	KindContract   = "contract"
 )
+
+func (e Enforcer) IsGoTest() bool {
+	switch e.Kind {
+	case KindTest, KindProperty, KindExhaustive, KindModel:
+		return true
+	}
+	return false
+}
 
 type Decision struct {
 	ID           string
@@ -458,11 +469,11 @@ func (d decoder) parseInvariants(root *coreyaml.Node) []Invariant {
 func (d decoder) parseEnforcers(n *coreyaml.Node) []Enforcer {
 	var out []Enforcer
 	for _, e := range d.list(n, "enforced_by") {
-		if !d.mapping(e, "enforced_by entry", KindTest, KindAnalyzer, KindContract) {
+		if !d.mapping(e, "enforced_by entry", KindTest, KindProperty, KindExhaustive, KindModel, KindAnalyzer, KindContract) {
 			continue
 		}
 		if len(e.Map) != 1 {
-			d.errf(e.Line, "enforced_by entry names exactly one of test, analyzer, contract")
+			d.errf(e.Line, "enforced_by entry names exactly one of test, property, exhaustive, model, analyzer, contract")
 			continue
 		}
 		for _, kind := range slices.Sorted(maps.Keys(e.Map)) {

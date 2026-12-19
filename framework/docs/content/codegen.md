@@ -5,7 +5,7 @@ Every generator runs via `gofastr generate <name>` and falls into one of two cat
 - **Scaffold generators (one-shot, you own the files):** `app [spec]`, `entity <name>`, `screen <name>`, `package [<name>]`. Refuse to overwrite existing files without `--force` (`app --add` writes only new files).
 - **Derived generators (regenerated from source, `DO NOT EDIT`):** `client`, `endpoints`, `cli` (rebuilds `*.gen.go`, leaves `custom.go` untouched), `sdk`, `styles [patterns]`.
 
-Plain `gofastr generate` (also run by `gofastr build` and `gofastr generate --watch`) runs derived generators and project extensions configured in [`gofastr.settings.yml`](settings.md), plus automatically refreshes `entities/endpoints.gen.go` (when `endpoints:` is present) and `entities/client/client.go` (when it exists). Scaffold generators are refused inside `codegen:` so builds can never clobber owned code.
+Plain `gofastr generate` (also run by `gofastr build` and `gofastr generate --watch`) runs derived generators and project extensions configured in [`gofastr.settings.yml`](settings.md), plus automatically refreshes `entities/endpoints.gen.go` (when `endpoints:` is present) and `entities/client/client.go` (when it exists). Scaffold generators are refused inside `codegen:` so builds can never clobber owned code. These generators read each entity's declaration back from `entities/`; they never use its `Exposure`, so an `Exposure` that `gofastr pack` cannot read (a permission held in a constant, a helper call) does not fail the build.
 
 ## Component starters
 
