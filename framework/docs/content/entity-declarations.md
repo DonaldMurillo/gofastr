@@ -64,7 +64,7 @@ app.Entity("posts", framework.EntityConfig{
 Rules for `CRUD: false`:
 - Combining `CRUD: false` with `MCP: true` fails registration (`framework.ValidateExposure` checks the same rule) because generated MCP CRUD tools dispatch through the HTTP handlers.
 - Other entities cannot reach a `CRUD: false` entity over HTTP via `?include=`, `?rel.field=` filters, or cascade writes (those return `403`). A `belongs_to` foreign-key write still validates the referenced row against the target's scopes and hooks without leaking target fields.
-- A `crud.Reader` refuses to read a `CRUD: false` entity, directly or through a relation, unless it sets `Reader: true`. Such an entity often has no `Access.Read` rule, owner or tenant scope, so without the flag a Reader would hand its rows to any signed-in caller. With the flag, its own gates and scopes still run, and HTTP keeps refusing it. Registration rejects `Reader` with CRUD on.
+- A `crud.Reader` refuses to read a `CRUD: false` entity, directly or through a relation, unless it sets `Reader: true`. Such an entity often has no `Access.Read` rule, owner or tenant scope, so without the flag a Reader would hand its rows to any signed-in caller. With the flag, its own gates and scopes still run, and HTTP keeps refusing it. Registration rejects `Reader` with CRUD on. In `gofastr.yml` or a JSON declaration, set it under `exposure`, as `crud: false` and `reader: true`.
 - Custom `Endpoints` declared on the entity still mount even when `CRUD: false`; give them explicit middleware and `MCPGate` rules (see [Custom endpoints](endpoints.md)).
 - When building a handler manually, always use `crud.NewCrudHandler(ent, db)` so the SQL dialect is cached once at construction.
 

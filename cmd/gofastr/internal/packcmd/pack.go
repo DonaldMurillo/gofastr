@@ -205,47 +205,10 @@ func entityToMap(e framework.EntityDeclaration) map[string]any {
 	putStr(m, "table", e.Table)
 	putStrs(m, "primary_key", e.PrimaryKey)
 	if e.Scope != nil {
-		scope := map[string]any{}
-		putBool(scope, "soft_delete", e.Scope.SoftDelete)
-		putBool(scope, "multi_tenant", e.Scope.MultiTenant)
-		putStr(scope, "tenant_field", e.Scope.TenantField)
-		putStr(scope, "owner_field", e.Scope.OwnerField)
-		putStr(scope, "cross_owner_read", e.Scope.CrossOwnerRead)
-		m["scope"] = scope
+		m["scope"] = scopeToMap(e.Scope)
 	}
 	if e.Exposure != nil {
-		exposure := map[string]any{}
-		if e.Exposure.CRUD != nil {
-			exposure["crud"] = *e.Exposure.CRUD
-		}
-		putBool(exposure, "mcp", e.Exposure.MCP)
-		putBool(exposure, "public", e.Exposure.Public)
-		if e.Exposure.Access != nil {
-			acc := map[string]any{}
-			putStr(acc, "read", e.Exposure.Access.Read)
-			putStr(acc, "create", e.Exposure.Access.Create)
-			putStr(acc, "update", e.Exposure.Access.Update)
-			putStr(acc, "delete", e.Exposure.Access.Delete)
-			exposure["access"] = acc
-		}
-		if e.Exposure.ReadScope != nil {
-			rs := map[string]any{}
-			putStr(rs, "unrestricted", e.Exposure.ReadScope.Unrestricted)
-			if len(e.Exposure.ReadScope.Filter) > 0 {
-				preds := make([]any, len(e.Exposure.ReadScope.Filter))
-				for i, p := range e.Exposure.ReadScope.Filter {
-					pm := map[string]any{}
-					putStr(pm, "field", p.Field)
-					putStr(pm, "op", p.Op)
-					putStr(pm, "value", p.Value)
-					putStrs(pm, "values", p.Values)
-					preds[i] = pm
-				}
-				rs["filter"] = preds
-			}
-			exposure["read_scope"] = rs
-		}
-		m["exposure"] = exposure
+		m["exposure"] = exposureToMap(e.Exposure)
 	}
 	putStrs(m, "search_fields", e.SearchFields)
 	if e.Display != nil {
@@ -258,76 +221,141 @@ func entityToMap(e framework.EntityDeclaration) map[string]any {
 		m["timestamps"] = *e.Timestamps
 	}
 	if e.Pagination != nil {
-		pagination := map[string]any{}
-		putStr(pagination, "cursor_field", e.Pagination.CursorField)
-		putStrs(pagination, "cursor_fields", e.Pagination.CursorFields)
-		if e.Pagination.MaxListLimit != 0 {
-			pagination["max_list_limit"] = e.Pagination.MaxListLimit
-		}
-		m["pagination"] = pagination
+		m["pagination"] = paginationToMap(e.Pagination)
 	}
 	if len(e.Properties) > 0 {
 		m["properties"] = anyMap(e.Properties)
 	}
 	if len(e.Renames) > 0 {
-		rn := make(map[string]any, len(e.Renames))
-		for k, v := range e.Renames {
-			rn[k] = v
-		}
-		m["renames"] = rn
+		m["renames"] = renamesToMap(e.Renames)
 	}
 	if len(e.Indices) > 0 {
-		idx := make([]any, len(e.Indices))
-		for i, ix := range e.Indices {
-			im := map[string]any{}
-			putStr(im, "name", ix.Name)
-			putStrs(im, "columns", ix.Columns)
-			putBool(im, "unique", ix.Unique)
-			idx[i] = im
-		}
-		m["indices"] = idx
+		m["indices"] = indicesToList(e.Indices)
 	}
-	if len(e.Fields) > 0 {
-		fields := make([]any, 0, len(e.Fields))
-		for _, f := range e.Fields {
-			if e.Scope != nil && e.Scope.OwnerField != "" && f.Name == e.Scope.OwnerField && f.Hidden {
-				continue
-			}
-			fields = append(fields, fieldToMap(f))
-		}
-		if len(fields) > 0 {
-			m["fields"] = fields
-		}
+	if fields := packedFields(e); len(fields) > 0 {
+		m["fields"] = fields
 	}
 	if len(e.Relations) > 0 {
-		rels := make([]any, len(e.Relations))
-		for i, r := range e.Relations {
-			rm := map[string]any{}
-			putStr(rm, "type", relationTypeToString(r.Type))
-			putStr(rm, "name", r.Name)
-			putStr(rm, "entity", r.Entity)
-			if len(r.ForeignKey) == 1 {
-				putStr(rm, "foreign_key", r.ForeignKey[0])
-			} else {
-				putStrs(rm, "foreign_key", r.ForeignKey)
-			}
-			putStr(rm, "through", r.Through)
-			putStr(rm, "local_key", r.LocalKey)
-			putStr(rm, "foreign_key_target", r.ForeignKeyTarget)
-			if r.OnDelete != "" {
-				putStr(rm, "on_delete", string(r.OnDelete))
-			}
-			if r.CascadeWrite {
-				putBool(rm, "cascade_write", r.CascadeWrite)
-			}
-			if r.Hidden {
-				putBool(rm, "hidden", r.Hidden)
-			}
-			rels[i] = rm
-		}
-		m["relations"] = rels
+		m["relations"] = relationsToList(e.Relations)
 	}
 	return m
+}
+
+func scopeToMap(sc *framework.ScopeDeclaration) map[string]any {
+	scope := map[string]any{}
+	putBool(scope, "soft_delete", sc.SoftDelete)
+	putBool(scope, "multi_tenant", sc.MultiTenant)
+	putStr(scope, "tenant_field", sc.TenantField)
+	putStr(scope, "owner_field", sc.OwnerField)
+	putStr(scope, "cross_owner_read", sc.CrossOwnerRead)
+	return scope
+}
+
+func exposureToMap(x *framework.ExposureDeclaration) map[string]any {
+	exposure := map[string]any{}
+	if x.CRUD != nil {
+		exposure["crud"] = *x.CRUD
+	}
+	putBool(exposure, "mcp", x.MCP)
+	putBool(exposure, "public", x.Public)
+	putBool(exposure, "reader", x.Reader)
+	if x.Access != nil {
+		acc := map[string]any{}
+		putStr(acc, "read", x.Access.Read)
+		putStr(acc, "create", x.Access.Create)
+		putStr(acc, "update", x.Access.Update)
+		putStr(acc, "delete", x.Access.Delete)
+		exposure["access"] = acc
+	}
+	if x.ReadScope != nil {
+		exposure["read_scope"] = readScopeToMap(x.ReadScope)
+	}
+	return exposure
+}
+
+func readScopeToMap(r *framework.ReadScopeDeclaration) map[string]any {
+	rs := map[string]any{}
+	putStr(rs, "unrestricted", r.Unrestricted)
+	if len(r.Filter) == 0 {
+		return rs
+	}
+	preds := make([]any, len(r.Filter))
+	for i, p := range r.Filter {
+		pm := map[string]any{}
+		putStr(pm, "field", p.Field)
+		putStr(pm, "op", p.Op)
+		putStr(pm, "value", p.Value)
+		putStrs(pm, "values", p.Values)
+		preds[i] = pm
+	}
+	rs["filter"] = preds
+	return rs
+}
+
+func paginationToMap(p *framework.PaginationDeclaration) map[string]any {
+	pagination := map[string]any{}
+	putStr(pagination, "cursor_field", p.CursorField)
+	putStrs(pagination, "cursor_fields", p.CursorFields)
+	if p.MaxListLimit != 0 {
+		pagination["max_list_limit"] = p.MaxListLimit
+	}
+	return pagination
+}
+
+func renamesToMap(renames map[string]string) map[string]any {
+	rn := make(map[string]any, len(renames))
+	for k, v := range renames {
+		rn[k] = v
+	}
+	return rn
+}
+
+func indicesToList(indices []framework.Index) []any {
+	idx := make([]any, len(indices))
+	for i, ix := range indices {
+		im := map[string]any{}
+		putStr(im, "name", ix.Name)
+		putStrs(im, "columns", ix.Columns)
+		putBool(im, "unique", ix.Unique)
+		idx[i] = im
+	}
+	return idx
+}
+
+// packedFields is e's fields as maps, less the hidden owner column the
+// owner_field injects on decode.
+func packedFields(e framework.EntityDeclaration) []any {
+	fields := make([]any, 0, len(e.Fields))
+	for _, f := range e.Fields {
+		if e.Scope != nil && e.Scope.OwnerField != "" && f.Name == e.Scope.OwnerField && f.Hidden {
+			continue
+		}
+		fields = append(fields, fieldToMap(f))
+	}
+	return fields
+}
+
+func relationsToList(relations []framework.Relation) []any {
+	rels := make([]any, len(relations))
+	for i, r := range relations {
+		rm := map[string]any{}
+		putStr(rm, "type", relationTypeToString(r.Type))
+		putStr(rm, "name", r.Name)
+		putStr(rm, "entity", r.Entity)
+		if len(r.ForeignKey) == 1 {
+			putStr(rm, "foreign_key", r.ForeignKey[0])
+		} else {
+			putStrs(rm, "foreign_key", r.ForeignKey)
+		}
+		putStr(rm, "through", r.Through)
+		putStr(rm, "local_key", r.LocalKey)
+		putStr(rm, "foreign_key_target", r.ForeignKeyTarget)
+		putStr(rm, "on_delete", string(r.OnDelete))
+		putBool(rm, "cascade_write", r.CascadeWrite)
+		putBool(rm, "hidden", r.Hidden)
+		rels[i] = rm
+	}
+	return rels
 }
 
 func fieldToMap(f framework.FieldDeclaration) map[string]any {
