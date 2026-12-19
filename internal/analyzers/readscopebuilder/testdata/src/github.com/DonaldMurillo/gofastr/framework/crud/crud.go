@@ -5,22 +5,38 @@ import "github.com/DonaldMurillo/gofastr/framework/entity"
 type CrudHandler struct{}
 
 func entityReadScope(ent *entity.Entity) *entity.ReadScopeConfig {
-	return ent.Config.Exposure.ReadScope
+	rs := ent.Config.Exposure.ReadScope
+	_ = rs.Filter       // want "ReadScope.Filter must be built only by readScopeFilters"
+	_ = rs.Unrestricted // want "ReadScope.Unrestricted must be checked only by readScopeUnrestricted"
+	return rs
 }
 
 func readScopeFilters(ent *entity.Entity) int {
 	rs := entityReadScope(ent)
+	_ = rs.Unrestricted // want "ReadScope.Unrestricted must be checked only by readScopeUnrestricted"
 	return len(rs.Filter)
 }
 
 func readScopeUnrestricted(ent *entity.Entity) bool {
 	rs := entityReadScope(ent)
+	_ = len(rs.Filter) // want "ReadScope.Filter must be built only by readScopeFilters"
 	return rs.Unrestricted != ""
 }
 
 func (ch *CrudHandler) readScopeAllowsRecord(ent *entity.Entity) bool {
 	rs := entityReadScope(ent)
+	_ = rs.Unrestricted // want "ReadScope.Unrestricted must be checked only by readScopeUnrestricted"
 	return len(rs.Filter) == 0
+}
+
+type localScope entity.ReadScopeConfig
+type localExposure entity.ExposureConfig
+
+func badTypeLaunder(rs *entity.ReadScopeConfig, ex *entity.ExposureConfig) int {
+	ls := (*localScope)(rs)    // want "converting ReadScopeConfig to another type bypasses readscopebuilder"
+	le := (*localExposure)(ex) // want "converting ExposureConfig to another type bypasses readscopebuilder"
+	_ = le.ReadScope
+	return len(ls.Filter)
 }
 
 func badDirectExposure(ent *entity.Entity) *entity.ReadScopeConfig {

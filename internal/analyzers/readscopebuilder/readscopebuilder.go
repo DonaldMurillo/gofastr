@@ -91,11 +91,29 @@ func inspectNode(pass *analysis.Pass, root ast.Node, role scopeRole) {
 		switch x := n.(type) {
 		case *ast.SelectorExpr:
 			checkSelector(pass, role, x)
+		case *ast.CallExpr:
+			checkConversion(pass, x)
 		case *ast.Ident:
 			checkEntityReadScopeUse(pass, role, x)
 		}
 		return true
 	})
+}
+
+func checkConversion(pass *analysis.Pass, call *ast.CallExpr) {
+	if len(call.Args) != 1 {
+		return
+	}
+	tv, ok := pass.TypesInfo.Types[call.Fun]
+	if !ok || !tv.IsType() {
+		return
+	}
+	argType := pass.TypesInfo.TypeOf(call.Args[0])
+	for _, target := range []string{"ExposureConfig", "ReadScopeConfig"} {
+		if isEntityType(argType, target) && !isEntityType(tv.Type, target) {
+			pass.Reportf(call.Pos(), "converting %s to another type bypasses readscopebuilder", target)
+		}
+	}
 }
 
 func checkSelector(pass *analysis.Pass, role scopeRole, sel *ast.SelectorExpr) {
