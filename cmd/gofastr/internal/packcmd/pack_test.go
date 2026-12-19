@@ -996,6 +996,28 @@ func TestPack_PublicEntityRoundTrips(t *testing.T) {
 	}
 }
 
+// TestPack_ReaderEntityRoundTrips guards that a CRUD-off entity's
+// exposure.reader survives generate and pack, so packing never closes an
+// entity the app opened to a crud.Reader.
+func TestPack_ReaderEntityRoundTrips(t *testing.T) {
+	off := false
+	bp := appspec.AppSpec{
+		App:      appspec.AppSpecApp{Name: "Rdr", Module: "example.com/rdr", DBDriver: "sqlite", DBURL: "file:x.db"},
+		Entities: []framework.EntityDeclaration{{Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{}, Name: "ledger", Exposure: &framework.ExposureDeclaration{CRUD: &off, Reader: true}, Fields: []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}}}},
+	}
+	got, err := appgen.PackReadEntities(materializeAppSpec(t, bp))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("packReadEntities = %d entities, %v", len(got), err)
+	}
+	if got[0].Exposure == nil || !got[0].Exposure.Reader {
+		t.Errorf("reader flag lost on read-back: %#v", got[0].Exposure)
+	}
+	exposure, ok := entityToMap(got[0])["exposure"].(map[string]any)
+	if !ok || exposure["reader"] != true {
+		t.Errorf("entityToMap exposure = %#v, want reader: true", exposure)
+	}
+}
+
 // TestPack_ScreenlessAppRoundTrips guards that packing a valid generated app
 // with entities but no screens does not error on a missing screens.go.
 func TestPack_ScreenlessAppRoundTrips(t *testing.T) {

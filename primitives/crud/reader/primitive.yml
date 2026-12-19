@@ -67,6 +67,11 @@ invariants:
     rule: App.Reader refuses an entity whose CRUD routes mount through App.GroupEntity, because the group's access and middleware run only on a request; a grouped entity with CRUD off and Exposure.Reader reads.
     enforced_by:
       - test: framework.TestAppReaderRefusesGroupMountedEntity
+  - id: reader-opt-in-is-declarable
+    rule: exposure.reader in gofastr.yml or a JSON EntityDeclaration sets ExposureConfig.Reader, and generate and pack carry it both ways, so a declared CRUD-off entity can open itself to a Reader.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestExposureReaderDeclarationReachesTheConfig
+      - test: cmd/gofastr/internal/packcmd.TestPack_ReaderEntityRoundTrips
   - id: reader-opt-in-needs-crud-off
     rule: ValidateExposure refuses Exposure.Reader on an entity whose CRUD routes are on, where it would mean nothing.
     enforced_by:
@@ -161,7 +166,7 @@ decisions:
       - option: Turn the entity's CRUD routes on with Access rules.
         why: A headless app would then serve HTTP routes it chose not to have.
     revisit_if: An app needs an entity readable directly but not through relations, or the reverse.
-    upholds: [reader-refuses-crud-off-unless-opted-in, reader-checks-every-related-target, reader-opt-in-needs-crud-off, reader-runs-the-route-gates, reader-projects-only-its-entity]
+    upholds: [reader-refuses-crud-off-unless-opted-in, reader-checks-every-related-target, reader-opt-in-needs-crud-off, reader-opt-in-is-declarable, reader-runs-the-route-gates, reader-projects-only-its-entity]
   - id: reader-refuses-group-mounted-entities
     date: 2026-12-18
     status: accepted

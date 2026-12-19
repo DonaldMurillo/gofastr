@@ -347,114 +347,144 @@ func PackEntityDeclFromCall(call *ast.CallExpr) (framework.EntityDeclaration, er
 	decl := framework.EntityDeclaration{Name: AstString(call.Args[0])}
 	_, builders := unwrapBuilderCalls(call.Args[1])
 	cfg := FieldVals(call.Args[1])
+	packEntityKeys(&decl, cfg)
+	if v, ok := cfg["Scope"]; ok {
+		decl.Scope = packScopeDecl(v)
+	}
+	if v, ok := cfg["Pagination"]; ok {
+		decl.Pagination = packPaginationDecl(v)
+	}
+	packEntityExtras(&decl, cfg)
+	decl.Timestamps = packTimestamps(cfg, builders)
+	if v, ok := cfg["Exposure"]; ok {
+		decl.Exposure = packExposureDecl(v)
+	}
+	return packEntityLists(decl, cfg)
+}
+
+// packEntityKeys reads Table, PrimaryKey, SearchFields and Indices.
+func packEntityKeys(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
 	if v, ok := cfg["Table"]; ok {
 		decl.Table = AstString(v)
 	}
 	if v, ok := cfg["PrimaryKey"]; ok {
 		decl.PrimaryKey = AstStringSlice(v)
 	}
-	if v, ok := cfg["Scope"]; ok {
-		s := FieldVals(v)
-		scope := &framework.ScopeDeclaration{
-			SoftDelete: AstBool(s["SoftDelete"]), MultiTenant: AstBool(s["MultiTenant"]),
-			TenantField: AstString(s["TenantField"]), OwnerField: AstString(s["OwnerField"]),
-			CrossOwnerRead: AstString(s["CrossOwnerRead"]),
-		}
-		if *scope != (framework.ScopeDeclaration{}) {
-			decl.Scope = scope
-		}
-	}
-	if v, ok := cfg["Pagination"]; ok {
-		p := FieldVals(v)
-		pagination := &framework.PaginationDeclaration{
-			CursorField: AstString(p["CursorField"]), CursorFields: AstStringSlice(p["CursorFields"]),
-		}
-		if limit, ok := AstInt(p["MaxListLimit"]); ok {
-			pagination.MaxListLimit = limit
-		}
-		if pagination.CursorField != "" || len(pagination.CursorFields) > 0 || pagination.MaxListLimit != 0 {
-			decl.Pagination = pagination
-		}
-	}
 	if v, ok := cfg["SearchFields"]; ok {
 		decl.SearchFields = AstStringSlice(v)
 	}
+	if v, ok := cfg["Indices"]; ok {
+		decl.Indices = packReadIndices(v)
+	}
+}
+
+// packEntityExtras reads Display, States and Properties.
+func packEntityExtras(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
 	if v, ok := cfg["Display"]; ok {
-		if d := packDisplayFromExpr(v); d != nil {
-			decl.Display = d
-		}
+		decl.Display = packDisplayFromExpr(v)
 	}
 	if v, ok := cfg["States"]; ok {
-		if st := packStatesFromExpr(v); st != nil {
-			decl.States = st
-		}
-	}
-	if args, ok := builders["WithTimestamps"]; ok && len(args) == 1 {
-		b := AstBool(args[0])
-		decl.Timestamps = &b
-	} else if v, ok := cfg["Timestamps"]; ok {
-		if b, ok := astPtrCallBool(v); ok {
-			decl.Timestamps = &b
-		}
-	}
-	if v, ok := cfg["Exposure"]; ok {
-		x := FieldVals(v)
-		exposure := &framework.ExposureDeclaration{MCP: AstBool(x["MCP"]), Public: AstBool(x["Public"])}
-		if b, ok := astPtrCallBool(x["CRUD"]); ok {
-			exposure.CRUD = &b
-		}
-		if accessExpr, ok := x["Access"]; ok {
-			a := FieldVals(accessExpr)
-			exposure.Access = &framework.AccessDeclaration{
-				Read: astAccessPerm(a["Read"]), Create: astAccessPerm(a["Create"]),
-				Update: astAccessPerm(a["Update"]), Delete: astAccessPerm(a["Delete"]),
-			}
-		}
-		if rsExpr, ok := x["ReadScope"]; ok {
-			r := FieldVals(rsExpr)
-			rs := &framework.ReadScopeDeclaration{Unrestricted: AstString(r["Unrestricted"])}
-			if filterExpr, ok := r["Filter"]; ok {
-				inner, _ := unwrapBuilderCalls(filterExpr)
-				if cl, ok := inner.(*ast.CompositeLit); ok {
-					for _, item := range cl.Elts {
-						p := FieldVals(item)
-						rs.Filter = append(rs.Filter, framework.RowPredicateDeclaration{
-							Field: AstString(p["Field"]), Op: AstString(p["Op"]),
-							Value: AstString(p["Value"]), Values: AstStringSlice(p["Values"]),
-						})
-					}
-				}
-			}
-			if rs.Unrestricted != "" || len(rs.Filter) > 0 {
-				exposure.ReadScope = rs
-			}
-		}
-		if exposure.CRUD != nil || exposure.MCP || exposure.Public || exposure.Access != nil || exposure.ReadScope != nil {
-			decl.Exposure = exposure
-		}
+		decl.States = packStatesFromExpr(v)
 	}
 	if v, ok := cfg["Properties"]; ok {
 		if m, ok := AstAny(v).(map[string]any); ok && len(m) > 0 {
 			decl.Properties = m
 		}
 	}
+}
+
+func packScopeDecl(v ast.Expr) *framework.ScopeDeclaration {
+	s := FieldVals(v)
+	scope := &framework.ScopeDeclaration{
+		SoftDelete: AstBool(s["SoftDelete"]), MultiTenant: AstBool(s["MultiTenant"]),
+		TenantField: AstString(s["TenantField"]), OwnerField: AstString(s["OwnerField"]),
+		CrossOwnerRead: AstString(s["CrossOwnerRead"]),
+	}
+	if *scope == (framework.ScopeDeclaration{}) {
+		return nil
+	}
+	return scope
+}
+
+func packPaginationDecl(v ast.Expr) *framework.PaginationDeclaration {
+	p := FieldVals(v)
+	pagination := &framework.PaginationDeclaration{
+		CursorField: AstString(p["CursorField"]), CursorFields: AstStringSlice(p["CursorFields"]),
+	}
+	if limit, ok := AstInt(p["MaxListLimit"]); ok {
+		pagination.MaxListLimit = limit
+	}
+	if pagination.CursorField == "" && len(pagination.CursorFields) == 0 && pagination.MaxListLimit == 0 {
+		return nil
+	}
+	return pagination
+}
+
+// packTimestamps reads .WithTimestamps(b), else a Timestamps: boolPtr(b) field.
+func packTimestamps(cfg map[string]ast.Expr, builders map[string][]ast.Expr) *bool {
+	if args, ok := builders["WithTimestamps"]; ok && len(args) == 1 {
+		b := AstBool(args[0])
+		return &b
+	}
+	if b, ok := astPtrCallBool(cfg["Timestamps"]); ok {
+		return &b
+	}
+	return nil
+}
+
+func packExposureDecl(v ast.Expr) *framework.ExposureDeclaration {
+	x := FieldVals(v)
+	exposure := &framework.ExposureDeclaration{MCP: AstBool(x["MCP"]), Public: AstBool(x["Public"]), Reader: AstBool(x["Reader"])}
+	if b, ok := astPtrCallBool(x["CRUD"]); ok {
+		exposure.CRUD = &b
+	}
+	if accessExpr, ok := x["Access"]; ok {
+		a := FieldVals(accessExpr)
+		exposure.Access = &framework.AccessDeclaration{
+			Read: astAccessPerm(a["Read"]), Create: astAccessPerm(a["Create"]),
+			Update: astAccessPerm(a["Update"]), Delete: astAccessPerm(a["Delete"]),
+		}
+	}
+	if rsExpr, ok := x["ReadScope"]; ok {
+		exposure.ReadScope = packReadScopeDecl(rsExpr)
+	}
+	if *exposure == (framework.ExposureDeclaration{}) {
+		return nil
+	}
+	return exposure
+}
+
+func packReadScopeDecl(v ast.Expr) *framework.ReadScopeDeclaration {
+	r := FieldVals(v)
+	rs := &framework.ReadScopeDeclaration{Unrestricted: AstString(r["Unrestricted"])}
+	inner, _ := unwrapBuilderCalls(r["Filter"])
+	if cl, ok := inner.(*ast.CompositeLit); ok {
+		for _, item := range cl.Elts {
+			p := FieldVals(item)
+			rs.Filter = append(rs.Filter, framework.RowPredicateDeclaration{
+				Field: AstString(p["Field"]), Op: AstString(p["Op"]),
+				Value: AstString(p["Value"]), Values: AstStringSlice(p["Values"]),
+			})
+		}
+	}
+	if rs.Unrestricted == "" && len(rs.Filter) == 0 {
+		return nil
+	}
+	return rs
+}
+
+// packEntityLists reads Fields and Relations, the two that can fail.
+func packEntityLists(decl framework.EntityDeclaration, cfg map[string]ast.Expr) (framework.EntityDeclaration, error) {
+	var err error
 	if v, ok := cfg["Fields"]; ok {
-		var err error
 		if decl.Fields, err = packReadFields(v); err != nil {
 			return decl, err
 		}
 	}
-	if v, ok := cfg["Indices"]; ok {
-		decl.Indices = packReadIndices(v)
-	}
 	if v, ok := cfg["Relations"]; ok {
-		var err error
 		decl.Relations, err = packReadRelations(v)
-		if err != nil {
-			return decl, err
-		}
 	}
-	return decl, nil
+	return decl, err
 }
 
 var packHeldFieldKeys = map[string]bool{
