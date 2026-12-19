@@ -4,6 +4,7 @@ code:
   - cmd/mutate/
 on_change:
   - Run make mutate PKG=./cmd/mutate/guardmut/ and keep it clean; the CLI wiring in cmd/mutate itself is exercised by use and by its subprocess tests, not held to that bar.
+  - Never mutate source files in place while a background test run is compiling the same tree; run mutation proofs in isolation or after background runs finish.
 invariants:
   - id: baseline-must-be-green
     rule: Before writing any mutant, a run executes the unmutated suite under the same -timeout and refuses, writing nothing, when that suite fails or runs no test.

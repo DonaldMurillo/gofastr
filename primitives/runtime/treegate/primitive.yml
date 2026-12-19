@@ -1,10 +1,10 @@
 primitive: runtime.treegate
-summary: The runtime gates that read the repo tree - data-cui-* attribute parity with the core-ui/ARCHITECTURE.md table, and every registered behaviour's markers, interactions, loaded flag and gzip budget - with the source scanners they share with the runtime's own tests.
+summary: The runtime gates that read the repo tree - data-cui-* attribute parity with the framework/docs/content/runtime-contract.md table, and every registered behaviour's markers, interactions, loaded flag and gzip budget - with the source scanners they share with the runtime's own tests.
 code:
   - core-ui/runtime/internal/treegate/
 docs:
   - framework/docs/content/ui-new-components.md
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 invariants:
   - id: scanner-binds-the-registry-import
     rule: MarkerSelectors, Requires and Interactions read only calls bound through the file's own import of core-ui/registry, under its name, an alias or a dot import, ignore a same-named function of another package and a file with no such import, and report an unparseable file.

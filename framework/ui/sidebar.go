@@ -577,7 +577,7 @@ func (s sidebarDrawerSlot) Render() render.HTML {
 func (s sidebarDrawerSlot) render(ctx context.Context) render.HTML {
 	cfg := s.cfg
 	checkSidebarGroupMarkup(cfg.GroupMarkup)
-	return sidebarBodyRegion(ctx, cfg, cfg.DrawerName+"-drawer", "fui-sidebar fui-sidebar--drawer-body")
+	return sidebarBodyRegion(ctx, cfg, cfg.DrawerName+"-drawer", "fui-sidebar fui-sidebar--drawer-body cui-slot-bare")
 }
 
 type sidebarDrawerHeader struct {
@@ -595,7 +595,7 @@ func (h sidebarDrawerHeader) RenderCtx(ctx context.Context) render.HTML {
 	name := html.Span(html.TextConfig{ID: h.labelID, ExtraAttrs: html.Attrs{"hidden": ""}},
 		render.Text(i18nui.SidebarDrawerLabel.Text(ctx)))
 	if h.title == "" {
-		return name
+		return html.Div(html.DivConfig{Class: "cui-slot-bare"}, name)
 	}
 	label, compact := h.closeLabel, h.compact
 	if h.resolve != nil {
@@ -609,12 +609,15 @@ func (h sidebarDrawerHeader) RenderCtx(ctx context.Context) render.HTML {
 	if compact {
 		class += " fui-sidebar__drawer-head--compact"
 	}
-	return name + sidebarStyle.WrapHTML(html.Div(html.DivConfig{Class: class},
-		html.Span(html.TextConfig{Class: "fui-sidebar__drawer-brand"}, render.Text(h.title)),
-		Button(ButtonConfig{Ctx: ctx, Label: label, Icon: "close", IconOnly: true,
-			Variant: ButtonGhost, Class: "fui-sidebar__drawer-close",
-			ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
-	))
+	return html.Div(html.DivConfig{Class: "cui-slot-bare"},
+		name,
+		sidebarStyle.WrapHTML(html.Div(html.DivConfig{Class: class},
+			html.Span(html.TextConfig{Class: "fui-sidebar__drawer-brand"}, render.Text(h.title)),
+			Button(ButtonConfig{Ctx: ctx, Label: label, Icon: "close", IconOnly: true,
+				Variant: ButtonGhost, Class: "fui-sidebar__drawer-close",
+				ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+		)),
+	)
 }
 
 // MountSidebar mounts the sidebar's drawer widget on r at startup, with the cfg the screens pass to Sidebar.

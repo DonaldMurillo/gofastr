@@ -22,14 +22,16 @@ func TestLeaveGuardDeclineRestoresInflightNavigation(t *testing.T) {
 }
 
 func leaveGuardDeclineRestoresInflight(t *testing.T, envelope, themed bool) {
+	started := make(chan struct{})
 	release := make(chan struct{})
-	var once sync.Once
+	var startOnce, once sync.Once
+	markStarted := func() { startOnce.Do(func() { close(started) }) }
 	unblock := func() { once.Do(func() { close(release) }) }
 	t.Cleanup(unblock)
 	body := inflightGuardPage(envelope, themed)
 	server := startBehaviorServer(t, body, func(mux *http.ServeMux) {
 		for _, path := range []string{"/slow", "/next"} {
-			mux.HandleFunc(path, serveInflightPartial(release, envelope))
+			mux.HandleFunc(path, serveInflightPartial(markStarted, release, envelope))
 		}
 	})
 	ctx := behaviorPage(t, server)
@@ -38,6 +40,12 @@ func leaveGuardDeclineRestoresInflight(t *testing.T, envelope, themed bool) {
 		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet=false;`),
 		chromedp.Click(chromedp.ID("slow")),
 		chromedp.Poll[chromedp.Void](`window.__gofastr.currentPath==='/slow' && document.documentElement.getAttribute('aria-busy')==='true'`),
+	); err != nil {
+		unblock()
+		t.Fatal(err)
+	}
+	awaitInflightStart(t, ctx, started, unblock)
+	if err := chromedp.Do(ctx,
 		leaveGuardEdit("#gf-name", "typed"),
 		chromedp.Click(chromedp.ID("next")),
 	); err != nil {
@@ -82,12 +90,25 @@ return response;});</script>` + leaveDialogForm + `<a id="slow" href="/slow">Slo
 	return body
 }
 
+func awaitInflightStart(t *testing.T, ctx context.Context, started <-chan struct{}, unblock func()) {
+	t.Helper()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		unblock()
+		t.Fatal("timed out waiting for /slow request to reach server")
+	}
+}
+
 // serveInflightPartial answers a partial navigation, as an envelope
 // fill when envelope, holding /slow until release closes.
-func serveInflightPartial(release <-chan struct{}, envelope bool) http.HandlerFunc {
+func serveInflightPartial(markStarted func(), release <-chan struct{}, envelope bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path == "/slow" && !awaitRelease(req, release) {
-			return
+		if req.URL.Path == "/slow" {
+			markStarted()
+			if !awaitRelease(req, release) {
+				return
+			}
 		}
 		w.Header().Set("Content-Type", "text/html")
 		w.Header().Set("X-Gofastr-Partial", "true")

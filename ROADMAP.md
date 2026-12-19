@@ -2,8 +2,8 @@
 
 Forward-looking work that isn't built yet (or isn't finished yet). Shipped
 features live in `framework/docs/content/<feature>.md` (also embedded into
-the binary: run `gofastr docs` to browse) and the two architecture
-documents (`framework/ARCHITECTURE.md`, `core-ui/ARCHITECTURE.md`).
+the binary: run `gofastr docs` to browse), and architectural invariants and
+decisions live in `primitives/` (`go run ./cmd/primitives`).
 Smaller tracked work, such as desktop platform gaps, lives in GitHub
 issues.
 

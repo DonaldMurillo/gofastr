@@ -8,26 +8,14 @@ import (
 
 // Session is the materialized state derived from replaying a journal.
 type Session struct {
-	World *world.World     `json:"world"`
-	Chat  []ChatEvent      `json:"chat"`
-	Plans map[string]*Plan `json:"plans"`
-
-	// Consumed records which (planID, op:name) authorizations have already
-	// been spent, so an approved plan authorizes its target exactly once.
-	//
-	// It is derived from the log during Apply rather than held per-process:
-	// the live path used to track this in a map that replay never rebuilt,
-	// so every restart re-armed every consumed plan.
-	Consumed map[string]map[string]bool `json:"consumed,omitempty"`
-
-	// replaying is set while ReplayEntries rebuilds the session from a
-	// log, where an entry the live path would now refuse may already be
-	// recorded and must still load.
+	World     *world.World               `json:"world"`
+	Chat      []ChatEvent                `json:"chat"`
+	Plans     map[string]*Plan           `json:"plans"`
+	Consumed  map[string]map[string]bool `json:"consumed,omitempty"`
 	replaying bool
 }
 
-// ChatEvent is one entry on the conversation timeline. Exactly one of
-// Message, Call, or Result is non-nil based on Kind.
+// ChatEvent is one entry on the conversation timeline.
 type ChatEvent struct {
 	EntryID   string              `json:"entry_id"`
 	Timestamp time.Time           `json:"ts"`
@@ -37,13 +25,7 @@ type ChatEvent struct {
 	Result    *ToolResultPayload  `json:"result,omitempty"`
 }
 
-// Plan represents a multi-step plan proposed by the agent. Approved plans
-// retain ApprovedAt; unapproved plans have a zero ApprovedAt.
-//
-// Targets is the destructive-op manifest: each entry names one tool call
-// the plan claims authority for. Destructive tool calls (delete_entity,
-// delete_field, …) reject unless an approved plan's Targets list
-// includes a matching entry. See protocol.Tools.
+// Plan represents a proposed, approved, or rejected multi-step plan.
 type Plan struct {
 	PlanID       string       `json:"plan_id"`
 	ProposedAt   time.Time    `json:"proposed_at"`

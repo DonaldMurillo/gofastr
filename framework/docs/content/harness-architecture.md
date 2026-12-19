@@ -2329,10 +2329,9 @@ name = "framework"
 default_model = "openrouter:anthropic/claude-sonnet-4"   # Copilot lands in v0.2; not the default until 30d stable
 
 prompt_header = """
-You are working on the GoFastr framework. Read core-ui/ARCHITECTURE.md
-and framework/ARCHITECTURE.md before touching their domains. The hard
-rules in CLAUDE.md are still load-bearing for this profile during the
-AGENTS.md transition.
+You are working on the GoFastr framework. Run `go run ./cmd/primitives for <path>`
+and check `framework/docs/content/runtime-contract.md` before touching UI or
+framework code. The hard rules in AGENTS.md are load-bearing for this profile.
 """
 
 # Project-instruction sources processed in order, concatenated into the system prompt.
@@ -2821,7 +2820,7 @@ encryption as the session log.
 |---|---|
 | `engine/` | This doc, top-to-bottom |
 | `provider/` | This doc § Providers + the provider's API reference |
-| `tool/` | This doc § Tool system + `framework/ARCHITECTURE.md` § Hooks |
+| `tool/` | This doc § Tool system + `primitives/app/` hooks invariants |
 | `mcpclient/` | The MCP wire protocol spec |
 | `skill/` | https://agentskills.io/specification |
 | `context/` | https://agents.md/ |
@@ -2830,7 +2829,7 @@ encryption as the session log.
 | `control/mcpserver/` | MCP spec **plus** this doc § MCP server API, note the renamed tool and identity-class rules |
 | `control/auth/` | This doc § Threat model and § Authentication |
 | `client/tui/` | This doc § TUI; `golang.org/x/term` package docs |
-| `client/web/` | `core-ui/ARCHITECTURE.md` (the UI runtime is what the web client dogfoods) |
+| `client/web/` | `framework/docs/content/runtime-contract.md` (the UI runtime is what the web client dogfoods) |
 | `session/` | This doc § Persistence, particularly redaction and TTL |
 | `profile/` | This doc § Profiles, particularly trust gates |
 | `hook/` | This doc § Profiles, trust gates and `--allow-project-hooks` |

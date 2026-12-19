@@ -7,7 +7,6 @@ import (
 	"strings"
 )
 
-// node is the AST interface. eval is the only contract.
 type node interface {
 	eval(scope Scope, env *Env) (any, error)
 }
@@ -33,23 +32,8 @@ type binaryNode struct {
 }
 type listNode struct{ items []node }
 
-// maxDepth caps recursion through the precedence/grouping chain so a
-// pathologically deep expression (deeply nested ( or [, reachable from
-// unauthenticated add_hook input) is rejected with a validation error
-// instead of exhausting the goroutine stack.
 const maxDepth = 256
 
-// maxNodes caps the total AST size. maxDepth alone is not enough: the
-// precedence loops (parseOr/parseAnd/parseAdd/parseMul) and the postfix
-// chain iterate rather than recurse, so `1+1+1+…` and `a.b.c.d…` build a
-// LEFT-DEEP tree of depth O(n) while the parser's own recursion, and
-// therefore its depth counter, stays flat. The crash lands later, in the
-// recursive evaluator, as a goroutine stack overflow: a FATAL runtime
-// error recover() cannot catch, so no middleware can contain it.
-//
-// Node depth is bounded by node count, so capping the count caps eval
-// recursion. 10k nodes is orders of magnitude above any real world-IR
-// condition and evaluates in a few hundred KB of stack.
 const maxNodes = 10_000
 
 type parser struct {
@@ -59,8 +43,6 @@ type parser struct {
 	nodes  int
 }
 
-// count charges one AST node against the budget. Every node constructor
-// goes through it, including the ones the iterative loops build.
 func (p *parser) count() error {
 	p.nodes++
 	if p.nodes > maxNodes {
@@ -69,9 +51,6 @@ func (p *parser) count() error {
 	return nil
 }
 
-// enter increments the recursion depth and reports an error once the
-// configured limit is exceeded. Each grouping construct ('(' and '[')
-// calls this before recursing back into parseExpr.
 func (p *parser) enter() error {
 	p.depth++
 	if p.depth > maxDepth {
@@ -116,8 +95,6 @@ func (p *parser) expectPunct(v string) error {
 	return nil
 }
 
-// Pratt-style: each parse* function handles a precedence level.
-
 func (p *parser) parseExpr() (node, error) {
 	if err := p.enter(); err != nil {
 		return nil, err
@@ -126,12 +103,6 @@ func (p *parser) parseExpr() (node, error) {
 	return p.parseOr()
 }
 
-// parseBinary parses one left-associative binary-operator precedence
-// level: the next-higher parser's result, then zero or more (op,
-// operand) pairs folded left. It replaces the four former per-level
-// copies (parseOr, parseAnd, parseAdd, parseMul), which differed only
-// in operator set and next-level parser. parseComp stays separate:
-// comparison is single-shot, not a fold.
 func (p *parser) parseBinary(next func() (node, error), ops ...string) (node, error) {
 	left, err := next()
 	if err != nil {
@@ -233,48 +204,62 @@ func (p *parser) parsePostfix() (node, error) {
 		}
 		switch t.value {
 		case ".":
-			p.advance()
-			id := p.peek()
-			if id.kind != tokIdent {
-				return nil, fmt.Errorf("expr: expected identifier after '.' at %d", t.pos)
-			}
-			p.advance()
-			if err := p.count(); err != nil {
-				return nil, err
-			}
-			primary = &memberNode{target: primary, field: id.value}
+			primary, err = p.parseMember(primary, t.pos)
 		case "[":
-			p.advance()
-			idx, err := p.parseExpr()
-			if err != nil {
-				return nil, err
-			}
-			if err := p.expectPunct("]"); err != nil {
-				return nil, err
-			}
-			if err := p.count(); err != nil {
-				return nil, err
-			}
-			primary = &indexNode{target: primary, index: idx}
+			primary, err = p.parseIndex(primary)
 		case "(":
-			// Function call only on a bare ident.
-			id, ok := primary.(*identNode)
-			if !ok {
-				return nil, fmt.Errorf("expr: cannot call non-identifier at %d", t.pos)
-			}
-			p.advance()
-			args, err := p.parseArgList(")")
-			if err != nil {
-				return nil, err
-			}
-			if err := p.count(); err != nil {
-				return nil, err
-			}
-			primary = &callNode{name: id.name, args: args}
+			primary, err = p.parseCall(primary, t.pos)
 		default:
 			return primary, nil
 		}
+		if err != nil {
+			return nil, err
+		}
 	}
+}
+
+func (p *parser) parseMember(target node, dotPos int) (node, error) {
+	p.advance()
+	id := p.peek()
+	if id.kind != tokIdent {
+		return nil, fmt.Errorf("expr: expected identifier after '.' at %d", dotPos)
+	}
+	p.advance()
+	if err := p.count(); err != nil {
+		return nil, err
+	}
+	return &memberNode{target: target, field: id.value}, nil
+}
+
+func (p *parser) parseIndex(target node) (node, error) {
+	p.advance()
+	idx, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if err := p.expectPunct("]"); err != nil {
+		return nil, err
+	}
+	if err := p.count(); err != nil {
+		return nil, err
+	}
+	return &indexNode{target: target, index: idx}, nil
+}
+
+func (p *parser) parseCall(target node, lparenPos int) (node, error) {
+	id, ok := target.(*identNode)
+	if !ok {
+		return nil, fmt.Errorf("expr: cannot call non-identifier at %d", lparenPos)
+	}
+	p.advance()
+	args, err := p.parseArgList(")")
+	if err != nil {
+		return nil, err
+	}
+	if err := p.count(); err != nil {
+		return nil, err
+	}
+	return &callNode{name: id.name, args: args}, nil
 }
 
 func (p *parser) parseArgList(closer string) ([]node, error) {

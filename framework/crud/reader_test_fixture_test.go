@@ -15,7 +15,7 @@ import (
 )
 
 // readerFixture is a headless issue tracker: issues block one another
-// through issue_links, and both entities have CRUD off and ReaderRelations.
+// through issue_links, and both entities have CRUD off and Reader.
 type readerFixture struct {
 	db     *sql.DB
 	issues *entity.Entity
@@ -54,7 +54,7 @@ func readerIssuesConfig() entity.EntityConfig {
 			{Name: "status", Type: schema.String},
 			{Name: "secret", Type: schema.String},
 		},
-		Exposure: &entity.ExposureConfig{CRUD: &off, ReaderRelations: true},
+		Exposure: &entity.ExposureConfig{CRUD: &off, Reader: true},
 		Relations: []entity.Relation{
 			entity.ManyToMany("blocks", "issues", "issue_links", "blocker_id", "blocked_id"),
 			entity.ManyToMany("blocked_by", "issues", "issue_links", "blocked_id", "blocker_id"),
@@ -72,7 +72,7 @@ func readerLinksConfig() entity.EntityConfig {
 			{Name: "blocked_id", Type: schema.String},
 			{Name: "owner", Type: schema.String},
 		},
-		Exposure: &entity.ExposureConfig{CRUD: &off, ReaderRelations: true},
+		Exposure: &entity.ExposureConfig{CRUD: &off, Reader: true},
 		Relations: []entity.Relation{
 			entity.BelongsTo("blocker", "issues", "blocker_id"),
 			entity.BelongsTo("blocked", "issues", "blocked_id"),

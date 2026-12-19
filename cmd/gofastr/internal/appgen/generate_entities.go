@@ -142,8 +142,29 @@ func renderEntityRegistrationFunc(decl framework.EntityDeclaration, order int) (
 
 func RenderEntityRegistration(decl framework.EntityDeclaration) (string, error) {
 	var sb strings.Builder
-	structName := appspec.ToCamelCase(decl.Name)
 	sb.WriteString(fmt.Sprintf("\tapp.Entity(%q, framework.EntityConfig{\n", decl.Name))
+	if err := writeEntityColumns(&sb, decl); err != nil {
+		return "", err
+	}
+	writeScopeConfig(&sb, decl.Scope)
+	if len(decl.SearchFields) > 0 {
+		sb.WriteString("\t\tSearchFields: []string{" + stringSliceLiteral(decl.SearchFields) + "},\n")
+	}
+	writeExposureConfig(&sb, decl.Exposure)
+	writePaginationConfig(&sb, decl.Pagination)
+	if err := writeEntityExtras(&sb, decl); err != nil {
+		return "", err
+	}
+	sb.WriteString("\t}")
+	if decl.Timestamps != nil {
+		sb.WriteString(fmt.Sprintf(".WithTimestamps(%t)", *decl.Timestamps))
+	}
+	sb.WriteString(")\n")
+	sb.WriteString(fmt.Sprintf("\t_ = %s{}\n", appspec.ToCamelCase(decl.Name)))
+	return sb.String(), nil
+}
+
+func writeEntityColumns(sb *strings.Builder, decl framework.EntityDeclaration) error {
 	if decl.Table != "" {
 		sb.WriteString(fmt.Sprintf("\t\tTable: %q,\n", decl.Table))
 	}
@@ -154,7 +175,7 @@ func RenderEntityRegistration(decl framework.EntityDeclaration) (string, error) 
 	for _, field := range decl.Fields {
 		literal, err := renderFieldLiteral(field)
 		if err != nil {
-			return "", fmt.Errorf("field %q: %w", field.Name, err)
+			return fmt.Errorf("field %q: %w", field.Name, err)
 		}
 		sb.WriteString("\t\t\t" + literal + ",\n")
 	}
@@ -166,74 +187,75 @@ func RenderEntityRegistration(decl framework.EntityDeclaration) (string, error) 
 		}
 		sb.WriteString("\t\t},\n")
 	}
-	if scopeDeclHasContent(decl.Scope) {
-		sb.WriteString("\t\tScope: &framework.ScopeConfig{\n")
-		if decl.Scope.SoftDelete {
-			sb.WriteString("\t\t\tSoftDelete: true,\n")
-		}
-		if decl.Scope.MultiTenant {
-			sb.WriteString("\t\t\tMultiTenant: true,\n")
-		}
-		if decl.Scope.TenantField != "" {
-			sb.WriteString(fmt.Sprintf("\t\t\tTenantField: %q,\n", decl.Scope.TenantField))
-		}
-		if decl.Scope.OwnerField != "" {
-			sb.WriteString(fmt.Sprintf("\t\t\tOwnerField: %q,\n", decl.Scope.OwnerField))
-		}
-		if decl.Scope.CrossOwnerRead != "" {
-			sb.WriteString(fmt.Sprintf("\t\t\tCrossOwnerRead: %q,\n", decl.Scope.CrossOwnerRead))
-		}
-		sb.WriteString("\t\t},\n")
+	return nil
+}
+
+func writeScopeConfig(sb *strings.Builder, scope *framework.ScopeDeclaration) {
+	if !scopeDeclHasContent(scope) {
+		return
 	}
-	if len(decl.SearchFields) > 0 {
-		sb.WriteString("\t\tSearchFields: []string{")
-		for i, sf := range decl.SearchFields {
-			if i > 0 {
-				sb.WriteString(", ")
-			}
-			sb.WriteString(fmt.Sprintf("%q", sf))
-		}
-		sb.WriteString("},\n")
+	sb.WriteString("\t\tScope: &framework.ScopeConfig{\n")
+	if scope.SoftDelete {
+		sb.WriteString("\t\t\tSoftDelete: true,\n")
 	}
-	if exposureDeclHasContent(decl.Exposure) {
-		sb.WriteString("\t\tExposure: &framework.ExposureConfig{\n")
-		if decl.Exposure.CRUD != nil {
-			sb.WriteString(fmt.Sprintf("\t\t\tCRUD: boolPtr(%t),\n", *decl.Exposure.CRUD))
-		}
-		if decl.Exposure.MCP {
-			sb.WriteString("\t\t\tMCP: true,\n")
-		}
-		if decl.Exposure.Public {
-			sb.WriteString("\t\t\tPublic: true,\n")
-		}
-		if literal := renderAccessLiteral(decl.Exposure.Access); literal != "" {
-			sb.WriteString("\t\t\tAccess: " + literal + ",\n")
-		}
-		if literal := renderReadScopeLiteral(decl.Exposure.ReadScope); literal != "" {
-			sb.WriteString("\t\t\tReadScope: " + literal + ",\n")
-		}
-		sb.WriteString("\t\t},\n")
+	if scope.MultiTenant {
+		sb.WriteString("\t\t\tMultiTenant: true,\n")
 	}
-	if paginationDeclHasContent(decl.Pagination) {
-		sb.WriteString("\t\tPagination: &framework.PaginationConfig{\n")
-		if decl.Pagination.CursorField != "" {
-			sb.WriteString(fmt.Sprintf("\t\t\tCursorField: %q,\n", decl.Pagination.CursorField))
-		}
-		if len(decl.Pagination.CursorFields) > 0 {
-			sb.WriteString("\t\t\tCursorFields: []string{")
-			for i, field := range decl.Pagination.CursorFields {
-				if i > 0 {
-					sb.WriteString(", ")
-				}
-				sb.WriteString(fmt.Sprintf("%q", field))
-			}
-			sb.WriteString("},\n")
-		}
-		if decl.Pagination.MaxListLimit != 0 {
-			sb.WriteString(fmt.Sprintf("\t\t\tMaxListLimit: %d,\n", decl.Pagination.MaxListLimit))
-		}
-		sb.WriteString("\t\t},\n")
+	if scope.TenantField != "" {
+		sb.WriteString(fmt.Sprintf("\t\t\tTenantField: %q,\n", scope.TenantField))
 	}
+	if scope.OwnerField != "" {
+		sb.WriteString(fmt.Sprintf("\t\t\tOwnerField: %q,\n", scope.OwnerField))
+	}
+	if scope.CrossOwnerRead != "" {
+		sb.WriteString(fmt.Sprintf("\t\t\tCrossOwnerRead: %q,\n", scope.CrossOwnerRead))
+	}
+	sb.WriteString("\t\t},\n")
+}
+
+func writeExposureConfig(sb *strings.Builder, x *framework.ExposureDeclaration) {
+	if !exposureDeclHasContent(x) {
+		return
+	}
+	sb.WriteString("\t\tExposure: &framework.ExposureConfig{\n")
+	if x.CRUD != nil {
+		sb.WriteString(fmt.Sprintf("\t\t\tCRUD: boolPtr(%t),\n", *x.CRUD))
+	}
+	for _, flag := range []struct {
+		on   bool
+		name string
+	}{{x.MCP, "MCP"}, {x.Public, "Public"}, {x.Reader, "Reader"}} {
+		if flag.on {
+			sb.WriteString("\t\t\t" + flag.name + ": true,\n")
+		}
+	}
+	if literal := renderAccessLiteral(x.Access); literal != "" {
+		sb.WriteString("\t\t\tAccess: " + literal + ",\n")
+	}
+	if literal := renderReadScopeLiteral(x.ReadScope); literal != "" {
+		sb.WriteString("\t\t\tReadScope: " + literal + ",\n")
+	}
+	sb.WriteString("\t\t},\n")
+}
+
+func writePaginationConfig(sb *strings.Builder, p *framework.PaginationDeclaration) {
+	if !paginationDeclHasContent(p) {
+		return
+	}
+	sb.WriteString("\t\tPagination: &framework.PaginationConfig{\n")
+	if p.CursorField != "" {
+		sb.WriteString(fmt.Sprintf("\t\t\tCursorField: %q,\n", p.CursorField))
+	}
+	if len(p.CursorFields) > 0 {
+		sb.WriteString("\t\t\tCursorFields: []string{" + stringSliceLiteral(p.CursorFields) + "},\n")
+	}
+	if p.MaxListLimit != 0 {
+		sb.WriteString(fmt.Sprintf("\t\t\tMaxListLimit: %d,\n", p.MaxListLimit))
+	}
+	sb.WriteString("\t\t},\n")
+}
+
+func writeEntityExtras(sb *strings.Builder, decl framework.EntityDeclaration) error {
 	if len(decl.Indices) > 0 {
 		sb.WriteString("\t\tIndices: []framework.Index{\n")
 		for _, idx := range decl.Indices {
@@ -250,17 +272,11 @@ func RenderEntityRegistration(decl framework.EntityDeclaration) (string, error) 
 	if len(decl.Properties) > 0 {
 		literal, err := renderGoLiteral(decl.Properties)
 		if err != nil {
-			return "", fmt.Errorf("properties: %w", err)
+			return fmt.Errorf("properties: %w", err)
 		}
 		sb.WriteString("\t\tProperties: " + literal + ",\n")
 	}
-	sb.WriteString("\t}")
-	if decl.Timestamps != nil {
-		sb.WriteString(fmt.Sprintf(".WithTimestamps(%t)", *decl.Timestamps))
-	}
-	sb.WriteString(")\n")
-	sb.WriteString(fmt.Sprintf("\t_ = %s{}\n", structName))
-	return sb.String(), nil
+	return nil
 }
 
 func renderDisplayLiteral(d *fwentity.DisplayConfig) string {
@@ -545,7 +561,7 @@ func scopeDeclHasContent(s *fwentity.ScopeDeclaration) bool {
 }
 
 func exposureDeclHasContent(e *fwentity.ExposureDeclaration) bool {
-	return e != nil && (e.CRUD != nil || e.MCP || e.Public || e.Access != nil || readScopeDeclHasContent(e.ReadScope))
+	return e != nil && (e.CRUD != nil || e.MCP || e.Public || e.Reader || e.Access != nil || readScopeDeclHasContent(e.ReadScope))
 }
 
 func paginationDeclHasContent(p *fwentity.PaginationDeclaration) bool {

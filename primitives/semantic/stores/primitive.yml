@@ -38,6 +38,10 @@ invariants:
     rule: PgVectorStore's replace takes a transaction advisory lock per distinct document, so two replicas replacing one document serialize.
     enforced_by:
       - test: battery/semantic.TestPgReplaceSerializesReplicas
+  - id: pg-long-table-keeps-distinct-indexes
+    rule: Shortening PostgreSQL index names for table names near the 63-byte identifier limit preserves distinct suffixes so both indexes are created.
+    enforced_by:
+      - test: battery/semantic.TestPgVectorLongTableHasBothIndexes
 decisions:
   - id: brute-force-cosine
     date: 2026-11-20

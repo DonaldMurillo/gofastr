@@ -1172,3 +1172,52 @@ func TestInterceptPageLinkDropsPaneEntries(t *testing.T) {
 		t.Fatalf("Back from the page did not return to the list under the stack: %+v", readStack(ctx))
 	}
 }
+
+// Dragging an intercepted layer's handle upward resizes it taller, and
+// swiping it downward past the dismiss threshold closes the top layer
+// through the history-safe close path.
+func TestInterceptSheetHandleResizeAndDismiss(t *testing.T) {
+	_, ctx := interceptOpenRecord(t)
+	if !interceptWait(ctx, `!!window.__gofastr?.loadedModules?.dragdismiss && !!document.querySelector('#cui-intercept [data-cui-drag-handle="true"]')`) {
+		t.Fatalf("dragdismiss module or drag handle never appeared: %+v", readStack(ctx))
+	}
+	var startH, grownH float64
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
+  const layer = document.querySelector('#cui-intercept > [data-cui-intercept-as]');
+  layer.style.position = 'fixed';
+  layer.style.bottom = '0';
+  layer.style.left = '0';
+  layer.style.right = '0';
+  layer.style.height = '260px';
+})()`),
+		chromedptest.EvalInto(`document.querySelector('#cui-intercept > [data-cui-intercept-as]').getBoundingClientRect().height`, &startH),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+  const h = document.querySelector('#cui-intercept [data-cui-drag-handle="true"]');
+  const fire = (type, y) => h.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientY: y }));
+  fire('pointerdown', 400);
+  fire('pointermove', 240);
+  fire('pointerup', 240);
+})()`),
+		chromedptest.EvalInto(`document.querySelector('#cui-intercept > [data-cui-intercept-as]').getBoundingClientRect().height`, &grownH),
+	); err != nil {
+		t.Fatalf("resize drag: %v", err)
+	}
+	if grownH <= startH+100 {
+		t.Fatalf("dragging handle up did not grow sheet: startH=%.0f grownH=%.0f", startH, grownH)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
+  const h = document.querySelector('#cui-intercept [data-cui-drag-handle="true"]');
+  const fire = (type, y) => h.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 2, button: 0, clientY: y }));
+  fire('pointerdown', 240);
+  fire('pointermove', 620);
+  fire('pointerup', 620);
+})()`),
+	); err != nil {
+		t.Fatalf("dismiss drag: %v", err)
+	}
+	if !interceptWait(ctx, `location.pathname + location.search === '/list' && !document.getElementById('cui-intercept')`) {
+		t.Fatalf("swiping handle down did not close the layer back to /list: %+v", readStack(ctx))
+	}
+}

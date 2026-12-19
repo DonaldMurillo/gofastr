@@ -51,6 +51,22 @@ func catalogByID(id string) (catalogItem, bool) {
 	return catalogItem{}, false
 }
 
+func catalogNeighbors(id string) (prev, next string) {
+	for i, it := range catalogItems {
+		if it.ID != id {
+			continue
+		}
+		if i > 0 {
+			prev = "/examples/catalog/" + catalogItems[i-1].ID
+		}
+		if i+1 < len(catalogItems) {
+			next = "/examples/catalog/" + catalogItems[i+1].ID
+		}
+		return prev, next
+	}
+	return "", ""
+}
+
 // ── list ────────────────────────────────────────────────────────────
 
 type CatalogScreen struct{ component.ContextOnly }
@@ -127,7 +143,7 @@ func (s *CatalogItemScreen) ScreenDescription(ctx context.Context) string {
 	return "Catalog product detail."
 }
 
-func (s *CatalogItemScreen) RenderCtx(_ context.Context) render.HTML {
+func (s *CatalogItemScreen) RenderCtx(ctx context.Context) render.HTML {
 	it, ok := catalogByID(s.id)
 	if !ok {
 		return ui.Stack(ui.StackConfig{},
@@ -140,20 +156,34 @@ func (s *CatalogItemScreen) RenderCtx(_ context.Context) render.HTML {
 		)
 	}
 
-	return ui.Stack(ui.StackConfig{},
+	path := "/examples/catalog/" + it.ID
+	_, inOverlay := app.OverlayFromContext(ctx)
+	var parts []render.HTML
+	if inOverlay {
+		prev, next := catalogNeighbors(it.ID)
+		parts = append(parts, ui.DrawerBar(ui.DrawerBarConfig{
+			Path:    path,
+			Prev:    prev,
+			Next:    next,
+			CopyURL: siteOrigin + path,
+			PageURL: path,
+			Ctx:     ctx,
+		}))
+	}
+	parts = append(parts,
 		html.Heading(html.HeadingConfig{Level: 1}, render.Text(it.Name)),
 		ui.DetailList(ui.DetailListConfig{Inline: true, Items: []ui.DetailItem{
 			{Label: "Category", Value: render.Text(it.Category)},
 			{Label: "Price", Value: render.Text(it.Price)},
 		}}),
 		html.Paragraph(html.TextConfig{}, render.Text(it.Blurb)),
-		// data-cui-intercept-close is inert on the standalone page and
-		// closes the drawer when this render is the overlay, so one
-		// markup tree serves both presentations.
-		ui.Cluster(ui.ClusterConfig{}, ui.Button(ui.ButtonConfig{
-			Label:      "Close",
-			Variant:    ui.ButtonGhost,
-			ExtraAttrs: html.Attrs{"data-cui-intercept-close": ""},
-		})),
 	)
+	if !inOverlay {
+		parts = append(parts, ui.Cluster(ui.ClusterConfig{}, ui.LinkButton(ui.LinkButtonConfig{
+			Label:   "Back to catalog",
+			Href:    "/examples/catalog",
+			Variant: ui.ButtonGhost,
+		})))
+	}
+	return ui.Stack(ui.StackConfig{}, parts...)
 }

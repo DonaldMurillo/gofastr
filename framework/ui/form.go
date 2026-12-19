@@ -221,6 +221,11 @@ type ValidationSummaryConfig struct {
 	FieldIDs map[string]string
 	// FieldOrder orders the rows; the rest follow alphabetically.
 	FieldOrder []string
+	// Live renders the summary shell hidden when Errors is empty so
+	// headless-validity populates native client-side constraint errors
+	// (required, pattern, min/max, type) immediately while keeping
+	// server-rendered errors authoritative.
+	Live       bool
 	Title      string
 	Class      string
 	ExtraAttrs html.Attrs
@@ -228,54 +233,54 @@ type ValidationSummaryConfig struct {
 	Ctx context.Context
 }
 
-// ValidationSummary renders a form's errors, each linking to its field.
-func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
-	if len(cfg.Errors) == 0 && cfg.General == "" {
-		return ""
-	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	ordered := make([]string, 0, len(cfg.Errors))
-	seen := make(map[string]bool, len(cfg.Errors))
-	for _, name := range cfg.FieldOrder {
-		if _, ok := cfg.Errors[name]; ok && !seen[name] {
+func orderedErrorFields(errs FieldErrors, order []string) []string {
+	ordered := make([]string, 0, len(errs))
+	seen := make(map[string]bool, len(errs))
+	for _, name := range order {
+		if _, ok := errs[name]; ok && !seen[name] {
 			ordered = append(ordered, name)
 			seen[name] = true
 		}
 	}
 	leftover := make([]string, 0)
-	for name := range cfg.Errors {
+	for name := range errs {
 		if !seen[name] {
 			leftover = append(leftover, name)
 		}
 	}
 	sort.Strings(leftover)
-	ordered = append(ordered, leftover...)
+	return append(ordered, leftover...)
+}
 
+func validationSummaryErrors(cfg ValidationSummaryConfig) []headless.FieldError {
+	ordered := orderedErrorFields(cfg.Errors, cfg.FieldOrder)
 	errs := make([]headless.FieldError, 0, len(ordered)+1)
 	for _, field := range ordered {
-		msg := cfg.Errors[field]
 		label := field
 		if l, ok := cfg.FieldLabels[field]; ok {
 			label = l
 		}
 		target := field
 		if cfg.FieldIDs != nil {
-			if id, ok := cfg.FieldIDs[field]; ok {
-				target = id
-			} else {
-				target = ""
-			}
+			target = cfg.FieldIDs[field]
 		}
-		errs = append(errs, headless.FieldError{For: target, Message: label + ": " + msg})
+		errs = append(errs, headless.FieldError{For: target, Message: label + ": " + cfg.Errors[field]})
 	}
 	if cfg.General != "" {
 		errs = append(errs, headless.FieldError{Message: cfg.General})
 	}
+	return errs
+}
 
+// ValidationSummary renders a form's errors, each linking to its field.
+func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
+	if len(cfg.Errors) == 0 && cfg.General == "" && !cfg.Live {
+		return ""
+	}
+	ctx := cfg.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	titleText := cfg.Title
 	if titleText == "" {
 		titleText = i18nui.ValidationSummaryTitle.Text(ctx)
@@ -283,11 +288,12 @@ func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
 	return validationSummaryStyle.WrapHTML(headless.ValidationSummary(headless.ValidationSummaryProps{
 		Title:   titleText,
 		Level:   2,
-		Errors:  errs,
+		Errors:  validationSummaryErrors(cfg),
+		Live:    cfg.Live,
 		ID:      cfg.ID,
 		Strings: StringsFor(ctx),
 		ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs,
-			"role", "tabindex", "aria-labelledby"),
+			"role", "tabindex", "aria-labelledby", "hidden"),
 	}, withRootClass(validationSummaryClasses, cfg.Class)))
 }
 
@@ -303,6 +309,9 @@ func validationSummaryCSS(_ style.Theme) string {
   border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--color-danger, #B91C1C) 35%, var(--color-border, #E4E4E7));
   border-radius: var(--radii-lg, 10px);
   background: var(--color-surface, #FFFFFF);
+}
+.fui-validation-summary[hidden] {
+  display: none;
 }
 .fui-validation-summary:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);

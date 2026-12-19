@@ -33,6 +33,10 @@ invariants:
     rule: A schema.Field key outside packHeldFieldKeys set to a non-zero value, a type with no spec name, or a Max, Min or AutoGenerate that is not a literal fails the pack naming the key.
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestPackRefusesUnheldFieldKey
+  - id: exposure-flags-read-as-literals
+    rule: Exposure's MCP, Public and Reader read back only from the literal true or false; any other expression fails the pack naming the key, rather than reading as false and dropping the flag from the spec.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesNonLiteralExposureFlags
   - id: index-expression-reads-back
     rule: An index's Expression reads back, so an expression index survives pack and regenerate.
     enforced_by:

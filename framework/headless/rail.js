@@ -51,10 +51,14 @@
   // was not there yet.
   const specs = new Map();
   const fresh = new Map();
+  const cleanups = new Map();
   function drop(nav) {
     const o = observers.get(nav);
     if (o) o.disconnect();
+    const off = cleanups.get(nav);
+    if (off) off();
     observers.delete(nav); // re-inserted later, it arms again
+    cleanups.delete(nav);
     remeasure.delete(nav);
     repick.delete(nav);
     fresh.delete(nav);
@@ -97,6 +101,13 @@
     }, { passive: true });
   }
 
+  // Whether an observed region is its own scroll container (such as a
+  // bounded Box in a preview or pane) rather than flowing with the window.
+  const scrollsSelf = (el) => {
+    if (!el || el === document.documentElement || el === document.body) return false;
+    const oy = getComputedStyle(el).overflowY;
+    return (oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1;
+  };
   // Whether the browser draws a target. checkVisibility() where it
   // exists; Safari before 17.4 lacks it, and there a closed details'
   // content keeps its boxes, so the fallback rules that out too.
@@ -187,11 +198,14 @@
         a.classList.remove('is-active');
         a.removeAttribute('aria-current');
       }
+      for (const el of nav.querySelectorAll('[data-state="current"]')) {
+        el.removeAttribute('data-state');
+      }
     };
     const markActive = (id) => {
       const a = Object.prototype.hasOwnProperty.call(anchorByID, id) ? anchorByID[id] : undefined;
       if (a && a.classList.contains('is-active') && a.getAttribute('aria-current') === 'true' &&
-          nav.querySelectorAll('a.is-active, a[aria-current]').length === 1) return;
+          nav.querySelectorAll('a.is-active, a[aria-current], [data-state="current"]').length === 1) return;
       clearActive();
       if (a) {
         a.classList.add('is-active');
@@ -199,31 +213,68 @@
       }
     };
 
-    // The view starts under a sticky header: a section scrolled behind
-    // it is not in view. The band is that top edge down to 30% of the
-    // viewport, and the active anchor is the first target in it, in
-    // document order. The observer only says when to look: a target
-    // that moves from overlapping the band to touching its edge reports
-    // no change, so the pick reads each target's live box instead of
-    // remembering what the callbacks reported. In view means a whole
-    // pixel in the band: scroll positions round to pixels, so the
-    // section above one scrolled to the top can keep a sliver. With
-    // nothing in the band, the last target scrolled above it is the
-    // one being read past (the page's tail after the last section);
-    // above every target, the mark stays. It says whether it marked.
-    let bandTop = stickyTop(nav);
+    const container = scrollsSelf(root) ? root : null;
+    let lockedUntil = 0;
+    const onNavClick = (ev) => {
+      const a = ev.target && ev.target.closest ? ev.target.closest('a[href^="#"]') : null;
+      if (!a || !nav.contains(a)) return;
+      let id = a.getAttribute('href').slice(1);
+      try { id = decodeURIComponent(id); } catch (_) { /* Keep a literal fragment. */ }
+      if (!Object.prototype.hasOwnProperty.call(anchorByID, id)) return;
+      lockedUntil = Date.now() + 450;
+      markActive(id);
+      if (container) {
+        const target = targets.find((t) => t.id === id);
+        if (target) {
+          ev.preventDefault();
+          const cr = container.getBoundingClientRect();
+          const tr = target.getBoundingClientRect();
+          container.scrollTo({ top: Math.max(0, container.scrollTop + (tr.top - cr.top) - 8), behavior: 'smooth' });
+        }
+      }
+    };
+    nav.addEventListener('click', onNavClick);
+
+    let bandTop = container ? 0 : stickyTop(nav);
     const pick = () => {
-      const bandBottom = innerHeight * 0.3;
+      if (Date.now() < lockedUntil) return true;
+      let topEdge = bandTop;
+      let bandBottom = innerHeight * 0.3;
+      if (container) {
+        const cr = container.getBoundingClientRect();
+        topEdge = cr.top;
+        bandBottom = cr.top + Math.max(48, cr.height * 0.35);
+        if (container.scrollTop + container.clientHeight >= container.scrollHeight - 2) {
+          for (let i = targets.length - 1; i >= 0; i--) {
+            if (drawn(targets[i])) { markActive(targets[i].id); return true; }
+          }
+        }
+      }
       let passed = null;
       for (const t of targets) {
         if (!drawn(t)) continue;
         const r = t.getBoundingClientRect();
-        if (r.bottom - bandTop >= 1 && bandBottom - r.top >= 1) { markActive(t.id); return true; }
-        if (r.bottom - bandTop < 1) passed = t;
+        if (r.bottom - topEdge >= 1 && bandBottom - r.top >= 1) { markActive(t.id); return true; }
+        if (r.bottom - topEdge < 1) passed = t;
       }
       if (passed) markActive(passed.id);
       return !!passed;
     };
+
+    let scrollRaf = 0;
+    const onContainerScroll = () => {
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        pick();
+      });
+    };
+    if (container) container.addEventListener('scroll', onContainerScroll, { passive: true });
+    cleanups.set(nav, () => {
+      nav.removeEventListener('click', onNavClick);
+      if (container) container.removeEventListener('scroll', onContainerScroll);
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
+    });
 
     // Document order, so the bootstrap below picks the DOM-topmost
     // section, not whatever the nav happened to list first.
@@ -236,7 +287,10 @@
     let observer = null;
     const arm = () => {
       if (observer) observer.disconnect();
-      observer = new IntersectionObserver(pick, { rootMargin: '-' + bandTop + 'px 0px -70% 0px', threshold: 0 });
+      const opts = container
+        ? { root: container, rootMargin: '0px 0px -65% 0px', threshold: 0 }
+        : { rootMargin: '-' + bandTop + 'px 0px -70% 0px', threshold: 0 };
+      observer = new IntersectionObserver(pick, opts);
       for (const t of targets) observer.observe(t);
       observers.set(nav, observer);
     };
@@ -248,6 +302,7 @@
     // new band.
     repick.set(nav, pick);
     remeasure.set(nav, () => {
+      if (container) return;
       const top = stickyTop(nav);
       if (top === bandTop) return;
       bandTop = top;

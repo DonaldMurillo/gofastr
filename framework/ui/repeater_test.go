@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -122,4 +123,18 @@ func TestRepeaterCustomLabels(t *testing.T) {
 func TestRepeaterExtraAttrsOnRoot(t *testing.T) {
 	h := Repeater(RepeaterConfig{Name: "items", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "Repeater root")
+}
+
+func TestRepeaterClassAndRowAlignment(t *testing.T) {
+	h := string(Repeater(RepeaterConfig{Name: "items", Class: "custom-rep"}))
+	if !strings.Contains(h, "fui-repeater custom-rep") {
+		t.Errorf("Repeater Class did not land on root:\n%s", h)
+	}
+	css := repeaterCSS(style.Theme{})
+	if !strings.Contains(css, "align-items: flex-end;") {
+		t.Errorf("Repeater item should align Remove button with the field control (flex-end):\n%s", css)
+	}
+	if !strings.Contains(css, "min-inline-size: 0;") {
+		t.Errorf("Repeater item-fields should set min-inline-size: 0:\n%s", css)
+	}
 }

@@ -165,10 +165,10 @@ invariants:
       - test: framework/ui.TestGaugeClampsValue
       - test: framework/ui.TestGaugeBandPicksTone
   - id: progress-steps-states-are-explicit
-    rule: ProgressSteps passes every step's Status to headless.Steps as an explicit state, links only a complete step, and marks the list it splices in data-cui-internal.
+    rule: ProgressSteps passes every step's Status to headless.Steps as an explicit state, links only complete steps and the immediate next upcoming step after current, and marks the list it splices in data-cui-internal.
     enforced_by:
       - test: framework/ui.TestProgressStepsUpcomingBeforeCurrentIsTodo
-      - test: framework/ui.TestProgressStepsUpcomingStepIgnoresHref
+      - test: framework/ui.TestProgressStepsLinksCompleteAndNextStepOnly
       - test: framework/ui.TestKitMarksInternalSubtrees
   - id: counter-paints-the-request-seed
     rule: A Counter over a Slice paints the value the request seeded, and hands the runtime no seed of its own.

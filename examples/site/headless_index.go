@@ -21,15 +21,15 @@ type headlessGroup struct {
 
 var headlessGroups = []headlessGroup{
 	newHeadlessGroup("forms", "Forms and inputs", "type",
-		"Form Field FieldRow Fieldset ConditionalField ValidationSummary Input Textarea Select Password OneTimeCode Color Choice Switch Group InputGroup NumberInput Slider RangeSlider Rating FileUpload MultiSelect TagInput Repeater StepWizard DatePicker DatePickerMonth Combobox ComboboxRows"),
+		"Form Field FieldRow Fieldset ConditionalField ValidationSummary Input Textarea Select Password OneTimeCode Color Choice Switch Group InputGroup NumberInput Slider RangeSlider Rating FileUpload MultiSelect TagInput Repeater RepeaterAdd RepeaterRemove StepWizard DatePicker DatePickerMonth Combobox ComboboxRows"),
 	newHeadlessGroup("data", "Search, lists and tables", "search",
 		"Table Pagination Selection SelectionItem SortableList SortableItems Toolbar ToolbarGroup ToolbarSpacer ToolbarSearch"),
 	newHeadlessGroup("actions", "Actions and feedback", "bell",
 		"Button CopyButton OptimisticAction ToggleAction Counter Alert SystemBanner Toast ToastStack ToastTemplate NotificationBell Tooltip Progress Spinner Skeleton"),
 	newHeadlessGroup("navigation", "Navigation and overlays", "compass",
-		"Breadcrumbs Tabs Disclosure Menu Tree Rail TableOfContents Sidebar SidebarRegion SidebarDrawerTrigger PaneHost BackToTop Steps"),
+		"Breadcrumbs Tabs Disclosure Menu Tree Rail TableOfContents Sidebar SidebarRegion SidebarDrawerTrigger PaneHost Overlay BackToTop Steps"),
 	newHeadlessGroup("layout", "Layout and display", "layout",
-		"Stack Cluster Grid Container Section Divider Spacer Card PageHeader EmptyState StatCard DetailList Badge Tag Timeline JSONTree Gallery LightboxViewer Carousel"),
+		"Stack Cluster Grid Container Resizable Fullscreen Section Divider Spacer Card PageHeader EmptyState StatCard DetailList Badge Tag Timeline JSONTree Gallery LightboxViewer Carousel"),
 }
 
 func newHeadlessGroup(id, name, icon, names string) headlessGroup {

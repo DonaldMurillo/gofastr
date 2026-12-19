@@ -1132,3 +1132,28 @@ func TestAddPhrasesUseProjectAppName(t *testing.T) {
 		})
 	}
 }
+
+func TestAddRefusesUnreadableExposure(t *testing.T) {
+	dir, bp := clitest.AddSetup(t, addTestAppSpec("example.com/addtest"))
+	clitest.CovT_capStdout(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
+	posts := clitest.ReadFile(t, dir, "entities/posts.go")
+	patched := strings.Replace(posts, "\t\tFields:", "\t\tExposure: &framework.ExposureConfig{CRUD: boolPtr(false), Reader: on},\n\t\tFields:", 1)
+	if patched == posts {
+		t.Fatal("posts.go has no Fields: to patch")
+	}
+	clitest.WriteTestFile(t, filepath.Join(dir, "entities", "posts.go"), patched)
+	frag := filepath.Join(dir, "fragment.yml")
+	os.WriteFile(frag, []byte(addFragmentAppSpec()), 0o644)
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() {
+			GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
+		})
+	})
+	if code != 1 || !strings.Contains(out, "Exposure.Reader") || !strings.Contains(out, "scratch") {
+		t.Fatalf("want exit 1 naming Exposure.Reader and offering scratch generation, got %d:\n%s", code, out)
+	}
+	if clitest.FileExists(dir, "entities/comments.go") {
+		t.Error("comments.go written after --add dropped an unreadable existing entity")
+	}
+}

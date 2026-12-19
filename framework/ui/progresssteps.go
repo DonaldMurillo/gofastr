@@ -35,7 +35,9 @@ type ProgressStep struct {
 	// Hint is an optional line below the label.
 	Hint   string
 	Status ProgressStepStatus
-	// Href links a complete step back; other steps ignore it.
+	// Href links a complete step back, or links the immediate next
+	// upcoming step after ProgressStepCurrent forward; current steps
+	// and later upcoming steps ignore it.
 	Href string
 }
 
@@ -63,6 +65,47 @@ var progressStepsClasses = headless.Classes{
 	headless.PartStepText: "fui-progress-steps__text",
 	headless.PartLabel:    "fui-progress-steps__label",
 	headless.PartStepHint: "fui-progress-steps__hint",
+}
+
+func buildProgressSteps(raw []ProgressStep) []headless.Step {
+	steps := make([]headless.Step, len(raw))
+	for i, s := range raw {
+		if s.Label == "" {
+			panic("ui: ProgressSteps step requires Label")
+		}
+		state := progressStepState(s.Status)
+		var marker render.HTML
+		if s.Status == ProgressStepComplete {
+			marker = render.HTML(progressStepsCheckIcon())
+		}
+		href := ""
+		if s.Status == ProgressStepComplete ||
+			(s.Status == ProgressStepUpcoming && i > 0 && raw[i-1].Status == ProgressStepCurrent) {
+			href = s.Href
+		}
+		steps[i] = headless.Step{
+			Label:  s.Label,
+			Hint:   s.Hint,
+			Href:   href,
+			Marker: marker,
+			State:  state,
+		}
+	}
+	return steps
+}
+
+func progressStepState(status ProgressStepStatus) string {
+	switch status {
+	case ProgressStepUpcoming:
+		return "todo"
+	case ProgressStepCurrent:
+		return "current"
+	case ProgressStepComplete:
+		return "done"
+	default:
+		panic("ui: ProgressSteps step unknown Status " + string(status) +
+			`. Pick one of: "" (upcoming), current, complete`)
+	}
 }
 
 // ProgressSteps renders a step indicator in a labelled nav, each step in
@@ -99,41 +142,8 @@ func ProgressSteps(cfg ProgressStepsConfig) render.HTML {
 		navAttrs["id"] = cfg.ID
 	}
 
-	steps := make([]headless.Step, len(cfg.Steps))
-	for i, s := range cfg.Steps {
-		if s.Label == "" {
-			panic("ui: ProgressSteps step requires Label")
-		}
-		state := "todo"
-		switch s.Status {
-		case ProgressStepUpcoming:
-		case ProgressStepCurrent:
-			state = "current"
-		case ProgressStepComplete:
-			state = "done"
-		default:
-			panic("ui: ProgressSteps step unknown Status " + string(s.Status) +
-				`. Pick one of: "" (upcoming), current, complete`)
-		}
-		var marker render.HTML
-		if s.Status == ProgressStepComplete {
-			marker = render.HTML(progressStepsCheckIcon())
-		}
-		href := ""
-		if s.Status == ProgressStepComplete {
-			href = s.Href
-		}
-		steps[i] = headless.Step{
-			Label:  s.Label,
-			Hint:   s.Hint,
-			Href:   href,
-			Marker: marker,
-			State:  state,
-		}
-	}
-
 	list, err := registry.InjectAttribute(headless.Steps(headless.StepsProps{
-		Steps:   steps,
+		Steps:   buildProgressSteps(cfg.Steps),
 		Strings: StringsFor(cfg.Ctx),
 	}, progressStepsClasses), "data-cui-internal", "")
 	if err != nil {
@@ -243,6 +253,13 @@ func progressStepsCSS(_ style.Theme) string {
 .fui-progress-steps__item[data-state="done"] .fui-progress-steps__label {
   color: var(--color-text, #09090B);
 }
+.fui-progress-steps__item[data-state="todo"] a.fui-progress-steps__row .fui-progress-steps__label {
+  color: var(--color-text, #09090B);
+}
+.fui-progress-steps__item[data-state="todo"] a.fui-progress-steps__row:hover .fui-progress-steps__marker {
+  border-color: var(--color-primary, #18181B);
+  color: var(--color-text, #09090B);
+}
 
 /* Vertical orientation. */
 .fui-progress-steps--vertical .fui-progress-steps__list {
@@ -256,23 +273,41 @@ func progressStepsCSS(_ style.Theme) string {
   grid-template-rows: auto;
   grid-template-columns: auto 1fr;
   justify-items: start;
-  align-items: center;
+  align-items: start;
   gap: var(--spacing-md, 8px);
 }
 .fui-progress-steps--vertical .fui-progress-steps__text {
   justify-items: start;
+  padding-block-start: calc((var(--ui-progress-steps-marker-size, 28px) - 1.25em) / 2);
 }
 .fui-progress-steps--vertical .fui-progress-steps__label,
 .fui-progress-steps--vertical .fui-progress-steps__hint {
   text-align: start;
 }
+/* Suppress the horizontal connector in vertical mode and draw each
+   connector from the centre of an item's own marker straight down to
+   the centre of the next item's marker (behind z-index: 1 markers),
+   so wrapped multi-line hints never detach the line from the circles. */
 .fui-progress-steps--vertical .fui-progress-steps__item + .fui-progress-steps__item::before {
+  display: none;
+}
+.fui-progress-steps--vertical .fui-progress-steps__item:not(:last-child)::after {
+  content: "";
+  position: absolute;
   inset-inline-start: calc(var(--ui-progress-steps-marker-size, 28px) / 2 - var(--stroke-thick, 2px) / 2);
-  inset-inline-end: auto;
-  top: calc(var(--ui-progress-steps-connector-height, 12px) * -1);
-  bottom: auto;
+  top: calc(var(--ui-progress-steps-marker-size, 28px) / 2);
+  bottom: calc(-1 * var(--spacing-md, 8px) - var(--ui-progress-steps-marker-size, 28px) / 2);
   width: var(--stroke-thick, 2px);
-  height: var(--ui-progress-steps-connector-height, 12px);
+  background: var(--color-border, #E4E4E7);
+  z-index: 0;
+}
+.fui-progress-steps--vertical .fui-progress-steps__item[data-state="done"]:not(:last-child)::after {
+  background: var(--color-primary, #18181B);
+}
+@media (pointer: coarse) {
+  [data-cui-comp="ui-progress-steps"] a.fui-progress-steps__row {
+    min-block-size: var(--spacing-touch-target, 44px);
+  }
 }
 `
 }

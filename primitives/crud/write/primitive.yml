@@ -130,6 +130,10 @@ invariants:
     rule: An upsert that lands on an existing row and writes no column runs no After hook and emits no event.
     enforced_by:
       - test: framework/crud.TestUpsertThatWritesNothingIsSilent
+  - id: upsert-validates-cascade-foreign-keys
+    rule: Upsert validates the full parent schema after belongs-to cascade writes inside inTx, rolling back through its savepoint when a cascade-filled key fails validation.
+    enforced_by:
+      - test: framework/crud.TestUpsertValidatesCascadeForeignKey
   - id: count-refuses-what-list-refuses
     rule: ListAll and CountAll refuse a hand-built filter on a Hidden or NoQuery field or with a value its column's type does not take, a Search on an entity without SearchFields and a legacy-layout timestamp comparison, each the same as the other.
     enforced_by:

@@ -11,7 +11,7 @@
   // The ONE place the runtime writes persistent state onto <html>/<body>.
   // DOC_MANIFEST is the frozen inventory of every allowed <html>
   // attribute, <body> class, and <body> singleton id; the table in
-  // core-ui/ARCHITECTURE.md ("Global document state") mirrors it and a
+  // framework/docs/content/runtime-contract.md ("Global document state") mirrors it and a
   // parity test (doc_manifest_test.go) fails the build on drift, hard
   // rule 5 applied to document-level state. Writes outside the manifest
   // still land (never break the page) but console.warn the offender.
@@ -227,7 +227,7 @@
   // reads it at CALL time, so a host can set it at document start or from
   // a deferred rail script. Absent, it is plain fetch. The contract
   // (Request in, Response out with url and redirected as a browser's
-  // fetch reports them) is core-ui/ARCHITECTURE.md "Host transport".
+  // fetch reports them) is framework/docs/content/runtime-contract.md.
   // -----------------------------------------------------------------------
   const _fetch = (input, init) => {
     const t = window.__gofastr_transport;
@@ -505,8 +505,11 @@
     loadCSS(_screenPath) { /* no-op */ },
 
     // Component CSS: three modes share _pendingLinks + data-cui-style dedup.
-    // See core-ui/ARCHITECTURE.md for the model. Catalog seeded by /__gofastr/catalog.js.
+    // See framework/docs/content/runtime-contract.md for the model. Catalog seeded by /__gofastr/catalog.js.
     _pendingLinks: new Set(),
+    // Maps a component name to its active bundled <link> (Option A fallback) so
+    // _sheetsFor awaits the exact bundle link rather than only the first one.
+    _sheetLinks: new Map(),
     // Sheet links a wait has already settled on (loaded, failed or
     // timed out), so a sheet that never answers stalls one wait, not
     // every later one.
@@ -546,13 +549,20 @@
     // caller whose swapped element may itself be a root scans its
     // parent (swapShell).
     scanAndLoadCSS(root, names) {
+      const miss = [];
       root?.querySelectorAll?.('[data-cui-comp],[data-cui-scope]').forEach(({dataset}) => {
         for (const name of [dataset.cuiComp, dataset.cuiScope]) {
           if (!name) continue;
-          this.loadComponentCSS(name);
           names?.push(name);
+          if (!this._pendingLinks.has(name) &&
+              !document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]') &&
+              window.__gofastr_catalog?.[name] && !miss.includes(name)) {
+            miss.push(name);
+          }
         }
       });
+      if (miss.length > 1 && this._loadBundleCSS) this._loadBundleCSS(miss);
+      else for (const n of miss) this.loadComponentCSS(n);
     },
     // Starts the sheets of the components under root and resolves once
     // each one root renders has loaded: its own link, or, for a name a
@@ -568,16 +578,23 @@
       // must not send the wait back to the module forever.
       if (document.querySelector('[data-cui-bundle-href]')) await new Promise((r) => { this.loadModule('fullbundle').then(r, r); setTimeout(r, 3000); });
       this.scanAndLoadCSS(root, names);
-      const links = new Set();
-      for (const name of names) {
-        const link = document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]') || document.querySelector('link[data-cui-bundle]');
-        if (link && !link.sheet && !this._sheetDone.has(link)) links.add(link);
+      const end = Date.now() + 3000;
+      for (;;) {
+        const links = new Set(), bundles = [...document.querySelectorAll('link[data-cui-bundle]')];
+        for (const name of names) {
+          const link = this._sheetLinks.get(name) ||
+            document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]') ||
+            bundles.find((b) => b.dataset.cuiBundle.split(',').includes(name));
+          if (link && !link.sheet && !this._sheetDone.has(link)) links.add(link);
+        }
+        const rem = end - Date.now();
+        if (!links.size || rem <= 0) return;
+        await Promise.all([...links].map((l) => new Promise((r) => {
+          l.addEventListener('load', r);
+          l.addEventListener('error', r);
+          setTimeout(r, rem);
+        }).then(() => this._sheetDone.add(l))));
       }
-      return Promise.all([...links].map((l) => new Promise((r) => {
-        l.addEventListener('load', r);
-        l.addEventListener('error', r);
-        setTimeout(r, 3000);
-      }).then(() => this._sheetDone.add(l))));
     },
     // A navigation awaits this before it swaps: the incoming markup (an
     // HTML string, parsed inert by DOMParser, or a parsed node) starts

@@ -13,4 +13,5 @@ var disclosureJS string
 const DisclosureBehaviorName = "headless-disclosure"
 
 var _ = uiregistry.RegisterBehavior(DisclosureBehaviorName, disclosureJS,
-	uiregistry.Markers("[data-hui-disclosure]"))
+	uiregistry.Markers("[data-hui-disclosure]"),
+	uiregistry.Requires("overlay"))

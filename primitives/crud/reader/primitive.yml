@@ -1,5 +1,5 @@
 primitive: crud.reader
-summary: The scoped Reader, App.Reader and CrudHandler.Reader, which reads an entity, its relation counts and its events as a GET by the caller would, mounted or not.
+summary: The scoped Reader, App.Reader and CrudHandler.Reader, which reads an entity, its relation counts and its events as a GET by the caller would, mounted or not, and an entity with CRUD off only when it sets Exposure.Reader.
 code:
   - framework/crud/reader.go
   - framework/crud/relation_batch.go
@@ -52,17 +52,32 @@ invariants:
       - test: framework/crud.TestCountRelatedSurvivesAwkwardTableNames
       - test: framework/crud.TestPGCountRelatedSurvivesAwkwardTableNames
   - id: reader-checks-every-related-target
-    rule: Under a Reader, ?include= nodes, nested filters and relation counts refuse a target or registered pivot the caller may not read, and one whose CRUD routes are off unless it sets Exposure.ReaderRelations.
+    rule: Under a Reader, ?include= nodes, nested filters and relation counts refuse a target or registered pivot the caller may not read, and one whose CRUD routes are off unless it sets Exposure.Reader, with an error wrapping ErrForbidden.
     enforced_by:
       - test: framework/crud.TestReaderIncludesAndNestedFiltersCheckTheTarget
       - test: battery/auth.TestReaderRefusesCRUDOffTargetOnRelations
-      - test: battery/auth.TestReaderRelationsOptInIsReaderOnly
+      - test: battery/auth.TestReaderOptInReachesRelationsReaderOnly
+  - id: reader-refuses-crud-off-unless-opted-in
+    rule: A Reader of an entity whose CRUD routes are off and that does not set Exposure.Reader refuses every method before its query, CrudHandler.Reader's as well as App.Reader's; Get, List, Count, Exists and CountRelated answer an error wrapping ErrForbidden, and ProjectEvent projects nothing. An entity with CRUD on needs no flag.
+    enforced_by:
+      - test: battery/auth.TestReaderRefusesCRUDOffEntityDirectly
+      - test: battery/auth.TestReaderOptInReadsDirectly
+      - test: framework.TestAppReaderReadsAHeadlessEntity
+  - id: reader-honors-token-scopes
+    rule: A Reader whose caller is scope-restricted (an API token, an embed grant) refuses every method of an entity, CRUD on or off, unless the caller's scopes grant <table>:read; Get, List, Count, Exists and CountRelated answer an error wrapping ErrForbidden, and ProjectEvent projects nothing. An unrestricted caller (a session, a JWT, server code) is not affected.
+    enforced_by:
+      - test: battery/auth.TestReaderHonorsTokenScopes
   - id: reader-refuses-group-mounted
-    rule: App.Reader refuses an entity whose CRUD routes mount through App.GroupEntity, because the group's access and middleware run only on a request; a grouped entity with CRUD off reads.
+    rule: App.Reader refuses an entity whose CRUD routes mount through App.GroupEntity, because the group's access and middleware run only on a request; a grouped entity with CRUD off and Exposure.Reader reads.
     enforced_by:
       - test: framework.TestAppReaderRefusesGroupMountedEntity
-  - id: reader-relations-needs-crud-off
-    rule: ValidateExposure refuses Exposure.ReaderRelations on an entity whose CRUD routes are on, where it would mean nothing.
+  - id: reader-opt-in-is-declarable
+    rule: exposure.reader in gofastr.yml or a JSON EntityDeclaration sets ExposureConfig.Reader, and generate and pack carry it both ways, so a declared CRUD-off entity can open itself to a Reader.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestExposureReaderDeclarationReachesTheConfig
+      - test: cmd/gofastr/internal/packcmd.TestPack_ReaderEntityRoundTrips
+  - id: reader-opt-in-needs-crud-off
+    rule: ValidateExposure refuses Exposure.Reader on an entity whose CRUD routes are on, where it would mean nothing.
     enforced_by:
       - test: framework.TestSweepModulesValidateExposureRefusesMCPWithoutCRUD
   - id: reader-projects-only-its-entity
@@ -82,15 +97,14 @@ invariants:
 decisions:
   - id: asking-for-a-reader-is-the-opt-in
     date: 2026-12-16
-    status: accepted
+    status: superseded
+    superseded_by: crud-off-needs-exposure-reader
     decision: A Reader works on any registered entity, mounted or not, with no per-entity flag, because it runs every gate a GET runs and so is never less safe than the CrudHandler the app already holds.
     rejected:
       - option: An Exposure.Headless or Exposure.Events flag an entity sets before it can be read headless.
         why: It is permanent config on a stable API that guards nothing the Reader's gates do not already guard.
       - option: Let App.ProjectEvent project unmounted entities.
         why: Its refusal is the accepted rule crud.events/projected-event-is-the-stream-view, which webhooks rely on; Reader.ProjectEvent is the explicit headless path instead.
-    revisit_if: An app needs to forbid in-process reads of an entity even through the route gates.
-    upholds: [reader-runs-the-route-gates, reader-projects-only-its-entity]
   - id: refused-get-is-not-found
     date: 2026-12-16
     status: accepted
@@ -132,14 +146,31 @@ decisions:
         why: A headless app turns every entity's routes off, so no include, nested filter or relation count would ever be served.
   - id: reader-relations-opt-in
     date: 2026-12-18
-    status: accepted
+    status: superseded
+    superseded_by: crud-off-needs-exposure-reader
     decision: A Reader reaches a CRUD-off entity through a relation only when that entity sets Exposure.ReaderRelations; the token-scope check and the target's own gates still run, and HTTP keeps refusing it. The owner rejected the blanket skip in the PR 1123 review, because battery/auth's users (CRUD off, no Access rule) became readable through any entity's include or nested filter.
     rejected:
       - option: Skip the CRUD-off refusal for every Reader read.
         why: A signed-in caller's Reader on posts, including author, read every user's email and roles.
       - option: Turn the target's CRUD routes on with Access rules.
         why: A headless app would then serve HTTP routes it chose not to have.
-    upholds: [reader-checks-every-related-target]
+  - id: crud-off-needs-exposure-reader
+    date: 2026-12-19
+    status: accepted
+    decision: A Reader reads an entity whose CRUD routes are off, directly or through another entity's relation, only when that entity sets Exposure.Reader; without it every Reader method refuses before its query. An entity with CRUD on needs no flag, because its gates were written for callers. With the flag the entity's own gates and the token-scope check still run, and HTTP keeps refusing it. Issue 1130 found that a CRUD-off entity often has no Access rule, owner or tenant scope, so its gates pass any signed-in caller, and a direct App.Reader on battery/auth's users returned every user's email and roles. The owner asked for the Reader to fail closed.
+    rejected:
+      - option: Read any registered entity with no flag, because the Reader runs every gate a GET runs.
+        why: Those gates guard nothing on an entity whose routes are off, since nobody wrote them for callers.
+      - option: Treat a declared Access.Read, owner field or tenant scope as the opt-in.
+        why: An Access.Read open to any signed-in user, or a scope added for writes, would open the entity without its author choosing to; one explicit flag fails closed.
+      - option: Keep ReaderRelations for relations and add a second flag for direct reads.
+        why: Both answer one question, whether in-process callers may read this entity, and its own gates run on both paths.
+      - option: Also refuse in App.Reader before it returns.
+        why: CrudHandler.Reader returns no error, so the refusal has to live in the Reader's methods anyway; a check in App.Reader would be a second copy of the same rule.
+      - option: Turn the entity's CRUD routes on with Access rules.
+        why: A headless app would then serve HTTP routes it chose not to have.
+    revisit_if: An app needs an entity readable directly but not through relations, or the reverse.
+    upholds: [reader-refuses-crud-off-unless-opted-in, reader-honors-token-scopes, reader-checks-every-related-target, reader-opt-in-needs-crud-off, reader-opt-in-is-declarable, reader-runs-the-route-gates, reader-projects-only-its-entity]
   - id: reader-refuses-group-mounted-entities
     date: 2026-12-18
     status: accepted

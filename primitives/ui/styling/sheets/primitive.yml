@@ -6,9 +6,10 @@ code:
   - core-ui/style/registry.go
   - core-ui/style/classes.go
   - core-ui/style/extract.go
+  - core-ui/style/overlay.go
 docs:
   - framework/docs/content/ui-new-components.md
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 invariants:
   - id: builder-misuse-panics
     rule: StyleSheet panics on Set, Pseudo or Child before a Rule, on an odd prop/value count and on a property name outside the CSS identifier grammar, and its output is deterministic.

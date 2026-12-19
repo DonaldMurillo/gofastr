@@ -1004,7 +1004,7 @@
       // 'high', cache:'no-store' (the parts and the page fetch the
       // SAME URL, and Chrome serializes same-URL fetches behind its
       // HTTP-cache write lock), and the abort signal.
-      const hdrs = { 'X-Gofastr-Navigate': '1', 'X-Gofastr-Fills': '2' };
+      const hdrs = Object.assign({ 'X-Gofastr-Navigate': '1', 'X-Gofastr-Fills': '2' }, NS._styleHdr?.());
       // The kernel's markup generation (frag/kernel.js _markup).
       if (NS._markup) hdrs['X-Gofastr-Markup'] = NS._markup;
       const fromPath = (prevPath || '').split('?')[0];
@@ -1053,8 +1053,9 @@
       // for a fetch() read through a stream reader and reports the
       // request as net::ERR_ABORTED in DevTools even when the page
       // read it to the end.
-      const html = await resp.text();
+      const rawHtml = await resp.text();
       if (!NS._navLive(myEpoch)) return;
+      const html = NS._adoptPartialCSS ? NS._adoptPartialCSS(resp, rawHtml, !!hdrs['X-Gofastr-Styles']) : rawHtml;
       // P9-A/P9-ANIM: each commit below honors Min across every shown
       // loading region and runs each one's exit animation — ONE hold
       // for the whole apply transaction (the seed merge is global),

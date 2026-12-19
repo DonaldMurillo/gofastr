@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	uiruntime "github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -21,7 +22,7 @@ import (
 // would load it.
 func menuPage(t *testing.T, body string, js bool) string {
 	t.Helper()
-	css := kitCSS(sectionMenuStyle)
+	css := kitCSS(sectionMenuStyle) + "\n" + sectionMenuDrawerStyle.Entry().CSSFor(style.Theme{})
 	script := ""
 	if js {
 		activeLink, ok := uiruntime.Module("activelink")

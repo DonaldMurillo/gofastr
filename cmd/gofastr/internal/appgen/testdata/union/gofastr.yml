@@ -460,6 +460,15 @@ entities:
         type: int
       - name: label
         type: string
+  # Headless: no CRUD routes, read in process through a crud.Reader.
+  - name: audit_entries
+    exposure:
+      crud: false
+      reader: true
+    fields:
+      - name: action
+        type: string
+        required: true
 
 screens:
   # Plain blocks, node blocks, an island, a widget with a client action,

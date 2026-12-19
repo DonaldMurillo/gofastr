@@ -15,7 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
-// App.Reader reads an entity with CRUD off under the gates its routes
+// App.Reader reads an entity with CRUD off and Exposure.Reader under the gates its routes
 // would run, reads through an App.InTx transaction, and projects the
 // entity's events, while App.ProjectEvent keeps refusing that entity.
 func TestAppReaderReadsAHeadlessEntity(t *testing.T) {
@@ -24,7 +24,7 @@ func TestAppReaderReadsAHeadlessEntity(t *testing.T) {
 	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
 	app.Entity("ledger", entity.EntityConfig{Table: "ledger",
 		Fields:   []schema.Field{{Name: "title", Type: schema.String}},
-		Exposure: &entity.ExposureConfig{CRUD: &off}})
+		Exposure: &entity.ExposureConfig{CRUD: &off, Reader: true}})
 	if err := AutoMigrate(db, app.Registry); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,8 @@ func readHandlersAfter(t *testing.T, app *App, user context.Context, n int) int 
 
 // App.Reader refuses an entity whose CRUD routes mount in a route group,
 // because the group's access and middleware run only on a request; the
-// same entity registered with App.Entity, or grouped with CRUD off, reads.
+// same entity registered with App.Entity, or grouped with CRUD off and
+// Exposure.Reader, reads.
 func TestAppReaderRefusesGroupMountedEntity(t *testing.T) {
 	db := sqltest.OpenMemory(t)
 	off := false
@@ -170,7 +171,7 @@ func TestAppReaderRefusesGroupMountedEntity(t *testing.T) {
 		Fields: []schema.Field{{Name: "body", Type: schema.String}}}.WithTimestamps(false))
 	app.GroupEntity(admin, "drafts", entity.EntityConfig{
 		Fields:   []schema.Field{{Name: "body", Type: schema.String}},
-		Exposure: &entity.ExposureConfig{CRUD: &off}}.WithTimestamps(false))
+		Exposure: &entity.ExposureConfig{CRUD: &off, Reader: true}}.WithTimestamps(false))
 	app.Entity("notes", entity.EntityConfig{
 		Fields: []schema.Field{{Name: "body", Type: schema.String}}}.WithTimestamps(false))
 	if err := AutoMigrate(db, app.Registry); err != nil {
@@ -181,7 +182,11 @@ func TestAppReaderRefusesGroupMountedEntity(t *testing.T) {
 		t.Error("SECURITY: App.Reader read an entity whose routes sit behind a route group")
 	}
 	for _, name := range []string{"drafts", "notes"} {
-		if _, err := app.Reader(user, name); err != nil {
+		r, err := app.Reader(user, name)
+		if err == nil {
+			_, err = r.List(crud.ListOptions{})
+		}
+		if err != nil {
 			t.Errorf("App.Reader(%q): %v", name, err)
 		}
 	}

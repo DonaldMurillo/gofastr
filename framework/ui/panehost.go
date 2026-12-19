@@ -144,8 +144,8 @@ func paneHostCSS(_ style.Theme) string {
 [data-cui-comp="ui-pane-host"] .fui-pane-host__pane--tertiary {
   background: var(--color-surface, transparent);
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
-  border-radius: var(--radii-md, 8px);
-  padding: var(--spacing-md, 8px);
+  border-radius: var(--radii-lg, 10px);
+  padding: var(--spacing-lg, 16px);
 }
 
 /* Narrow viewport: the grid collapses to a single column. An open side
@@ -164,6 +164,53 @@ func paneHostCSS(_ style.Theme) string {
   [data-cui-comp="ui-pane-host"][data-hui-pane-open~="secondary"][data-hui-pane-open~="tertiary"] {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* Keep side panes anchored as right-edge drawers below the breakpoint so
+     toggling [hidden] slides cleanly in and out via allow-discrete while
+     leaving closed panes display: none and non-interactive. Surface tokens
+     come from the shared core-ui/style overlay primitive so PaneHost matches
+     preset.Drawer, app.InterceptFrom, and PhoneSheet. */
+  [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"],
+  [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"] {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-end: 0;
+    block-size: 100vh;
+    z-index: var(--z-modal, 300);
+` + style.OverlayEdgeDrawerCSS("    ", "end", "min(85vw, var(--fui-pane-host-drawer-w, var(--ui-overlay-drawer-width, 400px)))") + `    padding: var(--spacing-lg, 16px);
+    padding-block-start: max(var(--spacing-lg, 16px), env(safe-area-inset-top, 0px));
+    padding-block-end: max(var(--spacing-lg, 16px), env(safe-area-inset-bottom, 0px));
+    padding-inline-end: max(var(--spacing-lg, 16px), env(safe-area-inset-right, 0px));
+    /* The drawer scrolls on its own: sticky parts pin to its top. */
+    --ui-sticky-top: 0px;
+    transition: translate ` + style.OverlayEnterDuration + ` ` + style.OverlayEnterEasing + `,
+      opacity var(--duration-fast, 150ms) var(--easing-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+      display ` + style.OverlayEnterDuration + ` allow-discrete;
+  }
+  [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"][hidden],
+  [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"][hidden] {
+    translate: 100% 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"][hidden],
+  [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"][hidden],
+  [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="secondary"][hidden],
+  [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="tertiary"][hidden] {
+    translate: -100% 0;
+  }
+  @starting-style {
+    [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"]:not([hidden]),
+    [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"]:not([hidden]) {
+      translate: 100% 0;
+      opacity: 0;
+    }
+    [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"]:not([hidden]),
+    [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"]:not([hidden]),
+    [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="secondary"]:not([hidden]),
+    [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="tertiary"]:not([hidden]) {
+      translate: -100% 0;
+    }
+  }
 }
 
 /* Drawer chrome while an open pane is in overlay mode. */
@@ -172,13 +219,12 @@ func paneHostCSS(_ style.Theme) string {
   position: fixed;
   inset-block: 0;
   inset-inline-end: 0;
-  block-size: 100dvh;
-  inline-size: min(90vw, var(--fui-pane-host-drawer-w, 420px));
+  block-size: 100vh;
   z-index: var(--z-modal, 300);
-  border-radius: 0;
-  border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
-  box-shadow: var(--shadow-md, 0 10px 30px rgba(0, 0, 0, 0.18));
-  overflow: auto;
+` + style.OverlayEdgeDrawerCSS("  ", "end", "min(85vw, var(--fui-pane-host-drawer-w, var(--ui-overlay-drawer-width, 400px)))") + `  padding: var(--spacing-lg, 16px);
+  padding-block-start: max(var(--spacing-lg, 16px), env(safe-area-inset-top, 0px));
+  padding-block-end: max(var(--spacing-lg, 16px), env(safe-area-inset-bottom, 0px));
+  padding-inline-end: max(var(--spacing-lg, 16px), env(safe-area-inset-right, 0px));
   /* The drawer scrolls on its own: sticky parts pin to its top. */
   --ui-sticky-top: 0px;
 }
@@ -194,7 +240,25 @@ func paneHostCSS(_ style.Theme) string {
   content: "";
   position: fixed;
   inset: 0;
-  background: var(--fui-pane-host-scrim, rgba(10, 9, 15, 0.42));
-  z-index: calc(var(--z-modal, 300) - 1);
+` + style.OverlayBackdropCSS("  ", "var(--fui-pane-host-scrim, "+style.OverlayScrim+")") + `  z-index: calc(var(--z-modal, 300) - 1);
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-hui-pane-mode="overlay"]::before {
+    animation: fui-pane-host-scrim-in ` + style.OverlayEnterDuration + ` ` + style.OverlayEnterEasing + `;
+  }
+  @keyframes fui-pane-host-scrim-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"],
+  [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"] {
+    transition: none;
+  }
+  [data-hui-pane-mode="overlay"]::before {
+    animation: none;
+  }
 }`
 }

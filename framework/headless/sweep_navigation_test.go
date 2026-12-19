@@ -93,7 +93,7 @@ func TestSweepNavigationBehaviorsDeclareMarkersAndRequirements(t *testing.T) {
 		{TOCBehaviorName, []string{"[data-hui-toc]"}, []string{RailBehaviorName}},
 		{SidebarBehaviorName, []string{"[data-hui-sidebar]", "[data-hui-sidebar-group-toggle]"}, []string{"widgets"}},
 		{TabsBehaviorName, []string{"[data-hui-tabs]"}, nil},
-		{PaneHostBehaviorName, []string{"[data-hui-panehost]"}, nil},
+		{PaneHostBehaviorName, []string{"[data-hui-panehost]"}, []string{"overlay"}},
 		{ToolbarBehaviorName, []string{"[data-hui-toolbar-overflow]"}, []string{DisclosureBehaviorName}},
 	} {
 		e, ok := uiregistry.LookupBehavior(tc.name)

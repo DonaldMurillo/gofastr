@@ -62,24 +62,32 @@ func TestProgressStepsCompleteWithHrefIsLink(t *testing.T) {
 	}
 }
 
-// Upcoming steps ignore Href — the field's own contract: only a
-// completed step is a way back.
-func TestProgressStepsUpcomingStepIgnoresHref(t *testing.T) {
+// Complete steps and the immediate next upcoming step after the
+// current step honor Href; the current step and later upcoming steps
+// ignore it so users can step back or advance one step without skipping.
+func TestProgressStepsLinksCompleteAndNextStepOnly(t *testing.T) {
 	h := string(ProgressSteps(ProgressStepsConfig{
 		Steps: []ProgressStep{
 			{Label: "Done", Status: ProgressStepComplete, Href: "/back"},
-			{Label: "Now", Status: ProgressStepCurrent},
-			{Label: "Later", Href: "/ahead"},
+			{Label: "Now", Status: ProgressStepCurrent, Href: "/current"},
+			{Label: "Next", Href: "/next"},
+			{Label: "Later", Href: "/later"},
 		},
 	}))
 	if !strings.Contains(h, `href="/back"`) {
 		t.Errorf("complete + Href should render an <a>:\n%s", h)
 	}
-	if strings.Contains(h, `href="/ahead"`) {
-		t.Errorf("an upcoming step's Href became an anchor:\n%s", h)
+	if !strings.Contains(h, `href="/next"`) {
+		t.Errorf("immediate next upcoming step + Href should render an <a>:\n%s", h)
 	}
-	if n := strings.Count(h, "<a "); n != 1 {
-		t.Errorf("expected exactly one anchor, got %d:\n%s", n, h)
+	if strings.Contains(h, `href="/current"`) {
+		t.Errorf("current step's Href should be ignored:\n%s", h)
+	}
+	if strings.Contains(h, `href="/later"`) {
+		t.Errorf("a later upcoming step's Href became an anchor:\n%s", h)
+	}
+	if n := strings.Count(h, "<a "); n != 2 {
+		t.Errorf("expected exactly two anchors (complete + next), got %d:\n%s", n, h)
 	}
 }
 
@@ -130,26 +138,22 @@ func TestProgressStepsExtraAttrsCannotOverrideOwned(t *testing.T) {
 	}
 }
 
-// The vertical connector is a short bar above each item, the exact
-// geometry the base sheet drew; the modifier class alone proves
-// nothing about it.
+// The vertical connector spans from each item's marker centre down to
+// the next item's marker centre so multi-line hints never detach the
+// line from the circles.
 func TestProgressStepsVerticalConnectorGeometry(t *testing.T) {
 	css := progressStepsCSS(style.Theme{})
-	i := strings.Index(css, ".fui-progress-steps--vertical .fui-progress-steps__item + .fui-progress-steps__item::before")
+	i := strings.Index(css, ".fui-progress-steps--vertical .fui-progress-steps__item:not(:last-child)::after")
 	if i < 0 {
 		t.Fatalf("the vertical connector rule is gone:\n%s", css)
 	}
 	rule := css[i:]
 	rule = rule[:strings.Index(rule, "}")]
-	// 13px = half the 28px marker less half the 2px stroke; the bar
-	// reaches 12px up to the previous marker.
 	for _, want := range []string{
 		"inset-inline-start: calc(var(--ui-progress-steps-marker-size, 28px) / 2 - var(--stroke-thick, 2px) / 2)",
-		"inset-inline-end: auto",
-		"top: calc(var(--ui-progress-steps-connector-height, 12px) * -1)",
-		"bottom: auto",
+		"top: calc(var(--ui-progress-steps-marker-size, 28px) / 2)",
+		"bottom: calc(-1 * var(--spacing-md, 8px) - var(--ui-progress-steps-marker-size, 28px) / 2)",
 		"width: var(--stroke-thick, 2px)",
-		"height: var(--ui-progress-steps-connector-height, 12px)",
 	} {
 		if !strings.Contains(rule, want) {
 			t.Errorf("the vertical connector lost %q:\n%s", want, rule)

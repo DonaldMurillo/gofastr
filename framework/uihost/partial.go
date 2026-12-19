@@ -11,13 +11,16 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -180,22 +183,24 @@ func (ds *UIHost) writePartialResult(w http.ResponseWriter, r *http.Request, ctx
 		writeStaleMarkupReload(w, r, path, res.SwapLayer)
 		return
 	}
-	title := res.Title
-	if title == "" && res.Kind != app.DecisionRenderAlt {
-		if scr, _, ok := ds.App.Router.Resolve(path); ok {
-			title = scr.Title
-		}
+	ds.writePartialMetaHeaders(w, r, path, res, overlay)
+	res.HTML = render.Join(res.HTML, ds.partialHead(withRenderAlt(ctx, res), path, res.DocumentLanguage, res.Component))
+	if r.Header.Get("X-Gofastr-Fills") == "2" && len(res.Fills) > 0 {
+		ds.writePartialEnvelope(w, r, ctx, res, status)
+		return
 	}
-	title = textsafe.StripInvisible(title)
-	if title == "" {
-		title = textsafe.StripInvisible(ds.App.Name)
-	} else {
-		title = suffixTitle(title, ds.App.Name)
+	htmlStr := string(res.HTML)
+	cssPrefix := ds.writePartialCSSHeader(w, r, htmlStr)
+	if status != 0 {
+		w.WriteHeader(status)
 	}
-	if title != "" {
+	fmt.Fprint(w, cssPrefix+partialSeedIsland(ctx, htmlStr)+htmlStr)
+}
+
+func (ds *UIHost) writePartialMetaHeaders(w http.ResponseWriter, r *http.Request, path string, res app.RenderResult, overlay *app.Intercept) {
+	if title := ds.resolvePartialTitle(path, res); title != "" {
 		w.Header().Set("X-Gofastr-Title", url.PathEscape(title))
 	}
-
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Gofastr-Partial", "true")
 	if res.SwapLayer != "" {
@@ -212,29 +217,133 @@ func (ds *UIHost) writePartialResult(w http.ResponseWriter, r *http.Request, ctx
 		w.Header().Set("X-Gofastr-Overlay", overlay.As.String())
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	res.HTML = render.Join(res.HTML, ds.partialHead(withRenderAlt(ctx, res), path, res.DocumentLanguage, res.Component))
-	if r.Header.Get("X-Gofastr-Fills") == "2" && len(res.Fills) > 0 {
-		w.Header().Set("X-Gofastr-Envelope", "2")
-		scanned := string(res.HTML)
-		for _, f := range res.Fills {
-			scanned += string(f.HTML)
+}
+
+func (ds *UIHost) resolvePartialTitle(path string, res app.RenderResult) string {
+	title := res.Title
+	if title == "" && res.Kind != app.DecisionRenderAlt {
+		if scr, _, ok := ds.App.Router.Resolve(path); ok {
+			title = scr.Title
 		}
-		var b strings.Builder
-		if seed := partialSeedIsland(ctx, scanned); seed != "" {
-			b.WriteString(seed)
-		}
-		fmt.Fprintf(&b, `<template data-cui-fill="%s">%s</template>`, stdhtml.EscapeString(res.SwapLayer), res.HTML)
-		for _, f := range res.Fills {
-			fmt.Fprintf(&b, `<template data-cui-fill="%s">%s</template>`, stdhtml.EscapeString(f.Addr), f.HTML)
-		}
-		if status != 0 {
-			w.WriteHeader(status)
-		}
-		fmt.Fprint(w, b.String())
-		return
+	}
+	title = textsafe.StripInvisible(title)
+	if title == "" {
+		return textsafe.StripInvisible(ds.App.Name)
+	}
+	return suffixTitle(title, ds.App.Name)
+}
+
+func (ds *UIHost) writePartialEnvelope(w http.ResponseWriter, r *http.Request, ctx context.Context, res app.RenderResult, status int) {
+	w.Header().Set("X-Gofastr-Envelope", "2")
+	scanned := string(res.HTML)
+	for _, f := range res.Fills {
+		scanned += string(f.HTML)
+	}
+	cssPrefix := ds.writePartialCSSHeader(w, r, scanned)
+	var b strings.Builder
+	b.WriteString(cssPrefix)
+	if seed := partialSeedIsland(ctx, scanned); seed != "" {
+		b.WriteString(seed)
+	}
+	fmt.Fprintf(&b, `<template data-cui-fill="%s">%s</template>`, stdhtml.EscapeString(res.SwapLayer), res.HTML)
+	for _, f := range res.Fills {
+		fmt.Fprintf(&b, `<template data-cui-fill="%s">%s</template>`, stdhtml.EscapeString(f.Addr), f.HTML)
 	}
 	if status != 0 {
 		w.WriteHeader(status)
 	}
-	fmt.Fprint(w, partialSeedIsland(ctx, string(res.HTML))+string(res.HTML))
+	fmt.Fprint(w, b.String())
+}
+
+const (
+	maxPartialStylesHeaderBytes = 8192
+	maxPartialStylesHeaderNames = 512
+)
+
+// writePartialCSSHeader computes the missing, adoption-safe component CSS for a
+// partial response when the client opted in with X-Gofastr-Styles. It is the
+// sole writer of the X-Gofastr-CSS framing header (enforced statically): only
+// frozen, layered (!IsUnlayered), relative-URL-free registry stylesheets are
+// included, and the header carries the exact UTF-16 code-unit length of the
+// returned CSS prefix so the browser slices it strictly before HTML parsing.
+func (ds *UIHost) writePartialCSSHeader(w http.ResponseWriter, r *http.Request, scanned string) string {
+	have, ok := parseClientStylesHeader(r)
+	if !ok {
+		return ""
+	}
+	needed := registry.Scan(scanned)
+	if len(needed) == 0 {
+		return ""
+	}
+	theme, th := ds.partialThemeHash(r)
+	var included, bodies []string
+	for _, name := range needed {
+		if have[name] {
+			continue
+		}
+		e, found := registry.Lookup(name)
+		if !found || e.IsUnlayered() {
+			continue
+		}
+		css := e.ServedCSSForHash(theme, th)
+		if strings.TrimSpace(css) == "" || !utf8.ValidString(css) || cssHasRelativeRef(css) {
+			continue
+		}
+		included = append(included, name)
+		bodies = append(bodies, css)
+	}
+	prefix := strings.Join(bodies, "\n")
+	if len(included) == 0 || len(prefix) == 0 {
+		return ""
+	}
+	w.Header().Set("X-Gofastr-CSS", strconv.Itoa(utf16Len(prefix))+"; names="+strings.Join(included, ","))
+	return prefix
+}
+
+func parseClientStylesHeader(r *http.Request) (map[string]bool, bool) {
+	vals, optedIn := r.Header["X-Gofastr-Styles"]
+	if !optedIn || len(vals) == 0 {
+		return nil, false
+	}
+	raw := strings.Join(vals, ",")
+	if len(raw) > maxPartialStylesHeaderBytes {
+		return nil, false
+	}
+	have := make(map[string]bool)
+	count := 0
+	for _, tok := range strings.Split(raw, ",") {
+		tok = strings.TrimSpace(tok)
+		if tok == "" || tok == "-" {
+			continue
+		}
+		count++
+		if count > maxPartialStylesHeaderNames {
+			return nil, false
+		}
+		if validNameRe.MatchString(tok) {
+			have[tok] = true
+		}
+	}
+	return have, true
+}
+
+func (ds *UIHost) partialThemeHash(r *http.Request) (style.Theme, string) {
+	if key := r.URL.Query().Get("t"); key != "" {
+		if t, ok := ds.themeVariant(key); ok {
+			return t, style.ThemeHash(t)
+		}
+	}
+	return ds.activeThemeHash()
+}
+
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		if r > 0xFFFF {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
 }

@@ -233,6 +233,7 @@ func copyButtonCSS(_ style.Theme) string {
   --ui-copy-btn-shadow: none;
   --ui-copy-btn-color: var(--color-text-muted, #52525b);
   --ui-copy-btn-hover-color: var(--color-text, #09090B);
+  position: relative;
   padding: var(--spacing-xs, 2px);
 }
 /* Ghost: the knobs set on the button itself, sized and padded like a
@@ -243,6 +244,10 @@ func copyButtonCSS(_ style.Theme) string {
   --ui-copy-btn-bg: transparent;
   --ui-copy-btn-shadow: none;
   padding: calc(var(--spacing-sm, 4px) * 1.5);
+}
+@media (pointer: coarse) {
+  [data-cui-comp="ui-copy-btn"] .fui-copy-btn--inline::after { content: ""; position: absolute; inset: calc((var(--spacing-touch-target, 44px) - 100%) / -2); }
+  [data-cui-comp="ui-copy-btn"] .fui-copy-btn--ghost { --ui-copy-btn-size: var(--spacing-touch-target, 44px); }
 }
 /* The icon glyph: one line-box tall so the aria-hidden ⧉ never stretches
    the icon-only button past the touch target the base rule sets. */
