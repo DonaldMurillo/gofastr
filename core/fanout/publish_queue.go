@@ -23,10 +23,25 @@ func PublishQueue(f Fanout, topic string, depth int) (send func([]byte), stop fu
 }
 
 // PublishQueueReporting is [PublishQueue] whose failed callback runs once
-// for each payload the running queue failed to publish, with the reason. A
-// payload that stop itself drops gets no call; a send racing stop may still
-// evict an older payload and report it as dropped.
+// for each payload the running queue failed to publish, with the reason.
 func PublishQueueReporting(f Fanout, topic string, depth int) (send func(payload []byte, failed func(error)), stop func()) {
+	sendAcked, stop := PublishQueueAcked(f, topic, depth)
+	return func(payload []byte, failed func(error)) {
+		if failed == nil {
+			sendAcked(payload, nil)
+			return
+		}
+		sendAcked(payload, func(err error) {
+			if err != nil {
+				failed(err)
+			}
+		})
+	}, stop
+}
+
+// PublishQueueAcked is [PublishQueueReporting] whose done callback also
+// runs, with nil, once the backend took a payload.
+func PublishQueueAcked(f Fanout, topic string, depth int) (send func(payload []byte, done func(error)), stop func()) {
 	type item struct {
 		payload []byte
 		failed  func(error)
@@ -40,7 +55,7 @@ func PublishQueueReporting(f Fanout, topic string, depth int) (send func(payload
 		mu.Lock()
 		if closed {
 			mu.Unlock()
-			return nil
+			return errQueueStopped
 		}
 		inflight.Add(1)
 		mu.Unlock()
@@ -48,16 +63,20 @@ func PublishQueueReporting(f Fanout, topic string, depth int) (send func(payload
 		return publishSafely(f, topic, payload)
 	}
 	sendItem, stopQueue := dropOldestQueue(func(it item) {
-		if err := publish(it.payload); err != nil {
+		err := publish(it.payload)
+		if errors.Is(err, errQueueStopped) {
+			return
+		}
+		if err != nil {
 			slog.Default().Debug("fanout: publish failed; message dropped (lossy lane)",
 				"topic", topic, "err", err)
-			reportFailed(it.failed, err)
 		}
+		reportFailed(it.failed, err)
 	}, depth, func(it item) {
 		reportFailed(it.failed, ErrPublishDropped)
 	})
-	send = func(payload []byte, failed func(error)) {
-		sendItem(item{payload: append([]byte(nil), payload...), failed: failed})
+	send = func(payload []byte, done func(error)) {
+		sendItem(item{payload: append([]byte(nil), payload...), failed: done})
 	}
 	stop = func() {
 		stopQueue()
@@ -70,6 +89,8 @@ func PublishQueueReporting(f Fanout, topic string, depth int) (send func(payload
 }
 
 var errPublishPanicked = errors.New("fanout: publish panicked; message dropped")
+
+var errQueueStopped = errors.New("fanout: publish queue stopped")
 
 func publishSafely(f Fanout, topic string, payload []byte) (err error) {
 	defer func() {

@@ -33,6 +33,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Signal store](signal-store.md): typed client state shared across components with SSR seeding.
 - [Optimistic UI](optimistic-ui.md): optimistic mutations, rollback, and conflict reconciliation.
 - [Live dashboards](live-dashboards.md): keeping dashboards fresh with polling, signals, and SSE.
+- [Live data](live-data.md): regions and fields that re-render as the viewer after other people's writes.
 - [Pane host](pane-host.md): master/detail workspaces and side-pane navigation.
 - [Presence](presence.md): live user rosters over the SSE lane.
 - [Runtime contract](runtime-contract.md): full SSR/hydration/island model and `data-cui-*` reference.
@@ -47,6 +48,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Entity declarations](entity-declarations.md): declare tables, REST CRUD, validation, OpenAPI, and MCP tools.
 - [Migrations](migrations.md): versioned SQL migrations, schema diffing, and dialect support.
 - [Hooks & transactions](hooks-and-transactions.md): lifecycle hooks, `App.InTx`, and shared transactions.
+- [Statement cache](statement-cache.md): prepared statement reuse for CRUD, on by default for SQLite.
 - [Custom endpoints](endpoints.md): adding hand-written routes alongside entities.
 - [Query DSL](query-dsl.md), [Includes](includes.md), and [Cursor pagination](cursor-pagination.md): filtering, eager loading, and keyset paging.
 - [States](states.md): state machines enforced across REST, MCP, and Go writes.

@@ -587,5 +587,5 @@ func (ch *CrudHandler) scopeNestedFiltersInProcess(ctx context.Context, filters 
 	if len(filters) == 0 {
 		return nil
 	}
-	return ch.scopeNestedFilters(ctx, filters, false)
+	return ch.scopeNestedFilters(ctx, filters, inScopedReader(ctx))
 }

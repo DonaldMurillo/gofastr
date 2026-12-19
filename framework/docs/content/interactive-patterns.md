@@ -160,6 +160,30 @@ When `Version` is set:
 - Call `ui.RenewSortableVersion(w, newVersion)` on 2xx moves and on `ConflictRPC` responses so subsequent moves carry the updated token.
 - On `409 Conflict` with the standard JSON error envelope (`{"error":"..."}`), the runtime announces the message, fetches `ConflictRPC` (`ui.SortableListItems`), and reconciles the column instead of a blind rollback. See [optimistic-ui.md](optimistic-ui.md).
 
+### Rows that hold links, buttons or fields
+
+By default the list is a `listbox` and each row is a focusable `option`. An option cannot hold controls: axe reports `nested-interactive`, and a screen reader in a listbox never reaches the card's link. Set `InteractiveItems` when an item's `Content` holds anything a reader can press or type into:
+
+```go
+ui.SortableList(ui.SortableListConfig{
+    Label:            "Backlog",
+    RPCPath:          "/api/backlog/reorder",
+    InteractiveItems: true,
+    Items: []ui.SortableItem{{
+        Key:   issue.ID,
+        Label: issue.Title, // names the grip: "Drag <Label>"
+        Content: render.Join(
+            ui.Link(ui.LinkConfig{Href: "/issues/" + issue.ID, Text: issue.Title}),
+            ui.Button(ui.ButtonConfig{Label: "Assign"}),
+        ),
+    }},
+})
+```
+
+The list is then a plain `<ol>` of `<li>` rows. Each row starts with a grip `<button>` named from `SortableDragLabel`, and that button is the only thing that moves the row: Space or Enter on it grabs, the arrows move, Space or Enter drops and Escape cancels, with the same announcements as the default list. The grip carries `aria-pressed`, `true` while it holds its row, and a pointer drag starts on it alone. The row is no tab stop. Tab walks grip, then the card's own controls, then the next grip, and Space or Enter on a card's button presses that button. Commits, version renewal and the 409 refresh are unchanged.
+
+Common mistake: setting `InteractiveItems` on the list but not on the `ui.SortableListItems` the `ConflictRPC` returns. The refreshed rows then come back as listbox options inside a plain list. Pass the same config to both.
+
 ## Writing a hand-written island, end to end
 
 Four gotchas when writing raw `data-cui-*` attributes yourself:

@@ -96,6 +96,9 @@ type ExposureConfig struct {
 	Public    bool             // allow anonymous CRUD when no scope or access rule applies
 	Access    AccessControl    // per-operation permissions
 	ReadScope *ReadScopeConfig // narrows which rows a caller may read; nil = no row filtering
+	// ReaderRelations lets a crud.Reader reach this CRUD-off entity through
+	// another entity's relations (includes, nested filters, relation counts).
+	ReaderRelations bool
 }
 
 // RowPredicate is one condition on the entity's own columns, for ReadScopeConfig.

@@ -27,6 +27,10 @@ twins:
       - path: framework/crud/conflict_fields.go
         note: Postgres diagnostic branches in conflictColumns and notNullColumn.
 invariants:
+  - id: in-process-request-matches-httptest
+    rule: syntheticRequest gives an in-process call's placeholder request every field httptest.NewRequest would, plus the in-process mark, in at most six allocations.
+    enforced_by:
+      - test: framework/crud.TestSyntheticRequestMatchesHTTPTest
   - id: typed-write-nil-body-is-empty
     rule: CreateOne, UpsertOne, UpdateOne, BatchCreateMany and BatchUpdateMany treat a nil body as an empty map, so a nil body never panics and writes what an empty body writes.
     enforced_by:

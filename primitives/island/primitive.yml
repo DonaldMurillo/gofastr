@@ -1,5 +1,5 @@
 primitive: island
-summary: core-ui/island's Manager - the per-session subscriber channels PushUpdate delivers island HTML to, the stream caps that bound them, the cross-replica island lane SetFanout attaches, and Island, the data-island region it renders.
+summary: core-ui/island's Manager - the per-connection mailboxes PushUpdate and the live data hub deliver frames to, the stream caps that bound them, the cross-replica island lane SetFanout attaches, and Island, the data-island region it renders.
 code:
   - core-ui/island/
 docs:
@@ -11,10 +11,56 @@ invariants:
     enforced_by:
       - test: core-ui/island.TestIslandPushIsExplicit
   - id: every-tab-gets-the-update
-    rule: Each subscriber of a session has its own buffered channel and PushUpdate offers the update to every one, dropping it for a full channel and counting the drop in DroppedUpdates, so a slow tab never stalls its siblings.
+    rule: Each subscriber of a session has its own mailbox and PushUpdate offers the update to every one, which keeps the newest HTML per island id and drops and counts in DroppedUpdates only a distinct island past its 64 slots, so a slow tab never stalls its siblings.
     enforced_by:
       - test: core-ui/island.TestTwoTabsBothReceiveUpdates
       - test: core-ui/island.TestManager_DroppedUpdatesCounter
+      - test: core-ui/island.TestSlowStreamKeepsTheNewestIsland
+  - id: mailbox-classes-are-bounded
+    rule: A mailbox keeps the newest island HTML per id, at most 64 ids and 1 MiB, and live work per channel address, at most 256 addresses, 64 value patches and 16 KiB; an address carries at most 8 commit ids and 32 record tags in a flush, past which it names none; work past a bound becomes one reset frame, never a silent gap; a bump of an older stream generation is dropped; a clear goes out before any other live frame and drops the work of the addresses it clears; an address queues at most one item per tier (free, reviewed, waiting); a check releases the work it reviewed when it ends while work that came during it waits for the next check; an explicit check holds every queued item of its addresses again; a reset and a recheck asked together both go out; a reset check the join budget put off sends its reset frame at once, so a stream past the budget never waits for its turn to have the page reread through the sync, and its retry owes no second reset; until a check of its addresses runs, a second put-off and the retry's own run included, no work of theirs waits for it, since their bumps go out naming no record, and a value patch goes out as a quiet bump ("q" set) that carries none of the patch's data and names no record, so the page reads the value again through the sync, whose joins gate it, and its bump counter does not count it unless a plain bump lands in the same entry, which makes the entry one counted bump (lead decision in review round 7, replacing the earlier rule that held value patches for the check, since a busy anonymous share made that wait minutes long); an explicit check of an address still holds its work, patches included.
+    enforced_by:
+      - test: core-ui/island.TestMailboxIslandKeepsLatestPerID
+      - test: core-ui/island.TestMailboxIslandByteBudget
+      - test: core-ui/island.TestMailboxBumpsMergePerAddress
+      - test: core-ui/island.TestMailboxDropsStaleGenerations
+      - test: core-ui/island.TestMailboxCommitAndTagCaps
+      - test: core-ui/island.TestMailboxOverflowResets
+      - test: core-ui/island.TestMailboxPatchEntry
+      - test: core-ui/island.TestMailboxClearGoesFirstAndDropsWork
+      - test: core-ui/island.TestMailboxCheckHoldsItsAddresses
+      - test: core-ui/island.TestMailboxCheckOwesItsFrame
+      - test: core-ui/island.TestMailboxDeferredResetWaitsForTheTimer
+      - test: core-ui/island.TestMailboxCheckReleasesWhatItReviewed
+      - test: core-ui/island.TestMailboxQueuesOneItemPerTier
+      - test: core-ui/island.TestMailboxResetKeepsARequestedRecheck
+      - test: core-ui/island.TestEachChangeBurstDeliversWhileItLasts
+      - test: core-ui/island.TestMailboxPutOffResetHoldsOnlyPatches
+      - test: core-ui/island.TestEveryStreamGetsItsResetPastTheBudget
+      - test: core-ui/island.TestMailboxPutOffPatchGoesAsAQuietBump
+      - test: core-ui/island.TestPutOffStreamGetsEachValueWithoutItsData
+  - id: check-deadlines-are-independent
+    rule: The periodic check of every address and the retry of a check the join budget put off keep their own deadlines; only the end of that check moves its deadline, never a check of other addresses.
+    enforced_by:
+      - test: core-ui/island.TestPeriodicCheckRunsBesideABusyEachChangeAddress
+      - test: core-ui/island.TestDeferredResetRetriesBesideABusyEachChangeAddress
+  - id: flush-window-adapts
+    rule: Island updates go out at once; only live bumps wait, going out at once after an idle spell, then over a window that grows from the minimum toward the maximum with frame rate and shrinks after quiet; an island update cuts a waiting window short and carries the waiting bumps; the stale window's setter clamps both ends.
+    enforced_by:
+      - test: core-ui/island.TestPacerAdaptiveWindow
+      - test: core-ui/island.TestPacerShrinksWhenFramesSlowDown
+      - test: core-ui/island.TestSetStaleWindowBounds
+      - test: core-ui/island.TestMailboxIslandsGoAtOnceBumpsArePaced
+      - test: core-ui/island.TestIslandPushCutsThePacedBump
+  - id: stream-says-ready-first
+    rule: A stream with live hooks admits its j parameter before any live frame and sends the ready frame first, refuses a malformed j before it takes a seat, sends no live frame without hooks, runs a recheck's joins off the writer goroutine on a context the request's end does not cancel but a bound does, closes the stream when a recheck panics, without sending the work that check held and without taking the panic for a check the budget put off, and a cancelled subscription leaves no goroutine behind.
+    enforced_by:
+      - test: core-ui/island.TestStreamSendsReadyFirstAndClosesItsConn
+      - test: core-ui/island.TestStreamRefusesAMalformedLiveQuery
+      - test: core-ui/island.TestStreamWithoutHooksSendsNoLiveFrame
+      - test: core-ui/island.TestStreamRecheckRunsOffTheWriter
+      - test: core-ui/island.TestRecheckIsBoundedAndRecovered
+      - test: core-ui/island.TestRecheckPanicClosesWithoutHeldWork
+      - test: core-ui/island.TestSubscribeCancelLeaksNoGoroutine
   - id: caps-reject-not-evict
     rule: A subscribe over the per-session, per-client or global stream cap is refused with ErrSessionStreamLimit, ErrPeerStreamLimit or ErrGlobalStreamLimit and every held stream is left alone; Subscribe returns a closed channel for a refusal, and the server's own subscription counts under no client.
     enforced_by:
@@ -65,14 +111,33 @@ invariants:
 decisions:
   - id: channel-per-subscriber
     date: 2026-11-20
-    status: accepted
+    status: superseded
+    superseded_by: mailbox-per-subscriber
     decision: Each SSE connection gets its own buffered channel, never closed, and cancel removes it from the map.
     rejected:
       - option: One shared channel per session.
         why: Tabs sharing the session cookie competed for updates and only the first receiver got each one.
       - option: Close the channel on cancel.
         why: A send racing the cancel would panic; an unread buffered send is simply collected.
-    upholds: [every-tab-gets-the-update]
+  - id: mailbox-per-subscriber
+    date: 2026-12-16
+    status: accepted
+    decision: Each SSE connection gets its own mailbox of delivery classes, keyed so island HTML keeps the newest per id and live bumps merge per channel address, instead of a buffered channel; the stream drains it on a wake signal.
+    rejected:
+      - option: Keep the buffered channel of IslandUpdate.
+        why: A full channel dropped the newest update, so the stale HTML won and the tab showed it until the next push.
+      - option: An unbounded queue per connection.
+        why: One stalled tab could hold every update the app ever pushed.
+    revisit_if: A frame class needs per-frame acknowledgement, which only a replay log could give.
+    upholds: [every-tab-gets-the-update, mailbox-classes-are-bounded]
+  - id: no-app-frame-lanes
+    date: 2026-12-16
+    status: accepted
+    decision: A mailbox carries island HTML and live data frames (ready, bumps, clears, rechecks, resets) only; there is no public lane for ephemeral or ordered app frames, and the hooks the live hub uses are reached through internal/liveseam.
+    rejected:
+      - option: PushEphemeral and PushOrdered lanes for app-defined events.
+        why: No client read them, and their resync on overflow sat on the same stream as live gap detection, which could no longer tell a lost live frame from a shed app frame.
+    revisit_if: An app needs an ordered or ephemeral frame and ships the client that reads it.
   - id: reject-not-evict
     date: 2026-11-20
     status: accepted

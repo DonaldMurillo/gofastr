@@ -35,6 +35,8 @@ type SortableListProps struct {
 	Container   string         // this column's id, sent as the container field
 	Version     string         // the concurrency token the rows rendered at; a 409 takes the conflict path
 	ConflictRPC string         // GET on a 409: its rows replace the list's and its version the token
+	// InteractiveItems lets rows hold controls; only a row's grip button moves it.
+	InteractiveItems bool
 
 	ID         string
 	ExtraAttrs html.Attrs
@@ -68,10 +70,14 @@ func SortableItems(p SortableListProps, s Classes) render.HTML {
 
 func sortableRootAttrs(p SortableListProps) html.Attrs {
 	checkLabel("SortableList", "Label", p.Label)
-	own := Merge(Safe(p.ExtraAttrs, "aria-label", "id"), Attrs(map[string]string{
+	role := "listbox"
+	if p.InteractiveItems {
+		role = ""
+	}
+	own := Merge(Safe(p.ExtraAttrs, "aria-label", "id", "role"), Attrs(map[string]string{
 		"id":         p.ID,
 		"aria-label": p.Label,
-		"role":       "listbox",
+		"role":       role,
 	}))
 	Mark(own, "data-hui-sortable")
 	if p.Name != "" {
@@ -128,6 +134,10 @@ func sortableRows(p SortableListProps, b Box, fragment bool) []render.HTML {
 			panic("headless: SortableList item Key is required — the server applies the new order by these keys; an empty key orders nothing")
 		}
 		checkLabel("SortableList item "+it.Key, "Label", it.Label)
+		if p.InteractiveItems {
+			rows = append(rows, sortableInteractiveRow(p, b, it, fragment))
+			continue
+		}
 		attrs := Attrs(map[string]string{
 			"role":                 "option",
 			"aria-roledescription": w.SortableItemRole,
@@ -151,17 +161,47 @@ func sortableRows(p SortableListProps, b Box, fragment bool) []render.HTML {
 			liOwn = Internal(attrs)
 			body = b.El("span", PartLabel, nil, render.Text(scrubControlBytes(it.Label)))
 		}
-		preview := sortablePreview(it, liOwn)
-		var field render.HTML
-		if p.Name != "" {
-			field = html.Input(html.InputConfig{Type: "hidden", Name: p.Name, Value: attrs["data-hui-sort-key"], ExtraAttrs: Internal(nil)})
-		}
 		rows = append(rows, b.El("li", PartSortableItem, liOwn,
 			b.El("span", PartSortableGrip, gripOwn, sortableGripIcon),
-			body, preview, field,
+			body, sortablePreview(it, liOwn), sortableField(p, liOwn),
 		))
 	}
 	return rows
+}
+
+// sortableField closes the row, where the module renames it on a crossing.
+func sortableField(p SortableListProps, liOwn html.Attrs) render.HTML {
+	if p.Name == "" {
+		return ""
+	}
+	return html.Input(html.InputConfig{Type: "hidden", Name: p.Name, Value: liOwn["data-hui-sort-key"], ExtraAttrs: Internal(nil)})
+}
+
+func sortableInteractiveRow(p SortableListProps, b Box, it SortableItem, fragment bool) render.HTML {
+	w := p.Strings.Resolve()
+	liOwn := Attrs(map[string]string{"data-hui-sort-key": scrubControlBytes(it.Key)})
+	Mark(liOwn, "data-hui-sortable-item")
+	gripOwn := Attrs(map[string]string{
+		"type":         "button",
+		"aria-label":   w.fill(w.SortableDragLabel, "label", scrubControlBytes(it.Label)),
+		"aria-pressed": "false",
+	})
+	Mark(gripOwn, "data-hui-sortable-grip")
+	body := it.Content
+	switch {
+	case body != "":
+		gripOwn = Internal(gripOwn)
+	case fragment || it.Preview != "":
+		gripOwn = Internal(gripOwn)
+		body = b.El("span", PartLabel, Internal(nil), render.Text(scrubControlBytes(it.Label)))
+	default:
+		liOwn = Internal(liOwn)
+		body = b.El("span", PartLabel, nil, render.Text(scrubControlBytes(it.Label)))
+	}
+	return b.El("li", PartSortableItem, liOwn,
+		b.El("button", PartSortableGrip, gripOwn, sortableGripIcon),
+		body, sortablePreview(it, liOwn), sortableField(p, liOwn),
+	)
 }
 
 func init() {
@@ -215,6 +255,19 @@ func init() {
 				Name: "an empty column",
 				Why:  "a list with no rows is still a valid drop target: the kanban's empty column accepts a dragged row, so the wrapper renders and the rows are simply absent",
 				HTML: SortableList(SortableListProps{Label: "Done", Group: "board-1", Container: "done", RPCPath: "/api/move"}, s),
+			}, {
+				Name: "a list of interactive cards",
+				Why:  "rows that hold links and buttons cannot be listbox options, so the list keeps its native list semantics and each row's grip is a named button that alone moves it; the card's own controls keep their tab stops and keys",
+				HTML: SortableList(SortableListProps{
+					Label: "Backlog", RPCPath: "/api/reorder", InteractiveItems: true,
+					Items: []SortableItem{
+						{Key: "a", Label: "First", Content: render.Join(
+							render.Text("First "),
+							Button(ButtonProps{Label: "Assign", Variant: "secondary"}, k.For("Button")),
+						)},
+						{Key: "b", Label: "Second"},
+					},
+				}, s),
 			}}
 		},
 	})
@@ -234,6 +287,14 @@ func init() {
 					Label: "To do", Items: []SortableItem{
 						{Key: "k1", Label: "Design API", Preview: render.Tag("strong", nil, render.Text("API design"))},
 						{Key: "k2", Label: "Write tests"},
+					},
+				}, s),
+			}, {
+				Name: "the reconciliation fragment of interactive cards",
+				Why:  "an InteractiveItems list's conflict refresh answers rows of the same shape, each with its grip button",
+				HTML: SortableItems(SortableListProps{
+					Label: "To do", InteractiveItems: true, Items: []SortableItem{
+						{Key: "k1", Label: "Design API"},
 					},
 				}, s),
 			}}

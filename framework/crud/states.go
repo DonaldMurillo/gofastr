@@ -281,8 +281,9 @@ func (ch *CrudHandler) checkStateUpdate(ctx context.Context, r *http.Request, id
 }
 
 // checkStateUpsert checks an upsert as an update of the visible row its
-// key names, else as a create.
+// key names, else as a create, and marks ctx as ch's upsert.
 func (ch *CrudHandler) checkStateUpsert(ctx context.Context, r *http.Request, body map[string]any) (context.Context, error) {
+	ctx = withUpsert(ctx, ch)
 	if ch.enforcedStates() == nil {
 		return ctx, nil
 	}

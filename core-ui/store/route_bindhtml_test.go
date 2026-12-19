@@ -44,3 +44,22 @@ func TestRouteFamilyRefusesBindHTML(t *testing.T) {
 		}
 	}
 }
+
+// A Computed that reads a route slice, directly or through another
+// Computed, derives its value from the URL: BindHTML panics on it
+// naming the route slice, with or without a request value bag, while
+// a Computed over no route slice still binds as HTML.
+func TestComputedOverRouteSliceRefusesBindHTML(t *testing.T) {
+	ns := New("croute")
+	_ = ns.String("plain", "")
+	echo := Computed[string](ns, "echo", "r", "route.query.q")
+	banner := Computed[string](ns, "banner", "r", "croute.plain", "croute.echo")
+	free := Computed[string](ns, "free", "r", "croute.plain")
+	for name, ctx := range map[string]context.Context{"bag": WithValues(context.Background()), "no bag": context.Background()} {
+		mustPanicNaming(t, "route.query.q", name+": BindHTML of a computed over a route slice", func() { _ = echo.BindHTML(ctx, "div", nil) })
+		mustPanicNaming(t, "route.query.q", name+": BindHTML of a computed two steps from a route slice", func() { _ = banner.BindHTML(ctx, "div", nil) })
+		if got := string(free.BindHTML(ctx, "div", nil)); !strings.Contains(got, `data-cui-signal-mode="html"`) {
+			t.Errorf("%s: a computed over no route slice = %s, want an html binding", name, got)
+		}
+	}
+}
