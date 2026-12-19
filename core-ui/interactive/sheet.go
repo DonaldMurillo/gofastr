@@ -365,8 +365,7 @@ func phoneSheetCSS(_ style.Theme) string {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 var(--spacing-lg, 16px) calc(var(--spacing-lg, 16px) + env(safe-area-inset-bottom, 0px));
-  padding-inline-start: max(var(--spacing-lg, 16px), var(--fui-safe-inline-start, 0px));
-  padding-inline-end: max(var(--spacing-lg, 16px), var(--fui-safe-inline-end, 0px));
+  padding-inline: max(var(--spacing-lg, 16px), var(--fui-safe-inline-start, 0px)) max(var(--spacing-lg, 16px), var(--fui-safe-inline-end, 0px));
   border: 0;
   border-block-start: ` + style.OverlayBorder + `;
   border-radius: ` + style.OverlayRadius + ` ` + style.OverlayRadius + ` 0 0;
@@ -400,8 +399,7 @@ func phoneSheetCSS(_ style.Theme) string {
   max-block-size: min(var(--ui-sheet-max-height, 75vh), calc(100vh - var(--cui-sheet-hang-top) - var(--spacing-lg, 16px)));
   max-block-size: min(var(--ui-sheet-max-height, 75dvh), calc(100dvh - var(--cui-sheet-hang-top) - var(--spacing-lg, 16px)));
   padding-block: var(--spacing-sm, 4px) var(--spacing-lg, 16px);
-  padding-inline-start: max(var(--spacing-lg, 16px), var(--ui-sheet-bar-bleed, 0px), var(--fui-safe-inline-start, 0px));
-  padding-inline-end: max(var(--spacing-lg, 16px), var(--ui-sheet-bar-bleed, 0px), var(--fui-safe-inline-end, 0px));
+  padding-inline: max(var(--spacing-lg, 16px), var(--ui-sheet-bar-bleed, 0px), var(--fui-safe-inline-start, 0px)) max(var(--spacing-lg, 16px), var(--ui-sheet-bar-bleed, 0px), var(--fui-safe-inline-end, 0px));
   border-radius: 0 0 ` + style.OverlayRadius + ` ` + style.OverlayRadius + `;
   translate: none;
   clip-path: inset(0 -4rem -4rem -4rem);
