@@ -24,6 +24,10 @@ invariants:
     rule: A DataTable column with RowHeader renders its body cells as row headers and keeps its column header scoped to the column.
     enforced_by:
       - test: framework/ui.TestDataTableRowHeader
+  - id: typed-datatable-matches-prebuilt-rows
+    rule: Typed ui.DataTable pairs field access with stable sort keys independent of translated headings and emits the same markup as ui.DataTableRows for the same rows.
+    enforced_by:
+      - test: framework/ui.TestDataTableMatchesPrebuiltRows
   - id: pager-shares-table-island
     rule: A DataTable's Pagination with no Island of its own takes the table's Island, so sort and page call one handler and swap one region.
     enforced_by:

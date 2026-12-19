@@ -855,6 +855,10 @@ func (e *includeForbiddenError) Error() string {
 	return reasonIncludeForbidden.Format(map[string]any{"entity": e.Entity})
 }
 
+// Unwrap lets errors.Is(err, ErrForbidden) see a refused include or nested
+// filter, as it sees every other Reader refusal.
+func (e *includeForbiddenError) Unwrap() error { return ErrForbidden }
+
 func (e *includeForbiddenError) Phrased() (i18n.Phrase, map[string]any) {
 	return reasonIncludeForbidden, map[string]any{"entity": e.Entity}
 }

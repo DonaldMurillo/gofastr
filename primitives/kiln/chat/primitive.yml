@@ -1,0 +1,75 @@
+primitive: kiln.chat
+summary: In-app Kiln chat panel widget, HTTP tool/world/status host server, same-origin/loopback CSRF guard, and panel theme/stylesheet emission.
+code:
+  - kiln/chat/
+invariants:
+  - id: same-origin-and-loopback-host-guard
+    rule: sameOriginOnly wraps every state-changing POST route and world/status/SSE GET route, refusing cross-site requests via handler.IsCrossSiteRequestStrict and refusing browser requests with an Origin header whose Host is not a loopback authority.
+    enforced_by:
+      - test: kiln/chat.TestPOSTRoutesRejectCrossOrigin
+      - test: kiln/chat.TestCrossOriginApproveLeavesPlanPending
+      - test: kiln/chat.TestNoOriginApproveStillWorks
+      - test: kiln/chat.TestReadRoutesRefuseCrossSiteSub
+      - test: kiln/chat.TestCSRFSameSiteFallsThrough
+      - test: kiln/chat.TestCSRFWriteGuardHostPinned
+  - id: session-json-redacts-secrets-and-sets-no-store
+    rule: /kiln/world and /kiln/status marshal under Live.ReadSession using world.Redacted and set Cache-Control no-store, while journaled tool_call envelopes and panel summaries mask jwt_secret, seed_password, and credentialed db_url via maskCredentialArgs.
+    enforced_by:
+      - test: kiln/chat.TestWorldDumpRedactsSecrets
+      - test: kiln/chat.TestStatusDoesNotLeakWorldSecrets
+      - test: kiln/chat.TestWorldMasksCredentialedDSN
+      - test: kiln/chat.TestKilnJSONNoStore
+      - test: kiln/chat.TestKilnChatEnvelopeMasksCreds
+      - test: kiln/chat.TestKilnChatPanelSummaryMasksCreds
+  - id: panel-html-escapes-text-and-attr-json
+    rule: Panel HTML escapes all dynamic text through render.Escape and encodes attribute JSON before HTML-escaping via attrJSON so attribute and markup breakouts are neutralized.
+    enforced_by:
+      - test: kiln/chat.TestPlanCardAttrBreakoutIsNeutralized
+      - test: kiln/chat.TestChatTextEscapesApostrophes
+      - test: kiln/chat.TestPanelWorldNamesStayEscaped
+      - test: kiln/chat.TestChatRowInjectionNeutralized
+      - test: kiln/chat.TestPlanCardTextFieldsStayEscaped
+  - id: host-base-ignores-forwarded-headers-and-escapes-host
+    rule: baseFromRequest derives the host page base URL strictly from r.TLS and r.Host without trusting X-Forwarded-* headers, and HostHTMLForRequest/HostHTMLForLive HTML-escape the substituted base.
+    enforced_by:
+      - test: kiln/chat.TestHostBaseIgnoresForwardedHeaders
+      - test: kiln/chat.TestHostBaseEscapesHost
+  - id: inbound-bodies-capped-and-strictly-decoded
+    rule: Chat, tool-dispatch, and panel RPC handlers cap bodies with http.MaxBytesReader and decode strictly (refusing malformed, duplicate, or case-folded keys) while preserving exact big integers in journaled envelopes and panel summaries.
+    enforced_by:
+      - test: kiln/chat.TestToolBodyCapEnforced
+      - test: kiln/chat.TestChatMessageRejectsDuplicateKeys
+      - test: kiln/chat.TestChatMessageRejectsCaseFoldedKeys
+      - test: kiln/chat.TestToolDispatchRejectsDuplicateKeys
+      - test: kiln/chat.TestToolDispatchRejectsCaseFoldedKeys
+      - test: kiln/chat.TestToolDispatchRejectsMalformed
+      - test: kiln/chat.TestPanelSendRejectsDuplicateKeys
+      - test: kiln/chat.TestToolJournalKeepsBigIntegers
+      - test: kiln/chat.TestPanelEditRowKeepsBigIntegers
+  - id: theme-css-validates-values-at-emission
+    rule: applyAppOverrides validates every world.App.Theme value with world.SafeThemeValue before emitting /kiln/theme.css so replayed hostile theme values cannot break out of CSS declarations.
+    enforced_by:
+      - test: kiln/chat.TestThemeCSSRejectsDeclarationBreakout
+decisions:
+  - id: strict-cross-site-rejects-null-origin
+    date: 2026-12-19
+    status: accepted
+    decision: crossSite calls handler.IsCrossSiteRequestStrict so an opaque Origin of "null" without Fetch Metadata is rejected on Kiln RPC and read endpoints.
+    rejected:
+      - option: Use the form-tolerant cross-site predicate that permits Origin null without Fetch Metadata.
+        why: Kiln endpoints are fetch-driven JSON/SSE surfaces rather than HTML form posts, so Origin null represents a sandboxed frame or cross-origin redirect.
+    upholds: [same-origin-and-loopback-host-guard]
+  - id: journal-only-world-mutating-tool-envelopes
+    date: 2026-12-19
+    status: accepted
+    decision: serveToolDispatch journals tool_call and tool_result envelopes only for world-mutating tools in journaledTools, omitting read-only, self-journaling, and journal-truncating ops.
+    rejected:
+      - option: Journal tool_call and tool_result envelopes around undo and reset_session as well.
+        why: Wrapping journal-truncating meta-ops races with and corrupts the truncation they perform.
+  - id: panel-signals-poll-instead-of-per-widget-sse
+    date: 2026-12-19
+    status: accepted
+    decision: MountPanel refreshes panel signals via a 2-second /state poll and returns plain JSON acks from RPCs rather than binding per-widget SSE or writing RPC responses into chat_html.
+    rejected:
+      - option: Push panel HTML over per-widget SSE or bind chat_html directly to RPC responses.
+        why: Per-widget SSE was retired under the reactivity ladder, and binding chat_html to JSON acks overwrote rendered log HTML with raw JSON.

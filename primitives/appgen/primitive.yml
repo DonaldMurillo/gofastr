@@ -107,6 +107,7 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestScaffoldEntityRefusesLegacyLayout
       - test: cmd/gofastr/internal/appgen.TestAddRefusesLegacyLayout
       - test: cmd/gofastr/internal/appgen.TestAddRefusesAggregatedScreensLayout
+      - test: cmd/gofastr/internal/appgen.TestAddRefusesUnreadableExposure
   - id: starter-screen-adds-without-clobbering-code
     rule: generate screen supports the init starter's aggregated screen layout. It creates a new owned file and only inserts a route at a recognized UI host mount; it preserves other bytes, refuses collisions and keeps dry runs read-only.
     enforced_by:

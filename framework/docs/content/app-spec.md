@@ -278,7 +278,7 @@ To scaffold new entities, screens, or endpoints into an app you have already edi
 gofastr generate app new-billing.yml --add
 ```
 
-`--add` merges new `endpoints:` into `gofastr.settings.yml`, writes new entity/screen files, and rebuilds derived generated files without clobbering your existing hand-edited files. It refuses when it cannot read an existing entity declaration back (for example an `Exposure` flag that is not the literal `true` or `false`), rather than treating the project as empty.
+`--add` merges new `endpoints:` into `gofastr.settings.yml`, writes new entity/screen files, and rebuilds derived generated files without clobbering your existing hand-edited files. It refuses when it cannot read an existing entity declaration back, rather than treating the project as empty. That happens with an `Exposure` flag that is not the literal `true` or `false`, or a field key the spec cannot hold, such as `WireName`. Fix the declaration, or generate the new pieces into a scratch directory, with the existing entities they reference so the spec validates, and copy only the new code in.
 
 An added screen renders against the project it joins: the project's API prefix, auth base path, login route, app home and app layout, read off its generated source. `--add` refuses a screen that would mount through a helper no Go file in the project declares: a gated screen (`access.auth`) in a project with no gated screen yet, which has no `authPolicy`, or a `layout: marketing` screen in a project with no marketing screen. Generate the app spec with the screen in it into a scratch directory, copy the helper and its imports from that `app.go` into yours, then retry `--add`. A signup or login screen added to a project without one gets no signed-in redirect, since that project's `app.go` has no `guestPolicy`.
 
@@ -286,7 +286,7 @@ If `--add` reports that the project declares no `invalidateScreensOnWrite`, gene
 
 Older apps with aggregated `entities/register.go` or `screens.go` layouts
 cannot be extended by `--add`. Add the entity or screen and its registration
-directly in the owned Go source, or generate the additions into a scratch
+directly in the owned Go source, or generate the additions, with the existing entities they reference, into a scratch
 directory and copy only the declarations and registration calls you need.
 The same approach applies when an existing owned screen file needs a new
 screen declaration; edit an existing screen and registration directly to

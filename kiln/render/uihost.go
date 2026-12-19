@@ -19,9 +19,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// applyUIHostPages mounts the same SSR + hydration host used by current
-// generated apps. It must run after CRUD, middleware, hooks, and explicit
-// routes because UIHost is the router fallback.
 func applyUIHostPages(fwApp *framework.App, w *world.World) error {
 	name := w.App.Name
 	if name == "" {
@@ -30,20 +27,25 @@ func applyUIHostPages(fwApp *framework.App, w *world.World) error {
 	site := coreapp.NewApp(name).WithTheme(worldTheme(w.App))
 	site.NoLLMMD = !w.App.LLMMD
 
-	// Each layout's frame is composed from the framework's structural
-	// pieces (Stack, Container, ContentRow); kiln ships no CSS of its own.
-	containedLayout := func(n string) *coreapp.Layout {
-		return coreapp.NewLayout(n, coreapp.LayoutSpec{}, func(ctx context.Context, l *coreapp.LayoutTree) corerender.HTML {
-			return ui.Stack(ui.StackConfig{Screen: true, Gap: ui.GapNone},
-				// The row (no sidebar) gives main its growth: a page-tall
-				// stack without a footer pushes a bare last child down.
-				ui.ContentRow(ui.ContentRowConfig{},
-					ui.Container(ui.ContainerConfig{Width: ui.ContainerPage, Pad: ui.ContainerPadPage}, l.Primary())))
-		})
-	}
-	defaultLayout := containedLayout("app")
-	if len(w.Nav) > 0 {
-		sidebarCfg := ui.SidebarConfig{Title: name, Items: sidebarItems(w.Nav)}
+	defaultLayout, layouts := buildUIHostLayouts(fwApp, name, w.Nav)
+	site.SetDefaultLayout(defaultLayout)
+	registerUIHostScreens(site, w.Pages, defaultLayout, layouts)
+	fwApp.Mount(uihost.New(site, uiHostOptions(w)...))
+	return nil
+}
+
+func newContainedLayout(name string) *coreapp.Layout {
+	return coreapp.NewLayout(name, coreapp.LayoutSpec{}, func(ctx context.Context, l *coreapp.LayoutTree) corerender.HTML {
+		return ui.Stack(ui.StackConfig{Screen: true, Gap: ui.GapNone},
+			ui.ContentRow(ui.ContentRowConfig{},
+				ui.Container(ui.ContainerConfig{Width: ui.ContainerPage, Pad: ui.ContainerPadPage}, l.Primary())))
+	})
+}
+
+func buildUIHostLayouts(fwApp *framework.App, name string, navItems []world.NavItem) (*coreapp.Layout, map[string]*coreapp.Layout) {
+	defaultLayout := newContainedLayout("app")
+	if len(navItems) > 0 {
+		sidebarCfg := ui.SidebarConfig{Title: name, Items: sidebarItems(navItems)}
 		defaultLayout = coreapp.NewLayout("app", coreapp.LayoutSpec{}, func(ctx context.Context, l *coreapp.LayoutTree) corerender.HTML {
 			nav, _ := component.SafeRenderCtx(ctx, ui.Sidebar(sidebarCfg))
 			return ui.Stack(ui.StackConfig{Screen: true, Gap: ui.GapNone},
@@ -51,42 +53,45 @@ func applyUIHostPages(fwApp *framework.App, w *world.World) error {
 		})
 		ui.MountSidebar(routerMounter{fwApp.Router()}, sidebarCfg)
 	}
-	layouts := map[string]*coreapp.Layout{}
-	layouts["app"] = defaultLayout
-	layouts["marketing"] = containedLayout("marketing")
-	site.SetDefaultLayout(defaultLayout)
+	return defaultLayout, map[string]*coreapp.Layout{
+		"app":       defaultLayout,
+		"marketing": newContainedLayout("marketing"),
+	}
+}
 
-	paths := make([]string, 0, len(w.Pages))
-	for path := range w.Pages {
+func registerUIHostScreens(site *coreapp.App, pages map[string]*world.Page, defaultLayout *coreapp.Layout, layouts map[string]*coreapp.Layout) {
+	paths := make([]string, 0, len(pages))
+	for path := range pages {
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		page := w.Pages[path]
+		page := pages[path]
 		if page == nil {
 			continue
 		}
-		layout := defaultLayout
-		if page.Layout != nil && page.Layout.Name != "" {
-			var ok bool
-			layout, ok = layouts[page.Layout.Name]
-			if !ok {
-				layout = containedLayout(page.Layout.Name)
-				layouts[page.Layout.Name] = layout
-			}
-		}
+		layout := resolvePageLayout(page, defaultLayout, layouts)
 		site.RegisterScreen(&coreapp.Screen{
 			Path: path, Name: page.Name, Title: page.Title,
 			Description: page.Description, Type: screenType(page.Type),
 			Component: &worldScreen{page: page}, Layout: layout,
 		}, layout)
 	}
+}
 
-	// Build-mode reload client: page-structure world edits force an SPA
-	// refresh of the current page (kiln/live/reload.go). Dev-mode SSE,
-	// same exception class as framework/dev livereload. The query names
-	// the world this page renders, which the client checks against the
-	// stream's ready event.
+func resolvePageLayout(page *world.Page, defaultLayout *coreapp.Layout, layouts map[string]*coreapp.Layout) *coreapp.Layout {
+	if page.Layout == nil || page.Layout.Name == "" {
+		return defaultLayout
+	}
+	layout, ok := layouts[page.Layout.Name]
+	if !ok {
+		layout = newContainedLayout(page.Layout.Name)
+		layouts[page.Layout.Name] = layout
+	}
+	return layout
+}
+
+func uiHostOptions(w *world.World) []uihost.Option {
 	opts := []uihost.Option{uihost.WithExtraScripts("/.kiln/reload.js?w=" + WorldStamp(w))}
 	if w.App.StaticDir != "" {
 		opts = append(opts, uihost.WithStaticDir(w.App.StaticDir))
@@ -95,33 +100,28 @@ func applyUIHostPages(fwApp *framework.App, w *world.World) error {
 		opts = append(opts, uihost.WithPublicLLMMD())
 	}
 	if w.App.PWA.Enabled {
-		deny := []string{"/kiln", "/mcp"}
-		if prefix := world.CleanAPIPrefix(w.App.APIPrefix); prefix != "" && prefix != "api" {
-			deny = append(deny, "/"+prefix)
-		}
-		if authPath := strings.TrimSpace(w.App.Auth.BasePath); authPath != "" && authPath != "/auth" {
-			deny = append(deny, authPath)
-		}
-		opts = append(opts, uihost.WithPWA(uihost.PWAConfig{
-			Name: w.App.PWA.Name, ShortName: w.App.PWA.ShortName,
-			Description: w.App.PWA.Description, StartURL: sameOriginPWAPath(w.App.PWA.StartURL),
-			Scope: sameOriginPWAPath(w.App.PWA.Scope), Display: uihost.PWADisplay(w.App.PWA.Display),
-			ThemeColor: w.App.PWA.ThemeColor, BackgroundColor: w.App.PWA.BackgroundColor,
-			DenyPaths: deny,
-		}))
+		opts = append(opts, uihost.WithPWA(uiHostPWAConfig(w.App)))
 	}
-	fwApp.Mount(uihost.New(site, opts...))
-	return nil
+	return opts
 }
 
-// sameOriginPWAPath coerces an agent-authored start_url/scope to a
-// same-origin path. The manifest is what the operator's browser
-// installs: a scheme-relative "//evil.example/pwa" (or the backslash
-// spelling, which browsers normalize to it) launches the installed PWA
-// on the attacker's origin under the kiln app's name, so anything that
-// is not a plain root-absolute path falls back to the same default
-// uihost uses. Coerced, not refused: the preview keeps its PWA chrome,
-// and freeze refuses the value outright at graduation.
+func uiHostPWAConfig(app world.AppConfig) uihost.PWAConfig {
+	deny := []string{"/kiln", "/mcp"}
+	if prefix := world.CleanAPIPrefix(app.APIPrefix); prefix != "" && prefix != "api" {
+		deny = append(deny, "/"+prefix)
+	}
+	if authPath := strings.TrimSpace(app.Auth.BasePath); authPath != "" && authPath != "/auth" {
+		deny = append(deny, authPath)
+	}
+	return uihost.PWAConfig{
+		Name: app.PWA.Name, ShortName: app.PWA.ShortName,
+		Description: app.PWA.Description, StartURL: sameOriginPWAPath(app.PWA.StartURL),
+		Scope: sameOriginPWAPath(app.PWA.Scope), Display: uihost.PWADisplay(app.PWA.Display),
+		ThemeColor: app.PWA.ThemeColor, BackgroundColor: app.PWA.BackgroundColor,
+		DenyPaths: deny,
+	}
+}
+
 func sameOriginPWAPath(v string) string {
 	normalized := strings.ReplaceAll(strings.ToLower(v), "\\", "/")
 	if v == "" ||
@@ -134,10 +134,6 @@ func sameOriginPWAPath(v string) string {
 type worldScreen struct{ page *world.Page }
 
 func (s worldScreen) Render() corerender.HTML {
-	// Kiln's build-mode node renderer is the sole trusted source for these
-	// attributes; it allow-lists props and strips inline handlers/raw HTML.
-	// The marker keeps the legacy data-kiln-tool delegation scoped to this
-	// rendered world instead of trusting the entire uihost document.
 	return corerender.Tag("div", map[string]string{"data-cui-trusted": ""}, RenderNode(s.page.Tree))
 }
 
@@ -173,10 +169,6 @@ type routerMounter struct{ r *corerouter.Router }
 
 func (m routerMounter) MountWidget(def *widget.Definition) { widget.Mount(m.r, def) }
 
-// safeThemeKey bounds an agent-authored DARK token name. Unlike the light
-// palette (a closed switch below), DarkColors is a free map whose key lands
-// directly in `--color-<key>:`, so a key of `x: y; } :root { --color-primary`
-// injects a rule of its own.
 func safeThemeKey(k string) bool {
 	if k == "" || len(k) > 64 {
 		return false

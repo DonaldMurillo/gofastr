@@ -1,6 +1,6 @@
 package urlprefix
 
-//gofastr:test-reads core-ui/ARCHITECTURE.md
+//gofastr:test-reads framework/docs/content/runtime-contract.md
 
 import (
 	"os"
@@ -21,7 +21,7 @@ var notRewritten = map[string]string{
 // table: an attribute documented as taking a <path> or <url> is either
 // rewritten or named in notRewritten.
 func TestURLAttrsAllCovered(t *testing.T) {
-	doc, err := os.ReadFile("../ARCHITECTURE.md")
+	doc, err := os.ReadFile("../../framework/docs/content/runtime-contract.md")
 	if err != nil {
 		t.Fatal(err)
 	}
