@@ -85,6 +85,7 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr generate app --add` refuses when it cannot read an existing entity's `Exposure` flags as the literal `true` or `false`**, instead of treating the project as empty and writing as if those entities were never there.
 - `ContentRow.Dense` now tightens controls in a served app. Its root rule sits in the kit cascade layer, where the theme's unlayered root tokens outranked it, so a dense row kept 44px controls on a mouse. The rule's values are now important.
 - An open `ui.Menu` fills its trigger the way an open `ui.Dropdown` does, so a table's row menus show which row's menu is open.
 - **Static export:** `--export-base` now rewrites poll, action and route-graph URLs; poll and action fetches are off on pages marked `data-cui-static`; anonymous widget `/state` is exported; and a page's own `og:` and `twitter:` tags replace the site defaults instead of repeating them. See `framework/docs/content/static-export.md`.
