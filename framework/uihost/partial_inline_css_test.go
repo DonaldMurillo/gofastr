@@ -91,15 +91,16 @@ func TestPartialInlineCSS_FramingDeltaAndExclusions(t *testing.T) {
 		t.Fatalf("HTML after UTF-16 slice corrupted: got %q", htmlPart[:min(60, len(htmlPart))])
 	}
 
-	// 3. Oversized X-Gofastr-Styles header (byte limit) is safely ignored.
+	// 3. Oversized X-Gofastr-Styles header (byte limit only: 200 tokens <= 512,
+	//    10,200 bytes > 8,192) is safely ignored.
 	req3 := httptest.NewRequest("GET", "/dest", nil)
 	req3.Header.Set("X-Gofastr-Navigate", "1")
 	req3.Header.Set("X-Gofastr-Markup", "2")
-	req3.Header.Set("X-Gofastr-Styles", strings.Repeat("a,", 5000))
+	req3.Header.Set("X-Gofastr-Styles", strings.Repeat(strings.Repeat("a", 50)+",", 200))
 	rec3 := httptest.NewRecorder()
 	host.ServeHTTP(rec3, req3)
 	if got := rec3.Header().Get("X-Gofastr-CSS"); got != "" {
-		t.Fatalf("oversized X-Gofastr-Styles must be ignored, got X-Gofastr-CSS=%q", got)
+		t.Fatalf("oversized X-Gofastr-Styles (>8 KiB, <=512 names) must be ignored, got X-Gofastr-CSS=%q", got)
 	}
 
 	// 4. Independent name-count limit: 512 tokens below byte limit accepted, 513 rejected.
@@ -166,8 +167,8 @@ func TestFavicon204IsCached(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204", rec.Code)
 	}
-	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "max-age=") {
-		t.Fatalf("/favicon.ico 204 missing Cache-Control max-age (got %q) — Chrome will re-request on every SPA nav", cc)
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "private") || !strings.Contains(cc, "max-age=") {
+		t.Fatalf("/favicon.ico 204 Cache-Control = %q, want private with max-age=", cc)
 	}
 
 	// A static favicon.ico registered via SetStaticFS must still be served
@@ -362,5 +363,77 @@ func TestPartialInlineCSS_FallbackToSingleBundleLink(t *testing.T) {
 	)
 	if d1 != "rgb(12, 34, 56)" || d2bg != "rgb(20, 40, 60)" || ov != "rgb(0, 128, 0)" {
 		t.Fatalf("Option A fallback styles mismatch: d1=%q d2bg=%q ov=%q", d1, d2bg, ov)
+	}
+}
+
+// TestPartialInlineCSS_PlainNavSlicesCSSPrefix exercises the plain nav.js swap
+// path (no RouteArea/outlet, so envelope.js is not used) and proves that
+// _adoptPartialCSS slices off the framed CSS prefix before HTML swap rather
+// than leaking raw "@layer …" text into the rendered DOM.
+func TestPartialInlineCSS_PlainNavSlicesCSSPrefix(t *testing.T) {
+	registry.IsolateForTest(t)
+	registry.RegisterStyle("plain-home", func(style.Theme) string { return `.ph { color: rgb(11, 22, 33); }` })
+	registry.RegisterStyle("plain-dest", func(style.Theme) string { return `.pd { color: rgb(12, 34, 56); }` })
+
+	a := app.NewApp("PlainNavInlineCSS")
+	a.RegisterScreen(app.NewScreen("/", &rawHTMLComp{
+		html: `<div id="home" data-cui-comp="plain-home" class="ph"><a id="go-dest" href="/dest">Go</a></div>`,
+	}).WithTitle("Home"), nil)
+	a.RegisterScreen(app.NewScreen("/dest", &rawHTMLComp{
+		html: `<div id="dest" data-cui-comp="plain-dest" class="pd">Destination</div>`,
+	}).WithTitle("Dest"), nil)
+	host := New(a)
+
+	var mu sync.Mutex
+	var cssReqs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/__gofastr/comp") {
+			mu.Lock()
+			cssReqs = append(cssReqs, r.URL.RequestURI())
+			mu.Unlock()
+		}
+		host.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	chromedptest.MustDof(t, ctx, "load home",
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID("home")),
+	)
+	mu.Lock()
+	beforeCSS := len(cssReqs)
+	mu.Unlock()
+
+	chromedptest.MustDof(t, ctx, "click nav to dest",
+		chromedp.Click(chromedp.ID("go-dest")),
+		chromedp.WaitVisible(chromedp.ID("dest")),
+	)
+
+	mu.Lock()
+	afterCSS := append([]string(nil), cssReqs[beforeCSS:]...)
+	mu.Unlock()
+	if len(afterCSS) != 0 {
+		t.Fatalf("plain nav expected 0 CSS requests, got %v", afterCSS)
+	}
+
+	var result struct {
+		Adopted int    `json:"adopted"`
+		Color   string `json:"color"`
+		Text    string `json:"text"`
+	}
+	chromedptest.MustDof(t, ctx, "inspect plain nav result", chromedptest.EvalInto(`({
+		adopted: document.adoptedStyleSheets.length,
+		color: getComputedStyle(document.getElementById('dest')).color,
+		text: document.body.textContent,
+	})`, &result))
+	if result.Adopted == 0 {
+		t.Fatalf("expected document.adoptedStyleSheets.length > 0, got 0")
+	}
+	if result.Color != "rgb(12, 34, 56)" {
+		t.Fatalf("dest color = %q, want rgb(12, 34, 56)", result.Color)
+	}
+	if strings.Contains(result.Text, "@layer") || strings.Contains(result.Text, ".pd") {
+		t.Fatalf("framed CSS prefix leaked into document.body.textContent: %q", result.Text)
 	}
 }
