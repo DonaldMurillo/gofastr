@@ -12,7 +12,6 @@
   let annTimer = 0;
   let obs = null;
 
-  const say = (key, def, params) => NS.say('ui.dictate.' + key, def, params);
   const cfgOf = () => {
     try {
       const el = document.getElementById('gofastr-dictate');
@@ -65,12 +64,12 @@
   const micErr = (err) => {
     const name = (err && err.name) || '';
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-      return say('denied', 'Microphone permission denied.');
+      return NS.say('ui.dictate.denied', 'Microphone permission denied.');
     }
     if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-      return say('no_mic', 'No microphone found.');
+      return NS.say('ui.dictate.no_mic', 'No microphone found.');
     }
-    return say('mic_error', 'Microphone error: {{error}}', { error: (err && err.message) || name || 'unavailable' });
+    return NS.say('ui.dictate.mic_error', 'Microphone error: {{error}}', { error: (err && err.message) || name || 'unavailable' });
   };
 
   const isLocked = (field) => !!(field.disabled || field.readOnly || (field.matches && field.matches(':disabled')));
@@ -97,7 +96,7 @@
     if (!btn) {
       btn = document.createElement('button');
       btn.type = 'button';
-      const lbl = say('label', 'Dictate');
+      const lbl = NS.say('ui.dictate.label', 'Dictate');
       btn.setAttribute('aria-label', lbl);
       btn.textContent = lbl;
     }
@@ -142,7 +141,14 @@
   };
 
   const wire = (field, scope) => {
-    if (!field || wired.has(field) || (field.tagName !== 'INPUT' && field.tagName !== 'TEXTAREA')) return;
+    if (!field || (field.tagName !== 'INPUT' && field.tagName !== 'TEXTAREA')) return;
+    const existing = wired.get(field);
+    if (existing) {
+      if (existing.btn && existing.btn.hasAttribute('data-cui-dictate-auto')) {
+        existing.btn.disabled = isLocked(field);
+      }
+      return;
+    }
     const btn = findTrigger(field, scope);
     const prev = byBtn.get(btn);
     if (prev) {
@@ -150,11 +156,18 @@
       if (prev.entry.field !== field) abortEntry(prev.entry);
     }
     const ctrl = new AbortController();
-    const state = { rec: null, busy: false, gen: 0 };
+    const state = { btn, rec: null, busy: false, gen: 0 };
     const entry = { field, btn, state };
     wired.set(field, state);
     byBtn.set(btn, { ctrl, entry });
     setState(field, btn, 'idle', false, false);
+    if (btn.hasAttribute('data-cui-dictate-auto') && typeof MutationObserver === 'function') {
+      const syncDisabled = new MutationObserver(() => {
+        if (!field.isConnected) { syncDisabled.disconnect(); return; }
+        btn.disabled = isLocked(field);
+      });
+      syncDisabled.observe(field, { attributes: true, attributeFilter: ['disabled', 'readonly'] });
+    }
 
     btn.addEventListener('click', async () => {
       const locked = isLocked(field);
@@ -186,7 +199,7 @@
           state.rec = rec;
           state.busy = false;
           setState(field, btn, 'recording', false, true);
-          announce(say('recording', 'Recording'));
+          announce(NS.say('ui.dictate.recording', 'Recording'));
         } catch (err) {
           if (current()) {
             drop(entry);
@@ -202,14 +215,14 @@
       state.rec = null;
       state.busy = true;
       setState(field, btn, 'transcribing', true, false);
-      announce(say('transcribing', 'Transcribing'));
+      announce(NS.say('ui.dictate.transcribing', 'Transcribing'));
       try {
         const audio = NS._dictateAudio;
         const pcm = await audio.decode16k(await audio.finish(rec));
         if (stale()) return;
         if (!pcm.length) {
           setState(field, btn, 'idle', false, false);
-          announce(say('no_speech', 'No speech detected.'));
+          announce(NS.say('ui.dictate.no_speech', 'No speech detected.'));
           return;
         }
         const cfg = cfgOf();
@@ -239,14 +252,14 @@
         setState(field, btn, 'idle', false, false);
         if (text) {
           insertText(field, text);
-          announce(say('dictated', 'Dictated: {{text}}', { text }));
+          announce(NS.say('ui.dictate.dictated', 'Dictated: {{text}}', { text }));
         } else {
-          announce(say('no_speech', 'No speech detected.'));
+          announce(NS.say('ui.dictate.no_speech', 'No speech detected.'));
         }
       } catch (err) {
         if (stale()) return;
         setState(field, btn, 'error', false, false);
-        announce(say('failed', 'Transcription failed: {{error}}', { error: (err && err.message) || 'model failed to load' }));
+        announce(NS.say('ui.dictate.failed', 'Transcription failed: {{error}}', { error: (err && err.message) || 'model failed to load' }));
       } finally {
         if (current()) {
           drop(entry);

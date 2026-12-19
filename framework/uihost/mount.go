@@ -503,5 +503,8 @@ func injectDictateTemplate(ctx context.Context, page string) string {
 	if tpl == "" {
 		return page
 	}
+	if strings.Contains(page, "</main>") {
+		return replaceChromeMarker(page, "</main>", tpl+"</main>", "dictate button template")
+	}
 	return replaceChromeMarker(page, "</body>", tpl+"</body>", "dictate button template")
 }

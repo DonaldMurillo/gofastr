@@ -233,6 +233,12 @@ func TestComputeModuleProgressEventsTransferAndTimeouts(t *testing.T) {
   } catch (err) {
     nanTimeoutErr = err.message;
   }
+  let hugeTimeoutErr = '';
+  try {
+    await c.task('e2e-module-worker', 'slow', { ms: 1 }, { timeoutMs: 2147483648 });
+  } catch (err) {
+    hugeTimeoutErr = err.message;
+  }
   let badTransferErr = '';
   try {
     await c.task('e2e-module-worker', 'slow', { ms: 1 }, { transfer: 'nope' });
@@ -260,6 +266,7 @@ func TestComputeModuleProgressEventsTransferAndTimeouts(t *testing.T) {
     slowDone: slowDone,
     badTimeoutErr: badTimeoutErr,
     nanTimeoutErr: nanTimeoutErr,
+    hugeTimeoutErr: hugeTimeoutErr,
     badTransferErr: badTransferErr,
     badOnErr: badOnErr,
     workerURL: workerURL,
@@ -292,6 +299,7 @@ type computeExtResult struct {
 	SlowDone                string   `json:"slowDone"`
 	BadTimeoutErr           string   `json:"badTimeoutErr"`
 	NaNTimeoutErr           string   `json:"nanTimeoutErr"`
+	HugeTimeoutErr          string   `json:"hugeTimeoutErr"`
 	BadTransferErr          string   `json:"badTransferErr"`
 	BadOnErr                string   `json:"badOnErr"`
 	WorkerURL               string   `json:"workerURL"`
@@ -310,8 +318,8 @@ func assertComputeExtResult(t *testing.T, got computeExtResult) {
 	if !strings.Contains(got.ShortTimeoutErr, "timed out") || !strings.Contains(got.WorkerDefaultTimeoutErr, "timed out") || got.SlowDone != "done" {
 		t.Fatalf("timeout mismatch: %+v", got)
 	}
-	if !strings.Contains(got.BadTimeoutErr, "timeoutMs") || !strings.Contains(got.NaNTimeoutErr, "timeoutMs") {
-		t.Fatalf("badTimeoutErr=%q nanTimeoutErr=%q", got.BadTimeoutErr, got.NaNTimeoutErr)
+	if !strings.Contains(got.BadTimeoutErr, "timeoutMs") || !strings.Contains(got.NaNTimeoutErr, "timeoutMs") || !strings.Contains(got.HugeTimeoutErr, "2147483647") {
+		t.Fatalf("badTimeoutErr=%q nanTimeoutErr=%q hugeTimeoutErr=%q", got.BadTimeoutErr, got.NaNTimeoutErr, got.HugeTimeoutErr)
 	}
 	if !strings.Contains(got.BadTransferErr, "transfer") || !strings.Contains(got.BadOnErr, "listener") {
 		t.Fatalf("badTransferErr=%q badOnErr=%q", got.BadTransferErr, got.BadOnErr)

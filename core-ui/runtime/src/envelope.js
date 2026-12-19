@@ -975,7 +975,6 @@
           // never recaptured on leave.
           (nm || sourceRoot)?.insertAdjacentHTML("afterbegin", NS._html?.(NS._docCarrier(pdoc)) ?? NS._docCarrier(pdoc));
           const el = swapShell(sourceRoot);
-          NS._adoptDictateTpl?.(pdoc);
           // The fetched head's page-scoped keys (pageSeedIsland: route.*
           // plus the names #gofastr-signals-page lists; globals keep
           // their first-seen rule) fold through the same atomic merge.
@@ -1099,18 +1098,17 @@
       const partial = resp.headers.get('X-Gofastr-Partial') === 'true';
       let title, body;
       let swapKey = (partial && swapKeyOf(resp)) || '';
-      let fullDoc = null;
       if (partial) {
         title = NS._title(resp);
         body = html;
       } else {
-        fullDoc = NS._parseDoc(html);
+        const pdoc = NS._parseDoc(html);
         // A full document — a static host that ignores the navigate
         // headers — is read as an envelope first: swap at the deepest
         // shared layer, outlets outside it as fills, so a whole-document
         // answer behaves exactly like the partial it should have been.
         // Any miss falls through to the whole-main swap below.
-        const docEnv = readDocEnvelope(fullDoc);
+        const docEnv = readDocEnvelope(pdoc);
         const docResolved = docEnv ? resolveFillTargets(docEnv.fills) : null;
         // A redirected answer never gets here: the leg above took it.
         if (docEnv && docResolved) {
@@ -1119,7 +1117,6 @@
           announceRoute(docEnv.title);
           if (parts) parts.pending = true;
           await swapCommit(myEpoch, prevPath, path, () => {
-            NS._adoptDictateTpl?.(fullDoc);
             applyEnvelope(docEnv.slot, docEnv.html, docResolved, docEnv.seed);
             _applied(docEnv.slot, docResolved);
             if (load) load.sweep();
@@ -1129,9 +1126,9 @@
           }, null);
           return;
         }
-        const nm = fullDoc.querySelector('main');
-        title = fullDoc.querySelector('title')?.textContent || document.title;
-        body = NS._docCarrier(fullDoc) + NS._docSeed(fullDoc) + (nm?.innerHTML ?? '');
+        const nm = pdoc.querySelector('main');
+        title = pdoc.querySelector('title')?.textContent || document.title;
+        body = NS._docCarrier(pdoc) + NS._docSeed(pdoc) + (nm?.innerHTML ?? '');
         swapKey = nm?.getAttribute('data-cui-layout-slot') || '';
       }
       const slot = swapKey ? findSlot(swapKey) : ((layouts.length === 0) ? _mainEl() : null);
@@ -1161,7 +1158,6 @@
       announceRoute(title);
       if (parts) parts.pending = true;
       await swapCommit(myEpoch, prevPath, path, () => {
-        if (fullDoc) NS._adoptDictateTpl?.(fullDoc);
         const root = swapAtSlot(slot, body);
         _applied(slot);
         if (load) load.sweep();

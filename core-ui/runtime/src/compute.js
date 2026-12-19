@@ -16,6 +16,7 @@
   const listeners = Object.create(null);
   let nextID = 0;
   const TIMEOUT_MS = 30000;
+  const MAX_TIMEOUT_MS = 2147483647;
 
   const entryFor = (name, kind) => {
     if (typeof name !== 'string' ||
@@ -104,13 +105,13 @@
 
   const resolveTimeout = (entry, opts) => {
     if (opts.timeoutMs !== undefined) {
-      if (typeof opts.timeoutMs !== 'number' || !Number.isFinite(opts.timeoutMs) || opts.timeoutMs < 0) {
-        throw new Error('compute task timeoutMs must be a non-negative finite number');
+      if (typeof opts.timeoutMs !== 'number' || !Number.isFinite(opts.timeoutMs) || opts.timeoutMs < 0 || opts.timeoutMs > MAX_TIMEOUT_MS) {
+        throw new Error('compute task timeoutMs must be a finite number between 0 and ' + MAX_TIMEOUT_MS);
       }
       return opts.timeoutMs;
     }
     if (typeof entry.timeoutMs === 'number' && Number.isFinite(entry.timeoutMs) && entry.timeoutMs >= 0) {
-      return entry.timeoutMs;
+      return Math.min(entry.timeoutMs, MAX_TIMEOUT_MS);
     }
     return TIMEOUT_MS;
   };

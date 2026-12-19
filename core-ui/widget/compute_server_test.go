@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -248,6 +250,8 @@ func assertComputeFSFile(t *testing.T, file, wantType string, wantCSP bool) {
 	}
 }
 
+var computeDirFSTestSeq atomic.Uint64
+
 func TestServeComputeFSConfinesDirFSAndRefreshesETag(t *testing.T) {
 	outside := t.TempDir()
 	secretPath := filepath.Join(outside, "secret.txt")
@@ -263,10 +267,7 @@ func TestServeComputeFSConfinesDirFSAndRefreshesETag(t *testing.T) {
 	cfgPath := filepath.Join(subDir, "config.json")
 	writeFileAt(t, cfgPath, `{"v":"aaa"}`, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 
-	name := "dirfs-" + strings.ToLower(strings.ReplaceAll(filepath.Base(root), ".", "_"))
-	if len(name) > 64 {
-		name = name[:64]
-	}
+	name := "dirfs-" + strconv.FormatUint(computeDirFSTestSeq.Add(1), 10)
 	subFS, err := fs.Sub(os.DirFS(root), "sub")
 	if err != nil {
 		t.Fatalf("fs.Sub: %v", err)
