@@ -1150,8 +1150,8 @@ func TestAddRefusesUnreadableExposure(t *testing.T) {
 			GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true})
 		})
 	})
-	if code != 1 || !strings.Contains(out, "Exposure.Reader") {
-		t.Fatalf("want exit 1 naming Exposure.Reader, got %d:\n%s", code, out)
+	if code != 1 || !strings.Contains(out, "Exposure.Reader") || !strings.Contains(out, "scratch") {
+		t.Fatalf("want exit 1 naming Exposure.Reader and offering scratch generation, got %d:\n%s", code, out)
 	}
 	if clitest.FileExists(dir, "entities/comments.go") {
 		t.Error("comments.go written after --add dropped an unreadable existing entity")
