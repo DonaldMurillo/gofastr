@@ -137,6 +137,14 @@ var stringsKeys = map[string]i18n.Phrase{
 	"DatePickerRange":     i18nui.HuiDatePickerRange,
 
 	"DatePickerMonthFailed": i18nui.HuiDatePickerFailed,
+
+	"ResizableHandle":       i18nui.HuiResizableHandle,
+	"ResizableHeightHandle": i18nui.HuiResizableHeightHandle,
+	"ResizableFull":         i18nui.HuiResizableFull,
+	"FullscreenOpen":        i18nui.HuiFullscreenOpen,
+	"FullscreenClose":       i18nui.HuiFullscreenClose,
+	"OverlayClose":          i18nui.HuiOverlayClose,
+	"OverlayDialog":         i18nui.HuiOverlayDialog,
 }
 
 type stringsFieldSpec struct {

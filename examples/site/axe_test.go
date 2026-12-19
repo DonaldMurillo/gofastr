@@ -63,6 +63,17 @@ func axeAllowlistFor(path string) map[string]string {
 	if axeIsComponentsPage(path) {
 		return axeComponentsAllowlist
 	}
+	if path == "/headless/rail" {
+		return map[string]string{
+			"landmark-complementary-is-top-level": "headless.Rail demo renders an inline <aside> preview inside <main>, same gallery construct as /components/steprail",
+		}
+	}
+	switch path {
+	case "/headless/carousel", "/headless/multiselect", "/headless/numberinput", "/headless/pagination", "/headless/taginput":
+		return map[string]string{
+			"target-size": "unstyled raw browser-default headless preview intentionally ships zero CSS (and framework/headless marks internal control wrappers data-cui-internal so app @scope cannot style them); the styled /components/* wrappers enforce 44px touch targets",
+		}
+	}
 	return nil
 }
 

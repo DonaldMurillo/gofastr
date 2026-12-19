@@ -718,6 +718,11 @@ func TestFormSectionLegendCarriesTheSheetHeadingClass(t *testing.T) {
 	if !strings.Contains(css, ".fui-form-section__heading {") {
 		t.Errorf("the sheet has no rule for the legend's class:\n%s", css)
 	}
+	for _, want := range []string{"display: flow-root;", "float: inline-start;", "clear: both;"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("formSectionCSS missing %q needed to un-notch <legend> in WebKit/iOS Safari:\n%s", want, css)
+		}
+	}
 }
 
 func TestStatusBadgeExtraAttrsOnRoot(t *testing.T) {

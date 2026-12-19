@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -486,6 +489,76 @@ func assertNoDeadHeadlessProps(t *testing.T) {
 			t.Errorf("%s: unexpected dead props symbol %q", bad.path, bad.absent)
 		}
 	}
+}
+
+func TestE2E_HeadlessLivePreviews(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	run := func(name string, w, h int64, actions ...chromedp.Action[chromedp.Void]) {
+		t.Run(name, func(t *testing.T) {
+			ctx := siteBrowserCtx(t)
+			all := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(w, h)}, actions...)
+			if err := chromedp.Do(ctx, all...); err != nil {
+				t.Fatalf("%s e2e: %v", name, err)
+			}
+		})
+	}
+
+	run("overlay-placements-and-handle", 390, 844,
+		chromedp.Navigate(base+"/headless/overlay"), pageReady(),
+		waitModule(`!!(window.__gofastr?.loadedModules?.['headless-overlay'] && window.__gofastr?.loadedModules?.['overlay'])`),
+		// End drawer docks on the right edge
+		chromedp.Click(chromedp.CSS(`#headless-demo-drawer [data-hui-overlay-trigger]`)),
+		waitFor(`(() => { const p = document.querySelector('#headless-demo-drawer [data-hui-overlay-panel]'); const d = document.querySelector('#headless-demo-drawer dialog'); return d?.open && p && Math.abs(p.getBoundingClientRect().right - window.innerWidth) <= 2; })()`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('#headless-demo-drawer dialog')?.open`),
+		// Bottom sheet docks at the bottom edge with a grabbable drag handle
+		chromedp.Click(chromedp.CSS(`#headless-demo-sheet [data-hui-overlay-trigger]`)),
+		waitFor(`(() => { const p = document.querySelector('#headless-demo-sheet [data-hui-overlay-panel]'); const h = document.querySelector('#headless-demo-sheet [data-cui-drag-handle]'); const d = document.querySelector('#headless-demo-sheet dialog'); return d?.open && p && Math.abs(p.getBoundingClientRect().bottom - window.innerHeight) <= 2 && h && h.getBoundingClientRect().height >= 20; })()`),
+		chromedp.Click(chromedp.CSS(`#headless-demo-sheet [data-hui-overlay-close]`)),
+		waitFor(`!document.querySelector('#headless-demo-sheet dialog')?.open`),
+		// Center modal opens centered
+		chromedp.Click(chromedp.CSS(`#headless-demo-modal [data-hui-overlay-trigger]`)),
+		waitFor(`(() => { const p = document.querySelector('#headless-demo-modal [data-hui-overlay-panel]'); const d = document.querySelector('#headless-demo-modal dialog'); if (!d?.open || !p) return false; const r = p.getBoundingClientRect(); return r.top > 40 && r.bottom < window.innerHeight - 40; })()`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('#headless-demo-modal dialog')?.open`),
+	)
+
+	run("tabs-switch", 1280, 900,
+		chromedp.Navigate(base+"/headless/tabs"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-tabs']`),
+		chromedp.Click(chromedp.CSS(`#preview [role="tab"]:nth-of-type(2)`)),
+		waitFor(`document.querySelector('#preview [role="tab"]:nth-of-type(2)')?.getAttribute('aria-selected') === 'true' && !document.querySelector('#preview [role="tabpanel"]:nth-of-type(2)')?.hidden`),
+	)
+
+	run("resizable-preset", 1280, 900,
+		chromedp.Navigate(base+"/headless/resizable"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-resizable']`),
+		chromedp.Click(chromedp.CSS(`#headless-demo-resizable [data-hui-resizable-preset="320"]`)),
+		waitFor(`(() => { const p = document.querySelector('#headless-demo-resizable [data-hui-resizable-pane]'); return p && Math.abs(p.getBoundingClientRect().width - 320) <= 4; })()`),
+	)
+
+	run("panehost-open-swap-close", 1280, 900,
+		chromedp.Navigate(base+"/headless/panehost"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-panehost']`),
+		chromedp.Click(chromedp.CSS(`#headless-demo-panehost [data-hui-pane-open-control="secondary"]`)),
+		waitFor(`!document.querySelector('#headless-demo-panehost [data-hui-pane="secondary"]')?.hidden`),
+		chromedp.Click(chromedp.CSS(`#headless-demo-panehost [data-hui-pane-swap="tertiary"]`)),
+		waitFor(`document.querySelector('#headless-demo-panehost [data-hui-pane="secondary"]')?.hidden && !document.querySelector('#headless-demo-panehost [data-hui-pane="tertiary"]')?.hidden`),
+		chromedp.Click(chromedp.CSS(`#headless-demo-panehost [data-hui-pane="tertiary"] [data-hui-pane-close]`)),
+		waitFor(`document.querySelector('#headless-demo-panehost [data-hui-pane="tertiary"]')?.hidden`),
+	)
+
+	run("fullscreen-open-close", 1280, 900,
+		chromedp.Navigate(base+"/headless/fullscreen"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-fullscreen']`),
+		chromedp.Click(chromedp.CSS(`#headless-demo-fullscreen [data-hui-fullscreen-trigger]`)),
+		waitFor(`document.querySelector('#headless-demo-fullscreen [data-hui-fullscreen-dialog]')?.open === true`),
+		chromedp.Click(chromedp.CSS(`#headless-demo-fullscreen [data-hui-fullscreen-close]`)),
+		waitFor(`document.querySelector('#headless-demo-fullscreen [data-hui-fullscreen-dialog]')?.open === false`),
+	)
 }
 
 func TestHeadlessPagesLinkALiveThemeDemo(t *testing.T) {

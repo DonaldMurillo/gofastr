@@ -38,3 +38,14 @@ func TestDrawerBarSteps(t *testing.T) {
 		t.Errorf("a bar with no neighbours drew step controls:\n%s", none)
 	}
 }
+
+func TestDrawerBarOpenPageUsesExternalLinkIcon(t *testing.T) {
+	out := string(DrawerBar(DrawerBarConfig{Path: "/r/1", PageURL: "/r/1"}))
+	if !strings.Contains(out, `data-cui-intercept-page=""`) {
+		t.Fatalf("missing data-cui-intercept-page:\n%s", out)
+	}
+	wantSVG := string(Icon("external-link", IconConfig{}))
+	if !strings.Contains(out, `M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6`) {
+		t.Errorf("DrawerBar PageURL should use external-link icon (not maximize), want path from %s in:\n%s", wantSVG, out)
+	}
+}

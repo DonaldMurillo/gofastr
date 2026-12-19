@@ -131,3 +131,21 @@ func TestContainerExtraAttrsCannotOverrideOwned(t *testing.T) {
 		t.Errorf("owned attr overridden by ExtraAttrs:\n%s", root)
 	}
 }
+
+func TestContainerQueryOptIn(t *testing.T) {
+	if h := string(Container(ContainerConfig{})); strings.Contains(h, "fui-container--query") {
+		t.Errorf("default Container must not opt into container queries:\n%s", h)
+	}
+	h := string(Container(ContainerConfig{Width: ContainerNarrow, Query: true, Class: "card-slot"}, render.Text("x")))
+	if !strings.Contains(h, "fui-container--query card-slot") {
+		t.Errorf("Query: true should emit .fui-container--query before caller Class:\n%s", h)
+	}
+	nodeHTML := string(render.Render(ContainerNode(ContainerConfig{Width: ContainerNarrow, Query: true, Class: "card-slot"}, render.Text("x"))))
+	if nodeHTML != h {
+		t.Errorf("ContainerNode mismatch with Container:\nnode: %s\nhtml: %s", nodeHTML, h)
+	}
+	css := containerCSS(style.DefaultTheme())
+	if !strings.Contains(css, `.fui-container--query { container-type: inline-size; }`) {
+		t.Errorf("containerCSS missing container-type: inline-size rule for .fui-container--query")
+	}
+}

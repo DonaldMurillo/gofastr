@@ -43,6 +43,57 @@ func TestFilterChipPostSwapsRegion(t *testing.T) {
 	}
 }
 
+func TestFeedbackGuideQueryFilteringAndHighlight(t *testing.T) {
+	sliceRegion := func(page, startMark, endMark string) string {
+		i := strings.Index(page, startMark)
+		if i < 0 {
+			return ""
+		}
+		rest := page[i:]
+		if j := strings.Index(rest, endMark); j >= 0 {
+			return rest[:j+len(endMark)]
+		}
+		return rest
+	}
+
+	entryMina := body(t, "/components/entrylist?author=mina")
+	entryMinaList := sliceRegion(entryMina, `id="guide-entry-list-ranked"`, "</ol>")
+	if !strings.Contains(entryMina, "Active query filter: author=mina") ||
+		!strings.Contains(entryMinaList, `id="guide-entry-11"`) ||
+		strings.Contains(entryMinaList, `id="guide-entry-12"`) ||
+		strings.Contains(entryMinaList, `id="guide-entry-13"`) {
+		t.Errorf("/components/entrylist?author=mina did not filter list: %s", entryMinaList)
+	}
+
+	entryAudit := body(t, "/components/entrylist?topic=audit")
+	entryAuditList := sliceRegion(entryAudit, `id="guide-entry-list-ranked"`, "</ol>")
+	if !strings.Contains(entryAudit, "Active query filter: topic=audit") ||
+		!strings.Contains(entryAuditList, `id="guide-entry-13"`) ||
+		strings.Contains(entryAuditList, `id="guide-entry-11"`) ||
+		strings.Contains(entryAuditList, `id="guide-entry-12"`) {
+		t.Errorf("/components/entrylist?topic=audit did not filter list: %s", entryAuditList)
+	}
+
+	tlMina := body(t, "/components/timeline?actor=mina")
+	tlList := sliceRegion(tlMina, `id="guide-timeline-deploy"`, "</ol>")
+	if !strings.Contains(tlMina, "Filtering events by actor: mina") ||
+		!strings.Contains(tlList, "Mina Chen") ||
+		strings.Contains(tlList, "Production rollout completed") ||
+		strings.Contains(tlList, "Canary paused for inspection") ||
+		strings.Contains(tlList, "Prior attempt aborted") {
+		t.Errorf("/components/timeline?actor=mina did not filter events: %s", tlList)
+	}
+
+	ctDevon := body(t, "/components/commentthread?user=devon")
+	ct1 := sliceRegion(ctDevon, `id="guide-comment-1"`, "</article>")
+	ct2 := sliceRegion(ctDevon, `id="guide-comment-2"`, "</article>")
+	if !strings.Contains(ctDevon, "Viewing participant: @devon") ||
+		!strings.Contains(ct2, "Selected") ||
+		strings.Contains(ct1, "Selected") {
+		t.Errorf("/components/commentthread?user=devon did not highlight only devon: ct1=%s ct2=%s", ct1, ct2)
+	}
+}
+
 func TestE2E_FilterGuides(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: -short")

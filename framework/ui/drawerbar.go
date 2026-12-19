@@ -80,7 +80,7 @@ func DrawerBar(cfg DrawerBarConfig) render.HTML {
 		kids = append(kids, LinkButton(LinkButtonConfig{
 			Label:      i18nui.DrawerOpenPage.Text(ctx),
 			Href:       cfg.PageURL,
-			Icon:       "maximize",
+			Icon:       "external-link",
 			IconOnly:   true,
 			Variant:    ButtonGhost,
 			Size:       ButtonSizeSmall,
@@ -112,7 +112,7 @@ var drawerBarStyle = registry.RegisterStyle("ui-drawer-bar", drawerBarCSS)
 func drawerBarCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-drawer-bar"] {
   position: sticky;
-  inset-block-start: calc(-1 * var(--cui-intercept-pad, 0px));
+  inset-block-start: calc(-1 * var(--cui-intercept-pad, 0px) + var(--cui-intercept-handle-h, 0px));
   z-index: 1;
   display: flex;
   align-items: center;
@@ -123,8 +123,8 @@ func drawerBarCSS(_ style.Theme) string {
   background: var(--color-surface, #fff);
 }
 [data-cui-comp="ui-drawer-bar"] .fui-drawer-bar__path {
-  flex: 1 1 auto;
-  min-inline-size: 0;
+  flex: 1 1 0;
+  min-inline-size: var(--ui-drawer-bar-path-min-width, 3rem);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -133,6 +133,16 @@ func drawerBarCSS(_ style.Theme) string {
   color: var(--color-text-muted, #52525b);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-xs, 0.75rem);
+}
+@media (pointer: coarse) {
+  [data-cui-comp="ui-drawer-bar"] {
+    flex-wrap: wrap;
+  }
+  :where([data-cui-comp="ui-drawer-bar"]) .fui-button--small,
+  :where([data-cui-comp="ui-drawer-bar"]) .fui-copy-btn {
+    min-block-size: var(--spacing-touch-target, 44px);
+    min-inline-size: var(--spacing-touch-target, 44px);
+  }
 }
 `
 }

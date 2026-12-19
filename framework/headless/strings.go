@@ -250,6 +250,21 @@ type Strings struct {
 	// DatePickerMonthFailed is said when the month could not be loaded.
 	DatePickerMonthFailed string
 
+	// ResizableHandle names a horizontal Resizable container's drag separator handle.
+	ResizableHandle string
+	// ResizableHeightHandle names a vertical Resizable container's drag separator handle.
+	ResizableHeightHandle string
+	// ResizableFull labels a preset button that resets a Resizable container to full/default size.
+	ResizableFull string
+	// FullscreenOpen labels the button that promotes a Fullscreen panel to a top-layer dialog.
+	FullscreenOpen string
+	// FullscreenClose labels the button that exits a Fullscreen panel back inline.
+	FullscreenClose string
+	// OverlayClose labels the close control of an Overlay dialog, drawer, or sheet.
+	OverlayClose string
+	// OverlayDialog is the fallback accessible name of an untitled Overlay dialog.
+	OverlayDialog string
+
 	ctx context.Context
 }
 
@@ -410,6 +425,13 @@ var defaultStrings = Strings{
 	DatePickerMonthFailed: "The month could not be loaded.",
 	OneTimeCodeGroup:      "Authentication code",
 	OneTimeCodeDigit:      "Digit {{n}} of {{total}}",
+	ResizableHandle:       "Resize width",
+	ResizableHeightHandle: "Resize height",
+	ResizableFull:         "Full",
+	FullscreenOpen:        "Open fullscreen",
+	FullscreenClose:       "Exit fullscreen",
+	OverlayClose:          "Close",
+	OverlayDialog:         "Dialog",
 }
 
 // DefaultStrings returns a fresh copy of the English defaults.

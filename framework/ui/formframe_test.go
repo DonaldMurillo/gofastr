@@ -199,7 +199,8 @@ func TestFormFrameSidePanelSticksBesideFields(t *testing.T) {
 	if !strings.Contains(inside, "position: sticky") || strings.Contains(before, "position: sticky") {
 		t.Errorf("the panel sticks outside the side-by-side posture:\n%s", css)
 	}
-	if !strings.Contains(css, "max-inline-size: var(--ui-form-frame-main-max, 45rem)") {
-		t.Errorf("the main column holds no readable measure:\n%s", css)
+	if !strings.Contains(inside, "max-inline-size: var(--ui-form-frame-main-max, 45rem)") ||
+		strings.Contains(before, "max-inline-size: var(--ui-form-frame-main-max, 45rem)") {
+		t.Errorf("the main column measure cap must live inside @container so stacked Main and Side match widths between 45rem and 48rem:\n%s", css)
 	}
 }

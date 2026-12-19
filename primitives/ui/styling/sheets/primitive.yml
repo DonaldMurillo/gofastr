@@ -6,6 +6,7 @@ code:
   - core-ui/style/registry.go
   - core-ui/style/classes.go
   - core-ui/style/extract.go
+  - core-ui/style/overlay.go
 docs:
   - framework/docs/content/ui-new-components.md
   - core-ui/ARCHITECTURE.md

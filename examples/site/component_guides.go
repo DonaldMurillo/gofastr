@@ -26,12 +26,14 @@ type componentGuide struct {
 }
 
 type componentExample struct {
-	ID          string
-	Title       string
-	Description string
-	Demo        func() render.HTML
-	RenderCtx   func(context.Context) render.HTML
-	Source      []string
-	Setup       []string
-	SetupLink   ui.LinkConfig
+	ID               string
+	Title            string
+	Description      string
+	Demo             func() render.HTML
+	RenderCtx        func(context.Context) render.HTML
+	Fullscreen       bool
+	FullscreenPadded bool
+	Source           []string
+	Setup            []string
+	SetupLink        ui.LinkConfig
 }

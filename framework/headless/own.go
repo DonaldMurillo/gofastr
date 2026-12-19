@@ -55,6 +55,15 @@ func internalIf(on bool, own html.Attrs) html.Attrs {
 	return own
 }
 
+func allOwn(hs ...render.HTML) bool {
+	for _, h := range hs {
+		if h != "" && !ownedSlot(h) {
+			return false
+		}
+	}
+	return true
+}
+
 type topTag struct {
 	end    int
 	marked bool
