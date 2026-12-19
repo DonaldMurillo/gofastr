@@ -3,7 +3,7 @@ summary: The declared runtime fragment set (kernel, signals, nav, widgets-boot, 
 code:
   - core-ui/runtime/fragments.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 on_change:
   - A new data-cui-* attribute in frag/*.js or src/*.js gets an owner in fragmentAttrs or moduleAttrs, the fragment or module whose code runs its handler.
 invariants:

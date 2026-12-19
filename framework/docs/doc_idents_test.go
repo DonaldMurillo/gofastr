@@ -375,7 +375,6 @@ var identAllowed = map[string]string{
 	"perf-results:Config.Public": "a past fixture's config, recorded as it was",
 
 	// Repo markdown, keyed by its repo-relative path.
-	"core-ui/ARCHITECTURE.md:Style.Scope":               "Style is the generated owned-style sheet var (*ownstyle.Sheet)",
 	".claude/skills/gofastr-docs/SKILL.md:schema.Money": "a hypothetical new field type in an example",
 	"battery/email/agents.md:client.SendMail":           "a host's mail client value, not this repo's client package",
 }

@@ -82,11 +82,6 @@ func builtinContains(args []any) (any, error) {
 	return nil, fmt.Errorf("contains: %w", ErrType)
 }
 
-// stringPairBuiltin builds a two-string-argument builtin that applies
-// pred after arity and type checks, prefixing errors with name. It
-// replaces the former builtinStartsWith and builtinEndsWith, whose
-// bodies were identical except for the name prefix and the strings
-// predicate.
 func stringPairBuiltin(name string, pred func(a, b string) bool) func(args []any) (any, error) {
 	return func(args []any) (any, error) {
 		if len(args) != 2 {
@@ -111,12 +106,6 @@ func builtinAbs(args []any) (any, error) {
 	case int64:
 		if v < 0 {
 			if v == math.MinInt64 {
-				// |MinInt64| is MaxInt64+1, which does not fit; -v
-				// wraps back to MinInt64 and abs would return a
-				// negative. Saturate: the magnitude is honest to the
-				// representable range and errs away from every
-				// threshold guard that consumes abs() (abs(x) < N
-				// fails closed on the saturated value).
 				return int64(math.MaxInt64), nil
 			}
 			return -v, nil
@@ -145,7 +134,6 @@ func builtinMax(args []any) (any, error) {
 	return foldNumeric(args, false)
 }
 
-// foldNumeric compares integer operands without rounding them through float64.
 func foldNumeric(args []any, minimum bool) (any, error) {
 	bestInt, bestFloat, ok := numerics(args[0])
 	if !ok {

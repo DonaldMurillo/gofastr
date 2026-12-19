@@ -1,0 +1,68 @@
+primitive: kiln.protocol
+summary: Canonical agent tool surface, JSON-Schema descriptors, optimistic page patching, plan gating, and shared strict argument dispatch for Kiln transports.
+code:
+  - kiln/protocol/
+  - kiln/internal/toolargs/
+invariants:
+  - id: toolargs-dispatch-matches-descriptors-and-decodes-strictly
+    rule: toolargs.Call covers the exact tool set advertised by protocol.List and decodes arguments via handler.UnmarshalStrict and jsonexact.Settle so duplicate/case-folded keys fail and integers past 2^53 stay exact.
+    enforced_by:
+      - test: kiln/internal/toolargs.TestCallTableMatchesDescriptors
+      - test: kiln/internal/toolargs.TestCallUnknownTool
+      - test: kiln/internal/toolargs.TestCallDecodeFailureSkipsTool
+      - test: kiln/agent.TestDispatchRejectsCaseFoldedArgs
+      - test: kiln/agent.TestDispatchKeepsBigIntegers
+  - id: world-get-reads-redacted-isolated-snapshots
+    rule: WorldGet reads under Live.ReadSession, redacts credentials on whole-world reads, clones maps/slices/entities/plans that escape the read lock, and rejects unknown paths.
+    enforced_by:
+      - test: kiln/protocol.TestKilnToolsConcurrentUse
+      - test: kiln/protocol.TestPlansReadIsASnapshot
+      - test: kiln/protocol.TestWorldGetSelectorsFailClosed
+      - test: kiln/chat.TestWorldGetRedactsSecrets
+  - id: destructive-tools-require-approved-plan
+    rule: UpdateEntity, DeleteEntity, DeleteField, DeletePage, DeleteHook, and DeleteRoute block with kind needs_plan unless an approved, unrejected, unspent plan lists the exact target.
+    enforced_by:
+      - test: kiln/protocol.TestDeleteEntityRequiresApprovedPlan
+      - test: kiln/protocol.TestDeleteEntityWrongTargetBlocked
+      - test: kiln/protocol.TestUpdateEntityPlanGate
+      - test: kiln/protocol.TestRejectPlanBlocksApproval
+  - id: page-edits-mint-ids-version-gen-and-surface-conflicts
+    rule: AddPage validates paths, actions, trees, and CRUD collisions, assigns element IDs, Version 1, and fresh Gen; UpdatePageElement enforces IfMatch, preserves target _id on replace_subtree, and maps PageConflictError and ErrAppConfigChanged to kind conflict.
+    enforced_by:
+      - test: kiln/protocol.TestAddPage_AssignsIDsAndVersionOne
+      - test: kiln/protocol.TestAddPageMintsGeneration
+      - test: kiln/protocol.TestUpdatePageElement_ReplaceSubtree_PreservesID
+      - test: kiln/protocol.TestUpdatePageElement_IfMatch_Mismatch
+      - test: kiln/protocol.TestConcurrentPatchesKeepEdits
+      - test: kiln/protocol.TestStalePatchAnswersConflict
+      - test: kiln/protocol.TestStaleThemeAnswersConflict
+  - id: internal-failures-hide-operator-details
+    rule: internalFailure logs error details server-side and returns the generic "internal error" message with kind internal so SQL, filesystem, and rebuild errors never leak into tool results.
+    enforced_by:
+      - test: kiln/chat.TestKilnToolErrGeneric
+  - id: undo-and-reset-serialize-with-apply
+    rule: ResetSession delegates truncation and reload to Live.TruncateAndReload(0) before notifying session_reset, and Undo delegates to Live.UndoLast so concurrent Apply calls cannot race truncation.
+    enforced_by:
+      - test: kiln/protocol.TestResetSessionSerializesApply
+      - test: kiln/protocol.TestUndoSerializesApply
+  - id: add-seed-validates-entity-and-fields-at-ingestion
+    rule: AddSeed refuses unknown entities and undeclared row columns (other than id) with kind validation before calling Live.Apply.
+    enforced_by:
+      - test: kiln/live.TestSeedUnknownColumnIsValidation
+      - test: kiln/protocol.TestLiveEditGapsAnswerValidation
+decisions:
+  - id: preserve-element-id-on-replace-subtree
+    date: 2026-12-19
+    status: accepted
+    decision: replace_subtree preserves the replaced target element's existing _id rather than minting a fresh ID.
+    rejected:
+      - option: Assign a new _id to the replacement root node.
+        why: Breaks subsequent staged patches that refer to the same logical slot by _id.
+    upholds: [page-edits-mint-ids-version-gen-and-surface-conflicts]
+  - id: chat-acp-session-tag-is-in-process-only
+    date: 2026-12-19
+    status: accepted
+    decision: ChatArgs.ACPSession carries json:"-" so only kiln/acp sets it in process and no external transport can file chat entries into another ACP session's replay.
+    rejected:
+      - option: Accept acp_session in the JSON payload of the chat tool.
+        why: Allowed any HTTP or MCP caller to inject messages into an arbitrary ACP session replay.

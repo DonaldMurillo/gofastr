@@ -774,12 +774,12 @@ func (g *appSpecGeneration) prepareAddition() {
 func (g *appSpecGeneration) refuseLegacyLayout() {
 	legacy, lerr := readLegacyRegisterUnder(g.writeRoot)
 	if lerr == nil && len(legacy) > 0 {
-		lerr = fmt.Errorf("entities/ uses the pre-0.15 aggregated layout, which --add cannot extend. Add the new pieces directly to the owned Go code, or generate only the new pieces into a scratch directory and copy the needed Go declarations and registration calls")
+		lerr = fmt.Errorf("entities/ uses the pre-0.15 aggregated layout, which --add cannot extend. Add the new pieces directly to the owned Go code, or generate the new pieces, with the existing entities they reference, into a scratch directory and copy only the new Go declarations and registration calls")
 		failGenerate(g.options.json, lerr)
 		cli.OsExit(1)
 	}
 	if packHasAggregatedScreens(g.writeRoot) {
-		serr := fmt.Errorf("screens use the pre-per-screen aggregated layout (screens.go), which --add cannot extend. Add the new pieces directly to the owned Go code, or generate only the new pieces into a scratch directory and copy the needed Go declarations and registration calls")
+		serr := fmt.Errorf("screens use the pre-per-screen aggregated layout (screens.go), which --add cannot extend. Add the new pieces directly to the owned Go code, or generate the new pieces, with the existing entities they reference, into a scratch directory and copy only the new Go declarations and registration calls")
 		if !fileExistsUnder(g.writeRoot, "app.go") {
 			serr = fmt.Errorf("this project uses the `gofastr init` layout (screens.go, main.go, entities/entities.go), which --add and `generate entity|screen` cannot extend; they extend apps made by `gofastr generate app <spec.yml>`. Add an entity with another app.Entity call in entities/entities.go's RegisterAll, and a screen with a type in screens.go plus a site.Register call in main.go")
 		}
@@ -791,7 +791,7 @@ func (g *appSpecGeneration) refuseLegacyLayout() {
 func (g *appSpecGeneration) mergeProjectEntities() []framework.EntityDeclaration {
 	recovered, err := PackReadEntities(g.writeRoot)
 	if err != nil {
-		failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", err))
+		failGenerate(g.options.json, fmt.Errorf("--add cannot read an existing entity back from entities/ (%v), and extending the project without it would drop it. Fix that declaration, or generate the new pieces, with the existing entities they reference, into a scratch directory and copy only the new Go declarations and registration calls", err))
 		cli.OsExit(1)
 	}
 	have := make(map[string]bool, len(recovered))
@@ -825,7 +825,7 @@ func (g *appSpecGeneration) refuseScreenCollisions() {
 		file, declared, dropped := addScreenTarget(g.writeRoot, s)
 		shape := appspec.RouteShape(appSpecScreenPattern(g.bp, s))
 		if dropped && !taken[shape] {
-			cerr := fmt.Errorf("screen %q would be written to %s, which the project already has and which does not hold it. --add writes only new files and never edits one, so the screen would be left out. Write the screen into %s by hand (a type, a mount func and its line in init), or generate the fragment into a scratch directory and copy the needed Go declarations and registration calls", s.Name, file, file)
+			cerr := fmt.Errorf("screen %q would be written to %s, which the project already has and which does not hold it. --add writes only new files and never edits one, so the screen would be left out. Write the screen into %s by hand (a type, a mount func and its line in init), or generate the fragment, with the entities it references, into a scratch directory and copy only the new Go declarations and registration calls", s.Name, file, file)
 			failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", cerr))
 			cli.OsExit(1)
 		}

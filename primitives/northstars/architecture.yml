@@ -29,6 +29,13 @@ invariants:
     rule: Every primitive in the registry is covered by at least one north star under primitives/northstars/, so no package or work area sits outside the top-level design rules.
     enforced_by:
       - test: internal/primitives.TestEveryPrimitiveHasANorthStar
+  - id: strict-layering-boundaries
+    rule: Framework subpackages never back-import the framework root facade, framework/uihost and framework/contracts never link framework/ui, and core-ui never imports framework.
+    enforced_by:
+      - test: framework.TestFrameworkPkgsDontImportRoot
+      - test: framework.TestUIHostDoesNotLinkFrameworkUI
+      - test: framework.TestCoreUIDoesNotImportFramework
+      - test: framework.TestContractsDoesNotLinkUIStack
 decisions:
   - id: rules-live-in-primitives-not-prose
     date: 2026-12-09
@@ -80,3 +87,20 @@ decisions:
         why: Waiting twins drift immediately and flag-steered helpers create the wrong abstraction.
     revisit_if: A language or build constraint requires a third twin state beyond merged and apart.
     upholds: [tools.primitives.registry/no-twin-waits-to-be-merged, tools.dupl/only-listed-groups-pass]
+  - id: facade-and-cycle-breaking-interfaces
+    date: 2026-12-19
+    status: accepted
+    decision: The root framework package stays the permanent public facade (reexports_*.go) plus *App-bound spine files, while subpackages break cycles through low-level interfaces (entity.Registry, db.Executor, db.Beginner, db.CommitQueue) and never back-import framework root.
+    rejected:
+      - option: Delete the root facade re-exports or back-import framework root from subpackages.
+        why: Dropping framework.X breaks every external consumer and generated app, while back-imports create import cycles and defeat subpackage isolation.
+    revisit_if: A major version removes root facade spellings in favor of direct subpackage imports only.
+    upholds: [strict-layering-boundaries, app.reexports/wrappers-delegate]
+  - id: scream-on-ineffective-config
+    date: 2026-12-19
+    status: accepted
+    decision: Configuration or input the framework accepts but cannot act on returns an error or logs a loud slog.Warn naming the exact ineffective setting (with a nearest-match suggestion where one exists), never silently no-ops or swallows errors into defaults.
+    rejected:
+      - option: Silently ignore unrecognized options, dead grants, or best-effort fallbacks.
+        why: Silent no-ops hide misconfiguration until production failures and cost repeated debugging sessions.
+    revisit_if: A specific option explicitly documents and tests a silent-ignore compatibility contract.

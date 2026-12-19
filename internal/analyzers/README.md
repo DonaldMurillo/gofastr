@@ -175,9 +175,7 @@ The docs have gates of their own, in `framework/docs`:
   Go comments, that neither the repo nor the standard library declares. A sentence saying the name is
   gone is skipped, and a deliberate exception goes in `identAllowed` with
   its reason.
-- `TestRuntimeContractCoversArchitectureAttrs` and
-  `TestRuntimeContractAttrsExistUpstream` keep the `data-*` attribute
-  tables in `core-ui/ARCHITECTURE.md` and
-  `framework/docs/content/runtime-contract.md` the same, matching whole
-  attribute names. `TestAttrRowsSpellDoubleBraceFills` refuses a `{x}`
-  or `%s` fill token in those rows, where the runtime fills `{{x}}`.
+- `TestAttrRowsSpellDoubleBraceFills` refuses a `{x}` or `%s` fill token
+  in the `data-*` attribute tables of
+  `framework/docs/content/runtime-contract.md`, where the runtime fills
+  `{{x}}`.

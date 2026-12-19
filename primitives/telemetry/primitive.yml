@@ -31,7 +31,19 @@ invariants:
     rule: Telemetry registers its shutdown hook via App.OnStopFirst and coordinates with battery/log so its log sink stays open until all ordinary OnStop teardown hooks finish and battery/log writes app.stop, in either plugin registration order.
     enforced_by:
       - test: battery/telemetry.TestLogSinkStaysOpenForOtherStopHooks
+  - id: standalone-page-not-pinned-to-bottom
+    rule: "Standalone telemetry screens without a header and footer omit ui.Stack{Screen: true} so a short page starts at the top instead of pinning its lone container to the bottom of the viewport."
+    enforced_by:
+      - test: battery/telemetry/telemetryui.TestStandalonePageIsNotPinnedToTheBottom
 decisions:
+  - id: eighty-percent-value-at-ten-percent-weight
+    date: 2026-11-13
+    status: accepted
+    decision: Telemetry runs inside the app process on capped day files sized for a 1 vCPU, 1 GB machine with no external database or extra module dependency, preferring filters on existing screens, budgeted scans, and good defaults over extra processes or modes.
+    rejected:
+      - option: Require a sidecar agent, external time-series database, or heavy observability SDK.
+        why: Small teams want ~80% of Datadog/Sentry value at ~10% of the code and hardware weight, without operating a second process or database.
+    revisit_if: A concrete operator question requires retention, query latency, or multi-node aggregation that capped local day files cannot answer.
   - id: battery-aliases-internal-alert-kinds
     date: 2026-11-19
     status: accepted

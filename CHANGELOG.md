@@ -57,7 +57,10 @@ few lines, and link the PR or the docs page for the rest.
   rows in one grouped query and never counts a row the caller cannot read.
   A Reader reads an entity with CRUD off, directly or through a relation,
   only when that entity sets `Exposure.Reader` (`exposure.reader` in
-  `gofastr.yml`); without it every method refuses. `App.Reader` refuses an entity whose routes mount through
+  `gofastr.yml`); without it every method refuses. A caller with an API
+  token or embed grant reads only entities its scopes grant `<table>:read`,
+  and every Reader refusal, an include or nested filter's too, wraps
+  `crud.ErrForbidden`. `App.Reader` refuses an entity whose routes mount through
   `App.GroupEntity`.
   See [Scoped reads](framework/docs/content/hooks-and-transactions.md#scoped-reads-appreader).
 - A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off; `App.StatementCache()` reads its counters and resets it after your own DDL. Each App owns its cache. See [Statement cache](framework/docs/content/statement-cache.md).
@@ -85,7 +88,7 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
-- **`gofastr generate app --add` refuses when it cannot read an existing entity's `Exposure` flags as the literal `true` or `false`**, instead of treating the project as empty and writing as if those entities were never there.
+- **`gofastr generate app --add` and `gofastr generate entity` refuse a project whose existing entities cannot be read back**, instead of treating the project as empty and writing as if those entities were never there. That covers an `Exposure` flag that is not the literal `true` or `false`, and a field key the app spec cannot hold, such as `WireName`. The error names the key and points to scratch generation.
 - **`gofastr pack` and `--add` refuse an entity's `Exposure` written in a form they cannot read in full**, instead of reading it as unset. `CRUD: &off` or an `Exposure: headless()` helper came back with CRUD routes on, and an `Access` permission or `ReadScope` filter held in a variable or constant came back with no rule. So did a positional literal, a method call on a literal, and an entity config held in a variable. The error names the entity and the key; write the value inline (`CRUD: boolPtr(false)` or `new(false)`, string literals, named fields) or generate in a scratch directory. The client, SDK, CLI and endpoint generators never use `Exposure` and read past it, so a build does not fail on it.
 - `ContentRow.Dense` now tightens controls in a served app. Its root rule sits in the kit cascade layer, where the theme's unlayered root tokens outranked it, so a dense row kept 44px controls on a mouse. The rule's values are now important.
 - An open `ui.Menu` fills its trigger the way an open `ui.Dropdown` does, so a table's row menus show which row's menu is open.

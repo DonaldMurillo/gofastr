@@ -4,7 +4,7 @@ code:
   - core-ui/widget/*.go
 docs:
   - framework/docs/content/widgets.md
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 on_change:
   - A signal source takes no context, so its value is the same for every caller; a widget that needs per-user data sets RequireAuthenticated and reads it in a context-aware slot, never in a signal.
 invariants:
@@ -74,6 +74,9 @@ invariants:
       - test: core-ui/widget.TestMountRegistersEachRPCMethod
       - test: core-ui/widget.TestPrefixedMountPublishesItsURLs
       - test: core-ui/widget.TestMountTwicePanics
+  - id: ephemeral-surfaces-never-deep-link
+    rule: Modals and drawers may deep-link through URL query params, while ephemeral surfaces such as toasts and dropdowns never encode open state in the URL (no ?toast= URLs).
+    judge: Does this change add URL query-param deep-linking (such as ?toast= or dropdown state in the URL) to an ephemeral surface like a toast or dropdown?
 decisions:
   - id: session-is-not-authentication
     date: 2026-11-20
