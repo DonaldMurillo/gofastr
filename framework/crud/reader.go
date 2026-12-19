@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 )
 
@@ -28,7 +29,23 @@ func (ch *CrudHandler) Reader(ctx context.Context) *Reader {
 	return &Reader{ch: ch, ctx: context.WithValue(WithReadHooks(ctx), scopedReaderKey{}, true)}
 }
 
+// shut refuses every read before its query when the entity's CRUD routes
+// are off and it does not set Exposure.Reader, or when a scope-restricted
+// caller (an API token, an embed grant) does not hold <table>:read.
+func (r *Reader) shut(op string) error {
+	if r.ch.readerShut() {
+		return fmt.Errorf("%s %s: CRUD routes are off and Exposure.Reader is not set: %w", op, r.ch.Entity.GetName(), ErrForbidden)
+	}
+	if scope := access.Permission(r.ch.Entity.GetTable() + ":read"); !access.ScopeAllows(r.ctx, scope) {
+		return fmt.Errorf("%s %s: the caller's scopes do not grant %s: %w", op, r.ch.Entity.GetName(), scope, ErrForbidden)
+	}
+	return nil
+}
+
 func (r *Reader) listGate(op string) error {
+	if err := r.shut(op); err != nil {
+		return err
+	}
 	if r.ch.scopeGate(r.ctx, opRead, "") != nil {
 		return fmt.Errorf("%s %s: %w", op, r.ch.Entity.GetName(), ErrForbidden)
 	}
@@ -37,6 +54,9 @@ func (r *Reader) listGate(op string) error {
 
 // Get returns record id with includes as GET /<entity>/{id} returns it.
 func (r *Reader) Get(id string, includes ...string) (map[string]any, error) {
+	if err := r.shut("Get"); err != nil {
+		return nil, err
+	}
 	if r.ch.scopeGate(r.ctx, opRead, id) != nil {
 		return nil, errNotFound
 	}
@@ -102,6 +122,9 @@ func (r *Reader) Exists(opts ListOptions) (bool, error) {
 
 // ProjectEvent returns a lifecycle event of this entity as Get would show it.
 func (r *Reader) ProjectEvent(ev event.Event) (event.Event, bool) {
+	if r.shut("ProjectEvent") != nil {
+		return ev, false
+	}
 	switch ev.Type {
 	case event.EntityCreated, event.EntityUpdated, event.EntityDeleted:
 	default:

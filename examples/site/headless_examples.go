@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -767,6 +769,48 @@ func headlessRepeaterExample(rows []headless.RepeaterItem) render.HTML {
 	}, classes)
 }
 
+func headlessRepeaterCustomPlacementExample(values []string) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-repeater",
+		headless.PartRepeaterItems:  "my-repeater__items",
+		headless.PartRepeaterItem:   "my-repeater__item",
+		headless.PartRepeaterFields: "my-repeater__fields",
+		headless.PartStatus:         "sr-only",
+	}
+	items := make([]headless.RepeaterItem, len(values))
+	for i, v := range values {
+		items[i] = headless.RepeaterItem{
+			Fields: []render.HTML{
+				headless.Input(headless.InputProps{
+					Name:      fmt.Sprintf("targets[%d]", i),
+					Value:     v,
+					AriaLabel: fmt.Sprintf("Target %d", i+1),
+				}, headless.Classes{headless.PartControl: "my-input"}),
+				headless.RepeaterRemove(headless.RepeaterRemoveProps{
+					Name:      "targets",
+					Index:     i,
+					AriaLabel: fmt.Sprintf("Remove target %d", i+1),
+					Disabled:  len(values) <= 1,
+				}, headless.Classes{headless.PartRoot: "my-icon-btn"}, render.Text("×")),
+			},
+		}
+	}
+	header := headless.RepeaterAdd(headless.RepeaterAddProps{
+		Name:     "targets",
+		Disabled: len(values) >= 4,
+	}, headless.Classes{headless.PartRoot: "my-add-btn"}, render.Text("+ Add target"))
+	return headless.Repeater(headless.RepeaterProps{
+		ID:         "targets",
+		Name:       "targets",
+		Items:      items,
+		MinItems:   1,
+		MaxItems:   4,
+		Header:     header,
+		HideAdd:    true,
+		HideRemove: true,
+	}, classes)
+}
+
 func headlessFileUploadExample() render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:      "my-upload",
@@ -888,6 +932,69 @@ func headlessGridExample(items ...render.HTML) render.HTML {
 		Min: "md",
 		Gap: "lg",
 	}, classes, items...)
+}
+
+func headlessResizableExample(primary, secondary render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:               "my-resizable",
+		headless.PartResizableBar:       "my-resizable__bar",
+		headless.PartResizablePreset:    "my-resizable__preset",
+		headless.PartResizableSize:      "my-resizable__size",
+		headless.PartResizableStage:     "my-resizable__stage",
+		headless.PartResizablePane:      "my-resizable__pane",
+		headless.PartResizableSecondary: "my-resizable__secondary",
+		headless.PartResizableHandle:    "my-resizable__handle",
+	}
+	return headless.Resizable(headless.ResizableProps{
+		Min:           160,
+		MinSecondary:  160,
+		Secondary:     secondary,
+		HandleContent: render.Text("⋮"),
+		ShowSize:      true,
+		Presets: []headless.ResizablePreset{
+			{Label: "320px", Width: 320},
+			{Label: "540px", Width: 540},
+			{Width: 0},
+		},
+	}, classes, primary)
+}
+
+func headlessFullscreenExample(workspace render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:                "my-fs",
+		headless.PartFullscreenBar:       "my-fs__bar",
+		headless.PartFullscreenTrigger:   "my-fs__trigger",
+		headless.PartFullscreenSlot:      "my-fs__slot",
+		headless.PartFullscreenContent:   "my-fs__content",
+		headless.PartFullscreenDialog:    "my-fs__dialog",
+		headless.PartFullscreenDialogBar: "my-fs__dialog-bar",
+		headless.PartFullscreenTitle:     "my-fs__title",
+		headless.PartFullscreenClose:     "my-fs__close",
+		headless.PartFullscreenBody:      "my-fs__body",
+	}
+	return headless.Fullscreen(headless.FullscreenProps{
+		Title: "Live workspace",
+	}, classes, workspace)
+}
+
+func headlessOverlayExample(body render.HTML) render.HTML {
+	classes := headless.Classes{
+		headless.PartRoot:           "my-overlay",
+		headless.PartOverlayTrigger: "my-overlay__trigger",
+		headless.PartOverlayDialog:  "my-overlay__dialog",
+		headless.PartOverlayPanel:   "my-overlay__panel",
+		headless.PartOverlayHandle:  "my-overlay__handle",
+		headless.PartOverlayHeader:  "my-overlay__header",
+		headless.PartOverlayTitle:   "my-overlay__title",
+		headless.PartOverlayClose:   "my-overlay__close",
+		headless.PartOverlayBody:    "my-overlay__body",
+	}
+	return headless.Overlay(headless.OverlayProps{
+		ID:           "release-drawer",
+		Placement:    headless.OverlayEnd,
+		Title:        "Release details",
+		TriggerLabel: "Inspect release",
+	}, classes, body)
 }
 
 func headlessSectionExample(body, action render.HTML) render.HTML {

@@ -179,6 +179,21 @@ type RepeaterProps struct {
 	// AddLabel and RemoveLabel override the controls' visible text.
 	AddLabel    string
 	RemoveLabel string
+	// AddContent and RemoveContent replace the built-in buttons' inner
+	// HTML (for icons or icon-only controls) while keeping accessible
+	// names and submit/island behavior.
+	AddContent    render.HTML
+	RemoveContent render.HTML
+	// Header is optional markup rendered inside the repeater above the
+	// items list (for example, a group heading with a custom-placed Add
+	// button when HideAdd is true).
+	Header render.HTML
+	// HideAdd and HideRemove suppress the built-in Add or per-row Remove
+	// buttons so callers can place RepeaterAdd / RepeaterRemove controls
+	// anywhere inside the repeater while keeping focus-restore and
+	// Enter-key behavior.
+	HideAdd    bool
+	HideRemove bool
 	// AddName (default Name_add), AddValue (default 1) and RemoveName (default Name_remove, value the 0-based row index) name the submit controls.
 	AddName    string
 	AddValue   string
@@ -228,72 +243,8 @@ func Repeater(p RepeaterProps, s Classes) render.HTML {
 	w := p.Strings.Resolve()
 	b := p.Parts.Box(s)
 	id := orDefault(p.ID, p.Name)
-
-	opQuery := func(op string, index int) string {
-		q := "?op=" + op
-		if index >= 0 {
-			q += "&index=" + strconv.Itoa(index)
-		}
-		return q
-	}
 	ops := Island{Endpoint: p.Action, Signal: p.Island.Signal}
-
-	anyFields := false
-	for _, item := range p.Items {
-		if len(item.Fields) > 0 {
-			anyFields = true
-			break
-		}
-	}
-	rows := make([]render.HTML, 0, len(p.Items))
-	for i, item := range p.Items {
-		remove := html.Attrs{
-			"type":                     "submit",
-			"data-hui-repeater-action": "remove",
-			"aria-label":               w.fill(w.RepeaterRemove, "n", i+1),
-		}
-		if p.RemoveName != "" {
-			remove["name"] = p.RemoveName
-			remove["value"] = strconv.Itoa(i)
-		}
-		if p.Action != "" {
-			for k, v := range ops.attrs(opQuery("remove", i), "POST") {
-				remove[k] = v
-			}
-		}
-		atFloor := len(p.Items) <= p.MinItems
-		Flag(remove, "disabled", atFloor)
-		itemOwn := html.Attrs{
-			"data-hui-repeater-item":  "",
-			"data-hui-repeater-index": strconv.Itoa(i),
-		}
-		if len(item.Fields) == 0 {
-			itemOwn = Internal(itemOwn)
-		}
-		row := b.El("li", PartRepeaterItem, itemOwn,
-			b.El("div", PartRepeaterFields, nil, item.Fields...),
-			b.El("div", PartActions, Internal(nil),
-				b.El("button", PartDismiss, remove,
-					render.Text(orDefault(p.RemoveLabel, w.fill(w.RepeaterRemove, "n", i+1))))),
-		)
-		rows = append(rows, row)
-	}
-
-	add := html.Attrs{
-		"type":                     "submit",
-		"data-hui-repeater-action": "add",
-	}
-	if p.AddName != "" {
-		add["name"] = p.AddName
-		add["value"] = orDefault(p.AddValue, "1")
-	}
-	if p.Action != "" {
-		for k, v := range ops.attrs(opQuery("add", -1), "POST") {
-			add[k] = v
-		}
-	}
-	atCeiling := p.MaxItems > 0 && len(p.Items) >= p.MaxItems
-	Flag(add, "disabled", atCeiling)
+	rows, anyFields := repeaterRows(b, p, ops, w)
 
 	kids := []render.HTML{
 		b.El("button", PartDefaultAction, Internal(html.Attrs{
@@ -306,17 +257,19 @@ func Repeater(p RepeaterProps, s Classes) render.HTML {
 	if p.Label != "" {
 		kids = append(kids, b.El("span", PartLabel, Internal(nil), render.Text(p.Label)))
 	}
+	if p.Header != "" {
+		kids = append(kids, p.Header)
+	}
+	itemsAttrs := Attrs(map[string]string{"id": id + "-items", "role": "list"})
+	attrsSet(itemsAttrs, "aria-label", p.Label)
+	if !anyFields {
+		itemsAttrs = Internal(itemsAttrs)
+	}
+	kids = append(kids, b.El("ul", PartRepeaterItems, itemsAttrs, rows...))
+	if addBtn := repeaterAddButton(b, p, ops, w); addBtn != "" {
+		kids = append(kids, addBtn)
+	}
 	kids = append(kids,
-		func() render.HTML {
-			items := Attrs(map[string]string{"id": id + "-items", "role": "list"})
-			attrsSet(items, "aria-label", p.Label)
-			if !anyFields {
-				items = Internal(items)
-			}
-			return b.El("ul", PartRepeaterItems, items, rows...)
-		}(),
-		b.El("button", PartRepeaterAdd, Internal(add),
-			render.Text(orDefault(p.AddLabel, w.RepeaterAdd))),
 		b.El("span", PartStatus, Internal(html.Attrs{
 			"role":                     "status",
 			"data-hui-repeater-status": "",
@@ -330,6 +283,206 @@ func Repeater(p RepeaterProps, s Classes) render.HTML {
 		"data-hui-repeater": p.Name,
 	}))
 	return b.El("div", PartRoot, own, kids...)
+}
+
+func repeaterOpQuery(op string, index int) string {
+	q := "?op=" + op
+	if index >= 0 {
+		q += "&index=" + strconv.Itoa(index)
+	}
+	return q
+}
+
+func repeaterRows(b Box, p RepeaterProps, ops Island, w *Strings) ([]render.HTML, bool) {
+	anyFields := false
+	rows := make([]render.HTML, 0, len(p.Items))
+	for i, item := range p.Items {
+		if len(item.Fields) > 0 {
+			anyFields = true
+		}
+		rows = append(rows, repeaterRow(b, p, ops, w, i, item))
+	}
+	return rows, anyFields
+}
+
+func repeaterRow(b Box, p RepeaterProps, ops Island, w *Strings, i int, item RepeaterItem) render.HTML {
+	itemOwn := html.Attrs{
+		"data-hui-repeater-item":  "",
+		"data-hui-repeater-index": strconv.Itoa(i),
+	}
+	if len(item.Fields) == 0 && (p.HideRemove || p.RemoveContent == "" || ownedSlot(p.RemoveContent)) {
+		itemOwn = Internal(itemOwn)
+	}
+	rowKids := []render.HTML{b.El("div", PartRepeaterFields, nil, item.Fields...)}
+	if !p.HideRemove {
+		rowKids = append(rowKids, repeaterRemoveButton(b, p, ops, w, i))
+	}
+	return b.El("li", PartRepeaterItem, itemOwn, rowKids...)
+}
+
+func repeaterRemoveButton(b Box, p RepeaterProps, ops Island, w *Strings, i int) render.HTML {
+	remove := html.Attrs{
+		"type":                     "submit",
+		"data-hui-repeater-action": "remove",
+		"aria-label":               w.fill(w.RepeaterRemove, "n", i+1),
+	}
+	if p.RemoveName != "" {
+		remove["name"] = p.RemoveName
+		remove["value"] = strconv.Itoa(i)
+	}
+	if p.Action != "" {
+		mergeAttrsInto(remove, ops.attrs(repeaterOpQuery("remove", i), "POST"))
+	}
+	Flag(remove, "disabled", len(p.Items) <= p.MinItems)
+	rmBody := p.RemoveContent
+	actAttrs := Internal(nil)
+	if rmBody == "" {
+		rmBody = render.Text(orDefault(p.RemoveLabel, w.fill(w.RepeaterRemove, "n", i+1)))
+	} else if !ownedSlot(rmBody) {
+		actAttrs = nil
+	}
+	return b.El("div", PartActions, actAttrs, b.El("button", PartDismiss, remove, rmBody))
+}
+
+func repeaterAddButton(b Box, p RepeaterProps, ops Island, w *Strings) render.HTML {
+	if p.HideAdd {
+		return ""
+	}
+	add := html.Attrs{
+		"type":                     "submit",
+		"data-hui-repeater-action": "add",
+	}
+	if p.AddName != "" {
+		add["name"] = p.AddName
+		add["value"] = orDefault(p.AddValue, "1")
+	}
+	if p.Action != "" {
+		mergeAttrsInto(add, ops.attrs(repeaterOpQuery("add", -1), "POST"))
+	}
+	Flag(add, "disabled", p.MaxItems > 0 && len(p.Items) >= p.MaxItems)
+	addBody := p.AddContent
+	addAttrs := Internal(add)
+	if addBody == "" {
+		addBody = render.Text(orDefault(p.AddLabel, w.RepeaterAdd))
+	} else {
+		add["aria-label"] = orDefault(p.AddLabel, w.RepeaterAdd)
+		addAttrs = internalIf(ownedSlot(addBody), add)
+	}
+	return b.El("button", PartRepeaterAdd, addAttrs, addBody)
+}
+
+func mergeAttrsInto(dst, src html.Attrs) {
+	for k, v := range src {
+		dst[k] = v
+	}
+}
+
+// RepeaterAddProps configures a custom-placed RepeaterAdd submit control
+// inside a Repeater with HideAdd: true.
+type RepeaterAddProps struct {
+	// Name is the repeater's Name; the submit name defaults to Name_add. Required.
+	Name string
+	// ControlName overrides Name_add; Value overrides "1".
+	ControlName string
+	Value       string
+	// AriaLabel sets aria-label on the button (recommended for icon-only controls).
+	AriaLabel string
+	// Disabled marks the button disabled (e.g. at MaxItems).
+	Disabled bool
+	// Action and Island match RepeaterProps for in-place island updates.
+	Action string
+	Island Island
+
+	ExtraAttrs html.Attrs
+	Parts      Parts
+	Strings    *Strings
+}
+
+// RepeaterRemoveProps configures a custom-placed RepeaterRemove submit control
+// inside a Repeater row when HideRemove: true.
+type RepeaterRemoveProps struct {
+	// Name is the repeater's Name; the submit name defaults to Name_remove. Required.
+	Name string
+	// Index is the 0-based row index submitted as the remove value.
+	Index int
+	// ControlName overrides Name_remove.
+	ControlName string
+	// AriaLabel overrides the default localized "Remove item N" aria-label.
+	AriaLabel string
+	// Disabled marks the button disabled (e.g. at MinItems).
+	Disabled bool
+	// Action and Island match RepeaterProps for in-place island updates.
+	Action string
+	Island Island
+
+	ExtraAttrs html.Attrs
+	Parts      Parts
+	Strings    *Strings
+}
+
+// RepeaterAdd renders a submit control wired to headless-collections'
+// add action so callers can place it anywhere inside a Repeater (e.g. in Header).
+func RepeaterAdd(p RepeaterAddProps, s Classes, content ...render.HTML) render.HTML {
+	return repeaterControl("add", p.Name, 0, p.ControlName, p.Value, p.AriaLabel, p.Disabled, p.Action, p.Island, p.ExtraAttrs, p.Parts, p.Strings, s, content...)
+}
+
+// RepeaterRemove renders a submit control wired to headless-collections'
+// remove action for row Index so callers can place it anywhere inside a row.
+func RepeaterRemove(p RepeaterRemoveProps, s Classes, content ...render.HTML) render.HTML {
+	return repeaterControl("remove", p.Name, p.Index, p.ControlName, "", p.AriaLabel, p.Disabled, p.Action, p.Island, p.ExtraAttrs, p.Parts, p.Strings, s, content...)
+}
+
+func validateRepeaterControl(op, name string, index int, action string, island Island) {
+	compName := "RepeaterAdd"
+	if op == "remove" {
+		compName = "RepeaterRemove"
+	}
+	if name == "" {
+		panic("headless: " + compName + " requires Name")
+	}
+	if op == "remove" && index < 0 {
+		panic("headless: RepeaterRemove Index must be non-negative")
+	}
+	if action == "" && !island.zero() {
+		panic("headless: " + compName + " carries an Island with no Action")
+	}
+	if action != "" {
+		checkSameOrigin(compName, "Action", action)
+		requireIsland(compName+" with Action", island)
+	}
+}
+
+func repeaterControl(op, name string, index int, controlName, value, ariaLabel string, disabled bool, action string, island Island, extra html.Attrs, parts Parts, stringsCfg *Strings, s Classes, content ...render.HTML) render.HTML {
+	validateRepeaterControl(op, name, index, action, island)
+	w := stringsCfg.Resolve()
+	b := parts.Box(s)
+	own := Merge(Safe(extra, "type", "name", "value", "disabled", "aria-label"), html.Attrs{
+		"type":                     "submit",
+		"data-hui-repeater-action": op,
+	})
+	defaultText := w.RepeaterAdd
+	if op == "add" {
+		own["name"] = orDefault(controlName, name+"_add")
+		own["value"] = orDefault(value, "1")
+		attrsSet(own, "aria-label", ariaLabel)
+	} else {
+		defaultText = w.fill(w.RepeaterRemove, "n", index+1)
+		own["name"] = orDefault(controlName, name+"_remove")
+		own["value"] = strconv.Itoa(index)
+		own["aria-label"] = orDefault(ariaLabel, defaultText)
+	}
+	if action != "" {
+		q := repeaterOpQuery(op, -1)
+		if op == "remove" {
+			q = repeaterOpQuery(op, index)
+		}
+		mergeAttrsInto(own, Island{Endpoint: action, Signal: island.Signal}.attrs(q, "POST"))
+	}
+	Flag(own, "disabled", disabled)
+	if len(content) == 0 {
+		content = []render.HTML{render.Text(orDefault(ariaLabel, defaultText))}
+	}
+	return b.El("button", PartRoot, own, content...)
 }
 
 func init() {
@@ -402,6 +555,73 @@ func init() {
 					Items: []RepeaterItem{{Fields: fields()}}, MinItems: 1,
 					AddName: "owners_add", RemoveName: "owners_remove",
 					Status: "One owner is required."}, s),
+			}, {
+				Name: "custom-placed controls (HideAdd / HideRemove)",
+				Why:  "suppressing the built-in Add and Remove controls lets callers render RepeaterAdd in Header and RepeaterRemove anywhere inside a row while keeping the exact data-hui-repeater-action contract",
+				HTML: Repeater(RepeaterProps{
+					Name:       "targets",
+					MinItems:   1,
+					MaxItems:   4,
+					HideAdd:    true,
+					HideRemove: true,
+					Header:     RepeaterAdd(RepeaterAddProps{Name: "targets"}, s, render.Text("+ Add target")),
+					Items: []RepeaterItem{{Fields: append(fields(),
+						RepeaterRemove(RepeaterRemoveProps{Name: "targets", Index: 0, Disabled: true}, s, render.Text("×")),
+					)}},
+				}, s),
+			}}
+		},
+	})
+
+	Register(Spec{
+		Name:    "RepeaterAdd",
+		Anatomy: []Part{PartRoot},
+		Hooks:   []string{"data-hui-repeater-action"},
+		WithParts: func(s Classes, parts Parts) render.HTML {
+			return RepeaterAdd(RepeaterAddProps{Name: "targets", Parts: parts}, s, render.Text("Add target"))
+		},
+		Cases: func(k Kit) []Case {
+			s := k.Classes
+			return []Case{{
+				Name: "named submit button",
+				Why:  "renders a standalone submit control wired to data-hui-repeater-action=\"add\" so callers can place it in a Repeater Header or toolbar",
+				HTML: RepeaterAdd(RepeaterAddProps{Name: "targets"}, s, render.Text("+ Add target")),
+			}, {
+				Name: "island add button at ceiling",
+				Why:  "wires the same POST ?op=add island endpoint and disables cleanly when MaxItems is reached",
+				HTML: RepeaterAdd(RepeaterAddProps{
+					Name:     "targets",
+					Disabled: true,
+					Action:   "/island/targets",
+					Island:   Island{Endpoint: "/island/targets", Signal: "targets-items"},
+				}, s, render.Text("+ Add target")),
+			}}
+		},
+	})
+
+	Register(Spec{
+		Name:    "RepeaterRemove",
+		Anatomy: []Part{PartRoot},
+		Hooks:   []string{"data-hui-repeater-action"},
+		WithParts: func(s Classes, parts Parts) render.HTML {
+			return RepeaterRemove(RepeaterRemoveProps{Name: "targets", Index: 0, Parts: parts}, s, render.Text("Remove"))
+		},
+		Cases: func(k Kit) []Case {
+			s := k.Classes
+			return []Case{{
+				Name: "row remove submit button",
+				Why:  "carries the 0-based row index as its submit value and derives a 1-based accessible name so icon-only buttons stay clear to assistive technology",
+				HTML: RepeaterRemove(RepeaterRemoveProps{Name: "targets", Index: 1}, s, render.Text("×")),
+			}, {
+				Name: "island remove button at floor",
+				Why:  "wires POST ?op=remove&index=0 and disables cleanly when MinItems is reached",
+				HTML: RepeaterRemove(RepeaterRemoveProps{
+					Name:     "targets",
+					Index:    0,
+					Disabled: true,
+					Action:   "/island/targets",
+					Island:   Island{Endpoint: "/island/targets", Signal: "targets-items"},
+				}, s, render.Text("×")),
 			}}
 		},
 	})

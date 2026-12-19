@@ -173,6 +173,29 @@ func TestStepRailNumUsesMutedContrast(t *testing.T) {
 	}
 }
 
+func TestStepRailObserveSelectorArmsHeadlessRailOnlyWhenSet(t *testing.T) {
+	static := string(StepRail(StepRailConfig{
+		Items: []StepRailItem{{Number: "01", Anchor: "s1", Label: "One"}},
+	}))
+	if strings.Contains(static, "data-hui-rail") {
+		t.Errorf("static StepRail should not emit data-hui-rail:\n%s", static)
+	}
+
+	live := string(StepRail(StepRailConfig{
+		Items:           []StepRailItem{{Number: "01", Anchor: "s1", Label: "One"}},
+		ObserveSelector: "#steps",
+	}))
+	for _, want := range []string{
+		`data-hui-rail=""`,
+		`data-hui-rail-observe="#steps"`,
+		`data-hui-rail-target=".fui-section[id]"`,
+	} {
+		if !strings.Contains(live, want) {
+			t.Errorf("observed StepRail missing %q:\n%s", want, live)
+		}
+	}
+}
+
 // An anchor holding a backslash once failed the anchor policy and panicked.
 func TestStepRailEncodesUnsafeAnchor(t *testing.T) {
 	got := string(StepRail(StepRailConfig{Items: []StepRailItem{{Number: "1", Anchor: `a\b`, Label: "T"}}}))

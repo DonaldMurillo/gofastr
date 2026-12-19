@@ -160,3 +160,40 @@ func TestE2E_ServerVerdictStandsWithoutAnID(t *testing.T) {
 		t.Errorf("a native valid overwrote the server's verdict on a control with no id: aria-invalid=%q", got)
 	}
 }
+
+// A Live ValidationSummary starts hidden when empty, populates client
+// pattern/required errors immediately on blur/submit (blocking submit
+// and focusing the summary), and hides again once fixed.
+func TestE2E_LiveValidationSummaryMirrorsClientPatternAndBlocksSubmit(t *testing.T) {
+	sum := ValidationSummary(ValidationSummaryProps{ID: "sum", Live: true}, nil)
+	run := validityPage(t, `<form id="f">`+string(sum)+`
+  <div data-hui-field=""><label for="slug">Workspace slug</label><input id="slug" name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" title="Lowercase letters and hyphens only"></div>
+  <div data-hui-field=""><label for="other">Other</label><input id="other" name="other"></div>
+  <button id="go" type="submit">Save</button>
+</form><script>window.__subs = 0; document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); window.__subs++; });</script>`)
+	var initHidden, afterBlurText, focusedID string
+	var subs int
+	run(
+		chromedptest.EvalInto(`String(document.getElementById('sum').hidden)`, &initHidden),
+		chromedp.Click(chromedp.ID(`slug`)),
+		chromedp.SendKeys(chromedp.ID(`slug`), "My Space!"),
+		chromedp.Click(chromedp.ID(`other`)),
+		waitFor(`!document.getElementById('sum').hidden && document.querySelector('#sum a[href="#slug"]') !== null`),
+		chromedptest.EvalInto(`document.querySelector('#sum a[href="#slug"]').textContent`, &afterBlurText),
+		chromedp.Click(chromedp.ID(`go`)),
+		waitFor(`document.activeElement && document.activeElement.id === 'sum'`),
+		chromedptest.EvalInto(`document.activeElement.id`, &focusedID),
+		chromedptest.EvalInto(`window.__subs`, &subs),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('slug'); el.value = 'acme-prod'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`),
+		waitFor(`document.getElementById('sum').hidden`),
+	)
+	if initHidden != "true" {
+		t.Errorf("empty Live summary should start hidden, got hidden=%q", initHidden)
+	}
+	if afterBlurText != "Workspace slug: Lowercase letters and hyphens only" {
+		t.Errorf("client pattern message = %q", afterBlurText)
+	}
+	if focusedID != "sum" || subs != 0 {
+		t.Errorf("blocked submit: activeElement=%q subs=%d; want sum and 0", focusedID, subs)
+	}
+}

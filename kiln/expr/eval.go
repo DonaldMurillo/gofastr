@@ -9,11 +9,6 @@ import (
 	"reflect"
 )
 
-// exactNumber returns the int64 a json.Number spells, or its float64
-// when it is not an integer in int64 range; any other value passes
-// through. The kiln journal keeps an integer past 2^53 as a json.Number
-// so it is not rounded, and every value read out of a scope goes through
-// here so the evaluator sees only the number types it knows.
 func exactNumber(v any) any {
 	n, ok := v.(json.Number)
 	if !ok {
@@ -69,8 +64,6 @@ func (n *indexNode) eval(scope Scope, env *Env) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("expr: list index must be int, got %T", idx)
 		}
-		// Compare at int64 width: int(i) truncates on a 32-bit build, so
-		// a large index could clear the guard and then panic in t[i].
 		if i < 0 || i >= int64(len(t)) {
 			return nil, fmt.Errorf("expr: index %d out of range", i)
 		}
@@ -140,33 +133,9 @@ func (n *unaryNode) eval(scope Scope, env *Env) (any, error) {
 }
 
 func (n *binaryNode) eval(scope Scope, env *Env) (any, error) {
-	// Short-circuit boolean ops before evaluating right.
 	if n.op == "&&" || n.op == "||" {
-		l, err := n.left.eval(scope, env)
-		if err != nil {
-			return nil, err
-		}
-		lb, ok := l.(bool)
-		if !ok {
-			return nil, fmt.Errorf("expr: %s requires bool, got %T", n.op, l)
-		}
-		if n.op == "&&" && !lb {
-			return false, nil
-		}
-		if n.op == "||" && lb {
-			return true, nil
-		}
-		r, err := n.right.eval(scope, env)
-		if err != nil {
-			return nil, err
-		}
-		rb, ok := r.(bool)
-		if !ok {
-			return nil, fmt.Errorf("expr: %s requires bool, got %T", n.op, r)
-		}
-		return rb, nil
+		return n.evalLogical(scope, env)
 	}
-
 	l, err := n.left.eval(scope, env)
 	if err != nil {
 		return nil, err
@@ -175,7 +144,6 @@ func (n *binaryNode) eval(scope Scope, env *Env) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	switch n.op {
 	case "+", "-", "*", "/", "%":
 		return arith(n.op, l, r)
@@ -189,6 +157,32 @@ func (n *binaryNode) eval(scope Scope, env *Env) (any, error) {
 	return nil, fmt.Errorf("expr: unknown binary %q", n.op)
 }
 
+func (n *binaryNode) evalLogical(scope Scope, env *Env) (any, error) {
+	l, err := n.left.eval(scope, env)
+	if err != nil {
+		return nil, err
+	}
+	lb, ok := l.(bool)
+	if !ok {
+		return nil, fmt.Errorf("expr: %s requires bool, got %T", n.op, l)
+	}
+	if n.op == "&&" && !lb {
+		return false, nil
+	}
+	if n.op == "||" && lb {
+		return true, nil
+	}
+	r, err := n.right.eval(scope, env)
+	if err != nil {
+		return nil, err
+	}
+	rb, ok := r.(bool)
+	if !ok {
+		return nil, fmt.Errorf("expr: %s requires bool, got %T", n.op, r)
+	}
+	return rb, nil
+}
+
 func (n *listNode) eval(scope Scope, env *Env) (any, error) {
 	out := make([]any, len(n.items))
 	for i, it := range n.items {
@@ -200,8 +194,6 @@ func (n *listNode) eval(scope Scope, env *Env) (any, error) {
 	}
 	return out, nil
 }
-
-// --- helpers -----------------------------------------------------------
 
 func arith(op string, l, r any) (any, error) {
 	if op == "+" {
@@ -271,9 +263,6 @@ func arith(op string, l, r any) (any, error) {
 	return nil, fmt.Errorf("expr: unknown arith %q", op)
 }
 
-// numerics returns (intPtr, float, ok). If the value is a Go int64 we set
-// intPtr; if it's a float64 we set only float; both ints and floats fall
-// back to float.
 func numerics(v any) (*int64, float64, bool) {
 	switch n := v.(type) {
 	case int64:
@@ -288,8 +277,6 @@ func numerics(v any) (*int64, float64, bool) {
 	case float32:
 		return nil, float64(n), true
 	case json.Number:
-		// A list element (contains compares them through equals) is not
-		// read through a scope accessor, so it can still be one.
 		if x := exactNumber(n); x != any(n) {
 			return numerics(x)
 		}
@@ -306,17 +293,6 @@ func equals(l, r any) bool {
 	if lOK && rOK {
 		return !math.IsNaN(lf) && !math.IsNaN(rf) && compareNumbers(li, lf, ri, rf) == 0
 	}
-	// Comparing two interface values panics at runtime when either dynamic
-	// type is uncomparable (slice, map, func). Those arrive routinely here:
-	// a list literal, or any JSON array decoded into []any. The panic is not
-	// containable, kiln's applyRoutes installs raw http.HandlerFuncs and
-	// panic recovery is an opt-in catalog entry the world must declare, so
-	// guard the comparison instead. Uncomparable operands are not equal.
-	//
-	// reflect covers every shape reachable from a world IR (JSON scalars,
-	// []any, map[string]any) plus int64. A struct type whose field is an
-	// interface reports Comparable()==true and could still panic, but no
-	// such value can enter an expression scope.
 	if !isComparable(l) || !isComparable(r) {
 		return false
 	}
@@ -364,8 +340,6 @@ func compare(op string, l, r any) (any, error) {
 	return nil, fmt.Errorf("expr: cannot compare %T %s %T", l, op, r)
 }
 
-// compareNumbers keeps integer precision even when the other operand is a float.
-// Callers handle NaN before comparing.
 func compareNumbers(li *int64, lf float64, ri *int64, rf float64) int {
 	switch {
 	case li == nil && ri == nil:

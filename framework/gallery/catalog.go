@@ -200,6 +200,27 @@ var Catalog = []Entry{
 			tile(render.Text("Cell 3")),
 		)
 	}},
+	{"resizable", "Resizable", "Layout", "Horizontally drag-resizable container-query stage with width presets.", func() render.HTML {
+		return ui.Resizable(ui.ResizableConfig{
+			Min:      240,
+			ShowSize: true,
+			Presets: []ui.ResizablePreset{
+				{Label: "320px", Width: 320},
+				{Label: "540px", Width: 540},
+				{Width: 0},
+			},
+		}, ui.Grid(ui.GridConfig{Min: "10rem", Gap: ui.GapSM},
+			tile(render.Text("Track A")),
+			tile(render.Text("Track B")),
+			tile(render.Text("Track C")),
+		))
+	}},
+	{"fullscreen", "Fullscreen", "Layout", "Promotes live inline content into a full-viewport top-layer dialog and restores it on close.", func() render.HTML {
+		return ui.Fullscreen(ui.FullscreenConfig{
+			Title:  "Fullscreen preview",
+			Padded: true,
+		}, tile(render.Text("Click Open fullscreen to expand this live workspace across the full viewport.")))
+	}},
 	{"cluster", "Cluster", "Layout", "Horizontal flex with wrap.", func() render.HTML {
 		return ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD},
 			ui.Tag(ui.TagConfig{Label: "Go"}),

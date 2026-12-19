@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -40,6 +41,13 @@ type StepWizardConfig struct {
 	FieldOrder  []string
 	// Island, when set, makes each submit a region update.
 	Island headless.Island
+	// SPA opts a POST wizard (without Island) into data-cui-spa client-side
+	// submission. GET wizards already emit data-cui-spa by default when Island
+	// is unset; set NativeSubmit to force a native browser navigation. Setting
+	// both SPA and NativeSubmit panics.
+	SPA bool
+	// NativeSubmit disables automatic data-cui-spa on GET wizards.
+	NativeSubmit bool
 	// ID is the form's id; required when Errors or Summary is set.
 	ID    string
 	Class string
@@ -64,10 +72,7 @@ var stepWizardClasses = headless.Classes{
 	headless.PartStatus:   "fui-visually-hidden",
 }
 
-// StepWizard renders a multi-step form whose Back and Continue submit
-// wizard_action=back or next; the server re-renders with the new
-// CurrentStep. It panics without steps or Action, or on an out-of-range CurrentStep.
-func StepWizard(cfg StepWizardConfig) render.HTML {
+func validateStepWizardConfig(cfg StepWizardConfig) {
 	if len(cfg.Steps) == 0 {
 		panic("ui: StepWizard requires at least one Step")
 	}
@@ -77,10 +82,37 @@ func StepWizard(cfg StepWizardConfig) render.HTML {
 	if cfg.CurrentStep < 0 || cfg.CurrentStep >= len(cfg.Steps) {
 		panic("ui: StepWizard CurrentStep out of range")
 	}
+	if cfg.SPA && cfg.NativeSubmit {
+		panic("ui: StepWizard cannot set both SPA and NativeSubmit")
+	}
+}
+
+func stepWizardHiddenFields(cfg StepWizardConfig, method string) []render.HTML {
+	if method != "POST" || cfg.Ctx == nil {
+		return cfg.HiddenFields
+	}
+	tok := middleware.TokenFromContext(cfg.Ctx)
+	if tok == "" {
+		return cfg.HiddenFields
+	}
+	hidden := make([]render.HTML, 0, len(cfg.HiddenFields)+1)
+	hidden = append(hidden, render.HTML(middleware.CSRFHiddenInput(middleware.MaskCSRFToken(tok))))
+	return append(hidden, cfg.HiddenFields...)
+}
+
+// StepWizard renders a multi-step form whose Back and Continue submit
+// wizard_action=back or next; the server re-renders with the new
+// CurrentStep. It panics without steps or Action, or on an out-of-range CurrentStep.
+func StepWizard(cfg StepWizardConfig) render.HTML {
+	validateStepWizardConfig(cfg)
 
 	ctx := cfg.Ctx
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	method := cfg.Method
+	if method == "" {
+		method = "POST"
 	}
 
 	steps := make([]headless.WizardStep, len(cfg.Steps))
@@ -102,14 +134,16 @@ func StepWizard(cfg StepWizardConfig) render.HTML {
 		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": rootClass}}
 	}
 
+	spa := (method == "GET" && !cfg.NativeSubmit) || (method == "POST" && cfg.SPA)
 	return stepWizardStyle.WrapHTML(headless.StepWizard(headless.StepWizardProps{
 		Steps:        steps,
 		Current:      cfg.CurrentStep,
 		Action:       cfg.Action,
 		Method:       cfg.Method,
-		HiddenFields: cfg.HiddenFields,
+		HiddenFields: stepWizardHiddenFields(cfg, method),
 		Errors:       errors,
 		Island:       cfg.Island,
+		SPA:          spa,
 		ID:           cfg.ID,
 		ExtraAttrs:   headless.Safe(cfg.ExtraAttrs, "class", "id", "method", "action"),
 		Parts:        parts,
@@ -201,6 +235,12 @@ func stepWizardCSS(_ style.Theme) string {
 [data-cui-comp="ui-step-wizard"] .fui-step-wizard__next:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: calc(var(--stroke-focus-offset, 2px) / 2);
+}
+@media (pointer: coarse) {
+  [data-cui-comp="ui-step-wizard"] .fui-step-wizard__back,
+  [data-cui-comp="ui-step-wizard"] .fui-step-wizard__next {
+    min-block-size: var(--spacing-touch-target, 44px);
+  }
 }
 `
 }

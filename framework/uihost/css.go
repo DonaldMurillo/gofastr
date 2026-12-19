@@ -607,32 +607,11 @@ func (ds *UIHost) handleCompBundleCSS(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	names := strings.Split(namesParam, ",")
+	strict := r.URL.Query().Get("strict") == "1"
 	theme := ds.requestTheme(r)
 	th := style.ThemeHash(theme)
-	versions := make([]string, 0, len(names))
-	bodies := make([]string, 0, len(names))
-	seen := make(map[string]struct{}, len(names))
-	skipped := false
-	for _, n := range names {
-		n = strings.TrimSpace(n)
-		if !validNameRe.MatchString(n) {
-			http.NotFound(w, r)
-			return
-		}
-		if _, dup := seen[n]; dup {
-			continue
-		}
-		seen[n] = struct{}{}
-		e, ok := registry.Lookup(n)
-		if !ok {
-			skipped = true
-			continue
-		}
-		versions = append(versions, e.VersionForHash(theme, th))
-		bodies = append(bodies, e.ServedCSSForHash(theme, th))
-	}
-	if len(bodies) == 0 {
+	versions, bodies, skipped, ok := collectBundleSheets(strings.Split(namesParam, ","), strict, theme, th)
+	if !ok || len(bodies) == 0 {
 		http.NotFound(w, r)
 		return
 	}
@@ -647,6 +626,37 @@ func (ds *UIHost) handleCompBundleCSS(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, body)
 		fmt.Fprint(w, "\n")
 	}
+}
+
+func collectBundleSheets(names []string, strict bool, theme style.Theme, th string) (versions, bodies []string, skipped, ok bool) {
+	versions = make([]string, 0, len(names))
+	bodies = make([]string, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if !validNameRe.MatchString(n) {
+			return nil, nil, false, false
+		}
+		if _, dup := seen[n]; dup {
+			continue
+		}
+		seen[n] = struct{}{}
+		e, found := registry.Lookup(n)
+		if !found {
+			if strict {
+				return nil, nil, false, false
+			}
+			skipped = true
+			continue
+		}
+		css := e.ServedCSSForHash(theme, th)
+		if strict && cssHasRelativeRef(css) {
+			return nil, nil, false, false
+		}
+		versions = append(versions, e.VersionForHash(theme, th))
+		bodies = append(bodies, css)
+	}
+	return versions, bodies, skipped, true
 }
 
 func (ds *UIHost) activeTheme() style.Theme {

@@ -763,7 +763,7 @@ const (
 	// seed merge, and the html paint and the computed module ask that set
 	// (TestFedSignalIsUntrustedOnEverySeedPath): +111 when it landed; the
 	// merged tree measures 18620 under a line of 18623 (2026-12-18).
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1334,7 +1334,10 @@ const (
 	// the kernel's _json was measured smallest (a try/catch, +11; leaving
 	// out the init of _fed was larger at level 1, +28). Two bytes of
 	// clearance, cliff fixture re-run.
-	coreCongestionWindowGZ = 21365 + 148
+	// Partial inline CSS adoption, strict Option A single-bundle CSS fallback +
+	// bundle-membership/replacement-link waits, parallel loadModule preload,
+	// post-init global widgets skip, and hover prewarm of envelope.js (#1118).
+	coreCongestionWindowGZ = 21365 + 148 + 1221
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1542,6 +1545,11 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		"data-action click delegator skips non-click data-action-type": 25,
 		// +111 when it landed (TestFedSignalIsUntrustedOnEverySeedPath).
 		"a slot a live feed fills is text on every seed path (_fedScan)": 111,
+		// Measured 19638 (+2 clearance = 19640) after merging _fedScan (2026-12-19, #1118):
+		// header-framed inline partial CSS adoption, strict Option A single-bundle
+		// fallback + waits (_sheetsFor/nav.js), parallel loadModule preload,
+		// post-init global-widget nav skip, and hover prewarm of envelope.js.
+		"partial inline CSS adoption, single-bundle CSS fallback, parallel module preload, global widgets skip and envelope prewarm": 1017,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -1782,7 +1790,9 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// first, so a fed slice is text on an envelope navigation too
 		// (TestFedSignalIsUntrustedOnEverySeedPath), plus 2 clearance. 8279
 		// measured (2026-12-18) once its fills ask it before any seed lands.
-		"envelope": 8287,
+		// +40 (2026-12-19, #1118) after forwarding NS._styleHdr and
+		// NS._adoptPartialCSS on partial navigation fetches, plus 2 clearance.
+		"envelope": 8327,
 		// widgets 3077 measured (2026-10-07): a widget-scoped form's
 		// data-cui-confirm gate cancels the submit and hands it to the
 		// confirm demand module, the same synchronous gate core runs for
@@ -1986,7 +1996,12 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// (TestSaveInPaneRefreshesTheListOnClose,
 		// TestSaveInUpperPaneRefreshesTheLayersUnder,
 		// TestUncoveredStale*). Measured plus 2.
-		"intercept": 4232,
+		// 4273 measured (+43): each intercepted layer prepends a
+		// data-cui-drag-handle, stamps data-cui-drag-dismiss="true" so
+		// dragdismiss demand-loads for bottom-docked sheets, skips the
+		// handle on fallback focus, and exposes _closeInterceptTop
+		// (TestInterceptSheetHandleResizeAndDismiss). Measured plus 2.
+		"intercept": 4275,
 
 		// loading 1367 measured after the area-address lookup
 		// (2026-09-26, "Areas take loading content"): the scheduler
@@ -2332,7 +2347,8 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// measured 22633 (+8 clearance).
 	// +110: the kernel's fed-slot scan (_fedScan, TestFedSignalIsUntrustedOnEverySeedPath);
 	// measured 22743 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110
+	// +1018 on 2026-12-19 (#1118, merged with _fedScan): measured 23761 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018
 
 	core, err := RuntimeJS()
 	if err != nil {
@@ -2382,7 +2398,9 @@ func TestEmbedSizeBudgets(t *testing.T) {
 		// 13288 measured + 2 (2026-12-17): boot-embed allows handled data-action submit forms.
 		// 13398 measured (2026-12-18), the line +118: the kernel's _fedScan
 		// (TestFedSignalIsUntrustedOnEverySeedPath) ships here too.
-		frameBudgetGZ = 12*1024 + 1002 + 118
+		// 13691 measured (+2 clearance, 2026-12-19, #1118): _sheetLinks/_sheetsFor
+		// bundle waits in kernel.js and parallel loadModule preload in boot.js.
+		frameBudgetGZ = 12*1024 + 1002 + 118 + 285
 	)
 
 	loader, err := EmbedLoaderJS()

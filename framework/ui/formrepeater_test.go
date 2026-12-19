@@ -151,3 +151,62 @@ func TestFormRepeaterExtraAttrsOnRoot(t *testing.T) {
 	})
 	wantRootHook(t, string(h), "form repeater root")
 }
+
+func TestFormRepeaterIconsAndCustomPlacement(t *testing.T) {
+	in := html.Input(html.InputConfig{Type: "text", Name: "urls[0]", ID: "u0"})
+	withIcons := string(FormRepeater(FormRepeaterConfig{
+		Name:           "urls",
+		AddLabel:       "Add URL",
+		AddIcon:        "plus",
+		RemoveIcon:     "trash-2",
+		RemoveIconOnly: true,
+		Items:          [][]render.HTML{{in}},
+	}))
+	for _, want := range []string{
+		`aria-label="Add URL"`,
+		`>Add URL<`,
+		`fui-button--icon-only`,
+		`aria-label="Remove item 1"`,
+		`<svg`,
+	} {
+		if !strings.Contains(withIcons, want) {
+			t.Errorf("icon FormRepeater missing %q:\n%s", want, withIcons)
+		}
+	}
+
+	custom := string(FormRepeater(FormRepeaterConfig{
+		Name:       "urls",
+		HideAdd:    true,
+		HideRemove: true,
+		Header: RepeaterAddButton(RepeaterAddButtonConfig{
+			Name:  "urls",
+			Label: "Add endpoint",
+			Icon:  "plus",
+		}),
+		Items: [][]render.HTML{{
+			in,
+			RepeaterRemoveButton(RepeaterRemoveButtonConfig{
+				Name:     "urls",
+				Index:    0,
+				Label:    "Delete endpoint",
+				Icon:     "trash-2",
+				IconOnly: true,
+			}),
+		}},
+	}))
+	for _, want := range []string{
+		`data-hui-repeater-action="add"`,
+		`name="urls_add"`,
+		`data-hui-repeater-action="remove"`,
+		`name="urls_remove"`,
+		`value="0"`,
+		`aria-label="Delete endpoint"`,
+	} {
+		if !strings.Contains(custom, want) {
+			t.Errorf("custom-placement FormRepeater missing %q:\n%s", want, custom)
+		}
+	}
+	if strings.Contains(custom, "fui-form-repeater__item-actions") {
+		t.Errorf("HideRemove should suppress default actions wrapper:\n%s", custom)
+	}
+}

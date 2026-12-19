@@ -23,7 +23,6 @@ func typed[A any](method func(*protocol.Tools, context.Context, A) protocol.Resu
 	}
 }
 
-// optional is typed, except an empty body means the zero args.
 func optional[A any](method func(*protocol.Tools, context.Context, A) protocol.Result) toolFunc {
 	decode := typed(method)
 	return func(t *protocol.Tools, ctx context.Context, body []byte) (protocol.Result, error) {
@@ -35,7 +34,6 @@ func optional[A any](method func(*protocol.Tools, context.Context, A) protocol.R
 	}
 }
 
-// ignored calls method with the zero args and never reads the body.
 func ignored[A any](method func(*protocol.Tools, context.Context, A) protocol.Result) toolFunc {
 	return func(t *protocol.Tools, ctx context.Context, _ []byte) (protocol.Result, error) {
 		var a A
@@ -69,9 +67,7 @@ var tools = map[string]toolFunc{
 	"chat":                typed((*protocol.Tools).Chat),
 }
 
-// Call decodes body into the named tool's args with Decode and runs the
-// tool. A decode failure is returned as the error; a name with no tool
-// returns an error wrapping ErrUnknownTool.
+// Call decodes body and invokes the named tool on t, wrapping ErrUnknownTool if absent.
 func Call(ctx context.Context, t *protocol.Tools, name string, body []byte) (protocol.Result, error) {
 	fn, ok := tools[name]
 	if !ok {

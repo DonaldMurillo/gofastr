@@ -81,6 +81,12 @@ func workbenchCSS(_ style.Theme) string {
   box-sizing: border-box;
 }
 
+/* When previewed inside a bounded Box, cap to the box height so the left rail
+   still scrolls independently while the preview pane stays pinned in view. */
+:where(.fui-box--bounded) > [data-cui-comp="ui-workbench"] {
+  block-size: var(--ui-box-bounded-size, 20rem);
+}
+
 [data-cui-comp="ui-workbench"] .fui-workbench__rail {
   flex: 0 0 auto;
   inline-size: var(--ui-workbench-rail, 320px);

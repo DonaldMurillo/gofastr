@@ -30,8 +30,8 @@ GoFastr ships accessible, server-first form primitives in `core-ui/html` and `fr
 | `ui.TextArea` | ✓ | ✓ (`textarea`) | Optional `Autogrow: true` |
 | `ui.RadioGroup` / `ui.CheckboxGroup` | ✓ (`<fieldset>`) | — | Group-level legend and error |
 | `ui.ConditionalField` | — | ✓ (`headless-when`) | Show/hide + disable by `WhenValue` or `WhenValues` |
-| `ui.StepWizard` | — | optional (`headless-wizard`) | Server-driven multi-step form with error summary |
-| `ui.FormRepeater` | — | optional (`headless-collections`) | Repeating rows via `name_add` / `name_remove` POST fields |
+| `ui.StepWizard` | — | optional (`headless-wizard`) | Server-driven multi-step form with error summary, default `data-cui-spa` on `GET`, and auto `_csrf` on `POST` |
+| `ui.FormRepeater` / `ui.Repeater` | — | optional (`headless-collections`) | Repeating rows via `name_add` / `name_remove` (or `RPCPath` island on `Repeater`) |
 
 **Self-labeled** components render their own `<label>` or `<fieldset>`—do not wrap them in `ui.FormField`. For input types without a dedicated wrapper (`email`, `tel`, `url`, `file`), render `ui.Control` inside a `ui.FormField` builder.
 
@@ -93,17 +93,17 @@ ui.Form(ui.FormConfig{Action: "/submit", Method: "POST", ID: "signup", Errors: e
 )
 ```
 
-For standalone summaries, render `ui.ValidationSummary` with `FieldLabels` and `FieldIDs`. Invalid fields also highlight client-side on `:user-invalid` once touched.
+For standalone summaries, render `ui.ValidationSummary` with `FieldLabels` and `FieldIDs`. Invalid fields highlight client-side on `:user-invalid` once touched, and setting `Live: true` on `ValidationSummaryConfig` (or `headless.ValidationSummaryProps`) renders a hidden summary shell (`data-hui-validation-live`) that `headless-validity` populates immediately from native HTML constraints (`required`, `pattern` + `title`, `min`/`max`, `type`) on blur or submit without a round-trip while keeping server-rendered errors authoritative.
 
 ## Form patterns
 
 - **Client-side GET forms by default (`ui.Form`) and opt-in `SPA` (`ui.Form`, `headless.Form`):** `ui.Form` with `Method: "GET"` emits `data-cui-spa` automatically so filters, search forms, and query-driven controls swap the page in place without a full reload or losing scroll position. Set `NativeSubmit: true` to force a full document GET navigation, or set `SPA: true` on a `ui.Form` `POST` form (or `headless.FormProps.SPA` for GET or POST) to opt in to `data-cui-spa` (plain `POST` stays native by default for auth/redirect flows, while mutations use `interactive.Post` / `data-cui-rpc`).
 - **Conditional fields (`ui.ConditionalField`):** Renders visible on SSR (accessible without JS); `headless-when` hides and disables non-matching regions (`WhenValue` or `WhenValues`, mutually exclusive, non-empty) so hidden controls don't submit. Still validate on the server.
-- **Record form frame (`ui.FormFrame`):** Two-column layout switching via container query at 48rem (`SideWidth`: `FormFrameSideNarrow` 12rem, default 16rem, `FormFrameSideWide` 22rem; `SidePanel: true` for a sticky bordered rail). Note that `ui.Form` caps width at `--ui-form-max` (42rem) by default—widen `--ui-form-max` or place `FormFrame` outside the capped width to let it split.
-- **Step wizard (`ui.StepWizard`):** Server-driven multi-step POST form; pass `ID`, `CurrentStep`, and `Errors` to focus the validation summary on failure.
-- **Repeater (`ui.FormRepeater`):** Server-driven dynamic rows (`MinItems`, `MaxItems`, `AddLabel`, `RemoveLabel`) backed by `name_add`/`name_remove` POST fields.
+- **Record form frame (`ui.FormFrame`):** Two-column layout switching via container query at 48rem (`SideWidth`: `FormFrameSideNarrow` 12rem, default 16rem, `FormFrameSideWide` 22rem; `SidePanel: true` for a sticky bordered rail). Set `Wide: true` on `ui.Form` (which otherwise caps width at `--ui-form-max`, 42rem) so `FormFrame` has room to split.
+- **Step wizard (`ui.StepWizard`):** Server-driven multi-step form (`POST` default, or `GET`); pass `ID`, `CurrentStep`, and `Errors` to focus the validation summary on failure. `GET` wizards emit `data-cui-spa` automatically when `Island` is unset (`NativeSubmit: true` opts out); `POST` wizards stay native unless `SPA: true` or `Island` is set and auto-stamp masked `_csrf` when `Ctx` carries a CSRF token (setting both `SPA` and `NativeSubmit` panics).
+- **Repeaters (`ui.FormRepeater`, `ui.Repeater`):** Server-driven dynamic rows (`MinItems`, `MaxItems`, `AddLabel`, `RemoveLabel`, `AddIcon`/`RemoveIcon`/`AddIconOnly`/`RemoveIconOnly`) backed by `name_add`/`name_remove` submit fields; `ui.Repeater` also supports `Template`, `Class`, and in-place island updates via `RPCPath`. For custom button placement (behavior-only mode), set `HideAdd` / `HideRemove` and place `ui.RepeaterAddButton` (e.g. in `Header`) and `ui.RepeaterRemoveButton` (inside each row) while keeping focus-restore and Enter-key forwarding.
 
-Live demos of all form components are served at `/components/forms` in `examples/site`.
+Live demos of all form components are served at `/components/?group=forms` in `examples/site`.
 
 ## Common mistakes
 

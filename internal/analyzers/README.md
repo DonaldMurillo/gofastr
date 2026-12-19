@@ -147,6 +147,8 @@ its own registry entry.
 | `core-ui/check` | No inline script or style under the default CSP: LintNoInlineScripts, LintNoInlineStyles. | `check.csp` |
 | `core-ui/check` | JavaScript idioms in the runtime and every registered behaviour: LintNoVarJS, LintLegacyIdioms, LintLayerPrefixJS, LintLayerPrefixGo, LintKeyGuard, LintClipboardAwait, LintFormClobber, LintDateUTCYear, LintNumberFill, LintReplaceFill, LintRuntimeProse. | `check.js` |
 | `core-ui/check` | Runtime bug shapes: LintSelectorInterpolation, LintRegistryOwnProps, LintResponseMountedAfterOK, LintAttributePathSegments, LintSelectorBareArgGuarded, LintCookieConcat, LintModuleURLShape, LintStorageKeyRaw, LintDecodeURIRaw, LintProtoKeyWrite, LintTrustedTypesSinks. | `check.runtimeshapes` |
+| `core-ui/check` | Single Constructable Stylesheet adoption sink: LintAdoptedStylesSinks. | `runtime/adopted-css-is-single-sink` |
+| `core-ui/check` | Single `X-Gofastr-CSS` partial header writer: LintPartialCSSHeaderWriter. | `uihost.navigation/partial-css-header-is-single-writer` |
 
 Some bugs live only in code the repo generates, where no analyzer over
 the repo can see them. These tests write the output to a temp module
@@ -173,9 +175,7 @@ The docs have gates of their own, in `framework/docs`:
   Go comments, that neither the repo nor the standard library declares. A sentence saying the name is
   gone is skipped, and a deliberate exception goes in `identAllowed` with
   its reason.
-- `TestRuntimeContractCoversArchitectureAttrs` and
-  `TestRuntimeContractAttrsExistUpstream` keep the `data-*` attribute
-  tables in `core-ui/ARCHITECTURE.md` and
-  `framework/docs/content/runtime-contract.md` the same, matching whole
-  attribute names. `TestAttrRowsSpellDoubleBraceFills` refuses a `{x}`
-  or `%s` fill token in those rows, where the runtime fills `{{x}}`.
+- `TestAttrRowsSpellDoubleBraceFills` refuses a `{x}` or `%s` fill token
+  in the `data-*` attribute tables of
+  `framework/docs/content/runtime-contract.md`, where the runtime fills
+  `{{x}}`.

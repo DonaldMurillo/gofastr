@@ -46,6 +46,8 @@ func TestComponentGalleryCoversUI(t *testing.T) {
 		"SortableListItems":    "the rows-only fragment a 409 reconciliation returns; not a tile (shown via the sortablelist kanban demo's conflict path)",
 		"DatePickerMonth":      "the month a DatePicker's island endpoint answers; not a tile (shown via the datepicker demo's month anchors)",
 		"DataTableRows":        "prebuilt cell input to the same DataTable, documented on the datatable page",
+		"RepeaterAddButton":    "custom add-button helper for FormRepeater, shown and documented on the formrepeater page",
+		"RepeaterRemoveButton": "custom remove-button helper for FormRepeater, shown and documented on the formrepeater page",
 		"ButtonNode":           "streaming render.Node counterpart of Button (slug button)",
 		"CardNode":             "streaming render.Node counterpart of Card (slug card)",
 		"ClusterNode":          "streaming render.Node counterpart of Cluster (slug cluster)",

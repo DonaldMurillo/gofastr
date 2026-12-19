@@ -471,7 +471,7 @@ func decodeEntityExposure(node *coreyaml.Node, context string) (*fwentity.Exposu
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectUnknownKeys(m, map[string]bool{"crud": true, "mcp": true, "public": true, "access": true, "read_scope": true}, context); err != nil {
+	if err := rejectUnknownKeys(m, map[string]bool{"crud": true, "mcp": true, "public": true, "reader": true, "access": true, "read_scope": true}, context); err != nil {
 		return nil, err
 	}
 	var crud *bool
@@ -487,7 +487,7 @@ func decodeEntityExposure(node *coreyaml.Node, context string) (*fwentity.Exposu
 	if err != nil {
 		return nil, err
 	}
-	return &fwentity.ExposureDeclaration{CRUD: crud, MCP: boolValue(m["mcp"]), Public: boolValue(m["public"]), Access: access, ReadScope: readScope}, nil
+	return &fwentity.ExposureDeclaration{CRUD: crud, MCP: boolValue(m["mcp"]), Public: boolValue(m["public"]), Reader: boolValue(m["reader"]), Access: access, ReadScope: readScope}, nil
 }
 
 func decodeEntityAccess(node *coreyaml.Node, context string) (*fwentity.AccessDeclaration, error) {

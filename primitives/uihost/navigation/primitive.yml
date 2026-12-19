@@ -5,7 +5,7 @@ code:
   - framework/uihost/routescript.go
   - framework/uihost/errorpages.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 invariants:
   - id: part-answers-no-store
     rule: Every answer to a deferred part request carries Cache-Control no-store.
@@ -200,6 +200,15 @@ invariants:
       - test: framework/uihost.TestSweepNavMinimalPageEscapesLangAndTitle
       - test: framework/uihost.TestShellLangIsAttributeEscaped
       - test: framework/uihost.TestNotFoundTitleWithoutLayout
+  - id: partial-css-header-is-single-writer
+    rule: Only UIHost.writePartialCSSHeader in framework/uihost/partial.go writes X-Gofastr-CSS, framing strictly frozen, layered (!IsUnlayered), relative-URL-free registry stylesheets ahead of partial HTML by exact UTF-16 code-unit length when the client opted in with X-Gofastr-Styles.
+    enforced_by:
+      - test: core-ui/check.TestLintPartialCSSHeaderWriter_RepoIsClean
+      - test: framework/uihost.TestPartialInlineCSS_FramingDeltaAndExclusions
+  - id: favicon-204-is-cached
+    rule: The fallback 204 No Content response for /favicon.ico carries Cache-Control max-age so browsers do not re-request it on every pushState navigation.
+    enforced_by:
+      - test: framework/uihost.TestFavicon204IsCached
   - id: outlet-404-body-is-pathless
     rule: The built-in 404 body rendered with no request path, an outlet fallback or a static 404.html, names no path.
     enforced_by:

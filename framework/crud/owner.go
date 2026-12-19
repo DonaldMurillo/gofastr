@@ -106,13 +106,19 @@ func (ch *CrudHandler) canCascadeWrite(ctx context.Context, r *http.Request, op 
 // relationReachable reports whether another entity's route may reach this
 // entity's rows through a relation (?include=, ?rel.field=, a cascade write).
 // A Reader's read reaches an entity with CRUD off only when it sets
-// Exposure.ReaderRelations.
+// Exposure.Reader.
 func (ch *CrudHandler) relationReachable(ctx context.Context, verb string) bool {
-	x := ch.Entity.Config.Exposure
-	if x.CRUD != nil && !*x.CRUD && (verb != "read" || !x.ReaderRelations || !inScopedReader(ctx)) {
+	if x := ch.Entity.Config.Exposure; x.CRUD != nil && !*x.CRUD && (verb != "read" || !inScopedReader(ctx) || ch.readerShut()) {
 		return false
 	}
 	return access.ScopeAllows(ctx, access.Permission(ch.Entity.GetTable()+":"+verb))
+}
+
+// readerShut reports whether a Reader may not read this entity at all: its
+// CRUD routes are off and it does not set Exposure.Reader.
+func (ch *CrudHandler) readerShut() bool {
+	x := ch.Entity.Config.Exposure
+	return x.CRUD != nil && !*x.CRUD && !x.Reader
 }
 
 // canReadEntityGate is the read posture without owner and tenant: the

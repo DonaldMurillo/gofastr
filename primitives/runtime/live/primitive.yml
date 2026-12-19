@@ -3,10 +3,10 @@ summary: The browser half of live data - the live, live-region, live-field, live
 code:
   - core-ui/live/
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 on_change:
   - The j parameter, the frame shapes, the sync and mutation bodies and the X-Gofastr-Live-Want and X-Gofastr-Live-Changes headers are shared with framework/live and the benchmark's headless client (benchmarks/reactive/internal/load); change every side in one commit.
-  - A new data-cui-live-* attribute gets its row in the core-ui/ARCHITECTURE.md attribute table and a browser test here.
+  - A new data-cui-live-* attribute gets its row in the framework/docs/content/runtime-contract.md attribute table and a browser test here.
 invariants:
   - id: stale-is-signalled-not-drawn
     rule: A region the stream's stale frame names an address of, or whose last sync failed, carries data-cui-live-stale until a fresh frame, a clear of that address, a new stream or a sync of it that gets an answer; window.__gofastr.liveStatus holds {stale, addresses, syncFailing}, updated in place, and gofastr:live-status fires on document once per change of the addresses or syncFailing. The runtime draws nothing for it.

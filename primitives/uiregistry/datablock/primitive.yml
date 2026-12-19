@@ -3,7 +3,7 @@ summary: RegisterDataBlock and DataBlocksHTML - inert JSON documents an optional
 code:
   - core-ui/registry/datablock.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 invariants:
   - id: blocks-are-inert-and-ordered
     rule: DataBlocksHTML writes each block as <script type="application/json" id="..."> sorted by id, skips a block whose source returns nil, and writes every < as <.

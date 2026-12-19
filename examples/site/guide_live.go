@@ -60,6 +60,13 @@ func (example componentExample) section(ctx context.Context, first bool) render.
 	} else {
 		preview = ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true}, example.Demo())
 	}
+	if example.Fullscreen {
+		preview = ui.Fullscreen(ui.FullscreenConfig{
+			Title:  example.Title,
+			Padded: example.FullscreenPadded,
+			Ctx:    ctx,
+		}, preview)
+	}
 	code := guideCode(example.Source...)
 	if !first {
 		code = ui.Collapsible(ui.CollapsibleConfig{Summary: "View Go code"}, code)

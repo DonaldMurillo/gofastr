@@ -1,0 +1,62 @@
+primitive: kiln.world
+summary: Declarative JSON-clean world IR, shared validation rules, page cloning, and secret redaction for Kiln applications.
+code:
+  - kiln/world/
+invariants:
+  - id: safe-theme-value-allowlist
+    rule: SafeThemeValue allow-lists safe CSS custom-property tokens and rejects declaration breakouts, comments, and url()/image()/expression() calls across every theme ingestion surface.
+    enforced_by:
+      - test: kiln/chat.TestThemeCSSRejectsDeclarationBreakout
+      - test: kiln/render.TestThemeRejectsCSSInjection
+  - id: page-tree-forbids-inline-style-and-handlers
+    rule: ValidatePageTree rejects class, style, and on* props anywhere in a page element tree in deterministic sorted key order.
+    enforced_by:
+      - test: kiln/world.TestValidatePageTreeRefusalIsDeterministic
+      - test: kiln/journal.TestReplayRefusesStylingPropsInPages
+  - id: route-patterns-validated-before-mux
+    rule: ValidateRoute requires an uppercase HTTP method and valid rooted pattern, and OverlappingPattern detects ServeMux pattern conflicts before rebuild so bad routes return errors instead of panicking.
+    enforced_by:
+      - test: kiln/world.TestValidateRoutePattern
+      - test: kiln/world.TestOverlappingPatternValidation
+      - test: kiln/protocol.TestAddRouteRejectsMuxPoisonPatterns
+      - test: kiln/protocol.TestOverlappingRouteIsConflict
+  - id: entity-page-mount-collisions-refused
+    rule: EntityMountPath derives CRUD paths through framework/entity.Define and PageCollidesWithEntity/EntityCollidesWithPage detect collisions with pages before App.Mount can panic.
+    enforced_by:
+      - test: kiln/protocol.TestAddPageRejectsEntityMountCollisions
+      - test: kiln/journal.TestReplayRefusesEntityPageCollision
+  - id: hook-events-and-actions-match-runtime
+    rule: ValidateHook restricts hooks to known framework lifecycle events in HookTypes and action kinds in HookActionKinds that effect.Run supports.
+    enforced_by:
+      - test: kiln/render.TestHookEventsAllMap
+      - test: kiln/effect.TestSurfaceKindsMatchDispatch
+      - test: kiln/journal.TestAddHookRejectsUnsupportedActionKind
+  - id: redacted-masks-world-secrets
+    rule: Redacted masks non-empty JWTSecret, Admin.SeedPassword, and credentialed DBURL values (via dsnredact.HasSecret) with RedactedSecret while leaving credential-free DSNs visible.
+    enforced_by:
+      - test: kiln/chat.TestWorldDumpRedactsSecrets
+      - test: kiln/chat.TestWorldGetRedactsSecrets
+decisions:
+  - id: safe-theme-allowlist-not-blocklist
+    date: 2026-12-19
+    status: accepted
+    decision: SafeThemeValue enforces a character allow-list plus a short CSS function/comment ban rather than a character block-list.
+    rejected:
+      - option: Block-list only CSS declaration separators like semicolons and braces.
+        why: A block-list misses url(), image(), expression(), and comment-based CSS injection.
+    upholds: [safe-theme-value-allowlist]
+  - id: replay-keeps-legacy-action-and-path-compat
+    date: 2026-12-19
+    status: accepted
+    decision: Live authoring validates surface-specific action kinds and static rooted page paths while journal replay keeps broader action/path acceptance so previously saved journals still load.
+    rejected:
+      - option: Apply the stricter live-authoring action and path checks identically during replay.
+        why: Existing session journals created by earlier builds would fail to reopen.
+  - id: redacted-uses-sentinel-marker
+    date: 2026-12-19
+    status: accepted
+    decision: Redacted replaces configured credentials with the fixed "[redacted]" marker rather than clearing them to empty strings.
+    rejected:
+      - option: Clear redacted credential fields to the empty string.
+        why: Callers could not distinguish a configured withheld secret from an unset field.
+    upholds: [redacted-masks-world-secrets]

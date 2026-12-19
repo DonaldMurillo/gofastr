@@ -75,8 +75,9 @@ conditions. It lists the primitive's direct children (or a north star's `when`
 phrases and `covers` primitives).
 Read the primitive's `primitive.yml` or `primitives/northstars/<id>.yml` for the complete entry.
 
-`AGENTS.md` still names the architecture documents to read before adding
-or moving code they cover.
+`AGENTS.md` points to `framework/docs/content/runtime-contract.md` for the
+embedded runtime attribute tables and to the north stars under
+`primitives/northstars/` for repo-wide architecture rules.
 
 ## Layout
 

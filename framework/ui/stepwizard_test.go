@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
 func TestStepWizardRequiresAtLeastOneStep(t *testing.T) {
@@ -291,4 +293,53 @@ func TestStepWizardErrorsRequireID(t *testing.T) {
 			StepWizard(c.cfg)
 		})
 	}
+}
+
+func TestStepWizardSPADefaultsAndCSRF(t *testing.T) {
+	steps := []StepWizardStep{{Heading: "Step 1"}}
+	getHTML := string(StepWizard(StepWizardConfig{Steps: steps, Action: "/wiz", Method: "GET"}))
+	if !strings.Contains(getHTML, "data-cui-spa") {
+		t.Errorf("GET StepWizard should emit data-cui-spa by default:\n%s", getHTML)
+	}
+	nativeHTML := string(StepWizard(StepWizardConfig{Steps: steps, Action: "/wiz", Method: "GET", NativeSubmit: true}))
+	if strings.Contains(nativeHTML, "data-cui-spa") {
+		t.Errorf("GET StepWizard with NativeSubmit should omit data-cui-spa:\n%s", nativeHTML)
+	}
+	postHTML := string(StepWizard(StepWizardConfig{Steps: steps, Action: "/wiz"}))
+	if strings.Contains(postHTML, "data-cui-spa") {
+		t.Errorf("POST StepWizard should omit data-cui-spa by default:\n%s", postHTML)
+	}
+	postSPA := string(StepWizard(StepWizardConfig{Steps: steps, Action: "/wiz", SPA: true}))
+	if !strings.Contains(postSPA, "data-cui-spa") {
+		t.Errorf("POST StepWizard with SPA=true should emit data-cui-spa:\n%s", postSPA)
+	}
+	islandHTML := string(StepWizard(StepWizardConfig{
+		Steps:  steps,
+		Action: "/wiz",
+		Method: "GET",
+		Island: headless.Island{Endpoint: "/island/wiz", Signal: "wiz"},
+	}))
+	if strings.Contains(islandHTML, "data-cui-spa") {
+		t.Errorf("StepWizard with Island should not also emit data-cui-spa:\n%s", islandHTML)
+	}
+	ctx, rawToken := ctxWithCSRFToken(t)
+	csrfHTML := string(StepWizard(StepWizardConfig{Steps: steps, Action: "/wiz", Ctx: ctx}))
+	if !strings.Contains(csrfHTML, `name="_csrf"`) {
+		t.Errorf("POST StepWizard with CSRF Ctx should emit hidden _csrf input:\n%s", csrfHTML)
+	}
+	if strings.Contains(csrfHTML, rawToken) {
+		t.Errorf("POST StepWizard rendered the raw CSRF token instead of masked:\n%s", csrfHTML)
+	}
+	css := stepWizardCSS(style.Theme{})
+	if !strings.Contains(css, "min-block-size: var(--spacing-touch-target, 44px)") {
+		t.Errorf("stepWizardCSS missing coarse-pointer/mobile 44px touch target floor:\n%s", css)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("StepWizard with both SPA and NativeSubmit must panic")
+			}
+		}()
+		StepWizard(StepWizardConfig{Steps: steps, Action: "/wiz", SPA: true, NativeSubmit: true})
+	}()
 }

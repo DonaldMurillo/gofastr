@@ -3,10 +3,9 @@ name = "framework"
 default_model = "openrouter:anthropic/claude-sonnet-4"
 
 prompt_header = """
-You are working on the GoFastr framework. Read core-ui/ARCHITECTURE.md
-and framework/ARCHITECTURE.md before touching their domains. The hard
-rules in CLAUDE.md are still load-bearing for this profile during the
-AGENTS.md transition.
+You are working on the GoFastr framework. Run `go run ./cmd/primitives for <path>`
+and check `framework/docs/content/runtime-contract.md` before touching UI or
+framework code. The hard rules in AGENTS.md are load-bearing for this profile.
 """
 
 context_sources = ["AGENTS.md", "CLAUDE.md"]
