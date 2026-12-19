@@ -54,7 +54,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 	"github.com/DonaldMurillo/gofastr/framework/internal/mcpname"
+	"github.com/DonaldMurillo/gofastr/framework/internal/stmtcache"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
 	"github.com/DonaldMurillo/gofastr/framework/lifecycle"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
@@ -242,6 +244,7 @@ type App struct {
 	events              *event.EventBus
 	hooksMu             sync.RWMutex // guards hooks: kiln's build mode registers while the app serves
 	hooks               map[string]*hook.HookRegistry
+	readHandlers        sync.Map // *entity.Entity to the *crud.CrudHandler App.Reader reads it through
 	mountables          []Mountable
 	noDefaults          bool
 
@@ -251,6 +254,7 @@ type App struct {
 	outboxConsumers []outboxConsumerDecl
 
 	fanout fanout.Fanout
+	live   liveState
 
 	secret          []byte
 	previousSecrets [][]byte
@@ -357,6 +361,7 @@ type App struct {
 	shapeCheckers  []DeployShapeChecker
 
 	configDiscards []string
+	stmtCache      stmtCacheSetting
 
 	setup SetupRunner
 
@@ -1179,11 +1184,13 @@ func NewApp(opts ...AppOption) *App {
 	a.attachEventFanout()
 	a.wireModules()
 	a.attachAccessFanout()
+	a.buildLive()
 	a.prepareIdempotency()
 	a.warnLocalModuleToggles()
 	a.checkCustomChainOptions()
 	a.installMiddleware()
 	a.Registry.SetDB(a.DB)
+	a.attachStmtCache()
 	dev.MaybeRegisterLiveReload(a.router)
 	dev.MaybeRegisterLayoutLayer(a.router)
 	a.applyDevMCP()
@@ -1579,6 +1586,7 @@ func (a *App) CrudHandler(name string) (*crud.CrudHandler, error) {
 func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 	name := ent.GetName()
 	ch := crud.NewCrudHandler(ent, a.DB).WithJSONCase(a.JSONCasing())
+	stmtcache.Bind(ch, a.stmtCache.cache)
 	ch.Hooks = a.HookRegistry(name)
 	ch.ChildHooks = a.lookupHookRegistry
 	ch.Storage = a.Storage
@@ -1590,6 +1598,9 @@ func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 		ch.Outbox = a.outbox
 	}
 	ch.Registry = a.Registry
+	if a.live.hub != nil {
+		changesink.Set(ch, a.live.hub)
+	}
 	return ch
 }
 
@@ -2388,6 +2399,7 @@ func (a *App) migrateAndSeed() error {
 	if a.DB == nil {
 		return nil
 	}
+	defer a.StatementCache().Reset()
 	if !a.noAutoMigrate {
 		if err := migrate.AutoMigratePlanContext(a.appCtx, a.DB, a.MigrationPlan()); err != nil {
 			return fmt.Errorf("auto-migrate: %w", err)

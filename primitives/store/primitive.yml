@@ -75,9 +75,17 @@ invariants:
       - test: core-ui/store.TestBindAttrAttrNameStaysInert
       - test: core-ui/store.TestSignalURLGuardMirrorsRuntimeAttrs
   - id: route-slices-are-text-only
-    rule: BindHTML panics on a route.* slice.
+    rule: BindHTML panics on a route.* slice, and on a Computed that reads one through its declared dependencies, directly or through other Computeds, followed by the same walk claimed-slices-are-text-only uses (htmlReach), with or without a request value bag.
     enforced_by:
       - test: core-ui/store.TestRouteFamilyRefusesBindHTML
+      - test: core-ui/store.TestComputedOverRouteSliceRefusesBindHTML
+  - id: claimed-slices-are-text-only
+    rule: A slice a live feed claims on a request's page (Claim, which live.Feed calls) is text there - BindHTML panics on it, and Claim panics on a slice BindHTML already rendered on that page, so a channel value other people wrote never reaches the first paint as markup; Bind still renders it escaped, and a request without the claim may still bind the slice as HTML. The same holds for a Computed that reads a claimed slice through its declared dependencies, followed transitively with each slice visited once so a cycle ends the walk - BindHTML panics on it after the claim, and the claim panics after BindHTML rendered it. The check is per request, so a page whose html binding renders in one request and whose feed arrives in another (a deferred part, a navigation's secondary fill, a live region's sync) is caught in the browser instead, where the slot is text on every path (runtime fed-signals-are-text).
+    enforced_by:
+      - test: core-ui/store.TestClaimedSliceRefusesBindHTML
+      - test: framework.TestLiveFeedSliceRefusesBindHTML
+      - test: core-ui/store.TestComputedOverClaimedSliceRefusesBindHTML
+      - test: core-ui/store.TestFedWalkStopsOnCycles
   - id: computed-binds-wire-the-module
     rule: Every bind of a Computed slice stamps data-cui-computed with its reducer and data-cui-computed-deps with its validated dependency snapshot comma-joined, unaffected by later caller changes, and a computed slice is never seeded while its dependencies are.
     enforced_by:

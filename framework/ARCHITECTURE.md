@@ -290,6 +290,10 @@ framework/
 │                    image/ and file/ tests; imported by _test.go files only
 ├── internal/layouttest/ bare and sidebar tree layouts for the root's and
 │                    uihost/'s test fixtures
+├── internal/livehub/ Live data hub: the topic index of open streams, change
+│                    staging on commit queues, descriptors, and the sync and
+│                    mutation handlers. Internal so live/ exports only its
+│                    contract names while the root wires the hub
 ├── internal/mcpname/ MCP tool-name validation and normalization shared by
 │                    framework root, crud/, and routegroup/
 ├── internal/ownertest/ installs a test owner extractor for a test's user
@@ -302,6 +306,8 @@ framework/
 ├── internal/testdb/ shared SQLite/Postgres test-DB harness; _test.go only
 ├── internal/wstest/ WebSocket test helpers; _test.go only
 ├── lifecycle/       Graceful shutdown contract: drain, flush, stop phases
+├── live/            Live data regions, fields and mutations (Changed, Flush,
+│                    Window); a facade over internal/livehub
 ├── localapp/        A one-person app's local state: Open(dir) returns its
 │                    SQLite app.db, session secret and per-installation
 │                    identity, minted owner-only on first run, plus the

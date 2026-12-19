@@ -826,6 +826,10 @@ func (ch *CrudHandler) selectPreImage(ctx context.Context, r *http.Request, id s
 	ch.ApplyOwnerScope(qb, r)
 	ch.ApplySoftDeleteFilter(qb, r)
 	sqlStr, args := qb.Build()
+	if ch.onPostgres(ctx) {
+		// FOR UPDATE holds the row from this read to the write.
+		sqlStr += " FOR UPDATE"
+	}
 	return ch.scanOwn(ctx, id, cols, sqlStr, args)
 }
 

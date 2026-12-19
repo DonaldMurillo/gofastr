@@ -20,6 +20,7 @@ covers:
   - widget
   - interactive
   - island
+  - live
   - compute
   - check
   - render

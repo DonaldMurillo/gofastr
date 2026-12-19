@@ -49,6 +49,7 @@ var fragmentAttrs = map[string][]string{
 		"data-cui-flash-duration-ms",
 		"data-cui-scroll-bottom-on-update",
 		"data-cui-tab-index",
+		"data-cui-live-feed",
 	},
 	"nav": {
 		"data-cui-spa",
@@ -79,7 +80,7 @@ var fragmentAttrs = map[string][]string{
 }
 
 var moduleAttrs = map[string][]string{
-	"sse": {"data-cui-push"},
+	"sse": {"data-cui-push", "data-cui-live-ch"},
 	"desktop": {
 		"data-cui-window-drag",
 		"data-cui-window-no-drag",

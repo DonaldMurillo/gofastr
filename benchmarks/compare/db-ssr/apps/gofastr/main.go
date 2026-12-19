@@ -80,7 +80,6 @@ func newApp(store *ArticleDB, benchStats bool) *framework.App {
 	fw.Router().Post("/api/articles/{id}/comments", handleAddComment(store))
 
 	if benchStats {
-		//gofastr:allow(GOFASTR1003) benchmark telemetry route exercised by harness/loadgen
 		fw.Router().Get("/__bench/stats", handleBenchStats("gofastr"))
 		//gofastr:allow(GOFASTR1902) benchmark reset route gated by BENCH_STATS=1
 		fw.Router().Post("/__bench/reset", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
