@@ -59,8 +59,8 @@ few lines, and link the PR or the docs page for the rest.
   only when that entity sets `Exposure.Reader` (`exposure.reader` in
   `gofastr.yml`); without it every method refuses. A caller with an API
   token or embed grant reads only entities its scopes grant `<table>:read`,
-  and every Reader refusal, an include or nested filter's too, wraps
-  `crud.ErrForbidden`. `App.Reader` refuses an entity whose routes mount through
+  and a refused include or nested filter now wraps `crud.ErrForbidden`
+  like the Reader's other refusals. `App.Reader` refuses an entity whose routes mount through
   `App.GroupEntity`.
   See [Scoped reads](framework/docs/content/hooks-and-transactions.md#scoped-reads-appreader).
 - A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off; `App.StatementCache()` reads its counters and resets it after your own DDL. Each App owns its cache. See [Statement cache](framework/docs/content/statement-cache.md).

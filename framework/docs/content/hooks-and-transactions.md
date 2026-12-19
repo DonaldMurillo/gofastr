@@ -70,7 +70,7 @@ callers. An entity with CRUD on needs no flag.
 A caller with an API token or an embed grant reads an entity through a
 Reader only when its scopes grant `<table>:read`, as the HTTP route
 requires. Without it every method refuses with an error wrapping
-`crud.ErrForbidden`. A session, a JWT or server code holds no scopes and
+`crud.ErrForbidden`, and `ProjectEvent` answers `false`. A session, a JWT or server code holds no scopes and
 is not affected.
 
 ```go
