@@ -37,6 +37,10 @@ invariants:
     rule: Exposure's MCP, Public and Reader read back only from the literal true or false; any other expression fails the pack naming the key, rather than reading as false and dropping the flag from the spec.
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestPackRefusesNonLiteralExposureFlags
+  - id: exposure-reads-back-in-full-or-fails
+    rule: Exposure reads back only from an inline struct literal; CRUD only from nil or a one-argument call such as boolPtr(false) carrying a literal; Access permissions only from string literals or Anyone; ReadScope's Unrestricted and each Filter predicate's Field, Op, Value and Values only from string literals in inline literals. Any other form (a helper call, a variable, &off) fails the pack naming the key, rather than reading as unset and reopening CRUD routes or dropping an access rule or row filter.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesUnreadableExposure
   - id: index-expression-reads-back
     rule: An index's Expression reads back, so an expression index survives pack and regenerate.
     enforced_by:

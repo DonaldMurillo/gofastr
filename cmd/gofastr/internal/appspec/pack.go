@@ -434,7 +434,10 @@ func packTimestamps(cfg map[string]ast.Expr, builders map[string][]ast.Expr) *bo
 }
 
 func packExposureDecl(v ast.Expr) (*framework.ExposureDeclaration, error) {
-	x := FieldVals(v)
+	x, err := literalFields(v)
+	if err != nil {
+		return nil, fmt.Errorf("Exposure: %w", err)
+	}
 	exposure := &framework.ExposureDeclaration{}
 	for _, flag := range []struct {
 		key string
@@ -446,23 +449,41 @@ func packExposureDecl(v ast.Expr) (*framework.ExposureDeclaration, error) {
 		}
 		*flag.dst = on
 	}
-	if b, ok := astPtrCallBool(x["CRUD"]); ok {
-		exposure.CRUD = &b
+	if exposure.CRUD, err = astCRUDFlag(x["CRUD"]); err != nil {
+		return nil, fmt.Errorf("Exposure.CRUD: %w", err)
 	}
-	if accessExpr, ok := x["Access"]; ok {
-		a := FieldVals(accessExpr)
-		exposure.Access = &framework.AccessDeclaration{
-			Read: astAccessPerm(a["Read"]), Create: astAccessPerm(a["Create"]),
-			Update: astAccessPerm(a["Update"]), Delete: astAccessPerm(a["Delete"]),
-		}
+	if exposure.Access, err = packAccessDecl(x["Access"]); err != nil {
+		return nil, fmt.Errorf("Exposure.%w", err)
 	}
-	if rsExpr, ok := x["ReadScope"]; ok {
-		exposure.ReadScope = packReadScopeDecl(rsExpr)
+	if exposure.ReadScope, err = packReadScopeDecl(x["ReadScope"]); err != nil {
+		return nil, fmt.Errorf("Exposure.%w", err)
 	}
 	if *exposure == (framework.ExposureDeclaration{}) {
 		return nil, nil
 	}
 	return exposure, nil
+}
+
+// literalFields is FieldVals for a value pack must read in full: nil, or an
+// inline composite literal. Anything else (a helper call, a variable) is an
+// error, since dropping it would drop the access rules it holds.
+func literalFields(e ast.Expr) (map[string]ast.Expr, error) {
+	if e == nil || isNilIdent(e) {
+		return map[string]ast.Expr{}, nil
+	}
+	inner, _ := unwrapBuilderCalls(e)
+	if ptr, ok := inner.(*ast.UnaryExpr); ok && ptr.Op == token.AND {
+		inner = ptr.X
+	}
+	if _, ok := inner.(*ast.CompositeLit); !ok {
+		return nil, fmt.Errorf("pack reads only an inline struct literal here; write the value inline")
+	}
+	return FieldVals(e), nil
+}
+
+func isNilIdent(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "nil"
 }
 
 func astLiteralFlag(e ast.Expr) (bool, error) {
@@ -475,23 +496,141 @@ func astLiteralFlag(e ast.Expr) (bool, error) {
 	return false, fmt.Errorf("pack reads only the literal true or false here; write the value inline")
 }
 
-func packReadScopeDecl(v ast.Expr) *framework.ReadScopeDeclaration {
-	r := FieldVals(v)
-	rs := &framework.ReadScopeDeclaration{Unrestricted: AstString(r["Unrestricted"])}
-	inner, _ := unwrapBuilderCalls(r["Filter"])
-	if cl, ok := inner.(*ast.CompositeLit); ok {
-		for _, item := range cl.Elts {
-			p := FieldVals(item)
-			rs.Filter = append(rs.Filter, framework.RowPredicateDeclaration{
-				Field: AstString(p["Field"]), Op: AstString(p["Op"]),
-				Value: AstString(p["Value"]), Values: AstStringSlice(p["Values"]),
-			})
+// astCRUDFlag reads Exposure.CRUD: absent or nil is unset, and a one-argument
+// call such as boolPtr(false) must carry a literal. &off and other forms are
+// refused, because reading them as unset would turn CRUD routes back on.
+func astCRUDFlag(e ast.Expr) (*bool, error) {
+	if e == nil || isNilIdent(e) {
+		return nil, nil
+	}
+	call, ok := e.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return nil, fmt.Errorf("pack reads only boolPtr(true) or boolPtr(false) here; write the value inline")
+	}
+	on, err := astLiteralFlag(call.Args[0])
+	if err != nil {
+		return nil, err
+	}
+	return &on, nil
+}
+
+// astLiteralString reads a string literal; absent is "". Anything else is an
+// error, since reading it as "" would drop the rule it names.
+func astLiteralString(e ast.Expr) (string, error) {
+	if e == nil {
+		return "", nil
+	}
+	if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+		return strconv.Unquote(lit.Value)
+	}
+	return "", fmt.Errorf("pack reads only a string literal here; write the value inline")
+}
+
+func packAccessDecl(v ast.Expr) (*framework.AccessDeclaration, error) {
+	if v == nil {
+		return nil, nil
+	}
+	a, err := literalFields(v)
+	if err != nil {
+		return nil, fmt.Errorf("Access: %w", err)
+	}
+	out := &framework.AccessDeclaration{}
+	for _, perm := range []struct {
+		key string
+		dst *string
+	}{{"Read", &out.Read}, {"Create", &out.Create}, {"Update", &out.Update}, {"Delete", &out.Delete}} {
+		if *perm.dst, err = astLiteralPerm(a[perm.key]); err != nil {
+			return nil, fmt.Errorf("Access.%s: %w", perm.key, err)
 		}
 	}
-	if rs.Unrestricted == "" && len(rs.Filter) == 0 {
-		return nil
+	return out, nil
+}
+
+func astLiteralPerm(e ast.Expr) (string, error) {
+	if p := astAccessPerm(e); p == fwentity.Anyone {
+		return p, nil
 	}
-	return rs
+	return astLiteralString(e)
+}
+
+func packReadScopeDecl(v ast.Expr) (*framework.ReadScopeDeclaration, error) {
+	if v == nil {
+		return nil, nil
+	}
+	r, err := literalFields(v)
+	if err != nil {
+		return nil, fmt.Errorf("ReadScope: %w", err)
+	}
+	rs := &framework.ReadScopeDeclaration{}
+	if rs.Unrestricted, err = astLiteralString(r["Unrestricted"]); err != nil {
+		return nil, fmt.Errorf("ReadScope.Unrestricted: %w", err)
+	}
+	if rs.Filter, err = packRowPredicates(r["Filter"]); err != nil {
+		return nil, fmt.Errorf("ReadScope.Filter: %w", err)
+	}
+	if rs.Unrestricted == "" && len(rs.Filter) == 0 {
+		return nil, nil
+	}
+	return rs, nil
+}
+
+func packRowPredicates(v ast.Expr) ([]framework.RowPredicateDeclaration, error) {
+	if v == nil || isNilIdent(v) {
+		return nil, nil
+	}
+	inner, _ := unwrapBuilderCalls(v)
+	cl, ok := inner.(*ast.CompositeLit)
+	if !ok {
+		return nil, fmt.Errorf("pack reads only an inline slice literal here; write the value inline")
+	}
+	out := make([]framework.RowPredicateDeclaration, 0, len(cl.Elts))
+	for _, item := range cl.Elts {
+		pred, err := packRowPredicate(item)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pred)
+	}
+	return out, nil
+}
+
+func packRowPredicate(item ast.Expr) (framework.RowPredicateDeclaration, error) {
+	var pred framework.RowPredicateDeclaration
+	p, err := literalFields(item)
+	if err != nil {
+		return pred, err
+	}
+	for _, f := range []struct {
+		key string
+		dst *string
+	}{{"Field", &pred.Field}, {"Op", &pred.Op}, {"Value", &pred.Value}} {
+		if *f.dst, err = astLiteralString(p[f.key]); err != nil {
+			return pred, fmt.Errorf("%s: %w", f.key, err)
+		}
+	}
+	if pred.Values, err = astLiteralStrings(p["Values"]); err != nil {
+		return pred, fmt.Errorf("Values: %w", err)
+	}
+	return pred, nil
+}
+
+func astLiteralStrings(e ast.Expr) ([]string, error) {
+	if e == nil || isNilIdent(e) {
+		return nil, nil
+	}
+	cl, ok := e.(*ast.CompositeLit)
+	if !ok {
+		return nil, fmt.Errorf("pack reads only an inline slice of string literals here; write the value inline")
+	}
+	out := make([]string, 0, len(cl.Elts))
+	for _, el := range cl.Elts {
+		s, err := astLiteralString(el)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 func packEntityLists(decl framework.EntityDeclaration, cfg map[string]ast.Expr) (framework.EntityDeclaration, error) {
