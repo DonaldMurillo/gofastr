@@ -1,6 +1,7 @@
 package appspec
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"strings"
@@ -66,5 +67,32 @@ func TestPackRefusesUnreadableExposure(t *testing.T) {
 	x := decl.Exposure
 	if x == nil || x.CRUD == nil || *x.CRUD || !x.Reader || x.Access == nil || x.Access.Read != "ledger:read" || x.ReadScope == nil || len(x.ReadScope.Filter) != 1 || len(x.ReadScope.Filter[0].Values) != 2 {
 		t.Errorf("literal exposure packed as %+v", x)
+	}
+}
+
+// Pack refuses an entity config it cannot read as an inline literal, a
+// method call whose effect it cannot see, and a CRUD helper it does not
+// know returns its argument unchanged; each is an UnreadableError naming
+// the entity and the key.
+func TestPackRefusesUnreadableConfigAndCalls(t *testing.T) {
+	for _, tc := range []struct{ config, key string }{
+		{`cfg`, "config"},
+		{`ledgerConfig()`, "config"},
+		{`framework.EntityConfig{Exposure: &framework.ExposureConfig{Access: framework.AccessConfig{}.WithRead(readPerm)}}`, "Exposure"},
+		{`framework.EntityConfig{Exposure: &framework.ExposureConfig{ReadScope: &framework.ReadScope{Filter: teamFilters.For(team)}}}`, "Exposure"},
+		{`framework.EntityConfig{Exposure: &framework.ExposureConfig{CRUD: disabled(false)}}`, "Exposure"},
+	} {
+		call := parseEntityCall(t, `app.Entity("ledger", `+tc.config+`)`)
+		_, err := PackEntityDeclFromCall(call)
+		ue, ok := errors.AsType[*UnreadableError](err)
+		if !ok || ue.Entity != "ledger" || ue.Key != tc.key {
+			t.Errorf("%s packed with err %v, want an UnreadableError for ledger's %s", tc.config, err, tc.key)
+		}
+	}
+	for _, crud := range []string{"boolPtr(false)", "new(false)"} {
+		call := parseEntityCall(t, `app.Entity("ledger", framework.EntityConfig{Exposure: &framework.ExposureConfig{CRUD: `+crud+`}}.WithTimestamps(false))`)
+		if decl, err := PackEntityDeclFromCall(call); err != nil || decl.Exposure == nil || decl.Exposure.CRUD == nil || *decl.Exposure.CRUD {
+			t.Errorf("CRUD: %s packed as %+v, %v; want crud false", crud, decl.Exposure, err)
+		}
 	}
 }
