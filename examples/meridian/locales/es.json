@@ -1070,6 +1070,10 @@
       "success": "Guardado correctamente",
       "yes": "Sí"
     },
+    "fullscreen": {
+      "close": "Salir de pantalla completa",
+      "open": "Abrir en pantalla completa"
+    },
     "gallery": {
       "label": "Galería de imágenes"
     },
@@ -1163,6 +1167,10 @@
     "oneTimeCode": {
       "digit": "Dígito {{n}} de {{total}}"
     },
+    "overlay": {
+      "close": "Cerrar",
+      "dialog": "Diálogo"
+    },
     "passwordInput": {
       "hide": "Ocultar contraseña",
       "revealHide": "Ocultar",
@@ -1192,6 +1200,11 @@
       "remove": "Quitar",
       "removeItem": "Quitar el elemento {{index}}",
       "removeItemIndex": "Quitar el elemento {{n}}"
+    },
+    "resizable": {
+      "full": "Completo",
+      "handle": "Cambiar ancho",
+      "heightHandle": "Cambiar alto"
     },
     "scatter": {
       "point": "{{series}}: {{label}} ({{x}}, {{y}})",
