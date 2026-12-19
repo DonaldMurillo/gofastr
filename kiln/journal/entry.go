@@ -45,8 +45,7 @@ const (
 	OpSetScaffold       Op = "set_scaffold"
 )
 
-// Entry is one record in the append-only log. Payload is held as raw JSON
-// so unknown kinds and ops survive a round-trip without losing data.
+// Entry is one record in the append-only session log.
 type Entry struct {
 	ID        string          `json:"id"`
 	Timestamp time.Time       `json:"ts"`
@@ -55,8 +54,7 @@ type Entry struct {
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
-// NewEntry builds an Entry around a Go-typed payload. The caller supplies
-// the ID (typically a ULID) so external callers control monotonicity.
+// NewEntry marshals payload into an Entry with the given metadata.
 func NewEntry(id string, ts time.Time, kind Kind, op Op, payload any) (Entry, error) {
 	var raw json.RawMessage
 	if payload != nil {
@@ -75,19 +73,13 @@ func NewEntry(id string, ts time.Time, kind Kind, op Op, payload any) (Entry, er
 	}, nil
 }
 
-// Decode unmarshals an Entry's Payload into v. The world is rebuilt from
-// these bytes, so an `any` slot (a field default, seed rows, page props,
-// action params, tool-call args) keeps an integer past 2^53 exact
-// (jsonexact): json.Unmarshal turned 9007199254740993 into
-// 9007199254740992 in the live world and in every replay.
+// Decode unmarshals e.Payload into v using exact integer decoding.
 func (e Entry) Decode(v any) error {
 	if len(e.Payload) == 0 {
 		return nil
 	}
 	return jsonexact.Unmarshal(e.Payload, v)
 }
-
-// --- Payload types for world-edit ops -----------------------------------
 
 type AddEntityPayload struct {
 	Entity *world.Entity `json:"entity"`
@@ -96,21 +88,13 @@ type AddEntityPayload struct {
 type UpdateEntityPayload struct {
 	Entity *world.Entity `json:"entity"`
 	Prev   *world.Entity `json:"prev,omitempty"`
-	// PlanID names the approved plan that authorized this replacement.
-	// update_entity replaces the entity wholesale — every omitted field
-	// is dropped — so it is a destructive op gated by spendPlan on
-	// replay exactly like delete_entity. See DeleteEntityPayload.PlanID.
-	PlanID string `json:"plan_id,omitempty"`
+	PlanID string        `json:"plan_id,omitempty"`
 }
 
 type DeleteEntityPayload struct {
-	Name string        `json:"name"`
-	Prev *world.Entity `json:"prev,omitempty"`
-	// PlanID names the approved plan that authorized this deletion. The
-	// log is the authorization record, not just a state record: without
-	// this, replay could not tell an approved delete from one appended by
-	// hand, and reproduced both. See planGatedTarget.
-	PlanID string `json:"plan_id,omitempty"`
+	Name   string        `json:"name"`
+	Prev   *world.Entity `json:"prev,omitempty"`
+	PlanID string        `json:"plan_id,omitempty"`
 }
 
 type AddFieldPayload struct {
@@ -122,7 +106,7 @@ type DeleteFieldPayload struct {
 	Entity string       `json:"entity"`
 	Field  string       `json:"field"`
 	Prev   *world.Field `json:"prev,omitempty"`
-	PlanID string       `json:"plan_id,omitempty"` // see DeleteEntityPayload.PlanID
+	PlanID string       `json:"plan_id,omitempty"`
 }
 
 type AddPagePayload struct {
@@ -132,21 +116,10 @@ type AddPagePayload struct {
 type DeletePagePayload struct {
 	Path   string      `json:"path"`
 	Prev   *world.Page `json:"prev,omitempty"`
-	PlanID string      `json:"plan_id,omitempty"` // see DeleteEntityPayload.PlanID
+	PlanID string      `json:"plan_id,omitempty"`
 }
 
-// UpdatePageElementPayload carries the post-patch page snapshot. The
-// protocol layer applies the patch (set_props / replace_subtree /
-// remove / insert / append) against a clone of the live page, bumps
-// Page.Version, then journals the resulting page in full. Replay just
-// swaps Pages[Path] = New; no patch logic lives in the journal layer,
-// which keeps replay deterministic and independent of how the patch
-// was originally expressed.
-//
-// Prev is the full page state the patch was built from. Replay refuses
-// the entry with a *PageConflictError when the page's current version is
-// not Prev's: the patch was built against a page another edit has since
-// replaced, and swapping New in would silently drop that edit.
+// UpdatePageElementPayload carries the post-patch page snapshot and prior page.
 type UpdatePageElementPayload struct {
 	Path string      `json:"path"`
 	New  *world.Page `json:"new"`
@@ -160,7 +133,7 @@ type AddHookPayload struct {
 type DeleteHookPayload struct {
 	ID     string      `json:"id"`
 	Prev   *world.Hook `json:"prev,omitempty"`
-	PlanID string      `json:"plan_id,omitempty"` // see DeleteEntityPayload.PlanID
+	PlanID string      `json:"plan_id,omitempty"`
 }
 
 type AddRoutePayload struct {
@@ -171,7 +144,7 @@ type DeleteRoutePayload struct {
 	Method string       `json:"method"`
 	Path   string       `json:"path"`
 	Prev   *world.Route `json:"prev,omitempty"`
-	PlanID string       `json:"plan_id,omitempty"` // see DeleteEntityPayload.PlanID
+	PlanID string       `json:"plan_id,omitempty"`
 }
 
 type AddSeedPayload struct {
@@ -182,18 +155,13 @@ type AddMiddlewarePayload struct {
 	Middleware *world.Middleware `json:"middleware"`
 }
 
-// SetAppConfigPayload replaces the app config. Prev is the config the edit
-// was built from: a live apply refuses the entry with ErrAppConfigChanged
-// when the world no longer holds it, so set_theme cannot write back a
-// config another edit has since changed. Replay skips that check.
+// SetAppConfigPayload replaces the world AppConfig, optionally guarded by Prev.
 type SetAppConfigPayload struct {
 	Config world.AppConfig  `json:"config"`
 	Prev   *world.AppConfig `json:"prev,omitempty"`
 }
 
-// SetScaffoldPayload replaces the app-spec-only surfaces as one coherent
-// snapshot. Prev keeps undo/replay audit data even though undo is implemented
-// by journal truncation today.
+// SetScaffoldPayload replaces the app-spec scaffold surfaces in one snapshot.
 type SetScaffoldPayload struct {
 	Nav        []world.NavItem       `json:"nav,omitempty"`
 	Endpoints  []*world.EndpointStub `json:"endpoints,omitempty"`
@@ -211,14 +179,8 @@ type ScaffoldSnapshot struct {
 	Helpers    []world.NamedStub     `json:"helpers,omitempty"`
 }
 
-// --- Payload types for chat / plan kinds --------------------------------
-
 type ChatMessagePayload struct {
-	Text string `json:"text"`
-	// ACPSession names the ACP session whose turn wrote the message, so
-	// session/load replays that session's turns and no other. Empty for
-	// the panel, the HTTP and MCP tools, and entries journaled before
-	// the field existed: those belong to no ACP session.
+	Text       string `json:"text"`
 	ACPSession string `json:"acp_session,omitempty"`
 }
 
@@ -237,12 +199,7 @@ type ToolResultPayload struct {
 	Hint   string `json:"hint,omitempty"`
 }
 
-// PlanTarget names a single destructive op the plan covers. Destructive
-// tool calls require an approved plan whose Targets list contains a
-// matching entry, that's the safety gate.
-//
-//	op   : the protocol op key, e.g. "delete_entity", "delete_field"
-//	name : the target name, e.g. "posts" or "posts.title" or "/about"
+// PlanTarget names a destructive op and target authorized by a plan.
 type PlanTarget struct {
 	Op   string `json:"op"`
 	Name string `json:"name"`
@@ -260,8 +217,7 @@ type PlanApprovedPayload struct {
 	Modified bool   `json:"modified,omitempty"`
 }
 
-// PlanRejectedPayload journals a user's "no" on a proposed plan.
-// Rejected plans cannot be approved later, propose a new one.
+// PlanRejectedPayload records a rejected plan proposal.
 type PlanRejectedPayload struct {
 	PlanID string `json:"plan_id"`
 	Reason string `json:"reason,omitempty"`

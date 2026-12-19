@@ -4,7 +4,7 @@ code:
   - core-ui/app/
 docs:
   - framework/docs/content/layouts.md
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 on_change:
   - framework/uihost serves what this package renders; a change to RenderResult, the route manifest or the partial answer moves with uihost and the runtime.
 invariants:
@@ -60,6 +60,9 @@ invariants:
       - test: core-ui/app.TestOriginSchemeReadsTrustedProxiesFromCtx
       - test: framework/uihost.TestTrustedProxiesReachRenderedRequestOrigin
       - test: framework/uihost.TestTrustedProxiesReachErrorPagesAndInlineWidgets
+  - id: screen-loads-initial-state-for-ssr
+    rule: Every stateful screen reads its initial route params and query state in ScreenLoader.Load(ctx) so the first paint is server-rendered with the right data instead of rendering empty and fetching on mount.
+    judge: Does this change render a stateful screen empty on first paint and fetch its initial data on the client instead of reading route params and query state in ScreenLoader.Load(ctx)?
 decisions:
   - id: not-found-through-the-pipeline
     date: 2026-11-20

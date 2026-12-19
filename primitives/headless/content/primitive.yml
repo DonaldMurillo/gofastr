@@ -291,6 +291,14 @@ invariants:
     rule: RenewSortableVersion sets X-Gofastr-Sortable-Version to the path-escaped version, and sets nothing for an empty one.
     enforced_by:
       - test: framework/headless.TestSweepContentRenewSortableVersionEscapesAndSkipsEmpty
+  - id: sortable-form-drafts-and-conflict-deferral
+    rule: Sortable form drafts submit one hidden input per row in DOM order, pointer drags clone only the Preview template (resizing cleanly at viewport edges and respecting reduced motion), and a late 409 conflict refresh defers while a newer move is pending so it never overwrites a newer save.
+    enforced_by:
+      - test: framework/headless.TestE2E_SortableFormOrder
+      - test: framework/headless.TestE2E_SortableFormColumns
+      - test: framework/headless.TestE2E_SortablePreviewResizesAtEdge
+      - test: framework/headless.TestE2E_SortableReducedMotion
+      - test: framework/headless.TestSortableIgnoresLateConflictRefresh
   - id: selection-bar
     rule: Selection panics on a blank Bar or Body, draws the bar before the rows unless Floating, and a floating bar after them with the count, a reset button for Form, and the copy hooks only when Copy and CopyURL are both set.
     enforced_by:

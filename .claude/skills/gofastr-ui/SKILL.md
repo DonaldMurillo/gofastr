@@ -6,8 +6,8 @@ description: Auto-loads when working on UI, runtime, or framework/uihost code in
 # GoFastr UI architecture: load this before writing UI code
 
 This skill auto-loads whenever you touch the UI surface. The model has been
-misread three times in this repo. The canonical document is
-`core-ui/ARCHITECTURE.md`. **Read it now if you have not already.**
+misread three times in this repo. The canonical reference is
+`framework/docs/content/runtime-contract.md` plus `primitives/` (`go run ./cmd/primitives for <path>`).
 
 ## The model (one paragraph)
 
@@ -172,7 +172,7 @@ theme.go was never updated to concatenate it.
 | `data-cui-comp="<name>"` | Marker for a registered styled component: runtime loads `/__gofastr/comp/<name>.css` once |
 
 The runtime + the data-attributes ARE the API surface for hydration.
-Adding new attributes requires updating `core-ui/ARCHITECTURE.md` and
+Adding new attributes requires updating `framework/docs/content/runtime-contract.md` and
 the runtime test suite. Every attribute is a public contract.
 
 ## URL as source of truth
@@ -201,7 +201,7 @@ The flow:
 - [ ] `ScreenLoader.Load(ctx)` populates state from route params + query so
       deep-links / refresh / SSG all work.
 
-## Stop and re-read `core-ui/ARCHITECTURE.md` if
+## Stop and re-read `framework/docs/content/runtime-contract.md` if
 
 - You're about to write `data-cui-spa` or any "opt into SPA mode" attribute.
 - You're about to give pagination or sort a path of its own, or make an
@@ -214,5 +214,5 @@ The flow:
   paginating, validating) in JS.
 
 If any of those tempt you, the model is being violated. Stop, ask the
-user to confirm a deviation, and document the new pattern in
-`core-ui/ARCHITECTURE.md` before shipping.
+user to confirm a deviation, and record the new contract in
+`primitives/` and `framework/docs/content/runtime-contract.md` before shipping.

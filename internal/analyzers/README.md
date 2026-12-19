@@ -100,6 +100,7 @@ the package is in brackets.
 | quoteident | `query.QuoteIdent` outside core/query, where `query.QuoteFolded` is the spelling. |
 | ratelimitkey | A per-IP rate-limit key built from the full client address instead of the IPv6 /64. |
 | rawtext | User-facing text that skips the i18n catalog: error bodies, page text, native OS text. |
+| readscopebuilder | `framework/crud` code reading `Exposure.ReadScope` or `ReadScope.Filter` outside `readScopeFilters` and `readScopeAllowsRecord`. |
 | recovercallback | A host callback called on a goroutine, timer or read loop with no recover. |
 | recoverlog | A `recover()` value logged with no control-byte scrub. |
 | recoverwrite | A deferred recover that writes a response without checking whether one had started. |
@@ -175,9 +176,7 @@ The docs have gates of their own, in `framework/docs`:
   Go comments, that neither the repo nor the standard library declares. A sentence saying the name is
   gone is skipped, and a deliberate exception goes in `identAllowed` with
   its reason.
-- `TestRuntimeContractCoversArchitectureAttrs` and
-  `TestRuntimeContractAttrsExistUpstream` keep the `data-*` attribute
-  tables in `core-ui/ARCHITECTURE.md` and
-  `framework/docs/content/runtime-contract.md` the same, matching whole
-  attribute names. `TestAttrRowsSpellDoubleBraceFills` refuses a `{x}`
-  or `%s` fill token in those rows, where the runtime fills `{{x}}`.
+- `TestAttrRowsSpellDoubleBraceFills` refuses a `{x}` or `%s` fill token
+  in the `data-*` attribute tables of
+  `framework/docs/content/runtime-contract.md`, where the runtime fills
+  `{{x}}`.

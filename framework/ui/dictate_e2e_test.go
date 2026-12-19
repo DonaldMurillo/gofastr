@@ -311,3 +311,149 @@ func assertDictateE2EErrors(t *testing.T, got dictateE2EResult) {
 		t.Fatalf("noMic state=%q live=%q", got.NoMicState, got.NoMicLive)
 	}
 }
+
+func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
+	compute.RegisterWorkerWithOptions("dictate-stub", []byte(stubDictateWorkerJS), compute.WorkerOptions{
+		Module:  true,
+		Timeout: compute.NoTimeout,
+	})
+	compute.RegisterFS("dictate-stub-models", dictateStubModelsFS)
+
+	block := []byte(`{"worker":"dictate-stub","model":"demo-model","config":{"modelsBase":"/__gofastr/compute/dictate-stub-models/"}}`)
+	dictateTestDataBlock.Store(&block)
+	t.Cleanup(func() { dictateTestDataBlock.Store(nil) })
+
+	coreApp := coreapp.NewApp("DictateNavTest")
+	coreApp.RegisterScreen(coreapp.NewScreen("/", dictateScreen{body: func() render.HTML {
+		return html.Link(html.LinkConfig{ID: "go-dictate", Href: "/write", Text: "Write"})
+	}}).WithTitle("Home"), nil)
+	coreApp.RegisterScreen(coreapp.NewScreen("/write", dictateScreen{body: func() render.HTML {
+		return ui.TextArea(ui.TextAreaConfig{ID: "nav-note", Name: "note", Label: "Note", Dictate: true})
+	}}).WithTitle("Write"), nil)
+
+	host := uihost.New(coreApp)
+	r := router.New()
+	host.Mount(r)
+	handler := middleware.SecurityHeaders(middleware.SecurityHeadersConfig{
+		PermissionsPolicy: "geolocation=(), microphone=(self), camera=()",
+	})(r)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(
+		chromedp.Flag("use-fake-ui-for-media-stream", true),
+		chromedp.Flag("use-fake-device-for-media-stream", true),
+		chromedp.Flag("autoplay-policy", "no-user-gesture-required"),
+	))
+
+	var raw string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.Poll[chromedp.Void](`!!document.getElementById('go-dictate')`),
+		chromedp.Evaluate[chromedp.Void](`window.__dictateHomeLoaded = !!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.dictate); document.getElementById('go-dictate').click();`),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.dictate && !!document.querySelector('[data-cui-dictate-trigger="nav-note"]')`),
+		chromedp.Evaluate[chromedp.Void](`window.__dictateEdge = 'pending'; (async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const field = document.getElementById('nav-note');
+  const btn = document.querySelector('[data-cui-dictate-trigger="nav-note"]');
+  const spaBtnComp = btn ? btn.getAttribute('data-cui-comp') : '';
+  const origGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  const OrigMR = window.MediaRecorder;
+
+  // 1) Re-entrant click during pending getUserMedia only calls getUserMedia once.
+  let gumCalls = 0;
+  let resolveGUM;
+  navigator.mediaDevices.getUserMedia = () => {
+    gumCalls++;
+    return new Promise((r) => { resolveGUM = r; });
+  };
+  btn.click();
+  btn.click();
+  await sleep(30);
+  const reentrantCalls = gumCalls;
+
+  // 2) Navigate while getUserMedia is pending stops the later-resolved stream.
+  let stoppedPending = 0;
+  window.dispatchEvent(new CustomEvent('gofastr:navigate'));
+  resolveGUM({ getTracks: () => [{ stop: () => { stoppedPending++; } }] });
+  await sleep(30);
+  const afterPendingNavState = field.getAttribute('data-state');
+
+  // 3) MediaRecorder construction failure stops stream tracks.
+  let stoppedOnMRFail = 0;
+  navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop: () => { stoppedOnMRFail++; } }] });
+  window.MediaRecorder = function() { throw new Error('recorder unsupported'); };
+  btn.click();
+  await sleep(30);
+  const mrFailState = field.getAttribute('data-state');
+  window.MediaRecorder = OrigMR;
+  navigator.mediaDevices.getUserMedia = origGUM;
+
+  // 4) Navigate during active recording resets state to idle and allows a fresh capture.
+  btn.click();
+  await sleep(150);
+  const beforeNavState = field.getAttribute('data-state');
+  window.dispatchEvent(new CustomEvent('gofastr:navigate'));
+  await sleep(30);
+  const afterRecNavState = field.getAttribute('data-state');
+  const afterRecNavPressed = btn.getAttribute('aria-pressed');
+  btn.click();
+  await sleep(200);
+  const freshRecState = field.getAttribute('data-state');
+  btn.click();
+  for (let i = 0; i < 60 && field.getAttribute('data-state') !== 'idle' && field.getAttribute('data-state') !== 'error'; i++) await sleep(50);
+  const freshVal = field.value;
+
+  return JSON.stringify({
+    homeLoaded: window.__dictateHomeLoaded,
+    spaBtnComp, reentrantCalls, stoppedPending, afterPendingNavState,
+    stoppedOnMRFail, mrFailState, beforeNavState, afterRecNavState, afterRecNavPressed,
+    freshRecState, freshVal,
+  });
+})().then((r) => { window.__dictateEdge = r; }, (e) => { window.__dictateEdge = 'ERROR:' + e.message; });`),
+		chromedp.Poll[chromedp.Void](`window.__dictateEdge !== 'pending'`),
+		chromedptest.EvalInto(`window.__dictateEdge`, &raw),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+
+	var got dictateEdgeResult
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("edge JSON %q: %v", raw, err)
+	}
+	assertDictateEdgeResult(t, got)
+}
+
+type dictateEdgeResult struct {
+	HomeLoaded           bool   `json:"homeLoaded"`
+	SpaBtnComp           string `json:"spaBtnComp"`
+	ReentrantCalls       int    `json:"reentrantCalls"`
+	StoppedPending       int    `json:"stoppedPending"`
+	AfterPendingNavState string `json:"afterPendingNavState"`
+	StoppedOnMRFail      int    `json:"stoppedOnMRFail"`
+	MRFailState          string `json:"mrFailState"`
+	BeforeNavState       string `json:"beforeNavState"`
+	AfterRecNavState     string `json:"afterRecNavState"`
+	AfterRecNavPressed   string `json:"afterRecNavPressed"`
+	FreshRecState        string `json:"freshRecState"`
+	FreshVal             string `json:"freshVal"`
+}
+
+func assertDictateEdgeResult(t *testing.T, got dictateEdgeResult) {
+	t.Helper()
+	if got.HomeLoaded || got.SpaBtnComp != "ui-button" {
+		t.Fatalf("SPA template check failed: homeLoaded=%v spaBtnComp=%q", got.HomeLoaded, got.SpaBtnComp)
+	}
+	if got.ReentrantCalls != 1 || got.StoppedPending != 1 || got.AfterPendingNavState != "idle" {
+		t.Fatalf("reentrant/pending-nav failed: %+v", got)
+	}
+	if got.StoppedOnMRFail != 1 || got.MRFailState != "error" {
+		t.Fatalf("MediaRecorder failure cleanup failed: %+v", got)
+	}
+	if got.BeforeNavState != "recording" || got.AfterRecNavState != "idle" || got.AfterRecNavPressed != "false" {
+		t.Fatalf("recording nav reset failed: %+v", got)
+	}
+	if got.FreshRecState != "recording" || got.FreshVal != "spoken words ok" {
+		t.Fatalf("fresh capture after nav failed: %+v", got)
+	}
+}

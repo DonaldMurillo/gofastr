@@ -3,7 +3,7 @@ summary: The per-render id scope (UniqueID, ReserveID, WithIDNamespace, RegionBa
 code:
   - core/render/ids.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
   - framework/docs/content/ui-new-components.md
 on_change:
   - core-ui/app installs the scope once per page (WithRequest), renders islands and deferred outlets as namespaced regions and runs signal seeds through SettleIDs; a change to when ids are handed out must be checked against those callers.

@@ -1,6 +1,6 @@
 ---
 name: gofastr-docs
-description: Auto-loads when adding, changing, or removing any GoFastr feature or exported API. Encodes the doc topology (README + ARCHITECTURE + framework/docs/content/*.md) and the change→doc mapping. Docs are embedded in the gofastr binary at build time; `gofastr docs` browses them and the MCP `framework_docs_*` tools expose them to agents. Triggers on edits to framework/*.go, core/, battery/, cmd/, kiln/, core-ui/, and on phrases like "add", "implement", "build", "refactor", "rename", "remove", "deprecate", "new feature", "new endpoint", "new field type", "API change", "expose", "wire up". Goal: docs ship in the same commit as the code, not "later".
+description: Auto-loads when adding, changing, or removing any GoFastr feature or exported API. Encodes the doc topology (README + framework/docs/content/*.md + primitives/) and the change→doc mapping. Docs are embedded in the gofastr binary at build time; `gofastr docs` browses them and the MCP `framework_docs_*` tools expose them to agents. Triggers on edits to framework/*.go, core/, battery/, cmd/, kiln/, core-ui/, and on phrases like "add", "implement", "build", "refactor", "rename", "remove", "deprecate", "new feature", "new endpoint", "new field type", "API change", "expose", "wire up". Goal: docs ship in the same commit as the code, not "later".
 ---
 
 # GoFastr docs: load this before changing the public surface
@@ -16,7 +16,7 @@ skill applies. Docs are part of the change, not a follow-up.
 | `framework/docs/content/*.md` | **Canonical source of truth** for narrative guides (`philosophy.md`, `get-started.md`, `browser-runtime.md`, `building-with-agents.md`) and per-feature reference pages. Embedded in the `gofastr` binary (`gofastr docs`), served over MCP (`framework_docs_*`), and rendered on the docs site. | Any exported API, CLI flag, route, behavior, or onboarding path changes. |
 | `README.md` | Storefront entry point on GitHub: headline, Quickstart (`gofastr init --template`), progressive hydration overview, runnable layered examples (`### Core only`, `### Framework`, `### Full stack` — pinned to `examples/site/screen_home.go`), `What's in the repo` table, and `86 contract rules` count. | Major framing, CLI template/quickstart, battery/CLI summary row in `What's in the repo`, runnable layer examples, or contract rule count changes. |
 | `framework/docs/content/README.md` | Curated offline/GitHub docs index linking the guides in `framework/docs/content/`. | A file in `framework/docs/content/` is added, renamed, or removed. |
-| `core-ui/ARCHITECTURE.md` | UI/runtime contract. Authoritative for SSR/hydration/island/SSE model. | Any change to `core-ui/`, `framework/ui/`, `framework/uihost/`, `runtime.js`, or the `data-cui-*` attribute set. |
+| `framework/docs/content/runtime-contract.md` | UI/runtime contract. Authoritative for SSR/hydration/island/SSE model, `data-cui-*` attributes, and `DOC_MANIFEST`. | Any change to `core-ui/`, `framework/ui/`, `framework/uihost/`, `runtime.js`, or the `data-cui-*` attribute set. |
 | `framework/docs/content/entity-declarations.md` | Go + YAML entity declaration reference. | New field type, new option in `EntityConfig`, new declaration loader, new validator. |
 | `framework/docs/content/query-dsl.md` | Query DSL parser surface. | New operator, new clause, new column type, change to DSL grammar. |
 | `framework/docs/content/migrations.md` | SQL-file migrate directives + CLI subcommands. | New directive, new CLI subcommand, dialect change. |
@@ -32,8 +32,8 @@ skill applies. Docs are part of the change, not a follow-up.
 
 The embedded markdown corpus (`framework/docs/content/*.md`) + `framework/doc.go`
 is the canonical documentation source; `README.md` and `examples/site` present
-it. The repo-root `docs/` holds agent notes, proposals, and contributor guides,
-not reference pages.
+it. Architectural invariants and decisions live in `primitives/`. The repo-root
+`docs/` holds proposals and contributor guides, not reference pages.
 
 ## The change→doc mapping (use this as a checklist)
 
@@ -98,7 +98,10 @@ was needed.
 - `cmd/gofastr/internal/migratecmd/migrate_cmd.go` (+ `migrate_generate.go`), same PR
 
 **You changed `core-ui/` or `framework/uihost/`:**
-- `core-ui/ARCHITECTURE.md`: this is mandatory; the doc is the contract
+- `framework/docs/content/runtime-contract.md`: update the attribute table or
+  `DOC_MANIFEST` table when adding or changing any `data-cui-*` / `data-hui-*`
+  / `data-fui-*` attribute or global document state key
+- `primitives/`: record new invariants or design decisions in the owning primitive
 - If you added a new `data-cui-*` attribute: update the runtime test
   suite as well (rule from `AGENTS.md`)
 
@@ -248,5 +251,5 @@ Run this mental check:
 - [ ] If you renamed/removed something, the old name does not appear
   in any doc
 
-Read `AGENTS.md`, `README.md`, and `core-ui/ARCHITECTURE.md` if you
+Read `AGENTS.md`, `README.md`, and `framework/docs/content/runtime-contract.md` if you
 have not yet this session. They are the source of truth.

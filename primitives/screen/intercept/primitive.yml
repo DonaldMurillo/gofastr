@@ -4,7 +4,7 @@ code:
   - core-ui/app/intercept.go
   - core-ui/app/intercept_validate.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 invariants:
   - id: intercept-input-is-checked
     rule: InterceptFrom panics on an origin that is not an absolute pattern and on a presentation other than ScreenDrawer or ScreenSheet.

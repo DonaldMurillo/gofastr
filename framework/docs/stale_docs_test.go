@@ -19,10 +19,8 @@ func readDoc(t *testing.T, name string) string {
 	return string(b)
 }
 
-// readRepo loads a repo-relative file (core-ui/ARCHITECTURE.md) so a gate
-// can pin a claim that lives outside the embedded doc corpus.
-//
-//gofastr:test-reads core-ui/ARCHITECTURE.md
+// readRepo loads a repo-relative file so a gate can pin a claim outside the
+// embedded doc corpus.
 func readRepo(t *testing.T, rel string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", rel))
@@ -151,21 +149,21 @@ func TestSecurityDocNoQueryCarvesOutTypedAPI(t *testing.T) {
 // outright, it is the SSE swap target), or a first-party caller following
 // it loses every action attribute.
 func TestCoreUIArchitectureDocumentsTrustedRenderers(t *testing.T) {
-	doc := readRepo(t, "core-ui/ARCHITECTURE.md")
+	doc := readDoc(t, "runtime-contract.md")
 	i := strings.Index(doc, "core-ui/noderender")
 	if i < 0 {
-		t.Fatal("core-ui/ARCHITECTURE.md has no core-ui/noderender bullet")
+		t.Fatal("runtime-contract.md has no core-ui/noderender bullet")
 	}
 	section := doc[i:min(i+1200, len(doc))]
 	for _, want := range []string{"RenderTrustedNode", "RenderTrustedKind", "data-island"} {
 		if !strings.Contains(section, want) {
-			t.Errorf("core-ui/ARCHITECTURE.md's noderender bullet does not name %s; "+
+			t.Errorf("runtime-contract.md's noderender bullet does not name %s; "+
 				"the trust split is mandatory contract, and a first-party caller "+
 				"loses action attributes without it", want)
 		}
 	}
 	if !strings.Contains(section, "data-action") {
-		t.Error("core-ui/ARCHITECTURE.md's noderender bullet does not name the " +
+		t.Error("runtime-contract.md's noderender bullet does not name the " +
 			"data-action* family that the untrusted entry point strips")
 	}
 }

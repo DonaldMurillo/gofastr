@@ -13,8 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/agent"
 )
 
-// ScriptedProvider answers each Stream call with the next scripted
-// turn, recording the requests it was shown.
+// ScriptedProvider replays scripted agent turns and records incoming requests.
 type ScriptedProvider struct {
 	mu    sync.Mutex
 	Turns []agent.Turn
@@ -33,9 +32,7 @@ func (p *ScriptedProvider) Stream(ctx context.Context, req agent.Request) (agent
 	return t, nil
 }
 
-// PipeDialog is a minimal ACP JSON-RPC client over a pipe pair: Send
-// writes newline-delimited request frames, and the reader goroutine
-// started by StartPipeDialog decodes the server's frames into Frames.
+// PipeDialog is a minimal ACP JSON-RPC client over a pipe pair.
 type PipeDialog struct {
 	t       *testing.T
 	writeMu sync.Mutex
@@ -43,8 +40,7 @@ type PipeDialog struct {
 	Frames  chan map[string]any
 }
 
-// StartPipeDialog wires the client end of a pipe pair: w carries the
-// client's frames to the server, r carries the server's frames back.
+// StartPipeDialog wires a PipeDialog to a request writer w and response reader r.
 func StartPipeDialog(t *testing.T, w io.WriteCloser, r io.Reader) *PipeDialog {
 	t.Helper()
 	d := &PipeDialog{t: t, w: w, Frames: make(chan map[string]any, 64)}
@@ -57,7 +53,7 @@ func StartPipeDialog(t *testing.T, w io.WriteCloser, r io.Reader) *PipeDialog {
 			}
 		}
 		if err := sc.Err(); err != nil {
-			t.Errorf("client frame reader: %v", err) // else: silent timeout
+			t.Errorf("client frame reader: %v", err)
 		}
 	}()
 	t.Cleanup(func() { w.Close() })

@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -178,6 +179,13 @@ func (ds *UIHost) partialHead(ctx context.Context, path, lang string, comp compo
 	return render.Tag("template", head)
 }
 
+func appendDictateTemplate(ctx context.Context, body render.HTML) render.HTML {
+	if !strings.Contains(string(body), "data-cui-dictate") {
+		return body
+	}
+	return render.Join(body, preset.DictateButtonTemplateHTML(ctx))
+}
+
 func (ds *UIHost) writePartialResult(w http.ResponseWriter, r *http.Request, ctx context.Context, path string, res app.RenderResult, overlay *app.Intercept, status int) {
 	if staleMarkupClient(r) {
 		writeStaleMarkupReload(w, r, path, res.SwapLayer)
@@ -189,6 +197,7 @@ func (ds *UIHost) writePartialResult(w http.ResponseWriter, r *http.Request, ctx
 		ds.writePartialEnvelope(w, r, ctx, res, status)
 		return
 	}
+	res.HTML = appendDictateTemplate(r.Context(), res.HTML)
 	htmlStr := string(res.HTML)
 	cssPrefix := ds.writePartialCSSHeader(w, r, htmlStr)
 	if status != 0 {
@@ -238,6 +247,11 @@ func (ds *UIHost) writePartialEnvelope(w http.ResponseWriter, r *http.Request, c
 	scanned := string(res.HTML)
 	for _, f := range res.Fills {
 		scanned += string(f.HTML)
+	}
+	if strings.Contains(scanned, "data-cui-dictate") {
+		tpl := preset.DictateButtonTemplateHTML(r.Context())
+		res.HTML = render.Join(res.HTML, tpl)
+		scanned += string(tpl)
 	}
 	cssPrefix := ds.writePartialCSSHeader(w, r, scanned)
 	var b strings.Builder

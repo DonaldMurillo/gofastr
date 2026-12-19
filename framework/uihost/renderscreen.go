@@ -131,6 +131,7 @@ func (ds *UIHost) writeRenderScreenPartial(w http.ResponseWriter, r *http.Reques
 	}
 	w.Header().Set("X-Gofastr-Partial", "true")
 	w.Header().Set("X-Gofastr-Title", url.PathEscape(textsafe.StripInvisible(title)))
+	body = appendDictateTemplate(r.Context(), body)
 	if ds.App != nil {
 		body = render.Join(body, ds.partialHead(ctx, path, lang, comp))
 	}
