@@ -158,36 +158,84 @@ func TestReaderOptInReadsDirectly(t *testing.T) {
 }
 
 // A scope-restricted caller (an API token, an embed grant) reads an entity
-// through a Reader only with <table>:read, as the HTTP route requires.
+// through a Reader only with <table>:read, as the HTTP route requires: every
+// method refuses without it, on a CRUD-on entity and an opted-in CRUD-off one.
 func TestReaderHonorsTokenScopes(t *testing.T) {
 	cfg := auth.UserEntityConfig()
 	x := *cfg.Exposure
 	x.Reader = true
 	cfg.Exposure = &x
 	app, bob := readerRelApp(t, cfg)
-	ev := event.Event{Type: event.EntityUpdated, Data: map[string]any{"entity": "users", "id": "u-alice", "record": map[string]any{"id": "u-alice", "email": "alice@example.test"}}}
+	all, err := app.Reader(bob, "notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes, err := all.List(crud.ListOptions{})
+	if err != nil || len(notes) != 1 {
+		t.Fatalf("unscoped List notes = %v, %v", notes, err)
+	}
+	noteID, _ := notes[0]["id"].(string)
+	targets := map[string]struct {
+		id, relation string
+		ev           event.Event
+	}{
+		"users": {"u-alice", "sessions", event.Event{Type: event.EntityUpdated, Data: map[string]any{"entity": "users", "id": "u-alice", "record": map[string]any{"id": "u-alice", "email": "alice@example.test"}}}},
+		"notes": {noteID, "author", event.Event{Type: event.EntityUpdated, Data: map[string]any{"entity": "notes", "id": noteID, "ownerId": "u-bob", "record": map[string]any{"id": noteID, "owner_id": "u-bob", "title": "n", "author_id": "u-alice"}}}},
+	}
 	for _, tc := range []struct {
 		entity string
 		scopes []string
 		want   bool
 	}{
 		{"users", []string{"notes:read"}, false},
+		{"users", nil, false},
 		{"users", []string{"users:read"}, true},
 		{"notes", []string{"users:read"}, false},
-		{"notes", []string{"notes:read"}, true},
+		{"notes", nil, false},
+		{"notes", []string{"notes:read", "users:read"}, true},
 	} {
+		tg := targets[tc.entity]
 		r, err := app.Reader(access.WithHeldScopes(bob, tc.scopes), tc.entity)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = r.List(crud.ListOptions{})
-		if got := err == nil; got != tc.want || (!got && !errors.Is(err, crud.ErrForbidden)) {
-			t.Errorf("SECURITY: List %s with scopes %v = %v; want served %v", tc.entity, tc.scopes, err, tc.want)
+		checkScopedReads(t, readerMethods(r, tg.id, tg.relation), tc.entity, tc.scopes, tc.want)
+		if _, ok := r.ProjectEvent(tg.ev); ok != tc.want {
+			t.Errorf("SECURITY: ProjectEvent %s with scopes %v = %v; want %v", tc.entity, tc.scopes, ok, tc.want)
 		}
-		if tc.entity == "users" {
-			if _, ok := r.ProjectEvent(ev); ok != tc.want {
-				t.Errorf("SECURITY: ProjectEvent users with scopes %v = %v; want %v", tc.scopes, ok, tc.want)
-			}
+	}
+}
+
+// checkScopedReads requires every read to serve data when want, and to
+// refuse with ErrForbidden otherwise.
+func checkScopedReads(t *testing.T, reads map[string]func() (bool, error), entity string, scopes []string, want bool) {
+	t.Helper()
+	for name, read := range reads {
+		served, err := read()
+		switch {
+		case !want && (served || !errors.Is(err, crud.ErrForbidden)):
+			t.Errorf("SECURITY: %s %s with scopes %v = %v, %v; want ErrForbidden", name, entity, scopes, served, err)
+		case want && name == "CountRelated" && entity == "users":
+			// sessions is CRUD off with no opt-in, so it stays closed.
+		case want && (err != nil || !served):
+			t.Errorf("%s %s with scopes %v = %v, %v; want served", name, entity, scopes, served, err)
 		}
+	}
+}
+
+// readerMethods runs each Reader read; served reports that it returned data.
+func readerMethods(r *crud.Reader, id, relation string) map[string]func() (bool, error) {
+	return map[string]func() (bool, error){
+		"Get": func() (bool, error) { row, err := r.Get(id); return row != nil, err },
+		"List": func() (bool, error) {
+			rows, err := r.List(crud.ListOptions{})
+			return len(rows) > 0, err
+		},
+		"Count":  func() (bool, error) { n, err := r.Count(crud.ListOptions{}); return n > 0, err },
+		"Exists": func() (bool, error) { return r.Exists(crud.ListOptions{}) },
+		"CountRelated": func() (bool, error) {
+			counts, err := r.CountRelated(relation, []string{id}, crud.ListOptions{})
+			return err == nil && counts != nil, err
+		},
 	}
 }
