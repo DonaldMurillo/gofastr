@@ -13,6 +13,7 @@ const (
 )
 
 type plan struct {
+	domainOptions
 	root string
 
 	name    string
@@ -31,6 +32,10 @@ func (p plan) unit() string {
 	if p.socket {
 		held = "Requires=" + p.name + ".socket\nAfter=" + p.name + ".socket\n"
 	}
+	tlsEnv := ""
+	if len(p.domains) > 0 {
+		tlsEnv = "EnvironmentFile=" + p.root + "/opt/" + p.name + "/current/tls.env\n"
+	}
 	return `[Unit]
 Description=` + p.name + `
 After=network-online.target
@@ -47,7 +52,7 @@ Environment=HOME=` + p.root + `/var/lib/` + p.name + `
 Environment=XDG_STATE_HOME=` + p.root + `/var/lib/` + p.name + `/state
 Environment=GOFASTR_ENV=production
 EnvironmentFile=-` + p.root + `/opt/` + p.name + `/current/env
-ExecStart=` + p.root + `/opt/` + p.name + `/current/` + p.name + `
+` + tlsEnv + `ExecStart=` + p.root + `/opt/` + p.name + `/current/` + p.name + `
 Restart=always
 RestartSec=1
 LimitNOFILE=65536
@@ -91,12 +96,35 @@ LEGACY_ENV="$ROOT/etc/$NAME/env"
 `)
 	fmt.Fprintf(&b, "DEFAULT_PORT=%d\nDEFAULT_HEALTH=%s\nWAIT=%d\n", p.port, shellQuote(p.health), p.wait)
 	b.WriteString(`read_health() {
-  PORT="$DEFAULT_PORT" HEALTH="$DEFAULT_HEALTH"
+  PORT="$DEFAULT_PORT" HEALTH="$DEFAULT_HEALTH" TLS_MODE="" DOMAINS=""
   if [ -n "$1" ] && [ -f "$APP/releases/$1/health" ]; then
-    IFS=' ' read -r PORT HEALTH < "$APP/releases/$1/health"
+    IFS=' ' read -r PORT HEALTH TLS_MODE DOMAINS < "$APP/releases/$1/health"
   fi
 }
 probe() {
+  local mode="${3:-}" domains="${4:-}" code host
+  if [ -z "$domains" ]; then
+    plain_probe "$1" "$2" && return 0
+    # A TLS listener answers plain HTTP with 400.
+    [ "$?" = 2 ] || return 1
+    domains=127.0.0.1
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    if [ -z "${NO_CURL_SAID:-}" ]; then
+      echo "health check: port $1 needs HTTPS and curl; install curl on the server" >&2
+      NO_CURL_SAID=1
+    fi
+    return 1
+  fi
+  local verify=()
+  if [ "$mode" != production ]; then verify=(--insecure); fi
+  for host in $domains; do
+    code=$(curl -q -s "${verify[@]}" --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' \
+      --resolve "$host:$1:127.0.0.1" "https://$host:$1$2") || return 1
+    case "$code" in 2[0-9][0-9]) ;; *) return 1 ;; esac
+  done
+}
+plain_probe() {
   timeout --foreground 2 bash -c '
     { exec 3<>"/dev/tcp/127.0.0.1/$1"; } 2>/dev/null || exit 1
     printf "GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n" "$2" >&3 || exit 1
@@ -107,33 +135,16 @@ probe() {
     esac
     exit 1
   ' bash "$1" "$2"
-  local plain=$?
-  [ "$plain" = 0 ] && return 0
-  # An app that serves HTTPS on its port answers the plain request 400.
-  # -q: no ~/.curlrc; --noproxy: never through a proxy; -k: this checks
-  # that the app is up on loopback, not who it is.
-  [ "$plain" = 2 ] || return 1
-  if ! command -v curl >/dev/null 2>&1; then
-    if [ -z "${NO_CURL_SAID:-}" ]; then
-      echo "health check: port $1 answers HTTPS, and checking it needs curl; install curl on the server" >&2
-      NO_CURL_SAID=1
-    fi
-    return 1
-  fi
-  local code
-  code=$(curl -q -sk --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' "https://127.0.0.1:$1$2") || return 1
-  case "$code" in 2[0-9][0-9]) return 0 ;; esac
-  return 1
 }
 healthy() {
-  export -f probe
+  export -f probe plain_probe
   # The foreground probe stays in this timeout's group, so the deadline
   # also cuts off a probe or sleep already in progress.
   timeout "$WAIT" bash -c '
-    until systemctl is-active --quiet "$1" && probe "$2" "$3"; do
+    until systemctl is-active --quiet "$1" && probe "$2" "$3" "$4" "$5"; do
       sleep 1
     done
-  ' bash "$NAME" "$PORT" "$HEALTH"
+  ' bash "$NAME" "$PORT" "$HEALTH" "$TLS_MODE" "$DOMAINS"
 }
 point() {
   ln -sfn "releases/$1" "$APP/current.$1.new" || return
@@ -255,6 +266,22 @@ reconcile_order() {
 ` + script + "GOFASTR_LOCKED\n"
 }
 
+func (p plan) writeTLS(b *strings.Builder) {
+	mode, staging := "production", ""
+	if p.staging {
+		mode, staging = "staging", "1"
+	}
+	fmt.Fprintf(b, `printf ' %%s %%s' %s %s >> "$APP/releases/$REL/health"
+(umask 077; cat > "$APP/releases/$REL/tls.env" <<'GOFASTR_TLS'
+GOFASTR_TLS_DOMAINS=%s
+GOFASTR_TLS_EMAIL=%s
+GOFASTR_TLS_CACHE_DIR=%s/var/lib/%s/certs
+GOFASTR_TLS_STAGING=%s
+GOFASTR_TLS
+)
+`, mode, shellQuote(strings.Join(p.domains, " ")), strings.Join(p.domains, ","), p.email, p.root, p.name, staging)
+}
+
 func (p plan) install() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "REL=%s\nUPLOAD=%s\nKEEP=%d\n", p.release, shellQuote(p.upload), p.keep)
@@ -291,7 +318,12 @@ fi
 	}
 	b.WriteString(`install -m 0640 "$env_source" "$APP/releases/$REL/env"
 chown "root:$NAME" "$APP/releases/$REL/env"
-printf '%s %s\n' "$DEFAULT_PORT" "$DEFAULT_HEALTH" > "$APP/releases/$REL/health"
+printf '%s %s' "$DEFAULT_PORT" "$DEFAULT_HEALTH" > "$APP/releases/$REL/health"
+`)
+	if len(p.domains) > 0 {
+		p.writeTLS(&b)
+	}
+	b.WriteString(`printf '\n' >> "$APP/releases/$REL/health"
 rm -rf "$UPLOAD"
 
 install -d -m 0755 "$UNITS" "$APP/releases/$REL/units"
@@ -379,7 +411,7 @@ if [ "$state" != active ]; then
   echo "health: service is not active"
 else
   read_health "$REL"
-  if probe "$PORT" "$HEALTH"; then echo "health: ok"; else echo "health: no answer on port $PORT$HEALTH"; fi
+  if probe "$PORT" "$HEALTH" "$TLS_MODE" "$DOMAINS"; then echo "health: ok"; else echo "health: no answer on port $PORT$HEALTH"; fi
 fi
 echo "kept:"
 ls -1 "$APP/releases" 2>/dev/null | sort -r | sed 's/^/  /'

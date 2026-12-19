@@ -1174,6 +1174,9 @@ func NewApp(opts ...AppOption) *App {
 	for _, opt := range opts {
 		opt(a)
 	}
+	if a.Config.TLS == nil {
+		a.Config.TLS = tlsConfigFromEnv()
+	}
 	a.trustedProxies = clientip.MustParseProxies("framework: AppConfig.TrustedProxies", a.Config.TrustedProxies)
 	a.configureMCP()
 	a.loadSecrets()

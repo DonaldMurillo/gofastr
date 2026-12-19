@@ -26,10 +26,18 @@ gofastr build --pkg ./cmd/server
 For a single Linux server (with `sshd`, `systemd`, `bash`, and root or passwordless sudo), `gofastr deploy` cross-compiles the binary for the server's CPU (`x86_64`, `aarch64`, or 32-bit ARM: `armv6l`, `armv7l`, `armv8l`, so any Raspberry Pi), uploads it, and manages it as a systemd service—no agent or container runtime required:
 
 ```bash
-gofastr deploy deploy@203.0.113.7 --name shop --env-file prod.env --port 8080
+gofastr deploy deploy@203.0.113.7 --name shop --domain shop.example.com --email ops@example.com
 gofastr deploy status deploy@203.0.113.7 --name shop
 gofastr deploy rollback deploy@203.0.113.7 --name shop
 ```
+
+For HTTPS, first point the domain's A and AAAA records at the server, open TCP port 443 and install `curl` with a current CA bundle on the server. The CLI checks each address returned by your local resolver against the SSH target before it builds or uploads. Use a target hostname that resolves to both addresses for a dual-stack server. For an SSH alias, the CLI reads the hostname from `ssh -G`.
+
+Repeat `--domain` for each DNS name. Use ASCII or punycode names without wildcards. This enables Let's Encrypt, accepts its [subscriber agreement](https://letsencrypt.org/repository/) and sets the systemd socket to port 443. The contact `--email` is optional. Use a current GoFastr app with socket activation and a single replica on persistent storage. Code that sets `framework.WithTLS` or `AppConfig.TLS` takes precedence.
+
+For a first trial, add `--staging`. The staging certificates are untrusted. Deploy again without `--staging` for production. Each release saves the TLS settings separately from `--env-file`, so repeat the domain flags on each HTTPS deploy. A rollback restores the chosen release's settings. The service reuses certificates and account keys in `/var/lib/<name>/certs` across releases and keeps staging data in its `staging` subdirectory. Protect this directory as private key material.
+
+For plain HTTP behind a proxy, omit `--domain`, for example `gofastr deploy deploy@203.0.113.7 --name shop --env-file prod.env --port 8080`.
 
 Useful flags: `--keep` (releases retained, default 5), `--bin <file>` (deploy a prebuilt Linux binary), `--pkg` (main package if not `.`), `--ssh-port`, and `-i`.
 
@@ -42,13 +50,13 @@ What it configures on the host:
 
 If you omit `--env-file`, the new release copies the current release's env file. If that file is absent, it copies the legacy `/etc/<name>/env` if present or starts with an empty env file.
 
-After starting a release, `gofastr deploy` waits up to 30 seconds for `/healthz` to return 2xx. An app that serves HTTPS on its port (`framework.WithTLS`) is checked over HTTPS with `curl` on the server, without verifying its certificate or using a proxy; a server without `curl` fails that check and the deploy says to install it with the server's package manager. On failure, it rolls back to the previous release, prints the failing app logs, and exits non-zero.
+After starting a release, `gofastr deploy` waits for a 2xx response from `/healthz`. With `--domain`, the default wait is 120 seconds for certificate issuance. The server runs `curl` against loopback over HTTPS for every name, sending the requested hostname and verifying production certificates. With no domain flags, the default wait is 30 seconds. If that HTTP check encounters a TLS listener, it retries over HTTPS on loopback without certificate verification. Override the path with `--health` and the deadline with `--wait`. HTTPS checks require `curl` and bypass proxies. On failure, it rolls back to the previous release, prints the failing app logs, and exits non-zero.
 
 ### Zero-refusal restarts via socket activation
 
 systemd owns the listening socket (`--port` on all interfaces) and hands it to `App.Start`. During a deploy, rollback, or crash restart, incoming connections queue in the kernel socket instead of being refused, then get served once the new process starts.
 
-`gofastr deploy` does not set up TLS (put a reverse proxy in front or use [Serving HTTPS from the app](#serving-https-from-the-app)), a firewall, or multi-node orchestration.
+Deploy leaves the firewall and multi-node orchestration to you. Let's Encrypt uses TLS-ALPN-01 on port 443. Set up a separate listener or proxy if you want HTTP redirects on port 80.
 
 ## Production Dockerfile
 
@@ -85,6 +93,8 @@ GoFastr reads config from real process environment variables. `NewApp` also load
 | `APP_ENV` | Adds `.env.<APP_ENV>` to the dotenv load order whenever set. |
 | `GOFASTR_SECRET` | HMAC signing key (≥32 chars) for `uihost` session tokens. Set it (or `framework.WithSecret`) before running multiple replicas; required with `WithFanout`. |
 | `GOFASTR_SECRET_PREVIOUS` | Comma-separated previous `GOFASTR_SECRET` values for zero-downtime key rotation. |
+| `GOFASTR_TLS_DOMAINS`, `GOFASTR_TLS_CACHE_DIR` | A comma-separated domain list enables AutoCert when the app has no explicit TLS config. Set the cache directory to a persistent path. |
+| `GOFASTR_TLS_EMAIL`, `GOFASTR_TLS_STAGING` | Optional ACME contact and staging switch. Set the switch to `1` for staging. Any nonempty value selects staging, so unset it for production. |
 | `GOFASTR_REPLICAS`, `GOFASTR_DISK`, `GOFASTR_SCALE_TO_ZERO` | The [deploy shape](#deploy-shape-check-the-setup-against-the-host) the boot checks the setup against. |
 | `AuthConfig.JWTSecret` | Required in production (`DevMode=false`) when using `battery/auth`; `Init` fails closed if empty. |
 
