@@ -265,6 +265,7 @@ invariants:
     enforced_by:
       - test: core-ui/check.TestLintAdoptedStylesSinks_RepoIsClean
       - test: framework/uihost.TestPartialInlineCSS_BrowserStrictCSPZeroRequestsAndCascade
+      - test: framework/uihost.TestPartialInlineCSS_PlainNavSlicesCSSPrefix
       - test: framework/uihost.TestPartialInlineCSS_HTMLInjectionCannotForgeAdoptedCSS
       - test: framework/uihost.TestPartialInlineCSS_FallbackToSingleBundleLink
 decisions:

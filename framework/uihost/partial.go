@@ -328,9 +328,10 @@ func parseClientStylesHeader(r *http.Request) (map[string]bool, bool) {
 }
 
 func (ds *UIHost) partialThemeHash(r *http.Request) (style.Theme, string) {
-	if r.URL.Query().Get("t") != "" {
-		theme := ds.requestTheme(r)
-		return theme, style.ThemeHash(theme)
+	if key := r.URL.Query().Get("t"); key != "" {
+		if t, ok := ds.themeVariant(key); ok {
+			return t, style.ThemeHash(t)
+		}
 	}
 	return ds.activeThemeHash()
 }
