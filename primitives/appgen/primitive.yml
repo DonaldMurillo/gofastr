@@ -97,6 +97,10 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestAddEquivalentScreenRoutesRefused
       - test: cmd/gofastr/internal/appgen.TestAddSameScreenIsIdempotent
       - test: cmd/gofastr/internal/appgen.TestAddSameCrudScreenIsIdempotent
+  - id: add-fails-closed-on-unreadable-entities
+    rule: --add and generate entity refuse the project when PackReadEntities cannot recover an existing declaration, instead of treating it as empty and writing as if those entities were never there.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAddRefusesUnreadableExposure
   - id: owned-code-diagnostics-preserve-the-source
     rule: Refusals to extend an owned app direct edits to its Go source or scratch generation followed by copying the needed declarations and registrations, never a lossy pack/edit/force sync loop.
     enforced_by:
