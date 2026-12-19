@@ -243,7 +243,7 @@ func (s *server) build(_ context.Context, pkg string, target goTarget, out strin
 	}
 	mark := ""
 	if s.socketApp {
-		mark = "# " + sdlisten.Marker + "\n"
+		mark = "# " + sdlisten.Marker + " GOFASTR_TLS_DOMAINS\n"
 	}
 	return os.WriteFile(out, []byte("#!/bin/bash\n"+mark+broken+"GOFASTR_DEPLOY_TEST_SERVE="+strconv.Itoa(s.port)+" exec "+self+"\n"), 0o755)
 }
@@ -512,6 +512,16 @@ func TestRefusedBeforeAnythingRuns(t *testing.T) {
 		{"deploy@example.com", "--name", "shop", "--health", "/x'; reboot #"},
 		{"deploy@example.com", "--name", "shop", "--health", "healthz"},
 		{"deploy@example.com", "--name", "shop", "--health", "/a b"},
+		{"prod", "--domain", "*.example.com"},
+		{"prod", "--domain", "127.0.0.1"},
+		{"prod", "--domain", "a..example.com"},
+		{"prod", "--domain", "shop.example.com\nUser=root"},
+		{"prod", "--domain", "shop.example.com", "--port", "8080"},
+		{"prod", "--domain", "shop.example.com", "--email", "ops@example.com\nUser=root"},
+		{"prod", "--email", "ops@example.com"},
+		{"prod", "--staging"},
+		{"status", "prod", "--domain", "shop.example.com"},
+		{"rollback", "prod", "--domain", "shop.example.com"},
 		{"deploy@example.com", "--name", "shop", "--port", "0"},
 		{"deploy@example.com", "--name", "shop", "--port", "70000"},
 		{"deploy@example.com", "--name", "shop", "--wait", "0"},

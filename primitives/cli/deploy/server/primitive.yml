@@ -20,6 +20,11 @@ invariants:
       - test: cmd/gofastr/internal/deploycmd.TestHealthCheckOfAnHTTPSAppWithoutCurl
       - test: cmd/gofastr/internal/deploycmd.TestProbeDoesNotWaitForEver
       - test: cmd/gofastr/internal/deploycmd.TestWaitIsElapsedSeconds
+  - id: domain-release-requires-https
+    rule: For a --domain release, deploy, status and rollback use that release's HTTPS names directly on loopback. Every name must answer the health path with 2xx. Production verifies certificates. Staging allows its untrusted issuer.
+    enforced_by:
+      - test: cmd/gofastr/internal/deploycmd.TestDeployDomainUsesSocketAndReleaseSettings
+      - test: cmd/gofastr/internal/deploycmd.TestDeployDomainHealthUsesSNI
   - id: failed-release-recovers
     rule: A release that fails activation or its health check is marked failed and replaced by the newest ready release before it, reported ROLLED-BACK only when that one passes its check and DOWN otherwise.
     enforced_by:

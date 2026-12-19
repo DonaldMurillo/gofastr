@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,12 +37,16 @@ const usage = `
       --bin <file>        deploy this Linux binary instead of building one
       --env-file <file>   settings and secrets, as KEY=value lines; kept
                           with the release, readable by root and the app only
+      --domain <host>     serve HTTPS on 443 with Let's Encrypt (repeatable,
+                          accepts the CA terms, requires DNS and server curl)
+      --email <address>   optional Let's Encrypt contact for --domain
+      --staging           use untrusted Let's Encrypt staging certificates
       --port <n>          port the app listens on, for the health check
-                          (default 8080)
+                          (default 8080, --domain requires 443)
       --health <path>     path that answers 2xx when the app is up
                           (default /healthz)
       --wait <seconds>    how long a new release has to pass its check
-                          (default 30)
+                          (default 30, or 120 with --domain)
       --keep <n>          earlier releases kept for rollback (default 5)
       --ssh-port <n>      the server's SSH port
       -i <file>           SSH identity file
@@ -77,6 +82,7 @@ func RunDeploy(args []string) {
 }
 
 type options struct {
+	domainOptions
 	target   string
 	name     string
 	pkg      string
@@ -114,10 +120,11 @@ func (o *options) validate() error {
 	case o.sshPort < 0 || o.sshPort > 65535:
 		return fmt.Errorf("%w: --ssh-port %d is not a port", errUsage, o.sshPort)
 	}
-	return nil
+	return o.domainOptions.validate(o.port)
 }
 
 type runner interface {
+	lookup(context.Context, string) ([]netip.Addr, error)
 	ssh(ctx context.Context, o *options, command string, stdin io.Reader) (stdout, stderr string, code int, err error)
 	build(ctx context.Context, pkg string, target goTarget, out string) error
 	root() string
@@ -156,41 +163,11 @@ func Run(w io.Writer, args []string, now time.Time, r runner) error {
 		sub, args = args[0], args[1:]
 	}
 	o := options{}
-	fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	fs.StringVar(&o.name, "name", "", "")
-	fs.StringVar(&o.pkg, "pkg", ".", "")
-	fs.StringVar(&o.bin, "bin", "", "")
-	fs.StringVar(&o.envFile, "env-file", "", "")
-	fs.IntVar(&o.port, "port", 8080, "")
-	fs.StringVar(&o.health, "health", "/healthz", "")
-	fs.IntVar(&o.wait, "wait", 30, "")
-	fs.IntVar(&o.keep, "keep", 5, "")
-	fs.IntVar(&o.sshPort, "ssh-port", 0, "")
-	fs.StringVar(&o.identity, "i", "", "")
-	positional, err := cli.ParsePositionals(fs, args)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return flag.ErrHelp
-		}
-		return fmt.Errorf("%w: %v", errUsage, err)
-	}
-	if len(positional) != 1 {
-		return fmt.Errorf("%w: name one server", errUsage)
-	}
-	o.target = positional[0]
-	if o.name == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		o.name = asciicase.Lower(filepath.Base(wd))
-	}
-	if err := o.validate(); err != nil {
+	if err := o.parse(sub, args); err != nil {
 		return err
 	}
 	ctx := context.Background()
-	p := plan{root: r.root(), name: o.name, port: o.port, health: o.health, wait: o.wait, keep: o.keep}
+	p := plan{domainOptions: o.domainOptions, root: r.root(), name: o.name, port: o.port, health: o.health, wait: o.wait, keep: o.keep}
 	switch sub {
 	case "status":
 		out, stderr, code, err := r.ssh(ctx, &o, asRoot, strings.NewReader(p.status()))
@@ -212,6 +189,46 @@ func Run(w io.Writer, args []string, now time.Time, r runner) error {
 	return deploy(ctx, w, &o, p, now, r)
 }
 
+func (o *options) parse(sub string, args []string) error {
+	fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&o.name, "name", "", "")
+	fs.StringVar(&o.pkg, "pkg", ".", "")
+	fs.StringVar(&o.bin, "bin", "", "")
+	fs.StringVar(&o.envFile, "env-file", "", "")
+	fs.IntVar(&o.port, "port", 8080, "")
+	fs.StringVar(&o.health, "health", "/healthz", "")
+	fs.IntVar(&o.wait, "wait", 30, "")
+	fs.IntVar(&o.keep, "keep", 5, "")
+	fs.IntVar(&o.sshPort, "ssh-port", 0, "")
+	fs.StringVar(&o.identity, "i", "", "")
+	if sub == "deploy" {
+		o.domainOptions.flags(fs)
+	}
+	positional, err := cli.ParsePositionals(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return flag.ErrHelp
+		}
+		return fmt.Errorf("%w: %v", errUsage, err)
+	}
+	if len(positional) != 1 {
+		return fmt.Errorf("%w: name one server", errUsage)
+	}
+	o.target = positional[0]
+	if o.name == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		o.name = asciicase.Lower(filepath.Base(wd))
+	}
+	if err := o.domainDefaults(fs); err != nil {
+		return err
+	}
+	return o.validate()
+}
+
 const asRoot = `if [ "$(id -u)" = 0 ]; then bash -s; else sudo -n bash -s; fi`
 
 func deploy(ctx context.Context, w io.Writer, o *options, p plan, now time.Time, r runner) error {
@@ -221,6 +238,9 @@ func deploy(ctx context.Context, w io.Writer, o *options, p plan, now time.Time,
 	}
 	if env != nil {
 		defer env.Close()
+	}
+	if err := o.checkDNS(ctx, r); err != nil {
+		return err
 	}
 	machine, upload, err := probeServer(ctx, o, r)
 	if err != nil {
@@ -323,6 +343,15 @@ func sendRelease(ctx context.Context, w io.Writer, o *options, r runner, p *plan
 	if p.socket, err = takesSocket(bin); err != nil {
 		return err
 	}
+	if len(o.domains) > 0 {
+		supported, err := binaryContains(bin, "GOFASTR_TLS_DOMAINS")
+		if err != nil {
+			return err
+		}
+		if !p.socket || !supported {
+			return errors.New("--domain requires a GoFastr binary with systemd socket and TLS environment support: rebuild with the current framework")
+		}
+	}
 	if p.socket {
 		fmt.Fprintf(w, "  systemd holds port %d: restarts do not close it\n", o.port)
 	}
@@ -344,13 +373,15 @@ func sendRelease(ctx context.Context, w io.Writer, o *options, r runner, p *plan
 	return nil
 }
 
-func takesSocket(path string) (bool, error) {
+func takesSocket(path string) (bool, error) { return binaryContains(path, sdlisten.Marker) }
+
+func binaryContains(path, token string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
-	marker := []byte(sdlisten.Marker)
+	marker := []byte(token)
 	buf := make([]byte, 1<<20)
 	keep := 0
 	for {
@@ -417,7 +448,7 @@ func report(w io.Writer, o *options, out, stderr string, code int) error {
 
 type execRunner struct{}
 
-func (execRunner) ssh(ctx context.Context, o *options, command string, stdin io.Reader) (string, string, int, error) {
+func (o *options) sshArgs() []string {
 	args := []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=15"}
 	if o.sshPort != 0 {
 		args = append(args, "-p", strconv.Itoa(o.sshPort))
@@ -425,7 +456,11 @@ func (execRunner) ssh(ctx context.Context, o *options, command string, stdin io.
 	if o.identity != "" {
 		args = append(args, "-i", o.identity)
 	}
-	args = append(args, "--", o.target, command)
+	return append(args, "--", o.target)
+}
+
+func (execRunner) ssh(ctx context.Context, o *options, command string, stdin io.Reader) (string, string, int, error) {
+	args := append(o.sshArgs(), command)
 	cmd := exec.CommandContext(ctx, "ssh", args...)
 	cmd.Stdin = stdin
 	var out, stderr bytes.Buffer

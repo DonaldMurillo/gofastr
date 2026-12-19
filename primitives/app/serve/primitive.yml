@@ -167,6 +167,11 @@ invariants:
     rule: With TLSConfig.LocalCA the app serves HTTPS from the CA's certificate and serves the CA certificate alone, never its key, at LocalCACertPath.
     enforced_by:
       - test: framework.TestTLSLocalCA
+  - id: deploy-tls-default
+    rule: GOFASTR_TLS_DOMAINS supplies AutoCert only when the app has no TLS config. The usual deploy shape checks apply. Staging and production keep separate certificate caches.
+    enforced_by:
+      - test: framework.TestTLSAutoCertFromDeploy
+      - test: framework.TestTLSDeployShapeRefusesAutoCertFromEnv
   - id: tls-floor-everywhere
     rule: Every TLS source serves no version below TLS 1.2, and a GetConfigForClient callback cannot lower the outer Config.MinVersion or drop its configured CipherSuites.
     enforced_by:

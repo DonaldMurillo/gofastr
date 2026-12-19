@@ -2,6 +2,8 @@ primitive: cli.deploy
 summary: gofastr deploy - builds the app for the server's CPU, copies the binary over ssh's stdin and runs its child's scripts as root to start the release under systemd, with rollback and status; nothing is installed on the server but the app.
 code:
   - cmd/gofastr/internal/deploycmd/deploy.go
+  - cmd/gofastr/internal/deploycmd/domain.go
+  - cmd/gofastr/internal/deploycmd/domain_test.go
   - cmd/gofastr/internal/deploycmd/deploy_test.go
   - cmd/gofastr/internal/deploycmd/deploy_rules_test.go
   - cmd/gofastr/internal/deploycmd/usage_error_test.go
@@ -15,6 +17,12 @@ invariants:
     rule: A target that is not user@host or an SSH alias, or starts with a hyphen, a --name outside nameRe, a --health that is not a plain path, and a port, --wait or --keep out of range are usage errors returned before ssh or the compiler runs.
     enforced_by:
       - test: cmd/gofastr/internal/deploycmd.TestRefusedBeforeAnythingRuns
+  - id: check-domain-before-upload
+    rule: Each --domain is a DNS name whose addresses all match the SSH target before the build or upload. The release needs a binary that takes the socket on port 443 and can read TLS settings.
+    enforced_by:
+      - test: cmd/gofastr/internal/deploycmd.TestDeployChecksEveryDomainBeforeUpload
+      - test: cmd/gofastr/internal/deploycmd.TestDeployDomainAliasAndDefaults
+      - test: cmd/gofastr/internal/deploycmd.TestDeployDomainNeedsFrameworkSupport
   - id: usage-errors-exit-two
     rule: A command-line mistake exits 2 with the usage on stderr, and a failed deploy exits 1.
     enforced_by:
