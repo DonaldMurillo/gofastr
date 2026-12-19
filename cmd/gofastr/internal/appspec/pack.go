@@ -362,7 +362,6 @@ func PackEntityDeclFromCall(call *ast.CallExpr) (framework.EntityDeclaration, er
 	return packEntityLists(decl, cfg)
 }
 
-// packEntityKeys reads Table, PrimaryKey, SearchFields and Indices.
 func packEntityKeys(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
 	if v, ok := cfg["Table"]; ok {
 		decl.Table = AstString(v)
@@ -378,7 +377,6 @@ func packEntityKeys(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) 
 	}
 }
 
-// packEntityExtras reads Display, States and Properties.
 func packEntityExtras(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
 	if v, ok := cfg["Display"]; ok {
 		decl.Display = packDisplayFromExpr(v)
@@ -420,7 +418,6 @@ func packPaginationDecl(v ast.Expr) *framework.PaginationDeclaration {
 	return pagination
 }
 
-// packTimestamps reads .WithTimestamps(b), else a Timestamps: boolPtr(b) field.
 func packTimestamps(cfg map[string]ast.Expr, builders map[string][]ast.Expr) *bool {
 	if args, ok := builders["WithTimestamps"]; ok && len(args) == 1 {
 		b := AstBool(args[0])
@@ -473,7 +470,6 @@ func packReadScopeDecl(v ast.Expr) *framework.ReadScopeDeclaration {
 	return rs
 }
 
-// packEntityLists reads Fields and Relations, the two that can fail.
 func packEntityLists(decl framework.EntityDeclaration, cfg map[string]ast.Expr) (framework.EntityDeclaration, error) {
 	var err error
 	if v, ok := cfg["Fields"]; ok {

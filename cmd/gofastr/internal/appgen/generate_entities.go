@@ -164,7 +164,6 @@ func RenderEntityRegistration(decl framework.EntityDeclaration) (string, error) 
 	return sb.String(), nil
 }
 
-// writeEntityColumns writes Table, PrimaryKey, Fields and Relations.
 func writeEntityColumns(sb *strings.Builder, decl framework.EntityDeclaration) error {
 	if decl.Table != "" {
 		sb.WriteString(fmt.Sprintf("\t\tTable: %q,\n", decl.Table))
@@ -256,7 +255,6 @@ func writePaginationConfig(sb *strings.Builder, p *framework.PaginationDeclarati
 	sb.WriteString("\t\t},\n")
 }
 
-// writeEntityExtras writes Indices, States, Display and Properties.
 func writeEntityExtras(sb *strings.Builder, decl framework.EntityDeclaration) error {
 	if len(decl.Indices) > 0 {
 		sb.WriteString("\t\tIndices: []framework.Index{\n")
