@@ -15,24 +15,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
-// Migrate brings the live SQLite schema in sync with the registry.
-// framework.AutoMigrate now converges columns itself (additive ADD
-// COLUMN on existing tables), so alignColumns below is a belt-and-
-// braces second pass that predates that, it stays because it is
-// idempotent (a column the framework already added is simply found)
-// and keeps kiln's rebuild independent of the framework's diff path.
-//
-// Kiln's runtime DB is SQLite (build mode); this migrator targets the
-// SQLite ALTER TABLE subset.
+// Migrate brings the live SQLite schema in sync with registry.
 func Migrate(d *sql.DB, registry *framework.Registry) error {
-	// Build mode authoring is free-order: an agent may add `posts`
-	// (BelongsTo users) before `users` exists. The framework's AutoMigrate
-	// correctly rejects a BelongsTo to an unknown entity, but for the live
-	// runtime that would brick the rebuild on a transient forward reference.
-	// Defer (drop) any BelongsTo whose target isn't registered yet; a later
-	// rebuild, once the target entity is added, re-derives it from the
-	// world and includes it. This mutates only the transient rebuild
-	// registry, never the durable world, so freeze still emits the relation.
 	deferDanglingRelations(registry)
 	if err := framework.AutoMigrate(d, registry); err != nil {
 		return err
@@ -45,9 +29,6 @@ func Migrate(d *sql.DB, registry *framework.Registry) error {
 	return nil
 }
 
-// deferDanglingRelations strips BelongsTo (ManyToOne) relations that point at
-// entities not yet in the registry, so a forward-referencing live edit doesn't
-// fail the rebuild. It operates in place on the transient rebuild registry.
 func deferDanglingRelations(registry *framework.Registry) {
 	known := make(map[string]bool)
 	for _, e := range registry.All() {
@@ -78,9 +59,6 @@ func alignColumns(d *sql.DB, entity *framework.Entity) error {
 		return err
 	}
 	for _, f := range entity.GetFields() {
-		// Field names reach ALTER TABLE the same way table names reach
-		// PRAGMA below; tableColumns' check cannot see them, so each
-		// one is validated here before the splice.
 		if _, err := query.SafeIdent(f.Name); err != nil {
 			return fmt.Errorf("align %s: %w", entity.GetName(), err)
 		}
@@ -96,11 +74,6 @@ func alignColumns(d *sql.DB, entity *framework.Entity) error {
 }
 
 func tableColumns(d *sql.DB, table string) (map[string]struct{}, error) {
-	// Same rule the framework's twin read applies (ReadLiveColumnsSQLite):
-	// identifiers are validated, not just quoted. Table names here derive
-	// from agent-authored world IR (an entity name or table override that
-	// reached this far unchecked), and quoting alone would splice a hostile
-	// name through as one weird identifier where the twin refuses it.
 	if _, err := query.SafeIdent(table); err != nil {
 		return nil, err
 	}
@@ -124,27 +97,13 @@ func tableColumns(d *sql.DB, table string) (map[string]struct{}, error) {
 }
 
 func alterAddColumn(table string, f schema.Field) string {
-	// Identifiers are quoted, not trusted: table and column names derive
-	// from agent-authored world IR (entity name / table override / field
-	// name over the unauthenticated add_entity/add_field surface), and
-	// modernc's SQLite driver executes multi-statement strings, so a
-	// `; --` tail in a raw interpolation becomes a second statement
-	// (arbitrary DDL, ATTACH-based file creation). Quoting makes the
-	// whole tail one (weird, harmless) identifier — the exact property
-	// sqlDefault already pins for DEFAULT literals.
 	col := query.QuoteFolded(f.Name) + " " + sqlType(f)
 	if f.Default != nil {
 		col += fmt.Sprintf(" DEFAULT %s", sqlDefault(f))
 	}
-	// SQLite's ADD COLUMN cannot enforce NOT NULL without a default; we
-	// honor only Default. Required-without-default added columns become
-	// nullable in the live DB; the freeze step emits a proper migration
-	// later if the user wants strictness in production.
 	return fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s", query.QuoteFolded(table), col)
 }
 
-// Mirror of framework's sqlType / sqlDefault, kept private to avoid
-// importing framework's unexported helpers.
 func sqlType(f schema.Field) string {
 	switch f.Type {
 	case schema.String:
@@ -173,34 +132,11 @@ func sqlType(f schema.Field) string {
 	}
 }
 
-// sqlDefault delegates to the framework's renderer rather than mirroring
-// it. The copy that used to live here had the same default arm the
-// framework deleted after a verified payload: fmt.Sprintf("'%v'", v)
-// splices the rendering raw between unescaped quotes, and
-// schema.Field.Default is `any`, so a named string type, a fmt.Stringer,
-// or a map/slice decoded from JSON all miss `case string` and take it.
-// One quote in the value closes the literal and appends arbitrary DDL to
-// ALTER TABLE ... ADD COLUMN -- reached from kiln's add_entity op over
-// HTTP. Two copies of an escaping rule is how the fix reached one of them
-// and not the other; there is one now.
-//
-// kiln's local store is SQLite, so the dialect is fixed here.
 func sqlDefault(f schema.Field) string {
 	return migrate.SQLDefault(f, migrate.DialectSQLite)
 }
 
-// DropTable removes one table from the live SQLite database. The name
-// comes from the registry (live's delete_entity side effect), but it is
-// validated and quoted anyway: the same rule ApplySeeds applies to seed
-// tables. IF EXISTS because a rebuild may not have created the table
-// yet.
-//
-// A failure wraps ErrTableRestored: the drop is one autocommit
-// statement, so a DROP SQLite refuses (foreign keys on and a row in
-// another table pointing at this one) rolls back whole and leaves the
-// table, rows included, as it was. The caller then has nothing to
-// re-derive; re-deriving would drop every table and lose the CRUD rows
-// the journal never recorded.
+// DropTable removes table from d, wrapping ErrTableRestored on failure.
 func DropTable(d *sql.DB, table string) error {
 	if err := dropTable(context.Background(), d, table); err != nil {
 		return errors.Join(err, ErrTableRestored)
@@ -208,8 +144,6 @@ func DropTable(d *sql.DB, table string) error {
 	return nil
 }
 
-// execer is what dropTable runs on: the pool, or the one connection
-// DropAllTables holds.
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
@@ -225,19 +159,7 @@ func dropTable(ctx context.Context, d execer, table string) error {
 	return nil
 }
 
-// DropAllTables removes every user table from the live SQLite database
-// (SQLite's own sqlite_% internals excluded). live uses it to re-derive
-// the ephemeral runtime DB from the journal: the DB is derived state,
-// so a reset, undo, or reboot rebuilds it rather than carrying rows no
-// journal entry authorizes.
-//
-// DROP TABLE deletes the rows first and checks foreign keys as it does,
-// so a parent with linked rows refuses the drop, and a cycle (a
-// self-reference, two tables pointing at each other) has no order that
-// works. The drops run on one connection with foreign_keys off, which
-// is then set back and read back: a connection whose setting cannot be
-// confirmed is discarded rather than returned to the pool with foreign
-// keys off.
+// DropAllTables removes every non-internal table from d.
 func DropAllTables(d *sql.DB) error {
 	ctx := context.Background()
 	conn, err := d.Conn(ctx)
@@ -290,14 +212,6 @@ func listTables(ctx context.Context, conn *sql.Conn) ([]string, error) {
 	return tables, nil
 }
 
-// restorePragma sets the named pragma (a constant of this package) back
-// to want and reads it back. The read-back and the callers' discard on
-// failure are not reached by a test: SQLite documents foreign_keys as a
-// silent no-op only inside a transaction, which these connections never
-// hold here, and query_only blocks neither pragma. They are the
-// guarantee that a pooled connection never keeps foreign keys off or
-// the legacy rename on, kept for a driver or SQLite that behaves
-// otherwise.
 func restorePragma(ctx context.Context, conn *sql.Conn, name string, want int) error {
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf(`PRAGMA %s = %d`, name, want)); err != nil {
 		return fmt.Errorf("kiln/db: restore %s: %w", name, err)

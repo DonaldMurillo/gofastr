@@ -188,7 +188,9 @@ mega-commits.
 ## Where to start reading
 
 - `AGENTS.md`: repo working agreements (humans benefit too).
-- `core-ui/ARCHITECTURE.md`: mandatory before any UI/runtime work.
-- `framework/ARCHITECTURE.md`: mandatory before touching `framework/` layout.
+- `primitives/` (`go run ./cmd/primitives about <work>`, `for <path>`):
+  architecture north stars, invariants, and design decisions.
+- `framework/docs/content/runtime-contract.md`: SSR/hydration/island/SSE model
+  and the `data-cui-*` / `DOC_MANIFEST` reference.
 - `framework/docs/content/*.md`: the user-facing docs, embedded into the
   `gofastr` binary; docs ship in the same commit as the code they describe.

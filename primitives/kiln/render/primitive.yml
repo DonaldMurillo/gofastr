@@ -1,0 +1,66 @@
+primitive: kiln.render
+summary: Bridge from Kiln's declarative world IR to a runnable framework.App including CRUD entities, UIHost pages, node rendering, hooks, routes, middleware, and seed stamping.
+code:
+  - kiln/render/
+  - kiln/noderender/
+invariants:
+  - id: seed-inserts-atomic-validated-and-typed
+    rule: ApplySeeds runs each seed in a transaction against Entity.TableName, validates identifiers with query.SafeIdent, refuses case-folded duplicate keys deterministically, fills missing auto-UUID and timestamp fields, and JSON-encodes structured JSON column values.
+    enforced_by:
+      - test: kiln/render.TestSeedIdentRejectsInjection
+      - test: kiln/render.TestSeedFoldRefusalIsDeterministic
+      - test: kiln/render.TestSeedRefusesFoldedDuplicateKeys
+      - test: kiln/render.TestSeedRowWithoutIDGetsOne
+      - test: kiln/render.TestSeedFillsTimestamps
+      - test: kiln/live.TestSeedJSONFieldInserts
+      - test: kiln/live.TestFailedSeedKeepsLiveRows
+  - id: stamp-seed-pins-journaled-ids-without-implicit-timestamps
+    rule: StampSeed writes auto-UUID and declared auto-timestamp values into seed rows before journaling so replay reuses stable IDs without writing implicit created_at/updated_at columns that freeze refuses.
+    enforced_by:
+      - test: kiln/render.TestStampSeedWritesJournaledFields
+      - test: kiln/live.TestSeedIDsSurviveRestart
+  - id: node-render-strips-classes-and-validates-tool-and-href
+    rule: RenderNode strips class props at every nesting depth, restricts data-kiln-tool to bare lowercase tool identifiers via safeToolName, and degrades unsafe href schemes after stripping C0/DEL bytes instead of panicking.
+    enforced_by:
+      - test: kiln/render.TestRenderNodeDropsClassProp
+      - test: kiln/render.TestRenderNodeDropsNestedClassProp
+      - test: kiln/render.TestKilnToolNameRejectsTraversal
+      - test: kiln/render.TestKilnToolNameKeepsRealTools
+      - test: kiln/render.TestUnsafeHrefDegradesNotPanics
+      - test: kiln/render.TestSafeHrefStillRenders
+  - id: pwa-manifest-paths-stay-same-origin
+    rule: sameOriginPWAPath coerces non-root-absolute or scheme-relative PWA start_url and scope values (including backslash spellings) to / in the live preview manifest.
+    enforced_by:
+      - test: kiln/render.TestPWAManifestStaysSameOrigin
+  - id: dark-theme-keys-and-values-validated
+    rule: worldTheme accepts only safeThemeKey dark token names and world.SafeThemeValue token values so agent-authored themes cannot inject CSS declarations or rules.
+    enforced_by:
+      - test: kiln/render.TestThemeRejectsCSSInjection
+  - id: middleware-catalog-is-closed-and-safe
+    rule: applyMiddleware rejects unknown middleware names and implements recover via core/middleware.Recovery so panics after response start cut the connection cleanly.
+    enforced_by:
+      - test: kiln/render.TestUnknownMiddlewareRefused
+      - test: kiln/render.TestCatalogRecoverCutsStartedResponse
+decisions:
+  - id: preview-entities-are-public
+    date: 2026-12-19
+    status: accepted
+    decision: entityConfig sets Exposure.Public true on every Kiln build-mode entity even when OwnerField is declared, because the build preview has no user session to scope against and freeze preserves scoping in generated Go.
+    rejected:
+      - option: Refuse or block CRUD routes on entities declaring OwnerField during Kiln preview.
+        why: Authors could not preview user-owned entities before graduating to owned Go.
+  - id: entity-endpoints-warn-in-preview-graduate-in-freeze
+    date: 2026-12-19
+    status: accepted
+    decision: applyEntities warns per custom EntityEndpoint and leaves it unmounted in build-mode preview while preserving it for graduation via freeze.
+    rejected:
+      - option: Silently drop entity endpoints or mount unimplemented handlers that 500.
+        why: Silent drops hide preview gaps and unimplemented handlers fail live requests.
+  - id: degrade-unsafe-href-in-preview
+    date: 2026-12-19
+    status: accepted
+    decision: safeHref drops unsafe URL schemes before passing hrefs to design-system components rather than allowing ui.LinkButton to panic on agent-authored IR.
+    rejected:
+      - option: Forward raw IR hrefs directly to ui.LinkButton.
+        why: A hostile or malformed IR href would panic and 500 every preview render of the page.
+    upholds: [node-render-strips-classes-and-validates-tool-and-href]

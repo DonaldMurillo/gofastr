@@ -822,7 +822,7 @@ func RunPack(args []string) {
 		cli.Info("Reconstructs a best-effort gofastr.yml from a generated app's Go source")
 		cli.Info("(entities, app config, theme, screens, nav, seed). Lossy: not a round-trip")
 		cli.Info("inverse of `gofastr generate`; hand-written handlers/hooks/business logic")
-		cli.Info("are not recovered. See framework/ARCHITECTURE.md (\"pack is one-way\").")
+		cli.Info("are not recovered. Pack is one-way by policy (see primitives/northstars/architecture.yml).")
 		cli.Info("Pack then regenerates from the packed spec and checks the Go files at the")
 		cli.Info("app root and directly under entities/ (tests aside): it names each one it")
 		cli.Info("does not reproduce, could not read, or left out as hand-written.")

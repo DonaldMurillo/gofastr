@@ -11,7 +11,7 @@ code:
   - framework/uihost/renderscreen.go
   - framework/uihost/toaststack.go
 docs:
-  - core-ui/ARCHITECTURE.md
+  - framework/docs/content/runtime-contract.md
 invariants:
   - id: location-scrubs-control-bytes
     rule: Every Location and X-Gofastr-Document value the page render writes from a request-derived path has each C0 control byte, tab included, and DEL percent-encoded.

@@ -1,0 +1,50 @@
+primitive: kiln.db
+summary: Ephemeral per-session SQLite lifecycle, additive schema alignment, full table drops, and table rebuilds for Kiln build mode.
+code:
+  - kiln/db/
+invariants:
+  - id: session-db-owner-only
+    rule: EphemeralSQLite seeds the SQLite database file 0600 before sql.Open so session state and WAL sidecars stay owner-only.
+    enforced_by:
+      - test: kiln/db.TestSessionDBOwnerOnly
+  - id: defer-dangling-relations
+    rule: Migrate strips ManyToOne relations pointing at unregistered entities on the transient rebuild registry so forward-referenced edits do not fail live rebuilds.
+    enforced_by:
+      - test: kiln/db.TestMigrateDefersDanglingBelongsTo
+  - id: sql-identifiers-and-defaults-escaped
+    rule: Table and column DDL validates identifiers with query.SafeIdent, quotes them with query.QuoteFolded, and renders column DEFAULT literals through migrate.SQLDefault.
+    enforced_by:
+      - test: kiln/db.TestMigrateValidatesIdentifiers
+      - test: kiln/db.TestAlterTableQuotesHostileIdentifiers
+      - test: kiln/db.TestSQLDefaultRendersOneLiteral
+      - test: kiln/db.TestAlterAddColumnEscapesHostileDefault
+  - id: drop-all-tables-handles-fk-cycles
+    rule: DropAllTables drops every user table on one connection with foreign_keys off so foreign-key cycles drop cleanly, then restores foreign_keys before releasing the connection.
+    enforced_by:
+      - test: kiln/db.TestDropAllTablesDropsACycle
+      - test: kiln/db.TestDropAllTablesReportsFailure
+  - id: rebuild-restores-table-on-failure
+    rule: RebuildTable renames the old table aside under foreign_keys=0 and legacy_alter_table=1, drops explicit indexes, recreates the table, copies shared columns atomically, and restores the original table and indexes wrapping ErrTableRestored on any post-rename failure.
+    enforced_by:
+      - test: kiln/db.TestRebuildRefusalPutsTableBack
+      - test: kiln/live.TestDeleteUniqueFieldRebuildsTable
+  - id: pragma-restore-discards-unconfirmed-conn
+    rule: DropAllTables and onAlterConn read back restored foreign_keys and legacy_alter_table pragmas and poison the connection with driver.ErrBadConn if restoration cannot be confirmed.
+    judge: Does this change return a pooled SQLite connection after toggling foreign_keys or legacy_alter_table without restoring, reading back, and discarding the connection on mismatch?
+decisions:
+  - id: drop-column-falls-back-to-rebuild
+    date: 2026-12-19
+    status: accepted
+    decision: DropColumns rolls back its transaction and delegates to RebuildTable on the first SQLite DROP COLUMN refusal rather than leaving partial column drops.
+    rejected:
+      - option: Commit earlier drops and return an error on UNIQUE, indexed, or FK columns.
+        why: Partial drops leave the table schema split between old and new world states.
+    upholds: [rebuild-restores-table-on-failure]
+  - id: legacy-alter-table-during-rebuild
+    date: 2026-12-19
+    status: accepted
+    decision: RebuildTable enables legacy_alter_table while renaming the old table aside so foreign-key REFERENCES clauses in other tables keep pointing at the original table name.
+    rejected:
+      - option: Rename the table with default SQLite ALTER TABLE behavior.
+        why: SQLite rewrites referencing tables' REFERENCES clauses to the temporary aside name, breaking them when aside is dropped.
+    upholds: [rebuild-restores-table-on-failure]

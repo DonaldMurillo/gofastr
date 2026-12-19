@@ -1,0 +1,41 @@
+primitive: kiln.acp
+summary: Agent Client Protocol adapter driving Kiln sessions, human permission gating for destructive tools, and per-session replay over core/acp.
+code:
+  - kiln/acp/
+invariants:
+  - id: destructive-and-approve-plan-gated-on-human-permission
+    rule: session.runToolCall requests session/request_permission before dispatching approve_plan or any tool whose protocol descriptor marks Destructive, feeding rejections back as failed tool results.
+    enforced_by:
+      - test: kiln/acp.TestApprovePlanGatedOnUserPermission
+      - test: kiln/acp.TestApprovePlanAllowedByUserDispatches
+      - test: kiln/acp.TestAcpResetSessionHumanGate
+  - id: load-session-replays-own-session-without-holding-lock
+    rule: LoadSession snapshots only chat entries tagged with sessionID under Live.ReadSession and writes replay updates after releasing the lock so slow clients cannot block Live.Apply and sessions never cross-replay.
+    enforced_by:
+      - test: kiln/acp.TestLoadSessionReplaysKilnChat
+      - test: kiln/acp.TestLoadReplaysOnlyOwnSession
+      - test: kiln/acp.TestChatToolCannotTagSession
+      - test: kiln/acp.TestLoadStalledClientKeepsApply
+      - test: kiln/acp.TestLoadUnknownSessionIsResourceNotFound
+  - id: session-turns-serialize-and-keep-cancelled-history-balanced
+    rule: session.Prompt serializes turns on s.turn, stops without journaling post-cancel text or running tools after ctx cancels, and appends cancelled tool results for unexecuted tool calls.
+    enforced_by:
+      - test: kiln/acp.TestSessionTurnsSerializeAcrossConnections
+      - test: kiln/acp.TestCancelWhileWaitingForTurn
+      - test: kiln/acp.TestCancelAfterStreamRunsNoTools
+      - test: kiln/acp.TestCancelBetweenToolCalls
+      - test: kiln/acp.TestCancelledCallIsAnsweredNext
+      - test: kiln/acp.TestCancelBeforeToolsKeepsPrompt
+  - id: no-provider-refuses-loudly
+    rule: When no agent.Provider is attached, session.Prompt journals the user message, streams and journals noProviderNote, and returns acpcore.StopRefusal.
+    enforced_by:
+      - test: kiln/acp.TestPromptWithoutProviderRefusesLoudly
+decisions:
+  - id: gate-acp-tools-by-descriptor-destructive-flag
+    date: 2026-12-19
+    status: accepted
+    decision: runToolCall derives human permission gating from descriptor.Destructive (plus approve_plan) rather than a hardcoded list of tool names.
+    rejected:
+      - option: Gate only a hardcoded list of delete tool names in kiln/acp.
+        why: Missed reset_session and let a prompt-injected turn truncate the durable journal without human veto.
+    upholds: [destructive-and-approve-plan-gated-on-human-permission]

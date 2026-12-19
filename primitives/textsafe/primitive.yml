@@ -106,6 +106,12 @@ invariants:
     rule: Storable is false for invalid UTF-8, WTF-8 lone surrogates included, and for a NUL byte, the two Postgres refuses with SQLSTATE 22021.
     enforced_by:
       - test: core/textsafe.TestStorable
+  - id: storable-text-has-one-predicate
+    rule: Every tree-wide storable-text check calls textsafe.Storable rather than rolling a private UTF-8/NUL filter, and semantic indexing refuses unstorable text at /index while skipping legacy invalid rows in keyword rebuilds.
+    enforced_by:
+      - test: framework/docs.TestStorableTextHasOnePredicate
+      - test: battery/semantic.TestIndexRouteRefusesUnstorableText
+      - test: battery/semantic.TestOpenKeepsLegacyTextOutOfKeywordIndex
 decisions:
   - id: terminal-scrub-lives-in-textsafe
     date: 2026-11-16

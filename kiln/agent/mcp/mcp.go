@@ -9,9 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
 )
 
-// Register registers every Kiln tool against an MCP server.
-// The same Tools surface that backs the native agent loop and the
-// chat panel handles dispatch, the MCP layer is purely a transport.
+// Register registers every tool in tools onto srv.
 func Register(srv *mcpcore.Server, tools *protocol.Tools) error {
 	if srv == nil {
 		return fmt.Errorf("kiln/agent/mcp: nil server")
@@ -26,10 +24,6 @@ func Register(srv *mcpcore.Server, tools *protocol.Tools) error {
 				Name: desc.Name,
 				Args: params,
 			})
-			// Both ok and !ok results return as the structured Result so
-			// the agent (and panel) can branch on Kind/Hint. needs_plan
-			// surfaces destructive-op blockers; the agent should call
-			// propose_plan and retry.
 			return res, nil
 		}, mcpcore.WithAnnotations(toolHints(desc)))
 		if err != nil {
@@ -39,9 +33,7 @@ func Register(srv *mcpcore.Server, tools *protocol.Tools) error {
 	return nil
 }
 
-// NewServer builds a fresh MCP server with all Kiln tools registered.
-// Convenience wrapper for callers that don't need to share the server
-// with other registrations.
+// NewServer returns a fresh core/mcp.Server with all Kiln tools registered.
 func NewServer(tools *protocol.Tools) (*mcpcore.Server, error) {
 	srv := mcpcore.NewServer()
 	if err := Register(srv, tools); err != nil {

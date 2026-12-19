@@ -1131,7 +1131,7 @@
   // Link clicks: cross-page navigation (/a → /b) is intercepted and
   // handled client-side via partial fetch + cache. No hard refresh.
   // This is the Angular-router-style behavior described in
-  // core-ui/ARCHITECTURE.md ("Page → page navigation"). In-page state
+  // framework/docs/content/runtime-contract.md. In-page state
   // changes are NOT routes, they go through data-cui-rpc on islands
   // and never hit this handler.
   //

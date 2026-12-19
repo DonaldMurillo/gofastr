@@ -12,7 +12,6 @@ import (
 func contractDocs(t *testing.T) []struct{ name, text string } {
 	t.Helper()
 	return []struct{ name, text string }{
-		{"architecture", readArchitecture(t)},
 		{"runtime-contract", readRuntimeContract(t)},
 	}
 }
@@ -32,7 +31,6 @@ func attributeRow(t *testing.T, doc, attr string) string {
 // Read the default from the shared observer so future heading levels
 // cannot silently drift in either shipped reference.
 //
-//gofastr:test-reads core-ui/ARCHITECTURE.md
 //gofastr:test-reads framework/headless/rail.js
 func TestRailDocsDescribeObservedRegions(t *testing.T) {
 	src, err := os.ReadFile("../headless/rail.js")
@@ -55,7 +53,6 @@ func TestRailDocsDescribeObservedRegions(t *testing.T) {
 	}
 }
 
-//gofastr:test-reads core-ui/ARCHITECTURE.md
 //gofastr:test-reads core-ui/runtime/src/popover.js
 func TestPopoverDocsNameFallbackOrder(t *testing.T) {
 	src, err := os.ReadFile("../../core-ui/runtime/src/popover.js")
@@ -126,7 +123,6 @@ func TestHookDocsMatchNamesAndFamilies(t *testing.T) {
 // Like headless's binding gate, strip comments before collecting hooks;
 // prose mentioning a removed hook is not an implementation of it.
 //
-//gofastr:test-reads core-ui/ARCHITECTURE.md
 //gofastr:test-reads framework/headless/*.js
 func TestHeadlessHooksHaveDocRows(t *testing.T) {
 	paths, err := filepath.Glob("../headless/*.js")
@@ -177,18 +173,6 @@ func TestHeadlessHooksHaveDocRows(t *testing.T) {
 	}
 }
 
-// Input-triggered RPCs also bind non-form carriers such as comboboxes.
-// Keep the source-of-truth row as broad as the embedded reference.
-//
-//gofastr:test-reads core-ui/ARCHITECTURE.md
-func TestRPCCarrierDocsMatch(t *testing.T) {
-	arch := attributeRow(t, readArchitecture(t), "data-cui-rpc-trigger")
-	extract := attributeRow(t, readRuntimeContract(t), "data-cui-rpc-trigger")
-	if arch != extract {
-		t.Error("RPC input carrier rows disagree between the references")
-	}
-}
-
 // Explicit rows must survive prefix collisions and every attribute family.
 func TestAttrSyncMatchesWholeNames(t *testing.T) {
 	for _, attr := range []string{"data-cui-compute", "data-hui-combobox*", "data-search-all-label", "data-custom-ready"} {
@@ -210,14 +194,5 @@ func TestAttrSyncKeepsEscapedPipeCells(t *testing.T) {
 	}
 	if got := missingFrom(src, "`data-hui-step-wizard-action`"); !slices.Equal(got, want[1:]) {
 		t.Errorf("missing attributes = %v; want %v", got, want[1:])
-	}
-}
-
-//gofastr:test-reads core-ui/ARCHITECTURE.md
-func TestSortableDocsMatch(t *testing.T) {
-	arch := attributeRow(t, readArchitecture(t), "data-hui-sortable")
-	extract := attributeRow(t, readRuntimeContract(t), "data-hui-sortable")
-	if arch != extract {
-		t.Error("sortable rows disagree between the references")
 	}
 }

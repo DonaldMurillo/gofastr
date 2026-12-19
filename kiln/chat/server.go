@@ -27,21 +27,15 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// maxChatBody caps an inbound body: a chat turn plus tool arguments. Past this, the
-// request is refused rather than buffered.
 const maxChatBody = 4 << 20
 
 //go:embed assets/host.html
 var hostHTML string
 
-// WidgetTag returns the script tag to embed the floating panel on a
-// page. Delegates to widget.RuntimeTag so the URL gets a content-hash
-// cache-bust query param, fresh build invalidates any cached runtime
-// in the browser.
+// WidgetTag returns the cache-busted script tag for the floating panel runtime.
 func WidgetTag() string { return widget.RuntimeTag() }
 
-// Server hosts the in-app Kiln surfaces: the floating widget assets,
-// the world-state JSON endpoint, the tool dispatcher, and the SSE bus.
+// Server hosts Kiln's auxiliary HTTP endpoints for the chat panel, world state, tool dispatch, and SSE.
 type Server struct {
 	live  *live.Live
 	tools *protocol.Tools
@@ -52,14 +46,6 @@ func New(l *live.Live, t *protocol.Tools) *Server {
 	return &Server{live: l, tools: t}
 }
 
-// journaledTools is the set of tools whose calls/results we wrap in
-// tool_call/tool_result journal entries for observability. We skip:
-//   - read-only ops (world_get)
-//   - ops whose own kind already journals the meaningful state
-//     (chat, propose_plan, approve_plan, reject_plan)
-//   - meta-ops that mutate the journal itself (undo, reset_session)
-//     since wrapping them in a journal entry would be incoherent,
-//     the wrapping entry races with the truncate they perform.
 var journaledTools = map[string]bool{
 	"set_app_config":      true,
 	"set_scaffold":        true,
@@ -79,9 +65,7 @@ var journaledTools = map[string]bool{
 	"set_theme":           true,
 }
 
-// Mount registers the panel routes onto r. The host fallback page is
-// NOT mounted here, kiln/render installs it as the rebuilt app's
-// NotFound handler so every URL not otherwise claimed shows the widget.
+// Mount registers Kiln's CSS, world, status, tool, chat, and SSE routes on r.
 func (s *Server) Mount(r *router.Router) {
 	r.Get("/kiln/chat/widget.css", http.HandlerFunc(s.serveWidgetCSS))
 	r.Get("/kiln/chat/base.css", http.HandlerFunc(s.serveBaseCSS))
@@ -94,17 +78,7 @@ func (s *Server) Mount(r *router.Router) {
 	r.Get("/.kiln/reload.js", http.HandlerFunc(live.ServeReloadJS))
 }
 
-// HostHTML is the empty-state shell. Returned to any unmatched HTML
-// request so the floating widget is always reachable. The embedded
-// HTML uses placeholders we substitute at serve time:
-//
-//	__KILN_BASE__   the server's scheme+host (per-request when possible)
-//	__KILN_LEAD__   the welcome paragraph (adapts to current world)
-//	the runtime <script> tag (hashed for cache-busting)
-//
-// HostHTML hard-codes localhost:8765 + the empty-world lead so non-
-// request callers (chat tests, snapshots) still produce a complete
-// page. For live serving with a Live runtime, prefer HostHTMLForLive.
+// HostHTML returns the static fallback HTML shell targeting http://localhost:8765.
 func HostHTML() string {
 	return strings.NewReplacer(
 		`<script src="/__gofastr/runtime.js"></script>`, WidgetTag()+`<script src="/.kiln/reload.js"></script>`,
@@ -113,9 +87,7 @@ func HostHTML() string {
 	).Replace(hostHTML)
 }
 
-// HostHTMLForRequest is HostHTML with __KILN_BASE__ substituted from
-// the actual incoming request's scheme + host. Lead text stays the
-// empty-world message, for world-aware lead use HostHTMLForLive.
+// HostHTMLForRequest returns the fallback HTML shell with the base URL derived from r.
 func HostHTMLForRequest(r *http.Request) string {
 	return strings.NewReplacer(
 		`<script src="/__gofastr/runtime.js"></script>`, WidgetTag()+`<script src="/.kiln/reload.js"></script>`,
@@ -124,14 +96,9 @@ func HostHTMLForRequest(r *http.Request) string {
 	).Replace(hostHTML)
 }
 
-// HostHTMLForLive is HostHTMLForRequest with the lead paragraph
-// computed from the Live runtime's current world: empty world →
-// the default copy; non-empty → a per-noun summary so visitors see
-// what the agent has built without opening the panel.
+// HostHTMLForLive returns a per-request fallback HTML renderer with a world-aware lead paragraph.
 func HostHTMLForLive(l *live.Live) func(*http.Request) string {
 	return func(r *http.Request) string {
-		// leadForWorld reads sess.World (maps), compute under the read
-		// lock; only the rendered lead string escapes.
 		var lead string
 		l.ReadSession(func(sess *journal.Session) { lead = leadForWorld(sess.World) })
 		return strings.NewReplacer(
@@ -144,9 +111,6 @@ func HostHTMLForLive(l *live.Live) func(*http.Request) string {
 
 const defaultEmptyLead = "Empty world. Drive the build by chatting with an agent in the floating panel, or by calling the tool API directly. Every change journals + re-renders live."
 
-// leadForWorld renders the headline paragraph for the empty-state
-// landing. Adapts to non-empty worlds so a visitor lands on a
-// running app and sees what's there without opening the panel.
 func leadForWorld(w *world.World) string {
 	if w == nil {
 		return defaultEmptyLead
@@ -167,18 +131,6 @@ func leadForWorld(w *world.World) string {
 	return strings.Join(parts, " · ") + " live. Open the floating panel to keep building, or visit /kiln/world for the IR."
 }
 
-// baseFromRequest builds the absolute base URL echoed into the fallback
-// host page's curl examples.
-//
-// It deliberately does NOT honour X-Forwarded-Proto / X-Forwarded-Host.
-// Kiln binds loopback and is served directly, so nothing legitimately
-// sets those; trusting them only let a caller-supplied header choose the
-// string that gets substituted into the page. r.Host is safe by
-// comparison because the listener pins it (see rebind_security_test.go).
-//
-// The result is still escaped at the substitution site, the value lands
-// in HTML, and this function should not be the only thing standing
-// between a header and the document.
 func baseFromRequest(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil {
@@ -199,18 +151,9 @@ func (s *Server) serveBaseCSS(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprint(w, baseCSS())
 }
 
-// serveThemeCSS returns the kiln page theme stylesheet at /kiln/theme.css.
-// The CSS is built by core-ui/widget/theme.PageCSS over a Theme that
-// merges world.App.Theme overrides on top of the framework default,
-// so a set_theme tool call re-skins every page without rewriting any
-// rule, and the same theme is reusable from any other host that
-// imports core-ui/widget/theme.
 func (s *Server) serveThemeCSS(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	// pageCSSFor reads app.Theme (a map shared with the session-held
-	// World.App), so it must run under the read lock. Only the rendered
-	// CSS string escapes the closure.
 	var css string
 	s.live.ReadSession(func(sess *journal.Session) {
 		app := sess.World.App
@@ -219,140 +162,14 @@ func (s *Server) serveThemeCSS(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprint(w, css)
 }
 
-// serveStatus returns a focused snapshot of the live runtime, ideal for
-// programmatic introspection ("what is the agent doing right now?").
-//
-// By default the response includes:
-//
-//	{
-//	  "counts":     { entities:N, pages:N, hooks:N, routes:N, seeds:N, plans:N, chat:N },
-//	  "last_user":      <ChatEvent or null>,
-//	  "last_assistant": <ChatEvent or null>,
-//	  "pending_plans":  [<Plan with !Approved && !Rejected> …],
-//	  "recent":         [<last 10 chat events, oldest first>]
-//	}
-//
-// Caller can shape the response with ?fields=counts,recent,…
-// (comma-separated). Unknown fields are ignored. ?recent_n=N caps the
-// recent list (default 10, max 200). Sensible defaults so the bare
-// /kiln/status call returns something useful.
-//
-// Available fields: counts, last_user, last_assistant, pending_plans,
-// recent, world, plans, chat, app.
 func (s *Server) serveStatus(w http.ResponseWriter, r *http.Request) {
-	// Parse field selector. No session access here, keep it outside
-	// the read lock so we hold the lock only for the session reads +
-	// the JSON marshal below.
-	want := map[string]bool{}
-	if raw := r.URL.Query().Get("fields"); raw != "" {
-		for f := range strings.SplitSeq(raw, ",") {
-			f = strings.TrimSpace(f)
-			if f != "" {
-				want[f] = true
-			}
-		}
-	} else {
-		// Defaults: the high-signal subset.
-		for _, f := range []string{"counts", "last_user", "last_assistant", "pending_plans", "recent"} {
-			want[f] = true
-		}
-	}
+	want := parseStatusFields(r.URL.Query().Get("fields"))
+	recentN := parseRecentN(r.URL.Query().Get("recent_n"))
 
-	recentN := 10
-	if raw := r.URL.Query().Get("recent_n"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			if n > 200 {
-				n = 200
-			}
-			recentN = n
-		}
-	}
-
-	// Build the response and marshal it to JSON while holding the
-	// session read lock. Several fields place session-reachable
-	// pointers straight into `out` (sess.World, sess.Plans map, the
-	// sess.Chat slice, sess.World.App whose Theme is a shared map).
-	// Marshalling MUST finish before the lock releases, or a concurrent
-	// Live.Apply can mutate the data mid-encode. The marshalled bytes
-	// (no session pointers) are written to w afterward.
 	var buf bytes.Buffer
 	var encErr error
 	s.live.ReadSession(func(sess *journal.Session) {
-		out := map[string]any{}
-
-		if want["counts"] {
-			out["counts"] = map[string]int{
-				"entities": len(sess.World.Entities),
-				"pages":    len(sess.World.Pages),
-				"hooks":    len(sess.World.Hooks),
-				"routes":   len(sess.World.Routes),
-				"seeds":    len(sess.World.Seeds),
-				"plans":    len(sess.Plans),
-				"chat":     len(sess.Chat),
-			}
-		}
-
-		if want["last_user"] || want["last_assistant"] {
-			var lastUser, lastAssistant *journal.ChatEvent
-			for _, e := range slices.Backward(sess.Chat) {
-
-				if lastUser == nil && e.Kind == journal.KindChatUser {
-					cp := e
-					lastUser = &cp
-				}
-				if lastAssistant == nil && e.Kind == journal.KindChatAssistant {
-					cp := e
-					lastAssistant = &cp
-				}
-				if lastUser != nil && lastAssistant != nil {
-					break
-				}
-			}
-			if want["last_user"] {
-				out["last_user"] = lastUser
-			}
-			if want["last_assistant"] {
-				out["last_assistant"] = lastAssistant
-			}
-		}
-
-		if want["pending_plans"] {
-			pending := []*journal.Plan{}
-			for _, p := range sess.Plans {
-				if !p.Approved && !p.Rejected {
-					pending = append(pending, p)
-				}
-			}
-			out["pending_plans"] = pending
-		}
-
-		if want["recent"] {
-			start := max(len(sess.Chat)-recentN, 0)
-			out["recent"] = sess.Chat[start:]
-		}
-
-		// Both world-shaped fields go through world.Redacted for the same
-		// reason serveWorld does: App.Auth.JWTSecret is a session-forging
-		// key and App.Admin.SeedPassword is a live credential. serveWorld
-		// redacted them and this endpoint did not, so ?fields=world and
-		// ?fields=app handed both out verbatim.
-		if want["world"] || want["app"] {
-			redacted := world.Redacted(sess.World)
-			if want["world"] {
-				out["world"] = redacted
-			}
-			if want["app"] && redacted != nil {
-				out["app"] = redacted.App
-			}
-		}
-		if want["plans"] {
-			out["plans"] = sess.Plans
-		}
-		if want["chat"] {
-			out["chat"] = sess.Chat
-		}
-
-		encErr = json.NewEncoder(&buf).Encode(out)
+		encErr = json.NewEncoder(&buf).Encode(buildStatusPayload(sess, want, recentN))
 	})
 	if encErr != nil {
 		log.Printf("kiln: status response could not be encoded: %v", encErr)
@@ -360,30 +177,125 @@ func (s *Server) serveStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Per-session JSON: a back/forward cache or a non-conforming proxy
-	// must not retain one session's status snapshot (chat, plans, world
-	// state). The static CSS arms in this file already set no-store; the
-	// session-bearing arms carry the same discipline.
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(buf.Bytes())
 }
 
+func parseStatusFields(raw string) map[string]bool {
+	want := map[string]bool{}
+	if raw == "" {
+		for _, f := range []string{"counts", "last_user", "last_assistant", "pending_plans", "recent"} {
+			want[f] = true
+		}
+		return want
+	}
+	for f := range strings.SplitSeq(raw, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			want[f] = true
+		}
+	}
+	return want
+}
+
+func parseRecentN(raw string) int {
+	if raw == "" {
+		return 10
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 10
+	}
+	return min(n, 200)
+}
+
+func buildStatusPayload(sess *journal.Session, want map[string]bool, recentN int) map[string]any {
+	out := map[string]any{}
+	if want["counts"] {
+		out["counts"] = statusCounts(sess)
+	}
+	if want["last_user"] || want["last_assistant"] {
+		addLastChatEvents(out, sess.Chat, want)
+	}
+	if want["pending_plans"] {
+		out["pending_plans"] = pendingPlans(sess.Plans)
+	}
+	if want["recent"] {
+		out["recent"] = sess.Chat[max(len(sess.Chat)-recentN, 0):]
+	}
+	addRedactedWorldFields(out, sess.World, want)
+	if want["plans"] {
+		out["plans"] = sess.Plans
+	}
+	if want["chat"] {
+		out["chat"] = sess.Chat
+	}
+	return out
+}
+
+func statusCounts(sess *journal.Session) map[string]int {
+	return map[string]int{
+		"entities": len(sess.World.Entities),
+		"pages":    len(sess.World.Pages),
+		"hooks":    len(sess.World.Hooks),
+		"routes":   len(sess.World.Routes),
+		"seeds":    len(sess.World.Seeds),
+		"plans":    len(sess.Plans),
+		"chat":     len(sess.Chat),
+	}
+}
+
+func addLastChatEvents(out map[string]any, chat []journal.ChatEvent, want map[string]bool) {
+	var lastUser, lastAssistant *journal.ChatEvent
+	for _, e := range slices.Backward(chat) {
+		if lastUser == nil && e.Kind == journal.KindChatUser {
+			cp := e
+			lastUser = &cp
+		}
+		if lastAssistant == nil && e.Kind == journal.KindChatAssistant {
+			cp := e
+			lastAssistant = &cp
+		}
+		if lastUser != nil && lastAssistant != nil {
+			break
+		}
+	}
+	if want["last_user"] {
+		out["last_user"] = lastUser
+	}
+	if want["last_assistant"] {
+		out["last_assistant"] = lastAssistant
+	}
+}
+
+func pendingPlans(plans map[string]*journal.Plan) []*journal.Plan {
+	pending := []*journal.Plan{}
+	for _, p := range plans {
+		if !p.Approved && !p.Rejected {
+			pending = append(pending, p)
+		}
+	}
+	return pending
+}
+
+func addRedactedWorldFields(out map[string]any, w *world.World, want map[string]bool) {
+	if !want["world"] && !want["app"] {
+		return
+	}
+	redacted := world.Redacted(w)
+	if want["world"] {
+		out["world"] = redacted
+	}
+	if want["app"] && redacted != nil {
+		out["app"] = redacted.App
+	}
+}
+
 func (s *Server) serveWorld(w http.ResponseWriter, r *http.Request) {
-	// resp embeds session-reachable pointers (sess.World, the sess.Chat
-	// slice, the sess.Plans map). Marshal to a buffer inside the read
-	// lock so a concurrent Live.Apply can't mutate the data mid-encode;
-	// write the bytes afterward. Pretty-printed for browser visitors so
-	// the IR is human-readable in a tab, the shape is identical, so
-	// automated callers parsing JSON don't care about whitespace.
 	var buf bytes.Buffer
 	var encErr error
 	s.live.ReadSession(func(sess *journal.Session) {
 		resp := map[string]any{
-			// Redacted copy: the world carries App.Auth.JWTSecret (a
-			// session-forging key) and App.Admin.SeedPassword, and the
-			// chat panel links this endpoint from every page. The rest
-			// of the IR is the point of the endpoint and passes through.
 			"world": world.Redacted(sess.World),
 			"session": map[string]any{
 				"chat":  sess.Chat,
@@ -400,9 +312,6 @@ func (s *Server) serveWorld(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the world could not be encoded", http.StatusInternalServerError)
 		return
 	}
-	// no-store for the same reason serveStatus sets it: this body is
-	// one session's world and chat timeline, credentials included
-	// before redaction.
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(buf.Bytes())
@@ -432,16 +341,8 @@ func (s *Server) serveToolDispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Journal a tool_call envelope BEFORE dispatching, so the panel
-	// renders the agent's intent even if the underlying tool fails. The
-	// ID flows through to the matching tool_result so the widget can
-	// pair them.
 	var callID string
 	if journaledTools[name] {
-		// The envelope is journaled only for a body that parses: garbage
-		// must not mint journal history. toolargs.Decode (map shape)
-		// refuses duplicate and case-folded top-level keys the same way
-		// the typed decode below does, and keeps big integers exact.
 		var args map[string]any
 		if len(body) > 0 {
 			if err := toolargs.Decode(body, &args); err != nil {
@@ -459,8 +360,6 @@ func (s *Server) serveToolDispatch(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.dispatch(r.Context(), name, body)
 	if err != nil {
-		// Journal a synthetic tool_result with the parse error so the
-		// agent's failed call still appears in the timeline.
 		if callID != "" {
 			_ = s.applyEntry(journal.KindToolResult, journal.ToolResultPayload{
 				CallID: callID,
@@ -486,14 +385,6 @@ func (s *Server) serveToolDispatch(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, res)
 }
 
-// maskCredentialArgs returns a copy of a journaled tool-call args map
-// with credential-shaped values masked. The envelope is observability
-// data: it renders in the chat timeline, /kiln/world's session.chat,
-// /kiln/status's chat fields, and the panel rows, all readable by any
-// local process and by a same-Host rebinding page — a credentialed
-// db_url or a jwt_secret that rode in with set_app_config must not
-// park there verbatim. Benign fields (name, api_prefix) stay visible
-// so the timeline remains diagnosable.
 func maskCredentialArgs(args map[string]any) map[string]any {
 	if args == nil {
 		return nil
@@ -505,12 +396,6 @@ func maskCredentialArgs(args map[string]any) map[string]any {
 	return out
 }
 
-// maskCredentialValue masks v when key names a credential slot.
-// Matching is fold-insensitive on the key name (EqualFold, not a
-// ToLower map key — Unicode folding maps homoglyphs onto ASCII, the
-// asciifold posture). db_url is masked only when the DSN embeds
-// credentials (dsnredact.HasSecret, the ONE rule), so a plain
-// file:blog.db path stays visible.
 func maskCredentialValue(key string, v any) any {
 	switch {
 	case strings.EqualFold(key, "jwt_secret"), strings.EqualFold(key, "seed_password"):
@@ -534,10 +419,6 @@ func (s *Server) nextCallID() string {
 	return "c" + kid.Hex(16)
 }
 
-// applyEntry builds a journal Entry for the given kind/payload and feeds
-// it through the live mutator. The chat server uses this only for
-// envelope kinds (KindToolCall, KindToolResult), the underlying tool
-// dispatch journals world_edit / plan_* entries through protocol.Tools.
 func (s *Server) applyEntry(kind journal.Kind, payload any) error {
 	id := kid.Hex(16)
 	entry, err := journal.NewEntry(id, time.Now().UTC(), kind, "", payload)
@@ -558,9 +439,6 @@ func writeResult(w http.ResponseWriter, res protocol.Result) {
 	_, _ = w.Write(append(b, '\n'))
 }
 
-// dispatch is the bridge from JSON tool calls to typed Tools methods. The
-// buffered body decodes through toolargs.Decode, with the size cap applied
-// by the caller that buffered it.
 func (s *Server) dispatch(ctx context.Context, name string, body []byte) (protocol.Result, error) {
 	return toolargs.Call(ctx, s.tools, name, body)
 }
