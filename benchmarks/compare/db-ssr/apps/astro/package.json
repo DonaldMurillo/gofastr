@@ -8,8 +8,8 @@
     "start": "node ./server.mjs"
   },
   "dependencies": {
-    "@astrojs/node": "9.2.2",
-    "astro": "5.9.3",
+    "@astrojs/node": "11.1.12",
+    "astro": "7.4.7",
     "marked": "15.0.12"
   },
   "devDependencies": {
