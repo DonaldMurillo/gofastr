@@ -39,6 +39,10 @@ func parseEntityCall(t *testing.T, src string) *ast.CallExpr {
 func TestPackRefusesUnreadableExposure(t *testing.T) {
 	for _, tc := range []struct{ exposure, key string }{
 		{`headless()`, "Exposure:"},
+		{`&framework.ExposureConfig{boolPtr(false), false, false, nil, nil}`, "Exposure:"},
+		{`&framework.ExposureConfig{CRUD: boolPtr(false), Access: &framework.AccessConfig{"admin"}}`, "Exposure.Access"},
+		{`&framework.ExposureConfig{CRUD: boolPtr()}`, "Exposure.CRUD"},
+		{`&framework.ExposureConfig{CRUD: boolPtr(false, true)}`, "Exposure.CRUD"},
 		{`&framework.ExposureConfig{CRUD: &off}`, "Exposure.CRUD"},
 		{`&framework.ExposureConfig{CRUD: boolPtr(off)}`, "Exposure.CRUD"},
 		{`&framework.ExposureConfig{Access: adminOnly}`, "Exposure.Access"},
