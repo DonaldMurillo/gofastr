@@ -22,7 +22,7 @@ go run ./cmd/primitives for <path>...    # what governs these files
 go run ./cmd/primitives show <id>        # one north star or primitive's details and its children
 go run ./cmd/primitives check [--staged] # lint, gen --check (exit 1 on failure), and advisory review packet (rule edits, twins, docs, on_change, judged, north stars)
 go run ./cmd/primitives prove            # break the guards your change touched against their named tests
-go run ./cmd/primitives assurance [id]   # verification tier breakdown (formal, property, example, judged)
+go run ./cmd/primitives assurance [id] [--json] # verification tier breakdown (formal, property, example, judged)
 ```
 
 ## Enforcement across harnesses
@@ -250,9 +250,10 @@ in `.claude/settings.json`).
   question.
 - An `enforced_by` (`test`, `property`, `exhaustive`, `model`) or `parity` test that does not exist or whose package
   directory is not a plain path (a glob, or one that `path.Clean` would
-  change). `property` accepts `Test*` or `Fuzz*` top-level functions; `test`, `exhaustive`, `model`, and `parity` accept `Test*` only. Test files starting with a dot or underscore do not count, because
+  change). `property` accepts `Test*` or `Fuzz*` top-level functions (randomized property, differential, or fuzz checks); `exhaustive` (`Test*`) requires a finite-domain exhaustive check over every reachable state; `model` (`Test*`) requires a stateful trace/concurrency model check (ranked in the `property` tier unless exhaustive); `test` and `parity` accept `Test*` only. Passing a `Fuzz*` name to `test`, `exhaustive`, `model`, or `parity` is refused. Test files starting with a dot or underscore do not count, because
   Go always ignores them. OS-specific and build-tagged test files still count
   so lint can validate references for other platforms and opt-in test runs.
+- `primitives assurance [id] [--json]` ranks every invariant by its strongest enforcer tier (`formal`: `analyzer`, `contract`, `exhaustive`; `property`: `property`, `model`; `example`: `test`; `judged`: `judge` only) and emits `{target, total, formal, property, example, judged, by_kind}` under `--json`. Promoting an existing invariant to a higher tier is flagged by `DiffRules` so a reviewer checks that the proof covers the full rule text.
 - An analyzer that is not registered or a contract rule that is not in
   the catalog.
 - An invariant with neither `enforced_by` nor `judge`.

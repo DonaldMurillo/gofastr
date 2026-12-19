@@ -1,12 +1,15 @@
 package crud
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -18,8 +21,10 @@ type propRow struct {
 	id         string
 	status     any
 	rankScore  any
+	weight     any
 	isPrivate  any
 	priceTotal any
+	dueAt      any
 }
 
 func (r propRow) asMap(camel bool) map[string]any {
@@ -28,45 +33,53 @@ func (r propRow) asMap(camel bool) map[string]any {
 			"id":         r.id,
 			"status":     r.status,
 			"rankScore":  r.rankScore,
+			"weight":     r.weight,
 			"isPrivate":  r.isPrivate,
 			"priceTotal": r.priceTotal,
+			"dueAt":      r.dueAt,
 		}
 	}
 	return map[string]any{
 		"id":          r.id,
 		"status":      r.status,
 		"rank_score":  r.rankScore,
+		"weight":      r.weight,
 		"is_private":  r.isPrivate,
 		"price_total": r.priceTotal,
+		"due_at":      r.dueAt,
 	}
 }
 
 func propReadScopeRows() []propRow {
+	t1 := schema.FormatTimestamp(time.Date(2026, 10, 28, 9, 0, 0, 0, time.UTC))
+	t2 := schema.FormatTimestamp(time.Date(2026, 11, 15, 14, 30, 0, 0, time.UTC))
 	return []propRow{
-		{"r1", "published", int64(0), false, 0.0},
-		{"r2", "draft", int64(5), true, 1.5},
-		{"r3", "archived", int64(-3), false, 10.25},
-		{"r4", "", int64(42), true, 2.0},
-		{"r5", nil, int64(5), true, 1.5},
-		{"r6", "published", nil, false, 1.5},
-		{"r7", "published", int64(5), nil, 1.5},
-		{"r8", "published", int64(5), true, nil},
-		{"r9", nil, nil, nil, nil},
+		{"r1", "published", int64(0), 0.5, false, 0.0, t1},
+		{"r2", "draft", int64(1000000), 1.5, true, 1.5, t2},
+		{"r3", "archived", int64(-1000000), -2.25, false, 10.25, t1},
+		{"r4", "", int64(9007199254740991), 42.0, true, 2.0, t2},
+		{"r5", nil, int64(1000000), 1.5, true, 1.5, t1},
+		{"r6", "published", nil, 1.5, false, 1.5, t1},
+		{"r7", "published", int64(5), nil, true, 1.5, t1},
+		{"r8", "published", int64(5), 1.5, nil, 1.5, t1},
+		{"r9", "published", int64(5), 1.5, true, nil, t1},
+		{"r10", "published", int64(5), 1.5, true, 1.5, nil},
+		{"r11", nil, nil, nil, nil, nil, nil},
 	}
 }
 
 func setupPropReadScopeDB(t *testing.T) (*sql.DB, []propRow) {
 	t.Helper()
 	db := sqltest.OpenMemory(t)
-	ddl := `CREATE TABLE items (id TEXT PRIMARY KEY, status TEXT, rank_score INTEGER, is_private INTEGER, price_total REAL)`
+	ddl := `CREATE TABLE items (id TEXT PRIMARY KEY, status TEXT, rank_score INTEGER, weight REAL, is_private INTEGER, price_total REAL, due_at TEXT)`
 	if _, err := db.Exec(ddl); err != nil {
 		t.Fatal(err)
 	}
 	rows := propReadScopeRows()
 	for _, r := range rows {
 		if _, err := db.Exec(
-			`INSERT INTO items (id, status, rank_score, is_private, price_total) VALUES (?, ?, ?, ?, ?)`,
-			r.id, r.status, r.rankScore, r.isPrivate, r.priceTotal,
+			`INSERT INTO items (id, status, rank_score, weight, is_private, price_total, due_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			r.id, r.status, r.rankScore, r.weight, r.isPrivate, r.priceTotal, r.dueAt,
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -78,8 +91,10 @@ func propReadScopeFields() []schema.Field {
 	return []schema.Field{
 		{Name: "status", Type: schema.String},
 		{Name: "rank_score", Type: schema.Int},
+		{Name: "weight", Type: schema.Float},
 		{Name: "is_private", Type: schema.Bool},
 		{Name: "price_total", Type: schema.Decimal},
+		{Name: "due_at", Type: schema.Timestamp},
 	}
 }
 
@@ -88,16 +103,20 @@ func propFieldPool(field string) []string {
 	case "status":
 		return []string{"published", "draft", "archived", "", "other"}
 	case "rank_score":
-		return []string{"0", "5", "-3", "42", "99", "+5", "05"}
+		return []string{"0", "5", "1000000", "-1000000", "9007199254740991", "+5", "05"}
+	case "weight":
+		return []string{"0.5", "1.5", "-2.25", "42.0", "9.9"}
 	case "is_private":
 		return []string{"true", "false", "1", "0", "t", "f"}
+	case "due_at":
+		return []string{"2026-10-28T09:00:00Z", "2026-11-15T14:30:00Z", "2026-10-28T11:00:00+02:00"}
 	default:
 		return []string{"0", "1.5", "1.50", "10.25", "2.00", "7.75"}
 	}
 }
 
 func genPredicate(rng *rand.Rand) entity.RowPredicate {
-	fields := []string{"status", "rank_score", "is_private", "price_total"}
+	fields := []string{"status", "rank_score", "weight", "is_private", "price_total", "due_at"}
 	ops := []string{"", "eq", "neq", "in", "not_in"}
 	field := fields[rng.IntN(len(fields))]
 	op := ops[rng.IntN(len(ops))]
@@ -113,12 +132,74 @@ func genPredicate(rng *rand.Rand) entity.RowPredicate {
 	return entity.RowPredicate{Field: field, Op: op, Value: pool[rng.IntN(len(pool))]}
 }
 
-func queryReadScopeIDs(t *testing.T, db *sql.DB, ch *CrudHandler) []string {
+func genPredicates(rng *rand.Rand) []entity.RowPredicate {
+	n := 1 + rng.IntN(3)
+	inUsed := map[string]bool{}
+	preds := make([]entity.RowPredicate, 0, n)
+	for len(preds) < n {
+		p := genPredicate(rng)
+		if p.Op == "in" && inUsed[p.Field] {
+			continue
+		}
+		if p.Op == "in" {
+			inUsed[p.Field] = true
+		}
+		preds = append(preds, p)
+	}
+	return preds
+}
+
+func queryReadScopeIDs(t *testing.T, db *sql.DB, ch *CrudHandler, qualifier string, startIdx int) []string {
 	t.Helper()
-	qb := query.Select("id").From("items")
 	preds := readScopeFilters(context.Background(), ch.Entity)
-	applyReadScopeWhere(func(s string, args ...any) { qb.Where(s, args...) }, preds)
-	sqlText, args := qb.Build()
+	clause, args := renderReadScope(preds, qualifier, startIdx)
+	var sqlText string
+	var queryArgs []any
+	if startIdx > 1 {
+		prefix := make([]string, startIdx-1)
+		for i := range startIdx - 1 {
+			prefix[i] = "? = ?"
+			queryArgs = append(queryArgs, 1, 1)
+		}
+		sqlText = "SELECT id FROM items WHERE " + strings.Join(prefix, " AND ")
+		if clause != "" {
+			sqlText += " AND " + rebindSQLite(clause, startIdx)
+			queryArgs = append(queryArgs, args...)
+		}
+	} else {
+		qb := query.Select("id").From("items")
+		if clause != "" {
+			qb.Where(clause, args...)
+		}
+		sqlText, queryArgs = qb.Build()
+	}
+	return scanIDs(t, db, sqlText, queryArgs)
+}
+
+func rebindSQLite(clause string, startIdx int) string {
+	out := clause
+	for i := startIdx + 20; i >= startIdx; i-- {
+		out = strings.ReplaceAll(out, "$"+itoa(i), "?")
+	}
+	return out
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [20]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}
+
+func scanIDs(t *testing.T, db *sql.DB, sqlText string, args []any) []string {
+	t.Helper()
 	res, err := db.Query(sqlText, args...)
 	if err != nil {
 		t.Fatalf("query %q args=%v: %v", sqlText, args, err)
@@ -139,20 +220,24 @@ func queryReadScopeIDs(t *testing.T, db *sql.DB, ch *CrudHandler) []string {
 	return ids
 }
 
-func roundTripJSONMap(t *testing.T, m map[string]any) map[string]any {
+func roundTripJSONMap(t *testing.T, m map[string]any, useNumber bool) map[string]any {
 	t.Helper()
 	b, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if useNumber {
+		dec.UseNumber()
+	}
 	var out map[string]any
-	if err := json.Unmarshal(b, &out); err != nil {
+	if err := dec.Decode(&out); err != nil {
 		t.Fatal(err)
 	}
 	return out
 }
 
-func checkReadScopeParity(t *testing.T, db *sql.DB, rows []propRow, preds []entity.RowPredicate, camel bool) {
+func checkReadScopeParity(t *testing.T, db *sql.DB, rows []propRow, preds []entity.RowPredicate, camel bool, qualifier string, startIdx int) {
 	t.Helper()
 	cfg := entity.EntityConfig{
 		Fields: propReadScopeFields(),
@@ -170,60 +255,137 @@ func checkReadScopeParity(t *testing.T, db *sql.DB, rows []propRow, preds []enti
 		ch = ch.WithJSONCase(CaseSnake)
 	}
 
-	sqlIDs := queryReadScopeIDs(t, db, ch)
-	var directIDs, jsonIDs []string
+	sqlIDs := queryReadScopeIDs(t, db, ch, qualifier, startIdx)
+	var directIDs, jsonFloatIDs, jsonNumIDs []string
 	for _, r := range rows {
 		m := r.asMap(camel)
 		if ch.readScopeAllowsRecord(m) {
 			directIDs = append(directIDs, r.id)
 		}
-		if ch.readScopeAllowsRecord(roundTripJSONMap(t, m)) {
-			jsonIDs = append(jsonIDs, r.id)
+		if ch.readScopeAllowsRecord(roundTripJSONMap(t, m, false)) {
+			jsonFloatIDs = append(jsonFloatIDs, r.id)
+		}
+		if ch.readScopeAllowsRecord(roundTripJSONMap(t, m, true)) {
+			jsonNumIDs = append(jsonNumIDs, r.id)
 		}
 	}
-	if !slices.Equal(sqlIDs, directIDs) {
-		t.Fatalf("SQL vs _events mismatch for preds=%+v camel=%v: sql=%v direct=%v", preds, camel, sqlIDs, directIDs)
+	slices.Sort(directIDs)
+	slices.Sort(jsonFloatIDs)
+	slices.Sort(jsonNumIDs)
+	if !slices.Equal(sqlIDs, directIDs) || !slices.Equal(sqlIDs, jsonFloatIDs) || !slices.Equal(sqlIDs, jsonNumIDs) {
+		t.Fatalf("parity mismatch preds=%+v camel=%v qual=%q start=%d: sql=%v direct=%v jsonFloat=%v jsonNum=%v",
+			preds, camel, qualifier, startIdx, sqlIDs, directIDs, jsonFloatIDs, jsonNumIDs)
 	}
-	if !slices.Equal(sqlIDs, jsonIDs) {
-		t.Fatalf("SQL vs JSON-roundtrip _events mismatch for preds=%+v camel=%v: sql=%v json=%v", preds, camel, sqlIDs, jsonIDs)
-	}
-	if slices.Contains(sqlIDs, "r9") {
-		t.Fatalf("all-NULL row r9 passed non-empty ReadScope %+v", preds)
+	if slices.Contains(sqlIDs, "r11") {
+		t.Fatalf("all-NULL row r11 passed non-empty ReadScope %+v", preds)
 	}
 }
 
-func genPredicates(rng *rand.Rand) []entity.RowPredicate {
-	n := 1 + rng.IntN(3)
-	inUsed := map[string]bool{}
-	preds := make([]entity.RowPredicate, 0, n)
-	for len(preds) < n {
-		p := genPredicate(rng)
-		if p.Op == "in" && inUsed[p.Field] {
-			continue
-		}
-		if p.Op == "in" {
-			inUsed[p.Field] = true
-		}
-		preds = append(preds, p)
+func checkReadScopeFailClosedProperties(t *testing.T, db *sql.DB) {
+	t.Helper()
+	baseCfg := entity.EntityConfig{Fields: propReadScopeFields()}.WithTimestamps(false)
+	entNilExp := entity.Define("items", baseCfg)
+	entNilExp.Config.Exposure = nil
+	if got := readScopeFilters(context.Background(), entNilExp); got != nil {
+		t.Fatalf("nil Exposure must yield nil filters, got %v", got)
 	}
-	return preds
+	checkReadScopeBadPreds(t, db, baseCfg)
+	checkReadScopeUnsafeAndTwoIn(t, db, baseCfg)
+}
+
+func checkReadScopeBadPreds(t *testing.T, db *sql.DB, baseCfg entity.EntityConfig) {
+	t.Helper()
+	badPreds := []entity.RowPredicate{
+		{Field: "status", Op: "like", Value: "published"},
+		{Field: "status", Op: "gt", Value: "a"},
+		{Field: "status", Op: "in", Values: nil},
+		{Field: "status", Op: "not_in", Values: nil},
+	}
+	for _, bp := range badPreds {
+		ent := entity.Define("items", baseCfg)
+		ent.Config.Exposure = &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{bp}},
+		}
+		ch := NewCrudHandler(ent, db)
+		if ids := queryReadScopeIDs(t, db, ch, "", 1); len(ids) != 0 {
+			t.Fatalf("invalid/unknown predicate %+v matched SQL rows %v", bp, ids)
+		}
+		if ch.readScopeAllowsRecord(propReadScopeRows()[0].asMap(false)) {
+			t.Fatalf("invalid/unknown predicate %+v admitted _events record", bp)
+		}
+	}
+}
+
+func checkReadScopeUnsafeAndTwoIn(t *testing.T, db *sql.DB, baseCfg entity.EntityConfig) {
+	t.Helper()
+	validEnt := entity.Define("items", entity.EntityConfig{
+		Fields: propReadScopeFields(),
+		Exposure: &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "status", Op: "eq", Value: "published"}}},
+		},
+	}.WithTimestamps(false))
+	ch := NewCrudHandler(validEnt, db)
+	for _, badRec := range []any{nil, "not-a-map", 42, map[string]any{"other": "published"}} {
+		if ch.readScopeAllowsRecord(badRec) {
+			t.Fatalf("readScopeAllowsRecord(%#v) = true, want false", badRec)
+		}
+	}
+	for _, unsafe := range []string{"status; DROP TABLE items", "1bad", "a b"} {
+		preds := readScopeFilters(context.Background(), validEnt)
+		if clause, _ := renderReadScope(preds, unsafe, 1); clause != "(1 = 0)" {
+			t.Fatalf("unsafe qualifier %q rendered %q, want (1 = 0)", unsafe, clause)
+		}
+		preds[0].Field = unsafe
+		if clause, _ := renderReadScope(preds, "", 1); clause != "(1 = 0)" {
+			t.Fatalf("unsafe column %q rendered %q, want (1 = 0)", unsafe, clause)
+		}
+	}
+	twoInEnt := entity.Define("items", baseCfg)
+	twoInEnt.Config.Exposure = &entity.ExposureConfig{
+		Public: true,
+		ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{
+			{Field: "status", Op: "in", Values: []string{"published", "draft"}},
+			{Field: "status", Op: "in", Values: []string{"draft", "archived"}},
+		}},
+	}
+	twoInCh := NewCrudHandler(twoInEnt, db)
+	twoInClause, _ := renderReadScope(readScopeFilters(context.Background(), twoInEnt), "", 1)
+	if strings.Count(twoInClause, " IN (") != 2 {
+		t.Fatalf("two IN predicates on one column rendered %q, want 2 ANDed IN lists", twoInClause)
+	}
+	if ids := queryReadScopeIDs(t, db, twoInCh, "", 1); !slices.Equal(ids, []string{"r2"}) {
+		t.Fatalf("two IN intersection matched %v, want [r2]", ids)
+	}
 }
 
 func TestPropertyReadScopeSQLMatchesEvents(t *testing.T) {
 	db, rows := setupPropReadScopeDB(t)
+	checkReadScopeFailClosedProperties(t, db)
 	rng := rand.New(rand.NewPCG(20261219, 1))
 	for i := range 300 {
-		checkReadScopeParity(t, db, rows, genPredicates(rng), i%2 == 0)
+		qual := ""
+		startIdx := 1
+		if i%3 == 0 {
+			qual = "items"
+			startIdx = 3
+		}
+		checkReadScopeParity(t, db, rows, genPredicates(rng), i%2 == 0, qual, startIdx)
 	}
 }
 
 func FuzzReadScopeSQLMatchesEvents(f *testing.F) {
-	f.Add(uint64(1), uint64(2), true)
-	f.Add(uint64(42), uint64(99), false)
-	f.Add(uint64(20261219), uint64(7), true)
-	f.Fuzz(func(t *testing.T, s1, s2 uint64, camel bool) {
+	f.Add(uint64(1), uint64(2), true, false)
+	f.Add(uint64(42), uint64(99), false, true)
+	f.Add(uint64(20261219), uint64(7), true, true)
+	f.Fuzz(func(t *testing.T, s1, s2 uint64, camel, qualified bool) {
 		db, rows := setupPropReadScopeDB(t)
 		rng := rand.New(rand.NewPCG(s1, s2))
-		checkReadScopeParity(t, db, rows, genPredicates(rng), camel)
+		qual, startIdx := "", 1
+		if qualified {
+			qual, startIdx = "items", 2
+		}
+		checkReadScopeParity(t, db, rows, genPredicates(rng), camel, qual, startIdx)
 	})
 }
