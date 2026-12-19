@@ -90,7 +90,7 @@ func TestPartialInlineCSS_FramingDeltaAndExclusions(t *testing.T) {
 		t.Fatalf("HTML after UTF-16 slice corrupted: got %q", htmlPart[:min(60, len(htmlPart))])
 	}
 
-	// 3. Oversized X-Gofastr-Styles header is safely ignored.
+	// 3. Oversized X-Gofastr-Styles header (byte limit) is safely ignored.
 	req3 := httptest.NewRequest("GET", "/dest", nil)
 	req3.Header.Set("X-Gofastr-Navigate", "1")
 	req3.Header.Set("X-Gofastr-Markup", "2")
@@ -99,6 +99,59 @@ func TestPartialInlineCSS_FramingDeltaAndExclusions(t *testing.T) {
 	host.ServeHTTP(rec3, req3)
 	if got := rec3.Header().Get("X-Gofastr-CSS"); got != "" {
 		t.Fatalf("oversized X-Gofastr-Styles must be ignored, got X-Gofastr-CSS=%q", got)
+	}
+
+	// 4. Independent name-count limit: 512 tokens below byte limit accepted, 513 rejected.
+	req4 := httptest.NewRequest("GET", "/dest", nil)
+	req4.Header.Set("X-Gofastr-Navigate", "1")
+	req4.Header.Set("X-Gofastr-Markup", "2")
+	req4.Header.Set("X-Gofastr-Styles", strings.Repeat("a,", 512))
+	rec4 := httptest.NewRecorder()
+	host.ServeHTTP(rec4, req4)
+	if got := rec4.Header().Get("X-Gofastr-CSS"); got == "" {
+		t.Fatalf("512 tokens under byte limit must be accepted, got empty X-Gofastr-CSS")
+	}
+
+	req5 := httptest.NewRequest("GET", "/dest", nil)
+	req5.Header.Set("X-Gofastr-Navigate", "1")
+	req5.Header.Set("X-Gofastr-Markup", "2")
+	req5.Header.Set("X-Gofastr-Styles", strings.Repeat("a,", 513))
+	rec5 := httptest.NewRecorder()
+	host.ServeHTTP(rec5, req5)
+	if got := rec5.Header().Get("X-Gofastr-CSS"); got != "" {
+		t.Fatalf("513 tokens under byte limit must be rejected, got X-Gofastr-CSS=%q", got)
+	}
+}
+
+func TestStrictCompBundleRejectsUnknownOrRelativeURLSheets(t *testing.T) {
+	registry.IsolateForTest(t)
+	registry.RegisterStyle("strict-a", func(style.Theme) string { return `.sa { color: red; }` })
+	registry.RegisterStyle("strict-b", func(style.Theme) string { return `.sb { color: blue; }` })
+	registry.RegisterStyle("strict-rel", func(style.Theme) string { return `.sr { background: url(../icons/a.png); }` })
+
+	a := app.NewApp("StrictBundle")
+	a.RegisterScreen(app.NewScreen("/", &rawHTMLComp{html: `<p>ok</p>`}).WithTitle("Home"), nil)
+	host := New(a)
+
+	// All known, relative-URL-free -> 200.
+	recOK := httptest.NewRecorder()
+	host.ServeHTTP(recOK, httptest.NewRequest("GET", "/__gofastr/comp-bundle.css?names=strict-a,strict-b&strict=1", nil))
+	if recOK.Code != http.StatusOK || !strings.Contains(recOK.Body.String(), ".sa") || !strings.Contains(recOK.Body.String(), ".sb") {
+		t.Fatalf("strict=1 with known clean sheets = %d %q, want 200 with both sheets", recOK.Code, recOK.Body.String())
+	}
+
+	// Partial unknown name -> 404 under strict=1 so client falls back to per-sheet links.
+	recUnknown := httptest.NewRecorder()
+	host.ServeHTTP(recUnknown, httptest.NewRequest("GET", "/__gofastr/comp-bundle.css?names=strict-a,missing-in-build&strict=1", nil))
+	if recUnknown.Code != http.StatusNotFound {
+		t.Fatalf("strict=1 with unknown name = %d, want 404", recUnknown.Code)
+	}
+
+	// Relative URL sheet -> 404 under strict=1 so client loads individual /__gofastr/comp/<name>.css.
+	recRel := httptest.NewRecorder()
+	host.ServeHTTP(recRel, httptest.NewRequest("GET", "/__gofastr/comp-bundle.css?names=strict-a,strict-rel&strict=1", nil))
+	if recRel.Code != http.StatusNotFound {
+		t.Fatalf("strict=1 with relative-URL sheet = %d, want 404", recRel.Code)
 	}
 }
 

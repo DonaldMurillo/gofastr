@@ -578,16 +578,23 @@
       // must not send the wait back to the module forever.
       if (document.querySelector('[data-cui-bundle-href]')) await new Promise((r) => { this.loadModule('fullbundle').then(r, r); setTimeout(r, 3000); });
       this.scanAndLoadCSS(root, names);
-      const links = new Set();
-      for (const name of names) {
-        const link = this._sheetLinks.get(name) || document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]') || document.querySelector('link[data-cui-bundle]');
-        if (link && !link.sheet && !this._sheetDone.has(link)) links.add(link);
+      const end = Date.now() + 3000;
+      for (;;) {
+        const links = new Set(), bundles = [...document.querySelectorAll('link[data-cui-bundle]')];
+        for (const name of names) {
+          const link = this._sheetLinks.get(name) ||
+            document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]') ||
+            bundles.find((b) => b.dataset.cuiBundle.split(',').includes(name));
+          if (link && !link.sheet && !this._sheetDone.has(link)) links.add(link);
+        }
+        const rem = end - Date.now();
+        if (!links.size || rem <= 0) return;
+        await Promise.all([...links].map((l) => new Promise((r) => {
+          l.addEventListener('load', r);
+          l.addEventListener('error', r);
+          setTimeout(r, rem);
+        }).then(() => this._sheetDone.add(l))));
       }
-      return Promise.all([...links].map((l) => new Promise((r) => {
-        l.addEventListener('load', r);
-        l.addEventListener('error', r);
-        setTimeout(r, 3000);
-      }).then(() => this._sheetDone.add(l))));
     },
     // A navigation awaits this before it swaps: the incoming markup (an
     // HTML string, parsed inert by DOMParser, or a parsed node) starts

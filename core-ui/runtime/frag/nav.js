@@ -1479,10 +1479,11 @@
       b.sort();
       const l = document.createElement('link');
       l.rel = 'stylesheet';
-      l.href = '/__gofastr/comp-bundle.css?names=' + b.join(',') + q;
+      l.href = '/__gofastr/comp-bundle.css?names=' + b.join(',') + '&strict=1' + q;
       l.setAttribute('data-cui-bundle', b.join(','));
       for (const n of b) this._pendingLinks.add(n), this._sheetLinks.set(n, l);
       l.onerror = () => {
+        if (!l.parentNode) return;
         l.remove();
         for (const n of b) {
           if (this._sheetLinks.get(n) === l) this._sheetLinks.delete(n);

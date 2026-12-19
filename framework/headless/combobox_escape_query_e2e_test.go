@@ -35,3 +35,32 @@ func TestComboboxClearStaysClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestComboboxRetainedDismissedStaysClosedOnRescan(t *testing.T) {
+	server := startBehaviorServer(t, string(Combobox(ComboboxProps{
+		ID: "retained", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Juniper"}, {Label: "Maple"}},
+	}, nil)))
+	ctx := behaviorPage(t, server)
+	if !pollTrue(ctx, comboboxLoaded) {
+		t.Fatal("combobox module did not load")
+	}
+	var ok bool
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`retained`)),
+		chromedp.SendKeys(chromedp.ID(`retained`), "jun"),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const input = document.getElementById('retained');
+			// Single Escape dismisses the popup while keeping the typed value.
+			input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+			window.replayed = 0;
+			input.addEventListener('input', () => window.replayed++);
+			window.__gofastr._moduleScanners['headless-combobox'](document);
+		})()`),
+		chromedptest.EvalInto(`document.getElementById('retained').value === 'jun' && document.getElementById('retained').getAttribute('aria-expanded') === 'false' && document.getElementById('retained-listbox').hidden && window.replayed === 0`, &ok),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatal("rescanning a retained, dismissed static combobox with non-empty text reopened it or replayed input")
+	}
+}

@@ -10,23 +10,18 @@
 // are the kernel's data-cui-rpc contract, not reimplemented here.
 (function () {
   'use strict';
-  const NAME = 'headless-combobox';
-  const NS = window.__gofastr ||= {};
+  const NAME = 'headless-combobox', NS = window.__gofastr ||= {};
   NS.loadedModules ||= {};
   if (Object.hasOwn(NS.loadedModules, NAME)) return;
   NS.loadedModules[NAME] = true;
 
-  const doc = document;
-  const INPUT = '[data-hui-combobox-input]';
   const LIST = '[data-hui-combobox-listbox]';
-  const STATUS = '[data-hui-combobox-status]';
-  const EMPTY = '[data-hui-combobox-empty]';
-  const dismissed = new WeakSet();
-  const closest = (t, sel) => t?.closest?.(sel);
-  const eventInput = e => closest(e.target, INPUT);
-  const partOf = (lb, sel) => lb.closest('[data-hui-combobox]')?.querySelector(sel);
-  const inputOf = lb => partOf(lb, INPUT);
-  const lbOf = input => input && doc.getElementById(input.getAttribute('aria-controls'));
+  const doc = document, INPUT = '[data-hui-combobox-input]', STATUS = '[data-hui-combobox-status]', EMPTY = '[data-hui-combobox-empty]', dismissed = new WeakSet();
+  const closest = (t, sel) => t?.closest?.(sel),
+    eventInput = e => closest(e.target, INPUT),
+    partOf = (lb, sel) => lb.closest('[data-hui-combobox]')?.querySelector(sel),
+    inputOf = lb => partOf(lb, INPUT),
+    lbOf = input => input && doc.getElementById(input.getAttribute('aria-controls'));
 
   function clearActive(lb) {
     for (const o of lb.querySelectorAll('[role="option"].is-active')) o.classList.remove('is-active');
@@ -40,8 +35,7 @@
   }
 
   function announce(lb) {
-    const status = partOf(lb, STATUS);
-    const fmt = lb.dataset.huiComboboxCount;
+    const status = partOf(lb, STATUS), fmt = lb.dataset.huiComboboxCount;
     if (!status || !fmt) return;
     const n = options(lb).length;
     status.textContent = n ? fmt.replaceAll('{{n}}', () => NS.formatNumber(n)) : status.dataset.huiComboboxNoResults || '';
@@ -65,13 +59,8 @@
     }
   }
 
-  function showing(lb) {
-    return lb && (!lb.hidden || partOf(lb, EMPTY)?.hidden === false);
-  }
-
-  function syncPanel(input, lb) {
-    setPanel(input, lb, lb.querySelector('[role="option"]:not([hidden])') ? 1 : input.value.trim() ? 2 : 0);
-  }
+  const showing = lb => lb && (!lb.hidden || partOf(lb, EMPTY)?.hidden === false);
+  const syncPanel = (input, lb) => setPanel(input, lb, lb.querySelector('[role="option"]:not([hidden])') ? 1 : input.value.trim() ? 2 : 0);
 
   // sameOriginDest for the pre-boot pick path: a javascript: or data:
   // URL resolves to the opaque "null" origin and is refused.
@@ -81,9 +70,7 @@
   }
 
   // A picker's hidden value input, or null for a search combobox.
-  function pickValueOf(input) {
-    return input.closest('[data-hui-combobox-pick]')?.querySelector('[data-hui-combobox-value]');
-  }
+  const pickValueOf = input => input.closest('[data-hui-combobox-pick]')?.querySelector('[data-hui-combobox-value]');
 
   // The label a picker last committed: what the input showed when the
   // page drew it, then each pick. Typing that is not a pick goes back
@@ -100,34 +87,26 @@
     hidden.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  function pickOption(input, lb, opt, navigationClaimed) {
+  function pickOption(input, lb, opt, nav) {
     const hidden = pickValueOf(input), text = opt.textContent.trim();
     setPanel(input, lb, 0);
     if (hidden) return setPicked(input, hidden, opt.dataset.value || '', opt.dataset.label || text);
     input.value = opt.dataset.value || text;
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    if (navigationClaimed) return;
+    if (nav) return;
     // A picked option's destination rides data-cui-push-state (or the
     // anchor's own href): a same-origin pick navigates through the SPA
     // navigator, closing any enclosing widget first so the navigation
     // is not behind a backdrop.
-    const dest = opt.getAttribute('data-cui-push-state') ||
-      (opt.tagName === 'A' ? opt.getAttribute('href') : null);
+    const dest = opt.getAttribute('data-cui-push-state') || (opt.tagName === 'A' && opt.getAttribute('href'));
     if (dest && (NS._originOK?.(dest) ?? sameOriginDest(dest))) {
-      const widget = opt.closest('[data-cui-widget]');
-      if (widget && NS.closeWidget) {
-        try { NS.closeWidget(widget.getAttribute('data-cui-widget')); } catch {}
-      }
-      if (NS.navigate) NS.navigate(dest);
-      else location.href = dest;
+      const w = opt.closest('[data-cui-widget]');
+      if (w) try { NS.closeWidget?.(w.getAttribute('data-cui-widget')); } catch {}
+      NS.navigate ? NS.navigate(dest) : (location.href = dest);
     }
   }
 
-  function options(lb) {
-    return [...lb.querySelectorAll(
-      '[role="option"]:not([aria-disabled="true"]):not([hidden])'
-    )];
-  }
+  const options = lb => [...lb.querySelectorAll('[role="option"]:not([aria-disabled="true"]):not([hidden])')];
 
   // Escape on an open popup listbox belongs to the listbox alone. The
   // modal, intercept overlay and disclosure around a combobox each
@@ -155,10 +134,7 @@
     if (!input || e.isComposing || e.keyCode === 229) return;
     const lb = lbOf(input);
     if (!lb) return;
-    const opts = options(lb);
-    const activeId = input.getAttribute('aria-activedescendant');
-    const activeIdx = opts.findIndex((o) => o.id === activeId);
-    const isOpen = !lb.hidden;
+    const opts = options(lb), activeIdx = opts.findIndex((o) => o.id === input.getAttribute('aria-activedescendant')), isOpen = !lb.hidden;
 
     switch (e.key) {
       case 'ArrowDown':
@@ -172,20 +148,17 @@
         return;
       }
       case 'Home':
-      case 'End': {
+      case 'End':
         if (!isOpen || !opts.length) return;
         e.preventDefault();
         highlight(lb, e.key === 'Home' ? opts[0] : opts[opts.length - 1]);
         return;
-      }
-      case 'Enter': {
+      case 'Enter':
         if (e.defaultPrevented) return;
         e.preventDefault();
-        if (!isOpen || activeIdx < 0) return;
-        pickOption(input, lb, opts[activeIdx]);
+        if (isOpen && activeIdx >= 0) pickOption(input, lb, opts[activeIdx]);
         return;
-      }
-      case 'Escape': {
+      case 'Escape':
         // An open list was closed by the capture listener above.
         if (input.value) {
           e.preventDefault();
@@ -194,19 +167,14 @@
           setPanel(input, lb, 0);
         }
         return;
-      }
-      case 'Tab': {
+      case 'Tab':
         setPanel(input, lb, 0);
         return;
-      }
     }
   });
 
   doc.addEventListener('mousedown', (e) => {
-    const opt = closest(e.target, '[role="option"]');
-    if (opt?.closest(LIST) || closest(e.target, EMPTY)) {
-      e.preventDefault();
-    }
+    if (closest(e.target, '[role="option"]')?.closest(LIST) || closest(e.target, EMPTY)) e.preventDefault();
   });
 
   // Click-to-pick, delegated so island-swapped options are covered.
@@ -317,7 +285,7 @@
     for (const lb of list) {
       const input = inputOf(lb);
       if (lb.hasAttribute('data-hui-combobox-static')) {
-        if (input?.value.trim()) { input.dispatchEvent(new Event('input', { bubbles: true })); continue; }
+        if (!watched.has(lb) && watched.add(lb) && input && !dismissed.has(input) && doc.activeElement === input && input.value.trim()) { input.dispatchEvent(new Event('input', { bubbles: true })); continue; }
         announce(lb);
       } else { watchIsland(lb); if (options(lb).length) announce(lb); }
       if (input && !dismissed.has(input) && doc.activeElement === input && (lb.querySelector('[role="option"]') || (input.hasAttribute('data-hui-combobox-inline') && lb.firstChild))) setPanel(input, lb, 1);
