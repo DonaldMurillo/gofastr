@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http"
 	"slices"
@@ -255,7 +256,7 @@ func scopeFloatText(ft schema.FieldType, x float64) (string, bool) {
 	if ft == schema.Bool {
 		return strconv.FormatBool(x != 0), true
 	}
-	if ft == schema.Int {
+	if ft == schema.Int && math.Abs(x) < 1<<53 {
 		if r := new(big.Rat).SetFloat64(x); r != nil && r.IsInt() {
 			return r.Num().String(), true
 		}

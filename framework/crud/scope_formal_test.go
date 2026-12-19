@@ -458,6 +458,80 @@ func TestExhaustiveScopeGatePostures(t *testing.T) {
 	if checked != wantStates {
 		t.Fatalf("checked %d states, want %d", checked, wantStates)
 	}
+	checkAllAccessControlShapes(t, db, pol)
+}
+
+func checkAllAccessControlShapes(t *testing.T, db *sql.DB, pol formalPolicies) {
+	t.Helper()
+	readVals := []string{"", entity.Anyone, "things:read"}
+	createVals := []string{"", entity.Anyone, "things:create"}
+	updateVals := []string{"", entity.Anyone, "things:update"}
+	deleteVals := []string{"", entity.Anyone, "things:delete"}
+	roles := []formalRoleMode{
+		formalRoleNone, formalRoleReadOnly, formalRoleCreateOnly,
+		formalRoleUpdateOnly, formalRoleDeleteOnly, formalRoleWildcard,
+	}
+	decs := []formalDeciderMode{formalDeciderNil, formalDeciderAllow, formalDeciderDeny, formalDeciderAbstain}
+	elevs := []formalElevMode{formalElevNone, formalElevThis, formalElevOther, formalElevReplacedAway}
+	ops := []crudOp{opRead, opCreate, opUpdate, opDelete}
+
+	checked := 0
+	for _, rPerm := range readVals {
+		for _, cPerm := range createVals {
+			for _, uPerm := range updateVals {
+				for _, dPerm := range deleteVals {
+					ac := entity.AccessControl{Read: rPerm, Create: cPerm, Update: uPerm, Delete: dPerm}
+					checked += checkOneAccessShape(t, db, pol, ac, roles, decs, elevs, ops)
+				}
+			}
+		}
+	}
+	const wantAccessStates = 81 * 6 * 4 * 4 * 4
+	if checked != wantAccessStates {
+		t.Fatalf("checked %d access control states, want %d", checked, wantAccessStates)
+	}
+}
+
+func checkOneAccessShape(
+	t *testing.T, db *sql.DB, pol formalPolicies, ac entity.AccessControl,
+	roles []formalRoleMode, decs []formalDeciderMode, elevs []formalElevMode, ops []crudOp,
+) int {
+	t.Helper()
+	cfg := entity.EntityConfig{
+		Fields:   []schema.Field{{Name: "title", Type: schema.String}},
+		Scope:    &entity.ScopeConfig{},
+		Exposure: &entity.ExposureConfig{CRUD: new(true), Public: true, Access: ac},
+	}.WithTimestamps(false)
+	ent := entity.Define("things", cfg)
+	ent.SetDB(db)
+	ch := NewCrudHandler(ent, db)
+	n := 0
+	for _, role := range roles {
+		for _, dec := range decs {
+			for _, elev := range elevs {
+				cp := scopeCallerPosture{hasUser: true, role: role, decider: dec, elev: elev}
+				n += checkAccessOps(t, ch, ac, cp, cp.context(pol), ops)
+			}
+		}
+	}
+	return n
+}
+
+func checkAccessOps(t *testing.T, ch *CrudHandler, ac entity.AccessControl, cp scopeCallerPosture, ctx context.Context, ops []crudOp) int {
+	t.Helper()
+	for _, op := range ops {
+		want := expectedPermOutcome(ac, cp, op)
+		got := ch.scopeGate(ctx, op, "rec-1")
+		var gotOut expectedOutcome
+		if got != nil {
+			gotOut = expectedOutcome{got.status, got.reason}
+		}
+		if gotOut != want {
+			t.Fatalf("access(%+v, role=%d, dec=%d, elev=%d, op=%d) = %+v, want %+v",
+				ac, cp.role, cp.decider, cp.elev, op, gotOut, want)
+		}
+	}
+	return len(ops)
 }
 
 type crossOwnerState struct {
@@ -574,6 +648,17 @@ func checkCrossOwnerState(t *testing.T, db *sql.DB, s crossOwnerState, pol forma
 	checkOwnerBuilderArgs(t, "ApplyOwnerScopeDelete", s, args, wantWriteBound)
 
 	checkEagerOwnerFilter(t, ctx, ent, s, wantGranted)
+	checkEventReadableCrossOwner(t, ch, ctx, s, wantGranted)
+}
+
+func checkEventReadableCrossOwner(t *testing.T, ch *CrudHandler, ctx context.Context, s crossOwnerState, wantGranted bool) {
+	t.Helper()
+	evCtx := handler.SetUser(ctx, map[string]any{"id": "u1"})
+	foreign := map[string]any{eventKeyOwnerID: "u2", eventKeyRecord: map[string]any{"id": "rec-1"}}
+	want := (!s.ownerField || s.hasOwner) && (!s.ownerField || s.allowCrossOwner || wantGranted)
+	if got := ch.eventReadable(evCtx, foreign); got != want {
+		t.Fatalf("eventReadable(%+v) = %v, want %v", s, got, want)
+	}
 }
 
 func checkEagerOwnerFilter(t *testing.T, ctx context.Context, ent *entity.Entity, s crossOwnerState, wantGranted bool) {

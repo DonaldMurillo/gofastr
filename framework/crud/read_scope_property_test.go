@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -173,7 +174,7 @@ func queryReadScopeIDs(t *testing.T, db *sql.DB, ch *CrudHandler, qualifier stri
 		}
 		sqlText, queryArgs = qb.Build()
 	}
-	return scanIDs(t, db, sqlText, queryArgs)
+	return collectQueryIDs(t, db, sqlText, queryArgs)
 }
 
 func rebindSQLite(clause string, startIdx int) string {
@@ -198,26 +199,25 @@ func itoa(n int) string {
 	return string(b[i:])
 }
 
-func scanIDs(t *testing.T, db *sql.DB, sqlText string, args []any) []string {
+func collectQueryIDs(t *testing.T, db *sql.DB, sqlText string, args []any) []string {
 	t.Helper()
-	res, err := db.Query(sqlText, args...)
+	rows, err := db.Query(sqlText, args...)
 	if err != nil {
 		t.Fatalf("query %q args=%v: %v", sqlText, args, err)
 	}
-	defer res.Close()
-	var ids []string
-	for res.Next() {
+	defer rows.Close()
+	seen := map[string]bool{}
+	for rows.Next() {
 		var id string
-		if err := res.Scan(&id); err != nil {
-			t.Fatal(err)
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			t.Fatal(scanErr)
 		}
-		ids = append(ids, id)
+		seen[id] = true
 	}
-	if err := res.Err(); err != nil {
-		t.Fatal(err)
+	if rowsErr := rows.Err(); rowsErr != nil {
+		t.Fatal(rowsErr)
 	}
-	slices.Sort(ids)
-	return ids
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func roundTripJSONMap(t *testing.T, m map[string]any, useNumber bool) map[string]any {
@@ -291,6 +291,38 @@ func checkReadScopeFailClosedProperties(t *testing.T, db *sql.DB) {
 	}
 	checkReadScopeBadPreds(t, db, baseCfg)
 	checkReadScopeUnsafeAndTwoIn(t, db, baseCfg)
+	checkReadScopeNumericCoercions(t, db)
+}
+
+func checkReadScopeNumericCoercions(t *testing.T, db *sql.DB) {
+	t.Helper()
+	bigIntEnt := entity.Define("items", entity.EntityConfig{
+		Fields: propReadScopeFields(),
+		Exposure: &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "rank_score", Op: "eq", Value: "9007199254740993"}}},
+		},
+	}.WithTimestamps(false))
+	ch := NewCrudHandler(bigIntEnt, db)
+	if !ch.readScopeAllowsRecord(map[string]any{"rank_score": json.Number("9007199254740993")}) {
+		t.Fatal("json.Number exact int64 > 2^53 must match eq predicate")
+	}
+	if ch.readScopeAllowsRecord(map[string]any{"rank_score": float64(9007199254740992)}) {
+		t.Fatal("lossy float64 >= 2^53 must not match neighbor int64")
+	}
+	boolEnt := entity.Define("items", entity.EntityConfig{
+		Fields: propReadScopeFields(),
+		Exposure: &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "is_private", Op: "eq", Value: "true"}}},
+		},
+	}.WithTimestamps(false))
+	bch := NewCrudHandler(boolEnt, db)
+	for _, truthy := range []any{int64(1), float64(1), json.Number("1")} {
+		if !bch.readScopeAllowsRecord(map[string]any{"is_private": truthy}) {
+			t.Fatalf("truthy bool value %T(%v) rejected by eq true", truthy, truthy)
+		}
+	}
 }
 
 func checkReadScopeBadPreds(t *testing.T, db *sql.DB, baseCfg entity.EntityConfig) {
