@@ -260,6 +260,14 @@ invariants:
     rule: The plain-form submit bridge refuses a cross-origin response URL instead of passing it to location.assign.
     enforced_by:
       - test: core-ui/runtime.TestPlainFormRefusesCrossOriginAssign
+  - id: adopted-css-is-single-sink
+    rule: "Constructable Stylesheet adoption (new CSSStyleSheet, replaceSync, adoptedStyleSheets) is confined to _adoptPartialCSS in core-ui/runtime/frag/nav.js and slices strictly by the server-framed X-Gofastr-CSS UTF-16 prefix length before HTML parsing; no shipped JS reads DOM-carried data-cui-css, and unsupported browsers fall back to a single /__gofastr/comp-bundle.css link ahead of #cui-app-css."
+    enforced_by:
+      - test: core-ui/check.TestLintAdoptedStylesSinks_RepoIsClean
+      - test: framework/uihost.TestPartialInlineCSS_BrowserStrictCSPZeroRequestsAndCascade
+      - test: framework/uihost.TestPartialInlineCSS_PlainNavSlicesCSSPrefix
+      - test: framework/uihost.TestPartialInlineCSS_HTMLInjectionCannotForgeAdoptedCSS
+      - test: framework/uihost.TestPartialInlineCSS_FallbackToSingleBundleLink
 decisions:
   - id: anchored-popover-placement-stays-in-script
     date: 2026-11-28

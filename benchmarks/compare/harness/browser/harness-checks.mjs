@@ -169,3 +169,44 @@ export function selectReportStacks(meta, allowedStacks, hasArtifacts) {
   }
   return allowed.filter((s) => hasArtifacts(s));
 }
+
+export function isIgnorableBenchmarkUrl(url) {
+  const u = String(url || "");
+  if (!u) return true;
+  if (u.startsWith("data:") || u.startsWith("blob:")) return true;
+  return u.includes("/__bench/") || u.includes("/api/bench/") || u.includes("/__gofastr/sse");
+}
+
+export function classifyNavRequestPhase(req, paintedMs, behavioursMs) {
+  const start = Number(req?.start_ms);
+  const end = Number(req?.end_ms);
+  const painted = Number.isFinite(paintedMs) ? paintedMs : Infinity;
+  const behaviours = Number.isFinite(behavioursMs) ? Math.max(painted, behavioursMs) : painted;
+  if (Number.isFinite(start) && start <= painted && (!Number.isFinite(end) || end <= painted + 5)) {
+    return "before_paint";
+  }
+  if (Number.isFinite(start) && start <= behaviours) {
+    return "before_behaviours";
+  }
+  return "after_behaviours";
+}
+
+export function summarizeStepRequests(requestLog, paintedMs, behavioursMs) {
+  const out = {
+    before_paint_reqs: 0,
+    before_behaviours_reqs: 0,
+    after_behaviours_reqs: 0,
+    html_reqs: 0,
+    css_reqs: 0,
+    js_reqs: 0,
+    other_reqs: 0,
+  };
+  for (const r of requestLog || []) {
+    const phase = classifyNavRequestPhase(r, paintedMs, behavioursMs);
+    r.phase = phase;
+    out[`${phase}_reqs`] += 1;
+    const kind = r.kind === "html" || r.kind === "css" || r.kind === "js" ? r.kind : "other";
+    out[`${kind}_reqs`] += 1;
+  }
+  return out;
+}
