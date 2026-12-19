@@ -256,3 +256,49 @@ func TestMailboxUnansweredCheckHoldsWhatItReviewed(t *testing.T) {
 		t.Fatalf("drain after the answered check = %s, want the patch released", got)
 	}
 }
+
+// outageConn is a stream on a replica whose join budget is spent, so a
+// budgeted check runs no join, and whose first join fails, as a database
+// outage does; every later explicit check's join answers.
+type outageConn struct {
+	mu     sync.Mutex
+	joins  int // explicit checks whose joins ran
+	budget int // budgeted checks, each put off without a join
+}
+
+func (c *outageConn) Recheck(_ context.Context, _ []string, tick bool) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if tick {
+		c.budget++
+		return false
+	}
+	c.joins++
+	return c.joins > 1
+}
+
+func (*outageConn) Close() {}
+
+func (*outageConn) AdmittedAs(context.Context) bool { return true }
+
+func (c *outageConn) counts() (joins, budget int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.joins, c.budget
+}
+
+// A CheckEachChange bump whose check got no answer stays held, and the
+// retry, with the join budget spent, still runs its join outside the
+// budget and releases the bump once that join answers.
+func TestUnansweredCheckRetriesOutsideASpentBudget(t *testing.T) {
+	m := NewManager()
+	m.recheckEvery, m.recheckSoon = time.Hour, 50*time.Millisecond
+	conn := &outageConn{}
+	log, mb := serveJoined(t, m, conn)
+	mb.Bump(liveseam.Bump{Addr: "a", Gen: 1, Commit: "c1", Prev: "1", Rev: "2", Patch: []byte(`{"secret":1}`), Check: true})
+	waitFor(t, 2*time.Second, "the retried join", func() bool { joins, _ := conn.counts(); return joins >= 2 })
+	waitFor(t, 2*time.Second, "the held patch after the join answered", func() bool { return log.Has(`"secret"`) })
+	if _, budget := conn.counts(); budget != 0 {
+		t.Fatalf("the retry of an explicit check went through the spent budget %d times", budget)
+	}
+}
