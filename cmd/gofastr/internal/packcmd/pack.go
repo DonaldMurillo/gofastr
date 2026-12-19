@@ -322,8 +322,6 @@ func indicesToList(indices []framework.Index) []any {
 	return idx
 }
 
-// packedFields is e's fields as maps, less the hidden owner column the
-// owner_field injects on decode.
 func packedFields(e framework.EntityDeclaration) []any {
 	fields := make([]any, 0, len(e.Fields))
 	for _, f := range e.Fields {
