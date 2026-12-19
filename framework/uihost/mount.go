@@ -19,7 +19,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	corestatic "github.com/DonaldMurillo/gofastr/core/static"
 	"github.com/DonaldMurillo/gofastr/framework/access"
@@ -465,8 +467,8 @@ func (ds *UIHost) RenderStaticPageResult(ctx context.Context, path string) (stri
 	if status := pageStatus(res, recorded()); status != 0 && status != http.StatusOK {
 		return "", nil, &StatusPageError{Path: path, Status: status}
 	}
-	res.HTML = appendDictateTemplate(ctx, res.HTML)
 	page := ds.injectChromeModeFor(withRenderAlt(ctx, res), string(res.HTML), path, "", "", false, res.Component)
+	page = injectDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), page)
 	return injectHeadData(ctx, page), res.FillFailures, nil
 }
 
@@ -489,5 +491,17 @@ func (ds *UIHost) RenderStaticNotFoundPage(ctx context.Context, path string) (st
 		return "", false
 	}
 	page := ds.injectChromeModeFor(ctx, string(res.HTML), path, "", "", false, res.Component)
+	page = injectDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), page)
 	return injectHeadData(ctx, page), true
+}
+
+func injectDictateTemplate(ctx context.Context, page string) string {
+	if !strings.Contains(page, "data-cui-dictate") {
+		return page
+	}
+	tpl := string(preset.DictateButtonTemplateHTML(ctx))
+	if tpl == "" {
+		return page
+	}
+	return replaceChromeMarker(page, "</body>", tpl+"</body>", "dictate button template")
 }

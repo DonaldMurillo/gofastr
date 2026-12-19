@@ -253,7 +253,7 @@ func serveComputeFSAsset(w http.ResponseWriter, r *http.Request, name, filePath 
 }
 
 func validComputeFSPath(p string) bool {
-	if p == "" || strings.HasSuffix(p, "/") {
+	if p == "" || strings.HasSuffix(p, "/") || stdpath.Clean("/"+p) != "/"+p {
 		return false
 	}
 	for i := range len(p) {

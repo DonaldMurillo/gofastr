@@ -258,10 +258,11 @@ func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx
 		setSessionCookieWith(w, r, sess.Token, ds.trustedFor(r))
 	}
 
-	widgets, toastSheets := widgetSSRHTMLCtx(render.WithIDScopeFrom(ctx, context.Background()), r)
-	confirmTpl := string(preset.ConfirmTemplateHTML(r.Context()))
+	tplCtx := render.WithIDScopeFrom(ctx, context.Background())
+	widgets, toastSheets := widgetSSRHTMLCtx(tplCtx, r)
+	confirmTpl := string(preset.ConfirmTemplateHTML(tplCtx))
 	if strings.Contains(page, "data-cui-dictate") || strings.Contains(widgets, "data-cui-dictate") {
-		confirmTpl += string(preset.DictateButtonTemplateHTML(r.Context()))
+		confirmTpl += string(preset.DictateButtonTemplateHTML(tplCtx))
 	}
 	inline := &inlineHead{
 		allow:      func(styles, scripts []string) bool { return allowInlineHashes(w.Header(), styles, scripts) },

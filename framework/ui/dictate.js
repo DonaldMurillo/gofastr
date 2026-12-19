@@ -16,7 +16,8 @@
   const cfgOf = () => {
     try {
       const el = document.getElementById('gofastr-dictate');
-      return el ? JSON.parse(el.textContent || '{}') : {};
+      const parsed = el ? JSON.parse(el.textContent || '{}') : null;
+      return parsed && typeof parsed === 'object' ? parsed : {};
     } catch (_) { return {}; }
   };
   const clearStatus = () => {
@@ -72,17 +73,22 @@
     return say('mic_error', 'Microphone error: {{error}}', { error: (err && err.message) || name || 'unavailable' });
   };
 
+  const isLocked = (field) => !!(field.disabled || field.readOnly || (field.matches && field.matches(':disabled')));
+
   const findTrigger = (field, scope) => {
-    const id = field.id;
-    if (id) {
-      for (const b of document.querySelectorAll('[data-cui-dictate-trigger]')) {
-        if (b.getAttribute('data-cui-dictate-trigger') === id) return b;
-      }
-    }
     const next = field.nextElementSibling;
     if (next && next.hasAttribute('data-cui-dictate-auto')) {
-      next.disabled = !!(field.disabled || field.readOnly);
+      next.disabled = isLocked(field);
       return next;
+    }
+    const id = field.id;
+    if (id) {
+      const roots = scope && scope !== document && scope.querySelectorAll ? [scope, document] : [document];
+      for (const root of roots) {
+        for (const b of root.querySelectorAll('[data-cui-dictate-trigger]')) {
+          if (!b.hasAttribute('data-cui-dictate-auto') && b.getAttribute('data-cui-dictate-trigger') === id) return b;
+        }
+      }
     }
     const loc = scope && scope.querySelectorAll ? scope.querySelectorAll('template[data-cui-dictate-button]') : [];
     const all = loc.length ? loc : document.querySelectorAll('template[data-cui-dictate-button]');
@@ -100,7 +106,7 @@
       btn.setAttribute('data-cui-dictate-trigger', id);
       btn.setAttribute('aria-controls', id);
     }
-    btn.disabled = !!(field.disabled || field.readOnly);
+    btn.disabled = isLocked(field);
     field.insertAdjacentElement('afterend', btn);
     if (typeof NS.loadComponentCSS === 'function') {
       for (const el of [btn, ...btn.querySelectorAll('[data-cui-comp]')]) {
@@ -151,7 +157,9 @@
     setState(field, btn, 'idle', false, false);
 
     btn.addEventListener('click', async () => {
-      if (state.busy || field.disabled || field.readOnly || !field.isConnected) return;
+      const locked = isLocked(field);
+      if (locked && state.rec) { abortEntry(entry); return; }
+      if (state.busy || locked || !field.isConnected) return;
       const ep = navEpoch;
       const gen = state.rec ? state.gen : ++state.gen;
       const current = () => ep === navEpoch && gen === state.gen;
@@ -226,6 +234,7 @@
           },
         });
         if (stale()) return;
+        if (isLocked(field)) { setState(field, btn, 'idle', false, false); return; }
         const text = (typeof res === 'string' ? res : (res && typeof res.text === 'string' ? res.text : '')).trim();
         setState(field, btn, 'idle', false, false);
         if (text) {
@@ -239,7 +248,11 @@
         setState(field, btn, 'error', false, false);
         announce(say('failed', 'Transcription failed: {{error}}', { error: (err && err.message) || 'model failed to load' }));
       } finally {
-        if (current()) { drop(entry); state.busy = false; }
+        if (current()) {
+          drop(entry);
+          state.busy = false;
+          if (!field.isConnected) setState(field, btn, 'idle', false, false);
+        }
       }
     }, { signal: ctrl.signal });
   };

@@ -6,7 +6,8 @@
   const manifest = (() => {
     try {
       const el = document.getElementById('gofastr-compute-assets');
-      return el ? JSON.parse(el.textContent || '{}') : {};
+      const parsed = el ? JSON.parse(el.textContent || '{}') : null;
+      return parsed && typeof parsed === 'object' ? parsed : {};
     } catch (_) {
       return {};
     }
