@@ -2,6 +2,7 @@ package livehub
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -423,9 +424,9 @@ func TestTickBudgetTablesAreBounded(t *testing.T) {
 	}
 }
 
-// A recheck runs no join once its context ends, and the memberships it
-// did not reach count as denied: the first join ends the context, the
-// rest never run, and every address is cleared.
+// A recheck runs no join once its context ends, and the memberships it did
+// not reach stay as they were: the first join ends the context, the rest
+// never run, nothing is cleared, and Recheck asks for a retry.
 func TestRecheckStopsOnceItsContextEnds(t *testing.T) {
 	h := newTestHub(newMemStore())
 	var calls atomic.Int32
@@ -441,13 +442,89 @@ func TestRecheckStopsOnceItsContextEnds(t *testing.T) {
 	rctx, stop := context.WithCancel(ctx)
 	defer stop()
 	cancel = stop
-	if !s.Recheck(rctx, nil, false) {
-		t.Fatal("an explicit recheck was put off")
+	if s.Recheck(rctx, nil, false) {
+		t.Fatal("a recheck its deadline cut short did not ask for a retry")
 	}
 	if got := calls.Load() - MaxJoin; got != 1 {
 		t.Fatalf("the recheck ran %d joins after its context ended, want only the one that ended it", got-1)
 	}
-	if got := mb.takeClears(); len(got) != MaxJoin {
-		t.Fatalf("the recheck cleared %d addresses, want all %d it did not finish", len(got), MaxJoin)
+	if got := mb.takeClears(); len(got) != 0 {
+		t.Fatalf("the recheck cleared %v, which it never answered", got)
+	}
+	if !s.Recheck(ctx, nil, false) {
+		t.Fatal("the retry was put off")
+	}
+	if got := mb.takeClears(); len(got) != 0 {
+		t.Fatalf("the retry cleared %v, which its joins admit", got)
+	}
+}
+
+// A join that fails with an error other than gone leaves the membership
+// as it was and asks for a retry, so the page goes stale, not empty; a
+// gone answer or a deny on the retry still clears.
+func TestRecheckKeepsMembershipWhenAJoinFails(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var answer atomic.Value
+	answer.Store("member")
+	c := testChannel(h, "project/{id}", func(_ context.Context, p map[string]string) (string, error) {
+		switch a := answer.Load().(string); {
+		case p["id"] != "1":
+			return "member", nil
+		case a == "down":
+			return "", errors.New("database is down")
+		case a == "gone":
+			return "", errGone
+		default:
+			return a, nil
+		}
+	})
+	h.AddSource(c, "issues", map[string]string{"project_id": "id"})
+	s, mb, _ := admit(t, h, asUser("u1"), "project/1", "project/2")
+	answer.Store("down")
+	if s.Recheck(asUser("u1"), nil, false) {
+		t.Fatal("a recheck whose join failed did not ask for a retry")
+	}
+	if got := mb.takeClears(); len(got) != 0 {
+		t.Fatalf("a failed join cleared %v", got)
+	}
+	h.Changed(context.Background(), "issues", "9", map[string]any{"project_id": []any{"1", "2"}})
+	if got := mb.bumped(); !slices.Equal(got, []string{"project/1", "project/2"}) {
+		t.Fatalf("after a failed join a write bumped %v, want both addresses", got)
+	}
+	for _, deny := range []string{"gone", Deny} {
+		answer.Store("member")
+		s, mb, _ := admit(t, h, asUser("u1"), "project/1")
+		answer.Store(deny)
+		if !s.Recheck(asUser("u1"), nil, false) {
+			t.Fatalf("a %q answer asked for a retry", deny)
+		}
+		if got := mb.takeClears(); !slices.Equal(got, []string{"project/1"}) {
+			t.Fatalf("a %q answer cleared %v, want project/1", deny, got)
+		}
+	}
+}
+
+// A gone answer clears even when the recheck's deadline ends as the join
+// returns it: a refusal is an answer.
+func TestRecheckClearsAGoneAnswerAtTheDeadline(t *testing.T) {
+	h := newTestHub(newMemStore())
+	var cancel atomic.Pointer[context.CancelFunc]
+	testChannel(h, "project/{id}", func(context.Context, map[string]string) (string, error) {
+		if f := cancel.Load(); f != nil {
+			(*f)()
+			return "", sql.ErrNoRows
+		}
+		return "member", nil
+	})
+	ctx := asUser("u1")
+	s, mb, _ := admit(t, h, ctx, "project/1")
+	rctx, stop := context.WithCancel(ctx)
+	defer stop()
+	cancel.Store(&stop)
+	if !s.Recheck(rctx, nil, false) {
+		t.Fatal("a recheck whose join answered gone asked for a retry")
+	}
+	if got := mb.takeClears(); !slices.Equal(got, []string{"project/1"}) {
+		t.Fatalf("cleared %v, want project/1", got)
 	}
 }
