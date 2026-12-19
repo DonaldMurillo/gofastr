@@ -51,4 +51,12 @@ entities:
 	if cfg, err := jd.Config(); err != nil || !cfg.Exposure.Reader {
 		t.Fatalf("JSON exposure.reader: Config() = %+v, %v; want Reader", cfg.Exposure, err)
 	}
+
+	var flatJSON entity.EntityDeclaration
+	if err := json.Unmarshal([]byte(`{"name":"ledger","crud":false,"reader":true,"fields":[{"name":"title","type":"string"}]}`), &flatJSON); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := flatJSON.Config(); err != nil || !cfg.Exposure.Reader {
+		t.Fatalf("JSON flat reader: Config() = %+v, %v; want Reader", cfg.Exposure, err)
+	}
 }
