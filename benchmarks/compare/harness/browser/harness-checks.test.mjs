@@ -399,6 +399,7 @@ test("selectReportStacks honors run manifest stacks and excludes stale unmention
 });
 
 test("isIgnorableBenchmarkUrl excludes data:/blob: URIs and bench/SSE telemetry endpoints", () => {
+  assert.equal(isIgnorableBenchmarkUrl(""), true);
   assert.equal(isIgnorableBenchmarkUrl("data:image/svg+xml,%3Csvg/%3E"), true);
   assert.equal(isIgnorableBenchmarkUrl("blob:http://127.0.0.1:18080/abc"), true);
   assert.equal(isIgnorableBenchmarkUrl("http://127.0.0.1:18080/__bench/reset"), true);

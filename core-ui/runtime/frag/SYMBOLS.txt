@@ -159,6 +159,7 @@ boot-embed	8	r
 boot-embed	8	r
 boot-embed	8	r
 boot-embed	8	surfacePath
+kernel	10	link
 kernel	10	shown
 kernel	2	M
 kernel	2	_dc
@@ -213,11 +214,11 @@ kernel	6	el
 kernel	6	el
 kernel	6	el
 kernel	6	el
+kernel	6	end
 kernel	6	html
 kernel	6	isAssertive
 kernel	6	item
 kernel	6	link
-kernel	6	links
 kernel	6	miss
 kernel	6	mk
 kernel	6	r
@@ -230,9 +231,10 @@ kernel	6	v
 kernel	8	c
 kernel	8	el
 kernel	8	key
-kernel	8	link
+kernel	8	links
 kernel	8	n
 kernel	8	parsed
+kernel	8	rem
 kernel	8	result
 nav	10	cell
 nav	10	el
@@ -477,6 +479,8 @@ widgets-boot	4	path
 widgets-boot	6	G
 widgets-boot	6	anchorPref
 widgets-boot	6	btn
+widgets-boot	6	g
+widgets-boot	6	list
 widgets-boot	6	name
 widgets-boot	6	overrides
 widgets-boot	6	raw

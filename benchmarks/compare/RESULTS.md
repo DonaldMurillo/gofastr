@@ -94,8 +94,8 @@ Following `#1118` (inline navigation CSS via `X-Gofastr-CSS` + Constructable Sty
 |---|---:|---:|---:|---|---|---|---:|---:|
 | **GoFastr** | **0** | 1,328 | **260 ms** | 467 / 704 / 832 ms (`8r`, 0 CSS) | **240 / 441 / 574 ms** (`5r`, 0 CSS) | **228 / 229 / 362 ms** (`2r`, 0 CSS) | **1,769 ms** | 150.3 KiB (`45r`) |
 | **HTMX + Alpine + TW4** | 5 | 1,271 | 388 ms | 204 / 206 / 341 ms (`1r`, 0 CSS) | 216 / 217 / 347 ms (`1r`, 0 CSS) | 197 / 197 / 332 ms (`1r`, 0 CSS) | 1,016 ms | 64.0 KiB (`17r`) |
-| **Astro 7 + React Islands** | 17 | 1,492 | 384 ms | 251 / 399 / 527 ms (`3r`, 0 CSS) | 313 / 506 / 636 ms (`3r`, 0 CSS) | 210 / 372 / 509 ms (`3r`, 0 CSS) | 1,678 ms | 146.8 KiB (`24r`) |
-| **Next.js 15 + Radix + TW4** | 15 | 1,459 | 396 ms | 389 / 389 / 1,020 ms (`15r`, 0 CSS) | 558 / 558 / 850 ms (`5r`, 0 CSS) | 557 / 558 / 692 ms (`3r`, 0 CSS) | 2,561 ms | 230.6 KiB (`71r`) |
+| **Astro 7 + React Islands** | 17 | 1,492 | 384 ms | 251 / 399 / 527 ms (`3r`, 0 CSS) | 313 / 506 / 636 ms (`3r`, 0 CSS) | 210 / 372 / 509 ms (`3r`, 0 CSS) | 1,678 ms | 146.8 KiB (`28r`) |
+| **Next.js 15 + Radix + TW4** | 15 | 1,459 | 396 ms | 389 / 389 / 1,020 ms (`15r`, 0 CSS) | 558 / 558 / 850 ms (`5r`, 0 CSS) | 557 / 558 / 692 ms (`3r`, 0 CSS) | 2,561 ms | 230.6 KiB (`78r`) |
 
 ---
 

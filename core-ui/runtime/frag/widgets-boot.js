@@ -36,48 +36,24 @@
   _fetch(_lp('/__gofastr/widgets') + '?page=' + encodeURIComponent(_unlocalize(_bootPath)),
         { headers: { 'X-Gofastr-Widget-Discovery': '1' } })
     // A followed 3xx is another URL's list: no catalog.
-    .then((r) => {
-      if (!r.ok || r.redirected) return null;
-      _wg = r.headers.get('X-Gofastr-Widgets-Global') === '1';
-      return r.json();
-    })
-    .then(async (list) => {
-      // No catalog, an empty one, or a widgets module that failed to
-      // load: settle readiness and stop. The catalog is stored before
-      // the load, since it is data the module does not own: a click
-      // after a failed load reaches openWidget, which retries the load
-      // and finds its widget. Nothing waits on a module that is not
-      // coming.
+    .then(async (r) => {
+      if (!r.ok || r.redirected) return;
+      const g = r.headers.get('X-Gofastr-Widgets-Global') === '1';
+      const list = await r.json();
+      if (!Array.isArray(list)) return;
       try {
-        if (Array.isArray(list) && list.length) {
-          // The widget runtime now ships as a split module. Make sure it's
-          // loaded before iterating mounts, covers the case where no
-          // [data-cui-widget] marker is present in initial HTML (the
-          // marker scanner wouldn't have fired) but server-side
-          // registration says there are widgets to mount.
-          // loadModule resolves on registration, and widgets.js
-          // registers after it assigns mountWidget.
+        if (list.length) {
           const cat = window.__gofastr._widgetCatalog = window.__gofastr._widgetCatalog || {};
           for (const item of list) cat[item.cfg.name] = item;
           await window.__gofastr.loadModule('widgets');
-          // Mount the non-hidden widgets and open any whose deep link
-          // matches the current URL (widgets.js _catalogPass). Chrome
-          // HTML is fetched lazily from cfg.chromePath so the registry
-          // stays small; a widget the host SSR-inlined (framework/uihost
-          // injectWidgetSSR) hydrates in place.
-          // Ready before the pass, not after its mounts: the pass
-          // starts them now, and the click delegator need not wait for
-          // their chrome (gofastr:widgets-synced does).
           _wcr();
           await window.__gofastr._catalogPass(list);
         }
+        _wg = g;
       } catch (_) {}
-      // The eager click delegator (installed at boot, see below)
-      // awaits this Promise.
-      _wcr();
     })
-    .catch(() => { _wcr(); })
-    .then(() => _wsynced(_bootPath));
+    .catch(() => {})
+    .then(() => { _wcr(); _wsynced(_bootPath); });
 
   // === EAGER WIDGET DELEGATORS =========================================
   // The data-cui-open click handler, data-cui-toast click handler, and

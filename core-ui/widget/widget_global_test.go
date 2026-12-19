@@ -60,4 +60,19 @@ func TestAllGlobalAndWidgetsGlobalHeader(t *testing.T) {
 			t.Fatal("RequireAuthenticated widget must make AllGlobal() == false")
 		}
 	})
+
+	t.Run("require-session", func(t *testing.T) {
+		IsolateForTest(t)
+		def := New("session-only").Build()
+		def.RequireSession = true
+		registerForTest(def)
+		if AllGlobal() {
+			t.Fatal("RequireSession widget must make AllGlobal() == false")
+		}
+		rec := httptest.NewRecorder()
+		ServeWidgetList(rec, httptest.NewRequest("GET", "/__gofastr/widgets?page=/", nil))
+		if got := rec.Header().Get("X-Gofastr-Widgets-Global"); got != "" {
+			t.Fatalf("X-Gofastr-Widgets-Global = %q with RequireSession widget, want empty", got)
+		}
+	})
 }

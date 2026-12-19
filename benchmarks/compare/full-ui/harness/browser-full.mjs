@@ -314,8 +314,10 @@ async function runSingleIteration(browser, base, profile, stack) {
           if (!cell) return false;
           const cs = window.getComputedStyle(cell);
           const pad = Number.parseFloat(cs.paddingLeft) + Number.parseFloat(cs.paddingTop);
-          const border = Number.parseFloat(st.borderTopWidth) + Number.parseFloat(cs.borderBottomWidth);
-          return pad > 0 || border > 0;
+          const styledBorder =
+            (st.borderTopStyle !== "none" && Number.parseFloat(st.borderTopWidth) > 0) ||
+            (cs.borderBottomStyle !== "none" && Number.parseFloat(cs.borderBottomWidth) > 0);
+          return pad >= 8 && styledBorder;
         }
         if (kind === "tabs") {
           const tab = el.querySelector('[role="tab"]');

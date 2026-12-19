@@ -198,7 +198,7 @@ func AvailableOn(path string) []*Definition {
 // navigations need not re-fetch /__gofastr/widgets.
 func AllGlobal() bool {
 	for _, d := range allWidgets() {
-		if len(d.Routes) > 0 || d.ListedFor != nil || d.RequireAuthenticated {
+		if len(d.Routes) > 0 || d.ListedFor != nil || d.RequireAuthenticated || d.RequireSession {
 			return false
 		}
 	}
