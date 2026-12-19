@@ -98,8 +98,6 @@ func unescapeByte(c byte) byte {
 		return '\t'
 	case 'r':
 		return '\r'
-	case '\\', '"', '\'':
-		return c
 	default:
 		return c
 	}
