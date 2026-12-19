@@ -382,9 +382,6 @@ func phoneSheetCSS(_ style.Theme) string {
 @starting-style {
   [data-cui-comp="cui-phone-sheet"] .cui-phone-sheet__sheet:popover-open { translate: 0 100%; }
 }
-@media (prefers-reduced-motion: reduce) {
-  [data-cui-comp="cui-phone-sheet"] .cui-phone-sheet__sheet { transition: none; }
-}
 [data-cui-comp="cui-phone-sheet"] .cui-phone-sheet__sheet::backdrop {
 ` + style.OverlayBackdropCSS("  ") + `}
 /* Top: the sheet hangs from the bar's bottom edge instead of rising
@@ -398,36 +395,32 @@ func phoneSheetCSS(_ style.Theme) string {
    (--cui-sheet-hang); the page holds still while the sheet is open.
    Without script the sheet hangs where the pinned bar ends. */
 [data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top .cui-phone-sheet__sheet {
-  inset: var(--cui-sheet-hang, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-height, 2.75rem))) 0 auto 0;
-  max-block-size: min(var(--ui-sheet-max-height, 75vh), calc(100vh - var(--cui-sheet-hang, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-height, 2.75rem))) - var(--spacing-lg, 16px)));
-  max-block-size: min(var(--ui-sheet-max-height, 75dvh), calc(100dvh - var(--cui-sheet-hang, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-height, 2.75rem))) - var(--spacing-lg, 16px)));
+  --cui-sheet-hang-top: var(--cui-sheet-hang, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-height, 2.75rem)));
+  inset: var(--cui-sheet-hang-top) 0 auto 0;
+  max-block-size: min(var(--ui-sheet-max-height, 75vh), calc(100vh - var(--cui-sheet-hang-top) - var(--spacing-lg, 16px)));
+  max-block-size: min(var(--ui-sheet-max-height, 75dvh), calc(100dvh - var(--cui-sheet-hang-top) - var(--spacing-lg, 16px)));
   padding-block: var(--spacing-sm, 4px) var(--spacing-lg, 16px);
   padding-inline-start: max(var(--spacing-lg, 16px), var(--ui-sheet-bar-bleed, 0px), var(--fui-safe-inline-start, 0px));
   padding-inline-end: max(var(--spacing-lg, 16px), var(--ui-sheet-bar-bleed, 0px), var(--fui-safe-inline-end, 0px));
-  border-radius: 0 0 var(--radii-lg, 10px) var(--radii-lg, 10px);
+  border-radius: 0 0 ` + style.OverlayRadius + ` ` + style.OverlayRadius + `;
+  translate: none;
+  clip-path: inset(0 -4rem -4rem -4rem);
+  transition: clip-path ` + style.OverlayEnterDuration + ` ` + style.OverlayEnterEasing + `,
+    overlay ` + style.OverlayEnterDuration + `,
+    display ` + style.OverlayEnterDuration + `;
+  transition-behavior: allow-discrete;
 }
 [data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top .cui-phone-sheet__sheet::backdrop {
-  inset-block-start: var(--cui-sheet-hang, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-height, 2.75rem)));
+  inset-block-start: var(--cui-sheet-hang-top);
 }
 [data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top .cui-phone-sheet__top { display: none; }
 [data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top:has(> .cui-phone-sheet__sheet:popover-open) > .cui-sheet-pill--bar .cui-sheet-pill__chevron { rotate: none; }
-/* It unrolls from the bar in place: an open popover paints over every
-   layer, so a sheet sliding down from above would cross the header and
-   the bar. The clip reveals it top to bottom and keeps its shadow out
-   at the sides and below. */
-[data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top .cui-phone-sheet__sheet {
-  translate: none;
-  clip-path: inset(0 -4rem -4rem -4rem);
-  transition: clip-path var(--duration-normal, 250ms) var(--easing-ease-out, ease-out),
-    overlay var(--duration-normal, 250ms),
-    display var(--duration-normal, 250ms);
-    transition-behavior: allow-discrete;
-}
 [data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top .cui-phone-sheet__sheet:not(:popover-open) { translate: none; clip-path: inset(0 -4rem 100% -4rem); }
 @starting-style {
   [data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top .cui-phone-sheet__sheet:popover-open { clip-path: inset(0 -4rem 100% -4rem); }
 }
 @media (prefers-reduced-motion: reduce) {
+  [data-cui-comp="cui-phone-sheet"] .cui-phone-sheet__sheet,
   [data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top .cui-phone-sheet__sheet { transition: none; }
 }
 /* A browser without the overlay transition (Safari) takes a closing

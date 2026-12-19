@@ -124,6 +124,7 @@
     t.el.innerHTML = NS._html?.(res.html) ?? res.html;
     const h = document.createElement('div');
     h.setAttribute('data-cui-drag-handle', 'true');
+    h.setAttribute('data-cui-comp', 'cui-intercept-handle');
     h.setAttribute('aria-hidden', 'true');
     t.el.prepend(h);
     // The pane's page signals, as an in-page navigation seeds them.
