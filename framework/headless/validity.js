@@ -10,6 +10,7 @@
 
   const said = (n) => !!n && n.matches('[data-hui-field-error]') && n.textContent.trim() !== '';
   const told = (el) => {
+    if (el.matches('[data-hui-otp][data-invalid] [data-hui-otp-cell]')) return true;
     if ((el.getAttribute('aria-describedby') || '').split(/\s+/).some((id) => said(id && document.getElementById(id)))) return true;
     const f = el.closest('[data-hui-field]');
     if (f) return [...f.querySelectorAll('[data-hui-field-error]')].some(said);
