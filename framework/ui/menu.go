@@ -510,7 +510,7 @@ details[data-cui-comp="ui-menu"]:not([open]) .fui-menu__panel { display: none; }
     overscroll-behavior: contain;
   }
   :is(details[data-cui-comp="ui-menu"], [data-cui-comp="ui-menu"] > details[data-hui-menu]) > .fui-menu__panel[popover] {
-    max-block-size: min(calc(100dvh - var(--spacing-xl, 24px) * 2), 100%);
+    max-block-size: calc(50dvh - var(--spacing-2xl, 32px));
     overflow-y: auto;
     overscroll-behavior: contain;
   }

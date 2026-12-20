@@ -1362,15 +1362,17 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 		}},
 
 	{"dropdown", "Dropdown", "Clientside Interactivity",
-		"Click-toggle dropdown with click-outside dismiss and Escape to close.",
+		"Anchored disclosure dropdown with click-outside dismiss, Escape to close, and rich panel content.",
 		func() render.HTML {
-			trigger := ui.Button(ui.ButtonConfig{Label: "Open Menu", Variant: ui.ButtonSecondary})
-			panel := html.Div(html.DivConfig{},
-				render.Tag("a", map[string]string{"href": "#"}, render.Text("Edit")),
-				render.Tag("a", map[string]string{"href": "#"}, render.Text("Duplicate")),
-				render.Tag("a", map[string]string{"href": "#"}, render.Text("Delete")),
-			)
-			return interactive.Dropdown(trigger, panel)
+			return ui.Dropdown(ui.DropdownConfig{
+				Label: "Filters",
+				Icon:  "filter",
+				Count: 2,
+				Content: ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+					ui.StatusBadge(ui.StatusBadgeConfig{Label: "Status: Open", Variant: ui.StatusInfo}),
+					ui.Muted(render.Text("Panels hold forms, controls, or account summaries.")),
+				),
+			})
 		}},
 
 	{"section-menu", "Section Menu", "Clientside Interactivity",
@@ -1732,12 +1734,12 @@ ui.Counter(ui.CounterConfig{Slice: store.New("cart").Int("count", 0)})`,
 // viewport names the current page and opens a bottom sheet; collapsed
 // groups expand on tap; picking a link closes the sheet.`,
 
-	"dropdown": `trigger := ui.Button(ui.ButtonConfig{Label: "Open Menu"})
-panel := html.Div(html.DivConfig{},
-    render.Tag("a", map[string]string{"href": "#"}, render.Text("Edit")),
-    render.Tag("a", map[string]string{"href": "#"}, render.Text("Delete")),
-)
-interactive.Dropdown(trigger, panel)`,
+	"dropdown": `ui.Dropdown(ui.DropdownConfig{
+    Label:   "Filters",
+    Icon:    "filter",
+    Count:   2,
+    Content: panel,
+})`,
 
 	"scroll-reveal": `box := html.Div(html.DivConfig{},
     ui.Box(ui.BoxConfig{Pad: ui.BoxPadXL, Outlined: true},

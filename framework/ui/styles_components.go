@@ -1819,26 +1819,26 @@ func skipLinkCSS(_ style.Theme) string {
 }
 :where([data-cui-comp="ui-skip-link"]):focus {
   position: fixed;
-  inset-block-start: calc(var(--spacing-sm) + var(--fui-safe-block-start, 0px));
-  inset-inline-start: calc(var(--spacing-sm) + var(--fui-safe-inline-start, 0px));
+  inset-block-start: calc(var(--spacing-sm, 4px) + var(--fui-safe-block-start, 0px));
+  inset-inline-start: calc(var(--spacing-sm, 4px) + var(--fui-safe-inline-start, 0px));
   width: auto;
   height: auto;
-  padding: var(--spacing-md) var(--spacing-lg);
-  background: var(--color-primary);
-  color: var(--color-primary-fg);
-  border-radius: var(--radii-md);
+  padding: var(--spacing-md, 8px) var(--spacing-lg, 16px);
+  background: var(--color-primary, #18181B);
+  color: var(--color-primary-fg, #fff);
+  border-radius: var(--radii-md, 8px);
   box-shadow: var(--shadow-md);
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold, 600);
+  font-size: var(--text-sm, .875rem);
   text-decoration: none;
 }
 :where([data-cui-comp="ui-skip-link"]):focus-visible {
-  outline: var(--stroke-focus) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset);
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle, currentColor);
+  outline-offset: var(--stroke-focus-offset, 2px);
 }
 @media (forced-colors: active) {
   :where([data-cui-comp="ui-skip-link"]):focus {
-    border: var(--stroke-thick) solid Highlight;
+    border: var(--stroke-thick, 2px) solid Highlight;
   }
 }`
 }
@@ -2016,7 +2016,7 @@ func backToTopCSS(_ style.Theme) string {
   pointer-events: auto;
 }
 @media (scripting: none) {
-  :where([data-cui-comp="ui-back-to-top"]) {
+  [data-cui-comp="ui-back-to-top"] {
     opacity: 1;
     visibility: visible;
     transform: none;

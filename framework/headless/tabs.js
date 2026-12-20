@@ -30,6 +30,12 @@
     if (sel === '[role="tab"]') {
       return Array.from(wrapper.querySelectorAll(':scope > [role="tablist"] > [role="tab"]'));
     }
+    if (sel === '[role="tabpanel"]') {
+      return Array.from(wrapper.querySelectorAll(':scope > * > [role="tabpanel"]'));
+    }
+    if (sel === 'script[data-hui-tabs-stash]') {
+      return Array.from(wrapper.querySelectorAll(':scope > * > script[data-hui-tabs-stash]'));
+    }
     return Array.from(wrapper.querySelectorAll(sel)).filter(function (el) {
       return el.closest('[data-hui-tabs]') === wrapper;
     });
@@ -270,7 +276,7 @@
     const panel = e.target;
     if (!panel || !panel.matches || !panel.matches('[data-hui-tabs] [role="tabpanel"]')) return;
     const wrapper = panel.closest('[data-hui-tabs]');
-    if (!wrapper) return;
+    if (!wrapper || !own(wrapper, '[role="tabpanel"]').includes(panel)) return;
     const i = panel.getAttribute('data-cui-tab-index');
     const tab = own(wrapper, '[role="tab"]').find(function (t, k) {
       return tabIdx(t, k) === i;

@@ -29,7 +29,7 @@ func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 		{Label: "One", Content: `<p id="in0">inner one</p>`},
 		{Label: "Two", Content: `<p id="in1">inner two</p>`},
 	}})
-	custom := render.HTML(`<div id="custom-tabs"><div role="tablist"><button id="custom-tab-0" role="tab" aria-selected="true">Custom</button></div></div>`)
+	custom := render.HTML(`<div id="custom-tabs"><div role="tablist"><button id="custom-tab-0" role="tab" aria-selected="true">Custom</button></div><div id="custom-panel-0" role="tabpanel">custom body</div></div>`)
 	outer := ui.Tabs(ui.TabsConfig{SignalName: "outer", Tabs: []ui.TabItem{
 		{Label: "A", Content: `<p>outer a</p>`},
 		{Label: "B", Content: inner + custom},
@@ -55,7 +55,8 @@ func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 		const tab = document.querySelectorAll('[data-cui-signal="inner"] .fui-tab');
 		return {in0: shown(document.querySelector("#in0")), in1: shown(document.querySelector("#in1")),
 			raised0: getComputedStyle(tab[0]).boxShadow !== "none", raised1: getComputedStyle(tab[1]).boxShadow !== "none",
-			customSelected: document.querySelector("#custom-tab-0").getAttribute("aria-selected")};
+			customSelected: document.querySelector("#custom-tab-0").getAttribute("aria-selected"),
+			customPanelShown: shown(document.querySelector("#custom-panel-0"))};
 	})()`, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
@@ -67,5 +68,8 @@ func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 	}
 	if got["customSelected"] != "true" {
 		t.Errorf("the outer strip's signal clobbered a custom descendant [role=tab]: %v", got)
+	}
+	if got["customPanelShown"] != true {
+		t.Errorf("the outer strip hid a custom descendant [role=tabpanel]: %v", got)
 	}
 }

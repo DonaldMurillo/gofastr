@@ -1119,12 +1119,16 @@ func (s *HeadlessPrimitiveScreen) styledSection() render.HTML {
 	for _, entry := range wrappers {
 		pkg := componentPkg(entry.Slug)
 		prefix := pkg[strings.LastIndex(pkg, "/")+1:]
-		links = append(links, tourLink(prefix+"."+entry.Name, "/components/"+entry.Slug))
+		name := entry.Name
+		if entry.Slug == "toast" {
+			name = "ToastStack"
+		}
+		links = append(links, tourLink(prefix+"."+name, "/components/"+entry.Slug))
 	}
 	return ui.Section(ui.SectionConfig{
 		ID:          "styled",
 		Heading:     "Styled wrapper",
-		Description: "Want GoFastr's theme tokens and default stylesheet instead of styling every part yourself? Use the framework/ui wrapper built on this primitive.",
+		Description: "Want GoFastr's theme tokens and default stylesheet instead of styling every part yourself? Use the styled component built on this primitive.",
 		Compact:     true,
 	}, ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, links...))
 }

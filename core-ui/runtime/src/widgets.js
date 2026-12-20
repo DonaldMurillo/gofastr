@@ -438,9 +438,13 @@
         // without stripping focus from an underlying open modal or a newly
         // focused SPA swap target.
         try {
-          const b = blur === true, rem = own(stack.at(-1))?.root, c = document.activeElement;
-          if (rem) (pf?.isConnected && rem.contains(pf) ? pf : !rem.contains(c) ? NS._firstStop(rem) || rem : null)?.focus({ preventScroll: true });
-          else {
+          const b = blur === true, rem = own(stack.at(-1))?.root;
+          if (rem) {
+            if (!b || had) {
+              if (pf?.isConnected && rem.contains(pf)) pf.focus({ preventScroll: true });
+              if (!rem.contains(document.activeElement)) (NS._firstStop(rem) || rem).focus({ preventScroll: true });
+            }
+          } else {
             if (!b && pf?.isConnected) pf.focus({ preventScroll: true });
             const a = document.activeElement;
             if (a && a !== document.body && (b ? had : a !== pf && a.tabIndex < 0)) a.blur();

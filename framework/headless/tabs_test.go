@@ -88,7 +88,7 @@ func TestTabsUnsafeHrefDegradesToFragment(t *testing.T) {
 			t.Errorf("href %q must degrade to the tab's fragment:\n%s", bad, h)
 		}
 	}
-	for _, good := range []string{"#details", "?tab=1", "/services/api#limits"} {
+	for _, good := range []string{"#details", "?tab=1", "./details?tab=2", "/services/api#limits"} {
 		h := renderTabs(TabsProps{Name: "ev", Tabs: []Tab{
 			{Label: "A", Panel: render.Text("a"), Href: good},
 		}})

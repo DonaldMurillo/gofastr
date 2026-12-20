@@ -2353,11 +2353,11 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// +110: the kernel's fed-slot scan (_fedScan, TestFedSignalIsUntrustedOnEverySeedPath);
 	// measured 22743 (+8 clearance).
 	// +1018 on 2026-12-19 (#1118, merged with _fedScan): measured 23761 (+8 clearance).
-	// +140 on 2026-12-20: modal dismiss focus-restore guard in widgets.js
+	// +168 on 2026-12-20: modal dismiss focus-restore guard in widgets.js
 	// (stacked custom modals, static-export origin, negative-tabindex landmark filter)
-	// (TestDialogBackdropClickDoesNotFocusLandmark, TestStackedDialogsCloseOneAtATime);
-	// measured 23901 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 140
+	// plus empty-signal scanner trigger in boot.js for lazy tree tab-stop repair;
+	// measured 23929 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168
 
 	core, err := RuntimeJS()
 	if err != nil {

@@ -441,12 +441,11 @@ nav	8	t
 nav	8	to
 rpc-stub	6	form
 rpc-stub	6	rpc
-signals	10	on
-signals	10	prefersReduced
+signals	10	attr
+signals	10	dur
 signals	10	sel
-signals	10	t
 signals	10	target
-signals	12	dur
+signals	12	on
 signals	2	isReservedSignalKey
 signals	4	G
 signals	4	inc
@@ -462,10 +461,9 @@ signals	6	delta
 signals	6	mode
 signals	6	name
 signals	6	s
-signals	6	s
 signals	6	sep
 signals	6	sep
-signals	8	attr
+signals	8	t
 signals	8	v
 widgets-boot	10	cat
 widgets-boot	10	cfg

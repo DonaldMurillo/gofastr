@@ -112,6 +112,10 @@ func treeCSS(_ style.Theme) string {
     min-block-size: max(var(--ui-tree-row-height, 0px), var(--spacing-touch-target, 44px));
     padding-block: 0;
   }
+  [data-cui-comp="ui-tree"] .fui-tree__toggle {
+    align-self: stretch;
+    block-size: auto;
+  }
   [data-cui-comp="ui-tree"] a.fui-tree__label {
     align-self: stretch;
     min-block-size: max(var(--ui-tree-row-height, 0px), var(--spacing-touch-target, 44px));
@@ -165,7 +169,7 @@ func treeCSS(_ style.Theme) string {
   flex-shrink: 0;
   pointer-events: none;
 }
-:dir(rtl) [data-cui-comp="ui-tree"] .fui-tree__item[aria-expanded="false"] > .fui-tree__row > .fui-tree__toggle {
+[data-cui-comp="ui-tree"]:dir(rtl) .fui-tree__item[aria-expanded="false"] > .fui-tree__row > .fui-tree__toggle {
   transform: rotate(180deg);
 }
 [data-cui-comp="ui-tree"] .fui-tree__item[aria-expanded="true"] > .fui-tree__row > .fui-tree__toggle {
