@@ -37,10 +37,21 @@ invariants:
     rule: Exposure's MCP, Public and Reader read back only from the literal true or false; any other expression fails the pack naming the key, rather than reading as false and dropping the flag from the spec.
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestPackRefusesNonLiteralExposureFlags
+  - id: exposure-reads-back-in-full-or-fails
+    rule: An entity's config reads back only from an inline struct literal with every field keyed, its own builder calls allowed; Exposure, Access, ReadScope and each Filter predicate only from such a literal with no method call on it; CRUD only from nil, boolPtr(literal) or new(literal); Access permissions only from string literals or Anyone; ReadScope's Unrestricted and each predicate's Field, Op, Value and Values only from string literals. Any other form fails with an appspec.UnreadableError naming the entity and the key, rather than reading as unset and reopening CRUD routes or dropping an access rule or row filter.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesUnreadableExposure
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesUnreadableConfigAndCalls
+  - id: codegen-reads-past-unreadable-exposure
+    rule: PackReadEntities, which pack and --add use, fails on an UnreadableError; the client, SDK, CLI and endpoint generators, which never use Exposure, read the rest of that declaration and go on, so a permission held in a constant never fails a build.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestCodegenReadsPastAnUnreadableExposure
   - id: index-expression-reads-back
-    rule: An index's Expression reads back, so an expression index survives pack and regenerate.
+    rule: An index's literal Expression reads back intact. Pack rejects a non-literal Expression on read and a non-empty Expression before writing YAML, naming the index so regeneration cannot silently lose it.
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestPackKeepsAnIndexExpression
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesNonLiteralIndexExpression
+      - test: cmd/gofastr/internal/packcmd.TestPackRefusesExpressionIndex
   - id: generated-defaults-read-as-unset
     rule: ReadGeneratedApp reads the admin path /admin and role admin as unset, takes the admin path only from admin.Config, reads base_url only from a literal getEnv("APP_BASE_URL", ...) fallback, and reads NoLLMMD as the inverse of entity_llm_md.
     enforced_by:

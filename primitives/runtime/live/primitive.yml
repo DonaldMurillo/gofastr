@@ -8,6 +8,23 @@ on_change:
   - The j parameter, the frame shapes, the sync and mutation bodies and the X-Gofastr-Live-Want and X-Gofastr-Live-Changes headers are shared with framework/live and the benchmark's headless client (benchmarks/reactive/internal/load); change every side in one commit.
   - A new data-cui-live-* attribute gets its row in the framework/docs/content/runtime-contract.md attribute table and a browser test here.
 invariants:
+  - id: stale-is-signalled-not-drawn
+    rule: A region carries data-cui-live-stale while either cause holds. The first is a stale frame naming one of its addresses, ended by a fresh frame, a clear of that address or a new stream; a region that comes into the page while its address is stale carries the attribute at once. The second is a failed last sync of it, a refusal that is not retried (a 4xx other than 429, a lone item past the size bound, a redirect) included, ended by a sync of it that gets an answer or a clear that empties it; syncFailing holds while any region, value or record whose last sync failed is still on the page; each one settles when a sync that carried it gets an answer the page applies, never through an answer a new stream made moot, and a failed sync marks nothing whose address a clear emptied, or that a new stream replaced, while it ran. window.__gofastr.liveStatus holds {stale, addresses, syncFailing}, updated in place, and gofastr:live-status fires on document once per change of the addresses or syncFailing. The runtime draws nothing for it.
+    enforced_by:
+      - test: core-ui/live.TestLiveStaleFrameMarksTheRegion
+      - test: core-ui/live.TestLiveFailedSyncMarksTheRegionUntilOneAnswers
+      - test: core-ui/live.TestLiveTerminalSyncFailureMarksTheRegion
+      - test: core-ui/live.TestLiveClearSettlesAFailedSync
+      - test: core-ui/live.TestLiveClearSettlesAFailedValue
+      - test: core-ui/live.TestLiveRegionAddedWhileStaleIsMarked
+      - test: core-ui/live.TestLiveDiscardedSyncKeepsTheFailure
+      - test: core-ui/live.TestLiveReplacedStreamCannotFailAChannelFreeRegion
+      - test: core-ui/live.TestLiveRecordFailureSurvivesClearDuringRetry
+      - test: core-ui/live.TestLiveRemovingLastFailedFieldSettlesWithoutAnotherSync
+      - test: core-ui/live.TestLiveSplitSyncKeepsAnotherKindFailing
+      - test: core-ui/live.TestLiveFailureAfterAClearMarksNothing
+      - test: core-ui/live.TestLiveRefusedRecordStaysFailing
+      - test: core-ui/live.TestLiveDepartedFailureStopsCounting
   - id: loads-only-where-marked
     rule: Each live behaviour loads only on a page carrying its marker (data-cui-live-ch, data-cui-live, data-cui-live-field, data-cui-live-feed or data-cui-live-m), and the SSE stream opens for live data only on a page that follows a channel once live can name what it joins; a page with only a write trigger, or only island pushes, opens no live stream and names no addresses.
     enforced_by:
@@ -93,6 +110,11 @@ invariants:
       - test: benchmarks/reactive/internal/load.TestLiveClientSendsOneEntryPerDescriptor
       - test: benchmarks/reactive/internal/load.TestLiveClientSlowRegionWaitsBehindTheRest
       - test: benchmarks/reactive/internal/load.TestLiveClientSendsARegionAndRecordsApart
+  - id: unanswered-joins-do-not-block-clears
+    rule: On HTTP 500 the browser and benchmark client split a sync as they do on 503. An unanswered join keeps its own content stale while confirmed refusals elsewhere still clear. Only items actually sent move behind their peers after a failure, so sending one kind by itself cannot repeatedly skip a waiting value or record.
+    enforced_by:
+      - test: core-ui/live.TestLiveUnansweredJoinLetsOtherItemsClear
+      - test: benchmarks/reactive/internal/load.TestLiveClientSplitsAnUnansweredJoin
   - id: one-entry-per-region
     rule: A sync lists each region name and params once and hands the answer, gone or new HTML, to every region on the page with the descriptor it sent; when those regions show different content the entry names no tag, so the answer carries the HTML. A region of the same name and params signed apart goes in a later sync on its own descriptor, so a signature that no longer verifies empties only the regions that carry it and never a copy whose signature verifies. The benchmark's headless client sends and applies its entries the same way.
     enforced_by:
@@ -209,3 +231,15 @@ decisions:
         why: Joins, receipts, dedupe and clears took live past the 3 KB goal, and a page of regions with no field would download the record store.
       - option: Values inside live-field.
         why: A Feed page with no field would download the record store and the write path it serves.
+  - id: stale-signal-without-ui
+    date: 2026-12-19
+    status: accepted
+    decision: The runtime tells the page what may be out of date (an attribute, a status object and an event) and draws nothing; each app decides how to show it. The page keeps what it shows and refreshes on its own once the server answers. The owner chose this in the PR 1127 review.
+    rejected:
+      - option: A built-in system banner, like NetworkRetryBanner, plus dimmed regions.
+        why: The owner chose to leave the presentation to each app.
+      - option: Only mark the regions.
+        why: A page of fields or values has no region to mark, and an app may want one notice for the page.
+      - option: A live-stale behaviour beside live, to keep live under the 3072-byte gzip goal.
+        why: A stale frame that came before it loaded would be lost, and the owner said live is niche enough not to chase bytes; live carries a budget override instead.
+    upholds: [stale-is-signalled-not-drawn]

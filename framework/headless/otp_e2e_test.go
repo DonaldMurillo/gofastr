@@ -30,8 +30,11 @@ func TestE2E_OneTimeCodeTypingPasteKeyboardAndFormSubmit(t *testing.T) {
 	b := startBehaviorServer(t, page)
 	ctx := behaviorPage(t, b)
 
-	if !pollTrue(ctx, `!!(window.__gofastr?.loadedModules?.['headless-otp']) && document.querySelector('[data-hui-otp]')?.hasAttribute('data-hui-otp-ready')`) {
-		t.Fatal("headless-otp module did not boot and mark [data-hui-otp-ready]")
+	const ready = `!!(window.__gofastr?.loadedModules?.['headless-otp'] &&
+		window.__gofastr.loadedModules['headless-validity'] &&
+		document.querySelector('[data-hui-otp]')?.hasAttribute('data-hui-otp-ready'))`
+	if !pollTrue(ctx, ready) {
+		t.Fatal("OTP and field validity modules did not boot")
 	}
 	assertOTPTypingAndForm(t, ctx)
 	assertOTPBackspaceAndNav(t, ctx)
@@ -103,17 +106,38 @@ func assertOTPPasteAutofillAndReset(t *testing.T, ctx context.Context) {
 	if !pollTrue(ctx, `document.getElementById('otp-e2e').value === '123456' && [...document.querySelectorAll('[data-hui-otp-cell]')].map(c => c.value).join('') === '123456'`) {
 		t.Fatal("SMS autofill into cell 0 did not distribute across all cells")
 	}
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('otp-e2e').setAttribute('aria-invalid', 'true')`)); err != nil {
-		t.Fatal(err)
-	}
-	if !pollTrue(ctx, `document.querySelector('[data-hui-otp]').hasAttribute('data-invalid') && [...document.querySelectorAll('[data-hui-otp-cell]')].every(c => c.getAttribute('aria-invalid') === 'true')`) {
-		t.Fatal("aria-invalid mutation on canonical input did not mirror to cells")
-	}
+	assertOTPInvalidAfterBlur(t, ctx)
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('f').reset()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('otp-e2e').value === '' && [...document.querySelectorAll('[data-hui-otp-cell]')].every(c => c.value === '')`) {
 		t.Fatal("form reset did not clear segmented cells")
+	}
+}
+
+func assertOTPInvalidAfterBlur(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`new Promise(done => {
+		const digit = document.querySelector('[data-hui-otp-cell="0"]');
+		digit.focus();
+		digit.blur();
+		document.getElementById('otp-e2e').setAttribute('aria-invalid', 'true');
+		// Read after the field's deferred focusout check of the valid digit.
+		setTimeout(done, 0);
+	})`, chromedp.EvalAwaitPromise)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `document.getElementById('otp-e2e').getAttribute('aria-invalid') === 'true' &&
+		document.querySelector('[data-hui-otp]').hasAttribute('data-invalid') &&
+		[...document.querySelectorAll('[data-hui-otp-cell]')].every(c => c.getAttribute('aria-invalid') === 'true')`) {
+		t.Fatal("aria-invalid mutation on canonical input did not mirror to cells")
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('otp-e2e').removeAttribute('aria-invalid')`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `!document.querySelector('[data-hui-otp]').hasAttribute('data-invalid') &&
+		[...document.querySelectorAll('[data-hui-otp-cell]')].every(c => !c.hasAttribute('aria-invalid'))`) {
+		t.Fatal("clearing the code error left digits marked invalid")
 	}
 }
 

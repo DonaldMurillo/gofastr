@@ -240,20 +240,10 @@ func (l *linter) checkInvariantApplies(p *Primitive, inv Invariant) {
 
 func (l *linter) enforcer(e Enforcer) {
 	switch e.Kind {
-	case KindTest:
-		i := strings.LastIndex(e.Ref, ".")
-		if i < 0 {
-			l.errf(e.Line, "test %q must be <package dir>.<TestName>", e.Ref)
-			return
-		}
-		dir, name := e.Ref[:i], e.Ref[i+1:]
-		if dir != path.Clean(dir) || strings.ContainsAny(dir, `*?[\`) {
-			l.errf(e.Line, "test %q must name a plain package directory", e.Ref)
-			return
-		}
-		if !l.testsIn(dir)[name] {
-			l.errf(e.Line, "test %s does not exist in %s", name, dir)
-		}
+	case KindTest, KindExhaustive, KindModel:
+		l.checkGoTestRef(e, false)
+	case KindProperty:
+		l.checkGoTestRef(e, true)
 	case KindAnalyzer:
 		if _, _, err := resolveGoPackage(l.c.fsys, path.Join("internal/analyzers", e.Ref)); err != nil {
 			l.errf(e.Line, "analyzer %q has no package under internal/analyzers", e.Ref)
@@ -327,6 +317,30 @@ func parseGoFile(fsys fs.FS, filename string, mode parser.Mode) (*ast.File, erro
 	return parser.ParseFile(token.NewFileSet(), filename, src, mode|parser.SkipObjectResolution)
 }
 
+func (l *linter) checkGoTestRef(e Enforcer, allowFuzz bool) {
+	i := strings.LastIndex(e.Ref, ".")
+	if i < 0 {
+		if allowFuzz {
+			l.errf(e.Line, "%s %q must be <package dir>.<TestName|FuzzName>", e.Kind, e.Ref)
+		} else {
+			l.errf(e.Line, "%s %q must be <package dir>.<TestName>", e.Kind, e.Ref)
+		}
+		return
+	}
+	dir, name := e.Ref[:i], e.Ref[i+1:]
+	if dir != path.Clean(dir) || strings.ContainsAny(dir, `*?[\`) {
+		l.errf(e.Line, "%s %q must name a plain package directory", e.Kind, e.Ref)
+		return
+	}
+	if !l.testsIn(dir)[name] {
+		l.errf(e.Line, "%s %s does not exist in %s", e.Kind, name, dir)
+		return
+	}
+	if !allowFuzz && !isTestName(name) {
+		l.errf(e.Line, "%s %s is a Fuzz function; only property accepts Fuzz*", e.Kind, name)
+	}
+}
+
 func (l *linter) testsIn(dir string) map[string]bool {
 	if names, ok := l.tests[dir]; ok {
 		return names
@@ -342,7 +356,7 @@ func (l *linter) testsIn(dir string) map[string]bool {
 			continue
 		}
 		for _, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && isTestName(fn.Name.Name) {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && (isTestName(fn.Name.Name) || isFuzzName(fn.Name.Name)) {
 				names[fn.Name.Name] = true
 			}
 		}
@@ -352,7 +366,15 @@ func (l *linter) testsIn(dir string) map[string]bool {
 }
 
 func isTestName(name string) bool {
-	rest, ok := strings.CutPrefix(name, "Test")
+	return hasGoTestPrefix(name, "Test")
+}
+
+func isFuzzName(name string) bool {
+	return hasGoTestPrefix(name, "Fuzz")
+}
+
+func hasGoTestPrefix(name, prefix string) bool {
+	rest, ok := strings.CutPrefix(name, prefix)
 	if !ok {
 		return false
 	}

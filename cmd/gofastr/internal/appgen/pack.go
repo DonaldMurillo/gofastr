@@ -73,6 +73,22 @@ func FuncBody(file *ast.File, name string) []ast.Stmt {
 
 // PackReadEntities reads the entity declarations back from dir/entities, in declaration order, or nil when there is none.
 func PackReadEntities(dir string) ([]framework.EntityDeclaration, error) {
+	return packReadEntities(dir, appspec.PackEntityDeclFromCall)
+}
+
+func readEntitiesForCodegen(dir string) ([]framework.EntityDeclaration, error) {
+	return packReadEntities(dir, func(call *ast.CallExpr) (framework.EntityDeclaration, error) {
+		decl, err := appspec.PackEntityDeclFromCall(call)
+		if _, ok := errors.AsType[*appspec.UnreadableError](err); ok {
+			return decl, nil
+		}
+		return decl, err
+	})
+}
+
+type declReader func(*ast.CallExpr) (framework.EntityDeclaration, error)
+
+func packReadEntities(dir string, read declReader) ([]framework.EntityDeclaration, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, nil
@@ -81,14 +97,14 @@ func PackReadEntities(dir string) ([]framework.EntityDeclaration, error) {
 	if _, err := root.Stat("entities"); err != nil {
 		return nil, nil
 	}
-	decls, err := packReadPerEntityFiles(root, "entities")
+	decls, err := packReadPerEntityFiles(root, "entities", read)
 	if err != nil {
 		return nil, err
 	}
 	if decls != nil {
 		return decls, nil
 	}
-	if decls, err := packReadLegacyRegister(root, "entities/register.go"); err != nil || len(decls) > 0 {
+	if decls, err := packReadLegacyRegister(root, "entities/register.go", read); err != nil || len(decls) > 0 {
 		return decls, err
 	}
 	entries, err := RootReadDirEntries(root, "entities")
@@ -100,7 +116,7 @@ func PackReadEntities(dir string) ([]framework.EntityDeclaration, error) {
 		if entry.IsDir() || name == "register.go" || !IsProductionGoSource(name) {
 			continue
 		}
-		decls, err := packReadLegacyRegister(root, "entities/"+name)
+		decls, err := packReadLegacyRegister(root, "entities/"+name, read)
 		if err != nil || len(decls) > 0 {
 			return decls, err
 		}
@@ -108,7 +124,7 @@ func PackReadEntities(dir string) ([]framework.EntityDeclaration, error) {
 	return nil, nil
 }
 
-func packReadPerEntityFiles(root *os.Root, entRel string) ([]framework.EntityDeclaration, error) {
+func packReadPerEntityFiles(root *os.Root, entRel string, read declReader) ([]framework.EntityDeclaration, error) {
 	entries, err := RootReadDirEntries(root, entRel)
 	if err != nil {
 		return nil, err
@@ -136,7 +152,7 @@ func packReadPerEntityFiles(root *os.Root, entRel string) ([]framework.EntityDec
 		if !ok {
 			continue
 		}
-		decl, err := appspec.PackEntityDeclFromCall(call)
+		decl, err := read(call)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", rel, err)
 		}
@@ -209,7 +225,7 @@ func packEntityOrder(file *ast.File) int {
 	return order
 }
 
-func packReadLegacyRegister(root *os.Root, rel string) ([]framework.EntityDeclaration, error) {
+func packReadLegacyRegister(root *os.Root, rel string, read declReader) ([]framework.EntityDeclaration, error) {
 	src, err := ReadRegularSource(root, rel)
 	if err != nil {
 		return nil, nil
@@ -232,7 +248,7 @@ func packReadLegacyRegister(root *os.Root, rel string) ([]framework.EntityDeclar
 		if !ok || sel.Sel.Name != "Entity" || len(call.Args) != 2 {
 			continue
 		}
-		decl, err := appspec.PackEntityDeclFromCall(call)
+		decl, err := read(call)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", rel, err)
 		}

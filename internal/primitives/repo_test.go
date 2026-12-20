@@ -457,3 +457,42 @@ func skipDocDir(rel, name string) bool {
 	}
 	return rel == "evals" || rel == "framework/docs/content" || rel == "examples/site"
 }
+
+//gofastr:test-reads primitives/
+func TestFormalAssuranceFloor(t *testing.T) {
+	c, findings, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if len(findings) != 0 {
+		t.Fatalf("registry parse findings: %v", findings)
+	}
+	claims := []struct {
+		ref     string
+		minTier string
+	}{
+		{"crud.scope/unscoped-entity-requires-session", TierFormal},
+		{"crud.scope/blank-write-refused", TierFormal},
+		{"crud.scope/gates-ignore-cross-owner-marker", TierFormal},
+		{"crud.scope/gate-order", TierFormal},
+		{"crud.scope/missing-owner-or-tenant-is-401", TierFormal},
+		{"crud.scope/cross-owner-read-is-read-only", TierFormal},
+		{"crud.scope/read-scope-renders-safely", TierProperty},
+		{"crud.scope/events-read-scope-fails-closed", TierProperty},
+		{"stream.hub/broadcast-never-waits-on-a-connection", TierProperty},
+		{"stream.hub/watcher-ends-with-registration", TierProperty},
+		{"stream.hub/stop-closes-and-refuses", TierProperty},
+		{"tools.analyzers.readscopebuilder/readscope-only-through-builder", TierFormal},
+	}
+	for _, claim := range claims {
+		inv := c.Invariant(nil, claim.ref)
+		if inv == nil {
+			t.Errorf("pinned invariant %q no longer exists", claim.ref)
+			continue
+		}
+		if tierRank(inv.Tier()) < tierRank(claim.minTier) {
+			t.Errorf("invariant %q regressed to tier %q, want >= %q", claim.ref, inv.Tier(), claim.minTier)
+		}
+	}
+}

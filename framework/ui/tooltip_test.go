@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -123,6 +124,20 @@ func TestTooltipsWithoutAScopeGetDistinctIDs(t *testing.T) {
 		b := tooltipID(t, Tooltip(TooltipConfig{Text: "Need help?", Ctx: ctx}, trigger))
 		if a == b || !strings.HasPrefix(a, "tip-need-help-") {
 			t.Errorf("ctx %v: unscoped same-text tooltips got ids %q and %q", ctx, a, b)
+		}
+	}
+}
+
+func TestTooltipCSSNoHiddenOverflowAndPopoverBackdropNone(t *testing.T) {
+	css := tooltipCSS(style.DefaultTheme())
+	for _, want := range []string{
+		"display: none;",
+		"display: block;",
+		"block-size: max-content;",
+		".fui-tooltip__pop[popover]::backdrop {\n  display: none;",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("tooltip CSS missing %q", want)
 		}
 	}
 }

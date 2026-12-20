@@ -100,7 +100,7 @@
       return;
     }
     const o = opts || {};
-    const origin = o.btn || document.activeElement;
+    const origin = o.btn || o.origin || document.activeElement;
     const layer = origin?.closest('[data-cui-intercept-as]') || Object.values(NS._widgets).find((w) => w.root?.contains(origin))?.layer;
     const generation = layer?._cuiGen;
     // #321: the open trigger may carry context (data-cui-ctx). It is
@@ -118,7 +118,7 @@
     const epoch = NS._navEpoch;
     const m = here();
     pend.set(name, m);
-    await NS._mountByName(name, ctx, layer);
+    await NS._mountByName(name, ctx, layer, origin);
     if (!layerCurrent(layer, generation)) return;
     if (!left(epoch) && ((cfg.deepLinkParams || []).length || o.pushUrl && cfg.deepLinkKey && cfg.deepLinkValue)) {
       if (!NS._deepLinkOpen) await NS.loadModule('widgetlinks');
@@ -130,7 +130,7 @@
     if (pend.get(name) === m) pend.delete(name);
   };
 
-  NS._mountByName = async function (name, ctx, layer) {
+  NS._mountByName = async function (name, ctx, layer, origin) {
     if (layer && !layer.isConnected) return;
     const generation = layer?._cuiGen;
     const entry = catalogEntry(name);
@@ -163,7 +163,7 @@
       // click on a catalog-gated widget. So whatever is still in the DOM
       // here is un-mounted chrome nobody is looking at.
       if (ctx) existing.remove();
-      else { NS.mountWidget(cfg, null, existing); stamp(name, epoch, layer); return; }
+      else { NS.mountWidget(cfg, null, existing, ctx, origin); stamp(name, epoch, layer); return; }
     }
     if (cfg.backdrop) loadStyle(cfg);
     const path = cfg.chromePath || ('/core-ui/widget/' + name + '/chrome');
@@ -240,11 +240,11 @@
     if (!html || !current()) return;
     const chrome = parseChrome(html);
     if (cfg.backdrop) await NS._sheetsFor?.(chrome, name);
-    if (current()) { NS.mountWidget(cfg, chrome, null, ctx); stamp(name, epoch, layer); }
+    if (current()) { NS.mountWidget(cfg, chrome, null, ctx, origin); stamp(name, epoch, layer); }
   };
 
-  NS.closeWidget = function (name) {
-    own(name)?.dismiss?.();
+  NS.closeWidget = function (name, blur) {
+    own(name)?.dismiss?.(blur);
   };
 
   // Open/close widgets to match the URL's query. Derived straight from
@@ -312,7 +312,7 @@
     return container;
   }
 
-  NS.mountWidget = function (cfg, html, existing, ctx) {
+  NS.mountWidget = function (cfg, html, existing, ctx, origin) {
     if (own(cfg.name)) return;
     const w = existing || (typeof html === 'string' ? parseChrome(html) : html)?.firstElementChild;
     if (!w) return;
@@ -349,7 +349,7 @@
     if (cfg.closeOnEscape || cfg.backdrop) NS.loadModule('widgetfocus');
     if (cfg.deepLinkKey) NS.loadModule('widgetlinks');
 
-    const pf = isModal ? document.activeElement : null;
+    const a = document.activeElement, pf = isModal ? (a?.tabIndex >= 0 ? a : origin?.tabIndex >= 0 ? origin : null) : null;
     if (dlg) {
       // The SSR copy carries open (non-modal); showModal needs it closed.
       w.open = false;
@@ -389,7 +389,7 @@
         target?.focus({ preventScroll: true });
       });
     }
-    function dismiss() {
+    function dismiss(blur) {
       // A stale mount's dismiss (an earlier open of the same root) is
       // spent: only the live mount closes.
       if (NS._widgets[cfg.name] !== reg) return;
@@ -411,6 +411,7 @@
       reg.pollStop?.();
       for (const prop of ['left', 'top', 'right', 'bottom', 'position', '--ui-popover-arrow-x', '--ui-popover-arrow-y']) w.style.removeProperty(prop);
       w.removeAttribute('data-cui-popover-side');
+      const had = w.contains(document.activeElement);
       if (dlg) {
         // Panels held inside this dialog go back to <body> with it.
         for (const n in NS._widgets) {
@@ -428,10 +429,27 @@
       if (index >= 0) stack.splice(index, 1);
       if (isModal) {
         NS.doc.unlockScroll('widget:' + cfg.name);
-        // preventScroll: restoring focus to the trigger on close must not
-        // scroll the page to it (the trigger may be off-screen after the
-        // user scrolled), which otherwise jumps the page on dismiss.
-        try { pf?.focus({ preventScroll: true }); } catch (_) {}
+        // Native dialog.close() restores focus to its previously focused
+        // element — on iOS Safari, tapping a trigger inside a tabindex="-1"
+        // landmark (<main>/<article>/.layout-content) focused that landmark,
+        // painting a blue :focus-visible ring around the whole page.
+        // Keyboard and close-button closes return focus to a live
+        // non-landmark trigger; backdrop and drag closes blur page focus
+        // without stripping focus from an underlying open modal or a newly
+        // focused SPA swap target.
+        try {
+          const b = blur === true, rem = own(stack.at(-1))?.root;
+          if (rem) {
+            if (!b || had) {
+              if (pf?.isConnected && rem.contains(pf)) pf.focus({ preventScroll: true });
+              if (!rem.contains(document.activeElement)) (NS._firstStop(rem) || rem).focus({ preventScroll: true });
+            }
+          } else {
+            if (!b && pf?.isConnected) pf.focus({ preventScroll: true });
+            const a = document.activeElement;
+            if (a && a !== document.body && (b ? had : a !== pf && a.tabIndex < 0)) a.blur();
+          }
+        } catch (_) {}
       }
       // mountWidget starts the widgetlinks load for every deep-linkable
       // widget, so the strip helper is only absent inside the module's
@@ -530,7 +548,7 @@
       try { await NS._rpc(form, null, o); } catch (_) { NS._rpcFormFallback?.(form, sub, o); }
     }, on);
 
-    if (cfg.closeOnClick && backdrop) backdrop.addEventListener('click', dismiss, on);
+    if (cfg.closeOnClick && backdrop) backdrop.addEventListener('click', () => dismiss(true), on);
     if (isModal) reg.closeOnEscape = !!cfg.closeOnEscape;
     if (dlg) {
       // A close request the keyboard module did not take: the back
@@ -549,7 +567,7 @@
       // the panel does not close it.
       let down;
       w.addEventListener('pointerdown', e => { down = e.target; }, on);
-      if (cfg.closeOnClick) w.addEventListener('click', e => { e.target == w && down == w && dismiss(); }, on);
+      if (cfg.closeOnClick) w.addEventListener('click', e => { e.target == w && down == w && dismiss(true); }, on);
     }
 
     if (!isModal && (cfg.closeOnEscape || cfg.closeOnClick)) {
@@ -608,7 +626,7 @@
   window.addEventListener('gofastr:navigate', () => {
     NS._chromeCache = {};
     navAt = NS._navEpoch;
-    for (const name of [...NS._modalStack]) if (own(name)?.ep !== navAt) NS.closeWidget(name);
+    for (const name of [...NS._modalStack]) if (own(name)?.ep !== navAt) NS.closeWidget(name, true);
     // A trigger says what the registry holds: a page that Back replays
     // from the screen cache was saved before this close, with its
     // trigger still expanded, and a freshly fetched trigger for a panel

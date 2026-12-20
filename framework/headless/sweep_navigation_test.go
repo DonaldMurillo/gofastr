@@ -134,8 +134,8 @@ func TestSweepNavigationDisabledTabNeitherSelectsNorLinks(t *testing.T) {
 		{Label: "Secrets", Panel: render.Text("s"), Href: "/cfg/secrets", Disabled: true},
 	}})
 	tab := regexp.MustCompile(`<a [^>]*id="cfg-tab-1"[^>]*>`).FindString(h)
-	if !strings.Contains(tab, `aria-disabled="true"`) || strings.Contains(tab, "href=") || strings.Contains(tab, "data-cui-signal-set") {
-		t.Fatalf("a disabled tab still selects or links: %s", tab)
+	if !strings.Contains(tab, `aria-disabled="true"`) || strings.Contains(tab, "href=") || strings.Contains(tab, "data-cui-") {
+		t.Fatalf("a disabled tab still selects, links, or carries data-cui-* wiring: %s", tab)
 	}
 }
 

@@ -238,21 +238,24 @@ func (s *syncRun) answer() (syncResponse, int) {
 	return s.resp, http.StatusOK
 }
 
-func (s *syncRun) audience(ch *ChannelSpec, p map[string]string) (string, string) {
+// audience is the viewer's audience at ch and p; unanswered reports a join
+// that gave no answer, which the sync fails on instead of calling it gone.
+func (s *syncRun) audience(ch *ChannelSpec, p map[string]string) (aud string, unanswered bool) {
 	addr, err := address(ch, p)
 	if err != nil {
-		return "", ""
+		return "", false
 	}
-	return addr, s.h.joinOnce(s.ctx, ch, p, addr)
+	aud, ok := s.h.joinOnceAnswer(s.ctx, ch, p, addr)
+	return aud, !ok && s.ctx.Err() == nil
 }
 
-func (s *syncRun) admitted(spec *RegionSpec, p map[string]string) bool {
+func (s *syncRun) admitted(spec *RegionSpec, p map[string]string) (ok, unanswered bool) {
 	for _, ch := range spec.Channels {
-		if _, aud := s.audience(ch, p); aud == "" {
-			return false
+		if aud, un := s.audience(ch, p); aud == "" {
+			return false, un
 		}
 	}
-	return true
+	return true, false
 }
 
 func (s *syncRun) renderRegions() int {
@@ -318,13 +321,24 @@ func (s *syncRun) over(n int) bool {
 
 func (s *syncRun) render(d descriptor) (regionRender, int) {
 	spec := s.h.region(d.Name)
-	if spec == nil || !s.admitted(spec, d.Params) {
-		if s.ctx.Err() != nil {
+	if spec == nil {
+		return regionRender{gone: true}, http.StatusOK
+	}
+	if ok, unanswered := s.admitted(spec, d.Params); !ok {
+		switch {
+		case s.ctx.Err() != nil:
 			return regionRender{}, statusCanceled
+		case unanswered:
+			return regionRender{}, http.StatusInternalServerError
 		}
 		return regionRender{gone: true}, http.StatusOK
 	}
 	html, err := spec.Render(s.ctx, d.Params)
+	if err == nil && joinUnanswered(s.ctx) {
+		// A nested region's join gave no answer: its empty element must
+		// not replace what the page shows.
+		err = errors.New("a nested region's join gave no answer")
+	}
 	if err != nil {
 		if s.ctx.Err() != nil {
 			return regionRender{}, statusCanceled
@@ -348,10 +362,13 @@ func (s *syncRun) readValues() int {
 			s.resp.Denied = append(s.resp.Denied, addr)
 			continue
 		}
-		_, aud := s.audience(ch, p)
+		aud, unanswered := s.audience(ch, p)
 		if aud == "" {
-			if s.ctx.Err() != nil {
+			switch {
+			case s.ctx.Err() != nil:
 				return statusCanceled
+			case unanswered:
+				return http.StatusInternalServerError
 			}
 			s.resp.Denied = append(s.resp.Denied, addr)
 			continue

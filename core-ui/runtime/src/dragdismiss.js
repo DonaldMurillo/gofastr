@@ -126,7 +126,7 @@
         setTimeout(() => { try { w.style.transform = ''; } catch (_) {} }, 0);
       } else if (close && a.name) {
         if (typeof NS.closeWidget === 'function') {
-          try { NS.closeWidget(a.name); } catch (_) {}
+          try { NS.closeWidget(a.name, true); } catch (_) {}
         }
         // Clear transform AFTER close so the panel doesn't briefly
         // snap back before unmount.

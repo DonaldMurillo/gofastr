@@ -394,6 +394,20 @@ jobs:
         # is skipped. Floor table + exclusions live in the script.
         run: COVERPROFILE="$RUNNER_TEMP/cover.out" bash scripts/coverage-floors.sh
 
+      - name: Upload coverage artifact (main only)
+        # Hands the full-suite main coverprofile to the isolated `codecov` job
+        # below so `id-token: write` never sits on a job that runs PR code.
+        # Non-fatal so a GitHub Artifacts outage never fails the blocking test
+        # job or blocks releases.
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cover-profile
+          path: ${{ runner.temp }}/cover.out
+          retention-days: 1
+          if-no-files-found: ignore
+
       - name: Contracts (gofastr verify)
         # The framework held to its own contract. Runs AFTER the test step
         # so the semantic-coverage manifest those tests write is on disk,
@@ -1338,3 +1352,34 @@ jobs:
           GOFASTR_UPGRADE_FIXTURES: "1"
         run: |
           go test ./evals/upgrade-fixtures/ -count=1 -v
+
+  codecov:
+    # Isolated main-only job so `id-token: write` is never granted to jobs that
+    # run pull-request code. Publishes the full-suite coverprofile produced by
+    # `test` to app.codecov.io via GitHub OIDC. Non-fatal so an upstream outage
+    # never blocks releases or leaves main red.
+    name: "publish coverage (main)"
+    needs: test
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download coverage artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cover-profile
+          path: ${{ runner.temp }}
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: ${{ runner.temp }}/cover.out
+          disable_search: true
+          use_oidc: true
+          fail_ci_if_error: false

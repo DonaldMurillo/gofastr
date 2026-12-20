@@ -113,7 +113,8 @@
     for (const el of [...(at.matches?.('[' + F + ']') ? [at] : []), ...at.querySelectorAll('[' + F + ']')]) if (!seen.has(el)) { seen.add(el); adopt(el, fresh); }
   }
 
-  // prune forgets idle records no element shows.
+  // prune forgets idle records no element shows and returns the ones
+  // still on the page, excluding writes kept only until they settle.
   function prune() {
     const on = new Set([...document.querySelectorAll('[' + F + ']')].map(recKey));
     for (const [k, r] of recs) {
@@ -125,6 +126,7 @@
         if (x && Object.hasOwn(x, n) && !x[n].listeners?.length) delete x[n];
       }
     }
+    return on;
   }
 
   // The part of a sync live keeps the records in.
@@ -135,12 +137,14 @@
       if (!r) for (const k of recs.keys()) dRecs.add(k);
       else for (const el of document.querySelectorAll('[' + F + '][' + RT + ']')) if (r.includes(el.getAttribute(RT))) dRecs.add(recKey(el));
     },
-    // held picks the records a sync sends, at most n, MAX of an entity
+    pruneRecs: prune,
+    // held picks the records a sync sends, at most ALL, MAX of an entity
     // and their body under b bytes, and takes them off the dirty set, so
     // each sync reads ones the last did not; back puts them on again,
     // behind the others, so one that keeps failing never comes first.
     held(size, b) {
       prune();
+      if (!b) return { more: dRecs.size };
       let held, fields, t, n = ALL, keys;
       const pick = () => {
         const per = {};
@@ -160,7 +164,7 @@
       };
       for (pick(); t > 1 && size({ recs: held, fields }) > b; pick()) n = t >> 1;
       for (const k of keys) dRecs.delete(k);
-      return { recs: held, fields, back: () => { for (const k of keys) { const r = recs.get(k); if (r) { recs.delete(k); recs.set(k, r); dRecs.add(k); } } }, more: dRecs.size };
+      return { recs: held, fields, keys, back: () => { for (const k of keys) { const r = recs.get(k); if (r) { recs.delete(k); recs.set(k, r); dRecs.add(k); } } }, more: dRecs.size };
     },
     // took applies a sync's records: newer versions move, lost records'
     // fields leave the page. stale (a clear came while the sync ran):

@@ -8,11 +8,13 @@ invariants:
     rule: Broadcast drops a message when the hub's queue is full, and Run drops it for a connection whose send buffer is full, so neither the caller nor the loop waits on a slow connection.
     enforced_by:
       - test: core/stream.TestSweepHubNeverWaitsOnAFullConnection
+      - model: core/stream.TestModelHubConnSetLifecycle
   - id: watcher-ends-with-registration
     rule: Unregister stops the connection's close watcher.
     enforced_by:
       - test: core/stream.TestHubUnregisterStopsCloseWatcher
       - test: core/stream.TestConnSetUnregisterEndsEachWatcher
+      - model: core/stream.TestModelHubConnSetLifecycle
   - id: one-connection-set
     rule: Hub and StateChannel register, unregister and stop-close their connections through one connSet, whose close watcher unregisters a closed connection and ends with the registration, and whose closeAll closes every connection and refuses later registrations.
     enforced_by:
@@ -28,3 +30,4 @@ invariants:
     enforced_by:
       - test: core/stream.TestHubStopClosesConnections
       - test: core/stream.TestHubRegisterAfterStop
+      - model: core/stream.TestModelHubConnSetLifecycle

@@ -33,6 +33,26 @@
   // does solo, set when each kind goes alone (the next is solo % 3).
   let pj = [], denied = new Set(), sk = new Set(), allR = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, solo = 0, runs = 0, setT = 0, setG = false, cg = 0, gen = 0;
 
+  // Staleness. st: the addresses the stream says wait for a check that got
+  // no answer; bad: regions whose last sync failed. A region in either
+  // carries data-cui-live-stale; NS.liveStatus mirrors the state, mutated
+  // in place, and gofastr:live-status fires on document when it changes.
+  // The page refreshes on its own once the server answers.
+  const ST = 'data-cui-live-stale', st = new Set(), bad = new Set();
+  const fv = new Set(), fr = new Set(); // the values and records whose last sync failed
+  const LS = NS.liveStatus = { stale: false, addresses: [], syncFailing: false };
+  function keep(failed, present) {
+    for (const k of failed) if (!present.has(k)) failed.delete(k);
+  }
+  function mark() {
+    for (const el of bad) if (!el.isConnected) bad.delete(el);
+    if (fv.size) keep(fv, NS._liveV.prune());
+    if (fr.size) keep(fr, L.pruneRecs());
+    for (const el of document.querySelectorAll(RG)) el.toggleAttribute(ST, bad.has(el) || chs(el).some((a) => st.has(a)));
+    const a = [...st].sort(), f = fv.size + fr.size + bad.size > 0, was = JSON.stringify([LS.addresses, LS.syncFailing]);
+    Object.assign(LS, { stale: a.length > 0 || f, addresses: a, syncFailing: f });
+    if (JSON.stringify([a, f]) != was) document.dispatchEvent(new CustomEvent('gofastr:live-status', { detail: LS }));
+  }
   const chs = (el) => (el.getAttribute(CH) || '').split(' ').filter(Boolean);
   const enc = (a) => btoa(JSON.stringify(a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
@@ -88,6 +108,7 @@
       add ||= fit(here())[0].filter((x) => !pj.includes(x));
       if (gen && !fresh && !chs(el).some((x) => add.includes(x))) { dirty.add(el); need = true; }
     }
+    if (st.size) mark(); // a region that came in follows an address still stale
     setChange();
     kick();
   }
@@ -96,6 +117,7 @@
   new MutationObserver((ms) => {
     if (!ms.some((m) => m.removedNodes.length)) return;
     for (const el of dirty) if (!el.isConnected) dirty.delete(el);
+    if (LS.syncFailing) mark();
     if (!setT) { setG = false; setT = setTimeout(fire, 2e3); }
   }).observe(document.documentElement, { childList: true, subtree: true });
 
@@ -133,56 +155,64 @@
     allR = false;
     dirty.clear();
     const grp = L.grp?.(want, (el) => dirty.add(el)) || [];
-    // Records take what they need up to rb bytes, then regions fill the
-    // body up to BUD; what does not fit waits for the next sync.
-    let vals = NS._liveV?.want() || [], regs = grp.slice(0, lim), h = L.held?.(size, rb) || {}, nrec = Object.values(h.recs || {}).flatMap(Object.keys).length, body;
-    const more = vals.more || vals.length > lim;
-    NS._liveV?.again(vals.slice(lim));
-    vals = vals.slice(0, lim);
-    // After a sync of one region, value and record failed, a sync sends
-    // regions, values or records, the next kind each time; a turn whose
-    // kind has nothing waiting posts nothing and passes to the next.
-    if (solo) {
-      const k = solo++ % 3;
-      if (k) regs = [];
-      if (k != 1) { NS._liveV?.again(vals); vals = []; }
-      if (k < 2) { h.back?.(); need ||= nrec; h = {}; nrec = 0; }
-    }
+    // Pick the kind before taking any work. Rotating a skipped queue
+    // can leave the same item first every time its turn comes around.
+    const k = solo ? solo++ % 3 : -1;
+    const vals = NS._liveV?.want(k < 0 || k == 1 ? lim : 0) || [];
+    const h = L.held?.(size, k < 0 || k == 2 ? rb : 0) || {}, nrec = h.keys?.length || 0;
+    // Records take up to rb bytes, then regions fill the body up to BUD.
+    let regs = k > 0 ? [] : grp.slice(0, lim), body;
     const mk = () => body = { regions: regs.map((x, i) => ({ i, ...L.desc(x) })), recs: h.recs, fields: h.fields, values: vals };
     for (mk(); regs.length > 1 && size(body) > BUD; mk()) regs = regs.slice(0, regs.length >> 1);
     for (const el of grp.slice(regs.length).flat()) dirty.add(el);
-    need ||= dirty.size || h.more || more;
+    need ||= dirty.size || h.more || vals.more;
+    // fail: what this sync carried stays stale, retried or not.
+    // ok: no new stream and no clear of a since this sync began.
+    const ok = (a) => g == gen && !(cut.get(a) > c0);
+    const fail = () => {
+      for (const el of regs.flat()) if (chs(el).every(ok)) bad.add(el);
+      for (const a of vals) if (ok(a)) fv.add(a);
+      for (const k of h.keys || []) fr.add(k);
+    };
     try {
       // Nothing to read: a bump only regions and records elsewhere hear.
       if (!regs.length && !vals.length && !nrec) return;
       const res = await post('/__gofastr/live', body, 1), s = res.status;
-      // Past the server's bounds (413) or its deadline (503): send half
-      // as many regions and values, or, with one at most, records in
-      // half the bytes, or, with one of each kind, each kind alone. One
-      // item alone 413 leaves as it is; 503 sends it again, behind the
-      // rest of its kind.
-      if (s == 413 || s == 503) {
+      if (g != gen) return;
+      // A sync can exceed a bound (413), miss its deadline (503) or
+      // fail on a single unanswered join (500). Halve the regions and
+      // values, then the record bytes, then send each kind alone.
+      // Only a lone 413 stops retrying.
+      if (s == 413 || s == 500 || s == 503) {
         const n = Math.max(regs.length, vals.length);
         if (n > 1) lim = n >> 1;
         else if (nrec > 1) rb = size({ recs: h.recs, fields: h.fields }) >> 1;
         else if (!!regs.length + !!vals.length + !!nrec > 1) solo = 3;
-        else if (s == 413) return;
+        else if (s == 413) return fail();
         throw 0;
       }
       if (!res.ok || res.redirected) {
         if (res.status >= 500 || res.status == 429) throw 0;
-        return;
+        return fail();
       }
       // An address cleared while the sync ran takes nothing from it, and
       // after a stream admitted since, whose viewer may differ, nothing does.
       // A record follows no address: after any clear its answer is read
       // again, and only what it lost applies.
-      const d = await res.json(), ok = (a) => g == gen && !(cut.get(a) > c0);
+      const d = await res.json();
       if (ok()) L.took?.(d, cg != c0);
       NS._liveV?.take(d, ok);
       await L.take?.(d, regs, (el) => ok() && chs(el).every(ok));
       retry = 0;
+      // An answer a new stream made moot settles nothing.
+      if (g == gen) {
+        for (const el of regs.flat()) bad.delete(el);
+        for (const a of vals) fv.delete(a);
+        if (cg == c0) for (const k of h.keys || []) fr.delete(k);
+      }
     } catch {
+      if (g != gen) return;
+      fail();
       // What failed goes behind what waits of its kind, so one region,
       // value or record that keeps failing holds up none of the rest.
       for (const el of regs.flat()) dirty.add(el);
@@ -191,6 +221,7 @@
       need = true;
       retry = Math.min(1e4, retry * 2 || 250);
     } finally {
+      mark();
       busy = false;
       runs++;
       end = 2 * Date.now() - end;
@@ -230,9 +261,11 @@
   function clear(list) {
     cg++;
     for (const a of list) {
+      st.delete(a);
+      fv.delete(a);
       denied.add(a);
       cut.set(a, cg);
-      for (const el of document.querySelectorAll(RG + '[' + CH + '~="' + CSS.escape(a) + '"]')) { dirty.delete(el); L.empty?.(el); }
+      for (const el of document.querySelectorAll(RG + '[' + CH + '~="' + CSS.escape(a) + '"]')) { dirty.delete(el); bad.delete(el); L.empty?.(el); }
       NS._liveV?.clear(a);
     }
     L.hitRecs?.();
@@ -247,6 +280,7 @@
   function ready(m) {
     const a = here(), j = fit(a)[0], skip = a.filter((x) => !j.includes(x));
     gen++;
+    st.clear();
     sk = new Set([...(m.skipped || []), ...skip]);
     denied = new Set();
     clear(m.denied || []);
@@ -274,6 +308,9 @@
     if (m?.ready) ready(m);
     if (m?.b) batch(m.b);
     if (m?.r || m?.recheck) redo();
+    if (m?.stale) { st.clear(); for (const a of m.stale) st.add(a); }
+    if (m?.fresh) st.clear();
+    if (m?.clear || m?.ready || m?.stale || m?.fresh) mark();
     kick();
   }
 
