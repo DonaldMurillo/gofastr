@@ -61,7 +61,8 @@
     return NS.say('ui.dictate.mic_error', 'Microphone error: {{error}}', { error: (err && err.message) || name || 'unavailable' });
   };
 
-  const isLocked = (field) => !!(field.disabled || field.readOnly || (field.matches && field.matches(':disabled')));
+  const ownLocked = (field) => !!(field.disabled || field.readOnly);
+  const isLocked = (field) => !!(ownLocked(field) || (field.matches && field.matches(':disabled')));
 
   const findExplicit = (field, scope) => {
     const id = field.id;
@@ -80,7 +81,7 @@
     if (exp) return exp;
     const next = field.nextElementSibling;
     if (next && next.hasAttribute('data-cui-dictate-auto')) {
-      next.disabled = isLocked(field);
+      next.disabled = ownLocked(field);
       return next;
     }
     const id = field.id;
@@ -100,7 +101,7 @@
       btn.setAttribute('data-cui-dictate-trigger', id);
       btn.setAttribute('aria-controls', id);
     }
-    btn.disabled = isLocked(field);
+    btn.disabled = ownLocked(field);
     field.insertAdjacentElement('afterend', btn);
     if (typeof NS.loadComponentCSS === 'function') {
       for (const el of [btn, ...btn.querySelectorAll('[data-cui-comp]')]) {
@@ -149,7 +150,7 @@
       const exp = findExplicit(field, scope);
       const cur = existing.entry.btn;
       if (cur && cur.isConnected && (!exp || exp === cur)) {
-        if (cur.hasAttribute('data-cui-dictate-auto')) cur.disabled = isLocked(field);
+        if (cur.hasAttribute('data-cui-dictate-auto')) cur.disabled = ownLocked(field);
         return;
       }
       teardown(existing);
@@ -165,9 +166,8 @@
     if (btn.hasAttribute('data-cui-dictate-auto') && typeof MutationObserver === 'function') {
       sync = new MutationObserver(() => {
         if (!field.isConnected) { sync.disconnect(); return; }
-        const locked = isLocked(field);
-        btn.disabled = locked;
-        if (locked && active.has(entry)) abortEntry(entry);
+        btn.disabled = ownLocked(field);
+        if (isLocked(field) && active.has(entry)) abortEntry(entry);
       });
       sync.observe(field, { attributes: true, attributeFilter: ['disabled', 'readonly'] });
     }

@@ -14,6 +14,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
+var testExportComputeFS = fstest.MapFS{
+	"runtime.mjs":       {Data: []byte(`export const url = "/__gofastr/compute/export-fs/engine.wasm";`)},
+	"model/config.json": {Data: []byte(`{"token":"/__gofastr/untouched"}`)},
+	".env":              {Data: []byte("SECRET=1")},
+}
+
 // Exported pages carry the compute manifest and the compute module, which
 // fetches /__gofastr/compute/<name>.js|.wasm. A static host resolves those
 // by path, so every registered worker and WebAssembly module must be on
@@ -22,15 +28,10 @@ import (
 func TestBuildExportsComputeAssets(t *testing.T) {
 	worker := []byte("self.onmessage=(e)=>postMessage(e.data)")
 	wasm := []byte("\x00asm\x01\x00\x00\x00/__gofastr/")
-	modelJSON := []byte(`{"token":"/__gofastr/untouched"}`)
-	runtimeMJS := []byte(`export const url = "/__gofastr/compute/export-fs/engine.wasm";`)
+	modelJSON := testExportComputeFS["model/config.json"].Data
 	compute.RegisterWorker("export-echo", worker)
 	compute.RegisterWASM("export-echo", wasm)
-	compute.RegisterFS("export-fs", fstest.MapFS{
-		"runtime.mjs":       {Data: runtimeMJS},
-		"model/config.json": {Data: modelJSON},
-		".env":              {Data: []byte("SECRET=1")},
-	})
+	compute.RegisterFS("export-fs", testExportComputeFS)
 
 	a := coreapp.NewApp("SSGCompute")
 	a.Register("/", &homeScreen{}, nil)
