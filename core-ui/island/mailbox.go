@@ -2,6 +2,7 @@ package island
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -65,6 +66,7 @@ type liveCheck struct {
 	tick     bool          // only the periodic recheck or a reset asked: it spends the join budget
 	periodic bool          // it is the periodic check, whose end schedules the next
 	gated    bool          // a reset the budget put off sent its frame; work of its addresses goes ahead of this check (aheadOf)
+	retry    bool          // it carries an explicit check put off without an answer; its answer ends the stale state
 }
 
 func (c *liveCheck) empty() bool {
@@ -86,6 +88,7 @@ func (c *liveCheck) merge(o *liveCheck) {
 	c.recheck = c.recheck || o.recheck
 	c.periodic = c.periodic || o.periodic
 	c.gated = c.gated || o.gated
+	c.retry = c.retry || o.retry
 }
 
 type mailbox struct {
@@ -105,6 +108,12 @@ type mailbox struct {
 	clears    []string
 	reset     bool
 	recheck   bool // a {"recheck":1} frame is owed
+	// stale holds the addresses whose work waits for a check that got no
+	// answer; staleOwed and freshOwed are the {"stale":[...]} and
+	// {"fresh":1} frames owed.
+	stale     map[string]bool
+	staleOwed bool
+	freshOwed bool
 	want      liveCheck
 	checking  *liveCheck // the check under way, nil when none
 	deferred  *liveCheck // a check the join budget put off until the retry timer
@@ -252,6 +261,10 @@ func (mb *mailbox) arrivalTierLocked(b liveseam.Bump) (t tier, ahead bool) {
 		return tierWait, false
 	case mb.checking != nil && mb.checking.covers(a):
 		return tierReview, false
+	case mb.stale[a]:
+		// An explicit check of a got no answer: until one does, its later
+		// work goes out naming no record and carrying no patch data.
+		return tierFree, true
 	}
 	return tierFree, false
 }
@@ -417,6 +430,10 @@ func (mb *mailbox) Clear(addrs []string) {
 		delete(mb.gens, a)
 		mb.dropItemLocked(a)
 		mb.clears = append(mb.clears, a)
+		if mb.stale[a] {
+			delete(mb.stale, a)
+			mb.freshOwed = mb.freshOwed || len(mb.stale) == 0
+		}
 	}
 	mb.mu.Unlock()
 	mb.signal()
@@ -464,15 +481,16 @@ func (mb *mailbox) retryCheck() { mb.fullCheck(false) }
 func (mb *mailbox) fullCheck(periodic bool) {
 	mb.mu.Lock()
 	if d := mb.deferred; periodic || d != nil {
-		if mb.want.empty() {
-			mb.want.tick = true
+		tick := mb.want.empty() || mb.want.tick
+		if periodic {
+			mb.want.all, mb.want.periodic = true, true
 		}
-		mb.want.all = true
-		mb.want.periodic = mb.want.periodic || periodic
 		if d != nil {
 			mb.deferred = nil
 			mb.want.merge(d)
+			tick = tick && d.tick
 		}
+		mb.want.tick = tick
 	}
 	mb.mu.Unlock()
 	mb.signal()
@@ -529,6 +547,12 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 		return false, true
 	}
 	mb.moveLocked(c.covers, freeReviewed)
+	if len(mb.stale) > 0 {
+		maps.DeleteFunc(mb.stale, func(a string, _ bool) bool {
+			return c.covers(a) && !mb.waitingForAnswerLocked(a)
+		})
+		mb.freshOwed = len(mb.stale) == 0
+	}
 	if c.recheck {
 		mb.recheck = true
 	}
@@ -538,12 +562,20 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 	return c.periodic, false
 }
 
+func (mb *mailbox) waitingForAnswerLocked(a string) bool {
+	if mb.want.covers(a) && (!mb.want.tick || mb.want.retry) {
+		return true
+	}
+	return mb.deferred != nil && mb.deferred.retry && mb.deferred.covers(a)
+}
+
 func (mb *mailbox) putOffLocked(c *liveCheck) {
 	if mb.deferred == nil {
-		mb.deferred = &liveCheck{}
+		mb.deferred = &liveCheck{tick: true}
 	}
 	d := mb.deferred
 	d.merge(c)
+	d.tick = d.tick && c.tick
 	switch {
 	case c.then == liveseam.ThenReset:
 		d.then, d.gated = liveseam.ThenNothing, true
@@ -551,10 +583,30 @@ func (mb *mailbox) putOffLocked(c *liveCheck) {
 			d.then = liveseam.ThenRecheck
 		}
 		mb.resetLocked()
-	case c.gated:
+	case c.gated || !c.tick:
+		// An explicit check is put off only when a join gave no answer, so
+		// what it reviewed, CheckEachChange work included, waits for one.
 		mb.moveLocked(c.covers, holdReviewed)
+		mb.markStaleLocked(c)
+		d.retry = true
 	default:
+		// A stale address's work waits for an explicit check, wherever
+		// that check is queued.
+		mb.moveLocked(func(a string) bool { return c.covers(a) && mb.stale[a] }, holdReviewed)
 		mb.moveLocked(c.covers, freeReviewed)
+	}
+}
+
+// markStaleLocked records that the work c reviewed waits for an answer,
+// so the page learns which addresses it shows may be out of date.
+func (mb *mailbox) markStaleLocked(c *liveCheck) {
+	if mb.stale == nil {
+		mb.stale = map[string]bool{}
+	}
+	for a := range mb.gens {
+		if c.covers(a) && !mb.stale[a] {
+			mb.stale[a], mb.staleOwed = true, true
+		}
 	}
 }
 
@@ -575,7 +627,7 @@ func (mb *mailbox) resetLocked() {
 func (mb *mailbox) delay() time.Duration {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
-	if len(mb.islandOrder) > 0 || len(mb.clears) > 0 || mb.reset || mb.recheck {
+	if len(mb.islandOrder) > 0 || len(mb.clears) > 0 || mb.reset || mb.recheck || mb.staleOwed || mb.freshOwed {
 		return 0
 	}
 	if !mb.readyLocked() {
@@ -617,12 +669,26 @@ func (mb *mailbox) drain() []eventFrame {
 		out = append(out, eventFrame{liveEvent, `{"recheck":1}`})
 		mb.recheck = false
 	}
+	out = mb.staleFrameLocked(out)
 	for _, id := range mb.islandOrder {
 		out = append(out, eventFrame{islandEvent, islandJSON(id, mb.islands[id])})
 	}
 	clear(mb.islands)
 	mb.islandOrder = mb.islandOrder[:0]
 	mb.bytes = 0
+	return out
+}
+
+// staleFrameLocked appends the owed stale or fresh frame: stale names
+// every address still waiting, and fresh goes out only once none is.
+func (mb *mailbox) staleFrameLocked(out []eventFrame) []eventFrame {
+	switch {
+	case len(mb.stale) > 0 && mb.staleOwed:
+		out = append(out, eventFrame{liveEvent, `{"stale":` + jsonStrings(slices.Sorted(maps.Keys(mb.stale))) + `}`})
+	case len(mb.stale) == 0 && mb.freshOwed:
+		out = append(out, eventFrame{liveEvent, `{"fresh":1}`})
+	}
+	mb.staleOwed, mb.freshOwed = false, false
 	return out
 }
 
