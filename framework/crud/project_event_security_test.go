@@ -37,6 +37,20 @@ func projectedEvent(ch *CrudHandler, record map[string]any) event.Event {
 	return event.Event{Type: event.EntityCreated, Data: ch.eventData(context.Background(), record)}
 }
 
+func TestProjectEventRequiresTableReadScope(t *testing.T) {
+	fields := []schema.Field{{Name: "title", Type: schema.String}}
+	cfg := makeEntityConfig("notes", "private_notes", "", fields)
+	ch, _ := setupSecurityTestHandler(t, cfg, `CREATE TABLE private_notes (id TEXT PRIMARY KEY, title TEXT);`)
+	ev := projectedEvent(ch, map[string]any{"id": "n1", "title": "x"})
+	ctx := projectCtx("u1")
+	if _, ok := ch.ProjectEvent(access.WithHeldScopes(ctx, []string{"notes:read"}), ev); ok {
+		t.Error("a token without private_notes:read was shown the record")
+	}
+	if _, ok := ch.ProjectEvent(access.WithHeldScopes(ctx, []string{"private_notes:read"}), ev); !ok {
+		t.Error("a token holding private_notes:read was refused")
+	}
+}
+
 // ProjectEvent applies the read gates a GET of the record applies before
 // its query: the Access.Read permission on the record, authentication for a
 // non-public entity, and the record's owner and tenant against the

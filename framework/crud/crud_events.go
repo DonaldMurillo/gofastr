@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/stream"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
@@ -447,9 +448,12 @@ func eventVersion(data map[string]any) string {
 }
 
 // eventReadable runs the gates a GET of the event's record runs before its
-// query: authentication for an entity that is not Public, the owner, tenant and session gates, the read permission on the
-// record, and the record's owner and tenant against the reader's.
+// query, including the caller's table read scope, authentication, read
+// permission on the record, and the record's owner and tenant.
 func (ch *CrudHandler) eventReadable(ctx context.Context, data map[string]any) bool {
+	if !access.ScopeAllows(ctx, access.Permission(ch.Entity.GetTable()+":read")) {
+		return false
+	}
 	cfg := ch.Entity.Config
 	if cfg.Scope.OwnerField == "" && !cfg.Exposure.Public {
 		if _, ok := handler.GetUser(ctx); !ok {
