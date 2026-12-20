@@ -296,6 +296,9 @@ func checkHubStopWithoutRun(t *testing.T) {
 		if err := h.Broadcast([]byte("after-stop")); err != nil {
 			t.Fatalf("Broadcast after Stop returned error: %v", err)
 		}
+		if got := len(h.broadcast); got != 0 {
+			t.Fatalf("Broadcast after Stop enqueued %d messages, want 0", got)
+		}
 		if got := len(after.sendBuffer); got != 0 {
 			t.Fatalf("Broadcast after Stop delivered %d frames, want 0", got)
 		}

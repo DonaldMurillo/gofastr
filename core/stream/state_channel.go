@@ -186,6 +186,7 @@ func (c *StateChannel[Role, Snapshot, Event]) Unregister(conn *WebSocketConn) {
 func (c *StateChannel[Role, Snapshot, Event]) Stop() {
 	if c.stopped.CompareAndSwap(false, true) {
 		close(c.stop)
+		c.conns.closeAll()
 	}
 }
 

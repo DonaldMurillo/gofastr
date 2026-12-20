@@ -357,72 +357,71 @@ func (ch *CrudHandler) checkBelongsToScope(ctx context.Context, r *http.Request,
 	}
 	var registered map[string]*entity.Entity
 	for _, rel := range rels {
-		raws, named := w.tuple(ch, rel)
-		if !named {
-			continue
-		}
-		if slices.Contains(raws, nil) {
-			continue
-		}
-		if w.kept != nil && w.kept(rel, raws) {
-			continue
-		}
-		parts := make([]string, len(raws))
-		for i, v := range raws {
-			parts[i] = fmt.Sprint(v)
-		}
-		fk := entity.JoinKey(parts)
-		if registered == nil {
-			registered = ch.Registry.All()
-		}
-		if _, known := registered[rel.Entity]; !known {
-			continue
-		}
-		target, err := entity.ResolveTarget(ch.Registry, ch.Entity, rel.Entity)
-		if err != nil {
-			return fmt.Errorf("check belongs_to %q: cannot resolve target %q: %w", rel.Name, rel.Entity, err)
-		}
-		if target == nil {
-			return fmt.Errorf("check belongs_to %q: unknown target entity %q", rel.Name, rel.Entity)
-		}
-		hasReadScope := len(readScopeFilters(ctx, target)) > 0
-		if target.Config.Scope.OwnerField == "" && !target.Config.Scope.MultiTenant && !target.Config.Scope.SoftDelete && !hasReadScope {
-			if err := ch.belongsToHookScope(ctx, r, rel, target, raws, fk); err != nil {
-				return err
-			}
-			continue
-		}
-		table, err := query.SafeIdent(target.GetTable())
-		if err != nil {
-			return fmt.Errorf("relation %q target table %q: %w", rel.Name, target.GetTable(), err)
-		}
-		if err := entity.CheckRelationKeys(ch.Entity, rel, target); err != nil {
-			return fmt.Errorf("check belongs_to %q: %w", rel.Name, err)
-		}
-		targetKey := target.KeyColumns()
-		keyCols, err := query.SafeColumns(targetKey, "column")
-		if err != nil {
-			return fmt.Errorf("relation %q target key: %w", rel.Name, err)
-		}
-		conds := make([]string, len(keyCols))
-		allArgs := make([]any, len(keyCols))
-		for i, c := range keyCols {
-			conds[i] = fmt.Sprintf("%s = $%d", query.QuoteKeyword(c), i+1)
-			allArgs[i] = coercePKValue(ch.Registry, target, targetKey[i], raws[i])
-		}
-		q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(keyCols[0]), conds, allArgs)
-		var hit any
-		if err := ch.conn(ctx).QueryRowContext(ctx, q, allArgs...).Scan(&hit); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("%w: relation %q target %s/%s is not readable by this caller", errNotFound, rel.Name, rel.Entity, fk)
-			}
-			return fmt.Errorf("relation %q target lookup: %w", rel.Name, err)
-		}
-		if err := ch.belongsToHookScope(ctx, r, rel, target, raws, fk); err != nil {
+		if err := ch.checkBelongsToRelation(ctx, r, w, rel, &registered); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (ch *CrudHandler) checkBelongsToRelation(ctx context.Context, r *http.Request, w fkWrite, rel entity.Relation, registered *map[string]*entity.Entity) error {
+	raws, named := w.tuple(ch, rel)
+	if !named || slices.Contains(raws, nil) || (w.kept != nil && w.kept(rel, raws)) {
+		return nil
+	}
+	parts := make([]string, len(raws))
+	for i, v := range raws {
+		parts[i] = fmt.Sprint(v)
+	}
+	fk := entity.JoinKey(parts)
+	if *registered == nil {
+		*registered = ch.Registry.All()
+	}
+	if _, known := (*registered)[rel.Entity]; !known {
+		return nil
+	}
+	target, err := entity.ResolveTarget(ch.Registry, ch.Entity, rel.Entity)
+	if err != nil {
+		return fmt.Errorf("check belongs_to %q: cannot resolve target %q: %w", rel.Name, rel.Entity, err)
+	}
+	if target == nil {
+		return fmt.Errorf("check belongs_to %q: unknown target entity %q", rel.Name, rel.Entity)
+	}
+	return ch.checkBelongsToTargetRow(ctx, r, rel, target, raws, fk)
+}
+
+func (ch *CrudHandler) checkBelongsToTargetRow(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, raws []any, fk string) error {
+	hasReadScope := len(readScopeFilters(ctx, target, ch.Registry)) > 0
+	if target.Config.Scope.OwnerField == "" && !target.Config.Scope.MultiTenant && !target.Config.Scope.SoftDelete && !hasReadScope {
+		return ch.belongsToHookScope(ctx, r, rel, target, raws, fk)
+	}
+	table, err := query.SafeIdent(target.GetTable())
+	if err != nil {
+		return fmt.Errorf("relation %q target table %q: %w", rel.Name, target.GetTable(), err)
+	}
+	if err := entity.CheckRelationKeys(ch.Entity, rel, target); err != nil {
+		return fmt.Errorf("check belongs_to %q: %w", rel.Name, err)
+	}
+	targetKey := target.KeyColumns()
+	keyCols, err := query.SafeColumns(targetKey, "column")
+	if err != nil {
+		return fmt.Errorf("relation %q target key: %w", rel.Name, err)
+	}
+	conds := make([]string, len(keyCols))
+	allArgs := make([]any, len(keyCols))
+	for i, c := range keyCols {
+		conds[i] = fmt.Sprintf("%s = $%d", query.QuoteKeyword(c), i+1)
+		allArgs[i] = coercePKValue(ch.Registry, target, targetKey[i], raws[i])
+	}
+	q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(keyCols[0]), conds, allArgs, ch.Registry)
+	var hit any
+	if err := ch.conn(ctx).QueryRowContext(ctx, q, allArgs...).Scan(&hit); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: relation %q target %s/%s is not readable by this caller", errNotFound, rel.Name, rel.Entity, fk)
+		}
+		return fmt.Errorf("relation %q target lookup: %w", rel.Name, err)
+	}
+	return ch.belongsToHookScope(ctx, r, rel, target, raws, fk)
 }
 
 // belongsToHookScope refuses a reference onto a row the target's own

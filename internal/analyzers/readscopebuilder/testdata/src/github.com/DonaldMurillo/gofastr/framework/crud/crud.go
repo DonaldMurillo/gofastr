@@ -179,3 +179,37 @@ func sinkUnnamedVariadic(xs ...struct {
 func badUnnamedVariadic(rs *entity.ReadScopeConfig) int {
 	return sinkUnnamedVariadic(*rs, *rs) // want "converting ReadScopeConfig to another type bypasses readscopebuilder" "converting ReadScopeConfig to another type bypasses readscopebuilder"
 }
+
+func okSameComparable[T comparable](a, b T) bool { return a == b }
+
+func okUseComparable(a, b *entity.ReadScopeConfig) bool { return okSameComparable(a, b) }
+
+type namedSink func(struct {
+	Filter       []entity.RowPredicate
+	Unrestricted string
+}) int
+
+func badNamedFuncType(fn namedSink, rs *entity.ReadScopeConfig) int {
+	return fn(*rs) // want "converting ReadScopeConfig to another type bypasses readscopebuilder"
+}
+
+func pairScope(rs *entity.ReadScopeConfig) (entity.ReadScopeConfig, int) {
+	return *rs, 1
+}
+
+func badMultiResultAssign(rs *entity.ReadScopeConfig) int {
+	var dst struct {
+		Filter       []entity.RowPredicate
+		Unrestricted string
+	}
+	var n int
+	dst, n = pairScope(rs) // want "converting ReadScopeConfig to another type bypasses readscopebuilder"
+	return len(dst.Filter) + n
+}
+
+func badMultiResultReturn(rs *entity.ReadScopeConfig) (struct {
+	Filter       []entity.RowPredicate
+	Unrestricted string
+}, int) {
+	return pairScope(rs) // want "converting ReadScopeConfig to another type bypasses readscopebuilder"
+}
