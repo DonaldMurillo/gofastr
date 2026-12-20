@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +77,34 @@ func WithTLS(cfg TLSConfig) AppOption {
 	return func(a *App) { a.Config.TLS = &cfg }
 }
 
+func tlsConfigFromEnv() (*TLSConfig, error) {
+	names := os.Getenv("GOFASTR_TLS_DOMAINS")
+	if names == "" {
+		return nil, nil
+	}
+	ac := &AutoCertConfig{
+		Domains:  strings.Split(names, ","),
+		CacheDir: os.Getenv("GOFASTR_TLS_CACHE_DIR"),
+		Email:    os.Getenv("GOFASTR_TLS_EMAIL"),
+	}
+	for i, name := range ac.Domains {
+		ac.Domains[i] = strings.TrimSpace(name)
+	}
+	if v := strings.TrimSpace(os.Getenv("GOFASTR_TLS_STAGING")); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("framework: invalid GOFASTR_TLS_STAGING %q (want true or false)", v)
+		}
+		if on {
+			ac.DirectoryURL = "https://acme-staging-v02.api.letsencrypt.org/directory"
+			if ac.CacheDir != "" {
+				ac.CacheDir = filepath.Join(ac.CacheDir, "staging")
+			}
+		}
+	}
+	return &TLSConfig{AutoCert: ac}, nil
+}
+
 // WithHTTPProtocols sets the HTTP versions the server speaks.
 // Equivalent to setting AppConfig.HTTPProtocols.
 func WithHTTPProtocols(p http.Protocols) AppOption {
@@ -92,7 +121,7 @@ func (a *App) urlScheme() string {
 func (a *App) serverTLSConfig() (*tls.Config, error) {
 	c := a.Config.TLS
 	if c == nil {
-		return nil, nil
+		return nil, a.tlsEnvErr
 	}
 	files := c.CertFile != "" || c.KeyFile != ""
 	sources := 0

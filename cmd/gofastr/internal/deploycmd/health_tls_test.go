@@ -1,6 +1,9 @@
 package deploycmd
 
 import (
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,4 +84,36 @@ func linkAllBut(t *testing.T, dir, name string) string {
 		}
 	}
 	return shadow
+}
+
+func TestDeployDomainHealthUsesSNI(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("no curl")
+	}
+	s := newServer(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS.ServerName != "shop.example.com" || r.URL.Path != "/ready" {
+			w.WriteHeader(503)
+		}
+	}))
+	defer srv.Close()
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode, path, domains string
+		ok                  bool
+	}{
+		{"staging", "/ready", "shop.example.com", true},
+		{"staging", "/sick", "shop.example.com", false},
+		{"staging", "/ready", "shop.example.com bad.example.com", false},
+		{"production", "/ready", "shop.example.com", false},
+	} {
+		script := plan{name: "shop", root: s.dir}.preamble() + "probe " + port + " " + tc.path + " " + tc.mode + " " + shellQuote(tc.domains) + "\n"
+		out, stderr, code, err := s.ssh(t.Context(), nil, asRoot, strings.NewReader(script))
+		if err != nil || stderr != "" || (code == 0) != tc.ok {
+			t.Errorf("%+v: %v, exit %d, %s%s", tc, err, code, out, stderr)
+		}
+	}
 }

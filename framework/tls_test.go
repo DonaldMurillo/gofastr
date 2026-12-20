@@ -418,3 +418,68 @@ func TestDefaultServerIsHTTP1Only(t *testing.T) {
 		}
 	}
 }
+
+func TestTLSAutoCertFromDeploy(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("GOFASTR_TLS_DOMAINS", "shop.example.com,www.example.com")
+	t.Setenv("GOFASTR_TLS_CACHE_DIR", cache)
+	t.Setenv("GOFASTR_TLS_EMAIL", "ops@example.com")
+	t.Setenv("GOFASTR_TLS_STAGING", "1")
+	app := NewApp()
+	if app.Config.TLS == nil || app.Config.TLS.AutoCert == nil {
+		t.Fatal("no AutoCert from the deploy environment")
+	}
+	ac := app.Config.TLS.AutoCert
+	if strings.Join(ac.Domains, ",") != "shop.example.com,www.example.com" || ac.Email != "ops@example.com" || ac.CacheDir != filepath.Join(cache, "staging") || ac.DirectoryURL != "https://acme-staging-v02.api.letsencrypt.org/directory" {
+		t.Fatalf("staging config = %+v", ac)
+	}
+	if _, err := app.serverTLSConfig(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOFASTR_TLS_STAGING", "")
+	prod := NewApp().Config.TLS.AutoCert
+	if prod.CacheDir != cache || prod.DirectoryURL != "" {
+		t.Fatalf("production config = %+v", prod)
+	}
+	if cfg := NewApp(WithTLS(TLSConfig{CertFile: "cert", KeyFile: "key"})).Config.TLS; cfg.CertFile != "cert" || cfg.AutoCert != nil {
+		t.Errorf("deploy settings replaced WithTLS: %+v", cfg)
+	}
+	t.Setenv("GOFASTR_TLS_CACHE_DIR", "")
+	if _, err := NewApp().serverTLSConfig(); err == nil || !strings.Contains(err.Error(), "CacheDir") {
+		t.Errorf("missing certificate cache: %v", err)
+	}
+}
+
+func TestTLSAutoCertFromDeployStagingValuesAndDiscardWarning(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("GOFASTR_TLS_DOMAINS", "shop.example.com")
+	t.Setenv("GOFASTR_TLS_CACHE_DIR", cache)
+	for _, off := range []string{"", " ", "0", "false", "FALSE"} {
+		t.Setenv("GOFASTR_TLS_STAGING", off)
+		prod := NewApp().Config.TLS.AutoCert
+		if prod.CacheDir != cache || prod.DirectoryURL != "" {
+			t.Fatalf("GOFASTR_TLS_STAGING=%q: config = %+v", off, prod)
+		}
+	}
+	t.Setenv("GOFASTR_TLS_STAGING", "yes")
+	if _, err := NewApp().serverTLSConfig(); err == nil || !strings.Contains(err.Error(), "GOFASTR_TLS_STAGING") {
+		t.Errorf("invalid GOFASTR_TLS_STAGING: %v", err)
+	}
+	t.Setenv("GOFASTR_TLS_STAGING", "")
+	buf, logger := warnBuffer()
+	NewApp(WithLogger(logger), WithTLS(TLSConfig{CertFile: "cert", KeyFile: "key"}), WithConfig(AppConfig{Name: "shop"}))
+	if !strings.Contains(buf.String(), "TLS") {
+		t.Errorf("WithConfig discarding WithTLS must warn even when GOFASTR_TLS_DOMAINS is set: %q", buf.String())
+	}
+}
+
+func TestTLSDeployShapeRefusesAutoCertFromEnv(t *testing.T) {
+	t.Setenv("GOFASTR_TLS_DOMAINS", "shop.example.com")
+	t.Setenv("GOFASTR_TLS_CACHE_DIR", t.TempDir())
+	for _, shape := range []DeployShape{{Replicas: 2}, {Disk: DiskEphemeral}} {
+		app := NewApp(WithDeployShape(shape))
+		if err := app.checkDeployShape(t.Context(), true); err == nil || !strings.Contains(err.Error(), "AutoCert") {
+			t.Errorf("shape %+v: %v, want AutoCert refusal", shape, err)
+		}
+	}
+}
