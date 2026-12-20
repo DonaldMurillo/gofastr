@@ -19,9 +19,16 @@ func TestBreadcrumbsSeparatorsAreGeneratedContent(t *testing.T) {
 		`.fui-breadcrumbs__item + .fui-breadcrumbs__item::before {`,
 		`content: "/" / "";`,
 		`.fui-breadcrumbs__item:nth-last-child(2)::before { content: none; }`,
+		`a.fui-breadcrumbs__link:hover`,
+		`a.fui-breadcrumbs__link:focus-visible`,
+		`@media (pointer: coarse)`,
+		`var(--spacing-touch-target`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("breadcrumbs sheet missing %q", want)
 		}
+	}
+	if strings.Contains(css, "] .fui-breadcrumbs__link:hover") {
+		t.Errorf("hover style should scope to a.fui-breadcrumbs__link so non-clickable spans stay plain:\n%s", css)
 	}
 }

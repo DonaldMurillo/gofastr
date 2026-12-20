@@ -182,7 +182,9 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// Recheck reruns the join of addrs, nil for every membership, and drops what changed.
+// Recheck reruns the join of addrs, nil for every membership, and drops what
+// changed. A join with no answer keeps its membership, and Recheck reports
+// false so the stream retries the check soon.
 func (s *stream) Recheck(ctx context.Context, addrs []string, tick bool) bool {
 	h := s.h
 	h.mu.Lock()
@@ -201,12 +203,7 @@ func (s *stream) Recheck(ctx context.Context, addrs []string, tick bool) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, recheckWait)
 	defer cancel()
-	for _, c := range list {
-		if ctx.Err() != nil {
-			break
-		}
-		c.aud = h.join(ctx, c.m.ch, c.m.params)
-	}
+	unanswered := h.rejoin(ctx, list)
 	h.mu.Lock()
 	cleared, relabeled := s.dropChangedLocked(list)
 	h.mu.Unlock()
@@ -214,7 +211,32 @@ func (s *stream) Recheck(ctx context.Context, addrs []string, tick bool) bool {
 	if relabeled {
 		s.mb.Check([]string{}, liveseam.ThenRecheck)
 	}
-	return true
+	if tick && len(unanswered) > 0 {
+		// The periodic check's joins ran and gave no answer: an explicit
+		// check of those addresses holds their work until one answers.
+		s.mb.Check(unanswered, liveseam.ThenNothing)
+		return true
+	}
+	return len(unanswered) == 0
+}
+
+// rejoin runs the join of each item until ctx ends and returns the
+// addresses that got no answer; each item's aud is its answer, or its
+// current audience when it got none.
+func (h *Hub) rejoin(ctx context.Context, list []*recheckItem) (unanswered []string) {
+	for _, c := range list {
+		c.aud = c.m.audience
+		if ctx.Err() != nil {
+			unanswered = append(unanswered, c.addr)
+			continue
+		}
+		if aud, ok := h.joinAnswer(ctx, c.m.ch, c.m.params); ok {
+			c.aud = aud
+		} else {
+			unanswered = append(unanswered, c.addr)
+		}
+	}
+	return unanswered
 }
 
 // AdmittedAs reports whether ctx runs as the viewer and tenant s was admitted as.

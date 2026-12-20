@@ -234,14 +234,26 @@ func guard[T any](name string, fn func() (T, error)) (out T, err error) {
 }
 
 func (h *Hub) join(ctx context.Context, c *ChannelSpec, p map[string]string) string {
-	aud, err := guard("join of "+c.Pattern, func() (string, error) { return c.Join(ctx, p) })
-	if err != nil || ctx.Err() != nil {
-		if err != nil && !gone(err) && ctx.Err() == nil {
-			h.env.Logger.Warn("live: a channel join failed; the viewer is refused", "channel", c.Pattern, "err", err)
-		}
-		return ""
-	}
+	aud, _ := h.joinAnswer(ctx, c, p)
 	return aud
+}
+
+// joinAnswer is the join's audience; ok is false when the join gave no answer,
+// because it failed with an error other than gone or ctx ended. A refusal, a
+// gone error or a Deny, is an answer even after ctx ended; an audience the
+// join returned after ctx ended is not trusted.
+func (h *Hub) joinAnswer(ctx context.Context, c *ChannelSpec, p map[string]string) (aud string, ok bool) {
+	aud, err := guard("join of "+c.Pattern, func() (string, error) { return c.Join(ctx, p) })
+	switch {
+	case err != nil && gone(err), err == nil && aud == "":
+		return "", true
+	case ctx.Err() != nil:
+		return "", false
+	case err == nil:
+		return aud, true
+	}
+	h.env.Logger.Warn("live: a channel join failed", "channel", c.Pattern, "err", err)
+	return "", false
 }
 
 func (h *Hub) localCount() (streams, members int) {

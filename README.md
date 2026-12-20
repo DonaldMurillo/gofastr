@@ -11,6 +11,7 @@
 A web framework for one developer working with coding agents. Write the UI and server in plain Go, keep what you build understandable, and ship one binary (`CGO_ENABLED=0`)—no separate frontend build.
 
 [![CI](https://github.com/DonaldMurillo/gofastr/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DonaldMurillo/gofastr/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/DonaldMurillo/gofastr/branch/main/graph/badge.svg)](https://app.codecov.io/gh/DonaldMurillo/gofastr)
 [![Release](https://img.shields.io/github/v/release/DonaldMurillo/gofastr)](https://github.com/DonaldMurillo/gofastr/releases)
 [![Go version](https://img.shields.io/github/go-mod/go-version/DonaldMurillo/gofastr)](go.mod)
 [![Go Reference](https://pkg.go.dev/badge/github.com/DonaldMurillo/gofastr.svg)](https://pkg.go.dev/github.com/DonaldMurillo/gofastr)

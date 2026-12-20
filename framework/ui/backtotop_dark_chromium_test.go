@@ -33,7 +33,14 @@ func TestBackToTopDarkHoverBorder(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	// Linux headless CI has no physical pointing device and reports
+	// (hover: none), so pin a fine hover-capable pointer like the desktop
+	// browser under test (Blink pointer type 4 = fine, hover type 2 = hover).
+	ctx := chromedptest.Context(t,
+		chromedptest.Timeout(60*time.Second),
+		chromedptest.AllocatorOptions(chromedp.Flag("blink-settings",
+			"primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2")),
+	)
 	var box map[string]float64
 	var rest, hover string
 	if err := chromedp.Do(ctx,

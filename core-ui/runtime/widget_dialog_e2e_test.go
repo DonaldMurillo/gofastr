@@ -340,10 +340,70 @@ func TestStackedDialogsCloseOneAtATime(t *testing.T) {
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if !scrim.A || scrim.B || !scrim.Locked {
-		t.Errorf("a click on b's scrim must close only b; got %+v", scrim)
+	if !scrim.A || scrim.B || scrim.Active != "a-b" || !scrim.Locked {
+		t.Errorf("a click on b's scrim must close only b and keep focus in a; got %+v", scrim)
 	}
 	if last.A || last.Locked || last.Active != "trigger" {
 		t.Errorf("Escape on a alone must close it, release the lock and return focus to the page trigger; got %+v", last)
+	}
+}
+
+// Clicking a modal's backdrop, tapping its close button, or closing it on a
+// navigation/drag dismiss must not leave focus on a tabindex="-1" page
+// landmark (e.g. .layout-content or <article tabindex="-1"> focused by iOS
+// Safari when tapping an enclosed button), which would paint a blue ring
+// around the entire page.
+func TestDialogBackdropClickDoesNotFocusLandmark(t *testing.T) {
+	chrome := `<dialog class="cui-widget cui-pos-center" data-cui-widget="dlg" aria-label="dlg" open>` +
+		`<div class="cui-panel"><div class="cui-slot cui-slot-body">` +
+		`<button id="dlg-close" type="button" data-cui-action="close">Close</button>` +
+		`</div></div></dialog>`
+	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{
+		"dlg": chrome,
+	})
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var activeAfterBackdrop, activeAfterCloseClick, activeAfterCloseKey, activeAfterDetachedNav string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(url+"/"),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`(() => { const m = document.querySelector('main'); m.tabIndex = -1; m.id = 'page-landmark'; m.focus(); })()`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') })`),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="dlg"]')?.matches(':modal')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.MouseClickXY(5, 5),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterBackdrop),
+		// Clicking [data-cui-action="close"] returns focus to the opening button trigger
+		// rather than falling back to the tabindex=-1 landmark.
+		chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('page-landmark').focus(); window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') }); })()`),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('#dlg-close')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`dlg-close`)),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterCloseClick),
+		// Keyboard activation of [data-cui-action="close"] also returns focus to the trigger.
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') })`),
+		chromedp.Poll[chromedp.Void](`document.activeElement?.id === 'dlg-close'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.KeyEvent(kb.Enter),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterCloseKey),
+		// Navigation / detached trigger close (closeWidget(name, true) or detached pf) must blur the landmark.
+		chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('page-landmark').focus(); window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') }); })()`),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="dlg"]')?.matches(':modal')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('trigger').remove(); window.__gofastr.closeWidget('dlg'); })()`),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterDetachedNav),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if activeAfterBackdrop == "page-landmark" {
+		t.Errorf("backdrop click left focus on tabindex=-1 landmark %q", activeAfterBackdrop)
+	}
+	if activeAfterCloseClick != "trigger" {
+		t.Errorf("pointer click on close button focused %q; want \"trigger\"", activeAfterCloseClick)
+	}
+	if activeAfterCloseKey != "trigger" {
+		t.Errorf("keyboard Enter on close button focused %q; want \"trigger\"", activeAfterCloseKey)
+	}
+	if activeAfterDetachedNav == "page-landmark" {
+		t.Errorf("close with detached trigger left focus on tabindex=-1 landmark %q", activeAfterDetachedNav)
 	}
 }

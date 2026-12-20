@@ -102,7 +102,7 @@ body {
   min-block-size: 100dvh;
   background-color: var(--color-background, #fff);
   color: var(--color-text, #09090B);
-  font-family: var(--font-body, 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif);
+  font-family: var(--font-body, sans-serif);
   line-height: var(--leading-normal, 1.5);
   -webkit-text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
@@ -114,7 +114,7 @@ h1, h2, h3, h4 { font-family: var(--font-heading, var(--font-body, inherit)); }
    classes override every property, and :not(:has(kbd)) keeps nested
    chord wrappers (<kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd>) unboxed. */
 :where(kbd:not(:has(kbd))) {
-  font-family: var(--font-mono, ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", monospace);
+  font-family: var(--font-mono, monospace);
   font-size: 0.85em;
   font-weight: var(--font-weight-semibold, 600);
   padding: 0.05em var(--spacing-sm, 4px);
@@ -150,7 +150,14 @@ td[data-align="end"] {
    and for any host CSS that keys a ring on bare :focus. */
 #main-content:focus:not(:focus-visible),
 main[tabindex="-1"]:focus:not(:focus-visible),
+article[tabindex="-1"]:focus:not(:focus-visible),
 .layout-content[tabindex="-1"]:focus:not(:focus-visible) { outline: none; }
+/* Manual popovers (headless.Tooltip, headless.Menu, headless.Disclosure,
+   toast stacks, anchored popovers) never dim the page. Hiding their
+   unused default ::backdrop keeps iOS 26 Safari's top-layer compositor
+   from clipping page content above the collapsed bottom URL pill — for
+   both styled and unstyled headless pages. */
+:where([popover="manual"])::backdrop { display: none; }
 /* Visually-hidden helper, one recipe under two names: .cui-visually-hidden
    is the kernel's (the SPA route-announce region core-ui/app renders),
    .fui-visually-hidden is framework/ui's (CommandPalette's SR-only
@@ -194,7 +201,7 @@ main[tabindex="-1"]:focus:not(:focus-visible),
   background: var(--color-text, #09090B);
   color: var(--color-background, #FFFFFF);
   border-radius: var(--radii-sm, 6px);
-  font: var(--text-sm, 0.875rem) var(--font-body, system-ui, -apple-system, sans-serif);
+  font: var(--text-sm, 0.875rem) var(--font-body, sans-serif);
   text-decoration: none;
 }
 /* SPA-nav failure toast — shown when loadPage can't fetch the new
@@ -215,8 +222,8 @@ main[tabindex="-1"]:focus:not(:focus-visible),
   background: var(--color-code-surface, #18181B);
   color: var(--color-code-text, #E4E4E7);
   border-radius: var(--radii-md, 8px);
-  font: var(--text-sm, 0.875rem) var(--font-body, system-ui, -apple-system, sans-serif);
-  box-shadow: var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,0.10), 0 4px 6px -4px rgba(0,0,0,0.10));
+  font: var(--text-sm, 0.875rem) var(--font-body, sans-serif);
+  box-shadow: var(--shadow-lg);
   opacity: 0;
   transform: translateY(8px);
   transition: opacity var(--duration-fast, 150ms), transform var(--duration-fast, 150ms);

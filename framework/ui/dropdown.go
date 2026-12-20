@@ -139,9 +139,13 @@ func dropdownCSS(_ style.Theme) string {
   transition: background var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
 }
 [data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger::-webkit-details-marker { display: none; }
-[data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger:hover,
 [data-cui-comp="ui-dropdown"][open] > summary.fui-dropmenu__trigger {
   background: var(--color-surface-soft, #F4F4F5);
+}
+@media (hover: hover) {
+  [data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger:hover {
+    background: var(--color-surface-soft, #F4F4F5);
+  }
 }
 [data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
@@ -160,10 +164,15 @@ func dropdownCSS(_ style.Theme) string {
   box-shadow: none;
   --ui-avatar-size: 2rem;
 }
-[data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger--avatar:hover,
 [data-cui-comp="ui-dropdown"][open] > summary.fui-dropmenu__trigger--avatar {
   background: transparent;
   box-shadow: none;
+}
+@media (hover: hover) {
+  [data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger--avatar:hover {
+    background: transparent;
+    box-shadow: none;
+  }
 }
 @media (pointer: coarse) {
   [data-cui-comp="ui-dropdown"] > summary.fui-dropmenu__trigger--avatar { min-inline-size: var(--spacing-touch-target, 44px); min-block-size: var(--spacing-touch-target, 44px); }
@@ -190,6 +199,9 @@ func dropdownCSS(_ style.Theme) string {
   box-sizing: border-box;
   min-inline-size: min(var(--ui-dropdown-min-width, 14rem), calc(100vi - var(--spacing-2xl, 32px)));
   max-inline-size: min(var(--ui-dropdown-max-width, 28rem), calc(100vi - var(--spacing-2xl, 32px)));
+  max-block-size: calc(100dvh - var(--spacing-xl, 24px) * 2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--spacing-md, 8px);
   background: var(--color-surface, #FFF);
   color: var(--color-text, #09090B);
@@ -211,11 +223,17 @@ func dropdownCSS(_ style.Theme) string {
     position-anchor: --hui-disclosure;
     position: fixed;
     inset: auto;
+    block-size: max-content;
+    max-block-size: calc(50dvh - var(--spacing-2xl, 32px));
     margin: var(--spacing-sm, 4px) 0;
-    overflow: visible;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     translate: none;
     position-area: block-end span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+  [data-cui-comp="ui-dropdown"] > .fui-dropmenu__panel[popover]::backdrop {
+    display: none;
   }
   [data-cui-comp="ui-dropdown"].fui-dropmenu--end > .fui-dropmenu__panel[popover] { position-area: block-end span-inline-start; }
 }

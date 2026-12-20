@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
-	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "resizable", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "fullscreen", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "banner", "callout", "notification", "notificationbell", "toast", "emptystate", "spinner", "progress", "skeleton", "skeletontimeline", "skeletonline", "pollingindicator", "networkretrybanner", "recordsummary", "detaillist", "factbox", "entrylist", "timeline", "commentthread", "changelist", "shortid", "tag", "statusbadge", "statuspill", "rating-display", "statcard", "statstrip", "metricband", "animatedcounter", "gauge", "barchart", "linechart", "piechart", "scatterchart", "heatmap", "sparkline", "waterfall", "icon", "image", "pipelineimage", "thumbnail", "avatar", "avatargroup", "gallery", "lightbox", "carousel", "codeblock", "codetabs", "diffviewer", "jsonviewer", "markdown", "terminalblock", "hero", "herosplit", "pricingcard", "authcard", "themetoggle", "themepicker", "rpc-signal", "rpc-open-widget", "rpc-form-signal", "rpc-navigate", "optimisticinlineedit", "optimisticcreate", "optimisticdelete", "optimisticslow", "signal-store", "signal-animate", "scroll-reveal", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
+	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "resizable", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "fullscreen", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "popover", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "banner", "callout", "notification", "notificationbell", "toast", "emptystate", "spinner", "progress", "skeleton", "skeletontimeline", "skeletonline", "pollingindicator", "networkretrybanner", "recordsummary", "detaillist", "factbox", "entrylist", "timeline", "commentthread", "changelist", "shortid", "tag", "statusbadge", "statuspill", "rating-display", "statcard", "statstrip", "metricband", "animatedcounter", "gauge", "barchart", "linechart", "piechart", "scatterchart", "heatmap", "sparkline", "waterfall", "icon", "image", "pipelineimage", "thumbnail", "avatar", "avatargroup", "gallery", "lightbox", "carousel", "codeblock", "codetabs", "diffviewer", "jsonviewer", "markdown", "terminalblock", "hero", "herosplit", "pricingcard", "authcard", "themetoggle", "themepicker", "rpc-signal", "rpc-open-widget", "rpc-form-signal", "rpc-navigate", "optimisticinlineedit", "optimisticcreate", "optimisticdelete", "optimisticslow", "signal-store", "signal-animate", "scroll-reveal", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
 			if !guide.published() {
@@ -1220,6 +1220,16 @@ func TestE2E_NavigationGuides(t *testing.T) {
 			}
 		})
 	}
+	run("breadcrumbs",
+		chromedp.Navigate(base+"/components/breadcrumbs"), pageReady(),
+		waitFor(`document.querySelector('[data-guide-crumb-level="invoice"]') !== null`),
+		chromedp.Click(chromedp.CSS(`#guide-breadcrumbs-compact a[href="/components/breadcrumbs?guide-crumb=billing"]`)),
+		waitFor(`document.querySelector('[data-guide-crumb-level="billing"]') !== null && document.querySelector('#guide-breadcrumbs-compact [aria-current="page"]')?.textContent?.trim() === 'Billing & Invoices'`),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		waitFor(`document.querySelector('[data-guide-crumb-level="invoice"]') !== null && document.querySelector('#guide-breadcrumbs-compact [aria-current="page"]')?.textContent?.includes('INV-2026-0418')`),
+		chromedp.Click(chromedp.CSS(`#guide-breadcrumbs-items a[href="/components/breadcrumbs?guide-catalog=coffee#items-slice"]`)),
+		waitFor(`document.querySelector('#guide-breadcrumbs-items [aria-current="page"]')?.textContent?.trim() === 'Coffee gear'`),
+	)
 	run("tabs",
 		chromedp.Navigate(base+"/components/tabs"), pageReady(),
 		waitModule(`!!window.__gofastr?.loadedModules?.['headless-tabs']`),
@@ -1227,10 +1237,18 @@ func TestE2E_NavigationGuides(t *testing.T) {
 		waitFor(`document.getElementById('guide-tabs-service-tab-1')?.getAttribute('aria-selected') === 'true' && !document.getElementById('guide-tabs-service-panel-1')?.hidden`),
 		chromedp.KeyEvent(kb.ArrowRight),
 		waitFor(`document.getElementById('guide-tabs-service-tab-2')?.getAttribute('aria-selected') === 'true'`),
-		// VacateHidden strip starts on index 1 (Published) from guideTabsSlice and restores Draft on click.
+		// Disabled tab ignores click and is skipped by ArrowRight (wraps back to Overview).
+		chromedp.Click(chromedp.ID("guide-tabs-service-tab-3")),
+		waitFor(`document.getElementById('guide-tabs-service-tab-2')?.getAttribute('aria-selected') === 'true' && document.getElementById('guide-tabs-service-tab-3')?.getAttribute('aria-disabled') === 'true'`),
+		chromedp.Focus(chromedp.ID("guide-tabs-service-tab-2")),
+		chromedp.KeyEvent(kb.ArrowRight),
+		waitFor(`document.getElementById('guide-tabs-service-tab-0')?.getAttribute('aria-selected') === 'true'`),
+		// VacateHidden strip starts on index 1 (Published) from guideTabsSlice and external button restores Draft.
 		waitFor(`document.getElementById('guide-tabs-slice-tab-1')?.getAttribute('aria-selected') === 'true'`),
-		chromedp.Click(chromedp.ID("guide-tabs-slice-tab-0")),
-		waitFor(`document.getElementById('guide-tabs-slice-panel-0')?.textContent?.includes('stashed in JSON')`),
+		chromedp.Click(chromedp.ID("guide-tabs-jump-draft")),
+		waitFor(`document.getElementById('guide-tabs-slice-tab-0')?.getAttribute('aria-selected') === 'true' && document.getElementById('guide-tabs-slice-panel-0')?.textContent?.includes('v2.5.0-rc1')`),
+		chromedp.Click(chromedp.ID("guide-tabs-jump-published")),
+		waitFor(`document.getElementById('guide-tabs-slice-tab-1')?.getAttribute('aria-selected') === 'true'`),
 	)
 	run("tabnav-back",
 		chromedp.Navigate(base+"/components/tabnav"), pageReady(),
@@ -1244,8 +1262,8 @@ func TestE2E_NavigationGuides(t *testing.T) {
 		chromedp.Navigate(base+"/components/segmentedlinks"), pageReady(),
 		chromedp.Click(chromedp.CSS(`#example a[href="/components/segmentedlinks?guide-status=open"]`)),
 		waitFor(`document.querySelector('[data-guide-seglinks-status="open"]') !== null`),
-		chromedp.Click(chromedp.CSS(`#icon-only a[href="/components/segmentedlinks?guide-view=grid"]`)),
-		waitFor(`document.querySelector('[data-guide-seglinks-view="grid"]') !== null`),
+		chromedp.Click(chromedp.CSS(`#icon-only a[href*="guide-view=grid"]`)),
+		waitFor(`document.querySelector('[data-guide-seglinks-view="grid"]') !== null && document.querySelector('[data-guide-seglinks-status="open"]') !== null`),
 	)
 	run("section-menu",
 		chromedp.Navigate(base+"/components/section-menu"), pageReady(),
@@ -1255,28 +1273,67 @@ func TestE2E_NavigationGuides(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`(() => { const inp = document.querySelector('#guide-section-menu input[type="search"]'); inp.value = 'zzzz'; inp.dispatchEvent(new Event('input', { bubbles: true })); })()`),
 		waitFor(`document.querySelector('#guide-section-menu')?.textContent?.includes('No matching guides')`),
 	)
+	run("toc",
+		chromedp.Navigate(base+"/components/toc"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-toc']`),
+		waitFor(`document.querySelector('#guide-toc-outline a[href="#guide-toc-overview"]')?.getAttribute('aria-current') === 'true'`),
+		chromedp.Click(chromedp.CSS(`#guide-toc-outline a[href="#guide-toc-mobile"]`)),
+		waitFor(`document.querySelector('#guide-toc-outline a[href="#guide-toc-mobile"]')?.getAttribute('aria-current') === 'true'`),
+		waitFor(`document.getElementById('guide-toc-region')?.scrollTop > 0`),
+	)
+	run("anchoredrail",
+		chromedp.Navigate(base+"/components/anchoredrail"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-rail']`),
+		waitFor(`document.querySelector('#guide-rail-nav a[href="#guide-rail-schema"]')?.getAttribute('aria-current') === 'true'`),
+		chromedp.Click(chromedp.CSS(`#guide-rail-nav a[href="#guide-rail-deploy"]`)),
+		waitFor(`document.querySelector('#guide-rail-nav a[href="#guide-rail-deploy"]')?.getAttribute('aria-current') === 'true'`),
+		waitFor(`document.getElementById('guide-rail-sections')?.scrollTop > 0`),
+	)
 	run("tree",
 		chromedp.Navigate(base+"/components/tree"), pageReady(),
 		waitModule(`!!window.__gofastr?.loadedModules?.['headless-tree']`),
+		// Expand assets by clicking its branch label, then expand docs via keyboard and select overview.md:
+		// screens, assets, and docs must all stay open after the SPA swap.
+		chromedp.Click(chromedp.CSS(`#guide-tree-assets > .fui-tree__row`)),
+		waitFor(`document.getElementById('guide-tree-assets')?.getAttribute('aria-expanded') === 'true'`),
 		chromedp.Focus(chromedp.CSS(`#guide-tree-routes [role="treeitem"][tabindex="0"]`)),
 		chromedp.KeyEvent("d"),
 		waitFor(`document.activeElement?.closest?.('[role="treeitem"]')?.textContent?.includes('docs')`),
 		chromedp.KeyEvent(kb.ArrowRight),
 		waitFor(`document.activeElement?.closest?.('[role="treeitem"]')?.getAttribute('aria-expanded') === 'true'`),
+		chromedp.Click(chromedp.CSS(`#guide-tree-arch a`)),
+		waitFor(`document.querySelector('[data-guide-tree-file="overview"]') !== null`),
+		waitFor(`document.getElementById('guide-tree-screens')?.getAttribute('aria-expanded') === 'true' && document.getElementById('guide-tree-assets')?.getAttribute('aria-expanded') === 'true' && document.getElementById('guide-tree-docs')?.getAttribute('aria-expanded') === 'true'`),
 	)
 	run("skiplink",
 		chromedp.Navigate(base+"/components/skiplink"), pageReady(),
 		chromedp.Focus(chromedp.ID("guide-skip-before")),
 		chromedp.KeyEvent(kb.Tab),
 		waitFor(`document.activeElement?.id === 'guide-skip-link'`),
+		waitFor(`(() => { const r = document.getElementById('guide-skip-link')?.getBoundingClientRect(); return !!r && r.left >= 0 && r.top >= 0 && r.width > 60; })()`),
 		chromedp.KeyEvent(kb.Enter),
 		waitFor(`location.hash === '#guide-skip-target'`),
+		waitFor(`document.activeElement?.id === 'guide-skip-target'`),
 	)
 	run("backtotop",
 		chromedp.Navigate(base+"/components/backtotop"), pageReady(),
 		waitModule(`!!window.__gofastr?.loadedModules?.['headless-navigation']`),
+		chromedp.Click(chromedp.CSS(`a[href="/components/backtotop?guide-pos=bc"]`)),
+		waitFor(`document.getElementById('guide-btt-secondary')?.classList.contains('fui-back-to-top--bc')`),
+		chromedp.Click(chromedp.CSS(`a[href="/components/backtotop?guide-pos=bc&guide-label=1"]`)),
+		waitFor(`document.getElementById('guide-btt-secondary')?.classList.contains('fui-back-to-top--labelled')`),
+		chromedp.Click(chromedp.CSS(`a[href="/components/backtotop?guide-pos=bc&guide-label=1&guide-icon=svg"]`)),
+		waitFor(`document.querySelector('#guide-btt-secondary svg circle') !== null`),
 		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 500)`),
-		waitFor(`document.getElementById('guide-btt-secondary')?.hasAttribute('data-visible') || document.getElementById('guide-btt-secondary')?.getAttribute('data-hui-visible') === 'true' || !document.getElementById('guide-btt-secondary')?.hidden`),
+		waitFor(`document.getElementById('guide-btt-secondary')?.hasAttribute('data-hui-back-to-top-visible')`),
+	)
+	run("languagemenu",
+		chromedp.Navigate(base+"/components/languagemenu"), pageReady(),
+		waitModule(`!!window.__gofastr?.loadedModules?.['headless-menu']`),
+		chromedp.Click(chromedp.CSS(`#example details[data-hui-menu="guide-lang-menu"] > summary`)),
+		waitFor(`document.querySelector('#example details[data-hui-menu="guide-lang-menu"]')?.open === true`),
+		chromedp.Click(chromedp.CSS(`a[href="/components/languagemenu?guide-lang=es"]`)),
+		waitFor(`document.querySelector('[data-guide-lang="es"]') !== null && document.querySelector('#example details[data-hui-menu="guide-lang-menu"] > summary')?.textContent.includes('Castellano')`),
 	)
 }
 
@@ -1303,9 +1360,18 @@ func TestE2E_MenusAndDialogsGuides(t *testing.T) {
 		waitFor(`!!document.activeElement?.closest?.('#example details.fui-menu [role="menuitem"], #example details.fui-menu [role="menuitemcheckbox"], #example details.fui-menu [role="menuitemradio"]')`),
 		chromedp.KeyEvent(kb.Escape),
 		waitFor(`document.querySelector('#example details.fui-menu')?.open === false && document.activeElement === document.querySelector('#example details.fui-menu > summary')`),
+		chromedp.Click(chromedp.CSS(`#example details.fui-menu > summary`)),
+		waitFor(`document.querySelector('#example details.fui-menu')?.open === true`),
+		chromedp.Click(chromedp.CSS(`#example a[href="/components/menu?guide-archived=1"]`)),
+		waitFor(`document.querySelector('#example [role="menuitemcheckbox"]')?.getAttribute('aria-checked') === 'true' && document.querySelector('#example')?.textContent?.includes('Archived: shown')`),
 	)
 	run("dropdown",
 		chromedp.Navigate(base+"/components/dropdown"), pageReady(),
+		chromedp.Click(chromedp.CSS(`#guide-ui-dropdown-filters > summary`)),
+		waitFor(`document.getElementById('guide-ui-dropdown-filters')?.open === true`),
+		chromedp.Click(chromedp.ID("guide-dd-alerts")),
+		chromedp.Click(chromedp.CSS(`#guide-ui-dropdown-filters button[type="submit"]`)),
+		waitFor(`document.querySelector('[data-guide-dd-count="1"]') !== null`),
 		chromedp.Click(chromedp.ID("guide-dropdown-trigger")),
 		waitFor(`document.getElementById('guide-dropdown-trigger')?.getAttribute('aria-expanded') === 'true' && !document.getElementById('guide-dropdown-panel')?.hidden`),
 		chromedp.KeyEvent(kb.Escape),
@@ -1315,6 +1381,21 @@ func TestE2E_MenusAndDialogsGuides(t *testing.T) {
 		chromedp.Navigate(base+"/components/tooltip"), pageReady(),
 		waitModule(`!!window.__gofastr?.loadedModules?.['headless-tooltip']`),
 		waitFor(`document.querySelector('#example button[aria-describedby="guide-tip-top"]') !== null && document.getElementById('guide-tip-top')?.getAttribute('role') === 'tooltip'`),
+	)
+	run("popover",
+		chromedp.Navigate(base+"/components/popover"), pageReady(),
+		chromedp.Click(chromedp.ID("guide-pop-share")),
+		waitFor(`(() => { const p = document.querySelector('[data-cui-widget="site-demo-popover"]'); const r = p?.getBoundingClientRect(); return !!p?.matches(':popover-open') && !!r && r.width > 120 && r.height > 60 && document.getElementById('site-demo-popover-heading')?.textContent === 'Quick share'; })()`),
+		chromedp.Click(chromedp.ID("guide-pop-release")),
+		waitFor(`document.querySelector('[data-cui-widget="site-demo-popover"]')?.matches(':popover-open') && document.getElementById('site-demo-popover-heading')?.textContent === 'Release v1.4.0'`),
+		chromedp.Click(chromedp.ID("guide-pop-shortcuts")),
+		waitFor(`document.querySelector('[data-cui-widget="site-demo-popover"]')?.matches(':popover-open') && document.getElementById('site-demo-popover-heading')?.textContent === 'Keyboard & dismiss'`),
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="site-demo-popover"] button[data-cui-action="close"]`)),
+		waitFor(`!document.querySelector('[data-cui-widget="site-demo-popover"]')?.matches(':popover-open')`),
+		chromedp.Click(chromedp.ID("guide-pop-left")),
+		waitFor(`(() => { const p = document.querySelector('[data-cui-widget="site-demo-popover"]'); return !!p?.matches(':popover-open') && !!p.getAttribute('data-cui-popover-side') && document.getElementById('site-demo-popover-heading')?.textContent === 'Anchored: Left'; })()`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('[data-cui-widget="site-demo-popover"]')?.matches(':popover-open')`),
 	)
 	run("collapsible-and-disclosure",
 		chromedp.Navigate(base+"/components/collapsible"), pageReady(),
