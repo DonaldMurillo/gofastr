@@ -529,24 +529,24 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   trigWrap.append(trigField, trigBtn1);
   document.body.append(trigWrap);
   window.__gofastr._moduleScanners.dictate(trigWrap);
-  // Idle swap: replace trigger 1 -> trigger 2 and verify trigger 2 starts recording.
+  // Idle swap: replace trigger 1 -> trigger 2 and scan only the inserted button (as boot.js does).
   trigBtn1.remove();
   const trigBtn2 = document.createElement('button');
   trigBtn2.type = 'button';
   trigBtn2.setAttribute('data-cui-dictate-trigger', 'swap-trig-field');
   trigWrap.append(trigBtn2);
-  window.__gofastr._moduleScanners.dictate(trigWrap);
+  window.__gofastr._moduleScanners.dictate(trigBtn2);
   trigBtn2.click();
   await waitFor(() => trigField.getAttribute('data-state') === 'recording');
   const triggerSwapIdleWorked = trigField.getAttribute('data-state') === 'recording';
-  // Active swap: replace trigger 2 -> trigger 3 while recording, verifying stream aborts and trigger 3 works.
+  // Active swap: replace trigger 2 -> trigger 3 while recording, scanning only the inserted button.
   trigBtn2.remove();
   await waitFor(() => trigStop.n > 0 && trigField.getAttribute('data-state') === 'idle');
   const trigBtn3 = document.createElement('button');
   trigBtn3.type = 'button';
   trigBtn3.setAttribute('data-cui-dictate-trigger', 'swap-trig-field');
   trigWrap.append(trigBtn3);
-  window.__gofastr._moduleScanners.dictate(trigWrap);
+  window.__gofastr._moduleScanners.dictate(trigBtn3);
   trigBtn3.click();
   await waitFor(() => trigField.getAttribute('data-state') === 'recording');
   const triggerSwapActiveWorked = trigStop.n > 0 && trigField.getAttribute('data-state') === 'recording';

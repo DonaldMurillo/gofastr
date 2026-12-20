@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || darwin || freebsd || openbsd || netbsd || dragonfly
 
 package widget
 
@@ -43,19 +43,33 @@ func TestServeComputeFSDiskFIFODoesNotBlock(t *testing.T) {
 		"/__gofastr/compute/" + directName + "/direct.pipe",
 		"/__gofastr/compute/" + subName + "/sub.pipe",
 	} {
-		done := make(chan int, 1)
-		go func(p string) {
-			rec := httptest.NewRecorder()
-			ServeComputeAsset(rec, httptest.NewRequest(http.MethodGet, p, nil))
-			done <- rec.Code
-		}(urlPath)
-		select {
-		case code := <-done:
-			if code != http.StatusNotFound {
-				t.Fatalf("%s: status=%d, want 404", urlPath, code)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatalf("%s: blocked opening real disk FIFO", urlPath)
+		assertComputeNotBlocked404(t, urlPath)
+	}
+
+	// Replacing the registered subdirectory itself with a FIFO must also answer 404 without blocking.
+	if err := os.RemoveAll(subDir); err != nil {
+		t.Fatalf("remove subDir: %v", err)
+	}
+	if err := syscall.Mkfifo(subDir, 0o600); err != nil {
+		t.Fatalf("mkfifo replaced subDir: %v", err)
+	}
+	assertComputeNotBlocked404(t, "/__gofastr/compute/"+subName+"/config.json")
+}
+
+func assertComputeNotBlocked404(t *testing.T, urlPath string) {
+	t.Helper()
+	done := make(chan int, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		ServeComputeAsset(rec, httptest.NewRequest(http.MethodGet, urlPath, nil))
+		done <- rec.Code
+	}()
+	select {
+	case code := <-done:
+		if code != http.StatusNotFound {
+			t.Fatalf("%s: status=%d, want 404", urlPath, code)
 		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s: blocked opening real disk FIFO", urlPath)
 	}
 }

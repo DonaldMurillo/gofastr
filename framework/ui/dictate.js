@@ -283,6 +283,14 @@
     const sel = 'input[data-cui-dictate],textarea[data-cui-dictate]';
     if (sc.matches && sc.matches(sel)) wire(sc, sc);
     sc.querySelectorAll(sel).forEach((el) => wire(el, sc));
+    const tsel = '[data-cui-dictate-trigger]:not([data-cui-dictate-auto])';
+    const rewire = (b) => {
+      const id = b.getAttribute('data-cui-dictate-trigger');
+      const f = id ? document.getElementById(id) : null;
+      if (f && f.hasAttribute('data-cui-dictate')) wire(f, document);
+    };
+    if (sc.matches && sc.matches(tsel)) rewire(sc);
+    sc.querySelectorAll(tsel).forEach(rewire);
   };
 
   const abortAll = () => {
