@@ -16,7 +16,7 @@ invariants:
       - test: framework/gallery.TestDemoFormsRedirectToDemo
       - test: cmd/gofastr/internal/themecmd.TestThemeEditGalleryPreviewRenders
   - id: gallery-overlays-stay-on-their-pages
-    rule: Hosts pass DemoWidgetPages to MountDemoWidgets before mounting their UIHost. The docs site scopes overlays to their showcases and the theme editor scopes all four to /preview.
+    rule: Hosts pass DemoWidgetPages to MountDemoWidgets before mounting their UIHost. The docs site scopes overlays to their showcases and the theme editor scopes all five to /preview.
     enforced_by:
       - test: examples/site.TestArchSSR_ScopedWidgetsAbsentFromOtherPages
       - test: cmd/gofastr/internal/themecmd.TestThemeEditServeHTTPDelegatesPreviewToHost
