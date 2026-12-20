@@ -51,7 +51,7 @@ func (r *Root) Sub(dir string) (*Root, error) {
 		return nil, err
 	}
 	defer cur.Close()
-	sub, err := cur.OpenRoot(filepath.FromSlash(dir))
+	sub, err := openSubDirRoot(cur, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +84,18 @@ func checkDirIdentity(r *os.Root, want os.FileInfo) error {
 	return nil
 }
 
+func openSubDirRoot(parent *os.Root, dir string) (*os.Root, error) {
+	rel := filepath.FromSlash(dir)
+	info, err := parent.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fs.ErrNotExist
+	}
+	return parent.OpenRoot(rel)
+}
+
 func (r *Root) reopen() (*os.Root, error) {
 	cur, err := os.OpenRoot(r.path)
 	if err != nil {
@@ -94,7 +106,7 @@ func (r *Root) reopen() (*os.Root, error) {
 		return nil, err
 	}
 	for _, seg := range r.parts {
-		next, err := cur.OpenRoot(filepath.FromSlash(seg))
+		next, err := openSubDirRoot(cur, seg)
 		cur.Close()
 		if err != nil {
 			return nil, err
