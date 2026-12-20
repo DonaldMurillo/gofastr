@@ -120,11 +120,12 @@
         // Awaits the toasts module, when an island-driven update
         // injects a toast for the first time, the module loads,
         // then _initToasts runs against the new content.
-        if (node.querySelector && node.querySelector('[data-hui-toast]')) {
-          this.loadModule('headless-feedback').then(() => {
-            this._initToasts(node);
-          }).catch(() => {});
+        if (node.querySelector?.('[data-hui-toast]')) {
+          this.loadModule('headless-feedback').then(() => this._initToasts(node)).catch(() => {});
         }
+      } else if (mode !== 'attr' && value && typeof value === 'object' && value.ok === false) {
+        const t = value.text ? ('' + value.text).slice(0, 200) : '';
+        node.textContent = say('runtime.request_failed_status', 'Request failed ({{status}})', { status: value.status || '?' }) + (t ? ' \u2014 ' + t : '');
       } else {
         let v = value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
         if (mode === 'attr') {
@@ -142,14 +143,7 @@
           // Tabs (framework/ui.Tabs): when the wrapper's data-active
           // index changes, mirror it into aria-selected on the strip's
           // own role=tab buttons so assistive tech tracks selection.
-          if (attr === 'data-active') {
-            node.querySelectorAll(':scope>[role=tablist]>[role=tab]').forEach((b, k) => {
-              b.setAttribute('aria-selected', (b.getAttribute('data-cui-tab-index') || k + '') === v);
-            });
-          }
-        } else if (value != null && typeof value === 'object' && value.ok === false) {
-          const t = value.text ? String(value.text).substring(0, 200) : '';
-          node.textContent = say('runtime.request_failed_status', 'Request failed ({{status}})', { status: value.status || '?' }) + (t ? ' \u2014 ' + t : '');
+          if (attr === 'data-active') node.querySelectorAll(':scope>[role=tablist]>[role=tab]').forEach((b, k) => b.setAttribute('aria-selected', (b.getAttribute('data-cui-tab-index') || k + '') === v));
         } else {
           node.textContent = v;
         }
@@ -171,7 +165,7 @@
 
     /** Read the current value of a named signal. */
     signal(name) {
-      return (own(this._signals, name) ? this._signals[name] : undefined)?.value;
+      return this.getSignal(name);
     },
   });
 

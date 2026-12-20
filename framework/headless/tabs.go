@@ -160,7 +160,9 @@ func resolveTabHref(href, fragment string) string {
 	if href == "" || href == "#" {
 		return fragment
 	}
-	if strings.HasPrefix(href, "#") || strings.HasPrefix(href, "?") || uiaction.SameOriginPath(href) {
+	if strings.HasPrefix(href, "#") || strings.HasPrefix(href, "?") ||
+		strings.HasPrefix(href, "./") || strings.HasPrefix(href, "../") ||
+		uiaction.SameOriginPath(href) {
 		return href
 	}
 	return fragment

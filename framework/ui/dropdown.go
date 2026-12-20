@@ -224,7 +224,7 @@ func dropdownCSS(_ style.Theme) string {
     position: fixed;
     inset: auto;
     block-size: max-content;
-    max-block-size: min(calc(100dvh - var(--spacing-xl, 24px) * 2), 100%);
+    max-block-size: calc(50dvh - var(--spacing-2xl, 32px));
     margin: var(--spacing-sm, 4px) 0;
     overflow-y: auto;
     overscroll-behavior: contain;
