@@ -47,9 +47,11 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestCodegenReadsPastAnUnreadableExposure
   - id: index-expression-reads-back
-    rule: An index's Expression reads back, so an expression index survives pack and regenerate.
+    rule: An index's literal Expression reads back intact. Pack rejects a non-literal Expression on read and a non-empty Expression before writing YAML, naming the index so regeneration cannot silently lose it.
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestPackKeepsAnIndexExpression
+      - test: cmd/gofastr/internal/appspec.TestPackRefusesNonLiteralIndexExpression
+      - test: cmd/gofastr/internal/packcmd.TestPackRefusesExpressionIndex
   - id: generated-defaults-read-as-unset
     rule: ReadGeneratedApp reads the admin path /admin and role admin as unset, takes the admin path only from admin.Config, reads base_url only from a literal getEnv("APP_BASE_URL", ...) fallback, and reads NoLLMMD as the inverse of entity_llm_md.
     enforced_by:
