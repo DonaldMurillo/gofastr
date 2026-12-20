@@ -5,6 +5,7 @@
   const NS = window.__gofastr = window.__gofastr || {};
   if (NS.loadedModules && NS.loadedModules['dictate-ui']) return;
   (NS.loadedModules = NS.loadedModules || {})['dictate-ui'] = true;
+  if (typeof NS.loadComponentCSS === 'function') NS.loadComponentCSS('ui-dictate');
 
   const insertText = (field, text) => {
     const val = field.value || '';
