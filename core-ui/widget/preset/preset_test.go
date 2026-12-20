@@ -146,19 +146,28 @@ func TestToastSlotRendersTheRegisteredTemplate(t *testing.T) {
 // The confirm dialog ships only when a kit registered one, inside the
 // inert template the runtime clones; with none, the page carries
 // nothing and the runtime falls back to window.confirm.
-func TestConfirmTemplateWrapsTheRegisteredDialog(t *testing.T) {
+func assertTemplateWrapper(t *testing.T, name string, inner render.HTML, want string, renderFn func(context.Context) render.HTML) {
+	t.Helper()
 	registry.IsolateForTest(t)
-	if got := ConfirmTemplateHTML(context.Background()); got != "" {
-		t.Fatalf("with no dialog registered the page carries %q", got)
+	if got := renderFn(context.Background()); got != "" {
+		t.Fatalf("with no %s registered the page carries %q", name, got)
 	}
-	registry.RegisterTemplate(ConfirmTemplate, func(context.Context) render.HTML {
-		return render.HTML(`<dialog class="kit-confirm"></dialog>`)
-	})
-	got := string(ConfirmTemplateHTML(context.Background()))
-	want := `<template data-cui-confirm-dialog=""><dialog class="kit-confirm"></dialog></template>`
-	if got != want {
-		t.Fatalf("the registered dialog:\n got %s\nwant %s", got, want)
+	registry.RegisterTemplate(name, func(context.Context) render.HTML { return inner })
+	if got := string(renderFn(context.Background())); got != want {
+		t.Fatalf("registered %s:\n got %s\nwant %s", name, got, want)
 	}
+}
+
+func TestConfirmTemplateWrapsTheRegisteredDialog(t *testing.T) {
+	assertTemplateWrapper(t, ConfirmTemplate, `<dialog class="kit-confirm"></dialog>`,
+		`<template data-cui-confirm-dialog=""><dialog class="kit-confirm"></dialog></template>`,
+		ConfirmTemplateHTML)
+}
+
+func TestDictateButtonTemplateWrapsRegisteredButton(t *testing.T) {
+	assertTemplateWrapper(t, DictateButtonTemplate, `<button type="button">Dictate</button>`,
+		`<template data-cui-dictate-button=""><button type="button">Dictate</button></template>`,
+		DictateButtonTemplateHTML)
 }
 
 func TestIsToastStackRecognisesOnlyThisPackagesStack(t *testing.T) {

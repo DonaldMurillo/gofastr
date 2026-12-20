@@ -24,6 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	corestatic "github.com/DonaldMurillo/gofastr/core/static"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/rootfs"
@@ -372,7 +373,11 @@ func (b *Builder) writeRuntimeAssets(res *Result) error {
 	if err != nil {
 		return err
 	}
-	assets = append(assets, collectComputeAssets()...)
+	computeAssets, err := collectComputeAssets()
+	if err != nil {
+		return err
+	}
+	assets = append(assets, computeAssets...)
 	for _, a := range assets {
 		dst := filepath.Join(b.OutDir, filepath.FromSlash(strings.TrimPrefix(a.urlPath, "/")))
 		body := a.body
@@ -414,7 +419,7 @@ func (b *Builder) collectRuntimeAssets() ([]generatedAsset, error) {
 	return assets, nil
 }
 
-func collectComputeAssets() []generatedAsset {
+func collectComputeAssets() ([]generatedAsset, error) {
 	var assets []generatedAsset
 	computeAssets := compute.Manifest()
 	for _, name := range slices.Sorted(maps.Keys(computeAssets)) {
@@ -428,8 +433,72 @@ func collectComputeAssets() []generatedAsset {
 			_, _ = a.WriteTo(&buf)
 			assets = append(assets, generatedAsset{urlPath: "/__gofastr/compute/" + name + ".wasm", body: bytes.Clone(buf.Bytes()), binary: true})
 		}
+		if fsys, ok := compute.LookupFS(name); ok {
+			fsAssets, err := collectComputeFSAssets(name, fsys)
+			if err != nil {
+				return nil, err
+			}
+			assets = append(assets, fsAssets...)
+		}
 	}
-	return assets
+	return assets, nil
+}
+
+func collectComputeFSAssets(name string, fsys fs.FS) ([]generatedAsset, error) {
+	var assets []generatedAsset
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return fmt.Errorf("static: compute fs %q (%s): %w", name, p, walkErr)
+		}
+		if p == "." {
+			return nil
+		}
+		if err := validateComputeFSRelPath(name, p); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if corestatic.RefusesIn(fsys, p) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		asset, ok, err := readComputeFSAsset(name, fsys, p, d)
+		if err != nil || !ok {
+			return err
+		}
+		assets = append(assets, asset)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return assets, nil
+}
+
+func validateComputeFSRelPath(name, p string) error {
+	if err := refuseSeparatorName(p); err != nil {
+		return err
+	}
+	if path.Clean("/"+p) != "/"+p {
+		return fmt.Errorf("static: compute fs %q has non-canonical path %q", name, p)
+	}
+	return nil
+}
+
+func readComputeFSAsset(name string, fsys fs.FS, p string, d fs.DirEntry) (generatedAsset, bool, error) {
+	if !d.Type().IsRegular() || corestatic.RefusesIn(fsys, p) {
+		return generatedAsset{}, false, nil
+	}
+	data, err := fs.ReadFile(fsys, p)
+	if err != nil {
+		return generatedAsset{}, false, fmt.Errorf("static: compute fs %q read %s: %w", name, p, err)
+	}
+	ext := strings.ToLower(path.Ext(p))
+	return generatedAsset{
+		urlPath: "/__gofastr/compute/" + name + "/" + p,
+		body:    data,
+		binary:  ext != ".js" && ext != ".mjs",
+	}, true, nil
 }
 
 func (b *Builder) copyAndFinish(ctx context.Context, redirectPlan *redirectPlan, renderedRoutes []string, frameworkAssetCount int, res *Result, rendered *fileSet, docs map[string]bool) error {

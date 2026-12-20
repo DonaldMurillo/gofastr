@@ -1,5 +1,5 @@
 primitive: widget.preset
-summary: The one-call widget builders (FloatingPanel, Modal, Drawer, BottomSheet, Banner, Popover, ToastStack), the toast stack container, and the registry names of the toast row and confirm dialog templates a kit registers.
+summary: The one-call widget builders (FloatingPanel, Modal, Drawer, BottomSheet, Banner, Popover, ToastStack), the toast stack container, and the registry names of the toast row, confirm dialog, and dictate button templates a kit registers.
 code:
   - core-ui/widget/preset/
 docs:
@@ -28,6 +28,10 @@ invariants:
     rule: ConfirmTemplateHTML wraps the kit's registered confirm dialog in <template data-cui-confirm-dialog> and renders nothing when no kit registered one, so the runtime falls back to window.confirm.
     enforced_by:
       - test: core-ui/widget/preset.TestConfirmTemplateWrapsTheRegisteredDialog
+  - id: dictate-button-only-when-registered
+    rule: DictateButtonTemplateHTML wraps the kit's registered dictate mic button in <template data-cui-dictate-button> and renders nothing when no kit registered one.
+    enforced_by:
+      - test: core-ui/widget/preset.TestDictateButtonTemplateWrapsRegisteredButton
 decisions:
   - id: toasts-are-client-side
     date: 2026-11-20

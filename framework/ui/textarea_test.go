@@ -65,6 +65,17 @@ func TestTextAreaAutogrowAddsMarker(t *testing.T) {
 	}
 }
 
+func TestTextAreaDictateAddsMarker(t *testing.T) {
+	on := string(TextArea(TextAreaConfig{Name: "x", Label: "x", Dictate: true}))
+	if !strings.Contains(on, "data-cui-dictate") {
+		t.Errorf("Dictate=true should emit data-cui-dictate:\n%s", on)
+	}
+	off := string(TextArea(TextAreaConfig{Name: "x", Label: "x"}))
+	if strings.Contains(off, "data-cui-dictate") {
+		t.Errorf("default Dictate=false should NOT emit marker:\n%s", off)
+	}
+}
+
 // The field owns the message: the error renders as a paragraph wired
 // into the control's aria-describedby (no alert of its own: the runtime
 // reads a refusal from one polite region), and the control carries the

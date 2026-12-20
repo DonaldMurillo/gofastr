@@ -88,7 +88,7 @@ var frameworkRoutes = []struct {
 	{"/__gofastr", routeAtOrUnder, "the UI runtime's own assets and RPC", nil, []string{
 		"/__gofastr/runtime.js", "/__gofastr/color-scheme.js", "/__gofastr/actions.js", "/__gofastr/manifest.js", "/__gofastr/app.css", "/__gofastr/sse",
 		"/__gofastr/session", "/__gofastr/action", "/__gofastr/widget/{id}", "/__gofastr/comp/{path...}", "/__gofastr/comp-bundle.css", "/__gofastr/widgets",
-		"/__gofastr/runtime/{name}", "/__gofastr/compute/{name}", "/__gofastr/icons/icon-32.png", "/__gofastr/icons/icon-180.png", "/__gofastr/icons/icon-192.png", "/__gofastr/icons/icon-512.png",
+		"/__gofastr/runtime/{name}", "/__gofastr/compute/{path...}", "/__gofastr/icons/icon-32.png", "/__gofastr/icons/icon-180.png", "/__gofastr/icons/icon-192.png", "/__gofastr/icons/icon-512.png",
 	}},
 	{"/openapi.json", routeExact, "the OpenAPI schema", appSpecHasEntities, nil},
 	{"/api/docs", routeAtOrUnder, "the API docs", appSpecHasEntities, []string{"/api/docs/"}},

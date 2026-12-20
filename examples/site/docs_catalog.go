@@ -100,6 +100,7 @@ var docIntents = []docIntent{
 			{"print", "Print documents", "Print-friendly HTML documents and optional Chromium PDF rendering."},
 			{"porting", "Porting an existing frontend", "Serving an external design system or html/template pages."},
 			{"compute", "Background compute", "Content-addressed, CSP-safe Web Workers and WASM off the main thread."},
+			{"dictation", "On-device dictation", "Whisper speech-to-text on the compute worker with zero external requests."},
 		},
 	},
 	{

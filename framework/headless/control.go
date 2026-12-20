@@ -29,6 +29,17 @@ type InputProps struct {
 	Invalid     bool
 	// AriaLabel names the control where a visible label cannot go.
 	AriaLabel string
+	// Dictate renders data-cui-dictate for on-device speech-to-text dictation.
+	Dictate bool
+	// DictateModel overrides the model name in data-cui-dictate="<model>".
+	DictateModel string
+	// DictateWorker overrides the compute worker in data-cui-dictate-worker.
+	DictateWorker string
+	// DictateLang sets the language code in data-cui-dictate-lang.
+	DictateLang string
+	// DictateStatus controls the built-in status pill via data-cui-dictate-status
+	// ("none" suppresses it for custom HUDs; an element id mounts it there).
+	DictateStatus string
 
 	ID    string
 	Extra html.Attrs
@@ -48,6 +59,7 @@ func Input(p InputProps, s Classes) render.HTML {
 	attrsSet(attrs, "placeholder", p.Placeholder)
 	attrsSet(attrs, "id", p.ID)
 	attrsSet(attrs, "aria-describedby", p.DescribedBy)
+	applyDictateAttrs(attrs, p.Dictate, p.DictateModel, p.DictateWorker, p.DictateLang, p.DictateStatus)
 	Flag(attrs, "required", p.Required)
 	Flag(attrs, "disabled", p.Disabled)
 	if p.Invalid {
@@ -85,6 +97,17 @@ type TextareaProps struct {
 	Invalid     bool
 	// Autogrow renders data-cui-autogrow, the runtime's auto-resize.
 	Autogrow bool
+	// Dictate renders data-cui-dictate for on-device speech-to-text dictation.
+	Dictate bool
+	// DictateModel overrides the model name in data-cui-dictate="<model>".
+	DictateModel string
+	// DictateWorker overrides the compute worker in data-cui-dictate-worker.
+	DictateWorker string
+	// DictateLang sets the language code in data-cui-dictate-lang.
+	DictateLang string
+	// DictateStatus controls the built-in status pill via data-cui-dictate-status
+	// ("none" suppresses it for custom HUDs; an element id mounts it there).
+	DictateStatus string
 	// JSON is the sentence said when the text is not JSON.
 	JSON string
 
@@ -106,6 +129,7 @@ func Textarea(p TextareaProps, s Classes) render.HTML {
 	attrsSet(attrs, "id", p.ID)
 	attrsSet(attrs, "aria-describedby", p.DescribedBy)
 	Flag(attrs, "data-cui-autogrow", p.Autogrow)
+	applyDictateAttrs(attrs, p.Dictate, p.DictateModel, p.DictateWorker, p.DictateLang, p.DictateStatus)
 	if p.JSON != "" {
 		attrs["data-hui-json"] = scrubControlBytes(p.JSON)
 	}
@@ -115,6 +139,26 @@ func Textarea(p TextareaProps, s Classes) render.HTML {
 		attrs["aria-invalid"] = "true"
 	}
 	return El("textarea", s, PartRoot, attrs, render.Text(html.TextAreaContent(p.Value)))
+}
+
+func applyDictateAttrs(attrs html.Attrs, dictate bool, model, worker, lang, status string) {
+	model = scrubControlBytes(model)
+	worker = scrubControlBytes(worker)
+	lang = scrubControlBytes(lang)
+	status = scrubControlBytes(status)
+	if !dictate && model == "" && worker == "" && lang == "" {
+		return
+	}
+	attrs["data-cui-dictate"] = model
+	if worker != "" {
+		attrs["data-cui-dictate-worker"] = worker
+	}
+	if lang != "" {
+		attrs["data-cui-dictate-lang"] = lang
+	}
+	if status != "" {
+		attrs["data-cui-dictate-status"] = status
+	}
 }
 
 // Option is one entry in a Select's list.
