@@ -124,6 +124,7 @@ func (o *options) validate() error {
 }
 
 type runner interface {
+	sshHostname(context.Context, *options) (string, error)
 	lookup(context.Context, string) ([]netip.Addr, error)
 	ssh(ctx context.Context, o *options, command string, stdin io.Reader) (stdout, stderr string, code int, err error)
 	build(ctx context.Context, pkg string, target goTarget, out string) error

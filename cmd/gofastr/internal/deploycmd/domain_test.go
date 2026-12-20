@@ -11,6 +11,15 @@ import (
 	"time"
 )
 
+func (s *server) sshHostname(ctx context.Context, o *options) (string, error) {
+	if _, host, ok := strings.Cut(o.target, "@"); ok {
+		if addr, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+			return addr.String(), nil
+		}
+	}
+	return execRunner{}.sshHostname(ctx, o)
+}
+
 func (s *server) lookup(_ context.Context, name string) ([]netip.Addr, error) {
 	good := netip.MustParseAddr("203.0.113.7")
 	switch name {
@@ -93,5 +102,16 @@ func TestDeployDomainAliasAndDefaults(t *testing.T) {
 	}
 	if err := o.checkDNS(t.Context(), &server{t: t}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExecRunnerSSHHostnameHonorsOverrideForIPLiteral(t *testing.T) {
+	fakeSSH(t, "printf 'hostname 203.0.113.8\\r\\n'\n")
+	host, err := (execRunner{}).sshHostname(t.Context(), &options{target: "deploy@203.0.113.7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host != "203.0.113.8" {
+		t.Fatalf("sshHostname = %q, want %q", host, "203.0.113.8")
 	}
 }

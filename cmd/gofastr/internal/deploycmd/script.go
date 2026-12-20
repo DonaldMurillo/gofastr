@@ -116,11 +116,10 @@ probe() {
     fi
     return 1
   fi
-  local verify=()
-  if [ "$mode" != production ]; then verify=(--insecure); fi
+  local args=(-q -s --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}')
+  if [ "$mode" != production ]; then args+=(--insecure); fi
   for host in $domains; do
-    code=$(curl -q -s "${verify[@]}" --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' \
-      --resolve "$host:$1:127.0.0.1" "https://$host:$1$2") || return 1
+    code=$(curl "${args[@]}" --resolve "$host:$1:127.0.0.1" "https://$host:$1$2") || return 1
     case "$code" in 2[0-9][0-9]) ;; *) return 1 ;; esac
   done
 }

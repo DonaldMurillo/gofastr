@@ -111,7 +111,7 @@ func TestDeployDomainHealthUsesSNI(t *testing.T) {
 	} {
 		script := plan{name: "shop", root: s.dir}.preamble() + "probe " + port + " " + tc.path + " " + tc.mode + " shop.example.com\n"
 		out, stderr, code, err := s.ssh(t.Context(), nil, asRoot, strings.NewReader(script))
-		if err != nil || (code == 0) != tc.ok {
+		if err != nil || stderr != "" || (code == 0) != tc.ok {
 			t.Errorf("%+v: %v, exit %d, %s%s", tc, err, code, out, stderr)
 		}
 	}

@@ -97,13 +97,7 @@ func (execRunner) lookup(ctx context.Context, name string) ([]netip.Addr, error)
 	return addrs, err
 }
 
-func (o *options) sshHostname(ctx context.Context) (string, error) {
-	_, host, ok := strings.Cut(o.target, "@")
-	if ok {
-		if addr, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
-			return addr.String(), nil
-		}
-	}
+func (execRunner) sshHostname(ctx context.Context, o *options) (string, error) {
 	args := append([]string{"-G"}, o.sshArgs()...)
 	cmd := exec.CommandContext(ctx, "ssh", args...)
 	cmd.WaitDelay = 10 * time.Second
@@ -113,7 +107,7 @@ func (o *options) sshHostname(ctx context.Context) (string, error) {
 	}
 	for line := range strings.SplitSeq(string(out), "\n") {
 		if host, ok := strings.CutPrefix(line, "hostname "); ok {
-			return strings.Trim(host, "[]"), nil
+			return strings.Trim(strings.TrimSpace(host), "[]"), nil
 		}
 	}
 	return "", fmt.Errorf("ssh -G did not give a hostname for %s", o.target)
@@ -125,18 +119,24 @@ func (o *options) checkDNS(ctx context.Context, r runner) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	host, err := o.sshHostname(ctx)
+	host, err := r.sshHostname(ctx, o)
 	if err != nil {
 		return err
 	}
 	target, err := r.lookup(ctx, host)
-	if err != nil || len(target) == 0 {
-		return fmt.Errorf("cannot resolve SSH host %q for --domain: %v", host, err)
+	if err != nil {
+		return fmt.Errorf("cannot resolve SSH host %q for --domain: %w", host, err)
+	}
+	if len(target) == 0 {
+		return fmt.Errorf("cannot resolve SSH host %q for --domain: no IP addresses returned", host)
 	}
 	for _, name := range o.domains {
 		addresses, err := r.lookup(ctx, name)
-		if err != nil || len(addresses) == 0 {
-			return fmt.Errorf("cannot resolve --domain %q: point its DNS at %s %v before deploying (%v)", name, host, target, err)
+		if err != nil {
+			return fmt.Errorf("cannot resolve --domain %q: point its DNS at %s %v before deploying (%w)", name, host, target, err)
+		}
+		if len(addresses) == 0 {
+			return fmt.Errorf("cannot resolve --domain %q: point its DNS at %s %v before deploying (no IP addresses returned)", name, host, target)
 		}
 		for _, ip := range addresses {
 			if !slices.Contains(target, ip) {
