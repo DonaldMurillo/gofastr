@@ -102,14 +102,15 @@ func TestDeployDomainHealthUsesSNI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		mode, path string
-		ok         bool
+		mode, path, domains string
+		ok                  bool
 	}{
-		{"staging", "/ready", true},
-		{"staging", "/sick", false},
-		{"production", "/ready", false},
+		{"staging", "/ready", "shop.example.com", true},
+		{"staging", "/sick", "shop.example.com", false},
+		{"staging", "/ready", "shop.example.com bad.example.com", false},
+		{"production", "/ready", "shop.example.com", false},
 	} {
-		script := plan{name: "shop", root: s.dir}.preamble() + "probe " + port + " " + tc.path + " " + tc.mode + " shop.example.com\n"
+		script := plan{name: "shop", root: s.dir}.preamble() + "probe " + port + " " + tc.path + " " + tc.mode + " " + shellQuote(tc.domains) + "\n"
 		out, stderr, code, err := s.ssh(t.Context(), nil, asRoot, strings.NewReader(script))
 		if err != nil || stderr != "" || (code == 0) != tc.ok {
 			t.Errorf("%+v: %v, exit %d, %s%s", tc, err, code, out, stderr)

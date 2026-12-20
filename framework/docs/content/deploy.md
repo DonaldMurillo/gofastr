@@ -94,7 +94,7 @@ GoFastr reads config from real process environment variables. `NewApp` also load
 | `GOFASTR_SECRET` | HMAC signing key (≥32 chars) for `uihost` session tokens. Set it (or `framework.WithSecret`) before running multiple replicas; required with `WithFanout`. |
 | `GOFASTR_SECRET_PREVIOUS` | Comma-separated previous `GOFASTR_SECRET` values for zero-downtime key rotation. |
 | `GOFASTR_TLS_DOMAINS`, `GOFASTR_TLS_CACHE_DIR` | A comma-separated domain list enables AutoCert when the app has no explicit TLS config. Set the cache directory to a persistent path. |
-| `GOFASTR_TLS_EMAIL`, `GOFASTR_TLS_STAGING` | Optional ACME contact and staging switch. Set the switch to `1` for staging. Any nonempty value selects staging, so unset it for production. |
+| `GOFASTR_TLS_EMAIL`, `GOFASTR_TLS_STAGING` | Optional ACME contact and staging switch. Set the switch to `true` or `1` for staging, or `false`, `0`, or unset for production. |
 | `GOFASTR_REPLICAS`, `GOFASTR_DISK`, `GOFASTR_SCALE_TO_ZERO` | The [deploy shape](#deploy-shape-check-the-setup-against-the-host) the boot checks the setup against. |
 | `AuthConfig.JWTSecret` | Required in production (`DevMode=false`) when using `battery/auth`; `Init` fails closed if empty. |
 

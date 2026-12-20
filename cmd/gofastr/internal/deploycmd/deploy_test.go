@@ -37,6 +37,9 @@ func TestMain(m *testing.M) {
 		mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") })
 		mux.HandleFunc("/ready", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") })
 		mux.HandleFunc("/env", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, os.Getenv("SECRET")) })
+		mux.HandleFunc("/tls-env", func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, "%s|%s|%s|%s", os.Getenv("GOFASTR_TLS_DOMAINS"), os.Getenv("GOFASTR_TLS_EMAIL"), os.Getenv("GOFASTR_TLS_CACHE_DIR"), os.Getenv("GOFASTR_TLS_STAGING"))
+		})
 		mux.HandleFunc("/sick", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusServiceUnavailable) })
 		mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/healthz", http.StatusFound) })
 		serveFakeApp(port, mux)
@@ -86,6 +89,11 @@ type server struct {
 	// socketApp makes the next build produce a binary that can take a
 	// socket from systemd, as an app on this framework version is.
 	socketApp bool
+	// noTLSEnv omits GOFASTR_TLS_DOMAINS when socketApp is true, simulating
+	// an older socket-capable framework binary without deploy TLS support.
+	noTLSEnv bool
+	// tlsEnvOnly includes GOFASTR_TLS_DOMAINS without the socket marker.
+	tlsEnvOnly bool
 	// tlsApp makes the built app serve HTTPS on its port.
 	tlsApp bool
 	// path replaces the server's PATH after the stubs, when set.
@@ -125,8 +133,19 @@ case "$1" in
       echo "service activation refused" >&2
       exit 1
     fi
-    envfile="$(sed -n 's/^EnvironmentFile=-//p' "`+s.dir+`/etc/systemd/system/$2.service")"
-    if [ -f "$envfile" ]; then set -a; . "$envfile"; set +a; fi
+    while IFS= read -r line; do
+      case "$line" in
+        EnvironmentFile=-*)
+          envfile="${line#EnvironmentFile=-}"
+          if [ -f "$envfile" ]; then set -a; . "$envfile"; set +a; fi
+          ;;
+        EnvironmentFile=*)
+          envfile="${line#EnvironmentFile=}"
+          if [ ! -f "$envfile" ]; then echo "missing EnvironmentFile $envfile" >&2; exit 1; fi
+          set -a; . "$envfile"; set +a
+          ;;
+      esac
+    done < "`+s.dir+`/etc/systemd/system/$2.service"
     "`+s.dir+`/opt/$2/current/$2" >/dev/null 2>&1 &
     echo $! > "$pidfile"
     ;;
@@ -242,8 +261,13 @@ func (s *server) build(_ context.Context, pkg string, target goTarget, out strin
 		broken += "GOFASTR_DEPLOY_TEST_TLS=1 "
 	}
 	mark := ""
-	if s.socketApp {
+	switch {
+	case s.socketApp && s.noTLSEnv:
+		mark = "# " + sdlisten.Marker + "\n"
+	case s.socketApp:
 		mark = "# " + sdlisten.Marker + " GOFASTR_TLS_DOMAINS\n"
+	case s.tlsEnvOnly:
+		mark = "# GOFASTR_TLS_DOMAINS\n"
 	}
 	return os.WriteFile(out, []byte("#!/bin/bash\n"+mark+broken+"GOFASTR_DEPLOY_TEST_SERVE="+strconv.Itoa(s.port)+" exec "+self+"\n"), 0o755)
 }

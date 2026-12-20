@@ -316,6 +316,7 @@ type App struct {
 	cspReportFn func(*http.Request, handler.CSPReport)
 	// localCAOnce mounts LocalCACertPath the first time a LocalCA TLS source loads.
 	localCAOnce sync.Once
+	tlsEnvErr   error
 	cspLog      cspLogLimit
 
 	mcpIntrospection           bool
@@ -1174,15 +1175,15 @@ func NewApp(opts ...AppOption) *App {
 	for _, opt := range opts {
 		opt(a)
 	}
-	if a.Config.TLS == nil {
-		a.Config.TLS = tlsConfigFromEnv()
-	}
 	a.trustedProxies = clientip.MustParseProxies("framework: AppConfig.TrustedProxies", a.Config.TrustedProxies)
 	a.configureMCP()
 	a.loadSecrets()
 	a.applyRole()
 	a.ensureLogger()
 	a.warnDiscardedConfig()
+	if a.Config.TLS == nil {
+		a.Config.TLS, a.tlsEnvErr = tlsConfigFromEnv()
+	}
 	a.buildOutbox()
 	a.attachEventFanout()
 	a.wireModules()
