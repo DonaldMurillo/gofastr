@@ -569,7 +569,7 @@ var headlessGuides = map[string]headlessGuide{
 						Open:  true,
 						Children: []headless.SidebarItem{
 							{Label: "Team", Href: "/headless/sidebar#anatomy"},
-							{Label: "API keys", Href: "/headless/sidebar#rendered"},
+							{Label: "API keys", Href: "/headless/sidebar#markup"},
 						},
 					},
 				},
@@ -593,7 +593,7 @@ var headlessGuides = map[string]headlessGuide{
 						Label: "Billing",
 						Children: []headless.SidebarItem{
 							{Label: "Invoices", Href: "/headless/sidebarregion#anatomy"},
-							{Label: "Usage", Href: "/headless/sidebarregion#rendered"},
+							{Label: "Usage", Href: "/headless/sidebarregion#usage"},
 						},
 					},
 				},
@@ -871,7 +871,6 @@ func (s *HeadlessPrimitiveScreen) crumbs(ctx context.Context) render.HTML {
 }
 
 var headlessNoInlinePreview = map[string]bool{
-	"BackToTop":       true,
 	"ComboboxRows":    true,
 	"DatePickerMonth": true,
 	"FieldRow":        true,
@@ -906,24 +905,26 @@ func (s *HeadlessPrimitiveScreen) previewHTML() render.HTML {
 	return cases[0].HTML
 }
 
+func (s *HeadlessPrimitiveScreen) previewHeadingAndDesc(live render.HTML) (heading, desc string) {
+	guide := headlessGuides[s.Spec.Name]
+	liveWiring := len(s.Spec.Hooks) > 0 || strings.Contains(string(live), "data-cui-open")
+	switch {
+	case guide.Demo != nil && strings.Contains(string(live), "docsite-headless-preview"):
+		return "Live preview", "Live interactive preview of headless." + s.Spec.Name + " styled via headless.Classes with its real behavior module wired."
+	case liveWiring:
+		return "Unstyled live preview", "Raw HTML from headless." + s.Spec.Name + " (headless.Classes is nil) with its live behavior wired."
+	default:
+		return "Unstyled HTML preview", "Raw HTML from headless." + s.Spec.Name + " (headless.Classes is nil, no JS behavior) before attaching your own stylesheet."
+	}
+}
+
 func (s *HeadlessPrimitiveScreen) previewSection() render.HTML {
 	live := s.previewHTML()
 	if live == "" {
 		return ""
 	}
 	guide := headlessGuides[s.Spec.Name]
-	var heading, desc string
-	switch {
-	case guide.Demo != nil && strings.Contains(string(live), "docsite-headless-preview"):
-		heading = "Live preview"
-		desc = "Live interactive preview of headless." + s.Spec.Name + " styled via headless.Classes with its real behavior module wired."
-	case len(s.Spec.Hooks) > 0:
-		heading = "Unstyled live preview"
-		desc = "Raw browser-default HTML from headless." + s.Spec.Name + " (headless.Classes is nil, zero CSS) with its live behavior module wired."
-	default:
-		heading = "Unstyled HTML preview"
-		desc = "Raw browser-default HTML from headless." + s.Spec.Name + " (headless.Classes is nil, zero CSS, zero JS) before attaching your own stylesheet."
-	}
+	heading, desc := s.previewHeadingAndDesc(live)
 	content := live
 	if guide.Demo != nil {
 		content = headlesspreview.Wrap(live)
@@ -942,13 +943,8 @@ func (s *HeadlessPrimitiveScreen) previewSection() render.HTML {
 
 func (s *HeadlessPrimitiveScreen) outline() render.HTML {
 	var items []ui.TOCItem
-	if s.previewHTML() != "" {
-		label := "Unstyled HTML preview"
-		if guide, ok := headlessGuides[s.Spec.Name]; ok && guide.Demo != nil {
-			label = "Live preview"
-		} else if len(s.Spec.Hooks) > 0 {
-			label = "Unstyled live preview"
-		}
+	if live := s.previewHTML(); live != "" {
+		label, _ := s.previewHeadingAndDesc(live)
 		items = append(items, ui.TOCItem{ID: "preview", Label: label})
 	}
 	items = append(items,

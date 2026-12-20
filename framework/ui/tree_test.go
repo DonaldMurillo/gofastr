@@ -188,6 +188,9 @@ func TestTreeVisualHierarchyAndSVGContainment(t *testing.T) {
 				if m.DefaultRowH < 43.5 {
 					t.Errorf("expected coarse-pointer touch row height >= 44px, got %.1f", m.DefaultRowH)
 				}
+				if m.CompactRowH < 43.5 {
+					t.Errorf("expected coarse-pointer compact touch row height >= 44px, got %.1f", m.CompactRowH)
+				}
 			},
 		},
 	} {

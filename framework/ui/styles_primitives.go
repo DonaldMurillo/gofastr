@@ -994,7 +994,6 @@ func spinnerCSS(_ style.Theme) string {
   }
 }
 
-.fui-visually-hidden,
 .fui-visually-hidden {
   position: absolute;
   inline-size: 1px;

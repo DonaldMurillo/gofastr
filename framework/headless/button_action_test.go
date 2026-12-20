@@ -381,11 +381,18 @@ func TestButtonActionAdmitsWidgetContext(t *testing.T) {
 	}, nil)
 	has(t, link, `data-cui-ctx="share"`, "data-cui-ctx did not land on a link-legal trigger")
 
-	for _, bad := range []string{"", "bad\nctx", "bad\x00ctx"} {
+	exact := strings.Repeat("a", 256)
+	okMax := Button(ButtonProps{
+		Label:  "Max",
+		Action: html.Attrs{"data-cui-open": "pop", "data-cui-ctx": exact},
+	}, nil)
+	has(t, okMax, `data-cui-ctx="`+exact+`"`, "256-byte data-cui-ctx must be accepted")
+
+	for _, bad := range []string{"", "bad\nctx", "bad\x00ctx", strings.Repeat("a", 257), "bad\u0085ctx", "bad\xffctx"} {
 		func() {
 			defer func() {
 				if recover() == nil {
-					t.Errorf("data-cui-ctx=%q was accepted; empty and control bytes must be refused", bad)
+					t.Errorf("data-cui-ctx=%q was accepted; empty, >256 bytes, invalid UTF-8, and control runes must be refused", bad)
 				}
 			}()
 			Button(ButtonProps{Label: "x", Action: html.Attrs{"data-cui-open": "pop", "data-cui-ctx": bad}}, nil)

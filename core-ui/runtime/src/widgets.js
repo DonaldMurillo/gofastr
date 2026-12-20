@@ -349,7 +349,7 @@
     if (cfg.closeOnEscape || cfg.backdrop) NS.loadModule('widgetfocus');
     if (cfg.deepLinkKey) NS.loadModule('widgetlinks');
 
-    const pf = isModal ? (origin || document.activeElement) : null;
+    const a = document.activeElement, pf = isModal ? (a?.tabIndex >= 0 ? a : origin) : null;
     if (dlg) {
       // The SSR copy carries open (non-modal); showModal needs it closed.
       w.open = false;
@@ -411,6 +411,7 @@
       reg.pollStop?.();
       for (const prop of ['left', 'top', 'right', 'bottom', 'position', '--ui-popover-arrow-x', '--ui-popover-arrow-y']) w.style.removeProperty(prop);
       w.removeAttribute('data-cui-popover-side');
+      const had = w.contains(document.activeElement);
       if (dlg) {
         // Panels held inside this dialog go back to <body> with it.
         for (const n in NS._widgets) {
@@ -431,13 +432,16 @@
         // Native dialog.close() restores focus to its previously focused
         // element — on iOS Safari, tapping a trigger inside a tabindex="-1"
         // landmark (<main>/<article>/.layout-content) focused that landmark,
-        // painting a blue :focus-visible ring around the whole page. Pointer,
-        // drag and navigation closes blur that restore; keyboard closes return
-        // focus to a live non-landmark trigger.
-        const ae = document.activeElement;
+        // painting a blue :focus-visible ring around the whole page.
+        // Keyboard and close-button closes return focus to a live
+        // non-landmark trigger; backdrop and drag closes blur page focus
+        // without stripping focus from an underlying open modal or a newly
+        // focused SPA swap target.
         try {
-          if (blur !== true && pf?.isConnected && pf.tabIndex >= 0) pf.focus({ preventScroll: true });
-          else if (ae && ae !== document.body && (blur === true || ae.tabIndex < 0)) ae.blur();
+          const b = blur === true;
+          if (!b && pf?.isConnected && pf.tabIndex >= 0) pf.focus({ preventScroll: true });
+          const c = document.activeElement;
+          if (c && c !== document.body && !own(stack.at(-1))?.root?.contains(c) && (b ? had : c !== pf && c.tabIndex < 0)) c.blur();
         } catch (_) {}
       }
       // mountWidget starts the widgetlinks load for every deep-linkable

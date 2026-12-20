@@ -101,6 +101,7 @@ func tabsCSS(_ style.Theme) string {
 	// Forced colours drop the selected tab's background and shadow, so it
 	// takes a Highlight underline keyed on the state assistive technology reads.
 	b.WriteString(`@media (forced-colors: active){[data-cui-comp="fui-tabs"] .fui-tab{border-color:Canvas}[data-cui-comp="fui-tabs"] .fui-tab[aria-selected="true"]{border-color:Highlight;border-block-end-width:var(--stroke-thick, 2px)}[data-cui-comp="fui-tabs"] .fui-tab[aria-disabled="true"]{color:GrayText;border-color:GrayText}}`)
+	b.WriteString(`[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-selected="true"]{color:var(--fui-foreground, var(--color-text, #09090B));background:var(--fui-surface, var(--color-surface, #FFFFFF));box-shadow:var(--shadow-xs)}`)
 	for i := range tabsMaxPanels {
 		b.WriteString(fmt.Sprintf(`[data-cui-comp="fui-tabs"][data-active="%d"]>.fui-tabs-nav>.fui-tab[data-cui-tab-index="%d"]{color:var(--fui-foreground, var(--color-text, #09090B));background:var(--fui-surface, var(--color-surface, #FFFFFF));box-shadow:var(--shadow-xs)}`, i, i))
 	}

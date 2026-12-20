@@ -238,7 +238,7 @@ func (s *ThemeEditServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			routes.Use(retired.Middleware(dev.Enabled))
 			pages := []string{"/preview"}
 			gallery.MountDemoWidgets(routes, gallery.DemoWidgetPages{
-				Modal: pages, Drawer: pages, BottomSheet: pages, Sidebar: pages,
+				Modal: pages, Drawer: pages, BottomSheet: pages, Popover: pages, Sidebar: pages,
 			})
 			gallery.MountDemoFormRoute(routes, func(string) string { return "/preview" })
 			s.Host.Mount(routes)

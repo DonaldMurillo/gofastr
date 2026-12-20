@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
@@ -119,10 +120,7 @@ func validateButtonActionWiring(k, v string) bool {
 func validateButtonActionOverlay(k, v string) {
 	switch k {
 	case "data-cui-ctx":
-		if v == "" {
-			panic("headless: Action carries an empty data-cui-ctx — it names the server chrome context, and empty names nothing")
-		}
-		checkNoControlBytes("a Button Action", k, v)
+		validateWidgetCtx(k, v)
 	case "data-cui-popover-anchor":
 		switch v {
 		case "", "auto", "top", "bottom", "left", "right":
@@ -132,6 +130,24 @@ func validateButtonActionOverlay(k, v string) {
 	case "data-cui-confirm-part":
 		if v != "accept" && v != "accept-danger" && v != "cancel" {
 			panic("headless: Action carries data-cui-confirm-part " + strconv.Quote(v) + ", and a confirm dialog's buttons are accept, accept-danger and cancel")
+		}
+	}
+}
+
+func validateWidgetCtx(k, v string) {
+	if v == "" {
+		panic("headless: Action carries an empty data-cui-ctx — it names the server chrome context, and empty names nothing")
+	}
+	if len(v) > 256 {
+		panic("headless: Action carries data-cui-ctx longer than 256 bytes — the chrome endpoint refuses longer values with 400")
+	}
+	if !utf8.ValidString(v) {
+		panic("headless: a Button Action carries invalid UTF-8 in " + k)
+	}
+	checkNoControlBytes("a Button Action", k, v)
+	for _, r := range v {
+		if r >= 0x80 && r <= 0x9f {
+			panic("headless: a Button Action carries a C1 control rune in " + k)
 		}
 	}
 }
