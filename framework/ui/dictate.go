@@ -91,5 +91,11 @@ var (
 		dictateJS,
 		registry.Markers("[data-cui-dictate]"),
 		registry.Requires("compute", "dictate-audio", "dictate-ui"),
+		registry.Interactions(
+			registry.Interaction{
+				Event:    "click",
+				Selector: "[data-cui-dictate-trigger]",
+			},
+		),
 	)
 )
