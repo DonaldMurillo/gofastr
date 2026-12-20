@@ -139,6 +139,8 @@ entities:
         side: [status]
 ```
 
+Each entry in `indices` accepts only `name`, `columns`, and `unique`. Keep expression indexes such as `lower(email)` in Go. If `gofastr pack` encounters one, it stops and names the index because YAML cannot preserve the expression.
+
 ### Composite keys (`primary_key:`)
 
 Set `primary_key:` to a YAML list—one column name for a custom single key (such as `primary_key: [code]`) or multiple column names for a composite primary key:

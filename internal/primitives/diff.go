@@ -118,7 +118,7 @@ func diffInvariants(rel, owner string, before, after []Invariant) []RuleEdit {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "invariant", ID: prev.ID, Change: "removed"})
 			continue
 		}
-		if cur.Rule != prev.Rule || (prev.Judge != "" && cur.Judge != prev.Judge) || enforcerRemoved(prev.EnforcedBy, cur.EnforcedBy) || refRemoved(prev.Applies, cur.Applies) {
+		if cur.Rule != prev.Rule || (prev.Judge != "" && cur.Judge != prev.Judge) || enforcerRemoved(prev.EnforcedBy, cur.EnforcedBy) || tierRank(cur.Tier()) > tierRank(prev.Tier()) || refRemoved(prev.Applies, cur.Applies) {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "invariant", ID: prev.ID, Change: "edited"})
 		}
 	}
