@@ -26,6 +26,7 @@ var (
 	backToTopStyle    = registry.RegisterStyle("ui-back-to-top", backToTopCSS)
 	stepWizardStyle   = registry.RegisterStyle("ui-step-wizard", stepWizardCSS)
 	formRepeaterStyle = registry.RegisterStyle("ui-form-repeater", formRepeaterCSS)
+	_                 = registry.RegisterStyle("ui-dictate", dictateCSS)
 )
 
 func buttonCSS(t style.Theme) string {
@@ -199,9 +200,14 @@ func buttonCSS(t style.Theme) string {
   min-inline-size: 0;
   padding: calc(var(--spacing-sm, 4px) * 1.5);
 }
-/* Dictation trigger states: recording reacts live to --fui-dictate-level,
-   loading and transcribing animate while busy, error highlights in danger.
-   Matches both explicit triggers and auto buttons on ID-less fields. */
+` +
+		buttonModsCSS(t)
+}
+
+func dictateCSS(_ style.Theme) string {
+	return `/* Dictation trigger, field, and status pill states. Demand-loaded by
+   dictate-ui.js via NS.loadComponentCSS("ui-dictate") so pages without
+   dictation ship zero extra CSS. */
 .fui-button:is([data-cui-dictate-trigger], [data-cui-dictate-auto])[data-state="recording"] {
   background: var(--color-danger);
   color: var(--color-danger-fg);
@@ -217,6 +223,18 @@ func buttonCSS(t style.Theme) string {
 }
 .fui-button:is([data-cui-dictate-trigger], [data-cui-dictate-auto])[data-state="error"] {
   color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+[data-cui-dictate][data-state="recording"] {
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 var(--stroke-focus, 2px) color-mix(in oklab, var(--color-danger) 24%, transparent);
+}
+[data-cui-dictate][data-state="loading"],
+[data-cui-dictate][data-state="transcribing"] {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 var(--stroke-focus, 2px) color-mix(in oklab, var(--color-primary) 24%, transparent);
+}
+[data-cui-dictate][data-state="error"] {
   border-color: var(--color-danger);
 }
 @keyframes fui-dictate-pulse {
@@ -343,9 +361,7 @@ func buttonCSS(t style.Theme) string {
     border-color: GrayText;
     border-top-color: Highlight;
   }
-}
-` +
-		buttonModsCSS(t)
+}`
 }
 
 func codeBlockCSS(_ style.Theme) string {
@@ -672,22 +688,7 @@ func formFieldCSS(theme style.Theme) string {
   content: " *" / "";
   color: var(--color-danger, #B91C1C);
 }
-.fui-field > [data-cui-dictate-auto] {
-  grid-column: var(--fui-field-message-column);
-  justify-self: start;
-}
-.fui-field > [data-cui-dictate][data-state="recording"] {
-  border-color: var(--color-danger);
-  box-shadow: 0 0 0 var(--stroke-focus, 2px) color-mix(in oklab, var(--color-danger) 24%, transparent);
-}
-.fui-field > [data-cui-dictate][data-state="loading"],
-.fui-field > [data-cui-dictate][data-state="transcribing"] {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 var(--stroke-focus, 2px) color-mix(in oklab, var(--color-primary) 24%, transparent);
-}
-.fui-field > [data-cui-dictate][data-state="error"] {
-  border-color: var(--color-danger);
-}
+.fui-field > [data-cui-dictate-auto],
 .fui-field > .fui-dictate-status {
   grid-column: var(--fui-field-message-column);
   justify-self: start;
