@@ -15,8 +15,12 @@ invariants:
       - test: core-ui/live.TestLiveFailedSyncMarksTheRegionUntilOneAnswers
       - test: core-ui/live.TestLiveTerminalSyncFailureMarksTheRegion
       - test: core-ui/live.TestLiveClearSettlesAFailedSync
+      - test: core-ui/live.TestLiveClearSettlesAFailedValue
       - test: core-ui/live.TestLiveRegionAddedWhileStaleIsMarked
       - test: core-ui/live.TestLiveDiscardedSyncKeepsTheFailure
+      - test: core-ui/live.TestLiveReplacedStreamCannotFailAChannelFreeRegion
+      - test: core-ui/live.TestLiveRecordFailureSurvivesClearDuringRetry
+      - test: core-ui/live.TestLiveRemovingLastFailedFieldSettlesWithoutAnotherSync
       - test: core-ui/live.TestLiveSplitSyncKeepsAnotherKindFailing
       - test: core-ui/live.TestLiveFailureAfterAClearMarksNothing
       - test: core-ui/live.TestLiveRefusedRecordStaysFailing
@@ -106,6 +110,11 @@ invariants:
       - test: benchmarks/reactive/internal/load.TestLiveClientSendsOneEntryPerDescriptor
       - test: benchmarks/reactive/internal/load.TestLiveClientSlowRegionWaitsBehindTheRest
       - test: benchmarks/reactive/internal/load.TestLiveClientSendsARegionAndRecordsApart
+  - id: unanswered-joins-do-not-block-clears
+    rule: On HTTP 500 the browser and benchmark client split a sync as they do on 503. An unanswered join keeps its own content stale while confirmed refusals elsewhere still clear. Only items actually sent move behind their peers after a failure, so sending one kind by itself cannot repeatedly skip a waiting value or record.
+    enforced_by:
+      - test: core-ui/live.TestLiveUnansweredJoinLetsOtherItemsClear
+      - test: benchmarks/reactive/internal/load.TestLiveClientSplitsAnUnansweredJoin
   - id: one-entry-per-region
     rule: A sync lists each region name and params once and hands the answer, gone or new HTML, to every region on the page with the descriptor it sent; when those regions show different content the entry names no tag, so the answer carries the HTML. A region of the same name and params signed apart goes in a later sync on its own descriptor, so a signature that no longer verifies empties only the regions that carry it and never a copy whose signature verifies. The benchmark's headless client sends and applies its entries the same way.
     enforced_by:

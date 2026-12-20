@@ -12,6 +12,8 @@ invariants:
       - test: core-ui/island.TestMailboxStaleAndFreshFrames
       - test: core-ui/island.TestMailboxUnansweredCheckHoldsWhatItReviewed
       - test: core-ui/island.TestMailboxFreshWaitsForTheRetry
+      - test: core-ui/island.TestMailboxFreshWaitsForQueuedExplicitCheck
+      - test: core-ui/island.TestMailboxFreshDoesNotWaitForPeriodicBudget
       - test: core-ui/island.TestMailboxPutOffTickKeepsWhatAnUnansweredCheckHeld
       - test: core-ui/island.TestMailboxStaleAddressSendsNoPatchData
       - test: core-ui/island.TestMailboxPutOffTickHoldsAStaleAddressAfterTheRetryQueued

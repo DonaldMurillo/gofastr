@@ -488,11 +488,14 @@ after the deadline, and the stream runs the check again about
 stay held until a check gets an answer. The periodic check works the
 same way: when its joins get no answer, the stream checks those
 addresses again at once, and holds their changes if that check gets no
-answer either. A sync whose join fails the same
-way, a nested region's join included, answers 500, and the page retries it without emptying anything. The
-page keeps what it shows, stale until the database answers, and a viewer
-whose access went away during the outage loses it on the first check
-that gets an answer.
+answer either.
+
+A sync returns 500 if a join gives no answer, including a nested
+region's join. A refusal from the region's own render still marks that
+region gone. The browser retries the failed sync in smaller batches.
+For example, if the check for one card fails and the viewer has lost
+access to another, the first card keeps its old content and the second
+empties as soon as its own sync confirms the refusal.
 
 A stream also closes when the request's user or tenant is no longer the
 one it was admitted as, checked before every frame and every recheck. The
@@ -506,15 +509,19 @@ part of the page stale:
 
 - The server holds the changes of an address because a check of the
   viewer's access got no answer. The stream sends a stale frame naming
-  those addresses, and a fresh frame once the retry of that check
-  answers or the addresses are cleared. Another check that answers
-  first does not make the page fresh.
+  those addresses. It sends a fresh frame once all of them have
+  answers or have been cleared. An explicit check queued for the same
+  address during a retry must also finish. A periodic check waiting
+  for its share of the join budget does not delay the fresh frame.
   While it waits, later changes of the address reach the page without
   their data: a value patch arrives as a plain "read this again" bump,
   and the sync that reads it runs the join first.
 - A sync failed (an error status, a refusal the page does not retry, a
-  timeout or no network). The regions it carried stay stale until a
-  sync of them gets an answer or a clear empties them.
+  timeout or no network). Each affected region, channel value or
+  record counts toward `syncFailing` until the page applies an answer
+  for it, clears it or stops showing it. A response from a replaced
+  stream has no effect. If a clear makes the page read a record
+  again, the record stays stale until that read settles.
 
 A region stays stale while either cause holds. One that comes into the
 page while its address is stale is marked as it arrives.
@@ -644,10 +651,9 @@ POST /__gofastr/live
   rendered for one user verifies for no other.
 - A caller that hung up answers 499 and logs nothing.
 - A sync gets 5 seconds for its joins, renders and reads. Past that it
-  answers 503, and the browser module splits it as it splits a 413, so a
-  page whose full re-read takes longer still finishes in smaller syncs.
-  A region, value or record that fails alone is retried later, behind
-  the rest of its kind, so it never holds the others up.
+  answers 503. The browser splits the request as it does for 413 and
+  500, so a page whose full re-read takes longer can still finish in
+  smaller syncs.
 
 ### Receipts
 
@@ -759,16 +765,18 @@ most 45 KiB of it, and the records past that are left out of the sync.
 Regions fill the rest, and those that do not fit wait for the next sync.
 A region too big to fit beside the records stays as rendered.
 
-A sync answered 413 anyway, or 503, is sent again with half as many
-regions and values, or, when it carried at most one of each, with records
-in half as many bytes. When it carried one region, value or record of
-more than one kind, the next syncs send regions, values and records
-apart, one kind per sync in turn. Each new stream starts again from the
-full bounds and sends the kinds together. A region the server refuses on
-its own with 413 stays as rendered, and syncs again the next time a bump
-reaches it; the value and record that rode along with it still sync. A
-region, value or record answered 503 on its own is retried after the
-backoff, behind the rest of its kind.
+After a 413, 500 or 503, the browser halves the number of regions and
+values per sync. With at most one of each, it halves the record byte
+budget. When a sync with one item of each remaining kind still fails,
+the browser sends regions, values and records separately, in turn.
+Only items sent in a failed sync move to the back of their queue.
+All 500s trigger this split because the response does not distinguish
+an unanswered join from another server error. A new stream restores
+the full bounds and sends the kinds together.
+
+A lone item that gets a 413 stays as rendered until another bump
+reaches it. After a 500 or 503 the browser waits before retrying it,
+behind the rest of its kind.
 
 ## In the browser
 

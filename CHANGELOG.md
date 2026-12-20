@@ -55,6 +55,9 @@ few lines, and link the PR or the docs page for the rest.
   the page refreshes on its own once the server answers. A refusal that
   comes back just after the check's 2 second deadline still clears, and
   while a check waits, later changes reach the page without their data.
+  The browser splits a failed sync on HTTP 500 so one unanswered access
+  check cannot keep another item's confirmed refusal from clearing it.
+  Stale status follows pending checks and items still on the page.
   See [Live data](framework/docs/content/live-data.md).
 - **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
   `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,
