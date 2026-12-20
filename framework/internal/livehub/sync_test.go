@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -700,4 +701,41 @@ func (r askedReader) List(opts crud.ListOptions) ([]map[string]any, error) {
 		}
 	}
 	return r.Reader.List(opts)
+}
+
+// A join that fails with an error other than gone makes the sync answer
+// 500, which the page retries keeping what it shows, instead of calling
+// the region gone or the value denied; a gone answer still is.
+func TestSyncFailsWhenAJoinGivesNoAnswer(t *testing.T) {
+	h, c := projectHub(t, func(_ context.Context, p map[string]string) (string, error) {
+		switch p["id"] {
+		case "down":
+			return "", errors.New("database is down")
+		case "gone":
+			return "", sql.ErrNoRows
+		}
+		return "member", nil
+	})
+	h.SetValues(c, func(context.Context, map[string]string, string) (uint64, map[string]any, error) {
+		return 1, map[string]any{}, nil
+	})
+	spec := listRegion(h, c, "items", "id")
+	ctx := asUser("u1")
+	region := func(id string) syncRequest {
+		d := h.sign(ctx, descriptor{Name: spec.Name, Params: map[string]string{"id": id}})
+		return syncRequest{Regions: []syncRegion{{I: 1, D: d, Tag: "old"}}}
+	}
+	for name, req := range map[string]syncRequest{"region": region("down"), "value": {Values: []string{"project/down"}}} {
+		if resp, code := syncAs(t, h, ctx, req); code != http.StatusInternalServerError {
+			t.Errorf("a %s whose join failed answered %d %+v, want 500", name, code, resp)
+		}
+	}
+	resp, code := syncAs(t, h, ctx, region("gone"))
+	if code != http.StatusOK || !slices.Equal(resp.Gone, []int{1}) {
+		t.Errorf("a region whose join answered gone got %d %+v, want it gone", code, resp)
+	}
+	resp, code = syncAs(t, h, ctx, syncRequest{Values: []string{"project/gone"}})
+	if code != http.StatusOK || !slices.Equal(resp.Denied, []string{"project/gone"}) {
+		t.Errorf("a value whose join answered gone got %d %+v, want it denied", code, resp)
+	}
 }

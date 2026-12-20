@@ -5,12 +5,14 @@ package live_test
 // values, and a board of 500 cards on one channel.
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -117,7 +119,7 @@ func TestLiveClearEmptiesAtOnceAndStaysEmpty(t *testing.T) {
 // addresses it was refused, on a new stream.
 func TestLiveRecheckJoinsDeniedAddressesAgain(t *testing.T) {
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("c42", "card-42") })
-	f.deny = func(a string) bool { return a == "card/42" }
+	f.deny = func(_, a string) bool { return a == "card/42" }
 	a := open(t, f)
 	if got := f.joinedBy(0); !slices.Equal(got, []string{"issues"}) {
 		t.Fatalf("the first stream joined %v", got)
@@ -202,20 +204,28 @@ func valuePage(f *fakeLive) string {
 	return f.feed("doc/1", "title", "bench.title") + f.feed("doc/1", "", "bench.n") + `<p id="t" data-cui-signal="bench.title"></p>`
 }
 
-func newValueFake(t *testing.T) *fakeLive {
+// The page already shows "one" before it joins. Wait for the initial
+// snapshot to settle before sending any bumps or patches.
+func openValues(t *testing.T) (*fakeLive, context.Context) {
+	t.Helper()
 	f := newFake(t, valuePage)
 	f.vals["doc/1"] = &fakeVal{rev: 1, obj: map[string]any{"title": "one"}}
-	return f
+	c := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	chromedptest.MustDo(t, c, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
+	waitFor(t, "the first value read", func() bool { return f.syncCount() > 0 })
+	if got := f.syncAt(0).Values; !slices.Equal(got, []string{"doc/1"}) {
+		t.Fatalf("first sync read %v, want [doc/1]", got)
+	}
+	until(t, c, `!!window.__gofastr?.loadedModules?.['live-value'] && window.__gofastr.getSignal('bench.title') === 'one' &&
+		window.__gofastr._liveW.rd() > 0 && window.__gofastr._liveW.runs() % 2 === 0`)
+	return f, c
 }
 
 // A patch applies on top of the revision it was made from; one from
 // another revision reads the value again; a snapshot older than what the
 // page holds never applies; a patch reaching a prototype is refused.
 func TestLiveValuesPatchInOrder(t *testing.T) {
-	f := newValueFake(t)
-	c := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
-	chromedptest.MustDo(t, c, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
-	until(t, c, `!!window.__gofastr?.loadedModules?.['live-value'] && window.__gofastr.getSignal('bench.title') === 'one'`)
+	f, c := openValues(t)
 	title := `String(window.__gofastr.getSignal('bench.title'))`
 
 	f.setValue("doc/1", 1, 2, map[string]any{"title": "two"}, map[string]any{"title": "two"})
@@ -269,10 +279,7 @@ func TestLiveValuesPatchInOrder(t *testing.T) {
 // A bare bump counts on the bump counter; a clear drops the value at
 // once and the next read leaves it denied.
 func TestLiveValuesCountBumpsAndClear(t *testing.T) {
-	f := newValueFake(t)
-	c := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
-	chromedptest.MustDo(t, c, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
-	until(t, c, `!!window.__gofastr?.loadedModules?.['live-value'] && window.__gofastr.getSignal('bench.title') === 'one'`)
+	f, c := openValues(t)
 	f.bump("doc/1")
 	f.bump("doc/1")
 	until(t, c, `window.__gofastr.getSignal('bench.n') === 2`)
@@ -326,31 +333,39 @@ func TestLiveBoardOf500CardsRereadsOneCard(t *testing.T) {
 	}
 }
 
-// The same page as two viewers: staff may follow the address, the
-// public may not. The public page shows nothing of it on the stream, in
-// a receipt, a read or after a reconnect.
+// Both tabs use the same server. Keep the public viewer's refusal in
+// force even when its first read arrives after the staff write.
 func TestLiveStaffAndPublicSeeOnlyTheirOwn(t *testing.T) {
 	f := newFake(t, listPage)
+	f.deny = func(viewer, addr string) bool { return viewer == "public" && addr == issues }
 	staff := open(t, f)
-	f.mu.Lock()
-	f.deny = func(a string) bool { return a == issues }
-	f.mu.Unlock()
 	pub, cancel := chromedp.NewContext(staff)
 	t.Cleanup(cancel)
-	chromedptest.MustDo(t, pub, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
+	chromedptest.MustDo(t, pub,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
+		chromedptest.Send(network.SetExtraHTTPHeaders, network.SetExtraHTTPHeadersParams{Headers: network.Headers{viewerHeader: "public"}}),
+		chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
 	waitFor(t, "the public stream", func() bool { return f.streams() == 2 })
+	until(t, pub, `window.__gofastr?._liveW?.rd() === 1`)
 	if got := f.joinedBy(1); len(got) != 0 {
 		t.Fatalf("the public stream joined %v", got)
 	}
-	// The public page reads its regions gone.
 	until(t, pub, `document.getElementById('list').childNodes.length === 0`)
-	f.mu.Lock()
-	f.deny = func(a string) bool { return false }
-	f.mu.Unlock()
+	eval[any](t, pub, `new MutationObserver(ms => {
+		if (ms.some(m => m.addedNodes.length)) window.refilled = true;
+	}).observe(document.getElementById('list'), {childList: true})`)
 	f.set("42", "priority", "urgent", true)
 	until(t, staff, `document.getElementById('sum').textContent === 'urgent: 1'`)
-	time.Sleep(300 * time.Millisecond)
-	if got := eval[int](t, pub, `document.getElementById('list').childNodes.length`); got != 0 {
+	f.mu.Lock()
+	f.live("", map[string]any{"recheck": 1})
+	f.mu.Unlock()
+	until(t, pub, `window.__gofastr._liveW.rd() === 2`)
+	if got := f.joinedBy(2); len(got) != 0 {
+		t.Fatalf("the public stream rejoined %v", got)
+	}
+	settled(t, f)
+	until(t, pub, `window.__gofastr._liveW.runs() % 2 === 0`)
+	if eval[bool](t, pub, `!!window.refilled || document.getElementById('list').childNodes.length !== 0`) {
 		t.Fatal("the public page filled the region it was refused")
 	}
 }

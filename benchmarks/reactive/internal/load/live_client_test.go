@@ -192,6 +192,40 @@ func TestLiveClientSendsOneEntryPerDescriptor(t *testing.T) {
 	}
 }
 
+// Two unanswered joins must still let the third region and the
+// standalone record receive their own answers.
+func TestLiveClientSplitsAnUnansweredJoin(t *testing.T) {
+	c := liveTestClient("", twoRegions+`<div data-cui-live="d2" data-cui-live-ch="C" data-cui-live-tag="t2"></div>`+
+		`<span data-cui-live-field="issues.priority" data-cui-live-id="42" data-cui-live-version="v1">high</span>`)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rereadAllLocked()
+	var region, record bool
+	for range 8 {
+		p := c.nextSync()
+		if slices.ContainsFunc(p.body.Regions, func(r syncRegion) bool { return r.D != "d2" }) {
+			c.syncAnswered(p, http.StatusInternalServerError, nil)
+			continue
+		}
+		region = region || len(p.sent) > 0
+		record = record || len(p.recs) > 0
+		c.syncAnswered(p, http.StatusOK, nil)
+	}
+	if !region || !record || !c.live.dirty[c.live.regions[0]] || !c.live.dirty[c.live.regions[1]] {
+		t.Errorf("region answered = %t, record answered = %t, still waiting for %v", region, record, dirtied(c))
+	}
+	c.readyLocked(context.Background(), nil)
+	p := c.nextSync()
+	if len(p.sent) != 3 || len(p.recs) != 1 {
+		t.Fatalf("fresh stream sent %d regions and %d records, want all 3 regions and the record", len(p.sent), len(p.recs))
+	}
+	c.readyLocked(context.Background(), nil)
+	c.syncAnswered(p, http.StatusInternalServerError, nil)
+	if c.live.lim != liveMaxSubs || c.live.retry != 0 {
+		t.Fatalf("a replaced stream set the limit to %d and retry delay to %s", c.live.lim, c.live.retry)
+	}
+}
+
 // syncServer answers each sync with answer(body), or with status when
 // slow(body) says the body takes too long, and records the bodies.
 func syncServer(t *testing.T, slow func(syncBody) bool, answer func(syncBody) string) (*httptest.Server, *[]syncBody) {
