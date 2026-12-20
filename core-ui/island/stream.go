@@ -144,7 +144,7 @@ type checkEnd uint8
 
 const (
 	checkDone   checkEnd = iota // it ran
-	checkPutOff                 // the join budget put it off
+	checkPutOff                 // the budget ran out or a join gave no answer
 	checkFailed                 // it panicked: the stream closes, sending nothing it held
 )
 
@@ -161,9 +161,11 @@ func (s *sseStream) run(ctx context.Context) {
 	if s.conn == nil {
 		periodic.Stop()
 	}
-	retry := time.NewTimer(time.Hour)
+	retry, budget := time.NewTimer(time.Hour), time.NewTimer(time.Hour)
 	retry.Stop()
+	budget.Stop()
 	defer retry.Stop()
+	defer budget.Stop()
 	// A check outliving the stream reports into the buffer and exits.
 	s.checks = make(chan checkEnd, 1)
 
@@ -182,15 +184,17 @@ func (s *sseStream) run(ctx context.Context) {
 			ok = s.ping()
 		case <-periodic.C:
 			s.mb.tickCheck()
+		case <-budget.C:
+			s.mb.retryBudget()
 		case <-retry.C:
 			s.mb.retryCheck()
 		case end := <-s.checks:
-			ok = s.checkEnded(end, periodic, retry)
+			ok = s.checkEnded(end, periodic, retry, budget)
 		}
 	}
 }
 
-func (s *sseStream) checkEnded(end checkEnd, periodic, retry *time.Timer) bool {
+func (s *sseStream) checkEnded(end checkEnd, periodic, retry, budget *time.Timer) bool {
 	if end == checkFailed {
 		return false
 	}
@@ -198,10 +202,20 @@ func (s *sseStream) checkEnded(end checkEnd, periodic, retry *time.Timer) bool {
 	if wasPeriodic {
 		periodic.Reset(recheckDelay(s.m.recheckEvery))
 	}
-	if putOff {
-		retry.Reset(recheckDelay(s.m.recheckSoon))
+	if putOff != nil {
+		if putOff.tick {
+			retry = budget
+		}
+		retry.Reset(recheckDelay(putOff.retryDelay(s.m.recheckSoon)))
 	}
 	return true
+}
+
+func (c *liveCheck) retryDelay(base time.Duration) time.Duration {
+	if c.backoff == 0 {
+		return base
+	}
+	return min(base<<c.backoff, liveRecheckEvery)
 }
 
 func (s *sseStream) woken() bool {

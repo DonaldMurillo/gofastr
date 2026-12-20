@@ -66,7 +66,8 @@ type liveCheck struct {
 	tick     bool          // only the periodic recheck or a reset asked: it spends the join budget
 	periodic bool          // it is the periodic check, whose end schedules the next
 	gated    bool          // a reset the budget put off sent its frame; work of its addresses goes ahead of this check (aheadOf)
-	retry    bool          // it carries an explicit check put off without an answer; its answer ends the stale state
+	retry    bool          // its answer settles held stale work
+	backoff  uint8         // number of consecutive explicit retries that failed, capped at four
 }
 
 func (c *liveCheck) empty() bool {
@@ -75,7 +76,21 @@ func (c *liveCheck) empty() bool {
 
 func (c *liveCheck) covers(addr string) bool { return c.all || c.addrs[addr] }
 
-// merge adds what o asks for to c, all but tick.
+// A deferred check keeps its own budget class until it runs. A ready
+// check waits for the current check to finish, without joining its work.
+type deferredCheck struct {
+	liveCheck
+	ready bool
+}
+
+func (d *deferredCheck) take() liveCheck {
+	c := d.liveCheck
+	*d = deferredCheck{}
+	return c
+}
+
+// merge combines coverage within one budget class. The original check
+// already sent any requested reset and recheck frames.
 func (c *liveCheck) merge(o *liveCheck) {
 	c.all = c.all || o.all
 	for a := range o.addrs {
@@ -84,8 +99,8 @@ func (c *liveCheck) merge(o *liveCheck) {
 		}
 		c.addrs[a] = true
 	}
-	c.then = max(c.then, o.then)
-	c.recheck = c.recheck || o.recheck
+	c.tick = o.tick
+	c.backoff = max(c.backoff, o.backoff)
 	c.periodic = c.periodic || o.periodic
 	c.gated = c.gated || o.gated
 	c.retry = c.retry || o.retry
@@ -115,8 +130,9 @@ type mailbox struct {
 	staleOwed bool
 	freshOwed bool
 	want      liveCheck
-	checking  *liveCheck // the check under way, nil when none
-	deferred  *liveCheck // a check the join budget put off until the retry timer
+	checking  *liveCheck    // the check under way, nil when none
+	explicit  deferredCheck // unanswered explicit checks
+	budget    deferredCheck // periodic checks and put-off resets
 
 	pace pacer
 
@@ -257,7 +273,7 @@ func (mb *mailbox) arrivalTierLocked(b liveseam.Bump) (t tier, ahead bool) {
 		return tierWait, false
 	case mb.gatedLocked(a):
 		return tierFree, true
-	case mb.want.covers(a):
+	case mb.want.covers(a), mb.explicit.ready && mb.explicit.covers(a), mb.budget.ready && mb.budget.covers(a):
 		return tierWait, false
 	case mb.checking != nil && mb.checking.covers(a):
 		return tierReview, false
@@ -270,6 +286,9 @@ func (mb *mailbox) arrivalTierLocked(b liveseam.Bump) (t tier, ahead bool) {
 }
 
 func (mb *mailbox) gatedLocked(a string) bool {
+	if mb.explicit.ready && mb.explicit.covers(a) {
+		return false
+	}
 	gated := false
 	for _, c := range []*liveCheck{&mb.want, mb.checking} {
 		if c != nil && c.covers(a) {
@@ -279,8 +298,7 @@ func (mb *mailbox) gatedLocked(a string) bool {
 			gated = true
 		}
 	}
-	d := mb.deferred
-	return gated || d != nil && d.gated && d.covers(a)
+	return gated || mb.budget.gated && mb.budget.covers(a) || mb.explicit.gated && mb.explicit.covers(a)
 }
 
 func aheadOf(b liveseam.Bump) (_ liveseam.Bump, quiet bool) {
@@ -474,24 +492,21 @@ func (mb *mailbox) Check(addrs []string, then liveseam.Then) {
 	mb.signal()
 }
 
-func (mb *mailbox) tickCheck() { mb.fullCheck(true) }
-
-func (mb *mailbox) retryCheck() { mb.fullCheck(false) }
-
-func (mb *mailbox) fullCheck(periodic bool) {
+func (mb *mailbox) tickCheck() {
 	mb.mu.Lock()
-	if d := mb.deferred; periodic || d != nil {
-		tick := mb.want.empty() || mb.want.tick
-		if periodic {
-			mb.want.all, mb.want.periodic = true, true
-		}
-		if d != nil {
-			mb.deferred = nil
-			mb.want.merge(d)
-			tick = tick && d.tick
-		}
-		mb.want.tick = tick
-	}
+	mb.budget.all, mb.budget.tick = true, true
+	mb.budget.periodic, mb.budget.ready = true, true
+	mb.mu.Unlock()
+	mb.signal()
+}
+
+func (mb *mailbox) retryCheck() { mb.resume(&mb.explicit) }
+
+func (mb *mailbox) retryBudget() { mb.resume(&mb.budget) }
+
+func (mb *mailbox) resume(d *deferredCheck) {
+	mb.mu.Lock()
+	d.ready = !d.empty()
 	mb.mu.Unlock()
 	mb.signal()
 }
@@ -520,32 +535,44 @@ func (mb *mailbox) wantLocked(addrs []string, then liveseam.Then, tick bool) {
 func (mb *mailbox) startCheck() *liveCheck {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
-	if mb.checking != nil || mb.want.empty() {
+	if mb.checking != nil {
 		return nil
 	}
-	c := mb.want
-	mb.want = liveCheck{}
+	var c liveCheck
+	switch {
+	case mb.explicit.ready:
+		c = mb.explicit.take()
+	case mb.budget.ready:
+		c = mb.budget.take()
+	case !mb.want.empty():
+		c, mb.want = mb.want, liveCheck{}
+	default:
+		return nil
+	}
 	mb.checking = &c
-	mb.moveLocked(c.covers, reviewWaiting)
+	// An older retry cannot release work awaiting a newer explicit check.
+	mb.moveLocked(func(a string) bool { return c.covers(a) && !mb.want.covers(a) }, reviewWaiting)
 	return &c
 }
 
-func (mb *mailbox) checked(done bool) (periodic, putOff bool) {
+func (mb *mailbox) checked(done bool) (periodic bool, arm *liveCheck) {
 	mb.mu.Lock()
 	if c := mb.checking; c != nil {
 		mb.checking = nil
-		periodic, putOff = mb.endCheckLocked(c, done)
+		mb.recheck = mb.recheck || c.recheck
+		if done {
+			mb.answeredLocked(c)
+			periodic = c.periodic
+		} else if mb.putOffLocked(c) {
+			arm = c
+		}
 	}
 	mb.mu.Unlock()
 	mb.signal()
-	return periodic, putOff
+	return periodic, arm
 }
 
-func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff bool) {
-	if !done {
-		mb.putOffLocked(c)
-		return false, true
-	}
+func (mb *mailbox) answeredLocked(c *liveCheck) {
 	mb.moveLocked(c.covers, freeReviewed)
 	if len(mb.stale) > 0 {
 		maps.DeleteFunc(mb.stale, func(a string, _ bool) bool {
@@ -553,48 +580,41 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 		})
 		mb.freshOwed = len(mb.stale) == 0
 	}
-	if c.recheck {
-		mb.recheck = true
-	}
 	if c.then == liveseam.ThenReset {
 		mb.resetLocked()
 	}
-	return c.periodic, false
 }
 
 func (mb *mailbox) waitingForAnswerLocked(a string) bool {
-	if mb.want.covers(a) && (!mb.want.tick || mb.want.retry) {
-		return true
-	}
-	return mb.deferred != nil && mb.deferred.retry && mb.deferred.covers(a)
+	return !mb.want.tick && mb.want.covers(a) ||
+		mb.explicit.retry && mb.explicit.covers(a) ||
+		mb.budget.retry && mb.budget.covers(a)
 }
 
-func (mb *mailbox) putOffLocked(c *liveCheck) {
-	if mb.deferred == nil {
-		mb.deferred = &liveCheck{tick: true}
+// Only the first put-off arms each timer. More work joining the same
+// queue must not postpone a retry that is already due.
+func (mb *mailbox) putOffLocked(c *liveCheck) bool {
+	d := &mb.explicit
+	if c.tick {
+		d = &mb.budget
+	} else if c.retry {
+		c.backoff = min(c.backoff+1, 4)
 	}
-	d := mb.deferred
+	arm := d.empty()
 	d.merge(c)
-	d.tick = d.tick && c.tick
 	switch {
 	case c.then == liveseam.ThenReset:
-		d.then, d.gated = liveseam.ThenNothing, true
-		if d.recheck {
-			d.then = liveseam.ThenRecheck
-		}
+		d.gated = true
 		mb.resetLocked()
 	case c.gated || !c.tick:
-		// An explicit check is put off only when a join gave no answer, so
-		// what it reviewed, CheckEachChange work included, waits for one.
 		mb.moveLocked(c.covers, holdReviewed)
 		mb.markStaleLocked(c)
 		d.retry = true
 	default:
-		// A stale address's work waits for an explicit check, wherever
-		// that check is queued.
 		mb.moveLocked(func(a string) bool { return c.covers(a) && mb.stale[a] }, holdReviewed)
 		mb.moveLocked(c.covers, freeReviewed)
 	}
+	return arm
 }
 
 // markStaleLocked records that the work c reviewed waits for an answer,
