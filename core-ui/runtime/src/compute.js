@@ -31,6 +31,17 @@
   const assetURL = (name, extension, hash) =>
     '/__gofastr/compute/' + encodeURIComponent(name) + '.' + extension + '?v=' + encodeURIComponent(hash);
 
+  const cleanupPending = (pending) => {
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      pending.timer = 0;
+    }
+    if (pending.offAbort) {
+      pending.offAbort();
+      pending.offAbort = null;
+    }
+  };
+
   const failWorker = (name, error, expected) => {
     const record = workers[name];
     if (!record || (expected && record !== expected)) return;
@@ -40,7 +51,7 @@
     record.worker.onmessageerror = null;
     record.worker.terminate();
     record.pending.forEach((pending) => {
-      if (pending.timer) clearTimeout(pending.timer);
+      cleanupPending(pending);
       pending.reject(error);
     });
     record.pending.clear();
@@ -74,7 +85,7 @@
         const pending = record.pending.get(message.id);
         if (Object.prototype.hasOwnProperty.call(message, 'ok')) {
           record.pending.delete(message.id);
-          if (pending.timer) clearTimeout(pending.timer);
+          cleanupPending(pending);
           if (message.ok) {
             pending.resolve(message.result);
           } else {
@@ -120,6 +131,11 @@
     task(workerName, fn, payload, opts) {
       return new Promise((resolve, reject) => {
         const options = opts && typeof opts === 'object' ? opts : {};
+        const signal = options.signal || null;
+        if (signal && signal.aborted) {
+          reject(new Error('compute task aborted: ' + workerName));
+          return;
+        }
         let record;
         let timeoutMs;
         try {
@@ -135,8 +151,17 @@
         }
         const id = ++nextID;
         const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
-        const pending = { resolve: resolve, reject: reject, timer: 0, onProgress: onProgress };
+        const pending = { resolve: resolve, reject: reject, timer: 0, onProgress: onProgress, offAbort: null };
         record.pending.set(id, pending);
+        if (signal && typeof signal.addEventListener === 'function') {
+          const onAbort = () => {
+            if (!record.pending.delete(id)) return;
+            cleanupPending(pending);
+            reject(new Error('compute task aborted: ' + workerName));
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          pending.offAbort = () => signal.removeEventListener('abort', onAbort);
+        }
         if (timeoutMs > 0) {
           pending.timer = setTimeout(() => {
             failWorker(workerName, new Error('compute task timed out: ' + workerName), record);
@@ -151,7 +176,7 @@
           }
         } catch (error) {
           record.pending.delete(id);
-          if (pending.timer) clearTimeout(pending.timer);
+          cleanupPending(pending);
           reject(error);
         }
       });

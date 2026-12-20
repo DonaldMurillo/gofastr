@@ -10,7 +10,7 @@ Keep CPU-heavy browser work off the main thread and out of GoFastr's tiny core r
 | `compute.RegisterWorkerWithOptions(name, js, opts)` | Register a worker with `WorkerOptions{Module, Timeout}` (use `compute.NoTimeout` to disable the default timer) |
 | `compute.RegisterWASM(name, wasm)` | Register WebAssembly bytes |
 | `compute.RegisterFS(name, fsys)` | Register a read-only `fs.FS` served under `/__gofastr/compute/<name>/<filepath...>` with ETag/304 caching and worker CSP on `.js`/`.mjs` |
-| `window.__gofastr.compute.task(worker, fn, payload, opts)` | Send a request and await its `Promise` result; `opts` accepts `{ timeoutMs, onProgress, transfer }` |
+| `window.__gofastr.compute.task(worker, fn, payload, opts)` | Send a request and await its `Promise` result; `opts` accepts `{ timeoutMs, onProgress, transfer, signal }` |
 | `window.__gofastr.compute.on(worker, handler)` | Subscribe to worker-scoped `{ event, data }` messages; returns an unsubscribe function |
 | `window.__gofastr.compute.workerURL(name)` | Get the content-addressed `/__gofastr/compute/<name>.js?v=<sha256>` URL |
 | `window.__gofastr.compute.wasmURL(name)` | Get the content-addressed `/__gofastr/compute/<name>.wasm?v=<sha256>` URL |
@@ -82,6 +82,7 @@ document.getElementById('run-sum')?.addEventListener('click', async () => {
 - **`timeoutMs`** (`number`): overrides the worker's default timeout for this call. Pass `0` to disable the timeout for long-running tasks such as first-time model loading. Negative or non-finite values reject immediately.
 - **`onProgress`** (`(data) => void`): invoked whenever the worker posts `{ id, progress }` for that task. Progress frames do not settle the task's promise.
 - **`transfer`** (`Transferable[]`): passed as the transfer list to `worker.postMessage` for zero-copy transfer of large buffers such as audio `Float32Array.buffer`.
+- **`signal`** (`AbortSignal`): cancels only this pending task when aborted — clearing its timeout and removing its pending entry without terminating the shared worker or failing other in-flight tasks.
 
 To receive out-of-band worker events (`{ event, data }`) not tied to a single task ID, call `const unsubscribe = window.__gofastr.compute.on(worker, (eventName, data) => { ... })`. Listeners persist across worker restarts until unsubscribed.
 
