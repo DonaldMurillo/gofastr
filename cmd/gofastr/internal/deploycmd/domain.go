@@ -105,7 +105,9 @@ func (o *options) sshHostname(ctx context.Context) (string, error) {
 		}
 	}
 	args := append([]string{"-G"}, o.sshArgs()...)
-	out, err := exec.CommandContext(ctx, "ssh", args...).Output()
+	cmd := exec.CommandContext(ctx, "ssh", args...)
+	cmd.WaitDelay = 10 * time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("cannot read SSH settings for %s: %w", o.target, err)
 	}
