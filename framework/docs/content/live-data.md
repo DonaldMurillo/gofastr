@@ -487,8 +487,11 @@ the check ends, so the page can rejoin addresses it can now see. The
 new stream runs its own joins before it admits the viewer.
 
 An explicit check retries its own addresses after about 5 seconds.
-Repeated failures double that delay up to about a minute. Changes held
-by `CheckEachChange` wait for an answer. A periodic check that runs
+Repeated failures double that delay up to about a minute. If a new
+address fails while others wait, they retry together at the earlier
+of the existing deadline and the new address's first retry. A repeat
+failure for an address already waiting leaves the deadline alone.
+Changes held by `CheckEachChange` wait for an answer. A periodic check that runs
 joins but gets no answer immediately requests an explicit check of
 just the affected addresses. If the join budget runs out, the periodic
 check retries separately under the same budget. It never adds other
