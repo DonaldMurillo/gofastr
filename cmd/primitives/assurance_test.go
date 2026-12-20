@@ -54,7 +54,13 @@ invariants:
 	if code := run(root, []string{"assurance"}, strings.NewReader(""), &out, &errBuf); code != 0 {
 		t.Fatalf("assurance exit %d: %s", code, errBuf.String())
 	}
-	for _, want := range []string{"assurance (all): 3 invariants", "formal:   1 (exhaustive=1", "property: 1 (property=1)", "example:  1 (test=1)"} {
+	for _, want := range []string{
+		"assurance (all): 3 invariants",
+		"formal:   1",
+		"property: 1",
+		"example:  1",
+		"invariants with kind: exhaustive=1, analyzer=0, contract=0, property=1, model=0, test=1",
+	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q in output:\n%s", want, out.String())
 		}

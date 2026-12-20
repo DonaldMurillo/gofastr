@@ -23,7 +23,6 @@ invariants:
       - test: core/stream.TestStateChannelUnregisterOnConnClose
       - test: core/stream.TestHubStopClosesConnections
       - test: core/stream.TestStateChannelStopClosesConns
-      - model: core/stream.TestModelHubConnSetLifecycle
     applies:
       - core/stream/state_channel.go
   - id: stop-closes-and-refuses

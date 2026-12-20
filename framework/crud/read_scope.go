@@ -2,10 +2,11 @@ package crud
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,32 +35,59 @@ func entityReadScope(ent *entity.Entity) *entity.ReadScopeConfig {
 }
 
 // readScopeFilters is nil when the caller is unrestricted.
-func readScopeFilters(ctx context.Context, ent *entity.Entity) []filter.ParsedFilter {
+func readScopeFilters(ctx context.Context, ent *entity.Entity, reg entity.Registry) []filter.ParsedFilter {
 	rs := entityReadScope(ent)
 	if rs == nil || len(rs.Filter) == 0 || readScopeUnrestricted(ctx, ent) {
 		return nil
 	}
 	types := map[string]schema.FieldType{}
-	for _, f := range ent.GetFields() {
+	for _, f := range entity.ValueFields(reg, ent) {
 		types[f.Name] = f.Type
 	}
 	var out []filter.ParsedFilter
 	for pi, p := range rs.Filter {
-		ft := types[p.Field]
-		switch p.Op {
-		case "", "eq":
-			out = append(out, filter.ParsedFilter{Field: p.Field, Op: filter.OpEq, Value: p.Value}.Coerced(ft))
-		case "neq":
-			out = append(out, filter.ParsedFilter{Field: p.Field, Op: readOpNeq, Value: p.Value}.Coerced(ft))
-		case "in":
-			for _, v := range p.Values {
-				out = append(out, filter.ParsedFilter{Field: p.Field, Op: filter.OpIn, Value: v}.Coerced(ft).InList("scope."+strconv.Itoa(pi)))
-			}
-		case "not_in":
-			for _, v := range p.Values {
-				out = append(out, filter.ParsedFilter{Field: p.Field, Op: readOpNotIn, Value: v}.Coerced(ft))
-			}
+		out = appendReadScopePredicate(out, pi, p, types[p.Field])
+	}
+	return out
+}
+
+func appendReadScopePredicate(out []filter.ParsedFilter, pi int, p entity.RowPredicate, ft schema.FieldType) []filter.ParsedFilter {
+	switch p.Op {
+	case "", "eq":
+		return appendCoercedReadScopeScalar(out, p.Field, filter.OpEq, p.Value, ft)
+	case "neq":
+		return appendCoercedReadScopeScalar(out, p.Field, readOpNeq, p.Value, ft)
+	case "in":
+		return appendCoercedReadScopeList(out, pi, p, ft, filter.OpIn)
+	case "not_in":
+		return appendCoercedReadScopeList(out, pi, p, ft, readOpNotIn)
+	default:
+		return append(out, filter.ParsedFilter{Field: p.Field, Op: readOpFailClosed})
+	}
+}
+
+func appendCoercedReadScopeScalar(out []filter.ParsedFilter, field string, op filter.FilterOp, val string, ft schema.FieldType) []filter.ParsedFilter {
+	if _, err := filter.CoerceValue("", ft, val); err != nil {
+		return append(out, filter.ParsedFilter{Field: field, Op: readOpFailClosed})
+	}
+	return append(out, filter.ParsedFilter{Field: field, Op: op, Value: val}.Coerced(ft))
+}
+
+func appendCoercedReadScopeList(out []filter.ParsedFilter, pi int, p entity.RowPredicate, ft schema.FieldType, op filter.FilterOp) []filter.ParsedFilter {
+	if len(p.Values) == 0 {
+		return append(out, filter.ParsedFilter{Field: p.Field, Op: readOpFailClosed})
+	}
+	for _, v := range p.Values {
+		if _, err := filter.CoerceValue("", ft, v); err != nil {
+			return append(out, filter.ParsedFilter{Field: p.Field, Op: readOpFailClosed})
 		}
+	}
+	for _, v := range p.Values {
+		pf := filter.ParsedFilter{Field: p.Field, Op: op, Value: v}.Coerced(ft)
+		if op == filter.OpIn {
+			pf = pf.InList("scope." + strconv.Itoa(pi))
+		}
+		out = append(out, pf)
 	}
 	return out
 }
@@ -147,12 +175,12 @@ func applyReadScopeWhere(addWhere func(sql string, args ...any), preds []filter.
 // caller into a SELECT on the entity's own table. It adds nothing when the
 // entity declares none or the caller is unrestricted. Writes do not take it.
 func (ch *CrudHandler) ApplyReadScope(qb *query.QueryBuilder, r *http.Request) {
-	applyReadScopeWhere(func(sql string, args ...any) { qb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity))
+	applyReadScopeWhere(func(sql string, args ...any) { qb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity, ch.Registry))
 }
 
 // ApplyReadScopeCount mirrors ApplyReadScope for count queries.
 func (ch *CrudHandler) ApplyReadScopeCount(cb *query.CountBuilder, r *http.Request) {
-	applyReadScopeWhere(func(sql string, args ...any) { cb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity))
+	applyReadScopeWhere(func(sql string, args ...any) { cb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity, ch.Registry))
 }
 
 // readScopeAllowsRecord evaluates the read scope against an _events record.
@@ -166,74 +194,150 @@ func (ch *CrudHandler) readScopeAllowsRecord(record any) bool {
 		return false
 	}
 	types := map[string]schema.FieldType{}
-	for _, f := range ch.Entity.GetFields() {
+	for _, f := range ch.queryFields() {
 		types[f.Name] = f.Type
 	}
 	for _, p := range rs.Filter {
-		ft := types[p.Field]
-		v, found := row[p.Field]
-		if !found {
-			v, found = row[ch.convertKey(p.Field)]
-		}
-		if !found {
+		v, ok := ch.readScopeRowValue(row, p.Field)
+		if !ok || v == nil {
 			return false
 		}
-		if v == nil {
-			return false
-		}
-		got := scopeText(ft, v)
-		in := func() bool {
-			return slices.ContainsFunc(p.Values, func(s string) bool { return scopeText(ft, s) == got })
-		}
-		switch p.Op {
-		case "", "eq":
-			if got != scopeText(ft, p.Value) {
-				return false
-			}
-		case "neq":
-			if got == scopeText(ft, p.Value) {
-				return false
-			}
-		case "in":
-			if !in() {
-				return false
-			}
-		case "not_in":
-			if in() {
-				return false
-			}
-		default:
+		got, ok := scopeText(types[p.Field], v)
+		if !ok || !readScopePredicateMatches(types[p.Field], got, p) {
 			return false
 		}
 	}
 	return true
 }
 
+func (ch *CrudHandler) readScopeRowValue(row map[string]any, field string) (any, bool) {
+	wire := ch.convertKey(field)
+	if wire != field {
+		_, hasRaw := row[field]
+		vWire, hasWire := row[wire]
+		if hasRaw && hasWire {
+			return nil, false
+		}
+		if hasWire {
+			return vWire, true
+		}
+	}
+	v, ok := row[field]
+	return v, ok
+}
+
+func readScopePredicateMatches(ft schema.FieldType, got string, p entity.RowPredicate) bool {
+	switch p.Op {
+	case "", "eq":
+		want, ok := scopeText(ft, p.Value)
+		return ok && got == want
+	case "neq":
+		want, ok := scopeText(ft, p.Value)
+		return ok && got != want
+	case "in":
+		matched, ok := scopeTextIn(ft, got, p.Values)
+		return ok && matched
+	case "not_in":
+		matched, ok := scopeTextIn(ft, got, p.Values)
+		return ok && !matched
+	default:
+		return false
+	}
+}
+
+func scopeTextIn(ft schema.FieldType, got string, values []string) (matched, ok bool) {
+	if len(values) == 0 {
+		return false, false
+	}
+	for _, s := range values {
+		want, valid := scopeText(ft, s)
+		if !valid {
+			return false, false
+		}
+		if want == got {
+			matched = true
+		}
+	}
+	return matched, true
+}
+
 // scopeText spells v the way readScopeAllowsRecord compares it.
-func scopeText(ft schema.FieldType, v any) string {
+func scopeText(ft schema.FieldType, v any) (string, bool) {
+	if ft == schema.JSON {
+		return "", false
+	}
+	if n, ok := v.(json.Number); ok {
+		v = string(n)
+	}
 	if ft == schema.Decimal {
 		if r, ok := decimalRat(v); ok {
-			return "\x00" + r.RatString()
+			return "\x00" + r.RatString(), true
 		}
+		return "", false
 	}
 	if s, ok := v.(string); ok {
-		v = filter.TypedBind(ft, s)
+		var err error
+		if v, err = filter.CoerceValue("", ft, s); err != nil {
+			return "", false
+		}
 	}
+	return scopeTypedText(ft, v)
+}
+
+func scopeTypedText(ft schema.FieldType, v any) (string, bool) {
 	switch x := v.(type) {
-	case time.Time:
-		if ft == schema.Timestamp {
-			return schema.FormatTimestamp(x)
-		}
+	case string:
+		return x, true
+	case bool:
+		return strconv.FormatBool(x), true
 	case int64:
-		if ft == schema.Bool {
-			return strconv.FormatBool(x != 0)
-		}
+		return scopeIntText(ft, x)
+	case int:
+		return scopeIntText(ft, int64(x))
 	case float64:
-		if ft == schema.Bool {
-			return strconv.FormatBool(x != 0)
+		return scopeFloatText(ft, x)
+	case time.Time:
+		switch ft {
+		case schema.Timestamp:
+			return schema.FormatTimestamp(x), true
+		case schema.Date:
+			return x.Format(time.DateOnly), true
+		default:
+			return "", false
 		}
 	}
-	return fmt.Sprint(v)
+	return "", false
+}
+
+func scopeIntText(ft schema.FieldType, x int64) (string, bool) {
+	if ft == schema.Bool {
+		return strconv.FormatBool(x != 0), true
+	}
+	if ft == schema.Float {
+		return scopeFloatText(ft, float64(x))
+	}
+	return strconv.FormatInt(x, 10), true
+}
+
+func scopeFloatText(ft schema.FieldType, x float64) (string, bool) {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return "", false
+	}
+	if x == 0 {
+		x = 0
+	}
+	if ft == schema.Bool {
+		return strconv.FormatBool(x != 0), true
+	}
+	if ft == schema.Int {
+		if math.Abs(x) < 1<<53 {
+			if r := new(big.Rat).SetFloat64(x); r != nil && r.IsInt() {
+				return r.Num().String(), true
+			}
+		}
+		return "", false
+	}
+	return fmt.Sprint(x), true
 }
 
 func decimalRat(v any) (*big.Rat, bool) {
@@ -244,9 +348,14 @@ func decimalRat(v any) (*big.Rat, bool) {
 		}
 		return new(big.Rat).SetString(x)
 	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, false
+		}
 		return new(big.Rat).SetString(strconv.FormatFloat(x, 'g', -1, 64))
 	case int64:
 		return new(big.Rat).SetInt64(x), true
+	case int:
+		return new(big.Rat).SetInt64(int64(x)), true
 	}
 	return nil, false
 }
