@@ -14,9 +14,14 @@ import (
 type Root struct {
 	path     string
 	identity os.FileInfo
+	parts    []string
+	leafID   os.FileInfo
 }
 
 func Open(path string) (*Root, error) {
+	if path == "" {
+		return nil, fs.ErrInvalid
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -33,6 +38,32 @@ func Open(path string) (*Root, error) {
 	return &Root{path: abs, identity: identity}, nil
 }
 
+// Sub returns a kernel-confined Root for the subdirectory dir opened through r.
+func (r *Root) Sub(dir string) (*Root, error) {
+	if !fs.ValidPath(dir) {
+		return nil, &fs.PathError{Op: "sub", Path: dir, Err: fs.ErrInvalid}
+	}
+	if dir == "." {
+		return r, nil
+	}
+	cur, err := r.reopen()
+	if err != nil {
+		return nil, err
+	}
+	defer cur.Close()
+	sub, err := openSubDirRoot(cur, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer sub.Close()
+	leafID, err := directoryInfo(sub)
+	if err != nil {
+		return nil, err
+	}
+	parts := append(append([]string(nil), r.parts...), dir)
+	return &Root{path: r.path, identity: r.identity, parts: parts, leafID: leafID}, nil
+}
+
 func directoryInfo(r *os.Root) (os.FileInfo, error) {
 	f, err := r.Open(".")
 	if err != nil {
@@ -42,21 +73,53 @@ func directoryInfo(r *os.Root) (os.FileInfo, error) {
 	return f.Stat()
 }
 
-func (r *Root) reopen() (*os.Root, error) {
-	root, err := os.OpenRoot(r.path)
+func checkDirIdentity(r *os.Root, want os.FileInfo) error {
+	info, err := directoryInfo(r)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(want, info) {
+		return fs.ErrNotExist
+	}
+	return nil
+}
+
+func openSubDirRoot(parent *os.Root, dir string) (*os.Root, error) {
+	rel := filepath.FromSlash(dir)
+	info, err := parent.Stat(rel)
 	if err != nil {
 		return nil, err
 	}
-	info, err := directoryInfo(root)
-	if err != nil {
-		root.Close()
-		return nil, err
-	}
-	if !os.SameFile(r.identity, info) {
-		root.Close()
+	if !info.IsDir() {
 		return nil, fs.ErrNotExist
 	}
-	return root, nil
+	return parent.OpenRoot(rel)
+}
+
+func (r *Root) reopen() (*os.Root, error) {
+	cur, err := os.OpenRoot(r.path)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDirIdentity(cur, r.identity); err != nil {
+		cur.Close()
+		return nil, err
+	}
+	for _, seg := range r.parts {
+		next, err := openSubDirRoot(cur, seg)
+		cur.Close()
+		if err != nil {
+			return nil, err
+		}
+		cur = next
+	}
+	if r.leafID != nil {
+		if err := checkDirIdentity(cur, r.leafID); err != nil {
+			cur.Close()
+			return nil, err
+		}
+	}
+	return cur, nil
 }
 
 func (r *Root) Open(name string) (*os.File, error) {

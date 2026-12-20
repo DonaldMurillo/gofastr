@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
@@ -22,6 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
@@ -549,6 +552,14 @@ func (ds *UIHost) handleEmbedShell(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(strs)
 		b.WriteByte('\n')
 	}
+	if cm := widget.ComputeManifestScript(); cm != "" {
+		b.WriteString(string(cm))
+		b.WriteByte('\n')
+	}
+	if db := registry.DataBlocksHTML(); db != "" {
+		b.WriteString(string(db))
+		b.WriteByte('\n')
+	}
 	b.WriteString("</head>\n<body>\n")
 	b.WriteString(`<div id="gofastr-embed-root" data-cui-embed-state="loading"></div>` + "\n")
 	b.WriteString(`<script src="` + embedRuntimePath + `"></script>` + "\n")
@@ -698,5 +709,6 @@ func (ds *UIHost) handleEmbedContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write([]byte(app.EmbedLayout().WrapCtx(r.Context(), res.HTML)))
+	res.HTML = appendDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), res.HTML)
+	_, _ = w.Write([]byte(app.EmbedLayout().WrapCtx(ctx, res.HTML)))
 }

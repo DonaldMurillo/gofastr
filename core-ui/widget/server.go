@@ -6,12 +6,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
+	stdpath "path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -159,15 +162,25 @@ func serveContentAddressed(w http.ResponseWriter, r *http.Request, hash string) 
 
 const computeWorkerCSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'"
 
-// ServeComputeAsset serves /__gofastr/compute/<name>.js and .wasm.
+// ServeComputeAsset serves /__gofastr/compute/<name>.js, .wasm, and
+// registered compute filesystems at /__gofastr/compute/<name>/<filepath...>.
 func ServeComputeAsset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		i18n.HTTPError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
+		return
+	}
 	const prefix = "/__gofastr/compute/"
-	path := r.URL.Path
-	if !strings.HasPrefix(path, prefix) {
+	p := r.URL.Path
+	if !strings.HasPrefix(p, prefix) {
 		http.NotFound(w, r)
 		return
 	}
-	relative := strings.TrimPrefix(path, prefix)
+	relative := strings.TrimPrefix(p, prefix)
+	if name, filePath, hasSlash := strings.Cut(relative, "/"); hasSlash {
+		serveComputeFSAsset(w, r, name, filePath)
+		return
+	}
 
 	var (
 		asset       *compute.Asset
@@ -190,6 +203,7 @@ func ServeComputeAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Length", strconv.Itoa(asset.Len()))
 	if strings.HasSuffix(relative, ".js") {
 		w.Header().Set("Content-Security-Policy", computeWorkerCSP)
 	}
@@ -197,6 +211,100 @@ func ServeComputeAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = asset.WriteTo(w)
+}
+
+var computeFSHandlers sync.Map // map[string]http.Handler
+
+func computeFSHandlerFor(name string) (http.Handler, bool) {
+	if h, ok := computeFSHandlers.Load(name); ok {
+		return h.(http.Handler), true
+	}
+	fsys, ok := compute.LookupFS(name)
+	if !ok {
+		return nil, false
+	}
+	h := corestatic.Handler(corestatic.Config{
+		FS:        fsys,
+		Prefix:    "/__gofastr/compute/" + name,
+		IndexFile: "\x00", // refuse directory paths and index.html fallbacks
+		MaxAge:    0,
+	})
+	actual, _ := computeFSHandlers.LoadOrStore(name, h)
+	return actual.(http.Handler), true
+}
+
+func serveComputeFSAsset(w http.ResponseWriter, r *http.Request, name, filePath string) {
+	if !validComputeFSPath(filePath) {
+		http.NotFound(w, r)
+		return
+	}
+	h, ok := computeFSHandlerFor(name)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	ext := strings.ToLower(stdpath.Ext(filePath))
+	cw := &computeFSWriter{
+		ResponseWriter: w,
+		versionParam:   r.URL.Query().Get("v"),
+		isScript:       ext == ".js" || ext == ".mjs",
+	}
+	h.ServeHTTP(cw, r)
+}
+
+func validComputeFSPath(p string) bool {
+	if p == "" || strings.HasSuffix(p, "/") || stdpath.Clean("/"+p) != "/"+p {
+		return false
+	}
+	for i := range len(p) {
+		c := p[i]
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+type computeFSWriter struct {
+	http.ResponseWriter
+	versionParam string
+	isScript     bool
+	wroteHeader  bool
+}
+
+func (cw *computeFSWriter) WriteHeader(code int) {
+	if cw.wroteHeader {
+		return
+	}
+	cw.wroteHeader = true
+	if code == http.StatusOK || code == http.StatusPartialContent || code == http.StatusNotModified {
+		h := cw.Header()
+		if cw.isScript {
+			h.Set("Content-Security-Policy", computeWorkerCSP)
+		}
+		if etag := h.Get("ETag"); etag != "" && cw.versionParam != "" && strings.Trim(etag, `"`) == cw.versionParam {
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+	}
+	cw.ResponseWriter.WriteHeader(code)
+}
+
+func (cw *computeFSWriter) Write(p []byte) (int, error) {
+	if !cw.wroteHeader {
+		cw.WriteHeader(http.StatusOK)
+	}
+	return cw.ResponseWriter.Write(p)
+}
+
+func (cw *computeFSWriter) ReadFrom(src io.Reader) (int64, error) {
+	if !cw.wroteHeader {
+		cw.WriteHeader(http.StatusOK)
+	}
+	return io.Copy(cw.ResponseWriter, src)
+}
+
+func (cw *computeFSWriter) Unwrap() http.ResponseWriter {
+	return cw.ResponseWriter
 }
 
 type server struct {
