@@ -120,15 +120,18 @@ func TestTOCPhoneSheetRefusesUnknownBreakpoint(t *testing.T) {
 func TestTOCCSSStraightRailCoarseTouchAndHoverGuard(t *testing.T) {
 	css := tocCSS(style.Theme{})
 	for _, want := range []string{
-		"border-start-start-radius: 0;",
-		"border-end-start-radius: 0;",
+		"border-start-end-radius: var(--radii-sm);",
+		"border-end-end-radius: var(--radii-sm);",
 		"@media (hover: hover)",
-		"outline-offset: calc(-1 * var(--stroke-focus, 2px));",
+		"outline-offset: calc(-1 * var(--stroke-focus));",
 		"@media (pointer: coarse)",
-		"min-block-size: var(--spacing-touch-target, 44px);",
+		"min-block-size: var(--spacing-touch-target);",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("tocCSS missing %q", want)
 		}
+	}
+	if strings.Contains(css, "border-radius:") {
+		t.Errorf("tocCSS should keep the inline-start rail edge straight (only end corners rounded)")
 	}
 }

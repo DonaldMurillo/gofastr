@@ -287,8 +287,8 @@ func TestTabsItemDisabledAndHref(t *testing.T) {
 	if !strings.Contains(out, `href="/services/api#limits" id="svc-tab-1"`) {
 		t.Errorf("TabItem.Href not forwarded:\n%s", out)
 	}
-	if !strings.Contains(out, `aria-disabled="true" aria-selected="false" class="fui-tab" data-cui-tab-index="2" id="svc-tab-2" role="tab" tabindex="-1">Audit</a>`) {
-		t.Errorf("disabled tab must carry aria-disabled and omit href/data-cui-signal-set:\n%s", out)
+	if !strings.Contains(out, `aria-disabled="true" aria-selected="false" class="fui-tab" id="svc-tab-2" role="tab" tabindex="-1">Audit</a>`) {
+		t.Errorf("disabled tab must carry aria-disabled and omit href and data-cui-* wiring:\n%s", out)
 	}
 	if !strings.Contains(out, `data-cui-tab-index="2" hidden="" id="svc-panel-2"`) {
 		t.Errorf("disabled tab panel must carry plain hidden (not until-found):\n%s", out)

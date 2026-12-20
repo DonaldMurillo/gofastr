@@ -104,77 +104,75 @@ var tocStyle = registry.RegisterStyle("ui-toc", tocCSS)
 func tocCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-toc"] {
   display: block;
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
 }
 :where([data-cui-comp="ui-toc"]).fui-toc--sticky {
   position: sticky;
   /* --ui-sticky-top is where sticky parts start: under a StickyHeader
      page's header, or the window's top. */
-  inset-block-start: calc(var(--ui-sticky-top, 0px) + var(--spacing-lg, 16px));
+  inset-block-start: calc(var(--ui-sticky-top, 0px) + var(--spacing-lg));
   align-self: start;
-  max-block-size: calc(100vh - var(--ui-sticky-top, 0px) - var(--spacing-sm, 4px) * 16);
-  max-block-size: calc(100dvh - var(--ui-sticky-top, 0px) - var(--spacing-sm, 4px) * 16);
+  max-block-size: calc(100vh - var(--ui-sticky-top, 0px) - var(--spacing-sm) * 16);
+  max-block-size: calc(100dvh - var(--ui-sticky-top, 0px) - var(--spacing-sm) * 16);
   overflow-y: auto;
 }
 [data-cui-comp="ui-toc"]::before {
   content: attr(aria-label);
   display: block;
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
   font-weight: var(--font-weight-medium);
-  color: var(--color-text, #09090B);
-  margin-block-end: var(--spacing-sm, 4px);
+  color: var(--color-text);
+  margin-block-end: var(--spacing-sm);
 }
 [data-cui-comp="ui-toc"] .fui-toc__list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--spacing-xs, 2px);
+  gap: var(--spacing-xs);
 }
 [data-cui-comp="ui-toc"] .fui-toc__item {
   margin: 0;
 }
 [data-cui-comp="ui-toc"] .fui-toc__item--h3 {
-  margin-inline-start: var(--spacing-md, 8px);
+  margin-inline-start: var(--spacing-md);
 }
 [data-cui-comp="ui-toc"] .fui-toc__item--h4,
 [data-cui-comp="ui-toc"] .fui-toc__item--h5,
 [data-cui-comp="ui-toc"] .fui-toc__item--h6 {
-  margin-inline-start: calc(var(--spacing-md, 8px) * 2);
+  margin-inline-start: calc(var(--spacing-md) * 2);
 }
 [data-cui-comp="ui-toc"] .fui-toc__link {
   display: block;
-  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
-  border-start-end-radius: var(--radii-sm, 6px);
-  border-end-end-radius: var(--radii-sm, 6px);
-  border-inline-start: var(--stroke-thick, 2px) solid transparent;
-  color: var(--color-text-muted, #52525B);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-start-end-radius: var(--radii-sm);
+  border-end-end-radius: var(--radii-sm);
+  border-inline-start: var(--stroke-thick) solid transparent;
+  color: var(--color-text-muted);
   text-decoration: none;
-  line-height: var(--leading-snug, 1.4);
+  line-height: var(--leading-snug);
 }
 @media (hover: hover) {
   [data-cui-comp="ui-toc"] .fui-toc__link:hover {
-    color: var(--color-text, #09090B);
-    background: var(--color-surface-soft, #F4F4F5);
+    color: var(--color-text);
+    background: var(--color-surface-soft);
   }
 }
 [data-cui-comp="ui-toc"] .fui-toc__link.is-active,
 [data-cui-comp="ui-toc"] .fui-toc__link[aria-current="true"] {
-  color: var(--color-text, #09090B);
-  border-inline-start-color: var(--color-text, #09090B);
+  color: var(--color-text);
+  border-inline-start-color: var(--color-text);
   font-weight: var(--font-weight-medium);
 }
 [data-cui-comp="ui-toc"] .fui-toc__link:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: calc(-1 * var(--stroke-focus, 2px));
+  outline: var(--stroke-focus) solid var(--color-text-subtle);
+  outline-offset: calc(-1 * var(--stroke-focus));
 }
 @media (pointer: coarse) {
   [data-cui-comp="ui-toc"] .fui-toc__link {
     display: flex;
     align-items: center;
-    min-block-size: var(--spacing-touch-target, 44px);
+    min-block-size: var(--spacing-touch-target);
   }
 }
 /* In an open phone sheet (PhoneSheet) the sheet's title row names the
@@ -186,5 +184,5 @@ func tocCSS(_ style.Theme) string {
   max-block-size: none;
   overflow: visible;
 }
-.cui-phone-sheet__sheet:popover-open [data-cui-comp="ui-toc"] .fui-toc__link { padding-block: var(--spacing-md, 8px); }`
+.cui-phone-sheet__sheet:popover-open [data-cui-comp="ui-toc"] .fui-toc__link { padding-block: var(--spacing-md); }`
 }
