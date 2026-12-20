@@ -31,7 +31,7 @@ gofastr deploy status deploy@203.0.113.7 --name shop
 gofastr deploy rollback deploy@203.0.113.7 --name shop
 ```
 
-For HTTPS, first point the domain's A and AAAA records at the server, open TCP port 443 and install `curl` with a current CA bundle on the server. The CLI checks each address returned by your local resolver against the SSH target before it builds or uploads. Use a target hostname that resolves to both addresses for a dual-stack server. For an SSH alias, the CLI reads the hostname from `ssh -G`.
+For HTTPS, first point the domain's A and AAAA records at the server, open TCP port 443 and install `curl` with a current CA bundle on the server. The CLI checks each address returned by your local resolver against the SSH target before it builds or uploads. Use a target hostname that resolves to both addresses for a dual-stack server. The CLI resolves the effective target hostname with `ssh -G`, so SSH config `HostName` overrides apply.
 
 Repeat `--domain` for each DNS name. Use ASCII or punycode names without wildcards. This enables Let's Encrypt, accepts its [subscriber agreement](https://letsencrypt.org/repository/) and sets the systemd socket to port 443. The contact `--email` is optional. Use a current GoFastr app with socket activation and a single replica on persistent storage. Code that sets `framework.WithTLS` or `AppConfig.TLS` takes precedence.
 
@@ -54,7 +54,7 @@ After starting a release, `gofastr deploy` waits for a 2xx response from `/healt
 
 ### Zero-refusal restarts via socket activation
 
-systemd owns the listening socket (`--port` on all interfaces) and hands it to `App.Start`. During a deploy, rollback, or crash restart, incoming connections queue in the kernel socket instead of being refused, then get served once the new process starts.
+systemd owns the listening socket (`--port` on all interfaces) and hands it to `App.Start`. During a same-port deploy, rollback, or crash restart, incoming connections queue in the kernel socket instead of being refused, then get served once the new process starts. Switching ports—such as moving between plain HTTP and `--domain` on port 443—replaces the socket unit, so connections do not queue across that cutover.
 
 Deploy leaves the firewall and multi-node orchestration to you. Let's Encrypt uses TLS-ALPN-01 on port 443. Set up a separate listener or proxy if you want HTTP redirects on port 80.
 
