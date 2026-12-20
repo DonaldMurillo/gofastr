@@ -100,7 +100,7 @@ the package is in brackets.
 | quoteident | `query.QuoteIdent` outside core/query, where `query.QuoteFolded` is the spelling. |
 | ratelimitkey | A per-IP rate-limit key built from the full client address instead of the IPv6 /64. |
 | rawtext | User-facing text that skips the i18n catalog: error bodies, page text, native OS text. |
-| readscopebuilder | `framework/crud` code reading `Exposure.ReadScope` or `ReadScope.Filter` outside `readScopeFilters` and `readScopeAllowsRecord`. |
+| readscopebuilder | `framework/crud` code reading `Exposure.ReadScope`, `ReadScope.Filter`, `ReadScope.Unrestricted`, or using `entityReadScope` outside the `read_scope` helpers. |
 | recovercallback | A host callback called on a goroutine, timer or read loop with no recover. |
 | recoverlog | A `recover()` value logged with no control-byte scrub. |
 | recoverwrite | A deferred recover that writes a response without checking whether one had started. |
