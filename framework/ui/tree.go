@@ -107,20 +107,6 @@ func treeCSS(_ style.Theme) string {
 [data-cui-comp="ui-tree"] .fui-tree__item:not([aria-expanded]) > .fui-tree__row {
   padding-inline-start: calc(var(--fui-tree-row-px) + var(--fui-tree-toggle) + var(--fui-tree-gap));
 }
-@media (pointer: coarse) {
-  [data-cui-comp="ui-tree"] .fui-tree__row {
-    min-block-size: max(var(--ui-tree-row-height, 0px), var(--spacing-touch-target, 44px));
-    padding-block: 0;
-  }
-  [data-cui-comp="ui-tree"] .fui-tree__toggle {
-    align-self: stretch;
-    block-size: auto;
-  }
-  [data-cui-comp="ui-tree"] a.fui-tree__label {
-    align-self: stretch;
-    min-block-size: max(var(--ui-tree-row-height, 0px), var(--spacing-touch-target, 44px));
-  }
-}
 /* Focus ring only on keyboard focus — the roving tabindex means one item
    ALWAYS carries tabindex="0", and pointer clicks on a row or toggle should
    not leave a persistent focus ring. */
@@ -212,6 +198,20 @@ func treeCSS(_ style.Theme) string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (pointer: coarse) {
+  [data-cui-comp="ui-tree"] .fui-tree__row {
+    min-block-size: max(var(--ui-tree-row-height, 0px), var(--spacing-touch-target, 44px));
+    padding-block: 0;
+  }
+  [data-cui-comp="ui-tree"] .fui-tree__toggle {
+    align-self: stretch;
+    block-size: auto;
+  }
+  [data-cui-comp="ui-tree"] a.fui-tree__label {
+    align-self: stretch;
+    min-block-size: max(var(--ui-tree-row-height, 0px), var(--spacing-touch-target, 44px));
+  }
 }
 @media (hover: hover) {
   [data-cui-comp="ui-tree"] .fui-tree__row:hover {

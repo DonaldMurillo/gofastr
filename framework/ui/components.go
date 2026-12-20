@@ -416,7 +416,8 @@ func splitLinkAttrs(extra html.Attrs) (action, plain html.Attrs) {
 		}
 		switch {
 		case lk == "data-cui-push-state", lk == "data-cui-prefetch",
-			lk == "data-cui-open", lk == "data-cui-deeplink",
+			lk == "data-cui-open", lk == "data-cui-ctx",
+			lk == "data-cui-popover-anchor", lk == "data-cui-deeplink",
 			lk == "data-cui-intercept-page", lk == "data-cui-intercept-swap",
 			lk == "data-cui-intercept-panel", lk == "data-cui-nav":
 			action[lk] = v
