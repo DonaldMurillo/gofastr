@@ -503,9 +503,19 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   await waitFor(() => lockInput.getAttribute('data-state') === 'recording');
   lockInput.readOnly = true;
   await waitFor(() => roStop.n > 0 && lockInput.getAttribute('data-state') === 'idle');
+  await sleep(40);
+  if (((document.getElementById('cui-dictate-status') || {}).textContent || '') !== '') {
+    throw new Error('aborted recording still announced status');
+  }
   const roLocked = roStop.n > 0 && lockBtn.disabled && lockInput.getAttribute('data-state') === 'idle';
   lockInput.readOnly = false;
   await waitFor(() => !lockBtn.disabled);
+
+  // MaxLength enforcement when inserting transcription.
+  const maxInput = document.createElement('input');
+  maxInput.maxLength = 5;
+  window.__gofastr._dictateAudio.insertText(maxInput, 'spoken words');
+  if (maxInput.value !== 'spoke') throw new Error('maxLength not enforced: ' + maxInput.value);
 
   const fsStop = { n: 0 };
   navigator.mediaDevices.getUserMedia = () => spyStream(fsStop);
