@@ -178,6 +178,62 @@ func TestCacheStripsBearerTokenOnCrossHostRedirect(t *testing.T) {
 	}
 }
 
+func TestCacheSharedDownloadSurvivesFirstCallerCancel(t *testing.T) {
+	payload := bytes.Repeat([]byte("SYNC"), 512)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var hits atomic.Int32
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(upstream.Close)
+
+	cache, err := NewCache(CacheConfig{
+		BaseURL:      upstream.URL,
+		Dir:          t.TempDir(),
+		TTL:          time.Hour,
+		AllowPrivate: true,
+	})
+	if err != nil {
+		t.Fatalf("NewCache: %v", err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	err1 := make(chan error, 1)
+	go func() {
+		err1 <- cache.Ensure(ctx1, Catalog()[0].File)
+	}()
+
+	<-started
+
+	err2 := make(chan error, 1)
+	go func() {
+		err2 <- cache.Ensure(context.Background(), Catalog()[0].File)
+	}()
+
+	// Give caller 2 a moment to join the in-flight singleflight call, then cancel caller 1.
+	time.Sleep(25 * time.Millisecond)
+	cancel1()
+
+	if got := <-err1; !errors.Is(got, context.Canceled) {
+		t.Fatalf("canceled caller 1 err = %v; want context.Canceled", got)
+	}
+
+	close(release)
+	if got := <-err2; got != nil {
+		t.Fatalf("waiting caller 2 failed after caller 1 canceled: %v", got)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("upstream hits = %d; want 1", got)
+	}
+}
+
 func TestStaticExportWithCacheFetchesUpstreamTracks(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("upstream:" + r.URL.Path))
