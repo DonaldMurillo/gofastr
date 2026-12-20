@@ -497,65 +497,96 @@ func (ch *CrudHandler) scopeNestedFilters(ctx context.Context, filters []nestedF
 		return fmt.Errorf("nested filter: registry required for scoping")
 	}
 	for i := range filters {
-		if len(filters[i].Hops) == 0 {
-			target, err := entity.ResolveTarget(ch.Registry, ch.Entity, filters[i].Relation.Entity)
-			if err != nil || target == nil {
-				return &includeForbiddenError{Entity: filters[i].Relation.Entity}
-			}
-			probe := ch.forEntity(target)
-			if checkPosture && (!probe.relationReachable(ctx, "read") || !probe.CanReadScoped(ctx)) {
-				return &includeForbiddenError{Entity: target.GetName()}
-			}
-			var scopes []filter.ParsedFilter
-			scopes = append(scopes, eagerScopeFilters(ctx, target)...)
-			scopes = append(scopes, readScopeFilters(ctx, target)...)
-			filters[i].scopes = scopes
-			continue
-		}
-
-		parent := ch.Entity
-		for h := range filters[i].Hops {
-			target := filters[i].Hops[h].Target
-			if target == nil {
-				var err error
-				target, err = entity.ResolveTarget(ch.Registry, parent, filters[i].Hops[h].Relation.Entity)
-				if err != nil || target == nil {
-					return &includeForbiddenError{Entity: filters[i].Hops[h].Relation.Entity}
-				}
-				filters[i].Hops[h].Target = target
-			}
-			probe := ch.forEntity(target)
-			if checkPosture && (!probe.relationReachable(ctx, "read") || !probe.CanReadScoped(ctx)) {
-				return &includeForbiddenError{Entity: target.GetName()}
-			}
-			if checkPosture {
-				if err := ch.checkPivotReadable(ctx, filters[i].Hops[h].Pivot); err != nil {
-					return err
-				}
-			}
-			var scopes []filter.ParsedFilter
-			scopes = append(scopes, eagerScopeFilters(ctx, target)...)
-			scopes = append(scopes, readScopeFilters(ctx, target)...)
-			filters[i].Hops[h].Scopes = scopes
-			filters[i].Hops[h].PivotScopes = pivotScopes(ctx, filters[i].Hops[h].Pivot)
-			if checkPosture || readHooksEnabled(ctx) {
-				where, err := ch.childBeforeScopes(ctx, target, filters[i].Hops[h].Relation)
-				if err != nil {
-					return err
-				}
-				filters[i].Hops[h].HookScopes = where
-				pivotWhere, err := ch.childBeforeScopes(ctx, filters[i].Hops[h].Pivot, filters[i].Hops[h].Relation)
-				if err != nil {
-					return err
-				}
-				filters[i].Hops[h].PivotHookScopes = pivotWhere
-			}
-			if h == 0 {
-				filters[i].scopes = scopes
-			}
-			parent = target
+		if err := ch.scopeOneNestedFilter(ctx, &filters[i], checkPosture); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func (ch *CrudHandler) scopeOneNestedFilter(ctx context.Context, nf *nestedFilter, checkPosture bool) error {
+	if len(nf.Hops) == 0 {
+		return ch.scopeDirectNestedFilter(ctx, nf, checkPosture)
+	}
+	parent := ch.Entity
+	for h := range nf.Hops {
+		target, err := ch.scopeNestedHop(ctx, parent, &nf.Hops[h], checkPosture)
+		if err != nil {
+			return err
+		}
+		if h == 0 {
+			nf.scopes = nf.Hops[h].Scopes
+		}
+		parent = target
+	}
+	return nil
+}
+
+func (ch *CrudHandler) scopeDirectNestedFilter(ctx context.Context, nf *nestedFilter, checkPosture bool) error {
+	target, err := entity.ResolveTarget(ch.Registry, ch.Entity, nf.Relation.Entity)
+	if err != nil || target == nil {
+		return &includeForbiddenError{Entity: nf.Relation.Entity}
+	}
+	probe := ch.forEntity(target)
+	if checkPosture && (!probe.relationReachable(ctx, "read") || !probe.CanReadScoped(ctx)) {
+		return &includeForbiddenError{Entity: target.GetName()}
+	}
+	var scopes []filter.ParsedFilter
+	scopes = append(scopes, eagerScopeFilters(ctx, target)...)
+	scopes = append(scopes, readScopeFilters(ctx, target, ch.Registry)...)
+	nf.scopes = scopes
+	return nil
+}
+
+func (ch *CrudHandler) scopeNestedHop(ctx context.Context, parent *entity.Entity, hop *relationHop, checkPosture bool) (*entity.Entity, error) {
+	target := hop.Target
+	if target == nil {
+		var err error
+		target, err = entity.ResolveTarget(ch.Registry, parent, hop.Relation.Entity)
+		if err != nil || target == nil {
+			return nil, &includeForbiddenError{Entity: hop.Relation.Entity}
+		}
+		hop.Target = target
+	}
+	if err := ch.checkNestedHopAccess(ctx, target, hop.Pivot, checkPosture); err != nil {
+		return nil, err
+	}
+	var scopes []filter.ParsedFilter
+	scopes = append(scopes, eagerScopeFilters(ctx, target)...)
+	scopes = append(scopes, readScopeFilters(ctx, target, ch.Registry)...)
+	hop.Scopes = scopes
+	hop.PivotScopes = pivotScopes(ctx, hop.Pivot, ch.Registry)
+	if err := ch.applyNestedHopHooks(ctx, target, hop, checkPosture); err != nil {
+		return nil, err
+	}
+	return target, nil
+}
+
+func (ch *CrudHandler) checkNestedHopAccess(ctx context.Context, target, pivot *entity.Entity, checkPosture bool) error {
+	if !checkPosture {
+		return nil
+	}
+	probe := ch.forEntity(target)
+	if !probe.relationReachable(ctx, "read") || !probe.CanReadScoped(ctx) {
+		return &includeForbiddenError{Entity: target.GetName()}
+	}
+	return ch.checkPivotReadable(ctx, pivot)
+}
+
+func (ch *CrudHandler) applyNestedHopHooks(ctx context.Context, target *entity.Entity, hop *relationHop, checkPosture bool) error {
+	if !checkPosture && !readHooksEnabled(ctx) {
+		return nil
+	}
+	where, err := ch.childBeforeScopes(ctx, target, hop.Relation)
+	if err != nil {
+		return err
+	}
+	hop.HookScopes = where
+	pivotWhere, err := ch.childBeforeScopes(ctx, hop.Pivot, hop.Relation)
+	if err != nil {
+		return err
+	}
+	hop.PivotHookScopes = pivotWhere
 	return nil
 }
 
