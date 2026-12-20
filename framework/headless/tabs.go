@@ -157,15 +157,25 @@ func resolveTabHref(href, fragment string) string {
 		return fragment
 	}
 	href = cleanTabHref(href)
-	if href == "" || href == "#" {
+	trimmed := strings.TrimLeft(href, " \t")
+	if trimmed == "" || trimmed == "#" {
 		return fragment
 	}
-	if strings.HasPrefix(href, "#") || strings.HasPrefix(href, "?") ||
-		strings.HasPrefix(href, "./") || strings.HasPrefix(href, "../") ||
-		uiaction.SameOriginPath(href) {
-		return href
+	if strings.HasPrefix(trimmed, "/") {
+		if uiaction.SameOriginPath(trimmed) {
+			return trimmed
+		}
+		return fragment
 	}
-	return fragment
+	for i := range len(trimmed) {
+		switch trimmed[i] {
+		case ':':
+			return fragment
+		case '/', '?', '#':
+			return trimmed
+		}
+	}
+	return trimmed
 }
 
 func tabStateAttr(active bool) string {

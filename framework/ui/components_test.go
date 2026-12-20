@@ -905,12 +905,14 @@ func TestButtonPanicsOnAWiringKeyOutsideTheVocabulary(t *testing.T) {
 func TestLinkButtonWiringVocabulary(t *testing.T) {
 	h := string(LinkButton(LinkButtonConfig{Label: "Docs", Href: "/docs", ExtraAttrs: html.Attrs{
 		"data-cui-push-state": "/docs", "data-cui-prefetch": "menu",
-		"data-cui-open": "help", "data-cui-deeplink": "topic=ssh",
+		"data-cui-open": "help", "data-cui-ctx": "release",
+		"data-cui-popover-anchor": "bottom", "data-cui-deeplink": "topic=ssh",
 		"data-cui-rpc": "/x", "data-cui-signal-inc": "count", "data-cui-toast": `{"a":1}`,
 	}}))
 	for _, want := range []string{
 		`data-cui-push-state="/docs"`, `data-cui-prefetch="menu"`,
-		`data-cui-open="help"`, `data-cui-deeplink="topic=ssh"`,
+		`data-cui-open="help"`, `data-cui-ctx="release"`,
+		`data-cui-popover-anchor="bottom"`, `data-cui-deeplink="topic=ssh"`,
 	} {
 		if !strings.Contains(h, want) {
 			t.Errorf("a link-legal wiring key was refused:\n%s", h)
