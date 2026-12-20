@@ -45,7 +45,7 @@ func TestMailboxPutOffResetHoldsOnlyPatches(t *testing.T) {
 	if got != `live {"b":[{"k":"a","x":["p1","c1"]}]}` {
 		t.Fatalf("drain while the check waits = %s, want one bump naming no record and no patch data", got)
 	}
-	mb.retryCheck()
+	mb.retryBudget()
 	if c := mb.startCheck(); c == nil || !c.tick || c.then == liveseam.ThenReset {
 		t.Fatalf("startCheck after the retry = %+v, want the budgeted check without a second reset", c)
 	}
@@ -56,7 +56,7 @@ func TestMailboxPutOffResetHoldsOnlyPatches(t *testing.T) {
 	if got != `live {"b":[{"k":"a","x":["p2","c2"]}]}|live {"stale":["a"]}` {
 		t.Fatalf("drain after a second put-off = %s, want one bump naming no record and no patch data, then a stale frame", got)
 	}
-	mb.retryCheck()
+	mb.retryBudget()
 	if mb.startCheck() == nil {
 		t.Fatal("the retried check did not start")
 	}
@@ -531,5 +531,127 @@ func TestMailboxPutOffTickHoldsAStaleAddressAfterTheRetryQueued(t *testing.T) {
 	mb.checked(true)
 	if got := strings.Join(eventsOf(mb.drain()), "|"); !strings.Contains(got, "secret") || !strings.HasSuffix(got, `live {"fresh":1}`) {
 		t.Fatalf("drain after the answered retry = %s, want the patch, then fresh", got)
+	}
+}
+
+func deferBothChecks(t *testing.T, mb *mailbox, tickFirst bool) {
+	t.Helper()
+	for _, tick := range []bool{tickFirst, !tickFirst} {
+		if tick {
+			mb.tickCheck()
+		} else {
+			mb.Check([]string{"a"}, liveseam.ThenNothing)
+		}
+		if c := mb.startCheck(); c == nil || c.tick != tick {
+			t.Fatalf("tick first %v: got %+v, want tick=%v", tickFirst, c, tick)
+		}
+		mb.checked(false)
+	}
+}
+
+func TestMailboxRetryKeepsPeriodicWorkBudgeted(t *testing.T) {
+	for _, tickFirst := range []bool{false, true} {
+		mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+		mb.Join(joined("a", "b"))
+		deferBothChecks(t, mb, tickFirst)
+		if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"stale":["a"]}` {
+			t.Fatalf("tick first %v: %s, want only a stale", tickFirst, got)
+		}
+		mb.retryBudget()
+		mb.retryCheck()
+		if c := mb.startCheck(); c == nil || c.tick || !c.covers("a") || c.covers("b") {
+			t.Fatalf("tick first %v: explicit retry %+v, want a alone", tickFirst, c)
+		}
+		mb.checked(true)
+		if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"fresh":1}` {
+			t.Fatalf("got %s, want fresh without waiting for the budget", got)
+		}
+		if c := mb.startCheck(); c == nil || !c.tick || !c.periodic || !c.all {
+			t.Fatalf("tick first %v: periodic retry %+v, want every address inside the budget", tickFirst, c)
+		}
+		mb.checked(true)
+	}
+}
+
+func TestMailboxUnansweredCheckSendsRecheckOnce(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a"))
+	mb.Check(nil, liveseam.ThenRecheck)
+	mb.startCheck()
+	secretPatch(mb, "c1")
+	mb.checked(false)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"recheck":1}|live {"stale":["a"]}` {
+		t.Fatalf("got %s, want the rejoin signal and stale with the patch held", got)
+	}
+	mb.retryCheck()
+	mb.startCheck()
+	mb.checked(true)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); strings.Contains(got, "recheck") || !strings.Contains(got, "secret") || !strings.HasSuffix(got, `live {"fresh":1}`) {
+		t.Fatalf("got %s, want the held patch and fresh only", got)
+	}
+}
+
+func TestMailboxExplicitRetryPreservesResetGate(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a", "b"))
+	mb.Check(nil, liveseam.ThenReset)
+	mb.startCheck()
+	mb.checked(false)
+	mb.drain()
+	mb.Check([]string{"b"}, liveseam.ThenNothing)
+	mb.startCheck()
+	mb.checked(false)
+	mb.drain()
+	mb.retryCheck()
+	if c := mb.startCheck(); c == nil || c.tick || c.covers("a") || !c.covers("b") {
+		t.Fatalf("retry %+v, want an explicit check of b", c)
+	}
+	secretPatch(mb, "before")
+	mb.checked(true)
+	secretPatch(mb, "after")
+	if got := strings.Join(eventsOf(mb.drain()), "|"); strings.Contains(got, "secret") || !strings.Contains(got, `"q":1`) {
+		t.Fatalf("got %s, want quiet bumps until the reset check runs", got)
+	}
+	mb.retryBudget()
+	if c := mb.startCheck(); c == nil || !c.tick || !c.gated || !c.all {
+		t.Fatalf("retry %+v, want a budgeted reset retry", c)
+	}
+	mb.checked(true)
+	secretPatch(mb, "released")
+	if got := strings.Join(eventsOf(mb.drain()), "|"); !strings.Contains(got, "secret") || strings.Contains(got, `"r":1`) {
+		t.Fatalf("got %s, want the patch without another reset", got)
+	}
+}
+
+func TestMailboxEscalatedCheckBacksOff(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a", "b"))
+	mb.tickCheck()
+	mb.startCheck()
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	mb.checked(true)
+	for _, seconds := range []time.Duration{5, 10, 20, 40, 60, 60} {
+		if c := mb.startCheck(); c == nil || c.tick || !c.covers("a") || c.covers("b") {
+			t.Fatalf("escalated check %+v, want a alone", c)
+		}
+		if _, retry := mb.checked(false); retry == nil || retry.retryDelay(liveRecheckSoon) != seconds*time.Second {
+			t.Fatalf("retry %+v, want a delay of %v", retry, seconds*time.Second)
+		}
+		mb.tickCheck()
+		mb.startCheck()
+		if _, retry := mb.checked(false); retry == nil || retry.retryDelay(liveRecheckSoon) != liveRecheckSoon {
+			t.Fatalf("budget retry %+v, want the original short delay", retry)
+		}
+		mb.retryBudget()
+		mb.startCheck()
+		mb.checked(true)
+		mb.retryCheck()
+	}
+	mb.startCheck()
+	mb.checked(true)
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	mb.startCheck()
+	if _, retry := mb.checked(false); retry == nil || retry.retryDelay(liveRecheckSoon) != liveRecheckSoon {
+		t.Fatalf("new retry %+v, want the short delay after recovery", retry)
 	}
 }

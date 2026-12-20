@@ -481,14 +481,18 @@ so the regions fill without a reload.
 
 Only a real refusal clears. A refusal counts even when it comes back
 just after the recheck's 2 second deadline. A join that returns an
-error, other than not found, 401 or 403, or one the deadline cuts off,
-leaves the address as it was, and so does an audience a join returns
-after the deadline, and the stream runs the check again about
-5 seconds later. Bumps a `CheckEachChange` channel held for that check
-stay held until a check gets an answer. The periodic check works the
-same way: when its joins get no answer, the stream checks those
-addresses again at once, and holds their changes if that check gets no
-answer either.
+error other than not found, 401 or 403, or misses that deadline, leaves
+the address as it was. A requested recheck frame still goes out when
+the check ends, so the page can rejoin addresses it can now see. The
+new stream runs its own joins before it admits the viewer.
+
+An explicit check retries its own addresses after about 5 seconds.
+Repeated failures double that delay up to about a minute. Changes held
+by `CheckEachChange` wait for an answer. A periodic check that runs
+joins but gets no answer immediately requests an explicit check of
+just the affected addresses. If the join budget runs out, the periodic
+check retries separately under the same budget. It never adds other
+addresses to the explicit retry.
 
 A sync returns 500 if a join gives no answer, including a nested
 region's join. A refusal from the region's own render still marks that

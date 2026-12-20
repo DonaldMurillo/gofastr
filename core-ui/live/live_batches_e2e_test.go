@@ -92,6 +92,7 @@ func TestLiveUnansweredJoinLetsOtherItemsClear(t *testing.T) {
 	settled(t, f)
 	until(t, a, `!!document.querySelector('#gone .card') && window.__gofastr.getSignal('s.one') === 'old' && `+texts("42", "priority")+` === 'high'`)
 	f.mu.Lock()
+	first := len(f.syncs)
 	delete(f.recs, "42")
 	f.deny = func(_, addr string) bool { return addr == "card/43" || addr == "doc/1" }
 	f.vals["doc/2"] = &fakeVal{rev: 2, obj: map[string]any{"title": "new"}}
@@ -104,6 +105,9 @@ func TestLiveUnansweredJoinLetsOtherItemsClear(t *testing.T) {
 	f.live("", map[string]any{"r": 1})
 	f.mu.Unlock()
 	until(t, a, `!document.querySelector('#gone .card, .fld') && window.__gofastr.getSignal('s.one') === null && window.__gofastr.getSignal('s.two') === 'new'`)
+	if req := f.syncAt(first); len(req.Regions) != 2 || len(req.Values) != 3 || recCount(req) != 1 {
+		t.Fatalf("first sync = %+v, want both regions, all three values and the standalone record together", req)
+	}
 	if !eval[bool](t, a, `window.__gofastr.liveStatus.syncFailing && document.querySelector('#waiting[data-cui-live-stale] .count')?.textContent === '2' && window.__gofastr.getSignal('s.three') === 'old'`) {
 		t.Fatal("the unanswered region and value should still be stale with their original content")
 	}
