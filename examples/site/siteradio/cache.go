@@ -170,8 +170,10 @@ func (c *Cache) FS() fs.FS {
 
 // Ensure downloads filename (which must match an entry in Catalog()) into the
 // cache root if missing or past TTL. Concurrent requests for the same track
-// share one upstream fetch; if a refresh fails while a stale cached copy
-// exists, the stale copy is kept instead of failing the listener.
+// share one upstream fetch with its own bounded timeout so one disconnecting
+// listener never cancels the download for other waiters; each caller still
+// stops waiting if its own ctx is canceled. If a refresh fails while a stale
+// cached copy exists, the stale copy is kept instead of failing the listener.
 func (c *Cache) Ensure(ctx context.Context, filename string) error {
 	if !isAllowedCatalogFile(filename) {
 		return os.ErrNotExist
@@ -179,11 +181,13 @@ func (c *Cache) Ensure(ctx context.Context, filename string) error {
 	if c.isFresh(filename) {
 		return nil
 	}
-	_, err, _ := c.sf.Do(filename, func() (any, error) {
+	ch := c.sf.DoChan(filename, func() (any, error) {
 		if c.isFresh(filename) {
 			return nil, nil
 		}
-		if err := c.fetchToRoot(ctx, filename); err != nil {
+		dlCtx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+		defer cancel()
+		if err := c.fetchToRoot(dlCtx, filename); err != nil {
 			// Fall back to stale cached audio if upstream temporarily blips.
 			if info, statErr := c.root.Stat(filename); statErr == nil && !info.IsDir() && info.Size() > 0 {
 				return nil, nil
@@ -192,7 +196,12 @@ func (c *Cache) Ensure(ctx context.Context, filename string) error {
 		}
 		return nil, nil
 	})
-	return err
+	select {
+	case res := <-ch:
+		return res.Err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // ReadFile ensures filename is cached and returns its contents from the
