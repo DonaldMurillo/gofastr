@@ -47,14 +47,14 @@ func TestMailboxPutOffPatchGoesAsAQuietBump(t *testing.T) {
 	if got := drained(); got != `live {"b":[{"k":"a","x":["p2","c2"]}]}` {
 		t.Fatalf("drain of a patch and a bump = %s, want one counted bump naming no record", got)
 	}
-	mb.retryCheck()
+	mb.retryBudget()
 	secretPatch(mb, "p3")
 	if mb.startCheck() == nil {
 		t.Fatal("the retried check did not start")
 	}
 	secretPatch(mb, "p4")
 	mb.checked(false)
-	if got := drained(); got != `live {"b":[{"k":"a","x":["p3","p4"],"r":[],"q":1}]}` {
+	if got := drained(); got != `live {"b":[{"k":"a","x":["p3","p4"],"r":[],"q":1}]}|live {"stale":["a","b"]}` {
 		t.Fatalf("drain across the retry and a second put-off = %s, want one quiet bump", got)
 	}
 	mb.Check([]string{"a"}, liveseam.ThenNothing)
@@ -69,7 +69,7 @@ func TestMailboxPutOffPatchGoesAsAQuietBump(t *testing.T) {
 	if got := drained(); got != want {
 		t.Fatalf("drain after the explicit check ran = %s, want the patch it reviewed and a quiet bump", got)
 	}
-	mb.retryCheck()
+	mb.retryBudget()
 	mb.startCheck()
 	mb.checked(true)
 	secretPatch(mb, "p7")

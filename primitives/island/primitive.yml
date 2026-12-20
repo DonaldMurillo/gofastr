@@ -6,6 +6,24 @@ docs:
   - framework/docs/content/reactivity.md
   - framework/docs/content/live-dashboards.md
 invariants:
+  - id: unanswered-check-says-stale
+    rule: A check put off with the work it reviewed held, because a join gave no answer, sends one {"stale":[...]} frame naming, sorted, every address still waiting, and another only when that set grows; once the check that carries the put-off work gets an answer with no put-off check left, or the last waiting address is cleared, it sends {"fresh":1}; another check that answers first, even after the retry timer queued that work, sends nothing. A periodic check put off while an unanswered explicit check waits, whether its retry is waiting for the timer or ready to run, holds what it reviewed of every stale address, so work the explicit check held never goes out before an answer; a periodic check the budget put off does not keep the page stale once the explicit check answers. While an address is stale, its later work goes out as it would ahead of a put-off reset, so a bump names no record and a value patch goes as a quiet bump with none of its data, until the check that ends the stale state answers.
+    enforced_by:
+      - test: core-ui/island.TestMailboxStaleAndFreshFrames
+      - test: core-ui/island.TestMailboxUnansweredCheckHoldsWhatItReviewed
+      - test: core-ui/island.TestMailboxFreshWaitsForTheRetry
+      - test: core-ui/island.TestMailboxFreshWaitsForQueuedExplicitCheck
+      - test: core-ui/island.TestMailboxFreshDoesNotWaitForPeriodicBudget
+      - test: core-ui/island.TestMailboxPutOffTickKeepsWhatAnUnansweredCheckHeld
+      - test: core-ui/island.TestMailboxStaleAddressSendsNoPatchData
+      - test: core-ui/island.TestMailboxPutOffTickHoldsAStaleAddressAfterTheRetryQueued
+  - id: retries-keep-their-budget
+    rule: A periodic check or deferred reset never widens an explicit retry or spends its unbudgeted joins. Each retry keeps its own timer and the reset continues to hide patch data until its check runs. Repeated explicit failures back off independently of the join budget. A requested recheck frame goes out once when the check ends, even if a join gave no answer.
+    enforced_by:
+      - test: core-ui/island.TestMailboxRetryKeepsPeriodicWorkBudgeted
+      - test: core-ui/island.TestMailboxExplicitRetryPreservesResetGate
+      - test: core-ui/island.TestMailboxEscalatedCheckBacksOff
+      - test: core-ui/island.TestMailboxUnansweredCheckSendsRecheckOnce
   - id: background-push-is-explicit
     rule: An Island keeps its data-island RPC identity without demanding SSE; WithPush adds data-cui-push to both rendering paths to opt into background delivery and is harmless on a nil island.
     enforced_by:

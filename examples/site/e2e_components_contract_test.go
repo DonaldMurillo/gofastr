@@ -432,5 +432,3 @@ func TestE2E_SidebarVariantsAdaptAndPersist(t *testing.T) {
 		t.Errorf("off-canvas desktop state incorrect: inlineHidden=%v hamburgerVisible=%v", offCanvasHidden, hamburgerVisible)
 	}
 }
-
-// Note: Popover tests dropped, the site has no /components/popover page.

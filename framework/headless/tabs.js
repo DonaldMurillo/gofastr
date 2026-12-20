@@ -27,13 +27,26 @@
   // of its panels is another wrapper's, and a click, an arrow or a
   // resync on the outer strip must not touch it.
   function own(wrapper, sel) {
+    if (sel === '[role="tab"]') {
+      return Array.from(wrapper.querySelectorAll(':scope > [role="tablist"] > [role="tab"]'));
+    }
+    if (sel === '[role="tabpanel"]') {
+      return Array.from(wrapper.querySelectorAll(':scope > * > [role="tabpanel"]'));
+    }
+    if (sel === 'script[data-hui-tabs-stash]') {
+      return Array.from(wrapper.querySelectorAll(':scope > * > script[data-hui-tabs-stash]'));
+    }
     return Array.from(wrapper.querySelectorAll(sel)).filter(function (el) {
       return el.closest('[data-hui-tabs]') === wrapper;
     });
   }
 
+  function tabIdx(t, k) {
+    return t.getAttribute('data-cui-tab-index') || String(k);
+  }
+
   function hasTab(wrapper, index) {
-    return own(wrapper, '[role="tab"]').some((tab) => tab.getAttribute('data-cui-tab-index') === index);
+    return own(wrapper, '[role="tab"]').some((tab, k) => tabIdx(tab, k) === index);
   }
 
   const wired = new WeakSet();   // strips with an observer installed
@@ -60,12 +73,12 @@
   function syncTabs(wrapper) {
     const idx = String(parseInt(wrapper.getAttribute('data-active') || '0', 10));
     const state = wrapper.hasAttribute('data-hui-tabs-state');
-    for (const t of own(wrapper, '[role="tab"]')) {
-      const on = t.getAttribute('data-cui-tab-index') === idx;
+    own(wrapper, '[role="tab"]').forEach(function (t, k) {
+      const on = tabIdx(t, k) === idx;
       t.setAttribute('aria-selected', on ? 'true' : 'false');
       t.setAttribute('tabindex', on ? '0' : '-1');
       if (state) t.setAttribute('data-state', on ? 'active' : 'inactive');
-    }
+    });
   }
 
   // syncPanels shows the selected panel and gives every other one
@@ -75,9 +88,9 @@
   function syncPanels(wrapper) {
     const idx = String(parseInt(wrapper.getAttribute('data-active') || '0', 10));
     const disabled = new Set();
-    for (const t of own(wrapper, '[role="tab"]')) {
-      if (t.getAttribute('aria-disabled') === 'true') disabled.add(t.getAttribute('data-cui-tab-index'));
-    }
+    own(wrapper, '[role="tab"]').forEach(function (t, k) {
+      if (t.getAttribute('aria-disabled') === 'true') disabled.add(tabIdx(t, k));
+    });
     for (const panel of own(wrapper, '[role="tabpanel"]')) {
       const i = panel.getAttribute('data-cui-tab-index');
       const hidden = i === idx ? null : (disabled.has(i) ? '' : 'until-found');
@@ -102,9 +115,8 @@
     syncTabs(wrapper);
     syncPanels(wrapper);
     // The kernel's data-active mirror (core-ui/runtime frag/signals.js)
-    // writes aria-selected on every [role=tab][data-cui-tab-index]
-    // under the wrapper whose signal changed, nested strips included:
-    // each nested strip is put back from its own data-active.
+    // writes aria-selected on the strip's own :scope>[role=tablist]>[role=tab]
+    // buttons; keep nested strips synced if anything wrote their attributes directly.
     for (const inner of wrapper.querySelectorAll('[data-hui-tabs]')) syncTabs(inner);
     if (!wrapper.hasAttribute('data-hui-tabs-vacate')) return;
     const stash = stashMap(wrapper);
@@ -170,7 +182,7 @@
     for (const panel of own(w, '[role="tabpanel"]')) {
       const i = panel.getAttribute('data-cui-tab-index');
       if (i === idx || panel.hasAttribute('hidden') || panel.getAttribute('tabindex') !== '-1') continue;
-      const tab = tabs.find(function (t) { return t.getAttribute('data-cui-tab-index') === i; });
+      const tab = tabs.find(function (t, k) { return tabIdx(t, k) === i; });
       if (!tab || tab.getAttribute('aria-disabled') === 'true') continue;
       selectIndex(w, i);
       return;
@@ -205,11 +217,12 @@
     const wrapper = tab.closest('[data-hui-tabs]');
     if (!wrapper) return;
     const all = own(wrapper, '[role="tab"]');
+    const idx = all.indexOf(tab);
+    if (idx < 0) return;
     const tabs = all.filter(function (t) {
       return t.getAttribute('aria-disabled') !== 'true';
     });
     if (tabs.length === 0) return;
-    const idx = all.indexOf(tab);
     const rtl = getComputedStyle(tab).direction === 'rtl';
 
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -243,7 +256,9 @@
     if (!tab || tab.getAttribute('aria-disabled') === 'true') return;
     const wrapper = tab.closest('[data-hui-tabs]');
     if (!wrapper) return;
-    for (const t of own(wrapper, '[role="tab"]')) {
+    const all = own(wrapper, '[role="tab"]');
+    if (!all.includes(tab)) return;
+    for (const t of all) {
       const on = t === tab;
       t.setAttribute('aria-selected', on ? 'true' : 'false');
       t.setAttribute('tabindex', on ? '0' : '-1');
@@ -261,10 +276,10 @@
     const panel = e.target;
     if (!panel || !panel.matches || !panel.matches('[data-hui-tabs] [role="tabpanel"]')) return;
     const wrapper = panel.closest('[data-hui-tabs]');
-    if (!wrapper) return;
+    if (!wrapper || !own(wrapper, '[role="tabpanel"]').includes(panel)) return;
     const i = panel.getAttribute('data-cui-tab-index');
-    const tab = own(wrapper, '[role="tab"]').find(function (t) {
-      return t.getAttribute('data-cui-tab-index') === i;
+    const tab = own(wrapper, '[role="tab"]').find(function (t, k) {
+      return tabIdx(t, k) === i;
     });
     if (!tab || tab.getAttribute('aria-disabled') === 'true') return;
     selectIndex(wrapper, i);
@@ -277,7 +292,9 @@
     if (!tab) return;
     const wrapper = tab.closest('[data-hui-tabs]');
     if (!wrapper) return;
-    for (const t of own(wrapper, '[role="tab"]')) {
+    const all = own(wrapper, '[role="tab"]');
+    if (!all.includes(tab)) return;
+    for (const t of all) {
       const on = t === tab;
       t.setAttribute('tabindex', on ? '0' : '-1');
     }

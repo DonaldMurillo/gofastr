@@ -256,26 +256,19 @@ func codeBlockCSS(_ style.Theme) string {
   tab-size: var(--ui-code-block-tab-size, 4);
   -webkit-text-size-adjust: 100%;
 }
-[data-cui-comp="ui-code-block"] .tok-kw     { color: var(--tk-kw, #C792EA); }
-[data-cui-comp="ui-code-block"] .tok-fn     { color: var(--tk-fn, #82AAFF); }
-[data-cui-comp="ui-code-block"] .tok-str    { color: var(--tk-str, #C3E88D); }
-[data-cui-comp="ui-code-block"] .tok-num    { color: var(--tk-num, #F78C6C); }
-[data-cui-comp="ui-code-block"] .tok-com    { color: var(--tk-com, #8C93B0); font-style: italic; }
-[data-cui-comp="ui-code-block"] .tok-name   { color: var(--tk-type, #FFCB6B); }
 /* Theme token palette (emitted by the framework highlighter / markdown code
    blocks). The --tk-* vars are theme slots (style.Theme.Code, dark values in
    Theme.DarkCode) whose defaults equal these fallbacks; hosts re-skin or
    dark-adapt code blocks by overriding the slots. The fallbacks keep bare
-   hosts (no :root theme block) colored. */
-[data-cui-comp="ui-code-block"] .tk-kw   { color: var(--tk-kw, #C792EA); }
-[data-cui-comp="ui-code-block"] .tk-fn   { color: var(--tk-fn, #82AAFF); }
-[data-cui-comp="ui-code-block"] .tk-str  { color: var(--tk-str, #C3E88D); }
-[data-cui-comp="ui-code-block"] .tk-num  { color: var(--tk-num, #F78C6C); }
-/* Comment default must hold ≥4.5:1 on --color-code-surface (#18181B):
-   #676E95 measured 3.6:1 and failed axe on the SDK docs pages. */
-[data-cui-comp="ui-code-block"] .tk-com  { color: var(--tk-com, #8C93B0); font-style: italic; }
-[data-cui-comp="ui-code-block"] .tk-type { color: var(--tk-type, #FFCB6B); }
-[data-cui-comp="ui-code-block"] .tk-pn   { color: var(--tk-pn, inherit); }
+   hosts (no :root theme block) colored. Comment default must hold ≥4.5:1 on
+   --color-code-surface (#18181B). */
+[data-cui-comp="ui-code-block"] :is(.tok-kw, .tk-kw)     { color: var(--tk-kw, #C792EA); }
+[data-cui-comp="ui-code-block"] :is(.tok-fn, .tk-fn)     { color: var(--tk-fn, #82AAFF); }
+[data-cui-comp="ui-code-block"] :is(.tok-str, .tk-str)   { color: var(--tk-str, #C3E88D); }
+[data-cui-comp="ui-code-block"] :is(.tok-num, .tk-num)   { color: var(--tk-num, #F78C6C); }
+[data-cui-comp="ui-code-block"] :is(.tok-com, .tk-com)   { color: var(--tk-com, #8C93B0); font-style: italic; }
+[data-cui-comp="ui-code-block"] :is(.tok-name, .tk-type) { color: var(--tk-type, #FFCB6B); }
+[data-cui-comp="ui-code-block"] .tk-pn                   { color: var(--tk-pn, inherit); }
 
 /* Framed variant: a container with a chrome header (filename + copy) over a
    scrollable body. The container owns the surface; the body owns padding. */
@@ -1331,35 +1324,19 @@ func notificationCSS(t style.Theme) string {
 :where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-right { inset-inline-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-end, 0px)); }
 :where([data-cui-comp="ui-notification"]).fui-notification--at-top-left,
 :where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-left { inset-inline-start: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-start, 0px)); }
-@keyframes ui-notification-slide-in {
-  from { opacity: 0; transform: translateY(-12px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
+@keyframes ui-notification-slide-in { from { opacity: 0; transform: translateY(-12px); } }
 :where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-right,
 :where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-left {
   animation-name: ui-notification-slide-in-up;
 }
-@keyframes ui-notification-slide-in-up {
-  from { opacity: 0; transform: translateY(12px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
+@keyframes ui-notification-slide-in-up { from { opacity: 0; transform: translateY(12px); } }
 @media (prefers-reduced-motion: reduce) {
   :where([data-cui-comp="ui-notification"]).fui-notification--floating { animation: none; }
 }` + customStatusCSS("ui-notification", "fui-notification", t)
 }
 
 func toastStackCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-toast-stack"] .fui-visually-hidden {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-[data-cui-comp="ui-toast-stack"] {
+	return `[data-cui-comp="ui-toast-stack"] {
   display: grid;
   gap: var(--spacing-md, 8px);
   pointer-events: none;
@@ -1380,22 +1357,10 @@ func toastStackCSS(_ style.Theme) string {
 /* A stack in a bottom corner rises from below; one at the top drops. */
 [class*="cui-pos-bottom"] [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item { animation-name: fui-toast-stack-rise; }
 [class*="cui-pos-bottom"] [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item[data-hui-toast-leaving] { animation-name: fui-toast-stack-sink; }
-@keyframes fui-toast-stack-in {
-  from { opacity: 0; transform: translateY(-8px) scale(0.98); }
-  to   { opacity: 1; transform: translateY(0)    scale(1);    }
-}
-@keyframes fui-toast-stack-out {
-  from { opacity: 1; transform: translateY(0)   scale(1);    }
-  to   { opacity: 0; transform: translateY(-6px) scale(0.98); }
-}
-@keyframes fui-toast-stack-rise {
-  from { opacity: 0; transform: translateY(8px) scale(0.98); }
-  to   { opacity: 1; transform: translateY(0)   scale(1);    }
-}
-@keyframes fui-toast-stack-sink {
-  from { opacity: 1; transform: translateY(0)   scale(1);    }
-  to   { opacity: 0; transform: translateY(6px) scale(0.98); }
-}
+@keyframes fui-toast-stack-in { from { opacity: 0; transform: translateY(-8px) scale(0.98); } }
+@keyframes fui-toast-stack-out { to { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+@keyframes fui-toast-stack-rise { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+@keyframes fui-toast-stack-sink { to { opacity: 0; transform: translateY(6px) scale(0.98); } }
 @media (prefers-reduced-motion: reduce) {
   [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item,
   [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item[data-hui-toast-leaving] {
@@ -2013,14 +1978,23 @@ func skipLinkCSS(_ style.Theme) string {
   inset-inline-start: calc(var(--spacing-sm, 4px) + var(--fui-safe-inline-start, 0px));
   width: auto;
   height: auto;
-  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
+  padding: var(--spacing-md, 8px) var(--spacing-lg, 16px);
   background: var(--color-primary, #18181B);
   color: var(--color-primary-fg, #fff);
   border-radius: var(--radii-md, 8px);
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--text-sm, 0.875rem);
+  box-shadow: var(--shadow-md);
+  font-weight: var(--font-weight-semibold, 600);
+  font-size: var(--text-sm, .875rem);
   text-decoration: none;
-  z-index: calc(var(--z-toast, 500) + 1);
+}
+:where([data-cui-comp="ui-skip-link"]):focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle, currentColor);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+@media (forced-colors: active) {
+  :where([data-cui-comp="ui-skip-link"]):focus {
+    border: var(--stroke-thick, 2px) solid Highlight;
+  }
 }`
 }
 
@@ -2169,7 +2143,7 @@ func inlineScrollEdgesCSS(selector string) string {
 func backToTopCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-back-to-top"] {
   position: fixed;
-  z-index: var(--z-sticky, 200);
+  z-index: var(--ui-back-to-top-z, var(--z-sticky, 200));
   border: none;
   cursor: pointer;
   display: flex;
@@ -2177,9 +2151,10 @@ func backToTopCSS(_ style.Theme) string {
   justify-content: center;
   width: var(--ui-back-to-top-size, 2.75rem);
   height: var(--ui-back-to-top-size, 2.75rem);
-  border-radius: var(--radii-full, 9999px);
-  background: var(--color-primary, #18181B);
-  color: var(--color-primary-fg, #fff);
+  border-radius: var(--ui-back-to-top-radius, var(--radii-full, 9999px));
+  background: var(--ui-back-to-top-bg, var(--color-primary, #18181B));
+  color: var(--ui-back-to-top-fg, var(--color-primary-fg, #fff));
+  text-decoration: none;
   box-shadow: var(--shadow-md, 0 4px 6px -1px rgba(0,0,0,.1));
   opacity: 0;
   visibility: hidden;
@@ -2195,16 +2170,26 @@ func backToTopCSS(_ style.Theme) string {
   transform: translateY(0);
   pointer-events: auto;
 }
+@media (scripting: none) {
+  [data-cui-comp="ui-back-to-top"] {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    pointer-events: auto;
+  }
+}
 
 /* ── Interaction ── */
 /* Knobs: --ui-back-to-top-hover-shadow / -active-shadow and
    --ui-back-to-top-hover-translate / -active-translate over the shared
    --ui-press-* knobs. The show/hide slide is transform, so the press
    motion's translate composes with it. */
-[data-cui-comp="ui-back-to-top"]:hover {
-  background: color-mix(in oklab, var(--color-primary) 85%, var(--color-text));
-  box-shadow: var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))));
-  translate: var(--ui-back-to-top-hover-translate, var(--ui-press-hover-translate, none));
+@media (hover: hover) {
+  [data-cui-comp="ui-back-to-top"]:hover {
+    background: var(--ui-back-to-top-hover-bg, var(--ui-back-to-top-bg, var(--color-primary, #18181B)));
+    box-shadow: var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))));
+    translate: var(--ui-back-to-top-hover-translate, var(--ui-press-hover-translate, none));
+  }
 }
 [data-cui-comp="ui-back-to-top"]:active {
   box-shadow: var(--ui-back-to-top-active-shadow, var(--ui-press-active-shadow, var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))))));
@@ -2214,19 +2199,30 @@ func backToTopCSS(_ style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
+[data-cui-comp="ui-back-to-top"] .fui-back-to-top__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
 [data-cui-comp="ui-back-to-top"] svg {
   pointer-events: none;
 }
 
 /* ── Positions (defaults to bottom-right) ── */
 .fui-back-to-top--br,
-.fui-back-to-top--tr { inset-inline-end: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-inline-end, 0px)); }
+.fui-back-to-top--tr { inset-inline-end: calc(var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-inline-end, 0px)); }
 .fui-back-to-top--bl,
-.fui-back-to-top--tl { inset-inline-start: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-inline-start, 0px)); }
+.fui-back-to-top--tl { inset-inline-start: calc(var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-inline-start, 0px)); }
 .fui-back-to-top--br,
-.fui-back-to-top--bl { inset-block-end: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-block-end, 0px)); }
+.fui-back-to-top--bl,
+.fui-back-to-top--bc { inset-block-end: calc(var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-block-end, 0px)); }
+.fui-back-to-top--bc {
+  inset-inline: 0;
+  margin-inline: auto;
+}
 .fui-back-to-top--tr,
-.fui-back-to-top--tl { inset-block-start: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-block-start, 0px)); }
+.fui-back-to-top--tl { inset-block-start: calc(var(--ui-sticky-top, var(--fui-safe-block-start, 0px)) + var(--ui-sheet-bar-offset, 0px) + var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px)))); }
 
 /* ── Sizes ── */
 .fui-back-to-top--sm {
@@ -2246,24 +2242,56 @@ func backToTopCSS(_ style.Theme) string {
   height: var(--ui-back-to-top-icon-size-lg, 24px);
 }
 
+/* ── Labelled pill (after --sm/--lg so [0,1,0] wins source order) ── */
+.fui-back-to-top--labelled {
+  width: fit-content;
+  height: auto;
+  min-height: var(--ui-back-to-top-size, 2.75rem);
+  padding: var(--spacing-sm, 4px) var(--spacing-lg, 16px);
+  gap: var(--spacing-sm, 4px);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+:where(.fui-back-to-top--sm).fui-back-to-top--labelled {
+  min-height: var(--ui-back-to-top-size-sm, 2rem);
+  padding-inline: var(--spacing-md, 8px);
+  font-size: var(--text-xs, 0.75rem);
+}
+:where(.fui-back-to-top--lg).fui-back-to-top--labelled {
+  min-height: var(--ui-back-to-top-size-lg, 3.5rem);
+  padding-inline: var(--spacing-xl, 24px);
+  font-size: var(--text-base, 1rem);
+}
+
+@media (pointer: coarse) {
+  [data-cui-comp="ui-back-to-top"] {
+    min-width: var(--spacing-touch-target, 44px);
+    min-height: var(--spacing-touch-target, 44px);
+  }
+}
+
 /* ── Variants ── */
 .fui-back-to-top--secondary {
   background: var(--color-surface, #fff);
   color: var(--color-text, #09090B);
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
 }
-.fui-back-to-top--secondary:hover {
-  background: var(--color-surface-soft, #F4F4F5);
-  border-color: var(--color-border-strong, #D4D4D8);
-}
 .fui-back-to-top--ghost {
   background: transparent;
   color: var(--color-text-muted, #52525B);
   box-shadow: none;
 }
-.fui-back-to-top--ghost:hover {
-  background: var(--color-surface-soft, #F4F4F5);
-  color: var(--color-text, #09090B);
+@media (hover: hover) {
+  .fui-back-to-top--secondary:hover {
+    background: var(--color-surface-soft, #F4F4F5);
+    border-color: var(--color-border-strong, #D4D4D8);
+  }
+  .fui-back-to-top--ghost:hover {
+    background: var(--color-surface-soft, #F4F4F5);
+    color: var(--color-text, #09090B);
+  }
 }
 
 /* ── Offset presets ── */

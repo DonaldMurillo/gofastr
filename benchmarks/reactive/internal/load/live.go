@@ -88,10 +88,8 @@ type liveState struct {
 	flight, inFlight bool
 	shows            []show
 	syncs            []span
-	// later: regions whose sync failed, read after the rest. solo: send
-	// regions and records in turn after a lone region with records failed.
-	later map[*liveRegion]bool
-	solo  int
+	waiting          []*liveRegion // unsent regions in order, ahead of retries
+	solo             int           // after a mixed sync fails, send each kind in turn
 }
 
 type show struct {
@@ -197,13 +195,12 @@ func (c *client) livePage(page string) {
 	}
 	if l.dirty == nil {
 		l.dirty, l.denied, l.cut, l.lim = map[*liveRegion]bool{}, map[string]bool{}, map[string]int{}, liveMaxSubs
-		l.later = map[*liveRegion]bool{}
 	}
 	if m := csrfMeta.FindStringSubmatch(page); m != nil {
 		l.csrf = html.UnescapeString(m[1])
 	}
 	clear(l.dirty)
-	clear(l.later)
+	l.waiting = nil
 	l.regions, l.addrs = regions, pageAddrs(page)
 	c.setChangeLocked()
 }
@@ -334,7 +331,7 @@ func (c *client) readyLocked(ctx context.Context, denied []string) {
 		l.wake = make(chan struct{}, 1)
 		go c.syncLoop(ctx)
 	}
-	l.retry, l.solo = 0, 0
+	l.retry, l.solo, l.lim = 0, 0, liveMaxSubs
 	c.rereadAllLocked()
 }
 
@@ -570,6 +567,10 @@ func (c *client) nextSync() sentSync {
 		delete(l.dirty, r)
 	}
 	l.need = len(l.dirty) > 0
+	l.waiting = nil
+	if l.need {
+		l.waiting = slices.DeleteFunc(want, func(r *liveRegion) bool { return !l.dirty[r] })
+	}
 	p.body = syncBody{Regions: make([]syncRegion, 0, len(p.sent)), Values: []string{}}
 	for i, g := range p.sent {
 		p.body.Regions = append(p.body.Regions, syncRegion{I: i, D: g[0].desc, Tag: sameTag(g)})
@@ -585,18 +586,21 @@ func (c *client) nextSync() sentSync {
 }
 
 func (l *liveState) wanted() []*liveRegion {
-	var want, slow []*liveRegion
+	var want []*liveRegion
+	if !l.all {
+		for _, r := range l.waiting {
+			if l.dirty[r] {
+				want = append(want, r)
+				delete(l.dirty, r)
+			}
+		}
+	}
 	for _, r := range l.regions {
-		switch {
-		case !l.all && !l.dirty[r]:
-		case l.later[r]:
-			slow = append(slow, r)
-		default:
+		if l.all || l.dirty[r] {
 			want = append(want, r)
 		}
 	}
-	clear(l.later)
-	return append(want, slow...)
+	return want
 }
 
 // byDesc groups want by descriptor, one per name and params; a copy
@@ -679,11 +683,14 @@ func (c *client) showDocSnapshot(onScreen func(*client, string)) {
 	onScreen(c, "doc")
 }
 
-// syncAnswered: 5xx, 429 or a transport error back off and retry; 413 or
-// 503 halve the regions, or split a lone region from records.
+// syncAnswered backs off on 5xx, 429 and transport errors. A 413, 500
+// or 503 halves the regions or splits a lone region from records.
 func (c *client) syncAnswered(p sentSync, status int, err error) bool {
 	l := &c.live
-	refused := status == http.StatusRequestEntityTooLarge || status == http.StatusServiceUnavailable
+	if p.gen != l.gen {
+		return err == nil && status == http.StatusOK
+	}
+	refused := status == http.StatusRequestEntityTooLarge || status == http.StatusInternalServerError || status == http.StatusServiceUnavailable
 	switch {
 	case refused && len(p.sent) > 1:
 		l.lim = len(p.sent) / 2
@@ -699,7 +706,7 @@ func (c *client) syncAnswered(p sentSync, status int, err error) bool {
 		return false
 	}
 	for _, r := range slices.Concat(p.sent...) {
-		l.dirty[r], l.later[r] = true, true
+		l.dirty[r] = true
 	}
 	for _, r := range p.recs {
 		r.hit = true

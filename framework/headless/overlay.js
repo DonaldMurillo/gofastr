@@ -66,16 +66,21 @@
     });
 
     dlg.addEventListener('close', function () {
-      if (NS.doc) NS.doc.unlockScroll(lockOwner(root));
-      const inlineTrig = triggerOf(root);
-      if (inlineTrig) inlineTrig.setAttribute('aria-expanded', 'false');
-      const trig = triggers.get(root) || inlineTrig;
-      triggers.delete(root);
-      if (trig && trig.isConnected) {
-        try { trig.focus({ preventScroll: true }); } catch (_) {}
-      }
+      // Native close events are queued. A later open owns the scroll lock and focus.
+      if (!dlg.open && triggers.has(root)) finishClose(root);
       root.dispatchEvent(new CustomEvent('overlay:close', { bubbles: true }));
     });
+  }
+
+  function finishClose(root) {
+    if (NS.doc) NS.doc.unlockScroll(lockOwner(root));
+    const inlineTrig = triggerOf(root);
+    if (inlineTrig) inlineTrig.setAttribute('aria-expanded', 'false');
+    const trig = triggers.get(root) || inlineTrig;
+    triggers.delete(root);
+    if (trig && trig.isConnected) {
+      try { trig.focus({ preventScroll: true }); } catch (_) {}
+    }
   }
 
   function openOverlay(root, trig) {
@@ -83,8 +88,7 @@
     wireDialog(root);
     const dlg = dialogOf(root);
     if (!dlg || dlg.open) return;
-    const opener = trig || document.activeElement;
-    if (opener && opener instanceof Element) triggers.set(root, opener);
+    triggers.set(root, trig || document.activeElement);
     const inlineTrig = triggerOf(root);
     if (inlineTrig) inlineTrig.setAttribute('aria-expanded', 'true');
     if (typeof dlg.showModal === 'function') dlg.showModal();

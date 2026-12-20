@@ -127,24 +127,25 @@ func recheckDelay(base time.Duration) time.Duration {
 }
 
 type sseStream struct {
-	m      *Manager
-	sse    *stream.SSEWriter
-	mb     *mailbox
-	reqCtx context.Context
-	topics []string
-	tenant string        // the tenant it connected in, part of its ClientKey
-	conn   liveseam.Conn // the stream's channel memberships, nil without live data
-	seq    uint64
-	pace   *time.Timer
-	paced  bool
-	checks chan checkEnd // a check under way reports here
+	m       *Manager
+	sse     *stream.SSEWriter
+	mb      *mailbox
+	reqCtx  context.Context
+	topics  []string
+	tenant  string        // the tenant it connected in, part of its ClientKey
+	conn    liveseam.Conn // the stream's channel memberships, nil without live data
+	seq     uint64
+	pace    *time.Timer
+	paced   bool
+	retryAt time.Time
+	checks  chan checkEnd // a check under way reports here
 }
 
 type checkEnd uint8
 
 const (
 	checkDone   checkEnd = iota // it ran
-	checkPutOff                 // the join budget put it off
+	checkPutOff                 // the budget ran out or a join gave no answer
 	checkFailed                 // it panicked: the stream closes, sending nothing it held
 )
 
@@ -161,9 +162,11 @@ func (s *sseStream) run(ctx context.Context) {
 	if s.conn == nil {
 		periodic.Stop()
 	}
-	retry := time.NewTimer(time.Hour)
+	retry, budget := time.NewTimer(time.Hour), time.NewTimer(time.Hour)
 	retry.Stop()
+	budget.Stop()
 	defer retry.Stop()
+	defer budget.Stop()
 	// A check outliving the stream reports into the buffer and exits.
 	s.checks = make(chan checkEnd, 1)
 
@@ -182,15 +185,22 @@ func (s *sseStream) run(ctx context.Context) {
 			ok = s.ping()
 		case <-periodic.C:
 			s.mb.tickCheck()
+		case <-budget.C:
+			s.mb.retryBudget()
 		case <-retry.C:
-			s.mb.retryCheck()
+			s.retryDue()
 		case end := <-s.checks:
-			ok = s.checkEnded(end, periodic, retry)
+			ok = s.checkEnded(end, periodic, retry, budget)
 		}
 	}
 }
 
-func (s *sseStream) checkEnded(end checkEnd, periodic, retry *time.Timer) bool {
+func (s *sseStream) retryDue() {
+	s.retryAt = time.Time{}
+	s.mb.retryCheck()
+}
+
+func (s *sseStream) checkEnded(end checkEnd, periodic, retry, budget *time.Timer) bool {
 	if end == checkFailed {
 		return false
 	}
@@ -198,10 +208,24 @@ func (s *sseStream) checkEnded(end checkEnd, periodic, retry *time.Timer) bool {
 	if wasPeriodic {
 		periodic.Reset(recheckDelay(s.m.recheckEvery))
 	}
-	if putOff {
-		retry.Reset(recheckDelay(s.m.recheckSoon))
+	if putOff == nil {
+		return true
+	}
+	delay := recheckDelay(putOff.retryDelay(s.m.recheckSoon))
+	if putOff.tick {
+		budget.Reset(delay)
+	} else if at := time.Now().Add(delay); s.retryAt.IsZero() || at.Before(s.retryAt) {
+		s.retryAt = at
+		retry.Reset(time.Until(at))
 	}
 	return true
+}
+
+func (c *liveCheck) retryDelay(base time.Duration) time.Duration {
+	if c.backoff == 0 {
+		return base
+	}
+	return min(base<<c.backoff, liveRecheckEvery)
 }
 
 func (s *sseStream) woken() bool {

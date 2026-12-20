@@ -103,13 +103,18 @@ func tabNavCSS(_ style.Theme) string {
 	return `/* The strip is the root <nav>, or the <nav> inside the End row. */
 :where([data-cui-comp="ui-tab-nav"].fui-tab-nav, [data-cui-comp="ui-tab-nav"] > .fui-tab-nav) {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
   gap: var(--spacing-xs, 2px);
   border-block-end: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
 }
 [data-cui-comp="ui-tab-nav"] .fui-tab-nav__link {
   display: inline-flex;
   align-items: baseline;
+  flex: none;
+  white-space: nowrap;
   gap: var(--spacing-sm, 4px);
   padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
   border-block-end: var(--stroke-thick, 2px) solid transparent;
@@ -119,9 +124,14 @@ func tabNavCSS(_ style.Theme) string {
   font-weight: var(--font-weight-medium, 500);
   text-decoration: none;
 }
-[data-cui-comp="ui-tab-nav"] .fui-tab-nav__link:hover {
-  color: var(--color-text, #09090B);
-  text-decoration: underline;
+@media (hover: hover) {
+  [data-cui-comp="ui-tab-nav"] .fui-tab-nav__link:hover {
+    color: var(--color-text, #09090B);
+    text-decoration: underline;
+  }
+  [data-cui-comp="ui-tab-nav"] .fui-tab-nav__link[aria-current="page"]:hover {
+    text-decoration: none;
+  }
 }
 [data-cui-comp="ui-tab-nav"] .fui-tab-nav__link:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
@@ -132,8 +142,11 @@ func tabNavCSS(_ style.Theme) string {
   font-weight: var(--font-weight-semibold, 600);
   border-block-end-color: var(--color-primary, #18181B);
 }
-[data-cui-comp="ui-tab-nav"] .fui-tab-nav__link[aria-current="page"]:hover {
-  text-decoration: none;
+@media (pointer: coarse) {
+  [data-cui-comp="ui-tab-nav"] .fui-tab-nav__link {
+    min-block-size: var(--spacing-touch-target, 44px);
+    align-items: center;
+  }
 }
 /* Forced colours repaint the idle tabs' transparent underline in the
    text colour, so every tab would read as current: idle tabs take
@@ -159,7 +172,7 @@ func tabNavCSS(_ style.Theme) string {
   border-block-end: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
 }
 :where([data-cui-comp="ui-tab-nav"].fui-tab-nav-row) > .fui-tab-nav {
-  flex: 1 1 auto;
+  flex: 1 1 10rem;
   min-inline-size: 0;
   border-block-end: 0;
 }

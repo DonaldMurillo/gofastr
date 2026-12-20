@@ -88,7 +88,7 @@ and pass the config's `Version` to `ui.RenewSortableVersion`.
 ## Host routes
 
 Call `MountDemoWidgets(router, DemoWidgetPages{…})` before
-mounting the UIHost to scope the modal, drawer, bottom sheet, and sidebar
+mounting the UIHost to scope the modal, drawer, bottom sheet, popover, and sidebar
 drawer individually. An empty page list leaves that overlay global.
 
 `MountDemoFormRoute(router, demoPage)` handles stateless demo POSTs at

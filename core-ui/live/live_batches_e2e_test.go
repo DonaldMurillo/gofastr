@@ -76,6 +76,48 @@ func TestLiveSlowSyncFinishesInSmallerBatches(t *testing.T) {
 	}
 }
 
+// An unanswered join fails a whole sync with 500. A confirmed refusal
+// must still empty its region, value or standalone field while the
+// unanswered items keep their old content and retry on their own.
+func TestLiveUnansweredJoinLetsOtherItemsClear(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string {
+		return f.region("waiting", "count-x") + f.region("gone", "card-43") +
+			f.feed("doc/1", "title", "s.one") + f.feed("doc/2", "title", "s.two") +
+			f.feed("doc/3", "title", "s.three") + f.field("42", "priority")
+	})
+	for _, addr := range []string{"doc/1", "doc/2", "doc/3"} {
+		f.vals[addr] = &fakeVal{rev: 1, obj: map[string]any{"title": "old"}}
+	}
+	a := open(t, f)
+	settled(t, f)
+	until(t, a, `!!document.querySelector('#gone .card') && window.__gofastr.getSignal('s.one') === 'old' && `+texts("42", "priority")+` === 'high'`)
+	f.mu.Lock()
+	first := len(f.syncs)
+	delete(f.recs, "42")
+	f.deny = func(_, addr string) bool { return addr == "card/43" || addr == "doc/1" }
+	f.vals["doc/2"] = &fakeVal{rev: 2, obj: map[string]any{"title": "new"}}
+	f.status = func(req syncReq) int {
+		if slices.ContainsFunc(req.Regions, func(r syncRegion) bool { return r.D == "count-x" }) || slices.Contains(req.Values, "doc/3") {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	f.live("", map[string]any{"r": 1})
+	f.mu.Unlock()
+	until(t, a, `!document.querySelector('#gone .card, .fld') && window.__gofastr.getSignal('s.one') === null && window.__gofastr.getSignal('s.two') === 'new'`)
+	if req := f.syncAt(first); len(req.Regions) != 2 || len(req.Values) != 3 || recCount(req) != 1 {
+		t.Fatalf("first sync = %+v, want both regions, all three values and the standalone record together", req)
+	}
+	if !eval[bool](t, a, `window.__gofastr.liveStatus.syncFailing && document.querySelector('#waiting[data-cui-live-stale] .count')?.textContent === '2' && window.__gofastr.getSignal('s.three') === 'old'`) {
+		t.Fatal("the unanswered region and value should still be stale with their original content")
+	}
+	f.mu.Lock()
+	f.status = nil
+	f.vals["doc/3"] = &fakeVal{rev: 2, obj: map[string]any{"title": "back"}}
+	f.mu.Unlock()
+	until(t, a, `!window.__gofastr.liveStatus.stale && document.querySelector('#waiting .count').textContent === '1' && window.__gofastr.getSignal('s.three') === 'back'`)
+}
+
 // Regions that show one name and params go in a sync once, as the server
 // refuses a sync listing one twice, and its answer reaches each of them;
 // when they show different content the entry names no tag, so the answer

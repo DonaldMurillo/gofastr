@@ -3,6 +3,9 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
 func TestBackToTopExtraAttrsOnRoot(t *testing.T) {
@@ -22,5 +25,51 @@ func TestBackToTopDefaultsToBottomRight(t *testing.T) {
 	out := string(BackToTop(BackToTopConfig{}))
 	if !strings.Contains(out, "fui-back-to-top--br") {
 		t.Fatalf("zero Position must anchor bottom-right:\n%s", out)
+	}
+}
+
+func TestBackToTopCSSCoarseTouchAndHoverGuard(t *testing.T) {
+	css := backToTopCSS(style.Theme{})
+	for _, want := range []string{
+		"@media (hover: hover)",
+		"@media (pointer: coarse)",
+		"min-width: var(--spacing-touch-target, 44px);",
+		"min-height: var(--spacing-touch-target, 44px);",
+		"var(--ui-sticky-top, var(--fui-safe-block-start, 0px))",
+		"@media (scripting: none)",
+		"var(--ui-back-to-top-bg,",
+		"var(--ui-back-to-top-fg,",
+		"var(--ui-back-to-top-radius,",
+		"var(--ui-back-to-top-offset,",
+		".fui-back-to-top--bc",
+		".fui-back-to-top--labelled",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("backToTopCSS missing %q", want)
+		}
+	}
+}
+
+func TestBackToTopBottomCenterShowLabelAndCustomIcon(t *testing.T) {
+	customSVG := render.Raw(`<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4l6 8h-4v8h-4v-8H6z"/></svg>`)
+	out := string(BackToTop(BackToTopConfig{
+		Position:  BackToTopBottomCenter,
+		ShowLabel: true,
+		Label:     "Top",
+		Icon:      customSVG,
+	}))
+	for _, want := range []string{
+		"fui-back-to-top--bc",
+		"fui-back-to-top--labelled",
+		`class="fui-back-to-top__label"`,
+		">Top<",
+		`d="M12 4l6 8h-4v8h-4v-8H6z"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("BackToTop missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "fui-visually-hidden") {
+		t.Errorf("ShowLabel=true should not visually hide label:\n%s", out)
 	}
 }

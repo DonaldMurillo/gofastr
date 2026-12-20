@@ -416,7 +416,8 @@ func splitLinkAttrs(extra html.Attrs) (action, plain html.Attrs) {
 		}
 		switch {
 		case lk == "data-cui-push-state", lk == "data-cui-prefetch",
-			lk == "data-cui-open", lk == "data-cui-deeplink",
+			lk == "data-cui-open", lk == "data-cui-ctx",
+			lk == "data-cui-popover-anchor", lk == "data-cui-deeplink",
 			lk == "data-cui-intercept-page", lk == "data-cui-intercept-swap",
 			lk == "data-cui-intercept-panel", lk == "data-cui-nav":
 			action[lk] = v
@@ -1223,7 +1224,7 @@ type SkipLinkConfig struct {
 
 // SkipLink renders a WCAG 2.4.1 skip-navigation link.
 func SkipLink(cfg SkipLinkConfig) render.HTML {
-	target := cfg.Target
+	target := strings.TrimPrefix(cfg.Target, "#")
 	if target == "" {
 		target = "main-content"
 	}
@@ -1237,7 +1238,7 @@ func SkipLink(cfg SkipLinkConfig) render.HTML {
 	}
 	return skipLinkStyle.WrapHTML(
 		html.Link(html.LinkConfig{
-			Href:       "#" + target,
+			Href:       "#" + fragmentEscape(target),
 			Text:       text,
 			Class:      cls,
 			ID:         cfg.ID,
