@@ -467,30 +467,7 @@ func checkReadScopeCarbonEdgeCases(t *testing.T, db *sql.DB) {
 
 func checkReadScopeAstraEdgeCases(t *testing.T, db *sql.DB) {
 	t.Helper()
-	inc := schema.Field{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement}
-	parent := entity.Define("parents", entity.EntityConfig{
-		Fields: []schema.Field{inc},
-	}.WithTimestamps(false))
-	child := entity.Define("children", entity.EntityConfig{
-		Fields: []schema.Field{
-			{Name: "id", Type: schema.String},
-			{Name: "parent_id", Type: schema.Relation, To: "parents"},
-			{Name: "payload", Type: schema.JSON},
-			{Name: "day", Type: schema.Date},
-		},
-		Exposure: &entity.ExposureConfig{
-			Public:    true,
-			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "parent_id", Op: "neq", Value: "01"}}},
-		},
-	}.WithTimestamps(false))
-	ch := NewCrudHandler(child, db)
-	ch.Registry = stubRegistry{byName: map[string]*entity.Entity{"parents": parent, "children": child}}
-	if ch.readScopeAllowsRecord(map[string]any{"parent_id": int64(1)}) {
-		t.Fatal("integer Relation FK neq 01 must withhold row 1")
-	}
-	if !ch.readScopeAllowsRecord(map[string]any{"parent_id": int64(2)}) {
-		t.Fatal("integer Relation FK neq 01 must admit row 2")
-	}
+	checkReadScopeRelationSQLAndEvents(t, db)
 	jsonEnt := entity.Define("json_items", entity.EntityConfig{
 		Fields: []schema.Field{{Name: "payload", Type: schema.JSON}},
 		Exposure: &entity.ExposureConfig{
@@ -512,6 +489,74 @@ func checkReadScopeAstraEdgeCases(t *testing.T, db *sql.DB) {
 	}.WithTimestamps(false))
 	if !NewCrudHandler(dateEq, db).readScopeAllowsRecord(map[string]any{"day": midnight}) {
 		t.Fatal("schema.Date time.Time must preserve local calendar date")
+	}
+}
+
+func checkReadScopeRelationSQLAndEvents(t *testing.T, db *sql.DB) {
+	t.Helper()
+	newChild := makeRelationReadScopeFactory(db)
+	ch, reg := newChild(entity.RowPredicate{Field: "parent_id", Op: "neq", Value: "01"})
+	if ch.readScopeAllowsRecord(map[string]any{"parent_id": int64(1)}) {
+		t.Fatal("integer Relation FK neq 01 must withhold row 1")
+	}
+	if !ch.readScopeAllowsRecord(map[string]any{"parent_id": int64(2)}) {
+		t.Fatal("integer Relation FK neq 01 must admit row 2")
+	}
+	if _, args := renderReadScope(readScopeFilters(context.Background(), ch.Entity, reg), "", 1); len(args) != 1 || args[0] != int64(1) {
+		t.Fatalf("integer Relation FK SQL predicate args = %#v, want [int64(1)]", args)
+	}
+	checkMalformedIntRelationPreds(t, newChild)
+	strCh, strReg := newChild(entity.RowPredicate{Field: "tag_id", Op: "eq", Value: "alpha"})
+	if clause, args := renderReadScope(readScopeFilters(context.Background(), strCh.Entity, strReg), "", 1); strings.Contains(clause, "1 = 0") || len(args) != 1 || args[0] != "alpha" {
+		t.Fatalf("string Relation SQL predicate = (%q, %#v), want eq alpha", clause, args)
+	}
+	if !strCh.readScopeAllowsRecord(map[string]any{"tag_id": "alpha"}) {
+		t.Fatal("string Relation _events predicate eq alpha must admit alpha")
+	}
+}
+
+func makeRelationReadScopeFactory(db *sql.DB) func(entity.RowPredicate) (*CrudHandler, stubRegistry) {
+	inc := schema.Field{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement}
+	parent := entity.Define("parents", entity.EntityConfig{
+		Fields: []schema.Field{inc},
+	}.WithTimestamps(false))
+	tag := entity.Define("tags", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "id", Type: schema.String}},
+	}.WithTimestamps(false))
+	childFields := []schema.Field{
+		{Name: "id", Type: schema.String},
+		{Name: "parent_id", Type: schema.Relation, To: "parents"},
+		{Name: "tag_id", Type: schema.Relation, To: "tags"},
+	}
+	return func(p entity.RowPredicate) (*CrudHandler, stubRegistry) {
+		c := entity.Define("children", entity.EntityConfig{
+			Fields: childFields,
+			Exposure: &entity.ExposureConfig{
+				Public:    true,
+				ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{p}},
+			},
+		}.WithTimestamps(false))
+		reg := stubRegistry{byName: map[string]*entity.Entity{"parents": parent, "tags": tag, "children": c}}
+		ch := NewCrudHandler(c, db)
+		ch.Registry = reg
+		return ch, reg
+	}
+}
+
+func checkMalformedIntRelationPreds(t *testing.T, newChild func(entity.RowPredicate) (*CrudHandler, stubRegistry)) {
+	t.Helper()
+	for _, badPred := range []entity.RowPredicate{
+		{Field: "parent_id", Op: "neq", Value: "not-an-int"},
+		{Field: "parent_id", Op: "not_in", Values: []string{"1", "not-an-int"}},
+	} {
+		bch, breg := newChild(badPred)
+		clause, args := renderReadScope(readScopeFilters(context.Background(), bch.Entity, breg), "", 1)
+		if !strings.Contains(clause, "1 = 0") || len(args) != 0 {
+			t.Fatalf("malformed integer Relation SQL predicate %+v = (%q, %v), want fail-closed", badPred, clause, args)
+		}
+		if bch.readScopeAllowsRecord(map[string]any{"parent_id": int64(1)}) {
+			t.Fatalf("malformed integer Relation _events predicate %+v failed open", badPred)
+		}
 	}
 }
 

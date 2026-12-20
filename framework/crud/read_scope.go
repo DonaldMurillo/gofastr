@@ -35,13 +35,17 @@ func entityReadScope(ent *entity.Entity) *entity.ReadScopeConfig {
 }
 
 // readScopeFilters is nil when the caller is unrestricted.
-func readScopeFilters(ctx context.Context, ent *entity.Entity) []filter.ParsedFilter {
+func readScopeFilters(ctx context.Context, ent *entity.Entity, reg ...entity.Registry) []filter.ParsedFilter {
 	rs := entityReadScope(ent)
 	if rs == nil || len(rs.Filter) == 0 || readScopeUnrestricted(ctx, ent) {
 		return nil
 	}
+	var registry entity.Registry
+	if len(reg) > 0 {
+		registry = reg[0]
+	}
 	types := map[string]schema.FieldType{}
-	for _, f := range ent.GetFields() {
+	for _, f := range entity.ValueFields(registry, ent) {
 		types[f.Name] = f.Type
 	}
 	var out []filter.ParsedFilter
@@ -175,12 +179,12 @@ func applyReadScopeWhere(addWhere func(sql string, args ...any), preds []filter.
 // caller into a SELECT on the entity's own table. It adds nothing when the
 // entity declares none or the caller is unrestricted. Writes do not take it.
 func (ch *CrudHandler) ApplyReadScope(qb *query.QueryBuilder, r *http.Request) {
-	applyReadScopeWhere(func(sql string, args ...any) { qb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity))
+	applyReadScopeWhere(func(sql string, args ...any) { qb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity, ch.Registry))
 }
 
 // ApplyReadScopeCount mirrors ApplyReadScope for count queries.
 func (ch *CrudHandler) ApplyReadScopeCount(cb *query.CountBuilder, r *http.Request) {
-	applyReadScopeWhere(func(sql string, args ...any) { cb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity))
+	applyReadScopeWhere(func(sql string, args ...any) { cb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity, ch.Registry))
 }
 
 // readScopeAllowsRecord evaluates the read scope against an _events record.
