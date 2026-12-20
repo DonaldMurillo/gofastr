@@ -1028,7 +1028,17 @@ func formCSS(_ style.Theme) string {
 }
 
 func notificationCSS(t style.Theme) string {
-	return `[data-cui-comp="ui-notification"] {
+	return `[data-cui-comp="ui-notification"] .fui-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[data-cui-comp="ui-notification"] {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: start;
@@ -2011,9 +2021,9 @@ func backToTopCSS(_ style.Theme) string {
    --ui-back-to-top-hover-translate / -active-translate over the shared
    --ui-press-* knobs. The show/hide slide is transform, so the press
    motion's translate composes with it. */
-@media (hover: hover), (pointer: none) {
+@media (hover: hover) {
   [data-cui-comp="ui-back-to-top"]:hover {
-    background: color-mix(in oklab, var(--color-primary) 85%, var(--color-text));
+    background: var(--ui-back-to-top-hover-bg, color-mix(in oklab, var(--ui-back-to-top-bg, var(--color-primary)) 85%, currentColor));
     box-shadow: var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))));
     translate: var(--ui-back-to-top-hover-translate, var(--ui-press-hover-translate, none));
   }
@@ -2110,7 +2120,7 @@ func backToTopCSS(_ style.Theme) string {
   color: var(--color-text-muted, #52525B);
   box-shadow: none;
 }
-@media (hover: hover), (pointer: none) {
+@media (hover: hover) {
   .fui-back-to-top--secondary:hover {
     background: var(--color-surface-soft, #F4F4F5);
     border-color: var(--color-border-strong, #D4D4D8);

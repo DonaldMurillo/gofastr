@@ -1892,11 +1892,11 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// 4122 measured + 2 (2026-12-16): widget-scoped click/submit listeners use
 		// prototype-safe NS._isF and NS._E so controls named tagName/closest cannot
 		// bypass form identity or submission interception.
-		// 4215 measured + 2 (2026-12-19): modal dismiss blurs WebKit's tabindex="-1"
-		// landmark focus restore on pointer/drag/navigation close and skips detached
-		// triggers (TestDialogBackdropClickDoesNotFocusLandmark); not carvable
-		// because dismiss runs synchronously inside the modal close path.
-		"widgets": 4217,
+		// 4240 measured + 2 (2026-12-20): modal dismiss blurs WebKit's tabindex="-1"
+		// landmark focus restore on pointer/drag close while preserving shortcut
+		// focus, underlying stacked dialogs, and SPA swap targets
+		// (TestDialogBackdropClickDoesNotFocusLandmark, TestStackedDialogsCloseOneAtATime).
+		"widgets": 4242,
 		// intercept 3104 measured (2026-10-07, the drawer's open-as-page
 		// link): a data-cui-intercept-page link in the top pane closes
 		// the stack and hands its target to the router over the top
@@ -2352,9 +2352,10 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// +110: the kernel's fed-slot scan (_fedScan, TestFedSignalIsUntrustedOnEverySeedPath);
 	// measured 22743 (+8 clearance).
 	// +1018 on 2026-12-19 (#1118, merged with _fedScan): measured 23761 (+8 clearance).
-	// +92 on 2026-12-19: modal dismiss pointer/drag/navigation blur guard in
-	// widgets.js (TestDialogBackdropClickDoesNotFocusLandmark); measured 23853 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 92
+	// +117 on 2026-12-20: modal dismiss focus-restore guard in widgets.js
+	// (TestDialogBackdropClickDoesNotFocusLandmark, TestStackedDialogsCloseOneAtATime);
+	// measured 23870 (+16 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 117
 
 	core, err := RuntimeJS()
 	if err != nil {

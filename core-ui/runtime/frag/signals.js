@@ -176,7 +176,7 @@
         // role=tab buttons, CSS keys the visual highlight off
         // data-active, but assistive tech reads aria-selected.
         if (attr === 'data-active') {
-          node.querySelectorAll('[role="tab"][data-cui-tab-index]').forEach((b) => {
+          node.querySelectorAll('[role="tab"]').forEach((b) => {
             b.setAttribute('aria-selected', String(b.getAttribute('data-cui-tab-index') === v));
           });
         }

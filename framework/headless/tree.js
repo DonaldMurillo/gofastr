@@ -5,115 +5,100 @@
   if (NS.loadedModules && Object.prototype.hasOwnProperty.call(NS.loadedModules, N)) return;
   (NS.loadedModules ||= {})[N] = true;
 
-  const TI = '[role="treeitem"]', TG = '[data-hui-tree-toggle]', TR = '[data-hui-tree]',
-    AE = 'aria-expanded', TX = 'tabindex', GR = ':scope>[role="group"]',
-    ga = (e, a) => e.getAttribute(a), sa = (e, a, v) => e.setAttribute(a, v),
+  const T = '[role="treeitem"]', T0 = T + '[tabindex="0"]', G = '[data-hui-tree-toggle]',
+    R = '[data-hui-tree]', A = 'aria-expanded', X = 'tabindex', S = ':scope>', GR = S + '[role="group"]',
+    DW = S + 'div', ga = (e, a) => e.getAttribute(a), sa = (e, a, v) => e.setAttribute(a, v),
     qs = (e, s) => e.querySelector(s), qsa = (e, s) => e.querySelectorAll(s),
-    cl = (e, s) => e?.closest?.(s), st = new Map();
+    cl = (e, s) => e?.closest?.(s), on = (e, f) => D.addEventListener(e, f), st = new Map(),
+    rov = (tr, it) => { qsa(tr, T0).forEach((n) => sa(n, X, '-1')); sa(it, X, '0'); },
+    foc = (tr, it) => { rov(tr, it); it.focus(); },
+    setOpen = (it, o, g = qs(it, GR)) => { sa(it, A, String(o)); g?.toggleAttribute('hidden', !o); };
 
-  const rov = (tr, it) => {
-    qsa(tr, TI + '[tabindex="0"]').forEach((n) => sa(n, TX, '-1'));
-    sa(it, TX, '0');
-  };
-  const foc = (tr, it) => { rov(tr, it); it.focus(); };
-  const setOpen = (it, open, g = qs(it, GR)) => {
-    sa(it, AE, open ? 'true' : 'false');
-    g?.toggleAttribute('hidden', !open);
-  };
-
-  D.addEventListener('click', (e) => {
-    const it = cl(e.target, TI);
+  on('click', (e) => {
+    const t = e.target, it = cl(t, T), tr = cl(it, R);
     if (!it) return;
-    const tr = cl(it, TR);
-    if (cl(e.target, TG)) {
-      const cur = ga(it, AE);
-      if (cur === null) return;
-      const open = cur !== 'true';
-      setOpen(it, open);
-      if (tr?.id && it.id) st.set(tr.id + '\0' + it.id, open);
+    if (cl(t, G)) {
+      const cur = ga(it, A);
+      if (!cur) return;
+      const o = cur !== 'true';
+      setOpen(it, o);
+      tr?.id && it.id && st.set(tr.id + '\0' + it.id, o);
       tr ? foc(tr, it) : it.focus();
       return;
     }
-    if (!tr) return;
+    const r = tr && qs(it, DW);
+    if (!tr || r && !r.contains(t)) return;
     rov(tr, it);
-    if (!cl(e.target, 'a,button,input,select,textarea')) {
-      const tg = ga(it, AE) !== null && qs(it, TG);
+    if (!cl(t, 'a,button,input,select,textarea')) {
+      const tg = ga(it, A) && qs(it, G);
       tg ? tg.click() : it.focus();
     }
   });
 
-  const rowsOf = (tr) => [...qsa(tr, TI)].filter((n) => {
+  const rowsOf = (tr) => [...qsa(tr, T)].filter((n) => {
     const h = cl(n.parentElement, '[hidden]');
     return !h || !tr.contains(h);
   });
 
-  const lbl = (el) => {
+  const lbl = (e) => {
     let s = '';
-    for (const n of el.childNodes) {
-      s += n.nodeType === 3 ? n.nodeValue : n.nodeType === 1 && ga(n, 'aria-hidden') !== 'true' ? lbl(n) : '';
+    for (const n of e.childNodes) {
+      s += n.nodeType - 3 ? n.nodeType - 1 || ga(n, 'aria-hidden') === 'true' ? '' : lbl(n) : n.nodeValue;
     }
     return s.trim().toLowerCase();
   };
 
   let buf = '', at = 0;
-  D.addEventListener('keydown', (e) => {
-    const it = cl(e.target, TI), tr = cl(it, TR);
+  on('keydown', (e) => {
+    const it = cl(e.target, T), tr = cl(it, R);
     if (!tr) return;
     const rows = rowsOf(tr), idx = rows.indexOf(it);
     if (idx < 0) return;
-    const exp = ga(it, AE), leaf = exp === null, k = e.key;
-    const flip = (v) => { const tg = qs(it, TG); tg ? tg.click() : sa(it, AE, v); };
-    const to = { ArrowDown: idx + 1, ArrowUp: idx - 1, Home: 0, End: rows.length - 1 }[k];
-    if (to !== undefined) { e.preventDefault(); return foc(tr, rows[Math.max(0, Math.min(rows.length - 1, to))]); }
+    const exp = ga(it, A), k = e.key,
+      go = (n) => n && (e.preventDefault(), foc(tr, n)),
+      flip = (v) => { e.preventDefault(); const g = qs(it, G); g ? g.click() : sa(it, A, v); },
+      to = { ArrowDown: idx + 1, ArrowUp: idx - 1, Home: 0, End: rows.length - 1 }[k];
+    if (to !== undefined) return go(rows[Math.max(0, Math.min(rows.length - 1, to))]);
     if (k === 'ArrowRight' || k === 'ArrowLeft') {
       if ((k === 'ArrowRight') !== (getComputedStyle(it).direction === 'rtl')) {
-        if (leaf) return;
-        if (exp === 'false') { e.preventDefault(); return flip('true'); }
-        const c = qs(it, GR + '>' + TI);
-        if (c) { e.preventDefault(); foc(tr, c); }
+        if (exp) exp === 'false' ? flip('true') : go(qs(it, GR + '>' + T));
       } else {
-        if (!leaf && exp === 'true') { e.preventDefault(); return flip('false'); }
-        const p = cl(it.parentElement, TI);
-        if (p) { e.preventDefault(); foc(tr, p); }
+        exp === 'true' ? flip('false') : go(cl(it.parentElement, T));
       }
       return;
     }
     if (k === 'Enter' || k === ' ') {
       e.preventDefault();
-      const rl = qs(it, ':scope>div>a[href],:scope>a[href]');
+      const rl = qs(it, DW + '>a[href],' + S + 'a[href]');
       if (k === 'Enter' && rl) return rl.click();
-      if (!leaf) return flip(exp === 'true' ? 'false' : 'true');
-      qs(it, 'a,button')?.click();
-      return;
+      return exp ? flip(exp === 'true' ? 'false' : 'true') : qs(it, 'a,button')?.click();
     }
     if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const now = Date.now();
-      if (now - at > 800) buf = '';
+      const now = Date.now(), lo = k.toLowerCase();
+      buf = now - at > 800 ? lo : buf + lo;
       at = now;
-      buf += k.toLowerCase();
-      const q = [...buf].every((c) => c === buf[0]) ? buf[0] : buf;
+      const q = /^(.)\1+$/.test(buf) ? buf[0] : buf;
       for (let i = 1; i <= rows.length; i++) {
         const c = rows[(idx + i) % rows.length];
-        if (lbl(c).startsWith(q)) { e.preventDefault(); foc(tr, c); return; }
+        if (lbl(c).startsWith(q)) return go(c);
       }
     }
   });
 
   const rest = (tr) => {
     if (!tr.id) return;
-    for (const it of qsa(tr, TI + '[id][' + AE + ']')) {
-      const open = st.get(tr.id + '\0' + it.id);
-      if (open === undefined || (!open && qs(it, '[aria-selected="true"]'))) continue;
-      const g = qs(it, GR);
-      if (open && g && ga(g, 'data-cui-signal') !== null && !g.children.length) continue;
-      setOpen(it, open, g);
+    for (const it of qsa(tr, T + '[id][' + A + ']')) {
+      const o = st.get(tr.id + '\0' + it.id), g = qs(it, GR);
+      if (o == null || !o && qs(it, '[aria-selected="true"]') || o && g && ga(g, 'data-cui-signal') != null && !g.children.length) continue;
+      setOpen(it, o, g);
     }
+    const r = rowsOf(tr);
+    if (r[0] && !r.includes(qs(tr, T0))) rov(tr, r[0]);
   };
 
-  const scan = (r) => {
-    const sc = r?.querySelectorAll ? r : D;
-    if (sc.matches?.(TR)) rest(sc);
-    qsa(sc, TR).forEach(rest);
+  (NS._moduleScanners ||= {})[N] = (r) => {
+    const s = r?.querySelectorAll ? r : D;
+    s.matches?.(R) && rest(s);
+    qsa(s, R).forEach(rest);
   };
-  (NS._moduleScanners ||= {})[N] = scan;
 })();

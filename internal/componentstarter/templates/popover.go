@@ -20,10 +20,8 @@ func Popover(name, title string, body component.Component) *widget.Builder {
 		LabelledBy(titleID).
 		Slot("body", app.NewContextComponent(func(ctx context.Context) render.HTML {
 			var bodyHTML render.HTML
-			if cc, ok := body.(component.ContextComponent); ok {
-				bodyHTML = cc.RenderCtx(ctx)
-			} else if body != nil {
-				bodyHTML = body.Render()
+			if body != nil {
+				bodyHTML, _ = component.SafeRenderCtx(ctx, body)
 			}
 			return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 				ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter, Justify: ui.JustifyBetween, NoWrap: true},

@@ -160,7 +160,7 @@ func demoPopoverSlot(ctx context.Context) render.HTML {
 				ui.StatusBadge(ui.StatusBadgeConfig{Label: "Healthy", Variant: ui.StatusSuccess, Dot: true}),
 				ui.Muted(render.Text("us-east-1 · 2m ago · 0 errors")),
 			),
-			ui.Muted(render.Text("Triggers can carry data-cui-ctx so one mounted popover renders different server-side content per button.")),
+			ui.Muted(render.Text("Canary rollout passed automated checks across all three availability zones.")),
 			demoOverlayActions(ctx, "Close", "Acknowledge",
 				interactive.Toast{Variant: "success", Title: "Release acknowledged", Body: "v1.4.0 marked healthy in us-east-1."}),
 		)
@@ -176,7 +176,7 @@ func demoPopoverSlot(ctx context.Context) render.HTML {
 			ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 				row(html.Kbd(html.TextConfig{}, render.Text("Esc")), "Close popover"),
 				row(html.Kbd(html.TextConfig{}, render.Text("Tab")), "Move focus inside"),
-				row(html.Kbd(html.TextConfig{}, render.Text("Outside")), "Dismiss without dim"),
+				row(html.Span(html.TextConfig{}, render.Text("Click outside")), "Close popover"),
 			),
 			ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyEnd},
 				ui.Button(ui.ButtonConfig{
@@ -212,7 +212,7 @@ func demoPopoverSlot(ctx context.Context) render.HTML {
 	default:
 		return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 			demoOverlayHeader(ctx, "site-demo-popover-heading", demoPopoverTitle.Text(ctx)),
-			ui.Muted(render.Text("Popovers stay open so readers can click buttons, copy text, or follow links inside.")),
+			ui.Muted(render.Text("Anyone with this link can view the documentation.")),
 			ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true},
 				ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, Gap: ui.GapSM},
 					html.Code(html.TextConfig{ID: "demo-popover-url"}, render.Text("https://example.com/docs")),

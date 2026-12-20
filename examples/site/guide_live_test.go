@@ -1294,7 +1294,7 @@ func TestE2E_NavigationGuides(t *testing.T) {
 		waitModule(`!!window.__gofastr?.loadedModules?.['headless-tree']`),
 		// Expand assets by clicking its branch label, then expand docs via keyboard and select overview.md:
 		// screens, assets, and docs must all stay open after the SPA swap.
-		chromedp.Click(chromedp.CSS(`#guide-tree-assets > div`)),
+		chromedp.Click(chromedp.CSS(`#guide-tree-assets > .fui-tree__row`)),
 		waitFor(`document.getElementById('guide-tree-assets')?.getAttribute('aria-expanded') === 'true'`),
 		chromedp.Focus(chromedp.CSS(`#guide-tree-routes [role="treeitem"][tabindex="0"]`)),
 		chromedp.KeyEvent("d"),
@@ -1360,6 +1360,10 @@ func TestE2E_MenusAndDialogsGuides(t *testing.T) {
 		waitFor(`!!document.activeElement?.closest?.('#example details.fui-menu [role="menuitem"], #example details.fui-menu [role="menuitemcheckbox"], #example details.fui-menu [role="menuitemradio"]')`),
 		chromedp.KeyEvent(kb.Escape),
 		waitFor(`document.querySelector('#example details.fui-menu')?.open === false && document.activeElement === document.querySelector('#example details.fui-menu > summary')`),
+		chromedp.Click(chromedp.CSS(`#example details.fui-menu > summary`)),
+		waitFor(`document.querySelector('#example details.fui-menu')?.open === true`),
+		chromedp.Click(chromedp.CSS(`#example a[href="/components/menu?guide-archived=1"]`)),
+		waitFor(`document.querySelector('#example [role="menuitemcheckbox"]')?.getAttribute('aria-checked') === 'true' && document.querySelector('#example')?.textContent?.includes('Archived: shown')`),
 	)
 	run("dropdown",
 		chromedp.Navigate(base+"/components/dropdown"), pageReady(),
@@ -1381,11 +1385,15 @@ func TestE2E_MenusAndDialogsGuides(t *testing.T) {
 	run("popover",
 		chromedp.Navigate(base+"/components/popover"), pageReady(),
 		chromedp.Click(chromedp.ID("guide-pop-share")),
-		waitFor(`document.querySelector('[data-cui-widget="site-demo-popover"]')?.matches(':popover-open') && document.getElementById('site-demo-popover-heading')?.textContent === 'Quick share'`),
+		waitFor(`(() => { const p = document.querySelector('[data-cui-widget="site-demo-popover"]'); const r = p?.getBoundingClientRect(); return !!p?.matches(':popover-open') && !!r && r.width > 120 && r.height > 60 && document.getElementById('site-demo-popover-heading')?.textContent === 'Quick share'; })()`),
 		chromedp.Click(chromedp.ID("guide-pop-release")),
 		waitFor(`document.querySelector('[data-cui-widget="site-demo-popover"]')?.matches(':popover-open') && document.getElementById('site-demo-popover-heading')?.textContent === 'Release v1.4.0'`),
+		chromedp.Click(chromedp.ID("guide-pop-shortcuts")),
+		waitFor(`document.querySelector('[data-cui-widget="site-demo-popover"]')?.matches(':popover-open') && document.getElementById('site-demo-popover-heading')?.textContent === 'Keyboard & dismiss'`),
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="site-demo-popover"] button[data-cui-action="close"]`)),
+		waitFor(`!document.querySelector('[data-cui-widget="site-demo-popover"]')?.matches(':popover-open')`),
 		chromedp.Click(chromedp.ID("guide-pop-left")),
-		waitFor(`document.querySelector('[data-cui-widget="site-demo-popover"]')?.matches(':popover-open') && document.getElementById('site-demo-popover-heading')?.textContent === 'Anchored: Left'`),
+		waitFor(`(() => { const p = document.querySelector('[data-cui-widget="site-demo-popover"]'); return !!p?.matches(':popover-open') && !!p.getAttribute('data-cui-popover-side') && document.getElementById('site-demo-popover-heading')?.textContent === 'Anchored: Left'; })()`),
 		chromedp.KeyEvent(kb.Escape),
 		waitFor(`!document.querySelector('[data-cui-widget="site-demo-popover"]')?.matches(':popover-open')`),
 	)

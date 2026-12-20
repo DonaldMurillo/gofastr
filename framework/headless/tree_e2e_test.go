@@ -190,6 +190,39 @@ func TestE2E_TreeToggleClickAndRovingTabindex(t *testing.T) {
 	if collapsed != "false" {
 		t.Fatalf("clicking a branch label should toggle aria-expanded to false, got %q", collapsed)
 	}
+
+	// Clicking the group/gutter outside the branch's own row must NOT collapse it,
+	// and restoring a collapsed branch via the module scanner must keep tabindex="0"
+	// on a visible row.
+	var afterGutter, restoredTab0 string
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#one > div > button[data-hui-tree-toggle]`)),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#one > [role="group"]').click()`),
+		chromedptest.EvalInto(`document.getElementById('one').getAttribute('aria-expanded')`, &afterGutter),
+		// Focus child (tabindex="0"), collapse branch via toggle, then re-render expanded
+		// markup with child holding tabindex="0" and run scanner to verify restoration
+		// moves tabindex="0" back onto a visible row.
+		chromedp.Click(chromedp.CSS(`#one-a > div > span`)),
+		chromedp.Click(chromedp.CSS(`#one > div > button[data-hui-tree-toggle]`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const br = document.getElementById('one');
+			const child = document.getElementById('one-a');
+			br.setAttribute('aria-expanded', 'true');
+			br.querySelector(':scope > [role="group"]').removeAttribute('hidden');
+			br.setAttribute('tabindex', '-1');
+			child.setAttribute('tabindex', '0');
+			window.__gofastr._moduleScanners['headless-tree'](document.getElementById('ct'));
+		})()`),
+		chromedptest.EvalInto(`document.querySelector('#ct [role="treeitem"][tabindex="0"]')?.id || ''`, &restoredTab0),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if afterGutter != "true" {
+		t.Fatalf("clicking the child group gutter collapsed the parent branch: aria-expanded=%q", afterGutter)
+	}
+	if restoredTab0 != "one" {
+		t.Fatalf("restoring collapsed branch left tabindex=0 on %q (hidden), want visible row \"one\"", restoredTab0)
+	}
 }
 
 // TestE2E_TreeLazyLoadFiresTheRpc proves the lazy contract end to end:

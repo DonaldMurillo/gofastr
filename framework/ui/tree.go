@@ -109,7 +109,7 @@ func treeCSS(_ style.Theme) string {
 }
 @media (pointer: coarse) {
   [data-cui-comp="ui-tree"] .fui-tree__row {
-    min-block-size: var(--ui-tree-row-height, var(--spacing-touch-target, 44px));
+    min-block-size: max(var(--ui-tree-row-height, 0px), var(--spacing-touch-target, 44px));
   }
 }
 /* Focus ring only on keyboard focus — the roving tabindex means one item

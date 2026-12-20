@@ -105,7 +105,7 @@ var navigationGuides = map[string]componentGuide{
 	"sidebar": {
 		Use:     "Provide primary multi-section navigation for an app or documentation shell, adapting into a slide-over drawer below md (or lg with DrawerBreakpoint).",
 		Notes:   "Sidebar returns a component.Component (call .Render() or mount in a layout slot); pass the same SidebarConfig to MountSidebar so the drawer matches the inline rail. Variant defaults to SidebarPersistent; SidebarCollapsible persists state in localStorage under CollapseStorageKey unless Collapse is SidebarCollapseExpanded or SidebarCollapseCollapsed. Set CurrentPath, Active, or MatchPath for active-link highlighting, Open on parent items to expand groups initially, and SuppressDrawerTrigger when relocating the hamburger with SidebarDrawerTrigger.",
-		Symbols: []string{"Sidebar", "SidebarConfig", "SidebarItem", "SidebarVariant", "SidebarCollapse"},
+		Symbols: []string{"Sidebar", "SidebarConfig", "SidebarItem", "SidebarVariant", "SidebarCollapse", "MountSidebar"},
 		Related: []string{"sidebardrawertrigger", "sidebarbrand", "section-menu"},
 		Examples: []componentExample{
 			{
@@ -128,7 +128,7 @@ var navigationGuides = map[string]componentGuide{
 	"sidebardrawertrigger": {
 		Use:     "Place a sidebar's drawer toggle in a separate top header bar while setting SuppressDrawerTrigger: true on the Sidebar itself.",
 		Notes:   "Pass the same SidebarConfig (especially DrawerName, Variant, Compact, and DrawerBreakpoint) to Sidebar, SidebarDrawerTrigger, and MountSidebar. The trigger hides at or above md (48rem), or lg (64rem) when DrawerBreakpoint is StackBelowLG; Variant SidebarOffCanvas keeps it visible at all widths. Set Compact to show a labelled pill using NavLabel instead of an icon-only hamburger.",
-		Symbols: []string{"SidebarDrawerTrigger", "SidebarConfig", "SidebarVariant"},
+		Symbols: []string{"SidebarDrawerTrigger", "SidebarConfig", "SidebarVariant", "MountSidebar"},
 		Related: []string{"sidebar", "sidebarbrand", "drawer"},
 		Examples: []componentExample{
 			{
@@ -216,15 +216,15 @@ var navigationGuides = map[string]componentGuide{
 		},
 	},
 	"steprail": {
-		Use:     "Sticky numbered side-rail jump list for a long single-page tutorial, setup checklist, or onboarding guide (like /get-started). Pair it beside numbered sections so readers see which step is active and can jump directly to any #anchor section. Use ProgressSteps for multi-step form progression or TOC for auto-extracted doc headings.",
+		Use:     "Show a sticky numbered jump list beside a single-page tutorial or setup guide. Use ProgressSteps for multi-step forms or TableOfContents for nested document headings.",
 		Notes:   "Requires at least one StepRailItem; ActiveIndex selects the initial highlighted step (0-based, or -1 for none) and panics if out of range. Set ObserveSelector (and optional TargetSelector, default .fui-section[id]) to arm headless-rail so clicking any rail entry or scrolling through sections updates the active step live. Each Anchor becomes href=\"#<Anchor>\" with fragment-unsafe characters percent-encoded. Meta and MetaHref append a supplemental text or link line below the list. Renders as a sticky complementary aside that drops stickiness automatically inside containers <= 720px.",
 		Symbols: []string{"StepRail", "StepRailConfig", "StepRailItem"},
 		Related: []string{"anchoredrail", "toc", "progresssteps", "stepwizard"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
-				Title:       "Interactive 4-step deployment guide with live active-step tracking",
-				Description: "Tap any step in the rail to jump to that section and move the active highlight immediately; ObserveSelector also updates the active step as you scroll.",
+				Title:       "4-step deployment guide with active-step tracking",
+				Description: "Click any step in the rail to jump to that section and move the active highlight, or scroll the guide to update it live.",
 				RenderCtx:   exampleStepRailLinked,
 				Source:      []string{"exampleStepRailLinked"},
 			},
@@ -232,14 +232,14 @@ var navigationGuides = map[string]componentGuide{
 	},
 	"backtotop": {
 		Use:     "Show a floating jump-to-top link once the page scrolls past a threshold.",
-		Notes:   "Renders a plain <a> with href=\"#top\" (or href=\"#<ScrollTarget>\") so it still jumps without JavaScript. Configure placement via Position (BackToTopBottomRight, BackToTopBottomLeft, BackToTopBottomCenter, BackToTopTopRight, BackToTopTopLeft), style via Variant (Primary, Secondary, Ghost) and Size (SM, MD, LG), pill mode via ShowLabel, custom Icon/SVG via Icon, edge spacing via Offset, or override --ui-back-to-top-* tokens from your own Class.",
-		Symbols: []string{"BackToTop", "BackToTopConfig", "BackToTopPosition", "BackToTopVariant"},
+		Notes:   "Renders a plain <a> with href=\"#top\" (or href=\"#<ScrollTarget>\") so it still jumps without JavaScript. Configure placement via Position (BackToTopBottomRight, BackToTopBottomLeft, BackToTopBottomCenter, BackToTopTopRight, BackToTopTopLeft), style via Variant (BackToTopPrimary, BackToTopSecondary, BackToTopGhost) and Size (BackToTopSM, BackToTopMD, BackToTopLG), pill mode via ShowLabel, custom icons via Icon (ui.Icon or inline SVG), edge spacing via Offset (BackToTopOffsetNone, BackToTopOffsetSM, BackToTopOffsetMD, BackToTopOffsetLG, BackToTopOffsetXL), or override --ui-back-to-top-* tokens from your own Class.",
+		Symbols: []string{"BackToTop", "BackToTopConfig", "BackToTopPosition", "BackToTopVariant", "BackToTopSize", "BackToTopOffset"},
 		Related: []string{"skiplink", "toc", "anchoredrail"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
 				Title:       "Position, style, label, and icon",
-				Description: "Pick a position, variant, size, pill label, and icon or custom SVG, then scroll past 250px (or click Jump down to test) to see the floating button.",
+				Description: "Pick a position, variant, size, pill label, and icon, then scroll past 250px (or click Jump down to test) to see the floating button.",
 				RenderCtx:   exampleBackToTopConfigured,
 				Source:      []string{"exampleBackToTopConfigured"},
 			},
@@ -262,7 +262,7 @@ var navigationGuides = map[string]componentGuide{
 	},
 	"tree": {
 		Use:     "Display nested folders, files, or categories with keyboard navigation.",
-		Notes:   "Set ID, Label, and at least one TreeItem with a unique ID and Label. Arrows move focus and expand or collapse branches, Home/End jump to the ends, and typing jumps by prefix. Pass ui.Icon or inline SVG to TreeItem.Icon or TreeConfig.ToggleIcon — fixed icon boxes clamp SVG and img size on first paint. Set Compact: true or tune --ui-tree-row-height, --ui-tree-row-padding-x, --ui-tree-row-padding-y, --ui-tree-indent, --ui-tree-gap, --ui-tree-icon-size, and --ui-tree-guide-color. Set LazyPath with LazySignalPrefix to fetch children on first expand.",
+		Notes:   "Set ID, Label, and at least one TreeItem with a unique ID and Label. Arrows move focus and expand or collapse branches, Home/End jump to the ends, and typing jumps by prefix. Pass ui.Icon or inline SVG to TreeItem.Icon or TreeConfig.ToggleIcon; fixed icon boxes clamp SVG and img size on first paint. Set Compact: true or tune --ui-tree-row-height, --ui-tree-row-padding-x, --ui-tree-row-padding-y, --ui-tree-indent, --ui-tree-gap, --ui-tree-icon-size, --ui-tree-toggle-size, and --ui-tree-guide-color. Set LazyPath with LazySignalPrefix to fetch children on first expand.",
 		Symbols: []string{"Tree", "TreeConfig", "TreeItem"},
 		Related: []string{"collapsible", "sidebar", "section-menu"},
 		Examples: []componentExample{
@@ -320,7 +320,7 @@ var navigationGuides = map[string]componentGuide{
 		},
 	},
 	"dropdown": {
-		Use:     "Open an anchored panel holding arbitrary content — filter forms, status summaries, or mixed links and controls — with Escape and outside-click dismissal. Use ui.Menu when every row is a command in a role=\"menu\" list.",
+		Use:     "Open an anchored panel for filter forms, status summaries, or mixed links and controls, with Escape and outside-click dismissal. Use ui.Menu when every row is a command in a role=\"menu\" list.",
 		Notes:   "ui.Dropdown builds on headless.Disclosure (native <details> with Dismiss: true) so it opens without script, submits form fields inside the panel even when closed, and lifts into the top layer with CSS anchor positioning where supported. Set Icon, Count (active badge), Align (DropdownStart or DropdownEnd), or Avatar for an account panel; tune --ui-dropdown-min-width and --ui-dropdown-max-width. For a custom non-<summary> trigger element, core-ui/interactive.Dropdown wires any button and panel with data-cui-dropdown.",
 		Symbols: []string{"Dropdown", "DropdownConfig", "DropdownAlign", "interactive.Dropdown"},
 		Related: []string{"menu", "tooltip", "collapsible", "actionlist"},
@@ -357,7 +357,7 @@ var navigationGuides = map[string]componentGuide{
 		},
 	},
 	"popover": {
-		Use:     "Open an anchored floating card that stays open so readers can click buttons, copy values, or follow links inside — unlike a Tooltip, which is read-only text. No backdrop dim; closes on Escape or an outside click.",
+		Use:     "Open an anchored card that stays open so readers can click buttons, copy values, or follow links inside, without dimming the page. Closes on Escape or an outside click. Use Tooltip for read-only hints.",
 		Notes:   "Build the popover with preset.Popover(name), attach .Hidden(), .LabelledBy(headingID), and .Slot(\"body\", body) (plus optional .Pages(...)), and mount it once at startup with widget.MountBuilder. Trigger it from any button with data-cui-open=\"<name>\" and data-cui-popover-anchor=\"bottom|top|left|right\". Add data-cui-ctx=\"<key>\" on triggers and read widget.ChromeContext(ctx) in your slot to serve distinct popover bodies from a single mounted widget. The runtime opens it as a manual top-layer popover, draws a directional arrow, flips sides near viewport edges, and tracks the trigger on scroll. Add data-cui-action=\"close\" to any button inside for explicit dismissal. Use ui.Dropdown instead when you want a simpler inline <details> trigger without mounting a widget.",
 		Symbols: []string{"preset.Popover", "widget.MountBuilder", "widget.ChromeContext"},
 		Related: []string{"tooltip", "dropdown", "notificationbell", "modal"},
@@ -365,7 +365,7 @@ var navigationGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Different popover cards from one mounted widget",
-				Description: "Each button passes a different data-cui-ctx to the same preset.Popover — try copying the share link, acknowledging the release status, or checking keyboard shortcuts.",
+				Description: "Each button passes a different data-cui-ctx to the same preset.Popover: copy a share link, acknowledge a release status, or check keyboard shortcuts.",
 				Demo:        examplePopoverContexts,
 				Source:      []string{"examplePopoverContexts"},
 				Setup:       []string{"guideRegisterPopover"},
@@ -1030,13 +1030,13 @@ func exampleTOCBoundedScroll() render.HTML {
 		ui.Box(ui.BoxConfig{ID: "guide-toc-region", Pad: ui.BoxPadMD, Outlined: true, Bounded: true},
 			ui.Stack(ui.StackConfig{Gap: ui.GapLG},
 				html.Heading(html.HeadingConfig{Level: 3, ID: "guide-toc-overview"}, render.Text("Overview")),
-				html.Paragraph(html.TextConfig{}, render.Text("Each TOCItem maps a fragment ID to a visible label so links jump reliably even with JavaScript disabled. Pass the exact headings your server rendered in document order.")),
+				html.Paragraph(html.TextConfig{}, render.Text("Each TOCItem maps a heading ID to a label so fragment links still work with JavaScript disabled.")),
 				html.Heading(html.HeadingConfig{Level: 4, ID: "guide-toc-levels"}, render.Text("Heading levels")),
-				html.Paragraph(html.TextConfig{}, render.Text("Levels 3 through 6 indent progressively so subsections read visually under their parent heading while keeping a single ordered landmark list.")),
+				html.Paragraph(html.TextConfig{}, render.Text("Levels 3 through 6 indent under their parent heading while staying in a single navigation list.")),
 				html.Heading(html.HeadingConfig{Level: 5, ID: "guide-toc-deep"}, render.Text("Nested detail")),
-				html.Paragraph(html.TextConfig{}, render.Text("The headless-toc observer watches Target (a window document or a bounded scroll container like this box) and sets aria-current=\"true\" on the active link as headings scroll through view.")),
+				html.Paragraph(html.TextConfig{}, render.Text("Scroll this box to watch aria-current move to the visible heading.")),
 				html.Heading(html.HeadingConfig{Level: 3, ID: "guide-toc-mobile"}, render.Text("Mobile phone sheet")),
-				html.Paragraph(html.TextConfig{}, render.Text("Enable PhoneSheet on long documentation pages to fold the outline into a popover sheet below md or lg—just like the \"On this page\" bar at the top of this page on phones.")),
+				html.Paragraph(html.TextConfig{}, render.Text("Set PhoneSheet: true to fold the list into a bottom sheet below md or lg on narrow screens.")),
 			),
 		),
 	)
@@ -1057,13 +1057,13 @@ func exampleAnchoredRailObserved() render.HTML {
 		ui.Box(ui.BoxConfig{ID: "guide-rail-sections", Pad: ui.BoxPadMD, Outlined: true, Bounded: true},
 			ui.Stack(ui.StackConfig{Gap: ui.GapXL},
 				ui.Section(ui.SectionConfig{ID: "guide-rail-schema", Heading: "Schema", Compact: true},
-					html.Paragraph(html.TextConfig{}, render.Text("Verify forward migrations, composite indexes, and foreign keys before cutting a release. Confirm every per-user entity declares Scope.OwnerField.")),
+					html.Paragraph(html.TextConfig{}, render.Text("Check pending migrations, new indexes, and Scope.OwnerField on user-owned tables.")),
 				),
 				ui.Section(ui.SectionConfig{ID: "guide-rail-handlers", Heading: "Handlers", Compact: true},
-					html.Paragraph(html.TextConfig{}, render.Text("Confirm server-side validation, ownership scope checks, idempotency keys, and CSRF tokens on every mutating route and RPC handler.")),
+					html.Paragraph(html.TextConfig{}, render.Text("Verify request validation, permission checks, and CSRF tokens on write routes.")),
 				),
 				ui.Section(ui.SectionConfig{ID: "guide-rail-deploy", Heading: "Deploy", Compact: true},
-					html.Paragraph(html.TextConfig{}, render.Text("Run /healthz readiness checks, verify embedded asset hashes, and watch structured logs and error rates after rollout.")),
+					html.Paragraph(html.TextConfig{}, render.Text("Check /healthz readiness and watch error rates for 10 minutes after rollout.")),
 				),
 			),
 		),
@@ -1074,10 +1074,10 @@ func exampleStepRailLinked(ctx context.Context) render.HTML {
 	guideSteps := []struct {
 		num, anchor, label, summary, cmd string
 	}{
-		{"01", "guide-step-scaffold", "Scaffold app", "Create a new server-first GoFastr workspace with embedded assets and migrations.", "gofastr new acme-billing"},
-		{"02", "guide-step-schema", "Define schema", "Declare typed entities and per-user ownership scopes in Go; SQL migrations generate automatically.", "gofastr generate migrations"},
-		{"03", "guide-step-migrate", "Run migrations", "Apply pending forward migrations to SQLite or Postgres before routing traffic.", "gofastr migrate up"},
-		{"04", "guide-step-verify", "Verify readiness", "Start the single binary and confirm the /healthz readiness check returns 200 OK.", "curl -fsS http://localhost:8080/healthz"},
+		{"01", "guide-step-scaffold", "Scaffold app", "Create a new workspace directory with starter routes and migrations.", "gofastr new acme-billing"},
+		{"02", "guide-step-schema", "Define schema", "Declare entities in Go and generate the forward SQL migration.", "gofastr generate migrations"},
+		{"03", "guide-step-migrate", "Run migrations", "Apply pending migrations to your local database.", "gofastr migrate up"},
+		{"04", "guide-step-verify", "Verify readiness", "Start the server and check that /healthz returns 200 OK.", "curl -fsS http://localhost:8080/healthz"},
 	}
 	active := 1
 	if n, err := strconv.Atoi(guideQuery(ctx).Get("guide-step")); err == nil && n >= 0 && n < len(guideSteps) {
@@ -1235,7 +1235,7 @@ func exampleBackToTopConfigured(ctx context.Context) render.HTML {
 							{Text: "Chevron", Href: href(pos, variant, size, showLabel, "chevron"), Current: iconChoice == "chevron"},
 							{Text: "Arrow", Href: href(pos, variant, size, showLabel, "arrow"), Current: iconChoice == "arrow"},
 							{Text: "Double", Href: href(pos, variant, size, showLabel, "double"), Current: iconChoice == "double"},
-							{Text: "Custom SVG", Href: href(pos, variant, size, showLabel, "svg"), Current: iconChoice == "svg"},
+							{Text: "Circle", Href: href(pos, variant, size, showLabel, "svg"), Current: iconChoice == "svg"},
 						},
 					}),
 				),
@@ -1351,7 +1351,7 @@ func exampleTreeNestedSelection(ctx context.Context) render.HTML {
 					Label: "Tree icons",
 					Items: []ui.SegmentLink{
 						{Text: "Built-in", Href: href(selected, compact, "builtin"), Current: iconMode == "builtin"},
-						{Text: "Custom SVG", Href: href(selected, compact, "svg"), Current: iconMode == "svg"},
+						{Text: "Alt icons", Href: href(selected, compact, "svg"), Current: iconMode == "svg"},
 						{Text: "None", Href: href(selected, compact, "none"), Current: iconMode == "none"},
 					},
 				}),
@@ -1714,8 +1714,8 @@ func exampleCollapsibleRichBody() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapXS},
 		ui.Collapsible(ui.CollapsibleConfig{ID: "guide-col-closed", Summary: "Release notes (closed initially)"},
 			ui.Stack(ui.StackConfig{Gap: ui.GapSM},
-				ui.StatusBadge(ui.StatusBadgeConfig{Label: "SSR native", Variant: ui.StatusInfo}),
-				html.Paragraph(html.TextConfig{}, render.Text("Structured children render cleanly inside the collapsible content slot.")),
+				ui.StatusBadge(ui.StatusBadgeConfig{Label: "v1.4.0", Variant: ui.StatusInfo}),
+				html.Paragraph(html.TextConfig{}, render.Text("Added Popover placement flipping and compact Tree density.")),
 			),
 		),
 		ui.Collapsible(ui.CollapsibleConfig{ID: "guide-col-open", Summary: "Documentation links (open initially)", Open: true},
@@ -1993,21 +1993,45 @@ func guideRegisterPopover(r *router.Router) {
 	widget.MountBuilder(r, preset.Popover("site-demo-popover").
 		LabelledBy("site-demo-popover-heading").
 		Slot("body", app.NewContextComponent(func(ctx context.Context) render.HTML {
-			switch widget.ChromeContext(ctx) {
+			header := func(title string) render.HTML {
+				return ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, Gap: ui.GapSM, NoWrap: true},
+					html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-popover-heading"}, render.Text(title)),
+					ui.Button(ui.ButtonConfig{
+						Ctx: ctx, Label: "Close", Icon: icons.Close, IconOnly: true,
+						Variant: ui.ButtonGhost, ExtraAttrs: html.Attrs{"data-cui-action": "close"},
+					}),
+				)
+			}
+			switch key := widget.ChromeContext(ctx); key {
 			case "release":
 				return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-					html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-popover-heading"}, render.Text("Release v1.4.0")),
+					header("Release v1.4.0"),
 					ui.StatusBadge(ui.StatusBadgeConfig{Label: "Healthy", Variant: ui.StatusSuccess, Dot: true}),
-					ui.Button(ui.ButtonConfig{Label: "Close", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+					ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyEnd, Gap: ui.GapSM},
+						ui.Button(ui.ButtonConfig{Ctx: ctx, Label: "Close", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+						ui.Button(ui.ButtonConfig{Ctx: ctx, Label: "Acknowledge", Variant: ui.ButtonPrimary, Size: ui.ButtonSizeSmall, ExtraAttrs: html.Attrs{"data-cui-action": "close", "data-cui-toast": `{"variant":"success","title":"Release acknowledged"}`}}),
+					),
+				)
+			case "shortcuts":
+				return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+					header("Keyboard & dismiss"),
+					ui.Muted(render.Text("Press Esc or click outside to close; Tab moves inside.")),
+					ui.Button(ui.ButtonConfig{Ctx: ctx, Label: "Got it", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+				)
+			case "side-bottom", "side-top", "side-left", "side-right":
+				return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+					header("Anchored: "+strings.TrimPrefix(key, "side-")),
+					ui.Muted(render.Text("Flips automatically if the preferred side has no room.")),
+					ui.Button(ui.ButtonConfig{Ctx: ctx, Label: "Close", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
 				)
 			default:
 				return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-					html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-popover-heading"}, render.Text("Quick share")),
+					header("Quick share"),
 					ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, Gap: ui.GapSM},
 						html.Code(html.TextConfig{ID: "demo-popover-url"}, render.Text("https://example.com/docs")),
-						ui.CopyButton(ui.CopyButtonConfig{Target: "demo-popover-url", Label: "Copy", Icon: icons.Copy, ToastOnCopy: true}),
+						ui.CopyButton(ui.CopyButtonConfig{Ctx: ctx, Target: "demo-popover-url", Label: "Copy", Icon: icons.Copy, ToastOnCopy: true}),
 					),
-					ui.Button(ui.ButtonConfig{Label: "Done", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
+					ui.Button(ui.ButtonConfig{Ctx: ctx, Label: "Done", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
 				)
 			}
 		})).

@@ -340,8 +340,8 @@ func TestStackedDialogsCloseOneAtATime(t *testing.T) {
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if !scrim.A || scrim.B || !scrim.Locked {
-		t.Errorf("a click on b's scrim must close only b; got %+v", scrim)
+	if !scrim.A || scrim.B || scrim.Active != "a-b" || !scrim.Locked {
+		t.Errorf("a click on b's scrim must close only b and keep focus in a; got %+v", scrim)
 	}
 	if last.A || last.Locked || last.Active != "trigger" {
 		t.Errorf("Escape on a alone must close it, release the lock and return focus to the page trigger; got %+v", last)
