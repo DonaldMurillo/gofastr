@@ -253,7 +253,6 @@ in `.claude/settings.json`).
   change). `property` accepts `Test*` or `Fuzz*` top-level functions (randomized property, differential, or fuzz checks); `exhaustive` (`Test*`) requires a finite-domain exhaustive check over every reachable state; `model` (`Test*`) requires a stateful trace/concurrency model check (ranked in the `property` tier); `test` and `parity` accept `Test*` only. Passing a `Fuzz*` name to `test`, `exhaustive`, `model`, or `parity` is refused. Test files starting with a dot or underscore do not count, because
   Go always ignores them. OS-specific and build-tagged test files still count
   so lint can validate references for other platforms and opt-in test runs.
-- `primitives assurance [id] [--json]` ranks every invariant by its strongest enforcer tier (`formal`: `analyzer`, `contract`, `exhaustive`; `property`: `property`, `model`; `example`: `test`; `judged`: `judge` only) and emits `{target, total, formal, property, example, judged, by_kind}` under `--json`. Promoting an existing invariant to a higher tier is flagged by `DiffRules` so a reviewer checks that the proof covers the full rule text.
 - An analyzer that is not registered or a contract rule that is not in
   the catalog.
 - An invariant with neither `enforced_by` nor `judge`.
@@ -265,6 +264,10 @@ in `.claude/settings.json`).
   that names an unknown or duplicate primitive under `covers`, whose
   accepted decision omits `date` or `rejected`, or whose superseded
   decision carries `upholds` or `revisit_if`.
+
+## Assurance tiers
+
+`go run ./cmd/primitives assurance [id] [--json]` ranks every invariant by its strongest enforcer tier (`formal`: `analyzer`, `contract`, `exhaustive`; `property`: `property`, `model`; `example`: `test`; `judged`: `judge` only) and emits `{target, total, formal, property, example, judged, by_kind}` under `--json`. Promoting an existing invariant to a higher tier is flagged by `DiffRules` so a reviewer checks that the proof covers the full rule text.
 
 ## Generated code
 

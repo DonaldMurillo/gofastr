@@ -300,7 +300,7 @@ func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request,
 	}
 	coercedChildID := coercePKValue(ch.Registry, target, targetPK, childIDVal)
 	coercedParentID := coercePKValue(ch.Registry, ch.Entity, parentPK, parentID)
-	q, allArgs := scopedTargetQuery(ctx, target, table, "1", conds, []any{coercedChildID, coercedParentID})
+	q, allArgs := scopedTargetQuery(ctx, target, table, "1", conds, []any{coercedChildID, coercedParentID}, ch.Registry)
 	var belongs int
 	if err := ch.pool().QueryRowContext(ctx, q, allArgs...).Scan(&belongs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -343,7 +343,7 @@ func (ch *CrudHandler) findExistingHasOneChild(ctx context.Context, r *http.Requ
 	}
 	coercedParentID := coercePKValue(ch.Registry, ch.Entity, parentPK, parentID)
 	q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(pkCol),
-		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(foreignCol))}, []any{coercedParentID})
+		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(foreignCol))}, []any{coercedParentID}, ch.Registry)
 	var existingID any
 	if err := ch.pool().QueryRowContext(ctx, q, allArgs...).Scan(&existingID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -382,7 +382,7 @@ func (ch *CrudHandler) checkTargetRowScope(ctx context.Context, r *http.Request,
 	}
 	coercedID := coercePKValue(ch.Registry, target, targetPK, idVal)
 	q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(pkCol),
-		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(pkCol))}, []any{coercedID})
+		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(pkCol))}, []any{coercedID}, ch.Registry)
 	var hit any
 	if err := ch.pool().QueryRowContext(ctx, q, allArgs...).Scan(&hit); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

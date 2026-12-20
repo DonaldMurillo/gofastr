@@ -119,6 +119,7 @@ func (h *Hub) sendWait(m wsMessage) {
 func (h *Hub) Stop() {
 	if h.stopped.CompareAndSwap(false, true) {
 		close(h.stop)
+		h.conns.closeAll()
 	}
 }
 

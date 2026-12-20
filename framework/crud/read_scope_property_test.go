@@ -155,6 +155,7 @@ func queryReadScopeIDs(t *testing.T, db *sql.DB, ch *CrudHandler, qualifier stri
 	t.Helper()
 	preds := readScopeFilters(context.Background(), ch.Entity)
 	clause, args := renderReadScope(preds, qualifier, startIdx)
+	assertReadScopePlaceholders(t, clause, startIdx, len(args))
 	var sqlText string
 	var queryArgs []any
 	if startIdx > 1 {
@@ -184,6 +185,34 @@ func rebindSQLite(clause string, startIdx int) string {
 		out = strings.ReplaceAll(out, "$"+itoa(i), "?")
 	}
 	return out
+}
+
+func assertReadScopePlaceholders(t *testing.T, clause string, startIdx, argCount int) {
+	t.Helper()
+	var got []int
+	for i := 0; i < len(clause); i++ {
+		if clause[i] != '$' {
+			continue
+		}
+		j := i + 1
+		n := 0
+		for j < len(clause) && clause[j] >= '0' && clause[j] <= '9' {
+			n = n*10 + int(clause[j]-'0')
+			j++
+		}
+		if j > i+1 {
+			got = append(got, n)
+			i = j - 1
+		}
+	}
+	if len(got) != argCount {
+		t.Fatalf("renderReadScope(%q, start=%d) emitted %d placeholders (%v), want %d", clause, startIdx, len(got), got, argCount)
+	}
+	for k, n := range got {
+		if n != startIdx+k {
+			t.Fatalf("renderReadScope(%q, start=%d) placeholder[%d]=$%d, want $%d", clause, startIdx, k, n, startIdx+k)
+		}
+	}
 }
 
 func itoa(n int) string {
@@ -297,21 +326,78 @@ func checkReadScopeFailClosedProperties(t *testing.T, db *sql.DB) {
 
 func checkReadScopeNumericCoercions(t *testing.T, db *sql.DB) {
 	t.Helper()
-	preds := []entity.RowPredicate{
-		{Field: "rank_score", Op: "eq", Value: "9007199254740992"},
-		{Field: "rank_score", Op: "neq", Value: "9007199254740992"},
-		{Field: "rank_score", Op: "in", Values: []string{"9007199254740992"}},
-		{Field: "rank_score", Op: "not_in", Values: []string{"9007199254740992"}},
+	checkReadScopeBadFloats(t, db)
+	checkReadScopeUncoerciblePredicates(t, db)
+	checkReadScopeExactAndSpecialValues(t, db)
+}
+
+func checkReadScopeBadFloats(t *testing.T, db *sql.DB) {
+	t.Helper()
+	untrustworthyInt := []float64{float64(1 << 53), -float64(1 << 53), 1.5, math.NaN(), math.Inf(1)}
+	for _, p := range readScopeOpsFor("rank_score", "9007199254740992") {
+		assertReadScopeRejectsFloats(t, db, p, "rank_score", untrustworthyInt)
 	}
-	untrustworthy := []float64{float64(1 << 53), -float64(1 << 53), 1.5, math.NaN(), math.Inf(1)}
-	for _, p := range preds {
+	nonFinite := []float64{math.NaN(), math.Inf(1), math.Inf(-1)}
+	cols := []struct{ field, val string }{
+		{"weight", "1.5"},
+		{"is_private", "true"},
+		{"price_total", "1.50"},
+		{"status", "published"},
+	}
+	for _, col := range cols {
+		for _, p := range readScopeOpsFor(col.field, col.val) {
+			assertReadScopeRejectsFloats(t, db, p, col.field, nonFinite)
+		}
+	}
+}
+
+func assertReadScopeRejectsFloats(t *testing.T, db *sql.DB, p entity.RowPredicate, field string, vals []float64) {
+	t.Helper()
+	ch := newReadScopePropHandler(db, p)
+	for _, v := range vals {
+		if ch.readScopeAllowsRecord(map[string]any{field: v}) {
+			t.Fatalf("float64(%v) on %s failed open under %+v", v, field, p)
+		}
+	}
+}
+
+func readScopeOpsFor(field, val string) []entity.RowPredicate {
+	return []entity.RowPredicate{
+		{Field: field, Op: "eq", Value: val},
+		{Field: field, Op: "neq", Value: val},
+		{Field: field, Op: "in", Values: []string{val}},
+		{Field: field, Op: "not_in", Values: []string{val}},
+	}
+}
+
+func checkReadScopeUncoerciblePredicates(t *testing.T, db *sql.DB) {
+	t.Helper()
+	bad := []entity.RowPredicate{
+		{Field: "rank_score", Op: "neq", Value: "5.0"},
+		{Field: "rank_score", Op: "neq", Value: " 5"},
+		{Field: "rank_score", Op: "not_in", Values: []string{"5.0"}},
+		{Field: "rank_score", Op: "in", Values: []string{"5", "5.0"}},
+		{Field: "is_private", Op: "neq", Value: "yes"},
+		{Field: "is_private", Op: "neq", Value: "1.0"},
+		{Field: "price_total", Op: "neq", Value: " 1.5"},
+		{Field: "price_total", Op: "neq", Value: "3/2"},
+	}
+	rows := propReadScopeRows()
+	for _, p := range bad {
 		ch := newReadScopePropHandler(db, p)
-		for _, v := range untrustworthy {
-			if ch.readScopeAllowsRecord(map[string]any{"rank_score": v}) {
-				t.Fatalf("untrustworthy int float64(%v) failed open under %+v", v, p)
+		if ids := queryReadScopeIDs(t, db, ch, "", 1); len(ids) != 0 {
+			t.Fatalf("uncoercible predicate %+v matched SQL rows %v", p, ids)
+		}
+		for _, r := range rows {
+			if ch.readScopeAllowsRecord(r.asMap(false)) {
+				t.Fatalf("uncoercible predicate %+v admitted _events row %s", p, r.id)
 			}
 		}
 	}
+}
+
+func checkReadScopeExactAndSpecialValues(t *testing.T, db *sql.DB) {
+	t.Helper()
 	bigEq := newReadScopePropHandler(db, entity.RowPredicate{Field: "rank_score", Op: "eq", Value: "9007199254740993"})
 	if !bigEq.readScopeAllowsRecord(map[string]any{"rank_score": json.Number("9007199254740993")}) {
 		t.Fatal("json.Number exact int64 > 2^53 must match eq predicate")
@@ -320,10 +406,156 @@ func checkReadScopeNumericCoercions(t *testing.T, db *sql.DB) {
 	if !maxExactEq.readScopeAllowsRecord(map[string]any{"rank_score": float64((1 << 53) - 1)}) {
 		t.Fatal("exact float64 (2^53 - 1) must match eq predicate")
 	}
+	negZero := math.Copysign(0, -1)
+	if !newReadScopePropHandler(db, entity.RowPredicate{Field: "weight", Op: "eq", Value: "0"}).readScopeAllowsRecord(map[string]any{"weight": negZero}) {
+		t.Fatal("-0.0 must equal 0 on Float column")
+	}
+	if newReadScopePropHandler(db, entity.RowPredicate{Field: "weight", Op: "neq", Value: "0"}).readScopeAllowsRecord(map[string]any{"weight": negZero}) {
+		t.Fatal("-0.0 must be excluded by neq 0 on Float column")
+	}
+	if !newReadScopePropHandler(db, entity.RowPredicate{Field: "price_total", Op: "eq", Value: "5.00"}).readScopeAllowsRecord(map[string]any{"price_total": int(5)}) {
+		t.Fatal("int(5) on Decimal column must match eq 5.00")
+	}
+	var nilInt *int
+	for _, unknown := range []any{float32(math.NaN()), nilInt, struct{}{}} {
+		if newReadScopePropHandler(db, entity.RowPredicate{Field: "status", Op: "neq", Value: "archived"}).readScopeAllowsRecord(map[string]any{"status": unknown}) {
+			t.Fatalf("unknown value type %T failed open under neq", unknown)
+		}
+	}
 	bch := newReadScopePropHandler(db, entity.RowPredicate{Field: "is_private", Op: "eq", Value: "true"})
-	for _, truthy := range []any{int64(1), float64(1), json.Number("1")} {
+	for _, truthy := range []any{int64(1), int(1), float64(1), json.Number("1")} {
 		if !bch.readScopeAllowsRecord(map[string]any{"is_private": truthy}) {
 			t.Fatalf("truthy bool value %T(%v) rejected by eq true", truthy, truthy)
+		}
+	}
+	checkReadScopeCarbonEdgeCases(t, db)
+}
+
+func checkReadScopeCarbonEdgeCases(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if !newReadScopePropHandler(db, entity.RowPredicate{Field: "weight", Op: "eq", Value: "1000000"}).readScopeAllowsRecord(map[string]any{"weight": int64(1000000)}) {
+		t.Fatal("int64(1000000) on Float column must match eq 1000000")
+	}
+	if newReadScopePropHandler(db, entity.RowPredicate{Field: "weight", Op: "neq", Value: "1000000"}).readScopeAllowsRecord(map[string]any{"weight": int64(1000000)}) {
+		t.Fatal("int64(1000000) on Float column must be excluded by neq 1000000")
+	}
+	if !newReadScopePropHandler(db, entity.RowPredicate{Field: "weight", Op: "eq", Value: "-0.0"}).readScopeAllowsRecord(map[string]any{"weight": float64(0)}) {
+		t.Fatal("0.0 on Float column must match eq -0.0")
+	}
+	if newReadScopePropHandler(db, entity.RowPredicate{Field: "weight", Op: "neq", Value: "-0.0"}).readScopeAllowsRecord(map[string]any{"weight": float64(0)}) {
+		t.Fatal("0.0 on Float column must be excluded by neq -0.0")
+	}
+	badIntNums := []json.Number{"9007199254740992.0", "1e16", "5.0", "9223372036854775808"}
+	neqInt := newReadScopePropHandler(db, entity.RowPredicate{Field: "rank_score", Op: "neq", Value: "9007199254740992"})
+	for _, n := range badIntNums {
+		if neqInt.readScopeAllowsRecord(map[string]any{"rank_score": n}) {
+			t.Fatalf("unparseable json.Number(%q) on Int column failed open under neq", n)
+		}
+	}
+	if newReadScopePropHandler(db, entity.RowPredicate{Field: "price_total", Op: "neq", Value: "1.00"}).readScopeAllowsRecord(map[string]any{"price_total": json.Number("1e1001")}) {
+		t.Fatal("overflowing json.Number(1e1001) on Decimal column failed open under neq")
+	}
+	camel := newReadScopePropHandler(db, entity.RowPredicate{Field: "is_private", Op: "eq", Value: "false"}).WithJSONCase(CaseCamel)
+	if camel.readScopeAllowsRecord(map[string]any{"is_private": false, "isPrivate": true}) {
+		t.Fatal("conflicting raw and wire keys (raw matches) must fail closed")
+	}
+	if camel.readScopeAllowsRecord(map[string]any{"is_private": true, "isPrivate": false}) {
+		t.Fatal("conflicting raw and wire keys (wire matches) must fail closed")
+	}
+	checkReadScopeAstraEdgeCases(t, db)
+}
+
+func checkReadScopeAstraEdgeCases(t *testing.T, db *sql.DB) {
+	t.Helper()
+	checkReadScopeRelationSQLAndEvents(t, db)
+	jsonEnt := entity.Define("json_items", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "payload", Type: schema.JSON}},
+		Exposure: &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "payload", Op: "neq", Value: "1.0"}}},
+		},
+	}.WithTimestamps(false))
+	if NewCrudHandler(jsonEnt, db).readScopeAllowsRecord(map[string]any{"payload": float64(1)}) {
+		t.Fatal("schema.JSON ReadScope on _events must fail closed instead of leaking")
+	}
+	jst := time.FixedZone("JST", 9*3600)
+	midnight := time.Date(2026, 12, 19, 0, 0, 0, 0, jst)
+	dateEq := entity.Define("date_items", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "day", Type: schema.Date}},
+		Exposure: &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "day", Op: "eq", Value: "2026-12-19"}}},
+		},
+	}.WithTimestamps(false))
+	if !NewCrudHandler(dateEq, db).readScopeAllowsRecord(map[string]any{"day": midnight}) {
+		t.Fatal("schema.Date time.Time must preserve local calendar date")
+	}
+}
+
+func checkReadScopeRelationSQLAndEvents(t *testing.T, db *sql.DB) {
+	t.Helper()
+	newChild := makeRelationReadScopeFactory(db)
+	ch, reg := newChild(entity.RowPredicate{Field: "parent_id", Op: "neq", Value: "01"})
+	if ch.readScopeAllowsRecord(map[string]any{"parent_id": int64(1)}) {
+		t.Fatal("integer Relation FK neq 01 must withhold row 1")
+	}
+	if !ch.readScopeAllowsRecord(map[string]any{"parent_id": int64(2)}) {
+		t.Fatal("integer Relation FK neq 01 must admit row 2")
+	}
+	if _, args := renderReadScope(readScopeFilters(context.Background(), ch.Entity, reg), "", 1); len(args) != 1 || args[0] != int64(1) {
+		t.Fatalf("integer Relation FK SQL predicate args = %#v, want [int64(1)]", args)
+	}
+	checkMalformedIntRelationPreds(t, newChild)
+	strCh, strReg := newChild(entity.RowPredicate{Field: "tag_id", Op: "eq", Value: "alpha"})
+	if clause, args := renderReadScope(readScopeFilters(context.Background(), strCh.Entity, strReg), "", 1); strings.Contains(clause, "1 = 0") || len(args) != 1 || args[0] != "alpha" {
+		t.Fatalf("string Relation SQL predicate = (%q, %#v), want eq alpha", clause, args)
+	}
+	if !strCh.readScopeAllowsRecord(map[string]any{"tag_id": "alpha"}) {
+		t.Fatal("string Relation _events predicate eq alpha must admit alpha")
+	}
+}
+
+func makeRelationReadScopeFactory(db *sql.DB) func(entity.RowPredicate) (*CrudHandler, stubRegistry) {
+	inc := schema.Field{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement}
+	parent := entity.Define("parents", entity.EntityConfig{
+		Fields: []schema.Field{inc},
+	}.WithTimestamps(false))
+	tag := entity.Define("tags", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "id", Type: schema.String}},
+	}.WithTimestamps(false))
+	childFields := []schema.Field{
+		{Name: "id", Type: schema.String},
+		{Name: "parent_id", Type: schema.Relation, To: "parents"},
+		{Name: "tag_id", Type: schema.Relation, To: "tags"},
+	}
+	return func(p entity.RowPredicate) (*CrudHandler, stubRegistry) {
+		c := entity.Define("children", entity.EntityConfig{
+			Fields: childFields,
+			Exposure: &entity.ExposureConfig{
+				Public:    true,
+				ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{p}},
+			},
+		}.WithTimestamps(false))
+		reg := stubRegistry{byName: map[string]*entity.Entity{"parents": parent, "tags": tag, "children": c}}
+		ch := NewCrudHandler(c, db)
+		ch.Registry = reg
+		return ch, reg
+	}
+}
+
+func checkMalformedIntRelationPreds(t *testing.T, newChild func(entity.RowPredicate) (*CrudHandler, stubRegistry)) {
+	t.Helper()
+	for _, badPred := range []entity.RowPredicate{
+		{Field: "parent_id", Op: "neq", Value: "not-an-int"},
+		{Field: "parent_id", Op: "not_in", Values: []string{"1", "not-an-int"}},
+	} {
+		bch, breg := newChild(badPred)
+		clause, args := renderReadScope(readScopeFilters(context.Background(), bch.Entity, breg), "", 1)
+		if !strings.Contains(clause, "1 = 0") || len(args) != 0 {
+			t.Fatalf("malformed integer Relation SQL predicate %+v = (%q, %v), want fail-closed", badPred, clause, args)
+		}
+		if bch.readScopeAllowsRecord(map[string]any{"parent_id": int64(1)}) {
+			t.Fatalf("malformed integer Relation _events predicate %+v failed open", badPred)
 		}
 	}
 }

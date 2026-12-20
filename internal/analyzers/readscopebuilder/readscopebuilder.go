@@ -4,6 +4,7 @@ package readscopebuilder
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"strings"
 
@@ -51,12 +52,24 @@ func checkFile(pass *analysis.Pass, file *ast.File) {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
 			if d.Body != nil {
-				inspectNode(pass, d.Body, roleOf(pass, d))
+				inspectNode(pass, d.Body, roleOf(pass, d), funcResults(pass, d))
 			}
 		case *ast.GenDecl:
-			inspectNode(pass, d, roleOther)
+			inspectNode(pass, d, roleOther, nil)
 		}
 	}
+}
+
+func funcResults(pass *analysis.Pass, fn *ast.FuncDecl) *types.Tuple {
+	obj, ok := pass.TypesInfo.Defs[fn.Name].(*types.Func)
+	if !ok {
+		return nil
+	}
+	sig, ok := obj.Type().(*types.Signature)
+	if !ok {
+		return nil
+	}
+	return sig.Results()
 }
 
 func roleOf(pass *analysis.Pass, fn *ast.FuncDecl) scopeRole {
@@ -86,18 +99,40 @@ func isCrudHandlerRecv(pass *analysis.Pass, fn *ast.FuncDecl) bool {
 	return ok && named.Obj() != nil && named.Obj().Name() == "CrudHandler" && named.Obj().Pkg() == pass.Pkg
 }
 
-func inspectNode(pass *analysis.Pass, root ast.Node, role scopeRole) {
+func inspectNode(pass *analysis.Pass, root ast.Node, role scopeRole, results *types.Tuple) {
 	ast.Inspect(root, func(n ast.Node) bool {
 		switch x := n.(type) {
+		case *ast.FuncLit:
+			if x.Body != nil {
+				litResults := funcLitResults(pass, x)
+				inspectNode(pass, x.Body, role, litResults)
+			}
+			return false
 		case *ast.SelectorExpr:
 			checkSelector(pass, role, x)
 		case *ast.CallExpr:
 			checkConversion(pass, x)
+			checkCallArgs(pass, x)
+		case *ast.AssignStmt:
+			checkAssign(pass, x)
+		case *ast.ValueSpec:
+			checkValueSpec(pass, x)
+		case *ast.ReturnStmt:
+			checkReturn(pass, x, results)
 		case *ast.Ident:
 			checkEntityReadScopeUse(pass, role, x)
+			checkGenericInstantiation(pass, x)
 		}
 		return true
 	})
+}
+
+func funcLitResults(pass *analysis.Pass, lit *ast.FuncLit) *types.Tuple {
+	sig, ok := pass.TypesInfo.TypeOf(lit).(*types.Signature)
+	if !ok {
+		return nil
+	}
+	return sig.Results()
 }
 
 func checkConversion(pass *analysis.Pass, call *ast.CallExpr) {
@@ -108,10 +143,107 @@ func checkConversion(pass *analysis.Pass, call *ast.CallExpr) {
 	if !ok || !tv.IsType() {
 		return
 	}
-	argType := pass.TypesInfo.TypeOf(call.Args[0])
+	reportTypeLaunder(pass, call.Pos(), pass.TypesInfo.TypeOf(call.Args[0]), tv.Type)
+}
+
+func checkCallArgs(pass *analysis.Pass, call *ast.CallExpr) {
+	if tv, ok := pass.TypesInfo.Types[call.Fun]; ok && tv.IsType() {
+		return
+	}
+	sig, ok := pass.TypesInfo.TypeOf(call.Fun).(*types.Signature)
+	if !ok || sig.Params().Len() == 0 {
+		return
+	}
+	params := sig.Params()
+	last := params.Len() - 1
+	for i, arg := range call.Args {
+		paramIdx := i
+		if sig.Variadic() && i >= last {
+			paramIdx = last
+		} else if i >= params.Len() {
+			break
+		}
+		dst := callParamType(sig, params.At(paramIdx).Type(), paramIdx == last, call.Ellipsis.IsValid())
+		reportTypeLaunder(pass, call.Pos(), pass.TypesInfo.TypeOf(arg), dst)
+	}
+}
+
+func callParamType(sig *types.Signature, dst types.Type, isLast, hasEllipsis bool) types.Type {
+	if sig.Variadic() && isLast && !hasEllipsis {
+		if sl, ok := dst.(*types.Slice); ok {
+			return sl.Elem()
+		}
+	}
+	return dst
+}
+
+func checkReturn(pass *analysis.Pass, ret *ast.ReturnStmt, results *types.Tuple) {
+	if results == nil || len(ret.Results) != results.Len() {
+		return
+	}
+	for i, expr := range ret.Results {
+		reportTypeLaunder(pass, ret.Pos(), pass.TypesInfo.TypeOf(expr), results.At(i).Type())
+	}
+}
+
+func checkGenericInstantiation(pass *analysis.Pass, id *ast.Ident) {
+	inst, ok := pass.TypesInfo.Instances[id]
+	if !ok || inst.TypeArgs == nil {
+		return
+	}
+	fn, ok := pass.TypesInfo.Uses[id].(*types.Func)
+	if !ok {
+		return
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.TypeParams() == nil {
+		return
+	}
+	tparams := sig.TypeParams()
+	for i := 0; i < inst.TypeArgs.Len() && i < tparams.Len(); i++ {
+		if isUnconstrainedTypeParam(tparams.At(i)) {
+			continue
+		}
+		reportTypeLaunder(pass, id.Pos(), inst.TypeArgs.At(i), tparams.At(i))
+	}
+}
+
+func isUnconstrainedTypeParam(tp *types.TypeParam) bool {
+	iface, ok := tp.Constraint().Underlying().(*types.Interface)
+	return ok && iface.Empty()
+}
+
+func checkAssign(pass *analysis.Pass, stmt *ast.AssignStmt) {
+	if len(stmt.Lhs) != len(stmt.Rhs) {
+		return
+	}
+	for i, rhs := range stmt.Rhs {
+		reportTypeLaunder(pass, stmt.Pos(), pass.TypesInfo.TypeOf(rhs), pass.TypesInfo.TypeOf(stmt.Lhs[i]))
+	}
+}
+
+func checkValueSpec(pass *analysis.Pass, spec *ast.ValueSpec) {
+	if spec.Type == nil {
+		return
+	}
+	dst := pass.TypesInfo.TypeOf(spec.Type)
+	for _, rhs := range spec.Values {
+		reportTypeLaunder(pass, spec.Pos(), pass.TypesInfo.TypeOf(rhs), dst)
+	}
+}
+
+func reportTypeLaunder(pass *analysis.Pass, pos token.Pos, src, dst types.Type) {
+	if src == nil || dst == nil {
+		return
+	}
+	if _, isTP := unwrapAliasAndPtr(dst).(*types.TypeParam); !isTP {
+		if _, isIface := dst.Underlying().(*types.Interface); isIface {
+			return
+		}
+	}
 	for _, target := range []string{"ExposureConfig", "ReadScopeConfig"} {
-		if isEntityType(argType, target) && !isEntityType(tv.Type, target) {
-			pass.Reportf(call.Pos(), "converting %s to another type bypasses readscopebuilder", target)
+		if isEntityType(src, target) && !isEntityType(dst, target) {
+			pass.Reportf(pos, "converting %s to another type bypasses readscopebuilder", target)
 		}
 	}
 }
