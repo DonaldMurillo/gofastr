@@ -215,7 +215,7 @@ func demoPopoverSlot(ctx context.Context) render.HTML {
 			ui.Muted(render.Text("Popovers stay open so readers can click buttons, copy text, or follow links inside.")),
 			ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM, Outlined: true},
 				ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, Gap: ui.GapSM},
-					html.Code(html.TextConfig{ID: "demo-popover-url"}, render.Text("https://gofastr.dev/docs")),
+					html.Code(html.TextConfig{ID: "demo-popover-url"}, render.Text("https://example.com/docs")),
 					ui.CopyButton(ui.CopyButtonConfig{
 						Ctx:         ctx,
 						Target:      "demo-popover-url",
