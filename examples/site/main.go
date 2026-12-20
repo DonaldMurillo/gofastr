@@ -40,6 +40,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/examples/site/docpage"
 	"github.com/DonaldMurillo/gofastr/examples/site/sitefooter"
 	"github.com/DonaldMurillo/gofastr/examples/site/siteheader"
+	"github.com/DonaldMurillo/gofastr/examples/site/siteradio"
 	"github.com/DonaldMurillo/gofastr/examples/site/tracker"
 	"github.com/DonaldMurillo/gofastr/examples/site/tracker/appbar"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -295,6 +296,13 @@ func setupServer() *framework.App {
 	if err := fwApp.Batteries.Register(&llmsExport{handler: fwApp.Router()}); err != nil {
 		panic(err)
 	}
+	// The static export writes the embedded GoFastr FM MP3 tracks at /radio/*.
+	if err := fwApp.Batteries.Register(siteradio.StaticExport()); err != nil {
+		panic(err)
+	}
+
+	// Serve embedded GoFastr FM tracks at /radio/{file}.
+	siteradio.Mount(fwApp.Router())
 
 	// Raw markdown for every embedded doc at /docs/<name>.md, the URLs
 	// /llms.txt indexes. The HTML page stays at /docs/<name>.

@@ -18,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/examples/site/docpage"
 	"github.com/DonaldMurillo/gofastr/examples/site/sitefooter"
+	"github.com/DonaldMurillo/gofastr/examples/site/siteradio"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
@@ -27,6 +28,7 @@ func mainLayout(docsLink *app.Outlet) *app.Layout {
 			siteHeader(ctx, l.Place(docsLink)),
 			l.Primary(),
 			siteFooter(),
+			siteradio.Payload(),
 		)
 	})
 }
