@@ -2,6 +2,7 @@ package deploycmd
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"golang.org/x/net/idna"
 )
 
 type domainOptions struct {
@@ -35,7 +37,11 @@ func validDomain(name string) bool {
 			return false
 		}
 	}
-	return strings.ContainsAny(name[strings.LastIndexByte(name, '.')+1:], "abcdefghijklmnopqrstuvwxyz")
+	if !strings.ContainsAny(name[strings.LastIndexByte(name, '.')+1:], "abcdefghijklmnopqrstuvwxyz") {
+		return false
+	}
+	ascii, err := idna.Lookup.ToASCII(name)
+	return err == nil && ascii == name
 }
 
 func (d *domainOptions) flags(fs *flag.FlagSet) {
@@ -103,6 +109,12 @@ func (execRunner) sshHostname(ctx context.Context, o *options) (string, error) {
 	cmd.WaitDelay = 10 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			if msg := strings.TrimSpace(string(exit.Stderr)); msg != "" {
+				return "", fmt.Errorf("cannot read SSH settings for %s: %s", o.target, msg)
+			}
+		}
 		return "", fmt.Errorf("cannot read SSH settings for %s: %w", o.target, err)
 	}
 	for line := range strings.SplitSeq(string(out), "\n") {

@@ -99,6 +99,10 @@ LEGACY_ENV="$ROOT/etc/$NAME/env"
   PORT="$DEFAULT_PORT" HEALTH="$DEFAULT_HEALTH" TLS_MODE="" DOMAINS=""
   if [ -n "$1" ] && [ -f "$APP/releases/$1/health" ]; then
     IFS=' ' read -r PORT HEALTH TLS_MODE DOMAINS < "$APP/releases/$1/health"
+  elif [ -n "$1" ] && [ -f "$APP/releases/$1/units/$NAME.socket" ]; then
+    local listen
+    listen="$(sed -n 's/^ListenStream=//p' "$APP/releases/$1/units/$NAME.socket" | head -n 1)"
+    if [ -n "$listen" ]; then PORT="$listen"; fi
   fi
 }
 probe() {
