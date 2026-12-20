@@ -37,6 +37,9 @@ type InputProps struct {
 	DictateWorker string
 	// DictateLang sets the language code in data-cui-dictate-lang.
 	DictateLang string
+	// DictateStatus controls the built-in status pill via data-cui-dictate-status
+	// ("none" suppresses it for custom HUDs; an element id mounts it there).
+	DictateStatus string
 
 	ID    string
 	Extra html.Attrs
@@ -56,7 +59,7 @@ func Input(p InputProps, s Classes) render.HTML {
 	attrsSet(attrs, "placeholder", p.Placeholder)
 	attrsSet(attrs, "id", p.ID)
 	attrsSet(attrs, "aria-describedby", p.DescribedBy)
-	applyDictateAttrs(attrs, p.Dictate, p.DictateModel, p.DictateWorker, p.DictateLang)
+	applyDictateAttrs(attrs, p.Dictate, p.DictateModel, p.DictateWorker, p.DictateLang, p.DictateStatus)
 	Flag(attrs, "required", p.Required)
 	Flag(attrs, "disabled", p.Disabled)
 	if p.Invalid {
@@ -102,6 +105,9 @@ type TextareaProps struct {
 	DictateWorker string
 	// DictateLang sets the language code in data-cui-dictate-lang.
 	DictateLang string
+	// DictateStatus controls the built-in status pill via data-cui-dictate-status
+	// ("none" suppresses it for custom HUDs; an element id mounts it there).
+	DictateStatus string
 	// JSON is the sentence said when the text is not JSON.
 	JSON string
 
@@ -123,7 +129,7 @@ func Textarea(p TextareaProps, s Classes) render.HTML {
 	attrsSet(attrs, "id", p.ID)
 	attrsSet(attrs, "aria-describedby", p.DescribedBy)
 	Flag(attrs, "data-cui-autogrow", p.Autogrow)
-	applyDictateAttrs(attrs, p.Dictate, p.DictateModel, p.DictateWorker, p.DictateLang)
+	applyDictateAttrs(attrs, p.Dictate, p.DictateModel, p.DictateWorker, p.DictateLang, p.DictateStatus)
 	if p.JSON != "" {
 		attrs["data-hui-json"] = scrubControlBytes(p.JSON)
 	}
@@ -135,11 +141,12 @@ func Textarea(p TextareaProps, s Classes) render.HTML {
 	return El("textarea", s, PartRoot, attrs, render.Text(html.TextAreaContent(p.Value)))
 }
 
-func applyDictateAttrs(attrs html.Attrs, dictate bool, model, worker, lang string) {
+func applyDictateAttrs(attrs html.Attrs, dictate bool, model, worker, lang, status string) {
 	model = scrubControlBytes(model)
 	worker = scrubControlBytes(worker)
 	lang = scrubControlBytes(lang)
-	if !dictate && model == "" && worker == "" && lang == "" {
+	status = scrubControlBytes(status)
+	if !dictate && model == "" && worker == "" && lang == "" && status == "" {
 		return
 	}
 	attrs["data-cui-dictate"] = model
@@ -148,6 +155,9 @@ func applyDictateAttrs(attrs html.Attrs, dictate bool, model, worker, lang strin
 	}
 	if lang != "" {
 		attrs["data-cui-dictate-lang"] = lang
+	}
+	if status != "" {
+		attrs["data-cui-dictate-status"] = status
 	}
 }
 

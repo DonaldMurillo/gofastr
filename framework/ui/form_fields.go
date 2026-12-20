@@ -35,8 +35,10 @@ type TextFieldConfig struct {
 	DictateWorker string
 	// DictateLang sets the language code in data-cui-dictate-lang.
 	DictateLang string
-	MinLength   int
-	MaxLength   int
+	// DictateStatus controls the built-in status pill ("none" or target element id).
+	DictateStatus string
+	MinLength     int
+	MaxLength     int
 
 	// ExtraAttrs lands on the <input>; keys the input owns are dropped.
 	ExtraAttrs html.Attrs
@@ -77,6 +79,7 @@ func TextField(cfg TextFieldConfig) render.HTML {
 				DictateModel:  cfg.DictateModel,
 				DictateWorker: cfg.DictateWorker,
 				DictateLang:   cfg.DictateLang,
+				DictateStatus: cfg.DictateStatus,
 				ID:            c.ID,
 				Invalid:       c.Invalid,
 				Required:      c.Required,
