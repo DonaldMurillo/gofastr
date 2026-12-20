@@ -266,6 +266,12 @@ func assertConfinedDirFSRead(t *testing.T, dir string, got fs.FS) {
 	if data, err := fs.ReadFile(got, "ok.txt"); err != nil || string(data) != "hello" {
 		t.Fatalf("confined dir ReadFile(ok.txt) = (%q, %v), want (hello, nil)", data, err)
 	}
+	if info, err := fs.Stat(got, "ok.txt"); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("confined dir Stat(ok.txt) = (%v, %v), want regular file", info, err)
+	}
+	if _, err := fs.Stat(got, "no-such-file.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("confined dir missing Stat err = %v, want fs.ErrNotExist", err)
+	}
 	if ents, err := fs.ReadDir(got, "."); err != nil || len(ents) == 0 {
 		t.Fatalf("confined dir ReadDir(.) = (%d, %v), want >=1", len(ents), err)
 	}
@@ -301,14 +307,7 @@ func assertRegisterFSSubAndConfinement(t *testing.T, dir string) {
 	RegisterFS("disksub", diskSub1)
 	RegisterFS("disksub", diskSub2)
 
-	// Unopenable sub-directory fails closed without panicking at registration.
-	missingSub, _ := fs.Sub(os.DirFS(filepath.Join(dir, "does-not-exist")), "nested")
-	RegisterFS("missingsub", missingSub)
-	if fsGot, _ := LookupFS("missingsub"); fsGot != nil {
-		if _, err := fsGot.Open("a.txt"); err == nil {
-			t.Fatal("missing sub-directory FS unexpectedly opened a file")
-		}
-	}
+	assertRegisterFSFailClosedCases(t, dir)
 
 	// Struct FS with unexported scalar/array fields re-registers idempotently without panicking.
 	rich := richStructFS{f: mem, ok: true, n: -3, u: 7, fl: 1.5, cx: 1 + 2i, arr: [2]int{4, 5}}
@@ -317,6 +316,41 @@ func assertRegisterFSSubAndConfinement(t *testing.T, dir string) {
 	expectPanic(t, func() {
 		RegisterFS("rich", richStructFS{f: mem, ok: false, n: -3, u: 7, fl: 1.5, cx: 1 + 2i, arr: [2]int{4, 5}})
 	})
+}
+
+func assertRegisterFSFailClosedCases(t *testing.T, dir string) {
+	t.Helper()
+	// Unopenable sub-directory fails closed without panicking at registration.
+	missingSub, _ := fs.Sub(os.DirFS(filepath.Join(dir, "does-not-exist")), "nested")
+	RegisterFS("missingsub", missingSub)
+	assertFailClosedLookup(t, "missingsub", "a.txt")
+
+	// Empty os.DirFS("") fails closed and never exposes the working directory.
+	RegisterFS("emptydir", os.DirFS(""))
+	assertFailClosedLookup(t, "emptydir", "compute.go")
+
+	emptySub, _ := fs.Sub(os.DirFS(""), "sub")
+	RegisterFS("emptysub", emptySub)
+	assertFailClosedLookup(t, "emptysub", ".")
+
+	// Missing subdirectory under an existing os.DirFS fails closed.
+	missingChild, _ := fs.Sub(os.DirFS(dir), "no-such-child")
+	RegisterFS("missingchild", missingChild)
+	assertFailClosedLookup(t, "missingchild", "a.txt")
+}
+
+func assertFailClosedLookup(t *testing.T, name, path string) {
+	t.Helper()
+	fsGot, _ := LookupFS(name)
+	if fsGot == nil {
+		t.Fatalf("LookupFS(%q) = nil", name)
+	}
+	if _, err := fsGot.Open(path); err == nil {
+		t.Fatalf("%s unexpectedly opened %q", name, path)
+	}
+	if _, err := fs.Stat(fsGot, path); err == nil {
+		t.Fatalf("%s unexpectedly stated %q", name, path)
+	}
 }
 
 func assertRegisterFSPanics(t *testing.T) {
@@ -354,6 +388,17 @@ func assertRegisterFSPanics(t *testing.T) {
 		reset()
 		RegisterFS("nc", nonComparableFS{tags: []string{"a"}})
 		expectPanic(t, func() { RegisterFS("nc", nonComparableFS{tags: []string{"a"}}) })
+	})
+	t.Run("distinct closures from same factory panic", func(t *testing.T) {
+		reset()
+		makeFS := func(tag string) funcFS {
+			return func(string) (fs.File, error) {
+				_ = tag
+				return nil, fs.ErrNotExist
+			}
+		}
+		RegisterFS("fn", makeFS("one"))
+		expectPanic(t, func() { RegisterFS("fn", makeFS("two")) })
 	})
 }
 

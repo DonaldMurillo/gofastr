@@ -301,6 +301,15 @@ func TestServeComputeFSConfinesDirFSAndRefreshesETag(t *testing.T) {
 	}
 
 	assertComputeFSSymlinkRefusal(t, root, subDir, outside, secretPath, name)
+
+	// Empty os.DirFS("") must never expose files from the working directory.
+	emptyName := "empty-" + strconv.FormatUint(computeDirFSTestSeq.Add(1), 10)
+	compute.RegisterFS(emptyName, os.DirFS(""))
+	recEmpty := httptest.NewRecorder()
+	ServeComputeAsset(recEmpty, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+emptyName+"/compute.go", nil))
+	if recEmpty.Code != http.StatusNotFound {
+		t.Fatalf("empty DirFS served cwd file: status=%d, want 404", recEmpty.Code)
+	}
 }
 
 func assertComputeFSSymlinkRefusal(t *testing.T, root, subDir, outside, secretPath, name string) {
@@ -313,6 +322,22 @@ func assertComputeFSSymlinkRefusal(t *testing.T, root, subDir, outside, secretPa
 	ServeComputeAsset(recEsc, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+name+"/escape.txt", nil))
 	if recEsc.Code != http.StatusNotFound || strings.Contains(recEsc.Body.String(), "top-secret") {
 		t.Fatalf("symlink escape served status=%d body=%q, want 404", recEsc.Code, recEsc.Body.String())
+	}
+
+	// Verify a symlink inside subDir cannot escape to a sibling directory under root.
+	privDir := filepath.Join(root, "private")
+	if err := os.MkdirAll(privDir, 0o755); err != nil {
+		t.Fatalf("mkdir private: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(privDir, "secret.txt"), []byte("sibling-secret"), 0o600); err != nil {
+		t.Fatalf("write sibling secret: %v", err)
+	}
+	if err := os.Symlink(filepath.Join("..", "private", "secret.txt"), filepath.Join(subDir, "sibling.txt")); err == nil {
+		recSib := httptest.NewRecorder()
+		ServeComputeAsset(recSib, httptest.NewRequest(http.MethodGet, "/__gofastr/compute/"+name+"/sibling.txt", nil))
+		if recSib.Code != http.StatusNotFound || strings.Contains(recSib.Body.String(), "sibling-secret") {
+			t.Fatalf("sibling symlink escape served status=%d body=%q, want 404", recSib.Code, recSib.Body.String())
+		}
 	}
 
 	// Verify a symlinked sub-directory itself (fs.Sub(os.DirFS(base), "sublink")) cannot escape base.

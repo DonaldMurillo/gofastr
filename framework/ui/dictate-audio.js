@@ -78,5 +78,16 @@
     }
   };
 
-  NS._dictateAudio = { start, finish, stop, decode16k };
+  const insertText = (field, text) => {
+    const val = field.value || '';
+    const start = typeof field.selectionStart === 'number' ? field.selectionStart : val.length;
+    const end = typeof field.selectionEnd === 'number' ? field.selectionEnd : start;
+    const pre = val.slice(0, start);
+    const chunk = (pre && !/\s$/.test(pre) && !/^\s/.test(text) ? ' ' : '') + text;
+    field.value = pre + chunk + val.slice(end);
+    try { field.setSelectionRange(start + chunk.length, start + chunk.length); } catch (_) {}
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  NS._dictateAudio = { start, finish, stop, decode16k, insertText };
 })();

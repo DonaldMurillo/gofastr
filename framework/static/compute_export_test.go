@@ -83,4 +83,8 @@ func TestCollectComputeFSAssetsRefusesBackslashAndPropagatesErrors(t *testing.T)
 	if _, err := collectComputeFSAssets("missing", os.DirFS(missingDir)); err == nil {
 		t.Fatal("expected walk error for unopenable os.DirFS, got nil")
 	}
+
+	if _, err := collectComputeFSAssets("empty", os.DirFS("")); err == nil {
+		t.Fatal("expected walk error for empty os.DirFS(\"\"), got nil")
+	}
 }
