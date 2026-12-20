@@ -1362,15 +1362,17 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 		}},
 
 	{"dropdown", "Dropdown", "Clientside Interactivity",
-		"Click-toggle dropdown with click-outside dismiss and Escape to close.",
+		"Anchored disclosure dropdown with click-outside dismiss, Escape to close, and rich panel content.",
 		func() render.HTML {
-			trigger := ui.Button(ui.ButtonConfig{Label: "Open Menu", Variant: ui.ButtonSecondary})
-			panel := html.Div(html.DivConfig{},
-				render.Tag("a", map[string]string{"href": "#"}, render.Text("Edit")),
-				render.Tag("a", map[string]string{"href": "#"}, render.Text("Duplicate")),
-				render.Tag("a", map[string]string{"href": "#"}, render.Text("Delete")),
-			)
-			return interactive.Dropdown(trigger, panel)
+			return ui.Dropdown(ui.DropdownConfig{
+				Label: "Filters",
+				Icon:  "filter",
+				Count: 2,
+				Content: ui.Stack(ui.StackConfig{Gap: ui.GapSM},
+					ui.StatusBadge(ui.StatusBadgeConfig{Label: "Status: Open", Variant: ui.StatusInfo}),
+					ui.Muted(render.Text("Panels hold forms, controls, or account summaries.")),
+				),
+			})
 		}},
 
 	{"section-menu", "Section Menu", "Clientside Interactivity",
@@ -1506,6 +1508,16 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 	}},
 	{"bottomsheet", "BottomSheet", "Overlays", "Mobile-friendly bottom-anchored variant of Drawer with drag-to-dismiss.", func() render.HTML {
 		return interactive.OpenOnClick(ui.Button(ui.ButtonConfig{Label: "Open bottom sheet", Variant: ui.ButtonPrimary}), "site-demo-bottomsheet")
+	}},
+	{"popover", "Popover", "Overlays", "Click-triggered floating card anchored to its trigger for rich hints, buttons, copy actions, or links.", func() render.HTML {
+		return ui.Button(ui.ButtonConfig{
+			Label:   "Open popover",
+			Variant: ui.ButtonSecondary,
+			ExtraAttrs: html.Attrs{
+				"data-cui-open":           "site-demo-popover",
+				"data-cui-popover-anchor": "bottom",
+			},
+		})
 	}},
 	{"toast", "Toast", "Feedback", "Stacked notifications: client (data-cui-toast) or server (X-Gofastr-Toast header).", func() render.HTML {
 		return row(
@@ -1722,12 +1734,12 @@ ui.Counter(ui.CounterConfig{Slice: store.New("cart").Int("count", 0)})`,
 // viewport names the current page and opens a bottom sheet; collapsed
 // groups expand on tap; picking a link closes the sheet.`,
 
-	"dropdown": `trigger := ui.Button(ui.ButtonConfig{Label: "Open Menu"})
-panel := html.Div(html.DivConfig{},
-    render.Tag("a", map[string]string{"href": "#"}, render.Text("Edit")),
-    render.Tag("a", map[string]string{"href": "#"}, render.Text("Delete")),
-)
-interactive.Dropdown(trigger, panel)`,
+	"dropdown": `ui.Dropdown(ui.DropdownConfig{
+    Label:   "Filters",
+    Icon:    "filter",
+    Count:   2,
+    Content: panel,
+})`,
 
 	"scroll-reveal": `box := html.Div(html.DivConfig{},
     ui.Box(ui.BoxConfig{Pad: ui.BoxPadXL, Outlined: true},
@@ -1770,24 +1782,6 @@ ui.Progress(ui.ProgressConfig{Value: -1, Label: "Working…"}) // indeterminate`
     render.Text("Press "), html.Kbd(html.TextConfig{}, render.Text("Esc")), render.Text(" to dismiss."),
 )`,
 
-	"modal": `// Mount once at app start (Hidden + deeplink optional):
-widget.MountBuilder(r, preset.Modal("user-edit").
-    Hidden().DeepLink("modal", "user-edit").DeepLinkParam("user_id").
-    Slot("body", &UserEditBody{}))
-// Trigger anywhere:
-<button data-cui-open="user-edit" data-cui-deeplink="user_id=42">Edit</button>`,
-
-	"drawer": `widget.MountBuilder(r, preset.Drawer("filters").Hidden().Slot("body", &FilterForm{}))
-<button data-cui-open="filters">Open drawer</button>`,
-
-	"bottomsheet": `widget.MountBuilder(r, preset.BottomSheet("share").Hidden().Slot("body", shareBody{}))
-<button data-cui-open="share">Share</button>`,
-
-	"toast": `// Client: any element carries data-cui-toast="<json>".
-<button data-cui-toast='{"variant":"success","title":"Saved"}'>Save</button>
-// Server: any data-cui-rpc handler attaches the header on 2xx.
-func push(w http.ResponseWriter, r *http.Request) { ui.AddToastSuccess(w, "Saved", "", 5000) }`,
-
 	"datepicker": `// One config for the page and the month endpoint, so both agree on the days.
 func stay(r *http.Request) ui.DatePickerConfig {
     return ui.DatePickerConfig{
@@ -1816,6 +1810,29 @@ ui.SortableList(ui.SortableListConfig{
 // ui.RenewSortableVersion(w, fmt.Sprintf("v%d", board.Version))`,
 }
 
+var overlayCodeSnippets = map[string]string{
+	"modal": `// Mount once at app start (Hidden + deeplink optional):
+widget.MountBuilder(r, preset.Modal("user-edit").
+    Hidden().DeepLink("modal", "user-edit").DeepLinkParam("user_id").
+    Slot("body", &UserEditBody{}))
+// Trigger anywhere:
+<button data-cui-open="user-edit" data-cui-deeplink="user_id=42">Edit</button>`,
+
+	"drawer": `widget.MountBuilder(r, preset.Drawer("filters").Hidden().Slot("body", &FilterForm{}))
+<button data-cui-open="filters">Open drawer</button>`,
+
+	"bottomsheet": `widget.MountBuilder(r, preset.BottomSheet("share").Hidden().Slot("body", shareBody{}))
+<button data-cui-open="share">Share</button>`,
+
+	"popover": `widget.MountBuilder(r, preset.Popover("quick-share").Hidden().LabelledBy("quick-share-title").Slot("body", shareBody{}))
+<button data-cui-open="quick-share" data-cui-popover-anchor="bottom">Share</button>`,
+
+	"toast": `// Client: any element carries data-cui-toast="<json>".
+<button data-cui-toast='{"variant":"success","title":"Saved"}'>Save</button>
+// Server: any data-cui-rpc handler attaches the header on 2xx.
+func push(w http.ResponseWriter, r *http.Request) { ui.AddToastSuccess(w, "Saved", "", 5000) }`,
+}
+
 var noteOnlySlugs = map[string]bool{
 	"datatable": true,
 	"gallery":   true, "lightbox": true, "commandpalette": true,
@@ -1827,9 +1844,9 @@ var noteOnlySlugs = map[string]bool{
 // module root.
 func PkgForSlug(slug string) string {
 	switch slug {
-	case "section-menu", "dropdown", "scroll-reveal", "signal-animate":
+	case "section-menu", "scroll-reveal", "signal-animate":
 		return "core-ui/interactive"
-	case "modal", "drawer", "bottomsheet", "toast":
+	case "modal", "drawer", "bottomsheet", "popover", "toast":
 		return "core-ui/widget/preset"
 	case "kbd":
 		return "core-ui/html"

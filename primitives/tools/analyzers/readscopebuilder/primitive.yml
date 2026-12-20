@@ -1,0 +1,16 @@
+primitive: tools.analyzers.readscopebuilder
+summary: The readscopebuilder analyzer, which enforces that framework/crud only builds ReadScope predicates through readScopeFilters and evaluates them through readScopeAllowsRecord.
+code:
+  - internal/analyzers/readscopebuilder/
+invariants:
+  - id: readscope-only-through-builder
+    rule: Non-test code in framework/crud accesses ExposureConfig.ReadScope only in entityReadScope, ReadScopeConfig.Filter only in readScopeFilters or (*CrudHandler).readScopeAllowsRecord, ReadScopeConfig.Unrestricted only in readScopeUnrestricted, and uses entityReadScope only from readScopeFilters, readScopeUnrestricted, or (*CrudHandler).readScopeAllowsRecord.
+    applies:
+      - framework/crud/
+    enforced_by:
+      - test: internal/analyzers/readscopebuilder.TestReadScopeBuilder
+      - analyzer: readscopebuilder
+  - id: only-crud-non-test-files
+    rule: readscopebuilder checks only packages whose import path ends in /framework/crud and skips _test.go files.
+    enforced_by:
+      - test: internal/analyzers/readscopebuilder.TestReadScopeBuilder

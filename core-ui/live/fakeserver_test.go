@@ -47,7 +47,7 @@ type fakeLive struct {
 	body    func(f *fakeLive) string
 	// deny refuses addr to the viewer: at join, in a sync and in a
 	// receipt.
-	deny func(addr string) bool
+	deny func(viewer, addr string) bool
 	// vals holds each value channel's revision and object.
 	vals map[string]*fakeVal
 	// admitHook holds a stream's admission, before its ready frame: a
@@ -170,6 +170,7 @@ type syncRegion struct {
 }
 
 type syncReq struct {
+	Viewer  string                       `json:"-"`
 	Regions []syncRegion                 `json:"regions"`
 	Recs    map[string]map[string]string `json:"recs"`
 	Fields  map[string][]string          `json:"fields"`
@@ -439,7 +440,9 @@ func decodeAddrs(s string) []string {
 	return out
 }
 
-func (f *fakeLive) denied(addr string) bool { return f.deny != nil && f.deny(addr) }
+const viewerHeader = "X-Test-Viewer"
+
+func (f *fakeLive) denied(viewer, addr string) bool { return f.deny != nil && f.deny(viewer, addr) }
 
 func (f *fakeLive) stream(w http.ResponseWriter, r *http.Request) {
 	fl, ok := w.(http.Flusher)
@@ -468,7 +471,7 @@ func (f *fakeLive) stream(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	denied := []string{}
 	for _, a := range decodeAddrs(r.URL.Query().Get("j")) {
-		if f.denied(a) {
+		if f.denied(r.Header.Get(viewerHeader), a) {
 			denied = append(denied, a)
 		} else {
 			c.joined = append(c.joined, a)
@@ -586,7 +589,7 @@ func (f *fakeLive) clearAddr(addr string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	prev := f.deny
-	f.deny = func(a string) bool { return a == addr || prev != nil && prev(a) }
+	f.deny = func(viewer, a string) bool { return a == addr || prev != nil && prev(viewer, a) }
 	for _, c := range f.conns {
 		if i := slices.Index(c.joined, addr); i >= 0 {
 			c.joined = slices.Delete(c.joined, i, i+1)
@@ -616,6 +619,7 @@ func (f *fakeLive) sync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.mu.Lock()
+	req.Viewer = r.Header.Get(viewerHeader)
 	i := len(f.syncs)
 	f.syncs = append(f.syncs, req)
 	f.stamp(&f.arrived, i)
@@ -686,7 +690,7 @@ func (f *fakeLive) readRegions(req syncReq) (map[string]any, []int) {
 	gone := []int{}
 	for _, s := range req.Regions {
 		h, ok := f.regionHTML(s.D)
-		if _, sig, _ := strings.Cut(s.D, "."); !ok || sig == "stale" || f.denied(regionAddr(s.D)) {
+		if _, sig, _ := strings.Cut(s.D, "."); !ok || sig == "stale" || f.denied(req.Viewer, regionAddr(s.D)) {
 			gone = append(gone, s.I)
 			continue
 		}
@@ -728,7 +732,7 @@ func (f *fakeLive) readValues(req syncReq) (map[string]any, []string) {
 	denied := []string{}
 	for _, a := range req.Values {
 		v, ok := f.vals[a]
-		if !ok || f.denied(a) {
+		if !ok || f.denied(req.Viewer, a) {
 			denied = append(denied, a)
 			continue
 		}
@@ -789,7 +793,7 @@ func (f *fakeLive) mutate(w http.ResponseWriter, r *http.Request) {
 	rec := f.recs[m.ID]
 	own, entries := f.apply(i, m, rec, status)
 	for _, e := range entries {
-		if a := e["k"].(string); slices.Contains(m.Want, a) && !f.denied(a) {
+		if a := e["k"].(string); slices.Contains(m.Want, a) && !f.denied(r.Header.Get(viewerHeader), a) {
 			receipt = append(receipt, e)
 		}
 	}

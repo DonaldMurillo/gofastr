@@ -1745,7 +1745,6 @@
 52 framework/crud/crud_cursor.go (*CrudHandler).serveCursorList
 22 framework/crud/crud_cursor.go decodeCursorAny
 18 framework/crud/crud_events.go landed
-43 framework/crud/crud_ops.go (*CrudHandler).checkBelongsToScope
 38 framework/crud/crud_ops.go (*CrudHandler).checkForeignKeyTuples
 61 framework/crud/crud_ops.go (*CrudHandler).doCreate
 67 framework/crud/crud_ops.go (*CrudHandler).doUpdate
@@ -1765,7 +1764,6 @@
 38 framework/crud/decimal_sqlite_digits_test.go TestDecimalSQLiteRefusesDigitsItWouldDrop
 26 framework/crud/decimal_sum_test.go TestSQLiteDecimalSumIsExact
 18 framework/crud/dialect_cache_test.go TestDialectMemoDoesNotKeepADatabaseAlive
-51 framework/crud/eager.go EagerLoad
 25 framework/crud/eager_filtered.go loadBelongsToFiltered
 16 framework/crud/eager_filtered.go loadHasManyFiltered
 36 framework/crud/eager_filtered.go loadIncludeNode
@@ -1781,10 +1779,8 @@
 20 framework/crud/hidden_row_write_security_test.go TestHiddenRowRecordWritesAnswer404
 29 framework/crud/hidden_row_write_security_test.go TestHiddenRowRestorePurgeAnswerNotFound
 18 framework/crud/hook_scope.go (*CrudHandler).refuseHiddenTarget
-23 framework/crud/include.go (*CrudHandler).applyIncludeTree
 32 framework/crud/include.go (*CrudHandler).deepConvertMap
 17 framework/crud/include.go (*CrudHandler).formatRelationValueDeep
-16 framework/crud/include.go (*CrudHandler).recurseLoadOnRawRows
 22 framework/crud/include.go dedupeRepeatedRelations
 49 framework/crud/include.go parseIncludeTreeQ
 55 framework/crud/include.go parseScopedFilters
@@ -1822,7 +1818,6 @@
 20 framework/crud/media_provenance.go (*CrudHandler).rowObjects
 25 framework/crud/multipart_blank_bool_test.go TestMultipartBlankBoolIsNotFalse
 68 framework/crud/multipart_wire_security_test.go TestMultipartWireNames
-51 framework/crud/nested_filter.go (*CrudHandler).scopeNestedFilters
 36 framework/crud/nested_filter.go buildHopSubquery
 23 framework/crud/nested_filter_gate_test.go TestBuildExistsSubqueryEmitsScopePredicates
 19 framework/crud/nested_filter_gate_test.go TestScopeNestedFiltersForCaller_ScopedTargets
@@ -1840,7 +1835,6 @@
 64 framework/crud/query_read_parity_security_test.go TestReadQueryParity
 24 framework/crud/query_reserved_names_test.go TestReservedNamesMCPListTool
 18 framework/crud/query_undecodable_security_test.go TestListRefusesUndecodableQuery
-25 framework/crud/read_scope.go (*CrudHandler).readScopeAllowsRecord
 22 framework/crud/read_scope_security_test.go TestReadScope_EveryOperatorFiltersRealRows
 30 framework/crud/readhook_parity_security_test.go TestReadHookParityCrud
 21 framework/crud/readhook_parity_security_test.go parityCrud
@@ -2198,8 +2192,6 @@
 44 framework/headless/surface.go Card
 18 framework/headless/surface.go holdsInteractiveContent
 21 framework/headless/table.go tableHeaderCell
-57 framework/headless/tabs.go Tabs
-21 framework/headless/tree.go treeNode
 29 framework/headless/validation.go Timeline
 26 framework/health.go runReadinessChecks
 18 framework/health_test.go TestReadiness_FailingCheckReturns503
@@ -3138,7 +3130,6 @@
 19 internal/primitives/gen.go (*Registry).Generate
 20 internal/primitives/gen.go (*Registry).Stale
 23 internal/primitives/lint.go (*linter).decisions
-18 internal/primitives/lint.go (*linter).enforcer
 20 internal/primitives/lint.go catalogRuleIDs
 29 internal/primitives/repo_test.go TestCoveredPackagesHaveNoUnownedFile
 32 internal/retired/scan.go Scan

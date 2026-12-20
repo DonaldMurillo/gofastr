@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestAnchoredRailRendersThroughHeadlessRail(t *testing.T) {
@@ -75,5 +77,22 @@ func TestAnchoredRailPhoneSheet(t *testing.T) {
 	top := string(AnchoredRail(AnchoredRailConfig{Label: "On this page", Items: items, PhoneSheet: true, PhoneSheetTop: true}))
 	if !strings.Contains(top, "cui-phone-sheet--top") || !strings.Contains(top, "cui-sheet-pill--bar") {
 		t.Errorf("PhoneSheetTop should render the bar and the top sheet:\n%s", top)
+	}
+}
+
+func TestAnchoredRailCSSFlexFocusCoarseTouchAndHoverGuard(t *testing.T) {
+	css := anchoredRailCSS(style.Theme{})
+	for _, want := range []string{
+		"display: flex;",
+		"align-items: baseline;",
+		"margin-inline-start: auto;",
+		"a:focus-visible",
+		"@media (hover: hover)",
+		"@media (pointer: coarse)",
+		"min-block-size: var(--spacing-touch-target, 44px);",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("anchoredRailCSS missing %q", want)
+		}
 	}
 }

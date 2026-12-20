@@ -89,10 +89,7 @@ func nested(n int) string { return strings.Repeat("[", n) + strings.Repeat("]", 
 // refused patch reads the value again. An array of objects within the
 // bounds applies.
 func TestLiveValuesRefuseABadShapeAtAnyDepth(t *testing.T) {
-	f := newValueFake(t)
-	c := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
-	chromedptest.MustDo(t, c, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
-	until(t, c, `!!window.__gofastr?.loadedModules?.['live-value'] && window.__gofastr.getSignal('bench.title') === 'one'`)
+	f, c := openValues(t)
 	title := `String(window.__gofastr.getSignal('bench.title'))`
 
 	f.setValue("doc/1", 1, 2, map[string]any{"title": "two", "items": []any{map[string]any{"n": 1}}}, map[string]any{"title": "two", "items": []any{map[string]any{"n": 1}}})

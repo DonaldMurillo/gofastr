@@ -736,6 +736,7 @@
         for (const m of mutations) {
           // An existing element can subscribe or unsubscribe without a DOM swap.
           if (m.attributeName) (window.__gofastr._moduleScanners?.sse || _scanForModules)(m.target);
+          else if (!m.addedNodes.length && m.target.hasAttribute?.('data-cui-signal')) _runScanners(m.target);
           for (const node of m.addedNodes) observeNode(node);
         }
       }).observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-cui-push', 'data-hui-system-offline'] });

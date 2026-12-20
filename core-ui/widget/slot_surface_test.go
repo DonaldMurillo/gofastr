@@ -232,3 +232,44 @@ func TestCornerPanelsPaintSurface(t *testing.T) {
 		})
 	}
 }
+
+// WebKit's UA [popover] stylesheet sets width/height: fit-content; combined
+// with a flex-column child using max-block-size: 100% + overflow-y: auto,
+// Safari collapses anchored popovers to ~0px height. Reset inline/block-size
+// on :where(.cui-widget[popover]), keep .cui-slot on flex: 0 1 auto without
+// max-block-size: 100%, and give surface/popover slots default padding with
+// the standard .cui-slot-bare opt-out.
+func TestPopoverResetAndSlotPadding(t *testing.T) {
+	def := preset.Popover("safari-pop-probe").
+		Slot("body", stubComponent{`<p>hello</p>`}).
+		Build()
+	css := fetchWidgetCSS(t, &def)
+
+	reset := ruleBlock(css, ":where(.cui-widget[popover])")
+	for _, want := range []string{
+		minify.ServedCSS("inline-size: auto"),
+		minify.ServedCSS("block-size: auto"),
+	} {
+		if !strings.Contains(reset, want) {
+			t.Errorf(":where(.cui-widget[popover]) missing %q:\n%s", want, reset)
+		}
+	}
+
+	slotRule := ruleBlock(css, "[data-cui-widget][data-cui-popover-side] > .cui-slot")
+	if !strings.Contains(slotRule, minify.ServedCSS("flex: 0 1 auto")) {
+		t.Errorf("popover .cui-slot rule missing flex: 0 1 auto:\n%s", slotRule)
+	}
+	if strings.Contains(slotRule, "max-block-size:") {
+		t.Errorf("popover .cui-slot rule must not set max-block-size (collapses in WebKit):\n%s", slotRule)
+	}
+
+	for _, want := range []string{
+		"[data-cui-widget][data-cui-popover-side] > .cui-slot:not(:has(> .cui-slot-bare))",
+		".cui-widget.cui-surface > .cui-slot:not(:has(> .cui-slot-bare))",
+		minify.ServedCSS("padding: var(--spacing-lg)"),
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("popover slot padding rule missing %q:\n%s", want, css)
+		}
+	}
+}

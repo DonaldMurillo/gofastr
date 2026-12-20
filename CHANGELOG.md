@@ -48,6 +48,16 @@ few lines, and link the PR or the docs page for the rest.
   batch window. `App.Live().VersionColumn` versions an entity by an
   integer column, and `App.Live().Version(entity, row)` reads a version.
   Pages served behind `middleware.CSRF` carry a masked `csrf-token` meta.
+  When the server cannot answer a check of the viewer's access, or a sync
+  fails, the page keeps what it shows and marks it stale: the region gets
+  `data-cui-live-stale`, `window.__gofastr.liveStatus` names what is
+  stale, and `gofastr:live-status` fires. The runtime draws nothing, and
+  the page refreshes on its own once the server answers. A refusal that
+  comes back just after the check's 2 second deadline still clears, and
+  while a check waits, later changes reach the page without their data.
+  The browser splits a failed sync on HTTP 500 so one unanswered access
+  check cannot keep another item's confirmed refusal from clearing it.
+  Stale status follows pending checks and items still on the page.
   See [Live data](framework/docs/content/live-data.md).
 - **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
   `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,
@@ -89,6 +99,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 
 - **`gofastr generate app --add` and `gofastr generate entity` refuse a project whose existing entities cannot be read back**, instead of treating the project as empty and writing as if those entities were never there. That covers an `Exposure` flag that is not the literal `true` or `false`, and a field key the app spec cannot hold, such as `WireName`. The error names the key and points to scratch generation.
+- **`gofastr pack` and `--add` refuse an entity's `Exposure` written in a form they cannot read in full**, instead of reading it as unset. `CRUD: &off` or an `Exposure: headless()` helper came back with CRUD routes on, and an `Access` permission or `ReadScope` filter held in a variable or constant came back with no rule. So did a positional literal, a method call on a literal, and an entity config held in a variable. The error names the entity and the key; write the value inline (`CRUD: boolPtr(false)` or `new(false)`, string literals, named fields) or generate in a scratch directory. The client, SDK, CLI and endpoint generators never use `Exposure` and read past it, so a build does not fail on it.
 - `ContentRow.Dense` now tightens controls in a served app. Its root rule sits in the kit cascade layer, where the theme's unlayered root tokens outranked it, so a dense row kept 44px controls on a mouse. The rule's values are now important.
 - An open `ui.Menu` fills its trigger the way an open `ui.Dropdown` does, so a table's row menus show which row's menu is open.
 - **Static export:** `--export-base` now rewrites poll, action and route-graph URLs; poll and action fetches are off on pages marked `data-cui-static`; anonymous widget `/state` is exported; and a page's own `og:` and `twitter:` tags replace the site defaults instead of repeating them. See `framework/docs/content/static-export.md`.

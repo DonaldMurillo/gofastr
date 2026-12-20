@@ -79,7 +79,12 @@ func IsNoteOnly(slug string) bool { return noteOnlySlugs[slug] }
 
 // CodeSnippet returns the example Go source for a component's showcase
 // page, or "" when no snippet is registered.
-func CodeSnippet(slug string) string { return codeSnippets[slug] }
+func CodeSnippet(slug string) string {
+	if s, ok := codeSnippets[slug]; ok {
+		return s
+	}
+	return overlayCodeSnippets[slug]
+}
 
 // DemoFor returns the Demo closure for slug, or nil for an unknown slug.
 func DemoFor(slug string) func() render.HTML {

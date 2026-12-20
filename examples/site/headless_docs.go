@@ -26,6 +26,7 @@ type headlessGuide struct {
 	Description string
 	Source      []string
 	Notes       string
+	StyledDemo  bool
 	Demo        func() render.HTML
 }
 
@@ -331,6 +332,7 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "headless-resizable writes --hui-resizable-size on PartResizablePane when the handle is dragged (mouse or touch with touch-action: none), stepped with Arrow keys (ArrowLeft/ArrowRight or ArrowUp/ArrowDown for Axis: \"vertical\"), double-clicked, or snapped via preset buttons. Passing Secondary turns the stage into a split view trading space between PartResizablePane and PartResizableSecondary.",
 		Source:      []string{"headlessResizableExample"},
 		Notes:       "SSR renders with no inline style so panes start at full width (single) or 50/50 (split) until interacted with (or until Initial applies on arrival). Pass HandleContent to render custom grip icons or markup inside PartResizableHandle; Preset Width == 0 resets to default size.",
+		StyledDemo:  true,
 		Demo: func() render.HTML {
 			return headless.Resizable(headless.ResizableProps{
 				ID:            "headless-demo-resizable",
@@ -352,6 +354,7 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "Because headless-fullscreen moves the live PartFullscreenContent node into PartFullscreenBody instead of duplicating markup, IDs never collide and interactive state (open panes, form input values, scroll offset) survives entering and exiting fullscreen seamlessly on both desktop and iOS Safari.",
 		Source:      []string{"headlessFullscreenExample"},
 		Notes:       "Set TriggerOnly: true to hide the inline slot and launch heavy shells directly in the fullscreen overlay. When nested overlays (such as PaneHost's mobile drawer or a Popover) are open inside the dialog, Escape closes the inner overlay first.",
+		StyledDemo:  true,
 		Demo: func() render.HTML {
 			return headless.Fullscreen(headless.FullscreenProps{
 				ID:    "headless-demo-fullscreen",
@@ -366,6 +369,7 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "headless-overlay opens the native <dialog> via showModal(), locks viewport scroll via NS.doc.lockScroll, delegates Tab focus containment and focus handoff to the shared __gofastr._overlay primitive (also used by widgetfocus, intercept, PaneHost, and Disclosure), supports Escape, backdrop-click, close-button, and optional bottom-sheet DragDismiss gestures, and restores focus to the opening trigger on close.",
 		Source:      []string{"headlessOverlayExample"},
 		Notes:       "Choose Placement (OverlayCenter, OverlayEnd, OverlayStart, or OverlayBottom). Omit TriggerLabel to open only from external [data-hui-overlay-open=\"<id>\"] triggers or __gofastr.openOverlay(id); set DragDismiss: true on bottom sheets to wire into the shared dragdismiss gesture module.",
+		StyledDemo:  true,
 		Demo: func() render.HTML {
 			span := func(s string) render.HTML { return html.Span(html.TextConfig{}, render.Text(s)) }
 			return headlesspreview.Row(
@@ -439,6 +443,7 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "Primary is required; Secondary and Tertiary render as named role=\"region\" panes marked hidden until opened via data-hui-pane-open or interactive.*PaneOnClick controls. Set DeepLinkParam to persist open pane state in a query parameter.",
 		Source:      []string{"headlessPaneHostExample"},
 		Notes:       "PaneHost pairs with the headless-panehost runtime module so mobile viewports promote open side panes into focus-trapped overlay drawers that return focus to the opening trigger on Escape or close.",
+		StyledDemo:  true,
 		Demo: func() render.HTML {
 			primary := headlesspreview.Stack(
 				html.Strong(html.TextConfig{}, render.Text("Primary pane")),
@@ -481,16 +486,54 @@ var headlessGuides = map[string]headlessGuide{
 		Notes:       "Use headless.Tabs for local in-page switching on one URL; for peer routes that belong in browser history, render a <nav> with aria-current=\"page\" links (such as ui.TabNav).",
 	},
 	"Tree": {
-		Summary:     "Renders a WAI-ARIA role=\"tree\" hierarchy with roving tabindex, ArrowLeft/ArrowRight branch expand/collapse, type-ahead search, and optional lazy-loaded branches.",
-		Description: "ID, Label, and at least one TreeNode (each with a unique fragment-safe ID and Label) are required. Static branches expand and collapse in place via headless-tree; set LazyPath on a node together with LazySignalPrefix on TreeProps to fetch descendants on first expand.",
+		Summary:     "Renders a WAI-ARIA role=\"tree\" hierarchy with roving tabindex, ArrowLeft/ArrowRight expand/collapse, type-ahead search, and optional lazy branches.",
+		Description: "ID, Label, and at least one TreeNode (unique fragment-safe ID + Label) are required. Static branches expand and collapse in place via headless-tree; set LazyPath with LazySignalPrefix to fetch children on first expand.",
 		Source:      []string{"headlessTreeExample"},
-		Notes:       "Leaf nodes with safe Href URLs render navigable links that work without JavaScript; Selected emits aria-selected=\"true\".",
+		Notes:       "Leaf nodes with safe Href URLs render plain links that work without JavaScript; Selected emits aria-selected=\"true\".",
+		Demo: func() render.HTML {
+			return headless.Tree(headless.TreeProps{
+				ID:    "headless-demo-tree",
+				Label: "Example file tree",
+				Nodes: []headless.TreeNode{
+					{
+						ID:       "ht-src",
+						Label:    "src",
+						Expanded: true,
+						Children: []headless.TreeNode{
+							{ID: "ht-main", Label: "main.go", Href: "#usage", Selected: true},
+							{ID: "ht-routes", Label: "routes.go", Href: "#anatomy"},
+						},
+					},
+					{
+						ID:    "ht-docs",
+						Label: "docs",
+						Children: []headless.TreeNode{
+							{ID: "ht-readme", Label: "readme.md", Href: "#reference"},
+						},
+					},
+				},
+			}, nil)
+		},
 	},
 	"Rail": {
 		Summary:     "Renders an in-page landmark navigation rail with optional Eyebrow and Count chips and scroll-spy active tracking via headless-rail.",
 		Description: "Label and at least one RailItem (Anchor without '#', plus Text) are required. Set ObserveSelector (and optional TargetSelector) to emit data-hui-rail so headless-rail tracks visible sections and mirrors aria-current=\"true\" and .is-active onto the active link.",
 		Source:      []string{"headlessRailExample"},
 		Notes:       "Omit ObserveSelector for a static anchor list with zero client script; duplicate Anchor IDs panic at render.",
+		Demo: func() render.HTML {
+			return headless.Rail(headless.RailProps{
+				ID:              "headless-demo-rail",
+				Label:           "On this page",
+				ObserveSelector: "#docs-article",
+				TargetSelector:  "h2[id]",
+				Items: []headless.RailItem{
+					{Anchor: "usage-title", Text: "Class map and usage", Eyebrow: "01"},
+					{Anchor: "anatomy-title", Text: "Anatomy and hooks", Eyebrow: "02"},
+					{Anchor: "markup-title", Text: "Rendered HTML", Eyebrow: "03", Count: "3"},
+					{Anchor: "reference-title", Text: "API reference", Eyebrow: "04"},
+				},
+			}, nil)
+		},
 	},
 	"TableOfContents": {
 		Summary:     "Renders an in-page heading outline (<nav>) with level-based variant classes and scroll-spy tracking via headless-toc.",
@@ -499,11 +542,15 @@ var headlessGuides = map[string]headlessGuide{
 		Notes:       "Pass the headings your server rendered in document order so the outline works on first paint and without JavaScript.",
 		Demo: func() render.HTML {
 			return headless.TableOfContents(headless.TableOfContentsProps{
-				ID:    "headless-demo-toc",
-				Label: "Example table of contents",
+				ID:             "headless-demo-toc",
+				Label:          "Example table of contents",
+				TargetSelector: "#docs-article",
 				Items: []headless.TOCItem{
-					{ID: "overview", Label: "Overview", Level: 2},
-					{ID: "config", Label: "Configuration", Level: 3},
+					{ID: "usage-title", Label: "Class map and usage", Level: 2},
+					{ID: "anatomy-title", Label: "Anatomy and hooks", Level: 2},
+					{ID: "markup-title", Label: "Rendered HTML", Level: 2},
+					{ID: "heading-an-observed-contents-list", Label: "An observed contents list", Level: 3},
+					{ID: "reference-title", Label: "API reference", Level: 2},
 				},
 			}, nil)
 		},
@@ -513,24 +560,78 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "NavLabel and non-empty Items are required. Variant accepts \"persistent\" (default), \"collapsible\", \"off-canvas\", or \"auto-hide\". In collapsible mode, choose either server-owned ServerCollapsed or client-persisted Collapse: \"auto\" with CollapseStorageKey (never both), and set HideDrawerTrigger: true when placing headless.SidebarDrawerTrigger in a separate top bar.",
 		Source:      []string{"headlessSidebarExample"},
 		Notes:       "Groups support native <details> (default) or button disclosure markup via GroupMarkup, and MatchPrefix delegates active-link highlighting on client navigations to the runtime active-link module.",
+		Demo: func() render.HTML {
+			return headless.Sidebar(headless.SidebarProps{
+				ID:                "headless-demo-sidebar",
+				Title:             "Workspace",
+				NavLabel:          "Example sidebar navigation",
+				Variant:           "collapsible",
+				HideDrawerTrigger: true,
+				Items: []headless.SidebarItem{
+					{Label: "Overview", Href: "/headless/sidebar", Active: true},
+					{
+						Label: "Settings",
+						Open:  true,
+						Children: []headless.SidebarItem{
+							{Label: "Team", Href: "/headless/sidebar#anatomy"},
+							{Label: "API keys", Href: "/headless/sidebar#markup"},
+						},
+					},
+				},
+			}, nil)
+		},
 	},
 	"SidebarRegion": {
 		Summary:     "Renders a sidebar's navigation landmark and item tree without outer shell chrome or collapse toggles, ready to mount inside a mobile drawer widget.",
 		Description: "Pass the same SidebarProps (NavLabel, Items, GroupMarkup, GroupIDPrefix) you pass to headless.Sidebar so the drawer body stays identical to the inline rail.",
 		Source:      []string{"headlessSidebarRegionExample"},
 		Notes:       "SidebarRegion shares headless.SidebarProps with Sidebar and carries no extra wrapper props.",
+		Demo: func() render.HTML {
+			return headless.SidebarRegion(headless.SidebarProps{
+				Title:         "Drawer nav",
+				NavLabel:      "Example drawer navigation",
+				GroupMarkup:   "button",
+				GroupIDPrefix: "headless-demo-region",
+				Items: []headless.SidebarItem{
+					{Label: "Overview", Href: "/headless/sidebarregion", Active: true},
+					{
+						Label: "Billing",
+						Children: []headless.SidebarItem{
+							{Label: "Invoices", Href: "/headless/sidebarregion#anatomy"},
+							{Label: "Usage", Href: "/headless/sidebarregion#usage"},
+						},
+					},
+				},
+			}, nil)
+		},
 	},
 	"SidebarDrawerTrigger": {
 		Summary:     "Renders the standalone drawer-open button (data-cui-open) for relocating a sidebar trigger into a top header bar.",
 		Description: "Pass the same SidebarProps carrying DrawerName and optional DrawerLabel while setting HideDrawerTrigger: true on headless.Sidebar so only one trigger opens the drawer.",
 		Source:      []string{"headlessSidebarDrawerTriggerExample"},
 		Notes:       "SidebarDrawerTrigger accepts headless.SidebarProps directly and returns empty HTML when DrawerName is empty.",
+		Demo: func() render.HTML {
+			return headless.SidebarDrawerTrigger(headless.SidebarProps{
+				DrawerName:  "ui-sidebar-drawer",
+				DrawerLabel: "Open docs navigation",
+			}, nil)
+		},
 	},
 	"BackToTop": {
-		Summary:     "Renders a semantic jump-to-top anchor (<a>) revealed by headless-navigation once the page scrolls past Threshold, with focus return to Target.",
-		Description: "Href is required so the anchor works without script. Pass Target (an element ID without '#') to scroll to and focus a specific landmark, Threshold in CSS pixels, and Smooth: true (automatically downgraded under prefers-reduced-motion).",
+		Summary:     "Renders a jump-to-top anchor (<a>) revealed by headless-navigation past Threshold, with keyboard focus return to Target.",
+		Description: "Href is required so the link works without script. Pass Target (an element ID without '#') to scroll to and focus a specific heading or landmark, Threshold in pixels, and Smooth: true (disabled automatically under prefers-reduced-motion).",
 		Source:      []string{"headlessBackToTopExample"},
-		Notes:       "Keep PartLabel visually hidden when styling an icon-only floating button while preserving an accessible name through aria-label.",
+		Notes:       "Hide PartLabel visually when styling an icon-only floating button while keeping its accessible name on aria-label.",
+		Demo: func() render.HTML {
+			return headless.BackToTop(headless.BackToTopProps{
+				ID:        "headless-demo-btt",
+				Href:      "#docs-article",
+				Target:    "docs-article",
+				Label:     "Back to top",
+				Threshold: 120,
+				Smooth:    true,
+			}, nil)
+		},
 	},
 	"Menu": {
 		Summary:     "Renders a native <details> dropdown holding a WAI-ARIA role=\"menu\" list of links, RPC actions, clipboard commands, radio/check rows, and nested submenus.",
@@ -775,24 +876,20 @@ func (s *HeadlessPrimitiveScreen) crumbs(ctx context.Context) render.HTML {
 }
 
 var headlessNoInlinePreview = map[string]bool{
-	"BackToTop":            true,
-	"ComboboxRows":         true,
-	"DatePickerMonth":      true,
-	"FieldRow":             true,
-	"LightboxViewer":       true,
-	"PageHeader":           true,
-	"RepeaterAdd":          true,
-	"RepeaterRemove":       true,
-	"SelectionItem":        true,
-	"Sidebar":              true,
-	"SidebarDrawerTrigger": true,
-	"SidebarRegion":        true,
-	"SortableItems":        true,
-	"SystemBanner":         true,
-	"ToastStack":           true,
-	"ToastTemplate":        true,
-	"ToolbarGroup":         true,
-	"ToolbarSpacer":        true,
+	"ComboboxRows":    true,
+	"DatePickerMonth": true,
+	"FieldRow":        true,
+	"LightboxViewer":  true,
+	"PageHeader":      true,
+	"RepeaterAdd":     true,
+	"RepeaterRemove":  true,
+	"SelectionItem":   true,
+	"SortableItems":   true,
+	"SystemBanner":    true,
+	"ToastStack":      true,
+	"ToastTemplate":   true,
+	"ToolbarGroup":    true,
+	"ToolbarSpacer":   true,
 }
 
 func (s *HeadlessPrimitiveScreen) previewHTML() render.HTML {
@@ -813,24 +910,28 @@ func (s *HeadlessPrimitiveScreen) previewHTML() render.HTML {
 	return cases[0].HTML
 }
 
+func (s *HeadlessPrimitiveScreen) previewHeadingAndDesc(live render.HTML) (heading, desc string) {
+	guide := headlessGuides[s.Spec.Name]
+	liveWiring := len(s.Spec.Hooks) > 0 || strings.Contains(string(live), "data-cui-open")
+	switch {
+	case guide.StyledDemo:
+		return "Live preview", "Live interactive preview of headless." + s.Spec.Name + " styled via headless.Classes with its real behavior module wired."
+	case liveWiring:
+		return "Unstyled live preview", "Raw HTML from headless." + s.Spec.Name + " (headless.Classes is nil) with its live behavior wired."
+	case strings.Contains(string(live), `class="`):
+		return "Unstyled HTML preview", "Raw HTML from headless." + s.Spec.Name + " with example class hooks and no attached stylesheet."
+	default:
+		return "Unstyled HTML preview", "Raw HTML from headless." + s.Spec.Name + " (headless.Classes is nil, no JS behavior) before attaching your own stylesheet."
+	}
+}
+
 func (s *HeadlessPrimitiveScreen) previewSection() render.HTML {
 	live := s.previewHTML()
 	if live == "" {
 		return ""
 	}
 	guide := headlessGuides[s.Spec.Name]
-	var heading, desc string
-	switch {
-	case guide.Demo != nil:
-		heading = "Live preview"
-		desc = "Live interactive preview of headless." + s.Spec.Name + " styled via headless.Classes with its real behavior module wired."
-	case len(s.Spec.Hooks) > 0:
-		heading = "Unstyled live preview"
-		desc = "Raw browser-default HTML from headless." + s.Spec.Name + " (headless.Classes is nil, zero CSS) with its live behavior module wired."
-	default:
-		heading = "Unstyled HTML preview"
-		desc = "Raw browser-default HTML from headless." + s.Spec.Name + " (headless.Classes is nil, zero CSS, zero JS) before attaching your own stylesheet."
-	}
+	heading, desc := s.previewHeadingAndDesc(live)
 	content := live
 	if guide.Demo != nil {
 		content = headlesspreview.Wrap(live)
@@ -849,13 +950,8 @@ func (s *HeadlessPrimitiveScreen) previewSection() render.HTML {
 
 func (s *HeadlessPrimitiveScreen) outline() render.HTML {
 	var items []ui.TOCItem
-	if s.previewHTML() != "" {
-		label := "Unstyled HTML preview"
-		if guide, ok := headlessGuides[s.Spec.Name]; ok && guide.Demo != nil {
-			label = "Live preview"
-		} else if len(s.Spec.Hooks) > 0 {
-			label = "Unstyled live preview"
-		}
+	if live := s.previewHTML(); live != "" {
+		label, _ := s.previewHeadingAndDesc(live)
 		items = append(items, ui.TOCItem{ID: "preview", Label: label})
 	}
 	items = append(items,
@@ -1021,12 +1117,18 @@ func (s *HeadlessPrimitiveScreen) styledSection() render.HTML {
 	}
 	links := make([]render.HTML, 0, len(wrappers))
 	for _, entry := range wrappers {
-		links = append(links, tourLink("ui."+entry.Name, "/components/"+entry.Slug))
+		pkg := componentPkg(entry.Slug)
+		prefix := pkg[strings.LastIndex(pkg, "/")+1:]
+		name := entry.Name
+		if entry.Slug == "toast" {
+			name = "ToastStack"
+		}
+		links = append(links, tourLink(prefix+"."+name, "/components/"+entry.Slug))
 	}
 	return ui.Section(ui.SectionConfig{
 		ID:          "styled",
 		Heading:     "Styled wrapper",
-		Description: "Want GoFastr's theme tokens and default stylesheet instead of styling every part yourself? Use the framework/ui wrapper built on this primitive.",
+		Description: "Want GoFastr's theme tokens and default stylesheet instead of styling every part yourself? Use the styled component built on this primitive.",
 		Compact:     true,
 	}, ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, links...))
 }

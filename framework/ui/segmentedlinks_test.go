@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestSegmentedLinks(t *testing.T) {
@@ -17,5 +19,22 @@ func TestSegmentedLinks(t *testing.T) {
 	}
 	if strings.Count(h, "aria-current") != 1 {
 		t.Errorf("want one current segment: %s", h)
+	}
+}
+
+func TestSegmentedLinksCSSFocusHoverDisabledAndTouchTargets(t *testing.T) {
+	css := segmentedLinksCSS(style.Theme{})
+	for _, want := range []string{
+		`@media (hover: hover)`,
+		`a.fui-seglinks__item:not([aria-disabled="true"]):hover`,
+		`.fui-seglinks__item:focus-visible`,
+		`.fui-seglinks__item[aria-disabled="true"]`,
+		`@media (pointer: coarse)`,
+		`min-block-size: var(--spacing-touch-target, 44px);`,
+		`min-inline-size: var(--spacing-touch-target, 44px);`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("segmentedLinksCSS missing %q:\n%s", want, css)
+		}
 	}
 }

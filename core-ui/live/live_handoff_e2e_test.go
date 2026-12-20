@@ -120,10 +120,7 @@ func patch(addr, x string, pv, v int, p map[string]any) map[string]any {
 // patches apply, whichever path brings them first, and a path that
 // brings one the other already applied leaves the value as it is.
 func TestLiveTwoPatchesOfOneCommitBothApply(t *testing.T) {
-	f := newValueFake(t)
-	c := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
-	chromedptest.MustDo(t, c, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
-	until(t, c, `!!window.__gofastr?.loadedModules?.['live-value'] && window.__gofastr.getSignal('bench.title') === 'one'`)
+	f, c := openValues(t)
 	title := `String(window.__gofastr.getSignal('bench.title'))`
 	set := func(rev uint64, title string) {
 		f.mu.Lock()
@@ -222,7 +219,7 @@ func TestLiveRejoinRefusalEmptiesAtOnceAndDropsTheOldAnswer(t *testing.T) {
 	f.set("42", "priority", "urgent", true)
 	waitFor(t, "the staff read", func() bool { return f.syncCount() > held })
 	f.mu.Lock()
-	f.deny = func(a string) bool { return a == issues }
+	f.deny = func(_, a string) bool { return a == issues }
 	f.mu.Unlock()
 	addCard(t, a, f, "c43", "43")
 	waitFor(t, "the rejoin", func() bool { return len(f.joinedBy(1)) > 0 })
@@ -275,7 +272,7 @@ func TestLiveResetAndGapJoinRefusedAddressesAgain(t *testing.T) {
 	for _, how := range []string{"reset", "gap"} {
 		t.Run(how, func(t *testing.T) {
 			f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("c42", "card-42") })
-			f.deny = func(a string) bool { return a == "card/42" }
+			f.deny = func(_, a string) bool { return a == "card/42" }
 			a := open(t, f)
 			if got := f.joinedBy(0); !slices.Equal(got, []string{issues}) {
 				t.Fatalf("the first stream joined %v", got)

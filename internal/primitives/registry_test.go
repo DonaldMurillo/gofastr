@@ -74,7 +74,7 @@ func fixture(t *testing.T, primitive string) string {
 		"primitives/store/primitive.yml":        primitive,
 		"docs/store.md":                         "# store\n",
 		"pkg/store/store.go":                    "package store\n",
-		"pkg/store/store_test.go":               "package store\n\nfunc TestOrder(t *testing.T) {}\n\nfunc TestRowParity(t *testing.T) {}\n",
+		"pkg/store/store_test.go":               "package store\n\nfunc TestOrder(t *testing.T) {}\n\nfunc TestRowParity(t *testing.T) {}\n\nfunc FuzzOrder(f *testing.F) {}\n",
 		"pkg/heavy/heavy.go":                    "package heavy\n",
 		"internal/analyzers/orderly/orderly.go": "package orderly\n",
 		"internal/analyzers/suite/suite.go":     "package suite\n\nimport _ \"example.test/m/internal/analyzers/orderly\"\n",
@@ -173,6 +173,10 @@ func TestLintRefuses(t *testing.T) {
 		{"missing rule", "    rule: Rows keep their order.\n", "", "missing rule"},
 		{"test does not exist", "TestOrder", "TestGone", "test TestGone does not exist in pkg/store"},
 		{"test without package", "pkg/store.TestOrder", "TestOrder", "must be <package dir>.<TestName>"},
+		{"property does not exist", "      - test: pkg/store.TestOrder\n", "      - property: pkg/store.FuzzGone\n", "property FuzzGone does not exist in pkg/store"},
+		{"property without package", "      - test: pkg/store.TestOrder\n", "      - property: FuzzOrder\n", "must be <package dir>.<TestName|FuzzName>"},
+		{"exhaustive does not exist", "      - test: pkg/store.TestOrder\n", "      - exhaustive: pkg/store.TestGone\n", "exhaustive TestGone does not exist in pkg/store"},
+		{"model does not exist", "      - test: pkg/store.TestOrder\n", "      - model: pkg/store.TestGone\n", "model TestGone does not exist in pkg/store"},
 		{"analyzer has no package", "analyzer: orderly", "analyzer: gone", `analyzer "gone" has no package`},
 		{"contract not in catalog", "contract: RULE1", "contract: RULE9", `contract rule "RULE9" is not in`},
 		{"two enforcers in one entry", "      - analyzer: orderly\n", "        analyzer: orderly\n", "exactly one of"},
@@ -206,6 +210,8 @@ func TestLintRefuses(t *testing.T) {
 		{"applies is not a list", "    applies:\n      - pkg/heavy/\n", "    applies: pkg/heavy/\n", "applies must be a list"},
 		{"rejected without why", "        why: It was slow.\n", "", "missing why"},
 		{"rule cut by a comment", "rule: Rows keep their order.", "rule: Rows keep their order and #tags.", `an unquoted " #" starts a YAML comment`},
+		{"fuzz function under test", "test: pkg/store.TestOrder", "test: pkg/store.FuzzOrder", `is a Fuzz function; only property accepts Fuzz*`},
+		{"fuzz function under parity", "pkg/store.TestRowParity", "pkg/store.FuzzOrder", `is a Fuzz function; only property accepts Fuzz*`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(validPrimitive, tc.old) {

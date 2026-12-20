@@ -594,9 +594,6 @@ func (h sidebarDrawerHeader) Render() render.HTML {
 func (h sidebarDrawerHeader) RenderCtx(ctx context.Context) render.HTML {
 	name := html.Span(html.TextConfig{ID: h.labelID, ExtraAttrs: html.Attrs{"hidden": ""}},
 		render.Text(i18nui.SidebarDrawerLabel.Text(ctx)))
-	if h.title == "" {
-		return html.Div(html.DivConfig{Class: "cui-slot-bare"}, name)
-	}
 	label, compact := h.closeLabel, h.compact
 	if h.resolve != nil {
 		cfg := h.resolve(ctx)
@@ -609,14 +606,16 @@ func (h sidebarDrawerHeader) RenderCtx(ctx context.Context) render.HTML {
 	if compact {
 		class += " fui-sidebar__drawer-head--compact"
 	}
+	var kids []render.HTML
+	if h.title != "" {
+		kids = append(kids, html.Span(html.TextConfig{Class: "fui-sidebar__drawer-brand"}, render.Text(h.title)))
+	}
+	kids = append(kids, Button(ButtonConfig{Ctx: ctx, Label: label, Icon: "close", IconOnly: true,
+		Variant: ButtonGhost, Class: "fui-sidebar__drawer-close",
+		ExtraAttrs: html.Attrs{"data-cui-action": "close"}}))
 	return html.Div(html.DivConfig{Class: "cui-slot-bare"},
 		name,
-		sidebarStyle.WrapHTML(html.Div(html.DivConfig{Class: class},
-			html.Span(html.TextConfig{Class: "fui-sidebar__drawer-brand"}, render.Text(h.title)),
-			Button(ButtonConfig{Ctx: ctx, Label: label, Icon: "close", IconOnly: true,
-				Variant: ButtonGhost, Class: "fui-sidebar__drawer-close",
-				ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
-		)),
+		sidebarStyle.WrapHTML(html.Div(html.DivConfig{Class: class}, kids...)),
 	)
 }
 
@@ -701,7 +700,8 @@ func sidebarCSS(_ style.Theme) string {
   font-size: var(--text-xl, 1.25rem);
   line-height: 1;
 }
-.fui-sidebar__hamburger--labelled { width: 100%; justify-content: flex-start; gap: var(--spacing-md); padding-inline: var(--spacing-md); font-size: var(--text-sm); }
+.fui-sidebar__hamburger--labelled { width: auto; justify-content: flex-start; gap: var(--spacing-md); padding-inline: var(--spacing-md); font-size: var(--text-sm); white-space: nowrap; }
+:where([data-cui-comp="ui-sidebar"].fui-sidebar--compact) .fui-sidebar__hamburger--labelled { width: 100%; }
 .fui-sidebar__hamburger--labelled::after { content: attr(aria-label); }
 /* The collapse toggle is the column's foot row: the panel icon and its
    word, muted like a nav link, held at the bottom of the column
@@ -1114,6 +1114,7 @@ func sidebarCSS(_ style.Theme) string {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
+  margin-inline-start: auto;
   width: var(--spacing-touch-target, 44px);
   height: var(--spacing-touch-target, 44px);
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);

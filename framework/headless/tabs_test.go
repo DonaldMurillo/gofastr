@@ -67,14 +67,34 @@ func TestTabsVacateStashAndState(t *testing.T) {
 }
 
 func TestTabsUnsafeHrefDegradesToFragment(t *testing.T) {
-	h := renderTabs(TabsProps{Name: "ev", Tabs: []Tab{
-		{Label: "A", Panel: render.Text("a"), Href: "javascript:alert(1)"},
-	}})
-	if strings.Contains(h, `href=""`) {
-		t.Errorf("an unsafe href degraded to an empty anchor (a link to the current page):\n%s", h)
+	for _, bad := range []string{
+		"javascript:alert(1)",
+		"#",
+		"#a\r\n",
+		"#a\x00",
+		"#a%0d%0a",
+		`#a\b`,
+		"https://evil.example/tab",
+		"//evil.example/tab",
+		"mailto:test@example.com",
+	} {
+		h := renderTabs(TabsProps{Name: "ev", Tabs: []Tab{
+			{Label: "A", Panel: render.Text("a"), Href: bad},
+		}})
+		if strings.Contains(h, `href=""`) {
+			t.Errorf("href %q degraded to an empty anchor:\n%s", bad, h)
+		}
+		if !strings.Contains(h, `href="#ev-panel-0"`) {
+			t.Errorf("href %q must degrade to the tab's fragment:\n%s", bad, h)
+		}
 	}
-	if !strings.Contains(h, `href="#ev-panel-0"`) {
-		t.Errorf("an unsafe href must degrade to the fragment the tab would have had:\n%s", h)
+	for _, good := range []string{"#details", "?tab=1", "./details?tab=2", "details?tab=2", "/services/api#limits"} {
+		h := renderTabs(TabsProps{Name: "ev", Tabs: []Tab{
+			{Label: "A", Panel: render.Text("a"), Href: good},
+		}})
+		if !strings.Contains(h, `href="`+good+`"`) {
+			t.Errorf("same-origin href %q did not survive:\n%s", good, h)
+		}
 	}
 }
 

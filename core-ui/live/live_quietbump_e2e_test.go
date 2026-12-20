@@ -1,22 +1,12 @@
 package live_test
 
-import (
-	"testing"
-	"time"
-
-	"github.com/chromedp/chromedp"
-
-	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-)
+import "testing"
 
 // A quiet bump (q), which a stream whose check the join budget put off
 // sends in place of a value patch, reads the value again through the
 // sync and leaves the bump counter alone; a bare bump still counts.
 func TestLiveQuietValueBumpRereadsWithoutCounting(t *testing.T) {
-	f := newValueFake(t)
-	c := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
-	chromedptest.MustDo(t, c, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
-	until(t, c, `!!window.__gofastr?.loadedModules?.['live-value'] && window.__gofastr.getSignal('bench.title') === 'one'`)
+	f, c := openValues(t)
 	n := f.syncCount()
 	f.mu.Lock()
 	f.vals["doc/1"] = &fakeVal{rev: 2, obj: map[string]any{"title": "two"}}
