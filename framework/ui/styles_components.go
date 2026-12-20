@@ -220,26 +220,19 @@ func codeBlockCSS(_ style.Theme) string {
   tab-size: var(--ui-code-block-tab-size, 4);
   -webkit-text-size-adjust: 100%;
 }
-[data-cui-comp="ui-code-block"] .tok-kw     { color: var(--tk-kw, #C792EA); }
-[data-cui-comp="ui-code-block"] .tok-fn     { color: var(--tk-fn, #82AAFF); }
-[data-cui-comp="ui-code-block"] .tok-str    { color: var(--tk-str, #C3E88D); }
-[data-cui-comp="ui-code-block"] .tok-num    { color: var(--tk-num, #F78C6C); }
-[data-cui-comp="ui-code-block"] .tok-com    { color: var(--tk-com, #8C93B0); font-style: italic; }
-[data-cui-comp="ui-code-block"] .tok-name   { color: var(--tk-type, #FFCB6B); }
 /* Theme token palette (emitted by the framework highlighter / markdown code
    blocks). The --tk-* vars are theme slots (style.Theme.Code, dark values in
    Theme.DarkCode) whose defaults equal these fallbacks; hosts re-skin or
    dark-adapt code blocks by overriding the slots. The fallbacks keep bare
-   hosts (no :root theme block) colored. */
-[data-cui-comp="ui-code-block"] .tk-kw   { color: var(--tk-kw, #C792EA); }
-[data-cui-comp="ui-code-block"] .tk-fn   { color: var(--tk-fn, #82AAFF); }
-[data-cui-comp="ui-code-block"] .tk-str  { color: var(--tk-str, #C3E88D); }
-[data-cui-comp="ui-code-block"] .tk-num  { color: var(--tk-num, #F78C6C); }
-/* Comment default must hold ≥4.5:1 on --color-code-surface (#18181B):
-   #676E95 measured 3.6:1 and failed axe on the SDK docs pages. */
-[data-cui-comp="ui-code-block"] .tk-com  { color: var(--tk-com, #8C93B0); font-style: italic; }
-[data-cui-comp="ui-code-block"] .tk-type { color: var(--tk-type, #FFCB6B); }
-[data-cui-comp="ui-code-block"] .tk-pn   { color: var(--tk-pn, inherit); }
+   hosts (no :root theme block) colored. Comment default must hold ≥4.5:1 on
+   --color-code-surface (#18181B). */
+[data-cui-comp="ui-code-block"] :is(.tok-kw, .tk-kw)     { color: var(--tk-kw, #C792EA); }
+[data-cui-comp="ui-code-block"] :is(.tok-fn, .tk-fn)     { color: var(--tk-fn, #82AAFF); }
+[data-cui-comp="ui-code-block"] :is(.tok-str, .tk-str)   { color: var(--tk-str, #C3E88D); }
+[data-cui-comp="ui-code-block"] :is(.tok-num, .tk-num)   { color: var(--tk-num, #F78C6C); }
+[data-cui-comp="ui-code-block"] :is(.tok-com, .tk-com)   { color: var(--tk-com, #8C93B0); font-style: italic; }
+[data-cui-comp="ui-code-block"] :is(.tok-name, .tk-type) { color: var(--tk-type, #FFCB6B); }
+[data-cui-comp="ui-code-block"] .tk-pn                   { color: var(--tk-pn, inherit); }
 
 /* Framed variant: a container with a chrome header (filename + copy) over a
    scrollable body. The container owns the surface; the body owns padding. */
@@ -1035,17 +1028,7 @@ func formCSS(_ style.Theme) string {
 }
 
 func notificationCSS(t style.Theme) string {
-	return `[data-cui-comp="ui-notification"] .fui-visually-hidden {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-[data-cui-comp="ui-notification"] {
+	return `[data-cui-comp="ui-notification"] {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: start;
@@ -1176,35 +1159,19 @@ func notificationCSS(t style.Theme) string {
 :where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-right { inset-inline-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-end, 0px)); }
 :where([data-cui-comp="ui-notification"]).fui-notification--at-top-left,
 :where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-left { inset-inline-start: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-start, 0px)); }
-@keyframes ui-notification-slide-in {
-  from { opacity: 0; transform: translateY(-12px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
+@keyframes ui-notification-slide-in { from { opacity: 0; transform: translateY(-12px); } }
 :where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-right,
 :where([data-cui-comp="ui-notification"]).fui-notification--at-bottom-left {
   animation-name: ui-notification-slide-in-up;
 }
-@keyframes ui-notification-slide-in-up {
-  from { opacity: 0; transform: translateY(12px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
+@keyframes ui-notification-slide-in-up { from { opacity: 0; transform: translateY(12px); } }
 @media (prefers-reduced-motion: reduce) {
   :where([data-cui-comp="ui-notification"]).fui-notification--floating { animation: none; }
 }` + customStatusCSS("ui-notification", "fui-notification", t)
 }
 
 func toastStackCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-toast-stack"] .fui-visually-hidden {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-[data-cui-comp="ui-toast-stack"] {
+	return `[data-cui-comp="ui-toast-stack"] {
   display: grid;
   gap: var(--spacing-md, 8px);
   pointer-events: none;
@@ -1225,22 +1192,10 @@ func toastStackCSS(_ style.Theme) string {
 /* A stack in a bottom corner rises from below; one at the top drops. */
 [class*="cui-pos-bottom"] [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item { animation-name: fui-toast-stack-rise; }
 [class*="cui-pos-bottom"] [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item[data-hui-toast-leaving] { animation-name: fui-toast-stack-sink; }
-@keyframes fui-toast-stack-in {
-  from { opacity: 0; transform: translateY(-8px) scale(0.98); }
-  to   { opacity: 1; transform: translateY(0)    scale(1);    }
-}
-@keyframes fui-toast-stack-out {
-  from { opacity: 1; transform: translateY(0)   scale(1);    }
-  to   { opacity: 0; transform: translateY(-6px) scale(0.98); }
-}
-@keyframes fui-toast-stack-rise {
-  from { opacity: 0; transform: translateY(8px) scale(0.98); }
-  to   { opacity: 1; transform: translateY(0)   scale(1);    }
-}
-@keyframes fui-toast-stack-sink {
-  from { opacity: 1; transform: translateY(0)   scale(1);    }
-  to   { opacity: 0; transform: translateY(6px) scale(0.98); }
-}
+@keyframes fui-toast-stack-in { from { opacity: 0; transform: translateY(-8px) scale(0.98); } }
+@keyframes fui-toast-stack-out { to { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+@keyframes fui-toast-stack-rise { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+@keyframes fui-toast-stack-sink { to { opacity: 0; transform: translateY(6px) scale(0.98); } }
 @media (prefers-reduced-motion: reduce) {
   [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item,
   [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item[data-hui-toast-leaving] {
@@ -1854,27 +1809,26 @@ func skipLinkCSS(_ style.Theme) string {
 }
 :where([data-cui-comp="ui-skip-link"]):focus {
   position: fixed;
-  inset-block-start: calc(var(--spacing-sm, 4px) + var(--fui-safe-block-start, 0px));
-  inset-inline-start: calc(var(--spacing-sm, 4px) + var(--fui-safe-inline-start, 0px));
+  inset-block-start: calc(var(--spacing-sm) + var(--fui-safe-block-start, 0px));
+  inset-inline-start: calc(var(--spacing-sm) + var(--fui-safe-inline-start, 0px));
   width: auto;
   height: auto;
-  padding: var(--spacing-md, 8px) var(--spacing-lg, 16px);
-  background: var(--color-primary, #18181B);
-  color: var(--color-primary-fg, #fff);
-  border-radius: var(--radii-md, 8px);
-  box-shadow: var(--shadow-md, 0 4px 6px -1px rgba(0,0,0,.1));
+  padding: var(--spacing-md) var(--spacing-lg);
+  background: var(--color-primary);
+  color: var(--color-primary-fg);
+  border-radius: var(--radii-md);
+  box-shadow: var(--shadow-md);
   font-weight: var(--font-weight-semibold);
-  font-size: var(--text-sm, 0.875rem);
+  font-size: var(--text-sm);
   text-decoration: none;
-  z-index: calc(var(--z-toast, 500) + 1);
 }
 :where([data-cui-comp="ui-skip-link"]):focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
+  outline: var(--stroke-focus) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset);
 }
 @media (forced-colors: active) {
   :where([data-cui-comp="ui-skip-link"]):focus {
-    border: var(--stroke-thick, 2px) solid Highlight;
+    border: var(--stroke-thick) solid Highlight;
   }
 }`
 }

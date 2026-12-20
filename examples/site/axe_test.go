@@ -69,7 +69,7 @@ func axeAllowlistFor(path string) map[string]string {
 		}
 	}
 	switch path {
-	case "/headless/carousel", "/headless/multiselect", "/headless/numberinput", "/headless/pagination", "/headless/taginput":
+	case "/headless/carousel", "/headless/multiselect", "/headless/numberinput", "/headless/pagination", "/headless/sidebar", "/headless/taginput":
 		return map[string]string{
 			"target-size": "unstyled raw browser-default headless preview intentionally ships zero CSS (and framework/headless marks internal control wrappers data-cui-internal so app @scope cannot style them); the styled /components/* wrappers enforce 44px touch targets",
 		}

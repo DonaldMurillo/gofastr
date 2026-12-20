@@ -32,8 +32,12 @@
     });
   }
 
+  function tabIdx(t, k) {
+    return t.getAttribute('data-cui-tab-index') || String(k);
+  }
+
   function hasTab(wrapper, index) {
-    return own(wrapper, '[role="tab"]').some((tab) => tab.getAttribute('data-cui-tab-index') === index);
+    return own(wrapper, '[role="tab"]').some((tab, k) => tabIdx(tab, k) === index);
   }
 
   const wired = new WeakSet();   // strips with an observer installed
@@ -60,12 +64,12 @@
   function syncTabs(wrapper) {
     const idx = String(parseInt(wrapper.getAttribute('data-active') || '0', 10));
     const state = wrapper.hasAttribute('data-hui-tabs-state');
-    for (const t of own(wrapper, '[role="tab"]')) {
-      const on = t.getAttribute('data-cui-tab-index') === idx;
+    own(wrapper, '[role="tab"]').forEach(function (t, k) {
+      const on = tabIdx(t, k) === idx;
       t.setAttribute('aria-selected', on ? 'true' : 'false');
       t.setAttribute('tabindex', on ? '0' : '-1');
       if (state) t.setAttribute('data-state', on ? 'active' : 'inactive');
-    }
+    });
   }
 
   // syncPanels shows the selected panel and gives every other one
@@ -75,9 +79,9 @@
   function syncPanels(wrapper) {
     const idx = String(parseInt(wrapper.getAttribute('data-active') || '0', 10));
     const disabled = new Set();
-    for (const t of own(wrapper, '[role="tab"]')) {
-      if (t.getAttribute('aria-disabled') === 'true') disabled.add(t.getAttribute('data-cui-tab-index'));
-    }
+    own(wrapper, '[role="tab"]').forEach(function (t, k) {
+      if (t.getAttribute('aria-disabled') === 'true') disabled.add(tabIdx(t, k));
+    });
     for (const panel of own(wrapper, '[role="tabpanel"]')) {
       const i = panel.getAttribute('data-cui-tab-index');
       const hidden = i === idx ? null : (disabled.has(i) ? '' : 'until-found');
@@ -170,7 +174,7 @@
     for (const panel of own(w, '[role="tabpanel"]')) {
       const i = panel.getAttribute('data-cui-tab-index');
       if (i === idx || panel.hasAttribute('hidden') || panel.getAttribute('tabindex') !== '-1') continue;
-      const tab = tabs.find(function (t) { return t.getAttribute('data-cui-tab-index') === i; });
+      const tab = tabs.find(function (t, k) { return tabIdx(t, k) === i; });
       if (!tab || tab.getAttribute('aria-disabled') === 'true') continue;
       selectIndex(w, i);
       return;
@@ -263,8 +267,8 @@
     const wrapper = panel.closest('[data-hui-tabs]');
     if (!wrapper) return;
     const i = panel.getAttribute('data-cui-tab-index');
-    const tab = own(wrapper, '[role="tab"]').find(function (t) {
-      return t.getAttribute('data-cui-tab-index') === i;
+    const tab = own(wrapper, '[role="tab"]').find(function (t, k) {
+      return tabIdx(t, k) === i;
     });
     if (!tab || tab.getAttribute('aria-disabled') === 'true') return;
     selectIndex(wrapper, i);

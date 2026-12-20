@@ -59,132 +59,11 @@ func TabsMaxPanels() int { return tabsMaxPanels }
 
 // Tabs renders the tab strip.
 func Tabs(p TabsProps, s Classes) render.HTML {
-	if p.Name == "" {
-		panic("headless: Tabs requires Name — the selection lives in the signal; without it clicking a tab does nothing")
-	}
-	checkSignalName(p.Name)
-	if len(p.Tabs) == 0 {
-		panic("headless: Tabs requires at least one tab — an empty tablist is a landmark with nothing in it")
-	}
-	if len(p.Tabs) > tabsMaxPanels {
-		panic("headless: Tabs supports at most " + strconv.Itoa(tabsMaxPanels) + " tabs, got " + strconv.Itoa(len(p.Tabs)))
-	}
-	if p.Active < 0 || p.Active >= len(p.Tabs) {
-		p.Active = 0
-	}
-	for i, tab := range p.Tabs {
-		if scrubControlBytes(tab.Label) == "" {
-			panic("headless: Tab " + strconv.Itoa(i) + " has no Label — a tab nobody can read is a control with no name")
-		}
-	}
-
-	family := make([]string, 0, 2*len(p.Tabs))
-	for i := range p.Tabs {
-		family = append(family, "-tab-"+strconv.Itoa(i), "-panel-"+strconv.Itoa(i))
-	}
-	if p.ID == "" {
-		p.ID = render.UniqueID(p.Ctx, p.Name, family...)
-	} else {
-		render.ReserveID(p.Ctx, p.ID, family...)
-	}
+	p = validateTabsProps(p)
 	b := p.Parts.Box(s)
-	var tabs []render.HTML
-	for i, tab := range p.Tabs {
-		own := html.Attrs{
-			"role":                "tab",
-			"id":                  p.ID + "-tab-" + strconv.Itoa(i),
-			"aria-selected":       strconv.FormatBool(i == p.Active),
-			"tabindex":            tabTabIndex(i == p.Active),
-			"data-cui-signal-set": p.Name + ":" + strconv.Itoa(i),
-			"data-cui-tab-index":  strconv.Itoa(i),
-		}
-		if tab.Disabled {
-			own["aria-disabled"] = "true"
-			delete(own, "data-cui-signal-set")
-		}
-		href := tab.Href
-		fragment := "#" + p.ID + "-panel-" + strconv.Itoa(i)
-		if href == "" {
-			href = fragment
-		} else if !strings.HasPrefix(href, "#") {
-			href = cleanTabHref(href)
-			if href == "" || href == "#" {
-				href = fragment
-			}
-		}
-		if !tab.Disabled {
-			own["href"] = href
-		}
-		if p.StateAttrs {
-			if i == p.Active {
-				own["data-state"] = "active"
-			} else {
-				own["data-state"] = "inactive"
-			}
-		}
-		tabs = append(tabs, b.El("a", PartTab, own, render.Text(scrubControlBytes(tab.Label))))
-	}
-
-	panelsRenderContent := false
-	for i, t := range p.Tabs {
-		if t.Panel != "" && !(p.VacateHidden && i != p.Active) {
-			panelsRenderContent = true
-			break
-		}
-	}
-
-	stash := map[string]string{}
-	var panels []render.HTML
-	for i, tab := range p.Tabs {
-		own := html.Attrs{
-			"role":               "tabpanel",
-			"id":                 p.ID + "-panel-" + strconv.Itoa(i),
-			"aria-labelledby":    p.ID + "-tab-" + strconv.Itoa(i),
-			"tabindex":           tabTabIndex(i == p.Active),
-			"data-cui-tab-index": strconv.Itoa(i),
-		}
-		if i != p.Active {
-			// until-found lets find-in-page and a fragment link reveal
-			// the panel; the module selects its tab on beforematch. A
-			// disabled tab's panel stays plainly hidden. aria-hidden is
-			// the module's to add: a panel the browser reveals with no
-			// script must not stay hidden from assistive technology.
-			if tab.Disabled {
-				Mark(own, "hidden")
-			} else {
-				own["hidden"] = "until-found"
-			}
-		}
-		vacated := p.VacateHidden && i != p.Active
-		rendersContent := tab.Panel != "" && !vacated
-		if panelsRenderContent && !rendersContent {
-			own = Internal(own)
-		}
-		if vacated {
-			stash[strconv.Itoa(i)] = string(tab.Panel)
-			panels = append(panels, b.El("div", PartTabPanel, own))
-			continue
-		}
-		panels = append(panels, b.El("div", PartTabPanel, own, tab.Panel))
-	}
-	panelChildren := panels
-	if len(stash) > 0 {
-		if buf, err := json.Marshal(stash); err == nil {
-			enc := strings.ReplaceAll(string(buf), `</`, `<\/`)
-			el := render.Tag("script", html.Attrs{
-				"type":                "application/json",
-				"data-hui-tabs-stash": "true",
-			}, render.HTML(enc))
-			if panelsRenderContent {
-				el = render.Tag("script", html.Attrs{
-					"type":                "application/json",
-					"data-hui-tabs-stash": "true",
-					"data-cui-internal":   "",
-				}, render.HTML(enc))
-			}
-			panelChildren = append(panelChildren, el)
-		}
-	}
+	tabs := renderTabLinks(p, b)
+	panelsRenderContent := tabsHaveRenderedPanel(p)
+	panelChildren := renderTabPanels(p, b, panelsRenderContent)
 
 	rootAttrs := Merge(Safe(p.ExtraAttrs, "data-active"), html.Attrs{
 		"data-cui-signal":      p.Name,
@@ -208,6 +87,168 @@ func Tabs(p TabsProps, s Classes) render.HTML {
 		b.El("nav", PartTabsNav, Internal(html.Attrs{"role": "tablist"}), tabs...),
 		b.El("div", PartTabsPanel, panelsOwn, panelChildren...),
 	)
+}
+
+func validateTabsProps(p TabsProps) TabsProps {
+	if p.Name == "" {
+		panic("headless: Tabs requires Name — the selection lives in the signal; without it clicking a tab does nothing")
+	}
+	checkSignalName(p.Name)
+	if len(p.Tabs) == 0 {
+		panic("headless: Tabs requires at least one tab — an empty tablist is a landmark with nothing in it")
+	}
+	if len(p.Tabs) > tabsMaxPanels {
+		panic("headless: Tabs supports at most " + strconv.Itoa(tabsMaxPanels) + " tabs, got " + strconv.Itoa(len(p.Tabs)))
+	}
+	if p.Active < 0 || p.Active >= len(p.Tabs) {
+		p.Active = 0
+	}
+	for i, tab := range p.Tabs {
+		if scrubControlBytes(tab.Label) == "" {
+			panic("headless: Tab " + strconv.Itoa(i) + " has no Label — a tab nobody can read is a control with no name")
+		}
+	}
+	family := make([]string, 0, 2*len(p.Tabs))
+	for i := range p.Tabs {
+		family = append(family, "-tab-"+strconv.Itoa(i), "-panel-"+strconv.Itoa(i))
+	}
+	if p.ID == "" {
+		p.ID = render.UniqueID(p.Ctx, p.Name, family...)
+	} else {
+		render.ReserveID(p.Ctx, p.ID, family...)
+	}
+	return p
+}
+
+func renderTabLinks(p TabsProps, b Box) []render.HTML {
+	tabs := make([]render.HTML, 0, len(p.Tabs))
+	for i, tab := range p.Tabs {
+		tabs = append(tabs, renderTabLink(p, b, i, tab))
+	}
+	return tabs
+}
+
+func renderTabLink(p TabsProps, b Box, i int, tab Tab) render.HTML {
+	idx := strconv.Itoa(i)
+	own := html.Attrs{
+		"role":                "tab",
+		"id":                  p.ID + "-tab-" + idx,
+		"aria-selected":       strconv.FormatBool(i == p.Active),
+		"tabindex":            tabTabIndex(i == p.Active),
+		"data-cui-signal-set": p.Name + ":" + idx,
+		"data-cui-tab-index":  idx,
+	}
+	if tab.Disabled {
+		own["aria-disabled"] = "true"
+		delete(own, "data-cui-signal-set")
+		delete(own, "data-cui-tab-index")
+	} else {
+		own["href"] = resolveTabHref(tab.Href, "#"+p.ID+"-panel-"+idx)
+	}
+	if p.StateAttrs {
+		own["data-state"] = tabStateAttr(i == p.Active)
+	}
+	return b.El("a", PartTab, own, render.Text(scrubControlBytes(tab.Label)))
+}
+
+func resolveTabHref(href, fragment string) string {
+	if href == "" {
+		return fragment
+	}
+	if strings.HasPrefix(href, "#") {
+		return href
+	}
+	href = cleanTabHref(href)
+	if href == "" || href == "#" {
+		return fragment
+	}
+	return href
+}
+
+func tabStateAttr(active bool) string {
+	if active {
+		return "active"
+	}
+	return "inactive"
+}
+
+func tabsHaveRenderedPanel(p TabsProps) bool {
+	for i, t := range p.Tabs {
+		if t.Panel != "" && !(p.VacateHidden && i != p.Active) {
+			return true
+		}
+	}
+	return false
+}
+
+func renderTabPanels(p TabsProps, b Box, panelsRenderContent bool) []render.HTML {
+	stash := map[string]string{}
+	panels := make([]render.HTML, 0, len(p.Tabs)+1)
+	for i, tab := range p.Tabs {
+		panel, stashed := renderTabPanel(p, b, i, tab, panelsRenderContent)
+		if stashed {
+			stash[strconv.Itoa(i)] = string(tab.Panel)
+		}
+		panels = append(panels, panel)
+	}
+	if el := tabsStashScript(stash, panelsRenderContent); el != "" {
+		panels = append(panels, el)
+	}
+	return panels
+}
+
+func renderTabPanel(p TabsProps, b Box, i int, tab Tab, panelsRenderContent bool) (render.HTML, bool) {
+	idx := strconv.Itoa(i)
+	own := html.Attrs{
+		"role":               "tabpanel",
+		"id":                 p.ID + "-panel-" + idx,
+		"aria-labelledby":    p.ID + "-tab-" + idx,
+		"tabindex":           tabTabIndex(i == p.Active),
+		"data-cui-tab-index": idx,
+	}
+	if i != p.Active {
+		// until-found lets find-in-page and a fragment link reveal
+		// the panel; the module selects its tab on beforematch. A
+		// disabled tab's panel stays plainly hidden. aria-hidden is
+		// the module's to add: a panel the browser reveals with no
+		// script must not stay hidden from assistive technology.
+		if tab.Disabled {
+			Mark(own, "hidden")
+		} else {
+			own["hidden"] = "until-found"
+		}
+	}
+	vacated := p.VacateHidden && i != p.Active
+	rendersContent := tab.Panel != "" && !vacated
+	if panelsRenderContent && !rendersContent {
+		own = Internal(own)
+	}
+	if vacated {
+		return b.El("div", PartTabPanel, own), true
+	}
+	return b.El("div", PartTabPanel, own, tab.Panel), false
+}
+
+func tabsStashScript(stash map[string]string, panelsRenderContent bool) render.HTML {
+	if len(stash) == 0 {
+		return ""
+	}
+	buf, err := json.Marshal(stash)
+	if err != nil {
+		return ""
+	}
+	enc := strings.ReplaceAll(string(buf), `</`, `<\/`)
+	if panelsRenderContent {
+		return render.Tag("script", html.Attrs{
+			"type":                "application/json",
+			"data-hui-tabs-stash": "true",
+			"data-cui-internal":   "",
+		}, render.HTML(enc))
+	}
+	return render.Tag("script", html.Attrs{
+		"type":                "application/json",
+		"data-hui-tabs-stash": "true",
+	}, render.HTML(enc))
 }
 
 func tabTabIndex(active bool) string {

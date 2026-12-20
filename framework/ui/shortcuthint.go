@@ -247,7 +247,7 @@ func shortcutHintCSS(_ style.Theme) string {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs, 2px);
-  font-family: var(--font-mono, ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", monospace);
+  font-family: var(--font-mono, ui-monospace, monospace);
   vertical-align: middle;
 }
 [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__key {
@@ -266,14 +266,9 @@ func shortcutHintCSS(_ style.Theme) string {
   font-weight: var(--font-weight-semibold);
   line-height: 1;
 }
-[data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-mac,
-[data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-other {
-  display: inline;
-}
-html[data-cui-os="mac"] [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-other { display: none; }
+/* Default (SSR before runtime boots, or non-JS) and Mac show Mac symbol; other OSes show Ctrl/Alt. */
+html:not([data-cui-os="other"]) [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-other,
 html[data-cui-os="other"] [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-mac { display: none; }
-/* Default (SSR before runtime boots, or non-JS): show Mac symbol. */
-html:not([data-cui-os]) [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-other { display: none; }
 
 /* Inside a button the chips take the button's own ink, so a hint on
    a primary button reads as part of it rather than a pasted-on key. */
