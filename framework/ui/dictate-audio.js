@@ -83,20 +83,29 @@
     const start = typeof field.selectionStart === 'number' ? field.selectionStart : val.length;
     const end = typeof field.selectionEnd === 'number' ? field.selectionEnd : start;
     const pre = val.slice(0, start);
-    const chunk = (pre && !/\s$/.test(pre) && !/^\s/.test(text) ? ' ' : '') + text;
-    field.value = pre + chunk + val.slice(end);
+    const post = val.slice(end);
+    let chunk = (pre && !/\s$/.test(pre) && !/^\s/.test(text) ? ' ' : '') + text;
+    if (typeof field.maxLength === 'number' && field.maxLength >= 0) {
+      const avail = Math.max(0, field.maxLength - (pre.length + post.length));
+      chunk = chunk.slice(0, avail);
+    }
+    if (!chunk && start === end) return;
+    field.value = pre + chunk + post;
     try { field.setSelectionRange(start + chunk.length, start + chunk.length); } catch (_) {}
     field.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
   let annTimer = 0;
-  const clearStatus = () => {
+  let annOwner = null;
+  const clearStatus = (owner) => {
+    if (owner && annOwner && annOwner !== owner) return;
     clearTimeout(annTimer);
     annTimer = 0;
+    annOwner = null;
     const region = document.getElementById('cui-dictate-status');
     if (region) region.textContent = '';
   };
-  const announce = (text) => {
+  const announce = (text, owner) => {
     let region = document.getElementById('cui-dictate-status');
     if (!region) {
       region = document.createElement('div');
@@ -108,6 +117,7 @@
       document.body.append(region);
     }
     clearTimeout(annTimer);
+    annOwner = owner || null;
     region.textContent = '';
     annTimer = setTimeout(() => { annTimer = 0; region.textContent = text; }, 20);
   };

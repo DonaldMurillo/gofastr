@@ -18,7 +18,7 @@
       return parsed && typeof parsed === 'object' ? parsed : {};
     } catch (_) { return {}; }
   };
-  const announce = (text) => { if (NS._dictateAudio) NS._dictateAudio.announce(text); };
+  const announce = (text, owner) => { if (NS._dictateAudio) NS._dictateAudio.announce(text, owner); };
 
   const setState = (field, btn, state, busy, pressed) => {
     const busyStr = busy ? 'true' : 'false';
@@ -117,7 +117,10 @@
     entry.state.tc = null;
     if (tc) tc.abort();
     entry.state.busy = false;
-    if (NS._dictateAudio) NS._dictateAudio.stop(rec);
+    if (NS._dictateAudio) {
+      NS._dictateAudio.stop(rec);
+      NS._dictateAudio.clearStatus(entry);
+    }
     setState(entry.field, entry.btn, 'idle', false, false);
   };
   const prune = () => {
@@ -186,7 +189,7 @@
             if (stale() || !state.rec) return;
             abortEntry(entry);
             setState(field, btn, 'error', false, false);
-            announce(micErr(err));
+            announce(micErr(err), entry);
           });
           if (!rec || stale()) {
             NS._dictateAudio.stop(rec);
@@ -196,14 +199,14 @@
           state.rec = rec;
           state.busy = false;
           setState(field, btn, 'recording', false, true);
-          announce(NS.say('ui.dictate.recording', 'Recording'));
+          announce(NS.say('ui.dictate.recording', 'Recording'), entry);
         } catch (err) {
           if (current()) {
             drop(entry);
             state.busy = false;
             const showErr = !stale();
             setState(field, btn, showErr ? 'error' : 'idle', false, false);
-            if (showErr) announce(micErr(err));
+            if (showErr) announce(micErr(err), entry);
           }
         }
         return;
@@ -213,14 +216,14 @@
       state.rec = null;
       state.busy = true;
       setState(field, btn, 'transcribing', true, false);
-      announce(NS.say('ui.dictate.transcribing', 'Transcribing'));
+      announce(NS.say('ui.dictate.transcribing', 'Transcribing'), entry);
       try {
         const audio = NS._dictateAudio;
         const pcm = await audio.decode16k(await audio.finish(rec));
         if (stale()) return;
         if (!pcm.length) {
           setState(field, btn, 'idle', false, false);
-          announce(NS.say('ui.dictate.no_speech', 'No speech detected.'));
+          announce(NS.say('ui.dictate.no_speech', 'No speech detected.'), entry);
           return;
         }
         const cfg = cfgOf();
@@ -252,14 +255,14 @@
         setState(field, btn, 'idle', false, false);
         if (text) {
           audio.insertText(field, text);
-          announce(NS.say('ui.dictate.dictated', 'Dictated: {{text}}', { text }));
+          announce(NS.say('ui.dictate.dictated', 'Dictated: {{text}}', { text }), entry);
         } else {
-          announce(NS.say('ui.dictate.no_speech', 'No speech detected.'));
+          announce(NS.say('ui.dictate.no_speech', 'No speech detected.'), entry);
         }
       } catch (err) {
         if (stale()) return;
         setState(field, btn, 'error', false, false);
-        announce(NS.say('ui.dictate.failed', 'Transcription failed: {{error}}', { error: (err && err.message) || 'model failed to load' }));
+        announce(NS.say('ui.dictate.failed', 'Transcription failed: {{error}}', { error: (err && err.message) || 'model failed to load' }), entry);
       } finally {
         if (current()) {
           drop(entry);
