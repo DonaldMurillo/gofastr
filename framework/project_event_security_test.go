@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
@@ -95,6 +96,9 @@ func TestProjectEventRefusesAnEntityWithNoReadRoute(t *testing.T) {
 	}
 	if _, ok := app.ProjectEvent(context.Background(), ev("notes")); !ok {
 		t.Error("a public entity with routes was refused")
+	}
+	if _, ok := app.ProjectEvent(access.WithHeldScopes(context.Background(), nil), ev("notes")); ok {
+		t.Error("a token with no scopes was shown a public record")
 	}
 	noDB := NewApp(WithoutDefaultMiddleware())
 	noDB.Entity("notes", entity.EntityConfig{Table: "notes", Fields: fields, Exposure: &entity.ExposureConfig{Public: true}})

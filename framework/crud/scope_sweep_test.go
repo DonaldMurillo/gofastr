@@ -96,7 +96,7 @@ func TestReadScopeNilExposure(t *testing.T) {
 	ent := entity.Define("bare", entity.EntityConfig{Table: "bare", Fields: []schema.Field{{Name: "x", Type: schema.String}}})
 	ent.Config.Exposure = nil
 	ch := &CrudHandler{Entity: ent}
-	if preds := readScopeFilters(context.Background(), ent); preds != nil {
+	if preds := readScopeFilters(context.Background(), ent, nil); preds != nil {
 		t.Fatalf("readScopeFilters = %v, want nil", preds)
 	}
 	if !ch.readScopeAllowsRecord(map[string]any{"x": "a"}) {
@@ -124,7 +124,7 @@ func TestReadScopeTwoInPredicatesStayApart(t *testing.T) {
 		{Field: "status", Op: "in", Values: []string{"a", "b"}},
 		{Field: "status", Op: "in", Values: []string{"b", "c"}},
 	}}}
-	sql, args := renderReadScope(readScopeFilters(context.Background(), ent), "", 1)
+	sql, args := renderReadScope(readScopeFilters(context.Background(), ent, nil), "", 1)
 	if strings.Count(sql, " IN (") != 2 || len(args) != 4 {
 		t.Fatalf("rendered %q %v, want two IN lists of two", sql, args)
 	}
