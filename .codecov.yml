@@ -1,0 +1,25 @@
+# Codecov configuration for GoFastr.
+# Coverage is uploaded from the full-suite main CI run (ci.yml) so public
+# metrics reflect framework and CLI packages without adding bot noise to PRs.
+# Blocking coverage floors are enforced in-repo by scripts/coverage-floors.sh.
+
+codecov:
+  require_ci_to_pass: true
+
+comment: false
+
+coverage:
+  precision: 1
+  round: nearest
+  status:
+    project: off
+    patch: off
+
+ignore:
+  - "examples/**"
+  - "benchmarks/**"
+  - "evals/**"
+  - "internal/testapps/**"
+  - "_scratch/**"
+  - "**/*_test.go"
+  - "**/testdata/**"
