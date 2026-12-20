@@ -46,6 +46,14 @@ func TestPackKeepsAnIndexExpression(t *testing.T) {
 	}
 }
 
+func TestPackRefusesNonLiteralIndexExpression(t *testing.T) {
+	call := parseEntityCall(t, `app.Entity("customers", framework.EntityConfig{Indices: []framework.Index{{Name: "lower_email", Expression: emailExpr}}})`)
+	_, err := PackEntityDeclFromCall(call)
+	if err == nil || !strings.Contains(err.Error(), "lower_email") || !strings.Contains(err.Error(), "Expression") {
+		t.Fatalf("got %v, want an error naming the index and Expression", err)
+	}
+}
+
 // A schema.Field key the app spec cannot hold fails the pack, naming the
 // key: WireName was dropped, so the packed spec's client read "bodyText"
 // while CRUD served "content", and every read came back empty.
