@@ -2015,6 +2015,14 @@ func backToTopCSS(_ style.Theme) string {
   transform: translateY(0);
   pointer-events: auto;
 }
+@media (scripting: none) {
+  :where([data-cui-comp="ui-back-to-top"]) {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    pointer-events: auto;
+  }
+}
 
 /* ── Interaction ── */
 /* Knobs: --ui-back-to-top-hover-shadow / -active-shadow and
@@ -2023,7 +2031,7 @@ func backToTopCSS(_ style.Theme) string {
    motion's translate composes with it. */
 @media (hover: hover) {
   [data-cui-comp="ui-back-to-top"]:hover {
-    background: var(--ui-back-to-top-hover-bg, color-mix(in oklab, var(--ui-back-to-top-bg, var(--color-primary)) 85%, currentColor));
+    background: var(--ui-back-to-top-hover-bg, var(--ui-back-to-top-bg, var(--color-primary, #18181B)));
     box-shadow: var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))));
     translate: var(--ui-back-to-top-hover-translate, var(--ui-press-hover-translate, none));
   }
@@ -2059,7 +2067,7 @@ func backToTopCSS(_ style.Theme) string {
   margin-inline: auto;
 }
 .fui-back-to-top--tr,
-.fui-back-to-top--tl { inset-block-start: calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-offset, 0px) + var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-block-start, 0px)); }
+.fui-back-to-top--tl { inset-block-start: calc(var(--ui-sticky-top, var(--fui-safe-block-start, 0px)) + var(--ui-sheet-bar-offset, 0px) + var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px)))); }
 
 /* ── Sizes ── */
 .fui-back-to-top--sm {

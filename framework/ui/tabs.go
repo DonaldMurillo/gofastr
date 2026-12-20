@@ -98,12 +98,12 @@ func tabsCSS(_ style.Theme) string {
 	b.WriteString(`[data-cui-comp="fui-tabs"] .fui-tab:focus-visible{outline:var(--stroke-focus, 2px) solid var(--color-text-subtle);outline-offset:calc(-1 * var(--stroke-focus-offset, 2px))}`)
 	b.WriteString(`@media (pointer: coarse){[data-cui-comp="fui-tabs"] .fui-tab{min-block-size:var(--spacing-touch-target, 44px)}}`)
 	b.WriteString(`[data-cui-comp="fui-tabs"] .fui-tabs-content{padding-top:var(--spacing-lg, 16px)}`)
-	// Forced colours drop the selected tab's background and shadow, so it
-	// takes a Highlight underline keyed on the state assistive technology reads.
-	b.WriteString(`@media (forced-colors: active){[data-cui-comp="fui-tabs"] .fui-tab{border-color:Canvas}[data-cui-comp="fui-tabs"] .fui-tab[aria-selected="true"]{border-color:Highlight;border-block-end-width:var(--stroke-thick, 2px)}[data-cui-comp="fui-tabs"] .fui-tab[aria-disabled="true"]{color:GrayText;border-color:GrayText}}`)
 	b.WriteString(`[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-selected="true"]{color:var(--fui-foreground, var(--color-text, #09090B));background:var(--fui-surface, var(--color-surface, #FFFFFF));box-shadow:var(--shadow-xs)}`)
 	for i := range tabsMaxPanels {
 		b.WriteString(fmt.Sprintf(`[data-cui-comp="fui-tabs"][data-active="%d"]>.fui-tabs-nav>.fui-tab[data-cui-tab-index="%d"]{color:var(--fui-foreground, var(--color-text, #09090B));background:var(--fui-surface, var(--color-surface, #FFFFFF));box-shadow:var(--shadow-xs)}`, i, i))
 	}
+	// Forced colours drop the selected tab's background and shadow, so it
+	// takes a Highlight underline keyed on the state assistive technology reads.
+	b.WriteString(`@media (forced-colors: active){[data-cui-comp="fui-tabs"] .fui-tab{border-color:Canvas}[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-selected="true"]{border-color:Highlight;border-block-end-width:var(--stroke-thick, 2px)}[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-disabled="true"]{color:GrayText;border-color:GrayText}[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-selected="true"][aria-disabled="true"]{color:GrayText;border-color:Highlight}}`)
 	return b.String()
 }

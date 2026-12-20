@@ -434,6 +434,12 @@ details[data-cui-comp="ui-menu"]:not([open]) .fui-menu__panel { display: none; }
 [data-cui-comp="ui-menu"] .fui-menu__item--danger:focus-visible {
   background: color-mix(in oklab, var(--color-danger, #B91C1C) 10%, transparent);
 }
+@media (forced-colors: active) {
+  [data-cui-comp="ui-menu"] .fui-menu__item:focus-visible {
+    outline: var(--stroke-thick, 2px) solid Highlight;
+    outline-offset: calc(-1 * var(--stroke-thick, 2px));
+  }
+}
 @media (hover: hover) {
   [data-cui-comp="ui-menu"] .fui-menu__item:hover {
     background: var(--color-surface-soft, #F4F4F5);
@@ -500,6 +506,11 @@ details[data-cui-comp="ui-menu"]:not([open]) .fui-menu__panel { display: none; }
 @media ` + style.BelowMD(th) + ` {
   :is(details[data-cui-comp="ui-menu"], [data-cui-comp="ui-menu"] > details[data-hui-menu]) > .fui-menu__panel {
     max-block-size: calc(100dvh - var(--spacing-xl, 24px) * 2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  :is(details[data-cui-comp="ui-menu"], [data-cui-comp="ui-menu"] > details[data-hui-menu]) > .fui-menu__panel[popover] {
+    max-block-size: min(calc(100dvh - var(--spacing-xl, 24px) * 2), 100%);
     overflow-y: auto;
     overscroll-behavior: contain;
   }

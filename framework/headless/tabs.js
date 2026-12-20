@@ -27,6 +27,9 @@
   // of its panels is another wrapper's, and a click, an arrow or a
   // resync on the outer strip must not touch it.
   function own(wrapper, sel) {
+    if (sel === '[role="tab"]') {
+      return Array.from(wrapper.querySelectorAll(':scope > [role="tablist"] > [role="tab"]'));
+    }
     return Array.from(wrapper.querySelectorAll(sel)).filter(function (el) {
       return el.closest('[data-hui-tabs]') === wrapper;
     });
@@ -106,9 +109,8 @@
     syncTabs(wrapper);
     syncPanels(wrapper);
     // The kernel's data-active mirror (core-ui/runtime frag/signals.js)
-    // writes aria-selected on every [role=tab][data-cui-tab-index]
-    // under the wrapper whose signal changed, nested strips included:
-    // each nested strip is put back from its own data-active.
+    // writes aria-selected on the strip's own :scope>[role=tablist]>[role=tab]
+    // buttons; keep nested strips synced if anything wrote their attributes directly.
     for (const inner of wrapper.querySelectorAll('[data-hui-tabs]')) syncTabs(inner);
     if (!wrapper.hasAttribute('data-hui-tabs-vacate')) return;
     const stash = stashMap(wrapper);
@@ -209,11 +211,12 @@
     const wrapper = tab.closest('[data-hui-tabs]');
     if (!wrapper) return;
     const all = own(wrapper, '[role="tab"]');
+    const idx = all.indexOf(tab);
+    if (idx < 0) return;
     const tabs = all.filter(function (t) {
       return t.getAttribute('aria-disabled') !== 'true';
     });
     if (tabs.length === 0) return;
-    const idx = all.indexOf(tab);
     const rtl = getComputedStyle(tab).direction === 'rtl';
 
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -247,7 +250,9 @@
     if (!tab || tab.getAttribute('aria-disabled') === 'true') return;
     const wrapper = tab.closest('[data-hui-tabs]');
     if (!wrapper) return;
-    for (const t of own(wrapper, '[role="tab"]')) {
+    const all = own(wrapper, '[role="tab"]');
+    if (!all.includes(tab)) return;
+    for (const t of all) {
       const on = t === tab;
       t.setAttribute('aria-selected', on ? 'true' : 'false');
       t.setAttribute('tabindex', on ? '0' : '-1');
@@ -281,7 +286,9 @@
     if (!tab) return;
     const wrapper = tab.closest('[data-hui-tabs]');
     if (!wrapper) return;
-    for (const t of own(wrapper, '[role="tab"]')) {
+    const all = own(wrapper, '[role="tab"]');
+    if (!all.includes(tab)) return;
+    for (const t of all) {
       const on = t === tab;
       t.setAttribute('tabindex', on ? '0' : '-1');
     }

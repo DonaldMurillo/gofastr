@@ -1262,8 +1262,8 @@ func TestE2E_NavigationGuides(t *testing.T) {
 		chromedp.Navigate(base+"/components/segmentedlinks"), pageReady(),
 		chromedp.Click(chromedp.CSS(`#example a[href="/components/segmentedlinks?guide-status=open"]`)),
 		waitFor(`document.querySelector('[data-guide-seglinks-status="open"]') !== null`),
-		chromedp.Click(chromedp.CSS(`#icon-only a[href="/components/segmentedlinks?guide-view=grid"]`)),
-		waitFor(`document.querySelector('[data-guide-seglinks-view="grid"]') !== null`),
+		chromedp.Click(chromedp.CSS(`#icon-only a[href*="guide-view=grid"]`)),
+		waitFor(`document.querySelector('[data-guide-seglinks-view="grid"]') !== null && document.querySelector('[data-guide-seglinks-status="open"]') !== null`),
 	)
 	run("section-menu",
 		chromedp.Navigate(base+"/components/section-menu"), pageReady(),

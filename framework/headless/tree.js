@@ -12,7 +12,7 @@
     cl = (e, s) => e?.closest?.(s), on = (e, f) => D.addEventListener(e, f), st = new Map(),
     rov = (tr, it) => { qsa(tr, T0).forEach((n) => sa(n, X, '-1')); sa(it, X, '0'); },
     foc = (tr, it) => { rov(tr, it); it.focus(); },
-    setOpen = (it, o, g = qs(it, GR)) => { sa(it, A, String(o)); g?.toggleAttribute('hidden', !o); };
+    setOpen = (it, o, g = qs(it, GR)) => { sa(it, A, o); g?.toggleAttribute('hidden', !o); };
 
   on('click', (e) => {
     const t = e.target, it = cl(t, T), tr = cl(it, R);
@@ -61,9 +61,9 @@
     if (to !== undefined) return go(rows[Math.max(0, Math.min(rows.length - 1, to))]);
     if (k === 'ArrowRight' || k === 'ArrowLeft') {
       if ((k === 'ArrowRight') !== (getComputedStyle(it).direction === 'rtl')) {
-        if (exp) exp === 'false' ? flip('true') : go(qs(it, GR + '>' + T));
+        if (exp) exp === 'false' ? flip(true) : go(qs(it, GR + '>' + T));
       } else {
-        exp === 'true' ? flip('false') : go(cl(it.parentElement, T));
+        exp === 'true' ? flip(false) : go(cl(it.parentElement, T));
       }
       return;
     }
@@ -71,9 +71,9 @@
       e.preventDefault();
       const rl = qs(it, DW + '>a[href],' + S + 'a[href]');
       if (k === 'Enter' && rl) return rl.click();
-      return exp ? flip(exp === 'true' ? 'false' : 'true') : qs(it, 'a,button')?.click();
+      return exp ? flip(exp !== 'true') : qs(it, 'a,button')?.click();
     }
-    if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (k.length === 1 && !(e.ctrlKey || e.metaKey || e.altKey)) {
       const now = Date.now(), lo = k.toLowerCase();
       buf = now - at > 800 ? lo : buf + lo;
       at = now;
@@ -85,20 +85,18 @@
     }
   });
 
-  const rest = (tr) => {
-    if (!tr.id) return;
-    for (const it of qsa(tr, T + '[id][' + A + ']')) {
+  const rest = (tr, fb) => {
+    if (tr.id) for (const it of qsa(tr, T + '[id][' + A + ']')) {
       const o = st.get(tr.id + '\0' + it.id), g = qs(it, GR);
       if (o == null || !o && qs(it, '[aria-selected="true"]') || o && g && ga(g, 'data-cui-signal') != null && !g.children.length) continue;
       setOpen(it, o, g);
     }
     const r = rowsOf(tr);
-    if (r[0] && !r.includes(qs(tr, T0))) rov(tr, r[0]);
+    r[0] && !r.includes(qs(tr, T0)) && rov(tr, r.includes(fb) ? fb : r[0]);
   };
 
   (NS._moduleScanners ||= {})[N] = (r) => {
-    const s = r?.querySelectorAll ? r : D;
-    s.matches?.(R) && rest(s);
-    qsa(s, R).forEach(rest);
+    const s = r?.querySelectorAll ? r : D, p = cl(s, R);
+    p ? rest(p, cl(s, T)) : qsa(s, R).forEach(rest);
   };
 })();

@@ -199,6 +199,9 @@ func dropdownCSS(_ style.Theme) string {
   box-sizing: border-box;
   min-inline-size: min(var(--ui-dropdown-min-width, 14rem), calc(100vi - var(--spacing-2xl, 32px)));
   max-inline-size: min(var(--ui-dropdown-max-width, 28rem), calc(100vi - var(--spacing-2xl, 32px)));
+  max-block-size: calc(100dvh - var(--spacing-xl, 24px) * 2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--spacing-md, 8px);
   background: var(--color-surface, #FFF);
   color: var(--color-text, #09090B);
@@ -221,8 +224,10 @@ func dropdownCSS(_ style.Theme) string {
     position: fixed;
     inset: auto;
     block-size: max-content;
+    max-block-size: min(calc(100dvh - var(--spacing-xl, 24px) * 2), 100%);
     margin: var(--spacing-sm, 4px) 0;
-    overflow: visible;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     translate: none;
     position-area: block-end span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
