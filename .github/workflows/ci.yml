@@ -397,7 +397,10 @@ jobs:
       - name: Upload coverage artifact (main only)
         # Hands the full-suite main coverprofile to the isolated `codecov` job
         # below so `id-token: write` never sits on a job that runs PR code.
+        # Non-fatal so a GitHub Artifacts outage never fails the blocking test
+        # job or blocks releases.
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cover-profile
@@ -1358,6 +1361,7 @@ jobs:
     name: "publish coverage (main)"
     needs: test
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
