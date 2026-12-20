@@ -89,5 +89,28 @@
     field.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
-  NS._dictateAudio = { start, finish, stop, decode16k, insertText };
+  let annTimer = 0;
+  const clearStatus = () => {
+    clearTimeout(annTimer);
+    annTimer = 0;
+    const region = document.getElementById('cui-dictate-status');
+    if (region) region.textContent = '';
+  };
+  const announce = (text) => {
+    let region = document.getElementById('cui-dictate-status');
+    if (!region) {
+      region = document.createElement('div');
+      region.id = 'cui-dictate-status';
+      region.className = 'cui-visually-hidden';
+      region.setAttribute('role', 'status');
+      region.setAttribute('aria-live', 'polite');
+      region.setAttribute('aria-atomic', 'true');
+      document.body.append(region);
+    }
+    clearTimeout(annTimer);
+    region.textContent = '';
+    annTimer = setTimeout(() => { annTimer = 0; region.textContent = text; }, 20);
+  };
+
+  NS._dictateAudio = { start, finish, stop, decode16k, insertText, announce, clearStatus };
 })();

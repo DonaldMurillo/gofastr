@@ -563,6 +563,36 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   const triggerSwapActiveWorked = trigStop.n > 0 && trigField.getAttribute('data-state') === 'recording';
   window.dispatchEvent(new CustomEvent('gofastr:navigate'));
   trigWrap.remove();
+
+  // 9) Inserting field B between wired field A and A's auto button does not steal A's button;
+  // detaching and reinserting a field preserves its lock-mirror observer.
+  const ownWrap = document.createElement('div');
+  const fieldA = document.createElement('input');
+  fieldA.id = 'own-a';
+  fieldA.setAttribute('data-cui-dictate', '');
+  ownWrap.append(fieldA);
+  document.body.append(ownWrap);
+  window.__gofastr._moduleScanners.dictate(ownWrap);
+  const btnA = fieldA.nextElementSibling;
+  const fieldB = document.createElement('input');
+  fieldB.id = 'own-b';
+  fieldB.setAttribute('data-cui-dictate', '');
+  fieldA.insertAdjacentElement('afterend', fieldB);
+  window.__gofastr._moduleScanners.dictate(ownWrap);
+  const btnB = fieldB.nextElementSibling;
+  if (!btnA || !btnB || btnA === btnB || btnA.getAttribute('data-cui-dictate-trigger') !== 'own-a' || btnB.getAttribute('data-cui-dictate-trigger') !== 'own-b') {
+    throw new Error('auto button ownership violated');
+  }
+  fieldA.remove();
+  fieldA.disabled = true;
+  await sleep(20);
+  ownWrap.prepend(fieldA);
+  window.__gofastr._moduleScanners.dictate(ownWrap);
+  fieldA.disabled = false;
+  await waitFor(() => !btnA.disabled);
+  fieldA.disabled = true;
+  await waitFor(() => btnA.disabled);
+  ownWrap.remove();
   navigator.mediaDevices.getUserMedia = origGUM;
 
   return JSON.stringify({

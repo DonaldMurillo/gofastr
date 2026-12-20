@@ -214,6 +214,17 @@ func TestComputeModuleProgressEventsTransferAndTimeouts(t *testing.T) {
   } catch (err) {
     shortTimeoutErr = err.message;
   }
+  const ac = new AbortController();
+  let abortedErr = '';
+  const abortedTask = c.task('e2e-module-worker', 'slow', { ms: 200 }, { timeoutMs: 40, signal: ac.signal })
+    .catch((err) => { abortedErr = err.message; });
+  const survivingTask = c.task('e2e-module-worker', 'slow', { ms: 120 }, { timeoutMs: 0 });
+  ac.abort();
+  await abortedTask;
+  const survivingDone = await survivingTask;
+  if (!abortedErr.includes('aborted') || survivingDone !== 'done') {
+    throw new Error('signal abort broke sibling: err=' + abortedErr + ' sibling=' + survivingDone);
+  }
   const slowDone = await c.task('e2e-module-worker', 'slow', { ms: 60 }, { timeoutMs: 0 });
   let workerDefaultTimeoutErr = '';
   try {

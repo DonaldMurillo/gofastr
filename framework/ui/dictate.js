@@ -9,7 +9,6 @@
   const byBtn = new WeakMap();
   const active = new Set();
   let navEpoch = 0;
-  let annTimer = 0;
   let obs = null;
 
   const cfgOf = () => {
@@ -19,27 +18,7 @@
       return parsed && typeof parsed === 'object' ? parsed : {};
     } catch (_) { return {}; }
   };
-  const clearStatus = () => {
-    clearTimeout(annTimer);
-    annTimer = 0;
-    const region = document.getElementById('cui-dictate-status');
-    if (region) region.textContent = '';
-  };
-  const announce = (text) => {
-    let region = document.getElementById('cui-dictate-status');
-    if (!region) {
-      region = document.createElement('div');
-      region.id = 'cui-dictate-status';
-      region.className = 'cui-visually-hidden';
-      region.setAttribute('role', 'status');
-      region.setAttribute('aria-live', 'polite');
-      region.setAttribute('aria-atomic', 'true');
-      document.body.append(region);
-    }
-    clearTimeout(annTimer);
-    region.textContent = '';
-    annTimer = setTimeout(() => { annTimer = 0; region.textContent = text; }, 20);
-  };
+  const announce = (text) => { if (NS._dictateAudio) NS._dictateAudio.announce(text); };
 
   const setState = (field, btn, state, busy, pressed) => {
     const busyStr = busy ? 'true' : 'false';
@@ -79,12 +58,20 @@
   const findTrigger = (field, scope) => {
     const exp = findExplicit(field, scope);
     if (exp) return exp;
+    const id = field.id;
     const next = field.nextElementSibling;
-    if (next && next.hasAttribute('data-cui-dictate-auto')) {
+    const owner = next && next.hasAttribute('data-cui-dictate-auto') ? byBtn.get(next)?.entry.field : null;
+    if (next && next.hasAttribute('data-cui-dictate-auto') && (!owner || owner === field || !owner.isConnected)) {
+      if (id) {
+        next.setAttribute('data-cui-dictate-trigger', id);
+        next.setAttribute('aria-controls', id);
+      } else {
+        next.removeAttribute('data-cui-dictate-trigger');
+        next.removeAttribute('aria-controls');
+      }
       next.disabled = ownLocked(field);
       return next;
     }
-    const id = field.id;
     const loc = scope && scope.querySelectorAll ? scope.querySelectorAll('template[data-cui-dictate-button]') : [];
     const all = loc.length ? loc : document.querySelectorAll('template[data-cui-dictate-button]');
     const tpl = all[all.length - 1];
@@ -126,6 +113,9 @@
     entry.state.gen++;
     const rec = entry.state.rec;
     entry.state.rec = null;
+    const tc = entry.state.tc;
+    entry.state.tc = null;
+    if (tc) tc.abort();
     entry.state.busy = false;
     if (NS._dictateAudio) NS._dictateAudio.stop(rec);
     setState(entry.field, entry.btn, 'idle', false, false);
@@ -160,12 +150,12 @@
     const prev = byBtn.get(btn);
     if (prev) teardown(prev);
     const ctrl = new AbortController();
-    const state = { btn, rec: null, busy: false, gen: 0 };
+    const state = { btn, rec: null, tc: null, busy: false, gen: 0 };
     const entry = { field, btn, state };
     let sync = null;
     if (btn.hasAttribute('data-cui-dictate-auto') && typeof MutationObserver === 'function') {
       sync = new MutationObserver(() => {
-        if (!field.isConnected) { sync.disconnect(); return; }
+        if (!field.isConnected) return;
         btn.disabled = ownLocked(field);
         if (isLocked(field) && active.has(entry)) abortEntry(entry);
       });
@@ -238,12 +228,15 @@
         if (!worker) throw new Error('no speech worker configured');
         await NS.loadModule('compute');
         if (stale()) return;
+        const tc = new AbortController();
+        state.tc = tc;
         const res = await NS.compute.task(worker, 'transcribe', {
           audio: pcm.buffer,
           model: field.getAttribute('data-cui-dictate') || cfg.model || '',
           language: field.getAttribute('data-cui-dictate-lang') || '',
           config: cfg.config || null,
         }, {
+          signal: tc.signal,
           transfer: [pcm.buffer],
           onProgress: (ev) => {
             if (stale() || !ev) return;
@@ -270,6 +263,7 @@
       } finally {
         if (current()) {
           drop(entry);
+          state.tc = null;
           state.busy = false;
           if (stale()) setState(field, btn, 'idle', false, false);
         }
@@ -295,7 +289,7 @@
 
   const abortAll = () => {
     navEpoch++;
-    clearStatus();
+    if (NS._dictateAudio) NS._dictateAudio.clearStatus();
     for (const entry of [...active]) abortEntry(entry);
   };
   window.addEventListener('gofastr:navigate', abortAll);
