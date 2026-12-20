@@ -394,33 +394,45 @@ func (ch *CrudHandler) applyIncludeTree(ctx context.Context, rows []map[string]a
 	}
 	parentKey := ch.keyCols()
 	ids := collectRowKeys(rows, parentKey, ch.convertKey)
+	budget := newIncludeBudget()
+	loaded, err := ch.loadScopedIncludeNodes(ctx, ch.Entity.GetTable(), parentKey, nodes, ids, budget)
+	if err != nil {
+		return err
+	}
+	if err := ch.attachIncludeNodes(rows, parentKey, nodes, loaded, budget); err != nil {
+		return err
+	}
+	return ch.applyChildReadHooks(ctx, nodes, rows)
+}
 
+func (ch *CrudHandler) loadScopedIncludeNodes(ctx context.Context, table string, key []string, nodes []*IncludeNode, ids []string, budget *includeBudget) (map[string]map[string]any, error) {
 	loaded := make(map[string]map[string]any, len(ids))
 	for _, id := range ids {
 		loaded[id] = make(map[string]any)
 	}
-	budget := newIncludeBudget()
 	for _, node := range nodes {
 		applyRelatedScope(ctx, node)
-		applyRelatedReadScope(ctx, node)
-		applyPivotScope(ctx, node)
+		applyRelatedReadScope(ctx, node, ch.Registry)
+		applyPivotScope(ctx, node, ch.Registry)
 		if err := ch.applyChildBeforeHooks(ctx, node); err != nil {
-			return err
+			return nil, err
 		}
-		if err := loadIncludeNode(ctx, ch.conn(ctx), ch.Entity.GetTable(), parentKey, node, ids, loaded, budget); err != nil {
+		if err := loadIncludeNode(ctx, ch.conn(ctx), table, key, node, ids, loaded, budget); err != nil {
 			if errors.Is(err, errIncludeBudget) {
-				return err
+				return nil, err
 			}
-			return fmt.Errorf("eager load %s: %w", node.Relation.Name, err)
+			return nil, fmt.Errorf("eager load %s: %w", node.Relation.Name, err)
 		}
 		decodeEntityReadColumns(node.Target, gatherLoadedRows(loaded, node.Relation.Name))
 	}
 	dedupeRepeatedRelations(nodes, loaded)
-
 	if err := ch.recurseIncludeChildren(ctx, nodes, loaded, budget); err != nil {
-		return err
+		return nil, err
 	}
+	return loaded, nil
+}
 
+func (ch *CrudHandler) attachIncludeNodes(rows []map[string]any, parentKey []string, nodes []*IncludeNode, loaded map[string]map[string]any, budget *includeBudget) error {
 	converted := map[uintptr]*convertedSubtree{}
 	trees := ch.includeConvTrees(nodes)
 	for _, row := range rows {
@@ -439,8 +451,7 @@ func (ch *CrudHandler) applyIncludeTree(ctx context.Context, rows []map[string]a
 			row[outKey] = out
 		}
 	}
-
-	return ch.applyChildReadHooks(ctx, nodes, rows)
+	return nil
 }
 
 // recurseLoadOnRawRows loads children onto rawRows, which carry raw column
@@ -451,27 +462,8 @@ func (ch *CrudHandler) recurseLoadOnRawRows(ctx context.Context, target *entity.
 	if len(ids) == 0 {
 		return nil
 	}
-	loaded := make(map[string]map[string]any, len(ids))
-	for _, id := range ids {
-		loaded[id] = make(map[string]any)
-	}
-	for _, node := range children {
-		applyRelatedScope(ctx, node)
-		applyRelatedReadScope(ctx, node)
-		applyPivotScope(ctx, node)
-		if err := ch.applyChildBeforeHooks(ctx, node); err != nil {
-			return err
-		}
-		if err := loadIncludeNode(ctx, ch.conn(ctx), target.GetTable(), key, node, ids, loaded, budget); err != nil {
-			if errors.Is(err, errIncludeBudget) {
-				return err
-			}
-			return fmt.Errorf("eager load %s: %w", node.Relation.Name, err)
-		}
-		decodeEntityReadColumns(node.Target, gatherLoadedRows(loaded, node.Relation.Name))
-	}
-	dedupeRepeatedRelations(children, loaded)
-	if err := ch.recurseIncludeChildren(ctx, children, loaded, budget); err != nil {
+	loaded, err := ch.loadScopedIncludeNodes(ctx, target.GetTable(), key, children, ids, budget)
+	if err != nil {
 		return err
 	}
 	for _, row := range rawRows {
@@ -801,18 +793,18 @@ func applyRelatedScope(ctx context.Context, node *IncludeNode) {
 	node.Filters = append(eagerScopeFilters(ctx, node.Target), node.Filters...)
 }
 
-func applyPivotScope(ctx context.Context, node *IncludeNode) {
+func applyPivotScope(ctx context.Context, node *IncludeNode, reg entity.Registry) {
 	if node == nil || node.Pivot == nil {
 		return
 	}
-	node.PivotScopes = pivotScopes(ctx, node.Pivot)
+	node.PivotScopes = pivotScopes(ctx, node.Pivot, reg)
 }
 
-func applyRelatedReadScope(ctx context.Context, node *IncludeNode) {
+func applyRelatedReadScope(ctx context.Context, node *IncludeNode, reg entity.Registry) {
 	if node == nil || node.Target == nil {
 		return
 	}
-	node.ReadScopes = readScopeFilters(ctx, node.Target)
+	node.ReadScopes = readScopeFilters(ctx, node.Target, reg)
 }
 
 // hopTreeFor is the converter tree of the entity targetName resolves to

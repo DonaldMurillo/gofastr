@@ -91,7 +91,7 @@ func TestEagerLoadDoesNotMatchEmptyTenantOrOwnerRows(t *testing.T) {
 		t.Fatalf("empty tenant/owner context matched %d empty-string child row(s): %#v", len(kids), kids)
 	}
 
-	sqlStr, args := scopedTargetQuery(context.Background(), childEnt, "children", "id", []string{"id = $1"}, []any{"c1"})
+	sqlStr, args := scopedTargetQuery(context.Background(), childEnt, "children", "id", []string{"id = $1"}, []any{"c1"}, reg)
 	var gotID string
 	if err := db.QueryRow(sqlStr, args...).Scan(&gotID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("scopedTargetQuery = (id=%q, err=%v), want sql.ErrNoRows", gotID, err)
