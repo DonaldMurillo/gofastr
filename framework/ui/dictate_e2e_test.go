@@ -653,7 +653,7 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
     evStates.includes('recording') &&
     evStates.includes('loading');
 
-  // Shared slot shows at most one visible pill across fields; missing slot skips inline mounting.
+  // Shared slot shows at most one visible pill even when prior field ended in error; missing slot skips inline mounting.
   const slotBtn = slotField.nextElementSibling;
   const slotField2 = document.createElement('input');
   slotField2.id = 'cust-slot-2';
@@ -667,15 +667,26 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   window.__gofastr._moduleScanners.dictate(custWrap);
   const slotBtn2 = slotField2.nextElementSibling;
   const missingBtn = missingSlotField.nextElementSibling;
+  navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
   slotBtn.click();
-  await waitFor(() => slotField.getAttribute('data-state') === 'recording');
+  await waitFor(() => slotField.getAttribute('data-state') === 'error');
+  navigator.mediaDevices.getUserMedia = origGUM;
   slotBtn2.click();
   await waitFor(() => slotField2.getAttribute('data-state') === 'recording');
   const visibleInSlot = [...slotHost.querySelectorAll('.fui-dictate-status')].filter((n) => !n.hidden).length;
+  // Detached failed field's error pill in persistent slot is pruned on navigation.
+  navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
+  slotBtn.click();
+  await waitFor(() => slotField.getAttribute('data-state') === 'error');
+  slotField.remove();
+  slotBtn.remove();
+  window.dispatchEvent(new CustomEvent('gofastr:navigate'));
+  const detachedErrCleaned = !slotHost.querySelector('.fui-dictate-status[data-state="error"]');
+  navigator.mediaDevices.getUserMedia = origGUM;
   missingBtn.click();
   await waitFor(() => missingSlotField.getAttribute('data-state') === 'recording');
   const missingSlotClean = !missingBtn.nextElementSibling || !missingBtn.nextElementSibling.classList.contains('fui-dictate-status');
-  const customSlotWorked = visibleInSlot === 1 && missingSlotClean;
+  const customSlotWorked = visibleInSlot === 1 && detachedErrCleaned && missingSlotClean;
 
   // 11) SPA cached stale pill cleanup on wire, reentrant recording switch without pill resurrection,
   //     and synchronous stop inside level event stopping rAF cleanly.
@@ -715,22 +726,37 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   const reAPill = reBtnA.nextElementSibling;
   const reentrantClean = reA.getAttribute('data-state') === 'idle' && (!reAPill || !reAPill.classList.contains('fui-dictate-status') || reAPill.hidden);
 
-  // Stopping synchronously inside a level event stops rAF without re-arming.
+  // Stopping synchronously inside a level event stops analyser reads and rAF scheduling directly.
   let levelAborted = false;
-  let extraLevelAfterStop = 0;
+  let readsAfterStop = 0;
+  const origGetByte = AnalyserNode.prototype.getByteTimeDomainData;
+  AnalyserNode.prototype.getByteTimeDomainData = function(arr) {
+    if (levelAborted) readsAfterStop++;
+    return origGetByte.call(this, arr);
+  };
   reB.addEventListener('gofastr:dictate', (e) => {
-    if (e.detail.state === 'recording' && typeof e.detail.level === 'number' && e.detail.level >= 0) {
-      if (!levelAborted) {
-        levelAborted = true;
-        window.dispatchEvent(new CustomEvent('gofastr:navigate'));
-      } else {
-        extraLevelAfterStop++;
-      }
+    if (e.detail.state === 'recording' && typeof e.detail.level === 'number' && !levelAborted) {
+      levelAborted = true;
+      window.dispatchEvent(new CustomEvent('gofastr:navigate'));
     }
   });
   await waitFor(() => levelAborted && reB.getAttribute('data-state') === 'idle');
-  await sleep(80);
-  const levelStopClean = extraLevelAfterStop === 0;
+  await sleep(100);
+  AnalyserNode.prototype.getByteTimeDomainData = origGetByte;
+  // Synchronous restart from idle(text) listener preserves transcript insertion.
+  let syncRestarted = false;
+  reA.addEventListener('gofastr:dictate', (e) => {
+    if (e.detail.state === 'idle' && e.detail.text && !syncRestarted) {
+      syncRestarted = true;
+      reBtnA.click();
+    }
+  });
+  reBtnA.click();
+  await waitFor(() => reA.getAttribute('data-state') === 'recording');
+  await sleep(200);
+  reBtnA.click();
+  await waitFor(() => syncRestarted && reA.getAttribute('data-state') === 'recording');
+  const levelStopClean = readsAfterStop === 0 && reA.value === 'spoken words ok';
 
   window.dispatchEvent(new CustomEvent('gofastr:navigate'));
   custWrap.remove();

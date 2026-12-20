@@ -330,7 +330,19 @@ func buttonCSS(t style.Theme) string {
     outline-offset: var(--stroke-focus-offset, 2px);
   }
   .fui-dictate-status { border-color: CanvasText; }
-  .fui-dictate-status__fill, .fui-dictate-status__bar, .fui-dictate-status__dot { background: Highlight; }
+  .fui-dictate-status__track { border: var(--stroke-thin, 1px) solid CanvasText; }
+  .fui-dictate-status__fill,
+  .fui-dictate-status__bar,
+  .fui-dictate-status__dot {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .fui-dictate-status[data-state="loading"] .fui-dictate-status__dot,
+  .fui-dictate-status[data-state="transcribing"] .fui-dictate-status__dot {
+    background: transparent;
+    border-color: GrayText;
+    border-top-color: Highlight;
+  }
 }
 ` +
 		buttonModsCSS(t)
