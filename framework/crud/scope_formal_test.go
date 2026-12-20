@@ -40,6 +40,7 @@ type formalRoleMode int
 const (
 	formalRoleNone formalRoleMode = iota
 	formalRoleReadOnly
+	formalRoleCrossRead
 	formalRoleCreateOnly
 	formalRoleUpdateOnly
 	formalRoleDeleteOnly
@@ -83,12 +84,13 @@ type scopeCallerPosture struct {
 }
 
 type formalPolicies struct {
-	none   *access.RolePolicy
-	read   *access.RolePolicy
-	create *access.RolePolicy
-	update *access.RolePolicy
-	del    *access.RolePolicy
-	wild   *access.RolePolicy
+	none      *access.RolePolicy
+	read      *access.RolePolicy
+	crossRead *access.RolePolicy
+	create    *access.RolePolicy
+	update    *access.RolePolicy
+	del       *access.RolePolicy
+	wild      *access.RolePolicy
 }
 
 func (ep scopeEntityPosture) accessControl() entity.AccessControl {
@@ -147,12 +149,13 @@ func newPolicyGranting(t *testing.T, role string, perms ...access.Permission) *a
 func newFormalPolicies(t *testing.T) formalPolicies {
 	t.Helper()
 	return formalPolicies{
-		none:   access.NewRolePolicy(),
-		read:   newPolicyGranting(t, "r", "things:read", "things:read_all"),
-		create: newPolicyGranting(t, "c", "things:create"),
-		update: newPolicyGranting(t, "u", "things:update"),
-		del:    newPolicyGranting(t, "d", "things:delete"),
-		wild:   newPolicyGranting(t, "admin", access.Wildcard),
+		none:      access.NewRolePolicy(),
+		read:      newPolicyGranting(t, "r", "things:read"),
+		crossRead: newPolicyGranting(t, "cr", "things:read_all"),
+		create:    newPolicyGranting(t, "c", "things:create"),
+		update:    newPolicyGranting(t, "u", "things:update"),
+		del:       newPolicyGranting(t, "d", "things:delete"),
+		wild:      newPolicyGranting(t, "admin", access.Wildcard),
 	}
 }
 
@@ -175,6 +178,8 @@ func applyRoleAndDecider(ctx context.Context, role formalRoleMode, dec formalDec
 	switch role {
 	case formalRoleReadOnly:
 		ctx = access.WithRoles(access.WithPolicy(ctx, pol.read), []string{"r"})
+	case formalRoleCrossRead:
+		ctx = access.WithRoles(access.WithPolicy(ctx, pol.crossRead), []string{"cr"})
 	case formalRoleCreateOnly:
 		ctx = access.WithRoles(access.WithPolicy(ctx, pol.create), []string{"c"})
 	case formalRoleUpdateOnly:
@@ -242,6 +247,10 @@ func roleGrantsOp(role formalRoleMode, op crudOp) bool {
 	return false
 }
 
+func formalAccessDeclared(ac entity.AccessControl) bool {
+	return ac.Read != "" || ac.Create != "" || ac.Update != "" || ac.Delete != ""
+}
+
 func expectedScopeOutcome(ep scopeEntityPosture, cp scopeCallerPosture, op crudOp) expectedOutcome {
 	if ep.ownerField && !cp.hasOwner {
 		return expectedOutcome{http.StatusUnauthorized, handler.ReasonAuthenticationRequired}
@@ -250,7 +259,7 @@ func expectedScopeOutcome(ep scopeEntityPosture, cp scopeCallerPosture, op crudO
 		return expectedOutcome{http.StatusUnauthorized, reasonTenantRequired}
 	}
 	ac := ep.accessControl()
-	if !ep.ownerField && !ac.Declared() && !ep.public && !cp.hasUser {
+	if !ep.ownerField && !formalAccessDeclared(ac) && !ep.public && !cp.hasUser {
 		return expectedOutcome{http.StatusUnauthorized, handler.ReasonAuthenticationRequired}
 	}
 	return expectedPermOutcome(ac, cp, op)
@@ -261,7 +270,7 @@ func expectedPermOutcome(ac entity.AccessControl, cp scopeCallerPosture, op crud
 	if perm == entity.Anyone {
 		return expectedOutcome{}
 	}
-	blankWrite := perm == "" && op != opRead && ac.Declared()
+	blankWrite := perm == "" && op != opRead && formalAccessDeclared(ac)
 	if perm == "" && !blankWrite {
 		return expectedOutcome{}
 	}
@@ -538,7 +547,7 @@ func checkAccessOps(t *testing.T, ch *CrudHandler, ac entity.AccessControl, pub 
 	t.Helper()
 	for _, op := range ops {
 		want := expectedPermOutcome(ac, cp, op)
-		if !ac.Declared() && !pub && !cp.hasUser {
+		if !formalAccessDeclared(ac) && !pub && !cp.hasUser {
 			want = expectedOutcome{http.StatusUnauthorized, handler.ReasonAuthenticationRequired}
 		}
 		got := ch.scopeGate(ctx, op, "rec-1")
@@ -584,7 +593,7 @@ func allCrossOwnerStates() []crossOwnerState {
 }
 
 func appendCrossOwnerCombos(dst []crossOwnerState, ownerField, crossPerm, hasOwner, allowCross bool) []crossOwnerState {
-	roles := []formalRoleMode{formalRoleNone, formalRoleReadOnly, formalRoleWildcard}
+	roles := []formalRoleMode{formalRoleNone, formalRoleReadOnly, formalRoleCrossRead, formalRoleWildcard}
 	decs := []formalDeciderMode{formalDeciderNil, formalDeciderAllow, formalDeciderDeny, formalDeciderAbstain}
 	elevs := []formalElevMode{formalElevNone, formalElevThis}
 	for _, r := range roles {
@@ -647,7 +656,7 @@ func checkCrossOwnerState(t *testing.T, db *sql.DB, s crossOwnerState, pol forma
 		ctx = WithBrokeredCall(ctx)
 	}
 
-	canRes := s.decider != formalDeciderDeny && (s.decider == formalDeciderAllow || s.role != formalRoleNone)
+	canRes := s.decider != formalDeciderDeny && (s.decider == formalDeciderAllow || s.role == formalRoleCrossRead || s.role == formalRoleWildcard)
 	wantGranted := s.crossPerm && !s.brokered && canRes
 	if got := ch.crossOwnerReadGranted(ctx); got != wantGranted {
 		t.Fatalf("crossOwnerReadGranted(%+v) = %v, want %v", s, got, wantGranted)
@@ -738,7 +747,7 @@ func TestExhaustiveCrossOwnerRead(t *testing.T) {
 	for _, s := range states {
 		checkCrossOwnerState(t, db, s, pol)
 	}
-	const wantStates = 576
+	const wantStates = 768
 	if len(states) != wantStates {
 		t.Fatalf("checked %d cross-owner states, want %d", len(states), wantStates)
 	}
