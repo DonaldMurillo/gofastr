@@ -155,6 +155,7 @@ func queryReadScopeIDs(t *testing.T, db *sql.DB, ch *CrudHandler, qualifier stri
 	t.Helper()
 	preds := readScopeFilters(context.Background(), ch.Entity)
 	clause, args := renderReadScope(preds, qualifier, startIdx)
+	assertReadScopePlaceholders(t, clause, startIdx, len(args))
 	var sqlText string
 	var queryArgs []any
 	if startIdx > 1 {
@@ -184,6 +185,34 @@ func rebindSQLite(clause string, startIdx int) string {
 		out = strings.ReplaceAll(out, "$"+itoa(i), "?")
 	}
 	return out
+}
+
+func assertReadScopePlaceholders(t *testing.T, clause string, startIdx, argCount int) {
+	t.Helper()
+	var got []int
+	for i := 0; i < len(clause); i++ {
+		if clause[i] != '$' {
+			continue
+		}
+		j := i + 1
+		n := 0
+		for j < len(clause) && clause[j] >= '0' && clause[j] <= '9' {
+			n = n*10 + int(clause[j]-'0')
+			j++
+		}
+		if j > i+1 {
+			got = append(got, n)
+			i = j - 1
+		}
+	}
+	if len(got) != argCount {
+		t.Fatalf("renderReadScope(%q, start=%d) emitted %d placeholders (%v), want %d", clause, startIdx, len(got), got, argCount)
+	}
+	for k, n := range got {
+		if n != startIdx+k {
+			t.Fatalf("renderReadScope(%q, start=%d) placeholder[%d]=$%d, want $%d", clause, startIdx, k, n, startIdx+k)
+		}
+	}
 }
 
 func itoa(n int) string {
@@ -428,7 +457,61 @@ func checkReadScopeCarbonEdgeCases(t *testing.T, db *sql.DB) {
 	}
 	camel := newReadScopePropHandler(db, entity.RowPredicate{Field: "is_private", Op: "eq", Value: "false"}).WithJSONCase(CaseCamel)
 	if camel.readScopeAllowsRecord(map[string]any{"is_private": false, "isPrivate": true}) {
-		t.Fatal("conflicting raw and wire keys must fail closed")
+		t.Fatal("conflicting raw and wire keys (raw matches) must fail closed")
+	}
+	if camel.readScopeAllowsRecord(map[string]any{"is_private": true, "isPrivate": false}) {
+		t.Fatal("conflicting raw and wire keys (wire matches) must fail closed")
+	}
+	checkReadScopeAstraEdgeCases(t, db)
+}
+
+func checkReadScopeAstraEdgeCases(t *testing.T, db *sql.DB) {
+	t.Helper()
+	inc := schema.Field{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement}
+	parent := entity.Define("parents", entity.EntityConfig{
+		Fields: []schema.Field{inc},
+	}.WithTimestamps(false))
+	child := entity.Define("children", entity.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "id", Type: schema.String},
+			{Name: "parent_id", Type: schema.Relation, To: "parents"},
+			{Name: "payload", Type: schema.JSON},
+			{Name: "day", Type: schema.Date},
+		},
+		Exposure: &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "parent_id", Op: "neq", Value: "01"}}},
+		},
+	}.WithTimestamps(false))
+	ch := NewCrudHandler(child, db)
+	ch.Registry = stubRegistry{byName: map[string]*entity.Entity{"parents": parent, "children": child}}
+	if ch.readScopeAllowsRecord(map[string]any{"parent_id": int64(1)}) {
+		t.Fatal("integer Relation FK neq 01 must withhold row 1")
+	}
+	if !ch.readScopeAllowsRecord(map[string]any{"parent_id": int64(2)}) {
+		t.Fatal("integer Relation FK neq 01 must admit row 2")
+	}
+	jsonEnt := entity.Define("json_items", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "payload", Type: schema.JSON}},
+		Exposure: &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "payload", Op: "neq", Value: "1.0"}}},
+		},
+	}.WithTimestamps(false))
+	if NewCrudHandler(jsonEnt, db).readScopeAllowsRecord(map[string]any{"payload": float64(1)}) {
+		t.Fatal("schema.JSON ReadScope on _events must fail closed instead of leaking")
+	}
+	jst := time.FixedZone("JST", 9*3600)
+	midnight := time.Date(2026, 12, 19, 0, 0, 0, 0, jst)
+	dateEq := entity.Define("date_items", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "day", Type: schema.Date}},
+		Exposure: &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{{Field: "day", Op: "eq", Value: "2026-12-19"}}},
+		},
+	}.WithTimestamps(false))
+	if !NewCrudHandler(dateEq, db).readScopeAllowsRecord(map[string]any{"day": midnight}) {
+		t.Fatal("schema.Date time.Time must preserve local calendar date")
 	}
 }
 

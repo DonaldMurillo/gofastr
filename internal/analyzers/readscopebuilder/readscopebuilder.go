@@ -52,12 +52,24 @@ func checkFile(pass *analysis.Pass, file *ast.File) {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
 			if d.Body != nil {
-				inspectNode(pass, d.Body, roleOf(pass, d))
+				inspectNode(pass, d.Body, roleOf(pass, d), funcResults(pass, d))
 			}
 		case *ast.GenDecl:
-			inspectNode(pass, d, roleOther)
+			inspectNode(pass, d, roleOther, nil)
 		}
 	}
+}
+
+func funcResults(pass *analysis.Pass, fn *ast.FuncDecl) *types.Tuple {
+	obj, ok := pass.TypesInfo.Defs[fn.Name].(*types.Func)
+	if !ok {
+		return nil
+	}
+	sig, ok := obj.Type().(*types.Signature)
+	if !ok {
+		return nil
+	}
+	return sig.Results()
 }
 
 func roleOf(pass *analysis.Pass, fn *ast.FuncDecl) scopeRole {
@@ -87,23 +99,40 @@ func isCrudHandlerRecv(pass *analysis.Pass, fn *ast.FuncDecl) bool {
 	return ok && named.Obj() != nil && named.Obj().Name() == "CrudHandler" && named.Obj().Pkg() == pass.Pkg
 }
 
-func inspectNode(pass *analysis.Pass, root ast.Node, role scopeRole) {
+func inspectNode(pass *analysis.Pass, root ast.Node, role scopeRole, results *types.Tuple) {
 	ast.Inspect(root, func(n ast.Node) bool {
 		switch x := n.(type) {
+		case *ast.FuncLit:
+			if x.Body != nil {
+				litResults := funcLitResults(pass, x)
+				inspectNode(pass, x.Body, role, litResults)
+			}
+			return false
 		case *ast.SelectorExpr:
 			checkSelector(pass, role, x)
 		case *ast.CallExpr:
 			checkConversion(pass, x)
-			checkGenericCall(pass, x)
+			checkCallArgs(pass, x)
 		case *ast.AssignStmt:
 			checkAssign(pass, x)
 		case *ast.ValueSpec:
 			checkValueSpec(pass, x)
+		case *ast.ReturnStmt:
+			checkReturn(pass, x, results)
 		case *ast.Ident:
 			checkEntityReadScopeUse(pass, role, x)
+			checkGenericInstantiation(pass, x)
 		}
 		return true
 	})
+}
+
+func funcLitResults(pass *analysis.Pass, lit *ast.FuncLit) *types.Tuple {
+	sig, ok := pass.TypesInfo.TypeOf(lit).(*types.Signature)
+	if !ok {
+		return nil
+	}
+	return sig.Results()
 }
 
 func checkConversion(pass *analysis.Pass, call *ast.CallExpr) {
@@ -117,19 +146,11 @@ func checkConversion(pass *analysis.Pass, call *ast.CallExpr) {
 	reportTypeLaunder(pass, call.Pos(), pass.TypesInfo.TypeOf(call.Args[0]), tv.Type)
 }
 
-func checkGenericCall(pass *analysis.Pass, call *ast.CallExpr) {
-	id := calledIdent(call.Fun)
-	if id == nil {
+func checkCallArgs(pass *analysis.Pass, call *ast.CallExpr) {
+	if tv, ok := pass.TypesInfo.Types[call.Fun]; ok && tv.IsType() {
 		return
 	}
-	if _, ok := pass.TypesInfo.Instances[id]; !ok {
-		return
-	}
-	fn, ok := pass.TypesInfo.Uses[id].(*types.Func)
-	if !ok {
-		return
-	}
-	sig, ok := fn.Type().(*types.Signature)
+	sig, ok := pass.TypesInfo.TypeOf(call.Fun).(*types.Signature)
 	if !ok {
 		return
 	}
@@ -138,24 +159,44 @@ func checkGenericCall(pass *analysis.Pass, call *ast.CallExpr) {
 		if i >= params.Len() {
 			break
 		}
-		if _, isTP := unwrapAliasAndPtr(params.At(i).Type()).(*types.TypeParam); isTP {
-			reportTypeLaunder(pass, call.Pos(), pass.TypesInfo.TypeOf(arg), params.At(i).Type())
-		}
+		reportTypeLaunder(pass, call.Pos(), pass.TypesInfo.TypeOf(arg), params.At(i).Type())
 	}
 }
 
-func calledIdent(fun ast.Expr) *ast.Ident {
-	switch f := fun.(type) {
-	case *ast.Ident:
-		return f
-	case *ast.SelectorExpr:
-		return f.Sel
-	case *ast.IndexExpr:
-		return calledIdent(f.X)
-	case *ast.IndexListExpr:
-		return calledIdent(f.X)
+func checkReturn(pass *analysis.Pass, ret *ast.ReturnStmt, results *types.Tuple) {
+	if results == nil || len(ret.Results) != results.Len() {
+		return
 	}
-	return nil
+	for i, expr := range ret.Results {
+		reportTypeLaunder(pass, ret.Pos(), pass.TypesInfo.TypeOf(expr), results.At(i).Type())
+	}
+}
+
+func checkGenericInstantiation(pass *analysis.Pass, id *ast.Ident) {
+	inst, ok := pass.TypesInfo.Instances[id]
+	if !ok || inst.TypeArgs == nil {
+		return
+	}
+	fn, ok := pass.TypesInfo.Uses[id].(*types.Func)
+	if !ok {
+		return
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.TypeParams() == nil {
+		return
+	}
+	tparams := sig.TypeParams()
+	for i := 0; i < inst.TypeArgs.Len() && i < tparams.Len(); i++ {
+		if isUnconstrainedTypeParam(tparams.At(i)) {
+			continue
+		}
+		reportTypeLaunder(pass, id.Pos(), inst.TypeArgs.At(i), tparams.At(i))
+	}
+}
+
+func isUnconstrainedTypeParam(tp *types.TypeParam) bool {
+	iface, ok := tp.Constraint().Underlying().(*types.Interface)
+	return ok && iface.Empty()
 }
 
 func checkAssign(pass *analysis.Pass, stmt *ast.AssignStmt) {

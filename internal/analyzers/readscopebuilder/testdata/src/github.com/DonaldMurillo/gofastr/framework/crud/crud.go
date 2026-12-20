@@ -127,3 +127,34 @@ func launderGeneric[A ~struct {
 func badGenericLaunder(rs *entity.ReadScopeConfig) int {
 	return len(launderGeneric(*rs).Filter) // want "converting ReadScopeConfig to another type bypasses readscopebuilder"
 }
+
+func badGenericFuncVal(rs *entity.ReadScopeConfig) int {
+	fn := launderGeneric[entity.ReadScopeConfig] // want "converting ReadScopeConfig to another type bypasses readscopebuilder"
+	return len(fn(*rs).Filter)
+}
+
+func sinkUnnamed(x struct {
+	Filter       []entity.RowPredicate
+	Unrestricted string
+}) int {
+	return len(x.Filter)
+}
+
+func badUnnamedArg(rs *entity.ReadScopeConfig) int {
+	return sinkUnnamed(*rs) // want "converting ReadScopeConfig to another type bypasses readscopebuilder"
+}
+
+func badUnnamedReturn(rs *entity.ReadScopeConfig) struct {
+	Filter       []entity.RowPredicate
+	Unrestricted string
+} {
+	return *rs // want "converting ReadScopeConfig to another type bypasses readscopebuilder"
+}
+
+func okGenericIdentity[T any](x T) T {
+	return x
+}
+
+func okUseGenericIdentity(rs *entity.ReadScopeConfig) *entity.ReadScopeConfig {
+	return okGenericIdentity(rs)
+}

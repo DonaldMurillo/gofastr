@@ -189,6 +189,9 @@ func checkHubNonBlockingQueueAndSlowConn(t *testing.T) {
 		if got := len(fast.sendBuffer); got != 5 {
 			t.Fatalf("fast peer received %d messages behind full slow conn, want 5", got)
 		}
+		if got := string((<-slow.sendBuffer).data); got != "full" {
+			t.Fatalf("slow peer queued message = %q, want original %q", got, "full")
+		}
 	})
 }
 
@@ -275,19 +278,28 @@ func assertHubStoppedClean(t *testing.T, h *Hub) {
 
 func checkHubStopWithoutRun(t *testing.T) {
 	t.Helper()
-	h := NewHub()
-	h.Stop()
-	c := newChannelConn(2)
-	h.Register(c)
-	if h.Count() != 0 {
-		t.Fatalf("Register after Stop without Run left Count() = %d, want 0", h.Count())
-	}
-	if err := h.Broadcast([]byte("after-stop")); err != nil {
-		t.Fatalf("Broadcast after Stop returned error: %v", err)
-	}
-	if got := len(c.sendBuffer); got != 0 {
-		t.Fatalf("Broadcast after Stop delivered %d frames, want 0", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHub()
+		before := newChannelConn(2)
+		h.Register(before)
+		h.Stop()
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		if h.Count() != 0 || !connIsClosed(before) {
+			t.Fatalf("Stop without Run left Count()=%d closed=%v, want 0 and true", h.Count(), connIsClosed(before))
+		}
+		after := newChannelConn(2)
+		h.Register(after)
+		if h.Count() != 0 {
+			t.Fatalf("Register after Stop without Run left Count() = %d, want 0", h.Count())
+		}
+		if err := h.Broadcast([]byte("after-stop")); err != nil {
+			t.Fatalf("Broadcast after Stop returned error: %v", err)
+		}
+		if got := len(after.sendBuffer); got != 0 {
+			t.Fatalf("Broadcast after Stop delivered %d frames, want 0", got)
+		}
+	})
 }
 
 func TestModelHubConnSetLifecycle(t *testing.T) {

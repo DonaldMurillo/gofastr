@@ -194,7 +194,7 @@ func (ch *CrudHandler) readScopeAllowsRecord(record any) bool {
 		return false
 	}
 	types := map[string]schema.FieldType{}
-	for _, f := range ch.Entity.GetFields() {
+	for _, f := range ch.queryFields() {
 		types[f.Name] = f.Type
 	}
 	for _, p := range rs.Filter {
@@ -263,6 +263,9 @@ func scopeTextIn(ft schema.FieldType, got string, values []string) (matched, ok 
 
 // scopeText spells v the way readScopeAllowsRecord compares it.
 func scopeText(ft schema.FieldType, v any) (string, bool) {
+	if ft == schema.JSON {
+		return "", false
+	}
 	if n, ok := v.(json.Number); ok {
 		v = string(n)
 	}
@@ -298,7 +301,7 @@ func scopeTypedText(ft schema.FieldType, v any) (string, bool) {
 		case schema.Timestamp:
 			return schema.FormatTimestamp(x), true
 		case schema.Date:
-			return x.UTC().Format(time.DateOnly), true
+			return x.Format(time.DateOnly), true
 		default:
 			return "", false
 		}
