@@ -150,7 +150,11 @@ func checkCallArgs(pass *analysis.Pass, call *ast.CallExpr) {
 	if tv, ok := pass.TypesInfo.Types[call.Fun]; ok && tv.IsType() {
 		return
 	}
-	sig, ok := pass.TypesInfo.TypeOf(call.Fun).(*types.Signature)
+	ft := pass.TypesInfo.TypeOf(call.Fun)
+	if ft == nil {
+		return
+	}
+	sig, ok := ft.Underlying().(*types.Signature)
 	if !ok || sig.Params().Len() == 0 {
 		return
 	}
@@ -178,7 +182,18 @@ func callParamType(sig *types.Signature, dst types.Type, isLast, hasEllipsis boo
 }
 
 func checkReturn(pass *analysis.Pass, ret *ast.ReturnStmt, results *types.Tuple) {
-	if results == nil || len(ret.Results) != results.Len() {
+	if results == nil || len(ret.Results) == 0 {
+		return
+	}
+	if len(ret.Results) == 1 && results.Len() > 1 {
+		if tup, ok := pass.TypesInfo.TypeOf(ret.Results[0]).(*types.Tuple); ok && tup.Len() == results.Len() {
+			for i := range tup.Len() {
+				reportTypeLaunder(pass, ret.Pos(), tup.At(i).Type(), results.At(i).Type())
+			}
+		}
+		return
+	}
+	if len(ret.Results) != results.Len() {
 		return
 	}
 	for i, expr := range ret.Results {
@@ -210,10 +225,18 @@ func checkGenericInstantiation(pass *analysis.Pass, id *ast.Ident) {
 
 func isUnconstrainedTypeParam(tp *types.TypeParam) bool {
 	iface, ok := tp.Constraint().Underlying().(*types.Interface)
-	return ok && iface.Empty()
+	return ok && iface.NumMethods() == 0 && iface.NumEmbeddeds() == 0
 }
 
 func checkAssign(pass *analysis.Pass, stmt *ast.AssignStmt) {
+	if len(stmt.Rhs) == 1 && len(stmt.Lhs) > 1 {
+		if tup, ok := pass.TypesInfo.TypeOf(stmt.Rhs[0]).(*types.Tuple); ok && tup.Len() == len(stmt.Lhs) {
+			for i := range tup.Len() {
+				reportTypeLaunder(pass, stmt.Pos(), tup.At(i).Type(), pass.TypesInfo.TypeOf(stmt.Lhs[i]))
+			}
+		}
+		return
+	}
 	if len(stmt.Lhs) != len(stmt.Rhs) {
 		return
 	}

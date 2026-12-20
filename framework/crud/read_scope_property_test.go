@@ -8,6 +8,8 @@ import (
 	"maps"
 	"math"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -153,7 +155,7 @@ func genPredicates(rng *rand.Rand) []entity.RowPredicate {
 
 func queryReadScopeIDs(t *testing.T, db *sql.DB, ch *CrudHandler, qualifier string, startIdx int) []string {
 	t.Helper()
-	preds := readScopeFilters(context.Background(), ch.Entity)
+	preds := readScopeFilters(context.Background(), ch.Entity, ch.Registry)
 	clause, args := renderReadScope(preds, qualifier, startIdx)
 	assertReadScopePlaceholders(t, clause, startIdx, len(args))
 	var sqlText string
@@ -316,7 +318,7 @@ func checkReadScopeFailClosedProperties(t *testing.T, db *sql.DB) {
 	baseCfg := entity.EntityConfig{Fields: propReadScopeFields()}.WithTimestamps(false)
 	entNilExp := entity.Define("items", baseCfg)
 	entNilExp.Config.Exposure = nil
-	if got := readScopeFilters(context.Background(), entNilExp); got != nil {
+	if got := readScopeFilters(context.Background(), entNilExp, nil); got != nil {
 		t.Fatalf("nil Exposure must yield nil filters, got %v", got)
 	}
 	checkReadScopeBadPreds(t, db, baseCfg)
@@ -611,7 +613,7 @@ func checkReadScopeUnsafeAndTwoIn(t *testing.T, db *sql.DB, baseCfg entity.Entit
 		}
 	}
 	for _, unsafe := range []string{"status; DROP TABLE items", "1bad", "a b"} {
-		preds := readScopeFilters(context.Background(), validEnt)
+		preds := readScopeFilters(context.Background(), validEnt, nil)
 		if clause, _ := renderReadScope(preds, unsafe, 1); clause != "(1 = 0)" {
 			t.Fatalf("unsafe qualifier %q rendered %q, want (1 = 0)", unsafe, clause)
 		}
@@ -629,7 +631,7 @@ func checkReadScopeUnsafeAndTwoIn(t *testing.T, db *sql.DB, baseCfg entity.Entit
 		}},
 	}
 	twoInCh := NewCrudHandler(twoInEnt, db)
-	twoInClause, _ := renderReadScope(readScopeFilters(context.Background(), twoInEnt), "", 1)
+	twoInClause, _ := renderReadScope(readScopeFilters(context.Background(), twoInEnt, nil), "", 1)
 	if strings.Count(twoInClause, " IN (") != 2 {
 		t.Fatalf("two IN predicates on one column rendered %q, want 2 ANDed IN lists", twoInClause)
 	}
@@ -666,4 +668,156 @@ func FuzzReadScopeSQLMatchesEvents(f *testing.F) {
 		}
 		checkReadScopeParity(t, db, rows, genPredicates(rng), camel, qual, startIdx)
 	})
+}
+
+type intRelEntryFixture struct {
+	db       *sql.DB
+	reg      stubRegistry
+	parents  *CrudHandler
+	children *CrudHandler
+	notes    *CrudHandler
+	rel      entity.Relation
+}
+
+func setupIntRelEntryFixture(t *testing.T, pred entity.RowPredicate) intRelEntryFixture {
+	t.Helper()
+	db := sqltest.OpenMemory(t)
+	for _, stmt := range []string{
+		`CREATE TABLE parents (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)`,
+		`CREATE TABLE children (id TEXT PRIMARY KEY, parent_id INTEGER, title TEXT)`,
+		`CREATE TABLE notes (id TEXT PRIMARY KEY, child_id TEXT, body TEXT)`,
+		`INSERT INTO parents (id, name) VALUES (1, 'p1'), (2, 'p2')`,
+		`INSERT INTO children (id, parent_id, title) VALUES ('c1', 1, 'secret'), ('c2', 2, 'visible')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inc := schema.Field{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement}
+	rel := entity.Relation{Name: "children", Type: entity.RelHasMany, Entity: "children", ForeignKey: []string{"parent_id"}}
+	parentEnt := entity.Define("parents", entity.EntityConfig{
+		Fields:    []schema.Field{inc, {Name: "name", Type: schema.String}},
+		Relations: []entity.Relation{rel},
+		Exposure:  &entity.ExposureConfig{Public: true},
+	}.WithTimestamps(false))
+	childEnt := entity.Define("children", entity.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "id", Type: schema.String},
+			{Name: "parent_id", Type: schema.Relation, To: "parents"},
+			{Name: "title", Type: schema.String},
+		},
+		Exposure: &entity.ExposureConfig{
+			Public:    true,
+			ReadScope: &entity.ReadScopeConfig{Filter: []entity.RowPredicate{pred}},
+		},
+	}.WithTimestamps(false))
+	noteEnt := entity.Define("notes", entity.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "id", Type: schema.String},
+			{Name: "child_id", Type: schema.Relation, To: "children"},
+			{Name: "body", Type: schema.String},
+		},
+		Exposure: &entity.ExposureConfig{Public: true},
+	}.WithTimestamps(false))
+	reg := stubRegistry{byName: map[string]*entity.Entity{"parents": parentEnt, "children": childEnt, "notes": noteEnt}}
+	ph, ch, nh := NewCrudHandler(parentEnt, db), NewCrudHandler(childEnt, db), NewCrudHandler(noteEnt, db)
+	ph.Registry, ch.Registry, nh.Registry = reg, reg, reg
+	return intRelEntryFixture{db: db, reg: reg, parents: ph, children: ch, notes: nh, rel: rel}
+}
+
+func decodeListData(t *testing.T, h http.HandlerFunc, target string) []map[string]any {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d: %s", target, rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	return env.Data
+}
+
+func countIncludedChildren(rows []map[string]any) int {
+	total := 0
+	for _, r := range rows {
+		if kids, ok := r["children"].([]any); ok {
+			total += len(kids)
+		}
+	}
+	return total
+}
+
+func assertIntRelBelongsToWrite(t *testing.T, nh *CrudHandler, childID string, wantStatus int) {
+	t.Helper()
+	body := `{"id":"n-` + childID + `","childId":"` + childID + `","body":"hi"}`
+	req := httptest.NewRequest(http.MethodPost, "/notes", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	nh.Create()(rec, req)
+	if rec.Code != wantStatus {
+		t.Fatalf("POST /notes child=%s = %d (%s), want %d", childID, rec.Code, rec.Body.String(), wantStatus)
+	}
+}
+
+func assertEagerChildrenCounts(t *testing.T, fx intRelEntryFixture, wantP1, wantP2 int) {
+	t.Helper()
+	loaded, err := EagerLoad(context.Background(), fx.db, fx.parents.Entity, []entity.Relation{fx.rel}, []string{"1", "2"}, fx.reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k1, _ := loaded["1"]["children"].([]map[string]any); len(k1) != wantP1 {
+		t.Fatalf("EagerLoad[1] returned %d rows, want %d", len(k1), wantP1)
+	}
+	if k2, _ := loaded["2"]["children"].([]map[string]any); len(k2) != wantP2 {
+		t.Fatalf("EagerLoad[2] returned %d rows, want %d", len(k2), wantP2)
+	}
+}
+
+func checkMalformedIntRelAllEntries(t *testing.T) {
+	fx := setupIntRelEntryFixture(t, entity.RowPredicate{Field: "parent_id", Op: "neq", Value: "not-an-int"})
+	if got := decodeListData(t, fx.children.List(), "/children"); len(got) != 0 {
+		t.Fatalf("GET /children exposed %d rows, want 0", len(got))
+	}
+	if fx.children.readScopeAllowsRecord(map[string]any{"parent_id": int64(1)}) {
+		t.Fatal("_events admitted row under malformed int Relation predicate")
+	}
+	if got := countIncludedChildren(decodeListData(t, fx.parents.List(), "/parents?include=children")); got != 0 {
+		t.Fatalf("?include=children exposed %d rows, want 0", got)
+	}
+	assertEagerChildrenCounts(t, fx, 0, 0)
+	if got := decodeListData(t, fx.parents.List(), "/parents?children.title=secret"); len(got) != 0 {
+		t.Fatalf("nested filter revealed %d rows, want 0", len(got))
+	}
+	assertIntRelBelongsToWrite(t, fx.notes, "c1", http.StatusNotFound)
+}
+
+func checkValidIntRelAllEntries(t *testing.T) {
+	fx := setupIntRelEntryFixture(t, entity.RowPredicate{Field: "parent_id", Op: "neq", Value: "01"})
+	if got := decodeListData(t, fx.children.List(), "/children"); len(got) != 1 || got[0]["id"] != "c2" {
+		t.Fatalf("GET /children = %v, want only c2", got)
+	}
+	if fx.children.readScopeAllowsRecord(map[string]any{"parent_id": int64(1)}) || !fx.children.readScopeAllowsRecord(map[string]any{"parent_id": int64(2)}) {
+		t.Fatal("_events disagreed with neq 01")
+	}
+	if got := countIncludedChildren(decodeListData(t, fx.parents.List(), "/parents?include=children")); got != 1 {
+		t.Fatalf("?include=children returned %d rows, want 1", got)
+	}
+	assertEagerChildrenCounts(t, fx, 0, 1)
+	if got := decodeListData(t, fx.parents.List(), "/parents?children.title=secret"); len(got) != 0 {
+		t.Fatalf("nested filter secret revealed %d rows, want 0", len(got))
+	}
+	if got := decodeListData(t, fx.parents.List(), "/parents?children.title=visible"); len(got) != 1 {
+		t.Fatalf("nested filter visible returned %d rows, want 1", len(got))
+	}
+	assertIntRelBelongsToWrite(t, fx.notes, "c1", http.StatusNotFound)
+	assertIntRelBelongsToWrite(t, fx.notes, "c2", http.StatusCreated)
+}
+
+func TestReadScopeIntRelationConsistentAcrossAllEntryPoints(t *testing.T) {
+	t.Run("malformed predicate fails closed everywhere", checkMalformedIntRelAllEntries)
+	t.Run("valid neq 01 hides parent 1 and admits parent 2 everywhere", checkValidIntRelAllEntries)
 }

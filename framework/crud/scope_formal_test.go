@@ -608,7 +608,7 @@ func appendCrossOwnerCombos(dst []crossOwnerState, ownerField, crossPerm, hasOwn
 	return dst
 }
 
-func checkOwnerBuilderArgs(t *testing.T, label string, s crossOwnerState, sqlStr string, args []any, wantBound bool) {
+func checkOwnerBuilderArgs(t *testing.T, label string, s crossOwnerState, sqlStr string, args []any, wantBound bool, wantPH string) {
 	t.Helper()
 	gotBound := slices.Contains(args, any("u1"))
 	if gotBound != wantBound {
@@ -616,8 +616,8 @@ func checkOwnerBuilderArgs(t *testing.T, label string, s crossOwnerState, sqlStr
 	}
 	if wantBound {
 		_, after, hasWhere := strings.Cut(sqlStr, "WHERE ")
-		if !hasWhere || (after != "(user_id = $1)" && after != "(user_id = $2)") {
-			t.Fatalf("%s(%+v) unexpected owner predicate sql=%q", label, s, sqlStr)
+		if !hasWhere || after != "(user_id = "+wantPH+")" {
+			t.Fatalf("%s(%+v) unexpected owner predicate sql=%q, want %q", label, s, sqlStr, "(user_id = "+wantPH+")")
 		}
 		return
 	}
@@ -669,22 +669,22 @@ func checkCrossOwnerState(t *testing.T, db *sql.DB, s crossOwnerState, pol forma
 	qb := query.Select("id").From("things")
 	ch.ApplyOwnerScope(qb, req)
 	sqlStr, args := qb.Build()
-	checkOwnerBuilderArgs(t, "ApplyOwnerScope", s, sqlStr, args, wantReadBound)
+	checkOwnerBuilderArgs(t, "ApplyOwnerScope", s, sqlStr, args, wantReadBound, "$1")
 
 	cb := query.Count("things")
 	ch.ApplyOwnerScopeCount(cb, req)
 	sqlStr, args = cb.Build()
-	checkOwnerBuilderArgs(t, "ApplyOwnerScopeCount", s, sqlStr, args, wantReadBound)
+	checkOwnerBuilderArgs(t, "ApplyOwnerScopeCount", s, sqlStr, args, wantReadBound, "$1")
 
 	ub := query.Update("things").Set("user_id", "other")
 	ch.ApplyOwnerScopeUpdate(ub, req)
 	sqlStr, args = ub.Build()
-	checkOwnerBuilderArgs(t, "ApplyOwnerScopeUpdate", s, sqlStr, args, wantWriteBound)
+	checkOwnerBuilderArgs(t, "ApplyOwnerScopeUpdate", s, sqlStr, args, wantWriteBound, "$2")
 
 	delb := query.Delete("things")
 	ch.ApplyOwnerScopeDelete(delb, req)
 	sqlStr, args = delb.Build()
-	checkOwnerBuilderArgs(t, "ApplyOwnerScopeDelete", s, sqlStr, args, wantWriteBound)
+	checkOwnerBuilderArgs(t, "ApplyOwnerScopeDelete", s, sqlStr, args, wantWriteBound, "$1")
 
 	checkEagerOwnerFilter(t, ctx, ent, s, wantGranted)
 	checkEventReadableCrossOwner(t, ch, ctx, s, wantGranted)

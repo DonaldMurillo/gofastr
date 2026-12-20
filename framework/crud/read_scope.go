@@ -35,17 +35,13 @@ func entityReadScope(ent *entity.Entity) *entity.ReadScopeConfig {
 }
 
 // readScopeFilters is nil when the caller is unrestricted.
-func readScopeFilters(ctx context.Context, ent *entity.Entity, reg ...entity.Registry) []filter.ParsedFilter {
+func readScopeFilters(ctx context.Context, ent *entity.Entity, reg entity.Registry) []filter.ParsedFilter {
 	rs := entityReadScope(ent)
 	if rs == nil || len(rs.Filter) == 0 || readScopeUnrestricted(ctx, ent) {
 		return nil
 	}
-	var registry entity.Registry
-	if len(reg) > 0 {
-		registry = reg[0]
-	}
 	types := map[string]schema.FieldType{}
-	for _, f := range entity.ValueFields(registry, ent) {
+	for _, f := range entity.ValueFields(reg, ent) {
 		types[f.Name] = f.Type
 	}
 	var out []filter.ParsedFilter
