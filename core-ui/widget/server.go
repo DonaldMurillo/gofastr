@@ -512,6 +512,8 @@ func widgetCSS(def Definition) string {
 			"margin", "0",
 			"padding", "0",
 			"border", "0",
+			"inline-size", "auto",
+			"block-size", "auto",
 			"background", "transparent",
 			"overflow", "visible",
 			"color", "inherit",
@@ -686,10 +688,12 @@ func widgetCSS(def Definition) string {
 			"flex-direction", "column").
 		End()
 	ss.Rule(`[data-cui-widget][data-cui-popover-side] > .cui-slot, .cui-widget.cui-surface > .cui-slot`).
-		Set("flex", "1 1 auto",
+		Set("flex", "0 1 auto",
 			"min-block-size", "0",
-			"max-block-size", "100%",
 			"overflow-y", "auto").
+		End()
+	ss.Rule(`[data-cui-widget][data-cui-popover-side] > .cui-slot:not(:has(> .cui-slot-bare)), .cui-widget.cui-surface > .cui-slot:not(:has(> .cui-slot-bare))`).
+		Set("padding", "{spacing.lg}").
 		End()
 	ss.Rule(`[data-cui-widget][data-cui-popover-side]::before`).
 		Set("content", "''",

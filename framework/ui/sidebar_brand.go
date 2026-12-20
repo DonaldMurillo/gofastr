@@ -43,7 +43,7 @@ func sidebarBrandCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-sidebar-brand"] {
   display: flex;
   align-items: center;
-  gap: var(--spacing-sm, 4px);
+  gap: var(--spacing-md, 8px);
   min-inline-size: 0;
 }
 [data-cui-comp="ui-sidebar-brand"] .fui-sidebar-brand__tile {

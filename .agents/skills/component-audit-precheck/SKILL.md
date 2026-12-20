@@ -131,6 +131,16 @@ recovering:
     as a real Releases queue + Inspector + Activity timeline).
   - Copy must match real browser behavior (e.g., never tell users to `"type
     YYYY-MM-DD"` on a locale-formatted `<input type="date">`).
+- **De-AI-slop copy (terse, concrete, human voice)**:
+  - Cut LLM filler, throat-clearing, em-dash chains, and robotic meta-prose
+    (`"Enable X on long documentation pages to..."`, `"Confirm server-side
+    validation, ownership scope checks, idempotency keys..."`, `"seamlessly"`,
+    `"effortlessly"`, `"elevate"`, `"delve"`).
+  - Write guide titles, `Use`, `Notes`, and example copy like a terse senior
+    engineer writing real product copy: concrete, scannable, plain words,
+    short sentences, zero fluff.
+  - Question awkward or jargon-y labels/terminology honestly (e.g., flag if a
+    term feels unnatural or stretched in context).
 - **Keep in-page demo state on the route (Hard Rule 1)**:
   - Interactive examples must NOT jump to unrelated off-page docs URLs when the
     user expects an in-place swap (e.g., `ListDetail`, `TabNav`, `SegmentedLinks`,

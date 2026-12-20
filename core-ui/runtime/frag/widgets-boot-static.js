@@ -163,7 +163,7 @@
         // clicked faster than /__gofastr/widgets.json returned.
         await window.__gofastr.loadModule('widgets').catch(() => {});
         await _wready;
-        await window.__gofastr.openWidget(name, { params: overrides, pushUrl: true });
+        await window.__gofastr.openWidget(name, { params: overrides, pushUrl: true, origin: btn });
         if (anchorPref !== null) {
           await window.__gofastr.loadModule('popover');
           window.__gofastr._anchorPopover(name, btn, anchorPref || 'bottom');

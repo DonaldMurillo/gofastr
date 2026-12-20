@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -255,5 +256,42 @@ func TestTabsContractKnobsCompose(t *testing.T) {
 	}
 	if !strings.Contains(out, `data-cui-tab-index="1" data-state="inactive" href="#allthree-panel-1" id="allthree-tab-1"`) {
 		t.Errorf("data-state must survive vacate:\n%s", out)
+	}
+}
+
+func TestTabsCSSCoarseTouchTargetAndInsetFocus(t *testing.T) {
+	css := tabsCSS(style.Theme{})
+	for _, want := range []string{
+		`@media (hover: hover){[data-cui-comp="fui-tabs"] .fui-tab:not([aria-disabled="true"]):hover`,
+		`[data-cui-comp="fui-tabs"] .fui-tab[aria-disabled="true"]{opacity:var(--opacity-disabled, 0.5);cursor:not-allowed}`,
+		`[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-disabled="true"]{color:GrayText;border-color:GrayText}`,
+		`[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-selected="true"][aria-disabled="true"]{color:GrayText;border-color:Highlight}`,
+		`outline-offset:calc(-1 * var(--stroke-focus-offset, 2px))`,
+		`@media (pointer: coarse){[data-cui-comp="fui-tabs"] .fui-tab{min-block-size:var(--spacing-touch-target, 44px)}}`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("tabsCSS missing %q:\n%s", want, css)
+		}
+	}
+}
+
+func TestTabsItemDisabledAndHref(t *testing.T) {
+	out := string(Tabs(TabsConfig{
+		SignalName: "svc",
+		ID:         "svc",
+		Tabs: []TabItem{
+			{Label: "Overview", Content: render.Text("one")},
+			{Label: "Limits", Href: "/services/api#limits", Content: render.Text("two")},
+			{Label: "Audit", Disabled: true, Content: render.Text("three")},
+		},
+	}))
+	if !strings.Contains(out, `href="/services/api#limits" id="svc-tab-1"`) {
+		t.Errorf("TabItem.Href not forwarded:\n%s", out)
+	}
+	if !strings.Contains(out, `aria-disabled="true" aria-selected="false" class="fui-tab" id="svc-tab-2" role="tab" tabindex="-1">Audit</a>`) {
+		t.Errorf("disabled tab must carry aria-disabled and omit href and data-cui-* wiring:\n%s", out)
+	}
+	if !strings.Contains(out, `data-cui-tab-index="2" hidden="" id="svc-panel-2"`) {
+		t.Errorf("disabled tab panel must carry plain hidden (not until-found):\n%s", out)
 	}
 }

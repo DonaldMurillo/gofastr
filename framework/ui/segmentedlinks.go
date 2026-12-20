@@ -102,6 +102,7 @@ func segmentedLinksCSS(_ style.Theme) string {
 [data-cui-comp="ui-segmented-links"] .fui-seglinks__item {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--spacing-sm, 4px);
   min-block-size: calc(var(--fui-density-control-h, 36px) - 2 * var(--spacing-xs, 2px) - 2 * var(--stroke-thin, 1px));
   padding-inline: var(--spacing-md, 8px);
@@ -112,7 +113,25 @@ func segmentedLinksCSS(_ style.Theme) string {
   flex: none;
   white-space: nowrap;
 }
-[data-cui-comp="ui-segmented-links"] .fui-seglinks__item:hover { color: var(--color-text); }
+@media (hover: hover) {
+  [data-cui-comp="ui-segmented-links"] a.fui-seglinks__item:not([aria-disabled="true"]):hover {
+    color: var(--color-text);
+  }
+}
+[data-cui-comp="ui-segmented-links"] .fui-seglinks__item:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: calc(-1 * var(--stroke-focus-offset, 2px));
+}
+[data-cui-comp="ui-segmented-links"] .fui-seglinks__item[aria-disabled="true"] {
+  opacity: var(--opacity-disabled, 0.5);
+  cursor: not-allowed;
+}
+@media (pointer: coarse) {
+  [data-cui-comp="ui-segmented-links"] .fui-seglinks__item {
+    min-block-size: var(--spacing-touch-target, 44px);
+    min-inline-size: var(--spacing-touch-target, 44px);
+  }
+}
 [data-cui-comp="ui-segmented-links"] .fui-seglinks__count {
   color: var(--color-text-muted);
   font-weight: var(--font-weight-normal, 400);
@@ -133,6 +152,9 @@ func segmentedLinksCSS(_ style.Theme) string {
   }
   [data-cui-comp="ui-segmented-links"] .fui-seglinks__item[aria-current="true"]:focus-visible {
     outline-offset: var(--stroke-focus-offset, 2px);
+  }
+  [data-cui-comp="ui-segmented-links"] .fui-seglinks__item[aria-disabled="true"] {
+    color: GrayText;
   }
 }`
 }

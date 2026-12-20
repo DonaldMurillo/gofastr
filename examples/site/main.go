@@ -306,6 +306,7 @@ func setupServer() *framework.App {
 
 	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(docsSectionMenuConfig()))
 	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(demoSectionMenuConfig()))
+	guideMountSectionMenu(fwApp.Router())
 	// The tracker's phone nav drawer and its notification bell.
 	tracker.MountWidgets(widgetMounter{fwApp.Router()})
 	// Kiln panel approve/reject, no-op endpoints. The OptimisticAction
@@ -687,7 +688,8 @@ func setupServer() *framework.App {
 		Modal:       []string{"/components/modal"},
 		Drawer:      []string{"/components/drawer"},
 		BottomSheet: []string{"/components/bottomsheet"},
-		Sidebar:     []string{"/components/sidebardrawertrigger"},
+		Popover:     []string{"/components/popover"},
+		Sidebar:     []string{"/components/sidebardrawertrigger", "/headless/sidebardrawertrigger"},
 	})
 	ui.MountSidebar(widgetMounter{fwApp.Router()}, guideSidebarConfig(), "/components/sidebar")
 	ui.MountSidebar(widgetMounter{fwApp.Router()}, guideSidebarCompactConfig(), "/components/sidebar")
