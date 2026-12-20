@@ -187,9 +187,9 @@ func eagerTenantFilter(ctx context.Context, target *entity.Entity) (filter.Parse
 // scopedTargetQuery builds a one-row target lookup: the caller's
 // equality conditions and args first, then the target's owner, tenant
 // and read scopes and its soft-delete guard.
-func scopedTargetQuery(ctx context.Context, target *entity.Entity, table, selectExpr string, conds []string, args []any) (string, []any) {
+func scopedTargetQuery(ctx context.Context, target *entity.Entity, table, selectExpr string, conds []string, args []any, reg ...entity.Registry) (string, []any) {
 	preds := eagerScopeFilters(ctx, target)
-	readPreds := readScopeFilters(ctx, target)
+	readPreds := readScopeFilters(ctx, target, reg...)
 	clause, scopeArgs := filterClause(preds, len(args)+1)
 	readClause, readArgs := renderReadScope(readPreds, "", len(args)+1+len(scopeArgs))
 	if readClause != "" {

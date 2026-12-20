@@ -669,7 +669,7 @@ func (ch *CrudHandler) readScopeHidesRow(ctx context.Context, row map[string]any
 	if serverWrites(ctx) {
 		return false, nil
 	}
-	preds := readScopeFilters(ctx, ch.Entity)
+	preds := readScopeFilters(ctx, ch.Entity, ch.Registry)
 	if len(preds) == 0 {
 		return false, nil
 	}
