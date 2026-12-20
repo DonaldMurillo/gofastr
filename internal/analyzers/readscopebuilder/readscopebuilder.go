@@ -151,16 +151,30 @@ func checkCallArgs(pass *analysis.Pass, call *ast.CallExpr) {
 		return
 	}
 	sig, ok := pass.TypesInfo.TypeOf(call.Fun).(*types.Signature)
-	if !ok {
+	if !ok || sig.Params().Len() == 0 {
 		return
 	}
 	params := sig.Params()
+	last := params.Len() - 1
 	for i, arg := range call.Args {
-		if i >= params.Len() {
+		paramIdx := i
+		if sig.Variadic() && i >= last {
+			paramIdx = last
+		} else if i >= params.Len() {
 			break
 		}
-		reportTypeLaunder(pass, call.Pos(), pass.TypesInfo.TypeOf(arg), params.At(i).Type())
+		dst := callParamType(sig, params.At(paramIdx).Type(), paramIdx == last, call.Ellipsis.IsValid())
+		reportTypeLaunder(pass, call.Pos(), pass.TypesInfo.TypeOf(arg), dst)
 	}
+}
+
+func callParamType(sig *types.Signature, dst types.Type, isLast, hasEllipsis bool) types.Type {
+	if sig.Variadic() && isLast && !hasEllipsis {
+		if sl, ok := dst.(*types.Slice); ok {
+			return sl.Elem()
+		}
+	}
+	return dst
 }
 
 func checkReturn(pass *analysis.Pass, ret *ast.ReturnStmt, results *types.Tuple) {

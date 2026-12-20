@@ -158,3 +158,24 @@ func okGenericIdentity[T any](x T) T {
 func okUseGenericIdentity(rs *entity.ReadScopeConfig) *entity.ReadScopeConfig {
 	return okGenericIdentity(rs)
 }
+
+func okVariadicAny(...any) {}
+
+func okCollectGeneric[T any](xs ...T) []T { return xs }
+
+func okUseVariadics(rs *entity.ReadScopeConfig, xs []*entity.ReadScopeConfig) {
+	okVariadicAny(rs, *rs)
+	_ = okCollectGeneric(rs)
+	_ = okCollectGeneric(xs...)
+}
+
+func sinkUnnamedVariadic(xs ...struct {
+	Filter       []entity.RowPredicate
+	Unrestricted string
+}) int {
+	return len(xs)
+}
+
+func badUnnamedVariadic(rs *entity.ReadScopeConfig) int {
+	return sinkUnnamedVariadic(*rs, *rs) // want "converting ReadScopeConfig to another type bypasses readscopebuilder" "converting ReadScopeConfig to another type bypasses readscopebuilder"
+}
