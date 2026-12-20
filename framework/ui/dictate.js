@@ -12,7 +12,7 @@
   let obs = null;
 
   const announce = (text, owner) => { if (NS._dictateUI) NS._dictateUI.announce(text, owner); };
-  const micErr = (err) => (NS._dictateUI ? NS._dictateUI.micErr(err) : String((err && err.message) || err || 'unavailable'));
+  const micErr = (err) => (NS._dictateAudio ? NS._dictateAudio.micErr(err) : String((err && err.message) || err || 'unavailable'));
 
   const setState = (field, btn, state, busy, pressed, extra) => {
     const b = busy ? 'true' : 'false';
@@ -146,11 +146,13 @@
       const stale = () => !current() || !field.isConnected || !btn.isConnected || isLocked(field);
       const clearBusy = () => { drop(entry); state.tc = null; state.busy = false; };
       const done = (s, extra) => setState(field, btn, s, false, false, extra);
+      const live = () => ep === navEpoch && field.isConnected && btn.isConnected && !isLocked(field);
       if (!state.rec) {
-        for (const other of [...active]) { if (other !== entry) abortEntry(other); }
         state.busy = true;
         active.add(entry);
         syncObs();
+        for (const other of [...active]) { if (other !== entry) abortEntry(other); }
+        if (stale()) { if (current()) { clearBusy(); done('idle'); } return; }
         try {
           if (!NS._dictateAudio) await NS.loadModule('dictate-audio');
           if (!NS._dictateUI) await NS.loadModule('dictate-ui');
@@ -158,9 +160,10 @@
           const rec = await NS._dictateAudio.start(stale, (err) => {
             if (stale() || !state.rec) return;
             abortEntry(entry, true);
+            const errGen = state.gen;
             const msg = micErr(err);
             done('error', { error: msg });
-            if (field.isConnected && btn.isConnected) announce(msg, entry);
+            if (live() && state.gen === errGen) announce(msg, entry);
           }, (lvl) => {
             if (!stale() && state.rec && NS._dictateUI) NS._dictateUI.level(field, btn, lvl);
           });
@@ -188,6 +191,7 @@
       const rec = state.rec;
       state.rec = null;
       state.busy = true;
+      let settled = false;
       setState(field, btn, 'transcribing', true, false);
       if (!stale()) announce(NS.say('ui.dictate.transcribing', 'Transcribing'), entry);
       try {
@@ -197,6 +201,7 @@
         const pcm = await audio.decode16k(blob);
         if (stale()) return;
         if (!pcm.length) {
+          settled = true;
           clearBusy();
           done('idle');
           if (!stale()) announce(NS.say('ui.dictate.no_speech', 'No speech detected.'), entry);
@@ -228,27 +233,26 @@
         });
         if (stale()) return;
         const text = (typeof res === 'string' ? res : (res && typeof res.text === 'string' ? res.text : '')).trim();
+        settled = true;
         clearBusy();
         const insert = done('idle', text ? { text } : null);
         if (text) {
-          if (insert !== false && !stale() && NS._dictateUI) {
+          if (insert !== false && live() && NS._dictateUI) {
             NS._dictateUI.insertText(field, text);
-            announce(NS.say('ui.dictate.dictated', 'Dictated: {{text}}', { text }), entry);
+            if (live() && current()) announce(NS.say('ui.dictate.dictated', 'Dictated: {{text}}', { text }), entry);
           }
         } else if (!stale()) {
           announce(NS.say('ui.dictate.no_speech', 'No speech detected.'), entry);
         }
       } catch (err) {
         if (stale()) return;
+        settled = true;
         clearBusy();
         const msg = NS.say('ui.dictate.failed', 'Transcription failed: {{error}}', { error: (err && err.message) || 'model failed to load' });
         done('error', { error: msg });
         if (!stale()) announce(msg, entry);
       } finally {
-        if (current()) {
-          clearBusy();
-          if (stale()) done('idle', 'silent');
-        }
+        if (current() && !settled) abortEntry(entry);
       }
     }, { signal: ctrl.signal });
   };
@@ -271,7 +275,10 @@
 
   const abortAll = () => {
     navEpoch++;
-    if (NS._dictateUI) NS._dictateUI.clearStatus();
+    if (NS._dictateUI) {
+      NS._dictateUI.clearStatus();
+      NS._dictateUI.pruneOrphans();
+    }
     for (const entry of [...active]) abortEntry(entry);
   };
   window.addEventListener('gofastr:navigate', abortAll);

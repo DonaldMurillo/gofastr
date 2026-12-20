@@ -62,7 +62,7 @@
     return n;
   };
   const uiMap = new WeakMap();
-  const ownedEls = new WeakSet();
+  const ownedEls = new WeakMap();
   const slotOwners = new WeakMap();
   const fmtSec = (ms) => {
     const s = Math.floor(ms / 1000);
@@ -87,38 +87,50 @@
     u.el.removeAttribute('data-hot');
     u.bars.forEach((b) => { b.style.transform = ''; });
   };
+  const freeSlot = (u) => {
+    if (u.slot) {
+      if (slotOwners.get(u.slot) === u) slotOwners.delete(u.slot);
+      u.slot = null;
+    }
+  };
   const destroy = (btn) => {
     const u = btn ? uiMap.get(btn) : null;
     if (!u) return;
     stopClock(u);
-    if (u.slot && slotOwners.get(u.slot) === u) slotOwners.delete(u.slot);
+    freeSlot(u);
     u.el.remove();
     uiMap.delete(btn);
   };
+  const dropOrphan = (n) => {
+    const o = ownedEls.get(n);
+    if (!o) { n.remove(); return; }
+    if (!o.field.isConnected || !o.btn.isConnected) destroy(o.btn);
+  };
   const cleanupStale = (field, btn) => {
     const next = btn && btn.nextElementSibling;
-    if (next && next.classList.contains('fui-dictate-status') && !ownedEls.has(next)) next.remove();
-    const slotId = field.getAttribute('data-cui-dictate-status');
-    const slot = slotId && slotId !== 'none' ? document.getElementById(slotId) : null;
-    if (slot) {
-      slot.querySelectorAll('.fui-dictate-status').forEach((n) => { if (!ownedEls.has(n)) n.remove(); });
-    }
+    if (next && next.classList.contains('fui-dictate-status')) dropOrphan(next);
+    const id = field.getAttribute('data-cui-dictate-status');
+    const slot = id && id !== 'none' ? document.getElementById(id) : null;
+    if (slot) slot.querySelectorAll('.fui-dictate-status').forEach(dropOrphan);
+  };
+  const pruneOrphans = () => {
+    document.querySelectorAll('.fui-dictate-status').forEach(dropOrphan);
   };
   const mountEl = (field, btn, u) => {
-    const slotId = field.getAttribute('data-cui-dictate-status');
-    if (slotId === 'none') return false;
-    if (slotId) {
-      const slot = document.getElementById(slotId);
+    const id = field.getAttribute('data-cui-dictate-status');
+    if (id === 'none') return false;
+    if (id) {
+      const slot = document.getElementById(id);
       if (!slot) { hidePill(u); return false; }
       const prev = slotOwners.get(slot);
       if (prev && prev !== u) hidePill(prev);
-      if (u.slot && u.slot !== slot && slotOwners.get(u.slot) === u) slotOwners.delete(u.slot);
+      if (u.slot !== slot) freeSlot(u);
       u.slot = slot;
       slotOwners.set(slot, u);
       if (u.el.parentNode !== slot) slot.append(u.el);
       return true;
     }
-    if (u.slot && slotOwners.get(u.slot) === u) { slotOwners.delete(u.slot); u.slot = null; }
+    freeSlot(u);
     if (btn && btn.parentNode && u.el.previousElementSibling !== btn) btn.insertAdjacentElement('afterend', u.el);
     return u.el.isConnected;
   };
@@ -128,7 +140,7 @@
       const el = mk('');
       el.setAttribute('aria-hidden', 'true');
       el.hidden = true;
-      ownedEls.add(el);
+      ownedEls.set(el, { field, btn });
       const barsWrap = mk('__bars');
       const bars = Array.from({ length: 5 }, () => { const b = mk('__bar'); barsWrap.append(b); return b; });
       const text = mk('__text');
@@ -167,6 +179,7 @@
         const prev = u.el.getAttribute('data-state');
         u.el.hidden = false;
         u.el.setAttribute('data-state', state);
+        if (state !== 'recording') u.el.removeAttribute('data-hot');
         u.barsWrap.hidden = state !== 'recording';
         u.clock.hidden = state !== 'recording' && state !== 'transcribing';
         u.track.hidden = state !== 'loading' && state !== 'transcribing';
@@ -239,20 +252,10 @@
     } catch (_) { return {}; }
   };
 
-  const micErr = (err) => {
-    const name = (err && err.name) || '';
-    if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-      return NS.say('ui.dictate.denied', 'Microphone permission denied.');
-    }
-    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-      return NS.say('ui.dictate.no_mic', 'No microphone found.');
-    }
-    return NS.say('ui.dictate.mic_error', 'Microphone error: {{error}}', { error: (err && err.message) || name || 'unavailable' });
-  };
-
   const createBtn = (scope) => {
-    const loc = scope && scope.querySelectorAll ? scope.querySelectorAll('template[data-cui-dictate-button]') : [];
-    const all = loc.length ? loc : document.querySelectorAll('template[data-cui-dictate-button]');
+    const q = 'template[data-cui-dictate-button]';
+    const loc = scope && scope.querySelectorAll ? scope.querySelectorAll(q) : [];
+    const all = loc.length ? loc : document.querySelectorAll(q);
     const tpl = all[all.length - 1];
     let btn = tpl && tpl.content.firstElementChild ? tpl.content.firstElementChild.cloneNode(true) : null;
     if (!btn) {
@@ -263,13 +266,13 @@
       btn.textContent = lbl;
     }
     if (typeof NS.loadComponentCSS === 'function') {
-      for (const el of [btn, ...btn.querySelectorAll('[data-cui-comp]')]) {
-        const comp = el.getAttribute('data-cui-comp');
-        if (comp) NS.loadComponentCSS(comp);
-      }
+      [btn, ...btn.querySelectorAll('[data-cui-comp]')].forEach((el) => {
+        const c = el.getAttribute('data-cui-comp');
+        if (c) NS.loadComponentCSS(c);
+      });
     }
     return btn;
   };
 
-  NS._dictateUI = { cfgOf, micErr, insertText, announce, clearStatus, emit, sync, level, destroy, createBtn };
+  NS._dictateUI = { cfgOf, insertText, announce, clearStatus, emit, sync, level, destroy, createBtn, pruneOrphans };
 })();

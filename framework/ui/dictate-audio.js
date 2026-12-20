@@ -128,5 +128,16 @@
     }
   };
 
-  NS._dictateAudio = { start, finish, stop, decode16k };
+  const micErr = (err) => {
+    const name = (err && err.name) || '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+      return NS.say('ui.dictate.denied', 'Microphone permission denied.');
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return NS.say('ui.dictate.no_mic', 'No microphone found.');
+    }
+    return NS.say('ui.dictate.mic_error', 'Microphone error: {{error}}', { error: (err && err.message) || name || 'unavailable' });
+  };
+
+  NS._dictateAudio = { start, finish, stop, decode16k, micErr };
 })();
