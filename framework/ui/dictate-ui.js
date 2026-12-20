@@ -13,15 +13,22 @@
     const end = typeof field.selectionEnd === 'number' ? field.selectionEnd : start;
     const pre = val.slice(0, start);
     const post = val.slice(end);
-    let chunk = (pre && !/\s$/.test(pre) && !/^\s/.test(text) ? ' ' : '') + text;
+    const sep = pre && !/\s$/.test(pre) && !/^\s/.test(text) ? ' ' : '';
+    let chunk = sep + text;
     if (typeof field.maxLength === 'number' && field.maxLength >= 0) {
-      const avail = Math.max(0, field.maxLength - (pre.length + post.length));
+      let avail = Math.max(0, field.maxLength - (pre.length + post.length));
+      if (avail > 0 && avail < chunk.length) {
+        const c = chunk.charCodeAt(avail - 1);
+        if (c >= 0xD800 && c <= 0xDBFF) avail--;
+      }
       chunk = chunk.slice(0, avail);
+      if (sep && chunk === sep) chunk = '';
     }
-    if (!chunk && start === end) return;
+    if (!chunk && start === end) return '';
     field.value = pre + chunk + post;
     try { field.setSelectionRange(start + chunk.length, start + chunk.length); } catch (_) {}
     field.dispatchEvent(new Event('input', { bubbles: true }));
+    return chunk.trim();
   };
 
   let annTimer = 0;

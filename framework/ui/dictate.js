@@ -238,8 +238,8 @@
         const insert = done('idle', text ? { text } : null);
         if (text) {
           if (insert !== false && live() && NS._dictateUI) {
-            NS._dictateUI.insertText(field, text);
-            if (live() && current()) announce(NS.say('ui.dictate.dictated', 'Dictated: {{text}}', { text }), entry);
+            const inserted = NS._dictateUI.insertText(field, text);
+            if (inserted && live() && current()) announce(NS.say('ui.dictate.dictated', 'Dictated: {{text}}', { text: inserted }), entry);
           }
         } else if (!stale()) {
           announce(NS.say('ui.dictate.no_speech', 'No speech detected.'), entry);
