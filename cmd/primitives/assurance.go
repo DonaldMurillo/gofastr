@@ -51,14 +51,16 @@ func assurance(c *primitives.Registry, args []string, stdout, stderr io.Writer) 
 
 func printAssurance(w io.Writer, rep primitives.AssuranceReport) {
 	fmt.Fprintf(w, "assurance (%s): %d invariants\n", rep.Target, rep.Total)
-	fmt.Fprintf(w, "  formal:   %d (exhaustive=%d, model=%d, analyzer=%d, contract=%d)\n",
-		rep.Formal,
+	fmt.Fprintf(w, "  formal:   %d\n", rep.Formal)
+	fmt.Fprintf(w, "  property: %d\n", rep.Property)
+	fmt.Fprintf(w, "  example:  %d\n", rep.Example)
+	fmt.Fprintf(w, "  judged:   %d\n", rep.Judged)
+	fmt.Fprintf(w, "  invariants with kind: exhaustive=%d, analyzer=%d, contract=%d, property=%d, model=%d, test=%d\n",
 		rep.ByKind[primitives.KindExhaustive],
-		rep.ByKind[primitives.KindModel],
 		rep.ByKind[primitives.KindAnalyzer],
 		rep.ByKind[primitives.KindContract],
+		rep.ByKind[primitives.KindProperty],
+		rep.ByKind[primitives.KindModel],
+		rep.ByKind[primitives.KindTest],
 	)
-	fmt.Fprintf(w, "  property: %d (property=%d)\n", rep.Property, rep.ByKind[primitives.KindProperty])
-	fmt.Fprintf(w, "  example:  %d (test=%d)\n", rep.Example, rep.ByKind[primitives.KindTest])
-	fmt.Fprintf(w, "  judged:   %d\n", rep.Judged)
 }

@@ -73,7 +73,7 @@ invariants:
 	if !ok {
 		t.Fatal("Assurance(\"\") returned false")
 	}
-	if rep.Total != 5 || rep.Formal != 2 || rep.Property != 1 || rep.Example != 1 || rep.Judged != 1 {
+	if rep.Total != 5 || rep.Formal != 1 || rep.Property != 2 || rep.Example != 1 || rep.Judged != 1 {
 		t.Fatalf("unexpected report: %+v", rep)
 	}
 	if rep.ByKind[KindExhaustive] != 1 || rep.ByKind[KindModel] != 1 || rep.ByKind[KindProperty] != 1 || rep.ByKind[KindTest] != 3 {
@@ -81,29 +81,27 @@ invariants:
 	}
 
 	nsRep, ok := c.Assurance("security")
-	if !ok || nsRep.Total != 5 || nsRep.Formal != 2 {
+	if !ok || nsRep.Total != 5 || nsRep.Formal != 1 || nsRep.Property != 2 {
 		t.Fatalf("north star assurance = (%+v, %v)", nsRep, ok)
 	}
 	pRep, ok := c.Assurance("scope")
-	if !ok || pRep.Total != 5 || pRep.Property != 1 {
+	if !ok || pRep.Total != 5 || pRep.Property != 2 {
 		t.Fatalf("primitive assurance = (%+v, %v)", pRep, ok)
 	}
 	if _, ok := c.Assurance("missing"); ok {
 		t.Fatal("expected unknown target to return false")
 	}
+	assertFuzzRejectedOutsideProperty(t, root)
+}
 
-	write(t, root, "primitives/scope/primitive.yml", `primitive: scope
-summary: Access scope.
-code:
-  - pkg/scope/
-invariants:
-  - id: bad-fuzz-as-test
-    rule: Fuzz cannot enforce test kind.
-    enforced_by:
-      - test: pkg/scope.FuzzReadScope
-`)
-	got := strings.Join(lint(t, root), "\n")
-	if !strings.Contains(got, "test FuzzReadScope does not exist in pkg/scope") {
-		t.Fatalf("expected FuzzReadScope rejected for test kind, got: %s", got)
+func assertFuzzRejectedOutsideProperty(t *testing.T, root string) {
+	t.Helper()
+	for _, kind := range []string{KindTest, KindExhaustive, KindModel} {
+		write(t, root, "primitives/scope/primitive.yml", "primitive: scope\nsummary: Access scope.\ncode:\n  - pkg/scope/\ninvariants:\n  - id: bad-fuzz\n    rule: Fuzz only allowed on property.\n    enforced_by:\n      - "+kind+": pkg/scope.FuzzReadScope\n")
+		got := strings.Join(lint(t, root), "\n")
+		want := kind + " FuzzReadScope is a Fuzz function; only property accepts Fuzz*"
+		if !strings.Contains(got, want) {
+			t.Fatalf("kind %s: expected %q, got: %s", kind, want, got)
+		}
 	}
 }

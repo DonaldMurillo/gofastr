@@ -147,11 +147,11 @@ func belongsToFKs(ctx context.Context, db DBExecutor, table string, cols, fks []
 	return bySource, unique, rows.Err()
 }
 
-func pivotScopes(ctx context.Context, pivot *entity.Entity) []filter.ParsedFilter {
+func pivotScopes(ctx context.Context, pivot *entity.Entity, reg entity.Registry) []filter.ParsedFilter {
 	if pivot == nil {
 		return nil
 	}
-	return append(eagerScopeFilters(ctx, pivot), readScopeFilters(ctx, pivot)...)
+	return append(eagerScopeFilters(ctx, pivot), readScopeFilters(ctx, pivot, reg)...)
 }
 
 // pivotClause renders the join entity's soft-delete and scope conditions
