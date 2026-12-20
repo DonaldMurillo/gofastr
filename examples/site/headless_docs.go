@@ -26,6 +26,7 @@ type headlessGuide struct {
 	Description string
 	Source      []string
 	Notes       string
+	StyledDemo  bool
 	Demo        func() render.HTML
 }
 
@@ -331,6 +332,7 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "headless-resizable writes --hui-resizable-size on PartResizablePane when the handle is dragged (mouse or touch with touch-action: none), stepped with Arrow keys (ArrowLeft/ArrowRight or ArrowUp/ArrowDown for Axis: \"vertical\"), double-clicked, or snapped via preset buttons. Passing Secondary turns the stage into a split view trading space between PartResizablePane and PartResizableSecondary.",
 		Source:      []string{"headlessResizableExample"},
 		Notes:       "SSR renders with no inline style so panes start at full width (single) or 50/50 (split) until interacted with (or until Initial applies on arrival). Pass HandleContent to render custom grip icons or markup inside PartResizableHandle; Preset Width == 0 resets to default size.",
+		StyledDemo:  true,
 		Demo: func() render.HTML {
 			return headless.Resizable(headless.ResizableProps{
 				ID:            "headless-demo-resizable",
@@ -352,6 +354,7 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "Because headless-fullscreen moves the live PartFullscreenContent node into PartFullscreenBody instead of duplicating markup, IDs never collide and interactive state (open panes, form input values, scroll offset) survives entering and exiting fullscreen seamlessly on both desktop and iOS Safari.",
 		Source:      []string{"headlessFullscreenExample"},
 		Notes:       "Set TriggerOnly: true to hide the inline slot and launch heavy shells directly in the fullscreen overlay. When nested overlays (such as PaneHost's mobile drawer or a Popover) are open inside the dialog, Escape closes the inner overlay first.",
+		StyledDemo:  true,
 		Demo: func() render.HTML {
 			return headless.Fullscreen(headless.FullscreenProps{
 				ID:    "headless-demo-fullscreen",
@@ -366,6 +369,7 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "headless-overlay opens the native <dialog> via showModal(), locks viewport scroll via NS.doc.lockScroll, delegates Tab focus containment and focus handoff to the shared __gofastr._overlay primitive (also used by widgetfocus, intercept, PaneHost, and Disclosure), supports Escape, backdrop-click, close-button, and optional bottom-sheet DragDismiss gestures, and restores focus to the opening trigger on close.",
 		Source:      []string{"headlessOverlayExample"},
 		Notes:       "Choose Placement (OverlayCenter, OverlayEnd, OverlayStart, or OverlayBottom). Omit TriggerLabel to open only from external [data-hui-overlay-open=\"<id>\"] triggers or __gofastr.openOverlay(id); set DragDismiss: true on bottom sheets to wire into the shared dragdismiss gesture module.",
+		StyledDemo:  true,
 		Demo: func() render.HTML {
 			span := func(s string) render.HTML { return html.Span(html.TextConfig{}, render.Text(s)) }
 			return headlesspreview.Row(
@@ -439,6 +443,7 @@ var headlessGuides = map[string]headlessGuide{
 		Description: "Primary is required; Secondary and Tertiary render as named role=\"region\" panes marked hidden until opened via data-hui-pane-open or interactive.*PaneOnClick controls. Set DeepLinkParam to persist open pane state in a query parameter.",
 		Source:      []string{"headlessPaneHostExample"},
 		Notes:       "PaneHost pairs with the headless-panehost runtime module so mobile viewports promote open side panes into focus-trapped overlay drawers that return focus to the opening trigger on Escape or close.",
+		StyledDemo:  true,
 		Demo: func() render.HTML {
 			primary := headlesspreview.Stack(
 				html.Strong(html.TextConfig{}, render.Text("Primary pane")),
@@ -909,10 +914,12 @@ func (s *HeadlessPrimitiveScreen) previewHeadingAndDesc(live render.HTML) (headi
 	guide := headlessGuides[s.Spec.Name]
 	liveWiring := len(s.Spec.Hooks) > 0 || strings.Contains(string(live), "data-cui-open")
 	switch {
-	case guide.Demo != nil && strings.Contains(string(live), "docsite-headless-preview"):
+	case guide.StyledDemo:
 		return "Live preview", "Live interactive preview of headless." + s.Spec.Name + " styled via headless.Classes with its real behavior module wired."
 	case liveWiring:
 		return "Unstyled live preview", "Raw HTML from headless." + s.Spec.Name + " (headless.Classes is nil) with its live behavior wired."
+	case strings.Contains(string(live), `class="`):
+		return "Unstyled HTML preview", "Raw HTML from headless." + s.Spec.Name + " with example class hooks and no attached stylesheet."
 	default:
 		return "Unstyled HTML preview", "Raw HTML from headless." + s.Spec.Name + " (headless.Classes is nil, no JS behavior) before attaching your own stylesheet."
 	}
@@ -1110,7 +1117,9 @@ func (s *HeadlessPrimitiveScreen) styledSection() render.HTML {
 	}
 	links := make([]render.HTML, 0, len(wrappers))
 	for _, entry := range wrappers {
-		links = append(links, tourLink("ui."+entry.Name, "/components/"+entry.Slug))
+		pkg := componentPkg(entry.Slug)
+		prefix := pkg[strings.LastIndex(pkg, "/")+1:]
+		links = append(links, tourLink(prefix+"."+entry.Name, "/components/"+entry.Slug))
 	}
 	return ui.Section(ui.SectionConfig{
 		ID:          "styled",

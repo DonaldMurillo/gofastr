@@ -172,7 +172,7 @@ var navigationGuides = map[string]componentGuide{
 	"section-menu": {
 		Use:     "Render grouped section navigation as a sticky filterable rail on wide viewports and a current-page trigger pill plus bottom sheet below SwapAt (900px by default).",
 		Notes:   "Lives in core-ui/interactive. Mount the matching sheet once at startup with widget.MountBuilder(r, interactive.SectionMenuDrawer(cfg)) (or SectionMenuDrawerFunc for per-request items) using the same DrawerName. Set Filter for client-side substring filtering with highlighted matches and an empty status announcement, Active on the current SectionItem to mark aria-current=\"page\" and label the mobile pill, and Collapsed on SectionGroup to start groups closed in the sheet unless they contain the active link. Groups with Href link directly while keeping an independent disclosure toggle in the sheet.",
-		Symbols: []string{"interactive.SectionMenu", "interactive.SectionMenuConfig", "interactive.SectionGroup", "interactive.SectionItem"},
+		Symbols: []string{"interactive.SectionMenu", "interactive.SectionMenuConfig", "interactive.SectionGroup", "interactive.SectionItem", "interactive.SectionMenuDrawer", "widget.MountBuilder"},
 		Related: []string{"sidebar", "anchoredrail", "bottomsheet"},
 		Examples: []componentExample{
 			{
@@ -515,30 +515,39 @@ type guideBreadcrumbLevel struct {
 	crumbs                                           []ui.Crumb
 }
 
-func guideBreadcrumbFor(step string) guideBreadcrumbLevel {
+func guideBreadcrumbHref(step, catalog string) string {
+	href := "/components/breadcrumbs?guide-crumb=" + step
+	if catalog == "catalog" || catalog == "coffee" || catalog == "kettle" {
+		href += "&guide-catalog=" + catalog
+	}
+	return href
+}
+
+func guideBreadcrumbFor(step, catalog string) guideBreadcrumbLevel {
+	h := func(s string) string { return guideBreadcrumbHref(s, catalog) }
 	levels := map[string]guideBreadcrumbLevel{
 		"workspace": {
 			key: "workspace", title: "Meridian Workspace", status: "4 sections",
 			summary:  "Top-level workspace directory. Open Billing & Invoices to step down the hierarchy.",
-			nextHref: "/components/breadcrumbs?guide-crumb=billing", nextLabel: "Open Billing & Invoices",
+			nextHref: h("billing"), nextLabel: "Open Billing & Invoices",
 			crumbs: []ui.Crumb{{Text: "Workspace"}},
 		},
 		"billing": {
 			key: "billing", title: "Billing & Invoices", status: "3 groups",
 			summary:  "Monthly statements, enterprise contracts, and tax receipts.",
-			nextHref: "/components/breadcrumbs?guide-crumb=renewals", nextLabel: "Open Enterprise Renewals",
+			nextHref: h("renewals"), nextLabel: "Open Enterprise Renewals",
 			crumbs: []ui.Crumb{
-				{Text: "Workspace", Href: "/components/breadcrumbs?guide-crumb=workspace"},
+				{Text: "Workspace", Href: h("workspace")},
 				{Text: "Billing & Invoices"},
 			},
 		},
 		"renewals": {
 			key: "renewals", title: "Enterprise Renewals", status: "12 invoices",
 			summary:  "Annual contract renewals scheduled for Q4 settlement.",
-			nextHref: "/components/breadcrumbs?guide-crumb=invoice", nextLabel: "Open INV-2026-0418",
+			nextHref: h("invoice"), nextLabel: "Open INV-2026-0418",
 			crumbs: []ui.Crumb{
-				{Text: "Workspace", Href: "/components/breadcrumbs?guide-crumb=workspace"},
-				{Text: "Billing & Invoices", Href: "/components/breadcrumbs?guide-crumb=billing"},
+				{Text: "Workspace", Href: h("workspace")},
+				{Text: "Billing & Invoices", Href: h("billing")},
 				{Text: "Enterprise Renewals"},
 			},
 		},
@@ -546,9 +555,9 @@ func guideBreadcrumbFor(step string) guideBreadcrumbLevel {
 			key: "invoice", title: "INV-2026-0418 — Meridian Cloud", status: "Paid",
 			summary: "Annual enterprise seat renewal settled on Dec 12 for $14,400.",
 			crumbs: []ui.Crumb{
-				{Text: "Workspace", Href: "/components/breadcrumbs?guide-crumb=workspace"},
-				{Text: "Billing & Invoices", Href: "/components/breadcrumbs?guide-crumb=billing"},
-				{Text: "Enterprise Renewals", Href: "/components/breadcrumbs?guide-crumb=renewals"},
+				{Text: "Workspace", Href: h("workspace")},
+				{Text: "Billing & Invoices", Href: h("billing")},
+				{Text: "Enterprise Renewals", Href: h("renewals")},
 				{Text: "INV-2026-0418 — Meridian Cloud"},
 			},
 		},
@@ -560,7 +569,8 @@ func guideBreadcrumbFor(step string) guideBreadcrumbLevel {
 }
 
 func exampleBreadcrumbsCompactMobile(ctx context.Context) render.HTML {
-	cur := guideBreadcrumbFor(guideQuery(ctx).Get("guide-crumb"))
+	q := guideQuery(ctx)
+	cur := guideBreadcrumbFor(q.Get("guide-crumb"), q.Get("guide-catalog"))
 	body := []render.HTML{
 		ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, NoWrap: true, Gap: ui.GapMD},
 			ui.Cluster(ui.ClusterConfig{NoWrap: true, Shrink: true, Gap: ui.GapSM},
@@ -586,11 +596,20 @@ func exampleBreadcrumbsCompactMobile(ctx context.Context) render.HTML {
 }
 
 func exampleBreadcrumbsItemsSlice(ctx context.Context) render.HTML {
-	step := guideQuery(ctx).Get("guide-catalog")
+	q := guideQuery(ctx)
+	step := q.Get("guide-catalog")
+	crumb := q.Get("guide-crumb")
+	catalogHref := func(c string) string {
+		href := "/components/breadcrumbs?guide-catalog=" + c
+		if crumb == "workspace" || crumb == "billing" || crumb == "renewals" || crumb == "invoice" {
+			href += "&guide-crumb=" + crumb
+		}
+		return href + "#items-slice"
+	}
 	full := []ui.Crumb{
-		{Text: "Catalog", Href: "/components/breadcrumbs?guide-catalog=catalog#items-slice"},
-		{Text: "Coffee gear", Href: "/components/breadcrumbs?guide-catalog=coffee#items-slice"},
-		{Text: "Pour-over kettle", Href: "/components/breadcrumbs?guide-catalog=kettle#items-slice"},
+		{Text: "Catalog", Href: catalogHref("catalog")},
+		{Text: "Coffee gear", Href: catalogHref("coffee")},
+		{Text: "Pour-over kettle", Href: catalogHref("kettle")},
 	}
 	depth := 2
 	switch step {
@@ -757,9 +776,18 @@ func exampleTabNavWithEndAction(ctx context.Context) render.HTML {
 }
 
 func exampleSegmentedLinksFilter(ctx context.Context) render.HTML {
-	status := guideQuery(ctx).Get("guide-status")
+	q := guideQuery(ctx)
+	status := q.Get("guide-status")
 	if status != "open" && status != "closed" {
 		status = "all"
+	}
+	view := q.Get("guide-view")
+	statusHref := func(s string) string {
+		href := "/components/segmentedlinks?guide-status=" + s
+		if view == "list" || view == "grid" || view == "table" {
+			href += "&guide-view=" + view
+		}
+		return href
 	}
 	summary := map[string]string{
 		"all":    "Showing all 24 issues (9 open, 15 resolved).",
@@ -773,9 +801,9 @@ func exampleSegmentedLinksFilter(ctx context.Context) render.HTML {
 				ui.SegmentedLinks(ui.SegmentedLinksConfig{
 					Label: "Guide issue status",
 					Items: []ui.SegmentLink{
-						{Text: "All", Href: "/components/segmentedlinks?guide-status=all", Count: "24", Current: status == "all"},
-						{Text: "Open", Href: "/components/segmentedlinks?guide-status=open", Count: "9", Current: status == "open"},
-						{Text: "Closed", Href: "/components/segmentedlinks?guide-status=closed", Count: "15", Current: status == "closed"},
+						{Text: "All", Href: statusHref("all"), Count: "24", Current: status == "all"},
+						{Text: "Open", Href: statusHref("open"), Count: "9", Current: status == "open"},
+						{Text: "Closed", Href: statusHref("closed"), Count: "15", Current: status == "closed"},
 					},
 				}),
 			),
@@ -787,14 +815,23 @@ func exampleSegmentedLinksFilter(ctx context.Context) render.HTML {
 }
 
 func exampleSegmentedLinksIconOnly(ctx context.Context) render.HTML {
-	view := guideQuery(ctx).Get("guide-view")
+	q := guideQuery(ctx)
+	view := q.Get("guide-view")
 	if view != "grid" && view != "table" {
 		view = "list"
 	}
+	status := q.Get("guide-status")
+	viewHref := func(v string) string {
+		href := "/components/segmentedlinks?guide-view=" + v
+		if status == "all" || status == "open" || status == "closed" {
+			href += "&guide-status=" + status
+		}
+		return href
+	}
 	summary := map[string]string{
-		"list":  "List layout — single-column rows with inline timestamps.",
-		"grid":  "Grid layout — responsive 3-column media cards.",
-		"table": "Table layout — sortable columns with dense numeric alignment.",
+		"list":  "List layout: single-column rows with inline timestamps.",
+		"grid":  "Grid layout: responsive 3-column media cards.",
+		"table": "Table layout: sortable columns with dense numeric alignment.",
 	}[view]
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
 		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
@@ -804,9 +841,9 @@ func exampleSegmentedLinksIconOnly(ctx context.Context) render.HTML {
 					Label:    "Guide layout mode",
 					IconOnly: true,
 					Items: []ui.SegmentLink{
-						{Text: "List view", Href: "/components/segmentedlinks?guide-view=list", Icon: icons.List, Current: view == "list"},
-						{Text: "Grid view", Href: "/components/segmentedlinks?guide-view=grid", Icon: icons.Grid, Current: view == "grid"},
-						{Text: "Table view", Href: "/components/segmentedlinks?guide-view=table", Icon: icons.Table, Current: view == "table"},
+						{Text: "List view", Href: viewHref("list"), Icon: icons.List, Current: view == "list"},
+						{Text: "Grid view", Href: viewHref("grid"), Icon: icons.Grid, Current: view == "grid"},
+						{Text: "Table view", Href: viewHref("table"), Icon: icons.Table, Current: view == "table"},
 					},
 				}),
 			),
@@ -1079,7 +1116,7 @@ func exampleStepRailLinked(ctx context.Context) render.HTML {
 		{"03", "guide-step-migrate", "Run migrations", "Apply pending migrations to your local database.", "gofastr migrate up"},
 		{"04", "guide-step-verify", "Verify readiness", "Start the server and check that /healthz returns 200 OK.", "curl -fsS http://localhost:8080/healthz"},
 	}
-	active := 1
+	active := 0
 	if n, err := strconv.Atoi(guideQuery(ctx).Get("guide-step")); err == nil && n >= 0 && n < len(guideSteps) {
 		active = n
 	}
@@ -1087,22 +1124,10 @@ func exampleStepRailLinked(ctx context.Context) render.HTML {
 	sections := make([]render.HTML, len(guideSteps))
 	for i, s := range guideSteps {
 		railItems[i] = ui.StepRailItem{Number: s.num, Label: s.label, Anchor: s.anchor}
-		var stateRow render.HTML
-		if i == active {
-			stateRow = ui.StatusBadge(ui.StatusBadgeConfig{Label: "Active in rail", Variant: ui.StatusInfo, Dot: true})
-		} else {
-			stateRow = ui.LinkButton(ui.LinkButtonConfig{
-				Label:   "Mark step " + s.num + " active",
-				Href:    "/components/steprail?guide-step=" + strconv.Itoa(i) + "#" + s.anchor,
-				Variant: ui.ButtonGhost,
-				Size:    ui.ButtonSizeSmall,
-			})
-		}
 		sections[i] = ui.Section(ui.SectionConfig{ID: s.anchor, Heading: s.num + " · " + s.label, Compact: true},
 			ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 				html.Paragraph(html.TextConfig{}, render.Text(s.summary)),
 				html.Code(html.TextConfig{}, render.Text(s.cmd)),
-				ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter}, stateRow),
 			),
 		)
 	}
@@ -1666,7 +1691,7 @@ func exampleDropdownRichPanel() render.HTML {
 		ui.Box(ui.BoxConfig{Pad: ui.BoxPadSM},
 			ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 				ui.StatusBadge(ui.StatusBadgeConfig{Label: "All systems operational", Variant: ui.StatusSuccess}),
-				html.Paragraph(html.TextConfig{}, render.Text("Dropdown panels hold any markup with normal Tab focus; press Escape or click outside to close.")),
+				html.Paragraph(html.TextConfig{}, render.Text("API, billing, and webhooks are healthy across 3 regions.")),
 				ui.LinkButton(ui.LinkButtonConfig{
 					Label:   "Compare with Menu",
 					Href:    "/components/menu",

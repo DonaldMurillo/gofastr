@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/uiaction"
 )
 
 const (
@@ -155,14 +156,14 @@ func resolveTabHref(href, fragment string) string {
 	if href == "" {
 		return fragment
 	}
-	if strings.HasPrefix(href, "#") {
-		return href
-	}
 	href = cleanTabHref(href)
 	if href == "" || href == "#" {
 		return fragment
 	}
-	return href
+	if strings.HasPrefix(href, "#") || strings.HasPrefix(href, "?") || uiaction.SameOriginPath(href) {
+		return href
+	}
+	return fragment
 }
 
 func tabStateAttr(active bool) string {

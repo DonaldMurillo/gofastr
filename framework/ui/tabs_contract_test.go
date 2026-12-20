@@ -264,7 +264,8 @@ func TestTabsCSSCoarseTouchTargetAndInsetFocus(t *testing.T) {
 	for _, want := range []string{
 		`@media (hover: hover){[data-cui-comp="fui-tabs"] .fui-tab:not([aria-disabled="true"]):hover`,
 		`[data-cui-comp="fui-tabs"] .fui-tab[aria-disabled="true"]{opacity:var(--opacity-disabled, 0.5);cursor:not-allowed}`,
-		`[data-cui-comp="fui-tabs"] .fui-tab[aria-disabled="true"]{color:GrayText;border-color:GrayText}`,
+		`[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-disabled="true"]{color:GrayText;border-color:GrayText}`,
+		`[data-cui-comp="fui-tabs"]>.fui-tabs-nav>.fui-tab[aria-selected="true"][aria-disabled="true"]{color:GrayText;border-color:Highlight}`,
 		`outline-offset:calc(-1 * var(--stroke-focus-offset, 2px))`,
 		`@media (pointer: coarse){[data-cui-comp="fui-tabs"] .fui-tab{min-block-size:var(--spacing-touch-target, 44px)}}`,
 	} {

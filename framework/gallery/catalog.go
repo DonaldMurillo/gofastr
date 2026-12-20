@@ -1842,7 +1842,7 @@ var noteOnlySlugs = map[string]bool{
 // module root.
 func PkgForSlug(slug string) string {
 	switch slug {
-	case "section-menu", "dropdown", "scroll-reveal", "signal-animate":
+	case "section-menu", "scroll-reveal", "signal-animate":
 		return "core-ui/interactive"
 	case "modal", "drawer", "bottomsheet", "popover", "toast":
 		return "core-ui/widget/preset"

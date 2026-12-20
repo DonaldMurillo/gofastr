@@ -100,7 +100,7 @@
       return;
     }
     const o = opts || {};
-    const origin = o.btn || document.activeElement;
+    const origin = o.btn || o.origin || document.activeElement;
     const layer = origin?.closest('[data-cui-intercept-as]') || Object.values(NS._widgets).find((w) => w.root?.contains(origin))?.layer;
     const generation = layer?._cuiGen;
     // #321: the open trigger may carry context (data-cui-ctx). It is
@@ -349,7 +349,7 @@
     if (cfg.closeOnEscape || cfg.backdrop) NS.loadModule('widgetfocus');
     if (cfg.deepLinkKey) NS.loadModule('widgetlinks');
 
-    const a = document.activeElement, pf = isModal ? (a?.tabIndex >= 0 ? a : origin) : null;
+    const a = document.activeElement, pf = isModal ? (a?.tabIndex >= 0 ? a : origin?.tabIndex >= 0 ? origin : null) : null;
     if (dlg) {
       // The SSR copy carries open (non-modal); showModal needs it closed.
       w.open = false;
@@ -438,10 +438,13 @@
         // without stripping focus from an underlying open modal or a newly
         // focused SPA swap target.
         try {
-          const b = blur === true;
-          if (!b && pf?.isConnected && pf.tabIndex >= 0) pf.focus({ preventScroll: true });
-          const c = document.activeElement;
-          if (c && c !== document.body && !own(stack.at(-1))?.root?.contains(c) && (b ? had : c !== pf && c.tabIndex < 0)) c.blur();
+          const b = blur === true, rem = own(stack.at(-1))?.root, c = document.activeElement;
+          if (rem) (pf?.isConnected && rem.contains(pf) ? pf : !rem.contains(c) ? NS._firstStop(rem) || rem : null)?.focus({ preventScroll: true });
+          else {
+            if (!b && pf?.isConnected) pf.focus({ preventScroll: true });
+            const a = document.activeElement;
+            if (a && a !== document.body && (b ? had : a !== pf && a.tabIndex < 0)) a.blur();
+          }
         } catch (_) {}
       }
       // mountWidget starts the widgetlinks load for every deep-linkable

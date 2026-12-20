@@ -90,7 +90,7 @@
     if (link.dataset.huiBttArmed === '1') return;
     link.dataset.huiBttArmed = '1';
     links.add(link);
-    if (isVisible) sa(link, 'data-hui-back-to-top-visible', '');
+    link.toggleAttribute('data-hui-back-to-top-visible', isVisible);
     ensureSentinel();
   }
 

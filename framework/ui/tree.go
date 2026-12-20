@@ -110,6 +110,11 @@ func treeCSS(_ style.Theme) string {
 @media (pointer: coarse) {
   [data-cui-comp="ui-tree"] .fui-tree__row {
     min-block-size: max(var(--ui-tree-row-height, 0px), var(--spacing-touch-target, 44px));
+    padding-block: 0;
+  }
+  [data-cui-comp="ui-tree"] a.fui-tree__label {
+    align-self: stretch;
+    min-block-size: max(var(--ui-tree-row-height, 0px), var(--spacing-touch-target, 44px));
   }
 }
 /* Focus ring only on keyboard focus — the roving tabindex means one item
@@ -159,6 +164,9 @@ func treeCSS(_ style.Theme) string {
   object-fit: contain;
   flex-shrink: 0;
   pointer-events: none;
+}
+:dir(rtl) [data-cui-comp="ui-tree"] .fui-tree__item[aria-expanded="false"] > .fui-tree__row > .fui-tree__toggle {
+  transform: rotate(180deg);
 }
 [data-cui-comp="ui-tree"] .fui-tree__item[aria-expanded="true"] > .fui-tree__row > .fui-tree__toggle {
   transform: rotate(90deg);
