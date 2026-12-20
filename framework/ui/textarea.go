@@ -33,6 +33,8 @@ type TextAreaConfig struct {
 	DictateWorker string
 	// DictateLang sets the language code in data-cui-dictate-lang.
 	DictateLang string
+	// DictateStatus controls the built-in status pill ("none" or target element id).
+	DictateStatus string
 	// Monospace draws the text in the mono font token.
 	Monospace bool
 	// JSON checks the text as JSON in the browser; the server still validates.
@@ -89,6 +91,7 @@ func TextArea(cfg TextAreaConfig) render.HTML {
 			DictateModel:  cfg.DictateModel,
 			DictateWorker: cfg.DictateWorker,
 			DictateLang:   cfg.DictateLang,
+			DictateStatus: cfg.DictateStatus,
 			JSON:          jsonSentence(cfg.JSON, cfg.Ctx),
 			ID:            c.ID,
 			Extra:         extra,

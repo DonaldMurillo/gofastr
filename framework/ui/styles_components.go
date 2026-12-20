@@ -199,6 +199,42 @@ func buttonCSS(t style.Theme) string {
   min-inline-size: 0;
   padding: calc(var(--spacing-sm, 4px) * 1.5);
 }
+/* Dictation trigger states: recording reacts live to --fui-dictate-level,
+   loading and transcribing animate while busy, error highlights in danger. */
+.fui-button[data-cui-dictate-trigger][data-state="recording"] {
+  background: var(--color-danger);
+  color: var(--color-danger-fg);
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 calc(var(--stroke-focus, 2px) + var(--fui-dictate-level, 0) * var(--ui-dictate-halo-max, 10px)) color-mix(in oklab, var(--color-danger) 35%, transparent);
+}
+.fui-button[data-cui-dictate-trigger][data-state="loading"],
+.fui-button[data-cui-dictate-trigger][data-state="transcribing"] {
+  background: color-mix(in oklab, var(--color-primary) 18%, var(--color-surface));
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  animation: fui-dictate-pulse 1.2s var(--easing-ease-in-out, ease-in-out) infinite;
+}
+.fui-button[data-cui-dictate-trigger][data-state="error"] {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+@keyframes fui-dictate-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-primary) 38%, transparent); }
+  50% { box-shadow: 0 0 0 var(--ui-dictate-pulse-spread, 6px) color-mix(in oklab, var(--color-primary) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fui-button[data-cui-dictate-trigger][data-state="loading"],
+  .fui-button[data-cui-dictate-trigger][data-state="transcribing"] { animation: none; }
+}
+@media (forced-colors: active) {
+  .fui-button[data-cui-dictate-trigger][data-state="recording"],
+  .fui-button[data-cui-dictate-trigger][data-state="loading"],
+  .fui-button[data-cui-dictate-trigger][data-state="transcribing"],
+  .fui-button[data-cui-dictate-trigger][data-state="error"] {
+    outline: var(--stroke-focus, 2px) solid Highlight;
+    outline-offset: var(--stroke-focus-offset, 2px);
+  }
+}
 ` +
 		buttonModsCSS(t)
 }
@@ -537,6 +573,121 @@ func formFieldCSS(theme style.Theme) string {
 .fui-field > [data-cui-dictate-auto] {
   grid-column: var(--fui-field-message-column);
   justify-self: start;
+}
+.fui-field > [data-cui-dictate][data-state="recording"] {
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 var(--stroke-focus, 2px) color-mix(in oklab, var(--color-danger) 24%, transparent);
+}
+.fui-field > [data-cui-dictate][data-state="loading"],
+.fui-field > [data-cui-dictate][data-state="transcribing"] {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 var(--stroke-focus, 2px) color-mix(in oklab, var(--color-primary) 24%, transparent);
+}
+.fui-field > [data-cui-dictate][data-state="error"] {
+  border-color: var(--color-danger);
+}
+.fui-field > .fui-dictate-status {
+  grid-column: var(--fui-field-message-column);
+  justify-self: start;
+}
+.fui-dictate-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm, 4px);
+  padding: var(--spacing-xs, 2px) var(--spacing-md, 8px);
+  border-radius: var(--radii-full, 9999px);
+  border: var(--stroke-thin, 1px) solid var(--color-border);
+  background: var(--color-surface-soft);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs, 0.75rem);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  line-height: var(--leading-tight, 1.2);
+  max-inline-size: 100%;
+}
+.fui-dictate-status[hidden] { display: none; }
+.fui-dictate-status[data-state="recording"] {
+  border-color: color-mix(in oklab, var(--color-danger) 55%, var(--color-border));
+  background: color-mix(in oklab, var(--color-danger) 12%, var(--color-surface));
+  color: var(--color-danger);
+}
+.fui-dictate-status[data-state="loading"],
+.fui-dictate-status[data-state="transcribing"] {
+  border-color: color-mix(in oklab, var(--color-primary) 55%, var(--color-border));
+  background: color-mix(in oklab, var(--color-primary) 12%, var(--color-surface));
+  color: var(--color-primary);
+}
+.fui-dictate-status[data-state="error"] {
+  border-color: var(--color-danger);
+  background: color-mix(in oklab, var(--color-danger) 10%, var(--color-surface));
+  color: var(--color-danger);
+}
+.fui-dictate-status__dot {
+  inline-size: var(--ui-dictate-dot-size, 8px);
+  block-size: var(--ui-dictate-dot-size, 8px);
+  border-radius: var(--radii-full, 9999px);
+  background: currentColor;
+  flex: none;
+}
+.fui-dictate-status[data-state="loading"] .fui-dictate-status__dot,
+.fui-dictate-status[data-state="transcribing"] .fui-dictate-status__dot {
+  inline-size: var(--ui-dictate-spinner-size, 10px);
+  block-size: var(--ui-dictate-spinner-size, 10px);
+  background: transparent;
+  border: var(--stroke-thick, 2px) solid color-mix(in oklab, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  animation: fui-dictate-spin 750ms linear infinite;
+}
+.fui-dictate-status__bars {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing-sm, 4px) * 0.75);
+  block-size: var(--ui-dictate-bar-height, 16px);
+}
+.fui-dictate-status__bars[hidden],
+.fui-dictate-status__clock[hidden],
+.fui-dictate-status__track[hidden] { display: none; }
+.fui-dictate-status__bar {
+  inline-size: var(--ui-dictate-bar-width, 3px);
+  block-size: var(--ui-dictate-bar-height, 16px);
+  border-radius: var(--radii-full, 9999px);
+  background: currentColor;
+  transform: scaleY(0.28);
+  transition: transform var(--duration-fast, 150ms) linear;
+}
+.fui-dictate-status__clock { font-variant-numeric: tabular-nums; }
+.fui-dictate-status__track {
+  position: relative;
+  inline-size: var(--ui-dictate-track-width, 3.5rem);
+  block-size: var(--ui-dictate-track-height, 4px);
+  border-radius: var(--radii-full, 9999px);
+  overflow: hidden;
+  background: color-mix(in oklab, currentColor 22%, transparent);
+  flex: none;
+}
+.fui-dictate-status__fill {
+  display: block;
+  block-size: 100%;
+  inline-size: 0%;
+  border-radius: var(--radii-full, 9999px);
+  background: currentColor;
+  transition: width var(--duration-fast, 150ms) var(--easing-ease-out, ease-out);
+}
+.fui-dictate-status__track[data-indeterminate] .fui-dictate-status__fill {
+  inline-size: 40%;
+  animation: fui-dictate-slide 1.1s var(--easing-ease-in-out, ease-in-out) infinite;
+}
+@keyframes fui-dictate-spin { to { transform: rotate(360deg); } }
+@keyframes fui-dictate-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fui-dictate-status__dot,
+  .fui-dictate-status__track[data-indeterminate] .fui-dictate-status__fill { animation: none; }
+}
+@media (forced-colors: active) {
+  .fui-dictate-status { border-color: CanvasText; }
+  .fui-dictate-status__fill, .fui-dictate-status__bar, .fui-dictate-status__dot { background: Highlight; }
 }
 .fui-field__hint,
 .fui-field__error,

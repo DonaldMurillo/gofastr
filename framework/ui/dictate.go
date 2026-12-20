@@ -19,9 +19,18 @@ var dictateJS string
 //go:embed dictate-audio.js
 var dictateAudioJS string
 
+//go:embed dictate-ui.js
+var dictateUIJS string
+
 var (
 	dictateButtonLabel       = i18n.Define("ui.dictate.label", "Dictate")
 	dictateRecordingPhrase   = i18n.Define("ui.dictate.recording", "Recording")
+	dictateListeningPhrase   = i18n.Define("ui.dictate.listening", "Listening…")
+	dictateReceivingPhrase   = i18n.Define("ui.dictate.receiving", "Receiving audio")
+	dictateLoadingPhrase     = i18n.Define("ui.dictate.loading", "Loading {{file}}…")
+	dictateLoadingPctPhrase  = i18n.Define("ui.dictate.loading_pct", "Loading {{file}} · {{pct}}%")
+	dictateProcessingPhrase  = i18n.Define("ui.dictate.processing", "Processing…")
+	dictateErrorPhrase       = i18n.Define("ui.dictate.error", "Dictation error")
 	dictateTranscribing      = i18n.Define("ui.dictate.transcribing", "Transcribing")
 	dictateDictatedPhrase    = i18n.Define("ui.dictate.dictated", "Dictated: {{text}}")
 	dictateNoSpeechPhrase    = i18n.Define("ui.dictate.no_speech", "No speech detected.")
@@ -57,6 +66,12 @@ func init() {
 	gofastrruntime.RegisterStrings(
 		dictateButtonLabel,
 		dictateRecordingPhrase,
+		dictateListeningPhrase,
+		dictateReceivingPhrase,
+		dictateLoadingPhrase,
+		dictateLoadingPctPhrase,
+		dictateProcessingPhrase,
+		dictateErrorPhrase,
 		dictateTranscribing,
 		dictateDictatedPhrase,
 		dictateNoSpeechPhrase,
@@ -70,10 +85,11 @@ func init() {
 var (
 	_ = registry.RegisterTemplate(preset.DictateButtonTemplate, dictateButtonTemplate)
 	_ = registry.RegisterBehavior("dictate-audio", dictateAudioJS, registry.OnRequest())
+	_ = registry.RegisterBehavior("dictate-ui", dictateUIJS, registry.OnRequest())
 	_ = registry.RegisterBehavior(
 		"dictate",
 		dictateJS,
 		registry.Markers("[data-cui-dictate]"),
-		registry.Requires("compute", "dictate-audio"),
+		registry.Requires("compute", "dictate-audio", "dictate-ui"),
 	)
 )

@@ -90,7 +90,7 @@ var _ component.Component = dictateScreen{}
 
 func TestDictatePreloadsComputeAndDictate(t *testing.T) {
 	got := gofastrruntime.NeededModules(`<textarea data-cui-dictate></textarea>`)
-	if want := []string{"compute", "dictate", "dictate-audio"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"compute", "dictate", "dictate-audio", "dictate-ui"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("NeededModules=%v want %v", got, want)
 	}
 }
@@ -514,7 +514,7 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   // MaxLength enforcement when inserting transcription.
   const maxInput = document.createElement('input');
   maxInput.maxLength = 5;
-  window.__gofastr._dictateAudio.insertText(maxInput, 'spoken words');
+  window.__gofastr._dictateUI.insertText(maxInput, 'spoken words');
   if (maxInput.value !== 'spoke') throw new Error('maxLength not enforced: ' + maxInput.value);
 
   const fsStop = { n: 0 };
@@ -603,6 +603,58 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   fieldA.disabled = true;
   await waitFor(() => btnA.disabled);
   ownWrap.remove();
+
+  // 10) Custom status opt-out ("none"), custom slot ID, gofastr:dictate events, and preventDefault interception.
+  const custWrap = document.createElement('div');
+  const custField = document.createElement('input');
+  custField.id = 'cust-none';
+  custField.setAttribute('data-cui-dictate', '');
+  custField.setAttribute('data-cui-dictate-status', 'none');
+  const custBtn = document.createElement('button');
+  custBtn.type = 'button';
+  custBtn.setAttribute('data-cui-dictate-trigger', 'cust-none');
+  const slotHost = document.createElement('div');
+  slotHost.id = 'cust-slot-host';
+  const slotField = document.createElement('input');
+  slotField.id = 'cust-slot';
+  slotField.setAttribute('data-cui-dictate', '');
+  slotField.setAttribute('data-cui-dictate-status', 'cust-slot-host');
+  custWrap.append(custField, custBtn, slotHost, slotField);
+  document.body.append(custWrap);
+  window.__gofastr._moduleScanners.dictate(custWrap);
+  const evStates = [];
+  let sawTrigger = false;
+  let sawProgressProp = '';
+  let intercepted = '';
+  custField.addEventListener('gofastr:dictate', (e) => {
+    evStates.push(e.detail.state);
+    if (e.detail.trigger === custBtn) sawTrigger = true;
+    if (e.detail.state === 'loading') sawProgressProp = custField.style.getPropertyValue('--fui-dictate-progress');
+    if (e.detail.text) {
+      e.preventDefault();
+      intercepted = '[custom] ' + e.detail.text;
+    }
+  });
+  navigator.mediaDevices.getUserMedia = origGUM;
+  custBtn.click();
+  await waitFor(() => custField.getAttribute('data-state') === 'recording');
+  if (custWrap.querySelector('.fui-dictate-status')) throw new Error('status pill created despite status=none');
+  await sleep(200);
+  custBtn.click();
+  await waitFor(() => custField.getAttribute('data-state') === 'idle' && intercepted !== '');
+  const customOptOutWorked = !custWrap.querySelector('.fui-dictate-status') &&
+    custField.value === '' &&
+    intercepted === '[custom] spoken words ok' &&
+    sawTrigger &&
+    sawProgressProp === '50%' &&
+    evStates.includes('recording') &&
+    evStates.includes('loading');
+  const slotBtn = slotField.nextElementSibling;
+  slotBtn.click();
+  await waitFor(() => slotField.getAttribute('data-state') === 'recording');
+  const customSlotWorked = !!slotHost.querySelector('.fui-dictate-status');
+  window.dispatchEvent(new CustomEvent('gofastr:navigate'));
+  custWrap.remove();
   navigator.mediaDevices.getUserMedia = origGUM;
 
   return JSON.stringify({
@@ -611,6 +663,7 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
     stoppedOnMRFail, mrFailState, beforeNavState, afterRecNavState, afterRecNavPressed,
     freshRecState, freshVal, stoppedOnDetach, idlessAutoCount, rebindCalls,
     roLocked, fsLocked, pendingLocked, triggerSwapIdleWorked, triggerSwapActiveWorked,
+    customOptOutWorked, customSlotWorked,
   });
 })().then((r) => { window.__dictateEdge = r; }, (e) => { window.__dictateEdge = 'ERROR:' + e.message; });`),
 		chromedp.Poll[chromedp.Void](`window.__dictateEdge !== 'pending'`),
@@ -647,6 +700,8 @@ type dictateEdgeResult struct {
 	PendingLocked           bool   `json:"pendingLocked"`
 	TriggerSwapIdleWorked   bool   `json:"triggerSwapIdleWorked"`
 	TriggerSwapActiveWorked bool   `json:"triggerSwapActiveWorked"`
+	CustomOptOutWorked      bool   `json:"customOptOutWorked"`
+	CustomSlotWorked        bool   `json:"customSlotWorked"`
 }
 
 func assertDictateEdgeResult(t *testing.T, got dictateEdgeResult) {
@@ -679,5 +734,8 @@ func assertDictateLockAndTriggerSwap(t *testing.T, got dictateEdgeResult) {
 	}
 	if !got.TriggerSwapIdleWorked || !got.TriggerSwapActiveWorked {
 		t.Fatalf("trigger swap failed: idle=%v active=%v", got.TriggerSwapIdleWorked, got.TriggerSwapActiveWorked)
+	}
+	if !got.CustomOptOutWorked || !got.CustomSlotWorked {
+		t.Fatalf("custom status/event hook failed: optOut=%v slot=%v", got.CustomOptOutWorked, got.CustomSlotWorked)
 	}
 }

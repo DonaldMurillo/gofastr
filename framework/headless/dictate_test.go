@@ -14,11 +14,13 @@ func TestInputAndTextareaDictateProps(t *testing.T) {
 		DictateModel:  "whisper-tiny.en",
 		DictateWorker: "speech-whisper",
 		DictateLang:   "es",
+		DictateStatus: "none",
 	}, nil))
 	for _, want := range []string{
 		`data-cui-dictate="whisper-tiny.en"`,
 		`data-cui-dictate-worker="speech-whisper"`,
 		`data-cui-dictate-lang="es"`,
+		`data-cui-dictate-status="none"`,
 	} {
 		if !strings.Contains(in, want) {
 			t.Errorf("Input missing %s in %s", want, in)

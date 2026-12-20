@@ -1,4 +1,4 @@
-// GoFastr dictate audio capture and 16 kHz mono decoding helper.
+// GoFastr dictate audio capture, live AnalyserNode RMS metering, and 16 kHz mono decoding helper.
 (() => {
   'use strict';
   const NS = window.__gofastr = window.__gofastr || {};
@@ -12,8 +12,49 @@
     });
   };
 
+  const stopMeter = (rec) => {
+    const m = rec && rec.meter;
+    if (!m) return;
+    rec.meter = null;
+    if (m.raf) cancelAnimationFrame(m.raf);
+    try { m.src.disconnect(); } catch (_) {}
+    try { m.ac.close(); } catch (_) {}
+  };
+
+  const startMeter = (stream, onLevel) => {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (typeof onLevel !== 'function' || !Ctx || typeof requestAnimationFrame !== 'function') return null;
+    try {
+      const ac = new Ctx();
+      if (ac.state === 'suspended') ac.resume().catch(() => {});
+      const src = ac.createMediaStreamSource(stream);
+      const an = ac.createAnalyser();
+      an.fftSize = 256;
+      an.smoothingTimeConstant = 0.55;
+      src.connect(an);
+      const buf = new Uint8Array(an.fftSize);
+      const m = { ac, src, raf: 0 };
+      const tick = () => {
+        if (!m.raf) return;
+        an.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) {
+          const v = (buf[i] - 128) / 128;
+          sum += v * v;
+        }
+        onLevel(Math.min(1, Math.sqrt(sum / buf.length) * 4.5));
+        m.raf = requestAnimationFrame(tick);
+      };
+      m.raf = requestAnimationFrame(tick);
+      return m;
+    } catch (_) {
+      return null;
+    }
+  };
+
   const stop = (rec) => {
     if (!rec) return;
+    stopMeter(rec);
     try {
       rec.recorder.onerror = null;
       if (rec.recorder.state !== 'inactive') rec.recorder.stop();
@@ -21,7 +62,7 @@
     stopStream(rec.stream);
   };
 
-  const start = async (isStale, onAbort) => {
+  const start = async (isStale, onAbort, onLevel) => {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       const err = new Error('Microphone unavailable');
       err.name = 'NotFoundError';
@@ -38,7 +79,8 @@
         track.onended = () => onAbort(new Error('microphone disconnected'));
       });
       recorder.start();
-      return { stream, recorder, chunks };
+      const meter = startMeter(stream, onLevel);
+      return { stream, recorder, chunks, meter };
     } catch (err) {
       stopStream(stream);
       throw err;
@@ -46,6 +88,7 @@
   };
 
   const finish = (rec) => new Promise((resolve, reject) => {
+    stopMeter(rec);
     const cleanup = () => stopStream(rec.stream);
     const makeBlob = () => new Blob(rec.chunks, {
       type: (rec.chunks[0] && rec.chunks[0].type) || rec.recorder.mimeType || '',
@@ -78,49 +121,5 @@
     }
   };
 
-  const insertText = (field, text) => {
-    const val = field.value || '';
-    const start = typeof field.selectionStart === 'number' ? field.selectionStart : val.length;
-    const end = typeof field.selectionEnd === 'number' ? field.selectionEnd : start;
-    const pre = val.slice(0, start);
-    const post = val.slice(end);
-    let chunk = (pre && !/\s$/.test(pre) && !/^\s/.test(text) ? ' ' : '') + text;
-    if (typeof field.maxLength === 'number' && field.maxLength >= 0) {
-      const avail = Math.max(0, field.maxLength - (pre.length + post.length));
-      chunk = chunk.slice(0, avail);
-    }
-    if (!chunk && start === end) return;
-    field.value = pre + chunk + post;
-    try { field.setSelectionRange(start + chunk.length, start + chunk.length); } catch (_) {}
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  };
-
-  let annTimer = 0;
-  let annOwner = null;
-  const clearStatus = (owner) => {
-    if (owner && annOwner && annOwner !== owner) return;
-    clearTimeout(annTimer);
-    annTimer = 0;
-    annOwner = null;
-    const region = document.getElementById('cui-dictate-status');
-    if (region) region.textContent = '';
-  };
-  const announce = (text, owner) => {
-    let region = document.getElementById('cui-dictate-status');
-    if (!region) {
-      region = document.createElement('div');
-      region.id = 'cui-dictate-status';
-      region.className = 'cui-visually-hidden';
-      region.setAttribute('role', 'status');
-      region.setAttribute('aria-live', 'polite');
-      region.setAttribute('aria-atomic', 'true');
-      document.body.append(region);
-    }
-    clearTimeout(annTimer);
-    annOwner = owner || null;
-    region.textContent = '';
-    annTimer = setTimeout(() => { annTimer = 0; region.textContent = text; }, 20);
-  };
-
-  NS._dictateAudio = { start, finish, stop, decode16k, insertText, announce, clearStatus };
+  NS._dictateAudio = { start, finish, stop, decode16k };
 })();
