@@ -676,6 +676,7 @@ func tooltipCSS(_ style.Theme) string {
      element. */
 }
 [data-cui-comp="ui-tooltip"] .fui-tooltip__pop {
+  display: none;
   position: absolute;
   inset-block-end: calc(100% + var(--fui-tooltip-gap));
   left: 50%;
@@ -696,8 +697,9 @@ func tooltipCSS(_ style.Theme) string {
               transform var(--duration-fast, 150ms) ease,
               visibility 0s var(--duration-fast, 150ms);
 }
-[data-cui-comp="ui-tooltip"]:hover .fui-tooltip__pop,
-[data-cui-comp="ui-tooltip"]:focus-within .fui-tooltip__pop {
+[data-cui-comp="ui-tooltip"]:not([data-hui-tooltip-live]):hover .fui-tooltip__pop,
+[data-cui-comp="ui-tooltip"]:not([data-hui-tooltip-live]):focus-within .fui-tooltip__pop {
+  display: block;
   opacity: 1;
   visibility: visible;
   transform: translateX(-50%) translateY(0);
@@ -746,6 +748,7 @@ func tooltipCSS(_ style.Theme) string {
 [data-cui-comp="ui-tooltip"][data-hui-tooltip-live] .fui-tooltip__pop[popover] {
   position: fixed;
   inset: auto;
+  block-size: max-content;
   margin: 0;
   border: 0;
   overflow: visible;
@@ -755,7 +758,11 @@ func tooltipCSS(_ style.Theme) string {
   visibility: hidden;
   transition: none;
 }
+[data-cui-comp="ui-tooltip"][data-hui-tooltip-live] .fui-tooltip__pop[popover]::backdrop {
+  display: none;
+}
 [data-cui-comp="ui-tooltip"][data-hui-tooltip-live] .fui-tooltip__pop[popover]:popover-open {
+  display: block;
   opacity: 1;
   visibility: visible;
 }

@@ -17,6 +17,11 @@ import (
 type TabItem struct {
 	Label   string
 	Content render.HTML
+	// Href overrides the default fragment href with a same-origin deep link.
+	Href string
+	// Disabled renders the tab with aria-disabled="true", omits its href and
+	// signal write, keeps its panel plainly hidden, and skips it during arrow-key roving.
+	Disabled bool
 }
 
 // TabsConfig configures a signal-driven tab strip.
@@ -58,7 +63,7 @@ func Tabs(cfg TabsConfig) render.HTML {
 	}
 	tabs := make([]headless.Tab, len(cfg.Tabs))
 	for i, t := range cfg.Tabs {
-		tabs[i] = headless.Tab{Label: t.Label, Panel: t.Content}
+		tabs[i] = headless.Tab{Label: t.Label, Panel: t.Content, Href: t.Href, Disabled: t.Disabled}
 	}
 	classes := headless.Classes{
 		headless.PartRoot:      "fui-tabs",
@@ -88,12 +93,14 @@ func tabsCSS(_ style.Theme) string {
 	b.WriteString(`:where([data-cui-comp="fui-tabs"]).fui-tabs{margin:0}`)
 	b.WriteString(`[data-cui-comp="fui-tabs"] .fui-tabs-nav{display:inline-flex;flex-wrap:nowrap;max-inline-size:100%;overflow-x:auto;scrollbar-width:thin;gap:0;padding:var(--spacing-sm, 4px);background:var(--fui-muted-bg, var(--color-surface-soft, #F4F4F5));border-radius:var(--radii-lg, 10px);margin-bottom:0}`)
 	b.WriteString(`[data-cui-comp="fui-tabs"] .fui-tab{display:inline-flex;align-items:center;justify-content:center;min-block-size:calc(var(--spacing-touch-target, 44px) - 2 * var(--spacing-sm, 4px));padding:0 calc(var(--spacing-sm, 4px) * 3);background:transparent;border:var(--stroke-thin, 1px) solid transparent;border-radius:var(--radii-md, 8px);cursor:pointer;font-size:var(--text-sm, .875rem);font-weight:var(--font-weight-medium);color:var(--fui-muted, var(--color-text-muted, #52525B));transition:color var(--duration-fast, 150ms),background-color var(--duration-fast, 150ms),box-shadow var(--duration-fast, 150ms);text-decoration:none;white-space:nowrap}`)
-	b.WriteString(`[data-cui-comp="fui-tabs"] .fui-tab:hover{color:var(--fui-foreground, var(--color-text, #09090B))}`)
-	b.WriteString(`[data-cui-comp="fui-tabs"] .fui-tab:focus-visible{outline:var(--stroke-focus, 2px) solid var(--color-text-subtle);outline-offset:var(--stroke-focus-offset, 2px)}`)
+	b.WriteString(`@media (hover: hover){[data-cui-comp="fui-tabs"] .fui-tab:not([aria-disabled="true"]):hover{color:var(--fui-foreground, var(--color-text, #09090B))}}`)
+	b.WriteString(`[data-cui-comp="fui-tabs"] .fui-tab[aria-disabled="true"]{opacity:var(--opacity-disabled, 0.5);cursor:not-allowed}`)
+	b.WriteString(`[data-cui-comp="fui-tabs"] .fui-tab:focus-visible{outline:var(--stroke-focus, 2px) solid var(--color-text-subtle);outline-offset:calc(-1 * var(--stroke-focus-offset, 2px))}`)
+	b.WriteString(`@media (pointer: coarse){[data-cui-comp="fui-tabs"] .fui-tab{min-block-size:var(--spacing-touch-target, 44px)}}`)
 	b.WriteString(`[data-cui-comp="fui-tabs"] .fui-tabs-content{padding-top:var(--spacing-lg, 16px)}`)
 	// Forced colours drop the selected tab's background and shadow, so it
 	// takes a Highlight underline keyed on the state assistive technology reads.
-	b.WriteString(`@media (forced-colors: active){[data-cui-comp="fui-tabs"] .fui-tab{border-color:Canvas}[data-cui-comp="fui-tabs"] .fui-tab[aria-selected="true"]{border-color:Highlight;border-block-end-width:var(--stroke-thick, 2px)}}`)
+	b.WriteString(`@media (forced-colors: active){[data-cui-comp="fui-tabs"] .fui-tab{border-color:Canvas}[data-cui-comp="fui-tabs"] .fui-tab[aria-selected="true"]{border-color:Highlight;border-block-end-width:var(--stroke-thick, 2px)}[data-cui-comp="fui-tabs"] .fui-tab[aria-disabled="true"]{color:GrayText;border-color:GrayText}}`)
 	for i := range tabsMaxPanels {
 		b.WriteString(fmt.Sprintf(`[data-cui-comp="fui-tabs"][data-active="%d"]>.fui-tabs-nav>.fui-tab[data-cui-tab-index="%d"]{color:var(--fui-foreground, var(--color-text, #09090B));background:var(--fui-surface, var(--color-surface, #FFFFFF));box-shadow:var(--shadow-xs)}`, i, i))
 	}

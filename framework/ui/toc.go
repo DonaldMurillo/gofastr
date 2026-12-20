@@ -144,16 +144,21 @@ func tocCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-toc"] .fui-toc__link {
   display: block;
-  padding: var(--spacing-sm, 4px) var(--spacing-sm, 4px);
-  border-radius: var(--radii-sm, 6px);
+  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-start-end-radius: var(--radii-sm, 6px);
+  border-end-end-radius: var(--radii-sm, 6px);
   border-inline-start: var(--stroke-thick, 2px) solid transparent;
   color: var(--color-text-muted, #52525B);
   text-decoration: none;
   line-height: var(--leading-snug, 1.4);
 }
-[data-cui-comp="ui-toc"] .fui-toc__link:hover {
-  color: var(--color-text, #09090B);
-  background: var(--color-surface-soft, #F4F4F5);
+@media (hover: hover) {
+  [data-cui-comp="ui-toc"] .fui-toc__link:hover {
+    color: var(--color-text, #09090B);
+    background: var(--color-surface-soft, #F4F4F5);
+  }
 }
 [data-cui-comp="ui-toc"] .fui-toc__link.is-active,
 [data-cui-comp="ui-toc"] .fui-toc__link[aria-current="true"] {
@@ -163,7 +168,14 @@ func tocCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-toc"] .fui-toc__link:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
+  outline-offset: calc(-1 * var(--stroke-focus, 2px));
+}
+@media (pointer: coarse) {
+  [data-cui-comp="ui-toc"] .fui-toc__link {
+    display: flex;
+    align-items: center;
+    min-block-size: var(--spacing-touch-target, 44px);
+  }
 }
 /* In an open phone sheet (PhoneSheet) the sheet's title row names the
    list and the sheet scrolls it; the rows grow to a thumb's height. A

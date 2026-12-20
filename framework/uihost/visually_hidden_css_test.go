@@ -24,3 +24,9 @@ func TestBuiltinCSSStylesLeafKbd(t *testing.T) {
 		t.Error("frameworkBuiltinCSS must style leaf <kbd> elements at zero specificity")
 	}
 }
+
+func TestBuiltinCSSHidesManualPopoverBackdrop(t *testing.T) {
+	if !strings.Contains(frameworkBuiltinCSS, `:where([popover="manual"])::backdrop { display: none; }`) {
+		t.Error("frameworkBuiltinCSS must hide manual popover ::backdrop at zero specificity so iOS 26 Safari does not clip page content above the collapsed bottom bar")
+	}
+}

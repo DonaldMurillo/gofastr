@@ -33,18 +33,23 @@ func anchoredRailCSS(t style.Theme) string {
 		Set("padding", "0").End().
 		Rule(".fui-anchored-rail__list a").
 		Set(
-			"display", "grid",
-			"grid-template-columns", "28px 1fr 28px",
+			"display", "flex",
+			"align-items", "baseline",
 			"gap", "var(--spacing-md, 8px)",
 			"padding", "calc(var(--spacing-sm, 4px) * 1.5) 0",
+			"border-radius", "var(--radii-sm, 6px)",
 			"color", "{colors.text-muted}",
 			"text-decoration", "none",
 			"line-height", "var(--leading-snug, 1.4)",
 		).End().
-		Rule(".fui-anchored-rail__list a:hover").
-		Set("color", "{colors.text}").End().
+		Rule(".fui-anchored-rail__list a:focus-visible").
+		Set(
+			"outline", "var(--stroke-focus, 2px) solid {colors.text-subtle}",
+			"outline-offset", "var(--stroke-focus-offset, 2px)",
+		).End().
 		Rule(".fui-anchored-rail__eyebrow").
 		Set(
+			"flex", "0 0 28px",
 			"font-family", "{fonts.mono}",
 			"font-size", "var(--text-xs, 0.75rem)",
 			"color", "{colors.text-subtle}",
@@ -52,19 +57,34 @@ func anchoredRailCSS(t style.Theme) string {
 		).End().
 		Rule(".fui-anchored-rail__count").
 		Set(
+			"margin-inline-start", "auto",
+			"flex", "0 0 auto",
+			"min-inline-size", "var(--ui-anchored-rail-eyebrow-width, 28px)",
 			"font-family", "{fonts.mono}",
-			"font-size", "calc(var(--text-xs, 0.75rem) * 0.833)",
+			"font-size", "var(--text-xs, 0.75rem)",
 			"color", "{colors.text-subtle}",
 			"text-align", "end",
 		).End().
 		Rule(`.fui-anchored-rail__list a.is-active, .fui-anchored-rail__list a[aria-current="true"]`).
-		Set("color", "{colors.text}").End().
+		Set(
+			"color", "{colors.text}",
+			"font-weight", "{font-weight.medium}",
+		).End().
 		Rule(`.fui-anchored-rail__list a.is-active .fui-anchored-rail__eyebrow, .fui-anchored-rail__list a[aria-current="true"] .fui-anchored-rail__eyebrow`).
 		Set("color", "{colors.primary}").End().
 		MustBuild() + anchoredRailSheetCSS
 }
 
 const anchoredRailSheetCSS = `
+@media (hover: hover) {
+  [data-cui-comp="ui-anchored-rail"] .fui-anchored-rail__list a:hover { color: var(--color-text, #09090B); }
+}
+@media (pointer: coarse) {
+  [data-cui-comp="ui-anchored-rail"] .fui-anchored-rail__list a {
+    min-block-size: var(--spacing-touch-target, 44px);
+    align-items: center;
+  }
+}
 :where(.cui-phone-sheet__sheet:popover-open) [data-cui-comp="ui-anchored-rail"] { position: static; }
 .cui-phone-sheet__sheet:popover-open [data-cui-comp="ui-anchored-rail"] .fui-anchored-rail__label { display: none; }
 .cui-phone-sheet__sheet:popover-open [data-cui-comp="ui-anchored-rail"] .fui-anchored-rail__list a { padding-block: var(--spacing-md, 8px); }

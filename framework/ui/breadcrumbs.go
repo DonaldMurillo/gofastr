@@ -106,14 +106,28 @@ func breadcrumbsCSS(_ style.Theme) string {
   color: var(--color-text-muted, #52525B);
   text-decoration: none;
 }
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__link:hover {
-  color: var(--color-primary, #18181B);
-  text-decoration: underline;
+@media (hover: hover) {
+  [data-cui-comp="ui-breadcrumbs"] a.fui-breadcrumbs__link:hover {
+    color: var(--color-primary, #18181B);
+    text-decoration: underline;
+  }
+}
+[data-cui-comp="ui-breadcrumbs"] a.fui-breadcrumbs__link:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+  border-radius: var(--radii-sm, 6px);
 }
 [data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__link[aria-current="page"] {
   color: var(--color-text, #09090B);
   font-weight: var(--font-weight-semibold);
   text-decoration: none;
+}
+@media (pointer: coarse) {
+  [data-cui-comp="ui-breadcrumbs"] a.fui-breadcrumbs__link {
+    display: inline-block;
+    min-block-size: var(--spacing-touch-target, 44px);
+    align-content: center;
+  }
 }
 ` + compactBreadcrumbsCSS
 }

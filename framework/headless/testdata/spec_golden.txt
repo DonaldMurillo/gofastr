@@ -1018,6 +1018,10 @@ children are real markup the server rendered, so a reader without script sees th
 a branch whose children are not known at render keeps a hidden group the kernel's rpc primitive fills on first expand — the same contract the pattern shipped, on the framework's own wiring
 <ul aria-label="Lazy" data-hui-tree="" id="lz" role="tree"><li aria-expanded="false" aria-level="1" aria-posinset="1" aria-setsize="1" data-cui-internal="" id="vendor" role="treeitem" tabindex="0"><div><button aria-hidden="true" data-cui-rpc="/tree/vendor" data-cui-rpc-method="POST" data-cui-rpc-signal="lz-vendor" data-hui-tree-toggle="" tabindex="-1" type="button">▶</button><span>vendor</span></div><ul data-cui-signal="lz-vendor" data-cui-signal-mode="html" hidden="" role="group"></ul></li></ul>
 
+=== Tree / a node with an icon ===
+an optional leading icon wraps inside PartTreeIcon with aria-hidden so decorative artwork never alters the row's accessible label or type-ahead
+<ul aria-label="Icons" data-hui-tree="" id="ic" role="tree"><li aria-expanded="true" aria-level="1" aria-posinset="1" aria-setsize="1" id="dir" role="treeitem" tabindex="0"><div><button aria-hidden="true" data-cui-internal="" data-hui-tree-toggle="" tabindex="-1" type="button">▶</button><span aria-hidden="true">•</span><span data-cui-internal="">src</span></div><ul role="group"><li aria-level="2" aria-posinset="1" aria-setsize="1" id="file" role="treeitem" tabindex="-1"><div><span aria-hidden="true">·</span><a data-cui-internal="" href="#main" tabindex="-1">main.go</a></div></li></ul></li></ul>
+
 === ValidationSummary / after a failed submit ===
 it interrupts and can take focus, and every error is a link to the field it is about — a list of complaints you cannot navigate to is a list you have to hunt through
 <div aria-labelledby="errors-title" id="errors" role="alert" tabindex="-1"><h2 data-cui-internal="" id="errors-title">This form could not be saved</h2><ul data-cui-internal=""><li><a href="#name">Enter an app name.</a></li><li><a href="#port">Port 8080 is already in use.</a></li></ul></div>

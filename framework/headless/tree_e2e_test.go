@@ -178,6 +178,18 @@ func TestE2E_TreeToggleClickAndRovingTabindex(t *testing.T) {
 	if tabi != "0" {
 		t.Fatalf("a row click should move the roving tabindex onto the row, got %q", tabi)
 	}
+
+	// Clicking a non-linked branch label toggles expand/collapse too.
+	var collapsed string
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#one > div > span').dispatchEvent(new MouseEvent('click',{bubbles:true}))`),
+		chromedptest.EvalInto(`document.getElementById('one').getAttribute('aria-expanded')`, &collapsed),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if collapsed != "false" {
+		t.Fatalf("clicking a branch label should toggle aria-expanded to false, got %q", collapsed)
+	}
 }
 
 // TestE2E_TreeLazyLoadFiresTheRpc proves the lazy contract end to end:

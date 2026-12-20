@@ -44,7 +44,7 @@ type ButtonProps struct {
 
 func linkLegal(key string) bool {
 	switch key {
-	case "data-cui-open", "data-cui-push-state", "data-cui-deeplink", "data-cui-prefetch",
+	case "data-cui-open", "data-cui-ctx", "data-cui-popover-anchor", "data-cui-push-state", "data-cui-deeplink", "data-cui-prefetch",
 		"data-cui-intercept-page", "data-cui-intercept-swap", "data-cui-intercept-panel",
 		"data-cui-nav":
 		return true
@@ -105,10 +105,8 @@ func validateButtonActionWiring(k, v string) bool {
 		if k == "data-cui-toast" && !json.Valid([]byte(v)) {
 			panic("headless: Action carries a data-cui-toast that is not JSON — the runtime parses it at click time and would fail there instead")
 		}
-	case "data-cui-confirm-part":
-		if v != "accept" && v != "accept-danger" && v != "cancel" {
-			panic("headless: Action carries data-cui-confirm-part " + strconv.Quote(v) + ", and a confirm dialog's buttons are accept, accept-danger and cancel")
-		}
+	case "data-cui-ctx", "data-cui-popover-anchor", "data-cui-confirm-part":
+		validateButtonActionOverlay(k, v)
 	case "data-cui-prefetch":
 		validatePrefetchModules(v)
 	case "data-cui-live-m", "data-cui-live-set", "data-cui-live-id", "data-cui-live-value", "data-cui-live-version", "data-cui-live-html":
@@ -116,6 +114,26 @@ func validateButtonActionWiring(k, v string) bool {
 		return false
 	}
 	return true
+}
+
+func validateButtonActionOverlay(k, v string) {
+	switch k {
+	case "data-cui-ctx":
+		if v == "" {
+			panic("headless: Action carries an empty data-cui-ctx — it names the server chrome context, and empty names nothing")
+		}
+		checkNoControlBytes("a Button Action", k, v)
+	case "data-cui-popover-anchor":
+		switch v {
+		case "", "auto", "top", "bottom", "left", "right":
+		default:
+			panic("headless: Action carries data-cui-popover-anchor " + strconv.Quote(v) + ", which is not top, bottom, left, right or auto")
+		}
+	case "data-cui-confirm-part":
+		if v != "accept" && v != "accept-danger" && v != "cancel" {
+			panic("headless: Action carries data-cui-confirm-part " + strconv.Quote(v) + ", and a confirm dialog's buttons are accept, accept-danger and cancel")
+		}
+	}
 }
 
 func validatePrefetchModules(v string) {

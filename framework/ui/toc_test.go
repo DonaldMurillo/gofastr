@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestTOCRequiresItems(t *testing.T) {
@@ -113,4 +115,20 @@ func TestTOCPhoneSheetRefusesUnknownBreakpoint(t *testing.T) {
 		}
 	}()
 	TableOfContents(TOCConfig{Items: []TOCItem{{ID: "a", Label: "A"}}, PhoneSheet: true, Breakpoint: "xl"})
+}
+
+func TestTOCCSSStraightRailCoarseTouchAndHoverGuard(t *testing.T) {
+	css := tocCSS(style.Theme{})
+	for _, want := range []string{
+		"border-start-start-radius: 0;",
+		"border-end-start-radius: 0;",
+		"@media (hover: hover)",
+		"outline-offset: calc(-1 * var(--stroke-focus, 2px));",
+		"@media (pointer: coarse)",
+		"min-block-size: var(--spacing-touch-target, 44px);",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("tocCSS missing %q", want)
+		}
+	}
 }

@@ -206,6 +206,7 @@ func TestButtonActionChecksItsValues(t *testing.T) {
 		{"data-hui-pane-close": "left"},
 		{"data-cui-prefetch": "../../../evil"},
 		{"data-cui-prefetch": "name/with/slashes"},
+		{"data-cui-popover-anchor": "diagonal"},
 	}
 	for _, a := range cases {
 		func() {
@@ -216,6 +217,12 @@ func TestButtonActionChecksItsValues(t *testing.T) {
 			}()
 			Button(ButtonProps{Label: "x", Action: a}, nil)
 		}()
+	}
+	for _, side := range []string{"auto", "top", "bottom", "left", "right"} {
+		gotBtn := Button(ButtonProps{Label: "Open", Action: html.Attrs{"data-cui-open": "pop", "data-cui-popover-anchor": side}}, nil)
+		has(t, gotBtn, `data-cui-popover-anchor="`+side+`"`, "popover anchor did not land on button")
+		gotLink := Button(ButtonProps{Label: "Open", Href: "/notes", Action: html.Attrs{"data-cui-open": "pop", "data-cui-popover-anchor": side}}, nil)
+		has(t, gotLink, `data-cui-popover-anchor="`+side+`"`, "popover anchor did not land on link")
 	}
 }
 
@@ -350,4 +357,38 @@ func TestButtonActionRefusesTheWidgetCloseBesideARequest(t *testing.T) {
 		}
 	}()
 	Button(ButtonProps{Label: "x", Action: html.Attrs{"data-cui-action": "close", "data-cui-rpc": "/x"}}, nil)
+}
+
+func TestButtonActionAdmitsWidgetContext(t *testing.T) {
+	got := Button(ButtonProps{
+		Label: "Release",
+		Action: html.Attrs{
+			"data-cui-open":           "site-demo-popover",
+			"data-cui-ctx":            "release",
+			"data-cui-popover-anchor": "top",
+		},
+	}, nil)
+	has(t, got, `data-cui-ctx="release"`, "data-cui-ctx did not land on the button")
+	has(t, got, `data-cui-popover-anchor="top"`, "data-cui-popover-anchor did not land on the button")
+
+	link := Button(ButtonProps{
+		Label: "Open",
+		Href:  "/docs",
+		Action: html.Attrs{
+			"data-cui-open": "site-demo-popover",
+			"data-cui-ctx":  "share",
+		},
+	}, nil)
+	has(t, link, `data-cui-ctx="share"`, "data-cui-ctx did not land on a link-legal trigger")
+
+	for _, bad := range []string{"", "bad\nctx", "bad\x00ctx"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("data-cui-ctx=%q was accepted; empty and control bytes must be refused", bad)
+				}
+			}()
+			Button(ButtonProps{Label: "x", Action: html.Attrs{"data-cui-open": "pop", "data-cui-ctx": bad}}, nil)
+		}()
+	}
 }
