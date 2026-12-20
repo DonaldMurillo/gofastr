@@ -88,6 +88,9 @@ func TestDropdownCSSFloatsInsideTheViewport(t *testing.T) {
 		"z-index: var(--z-dropdown, 100)",
 		"calc(100vi - var(--spacing-2xl, 32px))",
 		"prefers-reduced-motion",
+		"@media (hover: hover)",
+		"block-size: max-content",
+		".fui-dropmenu__panel[popover]::backdrop",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dropdown CSS missing %q", want)

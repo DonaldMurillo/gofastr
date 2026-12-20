@@ -1858,14 +1858,24 @@ func skipLinkCSS(_ style.Theme) string {
   inset-inline-start: calc(var(--spacing-sm, 4px) + var(--fui-safe-inline-start, 0px));
   width: auto;
   height: auto;
-  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
+  padding: var(--spacing-md, 8px) var(--spacing-lg, 16px);
   background: var(--color-primary, #18181B);
   color: var(--color-primary-fg, #fff);
   border-radius: var(--radii-md, 8px);
+  box-shadow: var(--shadow-md, 0 4px 6px -1px rgba(0,0,0,.1));
   font-weight: var(--font-weight-semibold);
   font-size: var(--text-sm, 0.875rem);
   text-decoration: none;
   z-index: calc(var(--z-toast, 500) + 1);
+}
+:where([data-cui-comp="ui-skip-link"]):focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+@media (forced-colors: active) {
+  :where([data-cui-comp="ui-skip-link"]):focus {
+    border: var(--stroke-thick, 2px) solid Highlight;
+  }
 }`
 }
 
@@ -2014,7 +2024,7 @@ func inlineScrollEdgesCSS(selector string) string {
 func backToTopCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-back-to-top"] {
   position: fixed;
-  z-index: var(--z-sticky, 200);
+  z-index: var(--ui-back-to-top-z, var(--z-sticky, 200));
   border: none;
   cursor: pointer;
   display: flex;
@@ -2022,9 +2032,10 @@ func backToTopCSS(_ style.Theme) string {
   justify-content: center;
   width: var(--ui-back-to-top-size, 2.75rem);
   height: var(--ui-back-to-top-size, 2.75rem);
-  border-radius: var(--radii-full, 9999px);
-  background: var(--color-primary, #18181B);
-  color: var(--color-primary-fg, #fff);
+  border-radius: var(--ui-back-to-top-radius, var(--radii-full, 9999px));
+  background: var(--ui-back-to-top-bg, var(--color-primary, #18181B));
+  color: var(--ui-back-to-top-fg, var(--color-primary-fg, #fff));
+  text-decoration: none;
   box-shadow: var(--shadow-md, 0 4px 6px -1px rgba(0,0,0,.1));
   opacity: 0;
   visibility: hidden;
@@ -2046,10 +2057,12 @@ func backToTopCSS(_ style.Theme) string {
    --ui-back-to-top-hover-translate / -active-translate over the shared
    --ui-press-* knobs. The show/hide slide is transform, so the press
    motion's translate composes with it. */
-[data-cui-comp="ui-back-to-top"]:hover {
-  background: color-mix(in oklab, var(--color-primary) 85%, var(--color-text));
-  box-shadow: var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))));
-  translate: var(--ui-back-to-top-hover-translate, var(--ui-press-hover-translate, none));
+@media (hover: hover) {
+  [data-cui-comp="ui-back-to-top"]:hover {
+    background: color-mix(in oklab, var(--color-primary) 85%, var(--color-text));
+    box-shadow: var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))));
+    translate: var(--ui-back-to-top-hover-translate, var(--ui-press-hover-translate, none));
+  }
 }
 [data-cui-comp="ui-back-to-top"]:active {
   box-shadow: var(--ui-back-to-top-active-shadow, var(--ui-press-active-shadow, var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))))));
@@ -2059,19 +2072,30 @@ func backToTopCSS(_ style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
+[data-cui-comp="ui-back-to-top"] .fui-back-to-top__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
 [data-cui-comp="ui-back-to-top"] svg {
   pointer-events: none;
 }
 
 /* ── Positions (defaults to bottom-right) ── */
 .fui-back-to-top--br,
-.fui-back-to-top--tr { inset-inline-end: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-inline-end, 0px)); }
+.fui-back-to-top--tr { inset-inline-end: calc(var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-inline-end, 0px)); }
 .fui-back-to-top--bl,
-.fui-back-to-top--tl { inset-inline-start: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-inline-start, 0px)); }
+.fui-back-to-top--tl { inset-inline-start: calc(var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-inline-start, 0px)); }
 .fui-back-to-top--br,
-.fui-back-to-top--bl { inset-block-end: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-block-end, 0px)); }
+.fui-back-to-top--bl,
+.fui-back-to-top--bc { inset-block-end: calc(var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-block-end, 0px)); }
+.fui-back-to-top--bc {
+  inset-inline: 0;
+  margin-inline: auto;
+}
 .fui-back-to-top--tr,
-.fui-back-to-top--tl { inset-block-start: calc(var(--btt-offset, var(--spacing-lg, 16px)) + var(--fui-safe-block-start, 0px)); }
+.fui-back-to-top--tl { inset-block-start: calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-offset, 0px) + var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-block-start, 0px)); }
 
 /* ── Sizes ── */
 .fui-back-to-top--sm {
@@ -2091,24 +2115,56 @@ func backToTopCSS(_ style.Theme) string {
   height: var(--ui-back-to-top-icon-size-lg, 24px);
 }
 
+/* ── Labelled pill (after --sm/--lg so [0,1,0] wins source order) ── */
+.fui-back-to-top--labelled {
+  width: fit-content;
+  height: auto;
+  min-height: var(--ui-back-to-top-size, 2.75rem);
+  padding: var(--spacing-sm, 4px) var(--spacing-lg, 16px);
+  gap: var(--spacing-sm, 4px);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+:where(.fui-back-to-top--sm).fui-back-to-top--labelled {
+  min-height: var(--ui-back-to-top-size-sm, 2rem);
+  padding-inline: var(--spacing-md, 8px);
+  font-size: var(--text-xs, 0.75rem);
+}
+:where(.fui-back-to-top--lg).fui-back-to-top--labelled {
+  min-height: var(--ui-back-to-top-size-lg, 3.5rem);
+  padding-inline: var(--spacing-xl, 24px);
+  font-size: var(--text-base, 1rem);
+}
+
+@media (pointer: coarse) {
+  [data-cui-comp="ui-back-to-top"] {
+    min-width: var(--spacing-touch-target, 44px);
+    min-height: var(--spacing-touch-target, 44px);
+  }
+}
+
 /* ── Variants ── */
 .fui-back-to-top--secondary {
   background: var(--color-surface, #fff);
   color: var(--color-text, #09090B);
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
 }
-.fui-back-to-top--secondary:hover {
-  background: var(--color-surface-soft, #F4F4F5);
-  border-color: var(--color-border-strong, #D4D4D8);
-}
 .fui-back-to-top--ghost {
   background: transparent;
   color: var(--color-text-muted, #52525B);
   box-shadow: none;
 }
-.fui-back-to-top--ghost:hover {
-  background: var(--color-surface-soft, #F4F4F5);
-  color: var(--color-text, #09090B);
+@media (hover: hover) {
+  .fui-back-to-top--secondary:hover {
+    background: var(--color-surface-soft, #F4F4F5);
+    border-color: var(--color-border-strong, #D4D4D8);
+  }
+  .fui-back-to-top--ghost:hover {
+    background: var(--color-surface-soft, #F4F4F5);
+    color: var(--color-text, #09090B);
+  }
 }
 
 /* ── Offset presets ── */

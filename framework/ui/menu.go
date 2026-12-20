@@ -225,7 +225,7 @@ func headlessMenuItem(it MenuItem) headless.MenuItem {
 	}
 }
 
-func menuCSS(_ style.Theme) string {
+func menuCSS(th style.Theme) string {
 	return `:where([data-cui-comp="ui-menu"]).fui-menu {
   position: relative;
   display: inline-block;
@@ -252,10 +252,12 @@ func menuCSS(_ style.Theme) string {
 [data-cui-comp="ui-menu"] > summary.fui-menu__trigger::-webkit-details-marker { display: none; }
 /* Press knobs: --ui-menu-trigger-{hover,active}-{translate,shadow}
    over the shared --ui-press-* knobs, as on a button. */
-[data-cui-comp="ui-menu"] > summary.fui-menu__trigger:hover {
-  background: var(--color-surface-soft, #F4F4F5);
-  box-shadow: var(--ui-menu-trigger-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-xs)));
-  translate: var(--ui-menu-trigger-hover-translate, var(--ui-press-hover-translate, none));
+@media (hover: hover) {
+  [data-cui-comp="ui-menu"] > summary.fui-menu__trigger:hover {
+    background: var(--color-surface-soft, #F4F4F5);
+    box-shadow: var(--ui-menu-trigger-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-xs)));
+    translate: var(--ui-menu-trigger-hover-translate, var(--ui-press-hover-translate, none));
+  }
 }
 /* An open menu keeps its trigger filled, as an open dropdown does, so
    the reader sees which trigger owns the panel; the avatar trigger
@@ -289,8 +291,10 @@ details[data-cui-comp="ui-menu"][open] > summary.fui-menu__trigger:not(.fui-menu
   box-shadow: none;
   color: var(--color-text-muted, #52525B);
 }
-[data-cui-comp="ui-menu"] > summary.fui-menu__trigger--icon:hover {
-  color: var(--color-text, #09090B);
+@media (hover: hover) {
+  [data-cui-comp="ui-menu"] > summary.fui-menu__trigger--icon:hover {
+    color: var(--color-text, #09090B);
+  }
 }
 /* Avatar: the avatar is the whole trigger, round, with the ring as the
    only chrome. A coarse pointer keeps the touch target around it. */
@@ -304,7 +308,9 @@ details[data-cui-comp="ui-menu"][open] > summary.fui-menu__trigger:not(.fui-menu
   box-shadow: none;
   --ui-avatar-size: 2rem;
 }
-[data-cui-comp="ui-menu"] > summary.fui-menu__trigger--avatar:hover { background: transparent; box-shadow: none; translate: none; }
+@media (hover: hover) {
+  [data-cui-comp="ui-menu"] > summary.fui-menu__trigger--avatar:hover { background: transparent; box-shadow: none; translate: none; }
+}
 @media (pointer: coarse) {
   [data-cui-comp="ui-menu"] > summary.fui-menu__trigger--avatar { min-inline-size: var(--spacing-touch-target, 44px); min-block-size: var(--spacing-touch-target, 44px); }
 }
@@ -340,13 +346,14 @@ details[data-cui-comp="ui-menu"][open] > summary.fui-menu__trigger:not(.fui-menu
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
   border-radius: var(--radii-lg, 10px);
   box-shadow: var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.10));
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--spacing-xs, 2px);
   animation: fui-menu-in var(--duration-dropdown-enter, 120ms)
     var(--easing-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 /* The UA sheet hides closed-details children with display:none, but the
-   author display:grid above would override it — the panel would render
+   author display:flex above would override it — the panel would render
    visibly while details.open is false, and AT/role engines prune the
    whole menu (the trigger's own activation state lies). Hide explicitly;
    the open state is the UA default. The details type selector is
@@ -382,12 +389,16 @@ details[data-cui-comp="ui-menu"]:not([open]) .fui-menu__panel { display: none; }
     position-anchor: --hui-disclosure;
     position: fixed;
     inset: auto;
+    block-size: max-content;
     margin: var(--spacing-sm, 4px) 0;
     overflow: visible;
     color: inherit;
     translate: none;
     position-area: block-end span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+  :is(details[data-cui-comp="ui-menu"], [data-cui-comp="ui-menu"] > details[data-hui-menu]) > .fui-menu__panel[popover]::backdrop {
+    display: none;
   }
   [data-cui-comp="ui-menu"].fui-menu--bottom-end .fui-menu__panel[popover][data-hui-menu-panel] { position-area: block-end span-inline-start; }
   [data-cui-comp="ui-menu"].fui-menu--top-start  .fui-menu__panel[popover][data-hui-menu-panel] { position-area: block-start span-inline-end; }
@@ -399,6 +410,7 @@ details[data-cui-comp="ui-menu"]:not([open]) .fui-menu__panel { display: none; }
 }
 [data-cui-comp="ui-menu"] .fui-menu__item {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: var(--spacing-sm, 4px);
   width: 100%;
@@ -414,15 +426,21 @@ details[data-cui-comp="ui-menu"]:not([open]) .fui-menu__panel { display: none; }
   text-decoration: none;
   min-height: var(--spacing-touch-target, 44px);
 }
-[data-cui-comp="ui-menu"] .fui-menu__item:hover,
 [data-cui-comp="ui-menu"] .fui-menu__item:focus-visible {
   background: var(--color-surface-soft, #F4F4F5);
   outline: none;
 }
 [data-cui-comp="ui-menu"] .fui-menu__item--danger { color: var(--color-danger, #B91C1C); }
-[data-cui-comp="ui-menu"] .fui-menu__item--danger:hover,
 [data-cui-comp="ui-menu"] .fui-menu__item--danger:focus-visible {
   background: color-mix(in oklab, var(--color-danger, #B91C1C) 10%, transparent);
+}
+@media (hover: hover) {
+  [data-cui-comp="ui-menu"] .fui-menu__item:hover {
+    background: var(--color-surface-soft, #F4F4F5);
+  }
+  [data-cui-comp="ui-menu"] .fui-menu__item--danger:hover {
+    background: color-mix(in oklab, var(--color-danger, #B91C1C) 10%, transparent);
+  }
 }
 [data-cui-comp="ui-menu"] .fui-menu__item--disabled {
   opacity: var(--opacity-disabled, 0.5);
@@ -476,5 +494,28 @@ details[data-cui-comp="ui-menu"]:not([open]) .fui-menu__panel { display: none; }
 [data-cui-comp="ui-menu"] :is([role="menuitemradio"], [role="menuitemcheckbox"])[aria-checked="true"]::before { visibility: visible; }
 @media (prefers-reduced-motion: reduce) {
   [data-cui-comp="ui-menu"] .fui-menu__panel { animation: none; }
+}
+/* Below md, a side-flying submenu would clip past the viewport edge on a
+   narrow phone screen. Expand nested submenus inline inside the parent panel. */
+@media ` + style.BelowMD(th) + ` {
+  [data-cui-comp="ui-menu"] details.fui-menu__sub > .fui-menu__panel {
+    position: static;
+    inset: auto;
+    min-width: 0;
+    max-width: none;
+    margin-inline-start: var(--spacing-md, 8px);
+    margin-block-start: var(--spacing-xs, 2px);
+    padding-block: var(--spacing-xs, 2px);
+  padding-inline: var(--spacing-sm, 4px) 0;
+    border: 0;
+    border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    animation: none;
+  }
+  [data-cui-comp="ui-menu"] details.fui-menu__sub[open] > summary.fui-menu__item--hassub::after {
+    content: "▾";
+  }
 }`
 }

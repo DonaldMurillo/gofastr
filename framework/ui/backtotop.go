@@ -14,10 +14,11 @@ import (
 type BackToTopPosition string
 
 const (
-	BackToTopBottomRight BackToTopPosition = "br"
-	BackToTopBottomLeft  BackToTopPosition = "bl"
-	BackToTopTopRight    BackToTopPosition = "tr"
-	BackToTopTopLeft     BackToTopPosition = "tl"
+	BackToTopBottomRight  BackToTopPosition = "br"
+	BackToTopBottomLeft   BackToTopPosition = "bl"
+	BackToTopBottomCenter BackToTopPosition = "bc"
+	BackToTopTopRight     BackToTopPosition = "tr"
+	BackToTopTopLeft      BackToTopPosition = "tl"
 )
 
 // BackToTopSize controls the button diameter.
@@ -63,8 +64,10 @@ type BackToTopConfig struct {
 	Ctx context.Context
 	// Position is the corner; empty is BackToTopBottomRight.
 	Position BackToTopPosition
-	// Icon replaces the chevron.
+	// Icon replaces the default chevron-up icon with any ui.Icon or custom SVG markup.
 	Icon render.HTML
+	// ShowLabel renders Label visibly beside the icon as a pill instead of icon-only.
+	ShowLabel bool
 	// ThresholdPx is the scroll distance that shows the button; 0 is 400.
 	ThresholdPx int
 	// Smooth is the scroll animation; empty is smooth.
@@ -109,6 +112,9 @@ func BackToTop(cfg BackToTopConfig) render.HTML {
 	if cfg.Offset != "" && cfg.Offset != BackToTopOffsetMD {
 		mods = append(mods, "fui-back-to-top--offset-"+string(cfg.Offset))
 	}
+	if cfg.ShowLabel {
+		mods = append(mods, "fui-back-to-top--labelled")
+	}
 	if cfg.Class != "" {
 		mods = append(mods, cfg.Class)
 	}
@@ -127,6 +133,11 @@ func BackToTop(cfg BackToTopConfig) render.HTML {
 		href = "#" + fragmentEscape(target)
 	}
 
+	classes := backToTopClasses
+	if cfg.ShowLabel {
+		classes = backToTopLabelledClasses
+	}
+
 	return backToTopStyle.WrapHTML(headless.BackToTop(headless.BackToTopProps{
 		Href:      href,
 		Target:    target,
@@ -139,7 +150,7 @@ func BackToTop(cfg BackToTopConfig) render.HTML {
 			"aria-label", "data-hui-back-to-top", "data-hui-back-to-top-target"),
 		Parts:   parts,
 		Strings: StringsFor(cfg.Ctx),
-	}, backToTopClasses))
+	}, classes))
 }
 
 // fragmentEscape percent-encodes the bytes an id may hold but a URL
@@ -161,4 +172,10 @@ var backToTopClasses = headless.Classes{
 	headless.PartRoot:  "fui-back-to-top",
 	headless.PartIcon:  "fui-back-to-top__icon",
 	headless.PartLabel: "fui-visually-hidden",
+}
+
+var backToTopLabelledClasses = headless.Classes{
+	headless.PartRoot:  "fui-back-to-top",
+	headless.PartIcon:  "fui-back-to-top__icon",
+	headless.PartLabel: "fui-back-to-top__label",
 }

@@ -63,6 +63,7 @@ var headlessSlugSpecs = map[string][]string{
 	"numberfield":        {"Field", "Input"},
 	"onetimecode":        {"Field", "OneTimeCode"},
 	"passwordinput":      {"Field", "Password"},
+	"popover":            {"Overlay"},
 	"progresssteps":      {"Steps"},
 	"radio":              {"Group", "Choice"},
 	"rating":             {"Rating"},

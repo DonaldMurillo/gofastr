@@ -122,6 +122,7 @@ func TestArchSSR_BareURLHasNoHiddenWidgets(t *testing.T) {
 		`data-cui-widget="site-demo-modal"`,
 		`data-cui-widget="site-demo-drawer"`,
 		`data-cui-widget="site-demo-bottomsheet"`,
+		`data-cui-widget="site-demo-popover"`,
 	} {
 		if strings.Contains(page, hidden) {
 			t.Errorf("contract violation: hidden widget %q was inlined into bare /components/modal", hidden)
@@ -162,10 +163,11 @@ func TestArchSSR_ScopedWidgetsAbsentFromOtherPages(t *testing.T) {
 		"site-demo-modal":       "/components/modal",
 		"site-demo-drawer":      "/components/drawer",
 		"site-demo-bottomsheet": "/components/bottomsheet",
+		"site-demo-popover":     "/components/popover",
 		"guide-sidebar-drawer":  "/components/sidebar",
 		"ui-sidebar-drawer":     "/components/sidebardrawertrigger",
 	}
-	for _, page := range []string{"/", "/components/modal", "/components/drawer", "/components/bottomsheet", "/components/sidebar", "/components/sidebardrawertrigger"} {
+	for _, page := range []string{"/", "/components/modal", "/components/drawer", "/components/bottomsheet", "/components/popover", "/components/sidebar", "/components/sidebardrawertrigger"} {
 		catalog := fetch("/__gofastr/widgets?page=" + page)
 		for name, showcase := range widgets {
 			want := page == showcase

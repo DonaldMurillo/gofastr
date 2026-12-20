@@ -1507,6 +1507,16 @@ ui.OptimisticAction(ui.OptimisticActionConfig{
 	{"bottomsheet", "BottomSheet", "Overlays", "Mobile-friendly bottom-anchored variant of Drawer with drag-to-dismiss.", func() render.HTML {
 		return interactive.OpenOnClick(ui.Button(ui.ButtonConfig{Label: "Open bottom sheet", Variant: ui.ButtonPrimary}), "site-demo-bottomsheet")
 	}},
+	{"popover", "Popover", "Overlays", "Click-triggered floating card anchored to its trigger for rich hints, buttons, copy actions, or links.", func() render.HTML {
+		return ui.Button(ui.ButtonConfig{
+			Label:   "Open popover",
+			Variant: ui.ButtonSecondary,
+			ExtraAttrs: html.Attrs{
+				"data-cui-open":           "site-demo-popover",
+				"data-cui-popover-anchor": "bottom",
+			},
+		})
+	}},
 	{"toast", "Toast", "Feedback", "Stacked notifications: client (data-cui-toast) or server (X-Gofastr-Toast header).", func() render.HTML {
 		return row(
 			interactive.ToastOnClick(ui.Button(ui.ButtonConfig{Label: "Client: success", Variant: ui.ButtonPrimary}), interactive.Toast{Variant: "success", Title: "Saved", Body: "Triggered from JS, no round-trip.", TTLMs: 5000}),
@@ -1783,6 +1793,9 @@ widget.MountBuilder(r, preset.Modal("user-edit").
 	"bottomsheet": `widget.MountBuilder(r, preset.BottomSheet("share").Hidden().Slot("body", shareBody{}))
 <button data-cui-open="share">Share</button>`,
 
+	"popover": `widget.MountBuilder(r, preset.Popover("quick-share").Hidden().LabelledBy("quick-share-title").Slot("body", shareBody{}))
+<button data-cui-open="quick-share" data-cui-popover-anchor="bottom">Share</button>`,
+
 	"toast": `// Client: any element carries data-cui-toast="<json>".
 <button data-cui-toast='{"variant":"success","title":"Saved"}'>Save</button>
 // Server: any data-cui-rpc handler attaches the header on 2xx.
@@ -1829,7 +1842,7 @@ func PkgForSlug(slug string) string {
 	switch slug {
 	case "section-menu", "dropdown", "scroll-reveal", "signal-animate":
 		return "core-ui/interactive"
-	case "modal", "drawer", "bottomsheet", "toast":
+	case "modal", "drawer", "bottomsheet", "popover", "toast":
 		return "core-ui/widget/preset"
 	case "kbd":
 		return "core-ui/html"

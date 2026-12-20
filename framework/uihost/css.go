@@ -150,7 +150,14 @@ td[data-align="end"] {
    and for any host CSS that keys a ring on bare :focus. */
 #main-content:focus:not(:focus-visible),
 main[tabindex="-1"]:focus:not(:focus-visible),
+article[tabindex="-1"]:focus:not(:focus-visible),
 .layout-content[tabindex="-1"]:focus:not(:focus-visible) { outline: none; }
+/* Manual popovers (headless.Tooltip, headless.Menu, headless.Disclosure,
+   toast stacks, anchored popovers) never dim the page. Hiding their
+   unused default ::backdrop keeps iOS 26 Safari's top-layer compositor
+   from clipping page content above the collapsed bottom URL pill — for
+   both styled and unstyled headless pages. */
+:where([popover="manual"])::backdrop { display: none; }
 /* Visually-hidden helper, one recipe under two names: .cui-visually-hidden
    is the kernel's (the SPA route-announce region core-ui/app renders),
    .fui-visually-hidden is framework/ui's (CommandPalette's SR-only

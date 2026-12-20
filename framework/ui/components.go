@@ -1223,7 +1223,7 @@ type SkipLinkConfig struct {
 
 // SkipLink renders a WCAG 2.4.1 skip-navigation link.
 func SkipLink(cfg SkipLinkConfig) render.HTML {
-	target := cfg.Target
+	target := strings.TrimPrefix(cfg.Target, "#")
 	if target == "" {
 		target = "main-content"
 	}
@@ -1237,7 +1237,7 @@ func SkipLink(cfg SkipLinkConfig) render.HTML {
 	}
 	return skipLinkStyle.WrapHTML(
 		html.Link(html.LinkConfig{
-			Href:       "#" + target,
+			Href:       "#" + fragmentEscape(target),
 			Text:       text,
 			Class:      cls,
 			ID:         cfg.ID,
