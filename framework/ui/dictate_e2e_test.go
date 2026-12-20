@@ -170,6 +170,10 @@ func TestDictateBehaviorAndPluginSeamE2E(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.dictate`),
 		chromedp.Evaluate[chromedp.Void](`window.__dictateResult = 'pending'; (async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = async (pred, tries = 120, ms = 50) => {
+    for (let i = 0; i < tries && !pred(); i++) await sleep(ms);
+  };
+  const liveText = () => (document.getElementById('cui-dictate-status') || {}).textContent || '';
   const field = document.getElementById('note');
   const btn = document.querySelector('[data-cui-dictate-trigger="note"]');
   const explicitCount = document.querySelectorAll('[data-cui-dictate-trigger="explicit-input"]').length;
@@ -190,14 +194,15 @@ func TestDictateBehaviorAndPluginSeamE2E(t *testing.T) {
 
   const initialState = field.getAttribute('data-state');
   btn.click();
-  await sleep(300);
+  await waitFor(() => field.getAttribute('data-state') === 'recording');
   const recState = field.getAttribute('data-state');
   const recPressed = btn.getAttribute('aria-pressed');
+  await sleep(200);
   btn.click();
-  for (let i = 0; i < 60 && field.getAttribute('data-state') !== 'idle' && field.getAttribute('data-state') !== 'error'; i++) await sleep(50);
-  await sleep(60);
+  await waitFor(() => field.getAttribute('data-state') === 'idle' || field.getAttribute('data-state') === 'error');
+  await waitFor(() => liveText().includes('spoken words'));
   const okValue = field.value;
-  const okLive = (document.getElementById('cui-dictate-status') || {}).textContent || '';
+  const okLive = liveText();
   const liveRole = (document.getElementById('cui-dictate-status') || {}).getAttribute('role') || '';
   const livePolite = (document.getElementById('cui-dictate-status') || {}).getAttribute('aria-live') || '';
   obs.disconnect();
@@ -205,13 +210,14 @@ func TestDictateBehaviorAndPluginSeamE2E(t *testing.T) {
   const broken = document.getElementById('broken');
   const brokenBtn = document.querySelector('[data-cui-dictate-trigger="broken"]');
   brokenBtn.click();
-  await sleep(250);
+  await waitFor(() => broken.getAttribute('data-state') === 'recording');
+  await sleep(200);
   brokenBtn.click();
-  for (let i = 0; i < 60 && broken.getAttribute('data-state') !== 'error'; i++) await sleep(50);
-  await sleep(60);
+  await waitFor(() => broken.getAttribute('data-state') === 'error');
+  await waitFor(() => liveText().includes('model failed to load'));
   const brokenState = broken.getAttribute('data-state');
   const brokenBusy = broken.getAttribute('aria-busy');
-  const brokenLive = (document.getElementById('cui-dictate-status') || {}).textContent || '';
+  const brokenLive = liveText();
 
   const origGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   navigator.mediaDevices.getUserMedia = async () => {
@@ -220,9 +226,10 @@ func TestDictateBehaviorAndPluginSeamE2E(t *testing.T) {
     throw e;
   };
   btn.click();
-  await sleep(80);
+  await waitFor(() => field.getAttribute('data-state') === 'error');
+  await waitFor(() => liveText().includes('permission denied'));
   const deniedState = field.getAttribute('data-state');
-  const deniedLive = (document.getElementById('cui-dictate-status') || {}).textContent || '';
+  const deniedLive = liveText();
 
   navigator.mediaDevices.getUserMedia = async () => {
     const e = new Error('Device not found');
@@ -230,9 +237,9 @@ func TestDictateBehaviorAndPluginSeamE2E(t *testing.T) {
     throw e;
   };
   btn.click();
-  await sleep(80);
+  await waitFor(() => liveText().includes('No microphone'));
   const noMicState = field.getAttribute('data-state');
-  const noMicLive = (document.getElementById('cui-dictate-status') || {}).textContent || '';
+  const noMicLive = liveText();
   navigator.mediaDevices.getUserMedia = origGUM;
 
   return JSON.stringify({
@@ -354,6 +361,9 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.dictate && !!document.querySelector('[data-cui-dictate-trigger="nav-note"]')`),
 		chromedp.Evaluate[chromedp.Void](`window.__dictateEdge = 'pending'; (async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = async (pred, tries = 120, ms = 50) => {
+    for (let i = 0; i < tries && !pred(); i++) await sleep(ms);
+  };
   const field = document.getElementById('nav-note');
   const btn = document.querySelector('[data-cui-dictate-trigger="nav-note"]');
   const spaBtnComp = btn ? btn.getAttribute('data-cui-comp') : '';
@@ -369,6 +379,7 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   };
   btn.click();
   btn.click();
+  await waitFor(() => gumCalls > 0);
   await sleep(30);
   const reentrantCalls = gumCalls;
 
@@ -376,7 +387,7 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   let stoppedPending = 0;
   window.dispatchEvent(new CustomEvent('gofastr:navigate'));
   resolveGUM({ getTracks: () => [{ stop: () => { stoppedPending++; } }] });
-  await sleep(30);
+  await waitFor(() => stoppedPending > 0);
   const afterPendingNavState = field.getAttribute('data-state');
 
   // 3) MediaRecorder construction failure stops stream tracks.
@@ -384,29 +395,37 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop: () => { stoppedOnMRFail++; } }] });
   window.MediaRecorder = function() { throw new Error('recorder unsupported'); };
   btn.click();
-  await sleep(30);
+  await waitFor(() => stoppedOnMRFail > 0 && field.getAttribute('data-state') === 'error');
   const mrFailState = field.getAttribute('data-state');
   window.MediaRecorder = OrigMR;
   navigator.mediaDevices.getUserMedia = origGUM;
 
   // 4) Navigate during active recording resets state to idle and allows a fresh capture.
   btn.click();
-  await sleep(150);
+  await waitFor(() => field.getAttribute('data-state') === 'recording');
   const beforeNavState = field.getAttribute('data-state');
   window.dispatchEvent(new CustomEvent('gofastr:navigate'));
-  await sleep(30);
+  await waitFor(() => field.getAttribute('data-state') === 'idle');
   const afterRecNavState = field.getAttribute('data-state');
   const afterRecNavPressed = btn.getAttribute('aria-pressed');
   btn.click();
-  await sleep(200);
+  await waitFor(() => field.getAttribute('data-state') === 'recording');
   const freshRecState = field.getAttribute('data-state');
+  await sleep(200);
   btn.click();
-  for (let i = 0; i < 60 && field.getAttribute('data-state') !== 'idle' && field.getAttribute('data-state') !== 'error'; i++) await sleep(50);
+  await waitFor(() => field.getAttribute('data-state') === 'idle' || field.getAttribute('data-state') === 'error');
   const freshVal = field.value;
 
   // 5) Detaching a recording field from the DOM aborts its microphone stream.
   let stoppedOnDetach = 0;
-  navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop: () => { stoppedOnDetach++; } }] });
+  navigator.mediaDevices.getUserMedia = async () => {
+    const s = await origGUM({ audio: true });
+    for (const tr of s.getTracks()) {
+      const origStop = tr.stop.bind(tr);
+      tr.stop = () => { stoppedOnDetach++; origStop(); };
+    }
+    return s;
+  };
   const detachWrap = document.createElement('div');
   const detachInput = document.createElement('input');
   detachInput.setAttribute('data-cui-dictate', '');
@@ -417,9 +436,10 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   window.__gofastr._moduleScanners.dictate(detachWrap);
   const idlessAutoCount = detachWrap.querySelectorAll('[data-cui-dictate-auto]').length;
   detachWrap.querySelector('[data-cui-dictate-auto]').click();
-  await sleep(30);
+  await waitFor(() => detachInput.getAttribute('data-state') === 'recording');
+  if (stoppedOnDetach !== 0) stoppedOnDetach = -100;
   detachWrap.remove();
-  await sleep(30);
+  await waitFor(() => stoppedOnDetach > 0);
 
   // 6) Replacing a field sharing an explicit trigger does not stack click listeners.
   let rebindCalls = 0;
@@ -444,6 +464,7 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   expWrap.prepend(expB);
   window.__gofastr._moduleScanners.dictate(expWrap);
   expBtn.click();
+  await waitFor(() => rebindCalls > 0);
   await sleep(30);
   window.dispatchEvent(new CustomEvent('gofastr:navigate'));
   expWrap.remove();
