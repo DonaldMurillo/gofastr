@@ -171,7 +171,11 @@ func TestDictateBehaviorAndPluginSeamE2E(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`window.__dictateResult = 'pending'; (async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (pred, tries = 120, ms = 50) => {
-    for (let i = 0; i < tries && !pred(); i++) await sleep(ms);
+    for (let i = 0; i < tries; i++) {
+      if (pred()) return;
+      await sleep(ms);
+    }
+    if (!pred()) throw new Error('waitFor timed out');
   };
   const liveText = () => (document.getElementById('cui-dictate-status') || {}).textContent || '';
   const field = document.getElementById('note');
@@ -362,7 +366,11 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`window.__dictateEdge = 'pending'; (async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (pred, tries = 120, ms = 50) => {
-    for (let i = 0; i < tries && !pred(); i++) await sleep(ms);
+    for (let i = 0; i < tries; i++) {
+      if (pred()) return;
+      await sleep(ms);
+    }
+    if (!pred()) throw new Error('waitFor timed out');
   };
   const field = document.getElementById('nav-note');
   const btn = document.querySelector('[data-cui-dictate-trigger="nav-note"]');
@@ -479,12 +487,15 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
     return s;
   };
   const lockFS = document.createElement('fieldset');
+  lockFS.disabled = true;
   const lockInput = document.createElement('input');
   lockInput.setAttribute('data-cui-dictate', '');
   lockFS.append(lockInput);
   document.body.append(lockFS);
   window.__gofastr._moduleScanners.dictate(lockFS);
   const lockBtn = lockFS.querySelector('[data-cui-dictate-auto]');
+  lockFS.disabled = false;
+  if (lockBtn.disabled) throw new Error('auto button retained inherited fieldset disabled');
 
   const roStop = { n: 0 };
   navigator.mediaDevices.getUserMedia = () => spyStream(roStop);
