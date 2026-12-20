@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -654,4 +655,60 @@ func TestMailboxEscalatedCheckBacksOff(t *testing.T) {
 	if _, retry := mb.checked(false); retry == nil || retry.retryDelay(liveRecheckSoon) != liveRecheckSoon {
 		t.Fatalf("new retry %+v, want the short delay after recovery", retry)
 	}
+}
+
+func TestStreamNewFailureCanOnlyAdvanceRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name, addr                string
+		failures                  int
+		elapsed, earliest, latest time.Duration
+	}{
+		{"new address shortens a long wait", "b", 4, time.Second, 5500 * time.Millisecond, 6500 * time.Millisecond},
+		{"same address keeps its backoff", "a", 4, time.Second, 54 * time.Second, 66 * time.Second},
+		{"new address cannot postpone an earlier retry", "b", 1, 8 * time.Second, 9 * time.Second, 11 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				got := sharedRetryDelay(t, tc.addr, tc.failures, tc.elapsed)
+				if got < tc.earliest || got > tc.latest {
+					t.Fatalf("retry after %v, want %v to %v including jitter", got, tc.earliest, tc.latest)
+				}
+			})
+		})
+	}
+}
+
+// sharedRetryDelay measures from the start of a's wait, including the
+// simulated time that passes before the second failure.
+func sharedRetryDelay(t *testing.T, addr string, failures int, elapsed time.Duration) time.Duration {
+	t.Helper()
+	mb := newMailbox(time.Now, 0, 0, &atomic.Int64{})
+	mb.Join(joined("a", "b"))
+	s := &sseStream{m: &Manager{recheckSoon: liveRecheckSoon}, mb: mb}
+	retry := time.NewTimer(time.Hour)
+	defer retry.Stop()
+	fail := func() {
+		t.Helper()
+		if c := mb.startCheck(); c == nil || c.tick {
+			t.Fatalf("check %+v, want an explicit check", c)
+		}
+		s.checkEnded(checkPutOff, nil, retry, nil)
+	}
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	for range failures {
+		fail()
+		<-retry.C
+		s.retryDue()
+	}
+	start := time.Now()
+	fail()
+	time.Sleep(elapsed)
+	mb.Check([]string{addr}, liveseam.ThenNothing)
+	fail()
+	delay := (<-retry.C).Sub(start)
+	s.retryDue()
+	if c := mb.startCheck(); c == nil || c.tick || !c.covers("a") || !c.covers(addr) {
+		t.Fatalf("retry %+v, want both failures covered outside the periodic budget", c)
+	}
+	return delay
 }

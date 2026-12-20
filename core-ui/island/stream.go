@@ -127,17 +127,18 @@ func recheckDelay(base time.Duration) time.Duration {
 }
 
 type sseStream struct {
-	m      *Manager
-	sse    *stream.SSEWriter
-	mb     *mailbox
-	reqCtx context.Context
-	topics []string
-	tenant string        // the tenant it connected in, part of its ClientKey
-	conn   liveseam.Conn // the stream's channel memberships, nil without live data
-	seq    uint64
-	pace   *time.Timer
-	paced  bool
-	checks chan checkEnd // a check under way reports here
+	m       *Manager
+	sse     *stream.SSEWriter
+	mb      *mailbox
+	reqCtx  context.Context
+	topics  []string
+	tenant  string        // the tenant it connected in, part of its ClientKey
+	conn    liveseam.Conn // the stream's channel memberships, nil without live data
+	seq     uint64
+	pace    *time.Timer
+	paced   bool
+	retryAt time.Time
+	checks  chan checkEnd // a check under way reports here
 }
 
 type checkEnd uint8
@@ -187,11 +188,16 @@ func (s *sseStream) run(ctx context.Context) {
 		case <-budget.C:
 			s.mb.retryBudget()
 		case <-retry.C:
-			s.mb.retryCheck()
+			s.retryDue()
 		case end := <-s.checks:
 			ok = s.checkEnded(end, periodic, retry, budget)
 		}
 	}
+}
+
+func (s *sseStream) retryDue() {
+	s.retryAt = time.Time{}
+	s.mb.retryCheck()
 }
 
 func (s *sseStream) checkEnded(end checkEnd, periodic, retry, budget *time.Timer) bool {
@@ -202,11 +208,15 @@ func (s *sseStream) checkEnded(end checkEnd, periodic, retry, budget *time.Timer
 	if wasPeriodic {
 		periodic.Reset(recheckDelay(s.m.recheckEvery))
 	}
-	if putOff != nil {
-		if putOff.tick {
-			retry = budget
-		}
-		retry.Reset(recheckDelay(putOff.retryDelay(s.m.recheckSoon)))
+	if putOff == nil {
+		return true
+	}
+	delay := recheckDelay(putOff.retryDelay(s.m.recheckSoon))
+	if putOff.tick {
+		budget.Reset(delay)
+	} else if at := time.Now().Add(delay); s.retryAt.IsZero() || at.Before(s.retryAt) {
+		s.retryAt = at
+		retry.Reset(time.Until(at))
 	}
 	return true
 }

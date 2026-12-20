@@ -591,8 +591,23 @@ func (mb *mailbox) waitingForAnswerLocked(a string) bool {
 		mb.budget.retry && mb.budget.covers(a)
 }
 
-// Only the first put-off arms each timer. More work joining the same
-// queue must not postpone a retry that is already due.
+// A new address can bring a backed-off retry forward. Another failure
+// for an address already waiting keeps the original backoff.
+func (mb *mailbox) needsTimerLocked(d *deferredCheck, c *liveCheck) bool {
+	if d.empty() {
+		return true
+	}
+	if d.ready || d.all || d.backoff <= c.backoff {
+		return false
+	}
+	for a := range mb.gens {
+		if c.covers(a) && !d.covers(a) {
+			return true
+		}
+	}
+	return false
+}
+
 func (mb *mailbox) putOffLocked(c *liveCheck) bool {
 	d := &mb.explicit
 	if c.tick {
@@ -600,7 +615,7 @@ func (mb *mailbox) putOffLocked(c *liveCheck) bool {
 	} else if c.retry {
 		c.backoff = min(c.backoff+1, 4)
 	}
-	arm := d.empty()
+	arm := mb.needsTimerLocked(d, c)
 	d.merge(c)
 	switch {
 	case c.then == liveseam.ThenReset:
