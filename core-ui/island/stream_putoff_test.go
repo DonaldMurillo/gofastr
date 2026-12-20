@@ -387,6 +387,12 @@ func TestMailboxFreshWaitsForTheRetry(t *testing.T) {
 	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"stale":["a"]}` {
 		t.Fatalf("drain after an unanswered check of a = %s, want a stale frame naming a", got)
 	}
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	mb.startCheck()
+	mb.checked(true)
+	if got := eventsOf(mb.drain()); len(got) != 0 {
+		t.Fatalf("another check of a sent %v while its retry was deferred", got)
+	}
 	mb.Check([]string{"b"}, liveseam.ThenNothing)
 	mb.startCheck()
 	mb.retryCheck() // the retry is queued behind the check of b
@@ -400,6 +406,58 @@ func TestMailboxFreshWaitsForTheRetry(t *testing.T) {
 	mb.checked(true)
 	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"fresh":1}` {
 		t.Fatalf("drain after the answered retry = %s, want fresh", got)
+	}
+}
+
+// An explicit check queued while a retry runs keeps just its own
+// address stale. Its answer can finish the wait without another retry.
+func TestMailboxFreshWaitsForQueuedExplicitCheck(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a", "b"))
+	mb.Check(nil, liveseam.ThenNothing)
+	mb.startCheck()
+	mb.checked(false)
+	mb.drain()
+	mb.retryCheck()
+	mb.startCheck()
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	secretPatch(mb, "c1")
+	mb.checked(true)
+	if got := eventsOf(mb.drain()); len(got) != 0 {
+		t.Fatalf("retry sent %v while a still waits for an explicit check", got)
+	}
+	if !mb.stale["a"] || mb.stale["b"] {
+		t.Fatalf("stale after the retry = %v, want only a", mb.stale)
+	}
+	if c := mb.startCheck(); c == nil || c.retry || c.tick {
+		t.Fatalf("next check = %+v, want the explicit check", c)
+	}
+	mb.checked(true)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); !strings.Contains(got, "secret") || !strings.HasSuffix(got, `live {"fresh":1}`) {
+		t.Fatalf("after the explicit answer got %s, want the patch then fresh", got)
+	}
+}
+
+// A queued periodic check can spend its whole budget and run no joins.
+// It cannot keep an answered address stale.
+func TestMailboxFreshDoesNotWaitForPeriodicBudget(t *testing.T) {
+	mb := newClockedMailbox(&fakeClock{t: time.Unix(0, 0)})
+	mb.Join(joined("a"))
+	mb.Check([]string{"a"}, liveseam.ThenNothing)
+	mb.startCheck()
+	mb.checked(false)
+	mb.drain()
+	mb.retryCheck()
+	mb.startCheck()
+	mb.tickCheck()
+	mb.checked(true)
+	if got := strings.Join(eventsOf(mb.drain()), "|"); got != `live {"fresh":1}` {
+		t.Fatalf("answered retry with a periodic check queued sent %q, want fresh", got)
+	}
+	mb.startCheck()
+	mb.checked(false)
+	if got := eventsOf(mb.drain()); len(got) != 0 {
+		t.Fatalf("budget-only deferral sent %v", got)
 	}
 }
 

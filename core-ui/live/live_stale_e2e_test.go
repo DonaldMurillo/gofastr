@@ -84,6 +84,25 @@ func TestLiveClearSettlesAFailedSync(t *testing.T) {
 	until(t, a, `!document.getElementById('list').hasAttribute('data-cui-live-stale') && !window.__gofastr.liveStatus.syncFailing`)
 }
 
+func TestLiveClearSettlesAFailedValue(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string {
+		return f.region("list", "count-x") + f.feed("doc/1", "title", "s.title")
+	})
+	f.vals["doc/1"] = &fakeVal{rev: 1, obj: map[string]any{"title": "old"}}
+	a := open(t, f)
+	settled(t, f)
+	f.mu.Lock()
+	f.status = func(syncReq) int { return 403 }
+	f.mu.Unlock()
+	f.bump("doc/1")
+	until(t, a, `window.__gofastr.liveStatus.syncFailing && window.__gofastr.getSignal('s.title') === 'old'`)
+	f.clearAddr("doc/1")
+	until(t, a, `window.__gofastr.getSignal('s.title') === null`)
+	if eval[bool](t, a, `window.__gofastr.liveStatus.stale`) {
+		t.Fatal("the cleared feed still counts as stale")
+	}
+}
+
 // A region that comes in while the address it follows is stale, as a
 // delayed region swap brings it, carries data-cui-live-stale at once.
 func TestLiveRegionAddedWhileStaleIsMarked(t *testing.T) {
@@ -106,6 +125,23 @@ func TestLiveRegionAddedWhileStaleIsMarked(t *testing.T) {
 // syncFailingOf is the list region's stale mark and syncFailing, for polling.
 const syncFailingOf = `[document.getElementById('list').hasAttribute('data-cui-live-stale'), window.__gofastr.liveStatus.syncFailing].join()`
 
+// holdSyncPair holds the next answer and the one after it separately.
+// Callers hold f.mu. The fake releases both on shutdown.
+func (f *fakeLive) holdSyncPair() (int, chan struct{}, chan struct{}) {
+	n := len(f.syncs)
+	first, next := make(chan struct{}), make(chan struct{})
+	f.syncHook = func(i int) chan struct{} {
+		if i == n {
+			return first
+		}
+		if i == n+1 {
+			return next
+		}
+		return nil
+	}
+	return n, first, next
+}
+
 // An answer a new stream made moot settles nothing: the regions and
 // records whose sync failed stay stale until the new stream's read
 // answers.
@@ -123,31 +159,95 @@ func TestLiveDiscardedSyncKeepsTheFailure(t *testing.T) {
 	f.mu.Unlock()
 	f.set("42", "priority", "urgent", true)
 	until(t, a, syncFailingOf+` === 'true,true'`)
-	first, rest := make(chan struct{}), make(chan struct{})
-	arrived := make(chan int, 8)
 	f.mu.Lock()
 	failing = false
-	held := len(f.syncs)
-	f.syncHook = func(i int) chan struct{} {
-		if i < held {
-			return nil
-		}
-		arrived <- i
-		if i == held {
-			return first
-		}
-		return rest
-	}
+	held, first, rest := f.holdSyncPair()
 	f.mu.Unlock()
 	t.Cleanup(func() { close(rest) })
-	<-arrived // the retry, held
+	waitFor(t, "the retry", func() bool { return f.syncCount() > held })
+	eval[any](t, a, `window.oldStream = window.__gofastr._liveW.rd()`)
 	f.mu.Lock()
 	f.live("", map[string]any{"ready": 1}) // a new stream: the held answer is moot
 	f.mu.Unlock()
+	until(t, a, `window.__gofastr._liveW.rd() > window.oldStream`)
 	close(first)
-	<-arrived // the new stream's read, held
+	waitFor(t, "the new stream's read", func() bool { return f.syncCount() > held+1 })
 	if got := eval[string](t, a, syncFailingOf); got != "true,true" {
 		t.Fatalf("after a moot answer the page shows %s, want the failure kept", got)
+	}
+}
+
+func TestLiveReplacedStreamCannotFailAChannelFreeRegion(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string {
+		return f.region("other", "count-y") + `<section id="list" data-cui-live="count-x"></section>`
+	})
+	a := open(t, f)
+	settled(t, f)
+	eval[any](t, a, `window.oldStream = window.__gofastr._liveW.rd()`)
+	f.mu.Lock()
+	held, first, next := f.holdSyncPair()
+	f.status = func(syncReq) int { return 500 }
+	f.live("", map[string]any{"r": 1})
+	f.mu.Unlock()
+	waitFor(t, "the old stream's read", func() bool { return f.syncCount() > held })
+	f.mu.Lock()
+	f.status = nil
+	f.live("", map[string]any{"ready": 1})
+	f.mu.Unlock()
+	until(t, a, `window.__gofastr._liveW.rd() > window.oldStream`)
+	close(first)
+	waitFor(t, "the new stream's read", func() bool { return f.syncCount() > held+1 })
+	if got := eval[string](t, a, syncFailingOf); got != "false,false" {
+		t.Fatalf("a replaced stream marked a channel-free region as failing: %s", got)
+	}
+	if got := len(f.syncAt(held + 1).Regions); got != 2 {
+		t.Fatalf("a replaced stream shrank the new read to %d regions, want 2", got)
+	}
+	close(next)
+}
+
+func TestLiveRecordFailureSurvivesClearDuringRetry(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string {
+		return fieldPage(f) + f.region("card", "card-43")
+	})
+	a := open(t, f)
+	settled(t, f)
+	f.mu.Lock()
+	f.status = func(syncReq) int { return 403 }
+	f.mu.Unlock()
+	f.set("42", "priority", "urgent", true)
+	until(t, a, `window.__gofastr.liveStatus.syncFailing`)
+	f.mu.Lock()
+	f.status = nil
+	held, first, next := f.holdSyncPair()
+	f.mu.Unlock()
+	f.bump(issues, tag("42"))
+	waitFor(t, "record 42's retry", func() bool { return f.syncCount() > held })
+	f.clearAddr("card/43")
+	until(t, a, `!document.getElementById('card').childElementCount`)
+	close(first)
+	waitFor(t, "the read after the clear", func() bool { return f.syncCount() > held+1 })
+	if !eval[bool](t, a, `window.__gofastr.liveStatus.syncFailing && `+texts("42", "priority")+` === 'high'`) {
+		t.Fatal("the discarded answer settled record 42 before the reread")
+	}
+	close(next)
+	until(t, a, `!window.__gofastr.liveStatus.syncFailing && `+texts("42", "priority")+` === 'urgent'`)
+}
+
+func TestLiveRemovingLastFailedFieldSettlesWithoutAnotherSync(t *testing.T) {
+	f := newFake(t, fieldPage)
+	a := openFields(t, f)
+	settled(t, f)
+	f.mu.Lock()
+	f.status = func(syncReq) int { return 403 }
+	f.mu.Unlock()
+	f.set("42", "priority", "urgent", true)
+	until(t, a, `window.__gofastr.liveStatus.syncFailing`)
+	n := f.syncCount()
+	eval[any](t, a, countStaleEvents+`; document.querySelector('.fld').remove()`)
+	until(t, a, `!window.__gofastr.liveStatus.stale && window.__gofastr._staleEvents === 1`)
+	if got := f.syncCount(); got != n {
+		t.Fatalf("the page took %d more syncs to forget the removed field", got-n)
 	}
 }
 

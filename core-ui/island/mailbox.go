@@ -547,8 +547,11 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 		return false, true
 	}
 	mb.moveLocked(c.covers, freeReviewed)
-	if c.retry && len(mb.stale) > 0 && (mb.deferred == nil || !mb.deferred.retry) {
-		mb.stale, mb.freshOwed = nil, true
+	if len(mb.stale) > 0 {
+		maps.DeleteFunc(mb.stale, func(a string, _ bool) bool {
+			return c.covers(a) && !mb.waitingForAnswerLocked(a)
+		})
+		mb.freshOwed = len(mb.stale) == 0
 	}
 	if c.recheck {
 		mb.recheck = true
@@ -557,6 +560,13 @@ func (mb *mailbox) endCheckLocked(c *liveCheck, done bool) (periodic, putOff boo
 		mb.resetLocked()
 	}
 	return c.periodic, false
+}
+
+func (mb *mailbox) waitingForAnswerLocked(a string) bool {
+	if mb.want.covers(a) && (!mb.want.tick || mb.want.retry) {
+		return true
+	}
+	return mb.deferred != nil && mb.deferred.retry && mb.deferred.covers(a)
 }
 
 func (mb *mailbox) putOffLocked(c *liveCheck) {

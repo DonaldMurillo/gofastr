@@ -43,8 +43,10 @@
 
   // prune forgets the feeds that left the page, and the values no feed reads.
   const prune = () => {
-    for (const [name, f] of feeds) if (!f.el.isConnected) feeds.delete(name);
-    for (const a of S.keys()) if (![...feeds.values()].some((f) => f.a == a)) S.delete(a);
+    const on = new Set();
+    for (const [name, f] of feeds) if (f.el.isConnected) on.add(f.a); else feeds.delete(name);
+    for (const a of S.keys()) if (!on.has(a)) S.delete(a);
+    return S;
   };
 
   // scan takes the feeds content brought. One new to the page since a
@@ -94,13 +96,17 @@
       if (s) { s.o = s.r = null; pub(a); }
     },
     all() { for (const a of S.keys()) dirt(a); },
-    // want takes at most 64 values to read; more says some wait for
-    // the next sync.
-    has(a) { prune(); return S.has(a); },
-    want() {
+    prune,
+    // want takes up to the sync limit or 64 values, whichever is less.
+    want(limit) {
       prune();
       const out = [];
-      for (const [a, s] of S) if (s.d) { if (out.length < 64) { s.d = false; out.push(a); } else out.more = 1; }
+      limit = Math.min(64, limit);
+      for (const [a, s] of S) if (s.d) {
+        if (out.length >= limit) { out.more = 1; break; }
+        s.d = false;
+        out.push(a);
+      }
       return out;
     },
     // again puts values back to read, behind the others, so one that
