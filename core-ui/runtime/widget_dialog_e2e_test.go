@@ -372,13 +372,14 @@ func TestDialogBackdropClickDoesNotFocusLandmark(t *testing.T) {
 		chromedp.MouseClickXY(5, 5),
 		chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterBackdrop),
-		// Pointer click on [data-cui-action="close"] must not restore focus to the landmark or trigger.
+		// Clicking [data-cui-action="close"] returns focus to the opening button trigger
+		// rather than falling back to the tabindex=-1 landmark.
 		chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('page-landmark').focus(); window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') }); })()`),
 		chromedp.Poll[chromedp.Void](`!!document.querySelector('#dlg-close')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Click(chromedp.ID(`dlg-close`)),
 		chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterCloseClick),
-		// Keyboard activation of [data-cui-action="close"] still returns focus to the trigger.
+		// Keyboard activation of [data-cui-action="close"] also returns focus to the trigger.
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') })`),
 		chromedp.Poll[chromedp.Void](`document.activeElement?.id === 'dlg-close'`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.KeyEvent(kb.Enter),
@@ -396,8 +397,8 @@ func TestDialogBackdropClickDoesNotFocusLandmark(t *testing.T) {
 	if activeAfterBackdrop == "page-landmark" {
 		t.Errorf("backdrop click left focus on tabindex=-1 landmark %q", activeAfterBackdrop)
 	}
-	if activeAfterCloseClick == "page-landmark" || activeAfterCloseClick == "trigger" {
-		t.Errorf("pointer click on close button restored focus to %q; want blurred body", activeAfterCloseClick)
+	if activeAfterCloseClick != "trigger" {
+		t.Errorf("pointer click on close button focused %q; want \"trigger\"", activeAfterCloseClick)
 	}
 	if activeAfterCloseKey != "trigger" {
 		t.Errorf("keyboard Enter on close button focused %q; want \"trigger\"", activeAfterCloseKey)

@@ -512,7 +512,7 @@
       const close = NS._E('closest', e.target, '[data-cui-action="close"]');
       if (close && w.contains(close)) {
         e.preventDefault();
-        dismiss(e.detail > 0);
+        dismiss();
       }
     }, on);
     w.addEventListener('submit', async (e) => {

@@ -2057,7 +2057,7 @@ func backToTopCSS(_ style.Theme) string {
    --ui-back-to-top-hover-translate / -active-translate over the shared
    --ui-press-* knobs. The show/hide slide is transform, so the press
    motion's translate composes with it. */
-@media (hover: hover) {
+@media (hover: hover), (pointer: none) {
   [data-cui-comp="ui-back-to-top"]:hover {
     background: color-mix(in oklab, var(--color-primary) 85%, var(--color-text));
     box-shadow: var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))));
@@ -2156,7 +2156,7 @@ func backToTopCSS(_ style.Theme) string {
   color: var(--color-text-muted, #52525B);
   box-shadow: none;
 }
-@media (hover: hover) {
+@media (hover: hover), (pointer: none) {
   .fui-back-to-top--secondary:hover {
     background: var(--color-surface-soft, #F4F4F5);
     border-color: var(--color-border-strong, #D4D4D8);

@@ -1,6 +1,8 @@
 package components
 
 import (
+	"context"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -16,11 +18,18 @@ func Popover(name, title string, body component.Component) *widget.Builder {
 	return preset.Popover(name).
 		Hidden().
 		LabelledBy(titleID).
-		Slot("body", app.NewStaticComponent(
-			ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+		Slot("body", app.NewContextComponent(func(ctx context.Context) render.HTML {
+			var bodyHTML render.HTML
+			if cc, ok := body.(component.ContextComponent); ok {
+				bodyHTML = cc.RenderCtx(ctx)
+			} else if body != nil {
+				bodyHTML = body.Render()
+			}
+			return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 				ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter, Justify: ui.JustifyBetween, NoWrap: true},
 					html.Heading(html.HeadingConfig{Level: 3, ID: titleID}, render.Text(title)),
 					ui.Button(ui.ButtonConfig{
+						Ctx:        ctx,
 						Label:      "Close",
 						Icon:       icons.Close,
 						IconOnly:   true,
@@ -28,9 +37,9 @@ func Popover(name, title string, body component.Component) *widget.Builder {
 						ExtraAttrs: html.Attrs{"data-cui-action": "close"},
 					}),
 				),
-				body.Render(),
-			),
-		))
+				bodyHTML,
+			)
+		}))
 }
 
 func PopoverTrigger(label, name, anchor string) render.HTML {
