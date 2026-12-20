@@ -94,13 +94,25 @@ func TestSidebarDrawerHeadFollowsCompact(t *testing.T) {
 	}
 }
 
-// No brand anywhere (both Title and DrawerTitle empty): the drawer
-// renders no header rather than an empty row above the nav.
-func TestSidebarDrawerHeaderOmittedWithoutTitle(t *testing.T) {
+// Even without Title or DrawerTitle (e.g. a sidebar branded via Prepend),
+// the drawer keeps its 44px close button on the trailing edge while omitting
+// an empty brand span.
+func TestSidebarDrawerCloseRendersWithoutTitle(t *testing.T) {
 	r := &mountRecorder{}
 	def := MountSidebar(r, SidebarConfig{Items: []SidebarItem{{Label: "Home", Href: "/"}}})
-	if chrome := string(widget.RenderChrome(&def)); strings.Contains(chrome, "fui-sidebar__drawer-head") {
-		t.Errorf("an untitled sidebar must render no drawer header:\n%s", chrome)
+	chrome := string(widget.RenderChrome(&def))
+	for _, want := range []string{
+		`class="fui-sidebar__drawer-head"`,
+		`aria-label="Close navigation"`,
+		`data-cui-action="close"`,
+		`fui-sidebar__drawer-close`,
+	} {
+		if !strings.Contains(chrome, want) {
+			t.Errorf("untitled sidebar drawer missing %s:\n%s", want, chrome)
+		}
+	}
+	if strings.Contains(chrome, "fui-sidebar__drawer-brand") {
+		t.Errorf("untitled sidebar drawer must not render an empty brand span:\n%s", chrome)
 	}
 }
 

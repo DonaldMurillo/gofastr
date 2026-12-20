@@ -172,3 +172,16 @@ func TestSidebarRaisedCurrent(t *testing.T) {
 		t.Errorf("the raised current link rule is missing:\n%s", css)
 	}
 }
+
+func TestSidebarLabelledTriggerSizesToContentOutsideCompactShell(t *testing.T) {
+	css := sidebarCSS(style.Theme{})
+	for _, want := range []string{
+		`.fui-sidebar__hamburger--labelled { width: auto;`,
+		`white-space: nowrap;`,
+		`:where([data-cui-comp="ui-sidebar"].fui-sidebar--compact) .fui-sidebar__hamburger--labelled { width: 100%; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("sidebarCSS missing %q:\n%s", want, css)
+		}
+	}
+}

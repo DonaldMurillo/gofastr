@@ -3,6 +3,8 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
 func TestTabNavRendersLabelledNavOfLinks(t *testing.T) {
@@ -97,5 +99,21 @@ func TestTabNavExtraAttrsOnRoot(t *testing.T) {
 	}
 	if strings.Contains(out, `aria-label="evil"`) || strings.Contains(out, `class="evil"`) {
 		t.Errorf("owned attribute overridden via ExtraAttrs:\n%s", out)
+	}
+}
+
+func TestTabNavCSSSingleRowScrollAndCoarseTouchTarget(t *testing.T) {
+	css := tabNavCSS(style.Theme{})
+	for _, want := range []string{
+		`flex-wrap: nowrap;`,
+		`overflow-x: auto;`,
+		`white-space: nowrap;`,
+		`@media (hover: hover)`,
+		`@media (pointer: coarse)`,
+		`min-block-size: var(--spacing-touch-target, 44px);`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("tabNavCSS missing %q:\n%s", want, css)
+		}
 	}
 }

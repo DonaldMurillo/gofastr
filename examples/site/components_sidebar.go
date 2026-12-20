@@ -30,7 +30,7 @@ var componentGroups = []componentGroup{
 	newComponentGroup("data", "Search and tables", "search",
 		"globalsearch commandpalette searchresults filtertoolbar filterchipbar filterrows datatable pagination selection columnpicker sortablelist"),
 	newComponentGroup("disclosure", "Menus and dialogs", "layers",
-		"menu dropdown tooltip collapsible disclosure modal confirmaction drawer drawerbar bottomsheet"),
+		"menu dropdown tooltip popover collapsible disclosure modal confirmaction drawer drawerbar bottomsheet"),
 	newComponentGroup("feedback", "Feedback and loading", "bell",
 		"banner callout notification notificationbell toast emptystate spinner progress skeleton skeletontimeline skeletonline pollingindicator networkretrybanner"),
 	newComponentGroup("tags-badges", "Records and activity", "list",

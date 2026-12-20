@@ -7,6 +7,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -28,9 +29,10 @@ func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 		{Label: "One", Content: `<p id="in0">inner one</p>`},
 		{Label: "Two", Content: `<p id="in1">inner two</p>`},
 	}})
+	custom := render.HTML(`<div id="custom-tabs"><div role="tablist"><button id="custom-tab-0" role="tab" aria-selected="true">Custom</button></div><div id="custom-panel-0" role="tabpanel">custom body</div></div>`)
 	outer := ui.Tabs(ui.TabsConfig{SignalName: "outer", Tabs: []ui.TabItem{
 		{Label: "A", Content: `<p>outer a</p>`},
-		{Label: "B", Content: inner},
+		{Label: "B", Content: inner + custom},
 	}})
 	head := "<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
 	srv := themeTestPageWithHead(t, head, string(outer))
@@ -39,7 +41,7 @@ func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 		t.Fatal("headless-tabs never loaded")
 	}
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
-		`document.querySelector('[data-cui-signal="outer"]').setAttribute("data-active", "1")`)); err != nil {
+		`window.__gofastr.setSignal("outer", "1")`)); err != nil {
 		t.Fatal(err)
 	}
 	// checkVisibility is false inside a hidden="until-found" panel, which
@@ -52,7 +54,9 @@ func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 		const shown = el => el.checkVisibility();
 		const tab = document.querySelectorAll('[data-cui-signal="inner"] .fui-tab');
 		return {in0: shown(document.querySelector("#in0")), in1: shown(document.querySelector("#in1")),
-			raised0: getComputedStyle(tab[0]).boxShadow !== "none", raised1: getComputedStyle(tab[1]).boxShadow !== "none"};
+			raised0: getComputedStyle(tab[0]).boxShadow !== "none", raised1: getComputedStyle(tab[1]).boxShadow !== "none",
+			customSelected: document.querySelector("#custom-tab-0").getAttribute("aria-selected"),
+			customPanelShown: shown(document.querySelector("#custom-panel-0"))};
 	})()`, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
@@ -61,5 +65,11 @@ func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 	}
 	if got["raised0"] != true || got["raised1"] != false {
 		t.Errorf("the outer strip's index raised an inner tab: %v", got)
+	}
+	if got["customSelected"] != "true" {
+		t.Errorf("the outer strip's signal clobbered a custom descendant [role=tab]: %v", got)
+	}
+	if got["customPanelShown"] != true {
+		t.Errorf("the outer strip hid a custom descendant [role=tabpanel]: %v", got)
 	}
 }

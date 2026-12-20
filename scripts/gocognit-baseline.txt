@@ -2192,8 +2192,6 @@
 44 framework/headless/surface.go Card
 18 framework/headless/surface.go holdsInteractiveContent
 21 framework/headless/table.go tableHeaderCell
-57 framework/headless/tabs.go Tabs
-21 framework/headless/tree.go treeNode
 29 framework/headless/validation.go Timeline
 26 framework/health.go runReadinessChecks
 18 framework/health_test.go TestReadiness_FailingCheckReturns503

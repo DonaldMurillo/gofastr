@@ -778,6 +778,23 @@ func TestSkipLinkExtraAttrsOnRoot(t *testing.T) {
 	}
 }
 
+func TestSkipLinkTrimsHashAndFocusVisibleCSS(t *testing.T) {
+	h := string(SkipLink(SkipLinkConfig{Target: "#article body"}))
+	if !strings.Contains(h, `href="#article%20body"`) {
+		t.Errorf("SkipLink should trim leading # and fragment-escape Target:\n%s", h)
+	}
+	css := skipLinkCSS(style.Theme{})
+	for _, want := range []string{
+		"box-shadow: var(--shadow-md",
+		":focus-visible",
+		"outline: var(--stroke-focus",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("skipLinkCSS missing %q", want)
+		}
+	}
+}
+
 func TestButtonExtraAttrsCannotOverrideOwned(t *testing.T) {
 	h := Button(ButtonConfig{Label: "Save", ExtraAttrs: map[string]string{
 		"data-test": "hook", "type": "evil", "Class": "evil",
@@ -888,12 +905,14 @@ func TestButtonPanicsOnAWiringKeyOutsideTheVocabulary(t *testing.T) {
 func TestLinkButtonWiringVocabulary(t *testing.T) {
 	h := string(LinkButton(LinkButtonConfig{Label: "Docs", Href: "/docs", ExtraAttrs: html.Attrs{
 		"data-cui-push-state": "/docs", "data-cui-prefetch": "menu",
-		"data-cui-open": "help", "data-cui-deeplink": "topic=ssh",
+		"data-cui-open": "help", "data-cui-ctx": "release",
+		"data-cui-popover-anchor": "bottom", "data-cui-deeplink": "topic=ssh",
 		"data-cui-rpc": "/x", "data-cui-signal-inc": "count", "data-cui-toast": `{"a":1}`,
 	}}))
 	for _, want := range []string{
 		`data-cui-push-state="/docs"`, `data-cui-prefetch="menu"`,
-		`data-cui-open="help"`, `data-cui-deeplink="topic=ssh"`,
+		`data-cui-open="help"`, `data-cui-ctx="release"`,
+		`data-cui-popover-anchor="bottom"`, `data-cui-deeplink="topic=ssh"`,
 	} {
 		if !strings.Contains(h, want) {
 			t.Errorf("a link-legal wiring key was refused:\n%s", h)

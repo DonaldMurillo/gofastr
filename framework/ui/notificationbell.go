@@ -170,7 +170,7 @@ func (s *notificationBellSlot) Render() render.HTML {
 		listAttrs["data-cui-signal"] = s.signalList
 		listAttrs["data-cui-signal-mode"] = "html"
 	}
-	return render.Tag("div", map[string]string{"class": "fui-notification-bell__panel"},
+	return render.Tag("div", map[string]string{"class": "fui-notification-bell__panel cui-slot-bare"},
 		html.Heading(html.HeadingConfig{
 			Level: 3,
 			ID:    s.name + "-title",
