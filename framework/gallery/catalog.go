@@ -1780,27 +1780,6 @@ ui.Progress(ui.ProgressConfig{Value: -1, Label: "Working…"}) // indeterminate`
     render.Text("Press "), html.Kbd(html.TextConfig{}, render.Text("Esc")), render.Text(" to dismiss."),
 )`,
 
-	"modal": `// Mount once at app start (Hidden + deeplink optional):
-widget.MountBuilder(r, preset.Modal("user-edit").
-    Hidden().DeepLink("modal", "user-edit").DeepLinkParam("user_id").
-    Slot("body", &UserEditBody{}))
-// Trigger anywhere:
-<button data-cui-open="user-edit" data-cui-deeplink="user_id=42">Edit</button>`,
-
-	"drawer": `widget.MountBuilder(r, preset.Drawer("filters").Hidden().Slot("body", &FilterForm{}))
-<button data-cui-open="filters">Open drawer</button>`,
-
-	"bottomsheet": `widget.MountBuilder(r, preset.BottomSheet("share").Hidden().Slot("body", shareBody{}))
-<button data-cui-open="share">Share</button>`,
-
-	"popover": `widget.MountBuilder(r, preset.Popover("quick-share").Hidden().LabelledBy("quick-share-title").Slot("body", shareBody{}))
-<button data-cui-open="quick-share" data-cui-popover-anchor="bottom">Share</button>`,
-
-	"toast": `// Client: any element carries data-cui-toast="<json>".
-<button data-cui-toast='{"variant":"success","title":"Saved"}'>Save</button>
-// Server: any data-cui-rpc handler attaches the header on 2xx.
-func push(w http.ResponseWriter, r *http.Request) { ui.AddToastSuccess(w, "Saved", "", 5000) }`,
-
 	"datepicker": `// One config for the page and the month endpoint, so both agree on the days.
 func stay(r *http.Request) ui.DatePickerConfig {
     return ui.DatePickerConfig{
@@ -1827,6 +1806,29 @@ ui.SortableList(ui.SortableListConfig{
 })
 // The move's 2xx and the conflict GET renew the board's token:
 // ui.RenewSortableVersion(w, fmt.Sprintf("v%d", board.Version))`,
+}
+
+var overlayCodeSnippets = map[string]string{
+	"modal": `// Mount once at app start (Hidden + deeplink optional):
+widget.MountBuilder(r, preset.Modal("user-edit").
+    Hidden().DeepLink("modal", "user-edit").DeepLinkParam("user_id").
+    Slot("body", &UserEditBody{}))
+// Trigger anywhere:
+<button data-cui-open="user-edit" data-cui-deeplink="user_id=42">Edit</button>`,
+
+	"drawer": `widget.MountBuilder(r, preset.Drawer("filters").Hidden().Slot("body", &FilterForm{}))
+<button data-cui-open="filters">Open drawer</button>`,
+
+	"bottomsheet": `widget.MountBuilder(r, preset.BottomSheet("share").Hidden().Slot("body", shareBody{}))
+<button data-cui-open="share">Share</button>`,
+
+	"popover": `widget.MountBuilder(r, preset.Popover("quick-share").Hidden().LabelledBy("quick-share-title").Slot("body", shareBody{}))
+<button data-cui-open="quick-share" data-cui-popover-anchor="bottom">Share</button>`,
+
+	"toast": `// Client: any element carries data-cui-toast="<json>".
+<button data-cui-toast='{"variant":"success","title":"Saved"}'>Save</button>
+// Server: any data-cui-rpc handler attaches the header on 2xx.
+func push(w http.ResponseWriter, r *http.Request) { ui.AddToastSuccess(w, "Saved", "", 5000) }`,
 }
 
 var noteOnlySlugs = map[string]bool{
