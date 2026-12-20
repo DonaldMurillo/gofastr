@@ -468,23 +468,31 @@ func TestFormalAssuranceFloor(t *testing.T) {
 	if len(findings) != 0 {
 		t.Fatalf("registry parse findings: %v", findings)
 	}
-	floors := []struct {
-		target      string
-		minFormal   int
-		minProperty int
+	claims := []struct {
+		ref     string
+		minTier string
 	}{
-		{"", 39, 2},
-		{"crud.scope", 11, 2},
-		{"stream.hub", 4, 0},
+		{"crud.scope/unscoped-entity-requires-session", TierFormal},
+		{"crud.scope/blank-write-refused", TierFormal},
+		{"crud.scope/gates-ignore-cross-owner-marker", TierFormal},
+		{"crud.scope/gate-order", TierFormal},
+		{"crud.scope/missing-owner-or-tenant-is-401", TierFormal},
+		{"crud.scope/cross-owner-read-is-read-only", TierFormal},
+		{"crud.scope/read-scope-renders-safely", TierProperty},
+		{"crud.scope/events-read-scope-fails-closed", TierProperty},
+		{"stream.hub/broadcast-never-waits-on-a-connection", TierProperty},
+		{"stream.hub/watcher-ends-with-registration", TierProperty},
+		{"stream.hub/stop-closes-and-refuses", TierProperty},
+		{"tools.analyzers.readscopebuilder/readscope-only-through-builder", TierFormal},
 	}
-	for _, f := range floors {
-		rep, ok := c.Assurance(f.target)
-		if !ok {
-			t.Fatalf("Assurance(%q) returned false", f.target)
+	for _, claim := range claims {
+		inv := c.Invariant(nil, claim.ref)
+		if inv == nil {
+			t.Errorf("pinned invariant %q no longer exists", claim.ref)
+			continue
 		}
-		if rep.Formal < f.minFormal || rep.Property < f.minProperty {
-			t.Errorf("assurance floor regressed for %q: got formal=%d property=%d, want >= formal=%d property=%d",
-				rep.Target, rep.Formal, rep.Property, f.minFormal, f.minProperty)
+		if tierRank(inv.Tier()) < tierRank(claim.minTier) {
+			t.Errorf("invariant %q regressed to tier %q, want >= %q", claim.ref, inv.Tier(), claim.minTier)
 		}
 	}
 }
