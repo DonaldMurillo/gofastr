@@ -2004,7 +2004,7 @@ func guideRegisterPopover(r *router.Router) {
 				return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
 					html.Heading(html.HeadingConfig{Level: 3, ID: "site-demo-popover-heading"}, render.Text("Quick share")),
 					ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, Align: ui.AlignCenter, Gap: ui.GapSM},
-						html.Code(html.TextConfig{ID: "demo-popover-url"}, render.Text("https://gofastr.dev/docs")),
+						html.Code(html.TextConfig{ID: "demo-popover-url"}, render.Text("https://example.com/docs")),
 						ui.CopyButton(ui.CopyButtonConfig{Target: "demo-popover-url", Label: "Copy", Icon: icons.Copy, ToastOnCopy: true}),
 					),
 					ui.Button(ui.ButtonConfig{Label: "Done", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall, ExtraAttrs: html.Attrs{"data-cui-action": "close"}}),
