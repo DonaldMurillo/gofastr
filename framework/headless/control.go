@@ -146,7 +146,7 @@ func applyDictateAttrs(attrs html.Attrs, dictate bool, model, worker, lang, stat
 	worker = scrubControlBytes(worker)
 	lang = scrubControlBytes(lang)
 	status = scrubControlBytes(status)
-	if !dictate && model == "" && worker == "" && lang == "" && status == "" {
+	if !dictate && model == "" && worker == "" && lang == "" {
 		return
 	}
 	attrs["data-cui-dictate"] = model

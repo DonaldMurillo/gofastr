@@ -51,24 +51,15 @@
       b.disabled = ownLocked(field);
     };
     if (auto && (!owner || owner === field || !owner.isConnected)) { setTarget(next); return next; }
-    const loc = scope && scope.querySelectorAll ? scope.querySelectorAll('template[data-cui-dictate-button]') : [];
-    const all = loc.length ? loc : document.querySelectorAll('template[data-cui-dictate-button]');
-    const tpl = all[all.length - 1];
-    let btn = tpl && tpl.content.firstElementChild ? tpl.content.firstElementChild.cloneNode(true) : null;
+    let btn = NS._dictateUI ? NS._dictateUI.createBtn(scope) : null;
     if (!btn) {
-      btn = document.createElement('button'); btn.type = 'button';
-      const lbl = NS.say('ui.dictate.label', 'Dictate');
-      btn.setAttribute('aria-label', lbl); btn.textContent = lbl;
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = NS.say('ui.dictate.label', 'Dictate');
     }
     btn.setAttribute('data-cui-dictate-auto', '');
     setTarget(btn);
     field.insertAdjacentElement('afterend', btn);
-    if (typeof NS.loadComponentCSS === 'function') {
-      for (const el of [btn, ...btn.querySelectorAll('[data-cui-comp]')]) {
-        const comp = el.getAttribute('data-cui-comp');
-        if (comp) NS.loadComponentCSS(comp);
-      }
-    }
     return btn;
   };
 
@@ -80,7 +71,7 @@
     }
   };
   const drop = (entry) => { active.delete(entry); syncObs(); };
-  const abortEntry = (entry) => {
+  const abortEntry = (entry, silent) => {
     if (!entry) return;
     drop(entry);
     entry.state.gen++;
@@ -91,8 +82,11 @@
     if (tc) tc.abort();
     entry.state.busy = false;
     if (NS._dictateAudio) NS._dictateAudio.stop(rec);
-    if (NS._dictateUI) NS._dictateUI.clearStatus(entry);
-    setState(entry.field, entry.btn, 'idle', false, false);
+    if (NS._dictateUI) {
+      NS._dictateUI.clearStatus(entry);
+      if (!entry.field.isConnected || !entry.btn.isConnected) NS._dictateUI.destroy(entry.btn);
+    }
+    setState(entry.field, entry.btn, 'idle', false, false, silent ? 'silent' : null);
   };
   const prune = () => {
     for (const entry of [...active]) {
@@ -100,9 +94,11 @@
     }
   };
   const teardown = (binding) => {
+    const wasActive = active.has(binding.entry) || binding.entry.field.getAttribute('data-state') !== 'idle';
     binding.ctrl.abort();
     if (binding.sync) binding.sync.disconnect();
-    abortEntry(binding.entry);
+    abortEntry(binding.entry, !wasActive);
+    if (NS._dictateUI) NS._dictateUI.destroy(binding.entry.btn);
     if (byBtn.get(binding.entry.btn)?.entry === binding.entry) byBtn.delete(binding.entry.btn);
     if (wired.get(binding.entry.field) === binding) wired.delete(binding.entry.field);
   };
@@ -148,6 +144,8 @@
       const gen = state.rec ? state.gen : ++state.gen;
       const current = () => ep === navEpoch && gen === state.gen;
       const stale = () => !current() || !field.isConnected || !btn.isConnected || isLocked(field);
+      const clearBusy = () => { drop(entry); state.tc = null; state.busy = false; };
+      const done = (s, extra) => setState(field, btn, s, false, false, extra);
       if (!state.rec) {
         for (const other of [...active]) { if (other !== entry) abortEntry(other); }
         state.busy = true;
@@ -156,33 +154,32 @@
         try {
           if (!NS._dictateAudio) await NS.loadModule('dictate-audio');
           if (!NS._dictateUI) await NS.loadModule('dictate-ui');
-          if (stale()) { if (current()) { drop(entry); state.busy = false; setState(field, btn, 'idle', false, false); } return; }
+          if (stale()) { if (current()) { clearBusy(); done('idle'); } return; }
           const rec = await NS._dictateAudio.start(stale, (err) => {
             if (stale() || !state.rec) return;
-            abortEntry(entry);
+            abortEntry(entry, true);
             const msg = micErr(err);
-            setState(field, btn, 'error', false, false, { error: msg });
-            announce(msg, entry);
+            done('error', { error: msg });
+            if (field.isConnected && btn.isConnected) announce(msg, entry);
           }, (lvl) => {
             if (!stale() && state.rec && NS._dictateUI) NS._dictateUI.level(field, btn, lvl);
           });
           if (!rec || stale()) {
             NS._dictateAudio.stop(rec);
-            if (current()) { drop(entry); state.busy = false; setState(field, btn, 'idle', false, false); }
+            if (current()) { clearBusy(); done('idle'); }
             return;
           }
           state.rec = rec;
           state.busy = false;
           setState(field, btn, 'recording', false, true, { level: 0 });
-          announce(NS.say('ui.dictate.recording', 'Recording'), entry);
+          if (!stale() && state.rec) announce(NS.say('ui.dictate.recording', 'Recording'), entry);
         } catch (err) {
           if (current()) {
-            drop(entry);
-            state.busy = false;
+            clearBusy();
             const showErr = !stale();
             const msg = showErr ? micErr(err) : '';
-            setState(field, btn, showErr ? 'error' : 'idle', false, false, showErr ? { error: msg } : null);
-            if (showErr) announce(msg, entry);
+            done(showErr ? 'error' : 'idle', showErr ? { error: msg } : null);
+            if (showErr && !stale()) announce(msg, entry);
           }
         }
         return;
@@ -192,14 +189,17 @@
       state.rec = null;
       state.busy = true;
       setState(field, btn, 'transcribing', true, false);
-      announce(NS.say('ui.dictate.transcribing', 'Transcribing'), entry);
+      if (!stale()) announce(NS.say('ui.dictate.transcribing', 'Transcribing'), entry);
       try {
         const audio = NS._dictateAudio;
-        const pcm = await audio.decode16k(await audio.finish(rec));
+        const blob = await audio.finish(rec);
+        if (stale()) return;
+        const pcm = await audio.decode16k(blob);
         if (stale()) return;
         if (!pcm.length) {
-          setState(field, btn, 'idle', false, false);
-          announce(NS.say('ui.dictate.no_speech', 'No speech detected.'), entry);
+          clearBusy();
+          done('idle');
+          if (!stale()) announce(NS.say('ui.dictate.no_speech', 'No speech detected.'), entry);
           return;
         }
         const cfg = NS._dictateUI ? NS._dictateUI.cfgOf() : {};
@@ -228,24 +228,26 @@
         });
         if (stale()) return;
         const text = (typeof res === 'string' ? res : (res && typeof res.text === 'string' ? res.text : '')).trim();
-        const insert = setState(field, btn, 'idle', false, false, text ? { text } : null);
+        clearBusy();
+        const insert = done('idle', text ? { text } : null);
         if (text) {
-          if (insert !== false && NS._dictateUI) NS._dictateUI.insertText(field, text);
-          announce(NS.say('ui.dictate.dictated', 'Dictated: {{text}}', { text }), entry);
-        } else {
+          if (insert !== false && !stale() && NS._dictateUI) {
+            NS._dictateUI.insertText(field, text);
+            announce(NS.say('ui.dictate.dictated', 'Dictated: {{text}}', { text }), entry);
+          }
+        } else if (!stale()) {
           announce(NS.say('ui.dictate.no_speech', 'No speech detected.'), entry);
         }
       } catch (err) {
         if (stale()) return;
+        clearBusy();
         const msg = NS.say('ui.dictate.failed', 'Transcription failed: {{error}}', { error: (err && err.message) || 'model failed to load' });
-        setState(field, btn, 'error', false, false, { error: msg });
-        announce(msg, entry);
+        done('error', { error: msg });
+        if (!stale()) announce(msg, entry);
       } finally {
         if (current()) {
-          drop(entry);
-          state.tc = null;
-          state.busy = false;
-          if (stale()) setState(field, btn, 'idle', false, false);
+          clearBusy();
+          if (stale()) done('idle', 'silent');
         }
       }
     }, { signal: ctrl.signal });

@@ -34,6 +34,13 @@ func TestInputAndTextareaDictateProps(t *testing.T) {
 	if !strings.Contains(ta, `data-cui-dictate="whisper-base"`) {
 		t.Errorf("Textarea missing data-cui-dictate in %s", ta)
 	}
+	off := string(Input(InputProps{
+		Name:          "plain",
+		DictateStatus: "none",
+	}, nil))
+	if strings.Contains(off, "data-cui-dictate") {
+		t.Errorf("DictateStatus alone must not enable dictation: %s", off)
+	}
 }
 
 func TestButtonDictateTriggerWiring(t *testing.T) {

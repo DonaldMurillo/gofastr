@@ -642,19 +642,100 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   await sleep(200);
   custBtn.click();
   await waitFor(() => custField.getAttribute('data-state') === 'idle' && intercepted !== '');
+  await sleep(40);
+  const preventSkippedAnnounce = !((document.getElementById('cui-dictate-status') || {}).textContent || '').includes('Dictated:');
   const customOptOutWorked = !custWrap.querySelector('.fui-dictate-status') &&
     custField.value === '' &&
     intercepted === '[custom] spoken words ok' &&
+    preventSkippedAnnounce &&
     sawTrigger &&
     sawProgressProp === '50%' &&
     evStates.includes('recording') &&
     evStates.includes('loading');
+
+  // Shared slot shows at most one visible pill across fields; missing slot skips inline mounting.
   const slotBtn = slotField.nextElementSibling;
+  const slotField2 = document.createElement('input');
+  slotField2.id = 'cust-slot-2';
+  slotField2.setAttribute('data-cui-dictate', '');
+  slotField2.setAttribute('data-cui-dictate-status', 'cust-slot-host');
+  const missingSlotField = document.createElement('input');
+  missingSlotField.id = 'cust-slot-missing';
+  missingSlotField.setAttribute('data-cui-dictate', '');
+  missingSlotField.setAttribute('data-cui-dictate-status', 'does-not-exist');
+  custWrap.append(slotField2, missingSlotField);
+  window.__gofastr._moduleScanners.dictate(custWrap);
+  const slotBtn2 = slotField2.nextElementSibling;
+  const missingBtn = missingSlotField.nextElementSibling;
   slotBtn.click();
   await waitFor(() => slotField.getAttribute('data-state') === 'recording');
-  const customSlotWorked = !!slotHost.querySelector('.fui-dictate-status');
+  slotBtn2.click();
+  await waitFor(() => slotField2.getAttribute('data-state') === 'recording');
+  const visibleInSlot = [...slotHost.querySelectorAll('.fui-dictate-status')].filter((n) => !n.hidden).length;
+  missingBtn.click();
+  await waitFor(() => missingSlotField.getAttribute('data-state') === 'recording');
+  const missingSlotClean = !missingBtn.nextElementSibling || !missingBtn.nextElementSibling.classList.contains('fui-dictate-status');
+  const customSlotWorked = visibleInSlot === 1 && missingSlotClean;
+
+  // 11) SPA cached stale pill cleanup on wire, reentrant recording switch without pill resurrection,
+  //     and synchronous stop inside level event stopping rAF cleanly.
+  const spaWrap = document.createElement('div');
+  const spaField = document.createElement('input');
+  spaField.id = 'spa-cached-field';
+  spaField.setAttribute('data-cui-dictate', '');
+  const spaBtn = document.createElement('button');
+  spaBtn.type = 'button';
+  spaBtn.setAttribute('data-cui-dictate-trigger', 'spa-cached-field');
+  const stalePill = document.createElement('span');
+  stalePill.className = 'fui-dictate-status';
+  stalePill.setAttribute('data-state', 'recording');
+  spaWrap.append(spaField, spaBtn, stalePill);
+  document.body.append(spaWrap);
+  window.__gofastr._moduleScanners.dictate(spaWrap);
+  const cachedPillCleaned = !stalePill.isConnected;
+
+  // Reentrant switch from field A's recording event to field B must not leave A's pill visible.
+  const reWrap = document.createElement('div');
+  const reA = document.createElement('input');
+  reA.id = 're-a';
+  reA.setAttribute('data-cui-dictate', '');
+  const reB = document.createElement('input');
+  reB.id = 're-b';
+  reB.setAttribute('data-cui-dictate', '');
+  reWrap.append(reA, reB);
+  document.body.append(reWrap);
+  window.__gofastr._moduleScanners.dictate(reWrap);
+  const reBtnA = reA.nextElementSibling;
+  const reBtnB = reB.nextElementSibling;
+  reA.addEventListener('gofastr:dictate', (e) => {
+    if (e.detail.state === 'recording' && e.detail.level === 0) reBtnB.click();
+  }, { once: true });
+  reBtnA.click();
+  await waitFor(() => reB.getAttribute('data-state') === 'recording');
+  const reAPill = reBtnA.nextElementSibling;
+  const reentrantClean = reA.getAttribute('data-state') === 'idle' && (!reAPill || !reAPill.classList.contains('fui-dictate-status') || reAPill.hidden);
+
+  // Stopping synchronously inside a level event stops rAF without re-arming.
+  let levelAborted = false;
+  let extraLevelAfterStop = 0;
+  reB.addEventListener('gofastr:dictate', (e) => {
+    if (e.detail.state === 'recording' && typeof e.detail.level === 'number' && e.detail.level >= 0) {
+      if (!levelAborted) {
+        levelAborted = true;
+        window.dispatchEvent(new CustomEvent('gofastr:navigate'));
+      } else {
+        extraLevelAfterStop++;
+      }
+    }
+  });
+  await waitFor(() => levelAborted && reB.getAttribute('data-state') === 'idle');
+  await sleep(80);
+  const levelStopClean = extraLevelAfterStop === 0;
+
   window.dispatchEvent(new CustomEvent('gofastr:navigate'));
   custWrap.remove();
+  spaWrap.remove();
+  reWrap.remove();
   navigator.mediaDevices.getUserMedia = origGUM;
 
   return JSON.stringify({
@@ -663,7 +744,7 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
     stoppedOnMRFail, mrFailState, beforeNavState, afterRecNavState, afterRecNavPressed,
     freshRecState, freshVal, stoppedOnDetach, idlessAutoCount, rebindCalls,
     roLocked, fsLocked, pendingLocked, triggerSwapIdleWorked, triggerSwapActiveWorked,
-    customOptOutWorked, customSlotWorked,
+    customOptOutWorked, customSlotWorked, cachedPillCleaned, reentrantClean, levelStopClean,
   });
 })().then((r) => { window.__dictateEdge = r; }, (e) => { window.__dictateEdge = 'ERROR:' + e.message; });`),
 		chromedp.Poll[chromedp.Void](`window.__dictateEdge !== 'pending'`),
@@ -702,6 +783,9 @@ type dictateEdgeResult struct {
 	TriggerSwapActiveWorked bool   `json:"triggerSwapActiveWorked"`
 	CustomOptOutWorked      bool   `json:"customOptOutWorked"`
 	CustomSlotWorked        bool   `json:"customSlotWorked"`
+	CachedPillCleaned       bool   `json:"cachedPillCleaned"`
+	ReentrantClean          bool   `json:"reentrantClean"`
+	LevelStopClean          bool   `json:"levelStopClean"`
 }
 
 func assertDictateEdgeResult(t *testing.T, got dictateEdgeResult) {
@@ -737,5 +821,13 @@ func assertDictateLockAndTriggerSwap(t *testing.T, got dictateEdgeResult) {
 	}
 	if !got.CustomOptOutWorked || !got.CustomSlotWorked {
 		t.Fatalf("custom status/event hook failed: optOut=%v slot=%v", got.CustomOptOutWorked, got.CustomSlotWorked)
+	}
+	assertDictateLifecycleGuards(t, got)
+}
+
+func assertDictateLifecycleGuards(t *testing.T, got dictateEdgeResult) {
+	t.Helper()
+	if !got.CachedPillCleaned || !got.ReentrantClean || !got.LevelStopClean {
+		t.Fatalf("lifecycle guards failed: cached=%v reentrant=%v levelStop=%v", got.CachedPillCleaned, got.ReentrantClean, got.LevelStopClean)
 	}
 }
