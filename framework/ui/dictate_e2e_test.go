@@ -468,6 +468,90 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
   await sleep(30);
   window.dispatchEvent(new CustomEvent('gofastr:navigate'));
   expWrap.remove();
+
+  // 7) Locking a field (readOnly, disabled, fieldset disabled, or while getUserMedia is pending) aborts capture.
+  const spyStream = async (counter) => {
+    const s = await origGUM({ audio: true });
+    for (const tr of s.getTracks()) {
+      const origStop = tr.stop.bind(tr);
+      tr.stop = () => { counter.n++; origStop(); };
+    }
+    return s;
+  };
+  const lockFS = document.createElement('fieldset');
+  const lockInput = document.createElement('input');
+  lockInput.setAttribute('data-cui-dictate', '');
+  lockFS.append(lockInput);
+  document.body.append(lockFS);
+  window.__gofastr._moduleScanners.dictate(lockFS);
+  const lockBtn = lockFS.querySelector('[data-cui-dictate-auto]');
+
+  const roStop = { n: 0 };
+  navigator.mediaDevices.getUserMedia = () => spyStream(roStop);
+  lockBtn.click();
+  await waitFor(() => lockInput.getAttribute('data-state') === 'recording');
+  lockInput.readOnly = true;
+  await waitFor(() => roStop.n > 0 && lockInput.getAttribute('data-state') === 'idle');
+  const roLocked = roStop.n > 0 && lockBtn.disabled && lockInput.getAttribute('data-state') === 'idle';
+  lockInput.readOnly = false;
+  await waitFor(() => !lockBtn.disabled);
+
+  const fsStop = { n: 0 };
+  navigator.mediaDevices.getUserMedia = () => spyStream(fsStop);
+  lockBtn.click();
+  await waitFor(() => lockInput.getAttribute('data-state') === 'recording');
+  lockFS.disabled = true;
+  await waitFor(() => fsStop.n > 0 && lockInput.getAttribute('data-state') === 'idle');
+  const fsLocked = fsStop.n > 0 && lockInput.getAttribute('data-state') === 'idle';
+  lockFS.disabled = false;
+
+  let pendLockStopped = 0;
+  let resolvePendLock;
+  navigator.mediaDevices.getUserMedia = () => new Promise((r) => { resolvePendLock = r; });
+  lockBtn.click();
+  await waitFor(() => !!resolvePendLock);
+  lockInput.disabled = true;
+  resolvePendLock({ getTracks: () => [{ stop: () => { pendLockStopped++; } }] });
+  await waitFor(() => pendLockStopped > 0 && lockInput.getAttribute('data-state') === 'idle');
+  const pendingLocked = pendLockStopped === 1 && lockInput.getAttribute('data-state') === 'idle';
+  lockFS.remove();
+
+  // 8) Replacing only the explicit trigger (while idle and while recording) stops active capture and rewires.
+  const trigStop = { n: 0 };
+  navigator.mediaDevices.getUserMedia = () => spyStream(trigStop);
+  const trigWrap = document.createElement('div');
+  const trigField = document.createElement('input');
+  trigField.id = 'swap-trig-field';
+  trigField.setAttribute('data-cui-dictate', '');
+  const trigBtn1 = document.createElement('button');
+  trigBtn1.type = 'button';
+  trigBtn1.setAttribute('data-cui-dictate-trigger', 'swap-trig-field');
+  trigWrap.append(trigField, trigBtn1);
+  document.body.append(trigWrap);
+  window.__gofastr._moduleScanners.dictate(trigWrap);
+  // Idle swap: replace trigger 1 -> trigger 2 and verify trigger 2 starts recording.
+  trigBtn1.remove();
+  const trigBtn2 = document.createElement('button');
+  trigBtn2.type = 'button';
+  trigBtn2.setAttribute('data-cui-dictate-trigger', 'swap-trig-field');
+  trigWrap.append(trigBtn2);
+  window.__gofastr._moduleScanners.dictate(trigWrap);
+  trigBtn2.click();
+  await waitFor(() => trigField.getAttribute('data-state') === 'recording');
+  const triggerSwapIdleWorked = trigField.getAttribute('data-state') === 'recording';
+  // Active swap: replace trigger 2 -> trigger 3 while recording, verifying stream aborts and trigger 3 works.
+  trigBtn2.remove();
+  await waitFor(() => trigStop.n > 0 && trigField.getAttribute('data-state') === 'idle');
+  const trigBtn3 = document.createElement('button');
+  trigBtn3.type = 'button';
+  trigBtn3.setAttribute('data-cui-dictate-trigger', 'swap-trig-field');
+  trigWrap.append(trigBtn3);
+  window.__gofastr._moduleScanners.dictate(trigWrap);
+  trigBtn3.click();
+  await waitFor(() => trigField.getAttribute('data-state') === 'recording');
+  const triggerSwapActiveWorked = trigStop.n > 0 && trigField.getAttribute('data-state') === 'recording';
+  window.dispatchEvent(new CustomEvent('gofastr:navigate'));
+  trigWrap.remove();
   navigator.mediaDevices.getUserMedia = origGUM;
 
   return JSON.stringify({
@@ -475,6 +559,7 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
     spaBtnComp, reentrantCalls, stoppedPending, afterPendingNavState,
     stoppedOnMRFail, mrFailState, beforeNavState, afterRecNavState, afterRecNavPressed,
     freshRecState, freshVal, stoppedOnDetach, idlessAutoCount, rebindCalls,
+    roLocked, fsLocked, pendingLocked, triggerSwapIdleWorked, triggerSwapActiveWorked,
   });
 })().then((r) => { window.__dictateEdge = r; }, (e) => { window.__dictateEdge = 'ERROR:' + e.message; });`),
 		chromedp.Poll[chromedp.Void](`window.__dictateEdge !== 'pending'`),
@@ -491,21 +576,26 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
 }
 
 type dictateEdgeResult struct {
-	HomeLoaded           bool   `json:"homeLoaded"`
-	SpaBtnComp           string `json:"spaBtnComp"`
-	ReentrantCalls       int    `json:"reentrantCalls"`
-	StoppedPending       int    `json:"stoppedPending"`
-	AfterPendingNavState string `json:"afterPendingNavState"`
-	StoppedOnMRFail      int    `json:"stoppedOnMRFail"`
-	MRFailState          string `json:"mrFailState"`
-	BeforeNavState       string `json:"beforeNavState"`
-	AfterRecNavState     string `json:"afterRecNavState"`
-	AfterRecNavPressed   string `json:"afterRecNavPressed"`
-	FreshRecState        string `json:"freshRecState"`
-	FreshVal             string `json:"freshVal"`
-	StoppedOnDetach      int    `json:"stoppedOnDetach"`
-	IDLessAutoCount      int    `json:"idlessAutoCount"`
-	RebindCalls          int    `json:"rebindCalls"`
+	HomeLoaded              bool   `json:"homeLoaded"`
+	SpaBtnComp              string `json:"spaBtnComp"`
+	ReentrantCalls          int    `json:"reentrantCalls"`
+	StoppedPending          int    `json:"stoppedPending"`
+	AfterPendingNavState    string `json:"afterPendingNavState"`
+	StoppedOnMRFail         int    `json:"stoppedOnMRFail"`
+	MRFailState             string `json:"mrFailState"`
+	BeforeNavState          string `json:"beforeNavState"`
+	AfterRecNavState        string `json:"afterRecNavState"`
+	AfterRecNavPressed      string `json:"afterRecNavPressed"`
+	FreshRecState           string `json:"freshRecState"`
+	FreshVal                string `json:"freshVal"`
+	StoppedOnDetach         int    `json:"stoppedOnDetach"`
+	IDLessAutoCount         int    `json:"idlessAutoCount"`
+	RebindCalls             int    `json:"rebindCalls"`
+	RoLocked                bool   `json:"roLocked"`
+	FsLocked                bool   `json:"fsLocked"`
+	PendingLocked           bool   `json:"pendingLocked"`
+	TriggerSwapIdleWorked   bool   `json:"triggerSwapIdleWorked"`
+	TriggerSwapActiveWorked bool   `json:"triggerSwapActiveWorked"`
 }
 
 func assertDictateEdgeResult(t *testing.T, got dictateEdgeResult) {
@@ -527,5 +617,16 @@ func assertDictateEdgeResult(t *testing.T, got dictateEdgeResult) {
 	}
 	if got.StoppedOnDetach != 1 || got.IDLessAutoCount != 1 || got.RebindCalls != 1 {
 		t.Fatalf("detach/idless/rebind failed: %+v", got)
+	}
+	assertDictateLockAndTriggerSwap(t, got)
+}
+
+func assertDictateLockAndTriggerSwap(t *testing.T, got dictateEdgeResult) {
+	t.Helper()
+	if !got.RoLocked || !got.FsLocked || !got.PendingLocked {
+		t.Fatalf("lock abort failed: ro=%v fs=%v pending=%v", got.RoLocked, got.FsLocked, got.PendingLocked)
+	}
+	if !got.TriggerSwapIdleWorked || !got.TriggerSwapActiveWorked {
+		t.Fatalf("trigger swap failed: idle=%v active=%v", got.TriggerSwapIdleWorked, got.TriggerSwapActiveWorked)
 	}
 }

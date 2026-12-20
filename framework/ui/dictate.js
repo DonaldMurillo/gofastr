@@ -50,17 +50,6 @@
     btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
   };
 
-  const insertText = (field, text) => {
-    const val = field.value || '';
-    const start = typeof field.selectionStart === 'number' ? field.selectionStart : val.length;
-    const end = typeof field.selectionEnd === 'number' ? field.selectionEnd : start;
-    const pre = val.slice(0, start);
-    const chunk = (pre && !/\s$/.test(pre) && !/^\s/.test(text) ? ' ' : '') + text;
-    field.value = pre + chunk + val.slice(end);
-    try { field.setSelectionRange(start + chunk.length, start + chunk.length); } catch (_) {}
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  };
-
   const micErr = (err) => {
     const name = (err && err.name) || '';
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
@@ -74,21 +63,27 @@
 
   const isLocked = (field) => !!(field.disabled || field.readOnly || (field.matches && field.matches(':disabled')));
 
+  const findExplicit = (field, scope) => {
+    const id = field.id;
+    if (!id) return null;
+    const roots = scope && scope !== document && scope.querySelectorAll ? [scope, document] : [document];
+    for (const root of roots) {
+      for (const b of root.querySelectorAll('[data-cui-dictate-trigger]')) {
+        if (!b.hasAttribute('data-cui-dictate-auto') && b.getAttribute('data-cui-dictate-trigger') === id) return b;
+      }
+    }
+    return null;
+  };
+
   const findTrigger = (field, scope) => {
+    const exp = findExplicit(field, scope);
+    if (exp) return exp;
     const next = field.nextElementSibling;
     if (next && next.hasAttribute('data-cui-dictate-auto')) {
       next.disabled = isLocked(field);
       return next;
     }
     const id = field.id;
-    if (id) {
-      const roots = scope && scope !== document && scope.querySelectorAll ? [scope, document] : [document];
-      for (const root of roots) {
-        for (const b of root.querySelectorAll('[data-cui-dictate-trigger]')) {
-          if (!b.hasAttribute('data-cui-dictate-auto') && b.getAttribute('data-cui-dictate-trigger') === id) return b;
-        }
-      }
-    }
     const loc = scope && scope.querySelectorAll ? scope.querySelectorAll('template[data-cui-dictate-button]') : [];
     const all = loc.length ? loc : document.querySelectorAll('template[data-cui-dictate-button]');
     const tpl = all[all.length - 1];
@@ -120,7 +115,7 @@
     if (!active.size) { if (obs) { obs.disconnect(); obs = null; } return; }
     if (!obs && typeof MutationObserver === 'function' && document.body) {
       obs = new MutationObserver(prune);
-      obs.observe(document.body, { childList: true, subtree: true });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'readonly'] });
     }
   };
   const drop = (entry) => { active.delete(entry); syncObs(); };
@@ -136,38 +131,50 @@
   };
   const prune = () => {
     for (const entry of [...active]) {
-      if (!entry.field.isConnected) abortEntry(entry);
+      if (!entry.field.isConnected || !entry.btn.isConnected || isLocked(entry.field)) abortEntry(entry);
     }
+  };
+  const teardown = (binding) => {
+    binding.ctrl.abort();
+    if (binding.sync) binding.sync.disconnect();
+    abortEntry(binding.entry);
+    if (byBtn.get(binding.entry.btn)?.entry === binding.entry) byBtn.delete(binding.entry.btn);
+    if (wired.get(binding.entry.field) === binding) wired.delete(binding.entry.field);
   };
 
   const wire = (field, scope) => {
     if (!field || (field.tagName !== 'INPUT' && field.tagName !== 'TEXTAREA')) return;
     const existing = wired.get(field);
     if (existing) {
-      if (existing.btn && existing.btn.hasAttribute('data-cui-dictate-auto')) {
-        existing.btn.disabled = isLocked(field);
+      const exp = findExplicit(field, scope);
+      const cur = existing.entry.btn;
+      if (cur && cur.isConnected && (!exp || exp === cur)) {
+        if (cur.hasAttribute('data-cui-dictate-auto')) cur.disabled = isLocked(field);
+        return;
       }
-      return;
+      teardown(existing);
+      if (cur && cur.hasAttribute('data-cui-dictate-auto') && cur.isConnected) cur.remove();
     }
     const btn = findTrigger(field, scope);
     const prev = byBtn.get(btn);
-    if (prev) {
-      prev.ctrl.abort();
-      if (prev.entry.field !== field) abortEntry(prev.entry);
-    }
+    if (prev) teardown(prev);
     const ctrl = new AbortController();
     const state = { btn, rec: null, busy: false, gen: 0 };
     const entry = { field, btn, state };
-    wired.set(field, state);
-    byBtn.set(btn, { ctrl, entry });
-    setState(field, btn, 'idle', false, false);
+    let sync = null;
     if (btn.hasAttribute('data-cui-dictate-auto') && typeof MutationObserver === 'function') {
-      const syncDisabled = new MutationObserver(() => {
-        if (!field.isConnected) { syncDisabled.disconnect(); return; }
-        btn.disabled = isLocked(field);
+      sync = new MutationObserver(() => {
+        if (!field.isConnected) { sync.disconnect(); return; }
+        const locked = isLocked(field);
+        btn.disabled = locked;
+        if (locked && active.has(entry)) abortEntry(entry);
       });
-      syncDisabled.observe(field, { attributes: true, attributeFilter: ['disabled', 'readonly'] });
+      sync.observe(field, { attributes: true, attributeFilter: ['disabled', 'readonly'] });
     }
+    const binding = { ctrl, entry, sync };
+    wired.set(field, binding);
+    byBtn.set(btn, binding);
+    setState(field, btn, 'idle', false, false);
 
     btn.addEventListener('click', async () => {
       const locked = isLocked(field);
@@ -176,7 +183,7 @@
       const ep = navEpoch;
       const gen = state.rec ? state.gen : ++state.gen;
       const current = () => ep === navEpoch && gen === state.gen;
-      const stale = () => !current() || !field.isConnected;
+      const stale = () => !current() || !field.isConnected || !btn.isConnected || isLocked(field);
       if (!state.rec) {
         for (const other of [...active]) { if (other !== entry) abortEntry(other); }
         state.busy = true;
@@ -204,8 +211,9 @@
           if (current()) {
             drop(entry);
             state.busy = false;
-            setState(field, btn, field.isConnected ? 'error' : 'idle', false, false);
-            if (field.isConnected) announce(micErr(err));
+            const showErr = !stale();
+            setState(field, btn, showErr ? 'error' : 'idle', false, false);
+            if (showErr) announce(micErr(err));
           }
         }
         return;
@@ -247,11 +255,10 @@
           },
         });
         if (stale()) return;
-        if (isLocked(field)) { setState(field, btn, 'idle', false, false); return; }
         const text = (typeof res === 'string' ? res : (res && typeof res.text === 'string' ? res.text : '')).trim();
         setState(field, btn, 'idle', false, false);
         if (text) {
-          insertText(field, text);
+          audio.insertText(field, text);
           announce(NS.say('ui.dictate.dictated', 'Dictated: {{text}}', { text }));
         } else {
           announce(NS.say('ui.dictate.no_speech', 'No speech detected.'));
@@ -264,7 +271,7 @@
         if (current()) {
           drop(entry);
           state.busy = false;
-          if (!field.isConnected) setState(field, btn, 'idle', false, false);
+          if (stale()) setState(field, btn, 'idle', false, false);
         }
       }
     }, { signal: ctrl.signal });
