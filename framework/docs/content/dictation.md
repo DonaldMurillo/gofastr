@@ -6,7 +6,7 @@ GoFastr ships the client behaviour, UI controls, and compute-worker primitives n
 
 - **`core-ui/compute`:** ES module workers (`compute.RegisterWorkerWithOptions`), long-running tasks (`compute.NoTimeout` or per-task `timeoutMs`), progress frames (`onProgress`), worker events (`compute.on`), zero-copy `Transferable` payloads (`opts.transfer`), and read-only `fs.FS` asset serving (`compute.RegisterFS`) under `/__gofastr/compute/<name>/<filepath...>` with ETag/304 caching and `computeWorkerCSP`.
 - **`framework/ui` `dictate` behaviour:** demand-loaded when `[data-cui-dictate]` appears (requiring `compute`), captures microphone audio via `getUserMedia` + `MediaRecorder`, decodes and resamples to 16 kHz mono `Float32Array`, transfers the buffer to the configured worker, inserts text at the cursor, fires `input`, tracks `data-state` / `aria-busy` / `aria-pressed`, and announces results and errors in `#cui-dictate-status` (`role="status"`, `aria-live="polite"`).
-- **Kit mic button (zero bespoke CSS):** `framework/ui` registers `<template data-cui-dictate-button>` (a `ui.Button` with `icons.Mic`, `IconOnly: true`, `Variant: ui.ButtonGhost`), which `uihost` emits on full documents, client-navigation partials, deferred parts, embeds, and static exports carrying `data-cui-dictate`. `ui.TextFieldConfig` and `ui.TextAreaConfig` expose `Dictate`, `DictateModel`, `DictateWorker`, and `DictateLang`, and `data-cui-dictate-trigger="<field-id>"` binds an explicit `ui.Button`.
+- **Kit mic button and status pill (zero bespoke CSS):** `framework/ui` registers `<template data-cui-dictate-button>` (a `ui.Button` with `icons.Mic`, `IconOnly: true`, `Variant: ui.ButtonGhost`), which `uihost` emits on full documents, client-navigation partials, deferred parts, embeds, and static exports carrying `data-cui-dictate`. `ui.TextFieldConfig` and `ui.TextAreaConfig` expose `Dictate`, `DictateModel`, `DictateWorker`, `DictateLang`, and `DictateStatus`, and `data-cui-dictate-trigger="<field-id>"` binds an explicit `ui.Button`. By default a live `.fui-dictate-status` pill renders next to the trigger showing audio-level bars, elapsed timer, download progress, and errors.
 - **Plugin data-block seam (`#gofastr-dictate`):** a speech plugin publishes its default `{ worker, model, config }` JSON via `registry.RegisterDataBlock("gofastr-dictate", ...)` so fields only need `Dictate: true` (`data-cui-dictate`) without repeating worker names or asset URLs.
 
 ## Opening the microphone in `Permissions-Policy`
@@ -71,6 +71,7 @@ ui.Cluster(ui.ClusterConfig{},
 | `data-cui-dictate` | `<input>`, `<textarea>` | Enables dictation; optional value overrides `model` from `#gofastr-dictate` (`Dictate` / `DictateModel`) |
 | `data-cui-dictate-worker` | `<input>`, `<textarea>` | Overrides the compute worker name from `#gofastr-dictate` (`DictateWorker`) |
 | `data-cui-dictate-lang` | `<input>`, `<textarea>` | Optional language code for multilingual speech models (`DictateLang`, e.g. `en`, `es`) |
+| `data-cui-dictate-status` | `<input>`, `<textarea>` | Controls the built-in `.fui-dictate-status` pill (`DictateStatus`): `"none"` suppresses it for custom HUDs; an element `id` mounts it inside that container (one active pill per shared slot; omitted if target is absent) |
 | `data-cui-dictate-trigger` | `<button>` | Binds an existing button to the dictated field with the matching `id` |
 
 While active, both the field and trigger track:
@@ -78,6 +79,8 @@ While active, both the field and trigger track:
 - `data-state`: `idle`, `recording`, `loading` (first-time model download/init), `transcribing`, or `error`
 - `aria-busy`: `"true"` during `loading` and `transcribing`, `"false"` otherwise
 - `aria-pressed`: `"true"` on the trigger while recording
+- CSS custom properties: `--fui-dictate-level` (`0.000`–`1.000` live RMS mic volume while recording) and `--fui-dictate-progress` (`0%`–`100%` while loading model weights)
+- Bubbling `gofastr:dictate` `CustomEvent` on the field (`detail: { state, trigger, level, progress, file, text, error }`). Calling `event.preventDefault()` when `detail.text` is present suppresses both default cursor insertion and the default `#cui-dictate-status` announcement so custom listeners own text handling and accessibility feedback.
 - Polite live region `#cui-dictate-status` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`, `.cui-visually-hidden`): announces recording start, transcription progress, dictated text, and errors (denied permission, missing microphone, or model/worker load failure).
 
 ## Building a Whisper plugin (e.g. in `gofastr-plugins`)

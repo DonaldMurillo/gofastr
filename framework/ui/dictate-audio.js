@@ -16,26 +16,31 @@
     const m = rec && rec.meter;
     if (!m) return;
     rec.meter = null;
-    if (m.raf) cancelAnimationFrame(m.raf);
+    m.stopped = true;
+    if (m.raf) { cancelAnimationFrame(m.raf); m.raf = 0; }
     try { m.src.disconnect(); } catch (_) {}
-    try { m.ac.close(); } catch (_) {}
+    try { Promise.resolve(m.ac.close()).catch(() => {}); } catch (_) {}
   };
 
   const startMeter = (stream, onLevel) => {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (typeof onLevel !== 'function' || !Ctx || typeof requestAnimationFrame !== 'function') return null;
+    let ac = null, src = null;
     try {
-      const ac = new Ctx();
-      if (ac.state === 'suspended') ac.resume().catch(() => {});
-      const src = ac.createMediaStreamSource(stream);
+      ac = new Ctx();
+      if (ac.state === 'suspended' && typeof ac.resume === 'function') {
+        try { Promise.resolve(ac.resume()).catch(() => {}); } catch (_) {}
+      }
+      src = ac.createMediaStreamSource(stream);
       const an = ac.createAnalyser();
       an.fftSize = 256;
       an.smoothingTimeConstant = 0.55;
       src.connect(an);
       const buf = new Uint8Array(an.fftSize);
-      const m = { ac, src, raf: 0 };
+      const m = { ac, src, raf: 0, stopped: false };
       const tick = () => {
-        if (!m.raf) return;
+        m.raf = 0;
+        if (m.stopped) return;
         an.getByteTimeDomainData(buf);
         let sum = 0;
         for (let i = 0; i < buf.length; i++) {
@@ -43,11 +48,13 @@
           sum += v * v;
         }
         onLevel(Math.min(1, Math.sqrt(sum / buf.length) * 4.5));
-        m.raf = requestAnimationFrame(tick);
+        if (!m.stopped) m.raf = requestAnimationFrame(tick);
       };
       m.raf = requestAnimationFrame(tick);
       return m;
     } catch (_) {
+      try { if (src) src.disconnect(); } catch (_) {}
+      try { if (ac) Promise.resolve(ac.close()).catch(() => {}); } catch (_) {}
       return null;
     }
   };
