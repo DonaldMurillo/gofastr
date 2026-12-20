@@ -19,6 +19,8 @@ type Config struct {
 	// DocsLink is the layout outlet, filled only on the homepage.
 	DocsLink   render.HTML
 	DocsDrawer string
+	// Radio is the optional GoFastr FM trigger button.
+	Radio render.HTML
 }
 
 func HomeDocs() render.HTML {
@@ -85,6 +87,7 @@ func Render(cfg Config) render.HTML {
 			brand(cfg.Version),
 			html.Div(html.DivConfig{Class: Style.Docs()}, cfg.DocsLink),
 			searchButton(cfg.Ctx),
+			cfg.Radio,
 			ui.LinkButton(ui.LinkButtonConfig{
 				Label:      "GitHub",
 				Href:       "https://github.com/DonaldMurillo/gofastr",

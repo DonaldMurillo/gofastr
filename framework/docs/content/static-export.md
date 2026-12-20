@@ -40,6 +40,17 @@ Use `static.Builder.Watch` to rebuild when files change under the watch roots. I
 
 When `WithPWA` is enabled, a static export emits a full-site service worker that precaches every exported page and asset at install time so the entire site works offline after one visit, using a separate `gofastr-pwa-static-…` cache prefix (see [PWA](pwa.md)).
 
+## Example: site radio player and upstream asset cache (`examples/site/siteradio`)
+
+The reference product site (`examples/site`) ships an optional persistent audio player (`siteradio`) that mounts `/radio/manifest.json` and `/radio/{file}` via `siteradio.Mount` (or `siteradio.MountWithCache`) and exports the same assets via `siteradio.StaticExport` (a `static.Contributor`, rewritten automatically under `--base`).
+
+- **Local embedded mode (default):** when `GOFASTR_RADIO_BASE_URL` is unset, `Mount` and `StaticExport` serve the bundled demo `.mp3` files from `examples/site/siteradio/tracks/`.
+- **Upstream release cache mode:** set `GOFASTR_RADIO_BASE_URL` (for example a GitHub Release download URL) to fetch allowlisted `Catalog()` tracks once through `core/netguard`, deduplicate concurrent misses via `singleflight`, and serve cached files from a symlink-confined `os.Root` (`http.ServeFileFS`, supporting HTTP `206` Range seeking and stale-on-error fallback):
+  - `GOFASTR_RADIO_BASE_URL`: upstream base URL holding each `Catalog()` track filename (`CacheConfig.BaseURL`).
+  - `GOFASTR_RADIO_CACHE_DIR`: local disk cache directory (`CacheConfig.Dir`; defaults to a mode `0700` `os.MkdirTemp` directory).
+  - `GOFASTR_RADIO_CACHE_TTL`: Go duration before a cached track refreshes (`CacheConfig.TTL`; default `24h`, `0` caches indefinitely).
+  - `GOFASTR_RADIO_TOKEN`: optional bearer token (`CacheConfig.Token`), sent only to the initial upstream host and stripped on cross-host redirects.
+
 ## Common mistakes
 
 - **Using a file path for an exact redirect:** static export fails and names both paths if a copied or generated file would occupy the redirect stub's directory or any of its parent directories, or if a generated PWA file, such as the offline page at `/__gofastr/pwa/offline`, would replace the stub itself. Changing only the case or Unicode spelling of a path does not avoid the conflict. Move the file or change the redirect source. The live UI host can still serve a static file at the redirect's source.

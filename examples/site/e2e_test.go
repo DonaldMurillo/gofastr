@@ -1252,7 +1252,8 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 	if phone.CTAEnd > 844 {
 		t.Errorf("primary CTA falls below the first phone viewport: bottom=%.1f", phone.CTAEnd)
 	}
-	if phone.Overflow > 0 || phone.Targets != 5 || phone.MinTouch < 44 {
+	// Brand, search, radio, GitHub, theme toggle, and docs menu.
+	if phone.Overflow > 0 || phone.Targets != 6 || phone.MinTouch < 44 {
 		t.Errorf("phone layout overflow, missing or undersized header target: %+v", phone)
 	}
 }

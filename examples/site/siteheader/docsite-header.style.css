@@ -131,6 +131,6 @@
   .brand-status { display: none; }
   .bar {
     gap: var(--spacing-xs);
-    padding-inline: var(--spacing-md);
+    padding-inline: var(--spacing-sm);
   }
 }

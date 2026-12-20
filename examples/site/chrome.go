@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/examples/site/sitefooter"
 	"github.com/DonaldMurillo/gofastr/examples/site/siteheader"
+	"github.com/DonaldMurillo/gofastr/examples/site/siteradio"
 )
 
 // siteHeader keeps the Docs outlet in the shared bar on every route.
@@ -23,6 +24,7 @@ func siteHeader(ctx context.Context, docsLink render.HTML) render.HTML {
 		Version:    versionLabel(),
 		DocsLink:   docsLink,
 		DocsDrawer: docsDrawer,
+		Radio:      siteradio.HeaderTrigger(),
 	})
 }
 
