@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -20,7 +21,11 @@ type WaterfallTone string
 
 const (
 	WaterfallNeutral WaterfallTone = ""
-	// WaterfallWarning marks a slow step.
+	// WaterfallInfo marks a database or storage step.
+	WaterfallInfo WaterfallTone = "info"
+	// WaterfallSuccess marks a background job or queue step.
+	WaterfallSuccess WaterfallTone = "success"
+	// WaterfallWarning marks a slow or outbound external step.
 	WaterfallWarning WaterfallTone = "warning"
 	// WaterfallDanger marks a failed step.
 	WaterfallDanger WaterfallTone = "danger"
@@ -40,8 +45,13 @@ type WaterfallStep struct {
 	// Depth indents the label, up to six levels.
 	Depth int
 	Tone  WaterfallTone
-	// Note says in words what Tone says in color ("Failed", "Slow").
+	// Note says in words what Tone says in color ("Failed", "Slow", "SQL").
 	Note string
+	// Href, when set, turns the step's label into a link (e.g., to select
+	// that span in an inspector pane).
+	Href string
+	// Selected highlights the active step row.
+	Selected bool
 }
 
 // WaterfallConfig configures a Waterfall.
@@ -60,7 +70,7 @@ type WaterfallConfig struct {
 	Ctx context.Context
 }
 
-var waterfallTones = []WaterfallTone{WaterfallNeutral, WaterfallWarning, WaterfallDanger}
+var waterfallTones = []WaterfallTone{WaterfallNeutral, WaterfallInfo, WaterfallSuccess, WaterfallWarning, WaterfallDanger}
 
 // DurationText writes d as a latency ("412 µs", "3.1 ms", "1.24 s") in
 // ctx's locale. A negative d reads as zero.
@@ -79,6 +89,23 @@ func DurationText(ctx context.Context, d time.Duration) string {
 // Waterfall renders the steps of one piece of work as a table with a bar
 // per step on a shared time axis.
 func Waterfall(cfg WaterfallConfig) render.HTML {
+	total := waterfallTotal(cfg)
+	if len(cfg.Steps) == 0 {
+		return chartEmpty(cfg.Ctx, cfg.ID, "", cfg.Class, i18nui.WaterfallEmpty.Text(cfg.Ctx), cfg.ExtraAttrs)
+	}
+	total = max(total, time.Nanosecond)
+
+	var sb strings.Builder
+	writeWaterfallHead(&sb, cfg.Ctx, cfg.Label)
+	for _, s := range cfg.Steps {
+		writeWaterfallRow(&sb, cfg.Ctx, s, total)
+	}
+	sb.WriteString(`</tbody></table>`)
+
+	return waterfallStyle.WrapHTML(render.Tag("div", waterfallRootAttrs(cfg), render.HTML(sb.String())))
+}
+
+func waterfallTotal(cfg WaterfallConfig) time.Duration {
 	if cfg.Label == "" {
 		panic("ui: Waterfall needs a Label")
 	}
@@ -94,66 +121,105 @@ func Waterfall(cfg WaterfallConfig) render.HTML {
 			total = max(total, max(s.Start, 0)+max(s.Dur, 0))
 		}
 	}
-	if len(cfg.Steps) == 0 {
-		return chartEmpty(cfg.Ctx, cfg.ID, "", cfg.Class, i18nui.WaterfallEmpty.Text(cfg.Ctx), cfg.ExtraAttrs)
-	}
-	total = max(total, time.Nanosecond)
+	return total
+}
 
-	const axis, minBar = 1000.0, 4.0
-	var sb strings.Builder
+func writeWaterfallHead(sb *strings.Builder, ctx context.Context, label string) {
 	sb.WriteString(`<table data-cui-internal="" class="fui-waterfall__table"><caption class="fui-waterfall__caption">`)
-	sb.WriteString(string(render.Text(cfg.Label)))
+	sb.WriteString(string(render.Text(label)))
 	sb.WriteString(`</caption><thead><tr><th scope="col">`)
-	sb.WriteString(string(render.Text(i18nui.WaterfallStep.Text(cfg.Ctx))))
+	sb.WriteString(string(render.Text(i18nui.WaterfallStep.Text(ctx))))
 	sb.WriteString(`</th><th scope="col" class="fui-waterfall__num fui-waterfall__start">`)
-	sb.WriteString(string(render.Text(i18nui.WaterfallStart.Text(cfg.Ctx))))
+	sb.WriteString(string(render.Text(i18nui.WaterfallStart.Text(ctx))))
 	sb.WriteString(`</th><th scope="col" class="fui-waterfall__num">`)
-	sb.WriteString(string(render.Text(i18nui.WaterfallTook.Text(cfg.Ctx))))
+	sb.WriteString(string(render.Text(i18nui.WaterfallTook.Text(ctx))))
 	sb.WriteString(`</th><th scope="col" class="fui-waterfall__lane"><span class="fui-waterfall__caption">`)
-	sb.WriteString(string(render.Text(i18nui.WaterfallTimeline.Text(cfg.Ctx))))
+	sb.WriteString(string(render.Text(i18nui.WaterfallTimeline.Text(ctx))))
 	sb.WriteString(`</span></th></tr></thead><tbody>`)
-	for _, s := range cfg.Steps {
-		start, dur := max(s.Start, 0), max(s.Dur, 0)
-		w := min(max(float64(dur)/float64(total)*axis, minBar), axis)
-		x := min(float64(start)/float64(total)*axis, axis-w)
+}
 
+func writeWaterfallRow(sb *strings.Builder, ctx context.Context, s WaterfallStep, total time.Duration) {
+	const axis, minBar = 1000.0, 4.0
+	start, dur := max(s.Start, 0), max(s.Dur, 0)
+	w := min(max(float64(dur)/float64(total)*axis, minBar), axis)
+	x := min(float64(start)/float64(total)*axis, axis-w)
+
+	if s.Selected {
+		sb.WriteString(`<tr class="fui-waterfall__row--selected" aria-current="true"><th scope="row" class="fui-waterfall__step fui-waterfall__step--d`)
+	} else {
 		sb.WriteString(`<tr><th scope="row" class="fui-waterfall__step fui-waterfall__step--d`)
-		sb.WriteString(strconv.Itoa(min(max(s.Depth, 0), waterfallMaxDepth)))
-		sb.WriteString(`"><span class="fui-waterfall__name">`)
-		sb.WriteString(string(render.Text(s.Label)))
-		if s.Note != "" {
-			sb.WriteString(` <span class="fui-waterfall__note`)
-			if s.Tone != WaterfallNeutral {
-				sb.WriteString(` fui-waterfall__note--`)
-				sb.WriteString(string(s.Tone))
-			}
-			sb.WriteString(`">`)
-			sb.WriteString(string(render.Text(s.Note)))
-			sb.WriteString(`</span>`)
-		}
-		sb.WriteString(`</span>`)
-		if s.Detail != "" {
-			sb.WriteString(`<span class="fui-waterfall__detail">`)
-			sb.WriteString(string(render.Text(s.Detail)))
-			sb.WriteString(`</span>`)
-		}
-		sb.WriteString(`</th><td class="fui-waterfall__num fui-waterfall__start">`)
-		sb.WriteString(string(render.Text(DurationText(cfg.Ctx, start))))
-		sb.WriteString(`</td><td class="fui-waterfall__num">`)
-		sb.WriteString(string(render.Text(DurationText(cfg.Ctx, dur))))
-		sb.WriteString(`</td><td class="fui-waterfall__lane"><svg aria-hidden="true" focusable="false" class="fui-waterfall__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 10" preserveAspectRatio="none"><rect class="fui-waterfall__track" x="0" y="0" width="1000" height="10"/><rect class="fui-waterfall__bar`)
-		if s.Tone != WaterfallNeutral {
-			sb.WriteString(` fui-waterfall__bar--`)
-			sb.WriteString(string(s.Tone))
-		}
-		sb.WriteString(`" x="`)
-		sb.WriteString(ftoa(x))
-		sb.WriteString(`" y="0" width="`)
-		sb.WriteString(ftoa(w))
-		sb.WriteString(`" height="10"/></svg></td></tr>`)
 	}
-	sb.WriteString(`</tbody></table>`)
+	sb.WriteString(strconv.Itoa(min(max(s.Depth, 0), waterfallMaxDepth)))
+	sb.WriteString(`"><span class="fui-waterfall__name">`)
+	sb.WriteString(string(render.Text(s.Label)))
+	writeWaterfallNote(sb, s.Note, s.Tone)
+	sb.WriteString(`</span>`)
+	if s.Detail != "" {
+		sb.WriteString(`<span class="fui-waterfall__detail">`)
+		sb.WriteString(string(render.Text(s.Detail)))
+		sb.WriteString(`</span>`)
+	}
+	href := urlsafe.CleanAnchor(s.Href)
+	sb.WriteString(`</th><td class="fui-waterfall__num fui-waterfall__start">`)
+	sb.WriteString(string(render.Text(DurationText(ctx, start))))
+	sb.WriteString(`</td><td class="fui-waterfall__num">`)
+	writeWaterfallDuration(sb, ctx, dur, href)
+	sb.WriteString(`</td><td class="fui-waterfall__lane">`)
+	writeWaterfallBar(sb, s, href, x, w)
+	sb.WriteString(`</td></tr>`)
+}
 
+func writeWaterfallNote(sb *strings.Builder, note string, tone WaterfallTone) {
+	if note == "" {
+		return
+	}
+	sb.WriteString(` <span class="fui-waterfall__note`)
+	if tone != WaterfallNeutral {
+		sb.WriteString(` fui-waterfall__note--`)
+		sb.WriteString(string(tone))
+	}
+	sb.WriteString(`">`)
+	sb.WriteString(string(render.Text(note)))
+	sb.WriteString(`</span>`)
+}
+
+func writeWaterfallDuration(sb *strings.Builder, ctx context.Context, dur time.Duration, href string) {
+	text := string(render.Text(DurationText(ctx, dur)))
+	if href == "" {
+		sb.WriteString(text)
+		return
+	}
+	sb.WriteString(`<a class="fui-waterfall__link" href="`)
+	sb.WriteString(render.Escape(href))
+	sb.WriteString(`">`)
+	sb.WriteString(text)
+	sb.WriteString(`</a>`)
+}
+
+func writeWaterfallBar(sb *strings.Builder, s WaterfallStep, href string, x, w float64) {
+	if href != "" {
+		sb.WriteString(`<a class="fui-waterfall__link" href="`)
+		sb.WriteString(render.Escape(href))
+		sb.WriteString(`" aria-label="`)
+		sb.WriteString(render.Escape(s.Label))
+		sb.WriteString(`">`)
+	}
+	sb.WriteString(`<svg aria-hidden="true" focusable="false" class="fui-waterfall__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 10" preserveAspectRatio="none"><rect class="fui-waterfall__track" x="0" y="0" width="1000" height="10"/><rect class="fui-waterfall__bar`)
+	if s.Tone != WaterfallNeutral {
+		sb.WriteString(` fui-waterfall__bar--`)
+		sb.WriteString(string(s.Tone))
+	}
+	sb.WriteString(`" x="`)
+	sb.WriteString(ftoa(x))
+	sb.WriteString(`" y="0" width="`)
+	sb.WriteString(ftoa(w))
+	sb.WriteString(`" height="10"/></svg>`)
+	if href != "" {
+		sb.WriteString(`</a>`)
+	}
+}
+
+func waterfallRootAttrs(cfg WaterfallConfig) html.Attrs {
 	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs)
 	if attrs == nil {
 		attrs = html.Attrs{}
@@ -166,7 +232,7 @@ func Waterfall(cfg WaterfallConfig) render.HTML {
 	if cfg.ID != "" {
 		attrs["id"] = cfg.ID
 	}
-	return waterfallStyle.WrapHTML(render.Tag("div", attrs, render.HTML(sb.String())))
+	return attrs
 }
 
 var waterfallStyle = registry.RegisterStyle("ui-waterfall", waterfallCSS)
@@ -229,6 +295,19 @@ func waterfallCSS(_ style.Theme) string {
   font-weight: var(--font-weight-medium);
   color: var(--color-text-muted, #52525B);
 }
+[data-cui-comp="ui-waterfall"] .fui-waterfall__row--selected > * {
+  background-color: var(--color-surface-soft, #F4F4F5);
+}
+[data-cui-comp="ui-waterfall"] .fui-waterfall__link {
+  color: inherit;
+  text-decoration: none;
+}
+[data-cui-comp="ui-waterfall"] .fui-waterfall__link:hover,
+[data-cui-comp="ui-waterfall"] .fui-waterfall__link:focus-visible {
+  text-decoration: underline;
+}
+[data-cui-comp="ui-waterfall"] .fui-waterfall__note--info { color: var(--color-info, #1D4ED8); }
+[data-cui-comp="ui-waterfall"] .fui-waterfall__note--success { color: var(--color-success, #166534); }
 [data-cui-comp="ui-waterfall"] .fui-waterfall__note--warning { color: var(--color-warning, #854D0E); }
 [data-cui-comp="ui-waterfall"] .fui-waterfall__note--danger { color: var(--color-danger, #B91C1C); }
 [data-cui-comp="ui-waterfall"] .fui-waterfall__detail {
@@ -247,6 +326,8 @@ func waterfallCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-waterfall"] .fui-waterfall__track { fill: var(--color-surface-soft, #F4F4F5); }
 [data-cui-comp="ui-waterfall"] .fui-waterfall__bar { fill: var(--color-primary, #18181B); }
+[data-cui-comp="ui-waterfall"] .fui-waterfall__bar--info { fill: var(--color-info, #1D4ED8); }
+[data-cui-comp="ui-waterfall"] .fui-waterfall__bar--success { fill: var(--color-success, #166534); }
 [data-cui-comp="ui-waterfall"] .fui-waterfall__bar--warning { fill: var(--color-warning, #854D0E); }
 [data-cui-comp="ui-waterfall"] .fui-waterfall__bar--danger { fill: var(--color-danger, #B91C1C); }
 /* A narrow table keeps the name, how long, and the bar: when a step

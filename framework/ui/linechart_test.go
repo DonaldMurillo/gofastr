@@ -149,3 +149,32 @@ func TestLineChartShortSeriesSharesTheXAxis(t *testing.T) {
 		t.Errorf("the short series' points are not at x 0, 90, 180:\n%s", short)
 	}
 }
+
+func TestLineChartCockpitExtensions(t *testing.T) {
+	h := string(LineChart(LineChartConfig{
+		Width:     600,
+		Height:    180,
+		FullWidth: true,
+		ShowAxis:  true,
+		Max:       100,
+		Markers:   []ChartMarker{{Index: 1, Label: "v2.4", Color: "warning"}},
+		Reference: &ChartReference{Value: 50, Label: "50 ms", Color: "danger"},
+		Series: []LineSeries{
+			{Name: "Now", Values: []float64{10, 40, 80}, Color: "primary", Area: true},
+			{Name: "Prev", Values: []float64{5, 20, 30}, Color: "info", Dashed: true},
+		},
+	}))
+	for _, want := range []string{
+		"fui-line-chart--full",
+		"fui-line-chart__line--dashed",
+		"fui-line-chart__marker",
+		">v2.4<",
+		"fui-line-chart__ref",
+		">50 ms<",
+		">100<",
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("missing %q in:\n%s", want, h)
+		}
+	}
+}

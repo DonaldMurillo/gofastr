@@ -259,12 +259,12 @@ func TestBackGoesToThePageItCameFrom(t *testing.T) {
 		t.Errorf("a made-up cursor reached the back link: %v", b)
 	}
 
-	// The trace box sends the list's filters with the ID.
+	// The filter toolbar carries the list's active filters with the search.
 	app := newApp(t)
 	_, list := get(t, app, "/telemetry/requests?show=failed&route=POST+%2Forders&window=7d", true)
-	for _, want := range []string{`name="show" type="hidden" value="failed"`, `name="route" type="hidden" value="POST /orders"`, `name="window" type="hidden" value="7d"`} {
+	for _, want := range []string{`selected="" value="failed"`, `name="route" type="hidden" value="POST /orders"`, `selected="" value="7d"`} {
 		if !strings.Contains(list, want) {
-			t.Errorf("the trace box does not carry %s", want)
+			t.Errorf("the filter toolbar does not carry %s", want)
 		}
 	}
 	_, plain := get(t, app, "/telemetry/requests", true)

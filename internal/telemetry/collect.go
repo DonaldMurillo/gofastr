@@ -144,6 +144,24 @@ func spanCost(s Span) int64 {
 
 // SpanEnded records one finished span.
 func (c *Collector) SpanEnded(e SpanEnd) {
+	s := trimSpan(e)
+	ot := c.recordSpan(e, s, spanCost(s), c.now())
+	if !e.Root {
+		return
+	}
+	c.observeRoot(e, s.Dur)
+	if !c.shouldKeep(e, s.Dur) {
+		c.sampledOut.Add(1)
+		return
+	}
+	if err := c.sink(buildTrace(e, s.Dur, ot)); err != nil {
+		c.writeErrs.Add(1)
+		return
+	}
+	c.kept.Add(1)
+}
+
+func trimSpan(e SpanEnd) Span {
 	s := e.Span
 	s.Error = e.Error
 	s.Name = cut(s.Name, maxSpanName)
@@ -153,10 +171,12 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 	for i := range s.Attrs {
 		s.Attrs[i].Value = cut(s.Attrs[i].Value, maxAttrValue)
 	}
-	cost := spanCost(s)
-	now := c.now()
+	return s
+}
 
+func (c *Collector) recordSpan(e SpanEnd, s Span, cost int64, now time.Time) *openTrace {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	ot := c.open[e.TraceID]
 	if ot == nil {
 		ot = &openTrace{id: e.TraceID, first: now}
@@ -164,15 +184,7 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 		c.open[e.TraceID] = ot
 	}
 	if e.Error {
-		ot.failed++
-		if !e.Root && ot.err == "" {
-			ot.err = e.Err
-		}
-		if ot.stack == "" && e.Stack != "" {
-			ot.stack = strings.ToValidUTF8(e.Stack[:min(len(e.Stack), maxStackLen)], "")
-			ot.bytes += int64(len(ot.stack))
-			c.bytes += int64(len(ot.stack))
-		}
+		c.recordSpanError(ot, e)
 	}
 	if len(ot.spans) < maxSpansPerTrace || e.Root {
 		ot.spans = append(ot.spans, s)
@@ -186,29 +198,51 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 		c.remove(ot)
 	}
 	c.makeRoom(now)
-	c.mu.Unlock()
+	return ot
+}
 
-	if !e.Root {
+func (c *Collector) recordSpanError(ot *openTrace, e SpanEnd) {
+	ot.failed++
+	if !e.Root && ot.err == "" {
+		ot.err = e.Err
+	}
+	if ot.stack == "" && e.Stack != "" {
+		ot.stack = strings.ToValidUTF8(e.Stack[:min(len(e.Stack), maxStackLen)], "")
+		ot.bytes += int64(len(ot.stack))
+		c.bytes += int64(len(ot.stack))
+	}
+}
+
+func (c *Collector) observeRoot(e SpanEnd, dur time.Duration) {
+	if e.Stray {
 		return
 	}
-	if c.alerts != nil && !e.Stray {
-		c.alerts.Observe(e.Start.Add(s.Dur), e.Route, e.Error, s.Dur >= c.cfg.SlowThreshold)
+	end := e.Start.Add(dur)
+	slow := dur >= c.cfg.SlowThreshold
+	if c.alerts != nil {
+		c.alerts.Observe(end, e.Route, e.Error, slow)
 	}
-	if c.rollup != nil && !e.Stray && !e.Quiet {
-		if e.Job {
-			c.rollup.ObserveJob(e.Start.Add(s.Dur), e.Route, s.Dur, e.Error)
-		} else {
-			c.rollup.Observe(e.Start.Add(s.Dur), e.Route, s.Dur, e.Error, s.Dur >= c.cfg.SlowThreshold)
-		}
-	}
-	keep := s.Dur >= c.cfg.SlowThreshold
-	if !e.Stray {
-		keep = keep || e.Error || (!e.Quiet && sampled(e.TraceID, c.cfg.SampleRate))
-	}
-	if !keep {
-		c.sampledOut.Add(1)
+	if c.rollup == nil || e.Quiet {
 		return
 	}
+	if e.Job {
+		c.rollup.ObserveJob(end, e.Route, dur, e.Error)
+	} else {
+		c.rollup.ObserveStatus(end, e.Route, e.Status, dur, e.Error, slow)
+	}
+}
+
+func (c *Collector) shouldKeep(e SpanEnd, dur time.Duration) bool {
+	if dur >= c.cfg.SlowThreshold {
+		return true
+	}
+	if e.Stray {
+		return false
+	}
+	return e.Error || (!e.Quiet && sampled(e.TraceID, c.cfg.SampleRate))
+}
+
+func buildTrace(e SpanEnd, dur time.Duration, ot *openTrace) Trace {
 	last := len(ot.spans) - 1
 	ot.spans[0], ot.spans[last] = ot.spans[last], ot.spans[0]
 	ot.starts[0], ot.starts[last] = ot.starts[last], ot.starts[0]
@@ -226,17 +260,13 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 		errText = e.Err
 	}
 	t := Trace{
-		Time: e.Start.Add(s.Dur), TraceID: e.TraceID, Route: e.Route, Path: e.Path, Status: e.Status,
-		Dur: s.Dur, Error: e.Error, FailedSteps: ot.failed, Err: errText, Spans: ot.spans,
+		Time: e.Start.Add(dur), TraceID: e.TraceID, Route: e.Route, Path: e.Path, Status: e.Status,
+		Dur: dur, Error: e.Error, FailedSteps: ot.failed, Err: errText, Spans: ot.spans,
 	}
 	if e.Error || ot.failed > 0 {
 		t.Stack = ot.stack
 	}
-	if err := c.sink(t); err != nil {
-		c.writeErrs.Add(1)
-		return
-	}
-	c.kept.Add(1)
+	return t
 }
 
 // NoteError records declared failure metadata (code or Go type) and the

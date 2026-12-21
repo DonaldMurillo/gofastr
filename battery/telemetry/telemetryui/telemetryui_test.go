@@ -188,8 +188,8 @@ func TestRequestsListFilters(t *testing.T) {
 		"?show=slow":            {[]string{"GET /reports"}, []string{"POST /orders", "GET /orders/{id}"}},
 		"?route=POST+%2Forders": {[]string{"trace=" + failedID, "Route: POST /orders", "Show every route"}, []string{"trace=" + okID, "trace=" + slowID}},
 		"?show=failed&window=1h": {[]string{"POST /orders",
-			// each range keeps the failed filter, and the chosen one is marked
-			`href="/telemetry/requests?show=failed"`, `aria-current="true" class="fui-seglinks__item" data-cui-internal="" href="/telemetry/requests?show=failed&amp;window=1h"`}, nil},
+			// the FilterToolbar preserves both the failed and 1h window selections
+			`selected="" value="failed"`, `selected="" value="1h"`}, nil},
 		"?window=nonsense":                  {[]string{"POST /orders"}, []string{"GET /old"}},
 		"?show=failed&route=GET+%2Freports": {[]string{"No requests here"}, []string{"trace="}},
 	}
@@ -259,7 +259,7 @@ func TestLogsFilters(t *testing.T) {
 		"?level=error":        {[]string{"payment declined"}, []string{"cache cold", "order.loaded"}},
 		"?level=info":         {[]string{"order.loaded", "cache cold"}, []string{">tick<"}},
 		"?q=card_declined":    {[]string{"payment declined", `value="card_declined"`}, []string{"cache cold", "order.loaded"}},
-		"?q=cache&level=warn": {[]string{"cache cold", `name="level" type="hidden" value="warn"`}, []string{"payment declined"}},
+		"?q=cache&level=warn": {[]string{"cache cold", `selected="" value="warn"`}, []string{"payment declined"}},
 		"?q=nothing-matches":  {[]string{"No log lines here"}, []string{"cache cold"}},
 	}
 	for q, c := range cases {

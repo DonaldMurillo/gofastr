@@ -1,0 +1,222 @@
+package telemetry
+
+import (
+	"io"
+	"net"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
+	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
+)
+
+const seenVisitorCookie = "gf_seen"
+
+// detectRelease returns Config.Release or falls back to Go build info vcs.revision.
+func detectRelease(configured string) string {
+	if configured != "" {
+		return configured
+	}
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	for _, s := range bi.Settings {
+		if s.Key == "vcs.revision" && len(s.Value) >= 7 {
+			return s.Value[:min(len(s.Value), 8)]
+		}
+	}
+	return ""
+}
+
+// visitorMiddleware observes unique/new/affected users without persisting any
+// raw user ID, email, IP, or session token.
+func (p *Plugin) visitorMiddleware() middleware.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p.serveVisitor(next, w, r)
+		})
+	}
+}
+
+func (p *Plugin) serveVisitor(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	vt := p.visitors.Load()
+	if vt == nil || p.cfg.NoVisitorTracking || p.isQuietOrPoll(r.URL.Path, r) {
+		next.ServeHTTP(w, r)
+		return
+	}
+	ctx, getUser := handler.TrackUser(r.Context())
+	newBrowser := p.maybeSetSeenCookie(w, r)
+
+	sw := &visitorStatusWriter{ResponseWriter: w, status: http.StatusOK}
+	next.ServeHTTP(sw, r.WithContext(ctx))
+
+	now := time.Now().UTC()
+	failed := sw.status >= 500
+	ev := itel.VisitorEvent{
+		At:         now,
+		Failed:     failed,
+		Route:      r.Pattern,
+		NewBrowser: newBrowser,
+		Arrival:    isArrival(r),
+	}
+	if !identifyVisitor(vt, r, getUser(), now, &ev) {
+		return
+	}
+	if failed && ev.Route != "" {
+		ev.IssueID = itel.IssueID(itel.TraceSummary{
+			Route:  ev.Route,
+			Status: sw.status,
+			Err:    http.StatusText(sw.status),
+		})
+	}
+	vt.Observe(ev)
+}
+
+// maybeSetSeenCookie sets the stateless 1-bit boolean cookie ("gf_seen=1") to
+// detect new vs returning browsers with zero unique identifier on client or server.
+func (p *Plugin) maybeSetSeenCookie(w http.ResponseWriter, r *http.Request) bool {
+	if p.cfg.NoVisitorCookie || !isHTMLGet(r) || isLikelyBot(r.UserAgent()) {
+		return false
+	}
+	if c, err := r.Cookie(seenVisitorCookie); err == nil && c.Value == "1" {
+		return false
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     seenVisitorCookie,
+		Value:    "1",
+		Path:     "/",
+		MaxAge:   365 * 24 * 60 * 60,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   r.TLS != nil,
+	})
+	return true
+}
+
+func isHTMLGet(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	return strings.Contains(r.Header.Get("Accept"), "text/html") || r.Header.Get("Sec-Fetch-Dest") == "document"
+}
+
+func identifyVisitor(vt *itel.VisitorTracker, r *http.Request, u any, now time.Time, ev *itel.VisitorEvent) bool {
+	if id := extractUserID(u); id != "" {
+		if isServicePrincipal(u) {
+			ev.Kind = itel.VisitorService
+		} else {
+			ev.Kind = itel.VisitorAccount
+		}
+		ev.Hash1, ev.Hash2 = vt.HashAccount(id)
+		return true
+	}
+	if isLikelyBot(r.UserAgent()) {
+		return false
+	}
+	// Ephemeral RAM-only daily hash for same-day anonymous distinct count;
+	// raw IP/UA is never written to disk and the key rotates at UTC midnight.
+	fp := remoteHostOnly(r.RemoteAddr) + "|" + r.UserAgent()
+	ev.Hash1, ev.Hash2 = vt.HashAnonymous(now, fp)
+	return true
+}
+
+func (p *Plugin) isQuietOrPoll(path string, r *http.Request) bool {
+	for _, prefix := range p.quiet {
+		if itel.Under(path, prefix) {
+			return true
+		}
+	}
+	// Exclude internal polling fragments so idle open tabs do not inflate Active Users.
+	for _, frag := range []string{"/_rows/", "/_part/", "/_metric/", "/_count/", "/_card/", "/healthz", "/readyz"} {
+		if strings.Contains(path, frag) {
+			return true
+		}
+	}
+	if r.Header.Get("X-Gofastr-Poll") != "" {
+		return true
+	}
+	return false
+}
+
+func isArrival(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	if r.Header.Get("Sec-Fetch-Mode") != "navigate" {
+		return false
+	}
+	//gofastr:allow(GOFASTR1411) arrival analytics classifies cross-site/same-site/none vs same-origin and absent, not a CSRF check
+	site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	return site == "cross-site" || site == "same-site" || site == "none"
+}
+
+func extractUserID(u any) string {
+	switch x := u.(type) {
+	case interface{ GetID() string }:
+		return x.GetID()
+	case string:
+		return x
+	}
+	return ""
+}
+
+func isServicePrincipal(u any) bool {
+	if s, ok := u.(interface{ IsServiceAccount() bool }); ok {
+		return s.IsServiceAccount()
+	}
+	return false
+}
+
+func isLikelyBot(ua string) bool {
+	if ua == "" {
+		return false
+	}
+	l := strings.ToLower(ua)
+	for _, sig := range []string{"bot/", "spider", "crawler", "uptimerobot", "pingdom", "healthcheck", "kube-probe"} {
+		if strings.Contains(l, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+func remoteHostOnly(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	return addr
+}
+
+type visitorStatusWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *visitorStatusWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.status = code
+		w.wroteHeader = true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *visitorStatusWriter) Write(b []byte) (int, error) {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *visitorStatusWriter) ReadFrom(src io.Reader) (int64, error) {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+	}
+	return io.Copy(w.ResponseWriter, src)
+}
+
+func (w *visitorStatusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

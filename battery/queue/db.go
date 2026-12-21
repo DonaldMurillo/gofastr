@@ -276,11 +276,19 @@ func (q *DBQueue) ensureTable() error {
 		updated_at    %s,
 		last_error    TEXT NOT NULL DEFAULT '',
 		max_age_ns    %s NOT NULL DEFAULT 0,
-		sequence_key  TEXT NOT NULL DEFAULT ''
+		sequence_key  TEXT NOT NULL DEFAULT '',
+		trace_parent  TEXT NOT NULL DEFAULT ''
 	)`, q.qt(), q.intType(), q.intType(), q.intType(), tsType, tsType, tsType, tsType, q.intType())
 	if _, err := q.db.Exec(stmt); err != nil {
 		return err
 	}
+	if err := q.ensureColumns(tsType); err != nil {
+		return err
+	}
+	return q.ensureIndexes()
+}
+
+func (q *DBQueue) ensureColumns(tsType string) error {
 	if err := q.widenPostgresInts(q.qt(), "priority", "attempts", "max_attempts"); err != nil {
 		return err
 	}
@@ -288,60 +296,46 @@ func (q *DBQueue) ensureTable() error {
 	_, _ = q.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN claimed_at %s", q.qt(), tsType))
 	// best-effort: the column already existing is the only expected failure.
 	_, _ = q.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN updated_at %s", q.qt(), tsType))
-	if err := q.addTextColumn("lane"); err != nil {
-		return err
-	}
-	if err := q.addTextColumn("occurrence_id"); err != nil {
-		return err
-	}
-	if err := q.addTextColumn("claim_token"); err != nil {
-		return err
-	}
-	if err := q.addTextColumn("user_id"); err != nil {
-		return err
-	}
-	if err := q.addTextColumn("last_error"); err != nil {
-		return err
-	}
-	if err := q.addTextColumn("unique_key"); err != nil {
-		return err
-	}
-	if err := q.addTextColumn("sequence_key"); err != nil {
-		return err
-	}
-	if err := q.addColumn("max_age_ns", q.intType()+" NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-	for _, ix := range []struct{ name, cols string }{
-		{q.indexName("_dequeue_idx"), "(status, scheduled_at, priority)"},
-		{q.indexName("_lane_idx"), "(lane, status, scheduled_at, priority)"},
-		{q.indexName("_sequence_idx"), "(sequence_key, status, created_at) WHERE sequence_key <> ''"},
+	for _, col := range []string{
+		"lane", "occurrence_id", "claim_token", "user_id",
+		"last_error", "unique_key", "sequence_key", "trace_parent",
 	} {
-		safeIdx, err := query.SafeIdent(ix.name)
-		if err != nil {
-			return fmt.Errorf("queue: invalid index name %q: %w", ix.name, err)
-		}
-		idx := fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s %s",
-			query.IndexOn(q.dialect == dialectSQLite, query.QuoteIndexName(safeIdx), q.qt()), ix.cols)
-		if _, err := q.db.Exec(idx); err != nil {
+		if err := q.addTextColumn(col); err != nil {
 			return err
 		}
 	}
-	safeIdx, err := query.SafeIdent(q.indexName("_unique_idx"))
-	if err != nil {
-		return fmt.Errorf("queue: invalid index name: %w", err)
+	return q.addColumn("max_age_ns", q.intType()+" NOT NULL DEFAULT 0")
+}
+
+func (q *DBQueue) ensureIndexes() error {
+	specs := []struct {
+		suffix string
+		cols   string
+		unique bool
+	}{
+		{"_dequeue_idx", "(status, scheduled_at, priority)", false},
+		{"_lane_idx", "(lane, status, scheduled_at, priority)", false},
+		{"_sequence_idx", "(sequence_key, status, created_at) WHERE sequence_key <> ''", false},
+		{"_unique_idx", "(type, unique_key) WHERE " + liveUniqueKey, true},
+		{"_sequence_claim_idx", "(sequence_key) WHERE sequence_key <> '' AND status = 'claimed'", true},
 	}
-	if _, err := q.db.Exec(fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s (type, unique_key) WHERE %s",
-		query.IndexOn(q.dialect == dialectSQLite, query.QuoteIndexName(safeIdx), q.qt()), liveUniqueKey)); err != nil {
-		return err
+	for _, ix := range specs {
+		name := q.indexName(ix.suffix)
+		safeIdx, err := query.SafeIdent(name)
+		if err != nil {
+			return fmt.Errorf("queue: invalid index name %q: %w", name, err)
+		}
+		kind := "INDEX"
+		if ix.unique {
+			kind = "UNIQUE INDEX"
+		}
+		stmt := fmt.Sprintf("CREATE %s IF NOT EXISTS %s %s",
+			kind, query.IndexOn(q.dialect == dialectSQLite, query.QuoteIndexName(safeIdx), q.qt()), ix.cols)
+		if _, err := q.db.Exec(stmt); err != nil {
+			return err
+		}
 	}
-	seqIdx, err := query.SafeIdent(q.indexName("_sequence_claim_idx"))
-	if err != nil {
-		return fmt.Errorf("queue: invalid index name: %w", err)
-	}
-	_, err = q.db.Exec(fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s (sequence_key) WHERE sequence_key <> '' AND status = 'claimed'",
-		query.IndexOn(q.dialect == dialectSQLite, query.QuoteIndexName(seqIdx), q.qt())))
-	return err
+	return nil
 }
 
 const maxIdentLen = 63
@@ -1278,7 +1272,7 @@ func itoa(n int) string {
 	return fmt.Sprintf("%d", n)
 }
 
-const jobColumns = "id, occurrence_id, type, payload, priority, lane, attempts, max_attempts, created_at, scheduled_at, user_id, unique_key, max_age_ns, sequence_key"
+const jobColumns = "id, occurrence_id, type, payload, priority, lane, attempts, max_attempts, created_at, scheduled_at, user_id, unique_key, max_age_ns, sequence_key, trace_parent"
 
 func scanJob(row interface {
 	Scan(dest ...any) error
@@ -1287,12 +1281,13 @@ func scanJob(row interface {
 	var payload sql.NullString
 	var lane sql.NullString
 	var userID sql.NullString
+	var traceParent sql.NullString
 	var createdAt, scheduledAt any
 	if err := row.Scan(
 		&job.ID, &job.OccurrenceID, &job.Type, &payload,
 		&job.Priority, &lane, &job.Attempts, &job.MaxAttempts,
 		&createdAt, &scheduledAt, &userID, &job.UniqueKey,
-		&job.MaxAge, &job.SequenceKey,
+		&job.MaxAge, &job.SequenceKey, &traceParent,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return Job{}, ErrNoJob
@@ -1316,6 +1311,9 @@ func scanJob(row interface {
 	}
 	if userID.Valid {
 		job.UserID = userID.String
+	}
+	if traceParent.Valid {
+		job.TraceParent = traceParent.String
 	}
 	return job, nil
 }

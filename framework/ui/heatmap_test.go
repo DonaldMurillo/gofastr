@@ -150,6 +150,30 @@ func TestHeatmapRefusesRaggedValues(t *testing.T) {
 	}
 }
 
+func TestHeatmapCellHrefAndSanitization(t *testing.T) {
+	h := string(ui.Heatmap(ui.HeatmapConfig{
+		Rows:      []string{"<10ms", ">1s"},
+		Cols:      []string{"t0"},
+		Values:    [][]float64{{3}, {1}},
+		FullWidth: true,
+		CellHref: func(r, _ int) string {
+			if r == 0 {
+				return "/telemetry/requests?max_ms=10"
+			}
+			return "javascript:alert(1)"
+		},
+	}))
+	if !strings.Contains(h, "fui-heatmap--full") {
+		t.Errorf("missing fui-heatmap--full:\n%s", h)
+	}
+	if !strings.Contains(h, `href="/telemetry/requests?max_ms=10"`) {
+		t.Errorf("missing sanitized cell href:\n%s", h)
+	}
+	if strings.Contains(h, "javascript:") {
+		t.Errorf("SECURITY: unsafe javascript: href reached heatmap SVG:\n%s", h)
+	}
+}
+
 // TestHeatmapRowLabelsFit: a row label ends far enough right that wide
 // glyphs (W, M) at --text-xs fit inside the chart, about 8px each.
 func TestHeatmapRowLabelsFit(t *testing.T) {
