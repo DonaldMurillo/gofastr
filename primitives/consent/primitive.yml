@@ -1,0 +1,143 @@
+primitive: consent
+summary: The cookie consent battery, which records a visitor's choice in a first-party cookie, renders the banner and settings page, and loads gated scripts only for granted categories.
+code:
+  - battery/consent/
+docs:
+  - framework/docs/content/consent.md
+on_change:
+  - A change to the cookie value, its name or its attributes changes what every saved choice means; bump the format version and say so in consent.md.
+  - A change to how a choice posts or how a gated script loads needs a browser; run the chromium test with -tags chromium.
+invariants:
+  - id: optional-categories-default-off
+    rule: With no valid choice every optional category reads as not granted, and a cookie grants only the declared categories it names.
+    enforced_by:
+      - test: battery/consent.TestGrantedDefaultsOff
+  - id: changed-policy-asks-again
+    rule: A cookie written under another PolicyVersion or another format version reads as no choice, so the banner shows again.
+    enforced_by:
+      - test: battery/consent.TestChangedPolicyAsksAgain
+  - id: choice-expires
+    rule: A choice older than MaxAge, or issued more than five minutes ahead of the clock, reads as no choice.
+    enforced_by:
+      - test: battery/consent.TestChoiceExpires
+  - id: newest-valid-cookie-counts
+    rule: Of several consent cookies on one request, the newest valid one is the choice, and of two saved in the same second the one that grants less, whatever their order.
+    enforced_by:
+      - test: battery/consent.TestSameSecondChoiceGrantsLess
+      - test: battery/consent.TestNewestValidCookieCounts
+  - id: script-only-when-granted
+    rule: A page carries the script tag of a gated script only when its visitor granted the script's category, never beside the banner.
+    enforced_by:
+      - test: battery/consent.TestScriptOnlyWhenGranted
+      - test: battery/consent.TestConsentInTheBrowser
+  - id: scripts-belong-to-one-battery
+    rule: Each battery serves and loads only the scripts of its own config, so two apps in one process never run each other's.
+    enforced_by:
+      - test: battery/consent.TestEachBatteryServesItsOwnScripts
+  - id: config-is-copied
+    rule: New copies Categories, Scripts and each script's JS, so a caller that reuses its slices changes no battery it already built.
+    enforced_by:
+      - test: battery/consent.TestNewCopiesItsConfig
+  - id: stale-settings-never-save
+    rule: Save choices from a settings form that shows another choice than the saved one sets no cookie and returns to the settings page, which says so; Reject all and Accept all are always kept.
+    enforced_by:
+      - test: battery/consent.TestStaleSettingsSaveIsNotKept
+  - id: answer-before-on-choice
+    rule: The browser has its answer, cookie included, before OnChoice runs, and OnChoice's context outlives the request.
+    enforced_by:
+      - test: battery/consent.TestAnswerDoesNotWaitForOnChoice
+  - id: return-keeps-the-address
+    rule: The banner and the settings form return to the visitor's own address, with the path's escapes and its locale prefix kept.
+    enforced_by:
+      - test: battery/consent.TestReturnKeepsTheLocale
+      - test: battery/consent.TestSettingsReturnKeepsEscapes
+  - id: reject-beats-a-pending-accept
+    rule: A Reject all clicked while an Accept all is still on its way is the choice that is saved.
+    enforced_by:
+      - test: battery/consent.TestRejectBeatsAPendingAccept
+  - id: choice-returns-to-the-current-page
+    rule: Mounted as a route area, the banner's form names the page the visitor is on, after a client navigation too.
+    enforced_by:
+      - test: battery/consent.TestBannerReturnsToTheCurrentPage
+  - id: cross-site-choice-refused
+    rule: The choice endpoint answers a form post whose Sec-Fetch-Site or Origin names another site 403 and sets no cookie.
+    enforced_by:
+      - test: battery/consent.TestCrossSiteChoiceRefused
+  - id: works-under-csrf
+    rule: Under middleware.CSRF the banner's form carries _csrf and is answered 303, and a post without it is refused 403 with no cookie.
+    enforced_by:
+      - test: battery/consent.TestWorksUnderCSRF
+  - id: return-stays-on-origin
+    rule: The answer redirects only to a safe same-origin path and to / for anything else.
+    enforced_by:
+      - test: battery/consent.TestReturnStaysOnOrigin
+  - id: cookie-attributes
+    rule: The consent cookie is __Host-gofastr-consent with Secure over HTTPS and gofastr-consent otherwise, Path=/, HttpOnly, SameSite=Lax, no Domain and Max-Age=MaxAge, and over HTTPS only the __Host- name is read.
+    enforced_by:
+      - test: battery/consent.TestCookieAttributes
+      - test: battery/consent.TestHTTPSReadsOnlyTheHostCookie
+  - id: max-age-bounded
+    rule: MaxAge defaults to 182 days and New panics on one outside 24 hours to 395 days.
+    enforced_by:
+      - test: battery/consent.TestMaxAgeBounded
+  - id: config-refuses-ineffective
+    rule: New panics on NoticeOnly with categories or scripts, Consent with none or with more than 32, a script naming an undeclared category or declared twice, a malformed name or PolicyVersion, and a missing or unsafe PolicyHref.
+    enforced_by:
+      - test: battery/consent.TestConfigRefusesIneffective
+  - id: renders-nothing-in-static-export
+    rule: In a static export Banner renders nothing and the settings screen renders the policy without its form, whatever cookie the render's request carries.
+    enforced_by:
+      - test: battery/consent.TestRendersNothingInStaticExport
+  - id: choice-answers-303
+    rule: A saved choice is answered 303 to its return path with Cache-Control no-store and OnChoice hears it; a choice the mode does not offer is a 400, an oversize body a 413 and a body that is no urlencoded form a 415, each with no cookie.
+    enforced_by:
+      - test: battery/consent.TestChoiceRedirectsBack
+      - test: battery/consent.TestBadChoiceRefused
+      - test: battery/consent.TestOnChoiceCalled
+      - test: battery/consent.TestSettingsSavesAndReturns
+decisions:
+  - id: unsigned-cookie
+    date: 2026-12-21
+    status: accepted
+    decision: The consent cookie is unsigned, because editing it only changes the editor's own consent.
+    rejected:
+      - option: Sign the cookie with the app's key.
+        why: A signature guards against nobody, and a key rotation would throw away every visitor's choice.
+    revisit_if: The battery starts to trust the cookie for anything other than the visitor's own consent.
+  - id: a-choice-is-a-document-post
+    date: 2026-12-21
+    status: accepted
+    decision: The banner and the settings page post plain forms answered 303, and the page that follows carries the granted scripts' tags.
+    rejected:
+      - option: Post through the runtime RPC, swap the banner in place and load scripts from a grant marker.
+        why: The RPC queue drops a Reject clicked behind a pending Accept when the visitor navigates, a client navigation kept stale settings, and scripts registered as runtime behaviours are shared by every app in the process.
+    upholds: [script-only-when-granted, scripts-belong-to-one-battery, reject-beats-a-pending-accept]
+  - id: simultaneous-tabs-last-answer-counts
+    date: 2026-12-21
+    status: accepted
+    decision: When two tabs submit choices whose requests overlap, the answer the browser receives last is the choice.
+    rejected:
+      - option: Keep each visitor's choices on the server and compare there.
+        why: It needs a store and a visitor ID to close a gap one round trip long, and the ID would itself be tracking.
+  - id: the-banner-takes-any-save
+    date: 2026-12-21
+    status: accepted
+    decision: The stale check covers the settings form only; a save from a banner left open in another tab is kept.
+    rejected:
+      - option: Post from in the banner too and refuse its save after a choice made elsewhere.
+        why: The banner's boxes start off, so a ticked one is the visitor's own and pressing Save is their latest choice, as pressing Accept all is; refusing it would drop that choice.
+    upholds: [stale-settings-never-save]
+  - id: null-origin-without-fetch-metadata-passes
+    date: 2026-12-21
+    status: accepted
+    decision: A post with Origin null and no Sec-Fetch-Site is let through; an app that needs those refused adds middleware.CSRF.
+    rejected:
+      - option: Refuse it with handler.IsCrossSiteRequestStrict.
+        why: Under the default no-referrer policy an older browser sends exactly that for the site's own banner, so its visitors could never answer.
+  - id: withdrawal-on-the-next-document
+    date: 2026-12-21
+    status: accepted
+    decision: Withdrawing consent takes effect on the next document; the settings page posts a plain form whose 303 loads one.
+    rejected:
+      - option: Unload a granted script in place.
+        why: A script that ran cannot be unloaded from a document.

@@ -41,6 +41,13 @@ var (
 
 	BannerDismiss = i18n.Define("ui.banner.dismiss", "Dismiss")
 
+	ConsentReject = i18n.Define("ui.consent.reject", "Reject all")
+	ConsentAccept = i18n.Define("ui.consent.accept", "Accept all")
+	ConsentChoose = i18n.Define("ui.consent.choose", "Choose cookies")
+	ConsentSave   = i18n.Define("ui.consent.save", "Save choices")
+	ConsentOK     = i18n.Define("ui.consent.ok", "OK")
+	ConsentPolicy = i18n.Define("ui.consent.policy", "Cookie policy")
+
 	TableSortAsc   = i18n.Define("ui.table.sortAscending", "Sort ascending")
 	TableSortDesc  = i18n.Define("ui.table.sortDescending", "Sort descending")
 	TableNoSort    = i18n.Define("ui.table.noSort", "Remove sort")
