@@ -1206,7 +1206,7 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 		chromedp.WaitReady("body"),
 		chromedptest.EvalInto(`(() => {
 			const header = document.querySelector('[data-cui-scope="docsite-header"]');
-			const docs = header.querySelector('a[href="/philosophy"]');
+			const docs = header.querySelector('a[href="/docs/"]');
 			return {
 				docs: !!docs?.checkVisibility() && docs.textContent.trim() === 'Docs',
 				menu: !!header.querySelector('nav, details'),

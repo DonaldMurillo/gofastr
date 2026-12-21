@@ -155,7 +155,7 @@ func siteFooterColumns() []sitefooter.Column {
 			{Label: "Get started", Href: "/get-started"},
 			{Label: "Why GoFastr?", Href: "/philosophy"},
 			{Label: "All docs", Href: "/docs/"},
-			{Label: "Journal", Href: "https://github.com/DonaldMurillo/gofastr/commits/main", External: true},
+			{Label: "FAQ", Href: "/faq"},
 		}},
 		{Title: "Use", Links: []sitefooter.Link{
 			{Label: "Components", Href: "/components/"},
@@ -165,15 +165,18 @@ func siteFooterColumns() []sitefooter.Column {
 			{Label: "Kiln (experimental)", Href: "/kiln"},
 			{Label: "CLI", Href: "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/cmd/gofastr", External: true},
 		}},
-		{Title: "Make", Links: []sitefooter.Link{
-			{Label: "Contribute", Href: "https://github.com/DonaldMurillo/gofastr/blob/main/CONTRIBUTING.md", External: true},
-			{Label: "RFCs", Href: "https://github.com/DonaldMurillo/gofastr/tree/main/docs", External: true},
-			{Label: "Releases", Href: "https://github.com/DonaldMurillo/gofastr/releases", External: true},
+		{Title: "Project", Links: []sitefooter.Link{
+			{Label: "Changelog", Href: "/changelog"},
+			{Label: "Roadmap", Href: "/roadmap"},
+			{Label: "Security", Href: "/security"},
+			{Label: "License", Href: "/license"},
+			{Label: "Contribute", Href: "/contributing"},
 		}},
 		{Title: "Elsewhere", Links: []sitefooter.Link{
 			{Label: "GitHub", Href: "https://github.com/DonaldMurillo/gofastr", External: true},
 			{Label: "pkg.go.dev", Href: "https://pkg.go.dev/github.com/DonaldMurillo/gofastr", External: true},
 			{Label: "Discussions", Href: "https://github.com/DonaldMurillo/gofastr/discussions", External: true},
+			{Label: "GoFastr FM", Href: "https://media.gofastr.dev/", External: true},
 		}},
 	}
 }

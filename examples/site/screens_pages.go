@@ -355,7 +355,7 @@ func (s *ExamplesScreen) ScreenDescription(ctx context.Context) string {
 func (s *ExamplesScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
 func (s *ExamplesScreen) Render() render.HTML {
-	return pageBody(exHero(), exRows())
+	return pageBody(exHero(), exRows(), builtWithBody)
 }
 
 func exHero() render.HTML {
@@ -484,7 +484,7 @@ func exRow(num, path, title, tag, loc, desc string, points []string, cmd string,
 		Tag: tag, LoC: loc, Desc: desc,
 		Points:  pointLis,
 		Command: cmd,
-		Source:  "https://github.com/DonaldMurillo/gofastr/tree/main/" + path,
+		Source:  repoTreeURL + path,
 	})
 	return exRowShell(num, slug, path, title, body, code)
 }
