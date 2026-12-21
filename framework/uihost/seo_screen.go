@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/seo"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	xhtml "golang.org/x/net/html"
 )
 
@@ -153,6 +154,51 @@ func metaContent(tag string) string {
 	return ""
 }
 
+// ogTitleFallback returns an og:title naming the page, the same text as its
+// <title>, when the host uses Open Graph and neither the page nor the host's
+// WithHeadHTML sets og:title; the site-wide OG title then stays out. An
+// untitled page, or a head with no og: tag, gets none.
+func (ds *UIHost) ogTitleFallback(ctx context.Context, pagePath string, comp component.Component, pageHead, hostHead string) string {
+	if ds.App == nil || pagePath == "" || routeMetaOff(ctx) || socialKeys(pageHead)["og:title"] || socialKeys(hostHead)["og:title"] {
+		return ""
+	}
+	if !hasOGKey(socialKeys(pageHead + "\n" + hostHead + "\n" + strings.Join(ds.socialTags, "\n"))) {
+		return ""
+	}
+	title := ds.pageTitle(ctx, pagePath, comp)
+	if title == "" {
+		return ""
+	}
+	return fmt.Sprintf(`<meta property="og:title" content="%s">`, stdhtml.EscapeString(suffixTitle(title, textsafe.StripInvisible(ds.App.Name))))
+}
+
+// pageTitle is the page's own title without the app-name suffix: its
+// component's ScreenTitle, else the registered screen title unless the
+// request rendered an alternative.
+func (ds *UIHost) pageTitle(ctx context.Context, pagePath string, comp component.Component) string {
+	if t, ok := comp.(app.ScreenTitler); ok {
+		if title := textsafe.StripInvisible(app.SafeScreenTitle(ctx, t)); title != "" {
+			return title
+		}
+	}
+	if alt, _ := ctx.Value(renderAltKey{}).(bool); alt {
+		return ""
+	}
+	if scr, _, ok := ds.App.Router.Resolve(pagePath); ok {
+		return textsafe.StripInvisible(scr.Title)
+	}
+	return ""
+}
+
+func hasOGKey(keys map[string]bool) bool {
+	for k := range keys {
+		if strings.HasPrefix(k, "og:") {
+			return true
+		}
+	}
+	return false
+}
+
 // ogDescriptionFallback returns an og:description copying the page's meta
 // description when the head carries og: tags but no og:description: link
 // unfurlers such as Discord read only og:description once a page has og:
@@ -164,14 +210,7 @@ func ogDescriptionFallback(parts []string, hostHead string) string {
 	if keys["og:description"] {
 		return ""
 	}
-	hasOG := false
-	for k := range keys {
-		if strings.HasPrefix(k, "og:") {
-			hasOG = true
-			break
-		}
-	}
-	if !hasOG {
+	if !hasOGKey(keys) {
 		return ""
 	}
 	_, tag := scanDescriptions(head, 0)

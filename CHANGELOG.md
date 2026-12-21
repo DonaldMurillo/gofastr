@@ -70,10 +70,12 @@ few lines, and link the PR or the docs page for the rest.
   'allow-duplicates'`, and that response varies on User-Agent. Browsers
   keep the named list. See
   [Security](framework/docs/content/security.md#trusted-types).
-- **Shared links unfurl with their description.** A page with any `og:`
-  tag but no `og:description` now gets one copied from its meta
-  description. Discord showed only the title before. See
-  [SEO](framework/docs/content/seo.md).
+- **Shared links unfurl with the page's own title and description.** A
+  page with any `og:` tag now gets an `og:title` holding its `<title>` and,
+  when it sets none, an `og:description` copied from its meta description.
+  `WithOpenGraph` values stay the defaults for pages that have neither.
+  Before, every link showed the site-wide title, and Discord showed no
+  text. See [SEO](framework/docs/content/seo.md).
 - **The section menu sheet's title bar holds still.** A `BottomSheet`
   slot root marked `.cui-slot-scroll` becomes the sheet's scroller.
   `SectionMenuDrawer` uses it, so its title, close button and filter no

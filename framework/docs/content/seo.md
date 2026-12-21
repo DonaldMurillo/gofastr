@@ -15,7 +15,7 @@ host := uihost.New(site,
 )
 ```
 
-When a page carries any `og:` tag but no `og:description`, the host copies the page's `<meta name="description">` (its own, or the `WithDescription` default) into `og:description`. Discord and Slack read only `og:description` once a page has Open Graph tags, so without it a shared link unfurls with a title and no text. A host with no `og:` tags gets none added. Size the `og:image` at 1200×630, the ratio link previews crop to.
+`WithOpenGraph` and `WithTwitterCard` set defaults for every page, and each page fills in its own. When a page carries any `og:` tag but sets no `og:title`, its `og:title` is its `<title>` ("Security — Freightline"), so a shared link names the page it points at; the `OG.Title` default is left for untitled pages. An `og:title` from `ScreenSEO` or `WithHeadHTML` wins. Likewise, when a page carries any `og:` tag but no `og:description`, the host copies the page's `<meta name="description">` (its own, or the `WithDescription` default) into `og:description`. Discord and Slack read only `og:description` once a page has Open Graph tags, so without it a shared link unfurls with a title and no text. A host with no `og:` tags gets none added. Size the `og:image` at 1200×630, the ratio link previews crop to.
 
 Other options: `WithRobotsMeta("noindex")` (staging), `WithFavicon`, `WithThemeColor`, `WithPreconnect`, `WithFontPreload` (see [Theming](theming.md#self-hosting-web-fonts)).
 
