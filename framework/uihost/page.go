@@ -53,21 +53,26 @@ func scrubCtl(s string) string {
 }
 
 func scrubTitleInvisibles(page string) string {
+	before, inner, after, ok := cutTitle(page)
+	if !ok || !textsafe.ContainsInvisible(inner) {
+		return page
+	}
+	return before + textsafe.StripInvisible(inner) + after
+}
+
+// cutTitle splits page around the escaped text of its first <title>.
+func cutTitle(page string) (before, inner, after string, ok bool) {
 	const openTag = "<title>"
 	start := strings.Index(page, openTag)
 	if start < 0 {
-		return page
+		return page, "", "", false
 	}
-	rest := page[start+len(openTag):]
-	end := strings.Index(rest, "</title>")
+	start += len(openTag)
+	end := strings.Index(page[start:], "</title>")
 	if end < 0 {
-		return page
+		return page, "", "", false
 	}
-	inner := rest[:end]
-	if !textsafe.ContainsInvisible(inner) {
-		return page
-	}
-	return page[:start+len(openTag)] + textsafe.StripInvisible(inner) + rest[end:]
+	return page[:start], page[start : start+end], page[start+end:], true
 }
 
 // suffixTitle appends " — <app name>" unless the title already ends
@@ -128,7 +133,7 @@ func (ds *UIHost) dispatchPage(w http.ResponseWriter, r *http.Request) {
 	if answerPageDecision(w, r, res) {
 		return
 	}
-	ds.finishPageDocument(w, r, withOutcome(ctx, res), res.HTML, path, res.Component, pageStatus(res, recorded()))
+	ds.finishPageDocument(w, r, ds.withOutcome(ctx, res), res.HTML, path, res.Component, pageStatus(res, recorded()))
 }
 
 // redirectRegistered answers a path registered as a redirect with the 308 to
@@ -199,14 +204,31 @@ func routeMetaOff(ctx context.Context) bool {
 	return nf
 }
 
-func withOutcome(ctx context.Context, res app.RenderResult) context.Context {
+// withOutcome carries what the render decided to the head: its resolvers,
+// and whether the route's own meta applies.
+func (ds *UIHost) withOutcome(ctx context.Context, res app.RenderResult) context.Context {
 	if res.NotFoundOutlet {
 		ctx = withoutRouteMeta(ctx)
 	}
-	return withRenderAlt(ctx, res)
+	return withRenderAlt(res.WithResolvers(ctx), res)
+}
+
+type pageTitleKey struct{}
+
+// withPageTitle records the text of the document's <title>, for the
+// head's og:title.
+func withPageTitle(ctx context.Context, title string) context.Context {
+	return context.WithValue(ctx, pageTitleKey{}, title)
 }
 
 type staticExportKey struct{}
+
+// IsStaticExport reports whether ctx belongs to a static export render
+// (RenderStaticPage or RenderStaticNotFoundPage), where no server answers
+// a form post or an RPC.
+func IsStaticExport(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(staticExportKey{}) != nil
+}
 
 func withRenderAlt(ctx context.Context, res app.RenderResult) context.Context {
 	if res.Kind != app.DecisionRenderAlt {
@@ -459,21 +481,23 @@ func (ds *UIHost) injectChrome(ctx context.Context, page, pagePath, sessionID, p
 
 // screenHeadHTML is the head a client navigation swaps: the page's own
 // tags plus the site description and site social tags it does not set.
+// The site's social tags are WithHeadHTML's, then the typed options'.
 func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp component.Component) string {
 	head, own := scanDescriptions(ds.screenOwnHead(ctx, pagePath, comp), 1)
 	var parts []string
-	if site := ds.siteDescriptionTag(); own == "" && site != "" {
-		parts = append(parts, site)
+	if desc := ds.siteDescriptionTag(); own == "" && desc != "" {
+		parts = append(parts, desc)
 	}
-	hostHead, _ := scanDescriptions(stripInlineScripts(ds.headHTML), 0)
-	if tag := ds.ogTitleFallback(ctx, pagePath, comp, head, hostHead); tag != "" {
+	_, site := ds.hostHead()
+	site = append(site, siteTagsNotOverridden(ds.socialTags, strings.Join(site, "\n"))...)
+	if tag := ds.ogTitleFallback(ctx, head, site); tag != "" {
 		head = strings.TrimPrefix(head+"\n"+tag, "\n")
 	}
 	if head != "" {
 		parts = append(parts, head)
 	}
-	parts = append(parts, siteTagsNotOverridden(ds.socialTags, head)...)
-	if tag := ogDescriptionFallback(parts, hostHead); tag != "" {
+	parts = append(parts, siteTagsNotOverridden(site, head)...)
+	if tag := ogDescriptionFallback(parts); tag != "" {
 		parts = append(parts, tag)
 	}
 	return strings.Join(parts, "\n")
@@ -488,7 +512,31 @@ func (ds *UIHost) screenOwnHead(ctx context.Context, pagePath string, comp compo
 		return ""
 	}
 	resolved := ds.localizeSEO(ctx, pagePath, resolveScreenSEOFor(ctx, screen, comp))
+	parts := seoTags(resolved)
+	if own := ownHeadHTML(screenSource(screen, comp), parts, resolved.Description != ""); own != "" {
+		parts = append(parts, own)
+	}
+	return strings.Join(parts, "\n")
+}
 
+// ownHeadHTML is the HeadHTML of a screen, scrubbed, without the social
+// tags its typed ones already set, nor a second description.
+func ownHeadHTML(src component.Component, typed []string, described bool) string {
+	s, ok := src.(SEOScreen)
+	if !ok {
+		return ""
+	}
+	h := stripInlineScripts(s.HeadHTML())
+	if described {
+		h, _ = scanDescriptions(h, 0)
+	}
+	rest, social := splitSocialTags(h)
+	social = siteTagsNotOverridden(social, strings.Join(typed, "\n"))
+	return strings.TrimSpace(rest + "\n" + strings.Join(social, "\n"))
+}
+
+// seoTags renders the head tags of a page's typed SEO values.
+func seoTags(resolved SEO) []string {
 	var parts []string
 	if resolved.Description != "" {
 		parts = append(parts, fmt.Sprintf(
@@ -527,20 +575,7 @@ func (ds *UIHost) screenOwnHead(ctx context.Context, pagePath string, comp compo
 	if len(resolved.Schema) > 0 {
 		parts = append(parts, string(seo.Render(resolved.Schema...)))
 	}
-	src := component.Component(screen.Component)
-	if comp != nil {
-		src = comp
-	}
-	if seoScreen, ok := src.(SEOScreen); ok {
-		if h := seoScreen.HeadHTML(); h != "" {
-			h = stripInlineScripts(h)
-			if resolved.Description != "" {
-				h, _ = scanDescriptions(h, 0)
-			}
-			parts = append(parts, h)
-		}
-	}
-	return strings.Join(parts, "\n")
+	return parts
 }
 
 func (ds *UIHost) injectChromeMode(ctx context.Context, page, pagePath, sessionID, presenceTopic string, bundle bool) string {
@@ -615,6 +650,9 @@ func (ds *UIHost) injectChromeDoc(ctx context.Context, page, pagePath, sessionID
 func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, inline *inlineHead, status int) chromeParts {
 	ds.markServingBegun()
 	page = ds.injectPageLoading(page)
+	if _, title, _, ok := cutTitle(page); ok {
+		ctx = withPageTitle(ctx, stdhtml.UnescapeString(title))
+	}
 	headMeta := borrowBuilder()
 	headAfterComp := borrowBuilder()
 	headTail := borrowBuilder()
@@ -672,7 +710,7 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 	if screenHead != "" {
 		headParts = append(headParts, markScreenHead(screenHead))
 	}
-	if host, _ := scanDescriptions(stripInlineScripts(ds.headHTML), 0); host != "" {
+	if host, _ := ds.hostHead(); host != "" {
 		headParts = append(headParts, host)
 	}
 	if ds.pwaConfig != nil {
@@ -740,7 +778,7 @@ func (ds *UIHost) writeChromeDataAndPreloads(ctx context.Context, headTail *stri
 		writeLineIf(headTail, runtimeModuleManifestScript())
 	}
 	skip := ""
-	if ctx.Value(staticExportKey{}) != nil {
+	if IsStaticExport(ctx) {
 		skip = "rpc"
 	}
 	confirmTpl := ""

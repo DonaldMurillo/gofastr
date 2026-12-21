@@ -2,7 +2,12 @@ package uihost
 
 import (
 	"context"
+	stdhtml "html"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -575,52 +580,277 @@ func (ownOGTitleComp) ScreenSEO(context.Context) SEO    { return SEO{OG: &OG{Tit
 
 type ownOGTitleComp struct{ titledComp }
 
-// A shared link names the page it points at: og:title follows the page's
-// title, the site-wide OG title stays the default for an untitled page, and
-// a page's own og:title wins.
+// resolvedComp titles and describes itself from a route resolver.
+type resolvedComp struct {
+	component.ContextOnly
+	order *app.Key[string]
+}
+
+func (c *resolvedComp) RenderCtx(context.Context) render.HTML { return render.Raw("<p>page</p>") }
+func (c *resolvedComp) ScreenTitle(ctx context.Context) string {
+	name, _ := c.order.Get(ctx)
+	return name
+}
+func (c *resolvedComp) ScreenDescription(ctx context.Context) string {
+	name, err := c.order.Get(ctx)
+	if err != nil {
+		return "unresolved"
+	}
+	return "About " + name
+}
+
+func ogTitlesOf(t *testing.T, ds *UIHost, path string, partial bool) []string {
+	t.Helper()
+	r := httptest.NewRequest("GET", path, nil)
+	if partial {
+		r.Header.Set("X-Gofastr-Navigate", "1")
+	}
+	w := httptest.NewRecorder()
+	ds.ServeHTTP(w, r)
+	return ogTitlesIn(w.Body.String())
+}
+
+// ogTitlesIn reads the og:title tags of a document, or of the head a
+// partial carries escaped in an attribute.
+func ogTitlesIn(body string) []string {
+	if !strings.Contains(body, `property="og:title"`) {
+		body = stdhtml.UnescapeString(body)
+	}
+	var got []string
+	for _, m := range regexp.MustCompile(`property="og:title" content="([^"]*)"`).FindAllStringSubmatch(body, -1) {
+		got = append(got, stdhtml.UnescapeString(m[1]))
+	}
+	return got
+}
+
+// A shared link names the page it points at: the page's own og:title wins,
+// then its title, then the site-wide value, whether that came from
+// WithOpenGraph or WithHeadHTML. Every page carries one, on a full load
+// and on a client navigation.
 func TestOGTitleFollowsThePage(t *testing.T) {
 	a := app.NewApp("Site")
-	page, bare, own := titledComp{title: "Security"}, titledComp{}, ownOGTitleComp{titledComp{title: "Security"}}
-	a.Register("/page", page, nil)
-	a.Register("/bare", bare, nil)
-	a.Register("/own", own, nil)
-	ds := New(a, WithOpenGraph(OG{Title: "Site", Type: "website"}))
-	for _, tc := range []struct {
-		path string
-		comp component.Component
-		want string
-	}{
-		{"/page", page, "Security — Site"},
-		{"/bare", bare, "Site"},
-		{"/own", own, "Own title"},
-	} {
-		head := withoutPageMetadataMarkers(ds.screenHeadHTML(context.Background(), tc.path, tc.comp))
-		if n := strings.Count(head, `property="og:title"`); n != 1 {
-			t.Errorf("%s: %d og:title tags, want 1:\n%s", tc.path, n, head)
-		}
-		if want := `<meta property="og:title" content="` + tc.want + `">`; !strings.Contains(head, want) {
-			t.Errorf("%s: head lacks %s:\n%s", tc.path, want, head)
-		}
-	}
-
-	w := httptest.NewRecorder()
-	ds.ServeHTTP(w, httptest.NewRequest("GET", "/page", nil))
-	if body := w.Body.String(); strings.Count(body, `property="og:title"`) != 1 || !strings.Contains(body, `property="og:title" content="Security — Site"`) {
-		t.Error("full page /page does not carry exactly one og:title naming the page")
-	}
-
-	for _, tc := range []struct {
+	a.Register("/page", titledComp{title: "Security"}, nil)
+	a.Register("/bare", titledComp{}, nil)
+	a.Register("/own", ownOGTitleComp{titledComp{title: "Security"}}, nil)
+	a.RegisterScreen(resolvedScreen(new(int)), nil)
+	typed := WithOpenGraph(OG{Title: "Typed", Type: "website"})
+	raw := WithHeadHTML(`<meta property="og:title" content="Raw"><meta name="x" content="kept">`)
+	for _, host := range []struct {
 		name string
 		opts []Option
-		want int
+		site string
 	}{
-		{"no Open Graph", nil, 0},
-		{"head og:title", []Option{WithHeadHTML(`<meta property="og:title" content="Host">`)}, 1},
+		{"typed", []Option{typed}, "Typed"},
+		{"raw", []Option{raw}, "Raw"},
+		{"both", []Option{typed, raw}, "Raw"},
 	} {
-		w := httptest.NewRecorder()
-		New(a, tc.opts...).ServeHTTP(w, httptest.NewRequest("GET", "/page", nil))
-		if n := strings.Count(w.Body.String(), `property="og:title"`); n != tc.want {
-			t.Errorf("%s: %d og:title tags, want %d", tc.name, n, tc.want)
+		ds := New(a, host.opts...)
+		for path, want := range map[string]string{
+			"/page": "Security — Site", "/bare": host.site, "/own": "Own title", "/order": "Order 42 — Site",
+		} {
+			for _, partial := range []bool{false, true} {
+				if got := ogTitlesOf(t, ds, path, partial); len(got) != 1 || got[0] != want {
+					t.Errorf("%s host, %s, partial %v: og:title = %q, want only %q", host.name, path, partial, got, want)
+				}
+			}
 		}
 	}
+	if got := ogTitlesOf(t, New(a), "/page", false); len(got) != 0 {
+		t.Errorf("a host with no Open Graph got og:title %q", got)
+	}
+}
+
+type brokenComp struct{ component.ContextOnly }
+
+func (brokenComp) RenderCtx(context.Context) render.HTML { panic("broken") }
+
+type doubleOGComp struct{ ownOGTitleComp }
+
+func (doubleOGComp) HeadHTML() string {
+	return `<meta property="og:title" content="Raw own"><meta property="og:type" content="article">`
+}
+
+// An error page shares under its own <title> too, on every way it is
+// served, and a page that names its og:title twice sends the typed one.
+func TestRecoveryPagesShareTheirOwnTitle(t *testing.T) {
+	for _, name := range []string{"Site", ""} {
+		a := app.NewApp(name)
+		a.SetDefaultLayout(app.NewLayout("root", app.LayoutSpec{}, func(_ context.Context, l *app.LayoutTree) render.HTML { return l.Primary() }))
+		a.Register("/", titledComp{title: "Home"}, nil)
+		a.Register("/broken", brokenComp{}, nil)
+		a.Register("/twice", doubleOGComp{ownOGTitleComp{titledComp{title: "Twice"}}}, nil)
+		ds := New(a, WithOpenGraph(OG{Title: "Typed", Type: "website"}))
+		gone := func(w http.ResponseWriter, r *http.Request) {
+			ds.RenderScreen(w, r, titledComp{title: "Order gone & closed"}, ScreenResponse{Status: http.StatusGone})
+		}
+		ok := func(w http.ResponseWriter, r *http.Request) {
+			ds.RenderScreen(w, r, titledComp{title: "Orders"}, ScreenResponse{})
+		}
+		for _, tc := range []struct {
+			what, path string
+			status     int
+			serve      http.HandlerFunc
+		}{
+			{"missing", "/missing", http.StatusNotFound, ds.ServeHTTP},
+			{"broken", "/broken", http.StatusInternalServerError, ds.ServeHTTP},
+			{"RenderScreen gone", "/", http.StatusGone, gone},
+			{"RenderScreen ok", "/", http.StatusOK, ok},
+		} {
+			for _, partial := range []bool{false, true} {
+				if status, title, got := shareTitles(tc.serve, tc.path, partial); status != tc.status || title == "" || !slices.Equal(got, []string{title}) {
+					t.Errorf("app %q, %s, partial %v: status %d, og:title = %q, want only %q", name, tc.what, partial, status, got, title)
+				}
+			}
+		}
+		page, _ := ds.RenderStaticNotFoundPage(context.Background(), "/404")
+		if got := ogTitlesIn(page); !slices.Equal(got, []string{titleOf(page)}) {
+			t.Errorf("app %q: exported 404 og:title = %q, want only %q", name, got, titleOf(page))
+		}
+		if got := ogTitlesOf(t, ds, "/twice", false); !slices.Equal(got, []string{"Own title"}) {
+			t.Errorf("app %q: a page naming og:title twice sent %q", name, got)
+		}
+	}
+}
+
+type rawOGArticle struct{ titledComp }
+
+func (rawOGArticle) HeadHTML() string {
+	return `<meta property="og:title" content="What shipped"><meta property="og:image" content="/a.png"><meta property="og:image" content="/b.png">`
+}
+
+// The one og:title holds at the edges: an untitled page whose site names
+// none, a head that repeats the tag, and an article whose own HeadHTML
+// beats the title derived from its headline. Repeated images stay.
+func TestOneOGTitleAtTheEdges(t *testing.T) {
+	a := app.NewApp("Site")
+	a.Register("/bare", titledComp{}, nil)
+	a.Register("/article", rawOGArticle{titledComp{title: "Release notes"}}, nil, app.AsArticle())
+	for _, tc := range []struct {
+		what, path, want string
+		opt              Option
+	}{
+		{"no site title", "/bare", "Site", WithOpenGraph(OG{Type: "website"})},
+		{"repeated site title", "/bare", "Old", WithHeadHTML(`<meta property="og:title" content="Old"><meta property="og:title" content="New">`)},
+		{"option given twice", "/bare", "New", func(ds *UIHost) {
+			WithOpenGraph(OG{Title: "Old"})(ds)
+			WithOpenGraph(OG{Title: "New"})(ds)
+		}},
+		{"article", "/article", "What shipped", WithOpenGraph(OG{Title: "Typed"})},
+	} {
+		for _, partial := range []bool{false, true} {
+			if got := ogTitlesOf(t, New(a, tc.opt), tc.path, partial); len(got) != 1 || got[0] != tc.want {
+				t.Errorf("%s, partial %v: og:title = %q, want only %q", tc.what, partial, got, tc.want)
+			}
+		}
+	}
+	w := httptest.NewRecorder()
+	New(a).ServeHTTP(w, httptest.NewRequest("GET", "/article", nil))
+	if n := strings.Count(w.Body.String(), `property="og:image"`); n != 2 {
+		t.Errorf("the article's two og:image tags became %d", n)
+	}
+}
+
+// shareTitles serves path and reads the answer's title, from <title> or
+// from the navigation's header, and its og:title tags.
+func shareTitles(serve http.HandlerFunc, path string, partial bool) (status int, title string, og []string) {
+	r := httptest.NewRequest("GET", path, nil)
+	if partial {
+		r.Header.Set("X-Gofastr-Navigate", "1")
+		r.Header.Set("X-Gofastr-From", "/")
+	}
+	w := httptest.NewRecorder()
+	serve(w, r)
+	title, _ = url.PathUnescape(w.Header().Get("X-Gofastr-Title"))
+	if !partial {
+		title = titleOf(w.Body.String())
+	}
+	return w.Code, title, ogTitlesIn(w.Body.String())
+}
+
+type overlayDescComp struct {
+	titledComp
+	origin *app.Key[string]
+}
+
+func (c *overlayDescComp) ScreenDescription(ctx context.Context) string {
+	s, _ := c.origin.Get(ctx)
+	return "From " + s
+}
+
+// A resolver the head is the first to read sees the overlay it renders in.
+func TestHeadResolverSeesTheOverlay(t *testing.T) {
+	origin := app.NewKey[string]("origin")
+	a := app.NewApp("Site")
+	screen := app.NewScreen("/orders/42", &overlayDescComp{titledComp{title: "Order"}, origin}).
+		Resolve(origin.From(func(ctx context.Context) (string, error) { return app.OverlayOriginFromContext(ctx), nil }))
+	a.RegisterScreen(screen, nil)
+	res, err := a.RenderOverlayResult(context.Background(), "/orders/42", "/orders", app.ScreenDrawer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := New(a)
+	if head := ds.screenHeadHTML(ds.withOutcome(context.Background(), res), "/orders/42", res.Component); !strings.Contains(head, "From /orders") {
+		t.Errorf("the description's resolver lost the overlay's origin: %s", head)
+	}
+}
+
+func titleOf(page string) string {
+	m := regexp.MustCompile(`<title>([^<]*)</title>`).FindStringSubmatch(page)
+	if m == nil {
+		return ""
+	}
+	return stdhtml.UnescapeString(m[1])
+}
+
+func resolvedScreen(runs *int) *app.Screen {
+	order := app.NewKey[string]("order")
+	return app.NewScreen("/order", &resolvedComp{order: order}).Resolve(order.From(func(context.Context) (string, error) {
+		*runs++
+		return "Order 42", nil
+	}))
+}
+
+// The head reads the resolvers the page already ran: a description may
+// come from one, and it runs once per request.
+func TestHeadReadsTheRoutesResolvers(t *testing.T) {
+	a, runs := app.NewApp("Site"), 0
+	a.RegisterScreen(resolvedScreen(&runs), nil)
+	ds := New(a)
+	for _, partial := range []bool{false, true} {
+		runs = 0
+		r := httptest.NewRequest("GET", "/order", nil)
+		if partial {
+			r.Header.Set("X-Gofastr-Navigate", "1")
+		}
+		w := httptest.NewRecorder()
+		ds.ServeHTTP(w, r)
+		if !strings.Contains(stdhtml.UnescapeString(w.Body.String()), `name="description" content="About Order 42"`) {
+			t.Errorf("partial %v: the description did not read the resolver", partial)
+		}
+		if runs != 1 {
+			t.Errorf("partial %v: the resolver ran %d times, want 1", partial, runs)
+		}
+	}
+}
+
+// A page's og:image replaces the site's WithHeadHTML image with its size
+// tags, and the rest of the host's head stays.
+func TestPageImageReplacesTheHostHeadsImage(t *testing.T) {
+	a := app.NewApp("Site")
+	a.Register("/page", ownImageComp{}, nil)
+	w := httptest.NewRecorder()
+	New(a, WithHeadHTML(`<meta property="og:image" content="https://x.test/site.png"><meta property="og:image:width" content="10"><meta name="x" content="kept">`)).
+		ServeHTTP(w, httptest.NewRequest("GET", "/page", nil))
+	body := w.Body.String()
+	for want, n := range map[string]int{"https://x.test/page.png": 1, "https://x.test/site.png": 0, "og:image:width": 0, `name="x" content="kept"`: 1} {
+		if got := strings.Count(body, want); got != n {
+			t.Errorf("%s appears %d times, want %d", want, got, n)
+		}
+	}
+}
+
+type ownImageComp struct{ titledComp }
+
+func (ownImageComp) ScreenSEO(context.Context) SEO {
+	return SEO{OG: &OG{Image: "https://x.test/page.png"}}
 }

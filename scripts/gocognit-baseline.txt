@@ -2610,7 +2610,6 @@
 16 framework/uihost/manifestjs.go (*UIHost).manifestFor
 34 framework/uihost/notfound_effective_title_test.go TestNotFoundEffectiveTitles
 18 framework/uihost/notfound_route_meta_test.go TestNotFoundOutcomeCarriesNoRouteMeta
-21 framework/uihost/page.go (*UIHost).screenOwnHead
 51 framework/uihost/partial_lang_test.go TestPartialScreenLanguageMatchesPage
 19 framework/uihost/partial_redirect_test.go TestPartialRedirect_RejectsUnsafeURLs
 20 framework/uihost/policy_redirect_location_test.go TestPolicyRedirectEscapesLocationOnTheWire
@@ -2624,7 +2623,6 @@
 16 framework/uihost/screen_panic_500_test.go TestErrorBoundaryScreenKeepsFallback
 20 framework/uihost/seo.go (*UIHost).RobotsTXT
 49 framework/uihost/seo.go (*UIHost).sitemapEntries
-31 framework/uihost/seo_screen.go resolveScreenSEOFor
 19 framework/uihost/seo_screen.go scanDescriptions
 19 framework/uihost/server_action_identity_security_test.go TestActionHandlerObservesCaller
 28 framework/uihost/static_cache_test.go TestStaticFSNonSeekingFile

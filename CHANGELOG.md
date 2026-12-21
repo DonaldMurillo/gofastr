@@ -73,11 +73,15 @@ few lines, and link the PR or the docs page for the rest.
   keep the named list. See
   [Security](framework/docs/content/security.md#trusted-types).
 - **Shared links unfurl with the page's own title and description.** A
-  page with any `og:` tag now gets an `og:title` holding its `<title>` and,
-  when it sets none, an `og:description` copied from its meta description.
-  `WithOpenGraph` values stay the defaults for pages that have neither.
-  Before, every link showed the site-wide title, and Discord showed no
-  text. See [SEO](framework/docs/content/seo.md).
+  page with any `og:` tag, error pages included, now gets an `og:title`
+  holding its `<title>` and, when it sets none, an `og:description` copied
+  from its meta description. `WithOpenGraph` values, and `og:` or `twitter:` tags in `WithHeadHTML`,
+  stay the defaults for pages that have neither, and a page's own tag
+  replaces them instead of joining them. Before, every link showed the
+  site-wide title, and Discord showed no text. See
+  [SEO](framework/docs/content/seo.md).
+- `ScreenDescription` and `ScreenSEO` can read a route resolver with
+  `Key.Get(ctx)`; it answered `ErrNoResolver` there before.
 - **The section menu sheet's title bar holds still.** A `BottomSheet`
   slot root marked `.cui-slot-scroll` becomes the sheet's scroller.
   `SectionMenuDrawer` uses it, so its title, close button and filter no
