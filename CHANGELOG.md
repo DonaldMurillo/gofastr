@@ -63,6 +63,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Telemetry pages no longer leave out a whole day when they are read in the
+  moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own
   Trusted Types policy, which the default CSP's named list refused, so
   it showed no card. A request whose User-Agent names
