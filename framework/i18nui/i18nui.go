@@ -134,13 +134,6 @@ var (
 	CommandPaletteNavigate    = i18n.Define("ui.commandPalette.navigate", "Navigate")
 	CommandPaletteSelect      = i18n.Define("ui.commandPalette.select", "Select")
 	CommandPaletteClose       = i18n.Define("ui.commandPalette.close", "Close")
-	CommandPaletteAssistHint  = i18n.Define("ui.commandPalette.assistHint", "Not sure where it is? Describe it in plain words.")
-	CommandPaletteAsk         = i18n.Define("ui.commandPalette.ask", "Ask")
-	CommandPaletteAsking      = i18n.Define("ui.commandPalette.asking", "Finding the page…")
-	CommandPaletteAssistLoad  = i18n.Define("ui.commandPalette.assistLoading", "Loading the assistant · {{pct}}%")
-	CommandPaletteAssistNone  = i18n.Define("ui.commandPalette.assistNone", "No page matches “{{q}}”. Try other words.")
-	CommandPaletteAssistError = i18n.Define("ui.commandPalette.assistError", "The assistant could not answer. Try again.")
-	CommandPaletteAssistEmpty = i18n.Define("ui.commandPalette.assistEmpty", "No matching command. Press Enter to ask the assistant.")
 
 	DiffOld = i18n.Define("ui.diff.old", "Old")
 	DiffNew = i18n.Define("ui.diff.new", "New")
