@@ -42,6 +42,8 @@ self.onmessage = async ({ data: { id, fn, payload } }) => {
   }
   if (p.includes('boom')) { self.postMessage({ id, ok: false, error: 'model crashed' }); return; }
   if (p.includes('evil')) { reply({ function_calls: [{ name: 'open_page', arguments: { page: '/admin/secret' } }] }); return; }
+  if (p.includes('sigma')) { reply({ function_calls: [{ name: 'open_page', arguments: { page: 'ος' } }] }); return; }
+  if (p.includes('array')) { reply({ function_calls: [{ name: 'open_page', arguments: { page: ['Command 007 — jump to the thing'] } }] }); return; }
   if (p.includes('colour')) {
     reply({ parsed: { function_calls: [{ name: 'open_page', arguments: JSON.stringify({ page: 'command 007 — JUMP to the thing' }) }] } });
     return;
@@ -51,10 +53,16 @@ self.onmessage = async ({ data: { id, fn, payload } }) => {
 
 type assistantScreen struct{}
 
+// The page carries a leave-guarded form, so a test can make it dirty
+// and check that the assistant and a picked row ask before leaving.
 func (assistantScreen) Render() render.HTML {
-	return html.Main(html.MainConfig{}, render.Tag("button", map[string]string{
-		"id": "open", "type": "button", "data-cui-open": "command-palette",
-	}, render.Text("Open palette")))
+	return html.Main(html.MainConfig{},
+		render.Tag("button", map[string]string{
+			"id": "open", "type": "button", "data-cui-open": "command-palette",
+		}, render.Text("Open palette")),
+		render.Tag("form", map[string]string{"data-hui-leave-guard": ""},
+			render.Tag("input", map[string]string{"id": "draft", "name": "draft", "aria-label": "Draft"})),
+	)
 }
 
 func assistantPaletteServer(t *testing.T) string {
@@ -67,6 +75,11 @@ func assistantPaletteServer(t *testing.T) string {
 			Href:  fmt.Sprintf("/cmd/%03d", i+1),
 		}
 	}
+	// Go lowercases ΟΣ to οσ and JavaScript to ος, so these two labels
+	// stay apart on the server and collide in a case-blind JS lookup.
+	commands = append(commands,
+		ui.PaletteCommand{Label: "ΟΣ", Href: "/greek/1"},
+		ui.PaletteCommand{Label: "ος", Href: "/greek/2"})
 	_, pal := ui.CommandPalette(ui.CommandPaletteConfig{
 		Commands:     commands,
 		FallbackHref: "/cmds",
@@ -208,6 +221,58 @@ func TestPaletteAssistantRoutesPlainWords(t *testing.T) {
 			poll(`window.__nav.join() === '/cmd/007,/cmd/003'`),
 		}},
 	}
+	// A dirty leave-guarded form. framework/ui registers the kit's confirm
+	// dialog, so the guard asks there; the test answers it.
+	dirty := chromedp.Evaluate[chromedp.Void](`(() => { const d = document.getElementById('draft'); d.value = 'unsaved'; d.dispatchEvent(new Event('input', {bubbles: true})); })()`)
+	asked := `(() => { const d = document.querySelector('[data-cui-confirm-part="cancel"]')?.closest('dialog'); return !!d && d.open && d.textContent.includes('unsaved changes'); })()`
+	answer := func(part string) chromedp.Action[chromedp.Void] {
+		return chromedp.Evaluate[chromedp.Void](`document.querySelector('dialog[open] [data-cui-confirm-part="` + part + `"]').click()`)
+	}
+	type step = struct {
+		name    string
+		actions []chromedp.Action[chromedp.Void]
+	}
+	steps = append(steps,
+		step{"a page that is not a string opens nothing", append(open,
+			typeWords("array of pages"),
+			enter(metaKey),
+			poll(status+` === 'No page matches “array of pages”. Try other words.'`),
+			poll(`window.__nav.join() === '/cmd/007,/cmd/003'`),
+		)},
+		step{"a dirty form is asked before the assistant leaves", []chromedp.Action[chromedp.Void]{
+			poll(`!!window.__gofastr.loadedModules['headless-leaveguard']`),
+			dirty,
+			clear,
+			typeWords("colour"),
+			enter(metaKey),
+			poll(asked),
+			answer("cancel"),
+			chromedp.Sleep(200 * time.Millisecond),
+			poll(`window.__nav.join() === '/cmd/007,/cmd/003' && !!document.querySelector('[data-cui-widget="command-palette"]')`),
+		}},
+		step{"a dirty form is asked before a picked row leaves", []chromedp.Action[chromedp.Void]{
+			clear,
+			typeWords("Command 004"),
+			poll(`!!document.getElementById('command-palette-input').getAttribute('aria-activedescendant')`),
+			enter(0),
+			poll(asked),
+			answer("cancel"),
+			chromedp.Sleep(200 * time.Millisecond),
+			poll(`window.__nav.join() === '/cmd/007,/cmd/003'`),
+			clear,
+			typeWords("Command 004"),
+			poll(`!!document.getElementById('command-palette-input').getAttribute('aria-activedescendant')`),
+			enter(0),
+			poll(asked),
+			answer("accept-danger"),
+			poll(`window.__nav.join() === '/cmd/007,/cmd/003,/cmd/004'`),
+		}},
+		step{"an exact label wins over a case-blind match", append(open,
+			typeWords("sigma"),
+			enter(metaKey),
+			poll(`window.__nav.join() === '/cmd/007,/cmd/003,/cmd/004,/greek/2'`),
+		)},
+	)
 	for _, s := range steps {
 		if err := chromedp.Do(ctx, s.actions...); err != nil {
 			var state string
