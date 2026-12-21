@@ -33,6 +33,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -249,8 +250,15 @@ func setupServer() *framework.App {
 		}
 	})
 
+	// The public station plays tracks from media.gofastr.dev, so its
+	// policy allows that source for audio and video.
+	publicRadio := siteOrigin == "https://gofastr.dev" && siteradio.ConfigFromEnv().BaseURL == ""
+	var securityHeaders middleware.SecurityHeadersConfig
+	if publicRadio {
+		securityHeaders.MediaSources = []string{siteradio.MediaSource}
+	}
 	fwApp := framework.NewUIHostApp(host,
-		framework.WithConfig(framework.AppConfig{Name: "site"}),
+		framework.WithConfig(framework.AppConfig{Name: "site", SecurityHeaders: securityHeaders}),
 		// Expose the framework's own docs + app introspection as MCP tools
 		// (the site is its own origin), and auto-mount /mcp so the agent card
 		// above advertises a live endpoint. Under `gofastr dev` /
@@ -298,7 +306,7 @@ func setupServer() *framework.App {
 		panic(err)
 	}
 
-	if siteOrigin == "https://gofastr.dev" && siteradio.ConfigFromEnv().BaseURL == "" {
+	if publicRadio {
 		siteradio.MountMedia(fwApp)
 	} else {
 		siteradio.Mount(fwApp.Router())
