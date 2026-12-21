@@ -608,9 +608,9 @@ func exampleNotificationVariants() render.HTML {
 func exampleNotificationBellLiveCount() render.HTML {
 	trigger := ui.NotificationBellTrigger(context.Background(), ui.NotificationBellConfig{
 		ID:           "guide-bell-trigger",
-		Name:         "tracker-bell",
+		Name:         "guide-bell",
 		Label:        "Inbox",
-		Href:         "/examples/tracker/inbox",
+		Href:         "/components/notificationbell",
 		UnreadCount:  3,
 		SignalUnread: "guide-bell-unread",
 	})
@@ -1545,9 +1545,9 @@ func exampleRatingDisplayVsInput() render.HTML {
 
 func guideSetupNotificationBell(r *router.Router) {
 	_, pop := ui.NotificationBell(ui.NotificationBellConfig{
-		Name:         "tracker-bell",
+		Name:         "guide-bell",
 		Label:        "Inbox",
-		Href:         "/examples/tracker/inbox",
+		Href:         "/components/notificationbell",
 		SignalUnread: "guide-bell-unread",
 		Items: []ui.NotificationItem{
 			{Title: "Deploy finished", Body: "v2.14.0 serving 100% traffic", Time: "2m ago", Unread: true},
