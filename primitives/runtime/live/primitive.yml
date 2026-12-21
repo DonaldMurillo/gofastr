@@ -90,13 +90,14 @@ invariants:
     enforced_by:
       - test: core-ui/live.TestLiveLateAnswerLandsOnlyOnItsOwnRegions
   - id: syncs-are-bounded
-    rule: A sync carries at most 256 regions, 256 records per entity and 1024 records in all, and 64 values, in a body under 60 KiB of which records take at most 45 KiB; records past a bound are left out of that sync, an entity with none in it has no key, and regions that do not fit wait for the next sync; a region that left the page is never sent; a full reconcile reads each held record once over as many syncs as the bounds take, values past 64 go in the next sync, and then the page goes idle.
+    rule: A sync carries at most 256 regions, 256 records per entity and 1024 records in all, and 64 values, in a body under 60 KiB of which records take at most 30 KiB; records past a bound are left out of that sync, an entity with none in it has no key, and regions that do not fit wait for the next sync; a region that left the page is never sent; a full reconcile reads each held record once over as many syncs as the bounds take, values past 64 go in the next sync, and then the page goes idle.
     enforced_by:
       - test: core-ui/live.TestLiveBoundsRegionsAndRecordsPerSync
       - test: core-ui/live.TestLiveFullReconcileReadsEveryRecordOnce
       - test: core-ui/live.TestLiveEveryValueFeedIsReadPast64
       - test: core-ui/live.TestLiveRecordsPerSyncAreBoundedAcrossEntities
       - test: core-ui/live.TestLiveRegionsThatLeaveAreNotSynced
+      - test: framework/docs.TestDocumentedDefaultsMatchTheCode
       - test: core-ui/live.TestLiveNewRegionAfterAFullSetLeavesSyncs
       - test: core-ui/live.TestLiveRecordBytesStayUnderTheBodyBound
   - id: refused-syncs-shrink
