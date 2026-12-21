@@ -253,3 +253,31 @@ func hasSpanLink(links []sdktrace.Link, want trace.SpanContext) bool {
 	}
 	return false
 }
+
+func TestDBQueueListJobsPreservesValidTraceParent(t *testing.T) {
+	_ = recordJobSpans(t)
+	_, db := openDBQueue(t, 1)
+	t.Cleanup(func() { db.Close() })
+	prodCtx, prodSpan := otel.Tracer("test").Start(context.Background(), "http.request")
+	if err := db.Enqueue(prodCtx, Job{Type: "valid_tp", MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	prodSpan.End()
+	if err := db.Enqueue(context.Background(), Job{Type: "bad_tp", TraceParent: "not-a-traceparent", MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := db.ListJobs(context.Background(), "all", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, j := range jobs {
+		seen[j.Type] = j.TraceParent
+	}
+	if seen["valid_tp"] == "" {
+		t.Fatal("DBQueue.ListJobs dropped valid TraceParent")
+	}
+	if seen["bad_tp"] != "" {
+		t.Fatalf("DBQueue persisted invalid caller TraceParent %q", seen["bad_tp"])
+	}
+}

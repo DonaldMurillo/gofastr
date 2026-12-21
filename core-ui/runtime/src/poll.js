@@ -234,7 +234,7 @@
       s.inFlight = true;
       if (!NS._originOK?.(src)) { s.inFlight = false; return; }
       NS.fetch(NS._lp?.(src) ?? src, {
-        headers: { 'Accept': 'text/html' },
+        headers: { 'Accept': 'text/html', 'X-Gofastr-Poll': '1' },
         credentials: 'same-origin',
         ...(urgent === true ? {} : { priority: 'low' }),
       })
@@ -285,7 +285,8 @@
           s.held = 0;
           s.lastHTML = html;
           el.innerHTML = NS._html?.(html) ?? html;
-          NS.invalidate?.(location.pathname + location.search);
+          const p = location.pathname + location.search;
+          NS.invalidate?.(NS._unlocalize?.(p) ?? p);
           if (NS.scanAndLoadCSS) NS.scanAndLoadCSS(el);
           refocus(el, was);
           // What the region holds once the modules that dress new
@@ -377,7 +378,7 @@
       if (inFlight) return;
       inFlight = true;
       if (!NS._originOK?.(cfg.statePath)) { inFlight = false; return; }
-      NS.fetch(NS._lp?.(cfg.statePath) ?? cfg.statePath, { headers: { 'X-FUI-Widget': cfg.name }, ...(urgent === true ? {} : { priority: 'low' }) })
+      NS.fetch(NS._lp?.(cfg.statePath) ?? cfg.statePath, { headers: { 'X-FUI-Widget': cfg.name, 'X-Gofastr-Poll': '1' }, ...(urgent === true ? {} : { priority: 'low' }) })
         .then((r) => {
           // HTTP errors, and a followed 3xx (another URL's state),
           // must reach .catch so back-off applies.

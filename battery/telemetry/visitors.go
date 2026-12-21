@@ -1,12 +1,15 @@
 package telemetry
 
 import (
+	"bufio"
 	"io"
 	"net"
 	"net/http"
 	"runtime/debug"
 	"strings"
 	"time"
+
+	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
@@ -66,7 +69,10 @@ func (p *Plugin) serveVisitor(next http.Handler, w http.ResponseWriter, r *http.
 	if !identifyVisitor(vt, r, getUser(), now, &ev) {
 		return
 	}
-	if failed && ev.Route != "" {
+	sc := oteltrace.SpanContextFromContext(r.Context())
+	if sc.IsValid() {
+		vt.BindTrace(sc.TraceID().String(), ev.Kind, ev.Hash1)
+	} else if failed && ev.Route != "" {
 		ev.IssueID = itel.IssueID(itel.TraceSummary{
 			Route:  ev.Route,
 			Status: sw.status,
@@ -198,41 +204,86 @@ type visitorStatusWriter struct {
 }
 
 func (w *visitorStatusWriter) WriteHeader(code int) {
-	if !w.wroteHeader {
-		w.status = code
-		w.wroteHeader = true
+	if w.wroteHeader {
+		return
+	}
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(code)
+		return
 	}
 	w.ResponseWriter.WriteHeader(code)
+	w.status = code
+	w.wroteHeader = true
 }
 
 func (w *visitorStatusWriter) Write(b []byte) (int, error) {
 	if !w.wroteHeader {
-		w.wroteHeader = true
+		w.WriteHeader(http.StatusOK)
 	}
 	return w.ResponseWriter.Write(b)
 }
 
 func (w *visitorStatusWriter) ReadFrom(src io.Reader) (int64, error) {
-	if !w.wroteHeader {
-		w.wroteHeader = true
+	var first [1]byte
+	for {
+		n, rerr := src.Read(first[:])
+		written, werr := writeProbeBytes(w, first[:n])
+		if werr != nil {
+			return written, werr
+		}
+		if rerr != nil {
+			return written, ignoreEOF(rerr)
+		}
+		if n > 0 {
+			copied, err := io.Copy(w.ResponseWriter, src)
+			return written + copied, err
+		}
 	}
-	return io.Copy(w.ResponseWriter, src)
 }
 
-func (w *visitorStatusWriter) Flush() {
-	if !w.wroteHeader {
-		w.wroteHeader = true
+func writeProbeBytes(w io.Writer, b []byte) (int64, error) {
+	if len(b) == 0 {
+		return 0, nil
 	}
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
+	n, err := w.Write(b)
+	if err != nil {
+		return int64(n), err
 	}
+	if n != len(b) {
+		return int64(n), io.ErrShortWrite
+	}
+	return int64(n), nil
 }
+
+func ignoreEOF(err error) error {
+	if err == io.EOF {
+		return nil
+	}
+	return err
+}
+
+func (w *visitorStatusWriter) Flush() { _ = w.FlushError() }
 
 func (w *visitorStatusWriter) FlushError() error {
 	if !w.wroteHeader {
+		w.status = http.StatusOK
 		w.wroteHeader = true
 	}
 	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *visitorStatusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if hj, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return hj.Hijack()
+	}
+	return nil, nil, http.ErrNotSupported
+}
+
+func (w *visitorStatusWriter) Push(target string, opts *http.PushOptions) error {
+	if pu, ok := w.ResponseWriter.(http.Pusher); ok {
+		return pu.Push(target, opts)
+	}
+	return http.ErrNotSupported
 }
 
 func (w *visitorStatusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

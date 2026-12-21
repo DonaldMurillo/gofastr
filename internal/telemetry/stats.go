@@ -209,13 +209,26 @@ func (s *Store) Stats(q StatsQuery) (Stats, error) {
 	return s.StatsWithLive(q, nil)
 }
 
+type statSnapRow struct {
+	key       statKey
+	n, failed int64
+	slow      int64
+	s2, s3    int64
+	s4, s5    int64
+	sumUS     int64
+	h         [statBuckets]int64
+	rel       string
+}
+
 // StatsWithLive counts the requests of a window from disk plus any unflushed
-// in-progress minutes held in live.
+// in-progress minutes held in live, without dropping or double-counting across
+// a concurrent flush.
 func (s *Store) StatsWithLive(q StatsQuery, live *Rollup) (Stats, error) {
 	from, steps, err := validateStatsQuery(q)
 	if err != nil {
 		return Stats{}, err
 	}
+	liveRows := snapshotLiveStats(live, from, q.To)
 	acc := &statsAcc{
 		routeFilter: q.Route,
 		from:        from,
@@ -224,12 +237,14 @@ func (s *Store) StatsWithLive(q StatsQuery, live *Rollup) (Stats, error) {
 		routes:      map[string]*statSum{},
 		jobs:        map[string]*statSum{},
 	}
+	seenDisk := map[statKey]bool{}
 	err = s.scan(KindStats, from, q.To, false, false, func(line []byte) bool {
 		at, ok := lineTime(line)
 		if !ok || at.Before(from) || !at.Before(q.To) {
 			return true
 		}
 		if route, job, n, failed, slow, s2, s3, s4, s5, sum, h, rel, ok := parseStat(line); ok {
+			seenDisk[statKey{minute: at.UTC().Unix() / 60, route: route, job: job}] = true
 			acc.fold(at, route, job, n, failed, slow, s2, s3, s4, s5, sum, &h, rel)
 		}
 		return true
@@ -237,10 +252,38 @@ func (s *Store) StatsWithLive(q StatsQuery, live *Rollup) (Stats, error) {
 	if err != nil {
 		return Stats{}, err
 	}
-	if live != nil {
-		live.Snapshot(from, q.To, acc.fold)
+	for i := range liveRows {
+		row := &liveRows[i]
+		if seenDisk[row.key] {
+			continue
+		}
+		at := time.Unix(row.key.minute*60, 0).UTC()
+		acc.fold(at, row.key.route, row.key.job, row.n, row.failed, row.slow, row.s2, row.s3, row.s4, row.s5, row.sumUS, &row.h, row.rel)
 	}
 	return acc.build(), nil
+}
+
+func snapshotLiveStats(live *Rollup, from, to time.Time) []statSnapRow {
+	if live == nil {
+		return nil
+	}
+	var rows []statSnapRow
+	live.Snapshot(from, to, func(at time.Time, route string, job bool, n, failed, slow, s2, s3, s4, s5, sumUS int64, h *[statBuckets]int64, rel string) {
+		rows = append(rows, statSnapRow{
+			key:    statKey{minute: at.UTC().Unix() / 60, route: route, job: job},
+			n:      n,
+			failed: failed,
+			slow:   slow,
+			s2:     s2,
+			s3:     s3,
+			s4:     s4,
+			s5:     s5,
+			sumUS:  sumUS,
+			h:      *h,
+			rel:    rel,
+		})
+	})
+	return rows
 }
 
 func validateStatsQuery(q StatsQuery) (from time.Time, steps int, err error) {

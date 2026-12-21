@@ -15,9 +15,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/tracing"
 )
 
-// captureTraceParent stamps job.TraceParent from ctx's active span when empty.
+// captureTraceParent validates any caller-supplied job.TraceParent (clearing
+// malformed values) and otherwise stamps it from ctx's active span.
 func captureTraceParent(ctx context.Context, job *Job) {
-	if job.TraceParent != "" || ctx == nil {
+	if job.TraceParent != "" {
+		if _, ok := producerSpanLink(job.TraceParent); !ok {
+			job.TraceParent = ""
+		}
+		return
+	}
+	if ctx == nil {
 		return
 	}
 	sc := trace.SpanContextFromContext(ctx)

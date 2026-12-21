@@ -217,17 +217,14 @@ func (s *Screens) healthVerdict(ctx context.Context, firing render.HTML, hasTraf
 		return ""
 	}
 	var pills []render.HTML
-	openCount := 0
-	if issues, _, err := store.Issues(from, time.Time{}, 20); err == nil {
-		triage := s.tel.Triage()
-		for _, is := range issues {
-			st := triage.EffectiveStatus(is.ID, is.Last, now)
-			if st == itel.IssueOpen || st == itel.IssueRegressed {
-				openCount++
-			}
-		}
-	}
-	if openCount > 0 {
+	issues, _, err := store.Issues(from, time.Time{}, itel.MaxIssues)
+	if err != nil {
+		slog.WarnContext(ctx, "telemetry: read issues for verdict", "err", err)
+		pills = append(pills, ui.StatusBadge(ui.StatusBadgeConfig{
+			Label:   i18nui.TelemetryLoadFailed.Text(ctx),
+			Variant: ui.StatusWarning,
+		}))
+	} else if openCount := countOpenIssues(issues, s.tel.Triage(), now); openCount > 0 {
 		pills = append(pills,
 			ui.StatusBadge(ui.StatusBadgeConfig{
 				Label:   i18nui.TelemetryNeedsAttention.Text(ctx) + " (" + i18n.Number(ctx, openCount) + ")",
@@ -259,6 +256,17 @@ func (s *Screens) healthVerdict(ctx context.Context, firing render.HTML, hasTraf
 	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter}, pills...)
 }
 
+func countOpenIssues(issues []itel.Issue, triage *itel.TriageStore, now time.Time) int {
+	n := 0
+	for _, is := range issues {
+		st := triage.EffectiveStatus(is.ID, is.Last, now)
+		if st == itel.IssueOpen || st == itel.IssueRegressed {
+			n++
+		}
+	}
+	return n
+}
+
 // overviewInbox renders Option A's compact Needs Attention triage preview on Overview
 // using a flush responsive DataTable inside a Card so rows align cleanly on desktop
 // and stay tight two-line rows on mobile with zero list-marker indent.
@@ -276,7 +284,7 @@ func (s *Screens) overviewInbox(ctx context.Context, store *itel.Store, from, no
 	}
 	rows := make([]ui.Row, len(open))
 	for i, is := range open {
-		rows[i] = s.inboxRow(ctx, is, now, wkey)
+		rows[i] = s.inboxRow(ctx, store, is, from, now, wkey)
 	}
 	table := ui.DataTableRows(ui.DataTableConfig{
 		Ctx:           ctx,
@@ -294,7 +302,7 @@ func (s *Screens) overviewInbox(ctx context.Context, store *itel.Store, from, no
 }
 
 func (s *Screens) openIssues(store *itel.Store, from, now time.Time, limit int) []itel.Issue {
-	issues, _, err := store.Issues(from, time.Time{}, max(limit*2, 10))
+	issues, _, err := store.Issues(from, time.Time{}, itel.MaxIssues)
 	if err != nil || len(issues) == 0 {
 		return nil
 	}
@@ -312,7 +320,7 @@ func (s *Screens) openIssues(store *itel.Store, from, now time.Time, limit int) 
 	return open
 }
 
-func (s *Screens) inboxRow(ctx context.Context, is itel.Issue, now time.Time, wkey string) ui.Row {
+func (s *Screens) inboxRow(ctx context.Context, store *itel.Store, is itel.Issue, from, now time.Time, wkey string) ui.Row {
 	what := is.Err
 	if what == "" {
 		what = i18nui.TelemetryIssueNoError.Text(ctx)
@@ -327,7 +335,7 @@ func (s *Screens) inboxRow(ctx context.Context, is itel.Issue, now time.Time, wk
 	if s.tel.Triage().EffectiveStatus(is.ID, is.Last, now) == itel.IssueRegressed {
 		badges = append(badges, ui.StatusBadge(ui.StatusBadgeConfig{Label: i18nui.TelemetryIssueRegressed.Text(ctx), Variant: ui.StatusDanger}))
 	}
-	if aff := s.tel.Visitors().IssueAffected(is.ID); aff > 0 {
+	if aff := store.IssueAffected(from, now, is.ID, s.tel.Visitors()); aff > 0 {
 		badges = append(badges, ui.StatusBadge(ui.StatusBadgeConfig{
 			Label:   i18nui.TelemetryUsersAffected.Text(ctx, map[string]any{"n": i18n.Number(ctx, aff)}),
 			Variant: ui.StatusDanger,

@@ -243,8 +243,17 @@ func (p *Plugin) openComponents(cfg itel.Config) (*initComponents, error) {
 			_ = store.Close()
 			return nil, err
 		}
+		c.WatchIssues(vt.ObserveTraceIssue)
 	}
-	triage, _ := itel.OpenTriage(cfg.Dir)
+	triage, err := itel.OpenTriage(cfg.Dir)
+	if err != nil {
+		if vt != nil {
+			_ = vt.Close()
+		}
+		_ = w.Close()
+		_ = store.Close()
+		return nil, err
+	}
 	return &initComponents{
 		writer: w, collector: c, store: store,
 		alerts: alerts, counts: counts, visitors: vt, triage: triage,
