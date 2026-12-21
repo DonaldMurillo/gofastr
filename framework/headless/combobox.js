@@ -230,9 +230,11 @@
     else input.value = committed.get(input) ?? input.defaultValue;
   });
 
-  // Outside-click closes any open combobox. Two clicks are not outside
-  // clicks on a list: one that began before the list opened, and one on
-  // a trigger of the widget holding it. A reader's click runs microtasks
+  // Outside-click closes any open combobox. Three clicks are not outside
+  // clicks on a list: one that began before the list opened (or in the
+  // same coarsened millisecond), one on a trigger of the widget holding
+  // it, and, for an inline list such as a command palette's, one
+  // anywhere in that widget. A reader's click runs microtasks
   // between listeners, so a palette reopened from cached chrome mounts,
   // focuses its input and opens its list before this listener hears the
   // same click; and the palette's shortcut clicks its trigger while the
@@ -241,7 +243,8 @@
     const opener = closest(e.target, '[data-cui-open]')?.getAttribute('data-cui-open');
     for (const input of doc.querySelectorAll(INPUT)) {
       const lb = lbOf(input);
-      if (!showing(lb) || openedAt.get(input) > e.timeStamp || opener && input.closest('[data-cui-widget]')?.getAttribute('data-cui-widget') === opener) continue;
+      const w = input.closest('[data-cui-widget]');
+      if (!showing(lb) || openedAt.get(input) >= e.timeStamp || w && (opener && w.getAttribute('data-cui-widget') === opener || input.hasAttribute('data-hui-combobox-inline') && w.contains(e.target))) continue;
       if (!input.contains(e.target) && !lb.contains(e.target) && !partOf(lb, EMPTY)?.contains(e.target)) setPanel(input, lb, 0);
     }
   });

@@ -675,7 +675,7 @@ func commandPaletteCSS(_ style.Theme) string {
   margin: 0;
   line-height: var(--leading-snug, 1.4);
 }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist[aria-busy="true"] .fui-cmd-palette__assist-text {
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist:has([aria-busy="true"]) .fui-cmd-palette__assist-text {
   color: var(--color-text, #09090B);
 }
 [data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist-ask {

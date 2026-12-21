@@ -115,12 +115,10 @@ func checkPaletteAssistant(cfg CommandPaletteConfig) {
 func paletteAssistantConfig(ctx context.Context, a *PaletteAssistant, cmds []PaletteCommand) string {
 	routes := paletteAssistantRoutes(cmds)
 	labels := make([]string, len(routes))
-	pairs := make([][2]string, len(routes))
 	var pages strings.Builder
 	pages.WriteString("The page to open, by its exact name.")
 	for i, r := range routes {
 		labels[i] = r.label
-		pairs[i] = [2]string{r.label, r.href}
 		if r.meta != "" {
 			pages.WriteString(" " + r.label + ": " + r.meta + ".")
 		}
@@ -145,7 +143,7 @@ func paletteAssistantConfig(ctx context.Context, a *PaletteAssistant, cmds []Pal
 				"required": []string{"page"},
 			},
 		},
-		"routes": pairs,
+		"routes": labels,
 		"words": map[string]string{
 			"hint":    paletteAssistantHint(ctx, a),
 			"asking":  i18nui.CommandPaletteAsking.Text(ctx),
@@ -171,6 +169,7 @@ func paletteAssistantHint(ctx context.Context, a *PaletteAssistant) string {
 // paletteAssistantView is what one request renders of an assistant.
 type paletteAssistantView struct {
 	config, hint, ask, askKey string
+	routes                    []paletteAssistantRoute
 }
 
 func newPaletteAssistantView(ctx context.Context, cfg CommandPaletteConfig) *paletteAssistantView {
@@ -195,13 +194,21 @@ func newPaletteAssistantView(ctx context.Context, cfg CommandPaletteConfig) *pal
 		hint:   paletteAssistantHint(ctx, cfg.Assistant),
 		ask:    i18nui.CommandPaletteAsk.Text(ctx),
 		askKey: shortcutGlyphs(mod) + "↵",
+		routes: paletteAssistantRoutes(cfg.Commands),
 	}
 }
 
 // render draws the assistant bar between the list and the footer: the hint,
-// which the module rewrites as the answer comes, and the Ask button.
+// which the module rewrites as the answer comes, the Ask button, and one
+// hidden link per route. The module opens a route's link href, not the
+// Href itself, so a locale prefix or a static export's base path, which
+// rewrite every link in the page, reach the assistant's pages too.
 func (v *paletteAssistantView) render(inputID string) render.HTML {
 	statusID := inputID + "-assist"
+	links := make([]render.HTML, len(v.routes))
+	for i, r := range v.routes {
+		links[i] = render.Tag("a", map[string]string{"href": r.href, "tabindex": "-1"}, render.Text(r.label))
+	}
 	bar := map[string]string{
 		"class":                             "fui-cmd-palette__assist",
 		"data-fui-palette-assistant":        inputID,
@@ -223,5 +230,6 @@ func (v *paletteAssistantView) render(inputID string) render.HTML {
 			render.Text(v.ask),
 			render.Tag("kbd", map[string]string{"class": "fui-cmd-palette__kbd", "aria-hidden": "true"}, render.Text(v.askKey)),
 		),
+		render.Tag("span", map[string]string{"hidden": "", "data-fui-palette-assistant-routes": ""}, links...),
 	)
 }

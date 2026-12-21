@@ -110,7 +110,8 @@ func enter(modifiers int64) chromedp.Action[chromedp.Void] {
 // reader does: words no row matches, then Enter, open the command the
 // model named; a page the model makes up opens nothing; a failing
 // model says so; new words void an answer still loading; Enter over
-// rows asks nothing; and Enter on a matching row still picks the row.
+// rows asks nothing; a click on the bar keeps the list; and Enter on a
+// matching row still picks the row.
 func TestPaletteAssistantRoutesPlainWords(t *testing.T) {
 	base := assistantPaletteServer(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(60*time.Second))
@@ -132,6 +133,7 @@ func TestPaletteAssistantRoutesPlainWords(t *testing.T) {
 	typeWords := func(words string) chromedp.Action[chromedp.Void] {
 		return chromedp.SendKeys(`#command-palette-input`, words)
 	}
+	listShown := `(() => { const lb = document.getElementById(document.getElementById('command-palette-input').getAttribute('aria-controls')); return !!lb && !lb.hidden && !!lb.querySelector('[role="option"]:not([hidden])'); })()`
 	clear := chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('command-palette-input'); i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); })()`)
 
 	steps := []struct {
@@ -171,7 +173,7 @@ func TestPaletteAssistantRoutesPlainWords(t *testing.T) {
 			typeWords("slow colours"),
 			enter(0),
 			poll(status + `.includes('40%')`),
-			poll(`document.querySelector('[data-fui-palette-assistant]').getAttribute('aria-busy') === 'true'`),
+			poll(`document.querySelector('[data-fui-palette-ask]').getAttribute('aria-busy') === 'true' && !document.querySelector('[data-fui-palette-assistant]').hasAttribute('aria-busy')`),
 			typeWords("!"),
 			poll(status + ` === 'Not sure where it is? Describe it in plain words.'`),
 			chromedp.Sleep(1200 * time.Millisecond),
@@ -186,7 +188,17 @@ func TestPaletteAssistantRoutesPlainWords(t *testing.T) {
 			chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('command-palette-input'); i.setAttribute('aria-activedescendant', ''); for (const o of document.querySelectorAll('[role="option"].is-active')) o.classList.remove('is-active'); })()`),
 			enter(0),
 			chromedp.Sleep(300 * time.Millisecond),
-			poll(status + ` === 'Not sure where it is? Describe it in plain words.' && !document.querySelector('[data-fui-palette-assistant]').hasAttribute('aria-busy') && window.__nav.join() === '/cmd/007'`),
+			poll(status + ` === 'Not sure where it is? Describe it in plain words.' && !document.querySelector('[data-fui-palette-ask]').hasAttribute('aria-busy') && window.__nav.join() === '/cmd/007'`),
+		}},
+		// The bar sits in the palette but outside its combobox: a click
+		// on it is not an outside click that hides the list.
+		{"a click on the bar keeps the list", []chromedp.Action[chromedp.Void]{
+			clear,
+			typeWords("Command 00"),
+			poll(listShown),
+			chromedp.Click(`.fui-cmd-palette__assist-text`),
+			chromedp.Sleep(200 * time.Millisecond),
+			poll(listShown),
 		}},
 		{"Enter on a matching row picks it", []chromedp.Action[chromedp.Void]{
 			clear,
