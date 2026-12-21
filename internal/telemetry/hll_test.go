@@ -509,3 +509,114 @@ func TestVisitorFlushFailureRetainsMinutesAndRollupBounds(t *testing.T) {
 		t.Fatalf("S5xx for statuses 599 and 600 = %d, want 1", st.Total.S5xx)
 	}
 }
+
+func TestVisitorBloomOnlyPersistsAfterWrite(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Date(2026, 6, 20, 23, 59, 10, 0, time.UTC)
+	vt, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1, h2 := vt.HashAccount("unflushed-user")
+	if !vt.Observe(VisitorEvent{At: t0, Kind: VisitorAccount, Hash1: h1, Hash2: h2}) {
+		t.Fatal("first observation should be new")
+	}
+	if err := vt.Flush(t0.Add(20*time.Second), false, func([]byte) error { return nil }); err != nil {
+		t.Fatalf("empty Flush: %v", err)
+	}
+	boom := errors.New("write failed")
+	if err := vt.Flush(t0.Add(2*time.Minute), true, func([]byte) error { return boom }); !errors.Is(err, boom) {
+		t.Fatalf("final Flush = %v, want boom", err)
+	}
+	if err := vt.Close(); err != nil {
+		t.Fatal(err)
+	}
+	vt2, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt2.Close()
+	h1b, h2b := vt2.HashAccount("unflushed-user")
+	if !vt2.Observe(VisitorEvent{At: t0.Add(5 * time.Minute), Kind: VisitorAccount, Hash1: h1b, Hash2: h2b}) {
+		t.Fatal("account whose minute never persisted was marked returning in Bloom")
+	}
+}
+
+func TestVisitorDelayedMidnightRetry(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Date(2026, 6, 20, 23, 59, 10, 0, time.UTC)
+	now := t0
+	w, err := newWriter(Config{Dir: dir}, func() time.Time { return now }, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+
+	vt, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt.Close()
+	issueID := "1234567890abcdef"
+	vt.Observe(VisitorEvent{At: t0, Kind: VisitorAccount, Hash1: uint64(3)<<54 | 1, Hash2: 31, Failed: true, IssueID: issueID})
+	vt.Observe(VisitorEvent{At: t0.Add(30 * time.Second), Kind: VisitorAccount, Hash1: uint64(9)<<54 | 2, Hash2: 92, Failed: true, IssueID: issueID})
+	boom := errors.New("write failed")
+	if err := vt.Flush(t0.Add(2*time.Minute), false, func([]byte) error { return boom }); !errors.Is(err, boom) {
+		t.Fatalf("expected failed flush, got %v", err)
+	}
+	now = time.Date(2026, 6, 21, 3, 0, 0, 0, time.UTC)
+	if err := w.FlushVisitors(vt, false); err != nil {
+		t.Fatalf("delayed FlushVisitors: %v", err)
+	}
+
+	store, err := Open(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	day1Min := time.Date(2026, 6, 20, 23, 59, 0, 0, time.UTC)
+	day2Midnight := time.Date(2026, 6, 21, 0, 0, 0, 0, time.UTC)
+	sum, _, err := store.Visitors(day1Min, day2Midnight, time.Minute, nil)
+	if err != nil || sum.Accounts != 2 || sum.NewAccounts != 2 || sum.Affected != 2 {
+		t.Fatalf("delayed retry original minute = (%+v, %v), want acct=2 new=2 aff=2", sum, err)
+	}
+	if aff, err := store.IssueAffected(day1Min, day2Midnight, issueID, nil); err != nil || aff != 2 {
+		t.Fatalf("delayed retry IssueAffected = (%d, %v), want 2", aff, err)
+	}
+}
+
+func TestCollectorPreservesFailedStepCountPastOverflowLimit(t *testing.T) {
+	var kept []Trace
+	c, err := NewCollector(Config{Dir: t.TempDir(), SampleRate: 1}, func(tr Trace) error {
+		kept = append(kept, tr)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)
+	traceID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	rootID := "1111111111111111"
+	const totalFailed = 577
+	for i := range totalFailed {
+		c.SpanEnded(SpanEnd{
+			TraceID: traceID,
+			Span:    Span{SpanID: fmt.Sprintf("%016x", i+2), ParentID: rootID, Name: "db.query", Dur: time.Millisecond, Error: true},
+			Start:   t0,
+			Error:   true,
+			Err:     "boom",
+		})
+	}
+	c.SpanEnded(SpanEnd{
+		TraceID: traceID,
+		Span:    Span{SpanID: rootID, Name: "GET /many-fail", Dur: 10 * time.Millisecond, Error: true},
+		Start:   t0,
+		Route:   "GET /many-fail",
+		Status:  500,
+		Root:    true,
+		Error:   true,
+	})
+	if len(kept) != 1 || kept[0].FailedSteps != totalFailed {
+		t.Fatalf("kept=%d FailedSteps=%d, want 1 trace with %d failed steps", len(kept), kept[0].FailedSteps, totalFailed)
+	}
+}

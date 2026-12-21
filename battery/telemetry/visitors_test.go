@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -39,6 +38,15 @@ func (s svcPrincipal) IsServiceAccount() bool { return true }
 func TestVisitorMiddlewareCountsUniqueNewAndAffectedWithoutStoringIDs(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "")
 	dir := t.TempDir()
+	// Seed a deterministic 32-byte visitor key so Alice and Bob always land in
+	// distinct HLL registers instead of randomly colliding across runs.
+	fixedKey := make([]byte, 32)
+	for i := range fixedKey {
+		fixedKey[i] = byte(i + 1)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "visitors.key"), fixedKey, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	a := start(t, telemetry.Config{Dir: dir, EnableMCP: true, SampleRate: 1, Release: "rev-deadbeef"})
 
 	// Route that sets an authenticated user downstream (the exact pattern auth middleware uses).
@@ -339,7 +347,7 @@ func TestVisitorSiblingChildErrorIsolatedByRootSpan(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	a.app.Router().Get("/poll-log", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		slog.ErrorContext(r.Context(), "poll failed", "error_code", "poll_log_timeout")
+		a.app.Logger().ErrorContext(r.Context(), "poll failed", "error_code", "poll_log_timeout")
 		close(pollChildDone)
 		<-releasePoll
 		w.WriteHeader(http.StatusOK)

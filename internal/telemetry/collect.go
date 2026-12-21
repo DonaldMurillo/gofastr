@@ -136,6 +136,7 @@ type openTrace struct {
 	overflow       []overflowErrItem
 	logErrs        []logErrItem
 	droppedParents map[string]string
+	droppedFailed  map[string]int
 	bytes          int64
 	multiRoot      bool
 	elem           *list.Element
@@ -279,6 +280,7 @@ func (c *Collector) bufferChildLocked(ot *openTrace, e SpanEnd, s Span, cost int
 	}
 	if len(ot.overflow) >= maxOverflowErrors {
 		c.recordDroppedParentLocked(ot, s.SpanID, s.ParentID)
+		c.recordDroppedFailureLocked(ot, s.ParentID)
 		return
 	}
 	var itemCost int64 = 64 + int64(len(s.SpanID)+len(s.ParentID)+len(errText)+len(stack))
@@ -303,6 +305,21 @@ func (c *Collector) recordDroppedParentLocked(ot *openTrace, spanID, parentID st
 	cost := int64(32 + len(spanID) + len(parentID))
 	ot.bytes += cost
 	c.bytes += cost
+}
+
+func (c *Collector) recordDroppedFailureLocked(ot *openTrace, parentID string) {
+	if ot.droppedFailed == nil {
+		ot.droppedFailed = map[string]int{}
+	}
+	if _, exists := ot.droppedFailed[parentID]; !exists {
+		if len(ot.droppedFailed) >= maxDroppedParents {
+			return
+		}
+		cost := int64(32 + len(parentID))
+		ot.bytes += cost
+		c.bytes += cost
+	}
+	ot.droppedFailed[parentID]++
 }
 
 func ownedSpanSet(ot *openTrace, rootID string) map[string]bool {
@@ -359,11 +376,13 @@ func (c *Collector) extractRootLocked(ot *openTrace, e SpanEnd, root Span) *extr
 	ext.spans[0], ext.starts[0] = root, e.Start
 	rest, extractedBytes := partitionOwnedSpans(ot.items, root.SpanID, owned, ext)
 	restOv, ovBytes := partitionOwnedOverflow(ot.overflow, root.SpanID, owned, ext)
+	dfCount, dfBytes := consumeOwnedDroppedFailures(ot.droppedFailed, root.SpanID, owned)
+	ext.failed += dfCount
 	dpBytes := pruneOwnedDroppedParents(ot.droppedParents, owned)
-	hasOther := ot.multiRoot || len(rest) > 0 || len(restOv) > 0 || len(ot.droppedParents) > 0
+	hasOther := ot.multiRoot || len(rest) > 0 || len(restOv) > 0 || len(ot.droppedParents) > 0 || len(ot.droppedFailed) > 0
 	restLogs, logBytes := partitionOwnedLogs(ot.logErrs, root.SpanID, owned, hasOther, ext)
-	extractedBytes += ovBytes + logBytes + dpBytes
-	if len(rest) == 0 && len(restOv) == 0 && len(restLogs) == 0 && len(ot.droppedParents) == 0 {
+	extractedBytes += ovBytes + logBytes + dpBytes + dfBytes
+	if len(rest) == 0 && len(restOv) == 0 && len(restLogs) == 0 && len(ot.droppedParents) == 0 && len(ot.droppedFailed) == 0 {
 		c.remove(ot)
 	} else {
 		ot.multiRoot = true
@@ -377,6 +396,22 @@ func (c *Collector) extractRootLocked(ot *openTrace, e SpanEnd, root Span) *extr
 		ext.stack = trimStack(e.Stack)
 	}
 	return ext
+}
+
+func consumeOwnedDroppedFailures(df map[string]int, rootID string, owned map[string]bool) (int, int64) {
+	if len(df) == 0 {
+		return 0, 0
+	}
+	var count int
+	var freed int64
+	for pid, n := range df {
+		if rootID == "" || pid == "" || owned[pid] {
+			count += n
+			freed += int64(32 + len(pid))
+			delete(df, pid)
+		}
+	}
+	return count, freed
 }
 
 func pruneOwnedDroppedParents(dp map[string]string, owned map[string]bool) int64 {

@@ -190,7 +190,7 @@ func lineChartLeftGutter(showAxis bool, lo, hi float64, formatY func(float64) st
 		return 0
 	}
 	leftGutter := 32.0
-	for _, tv := range []float64{lo, (lo + hi) / 2, hi} {
+	for _, tv := range []float64{lo, lo/2 + hi/2, hi} {
 		need := float64(utf8.RuneCountInString(formatY(tv)))*7 + 10
 		leftGutter = math.Max(leftGutter, math.Ceil(need))
 	}
@@ -277,7 +277,7 @@ func (p linePlot) yFor(v float64) float64 {
 	if p.hi <= p.lo {
 		return p.h - linePad
 	}
-	return p.topPad + (1-(v-p.lo)/(p.hi-p.lo))*p.inner()
+	return p.topPad + (1-chartFrac(v, p.lo, p.hi))*p.inner()
 }
 
 func (p linePlot) writeGrid(sb *strings.Builder) {
@@ -300,7 +300,7 @@ func (p linePlot) writeAxis(sb *strings.Builder, format func(float64) string) {
 		y float64
 	}{
 		{p.lo, p.h - linePad},
-		{(p.lo + p.hi) / 2, p.topPad + p.inner()/2},
+		{p.lo/2 + p.hi/2, p.topPad + p.inner()/2},
 		{p.hi, p.topPad},
 	}
 	for _, tk := range ticks {

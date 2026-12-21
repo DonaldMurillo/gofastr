@@ -200,3 +200,28 @@ func TestPeakSaysTheHighestBar(t *testing.T) {
 		t.Errorf("percentOf100(37.5) = %q", got)
 	}
 }
+
+func TestRequestsChartCardRendersComparisonForUnalignedWindow(t *testing.T) {
+	s := &Screens{base: "/t"}
+	ctx := context.Background()
+	now := time.Date(2026, 6, 20, 12, 5, 30, 0, time.UTC)
+	first := now.Add(-24 * time.Hour).Truncate(15 * time.Minute)
+	// Current window has 97 buckets (including partial 12:00 bucket), while the
+	// non-overlapping previous 24h window has 96 buckets.
+	d := chartSeriesData{
+		reqVals: make([]float64, 97),
+		reqBars: make([]ui.BarChartBar, 97),
+	}
+	for i := range d.reqVals {
+		d.reqVals[i] = float64(i + 1)
+		d.reqBars[i] = ui.BarChartBar{Label: fmt.Sprintf("%d", i), Value: float64(i + 1)}
+	}
+	prev := make([]itel.StatsPoint, 96)
+	for i := range prev {
+		prev[i] = itel.StatsPoint{N: int64(i + 2)}
+	}
+	out := string(s.requestsChartCard(ctx, spans[1], d, prev, nil, first, now))
+	if !strings.Contains(out, "<title>Previous</title>") || !strings.Contains(out, "fui-line-chart__line--dashed") {
+		t.Fatalf("unaligned 97 vs 96 window suppressed comparison curve:\n%s", out)
+	}
+}

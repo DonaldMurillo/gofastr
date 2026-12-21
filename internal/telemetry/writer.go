@@ -192,8 +192,8 @@ func (w *Writer) FlushVisitors(vt *VisitorTracker, all bool) error {
 		return ErrClosed
 	}
 	if w.full.Load() && !all {
-		if stale := vt.Take(w.now().Add(-time.Hour), false); len(stale) > 0 {
-			w.dropped.Add(int64(bytes.Count(stale, []byte{'\n'})))
+		if dropped := vt.Drop(w.now().Add(-time.Hour)); dropped > 0 {
+			w.dropped.Add(int64(dropped))
 		}
 		if w.remeasure(w.now()); w.full.Load() {
 			return ErrDiskFull

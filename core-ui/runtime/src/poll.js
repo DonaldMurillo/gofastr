@@ -207,7 +207,7 @@
     if (!isFinite(parsed) || parsed <= 0) return;
     const base = Math.max(MIN_MS, parsed);
     el.__fuiPollWired = true;
-    const owner = location.pathname + location.search;
+    const owner = location.pathname;
     const s = {
       base, cap: base * 5, current: base,
       timer: null, stopped: false, onVisible: null, tick: null, held: 0,
