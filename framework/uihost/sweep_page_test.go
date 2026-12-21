@@ -276,11 +276,11 @@ func TestSweepPageBundleCacheIsBounded(t *testing.T) {
 				set = append(set, n)
 			}
 		}
+		ds.bundleBlockFor(set) // first observation
 		ds.bundleBlockFor(set)
 	}
-	count := 0
-	ds.firstPaint.bundles.Range(func(any, any) bool { count++; return true })
-	if count > maxCachedBundles {
+	count := len(ds.firstPaint.blocks().full.entries)
+	if count != maxCachedBundles {
 		t.Fatalf("%d bundles cached, bound is %d", count, maxCachedBundles)
 	}
 }
