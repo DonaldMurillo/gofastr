@@ -32,6 +32,54 @@ any replica serves any request.
 
 ---
 
+## First-paint CSS caching
+
+On a full document request, the host can inline component CSS that fits the
+first-paint budget. It prepares a smaller subset when the full bundle is
+too large. By default, a host learns which stylesheet combinations recur
+and caches them on repeat use. Configure reuse per host with
+`uihost.WithFirstPaintCache`.
+For example, an application with changing traffic can limit cached CSS
+and expire entries after ten minutes without a hit.
+
+```go
+host := uihost.New(site, uihost.WithFirstPaintCache(uihost.FirstPaintCacheConfig{
+    Mode:     uihost.FirstPaintCacheAdaptive,
+    MaxBytes: 32 << 20,
+    IdleTTL:  10 * time.Minute,
+}))
+```
+
+| Mode | When the host keeps a result | Maximum full bundles / subsets |
+|---|---|---|
+| `FirstPaintCacheAdaptive` (default) | Repeated use. Cold entries age out and new recurring combinations can replace the least recently used ones. | 256 / 256 |
+| `FirstPaintCacheFixed` | First use, while there is room. Later misses build on demand. | 256 / 256 |
+| `FirstPaintCacheCompact` | Same adaptive policy for smaller working sets. | 64 / 64 |
+| `FirstPaintCacheOff` | Only overlapping requests share the same build. | 0 / 0 |
+
+Choose `FirstPaintCacheFixed` to preserve the previous first-use behavior
+for a stable set of pages. Adaptive and compact modes learn from recent
+stylesheet combinations on each replica. A rarely requested combination
+can be rebuilt on every visit even when there is room in the cache. This
+keeps a one-time scan from filling the cache with unused styles.
+
+The host records no visitor identity or browsing history
+for this purpose. A change in traffic can free space as new requests arrive.
+Use `IdleTTL` to release unused entries even when requests stop. Zero
+disables timed expiry.
+
+`MaxBytes` limits the estimated payload of full bundles and subsets combined,
+including prepared tags, compressed buffers and CSS pruning data. Zero
+leaves the entry limits in force. A result larger than the budget is served
+on demand. Allow extra memory for cache metadata, in-flight requests,
+shared app styles, the component registry and the Go runtime. Unknown
+modes, negative budgets and negative durations panic during configuration.
+
+All modes share simultaneous builds for identical keys and preserve the
+same inline budget and CSP checks. Turning the cache off still allows
+inlining. To keep first-paint resources linked, use
+`uihost.WithNoInlineFirstPaint()` instead.
+
 ## The six scenarios
 
 | Scenario | What runs | What's on the wire |
