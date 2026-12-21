@@ -606,3 +606,58 @@ func FuzzWrittenIDsMatchesHTMLTokenizer(f *testing.F) {
 		}
 	})
 }
+
+// A streamed page settles its ids in the buffer that holds it. The bytes
+// have to be the ones the string path gives: the ids settled in order,
+// what was written before the region untouched, and a token-like text
+// that names no id left alone.
+func TestSettleBufMatchesSettle(t *testing.T) {
+	render := func(settle func(b *RegionBatch, i int, h string) string) string {
+		b := NewRegionBatch(WithIDScope(context.Background()), 2)
+		tag := func(i int, ids ...string) string {
+			var h strings.Builder
+			for _, id := range ids {
+				h.WriteString(`<p id="` + UniqueID(b.Context(i), id, "-title") + `">x</p>`)
+			}
+			return h.String()
+		}
+		h1 := tag(1, "a", "b c", "a")
+		h0 := tag(0, "a", "a.b") + "gofastr-idref-1x0x99z gofastr-idref-"
+		b.ReserveRendered(0, `<i id="a-2"></i>`)
+		return settle(b, 0, h0) + "|" + settle(b, 1, h1)
+	}
+	want := render(func(b *RegionBatch, i int, h string) string {
+		return string(b.Settle(i)(HTML(h)))
+	})
+	got := render(func(b *RegionBatch, i int, h string) string {
+		const before = `<head id="gofastr-idref-0x0x0z">`
+		w := AcquireBuf(0)
+		defer ReleaseBuf(w)
+		w.WriteString(before + h)
+		rest := b.SettleBuf(i, w, len(before))
+		if again := string(rest(HTML(h))); before+again != string(w.HTML()) {
+			t.Errorf("region %d: the returned replacer gives %q and the buffer holds %q", i, again, w.HTML())
+		}
+		return strings.TrimPrefix(string(w.HTML()), before)
+	})
+	if got != want {
+		t.Errorf("in the buffer: %s\nas a string:  %s", got, want)
+	}
+	if !strings.Contains(want, `id="a-3"`) || !strings.Contains(want, "gofastr-idref-1x0x99z gofastr-idref-") {
+		t.Errorf("the case settles nothing worth comparing: %s", want)
+	}
+}
+
+// ReserveRenderedBytes reads a pooled buffer that the next page
+// overwrites, so an id it reserved must not change along with it.
+func TestReserveRenderedBytesKeepsNoBuffer(t *testing.T) {
+	ctx := WithIDScope(context.Background())
+	b := NewRegionBatch(ctx, 1)
+	h := HTML(UniqueID(b.Context(0), "plans"))
+	seg := []byte(`<i id="plans"></i>`)
+	b.ReserveRenderedBytes(0, seg)
+	copy(seg, `<i id="other"></i>`)
+	if got := b.Settle(0)(h); got != "plans-2" {
+		t.Errorf("derived id = %q, want plans-2 beside the written plans", got)
+	}
+}

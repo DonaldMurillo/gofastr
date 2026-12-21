@@ -1,6 +1,7 @@
 package render
 
 import (
+	"bytes"
 	"context"
 	"net/url"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"golang.org/x/net/html"
 )
@@ -135,7 +137,7 @@ type tokenReplacer struct {
 	tokens []settledToken
 }
 
-func (tr *tokenReplacer) matchAt(s string, after int) (string, int, bool) {
+func matchToken[T ~string | ~[]byte](tr *tokenReplacer, s T, after int) (string, int, bool) {
 	j := after
 	k := 0
 	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
@@ -166,31 +168,45 @@ func (tr *tokenReplacer) matchAt(s string, after int) (string, int, bool) {
 	return "", 0, false
 }
 
-func (tr *tokenReplacer) Replace(s string) string {
-	idx := strings.Index(s, tr.prefix)
-	if idx < 0 {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
+// appendSettled appends s to dst with the replacer's tokens replaced; index finds a substring of T.
+func appendSettled[T ~string | ~[]byte](dst []byte, tr *tokenReplacer, s T, index func(s, sub T) int) []byte {
+	prefix := T(tr.prefix)
 	pos := 0
 	for {
-		b.WriteString(s[pos:idx])
-		after := idx + len(tr.prefix)
-		if val, nextPos, ok := tr.matchAt(s, after); ok {
-			b.WriteString(val)
-			pos = nextPos
-		} else {
-			b.WriteString(tr.prefix)
-			pos = after
-		}
-		rel := strings.Index(s[pos:], tr.prefix)
+		rel := index(s[pos:], prefix)
 		if rel < 0 {
-			b.WriteString(s[pos:])
-			return b.String()
+			return append(dst, s[pos:]...)
 		}
-		idx = pos + rel
+		after := pos + rel + len(prefix)
+		if val, next, ok := matchToken(tr, s, after); ok {
+			dst = append(append(dst, s[pos:pos+rel]...), val...)
+			pos = next
+			continue
+		}
+		dst = append(dst, s[pos:after]...)
+		pos = after
 	}
+}
+
+func (tr *tokenReplacer) Replace(s string) string {
+	if !strings.Contains(s, tr.prefix) {
+		return s
+	}
+	w := AcquireBuf(len(s))
+	defer ReleaseBuf(w)
+	w.b = appendSettled(w.b, tr, s, strings.Index)
+	return string(w.b)
+}
+
+func (tr *tokenReplacer) replaceBuf(w *Buf, start int) {
+	if !bytes.Contains(w.b[start:], []byte(tr.prefix)) {
+		return
+	}
+	out := AcquireBuf(len(w.b))
+	out.b = append(out.b, w.b[:start]...)
+	out.b = appendSettled(out.b, tr, w.b[start:], bytes.Index)
+	w.b, out.b = out.b, w.b
+	ReleaseBuf(out)
 }
 
 func newIDScope(parent *idScope) *idScope {
@@ -428,9 +444,26 @@ func (b *RegionBatch) Context(i int) context.Context {
 
 // Settle hands region i's ids out from the parent scope, explicit ids of every region first on the first call, and returns the replacer for region i's output; call it once per region, in order, after all have rendered.
 func (b *RegionBatch) Settle(i int) func(HTML) HTML {
-	keep := func(h HTML) HTML { return h }
+	rep := b.settle(i)
+	if rep == nil {
+		return func(h HTML) HTML { return h }
+	}
+	return func(h HTML) HTML { return HTML(rep.Replace(string(h))) }
+}
+
+// SettleBuf is Settle for a region written to w from start on: it settles that output in place, with no copy of the page as a string, and returns the replacer for the region's other output.
+func (b *RegionBatch) SettleBuf(i int, w *Buf, start int) func(HTML) HTML {
+	rep := b.settle(i)
+	if rep == nil {
+		return func(h HTML) HTML { return h }
+	}
+	rep.replaceBuf(w, start)
+	return func(h HTML) HTML { return HTML(rep.Replace(string(h))) }
+}
+
+func (b *RegionBatch) settle(i int) *tokenReplacer {
 	if b.regions == nil {
-		return keep
+		return nil
 	}
 	if !b.reserved {
 		b.reserved = true
@@ -438,13 +471,13 @@ func (b *RegionBatch) Settle(i int) func(HTML) HTML {
 	}
 	rep, ok := b.settleInto(b.parent, i)
 	if !ok {
-		return keep
+		return nil
 	}
 	log := b.regions[i].settled
 	log.mu.Lock()
 	log.reps = append(log.reps, rep)
 	log.mu.Unlock()
-	return func(h HTML) HTML { return HTML(rep.Replace(string(h))) }
+	return rep
 }
 
 func (b *RegionBatch) reserveInto(parent context.Context) {
@@ -513,18 +546,33 @@ func (b *RegionBatch) ReserveRendered(i int, hs ...HTML) {
 	if b.regions == nil {
 		return
 	}
-	r := b.regions[i]
 	for _, h := range hs {
 		for _, id := range writtenIDs(string(h)) {
-			if b.reserved {
-				ReserveID(b.parent, id)
-				continue
-			}
-			r.mu.Lock()
-			r.rec.ops = append(r.rec.ops, idOp{id: id, reserve: true})
-			r.mu.Unlock()
+			b.reserveWritten(i, id)
 		}
 	}
+}
+
+// ReserveRenderedBytes is ReserveRendered for output still in a [Buf], read in place; it keeps no reference to seg.
+func (b *RegionBatch) ReserveRenderedBytes(i int, seg []byte) {
+	if b.regions == nil {
+		return
+	}
+	// The string shares seg's bytes, so each id is cloned before it is kept.
+	for _, id := range writtenIDs(unsafe.String(unsafe.SliceData(seg), len(seg))) {
+		b.reserveWritten(i, strings.Clone(id))
+	}
+}
+
+func (b *RegionBatch) reserveWritten(i int, id string) {
+	if b.reserved {
+		ReserveID(b.parent, id)
+		return
+	}
+	r := b.regions[i]
+	r.mu.Lock()
+	r.rec.ops = append(r.rec.ops, idOp{id: id, reserve: true})
+	r.mu.Unlock()
 }
 
 func writtenIDs(s string) []string {
@@ -693,11 +741,13 @@ func scanAttrName(s string, i int) (string, int) {
 	if s[i] == '=' {
 		i++
 	}
-	for i < len(s) && !isHTMLSpaceByte(s[i]) && s[i] != '=' && s[i] != '>' && s[i] != '/' {
+	for i < len(s) && !endsAttrName[s[i]] {
 		i++
 	}
 	return s[start:i], i
 }
+
+var endsAttrName = [256]bool{' ': true, '\t': true, '\n': true, '\r': true, '\f': true, '=': true, '>': true, '/': true}
 
 func scanStartTagForID(s string, nameStart int) (end int, tagName, id string, complete bool) {
 	i := scanTagNameEnd(s, nameStart)

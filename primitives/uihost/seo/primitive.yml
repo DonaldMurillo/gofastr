@@ -98,6 +98,11 @@ invariants:
     rule: An og:image, og:url or twitter:image that isSafeHeadURL refuses is not emitted.
     enforced_by:
       - test: framework/uihost.TestSEO_BundleURLsRejectUnsafeSchemes
+  - id: social-key-shortcut-misses-none
+    rule: The host tokenizes a head for og and twitter keys only when mayHoldSocialKey finds one spelled out up to its colon, or an entity that could hide one.
+    enforced_by:
+      - test: framework/uihost.TestSocialKeyShortcutMissesNoTag
+      - property: framework/uihost.FuzzSocialKeyShortcut
   - id: page-social-tag-replaces-site-tag
     rule: A site-wide og or twitter tag whose property the page's own head sets is left out of that page (both full SSR and SPA partialHead), so each property has one value across navigations.
     enforced_by:
