@@ -17,6 +17,7 @@ func initCheckFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	files := map[string]string{
+		"AGENTS.md": "1. See `a/a-positive`.\n",
 		"go.mod":    "module example.test/m\n\ngo 1.24\n",
 		"a/a.go":    "package a\n\nfunc A() int { return 1 }\n",
 		"b/b.go":    "package b\n\nfunc B() int { return 1 }\n",
@@ -426,14 +427,14 @@ func verifyOpenEndedAndIOErrors(t *testing.T, root string) {
 	if err := os.Remove(nsPath); err != nil {
 		t.Fatal(err)
 	}
-	before, after := readRuleVersions(root, checkOptions{base: "HEAD"}, "HEAD", "primitives/northstars/architecture.yml")
+	before, after := readRuleVersions(root, primitives.CheckOptions{Base: "HEAD"}, "HEAD", "primitives/northstars/architecture.yml")
 	if len(before) == 0 || len(after) != 0 {
 		t.Fatalf("deleted file readRuleVersions got before=%d after=%d, want non-empty before and empty after", len(before), len(after))
 	}
 	if err := os.Mkdir(nsPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	before, after = readRuleVersions(root, checkOptions{base: "HEAD"}, "HEAD", "primitives/northstars/architecture.yml")
+	before, after = readRuleVersions(root, primitives.CheckOptions{Base: "HEAD"}, "HEAD", "primitives/northstars/architecture.yml")
 	if len(before) != 0 || len(after) != 0 {
 		t.Fatalf("non-ENOENT readRuleVersions got before=%d after=%d, want empty/empty", len(before), len(after))
 	}

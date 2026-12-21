@@ -51,19 +51,23 @@ type checkReport struct {
 	Judged     []primitives.Check    `json:"judged,omitempty"`
 }
 
-func checkCmd(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
-	opts, ok := parseCheckArgs(args)
+func checkCmd(c *primitives.Registry, findings []primitives.Finding, args []string, stdout, stderr io.Writer) int {
+	opts, ok := primitives.ParseCheckArgs(args)
 	if !ok {
-		fmt.Fprintln(stderr, "usage: primitives check [--staged | --base <ref> | --range <a...b>] [--json]")
+		fmt.Fprintln(stderr, "usage: primitives "+primitives.CheckUsage)
 		return 2
 	}
-	changed, scope, err := resolveCheckFiles(c.Root, opts)
-	if err != nil {
-		fmt.Fprintf(stderr, "primitives: %v\n", err)
-		return 2
+	scope := checkScope(c.Root, opts)
+	report := checkReport{Scope: scope, Changed: []string{}, Problems: findingMessages(findings)}
+	if !primitives.HasRegistryErrors(findings) {
+		changed, err := resolveCheckFiles(c.Root, opts, scope)
+		if err != nil {
+			fmt.Fprintf(stderr, "primitives: %v\n", err)
+			return 2
+		}
+		report = buildCheckReport(c, opts, scope, changed, findings)
 	}
-	report := buildCheckReport(c, opts, scope, changed)
-	if err := writeCheckReport(stdout, report, opts.asJSON); err != nil {
+	if err := writeCheckReport(stdout, report, opts.AsJSON); err != nil {
 		fmt.Fprintf(stderr, "primitives: %v\n", err)
 		return 2
 	}
@@ -73,60 +77,31 @@ func checkCmd(c *primitives.Registry, args []string, stdout, stderr io.Writer) i
 	return 0
 }
 
-type checkOptions struct {
-	staged   bool
-	base     string
-	diffSpec string
-	asJSON   bool
+func checkScope(root string, opts primitives.CheckOptions) string {
+	if opts.Staged {
+		return "staged"
+	}
+	if opts.DiffSpec != "" {
+		return opts.DiffSpec
+	}
+	if opts.Base != "" {
+		return opts.Base
+	}
+	return defaultBaseRef(root)
 }
 
-func parseCheckArgs(args []string) (checkOptions, bool) {
-	var opts checkOptions
-	modes := 0
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--staged":
-			opts.staged = true
-			modes++
-		case args[i] == "--json":
-			opts.asJSON = true
-		case args[i] == "--base" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
-			i++
-			opts.base = args[i]
-			modes++
-		case args[i] == "--range" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
-			i++
-			opts.diffSpec = args[i]
-			modes++
-		default:
-			return checkOptions{}, false
-		}
+func resolveCheckFiles(root string, opts primitives.CheckOptions, scope string) ([]string, error) {
+	if opts.Staged {
+		return gitNameOnly(root, "diff", "--relative", "--no-renames", "--cached", "--name-only", "-z")
 	}
-	if modes > 1 {
-		return checkOptions{}, false
+	if opts.DiffSpec != "" {
+		return gitNameOnly(root, "diff", "--relative", "--no-renames", "--name-only", "-z", opts.DiffSpec, "--")
 	}
-	return opts, true
-}
-
-func resolveCheckFiles(root string, opts checkOptions) ([]string, string, error) {
-	if opts.staged {
-		files, err := gitNameOnly(root, "diff", "--no-renames", "--cached", "--name-only", "-z")
-		return files, "staged", err
-	}
-	if opts.diffSpec != "" {
-		files, err := gitNameOnly(root, "diff", "--no-renames", "--name-only", "-z", opts.diffSpec)
-		return files, opts.diffSpec, err
-	}
-	base := opts.base
-	if base == "" {
-		base = defaultBaseRef(root)
-	}
-	files, err := changedFiles(root, base)
+	files, err := changedFiles(root, scope)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	files = slices.DeleteFunc(files, func(file string) bool { return commentOnly(root, base, file) })
-	return files, base, nil
+	return slices.DeleteFunc(files, func(file string) bool { return commentOnly(root, scope, file) }), nil
 }
 
 func defaultBaseRef(root string) string {
@@ -152,11 +127,11 @@ func gitNameOnly(root string, args ...string) ([]string, error) {
 	return slices.Sorted(maps.Keys(seen)), nil
 }
 
-func buildCheckReport(c *primitives.Registry, opts checkOptions, scope string, changed []string) checkReport {
+func buildCheckReport(c *primitives.Registry, opts primitives.CheckOptions, scope string, changed []string, findings []primitives.Finding) checkReport {
 	report := checkReport{
 		Scope:      scope,
 		Changed:    changed,
-		Problems:   lintAndStaleProblems(c, nil),
+		Problems:   lintAndStaleProblems(c, append(findings, registryFindings(c, opts.Strict)...)),
 		RuleEdits:  collectRuleEdits(c.Root, opts, scope, changed),
 		NorthStars: collectCheckNorthStars(c, changed),
 		Twins:      collectCheckTwins(c, changed),
@@ -168,7 +143,7 @@ func buildCheckReport(c *primitives.Registry, opts checkOptions, scope string, c
 	return report
 }
 
-func collectRuleEdits(root string, opts checkOptions, scope string, changed []string) []primitives.RuleEdit {
+func collectRuleEdits(root string, opts primitives.CheckOptions, scope string, changed []string) []primitives.RuleEdit {
 	var edits []primitives.RuleEdit
 	for _, file := range primitives.RuleFiles(changed) {
 		before, after := readRuleVersions(root, opts, scope, file)
@@ -177,18 +152,22 @@ func collectRuleEdits(root string, opts checkOptions, scope string, changed []st
 	return edits
 }
 
-func readRuleVersions(root string, opts checkOptions, scope, file string) (before, after []byte) {
-	if opts.staged {
-		return gitShowFile(root, "HEAD:"+file), gitShowFile(root, ":"+file)
+func readRuleVersions(root string, opts primitives.CheckOptions, scope, file string) (before, after []byte) {
+	read := func(ref string) []byte {
+		data, _ := gitShowFile(root, ref, file)
+		return data
 	}
-	if left, right, ok := resolveRangeEndpoints(root, opts.diffSpec); ok {
-		return gitShowFile(root, left+":"+file), gitShowFile(root, right+":"+file)
+	if opts.Staged {
+		return read("HEAD"), read("")
+	}
+	if left, right, ok := resolveRangeEndpoints(root, opts.DiffSpec); ok {
+		return read(left), read(right)
 	}
 	beforeRef := scope
-	if opts.diffSpec == "" {
+	if opts.DiffSpec == "" {
 		beforeRef = gitMergeBase(root, scope, "HEAD")
 	}
-	before = gitShowFile(root, beforeRef+":"+file)
+	before = read(beforeRef)
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, nil
@@ -229,14 +208,8 @@ func gitMergeBase(root, a, b string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func gitShowFile(root, revPath string) []byte {
-	cmd := exec.Command("git", "show", revPath)
-	cmd.Dir = root
-	out, err := cmd.Output()
-	if err != nil {
-		return nil
-	}
-	return out
+func gitShowFile(root, ref, file string) ([]byte, error) {
+	return exec.Command("git", "-C", root, "show", ref+":./"+file).Output()
 }
 
 func collectCheckNorthStars(c *primitives.Registry, changed []string) []checkNorthStar {

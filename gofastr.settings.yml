@@ -1,5 +1,6 @@
-# GoFastr's own settings. Only the contracts section is set here.
-#
+primitives:
+  strict: true
+
 # The framework is held to its own rules — `gofastr verify` runs against
 # this repository the same way it runs against an app built with it. Every
 # entry below is a relaxation, and every relaxation states why. Nothing

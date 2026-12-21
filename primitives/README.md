@@ -20,29 +20,44 @@ go run ./cmd/primitives                  # the top-level north stars (or `list -
 go run ./cmd/primitives about <work>...  # how we work and what is already built for a type of work
 go run ./cmd/primitives for <path>...    # what governs these files
 go run ./cmd/primitives show <id>        # one north star or primitive's details and its children
-go run ./cmd/primitives check [--staged] # lint, gen --check (exit 1 on failure), and advisory review packet (rule edits, twins, docs, on_change, judged, north stars)
+go run ./cmd/primitives lint [--strict]  # validate the registry, its references and configured limits
+go run ./cmd/primitives check [--strict] [--staged] # lint, gen --check (exit 1 on failure), and advisory review packet (rule edits, twins, docs, on_change, judged, north stars)
 go run ./cmd/primitives prove            # break the guards your change touched against their named tests
 go run ./cmd/primitives assurance [id] [--json] # verification tier breakdown (formal, property, example, judged)
 ```
 
 ## Enforcement across harnesses
 
+GoFastr itself and projects created by `gofastr init` declare the checker
+in `go.mod`. With the CLI installed, use `gofastr primitives` for the same
+lookups and checks in either checkout.
+Run `gofastr primitives install-hooks` after cloning to install the
+local staged check. This command preserves custom hooks and hook paths.
+See [Building with agents](../framework/docs/content/building-with-agents.md#project-rules)
+for the starter registry and its limits. The rest of this section describes
+the framework checkout.
+
 `.githooks/pre-commit` enforces lint and generated-file freshness through
 `primitives check --staged` on every commit and feeds its packet into the
 3-way pre-commit model review (`.claude/skills/review-gate/review3.py`), so
 every harness and human hits the same gate at commit time.
 
-`check --staged` reads the registry, referenced source and documentation, and
-generated tests from the index, including a temporary `GIT_INDEX_FILE` supplied
-by `git commit <paths>`. An unstaged generated test cannot satisfy this gate;
-stage the generated file along with its registry change. Unstaged repairs do
-not hide staged findings, and unstaged damage does not invalidate a clean
+`check --staged` takes one snapshot of the index, including a temporary
+`GIT_INDEX_FILE` supplied by `git commit <paths>`. It reads the registry,
+referenced files, generated tests and changed paths from that snapshot.
+`gofastr primitives` also selects the staged checker and its in-repository
+dependencies from the same tree. Stage generated tests with their registry
+changes. Working-tree edits cannot hide staged findings or invalidate a clean
 index. On Windows, if the process lacks symlink privileges, staged links
 use the raw target text just as in a `core.symlinks=false` checkout.
 Other check modes and `lint` / `gen --check` read the working tree.
+The default base for `check`, `judge`, `prove` and `stop` is `origin/main`
+when available, otherwise `HEAD`. Before the first commit they include
+indexed files and untracked files that Git has not ignored.
 
-`lint`, `hook`, and `stop` accept no arguments or flags. Unsupported arguments
-exit 2 with usage, before reading a hook event or checking the registry.
+`lint` accepts only the optional `--strict` flag. `install-hooks`, `hook` and
+`stop` accept no arguments or flags. Unsupported arguments exit 2 with
+usage before reading a hook event or checking the registry.
 
 `for <path>` lists import bans declared anywhere whose `from` names the path's
 Go package directory, including a new file in that package. Each line names
@@ -118,8 +133,8 @@ imports:
 twins:
   - job: What the sites all do.
     why: What keeps them from being one implementation today.
-    # apart says the sites' code cannot be shared. Left out, the sites wait to be merged,
-    # which lint reads but this repository refuses (TestNoTwinWaitsToBeMerged).
+    # apart says the sites' code cannot be shared. Without it, strict lint
+    # reports that the sites are still waiting to merge.
     status: apart
     # <package dir>.<TestName>, required with status apart.
     parity:
@@ -168,10 +183,11 @@ Do not copy a rule into each primitive it governs.
 
 A twins entry is a debt, not a feature. One job belongs in one
 implementation, and the fix for a twin is to merge its sites and delete
-the entry. An entry with no `status` waits for that merge. Lint reads
-one, since older trees and the replay eval hold them, but this
-repository refuses it (`TestNoTwinWaitsToBeMerged`): a twin found here
-is merged in the change that finds it. An entry whose sites cannot share code, such as Go and
+the entry. An entry with no `status` waits for that merge. Lint rejects
+waiting twins by default. A project can allow them by setting
+`primitives.strict: false` in `gofastr.settings.yml`. This repository also
+enforces `TestNoTwinWaitsToBeMerged`. Merge a twin in the change that
+finds it. An entry whose sites cannot share code, such as Go and
 `runtime.js` or Postgres and SQLite SQL, stays: it carries
 `status: apart`, a `why` that names the reason, and under `parity` the
 test that runs one table of inputs through every site. A waiting entry
@@ -191,6 +207,35 @@ change. Include regression tests for the fixes and for valid behavior
 that must still work. In the change summary, explain why any listed
 site needs no change.
 
+## Project settings
+
+Configure the checker under `primitives` in `gofastr.settings.yml` at the
+registry root. Use the exact lowercase filename on every platform.
+Strict checks apply by default to `lint`, `check` and the agent
+Stop hook, including in projects without a settings file.
+Set `strict: false` in this section to opt out. Use `lint --strict` or `check --strict` to
+override that setting. The staged check reads the staged config, guides,
+rules and source. Disabling strict checks, dropping ownership coverage or
+changing an enforcer source appears in the review packet.
+
+```yaml
+primitives:
+  strict: true
+  owned_go: [cmd, internal]
+  analyzers:
+    dir: internal/analyzers
+    suite: internal/analyzers/suite/suite.go
+  contracts:
+    catalog: framework/contracts/catalog.go
+```
+
+Each key under `primitives` is optional. The analyzer and contract paths above are
+the defaults. Set them to the files in your own module. An `analyzer` names
+a package under `dir` imported by `suite`. A `contract` names a string literal
+declared as a Go constant in `catalog`. Lint checks the Go source without
+running either tool. The [other-module walkthrough](../framework/docs/content/building-with-agents.md#using-primitives-in-another-go-module)
+shows how to use `github.com/DonaldMurillo/gofastr/primitives` from Go tests.
+
 ## What the harness enforces
 
 `.githooks/pre-commit` enforces the registry on every commit across all harnesses,
@@ -204,8 +249,10 @@ in `.claude/settings.json`).
   tells the agent about a changed file that is a twins site.
 - **`primitives stop`** runs when a session tries to finish. It checks
   the registry and generated import tests, then runs vet and the short
-  tests of every package changed since `origin/main`, leaving out a file
-  whose only change is to its comments. Packages under a nested `go.mod`
+  tests of every package changed since the default base, leaving out a file
+  whose only change is to its comments. A project with prose limits still
+  checks those limits for comment-only edits and for Markdown outside its
+  owned paths. Packages under a nested `go.mod`
   run in that module. A testdata module is skipped: those trees exist to
   be wrong, so `go build ./...` there is not a session failure. A failure sends the agent back once, with the
   output, as a block decision on stdout: the hook runs through `go run`,
@@ -229,6 +276,22 @@ in `.claude/settings.json`).
 
 ## What lint refuses
 
+- A separate `primitives/config.yml`, a `gofastr.settings.yml` that is
+  miscapitalized, invalid or not a regular file at the registry root,
+  an unknown key under `primitives`, an invalid `strict` boolean,
+  a missing configured source, or a path that is not a clean, project-relative
+  path. `analyzers` requires both `dir` and `suite`. `contracts` requires `catalog`.
+- An empty `owned_go` list, overlapping roots or a root with no non-test Go
+  source. Each non-test Go file below those roots must have a `code` owner.
+  Use `[.]` for the whole project, including nested modules. The scan skips
+  the same directories as the Markdown count.
+- In strict mode (the default), a missing primitive or north star, any
+  primitive without a covering north star, or a twin still waiting to merge.
+  A root `AGENTS.md` must end at least one numbered instruction with a
+  backticked `owner/invariant` reference. Indent continuation lines under
+  the numbered item. Each reference must name a real primitive or
+  north-star rule. A root `CLAUDE.md`, if present, must
+  contain only `@AGENTS.md`.
 - An unknown key, a missing `summary`, `rule` or `decision`, an id that is
   not kebab-case, or a `primitive` that does not match its directory.
 - An unquoted value that ` #` cuts short: YAML reads the rest of the line
@@ -239,8 +302,13 @@ in `.claude/settings.json`).
 - A `docs` path that is not a file.
 - An `applies` entry that matches no file, or only files its own
   primitive already owns.
-- An `imports` entry whose `from` or `deny` uses a wildcard or names a
-  directory without non-test Go source.
+- An `imports` entry whose `from` or `deny` uses a wildcard, names a
+  directory without non-test Go source or points through a symlink, into a
+  nested Go module or into a directory excluded from the Markdown scan.
+  Source files that require the `ignore` build tag do not supply a package name.
+- Conflicting package names in a directory named by an import rule. A
+  build-tagged `package main` helper can sit beside a library. The generated
+  test uses the library's package name.
 - A `twins` entry with no `why`, with fewer than two sites, or with a
   site that is not a file.
 - A `twins` entry whose `status` is anything but `apart` (an empty
@@ -255,6 +323,28 @@ in `.claude/settings.json`).
   so lint can validate references for other platforms and opt-in test runs.
 - An analyzer that is not registered or a contract rule that is not in
   the catalog.
+- A project-wide `enforced_by` limit exceeded or set to an invalid value.
+  `max_markdown_files` takes a non-negative integer and counts `.md` files
+  case-insensitively. `max_go_comment_percent` takes an integer from 0 to
+  100 and counts lines starting with `//` after indentation, excluding
+  directives, as a share of all nonblank Go lines including tests.
+  A generated-file marker must appear at the start of a comment line
+  before the package clause to exclude a file. Both limits skip directories
+  beginning with a dot or underscore, `testdata`, `vendor`, `node_modules`
+  and `dist`.
+  `max_agents_lines` takes a non-negative integer and requires a root
+  `AGENTS.md` within that line count. A final line counts even without a
+  newline.
+- Exceeding a production Go comment limit or setting it to anything other
+  than a non-negative integer. `max_go_comment_lines` counts all comment
+  lines, `max_go_internal_comment_lines` counts those outside package and
+  exported declaration docs, and `max_go_doc_comment_lines` applies to each
+  doc comment separately. Docs include leading comments on exported
+  fields and methods of exported structs and interfaces. These checks
+  parse the Go files, count trailing and block comments, and skip
+  directives, `_test.go`, `.gen.go`,
+  `_generated.go`, generated headers and the directories excluded above.
+  A parse error fails the scan. Only declared limits run.
 - An invariant with neither `enforced_by` nor `judge`.
 - A decision that upholds an invariant that does not exist, or a
   superseded decision that names no successor.
@@ -267,7 +357,7 @@ in `.claude/settings.json`).
 
 ## Assurance tiers
 
-`go run ./cmd/primitives assurance [id] [--json]` ranks every invariant by its strongest enforcer tier (`formal`: `analyzer`, `contract`, `exhaustive`; `property`: `property`, `model`; `example`: `test`; `judged`: `judge` only) and emits `{target, total, formal, property, example, judged, by_kind}` under `--json`. Promoting an existing invariant to a higher tier is flagged by `DiffRules` so a reviewer checks that the proof covers the full rule text.
+`go run ./cmd/primitives assurance [id] [--json]` ranks every invariant by its strongest enforcer tier. The `formal` tier includes `analyzer`, `contract`, `exhaustive` and all `max_*` limits. The `property` tier includes `property` and `model`. The `example` tier means `test`, and `judged` means `judge` only. It emits `{target, total, formal, property, example, judged, by_kind}` under `--json`. Promoting an existing invariant to a higher tier is flagged by `DiffRules` so a reviewer checks that the proof covers the full rule text.
 
 ## Generated code
 
@@ -275,13 +365,20 @@ in `.claude/settings.json`).
 an `imports` rule names: a `TestPrimitiveImports` that fails when the banned
 package enters that package's dependency closure, printing the rule's
 `why` and `instead`. `gen --check` fails when a generated file is missing,
-outdated or orphaned. Never edit a generated file.
+outdated or orphaned. The orphan scan skips subtrees with their own `go.mod`
+and vendored code. Before changing any files, `gen` checks that each existing
+output and orphan is a regular file with the primitives generator header.
+Move any unrelated file or symlink with that name before running `gen`.
+
+In every external module, `gofastr primitives gen` and `Registry.Generate` emit tests
+that import `github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck`.
+Its `Run` function checks each `Ban` against the app package's dependencies.
 
 ## Judged invariants
 
 Prefer `enforced_by`. Use `judge` alone only for a rule no test or
 analyzer can state. `go run ./cmd/primitives judge --json` lists the questions
-that apply to the files changed against `origin/main`, each with its rule
+that apply to the files changed against the default base, each with its rule
 and files, for a reviewer model to answer. It asks nothing itself and
 costs nothing: questions are limited to changed files on judged
 invariants.
@@ -291,9 +388,10 @@ invariants.
 `lint` checks that an `enforced_by` test exists, not that it fails when
 the rule breaks. `go run ./cmd/primitives prove` checks that for the
 guards a change adds or edits. It takes every `if` condition with a
-changed line in the diff against the merge base of `origin/main` (or
+changed line in the diff against the merge base of the default ref (or
 `--base <ref>`), leaving out `err != nil` checks, test files, testdata
-and nested modules. It breaks each one both ways with `cmd/mutate` and
+and nested modules or vendored packages. It builds `github.com/DonaldMurillo/gofastr/cmd/mutate`
+from the project's GoFastr dependency, breaks each guard both ways, and
 runs only the tests the registry names for that file, from its owner
 chain and the rules applied to it, in the file's own package.
 
@@ -307,7 +405,8 @@ build constraints leave out on this machine (`_windows.go`,
 `//go:build integration`) is listed as `SKIPPED`, not proven: run prove
 where it builds. `--plan` lists the guards and tests without running
 anything. Stopping prove with Ctrl-C or SIGTERM passes the signal to
-`cmd/mutate`, which puts the file back before prove exits.
+`cmd/mutate`, which puts the file back before prove exits. On Unix, SIGHUP
+and SIGQUIT also wait for restoration.
 Each guard costs two test runs, so the stop hook does not run it; run it
 before opening a pull request. It proves guards only: a rule that claims
 more inputs than its tests try still needs a reviewer.

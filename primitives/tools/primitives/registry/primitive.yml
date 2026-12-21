@@ -1,12 +1,76 @@
 primitive: tools.primitives.registry
-summary: The registry library in internal/primitives that the primitives command is built on - it loads every primitive.yml, lints each reference against the tree, says which primitives own or govern a file, and renders the generated import tests.
+summary: The public primitives package and the CLI share one registry parser, linter, ownership index and import test generator.
 code:
   - internal/primitives/
+  - primitives/*.go
 docs:
   - primitives/README.md
+  - framework/docs/content/building-with-agents.md
 on_change:
   - A new key, or a new rule lint enforces, changes the format section or the list under What lint refuses in primitives/README.md in the same commit, and gets a case in TestLintRefuses.
 invariants:
+  - id: import-test-package-name
+    rule: A tagged main helper beside a library cannot determine the package of its generated test. Conflicting ordinary package declarations fail generation.
+    enforced_by:
+      - test: internal/primitives.TestImportPackageDeclarations
+      - test: cmd/gofastr/internal/initcmd.TestProjectImportGuards
+  - id: native-tool-environment
+    rule: Host checks discard target compiler and CPU settings when cross-compiling and use the project's Go workspace only when its module path is included.
+    enforced_by:
+      - test: internal/primitives.TestHostEnvironmentDuringCrossCompilation
+      - test: internal/primitives.TestWorkspaceLookupSkipsDirectories
+      - test: cmd/gofastr/internal/initcmd.TestProjectProveAndStopInWorkspace
+      - test: cmd/gofastr/internal/initcmd.TestProjectToolsRunOnHost
+  - id: discoverable-import-tests
+    rule: Import rules exclude directories skipped by the orphan scan. Helper files requiring the ignore build tag cannot supply a package name for generated tests.
+    enforced_by:
+      - test: internal/primitives.TestImportBansSkipIgnoredPackages
+      - test: internal/primitives.TestGenerateAndStale
+  - id: module-local-import-tests
+    rule: Import rules name packages in the registry's own Go module. Generation and orphan detection leave nested Go modules and vendored packages untouched.
+    enforced_by:
+      - test: internal/primitives.TestGenerateAndStale
+      - test: internal/primitives.TestImportBansRespectModuleBoundaries
+  - id: production-comment-limits
+    rule: Optional Go comment line limits distinguish documentation on packages and exported declarations from internal comments. They count inline and multiline comments, skipping directives, tests, generated files and comment markers in strings.
+    enforced_by:
+      - test: internal/primitives.TestProductionCommentLimits
+      - test: internal/primitives.TestExportedAnonymousTypeDocs
+      - test: primitives.TestProductionCommentEnforcers
+      - test: cmd/primitives.TestStopChecksProjectProse
+  - id: portable-registry
+    rule: External Go tests can load the same registry as the CLI, resolve ownership and north stars, and generate import checks without copying internal packages or declaring the CLI tool in library-only modules.
+    enforced_by:
+      - test: primitives.TestConsumerRegistry
+      - test: primitives.TestFindRootCheckoutBoundary
+      - test: cmd/gofastr/internal/initcmd.TestPrimitivesInPlainModule
+  - id: strict-checks-are-reusable
+    rule: Strict checks apply by default to every project, including existing registries without settings. They require a nonempty registry, north-star coverage including ancestors, no waiting twins, and a guide citing real primitive or north-star rules. Only an explicit false value for primitives.strict in gofastr.settings.yml opts out.
+    enforced_by:
+      - test: internal/primitives.TestStrictByDefault
+      - test: internal/primitives.TestProjectSettingsErrors
+      - test: internal/primitives.TestProjectSettingsStayAtRegistryRoot
+      - test: cmd/primitives.TestStopChecksProjectSettings
+      - test: internal/primitives.TestStrictPolicies
+      - test: internal/primitives.TestStrictInheritedCoverageAndGuide
+      - test: internal/primitives.TestAgentsLineLimit
+  - id: project-check-sources
+    rule: Project settings name local analyzer packages, a Go suite that imports them, a catalog declaring contract IDs and optional source trees where all production Go files need owners. Unresolved sources and invalid settings fail lint.
+    enforced_by:
+      - test: internal/primitives.TestProjectEnforcerSources
+      - test: internal/primitives.TestProjectConfigRefusals
+      - test: internal/primitives.TestProjectGoOwnership
+  - id: project-policy-review
+    rule: Disabling strict mode, dropping an ownership requirement or changing configured analyzer or contract sources is a reviewable registry edit.
+    enforced_by:
+      - test: internal/primitives.TestProjectConfigEdits
+      - test: internal/primitives.TestStrictSettingEdits
+  - id: project-prose-limits
+    rule: A registry can cap visible Markdown files and the percentage of nonblank Go lines spent on ordinary line comments. Lint and staged checks read the same limits from the tree they validate.
+    enforced_by:
+      - test: internal/primitives.TestProseLimits
+      - test: internal/primitives.TestLintRefuses
+      - test: cmd/gofastr/internal/initcmd.TestProjectCommitHookChecksIndex
   - id: lint-refuses-what-the-readme-lists
     rule: Every refusal primitives/README.md lists under What lint refuses is a lint finding, and the README's example primitive.yml lints clean.
     enforced_by:

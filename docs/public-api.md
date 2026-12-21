@@ -24,8 +24,8 @@ newly added top-level tree cannot ship until someone classifies it on purpose.
 Marking a package Stable freezes it. That is the v1 decision, and it is made per
 package in the release that promotes it, not by leaving a package unmarked. The
 supported framework surface (`framework/`, `core/`, `core-ui/`, `battery/`,
-`sqlite/`, the `gofastr` CLI) is **Provisional** until then: you can build on it,
-and breaks come with a migration, but the contract is not yet frozen.
+`sqlite/`, `primitives/`, the `gofastr` CLI) is **Provisional** until then.
+You can build on it. Each breaking change comes with a migration.
 `TestNoStableBeforeV1` enforces this; it is deleted in the same change that marks
 the first package Stable.
 
@@ -36,8 +36,9 @@ wins). The seed:
 
 - **Provisional**: `framework/` (except `framework/experimental/`), `core/`,
   `core-ui/`, `battery/` (except `battery/desktop`, `battery/service` and
-  `battery/telemetry`), `sqlite/`, `cmd/` (the CLI entrypoints; internal
-  subcommand packages live under `cmd/*/internal/` and are `Internal`).
+  `battery/telemetry`), `sqlite/`, `primitives/` (the registry API) and `cmd/`
+  (the CLI entrypoints and `cmd/primitives/importcheck`). Packages under
+  `cmd/*/internal/` are `Internal`.
 - **Experimental**: `framework/experimental/*`, `kiln/`, `codegen/`,
   `battery/desktop`, `battery/service`, `battery/telemetry`.
 - **Internal**: anything under an `internal/` directory (including

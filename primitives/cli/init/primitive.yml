@@ -3,11 +3,54 @@ summary: gofastr init - scaffold a new GoFastr app, or one in the current direct
 code:
   - cmd/gofastr/internal/initcmd/
 docs:
+  - framework/docs/content/building-with-agents.md
   - framework/docs/content/cli.md
   - framework/docs/content/project-structure.md
 on_change:
   - The files under scaffold/ are fmt.Sprintf formats where init passes arguments (main.go.tmpl, main_ui.go.tmpl, main_entities.go.tmpl, main_barebones.go.tmpl, layout.go.tmpl, screens.go.tmpl, screens_story.go.tmpl), so a literal percent sign in them is written %%.
 invariants:
+  - id: existing-test-declarations
+    rule: Init checks test declarations across the root package. It avoids duplicate test names and detects incompatible starter tests even when the file also contains local tests.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestInitProtectsCustomizedStarterTests
+      - test: cmd/gofastr/internal/initcmd.TestInitChecksRetainedTestHelpers
+      - test: cmd/gofastr/internal/initcmd.TestInitKeepsIndependentlyDeclaredHelpers
+      - test: cmd/gofastr/internal/initcmd.TestInitAvoidsDuplicateStarterTests
+  - id: database-url-guard
+    rule: The fullstack starter tests database URL selection without opening a connection. A fresh PostgreSQL project can prove its missing-URL guard before the first commit.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestPostgresStarterProvesDatabaseURL
+  - id: keep-starter-tests-buildable
+    rule: If a new template would leave incompatible stock tests in main_test.go, init stops before writing any scaffold files, even with --force.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestInitRejectsIncompatibleStarterTests
+  - id: strict-starter
+    rule: New starter registries enable strict checks and cap agent guide lines. Initialization leaves existing registries and their policy settings intact.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestInitProjectRegistry
+      - test: cmd/gofastr/internal/initcmd.TestInitKeepsProjectRulesAndHooks
+      - test: cmd/gofastr/internal/initcmd.TestInitCitesProjectInvariant
+  - id: scaffold-owns-its-rules
+    rule: Every template declares the primitives Go tool, starts with an app primitive under an architecture north star, teaches project-local lookups and checks, and configures Codex hooks. Templates with framework onboarding also configure Claude Code hooks.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestInitProjectRegistry
+      - test: cmd/gofastr/internal/initcmd.TestProjectCommitHookChecksIndex
+  - id: starter-tests-match-the-registry
+    rule: A fresh starter registers its port test and any template-specific tests in the app primitive. In-place initialization keeps an existing main_test.go and only names tests it supplied.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestInitProjectRegistry
+      - test: cmd/gofastr/internal/initcmd.TestInitPreservesExistingMainTest
+      - test: cmd/gofastr/internal/initcmd.TestInitTemplatesBuild
+      - test: cmd/gofastr/internal/initcmd.TestProjectCommitHookChecksIndex
+  - id: preserve-project-rules-and-hooks
+    rule: Init preflights the new paths and preserves existing registries, agent settings and Git hooks, even under --force. Reinit leaves those files alone.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestInitKeepsProjectRulesAndHooks
+      - test: cmd/gofastr/internal/initcmd.TestReinitLeavesOlderProjectsAlone
+      - test: cmd/gofastr/internal/initcmd.TestInitPreflightsProjectRulesAndHooks
+      - test: cmd/gofastr/internal/initcmd.TestInitPreflightsSettingsLock
+      - test: cmd/gofastr/internal/initcmd.TestInitSeedsUnclaimedPrimitivesDirectory
+      - test: cmd/primitives.TestInstallProjectHooks
   - id: flags-before-anything
     rule: Every flag is checked before the project name, an unknown flag exits 2, and an invalid --module or --db value exits 1, all before any file is written.
     enforced_by:
@@ -129,6 +172,16 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestInitOnboardingFitsTheBudget
       - test: cmd/gofastr/internal/initcmd.TestInitBarebonesOnboardingIsCoreOnly
 decisions:
+  - id: app-pins-its-checker
+    date: 2026-12-20
+    status: accepted
+    decision: Declare the existing primitives command as a Go tool in each starter so the module selects one GoFastr version for the app, local hooks and manual checks.
+    rejected:
+      - option: Copy a registry checker into each app.
+        why: A copied checker would drift when the registry format or staged validation changes.
+      - option: Depend on a global installation of the checker.
+        why: Two contributors could review the same commit with different rules.
+    upholds: [scaffold-owns-its-rules]
   - id: templates-are-embedded-files
     date: 2026-11-28
     status: accepted

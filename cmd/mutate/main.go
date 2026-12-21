@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/mutate/guardmut"
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
 func main() {
@@ -118,10 +119,15 @@ func runPackage(ctx context.Context, pkg string, opts options, restoreAll *resto
 	defer unlock()
 	lockTaken()
 
-	root, err := moduleDir(ctx)
+	root, err := moduleDir(ctx, dir)
 	if err != nil {
 		return fail(err)
 	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil {
+		return fail(err)
+	}
+	pkg = "./" + filepath.ToSlash(rel)
 
 	if err := checkBaseline(ctx, pkg, opts.run, root, opts.timeout); err != nil {
 		return fail(err)
@@ -319,6 +325,7 @@ func goTest(ctx context.Context, moduleRoot string, args []string) (*goTestCmd, 
 	}
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = moduleRoot
+	cmd.Env = primitives.ProjectEnv(cmd)
 	cmd.WaitDelay = killGrace + 3*time.Second
 	group.adopt(cmd)
 	return &goTestCmd{Cmd: cmd, group: group}, nil
@@ -485,12 +492,19 @@ func restore(path string, original []byte) {
 	}
 }
 
-func moduleDir(ctx context.Context) (string, error) {
-	out, err := goList(ctx, "-m", "-f", "{{.Dir}}").Output()
+func moduleDir(ctx context.Context, packageDir string) (string, error) {
+	cmd := goList(ctx, "-m", "-f", "{{.Dir}}")
+	cmd.Dir = packageDir
+	cmd.Env = append(cmd.Environ(), "GOWORK=off")
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("locate module root: %w", err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	root := strings.TrimRight(string(out), "\r\n")
+	if rel, err := filepath.Rel(root, packageDir); err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("no active Go module contains %s", packageDir)
+	}
+	return root, nil
 }
 
 func truncate(s string) string {
@@ -507,8 +521,9 @@ func packageFiles(ctx context.Context, pkg string) (string, []string, error) {
 		return "", nil, fmt.Errorf("go list %s: %w", pkg, err)
 	}
 	type listPkg struct {
-		Dir     string
-		GoFiles []string
+		Dir      string
+		GoFiles  []string
+		CgoFiles []string
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	var pkgs []listPkg
@@ -532,8 +547,9 @@ func packageFiles(ctx context.Context, pkg string) (string, []string, error) {
 		return "", nil, fmt.Errorf("pattern %s matches %d packages (%s) — mutate rewrites source in place and takes one package at a time; name it directly",
 			pkg, len(dirs), strings.Join(dirs, ", "))
 	}
-	if len(pkgs[0].GoFiles) == 0 {
+	files := append(pkgs[0].GoFiles, pkgs[0].CgoFiles...)
+	if len(files) == 0 {
 		return "", nil, fmt.Errorf("no Go files in %s", pkg)
 	}
-	return pkgs[0].Dir, pkgs[0].GoFiles, nil
+	return pkgs[0].Dir, files, nil
 }

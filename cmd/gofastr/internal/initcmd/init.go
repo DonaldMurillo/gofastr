@@ -21,6 +21,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/projectfs"
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
+	"github.com/DonaldMurillo/gofastr/internal/settingslock"
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 )
@@ -295,6 +297,11 @@ func createScaffoldDirs(name string, tmpl initTemplate) bool {
 		cli.OsExit(1)
 		return false
 	}
+	if err := writeProjectDefaults(name, tmpl); err != nil {
+		cli.Fail("Cannot set up project rules and agent hooks: %v", err)
+		cli.OsExit(1)
+		return false
+	}
 	var dirs []string
 	if tmpl.hasUI() {
 		dirs = append(dirs, "static")
@@ -333,10 +340,6 @@ func writeScaffoldConfig(name, dbURL string, opts initOptions) {
 	if err := writeEnvFile(name, initEnvContent(tmpl, dbURL)); err != nil {
 		cli.Fail("Failed to write .env: %v", err)
 		cli.OsExit(1)
-	}
-
-	if tmpl.hasUI() {
-		writeSettingsFile(name, opts.dbDriver)
 	}
 
 	gitignoreContent := `gen/
@@ -416,7 +419,7 @@ func setupGoModule(name, modulePath string) (string, bool) {
 	if preferredGo == "go"+minimumGo {
 		toolchainArg = "none"
 	}
-	editArgs := []string{"mod", "edit", "-go=" + minimumGo, "-toolchain=" + toolchainArg}
+	editArgs := []string{"mod", "edit", "-go=" + minimumGo, "-toolchain=" + toolchainArg, "-tool=" + primitives.ToolPath}
 	if pinnedVersion != "" {
 		editArgs = append(editArgs, "-require="+project.GofastrModule+"@"+pinnedVersion)
 	}
@@ -451,13 +454,25 @@ func runGoModInit(name, modulePath string) bool {
 }
 
 func runGitInit(name string) {
-	gitCmd := exec.Command("git", "init", name)
-	gitCmd.Stdout = os.Stdout
-	gitCmd.Stderr = os.Stderr
-	if err := gitCmd.Run(); err != nil {
-		cli.Info("Could not run 'git init': %v", err)
-		cli.Info("You may need to run 'git init' manually.")
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+		cli.Warn("Git setup skipped because GIT_DIR or GIT_WORK_TREE is set. In the new project, run `git init` and `gofastr primitives install-hooks` after go mod tidy.")
+		return
 	}
+	if _, err := os.Lstat(filepath.Join(name, ".git")); errors.Is(err, fs.ErrNotExist) {
+		gitCmd := exec.Command("git", "init", name)
+		gitCmd.Stdout = os.Stdout
+		gitCmd.Stderr = os.Stderr
+		if err := gitCmd.Run(); err != nil {
+			cli.Info("Could not run 'git init': %v", err)
+			cli.Info("Run `git init` and `gofastr primitives install-hooks` after go mod tidy.")
+			return
+		}
+	}
+	if err := primitives.InstallHook(name); err != nil {
+		cli.Warn("Pre-commit hook not installed: %v. Add `%s` to your pre-commit hook.", err, primitives.HookCommand(name))
+		return
+	}
+	cli.Info("Enabled the local pre-commit hook. After cloning, run `gofastr primitives install-hooks`.")
 }
 
 func printInitSummary(name, projName string, tmpl initTemplate, pinnedVersion string) {
@@ -489,9 +504,11 @@ func printInitSummary(name, projName string, tmpl initTemplate, pinnedVersion st
 }
 
 func writeOnboarding(name string, tmpl initTemplate, force bool) {
-	agentsMD := agentscmd.BuildAgentsMD()
-	if !tmpl.hasFrameworkOnboarding() {
-		agentsMD = barebonesAgentsMD()
+	var agentsMD []byte
+	if tmpl.hasFrameworkOnboarding() {
+		agentsMD = agentscmd.BuildAgentsMD(name)
+	} else {
+		agentsMD = barebonesAgentsMD(name)
 	}
 	if err := writeScaffoldFile(name, "AGENTS.md", agentsMD); err != nil {
 		cli.Fail("Failed to write AGENTS.md: %v", err)
@@ -616,9 +633,11 @@ func printCreatedFiles(tmpl initTemplate) {
 	}
 	fmt.Println("    .env                 : Environment configuration")
 	if tmpl.hasUI() {
-		fmt.Println("    gofastr.settings.yml : Project settings (process isolation)")
+		fmt.Println("    gofastr.settings.yml : Project settings (primitives and process isolation)")
 	}
 	fmt.Println("    .gitignore           : Git ignore rules")
+	fmt.Println("    primitives/          : Project north stars, rules and review questions")
+	fmt.Println("    .codex/hooks.json    : Check edits and the finished change in Codex")
 	fmt.Println()
 	if !tmpl.hasFrameworkOnboarding() {
 		fmt.Printf("  %s (read by AI coding tools):\n", cli.Bold("AI-agent onboarding"))
@@ -630,6 +649,7 @@ func printCreatedFiles(tmpl initTemplate) {
 	fmt.Printf("  %s (read by AI coding tools so they reach for framework primitives instead of reinventing):\n", cli.Bold("AI-agent onboarding"))
 	fmt.Println("    AGENTS.md            : Dev loop, rules and battery table; refresh with `gofastr agents sync`")
 	fmt.Println("    CLAUDE.md            : @AGENTS.md, so Claude Code reads the same file")
+	fmt.Println("    .claude/settings.json: Run the same checks in Claude Code")
 	fmt.Println("    .claude/skills/      : Claude Code skill (safe to delete if you only use Cursor/Aider)")
 	fmt.Println()
 }
@@ -638,6 +658,7 @@ func printInitNextSteps(name string, tmpl initTemplate) {
 	fmt.Printf("  %s:\n", cli.Bold("Next steps"))
 	cli.Printf("    cd %s\n", name)
 	fmt.Println("    go mod tidy          : Resolve dependencies")
+	fmt.Println("    gofastr primitives for main.go  : Show the rules for your first edit")
 	if tmpl == templateBarebones {
 		fmt.Println("    go run .             : Start the server")
 	} else {
@@ -681,6 +702,12 @@ Flags:
 Flags go before or after the name; --template, --module and --db take
 their value as --module=<path> or --module <path>.
 
+New projects include a primitives/ registry, agent hooks and a local
+pre-commit check. Run go mod tidy, then gofastr primitives about <work>.
+Strict checks are on by default. Configure them under primitives in
+gofastr.settings.yml. Existing settings, registries and hooks are preserved,
+even with --force.
+
 The generated go.mod pins the GoFastr release matching this CLI and
 carries GoFastr's go line, not the local Go version, plus a toolchain
 line only when GoFastr prefers a newer release than that minimum.
@@ -713,7 +740,7 @@ func writeMainGo(name, appName, modulePath string, tmpl initTemplate, dbDriver, 
 		dsnGuard := ""
 		if dsnredact.HasSecret(dbURL) {
 			dsnFallback = ""
-			dsnGuard = "\n\tif dsn == \"\" {\n\t\treturn nil, \"\", fmt.Errorf(\"DATABASE_URL is not set: the scaffolded .env (0600, gitignored) carries it; copy it next to the binary or export the variable\")\n\t}"
+			dsnGuard = "\n\tif dsn == \"\" {\n\t\treturn \"\", fmt.Errorf(\"DATABASE_URL is not set. Copy the scaffolded .env next to the binary or export the variable\")\n\t}"
 		}
 		content = fmt.Sprintf(mainEntitiesGoTemplate+"\n", modulePath, appName, driverImport, sqlDriver, dsnFallback, dsnGuard)
 	}
@@ -740,7 +767,7 @@ func writeScaffoldFile(dir, name string, data []byte) error {
 	return projectfs.WriteFile(dir, name, data, 0o644)
 }
 
-func existingScaffoldFiles(tmpl initTemplate) []string {
+func scaffoldFiles(tmpl initTemplate) []string {
 	files := []string{"main.go", ".env", "AGENTS.md", "CLAUDE.md"}
 	if tmpl.hasFrameworkOnboarding() {
 		files = append(files, filepath.Join(".claude", "skills", "gofastr-host", "SKILL.md"))
@@ -754,8 +781,12 @@ func existingScaffoldFiles(tmpl initTemplate) []string {
 	if tmpl.hasEntities() {
 		files = append(files, "screens_auth.go", filepath.Join("entities", "entities.go"))
 	}
+	return files
+}
+
+func existingScaffoldFiles(tmpl initTemplate) []string {
 	var existing []string
-	for _, f := range files {
+	for _, f := range scaffoldFiles(tmpl) {
 		if _, err := os.Lstat(f); err == nil {
 			existing = append(existing, f)
 		}
@@ -792,7 +823,16 @@ func writeGitignore(dir, content string) error {
 }
 
 func writeSettingsFile(name, _ string) {
-	content := `version: 1
+	if err := initializeSettings(name); err != nil {
+		cli.Fail("Failed to write %s: %v", settings.FileName, err)
+		cli.OsExit(1)
+	}
+}
+
+func initializeSettings(name string) error {
+	const defaults = `version: 1
+primitives:
+  strict: true
 isolation:
   enabled: true
   mode: worktree
@@ -803,10 +843,21 @@ isolation:
   services:
   env:
 `
-	if err := projectfs.WriteOwnerOnly(name, settings.FileName, []byte(content)); err != nil {
-		cli.Fail("Failed to write %s: %v", settings.FileName, err)
-		cli.OsExit(1)
+	lock, err := settingslock.Acquire(filepath.Join(name, settings.FileName))
+	if err != nil {
+		return err
 	}
+	defer lock.Close()
+	content, err := projectfs.ReadFile(name, settings.FileName)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		content = []byte(defaults)
+	case err != nil:
+		return err
+	default:
+		cli.Info("Keeping existing %s.", settings.FileName)
+	}
+	return projectfs.WriteOwnerOnly(name, settings.FileName, content)
 }
 
 func writeScreensGo(name, appName string, tmpl initTemplate) {
@@ -929,14 +980,14 @@ func reinitAgentsMD(dir string, force bool) bool {
 		return false
 	}
 	if err != nil {
-		writeReinitAgentsMD(dir, agentscmd.BuildAgentsMD())
+		writeReinitAgentsMD(dir, agentscmd.BuildAgentsMD(dir))
 		cli.Info("  ✓ AGENTS.md created")
 		return true
 	}
 	refreshed, changed, err := agentscmd.RefreshAgentsMD(existing)
 	switch {
 	case err != nil && force:
-		writeReinitAgentsMD(dir, agentscmd.BuildAgentsMD())
+		writeReinitAgentsMD(dir, agentscmd.BuildAgentsMD(dir))
 		cli.Warn("  ⚠ AGENTS.md overwritten (--force): its markers were missing, so your changes were replaced")
 	case err != nil:
 		cli.Fail("AGENTS.md sync failed: %v", err)
@@ -960,7 +1011,7 @@ func writeReinitAgentsMD(dir string, content []byte) {
 }
 
 func reinitBarebones(dir string, force bool) {
-	refreshStockFile(dir, "AGENTS.md", barebonesAgentsMD(), force)
+	refreshStockFile(dir, "AGENTS.md", barebonesAgentsMD(dir), force)
 	refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force)
 	fmt.Println()
 	cli.Info("  This is a barebones (core/ only) project, so the gofastr-host skill is")

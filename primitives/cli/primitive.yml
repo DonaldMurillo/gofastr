@@ -8,6 +8,10 @@ on_change:
   - A new, renamed or removed subcommand or flag updates framework/docs/content/cli.md in the same commit.
   - Each subcommand's code and tests live in its own package under cmd/gofastr/internal, which main only imports, so a change to one selects that package's tests and its importers and not the whole CLI.
 invariants:
+  - id: plugin-hooks-leave-agent-input
+    rule: Pre and post plugins receive empty input for primitives hook and stop so the checker or refusal handler can read the agent event.
+    enforced_by:
+      - test: cmd/gofastr.TestAgentEventSurvivesPluginInput
   - id: version-flag-only-in-the-command-slot
     rule: --version or -v prints the version only as the first argument; after a command name it is that command's argument, so `test -v` reaches test and `dev -v` gets dev's unknown-flag refusal.
     enforced_by:
