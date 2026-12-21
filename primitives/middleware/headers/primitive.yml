@@ -40,6 +40,12 @@ invariants:
       - test: core/middleware.TestReportingEndpointsKeepsLines
       - test: core/middleware.TestCSPReportingSeesTabSeparatedDirectives
       - test: core/middleware.TestCSPReportURIRefusesHeaderBreakers
+  - id: default-csp-media-sources
+    rule: With MediaSources set, the default policy carries media-src 'self' then each source once, built by MediaSrcDirective; with it unset the default policy names no media-src. A source that is blank or holds a space, quote, comma, semicolon, backslash or control byte panics, and MediaSources beside ContentSecurityPolicy panics naming both fields, since the host's policy replaces the default.
+    enforced_by:
+      - test: core/middleware.TestDefaultCSPAllowsMediaSources
+      - test: core/middleware.TestMediaSourcesRefusesHeaderBreakers
+      - test: core/middleware.TestMediaSourcesRefusedBesideHostPolicy
   - id: report-sink-is-bounded
     rule: handler.CSPReportHandler takes only a POST of application/reports+json or application/csp-report up to 64 KiB, decodes it with UnmarshalStrict so a duplicate or case-folded key is a 400, passes at most 16 csp-violation entries per request, cuts URLs at their query, and escapes control bytes in every field before capping it at 256 bytes.
     enforced_by:
