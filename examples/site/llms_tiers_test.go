@@ -159,7 +159,9 @@ func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := read("docs/" + tp.Name + ".md")
-		if n, site := strings.Count(got, "](../"), strings.Count(string(want), "](/"); n != site {
+		// A site link is a root path as written, or a repo link to a project
+		// document (ROADMAP.md), which the rewrite turns into its page.
+		if n, site := strings.Count(got, "](../"), strings.Count(string(repoRelativeLinksToGitHub([]byte(want))), "](/"); n != site {
 			t.Errorf("exported docs/%s.md has %d ../ links, want only its %d site links: a repo ../ link resolves outside the export", tp.Name, n, site)
 		}
 		if strings.Contains(got, "](/") {

@@ -34,6 +34,14 @@ few lines, and link the PR or the docs page for the rest.
   line in the palette tells readers they can ask this way. See
   [Command palette assistant](framework/docs/content/compute.md#command-palette-assistant).
 
+- **gofastr.dev has changelog, roadmap, security, license, contributing
+  and FAQ pages.** The first five render this repo's `CHANGELOG.md`,
+  `ROADMAP.md`, `SECURITY.md`, `LICENSE` and `CONTRIBUTING.md`, which a
+  new root package embeds as `gofastr.ProjectDocs`. Links between those
+  files and the docs now land on site pages. The footer links them, the
+  header's Docs button opens `/docs/`, and `/examples` lists the apps
+  built with GoFastr.
+
 ### Changed
 
 - **Sign in with ChatGPT is tested on macOS.** The ticket desk example

@@ -1,16 +1,8 @@
 # GoFastr roadmap
 
-Forward-looking work that isn't built yet (or isn't finished yet). Shipped
-features live in `framework/docs/content/<feature>.md` (also embedded into
-the binary: run `gofastr docs` to browse), and architectural invariants and
-decisions live in `primitives/` (`go run ./cmd/primitives`).
-Smaller tracked work, such as desktop platform gaps, lives in GitHub
-issues.
+This page lists work that is not built or finished yet. Each section ends with a status note. Smaller tracked work, such as desktop platform gaps, is in GitHub issues.
 
-Each section ends with a status note. When something ships, delete it from
-here and document it in `framework/docs/content/<feature>.md`. Full design
-sketches for deleted sections live in git history (this file was trimmed
-of ~10 shipped sections on 2026-07-15).
+Read shipped feature docs in `framework/docs/content/<feature>.md`, or run `gofastr docs` to browse the copy embedded in the binary. Find architectural invariants and decisions in `primitives/` or with `go run ./cmd/primitives`. When something ships, delete it here and document it in `framework/docs/content/<feature>.md`. Full design sketches for deleted sections stay in git history.
 
 ---
 
