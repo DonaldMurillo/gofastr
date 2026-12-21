@@ -25,15 +25,6 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
-### Added
-
-- **Command palette assistant.** `CommandPaletteConfig.Assistant` lets
-  readers describe a page in plain words. A tool-calling model in a
-  `core-ui/compute` worker, such as Cactus Needle 3, picks one of the
-  palette's `Commands`, and the palette opens that command's `Href`. A
-  line in the palette tells readers they can ask this way. See
-  [Command palette assistant](framework/docs/content/compute.md#command-palette-assistant).
-
 ### Changed
 
 - **Sign in with ChatGPT is tested on macOS.** The ticket desk example
@@ -48,6 +39,11 @@ few lines, and link the PR or the docs page for the rest.
 - A command palette closed and opened again by a click opened with its
   list hidden. Pressing the palette's shortcut while it was open also
   hid the list.
+- Picking a command palette or combobox row with the keyboard left a
+  page with unsaved edits in a `data-hui-leave-guard` form without
+  asking. It now asks first, as a link click does.
+- A click inside a command palette but outside its search field and
+  list, such as on its footer, hid the list.
 
 ## [0.102.0] - 2026-12-20
 

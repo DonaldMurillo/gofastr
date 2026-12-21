@@ -48,9 +48,6 @@ type CommandPaletteConfig struct {
 	SearchPage string
 	// FallbackHref is the same-origin page the trigger links to without script. Required.
 	FallbackHref string
-	// Assistant lets the reader describe a page in plain words; a
-	// tool-calling model picks one of Commands to open. Nil has none.
-	Assistant *PaletteAssistant
 	// Ctx resolves the trigger CommandPalette returns. Nil uses English.
 	Ctx context.Context
 	// ExtraAttrs land on the palette panel; class, id and data-cui-* are dropped.
@@ -114,7 +111,6 @@ func checkCommandPalette(cfg CommandPaletteConfig) {
 	if !uiaction.SameOriginPath(cfg.FallbackHref) {
 		panic("ui: CommandPalette FallbackHref must be same-origin and start with /, not " + cfg.FallbackHref)
 	}
-	checkPaletteAssistant(cfg)
 }
 
 // CommandPaletteTrigger renders the palette's trigger with ctx, not
@@ -197,12 +193,11 @@ func commandPalette(cfg CommandPaletteConfig, build func(context.Context) Comman
 			closeLabel:    i18nui.CommandPaletteClose.Text(ctx),
 			escKey:        i18nui.KeyEsc.Text(ctx),
 			loadingLabel:  i18nui.HuiComboboxLoading.Text(ctx),
-			emptyLabel:    paletteEmptyLabel(ctx, c),
+			emptyLabel:    i18nui.HuiComboboxNoResults.Text(ctx),
 			searchPage:    c.SearchPage,
 			allLabel:      i18nui.SearchResultsAll.Text(ctx),
 			words:         StringsFor(ctx),
 			extraAttrs:    html.SafeExtraAttrs(c.ExtraAttrs),
-			assistant:     newPaletteAssistantView(ctx, c),
 		}
 	}}
 	b := preset.Modal(name).
@@ -211,15 +206,6 @@ func commandPalette(cfg CommandPaletteConfig, build func(context.Context) Comman
 		LabelledBy(name+"-title").
 		Slot("body", slot)
 	return trigger, b
-}
-
-// paletteEmptyLabel is what the palette says when nothing matches: with
-// an Assistant, that Enter asks it.
-func paletteEmptyLabel(ctx context.Context, cfg CommandPaletteConfig) string {
-	if cfg.Assistant != nil {
-		return i18nui.CommandPaletteAssistEmpty.Text(ctx)
-	}
-	return i18nui.HuiComboboxNoResults.Text(ctx)
 }
 
 func palettePlaceholder(ctx context.Context, cfg CommandPaletteConfig) string {
@@ -310,7 +296,6 @@ type commandPaletteSlot struct {
 	allLabel      string
 	words         *headless.Strings
 	extraAttrs    html.Attrs
-	assistant     *paletteAssistantView
 }
 
 func (s *commandPaletteSlot) Render() render.HTML {
@@ -343,18 +328,12 @@ func (s *commandPaletteSlot) Render() render.HTML {
 		opts[i] = headless.ComboboxOption{Value: o.Value, Label: o.Label, Href: o.Href, Meta: o.Meta}
 	}
 	var parts headless.Parts
-	parts.Attrs = headless.PartAttrs{}
-	if s.assistant != nil {
-		// The input names the assistant's hint, so a screen reader
-		// hears that plain words work when it lands in the field.
-		parts.Attrs[headless.PartComboboxInput] = html.Attrs{"aria-describedby": inputID + "-assist"}
-	}
 	if s.search {
-		parts.Attrs[headless.PartComboboxListbox] = html.Attrs{
+		parts.Attrs = headless.PartAttrs{headless.PartComboboxListbox: {
 			"data-search":         "",
 			"data-search-loading": s.loadingLabel,
 			"data-search-empty":   s.emptyLabel,
-		}
+		}}
 		if s.searchPage != "" {
 			parts.Attrs[headless.PartComboboxListbox]["data-search-all"] = s.searchPage
 			parts.Attrs[headless.PartComboboxListbox]["data-search-all-label"] = s.allLabel
@@ -370,7 +349,6 @@ func (s *commandPaletteSlot) Render() render.HTML {
 		DebounceMS:     s.debounceMs,
 		Options:        opts,
 		EmptyHTML:      render.HTML(s.emptyHTML),
-		EmptyText:      s.emptyLabel,
 		Inline:         true,
 		Parts:          parts,
 		Strings:        s.words,
@@ -396,14 +374,10 @@ func (s *commandPaletteSlot) Render() render.HTML {
 		hints,
 	)
 
-	var assist render.HTML
-	if s.assistant != nil {
-		assist = s.assistant.render(inputID)
-	}
 	return commandPaletteStyle.WrapHTML(html.Div(html.DivConfig{
 		Class:      "fui-cmd-palette cui-slot-bare",
 		ExtraAttrs: s.extraAttrs,
-	}, srTitle, combo, assist, footer))
+	}, srTitle, combo, footer))
 }
 
 func hintChip(key, label string) render.HTML {
@@ -649,64 +623,10 @@ func commandPaletteCSS(_ style.Theme) string {
   background: var(--color-surface, #fff);
   font-size: var(--text-xs, 0.75rem);
 }
-/* The assistant bar (Assistant): the line saying plain words work,
-   which turns into the assistant's progress and answer, and its Ask
-   button, between the list and the footer. */
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm, 4px);
-  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
-  border-top: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
-  color: var(--color-text-muted, #52525B);
-  font-size: var(--text-sm, 0.875rem);
-  flex: 0 0 auto;
-}
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist-icon {
-  /* Knob: --ui-cmd-palette-assist-icon-size (1rem) sizes the compass. */
-  flex: 0 0 auto;
-  inline-size: var(--ui-cmd-palette-assist-icon-size, 1rem);
-  block-size: var(--ui-cmd-palette-assist-icon-size, 1rem);
-  color: var(--color-primary);
-}
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist-text {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  margin: 0;
-  line-height: var(--leading-snug, 1.4);
-}
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist:has([aria-busy="true"]) .fui-cmd-palette__assist-text {
-  color: var(--color-text, #09090B);
-}
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist-ask {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-sm, 4px);
-  /* The 44px tap floor without a taller row, as the close button does. */
-  min-block-size: var(--spacing-touch-target, 44px);
-  margin-block: calc(-1 * var(--spacing-sm, 4px));
-  padding-inline: var(--spacing-md, 8px);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radii-sm, 6px);
-  color: var(--color-text, #09090B);
-  font: inherit;
-  font-weight: var(--font-weight-medium);
-  cursor: pointer;
-}
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist-ask:hover {
-  background: var(--color-surface-soft, #F4F4F5);
-}
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist-ask:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
-}
 /* A touch screen has no arrow keys or Esc to hint at: the footer keeps
-   only its close button, and Ask its word. */
+   only its close button. */
 @media (hover: none) and (pointer: coarse) {
-  [data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__hints,
-  [data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__assist-ask .fui-cmd-palette__kbd { display: none; }
+  [data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__hints { display: none; }
 }
 @media (max-width: 540px) {
   /* Full-screen sheet, bounded to exactly the dynamic viewport: the
