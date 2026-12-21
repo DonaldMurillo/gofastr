@@ -27,6 +27,8 @@ running GoFastr app via MCP. For deep recipes, jump to:
 
 | User asks…                                  | Reach for                                                |
 |---------------------------------------------|----------------------------------------------------------|
+| "Did my edit build?" / "Why is the app down?" | `dev_status` (`gofastr dev` only)                      |
+| "Why did this request answer 500?"          | `dev_output` with `contains: "panic"` (`gofastr dev` only) |
 | "What just happened?" / "Why is X failing?" | `log_recent`, `log_filter` (log-debug)                   |
 | "Trace request ID abc-123"                  | `log_filter` with `request_id` + `historical=true`       |
 | "Is the app ready?"                         | `app_readiness` (app-introspect)                         |
@@ -51,10 +53,16 @@ running GoFastr app via MCP. For deep recipes, jump to:
 auto-mounts `/mcp` and enables introspection + control, every
 CRUD-enabled entity serves its `{entity}_*` data tools (no `mcp: true`
 needed), and battery/log (if registered) auto-enables its `log_*`
-tools. Opt-out: `GOFASTR_DEV_MCP=0`. The one exception is the
+tools. Opt-out: `gofastr dev --no-mcp` or `GOFASTR_DEV_MCP=0`. The one exception is the
 `framework_docs_*` set: the dev loop never implies it, the app passes
 `framework.WithMCPTools(mcptools.Register)` (generated apps do). So for a
 dev-loop app there is nothing else to wire; just connect.
+
+Connect with `gofastr dev mcp` (stdio; new apps list it in `.mcp.json`). It
+serves `dev_status` and `dev_output` even while the app builds, fails to build
+or has crashed, when `/mcp` itself answers 503, and forwards the app's own
+tools while it is up. After a save, call `dev_status` with `after_build` set to
+the last build number you saw.
 
 Outside the dev loop, the app opts in explicitly:
 

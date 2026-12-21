@@ -95,6 +95,10 @@ invariants:
     enforced_by:
       - test: framework.TestContractDevToolsAreAbsentOutsideDevLoop
       - test: framework.TestContractToolsFollowDevMode
+  - id: dev-loop-tools-need-the-record
+    rule: dev_status and dev_output register only under gofastr dev with its record, as dev-implied tools, so GOFASTR_DEV_MCP=0 leaves them out and an exposed bind withdraws them.
+    enforced_by:
+      - test: framework.TestDevLoopToolsFollowTheRecord
   - id: verify-never-echoes-secrets
     rule: contracts_verify replaces the message of a diagnostic marked RedactSnippet with its rule title.
     judge: Does this change let contracts_verify return the message of a diagnostic marked RedactSnippet instead of its rule title?

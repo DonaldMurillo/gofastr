@@ -1,0 +1,35 @@
+primitive: dev.state
+summary: The record gofastr dev keeps in .gofastr/dev of its phase, build count and output, and the dev_status and dev_output tools that read it.
+code:
+  - internal/devstate/
+docs:
+  - framework/docs/content/dev-livereload.md
+invariants:
+  - id: one-definition-of-the-tools
+    rule: Tools is the one definition of dev_status and dev_output, served by the app's /mcp and by gofastr dev mcp alike.
+    judge: Does this change define dev_status or dev_output, or read state.json or output.log, anywhere but internal/devstate?
+  - id: status-explains-a-down-app
+    rule: Status carries the build error after a failed build and the exit status with the app's last output after an exit, and reports starting until the address accepts connections.
+    enforced_by:
+      - test: internal/devstate.TestStatusFollowsTheLoop
+      - test: internal/devstate.TestStatusWithoutARecordSaysNotRunning
+  - id: a-dead-loop-reads-stopped
+    rule: A record whose process is gone reads as stopped, and only a record whose process is alive refuses a second recorder.
+    enforced_by:
+      - test: internal/devstate.TestDeadLoopReadsAsStopped
+      - test: internal/devstate.TestSecondLoopIsRefusedWhileTheFirstLives
+  - id: record-is-bounded
+    rule: The output is kept in at most two files of maxOutputFile, and an answer holds at most maxOutputLines lines and maxOutputBytes bytes, newest kept.
+    enforced_by:
+      - test: internal/devstate.TestOutputIsBounded
+      - test: internal/devstate.TestOutputCoversTheCurrentBuild
+  - id: record-is-private
+    rule: The directory is 0700 and its files 0600, it ignores itself in Git, and neither writing nor reading follows a link out of the project.
+    enforced_by:
+      - test: internal/devstate.TestRecordIsPrivateAndIgnored
+      - test: internal/devstate.TestRecordFollowsNoLinkOut
+  - id: recording-never-breaks-the-loop
+    rule: A failed write to the output never fails the app's own write, dev_status reports it as output_error, and a nil Recorder does nothing.
+    enforced_by:
+      - test: internal/devstate.TestLostOutputIsReported
+      - test: internal/devstate.TestNilRecorderRecordsNothing

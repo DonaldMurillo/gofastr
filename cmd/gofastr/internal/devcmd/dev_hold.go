@@ -14,12 +14,13 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
+	"github.com/DonaldMurillo/gofastr/internal/devstate"
 )
 
 const (
-	holdBuilding    = "building"
-	holdBuildFailed = "build-failed"
-	holdExited      = "exited"
+	holdBuilding    = devstate.Building
+	holdBuildFailed = devstate.BuildFailed
+	holdExited      = devstate.Exited
 )
 
 const holdDetailLimit = 64 << 10
@@ -33,6 +34,7 @@ type devHold struct {
 	exposed    bool
 	liveReload bool
 	hosts      []string
+	record     *devstate.Recorder
 
 	mu      sync.Mutex
 	ln      net.Listener
@@ -87,8 +89,17 @@ func (h *devHold) show(phase, detail string) {
 	h.gen++
 	close(h.changed)
 	h.changed = make(chan struct{})
+	h.record.Phase(phase, h.detail)
 	h.mu.Unlock()
 	h.relisten()
+}
+
+// recorder is the loop's record, nil when MCP is off or no hold serves the address.
+func (h *devHold) recorder() *devstate.Recorder {
+	if h == nil {
+		return nil
+	}
+	return h.record
 }
 
 func (h *devHold) relisten() {

@@ -355,6 +355,10 @@ Cursors are scoped to their list method and signing key. With an app secret (`GO
 - **Origin & DNS-rebinding guards:** Browser `Origin` must be same-origin unless allowed via `SetAllowedOrigins`. Pin local hosts with `SetAllowedHosts` or `SetRequireLoopbackHost(true)` (automatic in `gofastr dev`).
 - **Context helpers:** `WithRequest` / `RequestFromContext` expose the inbound `*http.Request` (used by CRUD tools to forward auth headers and `Host`); `StreamSSE(w, event, data)` writes a single SSE event safely.
 
+## Dev server tools
+
+Under `gofastr dev`, an app's `/mcp` also serves two read-only tools, `dev_status` (build state, compiler error, crash output) and `dev_output` (recent build and app output). They exist only there: a deployed app does not register them, and a non-loopback bind withdraws them. `gofastr dev mcp` serves the same two over stdio while the app is down. See [Dev loop + agents](dev-livereload.md#dev-loop--agents) for the arguments, client setup and opt-out.
+
 ## MCP Apps & widget client
 
 `RegisterApp(mcp.AppConfig{...})` registers an interactive HTML `ui://` resource and its launching tool together. Configure iframe CSP allowlists via `mcp.AppCSP` (`ConnectDomains`, `ResourceDomains`, `FrameDomains`, `BaseURIDomains`). Wrapping `AppConfig.Handler` with `mcp.Gated` (or `mcp.Decorate` around it) gates the `ui://` resource (`resources/list`, `resources/read`, and `list_changed` notifications) and hides the app's tool in `tools/list` for refused callers.

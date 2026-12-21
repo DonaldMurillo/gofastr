@@ -1,0 +1,47 @@
+primitive: cli.dev.mcp
+summary: "`gofastr dev mcp`: the stdio MCP server an agent's client runs, which answers dev_status and dev_output from the loop's record and forwards every other call to the running app's /mcp."
+code:
+  - cmd/gofastr/internal/devcmd/dev_mcp.go
+  - cmd/gofastr/internal/devcmd/dev_record.go
+docs:
+  - framework/docs/content/dev-livereload.md
+  - framework/docs/content/cli.md
+invariants:
+  - id: answers-with-no-app
+    rule: The bridge starts, lists dev_status and dev_output and answers them whether the app is building, failed, exited or was never started, and a call to an app tool then returns isError with the reason instead of a protocol error.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgeAnswersWithoutADevServer
+      - test: cmd/gofastr/internal/devcmd.TestBridgeSaysWhyTheAppIsDown
+  - id: stdout-is-the-protocol
+    rule: Nothing but JSON-RPC lines reaches the bridge's stdout; every CLI message goes to stderr.
+    enforced_by:
+      - test: cmd/gofastr.TestDevMCPKeepsStdoutForTheProtocol
+  - id: tools-follow-the-app
+    rule: The bridge lists the tools of each new app process, keeps dev_status and dev_output its own, and announces a changed list once the client is initialized, never before.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgeServesTheAppsTools
+  - id: a-forwarded-call-is-sent-once
+    rule: A call whose connection breaks is reported as may or may not have run and is never sent again.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgeNeverRepeatsACall
+  - id: status-waits-for-a-newer-build
+    rule: dev_status with after_build answers once a build newer than that number has settled, or says after its bounded wait that none started.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgeStatusWaitsForTheNextBuild
+  - id: forwards-to-loopback-only
+    rule: The bridge sends requests only to a loopback address and through no proxy, whatever address the record in the checkout names.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgeStaysOnThisMachine
+decisions:
+  - id: bridge-beside-the-loop
+    date: 2026-12-21
+    status: accepted
+    decision: The client launches a stdio process that reads the loop's record from disk, apart from the gofastr dev process.
+    rejected:
+      - option: Let the hold page answer /mcp while no app runs.
+        why: It would break cli.dev.hold/every-request-gets-a-503, and a client that starts before gofastr dev still finds nothing to connect to.
+      - option: Keep an HTTP MCP endpoint in gofastr dev on a second port.
+        why: The client's configuration would need the port before the loop picks it, and a session opened before the loop starts marks the server as failed.
+      - option: Have the client's process run the dev loop itself.
+        why: The dev server would live and die with the agent session, and a developer's own gofastr dev would fight it for the port.
+    upholds: [answers-with-no-app, tools-follow-the-app]

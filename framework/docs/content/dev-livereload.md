@@ -10,7 +10,7 @@ When you run `gofastr dev`, GoFastr watches your source files, rebuilds and rest
 | `GOFASTR_ENV` | unset | `production`, `prod`, `live`, or `staging` acts as a hard kill switch disabling dev features even if `GOFASTR_DEV=1` |
 | `GOFASTR_DEV_LIVERELOAD` | unset (on) | Set to `0` to disable browser auto-reload while keeping rebuild-on-save |
 | `GOFASTR_DEV_LAYOUT` | unset (on) | Set to `0` to disable the layout overlay script |
-| `GOFASTR_DEV_MCP` | unset (on) | Set to `0` to disable dev-mode `/mcp` auto-mount |
+| `GOFASTR_DEV_MCP` | unset (on) | Set to `0` to disable dev-mode `/mcp` auto-mount and the build and output record; `gofastr dev --no-mcp` does the same |
 
 ## How livereload works
 
@@ -28,7 +28,35 @@ Press **Alt+Shift+L** on any dev page to toggle an overlay outlining `data-cui-l
 
 ## Dev loop + agents
 
-Under `gofastr dev`, GoFastr mounts `/mcp` automatically with introspection tools (`app_routes`, `app_readiness`, `app_config`), module toggles, all CRUD entity data tools, and—when `battery/log` is mounted—debug log tools (`log_recent`, `log_filter`, `log_metrics`, `log_set_level`). See [Agent-ready](agent-ready.md).
+`gofastr dev` lets a coding agent see what the terminal shows. This is on by default. Two MCP tools carry it:
+
+| Tool | Answers |
+| --- | --- |
+| `dev_status` | The phase (`building`, `build-failed`, `starting`, `running`, `exited` or `stopped`), the build number and the URL. After a failed build it has the compiler error. After a crash it has the app's last output. |
+| `dev_output` | The last lines of the build and the app, with request panics and their stacks. Covers the current build. Arguments: `lines` (default 100, at most 1000), `contains`, `all_builds`. |
+
+New apps are set up for Claude Code. `gofastr init` writes this `.mcp.json` (every template except barebones):
+
+```json
+{
+  "mcpServers": {
+    "gofastr-dev": {
+      "command": "gofastr",
+      "args": ["dev", "mcp"]
+    }
+  }
+}
+```
+
+**To use it in an app you already have,** add that file, or add the `gofastr-dev` entry to the one you have. Claude Code asks once before it starts a project's MCP server. For another client, register the command `gofastr dev mcp` as a stdio server, with `--dir <path>` when the client does not start in the project.
+
+The client runs `gofastr dev mcp`; you never type it. It stays connected while the app builds, fails, crashes and restarts, and works before you start `gofastr dev`. While the app is up it also offers the app's own MCP tools. A call made during a build waits up to 30 seconds for the app. If the app is down, the call returns the reason. After a save, `dev_status` with `after_build` set to the last build number waits for the rebuild. The app's tools need an app on a loopback address.
+
+**To turn it off,** run `gofastr dev --no-mcp`, or set `GOFASTR_DEV_MCP=0`. The app then starts with no dev tools and nothing is recorded. An app that calls `framework.WithMCP` keeps its own `/mcp`. Shared previews (`--share`) and an address on port 0 record nothing either.
+
+The record is in `.gofastr/dev/`: `state.json`, `output.log` and `output.old.log`, about 2 MiB at most. The files are readable by you only and Git ignores them. They hold whatever the app prints, so an app that prints a secret puts it there too. With the record on, the app's stdout and stderr are pipes. The [log battery](log.md) still prints its colored console, but a program that checks for a terminal itself will not find one.
+
+The app's `/mcp` serves `dev_status` and `dev_output` too, while the app is up. Under `gofastr dev`, GoFastr mounts `/mcp` automatically with introspection tools (`app_routes`, `app_readiness`, `app_config`), module toggles, all CRUD entity data tools, and—when `battery/log` is mounted—debug log tools (`log_recent`, `log_filter`, `log_metrics`, `log_set_level`). See [Agent-ready](agent-ready.md).
 
 ## Common mistakes
 
