@@ -465,11 +465,14 @@ func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp comp
 	if site := ds.siteDescriptionTag(); own == "" && site != "" {
 		parts = append(parts, site)
 	}
+	hostHead, _ := scanDescriptions(stripInlineScripts(ds.headHTML), 0)
+	if tag := ds.ogTitleFallback(ctx, pagePath, comp, head, hostHead); tag != "" {
+		head = strings.TrimPrefix(head+"\n"+tag, "\n")
+	}
 	if head != "" {
 		parts = append(parts, head)
 	}
 	parts = append(parts, siteTagsNotOverridden(ds.socialTags, head)...)
-	hostHead, _ := scanDescriptions(stripInlineScripts(ds.headHTML), 0)
 	if tag := ogDescriptionFallback(parts, hostHead); tag != "" {
 		parts = append(parts, tag)
 	}

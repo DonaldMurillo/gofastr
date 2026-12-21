@@ -566,3 +566,61 @@ func TestOGDescriptionFollowsThePage(t *testing.T) {
 		}
 	}
 }
+
+type titledComp struct{ title string }
+
+func (titledComp) Render() render.HTML                  { return render.Raw("<p>page</p>") }
+func (c titledComp) ScreenTitle(context.Context) string { return c.title }
+func (ownOGTitleComp) ScreenSEO(context.Context) SEO    { return SEO{OG: &OG{Title: "Own title"}} }
+
+type ownOGTitleComp struct{ titledComp }
+
+// A shared link names the page it points at: og:title follows the page's
+// title, the site-wide OG title stays the default for an untitled page, and
+// a page's own og:title wins.
+func TestOGTitleFollowsThePage(t *testing.T) {
+	a := app.NewApp("Site")
+	page, bare, own := titledComp{title: "Security"}, titledComp{}, ownOGTitleComp{titledComp{title: "Security"}}
+	a.Register("/page", page, nil)
+	a.Register("/bare", bare, nil)
+	a.Register("/own", own, nil)
+	ds := New(a, WithOpenGraph(OG{Title: "Site", Type: "website"}))
+	for _, tc := range []struct {
+		path string
+		comp component.Component
+		want string
+	}{
+		{"/page", page, "Security — Site"},
+		{"/bare", bare, "Site"},
+		{"/own", own, "Own title"},
+	} {
+		head := withoutPageMetadataMarkers(ds.screenHeadHTML(context.Background(), tc.path, tc.comp))
+		if n := strings.Count(head, `property="og:title"`); n != 1 {
+			t.Errorf("%s: %d og:title tags, want 1:\n%s", tc.path, n, head)
+		}
+		if want := `<meta property="og:title" content="` + tc.want + `">`; !strings.Contains(head, want) {
+			t.Errorf("%s: head lacks %s:\n%s", tc.path, want, head)
+		}
+	}
+
+	w := httptest.NewRecorder()
+	ds.ServeHTTP(w, httptest.NewRequest("GET", "/page", nil))
+	if body := w.Body.String(); strings.Count(body, `property="og:title"`) != 1 || !strings.Contains(body, `property="og:title" content="Security — Site"`) {
+		t.Error("full page /page does not carry exactly one og:title naming the page")
+	}
+
+	for _, tc := range []struct {
+		name string
+		opts []Option
+		want int
+	}{
+		{"no Open Graph", nil, 0},
+		{"head og:title", []Option{WithHeadHTML(`<meta property="og:title" content="Host">`)}, 1},
+	} {
+		w := httptest.NewRecorder()
+		New(a, tc.opts...).ServeHTTP(w, httptest.NewRequest("GET", "/page", nil))
+		if n := strings.Count(w.Body.String(), `property="og:title"`); n != tc.want {
+			t.Errorf("%s: %d og:title tags, want %d", tc.name, n, tc.want)
+		}
+	}
+}
