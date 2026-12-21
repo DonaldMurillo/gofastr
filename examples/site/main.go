@@ -725,10 +725,9 @@ func setupServer() *framework.App {
 	}))
 	fwApp.Router().Get("/__site/datepicker/single-month", http.HandlerFunc(serveGuideSingleDateMonth))
 
-	// Multi-step wizard round-trip demo (self-contained full-page form that
-	// POSTs to itself, no site chrome). GET renders step 0; POST advances.
-	fwApp.Router().Get(wizardDemoPath, http.HandlerFunc(WizardDemoHandler))
-	fwApp.Router().Post(wizardDemoPath, http.HandlerFunc(WizardDemoHandler))
+	// Multi-step wizard demo: the screen (registerScreens) answers GET,
+	// this route answers each step's POST (screen_wizard.go).
+	fwApp.Router().Post(wizardDemoPath, wizardDemoPost(host))
 
 	// battery/print demo documents under /print/*.
 	registerPrintDemos(fwApp)
@@ -928,6 +927,7 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 	// SEO demo pages (per-concern interfaces + the ScreenSEO bundle).
 	site.Register("/seo", &SEOScreen{}, nil)
 	site.Register("/seo-bundle", &SEOBundleScreen{}, nil)
+	site.Register(wizardDemoPath, &WizardDemoScreen{}, nil)
 
 	group.Screen(groupScreen("/components/", &ComponentsIndexScreen{}), nil)
 	for _, entry := range componentCatalog {

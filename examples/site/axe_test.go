@@ -154,6 +154,7 @@ func axePages(t *testing.T) []string {
 	out = append(out,
 		"/", "/docs/", "/examples", "/examples/workspace", "/kiln",
 		"/seo", "/seo-bundle", "/components/", "/headless/",
+		wizardDemoPath,
 	)
 	// The headless showcase pages, derived from the routes the screens
 	// themselves enumerate (landingRoutes): both pages under every
