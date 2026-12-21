@@ -1,6 +1,14 @@
 # GoFastr FM Tracks
 
-Register track metadata in `../tracks.go` (`Catalog()`). You can serve the MP3s in two ways:
+The live `https://gofastr.dev` build reads the playlist snapshot in
+[`../media.go`](../media.go) and streams MP3s from [GoFastr Media](https://media.gofastr.dev/).
+When the station changes, compare the ordered IDs, titles, vibes, durations and
+filenames against the [manifest](https://media.gofastr.dev/radio/manifest.json).
+Only the playlist belongs in this checkout. Leave `GOFASTR_RADIO_BASE_URL` unset
+to use this mode.
+
+For a custom station, register track metadata in `../tracks.go` (`Catalog()`).
+The two options below also work with static exports.
 
 ## 1. GitHub Release + Server Disk Cache (Recommended for real songs)
 
@@ -19,6 +27,6 @@ Running `site --export` with `GOFASTR_RADIO_BASE_URL` set fetches the tracks thr
 
 ## 2. Embedded Local Tracks (Default for local dev)
 
-When `GOFASTR_RADIO_BASE_URL` is unset, `examples/site` serves the embedded `.mp3` files in this directory directly at `/radio/<file>`.
+With the default site origin and `GOFASTR_RADIO_BASE_URL` unset, `examples/site` serves the embedded `.mp3` files in this directory directly at `/radio/<file>`.
 
 Recommended encoding: 128–160 kbps MP3 (`ffmpeg -i input.wav -c:a libmp3lame -b:a 128k output.mp3`).

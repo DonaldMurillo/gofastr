@@ -141,7 +141,10 @@ func parseIconShapes(body string) []svgShape {
 // Vendored framework/ui/icons geometry is included as structured SVG shapes so
 // site-radio.js renders icons via createElementNS (100% Trusted Types safe).
 func ManifestJSON() []byte {
-	tracks := Catalog()
+	return manifestJSON(Catalog())
+}
+
+func manifestJSON(tracks []Track) []byte {
 	items := make([]manifestTrack, len(tracks))
 	for i, t := range tracks {
 		src := t.File
@@ -174,6 +177,14 @@ func ManifestJSON() []byte {
 	return raw
 }
 
+func mountManifest(r *router.Router, manifest []byte) {
+	r.Get("/radio/manifest.json", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(manifest)
+	}))
+}
+
 // Mount serves GoFastr FM audio at /radio/{file} with HTTP Range support plus
 // the lazy JSON manifest at /radio/manifest.json. When GOFASTR_RADIO_BASE_URL
 // is set, tracks are fetched once from upstream (e.g. a GitHub Release) and
@@ -189,16 +200,15 @@ func Mount(r *router.Router) {
 // MountWithCache mounts /radio/manifest.json and /radio/{file}, serving from
 // cache when non-nil or falling back to embedded demo tracks when nil.
 func MountWithCache(r *router.Router, cache *Cache) {
+	mountManifest(r, ManifestJSON())
+	mountTracks(r, cache)
+}
+
+func mountTracks(r *router.Router, cache *Cache) {
 	sub, err := fs.Sub(embeddedTracks, "tracks")
 	if err != nil {
 		panic(fmt.Sprintf("siteradio: tracks fs: %v", err))
 	}
-	manifest := ManifestJSON()
-	r.Get("/radio/manifest.json", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		_, _ = w.Write(manifest)
-	}))
 	r.Get("/radio/{file}", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		name := req.PathValue("file")
 		if !isAllowedCatalogFile(name) {

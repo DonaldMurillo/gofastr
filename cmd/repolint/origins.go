@@ -14,12 +14,14 @@ var exampleAbsoluteURLRe = regexp.MustCompile(`(?i)https://([A-Za-z0-9._-]+)`)
 // code: a reserved documentation domain, loopback, a spec or schema
 // host, or a host the project serves from.
 func allowedExampleHost(host string) bool {
+	host = strings.ToLower(host)
 	switch host {
 	case "example.com", "example.net", "example.org",
 		"localhost", "127.0.0.1",
 		"schema.org", "www.schema.org", "www.sitemaps.org", "www.w3.org",
 		"llmstxt.org", "spec.modelcontextprotocol.io", "modelcontextprotocol.io",
 		"pkg.go.dev", "go.dev", "github.com", "donaldmurillo.github.io",
+		"gofastr.dev", "media.gofastr.dev",
 		"barcode.donaldmurillo.com", "img.shields.io", "keepachangelog.com",
 		"semver.org", "creativecommons.org", "opensource.org", "www.rfc-editor.org":
 		return true
