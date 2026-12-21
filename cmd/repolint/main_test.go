@@ -411,6 +411,8 @@ func TestLintExampleOrigins(t *testing.T) {
 		{"reserved second-level domain", `var o = "https://meridian.example.com"`, false},
 		{"reserved TLD", `var o = "https://notes.example"`, false},
 		{"the deployed site", `var o = "https://donaldmurillo.github.io/gofastr"`, false},
+		{"live documentation", `var o = "https://gofastr.dev"`, false},
+		{"live station", `var o = "https://media.gofastr.dev/radio/tracks/"`, false},
 		{"a schema reference", `var o = "https://schema.org/Article"`, false},
 		{"a domain nobody serves", `var o = "https://meridian.gofastr.dev"`, true},
 		{"someone else's host", `var o = "https://acme-billing.io"`, true},
