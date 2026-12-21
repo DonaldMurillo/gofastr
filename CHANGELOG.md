@@ -32,6 +32,14 @@ few lines, and link the PR or the docs page for the rest.
   limits. The new adaptive default caches recurring styles. Select
   `uihost.FirstPaintCacheFixed` for the previous first-use policy. Cached
   styles no longer retain pages through component names. See [first-paint CSS caching](framework/docs/content/runtime-contract.md#first-paint-css-caching).
+- `ui.StatusPillConfig.Slice` binds a status pill's label to a client
+  signal or a `store.Computed` slice. The server paints the slice's value
+  and the runtime updates the label in place. See
+  [the signal store](framework/docs/content/signal-store.md).
+- `middleware.SecurityHeadersConfig.MediaSources` adds origins to the
+  default policy's `media-src`, in served pages and in static exports.
+  Setting it beside `ContentSecurityPolicy` panics, since the default
+  policy is not used then. See [security](framework/docs/content/security.md).
 
 - **gofastr.dev has changelog, roadmap, security, license, contributing
   and FAQ pages.** The first five render this repo's `CHANGELOG.md`,
@@ -43,6 +51,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The Acme Tracker example is gone.** `/examples/tracker` and
+  its pages no longer exist on the docs site. `examples/meridian` carries
+  the app shell and marketing layouts the
+  [composition recipes](framework/docs/content/ui-composition-recipes.md)
+  describe. Branch protection that requires the `browser e2e · tracker`
+  check must drop it.
+- The docs site's wizard demo at `/forms/wizard` renders through the
+  host's document pipeline, as an island with a no-script POST fallback,
+  instead of writing its own HTML documents.
 - **Sign in with ChatGPT is tested on macOS.** The ticket desk example
   (`examples/ai-desktop`) ran its smoke test with a real ChatGPT plan on
   macOS arm64. Its [README](examples/ai-desktop/README.md) lists what passed
