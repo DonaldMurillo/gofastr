@@ -14,8 +14,7 @@ type Statement struct {
 
 type statementKey struct{}
 
-// WithStatements returns ctx whose statements on a traced connection are each passed to fn after they ran, with or
-// without a TracerProvider. Keep the text off anything that leaves the machine. fn may be called from several goroutines at once.
+// WithStatements returns ctx whose statements on a traced connection each go to fn after they ran, from any goroutine.
 func WithStatements(ctx context.Context, fn func(Statement)) context.Context {
 	return context.WithValue(ctx, statementKey{}, fn)
 }

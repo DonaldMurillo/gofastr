@@ -21,7 +21,7 @@ import (
 
 // registerDevShapeTools serves what app_routes leaves out: the pages, the entities, and what answers a URL.
 func (a *App) registerDevShapeTools() error {
-	return a.registerBuiltinTools("dev shape tool", []mcpToolSpec{
+	tools := []mcpToolSpec{
 		{
 			name: "app_pages",
 			description: "List the app's pages: path, title, layouts, how many access policies guard each, and the Go type and source file that render it. " +
@@ -46,7 +46,11 @@ func (a *App) registerDevShapeTools() error {
 			}),
 			handler: a.toolFindRoute,
 		},
-	}, readOnlyToolHints(), mcp.WithDevImplied())
+	}
+	for i := range tools {
+		tools[i].handler = devstate.Explained(tools[i].handler)
+	}
+	return a.registerBuiltinTools("dev shape tool", tools, readOnlyToolHints(), mcp.WithDevImplied())
 }
 
 func (a *App) siteApps() []*uiapp.App {

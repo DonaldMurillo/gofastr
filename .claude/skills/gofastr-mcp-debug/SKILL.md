@@ -34,6 +34,7 @@ running GoFastr app via MCP. For deep recipes, jump to:
 | "What does an admin see here?"              | `as` on `browser_open` or `dev_request`; `dev_users`, `dev_user_create` |
 | "What is in the database?"                  | `dev_db_schema`, `dev_db_query` (`gofastr dev mcp`)      |
 | "Which file is behind this URL?"            | `app_find_route`, `app_pages` (`gofastr dev` only)       |
+| "What fields and access does this entity have?" | `app_entities` (`gofastr dev` only)                  |
 | "Does my cron job work?"                    | `dev_cron` with `run` (`gofastr dev mcp`)                |
 | "What just happened?" / "Why is X failing?" | `log_recent`, `log_filter` (log-debug)                   |
 | "Trace request ID abc-123"                  | `log_filter` with `request_id` + `historical=true`       |

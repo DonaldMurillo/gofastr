@@ -8,19 +8,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/panicstack"
 )
 
-// Observation is one finished request, as Observe saw it.
 type Observation struct {
 	Request  *http.Request
 	Status   int
 	Started  time.Time
 	Duration time.Duration
-	// Panic is the value the handler panicked with, and Stack the frames that raised it.
-	Panic any
-	Stack string
+	Panic    any
+	Stack    string
 }
 
-// Observe returns middleware that calls done once after each request, panicked ones included; the panic goes on to
-// Recovery. Mount it inside Timeout to see the handler's own stack.
+// Observe calls done once after each request; mounted inside Timeout, it sees a panic's own stack.
 func Observe(done func(Observation)) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
