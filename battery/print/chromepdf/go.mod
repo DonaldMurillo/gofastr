@@ -12,7 +12,7 @@ go 1.27.5
 
 require (
 	github.com/DonaldMurillo/gofastr v0.0.0
-	github.com/chromedp/cdproto v0.161.6
+	github.com/chromedp/cdproto v0.162.1
 	github.com/chromedp/chromedp v0.24.8
 )
 
