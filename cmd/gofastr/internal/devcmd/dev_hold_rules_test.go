@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 )
 
 func TestDevHoldHeadersNameThePhase(t *testing.T) {
@@ -45,6 +47,9 @@ func TestDevHoldServesItsReloadScript(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "if (e.data !== id) location.reload()") {
 		t.Errorf("the hold's reload client does not reload on a build ID other than its own:\n%s", b)
+	}
+	if !strings.Contains(string(b), devmode.FollowJS) || strings.Count(string(b), "new EventSource(") != 1 {
+		t.Error("the hold's reload client opens its stream without devmode.FollowJS")
 	}
 	_, page := holdGet(t, h.addr, "text/html")
 	if !strings.Contains(page, `<script src="`+holdScriptURL+`" data-hold-id="`) {

@@ -2,13 +2,18 @@ primitive: dev
 summary: Dev-mode helpers - the shared GOFASTR_DEV gate, livereload's SSE route and the middleware that injects dev scripts into HTML responses, and the dev MCP gate; MaybeRegisterLiveReload checks the gate, RegisterLiveReload installs unconditionally.
 code:
   - framework/dev/livereload.go
+  - framework/dev/livereload.js
   - framework/dev/htmlinject.go
   - framework/dev/mcp.go
   - internal/devmode/devmode.go
+  - internal/devmode/follow.go
+  - internal/devmode/follow.js
 docs:
   - framework/docs/content/dev-livereload.md
 on_change:
   - DevMCPEnabled decides in framework/app.go whether an App mounts the dev-implied /mcp and exposes CRUD tools when Exposure.MCP is unset (an explicit WithMCP mount does not consult it), so a change to the gate changes what a dev App exposes.
+  - livereload.js shows a failed build from the hold page's X-Gofastr-Dev header and its h1, main p and pre (cli.dev.hold), so a change to that page's markup changes the report.
+  - livereload.js calls runtime internals (_parseDoc, _loadBundleCSS, loadComponentCSS, _cssReady, _pendingLinks, _sheetLinks, _widgets, _chromeCache, _mountByName, _signals); a rename there breaks the swap, and the TestHotSwap tests drive the real runtime to show it.
 invariants:
   - id: gate-off-in-production
     rule: Enabled and every per-feature gate are false when GOFASTR_ENV is production, prod, live or staging in any case, and false unless GOFASTR_DEV is ParseBool-truthy.
@@ -69,6 +74,44 @@ invariants:
       - test: framework/dev.TestDevScriptsSplicedOnce
       - test: framework/dev.TestAddDevScriptDedupesURL
       - test: framework/dev.TestLayoutLayerNotSplicedTwice
+  - id: responses-name-their-build
+    rule: Every response of a router with livereload carries a Server-Timing entry gofastr-build whose description is the ID the stream sends, beside the handler's own entries, until the stream is withdrawn.
+    enforced_by:
+      - test: framework/dev.TestResponsesNameTheirBuild
+  - id: swap-keeps-the-page
+    rule: A new build changes only the parts of the open page, its stylesheets and its open widgets that the two builds render differently; the document, typed text, focus, open dialogs and whatever the page changed elsewhere stay.
+    enforced_by:
+      - test: framework/dev.TestHotSwapKeepsThePage
+      - test: framework/dev.TestHotSwapReachesAnOpenModal
+      - test: framework/dev.TestHotSwapAfterAClientNavigation
+      - test: framework/dev.TestHotSwapReplacesAComponentsSheet
+      - test: framework/dev.TestHotSwapLeavesWhatThePageChangedElsewhere
+      - test: cmd/gofastr.TestE2E_HotReload_BrowserAutoRefreshes
+  - id: swap-reloads-what-it-cannot-prove
+    rule: The client does a full reload, and names the reason in the console, when a script, a data block, the routes or the runtime modules differ, when the page itself changed what the edit touches, when edited CSS arrived with a client navigation, or when the new build redirects or fails the page.
+    enforced_by:
+      - test: framework/dev.TestHotSwapReloadsWhatItCannotProve
+      - test: framework/dev.TestHotSwapAfterAClientNavigation
+  - id: one-reload-per-build
+    rule: A tab reloads at most once for one build ID, so a page that keeps coming from another build cannot reload forever.
+    enforced_by:
+      - test: framework/dev.TestReloadsOncePerBuild
+  - id: swap-opt-out-reloads
+    rule: GOFASTR_DEV_SWAP turns the swap off only when it parses as false, and a new build is then a full reload.
+    enforced_by:
+      - test: framework/dev.TestSwapHasItsOwnOptOut
+      - test: framework/dev.TestHotSwapOptOutReloads
+  - id: failed-build-shows-over-the-page
+    rule: A failed build is reported over the open page, inside the top modal dialog when one is open and again after it closes, and the report goes away with the next build that works; a build under way changes nothing.
+    enforced_by:
+      - test: framework/dev.TestHotSwapReachesAnOpenModal
+      - test: cmd/gofastr.TestE2E_HotReload_BrowserAutoRefreshes
+  - id: one-stream-follower
+    rule: The livereload client, the dev hold page and Kiln's reload script open their stream through devmode.FollowJS, which asks a dropped stream again after 150 ms and a stream refused before it ever opened only once unless insist is set.
+    enforced_by:
+      - test: framework/dev.TestFollowReconnectsAtOnce
+      - test: cmd/gofastr/internal/devcmd.TestDevHoldServesItsReloadScript
+      - test: kiln/live.TestReloadClientFollowsLikeTheOthers
 decisions:
   - id: build-id-reload
     date: 2026-11-17
@@ -94,3 +137,33 @@ decisions:
       - option: Inject only in uihost pages.
         why: Edit, rebuild and refresh would then hold only on uihost screens.
     upholds: [injector-full-documents-only]
+  - id: swap-in-the-browser
+    date: 2026-12-21
+    status: accepted
+    decision: gofastr dev still rebuilds and restarts the process; the hot swap happens in the browser, which patches the difference between the old and the new build's HTML and CSS into the live page and falls back to a full reload.
+    rejected:
+      - option: Swap Go code inside the running process.
+        why: A Go plugin cannot be unloaded and must match the host's exact build, and values, closures and goroutines made by the old code keep running it.
+      - option: A full reload on every build.
+        why: It loses typed text, focus, scroll and open dialogs, which is what the developer was working on when they saved.
+      - option: Swap changed JavaScript modules too.
+        why: A module takes its elements over once and has no way to let them go, so its old and new code would both run.
+    upholds: [swap-keeps-the-page, swap-reloads-what-it-cannot-prove]
+  - id: compare-two-renders
+    date: 2026-12-21
+    status: accepted
+    decision: The client requests its page a second time after each load and client navigation and keeps that render, so an edit is the difference between two server renders and a conflict is a live node that differs from the old one where the edit lands.
+    rejected:
+      - option: Morph the live page into the new HTML.
+        why: Everything the page changed since it loaded would read as a difference and be undone.
+      - option: Take the live page at load as the old render.
+        why: Runtime modules have changed it by then, and what they added would read as removed by the edit.
+    upholds: [swap-keeps-the-page]
+  - id: failure-over-the-page
+    date: 2026-12-21
+    status: accepted
+    decision: An open tab shows a failed build in a popover over its page instead of reloading into the dev hold's page.
+    rejected:
+      - option: Reload into the hold page.
+        why: One typo would lose the page state the swap exists to keep.
+    upholds: [failed-build-shows-over-the-page]

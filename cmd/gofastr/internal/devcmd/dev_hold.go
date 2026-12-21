@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 )
 
 const (
@@ -232,12 +233,10 @@ func holdMessage(phase string, withheld, exposed bool) (title, lead string) {
 
 const holdScriptURL = "/__gofastr/dev-hold.js"
 
-const holdReloadJS = `(() => {
-  const id = document.currentScript.dataset.holdId;
-  const es = new EventSource('/__livereload');
-  es.addEventListener('ready', (e) => {
+var holdReloadJS = "(() => {\n" + devmode.FollowJS + `  const id = document.currentScript.dataset.holdId;
+  follow('/__livereload', (es) => es.addEventListener('ready', (e) => {
     if (e.data !== id) location.reload();
-  });
+  }));
 })();`
 
 func holdPage(title, lead, detail, id string) string {
