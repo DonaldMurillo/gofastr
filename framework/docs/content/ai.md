@@ -62,7 +62,9 @@ For an eligible local open-source application only, review the current
 [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 before enabling access. The implementation follows the October 2026
 [local DevKit protocol](https://github.com/openai/sign-in-with-chatgpt-devkit/tree/0a36fefeb913055c8c7a1a29b63d82b96b2e841a).
-Compatibility and eligibility remain unverified. No paid gate, pooling,
+The ticket desk example passed its smoke test with a real plan on macOS arm64.
+Windows and Linux remain untested with a real account, and eligibility is
+OpenAI's decision for each app. No paid gate, pooling,
 hosted inference, unattended use or browser-only deployment is supported.
 
 1. In the trusted desktop process open `aivault.Open(appID, owner, workspace)`
