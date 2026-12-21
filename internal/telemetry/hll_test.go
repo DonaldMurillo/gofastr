@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -461,5 +462,50 @@ func TestActiveNowIncludesOverlappingFirstMinute(t *testing.T) {
 	}
 	if sum.ActiveNow != 1 {
 		t.Fatalf("ActiveNow at 12:05:30 for event at 12:00:50 = %d, want 1", sum.ActiveNow)
+	}
+}
+
+func TestVisitorFlushFailureRetainsMinutesAndRollupBounds(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Date(2026, 6, 20, 12, 0, 10, 0, time.UTC)
+	vt, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt.Close()
+	vt.Observe(VisitorEvent{At: t0, Kind: VisitorAccount, Hash1: uint64(5)<<54 | 1, Hash2: 55})
+
+	// Failed flush retains staged minutes for readers and next retry.
+	boom := errors.New("disk unavailable")
+	if err := vt.Flush(t0.Add(2*time.Minute), false, func([]byte) error { return boom }); !errors.Is(err, boom) {
+		t.Fatalf("Flush error = %v, want boom", err)
+	}
+	store, err := Open(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	sum, _, err := store.Visitors(t0.Add(-time.Minute), t0.Add(2*time.Minute), time.Minute, vt)
+	if err != nil || sum.Accounts != 1 || sum.NewAccounts != 1 {
+		t.Fatalf("after failed flush, Visitors = (%+v, %v), want Accounts=1 NewAccounts=1", sum, err)
+	}
+	var written []byte
+	if err := vt.Flush(t0.Add(2*time.Minute), false, func(b []byte) error { written = append(written, b...); return nil }); err != nil {
+		t.Fatalf("retry Flush: %v", err)
+	}
+	if len(written) == 0 {
+		t.Fatal("retry Flush wrote nothing; staged minutes were lost")
+	}
+
+	// Rollup status 599 counts as 5xx, 600 does not.
+	r := NewRollup()
+	r.ObserveStatus(t0, "GET /a", 599, time.Millisecond, true, false)
+	r.ObserveStatus(t0, "GET /a", 600, time.Millisecond, true, false)
+	st, err := store.StatsWithLive(StatsQuery{From: t0.Truncate(time.Minute), To: t0.Add(2 * time.Minute), Step: time.Minute}, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Total.S5xx != 1 {
+		t.Fatalf("S5xx for statuses 599 and 600 = %d, want 1", st.Total.S5xx)
 	}
 }

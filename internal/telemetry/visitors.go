@@ -61,6 +61,7 @@ type VisitorTracker struct {
 	seen          SeenBloom
 	dirty         bool
 	minutes       map[int64]*visitorMinute
+	pendingFlush  map[int64]*visitorMinute
 	issues        map[string]*HLL
 	traceVisitors map[traceBindKey]*list.Element
 	traceOrder    *list.List
@@ -122,6 +123,7 @@ func NewVisitorTracker(dir string) (*VisitorTracker, error) {
 		root:          root,
 		dayNum:        time.Now().UTC().Unix() / 86400,
 		minutes:       map[int64]*visitorMinute{},
+		pendingFlush:  map[int64]*visitorMinute{},
 		issues:        map[string]*HLL{},
 		traceVisitors: map[traceBindKey]*list.Element{},
 		traceOrder:    list.New(),
@@ -413,28 +415,58 @@ func (vt *VisitorTracker) IssueAffected(issueID string) int64 {
 	return 0
 }
 
-// Take removes finished minutes before now (or all when all=true) and encodes
-// them as compact JSONL lines for visitors-YYYYMMDD.jsonl, and persists the
-// seen Bloom filter if updated.
-func (vt *VisitorTracker) Take(now time.Time, all bool) []byte {
-	current := now.UTC().Unix() / 60
-	midnight := now.UTC().Truncate(24*time.Hour).Unix() / 60
-	vt.mu.Lock()
-	var keys []int64
-	for k := range vt.minutes {
-		if all || k < current {
-			keys = append(keys, k)
+func mergeVisitorMinute(dst, src *visitorMinute) {
+	dst.accounts.Merge(src.accounts)
+	dst.anon.Merge(src.anon)
+	dst.services.Merge(src.services)
+	dst.affected.Merge(src.affected)
+	dst.newAcct += src.newAcct
+	dst.newAnon += src.newAnon
+	dst.arrivals += src.arrivals
+	for id, h := range src.issues {
+		if dst.issues == nil {
+			dst.issues = map[string]*HLL{}
 		}
+		if dst.issues[id] == nil && len(dst.issues) < maxMinuteIssues {
+			dst.issues[id] = &HLL{}
+		}
+		if dst.issues[id] != nil {
+			dst.issues[id].Merge(h)
+		}
+	}
+}
+
+func encodeVisitorMinutes(minutes map[int64]*visitorMinute, midnight int64) []byte {
+	keys := make([]int64, 0, len(minutes))
+	for k := range minutes {
+		keys = append(keys, k)
 	}
 	slices.Sort(keys)
 	var out []byte
 	for _, k := range keys {
-		m := vt.minutes[k]
-		delete(vt.minutes, k)
 		orig := time.Unix(k*60, 0).UTC()
 		ts := time.Unix(max(k, midnight)*60, 0).UTC()
-		out = appendVisitorLine(out, ts, orig, m)
+		out = appendVisitorLine(out, ts, orig, minutes[k])
 	}
+	return out
+}
+
+func (vt *VisitorTracker) stageFlushLocked(current int64, all bool) {
+	for k, m := range vt.minutes {
+		if !all && k >= current {
+			continue
+		}
+		delete(vt.minutes, k)
+		if existing := vt.pendingFlush[k]; existing != nil {
+			mergeVisitorMinute(existing, m)
+		} else {
+			vt.pendingFlush[k] = m
+		}
+	}
+}
+
+func (vt *VisitorTracker) persistBloomIfDirty() {
+	vt.mu.Lock()
 	dirty := vt.dirty
 	var snap [16 << 10]byte
 	if dirty {
@@ -442,13 +474,34 @@ func (vt *VisitorTracker) Take(now time.Time, all bool) []byte {
 		vt.dirty = false
 	}
 	vt.mu.Unlock()
-	if dirty {
-		if err := vt.writeBloom(snap[:]); err != nil {
-			vt.mu.Lock()
-			vt.dirty = true
-			vt.mu.Unlock()
+	if !dirty {
+		return
+	}
+	if err := vt.writeBloom(snap[:]); err != nil {
+		vt.mu.Lock()
+		vt.dirty = true
+		vt.mu.Unlock()
+	}
+}
+
+// Take removes finished minutes before now (or all when all=true) and encodes
+// them as compact JSONL lines for visitors-YYYYMMDD.jsonl, and persists the
+// seen Bloom filter if updated.
+func (vt *VisitorTracker) Take(now time.Time, all bool) []byte {
+	current := now.UTC().Unix() / 60
+	midnight := now.UTC().Truncate(24*time.Hour).Unix() / 60
+	vt.mu.Lock()
+	vt.stageFlushLocked(current, all)
+	taken := map[int64]*visitorMinute{}
+	for k, m := range vt.pendingFlush {
+		if all || k < current {
+			taken[k] = m
+			delete(vt.pendingFlush, k)
 		}
 	}
+	out := encodeVisitorMinutes(taken, midnight)
+	vt.mu.Unlock()
+	vt.persistBloomIfDirty()
 	return out
 }
 
@@ -464,20 +517,34 @@ func (vt *VisitorTracker) runlockFlush() {
 	}
 }
 
-// Flush removes finished minutes (or all when all=true) and passes them to
-// write while holding flushMu so concurrent readers never observe a gap
-// between live removal and disk persistence.
+// Flush stages finished minutes (or all when all=true) and passes them to
+// write while holding flushMu. If write returns an error, the staged batch
+// remains in pendingFlush for retry and stays visible to concurrent readers
+// until persistence succeeds.
 func (vt *VisitorTracker) Flush(now time.Time, all bool, write func([]byte) error) error {
 	if vt == nil {
 		return nil
 	}
 	vt.flushMu.Lock()
 	defer vt.flushMu.Unlock()
-	lines := vt.Take(now, all)
+	current := now.UTC().Unix() / 60
+	midnight := now.UTC().Truncate(24*time.Hour).Unix() / 60
+	vt.mu.Lock()
+	vt.stageFlushLocked(current, all)
+	lines := encodeVisitorMinutes(vt.pendingFlush, midnight)
+	vt.mu.Unlock()
 	if len(lines) == 0 {
+		vt.persistBloomIfDirty()
 		return nil
 	}
-	return write(lines)
+	if err := write(lines); err != nil {
+		return err
+	}
+	vt.mu.Lock()
+	clear(vt.pendingFlush)
+	vt.mu.Unlock()
+	vt.persistBloomIfDirty()
+	return nil
 }
 
 type liveVisitorSnap struct {
@@ -498,8 +565,14 @@ func (vt *VisitorTracker) snapshotMinutes(from, to time.Time) []liveVisitorSnap 
 	}
 	vt.mu.Lock()
 	defer vt.mu.Unlock()
-	out := make([]liveVisitorSnap, 0, len(vt.minutes))
-	for minKey, m := range vt.minutes {
+	out := make([]liveVisitorSnap, 0, len(vt.minutes)+len(vt.pendingFlush))
+	out = appendMinuteSnaps(out, vt.pendingFlush, from, to)
+	out = appendMinuteSnaps(out, vt.minutes, from, to)
+	return out
+}
+
+func appendMinuteSnaps(out []liveVisitorSnap, minutes map[int64]*visitorMinute, from, to time.Time) []liveVisitorSnap {
+	for minKey, m := range minutes {
 		at := time.Unix(minKey*60, 0).UTC()
 		if (!from.IsZero() && at.Before(from)) || (!to.IsZero() && !at.Before(to)) {
 			continue

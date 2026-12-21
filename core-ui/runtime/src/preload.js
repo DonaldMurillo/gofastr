@@ -39,8 +39,9 @@
   // keeps its query (the click takes the entry by path + search); the
   // route match reads the path alone.
   const routeFor = (path) => {
-    const bare = path.split('?')[0];
-    const p = NS._unlocalize?.(bare) ?? bare;
+    const bare = path.split('?')[0].split('#')[0];
+    const u = NS._unlocalize?.(bare) ?? bare;
+    const p = NS._routeSeg ? u.split('/').map(NS._routeSeg).join('/') : u;
     return routes().find((r) => r.path && matchRoute(r.path, p));
   };
 

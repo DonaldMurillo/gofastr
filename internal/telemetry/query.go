@@ -588,8 +588,11 @@ func matchesAnyNeedle(line []byte, needles [][]byte) bool {
 
 func recordLogBucket(out []LogBucket, from time.Time, step time.Duration, e LogEntry) {
 	i := int(e.Time.Sub(from) / step)
-	if i < 0 || i >= len(out) {
+	if i < 0 {
 		return
+	}
+	if i >= len(out) {
+		i = len(out) - 1
 	}
 	out[i].Total++
 	if e.Level >= slog.LevelError {

@@ -134,13 +134,14 @@ func computeLineChartLayout(cfg LineChartConfig, formatY func(float64) string) l
 	if cfg.ShowLegend {
 		legendSlots, legendGutter = lineLegendLayout(cfg.Series, w)
 	}
-	h = max(h, bottomGutter+legendGutter+8)
 	lo, hi, longest := lineChartBounds(cfg)
-	leftGutter := lineChartLeftGutter(cfg.ShowAxis, hi, formatY)
+	leftGutter := lineChartLeftGutter(cfg.ShowAxis, lo, hi, formatY)
 	topPad := linePad
 	if cfg.ShowAxis || len(cfg.Markers) > 0 {
 		topPad = 14
 	}
+	h = max(h, bottomGutter+legendGutter+int(topPad+linePad)+1)
+	w = max(w, int(math.Ceil(leftGutter))+16)
 	return lineChartLayout{
 		w:            w,
 		h:            h,
@@ -170,20 +171,26 @@ func lineChartBounds(cfg LineChartConfig) (lo, hi float64, longest int) {
 	if hasMax {
 		hi = math.Max(cfg.Max, hi)
 	} else if hi > 0 {
-		hi = niceCeil(hi / 0.9)
+		if padded := niceCeil(hi / 0.9); finite(padded) {
+			hi = padded
+		}
 	}
 	if cfg.Reference != nil && finite(cfg.Reference.Value) && cfg.Reference.Value > hi {
-		hi = niceCeil(cfg.Reference.Value * 1.1)
+		if padded := niceCeil(cfg.Reference.Value * 1.1); finite(padded) {
+			hi = padded
+		} else {
+			hi = cfg.Reference.Value
+		}
 	}
 	return lo, hi, longest
 }
 
-func lineChartLeftGutter(showAxis bool, hi float64, formatY func(float64) string) float64 {
+func lineChartLeftGutter(showAxis bool, lo, hi float64, formatY func(float64) string) float64 {
 	if !showAxis {
 		return 0
 	}
 	leftGutter := 32.0
-	for _, tv := range niceTicks(hi) {
+	for _, tv := range []float64{lo, (lo + hi) / 2, hi} {
 		need := float64(utf8.RuneCountInString(formatY(tv)))*7 + 10
 		leftGutter = math.Max(leftGutter, math.Ceil(need))
 	}

@@ -4,6 +4,7 @@
 package telemetryui
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -967,28 +968,92 @@ func spanKind(sp itel.Span) string {
 	return "app"
 }
 
+type spanInterval struct {
+	start time.Duration
+	end   time.Duration
+}
+
+// childCoverage returns the merged elapsed time covered by direct children of
+// parentID within [pStart, pEnd] so parallel children are never double-counted.
+func childCoverage(spans []itel.Span, parentID string, pStart, pEnd time.Duration) time.Duration {
+	if parentID == "" || pEnd <= pStart {
+		return 0
+	}
+	var ivs []spanInterval
+	for _, c := range spans {
+		if c.ParentID != parentID || c.Dur <= 0 {
+			continue
+		}
+		cs := max(c.Offset, pStart)
+		ce := min(c.Offset+c.Dur, pEnd)
+		if ce > cs {
+			ivs = append(ivs, spanInterval{start: cs, end: ce})
+		}
+	}
+	return mergedDuration(ivs)
+}
+
+func mergedDuration(ivs []spanInterval) time.Duration {
+	if len(ivs) == 0 {
+		return 0
+	}
+	slices.SortFunc(ivs, func(a, b spanInterval) int {
+		if a.start != b.start {
+			return cmp.Compare(a.start, b.start)
+		}
+		return cmp.Compare(a.end, b.end)
+	})
+	var total time.Duration
+	cur := ivs[0]
+	for _, iv := range ivs[1:] {
+		if iv.start <= cur.end {
+			cur.end = max(cur.end, iv.end)
+			continue
+		}
+		total += cur.end - cur.start
+		cur = iv
+	}
+	return total + (cur.end - cur.start)
+}
+
+func spanSelfDuration(spans []itel.Span, sp itel.Span) time.Duration {
+	if sp.Dur <= 0 {
+		return 0
+	}
+	cov := childCoverage(spans, sp.SpanID, sp.Offset, sp.Offset+sp.Dur)
+	return max(sp.Dur-cov, 0)
+}
+
 func traceBreakdown(ctx context.Context, tr itel.Trace) render.HTML {
 	if len(tr.Spans) <= 1 || tr.Dur <= 0 {
 		return ""
 	}
-	var dbDur, extDur, qDur time.Duration
+	var dbIvs, extIvs, qIvs []spanInterval
 	for _, sp := range tr.Spans {
-		if sp.ParentID == "" {
+		if sp.ParentID == "" || sp.Dur <= 0 {
 			continue
 		}
+		cs := max(sp.Offset, 0)
+		ce := min(sp.Offset+sp.Dur, tr.Dur)
+		if ce <= cs {
+			continue
+		}
+		iv := spanInterval{start: cs, end: ce}
 		switch spanKind(sp) {
 		case "db":
-			dbDur += sp.Dur
+			dbIvs = append(dbIvs, iv)
 		case "external":
-			extDur += sp.Dur
+			extIvs = append(extIvs, iv)
 		case "queue":
-			qDur += sp.Dur
+			qIvs = append(qIvs, iv)
 		}
 	}
+	dbDur, extDur, qDur := mergedDuration(dbIvs), mergedDuration(extIvs), mergedDuration(qIvs)
 	if dbDur == 0 && extDur == 0 && qDur == 0 {
 		return ""
 	}
-	appDur := max(tr.Dur-dbDur-extDur-qDur, 0)
+	nonApp := mergedDuration(append(append(slices.Clone(dbIvs), extIvs...), qIvs...))
+	appDur := max(tr.Dur-nonApp, 0)
 	totalUS := tr.Dur.Microseconds()
 	bar := func(label string, d time.Duration) render.HTML {
 		pct := min(100, float64(d.Microseconds())*100/float64(totalUS))
@@ -1129,13 +1194,7 @@ func waterfallStepsInteractive(tr itel.Trace, failedNote, selectedID string, hre
 }
 
 func spanInspectorCard(ctx context.Context, tr itel.Trace, sp itel.Step) render.HTML {
-	var childDur time.Duration
-	for _, c := range tr.Spans {
-		if c.ParentID == sp.SpanID {
-			childDur += c.Dur
-		}
-	}
-	selfDur := max(sp.Dur-childDur, 0)
+	selfDur := spanSelfDuration(tr.Spans, sp.Span)
 	band := ui.MetricBand(ui.MetricBandConfig{
 		Label: i18nui.TelemetrySpanInspector.Text(ctx),
 		Items: []ui.MetricBandItem{
@@ -1618,7 +1677,7 @@ func (s *Screens) renderLogsPage(ctx context.Context, store *itel.Store, lq itel
 	if rowsOnly {
 		return page(hist, stoppedNote, topPager, table)
 	}
-	filters := s.logsFilterToolbar(ctx, path, lv.key, text, wkey, all, win.key)
+	filters := s.logsFilterToolbar(ctx, path, lv.key, text, wkey, all, sinceP, untilP, win.key)
 	live := s.keepsCurrent(cur, win, text != "" || !since.IsZero() || !until.IsZero())
 	var src string
 	if live {
@@ -1628,18 +1687,30 @@ func (s *Screens) renderLogsPage(ctx context.Context, store *itel.Store, lq itel
 	return page(s.tabNav(ctx, tabLogs), header, filters, s.rows(live, src, hist, stoppedNote, topPager, table))
 }
 
-func (s *Screens) logsFilterToolbar(ctx context.Context, path, levelKey, text, wkey, all, winKey string) render.HTML {
-	quietNote, quietLink, quietHref := i18nui.TelemetryQuietHidden, i18nui.TelemetryQuietShow, link(path, "level", levelKey, "q", text, "window", wkey, "all", "1")
+func (s *Screens) logsFilterToolbar(ctx context.Context, path, levelKey, text, wkey, all, sinceP, untilP, winKey string) render.HTML {
+	quietNote, quietLink, quietHref := i18nui.TelemetryQuietHidden, i18nui.TelemetryQuietShow, link(path, "level", levelKey, "q", text, "window", wkey, "all", "1", "since", sinceP, "until", untilP)
 	if all != "" {
-		quietNote, quietLink, quietHref = i18nui.TelemetryQuietShown, i18nui.TelemetryQuietHide, link(path, "level", levelKey, "q", text, "window", wkey)
+		quietNote, quietLink, quietHref = i18nui.TelemetryQuietShown, i18nui.TelemetryQuietHide, link(path, "level", levelKey, "q", text, "window", wkey, "since", sinceP, "until", untilP)
 	}
-	quietTool := ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter, NoWrap: true},
+	tools := []render.HTML{ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter, NoWrap: true},
 		ui.Muted(render.Text(quietNote.Text(ctx))),
-		ui.Link(ui.LinkConfig{Href: quietHref, Text: quietLink.Text(ctx)}))
+		ui.Link(ui.LinkConfig{Href: quietHref, Text: quietLink.Text(ctx)}))}
+	if sinceP != "" || untilP != "" {
+		tools = append(tools, ui.Link(ui.LinkConfig{
+			Href:    link(path, "level", levelKey, "q", text, "window", wkey, "all", all),
+			Text:    i18nui.TelemetryShowAll.Text(ctx),
+			Variant: ui.LinkMuted,
+		}))
+	}
 	levelOpts := make([]ui.FacetOption, len(levels))
 	for i, l := range levels {
 		levelOpts[i] = ui.FacetOption{Label: l.label.Text(ctx), Value: l.key}
 	}
+	hidden := slices.DeleteFunc([]ui.HiddenField{
+		{Name: "all", Value: all},
+		{Name: "since", Value: sinceP},
+		{Name: "until", Value: untilP},
+	}, func(h ui.HiddenField) bool { return h.Value == "" })
 	return ui.FilterToolbar(ui.FilterToolbarConfig{
 		Action: path, ClientNavigation: true, Dropdown: true, Compact: true, Ctx: ctx,
 		Label: i18nui.TelemetryFilters.Text(ctx), ApplyLabel: i18nui.TelemetrySearch.Text(ctx),
@@ -1648,8 +1719,8 @@ func (s *Screens) logsFilterToolbar(ctx context.Context, path, levelKey, text, w
 			{Name: "level", Label: i18nui.TelemetryLevel.Text(ctx), Options: levelOpts, Value: levelKey},
 			windowFacet(ctx, winKey),
 		},
-		Tools:  []render.HTML{quietTool},
-		Hidden: slices.DeleteFunc([]ui.HiddenField{{Name: "all", Value: all}}, func(h ui.HiddenField) bool { return h.Value == "" }),
+		Tools:  tools,
+		Hidden: hidden,
 	})
 }
 
@@ -1830,15 +1901,15 @@ func formatDetailPairs(m map[string]any, keys []string) (string, map[string]any)
 			continue
 		}
 		extra[k] = m[k]
+		if sb.Len() > maxDetails {
+			continue
+		}
 		if sb.Len() > 0 {
 			sb.WriteByte(' ')
 		}
 		sb.WriteString(k)
 		sb.WriteByte('=')
 		sb.WriteString(val)
-		if sb.Len() > maxDetails {
-			break
-		}
 	}
 	details := sb.String()
 	if len(details) > maxDetails {

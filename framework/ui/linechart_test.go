@@ -178,3 +178,42 @@ func TestLineChartCockpitExtensions(t *testing.T) {
 		}
 	}
 }
+
+func TestLineChartEdgeGeometryAndBounds(t *testing.T) {
+	// Small height with marker must expand height to reserve topPad + bottomPad without inverting scale.
+	small := string(LineChart(LineChartConfig{
+		Height:  8,
+		Markers: []ChartMarker{{Index: 1, Label: "v1"}},
+		Series:  []LineSeries{{Name: "S", Values: []float64{0, 1}}},
+	}))
+	if !strings.Contains(small, `viewBox="0 0 360 19"`) || !strings.Contains(small, `d="M0,15 L360,14"`) {
+		t.Errorf("small height with marker inverted or clipped:\n%s", small)
+	}
+	// Narrow width with axis must expand SVG width so plot stays inside viewBox.
+	narrow := string(LineChart(LineChartConfig{
+		Width:    32,
+		ShowAxis: true,
+		Max:      100,
+		Series:   []LineSeries{{Name: "S", Values: []float64{0, 100}}},
+	}))
+	if !strings.Contains(narrow, `viewBox="0 0 48 `) {
+		t.Errorf("narrow width with axis did not expand viewBox:\n%s", narrow)
+	}
+	// Near-MaxFloat64 values must keep finite bounds without NaN/Inf.
+	huge := string(LineChart(LineChartConfig{
+		ShowAxis: true,
+		Series:   []LineSeries{{Name: "S", Values: []float64{1, 1.7e308}}},
+	}))
+	if strings.Contains(huge, "NaN") || strings.Contains(huge, "Inf") {
+		t.Errorf("huge values emitted non-finite coordinates:\n%s", huge)
+	}
+	// Negative ticks must be measured for axis gutter width.
+	neg := string(LineChart(LineChartConfig{
+		Width:    200,
+		ShowAxis: true,
+		Series:   []LineSeries{{Name: "S", Values: []float64{-1000000, 0}}},
+	}))
+	if strings.Contains(neg, `x="27"`) {
+		t.Errorf("negative axis ticks kept default 32px gutter instead of measuring -1000000:\n%s", neg)
+	}
+}

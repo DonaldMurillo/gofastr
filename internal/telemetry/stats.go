@@ -251,7 +251,14 @@ func (s *Store) StatsWithLive(q StatsQuery, live *Rollup) (Stats, error) {
 	if err != nil {
 		return Stats{}, err
 	}
-	for _, row := range snapshotLiveStats(live, from, q.To) {
+	liveRows := snapshotLiveStats(live, from, q.To)
+	slices.SortFunc(liveRows, func(a, b statSnapRow) int {
+		if c := cmp.Compare(a.key.minute, b.key.minute); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.key.route, b.key.route)
+	})
+	for _, row := range liveRows {
 		at := time.Unix(row.key.minute*60, 0).UTC()
 		acc.fold(at, row.key.route, row.key.job, row.n, row.failed, row.slow, row.s2, row.s3, row.s4, row.s5, row.sumUS, &row.h, row.rel)
 	}
@@ -329,12 +336,16 @@ func (a *statsAcc) fold(at time.Time, route string, job bool, n, failed, slow, s
 }
 
 func (a *statsAcc) recordRelease(at time.Time, rel string) {
-	if rel == "" || rel == a.lastRel {
+	if rel == "" {
 		return
 	}
-	if a.lastRel != "" || len(a.releases) == 0 {
-		a.releases = append(a.releases, ReleaseMarker{Time: at, Release: rel})
+	if rel == a.lastRel {
+		if n := len(a.releases); n > 0 && at.Before(a.releases[n-1].Time) {
+			a.releases[n-1].Time = at
+		}
+		return
 	}
+	a.releases = append(a.releases, ReleaseMarker{Time: at, Release: rel})
 	a.lastRel = rel
 }
 
@@ -361,6 +372,7 @@ func routeSum(into map[string]*statSum, route string) *statSum {
 }
 
 func (a *statsAcc) build() Stats {
+	slices.SortStableFunc(a.releases, func(x, y ReleaseMarker) int { return x.Time.Compare(y.Time) })
 	out := Stats{
 		Total:     a.total.count(),
 		Points:    make([]StatsPoint, len(a.points)),
