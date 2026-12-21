@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/compute"
+	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
 )
 
 func init() {
@@ -51,7 +52,7 @@ type assistantWire struct {
 			Required []string `json:"required"`
 		} `json:"parameters"`
 	} `json:"tool"`
-	Routes [][2]string       `json:"routes"`
+	Routes []string          `json:"routes"`
 	Words  map[string]string `json:"words"`
 }
 
@@ -76,9 +77,14 @@ func TestPaletteAssistantBarCarriesRoutes(t *testing.T) {
 	if w.Worker != "router-model" || w.Fn != "complete" || w.Payload["modelFile"] != "needle3.cact" || w.System == "" {
 		t.Errorf("call fields: %+v", w)
 	}
-	want := [][2]string{{"Theming", "/docs/theming"}, {"Search", "/search"}}
-	if !slices.Equal(w.Routes, want) {
+	if want := []string{"Theming", "Search"}; !slices.Equal(w.Routes, want) {
 		t.Errorf("routes = %v, want %v", w.Routes, want)
+	}
+	// Each route's href rides a hidden link, in route order, so page
+	// rewrites (locale prefix, static base path) reach it.
+	links := `<span data-fui-palette-assistant-routes="" hidden=""><a href="/docs/theming" tabindex="-1">Theming</a><a href="/search" tabindex="-1">Search</a></span>`
+	if !strings.Contains(h, links) {
+		t.Errorf("no hidden route links %s in:\n%s", links, h)
 	}
 	page := w.Tool.Parameters.Properties.Page
 	if w.Tool.Name != "open_page" || !slices.Equal(page.Enum, []string{"Theming", "Search"}) || !slices.Equal(w.Tool.Parameters.Required, []string{"page"}) {
@@ -174,4 +180,22 @@ func TestPaletteAssistantNeedsRegisteredWorker(t *testing.T) {
 		}
 	}()
 	assistantBody(t, cfg)
+}
+
+// A locale prefix rewrites the links the assistant opens, as it does
+// every row's link; the JSON config, which nothing rewrites, holds no
+// href at all.
+func TestPaletteAssistantRoutesTakeLocalePrefix(t *testing.T) {
+	h := assistantBody(t, CommandPaletteConfig{
+		Commands:     []PaletteCommand{{Label: "Theming", Href: "/docs/theming"}},
+		FallbackHref: "/search",
+		Assistant:    &PaletteAssistant{Worker: "m"},
+	})
+	out := string(urlprefix.HTML([]byte(h), urlprefix.Rule{Prefix: "/es", Locales: []string{"en", "es"}}))
+	if !strings.Contains(out, `<a href="/es/docs/theming" tabindex="-1">Theming</a>`) {
+		t.Errorf("the route link missed the locale prefix:\n%s", out)
+	}
+	if strings.Contains(attrValue(t, h, "data-fui-palette-assistant-config"), "/docs/theming") {
+		t.Error("the config carries an href the locale rewrite cannot reach")
+	}
 }

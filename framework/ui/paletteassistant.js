@@ -3,8 +3,9 @@
 // Ask button, Cmd/Ctrl+Enter, or Enter while the list shows no row); a
 // tool-calling model in a core-ui/compute worker answers with an
 // open_page call, and the palette opens the href of the command it
-// names. The model's words never become a URL: a name that is not one
-// of the bar's routes opens nothing and says so.
+// names, read off the bar's hidden link for it so a locale prefix or
+// static base path applies. The model's words never become a URL: a
+// name that is not one of the bar's routes opens nothing and says so.
 (() => {
   'use strict';
   const NAME = 'palette-assistant', NS = window.__gofastr ||= {};
@@ -17,6 +18,10 @@
   const inputOf = bar => doc.getElementById(bar.getAttribute('data-fui-palette-assistant'));
   const barFor = input => input?.id && doc.querySelector('[data-fui-palette-assistant="' + CSS.escape(input.id) + '"]');
   const fill = (s, v) => String(s || '').replace(/\{\{(\w+)\}\}/g, (_, k) => v[k] ?? '');
+  const busy = (bar, on) => {
+    const btn = bar.querySelector('[data-fui-palette-ask]');
+    if (on) btn?.setAttribute('aria-busy', 'true'); else btn?.removeAttribute('aria-busy');
+  };
 
   function say(bar, cfg, key, vars) {
     const status = bar.querySelector('[data-fui-palette-assistant-status]'), text = fill(cfg.words[key], vars || {});
@@ -26,20 +31,22 @@
   function stop(bar, cfg) {
     runs.get(bar)?.abort();
     runs.delete(bar);
-    bar.removeAttribute('aria-busy');
+    busy(bar, false);
     if (cfg) say(bar, cfg, 'hint');
   }
 
-  // The command the model's open_page call names, by label (any case)
-  // or by its exact href; '' when it named none of them.
-  function route(cfg, res) {
+  // The href of the command the model's open_page call names by label,
+  // in any case; '' when it named none of them.
+  function route(bar, cfg, res) {
+    const links = bar.querySelectorAll('[data-fui-palette-assistant-routes] a');
     const out = res && (res.parsed || res);
     for (const call of (out && out.function_calls) || []) {
       if (!call || call.name !== cfg.tool.name) continue;
       let args = call.arguments;
       if (typeof args === 'string') try { args = JSON.parse(args); } catch { args = null; }
       const page = String(args?.page ?? '').trim().toLowerCase();
-      for (const [label, href] of cfg.routes) if (page && (label.toLowerCase() === page || href.toLowerCase() === page)) return href;
+      const i = page ? cfg.routes.findIndex(label => label.toLowerCase() === page) : -1;
+      if (i >= 0) return links[i]?.getAttribute('href') || '';
     }
     return '';
   }
@@ -52,7 +59,9 @@
     stop(bar);
     const ctrl = new AbortController(), live = () => !ctrl.signal.aborted && bar.isConnected;
     runs.set(bar, ctrl);
-    bar.setAttribute('aria-busy', 'true');
+    // Busy marks the Ask button, not the bar: a busy ancestor would hold
+    // back what the status line announces.
+    busy(bar, true);
     say(bar, cfg, 'asking');
     try {
       await NS.loadModule('compute');
@@ -63,12 +72,15 @@
         signal: ctrl.signal,
         onProgress: p => {
           if (!live() || !p) return;
-          if (typeof p.progress === 'number') say(bar, cfg, 'loading', { pct: Math.round(p.progress) });
+          if (Number.isFinite(p.progress)) {
+            const pct = Math.min(100, Math.max(0, Math.round(p.progress)));
+            say(bar, cfg, 'loading', { pct: NS.formatNumber?.(pct) ?? pct });
+          }
           else if (p.status === 'running') say(bar, cfg, 'asking');
         },
       });
       if (!live()) return;
-      const href = route(cfg, res);
+      const href = route(bar, cfg, res);
       if (!href || NS._originOK?.(href) === false) return say(bar, cfg, 'none', { q });
       say(bar, cfg, 'hint');
       const w = input.closest('[data-cui-widget]');
@@ -79,7 +91,7 @@
       console.warn('palette-assistant:', err);
       say(bar, cfg, 'error');
     } finally {
-      if (runs.get(bar) === ctrl) { runs.delete(bar); bar.removeAttribute('aria-busy'); }
+      if (runs.get(bar) === ctrl) { runs.delete(bar); busy(bar, false); }
     }
   }
 
@@ -110,6 +122,6 @@
   });
 
   doc.addEventListener('fui:widget-close', (e) => {
-    for (const bar of e.detail?.root?.querySelectorAll?.('[data-fui-palette-assistant]') || []) stop(bar);
+    for (const bar of e.detail?.root?.querySelectorAll?.('[data-fui-palette-assistant]') || []) stop(bar, cfgOf(bar));
   });
 })();
