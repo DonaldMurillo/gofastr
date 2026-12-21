@@ -208,6 +208,7 @@ invariants:
     enforced_by:
       - test: framework.TestDevDBQueryOnlyReads
       - test: framework.TestOneReadStatement
+      - test: framework.TestDevQueryLeavesTheEngineNoWrite
   - id: dev-shape-names-the-source
     rule: app_find_route, app_pages and app_entities name what answers a URL, with the source file of its handler or screen, and each entity's fields, scope and access.
     enforced_by:

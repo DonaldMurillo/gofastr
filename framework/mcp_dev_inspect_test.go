@@ -3,8 +3,10 @@ package framework
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -318,6 +320,38 @@ func TestDevDBQueryOnlyReads(t *testing.T) {
 	}
 }
 
+// The engine must stop a write by itself, so devQuery is handed what oneReadStatement would refuse.
+func TestDevQueryLeavesTheEngineNoWrite(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		if _, err := db.Exec(`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO notes VALUES (1, 'one')`); err != nil {
+			t.Fatal(err)
+		}
+		a := NewApp(WithDB(db))
+		for _, text := range []string{"DELETE FROM notes", "SELECT 1; COMMIT; DELETE FROM notes", "COMMIT; DELETE FROM notes"} {
+			_, err := a.devQuery(t.Context(), text, nil, 5)
+			var n int
+			if err := db.QueryRow("SELECT COUNT(*) FROM notes").Scan(&n); err != nil || n != 1 {
+				t.Fatalf("after %q: %d notes, %v", text, n, err)
+			}
+			t.Logf("%q: %v", text, err)
+		}
+		got, err := a.devQuery(t.Context(), "SELECT body FROM notes WHERE id = $1", []any{1}, 5)
+		if rows, ok := got["rows"].([][]any); err != nil || !ok || len(rows) != 1 || rows[0][0] != "one" {
+			t.Errorf("rows = %v, %v", got, err)
+		}
+		if _, err := db.Exec(`INSERT INTO notes VALUES (2, 'two')`); err != nil {
+			t.Errorf("the app cannot write after a read: %v", err)
+		}
+		shape, err := a.toolDevDBSchema(t.Context(), map[string]any{"table": "notes"})
+		if err != nil || !strings.Contains(fmt.Sprint(shape), "body") {
+			t.Errorf("schema = %v, %v", shape, err)
+		}
+	})
+}
+
 func TestOneReadStatement(t *testing.T) {
 	for _, tc := range []struct {
 		sql                string
@@ -330,6 +364,8 @@ func TestOneReadStatement(t *testing.T) {
 		{"SELECT '\\'; COMMIT; --'", false, false},
 		{"SELECT E'\\'; COMMIT; --'", false, true},
 		{"SELECT '\\'; COMMIT", false, false},
+		{"SELECT 'a' LIKE'a\\'; COMMIT; --'", false, false},
+		{"SELECT 1 AS a$x$; COMMIT; SELECT 1 AS b$x$", false, false},
 		{"SELECT $$;$$", false, true},
 		{"SELECT $a$ $$ $a$; COMMIT", false, false},
 		{"SELECT 1 /* /* */ ; COMMIT --*/", false, true},

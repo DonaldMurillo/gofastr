@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -68,7 +69,13 @@ func (a *App) devQuery(ctx context.Context, text string, args []any, limit int) 
 	ctx, cancel := context.WithTimeout(ctx, devQueryBudget)
 	defer cancel()
 	err = a.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, text, args...)
+		// The engine prepares one statement and never a second one, whatever oneReadStatement made of the text.
+		stmt, err := tx.PrepareContext(ctx, text)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		rows, err := stmt.QueryContext(ctx, args...)
 		if err != nil {
 			return err
 		}
@@ -146,13 +153,13 @@ func oneReadStatement(text string, postgres bool) error {
 			}
 			i = len(text)
 			continue
-		case first == "" && (c|0x20 >= 'a' && c|0x20 <= 'z'):
-			end := i
-			for end < len(text) && (text[end]|0x20 >= 'a' && text[end]|0x20 <= 'z') {
-				end++
+		case opensSQLWord(c):
+			word := sqlWord(text[i:])
+			first = cmp.Or(first, strings.ToUpper(word))
+			i += len(word)
+			if postgres && strings.EqualFold(word, "E") && strings.HasPrefix(text[i:], "'") {
+				i = sqllex.SkipQuoted(text, i, true)
 			}
-			first = strings.ToUpper(text[i:end])
-			i = end
 			continue
 		case first == "" && !strings.ContainsRune(" \t\r\n(", rune(c)):
 			return errNotOneRead
@@ -178,7 +185,7 @@ func skipSQLRun(text string, i int, postgres bool) int {
 	case strings.HasPrefix(rest, "/*"):
 		return sqllex.SkipBlockComment(text, i, postgres)
 	case rest[0] == '\'' || rest[0] == '"' || (!postgres && rest[0] == '`'):
-		return sqllex.SkipQuoted(text, i, postgres && opensEscapeString(text, i))
+		return sqllex.SkipQuoted(text, i, false)
 	case !postgres && rest[0] == '[':
 		if n := strings.IndexByte(rest, ']'); n >= 0 {
 			return i + n + 1
@@ -195,9 +202,17 @@ func skipSQLRun(text string, i int, postgres bool) int {
 	return i
 }
 
-// opensEscapeString reports whether the quote at i opens a Postgres E'...' string, whose backslashes escape.
-func opensEscapeString(text string, i int) bool {
-	return text[i] == '\'' && i > 0 && text[i-1]|0x20 == 'e'
+func opensSQLWord(c byte) bool {
+	return c|0x20 >= 'a' && c|0x20 <= 'z' || c == '_' || c >= utf8.RuneSelf
+}
+
+// sqlWord is the keyword or name that opens text. A $ within a name opens no quoted run.
+func sqlWord(text string) string {
+	end := 1
+	for end < len(text) && (opensSQLWord(text[end]) || text[end] >= '0' && text[end] <= '9' || text[end] == '$') {
+		end++
+	}
+	return text[:end]
 }
 
 func blankSQL(text string, postgres bool) bool {
