@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
 )
 
@@ -126,7 +127,7 @@ func identifyVisitor(vt *itel.VisitorTracker, r *http.Request, u any, now time.T
 	}
 	// Ephemeral RAM-only daily hash for same-day anonymous distinct count;
 	// raw IP/UA is never written to disk and the key rotates at UTC midnight.
-	fp := remoteHostOnly(r.RemoteAddr) + "|" + r.UserAgent()
+	fp := ratelimit.ClientIP(r) + "|" + r.UserAgent()
 	ev.Hash1, ev.Hash2 = vt.HashAnonymous(now, fp)
 	return true
 }
@@ -189,13 +190,6 @@ func isLikelyBot(ua string) bool {
 		}
 	}
 	return false
-}
-
-func remoteHostOnly(addr string) string {
-	if host, _, err := net.SplitHostPort(addr); err == nil {
-		return host
-	}
-	return addr
 }
 
 type visitorStatusWriter struct {
