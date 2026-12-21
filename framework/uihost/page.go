@@ -384,7 +384,8 @@ func writeInlinedCompStyleWriter(w io.Writer, inlined *firstPaintPlan) {
 		writePrecompressedBlock(w, comp.tagFlate, comp.tagCRC, comp.tagHTML)
 		return
 	}
-	_, _ = io.WriteString(w, buildCompStyleTag(comp.names, comp.href, comp.body))
+	tag, _ := buildCompStyleTag(comp.names, comp.href, comp.body)
+	_, _ = io.WriteString(w, tag)
 }
 
 func writeInlinedAppStyleWriter(w io.Writer, inlined *firstPaintPlan) {
@@ -395,7 +396,8 @@ func writeInlinedAppStyleWriter(w io.Writer, inlined *firstPaintPlan) {
 		writePrecompressedBlock(w, inlined.app.tagFlate, inlined.app.tagCRC, inlined.app.tagHTML)
 		return
 	}
-	_, _ = io.WriteString(w, buildAppStyleTag(inlined.app.body))
+	tag, _ := buildAppStyleTag(inlined.app.body)
+	_, _ = io.WriteString(w, tag)
 }
 
 func injectWidgetSSR(page, widgets string) string {
