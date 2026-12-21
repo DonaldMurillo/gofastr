@@ -16,7 +16,7 @@
   NS.loadedModules[NAME] = true;
 
   const LIST = '[data-hui-combobox-listbox]';
-  const doc = document, INPUT = '[data-hui-combobox-input]', STATUS = '[data-hui-combobox-status]', EMPTY = '[data-hui-combobox-empty]', dismissed = new WeakSet();
+  const doc = document, INPUT = '[data-hui-combobox-input]', STATUS = '[data-hui-combobox-status]', EMPTY = '[data-hui-combobox-empty]', dismissed = new WeakSet(), openedAt = new WeakMap();
   const closest = (t, sel) => t?.closest?.(sel),
     eventInput = e => closest(e.target, INPUT),
     partOf = (lb, sel) => lb.closest('[data-hui-combobox]')?.querySelector(sel),
@@ -51,8 +51,10 @@
       clearActive(lb);
       input.setAttribute('aria-activedescendant', '');
     }
-    if (mode) dismissed.delete(input);
-    else {
+    if (mode) {
+      dismissed.delete(input);
+      openedAt.set(input, performance.now());
+    } else {
       dismissed.add(input);
       const status = partOf(lb, STATUS);
       if (status) status.textContent = '';
@@ -228,11 +230,19 @@
     else input.value = committed.get(input) ?? input.defaultValue;
   });
 
-  // Outside-click closes any open combobox.
+  // Outside-click closes any open combobox. Two clicks are not outside
+  // clicks on a list: one that began before the list opened, and one on
+  // a trigger of the widget holding it. A reader's click runs microtasks
+  // between listeners, so a palette reopened from cached chrome mounts,
+  // focuses its input and opens its list before this listener hears the
+  // same click; and the palette's shortcut clicks its trigger while the
+  // palette is open.
   doc.addEventListener('click', (e) => {
+    const opener = closest(e.target, '[data-cui-open]')?.getAttribute('data-cui-open');
     for (const input of doc.querySelectorAll(INPUT)) {
       const lb = lbOf(input);
-      if (showing(lb) && !input.contains(e.target) && !lb.contains(e.target) && !partOf(lb, EMPTY)?.contains(e.target)) setPanel(input, lb, 0);
+      if (!showing(lb) || openedAt.get(input) > e.timeStamp || opener && input.closest('[data-cui-widget]')?.getAttribute('data-cui-widget') === opener) continue;
+      if (!input.contains(e.target) && !lb.contains(e.target) && !partOf(lb, EMPTY)?.contains(e.target)) setPanel(input, lb, 0);
     }
   });
 

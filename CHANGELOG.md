@@ -25,6 +25,21 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Command palette assistant.** `CommandPaletteConfig.Assistant` lets
+  readers describe a page in plain words. A tool-calling model in a
+  `core-ui/compute` worker, such as Cactus Needle 3, picks one of the
+  palette's `Commands`, and the palette opens that command's `Href`. A
+  line in the palette tells readers they can ask this way. See
+  [Command palette assistant](framework/docs/content/compute.md#command-palette-assistant).
+
+### Fixed
+
+- A command palette closed and opened again by a click opened with its
+  list hidden. Pressing the palette's shortcut while it was open also
+  hid the list.
+
 ## [0.102.0] - 2026-12-20
 
 GoFastr 0.102 adds live data, scoped reads and HTTPS deployment with
