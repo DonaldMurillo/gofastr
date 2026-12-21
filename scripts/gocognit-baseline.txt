@@ -1550,7 +1550,6 @@
 43 framework/composite_routes_test.go TestUnmanagedKeyOwnSpelling
 16 framework/composite_routes_test.go TestUnmanagedKeyRefusesAliases
 27 framework/contracts/alias_regression_test.go TestPassPreservesChangedRealPathBeforeDirectoryAlias
-64 framework/contracts/analyzer.go Run
 24 framework/contracts/analyzer.go runAll
 37 framework/contracts/analyzers/architecture.go runArchitecture
 21 framework/contracts/analyzers/astutil.go hasLegacyAnnotation

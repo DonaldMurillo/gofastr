@@ -53,6 +53,10 @@ func TestJSONStdoutParity(t *testing.T) {
 			{name: "explain-success", args: []string{"--json", "--explain", "GOFASTR1002"}},
 			{name: "explain-failure", args: []string{"--json", "--explain", "GOFASTR0000"}, code: 2},
 		},
+		"doctor": {
+			{name: "failure", args: []string{"--json", "--unknown-json-parity"}, code: 2},
+			{name: "success", args: []string{"--json"}, setup: jsonParityProject},
+		},
 		"semantic": {
 			{name: "failure", args: []string{"query", "--json"}, code: 2},
 			{name: "success", args: []string{"query", "needle"}},
@@ -342,6 +346,7 @@ func jsonHelpCases() [][]string {
 		{"generate", "--json", "--help"},
 		{"gen", "--json", "-h"},
 		{"verify", "--json", "--help"},
+		{"doctor", "--json", "--help"},
 		{"primitives", "check", "--json", "--help"},
 		{"dev", "--json", "--help"},
 		{"semantic", "query", "--help"},
@@ -423,6 +428,8 @@ func TestJSONModeDecisions(t *testing.T) {
 		{"dev", []string{"--share=lan", "--json"}, true},
 		{"dev", []string{"--share=cloudflare"}, false},
 		{"verify", nil, false},
+		{"doctor", nil, false},
+		{"doctor", []string{"--json"}, true},
 		{"primitives", []string{"check", "--json"}, true},
 		{"primitives", []string{"check", "--staged"}, false},
 		{"primitives", []string{"about", "--json"}, false},

@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/desktopcmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/devcmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/docscmd"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/doctorcmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/exportcmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/generatecmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/harnesscmd"
@@ -113,6 +114,11 @@ func printHelp() {
                         performance, testing, ai. Strict by default; relax in
                         gofastr.settings.yml or waive a line with //gofastr:allow(RULE).
                         --list catalog · --explain <rule> · --json · --sarif <file> · --fix
+  doctor [dir]          Report what the project takes from the framework and ask
+                        about what it writes by hand (endpoints, components, CSS,
+                        JavaScript) and which protections it turned off.
+                        --topic <name> · --all · --json · --strict.
+                        See "gofastr docs doctor"
   audit <sub>           Inspect the project for security- and accessibility-relevant patterns
                         deps  list packages that perform init-time global registrations
                         a11y  guided accessibility lint; --url <base> runs the full
@@ -231,6 +237,9 @@ var commands = []commandSpec{
 	{names: []string{"telemetry"}, run: telemetrycmd.RunTelemetry, ownsHelp: true},
 	{names: []string{"deploy"}, run: deploycmd.RunDeploy, ownsHelp: true, versionChecked: true},
 	{names: []string{"verify"}, run: verifycmd.RunVerify, ownsHelp: true, versionChecked: true, json: func(args []string) bool {
+		return slices.Contains(args, "--json")
+	}},
+	{names: []string{"doctor"}, run: doctorcmd.RunDoctor, ownsHelp: true, versionChecked: true, json: func(args []string) bool {
 		return slices.Contains(args, "--json")
 	}},
 	{names: []string{"upgrade"}, run: upgradecmd.RunUpgrade, ownsHelp: true},

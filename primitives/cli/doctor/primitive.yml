@@ -1,0 +1,37 @@
+primitive: cli.doctor
+summary: gofastr doctor - report what a project uses, ask why it writes by hand what the framework has, and print the reasons already in the code.
+code:
+  - cmd/gofastr/internal/doctorcmd/
+docs:
+  - framework/docs/content/doctor.md
+  - framework/docs/content/cli.md
+invariants:
+  - id: open-questions-exit-zero
+    rule: Open questions exit 0, or 1 under --strict; a file or analyzer that could not be read or run exits 1; a bad flag, topic, directory or settings file exits 2.
+    enforced_by:
+      - test: cmd/gofastr/internal/doctorcmd.TestDoctorAsksAndShowsAnswers
+      - test: cmd/gofastr/internal/doctorcmd.TestDoctorStrictFailsOnlyWithOpenQuestions
+      - test: cmd/gofastr/internal/doctorcmd.TestDoctorUnreadableSourceFails
+      - test: cmd/gofastr/internal/doctorcmd.TestDoctorUsageErrorsExitTwo
+  - id: a-recorded-reason-closes-the-question
+    rule: A finding waived by gofastr:allow is printed as answered with its reason and never as an open question.
+    enforced_by:
+      - test: cmd/gofastr/internal/doctorcmd.TestDoctorAsksAndShowsAnswers
+      - test: cmd/gofastr/internal/doctorcmd.TestDoctorJSON
+  - id: every-question-is-a-catalog-rule
+    rule: Every question names one rule of the contracts catalog, and no rule is asked about twice.
+    enforced_by:
+      - test: cmd/gofastr/internal/doctorcmd.TestEveryQuestionNamesACatalogRuleOnce
+  - id: a-short-report-says-what-it-left-out
+    rule: Without --all, a question that has more places than it prints states how many are left and the command that prints them.
+    enforced_by:
+      - test: cmd/gofastr/internal/doctorcmd.TestDoctorAllPrintsEveryPlace
+decisions:
+  - id: doctor-finds-nothing-itself
+    date: 2026-12-21
+    status: accepted
+    decision: doctor runs the contracts engine and only groups, words and prints its findings.
+    rejected:
+      - option: Give doctor detectors of its own.
+        why: The same mistake would have two definitions, and a reason written for one command would not close the finding in the other.
+    upholds: [every-question-is-a-catalog-rule, a-recorded-reason-closes-the-question]

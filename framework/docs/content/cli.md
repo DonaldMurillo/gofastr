@@ -88,6 +88,8 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 
 ## Verification & audits
 
+- **`gofastr doctor [dir]`**: report what the project uses, what it writes by hand that GoFastr already has, and which protections are off, with the reason on record for each ([doctor](doctor.md)).
+  - Flags: `--topic <name[,name]>`, `--all`, `--json`, `--strict`.
 - **`gofastr verify [capability...]`**: check your app against the contract rules covering routing, permissions, security, data, entities, architecture, rendering, accessibility, performance, testing, and AI ([contracts](contracts.md)).
   - `--list` / `--explain <rule>`: inspect rules, rationale, and worked fixes.
   - `--fix` / `--rule <id> --fix`: apply mechanical fixes and re-verify.

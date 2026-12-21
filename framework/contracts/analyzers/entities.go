@@ -40,17 +40,23 @@ func init() {
 // the fields that decide exposure and scoping, read straight off the
 // composite literal.
 type EntityInfo struct {
-	Name   string
+	Name string
+	// Table is the literal Table value, "" when the config sets none.
+	Table  string
 	Fields []string
 	// FieldsResolved is false when Fields is not a literal slice.
 	FieldsResolved bool
 
 	CRUDDisabled bool
-	MCP          bool
-	Public       bool
-	readGated    bool
-	OwnerField   string
-	MultiTenant  bool
+	// CRUDUnread is true when source does not settle whether CRUD is on: the
+	// Exposure is not a literal, or its CRUD is not a literal true or false.
+	// CRUDDisabled is then false.
+	CRUDUnread  bool
+	MCP         bool
+	Public      bool
+	readGated   bool
+	OwnerField  string
+	MultiTenant bool
 	// AccessPermissions are the non-blank permission strings the Access block names.
 	AccessPermissions []string
 
@@ -311,6 +317,8 @@ func readEntityConfig(lit *ast.CompositeLit, info *EntityInfo, aliases map[strin
 		switch key.Name {
 		case "Fields":
 			info.Fields, info.FieldsResolved = readFieldNames(kv.Value)
+		case "Table":
+			info.Table, _ = stringLit(kv.Value)
 		case "Scope":
 			readScope(kv.Value, info)
 		case "Exposure":
@@ -347,6 +355,7 @@ func readScope(e ast.Expr, info *EntityInfo) {
 func readExposure(e ast.Expr, info *EntityInfo, aliases map[string]string) {
 	lit := compositeOf(e)
 	if lit == nil {
+		info.CRUDUnread = !isNil(e)
 		return
 	}
 	for _, elt := range lit.Elts {
@@ -364,7 +373,8 @@ func readExposure(e ast.Expr, info *EntityInfo, aliases map[string]string) {
 		case "Public":
 			info.Public = isTrue(kv.Value)
 		case "CRUD":
-			info.CRUDDisabled = pointsToFalse(kv.Value)
+			info.CRUDDisabled = pointsTo(kv.Value, "false")
+			info.CRUDUnread = !info.CRUDDisabled && !pointsTo(kv.Value, "true") && !isNil(kv.Value)
 		case "Access":
 			info.AccessPermissions, info.readGated = readAccess(kv.Value, aliases)
 		}
@@ -424,22 +434,27 @@ func isTrue(e ast.Expr) bool {
 	return ok && id.Name == "true"
 }
 
-func pointsToFalse(e ast.Expr) bool {
+func pointsTo(e ast.Expr, want string) bool {
 	switch v := e.(type) {
 	case *ast.UnaryExpr:
 		if v.Op == token.AND {
-			return pointsToFalse(v.X)
+			return pointsTo(v.X, want)
 		}
 	case *ast.Ident:
-		return v.Name == "false"
+		return v.Name == want
 	case *ast.CallExpr:
 		if len(v.Args) == 1 {
-			return pointsToFalse(v.Args[0])
+			return pointsTo(v.Args[0], want)
 		}
 	case *ast.ParenExpr:
-		return pointsToFalse(v.X)
+		return pointsTo(v.X, want)
 	}
 	return false
+}
+
+func isNil(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "nil"
 }
 
 func readFieldNames(e ast.Expr) ([]string, bool) {

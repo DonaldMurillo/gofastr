@@ -1,0 +1,41 @@
+primitive: contracts.analyzers.choices
+summary: The rules about a choice (a second router, a protection off, an entity route, component or script by hand) and the usage counts gofastr doctor prints.
+code:
+  - framework/contracts/analyzers/choices.go
+  - framework/contracts/analyzers/usage.go
+docs:
+  - framework/docs/content/doctor.md
+  - framework/docs/content/contracts.md
+on_change:
+  - A new exported option that turns a protection off is added to safeDefaultCalls or safeDefaultFields in the same change.
+invariants:
+  - id: entity-route-is-the-entitys-own-verb
+    rule: GOFASTR2004 reports a create, update or delete registered by hand on an entity's collection or item path, by entity name or table name, whether its CRUD is on or off, and leaves a named operation under the item alone.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestEntityRouteByHand
+      - test: framework/contracts/analyzers.TestEntityRouteByHandLeavesCustomOperations
+      - test: framework/contracts/analyzers.TestEntityRouteByHandMatchesTheTableName
+  - id: safe-default-needs-its-package
+    rule: GOFASTR1419 reports an option only when it is set to true, or called, in a file that imports the package that declares it.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestSafeDefaultOff
+  - id: registered-behaviour-is-not-handrolled
+    rule: GOFASTR2006 skips a script a go:embed directive brings into a file that calls registry.RegisterBehavior.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestHandrolledScript
+  - id: framework-is-not-its-own-app
+    rule: The choice rules skip the framework's own module, except its examples.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestChoicesSkipTheFrameworkButNotItsExamples
+  - id: usage-admits-what-it-cannot-read
+    rule: ReadUsage counts an entity whose CRUD is not a literal true or false as CRUDUnread, never as on or off.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestReadUsage
+decisions:
+  - id: choices-are-info
+    date: 2026-12-21
+    status: accepted
+    decision: Every choice rule is info severity.
+    rejected:
+      - option: Make them warnings or errors.
+        why: Each has good reasons to be broken, and an existing app would start failing a strict build over a choice it made on purpose.
