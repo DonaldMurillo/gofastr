@@ -213,6 +213,8 @@ invariants:
     rule: app_find_route, app_pages and app_entities name what answers a URL, with the source file of its handler or screen, and each entity's fields, scope and access.
     enforced_by:
       - test: framework.TestShapeToolsDescribeTheApp
+      - test: framework.TestPageToolsNameTheScreen
+      - test: framework.TestEntityToolShowsEveryRule
   - id: dev-cron-runs-a-job-now
     rule: dev_cron runs the one job it is given and returns its error, and lists every job when given none.
     enforced_by:

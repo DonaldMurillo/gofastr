@@ -38,7 +38,7 @@ invariants:
       - test: core/tracing.TestSweepTracingLegacyDriverRefusesNamedArgs
       - test: core/tracing.TestLegacyDriverHonorsCanceledCtx
   - id: statements-reach-the-context
-    rule: With WithStatements on its context, each statement of a traced connection is passed on once after it ran, with its text as written, its duration and its error, and nothing is passed on for any other context.
+    rule: With WithStatements on its context, each statement of a traced connection is passed on once after it ran, with its text as written, its duration and its error, and nothing is passed on for any other context, so the text, which holds literals, stays with that caller.
     enforced_by:
       - test: core/tracing.TestStatementsReachTheContextThatRanThem
 decisions:

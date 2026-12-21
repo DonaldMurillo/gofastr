@@ -154,7 +154,8 @@ Adds `app_routes`, `app_plugins`, `app_batteries`,
 `app_modules`, `app_config`, `app_readiness`, `app_goroutine_leaks`,
 `app_routines` (the registered cron/routine bodies, so "did my routine
 body change land" is answerable from the session), `app_unmounted` (the
-unmounted package copies compiled into the binary), so a
+unmounted package copies compiled into the binary), and under `gofastr dev`
+`app_pages`, `app_entities` and `app_find_route` (what answers a URL), so a
 connected agent can answer "what routes exist" / "is the app
 ready" / "is anything leaking goroutines" without leaving the session.
 

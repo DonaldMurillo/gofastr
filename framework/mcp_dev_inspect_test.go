@@ -13,11 +13,14 @@ import (
 	"strings"
 	"testing"
 
+	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/core/tracing"
 	"github.com/DonaldMurillo/gofastr/framework/cron"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
@@ -457,10 +460,102 @@ func TestDevCronRunsAJobNow(t *testing.T) {
 
 type fakePeople struct{}
 
-func (fakePeople) DevUsers(context.Context, int) ([]DevUser, int, error) { return nil, 0, nil }
-func (fakePeople) DevCreateUser(context.Context, string, string, []string) (DevUser, error) {
-	return DevUser{}, nil
+func (fakePeople) DevUsers(_ context.Context, limit int) ([]DevUser, int, error) {
+	return []DevUser{{ID: "1", Email: "ada@example.com", Roles: []string{"admin"}}}, limit, nil
+}
+func (fakePeople) DevCreateUser(_ context.Context, email, _ string, roles []string) (DevUser, error) {
+	return DevUser{ID: "2", Email: email, Roles: roles}, nil
 }
 func (fakePeople) DevSession(context.Context, string) (*http.Cookie, error) {
 	return &http.Cookie{Name: "s", Value: "v"}, nil
+}
+
+func TestDevPeopleTools(t *testing.T) {
+	a := devApp(t, func(a *App) {
+		a.SetDevPeople(fakePeople{})
+		a.Router().Get("/me", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(r.Header.Get("Cookie")))
+		}))
+	})
+	var list struct {
+		Users []DevUser
+		Total int
+	}
+	callDev(t, a, "dev_users", map[string]any{"limit": 7}, &list)
+	if len(list.Users) != 1 || list.Users[0].Email != "ada@example.com" || list.Total != 7 {
+		t.Errorf("users = %+v", list)
+	}
+	var made DevUser
+	callDev(t, a, "dev_user_create", map[string]any{"email": "bob@example.com", "roles": []any{"admin", "staff"}}, &made)
+	if made.Email != "bob@example.com" || !slices.Equal(made.Roles, []string{"admin", "staff"}) {
+		t.Errorf("made = %+v", made)
+	}
+	if out := callDev(t, a, "dev_user_create", map[string]any{"email": "c@example.com", "roles": []any{1}}, nil); !out.IsError {
+		t.Errorf("a numeric role was taken: %+v", out)
+	}
+	var session devstate.Session
+	callDev(t, a, devstate.SessionTool, map[string]any{"as": "1"}, &session)
+	if session.Name != "s" || session.Value != "v" {
+		t.Errorf("session = %+v", session)
+	}
+	if out := callDev(t, a, "dev_request", map[string]any{"path": "/me", "as": "1"}, nil); out.text() != "body:\ns=v" {
+		t.Errorf("as = %q", out.text())
+	}
+}
+
+type aboutScreen struct{}
+
+func (aboutScreen) Render() render.HTML                { return "<h1>About</h1>" }
+func (aboutScreen) ScreenTitle(context.Context) string { return "About us" }
+
+func TestPageToolsNameTheScreen(t *testing.T) {
+	a := devApp(t, func(a *App) {
+		site := uiapp.NewApp("site")
+		site.Register("/about", aboutScreen{}, nil)
+		site.Redirect("/old", "/about")
+		a.Mount(uihost.New(site))
+	})
+	var list struct{ Pages []map[string]any }
+	callDev(t, a, "app_pages", nil, &list)
+	old := slices.IndexFunc(list.Pages, func(p map[string]any) bool { return p["path"] == "/old" })
+	if len(list.Pages) != 2 || old < 0 || list.Pages[old]["redirect_to"] != "/about" {
+		t.Errorf("pages = %+v", list.Pages)
+	}
+	callDev(t, a, "app_pages", map[string]any{"contains": "ABOUT US"}, &list)
+	if len(list.Pages) != 1 || list.Pages[0]["type"] != "framework.aboutScreen" {
+		t.Errorf("filtered = %+v", list.Pages)
+	}
+	var found map[string]any
+	callDev(t, a, "app_find_route", map[string]any{"path": "/about"}, &found)
+	if source, ok := found["source"].(string); !ok || found["matched"] != "page" || !strings.HasPrefix(source, "mcp_dev_inspect_test.go:") {
+		t.Errorf("found = %+v", found)
+	}
+}
+
+func TestEntityToolShowsEveryRule(t *testing.T) {
+	low, high := 1.0, 9.0
+	a := devApp(t, func(a *App) {
+		a.Entity("authors", entity.EntityConfig{Fields: []schema.Field{{Name: "name", Type: schema.String}}})
+		a.Entity("books", entity.EntityConfig{
+			Fields: []schema.Field{
+				{Name: "title", Type: schema.String},
+				{Name: "state", Type: schema.Enum, Values: []string{"new", "old"}, Default: "new"},
+				{Name: "stars", Type: schema.Int, Min: &low, Max: &high},
+				{Name: "author_id", Type: schema.UUID},
+			},
+			Relations:    []entity.Relation{{Type: entity.RelManyToOne, Name: "author", Entity: "authors", ForeignKey: []string{"author_id"}}},
+			Indices:      []entity.Index{{Columns: []string{"stars"}}},
+			SearchFields: []string{"title"},
+		})
+	})
+	var one map[string]any
+	out := callDev(t, a, "app_entities", map[string]any{"name": "books"}, &one)
+	for _, want := range []string{`"values":["new","old"]`, `"default":"new"`, `"min":1`, `"max":9`, `"relations":[{`, `"indexes":[{`, `"search_fields":["title"]`} {
+		if !strings.Contains(out.Content[0].Text, want) {
+			t.Errorf("no %s in %s", want, out.Content[0].Text)
+		}
+	}
+	if out := callDev(t, a, "app_entities", map[string]any{"name": "films"}, nil); !out.IsError || !strings.Contains(out.Content[0].Text, "authors, books") {
+		t.Errorf("unknown entity = %+v", out)
+	}
 }
