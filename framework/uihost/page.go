@@ -467,6 +467,9 @@ func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp comp
 		parts = append(parts, head)
 	}
 	parts = append(parts, siteTagsNotOverridden(ds.socialTags, head)...)
+	if tag := ogDescriptionFallback(parts); tag != "" {
+		parts = append(parts, tag)
+	}
 	return strings.Join(parts, "\n")
 }
 

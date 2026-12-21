@@ -57,6 +57,10 @@ few lines, and link the PR or the docs page for the rest.
   'allow-duplicates'`, and that response varies on User-Agent. Browsers
   keep the named list. See
   [Security](framework/docs/content/security.md#trusted-types).
+- **Shared links unfurl with their description.** A page with any `og:`
+  tag but no `og:description` now gets one copied from its meta
+  description. Discord showed only the title before. See
+  [SEO](framework/docs/content/seo.md).
 - **The section menu sheet's title bar holds still.** A `BottomSheet`
   slot root marked `.cui-slot-scroll` becomes the sheet's scroller.
   `SectionMenuDrawer` uses it, so its title, close button and filter no

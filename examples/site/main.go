@@ -194,11 +194,15 @@ func setupServer() *framework.App {
 		uihost.WithPublicLLMMD(),
 		uihost.WithAppIcons(fwimage.AppIcons(brand.IconPNG())),
 		uihost.WithDescription("Full-stack web apps in Go for one developer working with coding agents. Write the UI and server in plain Go and ship one binary, with no separate frontend build."),
+		// No site-wide og:url: one fixed URL made every shared link unfurl
+		// as the home page. The host copies each page's description into
+		// og:description, and the card image is the same everywhere.
 		uihost.WithOpenGraph(uihost.OG{
 			Title: "GoFastr",
-			URL:   siteOrigin,
+			Image: siteOrigin + shareImagePath,
 			Type:  "website",
 		}),
+		uihost.WithTwitterCard(uihost.TwitterCard{Card: "summary_large_image"}),
 		// No global WithCanonicalURL, a fixed canonical on every page would
 		// declare the homepage canonical site-wide. Pages that need one
 		// implement ScreenCanonical (see /seo); the rest omit it.
@@ -296,6 +300,8 @@ func setupServer() *framework.App {
 	if err := fwApp.Batteries.Register(&llmsExport{handler: fwApp.Router()}); err != nil {
 		panic(err)
 	}
+	// The link-preview card, served live and written by the static export.
+	mountShareImage(fwApp)
 	// The static export writes the embedded GoFastr FM MP3 tracks at /radio/*.
 	if err := fwApp.Batteries.Register(siteradio.StaticExport()); err != nil {
 		panic(err)

@@ -115,7 +115,7 @@ func groupScreen(path string, comp component.Component, opts ...app.ScreenOption
 var siteVersion = "dev"
 
 // siteOrigin is the public origin the site declares to crawlers and agents:
-// og:url, the sitemap's BaseURL, and (via resolveBaseURL) every agent-ready
+// og:image, the sitemap's BaseURL, and (via resolveBaseURL) every agent-ready
 // discovery URL. It is a variable, not a constant, so a deployment can point
 // it at its own hostname at build time via
 //

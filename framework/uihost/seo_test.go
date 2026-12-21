@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/seo"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -492,5 +493,60 @@ func TestSiteSocialOverrideReadsTheHeadAsHTML(t *testing.T) {
 	want := `<meta property="og:type" content="website">`
 	if got != want {
 		t.Errorf("siteTagsNotOverridden kept:\n%s\nwant only:\n%s", got, want)
+	}
+}
+
+type describedComp struct{ desc string }
+
+func (describedComp) Render() render.HTML { return render.Raw("<p>page</p>") }
+func (c describedComp) ScreenDescription(context.Context) string {
+	return c.desc
+}
+
+type ownOGDescComp struct{ describedComp }
+
+func (ownOGDescComp) ScreenSEO(context.Context) SEO {
+	return SEO{OG: &OG{Description: "Own card text."}}
+}
+
+// Discord and Slack read og:description, not meta description, once a page
+// carries any og: tag, so a host with Open Graph copies each page's
+// description into og:description unless the page sets its own.
+func TestOGDescriptionFollowsThePage(t *testing.T) {
+	a := app.NewApp("og")
+	page, bare, own := describedComp{desc: "Page text."}, describedComp{}, ownOGDescComp{describedComp{desc: "Page text."}}
+	a.Register("/page", page, nil)
+	a.Register("/bare", bare, nil)
+	a.Register("/own", own, nil)
+	ds := New(a, WithDescription("Site text."), WithOpenGraph(OG{Title: "Site", Type: "website"}))
+
+	for _, tc := range []struct {
+		path string
+		comp component.Component
+		want string
+	}{
+		{"/page", page, "Page text."},
+		{"/bare", bare, "Site text."},
+		{"/own", own, "Own card text."},
+	} {
+		head := withoutPageMetadataMarkers(ds.screenHeadHTML(context.Background(), tc.path, tc.comp))
+		if n := strings.Count(head, `property="og:description"`); n != 1 {
+			t.Errorf("%s: %d og:description tags, want 1:\n%s", tc.path, n, head)
+		}
+		if want := `<meta property="og:description" content="` + tc.want + `">`; !strings.Contains(head, want) {
+			t.Errorf("%s: head lacks %s:\n%s", tc.path, want, head)
+		}
+	}
+
+	w := httptest.NewRecorder()
+	ds.ServeHTTP(w, httptest.NewRequest("GET", "/page", nil))
+	if !strings.Contains(w.Body.String(), `property="og:description" content="Page text."`) {
+		t.Error("full page /page carries no og:description")
+	}
+
+	plain := app.NewApp("plain")
+	plain.Register("/page", page, nil)
+	if head := New(plain, WithDescription("Site text.")).screenHeadHTML(context.Background(), "/page", page); strings.Contains(head, "og:") {
+		t.Errorf("a host without Open Graph gained og: tags:\n%s", head)
 	}
 }
