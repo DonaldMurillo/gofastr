@@ -224,13 +224,28 @@ func TestFirstPaintSubsetOverBudgetLinks(t *testing.T) {
 		used = append(used, "fui-unused-"+hex.EncodeToString(sum[:8]))
 	}
 	s := heavySubsetStyle(t)
-	w := servePage(t, newClassPageHost(s, used...), "/")
+	ds := newClassPageHost(s, used...)
+	servePage(t, ds, "/")
+	w := servePage(t, ds, "/")
+	_, block := onlyCachedBundle(t, &ds.firstPaint.blocks().subsets)
+	if block.ok || block.tagHTML != "" || len(block.tagFlate) != 0 || block.body != "" {
+		t.Error("expected a cached subset miss without CSS or a prepared tag")
+	}
 	body := w.Body.String()
 	if subsetBundleRe.MatchString(body) || inlineAppRe.MatchString(body) {
 		t.Fatal("a subset over the budget was inlined")
 	}
 	if !strings.Contains(body, `rel="stylesheet" href="/__gofastr/comp/`+s.Name()+`.css?v=`) {
 		t.Error("the page lost its stylesheet link")
+	}
+}
+
+func TestFirstPaintInvalidSubset(t *testing.T) {
+	plan := &cssPrunePlan{roots: []cssRuleNode{{alwaysKeep: true, raw: "</style>"}}}
+	ds := &UIHost{}
+	out := ds.buildSubsetBlock(bundleBlock{prunePlan: plan, fullURL: "/full.css"}, nil)
+	if out.ok || out.tagHTML != "" || out.href != "" {
+		t.Fatal("an unsafe subset must leave an empty negative entry")
 	}
 }
 

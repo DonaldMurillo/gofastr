@@ -12,7 +12,7 @@ go 1.27.5
 
 require (
 	github.com/DonaldMurillo/gofastr v0.0.0
-	github.com/chromedp/cdproto v0.161.6
+	github.com/chromedp/cdproto v0.162.1
 	github.com/chromedp/chromedp v0.24.8
 )
 
@@ -27,7 +27,7 @@ require (
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
