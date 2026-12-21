@@ -28,7 +28,7 @@ invariants:
     enforced_by:
       - test: framework/contracts/analyzers.TestChoicesSkipTheFrameworkButNotItsExamples
   - id: usage-admits-what-it-cannot-read
-    rule: ReadUsage counts an entity whose CRUD is not a literal true or false as CRUDUnread, never as on or off.
+    rule: ReadUsage counts an entity whose CRUD source does not settle as CRUDUnread, never as on or off.
     enforced_by:
       - test: framework/contracts/analyzers.TestReadUsage
 decisions:

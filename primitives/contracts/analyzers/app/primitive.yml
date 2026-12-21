@@ -4,6 +4,7 @@ code:
   - framework/contracts/analyzers/routes.go
   - framework/contracts/analyzers/routing.go
   - framework/contracts/analyzers/entities.go
+  - framework/contracts/analyzers/crudflag.go
   - framework/contracts/analyzers/permnames.go
   - framework/contracts/analyzers/testing.go
   - framework/contracts/analyzers/accessibility.go
@@ -81,13 +82,23 @@ invariants:
       - test: framework/contracts/analyzers.TestSweepAppGrantNeedsAPermissionArgument
       - test: framework/contracts/analyzers.TestSweepAppVariableEntityConfigRecordsNothing
   - id: entity-scope-reading
-    rule: A literal Access block scopes reads only through a Read gate. Blank, anyone and write-only grants leave reads unscoped, and an Access value the Go pass cannot read counts as scoping. Only a literal false disables CRUD, and a relation column is never PII.
+    rule: A literal Access block scopes reads only through a Read gate. Blank, anyone and write-only grants leave reads unscoped, and an Access value the Go pass cannot read counts as scoping. Only a literal false, written in place or as the settled value of a variable (crud-variable-is-settled), disables CRUD, and a relation column is never PII.
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestPIIAgreesWithPermissionsContract
       - test: framework/contracts/analyzers.TestEntityWithoutReadAccessIsStillUnscoped
       - test: framework/contracts/analyzers.TestSweepAppVariableAccessCountsAsScoped
       - test: framework/contracts/analyzers.TestSweepAppOnlyALiteralFalseDisablesCRUD
       - test: framework/contracts/analyzers.TestSweepAppRelationColumnIsNotPII
+  - id: crud-variable-is-settled
+    rule: CRUD given as &name is read only when every binding of and write to name, in the declaration holding the config and in the whole package when the package declares it, gives the same literal bool; a parameter, a computed value, an address taken outside a config field, an exported package variable or a name declared nowhere in sight leaves it unread.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestCRUDFlagInALocalVariable
+      - test: framework/contracts/analyzers.TestCRUDFlagInAPackageVariable
+      - test: framework/contracts/analyzers.TestCRUDFlagReachesTheRules
+  - id: unread-crud-still-reports-pii
+    rule: When an entity's CRUD cannot be read, GOFASTR1901 reports its unscoped PII and says the setting was not read, while GOFASTR1701 and GOFASTR1703, which state the routes are off or on, stay quiet.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestUnreadCRUDKeepsThePrivacyFinding
   - id: pii-is-a-whole-token
     rule: The Go and app-spec PII lints share one scope predicate and one field classifier that matches whole tokens, splitting on separators, digits and camelCase with acronyms kept whole.
     enforced_by:

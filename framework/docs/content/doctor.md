@@ -92,5 +92,5 @@ Both run the same rules. [`gofastr verify`](contracts.md) also runs `go vet` and
 
 - **Reading an open question as a bug.** Many are choices with a good reason. Write the reason down and the question closes.
 - **Using doctor as the CI check.** It exits 0 with questions open, errors included. Use `gofastr verify`.
-- **Trusting a count doctor says it cannot read.** Doctor reads the source without running it. When an entity sets `CRUD` through a variable or a function call, doctor says "set CRUD in a way doctor cannot read" and does not guess.
+- **Trusting a count doctor says it cannot read.** Doctor reads the source without running it. It reads `CRUD: &noCRUD` when `noCRUD` only ever holds one literal value. When the variable changes, or a function returns the value or the whole `Exposure`, doctor says "set CRUD in a way doctor cannot read" and does not guess.
 - **Deleting the reason with the code it covered.** An `allow` that no longer matches anything is reported by `gofastr verify` as `GOFASTR0002`.

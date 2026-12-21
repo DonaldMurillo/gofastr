@@ -35,6 +35,8 @@ gofastr verify --sarif verify.sarif       # SARIF 2.1.0 for GitHub code scanning
 | `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor |
 | `ai` | Hand-rolled CRUD, write routes by hand for a declared entity (`GOFASTR2004`), components and JavaScript the framework already has (`GOFASTR2005`, `GOFASTR2006`), reimplementing built-in batteries, raw SQL bypassing entity scoping |
 
+The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or `&noCRUD` when `noCRUD` is a local variable, or an unexported variable of the same package, that only ever holds `true` or only ever holds `false`. When a value cannot be read, such as `Exposure: headless()` or a variable set from the environment, `GOFASTR1901` still reports unscoped personal data and says it could not read the setting. `GOFASTR1701` and `GOFASTR1703` stay quiet, because they state that the routes are off or on.
+
 [`gofastr doctor`](doctor.md) runs the same rules and reports the ones about a choice as questions, with the reasons already in the code.
 
 `gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
