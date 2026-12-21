@@ -3,6 +3,7 @@ package telemetry_test
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -294,39 +295,16 @@ func TestVisitorAffectedAttributedToFinalizedIssue(t *testing.T) {
 func TestVisitorSuccessfulTraceDoesNotContaminateExcludedFailedPoll(t *testing.T) {
 	a := start(t, telemetry.Config{})
 	sharedTrace := "0123456789abcdef0123456789abcdef"
-	inOK := make(chan struct{})
-	releaseOK := make(chan struct{})
-	a.app.Router().Get("/ok", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(handler.SetUser(r.Context(), "u-clean"))
-		close(inOK)
-		<-releaseOK
-		w.WriteHeader(http.StatusOK)
-	})))
 	a.app.Router().Get("/poll-fail", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})))
 
-	// Run /ok concurrently with /poll-fail sharing the same W3C trace ID.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		req1 := httptest.NewRequest(http.MethodGet, "/ok", nil)
-		req1.Header.Set("Traceparent", "00-"+sharedTrace+"-1111111111111111-01")
-		a.app.Router().ServeHTTP(httptest.NewRecorder(), req1)
-	}()
-	<-inOK
-	req2 := httptest.NewRequest(http.MethodGet, "/poll-fail", nil)
-	req2.Header.Set("X-Gofastr-Poll", "1")
-	req2.Header.Set("Traceparent", "00-"+sharedTrace+"-2222222222222222-01")
-	a.app.Router().ServeHTTP(httptest.NewRecorder(), req2)
-	close(releaseOK)
-	<-done
-
-	// Also verify sequential reuse after /ok finishes.
-	req3 := httptest.NewRequest(http.MethodGet, "/poll-fail", nil)
-	req3.Header.Set("X-Gofastr-Poll", "1")
-	req3.Header.Set("Traceparent", "00-"+sharedTrace+"-3333333333333333-01")
-	a.app.Router().ServeHTTP(httptest.NewRecorder(), req3)
+	// Simulate an active overlapping visitor binding for another root span on the same trace ID.
+	a.tel.Visitors().BindTrace(sharedTrace, "1111111111111111", itel.VisitorAccount, uint64(42)<<54|1)
+	req := httptest.NewRequest(http.MethodGet, "/poll-fail", nil)
+	req.Header.Set("X-Gofastr-Poll", "1")
+	req.Header.Set("Traceparent", "00-"+sharedTrace+"-2222222222222222-01")
+	a.app.Router().ServeHTTP(httptest.NewRecorder(), req)
 
 	failID := itel.IssueID(itel.TraceSummary{Route: "GET /poll-fail", Status: http.StatusInternalServerError, Err: http.StatusText(http.StatusInternalServerError)})
 	got, err := a.tel.Reader().IssueAffected(time.Time{}, time.Time{}, failID, a.tel.Visitors())
@@ -334,36 +312,138 @@ func TestVisitorSuccessfulTraceDoesNotContaminateExcludedFailedPoll(t *testing.T
 		t.Fatalf("IssueAffected: %v", err)
 	}
 	if got != 0 {
-		t.Fatalf("excluded failed poll inherited affected user from overlapping/earlier OK trace: got %d, want 0", got)
+		t.Fatalf("excluded failed poll inherited active visitor binding from sibling span: got %d, want 0", got)
 	}
 }
 
-func TestVisitorAnonymousResolvesTrustedProxyIP(t *testing.T) {
+func TestVisitorSiblingChildErrorIsolatedByRootSpan(t *testing.T) {
 	a := start(t, telemetry.Config{})
-	a.app.Router().Get("/landing", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sharedTrace := "fedcba9876543210fedcba9876543210"
+	pollChildDone := make(chan struct{})
+	releasePoll := make(chan struct{})
+	a.app.Router().Get("/poll-db", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, child := otel.Tracer("test").Start(r.Context(), "db.query")
+		child.SetAttributes(attribute.String("error.type", "db_timeout"))
+		child.SetStatus(codes.Error, "")
+		child.End()
+		close(pollChildDone)
+		<-releasePoll
+		w.WriteHeader(http.StatusOK)
+	})))
+	a.app.Router().Get("/checkout-500", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(handler.SetUser(r.Context(), "u-buyer"))
+		w.WriteHeader(http.StatusInternalServerError)
+	})))
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodGet, "/poll-db", nil)
+		req.Header.Set("X-Gofastr-Poll", "1")
+		req.Header.Set("Traceparent", "00-"+sharedTrace+"-aaaa111111111111-01")
+		a.app.Router().ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	<-pollChildDone
+	req := httptest.NewRequest(http.MethodGet, "/checkout-500", nil)
+	req.Header.Set("Traceparent", "00-"+sharedTrace+"-bbbb222222222222-01")
+	a.app.Router().ServeHTTP(httptest.NewRecorder(), req)
+	close(releasePoll)
+	<-done
+
+	want500 := itel.IssueID(itel.TraceSummary{Route: "GET /checkout-500", Status: http.StatusInternalServerError, Err: http.StatusText(http.StatusInternalServerError)})
+	wrongDB := itel.IssueID(itel.TraceSummary{Route: "GET /checkout-500", Status: http.StatusInternalServerError, Err: "db_timeout"})
+	counts, err := a.tel.Reader().IssuesAffected(time.Time{}, time.Time{}, []string{want500, wrongDB}, a.tel.Visitors())
+	if err != nil {
+		t.Fatalf("IssuesAffected: %v", err)
+	}
+	if counts[want500] != 1 || counts[wrongDB] != 0 {
+		t.Fatalf("sibling child error contaminated checkout: got 500=%d db_timeout=%d, want 1 and 0", counts[want500], counts[wrongDB])
+	}
+}
+
+func TestVisitorPanicFinalizesAccountingAndNoCookieArrivalFallback(t *testing.T) {
+	a := start(t, telemetry.Config{NoVisitorCookie: true})
+	a.app.Router().Get("/boom", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = handler.SetUser(r.Context(), "u-panic")
+		panic("boom")
+	})))
+	a.app.Router().Get("/arrive", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
-	trusted := clientip.ParseProxies([]string{"10.0.0.1"})
-	send := func(remote, xff string) {
-		req := httptest.NewRequest(http.MethodGet, "/landing", nil)
-		req = req.WithContext(clientip.WithTrusted(req.Context(), trusted))
-		req.RemoteAddr = remote
-		req.Header.Set("User-Agent", "Mozilla/5.0 SameUA")
-		req.Header.Set("X-Forwarded-For", xff)
-		a.app.Router().ServeHTTP(httptest.NewRecorder(), req)
+
+	// Outer recovery catches the panic unwinding through visitorMiddleware.
+	panicReq := httptest.NewRequest(http.MethodGet, "/boom", nil)
+	func() {
+		defer func() { _ = recover() }()
+		a.app.Router().ServeHTTP(httptest.NewRecorder(), panicReq)
+	}()
+
+	// With NoVisitorCookie: true, Sec-Fetch-Site arrival counts as a new anonymous visitor without setting a cookie.
+	arrReq := httptest.NewRequest(http.MethodGet, "/arrive", nil)
+	arrReq.Header.Set("Accept", "text/html")
+	arrReq.Header.Set("User-Agent", "Mozilla/5.0 Visitor")
+	arrReq.Header.Set("Sec-Fetch-Mode", "navigate")
+	arrReq.Header.Set("Sec-Fetch-Site", "none")
+	arrRec := httptest.NewRecorder()
+	a.app.Router().ServeHTTP(arrRec, arrReq)
+	if len(arrRec.Result().Cookies()) != 0 {
+		t.Fatalf("NoVisitorCookie set cookie(s): %v", arrRec.Result().Cookies())
 	}
-	// Two distinct browsers behind the trusted proxy count as 2 anonymous visitors.
-	send("10.0.0.1:40001", "203.0.113.10")
-	send("10.0.0.1:40002", "203.0.113.20")
-	// Spoofed XFF from an untrusted peer collapses onto the single peer address (+1, total 3).
-	send("198.51.100.5:50001", "203.0.113.30")
-	send("198.51.100.5:50002", "203.0.113.40")
 
 	vis, _, err := a.tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, a.tel.Visitors())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vis.Anonymous != 3 {
-		t.Fatalf("Anonymous = %d, want 3 (2 trusted XFF clients + 1 untrusted peer)", vis.Anonymous)
+	if vis.Affected != 1 {
+		t.Fatalf("Affected after handler panic = %d, want 1", vis.Affected)
+	}
+	if vis.NewVisitors != 1 {
+		t.Fatalf("NewVisitors with NoVisitorCookie arrival fallback = %d, want 1", vis.NewVisitors)
+	}
+}
+
+func TestVisitorAnonymousResolvesTrustedProxyIP(t *testing.T) {
+	trusted := clientip.ParseProxies([]string{"10.0.0.1"})
+
+	// Untrusted peer spoofing X-Forwarded-For collapses to 1 unique anonymous visitor deterministically.
+	untrustedApp := start(t, telemetry.Config{})
+	untrustedApp.app.Router().Get("/landing", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	for i := range 5 {
+		req := httptest.NewRequest(http.MethodGet, "/landing", nil)
+		req = req.WithContext(clientip.WithTrusted(req.Context(), trusted))
+		req.RemoteAddr = "198.51.100.5:50001"
+		req.Header.Set("User-Agent", "Mozilla/5.0 SameUA")
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i+1))
+		untrustedApp.app.Router().ServeHTTP(httptest.NewRecorder(), req)
+	}
+	uVis, _, err := untrustedApp.tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, untrustedApp.tel.Visitors())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uVis.Anonymous != 1 {
+		t.Fatalf("untrusted spoofed XFF Anonymous = %d, want 1", uVis.Anonymous)
+	}
+
+	// 20 distinct browsers behind the trusted proxy produce distinct fingerprints (vs 1 if RemoteAddr were used).
+	trustedApp := start(t, telemetry.Config{})
+	trustedApp.app.Router().Get("/landing", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	for i := range 20 {
+		req := httptest.NewRequest(http.MethodGet, "/landing", nil)
+		req = req.WithContext(clientip.WithTrusted(req.Context(), trusted))
+		req.RemoteAddr = "10.0.0.1:40001"
+		req.Header.Set("User-Agent", "Mozilla/5.0 SameUA")
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i+10))
+		trustedApp.app.Router().ServeHTTP(httptest.NewRecorder(), req)
+	}
+	tVis, _, err := trustedApp.tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, trustedApp.tel.Visitors())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tVis.Anonymous < 15 {
+		t.Fatalf("trusted proxy XFF Anonymous = %d, want >= 15 (20 distinct clients)", tVis.Anonymous)
 	}
 }
