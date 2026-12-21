@@ -12,7 +12,10 @@ import (
 )
 
 func TestFindRootCheckoutBoundary(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	child := filepath.Join(root, "nested")
 	for _, dir := range []string{filepath.Join(root, "primitives"), child} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
