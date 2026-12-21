@@ -650,7 +650,6 @@ func docsSectionMenuConfig() interactive.SectionMenuConfig {
 		{Label: "Reference apps", Href: "/examples"},
 		{Label: "Support workspace", Href: "/examples/workspace"},
 		{Label: "Catalog", Href: "/examples/catalog"},
-		{Label: "Issue tracker", Href: "/examples/tracker"},
 		{Label: "Live dashboard", Href: "/examples/live-dashboard"},
 		{Label: "Live presence", Href: "/examples/presence"},
 	}
