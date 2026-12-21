@@ -44,8 +44,14 @@ func TestBehaviorModuleSizeBudgets(t *testing.T) {
 		{CopyBehaviorName, "copy.js", 1024},
 		// The grid keyboard, range selection and focus restore share state.
 		{DatePickerBehaviorName, "datepicker.js", 2944},
-		// TestCancelledEnterKeepsCombobox pins prior Enter prevention: 2524 measured + 2.
-		{ComboboxBehaviorName, "combobox.js", 2526},
+		// TestCancelledEnterKeepsCombobox pins prior Enter prevention: 2524
+		// measured. The outside-click guard for a list opened by the click
+		// itself, and for its widget's own trigger (framework/ui's
+		// TestPaletteReopensOnItsCommands), stamped only when the list goes
+		// from hidden to shown, an inline list kept open by clicks in its
+		// own widget, and a keyboard pick that asks the leave guard first,
+		// took it to 2662; + 2.
+		{ComboboxBehaviorName, "combobox.js", 2664},
 	} {
 		got := behaviorGzipSize(t, tc.file)
 		t.Logf("%s (%s) gzip = %d bytes (budget %d)", tc.name, tc.file, got, tc.budget)

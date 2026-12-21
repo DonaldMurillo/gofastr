@@ -16,7 +16,7 @@
   NS.loadedModules[NAME] = true;
 
   const LIST = '[data-hui-combobox-listbox]';
-  const doc = document, INPUT = '[data-hui-combobox-input]', STATUS = '[data-hui-combobox-status]', EMPTY = '[data-hui-combobox-empty]', dismissed = new WeakSet();
+  const doc = document, INPUT = '[data-hui-combobox-input]', STATUS = '[data-hui-combobox-status]', EMPTY = '[data-hui-combobox-empty]', dismissed = new WeakSet(), openedAt = new WeakMap();
   const closest = (t, sel) => t?.closest?.(sel),
     eventInput = e => closest(e.target, INPUT),
     partOf = (lb, sel) => lb.closest('[data-hui-combobox]')?.querySelector(sel),
@@ -43,7 +43,7 @@
 
   // mode: 0 closed, 1 listbox open, 2 empty message open.
   function setPanel(input, lb, mode) {
-    const empty = partOf(lb, EMPTY);
+    const empty = partOf(lb, EMPTY), was = showing(lb);
     if (empty) empty.hidden = mode !== 2;
     lb.hidden = mode !== 1;
     input.setAttribute('aria-expanded', String(!lb.hidden));
@@ -51,8 +51,10 @@
       clearActive(lb);
       input.setAttribute('aria-activedescendant', '');
     }
-    if (mode) dismissed.delete(input);
-    else {
+    if (mode) {
+      dismissed.delete(input);
+      if (!was) openedAt.set(input, performance.now());
+    } else {
       dismissed.add(input);
       const status = partOf(lb, STATUS);
       if (status) status.textContent = '';
@@ -110,12 +112,15 @@
     // A picked option's destination rides data-cui-push-state (or the
     // anchor's own href): a same-origin pick navigates through the SPA
     // navigator, closing any enclosing widget first so the navigation
-    // is not behind a backdrop.
+    // is not behind a backdrop. A dirty leave-guarded form is asked
+    // first, as a link click asks it.
     const dest = opt.getAttribute('data-cui-push-state') || (opt.tagName === 'A' && opt.getAttribute('href'));
     if (dest && (NS._originOK?.(dest) ?? sameOriginDest(dest))) {
-      const w = opt.closest('[data-cui-widget]');
-      if (w) try { NS.closeWidget?.(w.getAttribute('data-cui-widget')); } catch {}
-      NS.navigate ? NS.navigate(dest) : (location.href = dest);
+      const w = opt.closest('[data-cui-widget]'), go = () => {
+        if (w) try { NS.closeWidget?.(w.getAttribute('data-cui-widget')); } catch {}
+        NS.navigate ? NS.navigate(dest) : (location.href = dest);
+      };
+      if (NS._leaveGuard?.ok(document, go) ?? true) go();
     }
   }
 
@@ -228,11 +233,22 @@
     else input.value = committed.get(input) ?? input.defaultValue;
   });
 
-  // Outside-click closes any open combobox.
+  // Outside-click closes any open combobox. Three clicks are not outside
+  // clicks on a list: one that began before the list opened (or in the
+  // same coarsened millisecond), one on a trigger of the widget holding
+  // it, and, for an inline list such as a command palette's, one
+  // anywhere in that widget. A reader's click runs microtasks
+  // between listeners, so a palette reopened from cached chrome mounts,
+  // focuses its input and opens its list before this listener hears the
+  // same click; and the palette's shortcut clicks its trigger while the
+  // palette is open.
   doc.addEventListener('click', (e) => {
+    const opener = closest(e.target, '[data-cui-open]')?.getAttribute('data-cui-open');
     for (const input of doc.querySelectorAll(INPUT)) {
       const lb = lbOf(input);
-      if (showing(lb) && !input.contains(e.target) && !lb.contains(e.target) && !partOf(lb, EMPTY)?.contains(e.target)) setPanel(input, lb, 0);
+      const w = input.closest('[data-cui-widget]');
+      if (!showing(lb) || openedAt.get(input) >= e.timeStamp || w && (opener && w.getAttribute('data-cui-widget') === opener || input.hasAttribute('data-hui-combobox-inline') && w.contains(e.target))) continue;
+      if (!input.contains(e.target) && !lb.contains(e.target) && !partOf(lb, EMPTY)?.contains(e.target)) setPanel(input, lb, 0);
     }
   });
 

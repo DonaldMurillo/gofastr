@@ -561,6 +561,50 @@ func TestPaletteOpensOnItsCommandsChromium(t *testing.T) {
 	}
 }
 
+// TestPaletteReopensOnItsCommands: a palette closed and opened again
+// by a reader's click shows its list, and its trigger clicked while it
+// is open (the shortcut does that) leaves the list shown. The second
+// open mounts cached chrome in the microtasks a trusted click runs
+// between listeners, so the combobox's outside-click listener heard
+// the opening click after the list opened and closed it.
+func TestPaletteReopensOnItsCommands(t *testing.T) {
+	srv := paletteTestServer(t)
+	ctx := paletteChromeCtx(t, 1280, 800)
+	const listShown = `(() => {
+		const input = document.getElementById('command-palette-input');
+		const lb = document.getElementById('command-palette-input-listbox');
+		return !!input && document.activeElement === input && input.getAttribute('aria-expanded') === 'true' &&
+			!lb.hidden && [...lb.querySelectorAll('[role=option]')].filter(o => o.getClientRects().length).length === 80;
+	})()`
+	const closed = `!document.querySelector('[data-cui-widget="command-palette"]')`
+	var ok bool
+	poll := func(expr string) chromedp.Action[chromedp.Void] {
+		return chromedptest.PollInto(expr, &ok, chromedp.WithPollingTimeout(10*time.Second))
+	}
+	steps := []struct {
+		name    string
+		actions []chromedp.Action[chromedp.Void]
+	}{
+		{"first open", []chromedp.Action[chromedp.Void]{chromedp.Navigate(srv.URL), chromedp.EmulateViewport(1280, 800),
+			chromedp.WaitVisible(chromedp.ID(`open`)), chromedp.Click(chromedp.ID(`open`)), poll(listShown)}},
+		{"close", []chromedp.Action[chromedp.Void]{chromedp.KeyEvent(kb.Escape), poll(closed)}},
+		{"reopen by click", []chromedp.Action[chromedp.Void]{chromedp.Click(chromedp.ID(`open`)), poll(listShown), chromedp.Sleep(300 * time.Millisecond), poll(listShown)}},
+		{"trigger while open", []chromedp.Action[chromedp.Void]{chromedp.Evaluate[chromedp.Void](`document.getElementById('open').click()`),
+			chromedp.Sleep(300 * time.Millisecond), poll(listShown)}},
+	}
+	for _, s := range steps {
+		if err := chromedp.Do(ctx, s.actions...); err != nil {
+			var state string
+			_ = chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify((() => {
+				const input = document.getElementById('command-palette-input');
+				const lb = document.getElementById('command-palette-input-listbox');
+				return input && {focused: document.activeElement === input, expanded: input.getAttribute('aria-expanded'), hidden: lb.hidden};
+			})())`, &state))
+			t.Fatalf("%s: %v (palette %s)", s.name, err, state)
+		}
+	}
+}
+
 // TestPaletteHidesKeyHintsOnTouch: a touch screen has no arrow keys or
 // Esc to hint at, so the footer keeps only its close button there; a
 // mouse-and-keyboard screen keeps the hints.
