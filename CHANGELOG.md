@@ -45,6 +45,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **iMessage shows link cards.** Apple's preview creates its own
+  Trusted Types policy, which the default CSP's named list refused, so
+  it showed no card. A request whose User-Agent names
+  `facebookexternalhit/` or `Twitterbot/` now gets `trusted-types *
+  'allow-duplicates'`, and that response varies on User-Agent. Browsers
+  keep the named list. See
+  [Security](framework/docs/content/security.md#trusted-types).
 - A command palette closed and opened again by a click opened with its
   list hidden. Pressing the palette's shortcut while it was open also
   hid the list.
