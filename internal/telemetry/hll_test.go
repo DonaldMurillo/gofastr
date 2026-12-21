@@ -126,6 +126,12 @@ func TestTriageStoreErrorsAndBounds(t *testing.T) {
 	if _, err := OpenTriage(dir); err == nil {
 		t.Fatal("OpenTriage accepted invalid triage entry")
 	}
+	if err := os.WriteFile(filepath.Join(dir, triageFile), []byte(`null`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenTriage(dir); err == nil {
+		t.Fatal("OpenTriage accepted JSON null")
+	}
 	_ = os.Remove(filepath.Join(dir, triageFile))
 	ts, err := OpenTriage(dir)
 	if err != nil {

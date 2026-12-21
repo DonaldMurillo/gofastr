@@ -72,6 +72,9 @@ func loadTriageFile(root *os.Root) (map[string]IssueTriage, error) {
 	if err := json.Unmarshal(b, &items); err != nil {
 		return nil, err
 	}
+	if items == nil {
+		return nil, errors.New("telemetry: triage state must be a JSON object")
+	}
 	if err := validateTriageMap(items); err != nil {
 		return nil, err
 	}
