@@ -491,8 +491,8 @@ func pageSheetNamesWithTemplate(page, confirmTpl string, always ...string) (name
 	}
 	names = make([]string, 0, len(seen))
 	for n := range seen {
-		if _, ok := registry.Lookup(n); ok && safeComponentName(n) {
-			names = append(names, n)
+		if entry, ok := registry.Lookup(n); ok && safeComponentName(n) {
+			names = append(names, entry.Name)
 		}
 	}
 	sort.Strings(names)

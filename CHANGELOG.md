@@ -25,6 +25,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
+  compact or uncached component CSS builds, with optional byte and idle
+  limits. The new adaptive default caches recurring styles. Select
+  `uihost.FirstPaintCacheFixed` for the previous first-use policy. Cached
+  styles no longer retain pages through component names. See [first-paint CSS caching](framework/docs/content/runtime-contract.md#first-paint-css-caching).
+
 ### Changed
 
 - **Sign in with ChatGPT is tested on macOS.** The ticket desk example

@@ -143,7 +143,13 @@ func TestFirstPaintOverBudgetLinks(t *testing.T) {
 		}
 		return sh.MustBuild()
 	})
-	w := servePage(t, newTestUIHostForMany(heavy, registerTestStyle(t, "fp-light")), "/")
+	ds := newTestUIHostForMany(heavy, registerTestStyle(t, "fp-light"))
+	servePage(t, ds, "/")
+	w := servePage(t, ds, "/")
+	_, block := onlyCachedBundle(t, &ds.firstPaint.blocks().full)
+	if block.body != "" || block.hash != "" || block.prunePlan != nil || block.fullURL != "" {
+		t.Error("a link-only bundle retained unusable CSS or a pruning plan")
+	}
 	body := w.Body.String()
 	if inlineBundleRe.MatchString(body) || inlineAppRe.MatchString(body) {
 		t.Fatal("an over-budget head was inlined")
