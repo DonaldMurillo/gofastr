@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
 )
@@ -48,17 +50,21 @@ func TestVisitorMiddlewareCountsUniqueNewAndAffectedWithoutStoringIDs(t *testing
 	if err != nil {
 		t.Fatalf("Store.Visitors: %v", err)
 	}
-	if vis.Unique < 3 {
-		t.Errorf("vis.Unique = %d, want >= 3 (alice, bob, anon)", vis.Unique)
+	// Exact counts prove deduplication (Alice twice) and exclusion (service, poll, bot).
+	if vis.Accounts != 2 || vis.Anonymous != 1 || vis.Unique != 3 {
+		t.Errorf("vis counts = (acct=%d, anon=%d, unique=%d), want (2, 1, 3)", vis.Accounts, vis.Anonymous, vis.Unique)
 	}
-	if vis.NewUsers < 3 {
-		t.Errorf("vis.NewUsers = %d, want >= 3", vis.NewUsers)
+	if vis.Services != 1 {
+		t.Errorf("vis.Services = %d, want 1", vis.Services)
 	}
-	if vis.Affected < 1 {
-		t.Errorf("vis.Affected = %d, want >= 1 (bob 500)", vis.Affected)
+	if vis.NewAccounts != 2 || vis.NewVisitors != 1 || vis.NewUsers != 3 {
+		t.Errorf("vis new = (acct=%d, anon=%d, total=%d), want (2, 1, 3)", vis.NewAccounts, vis.NewVisitors, vis.NewUsers)
 	}
-	if vis.Arrivals < 1 {
-		t.Errorf("vis.Arrivals = %d, want >= 1 (cross-site nav)", vis.Arrivals)
+	if vis.Affected != 1 {
+		t.Errorf("vis.Affected = %d, want 1 (bob 500)", vis.Affected)
+	}
+	if vis.Arrivals != 1 {
+		t.Errorf("vis.Arrivals = %d, want 1 (cross-site nav)", vis.Arrivals)
 	}
 
 	assertVisitorMCPResponses(t, a)
@@ -131,8 +137,9 @@ func assertVisitorMCPResponses(t *testing.T, a appUnderTest) {
 		t.Errorf("telemetry_stats release = %v, want rev-deadbeef", stats["release"])
 	}
 	vmap, _ := stats["visitors"].(map[string]any)
-	if vmap == nil || vmap["unique"].(float64) < 3 || vmap["new"].(float64) < 3 {
-		t.Errorf("telemetry_stats visitors = %v", vmap)
+	if vmap == nil || vmap["unique"].(float64) != 3 || vmap["new"].(float64) != 3 ||
+		vmap["affected"].(float64) != 1 || vmap["arrivals"].(float64) != 1 {
+		t.Errorf("telemetry_stats visitors = %v, want unique=3 new=3 affected=1 arrivals=1", vmap)
 	}
 	total, _ := stats["total"].(map[string]any)
 	if _, ok := total["p99_us"]; !ok {
@@ -321,7 +328,8 @@ func TestVisitorSiblingChildErrorIsolatedByRootSpan(t *testing.T) {
 	sharedTrace := "fedcba9876543210fedcba9876543210"
 	pollChildDone := make(chan struct{})
 	releasePoll := make(chan struct{})
-	a.app.Router().Get("/poll-db", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// Do NOT wrap routes with a second middleware.Tracing(); start() already installs it.
+	a.app.Router().Get("/poll-db", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, child := otel.Tracer("test").Start(r.Context(), "db.query")
 		child.SetAttributes(attribute.String("error.type", "db_timeout"))
 		child.SetStatus(codes.Error, "")
@@ -329,12 +337,35 @@ func TestVisitorSiblingChildErrorIsolatedByRootSpan(t *testing.T) {
 		close(pollChildDone)
 		<-releasePoll
 		w.WriteHeader(http.StatusOK)
-	})))
-	a.app.Router().Get("/checkout-500", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(handler.SetUser(r.Context(), "u-buyer"))
+	}))
+	a.app.Router().Get("/poll-log", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slog.ErrorContext(r.Context(), "poll failed", "error_code", "poll_log_timeout")
+		close(pollChildDone)
+		<-releasePoll
+		w.WriteHeader(http.StatusOK)
+	}))
+	a.app.Router().Get("/checkout-500", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = handler.SetUser(r.Context(), "u-buyer")
 		w.WriteHeader(http.StatusInternalServerError)
-	})))
+	}))
+	a.app.Router().Get("/checkout-overflow", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = handler.SetUser(r.Context(), "u-overflow")
+		// 512 successful spans fill the collector buffer, then a dropped successful
+		// parent wraps a failed nested child span.
+		for range 512 {
+			_, sp := otel.Tracer("test").Start(r.Context(), "ok.step")
+			sp.End()
+		}
+		pctx, parent := otel.Tracer("test").Start(r.Context(), "dropped.parent")
+		_, nested := otel.Tracer("test").Start(pctx, "nested.db")
+		nested.SetAttributes(attribute.String("error.type", "nested_db_timeout"))
+		nested.SetStatus(codes.Error, "")
+		nested.End()
+		parent.End()
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
 
+	// 1. Sibling child span on shared trace ID must not contaminate /checkout-500.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -359,24 +390,75 @@ func TestVisitorSiblingChildErrorIsolatedByRootSpan(t *testing.T) {
 	if counts[want500] != 1 || counts[wrongDB] != 0 {
 		t.Fatalf("sibling child error contaminated checkout: got 500=%d db_timeout=%d, want 1 and 0", counts[want500], counts[wrongDB])
 	}
+
+	// 2. Sibling log-only error (no child span) on shared trace ID must not contaminate /checkout-500.
+	logTrace := "11112222333344445555666677778888"
+	pollChildDone = make(chan struct{})
+	releasePoll = make(chan struct{})
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodGet, "/poll-log", nil)
+		req.Header.Set("X-Gofastr-Poll", "1")
+		req.Header.Set("Traceparent", "00-"+logTrace+"-cccc111111111111-01")
+		a.app.Router().ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	<-pollChildDone
+	reqLog := httptest.NewRequest(http.MethodGet, "/checkout-500", nil)
+	reqLog.Header.Set("Traceparent", "00-"+logTrace+"-dddd222222222222-01")
+	a.app.Router().ServeHTTP(httptest.NewRecorder(), reqLog)
+	close(releasePoll)
+	<-done
+
+	wrongLog := itel.IssueID(itel.TraceSummary{Route: "GET /checkout-500", Status: http.StatusInternalServerError, Err: "poll_log_timeout"})
+	logCounts, err := a.tel.Reader().IssuesAffected(time.Time{}, time.Time{}, []string{wrongLog}, a.tel.Visitors())
+	if err != nil {
+		t.Fatalf("IssuesAffected log: %v", err)
+	}
+	if logCounts[wrongLog] != 0 {
+		t.Fatalf("sibling log error contaminated checkout: got %d, want 0", logCounts[wrongLog])
+	}
+
+	// 3. Nested overflow error whose successful parent was dropped stays attributed to /checkout-overflow.
+	a.app.Router().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/checkout-overflow", nil))
+	wantOverflow := itel.IssueID(itel.TraceSummary{Route: "GET /checkout-overflow", Status: http.StatusInternalServerError, Err: "nested_db_timeout"})
+	ovCounts, err := a.tel.Reader().IssuesAffected(time.Time{}, time.Time{}, []string{wantOverflow}, a.tel.Visitors())
+	if err != nil {
+		t.Fatalf("IssuesAffected overflow: %v", err)
+	}
+	if ovCounts[wantOverflow] != 1 {
+		t.Fatalf("nested overflow error lost attribution: got %d, want 1", ovCounts[wantOverflow])
+	}
 }
 
 func TestVisitorPanicFinalizesAccountingAndNoCookieArrivalFallback(t *testing.T) {
-	a := start(t, telemetry.Config{NoVisitorCookie: true})
-	a.app.Router().Get("/boom", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// App WITHOUT battery/log so panics genuinely unwind past visitorMiddleware.
+	dir := t.TempDir()
+	tel := telemetry.New(telemetry.Config{Dir: dir, NoVisitorCookie: true, NoAlerts: true, SampleRate: 1})
+	app := framework.NewApp()
+	app.Use(middleware.Tracing())
+	app.RegisterPlugin(tel)
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+
+	app.Router().Get("/boom", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = handler.SetUser(r.Context(), "u-panic")
 		panic("boom")
-	})))
-	a.app.Router().Get("/arrive", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	}))
+	app.Router().Get("/arrive", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	// Outer recovery catches the panic unwinding through visitorMiddleware.
-	panicReq := httptest.NewRequest(http.MethodGet, "/boom", nil)
-	func() {
-		defer func() { _ = recover() }()
-		a.app.Router().ServeHTTP(httptest.NewRecorder(), panicReq)
-	}()
+	// framework.NewApp() installs Recover outside Tracing and visitorMiddleware
+	// (no battery/log inner recovery), so the panic genuinely unwinds past
+	// serveVisitor's defer before outer Recover converts it to 500.
+	boomRec := httptest.NewRecorder()
+	app.Router().ServeHTTP(boomRec, httptest.NewRequest(http.MethodGet, "/boom", nil))
+	if boomRec.Code != http.StatusInternalServerError {
+		t.Fatalf("/boom status = %d, want 500 from outer recovery", boomRec.Code)
+	}
 
 	// With NoVisitorCookie: true, Sec-Fetch-Site arrival counts as a new anonymous visitor without setting a cookie.
 	arrReq := httptest.NewRequest(http.MethodGet, "/arrive", nil)
@@ -385,12 +467,12 @@ func TestVisitorPanicFinalizesAccountingAndNoCookieArrivalFallback(t *testing.T)
 	arrReq.Header.Set("Sec-Fetch-Mode", "navigate")
 	arrReq.Header.Set("Sec-Fetch-Site", "none")
 	arrRec := httptest.NewRecorder()
-	a.app.Router().ServeHTTP(arrRec, arrReq)
+	app.Router().ServeHTTP(arrRec, arrReq)
 	if len(arrRec.Result().Cookies()) != 0 {
 		t.Fatalf("NoVisitorCookie set cookie(s): %v", arrRec.Result().Cookies())
 	}
 
-	vis, _, err := a.tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, a.tel.Visitors())
+	vis, _, err := tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, tel.Visitors())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -108,7 +108,11 @@ type bufferedSpan struct {
 	stack string
 }
 
-const maxOverflowErrors = 64
+const (
+	maxOverflowErrors = 64
+	maxLogErrors      = 32
+	maxDroppedParents = 4096
+)
 
 type overflowErrItem struct {
 	spanID   string
@@ -118,16 +122,23 @@ type overflowErrItem struct {
 	cost     int64
 }
 
+type logErrItem struct {
+	spanID string
+	err    string
+	stack  string
+	cost   int64
+}
+
 type openTrace struct {
-	id        string
-	first     time.Time
-	items     []bufferedSpan
-	overflow  []overflowErrItem
-	bytes     int64
-	multiRoot bool
-	logErr    string
-	logStack  string
-	elem      *list.Element
+	id             string
+	first          time.Time
+	items          []bufferedSpan
+	overflow       []overflowErrItem
+	logErrs        []logErrItem
+	droppedParents map[string]string
+	bytes          int64
+	multiRoot      bool
+	elem           *list.Element
 }
 
 type extractedTrace struct {
@@ -263,9 +274,11 @@ func (c *Collector) bufferChildLocked(ot *openTrace, e SpanEnd, s Span, cost int
 	}
 	c.spansDropped.Add(1)
 	if !e.Error {
+		c.recordDroppedParentLocked(ot, s.SpanID, s.ParentID)
 		return
 	}
 	if len(ot.overflow) >= maxOverflowErrors {
+		c.recordDroppedParentLocked(ot, s.SpanID, s.ParentID)
 		return
 	}
 	var itemCost int64 = 64 + int64(len(s.SpanID)+len(s.ParentID)+len(errText)+len(stack))
@@ -276,22 +289,43 @@ func (c *Collector) bufferChildLocked(ot *openTrace, e SpanEnd, s Span, cost int
 	c.bytes += itemCost
 }
 
-func ownedSpanSet(items []bufferedSpan, overflow []overflowErrItem, rootID string) map[string]bool {
+func (c *Collector) recordDroppedParentLocked(ot *openTrace, spanID, parentID string) {
+	if spanID == "" {
+		return
+	}
+	if ot.droppedParents == nil {
+		ot.droppedParents = map[string]string{}
+	}
+	if _, exists := ot.droppedParents[spanID]; exists || len(ot.droppedParents) >= maxDroppedParents {
+		return
+	}
+	ot.droppedParents[spanID] = parentID
+	cost := int64(32 + len(spanID) + len(parentID))
+	ot.bytes += cost
+	c.bytes += cost
+}
+
+func ownedSpanSet(ot *openTrace, rootID string) map[string]bool {
 	owned := map[string]bool{rootID: true}
-	for growOwnedSpans(items, overflow, owned) {
+	for growOwnedSpans(ot, owned) {
 	}
 	return owned
 }
 
-func growOwnedSpans(items []bufferedSpan, overflow []overflowErrItem, owned map[string]bool) bool {
+func growOwnedSpans(ot *openTrace, owned map[string]bool) bool {
 	changed := false
-	for _, it := range items {
+	for _, it := range ot.items {
 		if addOwnedSpan(owned, it.span.SpanID, it.span.ParentID) {
 			changed = true
 		}
 	}
-	for _, ov := range overflow {
+	for _, ov := range ot.overflow {
 		if addOwnedSpan(owned, ov.spanID, ov.parentID) {
+			changed = true
+		}
+	}
+	for sid, pid := range ot.droppedParents {
+		if addOwnedSpan(owned, sid, pid) {
 			changed = true
 		}
 	}
@@ -317,7 +351,7 @@ func belongsToRoot(sp Span, rootID string, owned map[string]bool) bool {
 }
 
 func (c *Collector) extractRootLocked(ot *openTrace, e SpanEnd, root Span) *extractedTrace {
-	owned := ownedSpanSet(ot.items, ot.overflow, root.SpanID)
+	owned := ownedSpanSet(ot, root.SpanID)
 	ext := &extractedTrace{
 		spans:  make([]Span, 1, len(ot.items)+1),
 		starts: make([]time.Time, 1, len(ot.items)+1),
@@ -325,26 +359,61 @@ func (c *Collector) extractRootLocked(ot *openTrace, e SpanEnd, root Span) *extr
 	ext.spans[0], ext.starts[0] = root, e.Start
 	rest, extractedBytes := partitionOwnedSpans(ot.items, root.SpanID, owned, ext)
 	restOv, ovBytes := partitionOwnedOverflow(ot.overflow, root.SpanID, owned, ext)
-	extractedBytes += ovBytes
-	if len(rest) == 0 && len(restOv) == 0 {
-		if !ot.multiRoot {
-			if ext.stack == "" {
-				ext.stack = ot.logStack
-			}
-			ext.logErr = ot.logErr
-		}
+	dpBytes := pruneOwnedDroppedParents(ot.droppedParents, owned)
+	hasOther := ot.multiRoot || len(rest) > 0 || len(restOv) > 0 || len(ot.droppedParents) > 0
+	restLogs, logBytes := partitionOwnedLogs(ot.logErrs, root.SpanID, owned, hasOther, ext)
+	extractedBytes += ovBytes + logBytes + dpBytes
+	if len(rest) == 0 && len(restOv) == 0 && len(restLogs) == 0 && len(ot.droppedParents) == 0 {
 		c.remove(ot)
 	} else {
 		ot.multiRoot = true
 		ot.items = rest
 		ot.overflow = restOv
-		ot.bytes -= extractedBytes
-		c.bytes -= extractedBytes
+		ot.logErrs = restLogs
+		ot.bytes = max(ot.bytes-extractedBytes, 0)
+		c.bytes = max(c.bytes-extractedBytes, 0)
 	}
 	if e.Error && ext.stack == "" {
 		ext.stack = trimStack(e.Stack)
 	}
 	return ext
+}
+
+func pruneOwnedDroppedParents(dp map[string]string, owned map[string]bool) int64 {
+	if len(dp) == 0 {
+		return 0
+	}
+	var freed int64
+	for sid, pid := range dp {
+		if owned[sid] {
+			freed += int64(32 + len(sid) + len(pid))
+			delete(dp, sid)
+		}
+	}
+	return freed
+}
+
+func partitionOwnedLogs(items []logErrItem, rootID string, owned map[string]bool, hasOther bool, ext *extractedTrace) ([]logErrItem, int64) {
+	if len(items) == 0 {
+		return nil, 0
+	}
+	var rest []logErrItem
+	var extractedBytes int64
+	for _, li := range items {
+		mine := (li.spanID == "" && !hasOther) || (li.spanID != "" && (rootID == "" || li.spanID == rootID || owned[li.spanID]))
+		if !mine {
+			rest = append(rest, li)
+			continue
+		}
+		extractedBytes += li.cost
+		if ext.logErr == "" && li.err != "" {
+			ext.logErr = li.err
+		}
+		if ext.stack == "" && li.stack != "" {
+			ext.stack = li.stack
+		}
+	}
+	return rest, extractedBytes
 }
 
 func partitionOwnedSpans(items []bufferedSpan, rootID string, owned map[string]bool, ext *extractedTrace) ([]bufferedSpan, int64) {
@@ -452,6 +521,13 @@ func buildTrace(e SpanEnd, dur time.Duration, ext *extractedTrace) Trace {
 // NoteError records declared failure metadata (code or Go type) and the
 // origin stack from a log line inside a trace; the trace keeps the first of each.
 func (c *Collector) NoteError(traceID, text, stack string) {
+	c.NoteSpanError(traceID, "", text, stack)
+}
+
+// NoteSpanError records declared failure metadata and origin stack from a log
+// line scoped to spanID inside traceID, preventing sibling roots sharing a
+// trace ID from inheriting each other's logged errors.
+func (c *Collector) NoteSpanError(traceID, spanID, text, stack string) {
 	if text == "" && stack == "" {
 		return
 	}
@@ -467,13 +543,10 @@ func (c *Collector) NoteError(traceID, text, stack string) {
 		c.open[traceID] = ot
 		cost += 160
 	}
-	if ot.logErr == "" && text != "" {
-		ot.logErr = text
-		cost += int64(len(text))
-	}
-	if ot.logStack == "" && stack != "" {
-		ot.logStack = stack
-		cost += int64(len(stack))
+	if len(ot.logErrs) < maxLogErrors {
+		itemCost := int64(48 + len(spanID) + len(text) + len(stack))
+		ot.logErrs = append(ot.logErrs, logErrItem{spanID: spanID, err: text, stack: stack, cost: itemCost})
+		cost += itemCost
 	}
 	if cost > 0 {
 		ot.bytes += cost
@@ -487,28 +560,38 @@ func (c *Collector) NoteError(traceID, text, stack string) {
 // "error.type", or a "panic" marker as the constant "panic" — never arbitrary
 // error or panic message text) and the origin of its "stack".
 func LoggedError(entry []byte) (traceID, text, stack string, ok bool) {
+	traceID, _, text, stack, ok = LoggedSpanError(entry)
+	return traceID, text, stack, ok
+}
+
+// LoggedSpanError reads a log entry at ERROR or above inside a trace for
+// trace_id, optional span_id, declared failure metadata, and origin stack.
+func LoggedSpanError(entry []byte) (traceID, spanID, text, stack string, ok bool) {
 	lv, found := stringField(entry, `"level":`)
 	if !found || len(lv) < 5 || lv[:5] != "ERROR" {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	if traceID, found = stringField(entry, `"trace_id":`); !found || len(traceID) != 32 {
-		return "", "", "", false
+		return "", "", "", "", false
+	}
+	if sid, has := stringField(entry, `"span_id":`); has && len(sid) == 16 {
+		spanID = sid
 	}
 	if st, has := stringField(entry, `"stack":`); has && st != "" {
 		stack = panicstack.Origin(st)
 	}
 	for _, key := range []string{`"error_code":`, `"error.code":`, `"panic_type":`, `"error_type":`, `"error.type":`} {
 		if val, has := stringField(entry, key); has && val != "" {
-			return traceID, val, stack, true
+			return traceID, spanID, val, stack, true
 		}
 	}
 	if val, has := stringField(entry, `"panic":`); has && val != "" {
-		return traceID, "panic", stack, true
+		return traceID, spanID, "panic", stack, true
 	}
 	if stack != "" {
-		return traceID, "", stack, true
+		return traceID, spanID, "", stack, true
 	}
-	return "", "", "", false
+	return "", "", "", "", false
 }
 
 func (c *Collector) makeRoom(now time.Time) []string {

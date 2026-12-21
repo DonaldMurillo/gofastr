@@ -204,4 +204,14 @@ func TestWaterfallNoteSaysTheToneInWords(t *testing.T) {
 	if n := strings.Count(out, `class="fui-waterfall__note`); n != 2 {
 		t.Errorf("%d notes drawn, want 2: a step with no Note draws none", n)
 	}
+	linked := string(ui.Waterfall(ui.WaterfallConfig{Label: "steps", Steps: []ui.WaterfallStep{
+		{Label: "db.query", Dur: time.Second, Href: "/trace?span=abc"},
+		{Label: "unsafe", Dur: time.Second, Href: "javascript:alert(1)"},
+	}}))
+	if !strings.Contains(linked, `<span class="fui-waterfall__name"><a class="fui-waterfall__link" href="/trace?span=abc">db.query</a></span>`) {
+		t.Errorf("step label was not wrapped in anchor when Href is valid:\n%s", linked)
+	}
+	if !strings.Contains(linked, `<span class="fui-waterfall__name">unsafe</span>`) {
+		t.Errorf("refused Href did not render plain label text:\n%s", linked)
+	}
 }

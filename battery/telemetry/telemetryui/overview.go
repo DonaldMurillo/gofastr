@@ -145,7 +145,10 @@ func (s *Screens) overviewError(ctx context.Context, rowsOnly bool, header ui.Pa
 }
 
 func (s *Screens) overviewBody(ctx context.Context, store *itel.Store, q url.Values, sp span, stats itel.Stats, from, now time.Time) render.HTML {
-	prevStats, err := store.Stats(itel.StatsQuery{From: from.Add(-sp.span), To: from, Step: sp.step})
+	// Stats truncates From to Step; align the previous window's upper bound to
+	// that exact boundary so neither totals nor comparison series overlap.
+	prevTo := from.UTC().Truncate(sp.step)
+	prevStats, err := store.Stats(itel.StatsQuery{From: prevTo.Add(-sp.span), To: prevTo, Step: sp.step})
 	if err != nil {
 		slog.WarnContext(ctx, "telemetry: read previous stats window", "err", err)
 	}

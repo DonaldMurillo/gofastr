@@ -223,9 +223,9 @@ func TestOneRequestShowsItsStepsAndItsLogLines(t *testing.T) {
 	has(t, "request", body,
 		[]string{"GET /orders/{id}", "/orders/42", "A step failed", okID, "20 ms",
 			// the steps, as a tree: the request, its query, the query's step
-			`fui-waterfall__step--d0"><span class="fui-waterfall__name">GET /orders/{id}</span>`,
-			`fui-waterfall__step--d1"><span class="fui-waterfall__name">SELECT</span><span class="fui-waterfall__detail">SELECT * FROM orders WHERE id = ?</span>`,
-			`fui-waterfall__step--d2"><span class="fui-waterfall__name">decode <span class="fui-waterfall__note fui-waterfall__note--danger">Failed</span></span>`,
+			`fui-waterfall__step--d0"><span class="fui-waterfall__name"><a class="fui-waterfall__link" href="/telemetry/requests?span=01&amp;trace=` + okID + `">GET /orders/{id}</a></span>`,
+			`fui-waterfall__step--d1"><span class="fui-waterfall__name"><a class="fui-waterfall__link" href="/telemetry/requests?span=02&amp;trace=` + okID + `">SELECT</a></span><span class="fui-waterfall__detail">SELECT * FROM orders WHERE id = ?</span>`,
+			`fui-waterfall__step--d2"><span class="fui-waterfall__name"><a class="fui-waterfall__link" href="/telemetry/requests?span=03&amp;trace=` + okID + `">decode</a> <span class="fui-waterfall__note fui-waterfall__note--danger">Failed</span></span>`,
 			`<rect class="fui-waterfall__bar fui-waterfall__bar--danger"`,
 			// its own log lines, and only those
 			"order.loaded", "order=42", "GET /orders/42 → 200"},

@@ -207,6 +207,7 @@
     if (!isFinite(parsed) || parsed <= 0) return;
     const base = Math.max(MIN_MS, parsed);
     el.__fuiPollWired = true;
+    const owner = location.pathname + location.search;
     const s = {
       base, cap: base * 5, current: base,
       timer: null, stopped: false, onVisible: null, tick: null, held: 0,
@@ -285,8 +286,7 @@
           s.held = 0;
           s.lastHTML = html;
           el.innerHTML = NS._html?.(html) ?? html;
-          const p = location.pathname + location.search;
-          NS.invalidate?.(NS._unlocalize?.(p) ?? p);
+          NS.invalidate?.(NS._unlocalize?.(owner) ?? owner);
           if (NS.scanAndLoadCSS) NS.scanAndLoadCSS(el);
           refocus(el, was);
           // What the region holds once the modules that dress new

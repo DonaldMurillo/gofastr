@@ -149,9 +149,18 @@ func writeWaterfallRow(sb *strings.Builder, ctx context.Context, s WaterfallStep
 	} else {
 		sb.WriteString(`<tr><th scope="row" class="fui-waterfall__step fui-waterfall__step--d`)
 	}
+	href := urlsafe.CleanAnchor(s.Href)
 	sb.WriteString(strconv.Itoa(min(max(s.Depth, 0), waterfallMaxDepth)))
 	sb.WriteString(`"><span class="fui-waterfall__name">`)
-	sb.WriteString(string(render.Text(s.Label)))
+	if href != "" {
+		sb.WriteString(`<a class="fui-waterfall__link" href="`)
+		sb.WriteString(render.Escape(href))
+		sb.WriteString(`">`)
+		sb.WriteString(string(render.Text(s.Label)))
+		sb.WriteString(`</a>`)
+	} else {
+		sb.WriteString(string(render.Text(s.Label)))
+	}
 	writeWaterfallNote(sb, s.Note, s.Tone)
 	sb.WriteString(`</span>`)
 	if s.Detail != "" {
@@ -159,7 +168,6 @@ func writeWaterfallRow(sb *strings.Builder, ctx context.Context, s WaterfallStep
 		sb.WriteString(string(render.Text(s.Detail)))
 		sb.WriteString(`</span>`)
 	}
-	href := urlsafe.CleanAnchor(s.Href)
 	sb.WriteString(`</th><td class="fui-waterfall__num fui-waterfall__start">`)
 	sb.WriteString(string(render.Text(DurationText(ctx, start))))
 	sb.WriteString(`</td><td class="fui-waterfall__num">`)

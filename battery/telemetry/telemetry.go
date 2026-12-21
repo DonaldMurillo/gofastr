@@ -436,8 +436,8 @@ func (s logSink) Write(entry []byte) error {
 	}
 	if bytes.Contains(entry, []byte(`"level":"ERROR`)) {
 		if c := s.p.collector.Load(); c != nil {
-			if id, text, stack, ok := itel.LoggedError(entry); ok {
-				c.NoteError(id, text, stack)
+			if id, spanID, text, stack, ok := itel.LoggedSpanError(entry); ok {
+				c.NoteSpanError(id, spanID, text, stack)
 			}
 		}
 	}

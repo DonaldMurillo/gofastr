@@ -139,14 +139,14 @@ func (r *Rollup) observe(k statKey, status int, dur time.Duration, failed, slow 
 	if slow {
 		c.slow++
 	}
-	switch {
-	case status >= 200 && status < 300:
+	switch status / 100 {
+	case 2:
 		c.s2xx++
-	case status >= 300 && status < 400:
+	case 3:
 		c.s3xx++
-	case status >= 400 && status < 500:
+	case 4:
 		c.s4xx++
-	case status >= 500:
+	case 5:
 		c.s5xx++
 	}
 	c.sum += dur
