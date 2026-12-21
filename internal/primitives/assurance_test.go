@@ -7,6 +7,7 @@ import (
 
 func TestAssuranceTiersAndFuzzProperty(t *testing.T) {
 	root := t.TempDir()
+	write(t, root, "AGENTS.md", "1. See `scope/inv-example`.\n")
 	write(t, root, "go.mod", "module example.com/test\n")
 	write(t, root, "pkg/scope/scope.go", "package scope\n")
 	write(t, root, "pkg/scope/scope_test.go", `package scope

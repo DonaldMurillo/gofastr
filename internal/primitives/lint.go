@@ -11,25 +11,48 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
-// Lint checks every reference in the registry against the tree: owned
-// files, docs, enforcing tests, analyzers, contract rules, and north stars.
+// Lint checks references and declared limits. It also checks north-star
+// coverage, waiting twins and agent guides unless the project opts out.
 func (c *Registry) Lint() []Finding {
-	l := &linter{c: c, tests: map[string]map[string]bool{}}
+	return c.lint(c.config.strict)
+}
+
+// LintStrict requires the full checks even when the project sets strict: false.
+func (c *Registry) LintStrict() []Finding {
+	return c.lint(true)
+}
+
+func (c *Registry) lint(strict bool) []Finding {
+	l := c.newLinter()
+	l.configuredSources()
 	owners := map[string][]*Primitive{}
 	for _, p := range c.Primitives {
 		l.lintPrimitive(p, owners)
 	}
 	l.checkSharedOwnership(owners)
+	l.checkGoOwners(owners)
 	for _, ns := range c.NorthStars {
 		l.northStar(ns)
 	}
+	if strict {
+		l.strict()
+	}
 	slices.SortFunc(l.out, compareFindings)
 	return l.out
+}
+
+func (c *Registry) newLinter() *linter {
+	l := &linter{c: c, tests: map[string]map[string]bool{}}
+	l.goLines = sync.OnceValues(func() (goLineCounts, error) { return countGoLines(c.fsys) })
+	l.comments = sync.OnceValues(func() (productionComments, error) { return scanProductionComments(c.fsys) })
+	l.markdown = sync.OnceValues(func() ([]string, error) { return markdownFiles(c.fsys) })
+	return l
 }
 
 func (l *linter) lintPrimitive(p *Primitive, owners map[string][]*Primitive) {
@@ -110,6 +133,9 @@ type linter struct {
 	tests     map[string]map[string]bool
 	analyzers map[string]bool
 	contracts map[string]bool
+	goLines   func() (goLineCounts, error)
+	comments  func() (productionComments, error)
+	markdown  func() ([]string, error)
 }
 
 func (l *linter) errf(line int, format string, args ...any) {
@@ -154,7 +180,7 @@ func (l *linter) expand(entry string) ([]string, error) {
 func (l *linter) imports(p *Primitive) {
 	for _, rule := range p.Imports {
 		if rule.Deny != "" {
-			if _, _, err := resolveGoPackage(l.c.fsys, rule.Deny); err != nil {
+			if _, _, err := resolveImportPackage(l.c.fsys, rule.Deny); err != nil {
 				l.errf(rule.Line, "deny %v", err)
 			}
 		}
@@ -162,7 +188,7 @@ func (l *linter) imports(p *Primitive) {
 			l.errf(rule.Line, "missing from: name the packages the ban applies to")
 		}
 		for _, from := range rule.From {
-			if _, _, err := resolveGoPackage(l.c.fsys, from.Value); err != nil {
+			if _, _, err := resolveImportPackage(l.c.fsys, from.Value); err != nil {
 				l.errf(from.Line, "from %v", err)
 			}
 		}
@@ -244,69 +270,112 @@ func (l *linter) enforcer(e Enforcer) {
 		l.checkGoTestRef(e, false)
 	case KindProperty:
 		l.checkGoTestRef(e, true)
+	case KindMaxMarkdownFiles:
+		l.markdownLimit(e)
+	case KindMaxGoCommentPercent:
+		l.commentLimit(e)
+	case KindMaxAgentsLines:
+		l.agentsLimit(e)
+	case KindMaxGoCommentLines, KindMaxGoInternalCommentLines, KindMaxGoDocCommentLines:
+		l.productionCommentLimit(e)
 	case KindAnalyzer:
-		if _, _, err := resolveGoPackage(l.c.fsys, path.Join("internal/analyzers", e.Ref)); err != nil {
-			l.errf(e.Line, "analyzer %q has no package under internal/analyzers", e.Ref)
-			return
-		}
-		if l.analyzers == nil {
-			l.analyzers = analyzerImports(l.c.fsys)
-		}
-		if !l.analyzers[e.Ref] {
-			l.errf(e.Line, "analyzer %q is not registered in internal/analyzers/suite", e.Ref)
-		}
+		l.checkAnalyzer(e)
 	case KindContract:
 		if l.contracts == nil {
-			l.contracts = catalogRuleIDs(l.c.fsys)
+			l.contracts, _ = catalogRuleIDs(l.c.fsys, l.c.config.catalog.Value)
 		}
 		if !l.contracts[e.Ref] {
-			l.errf(e.Line, "contract rule %q is not in framework/contracts/catalog.go", e.Ref)
+			l.errf(e.Line, "contract rule %q is not in %s", e.Ref, l.c.config.catalog.Value)
 		}
 	}
 }
 
-func analyzerImports(fsys fs.FS) map[string]bool {
+func (l *linter) configuredSources() {
+	cfg := l.c.config
+	l.file = ConfigFile
+	if cfg.dir.Line != 0 {
+		if info, err := fs.Stat(l.c.fsys, cfg.dir.Value); err != nil || !info.IsDir() {
+			l.errf(cfg.dir.Line, "analyzer root %q is not a directory", cfg.dir.Value)
+		}
+	}
+	var err error
+	if cfg.suite.Line != 0 {
+		if l.analyzers, err = analyzerImports(l.c.fsys, cfg); err != nil {
+			l.errf(cfg.suite.Line, "cannot read analyzer suite %q: %v", cfg.suite.Value, err)
+		}
+	}
+	if cfg.catalog.Line != 0 {
+		if l.contracts, err = catalogRuleIDs(l.c.fsys, cfg.catalog.Value); err != nil {
+			l.errf(cfg.catalog.Line, "cannot read contract catalog %q: %v", cfg.catalog.Value, err)
+		}
+	}
+}
+
+func (l *linter) checkAnalyzer(e Enforcer) {
+	cfg := l.c.config
+	if !projectPath(e.Ref) || e.Ref == "." {
+		l.errf(e.Line, "analyzer %q must be a package relative to %s", e.Ref, cfg.dir.Value)
+		return
+	}
+	if _, _, err := resolveGoPackage(l.c.fsys, path.Join(cfg.dir.Value, e.Ref)); err != nil {
+		l.errf(e.Line, "analyzer %q has no package under %s", e.Ref, cfg.dir.Value)
+		return
+	}
+	if l.analyzers == nil {
+		l.analyzers, _ = analyzerImports(l.c.fsys, cfg)
+	}
+	if !l.analyzers[e.Ref] {
+		l.errf(e.Line, "analyzer %q is not registered in %s", e.Ref, cfg.suite.Value)
+	}
+}
+
+func analyzerImports(fsys fs.FS, cfg projectConfig) (map[string]bool, error) {
 	imports := map[string]bool{}
 	module, err := modulePath(fsys)
 	if err != nil {
-		return imports
+		return imports, err
 	}
-	file, err := parseGoFile(fsys, "internal/analyzers/suite/suite.go", parser.ImportsOnly)
+	file, err := parseGoFile(fsys, cfg.suite.Value, parser.ImportsOnly)
 	if err != nil {
-		return imports
+		return imports, err
 	}
-	prefix := path.Join(module, "internal/analyzers") + "/"
+	prefix := path.Join(module, cfg.dir.Value) + "/"
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
 		if name, ok := strings.CutPrefix(importPath, prefix); err == nil && ok {
 			imports[name] = true
 		}
 	}
-	return imports
+	return imports, nil
 }
 
-func catalogRuleIDs(fsys fs.FS) map[string]bool {
+func catalogRuleIDs(fsys fs.FS, catalog string) (map[string]bool, error) {
 	ids := map[string]bool{}
-	file, err := parseGoFile(fsys, "framework/contracts/catalog.go", 0)
+	file, err := parseGoFile(fsys, catalog, 0)
 	if err != nil {
-		return ids
+		return ids, err
 	}
 	for _, decl := range file.Decls {
 		constants, ok := decl.(*ast.GenDecl)
-		if !ok || constants.Tok != token.CONST {
-			continue
+		if ok && constants.Tok == token.CONST {
+			recordRuleIDs(ids, constants)
 		}
-		for _, spec := range constants.Specs {
-			for _, value := range spec.(*ast.ValueSpec).Values {
-				if lit, ok := value.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-					if id, err := strconv.Unquote(lit.Value); err == nil {
-						ids[id] = true
-					}
-				}
+	}
+	return ids, nil
+}
+
+func recordRuleIDs(ids map[string]bool, constants *ast.GenDecl) {
+	for _, spec := range constants.Specs {
+		for _, value := range spec.(*ast.ValueSpec).Values {
+			lit, ok := value.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				continue
+			}
+			if id, err := strconv.Unquote(lit.Value); err == nil {
+				ids[id] = true
 			}
 		}
 	}
-	return ids
 }
 
 func parseGoFile(fsys fs.FS, filename string, mode parser.Mode) (*ast.File, error) {

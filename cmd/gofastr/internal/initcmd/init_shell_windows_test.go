@@ -11,10 +11,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
-func TestMain(m *testing.M) {
-	clitest.Main(m)
-}
-
 func TestInitWindowsShells(t *testing.T) {
 	bin := clitest.BuildGofastrBinary(t)
 	for _, shell := range []string{"cmd", "powershell", "git-bash"} {

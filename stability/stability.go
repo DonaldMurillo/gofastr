@@ -88,6 +88,7 @@ var manifest = []rule{
 	{"core", Provisional},
 	{"battery", Provisional},
 	{"sqlite", Provisional},
+	{"primitives", Provisional},
 	{"cmd", Provisional},
 }
 

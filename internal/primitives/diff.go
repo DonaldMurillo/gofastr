@@ -2,20 +2,22 @@ package primitives
 
 import (
 	"path"
+	"slices"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/settings"
 )
 
-// RuleEdit reports an edit, removal, or superseding of an existing code entry,
-// invariant, or accepted decision in a primitives YAML file.
+// RuleEdit reports changes to existing rules, ownership or project checks.
 type RuleEdit struct {
 	File   string `json:"file"`
 	Owner  string `json:"owner"`
-	Kind   string `json:"kind"` // "code", "invariant", or "decision"
+	Kind   string `json:"kind"` // "code", "invariant", "decision", or "config"
 	ID     string `json:"id"`
 	Change string `json:"change"` // "edited", "removed", or "superseded"
 }
 
-// RuleFiles filters paths to primitive.yml and northstars/*.yml files.
+// RuleFiles filters paths to registry files.
 func RuleFiles(files []string) []string {
 	var out []string
 	for _, f := range files {
@@ -26,9 +28,12 @@ func RuleFiles(files []string) []string {
 	return out
 }
 
-// IsRuleFile reports whether rel is a primitive.yml or northstars/*.yml path.
+// IsRuleFile reports whether rel is a registry file.
 func IsRuleFile(rel string) bool {
 	clean := path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+	if clean == ConfigFile {
+		return true
+	}
 	if _, ok := northStarIDFromPath(clean); ok {
 		return true
 	}
@@ -42,13 +47,12 @@ type rulesSnapshot struct {
 	decs  []Decision
 }
 
-// DiffRules compares the before and after YAML contents of a registry file
-// (primitives/<path>/primitive.yml or primitives/northstars/<id>.yml) and
-// reports any removed code entries, existing invariants whose rule text or
-// judge prompt was edited or had an enforcer or applies entry removed, or
-// previously accepted decisions that were edited, removed, or superseded.
-// Newly added files and newly added entries return nothing.
+// DiffRules reports removed code entries, changes to invariants and accepted
+// decisions, and changes to project checks, including disabling defaults.
 func DiffRules(rel string, before, after []byte) []RuleEdit {
+	if path.Clean(strings.ReplaceAll(rel, "\\", "/")) == ConfigFile {
+		return diffConfig(before, after)
+	}
 	prev, _ := parseRulesSnapshot(rel, before)
 	cur, ok := parseRulesSnapshot(rel, after)
 	if !ok {
@@ -59,6 +63,53 @@ func DiffRules(rel string, before, after []byte) []RuleEdit {
 	edits = append(edits, diffInvariants(rel, prev.owner, prev.invs, cur.invs)...)
 	edits = append(edits, diffDecisions(rel, prev.owner, prev.decs, cur.decs)...)
 	return edits
+}
+
+func diffConfig(before, after []byte) []RuleEdit {
+	old, err := settings.Parse(ConfigFile, before)
+	if err != nil {
+		return nil
+	}
+	next, err := settings.Parse(ConfigFile, after)
+	if err != nil {
+		return nil
+	}
+	prev, cur := defaultConfig(), defaultConfig()
+	var findings []Finding
+	prev.decode(old, &findings)
+	cur.decode(next, &findings)
+	if len(findings) != 0 {
+		return nil
+	}
+	var edits []RuleEdit
+	changed := func(id string) {
+		edits = append(edits, RuleEdit{File: ConfigFile, Owner: "project", Kind: "config", ID: id, Change: "edited"})
+	}
+	if prev.strict && !cur.strict {
+		changed("strict")
+	}
+	if old.Section("primitives") == nil {
+		return edits
+	}
+	if ownershipReduced(prev.ownedGo, cur.ownedGo) {
+		changed("owned_go")
+	}
+	if prev.dir.Value != cur.dir.Value || prev.suite.Value != cur.suite.Value {
+		changed("analyzers")
+	}
+	if prev.catalog.Value != cur.catalog.Value {
+		changed("contracts")
+	}
+	return edits
+}
+
+func ownershipReduced(before, after []Ref) bool {
+	for _, old := range before {
+		if !slices.ContainsFunc(after, func(cur Ref) bool { return containsTree(cur.Value, old.Value) }) {
+			return true
+		}
+	}
+	return false
 }
 
 func diffRemovedCode(rel, owner string, before, after []Ref) []RuleEdit {

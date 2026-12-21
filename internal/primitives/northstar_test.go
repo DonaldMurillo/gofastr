@@ -36,8 +36,7 @@ decisions:
 `
 
 func TestValidNorthStarIsClean(t *testing.T) {
-	root := fixture(t, validPrimitive)
-	write(t, root, "primitives/northstars/security.yml", validNorthStar)
+	root := coveredStore(t)
 	if got := lint(t, root); len(got) != 0 {
 		t.Fatalf("valid north star has findings:\n%s", strings.Join(got, "\n"))
 	}

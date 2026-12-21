@@ -11,9 +11,45 @@ code:
   - cmd/primitives/about_test.go
   - cmd/primitives/assurance_test.go
   - cmd/primitives/check_test.go
+  - cmd/primitives/project_test.go
 docs:
   - primitives/README.md
 invariants:
+  - id: check-reports-load-findings
+    rule: Check reports project settings problems alongside registry lint and rule edits. A registry parse failure stops the review and returns its findings in the requested report format.
+    enforced_by:
+      - test: cmd/primitives.TestCheckReportsSettingsFindings
+      - test: cmd/primitives.TestCheckRefusesBrokenRegistryAsJSON
+  - id: staged-directory-and-file-types
+    rule: Staged discovery follows the physical Git checkout to its root. A linked module file or settings file cannot supply a project configuration, including on Windows without symlink privileges.
+    enforced_by:
+      - test: cmd/primitives.TestStagedRootFollowsPhysicalCheckout
+      - test: cmd/primitives.TestStagedRootRejectsLinkedModule
+      - test: cmd/primitives.TestStagedSettingsLinkCannotDisableStrict
+  - id: preserve-local-import-tests
+    rule: Before writing any file, gen verifies that every existing output and orphan is a regular file with the primitives generator header. An unrelated file or symlink stops generation.
+    enforced_by:
+      - test: cmd/primitives.TestGenProtectsExistingFiles
+  - id: paths-relative-to-registry
+    rule: When a module has its own registry inside a larger Git checkout, check, stop, judge and prove compare paths from the module root and ignore changes outside it.
+    enforced_by:
+      - test: cmd/primitives.TestChecksRelativeToNestedRegistry
+  - id: strict-uses-selected-tree
+    rule: Lint and check accept --strict. Check --staged loads project settings and guides from the same index as the rules, even when the working copy opts out.
+    enforced_by:
+      - test: cmd/primitives.TestStrictCommandsAndIndex
+      - test: cmd/primitives.TestMixedCaseSettingsCannotHideAnOptOut
+  - id: check-before-first-commit
+    rule: Before HEAD exists, check and judge include indexed and untracked project files and check --staged sees only the index. Invalid explicit base references still fail.
+    enforced_by:
+      - test: cmd/primitives.TestCheckBeforeFirstCommit
+      - test: cmd/gofastr/internal/initcmd.TestProjectCommitHookChecksIndex
+  - id: project-tool-and-local-hook
+    rule: A project that declares the tool gets runnable gofastr primitives hints. Install-hooks installs the staged check only in that checkout and respects existing hooks and core.hooksPath.
+    enforced_by:
+      - test: cmd/primitives.TestProjectCommandHints
+      - test: cmd/primitives.TestInstallProjectHooks
+      - test: cmd/primitives.TestInstallHooksOnlyInOwnGitDirectory
   - id: check-and-multi-harness-hooks
     rule: check exits 1 on registry lint or stale generated files and prints twins, docs/on_change notices, judged invariants, and governing north stars; hook and stop speak both Claude/Codex snake_case and Antigravity camelCase protojson wire formats.
     enforced_by:

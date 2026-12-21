@@ -16,7 +16,7 @@ import (
 // to look things up, the rules, and one table naming a battery for each
 // need. It carries no links to generated detail files and no DESIGN.md.
 func TestBuildAgentsMDIsCompact(t *testing.T) {
-	body := string(BuildAgentsMD())
+	body := string(BuildAgentsMD(t.TempDir()))
 	for _, want := range []string{
 		"# AGENTS.md", "## Run it", "## Look it up", "## Rules you will break",
 		"## Don't reinvent", "## Project conventions",
@@ -40,7 +40,7 @@ func TestBuildAgentsMDIsCompact(t *testing.T) {
 // The dev loop is the first section: an agent that reads only the top of
 // AGENTS.md still starts gofastr dev rather than go run.
 func TestBuildAgentsMDLeadsWithDevLoop(t *testing.T) {
-	body := string(BuildAgentsMD())
+	body := string(BuildAgentsMD(t.TempDir()))
 	dev, run := strings.Index(body, "`gofastr dev`"), strings.Index(body, "go run")
 	look := strings.Index(body, "## Look it up")
 	if dev < 0 || dev > look || (run >= 0 && run < dev) {
@@ -75,7 +75,7 @@ func TestBatteryTableDocsTopicsExist(t *testing.T) {
 //
 //gofastr:test-reads battery/*/agents.md
 func TestEveryBatteryDirHasAgentsSection(t *testing.T) {
-	table := string(BuildAgentsMD())
+	table := string(BuildAgentsMD(t.TempDir()))
 	entries, err := os.ReadDir("../../../../battery")
 	if err != nil {
 		t.Fatalf("read battery/: %v", err)
@@ -125,7 +125,7 @@ func TestBatteryAgentsMDIsRegistered(t *testing.T) {
 }
 
 func TestRefreshAgentsMDPreservesTailAndPreamble(t *testing.T) {
-	original := BuildAgentsMD()
+	original := BuildAgentsMD(t.TempDir())
 	// Pretend the user customised the preamble + tail with their own content.
 	customised := bytes.Replace(original, []byte("# AGENTS.md"), []byte("# AGENTS.md (Customised header)"), 1)
 	customised = bytes.Replace(customised, []byte("## Project conventions"), []byte("## Project conventions\n\nHand-written rule: be careful.\n\n## Project conventions"), 1)
@@ -187,7 +187,7 @@ func TestRefreshAgentsMDRefusesEndBeforeStart(t *testing.T) {
 // register as "changed" after a refresh that produces the same logical
 // content with LF line endings.
 func TestRefreshAgentsMDHandlesCRLFWithoutFlapping(t *testing.T) {
-	original := BuildAgentsMD()
+	original := BuildAgentsMD(t.TempDir())
 	crlf := bytes.ReplaceAll(original, []byte("\n"), []byte("\r\n"))
 
 	_, changed, err := RefreshAgentsMD(crlf)
@@ -200,7 +200,7 @@ func TestRefreshAgentsMDHandlesCRLFWithoutFlapping(t *testing.T) {
 }
 
 func TestRefreshAgentsMDIsIdempotent(t *testing.T) {
-	original := BuildAgentsMD()
+	original := BuildAgentsMD(t.TempDir())
 	out, changed, err := RefreshAgentsMD(original)
 	if err != nil {
 		t.Fatalf("refreshAgentsMD: %v", err)

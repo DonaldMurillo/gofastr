@@ -3,7 +3,7 @@
 GoFastr is pre-v1. Public APIs change between minor releases, and each
 change arrives with the tools to move an app across it. This policy
 applies to Provisional exported APIs under `framework/`, `core/`, `core-ui/`,
-`battery/`, `sqlite/`, and `cmd/`, plus app spec keys and documented
+`battery/`, `sqlite/`, `primitives/`, and `cmd/`, plus app spec keys and documented
 runtime attributes.
 
 ## Before v1.0.0

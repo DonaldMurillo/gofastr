@@ -12,7 +12,7 @@ func listNorthStars(c *primitives.Registry, stdout io.Writer) int {
 	for _, ns := range c.NorthStars {
 		fmt.Fprintf(stdout, "%s: %s (%d primitives)\n", ns.ID, ns.Summary, coveredCount(c, ns))
 	}
-	fmt.Fprintln(stdout, "\nNext: primitives about <work>, primitives show <id>, primitives for <path>, or primitives list --all")
+	fmt.Fprintf(stdout, "\nNext: %[1]s about <work>, %[1]s show <id>, %[1]s for <path>, or %[1]s list --all\n", c.ToolCommand())
 	return 0
 }
 
@@ -46,7 +46,7 @@ func about(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 	printAboutNorthStars(stdout, res.NorthStars)
 	printAboutPrimitives(stdout, res.Primitives)
 	printAboutDecisions(stdout, res.Decisions)
-	printAboutNext(stdout, res)
+	printAboutNext(stdout, res, c.ToolCommand())
 	return 0
 }
 
@@ -99,16 +99,16 @@ func printAboutDecisions(w io.Writer, matches []primitives.AboutDecision) {
 	}
 }
 
-func printAboutNext(w io.Writer, res primitives.AboutResult) {
+func printAboutNext(w io.Writer, res primitives.AboutResult, command string) {
 	var picks []string
 	if len(res.NorthStars) > 0 {
-		picks = append(picks, "primitives show "+res.NorthStars[0].NorthStar.ID)
+		picks = append(picks, command+" show "+res.NorthStars[0].NorthStar.ID)
 	}
 	if len(res.Primitives) > 0 {
-		picks = append(picks, "primitives show "+res.Primitives[0].Primitive.ID)
+		picks = append(picks, command+" show "+res.Primitives[0].Primitive.ID)
 	}
 	if len(picks) > 0 {
-		fmt.Fprintf(w, "\nNext: %s, or primitives for <path>\n", strings.Join(picks, ", "))
+		fmt.Fprintf(w, "\nNext: %s, or %s for <path>\n", strings.Join(picks, ", "), command)
 	}
 }
 
@@ -165,5 +165,5 @@ func printNorthStarRefs(c *primitives.Registry, w io.Writer, file string) {
 	for _, ns := range stars {
 		ids = append(ids, ns.ID)
 	}
-	fmt.Fprintf(w, "\nNorth stars: %s (run `primitives show <id>` for how we work here)\n", strings.Join(ids, ", "))
+	fmt.Fprintf(w, "\nNorth stars: %s (run `%s show <id>` for how we work here)\n", strings.Join(ids, ", "), c.ToolCommand())
 }

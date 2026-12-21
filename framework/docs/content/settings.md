@@ -35,6 +35,9 @@ plugins:        # expected global CLI plugins or repo-local CLI extensions
     description: "Build and run iOS/Android apps"
     install: "go install github.com/DonaldMurillo/gofastr-native/cmd/gofastr-native@latest"
 
+primitives:     # gofastr primitives and the project hooks
+  strict: true
+
 unmounted:      # written by gofastr unmount and gofastr remount
   - source: "github.com/DonaldMurillo/gofastr/battery/auth"
     version: "v0.92.0"
@@ -49,14 +52,17 @@ unmounted:      # written by gofastr unmount and gofastr remount
 | `contracts` | `gofastr verify`, `gofastr build`, `gofastr dev`, the MCP contracts tools | [Contracts](contracts.md) |
 | `isolation` | `framework/isolation`: `App.Start`, `gofastr dev`, generated `main.go` | [Worktree isolation](isolation.md) |
 | `plugins` | `gofastr plugin`, CLI plugin discovery and trust | [CLI plugins](cli-plugins.md) |
+| `primitives` | `gofastr primitives`, Git and agent hooks, the Go registry package | [Project rules](building-with-agents.md#project-rules) |
 | `unmounted` | `gofastr unmount`, `gofastr remount`, `gofastr verify`, `gofastr upgrade`, `gofastr audit deps` | [Unmounting a package](unmount.md) |
 
-Every section is optional. `gofastr init` writes the file with an
-`isolation` section.
+Every section is optional. The fullstack, ui and minimal templates write
+`primitives` and `isolation`. The barebones template uses the defaults
+without creating the file. Running `gofastr init . --force` keeps an
+existing settings file.
 
-Section updates by the tools hold an exclusive OS lock from the read
-through the replacement, so concurrent endpoint and unmounted updates keep
-each other's sections. The lock file is
+`gofastr init` and commands that update individual sections hold the same
+exclusive OS lock while reading and replacing this file. Concurrent updates
+keep each other’s sections. The lock file is
 `.gofastr/gofastr.settings.yml.lock` in the settings file's directory;
 `.gofastr/` is local state that generated apps ignore.
 
@@ -79,7 +85,7 @@ name a settings file directly instead.
 ## What is an error
 
 - A top-level key other than `version`, `codegen`, `endpoints`,
-  `contracts`, `isolation`, `plugins` or `unmounted`.
+  `contracts`, `isolation`, `plugins`, `primitives` or `unmounted`.
 - A `version` other than `1`.
 - A file the settings file replaced, found where the reader looks for
   settings: `gofastr.codegen.yml`, `gofastr.contracts.yml` or
@@ -89,8 +95,33 @@ name a settings file directly instead.
 - A section or block that is not a mapping. Codegen and isolation use
   `core/yaml.ExpectMap`, which returns `<label> must be a map`.
 
-The app spec (`gofastr.yml`) describes the app, not the tools. A `codegen:`,
-`contracts:` or `isolation:` key in it is an error that points here.
+The app spec (`gofastr.yml`) describes the app. Tool sections such as
+`codegen`, `contracts`, `isolation` and `primitives` belong here.
+
+## The primitives section
+
+Strict checks run by default, even when the file or the `primitives`
+section is absent. To turn them off, add this section to
+`gofastr.settings.yml` in the directory that contains `primitives/`.
+Use that exact lowercase filename. The checker rejects other capitalizations
+so Git and the agent read the same settings on every platform.
+
+```yaml
+primitives:
+  strict: false
+```
+
+Use a YAML boolean. A quoted `"false"` is an error. The setting applies
+to `gofastr primitives lint`, `check`, the pre-commit hook and the agent
+Stop hook. Add `--strict` to `lint` or `check` to require strict checks
+for one run. The pre-commit hook reads the staged settings.
+
+Strict checks require north-star coverage, resolved duplicates and an
+agent guide that cites real rules. Declared limits and ownership checks
+still run when strict mode is off. Keep rules in `primitives/`. If you
+have `primitives/config.yml`, move its keys under `primitives` here and
+remove the old file. See [Choosing project paths](building-with-agents.md#choosing-project-paths)
+for `owned_go`, `analyzers` and the contract catalog.
 
 ## The unmounted section
 

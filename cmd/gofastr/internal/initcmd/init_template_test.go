@@ -234,14 +234,31 @@ func TestInitDotGuardsTemplateFiles(t *testing.T) {
 	}
 }
 
+//gofastr:test-reads cmd/gofastr/ cmd/primitives/ internal/primitives/ /go.mod /go.sum
 func TestInitTemplatesBuild(t *testing.T) {
 	clitest.VariantBuild(t, "cmd/gofastr/internal/initcmd/")
+	bin := clitest.BuildGofastrBinary(t)
 	for _, tmpl := range []initTemplate{templateFullstack, templateUI, templateMinimal, templateBarebones} {
 		t.Run(string(tmpl), func(t *testing.T) {
 			root := scaffoldApp(t, "app", "--template="+string(tmpl))
-			clitest.WriteAddGoMod(t, root, "local/app")
+			clitest.UseLocalGoFastr(t, root)
+			runProjectCommand(t, root, true, "go", "mod", "tidy")
 			clitest.BuildGenerated(t, root)
+			runProjectCommand(t, root, true, bin, "test")
+			runProjectCommand(t, root, true, bin, "primitives", "prove", "--plan")
 		})
+	}
+}
+
+//gofastr:test-reads cmd/gofastr/ cmd/primitives/ cmd/mutate/ internal/primitives/ /go.mod /go.sum
+func TestPostgresStarterProvesDatabaseURL(t *testing.T) {
+	root := scaffoldApp(t, "app", "--db=postgres")
+	clitest.UseLocalGoFastr(t, root)
+	runProjectCommand(t, root, true, "go", "mod", "tidy")
+	source := clitest.ReadFile(t, root, "main.go")
+	out := runProjectCommand(t, root, true, clitest.BuildGofastrBinary(t), "primitives", "prove")
+	if !strings.Contains(out, "TestDatabaseURL") || clitest.ReadFile(t, root, "main.go") != source {
+		t.Errorf("expected a proven database guard and restored main.go: %s", out)
 	}
 }
 
@@ -301,7 +318,7 @@ func TestReinitKeepsBarebonesLean(t *testing.T) {
 
 func TestReinitUpgradesBarebonesOnboarding(t *testing.T) {
 	root := scaffoldApp(t, "app", "--template=barebones")
-	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), agentscmd.BuildAgentsMD(), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), agentscmd.BuildAgentsMD(root), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(root, "CLAUDE.md")); err != nil {
@@ -325,7 +342,7 @@ func TestInitBarebonesServesOnBarePort(t *testing.T) {
 	clitest.VariantBuild(t, "cmd/gofastr/internal/initcmd/")
 	root := scaffoldApp(t, "app", "--template=barebones")
 	clitest.WriteAddGoMod(t, root, "local/app")
-	bin := filepath.Join(t.TempDir(), "app")
+	bin := clitest.TestExecutablePath(filepath.Join(t.TempDir(), "app"))
 	build := exec.Command("go", "build", "-mod=mod", "-o", bin, ".")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {

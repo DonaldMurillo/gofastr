@@ -112,7 +112,9 @@ func lint(t *testing.T, root string) []string {
 }
 
 func TestValidRegistryIsClean(t *testing.T) {
-	if got := lint(t, fixture(t, validPrimitive)); len(got) != 0 {
+	root := fixture(t, validPrimitive)
+	write(t, root, ConfigFile, projectSettings("strict: false"))
+	if got := lint(t, root); len(got) != 0 {
 		t.Fatalf("valid registry has findings:\n%s", strings.Join(got, "\n"))
 	}
 }
@@ -132,6 +134,7 @@ func TestREADMEExampleLints(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "primitives/crud/primitive.yml", "primitive: crud\nsummary: Serves rows.\ncode:\n  - framework/crud/\n")
 	write(t, root, "primitives/crud/include/primitive.yml", example+"\n")
+	coverExample(t, root, "crud", "crud.include/match-by-primary-key")
 	for _, rel := range []string{
 		"go.mod",
 		"framework/crud/eager.go",
@@ -156,7 +159,22 @@ func TestREADMEExampleLints(t *testing.T) {
 }
 
 func TestLintRefuses(t *testing.T) {
+	t.Run("conflicting package names", func(t *testing.T) {
+		root := fixture(t, validPrimitive)
+		write(t, root, "pkg/store/other.go", "package other\n")
+		if out := strings.Join(lint(t, root), "\n"); !strings.Contains(out, "conflicting Go packages") {
+			t.Errorf("expected an ambiguous package to fail lint: %s", out)
+		}
+	})
+	t.Run("import module boundaries", TestImportBansRespectModuleBoundaries)
+	t.Run("ignored import packages", TestImportBansSkipIgnoredPackages)
+	t.Run("default strict checks", TestStrictByDefault)
+	t.Run("project settings errors", TestProjectSettingsErrors)
+	t.Run("registry root settings", TestProjectSettingsStayAtRegistryRoot)
+	t.Run("production comment limits", TestProductionCommentLimits)
 	t.Run("test filename policy", TestLintTestFilenamePolicy)
+	t.Run("strict project checks", TestStrictPolicies)
+	t.Run("project configuration", TestProjectConfigRefusals)
 	for _, tc := range []struct {
 		name, old, new, want string
 	}{
@@ -179,6 +197,14 @@ func TestLintRefuses(t *testing.T) {
 		{"model does not exist", "      - test: pkg/store.TestOrder\n", "      - model: pkg/store.TestGone\n", "model TestGone does not exist in pkg/store"},
 		{"analyzer has no package", "analyzer: orderly", "analyzer: gone", `analyzer "gone" has no package`},
 		{"contract not in catalog", "contract: RULE1", "contract: RULE9", `contract rule "RULE9" is not in`},
+		{"negative Markdown limit", "contract: RULE1", "max_markdown_files: -1", "max_markdown_files must be a non-negative integer"},
+		{"invalid guide limit", "contract: RULE1", "max_agents_lines: -1", "max_agents_lines must be a non-negative integer"},
+		{"invalid production comment limit", "contract: RULE1", "max_go_comment_lines: -1", "max_go_comment_lines must be a non-negative integer"},
+		{"invalid internal comment limit", "contract: RULE1", "max_go_internal_comment_lines: many", "max_go_internal_comment_lines must be a non-negative integer"},
+		{"invalid doc comment limit", "contract: RULE1", "max_go_doc_comment_lines: 1.5", "max_go_doc_comment_lines must be a non-negative integer"},
+		{"invalid comment limit", "contract: RULE1", "max_go_comment_percent: 101", "max_go_comment_percent must be an integer from 0 to 100"},
+		{"non-numeric comment limit", "contract: RULE1", "max_go_comment_percent: many", "max_go_comment_percent must be an integer from 0 to 100"},
+		{"too many Markdown files", "contract: RULE1", "max_markdown_files: 0", "1 Markdown file"},
 		{"two enforcers in one entry", "      - analyzer: orderly\n", "        analyzer: orderly\n", "exactly one of"},
 		{"nothing enforces", "    judge: Is a name unkind?\n", "", "no enforced_by and no judge"},
 		{"judge is not a question", "Is a name unkind?", "Names must be kind.", "must be a yes/no question"},
@@ -318,7 +344,7 @@ func TestFileHasOneOwnerChain(t *testing.T) {
 	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "pkg/store/store.go is claimed by both") {
 		t.Fatalf("got:\n%s", got)
 	}
-	root = fixture(t, validPrimitive)
+	root = coveredStore(t)
 	write(t, root, "primitives/store/rows/primitive.yml", "primitive: store.rows\nsummary: One row.\ncode:\n  - pkg/store/store.go\n")
 	if got := lint(t, root); len(got) != 0 {
 		t.Fatalf("a child may narrow its parent's files, got:\n%s", strings.Join(got, "\n"))
@@ -385,6 +411,9 @@ func TestATreeThatCannotBeReadIsAFinding(t *testing.T) {
 
 func TestGenerateAndStale(t *testing.T) {
 	root := fixture(t, validPrimitive)
+	write(t, root, "pkg/store/a_gen.go", "//go:build ignore\n\npackage main\n")
+	write(t, root, "pkg/store/b_gen.go", "// +build ignore\n\npackage main\n")
+	write(t, root, "pkg/store/gen.go", "//go:build tools\n\npackage main\n")
 	c, _, err := Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -416,8 +445,12 @@ func TestGenerateAndStale(t *testing.T) {
 		t.Errorf("before writing: %q", got)
 	}
 	write(t, root, rel, src)
+	write(t, root, "app/go.mod", "module example.test/app\n")
+	write(t, root, "app/primitives/child/primitive.yml", "primitive: child\n")
+	write(t, root, "app/pkg/"+ImportsTestFile, src)
+	write(t, root, "vendor/other/"+ImportsTestFile, src)
 	if got := state(); got != "" {
-		t.Errorf("after writing: %q", got)
+		t.Errorf("a parent must leave other modules' tests alone: %q", got)
 	}
 	write(t, root, rel, src+"// edited\n")
 	if got := state(); got != rel+"=outdated" {
@@ -427,6 +460,84 @@ func TestGenerateAndStale(t *testing.T) {
 	write(t, root, "pkg/heavy/"+ImportsTestFile, src)
 	if got := state(); got != "pkg/heavy/"+ImportsTestFile+"=orphaned" {
 		t.Errorf("with a stray file: %q", got)
+	}
+}
+
+func TestImportPackageDeclarations(t *testing.T) {
+	for _, tc := range []struct{ name, first, second, want string }{
+		{"modern precedence", "//go:build linux\n// +build ignore\n\npackage store", "", "store"},
+		{"tagged package", "//go:build tools\n\npackage main", "//go:build linux\n\npackage store", "store"},
+		{"tagged command", "//go:build tools\n\npackage main", "", "main"},
+		{"conflicting packages", "package store", "package other", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			write(t, root, "a.go", tc.first+"\n")
+			if tc.second != "" {
+				write(t, root, "b.go", tc.second+"\n")
+			}
+			_, name, err := resolveGoPackage(os.DirFS(root), ".")
+			if tc.want == "" && err == nil || tc.want != "" && (err != nil || name != tc.want) {
+				t.Errorf("package = %q, %v, want %q", name, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestImportBansSkipIgnoredPackages(t *testing.T) {
+	for _, dir := range []string{"testdata", "pkg/_tools", ".scratch", "dist", "web/node_modules", "ignore-only"} {
+		for _, rule := range []string{"from: [pkg/store]", "deny: pkg/heavy"} {
+			t.Run(dir+"/"+rule, func(t *testing.T) {
+				checkIgnoredImportRule(t, dir, rule)
+			})
+		}
+	}
+}
+
+func checkIgnoredImportRule(t *testing.T, dir, rule string) {
+	t.Helper()
+	pkg, source, want := dir+"/sub", "package sub\n", "excluded"
+	if dir == "ignore-only" {
+		source, want = "//go:build ignore && linux\n\npackage main\n", "non-test Go source"
+	}
+	replacement := strings.NewReplacer("pkg/store", pkg, "pkg/heavy", pkg).Replace(rule)
+	root := fixture(t, strings.Replace(validPrimitive, rule, replacement, 1))
+	write(t, root, pkg+"/helper.go", source)
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, want) {
+		t.Errorf("lint missed %q: %s", pkg, got)
+	}
+	c, _, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Generate(); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("generated an unchecked import test for %q: %v", pkg, err)
+	}
+}
+
+func TestImportBansRespectModuleBoundaries(t *testing.T) {
+	for _, pkg := range []string{"pkg/store", "pkg/heavy", "pkg"} {
+		t.Run(pkg, func(t *testing.T) {
+			root := coveredStore(t)
+			write(t, root, pkg+"/go.mod", "module example.test/separate\n")
+			if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, pkg+"/go.mod") {
+				t.Errorf("cross-module import rule passed lint: %s", got)
+			}
+			c, _, err := Load(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if _, err := c.Generate(); err == nil || !strings.Contains(err.Error(), pkg+"/go.mod") {
+				t.Errorf("generated a test across module boundary: %v", err)
+			}
+		})
+	}
+	root := fixture(t, strings.Replace(validPrimitive, "from: [pkg/store]", "from: [vendor/other]", 1))
+	write(t, root, "vendor/other/other.go", "package other\n")
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "is vendored") {
+		t.Errorf("lint allowed a generated file under vendor: %s", got)
 	}
 }
 
@@ -487,7 +598,8 @@ func TestStaleDoesNotReadWhereGoWouldNotLook(t *testing.T) {
 	}
 	// A real orphan is found; a file of the same name under a directory
 	// the go command ignores is not, because the walk never goes there.
-	for _, dir := range []string{"pkg/heavy", "_scratch/appspecs/app", ".cache/pkg", "pkg/store/testdata/x", "web/node_modules/x", "dist/x"} {
+	write(t, root, "pkg/heavy/"+ImportsTestFile, string(files["pkg/store/"+ImportsTestFile]))
+	for _, dir := range []string{"_scratch/appspecs/app", ".cache/pkg", "pkg/store/testdata/x", "web/node_modules/x", "dist/x"} {
 		write(t, root, dir+"/"+ImportsTestFile, "package x\n")
 	}
 	stale, err := c.Stale()
@@ -500,7 +612,8 @@ func TestStaleDoesNotReadWhereGoWouldNotLook(t *testing.T) {
 }
 
 func TestAppliesReachesFilesOutsideTheOwner(t *testing.T) {
-	root := fixture(t, validPrimitive)
+	root := storeWithParity(t)
+	coverExample(t, root, "store, heavy", "heavy/own-rule")
 	write(t, root, "primitives/heavy/primitive.yml", "primitive: heavy\nsummary: Exports rows.\ncode:\n  - pkg/heavy/heavy.go\ninvariants:\n  - id: own-rule\n    rule: Exports are whole.\n    judge: Is an export partial?\n    applies:\n      - pkg/\n")
 	c, findings, err := Load(root)
 	if err != nil {

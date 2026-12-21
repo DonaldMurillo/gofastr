@@ -5,11 +5,18 @@ import (
 	"os"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"golang.org/x/mod/semver"
 )
 
 // EnvNoVersionCheck, set to any value, turns VersionMismatch off.
 const EnvNoVersionCheck = "GOFASTR_NO_VERSION_CHECK"
+
+func WarnVersionMismatch(dir string) {
+	if w := VersionMismatch(dir); w != "" {
+		cli.Fprintf(os.Stderr, cli.Yellow("warning:")+" %s\n", w)
+	}
+}
 
 // VersionMismatch warns when dir's project requires another GoFastr release than this CLI, else "".
 func VersionMismatch(dir string) string {

@@ -55,12 +55,9 @@ func printAssurance(w io.Writer, rep primitives.AssuranceReport) {
 	fmt.Fprintf(w, "  property: %d\n", rep.Property)
 	fmt.Fprintf(w, "  example:  %d\n", rep.Example)
 	fmt.Fprintf(w, "  judged:   %d\n", rep.Judged)
-	fmt.Fprintf(w, "  invariants with kind: exhaustive=%d, analyzer=%d, contract=%d, property=%d, model=%d, test=%d\n",
-		rep.ByKind[primitives.KindExhaustive],
-		rep.ByKind[primitives.KindAnalyzer],
-		rep.ByKind[primitives.KindContract],
-		rep.ByKind[primitives.KindProperty],
-		rep.ByKind[primitives.KindModel],
-		rep.ByKind[primitives.KindTest],
-	)
+	var counts []string
+	for _, kind := range primitives.EnforcerKinds() {
+		counts = append(counts, fmt.Sprintf("%s=%d", kind, rep.ByKind[kind]))
+	}
+	fmt.Fprintf(w, "  invariants with kind: %s\n", strings.Join(counts, ", "))
 }

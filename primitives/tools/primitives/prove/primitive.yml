@@ -6,6 +6,15 @@ code:
 docs:
   - primitives/README.md
 invariants:
+  - id: interrupted-build-or-child
+    rule: An interrupted tool build or a mutation runner that handles the interrupt first stops proof with exit 130 before the next target.
+    enforced_by:
+      - test: cmd/primitives.TestProveInterruptedBuild
+      - test: cmd/primitives.TestProveWhenChildHandlesInterruptFirst
+  - id: plan-before-first-commit
+    rule: Without an explicit base, prove can plan against the empty tree in a new repository, including tests named in the root package.
+    enforced_by:
+      - test: cmd/primitives.TestCheckBeforeFirstCommit
   - id: unknown-argument-is-refused
     rule: prove refuses an argument other than --plan and --base <ref>, and a ref that starts with a dash, with exit 2 and its usage, and builds and runs nothing.
     enforced_by:

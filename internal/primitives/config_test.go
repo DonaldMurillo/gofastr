@@ -1,0 +1,181 @@
+package primitives
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const localSources = `analyzers:
+  dir: lint
+  suite: cmd/quality/main.go
+contracts:
+  catalog: api/rules.go
+`
+
+func projectSettings(body string) string {
+	return "version: 1\nprimitives:\n  " + strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n  ") + "\n"
+}
+
+func TestStrictByDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings string
+		optOut         bool
+	}{
+		{name: "no config"},
+		{name: "other sections", settings: "version: 1\nisolation:\n  enabled: false\n"},
+		{name: "unrelated project checks", settings: projectSettings("owned_go: [pkg/store]")},
+		{name: "explicit strict", settings: projectSettings("strict: true")},
+		{name: "explicit opt-out", settings: projectSettings("strict: false") + "isolation:\n  enabled: true\n", optOut: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkStrictSetting(t, tc.settings, tc.optOut)
+		})
+	}
+}
+
+func checkStrictSetting(t *testing.T, settings string, optOut bool) {
+	t.Helper()
+	root := strictFixture(t)
+	if settings != "" {
+		write(t, root, "gofastr.settings.yml", settings)
+	}
+	write(t, root, "AGENTS.md", "1. See `store/gone`.\n")
+	c, findings, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if len(findings) != 0 || c.Strict() == optOut {
+		t.Fatalf("strict = %t, parse findings = %v", c.Strict(), findings)
+	}
+	if got := c.Lint(); (len(got) == 0) != optOut {
+		t.Errorf("default lint: %v", got)
+	}
+	if got := c.LintStrict(); len(got) != 1 || !strings.Contains(got[0].Msg, "store/gone") {
+		t.Errorf("forced strict lint: %v", got)
+	}
+}
+
+func TestProjectSettingsErrors(t *testing.T) {
+	for _, tc := range []struct{ path, body, want string }{
+		{"GoFastr.settings.yml", projectSettings("strict: false"), "rename GoFastr.settings.yml to gofastr.settings.yml"},
+		{"gofastr.settings.yml", "primitives: false\n", "mapping"},
+		{"gofastr.settings.yml", "version: 2\nprimitives:\n  strict: false\n", "version"},
+		{"gofastr.settings.yml", "version: 1\nprimitives:\n  strict: \"false\"\n", "gofastr.settings.yml:3:"},
+		{"primitives/config.yml", "strict: false\n", "gofastr.settings.yml"},
+	} {
+		root := strictFixture(t)
+		write(t, root, tc.path, tc.body)
+		c, findings, err := Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+		if !c.Strict() || len(findings) == 0 || !strings.Contains(findings[0].String(), tc.want) {
+			t.Errorf("expected %q with strict checks still on for %s, got %v", tc.want, tc.path, findings)
+		}
+	}
+}
+
+func TestProjectSettingsStayAtRegistryRoot(t *testing.T) {
+	parent := t.TempDir()
+	write(t, parent, "go.mod", "module example.org/parent\n")
+	write(t, parent, ConfigFile, projectSettings("strict: false"))
+	root := filepath.Join(parent, "child")
+	write(t, root, "primitives/.gitkeep", "")
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "no primitive") {
+		t.Errorf("a parent project's opt-out reached the child registry: %s", got)
+	}
+	if err := os.Mkdir(filepath.Join(root, ConfigFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "expected a regular file") {
+		t.Errorf("accepted a settings directory: %s", got)
+	}
+}
+
+func projectSources(t *testing.T) string {
+	t.Helper()
+	root := coveredStore(t)
+	write(t, root, ConfigFile, projectSettings(localSources))
+	write(t, root, "lint/orderly/order.go", "package orderly\n")
+	write(t, root, "cmd/quality/main.go", "package main\nimport _ \"example.test/m/lint/orderly\"\n")
+	write(t, root, "api/rules.go", "package api\nconst (Rule = `RULE1`)\n")
+	return root
+}
+
+func TestProjectEnforcerSources(t *testing.T) {
+	root := projectSources(t)
+	if got := lint(t, root); len(got) != 0 {
+		t.Fatal(got)
+	}
+	write(t, root, "cmd/quality/main.go", "package main\n// import _ \"example.test/m/lint/orderly\"\n")
+	write(t, root, "api/rules.go", "package api\n// const Rule = \"RULE1\"\n")
+	got := strings.Join(lint(t, root), "\n")
+	for _, part := range []string{`analyzer "orderly" is not registered`, "cmd/quality/main.go", `contract rule "RULE1" is not in api/rules.go`} {
+		if !strings.Contains(got, part) {
+			t.Errorf("missing %q in %s", part, got)
+		}
+	}
+	if err := os.Remove(filepath.Join(root, "lint/orderly/order.go")); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "has no package under lint") {
+		t.Errorf("missing analyzer should fail even with a GoFastr-shaped fallback: %s", got)
+	}
+}
+
+func TestProjectConfigRefusals(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{"typo: true", "unknown key"},
+		{"strict: yes-please", "boolean"},
+		{"strict: \"false\"", "boolean"},
+		{"owned_go: [../pkg]", "relative"},
+		{"owned_go: [pkg/missing]", "pkg/missing"},
+		{"owned_go: [docs]", "no Go"},
+		{"owned_go: [pkg/store/store.go]", "directory"},
+		{"owned_go: [pkg, pkg/store]", "overlap"},
+		{"owned_go: []", "empty"},
+		{"analyzers: dir", "mapping"},
+		{"analyzers:\n  dir: lint", "missing suite"},
+		{"analyzers:\n  dir: ../lint\n  suite: lint/main.go", "relative"},
+		{"analyzers:\n  dir: lint\n  suite: ../main.go", "relative"},
+		{"analyzers:\n  dir: lint\n  suite: cmd/none.go", "cmd/none.go"},
+		{"contracts:\n  other: stuff", "unknown key"},
+		{"contracts:\n  catalog: /etc/outside.go", "relative"},
+		{"contracts:\n  catalog: 'C:\\rules.go'", "relative"},
+		{"contracts:\n  catalog: nope.go", "nope.go"},
+		{"contracts:\n  catalog: go.mod", ".go file"},
+		{"analyzers:\n  dir: no-such-dir\n  suite: cmd/quality/main.go", "no-such-dir"},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			root := projectSources(t)
+			write(t, root, ConfigFile, projectSettings(tc.body))
+			got := strings.Join(lint(t, root), "\n")
+			if !strings.Contains(got, "gofastr.settings.yml:") || !strings.Contains(got, tc.want) {
+				t.Fatalf("want %q in a config finding, got %q", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestProjectGoOwnership(t *testing.T) {
+	root := coveredStore(t)
+	write(t, root, ConfigFile, projectSettings("owned_go: [pkg/store]"))
+	for _, name := range []string{"testdata", ".hidden", "_private", "vendor", "dist", "node_modules"} {
+		write(t, root, "pkg/store/"+name+"/ignored.go", "package x\n")
+	}
+	if out := lint(t, root); len(out) != 0 {
+		t.Fatal(out)
+	}
+	write(t, root, ConfigFile, projectSettings("strict: false\nowned_go: [pkg]"))
+	write(t, root, "pkg/tool/go.mod", "module example.org/tool\n")
+	write(t, root, "pkg/tool/main.go", "package main\n")
+	write(t, root, "pkg/tool/tool_test.go", "package main\n")
+	got := strings.Join(lint(t, root), "\n")
+	if strings.Count(got, "no owner") != 2 || !strings.Contains(got, "pkg/heavy/heavy.go") || !strings.Contains(got, "pkg/tool/main.go") {
+		t.Errorf("expected both unowned source files: %s", got)
+	}
+}

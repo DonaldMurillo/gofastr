@@ -45,6 +45,8 @@ gofastr dev
 
 `gofastr init` scaffolds plain Go you own—a shared layout, server-rendered screens with progressive hydration, a local signal, a server island, SQLite, login/registration, a sample `posts` entity, and onboarding files for coding agents (`AGENTS.md`, a `CLAUDE.md` that imports it, and the host skill).
 
+Every starter has its own [project rules](framework/docs/content/building-with-agents.md#project-rules) in `primitives/`. Try `gofastr primitives for main.go` before your first edit. A local Git hook checks the staged rules, agent guide, Markdown count and Go comment budget before each commit. You can also [use the checker and Go API in an existing module](framework/docs/content/building-with-agents.md#using-primitives-in-another-go-module).
+
 Pick a different starting point with `--template`:
 
 - `gofastr init myapp` (`--template=fullstack`, default) — the full starter above: layout, progressive hydration, island, SQLite (or `--db=postgres`), sample entity, auth, and MCP.
@@ -297,7 +299,7 @@ func main() {
 | `core-ui/` | Server-driven UI kernel: HTML builders, layouts (`NewLayout`, `RouteArea`), owned styles (`ownstyle`), islands, widgets, signals, and the vanilla JS runtime. |
 | `framework/` | Full-stack layer (`App`, UI host, styled component kit, headless primitives, CRUD/hooks/migrations, access control, contracts). |
 | `battery/` | Opt-in infrastructure: experimental AI, auth, admin, cache, email, log, mdns, notify, print, queue, relay, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/rtc/service/telemetry packages. |
-| `cmd/gofastr` | CLI for scaffolding (`init`, `new`, `generate`), dev server (`dev`), verification (`verify`), migrations, SDK/CLI generation, releases, CLI plugins (`plugin`), and offline docs (`docs`). |
+| `cmd/gofastr` | CLI for scaffolding (`init`, `new`, `generate`), project rules and hooks (`primitives`), dev server (`dev`), verification (`verify`), migrations, SDK/CLI generation, releases, CLI plugins (`plugin`), and offline docs (`docs`). |
 | `examples/` | Reference apps: [`meridian`](examples/meridian) (SaaS app) and [`site`](examples/site) (docs site and component gallery). |
 
 ## Live examples

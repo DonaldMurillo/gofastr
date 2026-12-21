@@ -1,8 +1,6 @@
 package primitives
 
 import (
-	"bufio"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -14,7 +12,7 @@ import (
 
 var sentenceBreak = regexp.MustCompile(`[.!?]\s+\S`)
 
-//gofastr:test-reads primitives/ *.go *.md
+//gofastr:test-reads **
 func TestRepoRegistryIsClean(t *testing.T) {
 	c, findings, err := Load("../..")
 	if err != nil {
@@ -56,10 +54,7 @@ func TestAgentsMDStaysShort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Count(string(guide), "\n")
-	if len(guide) > 0 && guide[len(guide)-1] != '\n' {
-		lines++
-	}
+	lines := guideLineCount(guide)
 	if lines > agentsMDMaxLines {
 		t.Errorf("AGENTS.md is %d lines, over the %d-line limit (guide/stays-short): move the new rule into the primitive it governs, or into docs/contributing.md when no primitive can own it", lines, agentsMDMaxLines)
 	}
@@ -74,23 +69,6 @@ func TestClaudeMDOnlyImportsAgentsMD(t *testing.T) {
 	if strings.TrimSpace(string(got)) != "@AGENTS.md" {
 		t.Errorf("CLAUDE.md holds %q, want only the line @AGENTS.md (guide/claude-md-only-imports): put the text in AGENTS.md, which every agent reads", got)
 	}
-}
-
-// ruleRef is the primitive/invariant pair that ends a numbered rule,
-// whatever separates the rule from it. Paths earlier in the rule, such
-// as `framework/ui`, are not references.
-var ruleRef = regexp.MustCompile("(?m)^\\d+\\. .*?((?:`[a-z0-9.-]+/[a-z0-9-]+`(?:, )?)+)\\.?$")
-
-var oneRef = regexp.MustCompile("`([a-z0-9.-]+)/([a-z0-9-]+)`")
-
-func ruleRefs(guide string) [][2]string {
-	var refs [][2]string
-	for _, m := range ruleRef.FindAllStringSubmatch(guide, -1) {
-		for _, r := range oneRef.FindAllStringSubmatch(m[1], -1) {
-			refs = append(refs, [2]string{r[1], r[2]})
-		}
-	}
-	return refs
 }
 
 func TestRuleRefsIgnoreTheSeparator(t *testing.T) {
@@ -141,38 +119,14 @@ func TestCoveredPackagesHaveNoUnownedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	root := filepath.Join("..", "..")
 	for _, tree := range sweptTrees {
-		checked := 0
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			name := d.Name()
-			if d.IsDir() {
-				if name == "testdata" || name == "node_modules" || (path != filepath.Join(root, tree) && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_"))) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-				return nil
-			}
-			rel, err := filepath.Rel(root, path)
-			if err != nil {
-				return err
-			}
-			checked++
-			if rel = filepath.ToSlash(rel); len(c.Chain(rel)) == 0 {
+		err := walkGoSources(c.fsys, tree, skipSourceDir, func(rel string) {
+			if len(c.Chain(rel)) == 0 {
 				t.Errorf("%s has no owner: add it to the code list of the primitive whose job it does, or add a primitive", rel)
 			}
-			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
-		}
-		if checked == 0 {
-			t.Errorf("%s holds no Go file: the check would pass on an empty tree", tree)
 		}
 	}
 }
@@ -187,13 +141,10 @@ func TestEveryPrimitiveHasANorthStar(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if len(c.NorthStars) == 0 {
-		t.Fatal("the repo registry holds no north star under primitives/northstars/")
-	}
-	for _, p := range c.Primitives {
-		if len(c.NorthStarsOf(p.ID)) == 0 {
-			t.Errorf("%s is covered by no north star under %s: add it (or its top-level ancestor) to a north star's covers list", p.ID, NorthStarsDir)
-		}
+	l := c.newLinter()
+	l.requireCoverage()
+	for _, finding := range l.out {
+		t.Error(finding)
 	}
 }
 
@@ -209,12 +160,10 @@ func TestNoTwinWaitsToBeMerged(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	for _, p := range c.Primitives {
-		for _, twin := range p.Twins {
-			if !twin.Apart() {
-				t.Errorf("%s: twins entry %q waits to be merged: make its sites one implementation that every site calls, or, only where the code cannot be shared, mark it status: apart with a why and parity tests", p.ID, twin.Job)
-			}
-		}
+	l := c.newLinter()
+	l.requireResolvedTwins()
+	for _, finding := range l.out {
+		t.Error(finding)
 	}
 }
 
@@ -288,11 +237,6 @@ type commentCeiling struct {
 	testBps int
 }
 
-var (
-	genGoHeader = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$|^//gofastr:generated`)
-	goDirective = regexp.MustCompile(`^//(go:|gofastr:|nolint|line |export )|// ?\+build`)
-)
-
 //gofastr:test-reads *.go
 func TestCommentRatioStaysUnderCeiling(t *testing.T) {
 	root := filepath.Join("..", "..")
@@ -308,9 +252,12 @@ func TestCommentRatioStaysUnderCeiling(t *testing.T) {
 		{dir: "examples", codeBps: 950, testBps: 1322},
 	}
 	for _, c := range ceilings {
-		codeC, codeT, testC, testT := countGoComments(t, filepath.Join(root, c.dir))
-		checkCommentBps(t, c.dir, "code", codeC, codeT, c.codeBps)
-		checkCommentBps(t, c.dir, "tests", testC, testT, c.testBps)
+		lines, err := countGoLines(os.DirFS(filepath.Join(root, c.dir)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkCommentBps(t, c.dir, "code", lines.codeComments, lines.codeLines, c.codeBps)
+		checkCommentBps(t, c.dir, "tests", lines.testComments, lines.testLines, c.testBps)
 	}
 }
 
@@ -324,75 +271,6 @@ func checkCommentBps(t *testing.T, dir, kind string, comments, total, maxBps int
 		t.Errorf("%s (%s): comment ratio %.2f%% (%d/%d) exceeds ceiling %.2f%% — move rules into primitives/ instead of adding code comments",
 			dir, kind, float64(gotBps)/100, comments, total, float64(maxBps)/100)
 	}
-}
-
-func countGoComments(t *testing.T, dir string) (codeC, codeT, testC, testT int) {
-	t.Helper()
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if skipCommentDir(d.Name(), path != dir) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(d.Name(), ".go") {
-			return nil
-		}
-		c, n, gen := scanGoFileComments(t, path)
-		if gen {
-			return nil
-		}
-		if strings.HasSuffix(d.Name(), "_test.go") {
-			testC += c
-			testT += n
-		} else {
-			codeC += c
-			codeT += n
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return codeC, codeT, testC, testT
-}
-
-func skipCommentDir(name string, nested bool) bool {
-	if name == "testdata" || name == "vendor" || name == "node_modules" {
-		return true
-	}
-	return nested && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "dist")
-}
-
-func scanGoFileComments(t *testing.T, path string) (comments, total int, generated bool) {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimLeft(sc.Text(), " \t")
-		if line == "" {
-			continue
-		}
-		if genGoHeader.MatchString(line) {
-			return 0, 0, true
-		}
-		total++
-		if strings.HasPrefix(line, "//") && !goDirective.MatchString(line) {
-			comments++
-		}
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatalf("%s: %v", path, err)
-	}
-	return comments, total, false
 }
 
 const (
@@ -414,48 +292,16 @@ func TestNonWebsiteDocsStayUnderCeiling(t *testing.T) {
 
 func countNonWebsiteMarkdown(t *testing.T, root string) (total, docsCount int) {
 	t.Helper()
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if skipDocDir(rel, d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(d.Name(), ".md") {
-			return nil
-		}
-		total++
-		if strings.HasPrefix(rel, "docs/") {
-			docsCount++
-		}
-		return nil
-	})
+	files, err := markdownFiles(os.DirFS(root), "evals", "framework/docs/content", "examples/site")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return total, docsCount
-}
-
-func skipDocDir(rel, name string) bool {
-	if rel == "." {
-		return false
+	for _, name := range files {
+		if strings.HasPrefix(name, "docs/") {
+			docsCount++
+		}
 	}
-	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
-		return true
-	}
-	switch name {
-	case "testdata", "vendor", "node_modules", "dist":
-		return true
-	}
-	return rel == "evals" || rel == "framework/docs/content" || rel == "examples/site"
+	return len(files), docsCount
 }
 
 //gofastr:test-reads primitives/

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -12,7 +13,10 @@ import (
 
 func TestGitPathsStayLiteral(t *testing.T) {
 	root := newRepo(t)
-	paths := []string{"b/testdata/café.golden", "b/testdata/quote\".txt", "b/testdata/back\\slash.txt", "b/testdata/line\nbreak.txt", "b/testdata/ padded "}
+	paths := []string{"b/testdata/café.golden", "b/testdata/ padded name.txt", "b/testdata/[literal].txt"}
+	if runtime.GOOS != "windows" {
+		paths = append(paths, "b/testdata/quote\".txt", "b/testdata/back\\slash.txt", "b/testdata/line\nbreak.txt", "b/testdata/ padded ")
+	}
 	for _, path := range paths {
 		if err := os.WriteFile(filepath.Join(root, path), []byte("before"), 0o600); err != nil {
 			t.Fatal(err)

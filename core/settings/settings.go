@@ -21,13 +21,14 @@ const maxSettingsBytes = 4 << 20 // 4 MiB cap on gofastr.settings.yml
 const FileName = "gofastr.settings.yml"
 
 var sections = map[string]bool{
-	"version":   true,
-	"codegen":   true,
-	"contracts": true,
-	"endpoints": true,
-	"isolation": true,
-	"plugins":   true,
-	"unmounted": true,
+	"version":    true,
+	"codegen":    true,
+	"contracts":  true,
+	"endpoints":  true,
+	"isolation":  true,
+	"plugins":    true,
+	"primitives": true,
+	"unmounted":  true,
 }
 
 // IsSection reports whether name is a section other than version.
