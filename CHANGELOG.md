@@ -28,9 +28,9 @@ few lines, and link the PR or the docs page for the rest.
 ### Changed
 
 - **Sign in with ChatGPT is tested on macOS.** The ticket desk example
-  (`examples/ai-desktop`) passed its smoke test with a real ChatGPT plan
-  on macOS arm64. Its [README](examples/ai-desktop/README.md) lists what
-  passed. Windows and Linux are still untested with a real account. After
+  (`examples/ai-desktop`) ran its smoke test with a real ChatGPT plan on
+  macOS arm64. Its [README](examples/ai-desktop/README.md) lists what passed
+  and what is still unchecked. Windows and Linux are still untested with a real account. After
   it connects, the example now says it is connected instead of asking for
   a model it has already picked.
 

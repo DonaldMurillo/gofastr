@@ -586,6 +586,22 @@ func TestTheSameChangeOverAnotherBaseIsAnotherTree(t *testing.T) {
 	}
 }
 
+func TestRelPathKeepsUnresolvableRoot(t *testing.T) {
+	dir := t.TempDir()
+	loop := filepath.Join(dir, "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Skip(err)
+	}
+	root := filepath.Join(loop, "repo")
+	if _, err := primitives.CallerPath(root); err == nil {
+		t.Fatal("a root under a symlink loop resolved")
+	}
+	arg := filepath.Join(dir, "a.go")
+	if got := relPath(root, arg); got != filepath.ToSlash(arg) {
+		t.Errorf("relPath with an unresolvable root = %q, want the argument %q", got, arg)
+	}
+}
+
 func TestRelPathComparesPathSegments(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "repo")
 	outside := filepath.Join(filepath.Dir(root), "elsewhere", "a.go")

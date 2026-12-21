@@ -13,7 +13,7 @@ Check eligibility before enabling it. The `-api-model MODEL` flag adds a
 separately billed API choice when TICKET_DESK_API_KEY is set. Disconnect
 before changing providers. Neither choice is a fallback. The application
 identity comes from Desktop. Native use permissions and the local owner check
-protect inference. Owner-only cancel and disconnect remain available after denial. The WebView supplies selected ticket IDs and a model choice, never
+protect inference. Owner-only cancel and disconnect remain available after a denied Desktop permission. The WebView supplies selected ticket IDs and a model choice, never
 instructions or a destination. Progress goes to the main window, and only
 the completed bridge call supplies the final answer.
 
@@ -127,20 +127,24 @@ dist/ticketdesk -chatgpt
    usage** in the system browser.
 5. Quit and rerun `dist/ticketdesk -chatgpt` in the same terminal.
    Check the saved ticket, choose the plan and connect again. The protected
-   slot should be reused. Disconnect. Verify local tickets remain available
-   and a new connection requires authorization. Deny consent once to
-   check failure handling. No API provider should appear.
-6. End with **Disconnect**. If revocation cannot be confirmed, review
-   authorization in your ChatGPT account. Keep the test profile available
-   until resolved. The local Keychain item is under dev.gofastr.ai.
-   Never attach profile files, tokens or browser history to reports.
+   slot should be reused without the browser. Select **Disconnect**. The
+   status should read "Disconnected". "Disconnected locally" means remote
+   revocation could not be confirmed, so review authorization in your
+   ChatGPT account. Verify local tickets remain available.
+6. Select **Connect** again. The system browser should open, because a new
+   connection requires authorization. Deny consent there. The app should
+   stop with a status asking you to reconnect and stay disconnected, with
+   **Disconnect** unavailable because nothing is linked. No API provider
+   should appear. Keep the test profile until any revocation question is
+   resolved. The local Keychain item is under dev.gofastr.ai. Never attach
+   profile files, tokens or browser history to reports.
 
 ## Compatibility and rollout
 
 | Target | Evidence | Remaining manual checks |
 | --- | --- | --- |
 | Linux amd64 and arm64 | Both cross-built, amd64 Go tests, race checks and Chromium against desktoptest | WebKitGTK, unlocked Secret Service and secret-tool, live consent |
-| macOS arm64 | Every step of the smoke test above passed with a real ChatGPT plan on macOS 27.2 on 2026-12-21: browser consent, model list, summary, cancel, draft, reviewed create, Keychain reuse after a restart and disconnect with revocation | Recheck after a SIWC protocol or macOS change |
+| macOS arm64 | With a real ChatGPT plan on macOS 27.2 on 2026-12-21: browser consent, model list, summary, cancel, draft, reviewed create, Keychain reuse after a restart, and disconnect with revocation confirmed | Denied consent (step 6) and **Manage ChatGPT usage**; recheck after a SIWC protocol or macOS change |
 | macOS amd64 | Cross-build only | WKWebView, Keychain, system browser and real plan |
 | Windows amd64 | Cross-build only | WebView2, user DPAPI and system browser |
 
