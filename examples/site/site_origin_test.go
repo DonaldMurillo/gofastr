@@ -14,7 +14,7 @@ import (
 //
 //gofastr:test-reads /gofastr.settings.yml
 
-// The site declares one public origin (siteOrigin) that drives og:url, the
+// The site declares one public origin (siteOrigin) that drives og:image, the
 // sitemap, robots.txt's Sitemap line, the per-page canonicals, and every
 // agent-ready discovery URL. Nothing in the page-level test suite could catch
 // that origin pointing somewhere the site is not served from: each page was

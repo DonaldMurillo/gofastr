@@ -57,10 +57,12 @@ func TestE2E_HeadInjection_AllGlobalTagsPresent(t *testing.T) {
 		label string
 		attrs map[string]string
 	}{
-		// WithOpenGraph (3 fields set)
+		// WithOpenGraph (3 fields set) and WithTwitterCard
 		{"og:title", map[string]string{"property": "og:title", "content": "GoFastr"}},
-		{"og:url", map[string]string{"property": "og:url", "content": siteOrigin}},
+		{"og:image", map[string]string{"property": "og:image", "content": siteOrigin + shareImagePath}},
 		{"og:type", map[string]string{"property": "og:type", "content": "website"}},
+		{"og:description", map[string]string{"property": "og:description"}},
+		{"twitter:card", map[string]string{"name": "twitter:card", "content": "summary_large_image"}},
 		// WithDescription
 		{"description", map[string]string{"name": "description"}},
 	}
