@@ -52,6 +52,11 @@ few lines, and link the PR or the docs page for the rest.
   'allow-duplicates'`, and that response varies on User-Agent. Browsers
   keep the named list. See
   [Security](framework/docs/content/security.md#trusted-types).
+- **The section menu sheet's title bar holds still.** A `BottomSheet`
+  slot root marked `.cui-slot-scroll` becomes the sheet's scroller.
+  `SectionMenuDrawer` uses it, so its title, close button and filter no
+  longer slide up to the sheet's edge as the list scrolls. See
+  [Widgets](framework/docs/content/widgets.md).
 - A command palette closed and opened again by a click opened with its
   list hidden. Pressing the palette's shortcut while it was open also
   hid the list.
