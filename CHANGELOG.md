@@ -83,6 +83,11 @@ few lines, and link the PR or the docs page for the rest.
   so the app hung in boot and never answered. A queue whose `StartBlocks()`
   returns true now starts on its own goroutine, and shutdown waits for it.
   See [Queues](framework/docs/content/queue.md).
+- **`gofastr verify` reports route reads in a layout's static chrome.** The
+  `layoutfunc` analyzer only ever fired in this repository, not in apps.
+  An app with such a read now fails verify: read the state inside
+  `l.RouteArea`, or bind a `route.*` signal. See
+  [Layouts](framework/docs/content/layouts.md).
 - **An idle `/{table}/_events` stream sends a heartbeat comment** each time
   the caller's access is checked again, so proxies no longer drop a quiet
   connection.

@@ -1,9 +1,6 @@
 // Package app is the analysistest stand-in for
 // github.com/DonaldMurillo/gofastr/core-ui/app, reduced to the
-// symbols the layoutfunc lint keys on. The fixture run sets the
-// analyzer's -module flag to example.app, so this package's import
-// path (example.app/core-ui/app) is the one the analyzer treats as
-// the real app package.
+// symbols the layoutfunc lint keys on.
 package app
 
 import (
