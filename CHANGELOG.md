@@ -49,7 +49,7 @@ few lines, and link the PR or the docs page for the rest.
   is about 3 MB smaller and boots about a fifth faster. An app started
   with `GOFASTR_DEV=1 go run .` has no `contracts_verify` or
   `contracts_fix` until you add `-tags gofastr_dev`. See
-  [contracts](framework/docs/content/contracts.md#dev-loop--mcp-integration).
+  [contracts](framework/docs/content/contracts.md#dev-loop-mcp-integration).
 
 - **Pages cost less CPU.** The host settles ids in the render buffer
   instead of in page-sized strings, and skips the template and social-tag
