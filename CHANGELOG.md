@@ -72,6 +72,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr verify` reads `CRUD: &noCRUD`.** The spelling the docs teach
+  was read as CRUD on, so an entity with no routes got `GOFASTR1901` and
+  `GOFASTR1703` findings, and `MCP: true` beside it got no `GOFASTR1701`.
+  A variable that only ever holds one literal value now counts. If you
+  waived one of those findings, `GOFASTR0002` asks you to delete the
+  waiver. When the setting cannot be read, `GOFASTR1901` still reports and
+  says so, and `GOFASTR1703` no longer does. See
+  [Contracts](framework/docs/content/contracts.md#capabilities--cli-flags).
+
 - **iMessage shows link cards.** Apple's preview creates its own
   Trusted Types policy, which the default CSP's named list refused, so
   it showed no card. A request whose User-Agent names

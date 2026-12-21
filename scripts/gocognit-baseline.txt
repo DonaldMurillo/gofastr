@@ -1578,11 +1578,9 @@
 18 framework/contracts/analyzers/dialectdrift.go whereClauseAt
 31 framework/contracts/analyzers/discovery_test.go TestRunReportsUnreadableSources
 84 framework/contracts/analyzers/entities.go collectAuthWiring
-24 framework/contracts/analyzers/entities.go collectEntities
 25 framework/contracts/analyzers/entities.go collectHooks
 24 framework/contracts/analyzers/entities.go collectRoles
 18 framework/contracts/analyzers/entities.go readFieldNames
-20 framework/contracts/analyzers/entities.go runEntities
 26 framework/contracts/analyzers/erasecover.go (*ecPkg).indexGenDecl
 48 framework/contracts/analyzers/erasecover.go (*ecPkg).rangeElemField
 18 framework/contracts/analyzers/erasecover.go (*ecPkg).resolve
