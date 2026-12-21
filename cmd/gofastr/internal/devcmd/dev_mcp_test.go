@@ -27,6 +27,11 @@ func init() {
 	bridgePoll, bridgeWait, bridgeStart = 5*time.Millisecond, 2*time.Second, 200*time.Millisecond
 }
 
+// bridgeOwn are the tools the bridge has with or without an app.
+var bridgeOwn = []string{
+	"browser_act", "browser_audit", "browser_eval", "browser_open", "browser_page", "browser_screenshot", "dev_output", "dev_restart", "dev_status",
+}
+
 // bridgeClient speaks the stdio protocol to a bridge.
 type bridgeClient struct {
 	t       *testing.T
@@ -176,7 +181,7 @@ func appAddr(app *httptest.Server) string { return strings.TrimPrefix(app.URL, "
 
 func TestBridgeAnswersWithoutADevServer(t *testing.T) {
 	c := startBridge(t, t.TempDir())
-	if got := c.tools(); !slices.Equal(got, []string{"dev_output", "dev_status"}) {
+	if got := c.tools(); !slices.Equal(got, bridgeOwn) {
 		t.Fatalf("tools = %v", got)
 	}
 	if got, isErr := c.call("dev_status", nil); isErr || !strings.Contains(got, "Start `gofastr dev`") {
@@ -186,7 +191,7 @@ func TestBridgeAnswersWithoutADevServer(t *testing.T) {
 
 func TestBridgeServesTheAppsTools(t *testing.T) {
 	var calls atomic.Int32
-	app := fakeApp(t, &calls, "app_routes", "dev_status")
+	app := fakeApp(t, &calls, "app_routes", "dev_status", "browser_eval", devstate.SessionTool)
 	project := t.TempDir()
 	c := startBridge(t, project)
 	record := newRecord(t, project, appAddr(app))
@@ -199,7 +204,7 @@ func TestBridgeServesTheAppsTools(t *testing.T) {
 	}
 	c.initialized()
 	c.awaitToolsChanged()
-	if got := c.tools(); !slices.Equal(got, []string{"app_routes", "dev_output", "dev_status"}) {
+	if got := c.tools(); !slices.Equal(got, append([]string{"app_routes"}, bridgeOwn...)) {
 		t.Fatalf("tools = %v", got)
 	}
 	msg := c.ask("tools/call", map[string]any{"name": "app_routes", "arguments": map[string]any{"q": "x"}})
@@ -209,6 +214,78 @@ func TestBridgeServesTheAppsTools(t *testing.T) {
 	}
 	if got, _ := c.call("dev_status", nil); !strings.Contains(got, `"running"`) || calls.Load() != 1 {
 		t.Errorf("dev_status must come from the record, not the app: %s", got)
+	}
+}
+
+func TestBridgeSendsTheKeyOfTheLoopThatRuns(t *testing.T) {
+	project := t.TempDir()
+	keys := make(chan string, 100)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys <- r.Header.Get(devstate.KeyHeader)
+		io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	}))
+	defer app.Close()
+	b, err := newDevBridge(devstate.Dir(project), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		record := newRecord(t, project, appAddr(app))
+		if err := b.ask(t.Context(), appAddr(app), "tools/list", nil, &struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := <-keys, devstate.Key(record.Dir()); got != want || got == "" {
+			t.Errorf("sent the key %q, the loop's is %q", got, want)
+		}
+		record.Close()
+	}
+}
+
+func TestBridgeRestartAsksTheLoop(t *testing.T) {
+	project := t.TempDir()
+	c := startBridge(t, project)
+	if got, _ := c.call("dev_restart", nil); !strings.Contains(got, "Start `gofastr dev`") {
+		t.Errorf("dev_restart with no loop = %s", got)
+	}
+	record := newRecord(t, project, "127.0.0.1:1")
+	record.Phase(devstate.BuildFailed, "old error")
+	h := newTestHold(t)
+	h.record = record
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	asked := h.restarts(ctx)
+	go func() {
+		<-asked
+		record.Phase(devstate.Building, "")
+		record.Phase(devstate.BuildFailed, "new error")
+	}()
+	if got, _ := c.call("dev_restart", nil); !strings.Contains(got, "new error") {
+		t.Errorf("dev_restart = %s", got)
+	}
+	if (*devHold)(nil).restarts(ctx) != nil {
+		t.Error("a loop with no hold restarts")
+	}
+}
+
+func TestBrowserOpensOnlyThisApp(t *testing.T) {
+	var calls atomic.Int32
+	app := fakeApp(t, &calls, "app_routes")
+	project := t.TempDir()
+	c := startBridge(t, project)
+	if got, isErr := c.call("browser_open", map[string]any{"path": "/"}); !isErr || !strings.Contains(got, "did not run") {
+		t.Errorf("browser_open with no app = %s", got)
+	}
+	if got, isErr := c.call("browser_screenshot", nil); !isErr || !strings.Contains(got, "browser_open first") {
+		t.Errorf("browser_screenshot with no page = %s", got)
+	}
+	newRecord(t, project, appAddr(app)).Started(1)
+	for _, path := range []string{"http://example.com/", "//example.com/", `/\example.com/`, "file:///etc/passwd", ""} {
+		if got, isErr := c.call("browser_open", map[string]any{"path": path}); !isErr || !strings.Contains(got, "only this app") {
+			t.Errorf("SECURITY: [ssrf] browser_open %q = %s", path, got)
+		}
+	}
+	if got, isErr := c.call("browser_open", map[string]any{"path": "/", "as": "a@b.c"}); !isErr || !strings.Contains(got, "battery/auth") {
+		t.Errorf("browser_open as a user of an app without accounts = %s", got)
 	}
 }
 

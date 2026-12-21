@@ -28,12 +28,34 @@ Press **Alt+Shift+L** on any dev page to toggle an overlay outlining `data-cui-l
 
 ## Dev loop + agents
 
-`gofastr dev` lets a coding agent see what the terminal shows. This is on by default. Two MCP tools carry it:
+`gofastr dev` gives a coding agent the running app: its build, its pages in a real browser, its requests with their SQL, its database and its users. This is on by default, through MCP.
+
+**Always there,** even while the app is down:
 
 | Tool | Answers |
 | --- | --- |
 | `dev_status` | The phase (`building`, `build-failed`, `starting`, `running`, `exited` or `stopped`), the build number and the URL. After a failed build it has the compiler error. After a crash it has the app's last output. |
 | `dev_output` | The last lines of the build and the app, with request panics and their stacks. Covers the current build. Arguments: `lines` (default 100, at most 1000), `contains`, `all_builds`. |
+| `dev_restart` | Rebuilds and restarts the app, waits, and answers as `dev_status` does. A save already does this. |
+| `browser_open` | Opens a page in a headless browser. Returns the status, console output, failed requests, sideways overflow, and an outline of the page with a reference on every element. `as` signs in as a user. `phone`, `width`, `height` and `scheme` set the window. |
+| `browser_act` | Clicks, fills, presses keys, selects, hovers and scrolls, in one list of steps, and returns the page after them. |
+| `browser_screenshot` | A PNG of the window, one element, or the full page. |
+| `browser_page` | The open page's outline or HTML, every console line, or every request. |
+| `browser_eval` | Runs JavaScript in the page. |
+| `browser_audit` | Runs axe on the page in light and dark mode. |
+
+**While the app runs:**
+
+| Tool | Answers |
+| --- | --- |
+| `dev_request` | Sends one request through the app and returns the response, the route, the SQL grouped with a count (a count of 50 is an N+1), the panic with its stack, and what the app printed. `as` sends it as a user. |
+| `dev_requests` | The newest 200 requests, the browser's and yours included, or one in full by `id`. |
+| `app_find_route` | The route or page that answers a URL, with its handler and source file. |
+| `app_pages` | Every page, with the Go type and file that render it. |
+| `app_entities` | Every entity, or one in full: fields, scope, access and relations. |
+| `dev_db_schema`, `dev_db_query` | The tables as they are, and the rows of one read-only statement. |
+| `dev_users`, `dev_user_create` | The accounts, and a new one with any roles. They need `battery/auth`. |
+| `dev_cron` | The cron jobs, or one run now. |
 
 New apps are set up for Claude Code. `gofastr init` writes this `.mcp.json` (every template except barebones):
 
@@ -50,13 +72,17 @@ New apps are set up for Claude Code. `gofastr init` writes this `.mcp.json` (eve
 
 **To use it in an app you already have,** add that file, or add the `gofastr-dev` entry to the one you have. Claude Code asks once before it starts a project's MCP server. For another client, register the command `gofastr dev mcp` as a stdio server, with `--dir <path>` when the client does not start in the project.
 
-The client runs `gofastr dev mcp`; you never type it. It stays connected while the app builds, fails, crashes and restarts, and works before you start `gofastr dev`. While the app is up it also offers the app's own MCP tools. A call made during a build waits up to 30 seconds for the app. If the app is down, the call returns the reason. After a save, `dev_status` with `after_build` set to the last build number waits for the rebuild. The app's tools need an app on a loopback address.
+The client runs `gofastr dev mcp`; you never type it. It stays connected while the app builds, fails, crashes and restarts, and works before you start `gofastr dev`. While the app is up it also offers the app's own MCP tools. The browser tools need Chrome, Chromium or Edge on the machine, or `GOFASTR_BROWSER_PATH`. A call made during a build waits up to 30 seconds for the app. If the app is down, the call returns the reason. After a save, `dev_status` with `after_build` set to the last build number waits for the rebuild. The app's tools need an app on a loopback address.
 
 **To turn it off,** run `gofastr dev --no-mcp`, or set `GOFASTR_DEV_MCP=0`. The app then starts with no dev tools and nothing is recorded. An app that calls `framework.WithMCP` keeps its own `/mcp`. Shared previews (`--share`) and an address on port 0 record nothing either.
 
-The record is in `.gofastr/dev/`: `state.json`, `output.log` and `output.old.log`, about 2 MiB at most. The files are readable by you only and Git ignores them. They hold whatever the app prints, so an app that prints a secret puts it there too. With the record on, the app's stdout and stderr are pipes. The [log battery](log.md) still prints its colored console, but a program that checks for a terminal itself will not find one.
+**SQL in `dev_request`** needs a database opened with `tracing.OpenDB`, as new apps do. In an app you already have, change `sql.Open` to `tracing.OpenDB` (`core/tracing`), with the same arguments.
 
-The app's `/mcp` serves `dev_status` and `dev_output` too, while the app is up. Under `gofastr dev`, GoFastr mounts `/mcp` automatically with introspection tools (`app_routes`, `app_readiness`, `app_config`), module toggles, all CRUD entity data tools, and—when `battery/log` is mounted—debug log tools (`log_recent`, `log_filter`, `log_metrics`, `log_set_level`). See [Agent-ready](agent-ready.md).
+**Who can call what.** `dev_request`, `dev_requests`, the `dev_db_` and `dev_user` tools and `dev_cron` read data or act as a user. The app answers them only to `gofastr dev mcp`, which sends a key that each `gofastr dev` writes to `.gofastr/dev/key`. Another client of `/mcp` does not see them. `dev_db_query` runs in a read-only transaction, and columns that look like passwords or tokens come back as `hidden`. The browser opens only this app. The agent never receives a session cookie, but it can act as any user of the dev database, except one with a second factor. `browser_eval` runs any script in the page.
+
+The record is in `.gofastr/dev/`: `key`, `state.json`, `output.log` and `output.old.log`, about 2 MiB at most. The files are readable by you only and Git ignores them. They hold whatever the app prints, so an app that prints a secret puts it there too. With the record on, the app's stdout and stderr are pipes. The [log battery](log.md) still prints its colored console, but a program that checks for a terminal itself will not find one.
+
+The app's `/mcp` serves `dev_status`, `dev_output`, `app_pages`, `app_entities` and `app_find_route` too, while the app is up. Under `gofastr dev`, GoFastr mounts `/mcp` automatically with introspection tools (`app_routes`, `app_readiness`, `app_config`), module toggles, all CRUD entity data tools, and—when `battery/log` is mounted—debug log tools (`log_recent`, `log_filter`, `log_metrics`, `log_set_level`). See [Agent-ready](agent-ready.md).
 
 ## Common mistakes
 

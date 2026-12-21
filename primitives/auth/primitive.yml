@@ -228,6 +228,11 @@ invariants:
       - test: battery/auth.TestAuthManager_UseDuplicatePanics
       - test: battery/auth.TestPluginMiddlewareFirstRegisteredOutermostAndStopReversed
       - test: battery/auth.TestMemoryStoresReachedByErasure
+  - id: dev-session-keeps-the-second-factor
+    rule: A dev tool's session is minted by MintSession for an existing user, and for a user with a second factor it is deleted and refused.
+    enforced_by:
+      - test: battery/auth.TestDevSessionDoesNotSkipASecondFactor
+      - test: battery/auth.TestDevSessionSignsInByEmailOrID
 decisions:
   - id: logout-clear-site-data-skips-cookies
     date: 2026-11-17

@@ -37,6 +37,21 @@ few lines, and link the PR or the docs page for the rest.
   on, the app's stdout and stderr are pipes, and recent output is kept in
   `.gofastr/dev/`, ignored by Git.
 
+- **A coding agent can use the app `gofastr dev` runs.** `gofastr dev mcp`
+  gives it a headless browser (`browser_open`, `browser_act`,
+  `browser_screenshot`, `browser_page`, `browser_eval`, `browser_audit`),
+  requests with their SQL, panic and output (`dev_request`, `dev_requests`),
+  the database read-only (`dev_db_schema`, `dev_db_query`), the app's
+  accounts to act as (`dev_users`, `dev_user_create`), cron jobs
+  (`dev_cron`), a restart (`dev_restart`), and the code behind a URL
+  (`app_find_route`, `app_pages`, `app_entities`). To see SQL in an app you
+  already have, open its database with `tracing.OpenDB`. See
+  [the tools and who can call them](framework/docs/content/dev-livereload.md#dev-loop--agents).
+
+- New in the packages under those tools: `tracing.WithStatements`,
+  `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
+  and `App.SetDevPeople`.
+
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with optional byte and idle
   limits. The new adaptive default caches recurring styles. Select

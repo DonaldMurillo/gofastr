@@ -33,3 +33,19 @@ invariants:
     enforced_by:
       - test: internal/devstate.TestLostOutputIsReported
       - test: internal/devstate.TestNilRecorderRecordsNothing
+  - id: each-loop-has-its-own-key
+    rule: Each recorder writes a new random key to a 0600 file before the app starts, and a record without one has no key.
+    enforced_by:
+      - test: internal/devstate.TestEachLoopHasItsOwnPrivateKey
+  - id: a-restart-request-is-used-once
+    rule: A restart asked of the loop reaches it once, and one asked of an earlier loop is dropped.
+    enforced_by:
+      - test: internal/devstate.TestRestartRequestReachesTheLoopOnce
+  - id: since-returns-what-came-after
+    rule: Since returns only what was printed after its mark, as plain text.
+    enforced_by:
+      - test: internal/devstate.TestSinceReturnsOnlyWhatCameAfterTheMark
+  - id: answers-explain-themselves
+    rule: A dev tool answers an error as isError with the error's text, and sends a long text as a block of its own, unquoted.
+    enforced_by:
+      - test: internal/devstate.TestAnswerSendsLongTextUnquoted

@@ -1,0 +1,415 @@
+package framework
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/mcp"
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/core/tracing"
+	"github.com/DonaldMurillo/gofastr/framework/cron"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/devstate"
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
+)
+
+// devApp is an app as gofastr dev runs it, with a record, a traced database and set applied before its plugins start.
+func devApp(t *testing.T, set func(*App)) *App {
+	t.Helper()
+	record, err := devstate.NewRecorder(t.TempDir(), "127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(record.Close)
+	t.Setenv("GOFASTR_ENV", "development")
+	t.Setenv("GOFASTR_DEV", "1")
+	t.Setenv("GOFASTR_DEV_MCP", "")
+	t.Setenv("GOFASTR_DEV_MCP_EXPOSE", "")
+	t.Setenv(devstate.DirEnv, record.Dir())
+	db, err := tracing.OpenDB("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, api_token TEXT); INSERT INTO notes VALUES (1, 'one', 'tok-1'), (2, 'two', 'tok-2')`); err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(WithDB(db))
+	if set != nil {
+		set(a)
+	}
+	if err := a.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// askMCP posts one request to the app's /mcp, with key unless it is empty.
+func askMCP(t *testing.T, a *App, key, method string, params any, result any) *mcp.RPCError {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "http://localhost:8080/mcp", bytes.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	if key != "" {
+		r.Header.Set(devstate.KeyHeader, key)
+	}
+	w := httptest.NewRecorder()
+	a.MCP.ServeHTTP(w, r)
+	var answer struct {
+		Result json.RawMessage
+		Error  *mcp.RPCError
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
+		t.Fatalf("%d %s: %v", w.Code, w.Body, err)
+	}
+	if answer.Error == nil {
+		if err := json.Unmarshal(answer.Result, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return answer.Error
+}
+
+type devAnswer struct {
+	Content []struct{ Text string }
+	IsError bool
+}
+
+// text is every block of the answer but the first.
+func (d devAnswer) text() string {
+	var out []string
+	for _, c := range d.Content[1:] {
+		out = append(out, c.Text)
+	}
+	return strings.Join(out, "\n")
+}
+
+func callDev(t *testing.T, a *App, tool string, args map[string]any, facts any) devAnswer {
+	t.Helper()
+	if args == nil {
+		args = map[string]any{}
+	}
+	var out devAnswer
+	if err := askMCP(t, a, a.devInspect.key, "tools/call", map[string]any{"name": tool, "arguments": args}, &out); err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	if facts != nil {
+		if out.IsError {
+			t.Fatalf("%s: %s", tool, out.Content[0].Text)
+		}
+		if err := json.Unmarshal([]byte(out.Content[0].Text), facts); err != nil {
+			t.Fatalf("%s: %q: %v", tool, out.Content[0].Text, err)
+		}
+	}
+	return out
+}
+
+func listDev(t *testing.T, a *App, key string) []string {
+	t.Helper()
+	var page struct{ Tools []struct{ Name string } }
+	if err := askMCP(t, a, key, "tools/list", map[string]any{}, &page); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range page.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+func TestDevInspectToolsNeedTheLoopsKey(t *testing.T) {
+	a := devApp(t, func(a *App) { a.SetDevPeople(fakePeople{}) })
+	keyed := []string{"dev_request", "dev_requests", "dev_db_schema", "dev_db_query", "dev_users", "dev_user_create", devstate.SessionTool}
+	if got := listDev(t, a, a.devInspect.key); !containsAll(got, keyed) {
+		t.Errorf("with the key: %v, want %v among them", got, keyed)
+	}
+	for _, key := range []string{"", "wrong", a.devInspect.key + "x"} {
+		open := listDev(t, a, key)
+		for _, name := range keyed {
+			if slices.Contains(open, name) {
+				t.Errorf("key %q lists %s", key, name)
+			}
+			var out devAnswer
+			err := askMCP(t, a, key, "tools/call", map[string]any{"name": name, "arguments": map[string]any{"path": "/", "sql": "SELECT 1", "as": "a", "email": "a"}}, &out)
+			if err == nil || !strings.Contains(err.Message, "not found") {
+				t.Errorf("key %q calls %s: %+v, %v", key, name, out, err)
+			}
+		}
+		if !containsAll(open, []string{"app_pages", "app_entities", "app_find_route"}) {
+			t.Errorf("key %q does not list the shape tools: %v", key, open)
+		}
+	}
+	a.guardDevMCPBind("0.0.0.0:8080", "tcp")
+	for _, name := range append(keyed, "app_pages") {
+		if a.MCP.HasTool(name) {
+			t.Errorf("%s stays on an exposed address", name)
+		}
+	}
+}
+
+func containsAll(have, want []string) bool {
+	return !slices.ContainsFunc(want, func(w string) bool { return !slices.Contains(have, w) })
+}
+
+func TestDevInspectorNeedsTheDevLoop(t *testing.T) {
+	record, err := devstate.NewRecorder(t.TempDir(), "127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer record.Close()
+	t.Setenv("GOFASTR_ENV", "development")
+	for _, tc := range []struct{ name, dev, optOut, dir string }{
+		{"not in dev", "", "", record.Dir()},
+		{"opted out", "1", "0", record.Dir()},
+		{"no record", "1", "", ""},
+		{"no key", "1", "", t.TempDir()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOFASTR_DEV", tc.dev)
+			t.Setenv("GOFASTR_DEV_MCP", tc.optOut)
+			t.Setenv(devstate.DirEnv, tc.dir)
+			a := NewApp()
+			a.SetDevPeople(fakePeople{})
+			if a.devInspect != nil {
+				t.Error("the app records its requests")
+			}
+		})
+	}
+}
+
+func explode() { panic("kaput") }
+
+func TestDevRequestExplainsTheResponse(t *testing.T) {
+	a := devApp(t, func(a *App) {
+		a.Router().Get("/n1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for i := range 3 {
+				var body string
+				if err := a.DB.QueryRowContext(r.Context(), "SELECT body FROM notes WHERE id = ?", i%2+1).Scan(&body); err != nil {
+					t.Error(err)
+				}
+			}
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "s3cret"})
+			_, _ = w.Write([]byte(r.Host + r.Header.Get("X-Test") + r.URL.Query().Get("q")))
+		}))
+		a.Router().Post("/echo", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = r.ParseForm()
+			_, _ = w.Write([]byte(r.Header.Get("Content-Type") + " " + r.PostForm.Get("a")))
+		}))
+		a.Router().Get("/panic", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { explode() }))
+	})
+	type facts struct {
+		Status    any
+		Route     string
+		SQL       []devStatement
+		SQLTotal  int `json:"sql_total"`
+		Headers   map[string]string
+		Panic     string
+		RequestID string `json:"request_id"`
+		Reached   map[string]any
+	}
+	var got facts
+	out := callDev(t, a, "dev_request", map[string]any{"path": "/n1?q=z&token=abc", "headers": map[string]any{"X-Test": "h"}}, &got)
+	if got.Status != 200.0 || got.Route != "GET /n1" || got.SQLTotal != 3 || len(got.SQL) != 1 || got.SQL[0].Count != 3 {
+		t.Errorf("facts = %+v", got)
+	}
+	if out.text() != "body:\nlocalhost:8080hz" {
+		t.Errorf("text = %q", out.text())
+	}
+	if c := got.Headers["Set-Cookie"]; !strings.HasPrefix(c, "sid=hidden") {
+		t.Errorf("cookie = %q", c)
+	}
+
+	var kept devRequest
+	callDev(t, a, "dev_requests", map[string]any{"id": got.RequestID}, &kept)
+	if kept.Path != "/n1?q=z&token=hidden" || len(kept.SQL) != 1 {
+		t.Errorf("kept = %+v", kept)
+	}
+
+	if out = callDev(t, a, "dev_request", map[string]any{"path": "/echo", "form": map[string]any{"a": "b"}}, nil); out.text() != "body:\napplication/x-www-form-urlencoded b" {
+		t.Errorf("form = %q", out.text())
+	}
+
+	got = facts{}
+	out = callDev(t, a, "dev_request", map[string]any{"path": "/panic"}, &got)
+	if got.Status != 500.0 || got.Panic != "kaput" || !strings.Contains(out.text(), "framework.explode") {
+		t.Errorf("panic = %+v\n%s", got, out.text())
+	}
+
+	got = facts{}
+	callDev(t, a, "dev_request", map[string]any{"path": "/echo", "method": "GET"}, &got)
+	if got.Status != 405.0 || got.Reached["matched"] != "nothing" {
+		t.Errorf("wrong method = %+v", got)
+	}
+
+	var list struct{ Requests []devRequest }
+	callDev(t, a, "dev_requests", map[string]any{"min_status": 500}, &list)
+	if len(list.Requests) != 1 || list.Requests[0].Path != "/panic" || list.Requests[0].Stack != "" {
+		t.Errorf("failures = %+v", list.Requests)
+	}
+	for _, args := range []map[string]any{{"path": "http://elsewhere/"}, {"path": "//elsewhere"}, {"path": "/", "json": 1, "body": "x"}, {"path": "/", "as": "someone"}} {
+		if out := callDev(t, a, "dev_request", args, nil); !out.IsError {
+			t.Errorf("%v was sent", args)
+		}
+	}
+}
+
+func TestDevRequestLogIsBounded(t *testing.T) {
+	var log devRequestLog
+	for i := range devKeptRequests + 5 {
+		log.add(devRequest{ID: string(rune('a' + i))})
+	}
+	if len(log.kept) != devKeptRequests || log.kept[0].ID != string(rune('a'+5)) {
+		t.Errorf("%d kept, oldest %q", len(log.kept), log.kept[0].ID)
+	}
+	var sql devSQL
+	for i := range devKeptStatements + 3 {
+		sql.add(tracing.Statement{Query: strings.Repeat("x", i+1)})
+	}
+	if list, total, unlisted := sql.read(); len(list) != devKeptStatements || total != devKeptStatements+3 || unlisted != 3 {
+		t.Errorf("%d listed, %d in all, %d not listed", len(list), total, unlisted)
+	}
+}
+
+func TestDevDBQueryOnlyReads(t *testing.T) {
+	a := devApp(t, nil)
+	var got struct {
+		Columns []string
+		Rows    [][]any
+		More    bool
+	}
+	callDev(t, a, "dev_db_query", map[string]any{"sql": "SELECT id, body, api_token FROM notes WHERE id > ? ORDER BY id", "args": []any{0}, "limit": 1}, &got)
+	if len(got.Rows) != 1 || got.Rows[0][1] != "one" || got.Rows[0][2] != "hidden" || !got.More {
+		t.Errorf("rows = %+v", got)
+	}
+	for _, sql := range []string{
+		"DELETE FROM notes", "WITH x AS (SELECT 1) DELETE FROM notes", "SELECT 1; DELETE FROM notes", "COMMIT", "PRAGMA writable_schema=1", "",
+	} {
+		if out := callDev(t, a, "dev_db_query", map[string]any{"sql": sql}, nil); !out.IsError {
+			t.Errorf("%q ran: %+v", sql, out)
+		}
+	}
+	var n int
+	if err := a.DB.QueryRow("SELECT COUNT(*) FROM notes").Scan(&n); err != nil || n != 2 {
+		t.Errorf("%d notes left, %v", n, err)
+	}
+	if _, err := a.DB.Exec("INSERT INTO notes VALUES (3, 'three', '')"); err != nil {
+		t.Errorf("the app cannot write after a read: %v", err)
+	}
+
+	var schema struct {
+		Dialect string
+		Tables  []devTable
+	}
+	callDev(t, a, "dev_db_schema", map[string]any{"table": "NOTES"}, &schema)
+	if len(schema.Tables) != 1 || !strings.Contains(schema.Tables[0].Definition, "api_token") {
+		t.Errorf("schema = %+v", schema)
+	}
+}
+
+func TestOneReadStatement(t *testing.T) {
+	for _, tc := range []struct {
+		sql                string
+		sqlite, onPostgres bool
+	}{
+		{"select 1", true, true},
+		{" -- why\n /* x */ (SELECT 1);  -- done\n", true, true},
+		{"SELECT ';', \"a;b\" FROM t", true, true},
+		{"SELECT 1; COMMIT", false, false},
+		{"SELECT '\\'; COMMIT; --'", false, false},
+		{"SELECT E'\\'; COMMIT; --'", false, true},
+		{"SELECT '\\'; COMMIT", false, false},
+		{"SELECT $$;$$", false, true},
+		{"SELECT $a$ $$ $a$; COMMIT", false, false},
+		{"SELECT 1 /* /* */ ; COMMIT --*/", false, true},
+		{"SELECT `a;b`", true, false},
+		{"SELECT [a;b]", true, false},
+		{"UPDATE t SET a = 1", false, false},
+		{"'x'; SELECT 1", false, false},
+		{"", false, false},
+	} {
+		if err := oneReadStatement(tc.sql, false); (err == nil) != tc.sqlite {
+			t.Errorf("sqlite %q: %v", tc.sql, err)
+		}
+		if err := oneReadStatement(tc.sql, true); (err == nil) != tc.onPostgres {
+			t.Errorf("postgres %q: %v", tc.sql, err)
+		}
+	}
+}
+
+func TestShapeToolsDescribeTheApp(t *testing.T) {
+	a := devApp(t, func(a *App) {
+		a.Entity("posts", entity.EntityConfig{
+			Fields:   []schema.Field{{Name: "title", Type: schema.String, Required: true}},
+			Scope:    &entity.ScopeConfig{OwnerField: "user_id"},
+			Exposure: &entity.ExposureConfig{Public: true},
+		})
+		a.Router().Get("/found/{id}", http.HandlerFunc(foundHandler))
+	})
+	var list struct{ Entities []map[string]any }
+	callDev(t, a, "app_entities", nil, &list)
+	if len(list.Entities) != 1 || list.Entities[0]["name"] != "posts" {
+		t.Errorf("entities = %+v", list)
+	}
+	var one struct {
+		Fields []map[string]any
+		Scope  map[string]any
+	}
+	callDev(t, a, "app_entities", map[string]any{"name": "Posts"}, &one)
+	title := slices.IndexFunc(one.Fields, func(f map[string]any) bool { return f["name"] == "title" })
+	if title < 0 || one.Fields[title]["type"] != "string" || one.Fields[title]["required"] != true || one.Scope["OwnerField"] != "user_id" {
+		t.Errorf("posts = %+v", one)
+	}
+	var route map[string]string
+	callDev(t, a, "app_find_route", map[string]any{"path": "/found/4"}, &route)
+	if route["pattern"] != "/found/{id}" || !strings.HasSuffix(route["handler"], "foundHandler") || !strings.HasPrefix(route["source"], "mcp_dev_inspect_test.go:") {
+		t.Errorf("route = %v", route)
+	}
+}
+
+func foundHandler(http.ResponseWriter, *http.Request) {}
+
+func TestDevCronRunsAJobNow(t *testing.T) {
+	ran := 0
+	a := devApp(t, func(a *App) {
+		s := cron.NewScheduler()
+		if err := s.Register(cron.CronJob{Name: "nightly", Spec: "0 3 * * *", Run: func(context.Context) error { ran++; return errors.New("no disk") }}); err != nil {
+			t.Fatal(err)
+		}
+		a.AddCron(s)
+	})
+	var list struct{ Jobs []map[string]string }
+	callDev(t, a, "dev_cron", nil, &list)
+	if len(list.Jobs) != 1 || list.Jobs[0]["name"] != "nightly" || list.Jobs[0]["next"] == "" {
+		t.Errorf("jobs = %+v", list)
+	}
+	var done map[string]any
+	callDev(t, a, "dev_cron", map[string]any{"run": "nightly"}, &done)
+	if ran != 1 || done["ok"] != false || done["error"] != "no disk" {
+		t.Errorf("ran %d times: %v", ran, done)
+	}
+	if out := callDev(t, a, "dev_cron", map[string]any{"run": "nope"}, nil); !out.IsError {
+		t.Errorf("unknown job = %+v", out)
+	}
+}
+
+type fakePeople struct{}
+
+func (fakePeople) DevUsers(context.Context, int) ([]DevUser, int, error) { return nil, 0, nil }
+func (fakePeople) DevCreateUser(context.Context, string, string, []string) (DevUser, error) {
+	return DevUser{}, nil
+}
+func (fakePeople) DevSession(context.Context, string) (*http.Cookie, error) {
+	return &http.Cookie{Name: "s", Value: "v"}, nil
+}

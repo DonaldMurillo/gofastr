@@ -3,6 +3,7 @@ summary: "`gofastr dev mcp`: the stdio MCP server an agent's client runs, which 
 code:
   - cmd/gofastr/internal/devcmd/dev_mcp.go
   - cmd/gofastr/internal/devcmd/dev_record.go
+  - cmd/gofastr/internal/devcmd/dev_browser.go
 docs:
   - framework/docs/content/dev-livereload.md
   - framework/docs/content/cli.md
@@ -32,6 +33,22 @@ invariants:
     rule: The bridge sends requests only to a loopback address and through no proxy, whatever address the record in the checkout names.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestBridgeStaysOnThisMachine
+  - id: sends-the-running-loops-key
+    rule: The bridge reads the loop's key again for every call it sends to the app.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgeSendsTheKeyOfTheLoopThatRuns
+  - id: own-tools-win-and-sessions-stay-in
+    rule: An app tool with the name of one of the bridge's own tools, or of dev_session, is never listed.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgeServesTheAppsTools
+  - id: browser-opens-only-this-app
+    rule: browser_open takes only a path, which it opens on the loopback address of the running app.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBrowserOpensOnlyThisApp
+  - id: restart-goes-through-the-loop
+    rule: dev_restart asks the running loop to rebuild and answers once that build has settled, and starts no loop.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgeRestartAsksTheLoop
 decisions:
   - id: bridge-beside-the-loop
     date: 2026-12-21
@@ -45,3 +62,13 @@ decisions:
       - option: Have the client's process run the dev loop itself.
         why: The dev server would live and die with the agent session, and a developer's own gofastr dev would fight it for the port.
     upholds: [answers-with-no-app, tools-follow-the-app]
+  - id: browser-in-the-bridge
+    date: 2026-12-21
+    status: accepted
+    decision: gofastr dev mcp runs the browser itself and signs it in with a session the app mints.
+    rejected:
+      - option: Tell the agent to set up a separate browser MCP server.
+        why: Each project would need a second install, and that browser could not sign in without a password the agent would have to be given.
+      - option: Run the browser in the app or in gofastr dev.
+        why: chromedp would enter the app's build, and the open page would be lost at every restart.
+    upholds: [browser-opens-only-this-app, own-tools-win-and-sessions-stay-in]

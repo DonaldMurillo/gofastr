@@ -138,8 +138,10 @@ func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation
 	go watch.Notify(before, since, stop, reload)
 
 	contractWatch := NewDevContractWatch(dir)
+	restarts := hold.restarts(watchCtx)
 
 	for {
+		why := "Change detected; rebuilding..."
 		select {
 		case <-shutdown:
 			close(stop)
@@ -149,18 +151,20 @@ func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation
 			close(stop)
 			return false
 		case <-reload:
-			fmt.Println()
-			cli.Info("Change detected; rebuilding...")
-			share.pause()
-			KillServer(&mu, &server)
-			hold.show(holdBuilding, "")
-			if buildAndServe(dir, pkg, resolvedAddr, runtimeIsolation, &mu, &server, noA11y, hold, shutdown, share) {
-				cli.Success("Reloaded!")
-				go watch.Refresh()
-				contractWatch.Run()
-			} else if !closed(shutdown) {
-				cli.Fail("Build failed. Fixing and saving will retry")
-			}
+		case <-restarts:
+			why = "Restart asked for; rebuilding..."
+		}
+		fmt.Println()
+		cli.Info("%s", why)
+		share.pause()
+		KillServer(&mu, &server)
+		hold.show(holdBuilding, "")
+		if buildAndServe(dir, pkg, resolvedAddr, runtimeIsolation, &mu, &server, noA11y, hold, shutdown, share) {
+			cli.Success("Reloaded!")
+			go watch.Refresh()
+			contractWatch.Run()
+		} else if !closed(shutdown) {
+			cli.Fail("Build failed. Fixing and saving will retry")
 		}
 	}
 }

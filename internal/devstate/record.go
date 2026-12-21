@@ -112,6 +112,12 @@ func (r *Recorder) start() error {
 	if err := r.write(".gitignore", []byte("*\n")); err != nil {
 		return err
 	}
+	if err := r.newKey(); err != nil {
+		return err
+	}
+	if err := r.root.Remove(restartFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.openOutput(); err != nil {

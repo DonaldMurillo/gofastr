@@ -97,6 +97,14 @@ invariants:
     enforced_by:
       - test: framework/cron.TestFixedTimeJobAcrossDST
       - test: framework/cron.TestLeaderElectedFallBackRunsOnce
+  - id: run-job-ignores-the-schedule
+    rule: RunJob runs the named job once whatever its schedule and gate say, and returns its error, while a panic is reported to OnError and the returned error names only the type of its value.
+    enforced_by:
+      - test: framework/cron.TestRunJobRunsOneJobNowWhateverItsSchedule
+  - id: jobs-lists-next-runs
+    rule: Jobs lists every registered job in order with its next run, zero for a spec no date satisfies.
+    enforced_by:
+      - test: framework/cron.TestJobsListsEachJobWithItsNextRun
 decisions:
   - id: one-walk-one-plain-lease
     date: 2026-11-17

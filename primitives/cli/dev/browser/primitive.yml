@@ -1,0 +1,23 @@
+primitive: cli.dev.browser
+summary: The one headless browser tab that gofastr dev mcp drives, with its outline, steps, console and network log, screenshots and axe audit.
+code:
+  - cmd/gofastr/internal/devbrowser/
+docs:
+  - framework/docs/content/dev-livereload.md
+invariants:
+  - id: outline-is-the-accessibility-tree
+    rule: The outline lists what the page's accessibility tree exposes, each element with a reference that a step takes, and leaves out hidden elements.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestBrowserUsesAPageAsAPersonWould
+  - id: a-failed-step-says-which
+    rule: Steps run in order and stop at the first that fails, and the error names that step and why.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestBrowserUsesAPageAsAPersonWould
+  - id: a-view-is-what-was-asked
+    rule: A page is shown in the window size and color scheme asked for, whatever an earlier visit or audit stored, and a full-page screenshot stops at shotHeight.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestBrowserViewsAPageAsAsked
+  - id: one-session-at-a-time
+    rule: Signing in replaces every cookie of the tab, signing out drops them, and otherwise the session stays.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestBrowserSessionIsReplacedAndDropped

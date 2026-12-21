@@ -187,6 +187,35 @@ invariants:
       - test: framework.TestLiveAdminIntrospectionDisableHTTPAndListingHints
       - test: framework.TestLiveAdminIntrospectionCollisionAndInitRetry
       - test: framework.TestLiveAdminIntrospectionUnregisterNotificationNotAuditedAsDiscover
+  - id: dev-inspection-needs-the-loops-key
+    rule: The tools that read the app's data, send its requests or act as its users are listed to and callable by only a client that sends the key of the gofastr dev that runs the app, and are withdrawn on a non-loopback bind.
+    enforced_by:
+      - test: framework.TestDevInspectToolsNeedTheLoopsKey
+  - id: dev-inspection-dev-loop-only
+    rule: Outside gofastr dev, with MCP opted out, or without a keyed record, an app records no request and registers none of these tools.
+    enforced_by:
+      - test: framework.TestDevInspectorNeedsTheDevLoop
+  - id: dev-request-shows-no-cookie-value
+    rule: dev_request and dev_requests leave out the value of every Set-Cookie and of every query parameter whose name isDefaultSensitiveField matches.
+    enforced_by:
+      - test: framework.TestDevRequestExplainsTheResponse
+  - id: dev-request-log-is-bounded
+    rule: The app keeps the newest devKeptRequests requests with at most devKeptStatements distinct statements each, and counts the statements it leaves out.
+    enforced_by:
+      - test: framework.TestDevRequestLogIsBounded
+  - id: dev-db-query-only-reads
+    rule: dev_db_query runs one SELECT, WITH, VALUES or EXPLAIN statement in a read-only transaction, refuses a text that holds a second statement under the engine's quoting rules, and hides the values of columns isDefaultSensitiveField matches.
+    enforced_by:
+      - test: framework.TestDevDBQueryOnlyReads
+      - test: framework.TestOneReadStatement
+  - id: dev-shape-names-the-source
+    rule: app_find_route, app_pages and app_entities name what answers a URL, with the source file of its handler or screen, and each entity's fields, scope and access.
+    enforced_by:
+      - test: framework.TestShapeToolsDescribeTheApp
+  - id: dev-cron-runs-a-job-now
+    rule: dev_cron runs the one job it is given and returns its error, and lists every job when given none.
+    enforced_by:
+      - test: framework.TestDevCronRunsAJobNow
 decisions:
   - id: control-separate-from-introspection
     date: 2026-11-16
@@ -306,3 +335,21 @@ decisions:
         why: Each of these is undone by a counterpart call (app_module_enable, another log_set_level, Kiln's undo) and drops no stored data, and a destructive hint makes a client ask the user to confirm a call that loses nothing.
     revisit_if: Disabling a module or changing a log level starts discarding data, such as a module's queued work.
     upholds: [builtin-tools-carry-hints, battery-tools-carry-hints, kiln-tools-carry-hints]
+  - id: dev-inspection-keyed-not-open
+    date: 2026-12-21
+    status: accepted
+    decision: The dev tools that reach data or accounts answer only gofastr dev mcp, which reads the loop's key from a private file.
+    rejected:
+      - option: Serve them to every client of the loopback /mcp.
+        why: Any program on the machine, and any container that shares its network, could then read the dev database and act as any of its users.
+      - option: Protect them with the app's own sign-in.
+        why: The agent would need a password, and an app with a broken login is one the tools exist to debug.
+    upholds: [dev-inspection-needs-the-loops-key]
+  - id: no-sql-writes-from-a-tool
+    date: 2026-12-21
+    status: accepted
+    decision: The dev database tools only read.
+    rejected:
+      - option: Add a tool that runs any statement.
+        why: A write past the app skips its validation, hooks and owner scope, and leaves rows the app could never make; dev_request and the entity tools change data through the app.
+    upholds: [dev-db-query-only-reads]
