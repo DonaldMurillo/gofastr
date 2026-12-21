@@ -59,7 +59,7 @@ func TestE2E_HeadInjection_AllGlobalTagsPresent(t *testing.T) {
 	}{
 		// WithOpenGraph (3 fields set) and WithTwitterCard
 		{"og:title", map[string]string{"property": "og:title", "content": "GoFastr"}},
-		{"og:image", map[string]string{"property": "og:image", "content": siteOrigin + shareImagePath}},
+		{"og:image", map[string]string{"property": "og:image", "content": publicURL() + shareImagePath}},
 		{"og:type", map[string]string{"property": "og:type", "content": "website"}},
 		{"og:description", map[string]string{"property": "og:description"}},
 		{"twitter:card", map[string]string{"name": "twitter:card", "content": "summary_large_image"}},
@@ -92,7 +92,7 @@ func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
 	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.head.querySelector('link[rel="canonical"]')?.href || ""`, &canonical)); err != nil {
 		t.Fatal(err)
 	}
-	if canonical != siteOrigin+"/seo" {
+	if canonical != publicURL()+"/seo" {
 		t.Errorf("/seo should emit a canonical link; head:\n%s", seoHead)
 	}
 

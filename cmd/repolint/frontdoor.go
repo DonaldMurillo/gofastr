@@ -8,7 +8,7 @@ import (
 
 const frameworkModule = "github.com/DonaldMurillo/gofastr"
 
-const siteURL = "https://donaldmurillo.github.io/gofastr"
+const siteURL = "https://gofastr.dev"
 
 func lintFrontDoor(root string) ([]finding, error) {
 	isThisRepo, err := moduleIs(root, frameworkModule)

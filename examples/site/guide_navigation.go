@@ -1850,7 +1850,7 @@ func exampleDrawerBarBoundaryStep() render.HTML {
 			ui.DrawerBar(ui.DrawerBarConfig{
 				Path:    "/examples/catalog/kettle",
 				Next:    "/examples/catalog/grinder",
-				CopyURL: siteOrigin + "/examples/catalog/kettle",
+				CopyURL: publicURL() + "/examples/catalog/kettle",
 				PageURL: "/examples/catalog/kettle",
 				Actions: []render.HTML{
 					ui.LinkButton(ui.LinkButtonConfig{

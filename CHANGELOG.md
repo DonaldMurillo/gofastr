@@ -56,6 +56,12 @@ few lines, and link the PR or the docs page for the rest.
   `role="list"`. Pages with long menus get smaller: the docs rail sheds
   380 of them.
 
+- **The docs site lives at [gofastr.dev](https://gofastr.dev/) only.**
+  Releases no longer deploy a copy to GitHub Pages. The README, the docs
+  index, the component guide and every contract rule's doc link point at
+  gofastr.dev, and the site's canonicals, sitemap and share card use it
+  when no origin is stamped at build time.
+
 ### Fixed
 
 - **iMessage shows link cards.** Apple's preview creates its own

@@ -12,7 +12,7 @@ import (
 const shareImagePath = "/og.png"
 
 // mountShareImage serves the card and registers the battery that writes it
-// into a static export, so the GitHub Pages copy unfurls the same way.
+// into a static export, so an exported copy unfurls the same way.
 func mountShareImage(fwApp *framework.App) {
 	fwApp.Router().Get(shareImagePath, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/png")

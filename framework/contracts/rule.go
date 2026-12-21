@@ -52,7 +52,7 @@ type Rule struct {
 	Autofix bool `json:"autofix"`
 }
 
-const docBaseURL = "https://donaldmurillo.github.io/gofastr/docs/"
+const docBaseURL = "https://gofastr.dev/docs/"
 
 // DocURL is the published location of the rule's doc topic.
 func (r Rule) DocURL() string {
