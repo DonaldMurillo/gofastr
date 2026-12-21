@@ -16,13 +16,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/assets/brand"
 	gflog "github.com/DonaldMurillo/gofastr/battery/log"
@@ -34,6 +33,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -41,8 +41,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/examples/site/sitefooter"
 	"github.com/DonaldMurillo/gofastr/examples/site/siteheader"
 	"github.com/DonaldMurillo/gofastr/examples/site/siteradio"
-	"github.com/DonaldMurillo/gofastr/examples/site/tracker"
-	"github.com/DonaldMurillo/gofastr/examples/site/tracker/appbar"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/docs"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
@@ -146,7 +144,7 @@ func setupServer() *framework.App {
 	// The site's chrome packages bring their own tokens (type-ramp
 	// steps, the colophon's 64px, the doc page's 96px, the banner
 	// hairline); Extend adds them to the theme.
-	t := createTheme().Extend(siteheader.Tokens, sitefooter.Tokens, docpage.Tokens, appbar.Tokens)
+	t := createTheme().Extend(siteheader.Tokens, sitefooter.Tokens, docpage.Tokens)
 	site.WithTheme(t)
 
 	// CommandPalette, the global ⌘K palette. We only need the widget
@@ -255,8 +253,15 @@ func setupServer() *framework.App {
 		}
 	})
 
+	// The public station plays tracks from media.gofastr.dev, so its
+	// policy allows that source for audio and video.
+	publicRadio := siteOrigin == defaultOrigin && siteradio.ConfigFromEnv().BaseURL == ""
+	var securityHeaders middleware.SecurityHeadersConfig
+	if publicRadio {
+		securityHeaders.MediaSources = []string{siteradio.MediaSource}
+	}
 	fwApp := framework.NewUIHostApp(host,
-		framework.WithConfig(framework.AppConfig{Name: "site"}),
+		framework.WithConfig(framework.AppConfig{Name: "site", SecurityHeaders: securityHeaders}),
 		// Expose the framework's own docs + app introspection as MCP tools
 		// (the site is its own origin), and auto-mount /mcp so the agent card
 		// above advertises a live endpoint. Under `gofastr dev` /
@@ -306,7 +311,7 @@ func setupServer() *framework.App {
 		panic(err)
 	}
 
-	if siteOrigin == defaultOrigin && siteradio.ConfigFromEnv().BaseURL == "" {
+	if publicRadio {
 		siteradio.MountMedia(fwApp)
 	} else {
 		siteradio.Mount(fwApp.Router())
@@ -323,8 +328,8 @@ func setupServer() *framework.App {
 	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(docsSectionMenuConfig()))
 	widget.MountBuilder(fwApp.Router(), interactive.SectionMenuDrawer(demoSectionMenuConfig()))
 	guideMountSectionMenu(fwApp.Router())
-	// The tracker's phone nav drawer and its notification bell.
-	tracker.MountWidgets(widgetMounter{fwApp.Router()})
+	// The notification bell guide's popover, the same Setup its page shows.
+	guideSetupNotificationBell(fwApp.Router())
 	// Kiln panel approve/reject, no-op endpoints. The OptimisticAction
 	// runtime needs a real 2xx response to keep the optimistic label;
 	// these record nothing because the page is a demo, but the round-trip
@@ -515,21 +520,21 @@ func setupServer() *framework.App {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/textarea/summary", http.HandlerFunc(handleTextareaSummaryDemo))
+	fwApp.Router().Post("/__site/textarea/summary", textareaSummaryDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/password/check", http.HandlerFunc(handlePasswordCheckDemo))
+	fwApp.Router().Post("/__site/password/check", passwordCheckDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/onetimecode/verify", http.HandlerFunc(handleOneTimeCodeDemo))
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/numberfield/seats", http.HandlerFunc(handleNumberFieldSeatsDemo))
+	fwApp.Router().Post("/__site/numberfield/seats", numberFieldSeatsDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/checkbox/terms", http.HandlerFunc(handleCheckboxTermsDemo))
+	fwApp.Router().Post("/__site/checkbox/terms", checkboxTermsDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/switch/mfa", http.HandlerFunc(handleSwitchMFADemo))
+	fwApp.Router().Post("/__site/switch/mfa", switchMFADemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/select/region", http.HandlerFunc(handleSelectRegionDemo))
+	fwApp.Router().Post("/__site/select/region", selectRegionDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/form/project", http.HandlerFunc(handleFormProjectDemo))
+	fwApp.Router().Post("/__site/form/project", formProjectDemo)
 
 	// Sortable kanban demo (/components/sortablelist): a 3-column board held
 	// per visitor in demoState (see demo_state.go). The move endpoint accepts
@@ -733,10 +738,9 @@ func setupServer() *framework.App {
 	}))
 	fwApp.Router().Get("/__site/datepicker/single-month", http.HandlerFunc(serveGuideSingleDateMonth))
 
-	// Multi-step wizard round-trip demo (self-contained full-page form that
-	// POSTs to itself, no site chrome). GET renders step 0; POST advances.
-	fwApp.Router().Get(wizardDemoPath, http.HandlerFunc(WizardDemoHandler))
-	fwApp.Router().Post(wizardDemoPath, http.HandlerFunc(WizardDemoHandler))
+	// Multi-step wizard demo: the screen (registerScreens) answers GET,
+	// this route answers each step's POST (screen_wizard.go).
+	fwApp.Router().Post(wizardDemoPath, wizardDemoPost(host))
 
 	// battery/print demo documents under /print/*.
 	registerPrintDemos(fwApp)
@@ -861,9 +865,7 @@ func paletteCommands() []ui.PaletteCommand {
 // siteSearchConfig labels results by section and indexes the headless
 // showcase once: its other themes render the default's text.
 func siteSearchConfig() sitesearch.Config {
-	// The tracker's issues are fixture data; indexed, they outrank the
-	// docs for words like "auth".
-	exclude := []string{"/examples/tracker"}
+	var exclude []string
 	for _, r := range landingRoutes[1:] {
 		exclude = append(exclude, "/examples/headless/"+r.Segment)
 	}
@@ -919,11 +921,6 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 	// demo state is wired in setupServer; see screen_livedash.go.
 	group.Screen(groupScreen("/examples/live-dashboard", &LiveDashboardScreen{}), nil)
 
-	// Acme Tracker, the tree-layout showcase: a whole product app with its
-	// own shell (app bar, sidebar, toolbar, aside), so it is a standalone
-	// group like the headless showcases, outside the docs layer.
-	tracker.Register(site, "/examples/tracker")
-
 	// The headless showcases stay out of the docs layer on purpose:
 	// each renders a whole themed product page (its own theme scope), so a
 	// site nav column beside it would misrepresent the page it demos.
@@ -948,6 +945,7 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 	// SEO demo pages (per-concern interfaces + the ScreenSEO bundle).
 	site.Register("/seo", &SEOScreen{}, nil)
 	site.Register("/seo-bundle", &SEOBundleScreen{}, nil)
+	site.Register(wizardDemoPath, &WizardDemoScreen{}, nil)
 
 	group.Screen(groupScreen("/components/", &ComponentsIndexScreen{}), nil)
 	for _, entry := range componentCatalog {
@@ -974,231 +972,88 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 	site.Router.ScreenGroup(hGroup)
 }
 
-// widgetMounter adapts the router to ui.WidgetMounter for packages that
-// mount their own widgets (the tracker).
+// widgetMounter adapts the router to ui.WidgetMounter for the guide
+// pages that mount a sidebar's own widgets.
 type widgetMounter struct{ r *router.Router }
 
 func (m widgetMounter) MountWidget(def *widget.Definition) { widget.Mount(m.r, def) }
 
-func handleTextareaSummaryDemo(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var body struct {
-		Summary string `json:"incident_summary"`
-	}
-	if err := handler.DecodeStrict(r.Body, &body); err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+// The component guides' island forms post their fields here. Each demo
+// declares its rules as schema fields and schema.ValidateAll checks
+// them, so a reply carries the same field reasons auto-CRUD would send.
+var (
+	textareaSummaryDemo  = demoValidator(schema.Field{Name: "incident_summary", Type: schema.Text, Required: true, Min: new(20.0)})
+	passwordCheckDemo    = demoValidator(schema.Field{Name: "passphrase", Type: schema.String, Required: true, Min: new(12.0)})
+	numberFieldSeatsDemo = demoValidator(schema.Field{Name: "max_seats", Type: schema.Int, Required: true, Min: new(1.0), Max: new(50.0)})
+	checkboxTermsDemo    = demoValidator(schema.Field{Name: "terms", Type: schema.Enum, Required: true, Values: []string{"accepted"}})
+	switchMFADemo        = demoValidator(schema.Field{Name: "enforce_mfa", Type: schema.Enum, Required: true, Values: []string{"true"}})
+	selectRegionDemo     = demoValidator(schema.Field{Name: "region", Type: schema.Enum, Required: true, Values: []string{"us", "eu"}})
+	formProjectDemo      = demoValidator(
+		projectSlugField,
+		schema.Field{Name: "seat_limit", Type: schema.Int, Required: true, Min: new(1.0)},
+	)
+)
+
+// projectSlugField is the slug rule every guide form that takes a
+// project slug or handle shares.
+var projectSlugField = schema.Field{Name: "project_slug", Type: schema.String, Required: true, Pattern: "^[a-z0-9-]{3,}$"}
+
+// isSlugToken reports whether s passes projectSlugField.
+func isSlugToken(s string) bool { return schema.Validate(projectSlugField, s) == nil }
+
+var oneTimeCodeField = schema.Field{Name: "code", Type: schema.String, Required: true, Pattern: "^[0-9]{6}$"}
+
+// demoValidator answers a guide form's island POST: 204 when every
+// field passes, 400 with each failing field's violations otherwise.
+func demoValidator(fields ...schema.Field) http.HandlerFunc {
+	s := schema.Schema{Fields: fields}
+	return func(w http.ResponseWriter, r *http.Request) {
+		values, ok := decodeDemoBody(w, r)
+		if !ok {
 			return
 		}
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
-	}
-	if utf8.RuneCountInString(strings.TrimSpace(body.Summary)) < 20 {
-		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
-			"incident_summary": {{Reason: schema.ReasonMinLength, Params: map[string]any{"min": 20}}},
-		}))
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handlePasswordCheckDemo(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var body struct {
-		Passphrase string `json:"passphrase"`
-	}
-	if err := handler.DecodeStrict(r.Body, &body); err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		if res := schema.ValidateAll(s, values); !res.Valid {
+			handler.WriteError(w, r, handler.ValidationError(res.Errors))
 			return
 		}
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
+		w.WriteHeader(http.StatusNoContent)
 	}
-	if utf8.RuneCountInString(body.Passphrase) < 12 {
-		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
-			"passphrase": {{Reason: schema.ReasonMinLength, Params: map[string]any{"min": 12}}},
-		}))
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleOneTimeCodeDemo(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var body struct {
-		Code string `json:"code"`
-	}
-	if err := handler.DecodeStrict(r.Body, &body); err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
-	}
-	if !isDigits(body.Code, 6) {
-		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
-			"code": {{Reason: schema.ReasonPattern, Params: map[string]any{"pattern": "6 digits"}}},
-		}))
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode("✓ Received verbatim: " + body.Code)
-}
-
-func isDigits(s string, n int) bool {
-	if len(s) != n {
-		return false
-	}
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func handleNumberFieldSeatsDemo(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var body struct {
-		Seats string `json:"max_seats"`
-	}
-	if err := handler.DecodeStrict(r.Body, &body); err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(body.Seats))
+// decodeDemoBody reads a demo's JSON body under a 4 KiB cap with
+// duplicate keys refused and numbers kept exact, answering 413 or 400
+// itself when it cannot.
+func decodeDemoBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
 	if err != nil {
-		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
-			"max_seats": {{Reason: schema.ReasonNotInteger}},
-		}))
-		return
-	}
-	if n < 1 {
-		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
-			"max_seats": {{Reason: schema.ReasonMin, Params: map[string]any{"min": 1}}},
-		}))
-		return
-	}
-	if n > 50 {
-		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
-			"max_seats": {{Reason: schema.ReasonMax, Params: map[string]any{"max": 50}}},
-		}))
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleCheckboxTermsDemo(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var body struct {
-		Terms string `json:"terms"`
-	}
-	if err := handler.DecodeStrict(r.Body, &body); err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return
+			return nil, false
 		}
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
+		return nil, false
 	}
-	if body.Terms != "accepted" {
-		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
-			"terms": {{Reason: schema.ReasonRequired}},
-		}))
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleSwitchMFADemo(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var body struct {
-		EnforceMFA string `json:"enforce_mfa"`
-	}
-	if err := handler.DecodeStrict(r.Body, &body); err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
+	var values map[string]any
+	if err := handler.UnmarshalStrict(body, &values, handler.UseNumber()); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
+		return nil, false
 	}
-	if body.EnforceMFA != "true" {
-		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
-			"enforce_mfa": {{Reason: schema.ReasonRequired}},
-		}))
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return values, true
 }
 
-func handleSelectRegionDemo(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var body struct {
-		Timezone string `json:"guide-tz"`
-		Region   string `json:"region"`
-	}
-	if err := handler.DecodeStrict(r.Body, &body); err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+// handleOneTimeCodeDemo echoes the code back, so the guide can show the
+// value arrived as typed.
+func handleOneTimeCodeDemo(w http.ResponseWriter, r *http.Request) {
+	values, ok := decodeDemoBody(w, r)
+	if !ok {
 		return
 	}
-	if body.Region != "us" && body.Region != "eu" {
-		handler.WriteError(w, r, handler.ValidationError(map[string][]schema.Violation{
-			"region": {{Reason: schema.ReasonRequired}},
-		}))
+	res := schema.ValidateAll(schema.Schema{Fields: []schema.Field{oneTimeCodeField}}, values)
+	if !res.Valid {
+		handler.WriteError(w, r, handler.ValidationError(res.Errors))
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleFormProjectDemo(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var body struct {
-		Slug  string `json:"project_slug"`
-		Seats string `json:"seat_limit"`
-	}
-	if err := handler.DecodeStrict(r.Body, &body); err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
-	}
-	violations := map[string][]schema.Violation{}
-	if !isSlugToken(body.Slug) {
-		violations["project_slug"] = []schema.Violation{{Reason: schema.ReasonPattern, Params: map[string]any{"pattern": "^[a-z0-9-]{3,}$"}}}
-	}
-	seats, err := strconv.Atoi(strings.TrimSpace(body.Seats))
-	if err != nil || seats < 1 {
-		violations["seat_limit"] = []schema.Violation{{Reason: schema.ReasonMin, Params: map[string]any{"min": 1}}}
-	}
-	if len(violations) > 0 {
-		handler.WriteError(w, r, handler.ValidationError(violations))
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func isSlugToken(s string) bool {
-	if len(s) < 3 {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
-			return false
-		}
-	}
-	return true
+	code, _ := values["code"].(string)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode("✓ Received verbatim: " + code)
 }

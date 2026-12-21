@@ -487,19 +487,17 @@ func renderDashConsole(ctx context.Context) render.HTML {
 		}),
 	)
 
-	// Bound StatusPill. dashStatus.Bind emits:
-	//   <span data-cui-signal="dash.status"
-	//         data-cui-computed="dash.status"
-	//         data-cui-computed-deps="dash.incidentsOpen,dash.incidentsAckd">
-	//     {seeded initial label}
-	//   </span>
-	// The computed module subscribes to the deps, runs the reducer on
-	// change, and fans the result through the signal to this same span.
-	statusPill := dashStatus.Bind(ctx, "span", map[string]string{
-		"class":         "fui-status-pill fui-status-pill--accent",
-		"data-cui-comp": "ui-status-pill",
-		"aria-live":     "polite",
-		"aria-atomic":   "true",
+	// The pill binds its label to the computed slice. The computed
+	// module subscribes to the deps, runs the reducer on change, and
+	// writes the result into the label.
+	statusPill := ui.StatusPill(ui.StatusPillConfig{
+		Slice: dashStatus,
+		Ctx:   ctx,
+		Tone:  ui.StatusPillAccent,
+		ExtraAttrs: html.Attrs{
+			"aria-live":   "polite",
+			"aria-atomic": "true",
+		},
 	})
 
 	return ui.Card(ui.CardConfig{
