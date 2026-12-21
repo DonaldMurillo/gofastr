@@ -226,44 +226,22 @@ func (t *LayoutTree) writeRouteAreaBody(w *render.Buf, addr string, fn func(ctx 
 }
 
 func (t *LayoutTree) finishRouteAreaBuf(ab *render.RegionBatch, w *render.Buf, start int) {
-	seg := w.Bytes()[start:]
-	if bytes.ContainsAny(seg, "iI") {
-		ab.ReserveRendered(0, render.HTML(seg))
-	}
+	ab.ReserveRenderedBytes(0, w.Bytes()[start:])
 	if t.chromeExcl != nil {
 		t.pendingAreas = append(t.pendingAreas, ab)
 		return
 	}
-	settle := ab.Settle(0)
-	if bytes.Contains(seg, []byte("gofastr-idref-")) {
-		raw := string(seg)
-		if settled := settle(render.HTML(raw)); string(settled) != raw {
-			w.Truncate(start)
-			w.WriteHTML(settled)
-		}
-	}
+	ab.SettleBuf(0, w, start)
 }
 
 func settleChromeBatch(cb *render.RegionBatch, w *render.Buf, start int, t *LayoutTree, excl [][2]int, fills *fillSet) {
-	end := w.Len()
-	reserveChromeSlices(cb, w.Bytes(), start, end, excl, t)
+	reserveChromeSlices(cb, w.Bytes(), start, w.Len(), excl, t)
 	settles := make([]func(render.HTML) render.HTML, 0, 1+len(t.pendingAreas))
-	settles = append(settles, cb.Settle(0))
+	settles = append(settles, cb.SettleBuf(0, w, start))
 	for _, ab := range t.pendingAreas {
-		settles = append(settles, ab.Settle(0))
+		settles = append(settles, ab.SettleBuf(0, w, start))
 	}
 	settleLayerFills(fills, settles)
-	if bytes.Contains(w.Bytes()[start:end], []byte("gofastr-idref-")) {
-		raw := string(w.Bytes()[start:end])
-		cur := render.HTML(raw)
-		for _, s := range settles {
-			cur = s(cur)
-		}
-		if string(cur) != raw {
-			w.Truncate(start)
-			w.WriteHTML(cur)
-		}
-	}
 }
 
 func reserveChromeSlices(b *render.RegionBatch, buf []byte, start, end int, excl [][2]int, t *LayoutTree) {
@@ -278,7 +256,7 @@ func reserveChromeSlices(b *render.RegionBatch, buf []byte, start, end int, excl
 			reserveChromeExcludingSlots(b, seg, t.key)
 			return
 		}
-		b.ReserveRendered(0, render.HTML(seg))
+		b.ReserveRenderedBytes(0, seg)
 	}
 	pos := start
 	for _, r := range excl {
@@ -520,7 +498,12 @@ func (a *App) streamNodeDocument(
 	article := isArticle(screen, comp)
 
 	w := render.AcquireBuf(24 << 10)
-	defer render.ReleaseBuf(w)
+	handedOver := false
+	defer func() {
+		if !handedOver {
+			render.ReleaseBuf(w)
+		}
+	}()
 
 	writeDocShellHeadBuf(w, lang, vtKinds, titleText, skip)
 	writeScreenGroupOpen(w, groupPrefix)
@@ -570,7 +553,7 @@ func (a *App) streamNodeDocument(
 	writeDocShellClose(w, groupPrefix)
 
 	out := RenderResult{
-		HTML:             w.HTML(),
+		doc:              w,
 		Title:            effectiveTitle,
 		DocumentLanguage: lang,
 		Component:        comp,
@@ -580,6 +563,7 @@ func (a *App) streamNodeDocument(
 	if decision.Kind == DecisionRenderAlt {
 		out.Kind = DecisionRenderAlt
 	}
+	handedOver = true
 	return out, true, nil
 }
 

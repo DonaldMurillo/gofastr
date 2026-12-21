@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -40,9 +42,27 @@ func DevServerBinaryPath(runtimeIsolation *isolation.Runtime) string {
 	return filepath.Join(dir, name)
 }
 
-// BuildCommand is the dev loops' go build of pkg into bin.
+// DevTag builds the contract analyzers into the app, for contracts_verify and contracts_fix.
+const DevTag = "gofastr_dev"
+
+// BuildCommand is the dev loops' go build of pkg into bin, with DevTag set.
 func BuildCommand(bin, pkg string) *exec.Cmd {
-	return exec.Command("go", "build", "-buildvcs=false", "-o", bin, pkg)
+	return exec.Command("go", "build", "-buildvcs=false", devTagsFlag(), "-o", bin, pkg)
+}
+
+var goflagsTags = regexp.MustCompile(`(?:^|\s)(?:"--?tags=([^"]*)"|'--?tags=([^']*)'|--?tags=(\S*))`)
+
+// devTagsFlag keeps the tags GOFLAGS sets, which a -tags argument replaces.
+func devTagsFlag() string {
+	goflags, _ := exec.Command("go", "env", "GOFLAGS").Output()
+	tags := DevTag
+	if all := goflagsTags.FindAllStringSubmatch(string(goflags), -1); len(all) > 0 {
+		last := all[len(all)-1]
+		if set := strings.TrimSpace(last[1] + last[2] + last[3]); set != "" {
+			tags = set + "," + DevTag
+		}
+	}
+	return "-tags=" + tags
 }
 
 // RunBuildWithHeartbeat runs the build, printing a line every 10s; when interrupt
