@@ -30,10 +30,11 @@ func UnorderedList(cfg ListConfig, children ...render.HTML) render.HTML {
 	return render.Tag("ul", attrs, children...)
 }
 
-// ListItem produces an <li> element with role="listitem".
+// ListItem produces an <li> element. It writes no role: an <li> is a
+// listitem already, and its list's role="list" is what keeps Safari from
+// dropping the list semantics of an unstyled list.
 func ListItem(cfg ListItemConfig, children ...render.HTML) render.HTML {
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	setAttr(attrs, "role", RoleListItem)
 	return render.Tag("li", attrs, children...)
 }
 
