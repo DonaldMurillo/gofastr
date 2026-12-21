@@ -98,7 +98,7 @@
     if (store.has(path) || inFlight.has(path)) return;
     if (path === location.pathname + location.search || path === location.pathname) return;
     const target = routeFor(path);
-    if (!target) return;
+    if (!target || target.noCache) return;
     // Never prefetch a route that would overlay the CURRENT page, the
     // click goes through the intercept module and overlay HTML must not
     // enter any cache.

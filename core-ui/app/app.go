@@ -232,6 +232,8 @@ type RouteEntry struct {
 	// NoSPA excludes the route from the client manifest: links to it resolve as full document loads
 	// instead of soft navigations.
 	NoSPA bool
+	// NoScreenCache tells the client router not to store this route in its per-tab screen cache.
+	NoScreenCache bool
 	// Intercept is set when the screen presents as an overlay for soft navigations from a declared
 	// origin (see InterceptFrom).
 	Intercept *Intercept
@@ -292,15 +294,16 @@ func (a *App) Routes() []RouteEntry {
 		}
 		deferred := deferredAddrs(chain)
 		entries = append(entries, RouteEntry{
-			Path:        screen.Path,
-			Title:       screen.Title,
-			Description: screen.Description,
-			Layouts:     layouts,
-			Preload:     screen.Preload,
-			Intercept:   screen.Intercept,
-			NoSPA:       screen.NoSPA,
-			Deferred:    deferred,
-			Loading:     loadingManifestFor(screenLoading(screen)),
+			Path:          screen.Path,
+			Title:         screen.Title,
+			Description:   screen.Description,
+			Layouts:       layouts,
+			Preload:       screen.Preload,
+			Intercept:     screen.Intercept,
+			NoSPA:         screen.NoSPA,
+			NoScreenCache: screen.NoScreenCache,
+			Deferred:      deferred,
+			Loading:       loadingManifestFor(screenLoading(screen)),
 		})
 	}
 	exact := make([]exactRedirect, 0, len(a.Router.exactRedir))

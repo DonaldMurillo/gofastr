@@ -219,4 +219,20 @@ func (w *visitorStatusWriter) ReadFrom(src io.Reader) (int64, error) {
 	return io.Copy(w.ResponseWriter, src)
 }
 
+func (w *visitorStatusWriter) Flush() {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+	}
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *visitorStatusWriter) FlushError() error {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 func (w *visitorStatusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

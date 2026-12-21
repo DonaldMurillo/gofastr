@@ -39,6 +39,7 @@
         // document's data-cui-doc scripts; a difference is a document
         // boundary, never a partial swap.
         docScripts: r.docScripts ?? r.DocScripts ?? [],
+        noCache: !!r.noCache,
       });
     }
   };
@@ -61,6 +62,7 @@
   // write/read promotes the path to most-recently-used; oldest entry
   // is always keys().next() when we exceed the cap.
   const cacheScreen = (path, html, title, layer) => {
+    if (routeEntry(path)?.noCache) return;
     screenCache.delete(path);
     if (screenCache.size >= MAX_CACHE_SIZE) {
       screenCache.delete(screenCache.keys().next().value);
