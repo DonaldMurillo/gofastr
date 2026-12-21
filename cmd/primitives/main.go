@@ -265,6 +265,11 @@ func relPath(root, arg string) string {
 	if err != nil {
 		return filepath.ToSlash(arg)
 	}
+	if filepath.IsAbs(root) {
+		if physical, err := primitives.CallerPath(root); err == nil {
+			root = physical
+		}
+	}
 	rel, err := filepath.Rel(root, abs)
 	if err != nil || !filepath.IsLocal(rel) {
 		return filepath.ToSlash(arg)

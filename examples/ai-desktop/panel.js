@@ -60,7 +60,7 @@ window.addEventListener('load', async () => {
           linked = true;
           model.replaceChildren(...(result.models || []).map(id => new Option(id, id)));
           byID('identity').textContent = result.identity;
-          status.textContent = model.value ? 'Choose a model to continue.' : 'No available models. Disconnect and check plan access.';
+          status.textContent = model.value ? 'Connected. Select tickets, then summarize or draft.' : 'No available models. Disconnect and check plan access.';
         } else if (action === 'draft') {
           answer.textContent = result.draft.title + ' · ' + result.draft.body;
           review = result.id;

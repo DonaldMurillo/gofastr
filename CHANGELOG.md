@@ -34,6 +34,15 @@ few lines, and link the PR or the docs page for the rest.
   line in the palette tells readers they can ask this way. See
   [Command palette assistant](framework/docs/content/compute.md#command-palette-assistant).
 
+### Changed
+
+- **Sign in with ChatGPT is tested on macOS.** The ticket desk example
+  (`examples/ai-desktop`) ran its smoke test with a real ChatGPT plan on
+  macOS arm64. Its [README](examples/ai-desktop/README.md) lists what passed
+  and what is still unchecked. Windows and Linux are still untested with a real account. After
+  it connects, the example now says it is connected instead of asking for
+  a model it has already picked.
+
 ### Fixed
 
 - A command palette closed and opened again by a click opened with its
