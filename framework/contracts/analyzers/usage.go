@@ -123,15 +123,7 @@ func readImportUsage(p *contracts.Pass, u *Usage) {
 		if !ok {
 			continue
 		}
-		for _, imp := range file.Imports {
-			target, err := strconv.Unquote(imp.Path.Value)
-			if err != nil {
-				continue
-			}
-			if name, ok := strings.CutPrefix(target, frameworkModule+"/battery/"); ok && !slices.Contains(u.Batteries, name) {
-				u.Batteries = append(u.Batteries, name)
-			}
-		}
+		u.Batteries = append(u.Batteries, batteryImports(file)...)
 		aliases := importAliases(file)
 		rendersScreens := importsAny(file, "core-ui/app")
 		ast.Inspect(file, func(n ast.Node) bool {
@@ -140,24 +132,43 @@ func readImportUsage(p *contracts.Pass, u *Usage) {
 				return true
 			}
 			count(&u.Routes.Screens, rendersScreens && registersScreen(name, call))
-			pkg, ok := recv.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			switch aliases[pkg.Name] {
-			case frameworkModule + "/framework/ui", frameworkModule + "/core-ui/widget/preset":
-				u.UI.Kit++
+			if pkg, ok := recv.(*ast.Ident); ok && u.UI.call(aliases[pkg.Name]) {
 				components[name] = true
-			case frameworkModule + "/framework/headless":
-				u.UI.Headless++
-			case frameworkModule + "/core-ui/html":
-				u.UI.Elements++
 			}
 			return true
 		})
 	}
 	u.UI.Components = len(components)
 	slices.Sort(u.Batteries)
+	u.Batteries = slices.Compact(u.Batteries)
+}
+
+func batteryImports(file *ast.File) []string {
+	var out []string
+	for _, imp := range file.Imports {
+		target, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		if name, ok := strings.CutPrefix(target, frameworkModule+"/battery/"); ok {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// call counts one call into pkg and reports whether it is a kit call.
+func (u *UIUsage) call(pkg string) (kit bool) {
+	switch pkg {
+	case frameworkModule + "/framework/ui", frameworkModule + "/core-ui/widget/preset":
+		u.Kit++
+		return true
+	case frameworkModule + "/framework/headless":
+		u.Headless++
+	case frameworkModule + "/core-ui/html":
+		u.Elements++
+	}
+	return false
 }
 
 func registersScreen(method string, call *ast.CallExpr) bool {

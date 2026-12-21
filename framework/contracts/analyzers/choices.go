@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -68,70 +68,82 @@ func usesFramework(p *contracts.Pass) bool {
 	}).(bool)
 }
 
+// handWritten is the write routes one entity has beside its own.
+type handWritten struct {
+	entity EntityInfo
+	first  Route
+	verbs  map[string]bool
+}
+
 func entityRoutesByHand(p *contracts.Pass) []contracts.Diagnostic {
-	type match struct {
-		entity EntityInfo
-		first  Route
-		verbs  map[string]bool
-	}
-	byPath := map[string]EntityInfo{}
-	for _, e := range Entities(p) {
-		for _, name := range []string{strings.ToLower(e.Name), strings.ToLower(e.Table)} {
-			if name != "" {
-				byPath[name] = e
-			}
-		}
-	}
+	byPath := entitiesByPath(p)
 	if len(byPath) == 0 {
 		return nil
 	}
-	found := map[string]*match{}
-	var order []string
+	found := map[string]*handWritten{}
+	var order []*handWritten
 	for _, r := range Routes(p).Routes {
 		verb := strings.ToUpper(r.Method)
 		if r.Screen || !mutatingMethods[verb] || frameworkSource(p, r.File) {
 			continue
 		}
-		collection := collectionPath(r.Pattern)
-		if collection == "" || strings.Count(strings.Trim(r.Pattern, "/"), "/")-strings.Count(strings.Trim(collection, "/"), "/") > 1 {
-			continue
-		}
-		e, ok := byPath[strings.ToLower(path.Base(collection))]
+		e, ok := byPath[recordPath(r.Pattern)]
 		if !ok {
 			continue
 		}
 		m := found[e.Name]
 		if m == nil {
-			m = &match{entity: e, first: r, verbs: map[string]bool{}}
+			m = &handWritten{entity: e, first: r, verbs: map[string]bool{}}
 			found[e.Name] = m
-			order = append(order, e.Name)
+			order = append(order, m)
 		}
 		m.verbs[verb] = true
 	}
 	var out []contracts.Diagnostic
-	for _, name := range order {
-		m := found[name]
-		verbs := make([]string, 0, len(m.verbs))
-		for v := range m.verbs {
-			verbs = append(verbs, v)
-		}
-		sort.Strings(verbs)
-		state, crud := "which serves them already", "on"
-		switch {
-		case m.entity.CRUDDisabled:
-			state, crud = "whose CRUD is turned off", "off"
-		case m.entity.CRUDUnread:
-			state, crud = "which can serve them itself", "unread"
-		}
-		d := diag(p, contracts.RuleEntityRouteByHand, m.first.File, m.first.Pos, fmt.Sprintf(
-			"%s on %s is written by hand for entity %q, %s", strings.Join(verbs, "/"), collectionPath(m.first.Pattern), name, state))
-		d.Evidence = map[string]string{
-			"entity": name, "methods": strings.Join(verbs, ","), "crud": crud,
-			"declared": fmt.Sprintf("%s:%d", m.entity.File, m.entity.Line),
-		}
-		out = append(out, d)
+	for _, m := range order {
+		out = append(out, m.diagnostic(p))
 	}
 	return out
+}
+
+func entitiesByPath(p *contracts.Pass) map[string]EntityInfo {
+	byPath := map[string]EntityInfo{}
+	for _, e := range Entities(p) {
+		byPath[strings.ToLower(e.Name)] = e
+		if e.Table != "" {
+			byPath[strings.ToLower(e.Table)] = e
+		}
+	}
+	delete(byPath, "")
+	return byPath
+}
+
+// recordPath returns the lower-case last segment of a collection or item
+// pattern, or "" for a pattern with more than one parameter after it.
+func recordPath(pattern string) string {
+	collection := collectionPath(pattern)
+	if collection == "" || strings.Count(strings.Trim(pattern, "/"), "/")-strings.Count(strings.Trim(collection, "/"), "/") > 1 {
+		return ""
+	}
+	return strings.ToLower(path.Base(collection))
+}
+
+func (m *handWritten) diagnostic(p *contracts.Pass) contracts.Diagnostic {
+	verbs := slices.Sorted(maps.Keys(m.verbs))
+	state, crud := "which serves them already", "on"
+	switch {
+	case m.entity.CRUDDisabled:
+		state, crud = "whose CRUD is turned off", "off"
+	case m.entity.CRUDUnread:
+		state, crud = "which can serve them itself", "unread"
+	}
+	d := diag(p, contracts.RuleEntityRouteByHand, m.first.File, m.first.Pos, fmt.Sprintf(
+		"%s on %s is written by hand for entity %q, %s", strings.Join(verbs, "/"), collectionPath(m.first.Pattern), m.entity.Name, state))
+	d.Evidence = map[string]string{
+		"entity": m.entity.Name, "methods": strings.Join(verbs, ","), "crud": crud,
+		"declared": fmt.Sprintf("%s:%d", m.entity.File, m.entity.Line),
+	}
+	return d
 }
 
 var foreignRouterImports = []string{
@@ -147,14 +159,8 @@ func foreignRouters(p *contracts.Pass, rel string, file *ast.File) []contracts.D
 		out = append(out, d)
 	}
 	for _, imp := range file.Imports {
-		target, err := strconv.Unquote(imp.Path.Value)
-		if err != nil {
-			continue
-		}
-		for _, known := range foreignRouterImports {
-			if target == known || strings.HasPrefix(target, known+"/") {
-				report(imp.Pos(), known, fmt.Sprintf("this file routes with %s beside the app's own router", known))
-			}
+		if known := foreignRouterImport(imp); known != "" {
+			report(imp.Pos(), known, fmt.Sprintf("this file routes with %s beside the app's own router", known))
 		}
 	}
 	aliases := importAliases(file)
@@ -163,15 +169,26 @@ func foreignRouters(p *contracts.Pass, rel string, file *ast.File) []contracts.D
 			report(call.Pos(), "http.ServeMux", "http.NewServeMux builds a second router: its routes skip the app's middleware and access checks")
 		}
 		for _, fn := range []string{"Handle", "HandleFunc"} {
-			call, ok := qualifiedCall(n, aliases, "net/http", fn)
-			if !ok || len(call.Args) != 2 {
-				continue
+			if call, ok := qualifiedCall(n, aliases, "net/http", fn); ok && len(call.Args) == 2 {
+				report(call.Pos(), "http.DefaultServeMux", fmt.Sprintf("http.%s registers on net/http's default mux, not on the app's router", fn))
 			}
-			report(call.Pos(), "http.DefaultServeMux", fmt.Sprintf("http.%s registers on net/http's default mux, not on the app's router", fn))
 		}
 		return true
 	})
 	return out
+}
+
+func foreignRouterImport(imp *ast.ImportSpec) string {
+	target, err := strconv.Unquote(imp.Path.Value)
+	if err != nil {
+		return ""
+	}
+	for _, known := range foreignRouterImports {
+		if target == known || strings.HasPrefix(target, known+"/") {
+			return known
+		}
+	}
+	return ""
 }
 
 type safeDefault struct {
@@ -211,52 +228,67 @@ var safeDefaultFields = []safeDefault{
 }
 
 func safeDefaultsOff(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
-	aliases := importAliases(file)
-	var out []contracts.Diagnostic
-	report := func(pos token.Pos, s safeDefault) {
-		d := diag(p, contracts.RuleSafeDefaultOff, rel, pos, fmt.Sprintf("%s: %s", s.name, s.off))
-		d.Evidence = map[string]string{"option": s.name, "package": s.pkg}
-		out = append(out, d)
-	}
-	var fields []safeDefault
+	scan := safeDefaultScan{aliases: importAliases(file)}
 	for _, s := range safeDefaultFields {
 		if importsAny(file, "gofastr/"+s.pkg) {
-			fields = append(fields, s)
+			scan.fields = append(scan.fields, s)
 		}
 	}
-	setTrue := func(pos token.Pos, name string, value ast.Expr) {
-		if !isTrue(unparen(value)) {
-			return
-		}
-		if i := slices.IndexFunc(fields, func(s safeDefault) bool { return s.name == name }); i >= 0 {
-			report(pos, fields[i])
-		}
-	}
+	var out []contracts.Diagnostic
 	ast.Inspect(file, func(n ast.Node) bool {
-		switch v := n.(type) {
-		case *ast.CallExpr:
-			for _, s := range safeDefaultCalls {
-				if _, ok := qualifiedCall(v, aliases, "gofastr/"+s.pkg, s.name); ok {
-					report(v.Pos(), s)
-				}
-			}
-		case *ast.KeyValueExpr:
-			if key, ok := v.Key.(*ast.Ident); ok {
-				setTrue(v.Pos(), key.Name, v.Value)
-			}
-		case *ast.AssignStmt:
-			if len(v.Lhs) != len(v.Rhs) {
-				return true
-			}
-			for i, lhs := range v.Lhs {
-				if sel, ok := lhs.(*ast.SelectorExpr); ok {
-					setTrue(v.Pos(), sel.Sel.Name, v.Rhs[i])
-				}
-			}
+		for _, s := range scan.off(n) {
+			d := diag(p, contracts.RuleSafeDefaultOff, rel, n.Pos(), fmt.Sprintf("%s: %s", s.name, s.off))
+			d.Evidence = map[string]string{"option": s.name, "package": s.pkg}
+			out = append(out, d)
 		}
 		return true
 	})
 	return out
+}
+
+type safeDefaultScan struct {
+	aliases map[string]string
+	// fields are the options of the packages the file imports.
+	fields []safeDefault
+}
+
+// off returns the protections n itself turns off.
+func (s safeDefaultScan) off(n ast.Node) []safeDefault {
+	switch v := n.(type) {
+	case *ast.CallExpr:
+		return slices.DeleteFunc(slices.Clone(safeDefaultCalls), func(d safeDefault) bool {
+			_, ok := qualifiedCall(v, s.aliases, "gofastr/"+d.pkg, d.name)
+			return !ok
+		})
+	case *ast.KeyValueExpr:
+		if key, ok := v.Key.(*ast.Ident); ok {
+			return s.setTrue(key.Name, v.Value)
+		}
+	case *ast.AssignStmt:
+		return s.assigned(v)
+	}
+	return nil
+}
+
+func (s safeDefaultScan) assigned(v *ast.AssignStmt) []safeDefault {
+	if len(v.Lhs) != len(v.Rhs) {
+		return nil
+	}
+	var out []safeDefault
+	for i, lhs := range v.Lhs {
+		if sel, ok := lhs.(*ast.SelectorExpr); ok {
+			out = append(out, s.setTrue(sel.Sel.Name, v.Rhs[i])...)
+		}
+	}
+	return out
+}
+
+func (s safeDefaultScan) setTrue(name string, value ast.Expr) []safeDefault {
+	i := slices.IndexFunc(s.fields, func(d safeDefault) bool { return d.name == name })
+	if i < 0 || !isTrue(unparen(value)) {
+		return nil
+	}
+	return s.fields[i : i+1]
 }
 
 var kitElements = map[string]string{
@@ -275,6 +307,14 @@ var (
 	reKitRole    = regexp.MustCompile(`\brole=["'](\w+)["']`)
 )
 
+// kitUse is the markup in one file that one kit component replaces.
+type kitUse struct {
+	component string
+	pos       token.Pos
+	what      string
+	n         int
+}
+
 func handrolledComponents(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
 	if hasPrefixAny(rel, designSystemPrefixes) || importsAny(file, "battery/email") {
 		return nil
@@ -282,77 +322,92 @@ func handrolledComponents(p *contracts.Pass, rel string, file *ast.File) []contr
 	if !importsAny(file, "core-ui/html", "core/render", "framework/ui", "core-ui/app", "core-ui/component") {
 		return nil
 	}
-	type use struct {
-		pos  token.Pos
-		what string
-		n    int
-	}
-	uses := map[string]*use{}
-	var order []string
-	note := func(pos token.Pos, what, component string) {
-		if component == "" {
-			return
-		}
-		u := uses[component]
-		if u == nil {
-			u = &use{pos: pos, what: what}
-			uses[component] = u
-			order = append(order, component)
-		}
-		u.n++
-	}
+	uses := map[string]*kitUse{}
+	var order []*kitUse
 	aliases := importAliases(file)
 	ast.Inspect(file, func(n ast.Node) bool {
-		switch v := n.(type) {
-		case *ast.CallExpr:
-			for tag := range kitElements {
-				name := strings.ToUpper(tag[:1]) + tag[1:]
-				if _, ok := qualifiedCall(v, aliases, "core-ui/html", name); ok {
-					note(v.Pos(), "html."+name, kitElements[tag])
-				}
+		for _, m := range kitMarkup(n, aliases) {
+			u := uses[m.component]
+			if u == nil {
+				u = &kitUse{component: m.component, pos: n.Pos(), what: m.what}
+				uses[m.component] = u
+				order = append(order, u)
 			}
-			for _, fn := range []string{"Tag", "TagNode"} {
-				if call, ok := qualifiedCall(v, aliases, "core/render", fn); ok && len(call.Args) > 0 {
-					if tag, isLit := stringLit(call.Args[0]); isLit {
-						note(v.Pos(), fmt.Sprintf("render.%s(%q)", fn, tag), kitElements[strings.ToLower(tag)])
-					}
-				}
-			}
-		case *ast.KeyValueExpr:
-			key, isLit := stringLit(v.Key)
-			if id, ok := v.Key.(*ast.Ident); ok {
-				key, isLit = id.Name, true
-			}
-			if role, ok := stringLit(v.Value); ok && isLit && strings.EqualFold(key, "role") {
-				note(v.Pos(), fmt.Sprintf("role=%q", role), kitRoles[role])
-			}
-		case *ast.BasicLit:
-			text, ok := stringLit(v)
-			// Prose that quotes a tag is documentation; markup opens with one.
-			if !ok || !strings.HasPrefix(strings.TrimSpace(text), "<") {
-				return true
-			}
-			for _, m := range reKitElement.FindAllStringSubmatch(text, -1) {
-				note(v.Pos(), "<"+m[1]+">", kitElements[m[1]])
-			}
-			for _, m := range reKitRole.FindAllStringSubmatch(text, -1) {
-				note(v.Pos(), fmt.Sprintf("role=%q", m[1]), kitRoles[m[1]])
-			}
+			u.n++
 		}
 		return true
 	})
 	var out []contracts.Diagnostic
-	for _, component := range order {
-		u := uses[component]
-		msg := fmt.Sprintf("%s is built by hand: the kit has %s", u.what, component)
+	for _, u := range order {
+		msg := fmt.Sprintf("%s is built by hand: the kit has %s", u.what, u.component)
 		if u.n > 1 {
-			msg = fmt.Sprintf("%s is built by hand, %d times in this file: the kit has %s", u.what, u.n, component)
+			msg = fmt.Sprintf("%s is built by hand, %d times in this file: the kit has %s", u.what, u.n, u.component)
 		}
 		d := diag(p, contracts.RuleHandrolledComponent, rel, u.pos, msg)
-		d.Evidence = map[string]string{"component": component, "markup": u.what, "count": strconv.Itoa(u.n)}
+		d.Evidence = map[string]string{"component": u.component, "markup": u.what, "count": strconv.Itoa(u.n)}
 		out = append(out, d)
 	}
 	return out
+}
+
+type kitMatch struct{ what, component string }
+
+// kitMarkup returns the markup n itself writes that the kit has a component for.
+func kitMarkup(n ast.Node, aliases map[string]string) []kitMatch {
+	var found []kitMatch
+	switch v := n.(type) {
+	case *ast.CallExpr:
+		found = elementCalls(v, aliases)
+	case *ast.KeyValueExpr:
+		if role, ok := stringLit(v.Value); ok && isRoleKey(v.Key) {
+			found = []kitMatch{{fmt.Sprintf("role=%q", role), kitRoles[role]}}
+		}
+	case *ast.BasicLit:
+		found = literalMarkup(v)
+	}
+	return slices.DeleteFunc(found, func(m kitMatch) bool { return m.component == "" })
+}
+
+func elementCalls(call *ast.CallExpr, aliases map[string]string) []kitMatch {
+	for tag, component := range kitElements {
+		name := strings.ToUpper(tag[:1]) + tag[1:]
+		if _, ok := qualifiedCall(call, aliases, "core-ui/html", name); ok {
+			return []kitMatch{{"html." + name, component}}
+		}
+	}
+	for _, fn := range []string{"Tag", "TagNode"} {
+		if _, ok := qualifiedCall(call, aliases, "core/render", fn); !ok || len(call.Args) == 0 {
+			continue
+		}
+		if tag, ok := stringLit(call.Args[0]); ok {
+			return []kitMatch{{fmt.Sprintf("render.%s(%q)", fn, tag), kitElements[strings.ToLower(tag)]}}
+		}
+	}
+	return nil
+}
+
+func isRoleKey(e ast.Expr) bool {
+	key, ok := stringLit(e)
+	if id, isIdent := e.(*ast.Ident); isIdent {
+		key, ok = id.Name, true
+	}
+	return ok && strings.EqualFold(key, "role")
+}
+
+func literalMarkup(lit *ast.BasicLit) []kitMatch {
+	text, ok := stringLit(lit)
+	// Prose that quotes a tag is documentation; markup opens with one.
+	if !ok || !strings.HasPrefix(strings.TrimSpace(text), "<") {
+		return nil
+	}
+	var found []kitMatch
+	for _, m := range reKitElement.FindAllStringSubmatch(text, -1) {
+		found = append(found, kitMatch{"<" + m[1] + ">", kitElements[m[1]]})
+	}
+	for _, m := range reKitRole.FindAllStringSubmatch(text, -1) {
+		found = append(found, kitMatch{fmt.Sprintf("role=%q", m[1]), kitRoles[m[1]]})
+	}
+	return found
 }
 
 var scriptJobs = []struct {
@@ -377,20 +432,28 @@ func registeredScripts(p *contracts.Pass) map[string]bool {
 			if !ok || !callsRegisterBehavior(file) {
 				continue
 			}
-			for _, group := range file.Comments {
-				for _, c := range group.List {
-					args, isEmbed := strings.CutPrefix(c.Text, "//go:embed ")
-					if !isEmbed {
-						continue
-					}
-					for _, name := range strings.Fields(args) {
-						out[path.Join(path.Dir(f.Rel), strings.Trim(name, "\"`"))] = true
-					}
-				}
+			for _, name := range embeddedNames(file) {
+				out[path.Join(path.Dir(f.Rel), name)] = true
 			}
 		}
 		return out
 	}).(map[string]bool)
+}
+
+func embeddedNames(file *ast.File) []string {
+	var out []string
+	for _, group := range file.Comments {
+		for _, c := range group.List {
+			args, _ := strings.CutPrefix(c.Text, "//go:embed ")
+			if args == c.Text {
+				continue
+			}
+			for _, name := range strings.Fields(args) {
+				out = append(out, strings.Trim(name, "\"`"))
+			}
+		}
+	}
+	return out
 }
 
 func callsRegisterBehavior(file *ast.File) bool {
