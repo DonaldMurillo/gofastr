@@ -180,3 +180,22 @@ func TestNoVisitorCookieSuppressesSeenCookie(t *testing.T) {
 		}
 	}
 }
+
+func TestVisitorMiddlewarePreservesFlusher(t *testing.T) {
+	a := start(t, telemetry.Config{})
+	var flushed bool
+	a.app.Router().Get("/stream", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f, ok := w.(http.Flusher)
+		if !ok {
+			t.Errorf("ResponseWriter %T does not implement http.Flusher", w)
+			return
+		}
+		f.Flush()
+		flushed = true
+	}))
+	rec := httptest.NewRecorder()
+	a.app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+	if !flushed || !rec.Flushed {
+		t.Fatalf("flushed=%v rec.Flushed=%v, want both true", flushed, rec.Flushed)
+	}
+}

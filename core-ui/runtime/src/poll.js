@@ -285,6 +285,7 @@
           s.held = 0;
           s.lastHTML = html;
           el.innerHTML = NS._html?.(html) ?? html;
+          NS.invalidate?.(location.pathname + location.search);
           if (NS.scanAndLoadCSS) NS.scanAndLoadCSS(el);
           refocus(el, was);
           // What the region holds once the modules that dress new

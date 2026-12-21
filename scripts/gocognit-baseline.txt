@@ -2608,7 +2608,6 @@
 24 framework/uihost/render_alt_meta_security_test.go TestRenderAltHidesGuardedMeta
 27 framework/uihost/renderscreen_test.go TestRecoveryLanguageMatchesPage
 46 framework/uihost/renderscreen_test.go TestRecoveryTitleAndLayoutSeeRequest
-16 framework/uihost/routescript.go (*UIHost).buildRouteScriptUncached
 32 framework/uihost/screen_method_test.go TestScreenRefusesUnsafeMethods
 16 framework/uihost/screen_panic_500_test.go TestErrorBoundaryScreenKeepsFallback
 20 framework/uihost/seo.go (*UIHost).RobotsTXT

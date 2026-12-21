@@ -481,7 +481,14 @@ attribute vocabulary changes again.
 
 **Screen cache + invalidation.** The router keeps a 20-entry LRU of
 rendered screens keyed by `pathname+search` (the initial page included)
-so back/forward is instant. Eviction never re-renders the visible page.
+so back/forward is instant. Screens that display live server state that
+changes without a local mutation opt out via `app.NoScreenCache()` /
+`Screen.WithNoScreenCache()` (manifest field `noCache: true`): neither
+navigator writes them to the screen cache and `preload` skips them, so
+every navigation fetches fresh server HTML. When a `data-cui-poll` region
+applies a changed reply, it also evicts the current page from the screen
+cache so navigating away and returning does not replay the pre-poll copy.
+Eviction never re-renders the visible page.
 An RPC that changed what the *current* screen shows should return island
 HTML or use `data-cui-rpc-navigate`: that updates what the reader sees.
 The cached copy of that screen is the runtime's to drop. A successful

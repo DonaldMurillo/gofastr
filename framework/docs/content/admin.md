@@ -57,7 +57,7 @@ Register sample payloads in `Config.EmailPreviews` so operators and developers c
 
 - Add custom entity columns, record tabs, views, and actions once via `app.EntityUI(entityui.Extensions{...})` and pass the returned `*entityui.UI` in `admin.Config.UI`.
 - Customize navigation, `AdminRole`/`Authorize`, `LoginPath`, email previews, and dashboard options via `admin.Config`.
-- Add pages of your own with `admin.Config.Pages`, a list of `admin.Page` (`Path`, `Title`, `Nav`, `Build`, optional `Part` for a polled region at `PagePartPath`, and optional `Action` for POST handlers at `PageActionPath`). `Build`, `Part`, and `Action` get the caller's own context, never the admin's elevation. Set `Page.Access` to narrow who sees or posts to a page beyond the admin gate: it returns false for a caller who gets 403, and a panic in it counts as false. Nil admits every admin.
+- Add pages of your own with `admin.Config.Pages`, a list of `admin.Page` (`Path`, `Title`, `Nav`, `Build`, optional `Part` for a polled region at `PagePartPath`, optional `Action` for POST handlers at `PageActionPath`, and optional `NoCache` to opt out of the client router's screen cache so every navigation fetches fresh server state). `Build`, `Part`, and `Action` get the caller's own context, never the admin's elevation. Set `Page.Access` to narrow who sees or posts to a page beyond the admin gate: it returns false for a caller who gets 403, and a panic in it counts as false. Nil admits every admin.
 - Add dashboard cards with `admin.Config.Cards` (`Key`, `Title`, `Build`, optional `Poll`, and optional `Access` to gate both initial render and `/_card/{key}` polling beyond the admin gate; nil admits every admin).
   ```go
   var payoutsTitle = i18n.Define("admin.payouts", "Payouts")

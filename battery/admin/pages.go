@@ -54,6 +54,10 @@ type Page struct {
 	// Action, when set, handles POST requests at PageActionPath behind the
 	// admin gate, cross-site check and Access, without admin elevation.
 	Action func(w http.ResponseWriter, r *http.Request)
+
+	// NoCache disables the client router's per-tab screen cache for this page
+	// so every navigation fetches fresh server state.
+	NoCache bool
 }
 
 // PagePartPath is where the admin at prefix serves the Part of the page at
@@ -133,6 +137,9 @@ func (b *Battery) mountPages(group *appui.ScreenGroup) {
 		s := b.screenNamed(group, p.Path, p.Title, b.tabTitle(p), false, func(ctx context.Context, _ map[string]string) render.HTML {
 			return b.buildSlot(ctx, "page "+p.Path, p.Build)
 		})
+		if p.NoCache {
+			s.WithNoScreenCache()
+		}
 		if p.Access != nil {
 			s.WithPolicy(appui.PolicyFunc(func(ctx context.Context) appui.Decision {
 				if b.pageAllows(ctx, p) {

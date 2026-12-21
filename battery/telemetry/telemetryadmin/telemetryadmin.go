@@ -41,6 +41,7 @@ func Pages(tel *telemetry.Plugin, adminPrefix string) []admin.Page {
 	}
 	for i := range pages {
 		pages[i].Access = platformOnly
+		pages[i].NoCache = true
 	}
 	return pages
 }

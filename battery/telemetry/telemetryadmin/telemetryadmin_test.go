@@ -23,6 +23,9 @@ func TestPagesSitUnderTheAdminPrefix(t *testing.T) {
 		t.Fatalf("pages: %+v", pages)
 	}
 	for _, p := range pages {
+		if !p.NoCache {
+			t.Errorf("%s: NoCache = false, want true so window switches never replay stale metrics", p.Path)
+		}
 		if p.Nav == nil || p.Nav.Group != telemetryadmin.NavGroup || p.Nav.Icon == "" || p.Title.Text(context.Background()) == "" {
 			t.Errorf("%s: nav %+v, title %q", p.Path, p.Nav, p.Title.Text(context.Background()))
 		}

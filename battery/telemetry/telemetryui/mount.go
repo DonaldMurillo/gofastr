@@ -97,7 +97,8 @@ func buildScreenGroup(path string, screens *Screens, allowed func(context.Contex
 			name = func(ctx context.Context) string { return title.Text(ctx) }
 		}
 		group.Screen(appui.NewScreen(at, &screen{allowed: allowed, name: name, draw: draw}).
-			WithTitle(title.Text(context.Background())), nil)
+			WithTitle(title.Text(context.Background())).
+			WithNoScreenCache(), nil)
 	}
 	add(screens.OverviewPath(), i18nui.TelemetryOverview, nil, screens.Overview)
 	add(screens.RequestsPath(), i18nui.TelemetryRequests, screens.RequestsTitle, screens.Requests)
