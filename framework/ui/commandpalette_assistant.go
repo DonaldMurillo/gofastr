@@ -4,10 +4,10 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/compute"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -18,10 +18,11 @@ import (
 //go:embed paletteassistant.js
 var paletteAssistantJS string
 
+// The marker loads the module as the palette opens, so the Ask button
+// needs no click replay; every page's behaviours block stays smaller.
 var _ = registry.RegisterBehavior("palette-assistant", paletteAssistantJS,
 	registry.Markers("[data-fui-palette-assistant]"),
-	registry.Requires("compute"),
-	registry.Interactions(registry.Interaction{Event: "click", Selector: "[data-fui-palette-ask]"}))
+	registry.Requires("compute"))
 
 // PaletteAssistant lets a reader of a CommandPalette describe the page
 // they want in plain words. The palette sends the words and one
@@ -57,8 +58,6 @@ const (
 	paletteAssistantSystem = "You route a visitor to one page of this site. Call open_page with the page that best matches what they ask for."
 )
 
-var paletteAssistantWorkerName = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
-
 var paletteAssistantReserved = []string{"prompt", "systemPrompt", "tools"}
 
 // paletteAssistantRoute is one page the assistant may open.
@@ -88,8 +87,8 @@ func checkPaletteAssistant(cfg CommandPaletteConfig) {
 	if a == nil {
 		return
 	}
-	if !paletteAssistantWorkerName.MatchString(a.Worker) {
-		panic("ui: CommandPalette Assistant Worker must name a registered compute worker (1-64 lowercase letters, digits, - or _), not " + strconv.Quote(a.Worker))
+	if !compute.ValidName(a.Worker) {
+		panic("ui: CommandPalette Assistant Worker must be a compute worker name (1-64 lowercase letters, digits, - or _), not " + strconv.Quote(a.Worker))
 	}
 	if a.Fn != "" && strings.TrimSpace(a.Fn) != a.Fn {
 		panic("ui: CommandPalette Assistant Fn " + strconv.Quote(a.Fn) + " has surrounding space")
@@ -177,6 +176,11 @@ type paletteAssistantView struct {
 func newPaletteAssistantView(ctx context.Context, cfg CommandPaletteConfig) *paletteAssistantView {
 	if cfg.Assistant == nil {
 		return nil
+	}
+	// Checked at render, not at config: workers register in init, and a
+	// palette built before them would refuse a name that will exist.
+	if _, ok := compute.LookupWorker(cfg.Assistant.Worker); !ok {
+		panic("ui: CommandPalette Assistant Worker " + strconv.Quote(cfg.Assistant.Worker) + " is not a registered compute worker — register it with compute.RegisterWorker or compute.RegisterWorkerWithOptions")
 	}
 	shortcut := cfg.Shortcut
 	if shortcut == "" {

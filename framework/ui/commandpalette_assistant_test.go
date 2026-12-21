@@ -7,7 +7,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/compute"
 )
+
+func init() {
+	for _, name := range []string{"router-model", "m"} {
+		compute.RegisterWorker(name, []byte("self.onmessage = () => {};"))
+	}
+}
 
 func assistantBody(t *testing.T, cfg CommandPaletteConfig) string {
 	t.Helper()
@@ -131,8 +139,8 @@ func TestPaletteAssistantRefusals(t *testing.T) {
 		a    PaletteAssistant
 		want string
 	}{
-		{"no worker", docs, PaletteAssistant{}, "Worker must name"},
-		{"bad worker", docs, PaletteAssistant{Worker: "Router Model"}, "Worker must name"},
+		{"no worker", docs, PaletteAssistant{}, "Worker must be"},
+		{"bad worker", docs, PaletteAssistant{Worker: "Router Model"}, "Worker must be"},
 		{"spaced fn", docs, PaletteAssistant{Worker: "m", Fn: " complete"}, "surrounding space"},
 		{"payload sets prompt", docs, PaletteAssistant{Worker: "m", Payload: map[string]any{"prompt": "x"}}, "cannot set prompt"},
 		{"payload sets tools", docs, PaletteAssistant{Worker: "m", Payload: map[string]any{"tools": nil}}, "cannot set tools"},
@@ -151,4 +159,19 @@ func TestPaletteAssistantRefusals(t *testing.T) {
 			CommandPalette(CommandPaletteConfig{Commands: tc.cmds, FallbackHref: "/docs", Assistant: &a})
 		})
 	}
+}
+
+func TestPaletteAssistantNeedsRegisteredWorker(t *testing.T) {
+	cfg := CommandPaletteConfig{
+		Commands:     []PaletteCommand{{Label: "Docs", Href: "/docs"}},
+		FallbackHref: "/docs",
+		Assistant:    &PaletteAssistant{Worker: "never-registered"},
+	}
+	defer func() {
+		r, _ := recover().(string)
+		if !strings.Contains(r, `"never-registered" is not a registered compute worker`) {
+			t.Errorf("panic = %q, want the unregistered worker named", r)
+		}
+	}()
+	assistantBody(t, cfg)
 }

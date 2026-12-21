@@ -1,6 +1,6 @@
 // palette-assistant: framework/ui's module for a CommandPalette with an
 // Assistant. The reader describes a page in plain words and asks (the
-// Ask button, Cmd/Ctrl+Enter, or Enter while no row is active); a
+// Ask button, Cmd/Ctrl+Enter, or Enter while the list shows no row); a
 // tool-calling model in a core-ui/compute worker answers with an
 // open_page call, and the palette opens the href of the command it
 // names. The model's words never become a URL: a name that is not one
@@ -91,13 +91,14 @@
   });
 
   // Capture phase, ahead of the combobox's Enter: Cmd/Ctrl+Enter always
-  // asks, and a plain Enter asks only when no row is active to pick.
+  // asks, and a plain Enter asks only when the open list shows no row,
+  // so Enter never asks over a row the reader could pick instead.
   doc.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.defaultPrevented || e.shiftKey || e.altKey) return;
     const input = e.target.closest?.('[data-hui-combobox-input]'), bar = barFor(input);
     if (!bar || !input.value.trim()) return;
-    const act = input.getAttribute('aria-activedescendant');
-    if (!(e.metaKey || e.ctrlKey) && act && doc.getElementById(act)) return;
+    const lb = doc.getElementById(input.getAttribute('aria-controls'));
+    if (!(e.metaKey || e.ctrlKey) && lb && !lb.hidden && lb.querySelector('[role="option"]:not([hidden]):not([aria-disabled="true"])')) return;
     e.preventDefault();
     ask(bar);
   }, true);
