@@ -25,6 +25,34 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
+  compact or uncached component CSS builds, with optional byte and idle
+  limits. The new adaptive default caches recurring styles. Select
+  `uihost.FirstPaintCacheFixed` for the previous first-use policy. Cached
+  styles no longer retain pages through component names. See [first-paint CSS caching](framework/docs/content/runtime-contract.md#first-paint-css-caching).
+
+### Changed
+
+- **Sign in with ChatGPT is tested on macOS.** The ticket desk example
+  (`examples/ai-desktop`) ran its smoke test with a real ChatGPT plan on
+  macOS arm64. Its [README](examples/ai-desktop/README.md) lists what passed
+  and what is still unchecked. Windows and Linux are still untested with a real account. After
+  it connects, the example now says it is connected instead of asking for
+  a model it has already picked.
+
+### Fixed
+
+- A command palette closed and opened again by a click opened with its
+  list hidden. Pressing the palette's shortcut while it was open also
+  hid the list.
+- Picking a command palette or combobox row with the keyboard left a
+  page with unsaved edits in a `data-hui-leave-guard` form without
+  asking. It now asks first, as a link click does.
+- A click inside a command palette but outside its search field and
+  list, such as on its footer, hid the list.
+
 ## [0.102.0] - 2026-12-20
 
 GoFastr 0.102 adds live data, scoped reads and HTTPS deployment with

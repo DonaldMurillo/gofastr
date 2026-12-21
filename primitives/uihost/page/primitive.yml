@@ -4,6 +4,7 @@ code:
   - framework/uihost/page.go
   - framework/uihost/headdata.go
   - framework/uihost/firstpaint.go
+  - framework/uihost/firstpaint_cache.go
   - framework/uihost/firstpaint_prune.go
   - framework/uihost/markupskew.go
   - framework/uihost/register_script.go
@@ -259,9 +260,42 @@ invariants:
       - test: framework/uihost.TestFirstPaintSubsetLinksAppWhenCombinedHeadExceedsBudget
       - test: examples/site.TestLandingPagesFitFirstRoundTrip
   - id: inline-bundle-cache-is-bounded
-    rule: A host holds at most 256 cached inline bundles, and builds any further component set's block per request.
+    rule: A host retains at most 256 full bundles and 256 subsets. Compact caps each at 64. Fixed builds misses on demand at capacity. Adaptive and Compact may replace the least recently used entry for a recurring combination. Off retains neither kind.
     enforced_by:
       - test: framework/uihost.TestSweepPageBundleCacheIsBounded
+      - test: framework/uihost.TestFirstPaintConcurrentAdmission
+      - test: framework/uihost.TestFirstPaintConcurrentSubsets
+      - test: framework/uihost.TestFirstPaintFullCacheSkipsAllocation
+      - test: framework/uihost.TestFirstPaintCacheLimits
+  - id: first-paint-cache-policy-preserves-inlining
+    rule: Adaptive admission is the default for new hosts and zero-value cache configurations. Cache policy changes retention only. Concurrent identical misses share one build even when caching is off.
+    enforced_by:
+      - test: framework/uihost.TestFirstPaintCacheModes
+      - test: framework/uihost.TestFirstPaintCoalescesMisses
+      - test: framework/uihost.TestFirstPaintPublishedDuringMiss
+      - test: framework/uihost.TestFirstPaintInvalidPolicy
+  - id: first-paint-cache-respects-budgets
+    rule: Adaptive and compact admission use bounded recent stylesheet hashes. The optional byte budget covers both indexes and timed expiry releases inactive entries without further traffic.
+    enforced_by:
+      - test: framework/uihost.TestFirstPaintFixedByteBudget
+      - test: framework/uihost.TestFirstPaintFixedIdleRefresh
+      - test: framework/uihost.TestFirstPaintPruningBudget
+      - test: framework/uihost.TestFirstPaintExpiredBeforeSweep
+      - test: framework/uihost.TestFirstPaintSharedByteBudget
+      - test: framework/uihost.TestFirstPaintAdaptiveWindow
+      - test: framework/uihost.TestFirstPaintIdleExpiry
+  - id: first-paint-cache-owns-its-strings
+    rule: Cached component names and single-name keys use registry storage. A scanned substring can retain the entire page or the copy made when separating inert templates, even after the response ends.
+    enforced_by:
+      - test: framework/uihost.TestFirstPaintNamesBelongToRegistry
+      - test: framework/uihost.TestFirstPaintFilteredNamesShareEntry
+  - id: first-paint-cache-keeps-only-usable-styles
+    rule: A fitting style shares its CSS with its prepared tag. Only oversized full bundles need a pruning plan. Full bundles and subsets that cannot be sent inline keep no prepared tag or deflate stream.
+    enforced_by:
+      - test: framework/uihost.TestFirstPaintCompressedCache
+      - test: framework/uihost.TestFirstPaintOverBudgetLinks
+      - test: framework/uihost.TestFirstPaintInvalidSubset
+      - test: framework/uihost.TestFirstPaintSubsetOverBudgetLinks
   - id: inlined-blocks-are-hash-allowed
     rule: "cspAllowInline adds the hashes to the -src-elem, else -src, else a new -src copied from default-src, of every comma-separated policy, leaves a list with 'unsafe-inline' and no nonce or hash alone, and refuses a policy whose list is 'none'; a refused enforced policy makes the page link, a report-only one is patched where it can be."
     enforced_by:
@@ -400,12 +434,24 @@ decisions:
     upholds: [first-paint-over-budget-links]
   - id: inline-caches-are-bounded
     date: 2026-11-16
-    status: accepted
+    status: superseded
+    superseded_by: adaptive-inline-cache-admission
     decision: A host caches at most 256 inlined bundles and 256 subsets, and builds a block per request past that.
     rejected:
       - option: An unbounded cache.
         why: The key set is every distinct component set the app's pages render, which no host controls.
-    upholds: [inline-bundle-cache-is-bounded]
+  - id: adaptive-inline-cache-admission
+    date: 2026-12-21
+    status: accepted
+    decision: Default to adaptive admission for repeated stylesheet combinations, age out cold entries and replace least recently used entries at capacity. Keep the 256-entry bounds on full bundles and subsets and retain first-use admission as an explicit Fixed mode.
+    rejected:
+      - option: Keep the first 256 entries for the life of every host.
+        why: A traffic shift to new layouts then forces every request for those layouts to repeat the expensive CSS work.
+      - option: Admit every first use while space remains.
+        why: A scan of rarely used pages would retain their styles and pruning plans even when no visitor returns to them.
+      - option: Remove the entry limits.
+        why: The number of distinct component and class combinations has no useful upper bound.
+    upholds: [inline-bundle-cache-is-bounded, first-paint-cache-policy-preserves-inlining, first-paint-cache-respects-budgets]
   - id: preload-as-classic-script
     date: 2026-11-16
     status: accepted

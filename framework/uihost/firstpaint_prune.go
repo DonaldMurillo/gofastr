@@ -62,17 +62,7 @@ func (ds *UIHost) subsetBlockFor(b bundleBlock, markup ...string) (bundleBlock, 
 		return bundleBlock{}, false
 	}
 	key := subsetKey{bundleKey: b.key, present: string(present)}
-	c := &ds.firstPaint
-	if v, ok := c.subsets.Load(key); ok {
-		blk := v.(bundleBlock)
-		return blk, blk.ok
-	}
-	out := ds.buildSubsetBlock(b, present)
-	if c.nSubsets.Load() < maxCachedBundles {
-		if _, loaded := c.subsets.LoadOrStore(key, out); !loaded {
-			c.nSubsets.Add(1)
-		}
-	}
+	out := ds.firstPaint.blocks().get(key, func() bundleBlock { return ds.buildSubsetBlock(b, present) })
 	return out, out.ok
 }
 
@@ -367,11 +357,17 @@ func (ds *UIHost) buildSubsetBlock(b bundleBlock, present []byte) bundleBlock {
 	}
 	css := b.prunePlan.prune(present)
 	out.inlineBlock, out.ok = newInlineBlock(css)
-	if out.ok {
-		out.inlineBlock.tagHTML = buildCompStyleTag(out.names, out.href, out.inlineBlock.body)
-		out.inlineBlock.tagFlate, out.inlineBlock.tagCRC = deflateSyncBlock(out.inlineBlock.tagHTML)
+	if !out.ok {
+		return bundleBlock{}
 	}
-	out.fitsHead = out.ok && ds.fullInlineHeadFits(out.inlineBlock)
+	out.fitsHead = ds.fullInlineHeadFits(out.inlineBlock)
+	if !out.fitsHead {
+		scheme, ok := colorSchemeBlock()
+		if !ok || out.gz+scheme.gz > firstPaintBudget {
+			return bundleBlock{}
+		}
+	}
+	out.prepareStyle(buildCompStyleTag(out.names, out.href, out.body))
 	return out
 }
 
