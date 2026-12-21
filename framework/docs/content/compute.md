@@ -157,11 +157,11 @@ _, palette := ui.CommandPalette(ui.CommandPaletteConfig{
 _ = palette
 ```
 
-The palette shows a line saying the reader can describe the page they want in plain words, with an Ask button. Ask, Cmd/Ctrl+Enter, or Enter while no row matches calls `compute.task(Worker, Fn, payload)` with the reader's words as `prompt`, a fixed `systemPrompt`, and one tool, `open_page`, whose `page` argument is an enum of the commands' labels (each command's `Meta` describes it). When the result's `function_calls` (or `parsed.function_calls`) holds an `open_page` call naming a command's label, in any case, or its exact `Href`, the palette closes and opens that `Href` through the client router. Any other answer opens nothing and says no page matches. The model's text never becomes a URL. Progress frames with a numeric `progress` show as a loading percentage while the model downloads. Typing again or closing the palette aborts the call.
+The palette shows a line saying the reader can describe the page they want in plain words, with an Ask button. Ask, Cmd/Ctrl+Enter, or Enter while the list shows no row calls `compute.task(Worker, Fn, payload)` with the reader's words as `prompt`, a fixed `systemPrompt`, and one tool, `open_page`, whose `page` argument is an enum of the commands' labels (each command's `Meta` describes it). When the result's `function_calls` (or `parsed.function_calls`) holds an `open_page` call naming a command's label, in any case, or its exact `Href`, the palette closes and opens that `Href` through the client router. Any other answer opens nothing and says no page matches. The model's text never becomes a URL. Progress frames with a numeric `progress` show as a loading percentage while the model downloads. Typing again or closing the palette aborts the call.
 
 | `PaletteAssistant` field | Contract |
 | --- | --- |
-| `Worker` | Required. A registered compute worker name (1-64 lowercase letters, digits, `-` or `_`). |
+| `Worker` | Required. A compute worker name (1-64 lowercase letters, digits, `-` or `_`); the palette panics at config time on a bad name and at render when no worker is registered under it. |
 | `Fn` | The worker function. Default `complete`, the Cactus worker's tool-calling entry. |
 | `Payload` | Extra JSON fields on every call, such as the model file and asset bases. It cannot set `prompt`, `systemPrompt` or `tools`, and must encode as JSON. |
 | `Hint` | Replaces the localized hint line. |

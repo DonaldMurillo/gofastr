@@ -43,7 +43,7 @@
 
   // mode: 0 closed, 1 listbox open, 2 empty message open.
   function setPanel(input, lb, mode) {
-    const empty = partOf(lb, EMPTY);
+    const empty = partOf(lb, EMPTY), was = showing(lb);
     if (empty) empty.hidden = mode !== 2;
     lb.hidden = mode !== 1;
     input.setAttribute('aria-expanded', String(!lb.hidden));
@@ -53,7 +53,7 @@
     }
     if (mode) {
       dismissed.delete(input);
-      openedAt.set(input, performance.now());
+      if (!was) openedAt.set(input, performance.now());
     } else {
       dismissed.add(input);
       const status = partOf(lb, STATUS);

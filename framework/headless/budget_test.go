@@ -47,8 +47,9 @@ func TestBehaviorModuleSizeBudgets(t *testing.T) {
 		// TestCancelledEnterKeepsCombobox pins prior Enter prevention: 2524
 		// measured. The outside-click guard for a list opened by the click
 		// itself, and for its widget's own trigger (framework/ui's
-		// TestPaletteReopensOnItsCommands), took it to 2606; + 2.
-		{ComboboxBehaviorName, "combobox.js", 2608},
+		// TestPaletteReopensOnItsCommands), stamped only when the list goes
+		// from hidden to shown, took it to 2616; + 2.
+		{ComboboxBehaviorName, "combobox.js", 2618},
 	} {
 		got := behaviorGzipSize(t, tc.file)
 		t.Logf("%s (%s) gzip = %d bytes (budget %d)", tc.name, tc.file, got, tc.budget)

@@ -109,8 +109,8 @@ func enter(modifiers int64) chromedp.Action[chromedp.Void] {
 // TestPaletteAssistantRoutesPlainWords drives the assistant the way a
 // reader does: words no row matches, then Enter, open the command the
 // model named; a page the model makes up opens nothing; a failing
-// model says so; new words void an answer still loading; and Enter on
-// a matching row still picks the row.
+// model says so; new words void an answer still loading; Enter over
+// rows asks nothing; and Enter on a matching row still picks the row.
 func TestPaletteAssistantRoutesPlainWords(t *testing.T) {
 	base := assistantPaletteServer(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(60*time.Second))
@@ -176,6 +176,17 @@ func TestPaletteAssistantRoutesPlainWords(t *testing.T) {
 			poll(status + ` === 'Not sure where it is? Describe it in plain words.'`),
 			chromedp.Sleep(1200 * time.Millisecond),
 			poll(`window.__nav.join() === '/cmd/007'`),
+		}},
+		// Server search can draw rows with none highlighted: a plain
+		// Enter over rows the reader could pick must not ask the model.
+		{"Enter over rows with none active asks nothing", []chromedp.Action[chromedp.Void]{
+			clear,
+			typeWords("Command 004"),
+			poll(`!!document.getElementById('command-palette-input').getAttribute('aria-activedescendant')`),
+			chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('command-palette-input'); i.setAttribute('aria-activedescendant', ''); for (const o of document.querySelectorAll('[role="option"].is-active')) o.classList.remove('is-active'); })()`),
+			enter(0),
+			chromedp.Sleep(300 * time.Millisecond),
+			poll(status + ` === 'Not sure where it is? Describe it in plain words.' && !document.querySelector('[data-fui-palette-assistant]').hasAttribute('aria-busy') && window.__nav.join() === '/cmd/007'`),
 		}},
 		{"Enter on a matching row picks it", []chromedp.Action[chromedp.Void]{
 			clear,
