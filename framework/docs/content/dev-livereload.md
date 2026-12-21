@@ -1,6 +1,6 @@
 # Dev-mode livereload and inspector
 
-When you run `gofastr dev`, GoFastr watches your source files, rebuilds and restarts on save, refreshes open browser tabs over SSE, enables the visual layout inspector (`Alt+Shift+L`), and activates dev-mode MCP tools automatically — zero app code required.
+When you run `gofastr dev`, GoFastr watches your source files, rebuilds and restarts on save, swaps the new build into open browser tabs without reloading them, enables the visual layout inspector (`Alt+Shift+L`), and activates dev-mode MCP tools automatically — zero app code required.
 
 ## Environment gates
 
@@ -8,17 +8,49 @@ When you run `gofastr dev`, GoFastr watches your source files, rebuilds and rest
 | --- | --- | --- |
 | `GOFASTR_DEV` | unset | Set to `1` by `gofastr dev`; activates livereload, dev MCP, and uncached static assets |
 | `GOFASTR_ENV` | unset | `production`, `prod`, `live`, or `staging` acts as a hard kill switch disabling dev features even if `GOFASTR_DEV=1` |
-| `GOFASTR_DEV_LIVERELOAD` | unset (on) | Set to `0` to disable browser auto-reload while keeping rebuild-on-save |
+| `GOFASTR_DEV_LIVERELOAD` | unset (on) | Set to `0` to leave open tabs alone while keeping rebuild-on-save |
+| `GOFASTR_DEV_SWAP` | unset (on) | Set to `0` to reload open tabs on every rebuild instead of swapping the new build in |
 | `GOFASTR_DEV_LAYOUT` | unset (on) | Set to `0` to disable the layout overlay script |
 | `GOFASTR_DEV_MCP` | unset (on) | Set to `0` to disable dev-mode `/mcp` auto-mount |
 
 ## How livereload works
 
 - `framework.NewApp()` registers `GET /__livereload` (SSE stream sending a build ID on connect) and `GET /__livereload.js` (CSP-safe external script injected automatically into `uihost` and full HTML responses).
-- Open tabs reload only when a reconnect reports a **new** build ID; transient disconnects preserve unsaved form state.
-- **Hold page while building/failing:** during builds or compile/a11y failures, `gofastr dev` holds the port and answers `503` with compiler/lint output (localhost only; the output and the hold's `/__livereload` stream answer only the bind's own loopback host names) so tabs show the error and reload automatically once your fix compiles.
+- Open tabs change only when a reconnect reports a **new** build ID; a dropped connection alone changes nothing. A tab reconnects within about 150 ms of the new binary answering.
+- Every response carries the build ID in a `Server-Timing: gofastr-build` header, so a tab knows which build rendered it.
+- **Hold page while building/failing:** during builds or compile/a11y failures, `gofastr dev` holds the port and answers `503` with compiler/lint output (localhost only; the output and the hold's `/__livereload` stream answer only the bind's own loopback host names). A tab that was open before the failure keeps its page and shows the output in a panel at the bottom, above any open dialog. The panel goes away when your fix compiles. With `GOFASTR_DEV_SWAP=0` it reloads into the hold page instead. A tab opened during the failure shows the hold page and reloads once the app is back.
 - **Loopback-only by default:** if you bind a non-loopback address (`0.0.0.0:8080`), livereload and dev MCP turn off unless you opt in with `GOFASTR_DEV_LIVERELOAD_EXPOSE=1` or `GOFASTR_DEV_MCP_EXPOSE=1` (exposing dev MCP grants unauthenticated remote access). `dev.LiveReloadKept(loopback)` is that rule for livereload, and the `gofastr dev` hold page applies it too.
 - **Uncached project assets:** static files serve with `Cache-Control: no-store` in dev mode so CSS/JS edits never stick in browser cache.
+
+## Hot swap
+
+On a new build the tab asks for its own address again, compares that HTML with what the last build rendered, and changes only what differs. Typed text, focus, scroll position, signals and open dialogs stay. An edit inside an open modal or panel shows up in it. Changed stylesheets load before the old ones are dropped.
+
+```bash
+gofastr dev                      # swap, with a full reload as the fallback
+GOFASTR_DEV_SWAP=0 gofastr dev   # always a full reload
+```
+
+The browser console says which one happened, and why:
+
+```text
+[gofastr] swapped the new build in, 48 ms
+[gofastr] reloaded the page: the routes, actions or runtime modules changed
+```
+
+A tab does a full reload when:
+
+- a script changed: the runtime, one of its modules, or a file you serve from `WithExtraScripts`
+- a screen, server action or runtime module was added, renamed or removed
+- the page has changed the text, attribute or list items your edit touches since it loaded
+- CSS changed for a component the page only got through a client navigation, or a `<style>` block changed
+- an open widget's own configuration changed, or it is gone from the new build
+- the new build redirects the page or answers it with an error
+- the page does not run the GoFastr runtime, such as a static HTML file
+
+Only HTML and CSS are swapped. Your Go process restarts on every build, so anything it held in memory is gone. Keep state in the database or in signals ([reactivity](reactivity.md)).
+
+To have something to compare with, the tab requests each page a second time, right after it loads and after each client navigation. In dev, a screen's `Load` therefore runs twice per visit. Nothing is requested twice with `GOFASTR_DEV_SWAP=0` or in production.
 
 ## Layout inspector (`Alt+Shift+L` / `Option+Shift+L`)
 
@@ -32,6 +64,8 @@ Under `gofastr dev`, GoFastr mounts `/mcp` automatically with introspection tool
 
 ## Common mistakes
 
+- **Counting visits or writing to the database in a screen's `Load`:** the second request described under [Hot swap](#hot-swap) doubles it in dev. Set `GOFASTR_DEV_SWAP=0` when you need one request per visit.
+- **Expecting an edit to an initial signal value to leave the page's value alone:** when the value the server seeds changes, the swap sets the signal to the new one.
 - **Setting `GOFASTR_ENV=production` (or `prod`/`live`/`staging`) locally and wondering why livereload stopped:** those values override `GOFASTR_DEV=1`.
 - **Registering `/__livereload` or adding `/__livereload.js` to `WithExtraScripts` manually:** already wired automatically in dev mode; doing it by hand causes route collisions or duplicate script tags.
 - **Using `GOFASTR_DEV_MCP_EXPOSE=1` on a shared network:** exposes unauthenticated dev MCP tools to anyone who can reach the port.

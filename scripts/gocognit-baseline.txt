@@ -1869,7 +1869,6 @@
 19 framework/crud_write_round_test.go TestPivotLinkRaceIsNoError
 19 framework/crud_write_round_test.go TestTypedHookKeepsBigJSONInt
 18 framework/dev/htmlinject.go documentScripts
-21 framework/dev/livereload.go RegisterLiveReload
 18 framework/devmcp_expose_security_test.go TestDevMCPExposeAcceptsRemoteHost
 17 framework/display_check.go checkShowWhen
 18 framework/display_check.go validateDisplayQueries

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
@@ -50,6 +51,14 @@ func TestReloadClientCoversEveryEdit(t *testing.T) {
 		if !strings.Contains(js, "addEventListener("+ev) {
 			t.Errorf("reload client does not listen for %s", ev)
 		}
+	}
+}
+
+func TestReloadClientFollowsLikeTheOthers(t *testing.T) {
+	rec := httptest.NewRecorder()
+	live.ServeReloadJS(rec, httptest.NewRequest("GET", "/.kiln/reload.js", nil))
+	if js := rec.Body.String(); !strings.Contains(js, devmode.FollowJS) || strings.Count(js, "new EventSource(") != 1 {
+		t.Error("the reload client opens its stream without devmode.FollowJS")
 	}
 }
 

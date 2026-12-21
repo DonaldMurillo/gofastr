@@ -27,6 +27,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
+  changes only the HTML and CSS that differ. Typed text, focus, scroll and
+  open dialogs stay. A changed script or route, or a change the tab cannot
+  apply safely, is still a full reload, and the browser console says why. A
+  build error now shows in a panel over the page instead of replacing it.
+  In dev the tab requests each page twice, so a screen's `Load` runs twice
+  per visit. Set `GOFASTR_DEV_SWAP=0` for a full reload every time. See
+  [Dev livereload](framework/docs/content/dev-livereload.md#hot-swap).
+
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with optional byte and idle
   limits. The new adaptive default caches recurring styles. Select
@@ -80,6 +89,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Tabs under `gofastr dev` and Kiln notice a restarted server sooner.**
+  They ask again every 150 ms. Before, the browser waited about three
+  seconds.
 - **iMessage shows link cards.** Apple's preview creates its own
   Trusted Types policy, which the default CSP's named list refused, so
   it showed no card. A request whose User-Agent names
