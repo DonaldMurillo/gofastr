@@ -467,7 +467,8 @@ var previousHeadings = map[string]map[string][]string{
 		"verify-and-build-title": {"s6"},
 	},
 	"auth": {
-		"service-accounts-scoped-api-tokens": {"service-accounts--scoped-api-tokens"},
+		"service-accounts-scoped-api-tokens":   {"service-accounts--scoped-api-tokens"},
+		"identity-linking-security-guarantees": {"identity-linking--security-guarantees"},
 	},
 	"app-spec": {
 		"composite-keys-primary-key": {"composite-keys-primary_key"},

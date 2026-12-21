@@ -217,7 +217,7 @@ func TestE2E_SectionLayers_PagerKeepsCurrentTopicVisible(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		pageReady(),
-		sectionLayerClick(`header a[href="/philosophy"]`),
+		sectionLayerClick(`[data-cui-scope="docsite-footer"] a[href="/philosophy"]`),
 		chromedp.WaitVisible(`.cui-section-menu__rail a[aria-current="page"]`),
 		pageReady(),
 		sectionLayerClick(`nav[aria-label="Docs pages"] a[href="/get-started"]`),

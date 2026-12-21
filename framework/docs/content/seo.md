@@ -7,13 +7,15 @@ GoFastr emits `<head>` metadata, Open Graph, Twitter cards, JSON-LD, `/sitemap.x
 ```go
 host := uihost.New(site,
 	uihost.WithDescription("Freight visibility for mid-market shippers."),
-	uihost.WithOpenGraph(uihost.OG{Title: "Freightline", URL: "https://freightline.example", Type: "website"}),
+	uihost.WithOpenGraph(uihost.OG{Title: "Freightline", Image: "https://freightline.example/og.png", Type: "website"}),
 	uihost.WithTwitterCard(uihost.TwitterCard{Card: "summary_large_image", Site: "@freightline"}),
 	uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://freightline.example"}),
 	uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
 	uihost.WithAppIcons(image.AppIcons(logoPNG)), // serves 32/180/192/512px PNGs, /favicon.ico, and PWA icons
 )
 ```
+
+When a page carries any `og:` tag but no `og:description`, the host copies the page's `<meta name="description">` (its own, or the `WithDescription` default) into `og:description`. Discord and Slack read only `og:description` once a page has Open Graph tags, so without it a shared link unfurls with a title and no text. A host with no `og:` tags gets none added. Size the `og:image` at 1200×630, the ratio link previews crop to.
 
 Other options: `WithRobotsMeta("noindex")` (staging), `WithFavicon`, `WithThemeColor`, `WithPreconnect`, `WithFontPreload` (see [Theming](theming.md#self-hosting-web-fonts)).
 
@@ -37,6 +39,7 @@ Turn missing SEO metadata into boot failures with `uihost.WithStrict()` (see [St
 ## Common mistakes
 
 - **Setting sitewide `WithCanonicalURL`:** declares the homepage canonical for every page; use per-screen `ScreenCanonical` instead.
+- **Setting a sitewide `OG.URL`:** names the homepage as every page's `og:url`, so a shared link to any page unfurls as the homepage. Leave it empty, or set `og:url` per screen through `ScreenSEO`.
 - **Forgetting `StaticPathsProvider` on dynamic routes (`/posts/:slug`):** dynamic screens disappear from `/sitemap.xml` and static exports without it.
 - **Expecting per-screen `SEO.Robots` to override sitewide `WithRobotsMeta("noindex")`:** both emit and crawlers apply the stricter directive; drop `WithRobotsMeta` in production.
 - **Injecting `<script>` / JSON-LD via `WithHeadHTML`:** `WithHeadHTML` scrubs active tags (`<script>`, `<style>`, `<iframe>`, `on*=`); use `core-ui/seo` and `ScreenSchema`.

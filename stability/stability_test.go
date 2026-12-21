@@ -113,6 +113,7 @@ func TestClassifyLongestPrefixWins(t *testing.T) {
 		{ModulePath + "/primitives", Provisional},
 		{ModulePath + "/cmd/primitives/importcheck", Provisional},
 		{ModulePath + "/cmd/gofastr", Provisional},
+		{ModulePath, Internal},
 	}
 	for _, c := range cases {
 		got, ok := Classify(c.path)

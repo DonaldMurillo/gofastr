@@ -101,9 +101,9 @@ func TestE2ESitemapXML(t *testing.T) {
 	for _, want := range []string{
 		`<?xml version="1.0"`,
 		`xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"`,
-		fmt.Sprintf("<loc>%s/</loc>", siteOrigin),
+		fmt.Sprintf("<loc>%s/</loc>", publicURL()),
 		// Site has /seo not /components/seo.
-		fmt.Sprintf("<loc>%s/seo</loc>", siteOrigin),
+		fmt.Sprintf("<loc>%s/seo</loc>", publicURL()),
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sitemap missing %s\n%s", want, body)
@@ -126,7 +126,7 @@ func TestE2ERobotsTxt(t *testing.T) {
 	for _, want := range []string{
 		"User-agent: *",
 		"Disallow: /__gofastr/",
-		"Sitemap: " + siteOrigin + "/sitemap.xml",
+		"Sitemap: " + publicURL() + "/sitemap.xml",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("robots.txt missing %q\n%s", want, body)
@@ -157,7 +157,7 @@ func TestE2ECanonicalLink(t *testing.T) {
 	base := startE2EServer(t)
 	// Site route is /seo; the canonical uses siteOrigin.
 	_, _, body := fetchE2E(t, base, "/seo")
-	if !hasHeadElement(t, body, "link", map[string]string{"rel": "canonical", "href": siteOrigin + "/seo"}) {
+	if !hasHeadElement(t, body, "link", map[string]string{"rel": "canonical", "href": publicURL() + "/seo"}) {
 		t.Errorf("expected per-page canonical, got:\n%s", snippet(body, "rel=\"canonical\""))
 	}
 }
@@ -252,7 +252,7 @@ func TestE2ESEOBundleEmitsHead(t *testing.T) {
 		attrs map[string]string
 	}{
 		{"meta", map[string]string{"name": "description", "content": "Bundle-style SEO declaration in one method."}},
-		{"link", map[string]string{"rel": "canonical", "href": siteOrigin + "/seo-bundle"}},
+		{"link", map[string]string{"rel": "canonical", "href": publicURL() + "/seo-bundle"}},
 		{"link", map[string]string{"rel": "alternate", "hreflang": "en"}},
 		{"link", map[string]string{"rel": "alternate", "hreflang": "x-default"}},
 		{"meta", map[string]string{"name": "robots", "content": "index,follow"}},
