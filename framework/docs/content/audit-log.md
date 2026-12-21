@@ -24,7 +24,7 @@ app.WithAuditLog(framework.AuditConfig{
 `EnsureAuditTable` creates `audit_log` (`id`, `entity`, `op`, `record_id`, `actor_id`, `tenant_id`, `created_at`, `diff`, `reason`):
 - `id` is a non-enumerable random ID (`aud_<32 hex>`).
 - `op` is `create`, `update`, `delete`, `restore`, `purge`, `transition:<key>`, or `state_override` (carrying `reason`).
-- `diff` stores `{"new": ...}` on create, `{"old": ..., "new": ...}` on update/transition, and `{"old": ...}` on delete.
+- `diff` stores `{"new": ...}` on create, `{"old": ..., "new": ...}` on update/transition, and `{"old": ...}` on delete. A write made by an HTTP request also stores `meta.client_ip` and `meta.user_agent`, which are personal data: count them in your retention policy.
 - `tenant_id` captures `tenant.GetTenantID(ctx)` automatically (`battery/admin`'s `/admin/audit` scopes queries strictly to `WHERE tenant_id = $1` when a tenant is in context).
 - Sensitive record IDs (keys named `api_key`, `token`, `secret`, etc.) are stored as `sha256:<hex>` by default (`framework.AuditDigestID` detects hashed IDs).
 - If a custom `Redact` callback panics or returns a row that cannot be encoded as JSON, each value in that row becomes `"[redaction failed]"`. An update keeps the other row if it was successfully redacted.
@@ -40,6 +40,20 @@ mgr := auth.New(auth.AuthConfig{
 	UserStore: myUserStore,
 })
 ```
+
+The event is the row's `op`. These are all of them:
+
+| Area | Events |
+|---|---|
+| Sign-in | `login.succeeded`, `login.pending_2fa` (password accepted, second factor still due), `login.failed`, `session.revoked` |
+| Accounts | `register.succeeded`, `register.duplicate`, `email.verified`, `account.claimed`, `roles.updated` |
+| Password | `password.changed`, `password.change_failed`, `password.reset_requested`, `password.reset_completed`, `reset_tokens.purged` |
+| Two-factor | `2fa.enrolled`, `2fa.disabled`, `2fa.challenge_succeeded`, `2fa.challenge_failed`, `2fa.challenge_locked`, `2fa.backup_codes_regenerated` |
+| OAuth | `oauth.login`, `oauth.linked`, `oauth.unlinked`, `oauth.refused` |
+| Magic links | `magiclink.requested`, `magiclink.consumed`, `magiclink_tokens.purged` |
+| Email codes | `emailcode.requested`, `emailcode.consumed`, `emailcode.failed`, `emailcode.locked`, `emailcode_tokens.purged` |
+| Passkeys | `passkey.registered`, `passkey.renamed`, `passkey.deleted`, `passkey.reauthenticated`, `passkey.refused`, `passkey.clone_suspected` |
+| API tokens | `token.created`, `token.revoked`, `token.auth_failed` |
 
 Security posture of auth audit rows:
 - Never records credentials (passwords, hashes, tokens, TOTP secrets, backup codes).

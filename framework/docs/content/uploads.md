@@ -58,7 +58,7 @@ app.Router().Get("/files/{key...}", http.HandlerFunc(func(w http.ResponseWriter,
 }))
 ```
 
-- **Cleanup:** deleting a record (or erasing a user via `App.EraseUserData`) removes associated stored objects.
+- **Cleanup:** deleting a record (or erasing a user via `App.EraseUserData`) removes associated stored objects. A soft delete keeps them, so the record can be restored, until the row is purged.
 
 ## Storage keys on JSON and in-process writes
 

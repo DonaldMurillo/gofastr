@@ -6,7 +6,7 @@ Three GoFastr apps run in production: Barcode & QR Code Maker, gofastr.dev, and 
 
 ## Who maintains it?
 
-One person. There is no company behind it and no support contract. Report bugs in [GitHub issues](https://github.com/DonaldMurillo/gofastr/issues), ask questions in [Discussions](https://github.com/DonaldMurillo/gofastr/discussions), and send security reports through the private channel on the [security page](/security).
+One person. There is no company behind it and no support contract. Report bugs in [GitHub issues](https://github.com/DonaldMurillo/gofastr/issues), ask questions [with the question template](https://github.com/DonaldMurillo/gofastr/issues/new?template=question.md), and send security reports through the private channel on the [security page](/security).
 
 ## What does it cost?
 
@@ -26,7 +26,7 @@ No. You run the binary on your own machine or server. See [Deploy](/docs/deploy)
 
 ## How do I upgrade between versions?
 
-Run `gofastr upgrade` before you change the version in `go.mod`. It lists every place in your app that a breaking change affects and what to write instead. See [Upgrading](/docs/upgrading).
+Run `gofastr upgrade` before you change the version in `go.mod`. It scans your app for the code each breaking change is known to affect, prints the file and line, and says what to write instead. Files it could not read are listed as unscanned. See [Upgrading](/docs/upgrading).
 
 ## How is it different from Next.js, HTMX, or PocketBase?
 

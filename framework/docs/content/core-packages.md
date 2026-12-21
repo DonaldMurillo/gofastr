@@ -20,7 +20,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 ### `core/router`
 - **What:** Method-based HTTP router over Go 1.22's `http.ServeMux` (`METHOD /pattern` with `{id}` captures), route groups (`Group`, `Prefix`, `Root`, `ResourceGroup` / `RouteResource`), middleware chaining (`Use` outside-in, `UseInner` innermost), `ValidatePattern`, and sanitized path params (`Param`, `SanitizePathParam`).
 - **Use:** Direct via `app.Router()`. Start at `core/router/router.go` (`Router`).
-- **Key contracts:** `Param` strips control chars, backslashes, decoded `/`, and `.` and `..` segments, and panics if the matched pattern declares no wildcard of that name (`handler.Bind` leaves undeclared `path` tags zero so one input struct can serve both `POST /users` and `PUT /users/{id}`). `SetRegistrationOwner` captures ownership when registering middleware and fallback handlers. Disabled owners yield to the next handler on each request, including cached chains. Pre-chain hooks (`SetRouteGate`, `SetServeHook`, `PreRoute`) recover panics themselves since `Recovery` middleware hasn't run yet.
+- **Key contracts:** `Param` cuts the value at the first CR, LF, NUL, backslash, decoded `/` or `.`/`..` segment, and panics if the matched pattern declares no wildcard of that name (`handler.Bind` leaves undeclared `path` tags zero so one input struct can serve both `POST /users` and `PUT /users/{id}`). `SetRegistrationOwner` captures ownership when registering middleware and fallback handlers. Disabled owners yield to the next handler on each request, including cached chains. Pre-chain hooks (`SetRouteGate`, `SetServeHook`, `PreRoute`) recover panics themselves since `Recovery` middleware hasn't run yet.
 
 ### `core/middleware`
 - **What:** Standard HTTP middleware primitives (`Pipeline`, `CORSConfig`, `CSRFConfig`, `SecurityHeadersConfig`, `RateLimitConfig`, `IdempotencyConfig`, `Metrics`, `MetricsHandler`, `RouteTimeout`, `GetRequestID`, `SpanFromRequest`).
@@ -88,7 +88,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Direct for all SSR markup. Start at `core/render/html.go` (`HTML`, `HTMLHandler`) or `core/render/node.go` (`Node` / `Buf` for single-buffer streaming).
 
 ### `core/markdown`
-- **What:** Dependency-free CommonMark-subset renderer emitting `render.HTML` with all raw HTML escaped, safe URL filtering (`core-ui/urlsafe`), frontmatter stripping, table `\|` escapes, and `ParseFenceInfo` (`Lang` + `Meta` on `data-meta`, consumed by `ui.Markdown` / `CodeBlock`).
+- **What:** CommonMark-subset renderer with no third-party Markdown library, emitting `render.HTML` with all raw HTML escaped, safe URL filtering (`core-ui/urlsafe`), frontmatter stripping, table `\|` escapes, and `ParseFenceInfo` (`Lang` + `Meta` on `data-meta`, consumed by `ui.Markdown` / `CodeBlock`).
 - **Use:** Direct. Start at `core/markdown/markdown.go` (`Render`).
 
 ### `core/static`

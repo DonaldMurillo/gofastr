@@ -34,7 +34,7 @@ are static chrome; a crumbs area follows the route server-side; a
 toolbar outlet and an aside outlet are the page's own regions; the
 primary slot is the route's screen.
 
-From `examples/site/tracker` (`main.go`, `buildSite` + `buildShell`):
+From `examples/site/tracker/tracker.go`:
 
 <!-- gofastr:compile
 import "context"
@@ -437,7 +437,7 @@ func helpNav(path string) render.HTML {
 
 The article's rhythm (heading margins, a reading measure for paragraphs
 from the package's own `--size-prose-measure` token) lives in
-`helpdocs.style.css` under `.article`, so screens render article blocks
+`cmd/gofastr/packages/docpage/docpage.style.css`, so screens render article blocks
 directly instead of adding a `Stack` gap on top.
 `PageHeaderConfig.Compact` removes the article title's divider. The
 docs page owns the full rail-and-article width: give it a plain main,

@@ -199,10 +199,10 @@ bench-sqlite: $(BENCH_OUT)
 		-count=$(BENCH_COUNT) -timeout=$(BENCH_TIMEOUT) $(BENCH_PKGS) | tee $(BENCH_OUT)/sqlite.txt
 
 bench-pg: $(BENCH_OUT)
-	@if [ -z "$$TEST_POSTGRES_DSN" ] && ! command -v docker >/dev/null 2>&1; then \
-		echo "✗ Need TEST_POSTGRES_DSN or Docker for Postgres benchmarks"; exit 1; \
+	@if [ -z "$$TEST_POSTGRES_DSN" ]; then \
+		echo "✗ Need TEST_POSTGRES_DSN for Postgres benchmarks: make postgres-up starts one and prints it"; exit 1; \
 	fi
-	go test -run=^$$ -bench=postgres -benchmem -benchtime=$(BENCHTIME) -count=$(BENCH_COUNT) \
+	go test -run=^$$ -bench=/postgres -benchmem -benchtime=$(BENCHTIME) -count=$(BENCH_COUNT) \
 		-timeout=$(BENCH_TIMEOUT) $(BENCH_PKGS) | tee $(BENCH_OUT)/pg.txt
 
 bench-pg-evidence: $(BENCH_OUT)

@@ -29,7 +29,7 @@ gofastr verify --sarif verify.sarif       # SARIF 2.1.0 for GitHub code scanning
 | `data` | Discarded DB write errors (`db.Exec(...)`) |
 | `entities` | MCP tools on non-CRUD entities, public anonymous entities, exposed CRUD with no auth wired |
 | `architecture` | Upward layer imports and forbidden package edges |
-| `rendering` | Ownerless CSS files (`GOFASTR1809`), stale `*.style.css` / `*_style.gen.go` pairs (`GOFASTR1814`), unknown or duplicated theme tokens (`GOFASTR1806`–`1825`), `location.href` hard navigation (`GOFASTR1802`), bespoke `EventSource` (`GOFASTR1803`), inline `style=` / `<script>`, physical CSS directions in kit code (`GOFASTR1824`) |
+| `rendering` | Ownerless CSS files (`GOFASTR1809`), stale `*.style.css` / `*_style.gen.go` pairs (`GOFASTR1814`), unknown or duplicated theme tokens and other style rules (`GOFASTR1806`–`1826`), `location.href` hard navigation (`GOFASTR1802`), bespoke `EventSource` (`GOFASTR1803`), inline `style=` / `<script>`, physical CSS directions in kit code (`GOFASTR1824`) |
 | `accessibility` | Static WCAG floor: missing alt text, unnamed controls/landmarks, broken form wiring, skipped heading levels |
 | `performance` | Per-call `regexp.Compile`, N+1 queries, reflection on the request path |
 | `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor |
@@ -117,7 +117,7 @@ This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file
 `gofastr verify` shares `core-ui/ownstyle` with `gofastr generate styles` so CSS checks never disagree with code generation:
 - **`GOFASTR1809`:** Non-owned `.css` files outside `*.style.css` / `*.tokens.css` (excluding pure custom-property sheets).
 - **`GOFASTR1814`:** Missing or out-of-date `<name>_style.gen.go` / `<name>_tokens.gen.go` (run `gofastr generate styles`).
-- **`GOFASTR1806`–`1825`:** Unknown `var(--...)` tokens, hardcoded values that match a theme/app token, kit class overrides (`.fui-*`/`.cui-*`/`.hui-*`), `!important`, raw `@media` widths (use `(--above-md)`), missing `@media (--reduced-motion)`, non-placement CSS on kit component roots (`GOFASTR1817`), cross-package style handle leaks (`GOFASTR1818`), and disallowed top-level at-rules (`@import`).
+- **`GOFASTR1806`–`1826`:** Unknown `var(--...)` tokens, hardcoded values that match a theme/app token, kit class overrides (`.fui-*`/`.cui-*`/`.hui-*`), `!important`, raw `@media` widths (use `(--above-md)`), missing `@media (--reduced-motion)`, non-placement CSS on kit component roots (`GOFASTR1817`), cross-package style handle leaks (`GOFASTR1818`), disallowed top-level at-rules (`@import`), and `row-reverse` / `column-reverse` in kit CSS (`GOFASTR1826`).
 
 ## Dev loop & MCP integration
 
@@ -132,7 +132,7 @@ Line coverage doesn't prove a route was reached through your real router and mid
 - `framework.TestHarness` records automatically; for custom in-process tests call `framework.RecordSemanticCoverage(t, app)`.
 - For subprocess E2E tests, pass `GOFASTR_SEMANTIC_COVERAGE=1` in the server's environment.
 - Disable with `GOFASTR_NO_SEMANTIC_COVERAGE=1`; override directory with `GOFASTR_SEMANTIC_COVERAGE_DIR`.
-- Missing manifest on a fresh clone reports `info` only; an existing manifest missing a route fails.
+- Missing manifest on a fresh clone reports `info` only; an existing manifest missing a route warns (`GOFASTR1101`), and fails under `--strict`.
 
 ## Writing your own rules
 
