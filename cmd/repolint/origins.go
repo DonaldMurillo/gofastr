@@ -20,6 +20,7 @@ func allowedExampleHost(host string) bool {
 		"schema.org", "www.schema.org", "www.sitemaps.org", "www.w3.org",
 		"llmstxt.org", "spec.modelcontextprotocol.io", "modelcontextprotocol.io",
 		"pkg.go.dev", "go.dev", "github.com", "donaldmurillo.github.io",
+		"gofastr.dev", "media.gofastr.dev",
 		"barcode.donaldmurillo.com", "img.shields.io", "keepachangelog.com",
 		"semver.org", "creativecommons.org", "opensource.org", "www.rfc-editor.org":
 		return true
