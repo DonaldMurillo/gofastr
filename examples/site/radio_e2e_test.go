@@ -79,7 +79,7 @@ func TestSiteRadioCtoBAndPersistenceAcrossSPA(t *testing.T) {
 	must("wait pill", chromedptest.Poll(ctx, `document.querySelector('[data-site-radio-player]')?.getAttribute('data-mode') === 'pill'`, 5*time.Second))
 
 	// Navigate via SPA link to /philosophy; radio stays mounted on track 2 in pill mode.
-	must("spa nav", chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`header a[href="/philosophy"]`))))
+	must("spa nav", chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-footer"] a[href="/philosophy"]').click()`)))
 	must("wait /philosophy", chromedptest.Poll(ctx, `location.pathname === '/philosophy'`, 10*time.Second))
 	must("read after nav", chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const p = document.querySelector('[data-site-radio-player]');

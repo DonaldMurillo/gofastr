@@ -1,0 +1,19 @@
+primitive: docs.projectdocs
+summary: The repository's top-level documents (CHANGELOG.md, ROADMAP.md, SECURITY.md, CONTRIBUTING.md, LICENSE), embedded by the root package so the docs site serves the files GitHub shows.
+code:
+  - projectdocs.go
+invariants:
+  - id: site-serves-the-repo-files
+    rule: The docs site renders each project document from gofastr.ProjectDocs at its own page, and a relative link in one reaches a page, a corpus doc its /docs page, a project document its page and any other repo path its GitHub page.
+    enforced_by:
+      - test: examples/site.TestProjectPagesRender
+decisions:
+  - id: root-package-embeds-project-docs
+    date: 2026-12-21
+    status: accepted
+    decision: A root package embeds the top-level documents, and the stability gate classifies the module root as Internal.
+    rejected:
+      - option: Copy the files into examples/site.
+        why: Two copies of the changelog and the security policy drift apart.
+      - option: Link the footer to the files on GitHub.
+        why: A visitor leaves the site to read the changelog or the security policy, and link previews show GitHub's card.

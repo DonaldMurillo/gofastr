@@ -6,6 +6,10 @@ code:
 docs:
   - framework/docs/content/layouts.md
 invariants:
+  - id: sheet-title-bar-holds-still
+    rule: The sheet's nav is its scroller (.cui-slot-scroll), so scrolling the groups leaves the drag handle, title, close button and filter where they opened.
+    enforced_by:
+      - test: examples/site.TestE2E_SectionMenu_SheetTouchScrolls
   - id: rail-groups-are-regions
     rule: On the rail every group renders open as a role="group" region with a plain header, never a details and summary, while the sheet renders each group as a disclosure.
     enforced_by:

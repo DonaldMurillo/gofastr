@@ -115,7 +115,7 @@ func TestDocMarkdownUnknownTopic404(t *testing.T) {
 	}
 }
 
-// One export run under the GitHub Pages base path checks every file the
+// One export run under a sub-path checks every file the
 // site adds to it: the llms.txt tiers, each doc's raw markdown, and the
 // catalog detail pages the catalog list links to.
 func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
@@ -159,7 +159,9 @@ func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := read("docs/" + tp.Name + ".md")
-		if n, site := strings.Count(got, "](../"), strings.Count(string(want), "](/"); n != site {
+		// A site link is a root path as written, or a repo link to a project
+		// document (ROADMAP.md), which the rewrite turns into its page.
+		if n, site := strings.Count(got, "](../"), strings.Count(string(repoRelativeLinksToGitHub([]byte(want))), "](/"); n != site {
 			t.Errorf("exported docs/%s.md has %d ../ links, want only its %d site links: a repo ../ link resolves outside the export", tp.Name, n, site)
 		}
 		if strings.Contains(got, "](/") {
