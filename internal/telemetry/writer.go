@@ -368,19 +368,11 @@ func (w *Writer) listPruneFiles() ([]pruneFile, int64, error) {
 	return files, total, nil
 }
 
-func (w *Writer) retentionFor(kind string) time.Duration {
-	if kind == KindVisitors {
-		return max(w.cfg.Retention, DefaultVisitorRetention)
-	}
-	return w.cfg.Retention
-}
-
 func (w *Writer) pruneDayFiles(dayFiles []pruneFile, now time.Time, total *int64) error {
 	day := dayFiles[0].day
 	overCap := *total > w.cfg.MaxDiskBytes
 	for _, f := range dayFiles {
-		ret := w.retentionFor(f.kind)
-		if !overCap && day.Add(24*time.Hour).After(now.Add(-ret)) {
+		if !overCap && day.Add(24*time.Hour).After(now.Add(-w.cfg.Retention)) {
 			continue
 		}
 		if err := w.root.Remove(f.name); err != nil && !errors.Is(err, os.ErrNotExist) {

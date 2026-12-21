@@ -65,8 +65,9 @@ type Collector struct {
 
 	kept, sampledOut, dropped, spansDropped, writeErrs atomic.Int64
 
-	alerts *Alerts
-	rollup *Rollup
+	alerts  *Alerts
+	rollup  *Rollup
+	onIssue func(at time.Time, traceID, issueID string)
 }
 
 // WatchAlerts has the collector count every finished request against a.
@@ -76,6 +77,10 @@ func (c *Collector) WatchAlerts(a *Alerts) { c.alerts = a }
 // WatchStats has the collector count every finished request into r,
 // leaving out the quiet paths. Call it before the collector sees a span.
 func (c *Collector) WatchStats(r *Rollup) { c.rollup = r }
+
+// WatchIssues notifies fn with the finalized issue ID whenever a root trace
+// finishes with an error. Call it before the collector sees a span.
+func (c *Collector) WatchIssues(fn func(at time.Time, traceID, issueID string)) { c.onIssue = fn }
 
 // CollectorStats counts what a Collector has decided.
 type CollectorStats struct {
@@ -154,7 +159,12 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 		c.sampledOut.Add(1)
 		return
 	}
-	if err := c.sink(buildTrace(e, s.Dur, ot)); err != nil {
+	tr := buildTrace(e, s.Dur, ot)
+	if c.onIssue != nil && tr.Error {
+		id := IssueID(TraceSummary{Route: tr.Route, Status: tr.Status, Err: tr.Err})
+		c.onIssue(tr.Time, tr.TraceID, id)
+	}
+	if err := c.sink(tr); err != nil {
 		c.writeErrs.Add(1)
 		return
 	}

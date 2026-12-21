@@ -317,7 +317,6 @@
 22 battery/queue/capability_docs_test.go TestQueueCapabilityDocsMatchBackends
 16 battery/queue/catchup_ring_test.go TestCatchUpKeepsOnlyLimitTicks
 32 battery/queue/custom_table_erase_test.go TestCustomTableJobsAreErased
-18 battery/queue/db.go (*DBQueue).ListJobs
 23 battery/queue/db_worker_log_security_test.go TestWorkerRespawnBacksOff
 18 battery/queue/durable_scheduler.go (*DurableScheduler).Start
 19 battery/queue/durable_scheduler.go (*DurableScheduler).commitOccurrences

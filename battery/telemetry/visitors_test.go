@@ -1,7 +1,10 @@
 package telemetry_test
 
 import (
+	"bufio"
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,8 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
+	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
 )
 
 type humanPrincipal struct{ id string }
@@ -197,5 +206,81 @@ func TestVisitorMiddlewarePreservesFlusher(t *testing.T) {
 	a.app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
 	if !flushed || !rec.Flushed {
 		t.Fatalf("flushed=%v rec.Flushed=%v, want both true", flushed, rec.Flushed)
+	}
+}
+
+type hijack103Recorder struct {
+	*httptest.ResponseRecorder
+	hijacked bool
+	codes    []int
+}
+
+func (r *hijack103Recorder) WriteHeader(code int) {
+	r.codes = append(r.codes, code)
+	if code == http.StatusEarlyHints {
+		return
+	}
+	r.ResponseRecorder.WriteHeader(code)
+}
+
+func (r *hijack103Recorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	r.hijacked = true
+	return nil, nil, nil
+}
+
+func TestVisitorMiddlewarePreservesHijackerAnd103(t *testing.T) {
+	a := start(t, telemetry.Config{})
+	a.app.Router().Get("/ws", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Errorf("ResponseWriter %T does not implement http.Hijacker", w)
+			return
+		}
+		if _, _, err := hj.Hijack(); err != nil {
+			t.Errorf("Hijack: %v", err)
+		}
+	}))
+	a.app.Router().Get("/hints", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		_, _ = io.Copy(w, strings.NewReader(""))
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	wsRec := &hijack103Recorder{ResponseRecorder: httptest.NewRecorder()}
+	a.app.Router().ServeHTTP(wsRec, httptest.NewRequest(http.MethodGet, "/ws", nil))
+	if !wsRec.hijacked {
+		t.Fatal("Hijack did not reach underlying ResponseWriter")
+	}
+	hRec := &hijack103Recorder{ResponseRecorder: httptest.NewRecorder()}
+	req := httptest.NewRequest(http.MethodGet, "/hints", nil)
+	req.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
+	a.app.Router().ServeHTTP(hRec, req)
+	if hRec.Code != http.StatusInternalServerError {
+		t.Fatalf("hints final status = %d, want 500", hRec.Code)
+	}
+	vis, _, err := a.tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, a.tel.Visitors())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vis.Affected != 1 {
+		t.Fatalf("Affected after 103+empty ReadFrom+500 = %d, want 1", vis.Affected)
+	}
+}
+
+func TestVisitorAffectedAttributedToFinalizedIssue(t *testing.T) {
+	a := start(t, telemetry.Config{})
+	a.app.Router().Get("/checkout", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(handler.SetUser(r.Context(), "u-checkout"))
+		_, child := otel.Tracer("test").Start(r.Context(), "db.query")
+		child.SetAttributes(attribute.String("error.type", "db_timeout"))
+		child.SetStatus(codes.Error, "")
+		child.End()
+		w.WriteHeader(http.StatusInternalServerError)
+	})))
+	rec := httptest.NewRecorder()
+	a.app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/checkout", nil))
+	wantID := itel.IssueID(itel.TraceSummary{Route: "GET /checkout", Status: http.StatusInternalServerError, Err: "db_timeout"})
+	from, to := time.Now().Add(-time.Hour), time.Now().Add(time.Minute)
+	if got := a.tel.Reader().IssueAffected(from, to, wantID, a.tel.Visitors()); got != 1 {
+		t.Fatalf("IssueAffected(%s) = %d, want 1", wantID, got)
 	}
 }

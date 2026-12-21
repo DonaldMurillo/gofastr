@@ -172,6 +172,12 @@ func TestHeatmapCellHrefAndSanitization(t *testing.T) {
 	if strings.Contains(h, "javascript:") {
 		t.Errorf("SECURITY: unsafe javascript: href reached heatmap SVG:\n%s", h)
 	}
+	if !strings.Contains(h, `role="group"`) || strings.Contains(h, `role="img"`) || strings.Contains(h, `aria-hidden="true"`) {
+		t.Errorf("interactive heatmap must expose role=\"group\" rather than img/aria-hidden:\n%s", h)
+	}
+	if !strings.Contains(h, `aria-label="`) {
+		t.Errorf("interactive heatmap links must carry aria-label:\n%s", h)
+	}
 }
 
 // TestHeatmapRowLabelsFit: a row label ends far enough right that wide

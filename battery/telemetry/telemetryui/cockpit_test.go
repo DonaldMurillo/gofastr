@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
 	"github.com/DonaldMurillo/gofastr/battery/telemetry/telemetryui"
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
@@ -142,4 +143,40 @@ func TestLogsHistogramExclusionAndContext(t *testing.T) {
 	// -word excludes matching log lines.
 	_, excluded := get(t, h, "/telemetry/logs?q=-declined", true)
 	has(t, "logs -declined", excluded, []string{"cache cold"}, []string{"payment declined"})
+
+	// ±30s context link must carry both lower (since) and upper (until) bounds.
+	has(t, "logs context bounds", body, []string{"since=", "until="}, nil)
+}
+
+func TestTriageFormCarriesCSRFUnderMiddleware(t *testing.T) {
+	h := middleware.CSRF(middleware.CSRFConfig{})(newApp(t))
+	req := httptest.NewRequest(http.MethodGet, "/telemetry/issues", nil)
+	req.Header.Set("X-Allow", "yes")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /telemetry/issues under CSRF = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	mCSRF := regexp.MustCompile(`name="_csrf" value="([^"]+)"`).FindStringSubmatch(body)
+	if mCSRF == nil {
+		t.Fatalf("triage form missing _csrf hidden input:\n%s", body)
+	}
+	mIssue := regexp.MustCompile(`<input[^>]*name="issue"[^>]*value="([0-9a-f]{16})"`).FindStringSubmatch(body)
+	if mIssue == nil {
+		t.Fatalf("triage form missing issue hidden input")
+	}
+	form := url.Values{"_csrf": {mCSRF[1]}, "issue": {mIssue[1]}, "action": {"resolve"}}.Encode()
+	post := httptest.NewRequest(http.MethodPost, "/telemetry/_triage", strings.NewReader(form))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	post.Header.Set("X-Allow", "yes")
+	post.Header.Set("Sec-Fetch-Site", "same-origin")
+	for _, c := range rec.Result().Cookies() {
+		post.AddCookie(c)
+	}
+	postRec := httptest.NewRecorder()
+	h.ServeHTTP(postRec, post)
+	if postRec.Code != http.StatusSeeOther {
+		t.Fatalf("POST /telemetry/_triage with rendered _csrf = %d, want 303: %s", postRec.Code, postRec.Body.String())
+	}
 }

@@ -20,7 +20,7 @@ app := framework.NewApp(
 )
 
 app.RegisterPlugin(telemetry.New(telemetry.Config{
-	Retention:         14 * 24 * time.Hour, // default: 14 days (visitors keep a 35-day floor for MAU)
+	Retention:         14 * 24 * time.Hour, // default: 14 days (applies to all daily files, including visitors)
 	SampleRate:        0.05,                // default: 5% of ordinary traces; failed/slow always kept
 	SlowThreshold:     500 * time.Millisecond,
 	Release:           "",                  // default: auto-detected 8-char vcs.revision from build info
@@ -43,7 +43,7 @@ One JSON-lines file per kind per UTC day, named `<kind>-YYYYMMDD.jsonl`:
 | `logs-YYYYMMDD.jsonl` | log lines, with `trace_id` and `span_id` inside a traced request |
 | `traces-YYYYMMDD.jsonl` | kept traces: every failed or slow one, plus `SampleRate` of the rest |
 | `stats-YYYYMMDD.jsonl` | every request counted by minute and route, kept or not; rates, status classes, deploy markers, and p50/p95/p99 percentiles come from here, not from the sampled traces |
-| `visitors-YYYYMMDD.jsonl` | per-minute HyperLogLog sketches and new/arrival counts for unique & new users; kept for at least 35 days for MAU (bounded by `MaxDiskBytes`). Raw user IDs, IPs, emails, and tokens are never written to disk, spans, or logs |
+| `visitors-YYYYMMDD.jsonl` | per-minute HyperLogLog sketches and new/arrival counts for unique & new users; pruned by `Retention` and `MaxDiskBytes` alongside the other daily files. Raw user IDs, IPs, emails, and tokens are never written to disk, spans, or logs |
 | `host-YYYYMMDD.jsonl` | CPU, memory, disk and process readings, once a minute (CPU and memory on Linux only) |
 
 Additional local state files (`0600`): `telemetry.key` (32-byte local HMAC key used strictly in RAM before feeding HyperLogLog / Bloom sketches), `visitors.bloom` (16 KiB non-reversible filter detecting first-time-seen accounts), and `triage.json` (operator issue triage state: open, resolved, muted, with regressed derived automatically when a resolved issue recurs).

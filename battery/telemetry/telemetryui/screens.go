@@ -1183,12 +1183,16 @@ func (s *Screens) Issues(ctx context.Context) render.HTML {
 	win, from := s.pickWindow(q)
 	now := s.now()
 	stateFilter, search := choice(q, "state"), strings.TrimSpace(param(q, "q"))
-	issues, leftOut, err := store.Issues(from, time.Time{}, issuesShown)
+	issues, leftOut, err := store.Issues(from, time.Time{}, itel.MaxIssues)
 	if err != nil {
 		slog.ErrorContext(ctx, "telemetry: list issues", "err", err)
 		return page(s.tabNav(ctx, tabIssues), header, problem(ctx, i18nui.TelemetryLoadFailed))
 	}
 	issues = filterIssues(issues, s.tel.Triage(), stateFilter, search, now)
+	if len(issues) > issuesShown {
+		leftOut += len(issues) - issuesShown
+		issues = issues[:issuesShown]
+	}
 	wkey := windowParam(win.key)
 	filters := s.issuesFilterToolbar(ctx, stateFilter, search, win.key)
 	var note render.HTML
@@ -1201,7 +1205,7 @@ func (s *Screens) Issues(ctx context.Context) render.HTML {
 		})
 		return page(s.tabNav(ctx, tabIssues), header, s.firing(ctx), filters, note, empty)
 	}
-	inbox := s.buildIssuesInbox(ctx, store, issues, param(q, "sel"), stateFilter, search, wkey, now)
+	inbox := s.buildIssuesInbox(ctx, store, issues, param(q, "sel"), stateFilter, search, wkey, from, now)
 	return page(s.tabNav(ctx, tabIssues), header, s.firing(ctx), filters, note, inbox)
 }
 
@@ -1260,7 +1264,7 @@ func (s *Screens) issuesFilterToolbar(ctx context.Context, stateFilter, search, 
 	})
 }
 
-func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, issues []itel.Issue, selID, stateFilter, search, wkey string, now time.Time) render.HTML {
+func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, issues []itel.Issue, selID, stateFilter, search, wkey string, from, now time.Time) render.HTML {
 	activeID := selID
 	if activeID == "" {
 		activeID = issues[0].ID
@@ -1272,13 +1276,13 @@ func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, issue
 			cp := is
 			selected = &cp
 		}
-		rowCards[i] = s.issueRowCard(ctx, is, is.ID == activeID, stateFilter, search, wkey, now)
+		rowCards[i] = s.issueRowCard(ctx, store, is, is.ID == activeID, stateFilter, search, wkey, from, now)
 	}
 	var detail render.HTML
 	if selected != nil {
-		detail = s.issueDetailCard(ctx, store, *selected, now, stateFilter, search, wkey)
+		detail = s.issueDetailCard(ctx, store, *selected, from, now, stateFilter, search, wkey)
 	} else {
-		detail = ui.ListDetailPlaceholder(s.issueDetailCard(ctx, store, issues[0], now, stateFilter, search, wkey))
+		detail = ui.ListDetailPlaceholder(s.issueDetailCard(ctx, store, issues[0], from, now, stateFilter, search, wkey))
 	}
 	return ui.ListDetail(ui.ListDetailConfig{
 		Ctx: ctx, List: ui.Stack(ui.StackConfig{Gap: ui.GapXS}, rowCards...),
@@ -1289,7 +1293,7 @@ func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, issue
 	})
 }
 
-func (s *Screens) issueRowCard(ctx context.Context, is itel.Issue, active bool, stateFilter, search, wkey string, now time.Time) render.HTML {
+func (s *Screens) issueRowCard(ctx context.Context, store *itel.Store, is itel.Issue, active bool, stateFilter, search, wkey string, from, now time.Time) render.HTML {
 	what := is.Err
 	if what == "" {
 		what = i18nui.TelemetryIssueNoError.Text(ctx)
@@ -1298,7 +1302,7 @@ func (s *Screens) issueRowCard(ctx context.Context, is itel.Issue, active bool, 
 	if st := s.tel.Triage().EffectiveStatus(is.ID, is.Last, now); st != itel.IssueOpen {
 		badges = append(badges, issueStatusBadge(ctx, st))
 	}
-	if aff := s.tel.Visitors().IssueAffected(is.ID); aff > 0 {
+	if aff := store.IssueAffected(from, now, is.ID, s.tel.Visitors()); aff > 0 {
 		badges = append(badges, ui.StatusBadge(ui.StatusBadgeConfig{
 			Label: i18nui.TelemetryUsersAffected.Text(ctx, map[string]any{"n": i18n.Number(ctx, aff)}), Variant: ui.StatusDanger,
 		}))
@@ -1396,7 +1400,7 @@ func issueStatusBadge(ctx context.Context, st itel.IssueStatus) render.HTML {
 }
 
 func (s *Screens) triageFormButton(ctx context.Context, issueID, action, returnURL, label string, variant ui.ButtonVariant) render.HTML {
-	return html.Form(html.FormConfig{Method: http.MethodPost, Action: s.TriageURL},
+	return ui.Form(ui.FormConfig{Ctx: ctx, Method: http.MethodPost, Action: s.TriageURL, NativeSubmit: true, HideSubmit: true},
 		html.Input(html.InputConfig{Type: "hidden", Name: "issue", Value: issueID}),
 		html.Input(html.InputConfig{Type: "hidden", Name: "action", Value: action}),
 		html.Input(html.InputConfig{Type: "hidden", Name: "return", Value: returnURL}),
@@ -1458,7 +1462,7 @@ func issueSampleTraceBlocks(ctx context.Context, store *itel.Store, is itel.Issu
 	return out
 }
 
-func (s *Screens) issueDetailCard(ctx context.Context, store *itel.Store, is itel.Issue, now time.Time, stateFilter, search, wkey string) render.HTML {
+func (s *Screens) issueDetailCard(ctx context.Context, store *itel.Store, is itel.Issue, from, now time.Time, stateFilter, search, wkey string) render.HTML {
 	what := is.Err
 	if what == "" {
 		what = i18nui.TelemetryIssueNoError.Text(ctx)
@@ -1469,7 +1473,7 @@ func (s *Screens) issueDetailCard(ctx context.Context, store *itel.Store, is ite
 		{Label: i18nui.TelemetryColLastSeen.Text(ctx), Value: ui.Ago(ctx, now, is.Last)},
 		{Label: i18nui.TelemetryColFirstSeen.Text(ctx), Value: ui.Ago(ctx, now, is.First)},
 	}
-	if aff := s.tel.Visitors().IssueAffected(is.ID); aff > 0 {
+	if aff := store.IssueAffected(from, now, is.ID, s.tel.Visitors()); aff > 0 {
 		items = append([]ui.MetricBandItem{{Label: i18nui.TelemetryColUsers.Text(ctx), Value: i18n.Number(ctx, aff)}}, items...)
 	}
 	summary := ui.RecordSummary(ui.RecordSummaryConfig{
@@ -1526,7 +1530,8 @@ func (s *Screens) logs(ctx context.Context, rowsOnly bool) render.HTML {
 	text, lv := strings.TrimSpace(param(q, "q")), pickLevel(q)
 	win, from := s.pickWindow(q)
 	cur := readCursor(q)
-	lo, hi, oldestFirst := cur.bounds(from)
+	since, until := parseLogBounds(q)
+	lo, hi, oldestFirst := applyLogBounds(cur, from, since, until)
 	all := ""
 	if param(q, "all") == "1" {
 		all = "1"
@@ -1541,13 +1546,34 @@ func (s *Screens) logs(ctx context.Context, rowsOnly bool) render.HTML {
 		return page(s.tabNav(ctx, tabLogs), header, problem(ctx, i18nui.TelemetryLoadFailed))
 	}
 	lines, hasNewer, hasOlder := trim(cur, lines, logsPerPage)
-	return s.renderLogsPage(ctx, store, lq, lines, stopped, cur, win, lv, from, text, all, hasNewer, hasOlder, oldestFirst, rowsOnly)
+	return s.renderLogsPage(ctx, store, lq, lines, stopped, cur, win, lv, from, since, until, text, all, hasNewer, hasOlder, oldestFirst, rowsOnly)
 }
 
-func (s *Screens) renderLogsPage(ctx context.Context, store *itel.Store, lq itel.LogQuery, lines []itel.LogEntry, stopped time.Time, cur cursor, win window, lv level, from time.Time, text, all string, hasNewer, hasOlder, oldestFirst, rowsOnly bool) render.HTML {
+func parseLogBounds(q url.Values) (since, until time.Time) {
+	if t, err := time.Parse(time.RFC3339Nano, param(q, "since")); err == nil {
+		since = t
+	}
+	if t, err := time.Parse(time.RFC3339Nano, param(q, "until")); err == nil {
+		until = t
+	}
+	return since, until
+}
+
+func applyLogBounds(cur cursor, from, since, until time.Time) (lo, hi time.Time, oldestFirst bool) {
+	if !since.IsZero() && (from.IsZero() || since.After(from)) {
+		from = since
+	}
+	lo, hi, oldestFirst = cur.bounds(from)
+	if !until.IsZero() && (hi.IsZero() || until.Before(hi)) {
+		hi = until
+	}
+	return lo, hi, oldestFirst
+}
+
+func (s *Screens) renderLogsPage(ctx context.Context, store *itel.Store, lq itel.LogQuery, lines []itel.LogEntry, stopped time.Time, cur cursor, win window, lv level, from, since, until time.Time, text, all string, hasNewer, hasOlder, oldestFirst, rowsOnly bool) render.HTML {
 	path, wkey := s.LogsPath(), windowParam(win.key)
 	var hist render.HTML
-	if !cur.set() && win.span > 0 && len(lines) > 0 {
+	if !cur.set() && since.IsZero() && until.IsZero() && win.span > 0 && len(lines) > 0 {
 		hist = s.logHistogram(ctx, store, lq, from, s.now())
 	}
 	var newest, oldest time.Time
@@ -1565,8 +1591,9 @@ func (s *Screens) renderLogsPage(ctx context.Context, store *itel.Store, lq itel
 		stoppedNote = ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo}, render.Text(i18nui.TelemetrySearchStopped.Text(ctx, map[string]any{
 			"time": i18n.DateTime(ctx, stopped.UTC(), i18n.DateMedium, i18n.TimeLong)})))
 	}
+	sinceP, untilP := cursorParam(since), cursorParam(until)
 	nav := pagerNav(ctx, cur, len(lines), newerAt, olderAt, func(before, after string) string {
-		return link(path, "level", lv.key, "q", text, "window", wkey, "all", all, "before", before, "after", after) + atTop
+		return link(path, "level", lv.key, "q", text, "window", wkey, "all", all, "since", sinceP, "until", untilP, "before", before, "after", after) + atTop
 	})
 	table := s.logTableWithFooter(ctx, lines, true, i18nui.TelemetryLogsEmpty, i18nui.TelemetryLogsEmptySub,
 		pagerSummary(ctx, cur, len(lines), newerAt, olderAt, newest, oldest), nav)
@@ -1578,7 +1605,7 @@ func (s *Screens) renderLogsPage(ctx context.Context, store *itel.Store, lq itel
 		return page(hist, stoppedNote, topPager, table)
 	}
 	filters := s.logsFilterToolbar(ctx, path, lv.key, text, wkey, all, win.key)
-	live := s.keepsCurrent(cur, win, text != "")
+	live := s.keepsCurrent(cur, win, text != "" || !since.IsZero() || !until.IsZero())
 	var src string
 	if live {
 		src = link(s.Live("logs"), "level", lv.key, "q", text, "window", wkey, "all", all)
@@ -1682,7 +1709,7 @@ func (s *Screens) logTableWithFooter(ctx context.Context, lines []itel.LogEntry,
 						"message": f.msg, "time": i18n.DateTime(ctx, e.Time.UTC(), i18n.DateMedium, i18n.TimeLong)})}}))
 			}
 			acts = append(acts, ui.Link(ui.LinkConfig{
-				Href:    link(s.LogsPath(), "before", stampParam(e.Time.Add(30*time.Second)), "window", "all") + atTop,
+				Href:    link(s.LogsPath(), "since", stampParam(e.Time.Add(-30*time.Second)), "until", stampParam(e.Time.Add(30*time.Second)), "window", "all") + atTop,
 				Text:    i18nui.TelemetryLogContext.Text(ctx),
 				Variant: ui.LinkMuted,
 			}))

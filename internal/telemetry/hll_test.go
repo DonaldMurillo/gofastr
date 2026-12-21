@@ -3,6 +3,8 @@ package telemetry
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -106,4 +108,53 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+func TestTriageStoreErrorsAndBounds(t *testing.T) {
+	dir := t.TempDir()
+	// Corrupt JSON must fail OpenTriage rather than silently wiping state.
+	if err := os.WriteFile(filepath.Join(dir, triageFile), []byte(`{not-json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenTriage(dir); err == nil {
+		t.Fatal("OpenTriage accepted corrupt JSON")
+	}
+	// Invalid status/ID inside triage.json must fail OpenTriage.
+	if err := os.WriteFile(filepath.Join(dir, triageFile), []byte(`{"not-hex":{"status":"resolved"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenTriage(dir); err == nil {
+		t.Fatal("OpenTriage accepted invalid triage entry")
+	}
+	_ = os.Remove(filepath.Join(dir, triageFile))
+	ts, err := OpenTriage(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ts.Close()
+	if err := ts.Set("bad-id", IssueResolved, "v1", 0, time.Now()); err == nil {
+		t.Fatal("Set accepted non-hex issue ID")
+	}
+}
+
+func TestVisitorFilesHonorConfiguredRetention(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)
+	oldDay := now.Add(-10 * 24 * time.Hour)
+	oldName := dayBase(KindVisitors, oldDay) + extPlain
+	if err := os.WriteFile(filepath.Join(dir, oldName), []byte(`{"time":"2026-06-10T00:00:00Z","arrivals":1}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewWriter(Config{Dir: dir, Retention: 3 * 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.now = func() time.Time { return now }
+	if err := w.prune(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, oldName)); !os.IsNotExist(err) {
+		t.Fatalf("visitor file older than configured 3d retention survived Prune: err=%v", err)
+	}
 }

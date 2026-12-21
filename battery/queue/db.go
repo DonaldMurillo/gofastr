@@ -889,7 +889,7 @@ func (q *DBQueue) ListJobs(ctx context.Context, status string, limit, offset int
 	}
 	offset = max(offset, 0)
 	base := fmt.Sprintf(`SELECT id, occurrence_id, type, payload, priority, lane, attempts,
-		max_attempts, created_at, scheduled_at, status, updated_at, last_error, unique_key, max_age_ns, sequence_key, user_id FROM %s`, q.qt())
+		max_attempts, created_at, scheduled_at, status, updated_at, last_error, unique_key, max_age_ns, sequence_key, user_id, trace_parent FROM %s`, q.qt())
 	args := []any{}
 	if status != "" && status != "all" {
 		base += " WHERE status = $1"
@@ -903,34 +903,41 @@ func (q *DBQueue) ListJobs(ctx context.Context, status string, limit, offset int
 	defer rows.Close()
 	var out []Job
 	for rows.Next() {
-		var j Job
-		var payload sql.NullString
-		var createdAt, scheduledAt, updatedAt any
-		if err := rows.Scan(&j.ID, &j.OccurrenceID, &j.Type, &payload, &j.Priority,
-			&j.Lane, &j.Attempts, &j.MaxAttempts, &createdAt, &scheduledAt,
-			&j.Status, &updatedAt, &j.LastError, &j.UniqueKey, &j.MaxAge, &j.SequenceKey, &j.UserID); err != nil {
+		j, err := scanListedJob(rows)
+		if err != nil {
 			return nil, err
-		}
-		j.CreatedAt, err = query.ParseDBTime(createdAt)
-		if err != nil {
-			return nil, fmt.Errorf("queue: decode job %q created_at: %w", j.ID, err)
-		}
-		j.ScheduledAt, err = query.ParseDBTime(scheduledAt)
-		if err != nil {
-			return nil, fmt.Errorf("queue: decode job %q scheduled_at: %w", j.ID, err)
-		}
-		j.UpdatedAt = j.CreatedAt
-		if updatedAt != nil {
-			if j.UpdatedAt, err = query.ParseDBTime(updatedAt); err != nil {
-				return nil, fmt.Errorf("queue: decode job %q updated_at: %w", j.ID, err)
-			}
-		}
-		if payload.Valid {
-			j.Payload = []byte(payload.String)
 		}
 		out = append(out, j)
 	}
 	return out, rows.Err()
+}
+
+func scanListedJob(rows *sql.Rows) (Job, error) {
+	var j Job
+	var payload sql.NullString
+	var createdAt, scheduledAt, updatedAt any
+	if err := rows.Scan(&j.ID, &j.OccurrenceID, &j.Type, &payload, &j.Priority,
+		&j.Lane, &j.Attempts, &j.MaxAttempts, &createdAt, &scheduledAt,
+		&j.Status, &updatedAt, &j.LastError, &j.UniqueKey, &j.MaxAge, &j.SequenceKey, &j.UserID, &j.TraceParent); err != nil {
+		return Job{}, err
+	}
+	var err error
+	if j.CreatedAt, err = query.ParseDBTime(createdAt); err != nil {
+		return Job{}, fmt.Errorf("queue: decode job %q created_at: %w", j.ID, err)
+	}
+	if j.ScheduledAt, err = query.ParseDBTime(scheduledAt); err != nil {
+		return Job{}, fmt.Errorf("queue: decode job %q scheduled_at: %w", j.ID, err)
+	}
+	j.UpdatedAt = j.CreatedAt
+	if updatedAt != nil {
+		if j.UpdatedAt, err = query.ParseDBTime(updatedAt); err != nil {
+			return Job{}, fmt.Errorf("queue: decode job %q updated_at: %w", j.ID, err)
+		}
+	}
+	if payload.Valid {
+		j.Payload = []byte(payload.String)
+	}
+	return j, nil
 }
 
 // Stats implements Browsable.

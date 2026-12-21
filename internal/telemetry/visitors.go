@@ -1,10 +1,12 @@
 package telemetry
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,16 +17,14 @@ import (
 )
 
 // KindVisitors is the per-day non-reversible unique-user rollup file
-// (visitors-YYYYMMDD.jsonl), retained for 35 days so WAU/MAU stay accurate
-// even when raw logs/traces expire at 14 days.
+// (visitors-YYYYMMDD.jsonl), retained according to Config.Retention.
 const KindVisitors = "visitors"
-
-// DefaultVisitorRetention keeps daily distinct sketches long enough for 30-day MAU.
-const DefaultVisitorRetention = 35 * 24 * time.Hour
 
 const (
 	visitorKeyFile   = "telemetry.key"
 	visitorBloomFile = "visitors.bloom"
+	maxMinuteIssues  = 64
+	maxTraceBindings = 4096
 )
 
 // VisitorKind classifies a request's actor without persisting who they are.
@@ -36,21 +36,25 @@ const (
 	VisitorService
 )
 
+type traceVisitor struct {
+	kind  VisitorKind
+	hash1 uint64
+}
+
 // VisitorTracker counts unique users, new users, and affected users using
 // non-reversible keyed hashes, HyperLogLog sketches, and a fixed-size Bloom
 // filter. No user ID, email, IP, or session token is ever written to disk.
 type VisitorTracker struct {
-	root    *os.Root
-	key     [32]byte
-	dayKey  [32]byte
-	dayNum  int64
-	mu      sync.Mutex
-	seen    SeenBloom
-	dirty   bool
-	minutes map[int64]*visitorMinute
-	// routeHLL and issueHLL track recent unique affected/active users in RAM
-	// per minute-bucketed key, flushed into stats/visitors without storing IDs.
-	issues map[string]*HLL
+	root          *os.Root
+	key           [32]byte
+	dayKey        [32]byte
+	dayNum        int64
+	mu            sync.Mutex
+	seen          SeenBloom
+	dirty         bool
+	minutes       map[int64]*visitorMinute
+	issues        map[string]*HLL
+	traceVisitors map[string]traceVisitor
 }
 
 type visitorMinute struct {
@@ -58,6 +62,7 @@ type visitorMinute struct {
 	anon     *HLL
 	services *HLL
 	affected *HLL
+	issues   map[string]*HLL
 	newAcct  int64
 	newAnon  int64
 	arrivals int64
@@ -105,10 +110,11 @@ func NewVisitorTracker(dir string) (*VisitorTracker, error) {
 		return nil, fmt.Errorf("telemetry: visitors open %s: %w", dir, err)
 	}
 	vt := &VisitorTracker{
-		root:    root,
-		dayNum:  time.Now().UTC().Unix() / 86400,
-		minutes: map[int64]*visitorMinute{},
-		issues:  map[string]*HLL{},
+		root:          root,
+		dayNum:        time.Now().UTC().Unix() / 86400,
+		minutes:       map[int64]*visitorMinute{},
+		issues:        map[string]*HLL{},
+		traceVisitors: map[string]traceVisitor{},
 	}
 	if err := vt.loadOrCreateKey(); err != nil {
 		_ = root.Close()
@@ -236,8 +242,40 @@ func (vt *VisitorTracker) Observe(ev VisitorEvent) (isNew bool) {
 	case VisitorAnonymous:
 		isNew = observeAnonymous(m, ev)
 	}
-	vt.observeIssueLocked(ev)
+	vt.observeIssueLocked(m, ev.IssueID, ev.Kind, ev.Hash1, ev.Failed)
 	return isNew
+}
+
+// BindTrace remembers the non-reversible visitor hash for an active trace ID
+// so the collector can attribute the finalized issue ID to the affected user.
+func (vt *VisitorTracker) BindTrace(traceID string, kind VisitorKind, hash1 uint64) {
+	if vt == nil || traceID == "" || hash1 == 0 || kind == VisitorService {
+		return
+	}
+	vt.mu.Lock()
+	defer vt.mu.Unlock()
+	if len(vt.traceVisitors) >= maxTraceBindings {
+		clear(vt.traceVisitors)
+	}
+	vt.traceVisitors[traceID] = traceVisitor{kind: kind, hash1: hash1}
+}
+
+// ObserveTraceIssue attributes a finalized failed trace's issue ID to the
+// non-reversible visitor hash bound to traceID.
+func (vt *VisitorTracker) ObserveTraceIssue(at time.Time, traceID, issueID string) {
+	if vt == nil || traceID == "" || issueID == "" {
+		return
+	}
+	vt.mu.Lock()
+	defer vt.mu.Unlock()
+	tv, ok := vt.traceVisitors[traceID]
+	if !ok {
+		return
+	}
+	delete(vt.traceVisitors, traceID)
+	m := vt.minuteLocked(at.UTC().Unix() / 60)
+	m.affected.Add(tv.hash1)
+	vt.observeIssueLocked(m, issueID, tv.kind, tv.hash1, true)
 }
 
 func (vt *VisitorTracker) minuteLocked(minute int64) *visitorMinute {
@@ -282,17 +320,35 @@ func observeAnonymous(m *visitorMinute, ev VisitorEvent) (isNew bool) {
 	return isNew
 }
 
-func (vt *VisitorTracker) observeIssueLocked(ev VisitorEvent) {
-	if !ev.Failed || ev.IssueID == "" || ev.Hash1 == 0 || ev.Kind == VisitorService {
+func (vt *VisitorTracker) observeIssueLocked(m *visitorMinute, issueID string, kind VisitorKind, hash1 uint64, failed bool) {
+	if !failed || issueID == "" || hash1 == 0 || kind == VisitorService {
 		return
 	}
-	ih := vt.issues[ev.IssueID]
+	ih := vt.issues[issueID]
 	if ih == nil && len(vt.issues) < MaxIssues {
 		ih = &HLL{}
-		vt.issues[ev.IssueID] = ih
+		vt.issues[issueID] = ih
 	}
 	if ih != nil {
-		ih.Add(ev.Hash1)
+		ih.Add(hash1)
+	}
+	addMinuteIssue(m, issueID, hash1)
+}
+
+func addMinuteIssue(m *visitorMinute, issueID string, hash1 uint64) {
+	if m == nil {
+		return
+	}
+	if m.issues == nil {
+		m.issues = map[string]*HLL{}
+	}
+	mh := m.issues[issueID]
+	if mh == nil && len(m.issues) < maxMinuteIssues {
+		mh = &HLL{}
+		m.issues[issueID] = mh
+	}
+	if mh != nil {
+		mh.Add(hash1)
 	}
 }
 
@@ -339,42 +395,70 @@ func (vt *VisitorTracker) Take(now time.Time, all bool) []byte {
 	}
 	vt.mu.Unlock()
 	if dirty {
-		_ = vt.writeBloom(snap[:])
+		if err := vt.writeBloom(snap[:]); err != nil {
+			vt.mu.Lock()
+			vt.dirty = true
+			vt.mu.Unlock()
+		}
 	}
 	return out
 }
 
-// SnapshotInto merges in-memory (unflushed) visitor minutes into the summary
-// and points for [from, to) so live dashboards never lag behind by a minute.
-func (vt *VisitorTracker) SnapshotInto(from, to time.Time, step time.Duration, acc, anon, svc, aff *HLL, pts []*visitorMinute, newAcct, newAnon, arrivals *int64) {
+type liveVisitorSnap struct {
+	minute   int64
+	accounts *HLL
+	anon     *HLL
+	services *HLL
+	affected *HLL
+	issues   map[string]*HLL
+	newAcct  int64
+	newAnon  int64
+	arrivals int64
+}
+
+func cloneHLL(src *HLL) *HLL {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	return &cp
+}
+
+func (vt *VisitorTracker) snapshotMinutes(from, to time.Time) []liveVisitorSnap {
 	if vt == nil {
-		return
+		return nil
 	}
 	vt.mu.Lock()
 	defer vt.mu.Unlock()
+	out := make([]liveVisitorSnap, 0, len(vt.minutes))
 	for minKey, m := range vt.minutes {
 		at := time.Unix(minKey*60, 0).UTC()
 		if at.Before(from) || !at.Before(to) {
 			continue
 		}
-		acc.Merge(m.accounts)
-		anon.Merge(m.anon)
-		svc.Merge(m.services)
-		aff.Merge(m.affected)
-		*newAcct += m.newAcct
-		*newAnon += m.newAnon
-		*arrivals += m.arrivals
-		if len(pts) > 0 && step > 0 {
-			i := int(at.Sub(from) / step)
-			if i >= 0 && i < len(pts) {
-				pts[i].accounts.Merge(m.accounts)
-				pts[i].anon.Merge(m.anon)
-				pts[i].affected.Merge(m.affected)
-				pts[i].newAcct += m.newAcct
-				pts[i].newAnon += m.newAnon
-			}
+		out = append(out, snapshotOneMinute(minKey, m))
+	}
+	return out
+}
+
+func snapshotOneMinute(minKey int64, m *visitorMinute) liveVisitorSnap {
+	snap := liveVisitorSnap{
+		minute:   minKey,
+		accounts: cloneHLL(m.accounts),
+		anon:     cloneHLL(m.anon),
+		services: cloneHLL(m.services),
+		affected: cloneHLL(m.affected),
+		newAcct:  m.newAcct,
+		newAnon:  m.newAnon,
+		arrivals: m.arrivals,
+	}
+	if len(m.issues) > 0 {
+		snap.issues = make(map[string]*HLL, len(m.issues))
+		for id, h := range m.issues {
+			snap.issues[id] = cloneHLL(h)
 		}
 	}
+	return snap
 }
 
 func appendVisitorLine(b []byte, at time.Time, m *visitorMinute) []byte {
@@ -413,26 +497,100 @@ func appendVisitorLine(b []byte, at time.Time, m *visitorMinute) []byte {
 		b = append(b, `,"arrivals":`...)
 		b = strconv.AppendInt(b, m.arrivals, 10)
 	}
+	b = appendVisitorIssues(b, m.issues)
 	return append(b, "}\n"...)
 }
 
+func appendVisitorIssues(b []byte, issues map[string]*HLL) []byte {
+	if len(issues) == 0 {
+		return b
+	}
+	keys := make([]string, 0, len(issues))
+	for id, h := range issues {
+		if h != nil && !h.Empty() {
+			keys = append(keys, id)
+		}
+	}
+	if len(keys) == 0 {
+		return b
+	}
+	slices.Sort(keys)
+	b = append(b, `,"iss":{`...)
+	for i, id := range keys {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = appendJSONString(b, id)
+		b = append(b, `:"`...)
+		b = append(b, issues[id].Encode()...)
+		b = append(b, '"')
+	}
+	return append(b, '}')
+}
+
+// IssueAffected returns the estimated distinct humans affected by issueID
+// within [from, to) (or since startup if from is zero).
+func (s *Store) IssueAffected(from, to time.Time, issueID string, live *VisitorTracker) int64 {
+	if issueID == "" {
+		return 0
+	}
+	if from.IsZero() {
+		return live.IssueAffected(issueID)
+	}
+	snaps := live.snapshotMinutes(from, to)
+	merged := &HLL{}
+	seenDisk := map[int64]bool{}
+	_ = s.scan(KindVisitors, from, to, false, false, func(line []byte) bool {
+		at, ok := lineTime(line)
+		if !ok || at.Before(from) || !at.Before(to) {
+			return true
+		}
+		seenDisk[at.UTC().Unix()/60] = true
+		if h := decodeIssueHLL(line, issueID); h != nil {
+			merged.Merge(h)
+		}
+		return true
+	})
+	for _, sn := range snaps {
+		if seenDisk[sn.minute] {
+			continue
+		}
+		merged.Merge(sn.issues[issueID])
+	}
+	return merged.Count()
+}
+
+func decodeIssueHLL(line []byte, issueID string) *HLL {
+	i := bytes.Index(line, []byte(`"iss":{`))
+	if i < 0 {
+		return nil
+	}
+	var m map[string]string
+	sub := line[i+len(`"iss":`):]
+	if end := bytes.IndexByte(sub, '}'); end >= 0 {
+		if err := json.Unmarshal(sub[:end+1], &m); err == nil {
+			if enc := m[issueID]; enc != "" {
+				return DecodeHLL(enc)
+			}
+		}
+	}
+	return nil
+}
+
 // Visitors reads and merges non-reversible unique-user sketches over [from, to)
-// in step buckets, plus any live in-memory minutes from live.
+// in step buckets, plus any live in-memory minutes from live without dropping
+// or double-counting across a concurrent flush.
 func (s *Store) Visitors(from, to time.Time, step time.Duration, live *VisitorTracker) (VisitorSummary, []VisitorPoint, error) {
 	from, step, steps, err := visitorWindow(from, to, step)
 	if err != nil {
 		return VisitorSummary{}, nil, err
 	}
+	snaps := live.snapshotMinutes(from, to)
 	a := newVisitorAcc(from, to, step, steps)
 	if err := s.scan(KindVisitors, from, to, false, false, a.foldLine); err != nil {
 		return VisitorSummary{}, nil, err
 	}
-	if live != nil {
-		live.SnapshotInto(from, to, step, a.acc, a.anon, a.svc, a.aff, a.pts, &a.newAcct, &a.newAnon, &a.arrivals)
-		if a.hasActivity() {
-			a.daysSeen[to.UTC().Unix()/86400] = true
-		}
-	}
+	a.foldLive(snaps)
 	accN, anonN := a.acc.Count(), a.anon.Count()
 	sum := VisitorSummary{
 		Unique:        accN + anonN,
@@ -480,6 +638,7 @@ type visitorAcc struct {
 	newAnon  int64
 	arrivals int64
 	daysSeen map[int64]bool
+	seenMin  map[int64]bool
 }
 
 func newVisitorAcc(from, to time.Time, step time.Duration, steps int) *visitorAcc {
@@ -497,11 +656,36 @@ func newVisitorAcc(from, to time.Time, step time.Duration, steps int) *visitorAc
 		svc:      &HLL{},
 		aff:      &HLL{},
 		daysSeen: map[int64]bool{},
+		seenMin:  map[int64]bool{},
 	}
 }
 
-func (a *visitorAcc) hasActivity() bool {
-	return !a.acc.Empty() || !a.anon.Empty() || a.newAcct > 0 || a.newAnon > 0 || a.arrivals > 0
+func (a *visitorAcc) foldLive(snaps []liveVisitorSnap) {
+	for _, sn := range snaps {
+		if a.seenMin[sn.minute] {
+			continue
+		}
+		at := time.Unix(sn.minute*60, 0).UTC()
+		a.daysSeen[at.Unix()/86400] = true
+		a.mergeBucket(at, sn.accounts, sn.anon, sn.services, sn.affected, sn.newAcct, sn.newAnon, sn.arrivals)
+	}
+}
+
+func (a *visitorAcc) mergeBucket(at time.Time, aH, nH, sH, fH *HLL, na, nv, ar int64) {
+	a.acc.Merge(aH)
+	a.anon.Merge(nH)
+	a.svc.Merge(sH)
+	a.aff.Merge(fH)
+	a.newAcct += na
+	a.newAnon += nv
+	a.arrivals += ar
+	if i := int(at.Sub(a.from) / a.step); i >= 0 && i < len(a.pts) {
+		a.pts[i].accounts.Merge(aH)
+		a.pts[i].anon.Merge(nH)
+		a.pts[i].affected.Merge(fH)
+		a.pts[i].newAcct += na
+		a.pts[i].newAnon += nv
+	}
 }
 
 func decodeHLLField(line []byte, key string) *HLL {
@@ -516,29 +700,17 @@ func (a *visitorAcc) foldLine(line []byte) bool {
 	if !ok || at.Before(a.from) || !at.Before(a.to) {
 		return true
 	}
+	a.seenMin[at.UTC().Unix()/60] = true
 	a.daysSeen[at.UTC().Unix()/86400] = true
-	aH := decodeHLLField(line, `"acct":`)
-	nH := decodeHLLField(line, `"anon":`)
-	sH := decodeHLLField(line, `"svc":`)
-	fH := decodeHLLField(line, `"aff":`)
-	a.acc.Merge(aH)
-	a.anon.Merge(nH)
-	a.svc.Merge(sH)
-	a.aff.Merge(fH)
 	na, _ := intField(line, `"new_acct":`)
 	nv, _ := intField(line, `"new_anon":`)
 	ar, _ := intField(line, `"arrivals":`)
-	na, nv, ar = max(na, 0), max(nv, 0), max(ar, 0)
-	a.newAcct += na
-	a.newAnon += nv
-	a.arrivals += ar
-	if i := int(at.Sub(a.from) / a.step); i >= 0 && i < len(a.pts) {
-		a.pts[i].accounts.Merge(aH)
-		a.pts[i].anon.Merge(nH)
-		a.pts[i].affected.Merge(fH)
-		a.pts[i].newAcct += na
-		a.pts[i].newAnon += nv
-	}
+	a.mergeBucket(at,
+		decodeHLLField(line, `"acct":`),
+		decodeHLLField(line, `"anon":`),
+		decodeHLLField(line, `"svc":`),
+		decodeHLLField(line, `"aff":`),
+		max(na, 0), max(nv, 0), max(ar, 0))
 	return true
 }
 
@@ -558,18 +730,24 @@ func (a *visitorAcc) points() []VisitorPoint {
 func (s *Store) activeNowVisitors(to time.Time, live *VisitorTracker) int64 {
 	nowAcc, nowAnon := &HLL{}, &HLL{}
 	fiveMin := to.Add(-5 * time.Minute)
-	if live != nil {
-		var d1, d2, d3 int64
-		live.SnapshotInto(fiveMin, to, time.Minute, nowAcc, nowAnon, &HLL{}, &HLL{}, nil, &d1, &d2, &d3)
-	}
+	snaps := live.snapshotMinutes(fiveMin, to)
+	seenMin := map[int64]bool{}
 	_ = s.scan(KindVisitors, fiveMin, to, false, false, func(line []byte) bool {
 		at, ok := lineTime(line)
 		if !ok || at.Before(fiveMin) || !at.Before(to) {
 			return true
 		}
+		seenMin[at.UTC().Unix()/60] = true
 		nowAcc.Merge(decodeHLLField(line, `"acct":`))
 		nowAnon.Merge(decodeHLLField(line, `"anon":`))
 		return true
 	})
+	for _, sn := range snaps {
+		if seenMin[sn.minute] {
+			continue
+		}
+		nowAcc.Merge(sn.accounts)
+		nowAnon.Merge(sn.anon)
+	}
 	return nowAcc.Count() + nowAnon.Count()
 }

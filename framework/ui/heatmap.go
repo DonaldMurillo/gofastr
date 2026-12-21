@@ -79,7 +79,7 @@ func Heatmap(cfg HeatmapConfig) render.HTML {
 		cls += " " + cfg.Class
 	}
 	var sb strings.Builder
-	chartRoot{w: lay.w, h: lay.h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-heatmap", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
+	chartRoot{w: lay.w, h: lay.h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-heatmap", interactive: cfg.CellHref != nil, extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
 	writeHeatmapCols(&sb, cfg.Cols, lay)
 	writeHeatmapRows(&sb, cfg, lay, format, lo, hi)
 	if cfg.ShowLegend {
@@ -203,14 +203,17 @@ func writeHeatmapCell(sb *strings.Builder, cfg HeatmapConfig, lay heatmapLayout,
 	if cfg.CellHref != nil && finite(v) && v > 0 {
 		href = urlsafe.CleanAnchor(cfg.CellHref(i, j))
 	}
+	label := i18nui.HeatmapCell.Text(cfg.Ctx, map[string]any{"row": cfg.Rows[i], "col": cfg.Cols[j], "value": value})
 	if href != "" {
 		sb.WriteString(`<a href="`)
 		sb.WriteString(render.Escape(href))
-		sb.WriteString(`" class="fui-heatmap__link" data-cui-internal="">`)
+		sb.WriteString(`" class="fui-heatmap__link" aria-label="`)
+		sb.WriteString(render.Escape(label))
+		sb.WriteString(`" data-cui-internal="">`)
 	}
 	openHeatmapRect(sb, lay.colX(j), y, lay.cellW, heatCellH, level)
 	sb.WriteString(`><title>`)
-	sb.WriteString(render.Escape(i18nui.HeatmapCell.Text(cfg.Ctx, map[string]any{"row": cfg.Rows[i], "col": cfg.Cols[j], "value": value})))
+	sb.WriteString(render.Escape(label))
 	sb.WriteString(`</title></rect>`)
 	if href != "" {
 		sb.WriteString(`</a>`)
