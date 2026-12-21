@@ -54,9 +54,13 @@ var goflagsTags = regexp.MustCompile(`(?:^|\s)(?:"--?tags=([^"]*)"|'--?tags=([^'
 
 // devTagsFlag keeps the tags GOFLAGS sets, which a -tags argument replaces.
 func devTagsFlag() string {
-	goflags, _ := exec.Command("go", "env", "GOFLAGS").Output()
+	goflags := os.Getenv("GOFLAGS")
+	// go env also reads the ones go env -w saved; a go that cannot run fails the build itself.
+	if out, err := exec.Command("go", "env", "GOFLAGS").Output(); err == nil {
+		goflags = string(out)
+	}
 	tags := DevTag
-	if all := goflagsTags.FindAllStringSubmatch(string(goflags), -1); len(all) > 0 {
+	if all := goflagsTags.FindAllStringSubmatch(goflags, -1); len(all) > 0 {
 		last := all[len(all)-1]
 		if set := strings.TrimSpace(last[1] + last[2] + last[3]); set != "" {
 			tags = set + "," + DevTag
