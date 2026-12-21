@@ -9,7 +9,32 @@ code:
   - framework/ui/pollingindicator.go
   - framework/ui/skeletonpresets.go
   - framework/ui/tooltip.go
+  - framework/ui/consent.go
 invariants:
+  - id: reject-as-prominent-as-accept
+    rule: ConsentBanner renders Reject all and Accept all as sibling submit buttons of one variant and size, Reject all first in DOM order, neither inside a disclosure.
+    enforced_by:
+      - test: framework/ui.TestConsentRejectAsProminentAsAccept
+  - id: consent-banner-is-a-named-region
+    rule: A consent-mode ConsentBanner is a section named by its title through aria-labelledby, with no dialog or live role, no autofocus and no focus trap.
+    enforced_by:
+      - test: framework/ui.TestConsentBannerIsANamedRegion
+  - id: consent-composes-kit-components
+    rule: ConsentBanner and ConsentSettings compose existing kit components and carry no inline style or style attribute and register no sheet of their own.
+    enforced_by:
+      - test: framework/ui.TestConsentHasNoBespokeCSS
+  - id: consent-forwards-extra-attrs
+    rule: ConsentBannerConfig.ExtraAttrs reach the root element once, and cannot plant data-cui-* wiring.
+    enforced_by:
+      - test: framework/ui.TestConsentForwardsExtraAttrs
+  - id: consent-posts-as-a-document
+    rule: The consent form stamps the masked CSRF token, a hidden return field, a hidden from field when From is set, choice buttons valued reject, accept, save or ack and grant.<category>=1 boxes, and no runtime wiring, so a choice is a page load with or without script.
+    enforced_by:
+      - test: framework/ui.TestConsentBannerFormWiring
+      - test: framework/ui.TestConsentPostsFrom
+      - test: framework/ui.TestConsentOptionalBoxesStartOff
+      - test: framework/ui.TestConsentPostsAsADocument
+      - test: framework/ui.TestConsentNoticeModeIsAStrip
   - id: own-wraps-only-own-markup
     rule: A feedback component passes headless.Own only markup it builds from its own config strings, never a caller's render.HTML field.
     enforced_by:

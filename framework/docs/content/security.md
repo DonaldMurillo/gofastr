@@ -102,6 +102,8 @@ app := framework.NewApp(framework.WithSecurityHeaders(middleware.SecurityHeaders
 
 Listing `default` only allows that name; your script still creates it with `trustedTypes.createPolicy("default", {...})`, and its callbacks decide what passes (one that returns every string unchanged lets injected strings through). `NoTrustedTypes: true` drops both directives. Both settings shape only the built-in policy; a `ContentSecurityPolicy` you set is sent as written.
 
+A script gated on cookie consent needs no policy of its own: [`battery/consent`](consent.md) serves each `consent.Script` same-origin and puts its `<script src>` only on the pages of a visitor who granted its category.
+
 ### Violation reports
 
 `framework.WithCSPReports(fn)` mounts `handler.CSPReportHandler` at `POST /__gofastr/csp-report` (`middleware.CSPReportPath`) and points the default chain's policy at it: a `Reporting-Endpoints: csp-endpoint="…"` header (beside any endpoints already set), `report-to csp-endpoint` and `report-uri`, and `'report-sample'` in the built-in policy. An existing `csp-endpoint` on any `Reporting-Endpoints` line takes precedence. The middleware keeps existing endpoints and drops blank header lines. A nil `fn` logs at most 20 reports a minute at warn level.
@@ -206,6 +208,10 @@ It returns `403` for non-GET/HEAD/OPTIONS requests with a content type another s
 For clients without `Sec-Fetch-Site`, `handler.SameSiteHopTarget` puts
 `gofastr_hop=1` in the target's query, before any fragment, so the server
 can recognize the reload.
+
+### Consent cookie
+
+`battery/consent` keeps a visitor's cookie choice in `__Host-gofastr-consent` (`gofastr-consent` over plain HTTP): `Path=/`, `HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS. It is unsigned on purpose, since editing it changes only the editor's own consent. Its endpoint, `POST /__gofastr/consent`, is wrapped in `handler.RefuseCrossSite` and works under `middleware.CSRF`. Like the CSRF cookie, it is `Secure` behind a TLS proxy only when `AppConfig.TrustedProxies` lists the proxy. See [Cookie consent](consent.md).
 
 ### Resource isolation
 

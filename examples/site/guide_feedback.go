@@ -38,6 +38,35 @@ var feedbackGuides = map[string]componentGuide{
 			},
 		},
 	},
+	"consentbanner": {
+		Use:     "Cookie banner for a site's root layout. battery/consent renders it, saves the choice in a cookie, and loads your analytics only after the visitor allows them. Call ConsentBanner directly only when you store the choice yourself.",
+		Notes:   "Title, Action and PolicyHref are required. Reject all and Accept all use the same variant and size, with Reject all first. Every category starts unticked unless Checked or Locked is set. The form posts choice=reject|accept|save and grant.<Name>=1 as a page load; answer with a redirect to Return. Notice renders one OK button (choice=ack) for a site with only necessary cookies. The banner takes no focus and traps none. ui.ConsentSettings renders the same choices for the cookie policy page.",
+		Symbols: []string{"ConsentBanner", "ConsentSettings", "ConsentBannerConfig", "ConsentCategory"},
+		Related: []string{"banner", "callout", "checkbox", "form"},
+		Examples: []componentExample{
+			{
+				ID:          "example",
+				Title:       "Ask before optional cookies",
+				Description: "Reject, accept, or open Choose cookies. The demo saves nothing and comes back to this page.",
+				Demo:        exampleConsentBannerAsk,
+				Source:      []string{"exampleConsentBannerAsk"},
+			},
+			{
+				ID:          "notice",
+				Title:       "Notice only",
+				Description: "For a site that sets only the cookies it needs: say so and link the policy.",
+				Demo:        exampleConsentBannerNotice,
+				Source:      []string{"exampleConsentBannerNotice"},
+			},
+			{
+				ID:          "settings",
+				Title:       "Settings on the policy page",
+				Description: "Where a visitor changes or withdraws a choice, with the current one ticked.",
+				Demo:        exampleConsentSettings,
+				Source:      []string{"exampleConsentSettings"},
+			},
+		},
+	},
 	"callout": {
 		Use:     "Persistent inline advice, notes, and warnings inside reading flow. Use Banner for page-wide status announcements or Notification for a toast-styled status row.",
 		Notes:   "Variant defaults to StatusInfo (StatusInfo, StatusSuccess, StatusWarning, StatusDanger, StatusNeutral). StatusWarning and StatusDanger emit role=\"alert\" by default; set Standing: true to keep the warning or danger styling without asserting role=\"alert\" when the notice is standing documentation rather than breaking news.",
@@ -976,6 +1005,44 @@ func examplePollingIndicatorStates() render.HTML {
 			},
 		}),
 	)
+}
+
+func exampleConsentBannerAsk() render.HTML {
+	return ui.ConsentBanner(ui.ConsentBannerConfig{
+		Title:      "Acme uses cookies",
+		Body:       "Some cookies are needed for the shop to work. The others stay off unless you allow them.",
+		PolicyHref: "/cookies",
+		Action:     "/__gallery/demo-form?demo=consentbanner",
+		Categories: []ui.ConsentCategory{
+			{Name: "necessary", Label: "Strictly necessary", Help: "Your cart and sign-in.", Locked: true},
+			{Name: "analytics", Label: "Analytics", Help: "Counts visits so we can see which pages help."},
+			{Name: "ads", Label: "Advertising", Help: "Shows Acme ads on other sites."},
+		},
+	})
+}
+
+func exampleConsentBannerNotice() render.HTML {
+	return ui.ConsentBanner(ui.ConsentBannerConfig{
+		Title:      "Cookies",
+		Body:       "Acme sets only the cookies it needs to work.",
+		PolicyHref: "/cookies",
+		Action:     "/__gallery/demo-form?demo=consentbanner",
+		Notice:     true,
+	})
+}
+
+func exampleConsentSettings() render.HTML {
+	return ui.ConsentSettings(ui.ConsentBannerConfig{
+		Title:      "Your cookie choices",
+		Body:       "Change your choice at any time.",
+		PolicyHref: "/cookies",
+		Action:     "/__gallery/demo-form?demo=consentbanner",
+		Categories: []ui.ConsentCategory{
+			{Name: "necessary", Label: "Strictly necessary", Locked: true},
+			{Name: "analytics", Label: "Analytics", Checked: true},
+			{Name: "ads", Label: "Advertising"},
+		},
+	})
 }
 
 func exampleNetworkRetryBannerRecovery() render.HTML {

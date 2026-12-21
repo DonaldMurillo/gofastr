@@ -27,6 +27,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
+  banner (`Consent`), keeps the choice in a first-party cookie, and loads
+  gated scripts only for granted categories. `ui.ConsentBanner`,
+  `ui.ConsentSettings` and `uihost.IsStaticExport` are new. gofastr.dev
+  lists what it stores on a new `/cookies` page. See
+  [Cookie consent](framework/docs/content/consent.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with optional byte and idle
   limits. The new adaptive default caches recurring styles. Select
