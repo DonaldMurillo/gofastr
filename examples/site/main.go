@@ -301,8 +301,11 @@ func setupServer() *framework.App {
 		panic(err)
 	}
 
-	// Serve embedded GoFastr FM tracks at /radio/{file}.
-	siteradio.Mount(fwApp.Router())
+	if siteOrigin == "https://gofastr.dev" && siteradio.ConfigFromEnv().BaseURL == "" {
+		siteradio.MountMedia(fwApp)
+	} else {
+		siteradio.Mount(fwApp.Router())
+	}
 
 	// Raw markdown for every embedded doc at /docs/<name>.md, the URLs
 	// /llms.txt indexes. The HTML page stays at /docs/<name>.

@@ -4,11 +4,32 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework"
 )
+
+func TestMediaPreservesPolicy(t *testing.T) {
+	app := framework.NewApp(framework.WithoutDefaultMiddleware())
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+	MountMedia(app)
+	const header = "Content-Security-Policy"
+	for _, policy := range []string{"", "default-src 'self'; media-src 'none'", "default-src 'self'; Media-Src 'none'"} {
+		rec := httptest.NewRecorder()
+		var want []string
+		if policy != "" {
+			rec.Header().Set(header, policy)
+			want = []string{policy}
+		}
+		app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/manifest.json", nil))
+		if rec.Code != http.StatusOK || !slices.Equal(rec.Header().Values(header), want) {
+			t.Errorf("policy %q returned %d with %q", policy, rec.Code, rec.Header().Values(header))
+		}
+	}
+}
 
 func TestCatalogAndTrackURLs(t *testing.T) {
 	tracks := Catalog()
@@ -62,6 +83,9 @@ func TestMountServesAudioAndSupportsRange(t *testing.T) {
 	// Manifest JSON served cleanly for lazy player mount, including vendored SVG shapes.
 	manRec := httptest.NewRecorder()
 	r.ServeHTTP(manRec, httptest.NewRequest(http.MethodGet, "/radio/manifest.json", nil))
+	if got := manRec.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Errorf("manifest Cache-Control = %q, want no-cache", got)
+	}
 	if manRec.Code != http.StatusOK || !strings.Contains(manRec.Body.String(), first.File) || !strings.Contains(manRec.Body.String(), `"play"`) {
 		t.Errorf("GET /radio/manifest.json = %d, missing track file %q or icon shapes", manRec.Code, first.File)
 	}

@@ -25,7 +25,26 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+## [0.102.0] - 2026-12-20
+
+GoFastr 0.102 adds live data, scoped reads and HTTPS deployment with
+custom domains. The docs site now plays [GoFastr FM](https://media.gofastr.dev/)
+as you browse.
+
 ### Added
+
+- **GoFastr FM.** Open the radio in the header on [gofastr.dev](https://gofastr.dev/)
+  to play 21 AI-generated songs from GoFastr Media. The player stays open
+  as you navigate. [Static exports](framework/docs/content/static-export.md)
+  include three short demo tracks for offline listening by default.
+  Set `GOFASTR_RADIO_BASE_URL` to export audio from a configured upstream.
+- **HTTPS deployment.** Repeat [`gofastr deploy --domain`](framework/docs/content/deploy.md)
+  to serve multiple names with automatic certificates.
+- **Browser compute.** [Module workers and read-only filesystems](framework/docs/content/compute.md)
+  let a worker load model files and WASM assets from the same origin.
+- **Project rules.** [`gofastr init`](framework/docs/content/cli.md)
+  includes a project registry, starter tests and hooks. After cloning a
+  generated project, run `gofastr primitives install-hooks`.
 
 - **Live data.** `framework/live` regions, fields and values update as the
   viewer after a committed write. Register them on `App.Live()`; each App
