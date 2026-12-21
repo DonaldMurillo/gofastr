@@ -8,7 +8,7 @@ import (
 
 const barebonesMarker = agentscmd.BarebonesAgentsMarker
 
-func barebonesAgentsMD() []byte {
+func barebonesAgentsMD(dir string) []byte {
 	return []byte(barebonesMarker + `
 # AGENTS.md: barebones GoFastr app
 
@@ -25,6 +25,8 @@ database, entities, UI host or batteries; ` + "`main.go`" + ` is the whole app.
   a bare port such as ` + "`8080`" + ` listens on every interface.
 - ` + "`go test ./...`" + `: run the tests you add.
 - ` + "`go build -o bin/app .`" + `: build a binary.
+
+` + agentscmd.ProjectRules(dir) + `
 
 ## Reference
 

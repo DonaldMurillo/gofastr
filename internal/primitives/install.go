@@ -1,0 +1,190 @@
+package primitives
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/ancestor"
+	"golang.org/x/mod/modfile"
+)
+
+const ToolPath = "github.com/DonaldMurillo/gofastr/cmd/primitives"
+const preCommit = "#!/bin/sh\nexec gofastr primitives check --staged\n"
+
+var ErrNoRegistry = errors.New("no " + Dir + "/ directory beside a go.mod above the working directory in this checkout")
+
+// FindRoot finds the nearest registry and go.mod pair in this checkout.
+func FindRoot() (string, error) {
+	wd, err := callerDirectory()
+	if err != nil {
+		return "", err
+	}
+	root, found, err := ancestor.Find(wd, func(dir string) (bool, error) {
+		if match, err := registryRoot(dir); match || err != nil {
+			return match, err
+		}
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); !errors.Is(err, fs.ErrNotExist) {
+			return false, ErrNoRegistry
+		}
+		return false, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", ErrNoRegistry
+	}
+	return root, nil
+}
+
+func registryRoot(dir string) (bool, error) {
+	if info, err := os.Lstat(filepath.Join(dir, Dir)); err != nil || !info.IsDir() {
+		return false, nil
+	}
+	if mod, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil || !mod.Mode().IsRegular() {
+		return false, nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	sources, err := fs.Glob(root.FS(), Dir+"/*.go")
+	if err != nil || len(sources) == 0 {
+		return err == nil, err
+	}
+	return HasProjectRules(root)
+}
+
+// HasProjectRules reports whether the directory already contains registry files.
+func HasProjectRules(root *os.Root) (bool, error) {
+	info, err := root.Lstat(Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("%s must be a directory inside the project", Dir)
+	}
+	found := false
+	err = fs.WalkDir(root.FS(), Dir, func(name string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && IsRuleFile(name) {
+			found = true
+			return fs.SkipAll
+		}
+		return err
+	})
+	return found, err
+}
+
+// ToolCommand returns the CLI invocation used in project guidance.
+func (c *Registry) ToolCommand() string {
+	if module, _ := modulePath(c.fsys); module == "github.com/DonaldMurillo/gofastr" && checkProjectTool(c.dir) != nil {
+		return "go run ./cmd/primitives"
+	}
+	return "gofastr primitives"
+}
+
+// HookCommand runs from Git's checkout root even for a registry in a subdirectory.
+func HookCommand(dir string) string {
+	const check = "gofastr primitives check --staged"
+	raw, err := exec.Command("git", "-C", dir, "rev-parse", "--show-prefix").Output()
+	prefix := strings.TrimSuffix(strings.TrimRight(string(raw), "\r\n"), "/")
+	if err != nil || prefix == "" {
+		return check
+	}
+	quoted, err := exec.Command("git", "rev-parse", "--sq-quote", "./"+prefix).Output()
+	if err != nil {
+		return "(cd <module-directory> && " + check + ")"
+	}
+	return "(cd " + strings.TrimSpace(string(quoted)) + " && " + check + ")"
+}
+
+// InstallHook installs the project tool's local Git hook without replacing other hooks.
+func InstallHook(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := checkProjectTool(root); err != nil {
+		return err
+	}
+	if err := checkHooksDir(root, dir); err != nil {
+		return err
+	}
+	const name = ".git/hooks/pre-commit"
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
+	if errors.Is(err, fs.ErrExist) {
+		return checkInstalledHook(root, name)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(preCommit)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return errors.Join(err, root.Remove(name))
+	}
+	return nil
+}
+
+func checkProjectTool(root *os.Root) error {
+	data, err := root.ReadFile("go.mod")
+	if err != nil {
+		return err
+	}
+	mod, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(mod.Tool, func(t *modfile.Tool) bool { return t.Path == ToolPath }) {
+		return fmt.Errorf("go.mod must declare tool %s", ToolPath)
+	}
+	return nil
+}
+
+func checkHooksDir(root *os.Root, dir string) error {
+	info, err := root.Lstat(".git")
+	if err != nil || !info.IsDir() || exec.Command("git", "-C", dir, "rev-parse", "--resolve-git-dir", ".git").Run() != nil {
+		return fmt.Errorf("install the hook from the main checkout with its own .git directory")
+	}
+	err = exec.Command("git", "-C", dir, "config", "--get", "core.hooksPath").Run()
+	if err == nil {
+		return fmt.Errorf("keeping the configured core.hooksPath")
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return fmt.Errorf("check core.hooksPath: %w", err)
+	}
+	info, err = root.Lstat(".git/hooks")
+	if errors.Is(err, fs.ErrNotExist) {
+		return root.Mkdir(".git/hooks", 0o700)
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf(".git/hooks must be a directory inside this checkout")
+	}
+	return nil
+}
+
+func checkInstalledHook(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if err == nil && info.Mode().IsRegular() && info.Size() == int64(len(preCommit)) &&
+		(runtime.GOOS == "windows" || info.Mode()&0o100 != 0) {
+		if data, err := root.ReadFile(name); err == nil && string(data) == preCommit {
+			return nil
+		}
+	}
+	return fmt.Errorf("keeping the existing %s", name)
+}

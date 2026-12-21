@@ -11,6 +11,8 @@ build failed or app exited: fix and save, don't start a second one. In a
 linked git worktree, `gofastr.settings.yml` isolates the port and SQLite
 file, so open the URL `gofastr dev` prints.
 
+{{projectRules}}
+
 ## Look it up (offline, matches your version)
 
 - `gofastr docs --grep <term>`, `gofastr docs <topic>`; start at
@@ -22,8 +24,7 @@ file, so open the URL `gofastr dev` prints.
 - Under `gofastr dev`, `/mcp` serves `framework_docs_*`, `app_routes`, `contracts_verify`.
 
 The scaffold (`main.go`, `screens*.go`, plus `layout.go` in fullstack and
-ui, `entities/` in fullstack) is the reference wiring. Read its comments
-before changing it.
+ui, `entities/` in fullstack) is the reference wiring.
 
 ## Rules you will break unless you read them
 
@@ -31,7 +32,7 @@ before changing it.
    hand-write `WHERE user_id`. CRUD needs a session; `Public: true` on
    `Exposure` opens every verb to anonymous callers, and `framework.Anyone`
    in `Exposure.Access` opens one verb (`gofastr docs access-control`).
-2. Zero CSS: no `style=`, no global sheets, no app JS. Compose `framework/ui`.
+2. Zero CSS: no `style=`, no global sheets, no app JS. Compose `framework/ui` components.
    Custom look: `framework/headless` + an owned `<name>.style.css` +
    `gofastr generate styles`, tokens only. Use `ui.Link` for links.
 3. Lists: sort, filter and pagination run on the server (`ui.DataTable`,

@@ -12,8 +12,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
-// main hands the process to framework.MainFunc, which serves the App
-// buildApp returns. A build error exits 1 with the error.
 func main() {
 	framework.MainFunc(buildApp)
 }
@@ -25,19 +23,10 @@ func buildApp() (*framework.App, string, error) {
 	}
 
 	fwApp := framework.NewApp(
-		// WithConfig replaces the whole AppConfig, so it goes FIRST: a
-		// granular option (framework.WithPublicOpenAPI(), WithAPIPrefix, …)
-		// added below this line takes effect; above it, WithConfig would
-		// discard it (the framework warns at boot if that happens).
 		framework.WithConfig(framework.AppConfig{Name: "%[2]s"}),
-		// The framework's own docs as MCP tools (framework_docs_list /
-		// _get / _search), so the coding agent on /mcp reads them from the
-		// running app under `gofastr dev`. Drop this line to keep the docs
-		// corpus (about 2 MB) out of the binary.
 		framework.WithMCPTools(mcptools.Register),
 	)
 
-	// Wire the UI layer: site app + home screen + host.
 	site := app.NewApp("%[2]s").WithTheme(uitheme.Default())
 	site.Register("/", &HomeScreen{}, nil)
 
@@ -47,8 +36,6 @@ func buildApp() (*framework.App, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	// Banner fires via OnReady: only after migrations, hooks, and the
-	// port bind all succeeded.
 	fwApp.OnReady(func(boundAddr string) {
 		fmt.Printf("  %%s Server running at http://%%s\n", "✓", boundAddr)
 	})

@@ -492,7 +492,7 @@ func killMarked(marker string) {
 func TestASignalStopsARunningGoList(t *testing.T) {
 	calls := map[string]func(context.Context) error{
 		"packageFiles": func(ctx context.Context) error { _, _, err := packageFiles(ctx, "."); return err },
-		"moduleDir":    func(ctx context.Context) error { _, err := moduleDir(ctx); return err },
+		"moduleDir":    func(ctx context.Context) error { _, err := moduleDir(ctx, "."); return err },
 	}
 	marker := hangingGo(t, "list")
 	for name, call := range calls {

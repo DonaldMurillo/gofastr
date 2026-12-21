@@ -14,6 +14,186 @@ Run `gofastr dev` locally. An agent connected to the [development server](dev-li
 
 Here the button works. It sends `GET /islands/prompt`, and the handler in `prompt.go` picks one of three lines at random. It has no idea which line you’re looking at. Once you’ve drawn a prompt, the next click has a one-in-three chance of giving you the same one.
 
+## Project rules
+
+Every `gofastr init` template starts with two files in `primitives/`.
+
+- The **north star** in `northstars/architecture.yml` records decisions and limits that apply across the app.
+- The **primitive** in `app/primitive.yml` names the files it owns, what to check when they change, and a question for review. Add a path under `code` when you move work into a new package. A trailing slash covers a directory tree.
+
+Install `gofastr` once and keep it on the path that Git and your agent use. The CLI uses the checker declared in the project's `go.mod`, so it matches the app's GoFastr version. Run `go mod tidy` before building or testing the app. In the writing room, an agent can start with these commands.
+
+```bash
+gofastr primitives about changing a handler
+gofastr primitives for prompt.go
+gofastr primitives show architecture
+```
+
+For a working example, find `configured-port` in `primitives/app/primitive.yml`. It points to `TestPortOverride` in `main_test.go`. Run `gofastr test` to see what happens when `PORT` is set or empty. The fullstack starter also tests login redirects, the registration notice and `DATABASE_URL` selection. The PostgreSQL starter can test a missing URL without a running database. The barebones starter checks the URL it prints for a bare port.
+
+Put durable rules in the owning primitive. For example, after adding a test named `TestPromptDoesNotRepeat` in the root package, append this item to the existing `invariants` list in `primitives/app/primitive.yml`. The first dot in `..TestPromptDoesNotRepeat` means the current package directory. The second separates the directory from the test name.
+
+```yaml
+  - id: prompts-vary
+    rule: The next prompt differs from the previous one.
+    enforced_by:
+      - test: ..TestPromptDoesNotRepeat
+```
+
+Run `gofastr primitives check` before committing. It checks the registry against the working tree, including test references and generated files. It also shows relevant decisions, changes to existing rules and questions for review. Answer the questions yourself or with your agent. The checker runs locally and makes no model calls. Run `gofastr test` to execute the tests.
+
+To see just the review questions, use `gofastr primitives judge`. To see which changed Go conditions have a named test, use `gofastr primitives prove --plan`. A plan with an uncovered condition exits 1. Run `gofastr primitives prove` to temporarily change each condition, run the named tests and restore the file. These commands work before the first commit. Once you have history, they compare against `origin/main` if it exists, otherwise `HEAD`. You can choose another branch with `--base`.
+
+For a dependency rule, add an `imports` list to the primitive. For example, in an app with `model/` and `storage/` packages, this rule keeps the model independent of the database.
+
+```yaml
+imports:
+  - deny: storage
+    from: [model]
+    why: Keep the model independent of storage.
+    instead: Pass a value.
+```
+
+Run `gofastr primitives gen` and commit the generated test with the rule. The test passes each ban to `importcheck.Run` from `github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck`. Run `go test -count=1 ./...` to check direct and indirect imports against the current dependency graph, even when Go could reuse a cached result.
+
+Keep `from` and `deny` in the registry's Go module. If a subdirectory has its own `go.mod`, declare its import rules there. Choose real package directories outside `vendor`, `testdata`, `dist`, `node_modules` and directories starting with a dot or underscore. The generator skips files that require the `ignore` tag. If the directory also contains a build-tagged `package main` helper, the generated test uses the library’s package name.
+
+The generator checks every output before writing. It updates or removes only regular files carrying the primitives generator header. If you already have a handwritten `primitives_imports_test.go` or a symlink with that name, move it to another name and run `gofastr primitives gen` again.
+
+The starter north star sets three limits. Adjust them there to match your project.
+
+- `max_markdown_files: 5` counts Markdown files, including `AGENTS.md` and `CLAUDE.md`. Reuse a guide for user documentation and keep work logs out of the tree.
+- `max_go_comment_percent: 20` limits lines starting with `//` after indentation as a share of nonblank Go lines, including tests. Directives do not count as comments. Generated Go files are excluded. Keep useful API docs and local explanations.
+- `max_agents_lines: 120` limits the length of the root `AGENTS.md`. Point to the owning rule when an explanation belongs in the registry.
+
+The Markdown and Go scans skip hidden and underscore-prefixed directories, `vendor`, `node_modules`, `dist` and `testdata`.
+
+Projects with tighter limits can add any of these entries under an invariant's `enforced_by` list. These examples allow two lines per public doc comment and no internal commentary.
+
+```yaml
+    enforced_by:
+      - max_go_internal_comment_lines: 0
+      - max_go_doc_comment_lines: 2
+      - max_go_comment_lines: 640
+```
+
+These three checks parse production Go files. They count trailing and block comments and ignore comment markers inside strings. Doc comments belong to the package or an exported function, method, type, constant or variable. They include leading comments on exported struct fields and interface methods of public types, even inside generic type arguments or anonymous structs assigned to exported variables. Other comments count toward the internal limit. The total covers both kinds.
+
+Directives, tests and generated files are excluded. A generated-file marker must start a comment line before the package clause. A marker inside a template string leaves the file subject to the limits. Try the limits against your current code before adopting them.
+
+### What runs automatically
+
+The local `.git/hooks/pre-commit` runs `gofastr primitives check --staged` on the files Git will commit. The CLI takes one snapshot of the index and finds the nearest registry in it. It uses the staged `go.mod`, `go.sum`, vendored dependencies and local replacements inside the checkout. Replacements outside the checkout still use the path specified in `go.mod`. The checker ignores local `go.work` overrides. Stage the module files, registry and referenced files together on the first commit. Invalid rules, stale generated files and exceeded limits block the commit. Review questions are advisory.
+
+Git leaves local hooks behind when cloning. Run `gofastr primitives install-hooks` once in the main checkout after cloning. If you already have a hook or use `core.hooksPath`, add `gofastr primitives check --staged` to your hook and propagate its failure. If Git was unavailable at setup, run `git init` first.
+
+For a module inside a larger checkout, `install-hooks` prints the command to add to the parent hook. For example, `(cd './apps/shop' && gofastr primitives check --staged) || exit 1` checks just the shop module and stops the commit on failure.
+
+Codex reads `.codex/hooks.json`. The framework starters also set up `.claude/settings.json` for Claude Code. When enabled in the agent, the `PostToolUse` command `gofastr primitives hook` points out related implementations recorded as twins. The `Stop` command `gofastr primitives stop` checks the registry, runs vet and short tests for changed packages, and reminds the agent about related rules. If you already have settings, keep them and add those two commands to their respective events. The barebones starter leaves `.claude/` alone.
+
+Stop checks for missing references even when you remove the last file in a package. If Git cannot identify the changed files, Stop reports that it skipped the Go checks and still validates the registry. If a plugin or the checker cannot start, Stop asks the agent to fix the problem once and lets an active continuation finish.
+
+## Using primitives in another Go module
+
+In an existing Go module, run `go get -tool github.com/DonaldMurillo/gofastr/cmd/primitives` once beside the root `go.mod`. This pins the checker without scaffolding an app. For a first rule, create `primitives/app/primitive.yml`. Replace `main.go` with a path in your project.
+
+```yaml
+primitive: app
+summary: Application entry point.
+code: [main.go]
+invariants:
+  - id: startup-errors
+    rule: Report startup errors to the caller.
+    judge: Does startup fail without telling the caller why?
+```
+
+Run `gofastr primitives for main.go` to see the rule. From a nested module the CLI finds the nearest module with a registry inside the checkout. A Go package named `primitives` on its own does not hide the parent registry. File arguments stay relative to where you ran the command.
+
+`prove` tests changed guards in the registry's own Go module. The checker and the mutation runner resolve missing tool dependencies in temporary copies of `go.mod` and `go.sum`. In a project that uses `go mod vendor`, the runner builds from the pinned GoFastr module, which must be cached or available to download. The project tests still use the vendored dependencies.
+
+The checker and mutation runner build for the host even when your shell targets another platform. The project tests in `prove` and Stop use `go.work` when its `use` directive names the module’s path. If you enter through a symlink or Windows junction, GoFastr keeps the path you used to find the workspace. If the workspace omits that module path or names it through a different link, the tests run in the module alone.
+
+If an upgrade reports outdated `primitives_imports_test.go` files, run `gofastr primitives gen`. Review the new imports of the shared `github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck` package and run `go test -count=1 ./...` before committing the regenerated tests.
+
+### Meeting the default checks
+
+Strict mode requires at least one primitive and north star. Each primitive must be covered directly or through an ancestor. Merge duplicate implementations listed as twins or record why they must stay apart and name their parity test. For the example app, create `primitives/northstars/architecture.yml`.
+
+```yaml
+northstar: architecture
+summary: Make startup failures visible.
+when: [changing startup]
+covers: [app]
+decisions:
+  - id: return-errors
+    date: 2026-12-20
+    status: accepted
+    decision: Return startup errors to main.
+    rejected:
+      - option: Log the error and continue.
+        why: The process would appear ready before it could serve requests.
+```
+
+In `AGENTS.md`, end a numbered instruction with a reference to a real invariant. Indent any continuation lines under the same list item. For the example above, write the following line.
+
+```md
+1. Return a useful startup error. `app/startup-errors`.
+```
+
+Run `gofastr primitives lint` or stage the files and run `gofastr primitives check --staged`. Both commands and the agent stop hook use strict checks by default, including in existing projects. Strict mode requires at least one guide reference and validates each one. If you keep a `CLAUDE.md`, its only content should be `@AGENTS.md`.
+
+To opt out, set `strict: false` under `primitives` in [`gofastr.settings.yml`](settings.md#the-primitives-section). The change appears in the review report. A project that opts out can still require strict checks in CI with `gofastr primitives check --strict`. Declared limits and file ownership checks apply in either mode.
+
+### Choosing project paths
+
+Set paths under `primitives` in the `gofastr.settings.yml` next to `primitives/`. Each key is optional. If the section already exists, add the keys to it.
+
+```yaml
+primitives:
+  strict: true
+  owned_go: [.]
+  analyzers:
+    dir: lint
+    suite: cmd/quality/main.go
+  contracts:
+    catalog: api/rules.go
+```
+
+`owned_go: [.]` requires a primitive to own every non-test Go file, including files in nested modules. It skips the same directories as the Markdown scan. To start with specific directories, use `owned_go: [cmd, internal]`. The review report flags lost coverage. Expanding `[cmd, internal]` to `[.]` keeps the original coverage.
+
+With these paths, `enforced_by` can name `analyzer: orderly` if `cmd/quality/main.go` imports your module's `lint/orderly` package. A `contract: RULE1` reference needs a string constant with the value `"RULE1"` in `api/rules.go`. Lint reads Go source to verify these references. Run the analyzers and contract checks in your own test or CI commands.
+
+### Checking rules from Go tests
+
+Import `github.com/DonaldMurillo/gofastr/primitives` to use the CLI's parser from a project test. Check both the findings from `Load` and those from lint. `reg.Lint()` runs strict checks by default. `reg.LintStrict()` also runs them when the project opts out.
+
+```go
+package main
+
+import (
+    "testing"
+
+    "github.com/DonaldMurillo/gofastr/primitives"
+)
+
+func TestProjectRules(t *testing.T) {
+    root, err := primitives.FindRoot()
+    if err != nil {
+        t.Fatal(err)
+    }
+    reg, findings, err := primitives.Load(root)
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer reg.Close()
+    for _, finding := range append(findings, reg.Lint()...) {
+        t.Error(finding)
+    }
+}
+```
+
+For project-specific tests, inspect `reg.Primitives`, `reg.NorthStars` and `reg.NorthStarsOf(id)` directly. `primitives.EnforcerKinds()` lists the supported `enforced_by` keys. `primitives.FindRoot()` returns `primitives.ErrNoRegistry` when the current checkout has no enclosing registry.
+
 ## Reviewing the change
 
 Ask the agent to show you how the handler knows which prompt to exclude. The browser already knows which one you’re reading. It can send that choice with the request.

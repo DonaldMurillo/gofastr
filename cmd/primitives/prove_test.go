@@ -139,7 +139,7 @@ func stubProve(t *testing.T, fail bool) *proveStubs {
 	got := &proveStubs{}
 	oldRun, oldBuild := runMutate, buildMutate
 	t.Cleanup(func() { runMutate, buildMutate = oldRun, oldBuild })
-	buildMutate = func(root, dir string) (string, error) {
+	buildMutate = func(root, dir string, sigs <-chan os.Signal) (string, error) {
 		got.built = append(got.built, root)
 		if fail {
 			return "", errors.New("no compiler")
@@ -149,7 +149,7 @@ func stubProve(t *testing.T, fail bool) *proveStubs {
 	runMutate = func(bin, root string, target proveTarget, sigs <-chan os.Signal, stdout, stderr io.Writer) error {
 		got.ran = append(got.ran, target.File)
 		if got.interruptOn == target.File {
-			return errProveInterrupted
+			return primitives.ErrProveInterrupted
 		}
 		return nil
 	}
@@ -280,7 +280,10 @@ func TestProveStopsOnASignal(t *testing.T) {
 	stubs := stubProve(t, false)
 	var tmp string
 	build := buildMutate
-	buildMutate = func(root, dir string) (string, error) { tmp = dir; return build(root, dir) }
+	buildMutate = func(root, dir string, sigs <-chan os.Signal) (string, error) {
+		tmp = dir
+		return build(root, dir, sigs)
+	}
 	stubs.interruptOn = "a/a.go"
 	code, out := proveRun(t, root)
 	if code != 130 || !reflect.DeepEqual(stubs.ran, []string{"a/a.go"}) || !strings.Contains(out, "interrupted") {
@@ -303,6 +306,43 @@ func TestProveStopsOnASignal(t *testing.T) {
 	}
 }
 
+func TestProveInterruptedBuild(t *testing.T) {
+	root := proveFixture(t)
+	writeGuarded(t, root, "a/a.go")
+	original := notifySignals
+	t.Cleanup(func() { notifySignals = original })
+	notifySignals = func() (<-chan os.Signal, func()) {
+		ch := make(chan os.Signal, 1)
+		ch <- os.Interrupt
+		return ch, func() {}
+	}
+	t.Setenv("GOPROXY", "off")
+	code, out := proveRun(t, root)
+	if code != 130 || !strings.Contains(out, "interrupted") || strings.Contains(out, "UNPROVEN") {
+		t.Fatalf("interruption before compilation: exit %d\n%s", code, out)
+	}
+}
+
+func TestProveWhenChildHandlesInterruptFirst(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a shell script executable")
+	}
+	root := proveFixture(t)
+	writeGuarded(t, root, "a/a.go")
+	writeGuarded(t, root, "a/b.go")
+	bin := filepath.Join(t.TempDir(), "mutate")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 130\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	original := buildMutate
+	t.Cleanup(func() { buildMutate = original })
+	buildMutate = func(string, string, <-chan os.Signal) (string, error) { return bin, nil }
+	code, out := proveRun(t, root)
+	if code != 130 || !strings.Contains(out, "interrupted") || strings.Contains(out, "UNPROVEN") || strings.Contains(out, "a/b.go") {
+		t.Fatalf("mutate handled Ctrl-C: exit %d\n%s", code, out)
+	}
+}
+
 func TestRunMutateReportsAnInterrupt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no SIGTERM to pass on Windows")
@@ -313,8 +353,8 @@ func TestRunMutateReportsAnInterrupt(t *testing.T) {
 	}
 	sigs := make(chan os.Signal, 1)
 	sigs <- syscall.SIGTERM
-	if err := runMutate(bin, t.TempDir(), proveTarget{File: "a/a.go", Lines: []int{1}, Tests: []string{"TestX"}}, sigs, io.Discard, io.Discard); !errors.Is(err, errProveInterrupted) {
-		t.Fatalf("runMutate after a signal = %v, want errProveInterrupted", err)
+	if err := runMutate(bin, t.TempDir(), proveTarget{File: "a/a.go", Lines: []int{1}, Tests: []string{"TestX"}}, sigs, io.Discard, io.Discard); !errors.Is(err, primitives.ErrProveInterrupted) {
+		t.Fatalf("runMutate after a signal = %v, want primitives.ErrProveInterrupted", err)
 	}
 }
 
@@ -341,7 +381,7 @@ func TestWaitForwardingPassesTheSignalToMutate(t *testing.T) {
 		err error
 	}
 	done := make(chan result, 1)
-	go func() { got, err := waitForwarding(cmd, sigs); done <- result{got, err} }()
+	go func() { got, err := primitives.WaitForwarding(cmd, sigs); done <- result{got, err} }()
 	select {
 	case r := <-done:
 		if body, _ := os.ReadFile(mark); r.got != syscall.SIGTERM || r.err != nil || string(body) != "restored\n" {
@@ -491,8 +531,8 @@ func TestProveReportsTheGuardItsNamedTestsMiss(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, "../mutate").CombinedOutput(); err != nil {
 		t.Fatalf("build mutate: %v\n%s", err, out)
 	}
-	defer func(old func(string, string) (string, error)) { buildMutate = old }(buildMutate)
-	buildMutate = func(string, string) (string, error) { return bin, nil }
+	defer func(old func(string, string, <-chan os.Signal) (string, error)) { buildMutate = old }(buildMutate)
+	buildMutate = func(string, string, <-chan os.Signal) (string, error) { return bin, nil }
 	t.Setenv("GOWORK", "off")
 	root := fixtureRepo(t, map[string]string{
 		"go.mod":                     "module example.test/m\n\ngo 1.21\n",

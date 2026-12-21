@@ -5,9 +5,10 @@
 //	primitives about <work>...  context on how we work and what is already built for a type of work
 //	primitives for <path>...    what governs these files: owner chain, twins, applied rules, north stars
 //	primitives show <id>        one north star or primitive's details and its children
-//	primitives lint             check every reference in the registry against the tree
+//	primitives lint [--strict]  check references and policies, overriding primitives.strict: false with --strict
+//	primitives install-hooks    install the local pre-commit hook in a scaffolded project
 //	primitives gen [--check]    write the generated files, or fail when they are stale
-//	primitives check [--staged | --base <ref> | --range <a...b>] [--json]
+//	primitives check [--strict] [--staged | --base <ref> | --range <a...b>] [--json]
 //	                            harness-agnostic check: lint, gen --check, and the review
 //	                            packet (twins, docs, on_change, judged rules, north stars)
 //	primitives hook             PostToolUse (Claude Code, Codex, omp) or PreInvocation
@@ -36,39 +37,42 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
 func main() {
-	root, err := repoRoot()
-	if err != nil {
-		fail(err)
-	}
-	os.Exit(run(root, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(runCLI(os.Args[1:]))
 }
 
-func fail(err error) {
+func runCLI(args []string) int {
+	root, tree, err := primitives.CommandRoot(args)
+	if err == primitives.ErrCheckUsage {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if tree != "" {
+		index, cleanup, err := primitives.PinIndex(root, tree)
+		if err != nil {
+			return fail(err)
+		}
+		defer cleanup()
+		if err := os.Setenv("GIT_INDEX_FILE", index); err != nil {
+			return fail(err)
+		}
+		if err := os.Setenv("GIT_NO_REPLACE_OBJECTS", "1"); err != nil {
+			return fail(err)
+		}
+	}
+	return run(root, args, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func fail(err error) int {
 	fmt.Fprintf(os.Stderr, "primitives: %v\n", err)
-	os.Exit(2)
-}
-
-func repoRoot() (string, error) {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, primitives.Dir)); err == nil {
-			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-				return dir, nil
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("no %s/ directory beside a go.mod above the working directory", primitives.Dir)
-		}
-		dir = parent
-	}
+	return 2
 }
 
 func run(root string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -76,7 +80,11 @@ func run(root string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
 	}
-	if (cmd == "lint" || cmd == "hook" || cmd == "stop") && len(args) != 0 {
+	if cmd == "lint" && len(args) != 0 && !slices.Equal(args, []string{"--strict"}) {
+		fmt.Fprintln(stderr, "usage: primitives lint [--strict]")
+		return 2
+	}
+	if (cmd == "hook" || cmd == "stop" || cmd == "install-hooks") && len(args) != 0 {
 		fmt.Fprintf(stderr, "usage: primitives %s\n", cmd)
 		return 2
 	}
@@ -96,7 +104,7 @@ func run(root string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}
 	defer c.Close()
 	c.Root = root
-	if cmd != "lint" && cmd != "stop" && len(findings) > 0 {
+	if cmd != "lint" && cmd != "stop" && cmd != "check" && len(findings) > 0 {
 		for _, f := range findings {
 			fmt.Fprintln(stderr, f)
 		}
@@ -117,11 +125,18 @@ func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string,
 	case "show":
 		return show(c, args, stdout, stderr)
 	case "lint":
-		return lint(c, findings, stdout, stderr)
+		return lint(c, append(findings, registryFindings(c, len(args) > 0)...), stdout, stderr)
 	case "gen":
 		return gen(c, args, stdout, stderr)
 	case "check":
-		return checkCmd(c, args, stdout, stderr)
+		return checkCmd(c, findings, args, stdout, stderr)
+	case "install-hooks":
+		if err := primitives.InstallHook(c.Root); err != nil {
+			fmt.Fprintf(stderr, "primitives: %v. Add `%s` to your pre-commit hook.\n", err, primitives.HookCommand(c.Root))
+			return 1
+		}
+		fmt.Fprintln(stdout, "Installed .git/hooks/pre-commit")
+		return 0
 	case "hook":
 		return hook(c, stdin, stdout)
 	case "stop":
@@ -133,7 +148,7 @@ func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string,
 	case "assurance":
 		return assurance(c, args, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "primitives: unknown command %q (list, about, for, show, lint, gen, check, hook, stop, judge, prove, assurance)\n", cmd)
+	fmt.Fprintf(stderr, "primitives: unknown command %q (list, about, for, show, lint, gen, check, install-hooks, hook, stop, judge, prove, assurance)\n", cmd)
 	return 2
 }
 
@@ -149,7 +164,7 @@ func list(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
 	for _, p := range c.Children("") {
 		fmt.Fprintf(stdout, "%s: %s\n", p.ID, p.Summary)
 	}
-	fmt.Fprintln(stdout, "\nNext: primitives show <id>, or primitives for <path>")
+	fmt.Fprintf(stdout, "\nNext: %[1]s show <id>, or %[1]s for <path>\n", c.ToolCommand())
 	return 0
 }
 
@@ -184,8 +199,14 @@ func show(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
 	return 2
 }
 
+func registryFindings(c *primitives.Registry, strict bool) []primitives.Finding {
+	if strict {
+		return c.LintStrict()
+	}
+	return c.Lint()
+}
+
 func lint(c *primitives.Registry, findings []primitives.Finding, stdout, stderr io.Writer) int {
-	findings = append(findings, c.Lint()...)
 	for _, f := range findings {
 		fmt.Fprintln(stderr, f)
 	}
@@ -240,7 +261,7 @@ func (n *registryCounts) add(p *primitives.Primitive) {
 }
 
 func relPath(root, arg string) string {
-	abs, err := filepath.Abs(arg)
+	abs, err := primitives.CallerPath(arg)
 	if err != nil {
 		return filepath.ToSlash(arg)
 	}
@@ -299,7 +320,7 @@ func printFor(c *primitives.Registry, w io.Writer, file string) {
 	printApplied(w, applied)
 	printNorthStarRefs(c, w, file)
 	if len(chain) > 0 {
-		fmt.Fprintf(w, "Next: primitives show %s (rejected options and revisit conditions)\n", chain[len(chain)-1].ID)
+		fmt.Fprintf(w, "Next: %s show %s (rejected options and revisit conditions)\n", c.ToolCommand(), chain[len(chain)-1].ID)
 	}
 }
 
@@ -447,14 +468,7 @@ func gen(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if check {
-		for _, rel := range slices.Sorted(maps.Keys(stale)) {
-			fmt.Fprintf(stderr, "%s: %s\n", rel, stale[rel])
-		}
-		if len(stale) > 0 {
-			fmt.Fprintln(stderr, "primitives: generated files are stale; run `go run ./cmd/primitives gen`")
-			return 1
-		}
-		return 0
+		return reportStale(c, stale, stderr)
 	}
 	files, err := c.Generate()
 	if err != nil {
@@ -472,7 +486,7 @@ func gen(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
 			err = dir.Remove(rel)
 		} else {
 			//gofastr:allow(worldreadable) a generated Go test file, committed to the repository like every other source file.
-			err = dir.WriteFile(rel, files[rel], 0o644)
+			err = atomicfile.WriteFileAt(dir, rel, files[rel], 0o644, nil)
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "primitives: %v\n", err)
@@ -483,13 +497,24 @@ func gen(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func reportStale(c *primitives.Registry, stale map[string]string, stderr io.Writer) int {
+	if len(stale) == 0 {
+		return 0
+	}
+	for _, rel := range slices.Sorted(maps.Keys(stale)) {
+		fmt.Fprintf(stderr, "%s: %s\n", rel, stale[rel])
+	}
+	fmt.Fprintf(stderr, "primitives: generated files are stale; run `%s gen`\n", c.ToolCommand())
+	return 1
+}
+
 func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
-	base, asJSON := "origin/main", false
+	base, asJSON := defaultBaseRef(c.Root), false
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--json":
 			asJSON = true
-		case args[i] == "--base" && i+1 < len(args):
+		case args[i] == "--base" && primitives.HasRevision(args, i):
 			i++
 			base = args[i]
 		default:
@@ -523,9 +548,12 @@ func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 }
 
 func changedFiles(root, base string) ([]string, error) {
+	if base == "HEAD" && unbornHead(root) {
+		return initialFiles(root)
+	}
 	seen := map[string]bool{}
 	for _, args := range [][]string{
-		{"diff", "--no-renames", "--name-only", "-z", base},
+		{"diff", "--relative", "--no-renames", "--name-only", "-z", base, "--"},
 		{"ls-files", "--others", "--exclude-standard", "-z"},
 	} {
 		cmd := exec.Command("git", args...)
@@ -541,4 +569,14 @@ func changedFiles(root, base string) ([]string, error) {
 		}
 	}
 	return slices.Sorted(maps.Keys(seen)), nil
+}
+
+func initialFiles(root string) ([]string, error) {
+	return gitNameOnly(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+}
+
+func unbornHead(root string) bool {
+	err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD").Run()
+	exit, ok := err.(*exec.ExitError)
+	return ok && exit.ExitCode() == 1 && exec.Command("git", "-C", root, "symbolic-ref", "-q", "HEAD").Run() == nil
 }

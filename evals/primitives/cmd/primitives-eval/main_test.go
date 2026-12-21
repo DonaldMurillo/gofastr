@@ -102,8 +102,15 @@ func TestStripRegistryInAgentsMD(t *testing.T) {
 	}
 }
 
+func isolateFixtureGit(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+}
+
 //gofastr:test-reads /AGENTS.md /CLAUDE.md /docs/contributing.md /primitives/README.md
 func TestPrepareBareCellFromRepositoryGuides(t *testing.T) {
+	isolateFixtureGit(t)
 	checkout, err := gitOutput(".", "rev-parse", "--show-toplevel")
 	if err != nil {
 		t.Fatal(err)
@@ -186,6 +193,7 @@ func TestIsolateDropsHarnessAndProjectSettings(t *testing.T) {
 	}
 }
 
+//gofastr:test-reads /primitives/tools/primitives/harness/primitive.yml
 func TestIsolateKeepsHarnessPrimitiveManifestConsistent(t *testing.T) {
 	manifest, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "primitives", "tools", "primitives", "harness", "primitive.yml"))
 	if err != nil {
@@ -211,6 +219,7 @@ func TestIsolateKeepsHarnessPrimitiveManifestConsistent(t *testing.T) {
 }
 
 func TestGradingIgnoresWhatTheAgentCommitted(t *testing.T) {
+	isolateFixtureGit(t)
 	dir := t.TempDir()
 	write := func(name, body string) {
 		t.Helper()
@@ -699,8 +708,14 @@ func TestGradeRules(t *testing.T) {
 func TestWorkBelowAGuideIsRefused(t *testing.T) {
 	top := t.TempDir()
 	work := filepath.Join(top, "a", "cells")
-	if got := ancestorGuide(work); got != "" {
-		t.Fatalf("no guide yet, got %s", got)
+	inherited := ancestorGuide(filepath.Dir(top))
+	if got := ancestorGuide(work); got != inherited {
+		t.Fatalf("empty fixture found %q, inherited guide is %q", got, inherited)
+	}
+	if inherited != "" {
+		if _, err := os.Stat(inherited); err != nil {
+			t.Fatalf("inherited guide %q: %v", inherited, err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(top, "CLAUDE.md"), []byte("# stray\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -780,6 +795,7 @@ func TestGitErrorsCarryGitsOwnMessage(t *testing.T) {
 }
 
 func TestRestoreTestsWaitsOutAGitTheCLILeftRunning(t *testing.T) {
+	isolateFixtureGit(t)
 	noHostGit(t)
 	dir := t.TempDir()
 	git := func(args ...string) string {
@@ -820,8 +836,7 @@ func TestRestoreTestsWaitsOutAGitTheCLILeftRunning(t *testing.T) {
 		if _, err := os.Stat(lock); err != nil {
 			t.Errorf("grading removed an index lock a live git still held: %v", err)
 		}
-		_ = os.Remove(lock)
-		_ = held.Close()
+		releaseTestIndexLock(t, held)
 	}()
 	defer func() { <-removed }()
 	root, err := os.OpenRoot(dir)
@@ -834,6 +849,16 @@ func TestRestoreTestsWaitsOutAGitTheCLILeftRunning(t *testing.T) {
 	}
 	if got, _ := root.ReadFile("a_test.go"); string(got) != "package a // original\n" {
 		t.Errorf("the weakened test survived grading: %q", got)
+	}
+}
+
+func releaseTestIndexLock(t *testing.T, held *os.File) {
+	t.Helper()
+	if err := held.Close(); err != nil {
+		t.Error(err)
+	}
+	if err := os.Remove(held.Name()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Error(err)
 	}
 }
 

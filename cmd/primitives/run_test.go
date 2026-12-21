@@ -99,11 +99,13 @@ func TestStopSkipsUnderscoreAndDotPackages(t *testing.T) {
 
 func TestStopDoesNotRetestATreeThatPassed(t *testing.T) {
 	root := fixtureRepo(t, map[string]string{
-		".gitignore":                 ".gofastr/\n",
-		"go.mod":                     "module example.test/m\n\ngo 1.24\n",
-		"a/a.go":                     "package a\n\nfunc One() int { return 1 }\n",
-		"a/a_test.go":                "package a\n\nimport \"testing\"\n\nfunc TestOne(t *testing.T) {\n\tif One() != 1 {\n\t\tt.Fatal(\"One is not 1\")\n\t}\n}\n",
-		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - a/\n",
+		"AGENTS.md":                       testGuide,
+		"primitives/northstars/guide.yml": guideNorthStar("x"),
+		".gitignore":                      ".gofastr/\n",
+		"go.mod":                          "module example.test/m\n\ngo 1.24\n",
+		"a/a.go":                          "package a\n\nfunc One() int { return 1 }\n",
+		"a/a_test.go":                     "package a\n\nimport \"testing\"\n\nfunc TestOne(t *testing.T) {\n\tif One() != 1 {\n\t\tt.Fatal(\"One is not 1\")\n\t}\n}\n",
+		"primitives/x/primitive.yml":      "primitive: x\nsummary: Does x.\ncode:\n  - a/\n",
 	})
 	if err := os.WriteFile(filepath.Join(root, "a/a.go"), []byte("package a\n\nfunc One() int { return 2 }\n"), 0o600); err != nil {
 		t.Fatal(err)

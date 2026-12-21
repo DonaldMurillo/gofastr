@@ -1,0 +1,95 @@
+primitive: cli.primitives
+summary: The gofastr primitives command runs the app's version of the registry checker for people, Git and agents.
+code:
+  - cmd/gofastr/internal/primitivescmd/
+docs:
+  - framework/docs/content/cli.md
+  - framework/docs/content/building-with-agents.md
+on_change:
+  - Keep the command help, generated guides and both Git and agent hooks on the same gofastr primitives interface.
+invariants:
+  - id: one-commit-tree
+    rule: A staged check chooses its toolchain, in-repository checker sources, registry and changed files from one Git tree. Later index updates and local object replacements cannot change the result.
+    enforced_by:
+      - test: cmd/gofastr/internal/primitivescmd.TestStagedCheckerSources
+      - test: cmd/gofastr/internal/primitivescmd.TestStagedToolchainIgnoresWorkingModule
+      - test: cmd/gofastr/internal/primitivescmd.TestStagedCheckerPinsIndex
+      - test: cmd/gofastr/internal/primitivescmd.TestStagedCheckerWithAbsoluteReplacement
+      - test: cmd/gofastr/internal/primitivescmd.TestStagedCheckerWithAliasedReplacement
+      - test: cmd/gofastr/internal/primitivescmd.TestStagedCheckerWithFoldedReplacement
+      - test: cmd/gofastr/internal/primitivescmd.TestStagedCheckerKeepsVersionSpecificReplacement
+      - test: cmd/gofastr/internal/primitivescmd.TestStagedCheckerInVendoredMainModule
+      - test: cmd/gofastr/internal/primitivescmd.TestStagedCheckerIgnoresReplaceRefs
+      - test: cmd/gofastr/internal/initcmd.TestProjectCheckerFromJunction
+      - test: cmd/primitives.TestCallerPathThroughDirectoryAlias
+  - id: vendor-assets
+    rule: A vendor directory containing only non-Go assets does not require vendoring the checker.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectCheckerWithVendorAssets
+  - id: staged-module-and-vendor
+    rule: A staged check uses the nearest indexed project and its indexed vendor directory if present. Moving the working module or changing working vendor files cannot switch the project or the checker.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectCheckerUsesStagedRoot
+      - test: cmd/gofastr.TestStagedCheckerVersionWarning
+      - test: cmd/gofastr/internal/initcmd.TestProjectCheckerIgnoresUnstagedVendor
+      - test: cmd/gofastr/internal/initcmd.TestProjectCheckerUsesStagedVendorOffline
+  - id: module-local-checker
+    rule: Resolve the declared tool in its own Go module. Temporary dependency resolution preserves the project's module files, including existing checksums and local replacements.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectCheckerWithParentWorkspace
+      - test: cmd/gofastr/internal/initcmd.TestProjectLookupWithExistingSums
+      - test: cmd/gofastr/internal/initcmd.TestProjectLookupWithLocalReplaceOnly
+  - id: host-project-checks
+    rule: The checker, mutation runner and project tests run on the host even under cross-compilation settings. Project tests use a workspace that includes their module and ignore an unrelated workspace.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectProveAndStopInWorkspace
+      - test: cmd/gofastr/internal/initcmd.TestProjectToolsRunOnHost
+  - id: plugin-failure-answers-the-agent
+    rule: A plugin refusal before checker startup produces a valid agent response without bypassing the configured plugins or blocking an active continuation.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectAgentWithBrokenPluginRegistry
+  - id: interrupt-restores-source
+    rule: Prove reports progress as it runs. On interruption the CLI waits for the mutation runner to restore source files and release its lock before exiting.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectProveWaitsForRestoration
+      - test: cmd/gofastr/internal/primitivescmd.TestProveInterruptBeforeCheckerReady
+      - test: cmd/primitives.TestWaitForwardingPassesTheSignalToMutate
+  - id: agent-checker-startup
+    rule: When the checker cannot start, Stop returns a repair instruction once and permits an active continuation to finish. An unavailable PostToolUse check does not interrupt editing.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectAgentWithoutChecker
+  - id: nested-hook-guidance
+    rule: A nested project leaves the parent checkout's hook alone and suggests a staged check that runs in the project from the Git root.
+    enforced_by:
+      - test: cmd/primitives.TestInstallNestedProjectHookHint
+      - test: cmd/gofastr/internal/initcmd.TestProjectNestedCommitHook
+  - id: staged-checker-version
+    rule: A staged check resolves its tool declaration and GoFastr dependency from the indexed module, even when the working go.mod has a different tool list.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectCheckerUsesStagedModule
+  - id: nearest-project-registry
+    rule: Launch the checker from the nearest module with its own registry in this checkout. File arguments stay relative to the caller even in a nested module.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectLookupFromNestedModule
+      - test: cmd/gofastr.TestVersionCheckUsesCheckerWorkingDirectory
+  - id: independent-go-modules
+    rule: A Go module can inspect the registry from tests and run the CLI including prove without a GoFastr app scaffold or its own copy of cmd/mutate.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestPrimitivesInPlainModule
+  - id: one-project-command
+    rule: The built-in provides help outside an app and runs the project checker for lookups and staged checks without a separate checker install.
+    enforced_by:
+      - test: cmd/gofastr/internal/primitivescmd.TestFrameworkCheckoutUsesProjectChecker
+      - test: cmd/gofastr/internal/primitivescmd.TestHelpOutsideProject
+      - test: cmd/gofastr/internal/initcmd.TestProjectCommitHookChecksIndex
+      - test: cmd/gofastr/internal/initcmd.TestInitProjectRegistry
+  - id: lookups-leave-the-module-alone
+    rule: A lookup in a newly pinned app works before the first go mod tidy and leaves go.mod and go.sum untouched.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectLookupBeforeTidy
+  - id: preserve-checker-responses
+    rule: The CLI preserves the checker's JSON report and exit code, passes agent events through stdin, and keeps an empty hook response empty.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectAgentResponses
+      - test: cmd/gofastr/internal/primitivescmd.TestMissingGoReportsFailure
+      - test: cmd/gofastr.TestJSONStdoutParity

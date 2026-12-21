@@ -5,6 +5,55 @@ import (
 	"testing"
 )
 
+func TestProjectConfigEdits(t *testing.T) {
+	before := []byte(projectSettings("strict: true\nowned_go: [pkg]\n" + localSources))
+	if files := RuleFiles([]string{ConfigFile}); !slices.Equal(files, []string{ConfigFile}) {
+		t.Fatal(files)
+	}
+	for _, tc := range []struct {
+		after string
+		want  []string
+	}{
+		{"", []string{"owned_go", "analyzers", "contracts"}},
+		{"version: 1\n", []string{"owned_go", "analyzers", "contracts"}},
+		{projectSettings("strict: false"), []string{"strict", "owned_go", "analyzers", "contracts"}},
+		{projectSettings("owned_go: [cmd]"), []string{"owned_go", "analyzers", "contracts"}},
+		{projectSettings("owned_go: [pkg/sub]\n" + localSources), []string{"owned_go"}},
+		{projectSettings("owned_go: [pkg2]\n" + localSources), []string{"owned_go"}},
+		{projectSettings("owned_go: [.]\n" + localSources), nil},
+	} {
+		got := DiffRules(ConfigFile, before, []byte(tc.after))
+		var ids []string
+		for _, e := range got {
+			ids = append(ids, e.ID)
+		}
+		if !slices.Equal(ids, tc.want) {
+			t.Errorf("lost policy changes: %v", got)
+		}
+	}
+	after := []byte("# formatting only\n" + projectSettings("strict: true\nowned_go: [pkg, cmd]\n"+localSources) + "isolation:\n  enabled: true\n")
+	if got := DiffRules(ConfigFile, before, after); len(got) != 0 {
+		t.Errorf("additions and line moves must not count as removed protections: %v", got)
+	}
+	for _, prev := range [][]byte{nil, []byte("version: 1\n"), []byte(projectSettings("owned_go: [pkg/a, pkg/b]\n" + localSources))} {
+		if got := DiffRules(ConfigFile, prev, before); len(got) != 0 {
+			t.Errorf("new project config: %v", got)
+		}
+	}
+}
+
+func TestStrictSettingEdits(t *testing.T) {
+	for _, prev := range [][]byte{nil, []byte("version: 1\n"), []byte(projectSettings("owned_go: [pkg]"))} {
+		got := DiffRules(ConfigFile, prev, []byte(projectSettings("strict: false\nowned_go: [pkg]")))
+		if len(got) != 1 || got[0].ID != "strict" {
+			t.Errorf("disabling the default should be reviewable: %v", got)
+		}
+	}
+	if got := DiffRules(ConfigFile, []byte(projectSettings("strict: true")), nil); len(got) != 0 {
+		t.Errorf("deleting a redundant strict setting relaxed no checks: %v", got)
+	}
+}
+
 func TestDiffRules(t *testing.T) {
 	basePrim := []byte(`primitive: sample
 summary: Example primitive.

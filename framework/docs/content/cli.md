@@ -27,6 +27,8 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 ## Scaffold
 
 - **`gofastr init <name>`** (or `gofastr init .`): scaffold a flat GoFastr app—`main.go`, `layout.go`, `screens.go` (shared layout, progressive hydration slider, local signal counter, and server island), `screens_auth.go`, `entities/entities.go`, `migrations/`, `static/`, `gofastr.settings.yml`, `.env`, git, and agent onboarding files: `AGENTS.md` (dev loop, rules and a battery table), a `CLAUDE.md` holding only `@AGENTS.md`, and `.claude/skills/gofastr-host/SKILL.md`. Every template writes the same `CLAUDE.md`; `barebones` writes its own short `AGENTS.md` and no skill.
+  - Every template includes a [project registry](building-with-agents.md#project-rules) in `primitives/`, a `main_test.go` with tests named by the registry, and Codex hooks. Framework templates also include Claude Code hooks. In an existing directory, `init` preserves your registry and `main_test.go`. It skips the starter tests if either exists or another test file in the root package already declares a starter test name. If a template switch would leave incompatible starter tests, `init` stops before writing files. Adapt the tests and rules first or use `--reinit` to refresh only agent guidance.
+  - `init` installs a local Git pre-commit hook for `gofastr primitives check --staged`. In a fresh clone, run `gofastr primitives install-hooks`. Existing hooks, custom hook paths, agent settings and project rules are preserved even with `--force`. When switching templates, adapt starter tests that still use helpers from the old template. `init` stops before replacing those helpers, even with `--force`. The `--reinit` flag leaves the registry, tool declaration and hooks alone.
   - `--template=<name>`: pick a starter template:
     - `fullstack` (default): shared layout, progressive hydration, signal, server island, SQLite/Postgres, `posts` entity, auth screens, and MCP.
     - `ui`: shared layout, progressive hydration, signal, and server island without database, entities, or auth.
@@ -40,6 +42,35 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 - **`gofastr new component [slug]`**: list available [component starters](codegen.md#component-starters) or write one Go file in the current package. Use `--dry-run` after the slug to print the source instead.
 - **`gofastr agents init|sync|skill [dir]`**: `init` writes `AGENTS.md`, `sync` rewrites only the battery table between its `<!-- gofastr-batteries:start -->` and `<!-- gofastr-batteries:end -->` markers while keeping your notes outside them, and `skill` writes the Claude Code host skill (rewriting it while it keeps its generated header; `skill --force` overwrites a hand-authored skill without that header).
 - **`gofastr theme init`** / **`gofastr theme edit`**: write an owned `theme/theme.go` (`--out`, `--force`) or launch the live browser theme editor (`--addr`).
+
+## Project rules
+
+Run **`gofastr primitives`** in the app. The CLI uses the GoFastr version in your project's `go.mod` with no separate install. You can look up the rules immediately after `gofastr init` pins a release. The CLI resolves the tool in the selected module using temporary copies of `go.mod` and any `go.sum`. This works before `go mod tidy` and preserves your module files. See [Building with agents](building-with-agents.md#project-rules) for the starter rules and an example.
+
+| Task | Command |
+| --- | --- |
+| List north stars or top-level primitives | `gofastr primitives` or `gofastr primitives list --all` |
+| Find relevant rules before starting | `gofastr primitives about changing a handler` |
+| Find a file's owners and rules | `gofastr primitives for main.go` |
+| Read a north star or primitive | `gofastr primitives show architecture` |
+| Check the working tree or the Git index | `gofastr primitives check` or `gofastr primitives check --staged` |
+| Install the pre-commit hook after cloning | `gofastr primitives install-hooks` |
+| Validate the registry, limits, north-star coverage, twins and guide references | `gofastr primitives lint` |
+| Require strict checks even if the project opts out | `gofastr primitives lint --strict` or `gofastr primitives check --strict` |
+| Generate import tests or check for stale files | `gofastr primitives gen` or `gofastr primitives gen --check` |
+| List review questions | `gofastr primitives judge` |
+| Plan or run tests against changed guards | `gofastr primitives prove --plan` or `gofastr primitives prove` |
+| See how rules are verified | `gofastr primitives assurance [id]` |
+
+`lint`, `check` and the agent Stop hook run strict checks by default in every project. To opt out, set `strict: false` under `primitives` in [`gofastr.settings.yml`](settings.md#the-primitives-section). Add `--strict` to `lint` or `check` to override it for one run.
+
+The GoFastr checkout declares the same tool as a new app, so `gofastr primitives` runs the local checker there too. In a nested Go module, the checker, settings and CLI version warning use the nearest module with a registry. If that module sits inside a larger Git checkout, change reports use paths relative to the module and omit changes outside it. See [Using primitives in another Go module](building-with-agents.md#using-primitives-in-another-go-module) for setup, optional Go file ownership checks, custom analyzer and contract paths, and the Go API.
+
+Use `--base <ref>` with `check`, `judge` or `prove` to choose the comparison point. For a committed range use `check --range <a...b>`. With `check`, pick at most one of `--staged`, `--base` and `--range`. Add `--json` to `check`, `judge` or `assurance` for a machine-readable report. The generated agent hooks send events to `gofastr primitives hook` and `gofastr primitives stop` on standard input. CLI plugin hooks receive empty standard input for those two commands.
+
+`check --json` reports settings errors in `problems` alongside lint findings and rule edits. If a registry file cannot be parsed, the report contains the parse findings and the review stops. Both cases exit 1.
+
+If the checker cannot start, for example after a broken `go.mod` edit, `stop` asks the agent to fix it once. A repeated Stop event with the continuation flag set can finish. The edit hook stays silent. During `prove`, progress appears as each file is tested. If you interrupt it, wait for the command to restore the source before editing again. An interrupted run exits 130.
 
 ## Daily development
 

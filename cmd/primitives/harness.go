@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"go/scanner"
@@ -24,69 +23,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
-type hookEvent struct {
-	Event   string `json:"hook_event_name"`
-	Session string `json:"session_id"`
-	Active  bool   `json:"stop_hook_active"`
-
-	// Antigravity hooks send camelCase protojson fields.
-	CamelEvent         string `json:"hookEventName"`
-	ConversationID     string `json:"conversationId"`
-	ContinuationActive bool   `json:"continuationActive"`
-	TerminationReason  string `json:"terminationReason"`
-	FullyIdle          *bool  `json:"fullyIdle"`
-}
-
-func (e hookEvent) antigravity() bool {
-	return e.ConversationID != "" || e.CamelEvent != ""
-}
-
-func (e hookEvent) sessionID() string {
-	if e.Session != "" {
-		return e.Session
-	}
-	return e.ConversationID
-}
-
-func (e hookEvent) eventName() string {
-	if e.Event != "" {
-		return e.Event
-	}
-	return e.CamelEvent
-}
-
-func (e hookEvent) skipStop() bool {
-	if e.Active || e.ContinuationActive {
-		return true
-	}
-	if e.antigravity() {
-		if e.FullyIdle != nil && !*e.FullyIdle {
-			return true
-		}
-		if e.TerminationReason != "" && e.TerminationReason != "NO_TOOL_CALL" {
-			return true
-		}
-	}
-	return false
-}
-
-func readHookEvent(stdin io.Reader) (hookEvent, error) {
-	var event hookEvent
-	//gofastr:allow(GOFASTR1407) not a request body: the event comes from the harness process that started this hook, with no second parser to disagree with, and it carries keys this command does not read, which the strict decoder refuses
-	err := json.NewDecoder(stdin).Decode(&event)
-	return event, err
-}
-
 // hook answers a PostToolUse (Claude Code, Codex, omp) or PreInvocation
 // (Antigravity) event with the same-job notice for each changed file that
 // is a twins site the session was not yet told about.
 func hook(c *primitives.Registry, stdin io.Reader, stdout io.Writer) int {
-	event, err := readHookEvent(stdin)
+	event, err := primitives.ReadHookEvent(stdin)
 	if err != nil {
 		return 0
 	}
-	notice := freshTwinsNotice(c, event.sessionID())
-	return writeHookOutput(stdout, event, notice)
+	notice := freshTwinsNotice(c, event.SessionID())
+	return primitives.WriteHookOutput(stdout, event, notice)
 }
 
 func freshTwinsNotice(c *primitives.Registry, session string) string {
@@ -113,39 +59,12 @@ func freshTwinsNotice(c *primitives.Registry, session string) string {
 	return b.String()
 }
 
-func writeHookOutput(stdout io.Writer, event hookEvent, text string) int {
-	if event.antigravity() {
-		return writeAntigravityHook(stdout, text)
-	}
-	if text == "" {
-		return 0
-	}
-	out := map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event.eventName(), "additionalContext": text}}
-	if err := json.NewEncoder(stdout).Encode(out); err != nil {
-		return 2
-	}
-	return 0
-}
-
-func writeAntigravityHook(stdout io.Writer, text string) int {
-	out := map[string]any{}
-	if text != "" {
-		out["injectSteps"] = []map[string]any{
-			{"systemMessage": map[string]string{"systemMessage": text}},
-		}
-	}
-	if err := json.NewEncoder(stdout).Encode(out); err != nil {
-		return 2
-	}
-	return 0
-}
-
 var stopBudget = 5 * time.Minute
 
 // stop answers a Stop event (Claude Code, Codex, Antigravity, omp), printing
 // a block/continue decision when stopCheck has a reason to send the agent back.
 func stop(c *primitives.Registry, loadFindings []primitives.Finding, stdin io.Reader, stdout, stderr io.Writer) int {
-	event, err := readHookEvent(stdin)
+	event, err := primitives.ReadHookEvent(stdin)
 	if err != nil {
 		return 0
 	}
@@ -153,50 +72,25 @@ func stop(c *primitives.Registry, loadFindings []primitives.Finding, stdin io.Re
 	if warning != "" {
 		fmt.Fprintln(stderr, warning)
 	}
-	return writeStopOutput(stdout, event, reason)
+	return primitives.WriteStopOutput(stdout, event, reason)
 }
 
 func stopUnreadable(loadErr error, stdin io.Reader, stdout io.Writer) int {
-	event, err := readHookEvent(stdin)
+	event, err := primitives.ReadHookEvent(stdin)
 	if err != nil {
 		return 0
 	}
-	if event.skipStop() {
-		return writeStopOutput(stdout, event, "")
+	if event.SkipStop() {
+		return primitives.WriteStopOutput(stdout, event, "")
 	}
-	reason := stopBlock([]string{fmt.Sprintf("the primitives registry cannot be read: %v", loadErr)})
-	return writeStopOutput(stdout, event, reason)
-}
-
-func writeStopOutput(stdout io.Writer, event hookEvent, reason string) int {
-	if event.antigravity() {
-		out := map[string]string{}
-		if reason != "" {
-			out["decision"] = "continue"
-			out["reason"] = reason
-		}
-		if err := json.NewEncoder(stdout).Encode(out); err != nil {
-			return 2
-		}
-		return 0
-	}
-	if reason == "" {
-		return 0
-	}
-	if err := json.NewEncoder(stdout).Encode(map[string]string{"decision": "block", "reason": reason}); err != nil {
-		return 2
-	}
-	return 0
-}
-
-func stopBlock(problems []string) string {
-	return "What you changed does not pass yet. Fix it before you finish.\n\n" + strings.Join(problems, "\n")
+	reason := primitives.StopBlock([]string{fmt.Sprintf("the primitives registry cannot be read: %v", loadErr)})
+	return primitives.WriteStopOutput(stdout, event, reason)
 }
 
 // stopCheck returns why the session may not finish yet, or a warning when
 // it could not tell.
 func stopCheck(c *primitives.Registry, loadFindings []primitives.Finding, stdin io.Reader) (reason, warning string) {
-	event, err := readHookEvent(stdin)
+	event, err := primitives.ReadHookEvent(stdin)
 	if err != nil {
 		return "", ""
 	}
@@ -208,26 +102,34 @@ type stopScope struct {
 	changed []string
 	groups  []packageGroup
 	modules []string
+	gitErr  error
 }
 
 func resolveStopScope(c *primitives.Registry) (stopScope, bool) {
 	base := defaultBaseRef(c.Root)
 	changed, err := changedFiles(c.Root, base)
 	if err != nil {
-		return stopScope{}, false
+		return stopScope{gitErr: err}, false
 	}
-	changed = slices.DeleteFunc(changed, func(file string) bool { return commentOnly(c.Root, base, file) })
+	all := changed
+	changed = slices.DeleteFunc(slices.Clone(all), func(file string) bool { return commentOnly(c.Root, base, file) })
 	groups := changedPackageGroups(c.Root, changed)
 	modules := changedModules(c.Root, changed)
 	if len(groups) == 0 && len(modules) == 0 && !anyRegistryOrGoverned(c, changed) {
-		return stopScope{}, false
+		return stopScope{changed: all}, false
 	}
 	return stopScope{base: base, changed: changed, groups: groups, modules: modules}, true
 }
 
 func anyRegistryOrGoverned(c *primitives.Registry, changed []string) bool {
 	for _, file := range changed {
-		if strings.HasPrefix(file, primitives.Dir+"/") || len(c.AppliedTo(file)) > 0 {
+		if _, err := os.Lstat(filepath.Join(c.Root, filepath.FromSlash(file))); err != nil {
+			return true
+		}
+		if c.Strict() && (file == "AGENTS.md" || file == "CLAUDE.md") {
+			return true
+		}
+		if strings.EqualFold(file, primitives.ConfigFile) || strings.HasPrefix(file, primitives.Dir+"/") || len(c.AppliedTo(file)) > 0 {
 			return true
 		}
 		if slices.ContainsFunc(c.Chain(file), func(p *primitives.Primitive) bool { return len(p.OnChange) > 0 }) {
@@ -237,32 +139,51 @@ func anyRegistryOrGoverned(c *primitives.Registry, changed []string) bool {
 	return false
 }
 
-func lintAndStaleProblems(c *primitives.Registry, loadFindings []primitives.Finding) []string {
+func findingMessages(findings []primitives.Finding) []string {
 	var problems []string
-	for _, f := range append(loadFindings, c.Lint()...) {
+	for _, f := range findings {
 		problems = append(problems, f.String())
 	}
+	return problems
+}
+
+func lintAndStaleProblems(c *primitives.Registry, findings []primitives.Finding) []string {
+	problems := findingMessages(findings)
 	stale, err := c.Stale()
 	if err != nil {
 		return append(problems, fmt.Sprintf("generated files could not be checked: %v", err))
 	}
 	for _, rel := range slices.Sorted(maps.Keys(stale)) {
-		problems = append(problems, fmt.Sprintf("%s is %s: run `go run ./cmd/primitives gen`", rel, stale[rel]))
+		problems = append(problems, fmt.Sprintf("%s is %s: run `%s gen`", rel, stale[rel], c.ToolCommand()))
 	}
 	return problems
 }
 
-func stopCheckEvent(c *primitives.Registry, loadFindings []primitives.Finding, event hookEvent) (reason, warning string) {
-	if event.skipStop() {
+func stopWithoutGoChecks(c *primitives.Registry, findings []primitives.Finding, scope stopScope) (reason, warning string) {
+	var problems []string
+	if scope.gitErr != nil {
+		warning = fmt.Sprintf("primitives stop: cannot identify changed files, skipping Go checks: %v", scope.gitErr)
+		problems = lintAndStaleProblems(c, append(findings, c.Lint()...))
+	} else {
+		problems = findingMessages(c.LintProse(scope.changed))
+	}
+	if len(problems) != 0 {
+		return primitives.StopBlock(problems), warning
+	}
+	return "", warning
+}
+
+func stopCheckEvent(c *primitives.Registry, loadFindings []primitives.Finding, event primitives.HookEvent) (reason, warning string) {
+	if event.SkipStop() {
 		return "", ""
 	}
 	scope, ok := resolveStopScope(c)
 	if !ok {
-		return "", ""
+		return stopWithoutGoChecks(c, loadFindings, scope)
 	}
 	state := stopTreeState(c.Root, scope.base, scope.changed)
 	tested := state != "" && slices.Contains(toldFiles(c.Root, "stop-pass"), state)
-	problems := lintAndStaleProblems(c, loadFindings)
+	problems := lintAndStaleProblems(c, append(loadFindings, c.Lint()...))
 	if !tested {
 		goProblems, warn := runStopGoChecks(scope.modules, scope.groups)
 		problems = append(problems, goProblems...)
@@ -270,16 +191,16 @@ func stopCheckEvent(c *primitives.Registry, loadFindings []primitives.Finding, e
 			if len(problems) == 0 {
 				return "", warn
 			}
-			return stopBlock(problems), warn
+			return primitives.StopBlock(problems), warn
 		}
 	}
 	if len(problems) > 0 {
-		return stopBlock(problems), ""
+		return primitives.StopBlock(problems), ""
 	}
 	if state != "" {
 		rememberTold(c.Root, "stop-pass", []string{state})
 	}
-	return collectStopReminders(c, event.sessionID(), scope.base, scope.changed), ""
+	return collectStopReminders(c, event.SessionID(), scope.base, scope.changed), ""
 }
 
 func stopTreeState(root, base string, changed []string) string {
@@ -339,6 +260,7 @@ func runGoGroupCheck(ctx context.Context, args []string, groups []packageGroup) 
 func runGoCommand(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
+	cmd.Env = primitives.ProjectEnv(cmd)
 	cmd.WaitDelay = 10 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -378,7 +300,7 @@ const siblingsQuestion = "Does any other code path do the same job as the one yo
 	"Check them for the same defect or the same missing change. Fix what you find, or list in your summary the paths you checked and why each needs nothing."
 
 func ruleEditStopNotice(root, session, base string, changed []string) string {
-	edits := collectRuleEdits(root, checkOptions{base: base}, base, changed)
+	edits := collectRuleEdits(root, primitives.CheckOptions{Base: base}, base, changed)
 	told := toldFiles(root, ruleEditsKey(session))
 	var fresh []string
 	var freshKeys []string
@@ -519,7 +441,7 @@ func commentOnly(root, base, file string) bool {
 	if !strings.HasSuffix(file, ".go") {
 		return false
 	}
-	before, err := exec.Command("git", "-C", root, "show", base+":"+file).Output()
+	before, err := gitShowFile(root, base, file)
 	if err != nil {
 		return false
 	}
@@ -568,14 +490,14 @@ type packageGroup struct {
 }
 
 // ignoredGoPath reports whether rel sits inside a directory the go tool
-// itself skips during package walks: testdata, or any path segment starting
+// itself skips during package walks: vendor, testdata, or any segment starting
 // with "_" or "." (per "go help packages").
 func ignoredGoPath(rel string) bool {
 	for seg := range strings.SplitSeq(path.Clean(rel), "/") {
 		if seg == "" || seg == "." || seg == ".." {
 			continue
 		}
-		if seg == "testdata" || strings.HasPrefix(seg, "_") || strings.HasPrefix(seg, ".") {
+		if seg == "testdata" || seg == "vendor" || strings.HasPrefix(seg, "_") || strings.HasPrefix(seg, ".") {
 			return true
 		}
 	}

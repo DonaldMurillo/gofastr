@@ -8,6 +8,20 @@ docs:
 on_change:
   - "The hooks are wired in .claude/settings.json, .codex/hooks.json, .agents/hooks.json, .omp/extensions/primitives.ts, and evals/primitives/cmd/primitives-eval/tasks.go for the hook and harness conditions; a change to how they are invoked, or to the stop timeout, changes all of them. (The four harness config files stay out of code: because evals/primitives isolate() strips them from eval cells.)"
 invariants:
+  - id: stop-checks-deleted-references
+    rule: Stop checks for missing registry references even when a deletion removes the last Go source in a package. If Git cannot report changes, Stop still checks the registry and settings.
+    enforced_by:
+      - test: cmd/primitives.TestStopChecksDeletedReferences
+      - test: cmd/primitives.TestStopChecksProjectSettings
+      - test: cmd/primitives.TestStopSkipsUnchangedRegistry
+  - id: check-project-guides
+    rule: A strict project gets Stop feedback on broken agent guide references even when the guide alone changed and it has no explicit primitive owner.
+    enforced_by:
+      - test: cmd/primitives.TestStrictStopChecksGuideOnlyChanges
+  - id: project-prose-feedback
+    rule: When the project declares prose limits, Stop reports exceeded limits even for comment-only edits or Markdown outside owned paths, without triggering package checks or code review reminders for those edits.
+    enforced_by:
+      - test: cmd/primitives.TestStopChecksProjectProse
   - id: stop-speaks-through-stdout
     rule: stop always exits 0 and sends an agent back only by printing a block decision as JSON on stdout, because the hook runs through go run, which reports every failing exit as 1, and Claude Code blocks only on 2.
     enforced_by:

@@ -2,9 +2,15 @@ primitive: tools.primitives.importcheck
 summary: The body of the TestPrimitiveImports cmd/primitives generates into each package under an imports rule, in internal/importcheck.
 code:
   - internal/importcheck/
+  - cmd/primitives/importcheck/
 on_change:
   - The closure is the one go list builds for the host OS and default build tags, so an import behind another GOOS or a build tag is not seen.
 invariants:
+  - id: generated-import-tests-work-in-apps
+    rule: A module declaring the primitives tool generates tests that use the same import checker through its public test package. The banned path still names a package in the app.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestProjectImportGuards
+      - test: internal/primitives.TestGenerateAndStale
   - id: banned-dependency-fails-the-test
     rule: Run fails the test, naming the primitive, its why and its instead, for every banned package in the dependency closure of the package under test, and fails when go list names no dependency at all.
     enforced_by:

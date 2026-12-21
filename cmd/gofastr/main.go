@@ -25,6 +25,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/newcmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/packcmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/plugincmd"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/primitivescmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/releasecmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/semanticcmd"
@@ -97,6 +98,7 @@ func printHelp() {
     mcp                 Launch harness as a stdio MCP server for IDE integration
     creds [add|list|delete]  Manage encrypted API-key credentials
   agents [init|sync|skill]  Generate/refresh AGENTS.md or the host skill
+  primitives [command]  Look up project rules, check changes or install the Git hook
   desktop run|build|install|uninstall|types|keygen|feed  Build/run a GoFastr app as a desktop window (experimental):
                         run  build + launch with dev tools; build  package binary/bundle;
                         install/uninstall  Linux user install; types  desktop.d.ts;
@@ -159,6 +161,8 @@ func printHelp() {
   gofastr harness creds list
   gofastr agents init
   gofastr agents sync
+  gofastr primitives for main.go
+  gofastr primitives check
   gofastr desktop run --pkg ./internal/testapps/desktop-notes
   gofastr plugin list
   gofastr verify
@@ -220,6 +224,7 @@ var commands = []commandSpec{
 	{names: []string{"harness"}, run: harnesscmd.RunHarness, ownsHelp: true, versionChecked: true},
 	{names: []string{"docs", "doc"}, run: docscmd.RunDocs, ownsHelp: true},
 	{names: []string{"agents"}, run: agentscmd.RunAgents, ownsHelp: true, versionChecked: true},
+	{names: []string{"primitives"}, run: primitivescmd.RunPrimitives, ownsHelp: true, versionChecked: true, json: primitivescmd.JSONMode},
 	{names: []string{"desktop"}, run: desktopcmd.RunDesktop, ownsHelp: true, versionChecked: true},
 	{names: []string{"release"}, run: releasecmd.RunRelease, ownsHelp: true, versionChecked: true},
 	{names: []string{"audit"}, run: auditcmd.RunAudit, ownsHelp: true, versionChecked: true},
@@ -276,26 +281,9 @@ func dispatch(args []string) {
 		return
 	}
 	command := findCommand(args[0])
-	if command == nil {
-		if args[0] == "--help" || args[0] == "-h" {
-			printHelp()
-			return
-		}
-		if bypassPlugins || (!plugincmd.KnownCommand(args[0]) && !plugincmd.HasUserConfigError()) {
-			for _, a := range args {
-				if a == "--help" || a == "-h" {
-					printHelp()
-					return
-				}
-			}
-		}
-	} else if !command.ownsHelp {
-		for _, a := range args {
-			if a == "--help" || a == "-h" {
-				printHelp()
-				return
-			}
-		}
+	if showGlobalHelp(command, args, bypassPlugins) {
+		printHelp()
+		return
 	}
 
 	cmd := args[0]
@@ -312,45 +300,72 @@ func dispatch(args []string) {
 		cmd = cmdArgs[0]
 		command = nil
 	}
-	if command != nil && command.json != nil && command.json(cmdArgs) {
+	if command == nil {
+		dispatchOther(cmd, cmdArgs, bypassPlugins)
+		return
+	}
+	dispatchBuiltin(command, cmd, cmdArgs, bypassPlugins)
+}
+
+func showGlobalHelp(command *commandSpec, args []string, bypassPlugins bool) bool {
+	if !cli.HasHelpFlag(args) {
+		return false
+	}
+	if command != nil {
+		return !command.ownsHelp
+	}
+	if args[0] == "--help" || args[0] == "-h" || bypassPlugins {
+		return true
+	}
+	return !plugincmd.KnownCommand(args[0]) && !plugincmd.HasUserConfigError()
+}
+
+func dispatchBuiltin(command *commandSpec, cmd string, cmdArgs []string, bypassPlugins bool) {
+	if command.json != nil && command.json(cmdArgs) {
 		defer cli.BeginJSON()()
 	}
-
-	if command != nil {
-		canonical := command.names[0]
-		if bypassPlugins && canonical == "migrate" &&
-			os.Getenv(cliplugin.EnvFilteredDB) == "1" &&
-			strings.TrimSpace(os.Getenv("DATABASE_URL")) == "" &&
-			!cli.HasHelpFlagBeforeTerminator(cmdArgs) {
-			cli.Fail("Refusing `--builtin migrate`: caller's DATABASE_URL was stripped by plugin isolation and would silently fall back to .env. Use pre:migrate / post:migrate hooks instead of a migrate override.")
-			cli.OsExit(1)
-			return
-		}
-		plugincmd.DispatchBuiltin(canonical, cmdArgs, bypassPlugins, func(runArgs []string) {
-			warnVersionMismatch(cmd, runArgs)
-			command.run(runArgs)
-		})
-	} else {
-		if !bypassPlugins && plugincmd.DispatchNamespace(cmd, cmdArgs) {
-			return
-		}
-		cli.Fail("Unknown command: %s", cmd)
-		fmt.Println()
-		candidates := make([]string, 0, len(commands))
-		for _, candidate := range commands {
-			candidates = append(candidates, candidate.names[0])
-		}
-		if !bypassPlugins {
-			candidates = plugincmd.FuzzyCandidates(candidates)
-		}
-		for _, s := range candidates {
-			if strings.HasPrefix(s, cmd) || fuzzy.Levenshtein(cmd, s) <= 2 {
-				cli.Printf("  Did you mean: "+cli.Bold("gofastr %s")+"?\n", s)
-			}
-		}
-		printHelp()
-		cli.OsExit(2)
+	canonical := command.names[0]
+	if bypassPlugins && canonical == "migrate" &&
+		os.Getenv(cliplugin.EnvFilteredDB) == "1" &&
+		strings.TrimSpace(os.Getenv("DATABASE_URL")) == "" &&
+		!cli.HasHelpFlagBeforeTerminator(cmdArgs) {
+		cli.Fail("Refusing `--builtin migrate`: caller's DATABASE_URL was stripped by plugin isolation and would silently fall back to .env. Use pre:migrate / post:migrate hooks instead of a migrate override.")
+		cli.OsExit(1)
+		return
 	}
+	refusal := plugincmd.DispatchBuiltin(canonical, cmdArgs, bypassPlugins, func(runArgs []string) {
+		warnVersionMismatch(cmd, runArgs)
+		command.run(runArgs)
+	})
+	if refusal == nil {
+		return
+	}
+	if canonical == "primitives" && primitivescmd.ReportAgentFailure(cmdArgs, refusal.Message) {
+		return
+	}
+	refusal.Report()
+}
+
+func dispatchOther(cmd string, cmdArgs []string, bypassPlugins bool) {
+	if !bypassPlugins && plugincmd.DispatchNamespace(cmd, cmdArgs) {
+		return
+	}
+	cli.Fail("Unknown command: %s", cmd)
+	fmt.Println()
+	candidates := make([]string, 0, len(commands))
+	for _, candidate := range commands {
+		candidates = append(candidates, candidate.names[0])
+	}
+	if !bypassPlugins {
+		candidates = plugincmd.FuzzyCandidates(candidates)
+	}
+	for _, s := range candidates {
+		if strings.HasPrefix(s, cmd) || fuzzy.Levenshtein(cmd, s) <= 2 {
+			cli.Printf("  Did you mean: "+cli.Bold("gofastr %s")+"?\n", s)
+		}
+	}
+	printHelp()
+	cli.OsExit(2)
 }
 
 func versionCheckApplies(cmd string, args []string) bool {
@@ -370,7 +385,14 @@ func warnVersionMismatch(cmd string, args []string) {
 	if !versionCheckApplies(cmd, args) {
 		return
 	}
-	wd, err := os.Getwd()
+	if cmd == "primitives" && len(args) > 0 && args[0] == "check" && cli.HasFlagBeforeTerminator(args, "--staged") {
+		return
+	}
+	workingDir := os.Getwd
+	if cmd == "primitives" {
+		workingDir = primitivescmd.WorkingDir
+	}
+	wd, err := workingDir()
 	if err != nil {
 		return
 	}
@@ -384,9 +406,7 @@ func warnVersionMismatch(cmd string, args []string) {
 		}
 		wd = dir
 	}
-	if w := project.VersionMismatch(wd); w != "" {
-		cli.Fprintf(os.Stderr, cli.Yellow("warning:")+" %s\n", w)
-	}
+	project.WarnVersionMismatch(wd)
 }
 
 func projectDirFlag(cmd string, args []string) string {
