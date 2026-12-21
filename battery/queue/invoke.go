@@ -8,15 +8,42 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/core/tracing"
 )
 
+// captureTraceParent stamps job.TraceParent from ctx's active span when empty.
+func captureTraceParent(ctx context.Context, job *Job) {
+	if job.TraceParent != "" || ctx == nil {
+		return
+	}
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() {
+		return
+	}
+	carrier := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(ctx, carrier)
+	job.TraceParent = carrier.Get("traceparent")
+}
+
+func producerSpanLink(traceParent string) (trace.Link, bool) {
+	if traceParent == "" {
+		return trace.Link{}, false
+	}
+	extracted := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": traceParent})
+	sc := trace.SpanContextFromContext(extracted)
+	if !sc.IsValid() {
+		return trace.Link{}, false
+	}
+	return trace.Link{SpanContext: sc}, true
+}
+
 func invokeRecovering(ctx context.Context, log *slog.Logger, h Handler, job Job) (err error) {
 	jobType := textsafe.ScrubControlBytes(job.Type)
-	ctx, span := otel.Tracer("github.com/DonaldMurillo/gofastr/battery/queue").Start(ctx, "process "+jobType,
+	opts := []trace.SpanStartOption{
 		trace.WithSpanKind(trace.SpanKindConsumer),
 		trace.WithNewRoot(),
 		trace.WithAttributes(
@@ -27,7 +54,13 @@ func invokeRecovering(ctx context.Context, log *slog.Logger, h Handler, job Job)
 			attribute.String("gofastr.queue.lane", textsafe.ScrubControlBytes(job.Lane)),
 			attribute.Int("gofastr.queue.attempts", job.Attempts),
 		),
-	)
+	}
+	if link, ok := producerSpanLink(job.TraceParent); ok {
+		opts = append(opts, trace.WithLinks(link), trace.WithAttributes(
+			attribute.String("gofastr.queue.producer_trace_id", link.SpanContext.TraceID().String()),
+		))
+	}
+	ctx, span := otel.Tracer("github.com/DonaldMurillo/gofastr/battery/queue").Start(ctx, "process "+jobType, opts...)
 	defer func() {
 		if r := recover(); r != nil {
 			textsafe.LogRecovered(ctx, log, "queue: job handler panicked", r, nil,

@@ -31,7 +31,7 @@ type Writer struct {
 	root *os.Root
 	now  func() time.Time
 
-	logs, traces, stats, host dayFileWriter
+	logs, traces, stats, host, visitors dayFileWriter
 
 	sinceCheck atomic.Int64
 	pruning    sync.Mutex
@@ -93,7 +93,7 @@ func newWriter(cfg Config, now func() time.Time, seal bool) (*Writer, error) {
 		return nil, fmt.Errorf("telemetry: open %s: %w", cfg.Dir, err)
 	}
 	w := &Writer{cfg: cfg, root: root, now: now, noSeal: !seal}
-	w.logs.kind, w.traces.kind, w.stats.kind, w.host.kind = KindLogs, KindTraces, KindStats, KindHost
+	w.logs.kind, w.traces.kind, w.stats.kind, w.host.kind, w.visitors.kind = KindLogs, KindTraces, KindStats, KindHost, KindVisitors
 	if err := w.prune(); err != nil {
 		_ = root.Close()
 		return nil, err
@@ -178,6 +178,33 @@ func (w *Writer) FlushStats(r *Rollup, all bool) error {
 		}
 	}
 	return w.WriteStats(r.Take(w.now(), all))
+}
+
+// FlushVisitors writes finished visitor minutes (or all when all=true) to
+// the day's visitors file.
+func (w *Writer) FlushVisitors(vt *VisitorTracker, all bool) error {
+	if vt == nil {
+		return nil
+	}
+	w.flushing.Lock()
+	defer w.flushing.Unlock()
+	if w.closed.Load() {
+		return ErrClosed
+	}
+	if w.full.Load() && !all {
+		if stale := vt.Take(w.now().Add(-time.Hour), false); len(stale) > 0 {
+			w.dropped.Add(int64(bytes.Count(stale, []byte{'\n'})))
+		}
+		if w.remeasure(w.now()); w.full.Load() {
+			return ErrDiskFull
+		}
+	}
+	lines := vt.Take(w.now(), all)
+	if len(lines) == 0 {
+		return nil
+	}
+	_, err := w.write(&w.visitors, lines)
+	return err
 }
 
 func (w *Writer) write(d *dayFileWriter, line []byte) (int, error) {
@@ -284,24 +311,47 @@ func (w *Writer) sealPast() {
 	}()
 }
 
+type pruneFile struct {
+	name string
+	kind string
+	day  time.Time
+	size int64
+}
+
 func (w *Writer) prune() error {
 	w.pruning.Lock()
 	defer w.pruning.Unlock()
-	entries, err := fs.ReadDir(w.root.FS(), ".")
+	files, total, err := w.listPruneFiles()
 	if err != nil {
-		return fmt.Errorf("telemetry: list %s: %w", w.cfg.Dir, err)
+		return err
 	}
 	now := w.now().UTC()
 	today := now.Truncate(24 * time.Hour)
-	type file struct {
-		name string
-		day  time.Time
-		size int64
+	for i := 0; i < len(files); {
+		j := i + 1
+		for j < len(files) && files[j].day.Equal(files[i].day) {
+			j++
+		}
+		if files[i].day.Before(today) {
+			if err := w.pruneDayFiles(files[i:j], now, &total); err != nil {
+				return err
+			}
+		}
+		i = j
 	}
-	var files []file
+	w.full.Store(total > w.cfg.MaxDiskBytes)
+	return nil
+}
+
+func (w *Writer) listPruneFiles() ([]pruneFile, int64, error) {
+	entries, err := fs.ReadDir(w.root.FS(), ".")
+	if err != nil {
+		return nil, 0, fmt.Errorf("telemetry: list %s: %w", w.cfg.Dir, err)
+	}
+	var files []pruneFile
 	var total int64
 	for _, e := range entries {
-		_, day, _, ok := splitName(e.Name())
+		kind, day, _, ok := splitName(e.Name())
 		if !ok || !e.Type().IsRegular() {
 			continue
 		}
@@ -309,32 +359,38 @@ func (w *Writer) prune() error {
 		if err != nil {
 			continue
 		}
-		files = append(files, file{e.Name(), day, info.Size()})
+		files = append(files, pruneFile{e.Name(), kind, day, info.Size()})
 		if !strings.HasSuffix(e.Name(), extTmp) {
 			total += info.Size()
 		}
 	}
-	slices.SortStableFunc(files, func(a, b file) int { return a.day.Compare(b.day) })
-	for i := 0; i < len(files); {
-		j, daySize := i, int64(0)
-		for j < len(files) && files[j].day.Equal(files[i].day) {
-			daySize += files[j].size
-			j++
-		}
-		day := files[i].day
-		expired := !day.Add(24 * time.Hour).After(now.Add(-w.cfg.Retention))
-		if day.Before(today) && (expired || total > w.cfg.MaxDiskBytes) {
-			for _, f := range files[i:j] {
-				if err := w.root.Remove(f.name); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return fmt.Errorf("telemetry: remove %s: %w", f.name, err)
-				}
-				w.removed.Add(1)
-			}
-			total -= daySize
-		}
-		i = j
+	slices.SortStableFunc(files, func(a, b pruneFile) int { return a.day.Compare(b.day) })
+	return files, total, nil
+}
+
+func (w *Writer) retentionFor(kind string) time.Duration {
+	if kind == KindVisitors {
+		return max(w.cfg.Retention, DefaultVisitorRetention)
 	}
-	w.full.Store(total > w.cfg.MaxDiskBytes)
+	return w.cfg.Retention
+}
+
+func (w *Writer) pruneDayFiles(dayFiles []pruneFile, now time.Time, total *int64) error {
+	day := dayFiles[0].day
+	overCap := *total > w.cfg.MaxDiskBytes
+	for _, f := range dayFiles {
+		ret := w.retentionFor(f.kind)
+		if !overCap && day.Add(24*time.Hour).After(now.Add(-ret)) {
+			continue
+		}
+		if err := w.root.Remove(f.name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("telemetry: remove %s: %w", f.name, err)
+		}
+		w.removed.Add(1)
+		if !strings.HasSuffix(f.name, extTmp) {
+			*total -= f.size
+		}
+	}
 	return nil
 }
 
@@ -347,7 +403,7 @@ func (w *Writer) Close() error {
 	w.bgMu.Unlock()
 	w.bg.Wait()
 	var errs []error
-	for _, d := range []*dayFileWriter{&w.logs, &w.traces, &w.stats, &w.host} {
+	for _, d := range []*dayFileWriter{&w.logs, &w.traces, &w.stats, &w.host, &w.visitors} {
 		d.mu.Lock()
 		if d.f != nil {
 			errs = append(errs, d.f.Close())

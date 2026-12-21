@@ -50,12 +50,22 @@ type Page struct {
 	// Part, when set, draws the piece of the page a polled region refreshes,
 	// served alone at PagePartPath.
 	Part func(r *http.Request) (component.Component, error)
+
+	// Action, when set, handles POST requests at PageActionPath behind the
+	// admin gate, cross-site check and Access, without admin elevation.
+	Action func(w http.ResponseWriter, r *http.Request)
 }
 
 // PagePartPath is where the admin at prefix serves the Part of the page at
 // pagePath.
 func PagePartPath(prefix, pagePath string) string {
 	return strings.TrimRight(prefix, "/") + "/_part" + pagePath
+}
+
+// PageActionPath is where the admin at prefix handles POST actions for the
+// page at pagePath.
+func PageActionPath(prefix, pagePath string) string {
+	return strings.TrimRight(prefix, "/") + "/_action" + pagePath
 }
 
 // Card is one of the app's own dashboard cards.
@@ -65,6 +75,10 @@ type Card struct {
 
 	// Title is the card's heading, in the request's language.
 	Title i18n.Phrase
+
+	// Access narrows who sees the card beyond the admin gate; a refused caller
+	// never renders it and receives 403 on its poll route. Nil admits every admin.
+	Access func(ctx context.Context) bool
 
 	// Build draws the card body with the caller's own context.
 	Build func(r *http.Request) (component.Component, error)
@@ -137,6 +151,13 @@ func (b *Battery) pageAllows(ctx context.Context, p Page) bool {
 	return b.askPolicy("Page "+p.Path+" Access", func() bool { return p.Access(crud.WithoutElevation(ctx)) })
 }
 
+func (b *Battery) cardAllows(ctx context.Context, c Card) bool {
+	if c.Access == nil {
+		return true
+	}
+	return b.askPolicy("Card "+c.Key+" Access", func() bool { return c.Access(crud.WithoutElevation(ctx)) })
+}
+
 func (b *Battery) buildSlot(ctx context.Context, slot string, build func(*http.Request) (component.Component, error)) (out render.HTML) {
 	failed := func(reason string) render.HTML {
 		b.logger().Error("admin: app slot failed", "slot", slot, "reason", reason)
@@ -172,19 +193,29 @@ func (b *Battery) cardPath(key string) string {
 
 func (b *Battery) mountParts(r *router.Router) {
 	for _, p := range b.cfg.Pages {
-		if p.Part == nil {
-			continue
+		if p.Part != nil {
+			r.Get(PagePartPath(b.cfg.PathPrefix, p.Path), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ctx := appui.WithRequest(r.Context(), r)
+				w.Header().Set("Cache-Control", "private, no-store")
+				if !b.pageAllows(ctx, p) {
+					i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+					return
+				}
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte(b.buildSlot(ctx, "page part "+p.Path, p.Part)))
+			}))
 		}
-		r.Get(PagePartPath(b.cfg.PathPrefix, p.Path), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := appui.WithRequest(r.Context(), r)
-			w.Header().Set("Cache-Control", "private, no-store")
-			if !b.pageAllows(ctx, p) {
-				i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
-				return
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(b.buildSlot(ctx, "page part "+p.Path, p.Part)))
-		}))
+		if p.Action != nil {
+			r.Post(PageActionPath(b.cfg.PathPrefix, p.Path), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ctx := appui.WithRequest(crud.WithoutElevation(r.Context()), r)
+				w.Header().Set("Cache-Control", "private, no-store")
+				if !b.pageAllows(ctx, p) {
+					i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+					return
+				}
+				p.Action(w, r.WithContext(ctx))
+			}))
+		}
 	}
 }
 
@@ -193,6 +224,11 @@ func (b *Battery) mountCards(r *router.Router) {
 		for _, c := range b.cfg.Cards {
 			if c.Key == r.PathValue("key") && c.Poll > 0 {
 				ctx := appui.WithRequest(r.Context(), r)
+				w.Header().Set("Cache-Control", "private, no-store")
+				if !b.cardAllows(ctx, c) {
+					i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+					return
+				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				_, _ = w.Write([]byte(b.buildSlot(ctx, "card "+c.Key, c.Build)))
 				return

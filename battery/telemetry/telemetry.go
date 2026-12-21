@@ -19,6 +19,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/log"
 	"github.com/DonaldMurillo/gofastr/core/deploy"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
 	"github.com/DonaldMurillo/gofastr/internal/telemetry/otelspan"
@@ -55,6 +56,15 @@ type Config struct {
 	EnableMCP bool
 	// MCPGate replaces the tools' default gate, an admin with no tenant.
 	MCPGate func(ctx context.Context) error
+	// Release names the running build (for deploy markers and regression
+	// tracking); empty reads vcs.revision from Go build info.
+	Release string
+	// NoVisitorTracking disables non-reversible unique/new user counting.
+	NoVisitorTracking bool
+	// NoVisitorCookie disables the stateless 1-bit gf_seen=1 new-visitor
+	// boolean cookie (unique/new counting falls back to Sec-Fetch-Site arrivals
+	// and non-reversible account hashes).
+	NoVisitorCookie bool
 	// ExternalTracerProvider leaves the global OpenTelemetry TracerProvider
 	// alone.
 	ExternalTracerProvider bool
@@ -90,6 +100,14 @@ type Plugin struct {
 	processor     atomic.Pointer[otelspan.Processor]
 	store         atomic.Pointer[itel.Store]
 	alerts        atomic.Pointer[itel.Alerts]
+	rollup        atomic.Pointer[itel.Rollup]
+	visitors      atomic.Pointer[itel.VisitorTracker]
+	triage        atomic.Pointer[itel.TriageStore]
+	release       string
+	startedAt     time.Time
+	alertRules    []AlertRule
+	alertHistMu   sync.Mutex
+	alertHistory  []Alert
 	heartbeat     *url.URL
 	heartbeatDown bool
 	dir           string
@@ -112,7 +130,7 @@ type Plugin struct {
 
 // New returns the plugin.
 func New(cfg Config) *Plugin {
-	return &Plugin{cfg: cfg, quiet: append([]string{"/__gofastr/", "/core-ui/"}, cfg.QuietPaths...)}
+	return &Plugin{cfg: cfg, quiet: append([]string{"/__gofastr/", "/core-ui/", "/__livereload", "/__livereload.js", "/__devlayout.js"}, cfg.QuietPaths...)}
 }
 
 // QuietPaths returns the framework's quiet prefixes and Config.QuietPaths.
@@ -121,73 +139,36 @@ func (p *Plugin) QuietPaths() []string { return slices.Clone(p.quiet) }
 // Name implements framework.Plugin.
 func (*Plugin) Name() string { return "telemetry" }
 
+type initComponents struct {
+	writer    *itel.Writer
+	collector *itel.Collector
+	store     *itel.Store
+	alerts    *itel.Alerts
+	counts    *itel.Rollup
+	visitors  *itel.VisitorTracker
+	triage    *itel.TriageStore
+}
+
 // Init opens the files and installs a TracerProvider unless told not to.
 func (p *Plugin) Init(app *framework.App) error {
 	if !p.inited.CompareAndSwap(false, true) {
 		return errors.New("telemetry: Init was already called on this plugin")
 	}
-	beat, err := parseHeartbeat(p.cfg.Heartbeat)
+	cfg, err := p.resolveInitConfig(app)
 	if err != nil {
 		return err
 	}
-	p.heartbeat = beat
-	dir := p.cfg.Dir
-	if dir == "" {
-		dir, err = DefaultDir(app.Config.Name)
-		if err != nil {
-			return fmt.Errorf("telemetry: %w", err)
-		}
-	}
-	p.dir = dir
-	cfg, err := itel.Config{
-		Dir: dir, Retention: p.cfg.Retention, MaxDiskBytes: p.cfg.MaxDiskBytes,
-		SampleRate: p.cfg.SampleRate, KeepNoOrdinary: p.cfg.KeepNoOrdinary,
-		SlowThreshold: p.cfg.SlowThreshold, MaxMemoryBytes: p.cfg.MaxMemoryBytes,
-	}.Resolve()
+	comp, err := p.openComponents(cfg)
 	if err != nil {
 		return err
 	}
-	w, err := itel.NewWriter(cfg)
-	if err != nil {
-		return err
-	}
-	c, err := itel.NewCollector(cfg, w.WriteTrace)
-	if err != nil {
-		_ = w.Close()
-		return err
-	}
-	store, err := itel.Open(cfg)
-	if err != nil {
-		_ = w.Close()
-		return err
-	}
-	alerts, err := p.newAlerts()
-	if err != nil {
-		_ = w.Close()
-		_ = store.Close()
-		return err
-	}
-	if alerts != nil {
-		c.WatchAlerts(alerts)
-		p.alerts.Store(alerts)
-	}
-	counts := itel.NewRollup()
-	c.WatchStats(counts)
-	p.readHost = itel.NewHostSampler(cfg.Dir).Read
-	p.slow.Store(int64(cfg.SlowThreshold))
-	p.store.Store(store)
-	p.writer.Store(w)
-	p.collector.Store(c)
-	p.processor.Store(otelspan.New(c, p.quiet...))
+	p.installComponents(comp, cfg)
 
+	if !p.cfg.NoVisitorTracking {
+		app.Use(router.Middleware(p.visitorMiddleware()))
+	}
 	if err := p.registerMCPTools(app); err != nil {
-		p.store.Store(nil)
-		p.writer.Store(nil)
-		p.collector.Store(nil)
-		p.processor.Store(nil)
-		p.alerts.Store(nil)
-		_ = w.Close()
-		_ = store.Close()
+		p.rollbackInit(comp)
 		return err
 	}
 
@@ -199,9 +180,107 @@ func (p *Plugin) Init(app *framework.App) error {
 	stopAlerts, alertsDone := make(chan struct{}), make(chan struct{})
 	run, stopRun := context.WithCancel(context.Background())
 	p.run = run
-	go p.watch(app, w, counts, alerts, stopAlerts, alertsDone)
-	p.registerShutdown(app, w, counts, provider, stopRun, stopAlerts, alertsDone)
+	go p.watch(app, comp.writer, comp.counts, comp.alerts, stopAlerts, alertsDone)
+	p.registerShutdown(app, comp.writer, comp.counts, provider, stopRun, stopAlerts, alertsDone)
 	return nil
+}
+
+func (p *Plugin) resolveInitConfig(app *framework.App) (itel.Config, error) {
+	beat, err := parseHeartbeat(p.cfg.Heartbeat)
+	if err != nil {
+		return itel.Config{}, err
+	}
+	p.heartbeat = beat
+	dir := p.cfg.Dir
+	if dir == "" {
+		dir, err = DefaultDir(app.Config.Name)
+		if err != nil {
+			return itel.Config{}, fmt.Errorf("telemetry: %w", err)
+		}
+	}
+	p.dir = dir
+	return itel.Config{
+		Dir: dir, Retention: p.cfg.Retention, MaxDiskBytes: p.cfg.MaxDiskBytes,
+		SampleRate: p.cfg.SampleRate, KeepNoOrdinary: p.cfg.KeepNoOrdinary,
+		SlowThreshold: p.cfg.SlowThreshold, MaxMemoryBytes: p.cfg.MaxMemoryBytes,
+	}.Resolve()
+}
+
+func (p *Plugin) openComponents(cfg itel.Config) (*initComponents, error) {
+	w, err := itel.NewWriter(cfg)
+	if err != nil {
+		return nil, err
+	}
+	c, err := itel.NewCollector(cfg, w.WriteTrace)
+	if err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+	store, err := itel.Open(cfg)
+	if err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+	alerts, err := p.newAlerts()
+	if err != nil {
+		_ = w.Close()
+		_ = store.Close()
+		return nil, err
+	}
+	if alerts != nil {
+		c.WatchAlerts(alerts)
+	}
+	counts := itel.NewRollup()
+	p.release = detectRelease(p.cfg.Release)
+	p.startedAt = time.Now().UTC()
+	counts.SetRelease(p.release)
+	c.WatchStats(counts)
+	var vt *itel.VisitorTracker
+	if !p.cfg.NoVisitorTracking {
+		vt, err = itel.NewVisitorTracker(cfg.Dir)
+		if err != nil {
+			_ = w.Close()
+			_ = store.Close()
+			return nil, err
+		}
+	}
+	triage, _ := itel.OpenTriage(cfg.Dir)
+	return &initComponents{
+		writer: w, collector: c, store: store,
+		alerts: alerts, counts: counts, visitors: vt, triage: triage,
+	}, nil
+}
+
+func (p *Plugin) installComponents(comp *initComponents, cfg itel.Config) {
+	p.readHost = itel.NewHostSampler(cfg.Dir).Read
+	p.slow.Store(int64(cfg.SlowThreshold))
+	p.alerts.Store(comp.alerts)
+	p.store.Store(comp.store)
+	p.writer.Store(comp.writer)
+	p.collector.Store(comp.collector)
+	p.rollup.Store(comp.counts)
+	p.visitors.Store(comp.visitors)
+	p.triage.Store(comp.triage)
+	p.processor.Store(otelspan.New(comp.collector, p.quiet...))
+}
+
+func (p *Plugin) rollbackInit(comp *initComponents) {
+	p.store.Store(nil)
+	p.writer.Store(nil)
+	p.collector.Store(nil)
+	p.rollup.Store(nil)
+	p.visitors.Store(nil)
+	p.triage.Store(nil)
+	p.processor.Store(nil)
+	p.alerts.Store(nil)
+	if comp.visitors != nil {
+		_ = comp.visitors.Close()
+	}
+	if comp.triage != nil {
+		_ = comp.triage.Close()
+	}
+	_ = comp.writer.Close()
+	_ = comp.store.Close()
 }
 
 func (p *Plugin) registerShutdown(
@@ -222,7 +301,7 @@ func (p *Plugin) registerShutdown(
 			defer cancel()
 			_ = provider.Shutdown(ctx)
 		}
-		flushed := w.FlushStats(counts, true)
+		flushed := errors.Join(w.FlushStats(counts, true), w.FlushVisitors(p.visitors.Load(), true))
 		p.closeMu.Lock()
 		p.telStopped = true
 		var closeErr error
@@ -246,6 +325,12 @@ func (p *Plugin) closeFilesLocked() error {
 	}
 	if s := p.store.Load(); s != nil {
 		errs = append(errs, s.Close())
+	}
+	if vt := p.visitors.Load(); vt != nil {
+		errs = append(errs, vt.Close())
+	}
+	if ts := p.triage.Load(); ts != nil {
+		errs = append(errs, ts.Close())
 	}
 	return errors.Join(errs...)
 }
@@ -285,6 +370,40 @@ func (p *Plugin) Stats() Stats {
 
 // Reader returns the store the screens and tools read, or nil before Init.
 func (p *Plugin) Reader() *itel.Store { return p.store.Load() }
+
+// LiveRollup returns the in-memory stats rollup so live screens can include
+// the in-progress current minute without waiting for flush.
+func (p *Plugin) LiveRollup() *itel.Rollup { return p.rollup.Load() }
+
+// Visitors returns the non-reversible unique/new user tracker, or nil.
+func (p *Plugin) Visitors() *itel.VisitorTracker { return p.visitors.Load() }
+
+// Triage returns the local issue triage store, or nil before Init.
+func (p *Plugin) Triage() *itel.TriageStore { return p.triage.Load() }
+
+// Release returns the configured or build-info release identifier.
+func (p *Plugin) Release() string { return p.release }
+
+// StartedAt returns when Init completed.
+func (p *Plugin) StartedAt() time.Time { return p.startedAt }
+
+// AlertRules returns a copy of the active alert rules.
+func (p *Plugin) AlertRules() []AlertRule {
+	out := make([]AlertRule, len(p.alertRules))
+	copy(out, p.alertRules)
+	return out
+}
+
+// AlertHistory returns recent alert firing/resolved transitions, newest first.
+func (p *Plugin) AlertHistory() []Alert {
+	p.alertHistMu.Lock()
+	defer p.alertHistMu.Unlock()
+	out := make([]Alert, len(p.alertHistory))
+	for i, a := range p.alertHistory {
+		out[len(out)-1-i] = a
+	}
+	return out
+}
 
 // Host returns the latest machine reading, or nil before the first.
 func (p *Plugin) Host() *itel.HostReading { return p.latestHost.Load() }

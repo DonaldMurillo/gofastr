@@ -93,8 +93,8 @@ func TestRouteTableStopsAtItsLimit(t *testing.T) {
 	if !strings.Contains(out, "10 more routes not listed.") {
 		t.Error("the table does not say what it left out")
 	}
-	if !strings.Contains(out, "GET /r049") || strings.Contains(out, "GET /r050") {
-		t.Error("the rows are not the first fifty")
+	if !strings.Contains(out, fmt.Sprintf("GET /r%03d", routesShown-1)) || strings.Contains(out, fmt.Sprintf("GET /r%03d", routesShown)) {
+		t.Errorf("the rows are not the first %d", routesShown)
 	}
 	if !strings.Contains(out, itel.OtherRoute) || strings.Contains(out, "route=%28other%29") {
 		t.Error("the row for the routes counted together is missing or is a link")

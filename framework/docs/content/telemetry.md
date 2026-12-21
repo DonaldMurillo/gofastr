@@ -20,10 +20,13 @@ app := framework.NewApp(
 )
 
 app.RegisterPlugin(telemetry.New(telemetry.Config{
-	Retention:     14 * 24 * time.Hour, // default: 14 days
-	SampleRate:    0.05,                // default: 5% of ordinary traces; failed/slow always kept
-	SlowThreshold: 500 * time.Millisecond,
-	Heartbeat:     os.Getenv("TELEMETRY_HEARTBEAT_URL"), // optional dead-man switch ping
+	Retention:         14 * 24 * time.Hour, // default: 14 days (visitors keep a 35-day floor for MAU)
+	SampleRate:        0.05,                // default: 5% of ordinary traces; failed/slow always kept
+	SlowThreshold:     500 * time.Millisecond,
+	Release:           "",                  // default: auto-detected 8-char vcs.revision from build info
+	NoVisitorTracking: false,               // default: false (counts unique/new users via non-reversible sketches)
+	NoVisitorCookie:   false,               // default: false (sets stateless 1-bit gf_seen=1 boolean cookie)
+	Heartbeat:         os.Getenv("TELEMETRY_HEARTBEAT_URL"), // optional dead-man switch ping
 }))
 ```
 
@@ -39,8 +42,11 @@ One JSON-lines file per kind per UTC day, named `<kind>-YYYYMMDD.jsonl`:
 |---|---|
 | `logs-YYYYMMDD.jsonl` | log lines, with `trace_id` and `span_id` inside a traced request |
 | `traces-YYYYMMDD.jsonl` | kept traces: every failed or slow one, plus `SampleRate` of the rest |
-| `stats-YYYYMMDD.jsonl` | every request counted by minute and route, kept or not; rates and percentiles come from here, not from the sampled traces |
+| `stats-YYYYMMDD.jsonl` | every request counted by minute and route, kept or not; rates, status classes, deploy markers, and p50/p95/p99 percentiles come from here, not from the sampled traces |
+| `visitors-YYYYMMDD.jsonl` | per-minute HyperLogLog sketches and new/arrival counts for unique & new users; kept for at least 35 days for MAU (bounded by `MaxDiskBytes`). Raw user IDs, IPs, emails, and tokens are never written to disk, spans, or logs |
 | `host-YYYYMMDD.jsonl` | CPU, memory, disk and process readings, once a minute (CPU and memory on Linux only) |
+
+Additional local state files (`0600`): `telemetry.key` (32-byte local HMAC key used strictly in RAM before feeding HyperLogLog / Bloom sketches), `visitors.bloom` (16 KiB non-reversible filter detecting first-time-seen accounts), and `triage.json` (operator issue triage state: open, resolved, muted, with regressed derived automatically when a resolved issue recurs).
 
 Finished days are sealed into `*.jsonl.gz` blocks with an `.idx` beside them. Read them with `zcat` or `gofastr telemetry`; never write to the directory yourself. Old days go by `Retention` and `MaxDiskBytes`.
 
@@ -66,7 +72,9 @@ gofastr telemetry request <trace-id>
   ```
 - **Issues:** failed requests are grouped by route, status and error, with numbers and IDs set aside. The error is the first failed span's, else the first ERROR line logged with the request's context, else the status text. Log `slog.ErrorContext(ctx, "payment failed", "err", err)` before answering 500 so the issue names the cause. A panic keeps its value and call stack.
 - **Heartbeat:** set `Config.Heartbeat` to a monitor's check-in URL (Healthchecks, Cronitor). The app requests it once a minute; the monitor notices when the check-ins stop. An app cannot report its own death.
-- **MCP debug tools:** set `EnableMCP: true` (auto-enabled on loopback under `gofastr dev`) to expose `telemetry_stats`, `telemetry_issues`, `telemetry_requests`, `telemetry_request`, and `telemetry_logs`. Asked what is breaking, call `telemetry_issues` first. The tools are gated behind `framework.MCPRequireRole("admin")` by default (override with `Config.MCPGate`).
+- **Unique & new users (zero stored identity):** Enabled by default (`NoVisitorTracking: true` turns it off). Authenticated principals are observed via `handler.TrackUser` without extra middleware wiring, hashed with a local `0600` HMAC key in RAM, and fed into per-minute HyperLogLog sketches (for Unique, Active Now, and Users Affected) and a 16 KiB non-reversible `visitors.bloom` filter (for New accounts). Service accounts are excluded. Anonymous browsers are detected as New vs Returning with a stateless 1-bit `gf_seen=1` cookie (no unique identifier; disable with `NoVisitorCookie: true`) plus `Sec-Fetch-Site` arrival counts and daily-rotating RAM-only ephemeral hashes. Quiet paths, background polls (`X-Gofastr-Poll`, `/_rows/`, `/_part/`, `/_card/`), and known bots are excluded so open tabs never inflate active users.
+- **Admin UI & Dashboard card:** `telemetryadmin.Pages(tel, "/admin")` mounts Overview (live-minute cockpit + Needs Attention inbox, period deltas, deploy markers, p99 & route time share, machine dials, and alerts/storage health), Requests (4xx/5xx/search filters, clickable latency heatmap, interactive waterfall with span inspector and N+1 SQL warning), Issues (status filter, affected-user counts, detail panel, and Resolve/Mute/Reopen triage), and Logs (volume histogram, `-word` exclusion, JSON inspector, and ±30s context). Add `telemetryadmin.DashboardCard(tel, "/admin")` to `admin.Config.Cards` for a 15s-polled platform-only health summary on the admin dashboard.
+- **MCP debug tools:** set `EnableMCP: true` (auto-enabled on loopback under `gofastr dev`) to expose `telemetry_stats` (including `p99_us`, `s2xx`–`s5xx`, `visitors`, `release`, `storage_bytes`, `sealed_days`, and live-minute data), `telemetry_issues` (including `triage_status` and `users_affected`), `telemetry_requests` (supporting `search` and `status_class`), `telemetry_request`, and `telemetry_logs`. Asked what is breaking, call `telemetry_issues` first. The tools are gated behind `framework.MCPRequireRole("admin")` by default (override with `Config.MCPGate`).
 - **Combining with external OTLP export:** `battery/telemetry` installs its own OTel `TracerProvider` by default. If you also configure an external OTLP `TracerProvider` (e.g., Grafana/Honeycomb/Jaeger), set `ExternalTracerProvider: true` and add `tel.SpanProcessor()` to your provider. Never call `otel.SetTracerProvider` as well.
 
 A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) warns about telemetry on an ephemeral disk (history is lost on redeploy), on more than 1 replica on a `shared` disk (every replica would write the same day files if `Config.Dir` is on it), on more than 1 replica with alerts on (each replica alerts on its own share of traffic), and on a host that scales to zero with a `Heartbeat` (the monitor reports an outage while the app is stopped).

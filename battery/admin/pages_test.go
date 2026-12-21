@@ -192,6 +192,61 @@ func TestCardsDrawAndPoll(t *testing.T) {
 	}
 }
 
+func TestCardAccessRefusesInitialRenderAndPoll(t *testing.T) {
+	built := 0
+	card := Card{
+		Key:    "platform_only",
+		Title:  testPhrase("Platform Health"),
+		Poll:   15 * time.Second,
+		Access: func(ctx context.Context) bool { return adminActorID(ctx) == "boss-1" },
+		Build:  func(*http.Request) (component.Component, error) { built++; return text("secret-health"), nil },
+	}
+	x := setup(t, nil, Config{Cards: []Card{card}}, nil)
+
+	// Refused caller: card is omitted from /admin and Build never runs.
+	if dash := get(x.as(theAdmin), "/admin").Body.String(); strings.Contains(dash, "secret-health") || strings.Contains(dash, "Platform Health") {
+		t.Fatalf("SECURITY: refused caller saw gated card on dashboard")
+	}
+	if rr := get(x.as(theAdmin), "/admin/_card/platform_only"); rr.Code != http.StatusForbidden || strings.Contains(rr.Body.String(), "secret-health") {
+		t.Fatalf("SECURITY: refused caller polled gated card: %d", rr.Code)
+	}
+	if built != 0 {
+		t.Fatalf("SECURITY: gated card Build ran %d times for a refused caller", built)
+	}
+
+	// Admitted caller: card renders on /admin and refreshes on /_card/{key}.
+	boss := roleUser{id: "boss-1", roles: []string{"admin"}}
+	if dash := get(x.as(boss), "/admin").Body.String(); !strings.Contains(dash, "secret-health") {
+		t.Error("admitted caller did not see gated card on dashboard")
+	}
+	if rr := get(x.as(boss), "/admin/_card/platform_only"); rr.Code != http.StatusOK || rr.Body.String() != "secret-health" {
+		t.Errorf("admitted caller poll = %d %q", rr.Code, rr.Body.String())
+	}
+}
+
+func TestPageActionRefusesUnauthorizedCaller(t *testing.T) {
+	ran := 0
+	p := page("/triage", "Triage", says("ok"))
+	p.Access = func(ctx context.Context) bool { return adminActorID(ctx) == "boss-1" }
+	p.Action = func(w http.ResponseWriter, _ *http.Request) {
+		ran++
+		w.WriteHeader(http.StatusNoContent)
+	}
+	x := setup(t, nil, Config{Pages: []Page{p}}, nil)
+	actionPath := PageActionPath("/admin", "/triage")
+
+	if rr := serve(x.as(theAdmin), newPost(actionPath, nil)); rr.Code != http.StatusForbidden {
+		t.Fatalf("SECURITY: refused caller reached Page.Action: %d", rr.Code)
+	}
+	if ran != 0 {
+		t.Fatal("SECURITY: Page.Action ran for a refused caller")
+	}
+	boss := roleUser{id: "boss-1", roles: []string{"admin"}}
+	if rr := serve(x.as(boss), newPost(actionPath, nil)); rr.Code != http.StatusNoContent || ran != 1 {
+		t.Fatalf("admitted caller Page.Action = %d (ran=%d)", rr.Code, ran)
+	}
+}
+
 func TestLinksMustBeSameOrigin(t *testing.T) {
 	for _, href := range []string{"https://evil.example", "//evil.example", "javascript:alert(1)", ""} {
 		if _, _, err := trySetup(t, nil, Config{Links: []Link{{Label: testPhrase("x"), Href: href}}}, nil); err == nil {

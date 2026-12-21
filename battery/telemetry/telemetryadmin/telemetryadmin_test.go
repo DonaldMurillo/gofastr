@@ -59,6 +59,16 @@ func TestPagesRefuseATenantScopedCaller(t *testing.T) {
 			t.Errorf("%s refuses the platform operator", p.Path)
 		}
 	}
+	card := telemetryadmin.DashboardCard(tel, "/admin")
+	if card.Access == nil {
+		t.Fatal("SECURITY: DashboardCard admits every admin, a tenant's included")
+	}
+	if card.Access(tenant.SetTenantID(context.Background(), "t1")) {
+		t.Error("SECURITY: DashboardCard admits a caller scoped to a tenant")
+	}
+	if !card.Access(context.Background()) {
+		t.Error("DashboardCard refuses the platform operator")
+	}
 }
 
 // Requests and Logs name the view for the browser tab.

@@ -261,11 +261,18 @@ func (n *registryCounts) add(p *primitives.Primitive) {
 }
 
 func relPath(root, arg string) string {
+	if !filepath.IsAbs(root) {
+		return filepath.ToSlash(arg)
+	}
+	base, err := primitives.CallerPath(root)
+	if err != nil {
+		base = root
+	}
 	abs, err := primitives.CallerPath(arg)
 	if err != nil {
 		return filepath.ToSlash(arg)
 	}
-	rel, err := filepath.Rel(root, abs)
+	rel, err := filepath.Rel(base, abs)
 	if err != nil || !filepath.IsLocal(rel) {
 		return filepath.ToSlash(arg)
 	}

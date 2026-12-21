@@ -183,3 +183,73 @@ func TestDBJobSpans(t *testing.T) {
 		t.Error("the job span is a child of the worker's boot span, want a root")
 	}
 }
+
+func TestJobSpanLinksToProducer(t *testing.T) {
+	for _, backend := range []string{"MemoryQueue", "DBQueue"} {
+		t.Run(backend, func(t *testing.T) {
+			testJobSpanLinksToProducer(t, backend)
+		})
+	}
+}
+
+func testJobSpanLinksToProducer(t *testing.T, backend string) {
+	t.Helper()
+	rec := recordJobSpans(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	handler := func(context.Context, Job) error { close(done); return nil }
+
+	q, start := openTracingQueue(t, ctx, backend, "linked", handler)
+	t.Cleanup(func() { q.Close() })
+
+	prodCtx, prodSpan := otel.Tracer("test").Start(ctx, "http.producer")
+	wantSC := prodSpan.SpanContext()
+	if err := q.Enqueue(prodCtx, Job{Type: "linked", MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	prodSpan.End()
+
+	start()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("linked job never ran")
+	}
+	q.Close()
+
+	s := endedSpan(rec, "process linked")
+	if s == nil {
+		t.Fatal("no span for linked job")
+	}
+	if s.Parent().IsValid() {
+		t.Error("linked job span must remain a root span, not a child")
+	}
+	if got := spanAttr(s, "gofastr.queue.producer_trace_id"); got != wantSC.TraceID().String() {
+		t.Errorf("gofastr.queue.producer_trace_id = %q, want %q", got, wantSC.TraceID().String())
+	}
+	if !hasSpanLink(s.Links(), wantSC) {
+		t.Errorf("job span links = %+v, want link to producer %s/%s", s.Links(), wantSC.TraceID(), wantSC.SpanID())
+	}
+}
+
+func openTracingQueue(t *testing.T, ctx context.Context, backend, jobType string, handler Handler) (Queue, func()) {
+	t.Helper()
+	if backend == "MemoryQueue" {
+		mem := NewMemoryQueue(1)
+		mem.RegisterHandler(jobType, handler)
+		return mem, mem.Start
+	}
+	_, db := openDBQueue(t, 1)
+	db.RegisterHandler(jobType, handler)
+	return db, func() { db.Start(ctx) }
+}
+
+func hasSpanLink(links []sdktrace.Link, want trace.SpanContext) bool {
+	for _, l := range links {
+		if l.SpanContext.TraceID() == want.TraceID() && l.SpanContext.SpanID() == want.SpanID() {
+			return true
+		}
+	}
+	return false
+}

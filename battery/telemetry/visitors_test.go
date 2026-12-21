@@ -1,0 +1,182 @@
+package telemetry_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/battery/telemetry"
+	"github.com/DonaldMurillo/gofastr/core/handler"
+)
+
+type humanPrincipal struct{ id string }
+
+func (h humanPrincipal) GetID() string { return h.id }
+
+type svcPrincipal struct{ id string }
+
+func (s svcPrincipal) GetID() string          { return s.id }
+func (s svcPrincipal) IsServiceAccount() bool { return true }
+
+func TestVisitorMiddlewareCountsUniqueNewAndAffectedWithoutStoringIDs(t *testing.T) {
+	t.Setenv("GOFASTR_DEV", "")
+	dir := t.TempDir()
+	a := start(t, telemetry.Config{Dir: dir, EnableMCP: true, SampleRate: 1, Release: "rev-deadbeef"})
+
+	// Route that sets an authenticated user downstream (the exact pattern auth middleware uses).
+	a.app.Router().Get("/me/{who}", visitorTestHandler())
+	simulateVisitorTraffic(t, a.app.Router())
+
+	now := time.Now()
+	vis, _, err := a.store.Visitors(now.Add(-time.Hour), now.Add(time.Minute), 5*time.Minute, a.tel.Visitors())
+	if err != nil {
+		t.Fatalf("Store.Visitors: %v", err)
+	}
+	if vis.Unique < 3 {
+		t.Errorf("vis.Unique = %d, want >= 3 (alice, bob, anon)", vis.Unique)
+	}
+	if vis.NewUsers < 3 {
+		t.Errorf("vis.NewUsers = %d, want >= 3", vis.NewUsers)
+	}
+	if vis.Affected < 1 {
+		t.Errorf("vis.Affected = %d, want >= 1 (bob 500)", vis.Affected)
+	}
+	if vis.Arrivals < 1 {
+		t.Errorf("vis.Arrivals = %d, want >= 1 (cross-site nav)", vis.Arrivals)
+	}
+
+	assertVisitorMCPResponses(t, a)
+
+	// Shut down to flush all files, then verify ZERO raw user IDs exist on disk.
+	_ = a.app.Shutdown(context.Background())
+	assertNoSecretsInDir(t, dir, "user-secret-alice-991", "user-secret-bob-882", "svc-token-773")
+}
+
+func visitorTestHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.PathValue("who") {
+		case "alice":
+			_ = handler.SetUser(r.Context(), humanPrincipal{id: "user-secret-alice-991"})
+		case "bob-fail":
+			_ = handler.SetUser(r.Context(), humanPrincipal{id: "user-secret-bob-882"})
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		case "bot-svc":
+			_ = handler.SetUser(r.Context(), svcPrincipal{id: "svc-token-773"})
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+}
+
+func simulateVisitorTraffic(t *testing.T, h http.Handler) {
+	t.Helper()
+	// Alice visits twice: 1 unique, 1 new.
+	for range 2 {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/me/alice", nil))
+	}
+	// Bob hits a 500: +1 unique, +1 new, +1 affected.
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/me/bob-fail", nil))
+	// Service account is excluded from human unique users.
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/me/bot-svc", nil))
+	// Anonymous browser without gf_seen cookie gets a stateless 1-bit gf_seen=1 cookie.
+	assertAnonBrowserGetsSeenCookie(t, h)
+	// Polls and bots must not inflate unique/active users.
+	poll := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
+	poll.Header.Set("X-Gofastr-Poll", "1")
+	h.ServeHTTP(httptest.NewRecorder(), poll)
+
+	bot := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
+	bot.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Googlebot/2.1)")
+	h.ServeHTTP(httptest.NewRecorder(), bot)
+}
+
+func assertAnonBrowserGetsSeenCookie(t *testing.T, h http.Handler) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
+	req.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
+	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "gf_seen" && c.Value == "1" {
+			return
+		}
+	}
+	t.Errorf("anonymous browser navigation did not receive stateless gf_seen=1 cookie; cookies=%v", rec.Result().Cookies())
+}
+
+func assertVisitorMCPResponses(t *testing.T, a appUnderTest) {
+	t.Helper()
+	// Verify MCP telemetry_stats exposes live p99, visitors, release, storage_bytes.
+	stats := call(t, a, admin(), "telemetry_stats", nil)
+	if stats["release"] != "rev-deadbeef" {
+		t.Errorf("telemetry_stats release = %v, want rev-deadbeef", stats["release"])
+	}
+	vmap, _ := stats["visitors"].(map[string]any)
+	if vmap == nil || vmap["unique"].(float64) < 3 || vmap["new"].(float64) < 3 {
+		t.Errorf("telemetry_stats visitors = %v", vmap)
+	}
+	total, _ := stats["total"].(map[string]any)
+	if _, ok := total["p99_us"]; !ok {
+		t.Errorf("telemetry_stats total missing p99_us: %v", total)
+	}
+	// Verify MCP telemetry_issues exposes triage status and users_affected.
+	issues := call(t, a, admin(), "telemetry_issues", nil)
+	list, _ := issues["issues"].([]any)
+	if len(list) == 0 {
+		t.Fatalf("expected at least 1 issue from bob-fail")
+	}
+	first := list[0].(map[string]any)
+	if first["triage_status"] != "open" {
+		t.Errorf("issue triage_status = %v, want open", first["triage_status"])
+	}
+	if _, ok := first["users_affected"]; !ok {
+		t.Errorf("issue missing users_affected: %v", first)
+	}
+	// Verify strict MCP validation on status_class.
+	if _, err := a.app.MCP.CallTool(admin(), "telemetry_requests", map[string]any{"status_class": "9xx"}); err == nil {
+		t.Error("telemetry_requests accepted invalid status_class 9xx")
+	}
+}
+
+func assertNoSecretsInDir(t *testing.T, dir string, secrets ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		text := string(b)
+		for _, secret := range secrets {
+			if strings.Contains(text, secret) {
+				t.Fatalf("PRIVACY VIOLATION: raw identity %q found in %s", secret, e.Name())
+			}
+		}
+	}
+}
+
+func TestNoVisitorCookieSuppressesSeenCookie(t *testing.T) {
+	a := start(t, telemetry.Config{NoVisitorCookie: true})
+	req := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
+	req.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
+	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	rec := httptest.NewRecorder()
+	a.app.Router().ServeHTTP(rec, req)
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "gf_seen" {
+			t.Fatalf("NoVisitorCookie=true still emitted gf_seen cookie")
+		}
+	}
+}

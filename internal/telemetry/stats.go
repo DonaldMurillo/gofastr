@@ -23,11 +23,19 @@ type StatsQuery struct {
 // StatsCount is the requests counted at a point, for a route, or for the
 // whole window.
 type StatsCount struct {
-	N, Failed, Slow int64
-	// P50 and P95 are read from duration buckets, right to within their
-	// bucket; Mean is exact.
-	P50, P95 time.Duration
-	Mean     time.Duration
+	N, Failed, Slow        int64
+	S2xx, S3xx, S4xx, S5xx int64
+	// P50, P95 and P99 are read from duration buckets, right to within their
+	// bucket; Mean and TotalDur are exact.
+	P50, P95, P99 time.Duration
+	Mean          time.Duration
+	TotalDur      time.Duration
+}
+
+// ReleaseMarker notes the first time a distinct release appeared in a stats window.
+type ReleaseMarker struct {
+	Time    time.Time
+	Release string
 }
 
 // StatsPoint is one step of the series.
@@ -54,6 +62,8 @@ type Stats struct {
 	// and JobsTotal all of it; neither is in Total, Points or Routes.
 	Jobs      []RouteStats
 	JobsTotal StatsCount
+	// Releases lists distinct release transitions seen in the window, in time order.
+	Releases []ReleaseMarker
 }
 
 // StatsCeiling is the longest duration a percentile reads as.
@@ -73,15 +83,20 @@ const maxStatsPoints = 2000
 const maxStatsRoutes = 2000
 
 type statSum struct {
-	n, failed, slow int64
-	sum             int64
-	h               [statBuckets]int64
+	n, failed, slow        int64
+	s2xx, s3xx, s4xx, s5xx int64
+	sum                    int64
+	h                      [statBuckets]int64
 }
 
-func (a *statSum) add(n, failed, slow, sum int64, h *[statBuckets]int64) {
+func (a *statSum) add(n, failed, slow, s2, s3, s4, s5, sum int64, h *[statBuckets]int64) {
 	a.n += n
 	a.failed += failed
 	a.slow += slow
+	a.s2xx += s2
+	a.s3xx += s3
+	a.s4xx += s4
+	a.s5xx += s5
 	a.sum += sum
 	for i, v := range h {
 		a.h[i] += v
@@ -89,10 +104,14 @@ func (a *statSum) add(n, failed, slow, sum int64, h *[statBuckets]int64) {
 }
 
 func (a *statSum) count() StatsCount {
-	c := StatsCount{N: a.n, Failed: a.failed, Slow: a.slow}
+	c := StatsCount{
+		N: a.n, Failed: a.failed, Slow: a.slow,
+		S2xx: a.s2xx, S3xx: a.s3xx, S4xx: a.s4xx, S5xx: a.s5xx,
+		TotalDur: micros(a.sum),
+	}
 	if a.n > 0 {
 		c.Mean = micros(a.sum / a.n)
-		c.P50, c.P95 = quantile(&a.h, 50), quantile(&a.h, 95)
+		c.P50, c.P95, c.P99 = quantile(&a.h, 50), quantile(&a.h, 95), quantile(&a.h, 99)
 	}
 	return c
 }
@@ -125,7 +144,7 @@ func quantile(h *[statBuckets]int64, pct int64) time.Duration {
 	return statBounds[len(statBounds)-1]
 }
 
-func parseStat(line []byte) (route string, job bool, n, failed, slow, sum int64, h [statBuckets]int64, ok bool) {
+func parseStat(line []byte) (route string, job bool, n, failed, slow, s2, s3, s4, s5, sum int64, h [statBuckets]int64, rel string, ok bool) {
 	route, ok = stringField(line, `"route":`)
 	if !ok {
 		return
@@ -135,104 +154,194 @@ func parseStat(line []byte) (route string, job bool, n, failed, slow, sum int64,
 	n, ok = intField(rest, `"n":`)
 	failed, _ = intField(rest, `"failed":`)
 	slow, _ = intField(rest, `"slow":`)
+	s2, _ = intField(rest, `"s2":`)
+	s3, _ = intField(rest, `"s3":`)
+	s4, _ = intField(rest, `"s4":`)
+	s5, _ = intField(rest, `"s5":`)
+	rel, _ = stringField(rest, `"rel":`)
 	sum, _ = intField(rest, `"sum_us":`)
 	if !ok || n <= 0 || failed < 0 || slow < 0 || sum < 0 {
-		return route, job, 0, 0, 0, 0, h, false
+		return route, job, 0, 0, 0, 0, 0, 0, 0, 0, h, "", false
 	}
+	s2, s3, s4, s5 = max(s2, 0), max(s3, 0), max(s4, 0), max(s5, 0)
+	h = parseStatBuckets(rest)
+	return route, job, n, failed, slow, s2, s3, s4, s5, sum, h, rel, true
+}
+
+func parseStatBuckets(rest []byte) (h [statBuckets]int64) {
 	i := bytes.Index(rest, []byte(`"h":[`))
 	if i < 0 {
-		return route, job, n, failed, slow, sum, h, true
+		return h
 	}
-	var v int64
-	slot, digits := 0, false
-	for _, c := range rest[i+len(`"h":[`):] {
-		switch {
-		case c >= '0' && c <= '9':
+	b := rest[i+len(`"h":[`):]
+	for slot := 0; len(b) > 0; slot++ {
+		v, digits, sep, tail := nextBucketValue(b)
+		if sep != ',' && sep != ']' {
+			return h
+		}
+		if digits && slot < statBuckets {
+			h[slot] = v
+		}
+		if sep == ']' {
+			return h
+		}
+		b = tail
+	}
+	return h
+}
+
+func nextBucketValue(b []byte) (v int64, digits bool, sep byte, tail []byte) {
+	for i, c := range b {
+		if c >= '0' && c <= '9' {
 			if v < 1<<50 {
 				v = v*10 + int64(c-'0')
 			}
 			digits = true
-		case c == ',' || c == ']':
-			if digits && slot < statBuckets {
-				h[slot] = v
-			}
-			slot++
-			v, digits = 0, false
-			if c == ']' {
-				return route, job, n, failed, slow, sum, h, true
-			}
-		default:
-			return route, job, n, failed, slow, sum, h, true
+			continue
 		}
+		return v, digits, c, b[i+1:]
 	}
-	return route, job, n, failed, slow, sum, h, true
+	return v, digits, 0, nil
 }
 
 // Stats counts the requests of a window from the per-minute lines.
 func (s *Store) Stats(q StatsQuery) (Stats, error) {
-	if q.From.IsZero() || q.To.IsZero() || !q.To.After(q.From) {
-		return Stats{}, errors.New("telemetry: stats need a From before a To")
+	return s.StatsWithLive(q, nil)
+}
+
+// StatsWithLive counts the requests of a window from disk plus any unflushed
+// in-progress minutes held in live.
+func (s *Store) StatsWithLive(q StatsQuery, live *Rollup) (Stats, error) {
+	from, steps, err := validateStatsQuery(q)
+	if err != nil {
+		return Stats{}, err
 	}
-	if q.Step < time.Minute || q.Step%time.Minute != 0 {
-		return Stats{}, errors.New("telemetry: stats step must be whole minutes")
+	acc := &statsAcc{
+		routeFilter: q.Route,
+		from:        from,
+		step:        q.Step,
+		points:      make([]statSum, steps),
+		routes:      map[string]*statSum{},
+		jobs:        map[string]*statSum{},
 	}
-	from := q.From.UTC().Truncate(q.Step)
-	steps := q.To.Sub(from) / q.Step
-	if q.To.Sub(from)%q.Step != 0 {
-		steps++
-	}
-	if steps > maxStatsPoints {
-		return Stats{}, errors.New("telemetry: stats window has too many steps")
-	}
-	points := make([]statSum, steps)
-	routes, jobs := map[string]*statSum{}, map[string]*statSum{}
-	var total, jobsTotal statSum
-	err := s.scan(KindStats, from, q.To, false, false, func(line []byte) bool {
+	err = s.scan(KindStats, from, q.To, false, false, func(line []byte) bool {
 		at, ok := lineTime(line)
 		if !ok || at.Before(from) || !at.Before(q.To) {
 			return true
 		}
-		route, job, n, failed, slow, sum, h, ok := parseStat(line)
-		if !ok || (q.Route != "" && route != q.Route) {
-			return true
+		if route, job, n, failed, slow, s2, s3, s4, s5, sum, h, rel, ok := parseStat(line); ok {
+			acc.fold(at, route, job, n, failed, slow, s2, s3, s4, s5, sum, &h, rel)
 		}
-		into := routes
-		if job {
-			into = jobs
-			jobsTotal.add(n, failed, slow, sum, &h)
-		} else {
-			points[at.Sub(from)/q.Step].add(n, failed, slow, sum, &h)
-			total.add(n, failed, slow, sum, &h)
-		}
-		r := into[route]
-		if r == nil {
-			if len(into) >= maxStatsRoutes {
-				route = OtherRoute
-				r = into[route]
-			}
-			if r == nil {
-				r = &statSum{}
-				into[route] = r
-			}
-		}
-		r.add(n, failed, slow, sum, &h)
 		return true
 	})
 	if err != nil {
 		return Stats{}, err
 	}
-	out := Stats{Total: total.count(), Points: make([]StatsPoint, steps)}
-	for i := range points {
-		out.Points[i] = StatsPoint{Time: from.Add(time.Duration(i) * q.Step), StatsCount: points[i].count()}
+	if live != nil {
+		live.Snapshot(from, q.To, acc.fold)
 	}
-	list := func(m map[string]*statSum) []RouteStats {
-		l := make([]RouteStats, 0, len(m))
-		for _, route := range slices.Sorted(maps.Keys(m)) {
-			l = append(l, RouteStats{Route: route, StatsCount: m[route].count()})
+	return acc.build(), nil
+}
+
+func validateStatsQuery(q StatsQuery) (from time.Time, steps int, err error) {
+	if q.From.IsZero() || q.To.IsZero() || !q.To.After(q.From) {
+		return time.Time{}, 0, errors.New("telemetry: stats need a From before a To")
+	}
+	if q.Step < time.Minute || q.Step%time.Minute != 0 {
+		return time.Time{}, 0, errors.New("telemetry: stats step must be whole minutes")
+	}
+	from = q.From.UTC().Truncate(q.Step)
+	n := q.To.Sub(from) / q.Step
+	if q.To.Sub(from)%q.Step != 0 {
+		n++
+	}
+	if n > maxStatsPoints {
+		return time.Time{}, 0, errors.New("telemetry: stats window has too many steps")
+	}
+	return from, int(n), nil
+}
+
+type statsAcc struct {
+	routeFilter string
+	from        time.Time
+	step        time.Duration
+	points      []statSum
+	routes      map[string]*statSum
+	jobs        map[string]*statSum
+	total       statSum
+	jobsTotal   statSum
+	releases    []ReleaseMarker
+	lastRel     string
+}
+
+func (a *statsAcc) fold(at time.Time, route string, job bool, n, failed, slow, s2, s3, s4, s5, sum int64, h *[statBuckets]int64, rel string) {
+	if a.routeFilter != "" && route != a.routeFilter {
+		return
+	}
+	a.recordRelease(at, rel)
+	into := a.routes
+	if job {
+		into = a.jobs
+		a.jobsTotal.add(n, failed, slow, s2, s3, s4, s5, sum, h)
+	} else {
+		a.addPoint(at, n, failed, slow, s2, s3, s4, s5, sum, h)
+		a.total.add(n, failed, slow, s2, s3, s4, s5, sum, h)
+	}
+	routeSum(into, route).add(n, failed, slow, s2, s3, s4, s5, sum, h)
+}
+
+func (a *statsAcc) recordRelease(at time.Time, rel string) {
+	if rel == "" || rel == a.lastRel {
+		return
+	}
+	if a.lastRel != "" || len(a.releases) == 0 {
+		a.releases = append(a.releases, ReleaseMarker{Time: at, Release: rel})
+	}
+	a.lastRel = rel
+}
+
+func (a *statsAcc) addPoint(at time.Time, n, failed, slow, s2, s3, s4, s5, sum int64, h *[statBuckets]int64) {
+	idx := at.Sub(a.from) / a.step
+	if idx >= 0 && int(idx) < len(a.points) {
+		a.points[idx].add(n, failed, slow, s2, s3, s4, s5, sum, h)
+	}
+}
+
+func routeSum(into map[string]*statSum, route string) *statSum {
+	if r := into[route]; r != nil {
+		return r
+	}
+	if len(into) >= maxStatsRoutes {
+		route = OtherRoute
+		if r := into[route]; r != nil {
+			return r
 		}
-		slices.SortStableFunc(l, func(a, b RouteStats) int { return cmp.Compare(b.N, a.N) })
-		return l
 	}
-	out.Routes, out.Jobs, out.JobsTotal = list(routes), list(jobs), jobsTotal.count()
-	return out, nil
+	r := &statSum{}
+	into[route] = r
+	return r
+}
+
+func (a *statsAcc) build() Stats {
+	out := Stats{
+		Total:     a.total.count(),
+		Points:    make([]StatsPoint, len(a.points)),
+		Routes:    sortedRouteStats(a.routes),
+		Jobs:      sortedRouteStats(a.jobs),
+		JobsTotal: a.jobsTotal.count(),
+		Releases:  a.releases,
+	}
+	for i := range a.points {
+		out.Points[i] = StatsPoint{Time: a.from.Add(time.Duration(i) * a.step), StatsCount: a.points[i].count()}
+	}
+	return out
+}
+
+func sortedRouteStats(m map[string]*statSum) []RouteStats {
+	l := make([]RouteStats, 0, len(m))
+	for _, route := range slices.Sorted(maps.Keys(m)) {
+		l = append(l, RouteStats{Route: route, StatsCount: m[route].count()})
+	}
+	slices.SortStableFunc(l, func(a, b RouteStats) int { return cmp.Compare(b.N, a.N) })
+	return l
 }
