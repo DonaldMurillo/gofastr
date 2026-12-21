@@ -238,6 +238,20 @@ func (b *SeenBloom) TestAndAdd(h1, h2 uint64) (isNew bool) {
 // Bytes returns the raw 16 KiB bitset for persistence.
 func (b *SeenBloom) Bytes() []byte { return b.bits[:] }
 
+// Merge ORs every bit of other into b and reports whether any bit changed.
+func (b *SeenBloom) Merge(other *SeenBloom) (changed bool) {
+	if b == nil || other == nil {
+		return false
+	}
+	for i := range b.bits {
+		if next := b.bits[i] | other.bits[i]; next != b.bits[i] {
+			b.bits[i] = next
+			changed = true
+		}
+	}
+	return changed
+}
+
 // Load replaces the bitset if len(p) matches.
 func (b *SeenBloom) Load(p []byte) bool {
 	if len(p) != len(b.bits) {

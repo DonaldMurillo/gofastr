@@ -675,9 +675,9 @@ func millisText(ctx context.Context, v float64) string {
 func (s *Screens) requestsChartCard(ctx context.Context, sp span, d chartSeriesData, prevPoints []itel.StatsPoint, markers []ui.ChartMarker, first, now time.Time) render.HTML {
 	series := []ui.LineSeries{{Name: i18nui.TelemetrySeriesRequests.Text(ctx), Values: d.reqVals, Color: "primary", Area: true}}
 	var legend render.HTML
-	if len(prevPoints) == len(d.reqVals) && anyPositive(prevPoints) {
-		prevVals := make([]float64, len(prevPoints))
-		for i, pp := range prevPoints {
+	if n := min(len(prevPoints), len(d.reqVals)); n > 0 && anyPositive(prevPoints[:n]) {
+		prevVals := make([]float64, n)
+		for i, pp := range prevPoints[:n] {
 			prevVals[i] = float64(pp.N)
 		}
 		series = append(series, ui.LineSeries{Name: i18nui.TelemetrySeriesPrev.Text(ctx), Values: prevVals, Color: "info", Dashed: true})

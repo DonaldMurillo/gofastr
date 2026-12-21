@@ -52,19 +52,20 @@ type traceVisitor struct {
 // non-reversible keyed hashes, HyperLogLog sketches, and a fixed-size Bloom
 // filter. No user ID, email, IP, or session token is ever written to disk.
 type VisitorTracker struct {
-	root          *os.Root
-	key           [32]byte
-	dayKey        [32]byte
-	dayNum        int64
-	mu            sync.Mutex
-	flushMu       sync.RWMutex
-	seen          SeenBloom
-	dirty         bool
-	minutes       map[int64]*visitorMinute
-	pendingFlush  map[int64]*visitorMinute
-	issues        map[string]*HLL
-	traceVisitors map[traceBindKey]*list.Element
-	traceOrder    *list.List
+	root           *os.Root
+	key            [32]byte
+	dayKey         [32]byte
+	dayNum         int64
+	mu             sync.Mutex
+	flushMu        sync.RWMutex
+	seen           SeenBloom
+	persistedSeen  SeenBloom
+	persistedDirty bool
+	minutes        map[int64]*visitorMinute
+	pendingFlush   map[int64]*visitorMinute
+	issues         map[string]*HLL
+	traceVisitors  map[traceBindKey]*list.Element
+	traceOrder     *list.List
 }
 
 type visitorMinute struct {
@@ -76,6 +77,8 @@ type visitorMinute struct {
 	newAcct  int64
 	newAnon  int64
 	arrivals int64
+	newSeen  [][2]uint64
+	newBloom *SeenBloom
 }
 
 // VisitorSummary is the merged unique-user picture over a time range.
@@ -135,6 +138,7 @@ func NewVisitorTracker(dir string) (*VisitorTracker, error) {
 	_, _ = rand.Read(vt.dayKey[:])
 	if data, err := root.ReadFile(visitorBloomFile); err == nil {
 		vt.seen.Load(data)
+		vt.persistedSeen.Load(data)
 	}
 	return vt, nil
 }
@@ -155,14 +159,15 @@ func (vt *VisitorTracker) loadOrCreateKey() error {
 	return errors.Join(werr, f.Close())
 }
 
-// Close persists the non-reversible Bloom filter and closes the directory root.
+// Close persists the non-reversible Bloom filter for minutes that were
+// successfully written and closes the directory root.
 func (vt *VisitorTracker) Close() error {
 	vt.mu.Lock()
-	dirty := vt.dirty
+	dirty := vt.persistedDirty
 	var snap [16 << 10]byte
 	if dirty {
-		copy(snap[:], vt.seen.Bytes())
-		vt.dirty = false
+		copy(snap[:], vt.persistedSeen.Bytes())
+		vt.persistedDirty = false
 	}
 	vt.mu.Unlock()
 	var perr error
@@ -343,13 +348,33 @@ func (vt *VisitorTracker) observeAccountLocked(m *visitorMinute, ev VisitorEvent
 	m.accounts.Add(ev.Hash1)
 	if vt.seen.TestAndAdd(ev.Hash1, ev.Hash2) {
 		m.newAcct++
-		vt.dirty = true
+		m.recordNewSeen(ev.Hash1, ev.Hash2)
 		isNew = true
 	}
 	if ev.Failed {
 		m.affected.Add(ev.Hash1)
 	}
 	return isNew
+}
+
+const maxMinuteNewSeen = 1024
+
+func (m *visitorMinute) recordNewSeen(h1, h2 uint64) {
+	if m.newBloom != nil {
+		m.newBloom.TestAndAdd(h1, h2)
+		return
+	}
+	if len(m.newSeen) >= maxMinuteNewSeen {
+		b := &SeenBloom{}
+		for _, pair := range m.newSeen {
+			b.TestAndAdd(pair[0], pair[1])
+		}
+		m.newSeen = nil
+		b.TestAndAdd(h1, h2)
+		m.newBloom = b
+		return
+	}
+	m.newSeen = append(m.newSeen, [2]uint64{h1, h2})
 }
 
 func observeAnonymous(m *visitorMinute, ev VisitorEvent) (isNew bool) {
@@ -434,6 +459,19 @@ func mergeVisitorMinute(dst, src *visitorMinute) {
 			dst.issues[id].Merge(h)
 		}
 	}
+	for _, pair := range src.newSeen {
+		dst.recordNewSeen(pair[0], pair[1])
+	}
+	if src.newBloom != nil {
+		if dst.newBloom == nil {
+			dst.newBloom = &SeenBloom{}
+			for _, pair := range dst.newSeen {
+				dst.newBloom.TestAndAdd(pair[0], pair[1])
+			}
+			dst.newSeen = nil
+		}
+		dst.newBloom.Merge(src.newBloom)
+	}
 }
 
 func encodeVisitorMinutes(minutes map[int64]*visitorMinute, midnight int64) []byte {
@@ -465,13 +503,26 @@ func (vt *VisitorTracker) stageFlushLocked(current int64, all bool) {
 	}
 }
 
+func (vt *VisitorTracker) promotePersistedSeenLocked(minutes map[int64]*visitorMinute) {
+	for _, m := range minutes {
+		for _, pair := range m.newSeen {
+			if vt.persistedSeen.TestAndAdd(pair[0], pair[1]) {
+				vt.persistedDirty = true
+			}
+		}
+		if m.newBloom != nil && vt.persistedSeen.Merge(m.newBloom) {
+			vt.persistedDirty = true
+		}
+	}
+}
+
 func (vt *VisitorTracker) persistBloomIfDirty() {
 	vt.mu.Lock()
-	dirty := vt.dirty
+	dirty := vt.persistedDirty
 	var snap [16 << 10]byte
 	if dirty {
-		copy(snap[:], vt.seen.Bytes())
-		vt.dirty = false
+		copy(snap[:], vt.persistedSeen.Bytes())
+		vt.persistedDirty = false
 	}
 	vt.mu.Unlock()
 	if !dirty {
@@ -479,14 +530,40 @@ func (vt *VisitorTracker) persistBloomIfDirty() {
 	}
 	if err := vt.writeBloom(snap[:]); err != nil {
 		vt.mu.Lock()
-		vt.dirty = true
+		vt.persistedDirty = true
 		vt.mu.Unlock()
 	}
 }
 
+// Drop removes unpersisted minutes strictly older than before without marking
+// their accounts as persisted in the on-disk Bloom filter. Used when the disk
+// budget forces dropping stale backlog.
+func (vt *VisitorTracker) Drop(before time.Time) int {
+	if vt == nil {
+		return 0
+	}
+	cutoff := before.UTC().Unix() / 60
+	vt.mu.Lock()
+	defer vt.mu.Unlock()
+	dropped := 0
+	for k := range vt.minutes {
+		if k < cutoff {
+			delete(vt.minutes, k)
+			dropped++
+		}
+	}
+	for k := range vt.pendingFlush {
+		if k < cutoff {
+			delete(vt.pendingFlush, k)
+			dropped++
+		}
+	}
+	return dropped
+}
+
 // Take removes finished minutes before now (or all when all=true) and encodes
 // them as compact JSONL lines for visitors-YYYYMMDD.jsonl, and persists the
-// seen Bloom filter if updated.
+// seen Bloom filter for the taken minutes.
 func (vt *VisitorTracker) Take(now time.Time, all bool) []byte {
 	current := now.UTC().Unix() / 60
 	midnight := now.UTC().Truncate(24*time.Hour).Unix() / 60
@@ -499,6 +576,7 @@ func (vt *VisitorTracker) Take(now time.Time, all bool) []byte {
 			delete(vt.pendingFlush, k)
 		}
 	}
+	vt.promotePersistedSeenLocked(taken)
 	out := encodeVisitorMinutes(taken, midnight)
 	vt.mu.Unlock()
 	vt.persistBloomIfDirty()
@@ -520,7 +598,8 @@ func (vt *VisitorTracker) runlockFlush() {
 // Flush stages finished minutes (or all when all=true) and passes them to
 // write while holding flushMu. If write returns an error, the staged batch
 // remains in pendingFlush for retry and stays visible to concurrent readers
-// until persistence succeeds.
+// until persistence succeeds, and unpersisted accounts are not written to the
+// on-disk Bloom filter.
 func (vt *VisitorTracker) Flush(now time.Time, all bool, write func([]byte) error) error {
 	if vt == nil {
 		return nil
@@ -541,6 +620,7 @@ func (vt *VisitorTracker) Flush(now time.Time, all bool, write func([]byte) erro
 		return err
 	}
 	vt.mu.Lock()
+	vt.promotePersistedSeenLocked(vt.pendingFlush)
 	clear(vt.pendingFlush)
 	vt.mu.Unlock()
 	vt.persistBloomIfDirty()
@@ -683,15 +763,6 @@ func visitorLineTime(line []byte) (time.Time, bool) {
 	return lineTime(line)
 }
 
-func visitorScanTo(to time.Time) time.Time {
-	if to.IsZero() {
-		return to
-	}
-	// Yesterday's final minute(s) flushed after UTC midnight sit at the start of
-	// the next day's file with "time" clamped to 00:00Z and original minute in "orig".
-	return to.Add(time.Hour)
-}
-
 func inVisitorRange(at, fromMin, to time.Time) bool {
 	if !fromMin.IsZero() && at.Before(fromMin) {
 		return false
@@ -737,7 +808,10 @@ func (s *Store) IssuesAffected(from, to time.Time, issueIDs []string, live *Visi
 	}
 	live.rlockFlush()
 	defer live.runlockFlush()
-	err := s.scan(KindVisitors, fromMin, visitorScanTo(to), false, false, func(line []byte) bool {
+	// Scan with an open upper bound because delayed retries across UTC midnight
+	// land in a later day's file with "time" clamped to 00:00Z and the true
+	// event minute preserved in "orig"; inVisitorRange filters exact bounds.
+	err := s.scan(KindVisitors, fromMin, time.Time{}, false, false, func(line []byte) bool {
 		if at, ok := visitorLineTime(line); ok && inVisitorRange(at, fromMin, to) {
 			foldIssueHLLs(line, merged)
 		}
@@ -800,7 +874,9 @@ func (s *Store) Visitors(from, to time.Time, step time.Duration, live *VisitorTr
 	live.rlockFlush()
 	defer live.runlockFlush()
 	a := newVisitorAcc(from, to, step, steps)
-	if err := s.scan(KindVisitors, from, visitorScanTo(to), false, false, a.foldLine); err != nil {
+	// Open upper scan bound so delayed retries written into later UTC day files
+	// (with original minute in "orig") are included before a.foldLine filters to [from, to).
+	if err := s.scan(KindVisitors, from, time.Time{}, false, false, a.foldLine); err != nil {
 		return VisitorSummary{}, nil, err
 	}
 	a.foldLive(live.snapshotMinutes(from, to))
@@ -937,7 +1013,7 @@ func (a *visitorAcc) points() []VisitorPoint {
 func (s *Store) activeNowVisitorsLocked(to time.Time, live *VisitorTracker) int64 {
 	nowAcc, nowAnon := &HLL{}, &HLL{}
 	fiveMin := to.Add(-5 * time.Minute).UTC().Truncate(time.Minute)
-	_ = s.scan(KindVisitors, fiveMin, visitorScanTo(to), false, false, func(line []byte) bool {
+	_ = s.scan(KindVisitors, fiveMin, time.Time{}, false, false, func(line []byte) bool {
 		at, ok := visitorLineTime(line)
 		if !ok || at.Before(fiveMin) || !at.Before(to) {
 			return true

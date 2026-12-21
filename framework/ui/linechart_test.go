@@ -199,13 +199,25 @@ func TestLineChartEdgeGeometryAndBounds(t *testing.T) {
 	if !strings.Contains(narrow, `viewBox="0 0 48 `) {
 		t.Errorf("narrow width with axis did not expand viewBox:\n%s", narrow)
 	}
-	// Near-MaxFloat64 values must keep finite bounds without NaN/Inf.
+	// Near-MaxFloat64 values and ±MaxFloat64 reference must keep finite coordinates without NaN/Inf/∞ or scale collapse.
 	huge := string(LineChart(LineChartConfig{
+		ShowAxis:  true,
+		Reference: &ChartReference{Value: math.MaxFloat64, Label: "max"},
+		Series:    []LineSeries{{Name: "S", Values: []float64{-math.MaxFloat64, math.MaxFloat64}}},
+	}))
+	if strings.Contains(huge, "NaN") || strings.Contains(huge, "Inf") || strings.Contains(huge, "∞") {
+		t.Errorf("huge values emitted non-finite coordinates:\n%s", huge)
+	}
+	nearMax := string(LineChart(LineChartConfig{
 		ShowAxis: true,
 		Series:   []LineSeries{{Name: "S", Values: []float64{1, 1.7e308}}},
 	}))
-	if strings.Contains(huge, "NaN") || strings.Contains(huge, "Inf") {
-		t.Errorf("huge values emitted non-finite coordinates:\n%s", huge)
+	if strings.Contains(nearMax, "NaN") || strings.Contains(nearMax, "Inf") || strings.Contains(nearMax, "∞") {
+		t.Errorf("near-MaxFloat64 values emitted non-finite axis/coordinates:\n%s", nearMax)
+	}
+	// If upper-bound padding overflows to +Inf, both readings collapse to the same baseline Y (116).
+	if strings.Contains(nearMax, ",116 L360,116") {
+		t.Errorf("near-MaxFloat64 series collapsed to baseline:\n%s", nearMax)
 	}
 	// Negative ticks must be measured for axis gutter width.
 	neg := string(LineChart(LineChartConfig{
