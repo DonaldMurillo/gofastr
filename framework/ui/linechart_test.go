@@ -215,9 +215,20 @@ func TestLineChartEdgeGeometryAndBounds(t *testing.T) {
 	if strings.Contains(nearMax, "NaN") || strings.Contains(nearMax, "Inf") || strings.Contains(nearMax, "∞") {
 		t.Errorf("near-MaxFloat64 values emitted non-finite axis/coordinates:\n%s", nearMax)
 	}
-	// If upper-bound padding overflows to +Inf, both readings collapse to the same baseline Y (116).
-	if strings.Contains(nearMax, ",116 L360,116") {
-		t.Errorf("near-MaxFloat64 series collapsed to baseline:\n%s", nearMax)
+	// Extract the two plotted readings' Y coordinates and verify they do not collapse to one baseline.
+	start := strings.Index(nearMax, `d="M`)
+	if start < 0 {
+		t.Fatalf("near-MaxFloat64 missing path:\n%s", nearMax)
+	}
+	end := strings.IndexByte(nearMax[start+3:], '"')
+	pts := strings.Fields(nearMax[start+3 : start+3+end])
+	if len(pts) != 2 {
+		t.Fatalf("near-MaxFloat64 path points = %v, want 2", pts)
+	}
+	_, y0, ok0 := strings.Cut(pts[0], ",")
+	_, y1, ok1 := strings.Cut(pts[1], ",")
+	if !ok0 || !ok1 || y0 == y1 {
+		t.Errorf("near-MaxFloat64 series collapsed to baseline (%s vs %s):\n%s", y0, y1, nearMax)
 	}
 	// Negative ticks must be measured for axis gutter width.
 	neg := string(LineChart(LineChartConfig{

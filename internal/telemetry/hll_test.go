@@ -564,7 +564,7 @@ func TestVisitorDelayedMidnightRetry(t *testing.T) {
 	if err := vt.Flush(t0.Add(2*time.Minute), false, func([]byte) error { return boom }); !errors.Is(err, boom) {
 		t.Fatalf("expected failed flush, got %v", err)
 	}
-	now = time.Date(2026, 6, 21, 3, 0, 0, 0, time.UTC)
+	now = time.Date(2026, 6, 22, 3, 0, 0, 0, time.UTC)
 	if err := w.FlushVisitors(vt, false); err != nil {
 		t.Fatalf("delayed FlushVisitors: %v", err)
 	}

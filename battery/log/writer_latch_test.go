@@ -80,6 +80,19 @@ func TestAccessWriterEmptyReadFromDoesNotLatch200(t *testing.T) {
 	}
 }
 
+func TestAccessWriterReadFromPreservesHTMLContentTypeSniffing(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rw := &countingResponseWriter{ResponseWriter: rec, status: http.StatusOK}
+	type plainReader struct{ io.Reader }
+	html := "<!doctype html><html><body>hello</body></html>"
+	if n, err := io.Copy(rw, plainReader{strings.NewReader(html)}); err != nil || n != int64(len(html)) {
+		t.Fatalf("ReadFrom HTML = (%d, %v), want (%d, nil)", n, err, len(html))
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Fatalf("Content-Type = %q, want text/html; charset=utf-8", ct)
+	}
+}
+
 // TestRecoveryAfterStartCutsConnection: the log battery's recover wrote
 // its 500 unconditionally, so a panic after the handler had sent a 200
 // and part of the body appended the error document to that body. It now
