@@ -3,6 +3,7 @@ package doctorcmd
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,10 +108,16 @@ func usageFail(jsonMode bool, format string, args ...any) {
 }
 
 func parseArgs(args []string) (options, error) {
-	opts := options{root: "."}
-	sawRoot := false
+	opts := options{}
+	bools := map[string]*bool{
+		"--help": &opts.help, "-h": &opts.help, "--json": &opts.json, "--all": &opts.all, "--strict": &opts.strict,
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if on, ok := bools[arg]; ok {
+			*on = true
+			continue
+		}
 		if arg == "--topic" {
 			if i+1 >= len(args) || cli.IsFlagToken(args[i+1]) {
 				return opts, cli.NeedsValue("--topic")
@@ -118,36 +125,41 @@ func parseArgs(args []string) (options, error) {
 			i++
 			arg = "--topic=" + args[i]
 		}
-		value, isTopic := strings.CutPrefix(arg, "--topic=")
-		switch {
-		case arg == "--help" || arg == "-h":
-			opts.help = true
-		case arg == "--json":
-			opts.json = true
-		case arg == "--all":
-			opts.all = true
-		case arg == "--strict":
-			opts.strict = true
-		case isTopic:
-			for name := range strings.SplitSeq(value, ",") {
-				if !slices.Contains(topicIDs(), name) {
-					return opts, fmt.Errorf("unknown topic %q: the topics are %s", name, strings.Join(topicIDs(), ", "))
-				}
-				opts.topics = append(opts.topics, name)
-			}
-		case cli.IsFlagToken(arg):
-			return opts, fmt.Errorf("unknown flag %s: run `gofastr doctor --help`", arg)
-		case sawRoot:
-			return opts, fmt.Errorf("gofastr doctor reads one directory, got %q as well as %q", arg, opts.root)
-		default:
-			info, err := os.Stat(arg)
-			if err != nil || !info.IsDir() {
-				return opts, fmt.Errorf("%q is not a directory", arg)
-			}
-			opts.root, sawRoot = arg, true
+		if err := opts.take(arg); err != nil {
+			return opts, err
 		}
 	}
+	if opts.root == "" {
+		opts.root = "."
+	}
 	return opts, nil
+}
+
+func (o *options) take(arg string) error {
+	if names, ok := strings.CutPrefix(arg, "--topic="); ok {
+		return o.takeTopics(strings.Split(names, ","))
+	}
+	if cli.IsFlagToken(arg) {
+		return fmt.Errorf("unknown flag %s: run `gofastr doctor --help`", arg)
+	}
+	if o.root != "" {
+		return fmt.Errorf("gofastr doctor reads one directory, got %q as well as %q", arg, o.root)
+	}
+	if info, err := os.Stat(arg); err != nil || !info.IsDir() {
+		return fmt.Errorf("%q is not a directory", arg)
+	}
+	o.root = arg
+	return nil
+}
+
+func (o *options) takeTopics(names []string) error {
+	for _, name := range names {
+		if !slices.Contains(topicIDs(), name) {
+			return fmt.Errorf("unknown topic %q: the topics are %s", name, strings.Join(topicIDs(), ", "))
+		}
+	}
+	o.topics = append(o.topics, names...)
+	return nil
 }
 
 func topicIDs() []string {
@@ -183,16 +195,23 @@ func examine(root string, only []string) (*report, error) {
 	if version, _, err := project.GoModGofastrVersion(root); err == nil {
 		r.Framework = version
 	}
-	unread := pass.Unparsed()
-	files := make([]string, 0, len(unread))
-	for file := range unread {
-		files = append(files, file)
-	}
-	slices.Sort(files)
-	for _, file := range files {
-		r.Errors = append(r.Errors, fmt.Sprintf("%s: %s", file, unread[file]))
-	}
+	r.Errors = append(r.Errors, unreadFiles(pass)...)
+	r.ask(found, only)
+	return r, nil
+}
 
+func unreadFiles(pass *contracts.Pass) []string {
+	unread := pass.Unparsed()
+	var out []string
+	for _, file := range slices.Sorted(maps.Keys(unread)) {
+		out = append(out, fmt.Sprintf("%s: %s", file, unread[file]))
+	}
+	return out
+}
+
+// ask fills the questions, the answers and the count of other findings from
+// what verify found, for the topics in only or, when it is empty, all of them.
+func (r *report) ask(found *contracts.Report, only []string) {
 	slices.SortStableFunc(found.Waivers, func(a, b contracts.Waiver) int {
 		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line))
 	})
@@ -200,28 +219,26 @@ func examine(root string, only []string) (*report, error) {
 	for _, d := range found.Diagnostics {
 		byRule[d.RuleID] = append(byRule[d.RuleID], place{File: d.File, Line: d.Line, Severity: d.Severity, Message: d.Message, Evidence: d.Evidence})
 	}
-	known := map[string]bool{}
+	r.Other = len(found.Diagnostics)
 	for _, t := range topics {
+		wanted := len(only) == 0 || slices.Contains(only, t.id)
 		for _, q := range t.questions {
-			known[q.rule] = true
-			if len(only) > 0 && !slices.Contains(only, t.id) {
-				continue
-			}
-			for _, w := range found.Waivers {
-				if w.Rule == q.rule {
-					r.Answered = append(r.Answered, answered{Topic: t.id, Ask: q.ask, Waiver: w})
-				}
-			}
-			if places := byRule[q.rule]; len(places) > 0 {
-				r.Open += len(places)
-				r.Questions = append(r.Questions, asked{Topic: t.id, Rule: q.rule, Ask: q.ask, Instead: q.instead, Places: places})
+			r.Other -= len(byRule[q.rule])
+			if wanted {
+				r.askOne(t.id, q, byRule[q.rule], found.Waivers)
 			}
 		}
 	}
-	for rule, places := range byRule {
-		if !known[rule] {
-			r.Other += len(places)
+}
+
+func (r *report) askOne(topic string, q question, places []place, waivers []contracts.Waiver) {
+	for _, w := range waivers {
+		if w.Rule == q.rule {
+			r.Answered = append(r.Answered, answered{Topic: topic, Ask: q.ask, Waiver: w})
 		}
 	}
-	return r, nil
+	if len(places) > 0 {
+		r.Open += len(places)
+		r.Questions = append(r.Questions, asked{Topic: topic, Rule: q.rule, Ask: q.ask, Instead: q.instead, Places: places})
+	}
 }
