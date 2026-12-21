@@ -155,39 +155,24 @@ func metaContent(tag string) string {
 }
 
 // ogTitleFallback returns an og:title naming the page, the same text as its
-// <title>, when the host uses Open Graph and neither the page nor the host's
-// WithHeadHTML sets og:title; the site-wide OG title then stays out. An
-// untitled page, or a head with no og: tag, gets none.
-func (ds *UIHost) ogTitleFallback(ctx context.Context, pagePath string, comp component.Component, pageHead, hostHead string) string {
-	if ds.App == nil || pagePath == "" || routeMetaOff(ctx) || socialKeys(pageHead)["og:title"] || socialKeys(hostHead)["og:title"] {
+// <title>, when the head carries any og: tag and the page sets no og:title;
+// the site-wide one then stays out. A page titled only by the app's name
+// is untitled and leaves the site-wide og:title in place, if there is one.
+func (ds *UIHost) ogTitleFallback(ctx context.Context, pageHead string, site []string) string {
+	title, _ := ctx.Value(pageTitleKey{}).(string)
+	keys, siteKeys := socialKeys(pageHead), socialKeys(strings.Join(site, "\n"))
+	if title == "" || keys["og:title"] || title == ds.appTitle() && siteKeys["og:title"] ||
+		!hasOGKey(keys) && !hasOGKey(siteKeys) {
 		return ""
 	}
-	if !hasOGKey(socialKeys(pageHead + "\n" + hostHead + "\n" + strings.Join(ds.socialTags, "\n"))) {
-		return ""
-	}
-	title := ds.pageTitle(ctx, pagePath, comp)
-	if title == "" {
-		return ""
-	}
-	return fmt.Sprintf(`<meta property="og:title" content="%s">`, stdhtml.EscapeString(suffixTitle(title, textsafe.StripInvisible(ds.App.Name))))
+	return fmt.Sprintf(`<meta property="og:title" content="%s">`, stdhtml.EscapeString(title))
 }
 
-// pageTitle is the page's own title without the app-name suffix: its
-// component's ScreenTitle, else the registered screen title unless the
-// request rendered an alternative.
-func (ds *UIHost) pageTitle(ctx context.Context, pagePath string, comp component.Component) string {
-	if t, ok := comp.(app.ScreenTitler); ok {
-		if title := textsafe.StripInvisible(app.SafeScreenTitle(ctx, t)); title != "" {
-			return title
-		}
+func (ds *UIHost) appTitle() string {
+	if ds.App == nil || ds.App.Name == "" {
+		return "GoFastr"
 	}
-	if alt, _ := ctx.Value(renderAltKey{}).(bool); alt {
-		return ""
-	}
-	if scr, _, ok := ds.App.Router.Resolve(pagePath); ok {
-		return textsafe.StripInvisible(scr.Title)
-	}
-	return ""
+	return textsafe.StripInvisible(ds.App.Name)
 }
 
 func hasOGKey(keys map[string]bool) bool {
@@ -202,15 +187,11 @@ func hasOGKey(keys map[string]bool) bool {
 // ogDescriptionFallback returns an og:description copying the page's meta
 // description when the head carries og: tags but no og:description: link
 // unfurlers such as Discord read only og:description once a page has og:
-// tags. hostHead is the WithHeadHTML markup the full page adds, so its og:
-// tags count too. A head with no og: tag, or no description, gets none.
-func ogDescriptionFallback(parts []string, hostHead string) string {
+// tags. A head with no og: tag, or no description, gets none.
+func ogDescriptionFallback(parts []string) string {
 	head := strings.Join(parts, "\n")
-	keys := socialKeys(head + "\n" + hostHead)
-	if keys["og:description"] {
-		return ""
-	}
-	if !hasOGKey(keys) {
+	keys := socialKeys(head)
+	if keys["og:description"] || !hasOGKey(keys) {
 		return ""
 	}
 	_, tag := scanDescriptions(head, 0)
@@ -222,79 +203,78 @@ func ogDescriptionFallback(parts []string, hostHead string) string {
 }
 
 func resolveScreenSEOFor(ctx context.Context, screen *app.Screen, comp component.Component) SEO {
-	src := component.Component(screen.Component)
-	if comp != nil {
-		src = comp
-	}
-	var bundle SEO
+	src := screenSource(screen, comp)
+	var out SEO
 	if b, ok := src.(ScreenSEO); ok {
-		bundle = b.ScreenSEO(ctx)
-	}
-
-	desc := bundle.Description
-	if desc == "" {
-		if d, ok := src.(app.ScreenDescriber); ok {
-			desc = d.ScreenDescription(ctx)
-		}
+		out = b.ScreenSEO(ctx)
 	}
 	owns := screenOwns(ctx, screen, comp)
-	if desc == "" && owns {
-		desc = screen.Description
+	if d, ok := src.(app.ScreenDescriber); ok && out.Description == "" {
+		out.Description = d.ScreenDescription(ctx)
 	}
-	robots := bundle.Robots
-	if robots == "" {
-		if r, ok := src.(ScreenRobots); ok {
-			robots = r.ScreenRobots()
+	if out.Description == "" && owns {
+		out.Description = screen.Description
+	}
+	fillScreenSEO(ctx, src, &out)
+	if meta, ok := articleMetaOf(ctx, src, screen.Article && owns, out.Description); ok {
+		out.Schema = ensureArticleSchema(out.Schema, meta)
+		out.OG = mergeArticleOG(out.OG, meta, ownHeadKeys(src))
+	}
+	return out
+}
+
+// screenSource is the component that rendered: comp, else the registered one.
+func screenSource(screen *app.Screen, comp component.Component) component.Component {
+	if comp != nil {
+		return comp
+	}
+	return screen.Component
+}
+
+// fillScreenSEO fills the fields the bundle left empty from the screen's
+// per-concern interfaces.
+func fillScreenSEO(ctx context.Context, src component.Component, out *SEO) {
+	if r, ok := src.(ScreenRobots); ok && out.Robots == "" {
+		out.Robots = r.ScreenRobots()
+	}
+	if c, ok := src.(ScreenCanonical); ok && out.Canonical == "" {
+		out.Canonical = c.ScreenCanonical()
+	}
+	if h, ok := src.(ScreenHreflangs); ok && len(out.Hreflangs) == 0 {
+		out.Hreflangs = h.ScreenHreflangs()
+	}
+	if s, ok := src.(ScreenSchema); ok && len(out.Schema) == 0 {
+		out.Schema = s.ScreenSchema(ctx)
+	}
+}
+
+// articleMetaOf is the article metadata of a screen registered as one
+// (registered) or implementing app.ScreenArticle; its headline and
+// description default to the screen's.
+func articleMetaOf(ctx context.Context, src component.Component, registered bool, desc string) (meta app.ArticleMeta, ok bool) {
+	if !registered {
+		sa, isArticle := src.(app.ScreenArticle)
+		if !isArticle {
+			return meta, false
 		}
+		meta = sa.ScreenArticle()
 	}
-	canonical := bundle.Canonical
-	if canonical == "" {
-		if c, ok := src.(ScreenCanonical); ok {
-			canonical = c.ScreenCanonical()
-		}
+	if t, titled := src.(app.ScreenTitler); titled && meta.Headline == "" {
+		meta.Headline = app.SafeScreenTitle(ctx, t)
 	}
-	hreflangs := bundle.Hreflangs
-	if len(hreflangs) == 0 {
-		if h, ok := src.(ScreenHreflangs); ok {
-			hreflangs = h.ScreenHreflangs()
-		}
+	if meta.Description == "" {
+		meta.Description = desc
 	}
-	schema := bundle.Schema
-	if len(schema) == 0 {
-		if s, ok := src.(ScreenSchema); ok {
-			schema = s.ScreenSchema(ctx)
-		}
+	return meta, true
+}
+
+// ownHeadKeys reads the og: and twitter: keys a screen's HeadHTML sets.
+func ownHeadKeys(src component.Component) map[string]bool {
+	h, ok := src.(SEOScreen)
+	if !ok {
+		return nil
 	}
-	og := bundle.OG
-	article := screen.Article && owns
-	var meta app.ArticleMeta
-	if !article {
-		if sa, ok := src.(app.ScreenArticle); ok {
-			article = true
-			meta = sa.ScreenArticle()
-		}
-	}
-	if article {
-		if meta.Headline == "" {
-			if t, ok := src.(app.ScreenTitler); ok {
-				meta.Headline = app.SafeScreenTitle(ctx, t)
-			}
-		}
-		if meta.Description == "" {
-			meta.Description = desc
-		}
-		schema = ensureArticleSchema(schema, meta)
-		og = mergeArticleOG(og, meta)
-	}
-	return SEO{
-		Description: desc,
-		Canonical:   canonical,
-		Hreflangs:   hreflangs,
-		Robots:      robots,
-		OG:          og,
-		Twitter:     bundle.Twitter,
-		Schema:      schema,
-	}
+	return socialKeys(stripInlineScripts(h.HeadHTML()))
 }
 
 func ogTags(og OG) []string {
@@ -322,8 +302,45 @@ func ogTags(og OG) []string {
 	return out
 }
 
+// hostHead is WithHeadHTML's markup, scrubbed, without the description and
+// social tags: those are site defaults a page may replace, so they go with
+// the page's own head. social holds the og: and twitter: tags, in order.
+func (ds *UIHost) hostHead() (rest string, social []string) {
+	rest, _ = scanDescriptions(stripInlineScripts(ds.headHTML), 0)
+	return splitSocialTags(rest)
+}
+
+// splitSocialTags takes the og: and twitter: tags out of head. Of a
+// repeated tag that holds one value only the first is kept.
+func splitSocialTags(head string) (rest string, social []string) {
+	if len(socialKeys(head)) == 0 {
+		return head, nil
+	}
+	seen := map[string]bool{}
+	var b strings.Builder
+	z := xhtml.NewTokenizer(strings.NewReader(head))
+	for {
+		tt := z.Next()
+		raw := string(z.Raw())
+		if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken {
+			if keys := socialKeys(raw); len(keys) > 0 {
+				if !markRepeat(seen, keys) {
+					social = append(social, raw)
+				}
+				continue
+			}
+		}
+		b.WriteString(raw)
+		if tt == xhtml.ErrorToken {
+			return strings.TrimSpace(b.String()), social
+		}
+	}
+}
+
 // siteTagsNotOverridden drops each site-wide og: or twitter: tag whose
 // property the page's own head already sets, so a crawler sees one value.
+// A page's og:image (or og:video, og:audio) also drops the site's
+// og:image:width and the like, which describe the file it replaced.
 func siteTagsNotOverridden(tags []string, screenHead string) []string {
 	set := socialKeys(screenHead)
 	if len(set) == 0 {
@@ -364,6 +381,28 @@ func socialKeys(head string) map[string]bool {
 	}
 }
 
+// markRepeat adds keys to seen and reports whether one that holds a single
+// value was there already.
+func markRepeat(seen, keys map[string]bool) bool {
+	repeat := false
+	for k := range keys {
+		repeat = repeat || seen[k] && !repeatableOG(k)
+		seen[k] = true
+	}
+	return repeat
+}
+
+// repeatableOG reports whether k is an Open Graph array: a page may list
+// several images, videos, audio files and alternate locales.
+func repeatableOG(k string) bool {
+	for _, p := range []string{"og:image", "og:video", "og:audio", "og:locale:alternate"} {
+		if k == p || strings.HasPrefix(k, p+":") {
+			return true
+		}
+	}
+	return false
+}
+
 func isSocialKey(k string) bool {
 	return strings.HasPrefix(k, "og:") || strings.HasPrefix(k, "twitter:")
 }
@@ -372,6 +411,14 @@ func setsAny(set, keys map[string]bool) bool {
 	for k := range keys {
 		if set[k] {
 			return true
+		}
+		if parts := strings.SplitN(k, ":", 3); len(parts) == 3 {
+			switch parts[1] {
+			case "image", "video", "audio":
+				if set[parts[0]+":"+parts[1]] {
+					return true
+				}
+			}
 		}
 	}
 	return false

@@ -467,7 +467,7 @@ func (ds *UIHost) RenderStaticPageResult(ctx context.Context, path string) (stri
 	if status := pageStatus(res, recorded()); status != 0 && status != http.StatusOK {
 		return "", nil, &StatusPageError{Path: path, Status: status}
 	}
-	page := ds.injectChromeModeFor(withRenderAlt(ctx, res), string(res.HTML), path, "", "", false, res.Component)
+	page := ds.injectChromeModeFor(ds.withOutcome(ctx, res), string(res.HTML), path, "", "", false, res.Component)
 	page = injectDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), page)
 	return injectHeadData(ctx, page), res.FillFailures, nil
 }
