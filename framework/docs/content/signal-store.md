@@ -41,7 +41,7 @@ The host emits seeds in an inert `<script type="application/json" id="gofastr-si
 
 ## Using slices with components & attributes
 
-`ui.Counter`, `ui.Tabs`, and `ui.SignalToggle` accept a `Slice` field alongside `Ctx` so SSR renders the seeded value:
+`ui.Counter`, `ui.Tabs`, `ui.SignalToggle` and `ui.StatusPill` accept a `Slice` field alongside `Ctx` so SSR renders the seeded value:
 
 <!-- gofastr:compile
 import "context"
@@ -54,6 +54,28 @@ var cartCount = store.New("cart").Int("count", 0)
 
 cartCount.Seed(ctx, 7) // in the screen's Load(ctx)
 ui.Counter(ui.CounterConfig{Slice: cartCount, Ctx: ctx}) // renders 7
+```
+
+`ui.StatusPill` takes a `*store.Slice[string]`, computed or not, and makes `Label` optional. It binds a label span inside the pill, so the dot stays when the text changes. Seed a computed slice with the reducer's output for the same inputs, or the label changes on hydration. `ExtraAttrs` still drops `data-cui-*`, so bind through `Slice`, not by copying the pill's classes onto `slice.Bind`:
+
+<!-- gofastr:compile
+import "context"
+import "github.com/DonaldMurillo/gofastr/framework/ui"
+import "github.com/DonaldMurillo/gofastr/core-ui/html"
+import "github.com/DonaldMurillo/gofastr/core-ui/store"
+var ctx context.Context
+var dash = store.New("dash")
+-->
+```go
+var status = store.Computed[string](dash, "status", "dash.status", "dash.incidentsOpen")
+
+status.Seed(ctx, "All systems operational") // the reducer's label for the SSR counts
+ui.StatusPill(ui.StatusPillConfig{
+	Slice:      status,
+	Ctx:        ctx,
+	Tone:       ui.StatusPillAccent,
+	ExtraAttrs: html.Attrs{"aria-live": "polite", "aria-atomic": "true"},
+})
 ```
 
 Read the resolved per-request value in custom components with `slice.Value(ctx)` (not `Default()`).
