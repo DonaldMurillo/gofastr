@@ -1190,7 +1190,9 @@ func (s *Screens) Issues(ctx context.Context) render.HTML {
 	}
 	issues = filterIssues(issues, s.tel.Triage(), stateFilter, search, now)
 	if len(issues) > issuesShown {
-		leftOut += len(issues) - issuesShown
+		for _, is := range issues[issuesShown:] {
+			leftOut += is.Count
+		}
 		issues = issues[:issuesShown]
 	}
 	wkey := windowParam(win.key)
@@ -1264,10 +1266,22 @@ func (s *Screens) issuesFilterToolbar(ctx context.Context, stateFilter, search, 
 	})
 }
 
+func issueIDs(issues []itel.Issue) []string {
+	ids := make([]string, len(issues))
+	for i, is := range issues {
+		ids[i] = is.ID
+	}
+	return ids
+}
+
 func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, issues []itel.Issue, selID, stateFilter, search, wkey string, from, now time.Time) render.HTML {
 	activeID := selID
 	if activeID == "" {
 		activeID = issues[0].ID
+	}
+	affected, err := store.IssuesAffected(from, now, issueIDs(issues), s.tel.Visitors())
+	if err != nil {
+		slog.WarnContext(ctx, "telemetry: read affected users for issues", "err", err)
 	}
 	var selected *itel.Issue
 	rowCards := make([]render.HTML, len(issues))
@@ -1276,13 +1290,13 @@ func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, issue
 			cp := is
 			selected = &cp
 		}
-		rowCards[i] = s.issueRowCard(ctx, store, is, is.ID == activeID, stateFilter, search, wkey, from, now)
+		rowCards[i] = s.issueRowCard(ctx, is, affected[is.ID], is.ID == activeID, stateFilter, search, wkey, now)
 	}
 	var detail render.HTML
 	if selected != nil {
-		detail = s.issueDetailCard(ctx, store, *selected, from, now, stateFilter, search, wkey)
+		detail = s.issueDetailCard(ctx, store, *selected, affected[selected.ID], now, stateFilter, search, wkey)
 	} else {
-		detail = ui.ListDetailPlaceholder(s.issueDetailCard(ctx, store, issues[0], from, now, stateFilter, search, wkey))
+		detail = ui.ListDetailPlaceholder(s.issueDetailCard(ctx, store, issues[0], affected[issues[0].ID], now, stateFilter, search, wkey))
 	}
 	return ui.ListDetail(ui.ListDetailConfig{
 		Ctx: ctx, List: ui.Stack(ui.StackConfig{Gap: ui.GapXS}, rowCards...),
@@ -1293,7 +1307,7 @@ func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, issue
 	})
 }
 
-func (s *Screens) issueRowCard(ctx context.Context, store *itel.Store, is itel.Issue, active bool, stateFilter, search, wkey string, from, now time.Time) render.HTML {
+func (s *Screens) issueRowCard(ctx context.Context, is itel.Issue, aff int64, active bool, stateFilter, search, wkey string, now time.Time) render.HTML {
 	what := is.Err
 	if what == "" {
 		what = i18nui.TelemetryIssueNoError.Text(ctx)
@@ -1302,7 +1316,7 @@ func (s *Screens) issueRowCard(ctx context.Context, store *itel.Store, is itel.I
 	if st := s.tel.Triage().EffectiveStatus(is.ID, is.Last, now); st != itel.IssueOpen {
 		badges = append(badges, issueStatusBadge(ctx, st))
 	}
-	if aff := store.IssueAffected(from, now, is.ID, s.tel.Visitors()); aff > 0 {
+	if aff > 0 {
 		badges = append(badges, ui.StatusBadge(ui.StatusBadgeConfig{
 			Label: i18nui.TelemetryUsersAffected.Text(ctx, map[string]any{"n": i18n.Number(ctx, aff)}), Variant: ui.StatusDanger,
 		}))
@@ -1462,7 +1476,7 @@ func issueSampleTraceBlocks(ctx context.Context, store *itel.Store, is itel.Issu
 	return out
 }
 
-func (s *Screens) issueDetailCard(ctx context.Context, store *itel.Store, is itel.Issue, from, now time.Time, stateFilter, search, wkey string) render.HTML {
+func (s *Screens) issueDetailCard(ctx context.Context, store *itel.Store, is itel.Issue, aff int64, now time.Time, stateFilter, search, wkey string) render.HTML {
 	what := is.Err
 	if what == "" {
 		what = i18nui.TelemetryIssueNoError.Text(ctx)
@@ -1473,7 +1487,7 @@ func (s *Screens) issueDetailCard(ctx context.Context, store *itel.Store, is ite
 		{Label: i18nui.TelemetryColLastSeen.Text(ctx), Value: ui.Ago(ctx, now, is.Last)},
 		{Label: i18nui.TelemetryColFirstSeen.Text(ctx), Value: ui.Ago(ctx, now, is.First)},
 	}
-	if aff := store.IssueAffected(from, now, is.ID, s.tel.Visitors()); aff > 0 {
+	if aff > 0 {
 		items = append([]ui.MetricBandItem{{Label: i18nui.TelemetryColUsers.Text(ctx), Value: i18n.Number(ctx, aff)}}, items...)
 	}
 	summary := ui.RecordSummary(ui.RecordSummaryConfig{

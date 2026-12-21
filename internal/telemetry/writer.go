@@ -177,7 +177,7 @@ func (w *Writer) FlushStats(r *Rollup, all bool) error {
 			return ErrDiskFull
 		}
 	}
-	return w.WriteStats(r.Take(w.now(), all))
+	return r.Flush(w.now(), all, w.WriteStats)
 }
 
 // FlushVisitors writes finished visitor minutes (or all when all=true) to
@@ -199,12 +199,10 @@ func (w *Writer) FlushVisitors(vt *VisitorTracker, all bool) error {
 			return ErrDiskFull
 		}
 	}
-	lines := vt.Take(w.now(), all)
-	if len(lines) == 0 {
-		return nil
-	}
-	_, err := w.write(&w.visitors, lines)
-	return err
+	return vt.Flush(w.now(), all, func(lines []byte) error {
+		_, err := w.write(&w.visitors, lines)
+		return err
+	})
 }
 
 func (w *Writer) write(d *dayFileWriter, line []byte) (int, error) {

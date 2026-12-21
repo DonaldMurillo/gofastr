@@ -282,9 +282,13 @@ func (s *Screens) overviewInbox(ctx context.Context, store *itel.Store, from, no
 		{Key: "seen", Header: i18nui.TelemetryColLastSeen.Text(ctx), Align: "end", Fit: true, Phone: ui.PhoneSubtitle},
 		{Key: "trace", Header: i18nui.TelemetryColRequest.Text(ctx), Align: "end", Fit: true},
 	}
+	affected, err := store.IssuesAffected(from, now, issueIDs(open), s.tel.Visitors())
+	if err != nil {
+		slog.WarnContext(ctx, "telemetry: read affected users for overview", "err", err)
+	}
 	rows := make([]ui.Row, len(open))
 	for i, is := range open {
-		rows[i] = s.inboxRow(ctx, store, is, from, now, wkey)
+		rows[i] = s.inboxRow(ctx, is, affected[is.ID], now, wkey)
 	}
 	table := ui.DataTableRows(ui.DataTableConfig{
 		Ctx:           ctx,
@@ -320,7 +324,7 @@ func (s *Screens) openIssues(store *itel.Store, from, now time.Time, limit int) 
 	return open
 }
 
-func (s *Screens) inboxRow(ctx context.Context, store *itel.Store, is itel.Issue, from, now time.Time, wkey string) ui.Row {
+func (s *Screens) inboxRow(ctx context.Context, is itel.Issue, aff int64, now time.Time, wkey string) ui.Row {
 	what := is.Err
 	if what == "" {
 		what = i18nui.TelemetryIssueNoError.Text(ctx)
@@ -335,7 +339,7 @@ func (s *Screens) inboxRow(ctx context.Context, store *itel.Store, is itel.Issue
 	if s.tel.Triage().EffectiveStatus(is.ID, is.Last, now) == itel.IssueRegressed {
 		badges = append(badges, ui.StatusBadge(ui.StatusBadgeConfig{Label: i18nui.TelemetryIssueRegressed.Text(ctx), Variant: ui.StatusDanger}))
 	}
-	if aff := store.IssueAffected(from, now, is.ID, s.tel.Visitors()); aff > 0 {
+	if aff > 0 {
 		badges = append(badges, ui.StatusBadge(ui.StatusBadgeConfig{
 			Label:   i18nui.TelemetryUsersAffected.Text(ctx, map[string]any{"n": i18n.Number(ctx, aff)}),
 			Variant: ui.StatusDanger,

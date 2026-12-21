@@ -242,7 +242,8 @@ func TestVisitorMiddlewarePreservesHijackerAnd103(t *testing.T) {
 	}))
 	a.app.Router().Get("/hints", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusEarlyHints)
-		_, _ = io.Copy(w, strings.NewReader(""))
+		type plainReader struct{ io.Reader }
+		_, _ = io.Copy(w, plainReader{strings.NewReader("")})
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	wsRec := &hijack103Recorder{ResponseRecorder: httptest.NewRecorder()}
@@ -280,7 +281,40 @@ func TestVisitorAffectedAttributedToFinalizedIssue(t *testing.T) {
 	a.app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/checkout", nil))
 	wantID := itel.IssueID(itel.TraceSummary{Route: "GET /checkout", Status: http.StatusInternalServerError, Err: "db_timeout"})
 	from, to := time.Now().Add(-time.Hour), time.Now().Add(time.Minute)
-	if got := a.tel.Reader().IssueAffected(from, to, wantID, a.tel.Visitors()); got != 1 {
+	got, err := a.tel.Reader().IssueAffected(from, to, wantID, a.tel.Visitors())
+	if err != nil {
+		t.Fatalf("IssueAffected: %v", err)
+	}
+	if got != 1 {
 		t.Fatalf("IssueAffected(%s) = %d, want 1", wantID, got)
+	}
+}
+
+func TestVisitorSuccessfulTraceDoesNotContaminateExcludedFailedPoll(t *testing.T) {
+	a := start(t, telemetry.Config{})
+	sharedTrace := "0123456789abcdef0123456789abcdef"
+	a.app.Router().Get("/ok", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(handler.SetUser(r.Context(), "u-clean"))
+		w.WriteHeader(http.StatusOK)
+	})))
+	a.app.Router().Get("/poll-fail", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})))
+	req1 := httptest.NewRequest(http.MethodGet, "/ok", nil)
+	req1.Header.Set("Traceparent", "00-"+sharedTrace+"-1111111111111111-01")
+	a.app.Router().ServeHTTP(httptest.NewRecorder(), req1)
+
+	req2 := httptest.NewRequest(http.MethodGet, "/poll-fail", nil)
+	req2.Header.Set("X-Gofastr-Poll", "1")
+	req2.Header.Set("Traceparent", "00-"+sharedTrace+"-2222222222222222-01")
+	a.app.Router().ServeHTTP(httptest.NewRecorder(), req2)
+
+	failID := itel.IssueID(itel.TraceSummary{Route: "GET /poll-fail", Status: http.StatusInternalServerError, Err: http.StatusText(http.StatusInternalServerError)})
+	got, err := a.tel.Reader().IssueAffected(time.Time{}, time.Time{}, failID, a.tel.Visitors())
+	if err != nil {
+		t.Fatalf("IssueAffected: %v", err)
+	}
+	if got != 0 {
+		t.Fatalf("excluded failed poll inherited affected user from earlier OK trace: got %d, want 0", got)
 	}
 }

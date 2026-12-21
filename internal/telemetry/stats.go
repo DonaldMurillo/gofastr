@@ -222,13 +222,14 @@ type statSnapRow struct {
 
 // StatsWithLive counts the requests of a window from disk plus any unflushed
 // in-progress minutes held in live, without dropping or double-counting across
-// a concurrent flush.
+// a concurrent flush or same-minute restart.
 func (s *Store) StatsWithLive(q StatsQuery, live *Rollup) (Stats, error) {
 	from, steps, err := validateStatsQuery(q)
 	if err != nil {
 		return Stats{}, err
 	}
-	liveRows := snapshotLiveStats(live, from, q.To)
+	live.RLockFlush()
+	defer live.RUnlockFlush()
 	acc := &statsAcc{
 		routeFilter: q.Route,
 		from:        from,
@@ -237,14 +238,12 @@ func (s *Store) StatsWithLive(q StatsQuery, live *Rollup) (Stats, error) {
 		routes:      map[string]*statSum{},
 		jobs:        map[string]*statSum{},
 	}
-	seenDisk := map[statKey]bool{}
 	err = s.scan(KindStats, from, q.To, false, false, func(line []byte) bool {
 		at, ok := lineTime(line)
 		if !ok || at.Before(from) || !at.Before(q.To) {
 			return true
 		}
 		if route, job, n, failed, slow, s2, s3, s4, s5, sum, h, rel, ok := parseStat(line); ok {
-			seenDisk[statKey{minute: at.UTC().Unix() / 60, route: route, job: job}] = true
 			acc.fold(at, route, job, n, failed, slow, s2, s3, s4, s5, sum, &h, rel)
 		}
 		return true
@@ -252,11 +251,7 @@ func (s *Store) StatsWithLive(q StatsQuery, live *Rollup) (Stats, error) {
 	if err != nil {
 		return Stats{}, err
 	}
-	for i := range liveRows {
-		row := &liveRows[i]
-		if seenDisk[row.key] {
-			continue
-		}
+	for _, row := range snapshotLiveStats(live, from, q.To) {
 		at := time.Unix(row.key.minute*60, 0).UTC()
 		acc.fold(at, row.key.route, row.key.job, row.n, row.failed, row.slow, row.s2, row.s3, row.s4, row.s5, row.sumUS, &row.h, row.rel)
 	}

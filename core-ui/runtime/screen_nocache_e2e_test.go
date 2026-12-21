@@ -77,6 +77,15 @@ func TestNoCacheRouteAlwaysRefetches(t *testing.T) {
 }
 
 func TestPollSwapEvictsScreenCache(t *testing.T) {
+	runPollSwapEvictionTest(t, "", "", `<script type="application/json" id="gofastr-routes">[{"path":"/live"},{"path":"/other"}]</script>`)
+}
+
+func TestPollSwapEvictsLocalizedScreenCache(t *testing.T) {
+	runPollSwapEvictionTest(t, "/es", ` lang="es"`, `<script type="application/json" id="gofastr-routes">[{"path":"/live"},{"path":"/other"}]</script><script type="application/json" id="gofastr-locales">{"default":"en","prefixes":["es"],"base":""}</script>`)
+}
+
+func runPollSwapEvictionTest(t *testing.T, prefix, htmlLang, routesJSON string) {
+	t.Helper()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -86,8 +95,6 @@ func TestPollSwapEvictsScreenCache(t *testing.T) {
 		t.Fatal("missing poll module")
 	}
 	var pageHits, pollHits atomic.Int32
-	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/live"},{"path":"/other"}]</script>`
-
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
@@ -97,7 +104,7 @@ func TestPollSwapEvictsScreenCache(t *testing.T) {
 		w.Header().Set("Content-Type", "application/javascript")
 		_, _ = w.Write([]byte(pollMod))
 	})
-	mux.HandleFunc("/poll", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(prefix+"/poll", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Gofastr-Poll") != "1" {
 			http.Error(w, "missing X-Gofastr-Poll", http.StatusBadRequest)
 			return
@@ -106,9 +113,9 @@ func TestPollSwapEvictsScreenCache(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = fmt.Fprintf(w, `<span id="pv">polled-%d</span>`, n)
 	})
-	mux.HandleFunc("/live", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(prefix+"/live", func(w http.ResponseWriter, r *http.Request) {
 		n := pageHits.Add(1)
-		body := fmt.Sprintf(`<h1 id="v">live-%d</h1><div data-cui-poll="100ms" data-cui-poll-src="/poll"><span id="pv">init</span></div><a id="other" href="/other">other</a>`, n)
+		body := fmt.Sprintf(`<h1 id="v">live-%d</h1><div data-cui-poll="100ms" data-cui-poll-src="/poll"><span id="pv">init</span></div><a id="other" href="%s/other">other</a>`, n, prefix)
 		if r.Header.Get("X-Gofastr-Navigate") == "1" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("X-Gofastr-Partial", "true")
@@ -116,19 +123,19 @@ func TestPollSwapEvictsScreenCache(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>live</title>%s</head><body><main role="main" tabindex="-1">%s</main><script src="/__gofastr/runtime.js"></script></body></html>`, routesJSON, body)
+		_, _ = fmt.Fprintf(w, `<!doctype html><html%s><head><title>live</title>%s</head><body><main role="main" tabindex="-1">%s</main><script src="/__gofastr/runtime.js"></script></body></html>`, htmlLang, routesJSON, body)
 	})
-	mux.HandleFunc("/other", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(prefix+"/other", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("X-Gofastr-Partial", "true")
-		_, _ = w.Write([]byte(`<h1 id="v">other</h1><a id="back" href="/live">live</a>`))
+		_, _ = fmt.Fprintf(w, `<h1 id="v">other</h1><a id="back" href="%s/live">live</a>`, prefix)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	if err := chromedp.Do(ctx,
-		chromedp.Navigate(srv.URL+"/live"),
+		chromedp.Navigate(srv.URL+prefix+"/live"),
 		waitText("#v", "live-1"),
 		waitText("#pv", "polled-1"),
 		chromedp.Click(chromedp.ID("other")),
@@ -137,7 +144,7 @@ func TestPollSwapEvictsScreenCache(t *testing.T) {
 		chromedp.Click(chromedp.ID("back")),
 		waitText("#v", "live-2"),
 	); err != nil {
-		t.Fatalf("poll swap cache eviction: %v", err)
+		t.Fatalf("poll swap cache eviction (%q): %v", prefix, err)
 	}
 }
 
@@ -204,69 +211,5 @@ func TestEnvelopeNoCacheRouteAlwaysRefetches(t *testing.T) {
 		waitText("#v", "7d-2"),
 	); err != nil {
 		t.Fatalf("envelope noCache navigation: %v", err)
-	}
-}
-
-func TestPollSwapEvictsLocalizedScreenCache(t *testing.T) {
-	js, err := RuntimeJS()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pollMod, ok := Module("poll")
-	if !ok {
-		t.Fatal("missing poll module")
-	}
-	var pageHits, pollHits atomic.Int32
-	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/live"},{"path":"/other"}]</script><script type="application/json" id="gofastr-locales">{"default":"en","prefixes":["es"],"base":""}</script>`
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript")
-		_, _ = w.Write([]byte(js))
-	})
-	mux.HandleFunc("/__gofastr/runtime/poll.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript")
-		_, _ = w.Write([]byte(pollMod))
-	})
-	mux.HandleFunc("/es/poll", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Gofastr-Poll") != "1" {
-			http.Error(w, "missing X-Gofastr-Poll", http.StatusBadRequest)
-			return
-		}
-		n := pollHits.Add(1)
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, `<span id="pv">polled-%d</span>`, n)
-	})
-	mux.HandleFunc("/es/live", func(w http.ResponseWriter, r *http.Request) {
-		n := pageHits.Add(1)
-		body := fmt.Sprintf(`<h1 id="v">live-%d</h1><div data-cui-poll="100ms" data-cui-poll-src="/poll"><span id="pv">init</span></div><a id="other" href="/es/other">other</a>`, n)
-		if r.Header.Get("X-Gofastr-Navigate") == "1" {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("X-Gofastr-Partial", "true")
-			_, _ = w.Write([]byte(body))
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="es"><head><title>live</title>%s</head><body><main role="main" tabindex="-1">%s</main><script src="/__gofastr/runtime.js"></script></body></html>`, routesJSON, body)
-	})
-	mux.HandleFunc("/es/other", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("X-Gofastr-Partial", "true")
-		_, _ = w.Write([]byte(`<h1 id="v">other</h1><a id="back" href="/es/live">live</a>`))
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(srv.URL+"/es/live"),
-		waitText("#v", "live-1"),
-		waitText("#pv", "polled-1"),
-		chromedp.Click(chromedp.ID("other")),
-		waitText("#v", "other"),
-		chromedp.Click(chromedp.ID("back")),
-		waitText("#v", "live-2"),
-	); err != nil {
-		t.Fatalf("localized poll swap cache eviction: %v", err)
 	}
 }

@@ -40,9 +40,38 @@ type statCell struct {
 // Rollup counts every finished request by minute and route.
 type Rollup struct {
 	mu      sync.Mutex
+	flushMu sync.RWMutex
 	cells   map[statKey]*statCell
 	routes  map[int64]int
 	release string
+}
+
+// RLockFlush blocks concurrent flushes from moving minutes out of the live map
+// to disk while a reader scans disk and snapshots live rows.
+func (r *Rollup) RLockFlush() {
+	if r != nil {
+		r.flushMu.RLock()
+	}
+}
+
+// RUnlockFlush releases the read lock acquired by RLockFlush.
+func (r *Rollup) RUnlockFlush() {
+	if r != nil {
+		r.flushMu.RUnlock()
+	}
+}
+
+// Flush takes finished minutes (or all when all=true) and passes them to write
+// while holding flushMu so concurrent readers never see a gap between removal
+// from live memory and persistence to disk.
+func (r *Rollup) Flush(now time.Time, all bool, write func([]byte) error) error {
+	r.flushMu.Lock()
+	defer r.flushMu.Unlock()
+	lines := r.Take(now, all)
+	if len(lines) == 0 {
+		return nil
+	}
+	return write(lines)
 }
 
 // SetRelease stamps newly observed stats cells with the current release ID

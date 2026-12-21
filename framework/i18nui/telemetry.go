@@ -92,8 +92,11 @@ var (
 	TelemetryIssuesEmpty      = i18n.Define("ui.telemetry.issuesEmpty", "Nothing failed")
 	TelemetryIssuesEmptySub   = i18n.Define("ui.telemetry.issuesEmptySub", "No failed requests in this time range.")
 	TelemetryIssuesLeftOut    = i18n.Define("ui.telemetry.issuesLeftOut", "{{n}} more failures are not listed.")
-	TelemetryAlertFailed      = i18n.Define("ui.telemetry.alertFailed", "“{{name}}” is firing: {{count}} failed in {{minutes}} min.")
-	TelemetryAlertSlow        = i18n.Define("ui.telemetry.alertSlow", "“{{name}}” is firing: {{count}} slow in {{minutes}} min.")
+)
+
+var (
+	TelemetryAlertFailed = i18n.Define("ui.telemetry.alertFailed", "“{{name}}” is firing: {{count}} failed in {{minutes}} min.")
+	TelemetryAlertSlow   = i18n.Define("ui.telemetry.alertSlow", "“{{name}}” is firing: {{count}} slow in {{minutes}} min.")
 )
 
 var (

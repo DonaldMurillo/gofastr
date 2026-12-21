@@ -110,12 +110,50 @@ func (rw *countingResponseWriter) Write(b []byte) (int, error) {
 
 // ReadFrom keeps the connection's sendfile path: io.Copy and
 // http.ServeContent use the writer's ReaderFrom when it has one, and
-// embedding http.ResponseWriter does not promote it.
+// embedding http.ResponseWriter does not promote it. An empty copy does not
+// latch the implicit 200 status.
 func (rw *countingResponseWriter) ReadFrom(src io.Reader) (int64, error) {
-	rw.wroteHeader = true
-	n, err := io.Copy(rw.ResponseWriter, src)
-	rw.bytes += n
-	return n, err
+	if rw.wroteHeader {
+		n, err := io.Copy(rw.ResponseWriter, src)
+		rw.bytes += n
+		return n, err
+	}
+	return rw.readFirstThenCopy(src)
+}
+
+func (rw *countingResponseWriter) readFirstThenCopy(src io.Reader) (int64, error) {
+	var first [1]byte
+	for {
+		n, rerr := src.Read(first[:])
+		if n > 0 {
+			return rw.finishReadFrom(first[:n], rerr, src)
+		}
+		if rerr == io.EOF {
+			return 0, nil
+		}
+		if rerr != nil {
+			return 0, rerr
+		}
+	}
+}
+
+func (rw *countingResponseWriter) finishReadFrom(head []byte, rerr error, src io.Reader) (int64, error) {
+	wn, werr := rw.Write(head)
+	if werr != nil {
+		return int64(wn), werr
+	}
+	if wn != len(head) {
+		return int64(wn), io.ErrShortWrite
+	}
+	if rerr == io.EOF {
+		return int64(wn), nil
+	}
+	if rerr != nil {
+		return int64(wn), rerr
+	}
+	copied, cerr := io.Copy(rw.ResponseWriter, src)
+	rw.bytes += copied
+	return int64(wn) + copied, cerr
 }
 
 func (rw *countingResponseWriter) Flush() { _ = rw.FlushError() }

@@ -112,7 +112,7 @@ func listDetailCSS(_ style.Theme) string {
 .fui-list-detail__list { min-inline-size: 0; max-block-size: var(--ui-list-detail-list-height, 70vh); max-block-size: var(--ui-list-detail-list-height, 70dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; --ui-sticky-top: 0px; }
 .fui-list-detail__detail { min-inline-size: 0; }
 .fui-list-detail__back { display: none; margin-block-end: var(--spacing-md); }
-@container (max-width: 47.99rem) {
+@container (max-width: 37.99rem) {
   .fui-list-detail--single-mobile > .fui-list-detail__grid > .fui-list-detail__detail > .fui-list-detail__back { display: block; }
   .fui-list-detail__grid { grid-template-columns: minmax(0, 1fr); }
   .fui-list-detail--single-mobile > .fui-list-detail__grid:has(> .fui-list-detail__detail .fui-list-detail__placeholder) > .fui-list-detail__detail { display: none; }

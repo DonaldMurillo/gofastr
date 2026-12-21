@@ -150,18 +150,29 @@ func spanCost(s Span) int64 {
 // SpanEnded records one finished span.
 func (c *Collector) SpanEnded(e SpanEnd) {
 	s := trimSpan(e)
-	ot := c.recordSpan(e, s, spanCost(s), c.now())
+	ot, dropped := c.recordSpan(e, s, spanCost(s), c.now())
+	if c.onIssue != nil {
+		for _, id := range dropped {
+			c.onIssue(time.Time{}, id, "")
+		}
+	}
 	if !e.Root {
 		return
 	}
 	c.observeRoot(e, s.Dur)
 	if !c.shouldKeep(e, s.Dur) {
+		if c.onIssue != nil {
+			c.onIssue(e.Start, e.TraceID, "")
+		}
 		c.sampledOut.Add(1)
 		return
 	}
 	tr := buildTrace(e, s.Dur, ot)
-	if c.onIssue != nil && tr.Error {
-		id := IssueID(TraceSummary{Route: tr.Route, Status: tr.Status, Err: tr.Err})
+	if c.onIssue != nil {
+		id := ""
+		if tr.Error {
+			id = IssueID(TraceSummary{Route: tr.Route, Status: tr.Status, Err: tr.Err})
+		}
 		c.onIssue(tr.Time, tr.TraceID, id)
 	}
 	if err := c.sink(tr); err != nil {
@@ -184,7 +195,7 @@ func trimSpan(e SpanEnd) Span {
 	return s
 }
 
-func (c *Collector) recordSpan(e SpanEnd, s Span, cost int64, now time.Time) *openTrace {
+func (c *Collector) recordSpan(e SpanEnd, s Span, cost int64, now time.Time) (*openTrace, []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ot := c.open[e.TraceID]
@@ -207,8 +218,7 @@ func (c *Collector) recordSpan(e SpanEnd, s Span, cost int64, now time.Time) *op
 	if e.Root {
 		c.remove(ot)
 	}
-	c.makeRoom(now)
-	return ot
+	return ot, c.makeRoom(now)
 }
 
 func (c *Collector) recordSpanError(ot *openTrace, e SpanEnd) {
@@ -341,7 +351,8 @@ func LoggedError(entry []byte) (traceID, text, stack string, ok bool) {
 	return "", "", "", false
 }
 
-func (c *Collector) makeRoom(now time.Time) {
+func (c *Collector) makeRoom(now time.Time) []string {
+	var dropped []string
 	for front := c.order.Front(); front != nil; front = c.order.Front() {
 		old := front.Value.(*openTrace)
 		if c.bytes <= c.cfg.MaxMemoryBytes && now.Sub(old.first) < maxOpenAge {
@@ -349,7 +360,9 @@ func (c *Collector) makeRoom(now time.Time) {
 		}
 		c.remove(old)
 		c.dropped.Add(1)
+		dropped = append(dropped, old.id)
 	}
+	return dropped
 }
 
 func (c *Collector) remove(ot *openTrace) {
