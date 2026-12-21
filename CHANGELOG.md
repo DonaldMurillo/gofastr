@@ -43,6 +43,11 @@ few lines, and link the PR or the docs page for the rest.
   it connects, the example now says it is connected instead of asking for
   a model it has already picked.
 
+- **`html.ListItem` writes a plain `<li>`.** It no longer adds
+  `role="listitem"`, which an `<li>` already has. The list keeps
+  `role="list"`. Pages with long menus get smaller: the docs rail sheds
+  380 of them.
+
 ### Fixed
 
 - **iMessage shows link cards.** Apple's preview creates its own
