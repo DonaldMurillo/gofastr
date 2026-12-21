@@ -4,6 +4,7 @@ code:
   - core/router/doc.go
   - core/router/router.go
   - core/router/group.go
+  - core/router/match.go
 docs:
   - framework/docs/content/core-packages.md
 on_change:
@@ -55,6 +56,10 @@ invariants:
     rule: If middleware construction panics, the panic propagates and the next request can retry construction for the same route.
     enforced_by:
       - test: core/router.TestRouteRetriesAfterMiddlewareConstructionPanic
+  - id: match-serves-nothing
+    rule: Match returns the route a request reaches without running its chain or handler, no route when the gate refuses it, and the methods the path takes when only the method is wrong.
+    enforced_by:
+      - test: core/router.TestMatchNamesTheRouteWithoutServingIt
 decisions:
   - id: compose-chain-per-route-at-request-time
     date: 2026-11-18

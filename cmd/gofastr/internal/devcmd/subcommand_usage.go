@@ -24,7 +24,9 @@ GOFASTR_DEV=1 is injected so the app wires livereload.
 
 gofastr dev mcp is the command an MCP client runs (new apps ship it in
 .mcp.json). It connects the client to the gofastr dev of the same project and
-stays connected while the app builds, fails or restarts. See gofastr docs dev-livereload.
+stays connected while the app builds, fails or restarts. It gives an agent the
+build state, a browser, requests with their SQL, the database and the app's
+users. See gofastr docs dev-livereload.
 
 See gofastr docs local-network for preview access and limits.`)
 }

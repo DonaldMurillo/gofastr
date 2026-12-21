@@ -435,14 +435,22 @@ func (a *App) initMCPIntrospection() error {
 		a.Logger().Warn("dev MCP contract tools partially skipped", "error", err)
 	}
 	if dev.DevMCPEnabled() {
-		if err := a.registerContractDevTools(); err != nil {
-			a.Logger().Warn("dev MCP contract source tools partially skipped", "error", err)
-		}
-		if err := a.registerDevLoopTools(); err != nil {
-			a.Logger().Warn("dev MCP loop tools partially skipped", "error", err)
-		}
+		a.registerDevTools()
 	}
 	return nil
+}
+
+func (a *App) registerDevTools() {
+	for _, set := range []struct {
+		name     string
+		register func() error
+	}{
+		{"contract source", a.registerContractDevTools}, {"loop", a.registerDevLoopTools}, {"shape", a.registerDevShapeTools}, {"inspection", a.registerDevInspectTools},
+	} {
+		if err := set.register(); err != nil {
+			a.Logger().Warn("dev MCP "+set.name+" tools partially skipped", "error", err)
+		}
+	}
 }
 
 func (a *App) initMCPControl() error {

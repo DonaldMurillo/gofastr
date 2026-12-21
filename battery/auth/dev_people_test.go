@@ -1,0 +1,64 @@
+package auth
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func newDevPeople(t *testing.T) devPeople {
+	t.Helper()
+	return devPeople{New(AuthConfig{DevMode: true, JWTSecret: "s", UserStore: NewEntityUserStore(setupTestDB(t), "users"), SessionStore: NewMemorySessionStore()})}
+}
+
+func TestDevSessionSignsInByEmailOrID(t *testing.T) {
+	p := newDevPeople(t)
+	ctx := context.Background()
+	ada, err := p.DevCreateUser(ctx, "Ada@Example.com", "", []string{"admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DevCreateUser(ctx, "bob@example.com", "a long password", nil); err != nil {
+		t.Fatal(err)
+	}
+	var seen User
+	h := SessionMiddleware(p.m)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = GetCurrentUser(r.Context()) }))
+	for _, who := range []string{"ada@example.com", "ADA@example.com", ada.ID} {
+		cookie, err := p.DevSession(ctx, who)
+		if err != nil {
+			t.Fatalf("%s: %v", who, err)
+		}
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.AddCookie(cookie)
+		seen = nil
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		if seen == nil || seen.GetID() != ada.ID {
+			t.Errorf("%s signed in as %v", who, seen)
+		}
+	}
+	if _, err := p.DevSession(ctx, "eve@example.com"); err == nil || !strings.Contains(err.Error(), "dev_users") {
+		t.Errorf("no such user: %v", err)
+	}
+	users, total, err := p.DevUsers(ctx, 10)
+	if err != nil || total != 2 || len(users) != 2 {
+		t.Errorf("users = %+v, %d, %v", users, total, err)
+	}
+}
+
+func TestDevSessionDoesNotSkipASecondFactor(t *testing.T) {
+	p := newDevPeople(t)
+	p.m.Use(enrolledCheckerPlugin{})
+	ctx := context.Background()
+	ada, err := p.DevCreateUser(ctx, "ada@example.com", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cookie, err := p.DevSession(ctx, ada.ID); err == nil || !strings.Contains(err.Error(), "second factor") {
+		t.Errorf("SECURITY: [2fa] a dev session was made for a user with a second factor: %v, %v", cookie, err)
+	}
+	if n := len(p.m.SessionStore().(*MemorySessionStore).sessions); n != 0 {
+		t.Errorf("%d pending sessions left behind", n)
+	}
+}

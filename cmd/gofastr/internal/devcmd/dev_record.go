@@ -1,6 +1,7 @@
 package devcmd
 
 import (
+	"context"
 	"os"
 
 	"golang.org/x/term"
@@ -26,6 +27,17 @@ func recordDevLoop(hold *devHold, dir, addr, shareMode string) func() {
 	hold.record = record
 	hold.mu.Unlock()
 	return record.Close
+}
+
+// restarts sends once for each restart gofastr dev mcp asks for. It is nil, which never sends, without a record.
+func (h *devHold) restarts(ctx context.Context) <-chan struct{} {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	record := h.record
+	h.mu.Unlock()
+	return record.Restarts(ctx)
 }
 
 // recordEnv points the app at the record. Its stderr is then a pipe, so it is told when a terminal reads the other end.

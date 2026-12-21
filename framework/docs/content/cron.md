@@ -52,6 +52,8 @@ Standard 5-field cron (`minute hour day-of-month month day-of-week`, supporting 
 - **Deploy shape check:** `Scheduler.HasLeaderElection()` reports whether a lease is installed. When the app declares more than one replica (`GOFASTR_REPLICAS`, see [deploy](deploy.md)), the boot refuses a scheduler added with `App.AddCron` that has none.
 - **Tracing & error handling:** with `framework.WithTracing()`, each run starts a `cron <name>` trace. A job's returned error is forwarded to `Scheduler.OnError` if set, otherwise logged to `slog.Default()`. Recovered panics in jobs, gates, and `LeaderElection` callbacks are scrubbed through `textsafe.Recovered` before reaching `OnError` or `slog.Default()`.
 
+`Scheduler.Jobs()` lists the registered jobs with their next run. `Scheduler.RunJob(ctx, name)` runs one now, without asking its schedule, gate or leader election, and returns its error. A panic goes to `OnError`, and the returned error names only the type of its value. Under `gofastr dev`, an agent does the same with [`dev_cron`](dev-livereload.md#dev-loop--agents).
+
 ## Common mistakes
 
 - **Running `framework.Scheduler` on multiple replicas without leader election:** runs every job N times. Use `WithLeaderElection`, a single `GOFASTR_ROLE=worker`, or `queue.DurableScheduler.Cron(id, spec)`.

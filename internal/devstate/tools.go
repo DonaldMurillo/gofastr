@@ -149,11 +149,16 @@ func Output(dir string, q Query) (map[string]any, error) {
 		lines = lines[len(lines)-q.Lines:]
 	}
 	joined := strings.Join(lines, "\n")
-	if len(joined) > maxOutputBytes {
-		joined = strings.ToValidUTF8(joined[len(joined)-maxOutputBytes:], "")
-		truncated = true
+	cut := clip(joined)
+	return map[string]any{"output": cut, "truncated": truncated || len(cut) < len(joined)}, nil
+}
+
+// clip keeps the last maxOutputBytes of text.
+func clip(text string) string {
+	if len(text) <= maxOutputBytes {
+		return text
 	}
-	return map[string]any{"output": joined, "truncated": truncated}, nil
+	return strings.ToValidUTF8(text[len(text)-maxOutputBytes:], "")
 }
 
 func readOutput(dir string) (string, error) {

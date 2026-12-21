@@ -514,6 +514,7 @@ func (m *AuthManager) attach(app *framework.App) {
 	m.mu.Unlock()
 	m.noteIfWired()
 	app.AddDeployShapeChecker(m)
+	app.SetDevPeople(devPeople{m})
 }
 
 // OnStart starts plugins that implement AuthPluginOnStart.

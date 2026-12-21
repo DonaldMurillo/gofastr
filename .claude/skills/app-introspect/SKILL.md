@@ -31,6 +31,9 @@ was launched.
 | Tool                    | Use                                                                                  |
 |-------------------------|--------------------------------------------------------------------------------------|
 | `app_routes`            | Every `(method, pattern)` registered via the router, including from Groups + plugin Init. |
+| `app_pages`             | **Dev loop only.** Every page: path, title, layouts, policy count, and the Go type and source file that render it. |
+| `app_entities`          | **Dev loop only.** Every entity, or one in full by `name`: fields, key, scope, access, relations, indexes. |
+| `app_find_route`        | **Dev loop only.** What answers a `path` (and `method`): the route or page with its source, or the methods the path takes. |
 | `app_plugins`           | List plugin names in registration order.                                              |
 | `app_batteries`         | List batteries with `deps` and `initialized` state, in dependency-resolved order.      |
 | `app_modules`           | List modules with manifest metadata (version, deps, migration group), enabled state, and owned surface counts. |

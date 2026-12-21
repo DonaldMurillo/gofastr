@@ -1,0 +1,182 @@
+//go:build chromium
+
+package devbrowser
+
+import (
+	"bytes"
+	"context"
+	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const testPage = `<!doctype html><html lang="en"><head><title>Test page</title><meta name="viewport" content="width=device-width"><style>
+body { margin: 0; background: #fff; color: #000 }
+@media (prefers-color-scheme: dark) { body { background: #000; color: #fff } }
+#wide { width: 2000px; height: 10px } #long { height: 9000px }
+</style></head><body><main><h1>Hello</h1>
+<label>Name <input id="name"></label>
+<select id="size"><option value="s">Small</option><option value="l">Large</option></select>
+<button aria-label="Add one" onclick="document.getElementById('out').textContent = 'Hi ' + document.getElementById('name').value + ' ' + document.getElementById('size').value">+</button>
+<button onclick="confirm('Sure?') && console.error('confirmed')">Ask</button>
+<button onclick="fetch('/missing')">Fetch</button>
+<button hidden>Secret</button>
+<a href="/next">Next</a>
+<p id="out"></p></main>BODY</body></html>`
+
+func serveTest(t *testing.T) (*Browser, string) {
+	t.Helper()
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/missing":
+			http.NotFound(w, r)
+		case "/who":
+			w.Header().Set("Content-Type", "text/html")
+			who := "nobody"
+			if c, err := r.Cookie("sid"); err == nil {
+				who = c.Value
+			}
+			io.WriteString(w, "<!doctype html><title>who</title><p>"+who+"</p>")
+		default:
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, strings.Replace(testPage, "BODY", r.URL.Query().Get("body"), 1))
+		}
+	}))
+	b := New()
+	t.Cleanup(func() { b.Close(); app.Close() })
+	return b, app.URL
+}
+
+func open(t *testing.T, b *Browser, v View) Report {
+	t.Helper()
+	r, err := b.Open(t.Context(), v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestBrowserUsesAPageAsAPersonWould(t *testing.T) {
+	b, url := serveTest(t)
+	if _, err := b.Read(t.Context()); err != ErrNoPage {
+		t.Errorf("Read before Open: %v", err)
+	}
+	r := open(t, b, View{URL: url + "/"})
+	if r.Status != 200 || r.Title != "Test page" || r.Overflow != 0 || len(r.Console) != 0 || r.Note != "" {
+		t.Errorf("report = %+v", r)
+	}
+	for _, want := range []string{`heading "Hello"`, `button "Add one" [e`, `link "Next"`, " url=/next\n"} {
+		if !strings.Contains(r.Outline, want) {
+			t.Errorf("outline lacks %q:\n%s", want, r.Outline)
+		}
+	}
+	if strings.Contains(r.Outline, "Secret") {
+		t.Errorf("the outline shows a hidden button:\n%s", r.Outline)
+	}
+
+	_, ref, _ := strings.Cut(r.Outline, `button "Add one" [`)
+	ref, _, _ = strings.Cut(ref, "]")
+	r, err := b.Act(t.Context(), []Step{
+		{Do: "fill", Target: "#name", Value: "Ada"}, {Do: "select", Target: "#size", Value: "Large"}, {Do: "click", Target: ref}, {Do: "wait_text", Value: "Hi Ada l"},
+	})
+	if err != nil || !strings.Contains(r.Outline, "Hi Ada l") {
+		t.Fatalf("%v\n%s", err, r.Outline)
+	}
+	if r, err = b.Act(t.Context(), []Step{{Do: "click", Target: "text=add one"}, {Do: "click", Target: "text=Ask"}, {Do: "click", Target: "text=Fetch"}}); err != nil {
+		t.Fatal(err)
+	}
+	console := strings.Join(r.Console, "\n")
+	if !strings.Contains(console, `"Sure?" was accepted`) || !strings.Contains(console, "confirmed") {
+		t.Errorf("console = %s", console)
+	}
+	if len(r.FailedRequests) != 1 || !strings.HasSuffix(r.FailedRequests[0].URL, "/missing") || r.FailedRequests[0].Status != 404 {
+		t.Errorf("failed requests = %+v", r.FailedRequests)
+	}
+	if again, err := b.Read(t.Context()); err != nil || len(again.Console) != 0 {
+		t.Errorf("the console was reported twice: %v, %v", again.Console, err)
+	}
+
+	for _, s := range []Step{{Do: "click", Target: "e999999"}, {Do: "select", Target: "#size", Value: "Huge"}, {Do: "press", Value: "Nokey"}, {Do: "fly", Target: "h1"}, {Do: "click"}} {
+		if _, err := b.Act(t.Context(), []Step{s}); err == nil || !strings.HasPrefix(err.Error(), "step 1") {
+			t.Errorf("%+v: %v", s, err)
+		}
+	}
+	if html, cut, err := b.HTML(t.Context(), "h1"); err != nil || cut || html != "<h1>Hello</h1>" {
+		t.Errorf("html = %q %v %v", html, cut, err)
+	}
+	if v, err := b.Eval(t.Context(), "await Promise.resolve([1, 'a'])"); err != nil || len(v.([]any)) != 2 {
+		t.Errorf("eval = %v, %v", v, err)
+	}
+	if _, err := b.Eval(t.Context(), "nope.foo"); err == nil || !strings.Contains(err.Error(), "nope is not defined") {
+		t.Errorf("eval error = %v", err)
+	}
+}
+
+func TestBrowserViewsAPageAsAsked(t *testing.T) {
+	b, url := serveTest(t)
+	size := func(target string, full bool) (width, height int) {
+		t.Helper()
+		data, err := b.Screenshot(t.Context(), target, full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img.Width, img.Height
+	}
+	open(t, b, View{URL: url + "/?body=<div+id=long></div>", Scheme: "dark"})
+	if v, err := b.Eval(t.Context(), "getComputedStyle(document.body).backgroundColor"); err != nil || v != "rgb(0, 0, 0)" {
+		t.Errorf("dark background = %v, %v", v, err)
+	}
+	if w, h := size("", false); w != defaultWidth || h != defaultHeight {
+		t.Errorf("window = %dx%d", w, h)
+	}
+	if _, h := size("", true); h != shotHeight {
+		t.Errorf("full page is %d high, want the cap", h)
+	}
+	if w, h := size("h1", false); w > defaultWidth || h > 200 {
+		t.Errorf("element = %dx%d", w, h)
+	}
+	r := open(t, b, View{URL: url + "/?body=<div+id=wide></div>", Phone: true, Scheme: "light"})
+	if r.Overflow == 0 {
+		t.Error("a page wider than its window is not reported")
+	}
+	if v, err := b.Eval(t.Context(), "getComputedStyle(document.body).backgroundColor"); err != nil || v != "rgb(255, 255, 255)" {
+		t.Errorf("light background = %v, %v", v, err)
+	}
+	if found, err := b.Audit(t.Context()); err != nil || len(found) == 0 {
+		t.Errorf("axe found nothing on a page with an unlabelled select: %v, %v", found, err)
+	}
+}
+
+func TestBrowserSessionIsReplacedAndDropped(t *testing.T) {
+	b, url := serveTest(t)
+	for _, tc := range []struct {
+		view View
+		want string
+	}{
+		{View{}, "nobody"},
+		{View{Cookie: &Cookie{Name: "sid", Value: "ada"}}, "ada"},
+		{View{}, "ada"},
+		{View{Cookie: &Cookie{Name: "sid", Value: "bob"}}, "bob"},
+		{View{SignOut: true}, "nobody"},
+	} {
+		tc.view.URL = url + "/who"
+		if r := open(t, b, tc.view); !strings.Contains(r.Outline, `"`+tc.want+`"`) {
+			t.Errorf("want %s:\n%s", tc.want, r.Outline)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := b.Read(ctx); err == nil {
+		t.Error("a cancelled call read the page")
+	}
+	if r := open(t, b, View{URL: url + "/who"}); !strings.Contains(r.Outline, "nobody") {
+		t.Errorf("a cancelled call broke the tab:\n%s", r.Outline)
+	}
+}

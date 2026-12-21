@@ -357,7 +357,14 @@ Cursors are scoped to their list method and signing key. With an app secret (`GO
 
 ## Dev server tools
 
-Under `gofastr dev`, an app's `/mcp` also serves two read-only tools, `dev_status` (build state, compiler error, crash output) and `dev_output` (recent build and app output). They exist only there: a deployed app does not register them, and a non-loopback bind withdraws them. `gofastr dev mcp` serves the same two over stdio while the app is down. See [Dev loop + agents](dev-livereload.md#dev-loop--agents) for the arguments, client setup and opt-out.
+Under `gofastr dev`, an app registers more tools. They exist only there: a deployed app does not register them, and a non-loopback bind withdraws them.
+
+- **For every client of `/mcp`, read-only:** `dev_status`, `dev_output`, `app_pages`, `app_entities`, `app_find_route`.
+- **For `gofastr dev mcp` only,** which sends the loop's key: `dev_request`, `dev_requests`, `dev_db_schema`, `dev_db_query`, `dev_users`, `dev_user_create`, `dev_session` and `dev_cron`. `dev_session` signs in the bridge's browser and is not listed to the agent.
+
+`gofastr dev mcp` serves `dev_status` and `dev_output` over stdio while the app is down, and adds `dev_restart` and the `browser_` tools.
+
+An app with its own accounts can offer them to these tools: implement `framework.DevPeople` and pass it to `app.SetDevPeople` before the app starts. `battery/auth` does this for you. Outside `gofastr dev` the call does nothing. See [Dev loop + agents](dev-livereload.md#dev-loop--agents) for the arguments, client setup and opt-out.
 
 ## MCP Apps & widget client
 

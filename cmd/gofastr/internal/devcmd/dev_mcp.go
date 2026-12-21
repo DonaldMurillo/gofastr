@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/devbrowser"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
@@ -40,8 +41,11 @@ var (
 const bridgeInstructions = "The running GoFastr app of this project, through its gofastr dev loop. " +
 	"This connection outlives the app: it works while the app builds, fails to build, crashes or restarts, and before gofastr dev starts. " +
 	"After you save an edit, call dev_status with after_build set to the last build number you saw: it waits for the rebuild and returns the compiler error if it failed. " +
-	"When a request answers 500 or the app is down, call dev_output for the panic and its stack. " +
-	"The other tools are the app's own and need it running."
+	"To see a page, call browser_open and browser_screenshot; to use it, browser_act. `as` signs in as any user without a password. " +
+	"To test an endpoint, call dev_request: it returns the response with the SQL it ran, the panic and what the app printed. " +
+	"dev_requests lists what the browser and the user just did. app_find_route names the code behind a URL, app_pages and app_entities the pages and data. " +
+	"dev_db_query reads the database. dev_output has the full log. " +
+	"The browser_, dev_status, dev_output and dev_restart tools are always here; the others are the app's and appear while it runs."
 
 // IsMCP reports whether dev's arguments ask for the bridge, whose stdout is the MCP stream.
 func IsMCP(args []string) bool { return len(args) > 0 && args[0] == "mcp" }
@@ -81,10 +85,12 @@ func runDevMCP(args []string) {
 // devBridge is the stdio MCP server of `gofastr dev mcp`: the record's tools, answered from disk, and the tools of
 // the app that is up, forwarded to its /mcp.
 type devBridge struct {
-	dir    string
-	srv    *mcp.Server
-	out    *lockedWriter
-	client *http.Client
+	dir     string
+	srv     *mcp.Server
+	out     *lockedWriter
+	client  *http.Client
+	browser *devbrowser.Browser
+	own     map[string]bool
 
 	ready chan struct{}
 
@@ -120,26 +126,62 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 func newDevBridge(dir string, out io.Writer) (*devBridge, error) {
 	b := &devBridge{
 		dir: dir, srv: mcp.NewServer(), out: &lockedWriter{w: out}, ready: make(chan struct{}), tools: map[string]appTool{},
+		browser: devbrowser.New(), own: map[string]bool{devstate.SessionTool: true},
 		// The app is on this machine; a proxy from the environment must not see its traffic.
 		client: &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}},
 	}
 	b.srv.SetServerName("gofastr dev")
 	b.srv.SetInstructions(bridgeInstructions)
-	for _, t := range devstate.Tools(dir) {
-		schema, handler := t.Schema, t.Handler
-		if t.Name == devstate.StatusTool {
-			schema = map[string]any{"type": "object", "properties": map[string]any{
-				"after_build": map[string]any{"type": "integer", "minimum": 0, "description": "Wait up to 30 seconds for a build newer than this number to finish, then report it. Pass the last build number you saw, after you save."},
-			}}
-			handler = b.status
-		}
-		if err := b.srv.RegisterTool(t.Name, t.Description, schema, handler, mcp.WithAnnotations(mcp.Annotations{
-			ReadOnlyHint: mcp.Bool(true), DestructiveHint: mcp.Bool(false), IdempotentHint: mcp.Bool(true), OpenWorldHint: mcp.Bool(false),
+	for _, t := range b.ownTools() {
+		readOnly := !t.acts
+		if err := b.srv.RegisterTool(t.name, t.description, t.schema, devstate.Explained(t.handler), mcp.WithAnnotations(mcp.Annotations{
+			ReadOnlyHint: &readOnly, DestructiveHint: &t.acts, IdempotentHint: &readOnly, OpenWorldHint: mcp.Bool(false),
 		})); err != nil {
 			return nil, err
 		}
+		b.own[t.name] = true
 	}
 	return b, nil
+}
+
+// bridgeTool is a tool the bridge answers itself. It keeps its name when the app has a tool of the same one.
+type bridgeTool struct {
+	name, description string
+	schema            map[string]any
+	handler           mcp.ToolHandler
+	acts              bool
+}
+
+func (b *devBridge) ownTools() []bridgeTool {
+	var out []bridgeTool
+	for _, t := range devstate.Tools(b.dir) {
+		tool := bridgeTool{name: t.Name, description: t.Description, schema: t.Schema, handler: t.Handler}
+		if t.Name == devstate.StatusTool {
+			tool.schema = object(nil, map[string]any{
+				"after_build": map[string]any{"type": "integer", "minimum": 0, "description": "Wait up to 30 seconds for a build newer than this number to finish, then report it. Pass the last build number you saw, after you save."},
+			})
+			tool.handler = b.status
+		}
+		out = append(out, tool)
+	}
+	out = append(out, bridgeTool{
+		name: "dev_restart",
+		description: "Rebuild and restart the app now, wait for it, and return what dev_status does. A save already does this. " +
+			"Use it after a change the watcher does not see, such as an environment file, or to start the app again after it exited.",
+		schema: object(nil, map[string]any{}), handler: b.restart, acts: true,
+	})
+	return append(out, b.browserTools()...)
+}
+
+func (b *devBridge) restart(ctx context.Context, _ map[string]any) (any, error) {
+	s, err := devstate.Read(b.dir)
+	if err != nil || s.Phase == devstate.Stopped {
+		return devstate.Status(b.dir), nil
+	}
+	if err := devstate.RequestRestart(b.dir); err != nil {
+		return nil, err
+	}
+	return b.status(ctx, map[string]any{"after_build": float64(s.Build)})
 }
 
 func (b *devBridge) serve(ctx context.Context, in io.Reader) error {
@@ -147,6 +189,7 @@ func (b *devBridge) serve(ctx context.Context, in io.Reader) error {
 	var follow sync.WaitGroup
 	defer follow.Wait()
 	defer cancel()
+	defer b.browser.Close()
 	b.refresh(ctx)
 	follow.Go(func() { b.follow(ctx) })
 	return b.srv.ServeStdio(ctx, &handshakeReader{r: in, ready: b.ready}, b.out)
@@ -224,7 +267,7 @@ func (b *devBridge) replaceTools(tools []appTool) bool {
 	changed := false
 	next := map[string]appTool{}
 	for _, t := range tools {
-		if t.Name == devstate.StatusTool || t.Name == devstate.OutputTool {
+		if b.own[t.Name] {
 			continue
 		}
 		next[t.Name] = t
@@ -335,7 +378,7 @@ func (b *devBridge) forward(name string) mcp.ToolHandler {
 			return nil, refused
 		}
 		// Never sent again: the call may have run before the connection broke.
-		return toolError(fmt.Sprintf("%s got no answer from the app, and may or may not have run: %v. Call dev_status and dev_output to see why.", name, err)), nil
+		return devstate.Refused(fmt.Sprintf("%s got no answer from the app, and may or may not have run: %v. Call dev_status and dev_output to see why.", name, err)), nil
 	}
 }
 
@@ -344,11 +387,7 @@ func (b *devBridge) appDown(name string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return toolError(fmt.Sprintf("%s did not run: it needs the app, which is not up.\n%s", name, status)), nil
-}
-
-func toolError(text string) mcp.ToolResult {
-	return mcp.ToolResult{IsError: true, Content: []mcp.Content{mcp.TextContent(text)}}
+	return devstate.Refused(fmt.Sprintf("%s did not run: it needs the app, which is not up.\n%s", name, status)), nil
 }
 
 type appToolResult struct {
@@ -394,10 +433,17 @@ func (b *devBridge) listAppTools(ctx context.Context, addr string) ([]appTool, e
 	return nil, fmt.Errorf("tools/list went on past %d pages", bridgeMaxPages)
 }
 
-func (b *devBridge) ask(ctx context.Context, addr, method string, params, result any) error {
-	// The record is a file in the checkout, so its address must not send a call off this machine.
+// reachable refuses an address off this machine: the record it comes from is a file in the checkout.
+func reachable(addr string) error {
 	if !netguard.IsLoopbackAuthority(devstate.LocalAddr(addr)) {
 		return fmt.Errorf("the app listens on %s; only an app on a loopback address is reachable here", addr)
+	}
+	return nil
+}
+
+func (b *devBridge) ask(ctx context.Context, addr, method string, params, result any) error {
+	if err := reachable(addr); err != nil {
+		return err
 	}
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
@@ -409,6 +455,10 @@ func (b *devBridge) ask(ctx context.Context, addr, method string, params, result
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
+	// Read on every call: a new loop has a new key.
+	if key := devstate.Key(b.dir); key != "" {
+		req.Header.Set(devstate.KeyHeader, key)
+	}
 	resp, err := b.client.Do(req)
 	if err != nil {
 		return err
