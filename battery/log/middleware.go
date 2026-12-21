@@ -122,11 +122,14 @@ func (rw *countingResponseWriter) ReadFrom(src io.Reader) (int64, error) {
 }
 
 func (rw *countingResponseWriter) readFirstThenCopy(src io.Reader) (int64, error) {
-	var first [1]byte
+	// Probe up to 512 bytes (http.DetectContentType's sniff window) so copying
+	// without an explicit Content-Type preserves net/http content-type sniffing
+	// while an empty reader still avoids latching an implicit 200 status.
+	var probe [512]byte
 	for {
-		n, rerr := src.Read(first[:])
+		n, rerr := src.Read(probe[:])
 		if n > 0 {
-			return rw.finishReadFrom(first[:n], rerr, src)
+			return rw.finishReadFrom(probe[:n], rerr, src)
 		}
 		if rerr == io.EOF {
 			return 0, nil

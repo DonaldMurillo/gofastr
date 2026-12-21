@@ -231,16 +231,23 @@ func (w *visitorStatusWriter) WriteHeader(code int) {
 
 func (w *visitorStatusWriter) Write(b []byte) (int, error) {
 	if !w.wroteHeader {
-		w.WriteHeader(http.StatusOK)
+		w.status = http.StatusOK
+		w.wroteHeader = true
 	}
 	return w.ResponseWriter.Write(b)
 }
 
 func (w *visitorStatusWriter) ReadFrom(src io.Reader) (int64, error) {
-	var first [1]byte
+	if w.wroteHeader {
+		return io.Copy(w.ResponseWriter, src)
+	}
+	// Probe up to 512 bytes (http.DetectContentType's sniff window) so copying
+	// without an explicit Content-Type preserves net/http content-type sniffing
+	// while an empty reader still avoids latching an implicit 200 status.
+	var probe [512]byte
 	for {
-		n, rerr := src.Read(first[:])
-		written, werr := writeProbeBytes(w, first[:n])
+		n, rerr := src.Read(probe[:])
+		written, werr := writeProbeBytes(w, probe[:n])
 		if werr != nil {
 			return written, werr
 		}

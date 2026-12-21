@@ -44,7 +44,7 @@ func TestVisitorMiddlewareCountsUniqueNewAndAffectedWithoutStoringIDs(t *testing
 	for i := range fixedKey {
 		fixedKey[i] = byte(i + 1)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "visitors.key"), fixedKey, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "telemetry.key"), fixedKey, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	a := start(t, telemetry.Config{Dir: dir, EnableMCP: true, SampleRate: 1, Release: "rev-deadbeef"})
