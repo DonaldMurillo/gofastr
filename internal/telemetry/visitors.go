@@ -37,10 +37,15 @@ const (
 	VisitorService
 )
 
-type traceVisitor struct {
+type traceBindKey struct {
 	traceID string
-	kind    VisitorKind
-	hash1   uint64
+	spanID  string
+}
+
+type traceVisitor struct {
+	key   traceBindKey
+	kind  VisitorKind
+	hash1 uint64
 }
 
 // VisitorTracker counts unique users, new users, and affected users using
@@ -57,7 +62,7 @@ type VisitorTracker struct {
 	dirty         bool
 	minutes       map[int64]*visitorMinute
 	issues        map[string]*HLL
-	traceVisitors map[string]*list.Element
+	traceVisitors map[traceBindKey]*list.Element
 	traceOrder    *list.List
 }
 
@@ -118,7 +123,7 @@ func NewVisitorTracker(dir string) (*VisitorTracker, error) {
 		dayNum:        time.Now().UTC().Unix() / 86400,
 		minutes:       map[int64]*visitorMinute{},
 		issues:        map[string]*HLL{},
-		traceVisitors: map[string]*list.Element{},
+		traceVisitors: map[traceBindKey]*list.Element{},
 		traceOrder:    list.New(),
 	}
 	if err := vt.loadOrCreateKey(); err != nil {
@@ -251,16 +256,18 @@ func (vt *VisitorTracker) Observe(ev VisitorEvent) (isNew bool) {
 	return isNew
 }
 
-// BindTrace remembers the non-reversible visitor hash for an active trace ID
-// so the collector can attribute the finalized issue ID to the affected user.
-func (vt *VisitorTracker) BindTrace(traceID string, kind VisitorKind, hash1 uint64) {
-	if vt == nil || traceID == "" || hash1 == 0 || kind == VisitorService {
+// BindTrace remembers the non-reversible visitor hash for an active root span
+// (keyed by traceID + spanID so concurrent requests sharing a W3C trace ID
+// cannot cross-contaminate) so the collector can attribute finalized issues.
+func (vt *VisitorTracker) BindTrace(traceID, spanID string, kind VisitorKind, hash1 uint64) {
+	if vt == nil || traceID == "" || spanID == "" || hash1 == 0 || kind == VisitorService {
 		return
 	}
 	vt.mu.Lock()
 	defer vt.mu.Unlock()
-	entry := traceVisitor{traceID: traceID, kind: kind, hash1: hash1}
-	if el, ok := vt.traceVisitors[traceID]; ok {
+	k := traceBindKey{traceID: traceID, spanID: spanID}
+	entry := traceVisitor{key: k, kind: kind, hash1: hash1}
+	if el, ok := vt.traceVisitors[k]; ok {
 		el.Value = entry
 		vt.traceOrder.MoveToBack(el)
 		return
@@ -269,35 +276,53 @@ func (vt *VisitorTracker) BindTrace(traceID string, kind VisitorKind, hash1 uint
 		if front := vt.traceOrder.Front(); front != nil {
 			old := front.Value.(traceVisitor)
 			vt.traceOrder.Remove(front)
-			delete(vt.traceVisitors, old.traceID)
+			delete(vt.traceVisitors, old.key)
 		}
 	}
-	vt.traceVisitors[traceID] = vt.traceOrder.PushBack(entry)
+	vt.traceVisitors[k] = vt.traceOrder.PushBack(entry)
 }
 
-// ObserveTraceIssue consumes any bound visitor hash for traceID and, when
-// issueID is non-empty, attributes the finalized failed trace to the affected
-// user. Passing an empty issueID clears the binding for completed non-error
-// or dropped traces so it cannot contaminate later requests.
-func (vt *VisitorTracker) ObserveTraceIssue(at time.Time, traceID, issueID string) {
+// ObserveTraceIssue consumes any bound visitor hash for (traceID, spanID) and,
+// when issueID is non-empty, attributes the finalized failed trace to the
+// affected user. An empty issueID clears the binding for completed non-error
+// or dropped traces; an empty spanID clears all bindings for traceID when an
+// unfinished trace is evicted from the collector.
+func (vt *VisitorTracker) ObserveTraceIssue(at time.Time, traceID, spanID, issueID string) {
 	if vt == nil || traceID == "" {
 		return
 	}
 	vt.mu.Lock()
 	defer vt.mu.Unlock()
-	el, ok := vt.traceVisitors[traceID]
+	if spanID == "" {
+		vt.clearTraceLocked(traceID)
+		return
+	}
+	k := traceBindKey{traceID: traceID, spanID: spanID}
+	el, ok := vt.traceVisitors[k]
 	if !ok {
 		return
 	}
 	tv := el.Value.(traceVisitor)
 	vt.traceOrder.Remove(el)
-	delete(vt.traceVisitors, traceID)
+	delete(vt.traceVisitors, k)
 	if issueID == "" {
 		return
 	}
 	m := vt.minuteLocked(at.UTC().Unix() / 60)
 	m.affected.Add(tv.hash1)
 	vt.observeIssueLocked(m, issueID, tv.kind, tv.hash1, true)
+}
+
+func (vt *VisitorTracker) clearTraceLocked(traceID string) {
+	for el := vt.traceOrder.Front(); el != nil; {
+		next := el.Next()
+		tv := el.Value.(traceVisitor)
+		if tv.key.traceID == traceID {
+			vt.traceOrder.Remove(el)
+			delete(vt.traceVisitors, tv.key)
+		}
+		el = next
+	}
 }
 
 func (vt *VisitorTracker) minuteLocked(minute int64) *visitorMinute {
@@ -406,8 +431,9 @@ func (vt *VisitorTracker) Take(now time.Time, all bool) []byte {
 	for _, k := range keys {
 		m := vt.minutes[k]
 		delete(vt.minutes, k)
+		orig := time.Unix(k*60, 0).UTC()
 		ts := time.Unix(max(k, midnight)*60, 0).UTC()
-		out = appendVisitorLine(out, ts, m)
+		out = appendVisitorLine(out, ts, orig, m)
 	}
 	dirty := vt.dirty
 	var snap [16 << 10]byte
@@ -503,10 +529,15 @@ func snapshotOneMinute(minKey int64, m *visitorMinute) liveVisitorSnap {
 	return snap
 }
 
-func appendVisitorLine(b []byte, at time.Time, m *visitorMinute) []byte {
+func appendVisitorLine(b []byte, at, orig time.Time, m *visitorMinute) []byte {
 	b = append(b, `{"time":"`...)
 	b = at.UTC().AppendFormat(b, time.RFC3339)
 	b = append(b, '"')
+	if !orig.IsZero() && !orig.Equal(at) {
+		b = append(b, `,"orig":"`...)
+		b = orig.UTC().AppendFormat(b, time.RFC3339)
+		b = append(b, '"')
+	}
 	if s := m.accounts.Encode(); s != "" {
 		b = append(b, `,"acct":"`...)
 		b = append(b, s...)
@@ -570,46 +601,89 @@ func appendVisitorIssues(b []byte, issues map[string]*HLL) []byte {
 	return append(b, '}')
 }
 
-// IssuesAffected returns the estimated distinct humans affected by each
-// requested issueID within [from, to) in a single scan over persisted visitor
-// files plus live in-memory minutes. Zero from or to leaves that bound open.
-func (s *Store) IssuesAffected(from, to time.Time, issueIDs []string, live *VisitorTracker) (map[string]int64, error) {
+func visitorLineTime(line []byte) (time.Time, bool) {
+	if s, ok := stringField(line, `"orig":`); ok {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			return t, true
+		}
+	}
+	return lineTime(line)
+}
+
+func visitorScanTo(to time.Time) time.Time {
+	if to.IsZero() {
+		return to
+	}
+	// Yesterday's final minute(s) flushed after UTC midnight sit at the start of
+	// the next day's file with "time" clamped to 00:00Z and original minute in "orig".
+	return to.Add(time.Hour)
+}
+
+func inVisitorRange(at, fromMin, to time.Time) bool {
+	if !fromMin.IsZero() && at.Before(fromMin) {
+		return false
+	}
+	return to.IsZero() || at.Before(to)
+}
+
+func initIssueHLLs(issueIDs []string) map[string]*HLL {
 	merged := make(map[string]*HLL, len(issueIDs))
 	for _, id := range issueIDs {
 		if id != "" {
 			merged[id] = &HLL{}
 		}
 	}
+	return merged
+}
+
+func countIssueHLLs(merged map[string]*HLL) map[string]int64 {
+	out := make(map[string]int64, len(merged))
+	for id, h := range merged {
+		out[id] = h.Count()
+	}
+	return out
+}
+
+// IssuesAffected returns the estimated distinct humans affected by each
+// requested issueID in a single scan over persisted visitor files plus live
+// in-memory minutes. Visitor sketches are aggregated in 1-minute UTC buckets,
+// so [from, to) includes every 1-minute bucket overlapping the requested range
+// (i.e. bucket start in [from.UTC().Truncate(time.Minute), to)). Zero from or
+// to leaves that bound open.
+func (s *Store) IssuesAffected(from, to time.Time, issueIDs []string, live *VisitorTracker) (map[string]int64, error) {
+	if !from.IsZero() && !to.IsZero() && !to.After(from) {
+		return nil, nil
+	}
+	merged := initIssueHLLs(issueIDs)
 	if len(merged) == 0 {
 		return nil, nil
 	}
+	fromMin := from
+	if !fromMin.IsZero() {
+		fromMin = fromMin.UTC().Truncate(time.Minute)
+	}
 	live.rlockFlush()
 	defer live.runlockFlush()
-	err := s.scan(KindVisitors, from, to, false, false, func(line []byte) bool {
-		at, ok := lineTime(line)
-		if !ok || (!from.IsZero() && at.Before(from)) || (!to.IsZero() && !at.Before(to)) {
-			return true
+	err := s.scan(KindVisitors, fromMin, visitorScanTo(to), false, false, func(line []byte) bool {
+		if at, ok := visitorLineTime(line); ok && inVisitorRange(at, fromMin, to) {
+			foldIssueHLLs(line, merged)
 		}
-		foldIssueHLLs(line, merged)
 		return true
 	})
 	if err != nil {
 		return nil, err
 	}
-	for _, sn := range live.snapshotMinutes(from, to) {
+	for _, sn := range live.snapshotMinutes(fromMin, to) {
 		for id, h := range merged {
 			h.Merge(sn.issues[id])
 		}
 	}
-	out := make(map[string]int64, len(merged))
-	for id, h := range merged {
-		out[id] = h.Count()
-	}
-	return out, nil
+	return countIssueHLLs(merged), nil
 }
 
 // IssueAffected returns the estimated distinct humans affected by issueID
-// within [from, to). Zero from or to leaves that bound open.
+// across every 1-minute UTC bucket overlapping [from, to). Zero from or to
+// leaves that bound open.
 func (s *Store) IssueAffected(from, to time.Time, issueID string, live *VisitorTracker) (int64, error) {
 	if issueID == "" {
 		return 0, nil
@@ -653,7 +727,7 @@ func (s *Store) Visitors(from, to time.Time, step time.Duration, live *VisitorTr
 	live.rlockFlush()
 	defer live.runlockFlush()
 	a := newVisitorAcc(from, to, step, steps)
-	if err := s.scan(KindVisitors, from, to, false, false, a.foldLine); err != nil {
+	if err := s.scan(KindVisitors, from, visitorScanTo(to), false, false, a.foldLine); err != nil {
 		return VisitorSummary{}, nil, err
 	}
 	a.foldLive(live.snapshotMinutes(from, to))
@@ -757,7 +831,7 @@ func decodeHLLField(line []byte, key string) *HLL {
 }
 
 func (a *visitorAcc) foldLine(line []byte) bool {
-	at, ok := lineTime(line)
+	at, ok := visitorLineTime(line)
 	if !ok || at.Before(a.from) || !at.Before(a.to) {
 		return true
 	}
@@ -790,8 +864,8 @@ func (a *visitorAcc) points() []VisitorPoint {
 func (s *Store) activeNowVisitorsLocked(to time.Time, live *VisitorTracker) int64 {
 	nowAcc, nowAnon := &HLL{}, &HLL{}
 	fiveMin := to.Add(-5 * time.Minute)
-	_ = s.scan(KindVisitors, fiveMin, to, false, false, func(line []byte) bool {
-		at, ok := lineTime(line)
+	_ = s.scan(KindVisitors, fiveMin, visitorScanTo(to), false, false, func(line []byte) bool {
+		at, ok := visitorLineTime(line)
 		if !ok || at.Before(fiveMin) || !at.Before(to) {
 			return true
 		}

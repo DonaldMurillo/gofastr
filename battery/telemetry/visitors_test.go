@@ -293,21 +293,39 @@ func TestVisitorAffectedAttributedToFinalizedIssue(t *testing.T) {
 func TestVisitorSuccessfulTraceDoesNotContaminateExcludedFailedPoll(t *testing.T) {
 	a := start(t, telemetry.Config{})
 	sharedTrace := "0123456789abcdef0123456789abcdef"
+	inOK := make(chan struct{})
+	releaseOK := make(chan struct{})
 	a.app.Router().Get("/ok", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(handler.SetUser(r.Context(), "u-clean"))
+		close(inOK)
+		<-releaseOK
 		w.WriteHeader(http.StatusOK)
 	})))
 	a.app.Router().Get("/poll-fail", middleware.Tracing()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})))
-	req1 := httptest.NewRequest(http.MethodGet, "/ok", nil)
-	req1.Header.Set("Traceparent", "00-"+sharedTrace+"-1111111111111111-01")
-	a.app.Router().ServeHTTP(httptest.NewRecorder(), req1)
 
+	// Run /ok concurrently with /poll-fail sharing the same W3C trace ID.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req1 := httptest.NewRequest(http.MethodGet, "/ok", nil)
+		req1.Header.Set("Traceparent", "00-"+sharedTrace+"-1111111111111111-01")
+		a.app.Router().ServeHTTP(httptest.NewRecorder(), req1)
+	}()
+	<-inOK
 	req2 := httptest.NewRequest(http.MethodGet, "/poll-fail", nil)
 	req2.Header.Set("X-Gofastr-Poll", "1")
 	req2.Header.Set("Traceparent", "00-"+sharedTrace+"-2222222222222222-01")
 	a.app.Router().ServeHTTP(httptest.NewRecorder(), req2)
+	close(releaseOK)
+	<-done
+
+	// Also verify sequential reuse after /ok finishes.
+	req3 := httptest.NewRequest(http.MethodGet, "/poll-fail", nil)
+	req3.Header.Set("X-Gofastr-Poll", "1")
+	req3.Header.Set("Traceparent", "00-"+sharedTrace+"-3333333333333333-01")
+	a.app.Router().ServeHTTP(httptest.NewRecorder(), req3)
 
 	failID := itel.IssueID(itel.TraceSummary{Route: "GET /poll-fail", Status: http.StatusInternalServerError, Err: http.StatusText(http.StatusInternalServerError)})
 	got, err := a.tel.Reader().IssueAffected(time.Time{}, time.Time{}, failID, a.tel.Visitors())
@@ -315,6 +333,6 @@ func TestVisitorSuccessfulTraceDoesNotContaminateExcludedFailedPoll(t *testing.T
 		t.Fatalf("IssueAffected: %v", err)
 	}
 	if got != 0 {
-		t.Fatalf("excluded failed poll inherited affected user from earlier OK trace: got %d, want 0", got)
+		t.Fatalf("excluded failed poll inherited affected user from overlapping/earlier OK trace: got %d, want 0", got)
 	}
 }
