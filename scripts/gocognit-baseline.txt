@@ -3168,7 +3168,6 @@
 57 internal/telemetry/stats_test.go TestStatsMatchCountingByHand
 17 internal/telemetry/stats_test.go refCount
 26 internal/telemetry/statsbench_test.go BenchmarkStatsSevenDays
-16 internal/telemetry/store.go (*Store).days
 30 internal/telemetry/store.go (*Store).scanPlain
 37 internal/telemetry/store.go (*Store).scanSealed
 23 internal/telemetry/telemetrygen/gen.go (*gen).day

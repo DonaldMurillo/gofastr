@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -454,6 +455,24 @@ func TestScanPassesOverWhatItsListingLost(t *testing.T) {
 	})
 	if err != nil || n != 4 {
 		t.Errorf("scan read %d lines (err %v), want the 4 of the day that is left and no error", n, err)
+	}
+}
+
+// A listing that overlaps a sealing pass can hold neither file of the
+// day: the plain one is gone and the index came too late to be seen.
+func TestDayPackedDuringItsListingIsListed(t *testing.T) {
+	dir := t.TempDir()
+	dayOfLines(t, dir, day0, 20)
+	calls := 0
+	list := func() ([]fs.DirEntry, error) {
+		if calls++; calls > 1 {
+			return os.ReadDir(dir)
+		}
+		return nil, SealDay(dir, KindTraces, day0)
+	}
+	days, err := listDays(list, KindTraces, time.Time{}, time.Time{})
+	if err != nil || len(days) != 1 || !days[0].sealed {
+		t.Fatalf("listing = %+v (err %v), want the one sealed day", days, err)
 	}
 }
 
