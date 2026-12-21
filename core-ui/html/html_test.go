@@ -633,7 +633,9 @@ func TestUnorderedList(t *testing.T) {
 func TestListItem(t *testing.T) {
 	li := ListItem(ListItemConfig{}, render.Text("first"))
 	assertContains(t, li, "<li")
-	assertContains(t, li, `role="listitem"`)
+	if strings.Contains(string(li), "role=") {
+		t.Errorf("ListItem writes a redundant role: %s", li)
+	}
 }
 
 func TestDescriptionList(t *testing.T) {

@@ -69,6 +69,7 @@ const TrustedTypesPolicy = "gofastr"
 
 type resolvedSecurityHeaders struct {
 	csp                string
+	previewCSP         string
 	reportingEndpoints string
 	referrer           string
 	frameOptions       string
@@ -86,17 +87,25 @@ func resolveSecurityHeaders(cfg SecurityHeadersConfig) resolvedSecurityHeaders {
 		panic("middleware: SecurityHeadersConfig.CSPReportURI " + strconv.Quote(reportURI) +
 			" is not a bare URL: it may not hold a space, quote, comma, semicolon, backslash or control byte")
 	}
-	csp := cfg.ContentSecurityPolicy
+	csp, previewCSP := cfg.ContentSecurityPolicy, ""
 	if csp == "" {
-		csp = defaultCSP(reportURI, cfg.NoTrustedTypes, cfg.TrustedTypesPolicies)
+		csp = defaultCSP(reportURI, true, "")
+		if !cfg.NoTrustedTypes {
+			csp = defaultCSP(reportURI, false, TrustedTypesDirectives(cfg.TrustedTypesPolicies...))
+			previewCSP = defaultCSP(reportURI, false, previewTrustedTypes)
+		}
 	}
 	reportingEndpoints := ""
 	if reportURI != "" {
 		csp = withCSPReporting(csp, reportURI)
+		if previewCSP != "" {
+			previewCSP = withCSPReporting(previewCSP, reportURI)
+		}
 		reportingEndpoints = CSPReportEndpoint + `="` + reportURI + `"`
 	}
 	return resolvedSecurityHeaders{
 		csp:                csp,
+		previewCSP:         previewCSP,
 		reportingEndpoints: reportingEndpoints,
 		referrer:           defaultString(cfg.ReferrerPolicy, "no-referrer"),
 		frameOptions:       defaultString(cfg.FrameOptions, "DENY"),
@@ -116,7 +125,7 @@ func defaultString(val, fallback string) string {
 	return val
 }
 
-func defaultCSP(reportURI string, noTrustedTypes bool, extraPolicies []string) string {
+func defaultCSP(reportURI string, noTrustedTypes bool, trustedTypes string) string {
 	src := "'self'"
 	if reportURI != "" {
 		src += " 'report-sample'"
@@ -124,7 +133,7 @@ func defaultCSP(reportURI string, noTrustedTypes bool, extraPolicies []string) s
 	csp := "default-src " + src + "; img-src 'self' data:; object-src 'none'; worker-src 'self'; " +
 		"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 	if !noTrustedTypes {
-		csp += "; " + TrustedTypesDirectives(extraPolicies...)
+		csp += "; " + trustedTypes
 	}
 	return csp
 }
@@ -152,7 +161,12 @@ func SecurityHeaders(cfg SecurityHeadersConfig) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h := w.Header()
-			h.Set("Content-Security-Policy", sh.csp)
+			if sh.previewCSP != "" && isLinkPreviewFetcher(r.UserAgent()) {
+				h.Set("Content-Security-Policy", sh.previewCSP)
+				h.Add("Vary", "User-Agent")
+			} else {
+				h.Set("Content-Security-Policy", sh.csp)
+			}
 			if sh.reportingEndpoints != "" {
 				addReportingEndpoint(h, sh.reportingEndpoints)
 			}
@@ -169,6 +183,13 @@ func SecurityHeaders(cfg SecurityHeadersConfig) Middleware {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// previewTrustedTypes: headers/preview-fetchers-get-a-looser-name-list.
+const previewTrustedTypes = "require-trusted-types-for 'script'; trusted-types * 'allow-duplicates'"
+
+func isLinkPreviewFetcher(ua string) bool {
+	return strings.Contains(ua, "facebookexternalhit/") || strings.Contains(ua, "Twitterbot/")
 }
 
 func validCSPReportURI(u string) bool {

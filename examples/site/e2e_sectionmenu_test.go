@@ -441,8 +441,12 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 	sheet := `document.querySelector('[data-cui-widget="docs-section-menu"]')`
+	// The list scrolls inside the sheet; the handle and the title bar above
+	// it stay where they are.
+	list := sheet + `.querySelector('.cui-slot-scroll')`
+	closeTop := `(()=>{const s=` + sheet + `;return s.querySelector('.cui-sheet-head__close').getBoundingClientRect().top-s.getBoundingClientRect().top})()`
 
-	var overflow, scrolled, control float64
+	var overflow, scrolled, control, closeBefore, closeAfter, sheetScroll float64
 	var handle []float64
 	var lockAfterDrag, rootTouch, handleTouch string
 	touch := func(typ input.DispatchTouchEventType, y float64) chromedp.Action[chromedp.Void] {
@@ -469,20 +473,27 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('`+docsTrigger+`').click()`),
 		sheetOpen("docs-section-menu"),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-widget="docs-section-menu"] a[href="/docs/auth"]').closest('details').open=true`),
-		chromedptest.EvalInto(`(()=>{const s=`+sheet+`;return s.scrollHeight-s.clientHeight})()`, &overflow),
+		chromedptest.EvalInto(`(()=>{const s=`+list+`;return s.scrollHeight-s.clientHeight})()`, &overflow),
+		chromedptest.EvalInto(closeTop, &closeBefore),
 		chromedptest.EvalInto(`getComputedStyle(`+sheet+`).touchAction`, &rootTouch),
 		chromedptest.EvalInto(`getComputedStyle(`+sheet+`.querySelector('.cui-widget-drag-handle')).touchAction`, &handleTouch),
 		chromedptest.Send(input.SynthesizeScrollGesture, input.SynthesizeScrollGestureParams{X: 195, Y: 500, YDistance: -200, GestureSourceType: input.GestureSourceTypeTouch, PreventFling: new(false)}),
 		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			if control < 100 {
-				return chromedp.Do(ctx, scrollSettled(sheet+`.scrollTop`))
+				return chromedp.Do(ctx, scrollSettled(list+`.scrollTop`))
 			}
-			return chromedp.Do(ctx, waitFor(sheet+`.scrollTop>=100`))
+			return chromedp.Do(ctx, waitFor(list+`.scrollTop>=100`))
 		}),
-		chromedptest.EvalInto(sheet+`.scrollTop`, &scrolled),
-		scrollSettled(sheet+`.scrollTop`),
-		chromedp.Evaluate[chromedp.Void](sheet+`.scrollTop=0`),
-		waitFor(sheet+`.scrollTop===0`),
+		chromedptest.EvalInto(list+`.scrollTop`, &scrolled),
+		scrollSettled(list+`.scrollTop`),
+		// Scroll the list directly too, so a browser that cannot synthesize
+		// a touch scroll still checks that the title bar holds still.
+		chromedp.Evaluate[chromedp.Void](list+`.scrollTop=300`),
+		waitFor(list+`.scrollTop>=300`),
+		chromedptest.EvalInto(closeTop, &closeAfter),
+		chromedptest.EvalInto(sheet+`.scrollTop`, &sheetScroll),
+		chromedp.Evaluate[chromedp.Void](list+`.scrollTop=0`),
+		waitFor(list+`.scrollTop===0`),
 		chromedptest.EvalInto(`(()=>{const r=`+sheet+`.querySelector('.cui-widget-drag-handle').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`, &handle),
 	); err != nil {
 		t.Fatalf("sheet touch scroll: %v", err)
@@ -495,6 +506,9 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 	}
 	if handleTouch != "none" {
 		t.Errorf("drag handle touch-action = %q, want none so a drag reaches the runtime", handleTouch)
+	}
+	if closeAfter != closeBefore || sheetScroll != 0 {
+		t.Errorf("scrolling the list moved the close button from %.0fpx to %.0fpx below the sheet top (sheet scrollTop %.0f); the title bar must stay put", closeBefore, closeAfter, sheetScroll)
 	}
 	switch {
 	case control < 100:

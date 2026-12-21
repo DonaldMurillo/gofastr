@@ -688,6 +688,21 @@ func widgetCSS(def Definition) string {
 	ss.Rule(".cui-pos-bottom > .cui-slot:not(:has(> .cui-slot-bare))").
 		Set("padding", "{spacing.md} {spacing.lg} calc({spacing.lg} + env(safe-area-inset-bottom, 0px))").
 		End()
+	// A slot root marked .cui-slot-scroll scrolls itself: the open sheet
+	// becomes a column whose drag handle and slot padding never scroll, so a
+	// header the root pins at its top stays still while its list scrolls.
+	ss.Rule(".cui-pos-bottom[open]:has(> .cui-slot > .cui-slot-scroll)").
+		Set("display", "flex", "flex-direction", "column").
+		End()
+	ss.Rule(".cui-pos-bottom:has(> .cui-slot > .cui-slot-scroll) > *").
+		Set("flex", "none").
+		End()
+	ss.Rule(".cui-pos-bottom > .cui-slot:has(> .cui-slot-scroll)").
+		Set("flex", "1 1 auto", "min-block-size", "0", "display", "flex", "flex-direction", "column").
+		End()
+	ss.Rule(".cui-pos-bottom > .cui-slot > .cui-slot-scroll").
+		Set("flex", "1 1 auto", "min-block-size", "0", "overflow-y", "auto", "overscroll-behavior", "contain").
+		End()
 
 	ss.Rule(".cui-pos-center").
 		Set(

@@ -17,7 +17,7 @@ A web framework for one developer working with coding agents. Write the UI and s
 [![Go Reference](https://pkg.go.dev/badge/github.com/DonaldMurillo/gofastr.svg)](https://pkg.go.dev/github.com/DonaldMurillo/gofastr)
 [![License: MIT](https://img.shields.io/github/license/DonaldMurillo/gofastr)](LICENSE)
 
-**[Docs & component gallery →](https://donaldmurillo.github.io/gofastr/)**
+**[Docs & component gallery →](https://gofastr.dev/)**
 &nbsp;·&nbsp; [Why GoFastr?](framework/docs/content/philosophy.md)
 &nbsp;·&nbsp; [Get started](framework/docs/content/get-started.md)
 &nbsp;·&nbsp; [Live app in production](https://barcode.donaldmurillo.com/)
@@ -305,12 +305,12 @@ func main() {
 ## Live examples
 
 - **[Barcode & QR Code Maker](https://barcode.donaldmurillo.com/)** — production app built on GoFastr with web UI, batch exports, REST API, and an MCP server.
-- **[Docs & component gallery](https://donaldmurillo.github.io/gofastr/)** (`examples/site`) — live docs and interactive UI gallery running on GoFastr.
+- **[Docs & component gallery](https://gofastr.dev/)** (`examples/site`) — live docs and interactive UI gallery running on GoFastr.
 - **[Meridian](examples/meridian)** — SaaS billing console and marketing site built end-to-end with GoFastr. Run it locally with `go run ./examples/meridian`.
 
 ## Documentation
 
-Browse online at **[donaldmurillo.github.io/gofastr](https://donaldmurillo.github.io/gofastr/)**, offline in your terminal with `gofastr docs`, or start here in the repo ([full index](framework/docs/content/README.md)):
+Browse online at **[gofastr.dev](https://gofastr.dev/)**, offline in your terminal with `gofastr docs`, or start here in the repo ([full index](framework/docs/content/README.md)):
 
 - [Why GoFastr?](framework/docs/content/philosophy.md), [Get started](framework/docs/content/get-started.md), and [Comparison](framework/docs/content/comparison.md)
 - [Hydration and navigation](framework/docs/content/browser-runtime.md), [Building with agents](framework/docs/content/building-with-agents.md), and [Project structure](framework/docs/content/project-structure.md)

@@ -31,6 +31,10 @@ invariants:
     enforced_by:
       - test: core/middleware.TestDefaultCSPEnforcesTrustedTypes
       - test: core/middleware.TestTrustedTypesPolicyNameIsChecked
+  - id: preview-fetcher-gets-any-policy-name
+    rule: When the default policy enforces Trusted Types and the User-Agent names facebookexternalhit/ or Twitterbot/ (Apple's link preview sends both), the policy keeps require-trusted-types-for 'script' but its trusted-types allows any name and duplicates, and that response alone adds Vary User-Agent; a browser's policy is unchanged and a ContentSecurityPolicy the host sets is never swapped.
+    enforced_by:
+      - test: core/middleware.TestPreviewFetcherGetsAnyPolicyName
   - id: csp-reporting-opt-in
     rule: With CSPReportURI set, SecurityHeaders defines CSPReportEndpoint in Reporting-Endpoints beside any endpoints an outer handler set, preserving multiple nonblank header lines, dropping blank lines and keeping an existing CSPReportEndpoint on any line. It adds report-to and report-uri to each comma-separated policy that names neither and leaves one that names either as written, adds 'report-sample' to the default policy's default-src, and panics on a URI holding a space, quote, comma, semicolon, backslash or control byte; with it unset no reporting header or directive is sent.
     enforced_by:
@@ -60,6 +64,18 @@ decisions:
       - option: Add the directives to a host's own ContentSecurityPolicy.
         why: A policy the host sets is otherwise left alone by this middleware, which only appends reporting directives when CSPReportURI asks for them; TrustedTypesDirectives gives the host the two directives to add.
     upholds: [default-csp-enforces-trusted-types]
+  - id: preview-fetchers-get-a-looser-name-list
+    date: 2026-12-21
+    status: accepted
+    decision: A link-preview fetcher that runs page scripts gets the default policy with trusted-types * 'allow-duplicates'; browsers keep the named allow-list. Fetchers that only read the HTML (Discord, Slack) need nothing, since a CSP only constrains scripts. A faked User-Agent loosens only the faker's own copy of the page, and Vary User-Agent keeps a cache from serving that copy to a browser.
+    rejected:
+      - option: Drop the named allow-list for everyone.
+        why: Every browser visitor would lose the check on which policy names page scripts may create, to fix a fetcher that only builds a card.
+      - option: Leave it.
+        why: Apple's preview creates its own policy, so every GoFastr page showed no card in iMessage.
+      - option: Send Vary User-Agent on browser responses too.
+        why: The middleware wraps assets as well as pages, so every cached asset would split by User-Agent. The miss it prevents is a cache handing a fetcher the browser copy, which costs a card, and GoFastr pages are sent no-store.
+    upholds: [preview-fetcher-gets-any-policy-name]
   - id: report-both-ways
     date: 2026-11-21
     status: accepted

@@ -93,8 +93,8 @@ component you want almost certainly exists:
    inventory; `go doc .../framework/ui.<Name>` for one component's
    config and constructor.
 4. Live interactive guides with Go source at
-   `https://donaldmurillo.github.io/gofastr/components/<slug>` (and
-   `https://donaldmurillo.github.io/gofastr/headless/` for unstyled primitives),
+   `https://gofastr.dev/components/<slug>` (and
+   `https://gofastr.dev/headless/` for unstyled primitives),
    or locally via `gofastr docs serve` (add `--full` for server-backed demos).
 
 **Shape:**

@@ -85,6 +85,8 @@ Every `TrustedProxies` setting (`AppConfig`, `uihost.WithTrustedProxies`, `islan
 
 The default policy ends with `require-trusted-types-for 'script'; trusted-types gofastr`. In browsers that support Trusted Types, a plain string can no longer reach an HTML or script sink (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `DOMParser.parseFromString`, `document.write`, `eval`, a created `<script>`'s or a `Worker`'s URL): only a value made by an allowed policy passes, and only the policy named `gofastr` may be created. The runtime creates that policy (`middleware.TrustedTypesPolicy`) and routes every HTML string and script URL it writes through it; `core-ui/check`'s `LintTrustedTypesSinks` keeps the framework's own JavaScript on it. The lint flags `eval`, `window.eval` and `globalThis.eval`. The policy checks nothing: `window.__gofastr.updateHTML`, `fetchPage` and the internal `_html` / `_scriptURL` wrappers write their caller's string, so pass them only trusted HTML.
 
+Link previews: Apple's preview in iMessage loads the page in WebKit and creates Trusted Types policies of its own, so under the named list it shows no card. A request whose User-Agent names `facebookexternalhit/` or `Twitterbot/` (Apple's fetch sends both) gets `trusted-types * 'allow-duplicates'` instead: sinks still need a policy, but any name may create one. That response adds `Vary: User-Agent`, so a cache never serves it to a browser. Faking the User-Agent loosens only the faker's own copy of the page. A static export's policy can't vary per request, so exported pages still show no iMessage card.
+
 Your own scripts follow the same rule: build elements with `createElement` and `textContent`, or create a policy and name it:
 
 <!-- gofastr:compile

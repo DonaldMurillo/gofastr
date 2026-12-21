@@ -33,6 +33,14 @@ few lines, and link the PR or the docs page for the rest.
   `uihost.FirstPaintCacheFixed` for the previous first-use policy. Cached
   styles no longer retain pages through component names. See [first-paint CSS caching](framework/docs/content/runtime-contract.md#first-paint-css-caching).
 
+- **gofastr.dev has changelog, roadmap, security, license, contributing
+  and FAQ pages.** The first five render this repo's `CHANGELOG.md`,
+  `ROADMAP.md`, `SECURITY.md`, `LICENSE` and `CONTRIBUTING.md`, which a
+  new root package embeds as `gofastr.ProjectDocs`. Links between those
+  files and the docs now land on site pages. The footer links them, the
+  header's Docs button opens `/docs/`, and `/examples` lists the apps
+  built with GoFastr.
+
 ### Changed
 
 - **Sign in with ChatGPT is tested on macOS.** The ticket desk example
@@ -42,8 +50,35 @@ few lines, and link the PR or the docs page for the rest.
   it connects, the example now says it is connected instead of asking for
   a model it has already picked.
 
+- **`html.ListItem` writes a plain `<li>`.** It no longer adds
+  `role="listitem"`, which an `<li>` already has. The list keeps
+  `role="list"`. Pages with long menus get smaller: the docs rail sheds
+  380 of them.
+
+- **The docs site lives at [gofastr.dev](https://gofastr.dev/) only.**
+  Releases no longer deploy a copy to GitHub Pages. The README, the docs
+  index, the component guide and every contract rule's doc link point at
+  gofastr.dev, and the site's canonicals, sitemap and share card use it
+  when no origin is stamped at build time.
+
 ### Fixed
 
+- **iMessage shows link cards.** Apple's preview creates its own
+  Trusted Types policy, which the default CSP's named list refused, so
+  it showed no card. A request whose User-Agent names
+  `facebookexternalhit/` or `Twitterbot/` now gets `trusted-types *
+  'allow-duplicates'`, and that response varies on User-Agent. Browsers
+  keep the named list. See
+  [Security](framework/docs/content/security.md#trusted-types).
+- **Shared links unfurl with their description.** A page with any `og:`
+  tag but no `og:description` now gets one copied from its meta
+  description. Discord showed only the title before. See
+  [SEO](framework/docs/content/seo.md).
+- **The section menu sheet's title bar holds still.** A `BottomSheet`
+  slot root marked `.cui-slot-scroll` becomes the sheet's scroller.
+  `SectionMenuDrawer` uses it, so its title, close button and filter no
+  longer slide up to the sheet's edge as the list scrolls. See
+  [Widgets](framework/docs/content/widgets.md).
 - A command palette closed and opened again by a click opened with its
   list hidden. Pressing the palette's shortcut while it was open also
   hid the list.
