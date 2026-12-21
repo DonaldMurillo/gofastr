@@ -156,10 +156,11 @@ func metaContent(tag string) string {
 // ogDescriptionFallback returns an og:description copying the page's meta
 // description when the head carries og: tags but no og:description: link
 // unfurlers such as Discord read only og:description once a page has og:
-// tags. A head with no og: tag, or no description, gets none.
-func ogDescriptionFallback(parts []string) string {
+// tags. hostHead is the WithHeadHTML markup the full page adds, so its og:
+// tags count too. A head with no og: tag, or no description, gets none.
+func ogDescriptionFallback(parts []string, hostHead string) string {
 	head := strings.Join(parts, "\n")
-	keys := socialKeys(head)
+	keys := socialKeys(head + "\n" + hostHead)
 	if keys["og:description"] {
 		return ""
 	}

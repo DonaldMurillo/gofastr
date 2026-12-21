@@ -549,4 +549,20 @@ func TestOGDescriptionFollowsThePage(t *testing.T) {
 	if head := New(plain, WithDescription("Site text.")).screenHeadHTML(context.Background(), "/page", page); strings.Contains(head, "og:") {
 		t.Errorf("a host without Open Graph gained og: tags:\n%s", head)
 	}
+
+	// og: tags written through WithHeadHTML count as the page's too.
+	for _, tc := range []struct {
+		name string
+		opts []Option
+		want int
+	}{
+		{"head og:title", []Option{WithDescription("Site text."), WithHeadHTML(`<meta property="og:title" content="Site">`)}, 1},
+		{"head og:description", []Option{WithOpenGraph(OG{Title: "Site"}), WithHeadHTML(`<meta property="og:description" content="Host card.">`)}, 1},
+	} {
+		w := httptest.NewRecorder()
+		New(plain, tc.opts...).ServeHTTP(w, httptest.NewRequest("GET", "/page", nil))
+		if n := strings.Count(w.Body.String(), `property="og:description"`); n != tc.want {
+			t.Errorf("%s: %d og:description tags, want %d", tc.name, n, tc.want)
+		}
+	}
 }

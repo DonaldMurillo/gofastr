@@ -89,8 +89,9 @@ func resolveSecurityHeaders(cfg SecurityHeadersConfig) resolvedSecurityHeaders {
 	}
 	csp, previewCSP := cfg.ContentSecurityPolicy, ""
 	if csp == "" {
-		csp = defaultCSP(reportURI, cfg.NoTrustedTypes, TrustedTypesDirectives(cfg.TrustedTypesPolicies...))
+		csp = defaultCSP(reportURI, true, "")
 		if !cfg.NoTrustedTypes {
+			csp = defaultCSP(reportURI, false, TrustedTypesDirectives(cfg.TrustedTypesPolicies...))
 			previewCSP = defaultCSP(reportURI, false, previewTrustedTypes)
 		}
 	}

@@ -61,6 +61,11 @@ func TestPreviewFetcherGetsAnyPolicyName(t *testing.T) {
 	}
 	browser := serve(SecurityHeadersConfig{}, "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Safari/604.1")
 	bot := serve(SecurityHeadersConfig{CSPReportURI: "/csp"}, apple)
+	for _, ua := range []string{"facebookexternalhit/1.1", "Twitterbot/1.0"} {
+		if h := serve(SecurityHeadersConfig{}, ua); !strings.Contains(h.Get("Content-Security-Policy"), "trusted-types * 'allow-duplicates'") {
+			t.Errorf("%s got %q", ua, h.Get("Content-Security-Policy"))
+		}
+	}
 	if csp := browser.Get("Content-Security-Policy"); !strings.HasSuffix(csp, "trusted-types "+TrustedTypesPolicy) || browser.Get("Vary") != "" {
 		t.Errorf("a browser got %q, Vary %q", csp, browser.Get("Vary"))
 	}
@@ -77,4 +82,10 @@ func TestPreviewFetcherGetsAnyPolicyName(t *testing.T) {
 	if h := serve(SecurityHeadersConfig{ContentSecurityPolicy: own}, apple); h.Get("Content-Security-Policy") != own || h.Get("Vary") != "" {
 		t.Errorf("a host policy was rewritten for a preview fetcher: %q", h.Get("Content-Security-Policy"))
 	}
+}
+
+// With Trusted Types off, the policy names are never used, so a bad one
+// does not stop the app from starting.
+func TestNoTrustedTypesSkipsPolicyNames(t *testing.T) {
+	SecurityHeaders(SecurityHeadersConfig{NoTrustedTypes: true, TrustedTypesPolicies: []string{"legacy policy"}})
 }

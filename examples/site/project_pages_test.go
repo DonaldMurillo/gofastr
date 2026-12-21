@@ -27,16 +27,20 @@ func TestProjectPagesRender(t *testing.T) {
 		"/faq":          "Which databases does it support?",
 		"/examples":     "Built with GoFastr",
 	}
-	for path, want := range pages {
+	get := func(path string) (string, int) {
 		resp, err := http.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		doc := string(b)
-		if resp.StatusCode != http.StatusOK {
-			t.Errorf("GET %s: %d", path, resp.StatusCode)
+		return string(b), resp.StatusCode
+	}
+	anchors := map[string]bool{}
+	for path, want := range pages {
+		doc, code := get(path)
+		if code != http.StatusOK {
+			t.Errorf("GET %s: %d", path, code)
 			continue
 		}
 		if !strings.Contains(doc, want) {
@@ -51,6 +55,16 @@ func TestProjectPagesRender(t *testing.T) {
 			if h != "" && !strings.HasPrefix(h, "/") && !strings.HasPrefix(h, "#") && !strings.Contains(h, ":") {
 				t.Errorf("GET %s: relative link %q left for the browser to resolve", path, h)
 			}
+			if strings.HasPrefix(h, "/") && strings.Contains(h, "#") {
+				anchors[h] = true
+			}
+		}
+	}
+	// A link into another page lands on its heading, not the page top.
+	for h := range anchors {
+		path, id, _ := strings.Cut(h, "#")
+		if doc, _ := get(path); !strings.Contains(doc, ` id="`+id+`"`) {
+			t.Errorf("%s: the page has no id %q", h, id)
 		}
 	}
 	for file, page := range map[string]string{"ROADMAP.md": "/roadmap", "LICENSE": "/license", "framework/docs/content/seo.md": "/docs/seo"} {
