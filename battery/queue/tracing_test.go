@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -266,6 +267,10 @@ func TestDBQueueListJobsPreservesValidTraceParent(t *testing.T) {
 	if err := db.Enqueue(context.Background(), Job{Type: "bad_tp", TraceParent: "not-a-traceparent", MaxAttempts: 1}); err != nil {
 		t.Fatal(err)
 	}
+	futureTP := "fe-0123456789abcdef0123456789abcdef-0123456789abcdef-01-" + strings.Repeat("a", 4096)
+	if err := db.Enqueue(context.Background(), Job{Type: "future_tp", TraceParent: futureTP, MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
 	jobs, err := db.ListJobs(context.Background(), "all", 10, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -279,5 +284,9 @@ func TestDBQueueListJobsPreservesValidTraceParent(t *testing.T) {
 	}
 	if seen["bad_tp"] != "" {
 		t.Fatalf("DBQueue persisted invalid caller TraceParent %q", seen["bad_tp"])
+	}
+	wantCanon := "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+	if seen["future_tp"] != wantCanon {
+		t.Fatalf("DBQueue future TraceParent = %q (len %d), want canonical %q", seen["future_tp"], len(seen["future_tp"]), wantCanon)
 	}
 }

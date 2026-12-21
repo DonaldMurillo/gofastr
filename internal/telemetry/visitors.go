@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bytes"
+	"container/list"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -37,8 +38,9 @@ const (
 )
 
 type traceVisitor struct {
-	kind  VisitorKind
-	hash1 uint64
+	traceID string
+	kind    VisitorKind
+	hash1   uint64
 }
 
 // VisitorTracker counts unique users, new users, and affected users using
@@ -50,11 +52,13 @@ type VisitorTracker struct {
 	dayKey        [32]byte
 	dayNum        int64
 	mu            sync.Mutex
+	flushMu       sync.RWMutex
 	seen          SeenBloom
 	dirty         bool
 	minutes       map[int64]*visitorMinute
 	issues        map[string]*HLL
-	traceVisitors map[string]traceVisitor
+	traceVisitors map[string]*list.Element
+	traceOrder    *list.List
 }
 
 type visitorMinute struct {
@@ -114,7 +118,8 @@ func NewVisitorTracker(dir string) (*VisitorTracker, error) {
 		dayNum:        time.Now().UTC().Unix() / 86400,
 		minutes:       map[int64]*visitorMinute{},
 		issues:        map[string]*HLL{},
-		traceVisitors: map[string]traceVisitor{},
+		traceVisitors: map[string]*list.Element{},
+		traceOrder:    list.New(),
 	}
 	if err := vt.loadOrCreateKey(); err != nil {
 		_ = root.Close()
@@ -254,25 +259,42 @@ func (vt *VisitorTracker) BindTrace(traceID string, kind VisitorKind, hash1 uint
 	}
 	vt.mu.Lock()
 	defer vt.mu.Unlock()
-	if len(vt.traceVisitors) >= maxTraceBindings {
-		clear(vt.traceVisitors)
+	entry := traceVisitor{traceID: traceID, kind: kind, hash1: hash1}
+	if el, ok := vt.traceVisitors[traceID]; ok {
+		el.Value = entry
+		vt.traceOrder.MoveToBack(el)
+		return
 	}
-	vt.traceVisitors[traceID] = traceVisitor{kind: kind, hash1: hash1}
+	if len(vt.traceVisitors) >= maxTraceBindings {
+		if front := vt.traceOrder.Front(); front != nil {
+			old := front.Value.(traceVisitor)
+			vt.traceOrder.Remove(front)
+			delete(vt.traceVisitors, old.traceID)
+		}
+	}
+	vt.traceVisitors[traceID] = vt.traceOrder.PushBack(entry)
 }
 
-// ObserveTraceIssue attributes a finalized failed trace's issue ID to the
-// non-reversible visitor hash bound to traceID.
+// ObserveTraceIssue consumes any bound visitor hash for traceID and, when
+// issueID is non-empty, attributes the finalized failed trace to the affected
+// user. Passing an empty issueID clears the binding for completed non-error
+// or dropped traces so it cannot contaminate later requests.
 func (vt *VisitorTracker) ObserveTraceIssue(at time.Time, traceID, issueID string) {
-	if vt == nil || traceID == "" || issueID == "" {
+	if vt == nil || traceID == "" {
 		return
 	}
 	vt.mu.Lock()
 	defer vt.mu.Unlock()
-	tv, ok := vt.traceVisitors[traceID]
+	el, ok := vt.traceVisitors[traceID]
 	if !ok {
 		return
 	}
+	tv := el.Value.(traceVisitor)
+	vt.traceOrder.Remove(el)
 	delete(vt.traceVisitors, traceID)
+	if issueID == "" {
+		return
+	}
 	m := vt.minuteLocked(at.UTC().Unix() / 60)
 	m.affected.Add(tv.hash1)
 	vt.observeIssueLocked(m, issueID, tv.kind, tv.hash1, true)
@@ -404,6 +426,34 @@ func (vt *VisitorTracker) Take(now time.Time, all bool) []byte {
 	return out
 }
 
+func (vt *VisitorTracker) rlockFlush() {
+	if vt != nil {
+		vt.flushMu.RLock()
+	}
+}
+
+func (vt *VisitorTracker) runlockFlush() {
+	if vt != nil {
+		vt.flushMu.RUnlock()
+	}
+}
+
+// Flush removes finished minutes (or all when all=true) and passes them to
+// write while holding flushMu so concurrent readers never observe a gap
+// between live removal and disk persistence.
+func (vt *VisitorTracker) Flush(now time.Time, all bool, write func([]byte) error) error {
+	if vt == nil {
+		return nil
+	}
+	vt.flushMu.Lock()
+	defer vt.flushMu.Unlock()
+	lines := vt.Take(now, all)
+	if len(lines) == 0 {
+		return nil
+	}
+	return write(lines)
+}
+
 type liveVisitorSnap struct {
 	minute   int64
 	accounts *HLL
@@ -416,14 +466,6 @@ type liveVisitorSnap struct {
 	arrivals int64
 }
 
-func cloneHLL(src *HLL) *HLL {
-	if src == nil {
-		return nil
-	}
-	cp := *src
-	return &cp
-}
-
 func (vt *VisitorTracker) snapshotMinutes(from, to time.Time) []liveVisitorSnap {
 	if vt == nil {
 		return nil
@@ -433,7 +475,7 @@ func (vt *VisitorTracker) snapshotMinutes(from, to time.Time) []liveVisitorSnap 
 	out := make([]liveVisitorSnap, 0, len(vt.minutes))
 	for minKey, m := range vt.minutes {
 		at := time.Unix(minKey*60, 0).UTC()
-		if at.Before(from) || !at.Before(to) {
+		if (!from.IsZero() && at.Before(from)) || (!to.IsZero() && !at.Before(to)) {
 			continue
 		}
 		out = append(out, snapshotOneMinute(minKey, m))
@@ -444,10 +486,10 @@ func (vt *VisitorTracker) snapshotMinutes(from, to time.Time) []liveVisitorSnap 
 func snapshotOneMinute(minKey int64, m *visitorMinute) liveVisitorSnap {
 	snap := liveVisitorSnap{
 		minute:   minKey,
-		accounts: cloneHLL(m.accounts),
-		anon:     cloneHLL(m.anon),
-		services: cloneHLL(m.services),
-		affected: cloneHLL(m.affected),
+		accounts: m.accounts.Clone(),
+		anon:     m.anon.Clone(),
+		services: m.services.Clone(),
+		affected: m.affected.Clone(),
 		newAcct:  m.newAcct,
 		newAnon:  m.newAnon,
 		arrivals: m.arrivals,
@@ -455,7 +497,7 @@ func snapshotOneMinute(minKey int64, m *visitorMinute) liveVisitorSnap {
 	if len(m.issues) > 0 {
 		snap.issues = make(map[string]*HLL, len(m.issues))
 		for id, h := range m.issues {
-			snap.issues[id] = cloneHLL(h)
+			snap.issues[id] = h.Clone()
 		}
 	}
 	return snap
@@ -528,69 +570,93 @@ func appendVisitorIssues(b []byte, issues map[string]*HLL) []byte {
 	return append(b, '}')
 }
 
-// IssueAffected returns the estimated distinct humans affected by issueID
-// within [from, to) (or since startup if from is zero).
-func (s *Store) IssueAffected(from, to time.Time, issueID string, live *VisitorTracker) int64 {
-	if issueID == "" {
-		return 0
+// IssuesAffected returns the estimated distinct humans affected by each
+// requested issueID within [from, to) in a single scan over persisted visitor
+// files plus live in-memory minutes. Zero from or to leaves that bound open.
+func (s *Store) IssuesAffected(from, to time.Time, issueIDs []string, live *VisitorTracker) (map[string]int64, error) {
+	merged := make(map[string]*HLL, len(issueIDs))
+	for _, id := range issueIDs {
+		if id != "" {
+			merged[id] = &HLL{}
+		}
 	}
-	if from.IsZero() {
-		return live.IssueAffected(issueID)
+	if len(merged) == 0 {
+		return nil, nil
 	}
-	snaps := live.snapshotMinutes(from, to)
-	merged := &HLL{}
-	seenDisk := map[int64]bool{}
-	_ = s.scan(KindVisitors, from, to, false, false, func(line []byte) bool {
+	live.rlockFlush()
+	defer live.runlockFlush()
+	err := s.scan(KindVisitors, from, to, false, false, func(line []byte) bool {
 		at, ok := lineTime(line)
-		if !ok || at.Before(from) || !at.Before(to) {
+		if !ok || (!from.IsZero() && at.Before(from)) || (!to.IsZero() && !at.Before(to)) {
 			return true
 		}
-		seenDisk[at.UTC().Unix()/60] = true
-		if h := decodeIssueHLL(line, issueID); h != nil {
-			merged.Merge(h)
-		}
+		foldIssueHLLs(line, merged)
 		return true
 	})
-	for _, sn := range snaps {
-		if seenDisk[sn.minute] {
-			continue
-		}
-		merged.Merge(sn.issues[issueID])
+	if err != nil {
+		return nil, err
 	}
-	return merged.Count()
+	for _, sn := range live.snapshotMinutes(from, to) {
+		for id, h := range merged {
+			h.Merge(sn.issues[id])
+		}
+	}
+	out := make(map[string]int64, len(merged))
+	for id, h := range merged {
+		out[id] = h.Count()
+	}
+	return out, nil
 }
 
-func decodeIssueHLL(line []byte, issueID string) *HLL {
+// IssueAffected returns the estimated distinct humans affected by issueID
+// within [from, to). Zero from or to leaves that bound open.
+func (s *Store) IssueAffected(from, to time.Time, issueID string, live *VisitorTracker) (int64, error) {
+	if issueID == "" {
+		return 0, nil
+	}
+	counts, err := s.IssuesAffected(from, to, []string{issueID}, live)
+	if err != nil {
+		return 0, err
+	}
+	return counts[issueID], nil
+}
+
+func foldIssueHLLs(line []byte, merged map[string]*HLL) {
 	i := bytes.Index(line, []byte(`"iss":{`))
 	if i < 0 {
-		return nil
+		return
+	}
+	sub := line[i+len(`"iss":`):]
+	end := bytes.IndexByte(sub, '}')
+	if end < 0 {
+		return
 	}
 	var m map[string]string
-	sub := line[i+len(`"iss":`):]
-	if end := bytes.IndexByte(sub, '}'); end >= 0 {
-		if err := json.Unmarshal(sub[:end+1], &m); err == nil {
-			if enc := m[issueID]; enc != "" {
-				return DecodeHLL(enc)
-			}
+	if err := json.Unmarshal(sub[:end+1], &m); err != nil {
+		return
+	}
+	for id, enc := range m {
+		if target := merged[id]; target != nil && enc != "" {
+			target.Merge(DecodeHLL(enc))
 		}
 	}
-	return nil
 }
 
 // Visitors reads and merges non-reversible unique-user sketches over [from, to)
 // in step buckets, plus any live in-memory minutes from live without dropping
-// or double-counting across a concurrent flush.
+// or double-counting across a concurrent flush or same-minute restart.
 func (s *Store) Visitors(from, to time.Time, step time.Duration, live *VisitorTracker) (VisitorSummary, []VisitorPoint, error) {
 	from, step, steps, err := visitorWindow(from, to, step)
 	if err != nil {
 		return VisitorSummary{}, nil, err
 	}
-	snaps := live.snapshotMinutes(from, to)
+	live.rlockFlush()
+	defer live.runlockFlush()
 	a := newVisitorAcc(from, to, step, steps)
 	if err := s.scan(KindVisitors, from, to, false, false, a.foldLine); err != nil {
 		return VisitorSummary{}, nil, err
 	}
-	a.foldLive(snaps)
+	a.foldLive(live.snapshotMinutes(from, to))
 	accN, anonN := a.acc.Count(), a.anon.Count()
 	sum := VisitorSummary{
 		Unique:        accN + anonN,
@@ -602,7 +668,7 @@ func (s *Store) Visitors(from, to time.Time, step time.Duration, live *VisitorTr
 		NewVisitors:   a.newAnon,
 		Arrivals:      a.arrivals,
 		Affected:      a.aff.Count(),
-		ActiveNow:     s.activeNowVisitors(to, live),
+		ActiveNow:     s.activeNowVisitorsLocked(to, live),
 		DaysAvailable: len(a.daysSeen),
 	}
 	return sum, a.points(), nil
@@ -638,7 +704,6 @@ type visitorAcc struct {
 	newAnon  int64
 	arrivals int64
 	daysSeen map[int64]bool
-	seenMin  map[int64]bool
 }
 
 func newVisitorAcc(from, to time.Time, step time.Duration, steps int) *visitorAcc {
@@ -656,15 +721,11 @@ func newVisitorAcc(from, to time.Time, step time.Duration, steps int) *visitorAc
 		svc:      &HLL{},
 		aff:      &HLL{},
 		daysSeen: map[int64]bool{},
-		seenMin:  map[int64]bool{},
 	}
 }
 
 func (a *visitorAcc) foldLive(snaps []liveVisitorSnap) {
 	for _, sn := range snaps {
-		if a.seenMin[sn.minute] {
-			continue
-		}
 		at := time.Unix(sn.minute*60, 0).UTC()
 		a.daysSeen[at.Unix()/86400] = true
 		a.mergeBucket(at, sn.accounts, sn.anon, sn.services, sn.affected, sn.newAcct, sn.newAnon, sn.arrivals)
@@ -700,7 +761,6 @@ func (a *visitorAcc) foldLine(line []byte) bool {
 	if !ok || at.Before(a.from) || !at.Before(a.to) {
 		return true
 	}
-	a.seenMin[at.UTC().Unix()/60] = true
 	a.daysSeen[at.UTC().Unix()/86400] = true
 	na, _ := intField(line, `"new_acct":`)
 	nv, _ := intField(line, `"new_anon":`)
@@ -727,25 +787,19 @@ func (a *visitorAcc) points() []VisitorPoint {
 	return out
 }
 
-func (s *Store) activeNowVisitors(to time.Time, live *VisitorTracker) int64 {
+func (s *Store) activeNowVisitorsLocked(to time.Time, live *VisitorTracker) int64 {
 	nowAcc, nowAnon := &HLL{}, &HLL{}
 	fiveMin := to.Add(-5 * time.Minute)
-	snaps := live.snapshotMinutes(fiveMin, to)
-	seenMin := map[int64]bool{}
 	_ = s.scan(KindVisitors, fiveMin, to, false, false, func(line []byte) bool {
 		at, ok := lineTime(line)
 		if !ok || at.Before(fiveMin) || !at.Before(to) {
 			return true
 		}
-		seenMin[at.UTC().Unix()/60] = true
 		nowAcc.Merge(decodeHLLField(line, `"acct":`))
 		nowAnon.Merge(decodeHLLField(line, `"anon":`))
 		return true
 	})
-	for _, sn := range snaps {
-		if seenMin[sn.minute] {
-			continue
-		}
+	for _, sn := range live.snapshotMinutes(fiveMin, to) {
 		nowAcc.Merge(sn.accounts)
 		nowAnon.Merge(sn.anon)
 	}

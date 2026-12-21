@@ -279,17 +279,21 @@ func (p *Plugin) toolIssues(_ context.Context, params map[string]any) (any, erro
 		return nil, errors.New("telemetry: the trace files could not be read")
 	}
 	now := time.Now()
-	end := to
-	if end.IsZero() {
-		end = now
-	}
 	triage := p.Triage()
 	vt := p.Visitors()
+	ids := make([]string, len(issues))
+	for i, is := range issues {
+		ids[i] = is.ID
+	}
+	affected, err := store.IssuesAffected(from, to, ids, vt)
+	if err != nil {
+		return nil, errors.New("telemetry: the visitor files could not be read")
+	}
 	out := make([]map[string]any, len(issues))
 	for i, is := range issues {
 		row := itel.IssueRow(is)
 		row["triage_status"] = string(triage.EffectiveStatus(is.ID, is.Last, now))
-		row["users_affected"] = store.IssueAffected(from, end, is.ID, vt)
+		row["users_affected"] = affected[is.ID]
 		out[i] = row
 	}
 	firing := []string{}

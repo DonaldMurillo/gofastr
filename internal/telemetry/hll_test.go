@@ -5,6 +5,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -151,16 +153,216 @@ func TestVisitorFilesHonorConfiguredRetention(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, oldName), []byte(`{"time":"2026-06-10T00:00:00Z","arrivals":1}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w, err := NewWriter(Config{Dir: dir, Retention: 3 * 24 * time.Hour})
+	w, err := newWriter(Config{Dir: dir, Retention: 3 * 24 * time.Hour}, func() time.Time { return now }, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer w.Close()
-	w.now = func() time.Time { return now }
 	if err := w.prune(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, oldName)); !os.IsNotExist(err) {
 		t.Fatalf("visitor file older than configured 3d retention survived Prune: err=%v", err)
+	}
+}
+
+func TestVisitorSnapshotConcurrentObserveNoRace(t *testing.T) {
+	dir := t.TempDir()
+	vt, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt.Close()
+	store, err := Open(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC().Truncate(time.Minute)
+	issueA := "deadbeef00000001"
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			h1, h2 := vt.HashAccount(fmt.Sprintf("user-%d", i%250))
+			vt.Observe(VisitorEvent{At: now, Kind: VisitorAccount, Hash1: h1, Hash2: h2, Failed: true, IssueID: issueA})
+		}
+	}()
+	for range 40 {
+		if _, _, err := store.Visitors(now.Add(-time.Minute), now.Add(2*time.Minute), time.Minute, vt); err != nil {
+			close(stop)
+			wg.Wait()
+			t.Fatalf("Visitors: %v", err)
+		}
+		if _, err := store.IssuesAffected(now.Add(-time.Minute), now.Add(2*time.Minute), []string{issueA}, vt); err != nil {
+			close(stop)
+			wg.Wait()
+			t.Fatalf("IssuesAffected: %v", err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func TestSameMinuteRestartAndHistoricalIssueAffected(t *testing.T) {
+	dir := t.TempDir()
+	t1 := time.Date(2026, 6, 20, 12, 0, 10, 0, time.UTC)
+	t2 := time.Date(2026, 6, 20, 12, 0, 40, 0, time.UTC)
+	tLater := time.Date(2026, 6, 20, 12, 5, 10, 0, time.UTC)
+	issueA, issueB := "aaaa000000000001", "bbbb000000000002"
+
+	w, err := newWriter(Config{Dir: dir}, func() time.Time { return t1 }, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+
+	vt1, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1, h2 := vt1.HashAccount("u-before-restart")
+	vt1.Observe(VisitorEvent{At: t1, Kind: VisitorAccount, Hash1: h1, Hash2: h2, Failed: true, IssueID: issueA})
+	if err := w.FlushVisitors(vt1, true); err != nil {
+		t.Fatal(err)
+	}
+	_ = vt1.Close()
+
+	// Process restarts inside the SAME minute and records a second distinct user.
+	vt2, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt2.Close()
+	h3, h4 := vt2.HashAccount("u-after-restart")
+	vt2.Observe(VisitorEvent{At: t2, Kind: VisitorAccount, Hash1: h3, Hash2: h4, Failed: true, IssueID: issueA})
+	h5, h6 := vt2.HashAccount("u-later")
+	vt2.Observe(VisitorEvent{At: tLater, Kind: VisitorAccount, Hash1: h5, Hash2: h6, Failed: true, IssueID: issueB})
+
+	store, err := Open(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// Same-minute restart must merge both persisted and live users (2, not 1).
+	counts, err := store.IssuesAffected(time.Time{}, t2.Add(time.Minute), []string{issueA, issueB}, vt2)
+	if err != nil {
+		t.Fatalf("IssuesAffected: %v", err)
+	}
+	if counts[issueA] != 2 {
+		t.Fatalf("same-minute restart IssueA affected = %d, want 2", counts[issueA])
+	}
+	if counts[issueB] != 0 {
+		t.Fatalf("until bound leaked later IssueB = %d, want 0", counts[issueB])
+	}
+	// All-time open bounds with nil live tracker must still read persisted files.
+	persisted, err := store.IssuesAffected(time.Time{}, time.Time{}, []string{issueA}, nil)
+	if err != nil {
+		t.Fatalf("persisted IssuesAffected: %v", err)
+	}
+	if persisted[issueA] != 1 {
+		t.Fatalf("persisted all-time IssueA = %d, want 1", persisted[issueA])
+	}
+
+	// Same-minute restart on StatsWithLive must also sum persisted + live.
+	r1 := NewRollup()
+	r1.ObserveStatus(t1, "GET /x", 200, 10*time.Millisecond, false, false)
+	if err := w.FlushStats(r1, true); err != nil {
+		t.Fatal(err)
+	}
+	r2 := NewRollup()
+	r2.ObserveStatus(t2, "GET /x", 200, 10*time.Millisecond, false, false)
+	st, err := store.StatsWithLive(StatsQuery{From: t1.Truncate(time.Minute), To: t1.Add(2 * time.Minute), Step: time.Minute}, r2)
+	if err != nil {
+		t.Fatalf("StatsWithLive: %v", err)
+	}
+	if st.Total.N != 2 {
+		t.Fatalf("same-minute restart StatsWithLive Total.N = %d, want 2", st.Total.N)
+	}
+}
+
+func TestTriageEmptyFileAndByteLimitEviction(t *testing.T) {
+	emptyDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(emptyDir, triageFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenTriage(emptyDir); err == nil {
+		t.Fatal("OpenTriage accepted zero-byte truncated triage.json")
+	}
+
+	dir := t.TempDir()
+	ts, err := OpenTriage(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ts.Close()
+	base := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)
+	rel := "release-2026-06-20"
+	// Insert >1704 entries with release strings so JSON crosses maxTriageBytes before maxTriageEntries.
+	for i := range 1850 {
+		id := fmt.Sprintf("%016x", i+1)
+		if err := ts.Set(id, IssueResolved, rel, 0, base.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatalf("Set(%d) failed instead of evicting oldest: %v", i, err)
+		}
+	}
+	info, err := os.Stat(filepath.Join(dir, triageFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > maxTriageBytes {
+		t.Fatalf("triage.json size = %d, exceeds %d", info.Size(), maxTriageBytes)
+	}
+	if got := ts.EffectiveStatus(fmt.Sprintf("%016x", 1850), time.Time{}, base); got != IssueResolved {
+		t.Fatalf("newest entry status = %q, want resolved", got)
+	}
+	// Very long release strings are capped so they cannot blow the file budget.
+	if err := ts.Set(fmt.Sprintf("%016x", 9999), IssueResolved, strings.Repeat("r", 500), 0, base.Add(time.Hour)); err != nil {
+		t.Fatalf("Set with long release failed: %v", err)
+	}
+}
+
+func TestIssuesAffectedPropagatesScanErrorAndFIFOTraceBindings(t *testing.T) {
+	dir := t.TempDir()
+	// Corrupt sealed index must return an error instead of silently returning 0.
+	day := time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC)
+	if err := os.WriteFile(filepath.Join(dir, dayBase(KindVisitors, day)+extIndex), []byte("corrupt-index"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.IssuesAffected(day, day.Add(24*time.Hour), []string{"deadbeef00000001"}, nil); err == nil {
+		t.Fatal("IssuesAffected silently ignored corrupt sealed index")
+	}
+
+	// FIFO trace binding eviction drops only the oldest entry, never wiping recent ones.
+	vt, err := NewVisitorTracker(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt.Close()
+	for i := range maxTraceBindings + 2 {
+		vt.BindTrace(fmt.Sprintf("%032x", i+1), VisitorAccount, uint64(i+1))
+	}
+	now := time.Now().UTC()
+	issueID := "feedface00000001"
+	vt.ObserveTraceIssue(now, fmt.Sprintf("%032x", 1), issueID) // evicted oldest
+	if got := vt.IssueAffected(issueID); got != 0 {
+		t.Fatalf("evicted oldest trace binding still active: got %d, want 0", got)
+	}
+	vt.ObserveTraceIssue(now, fmt.Sprintf("%032x", maxTraceBindings+2), issueID) // newest survived
+	if got := vt.IssueAffected(issueID); got != 1 {
+		t.Fatalf("newest trace binding lost during eviction: got %d, want 1", got)
 	}
 }

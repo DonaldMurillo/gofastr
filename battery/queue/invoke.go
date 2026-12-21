@@ -15,13 +15,19 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/tracing"
 )
 
-// captureTraceParent validates any caller-supplied job.TraceParent (clearing
-// malformed values) and otherwise stamps it from ctx's active span.
+// captureTraceParent validates and canonicalizes any caller-supplied
+// job.TraceParent (clearing malformed values) and otherwise stamps it from
+// ctx's active span.
 func captureTraceParent(ctx context.Context, job *Job) {
 	if job.TraceParent != "" {
-		if _, ok := producerSpanLink(job.TraceParent); !ok {
+		link, ok := producerSpanLink(job.TraceParent)
+		if !ok {
 			job.TraceParent = ""
+			return
 		}
+		carrier := propagation.MapCarrier{}
+		propagation.TraceContext{}.Inject(trace.ContextWithSpanContext(context.Background(), link.SpanContext), carrier)
+		job.TraceParent = carrier.Get("traceparent")
 		return
 	}
 	if ctx == nil {

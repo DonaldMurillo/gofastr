@@ -3,6 +3,7 @@ package telemetry
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ const (
 	triageFile       = "triage.json"
 	maxTriageEntries = 2000
 	maxTriageBytes   = 256 << 10
+	maxTriageRelease = 128
 )
 
 // TriageStore holds operator triage state (open, resolved, muted) in a tiny
@@ -55,20 +57,22 @@ func OpenTriage(dir string) (*TriageStore, error) {
 }
 
 func loadTriageFile(root *os.Root) (map[string]IssueTriage, error) {
-	b, err := root.ReadFile(triageFile)
+	f, err := root.Open(triageFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]IssueTriage{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxTriageBytes+1))
+	if err != nil {
+		return nil, err
+	}
 	if len(b) > maxTriageBytes {
 		return nil, errors.New("telemetry: triage state exceeds size limit")
 	}
-	items := map[string]IssueTriage{}
-	if len(b) == 0 {
-		return items, nil
-	}
+	var items map[string]IssueTriage
 	if err := json.Unmarshal(b, &items); err != nil {
 		return nil, err
 	}
@@ -164,7 +168,7 @@ func (ts *TriageStore) Set(issueID string, status IssueStatus, release string, m
 	backup := cloneTriageMap(ts.items)
 	pruneTriageMap(ts.items, at, issueID, status != IssueOpen)
 	applyTriageUpdate(ts.items, issueID, status, release, mutedUntil, at)
-	data, err := marshalBoundedTriage(ts.items)
+	data, err := marshalBoundedTriage(ts.items, issueID)
 	if err == nil {
 		err = persistTriage(ts.root, data)
 	}
@@ -197,28 +201,41 @@ func pruneTriageMap(items map[string]IssueTriage, now time.Time, keepID string, 
 	evictOldestTriage(items)
 }
 
-func evictOldestTriage(items map[string]IssueTriage) {
+func evictOldestTriageExcept(items map[string]IssueTriage, keepID string) bool {
 	var oldestID string
 	var oldestAt time.Time
 	for id, rec := range items {
+		if id == keepID {
+			continue
+		}
 		if oldestID == "" || rec.UpdatedAt.Before(oldestAt) || (rec.UpdatedAt.Equal(oldestAt) && id < oldestID) {
 			oldestID, oldestAt = id, rec.UpdatedAt
 		}
 	}
-	if oldestID != "" {
-		delete(items, oldestID)
+	if oldestID == "" {
+		return false
 	}
+	delete(items, oldestID)
+	return true
 }
 
-func marshalBoundedTriage(items map[string]IssueTriage) ([]byte, error) {
-	data, err := json.Marshal(items)
-	if err != nil {
-		return nil, err
+func evictOldestTriage(items map[string]IssueTriage) {
+	evictOldestTriageExcept(items, "")
+}
+
+func marshalBoundedTriage(items map[string]IssueTriage, keepID string) ([]byte, error) {
+	for {
+		data, err := json.Marshal(items)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) <= maxTriageBytes {
+			return data, nil
+		}
+		if !evictOldestTriageExcept(items, keepID) {
+			return nil, errors.New("telemetry: triage state exceeds size limit")
+		}
 	}
-	if len(data) > maxTriageBytes {
-		return nil, errors.New("telemetry: triage state exceeds size limit")
-	}
-	return data, nil
 }
 
 func applyTriageUpdate(items map[string]IssueTriage, issueID string, status IssueStatus, release string, mutedUntil, now time.Time) {
@@ -228,6 +245,9 @@ func applyTriageUpdate(items map[string]IssueTriage, issueID string, status Issu
 	}
 	rec := IssueTriage{Status: status, UpdatedAt: now, MutedUntil: mutedUntil}
 	if status == IssueResolved {
+		if len(release) > maxTriageRelease {
+			release = release[:maxTriageRelease]
+		}
 		rec.ResolvedRelease = release
 	}
 	items[issueID] = rec
