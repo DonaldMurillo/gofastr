@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
 )
 
@@ -334,5 +335,35 @@ func TestVisitorSuccessfulTraceDoesNotContaminateExcludedFailedPoll(t *testing.T
 	}
 	if got != 0 {
 		t.Fatalf("excluded failed poll inherited affected user from overlapping/earlier OK trace: got %d, want 0", got)
+	}
+}
+
+func TestVisitorAnonymousResolvesTrustedProxyIP(t *testing.T) {
+	a := start(t, telemetry.Config{})
+	a.app.Router().Get("/landing", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	trusted := clientip.ParseProxies([]string{"10.0.0.1"})
+	send := func(remote, xff string) {
+		req := httptest.NewRequest(http.MethodGet, "/landing", nil)
+		req = req.WithContext(clientip.WithTrusted(req.Context(), trusted))
+		req.RemoteAddr = remote
+		req.Header.Set("User-Agent", "Mozilla/5.0 SameUA")
+		req.Header.Set("X-Forwarded-For", xff)
+		a.app.Router().ServeHTTP(httptest.NewRecorder(), req)
+	}
+	// Two distinct browsers behind the trusted proxy count as 2 anonymous visitors.
+	send("10.0.0.1:40001", "203.0.113.10")
+	send("10.0.0.1:40002", "203.0.113.20")
+	// Spoofed XFF from an untrusted peer collapses onto the single peer address (+1, total 3).
+	send("198.51.100.5:50001", "203.0.113.30")
+	send("198.51.100.5:50002", "203.0.113.40")
+
+	vis, _, err := a.tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, a.tel.Visitors())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vis.Anonymous != 3 {
+		t.Fatalf("Anonymous = %d, want 3 (2 trusted XFF clients + 1 untrusted peer)", vis.Anonymous)
 	}
 }
