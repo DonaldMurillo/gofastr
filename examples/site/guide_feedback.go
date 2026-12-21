@@ -423,7 +423,7 @@ var feedbackGuides = map[string]componentGuide{
 	},
 	"statuspill": {
 		Use:     "Presentational kicker pill for versions, release channels, or environment labels with an optional leading dot. Use StatusBadge when semantic success, warning, or danger colors are needed.",
-		Notes:   "Label is required. Tone defaults to StatusPillNeutral (muted text on surface); StatusPillAccent uses full-strength text on a soft surface with a primary dot. Dot: true prepends an aria-hidden dot indicator.",
+		Notes:   "Label is required unless Slice is set. Tone defaults to StatusPillNeutral (muted text on surface); StatusPillAccent uses full-strength text on a soft surface with a primary dot. Dot: true prepends an aria-hidden dot indicator. Slice (a *store.Slice[string], with Ctx) binds the label to a client signal or a store.Computed slice: the server paints the request's value and the runtime replaces the text when the signal changes.",
 		Symbols: []string{"StatusPill", "StatusPillConfig", "StatusPillTone"},
 		Related: []string{"statusbadge", "tag", "pollingindicator"},
 		Examples: []componentExample{
@@ -608,9 +608,9 @@ func exampleNotificationVariants() render.HTML {
 func exampleNotificationBellLiveCount() render.HTML {
 	trigger := ui.NotificationBellTrigger(context.Background(), ui.NotificationBellConfig{
 		ID:           "guide-bell-trigger",
-		Name:         "tracker-bell",
+		Name:         "guide-bell",
 		Label:        "Inbox",
-		Href:         "/examples/tracker/inbox",
+		Href:         "/components/notificationbell",
 		UnreadCount:  3,
 		SignalUnread: "guide-bell-unread",
 	})
@@ -1545,9 +1545,9 @@ func exampleRatingDisplayVsInput() render.HTML {
 
 func guideSetupNotificationBell(r *router.Router) {
 	_, pop := ui.NotificationBell(ui.NotificationBellConfig{
-		Name:         "tracker-bell",
+		Name:         "guide-bell",
 		Label:        "Inbox",
-		Href:         "/examples/tracker/inbox",
+		Href:         "/components/notificationbell",
 		SignalUnread: "guide-bell-unread",
 		Items: []ui.NotificationItem{
 			{Title: "Deploy finished", Body: "v2.14.0 serving 100% traffic", Time: "2m ago", Unread: true},

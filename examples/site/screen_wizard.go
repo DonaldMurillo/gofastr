@@ -1,188 +1,273 @@
 package main
 
 // =============================================================================
-// Wizard E2E demo, /forms/wizard (ported from examples/website).
+// Wizard demo, /forms/wizard.
 //
-// A self-contained 3-step wizard with a real round-trip server: Continue/Back
-// post the form, the handler accumulates entered values via hidden fields, the
-// wizard re-renders at the new step, and the final Submit captures the payload
-// to a package-local var the wizard E2E tests assert against.
-//
-// The page is intentionally minimal, no site chrome, no SPA shell, because
-// the form submits to itself with method=POST and the response must be served
-// as the next full page. The wizard handler is registered in main.go.
+// A 3-step ui.StepWizard with a real server round trip. GET renders the
+// registered screen in the site layout. POST to the same path is
+// wizardDemoPost: with the runtime on the page the wizard's Island makes
+// each submit an RPC whose answer is the re-rendered region; without it
+// the native POST is answered with the whole page through
+// UIHost.RenderScreen. Entered values travel in the form body as hidden
+// fields, never in the URL, and the server keeps none of them.
 // =============================================================================
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/mail"
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
-const wizardDemoPath = "/forms/wizard"
+const (
+	wizardDemoPath = "/forms/wizard"
+	// wizardDemoSignal names the region an island answer replaces.
+	wizardDemoSignal = "wizard-demo"
+	// wizardDemoStepCount is how many steps the demo has; the flow and
+	// the completeness check read the same number.
+	wizardDemoStepCount = 3
+)
 
 // wizardDemoFields lists every input the wizard collects across its three
-// steps. Any field not on the current step is carried forward via a hidden
-// input so the server-side accumulator picks it up on the next POST.
+// steps. A field not on the current step rides forward as a hidden input.
 var wizardDemoFields = []string{
 	"wd-name", "wd-email", "wd-theme", "wd-comments",
 }
 
-var (
-	wizardDemoMu       sync.Mutex
-	wizardDemoLastVals url.Values
-)
-
-// wizardDemoReset clears the last-submission record. Used by tests.
-func wizardDemoReset() {
-	wizardDemoMu.Lock()
-	wizardDemoLastVals = nil
-	wizardDemoMu.Unlock()
+// wizardDemoLabels are the reader's words for each field, used by the
+// validation summary and the confirmation.
+var wizardDemoLabels = map[string]string{
+	"wd-name":     "Full name",
+	"wd-email":    "Email",
+	"wd-theme":    "Theme",
+	"wd-comments": "Comments",
 }
 
-// wizardDemoLast returns the most recent captured form payload, or nil.
-func wizardDemoLast() url.Values {
-	wizardDemoMu.Lock()
-	defer wizardDemoMu.Unlock()
-	if wizardDemoLastVals == nil {
-		return nil
+// wizardDemoState is one render of the wizard region: the step on screen,
+// the values carried so far, the failed step's errors, and whether the
+// final submit was accepted.
+type wizardDemoState struct {
+	Step   int
+	Values url.Values
+	Errors ui.FieldErrors
+	Done   bool
+}
+
+// wizardDemoInput is what one POST says: the step it was sent from, the
+// button pressed and the values the form carried.
+type wizardDemoInput struct {
+	Step   int
+	Action string
+	Values url.Values
+}
+
+// wizardDemoIslandBody is the island RPC's JSON body: the runtime sends
+// every named control of the form, the pressed button included.
+type wizardDemoIslandBody struct {
+	Name     string `json:"wd-name"`
+	Email    string `json:"wd-email"`
+	Theme    string `json:"wd-theme"`
+	Comments string `json:"wd-comments"`
+	Action   string `json:"wizard_action"`
+	Step     string `json:"_step"`
+}
+
+// WizardDemoScreen is the page at /forms/wizard. The registered zero
+// value renders step one; wizardDemoPost renders it with a POST's state.
+type WizardDemoScreen struct {
+	State wizardDemoState
+}
+
+func (*WizardDemoScreen) ScreenTitle(ctx context.Context) string { return "Wizard demo" }
+
+func (*WizardDemoScreen) ScreenDescription(ctx context.Context) string {
+	return "A three-step StepWizard that validates each step on the server, swaps in place with script and posts whole pages without it."
+}
+
+func (*WizardDemoScreen) ScreenType() app.ScreenType { return app.ScreenPage }
+
+func (s *WizardDemoScreen) Render() render.HTML { return s.render(context.Background()) }
+
+func (s *WizardDemoScreen) RenderCtx(ctx context.Context) render.HTML { return s.render(ctx) }
+
+func (s *WizardDemoScreen) render(ctx context.Context) render.HTML {
+	return ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow, Pad: ui.ContainerPadPage}, ui.Stack(ui.StackConfig{Gap: ui.GapLG},
+		ui.PageHeader(ui.PageHeaderConfig{
+			Title:    "Wizard demo",
+			Subtitle: "Each Continue posts the step to the server, which checks it and answers with the next one. Turn script off and the same form posts whole pages.",
+		}),
+		wizardDemoRegion(ctx, s.State),
+	))
+}
+
+// wizardDemoRegion is the signal-bound region the island answer replaces.
+func wizardDemoRegion(ctx context.Context, state wizardDemoState) render.HTML {
+	return interactive.BindHTML(
+		html.Div(html.DivConfig{ID: "wd-region"}, wizardDemoRegionBody(ctx, state)),
+		wizardDemoSignal)
+}
+
+// wizardDemoRegionBody is the region's content: the wizard at its step,
+// or the confirmation once the final submit is accepted.
+func wizardDemoRegionBody(ctx context.Context, state wizardDemoState) render.HTML {
+	if state.Done {
+		return wizardDemoConfirmation(state.Values)
 	}
-	out := make(url.Values, len(wizardDemoLastVals))
-	for k, v := range wizardDemoLastVals {
-		dup := make([]string, len(v))
-		copy(dup, v)
-		out[k] = dup
+	values := state.Values
+	if values == nil {
+		values = url.Values{}
 	}
-	return out
+	return ui.StepWizard(ui.StepWizardConfig{
+		Action:       wizardDemoPath,
+		Method:       "POST",
+		CurrentStep:  state.Step,
+		HiddenFields: wizardDemoHiddenCarry(state.Step, values),
+		Steps:        wizardDemoSteps(values, state.Errors),
+		Island:       headless.Island{Endpoint: wizardDemoPath, Signal: wizardDemoSignal},
+		// The server owns validation, so the form is novalidate: a
+		// browser bubble on an untouched step would stop the flow the
+		// demo exists to show.
+		ExtraAttrs: html.Attrs{"novalidate": ""},
+		// The control ids equal the field names, so the summary's links
+		// need no FieldIDs map.
+		ID:          "wd-form",
+		Errors:      state.Errors,
+		FieldLabels: map[string]string{"wd-name": wizardDemoLabels["wd-name"], "wd-email": wizardDemoLabels["wd-email"]},
+		FieldOrder:  []string{"wd-name", "wd-email"},
+		Ctx:         ctx,
+	})
 }
 
-func wizardDemoStore(v url.Values) {
-	wizardDemoMu.Lock()
-	defer wizardDemoMu.Unlock()
-	wizardDemoLastVals = v
-}
-
-// WizardDemoHandler serves the 3-step wizard at /forms/wizard.
-//
-// GET → render step 0 with empty values.
-// POST → read wizard_action ("next" | "back") and _step (the step the form
-// was submitted from), clamp the next step into [0, len-1], and re-render. On
-// the final-step "next" the payload is recorded and a confirmation page shows.
-// wizardDemoStepCount is how many steps the demo has; the handler and
-// the completeness check read the same number.
-const wizardDemoStepCount = 3
-
-func WizardDemoHandler(w http.ResponseWriter, r *http.Request) {
-	values := url.Values{}
-	action := ""
-	submittedStep := 0
-
-	if r.Method == http.MethodPost {
-		// Cap the body: a sitemap-listed public form must not buffer an
-		// attacker-chosen body (the stdlib only refuses at its own 10 MiB
-		// urlencoded floor). 4 KiB covers three short fields.
+// wizardDemoPost answers POST /forms/wizard. A JSON body is the island
+// RPC and gets the region's HTML; any other body is the native POST and
+// gets the whole page through the host's document pipeline. Neither
+// answer is cached, since both echo what the reader typed.
+func wizardDemoPost(host *uihost.UIHost) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		island := strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")
+		// A sitemap-listed public form must not buffer an attacker-chosen
+		// body; 4 KiB covers four short fields.
 		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-		if err := r.ParseForm(); err != nil {
-			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-				return
-			}
-			http.Error(w, "invalid form", http.StatusBadRequest)
+		var in wizardDemoInput
+		var ok bool
+		if island {
+			in, ok = wizardDemoReadJSON(w, r)
+		} else {
+			in, ok = wizardDemoReadForm(w, r)
+		}
+		if !ok {
 			return
 		}
-		for _, name := range wizardDemoFields {
-			if v := r.PostForm.Get(name); v != "" {
-				values.Set(name, v)
-			}
+		state := wizardDemoNext(in)
+		if island {
+			w.Header().Set("Cache-Control", "no-store")
+			render.RespondHTML(w, wizardDemoRegionBody(r.Context(), state))
+			return
 		}
-		action = r.PostForm.Get("wizard_action")
-		if s := r.PostForm.Get("_step"); s != "" {
-			if n, err := strconv.Atoi(s); err == nil {
-				submittedStep = n
-			}
+		host.RenderScreen(w, r, &WizardDemoScreen{State: state}, uihost.ScreenResponse{CacheControl: "no-store"})
+	}
+}
+
+func wizardDemoReadForm(w http.ResponseWriter, r *http.Request) (wizardDemoInput, bool) {
+	if err := r.ParseForm(); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return wizardDemoInput{}, false
+		}
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return wizardDemoInput{}, false
+	}
+	values := url.Values{}
+	for _, name := range wizardDemoFields {
+		if v := r.PostForm.Get(name); v != "" {
+			values.Set(name, v)
 		}
 	}
+	return wizardDemoInput{
+		Step:   wizardDemoAtoi(r.PostForm.Get("_step")),
+		Action: r.PostForm.Get("wizard_action"),
+		Values: values,
+	}, true
+}
 
-	// The server owns validation (the form is novalidate), so the
-	// submitted step is validated before the flow advances or the
-	// confirmation renders: a blank or malformed value re-renders the
-	// same step with the field's error set and the summary populated.
-	errs := ui.FieldErrors{}
-	if r.Method == http.MethodPost && action == "next" {
-		errs = wizardDemoValidate(submittedStep, values)
+func wizardDemoReadJSON(w http.ResponseWriter, r *http.Request) (wizardDemoInput, bool) {
+	var body wizardDemoIslandBody
+	if err := handler.DecodeStrict(r.Body, &body); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return wizardDemoInput{}, false
+		}
+		// Constant on purpose: the parse error text is request data.
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return wizardDemoInput{}, false
 	}
+	values := url.Values{}
+	for name, v := range map[string]string{
+		"wd-name": body.Name, "wd-email": body.Email,
+		"wd-theme": body.Theme, "wd-comments": body.Comments,
+	} {
+		if v != "" {
+			values.Set(name, v)
+		}
+	}
+	return wizardDemoInput{Step: wizardDemoAtoi(body.Step), Action: body.Action, Values: values}, true
+}
 
-	totalSteps := wizardDemoStepCount
-	current := submittedStep
+func wizardDemoAtoi(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0
+	}
+	return n
+}
 
-	switch action {
+// wizardDemoNext is the flow: validate the step the POST came from, then
+// move forward, back, or to the confirmation.
+func wizardDemoNext(in wizardDemoInput) wizardDemoState {
+	state := wizardDemoState{Values: in.Values, Errors: ui.FieldErrors{}}
+	switch in.Action {
 	case "next":
-		// A step that failed validation re-renders itself; the flow
-		// neither advances nor confirms on an invalid step.
-		if len(errs) > 0 {
-			current = submittedStep
+		// A step that fails validation renders itself again.
+		if errs := wizardDemoValidate(in.Step, in.Values); len(errs) > 0 {
+			state.Step, state.Errors = in.Step, errs
 			break
 		}
-		// Final-step Next means Submit, capture and confirm. Guard against
-		// a stale POST with _step=last pushing past the last index.
-		if submittedStep >= totalSteps-1 {
-			// The step number came from the client, so a post of the
-			// final step carrying only the final field would otherwise
-			// confirm having skipped the name and the email. Every
-			// required field is checked here, and a failure sends the
-			// reader to the first step that is wrong.
-			if all, badStep := wizardDemoComplete(values); len(all) > 0 {
-				errs = all
-				current = badStep
-				break
-			}
-			wizardDemoStore(values)
-			render.RespondHTML(w, wizardDemoConfirmation(values))
-			return
+		if in.Step < wizardDemoStepCount-1 {
+			state.Step = in.Step + 1
+			break
 		}
-		current = submittedStep + 1
+		// Final-step Next means Submit. The step number came from the
+		// client, so every required field is checked again here, and a
+		// failure sends the reader to the first step that is wrong.
+		if errs, bad := wizardDemoComplete(in.Values); len(errs) > 0 {
+			state.Step, state.Errors = bad, errs
+			break
+		}
+		state.Done = true
 	case "back":
-		current = submittedStep - 1
+		state.Step = in.Step - 1
 	default:
-		current = 0
+		state.Step = 0
 	}
-
-	if current < 0 {
-		current = 0
-	}
-	if current >= totalSteps {
-		current = totalSteps - 1
-	}
-
-	render.RespondHTML(w, wizardDemoPage(current, values, errs))
+	state.Step = max(0, min(state.Step, wizardDemoStepCount-1))
+	return state
 }
 
-// wizardDemoValidate checks the fields visible on the given step and
-// returns the per-field errors. Steps past the wizard's range have no
-// visible fields to validate (their POST is clamped onto a real step
-// before rendering).
-//
-// It is not the whole story on a final submit: see wizardDemoComplete.
-// wizardDemoComplete validates every required field the wizard
-// collects, whatever step the client says it is on.
-//
-// The step number arrives in the request, so a client can post the
-// FINAL step with only the final step's field and skip the ones
-// before it. Validating the submitted step alone trusts that number;
-// this is the check that does not. A field that fails here belongs to
-// an earlier step, so the answer sends the reader back to the first
-// step that is wrong rather than confirming or re-rendering a step
-// whose own fields are fine.
+// wizardDemoComplete validates every required field the wizard collects,
+// whatever step the client says it is on, and names the first step that
+// fails.
 func wizardDemoComplete(values url.Values) (ui.FieldErrors, int) {
 	for step := range wizardDemoStepCount {
 		if errs := wizardDemoValidate(step, values); len(errs) > 0 {
@@ -192,6 +277,8 @@ func wizardDemoComplete(values url.Values) (ui.FieldErrors, int) {
 	return ui.FieldErrors{}, 0
 }
 
+// wizardDemoValidate checks the fields shown on the given step. Only step
+// one has required fields.
 func wizardDemoValidate(step int, values url.Values) ui.FieldErrors {
 	errs := ui.FieldErrors{}
 	if step != 0 {
@@ -208,69 +295,25 @@ func wizardDemoValidate(step int, values url.Values) ui.FieldErrors {
 	return errs
 }
 
-func wizardDemoPage(current int, values url.Values, errs ui.FieldErrors) render.HTML {
-	wiz := ui.StepWizard(ui.StepWizardConfig{
-		Action:       wizardDemoPath,
-		Method:       "POST",
-		CurrentStep:  current,
-		HiddenFields: wizardDemoHiddenCarry(current, values),
-		Steps:        wizardDemoSteps(values, errs),
-		// The handler owns the step flow and answers every POST
-		// server-side, so the form is novalidate for the same reason
-		// the newsletter's is: a browser validation bubble on an
-		// untouched step would trap the flow the demo exists to show.
-		ExtraAttrs: html.Attrs{"novalidate": ""},
-		// The failed submit re-renders through the same summary and
-		// focus hook ui.Form uses; the control ids equal the field
-		// names, so the summary's links need no FieldIDs map.
-		ID:          "wd-form",
-		Errors:      errs,
-		FieldLabels: map[string]string{"wd-name": "Full name", "wd-email": "Email"},
-		FieldOrder:  []string{"wd-name", "wd-email"},
-	})
-
-	body := render.Tag("body", nil, wizardDemoFrame(
-		html.Heading(html.HeadingConfig{Level: 1}, render.Text("Wizard demo")),
-		wiz,
-	))
-	return render.HTML("<!doctype html>") +
-		render.Tag("html", map[string]string{"lang": "en"},
-			render.Tag("head", nil,
-				render.VoidTag("meta", map[string]string{"charset": "utf-8"}),
-				render.Tag("title", nil, render.Text("Wizard demo")),
-				wizardDemoStylesheet(body),
-			),
-			body,
-		)
-}
-
+// wizardDemoConfirmation shows what the server received. The demo keeps
+// nothing, so this answer is the only record of the submission.
 func wizardDemoConfirmation(values url.Values) render.HTML {
-	items := []render.HTML{}
+	items := make([]ui.DetailItem, 0, len(wizardDemoFields))
 	for _, name := range wizardDemoFields {
-		items = append(items,
-			html.ListItem(html.ListItemConfig{},
-				html.Strong(html.TextConfig{}, render.Text(name+": ")),
-				render.Text(values.Get(name)),
-			))
+		items = append(items, ui.DetailItem{
+			Label: wizardDemoLabels[name],
+			Value: render.Text(values.Get(name)),
+		})
 	}
-	body := render.Tag("body", map[string]string{"data-wizard-confirm": "true"}, wizardDemoFrame(
-		html.Heading(html.HeadingConfig{Level: 1}, render.Text("Wizard submitted")),
-		html.UnorderedList(html.ListConfig{}, items...),
-	))
-	return render.HTML("<!doctype html>") +
-		render.Tag("html", map[string]string{"lang": "en"},
-			render.Tag("head", nil,
-				render.VoidTag("meta", map[string]string{"charset": "utf-8"}),
-				render.Tag("title", nil, render.Text("Wizard submitted")),
-				wizardDemoStylesheet(body),
-			),
-			body,
-		)
+	return ui.Callout(ui.CalloutConfig{
+		Variant: ui.StatusSuccess,
+		ID:      "wd-done",
+		Title:   "Wizard submitted",
+	}, ui.DetailList(ui.DetailListConfig{Items: items}))
 }
 
-// wizardDemoHiddenCarry emits hidden inputs for every field NOT visible on the
-// current step, plus a _step marker so the handler knows which step the user
-// just submitted from.
+// wizardDemoHiddenCarry emits hidden inputs for every field not shown on
+// the current step, plus a _step marker naming the step the form is on.
 func wizardDemoHiddenCarry(current int, values url.Values) []render.HTML {
 	visible := map[string]bool{}
 	switch current {
@@ -288,28 +331,17 @@ func wizardDemoHiddenCarry(current int, values url.Values) []render.HTML {
 			continue
 		}
 		if v := values.Get(name); v != "" {
-			out = append(out, render.VoidTag("input", map[string]string{
-				"type":  "hidden",
-				"name":  name,
-				"value": v,
-			}))
+			out = append(out, html.Input(html.InputConfig{Type: "hidden", Name: name, Value: v}))
 		}
 	}
-	out = append(out, render.VoidTag("input", map[string]string{
-		"type":  "hidden",
-		"name":  "_step",
-		"value": strconv.Itoa(current),
-	}))
-	return out
+	return append(out, html.Input(html.InputConfig{Type: "hidden", Name: "_step", Value: strconv.Itoa(current)}))
 }
 
 func wizardDemoSteps(values url.Values, errs ui.FieldErrors) []ui.StepWizardStep {
-	themeLight := []ui.RadioGroupOption{
+	themes := []ui.RadioGroupOption{
 		{Label: "Light", Value: "light"},
 		{Label: "Dark", Value: "dark"},
 	}
-	currentTheme := values.Get("wd-theme")
-
 	return []ui.StepWizardStep{
 		{
 			Heading:     "Personal info",
@@ -333,7 +365,7 @@ func wizardDemoSteps(values url.Values, errs ui.FieldErrors) []ui.StepWizardStep
 			Heading:     "Preferences",
 			Description: "Pick a theme.",
 			Fields: []render.HTML{
-				wizardDemoRadioGroup("wd-theme", "Theme", themeLight, currentTheme),
+				wizardDemoRadioGroup("wd-theme", "Theme", themes, values.Get("wd-theme")),
 			},
 		},
 		{
@@ -349,8 +381,8 @@ func wizardDemoSteps(values url.Values, errs ui.FieldErrors) []ui.StepWizardStep
 	}
 }
 
-// wizardDemoRadioGroup wraps ui.RadioGroup with a pre-checked option so Back
-// navigation preserves the user's previous selection.
+// wizardDemoRadioGroup pre-checks the carried option so Back keeps the
+// reader's earlier choice.
 func wizardDemoRadioGroup(name, legend string, options []ui.RadioGroupOption, current string) render.HTML {
 	dup := make([]ui.RadioGroupOption, len(options))
 	for i, o := range options {
@@ -364,24 +396,4 @@ func wizardDemoRadioGroup(name, legend string, options []ui.RadioGroupOption, cu
 		Legend:  legend,
 		Options: dup,
 	})
-}
-
-// wizardDemoStylesheet links the framework's styles into the
-// self-contained wizard page: app.css (theme tokens and base type, the
-// sheet battery/print documents inherit) plus one sheet per kit component
-// the body renders, found the way the host finds them (registry.Scan over
-// the data-cui-comp markers). The page bypasses the host's document
-// pipeline because each POST answers with the next full page.
-func wizardDemoStylesheet(body render.HTML) render.HTML {
-	links := []render.HTML{render.VoidTag("link", map[string]string{"rel": "stylesheet", "href": "/__gofastr/app.css"})}
-	for _, n := range registry.Scan(string(body)) {
-		links = append(links, render.VoidTag("link", map[string]string{"rel": "stylesheet", "href": "/__gofastr/comp/" + n + ".css"}))
-	}
-	return render.Join(links...)
-}
-
-// wizardDemoFrame is the page column of the chrome-free wizard documents.
-func wizardDemoFrame(blocks ...render.HTML) render.HTML {
-	return ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow, Pad: ui.ContainerPadPage},
-		ui.Stack(ui.StackConfig{Gap: ui.GapLG}, blocks...))
 }
