@@ -112,12 +112,15 @@
     // A picked option's destination rides data-cui-push-state (or the
     // anchor's own href): a same-origin pick navigates through the SPA
     // navigator, closing any enclosing widget first so the navigation
-    // is not behind a backdrop.
+    // is not behind a backdrop. A dirty leave-guarded form is asked
+    // first, as a link click asks it.
     const dest = opt.getAttribute('data-cui-push-state') || (opt.tagName === 'A' && opt.getAttribute('href'));
     if (dest && (NS._originOK?.(dest) ?? sameOriginDest(dest))) {
-      const w = opt.closest('[data-cui-widget]');
-      if (w) try { NS.closeWidget?.(w.getAttribute('data-cui-widget')); } catch {}
-      NS.navigate ? NS.navigate(dest) : (location.href = dest);
+      const w = opt.closest('[data-cui-widget]'), go = () => {
+        if (w) try { NS.closeWidget?.(w.getAttribute('data-cui-widget')); } catch {}
+        NS.navigate ? NS.navigate(dest) : (location.href = dest);
+      };
+      if (NS._leaveGuard?.ok(document, go) ?? true) go();
     }
   }
 

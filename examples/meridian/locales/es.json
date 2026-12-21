@@ -798,6 +798,13 @@
       "resultsLabel": "resultados"
     },
     "commandPalette": {
+      "ask": "Preguntar",
+      "asking": "Buscando la página…",
+      "assistEmpty": "Ningún comando coincide. Pulsa Intro para preguntar al asistente.",
+      "assistError": "El asistente no pudo responder. Inténtalo de nuevo.",
+      "assistHint": "¿No sabes dónde está? Descríbelo con tus palabras.",
+      "assistLoading": "Cargando el asistente · {{pct}} %",
+      "assistNone": "Ninguna página coincide con «{{q}}». Prueba con otras palabras.",
       "close": "Cerrar",
       "navigate": "Navegar",
       "open": "Abrir la paleta de comandos",

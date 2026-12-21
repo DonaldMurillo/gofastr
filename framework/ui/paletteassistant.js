@@ -44,8 +44,13 @@
       if (!call || call.name !== cfg.tool.name) continue;
       let args = call.arguments;
       if (typeof args === 'string') try { args = JSON.parse(args); } catch { args = null; }
-      const page = String(args?.page ?? '').trim().toLowerCase();
-      const i = page ? cfg.routes.findIndex(label => label.toLowerCase() === page) : -1;
+      // A page that is not a string breaks the tool's enum: no route.
+      if (typeof args?.page !== 'string') continue;
+      // The exact label first: two labels Go keeps apart can lowercase
+      // alike in JS (Greek final sigma).
+      const page = args.page.trim(), low = page.toLowerCase();
+      let i = cfg.routes.indexOf(page);
+      if (i < 0 && page) i = cfg.routes.findIndex(label => label.toLowerCase() === low);
       if (i >= 0) return links[i]?.getAttribute('href') || '';
     }
     return '';
@@ -83,9 +88,12 @@
       const href = route(bar, cfg, res);
       if (!href || NS._originOK?.(href) === false) return say(bar, cfg, 'none', { q });
       say(bar, cfg, 'hint');
-      const w = input.closest('[data-cui-widget]');
-      if (w) try { NS.closeWidget?.(w.getAttribute('data-cui-widget')); } catch {}
-      NS.navigate(href);
+      // A dirty leave-guarded form is asked first, as a link click asks it.
+      const w = input.closest('[data-cui-widget]'), go = () => {
+        if (w) try { NS.closeWidget?.(w.getAttribute('data-cui-widget')); } catch {}
+        NS.navigate(href);
+      };
+      if (NS._leaveGuard?.ok(document, go) ?? true) go();
     } catch (err) {
       if (!live()) return;
       console.warn('palette-assistant:', err);
