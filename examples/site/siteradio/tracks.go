@@ -180,7 +180,7 @@ func manifestJSON(tracks []Track) []byte {
 func mountManifest(r *router.Router, manifest []byte) {
 	r.Get("/radio/manifest.json", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Header().Set("Cache-Control", "no-cache")
 		_, _ = w.Write(manifest)
 	}))
 }
@@ -200,11 +200,15 @@ func Mount(r *router.Router) {
 // MountWithCache mounts /radio/manifest.json and /radio/{file}, serving from
 // cache when non-nil or falling back to embedded demo tracks when nil.
 func MountWithCache(r *router.Router, cache *Cache) {
+	mountManifest(r, ManifestJSON())
+	mountTracks(r, cache)
+}
+
+func mountTracks(r *router.Router, cache *Cache) {
 	sub, err := fs.Sub(embeddedTracks, "tracks")
 	if err != nil {
 		panic(fmt.Sprintf("siteradio: tracks fs: %v", err))
 	}
-	mountManifest(r, ManifestJSON())
 	r.Get("/radio/{file}", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		name := req.PathValue("file")
 		if !isAllowedCatalogFile(name) {

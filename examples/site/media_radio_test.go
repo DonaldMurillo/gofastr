@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/examples/site/siteradio"
 )
 
 func TestSiteRadioProductionCatalog(t *testing.T) {
@@ -27,7 +29,11 @@ func TestSiteRadioProductionCatalog(t *testing.T) {
 		Tracks []struct{ ID, Title, Src, Vibe, Duration string }
 		Icons  map[string]json.RawMessage
 	}
-	if err := json.Unmarshal(get("/radio/manifest.json").Body.Bytes(), &manifest); err != nil {
+	response := get("/radio/manifest.json")
+	if got := response.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Errorf("manifest Cache-Control = %q, want no-cache", got)
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &manifest); err != nil {
 		t.Fatal(err)
 	}
 	if len(manifest.Tracks) != 21 || len(manifest.Icons["play"]) == 0 {
@@ -44,6 +50,11 @@ func TestSiteRadioProductionCatalog(t *testing.T) {
 	}
 	if manifest.Tracks[3].Src != base+"04-jagged-teeth.mp3" {
 		t.Errorf("unexpected fourth song %q", manifest.Tracks[3].Src)
+	}
+	for _, demo := range siteradio.Catalog() {
+		if got := get(siteradio.TrackURL(demo)).Header().Get("Content-Type"); got != "audio/mpeg" {
+			t.Errorf("previous demo %s returned %q", demo.ID, got)
+		}
 	}
 	policy := get("/docs/static-export").Header().Get("Content-Security-Policy")
 	if !strings.Contains(policy, "media-src 'self' "+base) || strings.Count(policy, "media.gofastr.dev") != 1 ||

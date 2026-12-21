@@ -9,14 +9,15 @@ import (
 
 const mediaTracks = "https://media.gofastr.dev/radio/tracks/"
 
-// MountMedia serves the public station's playlist. The browser requests
-// audio directly from GoFastr Media only after the listener opens the radio.
+// MountMedia serves the public station's playlist and keeps embedded tracks
+// available for tabs that loaded the demo playlist before deployment.
 func MountMedia(app *framework.App) {
 	mountManifest(app.Router(), manifestJSON(mediaCatalog()))
+	mountTracks(app.Router(), nil)
 	app.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			const header = "Content-Security-Policy"
-			if policy := w.Header().Get(header); policy != "" && !strings.Contains(policy, "media-src") {
+			if policy := w.Header().Get(header); policy != "" && !strings.Contains(strings.ToLower(policy), "media-src") {
 				w.Header().Set(header, policy+"; media-src 'self' "+mediaTracks)
 			}
 			next.ServeHTTP(w, r)

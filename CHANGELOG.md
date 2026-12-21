@@ -36,7 +36,8 @@ as you browse.
 - **GoFastr FM.** Open the radio in the header on [gofastr.dev](https://gofastr.dev/)
   to play 21 AI-generated songs from GoFastr Media. The player stays open
   as you navigate. [Static exports](framework/docs/content/static-export.md)
-  include three short demo tracks for offline listening.
+  include three short demo tracks for offline listening by default.
+  Set `GOFASTR_RADIO_BASE_URL` to export audio from a configured upstream.
 - **HTTPS deployment.** Repeat [`gofastr deploy --domain`](framework/docs/content/deploy.md)
   to serve multiple names with automatic certificates.
 - **Browser compute.** [Module workers and read-only filesystems](framework/docs/content/compute.md)
