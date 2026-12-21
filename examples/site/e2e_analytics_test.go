@@ -443,12 +443,12 @@ func TestE2E_Analytics_SPANav(t *testing.T) {
 	})
 	baseline := len(upstream.pageviews())
 
-	// Click a real site link in the desktop header nav. The data-fui
+	// Click a real site link in the footer. The data-fui
 	// router intercepts it, swaps the page content client-side, and fires
 	// gofastr:navigate; the destination article is the "DOM appeared"
 	// marker.
 	if err := chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-header"] a[href="/philosophy"]').click()`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-footer"] a[href="/philosophy"]').click()`),
 		chromedp.WaitVisible(chromedp.CSS(`[data-cui-comp="ui-markdown"]`)),
 	); err != nil {
 		t.Fatalf("SPA nav to /philosophy: %v", err)
@@ -528,7 +528,7 @@ func TestE2E_Analytics_CancelledNav(t *testing.T) {
 	before := len(upstream.pageviews())
 
 	if err := chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-header"] a[href="/philosophy"]').click()`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-footer"] a[href="/philosophy"]').click()`),
 		// Bounded settle: a pageview that should not exist cannot be
 		// waited for, so give the (suppressed) nav room to misfire.
 		chromedp.Sleep(1200*time.Millisecond), // negative window: the cancelled nav must fire no pageview and move no URL

@@ -356,7 +356,7 @@ require github.com/other/thing v1.2.3
 // missing-link branch: an early version returned "no findings" for a deleted
 // README, so `rm README.md` passed the gate clean.
 func TestLintFrontDoor(t *testing.T) {
-	const siteURL = "https://donaldmurillo.github.io/gofastr"
+	const siteURL = "https://gofastr.dev"
 
 	t.Run("README linking the site is clean", func(t *testing.T) {
 		root := t.TempDir()

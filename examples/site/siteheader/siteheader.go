@@ -24,7 +24,7 @@ type Config struct {
 }
 
 func HomeDocs() render.HTML {
-	return ui.LinkButton(ui.LinkButtonConfig{Href: "/philosophy", Label: "Docs", Variant: ui.ButtonGhost})
+	return ui.LinkButton(ui.LinkButtonConfig{Href: "/docs/", Label: "Docs", Variant: ui.ButtonGhost})
 }
 
 func browseDocs(drawer string) render.HTML {

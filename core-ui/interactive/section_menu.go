@@ -228,7 +228,7 @@ func (s sectionMenuDrawerSlot) RenderCtx(ctx context.Context) render.HTML {
 	cfg, resolvedPath := resolveSectionMenuActive(s.cfg)
 	top := []render.HTML{sheetHead(cfg.Ctx, triggerLabel(cfg), sheetTitleID(cfg),
 		map[string]string{"data-cui-action": "close"})}
-	cls := "cui-section-menu cui-section-menu--drawer"
+	cls := "cui-section-menu cui-section-menu--drawer cui-slot-scroll"
 	if cfg.Filter {
 		top = append(top, sectionMenuFilter(cfg))
 		cls += " cui-section-menu--filter cui-slot-fill"
@@ -992,9 +992,11 @@ func sectionMenuDrawerCSS(_ style.Theme) string {
   justify-content: center;
 }
 /* ── Sheet: a top bar (title, close, filter) pinned over the groups,
-      whose headers pin under it. The bar's height is fixed so the
-      headers know where to stop: the title row, plus the filter box
-      and its gap when there is one. ─────────────────────────────── */
+      whose headers pin under it. The nav is the sheet's scroller
+      (.cui-slot-scroll), so the bar sits at its top edge and never
+      moves. The bar's height is fixed so the headers know where to
+      stop: the title row, plus the filter box and its gap when there
+      is one. ─────────────────────────────────────────────────────── */
 [data-cui-comp="cui-section-menu"].cui-section-menu--drawer {
   --cui-section-menu-head-top: calc(var(--ui-sheet-close-size, 36px) + var(--spacing-md, 8px));
   --cui-section-menu-bg: var(--ui-section-menu-bg, var(--color-surface, #fff));

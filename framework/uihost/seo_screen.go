@@ -136,7 +136,12 @@ func (ds *UIHost) siteDescriptionTag() string {
 }
 
 func (ds *UIHost) siteDescriptionText() string {
-	z := xhtml.NewTokenizer(strings.NewReader(ds.siteDescriptionTag()))
+	return metaContent(ds.siteDescriptionTag())
+}
+
+// metaContent reads the trimmed content attribute of the one meta tag tag holds.
+func metaContent(tag string) string {
+	z := xhtml.NewTokenizer(strings.NewReader(tag))
 	if tt := z.Next(); tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
 		return ""
 	}
@@ -146,6 +151,35 @@ func (ds *UIHost) siteDescriptionText() string {
 		}
 	}
 	return ""
+}
+
+// ogDescriptionFallback returns an og:description copying the page's meta
+// description when the head carries og: tags but no og:description: link
+// unfurlers such as Discord read only og:description once a page has og:
+// tags. hostHead is the WithHeadHTML markup the full page adds, so its og:
+// tags count too. A head with no og: tag, or no description, gets none.
+func ogDescriptionFallback(parts []string, hostHead string) string {
+	head := strings.Join(parts, "\n")
+	keys := socialKeys(head + "\n" + hostHead)
+	if keys["og:description"] {
+		return ""
+	}
+	hasOG := false
+	for k := range keys {
+		if strings.HasPrefix(k, "og:") {
+			hasOG = true
+			break
+		}
+	}
+	if !hasOG {
+		return ""
+	}
+	_, tag := scanDescriptions(head, 0)
+	desc := metaContent(tag)
+	if desc == "" {
+		return ""
+	}
+	return fmt.Sprintf(`<meta property="og:description" content="%s">`, stdhtml.EscapeString(desc))
 }
 
 func resolveScreenSEOFor(ctx context.Context, screen *app.Screen, comp component.Component) SEO {

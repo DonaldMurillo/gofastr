@@ -43,3 +43,13 @@ func TestEmbeddedIdentity(t *testing.T) {
 		t.Fatal("callers can mutate the shared app icon")
 	}
 }
+
+func TestShareCardIsLinkPreviewSized(t *testing.T) {
+	card, err := png.Decode(bytes.NewReader(SharePNG()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Bounds().Dx() != 1200 || card.Bounds().Dy() != 630 {
+		t.Fatalf("unexpected share card bounds: %v", card.Bounds())
+	}
+}

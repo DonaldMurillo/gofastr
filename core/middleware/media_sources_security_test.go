@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -20,6 +22,12 @@ func TestDefaultCSPAllowsMediaSources(t *testing.T) {
 	reported := cspOf(SecurityHeadersConfig{MediaSources: []string{cdn}, CSPReportURI: "/csp", NoTrustedTypes: true})
 	if !strings.Contains(reported, "; media-src 'self' "+cdn+"; report-to ") {
 		t.Fatalf("media-src lost beside reporting: %q", reported)
+	}
+	w, r := httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("User-Agent", "facebookexternalhit/1.1")
+	SecurityHeaders(SecurityHeadersConfig{MediaSources: []string{cdn}})(http.NotFoundHandler()).ServeHTTP(w, r)
+	if preview := w.Header().Get("Content-Security-Policy"); !strings.Contains(preview, "; media-src 'self' "+cdn+";") || !strings.Contains(preview, "'allow-duplicates'") {
+		t.Fatalf("a link-preview fetcher's policy lost media-src: %q", preview)
 	}
 }
 
