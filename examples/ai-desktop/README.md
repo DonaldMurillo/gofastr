@@ -95,7 +95,7 @@ client with the app's authenticated HTTPS API, with per-user authorization
 and tenant isolation on every read and write. Keep AI local and recheck
 eligibility. Never share a plan session across app users.
 
-## macOS subscription smoke test (unverified)
+## macOS subscription smoke test
 
 1. Use a personal Mac, the repository's Go version and a normal logged-in
    graphical session with Keychain available. Check the current terms,
@@ -140,12 +140,13 @@ dist/ticketdesk -chatgpt
 | Target | Evidence | Remaining manual checks |
 | --- | --- | --- |
 | Linux amd64 and arm64 | Both cross-built, amd64 Go tests, race checks and Chromium against desktoptest | WebKitGTK, unlocked Secret Service and secret-tool, live consent |
-| macOS amd64 and arm64 | Cross-build only | WKWebView, Keychain, system browser and real plan |
+| macOS arm64 | Every step of the smoke test above passed with a real ChatGPT plan on macOS 27.2 on 2026-12-21: browser consent, model list, summary, cancel, draft, reviewed create, Keychain reuse after a restart and disconnect with revocation | Recheck after a SIWC protocol or macOS change |
+| macOS amd64 | Cross-build only | WKWebView, Keychain, system browser and real plan |
 | Windows amd64 | Cross-build only | WebView2, user DPAPI and system browser |
 
 Run `go test -race ./battery/ai/... ./battery/desktop/aivault ./examples/ai-desktop`.
 Tests use generated RSA keys, in-memory HTTP transports, an actual loopback
-callback and synthetic responses. No real account was tested. Existing
+callback and synthetic responses. CI never uses a real account. Existing
 apps need no migration. To adopt, opt in per local principal and keep
 the existing app login. Disconnect before changing app ID or replacing
 the protected storage backend. Do not copy token files between versions.
