@@ -22,6 +22,10 @@ invariants:
       - test: framework/crud.TestEventStreamRechecksReadScope
       - test: framework/crud.TestEventStreamClosesOnTenantChange
       - test: framework/crud.TestEventStreamRunsResponseHook
+  - id: idle-stream-heartbeats
+    rule: An open event stream that passes its ticker's re-check writes a heartbeat comment, so an idle stream still carries traffic, and closes when that write fails.
+    enforced_by:
+      - test: framework/crud.TestEventStreamIdleHeartbeats
   - id: event-routes-to-the-rows-owner
     rule: An event's owner and tenant stamps come from the record's own columns, then from the row as read before the write, then from the writer's context, and the owner is stamped and compared as a string.
     enforced_by:

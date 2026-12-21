@@ -495,7 +495,7 @@ type numberClaim struct{ value, label, check string }
 func numberClaims() []numberClaim {
 	return []numberClaim{
 		{measuredRuntimeGz(), "of client JavaScript, gzipped",
-			"The core runtime, measured from this running binary. Feature modules load on demand; a size-budget test fails the build if any of them grows."},
+			"The core runtime, measured from this running binary. Feature modules load on demand; a size-budget test fails the build when one outgrows its budget."},
 		{embeddedDocCount(), "docs embedded in the CLI and docs site",
 			"gofastr docs reads them offline. This site serves raw Markdown at /docs/<name>.md indexed by /llms.txt; agents query them over MCP."},
 		{contractRuleCount(), "contract rules in gofastr verify",
@@ -505,7 +505,7 @@ func numberClaims() []numberClaim {
 		{"1", "binary to deploy",
 			"go build emits it. No Node, no platform, no telemetry."},
 		{"0", "npm packages",
-			"There is no package.json in the repo. The client runtime is checked-in JS the binary serves."},
+			"The framework, the CLI and the apps it scaffolds have no package.json. The only ones in the repo belong to the apps we benchmark against and the script that drives a browser at them."},
 	}
 }
 

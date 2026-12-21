@@ -44,7 +44,7 @@ We wanted to be able to serve those apps from a spare computer, a Raspberry Pi o
 
 With SQLite, the database, web interface, authentication and background jobs can all run in one process. You can [deploy a single executable](deploy.md) to a Linux server, including an [ARM machine on your local network](local-network.md).
 
-On Apple Silicon (`darwin/arm64`, Go 1.27.5, `CGO_ENABLED=0 go build -ldflags="-s -w"`), the `--template=barebones` starter compiles to an 11 MiB binary and holds about 14 MiB of resident memory at idle after serving a request. The default `--template=fullstack` starter—which includes pure-Go SQLite, authentication, the UI host, and embedded docs—compiles to a 38 MiB binary and holds about 47 MiB at idle.
+On Apple Silicon (`darwin/arm64`, Go 1.27.5, `CGO_ENABLED=0 go build -ldflags="-s -w"`), the `--template=barebones` starter compiles to an 11 MiB binary and holds about 14 MiB of resident memory at idle after serving a request. The default `--template=fullstack` starter—which includes pure-Go SQLite, authentication, the UI host, and embedded docs—compiles to a 39 MiB binary and holds about 47 MiB at idle.
 
 ## The trade-offs
 

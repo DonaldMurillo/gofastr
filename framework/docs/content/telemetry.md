@@ -15,6 +15,7 @@ import (
 )
 
 app := framework.NewApp(
+	framework.WithConfig(framework.AppConfig{Name: "myapp"}), // names the storage directory
 	framework.WithDB(db),
 	framework.WithTracing(),
 )
@@ -27,7 +28,7 @@ app.RegisterPlugin(telemetry.New(telemetry.Config{
 }))
 ```
 
-Default storage location: `telemetry/` under your app's local state directory (`$XDG_STATE_HOME/<app>` or `~/.local/state/<app>`, override with `Config.Dir`), bounded by `MaxDiskBytes` (default 5 GiB) and `MaxMemoryBytes` (default 32 MiB).
+Default storage location: `telemetry/` under your app's local state directory (`$XDG_STATE_HOME/<app>` or `~/.local/state/<app>`, override with `Config.Dir`; `Init` fails when neither `Config.Dir` nor `AppConfig.Name` is set), bounded by `MaxDiskBytes` (default 5 GiB) and `MaxMemoryBytes` (default 32 MiB).
 
 Register the plugin before `battery/log` and send log lines to it with `log.Config{Sinks: []log.Sink{tel.LogSink()}}`. Lines logged before its `Init` are dropped (counted in `Stats().LinesDropped`).
 
@@ -66,7 +67,7 @@ gofastr telemetry request <trace-id>
   ```
 - **Issues:** failed requests are grouped by route, status and error, with numbers and IDs set aside. The error is the first failed span's, else the first ERROR line logged with the request's context, else the status text. Log `slog.ErrorContext(ctx, "payment failed", "err", err)` before answering 500 so the issue names the cause. A panic keeps its value and call stack.
 - **Heartbeat:** set `Config.Heartbeat` to a monitor's check-in URL (Healthchecks, Cronitor). The app requests it once a minute; the monitor notices when the check-ins stop. An app cannot report its own death.
-- **MCP debug tools:** set `EnableMCP: true` (auto-enabled on loopback under `gofastr dev`) to expose `telemetry_stats`, `telemetry_issues`, `telemetry_requests`, `telemetry_request`, and `telemetry_logs`. Asked what is breaking, call `telemetry_issues` first. The tools are gated behind `framework.MCPRequireRole("admin")` by default (override with `Config.MCPGate`).
+- **MCP debug tools:** set `EnableMCP: true` (auto-enabled on loopback under `gofastr dev`) to expose `telemetry_stats`, `telemetry_issues`, `telemetry_requests`, `telemetry_request`, and `telemetry_logs`. Asked what is breaking, call `telemetry_issues` first. By default only an `admin` with no tenant may call them (override with `Config.MCPGate`); under `gofastr dev` a loopback caller may too.
 - **Combining with external OTLP export:** `battery/telemetry` installs its own OTel `TracerProvider` by default. If you also configure an external OTLP `TracerProvider` (e.g., Grafana/Honeycomb/Jaeger), set `ExternalTracerProvider: true` and add `tel.SpanProcessor()` to your provider. Never call `otel.SetTracerProvider` as well.
 
 A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) warns about telemetry on an ephemeral disk (history is lost on redeploy), on more than 1 replica on a `shared` disk (every replica would write the same day files if `Config.Dir` is on it), on more than 1 replica with alerts on (each replica alerts on its own share of traffic), and on a host that scales to zero with a `Heartbeat` (the monitor reports an outage while the app is stopped).

@@ -329,7 +329,7 @@ An in-memory SQLite database on a host that scales to zero is warned: an app tha
 | `AddCron` scheduler | scales to zero | warning: jobs do not fire while the app is stopped |
 | `AddQueue(queue.NewScheduler(...))`, in a process that runs workers | replicas | refused: each schedule queues its job once per replica. `queue.NewDurableScheduler` holds a lease. |
 | `AddQueue(queue.NewScheduler(...))` | scales to zero | warning |
-| `queue.NewMemoryQueue`, when the app holds it (`AddQueue`, the admin battery, a `Scheduler`, `AddDeployShapeChecker`) | scales to zero | refused: queued jobs are lost at each stop |
+| `queue.NewMemoryQueue`, when the app holds it (the admin battery, a `Scheduler`, `AddDeployShapeChecker`) | scales to zero | refused: queued jobs are lost at each stop |
 | `queue.NewMemoryQueue`, when the app holds it | replicas | warning: a job runs only on the replica that queued it |
 | `search.NewMemory` in the search battery | replicas or scales to zero | warning: each replica finds only what was indexed through it, and a stop loses the index |
 | `cache.NewMemoryCache`, when the app holds it (the cache battery, `AddDeployShapeChecker`) | replicas | warning: a `Delete` reaches one replica; the others serve the old value until it expires |

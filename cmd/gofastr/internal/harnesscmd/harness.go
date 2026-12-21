@@ -49,7 +49,7 @@ func parseHarnessFlags(args []string, out io.Writer) (harnessFlags, error) {
 	fs.BoolVar(&f.web, "web", false, "force-enable the web sidecar (default: on for interactive sessions)")
 	fs.BoolVar(&f.noWeb, "no-web", false, "disable the web sidecar")
 	fs.StringVar(&f.listen, "listen", "", "bind control-plane TCP listener on a loopback host:port")
-	fs.BoolVar(&f.allowProjectHooks, "allow-project-hooks", false, "enable hooks defined in the project repo")
+	fs.BoolVar(&f.allowProjectHooks, "allow-project-hooks", false, "reserved: hooks are not run yet")
 	fs.BoolVar(&f.strictPerms, "strict-permissions", false, "disable the quiet-mode permission preset")
 	fs.BoolVar(&f.allowRepoSecrets, "allow-repo-secrets", false, "use provider keys from this repository's .harness-secrets/env for this run without asking")
 	fs.BoolVar(&f.logToStderr, "log-to-stderr", false, "also write logs to stderr")

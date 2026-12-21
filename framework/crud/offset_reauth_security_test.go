@@ -137,6 +137,22 @@ func TestEventStreamIdleTickerClosesOnRevoke(t *testing.T) {
 	}
 }
 
+// TestEventStreamIdleHeartbeats: a stream no event reaches still writes a
+// comment on each re-check, so a proxy does not drop it as idle.
+func TestEventStreamIdleHeartbeats(t *testing.T) {
+	ch, _ := setupPermissionedHandler(t)
+	ch.Events = event.NewEventBus()
+	ch.WithEventStreamReauth(time.Second)
+	req := grantReq(withTestUser(httptest.NewRequest(http.MethodGet, "/api/docs/_events", nil), "u1"), "docs:read")
+	ctx, cancel := context.WithTimeout(req.Context(), 1500*time.Millisecond)
+	defer cancel()
+	rec := httptest.NewRecorder()
+	ch.EventStream()(rec, req.WithContext(ctx))
+	if !strings.Contains(rec.Body.String(), ": heartbeat\n\n") {
+		t.Fatalf("an idle stream wrote no heartbeat in 1.5s with a 1s re-check; body %q", rec.Body.String())
+	}
+}
+
 type failingBody struct{ err error }
 
 func (f failingBody) Read([]byte) (int, error) { return 0, f.err }

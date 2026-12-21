@@ -40,7 +40,7 @@ External consumers, CLIs, and local tools can subscribe to `GET /<table>/_events
 - **Versions:** a versioned entity's stream (`/v2/<table>/_events`) carries only events written through that version, and the unversioned stream only unversioned ones, so each record is shown with the config of the version that wrote it.
 - **Hidden fields stripped:** `Hidden` columns never appear in SSE payloads.
 - **Event payload:** each SSE message carries the event type (`entity.created`, `entity.updated`, `entity.deleted`), entity name, record ID, and sanitized record JSON (using the mount's JSON wire casing). The stream does not apply query-string filters.
-- **Backpressure & heartbeats:** each subscriber has a 32-event buffer; if a slow client falls behind, the oldest queued events are dropped rather than stalling writers. Periodic comment heartbeats keep proxies from dropping idle connections.
+- **Backpressure & heartbeats:** each subscriber has a 32-event buffer; if a slow client falls behind, the oldest queued events are dropped rather than stalling writers. A `: heartbeat` comment every 30 seconds (`CrudHandler.WithEventStreamReauth` changes it) keeps proxies from dropping an idle connection.
 
 ## Live data instead of a browser event stream
 

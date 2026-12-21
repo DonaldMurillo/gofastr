@@ -181,7 +181,7 @@ func siteFooterColumns() []sitefooter.Column {
 		{Title: "Elsewhere", Links: []sitefooter.Link{
 			{Label: "GitHub", Href: "https://github.com/DonaldMurillo/gofastr", External: true},
 			{Label: "pkg.go.dev", Href: "https://pkg.go.dev/github.com/DonaldMurillo/gofastr", External: true},
-			{Label: "Discussions", Href: "https://github.com/DonaldMurillo/gofastr/discussions", External: true},
+			{Label: "Ask a question", Href: "https://github.com/DonaldMurillo/gofastr/issues/new?template=question.md", External: true},
 			{Label: "GoFastr FM", Href: "https://media.gofastr.dev/", External: true},
 		}},
 	}

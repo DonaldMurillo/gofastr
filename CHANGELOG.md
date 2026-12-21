@@ -43,6 +43,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`battery/rtc` is listed as Experimental.** `stability.md` and the
+  stability manifest left it out, though its guide already said so. The
+  package is unchanged.
+- **`make bench-pg` needs `TEST_POSTGRES_DSN`** and runs only the Postgres
+  half of the benchmarks.
+- **`kiln serve` warns on a public bind.** Its tool API has no sign-in, and
+  `--addr 0.0.0.0:...` used to say nothing about it.
+
 - **Sign in with ChatGPT is tested on macOS.** The ticket desk example
   (`examples/ai-desktop`) ran its smoke test with a real ChatGPT plan on
   macOS arm64. Its [README](examples/ai-desktop/README.md) lists what passed
@@ -62,6 +70,25 @@ few lines, and link the PR or the docs page for the rest.
   when no origin is stamped at build time.
 
 ### Fixed
+
+- **The docs match the code.** Every guide, the README and the site were
+  checked claim by claim, and 66 of 133 guides changed. Quickstarts that did
+  not run now do (the AppSpec tutorial's owned files, `battery/service`,
+  `battery/telemetry`), and
+  [the harness design](framework/docs/content/harness-architecture.md#maturity-what-is-and-isnt-built)
+  lists everything it describes that is not built. Tests now fail when a
+  quoted default, the core runtime's size, the experimental battery list or
+  the auth event list stops matching the code.
+- **`app.AddQueue` accepts a `queue.Scheduler`.** `Scheduler.Start` blocks,
+  so the app hung in boot and never answered. A queue whose `StartBlocks()`
+  returns true now starts on its own goroutine, and shutdown waits for it.
+  See [Queues](framework/docs/content/queue.md).
+- **An idle `/{table}/_events` stream sends a heartbeat comment** each time
+  the caller's access is checked again, so proxies no longer drop a quiet
+  connection.
+- **Three discovery endpoints send `X-Content-Type-Options: nosniff`** as
+  documented: `/auth.md`, `/.well-known/agent-card.json` and
+  `/.well-known/jwks.json`.
 
 - **iMessage shows link cards.** Apple's preview creates its own
   Trusted Types policy, which the default CSP's named list refused, so

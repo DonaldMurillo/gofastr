@@ -40,8 +40,8 @@ app.Mount(uihost.New(site, uihost.WithAgentCard(uihost.AgentCardConfig{
 
 ## Tasks and lifecycle
 
-A2A v1.0 organizes asynchronous agent work around JSON-RPC methods `SendMessage`, `SendStreamingMessage`, `GetTask`, and `CancelTask` (plus `GetExtendedAgentCard` when `ExtendedCard` is configured):
-- **States:** `submitted` → `working` → `input-required` / `completed` / `failed` / `canceled`.
+A2A v1.0 organizes asynchronous agent work around JSON-RPC methods `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask`, and `SubscribeToTask`, the push notification methods (`Create`, `Get`, `List` and `Delete` `TaskPushNotificationConfig`), and `GetExtendedAgentCard` when `ExtendedCard` is configured:
+- **States:** `submitted` → `working`, which may pause at `input-required` or `auth-required`, and ends at `completed`, `failed`, `canceled` or `rejected`. An entity skill answers a bad request with `rejected`.
 - **Streaming:** `SendStreamingMessage` streams status updates and partial artifacts over SSE.
 - **Persistence:** `A2AConfig.Store` defaults to an SQL store on `App.DB` (or an in-memory store when no DB is configured).
 - **Graceful shutdown:** `App.Shutdown` cancels in-flight A2A task contexts and waits for them to drain before closing batteries and the database.

@@ -97,3 +97,18 @@ func QuickstartModule(t *testing.T, bashBlock string) string {
 	t.Fatalf("README quickstart bash block lost its `go mod init <module>` line:\n%s", bashBlock)
 	return ""
 }
+
+// TutorialBlock returns the first go fence containing mustContain in the app
+// spec tutorial's section whose heading starts with heading.
+func TutorialBlock(t *testing.T, heading, mustContain string) string {
+	t.Helper()
+	section, err := ReadmeSection(appSpecTutorialContent(t), "\n"+heading)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := FencedBlock(section, "go", mustContain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return block
+}
