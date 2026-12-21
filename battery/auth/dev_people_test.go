@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,5 +61,15 @@ func TestDevSessionDoesNotSkipASecondFactor(t *testing.T) {
 	}
 	if n := len(p.m.SessionStore().(*MemorySessionStore).sessions); n != 0 {
 		t.Errorf("%d pending sessions left behind", n)
+	}
+}
+
+func TestDevPeopleWithoutAUserStore(t *testing.T) {
+	p := devPeople{New(AuthConfig{})}
+	if _, err := p.DevCreateUser(t.Context(), "ada@example.com", "", nil); !errors.Is(err, errNoDevStore) {
+		t.Errorf("create: %v", err)
+	}
+	if _, err := p.DevSession(t.Context(), "ada@example.com"); !errors.Is(err, errNoDevStore) {
+		t.Errorf("session: %v", err)
 	}
 }

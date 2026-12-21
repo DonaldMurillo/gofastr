@@ -15,6 +15,8 @@ import (
 // devSessionTTL bounds a session the dev tools mint, which nobody signs out of.
 const devSessionTTL = time.Hour
 
+var errNoDevStore = errors.New("auth: no UserStore is configured")
+
 // devPeople is the manager as gofastr dev's MCP tools see it.
 type devPeople struct{ m *AuthManager }
 
@@ -35,6 +37,10 @@ func devUser(u User) framework.DevUser {
 }
 
 func (p devPeople) DevCreateUser(ctx context.Context, email, password string, roles []string) (framework.DevUser, error) {
+	store := p.m.UserStore()
+	if store == nil {
+		return framework.DevUser{}, errNoDevStore
+	}
 	email, err := p.m.CanonicalEmail(email)
 	if err != nil {
 		return framework.DevUser{}, err
@@ -49,7 +55,7 @@ func (p devPeople) DevCreateUser(ctx context.Context, email, password string, ro
 	if roles == nil {
 		roles = p.m.DefaultRoles()
 	}
-	u, err := p.m.UserStore().CreateUser(ctx, email, hash, roles)
+	u, err := store.CreateUser(ctx, email, hash, roles)
 	if err != nil {
 		return framework.DevUser{}, err
 	}
@@ -79,7 +85,7 @@ func (p devPeople) DevSession(ctx context.Context, who string) (*http.Cookie, er
 func (p devPeople) find(ctx context.Context, who string) (User, error) {
 	store := p.m.UserStore()
 	if store == nil {
-		return nil, errors.New("auth: no UserStore is configured")
+		return nil, errNoDevStore
 	}
 	if email, err := p.m.CanonicalEmail(who); err == nil {
 		if u, _, err := store.FindByEmail(ctx, email); err == nil {
