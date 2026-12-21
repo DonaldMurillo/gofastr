@@ -41,6 +41,15 @@ few lines, and link the PR or the docs page for the rest.
   header's Docs button opens `/docs/`, and `/examples` lists the apps
   built with GoFastr.
 
+- **`gofastr doctor` asks why.** It reports what a project uses from
+  GoFastr, what it writes by hand that GoFastr already has, and which
+  protections are off, and prints the reasons already in the code. Five new
+  `gofastr verify` rules back it, all `info`, so no build starts failing:
+  `GOFASTR1007` (a second router), `GOFASTR1419` (a protection turned off),
+  `GOFASTR2004` (an entity's write routes by hand), `GOFASTR2005` (a kit
+  component by hand) and `GOFASTR2006` (JavaScript the runtime does not
+  manage). See [Doctor](framework/docs/content/doctor.md).
+
 ### Changed
 
 - **Sign in with ChatGPT is tested on macOS.** The ticket desk example
