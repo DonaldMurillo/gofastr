@@ -185,7 +185,11 @@ on trusted /mcp endpoints.
 
 **Under `gofastr dev` the whole surface auto-enables** (mount +
 introspection + control + battery/log's `log_*` debug tools) with no
-options, livereload for agents. Opt out with `GOFASTR_DEV_MCP=0`.
+options, livereload for agents. `dev_status` (build state, compiler error,
+crash output) and `dev_output` (recent build and app output, panics) join it;
+`gofastr dev mcp`, listed in a new app's `.mcp.json`, serves them over stdio
+even while the app is down. Opt out with `gofastr dev --no-mcp` or
+`GOFASTR_DEV_MCP=0`.
 Production processes never see `GOFASTR_DEV`, so the explicit options
 stay the only path there.
 

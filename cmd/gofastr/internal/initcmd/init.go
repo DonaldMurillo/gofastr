@@ -650,6 +650,7 @@ func printCreatedFiles(tmpl initTemplate) {
 	fmt.Println("    AGENTS.md            : Dev loop, rules and battery table; refresh with `gofastr agents sync`")
 	fmt.Println("    CLAUDE.md            : @AGENTS.md, so Claude Code reads the same file")
 	fmt.Println("    .claude/settings.json: Run the same checks in Claude Code")
+	fmt.Println("    .mcp.json            : Connect Claude Code to gofastr dev (build errors, output, live app)")
 	fmt.Println("    .claude/skills/      : Claude Code skill (safe to delete if you only use Cursor/Aider)")
 	fmt.Println()
 }

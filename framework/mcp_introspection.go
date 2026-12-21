@@ -438,6 +438,9 @@ func (a *App) initMCPIntrospection() error {
 		if err := a.registerContractDevTools(); err != nil {
 			a.Logger().Warn("dev MCP contract source tools partially skipped", "error", err)
 		}
+		if err := a.registerDevLoopTools(); err != nil {
+			a.Logger().Warn("dev MCP loop tools partially skipped", "error", err)
+		}
 	}
 	return nil
 }

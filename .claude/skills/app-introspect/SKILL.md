@@ -17,7 +17,7 @@ Use these to orient before reading code or before issuing requests.
 Any GoFastr app running under `gofastr dev` has the full surface
 automatically (mount + introspection + control automatically, plus
 `log_*` tools when `battery/log` is registered; opt-out
-`GOFASTR_DEV_MCP=0`). The `framework_docs_*` tools are never implied:
+`gofastr dev --no-mcp` or `GOFASTR_DEV_MCP=0`). The `framework_docs_*` tools are never implied:
 the app adds `framework.WithMCPTools(mcptools.Register)`. Outside the dev loop the app
 must be built with `framework.WithMCPIntrospection()` and expose `/mcp`
 (via `framework.WithMCP()`); `examples/site`, `internal/testapps/ecommerce` and

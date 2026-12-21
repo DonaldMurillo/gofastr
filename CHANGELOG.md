@@ -27,6 +27,16 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`gofastr dev` shows a coding agent what the terminal shows, by
+  default.** The MCP tool `dev_status` reports the build state, compiler
+  error or crash. `dev_output` returns recent build and app output, panics
+  included. `gofastr dev mcp`, which new apps list in `.mcp.json`, keeps
+  Claude Code connected while the app is down. In an app you already have,
+  add [that entry](framework/docs/content/dev-livereload.md#dev-loop--agents).
+  Turn it off with `gofastr dev --no-mcp` or `GOFASTR_DEV_MCP=0`. With it
+  on, the app's stdout and stderr are pipes, and recent output is kept in
+  `.gofastr/dev/`, ignored by Git.
+
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with optional byte and idle
   limits. The new adaptive default caches recurring styles. Select
