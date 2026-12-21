@@ -140,14 +140,7 @@ func TestDevInspectToolsNeedTheLoopsKey(t *testing.T) {
 	for _, key := range []string{"", "wrong", a.devInspect.key + "x"} {
 		open := listDev(t, a, key)
 		for _, name := range keyed {
-			if slices.Contains(open, name) {
-				t.Errorf("key %q lists %s", key, name)
-			}
-			var out devAnswer
-			err := askMCP(t, a, key, "tools/call", map[string]any{"name": name, "arguments": map[string]any{"path": "/", "sql": "SELECT 1", "as": "a", "email": "a"}}, &out)
-			if err == nil || !strings.Contains(err.Message, "not found") {
-				t.Errorf("key %q calls %s: %+v, %v", key, name, out, err)
-			}
+			checkWithheld(t, a, key, name, open)
 		}
 		if !containsAll(open, []string{"app_pages", "app_entities", "app_find_route"}) {
 			t.Errorf("key %q does not list the shape tools: %v", key, open)
@@ -158,6 +151,18 @@ func TestDevInspectToolsNeedTheLoopsKey(t *testing.T) {
 		if a.MCP.HasTool(name) {
 			t.Errorf("%s stays on an exposed address", name)
 		}
+	}
+}
+
+func checkWithheld(t *testing.T, a *App, key, name string, listed []string) {
+	t.Helper()
+	if slices.Contains(listed, name) {
+		t.Errorf("key %q lists %s", key, name)
+	}
+	var out devAnswer
+	err := askMCP(t, a, key, "tools/call", map[string]any{"name": name, "arguments": map[string]any{"path": "/", "sql": "SELECT 1", "as": "a", "email": "a"}}, &out)
+	if err == nil || !strings.Contains(err.Message, "not found") {
+		t.Errorf("key %q calls %s: %+v, %v", key, name, out, err)
 	}
 }
 
@@ -193,8 +198,19 @@ func TestDevInspectorNeedsTheDevLoop(t *testing.T) {
 
 func explode() { panic("kaput") }
 
-func TestDevRequestExplainsTheResponse(t *testing.T) {
-	a := devApp(t, func(a *App) {
+type devRequestFacts struct {
+	Status    any
+	Route     string
+	SQL       []devStatement
+	SQLTotal  int `json:"sql_total"`
+	Headers   map[string]string
+	Panic     string
+	RequestID string `json:"request_id"`
+	Reached   map[string]any
+}
+
+func explainedApp(t *testing.T) *App {
+	return devApp(t, func(a *App) {
 		a.Router().Get("/n1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			for i := range 3 {
 				var body string
@@ -211,17 +227,11 @@ func TestDevRequestExplainsTheResponse(t *testing.T) {
 		}))
 		a.Router().Get("/panic", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { explode() }))
 	})
-	type facts struct {
-		Status    any
-		Route     string
-		SQL       []devStatement
-		SQLTotal  int `json:"sql_total"`
-		Headers   map[string]string
-		Panic     string
-		RequestID string `json:"request_id"`
-		Reached   map[string]any
-	}
-	var got facts
+}
+
+func TestDevRequestExplainsTheResponse(t *testing.T) {
+	a := explainedApp(t)
+	var got devRequestFacts
 	out := callDev(t, a, "dev_request", map[string]any{"path": "/n1?q=z&token=abc", "headers": map[string]any{"X-Test": "h"}}, &got)
 	if got.Status != 200.0 || got.Route != "GET /n1" || got.SQLTotal != 3 || len(got.SQL) != 1 || got.SQL[0].Count != 3 {
 		t.Errorf("facts = %+v", got)
@@ -243,13 +253,17 @@ func TestDevRequestExplainsTheResponse(t *testing.T) {
 		t.Errorf("form = %q", out.text())
 	}
 
-	got = facts{}
-	out = callDev(t, a, "dev_request", map[string]any{"path": "/panic"}, &got)
+}
+
+func TestDevRequestExplainsAFailure(t *testing.T) {
+	a := explainedApp(t)
+	var got devRequestFacts
+	out := callDev(t, a, "dev_request", map[string]any{"path": "/panic"}, &got)
 	if got.Status != 500.0 || got.Panic != "kaput" || !strings.Contains(out.text(), "framework.explode") {
 		t.Errorf("panic = %+v\n%s", got, out.text())
 	}
 
-	got = facts{}
+	got = devRequestFacts{}
 	callDev(t, a, "dev_request", map[string]any{"path": "/echo", "method": "GET"}, &got)
 	if got.Status != 405.0 || got.Reached["matched"] != "nothing" {
 		t.Errorf("wrong method = %+v", got)
@@ -323,27 +337,28 @@ func TestDevDBQueryOnlyReads(t *testing.T) {
 // The engine must stop a write by itself, so devQuery is handed what oneReadStatement would refuse.
 func TestDevQueryLeavesTheEngineNoWrite(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
-		if _, err := db.Exec(`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(`INSERT INTO notes VALUES (1, 'one')`); err != nil {
-			t.Fatal(err)
-		}
+		mustExec(t, db, `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)`)
+		mustExec(t, db, `INSERT INTO notes VALUES (1, 'one')`)
 		a := NewApp(WithDB(db))
 		for _, text := range []string{"DELETE FROM notes", "SELECT 1; COMMIT; DELETE FROM notes", "COMMIT; DELETE FROM notes"} {
-			_, err := a.devQuery(t.Context(), text, nil, 5)
+			_, ran := a.devQuery(t.Context(), text, nil, 5)
 			var n int
 			if err := db.QueryRow("SELECT COUNT(*) FROM notes").Scan(&n); err != nil || n != 1 {
-				t.Fatalf("after %q: %d notes, %v", text, n, err)
+				t.Fatalf("after %q (%v): %d notes, %v", text, ran, n, err)
 			}
-			t.Logf("%q: %v", text, err)
 		}
+		mustExec(t, db, `INSERT INTO notes VALUES (2, 'two')`)
+	})
+}
+
+func TestDevDBToolsReadBothEngines(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		mustExec(t, db, `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)`)
+		mustExec(t, db, `INSERT INTO notes VALUES (1, 'one')`)
+		a := NewApp(WithDB(db))
 		got, err := a.devQuery(t.Context(), "SELECT body FROM notes WHERE id = $1", []any{1}, 5)
 		if rows, ok := got["rows"].([][]any); err != nil || !ok || len(rows) != 1 || rows[0][0] != "one" {
 			t.Errorf("rows = %v, %v", got, err)
-		}
-		if _, err := db.Exec(`INSERT INTO notes VALUES (2, 'two')`); err != nil {
-			t.Errorf("the app cannot write after a read: %v", err)
 		}
 		shape, err := a.toolDevDBSchema(t.Context(), map[string]any{"table": "notes"})
 		if err != nil || !strings.Contains(fmt.Sprint(shape), "body") {

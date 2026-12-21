@@ -68,6 +68,14 @@ func TestBrowserUsesAPageAsAPersonWould(t *testing.T) {
 	if r.Status != 200 || r.Title != "Test page" || r.Overflow != 0 || len(r.Console) != 0 || r.Note != "" {
 		t.Errorf("report = %+v", r)
 	}
+	checkOutline(t, r)
+	useThePage(t, b, r)
+	refuseBadSteps(t, b)
+	readThePage(t, b)
+}
+
+func checkOutline(t *testing.T, r Report) {
+	t.Helper()
 	for _, want := range []string{`heading "Hello"`, `button "Add one" [e`, `link "Next"`, " url=/next\n"} {
 		if !strings.Contains(r.Outline, want) {
 			t.Errorf("outline lacks %q:\n%s", want, r.Outline)
@@ -76,7 +84,10 @@ func TestBrowserUsesAPageAsAPersonWould(t *testing.T) {
 	if strings.Contains(r.Outline, "Secret") {
 		t.Errorf("the outline shows a hidden button:\n%s", r.Outline)
 	}
+}
 
+func useThePage(t *testing.T, b *Browser, r Report) {
+	t.Helper()
 	_, ref, _ := strings.Cut(r.Outline, `button "Add one" [`)
 	ref, _, _ = strings.Cut(ref, "]")
 	r, err := b.Act(t.Context(), []Step{
@@ -98,12 +109,19 @@ func TestBrowserUsesAPageAsAPersonWould(t *testing.T) {
 	if again, err := b.Read(t.Context()); err != nil || len(again.Console) != 0 {
 		t.Errorf("the console was reported twice: %v, %v", again.Console, err)
 	}
+}
 
+func refuseBadSteps(t *testing.T, b *Browser) {
+	t.Helper()
 	for _, s := range []Step{{Do: "click", Target: "e999999"}, {Do: "select", Target: "#size", Value: "Huge"}, {Do: "press", Value: "Nokey"}, {Do: "fly", Target: "h1"}, {Do: "click"}} {
 		if _, err := b.Act(t.Context(), []Step{s}); err == nil || !strings.HasPrefix(err.Error(), "step 1") {
 			t.Errorf("%+v: %v", s, err)
 		}
 	}
+}
+
+func readThePage(t *testing.T, b *Browser) {
+	t.Helper()
 	if html, cut, err := b.HTML(t.Context(), "h1"); err != nil || cut || html != "<h1>Hello</h1>" {
 		t.Errorf("html = %q %v %v", html, cut, err)
 	}
@@ -115,40 +133,44 @@ func TestBrowserUsesAPageAsAPersonWould(t *testing.T) {
 	}
 }
 
+func shotSize(t *testing.T, b *Browser, target string, full bool) (width, height int) {
+	t.Helper()
+	data, err := b.Screenshot(t.Context(), target, full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img.Width, img.Height
+}
+
+func checkBackground(t *testing.T, b *Browser, want string) {
+	t.Helper()
+	if v, err := b.Eval(t.Context(), "getComputedStyle(document.body).backgroundColor"); err != nil || v != want {
+		t.Errorf("background = %v, %v, want %s", v, err, want)
+	}
+}
+
 func TestBrowserViewsAPageAsAsked(t *testing.T) {
 	b, url := serveTest(t)
-	size := func(target string, full bool) (width, height int) {
-		t.Helper()
-		data, err := b.Screenshot(t.Context(), target, full)
-		if err != nil {
-			t.Fatal(err)
-		}
-		img, err := png.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return img.Width, img.Height
-	}
 	open(t, b, View{URL: url + "/?body=<div+id=long></div>", Scheme: "dark"})
-	if v, err := b.Eval(t.Context(), "getComputedStyle(document.body).backgroundColor"); err != nil || v != "rgb(0, 0, 0)" {
-		t.Errorf("dark background = %v, %v", v, err)
-	}
-	if w, h := size("", false); w != defaultWidth || h != defaultHeight {
+	checkBackground(t, b, "rgb(0, 0, 0)")
+	if w, h := shotSize(t, b, "", false); w != defaultWidth || h != defaultHeight {
 		t.Errorf("window = %dx%d", w, h)
 	}
-	if _, h := size("", true); h != shotHeight {
+	if _, h := shotSize(t, b, "", true); h != shotHeight {
 		t.Errorf("full page is %d high, want the cap", h)
 	}
-	if w, h := size("h1", false); w > defaultWidth || h > 200 {
+	if w, h := shotSize(t, b, "h1", false); w > defaultWidth || h > 200 {
 		t.Errorf("element = %dx%d", w, h)
 	}
 	r := open(t, b, View{URL: url + "/?body=<div+id=wide></div>", Phone: true, Scheme: "light"})
 	if r.Overflow == 0 {
 		t.Error("a page wider than its window is not reported")
 	}
-	if v, err := b.Eval(t.Context(), "getComputedStyle(document.body).backgroundColor"); err != nil || v != "rgb(255, 255, 255)" {
-		t.Errorf("light background = %v, %v", v, err)
-	}
+	checkBackground(t, b, "rgb(255, 255, 255)")
 	if found, err := b.Audit(t.Context()); err != nil || len(found) == 0 {
 		t.Errorf("axe found nothing on a page with an unlabelled select: %v, %v", found, err)
 	}
