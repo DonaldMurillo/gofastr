@@ -564,6 +564,9 @@ func TestWrappedCommandGetsTheChangeSet(t *testing.T) {
 func buildAffected(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "affected")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	// -buildvcs=false: a stamped build runs git in this repo and moves
 	// .git's mtime (see commandEnv).
 	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".").CombinedOutput(); err != nil {
@@ -584,7 +587,8 @@ func TestCoverageDirFlagPrintsTheWrappedValue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("affected -coverage-dir: %v", err)
 	}
-	want, _ := envValue(commandEnv(root), coverageroot.AxeDirEnv)
+	gitRoot := strings.TrimSpace(git(t, root, "rev-parse", "--show-toplevel"))
+	want, _ := envValue(commandEnv(gitRoot), coverageroot.AxeDirEnv)
 	if got := strings.TrimSpace(string(out)); got != want || want == "" {
 		t.Fatalf("-coverage-dir printed %q, want the wrapped value %q", got, want)
 	}

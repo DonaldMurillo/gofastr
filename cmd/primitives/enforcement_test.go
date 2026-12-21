@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
 func putFixture(t *testing.T, root, name, body string) {
@@ -208,13 +210,53 @@ func TestStagedCheckIgnoresIntentToAdd(t *testing.T) {
 
 func TestIndexCommitTreeParsing(t *testing.T) {
 	for _, malformed := range []string{"100644 blob\tfile\x00", "100644 blob abc\t../escape\x00"} {
-		if _, err := parseIndexEntries([]byte(malformed)); err == nil {
+		if _, err := primitives.ParseIndexEntries([]byte(malformed)); err == nil {
 			t.Fatalf("invalid commit entry accepted: %q", malformed)
 		}
 	}
-	entries, err := parseIndexEntries([]byte("100644 blob abc\tfile\x00160000 commit def\tsubmodule\x00"))
-	if err != nil || len(entries) != 1 || entries[0].name != "file" || entries[0].oid != "abc" {
+	entries, err := primitives.ParseIndexEntries([]byte("100644 blob abc\tfile\x00160000 commit def\tsubmodule\x00"))
+	if err != nil || len(entries) != 1 || entries[0].Name != "file" || entries[0].OID != "abc" {
 		t.Fatalf("commit entries = %v, %v", entries, err)
+	}
+}
+
+func TestStagedRootRejectsLinkedModule(t *testing.T) {
+	root := initCheckFixture(t)
+	t.Chdir(root)
+	oid, err := exec.Command("git", "rev-parse", ":go.mod").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "update-index", "--cacheinfo", "120000,"+strings.TrimSpace(string(oid))+",go.mod")
+	if got, _, err := primitives.CommandRoot([]string{"check", "--staged"}); err == nil || !strings.Contains(err.Error(), "go.mod") {
+		t.Fatalf("accepted a staged symlink at go.mod: %s, %v", got, err)
+	}
+}
+
+func TestStagedRootFollowsPhysicalCheckout(t *testing.T) {
+	root := initCheckFixture(t)
+	child := filepath.Join(root, "apps", "a")
+	putFixture(t, child, "go.mod", "module example.test/app\n")
+	putFixture(t, child, "primitives/app/primitive.yml", "primitive: app\nsummary: App.\ncode: [go.mod]\n")
+	leaf := filepath.Join(child, "src", "nested")
+	if err := os.MkdirAll(leaf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "-A")
+	short := filepath.Join(root, "current")
+	if err := os.Symlink(leaf, short); err != nil {
+		t.Skip(err)
+	}
+	t.Chdir(short)
+	t.Setenv("PWD", short)
+	got, _, err := primitives.CommandRoot([]string{"check", "--staged"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Stat(got)
+	want, statErr := os.Stat(child)
+	if err != nil || statErr != nil || !os.SameFile(dir, want) {
+		t.Fatalf("resolved %s from the logical path, want %s", got, child)
 	}
 }
 
@@ -228,7 +270,7 @@ func TestIndexBlobProtocolRefusesCorruption(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer dir.Close()
-			if err := exportIndexBlobs(dir, bufio.NewReader(strings.NewReader(body)), []indexEntry{{"100644", "abc", "file"}}); err == nil {
+			if err := primitives.ExportIndexBlobs(dir, bufio.NewReader(strings.NewReader(body)), []primitives.IndexEntry{{Mode: "100644", OID: "abc", Name: "file"}}); err == nil {
 				t.Fatalf("invalid staged blob accepted: %q", body)
 			}
 		})
@@ -241,7 +283,7 @@ func TestIndexBlobProtocolWritesRawFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dir.Close()
-	if err := exportIndexBlobs(dir, bufio.NewReader(strings.NewReader("abc blob 5\nhello\n")), []indexEntry{{"100644", "abc", "file"}}); err != nil {
+	if err := primitives.ExportIndexBlobs(dir, bufio.NewReader(strings.NewReader("abc blob 5\nhello\n")), []primitives.IndexEntry{{Mode: "100644", OID: "abc", Name: "file"}}); err != nil {
 		t.Fatal(err)
 	}
 	if body, err := dir.ReadFile("file"); err != nil || string(body) != "hello" {
@@ -255,9 +297,9 @@ func TestIndexBlobProtocolPreservesSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dir.Close()
-	entries := []indexEntry{{"120000", "abc", "link"}, {"100644", "def", "target/file"}}
+	entries := []primitives.IndexEntry{{Mode: "120000", OID: "abc", Name: "link"}, {Mode: "100644", OID: "def", Name: "target/file"}}
 	blobs := "abc blob 6\ntarget\ndef blob 5\nhello\n"
-	if err := exportIndexBlobs(dir, bufio.NewReader(strings.NewReader(blobs)), entries); err != nil {
+	if err := primitives.ExportIndexBlobs(dir, bufio.NewReader(strings.NewReader(blobs)), entries); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
@@ -286,18 +328,39 @@ func TestIndexLinkWindowsPrivilegeFallback(t *testing.T) {
 	denied := func(old, new string) error {
 		return &os.LinkError{Op: "symlinkat", Old: old, New: new, Err: syscall.Errno(1314)}
 	}
-	if err := exportIndexLink(dir, "link", target, "windows", denied); err != nil {
+	if err := primitives.ExportIndexLink(dir, "link", target, "windows", denied); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := dir.ReadFile("link"); err != nil || string(got) != target {
 		t.Fatalf("expected raw link text, got %q, %v", got, err)
 	}
-	if err := exportIndexLink(dir, "unix", target, "linux", denied); !errors.Is(err, syscall.Errno(1314)) {
+	if err := primitives.ExportIndexLink(dir, "unix", target, "linux", denied); !errors.Is(err, syscall.Errno(1314)) {
 		t.Fatalf("unexpected non-Windows fallback: %v", err)
 	}
 	other := func(string, string) error { return os.ErrPermission }
-	if err := exportIndexLink(dir, "other", target, "windows", other); !errors.Is(err, os.ErrPermission) {
+	if err := primitives.ExportIndexLink(dir, "other", target, "windows", other); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("unrelated file error hidden: %v", err)
+	}
+}
+
+func TestStagedSettingsLinkCannotDisableStrict(t *testing.T) {
+	root := initCheckFixture(t)
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	denied := func(string, string) error { return syscall.Errno(1314) }
+	if err := primitives.ExportIndexLink(dir, primitives.ConfigFile, optOutSettings, "windows", denied); err != nil {
+		t.Fatal(err)
+	}
+	reg, findings, err := primitives.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	if !reg.Strict() || len(findings) != 1 || !strings.Contains(findings[0].String(), "gofastr.settings.yml:1: expected a regular file") {
+		t.Fatalf("followed the index link as project settings: strict=%t, findings=%v", reg.Strict(), findings)
 	}
 }
 
@@ -375,4 +438,24 @@ func hookSection(t *testing.T, text, start, end string) string {
 		t.Fatalf("missing hook section %q to %q", start, end)
 	}
 	return text[i:j]
+}
+
+func TestCallerPathThroughDirectoryAlias(t *testing.T) {
+	root := initCheckFixture(t)
+	alias := filepath.Join(t.TempDir(), "project")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skip(err)
+	}
+	t.Chdir(root)
+	relative, err := filepath.Rel(root, alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{alias, relative} {
+		for _, path := range []string{"a/a.go", "a/new/file.go"} {
+			if got := relPath(root, filepath.Join(dir, path)); got != path {
+				t.Errorf("path through %q = %q, want %q", dir, got, path)
+			}
+		}
+	}
 }

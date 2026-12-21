@@ -915,7 +915,6 @@
 17 cmd/gofastr/internal/packcmd/packtree_test.go generatePackTree
 16 cmd/gofastr/internal/packcmd/review_roundtrip_test.go TestPackUnionControlCanonicalRoundTrip
 17 cmd/gofastr/internal/packcmd/review_roundtrip_test.go TestPackUnionKeepsSeedRecipe
-21 cmd/gofastr/internal/plugincmd/dispatch.go DispatchBuiltin
 16 cmd/gofastr/internal/plugincmd/dispatch.go DispatchNamespace
 16 cmd/gofastr/internal/plugincmd/dispatch.go HelpSummaryLines
 24 cmd/gofastr/internal/plugincmd/plugin.go computeApprovedGrants
@@ -971,7 +970,6 @@
 32 cmd/gofastr/json_stdout_test.go TestJSONFlagOwnersRegistered
 52 cmd/gofastr/lms_lessons_security_test.go TestLmsLessonsRedCreateGated
 47 cmd/gofastr/lms_records_security_test.go TestLmsGatesStudentRecords
-56 cmd/gofastr/main.go dispatch
 23 cmd/gofastr/mcp_appspec_e2e_test.go TestE2E_MCP_AppSpecApp
 16 cmd/gofastr/migrate_generate_test.go TestMigrateGenerate_EndToEnd
 21 cmd/gofastr/provenance_test.go TestGeneratedAppFilesAreMarked
@@ -998,14 +996,9 @@
 16 cmd/mutate/interrupt_test.go TestInterruptMidRunRestoresTheSourceAndExits130
 16 cmd/mutate/interrupt_test.go TestInterruptStopsBeforeItRestores
 18 cmd/mutate/run_test.go TestRunRefusesBeforeAnyMutant
-17 cmd/primitives/main.go gen
-26 cmd/primitives/main_test.go TestAppliedRulesReachForAndStop
 21 cmd/primitives/main_test.go TestHook
-42 cmd/primitives/main_test.go TestStop
 19 cmd/primitives/main_test.go TestStopBlocksOnARegistryThatDoesNotParse
 16 cmd/primitives/main_test.go TestStopBlocksWhenGeneratedFilesCannotBeChecked
-21 cmd/primitives/main_test.go TestStopRunsNestedModuleInItsOwnModule
-18 cmd/primitives/main_test.go TestTwinsKeptApartAreCountedAndShown
 26 cmd/repolint/chromiumshard.go chromiumTestDirs
 26 cmd/repolint/chromiumshard.go lintChromiumShard
 16 cmd/repolint/chromiumshard.go shardNames
@@ -3129,11 +3122,7 @@
 35 internal/linuxbundle/open_linux_test.go TestOpenDirectoryRefusesAnUnsafeChain
 48 internal/localstoragetest/localstoragetest.go (Suite).RefusesMidResolvePlant
 50 internal/pgtest/searchpath.go splitKeywordValueDSN
-19 internal/primitives/gen.go (*Registry).Generate
-20 internal/primitives/gen.go (*Registry).Stale
 23 internal/primitives/lint.go (*linter).decisions
-20 internal/primitives/lint.go catalogRuleIDs
-29 internal/primitives/repo_test.go TestCoveredPackagesHaveNoUnownedFile
 32 internal/retired/scan.go Scan
 36 internal/retired/scan.go scanAttrs
 18 internal/retired/set.go (*Set).Check

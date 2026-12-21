@@ -9,6 +9,7 @@ GoFastr does not force a directory layout. `gofastr init` scaffolds a flat proje
 ```text
 myapp/
 ├── main.go                 # entrypoint and wiring (framework.MainFunc; plain core/router in barebones)
+├── main_test.go            # starter tests named in the app primitive
 ├── layout.go               # shared app.NewLayout shell (fullstack and ui templates)
 ├── screens.go              # HomeScreen and InteractiveScreen (fullstack and ui; minimal has HomeScreen only)
 ├── screens_auth.go         # /login and /register screens (fullstack template)
@@ -16,13 +17,18 @@ myapp/
 │   └── entities.go
 ├── migrations/             # SQL migration directory for `./<app> migrate generate` (fullstack template)
 ├── static/                 # static assets (wired via uihost.WithStaticDir in fullstack and ui; empty folder in minimal)
-├── gofastr.settings.yml    # CLI, contract, and worktree-isolation settings (fullstack, ui, and minimal)
+├── gofastr.settings.yml    # primitives and worktree isolation (fullstack, ui, and minimal)
 ├── .env, .gitignore        # local config/secrets (0600) and git ignores
-├── go.mod
-└── AGENTS.md, CLAUDE.md    # coding-agent onboarding; CLAUDE.md imports AGENTS.md (fullstack, ui, and minimal also add the host skill)
+├── go.mod                  # includes the primitives tool
+├── primitives/
+│   ├── northstars/architecture.yml  # project decisions and limits on prose
+│   └── app/primitive.yml            # file ownership and review questions
+├── .codex/hooks.json       # Codex edit and stop hooks
+├── .claude/                # Claude Code hooks and host skill (except barebones)
+└── AGENTS.md, CLAUDE.md    # CLAUDE.md imports AGENTS.md
 ```
 
-Run `go mod tidy` and `gofastr dev` from the project root to rebuild the app as you edit it.
+Run `go mod tidy` from the project root. Start the app with `gofastr dev` or, for barebones, `go run .`. To see what governs a file, run `gofastr primitives for main.go`. The [pre-commit hook](building-with-agents.md#project-rules) is local to each clone.
 
 Pick a smaller template with `--template`:
 

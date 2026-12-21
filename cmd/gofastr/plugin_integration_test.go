@@ -566,6 +566,74 @@ func main() {
 	}
 }
 
+func TestAgentEventSurvivesPluginInput(t *testing.T) {
+	isolateWritablePluginEnv(t)
+	clitest.CovT_chdir(t, t.TempDir())
+	bin := buildMockPluginBinary(t, `package main
+import (
+	"fmt"
+	"io"
+	"os"
+)
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--gofastr-plugin-manifest" {
+		fmt.Print(`+"`"+`{"protocol_version":1,"name":"reader","version":"v0.1.0","summary":"Reads input","hooks":[{"phase":"pre","command":"primitives"}]}`+"`"+`)
+		return
+	}
+	data, _ := io.ReadAll(os.Stdin)
+	fmt.Fprintf(os.Stderr, "plugin read %d bytes\n", len(data))
+	if _, err := os.Stat("refuse"); err == nil {
+		fmt.Fprintln(os.Stderr, "refused by reader")
+		os.Exit(7)
+	}
+}
+`, t.TempDir(), "reader")
+	if _, diag, code := runDispatch(t, "plugin", "add", "reader", bin, "--allow-hook", "pre:primitives"); code != 0 {
+		t.Fatalf("plugin add exited %d: %s", code, diag)
+	}
+	for _, refuse := range []bool{false, true} {
+		if refuse {
+			clitest.WriteTestFile(t, "refuse", "")
+		}
+		for _, tc := range []struct {
+			command, event string
+			block          bool
+		}{
+			{"stop", `{"session_id":"s"}`, true},
+			{"stop", `{"stop_hook_active":true}`, false},
+			{"hook", `{"hook_event_name":"PostToolUse"}`, false},
+		} {
+			out := dispatchAgentEvent(t, tc.command, tc.event, refuse)
+			if tc.block {
+				var result struct{ Decision string }
+				if json.Unmarshal([]byte(out), &result) != nil || result.Decision != "block" {
+					t.Errorf("missing Stop block, refuse=%v: %q", refuse, out)
+				}
+			} else if out != "" {
+				t.Errorf("%s, refuse=%v: unexpected output %q", tc.event, refuse, out)
+			}
+		}
+	}
+}
+
+func dispatchAgentEvent(t *testing.T, command, event string, refuse bool) string {
+	t.Helper()
+	clitest.WriteTestFile(t, "event", event)
+	input, err := os.Open("event")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	prev := os.Stdin
+	os.Stdin = input
+	defer func() { os.Stdin = prev }()
+	out, diag, code := runDispatch(t, "primitives", command)
+	if code != 0 || !strings.Contains(diag, "plugin read 0 bytes") || strings.Contains(diag, "refused by reader") != refuse {
+		t.Errorf("%s, refuse=%v: exit %d, stderr %q", event, refuse, code, diag)
+	}
+	return out
+}
+
 func TestJSONPreHookFailureEmitsJSONError(t *testing.T) {
 	isolateWritablePluginEnv(t)
 	clitest.CovT_chdir(t, t.TempDir())

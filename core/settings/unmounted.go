@@ -2,7 +2,6 @@ package settings
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -16,7 +15,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/bom"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
-	"github.com/DonaldMurillo/gofastr/internal/filelock"
+	"github.com/DonaldMurillo/gofastr/internal/settingslock"
 	"golang.org/x/mod/module"
 )
 
@@ -162,18 +161,11 @@ func SetUnmounted(p string, entries []Unmounted) error {
 }
 
 func setSection(p, name, header, body string, check func(File) error) error {
-	stateDir := filepath.Join(filepath.Dir(p), ".gofastr")
-	if err := os.Mkdir(stateDir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	lock, err := os.OpenFile(filepath.Join(stateDir, filepath.Base(p)+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := settingslock.Acquire(p)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := filelock.Lock(lock); err != nil {
-		return err
-	}
 
 	if info, err := os.Lstat(p); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 		return fmt.Errorf("%s is a symlink: gofastr writes the %s section into the file itself, so put the file there instead of the link", p, name)

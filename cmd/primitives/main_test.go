@@ -13,7 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
-//gofastr:test-reads primitives/ *.go *.md
+//gofastr:test-reads **
 func TestCommands(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
@@ -60,10 +60,11 @@ func TestLintCountsJudgedOnlyInvariants(t *testing.T) {
 		return "  - job: " + job + "\n    why: Not merged yet.\n" + status + "    sites:\n      - path: a/a.go\n        note: one\n      - path: a/b.go\n        note: two\n"
 	}
 	root := fixtureRepo(t, map[string]string{
-		"go.mod":      "module example.test/m\n",
-		"a/a.go":      "package a\n",
-		"a/b.go":      "package a\n",
-		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n",
+		"gofastr.settings.yml": optOutSettings,
+		"go.mod":               "module example.test/m\n",
+		"a/a.go":               "package a\n",
+		"a/b.go":               "package a\n",
+		"a/a_test.go":          "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n",
 		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - a/\ntwins:\n" +
 			twin("Waiting one", "") + twin("Waiting two", "") + twin("Apart", "    status: apart\n    parity:\n      - a.TestA\n") +
 			"invariants:\n" +
@@ -165,129 +166,131 @@ func TestHook(t *testing.T) {
 	}
 }
 
+func commitFixture(t *testing.T, root, message string, files ...string) {
+	t.Helper()
+	gitRun(t, root, append([]string{"add"}, files...)...)
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", message)
+}
+
+func stopDecision(t *testing.T, root, event string) (int, string) {
+	t.Helper()
+	c, findings, err := primitives.Load(root)
+	if err != nil || len(findings) > 0 {
+		t.Fatal(err, findings)
+	}
+	defer c.Close()
+	var out, errOut bytes.Buffer
+	if code := stop(c, findings, strings.NewReader(event), &out, &errOut); code != 0 {
+		t.Fatalf("stop exits %d: a hook run through go run can only speak through its output", code)
+	}
+	if out.Len() == 0 {
+		return 0, errOut.String()
+	}
+	var decision struct{ Decision, Reason string }
+	if err := json.Unmarshal(out.Bytes(), &decision); err != nil || decision.Decision != "block" {
+		t.Fatalf("stop printed %q, want a block decision (%v)", out.String(), err)
+	}
+	return 2, decision.Reason
+}
+
 func TestStop(t *testing.T) {
-	root := t.TempDir()
-	write := func(name, body string) {
-		t.Helper()
-		p := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("go.mod", "module example.test/m\n\ngo 1.24\n")
-	write("a/a.go", "package a\n\nfunc One() int { return 1 }\n")
-	write("a/a_test.go", "package a\n\nimport \"testing\"\n\nfunc TestOne(t *testing.T) {\n\tif One() != 1 {\n\t\tt.Fatal(\"One is not 1\")\n\t}\n}\n")
-	write("primitives/x/primitive.yml", "primitive: x\nsummary: Does x.\ncode:\n  - a/\n")
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	git("init", "-q")
-	git("add", "-A")
-	git("commit", "-q", "-m", "start")
-	fire := func(event string) (int, string) {
-		t.Helper()
-		c, findings, err := primitives.Load(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(c.Close)
-		var out, errOut bytes.Buffer
-		if code := stop(c, findings, strings.NewReader(event), &out, &errOut); code != 0 {
-			t.Fatalf("stop exits %d: a hook run through go run can only speak through its output", code)
-		}
-		if out.Len() == 0 {
-			return 0, errOut.String()
-		}
-		var decision struct{ Decision, Reason string }
-		if err := json.Unmarshal(out.Bytes(), &decision); err != nil || decision.Decision != "block" {
-			t.Fatalf("stop printed %q, want a block decision (%v)", out.String(), err)
-		}
-		return 2, decision.Reason
-	}
-	if code, msg := fire(`{}`); code != 0 {
+	root := fixtureRepo(t, map[string]string{
+		"AGENTS.md":                       testGuide,
+		"primitives/northstars/guide.yml": guideNorthStar("x"),
+		"go.mod":                          "module example.test/m\n\ngo 1.24\n",
+		"a/a.go":                          "package a\n\nfunc One() int { return 1 }\n",
+		"a/a_test.go":                     "package a\n\nimport \"testing\"\n\nfunc TestOne(t *testing.T) {\n\tif One() != 1 {\n\t\tt.Fatal(\"One is not 1\")\n\t}\n}\n",
+		"primitives/x/primitive.yml":      "primitive: x\nsummary: Does x.\ncode:\n  - a/\n",
+	})
+	if code, msg := stopDecision(t, root, `{}`); code != 0 {
 		t.Fatalf("nothing changed, yet stop = %d: %s", code, msg)
 	}
-	write("a/a.go", "package a\n\nfunc One() int { return 2 }\n")
-	code, msg := fire(`{}`)
+	putFixture(t, root, "a/a.go", "package a\n\nfunc One() int { return 2 }\n")
+	code, msg := stopDecision(t, root, `{}`)
 	if code != 2 || !strings.Contains(msg, "One is not 1") {
 		t.Fatalf("a failing test: stop = %d, message %q", code, msg)
 	}
-	if code, _ := fire(`{"stop_hook_active":true}`); code != 0 {
+	if code, _ := stopDecision(t, root, `{"stop_hook_active":true}`); code != 0 {
 		t.Errorf("a session already sent back once must be let go, got %d", code)
 	}
-	write("a/a.go", "package a\n\n// One is one.\nfunc One() int { return 1 }\n")
-	if code, msg := fire(`{}`); code != 0 {
+	putFixture(t, root, "a/a.go", "package a\n\n// One is one.\nfunc One() int { return 1 }\n")
+	if code, msg := stopDecision(t, root, `{}`); code != 0 {
 		t.Fatalf("a passing change: stop = %d: %s", code, msg)
 	}
-	git("add", "-A")
-	git("commit", "-q", "-m", "pass")
-	write("a/a.go", "package a\n\n// One returns one, always.\nfunc One() int { return 1 }\n")
+	commitFixture(t, root, "pass", "-A")
+	checkStopComments(t, root)
+	checkStopDocs(t, root)
+	checkStopTree(t, root)
+}
+
+func checkStopComments(t *testing.T, root string) {
+	t.Helper()
+	putFixture(t, root, "a/a.go", "package a\n\n// One returns one, always.\nfunc One() int { return 1 }\n")
 	if !commentOnly(root, "HEAD", "a/a.go") {
 		t.Error("an edit to a comment alone is comment-only")
 	}
-	if code, msg := fire(`{"session_id":"c"}`); code != 0 {
+	if code, msg := stopDecision(t, root, `{"session_id":"c"}`); code != 0 {
 		t.Errorf("a comment-only edit: stop = %d: %s", code, msg)
 	}
-	write("a/a.go", "//go:build linux\n\npackage a\n\n// One is one.\nfunc One() int { return 1 }\n")
+	putFixture(t, root, "a/a.go", "//go:build linux\n\npackage a\n\n// One is one.\nfunc One() int { return 1 }\n")
 	if commentOnly(root, "HEAD", "a/a.go") {
 		t.Error("a new build constraint is a comment that changes the code")
 	}
-	write("a/a.go", "package a\n\n// One is one.\n//gofastr:allow(x) a reason\nfunc One() int { return 1 }\n")
+	putFixture(t, root, "a/a.go", "package a\n\n// One is one.\n//gofastr:allow(x) a reason\nfunc One() int { return 1 }\n")
 	if commentOnly(root, "HEAD", "a/a.go") {
 		t.Error("a new //gofastr: directive is a comment that changes the code")
 	}
-	write("a/a.go", "package a\n\n// One is one.\nfunc One() int { return 1 + 0 }\n")
+	putFixture(t, root, "a/a.go", "package a\n\n// One is one.\nfunc One() int { return 1 + 0 }\n")
 	if commentOnly(root, "HEAD", "a/a.go") {
 		t.Error("a changed expression is not comment-only")
 	}
 	if commentOnly(root, "HEAD", "a/new.go") {
 		t.Error("a file with no base version is not comment-only")
 	}
-	write("docs/x.md", "# x\n")
-	write("primitives/x/primitive.yml", "primitive: x\nsummary: Does x.\ncode:\n  - a/\ndocs:\n  - docs/x.md\non_change:\n  - Add an upgrade note when a request is newly refused.\n")
-	git("add", "docs", "primitives")
-	git("commit", "-q", "-m", "docs")
+}
+
+func checkStopDocs(t *testing.T, root string) {
+	t.Helper()
+	putFixture(t, root, "docs/x.md", "# x\n")
+	putFixture(t, root, "primitives/x/primitive.yml", "primitive: x\nsummary: Does x.\ncode:\n  - a/\ndocs:\n  - docs/x.md\non_change:\n  - Add an upgrade note when a request is newly refused.\n")
+	commitFixture(t, root, "docs", "docs", "primitives")
 	const session = `{"session_id":"s1"}`
-	code, msg = fire(session)
+	code, msg := stopDecision(t, root, session)
 	for _, want := range []string{"Does any other code path do the same job", "You changed x (Does x)", "docs/x.md", "Add an upgrade note"} {
 		if code != 2 || !strings.Contains(msg, want) {
 			t.Fatalf("code changed and its docs did not: stop = %d, message %q, want %q", code, msg, want)
 		}
 	}
-	if code, msg := fire(session); code != 0 {
+	if code, msg := stopDecision(t, root, session); code != 0 {
 		t.Errorf("the same session was asked the same things twice: %d %s", code, msg)
 	}
-	write("docs/x.md", "# x\n\nOne is one.\n")
-	code, msg = fire(`{"session_id":"s2"}`)
+	putFixture(t, root, "docs/x.md", "# x\n\nOne is one.\n")
+	code, msg = stopDecision(t, root, `{"session_id":"s2"}`)
 	if code != 2 || !strings.Contains(msg, "Add an upgrade note") || !strings.Contains(msg, "Does any other code path") {
 		t.Errorf("the docs changed with the code: the on_change line and the question are still due, got %d %q", code, msg)
 	}
 	if strings.Contains(msg, "none of its docs changed") {
 		t.Errorf("the docs changed, yet the notice asks for them: %q", msg)
 	}
-	if code, msg := fire(`{}`); code != 0 {
+	if code, msg := stopDecision(t, root, `{}`); code != 0 {
 		t.Errorf("a session the hook cannot name is asked nothing, got %d %q", code, msg)
 	}
 	if passed := toldFiles(root, "stop-pass"); len(passed) != 1 {
 		t.Errorf("a pass was not remembered: %v", passed)
 	}
+}
+
+func checkStopTree(t *testing.T, root string) {
+	t.Helper()
 	groups := changedPackageGroups(root, []string{"a/a.go", "a/a_test.go", "a/testdata/x.go", "gone/g.go", "README.md"})
 	if len(groups) != 1 || len(groups[0].pkgs) != 1 || groups[0].pkgs[0] != "./a" {
 		t.Errorf("changedPackageGroups = %+v", groups)
 	}
-	write("testdata/go.mod", "module example.test/td\n")
+	putFixture(t, root, "testdata/go.mod", "module example.test/td\n")
 	if got := changedModules(root, []string{"go.sum", "a/a.go", "gone/go.mod", "testdata/go.mod", "testdata/go.sum"}); len(got) != 1 || got[0] != root {
 		t.Errorf("changedModules = %v, want the root module once (testdata skipped)", got)
 	}
-	write("gone.go", "")
+	putFixture(t, root, "gone.go", "")
 	empty := treeState(root, "base", []string{"gone.go"})
 	if err := os.Remove(filepath.Join(root, "gone.go")); err != nil {
 		t.Fatal(err)
@@ -302,63 +305,25 @@ func TestStop(t *testing.T) {
 // (battery/print/chromepdf). The stop check must run that package inside
 // the nested module, and still report a failure there.
 func TestStopRunsNestedModuleInItsOwnModule(t *testing.T) {
-	root := t.TempDir()
-	write := func(name, body string) {
-		t.Helper()
-		p := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("go.mod", "module example.test/m\n\ngo 1.24\n")
-	write("a/a.go", "package a\n")
-	write("nested/go.mod", "module example.test/nested\n\ngo 1.24\n")
-	write("nested/n.go", "package nested\n")
-	write("primitives/x/primitive.yml", "primitive: x\nsummary: Does x.\ncode:\n  - a/\n")
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	git("init", "-q")
-	git("add", "-A")
-	git("commit", "-q", "-m", "start")
-	fire := func() (int, string) {
-		t.Helper()
-		c, findings, err := primitives.Load(root)
-		if err != nil || len(findings) > 0 {
-			t.Fatal(err, findings)
-		}
-		t.Cleanup(c.Close)
-		var out, errOut bytes.Buffer
-		if code := stop(c, nil, strings.NewReader(`{}`), &out, &errOut); code != 0 {
-			t.Fatalf("stop exits %d: %s", code, errOut.String())
-		}
-		if out.Len() == 0 {
-			return 0, errOut.String()
-		}
-		var decision struct{ Decision, Reason string }
-		if err := json.Unmarshal(out.Bytes(), &decision); err != nil || decision.Decision != "block" {
-			t.Fatalf("stop printed %q, want a block decision (%v)", out.String(), err)
-		}
-		return 2, decision.Reason
-	}
-	write("nested/n.go", "package nested\n\nfunc N() {}\n")
-	code, msg := fire()
+	root := fixtureRepo(t, map[string]string{
+		"AGENTS.md":                       testGuide,
+		"primitives/northstars/guide.yml": guideNorthStar("x"),
+		"go.mod":                          "module example.test/m\n\ngo 1.24\n",
+		"a/a.go":                          "package a\n",
+		"nested/go.mod":                   "module example.test/nested\n\ngo 1.24\n",
+		"nested/n.go":                     "package nested\n",
+		"primitives/x/primitive.yml":      "primitive: x\nsummary: Does x.\ncode:\n  - a/\n",
+	})
+	putFixture(t, root, "nested/n.go", "package nested\n\nfunc N() {}\n")
+	code, msg := stopDecision(t, root, `{}`)
 	if strings.Contains(msg, "does not contain package") {
 		t.Fatalf("vet ran the nested package from the parent module: %s", msg)
 	}
 	if code != 0 {
 		t.Fatalf("a passing nested-module change: stop = %d: %s", code, msg)
 	}
-	write("nested/n.go", "package nested\n\nvar _ = notDefined\n")
-	code, msg = fire()
+	putFixture(t, root, "nested/n.go", "package nested\n\nvar _ = notDefined\n")
+	code, msg = stopDecision(t, root, `{}`)
 	if code != 2 || !strings.Contains(msg, "notDefined") {
 		t.Fatalf("a compile error in the nested module: stop = %d, message %q", code, msg)
 	}
@@ -639,32 +604,14 @@ func TestRelPathComparesPathSegments(t *testing.T) {
 }
 
 func TestAppliedRulesReachForAndStop(t *testing.T) {
-	root := t.TempDir()
-	write := func(name, body string) {
-		t.Helper()
-		p := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("go.mod", "module example.test/m\n\ngo 1.24\n")
-	write("a/a.go", "package a\n\nfunc One() int { return 1 }\n")
-	write("b/b.go", "package b\n\nfunc Two() int { return 2 }\n")
-	write("primitives/x/primitive.yml", "primitive: x\nsummary: Does x.\ncode:\n  - a/\ninvariants:\n  - id: no-css\n    rule: No file ships its own CSS.\n    judge: Does this change add CSS outside the design system?\n    applies:\n      - b/\n")
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	git("init", "-q")
-	git("add", "-A")
-	git("commit", "-q", "-m", "start")
+	root := fixtureRepo(t, map[string]string{
+		"AGENTS.md":                       testGuide,
+		"primitives/northstars/guide.yml": guideNorthStar("x"),
+		"go.mod":                          "module example.test/m\n\ngo 1.24\n",
+		"a/a.go":                          "package a\n\nfunc One() int { return 1 }\n",
+		"b/b.go":                          "package b\n\nfunc Two() int { return 2 }\n",
+		"primitives/x/primitive.yml":      "primitive: x\nsummary: Does x.\ncode:\n  - a/\ninvariants:\n  - id: no-css\n    rule: No file ships its own CSS.\n    judge: Does this change add CSS outside the design system?\n    applies:\n      - b/\n",
+	})
 
 	var stdout, stderr bytes.Buffer
 	if code := run(root, []string{"for", "b/b.go"}, strings.NewReader(""), &stdout, &stderr); code != 0 {
@@ -681,24 +628,12 @@ func TestAppliedRulesReachForAndStop(t *testing.T) {
 
 	fire := func(event string) string {
 		t.Helper()
-		c, findings, err := primitives.Load(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(c.Close)
-		var out, errOut bytes.Buffer
-		stop(c, findings, strings.NewReader(event), &out, &errOut)
-		var decision struct{ Decision, Reason string }
-		if out.Len() > 0 {
-			if err := json.Unmarshal(out.Bytes(), &decision); err != nil {
-				t.Fatalf("stop printed %q: %v", out.String(), err)
-			}
-		}
-		return decision.Reason
+		_, reason := stopDecision(t, root, event)
+		return reason
 	}
-	write("b/b.go", "package b\n\nfunc Two() int { return 1 + 1 }\n")
-	write("b/b_test.go", "package b\n\nimport \"testing\"\n\nfunc TestTwo(t *testing.T) {\n\tif Two() != 2 {\n\t\tt.Fatal(\"Two must be 2\")\n\t}\n}\n")
-	write("b/c.go", "package b\n\nfunc Three() int { return 3 }\n")
+	putFixture(t, root, "b/b.go", "package b\n\nfunc Two() int { return 1 + 1 }\n")
+	putFixture(t, root, "b/b_test.go", "package b\n\nimport \"testing\"\n\nfunc TestTwo(t *testing.T) {\n\tif Two() != 2 {\n\t\tt.Fatal(\"Two must be 2\")\n\t}\n}\n")
+	putFixture(t, root, "b/c.go", "package b\n\nfunc Three() int { return 3 }\n")
 	msg := fire(`{"session_id":"s1"}`)
 	for _, want := range []string{"You changed b/b.go, b/b_test.go, b/c.go, which x/no-css also governs", "Ask of your change: Does this change add CSS"} {
 		if !strings.Contains(msg, want) {
@@ -708,21 +643,20 @@ func TestAppliedRulesReachForAndStop(t *testing.T) {
 	if msg := fire(`{"session_id":"s1"}`); strings.Contains(msg, "x/no-css") {
 		t.Errorf("the same session was shown the same rule twice:\n%s", msg)
 	}
-	git("add", "-A")
-	git("commit", "-q", "-m", "go change")
-	write("b/site.css", ".x { color: red; }\n")
+	commitFixture(t, root, "go change", "-A")
+	putFixture(t, root, "b/site.css", ".x { color: red; }\n")
 	if msg := fire(`{"session_id":"s2"}`); !strings.Contains(msg, "x/no-css") {
 		t.Errorf("a rule applied to a tree governs its CSS too, yet stop did not show it:\n%s", msg)
 	}
 
-	write("docs/d.md", "# d\n")
-	write("primitives/s/primitive.yml", "primitive: s\nsummary: Styles.\ncode:\n  - s/\non_change:\n  - Screenshot the rendered page.\n")
-	write("primitives/d/primitive.yml", "primitive: d\nsummary: Data.\ncode:\n  - d/\ndocs:\n  - docs/d.md\n")
-	git("add", "-A")
-	git("commit", "-q", "-m", "owners")
-	write("s/site.css", ".s { color: var(--x); }\n")
-	write("d/d.css", ".d { color: var(--x); }\n")
-	write("a/a.go", "package a\n\nfunc One() int { return 0 + 1 }\n")
+	putFixture(t, root, "docs/d.md", "# d\n")
+	putFixture(t, root, "primitives/s/primitive.yml", "primitive: s\nsummary: Styles.\ncode:\n  - s/\non_change:\n  - Screenshot the rendered page.\n")
+	putFixture(t, root, "primitives/d/primitive.yml", "primitive: d\nsummary: Data.\ncode:\n  - d/\ndocs:\n  - docs/d.md\n")
+	putGuide(t, root, "x, d, s")
+	commitFixture(t, root, "owners", "-A")
+	putFixture(t, root, "s/site.css", ".s { color: var(--x); }\n")
+	putFixture(t, root, "d/d.css", ".d { color: var(--x); }\n")
+	putFixture(t, root, "a/a.go", "package a\n\nfunc One() int { return 0 + 1 }\n")
 	msg = fire(`{"session_id":"s3"}`)
 	if !strings.Contains(msg, "Screenshot the rendered page") {
 		t.Errorf("a CSS change brings its owner's on_change line, even beside unrelated Go code:\n%s", msg)
@@ -730,34 +664,25 @@ func TestAppliedRulesReachForAndStop(t *testing.T) {
 	if strings.Contains(msg, "You changed d ") {
 		t.Errorf("a non-Go file of a docs-only primitive asks for docs:\n%s", msg)
 	}
-	git("add", "-A")
-	git("commit", "-q", "-m", "mixed")
-	write("s/site.css", ".s { color: var(--y); }\n")
+	commitFixture(t, root, "mixed", "-A")
+	putFixture(t, root, "s/site.css", ".s { color: var(--y); }\n")
 	if msg := fire(`{"session_id":"s4"}`); !strings.Contains(msg, "Screenshot the rendered page") {
 		t.Errorf("a CSS-only change brings its owner's on_change line:\n%s", msg)
 	}
 }
 
 func TestTwinsKeptApartAreCountedAndShown(t *testing.T) {
-	root := t.TempDir()
-	for name, body := range map[string]string{
-		"go.mod":      "module example.test/m\n",
-		"a/a.go":      "package a\n",
-		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestParity(t *testing.T) {}\n",
-		"b/b.go":      "package b\n",
-		"c/c.go":      "package c\n",
+	root := fixtureRepo(t, map[string]string{
+		"gofastr.settings.yml": optOutSettings,
+		"go.mod":               "module example.test/m\n",
+		"a/a.go":               "package a\n",
+		"a/a_test.go":          "package a\n\nimport \"testing\"\n\nfunc TestParity(t *testing.T) {}\n",
+		"b/b.go":               "package b\n",
+		"c/c.go":               "package c\n",
 		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - a/\ntwins:\n" +
 			"  - job: Waiting\n    why: Not merged yet.\n    sites:\n      - path: a/a.go\n        note: first\n      - path: c/c.go\n        note: second\n" +
 			"  - job: Apart\n    why: One is Go and one is not.\n    status: apart\n    parity:\n      - a.TestParity\n    sites:\n      - path: a/a.go\n        note: first\n      - path: b/b.go\n        note: second\n",
-	} {
-		p := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	})
 	for _, tc := range []struct {
 		args       []string
 		want, deny []string

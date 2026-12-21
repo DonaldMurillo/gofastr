@@ -38,6 +38,7 @@ import (
 	_ "github.com/DonaldMurillo/gofastr/framework/headless"
 	_ "github.com/DonaldMurillo/gofastr/framework/localentity"
 	_ "github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/primitives"
 )
 
 const (
@@ -121,7 +122,7 @@ func createAgentsMD(dir string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(BuildAgentsMD()); err != nil {
+	if _, err := f.Write(BuildAgentsMD(dir)); err != nil {
 		_ = f.Close()
 		return err
 	}
@@ -205,8 +206,59 @@ func pluralY(n int) string {
 	return "ies"
 }
 
-// BuildAgentsMD assembles a fresh AGENTS.md.
-func BuildAgentsMD() []byte { return []byte(agentsTemplate) }
+const projectRules = "## Project rules\n\n" +
+	"If the project has a `primitives/` registry, use this workflow.\n\n" +
+	"- Before starting, run `gofastr primitives about <work>`.\n" +
+	"- Before each edit, run `gofastr primitives for <path>`. Read the owning\n" +
+	"  primitive and its north stars.\n" +
+	"- Before committing, run `gofastr test` and `gofastr primitives check`.\n" +
+	"  Answer the review questions.\n" +
+	"- After cloning, run `gofastr primitives install-hooks` once. The pre-commit\n" +
+	"  hook checks staged files. Checks are strict by default. Project overrides\n" +
+	"  live under `primitives` in `gofastr.settings.yml`.\n\n" +
+	"Keep comments short and local. Reuse docs and skip Markdown work logs.\n" +
+	"Put lasting rules and design decisions in `primitives/`. Link rules to tests\n" +
+	"or review questions. Never weaken a rule or accepted decision to pass a\n" +
+	"check. Ask first. See `gofastr docs building-with-agents`."
+
+// ProjectRules builds the shared section of the core and framework guides.
+func ProjectRules(dir string) string {
+	c, findings, err := primitives.Load(dir)
+	if err != nil {
+		return projectRules
+	}
+	defer c.Close()
+	if len(findings) != 0 {
+		return projectRules
+	}
+	if ref := exampleRule(c); ref != "" {
+		return projectRules + "\n\n1. For an example of a project rule and its check, see `" + ref + "`."
+	}
+	return projectRules
+}
+
+func exampleRule(c *primitives.Registry) string {
+	const starter = "app/rules-have-one-home"
+	if c.Invariant(nil, starter) != nil {
+		return starter
+	}
+	for _, p := range append(c.Chain("AGENTS.md"), c.Primitives...) {
+		if len(p.Invariants) != 0 {
+			return p.ID + "/" + p.Invariants[0].ID
+		}
+	}
+	for _, ns := range c.NorthStars {
+		if len(ns.Invariants) != 0 {
+			return ns.ID + "/" + ns.Invariants[0].ID
+		}
+	}
+	return ""
+}
+
+// BuildAgentsMD assembles a fresh guide and cites an existing project rule.
+func BuildAgentsMD(dir string) []byte {
+	return []byte(strings.Replace(agentsTemplate, "{{projectRules}}", ProjectRules(dir), 1))
+}
 
 // RefreshAgentsMD rewrites only the battery table; see cli.agents/sync-rewrites-only-between-markers.
 func RefreshAgentsMD(existing []byte) ([]byte, bool, error) {

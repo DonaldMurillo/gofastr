@@ -30,6 +30,7 @@ type Registry struct {
 	byID       map[string]*Primitive
 	nsByID     map[string]*NorthStar
 	unparsed   map[string]bool
+	config     projectConfig
 	dir        *os.Root
 	fsys       fs.FS
 }
@@ -114,13 +115,26 @@ type Enforcer struct {
 }
 
 const (
-	KindTest       = "test"
-	KindProperty   = "property"
-	KindExhaustive = "exhaustive"
-	KindModel      = "model"
-	KindAnalyzer   = "analyzer"
-	KindContract   = "contract"
+	KindTest                      = "test"
+	KindProperty                  = "property"
+	KindExhaustive                = "exhaustive"
+	KindModel                     = "model"
+	KindAnalyzer                  = "analyzer"
+	KindContract                  = "contract"
+	KindMaxMarkdownFiles          = "max_markdown_files"
+	KindMaxGoCommentPercent       = "max_go_comment_percent"
+	KindMaxAgentsLines            = "max_agents_lines"
+	KindMaxGoCommentLines         = "max_go_comment_lines"
+	KindMaxGoInternalCommentLines = "max_go_internal_comment_lines"
+	KindMaxGoDocCommentLines      = "max_go_doc_comment_lines"
 )
+
+// EnforcerKinds names the supported registry checks in assurance report order.
+func EnforcerKinds() []string {
+	return []string{KindExhaustive, KindAnalyzer, KindContract, KindProperty, KindModel, KindTest,
+		KindMaxMarkdownFiles, KindMaxGoCommentPercent, KindMaxAgentsLines,
+		KindMaxGoCommentLines, KindMaxGoInternalCommentLines, KindMaxGoDocCommentLines}
+}
 
 func (e Enforcer) IsGoTest() bool {
 	switch e.Kind {
@@ -182,6 +196,9 @@ func Load(root string) (*Registry, []Finding, error) {
 		fsys:     dir.FS(),
 	}
 	var findings []Finding
+	if err := c.loadConfig(&findings); err != nil {
+		return nil, nil, errors.Join(err, dir.Close())
+	}
 	if err := c.loadPrimitives(&findings); err != nil {
 		return nil, nil, errors.Join(err, dir.Close())
 	}
@@ -467,13 +484,14 @@ func (d decoder) parseInvariants(root *coreyaml.Node) []Invariant {
 }
 
 func (d decoder) parseEnforcers(n *coreyaml.Node) []Enforcer {
+	kinds := EnforcerKinds()
 	var out []Enforcer
 	for _, e := range d.list(n, "enforced_by") {
-		if !d.mapping(e, "enforced_by entry", KindTest, KindProperty, KindExhaustive, KindModel, KindAnalyzer, KindContract) {
+		if !d.mapping(e, "enforced_by entry", kinds...) {
 			continue
 		}
 		if len(e.Map) != 1 {
-			d.errf(e.Line, "enforced_by entry names exactly one of test, property, exhaustive, model, analyzer, contract")
+			d.errf(e.Line, "enforced_by entry names exactly one of %s", strings.Join(kinds, ", "))
 			continue
 		}
 		for _, kind := range slices.Sorted(maps.Keys(e.Map)) {

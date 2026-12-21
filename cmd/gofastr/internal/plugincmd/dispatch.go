@@ -3,6 +3,7 @@ package plugincmd
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/core/cliplugin"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
 var (
@@ -246,60 +248,66 @@ func runVerifiedNamespace(rp cliplugin.ResolvedPlugin, args []string, wd, projec
 	return code
 }
 
-func failBuiltinSeam(code int, format string, args ...any) {
+// BuiltinRefusal is a plugin failure before the built-in has run.
+type BuiltinRefusal struct {
+	Code    int
+	Message string
+}
+
+func (r *BuiltinRefusal) Report() {
 	if cli.InJSONSession() {
-		msg := textsafe.ScrubTerminal(fmt.Sprintf(format, args...))
-		_ = cli.EmitJSON(map[string]any{"error": msg, "exit_code": code})
+		_ = cli.EmitJSON(map[string]any{"error": textsafe.ScrubTerminal(r.Message), "exit_code": r.Code})
 	} else {
-		cli.Fail(format, args...)
+		cli.Fail("%s", r.Message)
 	}
-	cli.OsExit(code)
+	cli.OsExit(r.Code)
 }
 
 // DispatchBuiltin runs a built-in command with opt-in plugin overrides and
 // pre/post hooks applied unless bypass is true, the command is protected, or
 // the user asked for help. A malformed or conflicting project settings file
 // never disables user-approved global hooks or overrides.
-func DispatchBuiltin(canonical string, args []string, bypass bool, runBuiltin func([]string)) {
+func DispatchBuiltin(canonical string, args []string, bypass bool, runBuiltin func([]string)) *BuiltinRefusal {
 	if bypass ||
 		os.Getenv(cliplugin.EnvBypassPlugins) == "1" ||
 		cliplugin.IsProtectedBuiltin(canonical) ||
 		cli.HasHelpFlagBeforeTerminator(args) {
 		runBuiltin(args)
-		return
+		return nil
 	}
 
 	resolved, projectRoot, userErr, projErr := loadUserAndProject(false)
 	if userErr != nil {
-		failBuiltinSeam(1, "Load CLI plugin registry (refusing to bypass configured plugins): %v", userErr)
-		return
+		return &BuiltinRefusal{1, fmt.Sprintf("Load CLI plugin registry (refusing to bypass configured plugins): %v", userErr)}
 	}
 	if projErr != nil {
 		cli.Fprintf(os.Stderr, cli.Yellow("warning:")+" project plugin settings error (global plugins still apply): %v\n", projErr)
 	}
 	if len(resolved) == 0 {
 		runBuiltin(args)
-		return
+		return nil
 	}
+	return dispatchConfigured(canonical, args, resolved, projectRoot, runBuiltin)
+}
 
+func dispatchConfigured(canonical string, args []string, resolved []cliplugin.ResolvedPlugin, projectRoot string, runBuiltin func([]string)) *BuiltinRefusal {
 	wd, _ := os.Getwd()
 	cliBin, _ := os.Executable()
 
 	// 1. Check for an explicitly authorized built-in command override.
 	override, err := cliplugin.ResolveOverride(resolved, canonical)
 	if err != nil {
-		failBuiltinSeam(1, "%v", err)
-		return
+		return &BuiltinRefusal{1, err.Error()}
 	}
 	if override != nil {
-		if code, errMsg := runVerifiedOverride(*override, canonical, args, wd, cliBin, projectRoot); code != 0 {
-			if errMsg != "" {
-				failBuiltinSeam(code, "%s", errMsg)
-				return
-			}
+		code, errMsg := runVerifiedOverride(*override, canonical, args, wd, cliBin, projectRoot)
+		if errMsg != "" {
+			return &BuiltinRefusal{code, errMsg}
+		}
+		if code != 0 {
 			cli.OsExit(code)
 		}
-		return
+		return nil
 	}
 
 	// 2. Run explicitly authorized pre-hooks.
@@ -307,13 +315,10 @@ func DispatchBuiltin(canonical string, args []string, bypass bool, runBuiltin fu
 	for _, hp := range preHooks {
 		if code := runHook(hp, cliplugin.HookPre, canonical, args, wd, cliBin, projectRoot); code != 0 {
 			if cli.InJSONSession() {
-				_ = cli.EmitJSON(map[string]any{
-					"error":     fmt.Sprintf("pre:%s hook plugin %q exited with status %d", canonical, textsafe.ScrubTerminal(hp.Name), code),
-					"exit_code": code,
-				})
+				return &BuiltinRefusal{code, fmt.Sprintf("pre:%s hook plugin %q exited with status %d", canonical, hp.Name, code)}
 			}
 			cli.OsExit(code)
-			return
+			return nil
 		}
 	}
 
@@ -327,9 +332,10 @@ func DispatchBuiltin(canonical string, args []string, bypass bool, runBuiltin fu
 	for _, hp := range postHooks {
 		if code := runHook(hp, cliplugin.HookPost, canonical, args, wd, cliBin, projectRoot); code != 0 {
 			cli.OsExit(code)
-			return
+			return nil
 		}
 	}
+	return nil
 }
 
 func runVerifiedOverride(override cliplugin.ResolvedPlugin, canonical string, args []string, wd, cliBin, projectRoot string) (int, string) {
@@ -390,6 +396,10 @@ func runHook(rp cliplugin.ResolvedPlugin, phase cliplugin.HookPhase, canonical s
 		return 1
 	}
 	allowEnv, allowEnvFlags := cliplugin.EffectiveEnvGrants(rp, manifest)
+	var input io.Reader = os.Stdin
+	if canonical == "primitives" && primitives.IsAgentCommand(args) {
+		input = strings.NewReader("")
+	}
 	code, err := cliplugin.Run(context.Background(), cliplugin.ExecRequest{
 		PluginName:    rp.Name,
 		Command:       execCmd,
@@ -403,7 +413,7 @@ func runHook(rp cliplugin.ResolvedPlugin, phase cliplugin.HookPhase, canonical s
 		TargetCommand: canonical,
 		AllowEnv:      allowEnv,
 		AllowEnvFlags: allowEnvFlags,
-		Stdin:         os.Stdin,
+		Stdin:         input,
 		Stdout:        os.Stdout, // redirected to stderr in JSON mode so hooks never corrupt JSON stdout
 		Stderr:        os.Stderr,
 	})

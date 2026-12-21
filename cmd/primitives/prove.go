@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -18,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/DonaldMurillo/gofastr/cmd/mutate/guardmut"
 	"github.com/DonaldMurillo/gofastr/internal/primitives"
@@ -40,23 +38,17 @@ type proveArgs struct {
 
 type proveTally struct{ proven, unproven, unnamed, excluded int }
 
-var errProveInterrupted = errors.New("interrupted")
-
 // notifySignals is a var so a test can hand prove a signal without
 // sending one to its own process.
-var notifySignals = func() (<-chan os.Signal, func()) {
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	return sigs, func() { signal.Stop(sigs) }
-}
+var notifySignals = primitives.NotifySignals
 
 func parseProveArgs(args []string) (proveArgs, bool) {
-	a := proveArgs{base: "origin/main"}
+	var a proveArgs
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--plan":
 			a.planOnly = true
-		case args[i] == "--base" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
+		case args[i] == "--base" && primitives.HasRevision(args, i):
 			i++
 			a.base = args[i]
 		default:
@@ -72,7 +64,7 @@ func prove(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "usage: primitives prove [--base <ref>] [--plan]")
 		return 2
 	}
-	targets, err := proveTargets(c, a.base)
+	targets, err := a.targets(c)
 	if err != nil {
 		fmt.Fprintf(stderr, "primitives: %v\n", err)
 		return 2
@@ -89,7 +81,10 @@ func prove(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 			return 2
 		}
 		defer os.RemoveAll(tmp)
-		if bin, err = buildMutate(c.Root, tmp); err != nil {
+		if bin, err = buildMutate(c.Root, tmp, sigs); errors.Is(err, primitives.ErrProveInterrupted) {
+			fmt.Fprintln(stderr, "primitives prove: interrupted while building the mutation tool")
+			return 130
+		} else if err != nil {
 			fmt.Fprintf(stderr, "primitives: %v\n", err)
 			return 2
 		}
@@ -130,8 +125,23 @@ func proveAll(root, bin string, targets []proveTarget, planOnly bool, sigs <-cha
 	return n, true
 }
 
-func proveTargets(c *primitives.Registry, base string) ([]proveTarget, error) {
-	changed, err := changedLines(c.Root, base)
+func (a *proveArgs) targets(c *primitives.Registry) ([]proveTarget, error) {
+	if a.base == "" {
+		a.base = defaultBaseRef(c.Root)
+		if a.base == "HEAD" && unbornHead(c.Root) {
+			files, err := initialFiles(c.Root)
+			if err != nil {
+				return nil, err
+			}
+			a.base = "the empty tree"
+			changed := make(map[string][]int, len(files))
+			for _, file := range files {
+				changed[file] = nil
+			}
+			return provePlan(c, changed)
+		}
+	}
+	changed, err := changedLines(c.Root, a.base)
 	if err != nil {
 		return nil, err
 	}
@@ -165,11 +175,12 @@ func (n *proveTally) add(o proveOutcome) {
 func proveOne(root, bin string, t proveTarget, planOnly bool, sigs <-chan os.Signal, stdout, stderr io.Writer) proveOutcome {
 	fmt.Fprintf(stdout, "%s: %d guard(s) on changed lines %s\n", t.File, t.Guards, joinInts(t.Lines))
 	if t.Excluded {
-		fmt.Fprintf(stdout, "  SKIPPED  the build constraints leave this file out on %s/%s; run prove where it builds\n", build.Default.GOOS, build.Default.GOARCH)
+		fmt.Fprintf(stdout, "  SKIPPED  the build constraints leave this file out on %s/%s; run prove where it builds\n", runtime.GOOS, runtime.GOARCH)
 		return outcomeExcluded
 	}
 	if len(t.Tests) == 0 {
-		fmt.Fprintf(stdout, "  UNPROVEN  no test the registry names for this file runs in ./%s/\n", path.Dir(t.File))
+		dir, _ := path.Split(t.File)
+		fmt.Fprintf(stdout, "  UNPROVEN  no test the registry names for this file runs in ./%s\n", dir)
 		if len(t.Elsewhere) > 0 {
 			fmt.Fprintf(stdout, "  named in other packages, which mutate does not run: %s\n", strings.Join(t.Elsewhere, ", "))
 		}
@@ -179,7 +190,7 @@ func proveOne(root, bin string, t proveTarget, planOnly bool, sigs <-chan os.Sig
 	if planOnly {
 		return outcomePlanned
 	}
-	if err := runMutate(bin, root, t, sigs, stdout, stderr); errors.Is(err, errProveInterrupted) {
+	if err := runMutate(bin, root, t, sigs, stdout, stderr); errors.Is(err, primitives.ErrProveInterrupted) {
 		return outcomeInterrupted
 	} else if err != nil {
 		fmt.Fprintf(stdout, "  UNPROVEN  %v\n", err)
@@ -239,6 +250,7 @@ func provable(root, file string) bool {
 // through the repository's os.Root, so MatchFile opens nothing itself.
 func builds(root, file string, src []byte) bool {
 	ctx := build.Default
+	ctx.GOOS, ctx.GOARCH = runtime.GOOS, runtime.GOARCH
 	ctx.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(src)), nil }
 	match, err := ctx.MatchFile(filepath.Join(root, filepath.FromSlash(path.Dir(file))), path.Base(file))
 	return err == nil && match
@@ -299,12 +311,27 @@ func mutateBinaryName() string {
 	return "mutate"
 }
 
-var buildMutate = func(root, dir string) (string, error) {
+var buildMutate = func(root, dir string, sigs <-chan os.Signal) (string, error) {
+	if err := primitives.CopyModuleFiles(root, dir); err != nil {
+		return "", err
+	}
 	bin := filepath.Join(dir, mutateBinaryName())
-	cmd := exec.Command("go", "build", "-o", bin, "./cmd/mutate")
-	cmd.Dir = root
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("build cmd/mutate: %w\n%s", err, out)
+	modfile := "-modfile=" + filepath.Join(dir, "go.mod")
+	var output bytes.Buffer
+	build := func(mode string) error {
+		output.Reset()
+		cmd := exec.Command("go", "build", "-mod="+mode, modfile, "-o", bin, "github.com/DonaldMurillo/gofastr/cmd/mutate")
+		cmd.Dir = root
+		cmd.Env = primitives.ToolEnv(cmd)
+		cmd.Stdout, cmd.Stderr = &output, &output
+		return primitives.RunProofCommand(cmd, sigs)
+	}
+	err := build("readonly")
+	if err != nil && !errors.Is(err, primitives.ErrProveInterrupted) && primitives.MissingDependencies(output.String()) {
+		err = build("mod")
+	}
+	if err != nil {
+		return "", fmt.Errorf("build cmd/mutate: %w\n%s", err, &output)
 	}
 	return bin, nil
 }
@@ -317,36 +344,12 @@ var runMutate = func(bin, root string, t proveTarget, sigs <-chan os.Signal, std
 	cmd := exec.Command(bin, "-file", path.Base(t.File), "-line", joinInts(t.Lines),
 		"-run", "^("+strings.Join(quoted, "|")+")$", "./"+path.Dir(t.File)+"/")
 	cmd.Dir = root
+	cmd.Env = primitives.ProjectEnv(cmd)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("mutate: %w", err)
-	}
-	got, err := waitForwarding(cmd, sigs)
-	if got != nil {
-		return errProveInterrupted
-	}
-	if err != nil {
+	if err := primitives.RunProofCommand(cmd, sigs); err != nil {
 		return fmt.Errorf("mutate: %w", err)
 	}
 	return nil
-}
-
-// waitForwarding waits for cmd and passes it every signal prove gets:
-// mutate restores the file it is changing on SIGINT or SIGTERM, so prove
-// must not exit before its child has.
-func waitForwarding(cmd *exec.Cmd, sigs <-chan os.Signal) (os.Signal, error) {
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	var got os.Signal
-	for {
-		select {
-		case err := <-done:
-			return got, err
-		case s := <-sigs:
-			got = s
-			_ = cmd.Process.Signal(s)
-		}
-	}
 }
 
 func changedLines(root, base string) (map[string][]int, error) {
@@ -363,7 +366,7 @@ func changedLines(root, base string) (map[string][]int, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--base %s shares no commit with HEAD here; fetch it or pass another ref (%w)", base, err)
 	}
-	diff, err := git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+	diff, err := git("diff", "--relative", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
 		"--src-prefix=a/", "--dst-prefix=b/", strings.TrimSpace(string(mb)), "--", "*.go")
 	if err != nil {
 		return nil, err

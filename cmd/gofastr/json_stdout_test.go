@@ -1,4 +1,4 @@
-//gofastr:test-reads cmd/gofastr/internal/**/*.go
+//gofastr:test-reads cmd/gofastr/internal/**/*.go cmd/primitives/ internal/primitives/ /go.mod /go.sum
 
 package main
 
@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
 type jsonParityCase struct {
@@ -40,6 +42,10 @@ func TestJSONStdoutParity(t *testing.T) {
 			{name: "removed-ts", args: []string{"ts", "--json"}, code: 2},
 			{name: "removed-typescript", args: []string{"typescript", "--json"}, code: 2},
 			{name: "openapi-success", args: []string{"cli", "--from-openapi=spec.json", "--json", "--dry-run"}, setup: jsonParityProject},
+		},
+		"primitives": {
+			{name: "no-project", args: []string{"check", "--json"}, code: 2},
+			{name: "success", args: []string{"assurance", "--json"}, setup: jsonParityPrimitives},
 		},
 		"verify": {
 			{name: "failure", args: []string{"--json", "--unknown-json-parity"}, code: 2},
@@ -263,6 +269,14 @@ func jsonParityBadHome(t *testing.T) {
 	t.Setenv("USERPROFILE", path)
 }
 
+func jsonParityPrimitives(t *testing.T) {
+	t.Helper()
+	t.Setenv("GOPATH", build.Default.GOPATH)
+	clitest.WriteTestFile(t, "go.mod", "module example.test/checks\n\ngo 1.27\n\ntool "+primitives.ToolPath+"\n")
+	clitest.WriteFileAll(t, "primitives/app/primitive.yml", "primitive: app\nsummary: App.\ncode: [go.mod]\n")
+	clitest.UseLocalGoFastr(t, ".")
+}
+
 func jsonParityProject(t *testing.T) {
 	t.Helper()
 	clitest.WriteTestFile(t, "go.mod", "module example.com/jsonparity\n\ngo 1.26\n")
@@ -328,6 +342,7 @@ func jsonHelpCases() [][]string {
 		{"generate", "--json", "--help"},
 		{"gen", "--json", "-h"},
 		{"verify", "--json", "--help"},
+		{"primitives", "check", "--json", "--help"},
 		{"dev", "--json", "--help"},
 		{"semantic", "query", "--help"},
 		{"semantic", "stats", "--json", "--help"},
@@ -408,6 +423,11 @@ func TestJSONModeDecisions(t *testing.T) {
 		{"dev", []string{"--share=lan", "--json"}, true},
 		{"dev", []string{"--share=cloudflare"}, false},
 		{"verify", nil, false},
+		{"primitives", []string{"check", "--json"}, true},
+		{"primitives", []string{"check", "--staged"}, false},
+		{"primitives", []string{"about", "--json"}, false},
+		{"primitives", []string{"hook"}, true},
+		{"primitives", []string{"stop"}, true},
 		{"semantic", []string{"query"}, true},
 		{"semantic", []string{"q"}, true},
 		{"semantic", []string{"stats"}, true},

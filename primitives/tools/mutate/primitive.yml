@@ -6,6 +6,16 @@ on_change:
   - Run make mutate PKG=./cmd/mutate/guardmut/ and keep it clean; the CLI wiring in cmd/mutate itself is exercised by use and by its subprocess tests, not held to that bar.
   - Never mutate source files in place while a background test run is compiling the same tree; run mutation proofs in isolation or after background runs finish.
 invariants:
+  - id: cgo-package-sources
+    rule: Mutation checks include the package's active cgo files so a cgo-only package runs its named tests.
+    enforced_by:
+      - test: cmd/mutate.TestPackageFilesIncludesCgo
+  - id: workspace-module-selection
+    rule: In a Go workspace, mutation tests run from the module containing the selected package.
+    enforced_by:
+      - test: cmd/mutate.TestModuleDirInWorkspace
+      - test: cmd/mutate.TestMutationInReplacedModule
+      - test: cmd/gofastr/internal/initcmd.TestProjectProveAndStopInWorkspace
   - id: baseline-must-be-green
     rule: Before writing any mutant, a run executes the unmutated suite under the same -timeout and refuses, writing nothing, when that suite fails or runs no test.
     enforced_by:

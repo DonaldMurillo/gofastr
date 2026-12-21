@@ -3,7 +3,9 @@ package clitest
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -18,6 +20,18 @@ func AddSetup(t *testing.T, yml string) (dir, bpPath string) {
 		t.Fatal(err)
 	}
 	return dir, bpPath
+}
+
+// UseLocalGoFastr pins an existing test module to this checkout.
+func UseLocalGoFastr(t *testing.T, dir string) {
+	t.Helper()
+	const module = "github.com/DonaldMurillo/gofastr"
+	t.Setenv("GOWORK", "off")
+	cmd := exec.Command("go", "mod", "edit", "-require="+module+"@v0.0.0", "-replace="+module+"="+RepoRootDir(t))
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go mod edit: %v\n%s", err, out)
+	}
 }
 
 func WriteAddGoMod(t *testing.T, dir, module string) {
@@ -73,4 +87,21 @@ screens:
     route: /about
     title: About
 `, module)
+}
+
+// LinkProjectDir creates a Windows junction or a Unix directory symlink.
+func LinkProjectDir(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Setenv("JUNCTION_TARGET", target)
+		t.Setenv("JUNCTION_PATH", link)
+		cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+			"New-Item -ItemType Junction -Path $env:JUNCTION_PATH -Target $env:JUNCTION_TARGET -ErrorAction Stop")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("create project junction: %v\n%s", err, out)
+		}
+	} else if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(link) })
 }

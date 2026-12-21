@@ -1,0 +1,28 @@
+northstar: architecture
+summary: Keep the application easy to change with small Go files, tests and one searchable registry of rules.
+when:
+  - changing application code, Go packages, HTTP handlers, API routes or tests
+  - working on UI screens, auth, login, data, entities or migrations
+  - working with agents, comments, Markdown, documentation or project conventions
+  - configuring Git hooks, checks, dependencies or the development server
+  - adding a feature or fixing a bug
+covers: [app]
+invariants:
+  - id: short-comments
+    rule: Go comments stay within the project budget.
+    enforced_by:
+      - max_go_comment_percent: 20
+  - id: shared-docs
+    rule: The project keeps a small set of Markdown files.
+    enforced_by:
+      - max_markdown_files: 5
+      - max_agents_lines: 120
+decisions:
+  - id: rules-in-primitives
+    date: 2026-12-20
+    status: accepted
+    decision: Keep lasting rules and design decisions in primitives/ and link each rule to its test or a review question.
+    rejected:
+      - option: Scatter rules across code comments and standalone Markdown files.
+        why: Those copies drift and an agent looking up a file cannot find them together.
+    upholds: [short-comments, shared-docs]
