@@ -20,7 +20,7 @@ var tableGuides = map[string]componentGuide{
 	},
 	"commandpalette": {
 		Use:     "Put frequent destinations behind one button and a keyboard shortcut. A short list of commands needs no search endpoint.",
-		Notes:   "Mount the widget once at startup. Render its trigger with the same name and shortcut. FallbackHref gives readers without JavaScript a working destination. Assistant lets readers describe a page in plain words: a tool-calling model in a compute worker picks one of the Commands.",
+		Notes:   "Mount the widget once at startup. Render its trigger with the same name and shortcut. FallbackHref gives readers without JavaScript a working destination.",
 		Related: []string{"globalsearch", "searchresults", "modal", "shortcuthint"},
 		Examples: []componentExample{{ID: "example", Title: "Jump to a page", Description: "Open the palette or press Ctrl+/ (⌘/ on Mac). Type “filter” to narrow the list. Enter opens the page; Escape takes you back.",
 			RenderCtx: guideCommandPalette, Source: []string{"guideCommandPalette", "searchPalette"}, Setup: []string{"catalogSearchPath", "registerGuidePalette"}}},
