@@ -42,6 +42,7 @@ self.onmessage = async ({ data: { id, fn, payload } }) => {
   }
   if (p.includes('boom')) { self.postMessage({ id, ok: false, error: 'model crashed' }); return; }
   if (p.includes('evil')) { reply({ function_calls: [{ name: 'open_page', arguments: { page: '/admin/secret' } }] }); return; }
+  if (p.includes('both sigmas')) { reply({ function_calls: [{ name: 'open_page', arguments: { page: 'Ος' } }] }); return; }
   if (p.includes('sigma')) { reply({ function_calls: [{ name: 'open_page', arguments: { page: 'ος' } }] }); return; }
   if (p.includes('array')) { reply({ function_calls: [{ name: 'open_page', arguments: { page: ['Command 007 — jump to the thing'] } }] }); return; }
   if (p.includes('colour')) {
@@ -270,6 +271,12 @@ func TestPaletteAssistantRoutesPlainWords(t *testing.T) {
 		step{"an exact label wins over a case-blind match", append(open,
 			typeWords("sigma"),
 			enter(metaKey),
+			poll(`window.__nav.join() === '/cmd/007,/cmd/003,/cmd/004,/greek/2'`),
+		)},
+		step{"a case-blind match of two labels opens neither", append(open,
+			typeWords("both sigmas"),
+			enter(metaKey),
+			poll(status+` === 'No page matches “both sigmas”. Try other words.'`),
 			poll(`window.__nav.join() === '/cmd/007,/cmd/003,/cmd/004,/greek/2'`),
 		)},
 	)

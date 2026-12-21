@@ -46,11 +46,15 @@
       if (typeof args === 'string') try { args = JSON.parse(args); } catch { args = null; }
       // A page that is not a string breaks the tool's enum: no route.
       if (typeof args?.page !== 'string') continue;
-      // The exact label first: two labels Go keeps apart can lowercase
-      // alike in JS (Greek final sigma).
+      // The exact label first, then a case-blind match only when one
+      // label fits: two labels Go keeps apart can lowercase alike in JS
+      // (Greek final sigma), and then the answer names neither.
       const page = args.page.trim(), low = page.toLowerCase();
       let i = cfg.routes.indexOf(page);
-      if (i < 0 && page) i = cfg.routes.findIndex(label => label.toLowerCase() === low);
+      if (i < 0 && page) {
+        const hits = cfg.routes.flatMap((label, j) => label.toLowerCase() === low ? [j] : []);
+        if (hits.length === 1) i = hits[0];
+      }
       if (i >= 0) return links[i]?.getAttribute('href') || '';
     }
     return '';
