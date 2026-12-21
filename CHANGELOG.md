@@ -43,7 +43,7 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
-- **BREAKING: the Acme Tracker example is gone.** `/examples/tracker` and
+- **The Acme Tracker example is gone.** `/examples/tracker` and
   its pages no longer exist on the docs site. `examples/meridian` carries
   the app shell and marketing layouts the
   [composition recipes](framework/docs/content/ui-composition-recipes.md)
