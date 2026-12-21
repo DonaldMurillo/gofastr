@@ -115,7 +115,7 @@ func TestDocMarkdownUnknownTopic404(t *testing.T) {
 	}
 }
 
-// One export run under the GitHub Pages base path checks every file the
+// One export run under a sub-path checks every file the
 // site adds to it: the llms.txt tiers, each doc's raw markdown, and the
 // catalog detail pages the catalog list links to.
 func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {

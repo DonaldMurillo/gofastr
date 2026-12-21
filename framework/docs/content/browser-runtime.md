@@ -36,7 +36,7 @@ On a live GoFastr server, the server finds the deepest layout both screens share
 
 Try [Shared layouts](/tour/counter/#tour-navigation) in the tour. Increment the counter, switch from **counter.go** to **layout.go**, then go Back. The counter belongs to the layout, so it keeps its value. Only the code sample occupies `tree.Primary()`.
 
-GitHub Pages serves a [static export](static-export.md). The browser fetches a complete HTML file on an uncached visit and can replace the sidebar too. It still reuses the date picker module. Selecting dates works locally; requesting another month needs a live Go handler.
+The offline docs that `gofastr docs serve` downloads are a [static export](static-export.md). The browser fetches a complete HTML file on an uncached visit and can replace the sidebar too. It still reuses the date picker module. Selecting dates works locally; requesting another month needs a live Go handler.
 
 <!-- browser-response -->
 

@@ -1,6 +1,6 @@
 # GoFastr documentation
 
-Every guide here ships inside the `gofastr` binary. Browse offline with `gofastr docs`, search with `gofastr docs --grep <term>`, or read them online at [donaldmurillo.github.io/gofastr](https://donaldmurillo.github.io/gofastr/).
+Every guide here ships inside the `gofastr` binary. Browse offline with `gofastr docs`, search with `gofastr docs --grep <term>`, or read them online at [gofastr.dev](https://gofastr.dev/).
 
 New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofastr docs philosophy` to read why the framework works this way.
 

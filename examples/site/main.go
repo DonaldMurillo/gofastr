@@ -59,9 +59,8 @@ func main() {
 	fwApp := setupServer()
 
 	// `site --export <dir>` renders the whole site to static HTML + assets
-	// and exits, the native replacement for the wget mirror pages.yml used
-	// to ship. Declaration-driven (no crawling) and dumps the split runtime
-	// modules the crawl broke. See framework.App.ExportStatic.
+	// and exits. Declaration-driven (no crawling), and it dumps the split
+	// runtime modules. See framework.App.ExportStatic.
 	if dir := exportDir(os.Args[1:]); dir != "" {
 		if err := fwApp.ExportStatic(context.Background(), dir, exportBase(os.Args[1:])); err != nil {
 			fmt.Fprintf(os.Stderr, "export: %v\n", err)
@@ -199,7 +198,7 @@ func setupServer() *framework.App {
 		// og:description, and the card image is the same everywhere.
 		uihost.WithOpenGraph(uihost.OG{
 			Title: "GoFastr",
-			Image: siteOrigin + shareImagePath,
+			Image: publicURL() + shareImagePath,
 			Type:  "website",
 		}),
 		uihost.WithTwitterCard(uihost.TwitterCard{Card: "summary_large_image"}),
@@ -207,7 +206,7 @@ func setupServer() *framework.App {
 		// declare the homepage canonical site-wide. Pages that need one
 		// implement ScreenCanonical (see /seo); the rest omit it.
 		// Sitewide SEO endpoints backing the /seo demo page.
-		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: siteOrigin}),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: publicURL()}),
 		// Open to crawlers but keep internal runtime endpoints out of the index.
 		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
 		// Agent-readiness bundle: /llms.txt + A2A agent card + AI-bot
@@ -307,7 +306,7 @@ func setupServer() *framework.App {
 		panic(err)
 	}
 
-	if siteOrigin == "https://gofastr.dev" && siteradio.ConfigFromEnv().BaseURL == "" {
+	if siteOrigin == defaultOrigin && siteradio.ConfigFromEnv().BaseURL == "" {
 		siteradio.MountMedia(fwApp)
 	} else {
 		siteradio.Mount(fwApp.Router())

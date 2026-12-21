@@ -101,7 +101,7 @@ func groupScreen(path string, comp component.Component, opts ...app.ScreenOption
 }
 
 // siteVersion is the release the site shows, stamped at build time.
-// pages.yml and release.yml stamp the release tag they build from:
+// release.yml and the gofastr.dev build stamp the release tag they build from:
 //
 //	go build "-ldflags=-X=main.siteVersion=${TAG#v}" ./examples/site/
 //
@@ -114,19 +114,25 @@ func groupScreen(path string, comp component.Component, opts ...app.ScreenOption
 // hand-bumped constant drifting behind releases.
 var siteVersion = "dev"
 
-// siteOrigin is the public origin the site declares to crawlers and agents:
-// og:image, the sitemap's BaseURL, and (via resolveBaseURL) every agent-ready
-// discovery URL. It is a variable, not a constant, so a deployment can point
-// it at its own hostname at build time via
+// siteOrigin is the origin the gofastr.dev build stamps at link time:
 //
-//	-ldflags "-X 'main.siteOrigin=https://example.com'"
+//	-ldflags "-X 'main.siteOrigin=https://gofastr.dev'"
 //
-// The default is the origin the site is actually served from today. It used
-// to be hardcoded to a domain that resolves to nothing, which pointed every link
-// preview, sitemap entry, and agent card at a dead host, the one class of SEO
-// bug that no page-level test catches, because each page was internally
-// consistent with the wrong origin.
-var siteOrigin = "https://donaldmurillo.github.io/gofastr"
+// It stays empty in local builds, tests and the release's docs archive, and
+// only the stamped build streams the public radio station.
+var siteOrigin string
+
+// defaultOrigin is where the site is served.
+const defaultOrigin = "https://gofastr.dev"
+
+// publicURL is the origin the site declares to crawlers and agents: og:image,
+// the sitemap's BaseURL, canonicals and every agent-ready discovery URL.
+func publicURL() string {
+	if siteOrigin != "" {
+		return siteOrigin
+	}
+	return defaultOrigin
+}
 
 // versionLabel renders siteVersion for display: bare for the local "dev"
 // fallback, "v"-prefixed for a real injected release (e.g. "v0.8.0"). Keeps
