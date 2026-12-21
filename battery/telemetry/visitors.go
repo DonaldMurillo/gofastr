@@ -71,7 +71,8 @@ func (p *Plugin) serveVisitor(next http.Handler, w http.ResponseWriter, r *http.
 	}
 	span := oteltrace.SpanFromContext(r.Context())
 	if span.IsRecording() && span.SpanContext().IsValid() {
-		vt.BindTrace(span.SpanContext().TraceID().String(), ev.Kind, ev.Hash1)
+		sc := span.SpanContext()
+		vt.BindTrace(sc.TraceID().String(), sc.SpanID().String(), ev.Kind, ev.Hash1)
 	} else if failed && ev.Route != "" {
 		ev.IssueID = itel.IssueID(itel.TraceSummary{
 			Route:  ev.Route,

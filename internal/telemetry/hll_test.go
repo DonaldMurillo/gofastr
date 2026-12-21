@@ -229,7 +229,9 @@ func TestSameMinuteRestartAndHistoricalIssueAffected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h1, h2 := vt1.HashAccount("u-before-restart")
+	// Deterministic hashes with distinct HLL register indices (top 10 bits) so
+	// the test never flakes on a random 1/1024 register collision.
+	h1, h2 := uint64(1)<<54|1, uint64(101)
 	vt1.Observe(VisitorEvent{At: t1, Kind: VisitorAccount, Hash1: h1, Hash2: h2, Failed: true, IssueID: issueA})
 	if err := w.FlushVisitors(vt1, true); err != nil {
 		t.Fatal(err)
@@ -242,9 +244,9 @@ func TestSameMinuteRestartAndHistoricalIssueAffected(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer vt2.Close()
-	h3, h4 := vt2.HashAccount("u-after-restart")
+	h3, h4 := uint64(2)<<54|1, uint64(202)
 	vt2.Observe(VisitorEvent{At: t2, Kind: VisitorAccount, Hash1: h3, Hash2: h4, Failed: true, IssueID: issueA})
-	h5, h6 := vt2.HashAccount("u-later")
+	h5, h6 := uint64(3)<<54|1, uint64(303)
 	vt2.Observe(VisitorEvent{At: tLater, Kind: VisitorAccount, Hash1: h5, Hash2: h6, Failed: true, IssueID: issueB})
 
 	store, err := Open(Config{Dir: dir})
@@ -346,23 +348,91 @@ func TestIssuesAffectedPropagatesScanErrorAndFIFOTraceBindings(t *testing.T) {
 		t.Fatal("IssuesAffected silently ignored corrupt sealed index")
 	}
 
-	// FIFO trace binding eviction drops only the oldest entry, never wiping recent ones.
+	// FIFO trace binding eviction drops only the oldest entries, keeping pre-overflow survivors.
 	vt, err := NewVisitorTracker(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer vt.Close()
 	for i := range maxTraceBindings + 2 {
-		vt.BindTrace(fmt.Sprintf("%032x", i+1), VisitorAccount, uint64(i+1))
+		tid := fmt.Sprintf("%032x", i+1)
+		sid := fmt.Sprintf("%016x", i+1)
+		vt.BindTrace(tid, sid, VisitorAccount, uint64(i+1)<<54|1)
 	}
 	now := time.Now().UTC()
 	issueID := "feedface00000001"
-	vt.ObserveTraceIssue(now, fmt.Sprintf("%032x", 1), issueID) // evicted oldest
+	vt.ObserveTraceIssue(now, fmt.Sprintf("%032x", 1), fmt.Sprintf("%016x", 1), issueID) // evicted oldest
 	if got := vt.IssueAffected(issueID); got != 0 {
 		t.Fatalf("evicted oldest trace binding still active: got %d, want 0", got)
 	}
-	vt.ObserveTraceIssue(now, fmt.Sprintf("%032x", maxTraceBindings+2), issueID) // newest survived
+	// Pre-overflow entry #3 (neither evicted nor newly inserted after overflow) must survive.
+	vt.ObserveTraceIssue(now, fmt.Sprintf("%032x", 3), fmt.Sprintf("%016x", 3), issueID)
 	if got := vt.IssueAffected(issueID); got != 1 {
-		t.Fatalf("newest trace binding lost during eviction: got %d, want 1", got)
+		t.Fatalf("pre-overflow trace binding #3 lost during eviction: got %d, want 1", got)
+	}
+	vt.ObserveTraceIssue(now, fmt.Sprintf("%032x", maxTraceBindings+2), fmt.Sprintf("%016x", maxTraceBindings+2), issueID)
+	if got := vt.IssueAffected(issueID); got != 2 {
+		t.Fatalf("newest trace binding lost during eviction: got %d, want 2", got)
+	}
+	// Overlapping root spans sharing a trace ID are isolated by span ID.
+	sharedTrace := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	isoIssue := "dead000000000099"
+	vt.BindTrace(sharedTrace, "1111111111111111", VisitorAccount, uint64(99)<<54|1)
+	vt.ObserveTraceIssue(now, sharedTrace, "2222222222222222", isoIssue) // different root span
+	if got := vt.IssueAffected(isoIssue); got != 0 {
+		t.Fatalf("overlapping root span inherited visitor from sibling span: got %d, want 0", got)
+	}
+	vt.ObserveTraceIssue(now, sharedTrace, "1111111111111111", "") // clean completion clears binding
+	vt.ObserveTraceIssue(now, sharedTrace, "1111111111111111", isoIssue)
+	if got := vt.IssueAffected(isoIssue); got != 0 {
+		t.Fatalf("completed span binding was not cleared: got %d, want 0", got)
+	}
+}
+
+func TestMidnightFlushPreservesOriginalMinuteAndOverlapBounds(t *testing.T) {
+	dir := t.TempDir()
+	midnight := time.Date(2026, 6, 21, 0, 0, 0, 0, time.UTC)
+	u1At := midnight.Add(-50 * time.Second) // 23:59:10
+	u2At := midnight.Add(-10 * time.Second) // 23:59:50
+	flushAt := midnight.Add(5 * time.Second)
+	issueID := "cafe000000000001"
+
+	w, err := newWriter(Config{Dir: dir}, func() time.Time { return flushAt }, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	vt, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt.Close()
+	vt.Observe(VisitorEvent{At: u1At, Kind: VisitorAccount, Hash1: uint64(1)<<54 | 1, Hash2: 11, Failed: true, IssueID: issueID})
+	vt.Observe(VisitorEvent{At: u2At, Kind: VisitorAccount, Hash1: uint64(2)<<54 | 1, Hash2: 22, Failed: true, IssueID: issueID})
+	if err := w.FlushVisitors(vt, false); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := Open(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// Before midnight (yesterday's day) must still include the 23:59 minute after flush.
+	if got, err := store.IssueAffected(midnight.Add(-24*time.Hour), midnight, issueID, vt); err != nil || got != 2 {
+		t.Fatalf("before midnight after flush = (%d, %v), want (2, nil)", got, err)
+	}
+	// Following day's first minute must NOT inherit yesterday's 23:59 minute.
+	if got, err := store.IssueAffected(midnight, midnight.Add(time.Minute), issueID, vt); err != nil || got != 0 {
+		t.Fatalf("following day first minute = (%d, %v), want (0, nil)", got, err)
+	}
+	// Partial-minute lower bound [23:59:30, 00:00:00) overlaps the 23:59 minute bucket.
+	if got, err := store.IssueAffected(midnight.Add(-30*time.Second), midnight, issueID, vt); err != nil || got != 2 {
+		t.Fatalf("partial-minute overlap [23:59:30, 00:00:00) = (%d, %v), want (2, nil)", got, err)
+	}
+	// Partial-minute upper bound [0, 23:59:30) also overlaps the 23:59 minute bucket after flush.
+	if got, err := store.IssueAffected(time.Time{}, midnight.Add(-30*time.Second), issueID, vt); err != nil || got != 2 {
+		t.Fatalf("partial-minute overlap [0, 23:59:30) = (%d, %v), want (2, nil)", got, err)
 	}
 }

@@ -67,7 +67,7 @@ type Collector struct {
 
 	alerts  *Alerts
 	rollup  *Rollup
-	onIssue func(at time.Time, traceID, issueID string)
+	onIssue func(at time.Time, traceID, spanID, issueID string)
 }
 
 // WatchAlerts has the collector count every finished request against a.
@@ -79,8 +79,11 @@ func (c *Collector) WatchAlerts(a *Alerts) { c.alerts = a }
 func (c *Collector) WatchStats(r *Rollup) { c.rollup = r }
 
 // WatchIssues notifies fn with the finalized issue ID whenever a root trace
-// finishes with an error. Call it before the collector sees a span.
-func (c *Collector) WatchIssues(fn func(at time.Time, traceID, issueID string)) { c.onIssue = fn }
+// finishes (or empty issueID when a root succeeds, is sampled out, or is
+// dropped unfinished). Call it before the collector sees a span.
+func (c *Collector) WatchIssues(fn func(at time.Time, traceID, spanID, issueID string)) {
+	c.onIssue = fn
+}
 
 // CollectorStats counts what a Collector has decided.
 type CollectorStats struct {
@@ -153,7 +156,7 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 	ot, dropped := c.recordSpan(e, s, spanCost(s), c.now())
 	if c.onIssue != nil {
 		for _, id := range dropped {
-			c.onIssue(time.Time{}, id, "")
+			c.onIssue(time.Time{}, id, "", "")
 		}
 	}
 	if !e.Root {
@@ -162,7 +165,7 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 	c.observeRoot(e, s.Dur)
 	if !c.shouldKeep(e, s.Dur) {
 		if c.onIssue != nil {
-			c.onIssue(e.Start, e.TraceID, "")
+			c.onIssue(e.Start, e.TraceID, s.SpanID, "")
 		}
 		c.sampledOut.Add(1)
 		return
@@ -173,7 +176,7 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 		if tr.Error {
 			id = IssueID(TraceSummary{Route: tr.Route, Status: tr.Status, Err: tr.Err})
 		}
-		c.onIssue(tr.Time, tr.TraceID, id)
+		c.onIssue(tr.Time, tr.TraceID, s.SpanID, id)
 	}
 	if err := c.sink(tr); err != nil {
 		c.writeErrs.Add(1)
