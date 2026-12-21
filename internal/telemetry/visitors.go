@@ -863,7 +863,7 @@ func (a *visitorAcc) points() []VisitorPoint {
 
 func (s *Store) activeNowVisitorsLocked(to time.Time, live *VisitorTracker) int64 {
 	nowAcc, nowAnon := &HLL{}, &HLL{}
-	fiveMin := to.Add(-5 * time.Minute)
+	fiveMin := to.Add(-5 * time.Minute).UTC().Truncate(time.Minute)
 	_ = s.scan(KindVisitors, fiveMin, visitorScanTo(to), false, false, func(line []byte) bool {
 		at, ok := visitorLineTime(line)
 		if !ok || at.Before(fiveMin) || !at.Before(to) {

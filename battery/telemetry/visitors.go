@@ -53,21 +53,32 @@ func (p *Plugin) serveVisitor(next http.Handler, w http.ResponseWriter, r *http.
 		return
 	}
 	ctx, getUser := handler.TrackUser(r.Context())
-	newBrowser := p.maybeSetSeenCookie(w, r)
+	arrival := isArrival(r)
+	newBrowser := p.maybeSetSeenCookie(w, r, arrival)
 
 	sw := &visitorStatusWriter{ResponseWriter: w, status: http.StatusOK}
+	panicked := true
+	defer func() {
+		p.finishVisitor(vt, r, getUser(), sw.status, panicked, newBrowser, arrival)
+	}()
 	next.ServeHTTP(sw, r.WithContext(ctx))
+	panicked = false
+}
 
+func (p *Plugin) finishVisitor(vt *itel.VisitorTracker, r *http.Request, u any, status int, panicked, newBrowser, arrival bool) {
 	now := time.Now().UTC()
-	failed := sw.status >= 500
+	failed := panicked || status >= 500
+	if panicked && status < 500 {
+		status = http.StatusInternalServerError
+	}
 	ev := itel.VisitorEvent{
 		At:         now,
 		Failed:     failed,
 		Route:      r.Pattern,
 		NewBrowser: newBrowser,
-		Arrival:    isArrival(r),
+		Arrival:    arrival,
 	}
-	if !identifyVisitor(vt, r, getUser(), now, &ev) {
+	if !identifyVisitor(vt, r, u, now, &ev) {
 		return
 	}
 	span := oteltrace.SpanFromContext(r.Context())
@@ -77,17 +88,24 @@ func (p *Plugin) serveVisitor(next http.Handler, w http.ResponseWriter, r *http.
 	} else if failed && ev.Route != "" {
 		ev.IssueID = itel.IssueID(itel.TraceSummary{
 			Route:  ev.Route,
-			Status: sw.status,
-			Err:    http.StatusText(sw.status),
+			Status: status,
+			Err:    http.StatusText(status),
 		})
 	}
 	vt.Observe(ev)
 }
 
 // maybeSetSeenCookie sets the stateless 1-bit boolean cookie ("gf_seen=1") to
-// detect new vs returning browsers with zero unique identifier on client or server.
-func (p *Plugin) maybeSetSeenCookie(w http.ResponseWriter, r *http.Request) bool {
-	if p.cfg.NoVisitorCookie || !isHTMLGet(r) || isLikelyBot(r.UserAgent()) {
+// detect new vs returning browsers with zero unique identifier on client or
+// server, falling back to Sec-Fetch-Site arrivals when NoVisitorCookie is set.
+func (p *Plugin) maybeSetSeenCookie(w http.ResponseWriter, r *http.Request, arrival bool) bool {
+	if isLikelyBot(r.UserAgent()) {
+		return false
+	}
+	if p.cfg.NoVisitorCookie {
+		return arrival
+	}
+	if !isHTMLGet(r) {
 		return false
 	}
 	if c, err := r.Cookie(seenVisitorCookie); err == nil && c.Value == "1" {

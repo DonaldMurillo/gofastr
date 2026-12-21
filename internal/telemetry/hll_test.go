@@ -436,3 +436,30 @@ func TestMidnightFlushPreservesOriginalMinuteAndOverlapBounds(t *testing.T) {
 		t.Fatalf("partial-minute overlap [0, 23:59:30) = (%d, %v), want (2, nil)", got, err)
 	}
 }
+
+func TestActiveNowIncludesOverlappingFirstMinute(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 6, 20, 12, 0, 50, 0, time.UTC)
+	queryTo := time.Date(2026, 6, 20, 12, 5, 30, 0, time.UTC) // 5m ago is 12:00:30, inside bucket 12:00
+
+	vt, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt.Close()
+	vt.Observe(VisitorEvent{At: at, Kind: VisitorAccount, Hash1: uint64(7)<<54 | 1, Hash2: 77})
+
+	store, err := Open(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	sum, _, err := store.Visitors(queryTo.Add(-time.Hour), queryTo, time.Minute, vt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.ActiveNow != 1 {
+		t.Fatalf("ActiveNow at 12:05:30 for event at 12:00:50 = %d, want 1", sum.ActiveNow)
+	}
+}
