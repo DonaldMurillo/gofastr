@@ -58,6 +58,8 @@ few lines, and link the PR or the docs page for the rest.
   `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
   `App.SetDevPeople` and `App.DevPeople`.
 
+- `axetest.NewBrowserContextWith` starts the audit browser with chromedp
+  allocator options of your own.
 - Experimental: `gofastr build --target=browser` writes static files that run
   the whole app, its server and SQLite included, in the visitor's browser, and
   `--target=cloudflare` writes a Cloudflare Worker that runs it in a Durable
