@@ -77,6 +77,8 @@ func signIn(w http.ResponseWriter, r *http.Request) {
 
 A Cloudflare build removes the header and sends the handler's own answer.
 
+A page the server answered has the server's CSRF token and signed state, which the app in the browser cannot check, so its later requests have to go to the server too. To tell them apart, the app reads `X-Gofastr-Page`: the browser's id for the page a request comes from, or for the one a visit opens. It is missing when the browser gives none. A page cannot set it in a browser build, and a Cloudflare build removes it. A native build passes on whatever the visitor sends, so read it only when `GOFASTR_WASM_HOST` is `browser`.
+
 ## Cloudflare
 
 ```bash

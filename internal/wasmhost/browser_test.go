@@ -73,6 +73,30 @@ func TestASecondCopyOfTheAppStopsTheFirst(t *testing.T) {
 	}
 }
 
+// TestTheAppIsToldWhichPageAsks loads two pages and has each ask again under a
+// made up id.
+//
+//gofastr:test-reads framework/internal/jshost/
+func TestTheAppIsToldWhichPageAsks(t *testing.T) {
+	ctx, host := openTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "%q", r.Header["X-Gofastr-Page"])
+	})
+	var seen []string
+	for range 2 {
+		chromedptest.MustDo(t, ctx, chromedp.Navigate(host.URL+"/echo"))
+		got := lines(t, ctx, `
+			const again = await (await fetch("/echo", {headers: {"X-Gofastr-Page": "made up"}})).json();
+			return [JSON.parse(document.body.innerText).page, again.page, await (await fetch("/passed")).text()];`)
+		if got[0] == "" || got[1] != got[0] || got[2] != "[]" {
+			t.Errorf("the page, its request and the server have %q", got)
+		}
+		seen = append(seen, got[0])
+	}
+	if seen[0] == seen[1] {
+		t.Errorf("two pages have the id %s", seen[0])
+	}
+}
+
 const post = `await (async () => {
 	const answer = await fetch("/passed", {method: "POST", body: "hi"});
 	return [answer.headers.get("x-gofastr-answer"), await answer.text(), /\bapp=1/.test(document.cookie)].join(", ");
