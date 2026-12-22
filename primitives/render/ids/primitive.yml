@@ -55,6 +55,10 @@ invariants:
     rule: SettleBuf leaves in the buffer the bytes Settle's replacer gives for the same output, touches nothing before start, and returns that replacer.
     enforced_by:
       - test: core/render.TestSettleBufMatchesSettle
+  - id: large-region-settles-into-its-string
+    rule: Settle's replacer writes a region over maxPooledBufCap into the string it returns, since the pool would drop a buffer that large after it was copied.
+    enforced_by:
+      - test: core/render.TestSettleCopiesALargeRegionOnce
   - id: reserve-bytes-keeps-no-buffer
     rule: ReserveRenderedBytes reads a pooled buffer in place and clones every id it reserves, so no reserved id shares bytes with a buffer the next page overwrites.
     enforced_by:

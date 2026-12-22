@@ -26,6 +26,8 @@ var (
 	starterSources embed.FS
 	//go:embed scaffold/hooks.json.tmpl
 	agentHooks string
+	//go:embed scaffold/mcp.json.tmpl
+	agentMCP string
 )
 
 type projectDefault struct {
@@ -187,7 +189,8 @@ func projectDefaults(root *os.Root, tmpl initTemplate) ([]projectDefault, error)
 	}
 	files = append(files, projectDefault{".codex/hooks.json", fmt.Sprintf(agentHooks, ".*")})
 	if tmpl.hasFrameworkOnboarding() {
-		files = append(files, projectDefault{".claude/settings.json", fmt.Sprintf(agentHooks, "Edit|Write|MultiEdit|Bash")})
+		files = append(files, projectDefault{".claude/settings.json", fmt.Sprintf(agentHooks, "Edit|Write|MultiEdit|Bash")},
+			projectDefault{".mcp.json", agentMCP})
 	}
 	return files, nil
 }
@@ -229,7 +232,7 @@ func (file projectDefault) create(root *os.Root) error {
 	}
 	f, err := root.OpenFile(file.name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, fs.ErrExist) {
-		cli.Info("Keeping existing %s. See `gofastr docs building-with-agents` to add the hooks.", file.name)
+		cli.Info("Keeping existing %s. See `gofastr docs building-with-agents` for what to add to it.", file.name)
 		return nil
 	}
 	if err != nil {

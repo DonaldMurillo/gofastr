@@ -13,6 +13,7 @@ var socialHeads = []string{
 	`<!-- <meta property="og:type"> -->`,
 	`<meta property="blog:title">`,
 	`<meta property="og` + "\r\n" + `:title">`,
+	`<meta property="OG:TITLE" content="T">`,
 }
 
 // The host reads every page's head for social tags. A head that holds
@@ -24,8 +25,8 @@ func TestSocialKeyShortcutMissesNoTag(t *testing.T) {
 			t.Errorf("%q sets %v and the shortcut skipped it", head, keys)
 		}
 	}
-	if mayHoldSocialKey(socialHeads[1]) {
-		t.Error("a head with a description and a canonical link still runs the tokenizer")
+	if n := testing.AllocsPerRun(10, func() { socialKeys(socialHeads[1]) }); n != 0 {
+		t.Errorf("a head with a description and a canonical link still runs the tokenizer: %v allocations", n)
 	}
 }
 
