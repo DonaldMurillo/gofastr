@@ -15,6 +15,7 @@ invariants:
     enforced_by:
       - test: cmd/mergegate.TestWhatACommandMerges
       - test: cmd/mergegate.TestAnUnreadableStateIsRefused
+      - test: cmd/mergegate.TestAnAmbiguousEventIsRefused
       - test: cmd/mergegate.TestScript
       - test: cmd/mergegate.TestCommand
     applies:
@@ -45,3 +46,11 @@ decisions:
       - option: Read the conversation file and check that the user wrote them.
         why: Its format is private to each harness and changes without notice, which would refuse merges the user did permit.
     upholds: [the-user-can-permit-a-merge]
+  - id: a-push-is-dated-by-branch-activity
+    date: 2026-12-22
+    status: accepted
+    decision: A push is dated by GitHub's activity log for the pull request's branch.
+    rejected:
+      - option: The commit's date or its first check suite.
+        why: Both belong to the commit, which can exist and be checked on another branch long before it is pushed to this one, so a stale ready-to-merge would pass.
+    upholds: [ready-unblocked-and-resolved]

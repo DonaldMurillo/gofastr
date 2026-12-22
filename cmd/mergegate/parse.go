@@ -11,8 +11,7 @@ import (
 	"unicode"
 )
 
-// merge is one pull request a tool call would merge. An empty number or
-// repo means the call did not spell it out.
+// merge has an empty number or repo when the call did not spell it out.
 type merge struct {
 	repo, number string
 	stack        bool // lands the pull requests below it too
@@ -36,15 +35,14 @@ func (in input) text(names ...string) string {
 		switch v := in[name].(type) {
 		case string:
 			return v
-		case json.Number:
-			return v.String()
+		case float64, json.Number:
+			return fmt.Sprint(v)
 		}
 	}
 	return ""
 }
 
-// script is the shell text a tool runs. A harness that passes an argument
-// list has its script in the element after -c.
+// script is the shell text a tool runs, quoted when it is an argument list.
 func (in input) script() string {
 	for _, name := range []string{"command", "cmd", "CommandLine"} {
 		switch v := in[name].(type) {
@@ -124,15 +122,13 @@ func merges(ev event, origin func(dir string) string) []merge {
 	return s.found
 }
 
-// place is where a script's commands run.
 type place struct {
 	dir    string // "" once it cannot be known
 	ghRepo string // GH_REPO, when the script sets it
 	setsGH bool
 }
 
-// shell follows a script far enough to know which repository a command
-// without one is about.
+// shell tracks which repository a script's commands are about.
 type shell struct {
 	place
 	outer  []place // of the subshells around this command
@@ -153,8 +149,7 @@ func (s *shell) here(env map[string]string) string {
 	return s.origin(s.dir)
 }
 
-// assignments returns the variables a command sets, and whether setting
-// them is all it does.
+// assignments also reports whether setting variables is all a command does.
 func (c command) assignments() (env map[string]string, only bool) {
 	env, only = map[string]string{}, true
 	for _, w := range c {
@@ -168,8 +163,7 @@ func (c command) assignments() (env map[string]string, only bool) {
 	return env, only
 }
 
-// permits reports whether the text quotes someone: it holds words, so it is
-// no flag such as 1, no variable and not the placeholder in the refusal.
+// permits rejects a flag such as 1, a variable and the placeholder.
 func permits(quote string) bool {
 	return !strings.ContainsAny(quote, "$`<>") && strings.IndexFunc(quote, unicode.IsLetter) >= 0
 }
@@ -235,14 +229,12 @@ func (s *shell) chdir(args []string) {
 	}
 }
 
-// withValue are the flags of gh and gh pr merge that take the next word.
+// withValue are the gh flags that take the next word.
 var withValue = []string{
 	"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject",
 	"-A", "--author-email", "--match-head-commit",
 }
 
-// ghArgs splits gh's arguments into its bare words and flags. A flag that
-// takes no value maps to "".
 func ghArgs(args []string) (names []string, flags map[string]string) {
 	flags = map[string]string{}
 	for i := 0; i < len(args); i++ {
@@ -302,7 +294,7 @@ func firstNumber(args []string) string {
 	return cleanNumber(args[0])
 }
 
-// api finds merges among the arguments of gh api or curl.
+// api reads the arguments of gh api or curl.
 func api(args []string, here string, add func(merge)) {
 	put := false
 	graph := slices.ContainsFunc(args, func(w string) bool { return strings.HasSuffix(w, "graphql") })

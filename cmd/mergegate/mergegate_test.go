@@ -438,3 +438,10 @@ func TestEveryHarnessRunsTheGate(t *testing.T) {
 		t.Errorf("scripts/merge-gate.sh is not executable: %v", err)
 	}
 }
+
+func TestAnAmbiguousEventIsRefused(t *testing.T) {
+	got := gate{}.check([]byte(`{"tool_name":"Bash","tool_input":{"command":"gh pr merge 5","command":"ls"}}`))
+	if len(got) != 1 || !strings.Contains(got[0], "duplicate key") {
+		t.Errorf("got %q", got)
+	}
+}
