@@ -33,7 +33,7 @@ The second kind covers starting programs, opening network connections (SMTP, Pos
 
 What the check cannot see:
 
-- It knows a call by the standard library function or method the code names. A call made through reflection or `//go:linkname` is not reported, and neither is one that another standard library package makes for you, such as `Dial` in `net/rpc`.
+- It knows a call by the standard library function or method the code names. A call made through an interface, reflection or `//go:linkname` is not reported, and neither is one that another standard library package makes for you, such as `Dial` in `net/rpc`.
 - It does not look inside the standard library or the framework's own packages. The [table below](#what-does-not-work) has what those cannot do. Batteries are checked.
 
 Test the app in the browser or in `npx wrangler dev` as well.

@@ -469,6 +469,9 @@ var previousHeadings = map[string]map[string][]string{
 		"save-data-title":        {"s5", "save-data-optional"},
 		"verify-and-build-title": {"s6"},
 	},
+	"contracts": {
+		"dev-loop-mcp-integration": {"dev-loop--mcp-integration"},
+	},
 	"auth": {
 		"service-accounts-scoped-api-tokens":   {"service-accounts--scoped-api-tokens"},
 		"identity-linking-security-guarantees": {"identity-linking--security-guarantees"},

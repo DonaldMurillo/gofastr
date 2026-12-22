@@ -19,8 +19,8 @@ imports:
     why: The framework_docs_* tools are a separate opt-in that carries the docs corpus with it.
     instead: Let the host pass mcptools.Register to WithMCPTools.
   - deny: framework/contracts/analyzers
-    from: [framework]
-    why: The analyzers carry the Go parser and type checker, and only the dev loop runs them, so linking them costs every deployed app about 3 MB of binary, 2 MB of heap and a fifth of its boot.
+    from: [framework, examples/site]
+    why: The analyzers carry the Go type checker, and only the dev loop runs them, so linking them costs every deployed app about 3 MB of binary, 2 MB of heap and a fifth of its boot.
     instead: Import them behind the gofastr_dev build tag, which gofastr dev and gofastr desktop set.
 invariants:
   - id: one-dialect-label
@@ -99,8 +99,18 @@ invariants:
     enforced_by:
       - test: framework.TestContractDevToolsAreAbsentOutsideDevLoop
       - test: framework.TestContractToolsFollowDevMode
+  - id: dev-loop-tools-need-the-record
+    rule: dev_status and dev_output register only under gofastr dev with its record, as dev-implied tools, so GOFASTR_DEV_MCP=0 leaves them out and an exposed bind withdraws them, and dev_status on /mcp, which asks for no key, leaves out what the app printed.
+    enforced_by:
+      - test: framework.TestDevLoopToolsFollowTheRecord
+      - test: framework.TestDevStatusShowsNoOutputWithoutTheKey
+      - test: internal/devstate.TestOpenStatusHoldsNothingTheAppPrinted
   - id: contract-dev-tools-need-the-analyzers
     rule: A binary built without the contract analyzers registers neither contracts_verify nor contracts_fix in the dev loop, and logs the build that has them.
+    enforced_by:
+      - test: framework.TestContractDevToolsNeedTheAnalyzersLinked
+  - id: own-analyzers-do-not-count
+    rule: An analyzer an app registers for its own rules does not turn contracts_verify or contracts_fix on; one with a GOFASTR rule has to be linked, or verify would pass an app it never checked against the built-in rules.
     enforced_by:
       - test: framework.TestContractDevToolsNeedTheAnalyzersLinked
   - id: verify-never-echoes-secrets
@@ -191,6 +201,63 @@ invariants:
       - test: framework.TestLiveAdminIntrospectionDisableHTTPAndListingHints
       - test: framework.TestLiveAdminIntrospectionCollisionAndInitRetry
       - test: framework.TestLiveAdminIntrospectionUnregisterNotificationNotAuditedAsDiscover
+  - id: dev-inspection-needs-the-loops-key
+    rule: The tools that read the app's data, send its requests or act as its users are listed to and callable by only a client that proves it has the key of the gofastr dev that runs the app, and are withdrawn on a non-loopback bind unless devMCPExposeEnv keeps the dev tools there, still behind that proof.
+    enforced_by:
+      - test: framework.TestDevInspectToolsNeedTheLoopsKey
+  - id: dev-inspection-dev-loop-only
+    rule: Outside gofastr dev, with MCP opted out, or without a keyed record, an app records no request and registers none of these tools.
+    enforced_by:
+      - test: framework.TestDevInspectorNeedsTheDevLoop
+  - id: app-adds-its-own-dev-tools
+    rule: AddDevTool serves the app's tool behind the loop's key, in place of the built-in tool of its name, checks the arguments against Input with their bounds and patterns before Run, answers its error, panic and output, and does nothing outside gofastr dev.
+    enforced_by:
+      - test: framework.TestAppAddsItsOwnDevTools
+      - test: framework.TestAddDevToolShowsWhatItPrinted
+  - id: uncallable-dev-tool-panics
+    rule: Under gofastr dev, AddDevTool panics on a tool without a name, description or Run, on a repeated name or one gofastr dev mcp reserves, and once the tools are served.
+    enforced_by:
+      - test: framework.TestAddDevToolRefusesAToolNobodyCouldCall
+  - id: dev-request-shows-no-cookie-value
+    rule: dev_request and dev_requests leave out the value of every Set-Cookie and of every query parameter whose name isDefaultSensitiveField matches.
+    enforced_by:
+      - test: framework.TestDevRequestExplainsTheResponse
+  - id: dev-request-log-is-bounded
+    rule: The app keeps the newest devKeptRequests requests with at most devKeptStatements distinct statements each, and counts the statements it leaves out; statements are told apart by their whole text, not the cut one.
+    enforced_by:
+      - test: framework.TestDevRequestKeepsLongStatementsApart
+      - test: framework.TestDevRequestLogIsBounded
+  - id: dev-request-log-has-the-clients-status
+    rule: A recorded request has the status and duration its client got, the timeout middleware's own answer included.
+    enforced_by:
+      - test: framework.TestDevRequestLogHoldsWhatTheClientGot
+  - id: dev-tool-bounds-hold-without-the-schema
+    rule: A count a client sends a dev tool is brought within the bounds its schema states, which the MCP server does not check.
+    enforced_by:
+      - test: framework.TestDevToolsBoundWhatAClientAsksFor
+  - id: dev-db-query-only-reads
+    rule: dev_db_query runs one SELECT, WITH, VALUES or EXPLAIN statement in a read-only transaction, refuses a text that holds a second statement under the engine's quoting rules, and hides the values of result columns whose name isDefaultSensitiveField matches.
+    enforced_by:
+      - test: framework.TestDevDBQueryOnlyReads
+      - test: framework.TestOneReadStatement
+      - test: framework.TestDevQueryLeavesTheEngineNoWrite
+      - test: framework.TestDevQueryMovesNoSequence
+  - id: dev-db-query-leaves-no-session-behind
+    rule: On Postgres dev_db_query always rolls back and retires its connection, so a setting or advisory lock it took never reaches a connection the app uses, and on every engine it stops at devQueryBudget.
+    enforced_by:
+      - test: framework.TestDevQueryLeavesTheAppsSessionsAlone
+      - test: framework.TestDevQueryStopsAtItsBudget
+  - id: dev-shape-names-the-source
+    rule: app_find_route, app_pages and app_entities name what answers a URL, a redirect and its target included, with the source file of its handler or screen, and each entity's fields, scope and access.
+    enforced_by:
+      - test: framework.TestDevSchemaListsNoTriggerAsAnIndex
+      - test: framework.TestShapeToolsDescribeTheApp
+      - test: framework.TestPageToolsNameTheScreen
+      - test: framework.TestEntityToolShowsEveryRule
+  - id: dev-cron-runs-a-job-now
+    rule: dev_cron runs the one job it is given and returns its error, and lists every job when given none.
+    enforced_by:
+      - test: framework.TestDevCronRunsAJobNow
 decisions:
   - id: control-separate-from-introspection
     date: 2026-11-16
@@ -322,3 +389,42 @@ decisions:
         why: Each of these is undone by a counterpart call (app_module_enable, another log_set_level, Kiln's undo) and drops no stored data, and a destructive hint makes a client ask the user to confirm a call that loses nothing.
     revisit_if: Disabling a module or changing a log level starts discarding data, such as a module's queued work.
     upholds: [builtin-tools-carry-hints, battery-tools-carry-hints, kiln-tools-carry-hints]
+  - id: dev-inspection-keyed-not-open
+    date: 2026-12-21
+    status: accepted
+    decision: The dev tools that reach data, accounts or the app's output answer only gofastr dev mcp, which reads the loop's key from a private file.
+    rejected:
+      - option: Serve them to every client of the loopback /mcp.
+        why: Any program on the machine, and any container that shares its network, could then read the dev database act as any of its users, and read panic text out of its output.
+      - option: Protect them with the app's own sign-in.
+        why: The agent would need a password, and an app with a broken login is one the tools exist to debug.
+    upholds: [dev-inspection-needs-the-loops-key]
+  - id: no-sql-writes-from-a-tool
+    date: 2026-12-21
+    status: accepted
+    decision: The dev database tools only read.
+    rejected:
+      - option: Add a tool that runs any statement.
+        why: A write past the app skips its validation, hooks and owner scope, and leaves rows the app could never make; dev_request and the entity tools change data through the app.
+    upholds: [dev-db-query-only-reads]
+  - id: dev-tools-show-error-and-panic-text
+    date: 2026-12-22
+    status: accepted
+    decision: The keyed dev tools answer with the text of an error, the database's own included, and with a panic's text and stack, an exception for gofastr dev alone to refusals-are-rpc-errors and to error-and-panic-text-only-in-operator-logs. A panic's text loses its control characters and is cut to a length, and neither text is searched for secrets, so a password in a message reaches the agent.
+    rejected:
+      - option: Answer "internal tool error" for a failed query or handler.
+        why: The agent wrote the statement or the code that failed, and cannot mend either without the reason.
+      - option: Answer with the panic's Go type and leave its text to the log.
+        why: The holder of the loop's key already reads that log through dev_output, so the agent would make a second call for the same text and nothing would be kept from it.
+    revisit_if: These tools are served anywhere but under gofastr dev, or without the loop's key.
+    upholds: [dev-inspection-needs-the-loops-key, dev-inspection-dev-loop-only]
+  - id: own-dev-tools-in-the-app
+    date: 2026-12-22
+    status: accepted
+    decision: A project adds dev tools in Go on its App, and one with a built-in tool's name replaces it.
+    rejected:
+      - option: List shell commands as tools in gofastr.settings.yml.
+        why: A coding agent already runs shell commands, while the app's own services, hooks and database are only in its process.
+      - option: Refuse the names of built-in tools.
+        why: An app whose accounts need more than a user row would have to leave dev_user_create listed beside its own, and the agent would pick the wrong one.
+    upholds: [app-adds-its-own-dev-tools]

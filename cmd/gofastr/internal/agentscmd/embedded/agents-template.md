@@ -5,11 +5,12 @@ GoFastr app. The framework ships most of what an app needs: look before you buil
 ## Run it
 
 Start `gofastr dev` once in the background (after `go mod tidy`) and leave it.
-It rebuilds on save and reloads the browser; only `gofastr dev` sets
-`GOFASTR_DEV=1`, so `go run .` never reloads. A 503 with `X-Gofastr-Dev` means
-build failed or app exited: fix and save, don't start a second one. In a
-linked git worktree, `gofastr.settings.yml` isolates the port and SQLite
-file, so open the URL `gofastr dev` prints.
+It rebuilds on save and reloads the browser; sets `GOFASTR_DEV=1`, `go run .`
+does not. A 503 with `X-Gofastr-Dev` means a failed build or crash: fix and
+save, never start a second. MCP `dev_status` has the error (`after_build` waits
+for the rebuild). Check with `browser_*` (`as` signs in as a user),
+`dev_request` and `dev_db_query`. In a git worktree port and SQLite file
+differ (`gofastr.settings.yml`): open the URL it prints.
 
 {{projectRules}}
 
@@ -20,8 +21,8 @@ file, so open the URL `gofastr dev` prints.
 - Package detail (`battery/<name>`, `framework/ui`, `framework/headless`, …):
   `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"`
 - `gofastr new component [slug]` writes compiling UI starters into this package.
-- `gofastr generate screen <name>` adds a screen file and its `site.Register` line.
-- Under `gofastr dev`, `/mcp` serves `framework_docs_*`, `app_routes`, `contracts_verify`.
+- `gofastr generate screen <name>` adds a screen and its `site.Register` line.
+- MCP (or `/mcp`): `framework_docs_*`, `contracts_verify`.
 
 The scaffold (`main.go`, `screens*.go`, plus `layout.go` in fullstack and
 ui, `entities/` in fullstack) is the reference wiring.
@@ -63,17 +64,16 @@ ui, `entities/` in fullstack) is the reference wiring.
 | Need | Use | Docs |
 |---|---|---|
 | login, session, roles, passkeys, CSRF | `battery/auth` | auth |
-| admin pages, record editing | `battery/admin` | admin |
+| admin pages, editing | `battery/admin` | admin |
 | background jobs, schedules, retry | `battery/queue` (`DBQueue`; set `Job.UserID`) | queue, cron |
 | email | `battery/email` | email |
 | notify, magic link, reset link | `battery/notify` | notifications |
-| full-text search / site search | `battery/search` / `battery/sitesearch` | search, site-search |
-| cookie banner, consent, gated analytics | `battery/consent` | consent |
-| offline edits with sync | `battery/localfirst` | local-first |
+| full-text / site search | `battery/search` / `battery/sitesearch` | search, site-search |
+| cookie banner, gated analytics | `battery/consent` | consent |
 | vector search, RAG | `battery/semantic` | semantic-search |
 | uploads, S3 | `battery/storage` + `framework.WithFileStorage` | storage, uploads |
-| image thumbnails, blur placeholder | `framework.WithImagePipeline` | image |
-| outbound signed webhooks | `battery/webhook` | webhooks |
+| thumbnails, blur placeholder | `framework.WithImagePipeline` | image |
+| signed webhooks | `battery/webhook` | webhooks |
 | cache | `battery/cache` | cache |
 | request logs, panic recovery | `battery/log` | log |
 | traces, log retention | `battery/telemetry` | telemetry, observability |
@@ -84,7 +84,7 @@ ui, `entities/` in fullstack) is the reference wiring.
 | LLM calls | `battery/ai` | ai |
 | desktop app / OS service / LAN `.local` | `battery/desktop` / `battery/service` / `battery/mdns` | desktop, service, local-network |
 | audit trail | `app.WithAuditLog` | audit-log |
-| browser-local data | `framework/localentity` | local-entities |
+| browser-local data / with sync | `framework/localentity` / `battery/localfirst` | local-entities, local-first |
 | SEO, icons, a11y | `uihost.WithSitemap`, `uihost.WithAppIcons`, `gofastr audit a11y` | seo, accessibility, strict-mode |
 | upgrade | install new CLI, `gofastr upgrade`, `gofastr agents sync` | upgrading |
 <!-- gofastr-batteries:end -->

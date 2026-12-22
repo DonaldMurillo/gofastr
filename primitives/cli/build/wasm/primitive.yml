@@ -14,7 +14,7 @@ invariants:
       - test: cmd/gofastr/internal/wasmcmd.TestAPackageThatDoesNotCompileStopsTheBuild
       - test: cmd/gofastr/internal/buildcmd.TestBuildStopsOnAPackageWasmCannotCompile
   - id: what-fails-at-run-time-is-named
-    rule: A package that compiles and starts programs, opens sockets, runs a server of its own, loads plugins, locks files, sends through a guarded transport or is partly written in C is reported with the functions and variables that do it, only when the app can reach one. A function, method, variable, dot import and copied short function all count; a call through reflection, linkname or a standard library package that uses does not list is not seen, and wasm.md says so.
+    rule: A package that compiles and starts programs, opens sockets, runs a server of its own, loads plugins, locks files, sends through a guarded transport or is partly written in C is reported with the functions and variables that do it, only when the app can reach one. A function, method, variable, dot import, struct field and copied short function all count, and a type named only in a signature does not; a call through an interface, reflection, linkname or a standard library package that uses does not list is not seen, and wasm.md says so.
     enforced_by:
       - test: cmd/gofastr/internal/wasmcmd.TestEachKindOfCallIsNamed
       - test: cmd/gofastr/internal/wasmcmd.TestUsesNamesWhatIsThere

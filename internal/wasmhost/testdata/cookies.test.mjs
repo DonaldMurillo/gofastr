@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 function browserCookies() {
-  const held = new Map();
-  return {held, set: async (c) => void held.set(c.name, c), delete: async ({name}) => void held.delete(name),
+  const held = new Map(), key = (c) => `${c.name};${c.path}`;
+  return {held, set: async (c) => void held.set(key(c), c), delete: async (c) => void held.delete(key(c)),
     getAll: async () => [...held.values()].filter((c) => c.path === "/" || c.path === "/sw.js")
       .map(({name, value, path, sameSite}) => ({name, value, path, sameSite}))};
 }
@@ -83,4 +83,14 @@ test("a cookie a script set for the worker's own path goes nowhere else", async 
   const store = browserCookies(), jar = gofastrCookies(undefined, () => {}, store);
   await store.set({name: "worker", value: "1", path: "/sw.js", sameSite: "lax"});
   assert.equal(await jar.header("/account", "same-origin", false), "");
+});
+
+test("an HttpOnly cookie replaces and deletes the one scripts can read", async () => {
+  const store = browserCookies(), jar = gofastrCookies(undefined, () => {}, store);
+  await jar.take(["a=old; Path=/", "b=old; Path=/", "c=kept; Path=/"], "/");
+  await jar.take(["a=new; HttpOnly; Path=/", "b=; HttpOnly; Path=/; Max-Age=0"], "/");
+  assert.deepEqual([...store.held.values()].map(({name}) => name), ["c"]);
+  assert.equal(await jar.header("/", "none", true), "a=new; c=kept");
+  await jar.take(["a=; HttpOnly; Path=/; Max-Age=0"], "/");
+  assert.equal(await jar.header("/", "none", true), "c=kept");
 });

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"net"
 	"net/http"
@@ -10,11 +11,25 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/internal/filelock"
+	_ "github.com/lib/pq"
 )
 
 var dialer = net.Dialer{KeepAlive: 1}
 
 func listen() (net.Listener, error) { return net.Listen("tcp", ":0") }
+
+func resolve() error {
+	_, err := net.ResolveTCPAddr("tcp", "db:1")
+	return err
+}
+
+func query() error {
+	db, err := sql.Open("postgres", "")
+	if err != nil {
+		return err
+	}
+	return db.Ping()
+}
 
 func lock() error { return filelock.Lock(os.Stdout) }
 
@@ -31,5 +46,5 @@ func serveTLS() error { return (*http.Server).ListenAndServeTLS(&http.Server{}, 
 
 func main() {
 	ln, err := listen()
-	fmt.Println(dialer.KeepAlive, err, lock(), guarded(), load(), serve(ln), serveTLS())
+	fmt.Println(dialer.KeepAlive, err, resolve(), query(), lock(), guarded(), load(), serve(ln), serveTLS())
 }

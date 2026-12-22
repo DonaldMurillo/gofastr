@@ -260,21 +260,16 @@ func (r *Router) MethodNotAllowed(handler http.Handler) {
 
 // ServeHTTP dispatches req to its route, or to the 405 or 404 handler.
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	if fn := r.root.preRoute.Load(); fn != nil {
-		next, target, completed := preRouteSafely(req, *fn)
-		if !completed {
-			i18n.HTTPError(w, req, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		if target != "" {
-			r.wrap(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				http.Redirect(w, req, target, http.StatusPermanentRedirect)
-			})).ServeHTTP(w, req)
-			return
-		}
-		if next != nil {
-			req = next
-		}
+	req, target, completed := r.beforeRouting(req)
+	if !completed {
+		i18n.HTTPError(w, req, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return
+	}
+	if target != "" {
+		r.wrap(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			http.Redirect(w, req, target, http.StatusPermanentRedirect)
+		})).ServeHTTP(w, req)
+		return
 	}
 	h, pattern := r.mux.Handler(req)
 
@@ -292,20 +287,8 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if r != r.root || req.Context().Value(dispatcherKey{}) != nil {
 		req = req.WithContext(context.WithValue(req.Context(), dispatcherKey{}, r))
 	}
-	allowed := r.allowedMethods(req)
-	if len(allowed) > 0 {
-		w.Header().Set("Allow", strings.Join(allowed, ", "))
-		owner := r.sharedOwner(req, allowed)
-		if mna := r.fallbackFor(req, ownMethodNotAllowed, nil); mna != nil {
-			if cr, ok := mna.(*cachedRoute); ok && cr.router != owner && !cr.router.servedBy(owner) {
-				shared := newCachedRoute(cr.raw, owner, "", "")
-				shared.branch = cr.router
-				mna = shared
-			}
-			mna.ServeHTTP(w, req)
-			return
-		}
-		owner.wrap(http.HandlerFunc(plainMethodNotAllowed)).ServeHTTP(w, req)
+	if allowed := r.allowedMethods(req); len(allowed) > 0 {
+		r.refuseMethod(w, req, allowed)
 		return
 	}
 	if nf := r.fallbackFor(req, ownNotFound, nil); nf != nil {
@@ -315,6 +298,21 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.wrap(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 	})).ServeHTTP(w, req)
+}
+
+func (r *Router) refuseMethod(w http.ResponseWriter, req *http.Request, allowed []string) {
+	w.Header().Set("Allow", strings.Join(allowed, ", "))
+	owner := r.sharedOwner(req, allowed)
+	if mna := r.fallbackFor(req, ownMethodNotAllowed, nil); mna != nil {
+		if cr, ok := mna.(*cachedRoute); ok && cr.router != owner && !cr.router.servedBy(owner) {
+			shared := newCachedRoute(cr.raw, owner, "", "")
+			shared.branch = cr.router
+			mna = shared
+		}
+		mna.ServeHTTP(w, req)
+		return
+	}
+	owner.wrap(http.HandlerFunc(plainMethodNotAllowed)).ServeHTTP(w, req)
 }
 
 func (r *Router) redirectAllowed(req *http.Request, pattern string) bool {

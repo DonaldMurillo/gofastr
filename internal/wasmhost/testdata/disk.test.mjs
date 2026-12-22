@@ -148,6 +148,19 @@ test("a change made while another is stored is stored as it was, after it", asyn
   assert.equal(read(gofastrDisk(store.reopen()), "/a"), "third!");
 });
 
+test("an empty part of a file is stored as empty when it is written to while it waits", async () => {
+  const store = gofastrMemoryStore(), disk = gofastrDisk(store);
+  write(disk, "/a", "first");
+  const first = disk.flush();
+  const fd = disk.openSync("/sparse", O.O_RDWR | O.O_CREAT, 0o600);
+  disk.ftruncateSync(fd, 20_000);
+  const second = disk.flush();
+  disk.writeSync(fd, new TextEncoder().encode("later"), 0, 5, 10_000);
+  await first;
+  await second;
+  assert.equal(read(gofastrDisk(store.reopen()), "/sparse"), "\0".repeat(20_000));
+});
+
 test("a change waiting for one the store refuses is not stored", async () => {
   const store = gofastrMemoryStore(), failures = [];
   const disk = gofastrDisk(store, {onFail: (err) => failures.push(err.message)});

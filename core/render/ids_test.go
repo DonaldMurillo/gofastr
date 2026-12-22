@@ -2,6 +2,7 @@ package render
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -557,6 +558,8 @@ func TestWrittenIDsMatchesHTMLTokenizer(t *testing.T) {
 		`<A id=&">`,
 		`<a id='&amp;"'></a>`,
 		`<div id="a` + "\r\n" + `b"></div>`,
+		`<div a/id="after-slash"></div>`,
+		"<div a\fid=\"after-form-feed\"></div>",
 		`<div data-x=">" id="quoted-gt"></div>`,
 		`<div data-x='>' id="single-quoted-gt"></div>`,
 		`a < b <div id="after-lt"></div>`,
@@ -622,15 +625,19 @@ func TestSettleBufMatchesSettle(t *testing.T) {
 			return h.String()
 		}
 		h1 := tag(1, "a", "b c", "a")
-		h0 := tag(0, "a", "a.b") + "gofastr-idref-1x0x99z gofastr-idref-"
+		// Text that starts like one of this region's placeholders names no id.
+		own := strings.TrimSuffix(UniqueID(b.Context(0), "a"), "0z")
+		h0 := tag(0, "a", "a.b") + own + "99z " + own + "0q " + own
 		b.ReserveRendered(0, `<i id="a-2"></i>`)
-		return settle(b, 0, h0) + "|" + settle(b, 1, h1)
+		// Each batch numbers its placeholders, so name this one's @.
+		return strings.ReplaceAll(settle(b, 0, h0)+"|"+settle(b, 1, h1), own, "@")
 	}
 	want := render(func(b *RegionBatch, i int, h string) string {
 		return string(b.Settle(i)(HTML(h)))
 	})
 	got := render(func(b *RegionBatch, i int, h string) string {
-		const before = `<head id="gofastr-idref-0x0x0z">`
+		// What stands before the region holds a placeholder settling would replace.
+		before := h[:strings.Index(h, "z")+1]
 		w := AcquireBuf(0)
 		defer ReleaseBuf(w)
 		w.WriteString(before + h)
@@ -638,13 +645,36 @@ func TestSettleBufMatchesSettle(t *testing.T) {
 		if again := string(rest(HTML(h))); before+again != string(w.HTML()) {
 			t.Errorf("region %d: the returned replacer gives %q and the buffer holds %q", i, again, w.HTML())
 		}
-		return strings.TrimPrefix(string(w.HTML()), before)
+		left, ok := strings.CutPrefix(string(w.HTML()), before)
+		if !ok {
+			t.Errorf("region %d: the bytes before start changed: %q", i, w.HTML())
+		}
+		return left
 	})
 	if got != want {
 		t.Errorf("in the buffer: %s\nas a string:  %s", got, want)
 	}
-	if !strings.Contains(want, `id="a-3"`) || !strings.Contains(want, "gofastr-idref-1x0x99z gofastr-idref-") {
+	if !strings.Contains(want, `id="a-3"`) || !strings.Contains(want, "@99z @0q @|") {
 		t.Errorf("the case settles nothing worth comparing: %s", want)
+	}
+}
+
+// The pool drops a buffer over its cap, so a region that large is settled
+// into the string it returns, not into a buffer and then copied.
+func TestSettleCopiesALargeRegionOnce(t *testing.T) {
+	b := NewRegionBatch(WithIDScope(context.Background()), 1)
+	fill := strings.Repeat("<p>row</p>", maxPooledBufCap/10)
+	h := HTML(`<p id="` + UniqueID(b.Context(0), "a") + `">` + fill + `<p id="` + UniqueID(b.Context(0), "a") + `">`)
+	settle := b.Settle(0)
+	if got, want := settle(h), HTML(`<p id="a">`+fill+`<p id="a-2">`); got != want {
+		t.Errorf("settled to %.30s...%s", got, got[len(got)-20:])
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	settle(h)
+	runtime.ReadMemStats(&after)
+	if n := int(after.TotalAlloc - before.TotalAlloc); n > len(h)*3/2 {
+		t.Errorf("settling %d bytes allocated %d", len(h), n)
 	}
 }
 
