@@ -45,7 +45,7 @@ Carve a fresh per-test Postgres database from an admin DSN (`postgres://...`), r
 ```go
 import (
 	"testing"
-	_ "github.com/lib/pq"
+
 	"github.com/DonaldMurillo/gofastr/framework/testkit"
 )
 
@@ -77,6 +77,6 @@ Because `core-ui/registry` is process-global, call `registry.IsolateForTest(t)` 
 ## Common mistakes
 
 - **Passing a libpq key-value string (`host=localhost ...`) to `NewIsolatedDB`:** must be a `postgres://` or `postgresql://` URL.
-- **Forgetting to blank-import a Postgres driver (`_ "github.com/lib/pq"` or `_ "github.com/jackc/pgx/v5/stdlib"`):** `sql.Open("postgres", ...)` fails immediately without one.
+- **Blank-importing a second driver for `NewIsolatedDB`:** `testkit` already registers `lib/pq` as `postgres`.
 - **Calling `t.Parallel()` alongside `registry.IsolateForTest(t)`:** silently swaps the global registry out from under sibling parallel tests.
 - **Opening extra `*sql.DB` pools to the carved DB without closing them before cleanup:** races with `DROP DATABASE`.

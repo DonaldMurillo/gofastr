@@ -1,0 +1,51 @@
+primitive: docs.claims
+summary: What the README, the site and the guides promise about GoFastr as a whole - sizes, counts, support tiers and example programs - and the test that measures each one.
+code:
+  - README.md
+  - stability/docs_test.go
+  - examples/site/numbers_gate_test.go
+  - framework/docs/headless_inventory_test.go
+  - framework/docs/documented_defaults_test.go
+on_change:
+  - A number, count or guarantee added here names the test that measures it; where no test can, the sentence gives the date and the conditions of the measurement.
+invariants:
+  - id: core-size-is-measured
+    rule: Every page that quotes the core runtime's gzipped size quotes the size this tree builds, to the nearest KiB.
+    enforced_by:
+      - test: core-ui/runtime.TestPublishedCoreSizeMatchesTheBuild
+      - test: examples/site.TestStripMeasuresAtTheGatesLevel
+  - id: rule-count-is-the-catalog
+    rule: The contract rule counts in the README and on the site equal the number of registered rules.
+    enforced_by:
+      - test: framework/contracts/internal/docgate.TestAdvertisedRuleCountMatchesTheCatalog
+      - test: examples/site.TestNumbersStripContractRuleCount
+  - id: experimental-tier-is-the-manifest
+    rule: stability.md and public-api.md list exactly the batteries the stability manifest calls Experimental, and a battery guide titled experimental documents one of them.
+    enforced_by:
+      - test: stability.TestExperimentalBatteriesMatchTheDocs
+  - id: npm-only-in-comparison-apps
+    rule: The only package.json files in the repository belong to the comparison apps and the browser harness under benchmarks/compare.
+    enforced_by:
+      - test: examples/site.TestNumbersStripZeroNpmPackages
+  - id: readme-programs-run
+    rule: The README's example programs compile, boot and answer as described, and the site shows the same programs.
+    enforced_by:
+      - test: cmd/gofastr.TestReadmeCoreQuickstartRuns
+      - test: cmd/gofastr.TestReadmeGoQuickstartRuns
+      - test: cmd/gofastr.TestReadmeDonaldsWayQuickstartRuns
+      - test: examples/site.TestHeroTabsMatchReadmeQuickstart
+  - id: headless-inventory-is-the-registry
+    rule: ui-headless.md names every primitive headless.Specs returns, with a link to its page, and every headless runtime module the registry serves.
+    enforced_by:
+      - test: framework/docs.TestHeadlessPageListsEveryPrimitiveAndModule
+  - id: quoted-defaults-are-the-code
+    rule: A default limit, timeout or lifetime listed in TestDocumentedDefaultsMatchTheCode reads the same in its guide and in the assignment that sets it.
+    enforced_by:
+      - test: framework/docs.TestDocumentedDefaultsMatchTheCode
+    judge: Does this change add or edit a default a guide quotes without a row in TestDocumentedDefaultsMatchTheCode or a behaviour test for it?
+  - id: tutorial-steps-run
+    rule: The AppSpec tutorial's file generates an app that builds and answers as each step says, its owned files included, and app-spec.md's endpoint example generates.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestReadmeQuickstartAppSpecRuns
+      - test: cmd/gofastr/internal/appgen.TestTutorialOwnedStepsRun
+      - test: cmd/gofastr/internal/appgen.TestAppSpecDocEndpointExampleRenders

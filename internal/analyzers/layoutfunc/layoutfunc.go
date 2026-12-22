@@ -22,28 +22,18 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-var moduleFlag *string
-
-func init() {
-	moduleFlag = Analyzer.Flags.String("module", "", "module path override when the driver reports no module (test fixtures)")
-}
+const (
+	appPath   = "github.com/DonaldMurillo/gofastr/core-ui/app"
+	routePath = "github.com/DonaldMurillo/gofastr/core-ui/route"
+)
 
 const finding = "layout build reads route state outside a RouteArea: the build's markup is static chrome a partial never refreshes, so it goes stale after the first navigation — take the state from l.RouteArea's fn or bind route.* signals"
 
 const queryFinding = "layout build reads a resolver that reads the URL query outside a RouteArea: the build's markup is static chrome a partial never refreshes, so a kept layer keeps the old query's content — read the key inside l.RouteArea's fn"
 
 func run(pass *analysis.Pass) (any, error) {
-	mod := *moduleFlag
-	if mod == "" && pass.Module != nil {
-		mod = pass.Module.Path
-	}
-	if mod == "" {
-		return nil, nil
-	}
 	w := &walker{
 		pass:        pass,
-		appPath:     mod + "/core-ui/app",
-		routePath:   mod + "/core-ui/route",
 		decls:       map[token.Pos][]declEntry{},
 		directBlock: map[ast.Node]*ast.BlockStmt{},
 		areaBodies:  map[ast.Node]bool{},
@@ -67,8 +57,6 @@ type declEntry struct {
 
 type walker struct {
 	pass        *analysis.Pass
-	appPath     string
-	routePath   string
 	decls       map[token.Pos][]declEntry
 	directBlock map[ast.Node]*ast.BlockStmt
 	loops       []ast.Node
@@ -590,19 +578,19 @@ func (w *walker) checkBuildSelector(n *ast.SelectorExpr) {
 		return
 	}
 	p := named.Obj().Pkg()
-	if p != nil && p.Path() == w.appPath && named.Obj().Name() == "Match" {
+	if p != nil && p.Path() == appPath && named.Obj().Name() == "Match" {
 		w.pass.Reportf(n.Pos(), "%s", finding)
 	}
 }
 
 func (w *walker) appFn(expr ast.Expr) (*types.Func, bool) {
 	fn, path, ok := w.fnIn(expr)
-	return fn, ok && path == w.appPath
+	return fn, ok && path == appPath
 }
 
 func (w *walker) routeFn(expr ast.Expr) (*types.Func, bool) {
 	fn, path, ok := w.fnIn(expr)
-	return fn, ok && path == w.routePath
+	return fn, ok && path == routePath
 }
 
 func (w *walker) fnIn(expr ast.Expr) (*types.Func, string, bool) {
@@ -636,7 +624,7 @@ func (w *walker) isLayoutFuncConversion(call *ast.CallExpr) bool {
 		return false
 	}
 	p := obj.Pkg()
-	return p != nil && p.Path() == w.appPath && isLayoutFuncName(obj.Name())
+	return p != nil && p.Path() == appPath && isLayoutFuncName(obj.Name())
 }
 
 func isLayoutFuncName(name string) bool {
@@ -656,7 +644,7 @@ func (w *walker) isLayoutFuncType(t types.Type) bool {
 		return false
 	}
 	p := named.Obj().Pkg()
-	return p != nil && p.Path() == w.appPath && isLayoutFuncName(named.Obj().Name())
+	return p != nil && p.Path() == appPath && isLayoutFuncName(named.Obj().Name())
 }
 
 func (w *walker) typeOf(expr ast.Expr) types.Type {

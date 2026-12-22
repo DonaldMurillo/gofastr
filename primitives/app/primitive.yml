@@ -442,6 +442,12 @@ invariants:
       - test: framework.TestSweepApp3WorkersAreWorkerScoped
       - test: framework.TestServeRole_QueueDoesNotStart
       - test: framework.TestAgentRole_QueueDoesNotStart
+  - id: blocking-start-runs-beside-the-boot
+    rule: AddQueue runs the Start of a value whose StartBlocks method returns true, such as a queue.Scheduler, on its own goroutine, so the app becomes ready while it runs; Shutdown waits for that Start to return before it calls Close, and a panic in it is logged instead of ending the process.
+    enforced_by:
+      - test: framework.TestAddQueueRunsABlockingStartOnItsOwnGoroutine
+      - test: framework.TestAddQueueContainsABlockingStartPanic
+      - test: battery/queue.TestAppRunsASchedulerGivenToAddQueue
   - id: worker-drains-honor-deadline
     rule: The cron, queue, outbox relay, access store fanout, event bridge and mounted island fanout drainers stop waiting when the Shutdown drain context ends, even when work ignores its cancelled context. The queue, outbox relay, access store fanout, event bridge and island fanout stops all go through drainWithDeadline, which starts the stop, returns the abandoned error at once when the drain context has already ended, and turns a panic in the stop into an error instead of crashing the process.
     enforced_by:

@@ -288,6 +288,10 @@ invariants:
       - test: framework/uihost.TestFirstPaintSharedByteBudget
       - test: framework/uihost.TestFirstPaintAdaptiveWindow
       - test: framework/uihost.TestFirstPaintIdleExpiry
+  - id: first-paint-cache-bytes-have-a-default
+    rule: A host whose configuration sets no MaxBytes keeps at most 16 MiB of estimated payload across full bundles and subsets, in every mode.
+    enforced_by:
+      - test: framework/uihost.TestFirstPaintDefaultByteBudget
   - id: first-paint-cache-owns-its-strings
     rule: Cached component names and single-name keys use registry storage. A scanned substring can retain the entire page or the copy made when separating inert templates, even after the response ends.
     enforced_by:
@@ -456,6 +460,19 @@ decisions:
       - option: Remove the entry limits.
         why: The number of distinct component and class combinations has no useful upper bound.
     upholds: [inline-bundle-cache-is-bounded, first-paint-cache-policy-preserves-inlining, first-paint-cache-respects-budgets]
+  - id: default-inline-cache-byte-budget
+    date: 2026-12-22
+    status: accepted
+    decision: The bundle and subset caches share a 16 MiB budget by default, in every mode, and MaxBytes changes it.
+    rejected:
+      - option: Leave the default at the entry limits alone.
+        why: Entries differ in size, so 256 of each say little about memory. The documentation site kept about 46 MiB of prepared CSS after its 456 pages were each visited twice.
+      - option: Default to 8 MiB.
+        why: On the documentation site with skewed traffic it doubled the CSS rebuilds of 16 MiB, to about one page in four.
+      - option: Default to 32 MiB.
+        why: It saved about one more rebuild in fifteen pages there for up to twice the memory in every app.
+    revisit_if: BenchmarkFirstPaintWarm or a production heap profile shows prepared CSS costing much less per combination.
+    upholds: [first-paint-cache-bytes-have-a-default, first-paint-cache-respects-budgets]
   - id: preload-as-classic-script
     date: 2026-11-16
     status: accepted

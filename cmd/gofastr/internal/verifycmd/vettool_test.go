@@ -238,3 +238,41 @@ func TestVettoolHandoffNeedsTheEnv(t *testing.T) {
 		RunAsVettoolIfMarked()
 	}
 }
+
+// An analyzer that looks for the framework's packages finds them in an app,
+// whose module path is its own, and an allow marker there silences it.
+func TestVerifyReportsRouteReadsInAnAppsLayout(t *testing.T) {
+	repoRoot := clitest.RepoRootDir(t)
+	goVersion, err := clitest.RepoGoVersion(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo "+goVersion+
+		"\n\nrequire "+project.GofastrModule+" v0.0.0\n\nreplace "+project.GofastrModule+" => "+repoRoot+"\n")
+	if err := clitest.CopyGoSum(repoRoot, dir); err != nil {
+		t.Fatal(err)
+	}
+	clitest.WriteTestFile(t, filepath.Join(dir, "layout.go"), `package shell
+
+import (
+	"context"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/render"
+)
+
+var _ = app.NewLayout("shell", app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
+	if m, ok := app.MatchFromContext(ctx); ok {
+		_ = m.Path()
+	}
+	_, _ = app.MatchFromContext(ctx) //gofastr:allow(layoutfunc) for the log only
+	return l.Primary()
+})
+`)
+	t.Setenv("GOFLAGS", "-mod=mod")
+	out, _, ok := runGoVet(dir, true)
+	if ok || strings.Count(out, "layout build reads route state outside a RouteArea") != 2 {
+		t.Fatalf("verify did not report both route reads in the layout build (ok=%v):\n%s", ok, out)
+	}
+}

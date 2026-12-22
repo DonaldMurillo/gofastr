@@ -53,18 +53,26 @@ Not every piece of user data lives in a SQL entity table — search indexes (`ba
 
 Register custom cleanup logic with `core/datexport` so `App.EraseUserData` stays your single source of truth for deletion:
 
+<!-- gofastr:compile
+import "context"
+import "github.com/DonaldMurillo/gofastr/core/datexport"
+func deleteStripeCustomer(ctx context.Context, userID string) error { return nil }
+-->
 ```go
 // SQL table eraser (deletes or scrubs columns for a table):
 datexport.RegisterEraser(datexport.DataEraser{
-	Name:       "custom_preferences",
-	Table:      "user_preferences",
-	OwnerField: "user_id",
+	Name:   "custom_preferences",
+	Table:  "user_preferences",
+	Column: "user_id",
 })
 
 // External / non-SQL store eraser (Redis, Stripe, CRM, blob store):
 _, unregister := datexport.RegisterStoreEraser(datexport.StoreEraser{
 	Name: "stripe_customer",
-	Erase: func(ctx context.Context, userID string) (int, error) {
+	Erase: func(ctx context.Context, userID string, dryRun bool) (int, error) {
+		if dryRun { // report what would go, delete nothing
+			return 1, nil
+		}
 		return 1, deleteStripeCustomer(ctx, userID)
 	},
 })

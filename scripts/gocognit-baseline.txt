@@ -705,7 +705,6 @@
 22 cmd/gofastr/internal/appgen/pack.go packEntityOrder
 16 cmd/gofastr/internal/appgen/pack.go packFindEntityCall
 25 cmd/gofastr/internal/appgen/project_app.go projectShell
-16 cmd/gofastr/internal/appgen/readme_quickstart_test.go TestReadmeQuickstartAppSpecRuns
 21 cmd/gofastr/internal/appgen/relation_hidden_security_test.go TestHiddenRelationSurvivesGeneration
 45 cmd/gofastr/internal/appgen/sdk_wire_shape_test.go TestSDKShapesMatchCRUDResponse
 16 cmd/gofastr/internal/appgen/sdk_wire_shape_test.go goStructTags
@@ -961,8 +960,6 @@
 23 cmd/gofastr/internal/upgradecmd/upgrade.go renderNotes
 16 cmd/gofastr/internal/verifycmd/catalog_golden_test.go TestVerifyCatalogOutputMatchesGolden
 20 cmd/gofastr/internal/verifycmd/provenance.go ScanProvenance
-93 cmd/gofastr/internal/verifycmd/verify.go RunVerify
-38 cmd/gofastr/internal/verifycmd/verify.go parseVerifyArgs
 17 cmd/gofastr/internal/verifycmd/verify.go runGoVet
 27 cmd/gofastr/internal/verifycmd/verify_test.go TestParseVerifyArgs
 32 cmd/gofastr/json_stdout_test.go TestJSONFlagOwnersRegistered
@@ -1548,7 +1545,6 @@
 43 framework/composite_routes_test.go TestUnmanagedKeyOwnSpelling
 16 framework/composite_routes_test.go TestUnmanagedKeyRefusesAliases
 27 framework/contracts/alias_regression_test.go TestPassPreservesChangedRealPathBeforeDirectoryAlias
-64 framework/contracts/analyzer.go Run
 24 framework/contracts/analyzer.go runAll
 37 framework/contracts/analyzers/architecture.go runArchitecture
 21 framework/contracts/analyzers/astutil.go hasLegacyAnnotation
@@ -1577,11 +1573,9 @@
 18 framework/contracts/analyzers/dialectdrift.go whereClauseAt
 31 framework/contracts/analyzers/discovery_test.go TestRunReportsUnreadableSources
 84 framework/contracts/analyzers/entities.go collectAuthWiring
-24 framework/contracts/analyzers/entities.go collectEntities
 25 framework/contracts/analyzers/entities.go collectHooks
 24 framework/contracts/analyzers/entities.go collectRoles
 18 framework/contracts/analyzers/entities.go readFieldNames
-20 framework/contracts/analyzers/entities.go runEntities
 26 framework/contracts/analyzers/erasecover.go (*ecPkg).indexGenDecl
 48 framework/contracts/analyzers/erasecover.go (*ecPkg).rangeElemField
 18 framework/contracts/analyzers/erasecover.go (*ecPkg).resolve

@@ -16,6 +16,10 @@ invariants:
     rule: isLoopbackBindAddr reports false for an --addr with an empty host such as ":8765", which binds every interface.
     enforced_by:
       - test: cmd/kiln.TestLoopbackBindDetection
+  - id: public-bind-warns
+    rule: The startup banner warns that the tool API is unauthenticated when --addr binds anything but loopback, and says nothing of it on a loopback bind.
+    enforced_by:
+      - test: cmd/kiln.TestPublicBindWarns
   - id: loopback-bind-pins-host
     rule: On a loopback bind, originGuard refuses with 403 any request whose Host is not a loopback authority, for every method including GET, before it looks at Origin.
     enforced_by:
