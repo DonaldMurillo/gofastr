@@ -603,61 +603,40 @@ func TestCancelFollowsHeldPrompt(t *testing.T) {
 // bytes. Past the bound a request is refused at once and reading goes
 // on, so the permission answer still gets through.
 func TestHeldFramesBounded(t *testing.T) {
-	for name, pad := range map[string]int{"count": 0, "bytes": 3 << 20} {
-		t.Run(name, func(t *testing.T) {
-			d := startDialog(t, &fakeLoadingAgent{loadFn: askingLoad}, nil)
-			d.initialize()
-			d.request(2, "session/load", map[string]any{"sessionId": "b", "cwd": "/tmp/p", "mcpServers": []any{}})
-			ask := d.frame()
-			if ask["method"] != "session/request_permission" {
-				t.Fatalf("frame = %v, want session/request_permission", ask)
-			}
-			n := 300
-			if pad > 0 {
-				n = 8
-			}
-			go func() {
-				for i := range n {
-					d.request(100+i, "session/new", map[string]any{"cwd": "/tmp/q", "mcpServers": []any{}, "pad": strings.Repeat("x", pad)})
-				}
-			}()
-			// Refusals arrive while the load still waits.
-			first := d.frame()
-			if e := respError(t, first); e["code"] != float64(acp.ErrInternalError) {
-				t.Fatalf("refusal code = %v", e["code"])
-			}
-			d.send(map[string]any{"jsonrpc": "2.0", "id": int(ask["id"].(float64)),
-				"result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}})
-			// Every request gets one answer: the load, then each
-			// session/new, refused or run.
-			seen := map[float64]bool{first["id"].(float64): true}
-			for len(seen) < n {
-				if id, _ := d.frame()["id"].(float64); id >= 100 {
-					seen[id] = true
-				}
-			}
-		})
+	t.Run("count", func(t *testing.T) { checkHeldBound(t, 300, 0) })
+	t.Run("bytes", func(t *testing.T) { checkHeldBound(t, 8, 12<<10) })
+}
+
+func checkHeldBound(t *testing.T, n, pad int) {
+	d := smallHoldDialog(t)
+	ask := d.waitingLoad(2)
+	go d.newSessions(100, n, pad)
+	// Refusals arrive while the load still waits.
+	first := d.frame()
+	if e := respError(t, first); e["code"] != float64(acp.ErrInternalError) {
+		t.Fatalf("refusal code = %v", e["code"])
+	}
+	d.cancelAsk(ask)
+	// Every request gets one answer: the load, then each
+	// session/new, refused or run.
+	seen := map[float64]bool{first["id"].(float64): true}
+	for len(seen) < n {
+		if id, _ := d.frame()["id"].(float64); id >= 100 {
+			seen[id] = true
+		}
 	}
 }
 
 // The byte bound counts frames still held, not every frame ever held:
-// two waits holding 12 MiB each both run every request.
+// two waits holding 48 KiB each under a 64 KiB bound both run every request.
 func TestHeldBytesReleased(t *testing.T) {
-	d := startDialog(t, &fakeLoadingAgent{loadFn: askingLoad}, nil)
-	d.initialize()
+	d := smallHoldDialog(t)
 	for round := range 2 {
 		loadID := 10 * (round + 1)
-		d.request(loadID, "session/load", map[string]any{"sessionId": "b", "cwd": "/tmp/p", "mcpServers": []any{}})
-		ask := d.frame()
-		if ask["method"] != "session/request_permission" {
-			t.Fatalf("frame = %v, want session/request_permission", ask)
-		}
+		ask := d.waitingLoad(loadID)
 		go func() {
-			for i := range 4 {
-				d.request(loadID+1+i, "session/new", map[string]any{"cwd": "/tmp/q", "mcpServers": []any{}, "pad": strings.Repeat("x", 3<<20)})
-			}
-			d.send(map[string]any{"jsonrpc": "2.0", "id": int(ask["id"].(float64)),
-				"result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}})
+			d.newSessions(loadID+1, 4, 12<<10)
+			d.cancelAsk(ask)
 		}()
 		for seen := 0; seen < 5; {
 			r := d.frame()
@@ -669,6 +648,40 @@ func TestHeldBytesReleased(t *testing.T) {
 			}
 		}
 	}
+}
+
+// smallHoldDialog bounds held frames at 64 KiB, so small ones reach it.
+func smallHoldDialog(t *testing.T) *dialog {
+	t.Helper()
+	d := startDialog(t, &fakeLoadingAgent{loadFn: askingLoad}, nil)
+	if was := acp.LimitHeldBytes(d.srv, 64<<10); was != 16<<20 {
+		t.Fatalf("a server holds %d bytes, want 16 MiB", was)
+	}
+	d.initialize()
+	return d
+}
+
+// waitingLoad sends a session/load that waits for a permission answer,
+// and returns the question.
+func (d *dialog) waitingLoad(id int) map[string]any {
+	d.t.Helper()
+	d.request(id, "session/load", map[string]any{"sessionId": "b", "cwd": "/tmp/p", "mcpServers": []any{}})
+	ask := d.frame()
+	if ask["method"] != "session/request_permission" {
+		d.t.Fatalf("frame = %v, want session/request_permission", ask)
+	}
+	return ask
+}
+
+func (d *dialog) newSessions(firstID, n, pad int) {
+	for i := range n {
+		d.request(firstID+i, "session/new", map[string]any{"cwd": "/tmp/q", "mcpServers": []any{}, "pad": strings.Repeat("x", pad)})
+	}
+}
+
+func (d *dialog) cancelAsk(ask map[string]any) {
+	d.send(map[string]any{"jsonrpc": "2.0", "id": int(ask["id"].(float64)),
+		"result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}})
 }
 
 func TestSessionLoadRejections(t *testing.T) {
