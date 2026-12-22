@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -79,6 +80,9 @@ var teamErrors = map[string]string{
 }
 
 func (c *company) handleAddMember(w http.ResponseWriter, r *http.Request) {
+	if !parseForm(w, r) {
+		return
+	}
 	next := "/team"
 	if code := c.addPerson(r); code != "" {
 		next += "?error=" + code
@@ -92,7 +96,7 @@ func (c *company) handleAddMember(w http.ResponseWriter, r *http.Request) {
 func (c *company) addPerson(r *http.Request) string {
 	ctx := r.Context()
 	name, role, password := strings.TrimSpace(r.PostFormValue("name")), r.PostFormValue("role"), r.PostFormValue("password")
-	if name == "" || !slices.Contains([]string{roleAdmin, roleDispatcher, roleTechnician}, role) {
+	if name == "" || !textsafe.Storable(name) || !slices.Contains([]string{roleAdmin, roleDispatcher, roleTechnician}, role) {
 		return "required"
 	}
 	email, err := c.auth.CanonicalEmail(r.PostFormValue("email"))

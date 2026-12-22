@@ -68,6 +68,7 @@ func buildApp() (*framework.App, string, error) {
 		framework.WithFileStorage(store),
 		framework.WithMCP(),
 		framework.WithMCPTools(mcptools.Register),
+		framework.WithMCPGate(framework.MCPRequireUser()),
 	)
 
 	entities.RegisterAll(fwApp)
@@ -88,6 +89,16 @@ func buildApp() (*framework.App, string, error) {
 	auth.SetDefaultLoginErrorPath("/login")
 	auth.SetDefaultRegisterErrorPath("/register")
 	fwApp.Use(auth.SessionMiddleware(authMgr))
+	tokens, err := auth.NewSQLAPITokenStore(db)
+	if err != nil {
+		return nil, "", err
+	}
+	accounts, err := auth.NewSQLServiceAccountStore(db)
+	if err != nil {
+		return nil, "", err
+	}
+	fwApp.Use(auth.TokenMiddleware(users, accounts, tokens))
+	fwApp.Use(auth.RequireAPIScopes("/api"))
 	fwApp.Use(auth.CSRF(
 		auth.WithCSRFSecret([]byte(os.Getenv("JWT_SECRET"))),
 		auth.WithCSRFCookieSecure(!dev.Enabled()),
@@ -115,7 +126,7 @@ func buildApp() (*framework.App, string, error) {
 	site.Register("/register", &RegisterScreen{}, nil)
 
 	site.RegisterScreen(app.NewScreen("/onboarding", &OnboardingScreen{}).WithPolicy(auth.SessionPolicy()), nil)
-	fwApp.Router().Post("/onboarding", http.HandlerFunc(co.handleOnboarding))
+	fwApp.Router().Group("/onboarding", auth.RequireSession()).Post("", http.HandlerFunc(co.handleOnboarding))
 	fwApp.Router().Get(filesURL+"{key...}", serveFiles(fwApp, store))
 	deleteFilesWithJob(fwApp)
 	site.RegisterScreen(app.NewScreen("/board", &BoardScreen{lane: newBoard(fwApp)}).
@@ -124,7 +135,7 @@ func buildApp() (*framework.App, string, error) {
 		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy).WithPolicy(needs("jobs:read")), nil)
 	site.RegisterScreen(app.NewScreen("/team", &TeamScreen{co: co}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy).WithPolicy(needs(permTeam)), nil)
-	fwApp.Router().Post("/team", framework.RequirePermission(permTeam)(http.HandlerFunc(co.handleAddMember)))
+	fwApp.Router().Group("/team", framework.RequirePermission(permTeam)).Post("", http.HandlerFunc(co.handleAddMember))
 	eui := fwApp.EntityUI(entityExtensions(fwApp))
 	registerEntityScreens(site, eui)
 	// The back office: audit log and record history for the company's admins.
@@ -136,7 +147,14 @@ func buildApp() (*framework.App, string, error) {
 	}))
 
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
-	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static")))
+	host := uihost.New(site, uihost.WithStaticDir("static"))
+	agents := &agentAccess{tokens: tokens, host: host}
+	site.RegisterScreen(app.NewScreen("/agents", &AgentsScreen{access: agents}).
+		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy), nil)
+	agentRoutes := fwApp.Router().Group("/agents", auth.RequireSession())
+	agentRoutes.Post("", http.HandlerFunc(agents.handleCreate))
+	agentRoutes.Post("/revoke", http.HandlerFunc(agents.handleRevoke))
+	fwApp.Mount(host)
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
