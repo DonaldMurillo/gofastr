@@ -638,6 +638,7 @@ func (in *incomingFKs) addPivots(ent *entity.Entity, all map[string]*entity.Enti
 		if err != nil {
 			return err
 		}
+		cols = uncutLiveColumns(spec.links, cols, DialectPostgres)
 		fks := slices.DeleteFunc(slices.Clone(spec.fks), func(fk declaredFK) bool { return !hasColumns(cols, fk.cols) })
 		if err := in.add(ent, rel.Through, rel.Through, cols, nil, fks); err != nil {
 			return err

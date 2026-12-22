@@ -1087,6 +1087,7 @@ type pivotSpec struct {
 	IndexDDL     string
 	DropIndexDDL string
 	fks          []declaredFK
+	links        *entity.Entity // an entity holding only the link columns
 }
 
 func buildPivotSpec(ent *entity.Entity, rel entity.Relation, all map[string]*entity.Entity, dialect Dialect) (pivotSpec, error) {
@@ -1153,6 +1154,7 @@ func buildPivotSpec(ent *entity.Entity, rel entity.Relation, all map[string]*ent
 			{cols: []string{safeLocalKey}, target: ent, refTable: safeSourceTable, refCols: []string{safeSourcePK}, onDelete: entity.OnDeleteCascade},
 			{cols: []string{safeTargetKey}, target: target, refTable: safeTargetTable, refCols: []string{safeTargetPK}, onDelete: entity.OnDeleteCascade},
 		},
+		links: &entity.Entity{Config: entity.EntityConfig{Fields: []schema.Field{{Name: safeLocalKey}, {Name: safeTargetKey}}}},
 	}, nil
 }
 

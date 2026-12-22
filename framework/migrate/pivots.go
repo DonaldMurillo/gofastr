@@ -50,7 +50,7 @@ func checkLivePivotConstraints(ctx context.Context, database queryer, spec pivot
 	if err != nil {
 		return err
 	}
-	if !sameColumnSet(keys[spec.Safe].cols, slices.Sorted(maps.Keys(spec.Cols))) {
+	if !sameColumnSet(uncutKey(spec.links, keys[spec.Safe].cols, dialect), slices.Sorted(maps.Keys(spec.Cols))) {
 		return fmt.Errorf("pivot table %q: composite primary key drifted; migrate the pivot explicitly", spec.Safe)
 	}
 	foreignKeys, err := readLiveForeignKeysQ(ctx, database, []string{spec.Safe}, dialect)
@@ -59,7 +59,10 @@ func checkLivePivotConstraints(ctx context.Context, database queryer, spec pivot
 	}
 	canonicalRefTables(foreignKeys, all, dialect)
 	for _, expected := range spec.fks {
-		if !slices.ContainsFunc(foreignKeys[spec.Safe], func(actual liveFK) bool { return sameForeignKey(actual, expected) }) {
+		if !slices.ContainsFunc(foreignKeys[spec.Safe], func(actual liveFK) bool {
+			actual.cols = uncutKey(spec.links, actual.cols, dialect)
+			return sameForeignKey(actual, expected)
+		}) {
 			return fmt.Errorf("pivot table %q: cascading foreign key for %v drifted; migrate the pivot explicitly", spec.Safe, expected.cols)
 		}
 	}

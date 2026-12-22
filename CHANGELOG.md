@@ -184,6 +184,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- An app whose many-to-many link column has a name over 63 bytes now starts
+  again on Postgres. Before, the first start created the tables and every
+  later one was refused, because Postgres had cut the name.
 - Markdown bold text that ends in italic text, such as `**a *b***`, and the
   reverse, no longer shows its asterisks. An escaped `\*` or `\_` inside
   emphasis no longer ends it.

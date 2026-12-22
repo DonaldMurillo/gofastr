@@ -209,6 +209,7 @@ func diffPivotTables(ordered []*entity.Entity, all map[string]*entity.Entity, di
 }
 
 func checkPivotColumns(spec pivotSpec, live map[string]string, dialect Dialect) error {
+	live = uncutLiveColumns(spec.links, live, dialect)
 	for _, column := range slices.Sorted(maps.Keys(spec.Cols)) {
 		actual := lookupStringCase(live, column)
 		if actual == "" || !typesEquivalent(spec.Cols[column], actual, dialect) {

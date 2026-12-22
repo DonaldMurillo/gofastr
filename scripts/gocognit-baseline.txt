@@ -2219,7 +2219,6 @@
 36 framework/migrate/keyword_ident_more_test.go TestKeywordColumnsAlterThroughGenerate
 28 framework/migrate/keyword_ident_test.go TestKeywordNamesBootAndConverge
 35 framework/migrate/keyword_ident_test.go TestKeywordNamesGenerate
-23 framework/migrate/long_ident_fk_test.go TestLongIdentifierForeignKeysConverge
 24 framework/migrate/long_ident_test.go TestLongIdentifiersConverge
 21 framework/migrate/migrate.go declaredForeignKeys
 22 framework/migrate/migrate.go generatedPivots

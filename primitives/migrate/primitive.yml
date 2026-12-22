@@ -202,6 +202,10 @@ invariants:
       - test: framework/migrate.TestKeywordTableKeyChangeAtBoot
       - test: framework/migrate.TestLiveSQLiteRebuildKeepsTriggers
       - test: framework/migrate.TestRepairOwnerFKQualifiedTable
+  - id: long-pivot-columns-read-as-cut
+    rule: On Postgres the boot check of a generated pivot, DiffSchema and a key change compare the pivot's live columns, key and foreign keys with the declared link columns by names cut to 63 bytes, so an app with a longer link column boots again and can change the key behind it.
+    enforced_by:
+      - test: framework/migrate.TestLongPivotColumnsConverge
   - id: long-postgres-names-read-as-cut
     rule: A table, column or key name past 63 bytes is looked up on Postgres under its first 63 bytes and read back under the declared name, so it converges instead of being added or dropped on every boot.
     enforced_by:
