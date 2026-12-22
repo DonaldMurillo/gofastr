@@ -7,7 +7,7 @@ import (
 )
 
 // Audited names the entities whose changes go to the audit log.
-var Audited = []string{"jobs", "job_files", "customers", "sites", "technicians", "memberships", "emails"}
+var Audited = []string{"jobs", "job_notes", "job_files", "customers", "sites", "technicians", "memberships", "emails"}
 
 // Roles a member can hold.
 var Roles = []string{"admin", "dispatcher", "technician"}
@@ -21,6 +21,7 @@ func RegisterAll(app *framework.App) {
 	app.Entity("sites", sites())
 	app.Entity("technicians", technicians())
 	app.Entity("jobs", jobs())
+	app.Entity("job_notes", jobNotes())
 	app.Entity("job_files", jobFiles())
 	app.Entity("emails", emails())
 }
@@ -197,10 +198,35 @@ func jobs() framework.EntityConfig {
 	}
 }
 
+// jobAttachment lets technicians add to a job, office staff remove, and nobody edit.
+func jobAttachment(entity string) framework.AccessControl {
+	return framework.AccessControl{Read: entity + ":read", Create: entity + ":create", Delete: entity + ":delete"}
+}
+
+// jobNotes are short remarks on a job.
+func jobNotes() framework.EntityConfig {
+	return framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "body", Type: schema.Text, Required: true, Max: ptr(4000.0)},
+			{Name: "job_id", Type: schema.Relation, To: "jobs", Required: true},
+		},
+		Relations: []framework.Relation{
+			{Type: framework.RelManyToOne, Name: "job", Entity: "jobs", ForeignKey: []string{"job_id"}},
+		},
+		SearchFields: []string{"body"},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true, Access: jobAttachment("job_notes")},
+		Scope:        &framework.ScopeConfig{MultiTenant: true},
+		Display: &framework.DisplayConfig{
+			Singular: "Note", Plural: "Notes",
+			TitleFields: []string{"body"},
+			Columns:     []string{"body", "job_id", "created_at"},
+			NoBulk:      true,
+		},
+	}
+}
+
 // jobFiles are photos and signed forms attached to a job. The file bytes live in file storage.
 func jobFiles() framework.EntityConfig {
-	noEdits := access("job_files")
-	noEdits.Create, noEdits.Update, noEdits.Delete = "job_files:create", "", "job_files:delete"
 	return framework.EntityConfig{
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.String, Required: true, Max: ptr(200.0)},
@@ -212,7 +238,7 @@ func jobFiles() framework.EntityConfig {
 			{Type: framework.RelManyToOne, Name: "job", Entity: "jobs", ForeignKey: []string{"job_id"}},
 		},
 		Indices:  []framework.Index{{Name: "job_files_file", Columns: []string{"file"}, Unique: true}},
-		Exposure: &framework.ExposureConfig{CRUD: ptr(true), MCP: true, Access: noEdits},
+		Exposure: &framework.ExposureConfig{CRUD: ptr(true), MCP: true, Access: jobAttachment("job_files")},
 		Scope:    &framework.ScopeConfig{MultiTenant: true},
 		Display: &framework.DisplayConfig{
 			Singular: "File", Plural: "Files",

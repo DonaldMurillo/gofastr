@@ -128,7 +128,7 @@ func (s *AuditScreen) RenderCtx(ctx context.Context) render.HTML {
 }
 
 var auditNames = map[string]string{
-	"jobs": "Jobs", "job_files": "Files", "customers": "Customers", "sites": "Sites",
+	"jobs": "Jobs", "job_notes": "Notes", "job_files": "Files", "customers": "Customers", "sites": "Sites",
 	"technicians": "Technicians", "memberships": "Team", "emails": "Emails",
 }
 

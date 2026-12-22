@@ -21,10 +21,11 @@ type crudSection struct {
 }
 
 var crudSections = []crudSection{
-	{"jobs", "Jobs", "Job", []string{"job_files"}},
+	{"jobs", "Jobs", "Job", []string{"job_notes", "job_files"}},
 	{"customers", "Customers", "Customer", []string{"sites", "jobs"}},
 	{"sites", "Sites", "Site", []string{"jobs"}},
 	{"technicians", "Technicians", "Technician", []string{"jobs"}},
+	{"job_notes", "Notes", "Note", nil},
 	{"job_files", "Files", "File", nil},
 	{"emails", "Emails", "Email", nil},
 }
@@ -95,8 +96,8 @@ func registerCRUDScreens(fwApp *framework.App, site *app.App, eui *entityui.UI) 
 }
 
 func createPermission(entity string) access.Permission {
-	if entity == "job_files" {
-		return "job_files:create"
+	if entity == "job_files" || entity == "job_notes" {
+		return access.Permission(entity + ":create")
 	}
 	return access.Permission(entity + ":write")
 }
