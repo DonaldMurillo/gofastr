@@ -198,6 +198,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- An entity whose name ends in an operating system, a CPU type or `test`, such
+  as `user_windows`, is now part of the generated app. Go left its file out, so
+  there was no table and no route, without a message. In an app that still has
+  the old file, `gofastr generate --add` asks you to
+  [rename it](framework/docs/content/app-spec.md#additive-generation---add).
 - A JSON field answers 400 naming the field for a value Postgres `jsonb` cannot
   store: a number with more than 131072 digits before the decimal point or
   16383 after it, or half of a surrogate pair (`\ud800`) in JSON sent as text.
