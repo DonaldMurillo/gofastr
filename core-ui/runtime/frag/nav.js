@@ -1148,8 +1148,7 @@
     const h = a && a.getAttribute('href');
     if (!h || /^(http|\/\/|#|mailto:|tel:)/.test(h)) return null;
     if (a.matches('[download],[data-cui-rpc],[data-cui-open],[data-cui-nav="off"]')) return null;
-    const t = a.getAttribute('target');
-    if (t && t.toLowerCase() !== '_self') return null;
+    if (a.target && String(a.target).toLowerCase() !== '_self') return null;
     return routeEntry(resolvePath(h)) ? a : null;
   };
 
