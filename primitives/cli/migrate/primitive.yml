@@ -66,6 +66,11 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/migratecmd.TestMigrateAcceptsDBFlag
       - test: cmd/gofastr/internal/migratecmd.TestMigrateDriverFollowsPostgresURL
+  - id: keyword-dsn-needs-a-driver
+    rule: A database URL that is a Postgres keyword string (it starts with a key= and names a host, dbname or user whose value is no relative path) is refused with exit 2 before the database is opened unless --db or --driver names the engine, and the refusal names the postgres:// form and --driver without printing the URL; a SQLite path that holds an = in a folder name still opens.
+    enforced_by:
+      - test: cmd/gofastr/internal/migratecmd.TestMigrateRefusesKeywordDSNWithoutDriver
+      - test: cmd/gofastr/internal/migratecmd.TestMigrateOpensSQLitePathsHoldingEquals
   - id: group-column-only-for-groups
     rule: status prints a migration's group only when an applied or pending migration belongs to a group other than the default, and an all-default status prints none.
     enforced_by:

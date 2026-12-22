@@ -24,7 +24,8 @@ Common flags:
   --db=<driver>    sqlite or postgres (aliases: sqlite3, postgresql;
                    --driver=<driver> is the same flag). Without it, a URL that
                    starts with postgres:// or postgresql:// uses postgres and
-                   anything else sqlite; generate takes the app spec's
+                   anything else sqlite, except that a host=... dbname=...
+                   string is refused; generate takes the app spec's
                    app.db instead. Any other driver is refused: the
                    runner and generate speak SQLite and Postgres only.
   --group=<name>   scope to a migration group (repeatable)
