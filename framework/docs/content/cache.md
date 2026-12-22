@@ -68,7 +68,7 @@ Conservative shared-cache rules:
 - Caches `GET` responses only (bypassing `Range`, `X-Gofastr-Navigate`, SSE/WebSocket upgrades, and responses > `maxBodyBytes`).
 - Sends requests with `If-Match`, `If-None-Match`, `If-Modified-Since`, or `If-Unmodified-Since` to the origin for evaluation.
 - **Never caches authenticated traffic:** requests with `Authorization`, `Cookie`, `X-API-Key`, or `X-Gofastr-Embed`, and responses with `Set-Cookie`, `304`, or `Cache-Control: no-store`/`no-cache` bypass caching.
-- Honors `s-maxage`/`max-age` caps, `Vary` headers (including `WithI18n` and `WithLocalePrefixes`), and evicts a URL's cached `GET` on unsafe requests (`POST`/`PUT`/`PATCH`/`DELETE`).
+- Honors `s-maxage`/`max-age` caps, `Vary` headers (including `WithI18n` and `WithLocalePrefixes`), and evicts a URL's cached `GET` on unsafe requests (`POST`/`PUT`/`PATCH`/`DELETE`). A `GET` still running at that moment is not stored, since it may have read the old state; with a cache several processes share, this covers only the `GET`s of the process that ran the unsafe request.
 - Sets `X-Cache: HIT`, `MISS`, or `BYPASS`.
 
 `MemoryCache` keeps entries per process: a `Delete` on one replica leaves the old value on the others until it expires. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica warns when the app holds one, through `cache.NewBattery` or `app.AddDeployShapeChecker`.
