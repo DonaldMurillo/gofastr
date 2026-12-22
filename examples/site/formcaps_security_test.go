@@ -28,7 +28,18 @@ func TestDemoFormBodiesCapped(t *testing.T) {
 	big := strings.Repeat("x", 4<<20)
 
 	if code := postForm(t, "/forms/wizard", "wizard_action=next&_step=2&wd_name="+big); code != http.StatusRequestEntityTooLarge {
-		t.Errorf("POST /forms/wizard with 4 MiB urlencoded body = %d, want 413: WizardDemoHandler must wrap the body in http.MaxBytesReader before ParseForm — it is a sitemap-listed public form", code)
+		t.Errorf("POST /forms/wizard with 4 MiB urlencoded body = %d, want 413: wizardDemoPost must wrap the body in http.MaxBytesReader before ParseForm — it is a sitemap-listed public form", code)
+	}
+	// The island path decodes JSON from the same capped body.
+	{
+		app := newTestApp(t)
+		req := httptest.NewRequest(http.MethodPost, "/forms/wizard", strings.NewReader(`{"wd-name":"`+big+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Errorf("POST /forms/wizard with a 4 MiB JSON body = %d, want 413: the island path must read through the same cap", rec.Code)
+		}
 	}
 
 	// Legitimate small bodies still answer 200 (the cap must not refuse

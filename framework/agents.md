@@ -57,7 +57,7 @@ function. The runtime's
 active-link sweep marks the current nav item — never read the route in
 the static chrome (the `layoutfunc` lint flags it). The four page
 shapes are recipes: `gofastr docs ui-composition-recipes`; the
-primitive: `gofastr docs layouts`; real apps: `examples/site/tracker` and
+primitive: `gofastr docs layouts`; real apps: `examples/meridian` and
 `examples/site` itself.
 
 ## `app.WithAuditLog(cfg)`: automatic CRUD audit

@@ -61,6 +61,7 @@ func (a *App) exportStatic(ctx context.Context, dir, basePath string) (static.Re
 				ContentSecurityPolicy: a.Config.SecurityHeaders.ContentSecurityPolicy,
 				TrustedTypesPolicies:  a.Config.SecurityHeaders.TrustedTypesPolicies,
 				NoTrustedTypes:        a.Config.SecurityHeaders.NoTrustedTypes,
+				MediaSources:          a.Config.SecurityHeaders.MediaSources,
 			}).Build(ctx)
 		}
 	}
