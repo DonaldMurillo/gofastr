@@ -35,6 +35,20 @@ Agents mutate the app through Kiln's typed tools rather than editing files direc
 - **Pages & behavior:** `add_page`, `update_page_element` (optimistic version checks), `delete_page`, `add_hook`, `delete_hook`, `add_route`, `delete_route`. Page nodes use `framework/ui` component kinds and reject `class`, `style`, and `on*` props.
 - **Plans & undo:** `propose_plan`, `approve_plan`, `reject_plan`, `undo`, `reset_session`. Destructive deletes and `update_entity` require a single-use approved plan (enforced at both call time and journal replay). `undo` truncates the journal and deterministically rebuilds the preview DB from seeds.
 
+An edit takes the preview database to the tables a reload would create and
+keeps the rows, those created through the preview's API included. Changing
+an entity's `table` moves its rows, changing a field's type converts the
+column, and removing a relation, or the entity it names, removes the foreign
+key. If the rows do not fit the new tables, for example because two rows
+repeat a value the edit makes unique, Kiln refuses the edit, leaves every
+table as it was, and answers with a `validation` error that names the table
+and column to change. A field made required, or a required field added while
+some row has no value for it, does not become `NOT NULL` in the preview
+database until the next reload; the API checks it at once. The
+package that does this is `kiln/db`: `Converge` compares the entities before
+and after an edit, and `DeferDanglingRelations` leaves out a relation whose
+entity the world does not have yet.
+
 `add_route` rejects a numeric `respond_json` status that is not an integer
 from 200 to 999 after JSON decoding. If decoding rounds a number to an integer,
 Kiln uses that integer both when adding the route and when serving it. For

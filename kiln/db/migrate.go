@@ -11,13 +11,15 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
-// Migrate brings the live SQLite schema in sync with registry.
-func Migrate(d *sql.DB, registry *framework.Registry) error {
-	deferDanglingRelations(registry)
+// Migrate adds the tables, columns and indexes registry declares and d lacks.
+func Migrate(d *sql.DB, registry *framework.Registry) (err error) {
+	defer recoverTo(&err)
+	DeferDanglingRelations(registry)
 	if err := framework.AutoMigrate(d, registry); err != nil {
 		return err
 	}
@@ -29,7 +31,14 @@ func Migrate(d *sql.DB, registry *framework.Registry) error {
 	return nil
 }
 
-func deferDanglingRelations(registry *framework.Registry) {
+func recoverTo(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("kiln/db: panicked: %s", textsafe.Recovered(r))
+	}
+}
+
+// DeferDanglingRelations drops from registry each many-to-one relation whose target entity it lacks.
+func DeferDanglingRelations(registry *framework.Registry) {
 	known := make(map[string]bool)
 	for _, e := range registry.All() {
 		known[e.GetName()] = true
@@ -58,11 +67,16 @@ func alignColumns(d *sql.DB, entity *framework.Entity) error {
 	if err != nil {
 		return err
 	}
+	var declared []string
 	for _, f := range entity.GetFields() {
 		if _, err := query.SafeIdent(f.Name); err != nil {
 			return fmt.Errorf("align %s: %w", entity.GetName(), err)
 		}
-		if _, ok := existing[f.Name]; ok {
+		if i := indexFold(declared, f.Name); i >= 0 {
+			return fmt.Errorf("align %s: fields %s and %s name one column", entity.GetName(), declared[i], f.Name)
+		}
+		declared = append(declared, f.Name)
+		if indexFold(existing, f.Name) >= 0 {
 			continue
 		}
 		stmt := alterAddColumn(table, f)
@@ -73,7 +87,7 @@ func alignColumns(d *sql.DB, entity *framework.Entity) error {
 	return nil
 }
 
-func tableColumns(d *sql.DB, table string) (map[string]struct{}, error) {
+func tableColumns(d *sql.DB, table string) ([]string, error) {
 	if _, err := query.SafeIdent(table); err != nil {
 		return nil, err
 	}
@@ -82,7 +96,7 @@ func tableColumns(d *sql.DB, table string) (map[string]struct{}, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	cols := map[string]struct{}{}
+	var cols []string
 	for rows.Next() {
 		var cid int
 		var name, ctype string
@@ -91,7 +105,7 @@ func tableColumns(d *sql.DB, table string) (map[string]struct{}, error) {
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
 			return nil, err
 		}
-		cols[name] = struct{}{}
+		cols = append(cols, name)
 	}
 	return cols, rows.Err()
 }
@@ -136,14 +150,6 @@ func sqlDefault(f schema.Field) string {
 	return migrate.SQLDefault(f, migrate.DialectSQLite)
 }
 
-// DropTable removes table from d, wrapping ErrTableRestored on failure.
-func DropTable(d *sql.DB, table string) error {
-	if err := dropTable(context.Background(), d, table); err != nil {
-		return errors.Join(err, ErrTableRestored)
-	}
-	return nil
-}
-
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
@@ -178,12 +184,7 @@ func DropAllTables(d *sql.DB) error {
 	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
 		return fmt.Errorf("kiln/db: foreign_keys off: %w", err)
 	}
-	var dropErr error
-	for _, t := range tables {
-		if dropErr = dropTable(ctx, conn, t); dropErr != nil {
-			break
-		}
-	}
+	dropErr := dropTables(ctx, conn, tables)
 	if err := restorePragma(ctx, conn, "foreign_keys", fk); err != nil {
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		return errors.Join(dropErr, err)
