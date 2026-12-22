@@ -84,10 +84,13 @@ type visitorMinute struct {
 // VisitorSummary is the merged unique-user picture over a time range.
 type VisitorSummary struct {
 	// Unique is total distinct humans (accounts + anonymous visitors).
+	// Anonymous visitor keys live only in RAM and rotate daily (and on restart),
+	// so multi-day windows sum per-day anonymous visitors rather than tracking
+	// anonymous browsers across days.
 	Unique int64
-	// Accounts is distinct authenticated accounts.
+	// Accounts is distinct authenticated accounts (pseudonymous HMAC sketches).
 	Accounts int64
-	// Anonymous is distinct anonymous visitors (from ephemeral daily hash or arrivals).
+	// Anonymous is distinct anonymous visitors from RAM-only daily-rotating hashes.
 	Anonymous int64
 	// Services is distinct API/service callers (kept apart from human users).
 	Services int64
@@ -115,8 +118,11 @@ type VisitorPoint struct {
 	Affected int64
 }
 
-// NewVisitorTracker opens or initializes the local non-reversible key and
-// seen-filter inside dir.
+// NewVisitorTracker opens or initializes the local pseudonymous HMAC key
+// (telemetry.key) and sliding seen-filter (visitors.bloom) inside dir.
+// Raw user IDs are never written, but anyone holding both dir/telemetry.key
+// and the sketches can test candidate IDs against them; treat dir as
+// operator-private pseudonymous data.
 func NewVisitorTracker(dir string) (*VisitorTracker, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -159,20 +165,20 @@ func (vt *VisitorTracker) loadOrCreateKey() error {
 	return errors.Join(werr, f.Close())
 }
 
-// Close persists the non-reversible Bloom filter for minutes that were
-// successfully written and closes the directory root.
+// Close persists the sliding Bloom filter for minutes that were successfully
+// written and closes the directory root.
 func (vt *VisitorTracker) Close() error {
 	vt.mu.Lock()
 	dirty := vt.persistedDirty
-	var snap [16 << 10]byte
+	var snap []byte
 	if dirty {
-		copy(snap[:], vt.persistedSeen.Bytes())
+		snap = vt.persistedSeen.Bytes()
 		vt.persistedDirty = false
 	}
 	vt.mu.Unlock()
 	var perr error
 	if dirty {
-		perr = vt.writeBloom(snap[:])
+		perr = vt.writeBloom(snap)
 	}
 	return errors.Join(perr, vt.root.Close())
 }
@@ -184,7 +190,8 @@ func (vt *VisitorTracker) writeBloom(data []byte) error {
 		return err
 	}
 	_, werr := f.Write(data)
-	if err := errors.Join(werr, f.Close()); err != nil {
+	serr := f.Sync()
+	if err := errors.Join(werr, serr, f.Close()); err != nil {
 		_ = vt.root.Remove(tmp)
 		return err
 	}
@@ -489,6 +496,8 @@ func encodeVisitorMinutes(minutes map[int64]*visitorMinute, midnight int64) []by
 	return out
 }
 
+const maxPendingVisitorMinutes = 120
+
 func (vt *VisitorTracker) stageFlushLocked(current int64, all bool) {
 	for k, m := range vt.minutes {
 		if !all && k >= current {
@@ -499,6 +508,18 @@ func (vt *VisitorTracker) stageFlushLocked(current int64, all bool) {
 			mergeVisitorMinute(existing, m)
 		} else {
 			vt.pendingFlush[k] = m
+		}
+	}
+	// Cap pendingFlush when writes fail repeatedly for non-disk-full reasons so
+	// unpersisted minutes cannot grow memory without bound.
+	if len(vt.pendingFlush) > maxPendingVisitorMinutes {
+		keys := make([]int64, 0, len(vt.pendingFlush))
+		for k := range vt.pendingFlush {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys[:len(keys)-maxPendingVisitorMinutes] {
+			delete(vt.pendingFlush, k)
 		}
 	}
 }
@@ -519,16 +540,16 @@ func (vt *VisitorTracker) promotePersistedSeenLocked(minutes map[int64]*visitorM
 func (vt *VisitorTracker) persistBloomIfDirty() {
 	vt.mu.Lock()
 	dirty := vt.persistedDirty
-	var snap [16 << 10]byte
+	var snap []byte
 	if dirty {
-		copy(snap[:], vt.persistedSeen.Bytes())
+		snap = vt.persistedSeen.Bytes()
 		vt.persistedDirty = false
 	}
 	vt.mu.Unlock()
 	if !dirty {
 		return
 	}
-	if err := vt.writeBloom(snap[:]); err != nil {
+	if err := vt.writeBloom(snap); err != nil {
 		vt.mu.Lock()
 		vt.persistedDirty = true
 		vt.mu.Unlock()

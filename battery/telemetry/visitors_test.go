@@ -2,9 +2,12 @@ package telemetry_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 
+	"github.com/DonaldMurillo/gofastr/battery/cache"
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
@@ -108,8 +112,8 @@ func simulateVisitorTraffic(t *testing.T, h http.Handler) {
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/me/bob-fail", nil))
 	// Service account is excluded from human unique users.
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/me/bot-svc", nil))
-	// Anonymous browser without gf_seen cookie gets a stateless 1-bit gf_seen=1 cookie.
-	assertAnonBrowserGetsSeenCookie(t, h)
+	// Anonymous browser navigation counts as arrival + new visitor without emitting a cookie by default.
+	assertAnonBrowserArrivalNoDefaultCookie(t, h)
 	// Polls and bots must not inflate unique/active users.
 	poll := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
 	poll.Header.Set("X-Gofastr-Poll", "1")
@@ -120,7 +124,7 @@ func simulateVisitorTraffic(t *testing.T, h http.Handler) {
 	h.ServeHTTP(httptest.NewRecorder(), bot)
 }
 
-func assertAnonBrowserGetsSeenCookie(t *testing.T, h http.Handler) {
+func assertAnonBrowserArrivalNoDefaultCookie(t *testing.T, h http.Handler) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
@@ -129,12 +133,9 @@ func assertAnonBrowserGetsSeenCookie(t *testing.T, h http.Handler) {
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == "gf_seen" && c.Value == "1" {
-			return
-		}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Errorf("default cookieless telemetry emitted unexpected cookie(s): %v", rec.Result().Cookies())
 	}
-	t.Errorf("anonymous browser navigation did not receive stateless gf_seen=1 cookie; cookies=%v", rec.Result().Cookies())
 }
 
 func assertVisitorMCPResponses(t *testing.T, a appUnderTest) {
@@ -192,18 +193,144 @@ func assertNoSecretsInDir(t *testing.T, dir string, secrets ...string) {
 	}
 }
 
-func TestNoVisitorCookieSuppressesSeenCookie(t *testing.T) {
-	a := start(t, telemetry.Config{NoVisitorCookie: true})
+func findCookie(cookies []*http.Cookie, name string) *http.Cookie {
+	for _, c := range cookies {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func assertDefaultTelemetryPreservesCache(t *testing.T) {
+	t.Helper()
+	a := start(t, telemetry.Config{})
+	mem := cache.NewMemoryCache(cache.WithTTL(time.Minute))
+	t.Cleanup(mem.Close)
+	a.app.Router().Get("/cached-page", cache.CacheMiddleware(mem, time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<h1>cached</h1>"))
+	})))
+	for i, want := range []string{"MISS", "HIT", "HIT"} {
+		req := httptest.NewRequest(http.MethodGet, "/cached-page", nil)
+		req.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
+		req.Header.Set("Accept", "text/html")
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		rec := httptest.NewRecorder()
+		a.app.Router().ServeHTTP(rec, req)
+		if len(rec.Result().Cookies()) != 0 {
+			t.Fatalf("default telemetry emitted cookie on cached route: %v", rec.Result().Cookies())
+		}
+		if got := rec.Header().Get("X-Cache"); got != want {
+			t.Fatalf("request %d X-Cache = %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestVisitorCookieOptInFlagsAndDefaultPreservesCache(t *testing.T) {
+	assertDefaultTelemetryPreservesCache(t)
+
+	opt := start(t, telemetry.Config{VisitorCookie: true})
+	trusted := clientip.ParseProxies([]string{"10.0.0.1"})
+	req := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
+	req = req.WithContext(clientip.WithTrusted(req.Context(), trusted))
+	req.RemoteAddr = "10.0.0.1:44321"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
+	req.Header.Set("Accept", "text/html")
+	rec := httptest.NewRecorder()
+	opt.app.Router().ServeHTTP(rec, req)
+	seen := findCookie(rec.Result().Cookies(), "gf_seen")
+	if seen == nil || seen.Value != "1" || !seen.HttpOnly || seen.SameSite != http.SameSiteLaxMode || !seen.Secure {
+		t.Fatalf("proxied HTTPS gf_seen = %+v, want Value=1 HttpOnly SameSite=Lax Secure", seen)
+	}
+
+	plainReq := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
+	plainReq.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
+	plainReq.Header.Set("Accept", "text/html")
+	plainRec := httptest.NewRecorder()
+	opt.app.Router().ServeHTTP(plainRec, plainReq)
+	if c := findCookie(plainRec.Result().Cookies(), "gf_seen"); c == nil || c.Secure {
+		t.Fatalf("plain HTTP gf_seen = %+v, want Secure=false", c)
+	}
+
+	tlsReq := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
+	tlsReq.TLS = &tls.ConnectionState{}
+	tlsReq.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
+	tlsReq.Header.Set("Accept", "text/html")
+	tlsRec := httptest.NewRecorder()
+	opt.app.Router().ServeHTTP(tlsRec, tlsReq)
+	if c := findCookie(tlsRec.Result().Cookies(), "gf_seen"); c == nil || !c.Secure {
+		t.Fatalf("direct TLS gf_seen = %+v, want Secure=true", c)
+	}
+}
+
+func TestNoVisitorTrackingDisablesFilesAndCookie(t *testing.T) {
+	dir := t.TempDir()
+	a := start(t, telemetry.Config{Dir: dir, NoVisitorTracking: true, VisitorCookie: true})
+	if a.tel.Visitors() != nil {
+		t.Fatal("NoVisitorTracking=true still initialized VisitorTracker")
+	}
 	req := httptest.NewRequest(http.MethodGet, "/orders/42", nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
 	req.Header.Set("Accept", "text/html")
-	req.Header.Set("Sec-Fetch-Mode", "navigate")
 	rec := httptest.NewRecorder()
 	a.app.Router().ServeHTTP(rec, req)
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == "gf_seen" {
-			t.Fatalf("NoVisitorCookie=true still emitted gf_seen cookie")
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("NoVisitorTracking=true emitted cookie: %v", rec.Result().Cookies())
+	}
+	_ = a.app.Shutdown(context.Background())
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == "telemetry.key" || name == "visitors.bloom" || strings.HasPrefix(name, "visitors-") {
+			t.Fatalf("NoVisitorTracking=true created visitor file %q", name)
 		}
+	}
+}
+
+func assertCorruptTriageQuarantined(t *testing.T, name string, content []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "triage.json"), content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logBuf bytes.Buffer
+	app := framework.NewApp()
+	app.SetLogger(slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	tel := telemetry.New(telemetry.Config{Dir: dir, NoAlerts: true})
+	app.RegisterPlugin(tel)
+	if err := app.InitPlugins(); err != nil {
+		t.Fatalf("plugin Init failed on %s triage.json: %v", name, err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+	if !strings.Contains(logBuf.String(), "quarantined") {
+		t.Fatalf("expected warning log about quarantined triage.json, got %q", logBuf.String())
+	}
+	if err := tel.Triage().Set("0123456789abcdef", itel.IssueResolved, "v1", 0, time.Now()); err != nil {
+		t.Fatalf("Triage.Set after recovery failed: %v", err)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "triage.json.corrupt.") {
+			return
+		}
+	}
+	t.Fatalf("bad triage.json was not quarantined in %s", dir)
+}
+
+func TestPluginStartsWhenTriageFileIsCorruptOrEmpty(t *testing.T) {
+	for name, content := range map[string][]byte{
+		"zero-byte": nil,
+		"corrupt":   []byte(`{not-json`),
+		"null":      []byte(`null`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertCorruptTriageQuarantined(t, name, content)
+		})
 	}
 }
 
@@ -442,7 +569,7 @@ func TestVisitorSiblingChildErrorIsolatedByRootSpan(t *testing.T) {
 func TestVisitorPanicFinalizesAccountingAndNoCookieArrivalFallback(t *testing.T) {
 	// App WITHOUT battery/log so panics genuinely unwind past visitorMiddleware.
 	dir := t.TempDir()
-	tel := telemetry.New(telemetry.Config{Dir: dir, NoVisitorCookie: true, NoAlerts: true, SampleRate: 1})
+	tel := telemetry.New(telemetry.Config{Dir: dir, NoAlerts: true, SampleRate: 1})
 	app := framework.NewApp()
 	app.Use(middleware.Tracing())
 	app.RegisterPlugin(tel)
@@ -468,7 +595,7 @@ func TestVisitorPanicFinalizesAccountingAndNoCookieArrivalFallback(t *testing.T)
 		t.Fatalf("/boom status = %d, want 500 from outer recovery", boomRec.Code)
 	}
 
-	// With NoVisitorCookie: true, Sec-Fetch-Site arrival counts as a new anonymous visitor without setting a cookie.
+	// By default (VisitorCookie: false), Sec-Fetch-Site arrival counts as a new anonymous visitor without setting a cookie.
 	arrReq := httptest.NewRequest(http.MethodGet, "/arrive", nil)
 	arrReq.Header.Set("Accept", "text/html")
 	arrReq.Header.Set("User-Agent", "Mozilla/5.0 Visitor")
@@ -477,7 +604,7 @@ func TestVisitorPanicFinalizesAccountingAndNoCookieArrivalFallback(t *testing.T)
 	arrRec := httptest.NewRecorder()
 	app.Router().ServeHTTP(arrRec, arrReq)
 	if len(arrRec.Result().Cookies()) != 0 {
-		t.Fatalf("NoVisitorCookie set cookie(s): %v", arrRec.Result().Cookies())
+		t.Fatalf("default cookieless mode set cookie(s): %v", arrRec.Result().Cookies())
 	}
 
 	vis, _, err := tel.Reader().Visitors(time.Now().Add(-time.Hour), time.Now().Add(time.Minute), time.Minute, tel.Visitors())

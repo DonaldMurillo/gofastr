@@ -213,3 +213,135 @@ func TestEnvelopeNoCacheRouteAlwaysRefetches(t *testing.T) {
 		t.Fatalf("envelope noCache navigation: %v", err)
 	}
 }
+
+func TestPreloadSkipsNoCacheRoute(t *testing.T) {
+	js, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	preloadMod, ok := Module("preload")
+	if !ok {
+		t.Fatal("missing preload module")
+	}
+	var livePrefetches, cachedPrefetches atomic.Int32
+	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/live","preload":"hover","noCache":true},{"path":"/cached","preload":"hover"}]</script>`
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(js))
+	})
+	mux.HandleFunc("/__gofastr/runtime/preload.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(preloadMod))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>home</title>%s</head><body><main role="main" tabindex="-1"><a id="a-live" href="/live">live</a><a id="a-cached" href="/cached">cached</a></main><script src="/__gofastr/runtime.js"></script></body></html>`, routesJSON)
+	})
+	mux.HandleFunc("/live", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Gofastr-Prefetch") == "1" {
+			livePrefetches.Add(1)
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Gofastr-Partial", "true")
+		_, _ = w.Write([]byte(`<h1 id="v">live</h1>`))
+	})
+	mux.HandleFunc("/cached", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Gofastr-Prefetch") == "1" {
+			cachedPrefetches.Add(1)
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Gofastr-Partial", "true")
+		_, _ = w.Write([]byte(`<h1 id="v">cached</h1>`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.preload`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('a-live').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('a-cached').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));`),
+		chromedp.Poll[chromedp.Void](`window.__gofastr._hasPreload ? window.__gofastr._hasPreload('/cached') : true`, chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+	); err != nil {
+		t.Fatalf("preload noCache test: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for cachedPrefetches.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if cachedPrefetches.Load() == 0 {
+		t.Fatal("control route /cached was not prefetched on hover")
+	}
+	if n := livePrefetches.Load(); n != 0 {
+		t.Fatalf("noCache route /live was prefetched %d times, want 0", n)
+	}
+}
+
+func TestLayoutOwnedPollEvictsActiveRoute(t *testing.T) {
+	js, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pollMod, ok := Module("poll")
+	if !ok {
+		t.Fatal("missing poll module")
+	}
+	var hitsB, pollHits atomic.Int32
+	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/a","layouts":["l:shell"]},{"path":"/b","layouts":["l:shell"]},{"path":"/c","layouts":["l:shell"]}]</script>`
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(js))
+	})
+	mux.HandleFunc("/__gofastr/runtime/poll.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(pollMod))
+	})
+	mux.HandleFunc("/poll", func(w http.ResponseWriter, r *http.Request) {
+		n := pollHits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<span id="pv">tick-%d</span>`, n)
+	})
+	mux.HandleFunc("/a", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>a</title>%s</head><body><div data-cui-layout-key="l:shell"><aside data-cui-poll="5s" data-cui-poll-src="/poll"><span id="pv">init</span></aside><main role="main" tabindex="-1" data-cui-layout-slot="l:shell"><h1 id="v">a-1</h1><a id="tob" href="/b">b</a></main></div><script src="/__gofastr/runtime.js"></script></body></html>`, routesJSON)
+	})
+	mux.HandleFunc("/b", func(w http.ResponseWriter, r *http.Request) {
+		n := hitsB.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Gofastr-Partial", "true")
+		w.Header().Set("X-Gofastr-Swap", "l:shell")
+		_, _ = fmt.Fprintf(w, `<h1 id="v">b-%d</h1><a id="toc" href="/c">c</a>`, n)
+	})
+	mux.HandleFunc("/c", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Gofastr-Partial", "true")
+		w.Header().Set("X-Gofastr-Swap", "l:shell")
+		_, _ = w.Write([]byte(`<h1 id="v">c-1</h1><a id="tob" href="/b">b</a>`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		waitText("#v", "a-1"),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-poll]')?.__fuiPollWired`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+		// Navigate into /b while the layout-owned poll region survives from /a.
+		chromedp.Click(chromedp.ID("tob")),
+		waitText("#v", "b-1"),
+		// Wait for the layout-owned poll to swap while /b is the live route.
+		waitText("#pv", "tick-1"),
+		// Leave /b and come back; /b must have been evicted and re-fetched as b-2.
+		chromedp.Click(chromedp.ID("toc")),
+		waitText("#v", "c-1"),
+		chromedp.Click(chromedp.ID("tob")),
+		waitText("#v", "b-2"),
+	); err != nil {
+		t.Fatalf("layout-owned poll cache eviction: %v", err)
+	}
+}

@@ -49,7 +49,7 @@ type HeatmapConfig struct {
 const (
 	heatTop    = 16.0
 	heatGap    = 2.0
-	heatCellH  = 20.0
+	heatCellH  = 28.0
 	heatLegend = 24.0
 	heatCharW  = 8.0
 	heatRowMax = 17

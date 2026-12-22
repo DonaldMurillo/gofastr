@@ -259,4 +259,6 @@ var (
 	TelemetryReturningUsers     = i18n.Define("ui.telemetry.returningUsers", "Returning")
 	TelemetryArrivals           = i18n.Define("ui.telemetry.arrivals", "Arrivals")
 	TelemetryNewShare           = i18n.Define("ui.telemetry.newShare", "New vs returning")
+	TelemetryIssueNotInView     = i18n.Define("ui.telemetry.issueNotInView", "This issue is no longer in the current filter.")
+	TelemetryTimeFilter         = i18n.Define("ui.telemetry.timeFilter", "Time: {{from}} – {{to}}")
 )

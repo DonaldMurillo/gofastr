@@ -495,15 +495,31 @@ func writeLineLegend(sb *strings.Builder, series []LineSeries, slots []lineLegen
 		x := slots[i].x
 		legY := top + float64(slots[i].line)*22
 		tone := seriesTone(s.Color, i)
-		sb.WriteString(`<circle cx="`)
-		sb.WriteString(ftoa(x + 4))
-		sb.WriteString(`" cy="`)
-		sb.WriteString(ftoa(legY))
-		sb.WriteString(`" r="4" class="`)
-		sb.WriteString(tone.class("fui-line-chart__legend-swatch"))
-		sb.WriteString(`" data-cui-internal=""`)
-		tone.writePaint(sb, "fill")
-		sb.WriteString(`/>`)
+		if s.Dashed {
+			sb.WriteString(`<line x1="`)
+			sb.WriteString(ftoa(x))
+			sb.WriteString(`" y1="`)
+			sb.WriteString(ftoa(legY))
+			sb.WriteString(`" x2="`)
+			sb.WriteString(ftoa(x + 8))
+			sb.WriteString(`" y2="`)
+			sb.WriteString(ftoa(legY))
+			sb.WriteString(`" class="`)
+			sb.WriteString(tone.class("fui-line-chart__line"))
+			sb.WriteString(` fui-line-chart__line--dashed" data-cui-internal=""`)
+			tone.writePaint(sb, "stroke")
+			sb.WriteString(`/>`)
+		} else {
+			sb.WriteString(`<circle cx="`)
+			sb.WriteString(ftoa(x + 4))
+			sb.WriteString(`" cy="`)
+			sb.WriteString(ftoa(legY))
+			sb.WriteString(`" r="4" class="`)
+			sb.WriteString(tone.class("fui-line-chart__legend-swatch"))
+			sb.WriteString(`" data-cui-internal=""`)
+			tone.writePaint(sb, "fill")
+			sb.WriteString(`/>`)
+		}
 		writeChartText(sb, x+12, legY+4, "start", "fui-line-chart__legend", s.Name)
 	}
 }

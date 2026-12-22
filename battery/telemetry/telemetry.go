@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -59,12 +60,14 @@ type Config struct {
 	// Release names the running build (for deploy markers and regression
 	// tracking); empty reads vcs.revision from Go build info.
 	Release string
-	// NoVisitorTracking disables non-reversible unique/new user counting.
+	// NoVisitorTracking disables unique/new/affected visitor counting.
 	NoVisitorTracking bool
-	// NoVisitorCookie disables the stateless 1-bit gf_seen=1 new-visitor
-	// boolean cookie (unique/new counting falls back to Sec-Fetch-Site arrivals
-	// and non-reversible account hashes).
-	NoVisitorCookie bool
+	// VisitorCookie enables the opt-in stateless 1-bit gf_seen=1 boolean cookie
+	// for returning-browser detection. Off by default so public responses stay
+	// cookieless (preserving battery/cache HITs and avoiding cookie-consent
+	// requirements); when false, new anonymous browsers fall back to
+	// Sec-Fetch-Site document arrivals and RAM-only daily hashes.
+	VisitorCookie bool
 	// ExternalTracerProvider leaves the global OpenTelemetry TracerProvider
 	// alone.
 	ExternalTracerProvider bool
@@ -158,7 +161,7 @@ func (p *Plugin) Init(app *framework.App) error {
 	if err != nil {
 		return err
 	}
-	comp, err := p.openComponents(cfg)
+	comp, err := p.openComponents(cfg, app.Logger())
 	if err != nil {
 		return err
 	}
@@ -206,7 +209,7 @@ func (p *Plugin) resolveInitConfig(app *framework.App) (itel.Config, error) {
 	}.Resolve()
 }
 
-func (p *Plugin) openComponents(cfg itel.Config) (*initComponents, error) {
+func (p *Plugin) openComponents(cfg itel.Config, logger *slog.Logger) (*initComponents, error) {
 	w, err := itel.NewWriter(cfg)
 	if err != nil {
 		return nil, err
@@ -245,14 +248,18 @@ func (p *Plugin) openComponents(cfg itel.Config) (*initComponents, error) {
 		}
 		c.WatchIssues(vt.ObserveTraceIssue)
 	}
-	triage, err := itel.OpenTriage(cfg.Dir)
-	if err != nil {
+	triage, backup, triageErr := itel.OpenTriageRecover(cfg.Dir)
+	if triage == nil {
 		if vt != nil {
 			_ = vt.Close()
 		}
 		_ = w.Close()
 		_ = store.Close()
-		return nil, err
+		return nil, triageErr
+	}
+	if triageErr != nil && logger != nil {
+		logger.Warn("telemetry: invalid triage.json quarantined; starting with empty triage state",
+			"err", triageErr, "quarantined", backup)
 	}
 	return &initComponents{
 		writer: w, collector: c, store: store,

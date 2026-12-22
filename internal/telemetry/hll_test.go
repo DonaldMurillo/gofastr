@@ -620,3 +620,81 @@ func TestCollectorPreservesFailedStepCountPastOverflowLimit(t *testing.T) {
 		t.Fatalf("kept=%d FailedSteps=%d, want 1 trace with %d failed steps", len(kept), kept[0].FailedSteps, totalFailed)
 	}
 }
+
+func TestSeenBloomScalesPast100kAccounts(t *testing.T) {
+	var b SeenBloom
+	key := []byte("01234567890123456789012345678901")
+	for i := range 100_000 {
+		h1, h2 := hmacPair(key, "acct", fmt.Sprintf("acct-%d", i))
+		b.TestAndAdd(h1, h2)
+	}
+	newCount := 0
+	for i := 100_000; i < 200_000; i++ {
+		h1, h2 := hmacPair(key, "acct", fmt.Sprintf("acct-%d", i))
+		if b.TestAndAdd(h1, h2) {
+			newCount++
+		}
+	}
+	// Two-generation sliding Bloom must not saturate: >90% of new accounts in
+	// 100,001..200,000 must still register as new.
+	if newCount < 90_000 {
+		t.Fatalf("new accounts in 100k..200k = %d, want >= 90000 (sliding Bloom saturated)", newCount)
+	}
+}
+
+func TestTriageCapsOnEntriesAndLoadSize(t *testing.T) {
+	// 1. Entry cap on OpenTriage (> maxTriageEntries rejected).
+	dir1 := t.TempDir()
+	var sb strings.Builder
+	sb.WriteByte('{')
+	for i := range maxTriageEntries + 1 {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb, `"%016x":{"status":"resolved","updated_at":"2026-06-20T00:00:00Z"}`, i+1)
+	}
+	sb.WriteByte('}')
+	if err := os.WriteFile(filepath.Join(dir1, triageFile), []byte(sb.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenTriage(dir1); err == nil {
+		t.Fatal("OpenTriage accepted > maxTriageEntries entries")
+	}
+
+	// 2. Load size cap on OpenTriage (> maxTriageBytes rejected, OpenTriageRecover quarantines).
+	dir2 := t.TempDir()
+	oversized := `{"0123456789abcdef":{"status":"resolved","resolved_release":"` + strings.Repeat("a", maxTriageBytes) + `","updated_at":"2026-06-20T00:00:00Z"}}`
+	if err := os.WriteFile(filepath.Join(dir2, triageFile), []byte(oversized), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenTriage(dir2); err == nil {
+		t.Fatal("OpenTriage accepted file exceeding maxTriageBytes")
+	}
+	rec, backup, err := OpenTriageRecover(dir2)
+	if err == nil || rec == nil || backup == "" {
+		t.Fatalf("OpenTriageRecover = (%v, %q, %v), want non-nil store, backup name, and load error", rec, backup, err)
+	}
+	_ = rec.Close()
+}
+
+func TestVisitorPendingFlushCappedOnRepeatedWriteErrors(t *testing.T) {
+	dir := t.TempDir()
+	vt, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt.Close()
+	t0 := time.Date(2026, 6, 20, 0, 0, 10, 0, time.UTC)
+	boom := errors.New("io error")
+	for i := range maxPendingVisitorMinutes + 30 {
+		at := t0.Add(time.Duration(i) * time.Minute)
+		vt.Observe(VisitorEvent{At: at, Kind: VisitorAccount, Hash1: uint64(i+1)<<54 | 1, Hash2: uint64(i + 1)})
+		_ = vt.Flush(at.Add(time.Minute), false, func([]byte) error { return boom })
+	}
+	vt.mu.Lock()
+	got := len(vt.pendingFlush)
+	vt.mu.Unlock()
+	if got > maxPendingVisitorMinutes {
+		t.Fatalf("pendingFlush grew to %d minutes, want <= %d", got, maxPendingVisitorMinutes)
+	}
+}

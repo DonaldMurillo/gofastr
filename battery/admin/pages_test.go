@@ -235,8 +235,14 @@ func TestPageActionRefusesUnauthorizedCaller(t *testing.T) {
 	x := setup(t, nil, Config{Pages: []Page{p}}, nil)
 	actionPath := PageActionPath("/admin", "/triage")
 
-	if rr := serve(x.as(theAdmin), newPost(actionPath, nil)); rr.Code != http.StatusForbidden {
-		t.Fatalf("SECURITY: refused caller reached Page.Action: %d", rr.Code)
+	for name, h := range map[string]http.Handler{
+		"signed out":        x.h,
+		"non-admin reader":  x.as(aReader),
+		"refused by Access": x.as(theAdmin),
+	} {
+		if rr := serve(h, newPost(actionPath, nil)); rr.Code == http.StatusNoContent || rr.Code == http.StatusOK {
+			t.Fatalf("SECURITY: %s reached Page.Action: %d", name, rr.Code)
+		}
 	}
 	if ran != 0 {
 		t.Fatal("SECURITY: Page.Action ran for a refused caller")
@@ -244,6 +250,29 @@ func TestPageActionRefusesUnauthorizedCaller(t *testing.T) {
 	boss := roleUser{id: "boss-1", roles: []string{"admin"}}
 	if rr := serve(x.as(boss), newPost(actionPath, nil)); rr.Code != http.StatusNoContent || ran != 1 {
 		t.Fatalf("admitted caller Page.Action = %d (ran=%d)", rr.Code, ran)
+	}
+}
+
+func TestPageActionDropsAdminElevation(t *testing.T) {
+	var eui *entityui.UI
+	var sawCount string
+	p := page("/triage-el", "Triage", says("ok"))
+	p.Action = func(w http.ResponseWriter, r *http.Request) {
+		sawCount = eui.StatValue(r.Context(), "posts", "count", "", "", "")
+		w.WriteHeader(http.StatusNoContent)
+	}
+	x := setup(t, map[string]entity.EntityConfig{"posts": lockedPosts()},
+		Config{Entities: []string{"posts"}, Pages: []Page{p}},
+		func(_ *env, c *Config) { eui = c.UI })
+	x.insert("posts", map[string]any{"id": "p1", "title": "Locked one", "status": "draft"})
+	h := withPolicy(x.as(theAdmin))
+	req := newPost(PageActionPath("/admin", "/triage-el"), nil)
+	rr := serve(h, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("Page.Action = %d, want 204", rr.Code)
+	}
+	if sawCount == "1" {
+		t.Fatalf("SECURITY: Page.Action read locked entity through admin elevation (count=%q)", sawCount)
 	}
 }
 
