@@ -15,12 +15,27 @@ ACTION="${3:?missing event action}"
 READY="ready-to-merge"
 BLOCKING="agent-working changes-needed needs-owner"
 
-labels() { gh api "repos/$REPO/issues/$PR/labels?per_page=100" --jq '.[].name'; }
+# retry runs a command up to three times and prints the output of the try
+# that worked: gh prints the body of a failed response too.
+retry() {
+  local out
+  for _ in 1 2 3; do
+    if out=$("$@"); then printf '%s\n' "$out"; return 0; fi
+    sleep "${RETRY_DELAY:-2}"
+  done
+  echo "failed three times: $*" >&2
+  return 1
+}
+
+labels() { retry gh api "repos/$REPO/issues/$PR/labels?per_page=100" --jq '.[].name'; }
+head_commit() { retry gh api "repos/$REPO/pulls/$PR" --jq .head.sha; }
+
+# post sets the status on every commit in TARGETS.
 TARGETS="$SHA"
 post() {
   local sha
   for sha in $TARGETS; do
-    gh api -X POST "repos/$REPO/statuses/$sha" -f context="merge labels" \
+    retry gh api -X POST "repos/$REPO/statuses/$sha" -f context="merge labels" \
       -f state="$1" -f description="$2" >/dev/null
   done
   echo "$1: $2"
@@ -57,13 +72,13 @@ if [ "$ACTION" = synchronize ] || [ "$ACTION" = reopened ]; then
   # A late run for an older push takes the label off a newer commit, so the
   # current head comes first. It turns pending before the label comes off: a
   # failure in between must not leave a success behind.
-  head=$(for _ in 1 2 3; do
-    if gh api "repos/$REPO/pulls/$PR" --jq .head.sha; then break; fi
-    sleep "${RETRY_DELAY:-2}"
-  done)
-  if [ "${head:?could not read the head commit}" != "$SHA" ]; then TARGETS="$head $SHA"; fi
+  head=$(head_commit)
+  if [ "$head" != "$SHA" ]; then TARGETS="$head $SHA"; fi
   post pending "Taking $READY off after a push or a reopen"
   drop_ready
+  # A push during the removal has a newer head, which lost the label too.
+  newer=$(head_commit)
+  if [ "$newer" != "$head" ]; then TARGETS="$newer $TARGETS"; fi
 fi
 
 # Runs for one pull request can overlap, so read the labels again after each

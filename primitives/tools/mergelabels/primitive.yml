@@ -21,6 +21,7 @@ invariants:
     rule: Pushing to or reopening a pull request removes ready-to-merge; the current head and the pushed commit turn pending before the label comes off, so a failed step never leaves a success on a commit that lost its label.
     enforced_by:
       - test: internal/mergelabels.TestALatePushRunCoversTheNewerCommit
+      - test: internal/mergelabels.TestAPushDuringTheRemovalIsCovered
       - test: internal/mergelabels.TestAFailedStepNeverLeavesASuccess
       - test: internal/mergelabels.TestAPushTakesReadyOff
     applies:
