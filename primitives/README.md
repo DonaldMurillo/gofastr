@@ -52,8 +52,11 @@ index. On Windows, if the process lacks symlink privileges, staged links
 use the raw target text just as in a `core.symlinks=false` checkout.
 Other check modes and `lint` / `gen --check` read the working tree.
 The default base for `check`, `judge`, `prove` and `stop` is `origin/main`
-when available, otherwise `HEAD`. Before the first commit they include
-indexed files and untracked files that Git has not ignored.
+when available, otherwise `HEAD`. They compare the working tree with the
+commit your branch shares with that base, so what only `main` gained since
+you branched is not listed as yours, also while you are merging it in.
+Before the first commit they include indexed files and untracked files that
+Git has not ignored.
 
 `lint` accepts only the optional `--strict` flag. `install-hooks`, `hook` and
 `stop` accept no arguments or flags. Unsupported arguments exit 2 with

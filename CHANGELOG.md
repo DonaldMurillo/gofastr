@@ -198,6 +198,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr primitives stop`, `check` and `judge` list only what your
+  branch changed.** They compared with the tip of `origin/main`, so files
+  changed on `main` after you branched were listed as yours. `stop` also no
+  longer leaves a compiled program in a module with one main package.
+
 - **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
   - Hooks no longer receive the `_csrf` form field.
   - An in-process write or a hook may set a Timestamp to a `time.Time`.
