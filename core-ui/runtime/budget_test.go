@@ -2227,7 +2227,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// unanswered, and an accepted data-cui-confirm sends the new
 		// choice (2026-12-22, TestRefusedCheckableRPCGoesBack). Core only
 		// keeps the fallback for a missing rpc.js, and got smaller.
-		"rpc": 4532,
+		// 4541 (4539 measured, +9, plus 2 clearance) after a radio
+		// replaced while this module loaded is not sent
+		// (TestReplacedRadioRPCIsNotSent).
+		"rpc": 4541,
 	}
 	const coreOverride = 0
 

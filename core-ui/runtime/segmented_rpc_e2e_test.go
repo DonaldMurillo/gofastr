@@ -272,6 +272,51 @@ func TestRefusedCheckableRPCGoesBack(t *testing.T) {
 	}
 }
 
+// TestReplacedRadioRPCIsNotSent: two radios clicked while rpc.js loads
+// are dispatched after the second click. The first one's request would
+// carry the second's choice, and its refusal would put the group back
+// under the choice the server took.
+func TestReplacedRadioRPCIsNotSent(t *testing.T) {
+	const radios = `<form><input type="radio" id="a" name="p" value="a" checked data-cui-rpc="/plan/set"><input type="radio" id="b" name="p" value="b" data-cui-rpc="/plan/set"><input type="radio" id="c" name="p" value="c" data-cui-rpc="/plan/set"></form>`
+	answer, bodies := answering([]int{http.StatusNoContent})
+	srv := rpcControlServer(t, fmt.Sprintf(rpcControlPage, radios), "", answer)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var got string
+	chromedptest.MustDo(t, ctx,
+		chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('b').click(); document.getElementById('c').click()`, chromedp.EvalAsValue),
+		chromedp.Sleep(1200*time.Millisecond),
+		chromedptest.EvalInto(`document.querySelector(':checked').id + ' kept=' + document.querySelector('[checked]')?.id`, &got),
+	)
+	if got != "c kept=c" {
+		t.Errorf("after two quick choices the group shows %s, want c kept=c", got)
+	}
+	if n := len(bodies); n != 1 {
+		t.Fatalf("two quick choices sent %d requests, want the last one only", n)
+	}
+	if body := <-bodies; body != `{"p":"c"}` {
+		t.Errorf("sent %s, want c", body)
+	}
+}
+
+// A tab opened before a deploy holds a boot.js without _rpcClick and can
+// load this build's widgets.js. Its RPC buttons still send.
+func TestWidgetRPCClickUnderAnOlderBoot(t *testing.T) {
+	answer, bodies := answering([]int{http.StatusNoContent})
+	srv := rpcControlServer(t, fmt.Sprintf(rpcControlPage, "")+`<script>delete window.__gofastr._rpcClick</script>`, `<button type="button" id="go" data-cui-rpc="/plan/set">Go</button>`, answer)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	chromedptest.MustDo(t, ctx,
+		chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg')`, chromedp.EvalAsValue),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="dlg"]')?.__fuiW`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Sleep(700*time.Millisecond),
+	)
+	if n := len(bodies); n != 1 {
+		t.Errorf("the button sent %d requests, want 1", n)
+	}
+}
+
 // answering answers each request with the next status, dropping the
 // connection for a 0, and sends the request's body on bodies.
 func answering(answers []int) (h http.HandlerFunc, bodies chan string) {

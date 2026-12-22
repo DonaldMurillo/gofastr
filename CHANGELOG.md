@@ -190,7 +190,8 @@ few lines, and link the PR or the docs page for the rest.
   `SegmentedControl` with `RPCPath` sent the new value and still showed
   the old one. The control goes back when the server refuses the choice,
   and one behind `data-cui-confirm` sends the new value once the question
-  is accepted.
+  is accepted. Of two radios clicked while `rpc.js` loads, only the last
+  is sent.
 - A checkbox or radio in a `headless.Disclosure` summary can be changed. A
   click on it used to fold or unfold the section and undo the choice.
 - `ui.CopyButton` keeps one width before and after a copy. The error under

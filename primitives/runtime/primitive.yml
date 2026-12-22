@@ -59,9 +59,11 @@ invariants:
     rule: Runtime and behaviour modules store per-instance state in a WeakMap keyed by the root element (never module-globals) with a sibling active-instance Set whose observers and intervals are disconnected and cleared on gofastr:navigate.
     judge: Does this change store per-instance widget or behaviour state in module-level globals or fail to disconnect observers and clear timers on gofastr:navigate?
   - id: rpc-control-keeps-its-choice
-    rule: A click on a data-cui-rpc checkbox or radio is not cancelled, since cancelling it puts the control back; the document bridge and a mounted widget root dispatch the click through the one _rpcClick in core-ui/runtime/frag/boot.js. An accepted choice is kept in the group's defaultChecked, and a refused, redirected or unanswered request, or a missing rpc module, puts the group back to it unless the reader chose again. A control behind data-cui-confirm is still cancelled, so a declined question leaves it as it was, and an accepted one sets the choice before it is sent.
+    rule: A click on a data-cui-rpc checkbox or radio is not cancelled, since cancelling it puts the control back; the document bridge and a mounted widget root dispatch the click through the one _rpcClick in core-ui/runtime/frag/boot.js; widgets.js brings its own only for a tab whose older boot.js has none, and there the click is cancelled as before. An accepted choice is kept in the group's defaultChecked, and a refused, redirected or unanswered request, or a missing rpc module, puts the group back to it unless the reader chose again. A control behind data-cui-confirm is still cancelled, so a declined question leaves it as it was, and an accepted one sets the choice before it is sent. A radio another one replaced while rpc.js loaded is not sent.
     enforced_by:
       - test: core-ui/runtime.TestCheckableRPCKeepsTheChoice
+      - test: core-ui/runtime.TestReplacedRadioRPCIsNotSent
+      - test: core-ui/runtime.TestWidgetRPCClickUnderAnOlderBoot
       - test: core-ui/runtime.TestRefusedCheckableRPCGoesBack
       - test: core-ui/runtime.TestConfirmedCheckboxRPCDeclinedStaysPut
       - test: core-ui/runtime.TestConfirmedCheckboxRPCAcceptedSendsTheChoice
