@@ -10,13 +10,17 @@ async function gofastrBoot({host, app, sqliteModule, store, env, address, overri
   const fs = gofastrDisk(store, {onFail: (err) => stop(err)});
   const partial = {1: "", 2: ""};
   const decoder = new TextDecoder();
+  // slog starts a record with its level in these ways: the JSON handler, the
+  // text handler, and the default one with log's standard flags. Any other
+  // line on stderr, such as a panic, is an error.
+  const level = /^(?:\{(?:"time":"[^"]*",)?"level":"(?=[\w+-]+",)|(?:time=\S+ )?level=(?=[\w+-]+ \w+=)|\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d (?=[\w+-]+ ))(DEBUG|INFO|WARN)\b/;
   const print = (fd, bytes) => {
     const lines = (partial[fd] + decoder.decode(bytes)).split("\n");
     partial[fd] = lines.pop();
     for (const line of lines) {
       recent.push(line);
       if (recent.length > 60) recent.shift();
-      (fd === 2 ? console.error : console.log)(line);
+      console[fd === 2 ? level.exec(line)?.[1].toLowerCase() || "error" : "log"](line);
     }
   };
   const {write, writeSync} = fs;

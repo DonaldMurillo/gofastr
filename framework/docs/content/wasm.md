@@ -1,5 +1,7 @@
 # WebAssembly builds: browser and Cloudflare
 
+> **Experimental, not supported yet:** both targets are an experiment. Any release can change or break them, so do not depend on one for a live app. The build prints this too.
+
 `gofastr build --target` compiles your app to WebAssembly with the standard Go toolchain and writes the files that run it in one of two places:
 
 - **`--target=browser`** writes static files. The whole app, its HTTP server and SQLite included, runs in the visitor's browser. After the first visit no server is involved, and the app works offline.
@@ -7,7 +9,7 @@
 
 The app's code stays the same. Pages, forms, islands, sign-in, entities, migrations, file uploads and live updates go through the same `net/http` server as in a native build.
 
-Both targets are experimental. The Cloudflare build has been run in `workerd`, the runtime Cloudflare publishes, on a local machine. It has not been tested on a Cloudflare account.
+The Cloudflare build has been tried with one app, `examples/teamwork`, in `workerd`, the runtime Cloudflare publishes, and on 2026-12-22 on a Cloudflare account on the Free plan.
 
 ## Options
 
@@ -140,9 +142,12 @@ cd dist/cloudflare
 npx wrangler deploy
 ```
 
+- **First deploy:** a new account needs a `workers.dev` address. `wrangler` asks for one, but when a coding agent runs it, it tries to register the name in `package.json`, or else the folder's, without asking (seen with 4.176.0 on 2026-12-22). The address is part of every Worker's URL in the account, so register your own in the dashboard first.
 - **`wrangler.jsonc`** is written once and is then yours to edit: name, routes, variables. Later builds replace the other files and keep it. Commit it.
 - **Environment:** the app's environment is the Worker's variables and secrets. Set a secret with `npx wrangler secret put STRIPE_KEY`. `GOFASTR_SECRET` is generated and stored on the first start when you do not set it.
 - **Data:** the database and the app's files are stored in the Durable Object and survive restarts and deploys.
+- **Deploys:** an app in use can keep running the old version for up to 5 minutes, Cloudflare's default. To switch at once, use `npx wrangler deploy --durable-objects-code-update-mode immediate` ([code updates](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)).
+- **Logs:** how a line on stderr starts decides its level. A line that starts the way `slog`'s JSON or text handler writes a record, or its default handler with `log`'s standard flags, gets the level it names. Any other line is logged as an error, such as a panic, the later lines of a message with line breaks, or a record whose time or first fields `ReplaceAttr` writes in another form.
 - **One object runs the app.** Every request goes to one place in Cloudflare's network, and one process answers it. It does not run a copy near each visitor.
 - **Size:** Cloudflare accepts a Worker of up to 64 MiB before compression and gives it 128 MB of memory ([limits](https://developers.cloudflare.com/workers/platform/limits/)). The build stops when the app is larger. `examples/teamwork` is 58 MiB.
 - **Sleep:** Cloudflare drops an idle object from memory and the next request starts the app again. [Cron](cron.md) jobs and [queue](queue.md) workers stop while it sleeps. To keep a schedule, add a cron trigger to `wrangler.jsonc`; each run wakes the app:

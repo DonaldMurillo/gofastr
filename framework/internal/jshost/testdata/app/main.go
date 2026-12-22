@@ -2,10 +2,12 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -133,6 +135,31 @@ func main() {
 		}()
 	})
 	mux.HandleFunc("/later", func(http.ResponseWriter, *http.Request) { time.AfterFunc(time.Hour, func() {}) })
+	mux.HandleFunc("/log", func(http.ResponseWriter, *http.Request) {
+		all := &slog.HandlerOptions{Level: slog.LevelDebug}
+		untimed := &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		}}
+		slog.SetLogLoggerLevel(slog.LevelDebug)
+		for name, logger := range map[string]*slog.Logger{
+			"json": slog.New(slog.NewJSONHandler(os.Stderr, all)), "text": slog.New(slog.NewTextHandler(os.Stderr, all)), "default": slog.Default(),
+			"untimed JSON": slog.New(slog.NewJSONHandler(os.Stderr, untimed)), "untimed text": slog.New(slog.NewTextHandler(os.Stderr, untimed)),
+		} {
+			for _, level := range []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelInfo + 2, slog.LevelWarn, slog.LevelError} {
+				logger.Log(context.Background(), level, "said by "+name, "about", "level=ERROR")
+			}
+		}
+		for _, line := range []string{
+			"no level=INFO at the start", "level=WARN: no record", "level=WARN no record", "2026/12/22 18:53:35 INFO: no record", "2026/12/22 18:53:35 INFORMATION",
+			`2026/12/22 18:53:35 WARN",broken`, `{"level":"INFO"`, `{"time":"x","level":"WARN failure`,
+		} {
+			fmt.Fprintln(os.Stderr, line)
+		}
+		fmt.Println("level=ERROR on stdout")
+	})
 	mux.HandleFunc("/exit", func(http.ResponseWriter, *http.Request) {
 		fmt.Fprintln(os.Stderr, "the last words")
 		os.Exit(3)
