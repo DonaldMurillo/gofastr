@@ -471,11 +471,11 @@ func TestRefusalAnswerIsBounded(t *testing.T) {
 		r := visitorPost(tc.host, url.Values{"choice": {"reject"}}, tc.cookies...)
 		rec := serve(app.Router(), r)
 		sent, size := rec.Header().Values("Set-Cookie"), 0
-		for _, v := range sent {
+		for _, v := range sent[1:] {
 			size += len("Set-Cookie: \r\n") + len(v)
 		}
-		if n := len(sent) - 1; n < tc.min || n > tc.max || size > maxDeleteBytes+200 {
-			t.Errorf("%s: %d deletions in %d bytes, want %d to %d in about %d", name, n, size, tc.min, tc.max, maxDeleteBytes)
+		if n := len(sent) - 1; n < tc.min || n > tc.max || size > maxDeleteBytes {
+			t.Errorf("%s: %d deletions in %d bytes, want %d to %d in at most %d", name, n, size, tc.min, tc.max, maxDeleteBytes)
 		}
 		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(sent[0], cookieNameFor(r)+"=") {
 			t.Errorf("%s: answer %d, first cookie %.60q, want the choice", name, rec.Code, sent[0])
