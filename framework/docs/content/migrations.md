@@ -250,6 +250,8 @@ For multi-line SQL, embed a directory with `app.RoutinesFS(routinesFS, "db/routi
 - `<name>.pg.sql` / `<name>.pg.down.sql` — Postgres only (`DialectPostgres`)
 - `<name>.sqlite.sql` / `<name>.sqlite.down.sql` — SQLite only (`DialectSQLite`)
 
+When one generated migration changes a routine and also drops, renames or retypes a table or column that its old body names, the file drops the routine's triggers before it changes the tables, and its `Down` restores the old body after the tables have changed back. The generator takes those triggers from the `DROP TRIGGER` statements in the routine's `Down`, so give every routine that creates a trigger one.
+
 `migrate.DialectLabel(d)` renders a routine's dialect the way the `app_routines` tool and the migrate logs show it: the dialect name, or `all` for a routine with no dialect.
 
 ### Views (`app.View`)

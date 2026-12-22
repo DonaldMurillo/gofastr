@@ -159,6 +159,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A generated migration can change a trigger or function together with a
+  column it reads.** Rolling back a rename failed, because the old body came
+  back before the column had its old name, and dropping a column failed while
+  the old trigger still read it.
 - **`CacheMiddleware` sends `Age` on a cache hit.** Without it, a browser
   counted `max-age` from the hit and could keep a page almost twice as long
   as the handler allowed.

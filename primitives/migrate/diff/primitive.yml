@@ -179,6 +179,10 @@ invariants:
       - test: framework/migrate.TestSweepDiffRepeatedRoutineKeepsLastBody
       - test: framework/migrate.TestSweepDiffSkipsOtherDialectRoutines
       - test: framework/migrate.TestRoutineRemovalWithoutDownRefused
+  - id: changed-routine-waits-for-its-columns
+    rule: When a changed routine's recorded body names a table or column the plan drops, renames or retypes, the generated Up runs the DROP TRIGGER statements of its recorded Down before any table change, and the Down runs those of its new Down first and restores the recorded body only once every table change is undone; any other changed routine swaps bodies after the table changes on the way up and before them on the way down.
+    enforced_by:
+      - test: framework/migrate.TestChangedRoutineFollowsItsColumns
   - id: generated-file-holds-no-directive
     rule: A generated file whose Up, Down or name holds a line the runner reads as a -- +migrate directive, near misses included, is refused, never written.
     enforced_by:
