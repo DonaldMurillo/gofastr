@@ -1,0 +1,25 @@
+primitive: tools.mergelabels
+summary: The "merge labels" commit status, posted by scripts/merge-labels.sh, which stays pending until a pull request is marked ready-to-merge with no blocking label, tested in internal/mergelabels.
+code:
+  - internal/mergelabels/
+invariants:
+  - id: ready-and-unblocked-only
+    rule: The status is success only while the pull request has ready-to-merge and none of agent-working, changes-needed and needs-owner; labels that cannot be read never post success.
+    enforced_by:
+      - test: internal/mergelabels.TestOnlyReadyWithoutABlockerPasses
+      - test: internal/mergelabels.TestReadyLostWhilePostingEndsPending
+      - test: internal/mergelabels.TestUnreadableLabelsNeverPass
+    applies:
+      - scripts/merge-labels.sh
+  - id: a-push-needs-ready-again
+    rule: Pushing to or reopening a pull request removes ready-to-merge.
+    enforced_by:
+      - test: internal/mergelabels.TestAPushTakesReadyOff
+    applies:
+      - scripts/merge-labels.sh
+  - id: never-runs-pull-request-code
+    rule: The workflow holds a write token on every pull request, so it checks out the default branch only.
+    enforced_by:
+      - test: internal/mergelabels.TestWorkflowNeverRunsPullRequestCode
+    applies:
+      - .github/workflows/merge-labels.yml
