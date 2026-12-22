@@ -627,7 +627,7 @@ func TestE2E_DropFollowsAFormReset(t *testing.T) {
 		t.Fatal("the modules never loaded")
 	}
 	pick := func(id string, size int) chromedp.Action[chromedp.Void] {
-		return chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`{ const dt = new DataTransfer(), input = document.getElementById('file-%s'); dt.items.add(new File([new Uint8Array(%d)], 'plan.zip')); input.files = dt.files; input.dispatchEvent(new Event('change', {bubbles: true})); }`, id, size))
+		return chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`{ const dt = new DataTransfer(), input = document.getElementById(%q); dt.items.add(new File([new Uint8Array(%d)], 'plan.zip')); input.files = dt.files; input.dispatchEvent(new Event('change', {bubbles: true})); }`, "file-"+id, size))
 	}
 	state := func(id string) string {
 		return `(() => { const f = document.getElementById('` + id + `'); return [f.querySelector('input').files.length, f.querySelector('[data-hui-drop-clear]').hidden, f.querySelectorAll('[data-hui-field-error]').length, f.querySelector('[data-hui-drop-list]').children.length].join('|'); })()`

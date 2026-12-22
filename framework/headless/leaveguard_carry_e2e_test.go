@@ -137,29 +137,21 @@ func TestLeaveGuardNeverCarriesToAnotherRecord(t *testing.T) {
 	token := func(saves int32) string {
 		return fmt.Sprintf(`<input type="hidden" name="_csrf" value="t%d"><input type="hidden" name="visit" value="v%d" data-hui-carry="new">`, saves, saves)
 	}
-	for name, c := range map[string]struct {
-		back, in string
-		page     func(q url.Values, saves int32) string
-		lands    string // the form that has the words after the save; "" shows them instead
-	}{
-		"an earlier row is gone": {back: "/item?id=1", in: "note2", lands: "note2", page: func(_ url.Values, saves int32) string {
+	rows := func(before, after string) func(url.Values, int32) string {
+		return func(_ url.Values, saves int32) string {
 			if saves > 0 {
-				return noteRow("2") + noteRow("3")
+				return after
 			}
-			return noteRow("1") + noteRow("2") + noteRow("3")
-		}},
-		"its own row is gone": {back: "/item?id=1", in: "note2", page: func(_ url.Values, saves int32) string {
-			if saves > 0 {
-				return noteRow("1") + noteRow("3")
-			}
-			return noteRow("1") + noteRow("2") + noteRow("3")
-		}},
-		"rows nothing tells apart, one gone": {back: "/item?id=1", in: "noteb", page: func(_ url.Values, saves int32) string {
-			if saves > 0 {
-				return noteForm("b", "", noteWords) + noteForm("c", "", noteWords)
-			}
-			return noteForm("a", "", noteWords) + noteForm("b", "", noteWords) + noteForm("c", "", noteWords)
-		}},
+			return before
+		}
+	}
+	for name, c := range map[string]carryCase{
+		"an earlier row is gone": {back: "/item?id=1", in: "note2", lands: "note2", page: rows(noteRow("1")+noteRow("2")+noteRow("3"),
+			noteRow("2")+noteRow("3"))},
+		"its own row is gone": {back: "/item?id=1", in: "note2", page: rows(noteRow("1")+noteRow("2")+noteRow("3"),
+			noteRow("1")+noteRow("3"))},
+		"rows nothing tells apart, one gone": {back: "/item?id=1", in: "noteb", page: rows(noteForm("a", "", noteWords)+noteForm("b", "", noteWords)+noteForm("c", "", noteWords),
+			noteForm("b", "", noteWords)+noteForm("c", "", noteWords))},
 		"the next record by query": {back: "/item?id=2", in: "note", page: func(url.Values, int32) string { return noteForm("", "", noteWords) }},
 		"the query is gone":        {back: "/item", in: "note", page: func(url.Values, int32) string { return noteForm("", "", noteWords) }},
 		"the next record by hidden input": {back: "/item?id=1", in: "note", page: func(_ url.Values, saves int32) string {
@@ -168,12 +160,8 @@ func TestLeaveGuardNeverCarriesToAnotherRecord(t *testing.T) {
 		"the next record by button": {back: "/item?id=1", in: "note", page: func(_ url.Values, saves int32) string {
 			return noteForm("", "", noteWords+fmt.Sprintf(`<button name="record" value="%d">Close</button>`, saves))
 		}},
-		"other fields": {back: "/item?id=1", in: "note", page: func(_ url.Values, saves int32) string {
-			if saves > 0 {
-				return noteForm("", "", `<textarea class="words" name="reason"></textarea>`)
-			}
-			return noteForm("", "", noteWords)
-		}},
+		"other fields": {back: "/item?id=1", in: "note", page: rows(noteForm("", "", noteWords),
+			noteForm("", "", `<textarea class="words" name="reason"></textarea>`))},
 		"a notice joins the query": {back: "/item?id=1&notice=saved", in: "note", lands: "note", page: func(_ url.Values, saves int32) string {
 			return noteForm("", "", token(saves)+noteWords)
 		}},
@@ -181,38 +169,44 @@ func TestLeaveGuardNeverCarriesToAnotherRecord(t *testing.T) {
 			return noteForm("", "data-hui-carry", token(saves)+noteWords)
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			b := itemServer(t, c.back, func(q url.Values, saves int32) string {
-				return saveForm + fmt.Sprintf(`<i id="saves">%d</i>`, saves) + c.page(q, saves)
-			})
-			ctx := behaviorPage(t, b)
-			chromedptest.MustDo(t, ctx, chromedp.Navigate(b.srv.URL+"/item?id=1"))
-			if !pollTrue(ctx, `!!window.__gofastr?._carry`) {
-				t.Fatal("the leave guard never loaded")
-			}
-			chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`{ const w = document.querySelector('#`+c.in+` .words'); w.value = 'half written'; w.dispatchEvent(new Event('input', {bubbles: true})); }`), chromedp.Click(chromedp.ID(`go`)))
-			if !pollTrue(ctx, `document.getElementById('saves')?.textContent === '1' && !!window.__gofastr?._carry`) {
-				t.Fatal("the save did not bring the page back")
-			}
-			shown := `/What you wrote was not sent\.[\s\S]*half written/.test(document.body.innerText)`
-			if c.lands != "" {
-				shown = "!" + shown
-			}
-			if !pollTrue(ctx, shown) {
-				t.Errorf("want this to be true: %s", shown)
-			}
-			var got, left string
-			chromedptest.MustDo(t, ctx,
-				chromedptest.EvalInto(`[...document.querySelectorAll('.words')].filter((w) => w.value).map((w) => w.form.getAttribute('id') + ':' + w.value).join()`, &got),
-				chromedptest.EvalInto(`sessionStorage.getItem('gofastr:carry') || ''`, &left))
-			want := ""
-			if c.lands != "" {
-				want = c.lands + ":half written"
-			}
-			if got != want || left != "" {
-				t.Errorf("the words are in %q, want %q; left in the tab: %q", got, want, left)
-			}
-		})
+		t.Run(name, func(t *testing.T) { c.run(t) })
+	}
+}
+
+// carryCase saves one form while another holds words, and says where they are after it.
+type carryCase struct {
+	back, in string
+	page     func(q url.Values, saves int32) string
+	lands    string // the form that has the words after the save; "" shows them instead
+}
+
+func (c carryCase) run(t *testing.T) {
+	t.Helper()
+	b := itemServer(t, c.back, func(q url.Values, saves int32) string {
+		return saveForm + fmt.Sprintf(`<i id="saves">%d</i>`, saves) + c.page(q, saves)
+	})
+	ctx := behaviorPage(t, b)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(b.srv.URL+"/item?id=1"))
+	if !pollTrue(ctx, `!!window.__gofastr?._carry`) {
+		t.Fatal("the leave guard never loaded")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`{ const w = document.querySelector('#`+c.in+` .words'); w.value = 'half written'; w.dispatchEvent(new Event('input', {bubbles: true})); }`), chromedp.Click(chromedp.ID(`go`)))
+	if !pollTrue(ctx, `document.getElementById('saves')?.textContent === '1' && !!window.__gofastr?._carry`) {
+		t.Fatal("the save did not bring the page back")
+	}
+	shown, want := `/What you wrote was not sent\.[\s\S]*half written/.test(document.body.innerText)`, ""
+	if c.lands != "" {
+		shown, want = "!"+shown, c.lands+":half written"
+	}
+	if !pollTrue(ctx, shown) {
+		t.Errorf("want this to be true: %s", shown)
+	}
+	var got, left string
+	chromedptest.MustDo(t, ctx,
+		chromedptest.EvalInto(`[...document.querySelectorAll('.words')].filter((w) => w.value).map((w) => w.form.getAttribute('id') + ':' + w.value).join()`, &got),
+		chromedptest.EvalInto(`sessionStorage.getItem('gofastr:carry') || ''`, &left))
+	if got != want || left != "" {
+		t.Errorf("the words are in %q, want %q; left in the tab: %q", got, want, left)
 	}
 }
 
