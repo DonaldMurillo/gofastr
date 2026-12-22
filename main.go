@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/battery/storage"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -70,6 +71,7 @@ func buildApp() (*framework.App, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	store := storage.NewLocalStorage(uploadDir())
 	fwApp := framework.NewApp(
 		framework.WithConfig(framework.AppConfig{Name: "fieldops"}),
 		framework.WithDB(db),
@@ -77,6 +79,7 @@ func buildApp() (*framework.App, string, error) {
 		// Review Exposure.MCP on each entity before opening /mcp to untrusted callers.
 		framework.WithMCP(),
 		framework.WithMCPTools(mcptools.Register),
+		framework.WithFileStorage(store),
 		framework.WithOutbox(),
 		framework.WithOutboxConsumer("queue-customer-email", event.EntityCreated, mail.enqueue),
 	)
@@ -123,6 +126,7 @@ func buildApp() (*framework.App, string, error) {
 	signedIn := fwApp.Group("", routegroup.WithAccess(auth.RequireSession()))
 	signedIn.Post("/company", createCompany(fwApp))
 	crew := team{fw: fwApp, people: people}
+	signedIn.Get(filesURL+"{key...}", serveFile(fwApp, store))
 	signedIn.Post("/join", http.HandlerFunc(crew.handleJoin))
 	site.RegisterScreen(app.NewScreen("/join", &JoinScreen{}).WithPolicy(auth.SessionPolicy()), nil)
 	site.RegisterScreen(app.NewScreen("/team", &TeamScreen{team: crew}).
@@ -130,7 +134,7 @@ func buildApp() (*framework.App, string, error) {
 	site.RegisterScreen(app.NewScreen("/board", &BoardScreen{board: liveBoard(fwApp)}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly).WithPolicy(may("jobs:read")), nil)
 	paths := basePaths()
-	records := fwApp.EntityUI(entityui.Extensions{Entities: map[string]entityui.Extension{
+	records := fwApp.EntityUI(entityui.Extensions{FilesURL: filesURL, Entities: map[string]entityui.Extension{
 		"jobs": {Side: []entityui.SidePanel{visitPanel(fwApp)}},
 	}}).
 		WithRecordPath(func(e *entity.Entity) (string, bool) {

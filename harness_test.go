@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"io"
 	"math/big"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -239,6 +240,29 @@ func (c *client) create(entity string, fields map[string]any) string {
 		c.s.t.Fatalf("create %s returned no id: %s", entity, r.body)
 	}
 	return id
+}
+
+// upload attaches a file to a job as the browser form does.
+func (c *client) upload(job, caption, filename string, content []byte) reply {
+	c.s.t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for name, value := range map[string]string{"jobId": job, "caption": caption, "kind": "photo"} {
+		if err := form.WriteField(name, value); err != nil {
+			c.s.t.Fatal(err)
+		}
+	}
+	part, err := form.CreateFormFile("file", filename)
+	if err != nil {
+		c.s.t.Fatal(err)
+	}
+	if _, err := part.Write(content); err != nil {
+		c.s.t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		c.s.t.Fatal(err)
+	}
+	return c.do("POST", "/api/attachments", form.FormDataContentType(), &body)
 }
 
 // tool calls an MCP tool and returns the raw JSON-RPC answer.

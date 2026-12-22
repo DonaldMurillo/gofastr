@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ import (
 func newPolicy() (*framework.RolePolicy, error) {
 	p := framework.NewRolePolicy().StrictCapabilities()
 	office := []access.Permission{"jobs:dispatch", "emails:read"}
-	for _, name := range []string{"customers", "sites", "technicians", "jobs", "job_notes"} {
+	for _, name := range []string{"customers", "sites", "technicians", "jobs", "job_notes", "attachments"} {
 		for _, verb := range []string{"read", "create", "update", "delete"} {
 			office = append(office, access.Permission(name+":"+verb))
 		}
@@ -38,7 +39,8 @@ func newPolicy() (*framework.RolePolicy, error) {
 	}
 	return p, p.Grant(entities.RoleTechnician,
 		"customers:read", "sites:read", "technicians:read",
-		"jobs:read", "jobs:update", "job_notes:read", "job_notes:create")
+		"jobs:read", "jobs:update", "job_notes:read", "job_notes:create",
+		"attachments:read", "attachments:create")
 }
 
 // roles is the caller's role in their company, asked afresh on each request.
@@ -68,6 +70,7 @@ var technicianRows = map[string]string{
 	"customers":   `id IN (SELECT customer_id FROM jobs WHERE technician_id IN (` + myTechnicians + `))`,
 	"sites":       `id IN (SELECT site_id FROM jobs WHERE technician_id IN (` + myTechnicians + `))`,
 	"emails":      `1 = 0 AND id = $1`,
+	"attachments": `job_id IN (SELECT id FROM jobs WHERE technician_id IN (` + myTechnicians + `))`,
 	"job_notes":   `job_id IN (SELECT id FROM jobs WHERE technician_id IN (` + myTechnicians + `))`,
 }
 
@@ -107,7 +110,10 @@ func guardRows(fw *framework.App) {
 		if seesWholeCompany(ctx) || crud.TransitionFromContext(ctx) != "" {
 			return nil
 		}
-		patch, _ := data.(map[string]any)
+		patch, ok := data.(map[string]any)
+		if !ok {
+			return fmt.Errorf("unexpected patch %T", data)
+		}
 		for key := range patch {
 			if officeOnly[fold(key)] {
 				return forbid(ctx, handler.Fail(http.StatusForbidden, technicianEdit))

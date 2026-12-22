@@ -19,11 +19,12 @@ type section struct {
 }
 
 var sections = []section{
-	{"jobs", "/jobs", "Jobs", "Job", []string{"job_notes"}},
+	{"jobs", "/jobs", "Jobs", "Job", []string{"job_notes", "attachments"}},
 	{"customers", "/customers", "Customers", "Customer", []string{"sites", "jobs"}},
 	{"sites", "/sites", "Sites", "Site", []string{"jobs"}},
 	{"technicians", "/technicians", "Technicians", "Technician", []string{"jobs"}},
 	{"job_notes", "/notes", "Notes", "Note", nil},
+	{"attachments", "/files", "Files", "File", nil},
 }
 
 // basePaths maps an entity to the path its screens live at.

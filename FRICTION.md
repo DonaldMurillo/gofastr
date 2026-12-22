@@ -10,7 +10,8 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 | 2 | 10 min | `TestCompaniesAreIsolated`: list, search, export, read, write, delete, batch, transitions, foreign keys and MCP across two companies over HTTPS |
 | 3 | 14 min | `TestRoles`, `TestTeamChanges` over HTTPS; `e2e/level3.mjs` invites a technician and works as them in a browser |
 | 4 | 16 min | `e2e/level4.mjs`: a move in one browser shows on another open board in about 100 ms with no reload; a technician sees only their own cards, another company none |
-| 5 | 19 min | `TestCompletionEmail`: a local SMTP catcher refuses the first two tries, the queue retries, one message arrives; a refused completion stores no email |
+| 5 | 17 min | `TestCompletionEmail`: a local SMTP catcher refuses the first two tries, the queue retries, one message arrives; a refused completion stores no email |
+| 6 | 19 min | `TestFilesArePrivate` and `e2e/level6.mjs`: upload and download as members, 404 for another company and for another technician, a stolen storage key is refused |
 
 ## Stuck points and surprises
 
@@ -61,7 +62,7 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 ### 15 min, level 4: the live board needed no workaround
 - `framework/live` with a channel, `From("jobs")` and a region did the whole job. My only error was guessing `filter.OpNeq` (it is `OpNe`).
 
-### 18 min, level 5: outbox plus queue worked, one key was a guess
+### 17 min, level 5: outbox plus queue worked, one key was a guess
 - Trying: read the created row in a `WithOutboxConsumer` handler.
 - `gofastr docs events` names the constants for the entity, owner and tenant keys but not the key that holds the record. I guessed `"record"` and it was right.
 - `DBQueue` has no way to enqueue inside a caller's transaction. The docs say so and point at the outbox, which is what I used.
