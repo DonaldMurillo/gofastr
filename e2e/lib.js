@@ -127,6 +127,40 @@ async function listen(c, url, during, ms = 1200) {
   return { status: r.status, text };
 }
 
+// mailCatcher is a local SMTP server. It answers 451 to the first failFirst messages.
+async function mailCatcher(failFirst = 0) {
+  const mail = [], log = { refused: 0 };
+  const srv = net.createServer((c) => {
+    let buf = '', data = null, to = [];
+    c.write('220 catcher\r\n'); c.on('error', () => {});
+    c.on('data', (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf('\r\n')) >= 0;) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 2);
+        if (data !== null) {
+          if (line !== '.') { data += line + '\n'; continue; }
+          if (log.refused < failFirst) { log.refused++; c.write('451 try later\r\n'); } else { mail.push({ to, data }); c.write('250 ok\r\n'); }
+          data = null; to = [];
+        } else if (/^EHLO/i.test(line)) c.write('250-catcher\r\n250 8BITMIME\r\n');
+        else if (/^RCPT TO:/i.test(line)) { to.push(line.slice(8)); c.write('250 ok\r\n'); }
+        else if (/^DATA/i.test(line)) { data = ''; c.write('354 go\r\n'); }
+        else if (/^QUIT/i.test(line)) { c.end('221 bye\r\n'); }
+        else c.write('250 ok\r\n');
+      }
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return { mail, log, port: srv.address().port, close: () => new Promise((r) => srv.close(r)) };
+}
+
+async function eventually(fn, ms = 10000) {
+  for (const end = Date.now() + ms; ;) {
+    const v = await fn();
+    if (v || Date.now() > end) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
 let browser;
 async function newPage(base, { signIn, viewport } = {}) {
   browser ||= await chromium.launch();
@@ -157,4 +191,4 @@ async function finish() {
   process.exit(failures ? 1 : 0);
 }
 
-module.exports = { boot, build, Client, signUp, company, member, make, mcp, tool, toolText, toolFailed, listen, newPage, pick, check, finish, PASSWORD };
+module.exports = { boot, build, Client, signUp, company, member, make, mcp, tool, toolText, toolFailed, listen, mailCatcher, eventually, newPage, pick, check, finish, PASSWORD };

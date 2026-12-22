@@ -25,6 +25,7 @@ var crudSections = []crudSection{
 	{"customers", "Customers", "Customer", []string{"sites", "jobs"}},
 	{"sites", "Sites", "Site", []string{"jobs"}},
 	{"technicians", "Technicians", "Technician", []string{"jobs"}},
+	{"emails", "Emails", "Email", nil},
 }
 
 type entityScreen struct {
@@ -56,7 +57,11 @@ func (s *entityScreen) RenderCtx(ctx context.Context) render.HTML {
 	var body render.HTML
 	switch s.mode {
 	case "list":
-		body = s.ui.List(s.section.entity).Base(base).Delete().RenderCtx(ctx)
+		list := s.ui.List(s.section.entity).Base(base).Delete()
+		if s.section.entity == "emails" {
+			list = s.ui.List("emails").Base(base).NoCreate().NoLinks()
+		}
+		body = list.RenderCtx(ctx)
 	case "create":
 		body = s.ui.Create(s.section.entity).Base(base).RenderCtx(ctx)
 	default:
@@ -79,6 +84,9 @@ func registerCRUDScreens(fwApp *framework.App, site *app.App, eui *entityui.UI) 
 			site.RegisterScreen(app.NewScreen(path, &entityScreen{ui: eui, section: sec, mode: mode}).WithPolicy(permissionPolicy(permission)), nil)
 		}
 		add(base, "list", access.Permission(sec.entity+":read"))
+		if sec.entity == "emails" {
+			continue
+		}
 		add(base+"/create", "create", access.Permission(sec.entity+":write"))
 		add(base+"/{id}", "record", access.Permission(sec.entity+":read"))
 	}

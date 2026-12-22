@@ -57,6 +57,10 @@ func buildApp() (*framework.App, string, error) {
 		return nil, "", err
 	}
 
+	mail, err := newMailer(db)
+	if err != nil {
+		return nil, "", err
+	}
 	mcpTools := func(*mcp.Server) error { return nil }
 	if dev.Enabled() {
 		mcpTools = mcptools.Register
@@ -67,7 +71,11 @@ func buildApp() (*framework.App, string, error) {
 		framework.WithAPIPrefix("/api"),
 		framework.WithMCP(),
 		framework.WithMCPTools(mcpTools),
+		framework.WithOutbox(),
+		framework.WithOutboxConsumer("job-completed-email", framework.EntityUpdated, mail.onJobUpdated),
 	)
+	mail.app = fwApp
+	fwApp.AddQueue(mail.queue)
 
 	entities.RegisterAll(fwApp)
 
