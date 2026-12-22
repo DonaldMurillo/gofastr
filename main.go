@@ -12,7 +12,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
-	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
 	uitheme "github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
@@ -66,10 +65,11 @@ func buildApp() (*framework.App, string, error) {
 	entities.RegisterAll(fwApp)
 
 	// Outside gofastr dev, set JWT_SECRET and serve over HTTPS for Secure cookies.
+	users := auth.NewEntityUserStore(db, "auth_users")
 	authMgr := auth.New(auth.AuthConfig{
 		DevMode:      dev.Enabled(),
 		JWTSecret:    os.Getenv("JWT_SECRET"),
-		UserStore:    auth.NewEntityUserStore(db, "auth_users"),
+		UserStore:    users,
 		SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 	})
 	authMgr.Use(auth.NewCorePlugin())
@@ -85,9 +85,15 @@ func buildApp() (*framework.App, string, error) {
 		auth.WithCSRFAuthRoutes(authMgr),
 	))
 
-	co := &company{app: fwApp, db: db}
+	co := &company{app: fwApp, db: db, auth: authMgr, users: users}
 	fwApp.Use(co.loadMember)
 	fwApp.Use(resolveTenant())
+	policy, err := newPolicy()
+	if err != nil {
+		return nil, "", err
+	}
+	fwApp.Use(framework.AccessMiddleware(policy, memberRoles))
+	registerOwnRows(fwApp)
 
 	site := app.NewApp("fieldops").WithTheme(uitheme.Default())
 	site.SetDefaultLayout(newShell())
@@ -97,7 +103,10 @@ func buildApp() (*framework.App, string, error) {
 
 	site.RegisterScreen(app.NewScreen("/onboarding", &OnboardingScreen{}).WithPolicy(auth.SessionPolicy()), nil)
 	fwApp.Router().Post("/onboarding", http.HandlerFunc(co.handleOnboarding))
-	registerEntityScreens(site, fwApp.EntityUI(entityui.Extensions{}))
+	site.RegisterScreen(app.NewScreen("/team", &TeamScreen{co: co}).
+		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy).WithPolicy(needs(permTeam)), nil)
+	fwApp.Router().Post("/team", framework.RequirePermission(permTeam)(http.HandlerFunc(co.handleAddMember)))
+	registerEntityScreens(site, fwApp.EntityUI(entityExtensions(fwApp)))
 
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
 	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static")))

@@ -7,6 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 )
 
@@ -31,7 +32,11 @@ func registerEntityScreens(site *app.App, eui *entityui.UI) {
 			p.base:             &listScreen{pages: p, eui: eui},
 			p.base + "/create": &createScreen{pages: p, eui: eui},
 		} {
-			site.RegisterScreen(app.NewScreen(path, screen).WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy), nil)
+			perm := access.Permission(p.entity + ":read")
+			if path != p.base {
+				perm = access.Permission(p.entity + ":create")
+			}
+			site.RegisterScreen(app.NewScreen(path, screen).WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy).WithPolicy(needs(perm)), nil)
 		}
 		site.RegisterScreen(app.NewScreen(p.base+"/{id:uuid}", &recordScreen{pages: p, eui: eui}).WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy), nil)
 	}
@@ -76,13 +81,11 @@ func (s *recordScreen) ScreenDescription(context.Context) string { return "" }
 func (s *recordScreen) ScreenType() app.ScreenType               { return app.ScreenPage }
 func (s *recordScreen) RenderCtx(ctx context.Context) render.HTML {
 	rec := s.eui.Record(s.pages.entity, s.id).Base(s.pages.base).Delete()
-	names := make([]string, 0, len(s.pages.related))
-	for name := range s.pages.related {
-		names = append(names, name)
-	}
-	rec = rec.Related(names...)
 	for name, base := range s.pages.related {
 		rec = rec.RelatedAt(name, base)
+	}
+	if s.pages.entity == "jobs" && isTechnician(ctx) {
+		rec = rec.Omit("title", "description", "customer_id", "site_id", "technician_id", "scheduled_for")
 	}
 	return rec.RenderCtx(ctx)
 }

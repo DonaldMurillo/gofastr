@@ -62,4 +62,19 @@ async function run(fn) {
   process.exit(failed ? 1 : 0);
 }
 
-module.exports = { BASE, RUN, PASSWORD, check, register, login, pick, api, newPage, run };
+// mcp calls one MCP method as the page's session.
+let rpcId = 0;
+async function mcp(page, method, params) {
+  const r = await api(page, 'POST', '/mcp', { jsonrpc: '2.0', id: ++rpcId, method, params });
+  return r.json || { raw: r.text, status: r.status };
+}
+const tool = (page, name, args) => mcp(page, 'tools/call', { name, arguments: args });
+
+// make creates one record over the API and returns its id.
+async function make(page, entity, data) {
+  const r = await api(page, 'POST', `/api/${entity}`, data);
+  if (r.status !== 201) throw new Error(`create ${entity}: ${r.status} ${r.text}`);
+  return r.json.data?.id || r.json.id;
+}
+
+module.exports = { mcp, tool, make, BASE, RUN, PASSWORD, check, register, login, pick, api, newPage, run };

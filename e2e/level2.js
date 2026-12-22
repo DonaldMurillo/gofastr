@@ -1,13 +1,6 @@
 // Level 2: company A can never see or change company B's data over the UI, the API or MCP.
-const { BASE, RUN, check, api, run } = require('./lib');
+const { BASE, RUN, check, api, tool, run } = require('./lib');
 const { founder } = require('./setup');
-
-let rpcId = 0;
-async function mcp(page, method, params) {
-  const r = await api(page, 'POST', '/mcp', { jsonrpc: '2.0', id: ++rpcId, method, params });
-  return r.json || { raw: r.text, status: r.status };
-}
-const tool = (page, name, args) => mcp(page, 'tools/call', { name, arguments: args });
 
 run(async (browser) => {
   const a = await founder(browser, `l2a-${RUN}@example.com`, `Alpha ${RUN}`);

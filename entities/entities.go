@@ -22,18 +22,23 @@ var JobStatuses = []string{StatusScheduled, StatusEnRoute, StatusInProgress, Sta
 func RegisterAll(app *framework.App) {
 	app.Entity("companies", companies())
 	app.Entity("memberships", memberships())
-	app.Entity("customers", perCompany(customers()))
-	app.Entity("sites", perCompany(sites()))
-	app.Entity("technicians", perCompany(technicians()))
-	app.Entity("jobs", perCompany(jobs()))
-	app.Entity("job_notes", perCompany(jobNotes()))
+	app.Entity("customers", perCompany("customers", customers()))
+	app.Entity("sites", perCompany("sites", sites()))
+	app.Entity("technicians", perCompany("technicians", technicians()))
+	app.Entity("jobs", perCompany("jobs", jobs()))
+	app.Entity("job_notes", perCompany("job_notes", jobNotes()))
 }
 
-// perCompany scopes an entity to the caller's company on every surface and
-// indexes the tenant column.
-func perCompany(cfg entity.EntityConfig) entity.EntityConfig {
+// perCompany scopes an entity to the caller's company on every surface, gates
+// each verb behind a permission and indexes the tenant column.
+func perCompany(name string, cfg entity.EntityConfig) entity.EntityConfig {
 	cfg.Scope = &entity.ScopeConfig{MultiTenant: true}
-	cfg.Exposure = &entity.ExposureConfig{MCP: true}
+	cfg.Exposure = &entity.ExposureConfig{
+		MCP: true,
+		Access: entity.AccessControl{
+			Read: name + ":read", Create: name + ":create", Update: name + ":write", Delete: name + ":delete",
+		},
+	}
 	cfg.Indices = append(cfg.Indices, entity.Index{Columns: []string{"tenant_id", "created_at"}})
 	return cfg
 }
@@ -87,6 +92,8 @@ func technicians() entity.EntityConfig {
 			{Name: "name", Type: schema.String, Required: true, Max: ptr(200)},
 			{Name: "phone", Type: schema.String, Max: ptr(50)},
 			{Name: "skills", Type: schema.String, Max: ptr(300)},
+			// user_id links the technician to a login. Only server code sets it.
+			{Name: "user_id", Type: schema.String, ReadOnly: true},
 		},
 		Relations:    []entity.Relation{entity.HasMany("jobs", "jobs", "technician_id")},
 		SearchFields: []string{"name", "skills"},
@@ -94,6 +101,7 @@ func technicians() entity.EntityConfig {
 			Singular: "Technician", Plural: "Technicians",
 			TitleFields: []string{"name"},
 			Columns:     []string{"name", "phone", "skills"},
+			Fields:      map[string]entity.FieldDisplay{"user_id": {Omit: true}},
 		},
 	}
 }
@@ -108,6 +116,7 @@ func jobs() entity.EntityConfig {
 			{Name: "technician_id", Type: schema.Relation, To: "technicians"},
 			{Name: "status", Type: schema.Enum, Values: JobStatuses, Default: StatusScheduled},
 			{Name: "scheduled_for", Type: schema.Date},
+			{Name: "work_summary", Type: schema.Text},
 			{Name: "completed_at", Type: schema.Timestamp},
 		},
 		Relations: []entity.Relation{
@@ -116,7 +125,7 @@ func jobs() entity.EntityConfig {
 			entity.BelongsTo("technician", "technicians", "technician_id"),
 			entity.HasMany("job_notes", "job_notes", "job_id"),
 		},
-		SearchFields: []string{"title", "description"},
+		SearchFields: []string{"title", "description", "work_summary"},
 		States: &entity.StatesConfig{
 			Field:   "status",
 			Initial: []string{StatusScheduled},
@@ -124,7 +133,7 @@ func jobs() entity.EntityConfig {
 				{Key: "dispatch", Label: "En route", From: []string{StatusScheduled}, To: StatusEnRoute},
 				{Key: "start", Label: "Start work", From: []string{StatusScheduled, StatusEnRoute}, To: StatusInProgress},
 				{Key: "complete", Label: "Complete", From: []string{StatusInProgress}, To: StatusCompleted, Stamp: "completed_at"},
-				{Key: "cancel", Label: "Cancel job", From: []string{StatusScheduled, StatusEnRoute, StatusInProgress}, To: StatusCancelled, Variant: "danger"},
+				{Key: "cancel", Label: "Cancel job", From: []string{StatusScheduled, StatusEnRoute, StatusInProgress}, To: StatusCancelled, Variant: "danger", Permission: "jobs:cancel"},
 			},
 		},
 		Display: &entity.DisplayConfig{

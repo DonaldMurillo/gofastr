@@ -25,8 +25,10 @@ type memberKey struct{}
 
 // company groups the account code that spans auth and the tenant tables.
 type company struct {
-	app *framework.App
-	db  *sql.DB
+	app   *framework.App
+	db    *sql.DB
+	auth  *auth.AuthManager
+	users *auth.EntityUserStore
 }
 
 func memberFrom(ctx context.Context) (member, bool) {
@@ -68,7 +70,7 @@ func (c *company) create(ctx context.Context, user auth.User, name, person strin
 			return fmt.Errorf("create company: %w", err)
 		}
 		ctx = framework.SetTenantID(ctx, fmt.Sprint(row["id"]))
-		return c.addMember(ctx, user, person, "admin")
+		return c.addMember(ctx, user, person, roleAdmin)
 	})
 }
 
