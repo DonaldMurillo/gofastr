@@ -124,7 +124,7 @@ func shortStateDir(t *testing.T) string {
 func prewarmExampleBuild(t *testing.T, dir string, env []string) {
 	t.Helper()
 	prewarmBin := filepath.Join(t.TempDir(), "prewarm")
-	build := exec.Command("go", "build", "-o", prewarmBin, ".")
+	build := BuildCommand(prewarmBin, ".")
 	build.Dir = dir
 	build.Env = env
 	if out, err := build.CombinedOutput(); err != nil {

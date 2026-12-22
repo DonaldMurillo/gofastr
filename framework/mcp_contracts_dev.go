@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,8 +19,17 @@ import (
 // getwd is a test seam: a dev server can outlive its working directory.
 var getwd = os.Getwd
 
-// contractAnalyzersLinked is a test seam: framework's own tests always link them.
-var contractAnalyzersLinked = func() bool { return len(contracts.Analyzers()) > 0 }
+var builtinRule = regexp.MustCompile(`^GOFASTR[0-9]`)
+
+// registeredAnalyzers is a test seam: framework's own tests always link the built-in ones.
+var registeredAnalyzers = contracts.Analyzers
+
+// contractAnalyzersLinked looks for a GOFASTR rule: an app's own rule registers an analyzer too.
+func contractAnalyzersLinked() bool {
+	return slices.ContainsFunc(registeredAnalyzers(), func(a *contracts.Analyzer) bool {
+		return slices.ContainsFunc(a.Rules, builtinRule.MatchString)
+	})
+}
 
 func contractsSourceRoot() (string, error) {
 	wd, err := getwd()
