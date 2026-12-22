@@ -188,6 +188,10 @@ few lines, and link the PR or the docs page for the rest.
   program, its build wrote that program into the folder as a new file. And
   when its tests ran past five minutes, the test programs kept running for up
   to ten more, with their temporary files left on disk.
+- Two views with the same name, in any letter case, but different definitions
+  now stop the start of the app and `gofastr migrate generate` with an error
+  that names them. Before, one of the two was silently left out. The same view
+  declared twice is still created once.
 - A view whose `DependsOn` names another view with the default schema
   (`public.v`, or `main.v` on SQLite) is now created after that view and
   dropped before it. Before, the app could fail to start on Postgres.
