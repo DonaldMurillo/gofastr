@@ -128,6 +128,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Web Bot Auth matches a signed query parameter by its encoded name.**
+  RFC 9421 has an agent sign `?a%20b=x` as `name="a%20b"`. Such requests
+  were refused, and a captured signature could be replayed on a query
+  where that parameter had another value. A signature that gives the name
+  unencoded is now refused. See
+  [Web Bot Auth](framework/docs/content/web-bot-auth.md).
 - **An MCP client that reconnects its `subscriptions/listen` stream keeps
   getting resource updates.** If the old stream finished closing after the
   new one opened on the same URI, the new stream silently stopped

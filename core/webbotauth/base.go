@@ -269,12 +269,17 @@ func derivedComponentValue(req *requestCtx, name string, p sfParams) (string, er
 	}
 }
 
+// queryParamValue answers for the parameter whose percent-encoded name is name.
 func queryParamValue(rawQuery, name string) (string, error) {
+	decoded, err := url.QueryUnescape(name)
+	if err != nil || urlencodedEncode(decoded) != name {
+		return "", fmt.Errorf("@query-param name %q is not a percent-encoded parameter name", name)
+	}
 	values, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		return "", fmt.Errorf("query parse: %w", err)
 	}
-	vs, ok := values[name]
+	vs, ok := values[decoded]
 	if !ok || len(vs) == 0 {
 		return "", fmt.Errorf("query parameter %q not present", name)
 	}
