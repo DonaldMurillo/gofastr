@@ -236,13 +236,17 @@ func TestPageActionRefusesUnauthorizedCaller(t *testing.T) {
 	x := setup(t, nil, Config{Pages: []Page{p}}, nil)
 	actionPath := PageActionPath("/admin", "/triage")
 
-	for name, h := range map[string]http.Handler{
-		"signed out":        x.h,
-		"non-admin reader":  x.as(aReader),
-		"refused by Access": x.as(theAdmin),
+	for _, tc := range []struct {
+		name string
+		h    http.Handler
+		want int
+	}{
+		{"signed out", x.h, http.StatusUnauthorized},
+		{"non-admin reader", x.as(aReader), http.StatusForbidden},
+		{"refused by Access", x.as(theAdmin), http.StatusForbidden},
 	} {
-		if rr := serve(h, newPost(actionPath, nil)); rr.Code == http.StatusNoContent || rr.Code == http.StatusOK {
-			t.Fatalf("SECURITY: %s reached Page.Action: %d", name, rr.Code)
+		if rr := serve(tc.h, newPost(actionPath, nil)); rr.Code != tc.want {
+			t.Fatalf("SECURITY: %s Page.Action status = %d, want %d", tc.name, rr.Code, tc.want)
 		}
 	}
 	if ran != 0 {

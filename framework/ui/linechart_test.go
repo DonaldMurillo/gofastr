@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -74,7 +75,8 @@ func TestLineChartShowLegendEmitsCircles(t *testing.T) {
 			{Name: "Prev", Values: []float64{1, 2}, Color: "info", Dashed: true},
 		},
 	}))
-	if !strings.Contains(dashed, `<line `) || !strings.Contains(dashed, `fui-line-chart__line--info fui-line-chart__line--dashed`) {
+	dashedLine := regexp.MustCompile(`<line\b[^>]*class="[^"]*\bfui-line-chart__line--info\b[^"]*\bfui-line-chart__line--dashed\b[^"]*"`)
+	if !dashedLine.MatchString(dashed) {
 		t.Errorf("ShowLegend should emit a dashed <line> swatch for dashed series:\n%s", dashed)
 	}
 }

@@ -50,21 +50,24 @@ type traceVisitor struct {
 
 // VisitorTracker counts unique, new, and affected users via pseudonymous sketches.
 type VisitorTracker struct {
-	root           *os.Root
-	key            [32]byte
-	dayKey         [32]byte
-	dayNum         int64
-	dayAnonSeen    AnonBloom
-	mu             sync.Mutex
-	flushMu        sync.RWMutex
-	seen           SeenBloom
-	persistedSeen  SeenBloom
-	persistedDirty bool
-	minutes        map[int64]*visitorMinute
-	pendingFlush   map[int64]*visitorMinute
-	issues         map[string]*HLL
-	traceVisitors  map[traceBindKey]*list.Element
-	traceOrder     *list.List
+	root            *os.Root
+	key             [32]byte
+	dayKey          [32]byte
+	dayNum          int64
+	dayAnonSeen     AnonBloom
+	prevDayKey      [32]byte
+	prevDayNum      int64
+	prevDayAnonSeen AnonBloom
+	mu              sync.Mutex
+	flushMu         sync.RWMutex
+	seen            SeenBloom
+	persistedSeen   SeenBloom
+	persistedDirty  bool
+	minutes         map[int64]*visitorMinute
+	pendingFlush    map[int64]*visitorMinute
+	issues          map[string]*HLL
+	traceVisitors   map[traceBindKey]*list.Element
+	traceOrder      *list.List
 }
 
 type visitorMinute struct {
@@ -117,7 +120,6 @@ func NewVisitorTrackerRecover(dir string) (*VisitorTracker, string, error) {
 	}
 	vt := &VisitorTracker{
 		root:          root,
-		dayNum:        time.Now().UTC().Unix() / 86400,
 		minutes:       map[int64]*visitorMinute{},
 		pendingFlush:  map[int64]*visitorMinute{},
 		issues:        map[string]*HLL{},
@@ -221,18 +223,36 @@ func (vt *VisitorTracker) HashAccount(accountID string) (uint64, uint64) {
 
 func (vt *VisitorTracker) rotateDayLocked(now time.Time) {
 	day := now.UTC().Unix() / 86400
-	if day != vt.dayNum {
-		_, _ = rand.Read(vt.dayKey[:])
-		vt.dayAnonSeen.Clear()
+	if vt.dayNum == 0 {
 		vt.dayNum = day
+		return
 	}
+	if day <= vt.dayNum {
+		return
+	}
+	if day == vt.dayNum+1 {
+		vt.prevDayNum = vt.dayNum
+		vt.prevDayKey = vt.dayKey
+		vt.prevDayAnonSeen = vt.dayAnonSeen
+	} else {
+		vt.prevDayNum = 0
+		vt.prevDayKey = [32]byte{}
+		vt.prevDayAnonSeen.Clear()
+	}
+	_, _ = rand.Read(vt.dayKey[:])
+	vt.dayAnonSeen.Clear()
+	vt.dayNum = day
 }
 
 // HashAnonymous computes a daily-rotating RAM-keyed ephemeral hash pair.
 func (vt *VisitorTracker) HashAnonymous(now time.Time, fingerprint string) (uint64, uint64) {
+	day := now.UTC().Unix() / 86400
 	vt.mu.Lock()
 	vt.rotateDayLocked(now)
 	k := vt.dayKey
+	if day == vt.prevDayNum && vt.prevDayNum != 0 {
+		k = vt.prevDayKey
+	}
 	vt.mu.Unlock()
 	return hmacPair(k[:], "anon", fingerprint)
 }
@@ -389,7 +409,21 @@ func (m *visitorMinute) recordNewSeen(h1, h2 uint64) {
 	m.newSeen = append(m.newSeen, [2]uint64{h1, h2})
 }
 
+func (vt *VisitorTracker) isNewAnonForDayLocked(day int64, h1, h2 uint64) bool {
+	if h1 == 0 {
+		return true
+	}
+	if day == vt.dayNum {
+		return vt.dayAnonSeen.TestAndAdd(h1, h2)
+	}
+	if day == vt.prevDayNum && vt.prevDayNum != 0 {
+		return vt.prevDayAnonSeen.TestAndAdd(h1, h2)
+	}
+	return false
+}
+
 func (vt *VisitorTracker) observeAnonymousLocked(m *visitorMinute, ev VisitorEvent) (isNew bool) {
+	day := ev.At.UTC().Unix() / 86400
 	vt.rotateDayLocked(ev.At)
 	if ev.Hash1 != 0 {
 		m.anon.Add(ev.Hash1)
@@ -397,7 +431,7 @@ func (vt *VisitorTracker) observeAnonymousLocked(m *visitorMinute, ev VisitorEve
 			m.affected.Add(ev.Hash1)
 		}
 	}
-	if ev.NewBrowser && (ev.Hash1 == 0 || vt.dayAnonSeen.TestAndAdd(ev.Hash1, ev.Hash2)) {
+	if ev.NewBrowser && vt.isNewAnonForDayLocked(day, ev.Hash1, ev.Hash2) {
 		m.newAnon++
 		isNew = true
 	}

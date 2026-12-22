@@ -533,12 +533,17 @@ func (s *Screens) maybeRequestHeatmap(ctx context.Context, store *itel.Store, tq
 		return ""
 	}
 	return s.requestHeatmap(ctx, store, tq, from, s.now(), func(band itel.LatencyBand, colFrom, colTo time.Time) string {
-		minStr, maxStr := "", ""
-		if band.Min > 0 {
-			minStr = strconv.FormatInt(band.Min.Milliseconds(), 10)
+		lo := max(band.Min, f.minDur)
+		hi := band.Max
+		if f.maxDur > 0 && (hi == 0 || f.maxDur < hi) {
+			hi = f.maxDur
 		}
-		if band.Max > 0 {
-			maxStr = strconv.FormatInt(band.Max.Milliseconds(), 10)
+		minStr, maxStr := "", ""
+		if lo > 0 {
+			minStr = strconv.FormatInt(lo.Milliseconds(), 10)
+		}
+		if hi > 0 {
+			maxStr = strconv.FormatInt(hi.Milliseconds(), 10)
 		}
 		nf := f
 		nf.minMS, nf.maxMS = minStr, maxStr
@@ -868,12 +873,14 @@ func (s *Screens) requestBackAndSpanLinks(ctx context.Context, q url.Values) (re
 		show = ""
 	}
 	cur := readCursor(q)
+	since, until := parseLogBounds(q)
+	sinceP, untilP := cursorParam(since), cursorParam(until)
 	search, minMS, maxMS := param(q, "q"), param(q, "min_ms"), param(q, "max_ms")
 	if isHexLen(strings.TrimSpace(search), 32) {
 		search = ""
 	}
 	list := link(s.RequestsPath(), "show", show, "route", param(q, "route"), "issue", param(q, "issue"),
-		"q", search, "min_ms", minMS, "max_ms", maxMS, "window", wkey,
+		"q", search, "min_ms", minMS, "max_ms", maxMS, "since", sinceP, "until", untilP, "window", wkey,
 		"before", cursorParam(cur.before), "after", cursorParam(cur.after))
 	backLabel := i18nui.TelemetryBack
 	if list != s.RequestsPath() {
@@ -882,7 +889,7 @@ func (s *Screens) requestBackAndSpanLinks(ctx context.Context, q url.Values) (re
 	back := ui.LinkButton(ui.LinkButtonConfig{Label: backLabel.Text(ctx), Href: list, Variant: ui.ButtonSecondary})
 	spanHref := func(traceID, spanID string) string {
 		return link(s.RequestsPath(), "show", show, "route", param(q, "route"), "issue", param(q, "issue"),
-			"q", search, "min_ms", minMS, "max_ms", maxMS, "window", wkey,
+			"q", search, "min_ms", minMS, "max_ms", maxMS, "since", sinceP, "until", untilP, "window", wkey,
 			"before", cursorParam(cur.before), "after", cursorParam(cur.after), "trace", traceID, "span", spanID)
 	}
 	return back, spanHref
@@ -1885,10 +1892,10 @@ func (s *Screens) logTable(ctx context.Context, lines []itel.LogEntry, linkReque
 func (s *Screens) logTableWithFooter(ctx context.Context, lines []itel.LogEntry, linkRequests bool, empty, emptySub i18n.Phrase, summary string, footerTools render.HTML) render.HTML {
 	now := s.now()
 	cols := []ui.Column{
-		{Key: "time", Header: i18nui.TelemetryColTime.Text(ctx), Phone: ui.PhoneSubtitle},
+		{Key: "time", Header: i18nui.TelemetryColTime.Text(ctx), Phone: ui.PhoneDetail},
 		{Key: "level", Header: i18nui.TelemetryColLevel.Text(ctx), Phone: ui.PhoneMeta},
 		{Key: "msg", Header: i18nui.TelemetryColMessage.Text(ctx), Phone: ui.PhoneTitle, Wrap: true},
-		{Key: "details", Header: i18nui.TelemetryColDetails.Text(ctx), Wrap: true},
+		{Key: "details", Header: i18nui.TelemetryColDetails.Text(ctx), Wrap: true, Phone: ui.PhoneSubtitle},
 	}
 	if linkRequests {
 		cols = append(cols, ui.Column{Key: "request", Header: i18nui.TelemetryColRequest.Text(ctx), Align: "end", Fit: true, Phone: ui.PhoneEnd})
