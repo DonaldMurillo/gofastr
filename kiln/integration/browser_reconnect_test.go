@@ -15,12 +15,14 @@ import (
 
 // captureEventSources keeps every EventSource the page opens on window,
 // so the test can drop the reload client's connection the way a network
-// blip does: the client's own onerror runs, closes, and reconnects.
+// blip does: the client's error listener runs, closes, and reconnects.
+// While __kilnOffline is set no new connection gets through.
 const captureEventSources = `(() => {
   const ES = window.EventSource;
   window.__kilnES = [];
-  window.EventSource = function (u, o) { const es = new ES(u, o); window.__kilnES.push(es); return es; };
-  window.EventSource.prototype = ES.prototype;
+  window.EventSource = class extends ES {
+    constructor(u, o) { super(window.__kilnOffline ? '/.kiln/offline' : u, o); window.__kilnES.push(this); }
+  };
 })();`
 
 // A shell edit (here the theme) made while the reload client was
@@ -55,7 +57,8 @@ func TestBrowser_ReconnectReloadsShell(t *testing.T) {
 	const drop = `(() => {
 	  const es = window.__kilnES.filter(e => e.url.includes('/.kiln/events') && e.readyState !== 2).pop();
 	  if (!es) return false;
-	  es.onerror();
+	  window.__kilnOffline = true;
+	  es.dispatchEvent(new Event('error'));
 	  return true;
 	})()`
 	var dropped bool
@@ -65,6 +68,9 @@ func TestBrowser_ReconnectReloadsShell(t *testing.T) {
 	waitJS(t, ctx, `document.body.classList.contains('cui-sse-down')`, "reload client did not mark the drop")
 	if res := tools.SetTheme(t.Context(), protocol.SetThemeArgs{Theme: map[string]string{"primary": "#123456"}}); !res.OK {
 		t.Fatalf("set_theme: %+v", res)
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__kilnOffline = false`)); err != nil {
+		t.Fatal(err)
 	}
 
 	const themed = `[...document.querySelectorAll('style')].some(s => s.textContent.includes('--color-primary:#123456'))`

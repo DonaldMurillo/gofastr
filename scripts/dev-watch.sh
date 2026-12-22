@@ -3,9 +3,9 @@
 # under core-ui/, framework/, $TARGET. Polls every 1s.
 #
 # Pairs with the dev-only livereload that GOFASTR_DEV=1 unlocks,
-# the browser long-polls /__livereload; when this script kills the
-# old binary the fetch errors and the page reloads as soon as the
-# new binary is up.
+# the browser follows /__livereload; when this script kills the old
+# binary the stream drops, and the page swaps the new build in as soon
+# as it is up.
 #
 # Usage:   PORT=8082 ./scripts/dev-watch.sh                     # examples/site (default)
 #          TARGET=examples/meridian PORT=8083 ./scripts/dev-watch.sh
@@ -58,7 +58,7 @@ while true; do
     [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null
     if go build -tags "$TAGS" $LDFLAGS -o "$BIN" "./$TARGET" 2>&1; then
       # GOFASTR_DEV=1 unlocks /__livereload* endpoints so the browser
-      # auto-refreshes after each rebuild.
+      # picks up each rebuild.
       PORT=$ADDR GOFASTR_DEV=1 "$BIN" > /tmp/$NAME-live.log 2>&1 &
       PID=$!
       echo "[$(date +%H:%M:%S)] restarted $NAME pid=$PID on $ADDR"

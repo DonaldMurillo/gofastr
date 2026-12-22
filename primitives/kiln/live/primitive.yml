@@ -66,3 +66,12 @@ decisions:
     rejected:
       - option: Fail Live.New whenever any historical seed row fails to insert.
         why: A hand-authored or legacy bad seed would brick booting the session before the user could repair it, while freeze refuses it separately.
+  - id: shares-the-follower-not-the-swap
+    date: 2026-12-21
+    status: accepted
+    decision: Kiln's reload script opens its stream through devmode.FollowJS and keeps refreshing with the client router; it does not use framework/dev's hot swap.
+    rejected:
+      - option: Run the hot swap on every world edit.
+        why: A world edit changes data in a running process, with no new build ID to compare, and the router refresh already keeps the document.
+    revisit_if: Kiln needs an edit to keep typed text or an open dialog.
+    upholds: [reload-client-handles-all-edits-and-shell-reloads]
