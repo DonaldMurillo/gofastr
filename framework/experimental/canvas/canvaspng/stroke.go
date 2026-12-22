@@ -45,7 +45,7 @@ func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 		s.rows = max(s.rows, v.hi.y-v.lo.y)
 	}
 	s.box = p.isBox()
-	s.shortest = s.shortestPattern(p, back)
+	s.spaceDashes(p, back)
 	for _, sub := range p.subs {
 		s.curved, s.cap = sub.curved, pen.cap
 		points := sub.line(back)
@@ -105,6 +105,7 @@ type stroker struct {
 	reach    point
 	period   float64
 	shortest float64
+	crowded  float64
 	rows     float64
 	box      bool
 	curved   bool
@@ -235,28 +236,47 @@ func (s *stroker) join(p point, d, e step) {
 	}
 }
 
-// shortestPattern is how many pixels of a line a pattern under one pixel takes
-// for no more dashes than that.
-func (s *stroker) shortestPattern(p path, back matrix) float64 {
+// spaceDashes finds how many pixels of a line a pattern under one pixel takes
+// for no more dashes than maxDashed, and below how many any pattern has too
+// many corners with its caps.
+func (s *stroker) spaceDashes(p path, back matrix) {
 	if !(s.period > 0) {
-		return 0
+		return
 	}
-	seen := 0.0
+	seen, turns := 0.0, 0.0
 	for _, sub := range p.subs {
 		points := sub.line(back)
 		for i := 1; i < len(points); i++ {
 			from, to := s.sight(points[i-1], points[i])
-			seen += (to - from) * s.pixels(points[i-1], points[i])
+			if from < to {
+				seen += (to - from) * s.pixels(points[i-1], points[i])
+				turns++
+			}
 		}
 	}
 	tall := min(s.rows, 2*s.reach.y+1)
-	return seen * float64(2*len(s.pen.dash)) * (1 + tall/10) / maxDashed
+	s.shortest = seen * float64(2*len(s.pen.dash)) * (1 + tall/10) / maxDashed
+	most := maxCorners*3/4 - turns*float64(4+len(s.round))
+	s.crowded = seen * float64(s.patternCorners()) / max(most, maxCorners/4)
+}
+
+func (s *stroker) patternCorners() int {
+	corners := 0
+	for i := 0; i < len(s.pen.dash); i += 2 {
+		caps := map[canvas.Cap]int{canvas.RoundCap: 2 * len(s.round), canvas.SquareCap: 8}[s.pen.cap]
+		if s.pen.dash[i] > 0 {
+			corners += 4 + caps
+		} else {
+			corners += caps / 2
+		}
+	}
+	return corners
 }
 
 // dashed is false for a line with no gaps to see, or more than float64 can
 // place.
 func (s *stroker) dashed(points polygon) bool {
-	if len(points) < 2 || !(s.period > 0) || s.period*s.m.size() < s.shortest && s.filled() {
+	if len(points) < 2 || !(s.period > 0) || s.period*s.m.size() < max(s.shortest, s.crowded) && s.filled() {
 		return false
 	}
 	for i, b := range points[1:] {
@@ -342,6 +362,9 @@ func (c *cutter) widen(pixels float64) {
 		shortest /= 2
 	}
 	wide := math.Ceil(shortest / pixels)
+	if pixels < c.crowded {
+		wide = max(wide, 2)
+	}
 	if !(wide > 1) {
 		wide = 1
 	}
@@ -400,8 +423,8 @@ func (c *cutter) along(a, b point) {
 		if done > to*long {
 			hidden = long - done
 		}
-		if whole := c.wide * c.period; hidden > whole {
-			done += math.Floor(hidden/whole) * whole
+		if hidden > c.period {
+			done += math.Floor(hidden/c.period) * c.period
 			c.begin(place())
 		}
 	}

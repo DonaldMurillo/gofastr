@@ -665,30 +665,89 @@ func TestCapsKeepTheirShade(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sum := 0
-		for i := 3; i < len(img.Pix); i += 4 {
-			sum += int(img.Pix[i])
-		}
-		if got := float64(sum) / (lines * 800 * 255); math.Abs(got-tc.want) > 0.02*tc.want {
+		if got := paint(img) / (lines * 800); math.Abs(got-tc.want) > 0.02*tc.want {
 			t.Errorf("%s: the lines are %.4f, want %.4f", name, got, tc.want)
 		}
 	}
 }
 
-func TestManyDashesKeepTheEndsOfTheLine(t *testing.T) {
-	img, err := canvaspng.Render(small(func(c *canvas.Context) {
-		c.SetLineWidth(16)
-		c.SetLineCap(canvas.RoundCap)
-		c.SetLineDash(1e-4, 1e-4)
-		c.MoveTo(10, 10)
-		c.LineTo(30, 10)
-		c.Stroke()
-	}), canvaspng.Options{Background: "transparent"})
-	if err != nil {
-		t.Fatal(err)
+// Drawn as they are, the caps of each of these have more corners than a line may.
+func TestManyCapsAreDrawn(t *testing.T) {
+	const lines, long = 340, 4000
+	for name, tc := range map[string]struct {
+		width float64
+		cap   canvas.Cap
+		dash  []float64
+		each  float64
+	}{
+		"round":  {2, canvas.RoundCap, []float64{3, 3}, 6 + math.Pi},
+		"dots":   {3, canvas.RoundCap, []float64{0, 4}, 2.25 * math.Pi},
+		"square": {2, canvas.SquareCap, []float64{1, 3}, 6},
+	} {
+		img, err := canvaspng.Render(canvas.Config{Width: long, Height: 4 * lines, Label: name, Draw: func(c *canvas.Context) {
+			c.SetLineWidth(tc.width)
+			c.SetLineCap(tc.cap)
+			c.SetLineDash(tc.dash...)
+			for i := range lines {
+				c.MoveTo(0, float64(4*i+2))
+				c.LineTo(long, float64(4*i+2))
+			}
+			c.Stroke()
+		}}, canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		want := lines * long / (tc.dash[0] + tc.dash[1]) * tc.each
+		if got := paint(img); math.Abs(got-want) > 0.02*want {
+			t.Errorf("%s: %.0f pixels are painted, want %.0f", name, got, want)
+		}
 	}
-	if left, right := img.RGBAAt(4, 10).A, img.RGBAAt(35, 10).A; left != 255 || right != 255 {
-		t.Errorf("the ends are %d and %d", left, right)
+}
+
+// paint is how many pixels' worth of paint a picture has.
+func paint(img *image.RGBA) float64 {
+	sum := 0
+	for i := 3; i < len(img.Pix); i += 4 {
+		sum += int(img.Pix[i])
+	}
+	return float64(sum) / 255
+}
+
+func TestManyDashesKeepTheEndsOfTheLine(t *testing.T) {
+	for _, dash := range [][]float64{{1e-4, 1e-4}, {0.1, 1.4}} {
+		img, err := canvaspng.Render(canvas.Config{Width: 1040, Height: 2400, Label: "x", Draw: func(c *canvas.Context) {
+			c.SetLineWidth(16)
+			c.SetLineCap(canvas.RoundCap)
+			c.SetLineDash(dash...)
+			for i := range 100 {
+				c.MoveTo(20, float64(24*i+12))
+				c.LineTo(1020, float64(24*i+12))
+			}
+			c.Stroke()
+		}}, canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left, right := img.RGBAAt(14, 12).A, img.RGBAAt(1025, 12).A; left != 255 || right != 255 {
+			t.Errorf("with dashes of %v the ends are %d and %d", dash, left, right)
+		}
+	}
+}
+
+func TestManyCapsLeaveRoomForTurns(t *testing.T) {
+	_, err := canvaspng.Render(canvas.Config{Width: 1200, Height: 6200, Label: "x", Draw: func(c *canvas.Context) {
+		c.SetLineWidth(2)
+		c.SetLineCap(canvas.RoundCap)
+		c.SetLineJoin(canvas.RoundJoin)
+		c.SetLineDash(9, 1)
+		for i := range 123_000 {
+			c.LineTo(float64(6*min(i%400, 399-i%400)), float64(i/200*10+i%2*8))
+		}
+		c.Stroke()
+	}}, canvaspng.Options{Background: "transparent"})
+	if err != nil {
+		t.Error(err)
 	}
 }
 
@@ -829,6 +888,18 @@ func TestResizeIsBilinear(t *testing.T) {
 	}
 }
 
+func TestWhiteStaysWhite(t *testing.T) {
+	white := image.NewGray(image.Rect(0, 0, 40, 4096))
+	for i := range white.Pix {
+		white.Pix[i] = 255
+	}
+	for i, v := range canvaspng.Resize(white, white.Rect, image.Pt(40, 4)).Pix {
+		if v != 255 {
+			t.Fatalf("byte %d is %d", i, v)
+		}
+	}
+}
+
 func TestLongImagesAreReadByTheRow(t *testing.T) {
 	tall := image.NewGray(image.Rect(0, 0, 64, 60_000))
 	for i := range tall.Pix {
@@ -840,7 +911,8 @@ func TestLongImagesAreReadByTheRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.ReadMemStats(&after); after.TotalAlloc-before.TotalAlloc > 5<<20 {
+	// The race detector empties the pool that the buffers come from.
+	if runtime.ReadMemStats(&after); after.TotalAlloc-before.TotalAlloc > 50<<20 {
 		t.Errorf("an image of 60,000 rows takes %d MB", (after.TotalAlloc-before.TotalAlloc)>>20)
 	}
 	for y := range 20 {
@@ -903,12 +975,40 @@ func TestImagesAreResizedOnce(t *testing.T) {
 		}
 		return reads
 	}
-	twice := readsOf(stamp(2, 3))
-	if many := readsOf(stamp(50, 3)); twice < 2*side*side || many != twice {
+	// The left edge cuts each of these at another place.
+	twice := readsOf(stamp(2, -9))
+	if many := readsOf(stamp(50, -9)); twice < 2*side*side || many != twice {
 		t.Errorf("drawn at two sizes an image of %d pixels is read %d times, drawn 25 times at each %d", side*side, twice, many)
 	}
 	if away := readsOf(stamp(1, 500)); away != 0 {
 		t.Errorf("an image outside the picture is read %d times", away)
+	}
+}
+
+func TestKeptImagesHaveALimit(t *testing.T) {
+	img := image.NewAlpha(image.Rect(0, 0, 4096, 2049))
+	if one, two := canvaspng.Kept(img, image.Pt(4096, 2048)), canvaspng.Kept(img, image.Pt(4096, 2048), image.Pt(4096, 2049)); one != 4096*2048 || two != 4096*2049 {
+		t.Errorf("%d pixels are kept, and %d after another image", one, two)
+	}
+}
+
+func TestImagesMayStartAnywhere(t *testing.T) {
+	whole := image.NewGray(image.Rect(0, 0, 60, 60))
+	for i := range whole.Pix {
+		whole.Pix[i] = uint8(i % 251)
+	}
+	drawn := func(img image.Image, from canvas.Rect) []byte {
+		got, err := canvaspng.Render(small(func(c *canvas.Context) {
+			c.DrawImageRect("/a.png", from, canvas.Rect{W: 40, H: 20})
+		}), canvaspng.Options{Image: func(string) (image.Image, error) { return img, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Pix
+	}
+	part := whole.SubImage(image.Rect(10, 20, 50, 50))
+	if !bytes.Equal(drawn(part, canvas.Rect{X: 5, Y: 3, W: 20, H: 10}), drawn(whole, canvas.Rect{X: 15, Y: 23, W: 20, H: 10})) {
+		t.Error("a part of an image is not drawn from its own corner")
 	}
 }
 
