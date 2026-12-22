@@ -384,7 +384,7 @@ func (ds *UIHost) LLMMDWithSEO(ctx context.Context, base string, scr *app.Screen
 	if !res.Allowed {
 		return res.MD
 	}
-	if prefix := ds.llmMDSEOPrefix(ctx, base, scr, res.Title, res.Component); prefix != "" {
+	if prefix := ds.llmMDSEOPrefix(res.WithResolvers(ctx), base, scr, res.Title, res.Component); prefix != "" {
 		return prefix + "\n" + res.MD
 	}
 	return res.MD

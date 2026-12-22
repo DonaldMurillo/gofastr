@@ -66,10 +66,14 @@ func (r RenderResult) WithResolvers(ctx context.Context) context.Context {
 	if r.overlay != nil {
 		ctx = withOverlay(withOverlayOrigin(ctx, r.overlay.origin), r.overlay.as)
 	}
-	if r.resolvers == nil {
+	return r.resolvers.carry(ctx)
+}
+
+func (s *resolverState) carry(ctx context.Context) context.Context {
+	if s == nil {
 		return ctx
 	}
-	return withResolvePhase(context.WithValue(ctx, resolverContextKey{}, r.resolvers), resolvePhaseRegion)
+	return withResolvePhase(context.WithValue(ctx, resolverContextKey{}, s), resolvePhaseRegion)
 }
 
 // FillFailure records one outlet fill that failed and was contained to its outlet.

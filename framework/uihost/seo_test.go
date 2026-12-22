@@ -834,6 +834,53 @@ func TestHeadReadsTheRoutesResolvers(t *testing.T) {
 	}
 }
 
+// The front matter of a page's llm.md reads them too.
+func TestLLMMDReadsTheRoutesResolvers(t *testing.T) {
+	a, runs := app.NewApp("Site"), 0
+	a.RegisterScreen(resolvedScreen(&runs), nil)
+	w := httptest.NewRecorder()
+	New(a, WithPublicLLMMD()).ServeHTTP(w, httptest.NewRequest("GET", "/order/llm.md", nil))
+	if body := w.Body.String(); !strings.Contains(body, `"About Order 42"`) || strings.Contains(body, "unresolved") {
+		t.Errorf("the front matter did not read the resolver:\n%s", body)
+	}
+	if runs != 1 {
+		t.Errorf("the resolver ran %d times, want 1", runs)
+	}
+}
+
+// A resolver only the description reads runs after the document, and
+// still sees the route's parameters.
+func TestLLMMDDescriptionSeesTheRouteMatch(t *testing.T) {
+	order := app.NewKey[string]("order")
+	a := app.NewApp("Site")
+	a.RegisterScreen(app.NewScreen("/orders/:id", &lateResolvedComp{order: order}).Resolve(order.From(func(ctx context.Context) (string, error) {
+		m, _ := app.MatchFromContext(ctx)
+		return "Order " + m.Param("id"), nil
+	})), nil)
+	w := httptest.NewRecorder()
+	New(a, WithPublicLLMMD()).ServeHTTP(w, httptest.NewRequest("GET", "/orders/42/llm.md", nil))
+	if body := w.Body.String(); !strings.Contains(body, `description: "About Order 42"`) {
+		t.Errorf("the description's resolver did not see the route:\n%s", body)
+	}
+}
+
+type lateResolvedComp struct {
+	component.ContextOnly
+	order *app.Key[string]
+}
+
+func (c *lateResolvedComp) SetParams(map[string]string) {}
+
+func (c *lateResolvedComp) RenderCtx(context.Context) render.HTML { return "page" }
+
+func (c *lateResolvedComp) ScreenDescription(ctx context.Context) string {
+	v, err := c.order.Get(ctx)
+	if err != nil {
+		return "unresolved"
+	}
+	return "About " + v
+}
+
 // A page's og:image replaces the site's WithHeadHTML image with its size
 // tags, and the rest of the host's head stays.
 func TestPageImageReplacesTheHostHeadsImage(t *testing.T) {
