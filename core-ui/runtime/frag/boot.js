@@ -274,11 +274,13 @@
   // the old choice back, so those keep their default.
   const _rpcClick = window.__gofastr._rpcClick = (e, n) => {
     if (!/^(checkbox|radio)$/.test(n.type)) { e.preventDefault(); }
-    _rpc(n, 0, { on: n.checked }).catch(() => {
-      _warnModuleUnavailable('RPC');
-      if (!n.checked && n.type !== 'checkbox') return;
-      n.checked = !n.checked;
-      for (const c of document.getElementsByName(n.name)) if (n.type === 'radio' && c.form === n.form) c.checked = c.defaultChecked;
+    _rpc(n, 0, { on: n.checked }).catch(async () => {
+      // A form's own fallback runs first: it submits only what the reader
+      // left unchanged.
+      await _warnModuleUnavailable('RPC');
+      if (n.type === 'checkbox') n.checked = !n.checked;
+      else if (!n.checked || !_conn(n)) return;
+      else [n, ...document.getElementsByName(n.name)].forEach((c) => { if (c.form === n.form) c.checked = c.defaultChecked; });
       n.dispatchEvent(new Event('change', { bubbles: true }));
     });
   };
@@ -481,7 +483,7 @@
         selector: v.s.join(','),
         idle: !!v.i,
         requires: v.r || [],
-        interactions: (v.x || []).filter((y) => y && y.event),
+        interactions: (v.x || []).filter((y) => y?.event),
       }));
     } catch (_) {
       // Silent on purpose: the kernel boots on its own module table

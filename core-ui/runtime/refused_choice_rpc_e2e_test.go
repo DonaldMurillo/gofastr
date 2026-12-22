@@ -192,14 +192,21 @@ func saved(controls, attrs string) string {
 }
 
 const (
-	rpcBox  = `<input type="checkbox" id="x" name="x" data-cui-rpc="/act">`
-	rpcBox2 = `<input type="checkbox" id="y" name="y" data-cui-rpc="/act">`
-	plainD  = `<input type="radio" id="d" name="p" value="d">`
-	plainE  = `<input type="radio" id="e" name="p" value="e">`
-	reset   = ` data-cui-rpc-reset`
-	askAttr = ` data-cui-confirm="Sure?"`
-	onInput = ` data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="10"`
-	onGet   = ` data-cui-rpc-method="GET"`
+	rpcBox   = `<input type="checkbox" id="x" name="x" data-cui-rpc="/act">`
+	rpcBox2  = `<input type="checkbox" id="y" name="y" data-cui-rpc="/act">`
+	plainD   = `<input type="radio" id="d" name="p" value="d">`
+	plainE   = `<input type="radio" id="e" name="p" value="e">`
+	reset    = ` data-cui-rpc-reset`
+	askAttr  = ` data-cui-confirm="Sure?"`
+	onSignal = ` data-cui-rpc-signal="s"`
+	// unnamed boxes post on click, and no form sends them.
+	unnamed  = `<input type="checkbox" id="v" data-cui-rpc="/act">`
+	unnamed2 = `<input type="checkbox" id="w" data-cui-rpc="/act">`
+	plainBox = `<input type="checkbox" id="n" name="n">`
+	refresh  = `<button id="k" data-cui-rpc="/act/refresh"` + onSignal + `>Refresh</button>`
+	onSaved  = `$('f').addEventListener('gofastr:formresult', (e) => seen.push('saved ' + e.detail.ok)); `
+	onInput  = ` data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="10"`
+	onGet    = ` data-cui-rpc-method="GET"`
 )
 
 // The click is not cancelled, so nothing but the answer says whether the
@@ -356,9 +363,33 @@ $('x').click(); await sent(1); $('save').click(); await sent(2); await answer(1,
 		{name: "a save that resets the form starts over", page: saved(choices("", ""), reset),
 			script: `$('b').click(); await answer(1, 200); $('save').click(); await answer(2, 200); see(); $('c').click(); await answer(3, 422); see()`,
 			want:   []string{"a", "a"}},
+		{name: "a save that resets the form, then an older acceptance", page: saved(choices("", ""), reset),
+			script: `$('b').click(); await sent(1); $('save').click(); await sent(2); await answer(2, 200); see(); await answer(1, 200); $('c').click(); await answer(3, 422); see()`,
+			want:   []string{"a", "a"}},
+		{name: "a refusal after a save that reset the form, an older request out", page: saved(choices("", ""), reset),
+			script: `$('b').click(); await sent(1); $('save').click(); await sent(2); await answer(2, 200); $('c').click(); await answer(3, 422); see()`,
+			want:   []string{"a"}},
 		{name: "a save that resets the form, then an older refusal", page: saved(choices("", ""), reset),
 			script: `$('b').click(); await sent(1); $('save').click(); await sent(2); await answer(2, 200); $('b').click(); await sent(3); await answer(1, 422); see(); await answer(3, 200); see()`,
 			want:   []string{"b", "b"}},
+		{name: "put back while a save that does not send it is out", page: saved(unnamed+unnamed2, reset),
+			script: onSaved + `$('w').checked = true; $('v').click(); await sent(1); $('save').click(); await sent(2); await answer(1, 422); see(); await answer(2, 200); see()`,
+			want:   []string{"w", "saved true", ""}},
+		{name: "put back while a button's request is out", page: inForm(rpcBox + `<button type="button" id="k" data-cui-rpc="/act/publish">Publish</button>`),
+			script: onSaved + `$('x').click(); await sent(1); $('k').click(); await sent(2); await answer(1, 422); await answer(2, 200); see()`,
+			want:   []string{"saved true", ""}},
+		{name: "put back while a queued save waits", page: saved(unnamed+plainBox, reset),
+			script: `$('save').click(); await sent(1); $('v').click(); await sent(2); $('n').click(); $('save').click(); await wait(100); await answer(2, 422); see(); await answer(1, 200); await sent(3); await answer(3, 200); see()`,
+			want:   []string{"n", ""}, sent: []string{`{}`, `{}`, `{"n":"on"}`}},
+		{name: "put back while a save's body arrives", page: saved(unnamed+unnamed2, reset),
+			script: onSaved + `$('w').checked = true; $('v').click(); await sent(1); $('save').click(); await sent(2); await answer(2, -200); await answer(1, 422); see(); await answer(2, 200); see()`,
+			want:   []string{"saved true", "w", ""}},
+		{name: "a save replaced on its signal", page: saved(rpcBox, onSignal) + refresh,
+			script: `$('x').click(); await sent(1); $('save').click(); await sent(2); $('k').click(); await sent(3); await answer(1, 422); see()`,
+			want:   []string{"x"}},
+		{name: "bound to its own signal", page: inForm(`<input type="checkbox" id="x" name="x" data-cui-rpc="/act"` + onSignal + ` data-cui-signal="s" data-cui-signal-mode="attr" data-cui-signal-attr="checked">`),
+			script: `$('x').click(); await answer(1, 422); see(); $('x').click(); await answer(2, 302); see()`,
+			want:   []string{"", ""}},
 		{name: "input and change events follow", page: inForm(choices("", "")),
 			script: `$('b').click(); for (const t of ['input', 'change']) $('f').addEventListener(t, (e) => seen.push(t + ' ' + e.target.id)); await answer(1, 422)`,
 			want:   []string{"input a", "change a"}},
@@ -370,6 +401,17 @@ $('x').click(); await sent(1); $('save').click(); await sent(2); await answer(1,
 			page:   inForm(choices("", "")+plainD) + rpcBox + rpcBox2 + `<input type="radio" id="u" data-cui-rpc="/act">`,
 			script: `$('b').click(); $('d').click(); $('x').checked = true; $('x').click(); $('y').click(); $('y').click(); $('u').click(); await wait(600); see()`,
 			want:   []string{"d+x"}},
+		{name: "no rpc.js, radios swapped in since", missing: "rpc",
+			page:   `<div id="page">` + choices("", "") + `</div>`,
+			script: "$('b').click(); $('page').innerHTML = `" + choices("", "") + plainD + "`; $('d').click(); await wait(600); see()",
+			want:   []string{"d"}},
+		{name: "no rpc.js, an unnamed radio rendered checked", missing: "rpc", page: `<input type="radio" id="u" data-cui-rpc="/act" checked>`,
+			script: `$('u').click(); await wait(600); see()`, want: []string{"u"}},
+		{name: "no rpc.js, then the browser's own submit", missing: "rpc",
+			page: `<form id="f" method="post" action="/act" data-cui-spa>` + rpcBox + `<button id="save">Save</button></form>`,
+			script: `$('f').addEventListener('submit', (e) => { if ($('f')._cuiNativeSubmit) { e.preventDefault(); seen.push('sent x ' + new FormData($('f')).get('x')); } });
+$('x').click(); $('save').click(); await wait(600); see()`,
+			want: []string{"sent x on", ""}},
 		{name: "a button without rpc.js", missing: "rpc",
 			page:   inForm(`<input type="radio" id="a" name="p" checked><input type="radio" id="b" name="p"><button type="button" id="k" name="p" data-cui-rpc="/act">Check</button>`),
 			script: `$('b').click(); $('f').addEventListener('change', see); $('k').click(); await wait(600); see()`, want: []string{"b"}},
@@ -402,6 +444,9 @@ func TestConfirmedCheckableRPC(t *testing.T) {
 			script: `$('f').addEventListener('gofastr:formresult', (e) => seen.push('saved ' + e.detail.ok));
 $('x').click(); await wait(100); $('save').click(); await asked(); await reply('cancel'); see(); await answer(1, 200); see()`,
 			want: []string{"x", "saved true", "x"}, sent: []string{`{"x":"on"}`}},
+		{name: "declined while a button's request is out", page: inForm(askBox + `><button type="button" id="k" data-cui-rpc="/act/publish">Publish</button>`), slow: "confirm",
+			script: onSaved + `$('x').click(); await wait(100); $('k').click(); await sent(1); await asked(); await reply('cancel'); see(); await answer(1, 200)`,
+			want:   []string{"", "saved true"}},
 		{name: "radio accepted", page: inForm(choices("", askAttr)),
 			script: `$('b').click(); await asked(); await reply('accept'); await answer(1, 204); see()`, want: []string{"b"}, sent: []string{`{"p":"b"}`}},
 		{name: "radio declined", page: inForm(choices("", askAttr)),

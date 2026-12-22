@@ -27,6 +27,8 @@
   // save brings its own submit-time snapshot (o.ed); direct calls fall back to
   // live controls. Uses ?? so an empty snapshot is never discarded.
   const _ie = (f, o) => o?.ed ?? _edit(f);
+  // _eds holds the edit snapshot of each form's request until it is done.
+  const _eds = new Set();
   // _hd reports whether a POST is in flight for form, dropping a
   // re-submit of its payload (and any queued edit: the newest value is
   // the one already out) or queueing a different one. The queued save
@@ -36,10 +38,12 @@
   const _hd = (form, sig, opts, a) => {
     const f = _po.get(form), fd = f && _fd(form, opts);
     if (!f) return false;
-    const w = f.q?.w;
-    if (!_eq(f.sig, sig)) _la.set(form, f.q = { ...opts, w: _send(form, form, opts, !a[5]), a, confirmed: true, e: NS._navShown, fd, json: _fj(fd, form), ed: _ie(form, opts) });
-    else if (f.q) { f.q = null; _la.set(form, f.tok); }
-    _end(w);
+    const old = f.q?.w;
+    if (!_eq(f.sig, sig)) {
+      const w = _send(form, form, opts, !a[5]);
+      _la.set(form, f.q = { ...opts, w, a, confirmed: true, e: NS._navShown, fd, json: _fj(fd, form), ed: w.e });
+    } else if (f.q) { f.q = null; _la.set(form, f.tok); }
+    _end(old);
     return true;
   };
   // _rel ends the hold tok placed and sends the queued save.
@@ -162,7 +166,8 @@
   // A clicked checkbox or radio shows the reader's choice before the
   // server has it, so each request that carries choices is recorded while
   // it is out: s orders them, m maps each control to the state it sends, n
-  // is the clicked control whose own request it is, f its form. _has holds
+  // is the clicked control whose own request it is, f its form and e the
+  // edit snapshot a queued save starts from. _has holds
   // the state each control last had accepted. A choice whose own request
   // failed is marked in _bad, by control and state, while a request still
   // carries it. It goes back once none does, unless the reader chose again:
@@ -189,15 +194,17 @@
     if (all) for (const c of cs) if (_cb.test(c?.type) && c.name && !c.matches(':disabled') && (f === n || _ga(c, 'data-cui-rpc') === path)) at.add(_key(c));
     cs.forEach((c, i) => _cb.test(c?.type) && at.has(_key(c)) && m.set(c, cs[i + 1]));
     if (pick) m.set(n, n.checked);
-    const d = { s: ++_seq, m, n: pick && n, f };
+    const d = { s: ++_seq, m, n: pick && n, f, e: cs };
     _out.add(d);
     return d;
   }
-  // _end takes d's answer: ok when the server accepted it.
+  // _end takes d's answer: ok when the server accepted it. 1 is an answer
+  // never read, since a newer request on the signal replaced this one: each
+  // choice counts as taken unless a newer request sends it too.
   function _end(d, ok) {
     if (!_out.delete(d)) return;
     for (const [c, on] of d.m) {
-      if (!ok) c === d.n && _bad[on].add(c);
+      if (!ok || ok === 1 && [..._out].some((o) => o.s > d.s && o.m.get(c) === on)) c === d.n && _bad[on].add(c);
       else if (!(_has.get(c)?.[0] > d.s)) _has.set(c, [d.s, on]);
     }
     for (const c of d.m.keys()) {
@@ -206,12 +213,20 @@
     }
   }
   // _back shows c's group as _state has it. A swapped-out c still reads as
-  // checked, so a group that shows another choice was chosen again.
+  // checked, so a group that shows another choice was chosen again. The
+  // snapshots of the forms out move too: a put-back is not the reader's edit.
   function _back(c, f) {
     const g = [...(f ? _els(f) : document.querySelectorAll('input[type=radio]'))].filter((x) => x !== c && _key(x) === _key(c) && (f || !x.form));
     if (g.some((x) => x.checked)) return;
     let to = c;
-    for (const x of [c, ...g]) if ((x.checked = _state(x))) to = x;
+    for (const x of [c, ...g]) {
+      const on = _state(x);
+      for (const e of [..._eds, ...[..._out].map((d) => d.e)]) {
+        const i = e.indexOf(x) + 1;
+        if (i) e[i] = on;
+      }
+      if ((x.checked = on)) to = x;
+    }
     _said(to);
   }
   const _said = (c) => ['input', 'change'].forEach((t) => c.dispatchEvent(new Event(t, { bubbles: true })));
@@ -274,7 +289,7 @@
     // The form holds an edit newer than the save while its editable
     // controls now differ from edit, which starts from the queued/cold
     // or current snapshot and moves on reset.
-    let edit = src && _ie(src, opts);
+    const edit = src && _ie(src, opts);
     const same = () => !src || _eq(edit, _edit(src));
 
     // A trigger that carries a value (a form, a control, a carrier of
@@ -361,7 +376,8 @@
       _own.set(node, tok);
     }
     if (once) _lk(node, sig, tok);
-    let got; // answered: a later throw is no network failure
+    if (src) _eds.add(edit);
+    let got; // answered (2: refused): a later throw is no network failure
     try {
       if (!p && !NS._originOK(url)) return;
       const r = await NS.fetch(NS._lp?.(url) ?? url, {
@@ -372,7 +388,7 @@
         credentials: 'same-origin',
         redirect: 'follow',
       });
-      got = true;
+      got = 1;
       // A write leaves the page it ran on stale: the screen cache holds
       // that page as fetched, before the write, and Back replayed it (a
       // row an island had just added was gone, a deleted record was
@@ -385,7 +401,10 @@
       // optional.
       // A plain form's save answers with a redirect; it ends here, not
       // after the body, which a newer request on the signal can cut off.
-      _end(w, r.ok && (p || !r.redirected));
+      // A refused one ends below, after the signal has its value: that
+      // paints a control bound to it.
+      if (r.ok && (p || !r.redirected)) _end(w, true);
+      else got = 2;
       if (r.ok && !r.redirected) {
         NS._inval?.(r);
         if (ro && method !== 'GET') NS.invalidate(ro);
@@ -487,7 +506,8 @@
       // Through the prototype: a control named reset shadows the form's.
       // Refresh edit after reset so the runtime's own reset never reads
       // as a newer edit when an open or navigate checks left() below.
-      if (reset && !e) HTMLFormElement.prototype.reset.call(node), edit = _edit(src), edit.forEach((c) => _has.delete(c));
+      // What it shows counts as accepted now, over any request out.
+      if (reset && !e) HTMLFormElement.prototype.reset.call(node), edit.splice(0, edit.length, ..._edit(src)), edit.forEach((c) => c?.type && _has.set(c, [++_seq, c.checked]));
 
       // data-cui-rpc-after-done is written through dataset so repeated clicks
       // cannot reapply one-shot text or disabled state.
@@ -541,9 +561,8 @@
       if (once) _rel(node, tok);
       if (_ctls.get(sn) === ctl) _ctls.delete(sn);
       if (busy) _rb.delete(node);
-      // The answer to a request that a newer one on its signal replaced is
-      // never read: it counts as taken unless the newer one carries it.
-      _end(w, ctl?.signal?.aborted && ![..._out].some((d) => d !== w && d.m.get(node) === w?.m.get(node)));
+      _eds.delete(edit);
+      _end(w, got !== 2 && ctl?.signal?.aborted && 1);
       // A dispatch that took the node over owns its busy state now.
       if (_own.get(node) === tok) {
         // An after-disable that already ran keeps the node disabled.
