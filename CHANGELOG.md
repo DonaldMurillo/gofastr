@@ -159,6 +159,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Two tables that use the same index name in one schema are now refused when
+  only one of them names the schema, as with `main.orders` and `invoices` on
+  SQLite. Before, the second table's index was left out without a message, so
+  a unique one let duplicates in.
 - **Markdown links and images may have a title.** `[a](/x "title")` put the
   title into the address, so the link was broken. It is now the `title`
   attribute.

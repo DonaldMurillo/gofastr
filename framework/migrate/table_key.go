@@ -12,11 +12,14 @@ import (
 // tableKey is the name two spellings of one table share: lower case, the
 // default schema (main, public) dropped.
 func tableKey(dialect Dialect, table string) string {
-	def := "main."
+	return strings.TrimPrefix(strings.ToLower(table), defaultSchema(dialect)+".")
+}
+
+func defaultSchema(dialect Dialect) string {
 	if dialect == DialectPostgres {
-		def = "public."
+		return "public"
 	}
-	return strings.TrimPrefix(strings.ToLower(table), def)
+	return "main"
 }
 
 // refersTo reports whether ref, the parent a REFERENCES clause in child's

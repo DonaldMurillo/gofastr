@@ -261,20 +261,17 @@ type planDiff struct {
 }
 
 func newPlanDiff(plan Plan, prev SchemaSnapshot, dialect Dialect) (*planDiff, error) {
-	g := &planDiff{plan: plan, dialect: dialect, all: map[string]*entity.Entity{}, declared: map[string]bool{}}
-	if plan.Registry != nil {
-		g.all = UnionEntities(plan.Registry)
-		var err error
-		if g.ordered, err = topoSortEntities(g.all); err != nil {
-			return nil, err
-		}
-		if err := checkIndexNames(g.ordered, g.all); err != nil {
-			return nil, err
-		}
-		if err := checkGeneratedPivotDeclarations(g.ordered, g.all, dialect); err != nil {
-			return nil, err
-		}
+	ordered, all, err := planEntities(plan.Registry)
+	if err != nil {
+		return nil, err
 	}
+	if err := checkIndexNames(ordered, all, defaultSchema(dialect)); err != nil {
+		return nil, err
+	}
+	if err := checkGeneratedPivotDeclarations(ordered, all, dialect); err != nil {
+		return nil, err
+	}
+	g := &planDiff{plan: plan, dialect: dialect, ordered: ordered, all: all, declared: map[string]bool{}}
 	tables := declaredTableNames(g.all)
 	for _, t := range tables {
 		g.declared[tableKey(dialect, t)] = true
