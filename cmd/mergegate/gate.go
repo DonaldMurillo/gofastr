@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -30,32 +31,37 @@ func (g gate) check(payload []byte) []string {
 	}
 	var reasons []string
 	for _, m := range merges(ev, g.origin) {
-		if m.repo != "" && !slices.Contains(gated, strings.ToLower(m.repo)) {
-			continue
+		reasons = append(reasons, g.hold(m)...)
+	}
+	return reasons
+}
+
+// hold returns why one merge must wait.
+func (g gate) hold(m merge) []string {
+	if m.repo != "" && !slices.Contains(gated, strings.ToLower(m.repo)) {
+		return nil
+	}
+	if m.repo == "" || m.number == "" {
+		return []string{"write the repository (-R owner/name) and pull request number out in the command, without variables, and use REST rather than GraphQL, so the labels can be checked first"}
+	}
+	if m.permitted {
+		return nil
+	}
+	numbers := []string{m.number}
+	if m.stack {
+		var err error
+		if numbers, err = g.stackUpTo(m); err != nil {
+			return []string{err.Error()}
 		}
-		if m.repo == "" || m.number == "" {
-			reasons = append(reasons, "write the repository (-R owner/name) and pull request number out in the command, without variables, and use REST rather than GraphQL, so the labels can be checked first")
-			continue
+	}
+	var reasons []string
+	for _, n := range numbers {
+		why, err := g.pull(m.repo, n)
+		if err != nil {
+			why = append(why, "its state cannot be read: "+err.Error())
 		}
-		if m.permitted {
-			continue
-		}
-		numbers := []string{m.number}
-		if m.stack {
-			var err error
-			if numbers, err = g.stackUpTo(m); err != nil {
-				reasons = append(reasons, err.Error())
-				continue
-			}
-		}
-		for _, n := range numbers {
-			why, err := g.pull(m.repo, n)
-			if err != nil {
-				why = append(why, "its state cannot be read: "+err.Error())
-			}
-			for _, w := range why {
-				reasons = append(reasons, fmt.Sprintf("%s#%s: %s", m.repo, n, w))
-			}
+		for _, w := range why {
+			reasons = append(reasons, fmt.Sprintf("%s#%s: %s", m.repo, n, w))
 		}
 	}
 	return reasons
@@ -103,7 +109,11 @@ func (g gate) pull(repo, number string) ([]string, error) {
 			Name string `json:"name"`
 		} `json:"labels"`
 		Head struct {
-			SHA string `json:"sha"`
+			SHA  string `json:"sha"`
+			Ref  string `json:"ref"`
+			Repo struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
 		} `json:"head"`
 	}
 	if err := g.get(&pr, base+"/pulls/"+number); err != nil {
@@ -118,7 +128,7 @@ func (g gate) pull(repo, number string) ([]string, error) {
 		}
 	}
 	if isReady {
-		pushed, err := g.pushedAt(base, pr.Head.SHA)
+		pushed, err := g.pushedAt(pr.Head.Repo.FullName, pr.Head.Ref, pr.Head.SHA)
 		if err != nil {
 			return why, err
 		}
@@ -142,35 +152,27 @@ func (g gate) pull(repo, number string) ([]string, error) {
 	return why, nil
 }
 
-// pushedAt is when GitHub first saw the commit: its oldest check suite. The
-// commit's own date is only used without one, since the author sets it.
-func (g gate) pushedAt(base, sha string) (time.Time, error) {
-	var suites struct {
-		CheckSuites []struct {
-			CreatedAt time.Time `json:"created_at"`
-		} `json:"check_suites"`
+// pushedAt is when the branch last moved to the commit. Commit dates and
+// check suites would not do: a commit can exist long before it is pushed here.
+func (g gate) pushedAt(repo, branch, sha string) (time.Time, error) {
+	var moves []struct {
+		After     string    `json:"after"`
+		Timestamp time.Time `json:"timestamp"`
 	}
-	if err := g.get(&suites, base+"/commits/"+sha+"/check-suites?per_page=100"); err != nil {
+	path := "repos/" + repo + "/activity?per_page=100&ref=" + url.QueryEscape("refs/heads/"+branch)
+	if err := g.get(&moves, path); err != nil {
 		return time.Time{}, err
 	}
-	var first time.Time
-	for _, s := range suites.CheckSuites {
-		if first.IsZero() || s.CreatedAt.Before(first) {
-			first = s.CreatedAt
+	var last time.Time
+	for _, m := range moves {
+		if m.After == sha && m.Timestamp.After(last) {
+			last = m.Timestamp
 		}
 	}
-	if !first.IsZero() {
-		return first, nil
+	if last.IsZero() {
+		return last, fmt.Errorf("GitHub lists no push of %s to %s", sha, branch)
 	}
-	var c struct {
-		Commit struct {
-			Committer struct {
-				Date time.Time `json:"date"`
-			} `json:"committer"`
-		} `json:"commit"`
-	}
-	err := g.get(&c, base+"/commits/"+sha)
-	return c.Commit.Committer.Date, err
+	return last, nil
 }
 
 // markedAt is when ready-to-merge was last added.
@@ -212,17 +214,9 @@ func (g gate) openThreads(repo, number string) (int, error) {
 	if err == nil {
 		return strings.Count(string(out), "false"), nil
 	}
-	var threads []struct {
-		Resolved bool `json:"resolved"`
-	}
-	if err := g.get(&threads, "repos/"+repo+"/pulls/"+number+"/ccr/review_threads"); err != nil {
+	out, err = g.gh("api", "repos/"+repo+"/pulls/"+number+"/ccr/review_threads", "--paginate", "--jq", ".[].resolved")
+	if err != nil {
 		return 0, err
 	}
-	open := 0
-	for _, t := range threads {
-		if !t.Resolved {
-			open++
-		}
-	}
-	return open, nil
+	return strings.Count(string(out), "false"), nil
 }

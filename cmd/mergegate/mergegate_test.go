@@ -60,8 +60,15 @@ func TestWhatACommandMerges(t *testing.T) {
 		"gh pr merge https://github.com/" + native + "/pull/5 --merge": nativeFive,
 		"GH_REPO=" + native + " gh pr merge 5":                         nativeFive,
 		"export GH_REPO=" + native + "\ngh pr merge 5":                 nativeFive,
-		"cd ../gofastr-native && gh pr merge 5":                        nativeFive,
-		"cd /w/gofastr-native; gh pr merge 5":                          nativeFive,
+		"git commit -m \"$(cat <<'EOF'\nfix: don't lose state\n1) a (b\nEOF\n)\" && gh pr merge 5": five,
+		"gh pr comment 5 --body \"$(cat <<'EOF'\nIt isn't \\` blocked\nEOF\n)\"\ngh pr merge 5":    five,
+		"(cd /w/tally && git status); gh pr merge 5":                                               five,
+		"x=$(cd /w/tally; pwd); gh pr merge 5":                                                     five,
+		"(cd ../gofastr-native && gh pr merge 5)":                                                  nativeFive,
+		"case $x in a) gh pr merge 5;; esac":                                                       five,
+		"cat <<'EOF' | bash\ngh pr merge 5\nEOF":                                                   five,
+		"cd ../gofastr-native && gh pr merge 5":                                                    nativeFive,
+		"cd /w/gofastr-native; gh pr merge 5":                                                      nativeFive,
 
 		`cd "$dir" && gh pr merge 5`:            noRepo,
 		"cd /w && gh pr merge 5":                noRepo,
@@ -83,19 +90,20 @@ func TestWhatACommandMerges(t *testing.T) {
 		"bash scripts/stack.sh merge 5":                                       stack,
 		"gh stack merge 5":                                                    stack,
 
-		"gh api repos/" + here + "/pulls/5/merge":                    nil,
-		"gh api -X DELETE repos/" + here + "/pulls/5/ccr/auto_merge": nil,
-		"gh api -X PUT repos/" + here + "/pulls/5/update-branch":     nil,
-		"gh pr merge 5 --disable-auto":                               nil,
-		"gh pr merge --help":                                         nil,
-		"gh pr view 5 --json mergeable":                              nil,
-		"git merge origin/main":                                      nil,
-		"git commit -m \"stop (gh pr merge 5) by hand\"":             nil,
-		"git commit -F - <<'EOF'\ngh pr merge 5 is refused\nEOF\nls": nil,
-		"cat > notes <<EOF\ngh pr merge 5\nEOF":                      nil,
-		`grep -rn "gh pr merge" docs`:                                nil,
-		"ls # gh pr merge 5":                                         nil,
-		"./scripts/stack.sh view 5":                                  nil,
+		"gh api repos/" + here + "/pulls/5/merge":                            nil,
+		"gh api -X DELETE repos/" + here + "/pulls/5/ccr/auto_merge":         nil,
+		"gh api -X PUT repos/" + here + "/pulls/5/update-branch":             nil,
+		"gh pr merge 5 --disable-auto":                                       nil,
+		"gh pr merge --help":                                                 nil,
+		"gh pr view 5 --json mergeable":                                      nil,
+		"git merge origin/main":                                              nil,
+		"git commit -m \"stop (gh pr merge 5) by hand\"":                     nil,
+		"git commit -F - <<'EOF'\ngh pr merge 5 is refused\nEOF\nls":         nil,
+		"cat > notes <<EOF\ngh pr merge 5\nEOF":                              nil,
+		"gh api repos/x/y/issues/5/comments -f body='uses mergePullRequest'": nil,
+		`grep -rn "gh pr merge" docs`:                                        nil,
+		"ls # gh pr merge 5":                                                 nil,
+		"./scripts/stack.sh view 5":                                          nil,
 	} {
 		if got := merges(shellEvent(cmd), origins); fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("%s\n got %v\nwant %v", cmd, got, want)
@@ -140,15 +148,17 @@ func TestRepoFromURL(t *testing.T) {
 	}
 }
 
+const activity = "repos/someone/fork/activity?per_page=100&ref=refs%2Fheads%2Fa%2Fb"
+
 // fake answers gh calls by path; a path it does not hold fails.
 type fake map[string]string
 
 func ready5() fake {
 	const base = "repos/" + here
 	return fake{
-		base + "/pulls/5": `{"labels":[{"name":"ready-to-merge"}],"head":{"sha":"abc"}}`,
-		base + "/commits/abc/check-suites?per_page=100": `{"check_suites":[{"created_at":"2026-01-02T10:05:00Z"},{"created_at":"2026-01-02T10:00:00Z"}]}`,
-		base + "/issues/5/events?per_page=100&page=1":   `[{"event":"labeled","label":{"name":"ready-to-merge"},"created_at":"2026-01-02T10:01:00Z"}]`,
+		base + "/pulls/5": `{"labels":[{"name":"ready-to-merge"}],"head":{"sha":"abc","ref":"a/b","repo":{"full_name":"someone/fork"}}}`,
+		activity:          `[{"after":"new","timestamp":"2026-01-02T11:00:00Z"},{"after":"abc","timestamp":"2026-01-02T10:00:00Z"},{"after":"abc","timestamp":"2026-01-02T09:00:00Z"}]`,
+		base + "/issues/5/events?per_page=100&page=1": `[{"event":"labeled","label":{"name":"ready-to-merge"},"created_at":"2026-01-02T10:01:00Z"}]`,
 		"graphql": "",
 	}
 }
@@ -173,7 +183,7 @@ func TestPullRequestState(t *testing.T) {
 	threads := base + "/pulls/5/ccr/review_threads"
 	events := base + "/issues/5/events?per_page=100&page="
 	labels := func(names string) string {
-		return `{"labels":[{"name":"` + strings.ReplaceAll(names, " ", `"},{"name":"`) + `"}],"head":{"sha":"abc"}}`
+		return `{"labels":[{"name":"` + strings.ReplaceAll(names, " ", `"},{"name":"`) + `"}],"head":{"sha":"abc","ref":"a/b","repo":{"full_name":"someone/fork"}}}`
 	}
 	marked := func(at string) string {
 		return `[{"event":"labeled","label":{"name":"ready-to-merge"},"created_at":"` + at + `"}]`
@@ -194,12 +204,11 @@ func TestPullRequestState(t *testing.T) {
 		{name: "marked again on page two", set: fake{
 			events + "1": "[" + strings.Repeat(`{"event":"closed"},`, 99) + strings.Trim(marked("2026-01-02T09:59:00Z"), "[]") + "]",
 			events + "2": marked("2026-01-02T10:09:00Z")}},
-		{name: "commit without suites", set: fake{
-			base + "/commits/abc/check-suites?per_page=100": `{"check_suites":[]}`,
-			base + "/commits/abc":                           `{"commit":{"committer":{"date":"2026-01-02T10:02:00Z"}}}`}, want: "pushed after"},
+		{name: "pushed again after ready", set: fake{activity: `[{"after":"abc","timestamp":"2026-01-02T10:02:00Z"},{"after":"abc","timestamp":"2026-01-02T09:00:00Z"}]`}, want: "pushed after"},
+		{name: "push not listed", set: fake{activity: `[{"after":"old","timestamp":"2026-01-02T09:00:00Z"}]`}, want: "lists no push"},
 		{name: "open threads", set: fake{"graphql": "false\ntrue\nfalse\n"}, want: "2 review threads"},
-		{name: "open thread over REST", drop: "graphql", set: fake{threads: `[{"resolved":true},{"resolved":false}]`}, want: "1 review threads"},
-		{name: "resolved over REST", drop: "graphql", set: fake{threads: `[{"resolved":true}]`}},
+		{name: "open thread over REST", drop: "graphql", set: fake{threads: "true\nfalse\n"}, want: "1 review threads"},
+		{name: "resolved over REST", drop: "graphql", set: fake{threads: "true\n"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := ready5()
@@ -234,7 +243,7 @@ func TestAnUnreadableStateIsRefused(t *testing.T) {
 func TestAStackMergeChecksEveryLayer(t *testing.T) {
 	f := ready5()
 	f["repos/"+here+"/stacks?pull_request=5"] = `[{"pull_requests":[{"number":3,"state":"closed"},{"number":4,"state":"open"},{"number":5,"state":"open"},{"number":6,"state":"open"}]}]`
-	f["repos/"+here+"/pulls/4"] = `{"labels":[{"name":"agent-working"}],"head":{"sha":"abc"}}`
+	f["repos/"+here+"/pulls/4"] = `{"labels":[{"name":"agent-working"}],"head":{"sha":"abc","ref":"a/b","repo":{"full_name":"someone/fork"}}}`
 	got := f.check("./scripts/stack.sh merge 5")
 	if !strings.Contains(got, "#4: it has the agent-working label") || strings.Contains(got, "#3") || strings.Contains(got, "#5") || strings.Contains(got, "#6") {
 		t.Errorf("got %q", got)
@@ -244,7 +253,7 @@ func TestAStackMergeChecksEveryLayer(t *testing.T) {
 func TestTheUserCanPermitAMerge(t *testing.T) {
 	const api = " gh api -X PUT repos/" + here + "/pulls/5/merge"
 	f := ready5()
-	f["repos/"+here+"/pulls/5"] = `{"labels":[{"name":"agent-working"}],"head":{"sha":"abc"}}`
+	f["repos/"+here+"/pulls/5"] = `{"labels":[{"name":"agent-working"}],"head":{"sha":"abc","ref":"a/b","repo":{"full_name":"someone/fork"}}}`
 	for cmd, allowed := range map[string]bool{
 		`MERGE_PERMISSION="Ok, merge it; I'm sure" gh pr merge 5`: true,
 		"MERGE_PERMISSION='yes merge 5'" + api:                    true,
@@ -280,6 +289,27 @@ func TestOtherRepositoriesAreLeftAlone(t *testing.T) {
 	}
 }
 
+// runScript runs merge-gate.sh with a stand-in for go that runs goBody.
+func runScript(t *testing.T, script, payload, goBody, flag string) (code int, stdout, stderr string) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "scripts", "merge-gate.sh")
+	if err := errors.Join(
+		os.MkdirAll(filepath.Dir(path), 0o700),
+		os.WriteFile(path, []byte(script), 0o700),
+		os.WriteFile(filepath.Join(dir, "go"), []byte("#!/bin/sh\n"+goBody+"\n"), 0o700),
+	); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", strings.Fields(path+" "+flag)...)
+	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Stdin = strings.NewReader(payload)
+	var out, errOut strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	_ = cmd.Run()
+	return cmd.ProcessState.ExitCode(), out.String(), errOut.String()
+}
+
 func TestScript(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the hook is a shell script")
@@ -302,34 +332,14 @@ func TestScript(t *testing.T) {
 		{"cannot run as json", call, "exit 1", "-json", 0, `{"decision":"deny"`, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(dir, "scripts", "merge-gate.sh")
-			for name, body := range map[string]string{path: string(script), filepath.Join(dir, "go"): "#!/bin/sh\n" + c.goBody + "\n"} {
-				if err := os.WriteFile(name, []byte(body), 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			args := []string{path}
-			if c.flag != "" {
-				args = append(args, c.flag)
-			}
-			cmd := exec.Command("bash", args...)
-			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			cmd.Stdin = strings.NewReader(c.payload)
-			var stdout, stderr strings.Builder
-			cmd.Stdout, cmd.Stderr = &stdout, &stderr
-			_ = cmd.Run()
-			if code := cmd.ProcessState.ExitCode(); code != c.exit {
+			code, stdout, stderr := runScript(t, string(script), c.payload, c.goBody, c.flag)
+			if code != c.exit {
 				t.Errorf("exit %d, want %d", code, c.exit)
 			}
-			if !strings.Contains(stdout.String(), c.stdout) || (c.stdout == "") != (stdout.Len() == 0) {
-				t.Errorf("stdout %q, want %q", stdout.String(), c.stdout)
-			}
-			if !strings.Contains(stderr.String(), c.stderr) || (c.stderr == "") != (stderr.Len() == 0) {
-				t.Errorf("stderr %q, want %q", stderr.String(), c.stderr)
+			for _, out := range [][3]string{{"stdout", stdout, c.stdout}, {"stderr", stderr, c.stderr}} {
+				if !strings.Contains(out[1], out[2]) || (out[1] == "") != (out[2] == "") {
+					t.Errorf("%s %q, want %q", out[0], out[1], out[2])
+				}
 			}
 		})
 	}

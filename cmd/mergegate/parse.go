@@ -114,7 +114,7 @@ func merges(ev event, origin func(dir string) string) []merge {
 			number: cleanNumber(in.text("pullNumber", "pull_number", "pr_number", "number")),
 		}}
 	}
-	s := shell{dir: ev.CWD, origin: origin}
+	s := shell{place: place{dir: ev.CWD}, origin: origin}
 	if s.dir == "" {
 		s.dir = "."
 	}
@@ -124,12 +124,18 @@ func merges(ev event, origin func(dir string) string) []merge {
 	return s.found
 }
 
-// shell follows a script far enough to know which repository a command
-// without one is about.
-type shell struct {
+// place is where a script's commands run.
+type place struct {
 	dir    string // "" once it cannot be known
 	ghRepo string // GH_REPO, when the script sets it
 	setsGH bool
+}
+
+// shell follows a script far enough to know which repository a command
+// without one is about.
+type shell struct {
+	place
+	outer  []place // of the subshells around this command
 	origin func(dir string) string
 	found  []merge
 }
@@ -147,26 +153,43 @@ func (s *shell) here(env map[string]string) string {
 	return s.origin(s.dir)
 }
 
-func (s *shell) read(c command) {
-	env := map[string]string{}
-	bare := true
+// assignments returns the variables a command sets, and whether setting
+// them is all it does.
+func (c command) assignments() (env map[string]string, only bool) {
+	env, only = map[string]string{}, true
 	for _, w := range c {
 		if assignment.MatchString(w) {
 			name, value, _ := strings.Cut(w, "=")
 			env[name] = value
 		} else if w != "export" {
-			bare = false
+			only = false
 		}
 	}
-	if v, ok := env["GH_REPO"]; ok && bare {
+	return env, only
+}
+
+// permits reports whether the text quotes someone: it holds words, so it is
+// no flag such as 1, no variable and not the placeholder in the refusal.
+func permits(quote string) bool {
+	return !strings.ContainsAny(quote, "$`<>") && strings.IndexFunc(quote, unicode.IsLetter) >= 0
+}
+
+func (s *shell) read(c command) {
+	switch {
+	case c[0] == open:
+		s.outer = append(s.outer, s.place)
+		return
+	case c[0] == end && len(s.outer) > 0:
+		last := len(s.outer) - 1
+		s.place, s.outer = s.outer[last], s.outer[:last]
+		return
+	}
+	env, only := c.assignments()
+	if v, ok := env["GH_REPO"]; ok && only {
 		s.ghRepo, s.setsGH = v, true
 	}
-	// It has to hold words: no flag such as 1, no variable, and not the
-	// placeholder from the refusal.
-	permission := env["MERGE_PERMISSION"]
-	permitted := !strings.ContainsAny(permission, "$`<>") && strings.IndexFunc(permission, unicode.IsLetter) >= 0
 	add := func(m merge) {
-		m.permitted = permitted
+		m.permitted = permits(env["MERGE_PERMISSION"])
 		s.found = append(s.found, m)
 	}
 	for i, w := range c {
@@ -182,16 +205,22 @@ func (s *shell) read(c command) {
 			api(args, "", add)
 			return
 		case "stack.sh":
-			if len(args) > 0 && args[0] == "merge" {
-				repo, ok := env["GOFASTR_REPO"]
-				if !ok {
-					repo = "DonaldMurillo/gofastr"
-				}
-				add(merge{repo: cleanRepo(repo), number: firstNumber(args[1:]), stack: true})
-			}
+			stackScript(args, env, add)
 			return
 		}
 	}
+}
+
+// stackScript reads scripts/stack.sh, which has its own default repository.
+func stackScript(args []string, env map[string]string, add func(merge)) {
+	if len(args) == 0 || args[0] != "merge" {
+		return
+	}
+	repo, ok := env["GOFASTR_REPO"]
+	if !ok {
+		repo = "DonaldMurillo/gofastr"
+	}
+	add(merge{repo: cleanRepo(repo), number: firstNumber(args[1:]), stack: true})
 }
 
 func (s *shell) chdir(args []string) {
@@ -212,38 +241,48 @@ var withValue = []string{
 	"-A", "--author-email", "--match-head-commit",
 }
 
+// ghArgs splits gh's arguments into its bare words and flags. A flag that
+// takes no value maps to "".
+func ghArgs(args []string) (names []string, flags map[string]string) {
+	flags = map[string]string{}
+	for i := 0; i < len(args); i++ {
+		w := args[i]
+		if !strings.HasPrefix(w, "-") {
+			names = append(names, w)
+			continue
+		}
+		if strings.HasPrefix(w, "-R") && len(w) > 2 {
+			w = "-R=" + strings.TrimPrefix(w[2:], "=")
+		}
+		flag, value, attached := strings.Cut(w, "=")
+		if !attached && slices.Contains(withValue, flag) && i+1 < len(args) {
+			i++
+			value = args[i]
+		}
+		if flag == "-R" {
+			flag = "--repo"
+		}
+		flags[flag] = value
+	}
+	return names, flags
+}
+
 func (s *shell) gh(args []string, env map[string]string, add func(merge)) {
-	var names []string
-	repo, repoSet, harmless := "", false, false
 	if len(args) > 0 && args[0] == "api" {
 		api(args[1:], s.here(env), add)
 		return
 	}
-	for i := 0; i < len(args); i++ {
-		w := args[i]
-		flag, value, attached := strings.Cut(w, "=")
-		switch {
-		case !strings.HasPrefix(w, "-"):
-			names = append(names, w)
-		case w == "--help" || w == "-h" || w == "--disable-auto":
-			harmless = true
-		case strings.HasPrefix(w, "-R") && len(w) > 2:
-			repo, repoSet = strings.TrimPrefix(w[2:], "="), true
-		case slices.Contains(withValue, flag):
-			if !attached && i+1 < len(args) {
-				i++
-				value = args[i]
-			}
-			if flag == "-R" || flag == "--repo" {
-				repo, repoSet = value, true
-			}
+	names, flags := ghArgs(args)
+	for _, harmless := range []string{"--help", "-h", "--disable-auto"} {
+		if _, ok := flags[harmless]; ok {
+			return
 		}
 	}
-	if harmless || len(names) < 2 || names[1] != "merge" || names[0] != "pr" && names[0] != "stack" {
+	if len(names) < 2 || names[1] != "merge" || names[0] != "pr" && names[0] != "stack" {
 		return
 	}
 	m := merge{stack: names[0] == "stack", number: firstNumber(names[2:])}
-	if repoSet {
+	if repo, ok := flags["--repo"]; ok {
 		m.repo = cleanRepo(repo)
 	} else {
 		m.repo = s.here(env)
@@ -266,10 +305,11 @@ func firstNumber(args []string) string {
 // api finds merges among the arguments of gh api or curl.
 func api(args []string, here string, add func(merge)) {
 	put := false
+	graph := slices.ContainsFunc(args, func(w string) bool { return strings.HasSuffix(w, "graphql") })
 	for i, w := range args {
 		put = put || putFlag.MatchString(w) ||
 			i > 0 && slices.Contains([]string{"-X", "--method", "--request"}, args[i-1]) && strings.EqualFold(w, "PUT")
-		if graphMerge.MatchString(w) {
+		if graph && graphMerge.MatchString(w) {
 			add(merge{})
 		}
 	}
