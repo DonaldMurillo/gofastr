@@ -32,7 +32,7 @@ few lines, and link the PR or the docs page for the rest.
   error or crash. `dev_output` returns recent build and app output, panics
   included. `gofastr dev mcp`, which new apps list in `.mcp.json`, keeps
   Claude Code connected while the app is down. In an app you already have,
-  add [that entry](framework/docs/content/dev-livereload.md#dev-loop--agents).
+  add [that entry](framework/docs/content/dev-livereload.md#dev-loop-and-agents).
   Turn it off with `gofastr dev --no-mcp` or `GOFASTR_DEV_MCP=0`. With it
   on, the app's stdout and stderr are pipes, and recent output is kept in
   `.gofastr/dev/`, ignored by Git.
@@ -46,7 +46,7 @@ few lines, and link the PR or the docs page for the rest.
   (`dev_cron`), a restart (`dev_restart`), and the code behind a URL
   (`app_find_route`, `app_pages`, `app_entities`). To see SQL in an app you
   already have, open its database with `tracing.OpenDB`. See
-  [the tools and who can call them](framework/docs/content/dev-livereload.md#dev-loop--agents).
+  [the tools and who can call them](framework/docs/content/dev-livereload.md#dev-loop-and-agents).
 
 - **Add your own tools to `gofastr dev mcp`.** `app.AddDevTool` gives the
   agent a tool for a step your project repeats, or replaces one of GoFastr's.

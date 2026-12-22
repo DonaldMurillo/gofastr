@@ -156,7 +156,7 @@ app := framework.NewApp(
 )
 _ = app
 ```
-- **Dev loop tools:** `gofastr dev` gives an agent the build state and output, a browser on the app, requests with their SQL and panics, read-only database queries, and the app's users to act as. `gofastr dev mcp` serves them over stdio, the build state and output even while the app is down. See [Dev loop + agents](dev-livereload.md#dev-loop--agents).
+- **Dev loop tools:** `gofastr dev` gives an agent the build state and output, a browser on the app, requests with their SQL and panics, read-only database queries, and the app's users to act as. `gofastr dev mcp` serves them over stdio, the build state and output even while the app is down. See [Dev loop and agents](dev-livereload.md#dev-loop-and-agents).
 - **Dev loop auto-wiring:** under `gofastr dev` (`GOFASTR_DEV`), `/mcp`, introspection, control, `contracts_verify`/`contracts_fix`, entity CRUD tools, and (when `battery/log` is mounted) `battery/log` tools activate automatically on loopback listeners (`GOFASTR_DEV_MCP=0` disables; non-loopback binds refuse dev tools unless `GOFASTR_DEV_MCP_EXPOSE=1`). An explicit `WithMCPControlGate` applies to both listing and calling control tools in development. Setting `GOFASTR_ENV` to `production`, `prod`, `live`, or `staging` disables development mode even with `GOFASTR_DEV=1` and `GOFASTR_DEV_MCP_EXPOSE=1`. Dev-implied tools (control tools included) carry `mcp.WithDevImplied` so `UnregisterDevImpliedTools` withdraws them together.
 
 ### Gating MCP tools & resources
