@@ -175,25 +175,41 @@ func TestStopBuildsAChangedModuleWhole(t *testing.T) {
 	}
 }
 
-// go build ./... in a module whose only package is a program writes the
-// program there, and the next git status showed it as a new file.
-func TestStopBuildLeavesNoProgram(t *testing.T) {
+func TestStopLeavesNoBuiltProgram(t *testing.T) {
 	root := fixtureRepo(t, map[string]string{
 		"go.mod":                     "module example.test/m\n\ngo 1.24\n",
-		"main.go":                    "package main\n\nfunc main() {}\n",
-		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - main.go\n",
+		"a/a.go":                     "package a\n",
+		"app/go.mod":                 "module example.test/app\n\ngo 1.24\n",
+		"app/main.go":                "package main\n\nfunc main() {}\n",
+		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - a/\n",
 	})
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/m\n\ngo 1.24\n\n// changed\n"), 0o600); err != nil {
+	putFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.24\n\n// changed\n")
+	stopOutput := func() string {
+		t.Helper()
+		var stdout bytes.Buffer
+		run(root, []string{"stop"}, strings.NewReader(`{}`), &stdout, io.Discard)
+		return stdout.String()
+	}
+	if out := stopOutput(); strings.Contains(out, "go build") {
+		t.Fatalf("stop blocked a module that builds: %q", out)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "app"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	var stdout bytes.Buffer
-	run(root, []string{"stop"}, strings.NewReader(`{}`), &stdout, io.Discard)
-	if out := stdout.String(); strings.Contains(out, "go build") {
-		t.Fatalf("stop refused a module that builds: %q", out)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
 	}
-	for _, name := range []string{"m", "m.exe"} {
-		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
-			t.Errorf("stop left the program %s in the module", name)
-		}
+	if got := strings.Join(names, " "); got != "go.mod main.go" {
+		t.Fatalf("app holds %q after stop, want only go.mod and main.go", got)
+	}
+
+	// A skipped build leaves no program either. This one compiles and fails
+	// only at link time, so stop must have built the whole program.
+	putFixture(t, root, "app/main.go", "package main\n\nfunc missing()\n\nfunc main() { missing() }\n")
+	putFixture(t, root, "app/main.s", "")
+	if out := stopOutput(); !strings.Contains(out, "go build ./... failed") || !strings.Contains(out, "relocation target main.missing not defined") {
+		t.Fatalf("stop did not report the program that no longer links: %q", out)
 	}
 }
