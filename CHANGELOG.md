@@ -174,7 +174,7 @@ few lines, and link the PR or the docs page for the rest.
   the route always refuses.
   `gofastr generate cli --from-openapi` now gives each allowed key a flag, and
   refuses the document if the CLI already uses that name, such as `url`:
-  rename the key.
+  rename the key, or delete that parameter from the document you saved.
 - An app on Postgres starts again when a parent table's key changes while a
   child still has the hint of a finished rename to a column name longer than
   63 bytes.
