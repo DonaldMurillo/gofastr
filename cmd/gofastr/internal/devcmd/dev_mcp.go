@@ -248,6 +248,7 @@ func (b *devBridge) serve(ctx context.Context, in io.Reader) error {
 	defer follow.Wait()
 	defer cancel()
 	defer b.browser.Close()
+	follow.Go(devbrowser.SweepProfiles)
 	b.refresh(ctx)
 	follow.Go(func() { b.follow(ctx) })
 	return b.srv.ServeStdio(ctx, &handshakeReader{r: in, ready: b.ready}, b.out)
