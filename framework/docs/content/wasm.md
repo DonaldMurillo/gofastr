@@ -59,6 +59,24 @@ framework.WithSecurityHeaders(middleware.SecurityHeadersConfig{
 
 The browser stops an idle worker, Chrome after about 30 seconds, and the next request starts it again. An open live-update stream keeps it running.
 
+### Let a server answer a request
+
+The app in the browser answers every request of its origin. If the files come from a server you run, the app can have that server answer a request instead, such as a sign-in that has to happen there. The app's handler sets `X-Gofastr-Answer: network`:
+
+```go
+func signIn(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Gofastr-Answer", "network")
+	http.Error(w, "You need a connection to sign in.", http.StatusServiceUnavailable)
+}
+```
+
+- The browser sends the visitor's request to the server with its body and the cookies the server has set, and the visitor gets the server's answer. Its cookies are stored and its redirects are followed, to other sites too.
+- The rest of the handler's answer, cookies included, is used only when the server cannot be reached.
+- Middleware that refuses the request before the handler runs, such as an auth or CSRF check, answers it in the app.
+- The server sees `Sec-Fetch-Dest: empty` on a page visit passed on this way. `Origin`, `Sec-Fetch-Site` and `SameSite` cookies are as without the app.
+
+A Cloudflare build removes the header and sends the handler's own answer.
+
 ## Cloudflare
 
 ```bash
@@ -95,7 +113,8 @@ An open live-update stream keeps the object awake, and Cloudflare bills for that
 
 Other differences:
 
-- Requests made with Go's default HTTP transport go through `fetch`. In a browser, the other site must allow them with CORS headers.
+- `GOFASTR_WASM_HOST` is `browser` or `cloudflare` in the app's environment, whatever your own settings say. A native build does not set it.
+- Requests made with Go's default HTTP transport go through `fetch`. In a browser, the other site must allow them with CORS headers, and a request to the app's own origin goes to the server the files came from, not back to the app.
 - Goroutines share one thread, so a long calculation delays every other request.
 - The browser build holds the whole database in memory. Keep it to tens of megabytes.
 - A single SQL statement that has started cannot be cancelled. A cancelled context stops the query between rows.

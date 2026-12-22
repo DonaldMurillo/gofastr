@@ -106,7 +106,7 @@ function gofastrStart() {
     await made;
     const port = location.port || (location.protocol === "https:" ? "443" : "80");
     const running = await gofastrBoot({
-      app, sqliteModule, store,
+      host: "browser", app, sqliteModule, store,
       env: {GOFASTR_SECRET: secret, ...gofastrBuild.env},
       address: `${location.hostname}:${port}`,
       onStop: () => {
@@ -134,6 +134,13 @@ function gofastrSite(request) {
   return from || request.method !== "GET" ? "cross-site" : "none";
 }
 
+// gofastrPage has a page name itself as the referrer to its own origin, which
+// gofastrSite needs. same-origin tells other sites no more than no-referrer does.
+function gofastrPage(body, status, headers) {
+  if (headers.get("referrer-policy") === "no-referrer") headers.set("referrer-policy", "same-origin");
+  return new Response(body, {status, headers});
+}
+
 async function gofastrAnswer(request) {
   const url = new URL(request.url);
   // The app's own worker for offline pages would replace this one.
@@ -148,17 +155,21 @@ async function gofastrAnswer(request) {
   add("sec-fetch-dest", request.destination || "empty");
   if (request.referrer && request.referrer !== "about:client") add("referer", request.referrer);
   const reads = request.method === "GET" || request.method === "HEAD";
+  const asked = reads ? request : request.clone();
   if (!reads) add("origin", site === "same-origin" ? location.origin : "null");
   const answer = await running.handle({
     method: request.method, url: request.url, headers, signal: request.signal,
     body: reads ? null : new Uint8Array(await request.arrayBuffer()),
   });
+  // A failed fetch means there is no connection, which the app's own answer is for.
+  const sent = answer.passOn && await fetch(asked).catch(() => null);
+  if (sent) {
+    await answer.body?.cancel();
+    return request.mode === "navigate" && sent.type === "basic" ? gofastrPage(sent.body, sent.status, new Headers(sent.headers)) : sent;
+  }
   const cookies = answer.headers.filter(([name]) => name === "set-cookie").map(([, value]) => value);
   if (cookies.length) await running.cookies.take(cookies, url.pathname);
-  const out = new Headers(answer.headers.filter(([name]) => name !== "set-cookie"));
-  // same-origin tells other sites no more than no-referrer does.
-  if (out.get("referrer-policy") === "no-referrer") out.set("referrer-policy", "same-origin");
-  return new Response(answer.body, {status: answer.status, headers: out});
+  return gofastrPage(answer.body, answer.status, new Headers(answer.headers.filter(([name]) => name !== "set-cookie")));
 }
 
 function gofastrFailure(err) {
