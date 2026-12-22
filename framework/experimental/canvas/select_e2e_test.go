@@ -90,6 +90,20 @@ func TestAnUnsentBoxSurvivesAnUpdate(t *testing.T) {
 	}
 }
 
+// A modal puts the focus on the drawing before the browser has this script.
+func TestAnUnsentBoxSurvivesInAModal(t *testing.T) {
+	tab := openedTab(t, "/modal")
+	chromedptest.MustDo(t, tab, poll(`document.activeElement.id === 'slide-select'`), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowRight), swapSlide(slide(0, "", canvas.Rect{})))
+	if got := ask(t, tab, markJS+` + ' ' + document.activeElement.id`); got != "42% 40% 20% 20% slide-select" {
+		t.Errorf("after an update the box and the focus are %s", got)
+	}
+	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === 'dialog 84 40 40 20'`), chromedp.KeyEvent(kb.Escape), poll(rowsJS+` === 'dialog 0 0 0 0'`))
+	if got := ask(t, tab, openJS); got != "true" {
+		t.Error("Escape for the box closed the modal")
+	}
+	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.Escape), poll(`!(`+openJS+`)`))
+}
+
 // Its box is the reader's while they are at it. When they leave it for a
 // button that takes it away, the answer does.
 func TestAnUnsentBoxGoesWhenTheReaderLeaves(t *testing.T) {
@@ -101,6 +115,12 @@ func TestAnUnsentBoxGoesWhenTheReaderLeaves(t *testing.T) {
 	chromedptest.MustDo(t, tab, swapSlide(slide(0, "", canvas.Rect{})), run(focusArea), chromedp.KeyEvent(kb.Enter), chromedp.Sleep(200*time.Millisecond))
 	if got := ask(t, tab, markJS+` + ' ' + `+rowsJS); got != "none " {
 		t.Errorf("after an update the box and the rows are %q", got)
+	}
+	// Back on the drawing, the box is the server's.
+	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.ArrowRight), run(`document.querySelector('main a').focus()`), swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40})),
+		run(focusArea), swapSlide(slide(0, "", canvas.Rect{X: 100, Y: 10, W: 40, H: 40})))
+	if got := ask(t, tab, markJS); got != "50% 10% 20% 40%" {
+		t.Errorf("the box is at %s, the server's is at 50%%", got)
 	}
 }
 
@@ -136,6 +156,29 @@ func TestALostDragLeavesTheUnsentBox(t *testing.T) {
 	}
 }
 
+// The browser takes the pointer back while the drawing is out of the page.
+func TestALostDragWithNoDrawing(t *testing.T) {
+	tab := slideTab(t)
+	x, y := origin(t, tab)
+	chromedptest.MustDo(t, tab, run(`window.failed = []; addEventListener('error', (e) => failed.push(e.message))`),
+		mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40), run(`document.querySelector('#region').textContent = ''; document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 }))`),
+		swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), mouse(moved, x+120, y+40))
+	if got := ask(t, tab, markJS+` + ' ' + failed`); got != "10% 10% 20% 40% " {
+		t.Errorf("the box and the errors are %s, the server's box is at 10%%", got)
+	}
+}
+
+// A palm on the screen ends a drag of the mouse, which leaves the box as it was.
+func TestAnotherPointerEndsTheDrag(t *testing.T) {
+	tab := slideTab(t, chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true}))
+	x, y := origin(t, tab)
+	chromedptest.MustDo(t, tab, swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40),
+		touch(input.DispatchTouchEventTypeTouchStart, x+150, y+90), touch(input.DispatchTouchEventTypeTouchEnd), mouse(moved, x+140, y+30), mouse(released, x+140, y+30), chromedp.Sleep(200*time.Millisecond))
+	if got := ask(t, tab, markJS+` + ' ' + `+rowsJS); got != "10% 10% 20% 40% " {
+		t.Errorf("the box and the rows are %q, the server's box is at 10%%", got)
+	}
+}
+
 // Each box that is sent leaves one form in the page, not one more.
 func TestOneFormWaits(t *testing.T) {
 	tab := slideTab(t)
@@ -151,12 +194,14 @@ func TestOnlyItsKeysAreTaken(t *testing.T) {
 	tab := slideTab(t)
 	got := ask(t, tab, `(() => {
 		const area = document.querySelector('.fui-canvas__area');
+		let heard = 0;
+		document.addEventListener('keydown', () => heard++);
 		const taken = (key, more) => +!area.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
 		return [taken('Escape'), taken('Enter'), taken('a'), taken('Tab'), taken('ArrowUp', { ctrlKey: true }), taken('ArrowUp', { metaKey: true }), taken('ArrowUp', { altKey: true }),
-			taken('ArrowUp', { isComposing: true }), taken('ArrowUp', { keyCode: 229 }), `+markJS+`,
-			taken('ArrowUp'), taken('ArrowDown'), taken('ArrowLeft'), taken('ArrowRight'), taken('Enter'), taken('Escape')].join(' ');
+			taken('ArrowUp', { isComposing: true }), taken('ArrowUp', { keyCode: 229 }), heard, `+markJS+`,
+			taken('ArrowUp'), taken('ArrowDown'), taken('ArrowLeft'), taken('ArrowRight'), taken('Enter'), taken('Escape'), heard].join(' ');
 	})()`)
-	if want := "0 0 0 0 0 0 0 0 0 none 1 1 1 1 1 1"; got != want {
+	if want := "0 0 0 0 0 0 0 0 0 9 none 1 1 1 1 1 1 9"; got != want {
 		t.Errorf("the page lost %s, want %s", got, want)
 	}
 }
@@ -164,15 +209,11 @@ func TestOnlyItsKeysAreTaken(t *testing.T) {
 // A press, a drag over an update and an Escape for the box are not a click
 // outside or an Escape for what holds the drawing. The next Escape is.
 func TestAPopoverStaysOpen(t *testing.T) {
-	const open = `!!document.querySelector('#region')?.checkVisibility()`
-	base := startHost(t)
-	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	chromedptest.MustDo(t, tab, focusOn, chromedp.Navigate(base+"/popover"), poll(`!!window.__gofastr?.openWidget`), chromedp.Click(chromedp.CSS("#open")),
-		poll(`!!document.querySelector('#slide canvas')?.style.width && !!window.__gofastr._moduleScanners['canvas-select'] && `+open),
-		run(`window.clicks = []; addEventListener('click', (e) => clicks.push(e.target.id))`))
+	tab := openedTab(t, "/popover")
+	chromedptest.MustDo(t, tab, run(`window.clicks = []; addEventListener('click', (e) => clicks.push(e.target.id))`))
 	expect := func(after, want string) {
 		t.Helper()
-		if got := ask(t, tab, open+` + ' ' + `+markJS+` + ' ' + clicks`); got != want {
+		if got := ask(t, tab, openJS+` + ' ' + `+markJS+` + ' ' + clicks.splice(0)`); got != want {
 			t.Errorf("after %s the popover, the box and the clicks are %q, want %q", after, got, want)
 		}
 	}
@@ -180,11 +221,13 @@ func TestAPopoverStaysOpen(t *testing.T) {
 	chromedptest.MustDo(t, tab, mouse(pressed, x+60, y+80), mouse(released, x+60, y+80), chromedp.Sleep(100*time.Millisecond))
 	expect("a press", "true none slide-select")
 	chromedptest.MustDo(t, tab, mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40), swapSlide(slide(0, "", canvas.Rect{})),
-		mouse(moved, x+140, y+30), mouse(released, x+140, y+30), poll(rowsJS+` === 'chart 60 30 80 50'`), run(`clicks.length = 0`))
-	expect("a drag", "true 30% 30% 40% 50% ")
+		mouse(moved, x+140, y+30), mouse(released, x+140, y+30), poll(rowsJS+` === 'chart 60 30 80 50'`))
+	expect("a drag over an update", "true 30% 30% 40% 50% ")
+	chromedptest.MustDo(t, tab, mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40), mouse(moved, 1, 1), mouse(released, 1, 1), poll(rowsJS+` === 'chart 0 0 60 80'`), chromedp.Sleep(100*time.Millisecond))
+	expect("a drag that ends outside", "true 0% 0% 30% 80% ")
 	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.Escape), poll(rowsJS+` === 'chart 0 0 0 0'`))
 	expect("Escape", "true none ")
-	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.Escape), poll(`!`+open))
+	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.Escape), poll(`!(`+openJS+`)`))
 }
 
 func TestAFlatDragMarksAThinArea(t *testing.T) {
@@ -265,6 +308,15 @@ func TestABoxStaysOnItsPage(t *testing.T) {
 		run(`window.__gofastr.navigate('/slide?again=1')`), poll(`!!document.querySelector('#slide canvas')?.style.width`))
 	if got := ask(t, tab, markJS); got != "none" {
 		t.Errorf("a box marked on another page is drawn at %s", got)
+	}
+}
+
+// A popover can outlive the page it was opened on.
+func TestAPopoverKeepsNoBoxOfAnotherPage(t *testing.T) {
+	tab := openedTab(t, "/popover")
+	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), run(`window.__gofastr.navigate('/every')`), poll(`!!document.querySelector('#every canvas')?.style.width`))
+	if got := ask(t, tab, openJS+` + ' ' + `+markJS); got != "true none" {
+		t.Errorf("on the next page the popover and the box are %s", got)
 	}
 }
 

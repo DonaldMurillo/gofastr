@@ -152,10 +152,9 @@ func startHost(t *testing.T) string {
 				ui.Button(ui.ButtonConfig{Label: "Draw", ExtraAttrs: interactive.Get("/probe.html").OnSuccess(interactive.SetSignal("probe")).Attrs()}),
 				html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-signal": "probe", "data-cui-signal-mode": "html"}}))
 		},
-		"/slide": slideRegion,
-		"/popover": func() render.HTML {
-			return ui.Stack(ui.StackConfig{}, interactive.OpenOnClick(ui.Button(ui.ButtonConfig{Label: "Open", ID: "open"}), "chart"), rows())
-		},
+		"/slide":   slideRegion,
+		"/popover": opener("chart"),
+		"/modal":   opener("dialog"),
 		"/wide": func() render.HTML {
 			return canvas.Render(canvas.Config{Width: 3000, Height: 1000, Label: "Wide", Draw: probe})
 		},

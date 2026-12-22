@@ -208,7 +208,7 @@ canvas.Render(canvas.Config{
 })
 ```
 
-The marks move from what the last drawing with this `ID` shows, with or without a `Transition` of its own. The two drawings must make the same calls in the same order. When they do not, the new one shows at once. To move bars to a new order, loop over them in a fixed order and change their coordinates. Positions, sizes and points move; colors and text switch at once. A reader whose system asks for less motion sees the new drawing at once.
+The marks move from what the last drawing with this `ID` shows, with or without a `Transition` of its own. The two drawings must make the same calls in the same order. When they do not, the new one shows at once, and so does one that arrives after its place in the page was empty or held a "Loading" line. To move bars to a new order, loop over them in a fixed order and change their coordinates. Positions, sizes and points move; colors and text switch at once. A reader whose system asks for less motion sees the new drawing at once.
 
 ## Draw a PNG
 
