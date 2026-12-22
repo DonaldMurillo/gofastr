@@ -74,9 +74,9 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 
 ## Daily development
 
-- **`gofastr dev`**: run the dev loop—rebuilds on save, live-reloads the browser, runs contract checks on changed files, and gives coding agents its build errors, output and app tools over MCP ([dev-livereload](dev-livereload.md#dev-loop--agents)).
+- **`gofastr dev`**: run the dev loop—rebuilds on save, live-reloads the browser, runs contract checks on changed files, and gives coding agents its build errors, output and app tools over MCP ([dev-livereload](dev-livereload.md#dev-loop-and-agents)).
   - Flags: `--dir <path>`, `--pkg <pkg>`, `--addr <host:port>` / `-p <port>`, `--no-a11y`, `--no-mcp` (no dev MCP tools and no build and output record).
-  - **`gofastr dev mcp`** `[--dir <path>]`: the stdio MCP server an agent's client runs. New apps list it in `.mcp.json`. It stays connected while the app builds, fails or restarts, and gives the agent a browser, requests, the database and the app's users ([the tools](dev-livereload.md#dev-loop--agents)).
+  - **`gofastr dev mcp`** `[--dir <path>]`: the stdio MCP server an agent's client runs. New apps list it in `.mcp.json`. It stays connected while the app builds, fails or restarts, and gives the agent a browser, requests, the database and the app's users ([the tools](dev-livereload.md#dev-loop-and-agents)).
   - Previews: `--share=lan|cloudflare`, `--share-routes` (Cloudflare), `--share-qr`, and `--json`. See [Development previews](local-network.md#development-previews).
   - While building or after a compile error, the server responds `503` with the build error rather than dropping connections.
   - On Unix, interruptible dev and desktop builds keep a process-group holder until cleanup finishes. Shutdown kills compiler/linker descendants, and cleanup cannot signal an unrelated group that reused the build process ID.

@@ -366,7 +366,7 @@ Under `gofastr dev`, an app registers more tools. They exist only there: a deplo
 
 An app with its own accounts can offer them to these tools: implement `framework.DevPeople` and pass it to `app.SetDevPeople` before the app starts. `battery/auth` does this for you. Outside `gofastr dev` the call does nothing.
 
-An app adds or replaces dev tools with `app.AddDevTool`: see [Add your own tools](dev-livereload.md#add-your-own-tools). See [Dev loop + agents](dev-livereload.md#dev-loop--agents) for the arguments, client setup and opt-out.
+An app adds or replaces dev tools with `app.AddDevTool`: see [Add your own tools](dev-livereload.md#add-your-own-tools). See [Dev loop and agents](dev-livereload.md#dev-loop-and-agents) for the arguments, client setup and opt-out.
 
 ## MCP Apps & widget client
 

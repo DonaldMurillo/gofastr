@@ -26,7 +26,7 @@ Press **Alt+Shift+L** on any dev page to toggle an overlay outlining `data-cui-l
 
 `framework.NewApp` and `uihost` wire both dev scripts for you. On a bare `core/router.Router` with no uihost, call `dev.MaybeRegisterLiveReload(router)` and `dev.MaybeRegisterLayoutLayer(router)` (`framework/dev`): both check `dev.Enabled()` so nothing is mounted in production, are idempotent, and step aside when the router already has a route at their URL. (The unconditional `dev.RegisterLiveReload` and `dev.RegisterLayoutLayer` helpers assume the caller already checked `dev.Enabled()`.)
 
-## Dev loop + agents
+## Dev loop and agents
 
 `gofastr dev` gives a coding agent the running app: its build, its pages in a real browser, its requests with their SQL, its database and its users. This is on by default, through MCP.
 
