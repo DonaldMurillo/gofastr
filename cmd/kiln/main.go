@@ -171,16 +171,13 @@ func run(args []string, mcpStdio, acpStdio bool) int {
 	ctx, cancel := signalContext()
 	defer cancel()
 
-	noHTTP := stdioMode && opts.noHTTP
-	if !noHTTP {
-		if opts.addr, err = runHTTP(ctx, logger, opts.addr, l); err != nil {
-			logger.Printf("http: %v; pass another --addr, or --no-http to run kiln mcp or kiln acp without the server", err)
-			return 1
-		}
-		printBanner(logger, opts.addr, stdioMode)
+	httpOn, err := startHTTP(ctx, logger, &opts, l, stdioMode)
+	if err != nil {
+		logger.Printf("http: %v; pass another --addr", err)
+		return 1
 	}
 
-	if announceAgent(logger, opts.agentCmd, adapter, adapterOK, stdioMode, noHTTP) {
+	if announceAgent(logger, opts.agentCmd, adapter, adapterOK, stdioMode, httpOn) {
 		watcher.Go(func() { runAgentWatcher(ctx, logger, l, tools, store, opts.addr) })
 	}
 
@@ -237,9 +234,9 @@ func mountRuntime(l *live.Live, tools *protocol.Tools, store *AdapterStore) (*mc
 	return mcpSrv, nil
 }
 
-func announceAgent(logger *log.Logger, agentCmd string, adapter Adapter, adapterOK, stdioMode, noHTTP bool) (watch bool) {
-	if adapterOK && noHTTP {
-		logger.Printf("agent:     %s not started: an agent works over HTTP, which --no-http turns off", adapter.Display)
+func announceAgent(logger *log.Logger, agentCmd string, adapter Adapter, adapterOK, stdioMode, httpOn bool) (watch bool) {
+	if adapterOK && !httpOn {
+		logger.Printf("agent:     %s not started: an agent works over HTTP, which is off", adapter.Display)
 		return false
 	}
 	if adapterOK {
@@ -310,6 +307,23 @@ func sameOrigin(origin, host string) bool {
 		return false
 	}
 	return u.Host == host
+}
+
+func startHTTP(ctx context.Context, logger *log.Logger, opts *runOptions, l *live.Live, stdioMode bool) (on bool, err error) {
+	if stdioMode && opts.noHTTP {
+		return false, nil
+	}
+	addr, err := runHTTP(ctx, logger, opts.addr, l)
+	if err != nil && stdioMode {
+		logger.Printf("http:      off, and the panel with it: %v; pass another --addr to have them", err)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	opts.addr = addr
+	printBanner(logger, addr, stdioMode)
+	return true, nil
 }
 
 func runHTTP(ctx context.Context, logger *log.Logger, addr string, l *live.Live) (bound string, err error) {

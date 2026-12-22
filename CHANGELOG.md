@@ -198,6 +198,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `kiln serve` exits with an error when its port is taken. It said "Kiln runtime
+  ready" with no server behind it, and an `--agent` could end up editing the app
+  of the Kiln that held the port. `kiln mcp` and `kiln acp` still work over
+  stdio then, say that the HTTP server and the panel are off, and
+  [start no agent](framework/docs/content/kiln.md).
 - `gofastr validate` and `gofastr generate` warn when a screen's name makes Go
   leave its file out of the app, as with `smoke_test`. Its page answers 404.
 - An entity whose name ends in an operating system, a CPU type or `test`, such
