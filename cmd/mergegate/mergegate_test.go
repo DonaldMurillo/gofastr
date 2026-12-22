@@ -120,8 +120,8 @@ func TestMergesReadsEveryEventShape(t *testing.T) {
 		`{"tool_name":"mcp__x__github_merge_pull_request","tool_input":{"repository_full_name":"DonaldMurillo/gofastr","pr_number":5}}`: {repo: here, number: "5"},
 		`{"tool_name":"mcp__github__merge_pull_request","tool_input":{"repo":"gofastr","pullNumber":5}}`:                                {number: "5"},
 	} {
-		var ev event
-		if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+		ev, err := readEvent([]byte(payload))
+		if err != nil {
 			t.Fatal(err)
 		}
 		if got := fmt.Sprint(merges(ev, origins)); got != fmt.Sprint([]merge{want}) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -22,11 +23,18 @@ type gate struct {
 	origin func(dir string) string
 }
 
+func readEvent(payload []byte) (ev event, err error) {
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	err = dec.Decode(&ev)
+	return ev, err
+}
+
 // check returns every reason the merges in a hook event must wait. A merge
 // it cannot identify or look up waits too.
 func (g gate) check(payload []byte) []string {
-	var ev event
-	if err := json.Unmarshal(payload, &ev); err != nil {
+	ev, err := readEvent(payload)
+	if err != nil {
 		return []string{"the hook event cannot be read: " + err.Error()}
 	}
 	var reasons []string

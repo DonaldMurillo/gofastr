@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -35,9 +36,8 @@ func (in input) text(names ...string) string {
 		switch v := in[name].(type) {
 		case string:
 			return v
-		case float64:
-			b, _ := json.Marshal(v)
-			return string(b)
+		case json.Number:
+			return v.String()
 		}
 	}
 	return ""
@@ -47,18 +47,18 @@ func (in input) text(names ...string) string {
 // list has its script in the element after -c.
 func (in input) script() string {
 	for _, name := range []string{"command", "cmd", "CommandLine"} {
-		list, ok := in[name].([]any)
-		if !ok {
-			continue
+		switch v := in[name].(type) {
+		case string:
+			return v
+		case []any:
+			words := make([]string, len(v))
+			for i, w := range v {
+				words[i] = "'" + strings.ReplaceAll(fmt.Sprint(w), "'", `'\''`) + "'"
+			}
+			return strings.Join(words, " ")
 		}
-		var words []string
-		for _, v := range list {
-			s, _ := v.(string)
-			words = append(words, "'"+strings.ReplaceAll(s, "'", `'\''`)+"'")
-		}
-		return strings.Join(words, " ")
 	}
-	return in.text("command", "cmd", "CommandLine")
+	return ""
 }
 
 var (

@@ -22,9 +22,14 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
+	run := func(name string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.WaitDelay = time.Second
+		return cmd.Output()
+	}
 	g := gate{
 		gh: func(args ...string) ([]byte, error) {
-			out, err := exec.CommandContext(ctx, "gh", args...).Output()
+			out, err := run("gh", args...)
 			if err != nil {
 				return nil, fmt.Errorf("gh %s: %w", strings.Join(args, " "), err)
 			}
@@ -34,7 +39,10 @@ func main() {
 			if repo := os.Getenv("GH_REPO"); repo != "" {
 				return cleanRepo(repo)
 			}
-			out, _ := exec.CommandContext(ctx, "git", "-C", dir, "remote", "get-url", "origin").Output()
+			out, err := run("git", "-C", dir, "remote", "get-url", "origin")
+			if err != nil {
+				return "" // unknown, which refuses the merge
+			}
 			return repoFromURL(strings.TrimSpace(string(out)))
 		},
 	}
