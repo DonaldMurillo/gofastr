@@ -22,7 +22,8 @@ type Ban struct {
 // package whose test called it.
 func Run(t *testing.T, bans ...Ban) {
 	t.Helper()
-	out, err := exec.Command("go", "list", "-deps", ".").Output()
+	// -tags= drops the tags GOFLAGS sets: a ban is about the default build.
+	out, err := exec.Command("go", "list", "-tags=", "-deps", ".").Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
