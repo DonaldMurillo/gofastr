@@ -27,6 +27,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- `auth.AuthConfig.InviteOnly` stops every sign-in flow from creating
+  accounts. Register is not mounted, and mailed sign-ins answer a stranger
+  and a member alike. `MagicLinkPlugin.CreateLink` mints a sign-in link for
+  your own invitation mail, with its own lifetime and landing page. An
+  emailed-code form now honours `next`, and keeps it after a wrong code.
+  See [Invite-only apps](framework/docs/content/auth.md#invite-only-apps).
+- `queue.DBQueue.EnqueueTx` inserts a job in the caller's transaction, so the
+  job commits or rolls back with the write it is about. See
+  [Enqueue with a write](framework/docs/content/queue.md#enqueue-with-a-write).
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
   banner (`Consent`), keeps the choice in a first-party cookie, and loads
   gated scripts only for granted categories. `ui.ConsentBanner`,

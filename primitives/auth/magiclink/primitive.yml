@@ -3,6 +3,7 @@ summary: Magic-link sign-in, the memory and SQL token stores the mailed flows sh
 code:
   - battery/auth/magiclink.go
   - battery/auth/magiclink_sql.go
+  - battery/auth/invite_only.go
   - battery/auth/mailbox_signin.go
   - battery/auth/mailqueue.go
   - battery/auth/token_purpose.go
@@ -37,6 +38,20 @@ invariants:
       - test: battery/auth.TestMagicLink_NilSenderWithoutDevMode_FailsClosed
       - test: battery/auth.TestMagicLink_DevModeDoesNotLogLiveURL
       - test: battery/auth.TestMagicLinkRequestedEventCarriesUserID
+  - id: invite-only-creates-no-account
+    rule: With AuthConfig.InviteOnly no sign-in flow creates an account. Register is not mounted, an OAuth newcomer gets 403, a mailed sign-in for an address without an account is answered like any other and mails no one, and the mail goes through the queue so its timing says nothing.
+    enforced_by:
+      - test: battery/auth.TestInviteOnlyMailsAccountsOnly
+      - test: battery/auth.TestInviteOnlyAnswersBeforeTheMailIsSent
+      - test: battery/auth.TestInviteOnlyRedeemCreatesNoAccount
+      - test: battery/auth.TestInviteOnlyDoesNotMountRegister
+      - test: battery/auth.TestInviteOnlyRefusesOAuthNewcomer
+  - id: app-minted-links
+    rule: CreateLink refuses an off-site Next, an empty address and, with InviteOnly, an address without an account; the confirmation form and the redirect after it keep a same-origin next and ignore any other.
+    enforced_by:
+      - test: battery/auth.TestCreateLinkSignsInAndLandsOnNext
+      - test: battery/auth.TestCreateLinkRefusals
+      - test: battery/auth.TestMagicLinkVerifyIgnoresOffSiteNext
   - id: get-confirms-post-signs-in
     rule: GET verify only peeks the token and renders the confirmation, refusing a token of another flow; only the POST redeems it, after refusing a cross-site form and capping the body.
     enforced_by:

@@ -69,6 +69,9 @@ type AuthConfig struct {
 	// AllowInMemoryStores lets production boot on the in-memory session and 2FA stores.
 	AllowInMemoryStores bool
 
+	// InviteOnly stops every sign-in flow from creating an account: register is not mounted, and mailed and OAuth sign-ins admit only an address that has one.
+	InviteOnly bool
+
 	// DefaultRoles are the roles every new account gets; empty means ["user"].
 	DefaultRoles []string
 

@@ -57,6 +57,7 @@ var (
 	reasonEmailSendFailed                = i18n.Define("auth.email_send_failed", "email send failed")
 	reasonEmailTaken                     = i18n.Define("auth.email_taken", "an account with this email already exists: log in with your existing credentials and link from account settings")
 	reasonFailedToCreateToken            = i18n.Define("auth.failed_to_create_token", "failed to create token")
+	reasonNotInvited                     = i18n.Define("auth.not_invited", "no account here uses this email: ask the person who invited you")
 	reasonFailedToCreateUser             = i18n.Define("auth.failed_to_create_user", "failed to create user")
 	reasonFailedToDisable2fa             = i18n.Define("auth.failed_to_disable_2fa", "failed to disable 2FA")
 	reasonFailedToFetchUserInfo          = i18n.Define("auth.failed_to_fetch_user_info", "failed to fetch user info")

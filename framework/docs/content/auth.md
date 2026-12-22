@@ -335,6 +335,32 @@ mgr.Use(auth.NewEmailCodePlugin(auth.EmailCodeConfig{
 - `POST /auth/email-code/send` (`email`) sets an `HttpOnly`, `SameSite=Strict` challenge cookie (`__Host-gofastr_email_code`) and returns uniform success.
 - `POST /auth/email-code/verify` (`code`, ignoring spaces/hyphens) only succeeds in the browser holding that cookie. Capped at 5 guesses per challenge, `AddressGuessLimit` (default 10/hr) per address, and `CodeTTL` (default 10m). Codes are derived via HMAC from `JWTSecret` (nothing reusable stored). Account auto-creation, unverified-account claiming, and 2FA work identically to magic links.
 
+A form post's `next` (a same-origin path) wins over `OnSuccessURL` on `verify`, and a wrong code sends the form back to its page with `?error=` and the same `next`.
+
+## Invite-only apps
+
+By default a mailed or OAuth sign-in creates an account for an address it has not seen. Set `AuthConfig.InviteOnly` when only people you add may sign in:
+
+```go
+links := auth.NewMagicLinkPlugin(auth.MagicLinkConfig{BaseURL: origin, EmailSender: mailer, TokenStore: tokens})
+mgr := auth.New(auth.AuthConfig{InviteOnly: true /* stores, secret */})
+mgr.Use(links)
+```
+
+- `/auth/register` is not mounted, and a magic link, an emailed code or a new OAuth identity never creates an account.
+- `send` answers a stranger exactly as it answers a member, and mails only the member. The mail goes through a queue after the answer, so timing tells nothing either; a failed send is logged, not returned.
+- An OAuth newcomer gets `403` with the reason `not_invited`.
+
+To invite someone, create the account, then put a link of your own in your invitation mail. `CreateLink` skips the send limits, so call it only from code that has checked who is asking:
+
+```go
+user, err := store.CreateUserNoPassword(ctx, email, []string{"client"})
+// ...
+link, err := links.CreateLink(ctx, email, auth.MagicLinkOptions{TTL: 7 * 24 * time.Hour, Next: "/welcome"})
+```
+
+The link works once and lands on `Next`. Treat it as a password: put it in the mail and nowhere else.
+
 ## Magic links, unverified-account claiming & custom pages
 
 ### Following a magic link does not sign you in; confirming does

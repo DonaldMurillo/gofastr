@@ -631,6 +631,14 @@ func (p *OAuth2Plugin) refuseResolution(w http.ResponseWriter, r *http.Request, 
 			Meta:   map[string]string{"provider": providerName, "reason": "no_email"},
 		})
 		writeAuthError(w, r, http.StatusBadRequest, reasonOauthNoEmail)
+	case errors.Is(err, errNotInvited):
+		p.mgr.emitSecurity(r.Context(), SecurityEvent{
+			Kind:   "oauth.refused",
+			Email:  info.Email,
+			Remote: remoteHost(r),
+			Meta:   map[string]string{"provider": providerName, "reason": "not_invited"},
+		})
+		writeAuthError(w, r, http.StatusForbidden, reasonNotInvited)
 	case errors.Is(err, errOAuthLookupFailed):
 		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
 	case errors.Is(err, errOAuthNoLinker):
@@ -871,6 +879,10 @@ func (p *OAuth2Plugin) resolveOAuthUser(ctx context.Context, store UserStore, in
 			}
 			return owner, true, nil
 		}
+	}
+
+	if p.mgr.Config().InviteOnly {
+		return nil, false, errNotInvited
 	}
 
 	var newUser User
