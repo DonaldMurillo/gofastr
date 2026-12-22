@@ -45,9 +45,10 @@ func TestRuntimeModule_FormErrors(t *testing.T) {
 	}
 	// 4000 → 4400 (#704): the one polite region, an id for every live
 	// node, a radio named by its group's legend, and the region emptied
-	// on navigation.
-	if size := ModuleSize("formerrors"); size > 4400 {
-		t.Errorf("formerrors module is %d bytes, budget is 4400", size)
+	// on navigation. 4400 → 4540: a refusal that names no field stays as
+	// the form's last line (TestRefusalNamingNoFieldStaysInTheForm).
+	if size := ModuleSize("formerrors"); size > 4540 {
+		t.Errorf("formerrors module is %d bytes, budget is 4540", size)
 	}
 	trimmed := strings.TrimSpace(src)
 	if !strings.HasPrefix(trimmed, "(()=>{'use strict'") && !strings.HasPrefix(trimmed, "(() => {") {

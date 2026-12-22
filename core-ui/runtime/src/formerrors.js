@@ -17,7 +17,9 @@
 // the document's one polite region (#cui-form-errors). The kit's sheet
 // styles the hook, so this module names no class of the kit's and the
 // kit may rename every one of its own. When no field matched, the
-// error text is toasted (module or fallback). Before this module a
+// error text is toasted (module or fallback), and a form the reader
+// types into also keeps it as its last line until the next try, since a
+// toast leaves while the words are still being fixed. Before this module a
 // refused Save did nothing the user could see.
 (() => {
   'use strict';
@@ -218,7 +220,16 @@
         }
       }
     }
-    if (!n) NS._toastOrFallback?.({ variant: 'error', title: (typeof d?.error === 'string' && d.error) || NS.say('runtime.request_failed_status', 'Request failed ({{status}})', { status }), ttl: 6000 });
+    if (!n) {
+      const title = (typeof d?.error === 'string' && d.error) || NS.say('runtime.request_failed_status', 'Request failed ({{status}})', { status });
+      if (qsa(form, 'textarea,select,input:not([type=hidden])')[0]) {
+        const p = document.createElement('p');
+        p.setAttribute('data-hui-field-error', 'live');
+        p.textContent = title;
+        E.append.call(form, p);
+      }
+      NS._toastOrFallback?.({ variant: 'error', title, ttl: 6000 });
+    }
   }
 
   // A page the reader navigated to keeps no other page's refusal.

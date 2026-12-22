@@ -247,6 +247,7 @@ var adapterHooks = map[string]string{
 	"data-hui-leave-guard-title":   "the leave guard dialog's title, rendered beside the mark by the same record-screen form builder",
 	"data-hui-leave-guard-accept":  "the leave guard dialog's accept label, rendered beside the mark by the same record-screen form builder",
 	"data-hui-leave-guard-cancel":  "the leave guard dialog's cancel label, rendered beside the mark by the kit's Form",
+	"data-hui-carry":               "a hidden input that belongs to the edit and stays with it over a redraw, written by a host form (runtime-contract)",
 }
 
 var hostHooks = map[string]string{

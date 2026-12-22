@@ -209,6 +209,17 @@ few lines, and link the PR or the docs page for the rest.
   non-nil role list as no roles. They stored `["user"]` and returned a user
   without roles. Nil still means `["user"]`.
 
+- The leave guard no longer asks about an edit that was taken back: it
+  compares each control with what the page rendered or last saved.
+- Saving one form no longer discards, or asks about, what another guarded form
+  on the same page holds: the redraw puts it back. Mark a hidden input
+  `data-hui-carry` when it names the version the edit began from
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- A refusal that names no field stays as the form's last line until the next
+  answer. It used to leave with its toast after six seconds.
+- A form still sending after a moment shows it on its submit button.
+- A failed navigation says "Could not load this page" instead of naming its
+  path, stays up for eight seconds and clears a bar fixed to the bottom.
 - A form inside a live region follows the redirect of its save even when the
   region redraws before the answer. The page used to stay as it was.
 - A live or polled region no longer redraws while a control in it waits for

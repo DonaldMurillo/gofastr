@@ -106,8 +106,18 @@ func buttonCSS(t style.Theme) string {
 }
 /* The action lifecycle marks an in-flight request with aria-busy; the
    click that started it must not still read as ready for another. */
-.fui-button[aria-busy="true"] {
+.fui-button[aria-busy="true"],
+form[aria-busy="true"] .fui-button[type="submit"] {
   cursor: progress;
+}
+/* A form that is still sending after a moment shows it on its submit
+   button; a quick answer never flashes. */
+form[aria-busy="true"] .fui-button[type="submit"] {
+  animation: fui-button-sending 700ms var(--easing-ease-in-out, ease-in-out) 400ms infinite alternate;
+}
+@keyframes fui-button-sending { from { opacity: 0.75; } to { opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) {
+  form[aria-busy="true"] .fui-button[type="submit"] { animation: none; opacity: var(--opacity-disabled, 0.5); }
 }
 
 /* Variants. Primary and danger read the treatment trio the
@@ -706,7 +716,10 @@ func formFieldCSS(theme style.Theme) string {
    headless hook, never this class, so the class rule alone would leave
    a live error unstyled. */
 .fui-field__error,
-.fui-field > [data-hui-field-error] { color: var(--color-danger, #B91C1C); }
+.fui-field > [data-hui-field-error],
+form > [data-hui-field-error] { color: var(--color-danger, #B91C1C); }
+/* A refusal that names no field is the form's last line. */
+form > [data-hui-field-error] { margin: 0; font-size: var(--text-sm, 0.875rem); }
 /* A server's message is a fragment written to follow the field's name
    ("is required"); under the label it starts the line, so its first
    letter is capitalized, by the page's own lang. */

@@ -5,8 +5,8 @@ import "github.com/DonaldMurillo/gofastr/core/i18n"
 var (
 	sayNotifications     = i18n.Define("runtime.notifications", "Notifications")
 	sayDismissNotice     = i18n.Define("runtime.dismiss_notification", "Dismiss notification")
-	sayLoadFailedStatus  = i18n.Define("runtime.load_failed_status", "Could not load {{path}} ({{status}})")
-	sayLoadFailed        = i18n.Define("runtime.load_failed", "Could not load {{path}}: check your connection")
+	sayLoadFailedStatus  = i18n.Define("runtime.load_failed_status", "Could not load this page ({{status}})")
+	sayLoadFailed        = i18n.Define("runtime.load_failed", "Could not load this page: check your connection")
 	sayNeedsServer       = i18n.Define("runtime.needs_server", "Needs the Go server.")
 	sayPanelFailed       = i18n.Define("runtime.panel_failed", "Could not open that panel.")
 	sayPanelLimit        = i18n.Define("runtime.panel_limit", "{{n}} panels is the limit")
