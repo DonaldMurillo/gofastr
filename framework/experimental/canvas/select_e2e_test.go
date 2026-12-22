@@ -24,10 +24,10 @@ const (
 	released = input.DispatchMouseEventTypeMouseReleased
 
 	markJS = `(() => {
-		const s = document.querySelector('.fui-canvas__area > span');
+		const s = document.querySelector('.canvas-area > span');
 		return s.hidden ? 'none' : [s.style.left, s.style.top, s.style.width, s.style.height].join(' ');
 	})()`
-	focusArea = `document.querySelector('.fui-canvas__area').focus()`
+	focusArea = `document.querySelector('.canvas-area').focus()`
 )
 
 func run(js string) chromedp.Action[chromedp.Void] { return chromedp.Evaluate[chromedp.Void](js) }
@@ -55,14 +55,14 @@ func TestWhatIsOverADrawingStaysOnIt(t *testing.T) {
 		document.querySelector('#region').style.cssText = 'display:grid;height:400px;width:600px';
 		document.querySelector('#slide').style.cssText = 'max-inline-size:none;inline-size:auto;padding:20px 30px';
 	})()`))
-	got := ask(t, tab, `['canvas', '.fui-canvas__area', '[data-fui-canvas-box]'].map((s) => {
+	got := ask(t, tab, `['canvas', '.canvas-area', '[data-fui-canvas-box]'].map((s) => {
 		const r = document.querySelector(s).getBoundingClientRect(), root = document.querySelector('#slide').getBoundingClientRect();
 		return [r.x - root.x, r.y - root.y, r.width, r.height].join(' ');
 	}).join(', ')`)
 	if want := "30 20 200 100, 30 20 200 100, 30 20 20 20"; got != want {
 		t.Errorf("the canvas, the area and the link are at %s, want %s", got, want)
 	}
-	if got := ask(t, tab, `getComputedStyle(document.querySelector('.fui-canvas__area')).touchAction`); got != "pan-y pinch-zoom" {
+	if got := ask(t, tab, `getComputedStyle(document.querySelector('.canvas-area')).touchAction`); got != "pan-y pinch-zoom" {
 		t.Errorf("a touch on the drawing may only %s", got)
 	}
 }
@@ -193,7 +193,7 @@ func TestOneFormWaits(t *testing.T) {
 func TestOnlyItsKeysAreTaken(t *testing.T) {
 	tab := slideTab(t)
 	got := ask(t, tab, `(() => {
-		const area = document.querySelector('.fui-canvas__area');
+		const area = document.querySelector('.canvas-area');
 		let heard = 0;
 		document.addEventListener('keydown', () => heard++);
 		const taken = (key, more) => +!area.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
@@ -311,6 +311,17 @@ func TestABoxStaysOnItsPage(t *testing.T) {
 	}
 }
 
+func TestFormsGoWithTheirPage(t *testing.T) {
+	tab := slideTab(t)
+	const forms = `document.querySelectorAll('body > form').length + ''`
+	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`))
+	sent := ask(t, tab, forms)
+	chromedptest.MustDo(t, tab, run(`window.__gofastr.navigate('/every')`), poll(`!!document.querySelector('#every canvas')?.style.width`))
+	if left := ask(t, tab, forms); sent != "1" || left != "0" {
+		t.Errorf("%s forms wait for an answer, and %s on the next page", sent, left)
+	}
+}
+
 // A popover can outlive the page it was opened on.
 func TestAPopoverKeepsNoBoxOfAnotherPage(t *testing.T) {
 	tab := openedTab(t, "/popover")
@@ -352,7 +363,7 @@ func TestADragStaysOnItsDrawing(t *testing.T) {
 // another with Tab does not start one.
 func TestASecondDrawingTakesTheBox(t *testing.T) {
 	tab := slideTab(t)
-	const hidden = `[...document.querySelectorAll('.fui-canvas__area > span')].map((s) => s.hidden).join(' ')`
+	const hidden = `[...document.querySelectorAll('.canvas-area > span')].map((s) => s.hidden).join(' ')`
 	focusSecond := run(`document.querySelector('#second-select').focus()`)
 	chromedptest.MustDo(t, tab, swapSlide(both(canvas.Rect{})), run(focusArea), chromedp.KeyEvent(kb.ArrowRight), focusSecond, chromedp.KeyEvent(kb.Shift), poll(hidden+` === 'false true'`),
 		chromedp.KeyEvent(kb.ArrowDown), poll(hidden+` === 'true false'`),
@@ -439,7 +450,7 @@ func TestLabelsSitWhereTheyAreAligned(t *testing.T) {
 	} {
 		chromedptest.MustDo(t, tab, swapSlide(label(tc.align, tc.baseline)))
 		got := ask(t, tab, `(() => {
-			const c = document.querySelector('canvas').getBoundingClientRect(), r = document.querySelector('.fui-canvas__label').getBoundingClientRect();
+			const c = document.querySelector('canvas').getBoundingClientRect(), r = document.querySelector('.canvas-label').getBoundingClientRect();
 			return [(c.x + 100 - r.x) / r.width, (c.y + 50 - r.y) / r.height].map((v) => +v.toFixed(2)).join(' ');
 		})()`)
 		if want := fmt.Sprint(tc.across, " ", tc.along); got != want {

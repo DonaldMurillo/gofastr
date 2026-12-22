@@ -108,6 +108,7 @@ invariants:
       - test: framework/experimental/canvas.TestAPressLeavesTheServersArea
       - test: framework/experimental/canvas.TestAnAnswerSurvivesAnUpdate
       - test: framework/experimental/canvas.TestOneFormWaits
+      - test: framework/experimental/canvas.TestFormsGoWithTheirPage
       - test: framework/experimental/canvas.TestEachDrawingGetsItsAnswer
       - test: framework/experimental/canvas.TestFocusStaysWhereTheReaderPutIt
       - test: framework/experimental/canvas.TestABoxStaysOnItsPage

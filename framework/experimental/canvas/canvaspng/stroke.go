@@ -16,12 +16,12 @@ type pen struct {
 	offset       float64
 }
 
-// maxDashes is about how many dashes and gaps a line is cut into where it can
-// be seen, and fewer when each is tall: a dash takes as long to fill as it has
-// rows. Past it the dashes and gaps are drawn longer, for the same shade.
-const maxDashes = 500_000
-
 const maxCorners = 4_000_000
+
+// maxDashed is about how many corners dashes too short to see may have, and
+// fewer when each is tall: a dash takes as long to fill as it has rows. Ones
+// that can be seen may have twice as many.
+const maxDashed = 1_000_000
 
 // outline is the area a pen covers, in pieces that turn the same way, so the
 // non-zero rule fills them as one.
@@ -45,17 +45,18 @@ func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 		s.rows = max(s.rows, v.hi.y-v.lo.y)
 	}
 	s.box = p.isBox()
+	s.shortest = s.shortestPattern(p, back)
 	for _, sub := range p.subs {
-		s.curved = sub.curved
+		s.curved, s.cap = sub.curved, pen.cap
 		points := sub.line(back)
-		switch wide := s.widen(points); {
-		case wide > 0:
-			s.cut(points, sub.closed, wide)
+		switch {
+		case s.dashed(points):
+			s.cut(points, sub.closed)
 		case len(points) > 1, len(sub.points) > 1 && s.period == 0:
 			s.line(points, sub.closed)
 		}
 		if s.corners > maxCorners {
-			return nil, fmt.Errorf("canvaspng: Stroke: the line's outline has over %d corners in the picture: draw fewer points or a thinner line", maxCorners)
+			return nil, fmt.Errorf("canvaspng: Stroke: the line's outline has over %d corners in the picture: draw fewer points, fewer dashes or a thinner line", maxCorners)
 		}
 	}
 	return s.out, nil
@@ -97,22 +98,24 @@ func (sub subpath) line(m matrix) polygon {
 }
 
 type stroker struct {
-	m       matrix
-	pen     pen
-	half    float64
-	reach   point
-	period  float64
-	rows    float64
-	box     bool
-	curved  bool
-	round   polygon
-	views   []box
-	out     []polygon
-	corners int
-	free    polygon
-	turns   []step
-	dotted  bool
-	lastDot point
+	m        matrix
+	pen      pen
+	cap      canvas.Cap
+	half     float64
+	reach    point
+	period   float64
+	shortest float64
+	rows     float64
+	box      bool
+	curved   bool
+	round    polygon
+	views    []box
+	out      []polygon
+	corners  int
+	free     polygon
+	turns    []step
+	dotted   bool
+	lastDot  point
 }
 
 func (s *stroker) seen(b box) bool { return slices.ContainsFunc(s.views, b.meets) }
@@ -196,7 +199,7 @@ func (s *stroker) line(points polygon, closed bool) {
 }
 
 func (s *stroker) end(p, d point) {
-	switch s.pen.cap {
+	switch s.cap {
 	case canvas.RoundCap:
 		s.dot(p)
 	case canvas.SquareCap:
@@ -232,25 +235,64 @@ func (s *stroker) join(p point, d, e step) {
 	}
 }
 
-// widen is how many times as long the pen's pattern is drawn, or 0 for a line
-// with no dashes or too many to know where one is.
-func (s *stroker) widen(points polygon) float64 {
-	if len(points) < 2 || !(s.period > 0) {
+// shortestPattern is how many pixels of a line a pattern under one pixel takes
+// for no more dashes than that.
+func (s *stroker) shortestPattern(p path, back matrix) float64 {
+	if !(s.period > 0) {
 		return 0
 	}
-	pieces := 0.0
-	for i, b := range points[1:] {
-		a := points[i]
-		long := between(a, b).long / s.period
-		if !(long < 1e12) {
-			return 0
+	seen := 0.0
+	for _, sub := range p.subs {
+		points := sub.line(back)
+		for i := 1; i < len(points); i++ {
+			from, to := s.sight(points[i-1], points[i])
+			seen += (to - from) * s.pixels(points[i-1], points[i])
 		}
-		from, to := s.sight(a, b)
-		down := s.m.b*(b.x-a.x) + s.m.d*(b.y-a.y)
-		tall := min(s.rows, 2*s.reach.y+math.Abs(down)/long)
-		pieces += min(long, (to-from)*long+2) * float64(len(s.pen.dash)) * (1 + tall/10)
 	}
-	return max(1, math.Ceil(pieces/maxDashes))
+	tall := min(s.rows, 2*s.reach.y+1)
+	return seen * float64(2*len(s.pen.dash)) * (1 + tall/10) / maxDashed
+}
+
+// dashed is false for a line with no gaps to see, or more than float64 can
+// place.
+func (s *stroker) dashed(points polygon) bool {
+	if len(points) < 2 || !(s.period > 0) || s.period*s.m.size() < s.shortest && s.filled() {
+		return false
+	}
+	for i, b := range points[1:] {
+		if !(between(points[i], b).long/s.period < 1e12) {
+			return false
+		}
+	}
+	return true
+}
+
+// filled is true when the caps of the dashes fill the gaps.
+func (s *stroker) filled() bool {
+	for i := 1; i < len(s.pen.dash); i += 2 {
+		gap := s.pen.dash[i]
+		if s.pen.width*(gap-s.capped(gap))*s.m.size() > flatness*gap {
+			return false
+		}
+	}
+	return true
+}
+
+// capped is how much of a gap the caps on both sides of it are worth.
+func (s *stroker) capped(gap float64) float64 {
+	switch s.pen.cap {
+	case canvas.RoundCap:
+		x := min(gap/2, s.half)
+		return (x*math.Sqrt(s.half*s.half-x*x) + s.half*s.half*math.Asin(x/s.half)) / s.half
+	case canvas.SquareCap:
+		return min(gap, s.pen.width)
+	}
+	return 0
+}
+
+func (s *stroker) pixels(a, b point) float64 {
+	x, y := b.x-a.x, b.y-a.y
+	return math.Hypot(s.m.a*x+s.m.c*y, s.m.b*x+s.m.d*y)
 }
 
 func (s *stroker) sight(a, b point) (from, to float64) {
@@ -266,7 +308,8 @@ func (s *stroker) sight(a, b point) (from, to float64) {
 }
 
 // start is where in the pattern the line begins, and what is left there.
-func (s *stroker) start(dash []float64) (at int, left float64) {
+func (s *stroker) start() (at int, left float64) {
+	dash := s.pen.dash
 	into := math.Mod(s.pen.offset, s.period)
 	if into < 0 {
 		into += s.period
@@ -280,7 +323,9 @@ func (s *stroker) start(dash []float64) (at int, left float64) {
 
 type cutter struct {
 	*stroker
+	// pattern is the pen's, drawn wide times as long with the same shade.
 	pattern []float64
+	wide    float64
 	at      int
 	left    float64
 	dash    polygon
@@ -289,12 +334,39 @@ type cutter struct {
 	hold  bool
 }
 
-func (s *stroker) cut(points polygon, closed bool, wide float64) {
-	c := cutter{stroker: s, pattern: slices.Clone(s.pen.dash)}
-	for i := range c.pattern {
-		c.pattern[i] *= wide
+// widen draws the pattern longer, for the same shade, where it takes too few
+// pixels. The caps are then part of the dashes.
+func (c *cutter) widen(pixels float64) {
+	shortest := c.shortest
+	if pixels >= 1 {
+		shortest /= 2
 	}
-	c.at, c.left = s.start(c.pattern)
+	wide := math.Ceil(shortest / pixels)
+	if !(wide > 1) {
+		wide = 1
+	}
+	if wide == c.wide {
+		return
+	}
+	was := c.pattern[c.at]
+	c.wide, c.cap = wide, c.pen.cap
+	copy(c.pattern, c.pen.dash)
+	if wide > 1 {
+		for i := 0; i < len(c.pattern); i += 2 {
+			dash, gap := c.pattern[i], c.pattern[i+1]
+			caps := c.capped(gap)
+			c.pattern[i], c.pattern[i+1] = wide*(dash+caps), wide*(gap-caps)
+		}
+		c.cap = canvas.ButtCap
+	}
+	if was > 0 {
+		c.left *= c.pattern[c.at] / was
+	}
+}
+
+func (s *stroker) cut(points polygon, closed bool) {
+	c := cutter{stroker: s, pattern: slices.Clone(s.pen.dash), wide: 1}
+	c.at, c.left = s.start()
 	c.hold = closed && c.at%2 == 0
 	c.begin(points[0])
 	for i, b := range points[1:] {
@@ -317,6 +389,7 @@ func (s *stroker) cut(points polygon, closed bool, wide float64) {
 func (c *cutter) along(a, b point) {
 	d := between(a, b)
 	long := d.long
+	c.widen(c.period * c.pixels(a, b) / long)
 	from, to := c.sight(a, b)
 	done := 0.0
 	place := func() point { return point{a.x + d.x*done, a.y + d.y*done} }
@@ -327,8 +400,8 @@ func (c *cutter) along(a, b point) {
 		if done > to*long {
 			hidden = long - done
 		}
-		if periods := math.Floor(hidden / c.period); periods > 0 {
-			done += periods * c.period
+		if whole := c.wide * c.period; hidden > whole {
+			done += math.Floor(hidden/whole) * whole
 			c.begin(place())
 		}
 	}

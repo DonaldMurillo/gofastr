@@ -11,8 +11,8 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas/internal/look"
 )
 
 const (
@@ -30,98 +30,6 @@ var (
 	_ = registry.RegisterBehavior("canvas", canvasJS, registry.Markers("[data-fui-canvas]"))
 	_ = registry.RegisterBehavior("canvas-select", selectJS, registry.Markers("[data-fui-canvas-select]"))
 )
-
-var canvasStyle = registry.RegisterStyle("canvas", func(style.Theme) string { return sheet })
-
-// The canvas fills the one cell of a grid, and what goes over it is placed in
-// that cell, so a root that is stretched or padded moves nothing.
-const sheet = `[data-cui-comp="canvas"] {
-  position: relative;
-  display: grid;
-  grid-template: auto / minmax(0, max-content);
-  place-content: start;
-  inline-size: fit-content;
-  max-inline-size: 100%;
-}
-[data-cui-comp="canvas"] > :is(canvas, [data-fui-canvas-box], [data-fui-canvas-select]) { grid-area: 1 / 1 / 2 / 2; }
-[data-cui-comp="canvas"] > canvas {
-  display: block;
-  max-inline-size: 100%;
-  forced-color-adjust: none;
-}
-[data-cui-comp="canvas"] > [data-fui-canvas-box] {
-  position: absolute;
-  display: grid;
-}
-[data-cui-comp="canvas"] .fui-canvas__label {
-  --fui-canvas-x: 0%;
-  --fui-canvas-y: 0%;
-  position: absolute;
-  inset-block-start: 0;
-  left: 0;
-  translate: var(--fui-canvas-x) var(--fui-canvas-y);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 1.4;
-  white-space: nowrap;
-  pointer-events: none;
-}
-[data-cui-comp="canvas"] .fui-canvas__label--center { --fui-canvas-x: -50%; }
-[data-cui-comp="canvas"] .fui-canvas__label--right { --fui-canvas-x: -100%; }
-[data-cui-comp="canvas"] .fui-canvas__label--middle { --fui-canvas-y: -50%; }
-[data-cui-comp="canvas"] .fui-canvas__label--bottom { --fui-canvas-y: -100%; }
-[data-cui-comp="canvas"] .fui-canvas__link {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  text-indent: 100vi;
-  white-space: nowrap;
-  border-radius: var(--radii-sm);
-}
-[data-cui-comp="canvas"] .fui-canvas__link:is(:hover, :focus-visible) {
-  outline: 2px solid var(--color-text);
-  outline-offset: 1px;
-}
-[data-cui-comp="canvas"] > [data-fui-canvas-select],
-[data-cui-comp="canvas"] .fui-canvas__area {
-  position: absolute;
-  inset: 0;
-}
-[data-cui-comp="canvas"] .fui-canvas__area {
-  cursor: crosshair;
-  touch-action: pan-y pinch-zoom;
-  user-select: none;
-}
-[data-cui-comp="canvas"] .fui-canvas__area > span {
-  position: absolute;
-  border: 1px solid var(--color-text);
-  background: color-mix(in oklab, var(--color-text) 12%, transparent);
-}
-[data-cui-comp="canvas"] .fui-canvas__area > span[hidden] { display: none; }
-[data-cui-comp="canvas"] .fui-canvas__status {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  margin: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-@media not (scripting: none) {
-  [data-cui-comp="canvas"] > [data-fui-canvas-box]:not([style]) { visibility: hidden; }
-}
-@media (scripting: none) {
-  [data-cui-comp="canvas"] > :is(canvas, [data-fui-canvas-select]),
-  [data-cui-comp="canvas"] .fui-canvas__label { display: none; }
-  [data-cui-comp="canvas"] > [data-fui-canvas-box] {
-    position: relative;
-    grid-area: auto;
-  }
-  [data-cui-comp="canvas"] .fui-canvas__link {
-    position: static;
-    text-indent: 0;
-  }
-}`
 
 // Config configures one drawing.
 type Config struct {
@@ -183,7 +91,7 @@ func Render(cfg Config) render.HTML {
 	}
 	images := make([]render.HTML, len(c.images.list))
 	for i, src := range c.images.list {
-		images[i] = html.Image(html.ImageConfig{Src: src})
+		images[i] = html.Image(html.ImageConfig{Src: src, Alt: ""})
 	}
 	attrs := map[string]string{
 		"width":           fmt.Sprint(cfg.Width),
@@ -204,9 +112,9 @@ func Render(cfg Config) render.HTML {
 		parts = append(parts, cfg.Select.render(cfg))
 	}
 	for _, box := range c.boxes {
-		parts = append(parts, render.Tag("div", map[string]string{"data-fui-canvas-box": ""}, box.html))
+		parts = append(parts, render.Tag("div", map[string]string{"class": look.Style.CanvasBox(), "data-fui-canvas-box": ""}, box.html))
 	}
-	return canvasStyle.WrapHTML(html.Div(
+	return look.Style.Scope(html.Div(
 		html.DivConfig{ID: cfg.ID, Class: cfg.Class, ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs)},
 		parts...,
 	))

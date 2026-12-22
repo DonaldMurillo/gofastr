@@ -183,13 +183,18 @@ func TestScale(t *testing.T) {
 		{canvas.Scale{Min: 0, Max: 0.6}, 3, []float64{0, 0.2, 0.4, 0.6}},
 		{canvas.Scale{Min: -0.6, Max: 0}, 3, []float64{-0.6, -0.4, -0.2, 0}},
 		{canvas.Scale{Min: 1e300, Max: math.Nextafter(1e300, 2e300)}, 4, nil},
+		{canvas.Scale{Min: 5e-17, Max: 1}, 5, []float64{0, 0.2, 0.4, 0.6, 0.8, 1}},
+		{canvas.Scale{Min: -1, Max: math.Copysign(0, -1)}, 2, []float64{-1, -0.5, 0}},
+		{canvas.Scale{Min: 0.05, Max: 0.15}, 4, []float64{0.05, 0.075, 0.1, 0.125, 0.15}},
 	} {
 		got := tc.scale.Ticks(tc.n)
-		if len(got) > 2*max(tc.n, 1)+1 || !slices.Equal(got, tc.want) {
+		if len(got) > 2*max(tc.n, 1)+1 || !slices.Equal(got, tc.want) || (got == nil) != (tc.want == nil) || slices.ContainsFunc(got, isNegativeZero) {
 			t.Errorf("%+v.Ticks(%d) = %v, want %v", tc.scale, tc.n, got, tc.want)
 		}
 	}
 }
+
+func isNegativeZero(v float64) bool { return v == 0 && math.Signbit(v) }
 
 func TestTicksOfOddRanges(t *testing.T) {
 	odd := []float64{0, 5e-324, 1e-310, 1, 1e15, 1e300, math.MaxFloat64, math.Inf(1), math.NaN()}
@@ -197,7 +202,9 @@ func TestTicksOfOddRanges(t *testing.T) {
 		for _, b := range odd {
 			for _, scale := range []canvas.Scale{{Min: a, Max: b}, {Min: -a, Max: b}, {Min: a, Max: math.Nextafter(a, math.Inf(1))}} {
 				got := scale.Ticks(4)
-				if off := func(v float64) bool { return !(v >= scale.Min && v <= scale.Max) }; len(got) > 6 || slices.ContainsFunc(got, off) {
+				slack := (scale.Max - scale.Min) / 1e8
+				off := func(v float64) bool { return !(v >= scale.Min-slack && v <= scale.Max+slack) }
+				if len(got) > 6 || len(slices.Compact(slices.Clone(got))) < len(got) || slices.ContainsFunc(got, off) || got != nil && !(scale.Max > scale.Min) {
 					t.Errorf("%+v.Ticks(4) = %v", scale, got)
 				}
 			}
@@ -271,7 +278,7 @@ func TestSelectAndLinkMarkup(t *testing.T) {
 	}
 	for _, want := range []string{
 		`data-fui-canvas-select="100 50"`, `data-cui-rpc="/rows"`, `aria-describedby="c1-select-help"`, `id="c1-select-help">Ayuda</p>`,
-		`<span aria-hidden="true" class="fui-canvas__label`, `name="x0" type="hidden" value="1"`, `name="y1" type="hidden" value="22"`, `id="c1-tip-0"`, `id="c1-tip-2"`, `href="/a"`,
+		`<span aria-hidden="true" class="canvas-label`, `name="x0" type="hidden" value="1"`, `name="y1" type="hidden" value="22"`, `id="c1-tip-0"`, `id="c1-tip-2"`, `href="/a"`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %s in %s", want, got)

@@ -161,27 +161,38 @@ type picture struct {
 }
 
 func (p *painter) newPicture(url canvas.ImageURL, from, to canvas.Rect) source {
-	b := p.images[url].Bounds()
-	part := image.Rect(int(math.Floor(from.X)), int(math.Floor(from.Y)), int(math.Ceil(from.X+from.W)), int(math.Ceil(from.Y+from.H))).Add(b.Min).Intersect(b)
-	back, ok := p.m.mul(matrix{to.W / from.W, 0, 0, to.H / from.H, to.X, to.Y}).inverse()
+	img := p.images[url]
+	from.X, from.Y = from.X+float64(img.Bounds().Min.X), from.Y+float64(img.Bounds().Min.Y)
+	part := image.Rect(int(math.Floor(from.X)), int(math.Floor(from.Y)), int(math.Ceil(from.X+from.W)), int(math.Ceil(from.Y+from.H))).Intersect(img.Bounds())
+	sx, sy := to.W/from.W, to.H/from.H
+	back, ok := p.m.mul(matrix{sx, 0, 0, sy, to.X - from.X*sx, to.Y - from.Y*sy}).inverse()
+	if part.Dx()*part.Dy() > maxPixels {
+		part = part.Intersect(p.inSight(back))
+	}
 	if part.Empty() || !ok {
 		return solid{}
 	}
-	w, h := part.Dx(), part.Dy()
-	shrink := func(size int, a, b float64) int {
-		if by := math.Hypot(a, b); by > 2 {
-			return max(1, int(math.Round(float64(size)/by)))
-		}
-		return size
-	}
-	if shrink(w, back.a, back.c)*shrink(h, back.b, back.d) > maxPixels {
-		part = part.Intersect(p.inSight(back).Add(b.Min))
-		w, h = part.Dx(), part.Dy()
-	}
-	small := p.resized.get(p.images[url], imageSize{url, part, shrink(w, back.a, back.c), shrink(h, back.b, back.d)})
-	sx, sy := float64(small.Rect.Dx())/float64(w), float64(small.Rect.Dy())/float64(h)
-	local := matrix{sx, 0, 0, sy, (from.X - float64(part.Min.X-b.Min.X)) * sx, (from.Y - float64(part.Min.Y-b.Min.Y)) * sy}
+	size := fit(part.Size(), back)
+	small := p.resized.get(img, imageSize{url, part, size})
+	sx, sy = float64(size.X)/float64(part.Dx()), float64(size.Y)/float64(part.Dy())
+	local := matrix{sx, 0, 0, sy, -float64(part.Min.X) * sx, -float64(part.Min.Y) * sy}
 	return picture{back: local.mul(back), img: small}
+}
+
+// fit is the size to resize an image to. Up to twice as many pixels each way
+// as the picture has are left to picture.at.
+func fit(size image.Point, back matrix) image.Point {
+	if by := math.Hypot(back.a, back.c); by > 2 {
+		size.X = max(1, int(math.Round(float64(size.X)/by)))
+	}
+	if by := math.Hypot(back.b, back.d); by > 2 {
+		size.Y = max(1, int(math.Round(float64(size.Y)/by)))
+	}
+	// The part of a turned image that is in sight has corners that are not.
+	if over := math.Sqrt(float64(size.X) * float64(size.Y) / maxResized); over > 1 {
+		size.X, size.Y = int(float64(size.X)/over), int(float64(size.Y)/over)
+	}
+	return size
 }
 
 // inSight is the part of an image the views show, and what is blended into it.
@@ -198,7 +209,7 @@ func (p *painter) inSight(back matrix) image.Rectangle {
 type imageSize struct {
 	url  canvas.ImageURL
 	part image.Rectangle
-	w, h int
+	to   image.Point
 }
 
 type resized struct {
@@ -210,13 +221,62 @@ func (r *resized) get(img image.Image, size imageSize) *image.RGBA {
 	if small := r.kept[size]; small != nil {
 		return small
 	}
-	small := image.NewRGBA(image.Rect(0, 0, size.w, size.h))
-	draw.BiLinear.Scale(small, small.Rect, img, size.part, draw.Src, nil)
-	if r.pixels += size.w * size.h; r.kept == nil || r.pixels > maxPixels {
-		r.kept, r.pixels = map[imageSize]*image.RGBA{}, size.w*size.h
+	small := resize(img, size.part, size.to)
+	pixels := size.to.X * size.to.Y
+	if r.pixels += pixels; r.kept == nil || r.pixels > maxPixels {
+		r.kept, r.pixels = map[imageSize]*image.RGBA{}, pixels
 	}
 	r.kept[size] = small
 	return small
+}
+
+// resize is draw.BiLinear.Scale, which would hold 32 bytes for each column of
+// the result in each row of the part, for a size no larger than the part.
+func resize(img image.Image, part image.Rectangle, to image.Point) *image.RGBA {
+	small := image.NewRGBA(image.Rectangle{Max: to})
+	line := image.NewRGBA64(image.Rect(0, 0, to.X, 1))
+	across := draw.BiLinear.NewScaler(to.X, 1, part.Dx(), 1)
+	upper, lower := mean{sum: make([]float32, 4*to.X)}, mean{sum: make([]float32, 4*to.X)}
+	row := -1
+	for y := range part.Dy() {
+		across.Scale(line, line.Rect, img, image.Rect(part.Min.X, part.Min.Y+y, part.Max.X, part.Min.Y+y+1), draw.Src, nil)
+		at := (float64(y)+0.5)*float64(to.Y)/float64(part.Dy()) - 0.5
+		if top := int(math.Floor(at)); top > row {
+			upper.write(small, row)
+			upper, lower, row = lower, upper, top
+		}
+		share := float32(at - float64(row))
+		upper.add(line, 1-share)
+		lower.add(line, share)
+	}
+	upper.write(small, row)
+	return small
+}
+
+type mean struct {
+	sum    []float32
+	weight float32
+}
+
+func (m *mean) add(line *image.RGBA64, weight float32) {
+	if weight == 0 {
+		return
+	}
+	for i := range m.sum {
+		m.sum[i] += weight * float32(uint16(line.Pix[2*i])<<8|uint16(line.Pix[2*i+1]))
+	}
+	m.weight += weight
+}
+
+// write puts the mean in a row, if there is such a row, and starts again.
+func (m *mean) write(img *image.RGBA, row int) {
+	if row >= 0 {
+		for i, v := range m.sum {
+			img.Pix[row*img.Stride+i] = uint8(uint32(v/m.weight+0.5) >> 8)
+		}
+	}
+	clear(m.sum)
+	m.weight = 0
 }
 
 func (p picture) at(x, y int) rgba {

@@ -270,14 +270,14 @@ func TestDragSelectsAcrossAnUpdate(t *testing.T) {
 	x, y := origin(t, tab)
 	chromedptest.MustDo(t, tab,
 		mouse(input.DispatchMouseEventTypeMousePressed, x+60, y+80), mouse(input.DispatchMouseEventTypeMouseMoved, x+100, y+40),
-		poll(`!document.querySelector('.fui-canvas__area > span').hidden`),
+		poll(`!document.querySelector('.canvas-area > span').hidden`),
 		// A poll's answer lands while the reader drags.
 		swapSlide(slide(0, "", canvas.Rect{})),
-		poll(`!document.querySelector('.fui-canvas__area > span').hidden`),
+		poll(`!document.querySelector('.canvas-area > span').hidden`),
 		mouse(input.DispatchMouseEventTypeMouseMoved, x+140, y+30), mouse(input.DispatchMouseEventTypeMouseReleased, x+140, y+30),
 		poll(rowsJS+` === '60 30 80 50'`))
 	var mark string
-	chromedptest.MustDo(t, tab, chromedptest.EvalInto(`(() => { const s = document.querySelector('.fui-canvas__area > span').style; return [s.left, s.top, s.width, s.height].join(' '); })()`, &mark))
+	chromedptest.MustDo(t, tab, chromedptest.EvalInto(`(() => { const s = document.querySelector('.canvas-area > span').style; return [s.left, s.top, s.width, s.height].join(' '); })()`, &mark))
 	if mark != "30% 30% 40% 50%" {
 		t.Errorf("the box is drawn at %s", mark)
 	}
@@ -332,7 +332,7 @@ func TestAPressIsNotASelection(t *testing.T) {
 	var hidden bool
 	chromedptest.MustDo(t, tab,
 		mouse(input.DispatchMouseEventTypeMousePressed, x+60, y+80), mouse(input.DispatchMouseEventTypeMouseMoved, x+62, y+81), mouse(input.DispatchMouseEventTypeMouseReleased, x+62, y+81),
-		chromedptest.EvalInto(`document.querySelector('.fui-canvas__area > span').hidden`, &hidden))
+		chromedptest.EvalInto(`document.querySelector('.canvas-area > span').hidden`, &hidden))
 	if !hidden {
 		t.Error("a press marked an area")
 	}
@@ -343,14 +343,14 @@ func TestAPressIsNotASelection(t *testing.T) {
 func TestKeysSelect(t *testing.T) {
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab,
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-canvas__area').focus()`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.canvas-area').focus()`),
 		// The first arrow places the box, the rest move or resize it. With
 		// Ctrl it is the browser's.
 		chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowRight, chromedp.KeyModifiers(chromedp.ModifierCtrl)), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowDown),
 		chromedp.KeyEvent(kb.ArrowRight, chromedp.KeyModifiers(chromedp.ModifierShift)),
 		chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '84 42 44 20'`))
 	var hidden bool
-	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.Escape), chromedptest.EvalInto(`document.querySelector('.fui-canvas__area > span').hidden`, &hidden))
+	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.Escape), chromedptest.EvalInto(`document.querySelector('.canvas-area > span').hidden`, &hidden))
 	if !hidden {
 		t.Error("Escape left the box")
 	}
@@ -359,7 +359,7 @@ func TestKeysSelect(t *testing.T) {
 
 func TestTheServersAreaIsShown(t *testing.T) {
 	tab := slideTab(t)
-	const mark = `(() => { const s = document.querySelector('.fui-canvas__area > span'); return s.hidden ? '' : s.style.left + ' ' + s.style.width; })()`
+	const mark = `(() => { const s = document.querySelector('.canvas-area > span'); return s.hidden ? '' : s.style.left + ' ' + s.style.width; })()`
 	chromedptest.MustDo(t, tab, swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), poll(mark+` === '10% 20%'`))
 	var got string
 	chromedptest.MustDo(t, tab, swapSlide(slide(0, "", canvas.Rect{})), chromedptest.EvalInto(mark, &got))
@@ -372,7 +372,7 @@ func TestTheServersAreaIsShown(t *testing.T) {
 func TestKeysMoveTheServersArea(t *testing.T) {
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab,
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-canvas__area').focus()`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.canvas-area').focus()`),
 		chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`),
 		swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40})),
 		chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '24 10 40 40'`))
@@ -385,7 +385,7 @@ func TestLinksAreReachable(t *testing.T) {
 		Tip       bool
 	}
 	chromedptest.MustDo(t, tab,
-		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-canvas__area').focus()`), chromedp.KeyEvent(kb.Tab),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.canvas-area').focus()`), chromedp.KeyEvent(kb.Tab),
 		poll(`document.activeElement.tagName === 'A'`),
 		poll(`[...document.querySelectorAll('[role="tooltip"]')].some((e) => e.checkVisibility() && getComputedStyle(e).opacity === '1')`),
 		chromedptest.EvalInto(`({ Tag: document.activeElement.tagName, Text: document.activeElement.textContent, Tip: true })`, &got))
@@ -414,9 +414,9 @@ func TestLinksWithoutJavaScript(t *testing.T) {
 	var area bool
 	var link string
 	chromedptest.MustDo(t, tab,
-		chromedptest.EvalInto(`(() => { const s = getComputedStyle(document.querySelector('.fui-canvas__link')); return s.position + ' ' + s.textIndent; })()`, &link),
+		chromedptest.EvalInto(`(() => { const s = getComputedStyle(document.querySelector('.canvas-link')); return s.position + ' ' + s.textIndent; })()`, &link),
 		chromedptest.EvalInto(`document.querySelector('#slide').innerText`, &text),
-		chromedptest.EvalInto(`document.querySelector('.fui-canvas__area').checkVisibility()`, &area))
+		chromedptest.EvalInto(`document.querySelector('.canvas-area').checkVisibility()`, &area))
 	if !strings.Contains(text, "Slide") || !strings.Contains(text, "Bar at 0") || area || link != "static 0px" {
 		t.Errorf("without JavaScript the drawing reads %q and its selection area shows = %v and the link is %s", text, area, link)
 	}

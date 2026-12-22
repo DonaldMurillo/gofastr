@@ -69,11 +69,11 @@ func curveSteps(bend float64) int {
 }
 
 type subpath struct {
-	points polygon
-	closed bool
-	after  bool
-	curved bool
-	box    bool
+	points     polygon
+	closed     bool
+	afterClose bool
+	curved     bool
+	box        bool
 }
 
 // path is a list of shapes in picture pixels.
@@ -98,14 +98,14 @@ func (p *path) close() {
 	}
 	last := p.last()
 	if len(last.points) == 1 {
-		if last.after {
+		if last.afterClose {
 			return
 		}
 		// The browser draws a dot for a point that is closed.
 		last.points = append(last.points, last.points[0])
 	}
 	last.closed = true
-	p.subs = append(p.subs, subpath{points: last.points[:1:1], after: true})
+	p.subs = append(p.subs, subpath{points: last.points[:1:1], afterClose: true})
 }
 
 func (p *path) pen() (at point, ok bool) {
@@ -158,6 +158,7 @@ func (p *path) ellipse(m matrix, start, end float64, counterclockwise bool) {
 	if counterclockwise {
 		sweep = -sweep
 	}
+	// No step turns further than what a line's join takes for a curve.
 	steps := max(arcSteps(m.size(), sweep), int(math.Ceil(math.Abs(sweep)/0.13)))
 	to := func(t float64) { p.lineTo(m.at(math.Cos(start+sweep*t), math.Sin(start+sweep*t))) }
 	to(0)

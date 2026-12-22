@@ -42,7 +42,7 @@ func TestParse(t *testing.T) {
 	for _, s := range []string{"", "red", "#12", "var(--x)", "rgb(1 2)", "rgb(a b c)", "lab(1 2 3)", "rgb(1 2 3 / x)", "hsl(x 1% 1%)", "oklab(x 0 0)", "oklch(x 0 0)",
 		"rgb(nan 0 0)", "rgb(inf 0 0)", "rgb(1_0 0 0)", "rgb(1. 0 0)", "rgb(0x1p4 0 0)", "rgb(1 2 3 4)", "rgb(1, 2, 3 / 4)", "rgb(1 2, 3)", "rgb(1,,2,3)", "rgb(1 2 3 / )", "rgb(1 2 var(--x))", "hsl(50% 50% 50%)",
 		"rgb(10%, 20, 30)", "rgb(none, 0, 0)", "rgb(1, 2, 3, none)", "hsl(120, 50, 50)", "hsl(120, 50%, 50)", "oklab(0.6, 0.1, 0.1)", "oklch(0.6, 0.1, 30)", "hsl(nonedeg 50% 50%)", "rgb(255\u00a00 0)", "\u00a0#fff",
-		"hsl(120%deg 100% 50%)", "oklch(0.5 0.1 50%turn)", "oklab(.5 1e200 0)", "oklch(0.5 0.1 1e308turn)", "hsl(1e308turn 100% 50%)"} {
+		"hsl(120%deg 100% 50%)", "hsl(50%grad 100% 50%)", "hsl(50%rad 100% 50%)", "oklch(0.5 0.1 50%turn)", "oklab(.5 1e200 0)", "oklch(0.5 0.1 1e308turn)", "hsl(1e308turn 100% 50%)"} {
 		if _, _, _, _, ok := Parse(s); ok {
 			t.Errorf("Parse(%q) succeeded", s)
 		}

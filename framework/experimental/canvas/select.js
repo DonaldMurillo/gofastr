@@ -67,6 +67,8 @@
     if (shown === NS._navShown) return;
     shown = NS._navShown;
     leave();
+    asking.forEach((f) => f.remove());
+    asking.clear();
     id = focused = '';
     box = drag = null;
     unsent = false;

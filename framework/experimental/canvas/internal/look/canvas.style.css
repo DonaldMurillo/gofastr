@@ -1,0 +1,92 @@
+/* The canvas fills the one cell of a grid, and what goes over it is placed in
+   that cell, so a root that is stretched or padded moves nothing. */
+:where(:scope) {
+  position: relative;
+  display: grid;
+  grid-template: auto / minmax(0, max-content);
+  place-content: start;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+}
+:scope > canvas,
+:scope > .canvas-box,
+:scope > .canvas-form { grid-area: 1 / 1 / 2 / 2; }
+:scope > canvas {
+  display: block;
+  max-inline-size: 100%;
+  forced-color-adjust: none;
+}
+:scope > .canvas-box {
+  position: absolute;
+  display: grid;
+}
+:scope .canvas-label {
+  --fui-canvas-x: 0%;
+  --fui-canvas-y: 0%;
+  position: absolute;
+  inset-block-start: 0;
+  left: 0;
+  translate: var(--fui-canvas-x) var(--fui-canvas-y);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  white-space: nowrap;
+  pointer-events: none;
+}
+:scope .canvas-label--center { --fui-canvas-x: -50%; }
+:scope .canvas-label--right { --fui-canvas-x: -100%; }
+:scope .canvas-label--middle { --fui-canvas-y: -50%; }
+:scope .canvas-label--bottom { --fui-canvas-y: -100%; }
+:scope .canvas-link {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  text-indent: 100vi;
+  white-space: nowrap;
+  border-radius: var(--radii-sm);
+}
+:scope .canvas-link:is(:hover, :focus-visible) {
+  outline: 2px solid var(--color-text);
+  outline-offset: var(--stroke-thin);
+}
+:scope > .canvas-form,
+:scope .canvas-area {
+  position: absolute;
+  inset: 0;
+}
+:scope .canvas-area {
+  cursor: crosshair;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+}
+:scope .canvas-area > span {
+  position: absolute;
+  border: 1px solid var(--color-text);
+  background: color-mix(in oklab, var(--color-text) 12%, transparent);
+}
+:scope .canvas-area > span[hidden] { display: none; }
+:scope .canvas-status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media not (scripting: none) {
+  :scope > .canvas-box:not([style]) { visibility: hidden; }
+}
+@media (scripting: none) {
+  :scope > canvas,
+  :scope > .canvas-form,
+  :scope .canvas-label { display: none; }
+  :scope > .canvas-box {
+    position: relative;
+    grid-area: auto;
+  }
+  :scope .canvas-link {
+    position: static;
+    text-indent: 0;
+  }
+}

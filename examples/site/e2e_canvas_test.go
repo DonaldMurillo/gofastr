@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/cdp"
@@ -162,6 +163,22 @@ func TestCanvasDemoSaysWhatItCounted(t *testing.T) {
 	table := string(latencyTable(latencyArea{From: time.Now()}, rows))
 	if first, next := strings.Index(table, "19000 ms"), strings.Index(table, "18000 ms"); first < 0 || next < first || strings.Contains(table, "11000 ms") {
 		t.Errorf("the table does not start with the slowest eight: %s", table)
+	}
+}
+
+func TestCanvasDemoRoutes(t *testing.T) {
+	r := router.New()
+	mountCanvasDemo(r)
+	for path, want := range map[string]string{
+		"/__site/canvas/latency":        "requests in the last 10 minutes",
+		"/__site/canvas/latency/select": "Drag a box",
+		"/__site/canvas/pages":          `id="docs-pages"`,
+		"/__site/canvas/pages.png":      "\x89PNG",
+		"/__site/canvas/points":         `id="points"`,
+	} {
+		if body := get(t, r, path, http.StatusOK); !strings.Contains(body, want) {
+			t.Errorf("%s has no %q: %.200s", path, want, body)
+		}
 	}
 }
 

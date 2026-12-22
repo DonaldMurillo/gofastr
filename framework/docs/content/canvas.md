@@ -261,7 +261,7 @@ func main() {
 
 The picture is close to the browser's and not identical. In our eight test drawings, at one and two pixels to a CSS pixel, the average color difference from Chromium with font hinting off is at most 0.12%, and at most 0.8% in any part of 50 by 50 CSS pixels. Text differs most. Hinting fits small letters to the pixels and is a setting of the reader's system: with the slight hinting that Ubuntu uses, the same drawings differ by up to 0.2% on average and 1.2% in such a part.
 
-A 1600 by 800 picture of text took about 0.1 seconds on the same server, and one with 100,000 circles about 1.3 seconds. A line that crosses the picture between every two points takes longest, and its time grows with the number of points times the height of the picture: in an 800 by 300 picture, 10,000 such points took about 0.4 seconds and 200,000 about 11 seconds. One `Stroke` whose outline has more than 4 million corners in the picture is an error; a line of 500,000 points has about that many. Keep the PNG instead of drawing it for every request.
+A 1600 by 800 picture of text took about 0.1 seconds on the same server, and one with 100,000 circles about 1.3 seconds. A line that crosses the picture between every two points takes longest, and its time grows with the number of points times the height of the picture: in an 800 by 300 picture, 10,000 such points took about 0.4 seconds and 200,000 about 11 seconds. One `Stroke` whose outline has more than 4 million corners in the picture is an error; a line of 500,000 points has about that many. Past a few hundred thousand dashes in the picture, they are drawn longer with the same shade. Keep the PNG instead of drawing it for every request.
 
 ## Test a drawing
 
