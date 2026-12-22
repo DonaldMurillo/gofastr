@@ -57,11 +57,27 @@ func TestAChangedFieldLosesItsRefusal(t *testing.T) {
 		chromedp.Click(chromedp.ID(`save`)), chromedp.Poll[chromedp.Void](`document.getElementById('a').getAttribute('aria-invalid') === 'true'`, wait),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('b').setAttribute('aria-invalid', 'true')`),
 		chromedptest.EvalInto(state, &refused),
-		chromedp.SendKeys(chromedp.ID(`a`), "Words\t"), chromedptest.EvalInto(state, &changed))
+		chromedp.SendKeys(chromedp.ID(`a`), "Words"), chromedptest.EvalInto(state, &changed))
 	if refused != "true,hint a-error,1,true" {
 		t.Fatalf("after the refusal [invalid, described by, error lines, other invalid] = %s", refused)
 	}
 	if changed != ",hint,0,true" {
 		t.Errorf("after the change [invalid, described by, error lines, other invalid] = %s", changed)
+	}
+}
+
+// The first click on Save after a correction sends the form. The error left
+// as the mouse went down once, and the button moved out from under it.
+func TestSaveAfterACorrectionTakesOneClick(t *testing.T) {
+	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST">
+<div data-hui-field><label for="a">A</label><input id="a" name="title"></div>
+<button id="save" type="submit">Save</button></form>`, "title")
+	ctx := chromedptest.Context(t)
+	wait := chromedp.WithPollingTimeout(5 * time.Second)
+	refused := chromedp.Poll[chromedp.Void](`document.getElementById('a').getAttribute('aria-invalid') === 'true'`, wait)
+	if err := chromedp.Do(ctx, chromedp.Navigate(url), chromedp.Click(chromedp.ID(`save`)), refused,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-field-error="live"]').style.height = '80px'`),
+		chromedp.SendKeys(chromedp.ID(`a`), "Words"), chromedp.Click(chromedp.ID(`save`)), refused); err != nil {
+		t.Fatalf("the click on Save sent nothing: %v", err)
 	}
 }

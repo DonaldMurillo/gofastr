@@ -107,16 +107,6 @@ func buttonCSS(t style.Theme) string {
 /* The action lifecycle marks an in-flight request with aria-busy; the
    click that started it must not still read as ready for another. */
 .fui-button[aria-busy="true"] { cursor: progress; }
-/* A form that is still sending after a moment shows it on its submit
-   button; a quick answer never flashes. */
-form[aria-busy="true"] .fui-button[type="submit"] {
-  cursor: progress;
-  animation: fui-sending 0.7s 0.4s infinite alternate;
-}
-@keyframes fui-sending { to { opacity: 0.4; } }
-@media (prefers-reduced-motion: reduce) {
-  form[aria-busy="true"] .fui-button[type="submit"] { animation: none; opacity: 0.4; }
-}
 
 /* Variants. Primary and danger read the treatment trio the
    component-options compiler declares per variant at every theme
@@ -1193,6 +1183,13 @@ func formCSS(_ style.Theme) string {
   display: flex;
   justify-content: flex-end;
   gap: var(--spacing-md, 8px);
+}
+/* A form that is still sending after a moment dims its submit button; a
+   quick answer never flashes. */
+.fui-form[aria-busy="true"] .fui-button[type="submit"] {
+  cursor: progress;
+  opacity: 0.5;
+  transition: opacity 0.3s 0.4s;
 }
 .fui-form--block-actions .fui-form__actions {
   display: grid;
