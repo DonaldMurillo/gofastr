@@ -63,13 +63,10 @@ func loadGeneratePlan(opts migrateGenOptions, dialect framework.Dialect) (*frame
 		return nil, "", false
 	}
 	if !opts.driverSet {
-		if d := specDriver(bp); d != "" {
-			dialect, err = generateDialect(d)
-			if err != nil {
-				cli.Fail("app spec %s sets app.db.driver %q: %v", opts.from, bp.App.DBDriver, err)
-				cli.OsExit(1)
-				return nil, "", false
-			}
+		if dialect, err = specDialect(bp, dialect); err != nil {
+			cli.Fail("app spec %s %v", opts.from, err)
+			cli.OsExit(1)
+			return nil, "", false
 		}
 	}
 	if len(bp.Entities) == 0 {
@@ -122,14 +119,21 @@ func registerSpecEntities(reg *framework.Registry, decls []framework.EntityDecla
 	return nil
 }
 
-func specDriver(bp appspec.AppSpec) string {
-	if d := strings.TrimSpace(bp.App.DBDriver); d != "" {
-		return project.CanonicalDBDriver(d)
+func specDialect(bp appspec.AppSpec, fallback framework.Dialect) (framework.Dialect, error) {
+	driver, url := strings.TrimSpace(bp.App.DBDriver), strings.TrimSpace(bp.App.DBURL)
+	switch {
+	case driver != "":
+		dialect, err := generateDialect(project.CanonicalDBDriver(driver))
+		if err != nil {
+			return "", fmt.Errorf("sets app.db.driver %q: %w", bp.App.DBDriver, err)
+		}
+		return dialect, nil
+	case isPostgresURL(url):
+		return framework.DialectPostgres, nil
+	case isKeywordDSN(url):
+		return "", fmt.Errorf("has an app.db.url that %s; set app.db.driver to postgres or sqlite", keywordDSNRefusal)
 	}
-	if isPostgresURL(strings.TrimSpace(bp.App.DBURL)) {
-		return "postgres"
-	}
-	return ""
+	return fallback, nil
 }
 
 type migrateGenOptions struct {

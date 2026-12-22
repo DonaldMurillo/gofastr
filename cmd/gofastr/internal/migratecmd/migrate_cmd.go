@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -42,6 +43,11 @@ func RunMigrate(args []string) {
 		cli.Fail("%v", err)
 		printMigrateUsage()
 		cli.OsExit(2)
+		return
+	}
+
+	if err := migrateURLError(subcmd, rest); err != nil {
+		cli.UsageFail("%v", err)
 		return
 	}
 
@@ -541,6 +547,32 @@ func hasFlag(args []string, flag string) bool {
 		}
 	}
 	return false
+}
+
+var (
+	reKeywordStart = regexp.MustCompile(`^\s*[a-z_]+\s*=`)
+	reKeywordPair  = regexp.MustCompile(`(?:^|\s)(?:host|dbname|user)\s*=\s*(?:'[^']*'|/\S*|[^\s/']+)(?:\s|$)`)
+)
+
+func isKeywordDSN(url string) bool {
+	return reKeywordStart.MatchString(url) && reKeywordPair.MatchString(url)
+}
+
+const keywordDSNRefusal = "is a Postgres keyword string (host=... dbname=...), and with no driver named it would be opened as a SQLite file of that name"
+
+func migrateURLError(subcmd string, args []string) error {
+	if !slices.Contains(migrateFlags[subcmd].valued, "--db-url") || slices.ContainsFunc(args, isMigrateDriverFlag) {
+		return nil
+	}
+	if url, err := getMigrateDBURL(args); err != nil || !isKeywordDSN(url) {
+		return nil
+	}
+	return fmt.Errorf("migrate %s: the database URL %s; write it as postgres://user:password@host:5432/dbname, or pass --driver=postgres (--driver=sqlite if it is a file)", subcmd, keywordDSNRefusal)
+}
+
+func isMigrateDriverFlag(arg string) bool {
+	_, ok := migrateDriverFlag(arg)
+	return ok
 }
 
 func migrateDriverForURL(args []string, dbURL string) string {
