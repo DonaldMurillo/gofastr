@@ -203,6 +203,21 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestKeyChangeReleasesRemovedRelation
       - test: framework/migrate.TestDroppedUniqueIndexKeepsForeignKeys
+  - id: generated-file-follows-relations
+    rule: A generated file changes a kept table's foreign keys from the ones its recorded CREATE TABLE holds to the declared ones. Postgres drops the old ones before the table changes and adds the new ones after them, except those onto a table whose key changes, which the key change adds; SQLite adds a new column that has no default with its REFERENCES and rebuilds the table for any other change. A table with no recorded CREATE TABLE is not compared.
+    enforced_by:
+      - test: framework/migrate.TestGeneratedFileFollowsChangedRelations
+      - test: framework/migrate.TestGeneratedRelationMeetsPostgresKeyChange
+      - test: framework/migrate.TestGeneratedRelationOntoAnotherSchema
+      - test: framework/migrate.TestSameRelationGeneratesNothing
+  - id: generated-rebuild-refuses-linked-copies
+    rule: GeneratePlan also refuses a SQLite rebuild of a table that a foreign key the plan declares on the table itself, or on a table rebuilt earlier in the file, references, since the copied rows hold on to the old table when it is dropped.
+    enforced_by:
+      - test: framework/migrate.TestGeneratedRelationRebuildsWithRows
+  - id: recorded-owner-key-is-left-to-repair
+    rule: On SQLite a recorded single-column foreign key on the owner column that no relation declares any more asks for no table rebuild; boot names it and gofastr migrate repair takes it out.
+    enforced_by:
+      - test: framework/migrate.TestRecordedOwnerKeyIsLeftToRepair
   - id: released-keys-are-the-plans-own
     rule: The foreign keys a generated file drops for kept-table-releases-the-key-it-sits-on belong to a generated pivot or to a managed entity with fields; the table of an unmanaged entity, or of one with no fields, keeps its foreign key, and Postgres refuses the parent's change.
     enforced_by:
