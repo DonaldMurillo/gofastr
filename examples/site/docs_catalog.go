@@ -202,6 +202,7 @@ var docIntents = []docIntent{
 		Docs: []docEntry{
 			{"upgrading", "Upgrading", "Move your app and CLI to a newer release with gofastr upgrade."},
 			{"deploy", "Deployment", "Single-binary SSH deploys with systemd and automatic health rollback."},
+			{"wasm", "Browser and Cloudflare builds", "Experimental: run the whole app in the browser or in a Cloudflare Durable Object, and check which packages can work there."},
 			{"local-network", "Local network", "Serve an app on a home or office network: a .local name over mDNS and HTTPS from a local certificate authority."},
 			{"scaling", "Horizontal scaling", "Stateless defaults, shared secrets, and multi-replica fanout."},
 			{"log", "Logging", "Structured JSON logs with file/webhook sinks and MCP query tools."},

@@ -18,7 +18,10 @@ screens:
 	if fileContent(files, ".env") != "" {
 		t.Fatal("premise: this app spec holds no secret")
 	}
-	if ignore := fileContent(files, ".gitignore"); !strings.Contains(ignore, ".gofastr/") || !strings.Contains(ignore, "*.db") {
-		t.Errorf(".gitignore missing or incomplete:\n%s", ignore)
+	ignore := fileContent(files, ".gitignore")
+	for _, line := range []string{".gofastr/", "*.db", "dist/browser/", "dist/cloudflare/*", "!dist/cloudflare/wrangler.jsonc"} {
+		if !strings.Contains(ignore, "\n"+line+"\n") {
+			t.Errorf(".gitignore has no line %s:\n%s", line, ignore)
+		}
 	}
 }

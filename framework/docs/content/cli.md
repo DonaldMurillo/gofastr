@@ -82,6 +82,8 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
   - On Unix, interruptible dev and desktop builds keep a process-group holder until cleanup finishes. Shutdown kills compiler/linker descendants, and cleanup cannot signal an unrelated group that reused the build process ID.
 - **`gofastr build`**: run codegen, `go vet`, accessibility checks, embed checks, contract verification, and `go build` (default output `bin/server`).
   - Flags: `-o`/`--output`, `--pkg`, `--no-generate`, `--no-a11y`, `--no-embed-check`, `--no-contracts`, `--allow-unverified-embeds`.
+  - `--target=browser` or `--target=cloudflare`: compile the app to WebAssembly and write the files that run it there (default `dist/browser` or `dist/cloudflare`). Both are experimental. The build names each package that cannot work there and stops if one does not compile ([WebAssembly builds](wasm.md)).
+  - `--check` with `--target`: only run that package check, and for Cloudflare the check of the app's size. `--env-file <path>` with `--target=browser`: the app's environment, which anyone can read.
 - **`gofastr test [flags] [packages]`**: run Go tests (`./...` by default). Supports `--run`, `--bench`, `--timeout`, `--race`, `--cover`, `--short`.
   - Test logs are printed with terminal control characters removed. Long log lines do not change whether a test passes or fails.
 - **`gofastr docs [topic]`**: browse embedded docs offline (`--list`, `--grep <term>`).
