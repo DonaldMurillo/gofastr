@@ -60,9 +60,10 @@ few lines, and link the PR or the docs page for the rest.
   lists what it stores on a new `/cookies` page. See
   [Cookie consent](framework/docs/content/consent.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
-  compact or uncached component CSS builds, with optional byte and idle
-  limits. The new adaptive default caches recurring styles. Select
-  `uihost.FirstPaintCacheFixed` for the previous first-use policy. Cached
+  compact or uncached component CSS builds, with byte and idle limits.
+  The new adaptive default caches recurring styles. Every mode now keeps
+  at most about 16 MiB of prepared CSS per host; set `MaxBytes` to change
+  it. Select `uihost.FirstPaintCacheFixed` for first-use admission. Cached
   styles no longer retain pages through component names. See [first-paint CSS caching](framework/docs/content/runtime-contract.md#first-paint-css-caching).
 - `ui.StatusPillConfig.Slice` binds a status pill's label to a client
   signal or a `store.Computed` slice. The server paints the slice's value
@@ -81,29 +82,51 @@ few lines, and link the PR or the docs page for the rest.
   header's Docs button opens `/docs/`, and `/examples` lists the apps
   built with GoFastr.
 
+- **`gofastr verify --report` asks why.** It prints what a project uses from
+  GoFastr, what it writes by hand that GoFastr already has, which
+  protections are off, and the reasons already in the code. It passes or
+  fails as `gofastr verify` does. Five new rules back it, all `info`, so
+  only a build with `fail_on: info` can start failing: `GOFASTR1007` (a
+  second router), `GOFASTR1419` (a protection turned off), `GOFASTR2004` (an
+  entity's write routes by hand), `GOFASTR2005` (a kit component by hand)
+  and `GOFASTR2006` (JavaScript the runtime does not manage). See
+  [Contracts](framework/docs/content/contracts.md#ask-why).
+
 ### Changed
 
 - `ui.DiffViewer` is one Tab stop that scrolls sideways as a whole, named
   "Code changes" or by the new `Label`. Every line used to be its own scroller
   and its own Tab stop.
+- **`battery/rtc` is listed as Experimental.** `stability.md` and the
+  stability manifest left it out, though its guide already said so. The
+  package is unchanged.
+- **`make bench-pg` needs `TEST_POSTGRES_DSN`** and runs only the Postgres
+  half of the benchmarks.
+- **`kiln serve` warns on a public bind.** Its tool API has no sign-in, and
+  `--addr 0.0.0.0:...` used to say nothing about it.
+
 - **Deployed apps no longer carry the contract analyzers.** Only the dev
   loop runs them, so `framework` links them behind the `gofastr_dev` build
   tag, which `gofastr dev` and `gofastr desktop` set. A small app's binary
   is about 3 MB smaller and boots about a fifth faster. An app started
   with `GOFASTR_DEV=1 go run .` has no `contracts_verify` or
-  `contracts_fix` until you add `-tags gofastr_dev`. See
-  [contracts](framework/docs/content/contracts.md#dev-loop-mcp-integration).
+  `contracts_fix` until you add `-tags gofastr_dev`, and neither has one
+  started by a `gofastr` CLI older than the app's framework, which does
+  not set the tag. See
+  [contracts](framework/docs/content/contracts.md#dev-loop--mcp-integration).
 
-- **Pages cost less CPU.** The host settles ids in the render buffer
-  instead of in page-sized strings, and skips the template and social-tag
-  parsing on pages that hold neither. `render.RegionBatch` gains
-  `SettleBuf` and `ReserveRenderedBytes` for this.
+- **Pages built with `app.NewNodeLayout` cost less CPU and memory.** Such
+  a page, when it has one layout and no outlets, settles its ids in the
+  render buffer instead of in page-sized strings. `render.RegionBatch`
+  gains `SettleBuf` and `ReserveRenderedBytes` for this. On every page the
+  host also skips the template and social-tag parsing when the page holds
+  neither.
 
 - **An open live connection holds less memory.** A streaming or hijacked
   response gives its page buffer back when it starts, instead of when the
-  connection closes. The compression, idempotency, response cache and
-  locale prefix wrappers also drop what they buffered once a response
-  streams.
+  connection closes. The compression, idempotency and response cache
+  wrappers also drop what they buffered once a response streams, and the
+  locale prefix wrapper does for any response that is not an HTML page.
 
 - **The Acme Tracker example is gone.** `/examples/tracker` and
   its pages no longer exist on the docs site. `examples/meridian` carries
@@ -138,6 +161,41 @@ few lines, and link the PR or the docs page for the rest.
 - An auto-growing `ui.TextArea` no longer widens the page when its container
   is narrower than 20 characters, and inline code in `ui.Markdown` wraps
   instead of widening a narrow column.
+- **The docs match the code.** The guides, the README and the site were
+  checked claim by claim, and 66 guides changed. Quickstarts that did
+  not run now do (the AppSpec tutorial's owned files, `battery/service`,
+  `battery/telemetry`), and
+  [the harness design](framework/docs/content/harness-architecture.md#maturity-what-is-and-isnt-built)
+  lists everything it describes that is not built. Tests now fail when a
+  quoted default, the core runtime's size, the experimental battery list or
+  the auth event list stops matching the code.
+- **`app.AddQueue` accepts a `queue.Scheduler`.** `Scheduler.Start` blocks,
+  so the app hung in boot and never answered. A queue whose `StartBlocks()`
+  returns true now starts on its own goroutine, and shutdown waits for it.
+  See [Queues](framework/docs/content/queue.md).
+- **`gofastr verify` reports route reads in a layout's static chrome.** The
+  `layoutfunc` analyzer only ever fired in this repository, not in apps.
+  An app with such a read now fails verify: read the state inside
+  `l.RouteArea`, or bind a `route.*` signal. For a read that never reaches
+  the markup, add `//gofastr:allow(layoutfunc) <reason>` to its line. See
+  [Layouts](framework/docs/content/layouts.md).
+- **A page left for another keeps its event stream closed.** A DOM change
+  still being scanned when the page was hidden could reopen the stream, so
+  a page in the back/forward cache held one of the browser's connections.
+- **An idle `/{table}/_events` stream sends a heartbeat comment** each time
+  the caller's access is checked again, so proxies no longer drop a quiet
+  connection.
+- **Three discovery endpoints send `X-Content-Type-Options: nosniff`** as
+  documented: `/auth.md`, `/.well-known/agent-card.json` and
+  `/.well-known/jwks.json`.
+- **`gofastr verify` reads `CRUD: &noCRUD`.** The spelling the docs teach
+  was read as CRUD on, so an entity with no routes got `GOFASTR1901` and
+  `GOFASTR1703` findings, and `MCP: true` beside it got no `GOFASTR1701`.
+  A variable that only ever holds one literal value now counts. If you
+  waived one of those findings, `GOFASTR0002` asks you to delete the
+  waiver. When the setting cannot be read, `GOFASTR1901` still reports and
+  says so, and `GOFASTR1703` no longer does. See
+  [Contracts](framework/docs/content/contracts.md).
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own
@@ -172,6 +230,13 @@ few lines, and link the PR or the docs page for the rest.
   asking. It now asks first, as a link click does.
 - A click inside a command palette but outside its search field and
   list, such as on its footer, hid the list.
+- **A refused hijack no longer makes an idempotent write run twice.** When
+  a handler tried to take over the connection and could not, as on every
+  HTTP/2 request, `middleware.Idempotency` did not store the answer the
+  handler then wrote, so a retry with the same key ran the handler again.
+- A handler behind `cache.CacheMiddleware` can flush from one goroutine
+  while another writes. Before, the client could lose part of the
+  response, or the request could panic.
 
 ## [0.102.0] - 2026-12-20
 

@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"log"
+	"strings"
+	"testing"
+)
 
 // The mutating tool surface (add_entity/delete_entity/undo/reset_session
 // via POST /kiln/tool/{name}) is UNAUTHENTICATED. Binding to all
@@ -26,5 +30,20 @@ func TestExplicitAddrHonored(t *testing.T) {
 	opts = parseFlags([]string{"--addr", "0.0.0.0:9000"})
 	if opts.addr != "0.0.0.0:9000" {
 		t.Fatalf("explicit --addr = %q, want 0.0.0.0:9000", opts.addr)
+	}
+}
+
+// A bind other machines can reach prints a warning beside the URLs; a loopback
+// one does not.
+func TestPublicBindWarns(t *testing.T) {
+	for addr, warns := range map[string]bool{
+		"127.0.0.1:8765": false, "localhost:8765": false, "[::1]:8765": false,
+		"0.0.0.0:8765": true, ":8765": true, "192.168.1.4:8765": true,
+	} {
+		var out strings.Builder
+		printBanner(log.New(&out, "", 0), addr, false)
+		if got := strings.Contains(out.String(), "unauthenticated"); got != warns {
+			t.Errorf("--addr %s: warned = %v, want %v:\n%s", addr, got, warns, out.String())
+		}
 	}
 }

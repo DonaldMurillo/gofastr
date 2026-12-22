@@ -50,7 +50,7 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
 ## Common operations
 
 - **Build / run the example website**: `./scripts/dev-watch.sh` (auto-rebuild + livereload, port `:8082`). Dev-watch writes to `/tmp/` because the watched tree must stay clean.
-- **Build canonical binaries**: `make build` (→ `dist/gofastr`, `dist/kiln`) or `make build-all` (also builds every example into `dist/examples/`). The `dist/` directory is the **only** sanctioned build output location and is gitignored.
+- **Build canonical binaries**: `make build` (→ `dist/gofastr`, `dist/kiln`) or `make build-all` (also builds `site` and `meridian` into `dist/examples/`). The `dist/` directory is the **only** sanctioned build output location and is gitignored.
 - **Test what you changed**: `make test`. Every local gate (`make test`,
   `make analyze`, `make test-race`, `make test-pg`, the pre-commit and
   pre-push hooks, `make red-tests`, `scripts/coverage-floors.sh`) and CI's
@@ -230,6 +230,26 @@ These are the guide's Hard rules 10 to 13 in full.
     reviews one PR an hour, so splitting a large PR for the bots alone
     trades one wait for several: review it adversarially instead. Its
     findings and their triage go on the PR, not in the repo.
+
+**Merge labels.** The labels say whose turn it is, and the `merge labels`
+status stays pending until they allow a merge (`tools.mergelabels`).
+
+| Label | Set by | Meaning |
+|---|---|---|
+| `agent-working` | the author, on opening the PR and before each round of changes | still being written; do not merge |
+| `ready-to-merge` | the author, when finished | CI passes, every thread is answered and resolved; review the latest commit and merge |
+| `changes-needed` | the reviewer | the review found something to fix; the author removes it once every point is handled |
+| `needs-owner` | anyone | waiting for the repository owner's decision; removed only after they answer |
+| `review-follow-up` | anyone, on an issue | a review point the owner agreed to postpone |
+
+Whoever merges also checks what labels cannot show: a review of the latest
+commit has nothing left to fix, including points in the review's body, and
+each postponed point has its own `review-follow-up` issue. When finished,
+the author takes `agent-working` off and adds `ready-to-merge`, after the
+last push's `Merge labels` run ends: a push or a reopen removes
+`ready-to-merge`. The merger never adds it to a PR another
+agent is still writing. On a PR with no author at work, such as Dependabot's,
+the reviewer adds it after reviewing.
 
 **Stacked PRs.** A series of PRs that build on each other lands as one
 GitHub stack, merged all or nothing. Base each PR on the one below it,

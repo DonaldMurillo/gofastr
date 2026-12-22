@@ -71,6 +71,10 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestPlaintextAuthRefused
       - test: battery/webhook.TestStoredAuthOnSigHeaderFails
+  - id: default-retry-schedule
+    rule: A Manager built with no MaxAttempts or Backoff makes 6 attempts, waiting 30s, 1m, 5m, 15m, 1h and 3h.
+    enforced_by:
+      - test: battery/webhook.TestNewDefaultsToTheDocumentedRetrySchedule
   - id: past-budget-claim-is-dead-unsent
     rule: A claimed delivery whose attempts already exceed MaxAttempts is dead-lettered without a request, and a failed attempt at MaxAttempts is dead.
     enforced_by:

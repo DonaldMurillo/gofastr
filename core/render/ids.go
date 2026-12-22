@@ -191,6 +191,10 @@ func (tr *tokenReplacer) Replace(s string) string {
 	if !strings.Contains(s, tr.prefix) {
 		return s
 	}
+	if len(s) > maxPooledBufCap { // the pool would drop the buffer, so the string takes it
+		out := appendSettled(make([]byte, 0, len(s)), tr, s, strings.Index)
+		return unsafe.String(unsafe.SliceData(out), len(out))
+	}
 	w := AcquireBuf(len(s))
 	defer ReleaseBuf(w)
 	w.b = appendSettled(w.b, tr, s, strings.Index)
@@ -450,7 +454,7 @@ func (b *RegionBatch) Settle(i int) func(HTML) HTML {
 	return func(h HTML) HTML { return HTML(rep.Replace(string(h))) }
 }
 
-// SettleBuf is Settle for a region written to w from start on: it settles that output in place, with no copy of the page as a string, and returns the replacer for the region's other output.
+// SettleBuf is Settle for a region written to w from start on: it settles that output in place, with no copy of the page as a string, and returns the replacer for the region's other output. It gives w new storage, so a slice from w.Bytes() before the call is stale after it.
 func (b *RegionBatch) SettleBuf(i int, w *Buf, start int) func(HTML) HTML {
 	rep := b.settle(i)
 	if rep == nil {

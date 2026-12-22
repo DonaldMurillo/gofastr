@@ -171,7 +171,7 @@ var docIntents = []docIntent{
 			{"agent-ready", "Agent-readiness", "One-call bundle for /mcp, /llms.txt, agent cards, and markdown negotiation."},
 			{"mcp", "MCP server", "Registering custom tools, resources, prompts, and per-caller gates."},
 			{"mobile-mcp-backend", "Mobile apps & hosted MCP", "Sharing user-scoped backend APIs and /mcp tools between native mobile apps and external MCP hosts."},
-			{"contracts", "Contracts", "gofastr verify: static checks, autofixes, and semantic coverage."},
+			{"contracts", "Contracts", "gofastr verify: static checks, autofixes, semantic coverage, and a report of what you write by hand and why."},
 			{"a2a", "A2A task exchange", "Agent2Agent v1.0 skills, streaming tasks, and push notifications."},
 			{"agent-host", "Agent host", "Chat-host surfaces and authoring MCP App HTML widgets."},
 			{"web-bot-auth", "Web Bot Auth", "Publish signing JWKS and verify RFC 9421 bot signatures."},
@@ -466,6 +466,9 @@ var previousHeadings = map[string]map[string][]string{
 		// GitHub and `gofastr docs` give "Save data (optional)".
 		"save-data-title":        {"s5", "save-data-optional"},
 		"verify-and-build-title": {"s6"},
+	},
+	"contracts": {
+		"dev-loop-mcp-integration": {"dev-loop--mcp-integration"},
 	},
 	"auth": {
 		"service-accounts-scoped-api-tokens":   {"service-accounts--scoped-api-tokens"},

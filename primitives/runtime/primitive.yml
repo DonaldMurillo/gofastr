@@ -131,6 +131,12 @@ invariants:
       - test: core-ui/runtime.TestSSEClosesAndReopensAcrossNavigation
       - test: core-ui/runtime.TestPushSubscribersReconnectAcrossNavigation
       - test: core-ui/runtime.TestNeededModules_SSEOpensOnPushTargets
+  - id: hidden-page-holds-no-stream
+    rule: Between pagehide and pageshow a page holds no event stream; a DOM scan, a rejoin or a pending retry in that window opens none, and pageshow from the back/forward cache opens one.
+    enforced_by:
+      - test: core-ui/runtime.TestSSEClosesStreamOnHardNav
+      - test: core-ui/runtime.TestSSERetriesBackOffWithJitter
+      - test: framework/uie2e.TestLiveE2E_RealServerTwoSessions
   - id: no-list-math-in-js
     rule: Pagination, sort and filter are computed on the server; the runtime only follows the links and swaps the regions the server returns.
     judge: Does this change compute a page, a sort order or a filter result in JavaScript instead of asking the server?

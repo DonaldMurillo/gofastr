@@ -470,6 +470,7 @@ func (ds *UIHost) handleAgentCard(w http.ResponseWriter, req *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Write(b)
 	w.Write([]byte("\n"))
 }

@@ -25,9 +25,11 @@ app := framework.NewApp(framework.WithIdempotency(middleware.IdempotencyConfig{}
 | `GET` / `HEAD` / `OPTIONS` or missing header (`Required: false`) | Pass through, uncached |
 | Missing header (`Required: true`), >255 chars, or non-printable ASCII | `400 Bad Request` |
 | Duplicate key + same request fingerprint (cached `2xx`) | Replayed with `Idempotent-Replay: true` |
+| Response streamed, or larger than `MaxResponseBytes` (default 1 MiB) | Sent but not stored; a retry runs the handler again |
 | Duplicate key + different method/path/query/body | `422 Unprocessable Entity` |
 | Duplicate key while first request is still running | `409 Conflict` + `Retry-After: 1` |
 | Non-`2xx`, panic, or cancelled without writing | Claim released; retry runs handler |
+| Handler flushed or hijacked the response | Not stored; a retry runs the handler. A hijack the connection refuses (every HTTP/2 one) changes nothing, and the answer the handler then writes is stored |
 | Body > `MaxBodyBytes` (default 1 MiB) | Pass through with `Idempotent-Bypass: body-too-large` |
 | Store failure (`FailOpen: false`, default) | `503 Service Unavailable` (fail closed) |
 
