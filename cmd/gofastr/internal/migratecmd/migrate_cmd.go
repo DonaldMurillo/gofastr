@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/core/migrate"
+	"github.com/DonaldMurillo/gofastr/core/tracing"
 	"github.com/DonaldMurillo/gofastr/framework"
 	fwmigrate "github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
@@ -254,7 +255,7 @@ func openRepairDB(args []string) (*sql.DB, error) {
 	if err := ensureDriverRegistered(driver); err != nil {
 		return nil, err
 	}
-	return sql.Open(driver, dbURL)
+	return tracing.OpenDB(driver, dbURL)
 }
 
 func loadRepairRegistry(from string) (*framework.Registry, error) {
@@ -465,7 +466,7 @@ func migratorFromArgs(args []string) (*migrate.Migrator, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	db, err := sql.Open(driver, dbURL)
+	db, err := tracing.OpenDB(driver, dbURL)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -84,11 +84,7 @@ func BaseDSN(t *testing.T) string {
 func RewriteDBName(dsn, name string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return "", fmt.Errorf("pgtest.RewriteDBName: parse: %w", err)
+		return "", fmt.Errorf("pgtest.RewriteDBName: %w", dsnredact.Error(err))
 	}
 	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
 		return "", fmt.Errorf("pgtest.RewriteDBName: expected postgres scheme, got %q", u.Scheme)
@@ -265,5 +261,5 @@ func pingRetry(db *sql.DB, timeout, interval time.Duration, canTry func(int) boo
 		}
 		time.Sleep(interval)
 	}
-	return err
+	return dsnredact.Error(err)
 }

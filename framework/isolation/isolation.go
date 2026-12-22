@@ -24,6 +24,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 	"github.com/lib/pq"
 )
@@ -776,30 +777,19 @@ func sqliteInMemory(prefix, path, query string) bool {
 }
 
 func (r *Runtime) postgresDSN(dsn string) (string, error) {
-	if dsn == "" {
+	if !dsnredact.IsPostgresURL(dsn) {
 		return dsn, nil
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		return dsn, err
+	if err != nil {
+		return "", fmt.Errorf("isolation: %w", dsnredact.Error(err))
 	}
-	db := strings.TrimPrefix(u.Path, "/")
 	params := u.Query()
-	queryDB := params.Get("dbname")
-	if alias := params.Get("database"); alias != "" {
-		db = alias
-	} else if queryDB != "" {
-		if db == "" || db == queryDB {
-			db = queryDB
-		} else {
-			cfg, err := pq.NewConfig(dsn)
-			if err != nil {
-				return "", errors.New("isolation: invalid Postgres URL settings")
-			}
-			db = cfg.Database
-		}
+	db, err := postgresURLDatabase(dsn, strings.TrimPrefix(u.Path, "/"), params)
+	if err != nil {
+		return "", err
 	}
-	hasQueryDB := queryDB != "" || params.Get("database") != ""
+	hasQueryDB := params.Get("dbname") != "" || params.Get("database") != ""
 	if hasQueryDB {
 		params.Del("dbname")
 		params.Del("database")
@@ -808,6 +798,34 @@ func (r *Runtime) postgresDSN(dsn string) (string, error) {
 	if db == "" {
 		return dsn, nil
 	}
+	name := r.postgresName(db)
+	if name != db || hasQueryDB {
+		u.Path, u.RawPath = "/"+name, ""
+	}
+	return u.String(), nil
+}
+
+// postgresURLDatabase returns the database lib/pq connects to for dsn.
+func postgresURLDatabase(dsn, inPath string, params url.Values) (string, error) {
+	if alias := params.Get("database"); alias != "" {
+		return alias, nil
+	}
+	inQuery := params.Get("dbname")
+	if inQuery == "" || inQuery == inPath {
+		return inPath, nil
+	}
+	if inPath == "" {
+		return inQuery, nil
+	}
+	cfg, err := pq.NewConfig(dsn)
+	if err != nil {
+		return "", errors.New("isolation: invalid Postgres URL settings")
+	}
+	return cfg.Database, nil
+}
+
+// postgresName is db with the runtime's suffix, unless it has it already.
+func (r *Runtime) postgresName(db string) string {
 	const pgMaxIdentifier = 63
 	suffix := "_" + strings.ReplaceAll(r.id, "-", "_")
 	if len(suffix) > pgMaxIdentifier {
@@ -815,10 +833,7 @@ func (r *Runtime) postgresDSN(dsn string) (string, error) {
 		suffix = "_wt_" + hex.EncodeToString(sum[:])[:16]
 	}
 	if strings.HasSuffix(db, suffix) {
-		if hasQueryDB {
-			u.Path, u.RawPath = "/"+db, ""
-		}
-		return u.String(), nil
+		return db
 	}
 	if len(db)+len(suffix) > pgMaxIdentifier {
 		cut := pgMaxIdentifier - len(suffix)
@@ -827,8 +842,7 @@ func (r *Runtime) postgresDSN(dsn string) (string, error) {
 		}
 		db = db[:cut]
 	}
-	u.Path, u.RawPath = "/"+db+suffix, ""
-	return u.String(), nil
+	return db + suffix
 }
 
 func scalarString(node *coreyaml.Node) string {
