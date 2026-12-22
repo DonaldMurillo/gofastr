@@ -248,6 +248,7 @@ func (k *deferredKeys) waits(ent *entity.Entity, fk declaredFK) bool {
 
 func (k *deferredKeys) add(ent *entity.Entity, qtable string, fk declaredFK) {
 	c := addKeyChange(ent, qtable, fk, nil)
+	c.SQL = addClauseOnceSQL(qtable, fk)
 	c.Down = dropForeignKeysSQL(qtable, fk.refTable, fk.cols)
 	k.changes = append(k.changes, c)
 }
@@ -277,6 +278,13 @@ func entityForTable(all map[string]*entity.Entity, table string) *entity.Entity 
 	return nil
 }
 
+// waitsForKey reports whether a table after ent's gets the key fk references,
+// as a new table or by a change.
+func (env *fkDiffEnv) waitsForKey(ent *entity.Entity, fk declaredFK) bool {
+	_, changed := env.keyChanged[strings.ToLower(fk.refTable)]
+	return env.deferred.waits(ent, fk) && (changed || len(lookupTableCols(env.tables, fk.refTable)) == 0)
+}
+
 // foreignKeyChanges compares an existing table's live foreign keys with the
 // declared ones: constraint changes on Postgres, only whether they differ on
 // SQLite.
@@ -293,7 +301,7 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 		return nil, true, nil
 	}
 	for _, d := range missing {
-		if env.deferred.waits(ent, d) && len(lookupTableCols(env.tables, d.refTable)) == 0 {
+		if env.waitsForKey(ent, d) {
 			env.deferred.add(ent, qtable, d)
 			continue
 		}
@@ -335,7 +343,7 @@ func (env *fkDiffEnv) keysToCompare(ent *entity.Entity, all map[string]*entity.E
 		live = append(live, fk)
 	}
 	for _, d := range declared {
-		if _, ok := env.keyChanged[strings.ToLower(d.refTable)]; ok {
+		if len(env.keyChanged[strings.ToLower(d.refTable)]) > 0 {
 			live = append(live, liveFK{cols: d.cols, refTable: d.refTable, refCols: d.refCols, onDelete: canonicalOnDelete(string(d.onDelete))})
 		}
 	}
@@ -392,6 +400,12 @@ func addKeyChange(ent *entity.Entity, qtable string, d declaredFK, replaced []li
 
 func addClauseSQL(qtable, clause string) string {
 	return fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qtable), clause)
+}
+
+// addClauseOnceSQL adds fk after dropping the ones it repeats, since a key
+// change or an earlier boot can have added it.
+func addClauseOnceSQL(qtable string, fk declaredFK) string {
+	return dropForeignKeysSQL(qtable, fk.refTable, fk.cols) + ";\n" + addClauseSQL(qtable, fk.clause(DialectPostgres))
 }
 
 func dropConstraintSQL(qtable, name string) string {
@@ -654,15 +668,14 @@ func (in *incomingFKs) add(ent *entity.Entity, holder, table string, cols, oldNa
 			}
 		}
 		in.keep = append(in.keep, fkKeepKey(table, old))
-		stmt := addClauseSQL(qchild, fk.clause(DialectPostgres))
 		if hasColumns(cols, fk.cols) {
-			in.readd = append(in.readd, stmt)
+			in.readd = append(in.readd, addClauseSQL(qchild, fk.clause(DialectPostgres)))
 			continue
 		}
 		in.deferred = append(in.deferred, SchemaChange{
 			Summary: fmt.Sprintf("%s: add foreign key %s after the key change of %s (fails if existing rows violate it)",
 				holder, describeFK(fk.cols, fk.refTable, fk.refCols), ent.GetTable()),
-			SQL: stmt,
+			SQL: addClauseOnceSQL(qchild, fk),
 		})
 	}
 	return nil

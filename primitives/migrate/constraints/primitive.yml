@@ -89,6 +89,12 @@ invariants:
       - test: framework/migrate.TestGeneratedFileCreatesTablesThatRelateToEachOther
       - test: framework/migrate.TestDiffCreatesTablesThatRelateToEachOther
       - test: framework/migrate.TestDroppedTablesThatRelateToEachOther
+  - id: a-late-foreign-key-is-there-once
+    rule: On Postgres a foreign key added after the tables first drops the ones on the same columns onto the same table, so a circle that also changes a key, and a first generated file run over tables boot made, leave one. A key change on a table that had no key puts no foreign key back, so the diff adds those onto it, after the change.
+    enforced_by:
+      - test: framework/migrate.TestBootClosesACircleOntoAChangedKeyOnce
+      - test: framework/migrate.TestFirstFileOverBootsCircleAddsNoSecondKey
+      - test: framework/migrate.TestDiffClosesACircleOntoATableThatHadNoKey
   - id: postgres-reference-matches-schema
     rule: On Postgres a live foreign key references an entity table only when its schema matches too, the search-path schema for a bare table.
     enforced_by:

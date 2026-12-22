@@ -9,18 +9,21 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
+func circleEntity(table, key, other, col string) *entity.Entity {
+	ent := relatedTo(codeEntity(table, key), entity.BelongsTo("other", other, col))
+	ent.Config.Fields = append(ent.Config.Fields, schema.Field{Name: col, Type: schema.String})
+	return ent
+}
+
+// pair is alphas and betas, each referencing the other, on the keys given.
+func pair(a, b, bCol string) fkReg {
+	return fkReg{circleEntity("alphas", a, "betas", "beta"), circleEntity("betas", b, "alphas", bCol)}
+}
+
 // In a circle one table comes before the one it references. It then added
 // its foreign key onto the new key before that key was there.
 func TestDiffChangesAKeyInACircle(t *testing.T) {
 	const d = migrate.DialectPostgres
-	link := func(table, key, other, col string) *entity.Entity {
-		ent := relatedTo(codeEntity(table, key), entity.BelongsTo("other", other, col))
-		ent.Config.Fields = append(ent.Config.Fields, schema.Field{Name: col, Type: schema.String})
-		return ent
-	}
-	pair := func(a, b, bCol string) fkReg {
-		return fkReg{link("alphas", a, "betas", "beta"), link("betas", b, "alphas", bCol)}
-	}
 	for name, c := range map[string]struct {
 		from, to fkReg
 		want     string
@@ -38,6 +41,59 @@ func TestDiffChangesAKeyInACircle(t *testing.T) {
 				t.Errorf("foreign keys = %q, want %q", got, c.want)
 			}
 			wantConverged(t, db, c.to...)
+		})
+	}
+}
+
+// The key change and the closing of the circle each added the new table's
+// foreign key. Boot adds none to the table that was there.
+func TestBootClosesACircleOntoAChangedKeyOnce(t *testing.T) {
+	const d = migrate.DialectPostgres
+	before, both := pair("id", "id", "alpha"), pair("code", "code", "alpha")
+	for i, want := range []string{"betas FOREIGN KEY (alpha) REFERENCES alphas(code)", "alphas FOREIGN KEY (beta) REFERENCES betas(code)"} {
+		t.Run(before[i].GetTable()+" was there", func(t *testing.T) {
+			db := testdb.Open(t, d)
+			bootPlan(t, db, "one table", relatedTo(before[i]))
+			bootPlan(t, db, "both tables", both...)
+			if got := keyDefs(t, db, d); got != want {
+				t.Errorf("foreign keys = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A project turns to generated files after boot made its tables.
+func TestFirstFileOverBootsCircleAddsNoSecondKey(t *testing.T) {
+	const d = migrate.DialectPostgres
+	db := testdb.Open(t, d)
+	both := pair("id", "id", "alpha")
+	bootPlan(t, db, "boot", both...)
+	want := keyDefs(t, db, d)
+	made := genChain(t, db, d, migrate.Plan{Registry: both})
+	if got := keyDefs(t, db, d); got != want {
+		t.Errorf("foreign keys = %q, want %q", got, want)
+	}
+	genDown(t, db, d, made)
+	if got := keyDefs(t, db, d); got != "" {
+		t.Errorf("Down left %q", got)
+	}
+}
+
+// A table without a primary key has no foreign keys onto it to put back.
+func TestDiffClosesACircleOntoATableThatHadNoKey(t *testing.T) {
+	const d = migrate.DialectPostgres
+	for name, bare := range map[string]string{"alphas": "betas", "betas": "alphas"} {
+		t.Run(name+" had no key", func(t *testing.T) {
+			db := testdb.Open(t, d)
+			fkExec(t, db, "CREATE TABLE "+name+" (id TEXT, code TEXT)")
+			bootPlan(t, db, "the other", codeEntity(bare, "id"))
+			both := pair("code", "code", "alpha")
+			applyDiff(t, db, both)
+			want := "alphas FOREIGN KEY (beta) REFERENCES betas(code)\nbetas FOREIGN KEY (alpha) REFERENCES alphas(code)"
+			if got := keyDefs(t, db, d); got != want {
+				t.Errorf("foreign keys = %q, want %q", got, want)
+			}
+			wantConverged(t, db, both...)
 		})
 	}
 }
