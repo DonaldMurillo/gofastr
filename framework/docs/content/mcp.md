@@ -355,6 +355,19 @@ Cursors are scoped to their list method and signing key. With an app secret (`GO
 - **Origin & DNS-rebinding guards:** Browser `Origin` must be same-origin unless allowed via `SetAllowedOrigins`. Pin local hosts with `SetAllowedHosts` or `SetRequireLoopbackHost(true)` (automatic in `gofastr dev`).
 - **Context helpers:** `WithRequest` / `RequestFromContext` expose the inbound `*http.Request` (used by CRUD tools to forward auth headers and `Host`); `StreamSSE(w, event, data)` writes a single SSE event safely.
 
+## Dev server tools
+
+Under `gofastr dev`, an app registers more tools. They exist only there: a deployed app does not register them, and a non-loopback bind withdraws them, unless `GOFASTR_DEV_MCP_EXPOSE=1` keeps the dev tools there.
+
+- **For every client of `/mcp`, read-only:** `dev_status`, `app_pages`, `app_entities`, `app_find_route`. This `dev_status` leaves out what the app printed.
+- **For `gofastr dev mcp` only,** which proves that it has the loop's key: `dev_output`, `dev_request`, `dev_requests`, `dev_db_schema`, `dev_db_query`, `dev_users`, `dev_user_create`, `dev_session` and `dev_cron`. `dev_session` signs in the bridge's browser and is not listed to the agent. They ask for that proof on an exposed address too.
+
+`gofastr dev mcp` serves `dev_status` and `dev_output` over stdio while the app is down, and adds `dev_restart`, `dev_call` and the `browser_` tools.
+
+An app with its own accounts can offer them to these tools: implement `framework.DevPeople` and pass it to `app.SetDevPeople` before the app starts. `battery/auth` does this for you. Outside `gofastr dev` the call does nothing.
+
+An app adds or replaces dev tools with `app.AddDevTool`: see [Add your own tools](dev-livereload.md#add-your-own-tools). See [Dev loop and agents](dev-livereload.md#dev-loop-and-agents) for the arguments, client setup and opt-out.
+
 ## MCP Apps & widget client
 
 `RegisterApp(mcp.AppConfig{...})` registers an interactive HTML `ui://` resource and its launching tool together. Configure iframe CSP allowlists via `mcp.AppCSP` (`ConnectDomains`, `ResourceDomains`, `FrameDomains`, `BaseURIDomains`). Wrapping `AppConfig.Handler` with `mcp.Gated` (or `mcp.Decorate` around it) gates the `ui://` resource (`resources/list`, `resources/read`, and `list_changed` notifications) and hides the app's tool in `tools/list` for refused callers.

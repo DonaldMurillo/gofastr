@@ -50,8 +50,8 @@
   };
 
   // scan takes the feeds content brought. One new to the page since a
-  // stream was admitted reads its value once, unless a region swap just
-  // rendered it (fresh).
+  // stream was admitted reads its value once; one a region swap brought,
+  // only when fresh(el) says a bump passed it.
   function scan(root, fresh) {
     for (const [name, f] of feeds) if (!f.el.isConnected) feeds.delete(name);
     for (const el of [...(root.matches?.('[' + FD + ']') ? [root] : []), ...(root.querySelectorAll?.('[' + FD + ']') || [])]) {
@@ -66,7 +66,7 @@
       NS._fed?.add(f.s);
       // A slice fed from a new address starts from that address's value.
       if (old?.a != f.a) pub(f.a);
-      if (!fresh && L.rd()) dirt(f.a);
+      if (!fresh?.(el) && L.rd()) dirt(f.a);
     }
     prune();
   }

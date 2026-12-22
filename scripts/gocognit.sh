@@ -1,7 +1,8 @@
 #!/bin/bash
 # Cognitive-complexity gate. Runs gocognit over the repo's Go source (test
-# files included) and compares every function that scores over the
-# threshold with scripts/gocognit-baseline.txt, one line per function:
+# files and files not yet added to git included) and compares every
+# function that scores over the threshold with
+# scripts/gocognit-baseline.txt, one line per function:
 # "<score> <file> <function>". A listed function may only get simpler;
 # a function that is not listed may not cross the threshold; and a change
 # that edits a function over the threshold must bring it under. Rules:
@@ -38,9 +39,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-files=$(git -c core.quotePath=false ls-files -z '*.go' | tr '\0' '\n' |
+files=$(git -c core.quotePath=false ls-files -z --cached --others --exclude-standard '*.go' | tr '\0' '\n' |
   grep -Ev '^(examples|evals|dist|vendor|\.claude)/|(^|/)testdata/|\.gen\.go$' |
-  LC_ALL=C sort || true)
+  LC_ALL=C sort -u || true)
 if [ -z "$files" ]; then
   echo "gocognit: no Go files to scan" >&2
   exit 1

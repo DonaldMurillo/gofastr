@@ -537,6 +537,7 @@ func TestOMPExtensionGuards(t *testing.T) {
 	binDir := t.TempDir()
 	writeFakeGoForOMP(t, binDir)
 	js := `
+import { mkdirSync, writeFileSync } from "node:fs";
 import ext from ` + "`" + filepath.ToSlash(extPath) + "`" + `;
 const handlers = new Map();
 ext({ on(ev, fn) { handlers.set(ev, fn); } });
@@ -545,6 +546,14 @@ const r1 = await handlers.get("tool_result")({ toolName: "read" }, ctx);
 if (r1 !== undefined) throw new Error("read tool should be skipped");
 const r2 = await handlers.get("tool_result")({ toolName: "edit" }, ctx);
 if (r2?.additionalContext !== "twin-notice") throw new Error("edit should return additionalContext: " + JSON.stringify(r2));
+const c1 = await handlers.get("tool_call")({ toolName: "read", input: {} }, ctx);
+if (c1 !== undefined) throw new Error("read tool should not reach the merge check");
+const c2 = await handlers.get("tool_call")({ toolName: "bash", input: { command: "gh pr merge 1" } }, ctx);
+if (c2?.block !== true) throw new Error("a merge check that cannot run should refuse: " + JSON.stringify(c2));
+mkdirSync(ctx.cwd + "/scripts", { recursive: true });
+writeFileSync(ctx.cwd + "/scripts/merge-gate.sh", "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+const c3 = await handlers.get("tool_call")({ toolName: "bash", input: { command: "gh pr merge 1" } }, ctx);
+if (c3 !== undefined) throw new Error("an allowed merge should run: " + JSON.stringify(c3));
 const s1 = await handlers.get("session_stop")({ session_id: "omp-1", stop_hook_active: true }, ctx);
 if (s1 !== undefined) throw new Error("stop_hook_active should skip");
 const s2 = await handlers.get("session_stop")({ session_id: "omp-1", stop_hook_active: false }, ctx);

@@ -346,3 +346,58 @@ func staleGone(b syncBody) string {
 	out, _ := json.Marshal(map[string]any{"regions": m, "gone": gone})
 	return string(out)
 }
+
+// tagRow is the row region of issue id, following A, at version v.
+func tagRow(id, v string) string {
+	return `<div data-cui-live="row` + id + `" data-cui-live-ch="A" data-cui-live-rt="t` + id + `" data-cui-live-tag="v` + v + `"></div>`
+}
+
+// readsAfter syncs a screen whose answer brings rows 1 and 2 while pass
+// runs, then syncs again and returns what that sync read.
+func readsAfter(t *testing.T, pass func(c *client)) []string {
+	var c *client
+	never := func(syncBody) bool { return false }
+	srv, asked := syncServer(t, never, func(b syncBody) string {
+		if len(b.Regions) != 1 || b.Regions[0].D != "screen" {
+			return newTags(b)
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		pass(c)
+		html, _ := json.Marshal(tagRow("1", "1") + tagRow("2", "1"))
+		return `{"regions":{"0":{"tag":"s2","html":` + string(html) + `}}}`
+	})
+	c = liveTestClient(srv.URL, `<div data-cui-live="screen" data-cui-live-ch="S" data-cui-live-tag="s1"></div>`+tagRow("1", "1"))
+	c.live.ready, c.live.need = true, true
+	c.live.dirty[c.live.regions[0]] = true
+	c.sync(context.Background())
+	c.sync(context.Background())
+	if c.live.need {
+		t.Error("the page still has something to read after both syncs")
+	}
+	var got []string
+	for _, b := range (*asked)[1:] {
+		for _, r := range b.Regions {
+			got = append(got, r.D)
+		}
+	}
+	return got
+}
+
+// A bump or a clear heard while a sync runs reaches the rows its answer
+// brings, which were read before it.
+func TestLiveClientReadsAgainTheRowsABumpPassed(t *testing.T) {
+	bump := func(c *client) {
+		c.batchLocked([]liveEntry{{K: "A", X: json.RawMessage(`"x1"`), R: &[]string{"t1"}}})
+	}
+	if got := readsAfter(t, bump); !slices.Equal(got, []string{"row1"}) {
+		t.Errorf("after a bump of row 1 the next sync read %v", got)
+	}
+	revoke := func(c *client) { c.clearLocked([]string{"A"}) }
+	if got := readsAfter(t, revoke); !slices.Equal(got, []string{"row1", "row2"}) {
+		t.Errorf("after a clear the next sync read %v", got)
+	}
+	if got := readsAfter(t, func(*client) {}); len(got) != 0 {
+		t.Errorf("with nothing heard the next sync read %v", got)
+	}
+}

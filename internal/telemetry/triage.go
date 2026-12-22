@@ -57,10 +57,7 @@ func OpenTriage(dir string) (*TriageStore, error) {
 	return &TriageStore{root: root, items: items}, nil
 }
 
-// OpenTriageRecover loads triage.json inside dir; if the file is corrupt,
-// empty, oversized, or invalid, it quarantines the bad file under a timestamped
-// backup name and returns an empty TriageStore alongside the quarantine name
-// and original load error so callers can warn without blocking startup.
+// OpenTriageRecover loads triage.json, quarantining corrupt files as backups.
 func OpenTriageRecover(dir string) (*TriageStore, string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -139,9 +136,7 @@ func (ts *TriageStore) Close() error {
 	return ts.root.Close()
 }
 
-// EffectiveStatus returns the issue's current status, automatically deriving
-// IssueRegressed when a resolved issue recurs after resolution and unmuting
-// expired mutes.
+// EffectiveStatus derives the current issue status including regression and mute expiry.
 func (ts *TriageStore) EffectiveStatus(issueID string, lastSeen time.Time, now time.Time) IssueStatus {
 	if ts == nil || issueID == "" {
 		return IssueOpen

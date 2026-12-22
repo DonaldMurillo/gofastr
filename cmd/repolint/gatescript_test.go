@@ -112,8 +112,7 @@ func newGateRepo(t *testing.T, script string) *gateRepo {
 	return &gateRepo{t: t, dir: dir, env: env, script: script, bash: bash}
 }
 
-// run stages the whole tree, as the script reads git ls-files, and runs
-// the script with args.
+// run stages the whole tree and runs the script with args.
 func (g *gateRepo) run(args ...string) (string, error) {
 	g.t.Helper()
 	add := exec.Command("git", "add", "-A")
@@ -121,6 +120,12 @@ func (g *gateRepo) run(args ...string) (string, error) {
 	if out, err := add.CombinedOutput(); err != nil {
 		g.t.Fatalf("git add: %v\n%s", err, out)
 	}
+	return g.runUnstaged(args...)
+}
+
+// runUnstaged runs the script with args and leaves the index as it is.
+func (g *gateRepo) runUnstaged(args ...string) (string, error) {
+	g.t.Helper()
 	cmd := exec.Command(g.bash, append([]string{"scripts/" + g.script}, args...)...)
 	cmd.Dir = g.dir
 	cmd.Env = g.env
@@ -147,6 +152,22 @@ func (g *gateRepo) mustPass(why string, args ...string) string {
 		g.t.Fatalf("%s failed the gate: %v\n%s", why, err, out)
 	}
 	return out
+}
+
+// gateReadsUntrackedFiles: a file git does not track yet is checked, so the
+// gate says before `git add` what it says after; one git ignores is not.
+func gateReadsUntrackedFiles(g *gateRepo, body string) {
+	g.t.Helper()
+	g.mustPass("the tree before the new file")
+	g.write(".gitignore", "/scratch/\n")
+	g.write("scratch/new.go", body)
+	if out, err := g.runUnstaged(); err != nil {
+		g.t.Fatalf("an ignored file failed the gate: %v\n%s", err, out)
+	}
+	g.write("untracked/new.go", body)
+	if out, err := g.runUnstaged(); err == nil || !strings.Contains(out, "untracked/new.go") {
+		g.t.Fatalf("an untracked file passed, or the failure does not name it: %v\n%s", err, out)
+	}
 }
 
 // write writes body to the file at rel in the repository.
