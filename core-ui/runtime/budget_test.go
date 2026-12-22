@@ -2225,15 +2225,17 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// 4374 measured (+13, 2 clearance) after a radio another one
 		// replaced while this module loaded is not sent (2026-12-22,
 		// TestChoiceRPCKeepsItsSelection).
-		// 5268 (5266 measured, +892, 2 clearance): a clicked checkbox or
+		// 5376 (5374 measured, +1000, 2 clearance): a clicked checkbox or
 		// radio whose request is refused or unanswered, or whose question
 		// is declined, goes back to the choice the server has. The record
 		// of which choices each request out carries is what overlapping
 		// requests, a save sent since, swapped islands and a double click
-		// on a question need (2026-12-22, TestRefusedCheckableRPCGoesBack,
+		// on a question need. A put-back also moves the edit snapshots of
+		// the forms out, or their saves would skip what follows a save, as
+		// after an edit of the reader's (2026-12-22, TestRefusedCheckableRPCGoesBack,
 		// TestConfirmedCheckableRPC). Core keeps only the put-back for a
 		// missing rpc.js, paid for by dropping guards it repeated.
-		"rpc": 5268,
+		"rpc": 5376,
 	}
 	const coreOverride = 0
 
