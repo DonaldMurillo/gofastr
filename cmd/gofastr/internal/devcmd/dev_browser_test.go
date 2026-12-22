@@ -78,3 +78,15 @@ func TestBrowserRefusesWhatItCannotDo(t *testing.T) {
 		t.Errorf("as and signed_out: %v", err)
 	}
 }
+
+// The app refuses to add a tool under these names, which the bridge would hide.
+func TestBridgesOwnNamesAreReserved(t *testing.T) {
+	for name := range testBridge(t).own {
+		if !devstate.Reserved(name) {
+			t.Errorf("%s is the bridge's own and devstate.Reserved does not know it", name)
+		}
+	}
+	if devstate.Reserved("dev_request") {
+		t.Error("dev_request, an app's tool, is reserved")
+	}
+}

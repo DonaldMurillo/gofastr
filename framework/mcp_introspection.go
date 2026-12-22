@@ -32,7 +32,7 @@ type mcpToolSpec struct {
 
 func (a *App) registerBuiltinTools(kind string, tools []mcpToolSpec, opts ...mcp.ToolOption) error {
 	for _, t := range tools {
-		if a.skipDevEntityMCPCollision(t.name) {
+		if a.devInspect.adds(t.name) || a.skipDevEntityMCPCollision(t.name) {
 			continue
 		}
 		toolOpts := opts
@@ -393,6 +393,9 @@ func (a *App) initMCPTools() error {
 		if err := register(a.MCP); err != nil {
 			return fmt.Errorf("register MCP tools: %w", err)
 		}
+	}
+	if err := a.registerAddedDevTools(); err != nil {
+		return err
 	}
 	if err := a.initMCPIntrospection(); err != nil {
 		return err

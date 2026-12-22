@@ -45,7 +45,8 @@ const bridgeInstructions = "The running GoFastr app of this project, through its
 	"To test an endpoint, call dev_request: it returns the response with the SQL it ran, the panic and what the app printed. " +
 	"dev_requests lists what the browser and the user just did. app_find_route names the code behind a URL, app_pages and app_entities the pages and data. " +
 	"dev_db_query reads the database. dev_output has the full log. " +
-	"The browser_, dev_status, dev_output and dev_restart tools are always here; the others are the app's and appear while it runs."
+	"The app can add tools of its own with app.AddDevTool: write one for a step you repeat, such as filling the database with test data, and it is there after the rebuild. If your own list does not show it, call it with dev_call. " +
+	"The browser_, dev_status, dev_output, dev_restart and dev_call tools are always here; the others are the app's and appear while it runs."
 
 // IsMCP reports whether dev's arguments ask for the bridge, whose stdout is the MCP stream.
 func IsMCP(args []string) bool { return len(args) > 0 && args[0] == "mcp" }
@@ -165,10 +166,19 @@ func (b *devBridge) ownTools() []bridgeTool {
 		out = append(out, tool)
 	}
 	out = append(out, bridgeTool{
-		name: "dev_restart",
+		name: devstate.RestartTool,
 		description: "Rebuild and restart the app now, wait for it, and return what dev_status does. A save already does this. " +
 			"Use it after a change the watcher does not see, such as an environment file, or to start the app again after it exited.",
 		schema: object(nil, map[string]any{}), handler: b.restart, acts: true,
+	}, bridgeTool{
+		name: devstate.CallTool,
+		description: "Call one of the app's tools by its name. Use it for a tool that the app has and you were not offered, such as one just added with app.AddDevTool. " +
+			"Without `tool`, list the app's tools with their arguments.",
+		schema: object(nil, map[string]any{
+			"tool":      field("string", "The tool's name."),
+			"arguments": field("object", "Its arguments."),
+		}),
+		handler: b.callAny, acts: true,
 	})
 	return append(out, b.browserTools()...)
 }
@@ -182,6 +192,36 @@ func (b *devBridge) restart(ctx context.Context, _ map[string]any) (any, error) 
 		return nil, err
 	}
 	return b.status(ctx, map[string]any{"after_build": float64(s.Build)})
+}
+
+// callAny reaches an app tool that the client's own list lacks: some clients read the list only once.
+func (b *devBridge) callAny(ctx context.Context, params map[string]any) (any, error) {
+	var name string
+	var args map[string]any
+	if err := errors.Join(devstate.Arg(params, "tool", &name), devstate.Arg(params, "arguments", &args)); err != nil {
+		return nil, err
+	}
+	if b.own[name] {
+		return nil, fmt.Errorf("%s is not one of the app's tools", name)
+	}
+	if name != "" {
+		return b.forward(name)(ctx, args)
+	}
+	s, _, ok := b.settled(ctx, 0)
+	if !ok {
+		return b.appDown(devstate.CallTool)
+	}
+	tools, err := b.listAppTools(ctx, s.Addr)
+	if err != nil {
+		return nil, err
+	}
+	list := []map[string]any{}
+	for _, t := range tools {
+		if !b.own[t.Name] {
+			list = append(list, map[string]any{"tool": t.Name, "description": t.Description, "arguments": t.InputSchema["properties"], "required": t.InputSchema["required"]})
+		}
+	}
+	return devstate.Answer(map[string]any{"tools": list})
 }
 
 func (b *devBridge) serve(ctx context.Context, in io.Reader) error {

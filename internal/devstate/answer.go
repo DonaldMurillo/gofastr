@@ -12,12 +12,12 @@ import (
 type Section struct{ Title, Text string }
 
 // Answer is a tool result of facts as JSON and then each section that has text.
-func Answer(facts any, sections ...Section) (any, error) {
+func Answer(facts any, sections ...Section) (mcp.ToolResult, error) {
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(facts); err != nil {
-		return nil, err
+		return mcp.ToolResult{}, err
 	}
 	result := mcp.ToolResult{Content: []mcp.Content{mcp.TextContent(string(bytes.TrimSpace(out.Bytes())))}}
 	for _, s := range sections {

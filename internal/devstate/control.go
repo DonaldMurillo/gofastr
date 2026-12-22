@@ -109,6 +109,23 @@ func Since(dir string, m Mark) (string, error) {
 // session reaches the agent.
 const SessionTool = "dev_session"
 
+// RestartTool, CallTool and the tools that start with BrowserPrefix are the bridge's own.
+const (
+	RestartTool   = "dev_restart"
+	CallTool      = "dev_call"
+	BrowserPrefix = "browser_"
+)
+
+// Reserved reports whether gofastr dev mcp answers name itself or keeps it to itself, so that no tool of the app's own
+// can be called by it.
+func Reserved(name string) bool {
+	switch name {
+	case StatusTool, OutputTool, RestartTool, CallTool, SessionTool:
+		return true
+	}
+	return strings.HasPrefix(name, BrowserPrefix)
+}
+
 // Session is SessionTool's answer: the cookie that carries the session.
 type Session struct {
 	Name   string `json:"name"`

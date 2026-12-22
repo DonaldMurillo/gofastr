@@ -29,7 +29,7 @@ func init() {
 
 // bridgeOwn are the tools the bridge has with or without an app.
 var bridgeOwn = []string{
-	"browser_act", "browser_audit", "browser_eval", "browser_open", "browser_page", "browser_screenshot", "dev_output", "dev_restart", "dev_status",
+	"browser_act", "browser_audit", "browser_eval", "browser_open", "browser_page", "browser_screenshot", "dev_call", "dev_output", "dev_restart", "dev_status",
 }
 
 // bridgeClient speaks the stdio protocol to a bridge.
@@ -214,6 +214,31 @@ func TestBridgeServesTheAppsTools(t *testing.T) {
 	}
 	if got, _ := c.call("dev_status", nil); !strings.Contains(got, `"running"`) || calls.Load() != 1 {
 		t.Errorf("dev_status must come from the record, not the app: %s", got)
+	}
+}
+
+func TestDevCallReachesAToolTheClientDoesNotKnow(t *testing.T) {
+	var calls atomic.Int32
+	app := fakeApp(t, &calls, "seed_posts", devstate.SessionTool)
+	project := t.TempDir()
+	c := startBridge(t, project)
+	if got, isErr := c.call("dev_call", nil); !isErr || !strings.Contains(got, "did not run") {
+		t.Errorf("with no app = %s", got)
+	}
+	newRecord(t, project, appAddr(app)).Started(1)
+	if got, _ := c.call("dev_call", nil); !strings.Contains(got, `"about seed_posts"`) || strings.Contains(got, devstate.SessionTool) {
+		t.Errorf("list = %s", got)
+	}
+	if got, isErr := c.call("dev_call", map[string]any{"tool": "seed_posts", "arguments": map[string]any{"count": 3}}); isErr || got != "seed_posts" || calls.Load() != 1 {
+		t.Errorf("seed_posts = %s after %d calls", got, calls.Load())
+	}
+	for _, name := range []string{devstate.SessionTool, "dev_call", "browser_open"} {
+		if got, isErr := c.call("dev_call", map[string]any{"tool": name}); !isErr || !strings.Contains(got, "not one of the app's tools") {
+			t.Errorf("SECURITY: [session-exposure] dev_call %s = %s", name, got)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Error("a refused call reached the app")
 	}
 }
 

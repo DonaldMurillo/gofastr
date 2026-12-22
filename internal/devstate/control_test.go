@@ -110,15 +110,15 @@ func TestAnswerSendsLongTextUnquoted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	content := out.(mcp.ToolResult).Content
+	content := out.Content
 	if len(content) != 2 || content[0].Text != `{"a":"<b>"}` || content[1].Text != "html:\n<p>\"x\"</p>\n" {
 		t.Errorf("content = %+v", content)
 	}
-	out, err = Explained(func(context.Context, map[string]any) (any, error) { return nil, os.ErrNotExist })(context.Background(), nil)
+	explained, err := Explained(func(context.Context, map[string]any) (any, error) { return nil, os.ErrNotExist })(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := out.(mcp.ToolResult); !r.IsError || r.Content[0].Text != os.ErrNotExist.Error() {
+	if r := explained.(mcp.ToolResult); !r.IsError || r.Content[0].Text != os.ErrNotExist.Error() {
 		t.Errorf("explained = %+v", r)
 	}
 }

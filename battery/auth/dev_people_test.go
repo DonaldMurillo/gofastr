@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/devstate"
 )
 
 func newDevPeople(t *testing.T) devPeople {
@@ -76,5 +79,31 @@ func TestDevPeopleWithoutAUserStore(t *testing.T) {
 	}
 	if _, err := p.DevSession(t.Context(), "ada@example.com"); !errors.Is(err, errNoDevStore) {
 		t.Errorf("session: %v", err)
+	}
+}
+
+func TestAttachLeavesTheAppsOwnDevPeople(t *testing.T) {
+	record, err := devstate.NewRecorder(t.TempDir(), "127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer record.Close()
+	t.Setenv("GOFASTR_ENV", "development")
+	t.Setenv("GOFASTR_DEV", "1")
+	t.Setenv("GOFASTR_DEV_MCP", "")
+	t.Setenv(devstate.DirEnv, record.Dir())
+	m := newDevPeople(t).m
+
+	app := framework.NewApp()
+	m.attach(app)
+	if _, ok := app.DevPeople().(devPeople); !ok {
+		t.Errorf("without its own, the app has %T", app.DevPeople())
+	}
+	type ownPeople struct{ framework.DevPeople }
+	app = framework.NewApp()
+	app.SetDevPeople(ownPeople{})
+	m.attach(app)
+	if _, ok := app.DevPeople().(ownPeople); !ok {
+		t.Errorf("the app's own accounts became %T", app.DevPeople())
 	}
 }
