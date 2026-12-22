@@ -16,10 +16,29 @@ READY="ready-to-merge"
 BLOCKING="agent-working changes-needed needs-owner"
 
 labels() { gh api "repos/$REPO/issues/$PR/labels?per_page=100" --jq '.[].name'; }
+TARGETS="$SHA"
 post() {
-  gh api -X POST "repos/$REPO/statuses/$SHA" -f context="merge labels" \
-    -f state="$1" -f description="$2" >/dev/null
+  local sha
+  for sha in $TARGETS; do
+    gh api -X POST "repos/$REPO/statuses/$sha" -f context="merge labels" \
+      -f state="$1" -f description="$2" >/dev/null
+  done
   echo "$1: $2"
+}
+
+# drop_ready takes the label off, or fails if it is still on after three tries.
+drop_ready() {
+  local have
+  for _ in 1 2 3; do
+    have=$(labels)
+    if ! grep -qxF "$READY" <<<"$have"; then return 0; fi
+    gh api -X DELETE "repos/$REPO/issues/$PR/labels/$READY" >/dev/null || sleep "${RETRY_DELAY:-2}"
+  done
+  have=$(labels)
+  if grep -qxF "$READY" <<<"$have"; then
+    echo "could not remove $READY; remove it by hand" >&2
+    exit 1
+  fi
 }
 
 # verdict sets state and why from the labels on the pull request now.
@@ -35,10 +54,11 @@ verdict() {
 }
 
 if [ "$ACTION" = synchronize ] || [ "$ACTION" = reopened ]; then
-  have=$(labels)
-  if grep -qxF "$READY" <<<"$have"; then
-    gh api -X DELETE "repos/$REPO/issues/$PR/labels/$READY" >/dev/null
-  fi
+  drop_ready
+  # A late run for an older push takes the label off a newer commit, so
+  # that commit needs the new status too.
+  head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+  if [ "$head" != "$SHA" ]; then TARGETS="$SHA $head"; fi
 fi
 
 # Runs for one pull request can overlap, so read the labels again after each

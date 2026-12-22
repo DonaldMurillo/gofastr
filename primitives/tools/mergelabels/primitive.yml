@@ -11,14 +11,17 @@ invariants:
     applies:
       - scripts/merge-labels.sh
   - id: overlapping-runs-settle
-    rule: The script reads the labels again after every post and posts again when they changed, so the last run to finish leaves the status matching the labels.
+    rule: The script reads the labels again after every post and posts again when they changed, so the last run to finish leaves the status matching the labels; labels that keep changing fail the run.
     enforced_by:
+      - test: internal/mergelabels.TestLabelsThatNeverSettleFail
       - test: internal/mergelabels.TestLabelsChangedWhilePostingAreReread
     applies:
       - scripts/merge-labels.sh
   - id: a-push-needs-ready-again
-    rule: Pushing to or reopening a pull request removes ready-to-merge.
+    rule: Pushing to or reopening a pull request removes ready-to-merge; a late run also updates the newer head commit, and a label that cannot be removed fails the run without posting a status.
     enforced_by:
+      - test: internal/mergelabels.TestALatePushRunCoversTheNewerCommit
+      - test: internal/mergelabels.TestAFailedRemovalNeverPasses
       - test: internal/mergelabels.TestAPushTakesReadyOff
     applies:
       - scripts/merge-labels.sh
@@ -26,5 +29,11 @@ invariants:
     rule: The workflow holds a write token on every pull request, so it checks out the default branch only.
     enforced_by:
       - test: internal/mergelabels.TestWorkflowNeverRunsPullRequestCode
+    applies:
+      - .github/workflows/merge-labels.yml
+  - id: workflow-reports-every-change
+    rule: The workflow runs on every push, reopen and label change and hands the script the pull request's own number, head commit and action.
+    enforced_by:
+      - test: internal/mergelabels.TestWorkflowReportsEveryChange
     applies:
       - .github/workflows/merge-labels.yml

@@ -244,8 +244,10 @@ status stays pending until they allow a merge (`tools.mergelabels`).
 
 Whoever merges also checks what labels cannot show: a review of the latest
 commit has nothing left to fix, including points in the review's body, and
-each postponed point has its own `review-follow-up` issue. A push or a
-reopen removes `ready-to-merge`. The merger never adds it to a PR another
+each postponed point has its own `review-follow-up` issue. When finished,
+the author takes `agent-working` off and adds `ready-to-merge`, after the
+last push's `Merge labels` run ends: a push or a reopen removes
+`ready-to-merge`. The merger never adds it to a PR another
 agent is still writing. On a PR with no author at work, such as Dependabot's,
 the reviewer adds it after reviewing.
 
