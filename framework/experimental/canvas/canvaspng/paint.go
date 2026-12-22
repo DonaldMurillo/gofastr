@@ -86,7 +86,7 @@ func positionOf(c []float64) func(x, y float64) (float64, bool) {
 	return radial(c[0], c[1], c[2], c[3], c[4], c[5])
 }
 
-// radial finds the last circle between the two that passes through a point.
+// radial finds the last circle, of those with a radius, that passes through a point.
 func radial(x0, y0, r0, x1, y1, r1 float64) func(x, y float64) (float64, bool) {
 	dx, dy, dr := x1-x0, y1-y0, r1-r0
 	if dx == 0 && dy == 0 && dr == 0 {
@@ -177,7 +177,7 @@ func (p *painter) newPicture(url canvas.ImageURL, from, to canvas.Rect) source {
 	return picture{back: local.mul(back), img: small}
 }
 
-// fit is the size to resize to; picture.at copes with up to twice the pixels.
+// fit is the size to resize to; picture.at copes with up to 2 pixels to 1 each way.
 func fit(size image.Point, back matrix) image.Point {
 	if by := math.Hypot(back.a, back.c); by > 2 {
 		size.X = max(1, int(math.Round(float64(size.X)/by)))

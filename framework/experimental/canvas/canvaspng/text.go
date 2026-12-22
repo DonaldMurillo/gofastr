@@ -95,7 +95,7 @@ func (f *faces) load(i int) (*face, error) {
 	return out, nil
 }
 
-// perEm is the size glyphs are read at: up to 30 ems wide, to 1/65536 of one.
+// perEm is the size to read glyphs at: an Int26_6 then holds 30 ems, to 1/65536.
 const perEm = fixed.Int26_6(1024 << 6)
 
 func ems(v fixed.Int26_6) float64 { return float64(v) / float64(perEm) }

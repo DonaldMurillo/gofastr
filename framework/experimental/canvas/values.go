@@ -149,8 +149,8 @@ func (g *Gradient) set(c *Context, property string) {
 // fonts.
 type Family string
 
-// families matches such a list, and keywords one with a name CSS has a meaning
-// for, which makes the browser ignore the whole font.
+// families matches such a list, and keywords one with a word like inherit or a
+// name like serif Pro, for which the browser ignores the whole font.
 var families, keywords = func() (*regexp.Regexp, *regexp.Regexp) {
 	const word = `-?[\pL_][\pL\pN_-]*`
 	const one = `(?:"[^"\\\n\r\f]+"|'[^'\\\n\r\f]+'|var\(--[\w-]+(?:,[^(){}\[\];!]*)?\)|` + word + `(?: +` + word + `)*)`
@@ -216,7 +216,7 @@ const (
 	Counterclockwise Turn = true
 )
 
-// end keeps a whole turn from being read a rounding step short, as no turn.
+// end puts a whole turn on the arc's side: on the other it may round to no turn.
 func (t Turn) end(start, end float64) float64 {
 	ahead := 2 * math.Pi
 	if t == Counterclockwise {
