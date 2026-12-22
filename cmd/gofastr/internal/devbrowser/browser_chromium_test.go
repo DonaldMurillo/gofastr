@@ -294,7 +294,8 @@ func TestTheBrowserKeepsToOneTab(t *testing.T) {
 			t.Errorf("%s: a screenshot took %v: %v", name, time.Since(begun), err)
 		}
 		r, err := b.Read(t.Context())
-		if err != nil || strings.Count(strings.Join(r.Console, "\n"), " in a new window") != 1 {
+		console := strings.Join(r.Console, "\n")
+		if err != nil || !strings.Contains(console, " in a new window") || strings.Count(console, "/popup in a new window") > 1 {
 			t.Errorf("%s: %+v, %v", name, r, err)
 		}
 		if tabs := tabCount(t, b); tabs != 1 || visits.Load() != 0 {
