@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A harness WebSocket client gets every event sent after it connects.**
+  The server answered the upgrade before it subscribed the socket to the
+  session, so an event published right after the 101 was lost.
 - **A failed queue job on Postgres is retried whatever its error says.** An
   error quoting invalid UTF-8 made Postgres refuse the update, so the job
   stayed claimed until its lease ran out. A NUL in a stored job error now
