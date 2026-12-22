@@ -2265,7 +2265,6 @@
 41 framework/migrate/routines_fs.go RoutinesFS
 57 framework/migrate/schema_diff.go DiffSchema
 26 framework/migrate/schema_diff.go columnDefs
-194 framework/migrate/schema_diff.go diffEntity
 24 framework/migrate/schema_diff.go sqliteRebuildChange
 24 framework/migrate/snapshot.go diffTableIndices
 73 framework/migrate/snapshot.go snapshotFromPlan

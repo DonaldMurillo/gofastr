@@ -322,372 +322,475 @@ func diffEntity(ent *entity.Entity, all map[string]*entity.Entity, dialect Diale
 		return nil, fmt.Errorf("invalid table name %q: %w", ent.GetTable(), err)
 	}
 	live = uncutLiveColumns(ent, live, dialect)
-	if lk != nil {
-		lk = &liveKey{constraint: lk.constraint, cols: uncutKey(ent, lk.cols, dialect)}
-	}
-
 	if len(live) == 0 {
-		ddl, err := buildCreateTableSQL(ent, all, dialect)
-		if err != nil {
+		return createEntityChanges(ent, all, dialect, qtable)
+	}
+	d := newEntityDiff(ent, all, dialect, qtable, live, env)
+	if lk != nil {
+		d.lk = &liveKey{constraint: lk.constraint, cols: uncutKey(ent, lk.cols, dialect)}
+	}
+	for _, step := range []func() error{
+		d.renameColumns,
+		d.addColumns,
+		d.retypeColumns,
+		d.changeKey,
+		d.dropColumns,
+		d.changeForeignKeys,
+		d.flipUniques,
+		d.dropStaleUniques,
+		d.changeConstraints,
+		d.rebuildSQLite,
+	} {
+		if err := step(); err != nil {
 			return nil, err
 		}
-		var sqlParts []string
-		sqlParts = append(sqlParts, ddl)
-		for _, idx := range entityIndices(ent) {
-			sqlParts = append(sqlParts, indexDDL(dialect, qtable, idx))
-		}
-		return []SchemaChange{{
-			Summary: fmt.Sprintf("%s: create table", ent.GetName()),
-			SQL:     strings.Join(sqlParts, ";\n"),
-			Down:    fmt.Sprintf("DROP TABLE IF EXISTS %s", ddlIdent(qtable)),
-		}}, nil
 	}
+	return d.changes, nil
+}
 
-	liveLower := make(map[string]string, len(live))
+func createEntityChanges(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, qtable string) ([]SchemaChange, error) {
+	ddl, err := buildCreateTableSQL(ent, all, dialect)
+	if err != nil {
+		return nil, err
+	}
+	sqlParts := []string{ddl}
+	for _, idx := range entityIndices(ent) {
+		sqlParts = append(sqlParts, indexDDL(dialect, qtable, idx))
+	}
+	return []SchemaChange{{
+		Summary: fmt.Sprintf("%s: create table", ent.GetName()),
+		SQL:     strings.Join(sqlParts, ";\n"),
+		Down:    fmt.Sprintf("DROP TABLE IF EXISTS %s", ddlIdent(qtable)),
+	}}, nil
+}
+
+// entityDiff is one existing table's diff in progress: diffEntity runs its
+// steps in order, and a later step reads what the earlier ones recorded.
+type entityDiff struct {
+	ent       *entity.Entity
+	all       map[string]*entity.Entity
+	dialect   Dialect
+	qtable    string
+	live      map[string]string
+	liveLower map[string]string
+	declared  map[string]bool
+	lk        *liveKey
+	env       *fkDiffEnv
+	changes   []SchemaChange
+
+	renameOldByNew map[string]string
+	renameNewByOld map[string]string
+
+	added            map[string]string
+	deferredRequired map[string]bool
+	defaultOwned     map[string]bool
+	keyChanged       bool
+
+	sqliteRetypes     []retypeCol
+	rebuildDrops      []string
+	rebuildDropNotes  string
+	fkDiffer          bool
+	uniqueCleared     []string
+	constraintChanged []string
+}
+
+func newEntityDiff(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, qtable string, live map[string]string, env *fkDiffEnv) *entityDiff {
+	d := &entityDiff{
+		ent: ent, all: all, dialect: dialect, qtable: qtable, live: live, env: env,
+		liveLower:        make(map[string]string, len(live)),
+		declared:         make(map[string]bool, len(ent.GetFields())),
+		renameOldByNew:   map[string]string{},
+		renameNewByOld:   map[string]string{},
+		added:            map[string]string{},
+		deferredRequired: map[string]bool{},
+		defaultOwned:     map[string]bool{},
+	}
 	for k, v := range live {
-		liveLower[strings.ToLower(k)] = v
+		d.liveLower[strings.ToLower(k)] = v
 	}
-
-	declared := make(map[string]schema.Field, len(ent.GetFields()))
 	for _, f := range ent.GetFields() {
-		declared[strings.ToLower(f.Name)] = f
+		d.declared[strings.ToLower(f.Name)] = true
 	}
+	return d
+}
 
-	var changes []SchemaChange
-
-	renameTargets := map[string]bool{}
-	renameSources := map[string]bool{}
-	renameOldByNew := map[string]string{}
-	renameNewByOld := map[string]string{}
-	for _, oldName := range slices.Sorted(maps.Keys(ent.Config.Renames)) {
-		newName := ent.Config.Renames[oldName]
+func (d *entityDiff) renameColumns() error {
+	for _, oldName := range slices.Sorted(maps.Keys(d.ent.Config.Renames)) {
+		newName := d.ent.Config.Renames[oldName]
 		oldLow := strings.ToLower(oldName)
 		newLow := strings.ToLower(newName)
-		if _, oldLive := liveLower[oldLow]; !oldLive {
+		if _, oldLive := d.liveLower[oldLow]; !oldLive {
 			continue
 		}
-		if _, newDeclared := declared[newLow]; !newDeclared {
+		if !d.declared[newLow] {
 			continue
 		}
 		qOld, err := query.SafeIdent(oldName)
 		if err != nil {
-			return nil, fmt.Errorf("invalid rename source %q: %w", oldName, err)
+			return fmt.Errorf("invalid rename source %q: %w", oldName, err)
 		}
 		qNew, err := query.SafeIdent(newName)
 		if err != nil {
-			return nil, fmt.Errorf("invalid rename target %q: %w", newName, err)
+			return fmt.Errorf("invalid rename target %q: %w", newName, err)
 		}
-		changes = append(changes, SchemaChange{
-			Summary: fmt.Sprintf("%s: rename column %s → %s", ent.GetName(), oldName, newName),
-			SQL:     fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", ddlIdent(qtable), ddlIdent(qOld), ddlIdent(qNew)),
-			Down:    fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", ddlIdent(qtable), ddlIdent(qNew), ddlIdent(qOld)),
+		d.changes = append(d.changes, SchemaChange{
+			Summary: fmt.Sprintf("%s: rename column %s → %s", d.ent.GetName(), oldName, newName),
+			SQL:     fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", ddlIdent(d.qtable), ddlIdent(qOld), ddlIdent(qNew)),
+			Down:    fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", ddlIdent(d.qtable), ddlIdent(qNew), ddlIdent(qOld)),
 		})
-		renameTargets[newLow] = true
-		renameSources[oldLow] = true
-		renameOldByNew[newLow] = oldLow
-		renameNewByOld[oldLow] = newName
+		d.renameOldByNew[newLow] = oldLow
+		d.renameNewByOld[oldLow] = newName
 	}
+	return nil
+}
 
-	added := map[string]string{}
-	deferredRequired := map[string]bool{}
-	for _, f := range ent.GetFields() {
-		if _, ok := liveLower[strings.ToLower(f.Name)]; ok {
+func (d *entityDiff) addColumns() error {
+	for _, f := range d.ent.GetFields() {
+		low := strings.ToLower(f.Name)
+		if _, ok := d.liveLower[low]; ok {
 			continue
 		}
-		if renameTargets[strings.ToLower(f.Name)] {
+		if _, renamed := d.renameOldByNew[low]; renamed {
 			continue
 		}
-		qcol, err := query.SafeIdent(f.Name)
+		if err := d.addColumn(f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *entityDiff) addColumn(f schema.Field) error {
+	qcol, err := query.SafeIdent(f.Name)
+	if err != nil {
+		return fmt.Errorf("invalid column name %q: %w", f.Name, err)
+	}
+	colType := columnSQLType(d.ent, f, d.all, d.dialect)
+	defaultClause := ColumnDefaultClause(f, d.dialect)
+	summary := fmt.Sprintf("%s: add column %s %s", d.ent.GetName(), f.Name, colType)
+	nullable := ""
+	if f.Required && f.AutoGenerate == schema.AutoNone {
+		if defaultClause != "" {
+			nullable = " NOT NULL"
+		} else {
+			summary += " (NOT NULL deferred: no default for existing rows)"
+			d.deferNotNull(f.Name)
+		}
+	}
+	d.added[f.Name] = colType
+	d.changes = append(d.changes, SchemaChange{
+		Summary: summary,
+		SQL: fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s%s%s",
+			ddlIdent(d.qtable), ddlIdent(qcol), colType, nullable, defaultClause),
+		Down: fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", ddlIdent(d.qtable), ddlIdent(qcol)),
+	})
+	if f.Unique {
+		uqName, err := uniqueIndexName(d.ent, f.Name)
 		if err != nil {
-			return nil, fmt.Errorf("invalid column name %q: %w", f.Name, err)
+			return err
 		}
-		colType := columnSQLType(ent, f, all, dialect)
-		defaultClause := ColumnDefaultClause(f, dialect)
-		summary := fmt.Sprintf("%s: add column %s %s", ent.GetName(), f.Name, colType)
-		nullable := ""
-		if f.Required && f.AutoGenerate == schema.AutoNone {
-			if defaultClause != "" {
-				nullable = " NOT NULL"
-			} else {
-				summary += " (NOT NULL deferred: no default for existing rows)"
-				deferredRequired[f.Name] = true
-				if env != nil {
-					if env.deferredNotNull == nil {
-						env.deferredNotNull = map[string][]string{}
-					}
-					env.deferredNotNull[ent.GetTable()] = append(env.deferredNotNull[ent.GetTable()], f.Name)
-				}
-			}
-		}
-		ddl := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s%s%s",
-			ddlIdent(qtable), ddlIdent(qcol), colType, nullable, defaultClause)
-		added[f.Name] = colType
-		changes = append(changes, SchemaChange{
-			Summary: summary,
-			SQL:     ddl,
-			Down:    fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", ddlIdent(qtable), ddlIdent(qcol)),
+		d.changes = append(d.changes, SchemaChange{
+			Summary: fmt.Sprintf("%s: unique index %s", d.ent.GetName(), uqName),
+			SQL:     createIndexSQL(d.dialect, true, uqName, d.qtable, ddlIdent(qcol)),
+			Down:    dropIndexSQL(d.qtable, uqName),
 		})
-		if f.Unique {
-			uqName, err := uniqueIndexName(ent, f.Name)
-			if err != nil {
-				return nil, err
-			}
-			changes = append(changes, SchemaChange{
-				Summary: fmt.Sprintf("%s: unique index %s", ent.GetName(), uqName),
-				SQL:     createIndexSQL(dialect, true, uqName, qtable, ddlIdent(qcol)),
-				Down:    dropIndexSQL(qtable, uqName),
-			})
-		}
-		for _, idx := range entityIndices(ent) {
-			if len(idx.Columns) == 1 && strings.EqualFold(idx.Columns[0], f.Name) {
-				idxDDL := indexDDL(dialect, qtable, idx)
-				idxName := parseIndexName(idxDDL)
-				safeIdxName, err := query.SafeIdent(idxName)
-				if err != nil {
-					continue
-				}
-				changes = append(changes, SchemaChange{
-					Summary: fmt.Sprintf("%s: index %s", ent.GetName(), safeIdxName),
-					SQL:     idxDDL,
-					Down:    dropIndexSQL(qtable, safeIdxName),
-				})
-			}
-		}
 	}
+	d.indexAddedColumn(f.Name)
+	return nil
+}
 
-	var sqliteRetypes []retypeCol
-	defaultOwned := map[string]bool{}
-	var previousConstraints map[string]colConstraint
-	if env != nil {
-		previousConstraints, _ = recordedConstraints(lookupStringCase(env.tableDDL, ent.GetTable()))
+func (d *entityDiff) deferNotNull(col string) {
+	d.deferredRequired[col] = true
+	if d.env == nil {
+		return
 	}
-	for _, f := range ent.GetFields() {
+	if d.env.deferredNotNull == nil {
+		d.env.deferredNotNull = map[string][]string{}
+	}
+	d.env.deferredNotNull[d.ent.GetTable()] = append(d.env.deferredNotNull[d.ent.GetTable()], col)
+}
+
+func (d *entityDiff) indexAddedColumn(col string) {
+	for _, idx := range entityIndices(d.ent) {
+		if len(idx.Columns) != 1 || !strings.EqualFold(idx.Columns[0], col) {
+			continue
+		}
+		ddl := indexDDL(d.dialect, d.qtable, idx)
+		name, err := query.SafeIdent(parseIndexName(ddl))
+		if err != nil {
+			continue
+		}
+		d.changes = append(d.changes, SchemaChange{
+			Summary: fmt.Sprintf("%s: index %s", d.ent.GetName(), name),
+			SQL:     ddl,
+			Down:    dropIndexSQL(d.qtable, name),
+		})
+	}
+}
+
+func (d *entityDiff) retypeColumns() error {
+	var previous map[string]colConstraint
+	if d.env != nil {
+		previous, _ = recordedConstraints(lookupStringCase(d.env.tableDDL, d.ent.GetTable()))
+	}
+	for _, f := range d.ent.GetFields() {
 		if f.RawType != "" {
 			continue
 		}
-		nameLow := strings.ToLower(f.Name)
-		liveType, ok := liveLower[nameLow]
-		if !ok {
-			if old, renamed := renameOldByNew[nameLow]; renamed {
-				liveType, ok = liveLower[old]
-			}
+		if err := d.retypeColumn(f, previous); err != nil {
+			return err
 		}
-		if !ok {
-			continue
-		}
-		declaredType := columnSQLType(ent, f, all, dialect)
-		if typesEquivalent(declaredType, liveType, dialect) {
-			continue
-		}
-		qcol, err := query.SafeIdent(f.Name)
-		if err != nil {
-			return nil, fmt.Errorf("invalid column name %q: %w", f.Name, err)
-		}
-		if dialect == DialectSQLite {
-			sqliteRetypes = append(sqliteRetypes, retypeCol{name: f.Name, liveType: liveType, declaredType: declaredType})
-			continue
-		}
-		if isTextType(liveType) && isIntegerType(declaredType) {
-			defaultOwned[nameLow] = true
-		}
-		source := nameLow
-		if old, renamed := renameOldByNew[nameLow]; renamed {
-			source = old
-		}
-		changes = append(changes, SchemaChange{
-			Summary:     fmt.Sprintf("%s: change column %s type %s → %s (destructive: data conversion may be required)", ent.GetName(), f.Name, liveType, declaredType),
-			SQL:         alterColumnTypeSQL(qtable, qcol, liveType, declaredType, ColumnDefaultClause(f, dialect)),
-			Down:        alterColumnTypeSQL(qtable, qcol, declaredType, liveType, previousConstraints[source].dflt),
-			Destructive: true,
-			pgRetypes:   []string{ent.GetTable(), ent.GetName()},
-		})
 	}
+	return nil
+}
 
-	if lk != nil && len(renameNewByOld) > 0 {
-		k := liveKey{constraint: lk.constraint, cols: slices.Clone(lk.cols)}
-		for i, c := range k.cols {
-			if n, ok := renameNewByOld[strings.ToLower(c)]; ok {
-				k.cols[i] = n
-			}
-		}
-		lk = &k
+func (d *entityDiff) retypeColumn(f schema.Field, previous map[string]colConstraint) error {
+	low := strings.ToLower(f.Name)
+	source := low
+	if old, renamed := d.renameOldByNew[low]; renamed {
+		source = old
 	}
-	keyChanged := lk != nil && !sameKey(lk.cols, ent.KeyColumns())
-	var rebuildDrops []string
-	rebuildDropNotes := ""
-	if keyChanged && dialect == DialectPostgres {
-		var tables map[string]map[string]string
-		var extraKeep []string
-		if env != nil {
-			tables = env.tables
-			for _, child := range slices.Sorted(maps.Keys(env.fks)) {
-				for _, fk := range env.fks[child] {
-					if strings.EqualFold(fk.refTable, ent.GetTable()) {
-						extraKeep = append(extraKeep, fkKeepKey(child, fk.cols))
-					}
-				}
-			}
-		}
-		c, err := postgresKeyChange(ent, all, qtable, *lk, tables, extraKeep)
-		if err != nil {
-			return nil, err
-		}
-		changes = append(changes, c)
-		if env != nil {
-			if env.keyChanged != nil {
-				env.keyChanged[strings.ToLower(ent.GetTable())] = lk.cols
-			}
-			env.deferred = append(env.deferred, c.deferredFKs...)
-		}
+	liveType, ok := d.liveLower[low]
+	if !ok {
+		liveType, ok = d.liveLower[source]
 	}
+	if !ok {
+		return nil
+	}
+	declaredType := columnSQLType(d.ent, f, d.all, d.dialect)
+	if typesEquivalent(declaredType, liveType, d.dialect) {
+		return nil
+	}
+	qcol, err := query.SafeIdent(f.Name)
+	if err != nil {
+		return fmt.Errorf("invalid column name %q: %w", f.Name, err)
+	}
+	if d.dialect == DialectSQLite {
+		d.sqliteRetypes = append(d.sqliteRetypes, retypeCol{name: f.Name, liveType: liveType, declaredType: declaredType})
+		return nil
+	}
+	if isTextType(liveType) && isIntegerType(declaredType) {
+		d.defaultOwned[low] = true
+	}
+	d.changes = append(d.changes, SchemaChange{
+		Summary:     fmt.Sprintf("%s: change column %s type %s → %s (destructive: data conversion may be required)", d.ent.GetName(), f.Name, liveType, declaredType),
+		SQL:         alterColumnTypeSQL(d.qtable, qcol, liveType, declaredType, ColumnDefaultClause(f, d.dialect)),
+		Down:        alterColumnTypeSQL(d.qtable, qcol, declaredType, liveType, previous[source].dflt),
+		Destructive: true,
+		pgRetypes:   []string{d.ent.GetTable(), d.ent.GetName()},
+	})
+	return nil
+}
 
-	var sqliteHeld map[string]bool
-	if dialect == DialectSQLite {
-		sqliteHeld = sqliteHeldColumns(ent, env)
+func (d *entityDiff) changeKey() error {
+	if d.lk == nil {
+		return nil
 	}
-	liveNames := make([]string, 0, len(live))
-	for name := range live {
-		liveNames = append(liveNames, name)
+	d.lk.cols = renamedColumns(d.lk.cols, d.renameNewByOld)
+	d.keyChanged = !sameKey(d.lk.cols, d.ent.KeyColumns())
+	if !d.keyChanged || d.dialect != DialectPostgres {
+		return nil
 	}
-	sort.Strings(liveNames)
-	for _, name := range liveNames {
-		if _, ok := declared[strings.ToLower(name)]; ok {
-			continue
+	var tables map[string]map[string]string
+	if d.env != nil {
+		tables = d.env.tables
+	}
+	c, err := postgresKeyChange(d.ent, d.all, d.qtable, *d.lk, tables, d.liveReferrers())
+	if err != nil {
+		return err
+	}
+	d.changes = append(d.changes, c)
+	if d.env != nil {
+		if d.env.keyChanged != nil {
+			d.env.keyChanged[strings.ToLower(d.ent.GetTable())] = d.lk.cols
 		}
-		if isFrameworkManagedColumn(name, ent) {
-			continue
+		d.env.deferred = append(d.env.deferred, c.deferredFKs...)
+	}
+	return nil
+}
+
+func (d *entityDiff) liveReferrers() []string {
+	if d.env == nil {
+		return nil
+	}
+	var out []string
+	for _, child := range slices.Sorted(maps.Keys(d.env.fks)) {
+		for _, fk := range d.env.fks[child] {
+			if strings.EqualFold(fk.refTable, d.ent.GetTable()) {
+				out = append(out, fkKeepKey(child, fk.cols))
+			}
 		}
-		if renameSources[strings.ToLower(name)] {
+	}
+	return out
+}
+
+func (d *entityDiff) dropColumns() error {
+	var held map[string]bool
+	if d.dialect == DialectSQLite {
+		held = sqliteHeldColumns(d.ent, d.env)
+	}
+	for _, name := range slices.Sorted(maps.Keys(d.live)) {
+		if !d.drops(name) {
 			continue
 		}
 		qcol, err := query.SafeIdent(name)
 		if err != nil {
-			return nil, fmt.Errorf("invalid column name %q: %w", name, err)
+			return fmt.Errorf("invalid column name %q: %w", name, err)
 		}
-		if dialect == DialectSQLite && ((keyChanged && keyHas(lk.cols, name)) || sqliteHeld[strings.ToLower(name)]) {
-			rebuildDrops = append(rebuildDrops, name)
-			rebuildDropNotes += sqliteRebuildDropNote(qtable, qcol)
+		if d.dialect == DialectSQLite && ((d.keyChanged && keyHas(d.lk.cols, name)) || held[strings.ToLower(name)]) {
+			d.rebuildDrops = append(d.rebuildDrops, name)
+			d.rebuildDropNotes += sqliteRebuildDropNote(d.qtable, qcol)
 			continue
 		}
-		ddl := fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", ddlIdent(qtable), ddlIdent(qcol))
-		downType := live[name]
+		downType := d.live[name]
 		if downType == "" {
 			downType = "TEXT"
 		}
-		changes = append(changes, SchemaChange{
-			Summary:     fmt.Sprintf("%s: drop column %s", ent.GetName(), name),
-			SQL:         ddl,
-			Down:        fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", ddlIdent(qtable), ddlIdent(qcol), downType),
+		d.changes = append(d.changes, SchemaChange{
+			Summary:     fmt.Sprintf("%s: drop column %s", d.ent.GetName(), name),
+			SQL:         fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", ddlIdent(d.qtable), ddlIdent(qcol)),
+			Down:        fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", ddlIdent(d.qtable), ddlIdent(qcol), downType),
 			Destructive: true,
 		})
 	}
+	return nil
+}
 
-	fkDiffer := false
-	if env != nil && env.fks != nil {
-		fkChanges, differ, err := foreignKeyChanges(ent, all, dialect, qtable, env, renameNewByOld)
+func (d *entityDiff) drops(col string) bool {
+	low := strings.ToLower(col)
+	_, renamed := d.renameNewByOld[low]
+	return !renamed && !d.declared[low] && !isFrameworkManagedColumn(col, d.ent)
+}
+
+func (d *entityDiff) changeForeignKeys() error {
+	if d.env == nil || d.env.fks == nil {
+		return nil
+	}
+	changes, differ, err := foreignKeyChanges(d.ent, d.all, d.dialect, d.qtable, d.env, d.renameNewByOld)
+	if err != nil {
+		return err
+	}
+	d.changes = append(d.changes, changes...)
+	d.fkDiffer = differ && d.dialect == DialectSQLite
+	return nil
+}
+
+func (d *entityDiff) flipUniques() error {
+	if d.env == nil || d.env.uniques == nil {
+		return nil
+	}
+	prev, ok := lookupKeyCase(d.env.uniques, d.ent.GetTable())
+	if !ok {
+		return nil
+	}
+	adds, drops, cleared, err := uniqueFlipChanges(d.ent, d.dialect, d.qtable, d.liveLower, d.renameOldByNew, prev)
+	if err != nil {
+		return err
+	}
+	d.uniqueCleared = cleared
+	d.changes = slices.Concat(d.changes, drops, adds)
+	return nil
+}
+
+func (d *entityDiff) dropStaleUniques() error {
+	if d.env == nil {
+		return nil
+	}
+	stale, _ := lookupKeyCase(d.env.staleUniques, d.ent.GetTable())
+	for _, col := range stale {
+		if keyHas(d.uniqueCleared, col) {
+			continue
+		}
+		d.uniqueCleared = append(d.uniqueCleared, col)
+		if d.dialect == DialectSQLite {
+			continue
+		}
+		qcol, err := query.SafeIdent(col)
 		if err != nil {
-			return nil, err
+			return fmt.Errorf("invalid column name %q: %w", col, err)
 		}
-		changes = append(changes, fkChanges...)
-		fkDiffer = differ && dialect == DialectSQLite
-	}
-
-	var uniqueCleared []string
-	if env != nil && env.uniques != nil {
-		if prevUnique, ok := lookupKeyCase(env.uniques, ent.GetTable()); ok {
-			adds, drops, cleared, err := uniqueFlipChanges(ent, dialect, qtable, liveLower, renameOldByNew, prevUnique)
-			if err != nil {
-				return nil, err
-			}
-			uniqueCleared = cleared
-			changes = append(changes, drops...)
-			changes = append(changes, adds...)
-		}
-	}
-	if env != nil {
-		if stale, ok := lookupKeyCase(env.staleUniques, ent.GetTable()); ok {
-			for _, col := range stale {
-				if slices.ContainsFunc(uniqueCleared, func(c string) bool { return strings.EqualFold(c, col) }) {
-					continue
-				}
-				uniqueCleared = append(uniqueCleared, col)
-				if dialect == DialectSQLite {
-					continue
-				}
-				qcol, err := query.SafeIdent(col)
-				if err != nil {
-					return nil, fmt.Errorf("invalid column name %q: %w", col, err)
-				}
-				name, err := uniqueIndexName(ent, col)
-				if err != nil {
-					return nil, err
-				}
-				changes = append(changes, SchemaChange{
-					Summary: fmt.Sprintf("%s: drop unique on %s alone", ent.GetName(), col),
-					SQL:     dropSingleColumnUniquesSQL(qtable, col),
-					Down:    createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)),
-				})
-			}
-		}
-	}
-	uniqueRebuild := len(uniqueCleared) > 0 && dialect == DialectSQLite
-
-	var constraintChanged []string
-	if env != nil && env.tableDDL != nil {
-		if prevDDL := lookupStringCase(env.tableDDL, ent.GetTable()); prevDDL != "" {
-			alters, changed, err := constraintChanges(ent, dialect, qtable, prevDDL, renameOldByNew, defaultOwned)
-			if err != nil {
-				return nil, err
-			}
-			constraintChanged = changed
-			changes = append(changes, alters...)
-		}
-	}
-	constraintRebuild := len(constraintChanged) > 0 && dialect == DialectSQLite
-
-	if len(sqliteRetypes) > 0 || (keyChanged && dialect == DialectSQLite) || len(rebuildDrops) > 0 || fkDiffer || uniqueRebuild || constraintRebuild {
-		var parts []string
-		for _, r := range sqliteRetypes {
-			parts = append(parts, fmt.Sprintf("%s type %s → %s", r.name, r.liveType, r.declaredType))
-		}
-		summary := ""
-		if len(parts) > 0 {
-			summary = "change column " + strings.Join(parts, ", ")
-		}
-		if keyChanged {
-			summary = strings.TrimPrefix(summary+"; "+keyChangeSummary(lk.cols, ent.KeyColumns()), "; ")
-		}
-		for _, name := range rebuildDrops {
-			summary = strings.TrimPrefix(summary+"; drop column "+name, "; ")
-		}
-		if fkDiffer {
-			summary = strings.TrimPrefix(summary+"; change foreign keys to the declared relations", "; ")
-		}
-		if uniqueRebuild {
-			summary = strings.TrimPrefix(summary+"; drop unique on "+strings.Join(uniqueCleared, ", "), "; ")
-		}
-		if constraintRebuild {
-			summary = strings.TrimPrefix(summary+"; change NOT NULL or default on "+strings.Join(constraintChanged, ", "), "; ")
-		}
-		rebuildLive := maps.Clone(live)
-		maps.Copy(rebuildLive, added)
-		rebuildEntity := *ent
-		rebuildEntity.Config.Fields = slices.Clone(ent.Config.Fields)
-		for index := range rebuildEntity.Config.Fields {
-			field := &rebuildEntity.Config.Fields[index]
-			if deferredRequired[field.Name] {
-				field.Required = false
-			}
-		}
-		rebuild, err := sqliteRebuildChange(&rebuildEntity, all, dialect, rebuildLive, renameOldByNew, summary, false)
+		name, err := uniqueIndexName(d.ent, col)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		rebuild.SQL = rebuildDropNotes + rebuild.SQL
-		changes = append(changes, rebuild)
+		d.changes = append(d.changes, SchemaChange{
+			Summary: fmt.Sprintf("%s: drop unique on %s alone", d.ent.GetName(), col),
+			SQL:     dropSingleColumnUniquesSQL(d.qtable, col),
+			Down:    createIndexSQL(d.dialect, true, name, d.qtable, ddlIdent(qcol)),
+		})
 	}
+	return nil
+}
 
-	return changes, nil
+func (d *entityDiff) changeConstraints() error {
+	if d.env == nil {
+		return nil
+	}
+	prevDDL := lookupStringCase(d.env.tableDDL, d.ent.GetTable())
+	if prevDDL == "" {
+		return nil
+	}
+	alters, changed, err := constraintChanges(d.ent, d.dialect, d.qtable, prevDDL, d.renameOldByNew, d.defaultOwned)
+	if err != nil {
+		return err
+	}
+	d.constraintChanged = changed
+	d.changes = append(d.changes, alters...)
+	return nil
+}
+
+// rebuildReasons says what only a SQLite table rebuild can change, nil when
+// nothing needs one.
+func (d *entityDiff) rebuildReasons() []string {
+	if d.dialect != DialectSQLite {
+		return nil
+	}
+	var retypes, reasons []string
+	for _, r := range d.sqliteRetypes {
+		retypes = append(retypes, fmt.Sprintf("%s type %s → %s", r.name, r.liveType, r.declaredType))
+	}
+	if len(retypes) > 0 {
+		reasons = append(reasons, "change column "+strings.Join(retypes, ", "))
+	}
+	if d.keyChanged {
+		reasons = append(reasons, keyChangeSummary(d.lk.cols, d.ent.KeyColumns()))
+	}
+	for _, name := range d.rebuildDrops {
+		reasons = append(reasons, "drop column "+name)
+	}
+	if d.fkDiffer {
+		reasons = append(reasons, "change foreign keys to the declared relations")
+	}
+	if len(d.uniqueCleared) > 0 {
+		reasons = append(reasons, "drop unique on "+strings.Join(d.uniqueCleared, ", "))
+	}
+	if len(d.constraintChanged) > 0 {
+		reasons = append(reasons, "change NOT NULL or default on "+strings.Join(d.constraintChanged, ", "))
+	}
+	return reasons
+}
+
+func (d *entityDiff) rebuildSQLite() error {
+	reasons := d.rebuildReasons()
+	if len(reasons) == 0 {
+		return nil
+	}
+	live := maps.Clone(d.live)
+	maps.Copy(live, d.added)
+	ent := *d.ent
+	ent.Config.Fields = slices.Clone(d.ent.Config.Fields)
+	for i := range ent.Config.Fields {
+		if field := &ent.Config.Fields[i]; d.deferredRequired[field.Name] {
+			field.Required = false
+		}
+	}
+	rebuild, err := sqliteRebuildChange(&ent, d.all, d.dialect, live, d.renameOldByNew, strings.Join(reasons, "; "), false)
+	if err != nil {
+		return err
+	}
+	rebuild.SQL = d.rebuildDropNotes + rebuild.SQL
+	d.changes = append(d.changes, rebuild)
+	return nil
 }
 
 func isFrameworkManagedColumn(name string, ent *entity.Entity) bool {
