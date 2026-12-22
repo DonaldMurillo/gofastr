@@ -96,3 +96,31 @@ func TestChoiceMessageSitsUnderItsLabel(t *testing.T) {
 		t.Errorf("the errored row is %.1fpx tall, under the 44px touch target", got["target"])
 	}
 }
+
+// The form-errors module puts a group's refusal after its last option.
+// The room a standalone errored choice makes above itself would push
+// that one option out of line with the rest.
+func TestGroupErrorKeepsItsLastOptionInLine(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	body := string(ui.CheckboxGroup(ui.CheckboxGroupConfig{Name: "ev", Legend: "Events", Options: []ui.CheckboxGroupOption{
+		{Value: "a", Label: "Alpha"}, {Value: "b", Label: "Beta"},
+	}}))
+	srv := themeTestPageWithHead(t, kitHead(t, true), body)
+	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(400, 400))
+	var pads []string
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
+		const rows = [...document.querySelectorAll('.fui-choice-group .fui-choice')];
+		const p = document.createElement('p');
+		p.setAttribute('data-hui-field-error', 'live');
+		p.textContent = 'Pick one.';
+		rows.at(-1).after(p);
+		return rows.map((r) => getComputedStyle(r).paddingTop);
+	})()`, &pads)); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if len(pads) != 2 || pads[0] != pads[1] {
+		t.Errorf("padding above the options = %v, want two equal values", pads)
+	}
+}

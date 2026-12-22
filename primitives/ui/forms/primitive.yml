@@ -235,9 +235,10 @@ invariants:
       - test: framework/ui.TestSweepFormsChoiceErrorReplacesHelp
       - test: framework/ui.TestSweepFormsChoiceErrorCarriesTheFormErrorsHook
   - id: choice-message-sits-under-its-label
-    rule: The Help or Error of a standalone Checkbox, Radio or Switch starts where the label's text starts, not under the box or track, an error sits as close to its label as a hint does, and the errored row keeps its touch target.
+    rule: The Help or Error of a standalone Checkbox, Radio or Switch starts where the label's text starts, not under the box or track, an error sits as close to its label as a hint does, and the errored row keeps its touch target. A group's error after its last option leaves that option in line with the rest.
     enforced_by:
       - test: framework/ui.TestChoiceMessageSitsUnderItsLabel
+      - test: framework/ui.TestGroupErrorKeepsItsLastOptionInLine
   - id: switch-help-is-described
     rule: A Switch with Help and no Error renders the hint after the run with id ID+"-hint" and describes the input by it.
     enforced_by:

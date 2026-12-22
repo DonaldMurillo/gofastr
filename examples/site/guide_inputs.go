@@ -137,7 +137,7 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "chord-reference",
 				Title:       "Chord reference with ShortcutList",
-				Description: "Pair ui.ShortcutList with ShortcutItem rows for a cheat sheet. The rows only describe chords and bind none of them, so pressing one here does nothing. ShortcutList sets AlwaysShow: true so keycaps stay visible on phones and tablets.",
+				Description: "Pair ui.ShortcutList with ShortcutItem rows for a cheat sheet. The rows only describe chords and bind none of them; a chord works only where a control on the page binds it. ShortcutList sets AlwaysShow: true so keycaps stay visible on phones and tablets.",
 				Demo:        exampleShortcutHintChords,
 				Source:      []string{"exampleShortcutHintChords"},
 			},
@@ -225,7 +225,7 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Help, required, server-error and disabled states",
-				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled field in one form. The browser checks the slug and the domain against their patterns, and the server checks both again on submit.",
+				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled field in one form. The browser checks the slug and the domain against their patterns, and the runtime's POST has the server check both again.",
 				Demo:        exampleTextFieldStates,
 				Source:      []string{"exampleTextFieldStates"},
 			},

@@ -269,7 +269,7 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestCredentialedFetchRefusesRedirects
   - id: choice-rpc-keeps-its-selection
-    rule: A click on a radio or checkbox carrying data-cui-rpc is dispatched without cancelling the click, on the page and in a mounted widget alike, since a cancelled click makes the browser put the previous choice back.
+    rule: A click on a radio or checkbox carrying data-cui-rpc is dispatched without cancelling the click, on the page and in a mounted widget alike, since a cancelled click makes the browser put the previous choice back; a radio that another one replaced before the rpc module arrived is not sent.
     enforced_by:
       - test: core-ui/runtime.TestChoiceRPCKeepsItsSelection
   - id: safe-rpc-omits-csrf-header

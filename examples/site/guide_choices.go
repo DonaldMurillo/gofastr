@@ -803,8 +803,12 @@ func exampleSignalToggleSlice(ctx context.Context) render.HTML {
 func exampleSelectPlaceholder(ctx context.Context) render.HTML {
 	role := guideQuery(ctx).Get("guide-role")
 	readout := "Not submitted yet"
+	// Before a submit a reset empties the select. After one the page itself
+	// was rendered with the role, so starting over is a fresh page.
+	startOver := ui.Button(ui.ButtonConfig{Label: "Start over", Type: "reset", Variant: ui.ButtonGhost})
 	if role != "" {
 		readout = role
+		startOver = ui.LinkButton(ui.LinkButtonConfig{Label: "Start over", Href: "/components/select", Variant: ui.ButtonGhost})
 	}
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
 		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
@@ -828,12 +832,12 @@ func exampleSelectPlaceholder(ctx context.Context) render.HTML {
 						{Value: "admin", Text: "Administrator"},
 					},
 				}),
+				startOver,
 			),
 			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-select-payload": ""}},
 				render.Text("Applied role: "),
 				html.Strong(html.TextConfig{}, render.Text(readout)),
 			),
-			ui.Link(ui.LinkConfig{Href: "/components/select", Text: "Start over", Variant: ui.LinkAction}),
 		),
 	)
 }
