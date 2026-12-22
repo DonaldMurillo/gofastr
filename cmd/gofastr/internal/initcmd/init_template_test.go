@@ -21,14 +21,14 @@ import (
 func TestInitTemplateFileSets(t *testing.T) {
 	fullstack := []string{"main.go", "layout.go", "screens.go", "screens_auth.go", "entities/entities.go",
 		"migrations/.gitkeep", "static/.gitkeep", ".env", settings.FileName, ".gitignore",
-		"AGENTS.md", "CLAUDE.md", ".claude/skills/gofastr-host/SKILL.md", "go.mod", ".git"}
+		"AGENTS.md", "CLAUDE.md", ".claude/skills/gofastr-host/SKILL.md", ".mcp.json", "go.mod", ".git"}
 	ui := []string{"main.go", "layout.go", "screens.go", "static/.gitkeep", ".env", settings.FileName, ".gitignore",
-		"AGENTS.md", "CLAUDE.md", ".claude/skills/gofastr-host/SKILL.md", "go.mod", ".git"}
+		"AGENTS.md", "CLAUDE.md", ".claude/skills/gofastr-host/SKILL.md", ".mcp.json", "go.mod", ".git"}
 	minimal := []string{"main.go", "screens.go", "static/.gitkeep", ".env", settings.FileName, ".gitignore",
-		"AGENTS.md", "CLAUDE.md", ".claude/skills/gofastr-host/SKILL.md", "go.mod", ".git"}
+		"AGENTS.md", "CLAUDE.md", ".claude/skills/gofastr-host/SKILL.md", ".mcp.json", "go.mod", ".git"}
 	barebones := []string{"main.go", ".env", ".gitignore", "AGENTS.md", "CLAUDE.md", "go.mod", ".git"}
 	all := []string{"main.go", "layout.go", "screens.go", "screens_auth.go", "entities", "migrations", "static",
-		".env", settings.FileName, ".gitignore", "AGENTS.md", "CLAUDE.md", ".claude", "go.mod", ".git"}
+		".env", settings.FileName, ".gitignore", "AGENTS.md", "CLAUDE.md", ".claude", ".mcp.json", "go.mod", ".git"}
 
 	for _, tc := range []templateFileSetCase{
 		{name: "default", want: fullstack,

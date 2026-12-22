@@ -6,7 +6,7 @@
 // returns a promise when what was written is not stored yet.
 function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} = {}) {
   const E = {EBADF: 8, EEXIST: 20, EINVAL: 28, EIO: 29, EISDIR: 31, ENOENT: 44, ENOSYS: 52, ENOTDIR: 54, ENOTEMPTY: 55, EACCES: 2, EROFS: 69, ENOSPC: 51};
-  const ROW = 100, DONE = 101, TRANSIENT = -1;
+  const ROW = 100, DONE = 101, TRANSIENT = -1, DQS_DML = 1013, DQS_DDL = 1014;
   const HEADER = 21, FLAG_DONE = 1, FLAG_PENDING = 2, FLAG_CHANGED = 4;
   const NULL = 0, INT = 1, FLOAT = 2, TEXT = 3, BLOB = 4;
 
@@ -284,6 +284,8 @@ function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} =
         }
       }
       sq.sqlite3_extended_result_codes(db, extended);
+      // "text" that names no column is a string, as in the native driver.
+      for (const setting of [DQS_DML, DQS_DDL]) sq.sqlite3__wasm_db_config_ip(db, setting, 1, 0);
       return db;
     },
     // close returns the promise of the commit it causes: the last connection

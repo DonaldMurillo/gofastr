@@ -100,6 +100,17 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 	duplGateReadsEveryFile(g, key)
 }
 
+//gofastr:test-reads /scripts/dupl.sh
+func TestDuplGateReadsUntrackedFiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs dupl through go run")
+	}
+	g := newGateRepo(t, "dupl.sh")
+	g.write("a/a.go", duplSource("A"))
+	g.mustPass("the first --rebaseline", "--rebaseline")
+	gateReadsUntrackedFiles(g, duplSource("New"))
+}
+
 func duplBaseline(g *gateRepo) string { return g.read("scripts/dupl-baseline.txt") }
 
 // duplAccept rebaselines and gives every UNREVIEWED line the reason.

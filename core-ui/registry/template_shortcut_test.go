@@ -33,8 +33,12 @@ func TestTemplateShortcutMissesNoTemplate(t *testing.T) {
 			t.Errorf("%q opens a template and the shortcut skipped it", html)
 		}
 	}
-	if mayHoldTemplate(templatePages[3]) || mayHoldTemplate(templatePages[6]) {
-		t.Error("a page that opens no template still walks every tag")
+	for _, i := range []int{3, 6} {
+		page := templatePages[i]
+		scan := testing.AllocsPerRun(20, func() { scanNames(page, nil) })
+		if split := testing.AllocsPerRun(20, func() { ScanSplit(page) }); split > scan {
+			t.Errorf("%q opens no template and was still split: %v allocations, %v to scan it", page, split, scan)
+		}
 	}
 }
 

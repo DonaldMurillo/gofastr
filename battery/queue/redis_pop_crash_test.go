@@ -49,6 +49,7 @@ func (c *crashAt) client(scripts bool) RedisClient {
 func TestNoScriptsHidesEval(t *testing.T) {
 	for _, c := range []RedisClient{
 		&crashAt{}, &failingWrites{}, lostPromoteRedis{}, mainPushFailRedis{}, mainPushDiesRedis{},
+		&replayHookRedis{},
 	} {
 		if _, ok := c.(ScriptRunner); ok {
 			t.Errorf("%T runs scripts", c)

@@ -808,6 +808,11 @@ rendered before a change the stream already brought. One that follows an
 address the page did not follow yet waits instead for the new stream's
 first frame, which re-reads every region, so it is read once, not twice.
 
+A region, field or feed that arrives inside another region's swap is not
+read again, unless a bump or a clear that reaches it came after that
+swap's sync went out. Then it is, because the swap's content may be older
+than the change.
+
 A write that fails sets `data-state="error"` on the field and its trigger
 and shows the failure as an error toast, which screen readers announce:
 the answer's `error` text, else "Could not save that change." On a page

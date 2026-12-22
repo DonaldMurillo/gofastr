@@ -232,6 +232,21 @@ invariants:
       - test: battery/auth.TestAuthManager_UseDuplicatePanics
       - test: battery/auth.TestPluginMiddlewareFirstRegisteredOutermostAndStopReversed
       - test: battery/auth.TestMemoryStoresReachedByErasure
+  - id: dev-session-keeps-the-second-factor
+    rule: A dev tool's session is minted by MintSession for an existing user, and for a user with a second factor it is deleted and refused.
+    enforced_by:
+      - test: battery/auth.TestDevSessionDoesNotSkipASecondFactor
+      - test: battery/auth.TestDevSessionSignsInByEmailOrID
+  - id: dev-account-with-no-roles
+    rule: DevCreateUser gives an account the default roles when its roles are nil and stores none when they are an empty list.
+    enforced_by:
+      - test: battery/auth.TestDevSessionSignsInByEmailOrID
+      - test: battery/auth.TestDevAccountWithNoRoles
+      - test: framework.TestDevPeopleTools
+  - id: own-dev-people-kept
+    rule: Attaching the manager hands its accounts to the dev tools only when the app has set none.
+    enforced_by:
+      - test: battery/auth.TestAttachLeavesTheAppsOwnDevPeople
 decisions:
   - id: logout-clear-site-data-skips-cookies
     date: 2026-11-17

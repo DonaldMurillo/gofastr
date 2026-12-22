@@ -76,17 +76,17 @@
   // with a write pending, the element is painted over. A different
   // unordered version cannot say which is newer, so the element is
   // painted over and the next sync asks the server. A record new to the
-  // page since a stream was admitted is read once, unless a region swap
-  // just rendered it (just).
-  function adopt(el, just) {
+  // page since a stream was admitted is read once; one a region swap
+  // brought, only when fresh(el) says a bump passed it.
+  function adopt(el, fresh) {
     const [e, col] = split(el.getAttribute(F) || ''), id = el.getAttribute(ID);
     if (!e || !col || !id) return;
     sig(el);
     const known = recs.has(key(e, id)), r = rec(e, id), s = slot(r, col), v = el.getAttribute(V) || '';
-    if (!known && !just && L.rd()) { dRecs.add(key(e, id)); L.want(); }
-    const fresh = s.c == null || ord(v) && newer(v, s.v), old = !fresh && v != s.v;
-    if (fresh) { s.c = el.innerHTML; s.v = v; raise(r, v, known); }
-    if (old || s.err || pending(r, col).length || fresh && nodes(r, col).length > 1) paint(r, col);
+    if ((fresh ? !fresh(el) : !known) && L.rd()) { dRecs.add(key(e, id)); L.want(); }
+    const first = s.c == null || ord(v) && newer(v, s.v), old = !first && v != s.v;
+    if (first) { s.c = el.innerHTML; s.v = v; raise(r, v, known); }
+    if (old || s.err || pending(r, col).length || first && nodes(r, col).length > 1) paint(r, col);
     if (old && !ord(v)) { dRecs.add(key(e, id)); L.want(); }
   }
 

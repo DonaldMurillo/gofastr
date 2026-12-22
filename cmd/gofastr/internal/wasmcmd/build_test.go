@@ -108,14 +108,21 @@ func TestABuildWritesThroughNoLink(t *testing.T) {
 		t.Skip("symlinks")
 	}
 	c := compiled(t, "browser", "one")
-	outside := filepath.Join(t.TempDir(), "outside")
-	if err := errors.Join(os.WriteFile(outside, []byte("mine"), 0o600), os.MkdirAll(c.Output, 0o700),
-		os.Symlink(outside, filepath.Join(c.Output, "sw.js.new")), os.Symlink(outside, filepath.Join(c.Output, "index.html.new"))); err != nil {
+	mustWrite(t, c)
+	worker, outside := filepath.Join(c.Output, "sw.js"), filepath.Join(t.TempDir(), "outside")
+	if err := errors.Join(os.Rename(worker, outside), os.Symlink(outside, worker)); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.app.Wasm = []byte("two")
 	mustWrite(t, c)
-	if got, err := os.ReadFile(outside); err != nil || string(got) != "mine" {
-		t.Errorf("the file a link names holds %q, %v", got, err)
+	after, err := os.ReadFile(outside)
+	written, readErr := os.ReadFile(worker)
+	if err != nil || readErr != nil || string(after) != string(before) || string(written) == string(before) {
+		t.Errorf("the build wrote the file its link names: %v (%v, %v)", string(after) != string(before), err, readErr)
 	}
 }
 

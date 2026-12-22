@@ -48,7 +48,6 @@ type packageGraph struct {
 	root   string
 }
 
-// loadPackages keeps going past a package that does not compile.
 func loadPackages(ctx context.Context, pkg string) (*packageGraph, error) {
 	cmd := exec.CommandContext(ctx, "go", "list", "-e", "-deps", "-export", "-trimpath",
 		"-json=ImportPath,Dir,Standard,GoFiles,IgnoredGoFiles,TestGoFiles,XTestGoFiles,Imports,ImportMap,Incomplete,Error,Module", pkg)
@@ -149,7 +148,7 @@ func (p *goPackage) isFramework() bool {
 
 // chains ends at GoFastr's own packages: what they import is not the app's doing.
 func (g *packageGraph) chains() map[string][]string {
-	return g.walk(func(p *goPackage) bool { return !p.isFramework() })
+	return g.walk(func(p *goPackage) bool { return !p.isFramework() || p.ImportPath == g.root })
 }
 
 func (g *packageGraph) walk(expand func(*goPackage) bool) map[string][]string {

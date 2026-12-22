@@ -35,7 +35,6 @@ type Options struct {
 
 type Compiled struct {
 	Options
-	// Findings are the packages that compiled and cannot do all their work.
 	Findings []Finding
 	app      wasmhost.App
 }
@@ -185,7 +184,6 @@ func (c *Compiled) Write() (kept []string, err error) {
 	return kept, removeStale(c.Output, files)
 }
 
-// exists is also true of a path that cannot be looked at.
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return !errors.Is(err, fs.ErrNotExist)
