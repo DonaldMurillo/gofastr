@@ -162,6 +162,17 @@ func cognitUnparsableAndInit(g *gateRepo) {
 }
 
 //gofastr:test-reads /scripts/gocognit.sh
+func TestCognitGateReadsUntrackedFiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds gocognit through go install")
+	}
+	g := newGateRepo(t, "gocognit.sh")
+	g.write("a/a.go", cognitSource("A", cognitBody))
+	g.mustPass("the first --rebaseline", "--rebaseline")
+	gateReadsUntrackedFiles(g, cognitSource("New", cognitBody))
+}
+
+//gofastr:test-reads /scripts/gocognit.sh
 func TestCognitGateRefusesMissingTrackedFile(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds gocognit through go install")
@@ -175,11 +186,8 @@ func TestCognitGateRefusesMissingTrackedFile(t *testing.T) {
 	if err := os.Remove(filepath.Join(g.dir, "b", "b.go")); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(g.bash, "scripts/"+g.script)
-	cmd.Dir = g.dir
-	cmd.Env = g.env
-	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "b.go") {
+	out, err := g.runUnstaged()
+	if err == nil || !strings.Contains(out, "b.go") {
 		t.Fatalf("expected the gate to report missing tracked b.go, got %v:\n%s", err, out)
 	}
 }

@@ -172,6 +172,12 @@ few lines, and link the PR or the docs page for the rest.
 - An auto-growing `ui.TextArea` no longer widens the page when its container
   is narrower than 20 characters, and inline code in `ui.Markdown` wraps
   instead of widening a narrow column.
+- **Concurrent Redis replays queue a failed job once.** Over a client
+  without `queue.ScriptRunner`, two `ReplayJob` calls for one job could both
+  queue it and both report true. Now only the caller whose `LRem` removed the
+  job queues it. If the process dies in between, `Reclaim` puts the job back
+  on the dead-letter list. Your adapter's `LRem` must return the number of
+  entries it removed. See [Queues](framework/docs/content/queue.md#optional-scriptrunner).
 - **The docs match the code.** The guides, the README and the site were
   checked claim by claim, and 66 guides changed. Quickstarts that did
   not run now do (the AppSpec tutorial's owned files, `battery/service`,
