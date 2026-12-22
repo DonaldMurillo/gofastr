@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -179,6 +180,7 @@ type MagicLinkPlugin struct {
 	sendLimit   *RateLimiter
 	verifyLimit *RateLimiter
 	basePath    string
+	delivery    *mailQueue // used with AuthConfig.InviteOnly
 
 	lifecycleMu  sync.Mutex
 	started      bool
@@ -215,6 +217,7 @@ func NewMagicLinkPlugin(config MagicLinkConfig) *MagicLinkPlugin {
 		tokenStore:  store,
 		sendLimit:   newScopedRateLimiter(*config.RateLimit, "magiclink_send"),
 		verifyLimit: newScopedRateLimiter(*config.VerifyRateLimit, "magiclink_verify"),
+		delivery:    newMailQueue("magic-link"),
 	}
 	return p
 }
@@ -346,8 +349,12 @@ func (p *MagicLinkPlugin) reapExpiredTokensContext(ctx context.Context) {
 	}
 }
 
-// OnStop stops the reaper.
+// OnStop stops the reaper and the mail queue; ctx bounds the wait.
 func (p *MagicLinkPlugin) OnStop(ctx context.Context) error {
+	return errors.Join(p.stopReaper(ctx), p.delivery.stop(ctx))
+}
+
+func (p *MagicLinkPlugin) stopReaper(ctx context.Context) error {
 	p.lifecycleMu.Lock()
 	if !p.stopped {
 		p.stopped = true
@@ -413,7 +420,7 @@ func (p *MagicLinkPlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToCreateToken)
 		return
 	}
-	linkURL := fmt.Sprintf("%s%s/magic-link/verify?token=%s", p.config.BaseURL, p.mgr.Config().BasePath, token)
+	linkURL := p.linkURL(token, "")
 	if !p.deliver(w, r, body.Email, token, linkURL) {
 		return
 	}
@@ -440,6 +447,11 @@ func (p *MagicLinkPlugin) deliver(w http.ResponseWriter, r *http.Request, email,
 		linkBody := linkURL
 		if p.config.BodyTemplate != nil {
 			linkBody = p.config.BodyTemplate(r.Context(), linkURL)
+		}
+		if p.mgr.Config().InviteOnly {
+			return p.mgr.mailInvited(w, r, p.delivery, email, func(ctx context.Context) error {
+				return p.config.EmailSender.SendMagicLink(ctx, email, linkBody)
+			})
 		}
 		if err := p.config.EmailSender.SendMagicLink(r.Context(), email, linkBody); err != nil {
 			writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToSendEmail)
@@ -513,7 +525,7 @@ func (p *MagicLinkPlugin) confirmHandler(w http.ResponseWriter, r *http.Request)
 	writeConfirmPage(w, r, p.mgr.config.Pages, ConfirmPageData{
 		Email:     email,
 		Token:     token,
-		Action:    p.basePath + "/magic-link/verify",
+		Action:    handler.WithQuery(p.basePath+"/magic-link/verify", keepNext(r)),
 		CSRFField: csrfField,
 		Words:     confirmWords(r.Context(), email),
 	})
@@ -564,11 +576,20 @@ func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	p.mgr.emitSecurity(r.Context(), consumed)
 
-	target := p.config.OnSuccessURL
+	target := handler.SafeRelativePathOr(r.URL.Query().Get("next"), p.config.OnSuccessURL)
 	if pending {
 		target = p.config.TwoFactorURL
 	}
 	http.Redirect(w, r, safeRedirectURL(target), http.StatusFound)
+}
+
+func keepNext(r *http.Request) func(url.Values) {
+	next := handler.SafeRelativePathOr(r.URL.Query().Get("next"), "")
+	return func(q url.Values) {
+		if next != "" {
+			q.Set("next", next)
+		}
+	}
 }
 
 func safeRedirectURL(u string) string {

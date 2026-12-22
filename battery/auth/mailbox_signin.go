@@ -35,6 +35,9 @@ func (m *AuthManager) signInMailboxOwner(ctx context.Context, r *http.Request, e
 		return refuse(false, reasonUserLookupFailed)
 	}
 	created, claimed := false, false
+	if findErr != nil && m.Config().InviteOnly {
+		return refuse(true, reasonInvalidToken)
+	}
 	if findErr != nil {
 		var err error
 		if creator, ok := userStore.(OAuthUserCreator); ok {
