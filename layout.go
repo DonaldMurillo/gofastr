@@ -7,6 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
@@ -17,7 +18,12 @@ func appLayout(ctx context.Context, layout *app.LayoutTree) render.HTML {
 		links = append(links, ui.Link(ui.LinkConfig{Href: "/login", Text: "Sign in"}))
 	} else {
 		for _, sec := range crudSections {
-			links = append(links, ui.Link(ui.LinkConfig{Href: "/" + sec.entity, Text: sec.plural}))
+			if access.Can(ctx, access.Permission(sec.entity+":read")) {
+				links = append(links, ui.Link(ui.LinkConfig{Href: "/" + sec.entity, Text: sec.plural}))
+			}
+		}
+		if access.Can(ctx, "team:manage") {
+			links = append(links, ui.Link(ui.LinkConfig{Href: "/team", Text: "Team"}))
 		}
 		links = append(links, ui.SignOut(ui.SignOutConfig{}))
 	}

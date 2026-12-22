@@ -16,7 +16,7 @@ const freePort = () => new Promise((res) => {
   const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); });
 });
 
-let binary;
+let binary = process.env.FIELDOPS_BIN;
 function build() {
   if (!binary) {
     binary = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fieldops-')), 'app');
@@ -86,6 +86,18 @@ async function company(base, email, name) {
   return c;
 }
 
+// member has an admin invite email into their company with a role.
+async function member(admin, email, role, name) {
+  const inv = await admin.post('/team/invite', new URLSearchParams({ role, name }));
+  const code = (inv.text.match(/join\?code=([A-Z0-9]+)/) || [])[1];
+  if (!code) throw new Error(`invite ${inv.status} ${inv.text.slice(0, 300)}`);
+  const c = await signUp(admin.base, email);
+  const r = await c.post('/join', new URLSearchParams({ code }));
+  if (r.status !== 303 || r.location !== '/jobs') throw new Error(`join ${r.status} ${r.location} ${r.text}`);
+  c.code = code;
+  return c;
+}
+
 async function make(c, entity, body) {
   const r = await c.post('/api/' + entity, body);
   if (r.status !== 201) throw new Error(`create ${entity}: ${r.status} ${r.text}`);
@@ -145,4 +157,4 @@ async function finish() {
   process.exit(failures ? 1 : 0);
 }
 
-module.exports = { boot, build, Client, signUp, company, make, mcp, tool, toolText, toolFailed, listen, newPage, pick, check, finish, PASSWORD };
+module.exports = { boot, build, Client, signUp, company, member, make, mcp, tool, toolText, toolFailed, listen, newPage, pick, check, finish, PASSWORD };

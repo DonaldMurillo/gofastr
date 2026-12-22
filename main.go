@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
@@ -91,6 +92,13 @@ func buildApp() (*framework.App, string, error) {
 	))
 	members := &memberStore{app: fwApp, db: db}
 	fwApp.Use(tenant.ResolveMiddleware(members.companyID))
+	policy, err := newRolePolicy()
+	if err != nil {
+		return nil, "", err
+	}
+	fwApp.Use(access.Middleware(policy, members.roles))
+	fwApp.Use(forbiddenWrites)
+	scopeTechnicians(fwApp)
 
 	site := app.NewApp("fieldops").WithTheme(uitheme.Default())
 	site.SetDefaultLayout(app.NewLayout("app", app.LayoutSpec{}, appLayout))
@@ -99,9 +107,11 @@ func buildApp() (*framework.App, string, error) {
 	site.Register("/register", &RegisterScreen{}, nil)
 
 	registerWelcome(fwApp, site, members)
+	host := uihost.New(site, uihost.WithStaticDir("static"))
+	registerTeam(fwApp, site, host, members)
 	registerCRUDScreens(fwApp, site, fwApp.EntityUI(entityui.Extensions{}))
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
-	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static")))
+	fwApp.Mount(host)
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
