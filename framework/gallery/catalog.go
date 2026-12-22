@@ -152,6 +152,18 @@ var Catalog = []Entry{
 	{"pollingindicator", "PollingIndicator", "Feedback", "Animated live-data heartbeat.", func() render.HTML {
 		return ui.PollingIndicator(ui.PollingIndicatorConfig{Label: "Live"})
 	}},
+	{"consentbanner", "ConsentBanner", "Feedback", "Cookie banner: reject, accept, or choose per category.", func() render.HTML {
+		return ui.ConsentBanner(ui.ConsentBannerConfig{
+			Title:      "This site uses cookies",
+			Body:       "Some cookies are needed for the site to work. The others stay off unless you allow them.",
+			PolicyHref: "/cookies",
+			Action:     demoFormAction("consentbanner"),
+			Categories: []ui.ConsentCategory{
+				{Name: "necessary", Label: "Strictly necessary", Locked: true},
+				{Name: "analytics", Label: "Analytics", Help: "Counts visits."},
+			},
+		})
+	}},
 	{"networkretrybanner", "NetworkRetryBanner", "Feedback", "Surface that appears when an island RPC fails.", func() render.HTML {
 		return ui.NetworkRetryBanner(ui.NetworkRetryBannerConfig{HealthEndpoint: "/__gofastr/health"})
 	}},

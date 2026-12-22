@@ -1032,7 +1032,6 @@
 53 core-ui/app/layout_tree.go NewLayout
 16 core-ui/app/layout_tree_test.go TestFillErrorContainedToOutlet
 45 core-ui/app/llmmd.go AppLLMMDCtx
-27 core-ui/app/llmmd.go ScreenLLMMDForPath
 27 core-ui/app/notfound_outlet_test.go TestNotFoundOutletOutcome
 16 core-ui/app/outlet.go NewOutlet
 16 core-ui/app/policy_test.go TestRenderAlt_FactoryConcurrentAcrossScreens
@@ -2609,7 +2608,6 @@
 16 framework/uihost/manifestjs.go (*UIHost).manifestFor
 34 framework/uihost/notfound_effective_title_test.go TestNotFoundEffectiveTitles
 18 framework/uihost/notfound_route_meta_test.go TestNotFoundOutcomeCarriesNoRouteMeta
-21 framework/uihost/page.go (*UIHost).screenOwnHead
 51 framework/uihost/partial_lang_test.go TestPartialScreenLanguageMatchesPage
 19 framework/uihost/partial_redirect_test.go TestPartialRedirect_RejectsUnsafeURLs
 20 framework/uihost/policy_redirect_location_test.go TestPolicyRedirectEscapesLocationOnTheWire
@@ -2623,8 +2621,6 @@
 16 framework/uihost/screen_panic_500_test.go TestErrorBoundaryScreenKeepsFallback
 20 framework/uihost/seo.go (*UIHost).RobotsTXT
 49 framework/uihost/seo.go (*UIHost).sitemapEntries
-31 framework/uihost/seo_screen.go resolveScreenSEOFor
-19 framework/uihost/seo_screen.go scanDescriptions
 19 framework/uihost/server_action_identity_security_test.go TestActionHandlerObservesCaller
 28 framework/uihost/static_cache_test.go TestStaticFSNonSeekingFile
 16 framework/uihost/static_cache_test.go TestStaticFSPreconditionParity
@@ -3167,7 +3163,6 @@
 57 internal/telemetry/stats_test.go TestStatsMatchCountingByHand
 17 internal/telemetry/stats_test.go refCount
 26 internal/telemetry/statsbench_test.go BenchmarkStatsSevenDays
-16 internal/telemetry/store.go (*Store).days
 30 internal/telemetry/store.go (*Store).scanPlain
 37 internal/telemetry/store.go (*Store).scanSealed
 23 internal/telemetry/telemetrygen/gen.go (*gen).day
