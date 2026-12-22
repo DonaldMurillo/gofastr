@@ -347,15 +347,13 @@ func TestLayoutOwnedPollEvictsActiveRoute(t *testing.T) {
 	}
 }
 
-func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
+func registerPollListMux(t *testing.T, mux *http.ServeMux, routesJSON, extraLinks string) {
+	t.Helper()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var listHits, pollHits atomic.Int32
-	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/items/1","intercept":{"from":"/list","as":"drawer"}},{"path":"/other"}]</script>`
-
-	mux := http.NewServeMux()
 	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
 		_, _ = w.Write([]byte(js))
@@ -368,16 +366,21 @@ func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
 	})
 	mux.HandleFunc("/list", func(w http.ResponseWriter, r *http.Request) {
 		n := listHits.Add(1)
-		body := fmt.Sprintf(`<h1 id="v">list-%d</h1><div data-cui-poll="5s" data-cui-poll-src="/poll"><span id="pv">init</span></div><a id="open-drawer" href="/items/1">open</a><a id="to-other" href="/other">other</a>`, n)
+		body := fmt.Sprintf(`<h1 id="v">list-%d</h1><div data-cui-poll="5s" data-cui-poll-src="/poll"><span id="pv">init</span></div>%s`, n, extraLinks)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if r.Header.Get("X-Gofastr-Navigate") == "1" {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("X-Gofastr-Partial", "true")
 			_, _ = w.Write([]byte(body))
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>list</title>%s</head><body><main role="main" tabindex="-1">%s</main><script src="/__gofastr/runtime.js"></script></body></html>`, routesJSON, body)
 	})
+}
+
+func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
+	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/items/1","intercept":{"from":"/list","as":"drawer"}},{"path":"/other"}]</script>`
+	mux := http.NewServeMux()
+	registerPollListMux(t, mux, routesJSON, `<a id="open-drawer" href="/items/1">open</a><a id="to-other" href="/other">other</a>`)
 	mux.HandleFunc("/items/1", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("X-Gofastr-Partial", "true")
@@ -458,5 +461,63 @@ func TestHeatmapForeignObjectAnchorNavigatesClientSide(t *testing.T) {
 	}
 	if stayed != 42 {
 		t.Fatalf("heatmap foreignObject anchor triggered full page reload (window.__stay=%d, want 42)", stayed)
+	}
+}
+
+func TestPollSwapEvictsNavBaseDuringInFlightNavigation(t *testing.T) {
+	slowStarted := make(chan struct{}, 1)
+	releaseSlow := make(chan struct{})
+	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/slow"}]</script>`
+
+	mux := http.NewServeMux()
+	registerPollListMux(t, mux, routesJSON, `<a id="to-slow" href="/slow">slow</a>`)
+	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case slowStarted <- struct{}{}:
+		default:
+		}
+		<-releaseSlow
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Gofastr-Partial", "true")
+		_, _ = w.Write([]byte(`<h1 id="v">slow</h1><a id="back-list" href="/list">list</a>`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(func() {
+		select {
+		case <-releaseSlow:
+		default:
+			close(releaseSlow)
+		}
+		srv.Close()
+	})
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/list"),
+		waitText("#v", "list-1"),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-poll]')?.__fuiPollWired && typeof window.__gofastr?.navigate === 'function'`, chromedp.WithPollingTimeout(12*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+		// Start navigation to /slow so currentPath moves to /slow while _navBase holds /list.
+		chromedp.Click(chromedp.ID("to-slow")),
+	); err != nil {
+		t.Fatalf("start nav to /slow: %v", err)
+	}
+	select {
+	case <-slowStarted:
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for /slow request: %v", ctx.Err())
+	}
+	// Wait for /list's poll to tick while /slow is still in flight; _navBase must evict /list.
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`document.querySelector('#pv')?.textContent === 'tick-1'`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+	); err != nil {
+		t.Fatalf("poll tick during in-flight nav: %v", err)
+	}
+	close(releaseSlow)
+	if err := chromedp.Do(ctx,
+		waitText("#v", "slow"),
+		chromedp.Click(chromedp.ID("back-list")),
+		waitText("#v", "list-2"),
+	); err != nil {
+		t.Fatalf("poll swap eviction via _navBase during in-flight nav: %v", err)
 	}
 }

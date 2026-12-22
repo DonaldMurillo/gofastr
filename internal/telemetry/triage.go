@@ -64,11 +64,15 @@ const maxTriageBackups = 3
 
 // OpenTriageRecover loads triage.json, quarantining corrupt files as backups.
 func OpenTriageRecover(dir string) (*TriageStore, string, error) {
+	return openTriageRecoverWith(dir, loadTriageFile)
+}
+
+func openTriageRecoverWith(dir string, load func(*os.Root) (map[string]IssueTriage, error)) (*TriageStore, string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, "", err
 	}
-	items, loadErr := loadTriageFile(root)
+	items, loadErr := load(root)
 	if loadErr == nil {
 		return &TriageStore{root: root, items: items}, "", nil
 	}
