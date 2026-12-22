@@ -77,7 +77,7 @@ run(async (browser) => {
   check('without a token there are no tools and no data', (await anon.tools()).length === 0 && !(await anon.call('jobs_list')).includes(tag));
   const bearer = { headers: { Authorization: `Bearer ${await token(admin, 'Admin agent', 'update')}` }, redirect: 'manual' };
   for (const path of ['/team', '/admin/audit']) check(`even an admin's token cannot open ${path}`, (await fetch(BASE + path, bearer)).status !== 200);
-  const mint = await fetch(BASE + '/agents', { method: 'POST', redirect: 'manual', headers: { ...bearer.headers, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'name=more&access=update' });
+  const mint = await fetch(BASE + '/actions/tokens', { method: 'POST', redirect: 'manual', headers: { ...bearer.headers, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'name=more&access=update' });
   check('a token cannot mint another token', !(await mint.text()).includes('gfsk_'), String(mint.status));
 
   await tess.goto(BASE + '/agents');

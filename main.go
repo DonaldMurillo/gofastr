@@ -36,6 +36,15 @@ func databaseURL() (string, error) {
 }
 
 func buildApp() (*framework.App, string, error) {
+	co, addr, err := build()
+	if err != nil {
+		return nil, "", err
+	}
+	return co.app, addr, nil
+}
+
+// build wires the app and returns the company it hangs off, for tests.
+func build() (*company, string, error) {
 	// Load the same .env files as NewApp before reading DATABASE_URL.
 	if err := dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...); err != nil {
 		return nil, "", err
@@ -59,17 +68,24 @@ func buildApp() (*framework.App, string, error) {
 	}
 
 	store := storage.NewLocalStorage(getEnv("UPLOAD_DIR", "uploads"))
-	fwApp := framework.NewApp(
+	options := []framework.AppOption{
 		framework.WithConfig(framework.AppConfig{Name: "fieldops"}),
 		framework.WithDB(db),
 		framework.WithAPIPrefix("/api"),
-		// Review Exposure.MCP on each entity before opening /mcp to untrusted callers.
-		framework.WithOutbox(outbox.WithRetention(7*24*time.Hour)),
+		framework.WithOutbox(outbox.WithRetention(7 * 24 * time.Hour)),
 		framework.WithFileStorage(store),
 		framework.WithMCP(),
-		framework.WithMCPTools(mcptools.Register),
 		framework.WithMCPGate(framework.MCPRequireUser()),
-	)
+	}
+	if dev.Enabled() {
+		options = append(options, framework.WithMCPTools(mcptools.Register))
+	}
+	// gofastr deploy --domain configures Let's Encrypt by itself. These two
+	// settings are for a certificate you manage.
+	if cert, key := os.Getenv("TLS_CERT_FILE"), os.Getenv("TLS_KEY_FILE"); cert != "" && key != "" {
+		options = append(options, framework.WithTLS(framework.TLSConfig{CertFile: cert, KeyFile: key}))
+	}
+	fwApp := framework.NewApp(options...)
 
 	entities.RegisterAll(fwApp)
 	fwApp.WithAuditLog(framework.AuditConfig{Entities: managed, Actor: auditActor})
@@ -126,7 +142,6 @@ func buildApp() (*framework.App, string, error) {
 	site.Register("/register", &RegisterScreen{}, nil)
 
 	site.RegisterScreen(app.NewScreen("/onboarding", &OnboardingScreen{}).WithPolicy(auth.SessionPolicy()), nil)
-	fwApp.Router().Group("/onboarding", auth.RequireSession()).Post("", http.HandlerFunc(co.handleOnboarding))
 	fwApp.Router().Get(filesURL+"{key...}", serveFiles(fwApp, store))
 	deleteFilesWithJob(fwApp)
 	site.RegisterScreen(app.NewScreen("/board", &BoardScreen{lane: newBoard(fwApp)}).
@@ -135,7 +150,6 @@ func buildApp() (*framework.App, string, error) {
 		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy).WithPolicy(needs("jobs:read")), nil)
 	site.RegisterScreen(app.NewScreen("/team", &TeamScreen{co: co}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy).WithPolicy(needs(permTeam)), nil)
-	fwApp.Router().Group("/team", framework.RequirePermission(permTeam)).Post("", http.HandlerFunc(co.handleAddMember))
 	eui := fwApp.EntityUI(entityExtensions(fwApp))
 	registerEntityScreens(site, eui)
 	// The back office: audit log and record history for the company's admins.
@@ -151,9 +165,13 @@ func buildApp() (*framework.App, string, error) {
 	agents := &agentAccess{tokens: tokens, host: host}
 	site.RegisterScreen(app.NewScreen("/agents", &AgentsScreen{access: agents}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy), nil)
-	agentRoutes := fwApp.Router().Group("/agents", auth.RequireSession())
-	agentRoutes.Post("", http.HandlerFunc(agents.handleCreate))
-	agentRoutes.Post("/revoke", http.HandlerFunc(agents.handleRevoke))
+	// Form posts live apart from the screens: a guard on /team would also
+	// answer for the page at /team, before its redirect to sign-in.
+	signedIn := fwApp.Router().Group("/actions", auth.RequireSession())
+	signedIn.Post("/company", http.HandlerFunc(co.handleOnboarding))
+	signedIn.Post("/tokens", http.HandlerFunc(agents.handleCreate))
+	signedIn.Post("/tokens/revoke", http.HandlerFunc(agents.handleRevoke))
+	fwApp.Router().Group("/actions/team", framework.RequirePermission(permTeam)).Post("/add", http.HandlerFunc(co.handleAddMember))
 	fwApp.Mount(host)
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
@@ -161,9 +179,9 @@ func buildApp() (*framework.App, string, error) {
 		return nil, "", err
 	}
 	fwApp.OnReady(func(boundAddr string) {
-		fmt.Printf("  %s Server running at http://%s\n", "✓", boundAddr)
+		fmt.Printf("  %s Server running at %s\n", "✓", boundAddr)
 	})
-	return fwApp, addr, nil
+	return co, addr, nil
 }
 
 func getEnv(key, fallback string) string {

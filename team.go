@@ -56,7 +56,7 @@ func addMemberForm(ctx context.Context) render.HTML {
 		return ui.FormField(ui.FormFieldConfig{Label: label, For: id, Required: true, Input: input})
 	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapMD}, alert,
-		ui.Form(ui.FormConfig{Ctx: ctx, Action: "/team", SubmitLabel: "Add person"},
+		ui.Form(ui.FormConfig{Ctx: ctx, Action: "/actions/team/add", SubmitLabel: "Add person"},
 			ui.TextField(ui.TextFieldConfig{Ctx: ctx, Name: "name", Label: "Name", Required: true, MaxLength: 200}),
 			field("Email", "member-email", func(c headless.FieldControl) render.HTML {
 				return ui.Control(ui.ControlConfig{Field: c, Type: "email", Name: "email", NoSpellCheck: true})
