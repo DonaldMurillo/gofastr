@@ -219,6 +219,8 @@ few lines, and link the PR or the docs page for the rest.
   runtime cancelled the click before sending the request, and the browser
   then put the old choice back. `ui.SegmentedControl` with `RPCPath` sent
   the right value once and then looked stuck on its first option (#1170).
+  A choice the server refuses now stays on screen too:
+  [what to do about it](framework/docs/content/optimistic-ui.md#choices-the-server-can-refuse).
 - `ui.CopyButton` keeps its width while it shows "Copied", so it no longer
   jumps to another line and back in a narrow row (#1170).
 - The help and error text of a lone `ui.Checkbox`, `ui.Radio` or

@@ -22,6 +22,12 @@ const choiceRPCForm = `<form id="%[1]s-form">
 <input type="checkbox" id="%[1]s-tax" name="tax" value="yes" data-cui-rpc="/act" data-cui-rpc-method="POST">
 </form>`
 
+// choiceRPCRegion is a control inside the region its answer redraws.
+const choiceRPCRegion = `<form data-cui-signal="%[1]s" data-cui-signal-mode="html">` + choiceRPCRadios + `</form>`
+
+const choiceRPCRadios = `<input type="radio" id="%[1]s-low" name="level" value="low" checked data-cui-rpc="/%[1]s" data-cui-rpc-method="POST" data-cui-rpc-signal="%[1]s">
+<input type="radio" id="%[1]s-high" name="level" value="high" data-cui-rpc="/%[1]s" data-cui-rpc-method="POST" data-cui-rpc-signal="%[1]s">`
+
 // choiceRPC is a page and a widget holding the same form, and the
 // "plan/tax" body of every POST either one sent.
 type choiceRPC struct {
@@ -89,7 +95,8 @@ func (c *choiceRPC) keeps(scope string) {
 	}
 }
 
-func openChoiceRPC(t *testing.T) *choiceRPC {
+// openChoiceRPC opens the page with the modules named in missing absent.
+func openChoiceRPC(t *testing.T, missing ...string) *choiceRPC {
 	t.Helper()
 	js, err := RuntimeJS()
 	if err != nil {
@@ -105,19 +112,37 @@ func openChoiceRPC(t *testing.T) *choiceRPC {
 	}
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
+	for _, name := range missing {
+		mux.HandleFunc("/__gofastr/runtime/"+name+".js", http.NotFound)
+	}
 	mux.HandleFunc("/__gofastr/runtime.js", serve("application/javascript", "%s", js))
 	mux.HandleFunc("/__gofastr/widgets", serve("application/json",
 		`[{"hidden":true,"cfg":{"name":"dlg","chromePath":"/chrome/dlg","backdrop":true,"closeOnEscape":true}}]`))
 	mux.HandleFunc("/chrome/dlg", serve("text/html",
 		`<div class="cui-widget" data-cui-widget="dlg" role="dialog" aria-label="dlg">`+choiceRPCForm+`</div>`, "dlg"))
 	mux.HandleFunc("/act", c.act)
-	mux.HandleFunc("/", serve("text/html", `<!doctype html><html><head><title>choice rpc</title></head><body><main>`+choiceRPCForm+`</main>
+	mux.HandleFunc("/redrawn", serve("text/html", choiceRPCRadios, "redrawn"))
+	mux.HandleFunc("/refused", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":"not on this plan"}`, http.StatusUnprocessableEntity)
+	})
+	mux.HandleFunc("/", serve("text/html", `<!doctype html><html><head><title>choice rpc</title></head><body><main>`+choiceRPCForm+fmt.Sprintf(choiceRPCRegion, "redrawn")+fmt.Sprintf(choiceRPCRegion, "refused")+`</main>
 <span id="ready">ready</span><script src="/__gofastr/runtime.js"></script></body></html>`, "page"))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	c.ctx = chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	c.do(chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	return c
+}
+
+func (c *choiceRPC) poll(js string) {
+	c.t.Helper()
+	c.do(chromedp.Poll[chromedp.Void](js, chromedp.WithPollingTimeout(10*time.Second)))
+}
+
+func (c *choiceRPC) openDialog() {
+	c.t.Helper()
+	c.eval(`window.__gofastr.openWidget('dlg')`)
+	c.poll(`!!document.querySelector('[data-cui-widget="dlg"]')?.__fuiW`)
 }
 
 // A radio or checkbox that carries data-cui-rpc is both the trigger and
@@ -135,12 +160,43 @@ func TestChoiceRPCKeepsItsSelection(t *testing.T) {
 	c.wantSent("cold clicks on two radios and a checkbox, then the checkbox", "monthly/yes", "monthly/yes", "monthly/<nil>")
 
 	c.keeps("page")
-	c.eval(`window.__gofastr.openWidget('dlg')`)
-	c.do(chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="dlg"]')?.__fuiW`, chromedp.WithPollingTimeout(10*time.Second)))
+	c.openDialog()
 	c.keeps("dlg")
 
 	// A tab opened before a deploy can pair an older boot, which has no
 	// _rpcClick, with this widgets module. Its clicks behave the same.
 	c.eval(`delete window.__gofastr._rpcClick; document.getElementById('dlg-form').reset()`)
 	c.keeps("dlg")
+}
+
+// The runtime does not put a refused choice back: the message shows and
+// the choice stays. A server that answers 200 with the control as it
+// saved it does put it back.
+func TestChoiceRPCRefusal(t *testing.T) {
+	c := openChoiceRPC(t)
+	c.do(chromedp.Click(chromedp.ID("refused-high")))
+	c.poll(`document.body.innerText.includes('not on this plan')`)
+	var kept bool
+	c.do(chromedptest.EvalInto(`document.getElementById('refused-high').checked`, &kept))
+	if !kept {
+		t.Error("a refused radio went back to the old choice; docs/optimistic-ui.md says it stays")
+	}
+
+	c.eval(`window.before = document.getElementById('redrawn-low')`)
+	c.do(chromedp.Click(chromedp.ID("redrawn-high")))
+	c.poll(`!window.before.isConnected && document.getElementById('redrawn-low').checked`)
+}
+
+// A module that cannot load is reported, for a widget's form and for its
+// clicks in a tab whose older boot has no _rpcClick.
+func TestWidgetReportsMissingRPCModule(t *testing.T) {
+	c := openChoiceRPC(t, "rpc")
+	c.openDialog()
+	c.eval(`window.warned = 0; console.warn = (m) => { window.warned += /RPC module unavailable/.test(m); };
+		const f = document.getElementById('dlg-form'); f.setAttribute('data-cui-rpc', '/act'); f.requestSubmit()`)
+	c.poll(`window.warned === 1`)
+
+	c.eval(`delete window.__gofastr._rpcClick; window.__gofastr._rpcUnavailable = () => { window.warned++; };
+		document.getElementById('dlg-year').click()`)
+	c.poll(`window.warned === 2`)
 }
