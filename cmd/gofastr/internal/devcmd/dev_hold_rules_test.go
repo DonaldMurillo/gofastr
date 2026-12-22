@@ -45,6 +45,9 @@ func TestDevHoldServesItsReloadScript(t *testing.T) {
 	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript") || res.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("%s: status %d, %q, %q", holdScriptURL, res.StatusCode, res.Header.Get("Content-Type"), res.Header.Get("Cache-Control"))
 	}
+	if res.Header.Get("X-Gofastr-Dev") == "" {
+		t.Error("the page cannot tell the hold's answer from an app's")
+	}
 	if !strings.Contains(string(b), "if (e.data !== id) location.reload()") {
 		t.Errorf("the hold's reload client does not reload on a build ID other than its own:\n%s", b)
 	}

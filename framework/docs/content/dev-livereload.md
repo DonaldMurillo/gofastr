@@ -16,7 +16,7 @@ When you run `gofastr dev`, GoFastr watches your source files, rebuilds and rest
 ## How livereload works
 
 - `framework.NewApp()` registers `GET /__livereload` (SSE stream sending a build ID on connect) and `GET /__livereload.js` (CSP-safe external script injected automatically into `uihost` and full HTML responses).
-- Open tabs change only when a reconnect reports a **new** build ID; a dropped connection alone changes nothing. A tab asks again every 150 ms for the first three seconds, then less and less often, up to every two seconds. After an error answer it waits two seconds, and after 20 in a row it stops.
+- Open tabs change only when a reconnect reports a **new** build ID; a dropped connection alone changes nothing. A tab asks again every 150 ms for the first three seconds, then less and less often, up to every two seconds. After an error answer it waits two seconds, and after 20 in a row it stops. If the server refuses the very first request for the stream, the tab does not ask again.
 - Every response carries the build ID in a `Server-Timing: gofastr-build` header, so a tab knows which build rendered it. A handler that replaces that header with `Header().Set` hides the build ID, and its page reloads on every build. Use `Header().Add`.
 - **Hold page while building/failing:** during builds or compile/a11y failures, `gofastr dev` holds the port and answers `503` with compiler/lint output (localhost only; the output and the hold's `/__livereload` stream answer only the bind's own loopback host names). A tab that was open before the failure keeps its page and shows the output in a panel at the bottom, above any open dialog. **Tab** reaches the panel, **Escape** or **Hide** closes it, and it goes away when your fix compiles. A page without the GoFastr runtime, or any page with `GOFASTR_DEV_SWAP=0`, reloads into the hold page instead. A tab opened during the failure shows the hold page and reloads once the app is back.
 - **Loopback-only by default:** if you bind a non-loopback address (`0.0.0.0:8080`), livereload and dev MCP turn off unless you opt in with `GOFASTR_DEV_LIVERELOAD_EXPOSE=1` or `GOFASTR_DEV_MCP_EXPOSE=1` (exposing dev MCP grants unauthenticated remote access). `dev.LiveReloadKept(loopback)` is that rule for livereload, and the `gofastr dev` hold page applies it too.
@@ -28,6 +28,8 @@ When you run `gofastr dev`, GoFastr watches your source files, rebuilds and rest
 On a new build the tab asks for its own address again, compares that HTML with what the last build rendered, and changes only what differs. Typed text, focus, scroll position, signals and open dialogs stay. An edit inside an open modal or panel shows up in it. Changed stylesheets load before the old ones are dropped, and if you save again while they load, the tab keeps the old ones until the next build is up.
 
 When an edit replaces a form field, for example because you wrapped its form in a `<div>`, what you typed moves to the field that took its place: the same tag, type, `name` and `id`, in a row with the same text. If the new build has no such field, or the number of fields that match differs, the console names the field whose text it dropped.
+
+What you typed stays only while its form sends it to the same place. When the edit changes an address in the form (`action`, `formaction`, `data-cui-rpc`), its method, a `data-param-*` value or a hidden field, the tab resets the form and the console names the fields. A hidden field with a new value on every render, such as a CSRF token, does not count. Without this, a reply typed for record 7 could be sent to record 8.
 
 ```bash
 gofastr dev                      # swap, with a full reload as the fallback
@@ -43,10 +45,12 @@ The browser console says which one happened, and why:
 
 A tab does a full reload when:
 
-- a script changed: the runtime, one of its modules, or a file you serve from `WithExtraScripts`
-- an image, a font or a file behind a CSS `@import` changed at the same address
+- a script changed: the runtime, one of its modules, or a file you serve from `WithExtraScripts`, or an attribute on its tag such as `type="module"`
+- an image, a font or a file behind a CSS `@import` changed at the same address, or the tab first read it from the new build
+- a security header of the page changed (`Content-Security-Policy`, `Permissions-Policy`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`), or a `<meta http-equiv>`
 - a screen, server action or runtime module was added, renamed or removed
 - the page has changed the text or attribute your edit touches since it loaded, or the row or the list around it
+- your edit replaces or removes an element, and the page has changed or added something inside it, or a dialog or popover inside it is open
 - CSS changed for a component the page only got through a client navigation, or a `<style>` block changed
 - the page links another stylesheet than before
 - an inline event handler (`onclick`) or a shadow root changed
@@ -66,7 +70,7 @@ A region that a server action filled after the page loaded is not part of the pa
 
 Only HTML and CSS are swapped. Your Go process restarts on every build, so anything it held in memory is gone. Keep state in the database or in signals ([reactivity](reactivity.md)).
 
-To have something to compare with, the tab requests each page a second time, right after it loads and after each client navigation. In dev, a screen's `Load` therefore runs twice per visit. Nothing is requested twice with `GOFASTR_DEV_SWAP=0` or in production.
+To have something to compare with, the tab requests each page a second time, right after it loads and after each client navigation. In dev, a screen's `Load` therefore runs twice per visit. After a rebuild it requests the new page once, or twice when the page has hidden form fields. Nothing is requested twice with `GOFASTR_DEV_SWAP=0` or in production.
 
 ## Layout inspector (`Alt+Shift+L` / `Option+Shift+L`)
 

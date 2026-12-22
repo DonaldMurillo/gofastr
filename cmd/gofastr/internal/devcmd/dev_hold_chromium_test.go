@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
 
@@ -22,25 +23,33 @@ func TestDevHoldGivesWayToAnAppWithoutLiveReload(t *testing.T) {
 	h := newTestHold(t)
 	h.show("build-failed", "boom.go:3:1")
 	ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))
-	chromedptest.MustDo(t, ctx, chromedp.Navigate("http://"+h.addr+"/"), chromedp.WaitReady(chromedp.CSS("pre")),
-		chromedp.Poll[chromedp.Void](`performance.getEntriesByType('resource').length > 0`))
+	chromedptest.MustDo(t, ctx,
+		chromedptest.Send(page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `
+			window.EventSource = class extends window.EventSource {
+				constructor(...args) { super(...args); this.addEventListener('open', () => { window.__open = true; }); }
+			};`}),
+		chromedp.Navigate("http://"+h.addr+"/"), chromedp.WaitReady(chromedp.CSS("pre")), chromedp.Poll[chromedp.Void](`window.__open`))
 	h.release()
 	ln, err := net.Listen("tcp", h.addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var up atomic.Bool
-	var refused atomic.Int32
+	var refused, pages atomic.Int32
 	app := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			if refused.Add(1) > 2 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			} else { // the hold of the next build
+				w.Header().Set("X-Gofastr-Dev", "script")
+			}
+			return
+		}
 		if r.URL.Path != "/" {
-			refused.Add(1)
 			http.NotFound(w, r)
 			return
 		}
-		if !up.Load() {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
+		pages.Add(1)
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = fmt.Fprint(w, `<!doctype html><title>App</title><p id="app">app</p>`)
 	}))
@@ -49,8 +58,10 @@ func TestDevHoldGivesWayToAnAppWithoutLiveReload(t *testing.T) {
 	app.Start()
 	t.Cleanup(func() { app.CloseClientConnections(); app.Close() })
 	// Until the app answers, the report stays.
-	for refused.Load() < 2 {
-		time.Sleep(20 * time.Millisecond)
+	for deadline := time.Now().Add(15 * time.Second); refused.Load() < 6; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the hold page asked the new server %d times in 15 seconds, want 6", refused.Load())
+		}
 	}
 	var kept bool
 	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`!!document.querySelector('pre')`, &kept))
@@ -59,4 +70,8 @@ func TestDevHoldGivesWayToAnAppWithoutLiveReload(t *testing.T) {
 	}
 	up.Store(true)
 	chromedptest.MustDo(t, ctx, chromedp.WaitReady(chromedp.CSS("#app")))
+	// A page can spend a one-time token, so only the reload asks for it.
+	if n := pages.Load(); n != 1 {
+		t.Errorf("the app served its page %d times, want once", n)
+	}
 }
