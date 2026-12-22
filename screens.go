@@ -27,6 +27,13 @@ func (h *HomeScreen) RenderCtx(ctx context.Context) render.HTML {
 			),
 		})
 	}
+	if _, ok := memberFrom(ctx); !ok {
+		return ui.PageHeader(ui.PageHeaderConfig{
+			Title:    "Welcome",
+			Subtitle: "Name your company to get started.",
+			Actions:  ui.LinkButton(ui.LinkButtonConfig{Label: "Set up your company", Href: "/onboarding"}),
+		})
+	}
 	return ui.PageHeader(ui.PageHeaderConfig{
 		Title:    "FieldOps",
 		Subtitle: "Pick up where you left off.",
