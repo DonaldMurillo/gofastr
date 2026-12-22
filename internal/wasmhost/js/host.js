@@ -10,13 +10,16 @@ async function gofastrBoot({host, app, sqliteModule, store, env, address, overri
   const fs = gofastrDisk(store, {onFail: (err) => stop(err)});
   const partial = {1: "", 2: ""};
   const decoder = new TextDecoder();
+  // Go's three slog handlers start a line with its level in these ways. Any
+  // other line on stderr, such as a panic, is an error.
+  const level = /^(?:\{(?:"time":"[^"]*",)?"level":"|(?:time=\S+ )?level=|\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d(?:\.\d+)? )(DEBUG|INFO|WARN)\b/;
   const print = (fd, bytes) => {
     const lines = (partial[fd] + decoder.decode(bytes)).split("\n");
     partial[fd] = lines.pop();
     for (const line of lines) {
       recent.push(line);
       if (recent.length > 60) recent.shift();
-      (fd === 2 ? console.error : console.log)(line);
+      console[fd === 2 ? level.exec(line)?.[1].toLowerCase() || "error" : "log"](line);
     }
   };
   const {write, writeSync} = fs;

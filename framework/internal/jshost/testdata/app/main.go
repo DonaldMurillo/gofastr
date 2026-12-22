@@ -2,10 +2,12 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -118,6 +120,19 @@ func main() {
 		}()
 	})
 	mux.HandleFunc("/later", func(http.ResponseWriter, *http.Request) { time.AfterFunc(time.Hour, func() {}) })
+	mux.HandleFunc("/log", func(http.ResponseWriter, *http.Request) {
+		all := &slog.HandlerOptions{Level: slog.LevelDebug}
+		slog.SetLogLoggerLevel(slog.LevelDebug)
+		for name, logger := range map[string]*slog.Logger{
+			"json": slog.New(slog.NewJSONHandler(os.Stderr, all)), "text": slog.New(slog.NewTextHandler(os.Stderr, all)), "default": slog.Default(),
+		} {
+			for _, level := range []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelInfo + 2, slog.LevelWarn, slog.LevelError} {
+				logger.Log(context.Background(), level, "said by "+name, "about", "level=ERROR")
+			}
+		}
+		fmt.Fprintln(os.Stderr, "no level=INFO at the start")
+		fmt.Println("level=ERROR on stdout")
+	})
 	mux.HandleFunc("/exit", func(http.ResponseWriter, *http.Request) {
 		fmt.Fprintln(os.Stderr, "the last words")
 		os.Exit(3)

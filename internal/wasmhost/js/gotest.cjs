@@ -43,7 +43,8 @@ const passed = /^(GOCACHE|GOFLAGS|GOMODCACHE|GOPATH|GOROOT|GORACE|HOME|PATH|TMPD
 const go = new Go();
 go.argv = node.argv.slice(2);
 go.env = Object.fromEntries(Object.entries(node.env).filter(([name]) => passed.test(name)));
-go.env.TMPDIR ??= require("os").tmpdir();
+// SQLite follows no symbolic link here, and macOS keeps its files behind one.
+go.env.TMPDIR = nodeFS.realpathSync(go.env.TMPDIR ?? require("os").tmpdir());
 if (fs !== nodeFS) {
   fs.mkdirSync("/stored"); // Nothing under /tmp reaches the store.
   go.env.TMPDIR = "/stored";

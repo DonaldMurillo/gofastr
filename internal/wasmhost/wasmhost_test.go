@@ -81,8 +81,12 @@ func TestCloudflareFiles(t *testing.T) {
 	}
 	var config struct {
 		Name, Main string
-		Rules      []struct{ Globs []string }
-		Durable    struct {
+		Rules      []struct {
+			Type        string
+			Globs       []string
+			Fallthrough *bool
+		}
+		Durable struct {
 			Bindings []struct {
 				Name  string
 				Class string `json:"class_name"`
@@ -101,6 +105,10 @@ func TestCloudflareFiles(t *testing.T) {
 		!strings.Contains(worker, "export class "+bindings[0].Class+" extends DurableObject") ||
 		!strings.Contains(worker, "env."+bindings[0].Name+".get(") {
 		t.Errorf("wrangler.jsonc does not match the Worker: %+v", config)
+	}
+	// wrangler warns on every deploy about a rule that leaves fallthrough out.
+	if len(config.Rules) != 1 || config.Rules[0].Type != "CompiledWasm" || config.Rules[0].Fallthrough == nil {
+		t.Errorf("wrangler.jsonc has the module rules %+v, want one for .wasm that sets fallthrough", config.Rules)
 	}
 	for _, m := range regexp.MustCompile(`from "\./([^"]+)"`).FindAllStringSubmatch(worker, -1) {
 		if files[m[1]] == nil {

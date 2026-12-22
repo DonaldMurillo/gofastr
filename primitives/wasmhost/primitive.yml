@@ -71,6 +71,10 @@ invariants:
     enforced_by:
       - test: internal/wasmhost.TestTheServerAnswersWhatTheAppPassesOn
       - test: internal/wasmhost.TestWorkerRunsTheApp
+  - id: log-lines-keep-their-level
+    rule: A line a slog text, JSON or default handler writes to stderr reaches the console method of its level, and any other stderr line reaches console.error.
+    enforced_by:
+      - test: internal/wasmhost.TestWorkerRunsTheApp
   - id: files-named-by-content
     rule: The two WebAssembly files of a browser build are named by a hash of what they hold, so a cached one is never the wrong version, and building one app twice writes the same bytes.
     enforced_by:

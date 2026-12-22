@@ -46,6 +46,19 @@ test("an app that exits answers 500 and starts again", async () => {
   assert.equal(await text("/load", env), "before <nil>");
 });
 
+test("a log line keeps its level on the console", async (t) => {
+  const env = namespace(GoFastrApp), seen = [];
+  await text("/env?name=X", env);
+  for (const method of ["debug", "log", "info", "warn", "error"]) t.mock.method(console, method, (line) => seen.push(`${method} ${line}`));
+  await text("/log", env);
+  t.mock.restoreAll();
+  for (const name of ["json", "text", "default"]) {
+    const levels = seen.filter((line) => line.includes("said by " + name)).map((line) => line.split(" ")[0]);
+    assert.deepEqual(levels, ["debug", "info", "info", "warn", "error"], name);
+  }
+  assert.deepEqual(seen.filter((line) => !line.includes("said by")), ["error no level=INFO at the start", "log level=ERROR on stdout"]);
+});
+
 test("a start that fails is tried again by the next request", async () => {
   const kept = storage(), {exec} = kept.sql;
   let failures = 1;
