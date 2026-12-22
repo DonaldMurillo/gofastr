@@ -216,7 +216,7 @@ decisions:
   - id: build-id-reload
     date: 2026-11-17
     status: accepted
-    decision: The client reloads only when the ready event's build ID changes.
+    decision: "The client acts only when the ready event's build ID changes: it swaps the new build in, or reloads."
     rejected:
       - option: Reload on every reconnect.
         why: A network blip or proxy timeout would reload the page and lose its state.
