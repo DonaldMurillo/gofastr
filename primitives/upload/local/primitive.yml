@@ -45,6 +45,10 @@ invariants:
       - test: core/upload.TestSaveFollowsAReplacedBase
       - test: core/upload.TestReadsAndDeletesFollowAReplacedBase
       - test: core/upload.TestReplacedBaseNeverFollowsAPlantedLink
+  - id: save-in-progress-follows-the-base
+    rule: A Save whose base folder was moved away or replaced while it staged the body stores the object again in the folder now at that path before it returns nil.
+    enforced_by:
+      - test: core/upload.TestSaveInProgressFollowsAReplacedBase
   - id: writes-go-through-the-pinned-root
     rule: Save's staging, chmod and rename and Delete's unlink go through the pinned os.Root whenever the base and temp dir sit under it.
     judge: Does this change make Save or Delete call an absolute-path os function where the pinned os.Root could do the call?

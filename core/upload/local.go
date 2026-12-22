@@ -1,6 +1,7 @@
 package upload
 
 import (
+	"cmp"
 	"context"
 	crand "crypto/rand"
 	"encoding/hex"
@@ -192,12 +193,12 @@ func (s *LocalStorage) pin(root *os.Root, base string) {
 }
 
 func (s *LocalStorage) repinReplacedBase() *os.Root {
-	onDisk, err := os.Lstat(s.rootBase)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil || !onDisk.IsDir() || rootIs(s.root, onDisk) {
+	onDisk, replaced := replacedBase(s.root, s.rootBase)
+	if !replaced {
 		return s.root
+	}
+	if onDisk == nil {
+		return nil
 	}
 	root, err := os.OpenRoot(s.rootBase)
 	if err != nil {
@@ -209,6 +210,14 @@ func (s *LocalStorage) repinReplacedBase() *os.Root {
 	}
 	s.pin(root, s.rootBase)
 	return root
+}
+
+func replacedBase(root *os.Root, base string) (onDisk os.FileInfo, replaced bool) {
+	onDisk, err := os.Lstat(base)
+	if err != nil {
+		return nil, errors.Is(err, os.ErrNotExist)
+	}
+	return onDisk, onDisk.IsDir() && !rootIs(root, onDisk)
 }
 
 func rootIs(root *os.Root, dir os.FileInfo) bool {
@@ -271,42 +280,66 @@ func (s *LocalStorage) Save(ctx context.Context, key string, r io.Reader) error 
 	}
 
 	dir := filepath.Dir(dstPath)
+	rt, err := s.makeDir(key, dir, root)
+	if err != nil {
+		return err
+	}
+	relTempDir, err := s.tempDirInRoot(dir, root)
+	if err != nil {
+		return err
+	}
+	if rt == nil || relTempDir == "" {
+		return s.saveResolveThenOpen(ctx, key, dstPath, cmp.Or(s.tempDir, dir), root, r)
+	}
+	if err := s.saveInRoot(ctx, key, dstPath, relTempDir, root, rt, r); err != nil {
+		return err
+	}
+	if _, replaced := replacedBase(rt, root); !replaced {
+		return nil
+	}
+	saved, err := rt.Open(rootRel(dstPath, root))
+	if err != nil {
+		return fmt.Errorf("storage: base folder replaced while saving %q: %w", key, scrubPathError(err, "<file>"))
+	}
+	defer saved.Close()
+	return s.Save(ctx, key, saved)
+}
+
+func (s *LocalStorage) makeDir(key, dir, root string) (*os.Root, error) {
 	rt := s.rootFor(root)
 	if rt == nil {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("storage: create directory for %q: %w", key, scrubPathError(err, "<file>"))
+			return nil, fmt.Errorf("storage: create directory for %q: %w", key, scrubPathError(err, "<file>"))
 		}
 		rt = s.rootFor(root)
 	}
 	if rt != nil {
-		if err := rt.MkdirAll(filepath.Dir(rootRel(dstPath, root)), 0o700); err != nil {
-			return fmt.Errorf("storage: create directory for %q: %w", key, scrubPathError(err, "<file>"))
+		if err := rt.MkdirAll(rootRel(dir, root), 0o700); err != nil {
+			return nil, fmt.Errorf("storage: create directory for %q: %w", key, scrubPathError(err, "<file>"))
 		}
 	}
 	if err := fileperm.RestrictDirectoryTree(dir, root); err != nil {
-		return fmt.Errorf("storage: restrict directory for %q: %w", key, scrubPathError(err, "<file>"))
+		return nil, fmt.Errorf("storage: restrict directory for %q: %w", key, scrubPathError(err, "<file>"))
 	}
+	return rt, nil
+}
 
-	tempDir := s.tempDir
-	if tempDir == "" {
-		tempDir = dir
+func (s *LocalStorage) tempDirInRoot(dir, root string) (string, error) {
+	if s.tempDir == "" || s.tempDir == dir {
+		return rootRel(dir, root), nil
 	}
-	if rt == nil {
-		return s.saveResolveThenOpen(ctx, key, dstPath, tempDir, root, r)
+	absTemp, err := filepath.Abs(s.tempDir)
+	if err != nil {
+		return "", fmt.Errorf("storage: resolve temp dir: %w", err)
 	}
-	relTempDir := filepath.Dir(rootRel(dstPath, root))
-	if tempDir != dir {
-		absTemp, err := filepath.Abs(tempDir)
-		if err != nil {
-			return fmt.Errorf("storage: resolve temp dir: %w", err)
-		}
-		resolvedTemp, err := filepath.EvalSymlinks(absTemp)
-		if err != nil || !underRoot(resolvedTemp, root) {
-			return s.saveResolveThenOpen(ctx, key, dstPath, tempDir, root, r)
-		}
-		relTempDir = rootRel(resolvedTemp, root)
+	resolvedTemp, err := filepath.EvalSymlinks(absTemp)
+	if err != nil || !underRoot(resolvedTemp, root) {
+		return "", nil
 	}
+	return rootRel(resolvedTemp, root), nil
+}
 
+func (s *LocalStorage) saveInRoot(ctx context.Context, key, dstPath, relTempDir, root string, rt *os.Root, r io.Reader) error {
 	tmpFile, tmpRel, err := CreateTempInRoot(rt, relTempDir, ".gofastr-tmp-*")
 	if err != nil {
 		return fmt.Errorf("storage: create temp file: %w", scrubPathError(err, "<file>"))
@@ -324,9 +357,8 @@ func (s *LocalStorage) Save(ctx context.Context, key string, r io.Reader) error 
 	if err := rt.Chmod(tmpRel, s.mode()); err != nil {
 		return fmt.Errorf("storage: chmod temp file: %w", scrubPathError(err, "<file>"))
 	}
-	rel := rootRel(dstPath, root)
 	if err := s.commit(ctx, key, root, dstPath, rt, func() error {
-		return rt.Rename(tmpRel, rel)
+		return rt.Rename(tmpRel, rootRel(dstPath, root))
 	}); err != nil {
 		return err
 	}

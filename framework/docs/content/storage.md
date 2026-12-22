@@ -60,7 +60,7 @@ store := storage.NewLocalStorage("./uploads",
 
 - `Save` refuses, with `upload.ErrInvalidKey`, a key that is not portable to Windows (a `:`, a reserved device name such as `NUL`, a component ending in a space or `.`), a control byte or a leading `\`. `Get`, `GetRange`, `Exists` and `Delete` still reach an object an earlier release stored under such a key. `upload.CheckKeySegment(s)` applies the same rule to one path segment, and every key `upload.UniqueFilename` mints passes it.
 - `Delete` of a missing key returns nil. A key naming a directory is no object: `Get` and `GetRange` return `upload.ErrNotFound`, `Exists` reports false, and `Delete` returns nil and leaves the directory. `Get` and `GetRange` also return `upload.ErrNotFound` for a key under a stored file, such as `photo.jpg/x`.
-- A base folder that is moved away, deleted or replaced while the app runs is picked up on the next operation: reads and writes use the folder now at that path, and `Save` creates it when there is none.
+- A base folder that is moved away, deleted or replaced while the app runs is picked up on the next operation: reads and writes use the folder now at that path, and `Save` creates it when there is none. A `Save` in progress when that happens stores its file in the new folder too.
 - No error names the absolute storage root; errors quote the key.
 
 Key safety guarantees across local, memory, and S3 backends:

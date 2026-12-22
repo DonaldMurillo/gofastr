@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **An upload still being received when `LocalStorage`'s base folder is moved
+  or replaced is stored in the folder now at that path.** It went into the old
+  folder, and `Save` reported it stored.
 - **Web Bot Auth accepts a signature over a header such as `Content-Type:
   application/json` covered with `;sf` or `;key`.** It refused a token holding
   `/` or `:` or starting with `*`, a dictionary member with parameters and no
