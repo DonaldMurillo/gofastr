@@ -38,7 +38,8 @@ func (s *Store) Dir() string { return s.cfg.Dir }
 // Close releases the directory handle.
 func (s *Store) Close() error { return s.root.Close() }
 
-// DiskUsage summarizes the telemetry directory's size and retained day span.
+// DiskUsage summarizes the rotatable day files' size and retained day span
+// (matching Writer's MaxDiskBytes scope; auxiliary state files are excluded).
 func (s *Store) DiskUsage() (used int64, sealedDays int, oldest, newest time.Time) {
 	entries, err := fs.ReadDir(s.root.FS(), ".")
 	if err != nil {
@@ -49,12 +50,12 @@ func (s *Store) DiskUsage() (used int64, sealedDays int, oldest, newest time.Tim
 		if !e.Type().IsRegular() || strings.HasSuffix(e.Name(), extTmp) {
 			continue
 		}
-		if info, err := e.Info(); err == nil {
-			used += info.Size()
-		}
 		_, day, ext, ok := splitName(e.Name())
 		if !ok {
 			continue
+		}
+		if info, err := e.Info(); err == nil {
+			used += info.Size()
 		}
 		oldest, newest = extendDaySpan(oldest, newest, day)
 		if ext == extIndex {

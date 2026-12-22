@@ -212,7 +212,11 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 	if c.onIssue != nil {
 		id := ""
 		if tr.Error {
-			id = IssueID(TraceSummary{Route: tr.Route, Status: tr.Status, Err: tr.Err})
+			id = IssueID(TraceSummary{
+				Route:  summaryText(tr.Route, maxRouteLen),
+				Status: tr.Status,
+				Err:    summaryText(tr.Err, maxErrLen),
+			})
 		}
 		c.onIssue(tr.Time, tr.TraceID, s.SpanID, id)
 	}
@@ -263,11 +267,11 @@ func trimStack(stack string) string {
 func (c *Collector) bufferChildLocked(ot *openTrace, e SpanEnd, s Span, cost int64) {
 	var errText, stack string
 	if e.Error {
-		errText = e.Err
+		errText = summaryText(e.Err, maxErrLen)
 		stack = trimStack(e.Stack)
 	}
 	if len(ot.items) < maxSpansPerTrace {
-		itemCost := cost + int64(len(stack))
+		itemCost := cost + int64(len(errText)+len(stack))
 		ot.items = append(ot.items, bufferedSpan{span: s, start: e.Start, cost: itemCost, err: errText, stack: stack})
 		ot.bytes += itemCost
 		c.bytes += itemCost
@@ -566,7 +570,7 @@ func (c *Collector) NoteSpanError(traceID, spanID, text, stack string) {
 	if text == "" && stack == "" {
 		return
 	}
-	text = cut(text, maxErrLen)
+	text = summaryText(text, maxErrLen)
 	stack = trimStack(stack)
 	c.mu.Lock()
 	defer c.mu.Unlock()

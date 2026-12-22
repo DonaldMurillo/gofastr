@@ -448,3 +448,67 @@ func TestNPlusOneUTF8SafeTruncationAndOverviewBuiltinLegends(t *testing.T) {
 	_, ovBody := get(t, h, "/telemetry/overview", true)
 	has(t, "overview built-in legends", ovBody, []string{"fui-line-chart__legend"}, nil)
 }
+
+func TestHeatmapIntersectsDurationAndTracePreservesBoundsAndPhoneLogDetails(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	const traceID = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeee1"
+	telemetrytest.Append(t, dir, itel.KindTraces, now.Add(-5*time.Minute),
+		itel.AppendTrace(nil, itel.Trace{
+			Time: now.Add(-5 * time.Minute), TraceID: traceID, Route: "GET /pay", Status: 200, Dur: 120 * time.Millisecond,
+			Spans: []itel.Span{
+				{SpanID: "01", Name: "GET /pay", Dur: 120 * time.Millisecond},
+				{SpanID: "02", ParentID: "01", Name: "SELECT", Offset: 5 * time.Millisecond, Dur: 30 * time.Millisecond},
+			},
+		}))
+	telemetrytest.Append(t, dir, itel.KindLogs, now.Add(-4*time.Minute),
+		[]byte(`{"time":"`+now.Add(-4*time.Minute).Format(time.RFC3339Nano)+`","level":"ERROR","msg":"payment declined","err":"card_declined"}`+"\n"))
+
+	tel := telemetry.New(telemetry.Config{Dir: dir, ExternalTracerProvider: true})
+	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
+	app.Mount(uihost.New(appui.NewApp("test")))
+	app.RegisterPlugin(tel)
+	app.RegisterPlugin(telemetryui.New(tel, telemetryui.Config{Authorize: func(context.Context) bool { return true }}))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+
+	// 1. Existing min_ms=100 intersected with the 50-200ms heatmap band must keep min_ms=100, not widen to 50.
+	_, listHTML := get(t, app.Router(), "/telemetry/requests?min_ms=100", true)
+	hm := listHTML[strings.Index(listHTML, `id="telemetry-heatmap"`):]
+	m := regexp.MustCompile(`<a href="([^"]+)" class="fui-heatmap__link"`).FindStringSubmatch(hm)
+	if m == nil {
+		t.Fatalf("missing heatmap link under min_ms=100:\n%s", hm)
+	}
+	u, err := url.Parse(strings.ReplaceAll(m[1], "&amp;", "&"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Query().Get("min_ms") != "100" || u.Query().Get("max_ms") != "200" {
+		t.Fatalf("heatmap cell link = %q, want intersected min_ms=100&max_ms=200", m[1])
+	}
+
+	// 2. Trace Back link and span links must preserve since and until.
+	since := url.QueryEscape(now.Add(-10 * time.Minute).Format(time.RFC3339Nano))
+	until := url.QueryEscape(now.Format(time.RFC3339Nano))
+	_, traceHTML := get(t, app.Router(), "/telemetry/requests?window=all&since="+since+"&until="+until+"&trace="+traceID, true)
+	if !strings.Contains(traceHTML, "since=") || !strings.Contains(traceHTML, "until=") {
+		t.Fatalf("trace page dropped since/until from navigation links")
+	}
+	if !strings.Contains(traceHTML, "span=02") {
+		t.Fatalf("trace page missing span link")
+	}
+	for _, hrefMatch := range regexp.MustCompile(`href="([^"]*telemetry/requests[^"]*)"`).FindAllStringSubmatch(traceHTML, -1) {
+		raw := strings.ReplaceAll(hrefMatch[1], "&amp;", "&")
+		if strings.Contains(raw, "span=02") && (!strings.Contains(raw, "since=") || !strings.Contains(raw, "until=")) {
+			t.Fatalf("span link dropped since/until: %q", raw)
+		}
+	}
+
+	// 3. Logs table must keep details in a phone-visible slot (is-phone-subtitle) so mobile shows err & Inspect.
+	_, logsHTML := get(t, app.Router(), "/telemetry/logs", true)
+	if !regexp.MustCompile(`class="[^"]*is-phone-subtitle[^"]*"[^>]*>[^<]*.*card_declined`).MatchString(logsHTML) {
+		t.Fatalf("logs details cell is not in a phone-visible slot (is-phone-subtitle)")
+	}
+}

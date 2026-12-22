@@ -74,3 +74,42 @@ func TestSinkRunsOutsideTheLock(t *testing.T) {
 		t.Fatal("SpanEnded is still waiting on a sink that read the collector's stats")
 	}
 }
+
+func TestIssueAttributionNormalizesLongMetadataAndBoundsChildErr(t *testing.T) {
+	var emitted Trace
+	c, err := NewCollector(Config{Dir: "unused", SampleRate: 1, MaxMemoryBytes: 64 << 10}, func(tr Trace) error {
+		emitted = tr
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotIssueID string
+	c.WatchIssues(func(_ time.Time, _, _, issueID string) { gotIssueID = issueID })
+
+	tid := strings.Repeat("a", 32)
+	longErr := strings.Repeat("z", maxErrLen+50)
+	c.SpanEnded(SpanEnd{
+		TraceID: tid, Start: day0, Error: true, Err: longErr,
+		Span: Span{SpanID: "02", ParentID: "01", Name: "child", Dur: time.Millisecond},
+	})
+	if held := c.Stats().BufferedBytes; held == 0 || held > int64(maxErrLen)+1024 {
+		t.Fatalf("buffered bytes = %d, expected bounded child err cost", held)
+	}
+	c.SpanEnded(SpanEnd{
+		TraceID: tid, Start: day0, Root: true, Route: "GET /long", Status: 500, Error: true, Err: longErr,
+		Span: Span{SpanID: "01", Name: "GET /long", Dur: 2 * time.Millisecond},
+	})
+	if held := c.Stats().BufferedBytes; held != 0 {
+		t.Fatalf("buffered bytes after root extract = %d, want 0", held)
+	}
+	line := AppendTrace(nil, emitted)
+	sum, ok := summary(line)
+	if !ok {
+		t.Fatal("failed to parse persisted trace summary")
+	}
+	wantID := IssueID(sum)
+	if gotIssueID != wantID {
+		t.Fatalf("onIssue ID = %q, persisted IssueID = %q", gotIssueID, wantID)
+	}
+}

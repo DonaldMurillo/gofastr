@@ -9,8 +9,9 @@ import (
 
 const (
 	// hllP = 10 gives 1024 registers (~3.2% standard error, 1 KiB dense).
-	hllP = 10
-	hllM = 1 << hllP
+	hllP       = 10
+	hllM       = 1 << hllP
+	hllMaxRank = (64 - hllP) + 1
 	// alpha_m for m = 1024 (Flajolet et al.)
 	hllAlpha     = 0.7213 / (1 + 1.079/float64(hllM))
 	hllSparseCap = 96
@@ -169,7 +170,10 @@ func decodeSparseHLL(rem []byte) *HLL {
 	for i := 0; i < len(rem); i += 3 {
 		idx := binary.LittleEndian.Uint16(rem[i:])
 		rho := rem[i+2]
-		if idx < hllM && rho > 0 && rho <= 64 && rho > h.sparse[idx] {
+		if idx >= hllM || rho == 0 || rho > hllMaxRank {
+			return nil
+		}
+		if rho > h.sparse[idx] {
 			h.sparse[idx] = rho
 		}
 	}
@@ -182,6 +186,11 @@ func decodeSparseHLL(rem []byte) *HLL {
 func decodeDenseHLL(rem []byte) *HLL {
 	if len(rem) != hllM {
 		return nil
+	}
+	for _, rho := range rem {
+		if rho > hllMaxRank {
+			return nil
+		}
 	}
 	h := &HLL{regs: make([]uint8, hllM)}
 	copy(h.regs, rem)

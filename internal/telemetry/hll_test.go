@@ -1,6 +1,8 @@
 package telemetry
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -864,5 +866,64 @@ func TestVisitorPendingFlushCappedOnRepeatedWriteErrors(t *testing.T) {
 	vt.mu.Unlock()
 	if got > maxPendingVisitorMinutes {
 		t.Fatalf("pendingFlush grew to %d minutes, want <= %d", got, maxPendingVisitorMinutes)
+	}
+}
+
+func TestDecodeHLLRejectsImpossibleRegisterValues(t *testing.T) {
+	// Dense payload with rank 255 (> hllMaxRank=55) must be rejected.
+	dense := make([]byte, 1+hllM)
+	dense[0] = 2
+	for i := 1; i < len(dense); i++ {
+		dense[i] = 255
+	}
+	if got := DecodeHLL(base64.RawStdEncoding.EncodeToString(dense)); got != nil {
+		t.Fatalf("dense HLL with rank 255 decoded to non-nil (count=%d)", got.Count())
+	}
+	// Sparse payload with rank 56 (> hllMaxRank=55) or out-of-range index must be rejected.
+	sparseBadRank := make([]byte, 4)
+	sparseBadRank[0] = 1
+	binary.LittleEndian.PutUint16(sparseBadRank[1:], 0)
+	sparseBadRank[3] = hllMaxRank + 1
+	if got := DecodeHLL(base64.RawStdEncoding.EncodeToString(sparseBadRank)); got != nil {
+		t.Fatalf("sparse HLL with rank %d decoded to non-nil", hllMaxRank+1)
+	}
+	sparseBadIdx := make([]byte, 4)
+	sparseBadIdx[0] = 1
+	binary.LittleEndian.PutUint16(sparseBadIdx[1:], hllM)
+	sparseBadIdx[3] = 5
+	if got := DecodeHLL(base64.RawStdEncoding.EncodeToString(sparseBadIdx)); got != nil {
+		t.Fatalf("sparse HLL with idx=%d decoded to non-nil", hllM)
+	}
+}
+
+func TestVisitorTrackerMidnightOutOfOrderDoesNotResetToday(t *testing.T) {
+	dir := t.TempDir()
+	vt, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt.Close()
+	day1 := time.Date(2026, 6, 20, 23, 59, 55, 0, time.UTC)
+	day2 := time.Date(2026, 6, 21, 0, 0, 5, 0, time.UTC)
+
+	// Request A hashes before midnight on day1, then pauses.
+	hA1, hA2 := vt.HashAnonymous(day1, "198.51.100.1|UA-A")
+
+	// Request B arrives on day2, rotating the tracker forward and registering B in day2's filter.
+	hB1, hB2 := vt.HashAnonymous(day2, "198.51.100.2|UA-B")
+	if !vt.Observe(VisitorEvent{At: day2, Kind: VisitorAnonymous, Hash1: hB1, Hash2: hB2, NewBrowser: true}) {
+		t.Fatal("first day2 visit for B should count as new")
+	}
+
+	// Late pre-midnight Observe for A must not rotate dayKey backward or clear day2's filter.
+	vt.Observe(VisitorEvent{At: day1, Kind: VisitorAnonymous, Hash1: hA1, Hash2: hA2, NewBrowser: true})
+
+	// Repeat visit for B on day2 must keep the same hash and NOT be counted as new again.
+	hB1Again, hB2Again := vt.HashAnonymous(day2.Add(time.Second), "198.51.100.2|UA-B")
+	if hB1Again != hB1 || hB2Again != hB2 {
+		t.Fatal("late pre-midnight Observe rotated day2's anonymous key")
+	}
+	if vt.Observe(VisitorEvent{At: day2.Add(time.Second), Kind: VisitorAnonymous, Hash1: hB1Again, Hash2: hB2Again, NewBrowser: true}) {
+		t.Fatal("late pre-midnight Observe cleared day2's anonymous dedup filter")
 	}
 }
