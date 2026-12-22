@@ -628,6 +628,18 @@ func TestSeenBloomScalesPast100kAccounts(t *testing.T) {
 		h1, h2 := hmacPair(key, "acct", fmt.Sprintf("acct-%d", i))
 		b.TestAndAdd(h1, h2)
 	}
+	// Replaying the same 100k accounts on day 2 must not recount them as new.
+	recounted := 0
+	for i := range 100_000 {
+		h1, h2 := hmacPair(key, "acct", fmt.Sprintf("acct-%d", i))
+		if b.TestAndAdd(h1, h2) {
+			recounted++
+		}
+	}
+	if recounted != 0 {
+		t.Fatalf("day-2 replay recounted %d of 100k returning accounts as new, want 0", recounted)
+	}
+	// New accounts 100k..200k still register cleanly (>90%).
 	newCount := 0
 	for i := 100_000; i < 200_000; i++ {
 		h1, h2 := hmacPair(key, "acct", fmt.Sprintf("acct-%d", i))
@@ -635,15 +647,141 @@ func TestSeenBloomScalesPast100kAccounts(t *testing.T) {
 			newCount++
 		}
 	}
-	// Two-generation sliding Bloom must not saturate: >90% of new accounts in
-	// 100,001..200,000 must still register as new.
 	if newCount < 90_000 {
 		t.Fatalf("new accounts in 100k..200k = %d, want >= 90000 (sliding Bloom saturated)", newCount)
 	}
 }
 
+func TestSeenBloomPrevGenAndLoadRecount(t *testing.T) {
+	var b SeenBloom
+	key := []byte("01234567890123456789012345678901")
+	sh1, sh2 := hmacPair(key, "acct", "sentinel-user")
+	if !b.TestAndAdd(sh1, sh2) {
+		t.Fatal("sentinel should start new")
+	}
+	for i := 0; b.activeBits > 0 && i < 300_000; i++ {
+		h1, h2 := hmacPair(key, "acct", fmt.Sprintf("fill-%d", i))
+		b.TestAndAdd(h1, h2)
+	}
+	if b.activeBits != 0 {
+		t.Fatal("filter did not rotate active -> prev")
+	}
+	if isNew, promoted := b.Touch(sh1, sh2); isNew || !promoted {
+		t.Fatalf("sentinel in prev: isNew=%v promoted=%v, want false, true", isNew, promoted)
+	}
+
+	var nearlyFull SeenBloom
+	for i := 0; nearlyFull.activeBits < bloomRotateBits-200; i++ {
+		h1, h2 := hmacPair(key, "acct", fmt.Sprintf("nf-%d", i))
+		nearlyFull.TestAndAdd(h1, h2)
+	}
+	beforeBits := nearlyFull.activeBits
+	var reloaded SeenBloom
+	reloaded.Load(nearlyFull.Bytes())
+	if reloaded.activeBits != beforeBits {
+		t.Fatalf("reloaded activeBits = %d, want %d", reloaded.activeBits, beforeBits)
+	}
+	rotated := false
+	for i := range 5000 {
+		h1, h2 := hmacPair(key, "acct", fmt.Sprintf("push-%d", i))
+		reloaded.TestAndAdd(h1, h2)
+		if reloaded.activeBits < beforeBits {
+			rotated = true
+			break
+		}
+	}
+	if !rotated {
+		t.Fatal("reloaded SeenBloom did not rotate past 40% fill (activeBits not recounted on Load)")
+	}
+}
+
+func TestSeenBloomPromotesRegularsAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	vt1, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rh1, rh2 := vt1.HashAccount("regular-1")
+	t0 := time.Date(2026, 6, 20, 10, 0, 0, 0, time.UTC)
+	vt1.Observe(VisitorEvent{At: t0, Kind: VisitorAccount, Hash1: rh1, Hash2: rh2})
+	vt1.mu.Lock()
+	vt1.seen.prev = vt1.seen.active
+	clear(vt1.seen.active[:])
+	vt1.seen.activeBits = 0
+	vt1.persistedSeen.prev = vt1.persistedSeen.active
+	clear(vt1.persistedSeen.active[:])
+	vt1.persistedSeen.activeBits = 0
+	vt1.mu.Unlock()
+	if vt1.Observe(VisitorEvent{At: t0.Add(time.Minute), Kind: VisitorAccount, Hash1: rh1, Hash2: rh2}) {
+		t.Fatal("regular-1 in prev was counted as new")
+	}
+	if err := vt1.Flush(t0.Add(2*time.Minute), true, func([]byte) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := vt1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	vt2, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vt2.Close()
+	vt2.mu.Lock()
+	clear(vt2.seen.prev[:])
+	vt2.mu.Unlock()
+	rh1b, rh2b := vt2.HashAccount("regular-1")
+	if vt2.Observe(VisitorEvent{At: t0.Add(3 * time.Minute), Kind: VisitorAccount, Hash1: rh1b, Hash2: rh2b}) {
+		t.Fatal("regular-1 was not promoted into persisted active generation before restart")
+	}
+}
+
+func TestVisitorTrackerRecoversBadKeyAndDeduplicatesDailyAnon(t *testing.T) {
+	// 1. Short/corrupt key is quarantined and recovered with warning.
+	dir1 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir1, visitorKeyFile), []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vt1, warn1, err := NewVisitorTrackerRecover(dir1)
+	if err != nil || vt1 == nil || warn1 == "" {
+		t.Fatalf("short key recovery = (%v, %q, %v), want tracker + warning", vt1, warn1, err)
+	}
+	_ = vt1.Close()
+
+	// 2. Directory at telemetry.key path falls back to ephemeral RAM key instead of blocking boot.
+	dir2 := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir2, visitorKeyFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	vt2, warn2, err := NewVisitorTrackerRecover(dir2)
+	if err != nil || vt2 == nil || warn2 == "" {
+		t.Fatalf("dir key recovery = (%v, %q, %v), want tracker + warning", vt2, warn2, err)
+	}
+	defer vt2.Close()
+
+	// 3. Repeat anonymous visits without cookie count as 1 new user and 5 arrivals.
+	now := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)
+	h1, h2 := vt2.HashAnonymous(now, "198.51.100.7|Mozilla/5.0")
+	for i := range 5 {
+		vt2.Observe(VisitorEvent{
+			At: now.Add(time.Duration(i) * time.Second), Kind: VisitorAnonymous,
+			Hash1: h1, Hash2: h2, NewBrowser: true, Arrival: true,
+		})
+	}
+	st, err := Open(Config{Dir: dir2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	sum, _, err := st.Visitors(now.Add(-time.Minute), now.Add(time.Minute), time.Minute, vt2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Unique != 1 || sum.NewUsers != 1 || sum.Arrivals != 5 {
+		t.Fatalf("repeat anon visits = (Unique=%d NewUsers=%d Arrivals=%d), want (1, 1, 5)", sum.Unique, sum.NewUsers, sum.Arrivals)
+	}
+}
+
 func TestTriageCapsOnEntriesAndLoadSize(t *testing.T) {
-	// 1. Entry cap on OpenTriage (> maxTriageEntries rejected).
 	dir1 := t.TempDir()
 	var sb strings.Builder
 	sb.WriteByte('{')
@@ -661,20 +799,50 @@ func TestTriageCapsOnEntriesAndLoadSize(t *testing.T) {
 		t.Fatal("OpenTriage accepted > maxTriageEntries entries")
 	}
 
-	// 2. Load size cap on OpenTriage (> maxTriageBytes rejected, OpenTriageRecover quarantines).
 	dir2 := t.TempDir()
-	oversized := `{"0123456789abcdef":{"status":"resolved","resolved_release":"` + strings.Repeat("a", maxTriageBytes) + `","updated_at":"2026-06-20T00:00:00Z"}}`
+	prefix := `{"0123456789abcdef":{"status":"resolved","updated_at":"2026-06-20T00:00:00Z"}`
+	oversized := prefix + strings.Repeat(" ", maxTriageBytes-len(prefix)) + "}"
 	if err := os.WriteFile(filepath.Join(dir2, triageFile), []byte(oversized), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenTriage(dir2); err == nil {
-		t.Fatal("OpenTriage accepted file exceeding maxTriageBytes")
+	if _, err := OpenTriage(dir2); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("OpenTriage(maxTriageBytes+1) err = %v, want size limit error", err)
 	}
 	rec, backup, err := OpenTriageRecover(dir2)
 	if err == nil || rec == nil || backup == "" {
 		t.Fatalf("OpenTriageRecover = (%v, %q, %v), want non-nil store, backup name, and load error", rec, backup, err)
 	}
 	_ = rec.Close()
+}
+
+func TestTriageSetEvictsOldestAtEntryCap(t *testing.T) {
+	dirSet := t.TempDir()
+	tsSet, err := OpenTriage(dirSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tsSet.Close()
+	now := time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC)
+	tsSet.mu.Lock()
+	for i := range maxTriageEntries {
+		tsSet.items[fmt.Sprintf("%016x", i+1)] = IssueTriage{
+			Status:    IssueResolved,
+			UpdatedAt: now.Add(-time.Duration(maxTriageEntries-i) * time.Second),
+		}
+	}
+	tsSet.mu.Unlock()
+	extraID := fmt.Sprintf("%016x", maxTriageEntries+1)
+	if err := tsSet.Set(extraID, IssueResolved, "", 0, now); err != nil {
+		t.Fatalf("TriageStore.Set at cap failed: %v", err)
+	}
+	tsSet.mu.RLock()
+	gotLen := len(tsSet.items)
+	_, oldestStillPresent := tsSet.items[fmt.Sprintf("%016x", 1)]
+	_, extraPresent := tsSet.items[extraID]
+	tsSet.mu.RUnlock()
+	if gotLen != maxTriageEntries || oldestStillPresent || !extraPresent {
+		t.Fatalf("after Set past cap: len=%d (want %d), oldestStillPresent=%v, extraPresent=%v", gotLen, maxTriageEntries, oldestStillPresent, extraPresent)
+	}
 }
 
 func TestVisitorPendingFlushCappedOnRepeatedWriteErrors(t *testing.T) {

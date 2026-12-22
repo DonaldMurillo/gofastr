@@ -12,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 )
@@ -266,13 +267,35 @@ func TestPageActionDropsAdminElevation(t *testing.T) {
 		func(_ *env, c *Config) { eui = c.UI })
 	x.insert("posts", map[string]any{"id": "p1", "title": "Locked one", "status": "draft"})
 	h := withPolicy(x.as(theAdmin))
+	// Pre-elevate the request context so removing crud.WithoutElevation lets Page.Action read locked posts.
 	req := newPost(PageActionPath("/admin", "/triage-el"), nil)
+	req = req.WithContext(crud.WithElevation(req.Context(), "posts"))
 	rr := serve(h, req)
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("Page.Action = %d, want 204", rr.Code)
 	}
 	if sawCount == "1" {
 		t.Fatalf("SECURITY: Page.Action read locked entity through admin elevation (count=%q)", sawCount)
+	}
+}
+
+func TestAdminDashboardAndPagesNoScreenCache(t *testing.T) {
+	live := page("/live", "Live", says("live"))
+	live.NoCache = true
+	cached := page("/cached", "Cached", says("cached"))
+	x := setup(t, nil, Config{Pages: []Page{live, cached}}, nil)
+	byPath := map[string]bool{}
+	for _, r := range x.site.Routes() {
+		byPath[strings.TrimRight(r.Path, "/")] = r.NoScreenCache
+	}
+	if !byPath["/admin"] {
+		t.Fatalf("admin dashboard route missing NoScreenCache=true: %v", byPath)
+	}
+	if !byPath["/admin/live"] {
+		t.Fatalf("admin Page{NoCache:true} missing NoScreenCache=true: %v", byPath)
+	}
+	if byPath["/admin/cached"] {
+		t.Fatalf("admin Page{NoCache:false} unexpectedly set NoScreenCache=true: %v", byPath)
 	}
 }
 

@@ -224,7 +224,7 @@ var (
 	TelemetryShow4xx            = i18n.Define("ui.telemetry.show4xx", "4xx")
 	TelemetryShow5xx            = i18n.Define("ui.telemetry.show5xx", "5xx")
 	TelemetryHeatmapTitle       = i18n.Define("ui.telemetry.heatmapTitle", "Latency distribution")
-	TelemetryHeatmapSub         = i18n.Define("ui.telemetry.heatmapSub", "Click any cell to inspect requests in that latency band.")
+	TelemetryHeatmapSub         = i18n.Define("ui.telemetry.heatmapSub", "Click any cell to inspect requests in that time slice and latency band.")
 	TelemetryDurFilter          = i18n.Define("ui.telemetry.durFilter", "Latency: {{band}}")
 	TelemetrySearchFilter       = i18n.Define("ui.telemetry.searchFilter", "Search: {{text}}")
 	TelemetryFilterClear        = i18n.Define("ui.telemetry.filterClear", "Clear")

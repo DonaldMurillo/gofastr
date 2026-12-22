@@ -1427,7 +1427,7 @@
       "findTrace": "Abrir una solicitud por su ID de traza",
       "goroutines": "{{n}} goroutines",
       "healthNominal": "Todos los sistemas en orden",
-      "heatmapSub": "Haga clic en una celda para inspeccionar las solicitudes en esa banda de latencia.",
+      "heatmapSub": "Haga clic en una celda para inspeccionar las solicitudes de ese tramo de tiempo y banda de latencia.",
       "heatmapTitle": "Distribución de latencia",
       "issueClear": "Mostrar todas las solicitudes",
       "issueDetail": "Detalle de la incidencia",

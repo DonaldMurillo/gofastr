@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -57,6 +60,8 @@ func OpenTriage(dir string) (*TriageStore, error) {
 	return &TriageStore{root: root, items: items}, nil
 }
 
+const maxTriageBackups = 3
+
 // OpenTriageRecover loads triage.json, quarantining corrupt files as backups.
 func OpenTriageRecover(dir string) (*TriageStore, string, error) {
 	root, err := os.OpenRoot(dir)
@@ -67,11 +72,37 @@ func OpenTriageRecover(dir string) (*TriageStore, string, error) {
 	if loadErr == nil {
 		return &TriageStore{root: root, items: items}, "", nil
 	}
+	if errors.Is(loadErr, syscall.EMFILE) || errors.Is(loadErr, syscall.ENFILE) {
+		return &TriageStore{root: root, items: map[string]IssueTriage{}}, "", loadErr
+	}
 	backup := fmt.Sprintf("%s.corrupt.%d", triageFile, time.Now().UTC().UnixNano())
 	if rerr := root.Rename(triageFile, backup); rerr != nil {
 		backup = ""
+	} else {
+		pruneTriageBackups(root, dir)
 	}
 	return &TriageStore{root: root, items: map[string]IssueTriage{}}, backup, loadErr
+}
+
+func pruneTriageBackups(root *os.Root, dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	prefix := triageFile + ".corrupt."
+	var backups []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix) {
+			backups = append(backups, e.Name())
+		}
+	}
+	if len(backups) <= maxTriageBackups {
+		return
+	}
+	slices.Sort(backups)
+	for _, name := range backups[:len(backups)-maxTriageBackups] {
+		_ = root.Remove(name)
+	}
 }
 
 func loadTriageFile(root *os.Root) (map[string]IssueTriage, error) {

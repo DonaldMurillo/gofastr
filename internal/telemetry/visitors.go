@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strconv"
@@ -53,6 +54,7 @@ type VisitorTracker struct {
 	key            [32]byte
 	dayKey         [32]byte
 	dayNum         int64
+	dayAnonSeen    AnonBloom
 	mu             sync.Mutex
 	flushMu        sync.RWMutex
 	seen           SeenBloom
@@ -103,9 +105,15 @@ type VisitorPoint struct {
 
 // NewVisitorTracker opens or initializes telemetry.key and visitors.bloom in dir.
 func NewVisitorTracker(dir string) (*VisitorTracker, error) {
+	vt, _, err := NewVisitorTrackerRecover(dir)
+	return vt, err
+}
+
+// NewVisitorTrackerRecover opens visitor tracking in dir, recovering from bad telemetry.key files.
+func NewVisitorTrackerRecover(dir string) (*VisitorTracker, string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, fmt.Errorf("telemetry: visitors open %s: %w", dir, err)
+		return nil, "", fmt.Errorf("telemetry: visitors open %s: %w", dir, err)
 	}
 	vt := &VisitorTracker{
 		root:          root,
@@ -116,32 +124,53 @@ func NewVisitorTracker(dir string) (*VisitorTracker, error) {
 		traceVisitors: map[traceBindKey]*list.Element{},
 		traceOrder:    list.New(),
 	}
-	if err := vt.loadOrCreateKey(); err != nil {
-		_ = root.Close()
-		return nil, err
-	}
+	warn := vt.loadOrRecoverKey()
 	_, _ = rand.Read(vt.dayKey[:])
 	if data, err := root.ReadFile(visitorBloomFile); err == nil {
 		vt.seen.Load(data)
 		vt.persistedSeen.Load(data)
 	}
-	return vt, nil
+	return vt, warn, nil
 }
 
-func (vt *VisitorTracker) loadOrCreateKey() error {
-	if b, err := vt.root.ReadFile(visitorKeyFile); err == nil && len(b) == len(vt.key) {
+func (vt *VisitorTracker) loadOrRecoverKey() string {
+	b, err := vt.root.ReadFile(visitorKeyFile)
+	if err == nil && len(b) == len(vt.key) {
 		copy(vt.key[:], b)
-		return nil
+		return ""
 	}
-	if _, err := rand.Read(vt.key[:]); err != nil {
-		return fmt.Errorf("telemetry: generate key: %w", err)
+	warn := ""
+	if err == nil {
+		warn = fmt.Sprintf("invalid %s length (%d bytes); regenerated", visitorKeyFile, len(b))
+		backup := fmt.Sprintf("%s.corrupt.%d", visitorKeyFile, time.Now().UTC().UnixNano())
+		_ = vt.root.Rename(visitorKeyFile, backup)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		warn = fmt.Sprintf("unreadable %s (%v); using fresh key", visitorKeyFile, err)
 	}
-	f, err := vt.root.OpenFile(visitorKeyFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	_, _ = rand.Read(vt.key[:])
+	if werr := vt.writeKeyAtomic(); werr != nil {
+		if warn == "" {
+			warn = fmt.Sprintf("could not persist %s (%v); using ephemeral key", visitorKeyFile, werr)
+		} else {
+			warn += fmt.Sprintf(" (ephemeral fallback: %v)", werr)
+		}
+	}
+	return warn
+}
+
+func (vt *VisitorTracker) writeKeyAtomic() error {
+	tmp := visitorKeyFile + extTmp
+	f, err := vt.root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		return fmt.Errorf("telemetry: write key: %w", err)
+		return err
 	}
 	_, werr := f.Write(vt.key[:])
-	return errors.Join(werr, f.Close())
+	serr := f.Sync()
+	if err := errors.Join(werr, serr, f.Close()); err != nil {
+		_ = vt.root.Remove(tmp)
+		return err
+	}
+	return vt.root.Rename(tmp, visitorKeyFile)
 }
 
 // Close persists any dirty Bloom state and closes the directory root.
@@ -190,14 +219,19 @@ func (vt *VisitorTracker) HashAccount(accountID string) (uint64, uint64) {
 	return hmacPair(vt.key[:], "acct", accountID)
 }
 
-// HashAnonymous computes a daily-rotating RAM-keyed ephemeral hash pair.
-func (vt *VisitorTracker) HashAnonymous(now time.Time, fingerprint string) (uint64, uint64) {
+func (vt *VisitorTracker) rotateDayLocked(now time.Time) {
 	day := now.UTC().Unix() / 86400
-	vt.mu.Lock()
 	if day != vt.dayNum {
 		_, _ = rand.Read(vt.dayKey[:])
+		vt.dayAnonSeen.Clear()
 		vt.dayNum = day
 	}
+}
+
+// HashAnonymous computes a daily-rotating RAM-keyed ephemeral hash pair.
+func (vt *VisitorTracker) HashAnonymous(now time.Time, fingerprint string) (uint64, uint64) {
+	vt.mu.Lock()
+	vt.rotateDayLocked(now)
 	k := vt.dayKey
 	vt.mu.Unlock()
 	return hmacPair(k[:], "anon", fingerprint)
@@ -239,7 +273,7 @@ func (vt *VisitorTracker) Observe(ev VisitorEvent) (isNew bool) {
 			m.services.Add(ev.Hash1)
 		}
 	case VisitorAnonymous:
-		isNew = observeAnonymous(m, ev)
+		isNew = vt.observeAnonymousLocked(m, ev)
 	}
 	vt.observeIssueLocked(m, ev.IssueID, ev.Kind, ev.Hash1, ev.Failed)
 	return isNew
@@ -322,10 +356,12 @@ func (vt *VisitorTracker) observeAccountLocked(m *visitorMinute, ev VisitorEvent
 		return false
 	}
 	m.accounts.Add(ev.Hash1)
-	if vt.seen.TestAndAdd(ev.Hash1, ev.Hash2) {
+	isNew, promoted := vt.seen.Touch(ev.Hash1, ev.Hash2)
+	if isNew {
 		m.newAcct++
+	}
+	if promoted {
 		m.recordNewSeen(ev.Hash1, ev.Hash2)
-		isNew = true
 	}
 	if ev.Failed {
 		m.affected.Add(ev.Hash1)
@@ -353,14 +389,15 @@ func (m *visitorMinute) recordNewSeen(h1, h2 uint64) {
 	m.newSeen = append(m.newSeen, [2]uint64{h1, h2})
 }
 
-func observeAnonymous(m *visitorMinute, ev VisitorEvent) (isNew bool) {
+func (vt *VisitorTracker) observeAnonymousLocked(m *visitorMinute, ev VisitorEvent) (isNew bool) {
+	vt.rotateDayLocked(ev.At)
 	if ev.Hash1 != 0 {
 		m.anon.Add(ev.Hash1)
 		if ev.Failed {
 			m.affected.Add(ev.Hash1)
 		}
 	}
-	if ev.NewBrowser {
+	if ev.NewBrowser && (ev.Hash1 == 0 || vt.dayAnonSeen.TestAndAdd(ev.Hash1, ev.Hash2)) {
 		m.newAnon++
 		isNew = true
 	}
@@ -467,7 +504,7 @@ func encodeVisitorMinutes(minutes map[int64]*visitorMinute, midnight int64) []by
 
 const maxPendingVisitorMinutes = 120
 
-func (vt *VisitorTracker) stageFlushLocked(current int64, all bool) {
+func (vt *VisitorTracker) stageFlushLocked(current int64, all bool) int {
 	for k, m := range vt.minutes {
 		if !all && k >= current {
 			continue
@@ -479,24 +516,25 @@ func (vt *VisitorTracker) stageFlushLocked(current int64, all bool) {
 			vt.pendingFlush[k] = m
 		}
 	}
-	// Cap pendingFlush when writes fail repeatedly for non-disk-full reasons so
-	// unpersisted minutes cannot grow memory without bound.
-	if len(vt.pendingFlush) > maxPendingVisitorMinutes {
-		keys := make([]int64, 0, len(vt.pendingFlush))
-		for k := range vt.pendingFlush {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys[:len(keys)-maxPendingVisitorMinutes] {
-			delete(vt.pendingFlush, k)
-		}
+	if len(vt.pendingFlush) <= maxPendingVisitorMinutes {
+		return 0
 	}
+	keys := make([]int64, 0, len(vt.pendingFlush))
+	for k := range vt.pendingFlush {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	evict := len(keys) - maxPendingVisitorMinutes
+	for _, k := range keys[:evict] {
+		delete(vt.pendingFlush, k)
+	}
+	return evict
 }
 
 func (vt *VisitorTracker) promotePersistedSeenLocked(minutes map[int64]*visitorMinute) {
 	for _, m := range minutes {
 		for _, pair := range m.newSeen {
-			if vt.persistedSeen.TestAndAdd(pair[0], pair[1]) {
+			if _, promoted := vt.persistedSeen.Touch(pair[0], pair[1]); promoted {
 				vt.persistedDirty = true
 			}
 		}
@@ -591,9 +629,12 @@ func (vt *VisitorTracker) Flush(now time.Time, all bool, write func([]byte) erro
 	current := now.UTC().Unix() / 60
 	midnight := now.UTC().Truncate(24*time.Hour).Unix() / 60
 	vt.mu.Lock()
-	vt.stageFlushLocked(current, all)
+	evicted := vt.stageFlushLocked(current, all)
 	lines := encodeVisitorMinutes(vt.pendingFlush, midnight)
 	vt.mu.Unlock()
+	if evicted > 0 {
+		slog.Warn("telemetry: visitor flush backlog cap reached; dropped oldest unpersisted minutes", "dropped", evicted, "cap", maxPendingVisitorMinutes)
+	}
 	if len(lines) == 0 {
 		vt.persistBloomIfDirty()
 		return nil
