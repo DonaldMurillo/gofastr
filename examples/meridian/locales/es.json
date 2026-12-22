@@ -809,6 +809,14 @@
       "new": "Nuevo",
       "old": "Anterior"
     },
+    "consent": {
+      "accept": "Aceptar todas",
+      "choose": "Elegir cookies",
+      "ok": "Aceptar",
+      "policy": "Política de cookies",
+      "reject": "Rechazar todas",
+      "save": "Guardar selección"
+    },
     "contentRow": {
       "aside": "Contexto",
       "sidebar": "Barra lateral",

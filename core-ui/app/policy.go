@@ -49,6 +49,32 @@ type RenderResult struct {
 	// not-found body, every other outlet renders its Default or nothing, and Title is the not-found
 	// body's.
 	NotFoundOutlet bool
+
+	resolvers *resolverState
+	overlay   *overlayScope
+}
+
+// overlayScope is the intercepted overlay a render belongs to.
+type overlayScope struct {
+	as     ScreenType
+	origin string
+}
+
+// WithResolvers returns ctx carrying the render's route resolvers, so what a host asks the screen
+// for after the render (its description or SEO) reads the values the page already resolved. An
+// overlay's render also carries the page it opened over.
+func (r RenderResult) WithResolvers(ctx context.Context) context.Context {
+	if r.overlay != nil {
+		ctx = withOverlay(withOverlayOrigin(ctx, r.overlay.origin), r.overlay.as)
+	}
+	return r.resolvers.carry(ctx)
+}
+
+func (s *resolverState) carry(ctx context.Context) context.Context {
+	if s == nil {
+		return ctx
+	}
+	return withResolvePhase(context.WithValue(ctx, resolverContextKey{}, s), resolvePhaseRegion)
 }
 
 // FillFailure records one outlet fill that failed and was contained to its outlet.

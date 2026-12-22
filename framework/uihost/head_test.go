@@ -87,7 +87,9 @@ func TestWithOpenGraph(t *testing.T) {
 		URL:         "https://example.com",
 		Type:        "website",
 	}))
-	assertContains(t, page, `<meta property="og:title" content="My Site">`)
+	// The page is titled, so og:title names it; "My Site" is the default
+	// for an untitled page.
+	assertContains(t, page, `<meta property="og:title" content="Home — OGTest">`)
 	assertContains(t, page, `<meta property="og:description" content="Best site ever">`)
 	assertContains(t, page, `<meta property="og:image" content="https://example.com/og.png">`)
 	assertContains(t, page, `<meta property="og:url" content="https://example.com">`)
@@ -102,7 +104,8 @@ func TestWithTwitterCard(t *testing.T) {
 		Image:       "https://example.com/card.png",
 	}))
 	assertContains(t, page, `<meta name="twitter:card" content="summary_large_image">`)
-	assertContains(t, page, `<meta name="twitter:title" content="My Site">`)
+	// The page is titled; "My Site" is the default for an untitled one.
+	assertContains(t, page, `<meta name="twitter:title" content="Home — TwitterTest">`)
 	assertContains(t, page, `<meta name="twitter:description" content="Best site">`)
 	assertContains(t, page, `<meta name="twitter:image" content="https://example.com/card.png">`)
 }
@@ -223,7 +226,7 @@ func TestAllTypedHelpersCombined(t *testing.T) {
 		`<link rel="icon" href="/favicon.ico">`,
 		`<meta name="theme-color" content="#0f0">`,
 		`<meta name="description" content="All helpers test">`,
-		`<meta property="og:title" content="OG Title">`,
+		`<meta property="og:title" content="Home — AllHelpers">`,
 		`<meta name="twitter:card" content="summary">`,
 		`<link rel="canonical" href="https://example.com/">`,
 		`<link rel="preconnect" href="https://cdn.example.com">`,
