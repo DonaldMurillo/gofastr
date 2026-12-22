@@ -39,25 +39,29 @@ func TestDevTagLinksTheContractAnalyzers(t *testing.T) {
 	}
 }
 
+// goflagsTags is GOFLAGS and the -tags argument a dev build then passes.
+// devTagsFlag and scripts/dev-watch.sh each work it out.
+var goflagsTags = map[string]string{
+	"":                                 "-tags=gofastr_dev",
+	"-mod=mod":                         "-tags=gofastr_dev",
+	"-tags=":                           "-tags=gofastr_dev",
+	"-tags=fts5":                       "-tags=fts5,gofastr_dev",
+	"-mod=mod --tags=fts5,json1":       "-tags=fts5,json1,gofastr_dev",
+	"-tags=old -tags=new":              "-tags=new,gofastr_dev",
+	`'-tags=fts5' "-ldflags=-s -w"`:    "-tags=fts5,gofastr_dev",
+	`"-ldflags=-X=main.v=1" -trimpath`: "-tags=gofastr_dev",
+	// go build takes these spellings too, but not mixed with a comma.
+	`"-tags=fts5 json1"`: "-tags=fts5,json1,gofastr_dev",
+	`"-tags='a' 'b'"`:    "-tags=a,b,gofastr_dev",
+	`-tags='a'`:          "-tags=a,gofastr_dev",
+	`-tags=a "-ldflags=-X main.v=x -tags=zz"`: "-tags=a,gofastr_dev",
+}
+
 // A -tags argument replaces the one in GOFLAGS, so an app that builds
 // with tags of its own would lose them under the dev loop.
 func TestDevBuildKeepsTheTagsInGoflags(t *testing.T) {
 	t.Setenv("GOENV", "off")
-	for goflags, want := range map[string]string{
-		"":                                 "-tags=gofastr_dev",
-		"-mod=mod":                         "-tags=gofastr_dev",
-		"-tags=":                           "-tags=gofastr_dev",
-		"-tags=fts5":                       "-tags=fts5,gofastr_dev",
-		"-mod=mod --tags=fts5,json1":       "-tags=fts5,json1,gofastr_dev",
-		"-tags=old -tags=new":              "-tags=new,gofastr_dev",
-		`'-tags=fts5' "-ldflags=-s -w"`:    "-tags=fts5,gofastr_dev",
-		`"-ldflags=-X=main.v=1" -trimpath`: "-tags=gofastr_dev",
-		// go build takes these spellings too, but not mixed with a comma.
-		`"-tags=fts5 json1"`: "-tags=fts5,json1,gofastr_dev",
-		`"-tags='a' 'b'"`:    "-tags=a,b,gofastr_dev",
-		`-tags='a'`:          "-tags=a,gofastr_dev",
-		`-tags=a "-ldflags=-X main.v=x -tags=zz"`: "-tags=a,gofastr_dev",
-	} {
+	for goflags, want := range goflagsTags {
 		t.Setenv("GOFLAGS", goflags)
 		if got := devTagsFlag(); got != want {
 			t.Errorf("GOFLAGS=%s: %s, want %s", goflags, got, want)

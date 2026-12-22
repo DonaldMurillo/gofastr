@@ -204,6 +204,9 @@ few lines, and link the PR or the docs page for the rest.
 - A handler behind `cache.CacheMiddleware` can flush from one goroutine
   while another writes. Before, the client could lose part of the
   response, or the request could panic.
+- A handler behind `middleware.Idempotency` can write from several
+  goroutines. Before, a retry could get the bytes in another order than
+  the first client did.
 
 ## [0.102.0] - 2026-12-20
 
