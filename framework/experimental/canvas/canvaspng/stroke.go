@@ -270,15 +270,16 @@ func (s *stroker) shortestPattern(p path, back matrix) float64 {
 // dashed is false for a line with no gaps to see, or more than float64 can
 // place.
 func (s *stroker) dashed(points polygon) bool {
-	if len(points) < 2 || !(s.period > 0) || (s.crowded || s.period*s.m.size() < s.shortest) && s.filled() {
+	if len(points) < 2 || !(s.period > 0) {
 		return false
 	}
+	times := 0.0
 	for i, b := range points[1:] {
-		if !(between(points[i], b).long/s.period < 1e12) {
-			return false
-		}
+		times += between(points[i], b).long / s.period
 	}
-	return true
+	// A short line that starts in a gap is shorter than the solid one.
+	short := s.crowded || s.period*s.m.size() < s.shortest
+	return times < 1e12 && !(short && times >= 100 && s.filled())
 }
 
 // filled is true when the caps of the dashes fill the gaps, or nearly.
@@ -442,6 +443,10 @@ func (s *stroker) cut(points polygon, closed bool) {
 			long += s.pixels(points[i], b)
 		}
 		c.widen(long / c.times)
+		if c.wide > 0 && c.share > 1 {
+			// One dash from the start of the line, wherever its pattern began.
+			c.at, c.left = 0, c.pattern[0]
+		}
 	}
 	c.hold = closed && c.at%2 == 0
 	c.begin(points[0])
