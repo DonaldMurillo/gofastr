@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/childexit"
 )
 
 // Event names a point in a session where hooks run.
@@ -144,10 +145,11 @@ func runOne(ctx context.Context, h Hook, env []string) Result {
 	var buf bytes.Buffer
 	cmd.Stdout = capped(&buf, 64*1024)
 	cmd.Stderr = cmd.Stdout
+	exited := childexit.Watch(cmd)
 
-	err := cmd.Run()
+	err := childexit.Err(cmd.Run())
 	dur := time.Since(start)
-	timedOut := cmdCtx.Err() == context.DeadlineExceeded
+	timedOut := !exited() && cmdCtx.Err() == context.DeadlineExceeded
 	pg.release(timedOut)
 
 	res := Result{
