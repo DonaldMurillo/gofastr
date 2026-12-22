@@ -39,6 +39,9 @@ type SearchInputConfig struct {
 	SubmitLabel string
 	// Method is "GET" (default) or "POST".
 	Method string
+	// Autofocus puts the cursor in an empty field when its page opens, after a
+	// client navigation too. It takes focus from nothing the reader is using.
+	Autofocus bool
 	// Class adds classes to the wrapper.
 	Class string
 	// ExtraAttrs land on the input; class, id, data-cui-*, type and name are dropped (typed Value and Label win when set).
@@ -159,6 +162,12 @@ func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
 			safe = html.Attrs{}
 		}
 		safe["autocomplete"] = "off"
+	}
+	if cfg.Autofocus {
+		if safe == nil {
+			safe = html.Attrs{}
+		}
+		safe["autofocus"] = ""
 	}
 	return safe
 }

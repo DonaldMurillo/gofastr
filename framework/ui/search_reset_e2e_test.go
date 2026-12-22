@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -60,6 +61,40 @@ func TestSearchClearWithNamedFormControl(t *testing.T) {
 			want := `[["` + tc.control + `",""]]`
 			if got != want {
 				t.Fatalf("clear submitted %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// The browser honours autofocus once per document, so a field a client
+// navigation brings takes focus from the page, and from nothing in use.
+func TestSearchAutofocusAfterArrival(t *testing.T) {
+	field := func(id, value string) string {
+		return string(ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: id, Value: value, Autofocus: true}))
+	}
+	ctx := moduleTestCtx(t, `<button id="busy">Busy</button><div id="cell" tabindex="-1"></div>`+string(ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: "first"})))
+	if !pollJS(ctx, moduleLoaded("searchinput")) {
+		t.Fatal("searchinput did not load")
+	}
+	for _, tc := range []struct{ name, from, value, want string }{
+		{"from the page", "cell", "", "query"},
+		{"not from a control", "busy", "", "busy"},
+		{"not with words in it", "cell", "pooling", "cell"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`(async () => {
+				const cell = document.getElementById('cell');
+				document.getElementById('`+tc.from+`').focus();
+				cell.innerHTML = `+strconv.Quote(field("query", tc.value))+`;
+				window.__gofastr._moduleScanners.searchinput(cell);
+				await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+				return document.activeElement.id;
+			})()`, &got, chromedp.EvalAwaitPromise)); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("focus is on %q, want %q", got, tc.want)
 			}
 		})
 	}
