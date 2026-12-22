@@ -14,7 +14,7 @@ MCP support by itself is table stakes today (Supabase, FastAPI-MCP, and communit
 
 **Next.js** is a TypeScript and React framework with server rendering, file-based routing, a large library of third-party React components, and a Node build step.
 
-**The trade-off:** Next.js gives you React, npm packages, and complex client-side state when most of your application runs in the browser. GoFastr trades React and npm for plain Go components, a ~18 KB gzipped shared browser runtime that loads small behavior modules per control, and one compiled binary with SQLite or Postgres, auth, and MCP built in.
+**The trade-off:** Next.js gives you React, npm packages, and complex client-side state when most of your application runs in the browser. GoFastr trades React and npm for plain Go components, a ~19 KB gzipped shared browser runtime that loads small behavior modules per control, and one compiled binary with SQLite or Postgres, auth, and MCP built in.
 
 - **Choose Next.js** when your app needs heavy client-side interaction, third-party React libraries, or a team that already works in TypeScript.
 - **Choose GoFastr** when you want to write the UI and backend in Go, skip the JS bundler, and ship one binary to a small server.
@@ -41,16 +41,16 @@ MCP support by itself is table stakes today (Supabase, FastAPI-MCP, and communit
 
 **Encore** is a mature, commercially backed Go backend framework where databases, Pub/Sub, cron, and secrets are declared in code and provisioned by Encore's toolchain and cloud/self-hosted runtime.
 
-**The trade-off:** Encore manages infrastructure and distributed tracing for you, at the cost of coupling your build and runtime to Encore's platform. GoFastr has no platform—`go build` emits a plain static binary with a normal `go.mod` and zero telemetry—and also covers the server-rendered UI layer.
+**The trade-off:** Encore manages infrastructure and distributed tracing for you, at the cost of building with Encore's compiler and running on its runtime library. GoFastr has no platform—`go build` emits a plain static binary with a normal `go.mod` and zero telemetry—and also covers the server-rendered UI layer.
 
 - **Choose Encore** when you want managed cloud infrastructure, built-in distributed tracing, and a mature backend platform.
 - **Choose GoFastr** when you want full-stack Go (including UI) with nothing between your binary and a VPS.
 
 ## vs Wasp
 
-**Wasp** is a full-stack JS/TS framework where a `main.wasp` file compiles to a React + Node + Prisma app. It is more mature, with a dedicated team and production community.
+**Wasp** is a full-stack JS/TS framework where a `main.wasp.ts` spec (it replaced the `main.wasp` language in 0.24) compiles to a React + Node + Prisma app. It is more mature, with a dedicated team and production community.
 
-**The trade-off:** Wasp uses a *canonical declaration*—`main.wasp` stays the source of truth and owns the generated code. GoFastr's optional `gofastr.yml` app spec is strictly *scaffold-and-own*: it generates idiomatic Go once, refuses to clobber your edits, and can be deleted immediately. On top of that, GoFastr compiles to one static Go binary with SSR + islands instead of a Node + React stack.
+**The trade-off:** Wasp uses a *canonical declaration*—`main.wasp.ts` stays the source of truth and owns the generated code. GoFastr's optional `gofastr.yml` app spec is strictly *scaffold-and-own*: it generates idiomatic Go once, refuses to clobber your edits, and can be deleted immediately. On top of that, GoFastr compiles to one static Go binary with SSR + islands instead of a Node + React stack.
 
 - **Choose Wasp** if your team lives in TypeScript and React.
 - **Choose GoFastr** if you want Go's single-binary deployment, compile-time checks, and plain source files you own.

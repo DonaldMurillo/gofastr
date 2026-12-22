@@ -34,7 +34,7 @@ pngBytes, err := placeholder.PNG().Bytes()
 ## Safety limits (image bombs)
 
 Decoding untrusted user uploads is a classic memory-exhaustion vector (a tiny compressed PNG that expands to a 50,000 × 50,000 pixel bitmap). `framework/image` enforces bounds **before** allocating pixel buffers:
-- Checks `image.DecodeConfig` dimensions first and refuses images exceeding maximum width, height, or total pixel count (`image.Config.MaxPixels`, `DefaultMaxPixels` 64 MP when zero).
+- Checks `image.DecodeConfig` dimensions first and refuses images over the total pixel count (`image.Config.MaxPixels`, `DefaultMaxPixels` 64 MP when zero).
 - Caps input byte reads at `image.Config.MaxSourceBytes` (`DefaultMaxSourceBytes`, 64 MiB by default) across `Decode`, `DecodeWithConfig`, `DecodeBytes`, `DecodeBytesWithConfig`, `Open`, and `OpenFS`, returning `ErrSourceTooLarge` before buffering or decoding oversized payloads.
 - Strips EXIF/ICC/comment metadata on output so user photos never leak camera location or embed polyglot payloads.
 

@@ -55,7 +55,7 @@ with `uiapp.NewLayout` and compose `ui.Sidebar`, `ui.ContentRow` and
 the app's own header, footer and docs-page packages (`gofastr generate package siteheader`, `sitefooter`, or `docpage`) in its build
 function. The runtime's
 active-link sweep marks the current nav item — never read the route in
-the static chrome (the `layoutfunc` lint flags it). The four page
+the static chrome (`gofastr verify` reports it). The four page
 shapes are recipes: `gofastr docs ui-composition-recipes`; the
 primitive: `gofastr docs layouts`; real apps: `examples/meridian` and
 `examples/site` itself.

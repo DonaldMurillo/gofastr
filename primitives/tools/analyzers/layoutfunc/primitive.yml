@@ -25,10 +25,11 @@ invariants:
     rule: A read outside any build body, such as in a resolver, a screen Load or a helper, is not reported, and _test.go files are skipped.
     enforced_by:
       - test: internal/analyzers/layoutfunc.TestLayoutFuncReadingMatchOutsideAreaIsFlagged
-  - id: module-from-the-pass-or-the-flag
-    rule: The app and route packages are found under the module go vet reports, or under the -module flag when the driver reports none, and with neither the pass reports nothing.
+  - id: fires-in-any-module
+    rule: The app and route packages are matched by the framework's own import paths, whatever module is being vetted, so gofastr verify reports the read in an app as go vet does in this repository.
     enforced_by:
       - test: internal/analyzers/layoutfunc.TestLayoutFuncReadingMatchOutsideAreaIsFlagged
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyReportsRouteReadsInAnAppsLayout
 decisions:
   - id: lexical-not-dataflow
     date: 2026-11-29

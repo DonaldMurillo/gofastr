@@ -96,6 +96,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Agent host](agent-host.md): chat-host surfaces and MCP App widgets.
 - [A2A task exchange](a2a.md): Agent2Agent v1.0 skills and task lifecycle.
 - [Web Bot Auth](web-bot-auth.md): cryptographic bot identity verification.
+- [AI providers (experimental)](ai.md): calling model providers from trusted server code with `battery/ai`.
 - [WebMCP bridge (experimental)](webmcp.md): exposing server tools to in-browser agents.
 - [Generative UI](generative-ui.md): composing the design system instead of emitting raw markup.
 - [Kiln](kiln.md) and [ACP](acp.md): experimental agent-driven build mode and Agent Client Protocol server.
