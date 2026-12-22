@@ -4,6 +4,8 @@ import (
 	"fmt"
 	stdhtml "html"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -33,7 +35,8 @@ func WithExtraScripts(urls ...string) Option {
 }
 
 // WithHeadHTML injects scrubbed raw HTML into every page's <head>; prefer the
-// typed head options. A description meta in it is the site description.
+// typed head options. A description, og: or twitter: meta in it is a site
+// default that a page's own replaces.
 func WithHeadHTML(html string) Option {
 	return func(ds *UIHost) {
 		ds.headHTML = html
@@ -126,46 +129,54 @@ func WithRobotsMeta(directives string) Option {
 	}
 }
 
+// setSocialTag sets one site-wide social tag; a later option replaces an
+// earlier one's.
+func (ds *UIHost) setSocialTag(attr, key, value string) {
+	open := fmt.Sprintf(`<meta %s="%s" `, attr, key)
+	ds.socialTags = slices.DeleteFunc(ds.socialTags, func(t string) bool { return strings.HasPrefix(t, open) })
+	ds.socialTags = append(ds.socialTags, open+`content="`+stdhtml.EscapeString(value)+`">`)
+}
+
 // WithOpenGraph adds the non-empty Open Graph tags; an unsafe Image or URL is
-// dropped.
+// dropped. Used twice, the later value of a tag counts.
 func WithOpenGraph(og OG) Option {
 	return func(ds *UIHost) {
 		if og.Title != "" {
-			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta property="og:title" content="%s">`, stdhtml.EscapeString(og.Title)))
+			ds.setSocialTag("property", "og:title", og.Title)
 		}
 		if og.Description != "" {
-			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta property="og:description" content="%s">`, stdhtml.EscapeString(og.Description)))
+			ds.setSocialTag("property", "og:description", og.Description)
 		}
 		if og.Image != "" && isSafeHeadURL(og.Image) {
-			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta property="og:image" content="%s">`, stdhtml.EscapeString(og.Image)))
+			ds.setSocialTag("property", "og:image", og.Image)
 		}
 		if og.URL != "" && isSafeHeadURL(og.URL) {
-			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta property="og:url" content="%s">`, stdhtml.EscapeString(og.URL)))
+			ds.setSocialTag("property", "og:url", og.URL)
 		}
 		if og.Type != "" {
-			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta property="og:type" content="%s">`, stdhtml.EscapeString(og.Type)))
+			ds.setSocialTag("property", "og:type", og.Type)
 		}
 	}
 }
 
 // WithTwitterCard adds the non-empty Twitter Card tags; an unsafe Image is
-// dropped.
+// dropped. Used twice, the later value of a tag counts.
 func WithTwitterCard(tc TwitterCard) Option {
 	return func(ds *UIHost) {
 		if tc.Card != "" {
-			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta name="twitter:card" content="%s">`, stdhtml.EscapeString(tc.Card)))
+			ds.setSocialTag("name", "twitter:card", tc.Card)
 		}
 		if tc.Title != "" {
-			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta name="twitter:title" content="%s">`, stdhtml.EscapeString(tc.Title)))
+			ds.setSocialTag("name", "twitter:title", tc.Title)
 		}
 		if tc.Description != "" {
-			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta name="twitter:description" content="%s">`, stdhtml.EscapeString(tc.Description)))
+			ds.setSocialTag("name", "twitter:description", tc.Description)
 		}
 		if tc.Image != "" && isSafeHeadURL(tc.Image) {
-			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta name="twitter:image" content="%s">`, stdhtml.EscapeString(tc.Image)))
+			ds.setSocialTag("name", "twitter:image", tc.Image)
 		}
 		if tc.Site != "" {
-			ds.socialTags = append(ds.socialTags, fmt.Sprintf(`<meta name="twitter:site" content="%s">`, stdhtml.EscapeString(tc.Site)))
+			ds.setSocialTag("name", "twitter:site", tc.Site)
 		}
 	}
 }
