@@ -352,6 +352,7 @@ func validateAppSpecSeedTypes(bp AppSpec, entitiesByName map[string]framework.En
 		for i, row := range seed.Rows {
 			validateSeedRowTypes(&errs, entitiesByName, decl, i+1, row)
 		}
+		validateSeedOwner(&errs, bp, decl)
 		validateSeedBoots(&errs, bp, decl, seed)
 	}
 	return errs.err()

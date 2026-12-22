@@ -17,6 +17,27 @@ func appSpecHasBeforeCreate(hooks []AppSpecHook, entity string) bool {
 	return slices.ContainsFunc(hooks, func(h AppSpecHook) bool { return h.Entity == entity && h.When == "before_create" })
 }
 
+// validateSeedOwner refuses a seed of owned rows in a spec that creates no admin to own them.
+func validateSeedOwner(errs *schemaErrors, bp AppSpec, decl framework.EntityDeclaration) {
+	owner := EntityDeclarationScope(decl).OwnerField
+	if owner == "" || bp.appless {
+		return
+	}
+	var missing []string
+	if !bp.App.Auth.Enabled {
+		missing = append(missing, "app.auth.enabled")
+	}
+	if bp.App.Admin.SeedEmail == "" {
+		missing = append(missing, "app.admin.seed_email")
+	}
+	if bp.App.Admin.SeedPassword == "" {
+		missing = append(missing, "app.admin.seed_password")
+	}
+	if len(missing) > 0 {
+		errs.add(fmt.Errorf("app spec: seed for entity %q has no user to own its rows (owner_field %q): the generated app seeds them as the admin it creates, and without one the first start aborts. Set %s, or leave the entity out of seed", decl.Name, owner, strings.Join(missing, ", ")))
+	}
+}
+
 func validateSeedBoots(errs *schemaErrors, bp AppSpec, decl framework.EntityDeclaration, seed AppSpecSeedEntity) {
 	fields, err := AppSpecEntityFields(decl)
 	if err != nil || appSpecHasBeforeCreate(bp.Hooks, decl.Name) {

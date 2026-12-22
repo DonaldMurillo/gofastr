@@ -184,6 +184,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr validate` refuses seed rows that belong to a user (`owner_field`)
+  when the app creates no admin to own them, and names the missing settings.
+  Before, such an app stopped at every start.
 - `gofastr validate` refuses seed rows the app's first start would refuse,
   naming the entity, row and field: a required field left out, a unique value
   used twice, a date or decimal that is none. A seed's `count:` now makes
