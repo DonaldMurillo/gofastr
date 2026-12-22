@@ -108,6 +108,7 @@ func buildApp() (*framework.App, string, error) {
 
 	registerWelcome(fwApp, site, members)
 	host := uihost.New(site, uihost.WithStaticDir("static"))
+	registerBoard(fwApp, site)
 	registerTeam(fwApp, site, host, members)
 	registerCRUDScreens(fwApp, site, fwApp.EntityUI(entityui.Extensions{}))
 	// static/ is served at the site root: static/logo.svg is /logo.svg.

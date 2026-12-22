@@ -148,6 +148,14 @@ func jobAccess() framework.AccessControl {
 // JobStatuses lists every job status in board order.
 var JobStatuses = []string{"scheduled", "en_route", "in_progress", "completed", "cancelled"}
 
+// JobMoves are the status changes a job can go through.
+var JobMoves = []framework.Transition{
+	{Key: "dispatch", Label: "En route", From: []string{"scheduled"}, To: "en_route"},
+	{Key: "start", Label: "Start work", From: []string{"scheduled", "en_route"}, To: "in_progress"},
+	{Key: "complete", Label: "Complete", From: []string{"in_progress"}, To: "completed", Stamp: "completed_at"},
+	{Key: "cancel", Label: "Cancel job", From: []string{"scheduled", "en_route", "in_progress"}, To: "cancelled", Variant: "danger", Permission: "jobs:write"},
+}
+
 func jobs() framework.EntityConfig {
 	return framework.EntityConfig{
 		Fields: []schema.Field{
@@ -171,14 +179,9 @@ func jobs() framework.EntityConfig {
 		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true, Access: jobAccess()},
 		Scope:        &framework.ScopeConfig{MultiTenant: true},
 		States: &framework.StatesConfig{
-			Field:   "status",
-			Initial: []string{"scheduled"},
-			Transitions: []framework.Transition{
-				{Key: "dispatch", Label: "En route", From: []string{"scheduled"}, To: "en_route"},
-				{Key: "start", Label: "Start work", From: []string{"scheduled", "en_route"}, To: "in_progress"},
-				{Key: "complete", Label: "Complete", From: []string{"in_progress"}, To: "completed", Stamp: "completed_at"},
-				{Key: "cancel", Label: "Cancel job", From: []string{"scheduled", "en_route", "in_progress"}, To: "cancelled", Variant: "danger", Permission: "jobs:write"},
-			},
+			Field:       "status",
+			Initial:     []string{"scheduled"},
+			Transitions: JobMoves,
 		},
 		Display: &framework.DisplayConfig{
 			Singular: "Job", Plural: "Jobs",
