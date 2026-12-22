@@ -19,6 +19,7 @@ import (
 const (
 	profilePrefix = "gofastr-dev-browser-"
 	profileRecord = "gofastr.lock"
+	asideSuffix   = "-old"
 	recordBytes   = 64
 	removeWait    = 5 * time.Second
 	unnamedAge    = time.Hour
@@ -54,7 +55,7 @@ func (p *profile) usedBy(browser *os.Process) error {
 
 func (p *profile) remove() {
 	p.record.Close()
-	_ = chromedptest.RemoveProfile(p.dir, removeWait, func(dir string) error {
+	_ = chromedptest.RemoveProfile(setAside(p.dir), removeWait, func(dir string) error {
 		root, err := os.OpenRoot(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -77,15 +78,29 @@ func SweepProfiles() {
 		if err != nil || !listed.IsDir() || !ownedByUser(listed) {
 			continue
 		}
-		root, err := openListed(filepath.Join(temp, e.Name()), listed)
+		dir := filepath.Join(temp, e.Name())
+		root, err := openListed(dir, listed)
 		if err != nil {
 			continue
 		}
-		if abandoned(root) {
+		left := abandoned(root)
+		root.Close()
+		if !left {
+			continue
+		}
+		if root, err = openListed(setAside(dir), listed); err == nil {
 			_ = empty(root)
 		}
-		root.Close()
 	}
+}
+
+// setAside renames dir, since a process of the browser that is still ending writes by the old name.
+// Windows refuses while anything holds dir open.
+func setAside(dir string) string {
+	if aside := dir + asideSuffix; !strings.HasSuffix(dir, asideSuffix) && os.Rename(dir, aside) == nil {
+		return aside
+	}
+	return dir
 }
 
 func openListed(dir string, listed fs.FileInfo) (*os.Root, error) {
@@ -123,11 +138,6 @@ func abandoned(root *os.Root) bool {
 
 func empty(root *os.Root) error {
 	defer root.Close()
-	dir := filepath.Clean(root.Name())
-	// A process of the browser that is still ending writes by the old name.
-	if aside := dir + "-old"; os.Rename(dir, aside) == nil {
-		dir = aside
-	}
 	entries, err := fs.ReadDir(root.FS(), ".")
 	for _, e := range entries {
 		if e.Name() != profileRecord {
@@ -141,5 +151,5 @@ func empty(root *os.Root) error {
 		return err
 	}
 	root.Close()
-	return os.Remove(dir)
+	return os.Remove(filepath.Clean(root.Name()))
 }

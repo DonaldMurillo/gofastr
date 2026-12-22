@@ -61,9 +61,14 @@ func NewBrowser(t *testing.T) context.Context {
 // browserStartBudget bounds how long NewBrowserContext waits for Chrome to answer.
 const browserStartBudget = 90 * time.Second
 
-// NewBrowserContext starts a headless browser, or errors; call cancel. An
-// option in extra wins over the default for the same flag.
-func NewBrowserContext(parent context.Context, extra ...chromedp.ExecAllocatorOption) (context.Context, context.CancelFunc, error) {
+// NewBrowserContext starts a headless browser, or errors; call cancel.
+func NewBrowserContext(parent context.Context) (context.Context, context.CancelFunc, error) {
+	return NewBrowserContextWith(parent)
+}
+
+// NewBrowserContextWith is [NewBrowserContext] with allocator options that
+// win over its own for the same flag.
+func NewBrowserContextWith(parent context.Context, extra ...chromedp.ExecAllocatorOption) (context.Context, context.CancelFunc, error) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", true),
 		chromedp.Flag("disable-gpu", true),

@@ -58,6 +58,8 @@ few lines, and link the PR or the docs page for the rest.
   `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
   `App.SetDevPeople` and `App.DevPeople`.
 
+- `axetest.NewBrowserContextWith` starts the audit browser with chromedp
+  allocator options of your own.
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
   banner (`Consent`), keeps the choice in a first-party cookie, and loads
   gated scripts only for granted categories. `ui.ConsentBanner`,

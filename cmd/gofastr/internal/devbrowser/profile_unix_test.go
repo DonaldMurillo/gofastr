@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestSweepLeavesAnotherUsersDirectory(t *testing.T) {
@@ -65,5 +66,33 @@ func TestASweepThatFailsIsTakenUpByTheNext(t *testing.T) {
 	SweepProfiles()
 	if left, _ := os.ReadDir(root); len(left) > 0 {
 		t.Errorf("the next sweep left %v", left)
+	}
+}
+
+func TestClosingWaitsForAHeldFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes from a read-only directory")
+	}
+	root := tempRoot(t)
+	p, err := newProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := filepath.Join(p.dir, "Default")
+	if err := os.MkdirAll(filepath.Join(held, "Cookies"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(held, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() {
+		found, _ := filepath.Glob(filepath.Join(root, "*", "Default"))
+		for _, dir := range found {
+			os.Chmod(dir, 0o700)
+		}
+	})
+	p.remove()
+	if left, _ := os.ReadDir(root); len(left) > 0 {
+		t.Errorf("closing left %v", left)
 	}
 }

@@ -91,7 +91,7 @@ func (b *Browser) start(ctx context.Context) error {
 	}
 	life, end := context.WithCancel(context.WithoutCancel(ctx))
 	stillWanted := context.AfterFunc(ctx, end)
-	browser, cancel, err := axetest.NewBrowserContext(life, chromedp.UserDataDir(home.dir))
+	browser, cancel, err := axetest.NewBrowserContextWith(life, chromedp.UserDataDir(home.dir))
 	if err != nil {
 		end()
 		home.remove()

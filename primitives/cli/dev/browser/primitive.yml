@@ -37,6 +37,7 @@ invariants:
     rule: The browser's profile is removed when the command ends, and one that a killed command left is removed by the first later start of gofastr dev mcp, or of its browser, that finds the old browser ended. One whose browser was killed while it started names no browser and is removed once it is unnamedAge old. A removal that fails leaves the record, so the next start takes it up.
     enforced_by:
       - test: cmd/gofastr/internal/devbrowser.TestClosingRemovesTheProfile
+      - test: cmd/gofastr/internal/devbrowser.TestClosingWaitsForAHeldFile
       - test: cmd/gofastr/internal/devbrowser.TestAKilledCommandsProfileIsRemoved
       - test: cmd/gofastr/internal/devcmd.TestBridgeRemovesAKilledCommandsProfile
       - test: cmd/gofastr/internal/devbrowser.TestSweepTakesAnUnnamedProfileLater
