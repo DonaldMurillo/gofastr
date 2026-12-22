@@ -714,6 +714,40 @@ func paint(img *image.RGBA) float64 {
 	return float64(sum) / 255
 }
 
+func TestShortLinesKeepTheirShade(t *testing.T) {
+	for name, tc := range map[string]struct {
+		long, width float64
+		cap         canvas.Cap
+		dash        []float64
+		many        int
+	}{
+		"one dash each":           {6, 2, canvas.RoundCap, []float64{3, 3}, 85_000},
+		"a few dots each":         {6, 1, canvas.RoundCap, []float64{0, 1.5}, 130_000},
+		"too many dashes to draw": {6.5, 1, canvas.ButtCap, []float64{0.1, 0.1}, 130_000},
+	} {
+		each := func(lines int) float64 {
+			img, err := canvaspng.Render(canvas.Config{Width: 4000, Height: 6 * (lines/400 + 1), Label: name, Draw: func(c *canvas.Context) {
+				c.SetLineWidth(tc.width)
+				c.SetLineCap(tc.cap)
+				c.SetLineDash(tc.dash...)
+				for i := range lines {
+					x, y := float64(10*(i%400)+2), float64(6*(i/400)+3)
+					c.MoveTo(x, y)
+					c.LineTo(x+tc.long, y)
+				}
+				c.Stroke()
+			}}, canvaspng.Options{Background: "transparent"})
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			return paint(img) / float64(lines)
+		}
+		if got, want := each(tc.many), each(400); math.Abs(got-want) > 0.02*want {
+			t.Errorf("%s: a line has %.2f pixels of paint, want %.2f", name, got, want)
+		}
+	}
+}
+
 func TestManyDashesKeepTheEndsOfTheLine(t *testing.T) {
 	for _, dash := range [][]float64{{1e-4, 1e-4}, {0.1, 1.4}} {
 		img, err := canvaspng.Render(canvas.Config{Width: 1040, Height: 2400, Label: "x", Draw: func(c *canvas.Context) {
@@ -735,7 +769,7 @@ func TestManyDashesKeepTheEndsOfTheLine(t *testing.T) {
 	}
 }
 
-func TestManyCapsLeaveRoomForTurns(t *testing.T) {
+func TestManyCapsOfALineWithTurns(t *testing.T) {
 	_, err := canvaspng.Render(canvas.Config{Width: 1200, Height: 6200, Label: "x", Draw: func(c *canvas.Context) {
 		c.SetLineWidth(2)
 		c.SetLineCap(canvas.RoundCap)
@@ -814,8 +848,6 @@ func TestStrokeRectStartsAtItsTopLeft(t *testing.T) {
 	}
 }
 
-// Of an image over the limit for a picture only what can be seen is resized,
-// and it is where the same part of the image goes when that is drawn alone.
 // firstApart is the first place where two pictures differ by more than rounding.
 func firstApart(got, want []byte) int {
 	for i, v := range want {
@@ -826,6 +858,8 @@ func firstApart(got, want []byte) int {
 	return -1
 }
 
+// Of an image over the limit for a picture only what can be seen is resized,
+// and it is where the same part of the image goes when that is drawn alone.
 func TestLargeImagesAreCropped(t *testing.T) {
 	const side = 16_000
 	opts := canvaspng.Options{Background: "transparent", Image: func(string) (image.Image, error) { return checks(side), nil }}

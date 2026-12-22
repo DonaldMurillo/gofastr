@@ -28,7 +28,7 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestRefusals
   - id: odd-drawings-finish
-    rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic, and an image drawn again at the same size is not resized again. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error. Dashes too many to draw one by one are drawn longer and keep their shade, caps included; ones long enough to see keep their length until there are twice as many, or their caps have too many corners. Of an image larger than a picture may be, only what can be seen is resized, and an image is read a row at a time.
+    rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic, and an image drawn again at the same size is not resized again. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error. Dashes too many to draw one by one are drawn longer and keep their shade, caps included; ones long enough to see keep their length until there are twice as many, or until the outline has over 4,000,000 corners. A line that has its pattern fewer than eight times is drawn as it is. Of an image larger than a picture may be, only what can be seen is resized, and an image is read a row at a time.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestOddDrawingsFinish
       - test: framework/experimental/canvas/canvaspng.TestHugeBlurFinishes
@@ -39,7 +39,8 @@ invariants:
       - test: framework/experimental/canvas/canvaspng.TestThinDashesKeepTheirShade
       - test: framework/experimental/canvas/canvaspng.TestCapsKeepTheirShade
       - test: framework/experimental/canvas/canvaspng.TestManyCapsAreDrawn
-      - test: framework/experimental/canvas/canvaspng.TestManyCapsLeaveRoomForTurns
+      - test: framework/experimental/canvas/canvaspng.TestManyCapsOfALineWithTurns
+      - test: framework/experimental/canvas/canvaspng.TestShortLinesKeepTheirShade
       - test: framework/experimental/canvas/canvaspng.TestManyDashesKeepTheEndsOfTheLine
       - test: framework/experimental/canvas/canvaspng.TestDashesThatCanBeSeenKeepTheirLength
       - test: framework/experimental/canvas/canvaspng.TestDashesOfAFlatDrawing
