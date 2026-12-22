@@ -649,7 +649,7 @@ func (d *entityDiff) liveReferrers() []string {
 	for _, child := range slices.Sorted(maps.Keys(d.env.fks)) {
 		for _, fk := range d.env.fks[child] {
 			if strings.EqualFold(fk.refTable, d.ent.GetTable()) {
-				out = append(out, fkKeepKey(child, fk.cols))
+				out = append(out, fkKeepKey(child, fk.cols), fkKeepKey(child, d.env.renamedCols(child, fk.cols, d.all)))
 			}
 		}
 	}

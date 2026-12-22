@@ -74,6 +74,10 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestSweepConstraintsChildRenameKeepsKey
       - test: framework/migrate.TestParentKeyRenameKeepsChildKey
+  - id: key-change-follows-renames
+    rule: When a table that references a key changes its own columns' names in the same file or diff as the key, a foreign key whose column name belongs to another column until the renames have run is added after them, and DiffSchema's key change lets go of a live foreign key under its old and its new column name.
+    enforced_by:
+      - test: framework/migrate.TestKeyChangeAwaitsRenameChain
   - id: new-tables-may-relate-to-each-other
     rule: On Postgres a foreign key onto a table that the same boot, diff or generated file creates later is left out of the CREATE TABLE and added after every table exists, so new tables whose relations form a circle are created. A generated file that drops such tables drops those foreign keys first, and its Down adds them once every table is back. The snapshot records the full CREATE TABLE either way.
     enforced_by:
