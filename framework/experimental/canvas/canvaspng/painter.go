@@ -353,7 +353,8 @@ func (p *painter) text(a args, draw func(path) error) error {
 	return draw(shape)
 }
 
-// labelSize is the theme's --text-xs, and labelLead half its line's spacing.
+// labelSize is the default theme's --text-xs, and labelLead half of what its
+// --leading-snug adds.
 const labelSize, labelLead = 12.0, 0.2 * 12
 
 type label struct {

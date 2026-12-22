@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/ownstyle"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
@@ -133,6 +134,26 @@ func (s screen) RenderCtx(context.Context) render.HTML {
 	return ui.Stack(ui.StackConfig{}, ui.PageHeader(ui.PageHeaderConfig{Title: "Canvas"}), s.body())
 }
 
+var hostStyle = ownstyle.Must("canvas-host", ownstyle.KindScoped, `
+.mine { color: rgb(0, 128, 0); }
+.narrow { max-inline-size: 60px; }
+`)
+
+func styled() render.HTML {
+	return canvas.Render(canvas.Config{Width: 200, Height: 100, Label: "Styled", Class: "narrow", Draw: func(c *canvas.Context) {
+		c.Place(hostStyle.Scope(html.Div(html.DivConfig{}, html.Span(html.TextConfig{Class: "mine"}, render.Text("P")))), 0, 0, 20, 20)
+	}})
+}
+
+func TestTheHostStylesWhatIsItsOwn(t *testing.T) {
+	base := startHost(t)
+	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	chromedptest.MustDo(t, tab, chromedp.Navigate(base+"/"), poll(`!!window.__gofastr?.navigate`), run(`window.__gofastr.navigate('/styled')`), poll(`!!document.querySelector('.narrow canvas')?.style.width`))
+	const want = "60px rgb(0, 128, 0)"
+	const got = `getComputedStyle(document.querySelector('.narrow')).width + ' ' + getComputedStyle(document.querySelector('.mine')).color`
+	chromedptest.MustDo(t, tab, poll(got+` === '`+want+`'`))
+}
+
 func startHost(t *testing.T) string {
 	t.Helper()
 	var dot bytes.Buffer
@@ -161,6 +182,7 @@ func startHost(t *testing.T) string {
 	} {
 		site.RegisterScreen(uiapp.NewScreen(path, &screen{body: body}), nil)
 	}
+	site.RegisterScreen(uiapp.NewScreen("/styled", &screen{body: styled}).WithStyle(hostStyle), nil)
 	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "canvas-e2e"}))
 	app.Router().Get("/dot.png", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Later than the module, so the drawing has to notice the load.

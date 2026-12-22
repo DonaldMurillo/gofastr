@@ -134,6 +134,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas.TestWhatIsOverADrawingStaysOnIt
       - test: framework/experimental/canvas.TestLabelsSitWhereTheyAreAligned
+  - id: the-host-styles-the-root
+    rule: A host's own style reaches the canvas's outer element by Config.Class and wins over the canvas's, and reaches HTML the host scopes to that style before Place. The canvas's sheet loads with the first canvas, on a page move too.
+    enforced_by:
+      - test: framework/experimental/canvas.TestTheHostStylesWhatIsItsOwn
   - id: a-drag-keeps-the-pointer
     rule: A drag that started on the drawing with the main button or a finger keeps the pointer until it ends, over an iframe and an update too. One that the browser cancels, or whose release the page did not see, leaves the box as it was. The click that ends it is on the drawing, so a popover around it stays open. A finger that moves up or down scrolls the page.
     enforced_by:

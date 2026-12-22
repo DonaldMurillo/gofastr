@@ -272,7 +272,7 @@ func (m *mean) add(line *image.RGBA64, weight float32) {
 func (m *mean) write(img *image.RGBA, row int) {
 	if row >= 0 {
 		for i, v := range m.sum {
-			img.Pix[row*img.Stride+i] = uint8(uint32(v/m.weight+0.5) >> 8)
+			img.Pix[row*img.Stride+i] = uint8(uint32(min(v/m.weight+0.5, 65535)) >> 8)
 		}
 	}
 	clear(m.sum)

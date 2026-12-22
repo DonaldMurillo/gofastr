@@ -10,3 +10,16 @@ func Fit(w, h int, a, b, c, d float64) (int, int) {
 }
 
 var Resize = resize
+
+// Kept is how many pixels are kept after img is resized to each size in turn.
+func Kept(img image.Image, to ...image.Point) int {
+	var r resized
+	for _, size := range to {
+		r.get(img, imageSize{part: img.Bounds(), to: size})
+	}
+	pixels := 0
+	for _, small := range r.kept {
+		pixels += len(small.Pix) / 4
+	}
+	return pixels
+}

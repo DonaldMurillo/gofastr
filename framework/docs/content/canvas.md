@@ -130,6 +130,8 @@ For other shapes, set a style once for all the marks that share it, and put shap
 
 `Place(html, x, y, w, h)` puts any HTML in a rectangle over the drawing, such as a button. Both follow the current transform, move with a `Transition` and shrink with the canvas. Each one is an element in the page, so link the marks a reader would open, not thousands of them.
 
+The canvas has an [owned style](layouts.md#owned-styles-stylecss), where the style of your screen or layout stops. Your style still reaches the canvas's outer element by its `Class`. To use it on HTML you place, put it on that HTML: `BoardStyle.Scope(html)`.
+
 ## Let a reader mark an area
 
 `Config.Select` lets a reader drag a box over the drawing. Arrow keys, Shift and arrow keys, Enter and Escape do the same from the keyboard. The box goes to your handler in the drawing's pixels, and `Scale.Value` turns those back into your values:
@@ -257,7 +259,7 @@ func main() {
 | `Fonts` | The TrueType or OpenType files text is drawn with: `Family`, `Weight`, `Italic` and `Data`. A file with no `Family` is used for every family without its own. |
 | `Image` | Returns the picture for a `DrawImage` URL. |
 
-`Encode` returns an error instead of leaving something out: text with no font file, a letter the font does not have, an image with no `Image` function, an image over 65,535 pixels on a side or 268,435,456 in all, or a color it cannot read. A picture has at most 16,777,216 pixels, and a very long one cannot have a wide shadow blur. It lays text out left to right with kerning and without ligatures. Arabic, Hebrew, Hindi and other scripts whose letters join, stack or run right to left are an error. HTML from `Place` and `Link` is left out of the picture; `Label` is drawn.
+`Encode` returns an error instead of leaving something out: text with no font file, a letter the font does not have, an image with no `Image` function, an image over 65,535 pixels on a side or 268,435,456 in all, or a color it cannot read. A picture has at most 16,777,216 pixels, and a very long one cannot have a wide shadow blur. It lays text out left to right with kerning and without ligatures. Arabic, Hebrew, Hindi and other scripts whose letters join, stack or run right to left are an error. HTML from `Place` and `Link` is left out of the picture; `Label` is drawn, in the default theme's size of 12 pixels.
 
 The picture is close to the browser's and not identical. In our eight test drawings, at one and two pixels to a CSS pixel, the average color difference from Chromium with font hinting off is at most 0.12%, and at most 0.8% in any part of 50 by 50 CSS pixels. Text differs most. Hinting fits small letters to the pixels and is a setting of the reader's system: with the slight hinting that Ubuntu uses, the same drawings differ by up to 0.2% on average and 1.2% in such a part.
 
