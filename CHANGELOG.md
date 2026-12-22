@@ -198,6 +198,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- The [image guide](framework/docs/content/image.md)'s first example makes an
+  upright thumbnail with the photo's own proportions. It said `Decode` turns a
+  photo and `Resize` keeps its proportions, which neither does by itself.
 - A generated app on SQLite finds the right rows when it compares a `date`
   field with a `time.Time`. `Eq` and `Gte` missed the rows of that day and `Lt`
   returned them. A date field's typed column is now a
