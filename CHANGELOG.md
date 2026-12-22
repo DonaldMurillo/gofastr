@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A nested child sent with an id its key cannot hold answers 404,** such as
+  text for an integer key. It answered 500 on Postgres, and an object or a
+  list as the id answered 500 on SQLite too.
 - **Subscribing a webhook again under the same ID keeps its first creation
   date on the memory store too.** `Subscribe` now answers the creation date
   and creator the store holds, on every store.
