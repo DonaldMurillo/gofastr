@@ -101,7 +101,7 @@
     if (drag) cancel({ pointerId: drag.pointer });
     leave();
     id = next;
-    box = sent(f);
+    show(f, box = sent(f));
     unsent = false;
   }
   // settle ends a submit. A box the server refused was not sent, and one it did
@@ -141,7 +141,7 @@
       settle(f, values, detail.ok);
     });
     // It is busy until its request ends, which a newer one on its signal does too.
-    new MutationObserver(() => f === area() || show(f, sent(f))).observe(copy, { attributeFilter: ['aria-busy'] });
+    new MutationObserver(() => f.parentElement.id === id || show(f, sent(f))).observe(copy, { attributeFilter: ['aria-busy'] });
     put(copy, f);
     HTMLFormElement.prototype.requestSubmit.call(copy);
   }

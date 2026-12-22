@@ -254,6 +254,7 @@ const waitingJS = `
 		open.pop()(new Response(status === 200 ? 'rows' : '{"error":"Too wide"}', { status, headers: { 'Content-Type': status === 200 ? 'text/html' : 'application/json' } }));
 		await wait(50);
 	};
+	const away = async (id, during) => { const el = document.querySelector('#' + id), was = el.parentElement, next = el.nextSibling; el.remove(); await during(); was.insertBefore(el, next); await wait(20); };
 	const log = () => out.push(['a', 'b'].map((id) => { const s = area(id).querySelector('span'); return s.hidden ? 'none' : s.style.left; }).join(' '));
 	const said = () => out.push(document.querySelector('#a [role=status]').textContent);`
 
@@ -276,6 +277,8 @@ func TestABoxOnItsWay(t *testing.T) {
 		"a drag, and it is taken":          {"others", `pointer('pointerdown', 0.6); pointer('pointermove', 0.9); pointer('pointerup', 0.9); await wait(20); await done(200); log(); said()`, "60% 10%, "},
 		"a newer one still out":            {"rows", `await send('a'); await send('b'); log(); pointer('pointerdown', 0.6); log()`, "10% 12%, 10% 12%"},
 		"a newer one on its signal":        {"rows", `await send('a'); await send('b'); await done(200); log()`, "10% 12%"},
+		"its drawing leaves and is back":   {"others", `await send('a'); await away('a', () => done(200)); log(); pointer('pointerdown', 0.6); log()`, "12% 10%, 12% 10%"},
+		"away when the reader left":        {"others", `key('a', 'ArrowRight'); await away('a', () => key('b', 'ArrowDown')); pointer('pointerdown', 0.6); log()`, "10% 10%"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tab := slideTab(t)
