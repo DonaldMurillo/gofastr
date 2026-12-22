@@ -522,6 +522,8 @@ func setupServer() *framework.App {
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/textarea/summary", textareaSummaryDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/textfield/workspace", textFieldDemo)
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/password/check", passwordCheckDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/onetimecode/verify", http.HandlerFunc(handleOneTimeCodeDemo))
@@ -994,7 +996,11 @@ var (
 	checkboxTermsDemo    = demoValidator(schema.Field{Name: "terms", Type: schema.Enum, Required: true, Values: []string{"accepted"}})
 	switchMFADemo        = demoValidator(schema.Field{Name: "enforce_mfa", Type: schema.Enum, Required: true, Values: []string{"true"}})
 	selectRegionDemo     = demoValidator(schema.Field{Name: "region", Type: schema.Enum, Required: true, Values: []string{"us", "eu"}})
-	formProjectDemo      = demoValidator(
+	textFieldDemo        = demoValidator(
+		schema.Field{Name: "workspace_slug", Type: schema.String, Required: true, Min: new(3.0), Max: new(32.0), Pattern: "^[a-z]+(-[a-z]+)*$"},
+		schema.Field{Name: "custom_domain", Type: schema.String, Required: true, Max: new(253.0), Pattern: `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`},
+	)
+	formProjectDemo = demoValidator(
 		projectSlugField,
 		schema.Field{Name: "seat_limit", Type: schema.Int, Required: true, Min: new(1.0)},
 	)
