@@ -90,6 +90,7 @@ var (
 			"ListenUnix": usesSocket, "ListenPacket": usesSocket, "ListenConfig": usesSocket, "ListenMulticastUDP": usesSocket,
 			"DefaultResolver": usesSocket, "Resolver": usesSocket, "LookupHost": usesSocket, "LookupIP": usesSocket, "LookupAddr": usesSocket,
 			"LookupMX": usesSocket, "LookupTXT": usesSocket, "LookupCNAME": usesSocket, "LookupSRV": usesSocket, "LookupNS": usesSocket,
+			"ResolveTCPAddr": usesSocket, "ResolveUDPAddr": usesSocket, "ResolveIPAddr": usesSocket,
 		},
 		frameworkModule + "/core/netguard":     {"GuardedTransport": usesGuard, "GuardRoundTripper": usesGuard, "GuardPlainTransport": usesGuard},
 		frameworkModule + "/internal/filelock": {"Lock": usesLock, "TryLock": usesLock},

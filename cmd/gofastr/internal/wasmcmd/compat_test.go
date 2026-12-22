@@ -24,11 +24,13 @@ import (
 	"example.com/app/copied"
 	"example.com/app/dialer"
 	"example.com/app/dot"
+	"example.com/app/field"
 	"example.com/app/generic"
 	"example.com/app/literal"
 	"example.com/app/mail"
 	"example.com/app/server"
 	"example.com/app/shell"
+	"example.com/app/signature"
 	"example.com/app/tagged"
 	"example.com/app/unused"
 	"example.com/app/value"
@@ -37,6 +39,7 @@ import (
 func main() {
 	fmt.Println(mail.Send(), shell.New().Go(), cee.Name(), tagged.Name(), unused.Fine())
 	fmt.Println(value.Run("ls"), dialer.Dial(), server.Run(), copied.Run(), dot.Run(), literal.Run(), (&generic.Pool[int]{}).Dial())
+	fmt.Println(field.Run(), signature.Run(nil))
 	fmt.Println(http.ListenAndServe(":1", nil))
 }
 `
@@ -65,6 +68,8 @@ func TestEveryPackageThatCannotWorkIsNamed(t *testing.T) {
 		"tagged/tag.go":      "//go:build fast\n\npackage tagged\n\nimport \"C\"\n",
 		"value/value.go":     "package value\n\nimport \"os/exec\"\n\nvar command = exec.Command\n\nfunc Run(name string) error { return command(name).Err }\n",
 		"dialer/dialer.go":   "package dialer\n\nimport \"net\"\n\nvar d = &net.Dialer{}\n\nfunc Dial() any { return d }\n",
+		"field/field.go":     "package field\n\nimport (\n\t\"context\"\n\t\"net\"\n)\n\ntype T struct {\n\td net.Dialer\n\tl net.ListenConfig\n}\n\nfunc Run() any {\n\tvar t T\n\tt.d.DialContext(context.Background(), \"tcp\", \"db:1\")\n\tl, _ := t.l.Listen(context.Background(), \"tcp\", \":0\")\n\treturn l\n}\n",
+		"signature/s.go":     "package signature\n\nimport \"net\"\n\nfunc Run(d *net.Dialer) bool {\n\tnone := func(r *net.Resolver) bool { return r == nil }\n\treturn d == nil && none(nil)\n}\n",
 		"server/server.go":   "package server\n\nimport \"net/http\"\n\nfunc Run() error { return (&http.Server{}).ListenAndServe() }\n",
 		"copied/copied.go":   "package copied\n\nimport \"os/exec\"\n\nfunc Run() error {\n\tcmd := exec.Command(\"ls\")\n\tcmd.Dir = \"/\"\n\treturn cmd.Err\n}\n",
 		"generic/generic.go": "package generic\n\nimport \"net\"\n\ntype Pool[T any] struct{ open []net.Conn }\n\nfunc (p *Pool[T]) Dial() error {\n\tfor range 3 {\n\t\tc, err := net.Dial(\"tcp\", \"db:1\")\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tp.open = append(p.open, c)\n\t}\n\treturn nil\n}\n",
@@ -124,6 +129,7 @@ func Never(a int) error {
 		"app/copied starts Run: exec.Command",
 		"app/dialer opens var d: net.Dialer",
 		"app/dot starts Run: exec.Command",
+		"app/field opens Run: net.Dialer, Run: net.ListenConfig",
 		"app/generic opens (*Pool).Dial: net.Dial",
 		"app/literal starts Run: exec.Cmd.Run",
 		"app/mail opens Send: smtp.SendMail",
@@ -134,7 +140,7 @@ func Never(a int) error {
 	if !slices.Equal(got, want) {
 		t.Errorf("findings\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if text := c.Findings[9].String(); !strings.Contains(text, "imported by example.com/app\n") {
+	if text := c.Findings[10].String(); !strings.Contains(text, "imported by example.com/app\n") {
 		t.Errorf("a finding does not say who imports the package:\n%s", text)
 	}
 }
@@ -152,14 +158,18 @@ func TestEachKindOfCallIsNamed(t *testing.T) {
 	}
 	got := map[string][]string{}
 	for _, f := range c.Findings {
+		if strings.HasPrefix(f.Package, "github.com/lib/pq") {
+			f.Problem = f.Package
+		}
 		got[f.Problem] = f.Where
 	}
 	want := map[string][]string{
-		usesSocket.problem: {"var dialer: net.Dialer", "listen: net.Listen"},
-		usesLock.problem:   {"lock: filelock.Lock"},
-		usesGuard.problem:  {"guarded: netguard.GuardedTransport"},
-		usesPlugin.problem: {"load: plugin.Open"},
-		usesServer.problem: {"serve: http.Server.Serve", "serveTLS: http.Server.ListenAndServeTLS"},
+		usesSocket.problem:  {"var dialer: net.Dialer", "listen: net.Listen", "resolve: net.ResolveTCPAddr"},
+		"github.com/lib/pq": {"defaultDialer.Dial: net.Dialer", "defaultDialer.DialContext: net.Dialer"},
+		usesLock.problem:    {"lock: filelock.Lock"},
+		usesGuard.problem:   {"guarded: netguard.GuardedTransport"},
+		usesPlugin.problem:  {"load: plugin.Open"},
+		usesServer.problem:  {"serve: http.Server.Serve", "serveTLS: http.Server.ListenAndServeTLS"},
 	}
 	if !maps.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("findings\n%q\nwant\n%q", got, want)
