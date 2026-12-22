@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Subscribing a webhook again under the same ID keeps its first creation
+  date on the memory store too.** `Subscribe` now answers the creation date
+  and creator the store holds, on every store.
 - **Site search waits 30 seconds before it rebuilds after a page source
   panics,** as it already did after one returned an error. It rendered the
   whole site again on every query.
