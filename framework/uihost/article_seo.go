@@ -30,20 +30,25 @@ func ensureArticleSchema(schema []seo.Thing, meta app.ArticleMeta) []seo.Thing {
 	return append(schema, a)
 }
 
-func mergeArticleOG(og *OG, meta app.ArticleMeta) *OG {
-	if og == nil {
-		og = &OG{}
+// mergeArticleOG fills og's empty fields from the article, leaving out the
+// ones the screen's own HeadHTML sets (own). It never writes to the
+// screen's value, which requests may share.
+func mergeArticleOG(og *OG, meta app.ArticleMeta, own map[string]bool) *OG {
+	out := OG{}
+	if og != nil {
+		out = *og
 	}
-	if og.Type == "" {
+	og = &out
+	if og.Type == "" && !own["og:type"] {
 		og.Type = "article"
 	}
-	if og.Title == "" && meta.Headline != "" {
+	if og.Title == "" && !own["og:title"] && meta.Headline != "" {
 		og.Title = meta.Headline
 	}
-	if og.Description == "" && meta.Description != "" {
+	if og.Description == "" && !own["og:description"] && meta.Description != "" {
 		og.Description = meta.Description
 	}
-	if og.Image == "" && meta.Image != "" {
+	if og.Image == "" && !own["og:image"] && meta.Image != "" {
 		og.Image = meta.Image
 	}
 	return og

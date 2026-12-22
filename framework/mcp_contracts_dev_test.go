@@ -1,9 +1,11 @@
 package framework
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"github.com/DonaldMurillo/gofastr/internal/contractstest"
 )
 
@@ -49,6 +52,35 @@ func TestContractDevToolsRegisterInDevLoop(t *testing.T) {
 		if !hasTool(names, want) {
 			t.Errorf("%s is missing from the dev loop", want)
 		}
+	}
+}
+
+// A binary built without the analyzers can check nothing, so the tools
+// stay off and the log says which build has them.
+func TestContractDevToolsNeedTheAnalyzersLinked(t *testing.T) {
+	t.Setenv("GOFASTR_DEV", "1")
+	t.Setenv("GOFASTR_ENV", "development")
+	t.Setenv("GOFASTR_DEV_MCP", "")
+	linked := contractAnalyzersLinked
+	contractAnalyzersLinked = func() bool { return false }
+	t.Cleanup(func() { contractAnalyzersLinked = linked })
+
+	var logs bytes.Buffer
+	app := NewApp(WithMCP(), WithMCPIntrospection(), WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatalf("InitPlugins: %v", err)
+	}
+	names := toolNames(t, app, context.Background())
+	if !hasTool(names, "contracts_list") {
+		t.Error("the rule catalog needs no analyzer and should still register")
+	}
+	for _, off := range []string{"contracts_verify", "contracts_fix"} {
+		if hasTool(names, off) {
+			t.Errorf("%s is registered in a binary with no analyzers", off)
+		}
+	}
+	if !strings.Contains(logs.String(), "-tags gofastr_dev") {
+		t.Errorf("the log does not name the build that has the tools:\n%s", logs.String())
 	}
 }
 

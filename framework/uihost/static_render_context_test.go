@@ -120,3 +120,45 @@ func TestRenderStaticPageMarksComponentStylesheets(t *testing.T) {
 		t.Fatalf("the component stylesheet link lacks the runtime's marker: %s", excerpt(page, "/__gofastr/comp/"))
 	}
 }
+
+// exportAwareChrome says whether its render belongs to a static export.
+type exportAwareChrome struct{}
+
+func (exportAwareChrome) Render() render.HTML { return render.Text("export:unknown") }
+
+func (exportAwareChrome) RenderCtx(ctx context.Context) render.HTML {
+	if IsStaticExport(ctx) {
+		return render.Text("export:yes")
+	}
+	return render.Text("export:no")
+}
+
+// A layout part that only works with a server behind it, such as a form
+// posting to an endpoint, asks IsStaticExport and renders nothing in an
+// export; a live request and a plain context are never an export.
+func TestIsStaticExportReportsExportRenders(t *testing.T) {
+	application := app.NewApp("StaticExportFlag")
+	application.SetDefaultLayout(headerLayout("main", exportAwareChrome{}))
+	application.RegisterScreen(app.NewScreen("/", &slugScreen{}).WithTitle("Home"), nil)
+	host := New(application)
+
+	page, err := host.RenderStaticPage(context.Background(), "/")
+	if err != nil {
+		t.Fatalf("RenderStaticPage: %v", err)
+	}
+	if !strings.Contains(page, "export:yes") {
+		t.Errorf("static page render: %s", excerpt(page, "export:"))
+	}
+	notFound, ok := host.RenderStaticNotFoundPage(context.Background(), "/missing")
+	if !ok || !strings.Contains(notFound, "export:yes") {
+		t.Errorf("static 404 render (ok=%v): %s", ok, excerpt(notFound, "export:"))
+	}
+	rec := httptest.NewRecorder()
+	host.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if !strings.Contains(rec.Body.String(), "export:no") {
+		t.Errorf("live render: %s", excerpt(rec.Body.String(), "export:"))
+	}
+	if IsStaticExport(context.Background()) {
+		t.Error("a plain context reads as an export")
+	}
+}

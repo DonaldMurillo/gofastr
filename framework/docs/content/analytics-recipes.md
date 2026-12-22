@@ -28,6 +28,27 @@ if err := host.RegisterExternalScript(uihost.ScriptURL("/analytics.js", analytic
 
 `RegisterExternalScript` takes only an absolute same-origin path, returns nil for a path already registered, and returns an error once the host has rendered a page, so call it during setup or from a plugin's `Init`.
 
+### Gate it on consent
+
+Analytics that sets cookies or tracks visitors needs the visitor's consent first in many places. Declare the bootstrap as a [`battery/consent`](consent.md) script instead of registering it with `RegisterExternalScript`: it then loads only on pages whose visitor granted its category, and never after Reject all.
+
+<!-- gofastr:compile
+import "github.com/DonaldMurillo/gofastr/battery/consent"
+var analyticsJS []byte
+var _ = consent.New
+-->
+```go
+cookies := consent.New(consent.Config{
+	PolicyVersion: "1",
+	PolicyHref:    "/cookies",
+	Categories:    []consent.Category{{Name: "analytics", Label: "Analytics", Description: "Counts visits."}},
+	Scripts:       []consent.Script{{Category: "analytics", Name: "bootstrap", JS: analyticsJS}},
+})
+_ = cookies
+```
+
+Mount `cookies.Banner` as a route area of the root layout and register the battery; [Cookie consent](consent.md) has the rest. A server-side pageview (Recipe 2) can check `cookies.Granted(r, "analytics")` before it records anything tied to the visitor.
+
 ## Recipe 2: Zero-vendor server-side pageviews and events
 
 For prototypes and small-to-medium apps, recording key business events directly in SQLite or PostgreSQL takes ~30 lines of Go and gives you 100% accuracy (unaffected by ad blockers or JS failures):
@@ -47,3 +68,4 @@ For request latency, error rates, and SQL/job timing — not product funnels —
 - **Querying raw `analytics_events` with `GROUP BY` on every dashboard page load:** roll up daily aggregates in a cron/queue job once your table grows past tens of thousands of rows.
 - **Logging raw PII (emails, IPs, query-string tokens) into analytics tables:** store hashed or bucketed values and register an eraser if any per-user analytics data is retained (see [Data export & erasure](data-export.md)).
 - **Gating first-party relay beacons behind `RequireSession`:** drops all logged-out marketing traffic.
+- **Loading analytics before consent:** a bootstrap registered with `RegisterExternalScript` or `WithExtraScripts` runs on every page before the visitor answers the banner. Declare it as a `consent.Script` so it loads only after a grant.
