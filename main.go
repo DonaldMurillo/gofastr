@@ -68,7 +68,7 @@ func buildApp() (*framework.App, string, error) {
 		mcpTools = mcptools.Register
 	}
 	fwApp := framework.NewApp(
-		framework.WithConfig(framework.AppConfig{Name: "fieldops"}),
+		framework.WithConfig(framework.AppConfig{Name: "fieldops", TLS: tlsFromEnv()}),
 		framework.WithDB(db),
 		framework.WithAPIPrefix("/api"),
 		framework.WithMCP(),
@@ -138,6 +138,16 @@ func buildApp() (*framework.App, string, error) {
 		fmt.Printf("  %s Server running at http://%s\n", "✓", boundAddr)
 	})
 	return fwApp, addr, nil
+}
+
+// tlsFromEnv serves HTTPS from certificate files when both are named. With neither set, the
+// framework reads GOFASTR_TLS_DOMAINS, which gofastr deploy --domain sets, for Let's Encrypt.
+func tlsFromEnv() *framework.TLSConfig {
+	cert, key := os.Getenv("TLS_CERT_FILE"), os.Getenv("TLS_KEY_FILE")
+	if cert == "" && key == "" {
+		return nil
+	}
+	return &framework.TLSConfig{CertFile: cert, KeyFile: key}
 }
 
 // derivedKey makes a per-purpose key from JWT_SECRET, or nil so the caller picks a random one.
