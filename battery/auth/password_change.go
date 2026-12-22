@@ -347,8 +347,9 @@ func (m *AuthManager) mailedFlows() []mailedFlow {
 	return flows
 }
 
-// WithdrawMailedSignIns ends the codes and links already mailed to email, so none signs in to a later account,
-// one being redeemed at that moment included.
+// WithdrawMailedSignIns ends the codes and links already mailed to email, so none signs in to a later account.
+// One being redeemed at that moment reaches only the account that held the address when it was read. If none did
+// and InviteOnly is off, it still finishes as a first sign-in.
 func (m *AuthManager) WithdrawMailedSignIns(ctx context.Context, email string) error {
 	address, err := m.canonicalizeEmail(email)
 	if err != nil {
