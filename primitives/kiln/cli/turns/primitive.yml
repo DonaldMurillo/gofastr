@@ -73,6 +73,10 @@ invariants:
     enforced_by:
       - test: cmd/kiln.TestTurnSummary
       - test: cmd/kiln.TestWatcherJournalsATurnSummary
+  - id: turn-counts-only-its-own-tools
+    rule: The summary counts the tool calls journaled since the turn started, so a turn that resets the session counts from the reset and never below zero.
+    enforced_by:
+      - test: cmd/kiln.TestTurnCountsItsToolsAcrossAReset
   - id: one-capped-output-buffer
     rule: An agent turn's stdout and a command extension's stdout and stderr are each an internal/cappedbuf.Buffer, which keeps at most its Limit, sets Truncated past it and never fails a write.
     enforced_by:
