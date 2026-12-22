@@ -80,7 +80,7 @@ Jobs live in the `queue_jobs` table (`queue.WithTable` renames it). `Dequeue` se
   The database queue checks expired leases and claims retries using the same
   cutoff. A lease that expires during a dequeue waits for the next age check.
 - Set `SequenceKey` (on `DBQueue`) to serialize jobs sharing a key (for example per-customer billing updates) while other keys run in parallel.
-- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Concurrent `ReplayJob` calls for the same dead-letter job re-enqueue it at most once and report `true` to one caller, on `MemoryQueue`, `DBQueue`, and a `RedisQueue` whose client implements [`ScriptRunner`](#optional-scriptrunner). Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
+- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Concurrent `ReplayJob` calls for the same dead-letter job re-enqueue it at most once and report `true` to one caller, on `MemoryQueue`, `DBQueue` and `RedisQueue`. Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
 
 ## Inspecting jobs (`Browsable`)
 
@@ -164,11 +164,14 @@ Implement `queue.PopRecorder.RPopHSet` to record a pop atomically and
 `queue.ScriptRunner.Eval` to support atomic moves during recovery. Use
 hash-tagged queue keys like `{myapp}:jobs` on Redis Cluster.
 
-For concurrent dead-letter replay, use a Redis adapter that implements
-`queue.ScriptRunner`. It moves the failed job back to the queue atomically.
-Without script support, serialize replay requests across workers. A failure
-after pushing a job but before removing its dead-letter entry can still
-duplicate the job on retry.
+A dead-letter replay is one atomic move with `ScriptRunner`. Without it,
+`ReplayJob` records the move, takes the job off the dead-letter list, then
+queues it; the caller whose `LRem` removed the entry is the only one that
+queues the job, so your adapter must return `LRem`'s count. A process that dies
+between those steps leaves its record, and `Reclaim` puts the job back on the
+dead-letter list after the visibility timeout. If the process died after
+queueing the job, or lost Redis's reply, that entry can name a job that was
+already queued: check it before you replay it again.
 
 ## Sentinel errors
 

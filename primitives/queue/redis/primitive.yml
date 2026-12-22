@@ -30,3 +30,20 @@ invariants:
     rule: A panic in the Redis client during Reclaim becomes an error.
     enforced_by:
       - test: battery/queue.TestRedisReclaimClientPanicContained
+  - id: interrupted-replay-returns-to-the-dead-list
+    rule: Over a client without ScriptRunner, a ReplayJob that stopped between taking a job off the dead-letter list and queueing it leaves a record, and Reclaim puts that job back on the dead-letter list once the visibility timeout has passed, never on the main queue.
+    enforced_by:
+      - test: battery/queue.TestRedisReclaimPutsBackAnInterruptedReplay
+decisions:
+  - id: scriptless-replay-claims-with-lrem
+    date: 2026-12-22
+    status: accepted
+    decision: Without ScriptRunner, ReplayJob records the job in the popped hash, claims it with the count LRem returns, then pushes it, so one of several concurrent callers queues it and a crash cannot lose it.
+    rejected:
+      - option: Push the job first and remove the dead-letter entry after.
+        why: Two callers both push before either removes, so the job runs twice and both report true.
+      - option: Remove the entry first with no record.
+        why: A crash before the push loses the job.
+      - option: Refuse a replay without ScriptRunner.
+        why: LRem's count already names one winner, so refusing would take a working feature from those clients for nothing.
+    revisit_if: RedisClient requires scripts, which makes the atomic move the only path.
