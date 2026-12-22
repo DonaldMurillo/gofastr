@@ -184,6 +184,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A view whose `DependsOn` names another view with the default schema
+  (`public.v`, or `main.v` on SQLite) is now created after that view and
+  dropped before it. Before, the app could fail to start on Postgres.
 - The Kiln preview's database now follows every entity edit at once and keeps
   the rows: deleting an entity, removing a relation, renaming a table, and
   changing a field's type, default or the case of its name. Before, it stayed

@@ -2270,7 +2270,6 @@
 18 framework/migrate/unique.go uniqueFlipChanges
 20 framework/migrate/unit_coverage_test.go TestDiffEntityFromLive_Branches
 19 framework/migrate/varchar_width_change_test.go TestVarcharWidthChangeDiffs
-34 framework/migrate/view.go applyViews
 16 framework/migrate/view.go pgReplaceView
 23 framework/migrate/view_replace_savepoint_test.go TestPGReplaceViewDoesNotRecreateAfterSavepointError
 25 framework/migrate_destructive_test.go TestApplySchemaDiff_DestructivePreservesData
