@@ -107,7 +107,6 @@ func (l *pageLog) print(line string) {
 	l.keep(textsafe.Truncate(line, keptLine))
 }
 
-// printOnce leaves out a line that already waits for the next report.
 func (l *pageLog) printOnce(line string) {
 	line = textsafe.Truncate(line, keptLine)
 	l.mu.Lock()

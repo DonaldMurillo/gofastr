@@ -91,7 +91,7 @@ func EagerNames() []string {
 }
 
 // mayHoldTemplate is false only when no byte of html starts a <template tag:
-// most pages have none, and finding one for sure walks every tag before it.
+// finding one for sure walks every tag before it.
 func mayHoldTemplate(html string) bool {
 	const open = "<template"
 	for i := 0; ; i++ {

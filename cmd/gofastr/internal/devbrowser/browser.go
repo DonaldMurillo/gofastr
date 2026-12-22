@@ -40,7 +40,6 @@ type Browser struct {
 
 func New() *Browser { return &Browser{turn: make(chan struct{}, 1)} }
 
-// Close ends the browser, if one runs.
 func (b *Browser) Close() {
 	b.turn <- struct{}{}
 	defer func() { <-b.turn }()
@@ -71,7 +70,6 @@ func (b *Browser) use(ctx context.Context, budget time.Duration, fn func(tab con
 	return fn(tab)
 }
 
-// start opens the browser, or opens it again after it died.
 func (b *Browser) start(ctx context.Context) error {
 	select {
 	case b.turn <- struct{}{}:
@@ -104,7 +102,6 @@ func (b *Browser) start(ctx context.Context) error {
 	return err
 }
 
-// View is a page to open and how to look at it.
 type View struct {
 	URL           string
 	Width, Height int

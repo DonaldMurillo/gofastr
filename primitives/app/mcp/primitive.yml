@@ -19,8 +19,8 @@ imports:
     why: The framework_docs_* tools are a separate opt-in that carries the docs corpus with it.
     instead: Let the host pass mcptools.Register to WithMCPTools.
   - deny: framework/contracts/analyzers
-    from: [framework]
-    why: The analyzers carry the Go parser and type checker, and only the dev loop runs them, so linking them costs every deployed app about 3 MB of binary, 2 MB of heap and a fifth of its boot.
+    from: [framework, examples/site]
+    why: The analyzers carry the Go type checker, and only the dev loop runs them, so linking them costs every deployed app about 3 MB of binary, 2 MB of heap and a fifth of its boot.
     instead: Import them behind the gofastr_dev build tag, which gofastr dev and gofastr desktop set.
 invariants:
   - id: one-dialect-label
@@ -107,6 +107,10 @@ invariants:
       - test: internal/devstate.TestOpenStatusHoldsNothingTheAppPrinted
   - id: contract-dev-tools-need-the-analyzers
     rule: A binary built without the contract analyzers registers neither contracts_verify nor contracts_fix in the dev loop, and logs the build that has them.
+    enforced_by:
+      - test: framework.TestContractDevToolsNeedTheAnalyzersLinked
+  - id: own-analyzers-do-not-count
+    rule: An analyzer an app registers for its own rules does not turn contracts_verify or contracts_fix on; one with a GOFASTR rule has to be linked, or verify would pass an app it never checked against the built-in rules.
     enforced_by:
       - test: framework.TestContractDevToolsNeedTheAnalyzersLinked
   - id: verify-never-echoes-secrets
