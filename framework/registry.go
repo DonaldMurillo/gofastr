@@ -621,22 +621,11 @@ func describeIndex(idx entity.Index) string {
 }
 
 func conflictingRelations(a, b *entity.Entity) error {
-	byKey := make(map[string]entity.Relation, len(a.Config.Relations))
-	for _, rel := range a.Config.Relations {
-		if k := relationDedupKey(rel); k != "" {
-			byKey[k] = rel
-		}
-	}
 	for _, rel := range b.Config.Relations {
-		k := relationDedupKey(rel)
-		if k == "" {
-			continue
-		}
-		prev, ok := byKey[k]
-		if !ok {
-			continue
-		}
-		if !relationSchemaEqual(prev, rel) {
+		for _, prev := range a.Config.Relations {
+			if !relationsMustAgree(prev, rel) || relationSchemaEqual(prev, rel) {
+				continue
+			}
 			return fmt.Errorf(
 				"registry: entity %q (table %q): relation on %q is declared with incompatible definitions across versions: "+
 					"%s declares %s, %s declares %s; a foreign-key column on a shared table must reference the same target "+
@@ -649,11 +638,12 @@ func conflictingRelations(a, b *entity.Entity) error {
 	return nil
 }
 
-func relationDedupKey(rel entity.Relation) string {
-	if fks := rel.ForeignKey; len(fks) > 0 {
-		return strings.Join(fks, ",")
-	}
-	return rel.Name
+// relationsMustAgree reports whether two declarations on one table describe one
+// relation: they share its name and columns, or both keep the key in those columns.
+func relationsMustAgree(a, b entity.Relation) bool {
+	named := a.Name != "" && a.Name == b.Name
+	ownsKey := a.Type == entity.RelManyToOne && b.Type == entity.RelManyToOne
+	return slices.Equal(a.ForeignKey, b.ForeignKey) && (named || ownsKey)
 }
 
 func relationDisplayColumn(rel entity.Relation) string {
