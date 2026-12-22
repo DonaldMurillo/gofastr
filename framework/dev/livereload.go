@@ -4,7 +4,6 @@ package dev
 
 import (
 	"net/http"
-	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -42,15 +41,7 @@ func LiveReloadEnabled() bool {
 }
 
 func devFeatureEnabled(optOutEnv string) bool {
-	if !Enabled() {
-		return false
-	}
-	if v := os.Getenv(optOutEnv); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil && !b {
-			return false
-		}
-	}
-	return true
+	return Enabled() && !devmode.OptedOut(optOutEnv)
 }
 
 // Enabled reports whether the process runs under `gofastr dev`: GOFASTR_DEV

@@ -4,6 +4,7 @@ code:
   - core/router/doc.go
   - core/router/router.go
   - core/router/group.go
+  - core/router/match.go
 docs:
   - framework/docs/content/core-packages.md
 on_change:
@@ -55,6 +56,11 @@ invariants:
     rule: If middleware construction panics, the panic propagates and the next request can retry construction for the same route.
     enforced_by:
       - test: core/router.TestRouteRetriesAfterMiddlewareConstructionPanic
+  - id: match-serves-nothing
+    rule: Match runs the PreRoute hook as ServeHTTP does and returns the route the request then reaches, the redirect the router answers, or the methods the path takes when only the method is wrong, without running a chain or handler; of a route the gate refuses it shows nothing.
+    enforced_by:
+      - test: core/router.TestMatchFollowsThePreRouteHookAndRedirects
+      - test: core/router.TestMatchNamesTheRouteWithoutServingIt
 decisions:
   - id: compose-chain-per-route-at-request-time
     date: 2026-11-18
