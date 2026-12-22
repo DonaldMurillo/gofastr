@@ -65,6 +65,7 @@ invariants:
       - test: core-ui/live.TestLiveRecordsTakeUpTo30KiB
       - test: core/middleware.TestDefaultIdempotencyLimits
       - test: core/middleware.TestDefaultIdempotencyStoreHolds100000Entries
+      - test: core/middleware.TestDefaultIdempotencyStoreKeeps1MiBFor24Hours
       - test: framework.TestExportReads1000RowsAPage
       - test: framework.TestReadinessChecksHave5Seconds
       - test: framework.TestReadinessDrainIs5SecondsInProduction
@@ -74,8 +75,11 @@ invariants:
       - test: framework/access.TestDefaultResolverHolds100000Keys
       - test: framework/docs.TestDocumentedDefaultsMatchTheCode
       - test: framework/internal/livehub.TestEnvelopeIsUpTo64KiB
-      - test: framework/internal/livehub.TestSyncBodyIsUpTo64KiB
-      - test: internal/telemetry.TestResolvedDefaults
+      - test: framework/internal/livehub.TestSyncAndMutationBodiesAreUpTo64KiB
+      - test: internal/telemetry.TestDefaultDiskCapIs5GiB
+      - test: internal/telemetry.TestDefaultMemoryCapIs32MiB
+      - test: internal/telemetry.TestDefaultRetentionIs14Days
+      - test: internal/telemetry.TestDefaultSampleRateIs5Percent
     judge: Does a test named in that table compare with the code's constant, or stay green when the default changes?
   - id: tutorial-steps-run
     rule: The AppSpec tutorial's file generates an app that builds and answers as each step says, its owned files included, and app-spec.md's endpoint example generates.

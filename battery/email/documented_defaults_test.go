@@ -32,7 +32,7 @@ func TestDefaultDialTimeoutIs10Seconds(t *testing.T) {
 	s := NewSMTPSender(SMTPConfig{Host: "127.0.0.1", Port: n, UseTLS: true})
 	start := time.Now()
 	err = s.Send(context.Background(), Email{From: "a@example.com", To: []string{"b@example.com"}, Subject: "s", TextBody: "b"})
-	if took := time.Since(start); !errors.Is(err, ErrSendFailed) || took < 9900*time.Millisecond || took > 14*time.Second {
+	if took := time.Since(start); !errors.Is(err, ErrSendFailed) || took < 9900*time.Millisecond || took > 12*time.Second {
 		t.Errorf("Send to a silent server = %v after %v, want ErrSendFailed after 10s", err, took)
 	}
 }

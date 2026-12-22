@@ -81,3 +81,34 @@ func TestDefaultIdempotencyStoreHolds100000Entries(t *testing.T) {
 		t.Errorf("%d entries, want at most 100,000", n)
 	}
 }
+
+// NewMemoryIdempotencyStore is a constructor an app calls itself, so its
+// lifetime and size cap are checked apart from the middleware's.
+func TestDefaultIdempotencyStoreKeeps1MiBFor24Hours(t *testing.T) {
+	const mib = 1 << 20
+	for name, c := range map[string]struct {
+		size int
+		wait time.Duration
+		want bool
+	}{
+		"1 MiB just inside 24h": {mib, 24*time.Hour - time.Second, true},
+		"after 24h":             {1, 24*time.Hour + time.Second, false},
+		"a byte past 1 MiB":     {mib + 1, time.Second, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, ctx := NewMemoryIdempotencyStore(0), context.Background()
+				if _, _, err := s.Begin(ctx, "k", "fp"); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Finish(ctx, "k", "fp", &IdempotentResponse{Body: make([]byte, c.size)}); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(c.wait)
+				if _, replayed, err := s.Begin(ctx, "k", "fp"); err != nil || replayed != c.want {
+					t.Errorf("replayed = %v, %v, want %v", replayed, err, c.want)
+				}
+			})
+		})
+	}
+}
