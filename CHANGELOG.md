@@ -34,9 +34,10 @@ few lines, and link the PR or the docs page for the rest.
   lists what it stores on a new `/cookies` page. See
   [Cookie consent](framework/docs/content/consent.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
-  compact or uncached component CSS builds, with optional byte and idle
-  limits. The new adaptive default caches recurring styles. Select
-  `uihost.FirstPaintCacheFixed` for the previous first-use policy. Cached
+  compact or uncached component CSS builds, with byte and idle limits.
+  The new adaptive default caches recurring styles. Every mode now keeps
+  at most about 16 MiB of prepared CSS per host; set `MaxBytes` to change
+  it. Select `uihost.FirstPaintCacheFixed` for first-use admission. Cached
   styles no longer retain pages through component names. See [first-paint CSS caching](framework/docs/content/runtime-contract.md#first-paint-css-caching).
 - `ui.StatusPillConfig.Slice` binds a status pill's label to a client
   signal or a `store.Computed` slice. The server paints the slice's value
