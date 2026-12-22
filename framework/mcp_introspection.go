@@ -458,8 +458,8 @@ func (a *App) registerDevTools() {
 
 func (a *App) registerLinkedContractTools() error {
 	if !contractAnalyzersLinked() {
-		a.Logger().Info("contracts_verify and contracts_fix are off: this binary was built without the contract analyzers",
-			"fix", "start the app with gofastr dev, or build it with -tags gofastr_dev")
+		a.Logger().Info("contracts_verify and contracts_fix are off: this binary was built without the built-in contract analyzers",
+			"fix", "start the app with gofastr dev, from a CLI at least as new as its framework, or build it with -tags gofastr_dev")
 		return nil
 	}
 	return a.registerContractDevTools()

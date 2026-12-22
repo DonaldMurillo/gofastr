@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -34,7 +35,8 @@ func waitNonceExpired(t *testing.T, h *Host, tok string) {
 }
 
 // expiringHosts runs fn on a host with a one-second nonce over each burn
-// store.
+// store. The clock is synctest's: it starts on a whole second and moves only
+// while fn waits, so a slow machine cannot expire a token before its first use.
 func expiringHosts(t *testing.T, mutate func(*Config), fn func(t *testing.T, h *Host)) {
 	for _, s := range []struct {
 		name string
@@ -44,16 +46,15 @@ func expiringHosts(t *testing.T, mutate func(*Config), fn func(t *testing.T, h *
 		{"sqlite", func(t *testing.T) BurnStore { return newSQLiteBurnStore(t) }},
 	} {
 		t.Run(s.name, func(t *testing.T) {
-			h := testHost(t, func(c *Config) {
-				c.NonceTTL = time.Second
-				c.BurnStore = s.mk(t)
-				if mutate != nil {
-					mutate(c)
-				}
+			synctest.Test(t, func(t *testing.T) {
+				fn(t, testHost(t, func(c *Config) {
+					c.NonceTTL = time.Second
+					c.BurnStore = s.mk(t)
+					if mutate != nil {
+						mutate(c)
+					}
+				}))
 			})
-			// Expiry is whole seconds, rounded down: mint at the top of a second so a 1s TTL is not cut to ~0.
-			time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
-			fn(t, h)
 		})
 	}
 }

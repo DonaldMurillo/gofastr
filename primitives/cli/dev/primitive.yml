@@ -21,6 +21,12 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevTagLinksTheContractAnalyzers
       - test: cmd/gofastr/internal/devcmd.TestDevBuildKeepsTheTagsInGoflags
+      - test: cmd/gofastr/internal/devcmd.TestDevBuildKeepsTheTagsGoEnvSaved
+      - test: cmd/gofastr/internal/devcmd.TestWatchListsWhatTheDevTagAdds
+  - id: reading-goflags-downloads-nothing
+    rule: The go env that reads GOFLAGS runs with GOTOOLCHAIN=local, so a toolchain go.mod names is downloaded by the build, under its heartbeat and where a signal stops it.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestReadingGoflagsDownloadsNoToolchain
   - id: child-env-is-platform-independent
     rule: BuildDevChildEnv puts GOFASTR_DEV=1 first and drops every other GOFASTR_DEV entry, and, when addr is set, drops the parent's PORT and adds PORT=addr once; with no addr PORT is left as it was.
     enforced_by:

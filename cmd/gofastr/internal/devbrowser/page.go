@@ -203,7 +203,6 @@ func selectOption(el chromedp.NodeIDs, want string) chromedp.Action[chromedp.Voi
 	})
 }
 
-// callOn calls the JavaScript function fn with el as this.
 func callOn[T any](ctx context.Context, el chromedp.NodeIDs, fn string, args ...any) (T, error) {
 	var zero T
 	obj, err := chromedp.Call(ctx, dom.ResolveNode, dom.ResolveNodeParams{NodeID: el[0]})
@@ -308,7 +307,6 @@ func (b *Browser) HTML(ctx context.Context, target string) (html string, cut boo
 	return html, false, err
 }
 
-// Read reports the page again without touching it.
 func (b *Browser) Read(ctx context.Context) (Report, error) { return b.Act(ctx, nil) }
 
 // Traffic returns every console line and request since the page was opened.
@@ -375,12 +373,10 @@ func (b *Browser) Eval(ctx context.Context, js string) (value any, err error) {
 	return value, err
 }
 
-// setScheme stores mode as the visitor's choice on a page that has the framework's switch.
 func setScheme(mode string) chromedp.Action[chromedp.Void] {
 	return chromedp.Evaluate[chromedp.Void]("window.__gofastr_colorScheme && " + quoteJS(mode) + " && void window.__gofastr_colorScheme.set(" + quoteJS(mode) + ")")
 }
 
-// Audit runs axe on the open page in both colour schemes.
 func (b *Browser) Audit(ctx context.Context) (found []axetest.Violation, err error) {
 	err = b.use(ctx, callBudget, func(tab context.Context) error {
 		b.settle(tab)

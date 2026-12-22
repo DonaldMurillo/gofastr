@@ -446,7 +446,6 @@ func (b *devBridge) forward(name string) mcp.ToolHandler {
 		if errors.As(err, &refused) {
 			return nil, refused
 		}
-		// Never sent again: the call may have run before the connection broke.
 		return devstate.Refused(fmt.Sprintf("%s got no answer from the app, and may or may not have run: %v. Call dev_status and dev_output to see why.", name, err)), nil
 	}
 }
