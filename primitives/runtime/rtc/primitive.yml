@@ -10,7 +10,8 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestRTCReplacesAConnectionThatCannotNegotiate
       - test: core-ui/runtime.TestRTCStopsReplacingBrokenConnections
-      - test: core-ui/runtime.TestRTCTooManyOffersGiveNoNewReplacements
+      - test: core-ui/runtime.TestRTCNewConnectionGetsNoNewReplacements
+      - test: core-ui/runtime.TestRTCUnreadableOfferKeepsNoCandidates
       - test: core-ui/runtime.TestRTCCallWithVideoSurvivesReconnects
       - test: core-ui/runtime.TestRTCCallSurvivesAFarSideThatStartsOver
       - test: core-ui/runtime.TestRTCReplacesForAnOfferBehindAnAnswer
