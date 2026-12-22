@@ -1,6 +1,4 @@
-// Command mergegate answers a coding agent's pre-tool hook: it reads the
-// event on stdin and prints why a pull request merge must wait, or nothing.
-// scripts/merge-gate.sh runs it and turns the answer into a refusal.
+// Command mergegate prints why the merge in a pre-tool hook event must wait.
 package main
 
 import (

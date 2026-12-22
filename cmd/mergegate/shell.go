@@ -6,21 +6,17 @@ import (
 	"strings"
 )
 
-// command is one simple shell command: its words with quotes removed and
-// variables left as written.
+// command is the words of one command, unquoted, variables left as written.
 type command []string
 
-// open and end stand between commands where a subshell starts and stops: a
-// directory change inside one does not outlive it.
+// open and end mark where a subshell starts and stops.
 const (
 	open = "\x00("
 	end  = "\x00)"
 )
 
 // parseShell splits a script into its simple commands, including those in
-// $(...), backquotes, sh -c strings and here-documents fed to a shell. It
-// is no full shell parser: it only has to keep quoted text and
-// here-document bodies apart from commands.
+// $(...), backquotes, sh -c strings and here-documents fed to a shell.
 func parseShell(src string) []command {
 	p := &parser{src: src}
 	p.run()
@@ -73,7 +69,6 @@ func (p *parser) endCommand() {
 	p.words = nil
 }
 
-// shell reports whether the command hands its text to another shell.
 func (c command) shell() bool {
 	for _, w := range c {
 		switch path.Base(w) {
@@ -147,7 +142,6 @@ func (p *parser) bracket(c byte) {
 	}
 }
 
-// until returns the text between the quote at pos and the next one.
 func (p *parser) until(quote string) string {
 	p.pos++
 	text, _, found := strings.Cut(p.src[p.pos:], quote)
@@ -178,8 +172,7 @@ func (p *parser) double() {
 	}
 }
 
-// substitution reads $(...) or `...`, parses what is inside as commands of
-// its own and leaves "$()" in the word.
+// substitution parses $(...) or `...` and leaves "$()" in the word.
 func (p *parser) substitution() {
 	p.add("$()")
 	inner := &parser{src: p.src, pos: p.pos + 2, nested: true}
