@@ -47,6 +47,10 @@ invariants:
       - test: framework/migrate.TestSweepConstraintsPivotKeyNeedsItsColumns
       - test: framework/migrate.TestSweepConstraintsKeyChangedParentKeepsChildKeys
       - test: framework/migrate.TestSweepPGPivotKeyNeedsItsColumns
+  - id: key-change-knows-cut-names
+    rule: The Postgres key change compares the foreign keys it finds with the declared ones by names cut to 63 bytes, so a declared foreign key on a longer column or table is detached and re-added, not refused.
+    enforced_by:
+      - test: framework/migrate.TestKeyChangeKnowsALongForeignKey
   - id: foreign-key-is-its-pairs
     rule: A foreign key is its referenced table, its column to key-column pairs and its ON DELETE action, so a composite key paired the other way round or with another action is a different constraint.
     enforced_by:

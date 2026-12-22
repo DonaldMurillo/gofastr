@@ -314,6 +314,10 @@ func (g *planDiff) changes() ([]SchemaChange, error) {
 	if err != nil {
 		return nil, err
 	}
+	released, reattached, err := g.keptForeignKeys(slices.Concat(moved, tables))
+	if err != nil {
+		return nil, err
+	}
 	rebuilt, err := g.renameUnderLegacyAlter(tables)
 	if err != nil {
 		return nil, err
@@ -321,8 +325,8 @@ func (g *planDiff) changes() ([]SchemaChange, error) {
 	if rebuilt {
 		routineUpserts, _, _ = routineChanges(routines, nil, nil, routineRemovalOrder)
 	}
-	return dedupeChanges(slices.Concat(routineDrops, viewRedrops, viewDrops, restored, moved,
-		tables, pivots, dropped, viewUpserts, routineUpserts)), nil
+	return dedupeChanges(slices.Concat(routineDrops, viewRedrops, viewDrops, released, restored, moved,
+		tables, reattached, pivots, dropped, viewUpserts, routineUpserts)), nil
 }
 
 func (g *planDiff) tableChanges() (moved, changes []SchemaChange, err error) {
@@ -427,7 +431,7 @@ func (g *planDiff) checkRebuilds(changes []SchemaChange) error {
 
 func (g *planDiff) refuseStrandedReferrers(ent *entity.Entity, rebuilt map[string]bool) error {
 	oldKey, _ := lookupKeyCase(g.prev.PrimaryKeys, ent.GetTable())
-	renames := renamesApplied(ent, lookupTableCols(g.prev.Tables, ent.GetTable()))
+	renames := g.renamesOf(ent)
 	refs := recordedReferencesOnto(g.dialect, g.prev.TableDDL, ent.GetTable())
 	var stranded []string
 	for _, t := range slices.Sorted(maps.Keys(refs)) {
@@ -532,14 +536,112 @@ func (g *planDiff) releasedKeys(qtable string) []SchemaChange {
 	}
 	return []SchemaChange{{
 		Summary: fmt.Sprintf("%s: release foreign keys", qtable),
-		SQL: fmt.Sprintf(`DO $$
-DECLARE fk name;
-BEGIN
-	FOR fk IN SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid = to_regclass(%[1]s) LOOP
-		EXECUTE format('ALTER TABLE %%s DROP CONSTRAINT %%I', to_regclass(%[1]s), fk);
-	END LOOP;
-END $$`, quoteSQLLiteral(qtable)),
+		SQL:     dropForeignKeysSQL(qtable, "", nil),
 	}}
+}
+
+// keptForeignKeys drops the recorded foreign keys of kept tables that sit on
+// a key or a unique index the table changes drop, which Postgres refuses
+// (2BP01), and puts back the ones still declared. A key change brings the
+// declared ones back itself.
+func (g *planDiff) keptForeignKeys(changes []SchemaChange) (released, restored []SchemaChange, err error) {
+	if g.dialect != DialectPostgres {
+		return nil, nil, nil
+	}
+	for _, child := range slices.Sorted(maps.Keys(g.prev.TableDDL)) {
+		if !g.declared[tableKey(g.dialect, child)] {
+			continue
+		}
+		qchild, err := query.SafeIdent(child)
+		if err != nil {
+			return nil, nil, fmt.Errorf("generate: invalid table name %q: %w", child, err)
+		}
+		for _, fk := range recordedForeignKeys(g.prev.TableDDL[child]) {
+			out, back := g.keptForeignKey(qchild, fk, changes)
+			released, restored = append(released, out...), append(restored, back...)
+		}
+	}
+	return released, restored, nil
+}
+
+func (g *planDiff) keptForeignKey(qchild string, fk recordedFK, changes []SchemaChange) (released, restored []SchemaChange) {
+	parent := g.entityOf(qchild, fk.ref)
+	if parent == nil {
+		return nil, nil
+	}
+	rekeyed := g.keyChanges(parent)
+	if !rekeyed && !g.dropsUniqueUnder(changes, parent, fk.refCols) {
+		return nil, nil
+	}
+	what := fmt.Sprintf("foreign key %s", describeFK(fk.cols, fk.ref, fk.refCols))
+	released = []SchemaChange{{
+		Summary: fmt.Sprintf("%s: release %s", qchild, what),
+		SQL:     dropForeignKeysSQL(qchild, parent.GetTable(), fk.cols),
+		Down:    addForeignKeySQL(qchild, fk),
+	}}
+	if next, declared := g.nextForeignKey(qchild, parent, fk); declared && !rekeyed {
+		restored = []SchemaChange{{
+			Summary: fmt.Sprintf("%s: restore %s", qchild, what),
+			SQL:     addForeignKeySQL(qchild, next),
+			Down:    dropForeignKeysSQL(qchild, parent.GetTable(), next.cols),
+		}}
+	}
+	return released, restored
+}
+
+func addForeignKeySQL(qtable string, fk recordedFK) string {
+	return fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qtable), fk.clause)
+}
+
+// entityOf is the entity, one the plan diffs, whose table child's REFERENCES
+// names.
+func (g *planDiff) entityOf(child, ref string) *entity.Entity {
+	for _, ent := range g.ordered {
+		if !ent.Config.Unmanaged && len(ent.GetFields()) > 0 && refersTo(g.dialect, child, ref, ent.GetTable()) {
+			return ent
+		}
+	}
+	return nil
+}
+
+// nextForeignKey is the foreign key the plan declares in fk's place: child's
+// one onto parent with the same columns, renames applied.
+func (g *planDiff) nextForeignKey(child string, parent *entity.Entity, fk recordedFK) (recordedFK, bool) {
+	cols := fk.cols
+	if ent := entityForTable(g.all, child); ent != nil {
+		cols = renamedColumns(cols, g.renamesOf(ent))
+	}
+	for _, next := range recordedForeignKeys(lookupStringCase(g.next.TableDDL, child)) {
+		if g.entityOf(child, next.ref) == parent && sameColumnSet(next.cols, cols) {
+			return next, true
+		}
+	}
+	return recordedFK{}, false
+}
+
+func (g *planDiff) keyChanges(ent *entity.Entity) bool {
+	key, ok := lookupKeyCase(g.prev.PrimaryKeys, ent.GetTable())
+	return ok && !sameKey(renamedColumns(key, g.renamesOf(ent)), ent.KeyColumns())
+}
+
+func (g *planDiff) renamesOf(ent *entity.Entity) map[string]string {
+	return renamesApplied(ent, lookupTableCols(g.prev.Tables, ent.GetTable()))
+}
+
+var reUniqueIndexOn = regexp.MustCompile(`(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`)
+
+// dropsUniqueUnder reports whether changes drop a unique index or constraint
+// of ent on exactly cols, the one a foreign key onto them may sit on.
+func (g *planDiff) dropsUniqueUnder(changes []SchemaChange, ent *entity.Entity, cols []string) bool {
+	renamed := renamedColumns(cols, g.renamesOf(ent))
+	return slices.ContainsFunc(changes, func(c SchemaChange) bool {
+		m := reUniqueIndexOn.FindStringSubmatch(c.Down)
+		if m == nil || tableKey(g.dialect, unquoteDDLIdent(m[1])) != tableKey(g.dialect, ent.GetTable()) {
+			return false
+		}
+		on := splitKeyColumns(m[2])
+		return sameColumnSet(on, cols) || sameColumnSet(on, renamed)
+	})
 }
 
 // changesFirst reports whether table, or an index of it, changes before the

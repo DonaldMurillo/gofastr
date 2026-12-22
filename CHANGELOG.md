@@ -159,6 +159,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- On Postgres, a generated migration that changes a table's primary key, or
+  drops a unique index on it, no longer fails with "other objects depend on
+  it" or leaves the old foreign key behind when a table that stays references
+  it.
 - In a linked git worktree, an in-memory SQLite database written as
   `file::memory:` or with `mode=memory` or options stays in memory, instead of
   becoming a file that kept the last run's rows. Two ports or

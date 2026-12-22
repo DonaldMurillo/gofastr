@@ -389,15 +389,27 @@ type incomingFKs struct {
 }
 
 // fkKeepKey identifies a foreign key by its child table and sorted
-// lower-case column set.
+// lower-case column set, each name as Postgres cuts it.
 func fkKeepKey(table string, cols []string) string {
+	schema, name := splitTable(strings.ToLower(table))
+	if name = pgIdentCut(name); schema != "" {
+		name = pgIdentCut(schema) + "." + name
+	}
+	return name + ":" + fkColumns(cols)
+}
+
+// fkColumns is a foreign key's column set as fkColumnsSQL reads it.
+func fkColumns(cols []string) string {
 	low := make([]string, len(cols))
 	for i, c := range cols {
-		low[i] = strings.ToLower(strings.Trim(strings.TrimSpace(c), `"`))
+		low[i] = pgIdentCut(strings.ToLower(strings.Trim(strings.TrimSpace(c), `"`)))
 	}
 	slices.Sort(low)
-	return strings.ToLower(table) + ":" + strings.Join(low, ",")
+	return strings.Join(low, ",")
 }
+
+const fkColumnsSQL = `(SELECT string_agg(lower(a.attname), ',' ORDER BY lower(a.attname)) FROM unnest(con.conkey) AS k(n)
+				JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.n)`
 
 var reFKReferenceCols = regexp.MustCompile(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*(?:\(([^)]*)\))?`)
 
@@ -414,16 +426,52 @@ func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table s
 			if !refersTo(dialect, name, unquoteDDLIdent(m[1]), table) {
 				continue
 			}
-			var cols []string
-			for _, c := range strings.Split(m[2], ",") {
-				if c = strings.Trim(strings.TrimSpace(c), `"`); c != "" {
-					cols = append(cols, c)
-				}
-			}
-			out[name] = append(out[name], cols)
+			out[name] = append(out[name], splitKeyColumns(m[2]))
 		}
 	}
 	return out
+}
+
+var reForeignKeyClause = regexp.MustCompile(`(?i)\bFOREIGN KEY \(([^)]*)\) REFERENCES ("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*\(([^)]*)\)(?: ON DELETE (?:CASCADE|SET NULL|RESTRICT|NO ACTION))?`)
+
+// recordedFK is one foreign key of a snapshot's CREATE TABLE.
+type recordedFK struct {
+	clause, ref   string
+	cols, refCols []string
+}
+
+func recordedForeignKeys(ddl string) []recordedFK {
+	var out []recordedFK
+	for _, m := range reForeignKeyClause.FindAllStringSubmatch(ddlWithoutLiterals(ddl), -1) {
+		out = append(out, recordedFK{clause: m[0], cols: splitKeyColumns(m[1]), ref: unquoteDDLIdent(m[2]), refCols: splitKeyColumns(m[3])})
+	}
+	return out
+}
+
+func splitKeyColumns(list string) []string {
+	var cols []string
+	for _, c := range strings.Split(list, ",") {
+		if c = strings.Trim(strings.TrimSpace(c), `"`); c != "" {
+			cols = append(cols, c)
+		}
+	}
+	return cols
+}
+
+// dropForeignKeysSQL renders a Postgres block that drops the foreign keys
+// qtable holds, or, given its columns, the one onto parent.
+func dropForeignKeysSQL(qtable, parent string, cols []string) string {
+	only := ""
+	if parent != "" {
+		only = fmt.Sprintf(" AND con.confrelid = to_regclass(%s)\n\t\t\tAND %s = %s", quoteSQLLiteral(parent), fkColumnsSQL, quoteSQLLiteral(fkColumns(cols)))
+	}
+	return fmt.Sprintf(`DO $$
+DECLARE fk name;
+BEGIN
+	FOR fk IN SELECT con.conname FROM pg_constraint con WHERE con.contype = 'f' AND con.conrelid = to_regclass(%[1]s)%[2]s LOOP
+		EXECUTE format('ALTER TABLE %%s DROP CONSTRAINT %%I', to_regclass(%[1]s), fk);
+	END LOOP;
+END $$`, quoteSQLLiteral(qtable), only)
 }
 
 // incomingForeignKeys lists the declared foreign keys onto ent held by the
@@ -542,8 +590,7 @@ func detachForeignKeysSQL(qtable string, children, keep []string) string {
 DECLARE r record;
 BEGIN
 	FOR r IN SELECT con.conrelid::regclass AS child, c.relname, n.nspname, con.conname,
-			(SELECT string_agg(lower(a.attname), ',' ORDER BY lower(a.attname)) FROM unnest(con.conkey) AS k(n)
-				JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.n) AS cols
+			`+fkColumnsSQL+` AS cols
 		FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid
 			JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE con.contype = 'f' AND con.confrelid = %[1]s::regclass AND con.conrelid IN (%[2]s)
