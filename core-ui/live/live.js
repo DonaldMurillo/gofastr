@@ -51,6 +51,8 @@
     for (const el of document.querySelectorAll(RG)) el.toggleAttribute(ST, bad.has(el) || chs(el).some((a) => st.has(a)));
     const a = [...st].sort(), f = fv.size + fr.size + bad.size > 0, was = JSON.stringify([LS.addresses, LS.syncFailing]);
     Object.assign(LS, { stale: a.length > 0 || f, addresses: a, syncFailing: f });
+    // The app's words for a viewer who lost every channel the page follows.
+    for (const n of document.querySelectorAll('[data-cui-live-lost]')) n.hidden = !denied.size || here().some((x) => !denied.has(x));
     if (JSON.stringify([a, f]) != was) document.dispatchEvent(new CustomEvent('gofastr:live-status', { detail: LS }));
   }
   const chs = (el) => (el.getAttribute(CH) || '').split(' ').filter(Boolean);

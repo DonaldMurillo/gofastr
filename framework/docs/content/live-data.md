@@ -550,6 +550,15 @@ can name what happened and who did it.
 A region inside a form waits while that form is being sent, and for a moment
 after a send that went through, so the page can go on to the answer.
 
+A viewer who signs out in another tab, or is removed, loses every channel, and
+the regions empty at once. Put words for that outside the regions, on an element
+with `data-cui-live-lost` and `hidden`: the page shows it while every address it
+follows is denied, so an open page says why it went blank.
+
+```html
+<p data-cui-live-lost hidden role="alert">You are signed out. <a href="/sign-in">Sign in again</a></p>
+```
+
 A stale region carries `data-cui-live-stale`. `window.__gofastr.liveStatus`
 holds `{stale, addresses, syncFailing}`, updated in place, and
 `gofastr:live-status` fires on `document` each time the addresses or
