@@ -78,14 +78,22 @@ func BelongsTo(name, ent, foreignKey string, more ...string) Relation {
 }
 
 // ForeignKeyTo returns e's own columns that point at the entity named target: its
-// belongs_to key, or, when target is e itself, that of any relation. Nil when it holds none.
+// belongs_to key, or, when target is e itself, that of any relation, with a key that
+// holds a Hidden or NoQuery column only when there is no other. Nil when it holds none.
 func (e *Entity) ForeignKeyTo(target string) []string {
+	var hidden []string
 	for _, rel := range e.Config.Relations {
-		if rel.Entity == target && len(rel.ForeignKey) > 0 && (rel.Type == RelManyToOne || target == e.GetName()) {
+		if rel.Entity != target || len(rel.ForeignKey) == 0 || (rel.Type != RelManyToOne && target != e.GetName()) {
+			continue
+		}
+		if !e.HidesRelation(Relation{Type: RelManyToOne, ForeignKey: rel.ForeignKey}) {
 			return rel.ForeignKey
 		}
+		if hidden == nil {
+			hidden = rel.ForeignKey
+		}
 	}
-	return nil
+	return hidden
 }
 
 // HidesRelation reports whether rel is hidden from reads: Hidden, named after a Hidden

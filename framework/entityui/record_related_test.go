@@ -191,6 +191,29 @@ func TestRelatedPinsTheBelongsToKey(t *testing.T) {
 	}
 }
 
+// An entity that points at the record twice, first through a column no list
+// can filter on, is listed by the other one, and its New prefills that one.
+func TestRelatedPinsTheKeyAListCanFilterOn(t *testing.T) {
+	entities := invoiceEntities()
+	payments := entities["payments"]
+	payments.Fields[0].NoQuery = true
+	payments.Fields = append(payments.Fields, schema.Field{Name: "refund_invoice_id", Type: schema.Relation, To: "invoices"})
+	entities["payments"] = payments
+	rows := invoiceRows()
+	rows["payments"] = []map[string]any{
+		{"id": "pay-1", "invoice_id": "inv-1", "amount": "913.27"},
+		{"id": "pay-2", "refund_invoice_id": "inv-1", "amount": "77.25"},
+	}
+	x := newTestUI(t, entities, rows, withAPI(map[string]string{"payments": "/api/payments"}))
+	_, section, ok := strings.Cut(relatedTab(x, "invoices", "inv-1", "payments"), `id="eui-related-payments"`)
+	if !ok || !strings.Contains(section, "77.25") || strings.Contains(section, "913.27") {
+		t.Errorf("the payments that refund the invoice are not the ones listed:\n%s", section)
+	}
+	if !strings.Contains(section, "?prefill_refund_invoice_id=inv-1") {
+		t.Errorf("New does not prefill the key the list is pinned by:\n%s", section)
+	}
+}
+
 func relatedTab(x *testUI, name, id, related string) string {
 	return string(x.ui.Record(name, id).Base("/rec/" + name).Related(related).
 		RenderCtx(x.userCtx("/rec/"+name+"/"+id, "?tab=related", "u1")))
