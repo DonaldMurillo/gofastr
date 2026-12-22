@@ -2,7 +2,8 @@
 // HTTP Message Signatures under the profile of
 // draft-meunier-webbotauth-httpsig-protocol-02 (18 August 2026), Ed25519
 // only. Each request is verified, invalid or unverified (draft Appendix
-// C.1); only a verified one yields an Agent.
+// C.1); only a verified one yields an Agent. A covered @query-param names
+// its parameter percent-encoded (RFC 9421 section 2.2.8).
 package webbotauth
 
 import (
