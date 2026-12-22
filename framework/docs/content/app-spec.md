@@ -44,6 +44,7 @@ Rejected with line/column errors:
 - **Inline/flow maps** (`{type: relation, to: users}` is invalid — always use indented `key: value` lines)
 - Anchors, aliases, block scalars (`key: |`, `key: >-`; write the text on one line, in double quotes with `\n` for a line break), YAML tags (`!env`, `!!str` — quote literal `"!important"`), and invalid UTF-8 strings
 - Non-boolean constraint flags: `fields[].required`, `fields[].unique`, and `indices[].unique` accept only booleans or `"true"`/`"false"` (not `yes`, `on`, or `1`)
+- Numbers in quotes or in words: `fields[].min` and `fields[].max`, `max_list_limit`, a block's `level` and `limit`, and a seed's `count` and `weights` take a plain number (`200`, not `"200"`). All but `min` and `max` must be whole numbers
 
 Quote hex/octal-looking string values (for example `values: ["0x01", "0x02"]`) so YAML 1.2 does not parse them as integers.
 

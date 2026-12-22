@@ -715,16 +715,13 @@
 33 cmd/gofastr/internal/appspec/decode.go DecodeAppSpec
 28 cmd/gofastr/internal/appspec/decode.go decodeAppSpecApp
 25 cmd/gofastr/internal/appspec/decode.go decodeAppSpecScreens
-24 cmd/gofastr/internal/appspec/decode.go decodeBlocks
 18 cmd/gofastr/internal/appspec/decode.go decodeappTheme
 18 cmd/gofastr/internal/appspec/decode.go normalizeStatFilters
 16 cmd/gofastr/internal/appspec/decode.go rejectUnknownKeys
 120 cmd/gofastr/internal/appspec/decode_entity.go decodeAppSpecEntities
 49 cmd/gofastr/internal/appspec/decode_entity.go decodeEntityReadScope
-21 cmd/gofastr/internal/appspec/decode_entity.go decodeFields
 24 cmd/gofastr/internal/appspec/decode_entity.go decodeRelations
 27 cmd/gofastr/internal/appspec/decode_entity.go mergeEntityExposureDeclaration
-16 cmd/gofastr/internal/appspec/decode_entity.go mergeEntityPaginationDeclaration
 26 cmd/gofastr/internal/appspec/decode_entity.go mergeEntityScopeDeclaration
 23 cmd/gofastr/internal/appspec/doc_examples_test.go TestRewrittenAppSpecDocExamplesLoad
 19 cmd/gofastr/internal/appspec/entity_llmmd_test.go TestDecodeEntityLLMMD
