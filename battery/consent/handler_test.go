@@ -459,31 +459,52 @@ func TestRefusalAnswerIsBounded(t *testing.T) {
 		cookies  []string
 		min, max int
 	}{
-		"a visitor's cookies":  {"www.shop.example", names(12), 12 * 6, 12 * 6},
-		"many cookies":         {"www.shop.example", names(300), 60, 200},
-		"many labels":          {strings.Repeat("a.", 120) + "example", names(5), 20, 200},
-		"host too long":        {strings.Repeat("a.", 300) + "example", names(10), 20, 200},
-		"host no domain name":  {"a_b.shop.example", names(10), 40, 40},
-		"parent no domain":     {"shop.1.2", names(1), 4, 4},
-		"one long cookie name": {"www.shop.example", []string{"_ga_" + strings.Repeat("x", 20000)}, 0, 0},
+		"a visitor's cookies":     {"www.shop.example", names(12), 12 * 6, 12 * 6},
+		"many cookies":            {"www.shop.example", names(300), 60, 200},
+		"many labels":             {strings.Repeat("a.", 120) + "example", names(5), 0, 0},
+		"host too long":           {strings.Repeat("a.", 300) + "example", names(10), 0, 0},
+		"host no domain name":     {"a_b.shop.example", names(10), 40, 40},
+		"parent no domain":        {"shop.1.2", names(1), 4, 4},
+		"a long name comes first": {"www.shop.example", append([]string{"_ga_" + strings.Repeat("x", 20000)}, names(12)...), 12 * 6, 12 * 6},
 	} {
 		app, _ := consentSite(t, b, framework.WithoutDefaultMiddleware())
 		r := visitorPost(tc.host, url.Values{"choice": {"reject"}}, tc.cookies...)
 		rec := serve(app.Router(), r)
-		sent, size, saved := rec.Header().Values("Set-Cookie"), 0, false
+		sent, size := rec.Header().Values("Set-Cookie"), 0
 		for _, v := range sent {
 			size += len("Set-Cookie: \r\n") + len(v)
-			saved = saved || strings.HasPrefix(v, cookieNameFor(r)+"=")
 		}
-		if n := len(sent) - 1; n < tc.min || n > tc.max || size > maxDeleteBytes+512 {
+		if n := len(sent) - 1; n < tc.min || n > tc.max || size > maxDeleteBytes+200 {
 			t.Errorf("%s: %d deletions in %d bytes, want %d to %d in about %d", name, n, size, tc.min, tc.max, maxDeleteBytes)
 		}
-		if rec.Code != http.StatusSeeOther || !saved {
-			t.Errorf("%s: answer %d, choice saved %v", name, rec.Code, saved)
+		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(sent[0], cookieNameFor(r)+"=") {
+			t.Errorf("%s: answer %d, first cookie %.60q, want the choice", name, rec.Code, sent[0])
 		}
 	}
 	if logged.Len() > 0 {
 		t.Errorf("%d bytes logged, starting %.200q", logged.Len(), logged.String())
+	}
+}
+
+// What one answer has no room for, the next ones delete.
+func TestRepeatedRefusalsDeleteTheRest(t *testing.T) {
+	cfg := testConfig()
+	cfg.Categories[0].Cookies = []string{"_ga_*"}
+	b := New(cfg)
+	kept := []string{"_ga_" + strings.Repeat("x", 2000)}
+	for i := range 40 {
+		kept = append(kept, "_ga_"+strconv.Itoa(i))
+	}
+	for range 3 {
+		app, _ := consentSite(t, b, framework.WithoutDefaultMiddleware())
+		jars := map[string]int{}
+		for _, c := range serve(app.Router(), visitorPost("www.shop.example", url.Values{"choice": {"reject"}}, kept...)).Result().Cookies() {
+			jars[c.Name]++
+		}
+		kept = slices.DeleteFunc(kept, func(n string) bool { return jars[n] == 6 })
+	}
+	if len(kept) != 1 || len(kept[0]) < 2000 {
+		t.Errorf("%d cookies kept after three refusals, want only the one too long to delete: %.80q", len(kept), kept)
 	}
 }
 
