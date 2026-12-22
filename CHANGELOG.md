@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **An entity served at several versions keeps its `BelongsTo` foreign key.**
+  When a `HasMany` named the same column and came first, the new table got no
+  foreign key or index, and on Postgres a text column beside an integer id.
 - **Web Bot Auth verifies `@target-uri` behind a proxy that ends TLS.** With
   the proxy in `AppConfig.TrustedProxies`, the signed address was still
   checked as `http`, so a correct `https` signature got a 403. An address
