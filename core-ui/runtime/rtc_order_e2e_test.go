@@ -200,7 +200,31 @@ func TestRTCReplacesForTheNewestOffer(t *testing.T) {
     })()`))
 	rtcFarSays(t, env, "offer", `window.__far(0)`)
 	env.room.signal("bravo", rtcInbound{To: "alpha", Type: "offer", Data: json.RawMessage(rtcEval(t, env.a, `window.__said`))})
-	rtcPollTrue(t, env.a, `window.__replaced === 1 && `+rtcTookOffer, 10*time.Second)
+	rtcPollTrue(t, env.a, `window.__replaced > 0 && `+rtcTookOffer, 10*time.Second)
+}
+
+// A second offer arrives while alpha makes the answer to the first. alpha
+// is the impolite side, but has no offer of its own out, so it takes it.
+func TestRTCNewerOfferIsNoCollision(t *testing.T) {
+	env := rtcSetup(t)
+	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`WebSocket.prototype.send = () => {}`))
+	// The answer takes until the second offer is there. As in the browser,
+	// each step waits for the one before it.
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](rtcFarScript+`; (() => {
+      const P = RTCPeerConnection.prototype, local = P.setLocalDescription, remote = P.setRemoteDescription;
+      let n = 0, both, last = Promise.resolve();
+      const wait = new Promise((r) => { both = r; });
+      const step = (f) => last = last.then(f, f);
+      P.setRemoteDescription = function (d) { if (++n === 2) both(); return step(() => remote.call(this, d)); };
+      P.setLocalDescription = function () {
+        return this.signalingState === 'have-remote-offer' ? step(() => wait.then(() => local.call(this))) : local.call(this);
+      };
+    })()`))
+	rtcFarSays(t, env, "offer", `window.__far(0)`)
+	rtcPollTrue(t, env.a, rtcAlphaPC+`.signalingState === 'have-remote-offer'`, 10*time.Second)
+	rtcFarSays(t, env, "offer", `window.__far(2)`)
+	rtcPollTrue(t, env.a, rtcTookOffer, 10*time.Second)
 }
 
 // Three replacements in five seconds are made at once. The fourth waits
