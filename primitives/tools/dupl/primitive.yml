@@ -22,6 +22,10 @@ invariants:
     rule: Every baseline line carries a reason after the hash that ends its clone list; --rebaseline keeps, byte for byte, the reason written for the same clones or for the same files with no clone grown, marks a grown group UNREVIEWED with its old reason beside it and a new group UNREVIEWED, and the gate refuses a line with no reason or with UNREVIEWED.
     enforced_by:
       - test: cmd/repolint.TestDuplGateAcceptsOnlyTheListedGroups
+  - id: untracked-files-are-read
+    rule: The gate also reads a Go file git does not track yet, unless git ignores it, so it answers the same before and after git add.
+    enforced_by:
+      - test: cmd/repolint.TestDuplGateReadsUntrackedFiles
   - id: threshold-only-goes-down
     rule: The script writes THRESHOLD once, as THRESHOLD=<n>, runs dupl once with -t "$THRESHOLD" as its only threshold flag, and the value is at most the highest TestDuplThresholdOnlyGoesDown names.
     enforced_by:

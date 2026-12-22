@@ -152,7 +152,8 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   a mode, an options field naming the caller, a branch on the caller) or
   hand their own steps to is refused (`tools.dupl/merge-by-composition`).
 - **Check cognitive complexity**: `make gocognit` (gocognit over the
-  same files as dupl, tests included). Every function scoring over 15 is
+  same files as dupl: tests, and new files you have not added to git
+  yet, included). Every function scoring over 15 is
   listed in `scripts/gocognit-baseline.txt` as
   `<score> <file> <function>`, and a listed score may only fall. Two
   things fail: a new function over 15 or a listed one that grew, and a
@@ -231,8 +232,11 @@ These are the guide's Hard rules 10 to 13 in full.
     trades one wait for several: review it adversarially instead. Its
     findings and their triage go on the PR, not in the repo.
 
-**Merge labels.** The labels say whose turn it is, and the `merge labels`
-status stays pending until they allow a merge (`tools.mergelabels`).
+**Merge labels.** The labels say whose turn it is. Each agent harness runs
+`scripts/merge-gate.sh` before a tool call and refuses to merge a PR until
+they allow it and every review thread is resolved (`tools.mergegate`). Only
+sessions started in this repository load that hook; in any other, check both
+yourself.
 
 | Label | Set by | Meaning |
 |---|---|---|
@@ -245,11 +249,13 @@ status stays pending until they allow a merge (`tools.mergelabels`).
 Whoever merges also checks what labels cannot show: a review of the latest
 commit has nothing left to fix, including points in the review's body, and
 each postponed point has its own `review-follow-up` issue. When finished,
-the author takes `agent-working` off and adds `ready-to-merge`, after the
-last push's `Merge labels` run ends: a push or a reopen removes
-`ready-to-merge`. The merger never adds it to a PR another
+the author takes `agent-working` off and adds `ready-to-merge`. A push
+makes that mark stale: take the label off and add it again once the new
+commits are reviewed. The merger never adds it to a PR another
 agent is still writing. On a PR with no author at work, such as Dependabot's,
-the reviewer adds it after reviewing.
+the reviewer adds it after reviewing. The owner can tell an agent to merge
+anyway; it then quotes them: `MERGE_PERMISSION='<their words>' gh pr merge <N>`.
+On a stack merge that covers every PR it lands.
 
 **Stacked PRs.** A series of PRs that build on each other lands as one
 GitHub stack, merged all or nothing. Base each PR on the one below it,
