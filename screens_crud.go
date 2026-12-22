@@ -1,0 +1,94 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entityui"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+)
+
+// crudSection is one entity with list, create and record screens.
+type crudSection struct {
+	entity, plural, singular string
+	related                  []string
+}
+
+var crudSections = []crudSection{
+	{"jobs", "Jobs", "Job", nil},
+	{"customers", "Customers", "Customer", []string{"sites", "jobs"}},
+	{"sites", "Sites", "Site", []string{"jobs"}},
+	{"technicians", "Technicians", "Technician", []string{"jobs"}},
+}
+
+type entityScreen struct {
+	component.ContextOnly
+	ui      *entityui.UI
+	section crudSection
+	mode    string
+	id      string
+}
+
+func (s *entityScreen) SetParams(p map[string]string) { s.id = p["id"] }
+func (s *entityScreen) ScreenType() app.ScreenType    { return app.ScreenPage }
+func (s *entityScreen) ScreenDescription(context.Context) string {
+	return s.section.plural + " for your company."
+}
+
+func (s *entityScreen) ScreenTitle(context.Context) string {
+	switch s.mode {
+	case "list":
+		return s.section.plural
+	case "create":
+		return "New " + strings.ToLower(s.section.singular)
+	}
+	return s.section.singular
+}
+
+func (s *entityScreen) RenderCtx(ctx context.Context) render.HTML {
+	base := "/" + s.section.entity
+	var body render.HTML
+	switch s.mode {
+	case "list":
+		body = s.ui.List(s.section.entity).Base(base).Delete().RenderCtx(ctx)
+	case "create":
+		body = s.ui.Create(s.section.entity).Base(base).RenderCtx(ctx)
+	default:
+		rec := s.ui.Record(s.section.entity, s.id).Base(base).Delete()
+		for _, rel := range s.section.related {
+			rec = rec.RelatedAt(rel, "/"+rel)
+		}
+		body = rec.RenderCtx(ctx)
+	}
+	return ui.Stack(ui.StackConfig{Gap: ui.GapXL}, body)
+}
+
+func registerCRUDScreens(fwApp *framework.App, site *app.App, eui *entityui.UI) {
+	signedIn := auth.SessionPolicy(auth.WithRedirect("/login"))
+	for _, sec := range crudSections {
+		base := "/" + sec.entity
+		add := func(path, mode string) {
+			site.RegisterScreen(app.NewScreen(path, &entityScreen{ui: eui, section: sec, mode: mode}).WithPolicy(signedIn), nil)
+		}
+		add(base, "list")
+		add(base+"/create", "create")
+		add(base+"/{id}", "record")
+	}
+	fwApp.Use(invalidateOnWrite)
+}
+
+// invalidateOnWrite evicts cached screens after any API write.
+func invalidateOnWrite(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasPrefix(r.URL.Path, "/api/") {
+			ui.InvalidateScreens(w, "*")
+		}
+		next.ServeHTTP(w, r)
+	})
+}

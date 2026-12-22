@@ -1,0 +1,12 @@
+version: 1
+primitives:
+  strict: true
+isolation:
+  enabled: true
+  mode: worktree
+  port:
+    offset: 1000
+    range: 1000
+    scan: 20
+  services:
+  env:

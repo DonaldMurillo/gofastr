@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      { "matcher": ".*", "hooks": [{ "type": "command", "command": "gofastr primitives hook" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "gofastr primitives stop", "timeout": 420 }] }
+    ]
+  }
+}
