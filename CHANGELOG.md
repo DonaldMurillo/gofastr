@@ -45,8 +45,9 @@ few lines, and link the PR or the docs page for the rest.
   accounts to act as (`dev_users`, `dev_user_create`), cron jobs
   (`dev_cron`), a restart (`dev_restart`), and the code behind a URL
   (`app_find_route`, `app_pages`, `app_entities`). To see SQL in an app you
-  already have, open its database with `tracing.OpenDB`. See
-  [the tools and who can call them](framework/docs/content/dev-livereload.md#dev-loop-and-agents).
+  already have, open its database with `tracing.OpenDB`. Do not point the
+  dev app at a database that a deployed app uses. See
+  [the tools, who can call them and what to know first](framework/docs/content/dev-livereload.md#dev-loop-and-agents).
 
 - **Add your own tools to `gofastr dev mcp`.** `app.AddDevTool` gives the
   agent a tool for a step your project repeats, or replaces one of GoFastr's.

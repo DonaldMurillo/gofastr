@@ -42,10 +42,11 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestBridgeServesTheAppsTools
   - id: browser-opens-only-this-app
-    rule: browser_open takes only a path, which it opens on the loopback address of the running app.
+    rule: browser_open takes only a path, which it opens on the loopback address of the running app, and the tab refuses every navigation or redirect to another origin, taking each loopback name of the app's port for the app.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestBrowserOpensOnlyThisApp
       - test: cmd/gofastr/internal/devcmd.TestBrowserSignsInWithTheAppsSession
+      - test: cmd/gofastr/internal/devbrowser.TestTheTabStaysOnTheApp
   - id: restart-goes-through-the-loop
     rule: dev_restart asks the running loop to rebuild and answers once that build has settled, and starts no loop.
     enforced_by:

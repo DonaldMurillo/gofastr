@@ -213,11 +213,16 @@ invariants:
     enforced_by:
       - test: framework.TestDevRequestLogIsBounded
   - id: dev-db-query-only-reads
-    rule: dev_db_query runs one SELECT, WITH, VALUES or EXPLAIN statement in a read-only transaction, refuses a text that holds a second statement under the engine's quoting rules, and hides the values of columns isDefaultSensitiveField matches.
+    rule: dev_db_query runs one SELECT, WITH, VALUES or EXPLAIN statement in a read-only transaction, refuses a text that holds a second statement under the engine's quoting rules, and hides the values of result columns whose name isDefaultSensitiveField matches.
     enforced_by:
       - test: framework.TestDevDBQueryOnlyReads
       - test: framework.TestOneReadStatement
       - test: framework.TestDevQueryLeavesTheEngineNoWrite
+  - id: dev-db-query-leaves-no-session-behind
+    rule: On Postgres dev_db_query always rolls back and retires its connection, so a setting or advisory lock it took never reaches a connection the app uses, and on every engine it stops at devQueryBudget.
+    enforced_by:
+      - test: framework.TestDevQueryLeavesTheAppsSessionsAlone
+      - test: framework.TestDevQueryStopsAtItsBudget
   - id: dev-shape-names-the-source
     rule: app_find_route, app_pages and app_entities name what answers a URL, with the source file of its handler or screen, and each entity's fields, scope and access.
     enforced_by:
@@ -350,10 +355,10 @@ decisions:
   - id: dev-inspection-keyed-not-open
     date: 2026-12-21
     status: accepted
-    decision: The dev tools that reach data or accounts answer only gofastr dev mcp, which reads the loop's key from a private file.
+    decision: The dev tools that reach data, accounts or the app's output answer only gofastr dev mcp, which reads the loop's key from a private file.
     rejected:
       - option: Serve them to every client of the loopback /mcp.
-        why: Any program on the machine, and any container that shares its network, could then read the dev database and act as any of its users.
+        why: Any program on the machine, and any container that shares its network, could then read the dev database act as any of its users, and read panic text out of its output.
       - option: Protect them with the app's own sign-in.
         why: The agent would need a password, and an app with a broken login is one the tools exist to debug.
     upholds: [dev-inspection-needs-the-loops-key]

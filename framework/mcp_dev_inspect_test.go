@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
@@ -136,7 +137,7 @@ func listDev(t *testing.T, a *App, key string) []string {
 
 func TestDevInspectToolsNeedTheLoopsKey(t *testing.T) {
 	a := devApp(t, func(a *App) { a.SetDevPeople(fakePeople{}) })
-	keyed := []string{"dev_request", "dev_requests", "dev_db_schema", "dev_db_query", "dev_users", "dev_user_create", devstate.SessionTool}
+	keyed := []string{devstate.OutputTool, "dev_request", "dev_requests", "dev_db_schema", "dev_db_query", "dev_users", "dev_user_create", devstate.SessionTool}
 	if got := listDev(t, a, a.devInspect.key); !containsAll(got, keyed) {
 		t.Errorf("with the key: %v, want %v among them", got, keyed)
 	}
@@ -145,7 +146,7 @@ func TestDevInspectToolsNeedTheLoopsKey(t *testing.T) {
 		for _, name := range keyed {
 			checkWithheld(t, a, key, name, open)
 		}
-		if !containsAll(open, []string{"app_pages", "app_entities", "app_find_route"}) {
+		if !containsAll(open, []string{devstate.StatusTool, "app_pages", "app_entities", "app_find_route"}) {
 			t.Errorf("key %q does not list the shape tools: %v", key, open)
 		}
 	}
@@ -351,6 +352,41 @@ func TestDevQueryLeavesTheEngineNoWrite(t *testing.T) {
 			}
 		}
 		mustExec(t, db, `INSERT INTO notes VALUES (2, 'two')`)
+	})
+}
+
+func TestDevQueryLeavesTheAppsSessionsAlone(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, dialect Dialect) {
+		if dialect != DialectPostgres {
+			t.Skip("only a Postgres read can change its session")
+		}
+		db.SetMaxOpenConns(1)
+		mustExec(t, db, `CREATE TABLE notes (id INTEGER PRIMARY KEY)`)
+		a := NewApp(WithDB(db))
+		for _, text := range []string{"SELECT set_config('search_path', 'nowhere', false)", "SELECT pg_advisory_lock(7)"} {
+			if _, err := a.devQuery(t.Context(), text, nil, 5); err != nil {
+				t.Fatalf("%s: %v", text, err)
+			}
+		}
+		mustExec(t, db, `INSERT INTO notes VALUES (1)`)
+		var locks int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()`).Scan(&locks); err != nil || locks != 0 {
+			t.Errorf("SECURITY: [session-leak] the app's connection holds %d advisory locks, %v", locks, err)
+		}
+	})
+}
+
+func TestDevQueryStopsAtItsBudget(t *testing.T) {
+	old := devQueryBudget
+	devQueryBudget = 200 * time.Millisecond
+	defer func() { devQueryBudget = old }()
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		_, err := NewApp(WithDB(db)).devQuery(ctx, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT COUNT(*) FROM n", nil, 5)
+		if err == nil || ctx.Err() != nil {
+			t.Errorf("an endless query ended with %v, the caller's own limit with %v", err, ctx.Err())
+		}
 	})
 }
 

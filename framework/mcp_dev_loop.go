@@ -7,15 +7,27 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 )
 
-// registerDevLoopTools serves the record gofastr dev keeps of its loop, when that is what started the app.
+// registerDevLoopTools serves the record gofastr dev keeps of its loop, when that is what started the app. The output
+// holds panic text, so it needs the loop's key.
 func (a *App) registerDevLoopTools() error {
 	dir := os.Getenv(devstate.DirEnv)
 	if dir == "" {
 		return nil
 	}
-	var specs []mcpToolSpec
+	var open, keyed []mcpToolSpec
 	for _, t := range devstate.Tools(dir) {
-		specs = append(specs, mcpToolSpec{name: t.Name, description: t.Description, schema: t.Schema, handler: t.Handler})
+		spec := mcpToolSpec{name: t.Name, description: t.Description, schema: t.Schema, handler: t.Handler}
+		if t.Name == devstate.OutputTool {
+			keyed = append(keyed, spec)
+			continue
+		}
+		open = append(open, spec)
 	}
-	return a.registerBuiltinTools("dev loop tool", specs, readOnlyToolHints(), mcp.WithDevImplied())
+	if err := a.registerBuiltinTools("dev loop tool", open, readOnlyToolHints(), mcp.WithDevImplied()); err != nil {
+		return err
+	}
+	if a.devInspect == nil {
+		return nil
+	}
+	return a.registerBuiltinTools("dev loop tool", keyed, readOnlyToolHints(), mcp.WithDevImplied(), mcp.WithToolGate(a.devInspect.admits))
 }
