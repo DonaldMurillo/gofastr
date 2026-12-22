@@ -12,10 +12,14 @@ import (
 )
 
 // The project's own documents, rendered from the same files GitHub shows
-// (gofastr.ProjectDocs), plus the site's FAQ.
+// (gofastr.ProjectDocs), plus the site's own pages: the FAQ and the
+// cookie list.
 
 //go:embed pages/faq.md
 var faqSource string
+
+//go:embed pages/cookies.md
+var cookiesSource string
 
 // builtWithBody lists the apps running on GoFastr, on /examples.
 //
@@ -101,14 +105,28 @@ func (s *ProjectDocScreen) ScreenType() app.ScreenType               { return ap
 func (s *ProjectDocScreen) Render() render.HTML                      { return s.body }
 func (s *ProjectDocScreen) TOC() render.HTML                         { return articleOutline(s.body) }
 
-// FAQScreen answers what visitors ask before trying GoFastr.
-type FAQScreen struct{}
-
-var faqBody = render.HTML(siteLinksFrom(".", string(ui.Markdown(ui.MarkdownConfig{Source: faqSource, ID: "faq"}))))
-
-func (FAQScreen) ScreenTitle(context.Context) string { return "FAQ" }
-func (FAQScreen) ScreenDescription(context.Context) string {
-	return "Answers to common questions about GoFastr, including production use, cost, databases, hosting, and upgrades."
+// sitePage is one page written for the site itself, from a file in pages/.
+type sitePage struct {
+	Path, Title, Desc string
+	body              render.HTML
 }
-func (FAQScreen) ScreenType() app.ScreenType { return app.ScreenPage }
-func (FAQScreen) Render() render.HTML        { return faqBody }
+
+func newSitePage(path, title, desc, source string) *sitePage {
+	body := ui.Markdown(ui.MarkdownConfig{Source: source, ID: strings.TrimPrefix(path, "/")})
+	return &sitePage{Path: path, Title: title, Desc: desc, body: render.HTML(siteLinksFrom(".", string(body)))}
+}
+
+// sitePages answers what visitors ask before trying GoFastr, and lists
+// what the site stores in their browser.
+var sitePages = []*sitePage{
+	newSitePage("/faq", "FAQ",
+		"Answers to common questions about GoFastr, including production use, cost, databases, hosting, and upgrades.", faqSource),
+	newSitePage("/cookies", "Cookies",
+		"Every cookie gofastr.dev sets, what each one does, and how long it lasts. No analytics, ads or tracking.", cookiesSource),
+}
+
+func (s *sitePage) ScreenTitle(context.Context) string       { return s.Title }
+func (s *sitePage) ScreenDescription(context.Context) string { return s.Desc }
+func (s *sitePage) ScreenType() app.ScreenType               { return app.ScreenPage }
+func (s *sitePage) Render() render.HTML                      { return s.body }
+func (s *sitePage) TOC() render.HTML                         { return articleOutline(s.body) }

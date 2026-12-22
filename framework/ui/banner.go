@@ -283,6 +283,8 @@ func bannerCSS(_ style.Theme) string {
 :where([data-cui-comp="ui-banner"]).fui-banner--strip { display: block; text-align: center; font-size: var(--text-sm); line-height: var(--leading-normal, 1.5); border: 0; border-radius: 0; background: var(--color-surface-soft); padding: var(--spacing-sm) var(--spacing-lg); }
 [data-cui-comp="ui-banner"].fui-banner--strip .fui-banner__icon { display: none; }
 [data-cui-comp="ui-banner"].fui-banner--strip :is(.fui-banner__title, .fui-banner__body, .fui-banner__action) { display: inline; font-size: inherit; margin-inline-end: var(--spacing-sm); }
+/* A form in a strip sits on the text's line, its button at its own width. */
+[data-cui-comp="ui-banner"].fui-banner--strip .fui-banner__action > form { display: inline-grid; vertical-align: middle; margin-inline-start: var(--spacing-md); }
 
 /* Hidden state for runtime dismiss. */
 [data-cui-comp="ui-banner"][hidden] { display: none; }`

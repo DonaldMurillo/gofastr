@@ -29,6 +29,7 @@ covers:
   - webhook
   - uihost
   - harness
+  - consent
 decisions:
   - id: fail-closed-on-uncertainty
     date: 2026-12-09

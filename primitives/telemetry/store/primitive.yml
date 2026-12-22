@@ -22,6 +22,10 @@ invariants:
       - test: internal/telemetry.TestScanPassesOverWhatItsListingLost
       - test: internal/telemetry.TestQuerySurvivesADayPackedOrRemovedUnderIt
       - test: internal/telemetry.TestTraceByIDPassesOverWhatItsListingLost
+  - id: day-packed-mid-listing-is-listed
+    rule: Store.days merges two listings of the directory, because one that overlaps a sealing pass can hold neither the plain file nor the index of a day, and an index created during the first listing is there for the whole of the second unless retention or the disk cap deletes the day.
+    enforced_by:
+      - test: internal/telemetry.TestDayPackedDuringItsListingIsListed
   - id: window-edges-kept
     rule: A windowed read returns every line of its window, its end found by reading on from the seek to the first line past To plus timeSlop, and a newest-first read stopping only at a line timeSlop older than From.
     enforced_by:
