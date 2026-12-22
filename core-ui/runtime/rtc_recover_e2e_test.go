@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,8 +117,10 @@ __gofastr.loadModule('rtc').then(() => { window.__first = window.__join('first')
 // refuse the offer too. next = true breaks one description of any
 // connection, and next = 'offer' one offer from the far side. Each
 // refusal comes late enough for the offer's candidates to arrive before
-// it. ?holdFallback=1 keeps the module's fallback offers from firing and
-// puts them in fallbacks.
+// it. ?hold=N keeps the module's timers of N ms from firing and puts them
+// in held: 1500 is a fallback offer, 5000 a replacement that waits its
+// turn. For those the module's clock stands still, and pass() moves it on
+// by the five seconds and runs them.
 const rtcBrokenScript = `
 (() => {
   const qp = new URLSearchParams(location.search), n = Number(qp.get('broken')), from = Number(qp.get('brokenFrom') || Infinity), answer = qp.get('brokenAt') === 'answer';
@@ -127,10 +128,15 @@ const rtcBrokenScript = `
   const B = window.__broken = { tried: () => seen.size, open: () => [...seen.keys()].filter((pc) => pc.signalingState !== 'closed').length, ice: 0, lost: 0, next: false };
   const bad = (pc) => { if (!seen.has(pc)) seen.set(pc, seen.size < n || seen.size >= from); return seen.get(pc); };
   const refuse = () => new Promise((_, no) => setTimeout(no, 300, new DOMException('Fingerprint provided but no identity available', 'OperationError')));
-  if (qp.get('holdFallback')) {
-    const set = window.setTimeout;
-    B.fallbacks = [];
-    window.setTimeout = (f, ms, ...a) => (ms === 1500 ? B.fallbacks.push(f) : set(f, ms, ...a));
+  const hold = Number(qp.get('hold')), set = window.setTimeout;
+  if (hold) {
+    B.held = [];
+    window.setTimeout = (f, ms, ...a) => (ms === hold ? B.held.push(() => f(...a)) : set(f, ms, ...a));
+  }
+  if (hold === 5000) {
+    let now = Math.ceil(performance.now()); // whole, so adding 5000 and taking it away again is exact
+    performance.now = () => now;
+    B.pass = () => { now += 5000; B.held.splice(0).forEach((f) => f()); };
   }
   const P = RTCPeerConnection.prototype, local = P.setLocalDescription, remote = P.setRemoteDescription, ice = P.addIceCandidate;
   const once = (type) => (B.next === true || (type && B.next === type)) && !(B.next = false);
@@ -173,20 +179,20 @@ func TestRTCReplacesAConnectionThatCannotNegotiate(t *testing.T) {
 
 // A machine where no connection can negotiate must not open them forever.
 func TestRTCStopsReplacingBrokenConnections(t *testing.T) {
-	env := rtcSetup(t, "&broken=99", "")
+	env := rtcSetup(t, "&broken=99&hold=5000", "")
 	rtcPollTrue(t, env.a, `window.__broken.tried() >= 4`, 20*time.Second)
 	time.Sleep(2 * time.Second) // bravo makes its own offer in this time
-	if got := rtcEval(t, env.a, `window.__broken.tried() + ' tried, ' + window.__broken.open() + ' open'`); got != "4 tried, 1 open" {
-		t.Errorf("%s, want 4 tried, 1 open: the first and three more, each closing the one before", got)
+	if got := rtcEval(t, env.a, `window.__broken.tried() + ' tried, ' + window.__broken.open() + ' open, ' + window.__broken.held.length + ' to come'`); got != "4 tried, 1 open, 0 to come" {
+		t.Errorf("%s, want 4 tried, 1 open, 0 to come: the first and three more, each closing the one before", got)
 	}
 }
 
 // A connection opened for another reason than a refusal gets what is left
-// of the three replacements. A far side that causes such connections could
-// have them opened forever otherwise.
+// of the three replacements in five seconds. A far side that causes such
+// connections could have them opened forever otherwise.
 func TestRTCNewConnectionGetsNoNewReplacements(t *testing.T) {
 	t.Run("too many offers", func(t *testing.T) {
-		env := rtcSetup(t, "&broken=2&brokenFrom=3", "")
+		env := rtcSetup(t, "&broken=2&brokenFrom=3&hold=5000", "")
 		rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 		rtcMakeOffers(t, env.a, `pc !== first`)
 		rtcWantTried(t, env.a, "5", "two broken, the call, one for the offers and the last replacement")
@@ -224,10 +230,10 @@ func TestRTCFallbackOfferIsTheLastResort(t *testing.T) {
 		"the room closed":    {alpha: silent, until: `true`, first: `window.__room.close();`, offers: "0"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			env := rtcSetup(t, tc.alpha, "&holdFallback=1")
+			env := rtcSetup(t, tc.alpha, "&hold=1500")
 			// bravo sets no timer once alpha's offer has come, so the
 			// server holds that offer until the timer is set.
-			rtcPollTrue(t, env.b, `window.__broken.fallbacks.length === 1`, 20*time.Second)
+			rtcPollTrue(t, env.b, `window.__broken.held.length === 1`, 20*time.Second)
 			env.room.releaseCrossed("bravo")
 			rtcPollTrue(t, env.b, tc.until, 20*time.Second)
 			if got := rtcEval(t, env.b, `(() => {
@@ -235,7 +241,7 @@ func TestRTCFallbackOfferIsTheLastResort(t *testing.T) {
       let made = 0;
       P.setLocalDescription = function (...a) { made += 1; return local.apply(this, a); };
       `+tc.first+`
-      window.__broken.fallbacks[0]();
+      window.__broken.held[0]();
       P.setLocalDescription = local;
       return String(made);
     })()`); got != tc.offers {
@@ -245,12 +251,11 @@ func TestRTCFallbackOfferIsTheLastResort(t *testing.T) {
 	}
 }
 
-// An offer that cannot be read is dropped whole. The candidates that
-// follow it are not kept for a replay of it, which would let a hostile
-// peer fill the page's memory.
-func TestRTCUnreadableOfferKeepsNoCandidates(t *testing.T) {
-	env := rtcSetup(t, "&channels=", "&channels=") // nothing to negotiate
-	rtcPollTrue(t, env.b, `window.__room.peers.size === 1`, 20*time.Second)
+// rtcKeptCandidates sends bravo an offer and then n candidates from alpha,
+// and returns how many of those bravo's page still holds after a garbage
+// collection.
+func rtcKeptCandidates(t *testing.T, env *rtcEnv, offer string, n int, want string) string {
+	t.Helper()
 	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`window.__ice = [];
       const parse = JSON.parse;
       JSON.parse = (...a) => {
@@ -258,20 +263,44 @@ func TestRTCUnreadableOfferKeepsNoCandidates(t *testing.T) {
         if (v && v.payload && v.payload.type === 'ice') window.__ice.push(new WeakRef(v.payload));
         return v;
       };`))
-	env.room.signal("alpha", rtcInbound{To: "bravo", Type: "offer", Data: json.RawMessage(`{"sdp":{"type":"offer","sdp":{"toString":1,"valueOf":1}}}`)})
-	for range 20 {
+	env.room.signal("alpha", rtcInbound{To: "bravo", Type: "offer", Data: json.RawMessage(offer)})
+	for i := range n {
 		env.room.signal("alpha", rtcInbound{To: "bravo", Type: "ice", Data: json.RawMessage(`{"candidate":{"candidate":"","sdpMid":"0"}}`)})
+		if sent := i + 1; sent%20 == 0 || sent == n { // the send buffer of a socket holds 32 and drops the rest
+			rtcPollTrue(t, env.b, fmt.Sprintf(`window.__ice.length === %d`, sent), 10*time.Second)
+		}
 	}
-	rtcPollTrue(t, env.b, `window.__ice.length === 20`, 10*time.Second)
 	kept := ""
 	for range 20 {
 		rtcFront(t, env.b, chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
-		if kept = rtcEval(t, env.b, `String(window.__ice.filter((r) => r.deref()).length)`); kept == "0" {
-			return
+		if kept = rtcEval(t, env.b, `String(window.__ice.filter((r) => r.deref()).length)`); kept == want {
+			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Errorf("%s of 20 candidates still in memory, want 0", kept)
+	return kept
+}
+
+// The candidates that follow an offer are kept for a replay of it. A
+// hostile peer could fill the page's memory with them.
+func TestRTCCandidatesKeptForAnOfferAreBounded(t *testing.T) {
+	for name, tc := range map[string]struct{ offer, before, want string }{
+		"an offer that cannot be read": {offer: `{"sdp":{"type":"offer","sdp":{"toString":1,"valueOf":1}}}`, want: "0"},
+		"an offer still being taken": {
+			offer:  `{"sdp":{"type":"offer","sdp":"v=0 1 1 "}}`,
+			before: `RTCPeerConnection.prototype.setRemoteDescription = () => new Promise(() => {})`,
+			want:   "98",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := rtcSetup(t, "&channels=", "&channels=") // nothing to negotiate
+			rtcPollTrue(t, env.b, `window.__room.peers.size === 1`, 20*time.Second)
+			rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](tc.before))
+			if kept := rtcKeptCandidates(t, env, tc.offer, 120, tc.want); kept != tc.want {
+				t.Errorf("%s of 120 candidates still in memory, want %s", kept, tc.want)
+			}
+		})
+	}
 }
 
 func TestRTCDroppedPeerReplacesNoConnection(t *testing.T) {
@@ -388,6 +417,7 @@ func rtcMakeOffers(t *testing.T, tab context.Context, stop string) {
       Date.now = () => now;
       let made = 0;
       window.__toggle = () => { made += 1; if (made % 2) window.__room.addTrack(track, s); else window.__room.removeTrack(track); };
+      window.__stopped = false;
       const id = setInterval(() => {
         const pc = peer.pc, offers = R.offers - base;
         if (`+stop+`) { clearInterval(id); window.__stopped = true; return; }
@@ -399,16 +429,26 @@ func rtcMakeOffers(t *testing.T, tab context.Context, stop string) {
 
 // bravo makes too many offers and opens a new connection. Its offer then
 // lacks alpha's video, which the connection alpha still has refuses, and
-// no socket reconnected.
+// no socket reconnected. bravo does it more often than alpha may replace
+// its connection in five seconds.
 func TestRTCCallSurvivesAFarSideThatStartsOver(t *testing.T) {
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcAddVideo(t, env.a)
 	rtcPollTrue(t, env.b, `window.__rtc.tracks.length === 1`, 20*time.Second)
-	rtcMakeOffers(t, env.b, `pc !== first`)
-	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.length > 1 && window.__rtc.tracks.length > 1`, 20*time.Second)
-	rtcPollTrue(t, env.a, `window.__room.send('chat', 'back') === 1`, 20*time.Second)
-	rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.includes('alpha:chat:back')`, 10*time.Second)
+	for i := 1; i <= 4; i++ {
+		rtcMakeOffers(t, env.b, `pc !== first`)
+		rtcCallIsBack(t, env, i)
+	}
+}
+
+// rtcCallIsBack waits until bravo's connection has been replaced n times
+// and the call on the last one works.
+func rtcCallIsBack(t *testing.T, env *rtcEnv, n int) {
+	t.Helper()
+	rtcPollTrue(t, env.b, fmt.Sprintf(`window.__rtc.chanOpen.length > %d && window.__rtc.tracks.length > %d`, n, n), 20*time.Second)
+	rtcPollTrue(t, env.a, fmt.Sprintf(`window.__room.send('chat', 'back%d') === 1`, n), 20*time.Second)
+	rtcPollTrue(t, env.b, fmt.Sprintf(`window.__rtc.chanMsgs.includes('alpha:chat:back%d')`, n), 10*time.Second)
 }
 
 // The offer from alpha's new connection reaches bravo right behind the
@@ -446,8 +486,6 @@ func TestRTCCallWithVideoSurvivesReconnects(t *testing.T) {
 		if !env.room.kill("alpha") {
 			t.Fatal("no alpha socket to kill")
 		}
-		rtcPollTrue(t, env.b, fmt.Sprintf(`window.__rtc.chanOpen.length > %d && window.__rtc.tracks.length > %d`, i, i), 20*time.Second)
-		rtcPollTrue(t, env.a, `window.__room.send('chat', 'back`+strconv.Itoa(i)+`') === 1`, 20*time.Second)
-		rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.includes('alpha:chat:back`+strconv.Itoa(i)+`')`, 10*time.Second)
+		rtcCallIsBack(t, env, i)
 	}
 }
