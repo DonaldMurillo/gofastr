@@ -65,7 +65,7 @@ func main() { _ = surfaces }
 func TestBuildEmbedGateFailsOnFinding(t *testing.T) {
 	dir, _ := embedGateModule(t)
 	clitest.CovT_chdir(t, dir)
-	if buildEmbedGate("./...", false) {
+	if buildEmbedGate(false, nil) {
 		t.Fatal("buildEmbedGate returned success for an embeddable server action")
 	}
 }
@@ -76,7 +76,7 @@ func TestBuildEmbedGateFailsOnFinding(t *testing.T) {
 func TestAllowUnverifiedStillFailsOnFinding(t *testing.T) {
 	dir, _ := embedGateModule(t)
 	clitest.CovT_chdir(t, dir)
-	if buildEmbedGate("./...", true) {
+	if buildEmbedGate(true, nil) {
 		t.Fatal("--allow-unverified-embeds let a proven server action through")
 	}
 }

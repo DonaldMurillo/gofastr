@@ -35,6 +35,10 @@ invariants:
       - test: cmd/check-embed.TestCLIHonorsAllPatternsAndRejectsEmptyMatches
       - test: cmd/check-embed/embedcheck.TestCheckAllDefaultsToEveryPackage
       - test: cmd/check-embed/embedcheck.TestCheckAllChecksEachPackageOnce
+  - id: patterns-share-one-load
+    rule: CheckAll loads the source of all its patterns together, so the packages they share are read once. A load for each took 500 MB more for every package of an app built with --target.
+    enforced_by:
+      - test: cmd/check-embed/embedcheck.TestCheckAllLoadsSourceOnce
   - id: test-files-are-not-checked
     rule: The driver loads packages without their _test.go files, so a surface a test declares is never a finding.
     enforced_by:

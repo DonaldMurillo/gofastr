@@ -102,6 +102,7 @@
   }
 
   const cacheScreen = (path, html, title, layer, fills, seed, partAddrs, parts) => {
+    if (routeInfo(path)?.entry?.noCache) return;
     screenCache.delete(path);
     if (screenCache.size >= MAX_CACHE_SIZE) {
       screenCache.delete(screenCache.keys().next().value);

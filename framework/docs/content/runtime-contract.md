@@ -73,10 +73,11 @@ including prepared tags, compressed buffers and CSS pruning data. Zero
 selects 16 MiB in every mode, and the entry limits apply as well. A result
 larger than the budget is served on demand. Raise it for an app with many
 busy layouts: past the budget, a request for a combination that is no longer
-cached prepares its CSS again, a few milliseconds of CPU per page. Allow
-extra memory for cache metadata, in-flight requests, shared app styles, the
-component registry and the Go runtime. Unknown modes, negative budgets and
-negative durations panic during configuration.
+cached prepares its CSS again, a few milliseconds of CPU per page. To keep
+only the entry limits, set it to `math.MaxInt64`. Allow extra memory for
+cache metadata, in-flight requests, shared app styles, the component registry
+and the Go runtime. Unknown modes, negative budgets and negative durations
+panic during configuration.
 
 All modes share simultaneous builds for identical keys and preserve the
 same inline budget and CSP checks. Turning the cache off still allows
@@ -371,7 +372,7 @@ requests carry no content type. Multipart RPC forms let the browser set
 | `data-hui-carousel-loop` | On the root: wrap-around — Next at the last reachable position goes to the first, Prev on the first goes to the last position. |
 | `data-cui-popover-side` | Written by the runtime onto the anchored popover's widget root after placement: value is the final chosen side (`"top"`, `"bottom"`, `"left"`, `"right"`, post auto-flip). CSS uses it to position the directional arrow (`::before`) and to apply the anchored chrome (border, shadow, max-inline/block-size). Cleared on dismiss. |
 | `data-cui-popover-trigger` | Written by the runtime onto the originating trigger button while its anchored popover is open. The runtime also adds the `.is-popover-trigger-active` class so the trigger can be highlighted while its popover is the currently-active surface. Both are stripped on dismiss or when the popover re-anchors to a different trigger. |
-| `data-cui-poll="<duration>"` | Marks a region for passive freshness. The runtime re-fetches `data-cui-poll-src` on the given Go-duration interval (`30s`, `5m`, `1h`; 5s floor) and replaces the region's `innerHTML` with the response body, the same swap path an RPC signal uses. Jittered so a fleet of tabs does not synchronize; pauses while the tab is hidden or the region is off screen; stops for good when an answer carries `X-Gofastr-Poll-Stop`; doubles the interval on a failed fetch (HTTP errors included; capped at 5x the base, reset on the next success). Any replica can answer the fetch; no fanout, no held connection. Each successful tick, page-level and widget-level (`Builder.Poll`) alike, increments `window.__gofastr.pollStatus` (`{ ticks, lastTickAt }`), whether or not it changed the region (an unchanged body, or one held back while the reader is inside it, still counts), the poll analog of `sseStatus`, for health UI and tests. |
+| `data-cui-poll="<duration>"` | Marks a region for passive freshness. The runtime re-fetches `data-cui-poll-src` on the given Go-duration interval (`30s`, `5m`, `1h`; 5s floor) with request header `X-Gofastr-Poll: 1` and replaces the region's `innerHTML` with the response body, the same swap path an RPC signal uses. Jittered so a fleet of tabs does not synchronize; pauses while the tab is hidden or the region is off screen; stops for good when an answer carries `X-Gofastr-Poll-Stop`; doubles the interval on a failed fetch (HTTP errors included; capped at 5x the base, reset on the next success). Any replica can answer the fetch; no fanout, no held connection. Each successful tick, page-level and widget-level (`Builder.Poll`) alike, increments `window.__gofastr.pollStatus` (`{ ticks, lastTickAt }`), whether or not it changed the region (an unchanged body, or one held back while the reader is inside it, still counts), the poll analog of `sseStatus`, for health UI and tests. |
 | `data-cui-poll-src="<url>"` | The URL the runtime fetches on each `data-cui-poll` tick. The response body replaces the host region's `innerHTML`. Pair with `data-cui-poll`. Use a read endpoint: the poller fires on a timer, so a write endpoint would write on every tab on every interval. |
 | `data-cui-prefetch="<module>"` | On any element: opt the page into hover/focus-prefetch of a split runtime module (e.g. `data-cui-prefetch="popover"`). On the first `pointerover` or `focusin` (capture phase, once per element) the runtime fires `__gofastr.loadModule(<module>)` so the module is ready by the time the user clicks. Multiple modules can be listed space-separated. Used to keep typical pages on `core.js` only while still feeling instant on interaction. Module names are shape-checked (`^[\w-]+$`) before the URL is built: the value is DOM input, and a `../../../evil` token would otherwise normalize out of the runtime serve route onto an arbitrary same-origin script. See `runtime-minification.md` for the size story. |
 | `data-cui-nav="off"` | On an anchor: decline SPA navigation for this link. The runtime lets the click through to the browser, so the destination gets a full document load. For hosts whose destination page binds behavior at script load — a soft swap never re-runs those initializers, so every handler on the destination dies. The screen-level equivalent is `Screen.NoSPA`, which excludes a route from the client manifest so *every* link to it loads fully. |
@@ -504,6 +505,7 @@ failed to load), then fires that component's mounts once it registers
 | `X-Gofastr-Session-Expires-In: <seconds>` | On a prefetch answer (`X-Gofastr-Prefetch: 1`) with a live session: the whole seconds until the session token stops verifying. The preload cache drops the entry then if that comes before its 30-second TTL, so a click after the session ends fetches the page (and uihost re-mints the session) instead of painting a page whose islands, actions and SSE would answer 401. Relative, so the browser's clock does not matter. An answer without it keeps the TTL alone. |
 | `X-Gofastr-CSS: <utf16Len>; names=<a,b,c>` | Emitted only by `UIHost.writePartialCSSHeader` on partial responses when the client opted in with `X-Gofastr-Styles: <loaded-names>` (or `-` when none). The server prepends the missing layered (`!IsUnlayered()`), relative-URL-free registry stylesheets ahead of the partial HTML/envelope body and sets `<utf16Len>` to their exact UTF-16 code-unit length. Before HTML parsing, `_adoptPartialCSS` in `frag/nav.js` (the sole audited Constructable Stylesheet sink, enforced by `core-ui/check.LintAdoptedStylesSinks`) slices `0..<utf16Len>` into `new CSSStyleSheet().replaceSync()` + `document.adoptedStyleSheets`, records `names` in `_pendingLinks`, and passes the remainder to the swap path — eliminating post-navigation CSS round trips without `<style>` CSP violations while keeping `@layer gofastr-kit` below `#cui-app-css`. Browsers without Constructable Stylesheets and unlayered owned styles fall back to one bundled `/__gofastr/comp-bundle.css?names=...&strict=1` `<link>` before `#cui-app-css`; `strict=1` rejects partial-unknown or relative-URL sets so those fall back to per-sheet `/__gofastr/comp/<name>.css` links while `_sheetsFor` continues awaiting them. |
 | `X-Gofastr-Widgets-Global: 1` | Emitted on `/__gofastr/widgets` when `widget.AllGlobal()` is true (no widget uses `.Pages`/`.PagesPrefix`/`.PagesMatch`, `.ListedFor`, `RequireAuthenticated`, or `RequireSession`). Once boot catalog parsing and initialization succeed, soft navigations skip re-fetching `/__gofastr/widgets?page=...` and reuse the boot catalog for `_catalogPass` and deep-link sync. |
+| `X-Gofastr-Poll: 1` | Sent on every `data-cui-poll` region fetch (in addition to `Accept: text/html`) so server middleware such as `battery/telemetry` can distinguish passive background polling from user page views without relying on URL conventions alone. |
 
 Headers described with the feature that uses them: `X-Gofastr-Location`
 and `X-Gofastr-Toast` (form submissions, below), `X-Gofastr-Overlay`
@@ -543,7 +545,14 @@ attribute vocabulary changes again.
 
 **Screen cache + invalidation.** The router keeps a 20-entry LRU of
 rendered screens keyed by `pathname+search` (the initial page included)
-so back/forward is instant. Eviction never re-renders the visible page.
+so back/forward is instant. Screens that display live server state that
+changes without a local mutation opt out via `app.NoScreenCache()` /
+`Screen.WithNoScreenCache()` (manifest field `noCache: true`): neither
+navigator writes them to the screen cache and `preload` skips them, so
+every navigation fetches fresh server HTML. When a `data-cui-poll` region
+applies a changed reply, it also evicts the current page from the screen
+cache so navigating away and returning does not replay the pre-poll copy.
+Eviction never re-renders the visible page.
 An RPC that changed what the *current* screen shows should return island
 HTML or use `data-cui-rpc-navigate`: that updates what the reader sees.
 The cached copy of that screen is the runtime's to drop. A successful

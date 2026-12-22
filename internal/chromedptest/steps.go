@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
@@ -107,5 +108,22 @@ func MustDof(t testing.TB, ctx context.Context, what string, actions ...chromedp
 	t.Helper()
 	if err := chromedp.Do(ctx, actions...); err != nil {
 		t.Fatalf("%s: %v", what, err)
+	}
+}
+
+// PressEnter presses Enter as a keyboard does: one keyDown carrying the
+// text, so a cancelled keydown also cancels a form's implicit
+// submission. chromedp's KeyEvent sends the text as a separate char
+// event, which submits a form whatever the keydown listeners did.
+func PressEnter() chromedp.Action[chromedp.Void] {
+	down := input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeKeyDown, Key: "Enter", Code: "Enter",
+		WindowsVirtualKeyCode: 13, Text: "\r", UnmodifiedText: "\r"}
+	up := input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeKeyUp, Key: "Enter", Code: "Enter",
+		WindowsVirtualKeyCode: 13}
+	return func(ctx context.Context, t *chromedp.Target) (chromedp.Void, error) {
+		if _, err := Send(input.DispatchKeyEvent, down)(ctx, t); err != nil {
+			return chromedp.Void{}, err
+		}
+		return Send(input.DispatchKeyEvent, up)(ctx, t)
 	}
 }
