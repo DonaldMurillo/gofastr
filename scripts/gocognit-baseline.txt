@@ -993,7 +993,6 @@
 17 codegen/config.go decodeGenerators
 17 codegen/config.go validateConfig
 18 codegen/fileset.go EnsureNoSymlinkPath
-47 codegen/fileset.go WriteFiles
 17 codegen/fileset_test.go TestWriteFiles_ConflictRefuse
 16 codegen/provenance.go ReadMarker
 38 codegen/runner.go (*Registry).Run

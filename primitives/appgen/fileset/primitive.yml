@@ -1,0 +1,19 @@
+primitive: appgen.fileset
+summary: The codegen package's writer of generated files and the .codegen-manifest.json that lists the files a clean run may delete.
+code:
+  - codegen/fileset.go
+docs:
+  - framework/docs/content/codegen.md
+invariants:
+  - id: manifest-lists-every-generated-file
+    rule: The manifest lists each file under the output root that any earlier run wrote and that is still there, after a run with clean off, a failed run and a killed one alike, so the next clean run deletes a file whose generator is gone, and keeps its sum, so an edit is warned about first.
+    enforced_by:
+      - test: codegen.TestNoCleanRunKeepsEarlierFilesOwned
+      - test: codegen.TestInterruptedRunOwnsWhatItWrote
+      - test: codegen.TestKilledRunOwnsWhatItWrote
+  - id: manifest-lists-no-hand-written-file
+    rule: The manifest lists a path that held a file before the run only once the run has written it, and drops a listed file the user deleted, so a clean run deletes no file written by hand.
+    enforced_by:
+      - test: codegen.TestInterruptedRunOwnsWhatItWrote
+      - test: codegen.TestNoCleanRunForgetsDeletedFiles
+      - test: codegen.TestSkippedOutputIsNotClaimedByManifest
