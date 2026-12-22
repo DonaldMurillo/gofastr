@@ -59,6 +59,10 @@ invariants:
   - id: survives-redeploy
     rule: All state lives in DATABASE_URL and DATA_DIR, so a new release on the same folder keeps sessions, data, files and waiting email.
     judge: Does the change store state anywhere else, or skip a passing run of e2e/level9.mjs?
+  - id: agent-access
+    rule: An agent token acts as its owner, limited to records. It never reaches the team, the audit log or other tokens.
+    enforced_by:
+      - test: ..TestAgentAccess
   - id: rules-have-one-home
     rule: Durable project rules live in the registry and the agent guide points to them.
     judge: Does the change put a lasting rule in a code comment or a new Markdown file instead of the owning primitive?

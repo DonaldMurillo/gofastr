@@ -15,6 +15,7 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 | 7 | 19 min | `TestAuditLog`: create, edits, moves and deletes of jobs are recorded with actor and company; dispatcher and technician get 403; another company sees none of it |
 | 8 | 20 min | `TestSearch`: finds by customer name and by note text; other technicians and other companies find nothing |
 | 9 | 22 min | **Blocked by the environment**: no server and no domain. Local part done, see below |
+| 10 | 24 min | `TestAgentAccess` over HTTPS and `e2e/level10.mjs` with the official MCP SDK client: a technician's agent cannot see or change another technician's job |
 
 ## Stuck points and surprises
 
@@ -80,6 +81,15 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 - Not done: `gofastr deploy` itself (the sandbox has no `ssh`), a Let's Encrypt certificate, a public address, and a redeploy on a server. Nobody has proved these for this app.
 - Cosmetic: in TLS mode the scaffold's own `OnReady` line still prints `Server running at http://...`.
 
+### 23 min, level 10: MCP and HTTP spell the same field differently
+- Trying: call `job_notes_create` with `jobId`, the key the HTTP API takes and every MCP answer returns.
+- Happened: `missing required argument(s) job_id`. `jobs_update` accepts both spellings and answers in camelCase.
+- Worked: use snake_case in tool arguments. The tool's schema says so; the mismatch is only visible when you compare it with the answers.
+
+### 23 min, level 10: my own MCP checks from level 2 were empty
+- My test helper sent `"arguments": null`. The server refuses that before any permission runs, so "company B's list leaks nothing" passed without testing anything.
+- Worked: send `{}`, add a positive control to each check, and assert the refusal is a 403, a 404 or a hidden tool. Everything still passed. Documented in `gofastr docs mcp`; the mistake was mine.
+
 ### Small ones
 - `gofastr init` writes `screens_auth.go` in a form `gofmt` changes.
 - `AGENTS.md` says to `cat .../agents.md` out of the module cache. This run was not allowed to read the module cache, so I used `gofastr docs` and `go doc` instead.
@@ -91,6 +101,8 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 - Invites, joining and the team page (`team.go`, `screens_team.go`). `battery/admin` has role assignment, but for global roles, not a role per company.
 - 403 from a hook (`forbidden.go`), see above.
 - Combined search (`search.go`). `battery/search` indexes one tenant value per document, but a technician's rows change with each assignment. `App.Reader` with `SearchFields` applies every rule at query time, so I merged four Reader queries instead. It is a substring search with no ranking.
+- The token page (`agents.go`). `auth.TokensPlugin` has the JSON API; I found no screen for it, and wanted fixed scopes.
+- The mail catcher in `mail_test.go` and `e2e/level9.mjs`. The framework has a log sender but no local SMTP catcher.
 
 ## `//gofastr:allow` suppressions
 

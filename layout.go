@@ -29,6 +29,9 @@ func appLayout(ctx context.Context, layout *app.LayoutTree) render.HTML {
 		if isAdmin(ctx) {
 			links = append(links, ui.Link(ui.LinkConfig{Href: "/admin/audit", Text: "Audit log"}))
 		}
+		if access.Can(ctx, "jobs:read") {
+			links = append(links, ui.Link(ui.LinkConfig{Href: "/agents", Text: "Agent access"}))
+		}
 		links = append(links, ui.SignOut(ui.SignOutConfig{Ctx: ctx, Next: "/login"}))
 	} else {
 		links = append(links, ui.Link(ui.LinkConfig{Href: "/login", Text: "Sign in"}))

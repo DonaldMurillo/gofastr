@@ -271,7 +271,23 @@ func (c *client) upload(job, caption, filename string, content []byte) reply {
 // tool calls an MCP tool and returns the raw JSON-RPC answer.
 func (c *client) tool(name string, args map[string]any) string {
 	c.s.t.Helper()
+	if args == nil {
+		args = map[string]any{} // null is refused before any permission runs
+	}
 	return string(c.must(200, "mcp "+name, c.rpc("tools/call", map[string]any{"name": name, "arguments": args})).body)
+}
+
+// deniedTool calls a tool that must be refused for lack of access, not for a
+// malformed call: a 403, a 404 or a tool the caller cannot see.
+func (c *client) deniedTool(name string, args map[string]any) {
+	c.s.t.Helper()
+	got := c.tool(name, args)
+	for _, refusal := range []string{"status 404", "status 403", "tool \\\"" + name + "\\\" not found"} {
+		if strings.Contains(got, refusal) {
+			return
+		}
+	}
+	c.s.t.Errorf("mcp %s %v was not refused for access: %.400s", name, args, got)
 }
 
 func (c *client) rpc(method string, params any) reply {

@@ -14,7 +14,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
-	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/event"
@@ -77,9 +76,10 @@ func buildApp() (*framework.App, string, error) {
 		framework.WithConfig(framework.AppConfig{Name: "fieldops"}),
 		framework.WithDB(db),
 		framework.WithAPIPrefix("/api"),
-		// Review Exposure.MCP on each entity before opening /mcp to untrusted callers.
 		framework.WithMCP(),
-		framework.WithMCPTools(mcptools.Register),
+		framework.WithMCPGate(framework.MCPRequireUser()),
+		framework.WithMCPInstructions(agentInstruction),
+		framework.WithMCPTools(frameworkDocs),
 		framework.WithFileStorage(store),
 		framework.WithOutbox(),
 		framework.WithOutboxConsumer("queue-customer-email", event.EntityCreated, mail.enqueue),
@@ -103,6 +103,12 @@ func buildApp() (*framework.App, string, error) {
 	auth.SetDefaultLoginErrorPath("/login")
 	auth.SetDefaultRegisterErrorPath("/register")
 	fwApp.Use(auth.SessionMiddleware(authMgr))
+	tokens, err := auth.NewSQLAPITokenStore(db)
+	if err != nil {
+		return nil, "", err
+	}
+	fwApp.Use(auth.TokenMiddleware(authMgr.UserStore(), nil, tokens))
+	fwApp.Use(auth.RequireAPIScopes("/api"))
 	people := directory{db: db}
 	fwApp.Use(tenant.ResolveMiddleware(people.company))
 	policy, err := newPolicy()
@@ -127,6 +133,9 @@ func buildApp() (*framework.App, string, error) {
 		WithPolicy(auth.SessionPolicy()).WithPolicy(withoutCompany), nil)
 	signedIn := fwApp.Group("", routegroup.WithAccess(auth.RequireSession()))
 	signedIn.Post("/company", createCompany(fwApp))
+	agents := agentAccess{tokens: tokens}
+	site.RegisterScreen(app.NewScreen("/agents", &AgentScreen{access: agents}).
+		WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly), nil)
 	crew := team{fw: fwApp, people: people}
 	signedIn.Get(filesURL+"{key...}", serveFile(fwApp, store))
 	signedIn.Post("/join", http.HandlerFunc(crew.handleJoin))
@@ -157,6 +166,8 @@ func buildApp() (*framework.App, string, error) {
 
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
 	host := uihost.New(site, uihost.WithStaticDir("static"))
+	signedIn.Post("/agents/tokens", agents.create(host))
+	signedIn.Post("/agents/tokens/{id}/revoke", http.HandlerFunc(agents.revoke))
 	manage := fwApp.Group("/team", routegroup.WithAccess(framework.RequirePermission("team:manage")))
 	manage.Post("/invites", crew.createInvite(host))
 	manage.Post("/members/{id}/role", crew.edit(wantedRole))
