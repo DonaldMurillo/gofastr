@@ -80,6 +80,18 @@ invariants:
     rule: Runtime.Database and Runtime.Env use postgresDSN to isolate the effective database in a Postgres URL including a query selector, preserving all other parameters.
     enforced_by:
       - test: framework/isolation.TestPostgresQueryDatabaseIsIsolated
+  - id: mapped-ports-are-distinct
+    rule: Two base ports of one isolation context never map to the same port, whether the first mapping came from this process, from the parent's port markers or from isolation.services; the app's port is chosen first, then the services in name order, and a port whose usual mapping is free keeps it.
+    enforced_by:
+      - test: framework/isolation.TestTwoPortsNeverShareAMapping
+      - test: framework/isolation.TestServicePortsAvoidTheAppPort
+      - test: framework/isolation.TestChildAvoidsItsParentsPorts
+  - id: in-memory-sqlite-untouched
+    rule: "Runtime.Database and Runtime.Env return an in-memory SQLite DSN unchanged, in the plain :memory: form with or without options and in the file URI forms file::memory: and mode=memory; a file DSN keeps every option after its first question mark."
+    enforced_by:
+      - test: framework/isolation.TestInMemorySQLiteStaysInMemory
+      - test: framework/isolation.TestInMemorySQLiteForgetsRowsBetweenRuns
+      - test: framework/isolation.TestSQLiteFilesKeepTheirIsolatedPath
 decisions:
   - id: settings-file-is-untrusted
     date: 2026-11-17
