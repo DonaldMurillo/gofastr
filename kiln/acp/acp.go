@@ -3,6 +3,7 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -297,7 +298,11 @@ func resultText(res protocol.Result) string {
 		if res.Result == nil {
 			return "ok"
 		}
-		return fmt.Sprintf("%v", res.Result)
+		b, err := json.Marshal(res.Result)
+		if err != nil {
+			return "ok, but the result could not be encoded: " + err.Error()
+		}
+		return string(b)
 	}
 	out := "error: " + res.Error
 	if res.Kind != "" {

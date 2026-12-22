@@ -184,6 +184,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Kiln tells its agent where to read the ids of page elements, and no longer
+  says that `undo` and `reset_session` need an approved plan.
+- Kiln answers a field or entity name that already exists in another case
+  with a conflict that names it, instead of "internal error".
+- A coding tool connected to Kiln over ACP gets tool results as JSON. Before,
+  what `world_get` returned held Go memory addresses.
 - `gofastr.yml` refuses a number written in quotes or in words, for `min`,
   `max`, `max_list_limit`, `limit` and `level`, and names the line. Before,
   it was read as 0, so `max: "200"` made an app that refused every value.

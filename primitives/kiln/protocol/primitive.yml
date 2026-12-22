@@ -54,6 +54,14 @@ invariants:
     rule: An edit the database's rows refuse answers kind validation with the table and column to change and a hint, never a row's value.
     enforced_by:
       - test: kiln/live.TestRowsRefusalTellsTheAgentWhatToChange
+  - id: repeated-names-answer-conflict
+    rule: AddEntity, UpdateEntity and AddField compare field names without case, and AddEntity and UpdateEntity refuse a table another entity already serves over CRUD; each answers kind conflict naming what exists, as does a column the database reports twice, such as the runtime's own id.
+    enforced_by:
+      - test: kiln/live.TestRepeatedNamesAnswerConflict
+  - id: element-id-directions-name-a-read-that-answers
+    rule: Every text that tells an agent where element ids are read names world_get with the page's path, which answers the tree with each node's _id.
+    enforced_by:
+      - test: kiln/protocol.TestElementIDsAreReadWhereTheToolsSay
 decisions:
   - id: preserve-element-id-on-replace-subtree
     date: 2026-12-19
