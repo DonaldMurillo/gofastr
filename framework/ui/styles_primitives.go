@@ -593,7 +593,7 @@ func toggleCSS(t style.Theme) string {
 }
 /* The row keeps its touch target, but its spare height goes above the
    label so the error reads as part of the choice it belongs to. */
-.fui-choice:has(+ [data-hui-field-error]:not(:empty)) {
+.fui-choice:not(.fui-choice-group *):has(+ [data-hui-field-error]:not(:empty)) {
   padding-block-start: max(var(--spacing-sm, 4px), calc(var(--spacing-touch-target, 44px) - var(--ui-choice-box-size, 1.25rem) - var(--spacing-sm, 4px)));
 }
 /* The hook alias dresses the paragraph the runtime's form-errors module
