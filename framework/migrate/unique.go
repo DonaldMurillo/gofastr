@@ -161,10 +161,14 @@ BEGIN
 END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(asciicase.Lower(oldCol)), quoteSQLLiteral(asciicase.Lower(col)))
 }
 
-// createNewUniqueIndexSQL creates a unique index and, without IF NOT EXISTS,
-// fails when another index holds its name.
 func createNewUniqueIndexSQL(dialect Dialect, name, qtable, qcol string) string {
-	return strings.Replace(createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)), " IF NOT EXISTS", "", 1)
+	return createNewSQL(createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)))
+}
+
+// createNewSQL takes IF NOT EXISTS out of an index's DDL, so that it fails
+// when another index holds the name.
+func createNewSQL(ddl string) string {
+	return strings.Replace(ddl, " IF NOT EXISTS", "", 1)
 }
 
 // ensureUniqueIndexes gives every Unique column of an existing table that

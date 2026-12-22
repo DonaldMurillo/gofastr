@@ -202,3 +202,132 @@ func TestLiveRenameTakesTheUniqueIndexAlong(t *testing.T) {
 		wantUnique(t, db, "after the boot", both)
 	})
 }
+
+// indexedW is hinted with four indexes that cover the column first: two named
+// by default, one of them over two columns, and two with a Name.
+func indexedW(hints map[string]string, first, cols string) migrate.Plan {
+	p := hinted(hints, cols)
+	p.Registry.(fkReg)[0].Config.Indices = []entity.Index{
+		{Columns: []string{first}, Unique: true},
+		{Columns: []string{first, "code"}, Unique: true},
+		{Name: "ux_named", Columns: []string{first}, Unique: true},
+		{Name: "ix_named", Columns: []string{"code", first}},
+	}
+	return p
+}
+
+func wantIndexes(t *testing.T, db *sql.DB, d migrate.Dialect, when, want string) {
+	t.Helper()
+	if got := strings.Join(indexNames(t, db, d, "w"), " "); got != want {
+		t.Errorf("%s: indexes of w = %s, want %s", when, got, want)
+	}
+}
+
+const (
+	nameIndexes  = "idx_w_name idx_w_name_code ix_named ux_named"
+	labelIndexes = "idx_w_label idx_w_label_code ix_named ux_named"
+)
+
+// reusedName declares label with its indexes and a new column name with a
+// unique index of its own.
+func reusedName(hint map[string]string) migrate.Plan {
+	p := indexedW(hint, "label", "code label name")
+	ent := p.Registry.(fkReg)[0]
+	ent.Config.Indices = append(ent.Config.Indices, entity.Index{Columns: []string{"name"}, Unique: true})
+	return p
+}
+
+// A live rename left idx_w_name on label, so the unique index of a new column
+// name was skipped, and name took duplicates.
+func TestLiveRenameTakesDefaultIndexesAlong(t *testing.T) {
+	hint := map[string]string{"name": "label"}
+	in := func(table string, p migrate.Plan) fkReg {
+		reg := p.Registry.(fkReg)
+		reg[0].Config.Table = table
+		return reg
+	}
+	check := func(t *testing.T, db *sql.DB, d migrate.Dialect, table string) {
+		bootPlan(t, db, "before", in(table, indexedW(nil, "name", "name code"))...)
+		renamed := in(table, indexedW(hint, "label", "label code"))
+		changes, err := migrate.DiffSchema(context.Background(), db, renamed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fkApply(t, db, changes)
+		wantIndexes(t, db, d, "after the rename", labelIndexes)
+		kwDiffEmpty(t, db, renamed)
+		for _, c := range slices.Backward(changes) {
+			fkExec(t, db, c.Down)
+		}
+		wantIndexes(t, db, d, "after the Down", nameIndexes)
+		fkApply(t, db, changes)
+		bootPlan(t, db, "with name used again", in(table, reusedName(hint))...)
+		wantUnique(t, db, "after the boot", map[string]bool{"label": true, "name": true})
+	}
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) { check(t, db, d, "w") })
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		here, _ := schemas(t, db, d)
+		check(t, db, d, here+".w")
+	})
+}
+
+// A declared Name stays, also when it is the name a default index had before
+// the rename.
+func TestLiveRenameKeepsANamedIndex(t *testing.T) {
+	withNamed := func(hint map[string]string, col string) migrate.Plan {
+		p := hinted(hint, col)
+		p.Registry.(fkReg)[0].Config.Indices = []entity.Index{{Columns: []string{col}}, {Name: "idx_w_name", Columns: []string{"id", col}}}
+		return p
+	}
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		before := withNamed(nil, "name").Registry.(fkReg)
+		before[0].Config.Indices = before[0].Config.Indices[1:]
+		bootPlan(t, db, "before", before...)
+		changes, err := migrate.DiffSchema(context.Background(), db, withNamed(map[string]string{"name": "label"}, "label").Registry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fkApply(t, db, changes)
+		wantIndexes(t, db, d, "after the rename", "idx_w_name")
+	})
+}
+
+func TestGeneratedRenameTakesDefaultIndexesAlong(t *testing.T) {
+	hint := map[string]string{"name": "label"}
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		migs := genChain(t, db, d, indexedW(nil, "name", "name code"), indexedW(hint, "label", "label code"))
+		wantIndexes(t, db, d, "after the rename", labelIndexes)
+		genDown(t, db, d, migs)
+		wantIndexes(t, db, d, "after the Down", nameIndexes)
+	})
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		migs := genChain(t, db, d, indexedW(nil, "name", "name code"), indexedW(hint, "label", "label code"), reusedName(hint))
+		wantUnique(t, db, "name used again", map[string]bool{"label": true, "name": true})
+		genDown(t, db, d, migs)
+		wantIndexes(t, db, d, "name given back", labelIndexes)
+	})
+}
+
+// Two renames where one column takes the name the other gives up: the index
+// name passes on too, whatever the order the indexes are listed in.
+func TestRenamesHandAnIndexNameOn(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		before, after := hinted(nil, "a m"), hinted(map[string]string{"a": "z", "m": "a"}, "a z")
+		before.Registry.(fkReg)[0].Config.Indices = []entity.Index{{Columns: []string{"a"}, Unique: true}, {Columns: []string{"m"}}}
+		after.Registry.(fkReg)[0].Config.Indices = []entity.Index{{Columns: []string{"a"}}, {Columns: []string{"z"}, Unique: true}}
+		want := func(when string) {
+			wantIndexes(t, db, d, when, "idx_w_a idx_w_z")
+			wantUnique(t, db, when, map[string]bool{"a": false, "z": true})
+		}
+		bootPlan(t, db, "before", before.Registry.(fkReg)...)
+		changes, err := migrate.DiffSchema(context.Background(), db, after.Registry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fkApply(t, db, changes)
+		want("live renames")
+		fkExec(t, db, "DROP TABLE w")
+		genChain(t, db, d, before, after)
+		want("generated renames")
+	})
+}
