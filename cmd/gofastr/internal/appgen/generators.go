@@ -11,7 +11,7 @@ import (
 type GeneratorKind int
 
 const (
-	// ScaffoldKind writes code the user owns from then on; a second run needs --force.
+	// ScaffoldKind writes code the user owns from then on and leaves existing files alone, except app with --force.
 	ScaffoldKind GeneratorKind = iota
 	// DerivedKind rebuilds DO NOT EDIT files from a source on every plain gofastr generate.
 	DerivedKind

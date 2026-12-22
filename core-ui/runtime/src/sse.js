@@ -45,7 +45,9 @@
   // The live transport and any pending reconnect timer, held at module
   // scope so the pagehide handler below can tear them down.
   let source = null, next = null, rj = 0;
-  let retryTimer = 0;
+  // away: between pagehide and pageshow nothing opens a stream, or the
+  // kernel's scan of a late DOM insertion would reopen the one just closed.
+  let retryTimer = 0, away = 0;
 
   // One live status object. Mutated in place, never reassigned, so
   // every reference (banner poll, app listener) sees updates.
@@ -171,7 +173,7 @@
     // One stream at a time: a connect while one is open (a rescan
     // racing the retry timer), or while a rejoin that will take over is
     // opening, must not orphan it.
-    if (source || next) return;
+    if (source || next || away) return;
     clearTimeout(retryTimer);
     retryTimer = 0;
     source = open();
@@ -264,6 +266,7 @@
   addEventListener('pagehide', () => {
     clearTimeout(retryTimer);
     retryTimer = 0;
+    away = 1;
     next?.close();
     next = null;
     if (source) {
@@ -275,6 +278,7 @@
     status.connected = false;
   });
   addEventListener('pageshow', (e) => {
+    away = 0;
     if (e.persisted && !source) demand();
   });
 

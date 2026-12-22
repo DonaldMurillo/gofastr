@@ -68,6 +68,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`battery/rtc` is listed as Experimental.** `stability.md` and the
+  stability manifest left it out, though its guide already said so. The
+  package is unchanged.
+- **`make bench-pg` needs `TEST_POSTGRES_DSN`** and runs only the Postgres
+  half of the benchmarks.
+- **`kiln serve` warns on a public bind.** Its tool API has no sign-in, and
+  `--addr 0.0.0.0:...` used to say nothing about it.
+
 - **Deployed apps no longer carry the contract analyzers.** Only the dev
   loop runs them, so `framework` links them behind the `gofastr_dev` build
   tag, which `gofastr dev` and `gofastr desktop` set. A small app's binary
@@ -116,6 +124,33 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **The docs match the code.** The guides, the README and the site were
+  checked claim by claim, and 66 guides changed. Quickstarts that did
+  not run now do (the AppSpec tutorial's owned files, `battery/service`,
+  `battery/telemetry`), and
+  [the harness design](framework/docs/content/harness-architecture.md#maturity-what-is-and-isnt-built)
+  lists everything it describes that is not built. Tests now fail when a
+  quoted default, the core runtime's size, the experimental battery list or
+  the auth event list stops matching the code.
+- **`app.AddQueue` accepts a `queue.Scheduler`.** `Scheduler.Start` blocks,
+  so the app hung in boot and never answered. A queue whose `StartBlocks()`
+  returns true now starts on its own goroutine, and shutdown waits for it.
+  See [Queues](framework/docs/content/queue.md).
+- **`gofastr verify` reports route reads in a layout's static chrome.** The
+  `layoutfunc` analyzer only ever fired in this repository, not in apps.
+  An app with such a read now fails verify: read the state inside
+  `l.RouteArea`, or bind a `route.*` signal. For a read that never reaches
+  the markup, add `//gofastr:allow(layoutfunc) <reason>` to its line. See
+  [Layouts](framework/docs/content/layouts.md).
+- **A page left for another keeps its event stream closed.** A DOM change
+  still being scanned when the page was hidden could reopen the stream, so
+  a page in the back/forward cache held one of the browser's connections.
+- **An idle `/{table}/_events` stream sends a heartbeat comment** each time
+  the caller's access is checked again, so proxies no longer drop a quiet
+  connection.
+- **Three discovery endpoints send `X-Content-Type-Options: nosniff`** as
+  documented: `/auth.md`, `/.well-known/agent-card.json` and
+  `/.well-known/jwks.json`.
 - **`gofastr verify` reads `CRUD: &noCRUD`.** The spelling the docs teach
   was read as CRUD on, so an entity with no routes got `GOFASTR1901` and
   `GOFASTR1703` findings, and `MCP: true` beside it got no `GOFASTR1701`.

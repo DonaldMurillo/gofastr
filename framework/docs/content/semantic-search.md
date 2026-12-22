@@ -1,6 +1,6 @@
 # Semantic search (`battery/semantic`)
 
-`battery/semantic` adds vector/embedding-based semantic search to your app and CLI — chunking documents, calling a pluggable embedding provider, storing vectors in SQLite or PostgreSQL, and serving authenticated search routes.
+`battery/semantic` adds vector/embedding-based semantic search to your app and CLI — chunking documents, calling a pluggable embedding provider, storing vectors in memory, local files or PostgreSQL, and serving authenticated search routes.
 
 ## Quickstart
 

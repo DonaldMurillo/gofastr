@@ -6,7 +6,7 @@ When a local GoFastr app starts via `App.Start`, it writes a small owner-only JS
 
 - Every `gofastr dev` run and every `battery/service` run (marked via `App.SetLocalRunInfo`).
 - Any `App.Start` bound to loopback (`127.0.0.1`, `::1`, `localhost`).
-- Public/container binds (`:8080`, `0.0.0.0`) and Go test binaries do **not** register unless opted in (`GOFASTR_RUNS=on` / `GOFASTR_RUNS_DIR`). Opt out anywhere with `GOFASTR_RUNS=off`.
+- Public/container binds (`:8080`, `0.0.0.0`) and Go test binaries do **not** register unless opted in: `GOFASTR_RUNS=on` for a public bind, `GOFASTR_RUNS_DIR` for a test binary. Opt out anywhere with `GOFASTR_RUNS=off`.
 
 ## Discovering running apps
 

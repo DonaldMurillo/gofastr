@@ -22,4 +22,6 @@ invariants:
       - test: battery/auth.TestAuditEmailHashIsCanonical
   - id: closed-vocabulary
     rule: Every SecurityEvent Kind the battery emits is listed in audit-log.md's event taxonomy, and Meta carries no secret or user-supplied value but the address.
+    enforced_by:
+      - test: battery/auth.TestAuditLogDocListsEveryEventKind
     judge: Does this change emit a SecurityEvent with a Kind not in audit-log.md's taxonomy, or put a secret or a user-supplied value other than Email into an event?
