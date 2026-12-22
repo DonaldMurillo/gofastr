@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **The record drawer steps in the order its list shows.** With
+  `ColumnsMenu`, a list ignores a sort on a column the reader hid, but the
+  drawer's previous and next kept using it.
 - **A failed inbound webhook on Postgres is marked failed whatever its
   error says.** An error quoting a NUL byte or invalid UTF-8 made Postgres
   refuse the whole update, so the event stayed `processing` or `received`.

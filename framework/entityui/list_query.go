@@ -124,21 +124,28 @@ func (s *listState) createHref() string {
 	return s.createPath + "?" + q.Encode()
 }
 
+func (s *listState) defaultColumns() []string {
+	var names []string
+	for _, n := range s.m.columns() {
+		if !s.pinned(n) {
+			names = append(names, n)
+		}
+	}
+	if len(names) > 0 {
+		return names
+	}
+	for _, k := range s.m.keys {
+		if _, ok := s.m.field(k); ok && !s.m.omitted(k) {
+			names = append(names, k)
+		}
+	}
+	return names
+}
+
 func (s *listState) resolveColumns(b *ListBuilder) error {
 	names := b.columns
 	if len(names) == 0 {
-		for _, n := range s.m.columns() {
-			if !s.pinned(n) {
-				names = append(names, n)
-			}
-		}
-	}
-	if len(names) == 0 {
-		for _, k := range s.m.keys {
-			if _, ok := s.m.field(k); ok && !s.m.omitted(k) {
-				names = append(names, k)
-			}
-		}
+		names = s.defaultColumns()
 	}
 	out := make([]string, 0, len(names))
 	seen := map[string]bool{}
@@ -157,6 +164,9 @@ func (s *listState) resolveColumns(b *ListBuilder) error {
 	}
 	s.columns = out
 	s.available = slices.Clone(out)
+	if b.colsMenu {
+		s.applyColsParam()
+	}
 	return nil
 }
 
