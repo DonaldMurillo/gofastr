@@ -22,7 +22,7 @@ import (
 // decided by technicianRows.
 func newPolicy() (*framework.RolePolicy, error) {
 	p := framework.NewRolePolicy().StrictCapabilities()
-	office := []access.Permission{"jobs:dispatch"}
+	office := []access.Permission{"jobs:dispatch", "emails:read"}
 	for _, name := range []string{"customers", "sites", "technicians", "jobs", "job_notes"} {
 		for _, verb := range []string{"read", "create", "update", "delete"} {
 			office = append(office, access.Permission(name+":"+verb))
@@ -67,6 +67,7 @@ var technicianRows = map[string]string{
 	"technicians": `user_id = $1`,
 	"customers":   `id IN (SELECT customer_id FROM jobs WHERE technician_id IN (` + myTechnicians + `))`,
 	"sites":       `id IN (SELECT site_id FROM jobs WHERE technician_id IN (` + myTechnicians + `))`,
+	"emails":      `1 = 0 AND id = $1`,
 	"job_notes":   `job_id IN (SELECT id FROM jobs WHERE technician_id IN (` + myTechnicians + `))`,
 }
 

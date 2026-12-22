@@ -92,5 +92,8 @@ func (r *recordScreen) RenderCtx(ctx context.Context) render.HTML {
 	for _, rel := range r.s.related {
 		b = b.RelatedAt(rel, paths[rel])
 	}
+	if r.s.entity == "jobs" && access.Can(ctx, "emails:read") {
+		b = b.RelatedAt("emails", "")
+	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG}, b.RenderCtx(ctx))
 }

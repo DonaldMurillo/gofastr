@@ -41,6 +41,10 @@ func startServer(t *testing.T) *server {
 	t.Setenv("GOFASTR_DOTENV", "off")
 	t.Setenv("DATABASE_URL", "file:"+filepath.Join(dir, "app.db"))
 	t.Setenv("DATA_DIR", dir)
+	if os.Getenv("SMTP_HOST") == "" { // no test reaches a real mail server
+		t.Setenv("SMTP_HOST", "127.0.0.1")
+		t.Setenv("SMTP_PORT", "9")
+	}
 	t.Setenv("JWT_SECRET", rand.Text()+rand.Text())
 	t.Setenv("GOFASTR_SECRET", rand.Text()+rand.Text())
 	fw, _, err := buildApp()

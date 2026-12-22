@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
+	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
 	"github.com/DonaldMurillo/gofastr/framework/routegroup"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
@@ -65,6 +66,10 @@ func buildApp() (*framework.App, string, error) {
 		return nil, "", err
 	}
 
+	mail, err := newMailer(db)
+	if err != nil {
+		return nil, "", err
+	}
 	fwApp := framework.NewApp(
 		framework.WithConfig(framework.AppConfig{Name: "fieldops"}),
 		framework.WithDB(db),
@@ -72,9 +77,12 @@ func buildApp() (*framework.App, string, error) {
 		// Review Exposure.MCP on each entity before opening /mcp to untrusted callers.
 		framework.WithMCP(),
 		framework.WithMCPTools(mcptools.Register),
+		framework.WithOutbox(),
+		framework.WithOutboxConsumer("queue-customer-email", event.EntityCreated, mail.enqueue),
 	)
 
 	entities.RegisterAll(fwApp)
+	mail.attach(fwApp)
 
 	// Outside gofastr dev, set JWT_SECRET and serve over HTTPS for Secure cookies.
 	authMgr := auth.New(auth.AuthConfig{
