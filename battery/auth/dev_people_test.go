@@ -56,6 +56,17 @@ func TestDevSessionSignsInByEmailOrID(t *testing.T) {
 	}
 }
 
+func TestDevAccountWithNoRoles(t *testing.T) {
+	p := newDevPeople(t)
+	made, err := p.DevCreateUser(t.Context(), "none@example.com", "", []string{})
+	if err != nil || len(made.Roles) != 0 {
+		t.Fatalf("made = %+v, %v", made, err)
+	}
+	if stored, _, err := p.m.UserStore().FindByEmail(t.Context(), "none@example.com"); err != nil || len(stored.GetRoles()) != 0 {
+		t.Errorf("stored = %+v, %v", stored, err)
+	}
+}
+
 func TestDevSessionDoesNotSkipASecondFactor(t *testing.T) {
 	p := newDevPeople(t)
 	p.m.Use(enrolledCheckerPlugin{})

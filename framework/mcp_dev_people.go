@@ -18,6 +18,7 @@ type DevUser struct {
 // DevPeople lets the dev tools list and create accounts and act as one. battery/auth provides it.
 type DevPeople interface {
 	DevUsers(ctx context.Context, limit int) (users []DevUser, total int, err error)
+	// DevCreateUser gives the account the roles of a new sign-up when roles is nil, and none when it is empty.
 	DevCreateUser(ctx context.Context, email, password string, roles []string) (DevUser, error)
 	// DevSession signs in the user with this email or id and returns the cookie the app reads the session from.
 	DevSession(ctx context.Context, who string) (*http.Cookie, error)
@@ -64,7 +65,7 @@ func (a *App) devPeopleTools() []mcpToolSpec {
 			schema: toolSchema([]string{"email"}, map[string]any{
 				"email":    prop("string", "Its email."),
 				"password": prop("string", "Omit for a random one nobody knows; `as` needs none."),
-				"roles":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Default: the roles a new sign-up gets."},
+				"roles":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Default: the roles a new sign-up gets. An empty list makes an account with none."},
 			}),
 			handler: a.toolDevUserCreate,
 			hints:   actingToolHints(false),
@@ -98,6 +99,9 @@ func (a *App) toolDevUserCreate(ctx context.Context, params map[string]any) (any
 		return nil, err
 	}
 	var roles []string
+	if list != nil {
+		roles = make([]string, 0, len(list))
+	}
 	for _, v := range list {
 		role, ok := v.(string)
 		if !ok {

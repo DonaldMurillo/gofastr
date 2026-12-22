@@ -54,6 +54,10 @@ invariants:
     rule: dev_call sends a named call to the app and lists the app's tools without one, and refuses every name the bridge keeps, dev_session among them.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevCallReachesAToolTheClientDoesNotKnow
+  - id: hints-say-what-a-call-changes
+    rule: A bridge tool that can change the app or its data is hinted destructive and not idempotent, one that only moves the browser is hinted neither read-only nor destructive, and only the rest are hinted read-only.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgesHintsSayWhatACallChanges
   - id: own-names-are-reserved
     rule: devstate.Reserved knows every name the bridge keeps from the app's list.
     enforced_by:

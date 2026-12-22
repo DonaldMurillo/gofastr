@@ -79,6 +79,25 @@ func TestBrowserRefusesWhatItCannotDo(t *testing.T) {
 	}
 }
 
+func TestBridgesHintsSayWhatACallChanges(t *testing.T) {
+	want := map[string]effect{
+		"dev_status": reads, "dev_output": reads, "browser_page": reads, "browser_screenshot": reads,
+		"browser_open": movesBrowser, "browser_audit": movesBrowser,
+		"dev_restart": acts, "dev_call": acts, "browser_act": acts, "browser_eval": acts,
+	}
+	listed := testBridge(t).srv.ListTools()
+	if len(listed) != len(want) {
+		t.Errorf("%d tools, want %d", len(listed), len(want))
+	}
+	for _, tool := range listed {
+		e, ok := want[tool.Name]
+		h := tool.Annotations
+		if !ok || h == nil || *h.ReadOnlyHint != (e == reads) || *h.DestructiveHint != (e == acts) || *h.IdempotentHint != (e != acts) {
+			t.Errorf("%s: hints %+v, want those of effect %d", tool.Name, h, e)
+		}
+	}
+}
+
 // The app refuses to add a tool under these names, which the bridge would hide.
 func TestBridgesOwnNamesAreReserved(t *testing.T) {
 	for name := range testBridge(t).own {

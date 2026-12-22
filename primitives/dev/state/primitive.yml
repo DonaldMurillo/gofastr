@@ -42,9 +42,10 @@ invariants:
     enforced_by:
       - test: internal/devstate.TestRestartRequestReachesTheLoopOnce
   - id: since-returns-what-came-after
-    rule: Since returns only what was printed after its mark, as plain text.
+    rule: Since returns only what was printed after its mark, as plain text, and all of it that the two output files still hold, however often they rotated.
     enforced_by:
       - test: internal/devstate.TestSinceReturnsOnlyWhatCameAfterTheMark
+      - test: internal/devstate.TestSinceFollowsTheMarkAcrossRotations
   - id: answers-explain-themselves
     rule: A dev tool answers an error as isError with the error's text, and sends a long text as a block of its own, unquoted.
     enforced_by:
