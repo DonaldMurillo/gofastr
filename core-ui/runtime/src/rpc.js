@@ -493,7 +493,9 @@
   }
 
   async function dispatchRPC(node, sr, opts) {
-    if (!node) return;
+    // A radio another one replaced while this module loaded is not sent:
+    // its request would carry the newer choice.
+    if (!node || (node.type === 'radio' && !node.checked)) return;
     // Any dispatch drops the node's pending input timer; a form submit
     // drops every pending child input timer in that form while keeping
     // sibling debounced inputs independent.

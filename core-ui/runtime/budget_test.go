@@ -2234,7 +2234,11 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// TestSecondPressAfterAResetSendsNothing,
 		// TestPlainTransportAbortSurfacesFailure). Both read this module's
 		// own dispatch state; plus 2 clearance.
-		"rpc": 4497,
+		// 4374 measured (+13, 2 clearance) after a radio another one
+		// replaced while this module loaded is not sent (2026-12-22,
+		// TestChoiceRPCKeepsItsSelection).
+		// 4509 measured with both of these together; plus 2 clearance.
+		"rpc": 4511,
 	}
 	const coreOverride = 0
 
