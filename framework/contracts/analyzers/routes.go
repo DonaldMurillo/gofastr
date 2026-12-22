@@ -355,14 +355,24 @@ func guardedHandler(imports map[string]string, e ast.Expr) bool {
 
 // runsItsHandler reports whether wrap serves the one handler passed to it:
 // http.HandlerFunc and the like, or a middleware that a framework
-// package's constructor returned.
+// package's constructor returned, a Chain when all of its parts do.
 func runsItsHandler(imports map[string]string, wrap ast.Expr) bool {
 	wrap = ast.Unparen(wrap)
 	if sel, ok := wrap.(*ast.SelectorExpr); ok {
 		return importedAs(imports, sel.X) == "net/http"
 	}
 	recv, _, _, ok := selectorCall(wrap)
-	return ok && strings.HasPrefix(importedAs(imports, recv)+"/", frameworkModule+"/")
+	return ok && strings.HasPrefix(importedAs(imports, recv)+"/", frameworkModule+"/") &&
+		!slices.ContainsFunc(chained(imports, wrap), func(part ast.Expr) bool { return !runsItsHandler(imports, part) })
+}
+
+// chained is the parts of a middleware.Chain call, outermost first.
+func chained(imports map[string]string, mw ast.Expr) []ast.Expr {
+	recv, name, call, ok := selectorCall(ast.Unparen(mw))
+	if !ok || name != "Chain" || importedAs(imports, recv) != frameworkModule+"/core/middleware" {
+		return nil
+	}
+	return call.Args
 }
 
 // importedAs is the path of the import e names, or "".
@@ -373,20 +383,19 @@ func importedAs(imports map[string]string, e ast.Expr) string {
 	return ""
 }
 
-// isGuard reports whether mw is a call that returns a guard.
+// isGuard reports whether mw is a call that returns a guard, or a Chain
+// whose requests reach one.
 func isGuard(imports map[string]string, mw ast.Expr) bool {
-	recv, name, call, ok := selectorCall(ast.Unparen(mw))
-	if !ok {
-		return false
+	for _, part := range chained(imports, mw) {
+		if isGuard(imports, part) {
+			return true
+		}
+		if !runsItsHandler(imports, part) {
+			return false
+		}
 	}
-	pkg, isIdent := recv.(*ast.Ident)
-	if !isIdent {
-		return false
-	}
-	if imports[pkg.Name] == frameworkModule+"/core/middleware" && name == "Chain" {
-		return slices.ContainsFunc(call.Args, func(arg ast.Expr) bool { return isGuard(imports, arg) })
-	}
-	return guardConstructors[imports[pkg.Name]][name]
+	recv, name, _, ok := selectorCall(ast.Unparen(mw))
+	return ok && guardConstructors[importedAs(imports, recv)][name]
 }
 
 func handlerText(afterPattern []ast.Expr) string {
