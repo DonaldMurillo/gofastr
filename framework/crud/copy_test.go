@@ -198,15 +198,16 @@ func TestCreateWithIDKeepsTheID(t *testing.T) {
 		}
 		nested = true
 		_, err := ch.CreateOne(ctx, map[string]any{"title": "from the hook"})
-		return err
+		_, many := ch.BatchCreateMany(ctx, []map[string]any{{"title": "one of many"}})
+		return errors.Join(err, many)
 	})
 	row, err := ch.CreateWithID(context.Background(), copyID, map[string]any{"title": "a"})
 	if err != nil || row["id"] != copyID {
 		t.Fatalf("CreateWithID = %v, %v", row, err)
 	}
 	var n int
-	if err := conn.QueryRow(`SELECT COUNT(DISTINCT id) FROM idnotes`).Scan(&n); err != nil || n != 2 {
-		t.Errorf("%d rows, %v; want the hook's row beside it", n, err)
+	if err := conn.QueryRow(`SELECT COUNT(DISTINCT id) FROM idnotes`).Scan(&n); err != nil || n != 3 {
+		t.Errorf("%d rows, %v; want the hook's two beside it", n, err)
 	}
 }
 

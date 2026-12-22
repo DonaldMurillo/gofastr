@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
 // session is whose copy this is and how it stands with the server.
@@ -23,8 +24,7 @@ type session struct {
 	Tenant string  `json:"tenant,omitempty"`
 	// Ready says the first copy is complete, so pages can come from it.
 	Ready bool `json:"ready,omitempty"`
-	// Passed is the requests on their way to the server that can change who is
-	// signed in.
+	// Passed is the open requests to the server that can change who is signed in.
 	Passed []string `json:"passed,omitempty"`
 	// Unsure says one may have done so since the server last said who is.
 	Unsure bool `json:"unsure,omitempty"`
@@ -32,8 +32,7 @@ type session struct {
 	Turns int64 `json:"turns,omitempty"`
 	// Leaving says the person asked to sign out of the server.
 	Leaving bool `json:"leaving,omitempty"`
-	// LogOut says the copy is deleted but the server has not been told. It is
-	// for the person LogOutID names, "" for whoever is signed in.
+	// LogOut says the server has yet to sign out the person LogOutID names, "" for whoever it is.
 	LogOut   bool   `json:"logOut,omitempty"`
 	LogOutID string `json:"logOutId,omitempty"`
 	// ForgetDue says Config.Forget has yet to delete the last person's data.
@@ -44,8 +43,7 @@ type session struct {
 	// ID is nobody, and User's own is User in another tenant.
 	Other *person        `json:"other,omitempty"`
 	Bits  map[string]int `json:"bits,omitempty"`
-	// Copy names this copy to the server, which tells its changes from those of
-	// another by it. An emptied browser gets a new one.
+	// Copy names this copy to the server. An emptied browser gets a new one.
 	Copy string `json:"copy,omitempty"`
 }
 
@@ -55,11 +53,12 @@ func (s *session) told(id string, answered bool) {
 	s.Passed = slices.DeleteFunc(s.Passed, func(p string) bool { return p == id })
 	if answered {
 		s.Unsure, s.Turns = true, s.Turns+1
+	} else if len(s.Passed) == 0 && !s.Unsure {
+		s.Leaving = false // the sign-out never got there
 	}
 }
 
-// heard records whether the server just named s.User or nobody. asked is the
-// session when it was asked, for what it said settles nothing that came later.
+// heard records whether the server just named s.User or nobody to the session as asked.
 func (s *session) heard(asked session, user bool) {
 	if s.Turns == asked.Turns {
 		s.Unsure, s.Leaving = false, false
@@ -67,8 +66,7 @@ func (s *session) heard(asked session, user bool) {
 	s.Expired, s.Other = !user, nil
 }
 
-// answered records an answer that was stored. whole says this browser now has
-// every row it asked for.
+// answered records a stored answer. whole says this browser now has every row.
 func (s *session) answered(in syncResponse, whole bool) {
 	if s.User != nil && in.User != nil && s.User.ID == in.User.ID {
 		s.User = in.User
@@ -82,7 +80,6 @@ func (s *session) answered(in syncResponse, whole bool) {
 
 var deviceTables = []string{
 	`CREATE TABLE IF NOT EXISTS _localfirst_state (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)`,
-	// seq numbers the local changes, sent the ones sent to the server.
 	`INSERT OR IGNORE INTO _localfirst_state (key, value) VALUES
 		('seq', '0'), ('sent', '0'), ('applying', '0'), ('session', '{}'), ('shapes', '{}'), ('rebuilding', '[]')`,
 	`CREATE TABLE IF NOT EXISTS _localfirst_base (entity TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL, row TEXT NOT NULL,
@@ -90,17 +87,16 @@ var deviceTables = []string{
 	`CREATE TABLE IF NOT EXISTS _localfirst_dirty (entity TEXT NOT NULL, id TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL,
 		PRIMARY KEY (entity, id))`,
 	`CREATE TABLE IF NOT EXISTS _localfirst_moves (n INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, entity TEXT NOT NULL, id TEXT NOT NULL,
-		move TEXT NOT NULL, state TEXT NOT NULL)`,
-	// sent is the changes the server has not answered, each with the last of its
-	// moves. row is NULL for a delete, and part as in sentOp.
+		move TEXT NOT NULL, state TEXT NOT NULL, seq INTEGER NOT NULL)`,
+	`CREATE INDEX IF NOT EXISTS _localfirst_moves_row ON _localfirst_moves (entity, id)`,
+	// row is NULL for a delete, and part as in sentOp.
 	`CREATE TABLE IF NOT EXISTS _localfirst_sent (n INTEGER PRIMARY KEY NOT NULL, entity TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL,
 		move INTEGER NOT NULL, part INTEGER NOT NULL, op TEXT NOT NULL, row TEXT)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS _localfirst_sent_row ON _localfirst_sent (entity, id)`,
-	// refused is the changes the server did not save: tries is how often it
-	// failed on one, and 0 for one it refused.
+	// tries is how often the server failed on the change, 0 for one it refused.
 	`CREATE TABLE IF NOT EXISTS _localfirst_refused (entity TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, tries INTEGER NOT NULL,
 		refusal TEXT NOT NULL, op TEXT NOT NULL, PRIMARY KEY (entity, id))`,
-	`CREATE TABLE IF NOT EXISTS _localfirst_lost (n INTEGER PRIMARY KEY NOT NULL, entity TEXT NOT NULL, id TEXT NOT NULL,
+	`CREATE TABLE IF NOT EXISTS _localfirst_lost (n INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, entity TEXT NOT NULL, id TEXT NOT NULL,
 		refusal TEXT NOT NULL, op TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS _localfirst_carried (entity TEXT NOT NULL, id TEXT NOT NULL, row TEXT NOT NULL, PRIMARY KEY (entity, id))`,
 	`CREATE TABLE IF NOT EXISTS _localfirst_pages (id TEXT PRIMARY KEY NOT NULL, at INTEGER NOT NULL)`,
@@ -111,30 +107,31 @@ var perRow = []string{"_localfirst_base", "_localfirst_dirty", "_localfirst_move
 // shownAfter is how often the server fails on a change before the person is told.
 const shownAfter = "3"
 
-// refusedRows is the changes to show, but for one the person changed again,
-// which is sent again.
+// refusedRows is the changes to show, but for one the person changed again.
 const refusedRows = `FROM _localfirst_refused r JOIN _localfirst_dirty d ON d.entity = r.entity AND d.id = r.id AND d.last <= r.seq
 	WHERE (r.tries = 0 OR r.tries >= ` + shownAfter + `)`
 
 func (e *replicated) watch() []string {
 	table, key, name := query.QuoteKeyword(e.ent.GetTable()), query.QuoteKeyword(e.ent.KeyColumns()[0]), sqlText(e.name)
-	mark := func(suffix, on, at, when string) string {
+	mark := func(suffix, on, at, when, also string) string {
 		return fmt.Sprintf(`CREATE TRIGGER %s AFTER %s ON %s
 			WHEN %s (SELECT value FROM _localfirst_state WHERE key = 'applying') = '0' BEGIN
 			UPDATE _localfirst_state SET value = CAST(value AS INTEGER) + 1 WHERE key = 'seq';
 			INSERT INTO _localfirst_dirty (entity, id, first, last)
 				SELECT %s, CAST(%s.%s AS TEXT), CAST(value AS INTEGER), CAST(value AS INTEGER) FROM _localfirst_state WHERE key = 'seq'
-				ON CONFLICT (entity, id) DO UPDATE SET last = excluded.last; END`,
-			query.QuoteKeyword("_localfirst_"+e.ent.GetTable()+"_"+suffix), on, table, when, name, at, key)
+				ON CONFLICT (entity, id) DO UPDATE SET last = excluded.last; %s END`,
+			query.QuoteKeyword("_localfirst_"+e.ent.GetTable()+"_"+suffix), on, table, when, name, at, key, also)
 	}
-	return []string{mark("added", "INSERT", "NEW", ""), mark("changed", "UPDATE", "NEW", ""), mark("removed", "DELETE", "OLD", ""),
-		mark("renamed", "UPDATE", "OLD", "OLD."+key+" IS NOT NEW."+key+" AND")}
+	moves := ` _localfirst_moves %s WHERE entity = ` + name + ` AND id = CAST(OLD.` + key + ` AS TEXT);`
+	return []string{mark("added", "INSERT", "NEW", "", ""), mark("changed", "UPDATE", "NEW", "", ""),
+		mark("removed", "DELETE", "OLD", "", "DELETE FROM"+fmt.Sprintf(moves, "")),
+		mark("renamed", "UPDATE", "OLD", "OLD."+key+" IS NOT NEW."+key+" AND", "UPDATE"+fmt.Sprintf(moves, "SET id = CAST(NEW."+key+" AS TEXT)"))}
 }
 
 func sqlText(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func dropTriggers(ctx context.Context, tx *sql.Tx) error {
-	old, err := scan(ctx, tx, func(rs *sql.Rows) (name string, err error) { err = rs.Scan(&name); return },
+	old, err := scan(ctx, tx, scanText,
 		`SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\_localfirst\_%' ESCAPE '\'`)
 	if err != nil {
 		return err
@@ -148,6 +145,7 @@ func dropTriggers(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (d *device) start(ctx context.Context) error {
+	d.watchWho() // now that every entity is registered
 	for _, stmt := range deviceTables {
 		if _, err := d.app.DB.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("localfirst: prepare the browser's tables: %w", err)
@@ -222,11 +220,10 @@ func (d *device) quiet(ctx context.Context, fn func(ctx context.Context, tx *sql
 	return d.saving(func() error { return quietly(ctx, d.app.DB, fn) })
 }
 
-// saving runs fn, which saves something, once leave is over, and not at all
-// when the server has signed the person out.
+// saving runs fn alone, once leave is over, and not when the server has signed the person out.
 func (d *device) saving(fn func() error) error {
-	d.leaving.RLock()
-	defer d.leaving.RUnlock()
+	d.leaving.Lock()
+	defer d.leaving.Unlock()
 	if d.left.Load() {
 		return errSignedOut
 	}
@@ -283,16 +280,19 @@ func countUnsent(ctx context.Context, conn rowQuerier) (unanswered, refused int,
 	return unanswered, refused, err
 }
 
-// settings are the core/datexport sources whose tables hold the app's own
-// configuration.
+// settings are the core/datexport sources that hold the app's own configuration.
 var settings = []string{"access", "featureflag", "modules", "processmodules"}
+
+// isPersonal reports an entity whose rows are the person's.
+func (d *device) isPersonal(e *entity.Entity) bool {
+	synced := slices.ContainsFunc(d.entities, func(r *replicated) bool { return r.ent == e })
+	return synced || e.Config.Scope.OwnerField != "" || e.Config.Scope.MultiTenant
+}
 
 func (d *device) personal() []string {
 	tables := append(slices.Clone(perRow), "_localfirst_lost", "_localfirst_carried", "_localfirst_pages")
 	for _, e := range d.app.Registry.All() {
-		cfg := e.Config
-		synced := slices.ContainsFunc(d.entities, func(r *replicated) bool { return r.ent == e })
-		if synced || cfg.Scope.OwnerField != "" || cfg.Scope.MultiTenant {
+		if d.isPersonal(e) {
 			tables = append(tables, e.GetTable())
 		}
 	}
@@ -325,33 +325,64 @@ func (d *device) empty(ctx context.Context, tx *sql.Tx, edit func(*session)) err
 			return fmt.Errorf("localfirst: empty %s: %w", table, err)
 		}
 	}
+	if err := wipeWords(ctx, tx); err != nil {
+		return err
+	}
 	return d.save(ctx, tx, func(s *session) {
 		*s = session{Copy: rand.Text(), Passed: s.Passed, Unsure: s.Unsure, Turns: s.Turns, ForgetDue: s.ForgetDue}
 		edit(s)
 	})
 }
 
-type unsentError struct{ count int }
+// wipeWords drops the words of deleted rows from the full-text tables.
+func wipeWords(ctx context.Context, tx *sql.Tx) error {
+	tables, err := scan(ctx, tx, scanText, `SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%fts5%'`)
+	for _, name := range tables {
+		table := query.QuoteKeyword(name)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO `+table+` (`+table+`) VALUES ('optimize')`); err != nil {
+			return fmt.Errorf("localfirst: empty %s: %w", name, err)
+		}
+	}
+	return err
+}
+
+// unsentError is the changes that are only in this browser. mark changes with them.
+type unsentError struct {
+	count int
+	mark  string
+}
 
 func (e *unsentError) Error() string {
 	return fmt.Sprintf("localfirst: %d changes are only in this browser", e.count)
 }
 
-// forget empties the copy once no request is being answered from it. Unless
-// discard is set, unsent changes stop it.
-func (d *device) forget(ctx context.Context, discard bool, edit func(*session)) error {
+func findUnsent(ctx context.Context, conn rowQuerier) (*unsentError, error) {
+	s, err := readSession(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	last, err := lastChange(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	waiting, refused, err := countUnsent(ctx, conn)
+	return &unsentError{count: waiting + refused, mark: fmt.Sprintf("%s.%d", s.Copy, last)}, err
+}
+
+// forget empties the copy, unless it has unsent changes that discard is not the mark of.
+func (d *device) forget(ctx context.Context, discard string, edit func(*session)) error {
 	reopen, err := d.gate.shut(ctx, gateGrace, gateLimit)
 	if err != nil {
 		return err
 	}
 	defer reopen()
 	err = d.quiet(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		waiting, refused, err := countUnsent(ctx, tx)
+		unsent, err := findUnsent(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if n := waiting + refused; n > 0 && !discard {
-			return &unsentError{n}
+		if unsent.count > 0 && discard != unsent.mark {
+			return unsent
 		}
 		return d.empty(ctx, tx, func(s *session) {
 			s.ForgetDue = d.cfg.Forget != nil
@@ -364,8 +395,7 @@ func (d *device) forget(ctx context.Context, discard bool, edit func(*session)) 
 	return err
 }
 
-// finishForget has the app delete what it keeps of the last person. Nobody
-// else gets this copy before it has.
+// finishForget has the app delete what it keeps of the last person.
 func (d *device) finishForget(ctx context.Context) error {
 	if !d.now().ForgetDue || d.cfg.Forget == nil {
 		return nil

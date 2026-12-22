@@ -58,6 +58,10 @@ invariants:
       - test: battery/auth.TestSessionMiddleware_LogsStoreError
       - test: battery/auth.TestSessionMiddleware_NotFoundIsNotLouder
       - test: battery/auth.TestSessionMiddleware_PanicsOnNilUserStore
+  - id: unread-session-is-not-nobody
+    rule: The principal check SessionMiddleware installs answers that it does not know who the caller is (handler.RecheckPrincipal's second value is false) when a session or user lookup failed other than by finding none, so a handler can tell that from nobody being signed in.
+    enforced_by:
+      - test: battery/auth.TestUnreadSessionIsNotNobody
   - id: require-session-is-session-only
     rule: RequireSession refuses an API-token caller with 401, redirects a refused HTML request to WithRedirectOnFail's path with 303 and a noted session refusal, and answers 401 otherwise.
     enforced_by:

@@ -1,11 +1,16 @@
 package localfirst
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
 
 func states(values ...string) schema.Field {
@@ -128,6 +133,34 @@ func TestStateThatIsNotReachedIsRefused(t *testing.T) {
 	})
 }
 
+// The server took the new record and not its moves, and cannot say what the
+// record is there, for the person has too many.
+func TestUndoOfTheMovesOfANewRow(t *testing.T) {
+	t.Parallel()
+	_, b := anaOn(t, variant{maxRows: 1, more: func(app *framework.App, browser bool) {
+		app.HookRegistry("tasks").RegisterHook(hook.BeforeUpdate, func(ctx context.Context, _ any) error {
+			if !browser && crud.TransitionFromContext(ctx) == "finish" {
+				return errors.New("not yet")
+			}
+			return nil
+		})
+	}})
+	b.create("tasks", map[string]any{"title": "one"})
+	b.sync()
+	b.offline()
+	id := b.create("tasks", map[string]any{"title": "two"})
+	b.transition("tasks", id, "begin", "finish")
+	b.online()
+	if err := b.copy.b.Sync(t.Context()); err == nil {
+		t.Error("the sync says that the browser has every row")
+	}
+	b.wantUnsent(0, 1)
+	b.decide("undo", "tasks", id)
+	if state, done := b.copy.rows(t, "tasks", "status")[id], b.copy.rows(t, "tasks", "done_at")[id]; state != "todo" || done != "<nil>" {
+		t.Errorf("the task is %q, done at %s", state, done)
+	}
+}
+
 // The moves of an earlier sync are not made again with a later edit.
 func TestMovesAreMadeOnce(t *testing.T) {
 	t.Parallel()
@@ -157,4 +190,40 @@ func TestNewRowStartsWhereThePersonStartedIt(t *testing.T) {
 	b.sync()
 	b.wantUnsent(0, 0)
 	wantRows(t, s, "posts", "status", map[string]string{id: "published"})
+}
+
+// Another row can take the key of one that is gone.
+func TestMovesOfADeletedRowAreNotTheNextOnes(t *testing.T) {
+	t.Parallel()
+	v := variant{names: []string{"things"}, more: func(app *framework.App, _ bool) {
+		things := ownRows(schema.Field{Name: "code", Type: schema.String, Required: true}, states("todo", "doing", "done"))
+		things.PrimaryKey = []string{"code"}
+		things.States = &entity.StatesConfig{Field: "status", Transitions: []entity.Transition{
+			{Key: "begin", From: []string{"todo"}, To: "doing"}, {Key: "finish", From: []string{"doing"}, To: "done"}}}
+		app.Entity("things", things)
+	}}
+	for name, between := range map[string]func(b *browser){"synced since": (*browser).sync, "not synced since": func(*browser) {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, b := anaOn(t, v)
+			fresh := func() {
+				if status, row := b.api("POST", "/things", map[string]any{"code": "K1", "title": "x"}); status != http.StatusCreated {
+					t.Fatal(status, row)
+				}
+			}
+			fresh()
+			b.transition("things", "K1", "begin")
+			between(b)
+			b.transition("things", "K1", "finish")
+			b.remove("things", "K1")
+			between(b)
+			fresh()
+			b.sync()
+			b.wantUnsent(0, 0)
+			var state string
+			if err := s.db.QueryRow(`SELECT status FROM things WHERE code = 'K1'`).Scan(&state); err != nil || state != "todo" {
+				t.Errorf("on the server: %q, %v", state, err)
+			}
+		})
+	}
 }

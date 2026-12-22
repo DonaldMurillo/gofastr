@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
@@ -152,7 +153,7 @@ func TestChangedBackSendsNothing(t *testing.T) {
 	b.net.down.Store(true)
 	b.patch("tasks", id, map[string]any{"title": "two"})
 	b.patch("tasks", id, map[string]any{"title": "one"})
-	out, err := b.copy.b.device.collect(t.Context(), nil)
+	out, err := b.copy.b.device.collect(t.Context(), newPass())
 	if err != nil || len(out.req.Ops) != 0 {
 		t.Fatalf("ops = %v, %v; want none", out.req.Ops, err)
 	}
@@ -242,7 +243,7 @@ func TestManyRowsArriveOverSeveralAnswers(t *testing.T) {
 			t.Fatalf("the browser holds %d rows that are not the server's %d", len(got), len(want))
 		}
 		before = b.net.posts.Load()
-		out, err := b.copy.b.device.collect(t.Context(), nil)
+		out, err := b.copy.b.device.collect(t.Context(), newPass())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +325,7 @@ func TestChangeThatFillsARequest(t *testing.T) {
 	bits := d.now().Bits["tasks"]
 	b.net.down.Store(true)
 	id := b.create("tasks", map[string]any{"title": pad(0, 10)})
-	out, err := d.collect(t.Context(), nil)
+	out, err := d.collect(t.Context(), newPass())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +339,7 @@ func TestChangeThatFillsARequest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	more, err := d.round(t.Context(), map[key]bool{})
+	more, err := d.round(t.Context(), newPass())
 	if err != nil || !more {
 		t.Fatalf("after a full request: more = %v, %v", more, err)
 	}
@@ -352,7 +353,7 @@ func TestChangeThatFillsARequest(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT title FROM tasks WHERE id = $1`, id).Scan(&got); err != nil || got != title {
 		t.Errorf("the server has a title of %d bytes, want %d: %v", len(got), len(title), err)
 	}
-	if more, err := d.round(t.Context(), map[key]bool{}); err != nil || more || !d.now().Ready {
+	if more, err := d.round(t.Context(), newPass()); err != nil || more || !d.now().Ready {
 		t.Errorf("the round after: more = %v, ready = %v, %v", more, d.now().Ready, err)
 	}
 	b.wantUnsent(0, 0)
@@ -460,13 +461,6 @@ func TestChangeSentAgainIsNotAppliedAgain(t *testing.T) {
 		}
 		one.wantUnsent(0, 0)
 
-		// The server keeps a receipt only until the browser has its answer.
-		one.create("lists", map[string]any{"name": "next"})
-		one.sync()
-		var receipts int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM localfirst_applied WHERE copy_id = $1`, one.copy.b.device.now().Copy).Scan(&receipts); err != nil || receipts != 1 {
-			t.Errorf("%d receipts for one change, %v", receipts, err)
-		}
 	})
 }
 
@@ -513,6 +507,13 @@ func TestRowIsSentAfterTheOneItPointsAt(t *testing.T) {
 	b.sync()
 	b.wantUnsent(0, 0)
 	wantRows(t, s, "tasks", "list_id", map[string]string{id: list})
+
+	if _, err := b.copy.db.Exec(`DELETE FROM lists WHERE name = 'x'`); err != nil {
+		t.Fatal(err)
+	}
+	b.sync()
+	b.wantUnsent(0, 0)
+	wantRows(t, s, "lists", "name", map[string]string{list: "Home"})
 }
 
 // The parent goes in the next request, and so does the child.
@@ -538,14 +539,15 @@ func TestRowWithMoreMovesThanARequestHoldsIsRefused(t *testing.T) {
 	b.offline()
 	id := b.create("tasks", map[string]any{"title": "Milk"})
 	if _, err := b.copy.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $1)
-		INSERT INTO _localfirst_moves (entity, id, move, state) SELECT 'tasks', $2, 'begin', 'todo' FROM n`, maxOps, id); err != nil {
+		INSERT INTO _localfirst_moves (entity, id, move, state, seq) SELECT 'tasks', $2, 'begin', 'todo', 1 FROM n`, maxOps, id); err != nil {
 		t.Fatal(err)
 	}
 	other := b.create("tasks", map[string]any{"title": "Bread"})
 	b.online()
 	b.sync()
 	b.wantUnsent(0, 1)
-	wantRows(t, s, "tasks", "title", map[string]string{other: "Bread"})
+	wantRows(t, s, "tasks", "title", map[string]string{id: "Milk", other: "Bread"})
+	wantRows(t, s, "tasks", "status", map[string]string{id: "todo", other: "todo"})
 }
 
 func TestRowWaitsForAParentTheServerFailedOn(t *testing.T) {
@@ -719,13 +721,14 @@ func TestRestoreAndPurgeOfASyncedRowAreRefused(t *testing.T) {
 		t.Errorf("restore of a row whose deletion is not sent yet: %v", err)
 	}
 	b.remove("tasks", id)
+	b.loseAnswer()
+	if err := ch.RestoreOne(ctx, id); err == nil || !strings.Contains(err.Error(), "Config.Online") {
+		t.Errorf("restore of a row the server may have deleted = %v, want a refusal", err)
+	}
 	b.online()
 	b.sync()
-	if err := ch.RestoreOne(ctx, id); err == nil || !strings.Contains(err.Error(), "Config.Online") {
-		t.Errorf("restore of a row deleted on the server = %v, want a refusal", err)
-	}
-	if err := ch.PurgeOne(ctx, id); err == nil {
-		t.Error("a purge of a row deleted on the server passed")
+	if err := errors.Join(ch.RestoreOne(ctx, id), ch.PurgeOne(ctx, id)); !crud.IsNotFound(err) {
+		t.Errorf("restore and purge of a row deleted on the server = %v, want not found", err)
 	}
 	if err := b.copy.app.HookRegistry("tasks").ExecuteHooks(ctx, hook.BeforeDelete, 7); err == nil {
 		t.Error("a delete that names no id passed")
@@ -755,6 +758,16 @@ func TestRowWhoseKeyChanges(t *testing.T) {
 	want := map[string]string{testID(7): "Home"}
 	wantRows(t, s, "lists", "name", want)
 	wantRows(t, b.copy, "lists", "name", want)
+
+	b.offline()
+	id = b.create("tasks", map[string]any{"title": "Milk"})
+	b.transition("tasks", id, "begin")
+	if _, err := b.copy.db.Exec(`UPDATE tasks SET id = $1 WHERE id = $2`, testID(8), id); err != nil {
+		t.Fatal(err)
+	}
+	b.online()
+	b.sync()
+	wantRows(t, s, "tasks", "status", map[string]string{testID(8): "doing"})
 }
 
 // What the browser wrote on the way there and back, the server never had.

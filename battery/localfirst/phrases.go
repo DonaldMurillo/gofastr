@@ -5,6 +5,9 @@ import "github.com/DonaldMurillo/gofastr/core/i18n"
 var (
 	reasonScopedToken  = i18n.Define("localfirst.scoped_token", "a token with scopes cannot sync; sign in with a browser session")
 	reasonTooManyRows  = i18n.Define("localfirst.too_many_rows", "you can read more than {{max}} rows of {{entity}}, which is more than a browser copy holds")
+	reasonTooManyBytes = i18n.Define("localfirst.too_many_bytes", "the rows of {{entity}} that you can read take more than {{max}} MB, which is more than a browser copy holds")
+	reasonTooDeep      = i18n.Define("localfirst.too_deep", "a row of {{entity}} holds too many lists or objects inside each other to be sent")
+	reasonUnread       = i18n.Define("localfirst.unread", "the server failed to read {{entity}}")
 	reasonNotSynced    = i18n.Define("localfirst.not_synced", "This kind of record is not synced.")
 	reasonTooLarge     = i18n.Define("localfirst.too_large", "This change is too large to send.")
 	reasonGone         = i18n.Define("localfirst.gone", "The record was deleted, or you can no longer see it.")

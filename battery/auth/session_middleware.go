@@ -29,6 +29,7 @@ type sessionAssurance struct {
 	tenantBound bool
 	userID      string
 	verified    bool
+	unread      bool // a store failed, so whose session it is is not known
 }
 
 // WithSessionLogger sets SessionMiddleware's logger; nil disables logging.
@@ -50,13 +51,16 @@ func SessionMiddleware(mgr *AuthManager, opts ...SessionMiddlewareOption) middle
 		fn(&o)
 	}
 	log := o.logger
-	anon := func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	anon := func(w http.ResponseWriter, r *http.Request, next http.Handler, unread bool) {
 		if _, embedded := embed.GrantFromContext(r.Context()); embedded || framework.IsInProcessRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		ctx := handler.SetUser(r.Context(), nil)
 		ctx = context.WithValue(ctx, sessionAssuranceKey{}, false)
+		if unread {
+			ctx = handler.WithPrincipalCheck(ctx, func(ctx context.Context) (context.Context, bool) { return ctx, false })
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}
 	return func(next http.Handler) http.Handler {
@@ -78,7 +82,7 @@ func SessionMiddleware(mgr *AuthManager, opts ...SessionMiddlewareOption) middle
 				r = r.WithContext(refusalCtx)
 				w = &arrivalHopWriter{ResponseWriter: w, r: r, pages: cfg.Pages, target: target, refused: refused}
 			}
-			anon(w, r, next)
+			anon(w, r, next, assurance.unread)
 		})
 	}
 }
@@ -110,6 +114,7 @@ func resolveSessionCandidates(ctx context.Context, mgr *AuthManager, tokens []st
 			continue
 		}
 		candidate, candidateAssurance, ok := resolveSessionUser(ctx, mgr, token, log)
+		assurance.unread = assurance.unread || candidateAssurance.unread
 		if !ok || userID != "" && candidateAssurance.userID != userID {
 			continue
 		}
@@ -136,65 +141,58 @@ func sessionCookieCandidates(r *http.Request, name string) []string {
 }
 
 func resolveSessionUser(ctx context.Context, mgr *AuthManager, token string, log *slog.Logger) (User, sessionAssurance, bool) {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	sess, err := mgr.SessionStore().Get(ctx, token)
-	if err != nil {
-		if log != nil {
-			if errors.Is(err, ErrSessionNotFound) {
-				log.Debug("session: not found in store",
-					"err", err.Error())
-			} else {
-				log.Warn("session: store lookup failed: request degraded to anonymous",
-					"err", err.Error())
-			}
-		}
+	if errors.Is(err, ErrSessionNotFound) {
+		log.Debug("session: not found in store", "err", err.Error())
 		return nil, sessionAssurance{}, false
 	}
+	if err != nil {
+		log.Warn("session: store lookup failed: request degraded to anonymous", "err", err.Error())
+		return nil, sessionAssurance{unread: true}, false
+	}
 	if sess == nil {
-		if log != nil {
-			log.Debug("session: store returned nil session for cookie")
-		}
+		log.Debug("session: store returned nil session for cookie")
 		return nil, sessionAssurance{}, false
 	}
 	if sess.PendingTwoFactor {
-		if log != nil {
-			log.Debug("session: pending 2FA, request degraded to anonymous",
-				"user_id", sess.UserID)
-		}
+		log.Debug("session: pending 2FA, request degraded to anonymous", "user_id", sess.UserID)
 		return nil, sessionAssurance{}, false
 	}
-	store := mgr.UserStore()
-	if store == nil {
-		if log != nil {
-			log.Warn("session: UserStore not configured on AuthManager: session cookie can't be resolved",
-				"recommendation", "set AuthConfig.UserStore at init")
-		}
-		return nil, sessionAssurance{}, false
-	}
-	user, err := store.FindByID(ctx, sess.UserID)
-	if err != nil {
-		if log != nil {
-			if errors.Is(err, ErrUserNotFound) {
-				log.Debug("session: user not found for session",
-					"user_id", sess.UserID)
-			} else {
-				log.Warn("session: user-store lookup failed: request degraded to anonymous",
-					"user_id", sess.UserID, "err", err.Error())
-			}
-		}
-		return nil, sessionAssurance{}, false
-	}
+	user, unread := sessionUser(ctx, mgr.UserStore(), sess.UserID, log)
 	if user == nil {
-		if log != nil {
-			log.Debug("session: user-store returned nil for session",
-				"user_id", sess.UserID)
-		}
-		return nil, sessionAssurance{}, false
+		return nil, sessionAssurance{unread: unread}, false
 	}
 	assurance := sessionAssurance{manager: mgr, userID: sess.UserID, verified: sess.TwoFactorVerified, tenantBound: !mgr.globalSessionLookup()}
 	if assurance.tenantBound {
 		assurance.tenantID = handler.GetTenantID(ctx)
 	}
 	return user, assurance, true
+}
+
+// sessionUser is the user a session names, nil when there is none. unread says
+// the store failed, so whether there is one is not known.
+func sessionUser(ctx context.Context, store UserStore, id string, log *slog.Logger) (user User, unread bool) {
+	if store == nil {
+		log.Warn("session: UserStore not configured on AuthManager: session cookie can't be resolved",
+			"recommendation", "set AuthConfig.UserStore at init")
+		return nil, false
+	}
+	user, err := store.FindByID(ctx, id)
+	if errors.Is(err, ErrUserNotFound) {
+		log.Debug("session: user not found for session", "user_id", id)
+		return nil, false
+	}
+	if err != nil {
+		log.Warn("session: user-store lookup failed: request degraded to anonymous", "user_id", id, "err", err.Error())
+		return nil, true
+	}
+	if user == nil {
+		log.Debug("session: user-store returned nil for session", "user_id", id)
+	}
+	return user, false
 }
 
 // RequireSession refuses a request with no session-loaded user (an API-token caller included) with 401.

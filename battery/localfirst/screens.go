@@ -131,7 +131,7 @@ func (unsureScreen) RenderCtx(ctx context.Context) render.HTML {
 type unsentScreen struct {
 	component.ContextOnly
 	path, next string
-	count      int
+	unsentError
 }
 
 func (unsentScreen) ScreenTitle(ctx context.Context) string { return phraseUnsentTitle.Text(ctx) }
@@ -141,14 +141,14 @@ func (s unsentScreen) RenderCtx(ctx context.Context) render.HTML {
 		html.Paragraph(html.TextConfig{}, render.Text(phraseUnsentBody.Text(ctx, map[string]any{"count": s.count}))),
 		ui.Cluster(ui.ClusterConfig{},
 			ui.LinkButton(ui.LinkButtonConfig{Label: phraseUnsentStay.Text(ctx), Href: "/"}),
-			post(ctx, s.path, phraseUnsentGo.Text(ctx), ui.ButtonDanger, map[string]string{"discard": "1", "next": s.next})))
+			post(ctx, s.path, phraseUnsentGo.Text(ctx), ui.ButtonDanger, map[string]string{"discard": s.mark, "next": s.next})))
 }
 
 type blockedScreen struct {
 	component.ContextOnly
 	s      session
 	signIn string
-	count  int
+	unsentError
 }
 
 func (blockedScreen) ScreenTitle(ctx context.Context) string { return phraseBlockedTitle.Text(ctx) }
@@ -173,5 +173,5 @@ func (s blockedScreen) RenderCtx(ctx context.Context) render.HTML {
 	return page(phraseBlockedTitle.Text(ctx),
 		html.Paragraph(html.TextConfig{}, render.Text(line.Text(ctx, vars))),
 		ui.Cluster(ui.ClusterConfig{}, signIn,
-			post(ctx, Path+"/forget", phraseBlockedForget.Text(ctx), ui.ButtonDanger, nil)))
+			post(ctx, Path+"/forget", phraseBlockedForget.Text(ctx), ui.ButtonDanger, map[string]string{"discard": s.mark})))
 }

@@ -17,12 +17,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
-type stored struct {
-	more  bool  // another round has something to send or fetch
-	unfit error // why a row from the server is not in this browser
-}
-
-func (d *device) store(ctx context.Context, out *outgoing, in syncResponse, failed map[key]bool) (did stored, err error) {
+// store does with an answer what it says. more asks for another request.
+func (d *device) store(ctx context.Context, out *outgoing, in syncResponse, p *pass) (more bool, err error) {
 	err = d.quiet(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if s, err := readSession(ctx, tx); err != nil {
 			return err
@@ -31,78 +27,54 @@ func (d *device) store(ctx context.Context, out *outgoing, in syncResponse, fail
 		}
 		// A row comes without its tenant or a hidden owner, which are the caller's.
 		ctx = handler.SetUser(tenant.SetTenantID(ctx, in.Tenant), in.User)
-		changed, err := d.settle(ctx, tx, out.sent, in.Refused, failed)
+		changed, err := d.settle(ctx, tx, out, in.Refused, p)
 		if err != nil {
 			return err
 		}
-		if did.unfit, err = d.storeRows(ctx, tx, in.Buckets); err != nil {
+		if err := d.storeRows(ctx, tx, in.Buckets, p); err != nil {
 			return err
 		}
-		unseen, err := unseen(ctx, tx, out.sent)
-		if err != nil {
+		if more, err = p.heard(ctx, tx, out, in); err != nil {
 			return err
 		}
-		did.more = in.More || out.more || changed || unseen
-		whole := !did.more && did.unfit == nil && in.Problem == ""
-		return d.save(ctx, tx, func(s *session) { s.answered(in, whole) })
+		more = more || out.more || changed
+		return d.save(ctx, tx, func(s *session) { s.answered(in, !more && p.missing() == nil) })
 	})
-	return did, err
+	return more, err
 }
 
-// unseen reports a row in sent that the answer did not hold. The server has it
-// no more, but could not say so of a row this copy had not named.
-func unseen(ctx context.Context, tx *sql.Tx, sent []sentOp) (found bool, err error) {
-	if len(sent) > 0 {
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM _localfirst_base WHERE version = '')`).Scan(&found)
-	}
-	return found, err
-}
-
-func (d *device) storeRows(ctx context.Context, tx *sql.Tx, buckets map[string][]bucket) (unfit, err error) {
+func (d *device) storeRows(ctx context.Context, tx *sql.Tx, buckets map[string][]bucket, p *pass) error {
 	for _, e := range d.entities {
 		if len(buckets[e.name]) == 0 {
 			continue
 		}
-		no, err := d.storeEntity(ctx, tx, e, buckets[e.name])
-		if err != nil {
-			return nil, fmt.Errorf("localfirst: store %s: %w", e.name, err)
+		if err := d.storeEntity(ctx, tx, e, buckets[e.name], p); err != nil {
+			return fmt.Errorf("localfirst: store %s: %w", e.name, err)
 		}
-		unfit = cmp.Or(unfit, no)
 	}
-	return unfit, nil
+	return nil
 }
 
-// settle records what became of each change sent. changed says some row
-// changed again since.
-func (d *device) settle(ctx context.Context, tx *sql.Tx, sent []sentOp, refused []refusal, failed map[key]bool) (changed bool, err error) {
-	no, unborn := map[key]refusal{}, map[key]bool{}
-	for _, r := range refused {
-		no[key{r.Entity, r.ID}] = r
-	}
-	for _, s := range sent {
-		_, isRefused := no[s.key]
-		unborn[s.key] = isRefused && s.op.New
-	}
+// settle records what became of each change sent. changed says a row changed again since.
+func (d *device) settle(ctx context.Context, tx *sql.Tx, out *outgoing, refused []refusal, p *pass) (changed bool, err error) {
+	sent := out.sent
+	no, unborn := refusals(sent, refused)
 	if len(sent) > 0 {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM _localfirst_sent WHERE n <= $1`, sent[len(sent)-1].op.N); err != nil {
 			return false, err
 		}
 	}
+	others := len(no) < len(sent) || out.more
 	for _, s := range sent {
 		later, err := changedSince(ctx, tx, s.key, s.seq)
 		if err != nil {
 			return false, err
 		}
-		r, isRefused := no[s.key]
-		switch {
-		case !isRefused:
+		if r, isRefused := no[s.key]; !isRefused {
+			err = d.accept(ctx, tx, s, later)
 			later = later || s.part
-			err = accept(ctx, tx, s)
-		case r.Status >= http.StatusInternalServerError:
-			failed[s.key] = true
-			err = writeFailure(ctx, tx, s, r)
-		case !d.lacksParent(s, unborn):
-			err = writeRefusal(ctx, tx, s, r)
+		} else if !p.putOff(s.key, others) {
+			err = d.refused(ctx, tx, s, r, p, unborn)
 		}
 		if err != nil {
 			return false, err
@@ -112,8 +84,32 @@ func (d *device) settle(ctx context.Context, tx *sql.Tx, sent []sentOp, refused 
 	return changed, nil
 }
 
-// lacksParent reports whether s was refused because it points at a new row
-// that was: one of unborn.
+// refusals is what the server refused, by row. unborn is the new rows among it.
+func refusals(sent []sentOp, refused []refusal) (no map[key]refusal, unborn map[key]bool) {
+	no, unborn = map[key]refusal{}, map[key]bool{}
+	for _, r := range refused {
+		no[key{r.Entity, r.ID}] = r
+	}
+	for _, s := range sent {
+		_, isRefused := no[s.key]
+		unborn[s.key] = isRefused && s.op.New
+	}
+	return no, unborn
+}
+
+// refused takes note of the server's no to s, unless it is only for want of a row in unborn.
+func (d *device) refused(ctx context.Context, tx *sql.Tx, s sentOp, r refusal, p *pass, unborn map[key]bool) error {
+	switch {
+	case r.Status >= http.StatusInternalServerError:
+		p.turns[s.key] = nextSync
+		return writeFailure(ctx, tx, s, r)
+	case d.lacksParent(s, unborn):
+		return nil
+	}
+	return writeRefusal(ctx, tx, s, r)
+}
+
+// lacksParent reports whether s was refused because it points at one of unborn.
 func (d *device) lacksParent(s sentOp, unborn map[key]bool) bool {
 	e := d.entity(s.entity)
 	for link := range e.links {
@@ -129,11 +125,18 @@ func changedSince(ctx context.Context, tx *sql.Tx, k key, seq int64) (later bool
 	return later, err
 }
 
-func accept(ctx context.Context, tx *sql.Tx, s sentOp) (err error) {
-	if s.row == nil {
-		_, err = tx.ExecContext(ctx, `DELETE FROM _localfirst_base WHERE entity = $1 AND id = $2`, s.entity, s.id)
-	} else {
+// accept takes note that the server saved s. later says that the row changed here since.
+func (d *device) accept(ctx context.Context, tx *sql.Tx, s sentOp, later bool) (err error) {
+	switch {
+	case s.row != nil:
 		err = writeBase(ctx, tx, s.key, baseRow{row: s.row})
+	case !later:
+		if err := d.entity(s.entity).ch.Copy().Delete(ctx, s.id); err != nil {
+			return err
+		}
+		return forgetRow(ctx, tx, s.key)
+	default:
+		_, err = tx.ExecContext(ctx, `DELETE FROM _localfirst_base WHERE entity = $1 AND id = $2`, s.entity, s.id)
 	}
 	if err != nil {
 		return err
@@ -163,8 +166,7 @@ func writeRefusal(ctx context.Context, tx *sql.Tx, s sentOp, r refusal) error {
 	return writeNo(ctx, tx, s, r, 0)
 }
 
-// writeFailure counts another time the server failed on s; from the third it
-// is shown among the refused.
+// writeFailure counts another time the server failed on s.
 func writeFailure(ctx context.Context, tx *sql.Tx, s sentOp, r refusal) error {
 	return writeNo(ctx, tx, s, r, 1)
 }
@@ -186,26 +188,31 @@ func asText(r refusal, o op) (no, lost string, err error) {
 	return string(a), string(b), errors.Join(errA, errB)
 }
 
-func (d *device) storeEntity(ctx context.Context, tx *sql.Tx, e *replicated, buckets []bucket) (unfit, err error) {
+func (d *device) storeEntity(ctx context.Context, tx *sql.Tx, e *replicated, buckets []bucket, p *pass) error {
 	have, err := readHoldings(ctx, tx, e.name)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var incoming []*arrival
 	for _, b := range buckets {
 		if b.Bits < 0 || b.Bits > maxBits || b.N < 0 || b.N >= 1<<b.Bits {
-			return nil, fmt.Errorf("the server named bucket %d of %d bits", b.N, b.Bits)
+			return fmt.Errorf("the server named bucket %d of %d bits", b.N, b.Bits)
 		}
 		came, err := e.arrivals(ctx, tx, have, b.Rows)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		incoming = append(incoming, came...)
 		if err := d.dropGone(ctx, tx, e, have.bucket(b), b.Rows); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return d.admit(ctx, tx, e, incoming)
+	aside, unfit, err := d.admit(ctx, tx, e, incoming)
+	p.unfit, p.aside = cmp.Or(p.unfit, unfit), p.aside || aside
+	if aside && len(have.dirty) == 0 {
+		p.stuck = fmt.Errorf("localfirst: a row of %s from the server has a unique value that another row here holds", e.name)
+	}
+	return err
 }
 
 type holdings struct {
@@ -220,7 +227,7 @@ func readHoldings(ctx context.Context, tx *sql.Tx, entity string) (*holdings, er
 	if err != nil {
 		return nil, err
 	}
-	touched, err := scan(ctx, tx, func(rs *sql.Rows) (id string, err error) { err = rs.Scan(&id); return },
+	touched, err := scan(ctx, tx, scanText,
 		`SELECT id FROM _localfirst_dirty WHERE entity = $1`, entity)
 	if err != nil {
 		return nil, err
@@ -274,8 +281,7 @@ func (d *device) dropGone(ctx context.Context, tx *sql.Tx, e *replicated, mine, 
 	return nil
 }
 
-// arrival is a row from the server and, when the person changed it here, what
-// this copy had in its place.
+// arrival is a row from the server and, when the person changed it, what was here.
 type arrival struct {
 	row
 	values map[string]any
@@ -297,37 +303,36 @@ func (e *replicated) meet(ctx context.Context, tx *sql.Tx, r row, dirty bool) (*
 	return a, err
 }
 
-// admit stores rows in whatever order their unique columns allow, first all in
-// one savepoint, which is far faster than one for each. unfit is why some
-// other row could not be stored; it stays as it was.
-func (d *device) admit(ctx context.Context, tx *sql.Tx, e *replicated, rows []*arrival) (unfit, err error) {
+// admit stores rows in whatever order their unique columns allow. aside says that one did
+// not fit beside the others and is not here, unfit why some other could not be stored.
+func (d *device) admit(ctx context.Context, tx *sql.Tx, e *replicated, rows []*arrival) (aside bool, unfit, err error) {
 	if e.putAll(ctx, tx, rows) == nil {
-		return nil, nil
+		return false, nil, nil
 	}
 	taken, unfit, err := e.putEach(ctx, tx, rows)
 	if err != nil || len(taken) == 0 {
-		return unfit, err
+		return false, unfit, err
 	}
 	for _, a := range taken {
 		if err := e.ch.Copy().Delete(ctx, a.ID); err != nil {
-			return nil, err
+			return false, nil, err
 		}
 	}
 	for before := len(taken) + 1; len(taken) > 0 && len(taken) < before; {
 		before = len(taken)
 		var no error
 		if taken, no, err = e.putEach(ctx, tx, taken); err != nil {
-			return nil, err
+			return false, nil, err
 		}
 		unfit = cmp.Or(unfit, no)
 	}
 	for _, a := range taken {
-		d.app.Logger().Warn("localfirst: a row from the server does not fit beside this browser's unsent ones", "entity", e.name, "id", a.ID)
+		d.app.Logger().Warn("localfirst: a row from the server does not fit beside those in this browser", "entity", e.name, "id", a.ID)
 		if err := setAside(ctx, tx, e, a); err != nil {
-			return nil, err
+			return false, nil, err
 		}
 	}
-	return unfit, nil
+	return len(taken) > 0, unfit, nil
 }
 
 func (e *replicated) putAll(ctx context.Context, tx *sql.Tx, rows []*arrival) error {
@@ -356,8 +361,7 @@ func (e *replicated) putEach(ctx context.Context, tx *sql.Tx, rows []*arrival) (
 	return taken, unfit, nil
 }
 
-// isTaken reports a unique value another row holds. It is asked of a write
-// with foreign keys off, so a conflict can be nothing else.
+// isTaken reports a unique value another row holds, for a write with foreign keys off.
 func (e *replicated) isTaken(ctx context.Context, err error) bool {
 	if err == nil {
 		return false

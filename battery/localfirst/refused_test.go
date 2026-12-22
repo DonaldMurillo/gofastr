@@ -130,15 +130,7 @@ func TestFailureForGoodIsShown(t *testing.T) {
 	var broken atomic.Bool
 	var tried atomic.Int64
 	broken.Store(true)
-	s, b := anaOn(t, variant{more: func(app *framework.App, browser bool) {
-		app.HookRegistry("lists").RegisterHook(hook.AfterCreate, func(context.Context, any) error {
-			if !browser && broken.Load() {
-				tried.Add(1)
-				return errors.New("the warehouse is closed")
-			}
-			return nil
-		})
-	}})
+	s, b := anaOn(t, failing(&broken, &tried))
 	b.offline()
 	id := b.create("lists", map[string]any{"name": "Home"})
 	for i := range 2 {
@@ -146,7 +138,8 @@ func TestFailureForGoodIsShown(t *testing.T) {
 	}
 	b.online()
 	for i := range 4 {
-		if err := b.copy.b.Sync(t.Context()); err == nil || tried.Load() != int64(i+1) {
+		// The first time it goes once more, for others were saved after it.
+		if err := b.copy.b.Sync(t.Context()); err == nil || tried.Load() != int64(i+2) {
 			t.Fatalf("sync %d = %v, and the server tried the change %d times", i+1, err, tried.Load())
 		}
 		if waiting, refused := b.unsent(); waiting+refused != 1 || refused != i/2 {
@@ -158,6 +151,44 @@ func TestFailureForGoodIsShown(t *testing.T) {
 	b.sync()
 	wantRows(t, s, "lists", "name", map[string]string{id: "Home"})
 	b.wantUnsent(0, 0)
+
+	broken.Store(true)
+	b.patch("lists", id, map[string]any{"name": "Work"})
+	if err := b.copy.b.Sync(t.Context()); err == nil {
+		t.Error("a sync that saved nothing passed for one that did")
+	}
+	b.wantUnsent(1, 0) // the failures of an earlier change do not count
+}
+
+// failing is an app whose server cannot save a list while broken.
+func failing(broken *atomic.Bool, tried *atomic.Int64) variant {
+	return variant{more: func(app *framework.App, browser bool) {
+		for _, at := range []hook.HookType{hook.AfterCreate, hook.AfterUpdate} {
+			app.HookRegistry("lists").RegisterHook(at, func(context.Context, any) error {
+				if !browser && broken.Load() {
+					tried.Add(1)
+					return errors.New("the warehouse is closed")
+				}
+				return nil
+			})
+		}
+	}}
+}
+
+func TestFailedChangeWaitsForTheNextSync(t *testing.T) {
+	t.Parallel()
+	var broken atomic.Bool
+	var tried atomic.Int64
+	broken.Store(true)
+	_, b := anaOn(t, failing(&broken, &tried))
+	b.offline()
+	for i := range 2 {
+		b.create("lists", map[string]any{"name": pad(i, 600<<10)}) // fills a request
+	}
+	b.online()
+	if err := b.copy.b.Sync(t.Context()); err == nil || tried.Load() != 3 {
+		t.Errorf("sync = %v, and the server tried two changes %d times, want the first one twice", err, tried.Load())
+	}
 }
 
 // The page shows what Undo would take back, and Undo takes back no more.

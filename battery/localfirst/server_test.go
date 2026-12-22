@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -248,32 +247,6 @@ func TestSyncTakesOnlyJSON(t *testing.T) {
 	}
 }
 
-func TestMoreRowsThanABrowserHoldsIsRefused(t *testing.T) {
-	t.Parallel()
-	s := startServer(t, sqliteDB(t), variant{maxRows: 3})
-	b := signedUp(t, s, "ana@example.com")
-	for i := range 4 {
-		if _, err := s.db.Exec(`INSERT INTO tasks (id, user_id, title, status) VALUES ($1, $2, 't', 'todo')`, testID(i), b.id()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	status, out, body := b.raw(syncRequest{User: b.id(), Have: map[string]held{"tasks": empty()}})
-	if status != http.StatusOK || out.Buckets["tasks"] != nil || !strings.Contains(out.Problem, "tasks") {
-		t.Fatalf("status = %d %s, want no tasks and a problem naming them", status, body)
-	}
-	if err := b.copy.b.Sync(t.Context()); err == nil || errors.Is(err, errOffline) {
-		t.Fatalf("the browser's sync = %v, want the refusal", err)
-	}
-	late := openBrowser(t, s)
-	late.signIn("ana@example.com")
-	if err := late.copy.b.Sync(t.Context()); err == nil {
-		t.Error("a first copy without the tasks passed for a whole one")
-	}
-	if a := late.do(ask{path: "/"}); !a.fromNetwork {
-		t.Errorf("a page came from a copy without the tasks: %d", a.status)
-	}
-}
-
 // A scoped token may do what its scopes name, and a sync reads and writes
 // every entity at once.
 func TestSecurity_ScopedTokenCannotSync(t *testing.T) {
@@ -329,7 +302,7 @@ func TestSecurity_SyncShowsNoMoreThanTheRoutes(t *testing.T) {
 		register(t, s, "ana@example.com")
 		b := signedIn(t, s, "ana@example.com", v)
 		for i, title := range []string{"open", "embargoed"} {
-			if _, err := s.db.Exec(`INSERT INTO tasks (id, user_id, title, notes, card, status) VALUES ($1, $2, $3, 'a staff note', '4242', 'todo')`, testID(i), b.id(), title); err != nil {
+			if _, err := s.db.Exec(`INSERT INTO tasks (id, user_id, title, notes, card, status) VALUES ($1, $2, $3, 'a staff note', 'number four', 'todo')`, testID(i), b.id(), title); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -337,7 +310,7 @@ func TestSecurity_SyncShowsNoMoreThanTheRoutes(t *testing.T) {
 		if !strings.Contains(body, "open") {
 			t.Fatalf("the sync holds no task: %s", body)
 		}
-		for _, secret := range []string{"embargoed", "staff note", "4242"} {
+		for _, secret := range []string{"embargoed", "staff note", "number four"} {
 			if strings.Contains(body, secret) {
 				t.Errorf("a sync shows %q", secret)
 			}
@@ -569,15 +542,24 @@ func TestReceiptsDoNotStayForEver(t *testing.T) {
 	conn := sqliteDB(t)
 	s := startServer(t, conn, variant{})
 	b := signedUp(t, s, "ana@example.com")
+	left := func(user, copy string, n int, age time.Duration) {
+		if _, err := conn.Exec(`INSERT INTO localfirst_applied (user_id, copy_id, n, change, applied_at) VALUES ($1, $2, $3, '', $4)`,
+			user, copy, n, time.Now().Add(-age).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left(b.id(), "lost", 1, receiptLife+time.Hour)
+	left(b.id(), "in a drawer", 1, receiptLife-time.Hour)
+	left(b.id(), "made by hand", -2, lateLife+time.Minute) // its answer was read
+	left(b.id(), "made by hand", -1, lateLife-time.Minute) // the same, but another send may still be on its way
+	left("ben", "lost", 1, receiptLife+time.Hour)
 	b.send(op{Entity: "tasks", ID: testID(1), New: true, Set: set("title", `"Milk"`)})
-	long := time.Now().Add(-receiptLife - time.Hour).Unix()
-	if _, err := conn.Exec(`INSERT INTO localfirst_applied (user_id, copy_id, n, applied_at) VALUES ('ana', 'lost', 1, $1)`, long); err != nil {
-		t.Fatal(err)
+	if n := s.count(t, receiptTable); n != 4 {
+		t.Errorf("%d receipts after a sync, want the new one, ben's and the two of ana's that a browser may still need", n)
 	}
 	startServer(t, conn, variant{})
-	var left int
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM localfirst_applied`).Scan(&left); err != nil || left != 1 {
-		t.Errorf("%d receipts after a restart, want only the recent one: %v", left, err)
+	if n := s.count(t, receiptTable); n != 3 {
+		t.Errorf("%d receipts after a restart, want no old one", n)
 	}
 	if !slices.ContainsFunc(datexport.All(), func(x datexport.DataExporter) bool { return x.Table == receiptTable }) ||
 		!slices.ContainsFunc(datexport.AllErasers(), func(x datexport.DataEraser) bool { return x.Table == receiptTable && x.Column == "user_id" }) {

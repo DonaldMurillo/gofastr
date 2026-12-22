@@ -95,7 +95,6 @@
 17 battery/auth/rolegate_token_security_test.go TestRoleGateTokenNeedsRoleScope
 32 battery/auth/samesite_mint_security_test.go TestSessionCookieSingleMintSite
 16 battery/auth/session_hop_security_test.go TestOnlyCookielessCrossSiteNavigationsHop
-27 battery/auth/session_middleware.go resolveSessionUser
 16 battery/auth/session_race_security_test.go TestMemSession_GetVsMarkersNoRace
 19 battery/auth/session_shadow_test.go TestSessionReadsTryEveryCookieCandidate
 20 battery/auth/sql_ratelimit_store.go (*SQLRateLimitStore).Allow

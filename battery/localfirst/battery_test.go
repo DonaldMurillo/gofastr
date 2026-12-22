@@ -1,6 +1,7 @@
 package localfirst
 
 import (
+	"context"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +32,8 @@ func TestConfigThatCannotWorkPanics(t *testing.T) {
 		"SignOutPath":               func(c *Config) { c.SignOutPath = "//elsewhere.example" },
 		`Online path "/"`:           func(c *Config) { c.Online = []string{"/"} },
 		"Every 1s is under 5s":      func(c *Config) { c.Every = time.Second },
-		"MaxRows -1 is negative":    func(c *Config) { c.MaxRows = -1 },
+		"MaxRows -1":                func(c *Config) { c.MaxRows = -1 },
+		"MaxBytes -1":               func(c *Config) { c.MaxBytes = -1 },
 		`Online path "admin" must`:  func(c *Config) { c.Online = []string{"admin"} },
 		"Every -1s is under 5s":     func(c *Config) { c.Every = -time.Second },
 		`SignInPath "https://a.b" `: func(c *Config) { c.SignInPath = "https://a.b" },
@@ -71,6 +73,9 @@ func TestEntityABrowserCannotCopyIsRefused(t *testing.T) {
 	token := schema.Field{Name: "token", Type: schema.String, Required: true, Hidden: true}
 	unique := token
 	unique.Unique = true
+	number := schema.Field{Name: "number", Type: schema.String, Mask: func(context.Context, any) any { return "****" }}
+	masked := number
+	masked.Unique = true
 	for want, prepare := range map[string]func(*framework.App){
 		`"notes"`:             func(*framework.App) {},
 		"CRUD routes are off": register(framework.EntityConfig{Fields: []schema.Field{title}, Exposure: &framework.ExposureConfig{CRUD: new(false)}}),
@@ -82,6 +87,8 @@ func TestEntityABrowserCannotCopyIsRefused(t *testing.T) {
 		"has 2 columns":                        register(framework.EntityConfig{PrimaryKey: []string{"book", "page"}, Fields: []schema.Field{{Name: "book", Type: schema.String, Required: true}, {Name: "page", Type: schema.String, Required: true}, title}}),
 		"token is hidden, required and unique": with(unique),
 		"hidden, required and unique":          register(framework.EntityConfig{Fields: []schema.Field{token, title}, Indices: []entity.Index{{Columns: []string{"token"}, Unique: true}}}),
+		"number is masked and unique":          with(masked),
+		"masked and unique":                    register(framework.EntityConfig{Fields: []schema.Field{number, title}, Indices: []entity.Index{{Columns: []string{"title", "number"}, Unique: true}}}),
 		`labels points at "labels"`: func(app *framework.App) {
 			app.Entity("labels", framework.EntityConfig{Fields: []schema.Field{title}})
 			with(schema.Field{Name: "labels", Type: schema.Relation, To: "labels", Many: true})(app)
@@ -110,16 +117,23 @@ func TestEntityABrowserCannotCopyIsRefused(t *testing.T) {
 	}
 }
 
-// Every owner is a person, and the browser holds the rows of one.
-func TestOwnerNeedNotBeCopied(t *testing.T) {
-	_, err := start(t, Config{Entities: []string{"notes"}}, func(app *framework.App) {
-		app.Entity("people", framework.EntityConfig{Fields: []schema.Field{{Name: "name", Type: schema.String}}})
-		app.Entity("notes", framework.EntityConfig{Scope: &entity.ScopeConfig{OwnerField: "user_id"},
-			Fields:    []schema.Field{{Name: "user_id", Type: schema.String}, {Name: "title", Type: schema.String}},
-			Relations: []entity.Relation{entity.BelongsTo("user", "people", "user_id")}})
-	})
-	if err != nil {
-		t.Error(err)
+// Every owner is a person, and the browser holds the rows of one, whose id and
+// tenant it fills in itself.
+func TestOwnerAndTenantNeedNotBeCopied(t *testing.T) {
+	for column, scope := range map[string]*entity.ScopeConfig{"user_id": {OwnerField: "user_id"}, "tenant_id": {MultiTenant: true}} {
+		_, err := start(t, Config{Entities: []string{"notes"}}, func(app *framework.App) {
+			app.Entity("people", framework.EntityConfig{Fields: []schema.Field{{Name: "name", Type: schema.String}}})
+			cfg := framework.EntityConfig{Scope: scope,
+				Fields:  []schema.Field{{Name: column, Type: schema.String, Hidden: true, Required: true}, {Name: "title", Type: schema.String}},
+				Indices: []entity.Index{{Columns: []string{column, "title"}, Unique: true}}}
+			if scope.OwnerField != "" {
+				cfg.Relations = []entity.Relation{entity.BelongsTo("user", "people", column)}
+			}
+			app.Entity("notes", cfg)
+		})
+		if err != nil {
+			t.Errorf("%s: %v", column, err)
+		}
 	}
 }
 

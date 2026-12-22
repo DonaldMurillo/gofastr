@@ -39,9 +39,9 @@ type BatteryLifecycle interface {
 type SchemaPreparer interface {
 	Battery
 
-	// BeforeMigrate runs once per boot, before AutoMigrate and so before every
-	// Init, in registration order, and after versioned migrations. It does not
-	// run under WithoutAutoMigrate. An error aborts startup.
+	// BeforeMigrate runs once per boot, before AutoMigrate, in registration
+	// order, and after versioned migrations. It does not run under
+	// WithoutAutoMigrate. An error aborts startup.
 	BeforeMigrate(ctx context.Context, app *App) error
 }
 

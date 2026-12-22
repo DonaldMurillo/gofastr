@@ -166,8 +166,9 @@ function gofastrWithoutOurs(request) {
 // gofastrTell posts to the app's path to whether a request it passed on may
 // have changed this browser's cookies. One that failed did not if it follows no
 // redirect, as a visit does not, and nobody stopped it.
-async function gofastrTell(running, to, request, sent) {
+async function gofastrTell(to, request, sent) {
   const answered = sent || request.redirect !== "manual" || request.signal.aborted;
+  const running = await gofastrStart(); // the app that asked can have stopped since
   const heard = await running.handle({
     method: "POST", url: new URL(to, location.origin).href, headers: [["x-gofastr-answered", answered ? "yes" : "no"]], body: null,
   });
@@ -204,7 +205,7 @@ async function gofastrAnswer(request, page, shown) {
   const sent = answer.passOn && await fetch(asked).catch(() => null);
   // The app hears of it before the page can act on the answer, which the page
   // gets even if the app has stopped.
-  if (answer.passOn && answer.tell) await gofastrTell(running, answer.tell, request, sent).catch(console.error);
+  if (answer.passOn && answer.tell) await gofastrTell(answer.tell, request, sent).catch(console.error);
   if (sent) {
     await answer.body?.cancel();
     return request.mode === "navigate" && sent.type === "basic" ? gofastrPage(sent.body, sent.status, new Headers(sent.headers)) : sent;
