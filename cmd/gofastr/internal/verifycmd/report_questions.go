@@ -1,4 +1,4 @@
-package doctorcmd
+package verifycmd
 
 import "github.com/DonaldMurillo/gofastr/framework/contracts"
 
@@ -14,8 +14,8 @@ type topic struct {
 	questions []question
 }
 
-// topics is every question doctor asks. A finding of any other rule is
-// counted and left to gofastr verify.
+// topics is every question --report asks. A finding of any other rule is
+// only counted.
 var topics = []topic{
 	{"entities", "Entities and endpoints", []question{
 		{contracts.RuleEntityRouteByHand, "Why not use the entity's own endpoints?",

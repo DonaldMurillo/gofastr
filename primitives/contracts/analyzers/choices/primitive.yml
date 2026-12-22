@@ -1,10 +1,9 @@
 primitive: contracts.analyzers.choices
-summary: The rules about a choice (a second router, a protection off, an entity route, component or script by hand) and the usage counts gofastr doctor prints.
+summary: The rules about a choice (a second router, a protection off, an entity route, component or script by hand) and the usage counts gofastr verify --report prints.
 code:
   - framework/contracts/analyzers/choices.go
   - framework/contracts/analyzers/usage.go
 docs:
-  - framework/docs/content/doctor.md
   - framework/docs/content/contracts.md
 on_change:
   - A new exported option that turns a protection off is added to safeDefaultCalls or safeDefaultFields in the same change.

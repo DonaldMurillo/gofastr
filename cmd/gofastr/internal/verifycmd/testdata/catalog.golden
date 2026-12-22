@@ -831,7 +831,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "severity": "info",
       "summary": "The code calls an option that drops a protection (`framework.WithoutDefaultMiddleware`, `auth.WithCSRFSkipPaths`, `semantic.WithInsecureDisabledAuth`, `AllowCrossOwner`, `AllowCrossTenant`) or sets one to true (`DisablePKCE`, `AllowInMemoryStores`, `AllowPrivateNetworks`, `DisableToken`, `PublicOpenAPI` and the rest). A value read from a variable is not reported.",
       "why": "Each option exists because some app needs it, so this is a question and not a mistake. The risk is an option set to get past an error during development and never set back: the app keeps working, and the protection is gone in production.",
-      "fix": "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) \u003cwhy\u003e`. `gofastr doctor` lists the reasons on record.",
+      "fix": "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) \u003cwhy\u003e`. `gofastr verify --report` lists the reasons on record.",
       "examples": [
         {
           "bad": "app = framework.NewApp(framework.WithoutDefaultMiddleware())",
@@ -4412,8 +4412,8 @@ Why
 
 Fix
   Remove the option, or write the reason on the line:
-  `//gofastr:allow(GOFASTR1419) <why>`. `gofastr doctor` lists the reasons on
-  record.
+  `//gofastr:allow(GOFASTR1419) <why>`. `gofastr verify --report` lists the
+  reasons on record.
 
 Example
   ✗ app = framework.NewApp(framework.WithoutDefaultMiddleware())
@@ -4443,7 +4443,7 @@ Relax project-wide
       "severity": "info",
       "summary": "The code calls an option that drops a protection (`framework.WithoutDefaultMiddleware`, `auth.WithCSRFSkipPaths`, `semantic.WithInsecureDisabledAuth`, `AllowCrossOwner`, `AllowCrossTenant`) or sets one to true (`DisablePKCE`, `AllowInMemoryStores`, `AllowPrivateNetworks`, `DisableToken`, `PublicOpenAPI` and the rest). A value read from a variable is not reported.",
       "why": "Each option exists because some app needs it, so this is a question and not a mistake. The risk is an option set to get past an error during development and never set back: the app keeps working, and the protection is gone in production.",
-      "fix": "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) \u003cwhy\u003e`. `gofastr doctor` lists the reasons on record.",
+      "fix": "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) \u003cwhy\u003e`. `gofastr verify --report` lists the reasons on record.",
       "examples": [
         {
           "bad": "app = framework.NewApp(framework.WithoutDefaultMiddleware())",

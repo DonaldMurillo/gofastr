@@ -1,9 +1,10 @@
 primitive: contracts.verify
-summary: gofastr verify - parses its flags, runs go vet and the analyzer suite, then the contract run, the fix pass and the baseline, and prints the report as text, JSON or SARIF with what it found about generated and unmounted code.
+summary: gofastr verify - parses its flags, runs go vet and the analyzer suite, then the contract run, the fix pass and the baseline, and prints the findings as text, JSON or SARIF, or with --report the choices behind them as questions, with what it found about generated and unmounted code.
 code:
   - cmd/gofastr/internal/verifycmd/
 docs:
   - framework/docs/content/contracts.md
+  - framework/docs/content/cli.md
 on_change:
   - A new flag goes in printVerifyUsage and framework/docs/content/contracts.md.
 invariants:
@@ -137,7 +138,42 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestReportUnmountedWarnings
       - test: cmd/gofastr/internal/verifycmd.TestReportUnmountedNoGoMod
+  - id: report-exits-as-verify-does
+    rule: --report runs the same vet stage, analyzers, baseline and filters as a run without it and exits with the same code, and with --json it adds one report field to the same document.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestReportExitsAsVerifyDoes
+      - test: cmd/gofastr/internal/verifycmd.TestReportWaitsForVet
+      - test: cmd/gofastr/internal/verifycmd.TestReportJSONAddsOneField
+  - id: a-recorded-reason-closes-the-question
+    rule: --report prints a finding waived by gofastr:allow as answered with its reason and never as an open question, and --rule, a capability and --changed narrow the answers as they narrow the questions.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestReportAsksAndShowsAnswers
+      - test: cmd/gofastr/internal/verifycmd.TestReportNarrowsQuestionsAndAnswers
+      - test: cmd/gofastr/internal/verifycmd.TestReportChangedNarrowsAnswers
+  - id: every-question-is-a-catalog-rule
+    rule: Every question --report asks names one rule of the contracts catalog, and no rule is asked about twice.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestEveryQuestionNamesACatalogRuleOnce
+  - id: a-report-says-what-it-left-out
+    rule: --report states how many places a question has beyond the ones it prints, and counts the findings with no question, the baselined ones and the ones outside --changed.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestReportSaysWhatItLeftOut
+      - test: cmd/gofastr/internal/verifycmd.TestReportChangedNarrowsAnswers
+  - id: report-does-not-write-a-baseline
+    rule: --report combined with --baseline-write exits 2 and writes no file.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestReportRefusesBaselineWrite
 decisions:
+  - id: report-is-a-mode-of-verify
+    date: 2026-12-22
+    status: accepted
+    decision: The questions about a project's choices are a way verify prints its own findings, with no detector of their own.
+    rejected:
+      - option: A separate gofastr doctor command.
+        why: It ran the same rules over the same files, so the two differed only in wording and exit code, and a reader had to learn which one to run.
+      - option: Detectors that only the report has.
+        why: The same mistake would have two definitions, and a reason written for one would not close the finding in the other.
+    upholds: [report-exits-as-verify-does, every-question-is-a-catalog-rule, a-recorded-reason-closes-the-question]
   - id: apps-vet-through-this-binary
     date: 2026-11-29
     status: accepted
