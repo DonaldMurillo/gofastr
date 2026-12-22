@@ -1,0 +1,918 @@
+package dev_test
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"html"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	uihtml "github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/dev"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
+)
+
+// swapPanelPad is the one declaration of the swap-panel sheet a build can
+// change. The registry caches a sheet per theme, so a build that changes it
+// changes the theme too.
+var swapPanelPad atomic.Value
+
+var swapPanel = registry.RegisterStyle("swap-panel", func(t style.Theme) string {
+	pad, _ := swapPanelPad.Load().(string)
+	return style.NewComponentSheet("swap-panel", t).Rule("&").Set("padding-left", pad).End().MustBuild()
+})
+
+// swapBuild is what one build of the fixture app renders.
+type swapBuild struct {
+	greeting  string
+	lead      string // the greeting's class
+	rows      []string
+	card      string // a component no other part of the page uses
+	modal     string // the quick panel's note
+	tip       string // the rows' form title
+	poll      string // a polled region's text
+	primary   string
+	pad       string
+	js        string        // /extra.js, served without a version
+	site      string        // /site.css, served without a version
+	data      string        // a JSON block a module would read
+	extra     bool          // a second modal and its button
+	inModal   func() string // more of the modal
+	elsewhere bool          // the second modal belongs to "/other" alone
+	qty       int           // a number the page's own script may change
+	renders   *atomic.Int64
+	css       func(http.ResponseWriter) bool // answers app.css when it reports true
+	routes    []string
+	status    int                  // answered by "/" when set
+	redirect  string               // where "/" sends the browser when set
+	title     string               // the page's title, "Home" when empty
+	raw       func() string        // markup at the end of the page, asked for on every render
+	head      string               // markup at the end of the head
+	header    http.Header          // set over the page's own
+	mount     func(*router.Router) // more routes
+	files     map[string]string    // bodies served by path, whatever the query
+	patience  string               // milliseconds a new stylesheet is waited for, ten seconds when empty
+	panel     string               // a floating panel's text, shown from the start
+	shut      bool                 // the floating panel starts closed
+	stuck     bool                 // the quick modal ignores a click outside
+	over      bool                 // "/other" opens over "/"
+	shell     string               // a layout around both pages, with this in its footer
+	late      bool                 // a part of the layout comes after the rest of a navigation
+	pwa       bool
+}
+
+// fixed is markup that every render repeats.
+func fixed(markup string) func() string { return func() string { return markup } }
+
+func (b swapBuild) handler(t *testing.T) http.Handler {
+	t.Helper()
+	widget.IsolateForTest(t)
+	swapPanelPad.Store(b.pad)
+	rt := router.New()
+	dev.RegisterLiveReload(rt)
+	rt.Get("/extra.js", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		_, _ = fmt.Fprint(w, b.js)
+	}))
+	rt.Get("/site.css", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/css")
+		_, _ = fmt.Fprint(w, b.site)
+	}))
+	b.mountWidgets(rt)
+	if b.mount != nil {
+		b.mount(rt)
+	}
+	opts := []uihost.Option{uihost.WithExtraScripts("/extra.js")}
+	if b.pwa {
+		opts = append(opts, uihost.WithPWA(uihost.PWAConfig{Name: "Swap"}))
+	}
+	uihost.New(b.app(), opts...).Mount(rt)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { b.serve(w, r, rt) })
+}
+
+func (b swapBuild) app() *app.App {
+	th := theme.Default()
+	if b.primary != "" {
+		th.Colors.Primary = style.Color{Name: "primary", Value: b.primary}
+	}
+	application := app.NewApp("Swap").WithTheme(th)
+	home := app.NewScreen("/", app.NewContextComponent(func(context.Context) render.HTML { return b.home() })).WithTitle(cmp.Or(b.title, "Home")).WithDescription("h")
+	application.RegisterScreen(home, nil)
+	other := app.NewScreen("/other", app.NewStaticComponent(b.other())).WithTitle("Other").WithDescription("o")
+	if b.over {
+		app.InterceptFrom("/", app.ScreenDrawer)(other)
+	}
+	if b.shell != "" {
+		aside, late := app.NewOutlet("aside"), app.NewOutlet("late", app.OutletOptions{Deferred: b.late, Loading: &app.Loading{Show: app.LoadingComponent(render.Raw(`<p>loading</p>`))}})
+		application.SetDefaultLayout(b.layout(aside, late))
+		for path, screen := range map[string]*app.Screen{"home": home, "other": other} {
+			screen.Fill(late, app.NewContextComponent(func(ctx context.Context) render.HTML {
+				if app.RequestFromContext(ctx).Header.Get("X-Gofastr-Part") != "" {
+					time.Sleep(600 * time.Millisecond)
+				}
+				return render.Raw(`<p id="late">` + b.shell + ` late ` + path + `</p>`)
+			}))
+		}
+		home.Fill(aside, app.NewStaticComponent(render.Raw(`<p id="aside">about home</p>`)))
+		other.Fill(aside, app.NewStaticComponent(render.Raw(`<p id="aside">about other</p>`)))
+	}
+	application.RegisterScreen(other, nil)
+	for _, path := range b.routes {
+		application.RegisterScreen(app.NewScreen(path, app.NewStaticComponent(b.other())).WithTitle("More").WithDescription("m"), nil)
+	}
+	return application
+}
+
+// layout has a menu that opens the group of the page it is drawn for.
+func (b swapBuild) layout(aside, late *app.Outlet) *app.Layout {
+	return app.NewLayout("shell", app.LayoutSpec{Outlets: []*app.Outlet{aside, late}}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
+		menu := `<nav id="menu">`
+		for _, path := range []string{"/", "/other"} {
+			open := ""
+			if store.Route.Path.Value(ctx) == path {
+				open = " open"
+			}
+			menu += `<details` + open + `><summary>` + path + `</summary></details>`
+		}
+		return render.Join(render.Raw(menu+`</nav>`), l.Primary(), l.Place(aside), l.Place(late), render.Raw(`<footer id="foot">`+b.shell+`</footer>`))
+	})
+}
+
+func (b swapBuild) mountWidgets(rt *router.Router) {
+	quick := preset.Modal("quick").Hidden().LabelledBy("quick-title").Pages("/").Slot("body", app.NewContextComponent(func(context.Context) render.HTML { return b.quick() })).Build()
+	quick.CloseOnClickOutside = !b.stuck
+	widget.Mount(rt, &quick)
+	if b.panel != "" {
+		side := preset.FloatingPanel("side").Pages("/", "/other").Slot("body", app.NewStaticComponent(render.Raw(`<p id="side-note">`+b.panel+`</p>`))).Build()
+		side.Hidden = b.shut
+		widget.Mount(rt, &side)
+	}
+	if b.extra {
+		on := "/"
+		if b.elsewhere {
+			on = "/other"
+		}
+		second := preset.Modal("second").Hidden().LabelledBy("second-title").Pages(on).Slot("body", app.NewStaticComponent(render.Raw(`<h2 id="second-title">Second</h2>`))).Build()
+		widget.Mount(rt, &second)
+	}
+}
+
+func (b swapBuild) serve(w http.ResponseWriter, r *http.Request, rt http.Handler) {
+	if b.css != nil && strings.HasSuffix(r.URL.Path, "/app.css") && b.css(w) {
+		return
+	}
+	body, isFile := b.files[r.URL.Path]
+	switch {
+	case r.URL.Path == "/":
+		b.serveHome(w, r, rt)
+	case isFile:
+		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(body))))
+		http.ServeContent(w, r, r.URL.Path, time.Time{}, strings.NewReader(body))
+	case b.patience != "" && r.URL.Path == dev.LiveReloadScriptURL:
+		b.serveImpatient(w, r, rt)
+	default:
+		rt.ServeHTTP(w, r)
+	}
+}
+
+func (b swapBuild) serveHome(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	if b.redirect != "" {
+		http.Redirect(w, r, b.redirect, http.StatusFound)
+		return
+	}
+	if b.status != 0 {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(b.status)
+		_, _ = fmt.Fprint(w, `<!doctype html><h1 id="failed">refused</h1>`)
+		return
+	}
+	rec := httptest.NewRecorder()
+	next.ServeHTTP(rec, r)
+	rec.Header().Del("Content-Length")
+	maps.Copy(w.Header(), rec.Header())
+	maps.Copy(w.Header(), b.header)
+	w.WriteHeader(rec.Code)
+	_, _ = fmt.Fprint(w, strings.Replace(rec.Body.String(), "</head>", b.head+"</head>", 1))
+}
+
+func (b swapBuild) serveImpatient(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	rec := httptest.NewRecorder()
+	next.ServeHTTP(rec, r)
+	js := rec.Body.String()
+	if strings.Count(js, "10000") != 1 {
+		panic("livereload.js no longer waits 10000 ms for a stylesheet")
+	}
+	w.Header().Set("Content-Type", "text/javascript")
+	_, _ = fmt.Fprint(w, strings.Replace(js, "10000", b.patience, 1))
+}
+
+func (b swapBuild) home() render.HTML {
+	rows := make([]render.HTML, len(b.rows))
+	for i, row := range b.rows {
+		rows[i] = render.Raw(fmt.Sprintf(`<li class="row"><span>%s</span><form action="/save" title="%s"><input name="%s" aria-label="%s"></form></li>`, row, b.tip, row, row))
+	}
+	parts := []render.HTML{
+		render.Raw(`<h1>Home</h1><p id="greeting" class="` + b.lead + `">` + html.EscapeString(b.greeting) + `</p>`),
+		render.Raw(`<p><label for="note">Note</label> <input id="note" name="note"></p>`),
+		render.Raw(`<p id="clock" role="timer">now</p>`),
+		render.Raw(fmt.Sprintf(`<p id="qty">Quantity: %d</p>`, b.qty)),
+		ui.CodeBlock(ui.CodeBlockConfig{Code: "go run .", Language: "shell"}),
+		ui.AvatarGroup(ui.AvatarGroupConfig{ShowNames: true, Avatars: []ui.AvatarConfig{{Name: "Ann Lee"}, {Name: "Bo Diaz"}}}),
+		render.Raw(`<script type="application/json" id="opts">{"size":"` + b.data + `"}</script>`),
+		render.Raw(`<ul id="rows">` + string(render.Join(rows...)) + `</ul>`),
+		interactive.OpenOnClick(ui.Button(ui.ButtonConfig{Label: "Open", ID: "open"}), "quick"),
+		uihtml.Link(uihtml.LinkConfig{ID: "to-other", Href: "/other", Text: "Other"}),
+	}
+	if b.extra {
+		parts = append(parts, interactive.OpenOnClick(ui.Button(ui.ButtonConfig{Label: "More", ID: "open-second"}), "second"))
+	}
+	if b.site != "" {
+		parts = append(parts, render.Raw(`<link rel="stylesheet" href="/site.css">`))
+	}
+	if b.renders != nil {
+		parts = append(parts, render.Raw(fmt.Sprintf(`<p id="renders">Render %d</p>`, b.renders.Add(1))))
+	}
+	if b.card != "" {
+		parts = append(parts, ui.Card(ui.CardConfig{Heading: b.card}, render.Raw(`<p id="card-body">New</p>`)))
+	}
+	if b.poll != "" {
+		parts = append(parts, render.Raw(`<div id="feed" data-cui-poll="60s" data-cui-poll-src="/feed"><span>`+b.poll+`</span></div>`))
+	}
+	if b.raw != nil {
+		parts = append(parts, render.Raw(b.raw()))
+	}
+	return render.Join(parts...)
+}
+
+func (b swapBuild) other() render.HTML {
+	return render.Join(
+		render.Raw(`<h1>Other</h1><p id="greeting">`+html.EscapeString(b.greeting)+`</p><p><label for="note">Note</label> <input id="note"></p>`),
+		swapPanel.WrapHTML(render.Raw(`<div id="panel">panel</div>`)),
+	)
+}
+
+func (b swapBuild) quick() render.HTML {
+	more := ""
+	if b.inModal != nil {
+		more = b.inModal()
+	}
+	return render.Join(
+		render.Raw(more),
+		render.Raw(`<h2 id="quick-title">Quick</h2><p id="quick-note">`+html.EscapeString(b.modal)+`</p><p><label for="quick-in">Name</label> <input id="quick-in"></p>`),
+		swapPanel.WrapHTML(render.Raw(`<div id="quick-panel">panel</div>`)),
+	)
+}
+
+// swapSite serves one build at a time at one address, the way gofastr dev
+// does: a new one drops every connection of the last.
+type swapSite struct {
+	t   *testing.T
+	srv *httptest.Server
+	cur atomic.Pointer[http.Handler]
+	ctx context.Context
+}
+
+// devEnv turns the dev build on. A test calls it before subtests that run in
+// parallel, which cannot set the environment themselves.
+func devEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("GOFASTR_DEV", "1")
+	t.Setenv("GOFASTR_ENV", "")
+	t.Setenv("GOFASTR_DEV_LIVERELOAD", "")
+}
+
+func newSwapSite(t *testing.T, b swapBuild) *swapSite {
+	t.Helper()
+	path := chromedptest.BrowserPath(t)
+	if os.Getenv("GOFASTR_DEV") != "1" {
+		devEnv(t)
+	}
+	s := &swapSite{t: t}
+	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		(*s.cur.Load()).ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() { s.srv.CloseClientConnections(); s.srv.Close() })
+	s.serve(b.handler(t))
+	s.ctx = chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))
+	s.do("open the page", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitReady(chromedp.CSS("#greeting")))
+	s.mark()
+	return s
+}
+
+func (s *swapSite) serve(h http.Handler) {
+	s.cur.Store(&h)
+	s.srv.CloseClientConnections()
+}
+
+func (s *swapSite) do(what string, actions ...chromedp.Action[chromedp.Void]) {
+	s.t.Helper()
+	chromedptest.MustDof(s.t, s.ctx, what, actions...)
+}
+
+// wait polls expr, across a reload too.
+func (s *swapSite) wait(expr string) {
+	s.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var ok bool
+		err := chromedp.Do(s.ctx, chromedptest.EvalInto(`!!(`+expr+`)`, &ok))
+		if ok && err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			var state string
+			_ = chromedp.Do(s.ctx, chromedptest.EvalInto(`JSON.stringify({reason: window.__gofastrLiveReload?.reason, kept: window.__kept, body: document.body.innerText.slice(0, 600)})`, &state))
+			s.t.Fatalf("waiting for %s: %v\npage: %s", expr, err, state)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (s *swapSite) eval(expr string) string {
+	s.t.Helper()
+	var got string
+	s.do(expr, chromedptest.EvalInto(`String(`+expr+`)`, &got))
+	return got
+}
+
+func (s *swapSite) want(expr, want string) {
+	s.t.Helper()
+	if got := s.eval(expr); got != want {
+		s.t.Errorf("%s = %q, want %q", expr, got, want)
+	}
+}
+
+// mark notes the document, so a later look tells a swap from a reload.
+func (s *swapSite) mark() {
+	s.t.Helper()
+	s.wait(`window.__gofastrLiveReload?.ready`)
+	s.do("mark the document", chromedp.Evaluate[chromedp.Void](`window.__kept = true`))
+}
+
+// swapTo deploys b and waits for the page to show it without a reload.
+func (s *swapSite) swapTo(b swapBuild) {
+	s.t.Helper()
+	was := s.eval(`window.__gofastrLiveReload.build`)
+	s.serve(b.handler(s.t))
+	s.wait(`window.__gofastrLiveReload?.ready && window.__gofastrLiveReload.build !== '` + was + `'`)
+	if s.eval(`window.__kept`) != "true" {
+		s.t.Fatalf("the page was reloaded: %s", s.eval(`window.__gofastrLiveReload.reason`))
+	}
+}
+
+// reloadTo deploys b and waits for a full reload for the reason given.
+func (s *swapSite) reloadTo(b swapBuild, reason string) {
+	s.t.Helper()
+	s.serve(b.handler(s.t))
+	s.wait(`document.readyState === 'complete' && !window.__kept`)
+	if got := s.eval(`window.__gofastrLiveReload.reason`); !strings.Contains(got, reason) {
+		s.t.Errorf("reloaded because %q, want %q", got, reason)
+	}
+}
+
+func firstBuild() swapBuild {
+	return swapBuild{greeting: "hello", lead: "lead", rows: []string{"ann", "bob", "cid"}, modal: "first note", tip: "one", pad: "11px", js: "window.__extra = 1;"}
+}
+
+const (
+	paint      = `getComputedStyle(document.querySelector('#open')).backgroundColor`
+	rootSheets = `[...document.styleSheets].filter((s) => [...s.cssRules].some((r) => r.selectorText === ':root')).length`
+)
+
+func TestHotSwapKeepsThePage(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	s.do("type", chromedp.SendKeys(chromedp.CSS("#note"), "half a thought"), chromedp.SendKeys(chromedp.CSS(`input[name="cid"]`), "row text"))
+	s.do("hold on to nodes", chromedp.Evaluate[chromedp.Void](`window.__nodes = [...document.querySelectorAll('main *')]`))
+
+	t.Run("nothing changed", func(t *testing.T) {
+		s.swapTo(b)
+		s.want(`window.__nodes.every((n) => n.isConnected) && document.querySelectorAll('main *').length === window.__nodes.length`, "true")
+	})
+	t.Run("text", func(t *testing.T) {
+		b.greeting = "hello again"
+		s.swapTo(b)
+		s.want(`document.querySelector('#greeting').textContent`, "hello again")
+	})
+	t.Run("a theme token", func(t *testing.T) {
+		b.primary = "#b00020"
+		s.swapTo(b)
+		s.wait(paint + ` === 'rgb(176, 0, 32)'`)
+		s.want(rootSheets, "1")
+	})
+	t.Run("a component new to the page", func(t *testing.T) {
+		b.card = "Card"
+		s.swapTo(b)
+		s.want(`document.querySelector('#card-body').textContent`, "New")
+		s.want(`getComputedStyle(document.querySelector('#card-body').closest('[data-cui-comp="ui-card"]')).borderTopStyle`, "solid")
+	})
+	t.Run("list rows and an attribute", func(t *testing.T) {
+		b.rows = []string{"abe", "ann", "cid", "dee"}
+		b.tip = "two"
+		s.swapTo(b)
+		s.want(`[...document.querySelectorAll('#rows span')].map((e) => e.textContent).join()`, "abe,ann,cid,dee")
+		s.want(`[...document.querySelectorAll('#rows form')].every((f) => f.title === 'two')`, "true")
+	})
+	t.Run("a dialog new to the page", func(t *testing.T) {
+		b.extra = true
+		s.swapTo(b)
+		s.do("open it", chromedp.Evaluate[chromedp.Void](`document.querySelector('#open-second').click()`), chromedp.WaitVisible(chromedp.CSS("#second-title")))
+		s.do("close it", chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('second')`))
+		s.wait(`!document.querySelector('#second-title')`)
+		s.do("back to the row", chromedp.Focus(chromedp.CSS(`input[name="cid"]`)))
+	})
+	s.want(`document.querySelector('#note').value`, "half a thought")
+	s.want(`document.querySelector('input[name="cid"]').value`, "row text")
+	s.want(`document.activeElement.name`, "cid")
+}
+
+func TestHotSwapReachesAnOpenModal(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	s.do("open the modal", chromedp.Click(chromedp.CSS("#open")), chromedp.WaitVisible(chromedp.CSS("#quick-in")))
+	s.wait(`document.activeElement.id === 'quick-in'`)
+	s.do("type", chromedp.SendKeys(chromedp.CSS("#quick-in"), "Ada"))
+	kept := func() {
+		t.Helper()
+		s.want(`document.querySelector('#quick-in').closest('dialog').matches(':modal')`, "true")
+		s.want(`document.querySelector('#quick-in').value + '/' + document.activeElement.id`, "Ada/quick-in")
+	}
+
+	b.modal, b.greeting = "second note", "changed behind it"
+	b.pad, b.primary = "44px", "#b00044"
+	s.swapTo(b)
+	s.want(`getComputedStyle(document.querySelector('#quick-panel').closest('[data-cui-comp]')).paddingLeft`, "44px")
+	s.want(`document.querySelector('#quick-note').textContent`, "second note")
+	s.want(`document.querySelector('#greeting').textContent`, "changed behind it")
+	kept()
+
+	s.serve(heldBuild("build-failed", "boom.go:3:1: <undefined>: x"))
+	s.wait(`document.querySelector('fui-dev-failure')?.shadowRoot.querySelector('pre')?.textContent.includes('boom.go:3:1: <undefined>')`)
+	kept()
+	s.want(`(() => {
+		const el = document.querySelector('fui-dev-failure'), r = el.getBoundingClientRect();
+		return document.elementFromPoint(r.left + r.width / 2, r.top + 8) === el;
+	})()`, "true")
+	s.do("close the modal", chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('quick')`))
+	s.wait(`!document.querySelector('#quick-in') && document.querySelector('fui-dev-failure')?.matches(':popover-open')`)
+
+	// The next build is under way when the page asks for what failed.
+	s.serve(heldBuild("building", "compiling"))
+	s.do("wait out the reconnect", chromedp.Sleep(700*time.Millisecond))
+	s.want(`document.querySelector('fui-dev-failure').shadowRoot.querySelector('pre').textContent.includes('boom.go')`, "true")
+
+	b.modal = "third note"
+	s.swapTo(b)
+	s.want(`document.querySelector('fui-dev-failure')`, "null")
+	s.do("open it again", chromedp.Click(chromedp.CSS("#open")), chromedp.WaitVisible(chromedp.CSS("#quick-in")))
+	s.want(`document.querySelector('#quick-note').textContent`, "third note")
+}
+
+// heldBuild answers as gofastr dev does while no app serves the address.
+func heldBuild(phase, output string) http.Handler {
+	id := fmt.Sprintf("gofastr-dev-hold-%d", time.Now().UnixNano())
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == dev.LiveReloadStreamURL {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "event: ready\ndata: %s\n\n", id)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		w.Header().Set("X-Gofastr-Dev", phase)
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = fmt.Fprintf(w, `<!doctype html><title>x</title><main><h1>Build failed</h1><p>fix it</p><pre>%s</pre></main>`, html.EscapeString(output))
+	})
+}
+
+func TestHotSwapAfterAClientNavigation(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	s.do("follow the link", chromedp.Click(chromedp.CSS("#to-other")), chromedp.WaitVisible(chromedp.CSS("#panel")))
+	s.want(`window.__kept`, "true")
+	s.mark()
+	s.do("type", chromedp.SendKeys(chromedp.CSS("#note"), "kept"))
+	s.want(`getComputedStyle(document.querySelector('#panel').closest('[data-cui-comp]')).paddingLeft`, "11px")
+
+	b.greeting, b.primary = "swapped", "#b00020"
+	s.swapTo(b)
+	s.want(`document.querySelector('#greeting').textContent + '/' + document.querySelector('#note').value`, "swapped/kept")
+
+	// The screen the page kept from the old build is not shown again.
+	s.do("go back", chromedp.Evaluate[chromedp.Void](`history.back()`), chromedp.WaitVisible(chromedp.CSS("#open")))
+	s.want(`document.querySelector('#greeting').textContent`, "swapped")
+	s.wait(paint + ` === 'rgb(176, 0, 32)'`)
+	s.do("go forward", chromedp.Evaluate[chromedp.Void](`history.forward()`), chromedp.WaitVisible(chromedp.CSS("#panel")))
+	s.mark()
+
+	// A component's own sheet that a navigation adopted cannot be replaced.
+	b.pad, b.primary = "33px", "#b00021"
+	s.reloadTo(b, "CSS that arrived with a page change was edited")
+	s.want(`getComputedStyle(document.querySelector('#panel').closest('[data-cui-comp]')).paddingLeft`, "33px")
+}
+
+// A navigation keeps the layout and fills its outlets, and the modules have
+// written in the new page before the client looks at it.
+func TestHotSwapAfterANavigationInALayout(t *testing.T) {
+	const fills = `document.querySelector('#aside').textContent + '/' + document.querySelector('#late')?.textContent`
+	const menu = `[...document.querySelectorAll('#menu details')].map((d) => d.open).join()`
+	more := func(v string) func() string {
+		return fixed(`<details id="more" data-hui-disclosure><summary>More</summary><b>` + v + `</b></details>`)
+	}
+	for name, late := range map[string]bool{"all at once": false, "a part that comes later": true} {
+		t.Run(name, func(t *testing.T) {
+			b := firstBuild()
+			b.shell, b.late, b.raw = "first", late, more("x")
+			s := newSwapSite(t, b)
+			s.do("go", chromedp.Click(chromedp.CSS("#to-other")), chromedp.WaitVisible(chromedp.CSS("#panel")))
+			s.wait(fills + ` === 'about other/first late other'`)
+			s.do("let the tab look again", chromedp.Sleep(300*time.Millisecond))
+			s.mark()
+			b.shell = "second"
+			s.swapTo(b)
+			s.want(`document.querySelector('#foot').textContent + '/' + `+fills, "second/about other/second late other")
+			s.want(menu, "true,false")
+
+			s.do("go home", chromedp.Evaluate[chromedp.Void](`history.back()`), chromedp.WaitVisible(chromedp.CSS("#open")))
+			s.wait(`document.querySelector('#more > summary').getAttribute('aria-expanded') === 'false' && ` + fills + ` === 'about home/second late home'`)
+			s.do("let the tab look again", chromedp.Sleep(300*time.Millisecond))
+			s.mark()
+			b.raw = more("y")
+			s.swapTo(b)
+			s.want(`document.querySelector('#more b').textContent`, "y")
+		})
+	}
+}
+
+func TestHotSwapReplacesAComponentsSheet(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	s.do("open the other page", chromedp.Navigate(s.srv.URL+"/other"), chromedp.WaitVisible(chromedp.CSS("#panel")))
+	s.mark()
+	const pad = `getComputedStyle(document.querySelector('#panel').closest('[data-cui-comp]')).paddingLeft`
+	s.want(pad, "11px")
+	b.pad, b.primary = "33px", "#b00022"
+	s.swapTo(b)
+	s.want(pad, "33px")
+}
+
+func TestHotSwapReloadsWhatItCannotProve(t *testing.T) {
+	setText := func(id, text string) string {
+		return fmt.Sprintf(`document.getElementById(%q).textContent = %q`, id, text)
+	}
+	for _, tc := range []struct {
+		name, script, reason, check string
+		edit                        func(*swapBuild)
+	}{
+		{"an unversioned script", "", "/extra.js changed", `window.__extra === 2`, func(b *swapBuild) { b.js = "window.__extra = 2;" }},
+		{"a new route", "", "the routes, actions or runtime modules changed", `true`, func(b *swapBuild) { b.routes = []string{"/more"} }},
+		{"a JSON block", "", "the data in script #opts changed", `document.querySelector('#opts').textContent.includes('large')`, func(b *swapBuild) { b.data = "large" }},
+		{"text the page changed", setText("greeting", "mine"), "the page has changed the text the edit touches", `document.querySelector('#greeting').textContent === 'edited'`, func(b *swapBuild) { b.greeting = "edited" }},
+		{"a number the page changed", setText("qty", "Quantity: 12"), "the page has changed the text the edit touches", `document.querySelector('#qty').textContent === 'Quantity: 2'`, func(b *swapBuild) { b.qty = 2 }},
+		{"a number the page changed in a removed row", `document.querySelectorAll('#rows span')[1].textContent = 'row 7'`, "the page has changed what the edit removes", `document.querySelectorAll('#rows span').length === 1`, func(b *swapBuild) { b.rows = b.rows[:1] }},
+		{"a stylesheet that does not load", "", "a stylesheet of the new build did not load", paint + ` === 'rgb(176, 0, 32)'`, func(b *swapBuild) {
+			b.primary = "#b00020"
+			var asked atomic.Bool
+			b.css = func(w http.ResponseWriter) bool {
+				if asked.Swap(true) {
+					return false
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				return true
+			}
+		}},
+		{"rows the page changed", `document.querySelectorAll('#rows span')[1].textContent = 'zoe'`, "the page has changed what the edit removes", `document.querySelectorAll('#rows span').length === 1`, func(b *swapBuild) { b.rows = b.rows[:1] }},
+		{"an error page", "", "", `document.querySelector('#failed') && sessionStorage.getItem('gofastr.dev.reload').includes('answers it with an error')`, func(b *swapBuild) { b.status = http.StatusInternalServerError }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := firstBuild()
+			b.qty = 1
+			if strings.Contains(tc.name, "row") && strings.Contains(tc.name, "number") {
+				b.rows = []string{"row 1", "row 2"}
+			}
+			s := newSwapSite(t, b)
+			if tc.script != "" {
+				s.do("change the page", chromedp.Evaluate[chromedp.Void](tc.script))
+			}
+			tc.edit(&b)
+			if tc.name == "an error page" {
+				s.serve(b.handler(t))
+				s.wait(tc.check)
+				return
+			}
+			s.reloadTo(b, tc.reason)
+			s.want(tc.check, "true")
+		})
+	}
+}
+
+func TestHotSwapLeavesWhatThePageChangedElsewhere(t *testing.T) {
+	b := firstBuild()
+	b.poll = "10 orders"
+	s := newSwapSite(t, b)
+	s.do("change the page", chromedp.Evaluate[chromedp.Void](`
+		document.getElementById('clock').textContent = 'ticked';
+		document.getElementById('greeting').classList.add('is-open');
+		document.querySelector('#feed span').textContent = 'twelve orders'`))
+	b.greeting, b.lead, b.poll = "edited", "lede", "13 orders today"
+	s.swapTo(b)
+	s.want(`document.querySelector('#clock').textContent`, "ticked")
+	s.want(`document.querySelector('#greeting').className`, "is-open lede")
+	s.want(`document.querySelector('#feed').textContent`, "13 orders today")
+}
+
+// A page rendered on every request may hold a clock or a count. Its number is
+// not an edit the page made.
+func TestHotSwapTakesANumberEveryRenderChanges(t *testing.T) {
+	b := firstBuild()
+	b.renders = new(atomic.Int64)
+	s := newSwapSite(t, b)
+	for _, greeting := range []string{"one", "two"} {
+		b.greeting = greeting
+		s.swapTo(b)
+		s.want(`document.querySelector('#greeting').textContent`, greeting)
+	}
+	s.want(`document.querySelector('#renders').textContent`, fmt.Sprintf("Render %d", b.renders.Load()))
+
+	s.do("leave the page", chromedp.Click(chromedp.CSS("#to-other")))
+	s.wait(`document.querySelector('#panel') && window.__gofastrLiveReload.ready`)
+	s.do("come back", chromedp.Evaluate[chromedp.Void](`history.back()`))
+	s.wait(`document.querySelector('#renders') && window.__gofastrLiveReload.ready`)
+	b.greeting = "three"
+	s.swapTo(b)
+	s.want(`document.querySelector('#greeting').textContent`, "three")
+}
+
+// A region that shows something else in every render does not end the swaps.
+func TestHotSwapBesideARegionEveryRenderChanges(t *testing.T) {
+	var renders atomic.Int64
+	feed := func(n int64) string {
+		return fmt.Sprintf(`<div id="feed" data-cui-poll="60s" data-cui-poll-src="/feed">%s</div>`, strings.Repeat("<i>x</i>", 1+int(n%2)))
+	}
+	b := firstBuild()
+	b.raw = func() string { return feed(renders.Add(1)) }
+	s := newSwapSite(t, b)
+	for _, n := range []int64{2, 3} {
+		b.greeting, b.raw = fmt.Sprint("edit ", n), fixed(feed(n))
+		s.swapTo(b)
+		s.want(`document.querySelector('#greeting').textContent`, b.greeting)
+	}
+}
+
+// A record may change on the server right after a navigation too.
+func TestHotSwapSeesDataThatChangedAfterANavigation(t *testing.T) {
+	var page atomic.Pointer[func() string]
+	show := func(f func() string) { page.Store(&f) }
+	who := func(n, more string) string {
+		return `<p id="who" data-user-id="` + n + `">x</p>` + strings.ReplaceAll(more, "%", n)
+	}
+	b := firstBuild()
+	show(fixed(who("ann", "")))
+	b.raw = func() string { return (*page.Load())() }
+	s := newSwapSite(t, b)
+	s.do("open the other page", chromedp.Navigate(s.srv.URL+"/other"), chromedp.WaitVisible(chromedp.CSS("#panel")))
+	s.mark()
+	show(afterTheLoad(who("ann", ""), who("yan", "")))
+	s.do("go home", chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/')`), chromedp.WaitVisible(chromedp.CSS("#open")))
+	s.do("let the tab look", chromedp.Sleep(300*time.Millisecond))
+	s.mark()
+	show(fixed(who("yan", `<a id="act" href="/delete/%">Delete</a>`)))
+	s.reloadTo(b, "two renders of the last build differ in p#who")
+	s.wait(`document.querySelector('#act')`)
+	s.want(`document.querySelector('#who').dataset.userId`, "yan")
+}
+
+// A second save can stop the new build while the page loads its CSS. The page
+// keeps the sheets it had until a build answers.
+func TestHotSwapSurvivesABuildThatGoesAway(t *testing.T) {
+	b := firstBuild()
+	b.site = "#greeting { padding-left: 3px }"
+	s := newSwapSite(t, b)
+	was := s.eval(paint)
+	gone := make(chan struct{})
+	b.primary, b.greeting, b.site = "#b00020", "never shown", "#greeting { padding-left: 5px }"
+	b.css = func(http.ResponseWriter) bool {
+		h := heldBuild("building", "")
+		s.cur.Store(&h)
+		close(gone)
+		panic(http.ErrAbortHandler)
+	}
+	s.serve(b.handler(t))
+	select {
+	case <-gone:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the page never asked for the new app.css")
+	}
+	s.do("let the failed load settle", chromedp.Sleep(500*time.Millisecond))
+	s.want(paint, was)
+	s.want(`document.querySelector('#greeting').textContent + '/' + document.querySelectorAll('#cui-app-css').length`, "hello/1")
+
+	b.css, b.primary, b.greeting = nil, "#b00021", "shown"
+	s.swapTo(b)
+	s.wait(paint + ` === 'rgb(176, 0, 33)'`)
+	s.want(`document.querySelector('#greeting').textContent`, "shown")
+	s.want(`getComputedStyle(document.querySelector('#greeting')).paddingLeft`, "5px")
+	s.want(rootSheets, "1")
+}
+
+// cutOff answers as next does until the nth request for path. It sends half of
+// that answer, and from then on hold answers.
+func (s *swapSite) cutOff(next, hold http.Handler, path string, nth int64) http.Handler {
+	var asked atomic.Int64
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path || asked.Add(1) != nth {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		body := rec.Body.Bytes()
+		maps.Copy(w.Header(), rec.Header())
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(body[:len(body)/2])
+		w.(http.Flusher).Flush()
+		s.cur.Store(&hold)
+		panic(http.ErrAbortHandler)
+	})
+}
+
+// An app that crashes can stop in the middle of an answer. The page waits for
+// the next build then, and keeps what was typed.
+func TestHotSwapWaitsAfterAnAnswerThatWasCutOff(t *testing.T) {
+	for name, tc := range map[string]struct {
+		path string
+		nth  int64
+		edit func(*swapBuild)
+	}{
+		"the page":    {"/", 1, func(*swapBuild) {}},
+		"the widgets": {"/__gofastr/widgets", 1, func(*swapBuild) {}},
+		// The browser keeps a manifest that did not change.
+		"the manifest": {"/__gofastr/manifest.js", 1, func(b *swapBuild) { b.routes = []string{"/more"} }},
+		// One that changed is read again, in case every answer differs.
+		"a script that changed": {"/extra.js", 2, func(b *swapBuild) { b.js = "window.__extra = 2;" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := firstBuild()
+			b.raw = fixed(`<input id="memo" name="memo">`)
+			s := newSwapSite(t, b)
+			s.do("type", chromedp.SetValue(chromedp.CSS("#memo"), "typed"))
+
+			asked, held := make(chan struct{}), heldBuild("building", "")
+			var once sync.Once
+			hold := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != dev.LiveReloadStreamURL {
+					once.Do(func() { close(asked) })
+				}
+				held.ServeHTTP(w, r)
+			})
+			next := b
+			next.greeting = "never shown"
+			tc.edit(&next)
+			s.serve(s.cutOff(next.handler(t), hold, tc.path, tc.nth))
+			select {
+			case <-asked:
+			case <-time.After(15 * time.Second):
+				t.Fatalf("%s was not cut off, or the page did not look for the app after it", tc.path)
+			}
+
+			b.greeting = "shown"
+			s.swapTo(b)
+			s.want(`document.querySelector('#greeting').textContent + '/' + document.querySelector('#memo').value`, "shown/typed")
+		})
+	}
+}
+
+// The app's own script changes a number before the page is read a second time.
+func TestHotSwapKeepsANumberTheAppsScriptSet(t *testing.T) {
+	b := firstBuild()
+	b.qty = 1
+	b.js = `document.querySelector('#qty').textContent = 'Quantity: 12';`
+	s := newSwapSite(t, b)
+	s.wait(`document.querySelector('#qty').textContent === 'Quantity: 12'`)
+	b.qty = 2
+	s.reloadTo(b, "the page has changed the text the edit touches")
+}
+
+func TestHotSwapOptOutReloads(t *testing.T) {
+	t.Setenv("GOFASTR_DEV_SWAP", "0")
+	b := firstBuild()
+	path := chromedptest.BrowserPath(t)
+	t.Setenv("GOFASTR_DEV", "1")
+	var cur atomic.Pointer[http.Handler]
+	first := b.handler(t)
+	cur.Store(&first)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*cur.Load()).ServeHTTP(w, r) }))
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	s := &swapSite{t: t, srv: srv, ctx: chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))}
+	s.do("open", chromedp.Navigate(srv.URL+"/"), chromedp.WaitReady(chromedp.CSS("#greeting")),
+		chromedp.Poll[chromedp.Void](`window.__gofastrLiveReload?.build`), chromedp.Evaluate[chromedp.Void](`window.__kept = true`))
+	b.greeting = "edited"
+	next := b.handler(t)
+	cur.Store(&next)
+	srv.CloseClientConnections()
+	s.wait(`!window.__kept && document.querySelector('#greeting')?.textContent === 'edited' && window.__gofastrLiveReload`)
+	s.want(`window.__gofastrLiveReload.reason`, "the app restarted")
+}
+
+// Two servers behind one address: the stream names a build the pages never
+// come from. One reload is a guess worth making, a second is a loop.
+func TestReloadsOncePerBuild(t *testing.T) {
+	path := chromedptest.BrowserPath(t)
+	t.Setenv("GOFASTR_DEV_SWAP", "0")
+	b := firstBuild()
+	pages, stream := b.handler(t), b.handler(t)
+	var loads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == dev.LiveReloadStreamURL {
+			stream.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == "/" {
+			loads.Add(1)
+		}
+		pages.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.Sleep(1500*time.Millisecond))
+	if n := loads.Load(); n != 2 {
+		t.Errorf("the page loaded %d times, want 2: the visit and one reload", n)
+	}
+}
+
+// The browser alone waits about three seconds before it asks a dropped
+// stream again. A stream refused from the start is asked once.
+func TestFollowReconnectsAtOnce(t *testing.T) {
+	path := chromedptest.BrowserPath(t)
+	var mu sync.Mutex
+	opens := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			_, _ = fmt.Fprint(w, `<!doctype html><script src="/follow.js"></script>`)
+		case "/follow.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = fmt.Fprint(w, devmode.FollowJS+`
+				window.seen = 0; window.downs = 0;
+				follow('/up', (es) => es.addEventListener('ready', () => window.seen++), { down: () => window.downs++ });
+				follow('/refused', () => {});`)
+		default:
+			mu.Lock()
+			opens[r.URL.Path]++
+			mu.Unlock()
+			if r.URL.Path != "/up" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "event: ready\ndata: 1\n\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}
+	}))
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.Poll[chromedp.Void](`window.seen === 1`))
+	for n := 2; n <= 3; n++ {
+		start := time.Now()
+		srv.CloseClientConnections()
+		chromedptest.MustDo(t, ctx, chromedp.Poll[chromedp.Void](fmt.Sprintf(`window.seen === %d && window.downs === %d`, n, n-1)))
+		if d := time.Since(start); d > 1500*time.Millisecond {
+			t.Errorf("reconnect %d took %v", n-1, d)
+		}
+	}
+	// Longer than the wait after a refusal.
+	chromedptest.MustDo(t, ctx, chromedp.Sleep(2200*time.Millisecond))
+	mu.Lock()
+	defer mu.Unlock()
+	if opens["/refused"] != 1 {
+		t.Errorf("a refused stream was asked %d times, want 1", opens["/refused"])
+	}
+}

@@ -51,6 +51,11 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestUIHostAutoInjectsLiveReloadScriptWhenDev
       - test: framework/uihost.TestUIHostOmitsLiveReloadScriptByDefault
+  - id: livereload-runs-before-app-scripts
+    rule: New puts the livereload script ahead of every WithExtraScripts script, so it reads the page's text before an app script can change it.
+    enforced_by:
+      - test: framework/uihost.TestLiveReloadScriptRunsBeforeTheAppsOwn
+      - test: framework/dev.TestHotSwapKeepsANumberTheAppsScriptSet
   - id: partial-dark-palette-warns
     rule: New logs one warning naming every color token the active theme's dark palette lacks.
     enforced_by:

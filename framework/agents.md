@@ -126,10 +126,16 @@ hot-reloads. `gofastr dev` rebuilds the binary on save;
 full HTML documents get the reload client. uihost screens inject it
 themselves, and dev middleware splices it into any other response that
 declares `Content-Type: text/html` and contains `</body>` (static file
-serving, widget pages, hand-rolled handlers that set the type). So every
-open tab refreshes when the new binary boots. No host code needed.
+serving, widget pages, hand-rolled handlers that set the type). When the
+new binary boots, an open tab that runs the GoFastr runtime swaps in the
+HTML and CSS that changed and keeps typed text, focus and open dialogs. A
+changed script or route, a change it cannot apply safely, or a page without
+the runtime is a full reload; the browser console says why. The tab requests
+each page again to compare with, so in dev a screen's `Load` runs two or
+three times per visit. No host code needed.
 
-**Disable:** `GOFASTR_DEV_LIVERELOAD=0` (keeps rebuild loop). Production
+**Disable:** `GOFASTR_DEV_SWAP=0` (always a full reload) or
+`GOFASTR_DEV_LIVERELOAD=0` (keeps only the rebuild loop). Production
 is hard-killed by `GOFASTR_ENV=production`.
 
 **See:** `gofastr docs dev-livereload`.
