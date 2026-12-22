@@ -33,6 +33,10 @@ invariants:
     enforced_by:
       - test: kiln/render.TestRefusedBlockKeepsThePage
       - test: kiln/render.TestTypedKindsNeverPanic
+  - id: block-props-read-from-one-list
+    rule: RenderNode reads a design-system kind's props through world.BlockProps, and each name in world.BlockPropNames changes what it draws, so freeze works from the same list the preview does.
+    enforced_by:
+      - test: kiln/render.TestEveryListedPropIsDrawn
   - id: pwa-manifest-paths-stay-same-origin
     rule: sameOriginPWAPath coerces non-root-absolute or scheme-relative PWA start_url and scope values (including backslash spellings) to / in the live preview manifest.
     enforced_by:

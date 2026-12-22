@@ -198,6 +198,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `kiln freeze` carries a callout's text, a card's title and description and a
+  hero's buttons into the app, whichever name the page used for them. It dropped
+  them without a word. It now prints a warning for each part of a block that
+  `gofastr.yml` cannot hold, such as a
+  [card's link](framework/docs/content/kiln.md#graduating-to-owned-go).
 - On Postgres, a migration that changes a table's key while another table
   renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
   the right column. It landed on `c` without an error. `DiffSchema` also accepts

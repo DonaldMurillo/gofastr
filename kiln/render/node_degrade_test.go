@@ -1,6 +1,7 @@
 package render
 
 import (
+	"cmp"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -86,4 +87,45 @@ func checkRenders(t *testing.T, n world.Node) {
 		}
 	}()
 	RenderNode(n)
+}
+
+// Every name in world.BlockPropNames, the list freeze works from, changes
+// what the preview draws.
+func TestEveryListedPropIsDrawn(t *testing.T) {
+	for kind, props := range world.BlockPropNames {
+		for prop, names := range props {
+			for _, name := range names {
+				if !changesPreview(kind, prop, name) {
+					t.Errorf("%s: %q does not change what the preview draws", kind, name)
+				}
+			}
+		}
+	}
+}
+
+func changesPreview(kind, prop, name string) bool {
+	without := map[string]any{"label": "t", "href": "/x", "value": "1"}
+	if kind != "section" {
+		without["title"] = "t"
+	}
+	if kind == "card" || kind == "section" && prop != "label" {
+		without["heading"] = "t"
+	}
+	if kind == "stat_card" && prop == "direction" {
+		without["trend"] = "2%"
+	}
+	for _, other := range world.BlockPropNames[kind][prop] {
+		delete(without, other)
+	}
+	value, ok := map[string]any{
+		"gap": "xl", "align": "center", "justify": "between", "no_wrap": true, "min": "9rem", "heading_level": float64(4),
+		"external": true, "size": "large", "orientation": "vertical", "direction": "up", "href": "/y",
+		"card.variant": "flat", "callout.variant": "danger", "link_button.variant": "danger",
+	}[cmp.Or(map[string]string{"variant": kind + ".variant"}[prop], prop)]
+	if !ok {
+		value = "marker"
+	}
+	with := maps.Clone(without)
+	with[name] = value
+	return RenderNode(world.Node{Kind: kind, Props: with}) != RenderNode(world.Node{Kind: kind, Props: without})
 }

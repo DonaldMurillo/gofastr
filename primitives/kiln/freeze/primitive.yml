@@ -34,6 +34,11 @@ invariants:
       - test: kiln/freeze.TestFreezeRefusesEntitylessRoutes
       - test: kiln/freeze.TestFreezeStripsTheEntityTable
       - test: kiln/freeze.TestFreezeRefusesOneRouteTwice
+  - id: freeze-carries-or-names-every-block-part
+    rule: Each prop in world.BlockPropNames reaches the generated Go under every name the preview reads it by, or GraduationWarnings names it with its page and block, and kiln freeze prints that. The same goes for a design-system block's children and for any node's actions and bindings.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestFreezeCarriesOrNamesEveryBlockProp
+      - test: cmd/gofastr/internal/packcmd.TestFreezeCarriesOrNamesBlockParts
   - id: freeze-dedupes-screens-and-merges-seeds
     rule: screenMaps disambiguates colliding derived screen names with numeric suffixes and mergeSeeds folds multiple seeds per entity into one ordered block.
     enforced_by:
