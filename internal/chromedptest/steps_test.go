@@ -124,3 +124,21 @@ func (r *fatalRecorder) Fatalf(format string, args ...any) {
 	r.failed, r.msg = true, fmt.Sprintf(format, args...)
 	goruntime.Goexit()
 }
+
+// TestPressEnterObeysACancelledKeydown presses Enter in a form's input, first
+// left alone and then with its keydown cancelled.
+func TestPressEnterObeysACancelledKeydown(t *testing.T) {
+	ctx := Context(t)
+	var left, cancelled int
+	MustDo(t, ctx,
+		EvalInto(`document.body.innerHTML = '<form><input></form>'; window.sent = 0; document.forms[0].onsubmit = () => (window.sent++, false); document.querySelector('input').focus()`, nil),
+		PressEnter(),
+		EvalInto(`window.sent`, &left),
+		EvalInto(`document.querySelector('input').onkeydown = () => false; 0`, nil),
+		PressEnter(),
+		EvalInto(`window.sent`, &cancelled),
+	)
+	if left != 1 || cancelled != 1 {
+		t.Errorf("the form was sent %d times, and %d after the cancelled one, want 1 and 1", left, cancelled)
+	}
+}

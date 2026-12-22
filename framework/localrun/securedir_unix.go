@@ -7,11 +7,13 @@ import (
 	"os"
 	"strconv"
 	"syscall"
+
+	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 var currentUID = os.Getuid
 
-const openRecordFlags = os.O_RDONLY | syscall.O_NONBLOCK
+const openRecordFlags = os.O_RDONLY | fileperm.OpenNonblock
 
 func checkDir(dir string) (os.FileInfo, error) {
 	fi, err := os.Lstat(dir)
