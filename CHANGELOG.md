@@ -55,6 +55,16 @@ few lines, and link the PR or the docs page for the rest.
   header's Docs button opens `/docs/`, and `/examples` lists the apps
   built with GoFastr.
 
+- **`gofastr verify --report` asks why.** It prints what a project uses from
+  GoFastr, what it writes by hand that GoFastr already has, which
+  protections are off, and the reasons already in the code. It passes or
+  fails as `gofastr verify` does. Five new rules back it, all `info`, so
+  only a build with `fail_on: info` can start failing: `GOFASTR1007` (a
+  second router), `GOFASTR1419` (a protection turned off), `GOFASTR2004` (an
+  entity's write routes by hand), `GOFASTR2005` (a kit component by hand)
+  and `GOFASTR2006` (JavaScript the runtime does not manage). See
+  [Contracts](framework/docs/content/contracts.md#ask-why).
+
 ### Changed
 
 - **`battery/rtc` is listed as Experimental.** `stability.md` and the
@@ -140,6 +150,14 @@ few lines, and link the PR or the docs page for the rest.
 - **Three discovery endpoints send `X-Content-Type-Options: nosniff`** as
   documented: `/auth.md`, `/.well-known/agent-card.json` and
   `/.well-known/jwks.json`.
+- **`gofastr verify` reads `CRUD: &noCRUD`.** The spelling the docs teach
+  was read as CRUD on, so an entity with no routes got `GOFASTR1901` and
+  `GOFASTR1703` findings, and `MCP: true` beside it got no `GOFASTR1701`.
+  A variable that only ever holds one literal value now counts. If you
+  waived one of those findings, `GOFASTR0002` asks you to delete the
+  waiver. When the setting cannot be read, `GOFASTR1901` still reports and
+  says so, and `GOFASTR1703` no longer does. See
+  [Contracts](framework/docs/content/contracts.md).
 
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.

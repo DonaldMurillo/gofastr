@@ -1,6 +1,7 @@
 package verifycmd
 
 import (
+	"errors"
 	"fmt"
 	goversion "go/version"
 	"io"
@@ -29,261 +30,338 @@ func RunVerify(args []string) {
 		cli.OsExit(2)
 		return
 	}
-	if opts.help {
+	switch {
+	case opts.help:
 		printVerifyUsage()
 		return
-	}
-	if opts.explain != "" {
+	case opts.explain != "":
 		explainRule(opts.explain, opts.json)
 		return
-	}
-	if opts.list {
+	case opts.list:
 		listRules(opts.json, opts.capabilities)
 		return
 	}
-	if opts.baselineWrite && opts.sarifPath != "" {
-		failRun(opts.json, "--baseline-write and --sarif cannot be combined; record the baseline and export SARIF in separate runs")
-		cli.OsExit(2)
-		return
-	}
-
-	if opts.baselineWrite && (len(opts.rules) > 0 || len(opts.capabilities) > 0 || len(opts.analyzers) > 0) {
-		failRun(opts.json, "--baseline-write records the whole tree's accepted debt; combined with --rule or a capability filter it would erase every other rule's entries. Run it without filters")
-		cli.OsExit(2)
-		return
-	}
-
-	cfg, err := contracts.LoadConfig(opts.root, opts.configPath)
+	code, err := (&verifyRun{opts: opts}).run()
 	if err != nil {
 		failRun(opts.json, "%v", err)
-		cli.OsExit(2)
-		return
+		code = 2
 	}
-	if opts.strict {
-		cfg.FailOn = contracts.SeverityWarn
-	}
+	cli.OsExit(code)
+}
 
-	pass, err := contracts.NewPass(opts.root, cfg)
-	if err != nil {
-		failRun(opts.json, "%v", err)
-		cli.OsExit(2)
-		return
-	}
+// verifyRun is one run over a tree: each step reads what the one before left.
+type verifyRun struct {
+	opts    verifyOptions
+	cfg     *contracts.Config
+	pass    *contracts.Pass
+	vet     *contracts.VetResult
+	report  *contracts.Report
+	waivers []contracts.Waiver
+	// changed is nil when the report covers every file.
+	changed map[string]bool
+	notices []string
+	fixed   []contracts.FixedDiagnostic
+}
 
-	vet := &contracts.VetResult{}
+// run returns the exit code, or the error that stopped the run.
+func (v *verifyRun) run() (int, error) {
+	if err := v.opts.conflict(); err != nil {
+		return 0, err
+	}
+	if err := v.load(); err != nil {
+		return 0, err
+	}
+	if !v.runVet() {
+		return 1, nil
+	}
+	if err := v.analyze(); err != nil {
+		return 0, err
+	}
+	reportUnmounted(v.opts.root, reportProvenance(v.opts.root, v.note, v.noteWarn), v.note, v.noteWarn)
+	if err := v.readChanged(); err != nil {
+		return 0, err
+	}
+	if err := v.fix(); err != nil {
+		return 0, err
+	}
+	if v.opts.baselineWrite {
+		return v.writeBaseline()
+	}
+	if err := v.applyBaseline(); err != nil {
+		return 0, err
+	}
+	v.narrow()
+	return v.print()
+}
+
+func (o verifyOptions) conflict() error {
 	switch {
-	case opts.noVet:
-		vet.Skipped = "--no-vet"
-	default:
-		if !opts.json {
-			cli.Info("Running go vet...")
-		}
-		vet.Ran = true
-		out, suiteSkipped, ok := runGoVet(opts.root, opts.json)
-		vet.Passed = ok
-		vet.SuiteSkipped = suiteSkipped
-		if !ok {
-			vet.Output = out
-			if opts.json {
-				emitVetFailureJSON(pass.Root, cfg, vet)
-			} else {
-				cli.Fail("go vet found issues: fix those first")
-			}
-			cli.OsExit(1)
-			return
-		}
-		if !opts.json {
-			cli.Success("go vet passed")
-		}
+	case !o.baselineWrite:
+		return nil
+	case o.sarifPath != "":
+		return errors.New("--baseline-write and --sarif cannot be combined; record the baseline and export SARIF in separate runs")
+	case o.report:
+		return errors.New("--baseline-write and --report cannot be combined; record the baseline and read the report in separate runs")
+	case len(o.rules) > 0 || len(o.capabilities) > 0 || len(o.analyzers) > 0:
+		return errors.New("--baseline-write records the whole tree's accepted debt; combined with --rule or a capability filter it would erase every other rule's entries. Run it without filters")
 	}
+	return nil
+}
 
-	report, err := contracts.Run(pass, contracts.RunOptions{
-		Capabilities: opts.capabilities,
-		Analyzers:    opts.analyzers,
+func (v *verifyRun) note(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	v.notices = append(v.notices, msg)
+	if !v.opts.json {
+		cli.Info("%s", msg)
+	}
+}
+
+func (v *verifyRun) noteWarn(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	v.notices = append(v.notices, msg)
+	if !v.opts.json {
+		cli.Warn("%s", msg)
+	}
+}
+
+func (v *verifyRun) load() (err error) {
+	if v.cfg, err = contracts.LoadConfig(v.opts.root, v.opts.configPath); err != nil {
+		return err
+	}
+	if v.opts.strict {
+		v.cfg.FailOn = contracts.SeverityWarn
+	}
+	v.pass, err = contracts.NewPass(v.opts.root, v.cfg)
+	return err
+}
+
+func (v *verifyRun) runVet() (passed bool) {
+	v.vet = &contracts.VetResult{}
+	if v.opts.noVet {
+		v.vet.Skipped = "--no-vet"
+		return true
+	}
+	if !v.opts.json {
+		cli.Info("Running go vet...")
+	}
+	v.vet.Ran = true
+	var out string
+	out, v.vet.SuiteSkipped, v.vet.Passed = runGoVet(v.opts.root, v.opts.json)
+	switch {
+	case v.vet.Passed && !v.opts.json:
+		cli.Success("go vet passed")
+	case !v.vet.Passed && v.opts.json:
+		v.vet.Output = out
+		emitVetFailureJSON(v.pass.Root, v.cfg, v.vet)
+	case !v.vet.Passed:
+		cli.Fail("go vet found issues: fix those first")
+	}
+	return v.vet.Passed
+}
+
+func (v *verifyRun) analyze() (err error) {
+	v.report, err = contracts.Run(v.pass, contracts.RunOptions{
+		Capabilities: v.opts.capabilities,
+		Analyzers:    v.opts.analyzers,
 	})
 	if err != nil {
-		failRun(opts.json, "%v", err)
-		cli.OsExit(2)
-		return
+		return err
 	}
-	for _, name := range opts.rules {
+	for _, name := range v.opts.rules {
 		if _, ok := contracts.LookupRule(name); !ok {
-			failRun(opts.json, "unknown rule %q: run `gofastr verify --list` to see the catalog", name)
-			cli.OsExit(2)
-			return
+			return fmt.Errorf("unknown rule %q: run `gofastr verify --list` to see the catalog", name)
 		}
 	}
+	return nil
+}
 
-	var notices []string
-	note := func(format string, args ...any) {
-		msg := fmt.Sprintf(format, args...)
-		notices = append(notices, msg)
-		if !opts.json {
-			cli.Info("%s", msg)
-		}
+func (v *verifyRun) readChanged() error {
+	if !v.opts.changed {
+		return nil
 	}
-	noteWarn := func(format string, args ...any) {
-		msg := fmt.Sprintf(format, args...)
-		notices = append(notices, msg)
-		if !opts.json {
-			cli.Warn("%s", msg)
-		}
+	files, err := contracts.ChangedFiles(v.opts.root, v.opts.changedRef)
+	if err != nil {
+		return err
 	}
-	reportUnmounted(opts.root, reportProvenance(opts.root, note, noteWarn), note, noteWarn)
+	if files == nil {
+		v.noteWarn("--changed: %s is not a git repository: reporting everything", v.opts.root)
+	}
+	v.changed = files
+	return nil
+}
 
-	var changedFiles map[string]bool
-	if opts.changed {
-		files, changedErr := contracts.ChangedFiles(opts.root, opts.changedRef)
-		if changedErr != nil {
-			failRun(opts.json, "%v", changedErr)
-			cli.OsExit(2)
-			return
-		}
-		if files == nil {
-			noteWarn("--changed: %s is not a git repository: reporting everything", opts.root)
-		} else {
-			changedFiles = files
+func (v *verifyRun) fix() error {
+	if !v.opts.fix {
+		return nil
+	}
+	noteUnfixableRules(v.opts.rules, v.noteWarn, v.note)
+
+	scope := v.report
+	if len(v.opts.rules) > 0 {
+		scope = scope.Only(v.opts.rules...)
+	}
+	applied, err := scope.OnlyFiles(v.changed).Apply()
+	switch {
+	case err != nil && len(applied) > 0:
+		return fmt.Errorf("%w: %s", err, partialWriteNote(applied))
+	case err != nil:
+		return err
+	case len(applied) == 0:
+		v.noteNothingFixed(scope)
+		return nil
+	}
+	for _, d := range applied {
+		v.fixed = append(v.fixed, contracts.FixedDiagnostic{Rule: d.RuleID, File: d.File, Line: d.Line})
+		if !v.opts.json {
+			cli.Success("fixed %s at %s", d.RuleID, d.Location())
 		}
 	}
-
-	var fixed []contracts.FixedDiagnostic
-	if opts.fix {
-		noteUnfixableRules(opts.rules, noteWarn, note)
-
-		fixScope := report
-		if len(opts.rules) > 0 {
-			fixScope = fixScope.Only(opts.rules...)
-		}
-		applied, applyErr := fixScope.OnlyFiles(changedFiles).Apply()
-		if applyErr != nil {
-			if len(applied) > 0 {
-				failRun(opts.json, "%v: %s", applyErr, partialWriteNote(applied))
-			} else {
-				failRun(opts.json, "%v", applyErr)
-			}
-			cli.OsExit(2)
-			return
-		}
-		if len(applied) > 0 {
-			for _, d := range applied {
-				fixed = append(fixed, contracts.FixedDiagnostic{Rule: d.RuleID, File: d.File, Line: d.Line})
-				if !opts.json {
-					cli.Success("fixed %s at %s", d.RuleID, d.Location())
-				}
-			}
-			pass, err = contracts.NewPass(opts.root, cfg)
-			if err == nil {
-				report, err = contracts.Run(pass, contracts.RunOptions{
-					Capabilities: opts.capabilities,
-					Analyzers:    opts.analyzers,
-				})
-			}
-			if err != nil {
-				failRun(opts.json, "re-verify after fixes: %v", err)
-				cli.OsExit(2)
-				return
-			}
-		} else if len(fixScope.Diagnostics) > 0 {
-			switch {
-			case changedFiles != nil && len(fixScope.Fixable()) > 0:
-				n := len(fixScope.Fixable())
-				note("nothing to fix in the changed files: %d fixable finding%s elsewhere; run without --changed to apply them.",
-					n, map[bool]string{true: " sits", false: "s sit"}[n == 1])
-			default:
-				note("nothing to fix: nothing in scope carries a mechanical fix, baselined debt included; `gofastr verify --explain <rule>` writes out the fix to apply by hand.")
-			}
-		}
+	if v.pass, err = contracts.NewPass(v.opts.root, v.cfg); err == nil {
+		err = v.analyze()
 	}
-
-	baselineFile := opts.baselinePath
-	if baselineFile == "" {
-		baselineFile = filepath.Join(opts.root, contracts.BaselineFileName)
+	if err != nil {
+		return fmt.Errorf("re-verify after fixes: %w", err)
 	}
-	if opts.baselineWrite {
-		b := contracts.NewBaseline(report, time.Now(), "recorded by gofastr verify --baseline-write")
-		if writeErr := contracts.WriteBaseline(baselineFile, b); writeErr != nil {
-			failRun(opts.json, "%v", writeErr)
-			cli.OsExit(2)
-			return
-		}
-		if opts.json {
-			if err := cli.EmitJSON(map[string]any{
-				"baselineWritten": baselineFile,
-				"accepted":        b.Total(),
-				"notices":         notices,
-			}); err != nil {
-				cli.Fail("write JSON: %v", err)
-				cli.OsExit(2)
-			}
-		} else {
-			cli.Success("baseline written to %s: %d finding(s) accepted", baselineFile, b.Total())
-			cli.Info("New findings will now fail; these will not. Re-record as you pay the debt down.")
-		}
+	return nil
+}
+
+func (v *verifyRun) noteNothingFixed(scope *contracts.Report) {
+	if len(scope.Diagnostics) == 0 {
 		return
 	}
-	applied, baselineErr := contractsrun.ReadAndApplyBaseline(report, baselineFile)
-	if baselineErr != nil {
-		failRun(opts.json, "%v", baselineErr)
-		cli.OsExit(2)
+	if n := len(scope.Fixable()); v.changed != nil && n > 0 {
+		v.note("nothing to fix in the changed files: %d fixable finding%s elsewhere; run without --changed to apply them.",
+			n, map[bool]string{true: " sits", false: "s sit"}[n == 1])
 		return
 	}
-	if !applied && opts.baselineSet {
-		failRun(opts.json, "baseline %s does not exist: record one with `gofastr verify --baseline-write`", baselineFile)
-		cli.OsExit(2)
-		return
-	}
+	v.note("nothing to fix: nothing in scope carries a mechanical fix, baselined debt included; `gofastr verify --explain <rule>` writes out the fix to apply by hand.")
+}
 
-	if changedFiles != nil {
-		report.RestrictTo(changedFiles)
+func (v *verifyRun) baselineFile() string {
+	if v.opts.baselinePath != "" {
+		return v.opts.baselinePath
 	}
-	if len(opts.rules) > 0 {
-		report = report.Only(opts.rules...)
+	return filepath.Join(v.opts.root, contracts.BaselineFileName)
+}
+
+func (v *verifyRun) writeBaseline() (int, error) {
+	file := v.baselineFile()
+	b := contracts.NewBaseline(v.report, time.Now(), "recorded by gofastr verify --baseline-write")
+	if err := contracts.WriteBaseline(file, b); err != nil {
+		return 0, err
 	}
+	if !v.opts.json {
+		cli.Success("baseline written to %s: %d finding(s) accepted", file, b.Total())
+		cli.Info("New findings will now fail; these will not. Re-record as you pay the debt down.")
+		return 0, nil
+	}
+	if err := cli.EmitJSON(map[string]any{
+		"baselineWritten": file,
+		"accepted":        b.Total(),
+		"notices":         v.notices,
+	}); err != nil {
+		cli.Fail("write JSON: %v", err)
+		return 2, nil
+	}
+	return 0, nil
+}
 
-	report.Vet = vet
-	report.Notices = notices
-	report.Fixed = fixed
+func (v *verifyRun) applyBaseline() error {
+	file := v.baselineFile()
+	applied, err := contractsrun.ReadAndApplyBaseline(v.report, file)
+	if err != nil {
+		return err
+	}
+	if !applied && v.opts.baselineSet {
+		return fmt.Errorf("baseline %s does not exist: record one with `gofastr verify --baseline-write`", file)
+	}
+	return nil
+}
 
-	if opts.sarifPath != "" {
-		data, marshalErr := contracts.FormatSARIF(report, cli.Version)
-		if marshalErr != nil {
-			failRun(opts.json, "%v", marshalErr)
-			cli.OsExit(2)
-			return
-		}
-		if writeErr := os.WriteFile(opts.sarifPath, append(data, '\n'), 0o644); writeErr != nil {
-			failRun(opts.json, "write %s: %v", opts.sarifPath, writeErr)
-			cli.OsExit(2)
-			return
-		}
-		if !opts.json {
-			cli.Success("SARIF written to %s (%d result(s))", opts.sarifPath, len(report.Diagnostics))
+func (v *verifyRun) narrow() {
+	v.waivers = slices.Clone(v.report.Waivers)
+	if v.changed != nil {
+		v.report.RestrictTo(v.changed)
+		v.waivers = slices.DeleteFunc(v.waivers, func(w contracts.Waiver) bool { return !v.changed[w.File] })
+	}
+	if len(v.opts.rules) > 0 {
+		v.report = v.report.Only(v.opts.rules...)
+		v.waivers = slices.DeleteFunc(v.waivers, func(w contracts.Waiver) bool { return !v.opts.wantsRule(w.Rule) })
+	}
+	v.report.Vet = v.vet
+	v.report.Notices = v.notices
+	v.report.Fixed = v.fixed
+}
+
+func (o verifyOptions) wantsRule(id string) bool {
+	return slices.ContainsFunc(o.rules, func(name string) bool {
+		rule, _ := contracts.LookupRule(name)
+		return rule.ID == id
+	})
+}
+
+func (v *verifyRun) print() (int, error) {
+	if v.opts.sarifPath != "" {
+		if err := v.writeSARIF(); err != nil {
+			return 0, err
 		}
 	}
 	switch {
-	case opts.json:
-		data, marshalErr := contracts.FormatJSON(report)
-		if marshalErr != nil {
-			failRun(opts.json, "%v", marshalErr)
-			cli.OsExit(2)
-			return
+	case v.opts.json:
+		if err := v.printJSON(); err != nil {
+			return 0, err
 		}
-		emitVerifyJSON(data)
-	case opts.sarifPath != "":
-		if !report.Passed() {
+	case v.opts.report:
+		printReport(newChoiceReport(v.pass, v.report, v.waivers), v.report, v.opts.verbose)
+		printVerdict(v.report)
+	case v.opts.sarifPath != "":
+		if !v.report.Passed() {
 			cli.Fail("%d error(s), %d warning(s): details in %s",
-				report.Counts.Errors, report.Counts.Warnings, opts.sarifPath)
+				v.report.Counts.Errors, v.report.Counts.Warnings, v.opts.sarifPath)
 		}
 	default:
-		fmt.Print(contracts.FormatText(report, contracts.TextOptions{
+		fmt.Print(contracts.FormatText(v.report, contracts.TextOptions{
 			Color:   cli.StdoutIsTTY,
-			Verbose: opts.verbose,
-			Timings: opts.timings,
+			Verbose: v.opts.verbose,
+			Timings: v.opts.timings,
 		}))
-		printVerifyOutcome(report, opts.fix)
+		printVerifyOutcome(v.report, v.opts.fix)
 	}
+	return v.report.ExitCode(), nil
+}
 
-	cli.OsExit(report.ExitCode())
+func (v *verifyRun) writeSARIF() error {
+	data, err := contracts.FormatSARIF(v.report, cli.Version)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(v.opts.sarifPath, append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", v.opts.sarifPath, err)
+	}
+	if !v.opts.json {
+		cli.Success("SARIF written to %s (%d result(s))", v.opts.sarifPath, len(v.report.Diagnostics))
+	}
+	return nil
+}
+
+func (v *verifyRun) printJSON() error {
+	data, err := contracts.FormatJSON(v.report)
+	if err == nil && v.opts.report {
+		data, err = withReport(data, newChoiceReport(v.pass, v.report, v.waivers))
+	}
+	if err != nil {
+		return err
+	}
+	emitVerifyJSON(data)
+	return nil
+}
+
+func printVerdict(report *contracts.Report) {
+	if report.Passed() {
+		cli.Success("Contracts verified.")
+		return
+	}
+	cli.Fail("%d error(s), %d warning(s).", report.Counts.Errors, report.Counts.Warnings)
 }
 
 func printVerifyOutcome(report *contracts.Report, fixed bool) {
@@ -477,6 +555,7 @@ func listRules(asJSON bool, capabilities []contracts.Capability) {
 
 type verifyOptions struct {
 	root          string
+	rootSet       bool
 	configPath    string
 	capabilities  []contracts.Capability
 	analyzers     []string
@@ -495,92 +574,84 @@ type verifyOptions struct {
 	verbose       bool
 	timings       bool
 	noVet         bool
+	report        bool
 	help          bool
 }
 
 func parseVerifyArgs(args []string) (verifyOptions, error) {
 	opts := verifyOptions{root: "."}
-	sawRoot := false
+	switches, valued := opts.switches(), opts.valued()
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		for _, valued := range []string{"--config", "--explain", "--sarif", "--analyzer", "--rule", "--root", "--baseline"} {
-			if arg != valued {
-				continue
-			}
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-				return opts, fmt.Errorf("%s needs a value (`%s <value>` or `%s=<value>`)", valued, valued, valued)
-			}
-			arg = valued + "=" + args[i+1]
-			i++
-			break
+		if on, ok := switches[arg]; ok {
+			*on = true
+			continue
 		}
-		switch {
-		case arg == "--help" || arg == "-h":
-			opts.help = true
-		case arg == "--json":
-			opts.json = true
-		case arg == "--list":
-			opts.list = true
-		case arg == "--fix":
-			opts.fix = true
-		case arg == "--strict":
-			opts.strict = true
-		case arg == "--verbose" || arg == "-v":
-			opts.verbose = true
-		case arg == "--timings":
-			opts.timings = true
-		case arg == "--no-vet":
-			opts.noVet = true
-		case strings.HasPrefix(arg, "--config="):
-			opts.configPath = strings.TrimPrefix(arg, "--config=")
-		case strings.HasPrefix(arg, "--explain="):
-			opts.explain = strings.TrimPrefix(arg, "--explain=")
-		case strings.HasPrefix(arg, "--sarif="):
-			opts.sarifPath = strings.TrimPrefix(arg, "--sarif=")
-		case arg == "--baseline-write":
-			opts.baselineWrite = true
-		case arg == "--changed":
-			opts.changed = true
-		case strings.HasPrefix(arg, "--changed="):
-			opts.changed = true
-			opts.changedRef = strings.TrimPrefix(arg, "--changed=")
-		case strings.HasPrefix(arg, "--baseline="):
-			opts.baselinePath = strings.TrimPrefix(arg, "--baseline=")
-			opts.baselineSet = true
-		case strings.HasPrefix(arg, "--root="):
-			opts.root = strings.TrimPrefix(arg, "--root=")
-			sawRoot = true
-		case strings.HasPrefix(arg, "--rule="):
-			for _, name := range strings.Split(strings.TrimPrefix(arg, "--rule="), ",") {
-				if name = strings.TrimSpace(name); name != "" {
-					opts.rules = append(opts.rules, name)
+		flag, value, hasValue := strings.Cut(arg, "=")
+		if set, ok := valued[flag]; ok {
+			if !hasValue {
+				i++
+				if i >= len(args) || strings.HasPrefix(args[i], "-") {
+					return opts, fmt.Errorf("%s needs a value (`%s <value>` or `%s=<value>`)", flag, flag, flag)
 				}
+				value = args[i]
 			}
-		case strings.HasPrefix(arg, "--analyzer="):
-			for _, name := range strings.Split(strings.TrimPrefix(arg, "--analyzer="), ",") {
-				if name = strings.TrimSpace(name); name != "" {
-					opts.analyzers = append(opts.analyzers, name)
-				}
-			}
-		case strings.HasPrefix(arg, "-"):
-			return opts, fmt.Errorf("unknown flag %s: run `gofastr verify --help`", arg)
-		default:
-			capability, capErr := contracts.ParseCapability(arg)
-			if capErr == nil {
-				opts.capabilities = append(opts.capabilities, capability)
-				continue
-			}
-			if sawRoot {
-				return opts, capErr
-			}
-			if info, statErr := os.Stat(arg); statErr == nil && info.IsDir() {
-				opts.root, sawRoot = arg, true
-				continue
-			}
-			return opts, capErr
+			set(value)
+			continue
+		}
+		if err := opts.word(arg); err != nil {
+			return opts, err
 		}
 	}
 	return opts, nil
+}
+
+func (o *verifyOptions) switches() map[string]*bool {
+	return map[string]*bool{
+		"--help": &o.help, "-h": &o.help, "--json": &o.json, "--list": &o.list, "--fix": &o.fix,
+		"--strict": &o.strict, "--verbose": &o.verbose, "-v": &o.verbose, "--timings": &o.timings,
+		"--no-vet": &o.noVet, "--baseline-write": &o.baselineWrite, "--changed": &o.changed, "--report": &o.report,
+	}
+}
+
+func (o *verifyOptions) valued() map[string]func(string) {
+	return map[string]func(string){
+		"--config":   func(v string) { o.configPath = v },
+		"--explain":  func(v string) { o.explain = v },
+		"--sarif":    func(v string) { o.sarifPath = v },
+		"--changed":  func(v string) { o.changed, o.changedRef = true, v },
+		"--baseline": func(v string) { o.baselinePath, o.baselineSet = v, true },
+		"--root":     func(v string) { o.root, o.rootSet = v, true },
+		"--rule":     func(v string) { o.rules = append(o.rules, listedNames(v)...) },
+		"--analyzer": func(v string) { o.analyzers = append(o.analyzers, listedNames(v)...) },
+	}
+}
+
+func listedNames(list string) []string {
+	var out []string
+	for name := range strings.SplitSeq(list, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// word takes an argument that is no known flag: a capability, or the root.
+func (o *verifyOptions) word(arg string) error {
+	if strings.HasPrefix(arg, "-") {
+		return fmt.Errorf("unknown flag %s: run `gofastr verify --help`", arg)
+	}
+	capability, err := contracts.ParseCapability(arg)
+	if err == nil {
+		o.capabilities = append(o.capabilities, capability)
+		return nil
+	}
+	if info, statErr := os.Stat(arg); o.rootSet || statErr != nil || !info.IsDir() {
+		return err
+	}
+	o.root, o.rootSet = arg, true
+	return nil
 }
 
 func printVerifyUsage() {
@@ -604,6 +675,10 @@ severity unless a gofastr.settings.yml relaxes it, or a
   --list             Print the rule catalog and exit
   --explain <rule>   Print one rule in full: why it matters and how to fix it
   --json             Machine-readable report (every diagnostic carries its rule)
+  --report           Show what the project uses, ask why about each part it writes
+                     by hand or protection it turned off, and print the reasons
+                     already in the code. Exit codes stay the same; with --json
+                     it adds a "report" field.
   --sarif <file>     Write SARIF 2.1.0 for code scanning / IDE integration
   --fix              Apply the mechanical fixes, then re-verify
   --baseline-write   Write current gating findings as accepted debt to the
@@ -624,7 +699,8 @@ severity unless a gofastr.settings.yml relaxes it, or a
   --root <dir>       Project root (default: .)
   --no-vet           Skip the vet stage (go vet and the GoFastr analyzers)
   --timings          Show per-analyzer wall time
-  --verbose, -v      Show the full explanation under every finding
+  --verbose, -v      Show the full explanation under every finding; with
+                     --report, every place and not the first five
   --help             This message
 
 %s:
@@ -633,6 +709,7 @@ severity unless a gofastr.settings.yml relaxes it, or a
   gofastr verify --explain GOFASTR1002
   gofastr verify --json | jq '.diagnostics[] | select(.severity=="error")'
   gofastr verify --sarif verify.sarif
+  gofastr verify --report --no-vet
 
 %s: 0 clean · 1 findings at or above the fail-on severity · 2 bad usage
 `,
