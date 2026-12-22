@@ -659,9 +659,9 @@ func formFieldCSS(theme style.Theme) string {
   /* A long label wraps rather than widening its track. */
   overflow-wrap: break-word;
 }
-/* Focus on a refused control scrolls to it with its label in view. */
-.fui-field [aria-invalid="true"] {
-  scroll-margin-block-start: calc(var(--ui-sticky-top, 0px) + 2 * var(--spacing-touch-target, 44px) + var(--spacing-xl, 24px));
+/* Focus that scrolls to a control brings its label into view. */
+.fui-field :is(input, select, textarea) {
+  scroll-margin-block-start: calc(var(--ui-sticky-top, 0px) + 7rem);
 }
 /* A label hidden from view stays the control's accessible name. */
 .fui-field--label-hidden > .fui-field__label {
@@ -709,9 +709,7 @@ func formFieldCSS(theme style.Theme) string {
    a live error unstyled. */
 .fui-field__error,
 .fui-field > [data-hui-field-error],
-form > [data-hui-field-error] { color: var(--color-danger, #B91C1C); }
-/* A refusal that names no field is the form's last line. */
-form > [data-hui-field-error] { margin: 0; font-size: var(--text-sm, 0.875rem); }
+form > [data-hui-field-error] { margin: 0; font-size: var(--text-sm, 0.875rem); color: var(--color-danger, #B91C1C); }
 /* A server's message is a fragment written to follow the field's name
    ("is required"); under the label it starts the line, so its first
    letter is capitalized, by the page's own lang. */
@@ -1191,7 +1189,6 @@ func formCSS(_ style.Theme) string {
 /* A form that is still sending after a moment dims its submit button; a
    quick answer never flashes. */
 .fui-form[aria-busy="true"] .fui-button[type="submit"] {
-  cursor: progress;
   opacity: 0.5;
   transition: opacity 0.3s 0.4s;
 }

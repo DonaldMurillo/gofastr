@@ -358,6 +358,7 @@
     if (!held.length || held.some((f) => f.tagName !== 'FORM' || dirty.get(f).has(f))) return;
     const forms = held.map((f) => ({
       at: place(f),
+      said: [...dirty.get(f)].filter((c) => /^(TEXTAREA|INPUT)$/.test(c.tagName) && !/^(checkbox|radio|password)$/.test(c.type) && c.value.trim()).map((c) => c.value).join('\n\n'),
       has: named(f).map((c) => [c.name, c.tagName === 'SELECT' ? [...c.options].filter((o) => o.selected).map((o) => o.value) : /^(checkbox|radio)$/.test(c.type) ? [c.value, c.checked] : c.value]),
     }));
     try { sessionStorage.setItem(KEEP, JSON.stringify({ path: location.pathname, at: Date.now(), forms: forms })); } catch (_) { return; }
@@ -374,8 +375,12 @@
     for (const h of k.forms) {
       const f = all.find((x) => String(place(x)) === String(h.at));
       const now = f ? named(f) : [];
-      // A form that asks for other things now is another form.
-      if (!f || now.length !== h.has.length || now.some((c, i) => c.name !== h.has[i][0])) continue;
+      // A form that asks for other things now is another form. The words
+      // for a form that is gone are shown until the reader closes them.
+      if (!f || now.length !== h.has.length || now.some((c, i) => c.name !== h.has[i][0])) {
+        if (h.said) NS._toastOrFallback?.({ variant: 'warning', title: NS.say('headless.leave_guard_unsent', 'What you wrote was not sent.'), body: h.said });
+        continue;
+      }
       now.forEach((c, i) => {
         const v = h.has[i][1];
         if (c.tagName === 'SELECT') for (const o of c.options) o.selected = v.includes(o.value);
