@@ -114,3 +114,30 @@ func TestCommandListsEmbeddedDirs(t *testing.T) {
 		}
 	}
 }
+
+// A build for another GOOS reads the packages of that build.
+func TestCommandReadsWhatTheEnvironmentBuilds(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod":        "module example.test\n\ngo 1.27\n",
+		"app/main.go":   "package main\n\nfunc main() {}\n",
+		"app/on_js.go":  "package main\n\nimport _ \"example.test/js\"\n",
+		"js/library.go": "package js\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(root)
+	t.Setenv("GOWORK", "off")
+	reads := func(env ...string) bool {
+		return slices.ContainsFunc(Command(t, "example.test/app", env...), func(p string) bool { return filepath.Base(p) == "js" })
+	}
+	if reads("GOOS=linux", "GOARCH=amd64") || !reads("GOOS=js", "GOARCH=wasm") {
+		t.Error("the packages read do not follow the environment given")
+	}
+}

@@ -1,12 +1,14 @@
 package buildcmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/wasmcmd"
 )
 
 func runBuild(t *testing.T, args ...string) (code int, output string) {
@@ -82,5 +84,65 @@ func TestAFailedGateWritesNoWasmBuild(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "dist")); !os.IsNotExist(err) {
 		t.Errorf("it wrote dist: %v", err)
+	}
+}
+
+func TestAWasmBuildKeepsTheProjectsFiles(t *testing.T) {
+	dir := covT_tinyModule(t)
+	if err := os.Mkdir(filepath.Join(dir, "public"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, dir, "public/index.html", "mine")
+	code, output := runBuild(t, "--target=browser", "-o", "public")
+	if got, err := os.ReadFile(filepath.Join(dir, "public/index.html")); err != nil || string(got) != "mine" {
+		t.Errorf("index.html is %q, %v", got, err)
+	}
+	if code != 1 || !strings.Contains(output, "index.html") || strings.Contains(output, "Running go vet") {
+		t.Errorf("exit %d\n%s", code, output)
+	}
+}
+
+func TestTheEnvironmentFileIsReadFirst(t *testing.T) {
+	dir := covT_tinyModule(t)
+	if code, output := runBuild(t, "--target=browser", "--env-file=app.env"); code != 1 || strings.Contains(output, "Running go vet") {
+		t.Errorf("without the file: exit %d\n%s", code, output)
+	}
+	addFile(t, dir, "app.env", "GREETING=hello\nSTRIPE_KEY=sk_live\n")
+	code, output := runBuild(t, "--target=browser", "--env-file=app.env")
+	if code != -1 || !strings.Contains(output, "GREETING, STRIPE_KEY") || strings.Contains(output, "sk_live") {
+		t.Errorf("exit %d\n%s", code, output)
+	}
+}
+
+func TestCheckSaysAWorkerIsTooLarge(t *testing.T) {
+	dir := covT_tinyModule(t)
+	addFile(t, dir, "large.bin", strings.Repeat("x", wasmcmd.WorkerLimit))
+	addFile(t, dir, "large.go", "package main\n\nimport _ \"embed\"\n\n//go:embed large.bin\nvar large string\n\nfunc init() { println(large) }\n")
+	if code, output := runBuild(t, "--target=cloudflare", "--check"); code != 1 || !strings.Contains(output, "at most 64.0 MiB") {
+		t.Errorf("--check for cloudflare: exit %d\n%s", code, output)
+	}
+	if code, output := runBuild(t, "--target=browser", "--check"); code != -1 {
+		t.Errorf("--check for browser: exit %d\n%s", code, output)
+	}
+}
+
+// TestAWasmBuildChecksWhatItCompiles has files only the build compiles, beside
+// a test and a command it does not.
+func TestAWasmBuildChecksWhatItCompiles(t *testing.T) {
+	dir := covT_tinyModule(t)
+	if err := errors.Join(os.Remove(filepath.Join(dir, "main.go")), os.Mkdir(filepath.Join(dir, "worker"), 0o700), os.Mkdir(filepath.Join(dir, "lib"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, dir, "main_js.go", "package main\n\nimport \"buildtest/lib\"\n\nfunc main() { lib.Run() }\n")
+	addFile(t, dir, "lib/lib.go", "package lib\n\nfunc Run() { run() }\n")
+	addFile(t, dir, "lib/run_js.go", "package lib\n\nfunc run() {}\n")
+	addFile(t, dir, "lib/lib_test.go", "package lib\n\nimport \"syscall\"\n\nvar _ = syscall.SIGUSR1\n")
+	addFile(t, dir, "worker/main.go", "package main\n\nimport \"syscall\"\n\nfunc main() { _ = syscall.SIGUSR1 }\n")
+	if code, output := runBuild(t, "--target=browser"); code != -1 {
+		t.Errorf("exit %d\n%s", code, output)
+	}
+	addFile(t, dir, "say_js.go", "package main\n\nimport \"fmt\"\n\nfunc init() { fmt.Printf(\"%d\", \"x\") }\n")
+	if code, output := runBuild(t, "--target=browser"); code != 1 || !strings.Contains(output, "say_js.go") || !strings.Contains(output, "go vet found issues") {
+		t.Errorf("a mistake only this build has: exit %d\n%s", code, output)
 	}
 }

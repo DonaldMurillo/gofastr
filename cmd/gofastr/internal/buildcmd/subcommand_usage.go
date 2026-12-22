@@ -22,8 +22,10 @@ server-action gate, the contract gate (gofastr verify), and go build.
 -o=<output>               binary output path (default bin/server); --output=<output> also works
 --target=browser          compile to WebAssembly and write the static files that run the
                           app in the browser alone, to dist/browser or the -o directory
+                          (experimental)
 --target=cloudflare       compile to WebAssembly and write a Cloudflare Worker, to
-                          dist/cloudflare or the -o directory
+                          dist/cloudflare or the -o directory (experimental)
 --check                   with --target: only report the packages that cannot work there
+                          and a Worker over Cloudflare's size limit
 --env-file=<path>         with --target=browser: the app's environment. Anyone can read it`)
 }

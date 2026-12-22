@@ -31,7 +31,20 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"method": r.Method, "uri": r.URL.RequestURI(), "host": r.Host, "x": r.Header["X-Test"], "body": string(body),
 			"remote": r.RemoteAddr, "tls": r.TLS != nil, "encoding": r.Header.Get("Accept-Encoding"), "site": r.Header.Get("Sec-Fetch-Site"), "page": r.Header.Get("X-Gofastr-Page"), "length": r.ContentLength,
+			"cookie": r.Header.Get("Cookie"), "origins": r.Header["Origin"],
 		})
+	})
+	mux.HandleFunc("/set", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", r.URL.Query().Get("cookie"))
+	})
+	mux.HandleFunc("/members", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if !strings.Contains(r.Header.Get("Cookie"), "strict=1") && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			w.Header().Set("Refresh", "0;url="+r.URL.RequestURI())
+			_, _ = io.WriteString(w, `<meta name="referrer" content="no-referrer">once more`)
+			return
+		}
+		_, _ = fmt.Fprintf(w, "members %s", r.Header.Get("Cookie"))
 	})
 	mux.HandleFunc("/passed", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -94,6 +107,13 @@ func main() {
 		defer func() { _ = resp.Body.Close() }()
 		body, err := io.ReadAll(resp.Body)
 		_, _ = fmt.Fprintf(w, "%d %s %v", resp.StatusCode, body, err)
+	})
+	mux.HandleFunc("/background", func(http.ResponseWriter, *http.Request) {
+		go func() {
+			for range time.Tick(5 * time.Millisecond) {
+				fmt.Println("still running")
+			}
+		}()
 	})
 	mux.HandleFunc("/exit", func(http.ResponseWriter, *http.Request) {
 		fmt.Fprintln(os.Stderr, "the last words")

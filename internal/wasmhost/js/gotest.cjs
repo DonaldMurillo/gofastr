@@ -21,12 +21,14 @@ if (node.env.GOFASTR_WASM_DISK === "memory") {
   cwd = () => "/";
   globalThis.gofastrTestUnsaved = () => fs.flush() !== undefined;
   const output = {1: node.stdout, 2: node.stderr};
-  const {write} = fs;
+  const {write, writeSync} = fs;
   fs.write = (fd, buffer, offset, length, position, done) => {
     if (!output[fd]) return write(fd, buffer, offset, length, position, done);
     nodeFS.writeSync(fd, buffer, offset, length);
     done(null, length);
   };
+  // Go prints a panic with this one.
+  fs.writeSync = (fd, ...rest) => output[fd] ? nodeFS.writeSync(fd, ...rest) : writeSync(fd, ...rest);
   globalThis.process = Object.assign(Object.create(node), {cwd, getuid: () => 0, getgid: () => 0, geteuid: () => 0, getegid: () => 0});
 }
 globalThis.fs = fs;

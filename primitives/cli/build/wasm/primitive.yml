@@ -14,8 +14,10 @@ invariants:
       - test: cmd/gofastr/internal/wasmcmd.TestAPackageThatDoesNotCompileStopsTheBuild
       - test: cmd/gofastr/internal/buildcmd.TestBuildStopsOnAPackageWasmCannotCompile
   - id: what-fails-at-run-time-is-named
-    rule: A package that compiles and starts programs, opens sockets, runs a server of its own, loads plugins, locks files, sends through a guarded transport or is partly written in C is reported with the functions that do it, only when the linker kept one of them or one is short enough to be inlined.
+    rule: A package that compiles and starts programs, opens sockets, runs a server of its own, loads plugins, locks files, sends through a guarded transport or is partly written in C is reported with the functions and variables that do it, only when the app can reach one. A function, method, variable, dot import and copied short function all count; a call through reflection, linkname or a standard library package that uses does not list is not seen, and wasm.md says so.
     enforced_by:
+      - test: cmd/gofastr/internal/wasmcmd.TestEachKindOfCallIsNamed
+      - test: cmd/gofastr/internal/wasmcmd.TestUsesNamesWhatIsThere
       - test: cmd/gofastr/internal/wasmcmd.TestEveryPackageThatCannotWorkIsNamed
       - test: cmd/gofastr/internal/wasmcmd.TestAnExampleAppHasNoFindings
       - test: cmd/gofastr/internal/wasmcmd.TestLinkedSymbolsReadsTheLinkersNames
@@ -27,15 +29,28 @@ invariants:
     rule: A build writes wrangler.jsonc only when the output directory has none.
     enforced_by:
       - test: cmd/gofastr/internal/wasmcmd.TestAWorkerBuildKeepsTheProjectsConfig
-  - id: a-worker-over-the-limit-is-refused
-    rule: A Cloudflare build over WorkerLimit fails before it writes a file.
+  - id: only-a-builds-own-files-are-replaced
+    rule: A build stops, before its gates and again before it writes, when the output directory has a file it would replace that carries no wasmhost.Mark, and it writes through no symbolic link.
     enforced_by:
+      - test: cmd/gofastr/internal/wasmcmd.TestABuildReplacesOnlyWhatABuildWrote
+      - test: cmd/gofastr/internal/wasmcmd.TestPreflightKnowsWhatABuildWrites
+      - test: cmd/gofastr/internal/wasmcmd.TestABuildWritesThroughNoLink
+      - test: internal/wasmhost.TestFilesSayWhatWroteThem
+      - test: cmd/gofastr/internal/buildcmd.TestAWasmBuildKeepsTheProjectsFiles
+  - id: a-public-environment-is-announced
+    rule: A browser build reads --env-file before its gates and prints the name, never the value, of each variable it puts in sw.js.
+    enforced_by:
+      - test: cmd/gofastr/internal/buildcmd.TestTheEnvironmentFileIsReadFirst
+  - id: a-worker-over-the-limit-is-refused
+    rule: A Cloudflare build over WorkerLimit fails before it writes a file, and so does --check.
+    enforced_by:
+      - test: cmd/gofastr/internal/buildcmd.TestCheckSaysAWorkerIsTooLarge
       - test: cmd/gofastr/internal/wasmcmd.TestAWorkerOverTheLimitIsNotWritten
 decisions:
   - id: judge-by-what-is-linked
     date: 2026-12-22
     status: accepted
-    decision: The run-time half of the check reads the functions the linker kept, from its -dumpdep listing, and reports the calls their source makes.
+    decision: The run-time half of the check reads the functions the linker kept, from its -dumpdep listing, and reports the calls their type-checked source makes. When a function that makes one is not in it, the app is linked once more with inlining off in that package, as the compiler may have copied the function into its callers.
     rejected:
       - option: Report every imported package that mentions os/exec, net or cgo.
         why: Most libraries mention one in a function the app never calls, so an app that works would be reported and the check would be ignored.

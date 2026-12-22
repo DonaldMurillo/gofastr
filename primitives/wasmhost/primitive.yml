@@ -16,10 +16,18 @@ invariants:
     enforced_by:
       - property: internal/wasmhost.TestDiskActsAsAFileSystem
   - id: a-failed-save-stops-the-app
-    rule: Once the store refuses a write the disk refuses every later write and flush, and the app stops, so it never answers as if it had saved.
+    rule: Once the store refuses a write the disk refuses every later write and flush, one already waiting for its turn included, and the app stops for good, timers and goroutines too, so it never answers as if it had saved.
     enforced_by:
       - test: internal/wasmhost.TestDiskActsAsAFileSystem
       - test: framework/internal/jshost.TestServesAJavaScriptHost
+  - id: temporary-files-are-not-stored
+    rule: Nothing under /tmp reaches the store, a file moved there before it was saved included, and a file moved out of it does.
+    enforced_by:
+      - test: internal/wasmhost.TestDiskActsAsAFileSystem
+  - id: browser-store-holds-what-the-disk-does
+    rule: The IndexedDB store writes with strict durability and, after truncates and removals, gives back exactly the files and sectors the disk has.
+    enforced_by:
+      - test: internal/wasmhost.TestTheBrowserStoreHoldsWhatTheDiskDoes
   - id: newest-copy-owns-the-files
     rule: A browser build that starts takes the epoch in IndexedDB, and a copy that held an earlier one has its next save refused whole.
     enforced_by:
@@ -29,6 +37,19 @@ invariants:
     enforced_by:
       - test: internal/wasmhost.TestCookiesFollowTheirRules
       - test: examples/teamwork.TestRunsInABrowserWithNoServer
+  - id: a-responses-cookies-are-kept-together
+    rule: The worker saves its cookies before it hands the browser the others, one response at a time, so a save that fails changes neither.
+    enforced_by:
+      - test: internal/wasmhost.TestCookiesFollowTheirRules
+  - id: cross-site-visits-look-cross-site
+    rule: A browser build tells the app Sec-Fetch-Site cross-site, and keeps Strict cookies back, for a visit from another site, one whose page hid its referrer included, unless the tab showed the app or the app sent it on with Refresh; a form without a referrer is always cross-site, and the app sees one Origin.
+    enforced_by:
+      - test: internal/wasmhost.TestTheAppIsToldWhereAVisitComesFrom
+      - test: internal/wasmhost.TestARequestWithoutAReferrer
+  - id: a-hard-reload-reaches-the-app
+    rule: After a reload that skips the worker, boot.html has the running worker take the page over and the app answers it.
+    enforced_by:
+      - test: internal/wasmhost.TestAHardReloadReachesTheApp
   - id: worker-restarts-over-its-storage
     rule: A Cloudflare build finds its files and its generated secret in the Durable Object's storage after an eviction or an exit, and a start that failed is tried again by the next request.
     enforced_by:
@@ -43,6 +64,7 @@ invariants:
     rule: X-Gofastr-Page on a request to a browser build's app is the browser's id of the page that asks, or of the page a navigation opens, never a value the page sent; a passed-on request does not carry it, and a Cloudflare build's app never sees one.
     enforced_by:
       - test: internal/wasmhost.TestTheAppIsToldWhichPageAsks
+      - test: internal/wasmhost.TestTheServerAnswersWhatTheAppPassesOn
       - test: internal/wasmhost.TestWorkerRunsTheApp
   - id: app-is-told-its-host
     rule: GOFASTR_WASM_HOST is browser or cloudflare in the app's environment, and neither an env file nor a Worker's variable changes it.
@@ -53,6 +75,10 @@ invariants:
     rule: The two WebAssembly files of a browser build are named by a hash of what they hold, so a cached one is never the wrong version, and building one app twice writes the same bytes.
     enforced_by:
       - test: internal/wasmhost.TestBrowserFiles
+  - id: sqlite-is-the-noticed-one
+    rule: vendor/sqlite3.wasm has the hash THIRD_PARTY_NOTICES.md names.
+    enforced_by:
+      - test: internal/wasmhost.TestSQLiteIsTheOneTheNoticesName
 decisions:
   - id: official-sqlite-beside-the-app
     date: 2026-12-22
@@ -103,3 +129,14 @@ decisions:
     rejected:
       - option: Download it during gofastr build.
         why: A build would need the network and could differ from one day to the next.
+    upholds: [sqlite-is-the-noticed-one]
+  - id: referrer-tells-the-site
+    date: 2026-12-22
+    status: accepted
+    decision: The worker works out where a visit comes from by its referrer, so a no-referrer policy on the app's pages becomes same-origin.
+    rejected:
+      - option: Trust the page the tab showed before.
+        why: The browser names it also when another site's page moves a tab it holds, so another site's form would pass for the app's own.
+      - option: Count every visit without a referrer as from another site.
+        why: A typed address has none either, and battery/auth's same-site hop, which sends the visitor on without one, would send them on again without end.
+    upholds: [cross-site-visits-look-cross-site]

@@ -25,7 +25,7 @@ test("requests and answers", async (t) => {
     const got = JSON.parse(await text(answer));
     assert.match(got.remote, /^203\.0\.113\.9:\d+$/);
     delete got.remote;
-    assert.deepEqual(got, {method: "PUT", uri: "/echo?q=a%20b&q=%2F", host: "app.test", x: ["1", "2"], body: "höla", tls: true, encoding: "", site: "", page: "", length: 5});
+    assert.deepEqual(got, {method: "PUT", uri: "/echo?q=a%20b&q=%2F", host: "app.test", x: ["1", "2"], body: "höla", tls: true, encoding: "", site: "", page: "", length: 5, cookie: "", origins: null});
   });
   await t.test("http is not https", async () => {
     assert.equal(JSON.parse(await text(await get(running, "", {url: "http://app.test/echo"}))).tls, false);
@@ -86,6 +86,17 @@ test("an app that exits refuses what waits and says why", async () => {
   await assert.rejects(waiting, /exited with code 3/);
   await assert.rejects(get(running, "/echo"), /exited with code 3/);
   assert.match(why.message, /exited with code 3/);
+});
+
+test("a stopped app runs no more of its own work", async (t) => {
+  const store = gofastrMemoryStore(), log = t.mock.method(console, "log", () => {});
+  const running = await boot(store), ticks = (ms) => new Promise((resolve) => setTimeout(() => resolve(log.mock.callCount()), ms));
+  await text(await get(running, "/background"));
+  assert.ok(await ticks(200) > 0);
+  store.failWrites = new Error("disk full");
+  await assert.rejects(get(running, "/save", {method: "POST", body: new Uint8Array(1)}), /disk full/);
+  const before = log.mock.callCount();
+  assert.equal(await ticks(200), before);
 });
 
 test("an app whose store fails stops instead of going on unsaved", async () => {

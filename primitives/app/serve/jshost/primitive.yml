@@ -21,6 +21,10 @@ invariants:
     rule: When the app exits, every request still waiting and every later one is rejected with the exit code and the app's last lines of output.
     enforced_by:
       - test: framework/internal/jshost.TestServesAJavaScriptHost
+  - id: tls-is-the-hosts
+    rule: Start refuses Config.TLS under a JavaScript host before it takes a request.
+    enforced_by:
+      - test: framework/internal/jshost.TestStartRefusesTLS
 decisions:
   - id: a-listener-not-a-handler
     date: 2026-12-22

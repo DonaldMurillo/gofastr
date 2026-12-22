@@ -210,10 +210,13 @@ function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} =
   const cell = alloc(8);
   const extended = 1;
 
+  // final is true of a transaction that has only read: the lock it wants to
+  // write is held by one that waits for it, so SQLite does not wait either.
   function problem(db, rc) {
     const text = cstring(sq.sqlite3_errstr(rc)), detail = db ? cstring(sq.sqlite3_errmsg(db)) : text;
     const busy = rc === 5 ? " (SQLITE_BUSY)" : "";
-    return Object.assign(new Error((detail === text ? text : `${text}: ${detail}`) + ` (${rc})${busy}`), {code: rc});
+    return Object.assign(new Error((detail === text ? text : `${text}: ${detail}`) + ` (${rc})${busy}`),
+      {code: rc, final: !!db && sq.sqlite3_txn_state(db, 0) === 1});
   }
   function raise(db, rc) {
     throw problem(db, rc);
@@ -296,6 +299,9 @@ function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} =
     prepare(db, sql, at) {
       return withBytes(sql, (p) => {
         const code = sq.sqlite3_prepare_v2(db, p + at, sql.length - at + 1, cell, cell + 4);
+        // Preparing PRAGMA busy_timeout sets it, and SQLite would then wait on
+        // the thread the holder of the lock needs.
+        sq.sqlite3_busy_timeout(db, 0);
         if (code) raise(db, code);
         const stmt = view().getUint32(cell, true), tail = view().getUint32(cell + 4, true) - p;
         if (stmt) statements.set(stmt, {db, columns: sq.sqlite3_column_count(stmt), compiled: 0, failure: null, running: false});

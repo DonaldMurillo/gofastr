@@ -91,6 +91,18 @@ test("nothing under /tmp is stored", async () => {
   assert.equal(read(gofastrDisk(store.reopen()), "/kept"), "x");
 });
 
+test("an unsaved file moved under /tmp is not stored until it is moved back", async () => {
+  const store = gofastrMemoryStore(), disk = gofastrDisk(store);
+  const fd = disk.openSync("/scratch", 66);
+  disk.writeSync(fd, Buffer.from("x"), 0, 1, null);
+  disk.renameSync("/scratch", "/tmp/scratch");
+  assert.equal(disk.flush(), undefined);
+  assert.equal(store.writes, 0);
+  disk.renameSync("/tmp/scratch", "/kept");
+  await disk.flush();
+  assert.equal(read(gofastrDisk(store.reopen()), "/kept"), "x");
+});
+
 test("a file removed while open can still be read", async () => {
   const store = gofastrMemoryStore();
   let disk = gofastrDisk(store);
@@ -102,6 +114,56 @@ test("a file removed while open can still be read", async () => {
   await disk.flush();
   disk.readSync(fd, out, 0, 10, 0);
   assert.equal(new TextDecoder().decode(out), "still here");
+});
+
+test("a file of any size removed while open can still be read", async () => {
+  const store = gofastrMemoryStore(), size = 24 << 20;
+  let disk = gofastrDisk(store);
+  const made = disk.openSync("/open", O.O_RDWR | O.O_CREAT), piece = new Uint8Array(1 << 20);
+  for (let at = 0; at < size; at += piece.length) disk.writeSync(made, piece.fill(at >> 20), 0, piece.length, at);
+  await disk.flush();
+  disk = gofastrDisk(store.reopen());
+  const fd = disk.openSync("/open", O.O_RDONLY);
+  disk.unlinkSync("/open");
+  await disk.flush();
+  for (let at = 0; at < size; at += piece.length) {
+    assert.equal(disk.readSync(fd, piece, 0, piece.length, at), piece.length);
+    assert.ok(piece.every((b) => b === at >> 20), `the piece at ${at}`);
+  }
+});
+
+test("a change made while another is stored is stored as it was, after it", async () => {
+  const store = gofastrMemoryStore(), disk = gofastrDisk(store);
+  write(disk, "/a", "first");
+  const first = disk.flush();
+  write(disk, "/a", "second");
+  const second = disk.flush();
+  const fd = disk.openSync("/a", O.O_RDWR);
+  disk.writeSync(fd, new TextEncoder().encode("third!"), 0, 6, 0);
+  assert.equal(store.writes, 1);
+  await first;
+  await second;
+  assert.equal(read(gofastrDisk(store.reopen()), "/a"), "second");
+  await disk.flush();
+  assert.equal(read(gofastrDisk(store.reopen()), "/a"), "third!");
+});
+
+test("a change waiting for one the store refuses is not stored", async () => {
+  const store = gofastrMemoryStore(), failures = [];
+  const disk = gofastrDisk(store, {onFail: (err) => failures.push(err.message)});
+  write(disk, "/a", "kept");
+  await disk.flush();
+  store.failLater = new Error("quota");
+  write(disk, "/a", "lost");
+  const refused = disk.flush();
+  write(disk, "/b", "made after it");
+  const waiting = disk.flush();
+  await assert.rejects(refused, /quota/);
+  await assert.rejects(waiting, /quota/);
+  assert.equal(failures.length, 1);
+  const kept = gofastrDisk(store.reopen());
+  assert.equal(read(kept, "/a"), "kept");
+  assert.throws(() => kept.statSync("/b"), {code: "ENOENT"});
 });
 
 test("a write the store refuses stops every later one", async () => {

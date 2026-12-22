@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -268,6 +269,59 @@ func TestDriverRefusesALockedWriteAfterTheTimeout(t *testing.T) {
 	}
 }
 
+// TestDriverWaitsForALockWithoutStoppingTheApp has a goroutine give the lock
+// back, which it can only do if the one that waits lets it run.
+func TestDriverWaitsForALockWithoutStoppingTheApp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.db")
+	holder, waiter := openAt(t, path), openAt(t, path+"?_pragma=busy_timeout(5000)")
+	mustExec(t, holder, "CREATE TABLE t (n INTEGER)")
+	mustExec(t, waiter, "PRAGMA busy_timeout = 6000")
+	tx, err := holder.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		released <- tx.Rollback()
+	}()
+	start := time.Now()
+	mustExec(t, waiter, "INSERT INTO t VALUES (1)")
+	if waited := time.Since(start); waited > 3*time.Second {
+		t.Errorf("it waited %v for a lock held for 100ms", waited)
+	}
+	if err := <-released; err != nil {
+		t.Error(err)
+	}
+}
+
+func TestDriverRefusesAtOnceWhereWaitingCannotHelp(t *testing.T) {
+	db := openFile(t, "?_txlock=deferred&_pragma=busy_timeout(5000)")
+	mustExec(t, db, "CREATE TABLE t (n INTEGER)")
+	reader, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Rollback() }()
+	var n int
+	if err := reader.QueryRow("SELECT count(*) FROM t").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback() }()
+	if _, err := writer.Exec("INSERT INTO t VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = reader.Exec("INSERT INTO t VALUES (2)")
+	if err == nil || !strings.Contains(err.Error(), "database is locked") || time.Since(start) > 3*time.Second {
+		t.Errorf("a reader that writes beside a writer gave %v after %v", err, time.Since(start))
+	}
+}
+
 func TestDriverStopsForACancelledContext(t *testing.T) {
 	db := openFile(t, "")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -337,6 +391,43 @@ func TestDriverSharesANamedMemoryDatabase(t *testing.T) {
 	var n int
 	if err := other.QueryRow("SELECT n FROM t").Scan(&n); err != nil || n != 7 {
 		t.Errorf("the second handle read %d, %v", n, err)
+	}
+}
+
+// TestDriverReadsTheDSNInOneOrder has settings that contradict or depend on
+// each other, and values that are not one of a parameter's.
+func TestDriverReadsTheDSNInOneOrder(t *testing.T) {
+	for _, c := range []struct{ params, pragma, want string }{
+		{"_foreign_keys=on&_pragma=foreign_keys(0)", "foreign_keys", "1"},
+		{"_pragma=journal_mode(WAL)&_pragma=auto_vacuum(FULL)", "auto_vacuum", "1"},
+		{"_pragma=auto_vacuum(FULL)&_auto_vacuum=Incremental&_journal=Wal", "auto_vacuum", "1"},
+		{"_journal_mode=wal&_journal=", "journal_mode", "delete"},
+		{"_synchronous=off&_sync=extra", "synchronous", "3"},
+		{"_query_only=YES&_auto_vacuum=2", "query_only", "1"},
+	} {
+		db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "a.db")+"?"+c.params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := db.QueryRow("PRAGMA " + c.pragma).Scan(&got); err != nil || got != c.want {
+			t.Errorf("%s: %s is %q, %v, want %s", c.params, c.pragma, got, err, c.want)
+		}
+		_ = db.Close()
+	}
+	for _, params := range []string{"_foreign_keys=tru", "_vacuum=3", "_journal=wa", "_sync=5", "_query_only=2", "_busy_timeout=soon"} {
+		path := filepath.Join(t.TempDir(), "a.db")
+		db, err := sql.Open("sqlite3", path+"?_auto_vacuum=1&_pragma=user_version(1)&"+params)
+		if err == nil {
+			err = db.Ping()
+			_ = db.Close()
+		}
+		if err == nil {
+			t.Errorf("%s was accepted", params)
+		}
+		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+			t.Errorf("%s: the refused connection wrote the database", params)
+		}
 	}
 }
 

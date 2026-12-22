@@ -15,6 +15,8 @@ twins:
       - sqlite/stdlib.TestDriverInWebAssembly
       - sqlite/stdlib.TestDriverRoundTripsEveryType
       - sqlite/stdlib.TestDriverWritersWaitForEachOther
+      - sqlite/stdlib.TestDriverReadsTheDSNInOneOrder
+      - sqlite/stdlib.TestDriverRefusesAtOnceWhereWaitingCannotHelp
     sites:
       - path: sqlite/stdlib/driver_native.go
         note: modernc.org/sqlite.
@@ -28,10 +30,17 @@ invariants:
       - test: sqlite/stdlib.TestForeignKeysOptOutSurvivesEncodingAndCase
       - test: sqlite/stdlib.TestSingleQuotedPragmaSuppressesDefault
   - id: writers-take-turns
-    rule: Transactions that read then write wait for each other up to the busy timeout and lose no update, on both drivers.
+    rule: Transactions that read then write wait for each other up to the busy timeout and lose no update, on both drivers; the wait stops no other goroutine, and a refusal that waiting cannot end is returned at once.
     enforced_by:
+      - test: sqlite/stdlib.TestDriverWaitsForALockWithoutStoppingTheApp
+      - test: sqlite/stdlib.TestDriverRefusesAtOnceWhereWaitingCannotHelp
       - test: sqlite/stdlib.TestDriverWritersWaitForEachOther
       - test: sqlite/stdlib.TestDriverRefusesALockedWriteAfterTheTimeout
+      - test: sqlite/stdlib.TestDriverInWebAssembly
+  - id: dsn-parameters-mean-the-same
+    rule: Both drivers apply the pragmas of a DSN in one order whatever order it has them in, let an alias win over its name, and refuse a value a parameter does not take before they write to the database.
+    enforced_by:
+      - test: sqlite/stdlib.TestDriverReadsTheDSNInOneOrder
       - test: sqlite/stdlib.TestDriverInWebAssembly
   - id: a-commit-is-stored
     rule: What a statement or transaction committed is in the file, and in a WebAssembly build in the host's store, when the call that committed it returns, also when that call returns an error, as INSERT OR FAIL does after the rows it keeps.

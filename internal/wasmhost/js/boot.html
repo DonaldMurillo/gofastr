@@ -24,7 +24,10 @@ body { font: 1rem/1.5 system-ui, sans-serif; display: grid; place-content: cente
     });
     await navigator.serviceWorker.ready;
     if (!navigator.serviceWorker.controller) {
-      await new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, {once: true}));
+      await new Promise((resolve) => {
+        navigator.serviceWorker.addEventListener("controllerchange", resolve, {once: true});
+        registration.active.postMessage("claim");
+      });
     }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
     await fetch(location.href);
