@@ -5,7 +5,7 @@
 //
 // gofastrWasmExec is Go's wasm_exec.js, wrapped by the build in a function of
 // that global object.
-async function gofastrBoot({app, sqliteModule, store, env, address, overrides = {}, onStop = () => {}}) {
+async function gofastrBoot({host, app, sqliteModule, store, env, address, overrides = {}, onStop = () => {}}) {
   const recent = [];
   const fs = gofastrDisk(store, {onFail: (err) => stop(err)});
   const partial = {1: "", 2: ""};
@@ -71,7 +71,7 @@ async function gofastrBoot({app, sqliteModule, store, env, address, overrides = 
 
   const go = new (gofastrWasmExec(scope))();
   go.argv = ["app"];
-  go.env = {HOME: "/", TMPDIR: "/tmp", GOFASTR_REPLICAS: "1", GOFASTR_DISK: "persistent", GOFASTR_SCALE_TO_ZERO: "true", ...env};
+  go.env = {HOME: "/", TMPDIR: "/tmp", GOFASTR_REPLICAS: "1", GOFASTR_DISK: "persistent", GOFASTR_SCALE_TO_ZERO: "true", ...env, GOFASTR_WASM_HOST: host};
   let code = 0;
   go.exit = (n) => (code = n);
   const {instance} = await WebAssembly.instantiate(app, go.importObject).then((r) => r.instance ? r : {instance: r});
@@ -82,17 +82,20 @@ async function gofastrBoot({app, sqliteModule, store, env, address, overrides = 
   const handler = await booted;
 
   // handle answers {method, url, headers, body, signal, remoteAddr} with
-  // {status, headers, body}, where body is a ReadableStream or null.
+  // {status, headers, body, passOn}, where body is a ReadableStream or null. passOn
+  // says the app wants the server behind this host to answer in its place.
   function handle(request) {
     if (stopped) return Promise.reject(stopped);
     return new Promise((resolve, reject) => {
       rejecters.add(reject);
       const settle = (done) => (value) => (rejecters.delete(reject), done(value));
       handler(request, settle(resolve), settle(reject));
-    }).then(({status, headers, read, close}) => {
+    }).then(({status, headers: all, read, close}) => {
+      const headers = all.filter(([name]) => name !== "x-gofastr-answer");
+      const passOn = all.some(([name, value]) => name === "x-gofastr-answer" && value === "network");
       if (request.method === "HEAD" || status === 204 || status === 205 || status === 304) {
         close();
-        return {status, headers, body: null};
+        return {status, headers, body: null, passOn};
       }
       const body = new ReadableStream({
         pull: (stream) => new Promise((resolve, reject) => {
@@ -106,7 +109,7 @@ async function gofastrBoot({app, sqliteModule, store, env, address, overrides = 
         }),
         cancel: () => close(),
       });
-      return {status, headers, body};
+      return {status, headers, body, passOn};
     });
   }
   return {handle, fs, stopped: () => stopped};

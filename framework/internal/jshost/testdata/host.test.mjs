@@ -9,7 +9,7 @@ const sqliteModule = new WebAssembly.Module(readFileSync(`${dir}/sqlite3.wasm`))
 console.error = () => {};
 
 const boot = (store = gofastrMemoryStore(), onStop) =>
-  gofastrBoot({app, sqliteModule, store, env: {}, address: "app.test:443", onStop});
+  gofastrBoot({host: "test", app, sqliteModule, store, env: {}, address: "app.test:443", onStop});
 const get = (running, path, more) => running.handle({method: "GET", url: "https://app.test" + path, headers: [], body: null, ...more});
 const text = async (answer) => new Response(answer.body).text();
 
@@ -25,7 +25,7 @@ test("requests and answers", async (t) => {
     const got = JSON.parse(await text(answer));
     assert.match(got.remote, /^203\.0\.113\.9:\d+$/);
     delete got.remote;
-    assert.deepEqual(got, {method: "PUT", uri: "/echo?q=a%20b&q=%2F", host: "app.test", x: ["1", "2"], body: "höla", tls: true, encoding: "", length: 5});
+    assert.deepEqual(got, {method: "PUT", uri: "/echo?q=a%20b&q=%2F", host: "app.test", x: ["1", "2"], body: "höla", tls: true, encoding: "", site: "", length: 5});
   });
   await t.test("http is not https", async () => {
     assert.equal(JSON.parse(await text(await get(running, "", {url: "http://app.test/echo"}))).tls, false);
