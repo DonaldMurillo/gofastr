@@ -1,0 +1,10 @@
+primitive: childexit
+summary: How a child process itself ended when a program it started still holds its output, shared by the harness Bash tool and hooks, core/cliplugin and the Kiln agent watcher.
+code:
+  - internal/childexit/
+invariants:
+  - id: own-exit-is-the-result
+    rule: Err turns exec.ErrWaitDelay, which Wait returns only for a child that exited 0, into nil and passes every other error through, and Watch reports whether the child exited before its context stopped it, false when it never started.
+    enforced_by:
+      - test: internal/childexit.TestALeftRunningProgramDoesNotChangeTheExit
+      - test: internal/childexit.TestAStoppedChildDidNotExitByItself

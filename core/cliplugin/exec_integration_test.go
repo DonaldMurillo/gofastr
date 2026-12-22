@@ -9,10 +9,37 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/childexit/childexittest"
 )
+
+// A plugin that leaves a program holding its output still ends with its own exit code.
+func TestRunReportsItsOwnExitWithAProgramLeftRunning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
+	prev := ExecGracePeriod
+	ExecGracePeriod = 300 * time.Millisecond
+	t.Cleanup(func() { ExecGracePeriod = prev })
+	for _, want := range []int{0, 3} {
+		var stdout, stderr bytes.Buffer
+		code, err := Run(context.Background(), ExecRequest{
+			PluginName: "forker",
+			Command:    []string{"/bin/sh", "-c", "sleep 60 & echo $!; exit " + strconv.Itoa(want)},
+			Stdin:      strings.NewReader(""),
+			Stdout:     &stdout,
+			Stderr:     &stderr,
+		})
+		childexittest.WantRunning(t, stdout.String())
+		if err != nil || code != want {
+			t.Errorf("Run = %d, %v; the plugin exited %d", code, err, want)
+		}
+	}
+}
 
 // buildTestPlugin compiles a small real Go binary implementing the cliplugin
 // wire contract so tests exercise real subprocess execution, argv preservation,

@@ -184,6 +184,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A command that worked is no longer reported as failed when it leaves a
+  program running, such as a dev server started with `&`: in the harness
+  Bash tool and hooks, in CLI plugins and in Kiln's agent turns. A command
+  that ended in time is also no longer called timed out because of that
+  program.
 - Kiln says which field is wrong when its type does not exist or its name
   cannot be a column, and what is allowed, instead of "internal error". New:
   `entity.FieldTypeNames()` lists the field types a declaration takes.

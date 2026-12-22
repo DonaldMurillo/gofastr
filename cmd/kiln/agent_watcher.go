@@ -15,6 +15,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/cappedbuf"
+	"github.com/DonaldMurillo/gofastr/internal/childexit"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
@@ -268,7 +269,7 @@ func runOneAgentTurn(ctx context.Context, logger *log.Logger, tools *protocol.To
 		return
 	}
 	defer releaseGroup()
-	err = c.Run()
+	err = childexit.Err(c.Run())
 	releaseGroup()
 	resp := strings.TrimSpace(string(stdout.Bytes()))
 
