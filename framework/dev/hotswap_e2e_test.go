@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -738,6 +739,74 @@ func TestHotSwapSurvivesABuildThatGoesAway(t *testing.T) {
 	s.want(`document.querySelector('#greeting').textContent`, "shown")
 	s.want(`getComputedStyle(document.querySelector('#greeting')).paddingLeft`, "5px")
 	s.want(rootSheets, "1")
+}
+
+// cutOff answers as next does until the nth request for path. It sends half of
+// that answer, and from then on hold answers.
+func (s *swapSite) cutOff(next, hold http.Handler, path string, nth int64) http.Handler {
+	var asked atomic.Int64
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path || asked.Add(1) != nth {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		body := rec.Body.Bytes()
+		maps.Copy(w.Header(), rec.Header())
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(body[:len(body)/2])
+		w.(http.Flusher).Flush()
+		s.cur.Store(&hold)
+		panic(http.ErrAbortHandler)
+	})
+}
+
+// An app that crashes can stop in the middle of an answer. The page waits for
+// the next build then, and keeps what was typed.
+func TestHotSwapWaitsAfterAnAnswerThatWasCutOff(t *testing.T) {
+	for name, tc := range map[string]struct {
+		path string
+		nth  int64
+		edit func(*swapBuild)
+	}{
+		"the page":    {"/", 1, func(*swapBuild) {}},
+		"the widgets": {"/__gofastr/widgets", 1, func(*swapBuild) {}},
+		// The browser keeps a manifest that did not change.
+		"the manifest": {"/__gofastr/manifest.js", 1, func(b *swapBuild) { b.routes = []string{"/more"} }},
+		// One that changed is read again, in case every answer differs.
+		"a script that changed": {"/extra.js", 2, func(b *swapBuild) { b.js = "window.__extra = 2;" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := firstBuild()
+			b.raw = fixed(`<input id="memo" name="memo">`)
+			s := newSwapSite(t, b)
+			s.do("type", chromedp.SetValue(chromedp.CSS("#memo"), "typed"))
+
+			asked, held := make(chan struct{}), heldBuild("building", "")
+			var once sync.Once
+			hold := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != dev.LiveReloadStreamURL {
+					once.Do(func() { close(asked) })
+				}
+				held.ServeHTTP(w, r)
+			})
+			next := b
+			next.greeting = "never shown"
+			tc.edit(&next)
+			s.serve(s.cutOff(next.handler(t), hold, tc.path, tc.nth))
+			select {
+			case <-asked:
+			case <-time.After(15 * time.Second):
+				t.Fatalf("%s was not cut off, or the page did not look for the app after it", tc.path)
+			}
+
+			b.greeting = "shown"
+			s.swapTo(b)
+			s.want(`document.querySelector('#greeting').textContent + '/' + document.querySelector('#memo').value`, "shown/typed")
+		})
+	}
 }
 
 // The app's own script changes a number before the page is read a second time.
