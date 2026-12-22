@@ -43,6 +43,12 @@ invariants:
   - id: watcher-ends-before-run-returns
     rule: run waits for the agent watcher to return after cancelling its context and before the journal and database close, so no adapter process outlives kiln and a turn's closing note is journaled.
     judge: Does this change let run return, or close the journal or database, before the agent watcher goroutine has finished?
+  - id: ready-means-listening
+    rule: run listens on --addr before it logs that the runtime is ready or starts an agent, and exits 1 when it cannot. The banner's URLs and an agent's KILN_URL name the bound port, and with --no-http no agent starts, so no agent is sent to a server that is not this Kiln's.
+    enforced_by:
+      - test: cmd/kiln.TestBusyPortEndsTheRun
+      - test: cmd/kiln.TestRunHTTPNamesTheBoundPort
+      - test: cmd/kiln.TestNoHTTPStartsNoAgent
   - id: freeze-reads-without-healing
     rule: kiln freeze reads the journal with journal.ReadFile and never opens it for writing, so a torn tail that a running kiln serve is still appending is left as it is.
     enforced_by:
