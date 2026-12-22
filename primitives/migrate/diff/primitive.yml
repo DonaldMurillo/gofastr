@@ -130,6 +130,12 @@ invariants:
       - test: framework/migrate.TestSweepDiffColumnReadersAgree
     applies:
       - framework/migrate/bulk.go
+  - id: shared-table-is-read-once
+    rule: The key and foreign key readers get each live table once, however many entities are on it, so entities sharing a table that is in sync propose no change on either engine.
+    enforced_by:
+      - test: framework/migrate.TestEntitiesSharingATableDiffClean
+    applies:
+      - framework/migrate/primary_key.go
   - id: sqlite-pragma-table-is-validated
     rule: A SQLite column read refuses a table name SafeIdent refuses before building its PRAGMA.
     enforced_by:

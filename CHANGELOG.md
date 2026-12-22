@@ -184,6 +184,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- On Postgres, `DiffSchema` no longer reports a destructive key change and
+  foreign key changes that are not real when two entities share one table.
 - A Kiln page with a card, callout or link button the design system refuses
   now shows its other blocks. Before, one such block made the whole page
   answer 500, although `add_page` had said ok.
