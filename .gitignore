@@ -164,6 +164,7 @@ kiln-*
 /affected
 /check-embed
 /mutate
+/mergegate
 /repolint
 *.png
 !assets/brand/*.png
