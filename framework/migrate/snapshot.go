@@ -292,12 +292,12 @@ func (g *planDiff) changes() ([]SchemaChange, error) {
 	for _, v := range views {
 		viewRoutines = append(viewRoutines, v.routine(g.dialect))
 	}
-	_, viewDrops, err := routineChanges(viewRoutines, g.prev.Views, viewRemovalOrder)
+	_, viewDrops, err := routineChanges(viewRoutines, g.prev.Views, nil, viewRemovalOrder)
 	if err != nil {
 		return nil, err
 	}
 	routines, _ := partitionRoutinesByDialect(g.plan.Routines, g.dialect)
-	routineUpserts, routineDrops, err := routineChanges(routines, g.prev.Routines, routineRemovalOrder)
+	routineUpserts, routineDrops, err := routineChanges(routines, g.prev.Routines, g.goneNames(), routineRemovalOrder)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +322,7 @@ func (g *planDiff) changes() ([]SchemaChange, error) {
 		return nil, err
 	}
 	if rebuilt {
-		routineUpserts, _, _ = routineChanges(routines, nil, routineRemovalOrder)
+		routineUpserts, _, _ = routineChanges(routines, nil, nil, routineRemovalOrder)
 	}
 	return dedupeChanges(slices.Concat(routineDrops, viewRedrops, viewDrops, moved, restored,
 		tables, pivots, dropped, viewUpserts, routineUpserts)), nil
@@ -656,7 +656,49 @@ func viewChanges(ordered []View, prev map[string]RoutineDef, dialect Dialect, re
 	return drops, creates
 }
 
-func routineChanges(current []Routine, prev map[string]RoutineDef, removalOrder func(removed []string, prev map[string]RoutineDef) []string) (upserts, removals []SchemaChange, err error) {
+// goneNames is the tables and columns, lower case, that the plan drops,
+// renames or retypes.
+func (g *planDiff) goneNames() map[string]bool {
+	gone := map[string]bool{}
+	for table, cols := range g.prev.Tables {
+		next := lookupTableCols(g.next.Tables, table)
+		if len(next) == 0 {
+			gone[asciicase.Lower(tableBase(table))] = true
+		}
+		for col, colType := range cols {
+			if next[col] != colType {
+				gone[asciicase.Lower(col)] = true
+			}
+		}
+	}
+	return gone
+}
+
+func readsAny(body string, names map[string]bool) bool {
+	words := strings.FieldsFunc(body, func(r rune) bool { return r > 127 || !isIdentByte(byte(r)) })
+	return slices.ContainsFunc(words, func(w string) bool { return names[asciicase.Lower(w)] })
+}
+
+var reDropTrigger = regexp.MustCompile(`(?i)^\s*DROP\s+TRIGGER\b`)
+
+// triggerDrops is the DROP TRIGGER statements of a routine's Down. Nothing
+// depends on a trigger, so they can run ahead of the rest.
+func triggerDrops(down string) string {
+	var drops []string
+	walkSQL(down, func(stmt string) {
+		if reDropTrigger.MatchString(stmt) {
+			drops = append(drops, strings.TrimSpace(stmt))
+		}
+	}, func(string) {})
+	return strings.Join(drops, ";\n")
+}
+
+// routineChanges returns the changes that run after the table changes and
+// those that run before them. A changed routine whose recorded body reads a
+// gone name is in both: its triggers go before the tables change, and the
+// Down restores that body once they have changed back.
+func routineChanges(current []Routine, prev map[string]RoutineDef, gone map[string]bool, removalOrder func(removed []string, prev map[string]RoutineDef) []string) (upserts, removals []SchemaChange, err error) {
+	var early []string
 	seen := map[string]bool{}
 	byName := map[string]Routine{}
 	for _, r := range current {
@@ -677,6 +719,13 @@ func routineChanges(current []Routine, prev map[string]RoutineDef, removalOrder 
 				SQL:     r.Up,
 				Down:    r.Down,
 			})
+		case prevDef.Up != r.Up && readsAny(prevDef.Up, gone):
+			early = append(early, name)
+			upserts = append(upserts, SchemaChange{
+				Summary: fmt.Sprintf("routine %s: replace", name),
+				SQL:     r.Up,
+				Down:    triggerDrops(r.Down),
+			})
 		case prevDef.Up != r.Up:
 			upserts = append(upserts, SchemaChange{
 				Summary: fmt.Sprintf("routine %s: replace", name),
@@ -691,27 +740,33 @@ func routineChanges(current []Routine, prev map[string]RoutineDef, removalOrder 
 		}
 	}
 
-	removed := make([]string, 0)
 	for name := range prev {
 		if !seen[name] {
-			removed = append(removed, name)
+			early = append(early, name)
 		}
 	}
-	sort.Strings(removed)
-	for _, name := range removalOrder(removed, prev) {
-		drop := strings.TrimSpace(prev[name].Down)
-		if drop == "" {
-			return nil, nil, fmt.Errorf("routine %q was removed, but the snapshot records no Down for it, "+
-				"so its drop cannot be generated: declare it again with the same Up and a Down "+
-				"(e.g. DROP FUNCTION ...), generate to record the Down, then remove it", name)
+	sort.Strings(early)
+	for _, name := range removalOrder(early, prev) {
+		c, err := earlyRoutineChange(name, prev[name], seen[name])
+		if err != nil {
+			return nil, nil, err
 		}
-		removals = append(removals, SchemaChange{
-			Summary: fmt.Sprintf("routine %s: drop", name),
-			SQL:     drop,
-			Down:    prev[name].Up,
-		})
+		removals = append(removals, c)
 	}
 	return upserts, removals, nil
+}
+
+func earlyRoutineChange(name string, def RoutineDef, replaced bool) (SchemaChange, error) {
+	c := SchemaChange{Summary: fmt.Sprintf("routine %s: drop", name), SQL: strings.TrimSpace(def.Down), Down: def.Up}
+	if replaced {
+		c.Summary += " triggers to replace"
+		c.SQL = triggerDrops(def.Down)
+	} else if c.SQL == "" {
+		return c, fmt.Errorf("routine %q was removed, but the snapshot records no Down for it, "+
+			"so its drop cannot be generated: declare it again with the same Up and a Down "+
+			"(e.g. DROP FUNCTION ...), generate to record the Down, then remove it", name)
+	}
+	return c, nil
 }
 
 func viewRemovalOrder(removed []string, prev map[string]RoutineDef) []string {
