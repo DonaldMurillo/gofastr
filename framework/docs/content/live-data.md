@@ -534,6 +534,12 @@ part of the page stale:
 A region stays stale while either cause holds. One that comes into the
 page while its address is stale is marked as it arrives.
 
+A swap is silent for a screen reader. Put `data-cui-live-say="Marcus wrote:
+…"` on an element inside the region and the page speaks those words when a
+swap changes them. While someone is typing in a region its new content waits;
+an element there with `data-cui-live-held` and `hidden` is shown meanwhile, to
+say that something changed.
+
 A stale region carries `data-cui-live-stale`. `window.__gofastr.liveStatus`
 holds `{stale, addresses, syncFailing}`, updated in place, and
 `gofastr:live-status` fires on `document` each time the addresses or

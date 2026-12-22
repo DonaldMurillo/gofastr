@@ -240,7 +240,7 @@ func TestPlainTransportAbortSurfacesFailure(t *testing.T) {
 		const base = window.__gofastr_transport;
 		window.__res = []; window.__toasts = [];
 		document.getElementById('f').addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));
-		window.__gofastr.toast = (cfg) => { window.__toasts.push(cfg?.title || ''); return {}; };
+		window.__gofastr.toast = (cfg) => { window.__toasts.push((cfg?.title || '') + ' ' + (cfg?.body || '') + ' ' + cfg?.ttl); return {}; };
 		window.__gofastr_transport = (u, init) => {
 			if (!String((u && u.url) || u).includes('/rpc/refuse')) return base(u, init);
 			return Promise.reject(new DOMException('timed out', 'AbortError'));
@@ -260,6 +260,10 @@ func TestPlainTransportAbortSurfacesFailure(t *testing.T) {
 	}
 	if results != `[false]` || !strings.Contains(toasts, "Could not complete that submission.") {
 		t.Errorf("plain AbortError: res=%s toasts=%s; want [false] and submit_failed toast", results, toasts)
+	}
+	// It may have gone through, so the reader is told to look, and the words stay.
+	if !strings.Contains(toasts, "whether it went through") || !strings.Contains(toasts, ` 0"`) {
+		t.Errorf("a submit with no answer toasts %s; want submit_lost and ttl 0", toasts)
 	}
 }
 

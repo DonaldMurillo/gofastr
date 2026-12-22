@@ -160,6 +160,10 @@ invariants:
     rule: SearchInput panics on a Method other than GET or POST.
     enforced_by:
       - test: framework/ui.TestSearchInputPanicOnInvalidMethod
+  - id: search-shows-the-words-of-its-results
+    rule: A SearchInput that submits by GET sets autocomplete="off", unless ExtraAttrs sets its own, so Back shows the words of that page's results and not what the browser remembers being typed there last.
+    enforced_by:
+      - test: framework/ui.TestSearchInputKeepsThePagesWords
   - id: search-extras-keep-type-and-name
     rule: SearchInput's ExtraAttrs cannot change the input's type or name in any letter case, and a value passes through.
     enforced_by:

@@ -295,6 +295,15 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestSafeRPCOmitsCSRFHeader
     judge: Does this change add or modify a state-changing fetch in a runtime or behaviour module without reading meta[name="csrf-token"] and sending X-CSRF-Token?
+  - id: a-double-press-saves-once
+    rule: A form emptied by data-cui-rpc-reset ignores a press within 250 ms of the reset while nothing was typed since, so the second press of a double click is not a save of an empty form.
+    enforced_by:
+      - test: core-ui/runtime.TestSecondPressAfterAResetSendsNothing
+      - test: core-ui/runtime.TestNamedControlsLetTheFormFinish
+  - id: a-lost-answer-is-not-a-refusal
+    rule: A plain form that got no answer toasts runtime.submit_failed with runtime.submit_lost under it, and the toast stays until it is closed, because the save may have gone through.
+    enforced_by:
+      - test: core-ui/runtime.TestPlainTransportAbortSurfacesFailure
   - id: a-redrawn-form-keeps-its-redirect
     rule: A plain form follows the redirect of its own save even when a live region redrew without it before the answer; a navigation or a newer save still wins.
     enforced_by:

@@ -121,7 +121,20 @@
     const input = doc.getElementById(root.dataset.huiDropInput), list = q(root, '[data-hui-drop-list]'), status = q(root, '[data-hui-drop-status]');
     if (!input || !list) return;
     list.textContent = '';
-    const files = input.files, names = [];
+    const box = root.closest('[data-hui-field]') || root, max = root.dataset.huiDropMax, big = max && [...input.files].find((f) => f.size > max * 1048576);
+    q(box, '[data-hui-drop-error]')?.remove();
+    // A file over the limit is refused here, where it was chosen, and never sent.
+    if (big) {
+      const p = doc.createElement('p');
+      p.setAttribute('data-hui-field-error', 'live');
+      p.setAttribute('data-hui-drop-error', '');
+      p.setAttribute('role', 'alert');
+      p.textContent = (root.dataset.huiDropBig || '').replaceAll('{{name}}', () => big.name).replaceAll('{{size}}', () => NS.formatNumber(Math.ceil(big.size / 1048576)));
+      input.value = '';
+      box.append(p);
+    }
+    const files = input.files, names = [], clear = q(root, '[data-hui-drop-clear]');
+    if (clear) clear.hidden = !files.length;
     for (const f of files) {
       list.appendChild(doc.createElement('li')).textContent = f.name;
       names.push(f.name);
@@ -137,6 +150,13 @@
 
   function armDrop(root) {
     if (!once(root, 'drop')) return;
+    on(root, 'click', (e) => {
+      const input = e.target.closest('[data-hui-drop-clear]') && doc.getElementById(root.dataset.huiDropInput);
+      if (!input) return;
+      input.value = '';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.focus();
+    });
     const stop = (e) => { e.preventDefault(); e.stopPropagation(); }, clr = () => { delete root.dataset.huiDropOver; };
     for (const ev of ['dragenter', 'dragover']) on(root, ev, (e) => { stop(e); root.dataset.huiDropOver = ''; });
     on(root, 'dragleave', clr);

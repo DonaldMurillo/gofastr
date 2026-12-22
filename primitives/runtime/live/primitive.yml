@@ -194,6 +194,19 @@ invariants:
       - test: core-ui/live.TestLiveDeferredRegionSettlesOnTheRevertedContent
       - test: core-ui/live.TestLiveSwapKeepsFocusDetailsAndScroll
       - test: core-ui/live.TestLiveRegionSwapKeepsFocusOnGripsAndTriggers
+  - id: a-swap-says-what-changed
+    rule: A swapped region whose data-cui-live-say words differ from the ones it replaced has them spoken once through the page's announcer, several regions' together; the first render says nothing. Words marked data-cui-live-held in a region show while an edit in it keeps new content waiting, and go with the swap.
+    enforced_by:
+      - test: core-ui/live.TestLiveSwapSpeaksWhatChanged
+      - test: core-ui/live.TestLiveHeldRegionSaysSo
+  - id: a-swap-does-not-move-the-page
+    rule: What the reader sees of a region that starts above the screen stands where it stood after a swap changes what is above it.
+    enforced_by:
+      - test: core-ui/live.TestLiveSwapKeepsTheReadersPlaceOnThePage
+  - id: a-reset-form-lets-its-region-in
+    rule: The control left focused by a form's own reset holds no edit, so it does not keep its region's new content out until something is typed there again.
+    enforced_by:
+      - test: core-ui/live.TestLiveResetFormLetsItsRegionIn
   - id: agrees-with-the-real-server
     rule: In a browser against framework/live itself, with two people signed in through battery/auth on a uihost page whose region follows a channel, a mutation from one session reaches the other's region and field without a reload, an optimistic write shows at once and commits, a write against a version changed elsewhere answers 409 and shows the value that won, and a stream that drops and comes back re-reads the page.
     enforced_by:

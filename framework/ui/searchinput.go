@@ -151,6 +151,15 @@ func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
 		}
 		safe["value"] = cfg.Value
 	}
+	// Back opens the page of an earlier search, and the browser refills the
+	// field with what was typed there last: the words of the next search.
+	// autocomplete="off" keeps the page's own.
+	if _, own := safe["autocomplete"]; cfg.Action != "" && cfg.Method != "POST" && !own {
+		if safe == nil {
+			safe = html.Attrs{}
+		}
+		safe["autocomplete"] = "off"
+	}
 	return safe
 }
 

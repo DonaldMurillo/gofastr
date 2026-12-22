@@ -216,3 +216,23 @@ func TestSearchInputTypedValueAndLabel(t *testing.T) {
 		}
 	}
 }
+
+// TestSearchInputKeepsThePagesWords: the browser would refill the field on
+// Back with the next search's words, beside this page's results.
+func TestSearchInputKeepsThePagesWords(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg  SearchInputConfig
+		want string
+	}{
+		"get":   {SearchInputConfig{Name: "q", ID: "q", Action: "/find", Value: "cache"}, `autocomplete="off"`},
+		"empty": {SearchInputConfig{Name: "q", ID: "q", Action: "/find"}, `autocomplete="off"`},
+		"own":   {SearchInputConfig{Name: "q", ID: "q", Action: "/find", ExtraAttrs: map[string]string{"autocomplete": "on"}}, `autocomplete="on"`},
+	} {
+		if got := string(SearchInput(tc.cfg)); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %s lacks %s", name, got, tc.want)
+		}
+	}
+	if got := string(SearchInput(SearchInputConfig{Name: "q", ID: "q"})); strings.Contains(got, "autocomplete") {
+		t.Errorf("a field with no form of its own sets autocomplete: %s", got)
+	}
+}
