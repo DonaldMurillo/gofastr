@@ -1,6 +1,7 @@
 package entityui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -232,24 +233,28 @@ func (u *UI) activityLead(ctx context.Context, m *meta, e AuditEntry, changed bo
 	return i18nui.HTML(ctx, key, vars)
 }
 
-func (u *UI) actorLabel(ctx context.Context, id string) (label string) {
-	if id == "" {
-		return i18nui.EntityActivitySystem.Text(ctx)
-	}
-	if u.actorName == nil {
-		return id
+// ActorName is the name WithActorName's function gives id: "" when it
+// gives none or a blank one, when it panics (logged), when id is empty or
+// when no function is set.
+func (u *UI) ActorName(ctx context.Context, id string) (name string) {
+	if u == nil || u.actorName == nil || id == "" {
+		return ""
 	}
 	defer func() {
 		if r := recover(); r != nil {
 			//gofastr:allow(recoverlog) logs only the panic value's type: its text may carry account data
 			slog.ErrorContext(ctx, "entityui: actor name panicked", "panic", fmt.Sprintf("%T", r))
-			label = id
+			name = ""
 		}
 	}()
-	if n := u.actorName(ctx, id); n != "" {
-		return n
+	return strings.TrimSpace(u.actorName(ctx, id))
+}
+
+func (u *UI) actorLabel(ctx context.Context, id string) string {
+	if id == "" {
+		return i18nui.EntityActivitySystem.Text(ctx)
 	}
-	return id
+	return cmp.Or(u.ActorName(ctx, id), id)
 }
 
 func (m *meta) transitionLabel(ctx context.Context, key string) string {

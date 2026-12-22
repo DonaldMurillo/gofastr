@@ -71,6 +71,7 @@ func compileWasm(opts buildOptions) *wasmcmd.Compiled {
 		cli.Fail("%v", err)
 		return nil
 	}
+	cli.Warn("A %s build is an experiment and not supported yet. Any release can change or break it, so do not depend on it for a live app.", opts.target)
 	return compiled
 }
 
