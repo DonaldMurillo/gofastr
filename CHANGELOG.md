@@ -128,6 +128,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **An inbound webhook whose sender hangs up is still recorded.** When the
+  sender closed the connection just as its event was queued,
+  `webhook.IngestHandler` lost the event's dedupe key with
+  `SQLInboundStore`, so the resend ran the event twice. An event the queue
+  refused stayed `received` instead of `failed`.
 - **The docs match the code.** The guides, the README and the site were
   checked claim by claim, and 66 guides changed. Quickstarts that did
   not run now do (the AppSpec tutorial's owned files, `battery/service`,
