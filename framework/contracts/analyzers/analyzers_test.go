@@ -5,6 +5,7 @@ import (
 	"go/format"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -185,6 +186,60 @@ func TestSameRouteInDifferentPackagesIsNotDuplicate(t *testing.T) {
 	assertNot(t, ds, contracts.RuleDuplicateRoute, "separate packages are separate programs")
 }
 
+// TestRouteTableReadsEachRegistration: what the table holds for each call
+// that registers something, and what it leaves out.
+func TestRouteTableReadsEachRegistration(t *testing.T) {
+	dir := t.TempDir()
+	seedFixture(t, dir, map[string]string{"go.mod": "module example.com/app\n\ngo 1.26\n", "main.go": `package main
+
+import (
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+func wire(app *framework.App, h http.Handler, name string) {
+	r := app.Router()
+	app.Entity("posts", cfg)
+	app.Entity(name, cfg)
+	app.Entity()
+	framework.GroupEntity(admin, "notes", cfg)
+	uiapp.NewScreen("/about", About{})
+	uiapp.NewScreen("about", About{})
+	uiapp.NewScreen(name, About{})
+	uiapp.NewScreen()
+	r.Handle("GET", "/a", h)
+	r.HandleFunc(name, "/b", h)
+	r.Handle("GET", name, h)
+	r.Handle("GET")
+	r.Post("/c", h)
+	r.Get("/d")
+	r.Get()
+	r.Post(name, h)
+	r.Use("/e", h)
+	h.Get("/f", h)
+}
+`})
+	pass, err := contracts.NewPass(dir, contracts.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := analyzers.Routes(pass)
+	var routes, entities []string
+	for _, r := range table.Routes {
+		routes = append(routes, fmt.Sprintf("%s %s %q screen=%v", r.Method, r.Pattern, r.Handler, r.Screen))
+	}
+	for _, e := range table.Entities {
+		entities = append(entities, e.Name+" in "+e.Group)
+	}
+	if want := []string{`GET /a "h" screen=false`, `GET /about "?" screen=true`, `POST /c "h" screen=false`, `GET /d "" screen=false`}; !slices.Equal(routes, want) {
+		t.Errorf("routes:\n got %q\nwant %q", routes, want)
+	}
+	if want := []string{"posts in ", "notes in admin"}; !slices.Equal(entities, want) {
+		t.Errorf("entities: got %q, want %q", entities, want)
+	}
+}
+
 func TestGroupPrefixIsAppliedAndGuardsRecognised(t *testing.T) {
 	ds := fixture(t, map[string]string{
 		"main.go": `package main
@@ -206,6 +261,51 @@ func TestUnguardedMutationIsReported(t *testing.T) {
 		"main.go": routerFile(`	r.Handle("DELETE", "/users/{id}", nil)`),
 	})
 	assertHas(t, ds, contracts.RuleUnguardedMutation)
+}
+
+// The access-control page's quickstart guards one route by wrapping its
+// handler, and the rule called that route unguarded.
+func TestAWrappedHandlerIsGuarded(t *testing.T) {
+	const head = `package main
+
+import (
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+	mw "github.com/DonaldMurillo/gofastr/core/middleware"
+	"example.com/app/local"
+)
+
+func wire(app *framework.App, h http.Handler, guard func(http.Handler) http.Handler) {
+	r := app.Router()
+	`
+	for name, tc := range map[string]struct {
+		route   string
+		guarded bool
+	}{
+		"the quickstart":              {`r.Post("/posts", framework.RequirePermission("posts:write")(http.HandlerFunc(create)))`, true},
+		"access package":              {`r.Post("/posts", access.RequirePermission("posts:write")(h))`, true},
+		"signed in":                   {`r.Post("/posts", auth.RequireSession()(h))`, true},
+		"role on Handle":              {`r.Handle("DELETE", "/posts/{id}", auth.RequireRole("admin")(h))`, true},
+		"inside another wrapper":      {`r.Post("/posts", mw.Timeout(5)(auth.RequireSession()(h)))`, true},
+		"in a chain":                  {`r.Post("/posts", mw.Chain(mw.RequestID(), auth.RequireSession())(h))`, true},
+		"no guard":                    {`r.Post("/posts", mw.Timeout(5)(h))`, false},
+		"a scope check passes anyone": {`r.Post("/posts", auth.RequireScope("posts:write")(h))`, false},
+		"another package's name":      {`r.Post("/posts", local.RequireSession()(h))`, false},
+		"a guard it cannot read":      {`r.Post("/posts", guard(h))`, false},
+		"a guard inside the handler":  {`r.Post("/posts", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = auth.RequireSession() }))`, false},
+		"no handler":                  {`r.Post("/posts")`, false},
+		"a constructor never applied": {`r.Post("/posts", newHandler(auth.RequireSession))`, false},
+	} {
+		ds := fixture(t, map[string]string{"main.go": head + tc.route + "\n}\n"})
+		if tc.guarded {
+			assertNot(t, ds, contracts.RuleUnguardedMutation, name)
+			continue
+		}
+		t.Run(name, func(t *testing.T) { assertHas(t, ds, contracts.RuleUnguardedMutation) })
+	}
 }
 
 // GOFASTR1004's premise, that sorting a table is not navigation, is a

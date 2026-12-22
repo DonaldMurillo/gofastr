@@ -23,6 +23,14 @@ invariants:
     enforced_by:
       - test: framework/contracts/analyzers.TestGroupPrefixIsAppliedAndGuardsRecognised
       - test: framework/contracts/analyzers.TestSweepAppGroupPrefixSqueezesDoubleSlashes
+  - id: route-table-reads-literal-registrations
+    rule: The route table holds each entity, screen and route registered under a literal name, verb and pattern, a screen only when its pattern starts with /, and skips a call that has none.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestRouteTableReadsEachRegistration
+  - id: wrapped-handler-is-guarded
+    rule: A route whose handler argument is built by framework or access RequirePermission or by battery/auth RequireAuth, RequireRole or RequireSession is guarded; a scope check that admits anonymous callers and a guard only named inside a function literal are not.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestAWrappedHandlerIsGuarded
   - id: method-case-finding
     rule: GOFASTR1005 names an unrecognised verb as such with no fix, and offers the uppercase edit only when the quoted verb appears once on its line.
     enforced_by:

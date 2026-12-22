@@ -66,8 +66,21 @@ few lines, and link the PR or the docs page for the rest.
   and `GOFASTR2006` (JavaScript the runtime does not manage). See
   [Contracts](framework/docs/content/contracts.md#ask-why).
 
+- `crud.HookRefusalStatus(err)` is the HTTP status a hook's refusal
+  answers with, for code that writes in process. `uihost.SetObserver`
+  reports the screen each page request matched, for test tooling.
+
 ### Changed
 
+- **A `BeforeCreate`, `BeforeUpdate` or `BeforeDelete` hook picks its HTTP
+  status.** Returning
+  `handler.Errorf(http.StatusForbidden, ...)` or an error wrapping
+  `crud.ErrForbidden` now answers that status; it answered 400 before. A
+  client that checks for the 400 needs the new code. A hook's
+  `ValidationError` now answers with its `fields`, and any other error is
+  still 400. See
+  [hooks](framework/docs/content/hooks-and-transactions.md#hook-points)
+  ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)).
 - **`battery/rtc` is listed as Experimental.** `stability.md` and the
   stability manifest left it out, though its guide already said so. The
   package is unchanged.
@@ -124,6 +137,17 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
+  - Hooks no longer receive the `_csrf` form field.
+  - An in-process write or a hook may set a Timestamp to a `time.Time`.
+    `ValidationError.Error()` names each field and its message.
+  - `gofastr verify` counts a screen a `TestHarness` test requested as
+    reached (`GOFASTR1101`), and a handler wrapped in
+    `framework.RequirePermission` or `auth.RequireSession` as guarded
+    (`GOFASTR1902`). The rule's example now compiles.
+  - An entity named in both `Related` and `RelatedAt` is listed once.
+  - The docs cover `Extensions.FilesURL`, `RelatedAt`, and the names MCP
+    tools use for arguments and answers.
 - **A checkbox or radio that sends an RPC keeps the reader's choice.** The
   runtime cancelled the click, so the browser put the control back: a
   `SegmentedControl` with `RPCPath` sent the new value and still showed

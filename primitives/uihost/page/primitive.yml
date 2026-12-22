@@ -2,6 +2,7 @@ primitive: uihost.page
 summary: The full-page render - ServeHTTP and handlePage, the document shell, chrome and head injection, the inline head data, first-paint CSS inlining, script registration and stale-markup reloads.
 code:
   - framework/uihost/page.go
+  - framework/uihost/observe.go
   - framework/uihost/headdata.go
   - framework/uihost/firstpaint.go
   - framework/uihost/firstpaint_cache.go
@@ -14,6 +15,10 @@ code:
 docs:
   - framework/docs/content/runtime-contract.md
 invariants:
+  - id: observer-gets-the-matched-pattern
+    rule: SetObserver's function is called with the matched screen's own pattern on a full page and on a client-side navigation, never for a path no screen matches, and a panic in it does not fail the page.
+    enforced_by:
+      - test: framework/uihost.TestObserverSeesTheScreensPattern
   - id: static-export-is-readable
     rule: IsStaticExport reports true for a context inside RenderStaticPage or RenderStaticNotFoundPage and false for a live request or a plain context, so layout parts that need a server can render nothing in an export.
     enforced_by:

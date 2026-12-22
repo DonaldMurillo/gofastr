@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
@@ -212,7 +213,8 @@ func TestOverrideSuccessOneAuditRow(t *testing.T) {
 
 // A write crud refuses answers what crud meant, never a 500: a caller
 // who holds the capability but not the entity's update permission gets
-// 403, and a hook's refusal gets 400.
+// 403, and a hook's refusal gets the status the hook chose, 400 when it
+// chose none.
 func TestOverrideWriteRefusalStatus(t *testing.T) {
 	gated := func(ents map[string]entity.EntityConfig) {
 		inv := ents["invoices"]
@@ -231,17 +233,22 @@ func TestOverrideWriteRefusalStatus(t *testing.T) {
 		t.Fatal("the form drew for a caller who may not update the record")
 	}
 
-	w = newOverrideWorld(t, nil)
-	ch, err := w.x.host.Crud(mustEntity(t, w.x, "invoices"))
-	if err != nil {
-		t.Fatal(err)
+	for want, refusal := range map[int]error{
+		http.StatusBadRequest: errors.New("closed period"),
+		http.StatusForbidden:  handler.Errorf(http.StatusForbidden, "closed period"),
+	} {
+		w = newOverrideWorld(t, nil)
+		ch, err := w.x.host.Crud(mustEntity(t, w.x, "invoices"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch.Hooks.RegisterHook(hook.BeforeUpdate, func(context.Context, any) error { return refusal })
+		rec = postOverride(t, w, overrideCtx(overridePolicy(t, "invoices:override_state"), "boss"), "application/json", `{"state":"paid","reason":"hook says no"}`)
+		if rec.Code != want {
+			t.Fatalf("hook refusal: status %d, want %d: %s", rec.Code, want, rec.Body.String())
+		}
+		assertInvoiceUntouched(t, w)
 	}
-	ch.Hooks.RegisterHook(hook.BeforeUpdate, func(context.Context, any) error { return errors.New("closed period") })
-	rec = postOverride(t, w, overrideCtx(overridePolicy(t, "invoices:override_state"), "boss"), "application/json", `{"state":"paid","reason":"hook says no"}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("hook refusal: status %d, want 400: %s", rec.Code, rec.Body.String())
-	}
-	assertInvoiceUntouched(t, w)
 }
 
 // assertInvoiceUntouched pins the guard tests' other half: nothing

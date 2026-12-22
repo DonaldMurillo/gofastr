@@ -222,100 +222,134 @@ func (ch *CrudHandler) coerceBeforeHooks(s schema.Schema, body map[string]any, u
 	return cleared
 }
 
+// timestampValue is a Timestamp column's raw value in the text validation
+// reads: a Go time formatted, a form's zoneless text given its zone, and
+// a nil *time.Time as nil. Anything else is returned as it came.
+func timestampValue(raw any) any {
+	switch v := raw.(type) {
+	case string:
+		if ts, ok := zonelessTimestamp(v); ok {
+			return ts
+		}
+	case *time.Time:
+		if v == nil {
+			return nil
+		}
+		return schema.TimestampArg(v)
+	case time.Time:
+		return schema.TimestampArg(v)
+	}
+	return raw
+}
+
 func (ch *CrudHandler) coerceColumnValues(body map[string]any, lenient bool) error {
 	for _, f := range ch.snapshotFields() {
 		raw, ok := body[f.Name]
 		if !ok {
 			continue
 		}
-		if f.Type == schema.Bool {
-			if b, ok := boolSpelling(raw); ok {
-				body[f.Name] = b
-			}
-			continue
-		}
-		if s, isText := raw.(string); isText && f.Type == schema.Float {
-			if n, ok := floatText(s); ok {
-				body[f.Name] = n
-			}
-			continue
-		}
-		if s, isText := raw.(string); isText && f.Type == schema.Timestamp {
-			if ts, ok := zonelessTimestamp(s); ok {
-				body[f.Name] = ts
-			}
-			continue
-		}
-		if f.Type == schema.Relation && ch.Entity != nil && entity.RelationHoldsInt(ch.Registry, ch.Entity, f.Name) {
-			if raw == nil || raw == "" {
-				continue
-			}
-			s, ok := relationIntText(raw)
-			if !ok {
-				if lenient {
-					continue
-				}
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: schema.ReasonNotInteger}}}}
-			}
-			body[f.Name] = s
-			continue
-		}
-		if n, isNum := raw.(json.Number); isNum && f.Type != schema.Int && f.Type != schema.JSON {
-			fl, err := n.Float64()
-			if err != nil {
-				if lenient {
-					continue
-				}
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: schema.ReasonNotFinite}}}}
-			}
-			body[f.Name] = fl
-			continue
-		}
-		if f.Type != schema.Int {
-			continue
-		}
-		switch x := raw.(type) {
-		case json.Number:
-			if i, err := x.Int64(); err == nil {
-				body[f.Name] = i
-				continue
-			}
-			fl, err := x.Float64()
-			if err != nil || !integerText(x.String()) {
-				if lenient {
-					continue
-				}
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: schema.ReasonNotInteger}}}}
-			}
-			if i, ok := exactFloatInt64(fl); ok {
-				body[f.Name] = i
-				continue
-			}
-			if fl == math.Trunc(fl) && !lenient {
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: reasonBeyondPrecision}}}}
-			}
-		case float64:
-			if i, ok := exactFloatInt64(x); ok {
-				body[f.Name] = i
-				continue
-			}
-			if x == math.Trunc(x) && !lenient {
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: reasonBeyondPrecision}}}}
-			}
-		case float32:
-			if i, ok := exactFloatInt64(float64(x)); ok {
-				body[f.Name] = i
-				continue
-			}
-			if float64(x) == math.Trunc(float64(x)) && !lenient {
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: reasonBeyondPrecision}}}}
-			}
-		case string:
-			if i, err := strconv.ParseInt(x, 10, 64); err == nil {
-				body[f.Name] = i
-			}
-		default:
+		v, refused := ch.columnValue(f, raw)
+		if refused.IsZero() {
+			body[f.Name] = v
+		} else if !lenient {
+			return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: refused}}}}
 		}
 	}
 	return nil
+}
+
+// columnValue is raw as f's column binds it, or the reason it cannot be; a
+// value it has no reading for is returned as it came, for validation.
+func (ch *CrudHandler) columnValue(f schema.Field, raw any) (any, i18n.Phrase) {
+	switch f.Type {
+	case schema.JSON:
+		return raw, i18n.Phrase{}
+	case schema.Int:
+		return intColumnValue(raw)
+	case schema.Bool:
+		if b, ok := boolSpelling(raw); ok {
+			return b, i18n.Phrase{}
+		}
+		return raw, i18n.Phrase{}
+	case schema.Timestamp:
+		return finiteNumber(timestampValue(raw))
+	case schema.Float:
+		return floatColumnValue(raw)
+	case schema.Relation:
+		if ch.Entity != nil && entity.RelationHoldsInt(ch.Registry, ch.Entity, f.Name) {
+			return intRelationValue(raw)
+		}
+		return finiteNumber(raw)
+	default:
+		return finiteNumber(raw)
+	}
+}
+
+func floatColumnValue(raw any) (any, i18n.Phrase) {
+	s, isText := raw.(string)
+	if !isText {
+		return finiteNumber(raw)
+	}
+	if n, ok := floatText(s); ok {
+		return n, i18n.Phrase{}
+	}
+	return raw, i18n.Phrase{}
+}
+
+func intRelationValue(raw any) (any, i18n.Phrase) {
+	if raw == nil || raw == "" {
+		return raw, i18n.Phrase{}
+	}
+	s, ok := relationIntText(raw)
+	if !ok {
+		return raw, schema.ReasonNotInteger
+	}
+	return s, i18n.Phrase{}
+}
+
+func finiteNumber(raw any) (any, i18n.Phrase) {
+	n, isNum := raw.(json.Number)
+	if !isNum {
+		return raw, i18n.Phrase{}
+	}
+	fl, err := n.Float64()
+	if err != nil {
+		return raw, schema.ReasonNotFinite
+	}
+	return fl, i18n.Phrase{}
+}
+
+func intColumnValue(raw any) (any, i18n.Phrase) {
+	switch x := raw.(type) {
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return i, i18n.Phrase{}
+		}
+		fl, err := x.Float64()
+		if err != nil || !integerText(x.String()) {
+			return raw, schema.ReasonNotInteger
+		}
+		return wholeFloat(raw, fl)
+	case float64:
+		return wholeFloat(raw, x)
+	case float32:
+		return wholeFloat(raw, float64(x))
+	case string:
+		if i, err := strconv.ParseInt(x, 10, 64); err == nil {
+			return i, i18n.Phrase{}
+		}
+	}
+	return raw, i18n.Phrase{}
+}
+
+// wholeFloat is fl as an int64 when it holds one exactly; raw stays for
+// validation when fl has a fraction.
+func wholeFloat(raw any, fl float64) (any, i18n.Phrase) {
+	if i, ok := exactFloatInt64(fl); ok {
+		return i, i18n.Phrase{}
+	}
+	if fl == math.Trunc(fl) {
+		return raw, reasonBeyondPrecision
+	}
+	return raw, i18n.Phrase{}
 }
