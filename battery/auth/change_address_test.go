@@ -174,52 +174,77 @@ func TestTxAccountWritesStoreTheCanonicalAddress(t *testing.T) {
 		}
 		return s, nil
 	}
-	for _, tc := range []struct {
-		name, typed, stored, moved, lands string
-		rule                              func(string) (string, error)
-	}{
+	for _, tc := range []canonicalCase{
 		{"default", " Elena@Client.test", "elena@client.test", "Elena.R@Client.test ", "elena.r@client.test", nil},
 		{"own rule", "Elena+portal@Client.test", "elena@client.test", "E+new@Client.test", "e@client.test", plus},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, ctx := newAddressRig(t, tc.rule), context.Background()
-			create := func(email string) (u User, err error) {
-				err = f.tx(t, func(tx *sql.Tx) (err error) { u, err = f.store.CreateUserNoPasswordTx(ctx, tx, email, nil); return })
-				return
-			}
-			u, err := create(tc.typed)
-			if err != nil || u.GetEmail() != tc.stored {
-				t.Fatalf("created %v, %v", u, err)
-			}
-			if _, err := f.links.CreateLink(ctx, tc.typed, MagicLinkOptions{}); err != nil {
-				t.Errorf("a link for the address as typed: %v", err)
-			}
-			if _, err := create(tc.stored); !errors.Is(err, ErrEmailTaken) {
-				t.Errorf("a second account for one address: %v", err)
-			}
-			if _, err := f.store.CreateUserNoPassword(ctx, tc.typed, nil); !errors.Is(err, ErrEmailTaken) {
-				t.Errorf("a second account outside a transaction: %v", err)
-			}
-			change := func(email string) error {
-				return f.tx(t, func(tx *sql.Tx) error { return f.store.ChangeEmailTx(ctx, tx, u.GetID(), email) })
-			}
-			if err := change(tc.moved); err != nil {
-				t.Fatal(err)
-			}
-			if _, _, err := f.store.FindByEmail(ctx, tc.lands); err != nil {
-				t.Errorf("the account is not under %q: %v", tc.lands, err)
-			}
-			if _, err := f.links.CreateLink(ctx, tc.moved, MagicLinkOptions{}); err != nil {
-				t.Errorf("a link for the new address as typed: %v", err)
-			}
-			for _, empty := range []string{"", "  "} {
-				if err := change(empty); err == nil {
-					t.Errorf("an account moved to %q", empty)
-				}
-				if _, err := create(empty); err == nil {
-					t.Errorf("an account was created for %q", empty)
-				}
-			}
+			f := newAddressRig(t, tc.rule)
+			id := f.createsCanonical(t, tc)
+			f.movesCanonical(t, tc, id)
+			f.refusesEmpty(t, id)
 		})
+	}
+}
+
+type canonicalCase struct {
+	name, typed, stored, moved, lands string
+	rule                              func(string) (string, error)
+}
+
+func (f *addressRig) create(t *testing.T, email string) (u User, err error) {
+	t.Helper()
+	err = f.tx(t, func(tx *sql.Tx) (err error) {
+		u, err = f.store.CreateUserNoPasswordTx(context.Background(), tx, email, nil)
+		return err
+	})
+	return u, err
+}
+
+func (f *addressRig) change(t *testing.T, id, email string) error {
+	t.Helper()
+	return f.tx(t, func(tx *sql.Tx) error { return f.store.ChangeEmailTx(context.Background(), tx, id, email) })
+}
+
+func (f *addressRig) createsCanonical(t *testing.T, tc canonicalCase) string {
+	t.Helper()
+	u, err := f.create(t, tc.typed)
+	if err != nil || u.GetEmail() != tc.stored {
+		t.Fatalf("created %v, %v", u, err)
+	}
+	if _, err := f.links.CreateLink(context.Background(), tc.typed, MagicLinkOptions{}); err != nil {
+		t.Errorf("a link for the address as typed: %v", err)
+	}
+	if _, err := f.create(t, tc.stored); !errors.Is(err, ErrEmailTaken) {
+		t.Errorf("a second account for one address: %v", err)
+	}
+	if _, err := f.store.CreateUserNoPassword(context.Background(), tc.typed, nil); !errors.Is(err, ErrEmailTaken) {
+		t.Errorf("a second account outside a transaction: %v", err)
+	}
+	return u.GetID()
+}
+
+func (f *addressRig) movesCanonical(t *testing.T, tc canonicalCase, id string) {
+	t.Helper()
+	if err := f.change(t, id, tc.moved); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.FindByEmail(context.Background(), tc.lands); err != nil {
+		t.Errorf("the account is not under %q: %v", tc.lands, err)
+	}
+	if _, err := f.links.CreateLink(context.Background(), tc.moved, MagicLinkOptions{}); err != nil {
+		t.Errorf("a link for the new address as typed: %v", err)
+	}
+}
+
+func (f *addressRig) refusesEmpty(t *testing.T, id string) {
+	t.Helper()
+	for _, empty := range []string{"", "  "} {
+		if err := f.change(t, id, empty); err == nil {
+			t.Errorf("an account moved to %q", empty)
+		}
+		if _, err := f.create(t, empty); err == nil {
+			t.Errorf("an account was created for %q", empty)
+		}
 	}
 }
