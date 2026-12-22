@@ -617,8 +617,6 @@ func (g *planDiff) foreignKeyDiffs(child string) []fkDiff {
 	return diffs
 }
 
-// sameRecordedKey reports whether child's recorded foreign key was, renames
-// applied, is the declared one.
 func (g *planDiff) sameRecordedKey(child string, was, now recordedFK) bool {
 	refCols := was.refCols
 	if parent := g.entityOf(child, was.ref); parent != nil {
@@ -726,8 +724,6 @@ func (g *planDiff) addsPlainColumn(ent *entity.Entity, cols []string) bool {
 		!slices.ContainsFunc(slices.Collect(maps.Values(g.renamesOf(ent))), func(to string) bool { return asciicase.EqualFold(to, f.Name) })
 }
 
-// altersTable reports whether the plan may write DDL for table: it is a
-// generated pivot or the table of an entity that is managed and has fields.
 func (g *planDiff) altersTable(table string) bool {
 	for _, rel := range generatedPivots(g.ordered, g.all) {
 		if tableKey(g.dialect, rel.Through) == tableKey(g.dialect, table) {
@@ -737,8 +733,6 @@ func (g *planDiff) altersTable(table string) bool {
 	return g.entityOf(table, table) != nil
 }
 
-// entityOf is the entity, one the plan diffs, whose table child's REFERENCES
-// names.
 func (g *planDiff) entityOf(child, ref string) *entity.Entity {
 	for _, ent := range g.ordered {
 		if !ent.Config.Unmanaged && len(ent.GetFields()) > 0 && refersTo(g.dialect, child, ref, ent.GetTable()) {
@@ -759,8 +753,6 @@ func (g *planDiff) renamesOf(ent *entity.Entity) map[string]string {
 
 var reUniqueIndexOn = regexp.MustCompile(`(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`)
 
-// dropsUniqueUnder reports whether changes drop a unique index or constraint
-// of ent on exactly cols, the one a foreign key onto them may sit on.
 func (g *planDiff) dropsUniqueUnder(changes []SchemaChange, ent *entity.Entity, cols []string) bool {
 	renamed := renamedColumns(cols, g.renamesOf(ent))
 	return slices.ContainsFunc(changes, func(c SchemaChange) bool {
@@ -773,8 +765,6 @@ func (g *planDiff) dropsUniqueUnder(changes []SchemaChange, ent *entity.Entity, 
 	})
 }
 
-// changesFirst reports whether table, or an index of it, changes before the
-// dropped tables go.
 func (g *planDiff) changesFirst(table string) bool {
 	if !g.declared[tableKey(g.dialect, table)] {
 		return len(g.releasedIndexes(table)) > 0
@@ -918,8 +908,6 @@ func viewChanges(ordered []View, prev map[string]RoutineDef, dialect Dialect, re
 	return drops, creates
 }
 
-// goneNames is the tables and columns, lower case, that the plan drops,
-// renames or retypes.
 func (g *planDiff) goneNames() map[string]bool {
 	gone := map[string]bool{}
 	for table, cols := range g.prev.Tables {

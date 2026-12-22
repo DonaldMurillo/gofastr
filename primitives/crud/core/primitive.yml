@@ -151,6 +151,20 @@ invariants:
       - test: framework/crud.TestBeforeHookPanicIsAServerError
       - test: framework/crud.TestReadHookPanicIsAServerError
       - test: framework/crud.TestHookPanicIsNotARefusal
+  - id: before-hook-chooses-its-status
+    rule: A BeforeCreate, BeforeUpdate or BeforeDelete hook's refusal answers 409 for an error wrapping ErrReentrantMove, the 4xx code of a *handler.Error it returned, 403 for an error wrapping ErrForbidden and 400 for any other, with a ValidationError's fields in the body and the cause a *handler.Error wraps, a ValidationError included, left out; a nested write's refusal keeps its status and puts the child's path before each field; a refused batch item answers 400, as does a BeforeList or BeforeGet error on a read.
+    enforced_by:
+      - test: framework/crud.TestBeforeHookChoosesItsStatus
+      - test: framework/crud.TestBeforeUpdateAndDeleteHooksChooseTheirStatus
+      - test: framework/crud.TestHookRefusalStatus
+      - test: framework/crud.TestNestedHookRefusalNamesItsChild
+      - test: framework/crud.TestHookFieldErrorsReachTheClient
+      - test: framework/crud.TestHookReasonReachesTheClient
+      - test: framework/crud.TestHookErrorCauseStaysOutOfTheBody
+  - id: validation-error-names-its-fields
+    rule: ValidationError.Error() lists each column with its message in column order; an HTTP answer carries them in fields instead.
+    enforced_by:
+      - test: framework/crud.TestValidationErrorNamesItsFields
   - id: unknown-error-text-stays-in-the-log
     rule: An error crudRefusal does not recognise answers the generic 500 with none of its text.
     enforced_by:
@@ -220,6 +234,13 @@ invariants:
       - test: framework/crud.TestTimestampFilterMatchesStored
       - test: framework/crud.TestUpsertBindsStoredTimestamp
       - test: framework/crud.TestAutoTimestampLexicographicOrder
+  - id: in-process-writes-take-a-go-time
+    rule: An in-process write and a Before hook may set a Timestamp to a time.Time or *time.Time, a nil pointer writes NULL, and a time outside the years the layout holds is refused.
+    enforced_by:
+      - test: framework/crud.TestInProcessWritesTakeAGoTime
+      - test: framework/crud.TestInProcessWritesTakeANilGoTime
+      - test: framework/crud.TestHooksSeeAndMaySetAGoTime
+      - test: framework/crud.TestAGoTimeOutsideTheStoredYearsIsRefused
   - id: json-field-round-trips
     rule: A JSON field reads back what was written; a string write is the document's text, a one-string document reads back as its JSON text, numbers keep their digits, and stored text that is not one JSON value reads back as text.
     enforced_by:
@@ -255,6 +276,11 @@ invariants:
       - test: framework/crud.TestBoolTextDefaultIsBoolean
       - test: framework/crud.TestZonelessTimestampWrites
       - test: framework/crud.TestMCPToolsAcceptTheIntegerReferenceTheyReturn
+      - test: framework/crud.TestColumnValueLeavesWhatItCannotRead
+  - id: coercion-writes-only-conversions
+    rule: Coercing a body assigns only the columns whose value converts, so one body that needs no conversion serves concurrent writes.
+    enforced_by:
+      - test: framework/crud.TestCoerceWritesOnlyWhatItConverts
   - id: pre-hook-coercion-refuses-nothing
     rule: The coercion before the Before hooks leaves a value it cannot read as sent and still converts every other column.
     enforced_by:

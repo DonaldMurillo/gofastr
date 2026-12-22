@@ -81,14 +81,14 @@ var inputGuides = map[string]componentGuide{
 				Title:       "Rich text toolbar with toggles, menus, and responsive collapse",
 				Description: "Pair pressed-state toggle buttons (interactive.ToggleLocal + BindAttr on aria-pressed) with an Insert menu, a copy button and an Export menu. Collapsible: true moves whole groups, last first, into an overflow popover when the bar is too narrow, so keep a control that should stay in a small group of its own, as Insert is here.",
 				Demo:        exampleToolbarGrouped,
-				Source:      []string{"exampleToolbarGrouped", "toolbarToggleButton"},
+				Source:      []string{"exampleToolbarGrouped", "toolbarToggleButton", "toolbarDone"},
 			},
 			{
 				ID:          "plain-between",
 				Title:       "Plain bar with split alignment and pinned publish actions",
 				Description: "Combine Plain: true, Align: \"between\", and Collapsible: true with Pin: true on the Publish group so Save draft and Publish stay visible while the other groups collapse into overflow on phones. The pinned group comes first, so the bar keeps the same order at every width.",
 				Demo:        exampleToolbarPlainBetween,
-				Source:      []string{"exampleToolbarPlainBetween"},
+				Source:      []string{"exampleToolbarPlainBetween", "toolbarDone"},
 			},
 		},
 	},
@@ -402,7 +402,7 @@ var inputGuides = map[string]componentGuide{
 				Title:       "Fixed URL prefix, suffix, and disabled state",
 				Description: "Wrap a text Control with Prepend and Append to capture only the editable subdomain segment, or disable the inner Control to mute the whole group.",
 				Demo:        exampleInputGroupDomain,
-				Source:      []string{"exampleInputGroupDomain"},
+				Source:      []string{"subdomainPattern", "exampleInputGroupDomain"},
 			},
 		},
 	},
@@ -647,6 +647,13 @@ func toolbarToggleButton(label, icon, signal string) render.HTML {
 	return interactive.ToggleLocal(interactive.BindAttr(btn, signal, "aria-pressed"), signal)
 }
 
+// toolbarDone stands in for a server action: the row posts and a toast
+// reports it, so trying a menu never leaves the page.
+func toolbarDone(toast string) *interactive.Action {
+	action := interactive.Post("/__site/toggle/noop").OnSuccessToast(toast)
+	return &action
+}
+
 func exampleToolbarGrouped() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 		ui.Toolbar(ui.ToolbarConfig{
@@ -675,8 +682,8 @@ func exampleToolbarGrouped() render.HTML {
 							Items: []ui.MenuItem{
 								{Label: "Copy Markdown snippet", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Copy: &ui.MenuCopy{Target: "guide-toolbar-snippet", Toast: "Copied Markdown"}},
 								{Separator: true},
-								{Label: "CodeBlock guide", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Href: "/components/codeblock"},
-								{Label: "Link guide", Icon: ui.Icon("link", ui.IconConfig{Size: "16"}), Href: "/components/link"},
+								{Label: "Code block", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Do: toolbarDone("Code block added")},
+								{Label: "Link", Icon: ui.Icon("link", ui.IconConfig{Size: "16"}), Do: toolbarDone("Link added")},
 							},
 						}),
 					},
@@ -700,10 +707,10 @@ func exampleToolbarGrouped() render.HTML {
 								{Label: "Formats", Children: []ui.MenuItem{
 									{Label: "Copy Markdown", Copy: &ui.MenuCopy{Target: "guide-toolbar-snippet", Toast: "Copied Markdown"}},
 									{Separator: true},
-									{Label: "Headless primitive", Href: "/headless/toolbar"},
+									{Label: "HTML", Do: toolbarDone("Exported as HTML")},
 								}},
 								{Separator: true},
-								{Label: "Menu component docs", Href: "/components/menu"},
+								{Label: "Export every page", Do: toolbarDone("Exported every page")},
 							},
 						}),
 					},
@@ -753,7 +760,7 @@ func exampleToolbarPlainBetween() render.HTML {
 								Position: ui.MenuBottomEnd,
 								Items: []ui.MenuItem{
 									{Label: "Copy document slug", Copy: &ui.MenuCopy{Target: "guide-toolbar-doc-slug", Toast: "Copied slug"}},
-									{Label: "Headless Toolbar", Href: "/headless/toolbar"},
+									{Label: "Duplicate document", Do: toolbarDone("Document duplicated")},
 									{Separator: true},
 									{Label: "Archive document", Danger: true, Disabled: true},
 								},
@@ -1634,13 +1641,16 @@ func exampleInputGroupAmount() render.HTML {
 	)
 }
 
+// subdomainPattern holds for the whole value: the browser anchors both ends.
+const subdomainPattern = "[a-z0-9]+(?:-+[a-z0-9]+)*"
+
 func exampleInputGroupDomain() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 		ui.Form(ui.FormConfig{
 			ID:          "guide-ig-domain-form",
 			Action:      "/__gallery/demo-form?demo=inputgroup",
 			SubmitLabel: "Check subdomain",
-			ExtraAttrs: interactive.Post("/__site/interactive/submit").
+			ExtraAttrs: interactive.Post("/__site/inputgroup/subdomain").
 				OnSuccess(interactive.SetSignal("guide-ig-domain-result")).Attrs(),
 		},
 			ui.FormField(ui.FormFieldConfig{
@@ -1654,12 +1664,12 @@ func exampleInputGroupDomain() render.HTML {
 						Input: ui.Control(ui.ControlConfig{
 							Field:        c,
 							Type:         "text",
-							Name:         "message",
+							Name:         "subdomain",
 							Value:        "acme",
 							MaxLength:    63,
 							NoSpellCheck: true,
 							ExtraAttrs: html.Attrs{
-								"pattern": "[a-z0-9]+(?:-+[a-z0-9]+)*",
+								"pattern": subdomainPattern,
 								"title":   "Use lowercase letters, numbers, and hyphens, starting and ending with a letter or number",
 							},
 						}),

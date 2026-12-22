@@ -231,8 +231,6 @@ func hasCompositeUnique(ent *entity.Entity) bool {
 	})
 }
 
-// uniqueAlone returns the lower-cased columns ent declares unique by
-// themselves: a Unique field, the only key column, a one-column unique index.
 func uniqueAlone(ent *entity.Entity) map[string]bool {
 	alone := map[string]bool{}
 	for _, c := range uniqueColumns(ent) {

@@ -303,8 +303,6 @@ func (env *fkDiffEnv) keysToCompare(ent *entity.Entity, all map[string]*entity.E
 	return live
 }
 
-// renamedKey is fk with its columns under renames and its parent's under the
-// parent's own.
 func (env *fkDiffEnv) renamedKey(fk liveFK, all map[string]*entity.Entity, renames map[string]string) liveFK {
 	fk.cols = renamedColumns(fk.cols, renames)
 	if ref := entityForTable(all, fk.refTable); ref != nil {
@@ -480,7 +478,6 @@ func fkKeepKey(table string, cols []string) string {
 	return name + ":" + fkColumns(cols)
 }
 
-// fkColumns is a foreign key's column set as fkColumnsSQL reads it.
 func fkColumns(cols []string) string {
 	low := make([]string, len(cols))
 	for i, c := range cols {
@@ -516,7 +513,6 @@ func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table s
 
 var reForeignKeyClause = regexp.MustCompile(`(?i)\bFOREIGN KEY \(([^)]*)\) REFERENCES ("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*\(([^)]*)\)(?: ON DELETE (CASCADE|SET NULL|RESTRICT|NO ACTION))?`)
 
-// recordedFK is one foreign key of a snapshot's CREATE TABLE.
 type recordedFK struct {
 	clause, ref, onDelete string
 	cols, refCols         []string

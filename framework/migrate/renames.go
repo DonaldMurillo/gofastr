@@ -30,8 +30,6 @@ func renamesApplied(ent *entity.Entity, live map[string]string) map[string]strin
 	return out
 }
 
-// renameConcerns reports whether oldName is a live column and its hint gives
-// it another, declared name.
 func renameConcerns(ent *entity.Entity, live map[string]string, oldName string) bool {
 	newName := ent.Config.Renames[oldName]
 	_, declared := declaredField(ent, newName)
