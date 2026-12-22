@@ -112,7 +112,7 @@ invariants:
       - test: framework/dev.TestHotSwapGivesNewMarkupItsOwnIDs
       - test: framework/dev.TestHotSwapMarkup
   - id: swap-reloads-what-it-cannot-prove
-    rule: The client does a full reload, and names the reason in the console, when a script or its tag, an image, an imported stylesheet, a data block, a security header, the routes or the runtime modules differ, when the page itself changed what the edit touches, when a part the edit takes out holds an open dialog or popover or a node the page added, when the tab may have read an asset only after the restart, when edited CSS arrived with a client navigation, or when the new build redirects or fails the page.
+    rule: The client does a full reload, and names the reason in the console, when a script or its tag, an image, an imported stylesheet, a data block, a security header, the routes or the runtime modules differ, when the page itself changed what the edit touches, when a part the edit takes out holds an open dialog or popover or a node the page added, when the page has an image from the old build that the tab first read from the new one, when edited CSS arrived with a client navigation, or when the new build redirects or fails the page.
     enforced_by:
       - test: framework/dev.TestHotSwapReloadsWhatItCannotProve
       - test: framework/dev.TestHotSwapAfterAClientNavigation

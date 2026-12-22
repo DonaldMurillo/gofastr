@@ -32,20 +32,67 @@ func drawing(class string) func(*router.Router) {
 
 // The tab's first look at a file can reach the build that replaced the file.
 func TestHotSwapDoesNotTakeANewFileForTheOldOne(t *testing.T) {
-	b := firstBuild()
-	b.mount = drawing("a")
-	s := newSwapSite(t, b)
-	s.do("show the image and hold the tab's own request", chromedp.Evaluate[chromedp.Void](`(() => {
-		const G = window.__gofastr, get = G.fetch || window.fetch;
-		G.fetch = (url, init) => (String(url).includes('/pic.svg') && !window.__send ? new Promise((done) => { window.__send = () => done(get(url, init)); }) : get(url, init));
-		const img = document.createElement('img'); img.src = '/pic.svg'; img.id = 'mine'; document.body.append(img);
-	})()`))
-	s.wait(`window.__send`)
-	b.mount = drawing("b")
-	s.serve(b.handler(t))
-	s.do("send it", chromedp.Sleep(400*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__send()`))
-	s.wait(`document.readyState === 'complete' && !window.__kept`)
-	s.want(`window.__gofastrLiveReload.reason`, "/pic.svg may have changed")
+	// late adds el to the page and holds the tab's own request for its file.
+	late := func(s *swapSite, el string) {
+		s.do("add "+el, chromedp.Evaluate[chromedp.Void](`(() => {
+			const G = window.__gofastr, get = G.fetch || window.fetch;
+			G.fetch = (url, init) => (/\/(pic|late)\./.test(url) && !window.__send ? new Promise((done) => { window.__send = () => done(get(url, init)); }) : get(url, init));
+			document.body.insertAdjacentHTML('beforeend', '`+el+`');
+		})()`))
+		s.wait(`window.__send`)
+	}
+	send := func(s *swapSite) {
+		s.do("send it", chromedp.Sleep(400*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__send()`))
+	}
+	t.Run("an image", func(t *testing.T) {
+		b := firstBuild()
+		b.mount = drawing("a")
+		s := newSwapSite(t, b)
+		late(s, `<img alt="" src="/pic.svg">`)
+		b.mount = drawing("b")
+		s.serve(b.handler(t))
+		send(s)
+		s.wait(`document.readyState === 'complete' && !window.__kept`)
+		s.want(`window.__gofastrLiveReload.reason`, "/pic.svg may have changed")
+	})
+	t.Run("a stylesheet", func(t *testing.T) {
+		b := firstBuild()
+		sheet := func(px string) func(*router.Router) {
+			return func(rt *router.Router) {
+				rt.Get("/late.css", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/css")
+					_, _ = fmt.Fprint(w, `#greeting { margin-top: `+px+` }`)
+				}))
+			}
+		}
+		b.mount = sheet("1px")
+		s := newSwapSite(t, b)
+		late(s, `<link rel="stylesheet" href="/late.css">`)
+		b.mount = sheet("2px")
+		s.serve(b.handler(t))
+		send(s)
+		s.wait(top("#greeting") + ` === '2px'`)
+		s.want(`window.__kept`, "true")
+	})
+	t.Run("an image the page has from the new build", func(t *testing.T) {
+		b := firstBuild()
+		b.mount = drawing("a")
+		s := newSwapSite(t, b)
+		s.do("show the image before the swap reads the page", chromedp.Evaluate[chromedp.Void](`(() => {
+			const G = window.__gofastr, get = G.fetch || window.fetch;
+			G.fetch = async (url, init) => {
+				if (url !== location.pathname || window.__asked) return get(url, init);
+				window.__asked = true;
+				document.body.insertAdjacentHTML('beforeend', '<img alt="" src="/pic.svg">');
+				while (!performance.getEntriesByName(location.origin + '/pic.svg').length) await new Promise((done) => setTimeout(done, 20));
+				await new Promise((done) => setTimeout(done, 100));
+				return get(url, init);
+			};
+		})()`))
+		b.greeting = "edited"
+		s.swapTo(b)
+		s.want(`window.__asked`, "true")
+	})
 }
 
 func top(id string) string {

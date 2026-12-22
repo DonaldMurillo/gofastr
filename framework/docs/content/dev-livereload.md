@@ -46,7 +46,7 @@ The browser console says which one happened, and why:
 A tab does a full reload when:
 
 - a script changed: the runtime, one of its modules, or a file you serve from `WithExtraScripts`, or an attribute on its tag such as `type="module"`
-- an image, a font or a file behind a CSS `@import` changed at the same address, or the tab first read it from the new build
+- an image, a font or a file behind a CSS `@import` changed at the same address, or the page got it just before the restart and the tab could not check it in time
 - a security header of the page changed (`Content-Security-Policy`, `Permissions-Policy`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`), or a `<meta http-equiv>`
 - a screen, server action or runtime module was added, renamed or removed
 - the page has changed the text or attribute your edit touches since it loaded, or the row or the list around it
