@@ -58,6 +58,11 @@ invariants:
       - test: framework/migrate.TestGeneratedRenameTakesDefaultIndexesAlong
       - test: framework/migrate.TestRenamesHandAnIndexNameOn
       - test: framework/migrate.TestLiveRenameKeepsANamedIndex
+  - id: live-index-rename-keeps-foreign-keys
+    rule: On Postgres a live rename gives an index its new default name in place, so a foreign key that depends on the index does not stop it; when the declaration also changes whether the index is unique, the index is dropped and created, and its Down makes it as it was.
+    enforced_by:
+      - test: framework/migrate.TestLiveRenameUnderAForeignKey
+      - test: framework/migrate.TestLiveRenameAppliesANewUnique
   - id: required-column-added-nullable
     rule: A Required field with no default is added nullable, its NOT NULL deferred, a SQLite rebuild in the same change leaves it nullable, and the snapshot records the table as applied so a later generation tightens it.
     enforced_by:

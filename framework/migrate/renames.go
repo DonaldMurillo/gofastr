@@ -69,9 +69,12 @@ func checkRenames(ent *entity.Entity, live map[string]string) error {
 	return nil
 }
 
+// indexMove is a live index whose default name a column rename changed;
+// wasUnique is what the database has, idx what the entity declares.
 type indexMove struct {
-	from string
-	idx  entity.Index
+	from, to  string
+	idx       entity.Index
+	wasUnique bool
 }
 
 // moveIndexes gives each live index named by default after a renamed column
@@ -81,24 +84,36 @@ func (d *entityDiff) moveIndexes() {
 	if d.lk == nil {
 		return
 	}
-	var names, drops, creates, undoDrops, undoCreates []string
-	for _, m := range d.indexMoves(d.lk.indexNames) {
-		to := defaultIndexName(d.qtable, m.idx.Columns)
-		names = append(names, m.from+" → "+to)
-		drops = append(drops, dropIndexSQL(d.qtable, m.from))
-		creates = append(creates, createNewSQL(indexDDL(d.dialect, d.qtable, m.idx)))
-		undoDrops = append(undoDrops, dropIndexSQL(d.qtable, to))
-		m.idx.Name = m.from
-		undoCreates = append(undoCreates, createNewSQL(indexDDL(d.dialect, d.qtable, m.idx)))
+	for _, m := range freeNamesFirst(d.indexMoves(d.lk.indexNames)) {
+		old := m.idx
+		old.Name, old.Unique = m.from, m.wasUnique
+		change := SchemaChange{
+			Summary: fmt.Sprintf("%s: rename index %s → %s", d.ent.GetName(), m.from, m.to),
+			SQL:     dropIndexSQL(d.qtable, m.from) + ";\n" + createNewSQL(indexDDL(d.dialect, d.qtable, m.idx)),
+			Down:    dropIndexSQL(d.qtable, m.to) + ";\n" + createNewSQL(indexDDL(d.dialect, d.qtable, old)),
+		}
+		// A foreign key can hang on the index, and then Postgres refuses to
+		// drop it.
+		if d.dialect == DialectPostgres && m.wasUnique == m.idx.Unique {
+			change.SQL, change.Down = renameIndexSQL(d.qtable, m.from, m.to), renameIndexSQL(d.qtable, m.to, m.from)
+		}
+		d.changes = append(d.changes, change)
 	}
-	if len(names) == 0 {
-		return
+}
+
+// freeNamesFirst orders moves so that an index gives its name up before
+// another one takes it.
+func freeNamesFirst(moves []indexMove) []indexMove {
+	var out []indexMove
+	for len(moves) > 0 {
+		i := slices.IndexFunc(moves, func(m indexMove) bool {
+			return !slices.ContainsFunc(moves, func(o indexMove) bool { return strings.EqualFold(o.from, m.to) })
+		})
+		i = max(i, 0)
+		out = append(out, moves[i])
+		moves = slices.Delete(moves, i, i+1)
 	}
-	d.changes = append(d.changes, SchemaChange{
-		Summary: fmt.Sprintf("%s: rename index %s", d.ent.GetName(), strings.Join(names, ", ")),
-		SQL:     strings.Join(append(drops, creates...), ";\n"),
-		Down:    strings.Join(append(undoDrops, undoCreates...), ";\n"),
-	})
+	return out
 }
 
 // indexMoves lists the declared indexes that live holds under the name their
@@ -124,8 +139,9 @@ func (d *entityDiff) indexMoves(live map[string]bool) []indexMove {
 			kept[strings.ToLower(parseIndexName(indexDDL(d.dialect, d.qtable, idx)))] = true
 			continue
 		}
-		if from := defaultIndexName(d.qtable, cols); live[strings.ToLower(from)] {
-			moves = append(moves, indexMove{from: from, idx: idx})
+		from := defaultIndexName(d.qtable, cols)
+		if wasUnique, ok := live[strings.ToLower(from)]; ok {
+			moves = append(moves, indexMove{from: from, to: defaultIndexName(d.qtable, idx.Columns), idx: idx, wasUnique: wasUnique})
 		}
 	}
 	return slices.DeleteFunc(moves, func(m indexMove) bool { return kept[strings.ToLower(m.from)] })
@@ -150,14 +166,23 @@ func readIndexNames(ctx context.Context, q queryer, ordered []*entity.Entity, li
 	return nil
 }
 
-// liveIndexNames returns the names, in lower case, of table's indexes.
+// liveIndexNames returns table's indexes by name, in lower case, and whether
+// each is unique.
 func liveIndexNames(ctx context.Context, q queryer, table string, dialect Dialect) (map[string]bool, error) {
-	stmt, args := "SELECT name FROM "+sqliteMaster(table)+" WHERE type = 'index' AND lower(tbl_name) = lower(?)", []any{tableBase(table)}
+	stmt, args := "", []any(nil)
 	if dialect == DialectPostgres {
-		var refs string
-		refs, args = pgTableRefs([]string{table})
-		stmt = `SELECT p.indexname FROM ` + refs + `
-			JOIN pg_indexes p ON p.schemaname = coalesce(t.s, current_schema()) AND p.tablename = t.n`
+		stmt, args = pgTableRefs([]string{table})
+		stmt = `SELECT ic.relname, i.indisunique FROM ` + stmt + `
+			JOIN pg_namespace n ON n.nspname = coalesce(t.s, current_schema())
+			JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.n
+			JOIN pg_index i ON i.indrelid = c.oid
+			JOIN pg_class ic ON ic.oid = i.indexrelid`
+	} else {
+		schema, base := splitTable(table)
+		if schema == "" {
+			schema = defaultSchema(dialect)
+		}
+		stmt, args = `SELECT name, "unique" FROM pragma_index_list(?, ?)`, []any{base, schema}
 	}
 	rows, err := q.QueryContext(ctx, stmt, args...)
 	if err != nil {
@@ -167,10 +192,11 @@ func liveIndexNames(ctx context.Context, q queryer, table string, dialect Dialec
 	out := map[string]bool{}
 	for rows.Next() {
 		var name string
-		if err := rows.Scan(&name); err != nil {
+		var unique bool
+		if err := rows.Scan(&name, &unique); err != nil {
 			return nil, err
 		}
-		out[strings.ToLower(name)] = true
+		out[strings.ToLower(name)] = unique
 	}
 	return out, rows.Err()
 }
