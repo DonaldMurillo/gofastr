@@ -472,10 +472,13 @@ func (a *App) renderPageResult(ctx context.Context, path string) (RenderResult, 
 
 func (a *App) renderScreenPage(ctx context.Context, path string, screen *Screen, params map[string]string) (RenderResult, error) {
 	return withPageIDs(ctx, func(ctx context.Context) (RenderResult, error) {
-		if res, ok, err := a.tryRenderNodePage(ctx, path, screen, params); ok || err != nil {
-			return res, err
+		ctx = withResolverState(ctx, screen)
+		res, ok, err := a.tryRenderNodePage(ctx, path, screen, params)
+		if !ok && err == nil {
+			res, err = a.renderScreenPageIDs(ctx, path, screen, params)
 		}
-		return a.renderScreenPageIDs(ctx, path, screen, params)
+		res.resolvers = resolversFrom(ctx)
+		return res, err
 	})
 }
 
@@ -885,7 +888,9 @@ func (a *App) RenderPartResult(ctx context.Context, path, addr string) (Fill, Pa
 // RenderOverlayResult renders the screen at path as an intercepted overlay, the same component, the
 // same Load, wrapped in `as` instead of the screen's own type.
 func (a *App) RenderOverlayResult(ctx context.Context, path, origin string, as ScreenType) (RenderResult, error) {
-	return a.renderPartial(withOverlayOrigin(ctx, origin), path, &as)
+	res, err := a.renderPartial(withOverlayOrigin(ctx, origin), path, &as)
+	res.overlay = &overlayScope{as: as, origin: origin}
+	return res, err
 }
 
 // ErrScreenPanicked reports that a screen's Load or Render panicked while the app rendered it.
@@ -922,7 +927,10 @@ func (a *App) renderPartialIDs(ctx context.Context, path string, overlay *Screen
 	if !ok {
 		return RenderResult{}, fmt.Errorf("app: no screen registered for path %q", path)
 	}
-	return a.renderScreenPartial(ctx, path, screen, params, overlay)
+	ctx = withResolverState(ctx, screen)
+	res, err := a.renderScreenPartial(ctx, path, screen, params, overlay)
+	res.resolvers = resolversFrom(ctx)
+	return res, err
 }
 
 func (a *App) renderScreenPartial(ctx context.Context, path string, screen *Screen, params map[string]string, overlay *ScreenType) (RenderResult, error) {

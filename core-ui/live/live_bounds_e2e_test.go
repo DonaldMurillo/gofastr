@@ -1,6 +1,7 @@
 package live_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -23,6 +24,16 @@ func regions(f *fakeLive, base, n int) string {
 // longID is a record id near the server's 256-byte bound.
 func longID(i int) string { return fmt.Sprintf("%0200d", i) }
 
+// recordBytes is what a sync spends on its records.
+func recordBytes(t *testing.T, s syncReq) int {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"recs": s.Recs, "fields": s.Fields})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(b)
+}
+
 // A page holding more record bytes than a sync body may carry sends the
 // records that fit and keeps its regions: no body reaches the server's
 // 64 KiB, and no region is given up.
@@ -31,14 +42,21 @@ func TestLiveRecordBytesStayUnderTheBodyBound(t *testing.T) {
 		var b strings.Builder
 		b.WriteString(f.region("ra", "count-a") + f.region("rb", "count-b"))
 		// 256 records in each of four entities: every per-entity bound
-		// holds, and together they pass 64 KiB.
+		// holds, and together they pass 64 KiB. Batches halve to fit; at this
+		// id width 256 records take about 40 KiB, so 128 go.
 		for i := range 1024 {
-			fmt.Fprintf(&b, `<span data-cui-live-field="e%d.priority" data-cui-live-id="%s" data-cui-live-version="v3">high</span>`, i/256, longID(i))
+			fmt.Fprintf(&b, `<span data-cui-live-field="e%d.priority" data-cui-live-id="%s" data-cui-live-version="v3">high</span>`, i/256, fmt.Sprintf("%0150d", i))
 		}
 		return b.String()
 	})
+	// The stream is ready once both modules hold what the page shows, so the
+	// first sync carries regions and records whichever loaded first.
+	gate := make(chan struct{})
+	f.admitHook = func(int) chan struct{} { return gate }
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
+	until(t, ctx, `['live-region', 'live-field'].every(m => window.__gofastr?.loadedModules?.[m])`)
+	close(gate)
 	waitFor(t, "a sync the server read", func() bool { return f.syncCount() > 0 })
 	s := f.syncAt(0)
 	if len(s.Regions) != 2 {
@@ -53,6 +71,9 @@ func TestLiveRecordBytesStayUnderTheBodyBound(t *testing.T) {
 	}
 	if held == 0 || held >= 1024 {
 		t.Errorf("first sync held %d records, want the ones that fit", held)
+	}
+	if n := recordBytes(t, s); n > 30<<10 {
+		t.Errorf("first sync spent %d bytes on records, want at most 30 KiB", n)
 	}
 	f.mu.Lock()
 	over := f.over

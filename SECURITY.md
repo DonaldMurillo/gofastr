@@ -32,10 +32,15 @@ the latest release to stay supported.
 
 ## Audit trail
 
-The codebase has been through repeated adversarial audit campaigns (100+
-verified findings, each of which survived a refute pass, all fixed and
-pinned by `*_security_test.go` tests throughout the tree). The full
-finding-by-finding ledger lives in git history (`SECURITY_FINDINGS.md`,
-removed 2026-07-15 after every row was re-verified fixed). Release gates
-include `make security-full` (gofmt, vet, secret scan, race tests,
-`govulncheck`, module verification).
+The codebase has been through repeated adversarial audit campaigns. The
+largest one logged 103 verified findings, each of which survived a refute
+pass: 102 were fixed with a named test, and one was accepted as intended
+behavior (`data:image/svg+xml` in an `<img src>`, where SVG scripts do not
+run). The full finding-by-finding ledger lives in git history
+(`SECURITY_FINDINGS.md`, removed 2026-07-15). Tests that pin security
+behavior are named `*_security_test.go`.
+
+A release publishes only when these CI checks passed on its commit: gofmt,
+vet, secret scan, `govulncheck`, module verification and the race detector
+on the packages that coordinate goroutines. `make security-full` runs
+those checks on your change locally.

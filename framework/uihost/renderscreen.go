@@ -72,7 +72,8 @@ func (ds *UIHost) RenderScreen(w http.ResponseWriter, r *http.Request, comp comp
 	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
-	title := ds.screenTitle(ctx, comp, status)
+	title := textsafe.StripInvisible(ds.screenTitle(ctx, comp, status))
+	ctx = withPageTitle(ctx, title)
 	path := routePath(r)
 	lang := app.ScreenLanguage(comp, ds.LangFor(ctx, path))
 	if r.Header.Get("X-Gofastr-Navigate") == "1" {
@@ -130,7 +131,7 @@ func (ds *UIHost) writeRenderScreenPartial(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	w.Header().Set("X-Gofastr-Partial", "true")
-	w.Header().Set("X-Gofastr-Title", url.PathEscape(textsafe.StripInvisible(title)))
+	w.Header().Set("X-Gofastr-Title", url.PathEscape(title))
 	body = appendDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), body)
 	if ds.App != nil {
 		body = render.Join(body, ds.partialHead(ctx, path, lang, comp))

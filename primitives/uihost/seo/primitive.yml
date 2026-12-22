@@ -9,6 +9,58 @@ code:
 docs:
   - framework/docs/content/seo.md
 invariants:
+  - id: og-title-follows-the-page
+    rule: On a full load, a client navigation and a static export, a page whose head carries any og tag, a 404, a 500 and a RenderScreen page included, has exactly one og:title, which is its own, else its <title> text (a title read from a route resolver included), else the site-wide one from WithHeadHTML or WithOpenGraph, else the app's name; a head with no og tag, or a page whose <title> is empty, gets none.
+    enforced_by:
+      - test: framework/uihost.TestOGTitleFollowsThePage
+      - test: framework/uihost.TestRecoveryPagesShareTheirOwnTitle
+      - test: framework/uihost.TestOneOGTitleAtTheEdges
+      - test: examples/site.TestE2E_HeadInjection_MultiplePagesAllGetGlobalTags
+  - id: page-social-tags-replace-site-tags
+    rule: An og or twitter tag the page sets replaces the site's, whether WithHeadHTML or a typed option set it, and a page's og:image, og:video or og:audio also drops the site's sub-properties of it; within one page a ScreenSEO tag replaces the same one in its HeadHTML, which replaces one derived from its article metadata, of a repeated single-valued tag in one markup the first is kept, and of a typed option given twice the last.
+    enforced_by:
+      - test: framework/uihost.TestPageImageReplacesTheHostHeadsImage
+      - test: framework/uihost.TestOGTitleFollowsThePage
+      - test: framework/uihost.TestRecoveryPagesShareTheirOwnTitle
+      - test: framework/uihost.TestOneOGTitleAtTheEdges
+  - id: head-reads-the-routes-resolvers
+    rule: A screen's title, description and SEO read the resolvers the page render ran, without running them again.
+    enforced_by:
+      - test: framework/uihost.TestHeadReadsTheRoutesResolvers
+      - test: framework/uihost.TestHeadResolverSeesTheOverlay
+  - id: llm-md-reads-the-routes-resolvers
+    rule: The front matter of a page's llm.md reads the resolvers that document ran, without running them again; a resolver only the front matter reads runs with the route's match.
+    enforced_by:
+      - test: framework/uihost.TestLLMMDReadsTheRoutesResolvers
+      - test: framework/uihost.TestLLMMDDescriptionSeesTheRouteMatch
+  - id: og-description-follows-the-page
+    rule: A page whose head carries any og tag but no og:description gets one copying its meta description, its own or the WithDescription default; og tags written through WithHeadHTML count, so they neither go without a description nor gain a second one; a head with no og tag gets none.
+    enforced_by:
+      - test: framework/uihost.TestOGDescriptionFollowsThePage
+  - id: own-description-beats-site-og-description
+    rule: A page with its own meta description shares it as og:description in place of the site's; a page without one keeps the site's.
+    enforced_by:
+      - test: framework/uihost.TestOGDescriptionFollowsThePage
+  - id: page-values-drop-site-twitter-values
+    rule: A page with its own title, description or image leaves out the site's twitter tag for that value, so X reads the page's og tag; a value the page does not set keeps the site's twitter tag.
+    enforced_by:
+      - test: framework/uihost.TestPageReplacesTheSitesTwitterTags
+  - id: twitter-only-head-names-the-page
+    rule: A head with twitter tags and no og tag gets its twitter:title and twitter:description by the og:title and og:description rules, at most one of each, and gains no og tag.
+    enforced_by:
+      - test: framework/uihost.TestTwitterOnlySiteSharesThePage
+  - id: image-alt-stays-with-its-image
+    rule: An og:image sub-property in a page's own HeadHTML stays beside the og:image its ScreenSEO sets, and a site's sub-properties stay with the site's image only.
+    enforced_by:
+      - test: framework/uihost.TestImageAltStaysWithItsImage
+  - id: removed-tag-joins-nothing
+    rule: Taking a tag out of a head never joins the text on its two sides into markup.
+    enforced_by:
+      - test: framework/uihost.TestRemovedTagLeavesNoScript
+  - id: article-writes-its-own-og
+    rule: Metadata derived for an article is written to a copy, never to the OpenGraph value its screen returned.
+    enforced_by:
+      - test: framework/uihost.TestArticleLeavesTheScreensOGAlone
   - id: sitemap-lists-readable-pages
     rule: The sitemap lists each static route, and a dynamic route only through its StaticPaths, leaving out redirects, ExcludePaths prefixes and every page whose policy redirects or blocks an anonymous GET, whoever requests the sitemap.
     enforced_by:
@@ -94,6 +146,11 @@ invariants:
     rule: An og:image, og:url or twitter:image that isSafeHeadURL refuses is not emitted.
     enforced_by:
       - test: framework/uihost.TestSEO_BundleURLsRejectUnsafeSchemes
+  - id: social-key-shortcut-misses-none
+    rule: The host tokenizes a head for og and twitter keys only when mayHoldSocialKey finds one spelled out up to its colon, or an entity that could hide one.
+    enforced_by:
+      - test: framework/uihost.TestSocialKeyShortcutMissesNoTag
+      - property: framework/uihost.FuzzSocialKeyShortcut
   - id: page-social-tag-replaces-site-tag
     rule: A site-wide og or twitter tag whose property the page's own head sets is left out of that page (both full SSR and SPA partialHead), so each property has one value across navigations.
     enforced_by:

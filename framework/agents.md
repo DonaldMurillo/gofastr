@@ -55,9 +55,9 @@ with `uiapp.NewLayout` and compose `ui.Sidebar`, `ui.ContentRow` and
 the app's own header, footer and docs-page packages (`gofastr generate package siteheader`, `sitefooter`, or `docpage`) in its build
 function. The runtime's
 active-link sweep marks the current nav item — never read the route in
-the static chrome (the `layoutfunc` lint flags it). The four page
+the static chrome (`gofastr verify` reports it). The four page
 shapes are recipes: `gofastr docs ui-composition-recipes`; the
-primitive: `gofastr docs layouts`; real apps: `examples/site/tracker` and
+primitive: `gofastr docs layouts`; real apps: `examples/meridian` and
 `examples/site` itself.
 
 ## `app.WithAuditLog(cfg)`: automatic CRUD audit
@@ -176,8 +176,9 @@ runs the analyzers over the app's own source tree and returns the
 findings as structured diagnostics, and `contracts_fix` applies one
 rule's autofixes and reports which files changed. Both read local
 source, and `contracts_fix` also writes it, so they are registered **only**
-when dev implies the MCP surface. A production `/mcp` does not gate
-them; it does not have them.
+when dev implies the MCP surface and the binary links the analyzers,
+which `gofastr dev` does by building with `-tags gofastr_dev`. A
+production `/mcp` does not gate them; it does not have them.
 
 `framework.WithMCPControl()` is the mutating counterpart: adds
 `app_module_enable` / `app_module_disable` for runtime state control

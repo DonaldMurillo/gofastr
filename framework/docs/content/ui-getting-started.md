@@ -229,7 +229,7 @@ Small primitives in `framework/ui` cover everyday layout and controls (each load
 
 ### Attribute pass-through (`ExtraAttrs`)
 
-Every component config includes `ExtraAttrs html.Attrs` for forwarding `data-*` hooks, analytics markers, or ARIA attributes to the component's root element:
+Every component config includes `ExtraAttrs html.Attrs` for forwarding `data-*` hooks, analytics markers, or ARIA attributes to the component's root element, or to the control itself on a form field:
 
 ```go
 ui.Card(ui.CardConfig{
@@ -238,7 +238,7 @@ ui.Card(ui.CardConfig{
 })
 ```
 
-Attributes owned by the component (`class`, `id`, behavior attributes like `href`/`type`/`name`, and reserved `data-cui-*` keys) are stripped automatically. Two deliberate carriers allow wiring attributes through: `LinkConfig` keeps `data-cui-*` (except `data-cui-comp`) for action links, and `ButtonConfig` accepts the typed `interactive.Action.Attrs()` keys for click RPCs.
+Attributes owned by the component (`class`, `id`, behavior attributes like `href`/`type`/`name`, and reserved `data-cui-*` keys) are stripped automatically. Four components let wiring attributes through: `LinkConfig` keeps `data-cui-*` (except `data-cui-comp`) for action links, `LinkButtonConfig` keeps the wiring keys that suit a link, `ButtonConfig` accepts the typed `interactive.Action.Attrs()` keys for click RPCs, and `FormConfig` forwards everything.
 
 ---
 

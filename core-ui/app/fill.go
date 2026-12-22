@@ -408,6 +408,9 @@ func withPageIDs(ctx context.Context, fn func(context.Context) (RenderResult, er
 	rctx = context.WithValue(rctx, pageIDCtxKey{}, rctx)
 	render.ReserveID(rctx, "cui-route-announce")
 	res, err := fn(rctx)
+	if res.doc != nil {
+		ids.ReserveRenderedBytes(0, res.doc.Bytes())
+	}
 	ids.ReserveRendered(0, res.HTML)
 	for _, h := range retained {
 		ids.ReserveRendered(0, h)
@@ -415,12 +418,24 @@ func withPageIDs(ctx context.Context, fn func(context.Context) (RenderResult, er
 	for _, f := range res.Fills {
 		ids.ReserveRendered(0, f.HTML)
 	}
-	settle := ids.Settle(0)
+	settle := settleDoc(ids, &res)
 	res.HTML = settlePageHTML(ctx, settle, res.HTML)
 	for i := range res.Fills {
 		res.Fills[i].HTML = settlePageHTML(ctx, settle, res.Fills[i].HTML)
 	}
 	return res, err
+}
+
+// settleDoc settles the page's ids, in the buffer when the page was streamed into one.
+func settleDoc(ids *render.RegionBatch, res *RenderResult) func(render.HTML) render.HTML {
+	if res.doc == nil {
+		return ids.Settle(0)
+	}
+	settle := ids.SettleBuf(0, res.doc, 0)
+	res.HTML = res.doc.HTML()
+	render.ReleaseBuf(res.doc)
+	res.doc = nil
+	return settle
 }
 
 func settlePageHTML(ctx context.Context, settle func(render.HTML) render.HTML, h render.HTML) render.HTML {

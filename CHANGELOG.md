@@ -27,14 +27,83 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
+  banner (`Consent`), keeps the choice in a first-party cookie, and loads
+  gated scripts only for granted categories. `ui.ConsentBanner`,
+  `ui.ConsentSettings` and `uihost.IsStaticExport` are new. gofastr.dev
+  lists what it stores on a new `/cookies` page. See
+  [Cookie consent](framework/docs/content/consent.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
-  compact or uncached component CSS builds, with optional byte and idle
-  limits. The new adaptive default caches recurring styles. Select
-  `uihost.FirstPaintCacheFixed` for the previous first-use policy. Cached
+  compact or uncached component CSS builds, with byte and idle limits.
+  The new adaptive default caches recurring styles. Every mode now keeps
+  at most about 16 MiB of prepared CSS per host; set `MaxBytes` to change
+  it. Select `uihost.FirstPaintCacheFixed` for first-use admission. Cached
   styles no longer retain pages through component names. See [first-paint CSS caching](framework/docs/content/runtime-contract.md#first-paint-css-caching).
+- `ui.StatusPillConfig.Slice` binds a status pill's label to a client
+  signal or a `store.Computed` slice. The server paints the slice's value
+  and the runtime updates the label in place. See
+  [the signal store](framework/docs/content/signal-store.md).
+- `middleware.SecurityHeadersConfig.MediaSources` adds origins to the
+  default policy's `media-src`, in served pages and in static exports.
+  Setting it beside `ContentSecurityPolicy` panics, since the default
+  policy is not used then. See [security](framework/docs/content/security.md).
+
+- **gofastr.dev has changelog, roadmap, security, license, contributing
+  and FAQ pages.** The first five render this repo's `CHANGELOG.md`,
+  `ROADMAP.md`, `SECURITY.md`, `LICENSE` and `CONTRIBUTING.md`, which a
+  new root package embeds as `gofastr.ProjectDocs`. Links between those
+  files and the docs now land on site pages. The footer links them, the
+  header's Docs button opens `/docs/`, and `/examples` lists the apps
+  built with GoFastr.
+
+- **`gofastr verify --report` asks why.** It prints what a project uses from
+  GoFastr, what it writes by hand that GoFastr already has, which
+  protections are off, and the reasons already in the code. It passes or
+  fails as `gofastr verify` does. Five new rules back it, all `info`, so
+  only a build with `fail_on: info` can start failing: `GOFASTR1007` (a
+  second router), `GOFASTR1419` (a protection turned off), `GOFASTR2004` (an
+  entity's write routes by hand), `GOFASTR2005` (a kit component by hand)
+  and `GOFASTR2006` (JavaScript the runtime does not manage). See
+  [Contracts](framework/docs/content/contracts.md#ask-why).
 
 ### Changed
 
+- **`battery/rtc` is listed as Experimental.** `stability.md` and the
+  stability manifest left it out, though its guide already said so. The
+  package is unchanged.
+- **`make bench-pg` needs `TEST_POSTGRES_DSN`** and runs only the Postgres
+  half of the benchmarks.
+- **`kiln serve` warns on a public bind.** Its tool API has no sign-in, and
+  `--addr 0.0.0.0:...` used to say nothing about it.
+
+- **Deployed apps no longer carry the contract analyzers.** Only the dev
+  loop runs them, so `framework` links them behind the `gofastr_dev` build
+  tag, which `gofastr dev` and `gofastr desktop` set. A small app's binary
+  is about 3 MB smaller and boots about a fifth faster. An app started
+  with `GOFASTR_DEV=1 go run .` has no `contracts_verify` or
+  `contracts_fix` until you add `-tags gofastr_dev`. See
+  [contracts](framework/docs/content/contracts.md#dev-loop-mcp-integration).
+
+- **Pages cost less CPU.** The host settles ids in the render buffer
+  instead of in page-sized strings, and skips the template and social-tag
+  parsing on pages that hold neither. `render.RegionBatch` gains
+  `SettleBuf` and `ReserveRenderedBytes` for this.
+
+- **An open live connection holds less memory.** A streaming or hijacked
+  response gives its page buffer back when it starts, instead of when the
+  connection closes. The compression, idempotency, response cache and
+  locale prefix wrappers also drop what they buffered once a response
+  streams.
+
+- **The Acme Tracker example is gone.** `/examples/tracker` and
+  its pages no longer exist on the docs site. `examples/meridian` carries
+  the app shell and marketing layouts the
+  [composition recipes](framework/docs/content/ui-composition-recipes.md)
+  describe. Branch protection that requires the `browser e2e · tracker`
+  check must drop it.
+- The docs site's wizard demo at `/forms/wizard` renders through the
+  host's document pipeline, as an island with a no-script POST fallback,
+  instead of writing its own HTML documents.
 - **Sign in with ChatGPT is tested on macOS.** The ticket desk example
   (`examples/ai-desktop`) ran its smoke test with a real ChatGPT plan on
   macOS arm64. Its [README](examples/ai-desktop/README.md) lists what passed
@@ -42,8 +111,81 @@ few lines, and link the PR or the docs page for the rest.
   it connects, the example now says it is connected instead of asking for
   a model it has already picked.
 
+- **`html.ListItem` writes a plain `<li>`.** It no longer adds
+  `role="listitem"`, which an `<li>` already has. The list keeps
+  `role="list"`. Pages with long menus get smaller: the docs rail sheds
+  380 of them.
+
+- **The docs site lives at [gofastr.dev](https://gofastr.dev/) only.**
+  Releases no longer deploy a copy to GitHub Pages. The README, the docs
+  index, the component guide and every contract rule's doc link point at
+  gofastr.dev, and the site's canonicals, sitemap and share card use it
+  when no origin is stamped at build time.
+
 ### Fixed
 
+- **The docs match the code.** The guides, the README and the site were
+  checked claim by claim, and 66 guides changed. Quickstarts that did
+  not run now do (the AppSpec tutorial's owned files, `battery/service`,
+  `battery/telemetry`), and
+  [the harness design](framework/docs/content/harness-architecture.md#maturity-what-is-and-isnt-built)
+  lists everything it describes that is not built. Tests now fail when a
+  quoted default, the core runtime's size, the experimental battery list or
+  the auth event list stops matching the code.
+- **`app.AddQueue` accepts a `queue.Scheduler`.** `Scheduler.Start` blocks,
+  so the app hung in boot and never answered. A queue whose `StartBlocks()`
+  returns true now starts on its own goroutine, and shutdown waits for it.
+  See [Queues](framework/docs/content/queue.md).
+- **`gofastr verify` reports route reads in a layout's static chrome.** The
+  `layoutfunc` analyzer only ever fired in this repository, not in apps.
+  An app with such a read now fails verify: read the state inside
+  `l.RouteArea`, or bind a `route.*` signal. For a read that never reaches
+  the markup, add `//gofastr:allow(layoutfunc) <reason>` to its line. See
+  [Layouts](framework/docs/content/layouts.md).
+- **A page left for another keeps its event stream closed.** A DOM change
+  still being scanned when the page was hidden could reopen the stream, so
+  a page in the back/forward cache held one of the browser's connections.
+- **An idle `/{table}/_events` stream sends a heartbeat comment** each time
+  the caller's access is checked again, so proxies no longer drop a quiet
+  connection.
+- **Three discovery endpoints send `X-Content-Type-Options: nosniff`** as
+  documented: `/auth.md`, `/.well-known/agent-card.json` and
+  `/.well-known/jwks.json`.
+- **`gofastr verify` reads `CRUD: &noCRUD`.** The spelling the docs teach
+  was read as CRUD on, so an entity with no routes got `GOFASTR1901` and
+  `GOFASTR1703` findings, and `MCP: true` beside it got no `GOFASTR1701`.
+  A variable that only ever holds one literal value now counts. If you
+  waived one of those findings, `GOFASTR0002` asks you to delete the
+  waiver. When the setting cannot be read, `GOFASTR1901` still reports and
+  says so, and `GOFASTR1703` no longer does. See
+  [Contracts](framework/docs/content/contracts.md).
+
+- Telemetry pages no longer leave out a whole day when they are read in the
+  moment that day's file is being compressed.
+- **iMessage shows link cards.** Apple's preview creates its own
+  Trusted Types policy, which the default CSP's named list refused, so
+  it showed no card. A request whose User-Agent names
+  `facebookexternalhit/` or `Twitterbot/` now gets `trusted-types *
+  'allow-duplicates'`, and that response varies on User-Agent. Browsers
+  keep the named list. See
+  [Security](framework/docs/content/security.md#trusted-types).
+- **Shared links unfurl with the page's own title and description.** On a
+  site with `og:` or `twitter:` tags, each page, error pages included,
+  now shares its `<title>` and its own meta description, unless it sets
+  its own share tags. Values from `WithOpenGraph`, `WithTwitterCard` and
+  `og:` or `twitter:` tags in `WithHeadHTML` are defaults: a page's own
+  title, description or `og:image` also replaces the site's `twitter:`
+  one, and a page titled only with the app name keeps the site's title.
+  Before, every link showed the site-wide title, and Discord showed no
+  text. See [SEO](framework/docs/content/seo.md).
+- `ScreenDescription` and `ScreenSEO` can read a route resolver with
+  `Key.Get(ctx)`, for the page and for its `llm.md`; it answered
+  `ErrNoResolver` there before.
+- **The section menu sheet's title bar holds still.** A `BottomSheet`
+  slot root marked `.cui-slot-scroll` becomes the sheet's scroller.
+  `SectionMenuDrawer` uses it, so its title, close button and filter no
+  longer slide up to the sheet's edge as the list scrolls. See
+  [Widgets](framework/docs/content/widgets.md).
 - A command palette closed and opened again by a click opened with its
   list hidden. Pressing the palette's shortcut while it was open also
   hid the list.

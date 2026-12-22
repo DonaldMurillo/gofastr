@@ -8,7 +8,7 @@
 // Checkbox, CheckboxGroup, Cluster, ClusterNode, CodeBlock, CodeTabs,
 // Collapsible, CollapsibleNode, ColorField, ColorPicker, ColorScheme,
 // ColumnPicker, Combobox, CommandPalette, CommentThread, ConditionalField,
-// ConfirmAction, Container, ContainerNode, ContentRow, Control, CopyButton,
+// ConfirmAction, ConsentBanner, ConsentSettings, Container, ContainerNode, ContentRow, Control, CopyButton,
 // Counter, DataTable, DataTableNode, DataTableRows, DateField, DatePicker, DatePickerMonth,
 // DateTimeField, DetailList, DiffViewer, Divider, DrawerBar, Dropdown,
 // EmptyState, EntryList, FactBox, FileDropzone, FileUpload, FilterChipBar,

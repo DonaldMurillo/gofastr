@@ -51,6 +51,9 @@ func TestSSERetriesBackOffWithJitter(t *testing.T) {
 			if (reset.delay !== 1500) failures.push('retry after open did not reset its delay');
 			const beforeRestore = window.__streams.length;
 			window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+			G._moduleScanners.sse(document);
+			G.sseRejoin();
+			if (window.__streams.length !== beforeRestore) failures.push('a scan or rejoin reopened the stream of a hidden page');
 			window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
 			if (window.__streams.length !== beforeRestore + 1) failures.push('bfcache restore kept a cancelled retry pending');
 			window.__streams.at(-1).onopen();

@@ -32,7 +32,7 @@ func TestHeaderControlsStayReachable(t *testing.T) {
 				chromedptest.EvalInto(`(() => {
 					window.scrollTo(0, document.body.scrollHeight);
 					const bar = document.querySelector('header');
-					const docs = innerWidth < 900 ? '[data-cui-open="docs-section-menu"]' : 'a[href="/philosophy"]';
+					const docs = innerWidth < 900 ? '[data-cui-open="docs-section-menu"]' : 'a[href="/docs/"]';
 					const targets = ['a[href="/"]', docs, 'a[href="/search"]', 'a[aria-label="GitHub"]', 'button[data-hui-theme-toggle]'];
 					return targets.filter(selector => {
 						const control = bar.querySelector(selector);

@@ -2203,11 +2203,23 @@ type schedulerStartStop interface {
 	Close() error
 }
 
+// startBlocker is a schedulerStartStop whose Start may run until its context
+// ends, as queue.Scheduler's does.
+type startBlocker interface {
+	StartBlocks() bool
+}
+
 // AddQueue starts q with the App and closes it on Shutdown, giving up the
-// wait at the drain deadline. Under RoleServe it does nothing.
+// wait at the drain deadline. A q whose StartBlocks method returns true, such
+// as a queue.Scheduler, runs Start on its own goroutine, and Shutdown waits
+// for it to return before closing q. Under RoleServe it does nothing.
 func (a *App) AddQueue(q schedulerStartStop) *App {
 	if !a.runsWorkers() {
 		return a
+	}
+	start, stop := q.Start, q.Close
+	if b, ok := q.(startBlocker); ok && b.StartBlocks() {
+		start, stop = a.startOnGoroutine(q)
 	}
 	a.queues = append(a.queues, q)
 	if mod := a.modules.currentModule(); mod != "" {
@@ -2216,13 +2228,35 @@ func (a *App) AddQueue(q schedulerStartStop) *App {
 		}
 	}
 	a.OnStart(func(ctx context.Context) error {
-		q.Start(ctx)
+		start(ctx)
 		return nil
 	})
 	a.lc.PrependDrainer(lifecycle.DrainFunc(func(ctx context.Context) error {
-		return a.drainWithDeadline(ctx, "queue Close", q.Close, "queue Close abandoned after the drain deadline (a job handler ignored its cancelled context)")
+		return a.drainWithDeadline(ctx, "queue Close", stop, "queue Close abandoned after the drain deadline (a job handler ignored its cancelled context)")
 	}))
 	return a
+}
+
+// startOnGoroutine returns a start that runs q.Start on a goroutine, logging a
+// panic, and a stop that waits for it to return and then closes q. The
+// lifecycle context Start gets is cancelled before the drainers run.
+func (a *App) startOnGoroutine(q schedulerStartStop) (start func(context.Context), stop func() error) {
+	var wg sync.WaitGroup
+	start = func(ctx context.Context) {
+		wg.Go(func() {
+			defer func() {
+				if v := recover(); v != nil {
+					a.Logger().Error("queue Start stopped", "err", recoveredPanic(ctx, a.Logger(), "queue Start", v))
+				}
+			}()
+			q.Start(ctx)
+		})
+	}
+	stop = func() error {
+		wg.Wait()
+		return q.Close()
+	}
+	return start, stop
 }
 
 func (a *App) drainWithDeadline(ctx context.Context, what string, drain func() error, deadlineMessage string) error {

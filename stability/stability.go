@@ -79,6 +79,7 @@ var manifest = []rule{
 	{"codegen", Experimental},
 	{"battery/ai", Experimental},
 	{"battery/desktop", Experimental},
+	{"battery/rtc", Experimental},
 	{"battery/service", Experimental},
 	{"battery/telemetry", Experimental},
 
@@ -99,6 +100,11 @@ var manifest = []rule{
 func Classify(importPath string) (Tier, bool) {
 	rel := strings.TrimPrefix(importPath, ModulePath+"/")
 	rel = strings.TrimPrefix(rel, ModulePath) // module root itself
+	if rel == "" {
+		// The root package only embeds the project's own documents
+		// (CHANGELOG.md, LICENSE) for the docs site: not a library contract.
+		return Internal, true
+	}
 
 	// A nested /internal/ anywhere in the path is always Internal, regardless
 	// of which tree it lives under — Go's own visibility rule.
