@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -18,50 +19,87 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/live"
 )
 
-// startKiln runs kiln with args until it exits, and returns what it logged.
-func startKiln(t *testing.T, bin, stdin string, args ...string) (string, error) {
+// kilnCmd is kiln with args in an empty directory, killed with the test.
+func kilnCmd(t *testing.T, bin string, args ...string) (*exec.Cmd, *strings.Builder) {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
 	var stderr strings.Builder
-	cmd := exec.Command(bin, append(args, "--journal", ":memory:")...)
+	cmd := exec.CommandContext(ctx, bin, append(args, "--journal", ":memory:")...)
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(), "HOME="+cmd.Dir, "USERPROFILE="+cmd.Dir)
-	cmd.Stdin, cmd.Stderr = strings.NewReader(stdin), &stderr
-	err := runWithin(cmd, 20*time.Second)
-	return stderr.String(), err
+	cmd.Stderr = &stderr
+	return cmd, &stderr
 }
 
-// A Kiln whose port was taken said "Kiln runtime ready", logged the bind
-// error after it and ran on with no server, and an agent it started got the
-// address of whatever else held the port.
-func TestBusyPortEndsTheRun(t *testing.T) {
-	bin := buildKiln(t)
+func busyAddr(t *testing.T) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	for _, mode := range []string{"serve", "mcp", "acp"} {
+	t.Cleanup(func() { ln.Close() })
+	return ln.Addr().String()
+}
+
+// A serve whose port was taken said "Kiln runtime ready", logged the bind
+// error after it and ran on with no server.
+func TestBusyPortEndsServe(t *testing.T) {
+	cmd, stderr := kilnCmd(t, buildKiln(t), "serve", "--addr", busyAddr(t), "--agent", "none")
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Errorf("run ended with %v, want exit 1", err)
+	}
+	if out := stderr.String(); strings.Contains(out, "runtime ready") || !strings.Contains(out, "--addr") {
+		t.Errorf("stderr should name --addr and not say runtime ready:\n%s", out)
+	}
+}
+
+// Two editors that each run kiln mcp on the default address both work: the
+// second goes on over stdio. An agent it started would get the address of
+// the Kiln that holds the port, so it starts none.
+func TestBusyPortKeepsStdio(t *testing.T) {
+	bin := buildKiln(t)
+	for _, mode := range []string{"mcp", "acp"} {
 		t.Run(mode, func(t *testing.T) {
-			out, err := startKiln(t, bin, "", mode, "--addr", ln.Addr().String(), "--agent", "none")
-			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-				t.Errorf("run ended with %v, want exit 1", err)
+			cmd, stderr := kilnCmd(t, bin, mode, "--addr", busyAddr(t), "--agent", "some-agent -p")
+			answer, err := askInitialize(t, cmd)
+			if err != nil || !strings.Contains(answer, `"result"`) {
+				t.Errorf("answered %q and ended with %v, want a result and a clean end", answer, err)
 			}
-			if strings.Contains(out, "runtime ready") || !strings.Contains(out, "--addr") {
-				t.Errorf("stderr should name --addr and not say runtime ready:\n%s", out)
+			out := stderr.String()
+			if strings.Contains(out, "runtime ready") || !strings.Contains(out, "http:      off") ||
+				!strings.Contains(out, "--addr") || !strings.Contains(out, "some-agent -p not started") {
+				t.Errorf("stderr should say HTTP is off, name --addr and start no agent:\n%s", out)
 			}
 		})
 	}
 }
 
+// askInitialize runs cmd, sends it one initialize and returns the answer and
+// how cmd ended once its stdin closed.
+func askInitialize(t *testing.T, cmd *exec.Cmd) (string, error) {
+	t.Helper()
+	stdin, inErr := cmd.StdinPipe()
+	stdout, outErr := cmd.StdoutPipe()
+	if err := errors.Join(inErr, outErr, cmd.Start()); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`+"\n")
+	answer, _ := bufio.NewReader(stdout).ReadString('\n')
+	stdin.Close()
+	return answer, cmd.Wait()
+}
+
 // With --no-http nothing of this Kiln listens on --addr, so an agent sent
 // there drives another Kiln or none.
 func TestNoHTTPStartsNoAgent(t *testing.T) {
-	out, err := startKiln(t, buildKiln(t), "", "mcp", "--no-http", "--agent", "some-agent -p")
-	if err != nil {
-		t.Fatalf("run ended with %v\n%s", err, out)
+	cmd, stderr := kilnCmd(t, buildKiln(t), "mcp", "--no-http", "--agent", "some-agent -p")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run ended with %v\n%s", err, stderr)
 	}
-	if !strings.Contains(out, "some-agent -p not started") {
+	if out := stderr.String(); !strings.Contains(out, "some-agent -p not started") {
 		t.Fatalf("stderr does not say the agent was left out:\n%s", out)
 	}
 }
