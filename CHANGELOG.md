@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Site search waits 30 seconds before it rebuilds after a page source
+  panics,** as it already did after one returned an error. It rendered the
+  whole site again on every query.
 - **`gofastr migrate generate` keeps an index whose name moves to another
   table.** The generated file created it while the old table still held the
   name, which was skipped without an error, so the new table could end up with
