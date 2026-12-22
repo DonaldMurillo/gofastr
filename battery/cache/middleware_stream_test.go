@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -84,4 +86,47 @@ func TestCacheHijackKeepsNoBody(t *testing.T) {
 	if rec.body.Cap() != 0 {
 		t.Errorf("the hijacked connection still holds a %d byte body", rec.body.Cap())
 	}
+}
+
+// A handler may flush from a ticker goroutine while it writes, and the
+// flush drops the body the write appends to. The race detector is what
+// sees an unlocked recorder, and CI races this package.
+func TestCacheFlushWhileWriting(t *testing.T) {
+	const line = "0123456789"
+	out := httptest.NewRecorder()
+	rec := &responseRecorder{header: http.Header{}, body: &bytes.Buffer{}, statusCode: http.StatusOK, w: &lockedWriter{ResponseRecorder: out}}
+	_, _ = rec.Write([]byte(line))
+	flushed := make(chan struct{})
+	go func() {
+		defer close(flushed)
+		for range 50 {
+			_ = rec.FlushError()
+		}
+	}()
+	for range 200 {
+		_, _ = rec.Write([]byte(line))
+	}
+	<-flushed
+	if got := out.Body.String(); got != strings.Repeat(line, 201) {
+		t.Errorf("the client got %d bytes, want %d", len(got), 201*len(line))
+	}
+}
+
+// lockedWriter takes calls from several goroutines, as the request
+// timeout's writer outside the cache does.
+type lockedWriter struct {
+	mu sync.Mutex
+	*httptest.ResponseRecorder
+}
+
+func (l *lockedWriter) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ResponseRecorder.Write(b)
+}
+
+func (l *lockedWriter) Flush() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ResponseRecorder.Flush()
 }
