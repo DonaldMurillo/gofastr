@@ -198,6 +198,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A generated `client.js` no longer calls another address for an id of `".."`,
+  `"."` or `""`. Deleting the member `".."` of an org sent
+  `DELETE /orgs/a/`. Such a call now
+  [throws a `TypeError`](framework/docs/content/sdk.md#common-mistakes) and
+  nothing is sent. Generate your SDK again to get this.
 - A CLI made with `gofastr generate cli --from-openapi` no longer sends your
   token to the address of a webhook. On an operation whose body has a `url`
   field, `--url https://example.com/hook` was taken as the server, and the call
