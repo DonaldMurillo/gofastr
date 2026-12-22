@@ -35,6 +35,9 @@ type FormProps struct {
 	LeaveGuardTitle  string
 	LeaveGuardAccept string
 	LeaveGuardCancel string
+	// LeaveGuardAnyQuery says that the action or hidden inputs name the record, so what the form holds
+	// comes back after another form's save even when the page's query changed.
+	LeaveGuardAnyQuery bool
 	// Island is where the form's answer renders again over RPC.
 	Island Island
 	// Request is the form's RPC contract; an unknown key, or Island too, panics.
@@ -95,6 +98,7 @@ func markLeaveGuard(own html.Attrs, p FormProps) {
 		return
 	}
 	Mark(own, "data-hui-leave-guard")
+	Flag(own, "data-hui-carry", p.LeaveGuardAnyQuery)
 	maps.Copy(own, Attrs(map[string]string{
 		"data-hui-leave-guard-message": p.LeaveGuard, "data-hui-leave-guard-title": p.LeaveGuardTitle,
 		"data-hui-leave-guard-accept": p.LeaveGuardAccept, "data-hui-leave-guard-cancel": p.LeaveGuardCancel,
