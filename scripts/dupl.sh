@@ -1,9 +1,10 @@
 #!/bin/bash
 # Duplicate-code gate (issue #417). Runs dupl over the repo's Go source
-# (test files included) and compares the clone groups it finds with the
-# accepted list in scripts/dupl-baseline.txt, one line per group: each
-# clone as <file>:<lines>, sorted, then " # " and why it stays. Rules and
-# reasons: primitives/tools/dupl/primitive.yml.
+# (test files and files not yet added to git included) and compares the
+# clone groups it finds with the accepted list in
+# scripts/dupl-baseline.txt, one line per group: each clone as
+# <file>:<lines>, sorted, then " # " and why it stays. Rules and reasons:
+# primitives/tools/dupl/primitive.yml.
 #
 # Excluded from the scan: examples/, evals/, dist/, vendor/ and .claude/
 # at the root, testdata/ anywhere, *.gen.go generated output.
@@ -28,9 +29,9 @@ case "${1:-}" in
 esac
 
 # Unquoted paths, so dupl can open a file whose name is not ASCII.
-files=$(git -c core.quotePath=false ls-files -z '*.go' | tr '\0' '\n' |
+files=$(git -c core.quotePath=false ls-files -z --cached --others --exclude-standard '*.go' | tr '\0' '\n' |
   grep -Ev '^(examples|evals|dist|vendor|\.claude)/|(^|/)testdata/|\.gen\.go$' |
-  LC_ALL=C sort || true)
+  LC_ALL=C sort -u || true)
 if [ -z "$files" ]; then
   echo "dupl: no Go files to scan" >&2
   exit 1

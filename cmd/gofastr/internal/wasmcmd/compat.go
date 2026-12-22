@@ -16,7 +16,6 @@ import (
 
 type Finding struct {
 	Package string
-	// Fatal is a package that does not compile.
 	Fatal   bool
 	Problem string
 	Fix     string

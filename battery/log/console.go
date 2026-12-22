@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 	"golang.org/x/term"
 )
 
@@ -90,7 +91,7 @@ func shouldColor(w io.Writer) bool {
 		return false
 	}
 	if f, ok := w.(*os.File); ok {
-		return term.IsTerminal(int(f.Fd()))
+		return term.IsTerminal(int(f.Fd())) || (f == os.Stderr && devmode.StderrTerminal())
 	}
 	return false
 }

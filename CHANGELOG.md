@@ -27,6 +27,37 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`gofastr dev` shows a coding agent what the terminal shows, by
+  default.** The MCP tool `dev_status` reports the build state, compiler
+  error or crash. `dev_output` returns recent build and app output, panics
+  included. `gofastr dev mcp`, which new apps except barebones list in
+  `.mcp.json`, keeps Claude Code connected while the app is down. In any
+  other app, add [that entry](framework/docs/content/dev-livereload.md#dev-loop-and-agents).
+  Turn it off with `gofastr dev --no-mcp` or `GOFASTR_DEV_MCP=0`. With it
+  on, the app's stdout and stderr are pipes, and recent output is kept in
+  `.gofastr/dev/`, ignored by Git.
+
+- **A coding agent can use the app `gofastr dev` runs.** `gofastr dev mcp`
+  gives it a headless browser (`browser_open`, `browser_act`,
+  `browser_screenshot`, `browser_page`, `browser_eval`, `browser_audit`),
+  requests with their SQL, panic and output (`dev_request`, `dev_requests`),
+  the database read-only (`dev_db_schema`, `dev_db_query`), the app's
+  accounts to act as (`dev_users`, `dev_user_create`), cron jobs
+  (`dev_cron`), a restart (`dev_restart`), and the code behind a URL
+  (`app_find_route`, `app_pages`, `app_entities`). To see SQL in an app you
+  already have, open its database with `tracing.OpenDB`. Do not point the
+  dev app at a database that a deployed app uses. See
+  [the tools, who can call them and what to know first](framework/docs/content/dev-livereload.md#dev-loop-and-agents).
+
+- **Add your own tools to `gofastr dev mcp`.** `app.AddDevTool` gives the
+  agent a tool for a step your project repeats, or replaces one of GoFastr's.
+  It does nothing outside `gofastr dev`. See
+  [Add your own tools](framework/docs/content/dev-livereload.md#add-your-own-tools).
+
+- New in the packages under those tools: `tracing.WithStatements`,
+  `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
+  `App.SetDevPeople` and `App.DevPeople`.
+
 - Experimental: `gofastr build --target=browser` writes static files that run
   the whole app, its server and SQLite included, in the visitor's browser, and
   `--target=cloudflare` writes a Cloudflare Worker that runs it in a Durable
@@ -89,19 +120,23 @@ few lines, and link the PR or the docs page for the rest.
   tag, which `gofastr dev` and `gofastr desktop` set. A small app's binary
   is about 3 MB smaller and boots about a fifth faster. An app started
   with `GOFASTR_DEV=1 go run .` has no `contracts_verify` or
-  `contracts_fix` until you add `-tags gofastr_dev`. See
-  [contracts](framework/docs/content/contracts.md#dev-loop-mcp-integration).
+  `contracts_fix` until you add `-tags gofastr_dev`, and neither has one
+  started by a `gofastr` CLI older than the app's framework, which does
+  not set the tag. See
+  [contracts](framework/docs/content/contracts.md#dev-loop--mcp-integration).
 
-- **Pages cost less CPU.** The host settles ids in the render buffer
-  instead of in page-sized strings, and skips the template and social-tag
-  parsing on pages that hold neither. `render.RegionBatch` gains
-  `SettleBuf` and `ReserveRenderedBytes` for this.
+- **Pages built with `app.NewNodeLayout` cost less CPU and memory.** Such
+  a page, when it has one layout and no outlets, settles its ids in the
+  render buffer instead of in page-sized strings. `render.RegionBatch`
+  gains `SettleBuf` and `ReserveRenderedBytes` for this. On every page the
+  host also skips the template and social-tag parsing when the page holds
+  neither.
 
 - **An open live connection holds less memory.** A streaming or hijacked
   response gives its page buffer back when it starts, instead of when the
-  connection closes. The compression, idempotency, response cache and
-  locale prefix wrappers also drop what they buffered once a response
-  streams.
+  connection closes. The compression, idempotency and response cache
+  wrappers also drop what they buffered once a response streams, and the
+  locale prefix wrapper does for any response that is not an HTML page.
 
 - **The Acme Tracker example is gone.** `/examples/tracker` and
   its pages no longer exist on the docs site. `examples/meridian` carries
@@ -132,6 +167,19 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A live page no longer keeps showing old data when a change arrives while a
+  region that holds other live regions, fields or feeds is being read again.
+  The change was forgotten when the region's older content came in; now the
+  page reads that content again.
+- `EntityUserStore.CreateUser` and `CreateUserNoPassword` store an empty,
+  non-nil role list as no roles. They stored `["user"]` and returned a user
+  without roles. Nil still means `["user"]`.
+- **Concurrent Redis replays queue a failed job once.** Over a client
+  without `queue.ScriptRunner`, two `ReplayJob` calls for one job could both
+  queue it and both report true. Now only the caller whose `LRem` removed the
+  job queues it. If the process dies in between, `Reclaim` puts the job back
+  on the dead-letter list. Your adapter's `LRem` must return the number of
+  entries it removed. See [Queues](framework/docs/content/queue.md#optional-scriptrunner).
 - **The docs match the code.** The guides, the README and the site were
   checked claim by claim, and 66 guides changed. Quickstarts that did
   not run now do (the AppSpec tutorial's owned files, `battery/service`,
@@ -167,7 +215,6 @@ few lines, and link the PR or the docs page for the rest.
   waiver. When the setting cannot be read, `GOFASTR1901` still reports and
   says so, and `GOFASTR1703` no longer does. See
   [Contracts](framework/docs/content/contracts.md).
-
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own
@@ -202,6 +249,13 @@ few lines, and link the PR or the docs page for the rest.
   asking. It now asks first, as a link click does.
 - A click inside a command palette but outside its search field and
   list, such as on its footer, hid the list.
+- **A refused hijack no longer makes an idempotent write run twice.** When
+  a handler tried to take over the connection and could not, as on every
+  HTTP/2 request, `middleware.Idempotency` did not store the answer the
+  handler then wrote, so a retry with the same key ran the handler again.
+- A handler behind `cache.CacheMiddleware` can flush from one goroutine
+  while another writes. Before, the client could lose part of the
+  response, or the request could panic.
 
 ## [0.102.0] - 2026-12-20
 

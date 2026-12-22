@@ -22,9 +22,10 @@ type browsingQueue interface {
 func TestBrowseAndReplayParityConcurrent(t *testing.T) {
 	_, db := openDBQueue(t, 0)
 	for name, q := range map[string]browsingQueue{
-		"memory": NewMemoryQueue(0),
-		"redis":  NewRedisQueue(newMockRedis(), "parity"),
-		"sqlite": db,
+		"memory":                NewMemoryQueue(0),
+		"redis":                 NewRedisQueue(newMockRedis(), "parity"),
+		"redis without scripts": NewRedisQueue(plainRedis{newMockRedis()}, "parity"),
+		"sqlite":                db,
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer q.Close()

@@ -28,7 +28,6 @@ func (s sighting) linked(linked map[string]bool) bool {
 	return slices.ContainsFunc(s.symbols, func(name string) bool { return linked[name] })
 }
 
-// sightings type-checks the packages of paths that import one of uses.
 func sightings(ctx context.Context, g *packageGraph, pattern string, paths []string) (map[string][]sighting, error) {
 	found, patterns := map[string][]sighting{}, []string{}
 	for _, path := range paths {
@@ -146,7 +145,6 @@ func listed(obj types.Object) (pkg *types.Package, name string, u *use) {
 	return pkg, name, u
 }
 
-// declaredName is obj's name as uses has it.
 func declaredName(obj types.Object) (*types.Package, string) {
 	if obj == nil || obj.Pkg() == nil {
 		return nil, ""

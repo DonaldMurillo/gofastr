@@ -48,7 +48,6 @@ type packageGraph struct {
 	root   string
 }
 
-// loadPackages keeps going past a package that does not compile.
 func loadPackages(ctx context.Context, pkg string) (*packageGraph, error) {
 	cmd := exec.CommandContext(ctx, "go", "list", "-e", "-deps", "-export", "-trimpath",
 		"-json=ImportPath,Dir,Standard,GoFiles,IgnoredGoFiles,TestGoFiles,XTestGoFiles,Imports,ImportMap,Incomplete,Error,Module", pkg)
