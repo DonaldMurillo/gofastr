@@ -198,6 +198,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- WebRTC rooms: two peers that join a busy server at the same moment no longer
+  wait for each other for good. A peer could be told of another that could not
+  receive yet, and its first offer was lost.
 - The e2e test of a generated app no longer fails when the app's name holds an
   ampersand, an apostrophe or a quote.
 - `gofastr validate` refuses a field whose `min` and `max` no value fits, such

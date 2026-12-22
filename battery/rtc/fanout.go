@@ -242,7 +242,9 @@ func (s *Signaler) broadcastRosterLocked(roomName string) {
 	msg := fanoutMsg{Kind: evRoster, Room: roomName, Members: []PeerInfo{}}
 	if rm, ok := s.rooms[roomName]; ok {
 		for _, id := range slices.Sorted(maps.Keys(rm.peers)) {
-			msg.Members = append(msg.Members, rm.peers[id].info)
+			if p := rm.peers[id]; !p.joining {
+				msg.Members = append(msg.Members, p.info)
+			}
 		}
 	}
 	publishFanout(s.fanoutSend, s.nodeID, msg, nil)
