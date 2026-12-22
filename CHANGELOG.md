@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr migrate up --create-db` accepts an existing database named like
+  `my-app`.** It refused the name before checking that the database was
+  there. `EnsureDatabase` still refuses to create such a name.
 - **A nested many-to-many child sent with an empty id is created**, as the
   other relation types already did. The whole write answered 404, or 500 on
   Postgres with an integer id. `null` works too.

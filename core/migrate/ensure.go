@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -29,32 +30,48 @@ func EnsureDatabase(driver, dsn string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("ensure database: %w", err)
 	}
-	safeName, err := query.SafeIdent(dbName)
-	if err != nil {
-		return false, fmt.Errorf("ensure database: invalid database name %q: %w", dbName, err)
-	}
-
 	admin, err := sqlOpen(driver, adminDSN)
 	if err != nil {
 		return false, fmt.Errorf("ensure database: open admin connection: %w", err)
 	}
 	defer admin.Close()
 
-	return ensureDatabaseOn(context.Background(), admin, dbName, safeName)
+	ctx := context.Background()
+	safeName, err := query.SafeIdent(dbName)
+	if err != nil {
+		return false, requireDatabase(ctx, admin, dbName, err)
+	}
+	return ensureDatabaseOn(ctx, admin, dbName, safeName)
 }
 
-func ensureDatabaseOn(ctx context.Context, admin *sql.DB, dbName, safeName string) (bool, error) {
+func requireDatabase(ctx context.Context, admin *sql.DB, dbName string, nameErr error) error {
+	nameErr = fmt.Errorf("ensure database: cannot create %q, an invalid database name: %w", dbName, nameErr)
+	var noHost *net.DNSError
+	if errors.As(admin.PingContext(ctx), &noHost) {
+		return fmt.Errorf("%w (checking whether it exists: %w)", nameErr, noHost)
+	}
+	exists, err := findDatabase(ctx, admin, dbName)
+	if err != nil || exists {
+		return err
+	}
+	return nameErr
+}
+
+func findDatabase(ctx context.Context, admin *sql.DB, dbName string) (exists bool, err error) {
 	if err := pingWithRetry(ctx, admin); err != nil {
 		return false, fmt.Errorf("ensure database: connect to maintenance db: %w", err)
 	}
-
-	var exists bool
 	if err := admin.QueryRowContext(ctx,
 		"SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1)", dbName).Scan(&exists); err != nil {
 		return false, fmt.Errorf("ensure database: probe pg_database: %w", err)
 	}
-	if exists {
-		return false, nil
+	return exists, nil
+}
+
+func ensureDatabaseOn(ctx context.Context, admin *sql.DB, dbName, safeName string) (bool, error) {
+	exists, err := findDatabase(ctx, admin, dbName)
+	if err != nil || exists {
+		return false, err
 	}
 	//gofastr:allow(quoteident) the DSN connects to its database name with the case kept
 	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+query.QuoteIdent(safeName)); err != nil {

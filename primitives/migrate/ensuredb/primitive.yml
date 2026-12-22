@@ -15,3 +15,9 @@ invariants:
       - test: core/migrate.TestEnsureDatabaseKeepsNameCase
       - test: core/migrate.TestCreateDatabaseRaceSucceeds
       - test: core/migrate.TestCreateDatabaseUniqueRace
+  - id: existing-name-is-accepted
+    rule: EnsureDatabase refuses a name query.SafeIdent refuses, like my-app, only when pg_database lacks it, waits for a starting server before it decides, and stops at the first ping when the host does not resolve.
+    enforced_by:
+      - test: core/migrate.TestPG_EnsureDatabaseAcceptsExistingName
+      - test: core/migrate.TestEnsureDatabaseWaitsForExistingName
+      - test: core/migrate.TestEnsureDatabase_BadDSNAndName
