@@ -77,7 +77,6 @@ func oklch(comps []string) (r, g, b float64, ok bool) {
 	return r, g, b, okL && okC && okH
 }
 
-// takesCommas reports whether the parts fit the older way, with commas.
 func takesCommas(name string, comps []string) bool {
 	percents := 0
 	for _, c := range comps {
@@ -97,10 +96,8 @@ func takesCommas(name string, comps []string) bool {
 	return false
 }
 
-// space is what CSS reads as one. Go's strings functions read more.
 const space = " \t\n\r\f"
 
-// colorArgs splits "1, 2, 3, 0.5" or "1 2 3 / 0.5". The two ways do not mix.
 func colorArgs(args string) (comps []string, alpha float64, commas, ok bool) {
 	var alphaPart string
 	var hasAlpha bool
@@ -124,7 +121,6 @@ func colorArgs(args string) (comps []string, alpha float64, commas, ok bool) {
 	return comps, alpha, commas, ok && !(commas && alphaPart == "none")
 }
 
-// number is how CSS writes one: Go also reads "nan", "1_000" and "1.".
 var number = regexp.MustCompile(`^[+-]?(\d*\.)?\d+(e[+-]?\d+)?$`)
 
 func cssNumber(s string, full float64) (float64, bool) {
