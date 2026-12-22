@@ -61,3 +61,35 @@ func TestConfirmIfAsksOnlyOverHeldWords(t *testing.T) {
 		t.Fatalf("after the yes: %d requests, want 3", hits.Load())
 	}
 }
+
+// A form whose question is not asked still submits when the confirm module is already in: the browser
+// drops a requestSubmit made while the first submit event is still being dispatched.
+func TestConfirmIfSubmitsAFormOnceLoaded(t *testing.T) {
+	var hits atomic.Int32
+	base := startPollServer(t, `<!doctype html><html><head></head><body>
+<iframe name="to"></iframe>
+<form action="/act" method="POST" target="to" data-cui-confirm="What you wrote is not sent." data-cui-confirm-if="#t"><button id="b">Approve</button></form>
+<textarea id="t"></textarea>
+`+confirmTemplate+`
+<script src="/__gofastr/runtime.js"></script></body></html>`, map[string]http.HandlerFunc{
+		"/act": func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			fmt.Fprint(w, `ok`)
+		},
+	})
+	ctx := chromedptest.Context(t)
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadModule`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('confirm').then(() => { window.confirmIn = true; })`),
+		chromedp.Poll[chromedp.Void](`window.confirmIn === true`)); err != nil {
+		t.Fatal(err)
+	}
+	for want := int32(1); want <= 2; want++ {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`b`)), chromedp.Sleep(600*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		if got := hits.Load(); got != want {
+			t.Fatalf("after press %d the server got %d submits", want, got)
+		}
+	}
+}
