@@ -116,6 +116,9 @@ func DropHooks(inputID string, s *Strings) html.Attrs {
 // module refuses a larger file as it is chosen. 0 adds nothing.
 func LimitDrop(root html.Attrs, maxMB int, s *Strings) html.Attrs {
 	if maxMB > 0 {
+		if root == nil {
+			root = html.Attrs{}
+		}
 		root["data-hui-drop-max"] = strconv.Itoa(maxMB)
 		root["data-hui-drop-big"] = s.Resolve().FileTooBig
 	}
