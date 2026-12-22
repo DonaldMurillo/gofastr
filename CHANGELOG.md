@@ -95,13 +95,13 @@ few lines, and link the PR or the docs page for the rest.
   'allow-duplicates'`, and that response varies on User-Agent. Browsers
   keep the named list. See
   [Security](framework/docs/content/security.md#trusted-types).
-- **Shared links unfurl with the page's own title and description.** A
-  page with any `og:` tag, error pages included, now gets an `og:title`
-  holding its `<title>` and, when it sets none, an `og:description` copied
-  from its meta description. `WithOpenGraph` values, and `og:` or `twitter:` tags in `WithHeadHTML`,
-  stay the defaults for pages that have neither, and a page's own tag
-  replaces them instead of joining them. Before, every link showed the
-  site-wide title, and Discord showed no text. See
+- **Shared links unfurl with the page's own title and description.** On a
+  site with `og:` or `twitter:` tags, each page, error pages included,
+  now shares its `<title>` and its own meta description. Values from
+  `WithOpenGraph`, `WithTwitterCard` and `og:` or `twitter:` tags in
+  `WithHeadHTML` are defaults: a page's own title, description or image
+  replaces both the `og:` and the `twitter:` one. Before, every link showed the site-wide
+  title, and Discord showed no text. See
   [SEO](framework/docs/content/seo.md).
 - `ScreenDescription` and `ScreenSEO` can read a route resolver with
   `Key.Get(ctx)`; it answered `ErrNoResolver` there before.

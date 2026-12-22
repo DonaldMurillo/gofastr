@@ -104,7 +104,8 @@ func TestWithTwitterCard(t *testing.T) {
 		Image:       "https://example.com/card.png",
 	}))
 	assertContains(t, page, `<meta name="twitter:card" content="summary_large_image">`)
-	assertContains(t, page, `<meta name="twitter:title" content="My Site">`)
+	// The page is titled; "My Site" is the default for an untitled one.
+	assertContains(t, page, `<meta name="twitter:title" content="Home — TwitterTest">`)
 	assertContains(t, page, `<meta name="twitter:description" content="Best site">`)
 	assertContains(t, page, `<meta name="twitter:image" content="https://example.com/card.png">`)
 }
