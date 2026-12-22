@@ -549,7 +549,7 @@ func (g *planDiff) keptForeignKeys(changes []SchemaChange) (released, restored [
 		return nil, nil, nil
 	}
 	for _, child := range slices.Sorted(maps.Keys(g.prev.TableDDL)) {
-		if !g.declared[tableKey(g.dialect, child)] {
+		if !g.altersTable(child) {
 			continue
 		}
 		qchild, err := query.SafeIdent(child)
@@ -591,6 +591,17 @@ func (g *planDiff) keptForeignKey(qchild string, fk recordedFK, changes []Schema
 
 func addForeignKeySQL(qtable string, fk recordedFK) string {
 	return fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qtable), fk.clause)
+}
+
+// altersTable reports whether the plan may write DDL for table: it is a
+// generated pivot or the table of an entity that is managed and has fields.
+func (g *planDiff) altersTable(table string) bool {
+	for _, rel := range generatedPivots(g.ordered, g.all) {
+		if tableKey(g.dialect, rel.Through) == tableKey(g.dialect, table) {
+			return true
+		}
+	}
+	return g.entityOf(table, table) != nil
 }
 
 // entityOf is the entity, one the plan diffs, whose table child's REFERENCES

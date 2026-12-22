@@ -147,3 +147,49 @@ func TestKeyChangeKnowsALongForeignKey(t *testing.T) {
 	checkKeptKeys(t, "replies FOREIGN KEY ("+longLink[:63]+") REFERENCES posts(code)",
 		[]fkReg{{codeEntity("posts", "id"), replies}, {codeEntity("posts", "code"), replies}})
 }
+
+// checkLeftAlone generates after on top of before, wants no DDL for replies
+// and wants Postgres to refuse the Up, with every foreign key still there.
+func checkLeftAlone(t *testing.T, before []fkReg, after fkReg) {
+	t.Helper()
+	const d = migrate.DialectPostgres
+	db := testdb.Open(t, d)
+	var plans []migrate.Plan
+	for _, reg := range before {
+		plans = append(plans, migrate.Plan{Registry: reg})
+	}
+	genChain(t, db, d, plans...)
+	keys := pgKeyDefs(t, db)
+	up, _, _, err := migrate.GeneratePlan(migrate.Plan{Registry: after}, migrate.SnapshotFromRegistry(before[len(before)-1], d), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(up, "replies") {
+		t.Errorf("the file alters replies:\n%s", up)
+	}
+	if _, err := db.Exec(up); err == nil || !strings.Contains(err.Error(), "2BP01") {
+		t.Errorf("Up = %v, want Postgres to refuse it (2BP01)", err)
+	}
+	if got := pgKeyDefs(t, db); got != keys {
+		t.Errorf("foreign keys after the refused Up:\n%s\nwant:\n%s", got, keys)
+	}
+}
+
+// The plan writes no DDL for an unmanaged table or one with no fields. Its
+// foreign key was dropped all the same when the entity became one in the
+// file that changed the parent, and nothing put it back.
+func TestKeptKeysLeaveUnmanagedTablesAlone(t *testing.T) {
+	replies := linkEntity("replies", "post_id", true)
+	unmanaged, bare := linkEntity("replies", "post_id", true), linkEntity("replies", "post_id", false)
+	unmanaged.Config.Unmanaged = true
+	bare.Config.Fields = nil
+	for kind, child := range map[string]*entity.Entity{"unmanaged": unmanaged, "no fields": bare} {
+		after := fkReg{codeEntity("posts", "code"), child}
+		t.Run("key changes, "+kind, func(t *testing.T) {
+			checkLeftAlone(t, []fkReg{{codeEntity("posts", "id"), replies}}, after)
+		})
+		t.Run("index goes, "+kind, func(t *testing.T) {
+			checkLeftAlone(t, []fkReg{{codeEntity("posts", "id", uxCode)}, {codeEntity("posts", "code", uxCode), replies}}, after)
+		})
+	}
+}
