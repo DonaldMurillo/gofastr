@@ -62,7 +62,7 @@ invariants:
       - test: battery/consent.TestRefusingDeletesTheCategorysCookies
       - test: battery/consent.TestConfigRefusesIneffective
   - id: refusal-answer-is-bounded
-    rule: The Set-Cookie headers that delete refused cookies take at most 8 KiB of one answer, after the choice's own; a cookie is deleted from every place or, when that does not fit, from none, so choices saved again delete the rest; and a host or parent that is no valid cookie domain gets no header, so no request makes the answer or the log grow with its Host or its cookies.
+    rule: The Set-Cookie headers that delete refused cookies take at most 8 KiB of one answer, after the choice's own; a cookie is deleted from every place or, when that does not fit, from none, so choices saved again delete the rest, apart from a cookie whose own deletions pass 8 KiB; and a host or parent that is no valid cookie domain gets no header, so no request makes the answer or the log grow with its Host or its cookies.
     enforced_by:
       - test: battery/consent.TestRefusalAnswerIsBounded
       - test: battery/consent.TestRepeatedRefusalsDeleteTheRest
