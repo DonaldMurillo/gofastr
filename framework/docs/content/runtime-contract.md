@@ -73,10 +73,11 @@ including prepared tags, compressed buffers and CSS pruning data. Zero
 selects 16 MiB in every mode, and the entry limits apply as well. A result
 larger than the budget is served on demand. Raise it for an app with many
 busy layouts: past the budget, a request for a combination that is no longer
-cached prepares its CSS again, a few milliseconds of CPU per page. Allow
-extra memory for cache metadata, in-flight requests, shared app styles, the
-component registry and the Go runtime. Unknown modes, negative budgets and
-negative durations panic during configuration.
+cached prepares its CSS again, a few milliseconds of CPU per page. To keep
+only the entry limits, set it to `math.MaxInt64`. Allow extra memory for
+cache metadata, in-flight requests, shared app styles, the component registry
+and the Go runtime. Unknown modes, negative budgets and negative durations
+panic during configuration.
 
 All modes share simultaneous builds for identical keys and preserve the
 same inline budget and CSP checks. Turning the cache off still allows
