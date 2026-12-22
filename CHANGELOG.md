@@ -207,6 +207,14 @@ few lines, and link the PR or the docs page for the rest.
   waiver. When the setting cannot be read, `GOFASTR1901` still reports and
   says so, and `GOFASTR1703` no longer does. See
   [Contracts](framework/docs/content/contracts.md).
+- **A radio or checkbox that posts on click keeps the new choice.** The
+  runtime cancelled the click before sending the request, and the browser
+  then put the old choice back. `ui.SegmentedControl` with `RPCPath` sent
+  the right value once and then looked stuck on its first option (#1170).
+- `ui.CopyButton` keeps its width while it shows "Copied", so it no longer
+  jumps to another line and back in a narrow row (#1170).
+- The help and error text of a lone `ui.Checkbox`, `ui.Radio` or
+  `ui.Switch` lines up with its label (#1170).
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own

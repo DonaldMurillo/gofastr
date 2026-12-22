@@ -162,10 +162,10 @@ func copyButtonCSS(_ style.Theme) string {
    without reaching into it: the framed CodeBlock head sets them for a
    quiet button on its dark chrome. */
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn {
-  display: inline-flex;
+  display: inline-grid;
   align-items: center;
   justify-content: center;
-  gap: var(--spacing-sm, 4px);
+  justify-items: center;
   min-height: var(--ui-copy-btn-size, var(--spacing-touch-target, 44px));
   min-width: var(--ui-copy-btn-size, var(--spacing-touch-target, 44px));
   padding: calc(var(--spacing-sm, 4px) * 1.5) var(--spacing-md, 8px);
@@ -201,7 +201,14 @@ func copyButtonCSS(_ style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn .fui-copy-btn__copied,
+/* The label and the words that replace it share one grid cell, and the
+   copied word holds its width while hidden, so the button is as wide
+   copied as idle. A button that shrank could jump up a line in a
+   wrapping row and drop back when the label returned. */
+[data-cui-comp="ui-copy-btn"] .fui-copy-btn :is(.fui-copy-btn__label, .fui-copy-btn__copied, .fui-copy-btn__failed) {
+  grid-area: 1 / 2;
+}
+[data-cui-comp="ui-copy-btn"] .fui-copy-btn__icon ~ span { margin-inline-start: var(--spacing-sm, 4px); }
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn .fui-copy-btn__failed { display: none; }
 /* Success tint mixes the theme's own success color over the surface, so it
    adapts to light and dark schemes alike (--color-success-bg was never a real
@@ -210,15 +217,9 @@ func copyButtonCSS(_ style.Theme) string {
 /* The label leaves the eye but not the accessible name while the
    copied or failed word shows: that word is aria-hidden, so hiding
    the label with display none left the button unnamed. */
-[data-cui-comp="ui-copy-btn"]:is([data-hui-copy-state="done"], [data-hui-copy-state="failed"]) .fui-copy-btn .fui-copy-btn__label {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-[data-cui-comp="ui-copy-btn"][data-hui-copy-state="done"] .fui-copy-btn .fui-copy-btn__copied { display: inline; color: var(--color-success, #166534); }
+[data-cui-comp="ui-copy-btn"] .fui-copy-btn .fui-copy-btn__copied,
+[data-cui-comp="ui-copy-btn"][data-hui-copy-state] .fui-copy-btn .fui-copy-btn__label { opacity: 0; }
+[data-cui-comp="ui-copy-btn"][data-hui-copy-state="done"] .fui-copy-btn .fui-copy-btn__copied { opacity: 1; color: var(--color-success, #166534); }
 /* A refused clipboard is shown, not only announced: the danger tint and,
    on a labelled button, the short failed label for the module's window. */
 [data-cui-comp="ui-copy-btn"][data-hui-copy-state="failed"] .fui-copy-btn { background: color-mix(in oklab, var(--color-danger, #B91C1C) 12%, transparent); border-color: var(--color-danger, #B91C1C); }
@@ -261,8 +262,9 @@ func copyButtonCSS(_ style.Theme) string {
   block-size: 100%;
 }
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 100%);
+  align-content: center;
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: var(--ui-copy-btn-tile-min-height, 6rem);
@@ -277,6 +279,8 @@ func copyButtonCSS(_ style.Theme) string {
   display: flex;
 }
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile :is(.fui-copy-btn__label, .fui-copy-btn__copied, .fui-copy-btn__failed) {
+  grid-area: 2 / 1;
+  margin: 0;
   max-inline-size: 100%;
   overflow: hidden;
   white-space: nowrap;
