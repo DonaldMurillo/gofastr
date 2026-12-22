@@ -425,6 +425,7 @@ func readSocialKeys(head string) map[string]bool {
 
 // mayHoldSocialKey is false only when no attribute of head can read as a
 // social key: one is spelled out up to its colon, or hidden in an entity.
+// It asks for "tter", since the i of twitter may be İ, which lower-cases to i.
 func mayHoldSocialKey(head string) bool {
 	if strings.IndexByte(head, '&') >= 0 {
 		return true

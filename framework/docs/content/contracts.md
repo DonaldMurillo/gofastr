@@ -170,7 +170,7 @@ This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file
 ## Dev loop & MCP integration
 
 - **`gofastr dev`:** Runs changed-file contract analysis *after* each reload (coalescing rapid saves) and prints a compact summary only when findings change.
-- **MCP tools:** With `framework.WithMCPIntrospection()`, agents can query `contracts_list`, `contracts_explain`, and `contracts_capabilities`. Under `gofastr dev`, `contracts_verify` (honors the baseline; skips `go vet` since the dev loop compiles) and `contracts_fix` (one rule at a time) let agents check and fix without shelling out. Those two need the analyzers in the binary: `gofastr dev` builds the app with `-tags gofastr_dev`, which links them, and a plain `go build` leaves them out. To get the tools without `gofastr dev`, run `GOFASTR_DEV=1 go run -tags gofastr_dev .`.
+- **MCP tools:** With `framework.WithMCPIntrospection()`, agents can query `contracts_list`, `contracts_explain`, and `contracts_capabilities`. Under `gofastr dev`, `contracts_verify` (honors the baseline; skips `go vet` since the dev loop compiles) and `contracts_fix` (one rule at a time) let agents check and fix without shelling out. Those two need the analyzers in the binary: `gofastr dev` builds the app with `-tags gofastr_dev`, which links them, and a plain `go build` leaves them out. To get the tools without `gofastr dev`, run `GOFASTR_DEV=1 go run -tags gofastr_dev .`. An analyzer of your own does not turn them on without the tag.
 - **`--json` output:** Emits a single schema-versioned JSON object (`schema`, `passed`, `vet`, `counts`, `diagnostics` with embedded `ruleDoc`, `baselined`, `outsideChange`, `unparsed`, `relaxations`). Gate CI on `passed`.
 
 ## Semantic coverage

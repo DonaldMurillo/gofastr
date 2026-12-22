@@ -16,3 +16,7 @@ invariants:
     enforced_by:
       - test: internal/importcheck.TestRunFailsOnABannedDependency
       - test: internal/importcheck.TestRunFailsWhenGoListNamesNoDependency
+  - id: bans-judge-the-default-build
+    rule: Run lists the dependencies with no build tags, whatever GOFLAGS sets, so a ban gives one answer on every machine.
+    enforced_by:
+      - test: internal/importcheck.TestRunIgnoresTheTagsInGoflags

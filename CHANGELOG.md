@@ -94,19 +94,23 @@ few lines, and link the PR or the docs page for the rest.
   tag, which `gofastr dev` and `gofastr desktop` set. A small app's binary
   is about 3 MB smaller and boots about a fifth faster. An app started
   with `GOFASTR_DEV=1 go run .` has no `contracts_verify` or
-  `contracts_fix` until you add `-tags gofastr_dev`. See
-  [contracts](framework/docs/content/contracts.md#dev-loop-mcp-integration).
+  `contracts_fix` until you add `-tags gofastr_dev`, and neither has one
+  started by a `gofastr` CLI older than the app's framework, which does
+  not set the tag. See
+  [contracts](framework/docs/content/contracts.md#dev-loop--mcp-integration).
 
-- **Pages cost less CPU.** The host settles ids in the render buffer
-  instead of in page-sized strings, and skips the template and social-tag
-  parsing on pages that hold neither. `render.RegionBatch` gains
-  `SettleBuf` and `ReserveRenderedBytes` for this.
+- **Pages built with `app.NewNodeLayout` cost less CPU and memory.** Such
+  a page, when it has one layout and no outlets, settles its ids in the
+  render buffer instead of in page-sized strings. `render.RegionBatch`
+  gains `SettleBuf` and `ReserveRenderedBytes` for this. On every page the
+  host also skips the template and social-tag parsing when the page holds
+  neither.
 
 - **An open live connection holds less memory.** A streaming or hijacked
   response gives its page buffer back when it starts, instead of when the
-  connection closes. The compression, idempotency, response cache and
-  locale prefix wrappers also drop what they buffered once a response
-  streams.
+  connection closes. The compression, idempotency and response cache
+  wrappers also drop what they buffered once a response streams, and the
+  locale prefix wrapper does for any response that is not an HTML page.
 
 - **The Acme Tracker example is gone.** `/examples/tracker` and
   its pages no longer exist on the docs site. `examples/meridian` carries
@@ -194,7 +198,6 @@ few lines, and link the PR or the docs page for the rest.
   waiver. When the setting cannot be read, `GOFASTR1901` still reports and
   says so, and `GOFASTR1703` no longer does. See
   [Contracts](framework/docs/content/contracts.md).
-
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own
@@ -229,6 +232,13 @@ few lines, and link the PR or the docs page for the rest.
   asking. It now asks first, as a link click does.
 - A click inside a command palette but outside its search field and
   list, such as on its footer, hid the list.
+- **A refused hijack no longer makes an idempotent write run twice.** When
+  a handler tried to take over the connection and could not, as on every
+  HTTP/2 request, `middleware.Idempotency` did not store the answer the
+  handler then wrote, so a retry with the same key ran the handler again.
+- A handler behind `cache.CacheMiddleware` can flush from one goroutine
+  while another writes. Before, the client could lose part of the
+  response, or the request could panic.
 
 ## [0.102.0] - 2026-12-20
 

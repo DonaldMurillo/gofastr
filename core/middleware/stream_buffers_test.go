@@ -1,10 +1,14 @@
 package middleware
 
 import (
+	"bufio"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A response that streams is never replayed or compressed whole, and it
@@ -37,6 +41,63 @@ func TestIdempotencyOverCapBodyIsFreed(t *testing.T) {
 	_, _ = r.Write([]byte("x"))
 	if !r.bodyOverflow || r.body.Cap() != 0 {
 		t.Errorf("overflow = %v with %d bytes held, want none", r.bodyOverflow, r.body.Cap())
+	}
+}
+
+type refusedHijack struct{ *httptest.ResponseRecorder }
+
+func (refusedHijack) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return nil, nil, errors.New("refused")
+}
+
+// sendHijacker posts one key twice to a handler that hijacks and then
+// answers, and returns how often the handler ran.
+func sendHijacker(t *testing.T, conn func() http.ResponseWriter) (runs int) {
+	t.Helper()
+	h := Idempotency(IdempotencyConfig{
+		Store:     NewMemoryIdempotencyStore(time.Hour),
+		Principal: func(*http.Request) string { return "u" },
+	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runs++
+		_, _ = w.Write([]byte("before"))
+		_, _, err := http.NewResponseController(w).Hijack()
+		_, _ = w.Write([]byte("after"))
+		if held := w.(*idempotencyRecorder).body.Cap(); err == nil && held != 0 {
+			t.Errorf("the hijacked connection still holds a %d byte body", held)
+		}
+	}))
+	for range 2 {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req.Header.Set("Idempotency-Key", "k")
+		h.ServeHTTP(conn(), req)
+	}
+	return runs
+}
+
+// A hijacked connection's answer never passes the recorder, so there is
+// nothing to replay and the retry has to run the handler.
+func TestIdempotencyHijackIsNotStored(t *testing.T) {
+	runs := sendHijacker(t, func() http.ResponseWriter {
+		return &lateCallRecorder{ResponseRecorder: httptest.NewRecorder()}
+	})
+	if runs != 2 {
+		t.Errorf("the handler ran %d times, want 2: a hijacked response was replayed", runs)
+	}
+}
+
+// HTTP/2 refuses every hijack. The handler then answers as usual, and
+// that answer has to be stored or the retry writes twice.
+func TestIdempotencyRefusedHijackIsStored(t *testing.T) {
+	var last *httptest.ResponseRecorder
+	runs := sendHijacker(t, func() http.ResponseWriter {
+		last = httptest.NewRecorder()
+		return refusedHijack{last}
+	})
+	if runs != 1 {
+		t.Errorf("the handler ran %d times, want 1", runs)
+	}
+	if got := last.Body.String(); got != "beforeafter" || last.Header().Get("Idempotent-Replay") != "true" {
+		t.Errorf("the retry got %q with headers %v, want the first answer replayed", got, last.Header())
 	}
 }
 
