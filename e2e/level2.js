@@ -33,7 +33,7 @@ module.exports = async () => {
     const l = await tool(a, `${e}_list`), g = await tool(a, `${e}_get`, { id });
     const up = await tool(a, `${e}_update`, { id, [e === 'jobs' ? 'title' : 'name']: 'pwned' }), del = await tool(a, `${e}_delete`, { id });
     check(`MCP ${e} list shows only A's row`, toolText(l).includes('ALPHA') && !leaks(toolText(l)), toolText(l));
-    check(`MCP ${e} get/update/delete of B's row fail`, [g, up, del].every((r) => toolFailed(r) && !leaks(toolText(r))), [g, up, del].map(toolText));
+    check(`MCP ${e} get/update/delete of B's row fail`, [g, up, del].every((r) => toolFailed(r) && !/arguments:/.test(toolText(r)) && !leaks(toolText(r))), [g, up, del].map(toolText));
   }
   const move = await a.post(`/api/jobs/${B.jobs.id}/transitions/start`, {});
   check("API transition on B's job is 404", move.status === 404, move.status);
