@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`LocalStorage` follows its base folder when it is replaced while the app
+  runs.** After a move, new files went into the old folder. After a delete,
+  every save failed until a restart. A missing folder is created again.
 - **Duplicating a record with an image leaves out the image's previews.** The
   copy got the original's variants, blurhash and placeholder without its
   image, so saving it answered 400. `crud.DerivedColumns` names those columns.

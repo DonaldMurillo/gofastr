@@ -39,6 +39,12 @@ invariants:
       - test: core/upload.TestCloseClosesThePinnedRoot
       - test: battery/storage.TestLocalStorageRefusesMidResolvePlant
       - test: battery/storage.TestFreshSymlinkUploadsKeepRoot
+  - id: replaced-base-is-repinned
+    rule: An operation on a base folder that was moved away, deleted or replaced uses the folder now at that path, or none, and Save creates a missing one; the new root is pinned only when it is the same directory an Lstat of the base just read, so a symlink put at the base after the key resolved is never followed.
+    enforced_by:
+      - test: core/upload.TestSaveFollowsAReplacedBase
+      - test: core/upload.TestReadsAndDeletesFollowAReplacedBase
+      - test: core/upload.TestReplacedBaseNeverFollowsAPlantedLink
   - id: writes-go-through-the-pinned-root
     rule: Save's staging, chmod and rename and Delete's unlink go through the pinned os.Root whenever the base and temp dir sit under it.
     judge: Does this change make Save or Delete call an absolute-path os function where the pinned os.Root could do the call?

@@ -174,17 +174,46 @@ func (s *LocalStorage) rootFor(base string) *os.Root {
 	s.rootMu.Lock()
 	defer s.rootMu.Unlock()
 	if s.root != nil && s.rootBase == base {
-		return s.root
+		return s.repinReplacedBase()
 	}
 	root, err := os.OpenRoot(base)
 	if err != nil {
 		return nil
 	}
+	s.pin(root, base)
+	return root
+}
+
+func (s *LocalStorage) pin(root *os.Root, base string) {
 	if s.root != nil {
 		s.retiredRoots = append(s.retiredRoots, s.root)
 	}
 	s.root, s.rootBase = root, base
+}
+
+func (s *LocalStorage) repinReplacedBase() *os.Root {
+	onDisk, err := os.Lstat(s.rootBase)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !onDisk.IsDir() || rootIs(s.root, onDisk) {
+		return s.root
+	}
+	root, err := os.OpenRoot(s.rootBase)
+	if err != nil {
+		return s.root
+	}
+	if !rootIs(root, onDisk) {
+		root.Close()
+		return s.root
+	}
+	s.pin(root, s.rootBase)
 	return root
+}
+
+func rootIs(root *os.Root, dir os.FileInfo) bool {
+	fi, err := root.Stat(".")
+	return err == nil && os.SameFile(fi, dir)
 }
 
 func rootRel(path, root string) string {
