@@ -2257,7 +2257,6 @@
 100 framework/migrate/migrate.go AutoMigratePlanContext
 21 framework/migrate/migrate.go declaredForeignKeys
 22 framework/migrate/migrate.go generatedPivots
-32 framework/migrate/migrate.go mergeEntityConfig
 32 framework/migrate/migrate.go migrateEntity
 17 framework/migrate/migrate.go migratePivotTables
 28 framework/migrate/migrate.go mutatingFKReferrers
