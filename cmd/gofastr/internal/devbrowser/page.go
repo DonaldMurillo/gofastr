@@ -24,6 +24,7 @@ import (
 const (
 	stepBudget   = 5 * time.Second
 	settleBudget = 12 * time.Second
+	swapBudget   = 5 * time.Second
 	targetPoll   = 50 * time.Millisecond
 	htmlBytes    = 64 << 10
 	valueBytes   = 64 << 10
@@ -43,10 +44,28 @@ type Report struct {
 	Outline  string `json:"-"`
 }
 
+// caughtUp waits while the open tab knows of a restart but does not show the new build yet.
+func caughtUp(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, swapBudget)
+	defer cancel()
+	for {
+		behind, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!!window.__gofastrLiveReload?.waiting`))
+		if err == nil && !behind {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(quietPoll):
+		}
+	}
+}
+
 // settle waits for the page to load, hydrate and stop asking for more. A page that never does is reported with why.
 func (b *Browser) settle(tab context.Context) (note string) {
 	ctx, cancel := context.WithTimeout(tab, settleBudget)
 	defer cancel()
+	caughtUp(ctx)
 	err := chromedp.Do(ctx, axetest.WaitReady())
 	quiet := b.log.waitQuiet(ctx)
 	switch {

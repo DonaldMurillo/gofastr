@@ -67,7 +67,7 @@ func (l *pageLog) follow(tab context.Context) error {
 			if err != nil {
 				return
 			}
-			if line := describeMessage(m); !strings.Contains(line, "[gofastr dev]") {
+			if line := describeMessage(m); !strings.Contains(line, "[gofastr dev]") && !followsBuilds(m.URL) {
 				l.print(line)
 			}
 		}
@@ -143,7 +143,7 @@ func (l *pageLog) sent(ev *network.EventRequestWillBeSent) {
 	if ev.RedirectResponse != nil {
 		l.update(ev.RequestID, func(r *Request) { r.done, r.Status, r.id = true, ev.RedirectResponse.Status, "" })
 	}
-	if strings.HasPrefix(ev.Request.URL, "data:") {
+	if strings.HasPrefix(ev.Request.URL, "data:") || followsBuilds(ev.Request.URL) {
 		return
 	}
 	if len(l.requests) == keptLines {
@@ -199,6 +199,13 @@ func (l *pageLog) unreported() (console []string, failed []Request) {
 		}
 	}
 	return console, failed
+}
+
+// followsBuilds reports whether url is the stream that tells a tab of a new
+// build. The tab asks for it many times while the app restarts, and each
+// refusal would read as a failed request of the page.
+func followsBuilds(raw string) bool {
+	return origin(raw) != "" && strings.TrimPrefix(raw, origin(raw)) == "/__livereload"
 }
 
 // loadedByTools reports whether url is one the runtime or gofastr dev loads

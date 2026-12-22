@@ -108,7 +108,7 @@ func TestHotSwapEditsTheRightRow(t *testing.T) {
 			name:   "rows that changed on the server right after the load",
 			first:  func(b *swapBuild) { b.raw = afterTheLoad(people(name, "12"), people(name, "13")) },
 			next:   markup(people(withLink, "13")),
-			reload: "two renders of the last build differ in span",
+			reload: "two renders of the last build differ in",
 			want:   map[string]string{links: "13Delete/delete/13"},
 		},
 		{
@@ -400,7 +400,7 @@ func TestHotSwapClearsTextTypedForAnotherTarget(t *testing.T) {
 			b.raw = fixed(builds[1])
 			s.swapTo(b)
 			s.wait(`window.__warned`)
-			s.want(`window.__warned`, "[gofastr] cleared what you had typed, since an address or a hidden field of its form changed: nm, c, s")
+			s.want(`window.__warned`, "[gofastr] cleared what you had typed, since an address or a value that the server puts in its form changed: nm, c, s")
 			s.want(`[document.querySelector('#nm').value, document.querySelector('#c').checked, document.querySelector('#s').value, document.querySelector('#note').value].join()`, ",false,one,kept")
 		})
 	}
@@ -477,7 +477,7 @@ func TestHotSwapClearsTextOfARecordThatWent(t *testing.T) {
 		}
 		return out + `</div>`
 	}
-	const gone = "[gofastr] cleared what you had typed, since the part around it now shows something else: "
+	const gone = saysDropped
 	for name, tc := range map[string]struct{ first, next, want, warned string }{
 		"rows":                     {list(li, "ann", "bob", "cid"), list(li, "ann", "dee", "cid"), "a,,c", gone + "qty"},
 		"plain elements":           {list(card, "ann", "bob", "cid"), list(card, "ann", "dee", "cid"), "a,,c", gone + "qty"},
@@ -489,13 +489,13 @@ func TestHotSwapClearsTextOfARecordThatWent(t *testing.T) {
 		"a space in a row alone":   {`<div id="list"><li>bob <input name="qty"> </li></div>`, `<div id="list"><li class="k">bob <input name="qty"></li></div>`, "b", ""},
 		"a label every record has": {list(label("Qty"), "ann", "bob", "cid"), list(label("Quantity"), "ann", "bob", "cid"), "a,b,c", ""},
 		"the label of one field":   {list(field("bob"), "ann", "bob", "cid"), list(field("Bob"), "ann", "bob", "cid"), "a,b,c", ""},
-		"records in another order": {list(card, "12", "13"), strings.ReplaceAll(list(card, "13", "12"), "<p>", `<p class="who">`), ",", gone + "qty, qty"},
+		"records in another order": {list(card, "12", "13"), strings.ReplaceAll(list(card, "13", "12"), "<p>", `<p class="who">`), "3,2", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := firstBuild()
 			b.raw = fixed(tc.first)
 			s := newSwapSite(t, b)
-			s.do("type", chromedp.Evaluate[chromedp.Void](hearWarnings+`document.querySelectorAll('#list input').forEach((x) => { x.value = x.closest('li, div').textContent.trim()[0]; if (x.name.startsWith('qty-')) x.value = x.name[4]; }); undefined`))
+			s.do("type", chromedp.Evaluate[chromedp.Void](hearWarnings+`document.querySelectorAll('#list input').forEach((x) => { const who = x.closest('li, div').textContent.trim(); x.value = who[+(who[0] === '1')]; if (x.name.startsWith('qty-')) x.value = x.name[4]; }); undefined`))
 			b.raw = fixed(tc.next)
 			s.swapTo(b)
 			s.want(values, tc.want)
@@ -553,8 +553,14 @@ func TestHotSwapEditsBesideWhatChangesOnItsOwn(t *testing.T) {
 			next: next(old), want: map[string]string{texts("#top, #old"): "mine,y"}},
 		{name: "a part a script moved into a dialog", first: markup(`<div id="slot"><p id="mv">ann</p></div><dialog id="dlg"><i>i</i></dialog>` + old), script: `document.querySelector('#dlg').append(document.querySelector('#mv')); document.querySelector('#dlg').showModal();`,
 			next: next(`<div id="slot"><p id="mv">ann</p></div><dialog id="dlg"><i>i</i></dialog>` + old), want: map[string]string{texts("#dlg #mv, #old"): "ann,y"}},
+		{name: "words that a filter marked", first: markup(`<p id="mk">Reactivity</p>` + old), script: `document.querySelector('#mk').innerHTML = 'Re<mark>act</mark>ivity';`,
+			next: next(`<p id="mk">Reactivity</p>` + old), want: map[string]string{`document.querySelector('#mk').innerHTML`: "Re<mark>act</mark>ivity", texts("#old"): "y"}},
+		{name: "other words with a mark", first: markup(`<p id="mk">ann</p>` + old), script: `document.querySelector('#mk').innerHTML = '<mark>yan</mark>';`,
+			next: next(`<p id="mk">ann</p>` + old), reload: "the page has changed p#mk"},
+		{name: "an edit to words that a filter marked", first: markup(`<p id="mk">Reactivity</p>`), script: `document.querySelector('#mk').innerHTML = 'Re<mark>act</mark>ivity';`,
+			next: markup(`<p id="mk">Signals</p>`), reload: "the page has changed the text the edit touches", want: map[string]string{texts("#mk"): "Signals"}},
 		{name: "a part a script moved elsewhere", first: markup(`<div id="slot"><p id="mv">ann</p></div><div id="to"></div>` + old), script: `document.querySelector('#to').append(document.querySelector('#mv'));`,
-			next: next(`<div id="slot"><p id="mv">ann</p></div><div id="to"></div>` + old), reload: "the page has changed div#to"},
+			next: next(`<div id="slot"><p id="mv">ann</p></div><div id="to"></div>` + old), reload: "the page has changed div#slot"},
 		{name: "a changed part in a dialog", first: markup(`<div id="slot"><p id="mv">ann</p></div><dialog id="dlg"><i>i</i></dialog>` + old), script: `document.querySelector('#mv').firstChild.data = 'yan'; document.querySelector('#dlg').append(document.querySelector('#mv'));`,
 			next: next(`<div id="slot"><p id="mv">ann</p></div><dialog id="dlg"><i>i</i></dialog>` + old), reload: "the page has changed p#mv"},
 		{name: "a picture in place of another", first: markup(`<div id="pic"><source src="/ann.png"></div>` + old), script: `document.querySelector('#pic').innerHTML = '<source src="/yan.png">';`,
@@ -932,6 +938,51 @@ func TestHotSwapEditsTheRecordARegionWasRefilledWith(t *testing.T) {
 			s.want(`document.querySelector('#part').innerHTML`, `<h2>ann</h2>`+link)
 		})
 	}
+}
+
+// A region the page drew again may look the same and be about another record,
+// which only the region beside it says.
+func TestHotSwapEditsOneOfTwoRegions(t *testing.T) {
+	const signals = `<h2 id="who" data-cui-signal="who">ann</h2><div id="acts" data-cui-signal="acts" data-cui-signal-mode="html"><button>Follow</button>%</div>`
+	const islands = `<div id="who" data-island="who"><h2>ann</h2></div><div id="acts" data-island="acts"><button>Follow</button>%</div>`
+	const polls = `<div id="who" data-cui-poll="60s" data-cui-poll-src="/who"><h2>ann</h2></div><div id="acts" data-cui-poll="60s" data-cui-poll-src="/acts"><button>Follow</button>%</div>`
+	const again, who = `document.querySelector('#acts').innerHTML = '<button>Follow</button>';`, `document.querySelector('#who h2').textContent = 'yan';`
+	was := func(v string) func(*swapBuild) { return markup(strings.Replace(v, "%", "", 1)) }
+	next := func(v string) func(*swapBuild) {
+		return markup(strings.Replace(v, "%", `<a href="/delete/ann">Delete</a>`, 1))
+	}
+	reloaded := map[string]string{texts("#who, #acts a"): "ann,Delete"}
+	runSwapCases(t, []swapCase{
+		{name: "two signals", first: was(signals), script: `window.__gofastr.setSignal('who', 'yan'); window.__gofastr.setSignal('acts', '<button>Follow</button>');`, next: next(signals), reload: "the page has changed h2#who", want: reloaded},
+		{name: "two islands", first: was(islands), script: who + again, next: next(islands), reload: "the page has changed div#who", want: reloaded},
+		{name: "two islands, one known by its picture", first: was(strings.Replace(islands, "<h2>ann</h2>", `<img alt="ann" src="data:,">`, 1)), script: `document.querySelector('#who img').alt = 'yan';` + again,
+			next: next(strings.Replace(islands, "<h2>ann</h2>", `<img alt="ann" src="data:,">`, 1)), reload: "the page has changed div#who"},
+		{name: "two polled regions", first: was(polls), script: who + again, next: next(polls), reload: "the page has changed div#who", want: reloaded},
+		{name: "a polled region that looks different too", first: was(polls), script: who + `document.querySelector('#acts').innerHTML = '<button>Unfollow</button>';`, next: next(polls), reload: "the page has changed div#who", want: reloaded},
+		{name: "a plain part that a script drew again", first: was(strings.Replace(islands, ` data-island="acts"`, "", 1)), script: who + again, next: next(strings.Replace(islands, ` data-island="acts"`, "", 1)), reload: "the page has changed div#who", want: reloaded},
+		{name: "only the edited one drawn again", first: was(islands), script: again, next: next(islands), want: reloaded},
+		{name: "only the other one drawn again", first: was(islands), script: who, next: next(islands), want: map[string]string{texts("#who, #acts a"): "yan,Delete"}},
+		{name: "the other one shows the new build already", first: was(islands), script: who + `document.querySelector('#acts').innerHTML = '<button>Follow</button><a href="/delete/ann">Delete</a>';`, next: next(islands), want: map[string]string{texts("#who, #acts a"): "yan,Delete"}},
+		{name: "a region outside main", first: func(b *swapBuild) {
+			b.head = `<header><div id="who" data-island="who"><h2>ann</h2></div></header>`
+			was(`<div id="acts" data-island="acts"><button>Follow</button>%</div>`)(b)
+		}, script: who + again, next: next(`<div id="acts" data-island="acts"><button>Follow</button>%</div>`), want: map[string]string{texts("#who, #acts a"): "yan,Delete"}},
+	})
+	t.Run("two real polls", func(t *testing.T) {
+		b := firstBuild()
+		b.mount = func(rt *router.Router) {
+			for path, body := range map[string]string{"/who": `<h2>yan</h2>`, "/acts": `<button>Follow</button>`} {
+				rt.Get(path, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, body) }))
+			}
+		}
+		live := strings.ReplaceAll(polls, "60s", "5s")
+		was(live)(&b)
+		s := newSwapSite(t, b)
+		s.do("note the button", chromedp.Evaluate[chromedp.Void](`window.__was = document.querySelector('#acts button')`))
+		s.wait(`document.querySelector('#who').textContent === 'yan' && !window.__was.isConnected`)
+		next(live)(&b)
+		s.reloadTo(b, "the page has changed div#who")
+	})
 }
 
 // A server action's answer is not in the page's own render, so an edit to it

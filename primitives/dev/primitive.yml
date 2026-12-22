@@ -94,23 +94,35 @@ invariants:
       - test: framework/dev.TestHotSwapMarkup
       - test: cmd/gofastr.TestE2E_HotReload_BrowserAutoRefreshes
   - id: swap-edits-the-node-it-was-rendered-for
-    rule: An edit lands only on the node the server's markup put in the page for it, and only while all of the main element around it, or all outside main for an edit there, holds the text, the order, the addresses and record parameters that the server sent and a second render of that build repeats; otherwise the client adopts markup that already shows the new render, fills a polled region again, or does a full reload. A part the page removed may be missing, and a region or readout the edit is not in may show something else.
+    rule: An edit lands only on the node the server's markup put in the page for it, and only while all of the main element around it, or all outside main for an edit there, holds the text, the order, the addresses and record parameters that the server sent and a second render of that build repeats; otherwise the client adopts markup that already shows the new render, fills a polled region again, or does a full reload. A part the page removed may be missing, and a region or readout the edit is not in may show something else, unless the page has drawn the edited part again since.
     enforced_by:
+      - test: framework/dev.TestHotSwapEditsOneOfTwoRegions
       - test: framework/dev.TestHotSwapEditsTheRecordItWasRenderedFor
       - test: framework/dev.TestHotSwapEditsTheRecordARegionWasRefilledWith
       - test: framework/dev.TestHotSwapEditsBesideWhatChangesOnItsOwn
       - test: framework/dev.TestHotSwapEditsTheRightRow
       - test: framework/dev.TestHotSwapRemembersThePageAcrossANavigation
-  - id: swap-carries-typed-text
-    rule: The state, focus and selection of a field the edit replaces, and the scroll offset or open state of a replaced box or details, move to the one element that took its place, never to one in a row that says something else. The console names a field whose text found no new place, and one cleared because its row, card or other repeated part lost the words, or the field the name, that told it from the parts beside it.
+      - test: framework/dev.TestHotSwapShowsWhatALoadWould
+      - test: framework/dev.TestHotSwapBesideAComponentInUse
+  - id: another-record-is-drawn-anew
+    rule: A row of a list or a table, or another repeated part, that shows another record in the new build is a new element, never the old one with other text in it.
     enforced_by:
+      - test: framework/dev.TestHotSwapDrawsAnotherRecordAnew
+  - id: swap-carries-typed-text
+    rule: The state, focus and selection of a field the edit replaces, and the scroll offset or open state of a replaced box or details, move to the element of the same kind, name, id and label in the part about the same record, never to one in a part about another. A record is known by the words, links, ids, pictures, data attributes of the app and field names or values that no part beside it has, never by a class. The console names a field whose text found no new place, and one cleared because its part, or the field itself, is now about something else.
+    enforced_by:
+      - test: framework/dev.TestHotSwapKeepsTextWithItsRecord
+      - test: framework/dev.TestHotSwapKeepsTextInItsField
+      - test: framework/dev.TestHotSwapKeepsTheOpenTab
       - test: framework/dev.TestHotSwapClearsTextOfARecordThatWent
       - test: framework/dev.TestHotSwapWithTextInManyRows
       - test: framework/dev.TestHotSwapKeepsWhatWasTyped
       - test: framework/dev.TestHotSwapSaysWhichTextItDropped
   - id: typed-text-keeps-its-target
-    rule: Typed text stays only in a form that still has every address, method, record parameter and hidden value the last build gave it; otherwise the form is reset and the console names the fields. A hidden field whose values two renders of the new build do not share is left out of that comparison.
+    rule: Typed text stays only in a form that still has every address, method, record parameter and value of a hidden field, a readonly field or a named button that the last build gave it, whether in the form or tied to it by a form attribute; otherwise the form is reset. It also goes when the server puts another value in the field itself, or another number in the heading above it. The console names the fields. A hidden field whose values two renders of the new build do not share is left out of that comparison.
     enforced_by:
+      - test: framework/dev.TestHotSwapKeepsTextWithItsRecord
+      - test: framework/dev.TestHotSwapKeepsTextInItsField
       - test: framework/dev.TestHotSwapClearsTextTypedForAnotherTarget
   - id: swapped-markup-renders-as-loaded
     rule: Markup the swap adds has ids no other element holds, points at kept elements by the ids they have in the page, and gets no style, event handler or shadow root that a fresh load under the page's CSP would treat differently.
@@ -118,7 +130,7 @@ invariants:
       - test: framework/dev.TestHotSwapGivesNewMarkupItsOwnIDs
       - test: framework/dev.TestHotSwapMarkup
   - id: swap-reloads-what-it-cannot-prove
-    rule: The client does a full reload, and names the reason in the console, when a script or its tag, an image, an imported stylesheet, a data block, a security header, the routes or the runtime modules differ, when the page itself changed what the edit touches, when a part the edit takes out holds an open dialog or popover or a node the page added, when the page has an image from the old build that the tab first read from the new one, when edited CSS arrived with a client navigation, or when the new build redirects or fails the page.
+    rule: The client does a full reload, and names the reason in the console, when a script or its tag, an image, an imported stylesheet, a data block, a security header, the routes or the runtime modules differ, when the page itself changed what the edit touches, when a part the edit takes out holds an open dialog or popover or a node the page added, when the page has an image from the old build that the tab first read from the new one, when a file it could read before cannot be read, when edited CSS arrived with a client navigation, or when the new build redirects or fails the page.
     enforced_by:
       - test: framework/dev.TestHotSwapReloadsWhatItCannotProve
       - test: framework/dev.TestHotSwapAfterAClientNavigation
@@ -131,6 +143,16 @@ invariants:
       - test: framework/dev.TestHotSwapMarkup
       - test: framework/dev.TestHotSwapKeepsWhatWasTyped
       - test: framework/dev.TestHotSwapDoesNotTakeANewFileForTheOldOne
+  - id: failed-request-does-not-end-the-swaps
+    rule: When a request of the swap fails, the client waits for the next build only while the app is gone; while the same build answers it does a full reload, and it leaves out a file that it could never read.
+    enforced_by:
+      - test: framework/dev.TestHotSwapPastAnAssetItCannotRead
+      - test: framework/dev.TestHotSwapReloadsWhenOnlyOneRequestFails
+      - test: framework/dev.TestHotSwapWithAPasswordInTheAddress
+  - id: tab-says-it-is-waiting
+    rule: __gofastrLiveReload.waiting is true from the moment the stream drops until the page shows what the next build sent, or the same build answers.
+    enforced_by:
+      - test: framework/dev.TestLiveReloadSaysItIsWaiting
   - id: swap-keeps-the-working-sheets
     rule: The client drops an old stylesheet only after every replacement has loaded; when one fails or takes over 10 seconds it puts the old sheets back and does a full reload, or waits for the next build when the app has stopped answering.
     enforced_by:
@@ -141,8 +163,9 @@ invariants:
       - test: framework/dev.TestHotSwapGivesTheSheetsBackWhenTheReloadIsRefused
       - test: framework/dev.TestHotSwapStylesNewMarkupFirst
   - id: changed-number-is-a-conflict
-    rule: A number in the live page that differs from the old render is a conflict anywhere around the edit, unless it is an id a render counts out or the text is still what the server sent.
+    rule: A number in the live page that differs from the old render is a conflict anywhere around the edit, unless it is an id that three renders of one build count on, or the text is still what the server sent.
     enforced_by:
+      - test: framework/dev.TestHotSwapTellsAChangeFromAnotherRender
       - test: framework/dev.TestHotSwapReloadsWhatItCannotProve
       - test: framework/dev.TestHotSwapKeepsANumberTheAppsScriptSet
       - test: framework/dev.TestHotSwapTakesANumberEveryRenderChanges
@@ -157,8 +180,9 @@ invariants:
       - test: framework/dev.TestSwapHasItsOwnOptOut
       - test: framework/dev.TestHotSwapOptOutReloads
   - id: failed-build-shows-over-the-page
-    rule: A failed build is reported over the open page, inside the modal dialog and the popover opened last when one is open and again after it closes, and the report goes away with the next build that works; a build under way changes nothing, and the keyboard and the pointer reach the report without closing what is open under it.
+    rule: A failed build is reported over the open page, inside the modal dialog and the popover opened last when one is open and again after it closes, and the report goes away with the next build that works; a build under way changes nothing, and the keyboard and the pointer reach the report without closing what is open under it. It stays when a script removes the dialog it is in.
     enforced_by:
+      - test: framework/dev.TestFailurePanelOutlivesItsDialog
       - test: framework/dev.TestFailurePanelByKeyboard
       - test: framework/dev.TestFailurePanelOverAPopover
       - test: framework/dev.TestFailurePanelStaysOnTop
@@ -166,8 +190,9 @@ invariants:
       - test: framework/dev.TestHotSwapReachesAnOpenModal
       - test: cmd/gofastr.TestE2E_HotReload_BrowserAutoRefreshes
   - id: one-stream-follower
-    rule: The livereload client, the dev hold page and Kiln's reload script open their stream through devmode.FollowJS, which asks a dropped stream again after 150 ms, and less often after 20 tries; unless insist is set it asks a stream refused before it ever opened only once and gives up on one refused 20 times in a row.
+    rule: The livereload client, the dev hold page and Kiln's reload script open their stream through devmode.FollowJS, which asks a dropped stream again after 150 ms, after 20 tries less often, up to every two seconds, and a refused one after two seconds; unless insist is set, as Kiln's is, it asks a stream refused before it ever opened only once and gives up on one refused 20 times in a row, which it says in the console.
     enforced_by:
+      - test: framework/dev.TestFollowWaits
       - test: framework/dev.TestFollowReconnectsAtOnce
       - test: framework/dev.TestFollowSlowsDownAndGivesUp
       - test: cmd/gofastr/internal/devcmd.TestDevHoldServesItsReloadScript
@@ -212,7 +237,7 @@ decisions:
   - id: compare-two-renders
     date: 2026-12-21
     status: accepted
-    decision: The client requests its page a second time after each load and client navigation and keeps that render, so an edit is the difference between two server renders and a conflict is a live node that differs from the old one around the edit. When that render differs from the one the page was given, a third a second later tells what every render draws anew from data that changed.
+    decision: The client requests its page a second time after each load and client navigation and keeps that render, so an edit is the difference between two server renders and a conflict is a live node that differs from the old one around the edit. When that render differs from the one the page was given, a third a second later tells what every render draws anew from data that changed. An id counts as drawn anew only when the third counts on.
     rejected:
       - option: Morph the live page into the new HTML.
         why: Everything the page changed since it loaded would read as a difference and be undone.
@@ -238,6 +263,8 @@ decisions:
         why: Apps draw records as plain divs, cards and islands too, and yan's card got ann's Delete link.
       - option: Compare only up to the nearest region.
         why: An island of actions inside a card is about the record that the card's heading names.
+      - option: Compare the other regions for every edit.
+        why: A page with one live counter would then reload for every edit, though a region that nobody drew again is still about what the server sent.
     revisit_if: Pages of real apps reload for text that a script of the app writes beside the edit.
     upholds: [swap-edits-the-node-it-was-rendered-for]
   - id: assets-by-content
@@ -261,13 +288,21 @@ decisions:
   - id: clear-a-draft-for-another-record
     date: 2026-12-22
     status: accepted
-    decision: A repeated part is known by the words, or by the field name, that no part beside it shares, and text typed in it is cleared when the new build gives it others.
+    decision: A repeated part is known by the words, links, ids, pictures and field names or values that no part beside it has. Text typed in it goes where the new build shows the same record, and is cleared when none does.
     rejected:
       - option: Know it by all of its text.
         why: An edit to a label that every row has would clear every row.
       - option: Leave the text where it was typed.
         why: A quantity typed for bob stood in dee's row after the server's rows changed.
     upholds: [swap-carries-typed-text]
+  - id: draw-another-record-anew
+    date: 2026-12-22
+    status: accepted
+    decision: The client replaces the element of a repeated part that shows another record in the new build, also when the two differ in their text alone.
+    rejected:
+      - option: Patch the old element.
+        why: A script of the app had tied ann's id to the row's Delete button when the page loaded, and the button of the row that then said dee deleted ann.
+    upholds: [another-record-is-drawn-anew]
   - id: failure-over-the-page
     date: 2026-12-21
     status: accepted
