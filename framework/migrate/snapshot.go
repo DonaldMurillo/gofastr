@@ -307,7 +307,7 @@ func (g *planDiff) changes() ([]SchemaChange, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := g.checkRebuilds(tables); err != nil {
+	if err := errors.Join(g.checkPivotKeys(), g.checkRebuilds(tables)); err != nil {
 		return nil, err
 	}
 	restored, dropped, err := g.droppedTableChanges()
@@ -628,6 +628,25 @@ func (g *planDiff) renamedIn(table string, cols []string) []string {
 		return renamedColumns(cols, g.renamesOf(ent))
 	}
 	return cols
+}
+
+// checkPivotKeys refuses a generated pivot that recorded a foreign key its
+// relation no longer declares, as boot does, unless the key it references
+// changes with it.
+func (g *planDiff) checkPivotKeys() error {
+	for _, rel := range generatedPivots(g.ordered, g.all) {
+		for _, d := range g.foreignKeyDiffs(rel.Through) {
+			if d.same || len(d.was) == 0 {
+				continue
+			}
+			fk := d.was[0]
+			if parent := g.entityOf(rel.Through, fk.ref); len(d.now) > 0 && parent != nil && g.keyChanges(parent) {
+				continue
+			}
+			return fmt.Errorf("pivot table %q: the foreign key %s changed; migrate the pivot explicitly before changing its relation", rel.Through, describeFK(fk.cols, fk.ref, fk.refCols))
+		}
+	}
+	return nil
 }
 
 func (g *planDiff) foreignKeyChange(qchild string, d fkDiff, changes []SchemaChange) (dropped, added []SchemaChange) {
