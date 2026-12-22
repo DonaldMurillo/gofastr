@@ -962,8 +962,6 @@
 23 cmd/gofastr/internal/upgradecmd/upgrade.go renderNotes
 16 cmd/gofastr/internal/verifycmd/catalog_golden_test.go TestVerifyCatalogOutputMatchesGolden
 20 cmd/gofastr/internal/verifycmd/provenance.go ScanProvenance
-93 cmd/gofastr/internal/verifycmd/verify.go RunVerify
-38 cmd/gofastr/internal/verifycmd/verify.go parseVerifyArgs
 17 cmd/gofastr/internal/verifycmd/verify.go runGoVet
 27 cmd/gofastr/internal/verifycmd/verify_test.go TestParseVerifyArgs
 32 cmd/gofastr/json_stdout_test.go TestJSONFlagOwnersRegistered

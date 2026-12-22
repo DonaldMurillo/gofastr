@@ -10,7 +10,7 @@ import (
 )
 
 // Usage counts what an app takes from the framework and what it writes
-// itself, read from source: `gofastr doctor` prints it. An entity or route
+// itself, read from source: `gofastr verify --report` prints it. An entity or route
 // whose name is not a literal is not counted.
 type Usage struct {
 	Entities EntityUsage `json:"entities"`

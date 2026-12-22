@@ -1,55 +1,68 @@
-package doctorcmd
+package verifycmd
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 )
 
 const placesShown = 5
 
-func render(r *report, all bool) {
+func printReport(r *choiceReport, found *contracts.Report, all bool) {
 	name := r.Project
 	if r.Framework != "" {
 		name += " on gofastr " + r.Framework
 	}
-	cli.Printf("\n"+cli.Bold("GoFastr doctor")+": %s\n", name)
+	cli.Printf("\n"+cli.Bold("GoFastr report")+": %s\n", name)
 	fmt.Printf("\n%s\n", cli.Bold("What the project uses"))
 	for _, row := range usageRows(r.Usage) {
 		cli.Printf("  "+cli.Bold("%-11s")+" %s\n", row[0], row[1])
 	}
-	renderQuestions(r, all)
-	renderAnswered(r)
-	if len(r.Settings) > 0 {
-		fmt.Printf("\n%s\n", cli.Bold("Turned down in gofastr.settings.yml"))
-		for _, line := range r.Settings {
-			cli.Printf("  %s\n", line)
-		}
-	}
-	if len(r.Errors) > 0 {
-		fmt.Printf("\n%s\n", cli.Bold("Could not be read, so this report is incomplete"))
-		for _, line := range r.Errors {
-			cli.Printf("  "+cli.Red("%s")+"\n", line)
-		}
-	}
+	printQuestions(r, all)
+	printAnswered(r)
+	printLines("Turned down in "+settings.FileName, found.Relaxations)
+	printLines("Could not be read, so this report is incomplete", slices.Concat(found.Errors, r.Unread))
 	fmt.Println()
 	switch {
 	case r.Open > 0:
 		cli.Info("%s, %s. Change the code, or answer on the line: //gofastr:allow(<rule>) <why>",
 			plural(len(r.Questions), "open question"), plural(r.Open, "place"))
 		cli.Info("The long answer for a rule: gofastr verify --explain %s", r.Questions[0].Rule)
-	case len(r.Errors) == 0:
+	case len(found.Errors)+len(r.Unread) == 0:
 		cli.Success("No open questions.")
 	}
+	printLeftOut(r, found)
+}
+
+// printLeftOut says how many findings the report does not show, and why.
+func printLeftOut(r *choiceReport, found *contracts.Report) {
 	if r.Other > 0 {
-		cli.Info("%s doctor does not ask about: gofastr verify", plural(r.Other, "other finding"))
+		cli.Info("%s with no question here: run gofastr verify without --report", plural(r.Other, "other finding"))
+	}
+	if found.Baselined > 0 {
+		cli.Info("%s not shown: the baseline accepts them", plural(found.Baselined, "finding"))
+	}
+	if found.OutsideChange > 0 {
+		cli.Info("%s not shown: outside the change", plural(found.OutsideChange, "finding"))
 	}
 }
 
-func renderQuestions(r *report, all bool) {
+func printLines(title string, lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	cli.Printf("\n"+cli.Bold("%s")+"\n", title)
+	for _, line := range lines {
+		cli.Printf("  %s\n", line)
+	}
+}
+
+func printQuestions(r *choiceReport, all bool) {
 	last := ""
 	for _, q := range r.Questions {
 		if q.Topic != last {
@@ -59,7 +72,7 @@ func renderQuestions(r *report, all bool) {
 		cli.Printf("  "+cli.Yellow("?")+" "+cli.Bold("%s")+" "+cli.Dim("%s, %s")+"\n", q.Ask, q.Rule, plural(len(q.Places), "place"))
 		for i, p := range q.Places {
 			if !all && i == placesShown {
-				cli.Printf("      "+cli.Dim("and %d more: gofastr doctor --topic %s --all")+"\n", len(q.Places)-i, q.Topic)
+				cli.Printf("      "+cli.Dim("and %d more: add --verbose")+"\n", len(q.Places)-i)
 				break
 			}
 			mark := ""
@@ -72,7 +85,7 @@ func renderQuestions(r *report, all bool) {
 	}
 }
 
-func renderAnswered(r *report) {
+func printAnswered(r *choiceReport) {
 	if len(r.Answered) == 0 {
 		return
 	}
@@ -153,7 +166,7 @@ func usageRows(u analyzers.Usage) [][2]string {
 	return [][2]string{
 		{"Entities", list(fmt.Sprintf("%d declared", u.Entities.Declared), some(u.Entities.CRUD, "%d serve CRUD"),
 			some(u.Entities.CRUDOff, "%d with CRUD off"),
-			some(u.Entities.CRUDUnread, "%d set CRUD in a way doctor cannot read"), some(u.Entities.MCP, "%d on MCP"), some(u.Entities.OwnerScoped, "%d scoped by owner"),
+			some(u.Entities.CRUDUnread, "%d set CRUD in a way verify cannot read"), some(u.Entities.MCP, "%d on MCP"), some(u.Entities.OwnerScoped, "%d scoped by owner"),
 			some(u.Entities.TenantScoped, "%d by tenant"), some(u.Entities.Public, "%d public"))},
 		{"Routes", list(plural(u.Routes.Screens, "screen"), fmt.Sprintf("%d hand-written", u.Routes.Handler),
 			some(u.Routes.Writes, "%d of them write"), some(u.Routes.Writes-u.Routes.GuardedWrites, "%d of those outside a guarded group"))},
@@ -165,33 +178,4 @@ func usageRows(u analyzers.Usage) [][2]string {
 		{"JavaScript", list(plural(u.Scripts.Registered, "registered behaviour"),
 			nouns(u.Scripts.Other, "other file")+some(u.Scripts.OtherLines, " (%d lines)"))},
 	}
-}
-
-func printUsage() {
-	cli.Printf("\n"+cli.Bold("gofastr doctor")+`: what this project takes from the framework, and why not the rest
-
-`+cli.Bold("Usage")+`:
-  gofastr doctor [dir] [flags]
-
-Reads the source and reports:
-  - what the project uses: entities, routes, sign-in, batteries, components,
-    styles and JavaScript
-  - a question for each place it writes by hand what the framework has, or
-    turns a protection off
-  - the answers already in the code, from //gofastr:allow(RULE) <why>
-
-It runs the rules of gofastr verify and does not run go vet. gofastr verify
-is the check that fails a build; doctor is the report you read.
-
-`+cli.Bold("Flags")+`:
-  --topic <name>   Ask about one topic, or several with commas:
-                   %s
-  --all            Print every place, not the first %d of each question
-  --json           Machine-readable report
-  --strict         Exit 1 while a question is open
-  --help           This message
-
-`+cli.Bold("Exit codes")+`: 0 report printed · 1 part of the project could not be read, or --strict
-with a question open · 2 bad usage or an unreadable settings file
-`, strings.Join(topicIDs(), ", "), placesShown)
 }

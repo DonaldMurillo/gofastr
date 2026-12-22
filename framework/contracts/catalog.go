@@ -766,7 +766,7 @@ func securityRules() []Rule {
 		Why: "Each option exists because some app needs it, so this is a question and not a mistake. The risk is an " +
 			"option set to get past an error during development and never set back: the app keeps working, and the " +
 			"protection is gone in production.",
-		Fix: "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) <why>`. `gofastr doctor` lists the reasons on record.",
+		Fix: "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) <why>`. `gofastr verify --report` lists the reasons on record.",
 		Doc: "security",
 		Examples: example("app = framework.NewApp(framework.WithoutDefaultMiddleware())",
 			"app = framework.NewApp()"),
