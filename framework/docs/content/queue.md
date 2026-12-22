@@ -76,11 +76,11 @@ Jobs live in the `queue_jobs` table (`queue.WithTable` renames it). `Dequeue` se
 - A panic records its Go type in the job error. The separate panic diagnostic includes the panic value and stack. Keep sensitive data out of panic values and returned errors.
 - Wrap non-retryable failures (bad payload, deleted target) in `queue.Permanent(err)` (matching `queue.ErrPermanent`) to dead-letter immediately.
 - Return `queue.RetryAfter(delay, err)` to respect upstream rate-limit `Retry-After` headers.
-- Set `MaxAge` to drop stale jobs instead of running them hours late.
+- Set `MaxAge` to stop retrying old jobs: a failed job whose next attempt would fall past `CreatedAt + MaxAge` goes to dead-letter. It does not stop a first attempt, so a job that waited longer than `MaxAge` still runs once; check `job.CreatedAt` in the handler to skip it.
   The database queue checks expired leases and claims retries using the same
   cutoff. A lease that expires during a dequeue waits for the next age check.
 - Set `SequenceKey` (on `DBQueue`) to serialize jobs sharing a key (for example per-customer billing updates) while other keys run in parallel.
-- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Concurrent `ReplayJob` calls for the same dead-letter job re-enqueue it at most once across all three backends and report `true` to one caller. Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
+- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Concurrent `ReplayJob` calls for the same dead-letter job re-enqueue it at most once and report `true` to one caller, on `MemoryQueue`, `DBQueue`, and a `RedisQueue` whose client implements [`ScriptRunner`](#optional-scriptrunner). Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
 
 ## Inspecting jobs (`Browsable`)
 
@@ -106,6 +106,38 @@ if err := s.Cron("0 3 * * *").Job("nightly_report", nil).Lane("bulk").Register()
 }
 ```
 
+Hand the scheduler to the app, which runs it until `Shutdown`:
+
+<!-- gofastr:compile
+import "database/sql"
+import "github.com/DonaldMurillo/gofastr/battery/queue"
+import "github.com/DonaldMurillo/gofastr/framework"
+var db *sql.DB
+var app = framework.NewApp(framework.WithDB(db))
+var q, _ = queue.NewDBQueue(db)
+var s = queue.NewScheduler(q)
+-->
+```go
+app.AddQueue(q) // the workers
+app.AddQueue(s) // the schedule
+```
+
+`AddQueue` runs `Start` on its own goroutine when the value has a `StartBlocks() bool` method that returns true, as `queue.Scheduler` does. A `DurableScheduler` is started from a hook, because its `Start` returns an error:
+
+<!-- gofastr:compile
+import "context"
+import "github.com/DonaldMurillo/gofastr/battery/queue"
+import "github.com/DonaldMurillo/gofastr/framework"
+var app *framework.App
+var durable *queue.DurableScheduler
+-->
+```go
+app.OnStart(func(ctx context.Context) error {
+	go func() { _ = durable.Start(ctx) }()
+	return nil
+})
+```
+
 The scheduler reuses GoFastr's cron parser (`cron.Parse`) with vixie-cron DST semantics. For restart continuity and cross-replica occurrence deduplication, use `queue.NewDurableScheduler(q, cfg)`: its `Every(id, interval)` and `Cron(id, spec)` return a `queue.DurableScheduleBuilder` with the same chain, and each fired job carries a stable `OccurrenceID` (see [Cron](cron.md)).
 
 The in-memory scheduler copies the payload at registration and again for each queue on each run, so changing the caller's buffer or a dispatched job's payload changes no other job.
@@ -124,7 +156,7 @@ q := queue.NewMemoryQueue(4, queue.WithHandlerTimeout(5*time.Minute))
 
 ### Optional: `ListLengther`
 
-Implement `LLen(ctx, key)` on your Redis adapter so `Browsable.Stats` can report pending and dead-letter depths in `O(1)`.
+Implement `LLen(ctx, key)` on your Redis adapter so `Browsable.Stats` can report the dead-letter count, and `/metrics` the waiting jobs, in `O(1)`. Without it `Stats` returns an error and `/metrics` leaves both numbers out.
 
 ### Optional: `ScriptRunner`
 
@@ -141,7 +173,7 @@ duplicate the job on retry.
 ## Sentinel errors
 
 ```go
-queue.ErrQueueClosed         // Enqueue on a stopped queue
+queue.ErrQueueClosed         // Enqueue or Dequeue on a closed MemoryQueue
 queue.ErrDuplicateJob        // Live job already holds UniqueKey
 queue.ErrUniqueUnsupported   // UniqueKey on RedisQueue
 queue.ErrSequenceUnsupported // SequenceKey on MemoryQueue or RedisQueue
@@ -156,5 +188,5 @@ A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-hos
 - **Using `MemoryQueue` in a multi-replica deployment:** jobs vanish on restart and cannot be shared across replicas. Switch to `DBQueue`.
 - **Retrying malformed payloads forever:** wrap unmarshal or domain-invalid errors with `queue.Permanent(err)` so they go straight to dead-letter.
 - **Forgetting to map `redis.Nil` to `queue.ErrRedisEmpty` in a custom Redis adapter:** the worker loop will treat every empty poll as a transport error.
-- **Skipping `UniqueKey` on cron-enqueued jobs:** if multiple replicas schedule the same tick, `UniqueKey` prevents duplicate executions.
+- **Relying on `UniqueKey` to deduplicate a schedule across replicas:** it refuses a second job only while the first is live, so a replica that ticks after the first job finished queues it again. Use `queue.NewDurableScheduler`, which queues each occurrence once.
 - **Holding open database transactions across `q.Enqueue` with a separate connection:** enqueue after commit or use an outbox when enqueueing must be atomic with an entity write.

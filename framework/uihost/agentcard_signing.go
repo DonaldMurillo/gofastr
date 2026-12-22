@@ -233,6 +233,7 @@ func (ds *UIHost) handleJWKS(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/jwk-set+json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Write(b)
 	w.Write([]byte("\n"))

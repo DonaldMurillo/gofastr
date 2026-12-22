@@ -1,6 +1,6 @@
 === gofastr verify --list
 
-GoFastr contracts: 86 rules
+GoFastr contracts: 91 rules
 
 Meta
   GOFASTR0001  error    meta/suppression-without-reason    Suppression without a reason
@@ -15,6 +15,7 @@ Routing
   GOFASTR1004  info     routing/in-page-state-as-route     In-page state modelled as a route
   GOFASTR1005  error    routing/non-uppercase-method       Route method is not uppercase
   GOFASTR1006  error    routing/prefix-without-segment-boundary Path prefix matched without a segment boundary
+  GOFASTR1007  info     routing/foreign-router             Routes on a router the app does not own
 
 Permissions
   GOFASTR1901  error    permissions/unscoped-pii           Per-user data exposed without scoping
@@ -41,6 +42,7 @@ Security
   GOFASTR1416  error    security/inline-ddl-constraint     An inline DDL constraint that never runs, or runs twice
   GOFASTR1417  warn     security/status-update-skips-stamps A status UPDATE that skips the stamps its siblings write
   GOFASTR1418  error    security/nullable-primary-key      A hand-written primary key that accepts NULL
+  GOFASTR1419  info     security/safe-default-off          A protection the framework ships on is turned off
 
 Data
   GOFASTR1601  error    data/ignored-exec                  Write result discarded
@@ -111,6 +113,9 @@ AI guidance
   GOFASTR2001  warn     ai/handrolled-crud                 Hand-rolled CRUD for a declared entity
   GOFASTR2002  warn     ai/handrolled-battery              Hand-rolled subsystem a battery provides
   GOFASTR2003  info     ai/raw-sql-over-repository         Raw SQL against an entity's table
+  GOFASTR2004  info     ai/entity-route-by-hand            Hand-written route where an entity serves its own
+  GOFASTR2005  info     ai/handrolled-component            Markup written by hand where the kit has a component
+  GOFASTR2006  info     ai/handrolled-script               Client JavaScript outside the runtime
 
 gofastr verify --explain <id>   full description, why it matters, and the fix
 
@@ -329,6 +334,27 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1006) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR1007",
+      "slug": "routing/foreign-router",
+      "title": "Routes on a router the app does not own",
+      "capability": "routing",
+      "severity": "info",
+      "summary": "An app that uses the framework also builds an `http.NewServeMux`, registers on net/http's default mux, or imports chi, gin, echo, gorilla/mux or fiber.",
+      "why": "A route outside the app's router skips the default middleware (panic recovery, security headers, the request timeout), the session and access checks, and the lists other tools read: `/openapi.json`, introspection and the route rules of `gofastr verify`. It works, and nothing else in the app knows it is there.",
+      "fix": "Register the route on `app.Router()` or a group of it. If another router has to stay (a library that brings its own), mount it once under the app and say why: `//gofastr:allow(GOFASTR1007) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "http.HandleFunc(\"/reports\", listReports)",
+          "good": "app.Router().GetFunc(\"/reports\", listReports)"
+        }
+      ],
+      "doc": "endpoints",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/endpoints",
+      "docCommand": "gofastr docs endpoints",
+      "suppress": "//gofastr:allow(GOFASTR1007) \u003creason\u003e"
     },
     {
       "id": "GOFASTR1901",
@@ -796,6 +822,27 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1418) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR1419",
+      "slug": "security/safe-default-off",
+      "title": "A protection the framework ships on is turned off",
+      "capability": "security",
+      "severity": "info",
+      "summary": "The code calls an option that drops a protection (`framework.WithoutDefaultMiddleware`, `auth.WithCSRFSkipPaths`, `semantic.WithInsecureDisabledAuth`, `AllowCrossOwner`, `AllowCrossTenant`) or sets one to true (`DisablePKCE`, `AllowInMemoryStores`, `AllowPrivateNetworks`, `DisableToken`, `PublicOpenAPI` and the rest). A value read from a variable is not reported.",
+      "why": "Each option exists because some app needs it, so this is a question and not a mistake. The risk is an option set to get past an error during development and never set back: the app keeps working, and the protection is gone in production.",
+      "fix": "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) \u003cwhy\u003e`. `gofastr verify --report` lists the reasons on record.",
+      "examples": [
+        {
+          "bad": "app = framework.NewApp(framework.WithoutDefaultMiddleware())",
+          "good": "app = framework.NewApp()"
+        }
+      ],
+      "doc": "security",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/security",
+      "docCommand": "gofastr docs security",
+      "suppress": "//gofastr:allow(GOFASTR1419) \u003creason\u003e"
     },
     {
       "id": "GOFASTR1601",
@@ -1942,6 +1989,69 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "docUrl": "https://gofastr.dev/docs/query-dsl",
       "docCommand": "gofastr docs query-dsl",
       "suppress": "//gofastr:allow(GOFASTR2003) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2004",
+      "slug": "ai/entity-route-by-hand",
+      "title": "Hand-written route where an entity serves its own",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "A create, update or delete route is written by hand on a declared entity's own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another parent such as `/users/{id}/posts` are not reported.",
+      "why": "The entity already serves these verbs, with validation, hooks, owner and tenant scoping, events, OpenAPI and MCP tools. The hand-written route has only what its author remembered, and a scoping rule added to the entity later does not reach it.",
+      "fix": "Leave the verb to auto-CRUD and move the custom part into a hook (`framework.OnBeforeCreate`), or declare a named operation in the entity's `Endpoints`. If the route has to stay, write why: `//gofastr:allow(GOFASTR2004) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "app.Entity(\"posts\", entity.EntityConfig{Exposure: \u0026entity.ExposureConfig{CRUD: boolPtr(false)}})\nr.Post(\"/posts\", createPost)",
+          "good": "app.Entity(\"posts\", entity.EntityConfig{})\nframework.OnBeforeCreate[Post](app, \"posts\", fillSlug)"
+        }
+      ],
+      "doc": "entity-declarations",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/entity-declarations",
+      "docCommand": "gofastr docs entity-declarations",
+      "suppress": "//gofastr:allow(GOFASTR2004) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2005",
+      "slug": "ai/handrolled-component",
+      "title": "Markup written by hand where the kit has a component",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "Go code builds a table, dialog, tab strip, menu, select, form or similar from `core-ui/html`, `render.Tag` or an HTML string, and `framework/ui` or the widget presets ship that component. Reported once per file and component.",
+      "why": "The kit's component carries the keyboard handling, focus order, ARIA state, theme tokens, dark mode and phone layout. Markup written by hand starts with none of them, and it stays as it was when the kit's version is fixed.",
+      "fix": "Use the component the finding names. When it is close but not right, `framework/headless` has the same behaviour with no styling. Keep the markup only for something the kit does not have, and write why: `//gofastr:allow(GOFASTR2005) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "_ = html.Table(html.TableConfig{}, rows...)",
+          "good": "_ = ui.DataTable(ui.DataTableConfig{}, items, columns...)"
+        }
+      ],
+      "doc": "ui-capability-map",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/ui-capability-map",
+      "docCommand": "gofastr docs ui-capability-map",
+      "suppress": "//gofastr:allow(GOFASTR2005) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2006",
+      "slug": "ai/handrolled-script",
+      "title": "Client JavaScript outside the runtime",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata` and test scripts are not reported.",
+      "why": "The runtime already sends requests, swaps regions, polls and keeps signals from `data-cui-*` attributes. A separate script does not know when a client navigation or an island swap replaces the markup it bound, so its handlers go missing or run twice, and it loads on every page that links it.",
+      "fix": "Use the `data-cui-*` attribute that does the job (`gofastr docs runtime-contract`). For behaviour the runtime does not have, embed the file and register it: `registry.RegisterBehavior(\"name\", js, registry.Markers(\"[data-x]\"))`.",
+      "examples": [
+        {
+          "bad": "// static/orders.js\ndocument.querySelector(\"#save\").addEventListener(\"click\", () =\u003e fetch(\"/orders\", {method: \"POST\"}))",
+          "good": "//go:embed orders.js\nvar ordersJS string\n\nvar _ = registry.RegisterBehavior(\"orders\", ordersJS, registry.Markers(\"[data-orders]\"))"
+        }
+      ],
+      "doc": "runtime-contract",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/runtime-contract",
+      "docCommand": "gofastr docs runtime-contract",
+      "suppress": "//gofastr:allow(GOFASTR2006) \u003creason\u003e"
     }
   ]
 }
@@ -2584,6 +2694,71 @@ Relax project-wide
       "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1006) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR1007
+
+GOFASTR1007  Routes on a router the app does not own
+routing · routing/foreign-router · default severity: info
+
+What
+  An app that uses the framework also builds an `http.NewServeMux`, registers
+  on net/http's default mux, or imports chi, gin, echo, gorilla/mux or fiber.
+
+Why
+  A route outside the app's router skips the default middleware (panic
+  recovery, security headers, the request timeout), the session and access
+  checks, and the lists other tools read: `/openapi.json`, introspection and
+  the route rules of `gofastr verify`. It works, and nothing else in the app
+  knows it is there.
+
+Fix
+  Register the route on `app.Router()` or a group of it. If another router has
+  to stay (a library that brings its own), mount it once under the app and say
+  why: `//gofastr:allow(GOFASTR1007) <why>`.
+
+Example
+  ✗ http.HandleFunc("/reports", listReports)
+  ✓ app.Router().GetFunc("/reports", listReports)
+
+Docs
+  gofastr docs endpoints
+  https://gofastr.dev/docs/endpoints
+
+Suppress once
+  //gofastr:allow(GOFASTR1007) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR1007: warn   # or off
+
+=== gofastr verify --explain GOFASTR1007 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR1007",
+      "slug": "routing/foreign-router",
+      "title": "Routes on a router the app does not own",
+      "capability": "routing",
+      "severity": "info",
+      "summary": "An app that uses the framework also builds an `http.NewServeMux`, registers on net/http's default mux, or imports chi, gin, echo, gorilla/mux or fiber.",
+      "why": "A route outside the app's router skips the default middleware (panic recovery, security headers, the request timeout), the session and access checks, and the lists other tools read: `/openapi.json`, introspection and the route rules of `gofastr verify`. It works, and nothing else in the app knows it is there.",
+      "fix": "Register the route on `app.Router()` or a group of it. If another router has to stay (a library that brings its own), mount it once under the app and say why: `//gofastr:allow(GOFASTR1007) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "http.HandleFunc(\"/reports\", listReports)",
+          "good": "app.Router().GetFunc(\"/reports\", listReports)"
+        }
+      ],
+      "doc": "endpoints",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/endpoints",
+      "docCommand": "gofastr docs endpoints",
+      "suppress": "//gofastr:allow(GOFASTR1007) \u003creason\u003e"
     }
   ]
 }
@@ -4212,6 +4387,74 @@ Relax project-wide
       "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1418) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR1419
+
+GOFASTR1419  A protection the framework ships on is turned off
+security · security/safe-default-off · default severity: info
+
+What
+  The code calls an option that drops a protection
+  (`framework.WithoutDefaultMiddleware`, `auth.WithCSRFSkipPaths`,
+  `semantic.WithInsecureDisabledAuth`, `AllowCrossOwner`, `AllowCrossTenant`)
+  or sets one to true (`DisablePKCE`, `AllowInMemoryStores`,
+  `AllowPrivateNetworks`, `DisableToken`, `PublicOpenAPI` and the rest). A
+  value read from a variable is not reported.
+
+Why
+  Each option exists because some app needs it, so this is a question and not
+  a mistake. The risk is an option set to get past an error during development
+  and never set back: the app keeps working, and the protection is gone in
+  production.
+
+Fix
+  Remove the option, or write the reason on the line:
+  `//gofastr:allow(GOFASTR1419) <why>`. `gofastr verify --report` lists the
+  reasons on record.
+
+Example
+  ✗ app = framework.NewApp(framework.WithoutDefaultMiddleware())
+  ✓ app = framework.NewApp()
+
+Docs
+  gofastr docs security
+  https://gofastr.dev/docs/security
+
+Suppress once
+  //gofastr:allow(GOFASTR1419) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR1419: warn   # or off
+
+=== gofastr verify --explain GOFASTR1419 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR1419",
+      "slug": "security/safe-default-off",
+      "title": "A protection the framework ships on is turned off",
+      "capability": "security",
+      "severity": "info",
+      "summary": "The code calls an option that drops a protection (`framework.WithoutDefaultMiddleware`, `auth.WithCSRFSkipPaths`, `semantic.WithInsecureDisabledAuth`, `AllowCrossOwner`, `AllowCrossTenant`) or sets one to true (`DisablePKCE`, `AllowInMemoryStores`, `AllowPrivateNetworks`, `DisableToken`, `PublicOpenAPI` and the rest). A value read from a variable is not reported.",
+      "why": "Each option exists because some app needs it, so this is a question and not a mistake. The risk is an option set to get past an error during development and never set back: the app keeps working, and the protection is gone in production.",
+      "fix": "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) \u003cwhy\u003e`. `gofastr verify --report` lists the reasons on record.",
+      "examples": [
+        {
+          "bad": "app = framework.NewApp(framework.WithoutDefaultMiddleware())",
+          "good": "app = framework.NewApp()"
+        }
+      ],
+      "doc": "security",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/security",
+      "docCommand": "gofastr docs security",
+      "suppress": "//gofastr:allow(GOFASTR1419) \u003creason\u003e"
     }
   ]
 }
@@ -7821,6 +8064,210 @@ Relax project-wide
       "docUrl": "https://gofastr.dev/docs/query-dsl",
       "docCommand": "gofastr docs query-dsl",
       "suppress": "//gofastr:allow(GOFASTR2003) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2004
+
+GOFASTR2004  Hand-written route where an entity serves its own
+ai · ai/entity-route-by-hand · default severity: info
+
+What
+  A create, update or delete route is written by hand on a declared entity's
+  own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path
+  such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another
+  parent such as `/users/{id}/posts` are not reported.
+
+Why
+  The entity already serves these verbs, with validation, hooks, owner and
+  tenant scoping, events, OpenAPI and MCP tools. The hand-written route has
+  only what its author remembered, and a scoping rule added to the entity
+  later does not reach it.
+
+Fix
+  Leave the verb to auto-CRUD and move the custom part into a hook
+  (`framework.OnBeforeCreate`), or declare a named operation in the entity's
+  `Endpoints`. If the route has to stay, write why:
+  `//gofastr:allow(GOFASTR2004) <why>`.
+
+Example
+  ✗ app.Entity("posts", entity.EntityConfig{Exposure: &entity.ExposureConfig{CRUD: boolPtr(false)}})
+  ✗ r.Post("/posts", createPost)
+  ✓ app.Entity("posts", entity.EntityConfig{})
+  ✓ framework.OnBeforeCreate[Post](app, "posts", fillSlug)
+
+Docs
+  gofastr docs entity-declarations
+  https://gofastr.dev/docs/entity-declarations
+
+Suppress once
+  //gofastr:allow(GOFASTR2004) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2004: warn   # or off
+
+=== gofastr verify --explain GOFASTR2004 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2004",
+      "slug": "ai/entity-route-by-hand",
+      "title": "Hand-written route where an entity serves its own",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "A create, update or delete route is written by hand on a declared entity's own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another parent such as `/users/{id}/posts` are not reported.",
+      "why": "The entity already serves these verbs, with validation, hooks, owner and tenant scoping, events, OpenAPI and MCP tools. The hand-written route has only what its author remembered, and a scoping rule added to the entity later does not reach it.",
+      "fix": "Leave the verb to auto-CRUD and move the custom part into a hook (`framework.OnBeforeCreate`), or declare a named operation in the entity's `Endpoints`. If the route has to stay, write why: `//gofastr:allow(GOFASTR2004) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "app.Entity(\"posts\", entity.EntityConfig{Exposure: \u0026entity.ExposureConfig{CRUD: boolPtr(false)}})\nr.Post(\"/posts\", createPost)",
+          "good": "app.Entity(\"posts\", entity.EntityConfig{})\nframework.OnBeforeCreate[Post](app, \"posts\", fillSlug)"
+        }
+      ],
+      "doc": "entity-declarations",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/entity-declarations",
+      "docCommand": "gofastr docs entity-declarations",
+      "suppress": "//gofastr:allow(GOFASTR2004) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2005
+
+GOFASTR2005  Markup written by hand where the kit has a component
+ai · ai/handrolled-component · default severity: info
+
+What
+  Go code builds a table, dialog, tab strip, menu, select, form or similar
+  from `core-ui/html`, `render.Tag` or an HTML string, and `framework/ui` or
+  the widget presets ship that component. Reported once per file and
+  component.
+
+Why
+  The kit's component carries the keyboard handling, focus order, ARIA state,
+  theme tokens, dark mode and phone layout. Markup written by hand starts with
+  none of them, and it stays as it was when the kit's version is fixed.
+
+Fix
+  Use the component the finding names. When it is close but not right,
+  `framework/headless` has the same behaviour with no styling. Keep the markup
+  only for something the kit does not have, and write why:
+  `//gofastr:allow(GOFASTR2005) <why>`.
+
+Example
+  ✗ _ = html.Table(html.TableConfig{}, rows...)
+  ✓ _ = ui.DataTable(ui.DataTableConfig{}, items, columns...)
+
+Docs
+  gofastr docs ui-capability-map
+  https://gofastr.dev/docs/ui-capability-map
+
+Suppress once
+  //gofastr:allow(GOFASTR2005) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2005: warn   # or off
+
+=== gofastr verify --explain GOFASTR2005 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2005",
+      "slug": "ai/handrolled-component",
+      "title": "Markup written by hand where the kit has a component",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "Go code builds a table, dialog, tab strip, menu, select, form or similar from `core-ui/html`, `render.Tag` or an HTML string, and `framework/ui` or the widget presets ship that component. Reported once per file and component.",
+      "why": "The kit's component carries the keyboard handling, focus order, ARIA state, theme tokens, dark mode and phone layout. Markup written by hand starts with none of them, and it stays as it was when the kit's version is fixed.",
+      "fix": "Use the component the finding names. When it is close but not right, `framework/headless` has the same behaviour with no styling. Keep the markup only for something the kit does not have, and write why: `//gofastr:allow(GOFASTR2005) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "_ = html.Table(html.TableConfig{}, rows...)",
+          "good": "_ = ui.DataTable(ui.DataTableConfig{}, items, columns...)"
+        }
+      ],
+      "doc": "ui-capability-map",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/ui-capability-map",
+      "docCommand": "gofastr docs ui-capability-map",
+      "suppress": "//gofastr:allow(GOFASTR2005) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2006
+
+GOFASTR2006  Client JavaScript outside the runtime
+ai · ai/handrolled-script · default severity: info
+
+What
+  The app ships a `.js` file that no `registry.RegisterBehavior` call embeds.
+  Minified files, `testdata` and test scripts are not reported.
+
+Why
+  The runtime already sends requests, swaps regions, polls and keeps signals
+  from `data-cui-*` attributes. A separate script does not know when a client
+  navigation or an island swap replaces the markup it bound, so its handlers
+  go missing or run twice, and it loads on every page that links it.
+
+Fix
+  Use the `data-cui-*` attribute that does the job (`gofastr docs
+  runtime-contract`). For behaviour the runtime does not have, embed the file
+  and register it: `registry.RegisterBehavior("name", js,
+  registry.Markers("[data-x]"))`.
+
+Example
+  ✗ // static/orders.js
+  ✗ document.querySelector("#save").addEventListener("click", () => fetch("/orders", {method: "POST"}))
+  ✓ //go:embed orders.js
+  ✓ var ordersJS string
+  ✓ 
+  ✓ var _ = registry.RegisterBehavior("orders", ordersJS, registry.Markers("[data-orders]"))
+
+Docs
+  gofastr docs runtime-contract
+  https://gofastr.dev/docs/runtime-contract
+
+Suppress once
+  //gofastr:allow(GOFASTR2006) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2006: warn   # or off
+
+=== gofastr verify --explain GOFASTR2006 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2006",
+      "slug": "ai/handrolled-script",
+      "title": "Client JavaScript outside the runtime",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata` and test scripts are not reported.",
+      "why": "The runtime already sends requests, swaps regions, polls and keeps signals from `data-cui-*` attributes. A separate script does not know when a client navigation or an island swap replaces the markup it bound, so its handlers go missing or run twice, and it loads on every page that links it.",
+      "fix": "Use the `data-cui-*` attribute that does the job (`gofastr docs runtime-contract`). For behaviour the runtime does not have, embed the file and register it: `registry.RegisterBehavior(\"name\", js, registry.Markers(\"[data-x]\"))`.",
+      "examples": [
+        {
+          "bad": "// static/orders.js\ndocument.querySelector(\"#save\").addEventListener(\"click\", () =\u003e fetch(\"/orders\", {method: \"POST\"}))",
+          "good": "//go:embed orders.js\nvar ordersJS string\n\nvar _ = registry.RegisterBehavior(\"orders\", ordersJS, registry.Markers(\"[data-orders]\"))"
+        }
+      ],
+      "doc": "runtime-contract",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/runtime-contract",
+      "docCommand": "gofastr docs runtime-contract",
+      "suppress": "//gofastr:allow(GOFASTR2006) \u003creason\u003e"
     }
   ]
 }

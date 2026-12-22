@@ -15,8 +15,9 @@ invariants:
       - test: cmd/gofastr/internal/buildcmd.TestRunBuildCallsEmbedGate
       - test: cmd/gofastr/internal/buildcmd.TestNoA11yStillRunsTheSandboxGate
   - id: wasm-build-runs-after-the-gates
-    rule: gofastr build --target compiles and writes only after every gate has passed, and --check stops after the package check and writes nothing.
+    rule: gofastr build --target compiles and writes only after every gate has passed, and --check generates no code, stops after the package check and writes nothing.
     enforced_by:
+      - test: cmd/gofastr/internal/buildcmd.TestCheckGeneratesNoCode
       - test: cmd/gofastr/internal/buildcmd.TestAFailedGateWritesNoWasmBuild
       - test: cmd/gofastr/internal/buildcmd.TestBuildForAWasmTarget
   - id: sandbox-gate-has-no-skip

@@ -156,7 +156,7 @@ entities:
 
 See [Access control](access-control.md) for `RolePolicy` grants and per-row `Decider` hooks, and [Multi-tenancy](multi-tenant.md) for `Scope.MultiTenant`.
 
-Set `Scope.SoftDelete: true` to mark deletions with `deleted_at` instead of removing rows, hiding deleted rows from normal queries and enabling restore endpoints.
+Set `Scope.SoftDelete: true` to mark deletions with `deleted_at` instead of removing rows, hiding deleted rows from normal queries. Auto-CRUD mounts no restore route: the admin battery has one, and `entityui`'s `RestoreHandler(entity)` serves one you mount yourself.
 
 ## Pagination and offset ceilings
 

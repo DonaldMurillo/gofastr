@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -127,5 +128,31 @@ func TestSweepReportFooterAdmitsWhatItDidNotReport(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("footer lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+var waiverClaimOnce sync.Once
+
+func TestReportWaiversCarryTheReason(t *testing.T) {
+	waiverClaimOnce.Do(func() {
+		Register(&Analyzer{
+			Name: "waiver-claim", Rules: []string{RulePublicEntity},
+			Run: func(*Pass) ([]Diagnostic, error) {
+				return []Diagnostic{{RuleID: RulePublicEntity, File: "a.go", Line: 3, Message: "entity is Public"}}, nil
+			},
+		})
+	})
+	dir := t.TempDir()
+	writeTemp(t, dir, "a.go", "package a\n\nvar x = 1 //gofastr:allow("+RulePublicEntity+") read by the kiosk\n")
+	r, err := Run(mustPass(t, dir, DefaultConfig()), RunOptions{Analyzers: []string{"waiver-claim"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Waiver{Rule: RulePublicEntity, File: "a.go", Line: 3, Message: "entity is Public", Reason: "read by the kiosk"}
+	if len(r.Diagnostics) != 0 || r.Suppressed != 1 || len(r.Waivers) != 1 || r.Waivers[0] != want {
+		t.Errorf("findings %+v, suppressed %d, waivers %+v, want one %+v", r.Diagnostics, r.Suppressed, r.Waivers, want)
+	}
+	if out, err := FormatJSON(r); err != nil || strings.Contains(string(out), "kiosk") {
+		t.Errorf("verify --json grew a waiver field: %v\n%s", err, out)
 	}
 }
