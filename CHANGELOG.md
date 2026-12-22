@@ -159,6 +159,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr migrate` no longer crashes on some non-English comments while it
+  repairs owner keys on SQLite.** It panicked when a hand-written table had a
+  letter such as the Turkish `ı` before `REFERENCES`, and refused a table with
+  `ɐ` there.
 - **A move label or entity name that starts with an accented letter reads
   correctly in the API docs.** `éditer` showed as two replacement characters
   and `diter`.

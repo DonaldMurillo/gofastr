@@ -10,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // StaleOwnerFK is one SQLite table carrying a foreign key on the column its
@@ -784,7 +785,6 @@ func splitTopLevel(body string) []string {
 
 func indexKeywordAtDepthZero(s, keyword string) int {
 	depth := 0
-	up := strings.ToUpper(s)
 	for i := 0; i < len(s); i++ {
 		if skip := skipInert(s, i); skip > i {
 			i = skip - 1
@@ -798,13 +798,14 @@ func indexKeywordAtDepthZero(s, keyword string) int {
 			depth--
 			continue
 		}
-		if depth != 0 || !strings.HasPrefix(up[i:], keyword) {
+		end := i + len(keyword)
+		if depth != 0 || end > len(s) || !asciicase.EqualFold(s[i:end], keyword) {
 			continue
 		}
 		if i > 0 && isIdentByte(s[i-1]) {
 			continue
 		}
-		if end := i + len(keyword); end < len(s) && isIdentByte(s[end]) {
+		if end < len(s) && isIdentByte(s[end]) {
 			continue
 		}
 		return i
