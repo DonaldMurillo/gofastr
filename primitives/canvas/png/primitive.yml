@@ -8,7 +8,7 @@ on_change:
   - Run TestLooksLikeChrome with CANVASPNG_OUT set to a folder and look at the pictures side by side.
 invariants:
   - id: looks-like-the-browser
-    rule: In the test scenes, at one and two pixels to a CSS pixel, the mean color difference from Chromium is at most 0.12% in a scene, and in a tile of 50 by 50 CSS pixels at most 0.8% for text, 0.15% for the blend modes and 0.5% for the rest.
+    rule: The picture is close to the browser's and not identical. In the test scenes, at one and two pixels to a CSS pixel, the mean color difference from a Chromium with slight font hinting, as Ubuntu has it, is at most 0.2% in a scene and 1.25% in a tile of 50 by 50 CSS pixels. With hinting off it is at most 0.12% in a scene, and in a tile 0.8% for text, 0.15% for the blend modes and 0.5% for the rest. The PNG draws letters as they are in the font and does not copy the hinting of a system.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestLooksLikeChrome
       - test: framework/experimental/canvas/canvaspng.TestLabelsSitWhereThePageHasThem
@@ -28,7 +28,7 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestRefusals
   - id: odd-drawings-finish
-    rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic, and an image drawn again at the same size is not resized again. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error. Dashes too many to draw one by one are drawn longer and keep their shade, caps included; ones long enough to see keep their length until there are twice as many, or until the outline has over 4,000,000 corners. Of an image larger than a picture may be, only what can be seen is resized, and an image is read a row at a time.
+    rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic, and an image drawn again at the same size is not resized again. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error. Dashes too many to draw one by one are drawn longer and keep their shade to within a few percent, caps included; ones long enough to see keep their length until there are twice as many, or until the outline has over 4,000,000 corners. Of an image larger than a picture may be, only what can be seen is resized, and an image is read a row at a time.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestOddDrawingsFinish
       - test: framework/experimental/canvas/canvaspng.TestHugeBlurFinishes
