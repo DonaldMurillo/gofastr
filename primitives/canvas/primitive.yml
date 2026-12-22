@@ -111,7 +111,7 @@ invariants:
       - test: framework/experimental/canvas.TestFormsGoWithTheirPage
       - test: framework/experimental/canvas.TestAFormGoesWithItsDrawing
       - test: framework/experimental/canvas.TestAnAnswerCanReplaceItsDrawing
-      - test: framework/experimental/canvas.TestABoxNotTakenIsNotSent
+      - test: framework/experimental/canvas.TestABoxOnItsWay
       - test: framework/experimental/canvas.TestEscapeTakesBackABoxOnItsWay
       - test: framework/experimental/canvas.TestEachDrawingGetsItsAnswer
       - test: framework/experimental/canvas.TestFocusStaysWhereTheReaderPutIt
@@ -163,7 +163,7 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas.TestAPressIsNotASelection
   - id: selected-area-is-checked
-    rule: SelectedArea is the zero Rect for a box the reader cleared and a 400 for an area that is missing, empty or not made of finite numbers, Select.Action is a GET, Select.Area is cut to the drawing, and a straight drag marks an area at least a pixel wide.
+    rule: SelectedArea is the zero Rect for a box the reader cleared and a 400 for an area that is missing, empty or not made of finite numbers, Select.Action is a GET that asks for no confirmation, Select.Area is cut to the drawing, and a straight drag marks an area at least a pixel wide.
     enforced_by:
       - test: framework/experimental/canvas.TestSelectedArea
       - test: framework/experimental/canvas.TestRefusals

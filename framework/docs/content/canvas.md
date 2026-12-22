@@ -186,11 +186,11 @@ func main() {
 | `Select` field | What it does |
 |---|---|
 | `Label` | What marking an area does, for screen readers. Required. |
-| `Action` | The `interactive.Get` that receives the area. Required. A `Post` panics, because marking an area reads. |
+| `Action` | The `interactive.Get` that receives the area. Required. A `Post` panics, because marking an area reads, and so does `WithConfirm`, which would ask after every drag. |
 | `Area` | The area already marked. What is outside the drawing is cut off. |
 | `Ctx` | The request's context, which picks the language of what screen readers say. The default is English. The catalog keys are `canvas.select_help`, which names the keys, and `canvas.select_box`, which says where the box is after a key moves it. |
 
-Escape takes the box away; press it again to close a popover or a modal around the drawing. When the server has the box, Escape also calls your handler, and `SelectedArea` returns the zero `Rect`. A box your handler refuses counts as not sent: the reader can move it and send it again, and it goes when they leave it. When it refuses to clear the box, the box comes back. It returns an error for an area that is missing, empty or not made of finite numbers. The numbers come from the browser, so a reader can send an area outside the drawing.
+Escape takes the box away; press it again to close a popover or a modal around the drawing. When the server has the box, Escape also calls your handler, and `SelectedArea` returns the zero `Rect`. A box your handler refuses counts as not sent: the reader can move it and send it again. When it refuses to clear the box, the box comes back. `SelectedArea` returns an error for an area that is missing, empty or not made of finite numbers. The numbers come from the browser, so a reader can send an area outside the drawing.
 
 The drawing can sit in a form of yours. Your form does not send the box; only `Action` does.
 

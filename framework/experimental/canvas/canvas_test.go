@@ -127,6 +127,7 @@ func TestRefusals(t *testing.T) {
 		"select without id":  {config(canvas.Config{Width: 1, Height: 1, Label: "x", Draw: noop, Select: &canvas.Select{Label: "x", Action: interactive.Get("/a")}}), "Config.ID"},
 		"select label":       {config(canvas.Config{Width: 1, Height: 1, Label: "x", Draw: noop, ID: "a", Select: &canvas.Select{Action: interactive.Get("/a")}}), "Select.Label"},
 		"select post":        {config(canvas.Config{Width: 1, Height: 1, Label: "x", Draw: noop, ID: "a", Select: &canvas.Select{Label: "x", Action: interactive.Post("/a")}}), "interactive.Get"},
+		"select confirm":     {config(canvas.Config{Width: 1, Height: 1, Label: "x", Draw: noop, ID: "a", Select: &canvas.Select{Label: "x", Action: interactive.Get("/a").WithConfirm("Sure?")}}), "WithConfirm"},
 		"label align":        {call(func(c *canvas.Context) { c.Label("a", 0, 0, canvas.AlignStart, canvas.TopBaseline) }), "start"},
 		"label baseline":     {call(func(c *canvas.Context) { c.Label("a", 0, 0, canvas.AlignLeft, canvas.HangingBaseline) }), "hanging"},
 		"image":              {call(func(c *canvas.Context) { c.DrawImage("", 0, 0, 1, 1) }), "src"},

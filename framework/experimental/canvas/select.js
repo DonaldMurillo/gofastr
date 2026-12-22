@@ -23,7 +23,7 @@
   // an answer to a form that has left the page, so a form is in the page only
   // while its drawing is. An answer can take the drawing's place, and the rest
   // of its action needs the form: an answered one stays until the next box.
-  const asking = new Map(), answered = new WeakSet();
+  const asking = new Map(), answered = new WeakSet(), copies = new WeakMap();
   const waits = (of) => asking.has(of) && !answered.has(asking.get(of));
   const put = (f, drawing) => (drawing.closest('[data-cui-widget]') || document.body).append(f);
   new MutationObserver(() => asking.forEach((f, of) => {
@@ -40,16 +40,22 @@
 
   // The element over the drawing. Its form is in a template: an app's own form
   // can be around the drawing, and a form in a form breaks both.
-  const area = () => document.getElementById(id)?.querySelector(':scope > ' + SEL);
+  const areaOf = (drawing) => document.getElementById(drawing)?.querySelector(':scope > ' + SEL);
+  const area = () => areaOf(id);
   const form = (f) => f.querySelector('template').content.firstElementChild;
   const fields = (el) => [...el.querySelectorAll('input')];
   const size = (f) => f.getAttribute('data-fui-canvas-select').split(' ').map(Number);
   const spanOf = ([x0, y0, x1, y1]) => [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
 
   // The box the server has: the one it marked, or the last one it took.
-  function taken(f) {
-    const [w, h] = size(f), v = fields(form(f)).map((input) => input.value);
+  function taken(f, from = form(f)) {
+    const [w, h] = size(f), v = fields(from).map((input) => input.value);
     return v[2] ? [v[0] / w, v[1] / h, v[2] / w, v[3] / h] : null;
+  }
+  // The box of the request that is out, or else the server's.
+  function sent(f) {
+    const copy = copies.get(f);
+    return taken(f, copy?.hasAttribute('aria-busy') && !answered.has(copy) ? copy : undefined);
   }
 
   function show(f, b) {
@@ -74,10 +80,10 @@
     unsent = !!b;
     show(area(), b);
   }
-  // leave shows the server's box on the drawing the reader is done with.
+  // leave takes an unsent box off the drawing the reader is done with.
   function leave() {
     const f = area();
-    if (f) show(f, taken(f));
+    if (f) show(f, sent(f));
   }
   function turnPage() {
     if (shown === NS._navShown) return;
@@ -96,16 +102,24 @@
     if (drag) cancel({ pointerId: drag.pointer });
     leave();
     id = next;
-    box = taken(f);
+    show(f, box = sent(f));
     unsent = false;
   }
   // settle ends a submit. A box the server refused was not sent, and one it did
-  // not clear is back.
+  // not clear is back. An answer can also have ended the request of another
+  // drawing, so each one the reader has left shows its box again.
   function settle(f, values, ok) {
     if (ok) fields(form(f)).forEach((input, i) => { input.value = values[i]; });
-    if (f !== area()) show(f, taken(f));
-    else if (!ok && box) unsent = true;
-    else if (!drag && !unsent) show(f, box = taken(f));
+    asking.forEach((_, of) => {
+      const other = of !== id && areaOf(of);
+      if (other) show(other, sent(other));
+    });
+    if (f !== area()) return;
+    if (!ok && box) unsent = true;
+    else if (!unsent) {
+      show(f, box = taken(f));
+      if (!ok) say(f);
+    }
   }
   // submit sends the box, or four empty fields for none. A side is at least a
   // pixel: a drag straight across marks a thin area. A copy that no update of
@@ -126,6 +140,7 @@
       asking.delete(of);
     });
     asking.set(id, copy);
+    copies.set(f, copy);
     const values = fields(copy).map((input) => input.value);
     copy.addEventListener('gofastr:formresult', ({ detail }) => {
       answered.add(copy);
@@ -152,7 +167,7 @@
   function cancel(e) {
     if (drag?.pointer !== e.pointerId) return;
     const f = area();
-    set(drag.unsent || !f ? drag.was : taken(f));
+    set(drag.unsent || !f ? drag.was : sent(f));
     unsent = drag.unsent;
     drag = null;
   }

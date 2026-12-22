@@ -98,7 +98,7 @@ type Select struct {
 	// list". Required.
 	Label string
 	// Action receives the area, which its handler reads with SelectedArea. It
-	// is a GET, because it reads. Required.
+	// is a GET without WithConfirm, because it reads. Required.
 	Action interactive.Action
 	// Area is the area already marked, if any, cut to the drawing. Another area
 	// the reader marked goes when a new drawing replaces this one, unless the
@@ -124,6 +124,8 @@ func (s *Select) check(cfg Config) {
 		panic("canvas: Select.Label is required: it is the area's name for a screen reader")
 	case s.Action.Attrs()["data-cui-rpc-method"] != http.MethodGet:
 		panic("canvas: Select.Action must be an interactive.Get")
+	case s.Action.Attrs()["data-cui-confirm"] != "":
+		panic("canvas: Select.Action cannot have WithConfirm: it would ask after every drag")
 	}
 }
 
