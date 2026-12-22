@@ -4,6 +4,8 @@
 
 ## Quickstart
 
+<!-- gofastr:compile
+-->
 ```go
 import (
 	"context"

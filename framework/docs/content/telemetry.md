@@ -6,8 +6,13 @@
 
 Register `battery/telemetry` as a plugin with `app.RegisterPlugin(...)` alongside `framework.WithTracing()`:
 
+<!-- gofastr:compile
+import "database/sql"
+var db *sql.DB
+-->
 ```go
 import (
+	"os"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"

@@ -56,6 +56,7 @@ func TestDocumentedDefaultsMatchTheCode(t *testing.T) {
 		{"live-data", "| Envelope sent per transaction | 64 KiB", "framework/internal/livehub/hub.go", "MaxEnvelope = 64 << 10"},
 		{"live-data", "| Sync and mutation body | 64 KiB", "framework/internal/livehub/hub.go", "MaxSyncBody = 64 << 10"},
 		{"live-data", "most 30 KiB of it", "core-ui/live/live.js", "BUD = 60 << 10, RB = BUD >> 1"},
+		{"runtime-contract", "1024 in all and 30 KiB of them", "core-ui/live/live.js", "BUD = 60 << 10, RB = BUD >> 1"},
 	} {
 		body, err := Get(c.page)
 		if err != nil {
