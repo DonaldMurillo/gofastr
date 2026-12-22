@@ -114,3 +114,18 @@ func TestCommentAfterAListItemsFenceRendersNothing(t *testing.T) {
 		}
 	}
 }
+
+// The comment that ends a nested item ends the fence the item left open, so
+// the next comment is no longer code.
+func TestCommentEndingAnItemEndsItsFence(t *testing.T) {
+	for _, src := range []string{
+		"- a\n  - c\n    ```\n    <p>\n  <!-- one -->\n    <!-- note -->\n    ```\n- b\n",
+		"- a\n  - c\n    ```\n    <p>\n  <!-- one\n  two -->\n    <!-- note -->\n- b\n",
+		"- - - ```\n      <p>\n    <!-- one -->\n      <!-- note -->\n- b\n",
+	} {
+		got := string(RenderHTML(src))
+		if strings.Contains(got, "note") || !strings.Contains(got, "&lt;p&gt;\n") || !strings.Contains(got, "<li>b</li>") {
+			t.Errorf("RenderHTML(%q) = %s", src, got)
+		}
+	}
+}
