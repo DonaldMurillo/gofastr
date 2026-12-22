@@ -13,7 +13,7 @@ async function gofastrBoot({host, app, sqliteModule, store, env, address, overri
   // slog starts a record with its level in these ways: the JSON handler, the
   // text handler, and the default one with log's standard flags. Any other
   // line on stderr, such as a panic, is an error.
-  const level = /^(?:\{"time":"[^"]*","level":"|time=\S+ level=|\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d )(DEBUG|INFO|WARN)(?:[+-]\d+)?(?:",| )/;
+  const level = /^(?:\{(?:"time":"[^"]*",)?"level":"(?=[\w+-]+",)|(?:time=\S+ )?level=(?=[\w+-]+ \w+=)|\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d (?=[\w+-]+ ))(DEBUG|INFO|WARN)\b/;
   const print = (fd, bytes) => {
     const lines = (partial[fd] + decoder.decode(bytes)).split("\n");
     partial[fd] = lines.pop();
