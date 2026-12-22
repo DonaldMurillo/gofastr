@@ -4,10 +4,10 @@ gofastr.dev has no analytics, ads or tracking. It sets one cookie when you open 
 
 ## What each cookie does
 
-- **`__Host-gofastr-session`**: set when you open your first page. It holds a random ID, which the server checks when a page asks for live updates. It lasts until you close the browser, 30 days at most.
+- **`__Host-gofastr-session`**: set when you open your first page. It holds a random ID, which the server checks when a page asks for live updates. It lasts until you close the browser, and the server stops accepting it after 30 days.
 - **`site-demo`**: set when you change an example that saves something, such as the kanban board. It keeps your copy of the example separate from other visitors'. It lasts until 30 minutes after your last change.
 - **`priorities`**: set when you save the list on the [SortableList page](/components/sortablelist). It remembers the order you saved, until you close the browser.
-- **`gofastr.banner-dismiss.…`**: set when you dismiss an example banner. It keeps that banner closed until you close the browser. Your browser also stores a copy.
+- **`gofastr.banner-dismiss.…`**: set when you dismiss an example banner. It remembers that you closed it, until you close the browser. The tab you used also keeps a copy, so the banner stays closed there; it can show again in a new tab.
 
 This site sets every one of them. None comes from another company, and none is used to follow you to other sites.
 
