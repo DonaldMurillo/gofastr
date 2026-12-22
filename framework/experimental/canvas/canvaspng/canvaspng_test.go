@@ -503,6 +503,47 @@ func TestClosedCurvesHaveNoSpikes(t *testing.T) {
 	}
 }
 
+// A shape with no size leaves the picture alone, as in Chrome, when what is
+// drawn replaces the rest.
+func TestNothingIsCopied(t *testing.T) {
+	for name, nothing := range map[string]func(*canvas.Context){
+		"circles":     func(c *canvas.Context) { c.FillCircles([]float64{5}, []float64{5}, 0) },
+		"a rectangle": func(c *canvas.Context) { c.FillRect(5, 5, 0, 0) },
+	} {
+		got := at(t, small(func(c *canvas.Context) {
+			c.SetFillStyle(canvas.RGB(255, 0, 0))
+			c.FillRect(0, 0, 100, 100)
+			c.SetGlobalComposite(canvas.Copy)
+			nothing(c)
+		}), canvaspng.Options{Background: "transparent"}, 1, 1)
+		if want := (color.NRGBA{R: 255, A: 255}); got != want {
+			t.Errorf("after %s of no size the picture is %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestSmallGradientsAreScaledUp(t *testing.T) {
+	for name, gradient := range map[string]func(unit float64) *canvas.Gradient{
+		"a point to a circle": func(unit float64) *canvas.Gradient {
+			return canvas.RadialGradient(5*unit, 5*unit, 0, 5*unit, 5*unit, 5*unit, canvas.Stop{At: 0, Color: canvas.RGB(255, 0, 0)}, canvas.Stop{At: 1, Color: canvas.RGB(0, 0, 255)})
+		},
+		"circles that touch": func(unit float64) *canvas.Gradient {
+			return canvas.RadialGradient(2*unit, 5*unit, 2*unit, 5*unit, 5*unit, 5*unit, canvas.Stop{At: 0, Color: canvas.RGB(255, 0, 0)}, canvas.Stop{At: 1, Color: canvas.RGB(0, 0, 255)})
+		},
+	} {
+		drawn := func(unit float64) color.NRGBA {
+			return at(t, small(func(c *canvas.Context) {
+				c.Scale(1/unit, 1/unit)
+				c.SetFillStyle(gradient(unit))
+				c.FillRect(0, 0, 10*unit, 10*unit)
+			}), canvaspng.Options{Background: "transparent"}, 7, 5)
+		}
+		if got, want := drawn(1.0/(1<<20)), drawn(1); got != want || want.A == 0 {
+			t.Errorf("%s: a gradient drawn small and scaled up is %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestShrunkImagesAreAveraged(t *testing.T) {
 	stripes := image.NewGray(image.Rect(0, 0, 400, 100))
 	for i := range stripes.Pix {

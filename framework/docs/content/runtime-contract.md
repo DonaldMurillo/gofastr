@@ -173,8 +173,9 @@ lightbox module), `data-fui-dropzone-preview*` (its dropzone module),
 `data-fui-canvas-select-text`
 (`framework/experimental/canvas`'s `canvas` and `canvas-select`
 behaviours: the recorded drawing as JSON, an element the drawing places
-over itself, the form that sends the area a reader marks, with the
-drawing's width and height, and the sentence that says where the box is
+over itself, the element a reader marks an area on, with the drawing's
+width and height, whose `<template>` holds the form that sends the
+area, and the sentence that says where the box is
 after a key moves it, with `{{left}}`, `{{right}}`, `{{top}}` and
 `{{bottom}}` for its sides), `data-fui-z-tier` (`ui.Sticky`'s sheet),
 `data-fui-plugin*` (`framework/pluginhost`) and `data-fui-page-loading`

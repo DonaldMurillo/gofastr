@@ -145,13 +145,15 @@ func (s *Select) render(cfg Config) render.HTML {
 			values[i] = strconv.FormatFloat(v, 'f', -1, 32)
 		}
 	}
+	var fields []render.HTML
 	for i, name := range areaFields {
-		parts = append(parts, render.VoidTag("input", map[string]string{"type": "hidden", "name": name, "value": values[i]}))
+		fields = append(fields, render.VoidTag("input", map[string]string{"type": "hidden", "name": name, "value": values[i]}))
 	}
-	return interactive.OnSubmit(render.Tag("form", map[string]string{
+	form := interactive.OnSubmit(render.Tag("form", map[string]string{"hidden": ""}, fields...), s.Action)
+	return render.Tag("div", map[string]string{
 		"class":                  look.Style.CanvasForm(),
 		"data-fui-canvas-select": fmt.Sprintf("%d %d", cfg.Width, cfg.Height),
-	}, parts...), s.Action)
+	}, append(parts, render.Tag("template", nil, form))...)
 }
 
 // SelectedArea reads the area a Select sent, in the drawing's CSS pixels. It is

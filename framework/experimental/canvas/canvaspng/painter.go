@@ -114,7 +114,7 @@ var does = map[string]func(p *painter, a args) error{
 	"fill":        plain((*painter).fillPath),
 	"stroke":      func(p *painter, _ args) error { return p.strokeShape(p.path) },
 	"clip":        plain((*painter).clipTo),
-	"fillRect":    plain(func(p *painter, a args) { p.draw(p.rect(a).polygons(), false, p.fill.under(p.m)) }),
+	"fillRect":    plain((*painter).fillRect),
 	"strokeRect":  func(p *painter, a args) error { return p.strokeShape(p.rect(a)) },
 	"clearRect":   plain((*painter).clearRect),
 	"fillCircles": plain((*painter).fillCircles),
@@ -206,6 +206,12 @@ func (p *painter) fillPath(a args) {
 	}
 }
 
+func (p *painter) fillRect(a args) {
+	if shape := p.rect(a); shape.hasSize() {
+		p.draw(shape.polygons(), false, p.fill.under(p.m))
+	}
+}
+
 func (p *painter) views() []box {
 	sigma, x, y := p.shadowPlace()
 	return []box{boxAt(p.out.Rect, 0, 0), boxAt(p.out.Rect.Inset(-blurReach(sigma)), -x, -y)}
@@ -265,7 +271,9 @@ func (p *painter) fillCircles(a args) {
 		for k, q := range unit {
 			shape[k] = p.m.at(xs[i]+r*q.x, ys[i]+r*q.y)
 		}
-		p.draw([]polygon{shape}, false, p.fill.under(p.m))
+		if r > 0 {
+			p.draw([]polygon{shape}, false, p.fill.under(p.m))
+		}
 	}
 	if last >= 0 {
 		p.path.ellipse(p.m.mul(matrix{r, 0, 0, r, xs[last], ys[last]}), 0, 2*math.Pi, false)

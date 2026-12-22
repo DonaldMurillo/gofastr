@@ -224,6 +224,18 @@ func TestColumnsReplay(t *testing.T) {
 	if want := "128 0 191 255 0 255 50% 40% 25% 20%"; got != want && got != strings.Replace(want, "191", "192", 1) {
 		t.Errorf("one circle, a gap, two circles, a line, its gap, the line and the box are %s, want %s", got, want)
 	}
+	chromedptest.MustDo(t, tab, swapSlide(canvas.Render(canvas.Config{
+		Width: 200, Height: 100, Label: "No points",
+		Draw: func(c *canvas.Context) {
+			c.Rect(0, 0, 200, 100)
+			c.FillCircles(nil, nil, 8)
+			c.Fill()
+			c.FillRect(0, 0, 10, 10)
+		},
+	})), poll(`pixel(5, 5).split(',')[3] === '255'`))
+	if got := ask(t, tab, `pixel(100, 50).split(',')[3]`); got != "0" {
+		t.Error("FillCircles with no points left the path before it, which Fill painted")
+	}
 }
 
 func TestTransitionJumps(t *testing.T) {

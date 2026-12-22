@@ -192,9 +192,11 @@ func main() {
 
 Escape takes the box away; press it again to close a popover or a modal around the drawing. When the server has the box, Escape also calls your handler, and `SelectedArea` returns the zero `Rect`. It returns an error for an area that is missing, empty or not made of finite numbers. The numbers come from the browser, so a reader can send an area outside the drawing.
 
+The drawing can sit in a form of yours. Your form does not send the box; only `Action` does.
+
 On a touch screen, dragging sideways marks an area and dragging up or down scrolls the page.
 
-A box the reader is dragging, or moving with the keys, stays while a poll replaces the drawing. After it is sent, the box stays only when the next drawing sets `Area`, so on a chart that moves on, send your values back in the poll's address and compute `Area` from them. The requests chart in the live examples does this.
+A box the reader is dragging, or moving with the keys, stays while a poll replaces the drawing. An update that takes the drawing out of the page drops an answer still on its way. After a box is sent, it stays only when the next drawing sets `Area`, so on a chart that moves on, send your values back in the poll's address and compute `Area` from them. The requests chart in the live examples does this.
 
 ## Change a drawing
 

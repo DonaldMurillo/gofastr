@@ -47,6 +47,7 @@
   const own = {
     resetTransform: (s) => s.base(),
     fillCircles({ ctx }, xs, ys, r) {
+      ctx.beginPath();
       for (let i = 0; i < xs.length; i++) {
         ctx.beginPath();
         ctx.arc(xs[i], ys[i], r, 0, 7);

@@ -103,7 +103,7 @@ func (a latencyArea) query() string {
 	}
 	return "?" + url.Values{
 		"from": {strconv.FormatInt(a.From.UnixMilli(), 10)}, "to": {strconv.FormatInt(a.To.UnixMilli(), 10)},
-		"fastest": {strconv.FormatFloat(a.Fastest, 'g', 6, 64)}, "slowest": {strconv.FormatFloat(a.Slowest, 'g', 6, 64)},
+		"fastest": {strconv.FormatFloat(a.Fastest, 'g', -1, 64)}, "slowest": {strconv.FormatFloat(a.Slowest, 'g', -1, 64)},
 	}.Encode()
 }
 
@@ -126,8 +126,8 @@ func (a latencyArea) onChart() bool {
 }
 
 func (a latencyArea) holds(r request) bool {
-	ms := charted(r)
-	return !r.At.Before(a.From) && !r.At.After(a.To) && ms >= a.Fastest && ms <= a.Slowest
+	ms, at := charted(r), r.At.UnixMilli()
+	return at >= a.From.UnixMilli() && at <= a.To.UnixMilli() && ms >= a.Fastest && ms <= a.Slowest
 }
 
 const latencyWidth, latencyHeight = 720, 300
