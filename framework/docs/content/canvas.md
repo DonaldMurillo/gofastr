@@ -196,7 +196,7 @@ The drawing can sit in a form of yours. Your form does not send the box; only `A
 
 On a touch screen, dragging sideways marks an area and dragging up or down scrolls the page.
 
-A box the reader is dragging, or moving with the keys, stays while a poll replaces the drawing. An update that takes the drawing out of the page drops an answer still on its way. After a box is sent, it stays only when the next drawing sets `Area`, so on a chart that moves on, send your values back in the poll's address and compute `Area` from them. The requests chart in the live examples does this.
+A box the reader is dragging, or moving with the keys, stays while a poll replaces the drawing. An answer that comes when the drawing is no longer in the page is dropped. After a box is sent, it stays only when the next drawing sets `Area`, so on a chart that moves on, send your values back in the poll's address and compute `Area` from them. The requests chart in the live examples does this.
 
 ## Change a drawing
 

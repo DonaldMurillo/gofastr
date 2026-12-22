@@ -49,6 +49,7 @@
     fillCircles({ ctx }, xs, ys, r) {
       ctx.beginPath();
       for (let i = 0; i < xs.length; i++) {
+        if (isNaN(xs[i] + ys[i])) continue;
         ctx.beginPath();
         ctx.arc(xs[i], ys[i], r, 0, 7);
         ctx.fill();
