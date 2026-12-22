@@ -721,6 +721,7 @@ func TestSeenBloomPromotesRegularsAcrossRestart(t *testing.T) {
 	vt1.persistedSeen.prev = vt1.persistedSeen.active
 	clear(vt1.persistedSeen.active[:])
 	vt1.persistedSeen.activeBits = 0
+	vt1.persistedDirty = true
 	vt1.mu.Unlock()
 	if vt1.Observe(VisitorEvent{At: t0.Add(time.Minute), Kind: VisitorAccount, Hash1: rh1, Hash2: rh2}) {
 		t.Fatal("regular-1 in prev was counted as new")
