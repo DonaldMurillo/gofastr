@@ -22,12 +22,12 @@ func newRolePolicy() (*access.RolePolicy, error) {
 		"customers:read", "customers:write", "sites:read", "sites:write",
 		"technicians:read", "technicians:write",
 		"jobs:read", "jobs:update", "jobs:write",
-		"team:manage", "emails:read",
+		"team:manage", "audit:read", "emails:read",
 		"job_files:read", "job_files:create", "job_files:delete",
 	)
 	office := []access.Permission{"customers:*", "sites:*", "technicians:*", "jobs:*", "emails:read", "job_files:*"}
 	for role, grants := range map[string][]access.Permission{
-		"admin":      append([]access.Permission{"team:manage"}, office...),
+		"admin":      append([]access.Permission{"team:manage", "audit:read"}, office...),
 		"dispatcher": office,
 		"technician": {"customers:read", "sites:read", "technicians:read", "jobs:read", "jobs:update", "job_files:read", "job_files:create"},
 	} {
@@ -44,7 +44,7 @@ func officeStaff(ctx context.Context) bool {
 	return slices.Contains(roles, "admin") || slices.Contains(roles, "dispatcher")
 }
 
-const ownJobs = `(SELECT id FROM jobs WHERE technician_id = ` + ownTechnician + `)`
+const ownJobs = `(SELECT id FROM jobs WHERE deleted_at IS NULL AND technician_id = ` + ownTechnician + `)`
 
 const ownTechnician = `(SELECT technician_id FROM memberships WHERE user_id = $1)`
 
@@ -53,8 +53,8 @@ var technicianRows = map[string]string{
 	"jobs":        `technician_id = ` + ownTechnician,
 	"job_files":   `job_id IN ` + ownJobs,
 	"technicians": `id = ` + ownTechnician,
-	"customers":   `id IN (SELECT customer_id FROM jobs WHERE technician_id = ` + ownTechnician + `)`,
-	"sites":       `id IN (SELECT site_id FROM jobs WHERE technician_id = ` + ownTechnician + `)`,
+	"customers":   `id IN (SELECT customer_id FROM jobs WHERE deleted_at IS NULL AND technician_id = ` + ownTechnician + `)`,
+	"sites":       `id IN (SELECT site_id FROM jobs WHERE deleted_at IS NULL AND technician_id = ` + ownTechnician + `)`,
 }
 
 // scopeTechnicians limits technicians to their own jobs, and to the customers and sites of those jobs.

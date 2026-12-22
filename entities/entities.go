@@ -6,6 +6,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
+// Audited names the entities whose changes go to the audit log.
+var Audited = []string{"jobs", "job_files", "customers", "sites", "technicians", "memberships", "emails"}
+
 // Roles a member can hold.
 var Roles = []string{"admin", "dispatcher", "technician"}
 
@@ -179,7 +182,7 @@ func jobs() framework.EntityConfig {
 		},
 		SearchFields: []string{"title", "description"},
 		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true, Access: jobAccess()},
-		Scope:        &framework.ScopeConfig{MultiTenant: true},
+		Scope:        &framework.ScopeConfig{MultiTenant: true, SoftDelete: true},
 		States: &framework.StatesConfig{
 			Field:       "status",
 			Initial:     []string{"scheduled"},
