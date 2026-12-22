@@ -85,7 +85,7 @@ func (a *App) toolDevUsers(ctx context.Context, params map[string]any) (any, err
 	if err := devstate.Arg(params, "limit", &limit); err != nil {
 		return nil, err
 	}
-	users, total, err := a.devInspect.people.DevUsers(ctx, int(limit))
+	users, total, err := a.devInspect.people.DevUsers(ctx, within(limit, 1, devUsersMax))
 	if err != nil {
 		return nil, err
 	}

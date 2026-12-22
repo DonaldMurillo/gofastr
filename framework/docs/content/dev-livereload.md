@@ -51,11 +51,11 @@ Press **Alt+Shift+L** on any dev page to toggle an overlay outlining `data-cui-l
 | --- | --- |
 | `dev_request` | Sends one request through the app and returns the response, the route, the SQL grouped with a count (a count of 50 is an N+1), the panic with its stack, and what the app printed. `as` sends it as a user. |
 | `dev_requests` | The newest 200 requests, the browser's and yours included, or one in full by `id`. |
-| `app_find_route` | The route or page that answers a URL, with its handler and source file. |
+| `app_find_route` | The route or page that answers a URL, with its handler and source file, or where a redirect leads. |
 | `app_pages` | Every page, with the Go type and file that render it. |
 | `app_entities` | Every entity, or one in full: fields, scope, access and relations. |
 | `dev_db_schema`, `dev_db_query` | The tables as they are, and the rows of one read-only statement. |
-| `dev_users`, `dev_user_create` | The accounts, and a new one with any roles. They need `battery/auth`. |
+| `dev_users`, `dev_user_create` | The accounts, and a new one with any roles. They need `battery/auth`, or accounts of your own passed to `app.SetDevPeople`. |
 | `dev_cron` | The cron jobs, or one run now. |
 
 New apps are set up for Claude Code. `gofastr init` writes this `.mcp.json` (every template except barebones):
@@ -79,7 +79,7 @@ The client runs `gofastr dev mcp`; you never type it. It stays connected while t
 
 **SQL in `dev_request`** needs a database opened with `tracing.OpenDB`, as new apps do. In an app you already have, change `sql.Open` to `tracing.OpenDB` (`core/tracing`), with the same arguments.
 
-**Who can call what.** `dev_output`, `dev_request`, `dev_requests`, the `dev_db_` and `dev_user` tools and `dev_cron` read data or act as a user. The app answers them only to `gofastr dev mcp`, which sends a key that each `gofastr dev` writes to `.gofastr/dev/key`. Another client of `/mcp` does not see them. The agent never receives a session cookie, but it can act as any user of the dev database, except one with a second factor.
+**Who can call what.** `dev_output`, `dev_request`, `dev_requests`, the `dev_db_` and `dev_user` tools and `dev_cron` read data or act as a user. The app answers them only to `gofastr dev mcp`, which proves that it can read the key each `gofastr dev` writes to `.gofastr/dev/key`. The key itself is never sent. Another client of `/mcp` does not see these tools. The agent never receives a session cookie, but it can act as any user of the dev database, except one with a second factor. `battery/auth` makes that exception; a `framework.DevPeople` of your own has to make it too.
 
 **What to know before you connect an agent:**
 
@@ -115,10 +115,11 @@ app.AddDevTool(framework.DevTool{
 })
 ```
 
-- **`Run`** has 25 seconds. It returns text, a value to send as JSON, or an `mcp.ToolResult`. The agent also gets its error, its panic with the stack, and what it printed.
+- **`Input`** is checked before `Run`: types, required fields, `Min`, `Max` and `Pattern`.
+- **`Run`** has 25 seconds, after which its `ctx` is done. Pass `ctx` on: a `Run` that ignores it keeps the agent waiting. It returns text, a value to send as JSON, or an `mcp.ToolResult`. The agent also gets its error, its panic with the stack, and what it printed.
 - **`ReadOnly: true`** says that the tool changes nothing. Without it, a client may ask you before each call.
 - **To replace a GoFastr tool,** use its name. A `dev_user_create` of yours can also create the user's workspace. The names `dev_status`, `dev_output`, `dev_restart`, `dev_call`, `dev_session` and those that start with `browser_` are taken.
-- **To change who `as` signs in and how,** pass your own `framework.DevPeople` to `app.SetDevPeople`. `battery/auth` then leaves it in place. To change only a part, wrap the one `app.DevPeople()` returns once auth is attached.
+- **To change who `as` signs in and how,** pass your own `framework.DevPeople` to `app.SetDevPeople`. `battery/auth` then leaves it in place. Your `DevSession` decides who can be signed in, so refuse the users an agent must not become. To change only a part, wrap the one `app.DevPeople()` returns once auth is attached.
 
 Only `gofastr dev mcp` can call these tools. Outside `gofastr dev` both calls do nothing, so a deployed app never has them. An agent can write one too: it is there after the rebuild. An MCP client that does not refresh its tool list can call it through `dev_call`.
 

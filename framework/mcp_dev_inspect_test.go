@@ -229,6 +229,14 @@ func explainedApp(t *testing.T) *App {
 			_ = r.ParseForm()
 			_, _ = w.Write([]byte(r.Header.Get("Content-Type") + " " + r.PostForm.Get("a")))
 		}))
+		a.Router().Get("/slow", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+		a.Router().Get("/long", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			for _, tail := range []string{"1", "2"} {
+				if _, err := a.DB.ExecContext(r.Context(), "SELECT 1 /* "+strings.Repeat("x", devStatementText)+" */ + "+tail); err != nil {
+					t.Error(err)
+				}
+			}
+		}))
 		a.Router().Get("/panic", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { explode() }))
 	})
 }
@@ -282,6 +290,56 @@ func TestDevRequestExplainsAFailure(t *testing.T) {
 		if out := callDev(t, a, "dev_request", args, nil); !out.IsError {
 			t.Errorf("%v was sent", args)
 		}
+	}
+}
+
+func TestDevRequestKeepsLongStatementsApart(t *testing.T) {
+	var got devRequestFacts
+	callDev(t, explainedApp(t), "dev_request", map[string]any{"path": "/long"}, &got)
+	if len(got.SQL) != 2 || got.SQL[0].Query != got.SQL[1].Query || len(got.SQL[0].Query) > devStatementText {
+		t.Errorf("two texts that differ past the cut = %+v", got.SQL)
+	}
+}
+
+func TestDevRequestLogHoldsWhatTheClientGot(t *testing.T) {
+	a := explainedApp(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	w := httptest.NewRecorder()
+	a.Router().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/slow", nil).WithContext(ctx))
+	seen, ok := a.devInspect.requests.byID(w.Header().Get("X-Request-ID"))
+	if !ok || w.Code < http.StatusInternalServerError || seen.Status != w.Code || seen.Route != "GET /slow" {
+		t.Errorf("the client got %d and the log holds %+v, %v", w.Code, seen, ok)
+	}
+}
+
+func TestDevToolsBoundWhatAClientAsksFor(t *testing.T) {
+	for _, tc := range []struct {
+		n    float64
+		want int
+	}{{-3, 1}, {0, 1}, {1, 1}, {7, 7}, {500, 500}, {501, 500}, {1e300, 500}} {
+		if got := within(tc.n, 1, 500); got != tc.want {
+			t.Errorf("within(%v) = %d, want %d", tc.n, got, tc.want)
+		}
+	}
+	a := explainedApp(t)
+	var got struct {
+		Rows     [][]any
+		More     bool
+		Requests []devRequest
+	}
+	callDev(t, a, "dev_db_query", map[string]any{"sql": "SELECT id FROM notes", "limit": -1}, &got)
+	if len(got.Rows) != 1 || !got.More {
+		t.Errorf("rows for limit -1 = %+v", got)
+	}
+	for _, most := range []int{-1, 0} {
+		if out := callDev(t, a, "dev_request", map[string]any{"path": "/n1?q=body", "max_body": most}, nil); strings.Contains(out.text(), "body:") {
+			t.Errorf("max_body %d = %q", most, out.text())
+		}
+	}
+	callDev(t, a, "dev_requests", map[string]any{"limit": -1}, &got)
+	if len(got.Requests) != 1 {
+		t.Errorf("requests for limit -1 = %+v", got.Requests)
 	}
 }
 
@@ -438,6 +496,18 @@ func TestOneReadStatement(t *testing.T) {
 	}
 }
 
+func TestDevSchemaListsNoTriggerAsAnIndex(t *testing.T) {
+	a := devApp(t, nil)
+	if _, err := a.DB.Exec(`CREATE INDEX notes_body ON notes (body); CREATE TRIGGER notes_watch AFTER INSERT ON notes BEGIN SELECT 1; END`); err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Tables []devTable }
+	callDev(t, a, "dev_db_schema", map[string]any{"table": "notes"}, &got)
+	if len(got.Tables) != 1 || len(got.Tables[0].Indexes) != 1 || !strings.HasPrefix(got.Tables[0].Indexes[0], "CREATE INDEX") {
+		t.Errorf("schema = %+v", got)
+	}
+}
+
 func TestShapeToolsDescribeTheApp(t *testing.T) {
 	a := devApp(t, func(a *App) {
 		a.Entity("posts", entity.EntityConfig{
@@ -558,6 +628,8 @@ func TestPageToolsNameTheScreen(t *testing.T) {
 		site.Register("/about", aboutScreen{}, nil)
 		site.Redirect("/old", "/about")
 		a.Mount(uihost.New(site))
+		a.Router().Post("/about", http.HandlerFunc(foundHandler))
+		a.Router().Get("/files/", http.HandlerFunc(foundHandler))
 	})
 	var list struct{ Pages []map[string]any }
 	callDev(t, a, "app_pages", nil, &list)
@@ -573,6 +645,21 @@ func TestPageToolsNameTheScreen(t *testing.T) {
 	callDev(t, a, "app_find_route", map[string]any{"path": "/about"}, &found)
 	if source, ok := found["source"].(string); !ok || found["matched"] != "page" || !strings.HasPrefix(source, "mcp_dev_inspect_test.go:") {
 		t.Errorf("found = %+v", found)
+	}
+	for _, tc := range []struct{ method, path, want string }{
+		{"HEAD", "/about", `"matched":"page"`},
+		{"POST", "/about", `"matched":"route"`},
+		{"PUT", "/about", `"allowed":["GET","HEAD","POST"]`},
+		{"GET", "/old", `"redirect_to":"/about"`},
+		{"GET", "/files", `"redirect_to":"/files/"`},
+		{"GET", "/nowhere", "no route or page"},
+	} {
+		if out := callDev(t, a, "app_find_route", map[string]any{"path": tc.path, "method": tc.method}, nil); !strings.Contains(out.Content[0].Text, tc.want) {
+			t.Errorf("%s %s = %s, want %s", tc.method, tc.path, out.Content[0].Text, tc.want)
+		}
+	}
+	if got := methodSource(&aboutScreen{}, "Render"); !strings.HasPrefix(got, "mcp_dev_inspect_test.go:") {
+		t.Errorf("a value's method behind a pointer is at %q", got)
 	}
 }
 

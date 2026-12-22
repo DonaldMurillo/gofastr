@@ -51,11 +51,11 @@ func TestRestartRequestReachesTheLoopOnce(t *testing.T) {
 	defer func(d time.Duration) { restartPoll = d }(restartPoll)
 	restartPoll = time.Millisecond
 	project := t.TempDir()
-	if err := RequestRestart(Dir(project)); err == nil {
+	if _, err := RequestRestart(Dir(project)); err == nil {
 		t.Error("a restart was asked of no loop")
 	}
 	r := newLoop(t, project)
-	if err := RequestRestart(r.Dir()); err != nil {
+	if _, err := RequestRestart(r.Dir()); err != nil {
 		t.Fatal(err)
 	}
 	r.Close()
@@ -69,11 +69,15 @@ func TestRestartRequestReachesTheLoopOnce(t *testing.T) {
 		t.Fatal("a request made to the loop before this one restarted it")
 	case <-time.After(30 * time.Millisecond):
 	}
-	if err := RequestRestart(r.Dir()); err != nil {
+	id, err := RequestRestart(r.Dir())
+	if err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case <-asked:
+	case got := <-asked:
+		if got != id || id == "" {
+			t.Errorf("the loop got request %q, want %q", got, id)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the request never arrived")
 	}
@@ -103,6 +107,32 @@ func TestSinceReturnsOnlyWhatCameAfterTheMark(t *testing.T) {
 	print("\x1b[31mafter\x1b[0m\n")
 	if got, err := Since(r.Dir(), mark); err != nil || strings.TrimSpace(got) != "after" {
 		t.Errorf("Since = %q, %v", got, err)
+	}
+}
+
+func TestOutputRotatedBetweenItsReadsIsReadOnce(t *testing.T) {
+	r := newLoop(t, t.TempDir())
+	reads := 0
+	older, newer, err := readBoth(func(name string) (printed, error) {
+		if reads++; reads == 2 {
+			r.size = maxOutputFile
+			r.appendLocked([]byte("second file"))
+		}
+		return readIdentified(r.Dir(), name)
+	})
+	if err != nil || !strings.Contains(string(older.text), "build 1") || string(newer.text) != "second file" {
+		t.Errorf("read %q then %q, %v", older.text, newer.text, err)
+	}
+}
+
+func TestProofIsGoodForOneProcess(t *testing.T) {
+	r := newLoop(t, t.TempDir())
+	one, two := Proof(r.Dir(), 1), Proof(r.Dir(), 2)
+	if one == "" || one == two || one != Proof(r.Dir(), 1) || strings.Contains(one, Key(r.Dir())) {
+		t.Errorf("SECURITY: [credential-reuse] proofs %q and %q", one, two)
+	}
+	if got := Proof(Dir(t.TempDir()), 1); got != "" {
+		t.Errorf("a proof without a key: %q", got)
 	}
 }
 

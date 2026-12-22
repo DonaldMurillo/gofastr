@@ -1,7 +1,9 @@
 package framework
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 
@@ -16,12 +18,12 @@ import (
 type DevTool struct {
 	Name        string
 	Description string
-	// Input are the arguments. Run gets them checked against it, under their wire names.
+	// Input are the arguments. Run gets them checked against it, its bounds and patterns too, under their wire names.
 	Input []schema.Field
 	// ReadOnly says that Run changes nothing, so a client need not ask before it calls.
 	ReadOnly bool
 	// Run answers with text, a value to encode as JSON, or an mcp.ToolResult. The agent sees its error, its panic and
-	// what it printed.
+	// what it printed. It has 25 seconds, after which ctx is done: a Run that does not watch ctx keeps the agent waiting.
 	Run func(ctx context.Context, args map[string]any) (any, error)
 }
 
@@ -96,6 +98,10 @@ func runDevTool(ctx context.Context, t DevTool, args map[string]any) (out mcp.To
 			out = devstate.Refused("panic: " + textsafe.Recovered(v) + "\n" + topFrames(panicstack.Origin(string(debug.Stack()))))
 		}
 	}()
+	err := checkDevToolInput(t.Input, args)
+	if err != nil {
+		return devstate.Refused(err.Error())
+	}
 	value, err := t.Run(ctx, args)
 	if err == nil {
 		out, err = devToolResult(value)
@@ -104,6 +110,19 @@ func runDevTool(ctx context.Context, t DevTool, args map[string]any) (out mcp.To
 		return devstate.Refused(err.Error())
 	}
 	return out
+}
+
+func checkDevToolInput(fields []schema.Field, args map[string]any) error {
+	var wrong []error
+	for _, f := range fields {
+		name := cmp.Or(f.WireName, f.Name)
+		if v, given := args[name]; given {
+			if err := schema.Validate(f, v); err != nil {
+				wrong = append(wrong, fmt.Errorf("%s: %w", name, err))
+			}
+		}
+	}
+	return errors.Join(wrong...)
 }
 
 func devToolResult(value any) (mcp.ToolResult, error) {

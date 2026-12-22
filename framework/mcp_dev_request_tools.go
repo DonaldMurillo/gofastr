@@ -84,7 +84,7 @@ func (a *App) toolDevRequests(_ context.Context, params map[string]any) (any, er
 		}
 		return r, nil
 	}
-	found := log.newest(int(limit), func(r devRequest) bool {
+	found := log.newest(within(limit, 1, devKeptRequests), func(r devRequest) bool {
 		return strings.Contains(r.Path, contains) && r.Status >= int(minStatus) && r.MS >= minMS
 	})
 	for i := range found {
@@ -205,7 +205,7 @@ func (a *App) toolDevRequest(ctx context.Context, params map[string]any) (any, e
 	if seen.Route == "" {
 		out["reached"] = a.findRoute(r)
 	}
-	body, size := shownBody(rec.Body.Bytes(), int(in.maxBody))
+	body, size := shownBody(rec.Body.Bytes(), within(in.maxBody, 0, devBodyMax))
 	out["body_bytes"] = size
 	printed := printedSince(ctx, d.dir, mark, rec.Code >= http.StatusInternalServerError)
 	if seen.Panic != "" {

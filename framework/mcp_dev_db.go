@@ -65,7 +65,7 @@ func (a *App) toolDevDBQuery(ctx context.Context, params map[string]any) (any, e
 	if err := oneReadStatement(text, dialect == migrate.DialectPostgres); err != nil {
 		return nil, err
 	}
-	return a.devQuery(ctx, text, args, int(limit))
+	return a.devQuery(ctx, text, args, within(limit, 1, devRowsMax))
 }
 
 func (a *App) devQuery(ctx context.Context, text string, args []any, limit int) (out map[string]any, err error) {
@@ -312,7 +312,7 @@ func (a *App) sqliteTables(ctx context.Context) ([]devTable, error) {
 		switch name, kind, table, def := v[0], v[1], v[2], v[3]; kind {
 		case "table", "view":
 			out = append(out, devTable{Name: name, Kind: kind, Definition: def})
-		default:
+		case "index":
 			indexes[table] = append(indexes[table], def)
 		}
 	})

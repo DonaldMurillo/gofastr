@@ -57,8 +57,9 @@ invariants:
     enforced_by:
       - test: core/router.TestRouteRetriesAfterMiddlewareConstructionPanic
   - id: match-serves-nothing
-    rule: Match returns the route a request reaches without running its chain or handler, no route when the gate refuses it, and the methods the path takes when only the method is wrong.
+    rule: Match runs the PreRoute hook as ServeHTTP does and returns the route the request then reaches, the redirect the router answers, or the methods the path takes when only the method is wrong, without running a chain or handler; of a route the gate refuses it shows nothing.
     enforced_by:
+      - test: core/router.TestMatchFollowsThePreRouteHookAndRedirects
       - test: core/router.TestMatchNamesTheRouteWithoutServingIt
 decisions:
   - id: compose-chain-per-route-at-request-time

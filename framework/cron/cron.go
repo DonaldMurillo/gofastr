@@ -387,8 +387,8 @@ func (s *Scheduler) Jobs() []JobInfo {
 	return out
 }
 
-// RunJob runs the named job once, now, whatever its schedule, gate and leader election say, and returns its error.
-// A panic goes to OnError, and the returned error names only the type of its value.
+// RunJob runs the named job once, now, whatever its schedule, gate and leader election say. Its error goes to OnError, as
+// on a scheduled run, and is returned. For a panic the returned error names only the type of its value.
 func (s *Scheduler) RunJob(ctx context.Context, name string) error {
 	s.mu.RLock()
 	i := slices.IndexFunc(s.jobs, func(sj scheduledJob) bool { return sj.job.Name == name })
@@ -401,8 +401,10 @@ func (s *Scheduler) RunJob(ctx context.Context, name string) error {
 	s.inflight.Add(1)
 	defer s.inflight.Done()
 	err := runJob(ctx, job)
-	if p, ok := err.(*jobPanic); ok {
+	if err != nil {
 		s.reportError(name, err)
+	}
+	if p, ok := err.(*jobPanic); ok {
 		return fmt.Errorf("cron: job %q panicked with a %s; its report went to OnError, or to the log without one", name, p.value)
 	}
 	return err

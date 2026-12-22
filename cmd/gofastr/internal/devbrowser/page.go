@@ -48,9 +48,14 @@ func (b *Browser) settle(tab context.Context) (note string) {
 	ctx, cancel := context.WithTimeout(tab, settleBudget)
 	defer cancel()
 	err := chromedp.Do(ctx, axetest.WaitReady())
-	b.log.waitQuiet(ctx)
-	if err != nil && tab.Err() == nil {
+	quiet := b.log.waitQuiet(ctx)
+	switch {
+	case tab.Err() != nil:
+		return ""
+	case err != nil:
 		return "the page did not settle: " + err.Error()
+	case !quiet:
+		return "the page did not settle: it still waits for requests or keeps making them"
 	}
 	return ""
 }
@@ -110,7 +115,7 @@ func (s Step) run(tab context.Context) error {
 	case "reload":
 		return chromedp.Do(ctx, chromedp.Reload())
 	case "wait_text":
-		return waitTrue(ctx, fmt.Sprintf("document.body.innerText.includes(%s)", quoteJS(s.Value)), "the page never showed that text")
+		return waitTrue(ctx, fmt.Sprintf("document.body?.innerText.includes(%s)", quoteJS(s.Value)), "the page never showed that text")
 	}
 	el, err := find(ctx, s.Target)
 	if err != nil {
@@ -207,6 +212,11 @@ func callOn[T any](ctx context.Context, el chromedp.NodeIDs, fn string, args ...
 	if err != nil {
 		return zero, err
 	}
+	defer func() {
+		done, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepBudget)
+		defer cancel()
+		_, _ = chromedp.Call(done, runtime.ReleaseObject, runtime.ReleaseObjectParams{ObjectID: obj.Object.ObjectID})
+	}()
 	return chromedp.Run(ctx, chromedp.CallFunctionOn[T](fn, func(p *runtime.CallFunctionOnParams) { p.ObjectID = obj.Object.ObjectID }, args...))
 }
 
@@ -378,7 +388,9 @@ func (b *Browser) Audit(ctx context.Context) (found []axetest.Violation, err err
 			return err
 		}
 		found, err = axetest.ScanSchemes(tab, axetest.Schemes, nil)
-		return errors.Join(err, chromedp.Do(tab, setScheme(chosen), chromedp.Reload()))
+		undo, cancel := context.WithTimeout(b.tab, stepBudget)
+		defer cancel()
+		return errors.Join(err, chromedp.Do(undo, setScheme(chosen), chromedp.Reload()))
 	})
 	return found, err
 }

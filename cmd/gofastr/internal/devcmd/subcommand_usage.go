@@ -22,8 +22,8 @@ GOFASTR_DEV=1 is injected so the app wires livereload.
 --share-qr          render the first ready URL using qrencode on PATH
 --json              emit one preview readiness (or startup error) document on stdout
 
-gofastr dev mcp is the command an MCP client runs (new apps ship it in
-.mcp.json). It connects the client to the gofastr dev of the same project and
+gofastr dev mcp is the command an MCP client runs (new apps, except barebones,
+ship it in .mcp.json). It connects the client to the gofastr dev of the same project and
 stays connected while the app builds, fails or restarts. It gives an agent the
 build state, a browser, requests with their SQL, the database and the app's
 users. See gofastr docs dev-livereload.

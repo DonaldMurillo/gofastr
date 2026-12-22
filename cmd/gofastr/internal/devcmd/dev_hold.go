@@ -35,6 +35,7 @@ type devHold struct {
 	liveReload bool
 	hosts      []string
 	record     *devstate.Recorder
+	drained    chan struct{}
 
 	mu      sync.Mutex
 	ln      net.Listener

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
+	"github.com/DonaldMurillo/gofastr/internal/filelock"
 	"github.com/DonaldMurillo/gofastr/internal/procalive"
 )
 
@@ -33,6 +34,7 @@ const (
 	stateFile  = "state.json"
 	outputFile = "output.log"
 	olderFile  = "output.old.log"
+	lockFile   = "lock"
 
 	buildMarker = "=== gofastr dev: build "
 )
@@ -42,7 +44,9 @@ var maxOutputFile = 1 << 20
 
 // State is one snapshot of the loop.
 type State struct {
-	PID       int       `json:"pid"`
+	PID int `json:"pid"`
+	// Start tells the loop's process from a later one that was given its PID.
+	Start     uint64    `json:"start,omitempty"`
 	Addr      string    `json:"addr"`
 	Phase     string    `json:"phase"`
 	Build     int       `json:"build"`
@@ -51,6 +55,8 @@ type State struct {
 	Detail    string    `json:"detail,omitempty"`
 	// OutputError says why the recorded output has a gap.
 	OutputError string `json:"output_error,omitempty"`
+	// Restart is the id of the last restart request a build was started for.
+	Restart string `json:"restart,omitempty"`
 }
 
 // Dir is where the loop for projectDir keeps its record.
@@ -60,12 +66,14 @@ func Dir(projectDir string) string { return filepath.Join(projectDir, ".gofastr"
 type Recorder struct {
 	dir  string
 	root *os.Root
+	lock *os.File
 
-	mu     sync.Mutex
-	state  State
-	out    *os.File
-	size   int
-	closed bool
+	mu      sync.Mutex
+	state   State
+	out     *os.File
+	size    int
+	unsaved bool
+	closed  bool
 }
 
 // OwnedError refuses a second recorder for a project whose loop is still running.
@@ -80,10 +88,6 @@ func NewRecorder(projectDir, addr string) (*Recorder, error) {
 	abs, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, err
-	}
-	dir := Dir(abs)
-	if prev, err := Read(dir); err == nil && prev.Phase != Stopped && prev.PID != os.Getpid() {
-		return nil, &OwnedError{prev}
 	}
 	project, err := os.OpenRoot(abs)
 	if err != nil {
@@ -101,12 +105,41 @@ func NewRecorder(projectDir, addr string) (*Recorder, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Recorder{dir: dir, root: root, state: State{PID: os.Getpid(), Addr: addr}}
+	dir := Dir(abs)
+	lock, err := own(root, dir)
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	self := procalive.Identify(os.Getpid())
+	r := &Recorder{dir: dir, root: root, lock: lock, state: State{PID: self.PID, Start: self.Start, Addr: addr}}
 	if err := r.start(); err != nil {
 		r.Close()
 		return nil, err
 	}
 	return r, nil
+}
+
+// own takes the lock that a recorder holds until it closes or its process ends. Where the system has no file locks, a
+// live process in the record is what refuses a second one.
+func own(root *os.Root, dir string) (*os.File, error) {
+	f, err := root.OpenFile(lockFile, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	free, err := filelock.TryLock(f)
+	prev, unread := Read(dir)
+	if errors.Is(err, errors.ErrUnsupported) {
+		free, err = unread != nil || prev.Phase == Stopped, nil
+	}
+	if err == nil && !free {
+		err = &OwnedError{prev}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 func (r *Recorder) start() error {
@@ -185,11 +218,26 @@ func (r *Recorder) phaseLocked(phase, detail string) error {
 		r.state.AppPID = 0
 	}
 	r.state.Phase, r.state.Detail, r.state.ChangedAt = phase, detail, time.Now().UTC()
+	return r.saveLocked()
+}
+
+func (r *Recorder) saveLocked() error {
 	data, err := json.Marshal(r.state)
-	if err != nil {
-		return err
+	if err == nil {
+		err = r.write(stateFile, data)
 	}
-	return r.write(stateFile, data)
+	r.unsaved = err != nil
+	return err
+}
+
+// Restarting records that the next build answers the restart request id.
+func (r *Recorder) Restarting(id string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.state.Restart = id
 }
 
 // Tee returns a writer that passes everything to w and keeps a copy in the record. A failed copy never fails the write.
@@ -212,25 +260,35 @@ func (t tee) Write(p []byte) (int, error) {
 	return t.w.Write(p)
 }
 
+// appendLocked copies p, and saves why a copy failed at once: an app that keeps running has no next phase to carry it.
 func (r *Recorder) appendLocked(p []byte) {
-	if r.out == nil {
+	if r.closed {
 		return
 	}
-	if r.size > 0 && r.size+len(p) > maxOutputFile {
+	if err := r.copyLocked(p); err != nil && err.Error() != r.state.OutputError {
+		r.state.OutputError, r.unsaved = err.Error(), true
+	}
+	if r.unsaved {
+		_ = r.saveLocked()
+	}
+}
+
+func (r *Recorder) copyLocked(p []byte) error {
+	p = p[max(0, len(p)-maxOutputFile):]
+	if r.out != nil && r.size > 0 && r.size+len(p) > maxOutputFile {
 		_ = r.out.Close()
 		r.out = nil
 		_ = r.root.Remove(olderFile)
 		_ = r.root.Rename(outputFile, olderFile)
+	}
+	if r.out == nil {
 		if err := r.openOutput(); err != nil {
-			r.state.OutputError = err.Error()
-			return
+			return err
 		}
 	}
 	n, err := r.out.Write(p)
 	r.size += n
-	if err != nil {
-		r.state.OutputError = err.Error()
-	}
+	return err
 }
 
 // Close marks the loop stopped and keeps the output for whoever asks why.
@@ -249,12 +307,23 @@ func (r *Recorder) Close() {
 		_ = r.out.Close()
 		r.out = nil
 	}
+	_ = r.lock.Close()
 	_ = r.root.Close()
 }
 
-// readRecord reads through a root on dir, so a link a checkout ships in place of the record leads nowhere.
+// openRecord opens dir from the root of its project, so a link that a checkout ships in place of the record, or of a
+// directory above it, never leads into another project.
+func openRecord(dir string) (*os.Root, error) {
+	project, err := os.OpenRoot(filepath.Dir(filepath.Dir(dir)))
+	if err != nil {
+		return nil, err
+	}
+	defer project.Close()
+	return project.OpenRoot(filepath.Join(".gofastr", "dev"))
+}
+
 func readRecord(dir, name string) ([]byte, error) {
-	root, err := os.OpenRoot(dir)
+	root, err := openRecord(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +341,7 @@ func Read(dir string) (State, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return s, err
 	}
-	if s.PID != os.Getpid() && !procalive.Alive(s.PID) {
+	if !(procalive.Identity{PID: s.PID, Start: s.Start}).Alive() {
 		s.Phase, s.AppPID = Stopped, 0
 	}
 	return s, nil

@@ -21,3 +21,15 @@ invariants:
     rule: Signing in replaces every cookie of the tab, signing out drops them, and otherwise the session stays.
     enforced_by:
       - test: cmd/gofastr/internal/devbrowser.TestBrowserSessionIsReplacedAndDropped
+  - id: audit-restores-the-scheme
+    rule: An audit puts the visitor's color scheme back and reloads the page also when its scan failed or ran out of time.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestAuditPutsTheSchemeBackAfterAFailedScan
+  - id: an-unsettled-page-says-so
+    rule: A page that is still waiting for requests when settleBudget or quietBudget ends is reported with a note that it did not settle.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestAPageThatNeverRestsIsReportedAsSuch
+  - id: a-cancelled-start-leaves-no-browser
+    rule: A caller that gives up while the browser starts ends it, and one that ends after the start leaves the tab open.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestACallerThatGaveUpLeavesNoBrowser

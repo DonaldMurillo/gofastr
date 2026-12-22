@@ -29,7 +29,51 @@ func TestMatchNamesTheRouteWithoutServingIt(t *testing.T) {
 		t.Errorf("no route = %+v, %v", m, ok)
 	}
 	r.SetRouteGate(func(string) bool { return false })
-	if m, ok = r.Match(httptest.NewRequest(http.MethodGet, "/api/posts/4", nil)); ok {
-		t.Errorf("a gated route matched: %+v", m)
+	if m, ok = r.Match(httptest.NewRequest(http.MethodGet, "/api/posts/4", nil)); ok || len(m.Allowed) != 0 {
+		t.Errorf("SECURITY: [route-disclosure] a gated route: %+v, %v", m, ok)
+	}
+}
+
+// Match has to say what ServeHTTP does with the same request.
+func TestMatchFollowsThePreRouteHookAndRedirects(t *testing.T) {
+	r := router.New()
+	answer := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	r.Get("/posts", answer)
+	r.Get("/docs/", answer)
+	r.PreRoute(func(req *http.Request) (*http.Request, string) {
+		switch req.URL.Path {
+		case "/es/posts":
+			next := req.Clone(req.Context())
+			next.URL.Path = "/posts"
+			return next, ""
+		case "/old":
+			return nil, "/posts"
+		case "/broken":
+			panic("hook")
+		}
+		return nil, ""
+	})
+	for path, want := range map[string]struct {
+		pattern, redirect string
+		status            int
+	}{
+		"/posts":    {"/posts", "", http.StatusTeapot},
+		"/es/posts": {"/posts", "", http.StatusTeapot},
+		"/old":      {"", "/posts", http.StatusPermanentRedirect},
+		"/docs?q=1": {"", "/docs/?q=1", http.StatusTemporaryRedirect},
+		"/broken":   {"", "", http.StatusInternalServerError},
+		"/nope":     {"", "", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		m, ok := r.Match(req)
+		if ok != (want.pattern != "") || m.Pattern != want.pattern || m.Redirect != want.redirect || w.Code != want.status || w.Header().Get("Location") != want.redirect {
+			t.Errorf("%s: match %+v, %v; served %d to %q", path, m, ok, w.Code, w.Header().Get("Location"))
+		}
+	}
+	r.SetRouteGate(func(string) bool { return false })
+	if m, _ := r.Match(httptest.NewRequest(http.MethodGet, "/docs", nil)); m.Redirect != "" {
+		t.Errorf("SECURITY: [route-disclosure] a gated route's redirect shows: %+v", m)
 	}
 }

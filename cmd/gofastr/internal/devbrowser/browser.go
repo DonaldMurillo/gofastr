@@ -2,6 +2,7 @@
 package devbrowser
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -71,7 +72,8 @@ func (b *Browser) use(ctx context.Context, budget time.Duration, fn func(tab con
 	return fn(tab)
 }
 
-// start opens the browser, or opens it again after it died.
+// start opens the browser, or opens it again after it died. A caller that gives up ends a browser that is still starting,
+// not one that has started.
 func (b *Browser) start(ctx context.Context) error {
 	select {
 	case b.turn <- struct{}{}:
@@ -86,16 +88,22 @@ func (b *Browser) start(ctx context.Context) error {
 	if _, ok := browserpath.Find(); !ok {
 		return errors.New("no Chrome, Chromium or Edge was found: install one, or set GOFASTR_BROWSER_PATH to its executable")
 	}
-	browser, cancel, err := axetest.NewBrowserContext(context.WithoutCancel(ctx))
+	life, end := context.WithCancel(context.WithoutCancel(ctx))
+	stillWanted := context.AfterFunc(ctx, end)
+	browser, cancel, err := axetest.NewBrowserContext(life)
 	if err != nil {
-		return err
+		end()
+		return cmp.Or(ctx.Err(), err)
 	}
-	b.tab, b.close, b.log = browser, cancel, &pageLog{}
-	if err := errors.Join(b.log.follow(browser), b.log.stayHome(browser)); err != nil {
+	b.tab, b.close, b.log = browser, func() { cancel(); end() }, &pageLog{}
+	err = errors.Join(b.log.follow(browser), b.log.stayHome(browser))
+	if !stillWanted() {
+		err = ctx.Err()
+	}
+	if err != nil {
 		b.stop()
-		return err
 	}
-	return nil
+	return err
 }
 
 // View is a page to open and how to look at it.

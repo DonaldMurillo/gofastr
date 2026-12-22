@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func testBridge(t *testing.T) *devBridge {
 }
 
 // sessionApp serves an app whose dev_session answers each user as answers says.
-func sessionApp(t *testing.T, answers map[string]any) string {
+func sessionApp(t *testing.T, answers map[string]any) devstate.State {
 	t.Helper()
 	srv := mcp.NewServer()
 	answer := func(_ context.Context, p map[string]any) (any, error) {
@@ -37,23 +38,23 @@ func sessionApp(t *testing.T, answers map[string]any) string {
 	mux.Handle("/mcp", srv)
 	app := httptest.NewServer(mux)
 	t.Cleanup(app.Close)
-	return appAddr(app)
+	return devstate.State{Addr: appAddr(app)}
 }
 
 func TestBrowserSignsInWithTheAppsSession(t *testing.T) {
-	addr := sessionApp(t, map[string]any{
+	app := sessionApp(t, map[string]any{
 		"ada":  devstate.Session{Name: "sid", Value: "v", Secure: true},
 		"eve":  devstate.Refused("no user has the email eve"),
 		"odd":  map[string]any{"value": "v"},
 		"none": mcp.ToolResult{Content: []mcp.Content{}},
 	})
 	b := testBridge(t)
-	cookie, err := b.signIn(t.Context(), addr, "ada")
+	cookie, err := b.signIn(t.Context(), app, "ada")
 	if err != nil || cookie.Name != "sid" || cookie.Value != "v" || !cookie.Secure {
 		t.Errorf("ada: %+v, %v", cookie, err)
 	}
 	for who, want := range map[string]string{"eve": "no user has the email eve", "odd": "answered no session", "none": "answered no session"} {
-		if cookie, err := b.signIn(t.Context(), addr, who); err == nil || err.Error() != want && !strings.HasSuffix(err.Error(), want) {
+		if cookie, err := b.signIn(t.Context(), app, who); err == nil || err.Error() != want && !strings.HasSuffix(err.Error(), want) {
 			t.Errorf("%s: %+v, %v", who, cookie, err)
 		}
 	}
@@ -76,6 +77,24 @@ func TestBrowserRefusesWhatItCannotDo(t *testing.T) {
 	}
 	if _, err := b.browserOpen(t.Context(), map[string]any{"path": "/", "as": "ada", "signed_out": true}); err == nil || !strings.Contains(err.Error(), "either as or signed_out") {
 		t.Errorf("as and signed_out: %v", err)
+	}
+}
+
+func TestBrowserHoldsItsBounds(t *testing.T) {
+	b := testBridge(t)
+	step := map[string]any{"do": "click", "target": "h1"}
+	for n, want := range map[int]string{0: "give 1 to 30 steps", 30: "browser_open first", 31: "give 1 to 30 steps"} {
+		if _, err := b.browserAct(t.Context(), map[string]any{"steps": slices.Repeat([]any{step}, n)}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%d steps: %v, want %q", n, err, want)
+		}
+	}
+	for size, refused := range map[float64]bool{0: true, 199: true, 200: false, 4000: false, 4001: true} {
+		for _, name := range []string{"width", "height"} {
+			_, err := b.browserOpen(t.Context(), map[string]any{"path": "/", name: size})
+			if got := err != nil && strings.Contains(err.Error(), name+" must be"); got != refused {
+				t.Errorf("%s %v: %v, want refused %v", name, size, err, refused)
+			}
+		}
 	}
 }
 

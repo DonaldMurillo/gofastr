@@ -13,7 +13,8 @@ import (
 
 // devInspector holds what the keyed dev tools read. It exists only under gofastr dev with MCP on.
 type devInspector struct {
-	dir      string
+	dir string
+	// key is the proof that a caller holds the loop's key, made for this process.
 	key      string
 	requests devRequestLog
 	people   DevPeople
@@ -26,7 +27,7 @@ func newDevInspector() *devInspector {
 	if dir == "" || !dev.DevMCPEnabled() {
 		return nil
 	}
-	key := devstate.Key(dir)
+	key := devstate.Proof(dir, os.Getpid())
 	if key == "" {
 		return nil
 	}
@@ -71,6 +72,9 @@ func actingToolHints(destructive bool) mcp.ToolOption {
 		ReadOnlyHint: mcp.Bool(false), DestructiveHint: mcp.Bool(destructive), IdempotentHint: mcp.Bool(false), OpenWorldHint: mcp.Bool(false),
 	})
 }
+
+// within reads a count a client sent for a tool, which may ignore the bounds in the tool's schema.
+func within(n float64, low, high int) int { return int(min(max(n, float64(low)), float64(high))) }
 
 func toolSchema(required []string, props map[string]any) map[string]any {
 	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}

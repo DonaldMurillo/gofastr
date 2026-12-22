@@ -2,7 +2,6 @@ package devstate
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -12,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/procalive"
 )
 
 func newRecorder(t *testing.T, addr string) (*Recorder, string) {
@@ -97,30 +98,57 @@ func TestDeadLoopReadsAsStopped(t *testing.T) {
 
 func TestSecondLoopIsRefusedWhileTheFirstLives(t *testing.T) {
 	project := t.TempDir()
-	r, err := NewRecorder(project, "127.0.0.1:1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	other := State{PID: os.Getppid(), Addr: "localhost:8080", Phase: Running}
-	write := func() {
-		data, _ := json.Marshal(other)
-		if err := r.write(stateFile, data); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write()
+	first := newLoop(t, project)
+	key := Key(first.Dir())
 	var owned *OwnedError
-	if _, err := NewRecorder(project, "127.0.0.1:2"); !errors.As(err, &owned) || owned.State.PID != other.PID {
+	if _, err := NewRecorder(project, "127.0.0.1:2"); !errors.As(err, &owned) || owned.State.PID != os.Getpid() || owned.State.Addr != "127.0.0.1:1" {
 		t.Fatalf("a second recorder over a live loop: %v", err)
 	}
-	other.PID = deadPID(t)
-	write()
-	next, err := NewRecorder(project, "127.0.0.1:2")
-	if err != nil {
-		t.Fatalf("a dead loop's record must not block the next: %v", err)
+	if s, err := Read(first.Dir()); err != nil || s.Phase != Building || Key(first.Dir()) != key {
+		t.Errorf("the refused loop changed the first's record: %+v, %v", s, err)
 	}
-	next.Close()
+	first.Close()
+	newLoop(t, project)
+}
+
+func TestALoopThatDiedBlocksNoLaterOne(t *testing.T) {
+	project := t.TempDir()
+	r := newLoop(t, project)
+	r.state.PID = os.Getppid()
+	r.state.Start = procalive.Identify(os.Getppid()).Start + 1
+	r.Started(99)
+	if s, err := Read(r.Dir()); err != nil || r.state.Start > 1 && s.Phase != Stopped {
+		t.Errorf("a later process with the loop's PID passes for it: %+v, %v", s, err)
+	}
+	r.lock.Close()
+	newLoop(t, project)
+}
+
+func TestRecordBelongsToItsOwnProject(t *testing.T) {
+	victim := newLoop(t, t.TempDir())
+	for _, link := range []string{".gofastr", filepath.Join(".gofastr", "dev")} {
+		project := t.TempDir()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(project, link)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		target := victim.Dir()
+		if link == ".gofastr" {
+			target = filepath.Dir(target)
+		}
+		if err := os.Symlink(target, filepath.Join(project, link)); err != nil {
+			t.Skip(err)
+		}
+		dir := Dir(project)
+		if s, err := Read(dir); err == nil || Key(dir) != "" || MarkOutput(dir).file != nil {
+			t.Errorf("SECURITY: [traversal] through a linked %s: %+v", link, s)
+		}
+		if _, err := RequestRestart(dir); err == nil {
+			t.Errorf("SECURITY: [traversal] a restart was asked through a linked %s", link)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(victim.Dir(), restartFile)); err == nil {
+		t.Error("SECURITY: [traversal] the other project's loop was asked to restart")
+	}
 }
 
 func TestOutputCoversTheCurrentBuild(t *testing.T) {
@@ -162,6 +190,11 @@ func TestOutputIsBounded(t *testing.T) {
 		if err != nil || fi.Size() > int64(maxOutputFile) {
 			t.Errorf("%s: %v, %v; want at most %d bytes", name, fi, err, maxOutputFile)
 		}
+	}
+	var terminal bytes.Buffer
+	fmt.Fprint(r.Tee(&terminal), strings.Repeat(line, 500)+"999 x\n")
+	if fi, err := os.Stat(filepath.Join(dir, outputFile)); err != nil || fi.Size() > int64(maxOutputFile) || terminal.Len() < 500*len(line) {
+		t.Errorf("one long write left %v, %v, and the terminal got %d bytes", fi, err, terminal.Len())
 	}
 	got, cut := output(t, dir, Query{Lines: maxOutputLines})
 	if len(got) > maxOutputBytes || !cut || !strings.Contains(got, "\n999 x") {
@@ -270,9 +303,8 @@ func TestLostOutputIsReported(t *testing.T) {
 	if _, err := fmt.Fprint(r.Tee(&terminal), "x"); err != nil || terminal.String() != "x" {
 		t.Errorf("a failed copy reached the app: %v, %q", err, terminal.String())
 	}
-	r.Phase(Exited, "exit status 1")
 	if got := Status(dir); got["output_error"] == nil {
-		t.Errorf("status hides the gap in the output: %v", got)
+		t.Errorf("status hides the gap in the output of an app that runs on: %v", got)
 	}
 }
 

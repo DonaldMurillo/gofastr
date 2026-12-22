@@ -41,7 +41,7 @@ var (
 const bridgeInstructions = "The running GoFastr app of this project, through its gofastr dev loop. " +
 	"This connection outlives the app: it works while the app builds, fails to build, crashes or restarts, and before gofastr dev starts. " +
 	"After you save an edit, call dev_status with after_build set to the last build number you saw: it waits for the rebuild and returns the compiler error if it failed. " +
-	"To see a page, call browser_open and browser_screenshot; to use it, browser_act. `as` signs in as any user without a password. " +
+	"To see a page, call browser_open and browser_screenshot; to use it, browser_act. `as` signs in as a user without a password. " +
 	"To test an endpoint, call dev_request: it returns the response with the SQL it ran, the panic and what the app printed. " +
 	"dev_requests lists what the browser and the user just did. app_find_route names the code behind a URL, app_pages and app_entities the pages and data. " +
 	"dev_db_query reads the database. dev_output has the full log. " +
@@ -130,7 +130,10 @@ func newDevBridge(dir string, out io.Writer) (*devBridge, error) {
 		dir: dir, srv: mcp.NewServer(), out: &lockedWriter{w: out}, ready: make(chan struct{}), tools: map[string]appTool{},
 		browser: devbrowser.New(), own: map[string]bool{devstate.SessionTool: true},
 		// The app is on this machine; a proxy from the environment must not see its traffic.
-		client: &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}},
+		client: &http.Client{
+			Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 	b.srv.SetServerName("gofastr dev")
 	b.srv.SetInstructions(bridgeInstructions)
@@ -197,10 +200,17 @@ func (b *devBridge) restart(ctx context.Context, _ map[string]any) (any, error) 
 	if err != nil || s.Phase == devstate.Stopped {
 		return devstate.Status(b.dir), nil
 	}
-	if err := devstate.RequestRestart(b.dir); err != nil {
+	id, err := devstate.RequestRestart(b.dir)
+	if err != nil {
 		return nil, err
 	}
-	return b.status(ctx, map[string]any{"after_build": float64(s.Build)})
+	// A save can start a build of its own first, so a newer build alone does not answer the request.
+	s, _, _ = b.settledWhen(ctx, func(s devstate.State) bool { return s.Restart == id })
+	out := devstate.Status(b.dir)
+	if s.Restart != id && s.Phase != devstate.Stopped {
+		out["note"] = "The restart was asked for and has not begun yet: call dev_status to see it."
+	}
+	return out, nil
 }
 
 // callAny reaches an app tool that the client's own list lacks: some clients read the list only once.
@@ -220,7 +230,7 @@ func (b *devBridge) callAny(ctx context.Context, params map[string]any) (any, er
 	if !ok {
 		return b.appDown(devstate.CallTool)
 	}
-	tools, err := b.listAppTools(ctx, s.Addr)
+	tools, err := b.listAppTools(ctx, s)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +257,7 @@ func (b *devBridge) serve(ctx context.Context, in io.Reader) error {
 // handshakeReader closes ready once the client has said it is initialized, before which a server may not notify it.
 type handshakeReader struct {
 	r     io.Reader
-	tail  []byte
+	line  []byte
 	ready chan struct{}
 	done  bool
 }
@@ -257,13 +267,20 @@ func (h *handshakeReader) Read(p []byte) (int, error) {
 	if h.done {
 		return n, err
 	}
-	const want = "notifications/initialized"
-	h.tail = append(h.tail, p[:n]...)
-	if bytes.Contains(h.tail, []byte(want)) {
-		h.done, h.tail = true, nil
-		close(h.ready)
-	} else if keep := len(want); len(h.tail) > keep {
-		h.tail = append([]byte(nil), h.tail[len(h.tail)-keep:]...)
+	h.line = append(h.line, p[:n]...)
+	for !h.done {
+		line, rest, whole := bytes.Cut(h.line, []byte("\n"))
+		if !whole {
+			return n, err
+		}
+		h.line = rest
+		var msg struct {
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(line, &msg) == nil && msg.Method == "notifications/initialized" {
+			h.done, h.line = true, nil
+			close(h.ready)
+		}
 	}
 	return n, err
 }
@@ -301,7 +318,7 @@ func (b *devBridge) refresh(ctx context.Context) bool {
 	if b.seen == key || !devstate.Listening(s.Addr) {
 		return false
 	}
-	tools, err := b.listAppTools(ctx, s.Addr)
+	tools, err := b.listAppTools(ctx, s)
 	if err != nil {
 		// An app with its own /mcp off never answers; stop asking until the next process.
 		if b.tries++; b.tries < bridgeListTries || ctx.Err() != nil {
@@ -355,6 +372,10 @@ func (b *devBridge) register(t appTool) error {
 
 // settled waits while a build or a boot is in progress, for a build newer than after, and returns the state it ended on.
 func (b *devBridge) settled(ctx context.Context, after int) (s devstate.State, known, ok bool) {
+	return b.settledWhen(ctx, func(s devstate.State) bool { return s.Build > after })
+}
+
+func (b *devBridge) settledWhen(ctx context.Context, wanted func(devstate.State) bool) (s devstate.State, known, ok bool) {
 	deadline := time.Now().Add(bridgeWait)
 	for {
 		s, err := devstate.Read(b.dir)
@@ -362,7 +383,7 @@ func (b *devBridge) settled(ctx context.Context, after int) (s devstate.State, k
 			return s, err == nil, false
 		}
 		moving := s.Phase == devstate.Building || (s.Phase == devstate.Running && !devstate.Listening(s.Addr))
-		if s.Build > after && !moving {
+		if wanted(s) && !moving {
 			return s, true, s.Phase == devstate.Running
 		}
 		if time.Now().After(deadline) {
@@ -418,7 +439,7 @@ func (b *devBridge) forward(name string) mcp.ToolHandler {
 		ctx, cancel := context.WithTimeout(ctx, bridgeCallTimeout)
 		defer cancel()
 		var result appToolResult
-		err := b.ask(ctx, s.Addr, "tools/call", map[string]any{"name": name, "arguments": params}, &result)
+		err := b.ask(ctx, s, "tools/call", map[string]any{"name": name, "arguments": params}, &result)
 		if err == nil {
 			return result.toolResult(), nil
 		}
@@ -457,7 +478,7 @@ func (r appToolResult) toolResult() mcp.ToolResult {
 	return out
 }
 
-func (b *devBridge) listAppTools(ctx context.Context, addr string) ([]appTool, error) {
+func (b *devBridge) listAppTools(ctx context.Context, app devstate.State) ([]appTool, error) {
 	ctx, cancel := context.WithTimeout(ctx, bridgeListTimeout)
 	defer cancel()
 	var all []appTool
@@ -471,7 +492,7 @@ func (b *devBridge) listAppTools(ctx context.Context, addr string) ([]appTool, e
 			Tools      []appTool `json:"tools"`
 			NextCursor string    `json:"nextCursor"`
 		}
-		if err := b.ask(ctx, addr, "tools/list", params, &page); err != nil {
+		if err := b.ask(ctx, app, "tools/list", params, &page); err != nil {
 			return nil, err
 		}
 		all = append(all, page.Tools...)
@@ -490,23 +511,23 @@ func reachable(addr string) error {
 	return nil
 }
 
-func (b *devBridge) ask(ctx context.Context, addr, method string, params, result any) error {
-	if err := reachable(addr); err != nil {
+func (b *devBridge) ask(ctx context.Context, app devstate.State, method string, params, result any) error {
+	if err := reachable(app.Addr); err != nil {
 		return err
 	}
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, devstate.URL(addr)+"/mcp", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, devstate.URL(app.Addr)+"/mcp", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	// Read on every call: a new loop has a new key.
-	if key := devstate.Key(b.dir); key != "" {
-		req.Header.Set(devstate.KeyHeader, key)
+	if proof := devstate.Proof(b.dir, app.AppPID); proof != "" {
+		req.Header.Set(devstate.KeyHeader, proof)
 	}
 	resp, err := b.client.Do(req)
 	if err != nil {

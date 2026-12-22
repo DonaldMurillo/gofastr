@@ -13,7 +13,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 )
 
-const browserMaxSteps = 30
+const (
+	browserMaxSteps = 30
+	browserMinSide  = 200
+	browserMaxSide  = 4000
+)
 
 var browserSteps = []string{"click", "fill", "press", "select", "hover", "scroll_to", "wait_text", "back", "reload"}
 
@@ -38,14 +42,14 @@ func (b *devBridge) browserTools() []bridgeTool {
 			name: "browser_open",
 			description: "Open a page of the app in a real headless browser and return its status, title, console output, failed requests, " +
 				"whether it overflows sideways, and an outline of what is on it, with a reference such as [e12] on every element. " +
-				"Use it to check a page after an edit. Works signed in as any user, on a phone-sized window, and in dark mode.",
+				"Use it to check a page after an edit. Works signed in as a user, on a phone-sized window, and in dark mode.",
 			schema: object([]string{"path"}, map[string]any{
 				"path":       field("string", "Path and query in the app, starting with /."),
 				"as":         field("string", "Sign in as this user first (email or id, see dev_users). Omit to keep the session the browser has."),
 				"signed_out": field("boolean", "Drop the browser's cookies first."),
 				"phone":      field("boolean", "Use a 390x844 touch window. Default 1280x800."),
-				"width":      map[string]any{"type": "integer", "minimum": 200, "maximum": 4000, "description": "Window width."},
-				"height":     map[string]any{"type": "integer", "minimum": 200, "maximum": 4000, "description": "Window height."},
+				"width":      map[string]any{"type": "integer", "minimum": browserMinSide, "maximum": browserMaxSide, "description": "Window width."},
+				"height":     map[string]any{"type": "integer", "minimum": browserMinSide, "maximum": browserMaxSide, "description": "Window height."},
 				"scheme":     map[string]any{"type": "string", "enum": []any{"light", "dark"}, "description": "Colour scheme to ask the page for."},
 			}),
 			handler: b.browserOpen,
@@ -114,7 +118,7 @@ func (b *devBridge) browserOpen(ctx context.Context, params map[string]any) (any
 	var width, height float64
 	if err := errors.Join(
 		devstate.Arg(params, "path", &path), devstate.Arg(params, "as", &as), devstate.Arg(params, "signed_out", &view.SignOut),
-		devstate.Arg(params, "phone", &view.Phone), devstate.Arg(params, "width", &width), devstate.Arg(params, "height", &height),
+		devstate.Arg(params, "phone", &view.Phone), windowSide(params, "width", &width), windowSide(params, "height", &height),
 		devstate.Arg(params, "scheme", &view.Scheme),
 	); err != nil {
 		return nil, err
@@ -134,13 +138,23 @@ func (b *devBridge) browserOpen(ctx context.Context, params map[string]any) (any
 	}
 	view.URL, view.Width, view.Height = devstate.URL(s.Addr)+path, int(width), int(height)
 	if as != "" {
-		cookie, err := b.signIn(ctx, s.Addr, as)
+		cookie, err := b.signIn(ctx, s, as)
 		if err != nil {
 			return nil, err
 		}
 		view.Cookie = cookie
 	}
 	return pageAnswer(b.browser.Open(ctx, view))
+}
+
+func windowSide(params map[string]any, name string, side *float64) error {
+	if err := devstate.Arg(params, name, side); err != nil {
+		return err
+	}
+	if _, given := params[name]; given && (*side < browserMinSide || *side > browserMaxSide) {
+		return fmt.Errorf("%s must be from %d to %d", name, browserMinSide, browserMaxSide)
+	}
+	return nil
 }
 
 func pageAnswer(r devbrowser.Report, err error) (any, error) {
@@ -151,9 +165,9 @@ func pageAnswer(r devbrowser.Report, err error) (any, error) {
 }
 
 // signIn asks the app for a session as who, for the browser alone: the agent is never shown the cookie.
-func (b *devBridge) signIn(ctx context.Context, addr, who string) (*devbrowser.Cookie, error) {
+func (b *devBridge) signIn(ctx context.Context, app devstate.State, who string) (*devbrowser.Cookie, error) {
 	var result appToolResult
-	err := b.ask(ctx, addr, "tools/call", map[string]any{"name": devstate.SessionTool, "arguments": map[string]any{"as": who}}, &result)
+	err := b.ask(ctx, app, "tools/call", map[string]any{"name": devstate.SessionTool, "arguments": map[string]any{"as": who}}, &result)
 	if err != nil {
 		return nil, fmt.Errorf("sign in as %s: %w (it needs battery/auth in the app)", who, err)
 	}
@@ -175,6 +189,9 @@ func (b *devBridge) browserAct(ctx context.Context, params map[string]any) (any,
 	var list []any
 	if err := devstate.Arg(params, "steps", &list); err != nil {
 		return nil, err
+	}
+	if len(list) == 0 || len(list) > browserMaxSteps {
+		return nil, fmt.Errorf("give 1 to %d steps, not %d", browserMaxSteps, len(list))
 	}
 	steps := make([]devbrowser.Step, 0, len(list))
 	for i, v := range list {

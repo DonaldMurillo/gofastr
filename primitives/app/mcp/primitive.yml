@@ -188,7 +188,7 @@ invariants:
       - test: framework.TestLiveAdminIntrospectionCollisionAndInitRetry
       - test: framework.TestLiveAdminIntrospectionUnregisterNotificationNotAuditedAsDiscover
   - id: dev-inspection-needs-the-loops-key
-    rule: The tools that read the app's data, send its requests or act as its users are listed to and callable by only a client that sends the key of the gofastr dev that runs the app, and are withdrawn on a non-loopback bind.
+    rule: The tools that read the app's data, send its requests or act as its users are listed to and callable by only a client that proves it has the key of the gofastr dev that runs the app, and are withdrawn on a non-loopback bind unless devMCPExposeEnv keeps the dev tools there, still behind that proof.
     enforced_by:
       - test: framework.TestDevInspectToolsNeedTheLoopsKey
   - id: dev-inspection-dev-loop-only
@@ -196,7 +196,7 @@ invariants:
     enforced_by:
       - test: framework.TestDevInspectorNeedsTheDevLoop
   - id: app-adds-its-own-dev-tools
-    rule: AddDevTool serves the app's tool behind the loop's key, in place of the built-in tool of its name, answers its error, panic and output, and does nothing outside gofastr dev.
+    rule: AddDevTool serves the app's tool behind the loop's key, in place of the built-in tool of its name, checks the arguments against Input with their bounds and patterns before Run, answers its error, panic and output, and does nothing outside gofastr dev.
     enforced_by:
       - test: framework.TestAppAddsItsOwnDevTools
       - test: framework.TestAddDevToolShowsWhatItPrinted
@@ -209,9 +209,18 @@ invariants:
     enforced_by:
       - test: framework.TestDevRequestExplainsTheResponse
   - id: dev-request-log-is-bounded
-    rule: The app keeps the newest devKeptRequests requests with at most devKeptStatements distinct statements each, and counts the statements it leaves out.
+    rule: The app keeps the newest devKeptRequests requests with at most devKeptStatements distinct statements each, and counts the statements it leaves out; statements are told apart by their whole text, not the cut one.
     enforced_by:
+      - test: framework.TestDevRequestKeepsLongStatementsApart
       - test: framework.TestDevRequestLogIsBounded
+  - id: dev-request-log-has-the-clients-status
+    rule: A recorded request has the status and duration its client got, the timeout middleware's own answer included.
+    enforced_by:
+      - test: framework.TestDevRequestLogHoldsWhatTheClientGot
+  - id: dev-tool-bounds-hold-without-the-schema
+    rule: A count a client sends a dev tool is brought within the bounds its schema states, which the MCP server does not check.
+    enforced_by:
+      - test: framework.TestDevToolsBoundWhatAClientAsksFor
   - id: dev-db-query-only-reads
     rule: dev_db_query runs one SELECT, WITH, VALUES or EXPLAIN statement in a read-only transaction, refuses a text that holds a second statement under the engine's quoting rules, and hides the values of result columns whose name isDefaultSensitiveField matches.
     enforced_by:
@@ -224,8 +233,9 @@ invariants:
       - test: framework.TestDevQueryLeavesTheAppsSessionsAlone
       - test: framework.TestDevQueryStopsAtItsBudget
   - id: dev-shape-names-the-source
-    rule: app_find_route, app_pages and app_entities name what answers a URL, with the source file of its handler or screen, and each entity's fields, scope and access.
+    rule: app_find_route, app_pages and app_entities name what answers a URL, a redirect and its target included, with the source file of its handler or screen, and each entity's fields, scope and access.
     enforced_by:
+      - test: framework.TestDevSchemaListsNoTriggerAsAnIndex
       - test: framework.TestShapeToolsDescribeTheApp
       - test: framework.TestPageToolsNameTheScreen
       - test: framework.TestEntityToolShowsEveryRule
