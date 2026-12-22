@@ -162,3 +162,49 @@ func TestTimeoutLateStreamCallsInert(t *testing.T) {
 		t.Errorf("late Hijack: err = %v, hijacked = %v", err, rec.hijacked)
 	}
 }
+
+// TestTimeoutStreamFreesTheBuffer: a live-update stream idles for as long
+// as its page is open, so once it streams it must not hold on to a body
+// buffer some earlier page grew.
+func TestTimeoutStreamFreesTheBuffer(t *testing.T) {
+	rec := httptest.NewRecorder()
+	h := Timeout(time.Second)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		tw := w.(*timeoutWriter)
+		if tw.body == nil {
+			t.Fatal("no buffer before the first flush")
+		}
+		_, _ = w.Write([]byte("open "))
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Fatalf("flush: %v", err)
+		}
+		if tw.body != nil {
+			t.Error("the stream still holds its body buffer")
+		}
+		_, _ = w.Write([]byte("tick "))
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Fatalf("second flush: %v", err)
+		}
+		_, _ = w.Write([]byte("tock"))
+	}))
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if got := rec.Body.String(); got != "open tick tock" {
+		t.Fatalf("body = %q, want %q", got, "open tick tock")
+	}
+}
+
+// TestTimeoutHijackFreesTheBuffer: a hijacked connection outlives its
+// handler's writes, so the writer gives its body buffer back at once.
+func TestTimeoutHijackFreesTheBuffer(t *testing.T) {
+	rec := &lateCallRecorder{ResponseRecorder: httptest.NewRecorder()}
+	Timeout(time.Second)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, _, err := w.(http.Hijacker).Hijack(); err != nil {
+			t.Fatalf("hijack: %v", err)
+		}
+		if w.(*timeoutWriter).body != nil {
+			t.Error("the hijacked writer still holds its body buffer")
+		}
+	})).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if !rec.hijacked {
+		t.Fatal("the hijack never reached the connection")
+	}
+}

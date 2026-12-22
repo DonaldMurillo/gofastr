@@ -39,6 +39,9 @@ func Scan(html string) []string {
 
 // ScanSplit is Scan plus held, the names only inert template content references.
 func ScanSplit(html string) (live, held []string) {
+	if !mayHoldTemplate(html) {
+		return scanNames(html, nil), nil
+	}
 	var tpl strings.Builder
 	live = scanNames(splitInertTemplates(html, &tpl), nil)
 	if tpl.Len() > 0 {
@@ -85,6 +88,22 @@ func EagerNames() []string {
 	out := slices.Clone(eagerCache)
 	mu.Unlock()
 	return out
+}
+
+// mayHoldTemplate is false only when no byte of html starts a <template tag:
+// most pages have none, and finding one for sure walks every tag before it.
+func mayHoldTemplate(html string) bool {
+	const open = "<template"
+	for i := 0; ; i++ {
+		j := strings.IndexByte(html[i:], '<')
+		if j < 0 || len(html)-i-j < len(open) {
+			return false
+		}
+		i += j
+		if asciicase.EqualFold(html[i:i+len(open)], open) {
+			return true
+		}
+	}
 }
 
 func splitInertTemplates(html string, held *strings.Builder) string {
