@@ -569,3 +569,27 @@ func TestMailboxSignInRefusesStoreWithoutVerifiedChecker(t *testing.T) {
 		t.Fatal("no session for a sign-in the store cannot judge")
 	}
 }
+
+func TestEmailCode_SentToNamesTheBrowsersAddress(t *testing.T) {
+	f := newEmailCodeFixture(t, emailCodeOpts{})
+	c, code := f.send(t, "ada@example.com")
+	ask := func(cookies ...*http.Cookie) string {
+		r := httptest.NewRequest(http.MethodGet, "/sign-in/code", nil)
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		return f.plugin.SentTo(r)
+	}
+	if got := ask(c); got != "ada@example.com" {
+		t.Errorf("SentTo = %q, want the address the code went to", got)
+	}
+	forged := *c
+	forged.Value = "not-a-challenge"
+	if got := ask() + ask(&forged); got != "" {
+		t.Errorf("SentTo = %q for a browser that asked for nothing", got)
+	}
+	f.verify(t, code, c)
+	if got := ask(c); got != "" {
+		t.Errorf("SentTo = %q after the code was used", got)
+	}
+}

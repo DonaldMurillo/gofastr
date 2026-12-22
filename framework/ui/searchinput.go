@@ -34,6 +34,9 @@ type SearchInputConfig struct {
 	// Action, when set, wraps the field in a <form> inside a <search>
 	// landmark. A non-empty Action that the anchor policy refuses panics.
 	Action string
+	// SubmitLabel, when set, puts a submit button with these words beside
+	// the field. It needs Action.
+	SubmitLabel string
 	// Method is "GET" (default) or "POST".
 	Method string
 	// Class adds classes to the wrapper.
@@ -60,6 +63,9 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 	placeholder := cfg.Placeholder
 	if placeholder == "" {
 		placeholder = i18nui.SearchInputPlaceholder.Text(ctx)
+	}
+	if cfg.SubmitLabel != "" && cfg.Action == "" {
+		panic("ui: SearchInput SubmitLabel requires Action")
 	}
 	method := cfg.Method
 	if method == "" {
@@ -110,6 +116,9 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 		action := urlsafe.CleanAnchor(cfg.Action)
 		if action == "" {
 			panic("ui: SearchInput Action " + strconv.Quote(cfg.Action) + " is not a URL the anchor policy allows")
+		}
+		if cfg.SubmitLabel != "" {
+			innerWrapper += Button(ButtonConfig{Label: cfg.SubmitLabel, Type: "submit", Variant: ButtonSecondary})
 		}
 		return searchInputStyle.WrapHTML(render.Tag("search", map[string]string{"class": "fui-search__landmark"},
 			render.Tag("form", map[string]string{
@@ -199,8 +208,10 @@ func searchInputCSS(theme style.Theme) string {
      control (and any element-local focus check) reads as no indicator. */
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: calc(-1 * var(--stroke-focus-offset, 2px));
+  border-radius: var(--radii-md, 8px);
 }
 .fui-search .fui-search__clear:focus-visible {
+  border-radius: var(--radii-md, 8px);
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: calc(-1 * var(--stroke-focus-offset, 2px));
 }
@@ -237,6 +248,7 @@ func searchInputCSS(theme style.Theme) string {
 }
 .fui-search__form {
   display: inline-flex;
+  gap: var(--spacing-sm, 4px);
 }
 /* When a parent gives the form a width, the label must fill it so the
    input's flex:1 spans the box instead of shrink-wrapping. */

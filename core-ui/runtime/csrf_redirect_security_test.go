@@ -296,7 +296,7 @@ func TestPlainFormRefusesCrossOriginAssign(t *testing.T) {
 const vm = require('vm');
 const coreJS = ` + mustJSONString(t, coreJS) + `;
 const rpcJS = ` + mustJSONString(t, rpcJS) + `;
-async function run(respURL) {
+async function run(respURL, leaves) {
   const assigned = [], results = [];
   const doc = {
     documentElement: { setAttribute() {}, removeAttribute() {}, style: {} },
@@ -324,6 +324,7 @@ async function run(respURL) {
     addEventListener() {}, dispatchEvent() {}, setTimeout: () => 0, clearTimeout() {},
     console: { warn() {}, error() {} }, navigator: { platform: '' },
     fetch() {
+      if (win.leaves) form.isConnected = false;
       return Promise.resolve({ ok: true, status: 200, redirected: true, url: respURL, headers: new Headers(), text: () => Promise.resolve('') });
     },
   };
@@ -338,6 +339,7 @@ async function run(respURL) {
     setAttribute() {}, removeAttribute() {}, querySelector: () => null,
     dispatchEvent(e) { if (e && e.type === 'gofastr:formresult') results.push(e.detail && e.detail.ok); },
   };
+  win.leaves = leaves;
   await win.__gofastr.dispatchRPC(form, null, { confirmed: true });
   return { assigned, results };
 }
@@ -345,6 +347,7 @@ async function run(respURL) {
   const out = {
     same: await run('http://app.test/landing'),
     cross: await run('https://evil.example/phish'),
+    redrawn: await run('http://app.test/landing', true),
   };
   process.stdout.write(JSON.stringify(out));
 })();
@@ -355,11 +358,15 @@ async function run(respURL) {
 		Results  []bool   `json:"results"`
 	}
 	var got struct {
-		Same  runOut `json:"same"`
-		Cross runOut `json:"cross"`
+		Same    runOut `json:"same"`
+		Cross   runOut `json:"cross"`
+		Redrawn runOut `json:"redrawn"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatalf("unmarshal %s: %v", raw, err)
+	}
+	if len(got.Redrawn.Assigned) != 1 {
+		t.Errorf("a form a live region redrew before its answer lost its redirect: %v", got.Redrawn.Assigned)
 	}
 	if len(got.Same.Assigned) != 1 || !strings.HasSuffix(got.Same.Assigned[0], "/landing") {
 		t.Errorf("same-origin form redirect lost assign: %v", got.Same.Assigned)

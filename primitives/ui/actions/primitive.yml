@@ -172,6 +172,10 @@ invariants:
     rule: A non-empty SearchInput Action that urlsafe.CleanAnchor refuses panics at render rather than silently degrading to "#".
     enforced_by:
       - test: framework/ui.TestSweepActionsSearchInputRefusesUnsafeAction
+  - id: search-button-submits-the-form
+    rule: SearchInput's SubmitLabel button sits in the form after the field's label, and panics without an Action.
+    enforced_by:
+      - test: framework/ui.TestSearchInputSubmitButton
   - id: search-css-on-the-class
     rule: Every SearchInput rule keys on the .fui-search classes, never on the data-cui-comp marker, which sits on the form when Action is set.
     enforced_by:

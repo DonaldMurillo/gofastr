@@ -27,10 +27,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- `ui.SearchInputConfig.SubmitLabel` adds a submit button beside the field.
+- `--size-widget-bottom` sets how far the toasts and other bottom-corner
+  widgets sit from the edge, to clear a bar fixed to the bottom.
 - `core-ui/browserzone` tells a page the browser's time zone:
   `browserzone.Detect(zone)` marks a page that shows times and
   `browserzone.From(ctx)` reads the zone on the next render
   ([runtime contract](framework/docs/content/runtime-contract.md)).
+- `auth.EmailCodePlugin.SentTo` is the address the browser asked a code for,
+  for the page that takes it ([auth](framework/docs/content/auth.md)).
 - `auth.EmailCodeConfig.OnFailureURL` names the page that holds the code
   form, so a wrong code returns there with its reason
   ([auth](framework/docs/content/auth.md)).
@@ -165,6 +170,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A form inside a live region follows the redirect of its save even when the
+  region redraws before the answer. The page used to stay as it was.
 - A live or polled region no longer redraws while a control in it waits for
   its confirm dialog, which made the answer submit nothing.
 - `ui.OneTimeCode` keeps its cells on one line in a narrow column, and a

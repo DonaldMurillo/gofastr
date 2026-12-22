@@ -31,6 +31,22 @@ func TestSearchInputActionVariantKeepsBoxStyle(t *testing.T) {
 	}
 }
 
+func TestSearchInputSubmitButton(t *testing.T) {
+	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/search", SubmitLabel: "Find <it>"}))
+	if !strings.Contains(h, `type="submit"`) || !strings.Contains(h, "Find &lt;it&gt;") || strings.Index(h, "</label>") > strings.Index(h, `type="submit"`) {
+		t.Errorf("the submit button should follow the field's label, inside the form:\n%s", h)
+	}
+	if strings.Contains(string(SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/search"})), `type="submit"`) {
+		t.Error("no SubmitLabel should mean no button")
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("SubmitLabel without Action should panic")
+		}
+	}()
+	SearchInput(SearchInputConfig{Name: "q", ID: "q", SubmitLabel: "Search"})
+}
+
 func TestSearchInputRequiresName(t *testing.T) {
 	defer func() {
 		if recover() == nil {
