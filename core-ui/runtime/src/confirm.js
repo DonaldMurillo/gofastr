@@ -43,13 +43,20 @@
   function ask(el, e = NS._navShown) {
     const live = () => e === NS._navShown;
     if (!live()) return Promise.resolve(false);
+    // Regions that redraw wait while a control in them is asked about: a
+    // form swapped out behind its dialog submits nothing. The mark goes
+    // after the caller has acted on the answer.
+    el.setAttribute(A + 'ing', '');
     return askWords({
       message: _ga(el, A) || '',
       title: _ga(el, A + '-title'),
       accept: _ga(el, A + '-accept'),
       cancel: _ga(el, A + '-cancel'),
       danger: _ga(el, A + '-tone') === 'danger',
-    }, live).then((ok) => ok && live());
+    }, live).then((ok) => ok && live()).finally(() => setTimeout(() => {
+      el.removeAttribute(A + 'ing');
+      document.dispatchEvent(new Event('gofastr:confirmed'));
+    }));
   }
 
   // One question at a time. A second ask while one waits on its sheets

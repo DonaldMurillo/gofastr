@@ -27,6 +27,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- `core-ui/browserzone` tells a page the browser's time zone:
+  `browserzone.Detect(zone)` marks a page that shows times and
+  `browserzone.From(ctx)` reads the zone on the next render
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
 - `auth.EmailCodeConfig.OnFailureURL` names the page that holds the code
   form, so a wrong code returns there with its reason
   ([auth](framework/docs/content/auth.md)).
@@ -161,6 +165,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A live or polled region no longer redraws while a control in it waits for
+  its confirm dialog, which made the answer submit nothing.
 - `ui.OneTimeCode` keeps its cells on one line in a narrow column, and a
   `ui.SearchInput` with a `size` stops at the width of its container.
 - An auto-growing `ui.TextArea` no longer widens the page when its container
