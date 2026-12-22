@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A nested many-to-many child sent with an empty id is created**, as the
+  other relation types already did. The whole write answered 404, or 500 on
+  Postgres with an integer id. `null` works too.
 - **A record's Related tab lists only entities that hold a key to it.** With
   `HasMany` and `BelongsTo` declared on both sides, the admin gave each child
   record a section that could not load, and opened the parent's New form over
