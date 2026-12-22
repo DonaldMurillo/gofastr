@@ -570,6 +570,10 @@ func (fb *formBuilder) maskedControl(ctx context.Context, f schema.Field, label,
 		ph := i18nui.EntityNewValue.Text(ctx)
 		owner := html.Attrs{"form": formID}
 		var input render.HTML
+		step := ""
+		if s := numberStep(f, ""); s > 0 {
+			step = bound(&s)
+		}
 		if f.Type == schema.Text || f.Type == schema.JSON {
 			input = ui.TextArea(ui.TextAreaConfig{
 				Ctx:  ctx,
@@ -582,7 +586,7 @@ func (fb *formBuilder) maskedControl(ctx context.Context, f schema.Field, label,
 				Input: func(c headless.FieldControl) render.HTML {
 					return ui.Control(ui.ControlConfig{
 						Field: c, Type: inputType(f), Name: fb.m.inputName(f.Name), Placeholder: ph,
-						ExtraAttrs: owner,
+						Step: step, ExtraAttrs: owner,
 					})
 				},
 			})
@@ -624,7 +628,7 @@ func (fb *formBuilder) typedInput(ctx context.Context, f schema.Field, label, he
 		})
 	case schema.Int:
 		if fb.compact || !required {
-			step := 1.0
+			step := numberStep(f, val)
 			return ui.NumberField(ui.NumberFieldConfig{Ctx: ctx,
 				Name: fb.m.inputName(f.Name), Label: label, ID: id, Value: val, LabelHidden: fb.compact,
 				Help: help, Required: required, Min: f.Min, Max: f.Max, Step: &step,
@@ -635,10 +639,7 @@ func (fb *formBuilder) typedInput(ctx context.Context, f schema.Field, label, he
 			Help: help, Required: required, Min: intBound(f.Min), Max: intBound(f.Max),
 		})
 	case schema.Float, schema.Decimal:
-		step := decimalStep(val)
-		if f.Type == schema.Float {
-			step = 1e-9
-		}
+		step := numberStep(f, val)
 		return ui.NumberField(ui.NumberFieldConfig{Ctx: ctx,
 			Name: fb.m.inputName(f.Name), Label: label, ID: id, Value: val, Placeholder: ph, LabelHidden: fb.compact,
 			Help: help, Required: required, Min: f.Min, Max: f.Max, Step: &step,
@@ -659,28 +660,7 @@ func (fb *formBuilder) typedInput(ctx context.Context, f schema.Field, label, he
 			ui.Switch(ui.ToggleConfig{Ctx: ctx, Name: fb.m.inputName(f.Name), Label: label, ID: id, Value: "true", Checked: fieldtext.Truthy(val), Help: help, LabelHidden: fb.compact}),
 		)
 	case schema.Enum:
-		stale := val != "" && !slices.Contains(f.Values, val)
-		if len(f.Values) >= 2 && len(f.Values) <= 4 && required && !fb.compact && !stale {
-			return ui.SegmentedControl(ui.SegmentedControlConfig{
-				Name: fb.m.inputName(f.Name), ID: id, Label: label,
-				Options:  enumSegments(ctx, fb.m, f),
-				Selected: val,
-			})
-		}
-		opts, ph := enumOptions(ctx, fb.m, f, val), ""
-		switch {
-		case stale:
-			ph = i18nui.EntitySelect.Text(ctx)
-		case required || len(f.Values) == 0:
-		default:
-			opts = append([]ui.SelectOption{{
-				Value: "", Text: i18nui.EntitySelect.Text(ctx), Selected: val == "",
-			}}, opts...)
-		}
-		return ui.Select(ui.SelectConfig{Ctx: ctx,
-			Name: fb.m.inputName(f.Name), Label: label, ID: id, Help: help, LabelHidden: fb.compact,
-			Placeholder: ph, Options: opts, Required: required,
-		})
+		return fb.enumInput(ctx, f, label, help, id, val, required)
 	case schema.Date:
 		return ui.DateField(ui.DateFieldConfig{Ctx: ctx,
 			Name: fb.m.inputName(f.Name), Label: label, ID: id, Value: fieldtext.DateInput(val),
@@ -721,6 +701,31 @@ func (fb *formBuilder) typedInput(ctx context.Context, f schema.Field, label, he
 			},
 		})
 	}
+}
+
+func (fb *formBuilder) enumInput(ctx context.Context, f schema.Field, label, help, id, val string, required bool) render.HTML {
+	stale := val != "" && !slices.Contains(f.Values, val)
+	if len(f.Values) >= 2 && len(f.Values) <= 4 && required && !fb.compact && !stale {
+		return ui.SegmentedControl(ui.SegmentedControlConfig{
+			Name: fb.m.inputName(f.Name), ID: id, Label: label,
+			Options:  enumSegments(ctx, fb.m, f),
+			Selected: val,
+		})
+	}
+	opts, ph := enumOptions(ctx, fb.m, f, val), ""
+	switch {
+	case stale:
+		ph = i18nui.EntitySelect.Text(ctx)
+	case required || len(f.Values) == 0:
+	default:
+		opts = append([]ui.SelectOption{{
+			Value: "", Text: i18nui.EntitySelect.Text(ctx), Selected: val == "",
+		}}, opts...)
+	}
+	return ui.Select(ui.SelectConfig{Ctx: ctx,
+		Name: fb.m.inputName(f.Name), Label: label, ID: id, Help: help, LabelHidden: fb.compact,
+		Placeholder: ph, Options: opts, Required: required,
+	})
 }
 
 func (fb *formBuilder) relationOpen(ctx context.Context, f schema.Field, cur string) render.HTML {
@@ -843,6 +848,19 @@ func patternAttr(p string) html.Attrs {
 		return nil
 	}
 	return html.Attrs{"pattern": `[\s\S]*(?:` + p + `)[\s\S]*`}
+}
+
+func numberStep(f schema.Field, val string) float64 {
+	switch f.Type {
+	case schema.Int:
+		return 1
+	case schema.Float:
+		return 1e-9
+	case schema.Decimal:
+		return decimalStep(val)
+	default:
+		return 0
+	}
 }
 
 func decimalStep(val string) float64 {

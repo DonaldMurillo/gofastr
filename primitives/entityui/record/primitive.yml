@@ -98,6 +98,10 @@ invariants:
     enforced_by:
       - test: framework/entityui.TestRecordFormCarriesSchemaValidation
       - test: framework/entityui.TestIntBoundClampsHugeBounds
+  - id: replace-input-steps-like-the-plain-one
+    rule: A masked Int, Float or Decimal field's Replace input carries the step numberStep gives the plain input on a blank value, so it takes the fractions the column holds and its step says nothing about the stored value.
+    enforced_by:
+      - test: framework/entityui.TestMaskedNumberReplaceTakesFractions
   - id: state-field-is-the-badge
     rule: The state field and its stamps are never appended to the form; the state shows as the header's badge, and a ShowWhen on the state field is decided on the server against the stored value.
     enforced_by:

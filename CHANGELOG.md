@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **The Replace form of a masked Decimal or Float field takes fractions.**
+  The record screen drew the input without a step, so the browser accepted
+  whole numbers only and refused `12.50`.
 - **Web Bot Auth matches a signed query parameter by its encoded name.**
   RFC 9421 has an agent sign `?a%20b=x` as `name="a%20b"`. Such requests
   were refused, and a captured signature could be replayed on a query

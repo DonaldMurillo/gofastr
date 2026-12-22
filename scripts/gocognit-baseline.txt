@@ -1951,7 +1951,6 @@
 20 framework/entityui/record_form.go (*formBuilder).field
 31 framework/entityui/record_form.go (*formBuilder).items
 17 framework/entityui/record_form.go (*formBuilder).readOnly
-22 framework/entityui/record_form.go (*formBuilder).typedInput
 17 framework/entityui/record_form.go uniqueBlank
 19 framework/entityui/record_form_layout_test.go TestCreateShowWhenUsesStateDefault
 62 framework/entityui/record_masked_security_test.go formFields

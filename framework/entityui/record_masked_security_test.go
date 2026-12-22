@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -274,6 +275,29 @@ func TestMaskedTextReplaceForm(t *testing.T) {
 	}
 	if got := storedToken(t, x); got != "tok-new" {
 		t.Fatalf("the Replace form did not write the new value: %q", got)
+	}
+}
+
+// A number input with no step takes whole numbers only, so the Replace
+// form of a masked Decimal or Float refused 12.50 in the browser. Its
+// step is the one the plain input has on a blank value; the stored
+// value's own digits stay out of it.
+func TestMaskedNumberReplaceTakesFractions(t *testing.T) {
+	mask := func(context.Context, any) any { return "****" }
+	staff := entity.EntityConfig{Table: "staff", Fields: []schema.Field{
+		{Name: "id", Type: schema.String},
+		{Name: "salary", Type: schema.Decimal, Mask: mask},
+		{Name: "rate", Type: schema.Float, Mask: mask},
+		{Name: "grade", Type: schema.Int, Mask: mask},
+	}}
+	x := newTestUI(t, map[string]entity.EntityConfig{"staff": staff.WithTimestamps(false)},
+		map[string][]map[string]any{"staff": {{"id": "s1", "salary": "1234.567891", "rate": 0.5, "grade": 3}}},
+		withAPI(map[string]string{"staff": "/api/staff"}))
+	h := string(x.ui.Record("staff", "s1").Base("/rec/staff").RenderCtx(x.userCtx("/rec/staff/s1", "", "u1")))
+	for name, step := range map[string]string{"salary": "0.0001", "rate": "0.000000001", "grade": "1"} {
+		if tag := tagFor(t, h, name); !strings.Contains(tag, `step="`+step+`"`) {
+			t.Errorf("the masked %s Replace input = %s, want step %s", name, tag, step)
+		}
 	}
 }
 
