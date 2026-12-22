@@ -11,6 +11,10 @@ invariants:
       - test: kiln/freeze.TestFreezeKeepsCredentialFreeDSNVerbatim
       - test: kiln/freeze.TestFreezeWorldJSONOwnerOnlyOnOverwrite
       - test: kiln/freeze.TestFreezeWorldSnapshotWindowsACLIsOwnerOnly
+  - id: freeze-names-a-replaced-urls-engine
+    rule: A postgres:// DBURL with no DBDriver freezes with driver postgres, since the ${DATABASE_URL} reference that replaces a credentialed URL no longer shows the engine.
+    enforced_by:
+      - test: kiln/freeze.TestFreezeKeepsTheEngineOfAReplacedDSN
   - id: freeze-validates-graduation-parity-with-live
     rule: validateGraduation refuses multi_tenant entities, forbidden page props, production auth without jwt_secret, seeds with missing entities or unsafe SQL identifiers, conflicting seed weights, and cross-origin PWA paths.
     enforced_by:

@@ -120,20 +120,18 @@ func registerSpecEntities(reg *framework.Registry, decls []framework.EntityDecla
 }
 
 func specDialect(bp appspec.AppSpec, fallback framework.Dialect) (framework.Dialect, error) {
-	driver, url := strings.TrimSpace(bp.App.DBDriver), strings.TrimSpace(bp.App.DBURL)
-	switch {
-	case driver != "":
-		dialect, err := generateDialect(project.CanonicalDBDriver(driver))
-		if err != nil {
-			return "", fmt.Errorf("sets app.db.driver %q: %w", bp.App.DBDriver, err)
-		}
-		return dialect, nil
-	case isPostgresURL(url):
-		return framework.DialectPostgres, nil
-	case isKeywordDSN(url):
-		return "", fmt.Errorf("has an app.db.url that %s; set app.db.driver to postgres or sqlite", keywordDSNRefusal)
+	driver, err := bp.App.DatabaseDriver()
+	if err != nil {
+		return "", err
 	}
-	return fallback, nil
+	if driver == "" {
+		return fallback, nil
+	}
+	dialect, err := generateDialect(project.CanonicalDBDriver(driver))
+	if err != nil {
+		return "", fmt.Errorf("sets app.db.driver %q: %w", bp.App.DBDriver, err)
+	}
+	return dialect, nil
 }
 
 type migrateGenOptions struct {

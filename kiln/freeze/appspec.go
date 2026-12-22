@@ -189,7 +189,11 @@ func appMap(a world.AppConfig) map[string]any {
 	putString(m, "module", a.Module)
 	if a.DBDriver != "" || a.DBURL != "" {
 		db := map[string]any{}
-		putString(db, "driver", a.DBDriver)
+		driver := a.DBDriver
+		if driver == "" && dsnredact.IsPostgresURL(a.DBURL) {
+			driver = "postgres"
+		}
+		putString(db, "driver", driver)
 		putString(db, "url", dbURLRef(a.DBURL))
 		m["db"] = db
 	}
