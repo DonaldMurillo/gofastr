@@ -23,10 +23,6 @@ const maxCorners = 4_000_000
 // that can be seen may have twice as many.
 const maxDashed = 1_000_000
 
-// fewest is how many times a line has its pattern before that is drawn longer.
-// The shade of a shorter line depends on where its last dash ends.
-const fewest = 8
-
 // outline is the area a pen covers, in pieces that turn the same way, so the
 // non-zero rule fills them as one.
 func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
@@ -285,11 +281,11 @@ func (s *stroker) dashed(points polygon) bool {
 	return true
 }
 
-// filled is true when the caps of the dashes fill the gaps.
+// filled is true when the caps of the dashes fill the gaps, or nearly.
 func (s *stroker) filled() bool {
 	for i := 1; i < len(s.pen.dash); i += 2 {
 		gap := s.pen.dash[i]
-		if s.pen.width*(gap-s.capped(gap))*s.m.size() > flatness*gap {
+		if gap-s.capped(gap) > 0.02*gap {
 			return false
 		}
 	}
@@ -341,10 +337,12 @@ func (s *stroker) start() (at int, left float64) {
 
 type cutter struct {
 	*stroker
-	// pattern is the pen's, drawn wide times as long with the same shade.
+	// pattern is the pen's. Where that is too short it is one dash and one gap,
+	// wide times as long, and the line holds it a whole number of times.
 	pattern []float64
 	wide    float64
 	times   float64
+	share   float64
 	at      int
 	left    float64
 	dash    polygon
@@ -364,8 +362,8 @@ func (c *cutter) widen(pixels float64) {
 	if c.crowded {
 		wide = max(wide, 2)
 	}
-	if !(wide > 1) || c.times < fewest {
-		wide = 1
+	if !(wide > 1) || c.times*float64(len(c.pen.dash)) <= 2 {
+		wide = 0
 	} else {
 		wide = c.times / max(1, math.Floor(c.times/wide))
 	}
@@ -373,27 +371,61 @@ func (c *cutter) widen(pixels float64) {
 		return
 	}
 	was := c.pattern[c.at]
-	c.wide, c.cap = wide, c.pen.cap
-	copy(c.pattern, c.pen.dash)
-	if wide > 1 {
-		for i := 0; i < len(c.pattern); i += 2 {
-			dash, gap := c.pattern[i], c.pattern[i+1]
-			caps := c.capped(gap)
-			c.pattern[i], c.pattern[i+1] = wide*(dash+caps), wide*(gap-caps)
-		}
-		c.cap = canvas.ButtCap
+	c.wide, c.cap, c.pattern = wide, c.pen.cap, c.pen.dash
+	if wide > 0 {
+		long := wide * c.period
+		c.cap, c.pattern, c.at = canvas.ButtCap, []float64{long * c.share, long * (1 - c.share)}, c.at%2
 	}
 	if was > 0 {
 		c.left *= c.pattern[c.at] / was
 	}
 }
 
-func (s *stroker) cut(points polygon, closed bool) {
-	c := cutter{stroker: s, pattern: slices.Clone(s.pen.dash), wide: 1}
-	c.at, c.left = s.start()
+// painted is how many times its pattern a line has, and how much of it the
+// dashes and their caps paint.
+func (s *stroker) painted(points polygon, closed bool) (times, share float64) {
 	for i, b := range points[1:] {
-		c.times += between(points[i], b).long / s.period
+		times += between(points[i], b).long / s.period
 	}
+	each := 0.0
+	for i, v := range s.pen.dash {
+		each += s.part(i, v)
+	}
+	first, left := s.start()
+	whole := max(0, math.Ceil(times)-1)
+	sum, rest := whole*each, (times-whole)*s.period
+	if first%2 == 1 {
+		// Only one cap is in the gap a line starts with.
+		sum -= s.capped(s.pen.dash[first])
+	}
+	at := first
+	for rest > left {
+		sum += s.part(at, left)
+		rest -= left
+		at = (at + 1) % len(s.pen.dash)
+		left = s.pen.dash[at]
+	}
+	if at%2 == 0 {
+		sum += rest
+	}
+	if !closed || first%2 == 1 || at%2 == 1 {
+		sum += s.capped(math.Inf(1))
+	}
+	return times, min(1, sum/(times*s.period))
+}
+
+// part is how much is painted of a dash with this much left, or of a gap.
+func (s *stroker) part(at int, left float64) float64 {
+	if at%2 == 0 {
+		return left
+	}
+	return s.capped(s.pen.dash[at])
+}
+
+func (s *stroker) cut(points polygon, closed bool) {
+	c := cutter{stroker: s, pattern: s.pen.dash}
+	c.at, c.left = s.start()
+	c.times, c.share = s.painted(points, closed)
 	c.hold = closed && c.at%2 == 0
 	c.begin(points[0])
 	for i, b := range points[1:] {
