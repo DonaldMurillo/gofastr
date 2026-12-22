@@ -74,6 +74,14 @@ function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} =
   }
 
   const offsetMinutes = (date) => date.getTimezoneOffset();
+  const midnight = (year, month, day) => {
+    const d = new Date(0);
+    d.setFullYear(year, month, day);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  };
+  // The offsets of winter and summer, or the other way round.
+  const yearOffsets = (year) => [0, 6].map((month) => offsetMinutes(midnight(year, month, 1)));
   const enosys = () => -E.ENOSYS;
   const env = {
     memory,
@@ -113,8 +121,7 @@ function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} =
     _mmap_js: enosys,
     _munmap_js: enosys,
     _tzset_js(zone, daylight, standardName, summerName) {
-      const year = new Date().getFullYear();
-      const offsets = [offsetMinutes(new Date(year, 0, 1)), offsetMinutes(new Date(year, 6, 1))];
+      const offsets = yearOffsets(new Date().getFullYear());
       const name = (minutes) => {
         const abs = Math.abs(minutes), two = (n) => String(n).padStart(2, "0");
         return encoder.encode(`UTC${minutes > 0 ? "-" : "+"}${two(Math.floor(abs / 60))}${two(abs % 60)}\0`);
@@ -128,8 +135,8 @@ function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} =
       const d = new Date(Number(seconds) * 1000);
       if (isNaN(d.getTime())) return 1;
       const year = d.getFullYear();
-      const day = Math.round((Date.UTC(year, d.getMonth(), d.getDate()) - Date.UTC(year, 0, 1)) / 86400000);
-      const offsets = [offsetMinutes(new Date(year, 0, 1)), offsetMinutes(new Date(year, 6, 1))];
+      const day = Math.round((midnight(year, d.getMonth(), d.getDate()) - midnight(year, 0, 1)) / 86400000);
+      const offsets = yearOffsets(year);
       const summer = offsets[0] !== offsets[1] && offsetMinutes(d) === Math.min(...offsets);
       [d.getSeconds(), d.getMinutes(), d.getHours(), d.getDate(), d.getMonth(), year - 1900, d.getDay(), day, Number(summer), -offsetMinutes(d) * 60]
         .forEach((n, i) => view().setInt32(p + i * 4, n, true));
@@ -203,10 +210,13 @@ function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} =
   const cell = alloc(8);
   const extended = 1;
 
-  function raise(db, rc) {
+  function problem(db, rc) {
     const text = cstring(sq.sqlite3_errstr(rc)), detail = db ? cstring(sq.sqlite3_errmsg(db)) : text;
     const busy = rc === 5 ? " (SQLITE_BUSY)" : "";
-    throw Object.assign(new Error((detail === text ? text : `${text}: ${detail}`) + ` (${rc})${busy}`), {code: rc});
+    return Object.assign(new Error((detail === text ? text : `${text}: ${detail}`) + ` (${rc})${busy}`), {code: rc});
+  }
+  function raise(db, rc) {
+    throw problem(db, rc);
   }
 
   const statements = new Map();
@@ -251,6 +261,11 @@ function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} =
     }
   }
 
+  function fail(s) {
+    const {failure} = s;
+    s.failure = null;
+    if (failure) throw failure;
+  }
   const stored = (db) => sq.sqlite3_get_autocommit(db) ? commit() : undefined;
 
   const api = {
@@ -326,13 +341,12 @@ function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} =
     },
     // step runs the statement for at most rows rows. The answer starts with
     // flags, the row count, changes and the last insert id; the rows follow.
+    // Whether it answers or throws, api.pending is the promise of what the
+    // statement committed: INSERT OR FAIL keeps the rows before the failure.
     step(stmt, rows, bytes) {
       const s = statements.get(stmt);
-      if (s.failure) {
-        const failure = s.failure;
-        s.failure = null;
-        throw failure;
-      }
+      api.pending = undefined;
+      fail(s);
       let count = 0, flags = 0;
       used = HEADER;
       while (count < rows && used < bytes) {
@@ -354,30 +368,28 @@ function gofastrSQLite(module, fs, {commit = () => undefined, cwd = () => "/"} =
           flags |= FLAG_DONE;
           outView.setBigInt64(5, sq.sqlite3_changes64(s.db), true);
           outView.setBigInt64(13, sq.sqlite3_last_insert_rowid(s.db), true);
-          sq.sqlite3_reset(stmt);
-          break;
+        } else {
+          s.failure = problem(s.db, code);
         }
-        try {
-          raise(s.db, code);
-        } catch (err) {
-          sq.sqlite3_reset(stmt);
-          if (!count) throw err;
-          s.failure = err;
-        }
+        sq.sqlite3_reset(stmt);
+        if ((api.pending = stored(s.db))) flags |= FLAG_PENDING;
         break;
       }
-      if (flags & FLAG_DONE && (api.pending = stored(s.db))) flags |= FLAG_PENDING;
+      if (!count) fail(s);
       outView.setUint8(0, flags);
       outView.setUint32(1, count, true);
       return out.subarray(0, used);
     },
-    // reset ends a statement read part way, which commits what it wrote.
+    // reset ends a statement read part way, which commits what it wrote. It
+    // sets api.pending as step does, and throws if that commit fails. A row
+    // step read ahead and nobody asked for may fail in silence.
     reset(stmt) {
-      const s = statements.get(stmt);
-      s.failure = null;
+      const s = statements.get(stmt), code = sq.sqlite3_reset(stmt);
+      if (code) s.failure = problem(s.db, code);
+      else if (sq.sqlite3_stmt_readonly(stmt)) s.failure = null;
       s.running = false;
-      sq.sqlite3_reset(stmt);
-      return stored(s.db);
+      api.pending = stored(s.db);
+      fail(s);
     },
     finalize(stmt) {
       statements.delete(stmt);

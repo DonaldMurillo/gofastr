@@ -34,7 +34,7 @@ func RunBuild(args []string) {
 		cli.OsExit(2)
 		return
 	}
-	if !opts.noGenerate && !generate() {
+	if !opts.noGenerate && !opts.check && !generate() {
 		cli.OsExit(1)
 		return
 	}

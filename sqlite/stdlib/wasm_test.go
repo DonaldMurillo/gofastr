@@ -30,16 +30,17 @@ func TestDriverInWebAssembly(t *testing.T) {
 		t.Fatal(err)
 	}
 	testinputs.Command(t, ".", wasmtest.Target...)
-	for _, disk := range []string{"real", "memory"} {
+	onBoth := []string{"TestDriverKeepsWhatItCommitted", "TestDriverWritersWaitForEachOther", "TestDriverReportsAFailureAfterTheFirstRow", "TestDriverKnowsTheHostsTimeZone"}
+	for disk, ran := range map[string][]string{"real": onBoth, "memory": append(onBoth, "TestDriverReturnsOnceItsChangeIsStored")} {
 		t.Run(disk, func(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-v", "-exec", node+" "+runner, ".")
-			cmd.Env = append(os.Environ(), "GOFLAGS=", "GOFASTR_WASM_DISK="+disk)
+			cmd.Env = append(os.Environ(), "GOFLAGS=", "GOFASTR_WASM_DISK="+disk, "TZ=America/New_York")
 			cmd.Env = append(cmd.Env, wasmtest.Target...)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			for _, name := range []string{"TestDriverKeepsWhatItCommitted", "TestDriverWritersWaitForEachOther"} {
+			for _, name := range ran {
 				if !strings.Contains(string(out), "--- PASS: "+name+" ") {
 					t.Errorf("%s did not run:\n%s", name, out)
 				}
