@@ -159,6 +159,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Rolling back a generated migration that dropped a table and renamed its
+  parent's key works on Postgres.** The rollback created the dropped table
+  again before the key had its old name back, so it failed and changed
+  nothing.
 - **An upload still being received when `LocalStorage`'s base folder is moved
   or replaced is stored in the folder now at that path.** It went into the old
   folder, and `Save` reported it stored.

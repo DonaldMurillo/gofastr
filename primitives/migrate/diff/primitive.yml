@@ -162,6 +162,10 @@ invariants:
       - test: framework/migrate.TestDropOrderSkipsLiterals
       - test: framework/migrate.TestCascadeGuardSkipsLiterals
       - test: framework/migrate.TestQualifiedReferencesParse
+  - id: dropped-table-returns-after-the-table-changes-unwind
+    rule: A generated Up drops a table after every other table's changes, and its Down creates that table again only once those changes are undone, parents first, so its recorded foreign keys name columns their tables hold again.
+    enforced_by:
+      - test: framework/migrate.TestDownRecreatesTableUnderRenamedParent
   - id: down-unwinds-the-up
     rule: The Down runs the changes' inverses in reverse order, a statement repeated in the Up is written once, and a file holding an irreversible change has no Down.
     enforced_by:
