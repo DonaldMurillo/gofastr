@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -66,6 +67,17 @@ func TestLineChartShowLegendEmitsCircles(t *testing.T) {
 	}
 	if !strings.Contains(h, "<circle ") {
 		t.Errorf("ShowLegend should emit a swatch <circle>:\n%s", h)
+	}
+	dashed := string(LineChart(LineChartConfig{
+		ShowLegend: true,
+		Series: []LineSeries{
+			{Name: "Now", Values: []float64{1, 2}, Color: "primary"},
+			{Name: "Prev", Values: []float64{1, 2}, Color: "info", Dashed: true},
+		},
+	}))
+	dashedLine := regexp.MustCompile(`<line\b[^>]*class="[^"]*\bfui-line-chart__line--info\b[^"]*\bfui-line-chart__line--dashed\b[^"]*"`)
+	if !dashedLine.MatchString(dashed) {
+		t.Errorf("ShowLegend should emit a dashed <line> swatch for dashed series:\n%s", dashed)
 	}
 }
 
@@ -147,5 +159,96 @@ func TestLineChartShortSeriesSharesTheXAxis(t *testing.T) {
 	// Its last point sits over label 2 of 5 (x=180 of 360), not the plot's edge.
 	if !strings.Contains(short, `d="M0,4 L90,196 L180,100"`) {
 		t.Errorf("the short series' points are not at x 0, 90, 180:\n%s", short)
+	}
+}
+
+func TestLineChartCockpitExtensions(t *testing.T) {
+	h := string(LineChart(LineChartConfig{
+		Width:     600,
+		Height:    180,
+		FullWidth: true,
+		ShowAxis:  true,
+		Max:       100,
+		Markers:   []ChartMarker{{Index: 1, Label: "v2.4", Color: "warning"}},
+		Reference: &ChartReference{Value: 50, Label: "50 ms", Color: "danger"},
+		Series: []LineSeries{
+			{Name: "Now", Values: []float64{10, 40, 80}, Color: "primary", Area: true},
+			{Name: "Prev", Values: []float64{5, 20, 30}, Color: "info", Dashed: true},
+		},
+	}))
+	for _, want := range []string{
+		"fui-line-chart--full",
+		"fui-line-chart__line--dashed",
+		"fui-line-chart__marker",
+		">v2.4<",
+		"fui-line-chart__ref",
+		">50 ms<",
+		">100<",
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("missing %q in:\n%s", want, h)
+		}
+	}
+}
+
+func TestLineChartEdgeGeometryAndBounds(t *testing.T) {
+	// Small height with marker must expand height to reserve topPad + bottomPad without inverting scale.
+	small := string(LineChart(LineChartConfig{
+		Height:  8,
+		Markers: []ChartMarker{{Index: 1, Label: "v1"}},
+		Series:  []LineSeries{{Name: "S", Values: []float64{0, 1}}},
+	}))
+	if !strings.Contains(small, `viewBox="0 0 360 19"`) || !strings.Contains(small, `d="M0,15 L360,14"`) {
+		t.Errorf("small height with marker inverted or clipped:\n%s", small)
+	}
+	// Narrow width with axis must expand SVG width so plot stays inside viewBox.
+	narrow := string(LineChart(LineChartConfig{
+		Width:    32,
+		ShowAxis: true,
+		Max:      100,
+		Series:   []LineSeries{{Name: "S", Values: []float64{0, 100}}},
+	}))
+	if !strings.Contains(narrow, `viewBox="0 0 48 `) {
+		t.Errorf("narrow width with axis did not expand viewBox:\n%s", narrow)
+	}
+	// Near-MaxFloat64 values and ±MaxFloat64 reference must keep finite coordinates without NaN/Inf/∞ or scale collapse.
+	huge := string(LineChart(LineChartConfig{
+		ShowAxis:  true,
+		Reference: &ChartReference{Value: math.MaxFloat64, Label: "max"},
+		Series:    []LineSeries{{Name: "S", Values: []float64{-math.MaxFloat64, math.MaxFloat64}}},
+	}))
+	if strings.Contains(huge, "NaN") || strings.Contains(huge, "Inf") || strings.Contains(huge, "∞") {
+		t.Errorf("huge values emitted non-finite coordinates:\n%s", huge)
+	}
+	nearMax := string(LineChart(LineChartConfig{
+		ShowAxis: true,
+		Series:   []LineSeries{{Name: "S", Values: []float64{1, 1.7e308}}},
+	}))
+	if strings.Contains(nearMax, "NaN") || strings.Contains(nearMax, "Inf") || strings.Contains(nearMax, "∞") {
+		t.Errorf("near-MaxFloat64 values emitted non-finite axis/coordinates:\n%s", nearMax)
+	}
+	// Extract the two plotted readings' Y coordinates and verify they do not collapse to one baseline.
+	start := strings.Index(nearMax, `d="M`)
+	if start < 0 {
+		t.Fatalf("near-MaxFloat64 missing path:\n%s", nearMax)
+	}
+	end := strings.IndexByte(nearMax[start+3:], '"')
+	pts := strings.Fields(nearMax[start+3 : start+3+end])
+	if len(pts) != 2 {
+		t.Fatalf("near-MaxFloat64 path points = %v, want 2", pts)
+	}
+	_, y0, ok0 := strings.Cut(pts[0], ",")
+	_, y1, ok1 := strings.Cut(pts[1], ",")
+	if !ok0 || !ok1 || y0 == y1 {
+		t.Errorf("near-MaxFloat64 series collapsed to baseline (%s vs %s):\n%s", y0, y1, nearMax)
+	}
+	// Negative ticks must be measured for axis gutter width.
+	neg := string(LineChart(LineChartConfig{
+		Width:    200,
+		ShowAxis: true,
+		Series:   []LineSeries{{Name: "S", Values: []float64{-1000000, 0}}},
+	}))
+	if strings.Contains(neg, `x="27"`) {
+		t.Errorf("negative axis ticks kept default 32px gutter instead of measuring -1000000:\n%s", neg)
 	}
 }

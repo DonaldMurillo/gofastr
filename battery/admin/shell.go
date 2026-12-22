@@ -34,7 +34,7 @@ func (b *Battery) mount() {
 	r := b.routes()
 	group := appui.NewScreenGroup(b.cfg.PathPrefix, b.layout(), b.gatePolicy()).Standalone()
 
-	b.screen(group, "", i18nui.AdminDashboard, true, b.renderDashboard)
+	b.screen(group, "", i18nui.AdminDashboard, true, b.renderDashboard).WithNoScreenCache()
 	b.screen(group, "/search", i18nui.AdminSearch, true, b.renderSearch)
 	b.screen(group, "/shortcuts", i18nui.ShortcutSheetTitle, false, b.renderShortcuts)
 	b.screen(group, "/account", i18nui.AdminAccountSettings, false, b.renderAccount)
@@ -60,6 +60,7 @@ type opsPage struct {
 	title      i18n.Phrase
 	draw       func(context.Context, map[string]string) render.HTML
 	platform   bool
+	noCache    bool
 }
 
 func (b *Battery) mountOpsPages(group *appui.ScreenGroup) {
@@ -69,17 +70,20 @@ func (b *Battery) mountOpsPages(group *appui.ScreenGroup) {
 			return
 		}
 		s := b.screen(group, p.path, p.title, false, p.draw)
+		if p.noCache {
+			s.WithNoScreenCache()
+		}
 		if p.platform {
 			s.WithPolicy(platformPolicy())
 		}
 		b.ops = append(b.ops, p)
 	}
-	mount(b.cfg.Queue != nil, opsPage{"/queue", "layers", i18nui.AdminQueue, b.renderQueue, true})
-	mount(b.db != nil, opsPage{"/audit", "activity", i18nui.AdminAudit, b.renderAudit, false})
-	mount(b.cfg.Policy != nil, opsPage{"/rbac/roles", "shield", i18nui.AdminRoles, b.renderRoles, true})
-	mount(b.cfg.Auth != nil, opsPage{"/rbac/users", "users", i18nui.AdminUserRoles, b.renderUsers, true})
-	mount(b.cfg.ProcessModules != nil, opsPage{"/modules", "cpu", i18nui.AdminModules, b.renderModules, true})
-	mount(len(b.cfg.EmailPreviews) > 0, opsPage{"/emails", "mail", i18nui.AdminEmails, b.renderEmails, false})
+	mount(b.cfg.Queue != nil, opsPage{"/queue", "layers", i18nui.AdminQueue, b.renderQueue, true, true})
+	mount(b.db != nil, opsPage{"/audit", "activity", i18nui.AdminAudit, b.renderAudit, false, true})
+	mount(b.cfg.Policy != nil, opsPage{"/rbac/roles", "shield", i18nui.AdminRoles, b.renderRoles, true, false})
+	mount(b.cfg.Auth != nil, opsPage{"/rbac/users", "users", i18nui.AdminUserRoles, b.renderUsers, true, false})
+	mount(b.cfg.ProcessModules != nil, opsPage{"/modules", "cpu", i18nui.AdminModules, b.renderModules, true, true})
+	mount(len(b.cfg.EmailPreviews) > 0, opsPage{"/emails", "mail", i18nui.AdminEmails, b.renderEmails, false, false})
 }
 
 func (b *Battery) offered(r *http.Request) bool { return b.authorized(r.Context()) }

@@ -3,6 +3,7 @@ summary: The telemetry plugin, which keeps an app's logs and traces in capped da
 code:
   - battery/telemetry/telemetry.go
   - battery/telemetry/agents.go
+  - battery/telemetry/visitors.go
   - internal/telemetry/
 docs:
   - framework/docs/content/telemetry.md

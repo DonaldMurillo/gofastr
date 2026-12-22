@@ -66,12 +66,19 @@ func TestRecordSummaryCSSControlsMobileScaleAndActionWidth(t *testing.T) {
 		`grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.55fr)`,
 		`border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)`,
 		`@media (max-width: 720px)`,
+		`container-type: inline-size`,
+		`@container (max-width: 36rem)`,
+		`overflow-wrap: anywhere`,
 		`font-size: var(--ui-record-summary-title-size-mobile, var(--text-2xl, 1.5rem))`,
 		`order: -1`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("RecordSummary CSS missing %q\ncss=%s", want, css)
 		}
+	}
+	mbCSS := metricBandCSS(style.Theme{})
+	if !strings.Contains(mbCSS, `@container (max-width: 32rem)`) {
+		t.Errorf("MetricBand CSS missing @container (max-width: 32rem)\ncss=%s", mbCSS)
 	}
 	// The tone tints the frame; a thick side stripe is the template tell
 	// the callout and notification sheets also refuse.

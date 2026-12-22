@@ -1,16 +1,52 @@
 package handler
 
-import "context"
+import (
+	"context"
+	"sync"
+)
 
 type userKey struct{}
+type userSlotKey struct{}
 type tenantKey struct{}
 type tenantIDKey struct{}
 type requestIDKey struct{}
 type loggerKey struct{}
 
+type userSlot struct {
+	mu   sync.Mutex
+	user any
+}
+
+func (s *userSlot) set(u any) {
+	s.mu.Lock()
+	s.user = u
+	s.mu.Unlock()
+}
+
+func (s *userSlot) get() any {
+	s.mu.Lock()
+	u := s.user
+	s.mu.Unlock()
+	return u
+}
+
+// TrackUser installs a request-scoped slot that SetUser updates, so an outer
+// middleware (such as telemetry) can observe the resolved principal after
+// downstream auth middleware finishes without depending on middleware order.
+func TrackUser(ctx context.Context) (context.Context, func() any) {
+	slot := &userSlot{}
+	if u, ok := GetUser(ctx); ok && u != nil {
+		slot.user = u
+	}
+	return context.WithValue(ctx, userSlotKey{}, slot), slot.get
+}
+
 // SetUser stores user in ctx and drops the principal checks installed for
 // the previous user.
 func SetUser(ctx context.Context, user any) context.Context {
+	if slot, _ := ctx.Value(userSlotKey{}).(*userSlot); slot != nil {
+		slot.set(user)
+	}
 	if cur, _ := ctx.Value(principalCheckKey{}).(*principalChecks); cur != nil {
 		ctx = context.WithValue(ctx, principalCheckKey{}, (*principalChecks)(nil))
 	}
