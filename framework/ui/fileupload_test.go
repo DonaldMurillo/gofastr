@@ -51,7 +51,7 @@ func TestFileUploadCarriesTheAnnouncementSentences(t *testing.T) {
 func TestFileUploadMultipleEnablesMultipleAttr(t *testing.T) {
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Multiple: true})
 	mustContain(t, h, "multiple")
-	mustContain(t, h, "Drop files here")
+	mustContain(t, h, "Choose files, or drop them here")
 }
 
 func TestFileUploadAcceptIsPassthrough(t *testing.T) {

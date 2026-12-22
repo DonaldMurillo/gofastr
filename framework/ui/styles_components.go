@@ -659,6 +659,10 @@ func formFieldCSS(theme style.Theme) string {
   /* A long label wraps rather than widening its track. */
   overflow-wrap: break-word;
 }
+/* Focus on a refused control scrolls to it with its label in view. */
+.fui-field [aria-invalid="true"] {
+  scroll-margin-block-start: calc(var(--ui-sticky-top, 0px) + 2 * var(--spacing-touch-target, 44px) + var(--spacing-xl, 24px));
+}
 /* A label hidden from view stays the control's accessible name. */
 .fui-field--label-hidden > .fui-field__label {
   position: absolute;

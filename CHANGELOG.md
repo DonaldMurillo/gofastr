@@ -250,6 +250,10 @@ few lines, and link the PR or the docs page for the rest.
 - An autogrowing `ui.TextArea` stops at 60vh and scrolls, so a long paste no
   longer pushes the send button screens away.
 - `ui.FileUpload` and `ui.FileDropzone` name a chosen file once.
+- Their prompt says "Choose a file, or drop it here", which is also true on a
+  touch screen. It used to ask for a drop or a click.
+- A refused field that takes focus scrolls into view with its label.
+- A printed page uses the theme's body font for its text. Only its headings did.
 - `ui.CodeBlock` counts one line as `1 line`.
 - With `--size-widget-bottom` set, a focused control stops above the bar fixed
   to the bottom instead of under it.

@@ -870,8 +870,8 @@
     "dropzone": {
       "maxSize": "Máx. {{n}} MB.",
       "maxSizeSuffix": " (máx. {{n}} MB)",
-      "promptMultiple": "Suelta archivos aquí o haz clic para elegirlos",
-      "promptSingle": "Suelta un archivo aquí o haz clic para elegirlo"
+      "promptMultiple": "Elige archivos o suéltalos aquí",
+      "promptSingle": "Elige un archivo o suéltalo aquí"
     },
     "empty": {
       "description": "No hay elementos que mostrar.",
@@ -1048,8 +1048,8 @@
     },
     "fileUpload": {
       "browse": "Examinar",
-      "dropzone": "Suelta archivos aquí o haz clic para elegirlos",
-      "dropzoneSingle": "Suelta un archivo aquí o haz clic para elegirlo",
+      "dropzone": "Elige archivos o suéltalos aquí",
+      "dropzoneSingle": "Elige un archivo o suéltalo aquí",
       "fileSelected": "{{name}} seleccionado.",
       "filesSelected": "{{n}} archivos seleccionados: {{names}}.",
       "maxSize": "Máx. {{n}} MB",
