@@ -14,15 +14,17 @@ const freePort = () => new Promise((ok) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); });
 });
 
-export async function startApp(extraEnv = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'fieldops-e2e-'));
-  const port = await freePort();
+// A release option keeps the data folder and secrets of an earlier start, as a redeploy does.
+export async function startApp(extraEnv = {}, release = {}) {
+  const dir = release.dir ?? mkdtempSync(join(tmpdir(), 'fieldops-e2e-'));
+  const port = release.port ?? await freePort();
   const env = {
     ...process.env, GOFASTR_DEV: '', GOFASTR_DOTENV: 'off', PORT: `localhost:${port}`,
     DATABASE_URL: `file:${join(dir, 'app.db')}`, DATA_DIR: dir, SMTP_HOST: '127.0.0.1', SMTP_PORT: '9',
-    JWT_SECRET: randomBytes(32).toString('hex'), GOFASTR_SECRET: randomBytes(32).toString('hex'), ...extraEnv,
+    JWT_SECRET: randomBytes(32).toString('hex'), GOFASTR_SECRET: randomBytes(32).toString('hex'), ...release.secrets, ...extraEnv,
   };
-  const proc = spawn(resolve('bin/fieldops'), [], { env });
+  const secrets = { JWT_SECRET: env.JWT_SECRET, GOFASTR_SECRET: env.GOFASTR_SECRET };
+  const proc = spawn(resolve('bin/fieldops'), [], { env, cwd: dir });
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
   proc.stderr.on('data', (d) => { log += d; });
@@ -33,11 +35,11 @@ export async function startApp(extraEnv = {}) {
     await new Promise((r) => setTimeout(r, 100));
   }
   return {
-    base, dir, log: () => log,
-    async stop() {
+    base, dir, port, secrets, log: () => log,
+    async stop({ keep = false } = {}) {
       proc.kill('SIGTERM');
       await new Promise((r) => (proc.exitCode === null ? proc.on('exit', r) : r()));
-      rmSync(dir, { recursive: true, force: true });
+      if (!keep) rmSync(dir, { recursive: true, force: true });
     },
   };
 }
