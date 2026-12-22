@@ -237,6 +237,7 @@ invariants:
       - test: framework.TestDevDBQueryOnlyReads
       - test: framework.TestOneReadStatement
       - test: framework.TestDevQueryLeavesTheEngineNoWrite
+      - test: framework.TestDevQueryMovesNoSequence
   - id: dev-db-query-leaves-no-session-behind
     rule: On Postgres dev_db_query always rolls back and retires its connection, so a setting or advisory lock it took never reaches a connection the app uses, and on every engine it stops at devQueryBudget.
     enforced_by:
@@ -402,11 +403,13 @@ decisions:
       - option: Add a tool that runs any statement.
         why: A write past the app skips its validation, hooks and owner scope, and leaves rows the app could never make; dev_request and the entity tools change data through the app.
     upholds: [dev-db-query-only-reads]
-  - id: dev-tools-show-panic-text
+  - id: dev-tools-show-error-and-panic-text
     date: 2026-12-22
     status: accepted
-    decision: The keyed dev tools answer with a panic's scrubbed text and stack, an exception to error-and-panic-text-only-in-operator-logs, for gofastr dev alone; the owner left the choice to the implementer and asked that it stay dev only.
+    decision: The keyed dev tools answer with the text of an error, the database's own included, and with a panic's text and stack, an exception for gofastr dev alone to refusals-are-rpc-errors and to error-and-panic-text-only-in-operator-logs. A panic's text loses its control characters and is cut to a length, and neither text is searched for secrets, so a password in a message reaches the agent.
     rejected:
+      - option: Answer "internal tool error" for a failed query or handler.
+        why: The agent wrote the statement or the code that failed, and cannot mend either without the reason.
       - option: Answer with the panic's Go type and leave its text to the log.
         why: The holder of the loop's key already reads that log through dev_output, so the agent would make a second call for the same text and nothing would be kept from it.
     revisit_if: These tools are served anywhere but under gofastr dev, or without the loop's key.

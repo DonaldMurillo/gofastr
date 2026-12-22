@@ -72,7 +72,8 @@ func (a *App) devQuery(ctx context.Context, text string, args []any, limit int) 
 	ctx, cancel := context.WithTimeout(ctx, devQueryBudget)
 	defer cancel()
 	err = a.inDevReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		// The engine prepares one statement and never a second one, whatever oneReadStatement made of the text.
+		// Postgres prepares one statement and refuses a second. SQLite's driver runs them all, and one can end the
+		// read-only mode, so there oneReadStatement alone stands in the way.
 		stmt, err := tx.PrepareContext(ctx, text)
 		if err != nil {
 			return err
