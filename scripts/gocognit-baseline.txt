@@ -2275,7 +2275,6 @@
 26 framework/migrate/schema_diff.go columnDefs
 194 framework/migrate/schema_diff.go diffEntity
 24 framework/migrate/schema_diff.go sqliteRebuildChange
-170 framework/migrate/snapshot.go GeneratePlan
 24 framework/migrate/snapshot.go diffTableIndices
 73 framework/migrate/snapshot.go snapshotFromPlan
 33 framework/migrate/snapshot.go sortDroppedTables

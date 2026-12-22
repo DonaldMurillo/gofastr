@@ -159,6 +159,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr migrate generate` keeps an index whose name moves to another
+  table.** The generated file created it while the old table still held the
+  name, which was skipped without an error, so the new table could end up with
+  no index, a unique one included.
 - **`gofastr migrate up --create-db` accepts an existing database named like
   `my-app`.** It refused the name before checking that the database was
   there. `EnsureDatabase` still refuses to create such a name.

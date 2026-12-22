@@ -131,6 +131,10 @@ invariants:
       - test: framework/migrate.TestGeneratePlan_LegacyNilIndices_EmitsIndices
       - test: framework/migrate.TestFittedIndexNameDropsNothing
       - test: framework/migrate.TestRetainedIndexDroppedOnRemoval
+  - id: moved-index-name-is-freed-first
+    rule: When a plan gives an index name to another table, the generated file drops the old holder's index before any table change, a table being dropped included, because CREATE INDEX IF NOT EXISTS skips a name still in use; every other index drop stays with its table's changes.
+    enforced_by:
+      - test: framework/migrate.TestIndexNameMovesBetweenTables
   - id: objects-wrap-table-changes
     rule: A generated migration drops removed routines, then changed and removed views deepest first, before any table change, and creates views and routines after them.
     enforced_by:
