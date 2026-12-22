@@ -450,7 +450,7 @@ func (s *stroker) cut(points polygon, closed bool) {
 	}
 	switch {
 	case c.hold:
-		// The browser joins the ends of one long dash only on a lone rectangle.
+		// The browser joins the ends of a dash as long as the line only on a lone rectangle.
 		s.line(points, s.box)
 	case len(c.first) > 0 && len(c.dash) > 0:
 		s.line(append(c.dash, c.first[1:]...), false)
