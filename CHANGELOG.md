@@ -219,6 +219,15 @@ few lines, and link the PR or the docs page for the rest.
 - A live region with a form no longer syncs as changed each time its channel
   is bumped. The form's CSRF token, masked anew in every render, counted as
   new content, so a reader who was typing saw "this changed" for nothing.
+- A form with a live region inside it goes on to its answer. A booking whose
+  region was read again while it was being sent stayed on the form, and said
+  that the time it had just booked was taken.
+- Without a connection, a `data-cui-spa` form, a confirm and the leave guard
+  still answer when none of them was used before it dropped. A press did
+  nothing, or left for the browser's error page. The toast says that nothing
+  was sent, in the new phrase `runtime.submit_offline`.
+- A form does not go out while a file that was too large is still named beside
+  its picker. It used to go without the file.
 - The toast that says no answer came to a submit leaves when a later submit is
   answered, instead of staying after the connection is back.
 - A server's refusal of a `ui.FileUpload` is dressed as an error, and an error

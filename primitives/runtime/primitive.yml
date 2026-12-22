@@ -309,6 +309,11 @@ invariants:
     rule: A plain form that got no answer toasts runtime.submit_failed with runtime.submit_lost under it, and the toast stays until it is closed, because the save may have gone through.
     enforced_by:
       - test: core-ui/runtime.TestPlainTransportAbortSurfacesFailure
+  - id: forms-answer-offline
+    rule: A page with a data-cui-spa form, a data-cui-confirm or a leave guard fetches rpc and confirm while it is idle, so that a press after the connection dropped still asks, says runtime.submit_offline and leaves the page and its words where they are.
+    enforced_by:
+      - test: framework/ui.TestFormsAnswerOffline
+    judge: Does this change add a module that a press on a form needs first and that is fetched only by that press?
   - id: a-redrawn-form-keeps-its-redirect
     rule: A plain form follows the redirect of its own save even when a live region redrew without it before the answer; a navigation or a newer save still wins.
     enforced_by:

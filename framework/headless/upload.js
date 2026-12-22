@@ -27,7 +27,19 @@
       box.append(p);
     }
     const clear = root.querySelector('[data-hui-drop-clear]');
-    if (clear) clear.hidden = !input.files.length;
+    if (clear) clear.hidden = !big && !input.files.length;
+  }, true);
+
+  // A form does not go out without a file its reader chose: they choose
+  // another, or take this one back.
+  doc.addEventListener('submit', (e) => {
+    const no = e.target.querySelector?.('[data-hui-drop-error]'), box = no?.closest('[data-hui-field],[data-hui-drop]');
+    const clear = box?.querySelector('[data-hui-drop-clear]');
+    if (!clear || clear.hidden) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    clear.focus();
+    box.scrollIntoView({ block: 'nearest' });
   }, true);
 
   doc.addEventListener('click', (e) => {

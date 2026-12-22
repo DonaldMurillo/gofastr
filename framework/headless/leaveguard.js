@@ -164,12 +164,14 @@
     asking = true;
     NS.loadModule('confirm')
       .then(() => NS.askWords({ message: messageOf(f), title: f.getAttribute('data-hui-leave-guard-title'), accept: f.getAttribute('data-hui-leave-guard-accept'), cancel: f.getAttribute('data-hui-leave-guard-cancel'), danger: true }))
+      // No dialog to be had (the connection is gone): the browser's asks.
+      .catch(() => window.confirm?.(messageOf(f)) ?? true)
       .then((yes) => {
         asking = false;
         if (!yes) return;
         for (let d; (d = dirtyIn(scope));) mark(d, false);
         retry();
-      }, () => { asking = false; });
+      });
     return false;
   }
 

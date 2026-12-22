@@ -15,6 +15,7 @@ var (
 	saySubmitFailed      = i18n.Define("runtime.submit_failed", "Could not complete that submission.")
 	sayRequestFailed     = i18n.Define("runtime.request_failed", "Request failed")
 	sayRequestFailedCode = i18n.Define("runtime.request_failed_status", "Request failed ({{status}})")
+	saySubmitOffline     = i18n.Define("runtime.submit_offline", "You are offline, so nothing was sent.")
 	saySubmitLost        = i18n.Define("runtime.submit_lost", "No answer came back. Check whether it went through before sending it again.")
 	sayNetworkError      = i18n.Define("runtime.network_error", "Network error: please try again")
 	sayDone              = i18n.Define("runtime.done", "Done")
@@ -29,6 +30,6 @@ var (
 func init() {
 	RegisterStrings(sayNotifications, sayDismissNotice, sayLoadFailedStatus, sayLoadFailed,
 		sayNeedsServer, sayPanelFailed, sayPanelLimit, sayPanelLimitHint, sayPartFailed, saySubmitFailed,
-		sayRequestFailed, sayRequestFailedCode, saySubmitLost, sayNetworkError, sayDone, sayEmbedFailed,
+		sayRequestFailed, sayRequestFailedCode, saySubmitOffline, saySubmitLost, sayNetworkError, sayDone, sayEmbedFailed,
 		sayEmbedNoLinks, sayEmbedNoForms, sayCharCount, sayElapsedMS, sayElapsedS)
 }

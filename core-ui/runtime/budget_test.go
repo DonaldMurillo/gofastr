@@ -2241,7 +2241,11 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// replaced while this module loaded is not sent (2026-12-22,
 		// TestChoiceRPCKeepsItsSelection).
 		// 4509 measured with both of these together; plus 2 clearance.
-		"rpc": 4511,
+		// 4566 measured (+57) after a send with no connection says that
+		// nothing was sent, and an RPC form's lost answer stays on screen as
+		// a plain form's does (2026-12-22, TestFormsAnswerOffline). The
+		// sentence depends on this module's own failure; plus 2 clearance.
+		"rpc": 4568,
 	}
 	const coreOverride = 0
 

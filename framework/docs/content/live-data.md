@@ -547,6 +547,9 @@ an element there with `data-cui-live-held` and `hidden` is shown meanwhile, to
 say that something changed. Its words come from the content that waits, so it
 can name what happened and who did it.
 
+A region inside a form waits while that form is being sent, and for a moment
+after a send that went through, so the page can go on to the answer.
+
 A stale region carries `data-cui-live-stale`. `window.__gofastr.liveStatus`
 holds `{stale, addresses, syncFailing}`, updated in place, and
 `gofastr:live-status` fires on `document` each time the addresses or
