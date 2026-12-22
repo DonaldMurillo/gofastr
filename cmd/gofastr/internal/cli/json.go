@@ -44,6 +44,14 @@ func JSONWriter() *os.File {
 	return os.Stdout
 }
 
+// ProtocolStdout is the process's own stdout, which a BeginJSON session keeps from every other writer.
+func ProtocolStdout() *os.File {
+	if currentJSON != nil {
+		return currentJSON.writer
+	}
+	return os.Stdout
+}
+
 // InJSONSession reports whether BeginJSON is currently active.
 func InJSONSession() bool {
 	return currentJSON != nil

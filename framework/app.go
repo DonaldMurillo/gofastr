@@ -319,6 +319,7 @@ type App struct {
 	tlsEnvErr   error
 	cspLog      cspLogLimit
 
+	devInspect                 *devInspector
 	mcpIntrospection           bool
 	mcpControl                 bool
 	mcpControlGate             func(ctx context.Context) error
@@ -1413,8 +1414,14 @@ func (a *App) installMiddleware() {
 	if !a.trustedProxies.Empty() {
 		a.router.Use(a.stampTrustedProxies)
 	}
+	if a.devInspect = newDevInspector(); a.devInspect != nil {
+		a.router.Use(a.devInspect.requests.middleware())
+	}
 	if !a.noDefaults {
 		a.router.Use(DefaultMiddleware(a)...)
+	}
+	if a.devInspect != nil {
+		a.router.Use(devRequestInside())
 	}
 	if a.idempotency != nil {
 		a.router.UseInner(middleware.Idempotency(*a.idempotency))

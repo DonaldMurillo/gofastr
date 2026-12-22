@@ -2222,7 +2222,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// in place until the response settles instead of clearing before fetch
 		// and clear synchronously on 2xx with a stale guard (2026-12-16,
 		// TestDispatchRPC_RetryKeepsErrorsUntilResponse).
-		"rpc": 4361,
+		// 4374 measured (+13, 2 clearance) after a radio another one
+		// replaced while this module loaded is not sent (2026-12-22,
+		// TestChoiceRPCKeepsItsSelection).
+		"rpc": 4376,
 		// 3228 measured + 2 (2026-12-22), over the goal by the owner's
 		// decision (over-the-size-goal in primitives/runtime/rtc). It
 		// bought an answer that says which offer it is for

@@ -44,6 +44,9 @@ invariants:
     rule: ReplayJob on DBQueue, MemoryQueue and RedisQueue answers true only when it queued a failed job again, re-enqueues a dead job at most once across concurrent callers, leaves the job replayable if a replay fails or panics, and returns false with a nil error for an unknown id, a job that is not failed and a second replay.
     enforced_by:
       - test: battery/queue.TestReplayJobReportsWhetherItQueued
+      - test: battery/queue.TestRedisReplayWithoutScriptsQueuesOnce
+      - test: battery/queue.TestRedisReplayWithoutScriptsKeepsAFailedReplay
+      - test: battery/queue.TestRedisReplayWithoutScriptsSurvivesACancelledRequest
       - test: battery/queue.TestBrowseAndReplayParityConcurrent
       - test: battery/queue.TestMemoryReplayWhileFirstReplayIsReturning
       - test: battery/queue.TestMemoryReplayFencesConcurrentCalls
