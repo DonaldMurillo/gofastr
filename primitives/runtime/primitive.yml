@@ -136,8 +136,9 @@ invariants:
       - test: core-ui/runtime.TestPushSubscribersReconnectAcrossNavigation
       - test: core-ui/runtime.TestNeededModules_SSEOpensOnPushTargets
   - id: hidden-page-holds-no-stream
-    rule: Between pagehide and pageshow a page holds no event stream; a DOM scan, a rejoin or a pending retry in that window opens none, and pageshow from the back/forward cache opens one.
+    rule: Between pagehide and pageshow a page holds no event stream; a DOM scan, a rejoin or a pending retry in that window opens none, and pageshow from the back/forward cache opens one. A tab out of sight holds none either, unless a data-cui-push island is on it, and opens one when it is seen again.
     enforced_by:
+      - test: core-ui/runtime.TestATabOutOfSightHoldsNoStream
       - test: core-ui/runtime.TestSSEClosesStreamOnHardNav
       - test: core-ui/runtime.TestSSERetriesBackOffWithJitter
       - test: framework/uie2e.TestLiveE2E_RealServerTwoSessions

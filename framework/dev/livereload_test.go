@@ -77,6 +77,9 @@ func TestRegisterServesScript(t *testing.T) {
 	if !strings.Contains(body, "EventSource") {
 		t.Fatalf("script body missing EventSource:\n%s", body)
 	}
+	if !strings.Contains(body, "document.hidden") {
+		t.Fatalf("a tab out of sight keeps its connection:\n%s", body)
+	}
 	if !strings.Contains(body, "location.reload") {
 		t.Fatalf("script body missing reload trigger:\n%s", body)
 	}

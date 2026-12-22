@@ -509,6 +509,12 @@ A stream also closes when the request's user or tenant is no longer the
 one it was admitted as, checked before every frame and every recheck. The
 page reconnects and joins again as the new one.
 
+A tab nobody is looking at holds no stream, so many open tabs do not use
+up the browser's six connections to a host over HTTP/1.1. When the tab is
+seen again its stream joins and the page reads everything again. A page
+with a `data-cui-push` island keeps its stream, since a pushed island
+cannot read itself again.
+
 ### Knowing the page is stale
 
 The runtime tells the page when what it shows may be out of date, and

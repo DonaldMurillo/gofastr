@@ -170,8 +170,12 @@ func SetHeartbeatIntervalForTest(_ interface{ Helper() }, d time.Duration) func(
 
 const liveReloadJS = `(() => {
   let lastBuildId = null;
+  let es = null;
+  // A tab out of sight gives its connection back: a browser opens six to a host.
   const connect = () => {
-    const es = new EventSource('/__livereload');
+    if (document.hidden) { es?.close(); es = null; return; }
+    if (es) return;
+    es = new EventSource('/__livereload');
     es.addEventListener('ready', (e) => {
       if (e.data && e.data !== lastBuildId) {
         if (lastBuildId !== null) {
@@ -183,5 +187,6 @@ const liveReloadJS = `(() => {
     });
     es.addEventListener('error', () => {});
   };
+  document.addEventListener('visibilitychange', connect);
   connect();
 })();`
