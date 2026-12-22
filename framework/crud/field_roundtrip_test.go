@@ -44,6 +44,7 @@ func TestPGFieldRoundTrips(t *testing.T) {
 	t.Run("typed date", func(t *testing.T) { ch, _ := setup(t); checkTypedDateResave(t, ch) })
 	t.Run("json huge number", func(t *testing.T) { ch, _ := setup(t); checkJSONHugeNumber(t, ch) })
 	t.Run("typed timestamp", func(t *testing.T) { ch, _ := setup(t); checkTypedTimestamp(t, ch) })
+	t.Run("date column", func(t *testing.T) { ch, _ := setup(t); checkDateColumn(t, ch) })
 	t.Run("json", func(t *testing.T) { ch, db := setup(t); checkJSONString(t, ch, db, false) })
 }
 
@@ -157,6 +158,37 @@ func checkTimestampFilter(t *testing.T, ch *CrudHandler) {
 	}
 }
 
+func TestDateColumnComparesByDay(t *testing.T) {
+	ch, _ := roundTripHandler(t)
+	checkDateColumn(t, ch)
+}
+
+// SQLite holds a Date as the text "2025-03-04", so a time bound with its
+// clock sorted after every row of its own day: Eq and Gte missed them and
+// Lt took them.
+func checkDateColumn(t *testing.T, ch *CrudHandler) {
+	if w := rtCreate(t, ch, `{"day":"2025-03-04"}`); w.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", w.Code, w.Body.String())
+	}
+	day := entity.NewDateColumn("day")
+	midnight := time.Date(2025, 3, 4, 0, 0, 0, 0, time.UTC)
+	ahead := time.FixedZone("", 2*3600)
+	checkTypedCounts(t, ch, []typedCount{
+		{"eq", day.Eq(midnight), 1},
+		{"eq pointer", day.Eq(&midnight), 1},
+		{"eq afternoon", day.Eq(midnight.Add(15 * time.Hour)), 1},
+		{"eq midnight ahead of UTC", day.Eq(time.Date(2025, 3, 4, 0, 0, 0, 0, ahead)), 1},
+		{"eq text", day.Eq("2025-03-04"), 1},
+		{"eq RFC 3339 text", day.Eq("2025-03-04T00:00:00Z"), 1},
+		{"eq next day", day.Eq(midnight.AddDate(0, 0, 1)), 0},
+		{"gt", day.Gt(midnight), 0},
+		{"gte", day.Gte(midnight), 1},
+		{"lt", day.Lt(midnight), 0},
+		{"lte", day.Lte(midnight), 1},
+		{"between", entity.And(day.Gt(midnight.AddDate(0, 0, -1)), day.Lt(midnight.AddDate(0, 0, 1))), 1},
+	})
+}
+
 func TestTypedTimestampMatchesStored(t *testing.T) {
 	ch, _ := roundTripHandler(t)
 	checkTypedTimestamp(t, ch)
@@ -171,11 +203,7 @@ func checkTypedTimestamp(t *testing.T, ch *CrudHandler) {
 	}
 	col := entity.NewTimestampColumn("occurred_at")
 	at := time.Date(2026, 10, 27, 12, 0, 0, 0, time.FixedZone("", 2*3600))
-	cases := []struct {
-		name string
-		cond entity.Condition
-		want int
-	}{
+	checkTypedCounts(t, ch, []typedCount{
 		{"eq Z text", col.Eq("2026-10-27T10:00:00Z"), 1},
 		{"eq offset text", col.Eq("2026-10-27T12:00:00+02:00"), 1},
 		{"eq time.Time", col.Eq(at), 1},
@@ -185,7 +213,18 @@ func checkTypedTimestamp(t *testing.T, ch *CrudHandler) {
 		{"lt Z text", col.Lt("2026-10-27T10:00:00Z"), 0},
 		{"gt offset text", col.Gt("2026-10-27T11:00:00+02:00"), 1},
 		{"gt time.Time", col.Gt(at), 0},
-	}
+	})
+}
+
+type typedCount struct {
+	name string
+	cond entity.Condition
+	want int
+}
+
+// checkTypedCounts counts the rows each condition matches in a TypedQuery.
+func checkTypedCounts(t *testing.T, ch *CrudHandler, cases []typedCount) {
+	t.Helper()
 	for _, c := range cases {
 		type row struct {
 			ID int `json:"id"`

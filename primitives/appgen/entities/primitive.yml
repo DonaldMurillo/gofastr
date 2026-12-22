@@ -40,6 +40,10 @@ invariants:
     rule: The typed columns leave out the generated id's duplicate and every NoQuery field, so TypedQuery cannot filter on what the HTTP surface refuses.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestTypedColumnRendererOmitsNoQueryFields
+  - id: date-field-gets-a-date-column
+    rule: A date field's typed column is a framework.DateColumn and a timestamp field's a framework.TimestampColumn.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestColumnConstructorAll
   - id: key-params-are-free-names
     rule: A composite key's parameter that is a keyword, an imported package, a local of the generated method or an earlier key's parameter gains a Key suffix until it is free.
     enforced_by:

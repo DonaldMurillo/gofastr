@@ -46,6 +46,7 @@ type (
 	FloatColumn             = entity.FloatColumn
 	BoolColumn              = entity.BoolColumn
 	TimestampColumn         = entity.TimestampColumn
+	DateColumn              = entity.DateColumn
 	UUIDColumn              = entity.UUIDColumn
 	ValidatorFunc           = entity.ValidatorFunc
 	ValidationRegistry      = entity.ValidationRegistry
@@ -96,6 +97,8 @@ func NewFloatColumn(name string) entity.FloatColumn { return entity.NewFloatColu
 func NewBoolColumn(name string) entity.BoolColumn { return entity.NewBoolColumn(name) }
 
 func NewTimestampColumn(name string) entity.TimestampColumn { return entity.NewTimestampColumn(name) }
+
+func NewDateColumn(name string) entity.DateColumn { return entity.NewDateColumn(name) }
 
 func NewUUIDColumn(name string) entity.UUIDColumn { return entity.NewUUIDColumn(name) }
 
