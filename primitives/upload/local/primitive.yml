@@ -61,6 +61,10 @@ invariants:
       - test: core/upload.TestLocalDeleteIsIdempotent
       - test: battery/storage.TestLocalDirectoryKeyIsNotAnObject
       - test: battery/storage.TestLocalDeleteIsIdempotent
+  - id: key-under-a-file-is-not-found
+    rule: Get and GetRange of a key whose path runs through a stored file, such as photo.jpg/x, wrap ErrNotFound, so ServeHandler answers 404.
+    enforced_by:
+      - test: core/upload.TestKeyUnderAFileIsNotFound
   - id: delete-is-idempotent
     rule: Delete of a key that names no object returns nil.
     enforced_by:
