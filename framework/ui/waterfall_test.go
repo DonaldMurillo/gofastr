@@ -146,6 +146,29 @@ func TestWaterfallEscapesText(t *testing.T) {
 	}
 }
 
+func TestWaterfallInteractiveLinksAndSanitization(t *testing.T) {
+	h := string(ui.Waterfall(ui.WaterfallConfig{
+		Label: "Request steps",
+		Steps: []ui.WaterfallStep{
+			{Label: "SELECT", Dur: 10 * time.Millisecond, Tone: ui.WaterfallInfo, Href: "/telemetry/requests?trace=abc&span=01", Selected: true},
+			{Label: "BAD", Dur: 5 * time.Millisecond, Tone: ui.WaterfallSuccess, Href: "javascript:alert(1)"},
+		},
+	}))
+	for _, want := range []string{
+		"fui-waterfall__row--selected",
+		"fui-waterfall__bar--info",
+		"fui-waterfall__bar--success",
+		`href="/telemetry/requests?trace=abc&amp;span=01"`,
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("missing %q in:\n%s", want, h)
+		}
+	}
+	if strings.Contains(h, "javascript:") {
+		t.Errorf("SECURITY: unsafe javascript: href reached waterfall HTML:\n%s", h)
+	}
+}
+
 func TestDurationText(t *testing.T) {
 	for d, want := range map[time.Duration]string{
 		0:                       "0 µs",
@@ -180,5 +203,15 @@ func TestWaterfallNoteSaysTheToneInWords(t *testing.T) {
 	}
 	if n := strings.Count(out, `class="fui-waterfall__note`); n != 2 {
 		t.Errorf("%d notes drawn, want 2: a step with no Note draws none", n)
+	}
+	linked := string(ui.Waterfall(ui.WaterfallConfig{Label: "steps", Steps: []ui.WaterfallStep{
+		{Label: "db.query", Dur: time.Second, Href: "/trace?span=abc"},
+		{Label: "unsafe", Dur: time.Second, Href: "javascript:alert(1)"},
+	}}))
+	if !strings.Contains(linked, `<span class="fui-waterfall__name"><a class="fui-waterfall__link" href="/trace?span=abc">db.query</a></span>`) {
+		t.Errorf("step label was not wrapped in anchor when Href is valid:\n%s", linked)
+	}
+	if !strings.Contains(linked, `<span class="fui-waterfall__name">unsafe</span>`) {
+		t.Errorf("refused Href did not render plain label text:\n%s", linked)
 	}
 }

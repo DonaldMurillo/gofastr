@@ -1456,7 +1456,7 @@ func dataTableCSS(_ style.Theme) string {
    The empty state stays in view at the scroll region's width instead
    of scrolling off with the head, and wraps. */
 [data-cui-comp="ui-data-table"].is-empty .fui-data-table__scroll { container-type: inline-size; }
-[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])).fui-data-table__empty { white-space: normal; }
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])).fui-data-table__empty { white-space: normal; block-size: auto; }
 [data-cui-comp="ui-data-table"] .fui-data-table__empty > * {
   position: sticky;
   inset-inline-start: var(--spacing-lg, 16px);

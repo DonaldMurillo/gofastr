@@ -248,3 +248,16 @@ func TestPreloadOptionValidatesMode(t *testing.T) {
 	}()
 	app.Preload("sometimes")
 }
+
+func TestNoScreenCacheOptionSetsRouteEntry(t *testing.T) {
+	a := app.NewApp("t")
+	a.Register("/live", &stubComp{html: "L"}, nil, app.NoScreenCache())
+	a.Register("/cached", &stubComp{html: "C"}, nil)
+	got := map[string]bool{}
+	for _, e := range a.Routes() {
+		got[e.Path] = e.NoScreenCache
+	}
+	if !got["/live"] || got["/cached"] {
+		t.Fatalf("NoScreenCache routes = %v, want /live=true /cached=false", got)
+	}
+}

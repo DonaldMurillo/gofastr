@@ -288,7 +288,7 @@ var layoutGuides = map[string]componentGuide{
 	},
 	"listdetail": {
 		Use:     "Pair a scrollable master list beside a routed detail slot. Mount ListDetail in a shared group layout so navigating to another record replaces only Detail while keeping list DOM and scroll position intact.",
-		Notes:   "ListLabel is required and names the scrollable <nav> landmark (tabindex=\"0\" for keyboard scrolling). Below 48rem (768px), panes stack by default; set MobileSinglePane: true to show only the list when Detail renders ui.ListDetailPlaceholder(...) and only the detail with a phone-only BackHref link when a record is selected. BackHref panics unless MobileSinglePane is true.",
+		Notes:   "ListLabel is required and names the scrollable <nav> landmark (tabindex=\"0\" for keyboard scrolling). Below 38rem container width, panes stack by default; set MobileSinglePane: true to show only the list when Detail renders ui.ListDetailPlaceholder(...) and only the detail with a phone-only BackHref link when a record is selected. BackHref panics unless MobileSinglePane is true.",
 		Symbols: []string{"ListDetail", "ListDetailConfig", "ListDetailPlaceholder"},
 		Related: []string{"panehost", "workbench", "card", "sidebar"},
 		Examples: []componentExample{
@@ -1115,7 +1115,7 @@ func exampleListDetailSelected(ctx context.Context) render.HTML {
 			Variant:     ui.CardOutlined,
 			ExtraAttrs:  html.Attrs{"data-guide-ld-detail": selected.Slug},
 			Footer:      ui.Link(ui.LinkConfig{Href: selected.DocHref, Text: "Open full guide"}),
-		}, html.Paragraph(html.TextConfig{}, render.Text("Narrow the viewport below 48rem to see Detail take the full width with the BackHref link above it."))),
+		}, html.Paragraph(html.TextConfig{}, render.Text("Narrow the container below 38rem to see Detail take the full width with the BackHref link above it."))),
 	})
 }
 

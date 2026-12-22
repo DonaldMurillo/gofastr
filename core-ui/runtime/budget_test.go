@@ -1798,7 +1798,9 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// measured (2026-12-18) once its fills ask it before any seed lands.
 		// +40 (2026-12-19, #1118) after forwarding NS._styleHdr and
 		// NS._adoptPartialCSS on partial navigation fetches, plus 2 clearance.
-		"envelope": 8327,
+		// +16 (2026-12-21) after honoring per-route noCache in cacheScreen
+		// (8343 measured + 2 clearance).
+		"envelope": 8345,
 		// widgets 3077 measured (2026-10-07): a widget-scoped form's
 		// data-cui-confirm gate cancels the submit and hands it to the
 		// confirm demand module, the same synchronous gate core runs for

@@ -309,12 +309,14 @@ func cardCSS(t style.Theme) string {
 [data-cui-comp="ui-card"].fui-card--row { box-shadow: none; border-color: transparent; border-radius: var(--radii-sm); background: transparent; overflow: visible; }
 [data-cui-comp="ui-card"].fui-card--row.fui-card--interactive:hover { transform: none; translate: none; box-shadow: none; background: var(--color-surface-soft); }
 [data-cui-comp="ui-card"].fui-card--row.fui-card--interactive:active { translate: none; box-shadow: none; }
+[data-cui-comp="ui-card"].fui-card--row.fui-card--interactive[aria-current="page"] { border-color: var(--color-border-strong); }
 [data-cui-comp="ui-card"].fui-card--row .fui-card__inner { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--spacing-xs); padding: var(--spacing-xs) var(--spacing-sm); }
+:where([data-cui-comp="ui-card"]:not(:has(> .fui-card__inner))).fui-card--row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--spacing-xs, 2px) var(--spacing-sm, 4px); padding: var(--spacing-md, 8px) var(--spacing-md, 8px); }
 [data-cui-comp="ui-card"].fui-card--row .fui-card__header { display: contents; }
 [data-cui-comp="ui-card"].fui-card--row .fui-card__heading { grid-column: 1; grid-row: 1; font-size: var(--text-xs); font-weight: var(--font-weight-normal); color: var(--color-text-muted); }
 [data-cui-comp="ui-card"].fui-card--row .fui-card__description { grid-column: 1 / -1; grid-row: 2; color: var(--color-text); line-height: calc(var(--leading-snug, 1.4) - 0.1); }
 [data-cui-comp="ui-card"].fui-card--row .fui-card__body { grid-column: 2; grid-row: 1; padding: 0; }
-[data-cui-comp="ui-card"].fui-card--row .fui-card__footer { grid-column: 1 / -1; }` +
+[data-cui-comp="ui-card"].fui-card--row .fui-card__footer { grid-column: 1 / -1; padding: 0; border-top: 0; font-size: var(--text-xs, 0.75rem); gap: var(--spacing-sm, 4px); }` +
 		customModsCSS(cardMods, "ui-card", "fui-card", t)
 }
 
