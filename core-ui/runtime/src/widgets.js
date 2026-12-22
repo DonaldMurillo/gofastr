@@ -36,7 +36,7 @@
     root.id ||= name;
     for (const trigger of document.querySelectorAll('[data-cui-open="' + CSS.escape(name) + '"]')) {
       trigger.setAttribute('aria-controls', root.id);
-      trigger.setAttribute('aria-expanded', String(t === 'fui:widget-open'));
+      trigger.setAttribute('aria-expanded', t === 'fui:widget-open');
     }
     document.dispatchEvent(new CustomEvent(t, { detail: d }));
   };
@@ -44,11 +44,16 @@
   // the widget-UI family; gofastr: stays reserved for window-level
   // navigation events). One shared dispatch spelling: three inline
   // CustomEvent constructions pushed the module past its gzip budget.
-  window.__gofastr = window.__gofastr || {};
+  const NS = window.__gofastr ||= {};
 
-  const NS = window.__gofastr;
+  // A tab opened before a deploy has a boot.js without _rpcClick.
+  NS._rpcClick ||= (n, e) => {
+    if (NS._isF(n) || NS._E('getAttribute', n, 'data-cui-rpc-trigger') === 'input') return;
+    e.preventDefault();
+    return NS._rpc(n).catch(NS._rpcUnavailable);
+  };
 
-  NS._chromeCache = NS._chromeCache || {};
+  NS._chromeCache ||= {};
 
   // The epoch of the last navigation that committed (set on
   // gofastr:navigate below). An open is stale once a navigation that
@@ -77,7 +82,7 @@
   // during the navigation now committing.
   // A registry read as an own property: an attribute-borne name like
   // "constructor" must not resolve to an Object.prototype member.
-  const own = n => Object.prototype.hasOwnProperty.call(NS._widgets, n) ? NS._widgets[n] : null;
+  const own = name => Object.hasOwn(NS._widgets, name) ? NS._widgets[name] : null;
   const stamp = (name, e, layer) => { const r = own(name); if (r) { r.ep = e; r.layer = layer; } };
   const layerCurrent = (layer, generation) => !layer || layer.isConnected && layer._cuiGen === generation;
 
@@ -85,7 +90,7 @@
     for (const name of [...NS._modalStack].reverse()) if (own(name)?.layer === layer) NS.closeWidget(name);
   };
 
-  const catalogEntry = name => NS._widgetCatalog && Object.prototype.hasOwnProperty.call(NS._widgetCatalog, name) ? NS._widgetCatalog[name] : null;
+  const catalogEntry = name => NS._widgetCatalog && Object.hasOwn(NS._widgetCatalog, name) ? NS._widgetCatalog[name] : null;
 
   NS.openWidget = async function (name, opts) {
     const entry = catalogEntry(name);
@@ -257,7 +262,7 @@
   NS._syncDeepLinks = function () {
     const opens = [];
     const cat = NS._widgetCatalog || {};
-    const url = new URL(window.location.href);
+    const url = new URL(location.href);
     for (const name in cat) {
       const cfg = cat[name].cfg;
       if (!cfg.deepLinkKey || !cfg.deepLinkValue) continue;
@@ -284,7 +289,7 @@
   // Core's boot and navigate passes both end here, so the loop lives
   // once, in the module, not twice in core.
   NS._catalogPass = function (list) {
-    const cat = NS._widgetCatalog = NS._widgetCatalog || {};
+    const cat = NS._widgetCatalog ||= {};
     const mounts = [];
     for (const item of list) {
       cat[item.cfg.name] = item;
@@ -468,7 +473,7 @@
         .then((state) => {
           for (const k in state) {
             const existing = NS._signals[k];
-            if (existing && existing.value !== undefined) continue;
+            if (existing?.value !== undefined) continue;
             NS.setSignal(k, state[k]);
           }
         })

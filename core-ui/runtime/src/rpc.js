@@ -200,6 +200,8 @@
       // The question put a clicked checkbox or radio back; an input event's stayed.
       if (!opts?.input && _cb.test(node.type)) node.checked = node.type === 'radio' || !node.checked;
     }
+    // Another radio replaced this one while the module loaded.
+    if (node.type === 'radio' && !node.checked) return;
     if (once && _hd(node, sig, opts, snap)) return;
     // The form holds an edit newer than the save while its editable
     // controls now differ from edit, which starts from the queued/cold
