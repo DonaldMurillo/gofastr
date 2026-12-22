@@ -52,6 +52,10 @@ generators omitted the `context` import. The committed baseline includes the
 one-line import fix (documented here, not in `migration.patch`, because it is a
 same-version generator bug, not a cross-version migration step).
 
+The indirect dependencies in each `go.mod` are newer than the ones that release
+shipped with: they are raised when an older version has a published
+vulnerability. The `gofastr` version stays at the fixture's release.
+
 ## What the driver does
 
 Per fixture, `TestHistoricalUpgrades`:
