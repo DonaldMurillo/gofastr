@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -207,6 +208,24 @@ func TestCanvasDemoKeepsSlowRequestsOnTheChart(t *testing.T) {
 	_, up := latencyScales(now)
 	if box := (latencyArea{From: now.Add(-2 * time.Minute), To: now, Fastest: 1000, Slowest: math.Pow(10, up.Value(0))}); !box.holds(slow) {
 		t.Error("a box to the top of the chart leaves out the slowest request")
+	}
+}
+
+// The chart and the poll's address place a request by the millisecond and by
+// its exact time, so a box keeps what it was drawn around.
+func TestCanvasDemoKeepsRequestsOnTheEdge(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000)
+	edge := request{At: now.Add(500 * time.Microsecond), Took: 30_056_692 * time.Nanosecond}
+	box := latencyArea{From: now.Add(-time.Minute), To: now, Fastest: 30.0566916864, Slowest: 100}
+	if !box.holds(edge) {
+		t.Error("a box to the right edge leaves out a request drawn there")
+	}
+	sent, err := url.ParseQuery(strings.TrimPrefix(box.query(), "?"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, ok := readLatencyArea(sent); !ok || !again.holds(edge) {
+		t.Errorf("the next poll asks for %v and leaves out the request", sent)
 	}
 }
 

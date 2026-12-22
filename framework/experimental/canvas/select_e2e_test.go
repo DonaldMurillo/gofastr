@@ -75,8 +75,8 @@ func TestAnAnswerSurvivesAnUpdate(t *testing.T) {
 		return `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '` + key + `', bubbles: true }));`
 	}
 	chromedptest.MustDo(t, tab, run(focusArea+`;`+press("ArrowRight")+press("Enter")+swapJS(slide(0, "", canvas.Rect{}))), poll(rowsJS+` === '80 40 40 20'`))
-	if got := ask(t, tab, `document.querySelectorAll('form').length`); got != "2" {
-		t.Errorf("the page has %s forms after one area was sent, want the drawing's and one that waits for the answer", got)
+	if got := ask(t, tab, `document.querySelectorAll('form').length`); got != "1" {
+		t.Errorf("the page has %s forms after one area was sent, want one", got)
 	}
 }
 
@@ -184,8 +184,43 @@ func TestOneFormWaits(t *testing.T) {
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`),
 		chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '84 40 40 20'`))
-	if got := ask(t, tab, `document.querySelectorAll('form').length`); got != "2" {
-		t.Errorf("the page has %s forms after two boxes, want the drawing's and one more", got)
+	if got := ask(t, tab, `document.querySelectorAll('form').length`); got != "1" {
+		t.Errorf("the page has %s forms after two boxes, want one", got)
+	}
+}
+
+// The answer to a box is dropped when an update takes its drawing away.
+func TestAFormGoesWithItsDrawing(t *testing.T) {
+	tab := slideTab(t)
+	const mark = `;for (const key of ['ArrowRight', 'Enter']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
+	chromedptest.MustDo(t, tab, run(focusArea+mark+swapJS("")), chromedp.Sleep(300*time.Millisecond))
+	if got := ask(t, tab, `document.querySelectorAll('form').length + ' ' + `+rowsJS); got != "0 " {
+		t.Errorf("without the drawing the forms and the rows are %q", got)
+	}
+}
+
+// An app's own form keeps its fields when a drawing sits in it, and gets none
+// of the drawing's.
+func TestADrawingInAForm(t *testing.T) {
+	tab := slideTab(t)
+	field := func(name string) render.HTML {
+		return render.VoidTag("input", map[string]string{"name": name, "value": name})
+	}
+	chromedptest.MustDo(t, tab, swapSlide(render.Tag("form", map[string]string{"id": "host"}, field("before"), slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40}), field("after"))),
+		run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '24 10 40 40'`))
+	if got := ask(t, tab, `new URLSearchParams(new FormData(document.querySelector('#host')))`); got != "before=before&after=after" {
+		t.Errorf("the app's form sends %s", got)
+	}
+}
+
+// A side the arrow key does not move keeps its length, however thin.
+func TestAThinBoxGrowsOneWay(t *testing.T) {
+	tab := slideTab(t)
+	shift := chromedp.KeyModifiers(chromedp.ModifierShift)
+	chromedptest.MustDo(t, tab, swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 1})), run(focusArea),
+		chromedp.KeyEvent(kb.ArrowRight, shift), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` !== ''`))
+	if got := ask(t, tab, rowsJS); got != "20 10 44 1" {
+		t.Errorf("Shift and an arrow to the right made the box %s", got)
 	}
 }
 

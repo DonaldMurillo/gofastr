@@ -1,5 +1,5 @@
 // canvas-select: lets the reader mark a box on a drawing, with a pointer or
-// the arrow keys, and submits it through the form's own RPC. Loaded by the
+// the arrow keys, and submits it through the RPC of its form. Loaded by the
 // kernel on [data-fui-canvas-select].
 (() => {
   'use strict';
@@ -17,7 +17,8 @@
   // with the page it is on (shown). focused is the id of the drawing that has
   // the keyboard focus.
   let id = '', box = null, unsent = false, drag = null, focused, shown = NS._navShown;
-  // The form that waits for the answer, by its drawing's id.
+  // The form that waits for the answer, by its drawing's id, while the drawing
+  // is in the page.
   const asking = new Map();
   const seen = new WeakSet();
 
@@ -25,8 +26,11 @@
   const look = () => { focused = document.activeElement?.closest(SEL)?.parentElement.id; };
   look();
 
-  const form = () => document.getElementById(id)?.querySelector(':scope > ' + SEL);
-  const fields = (f) => [...f.querySelectorAll('input')];
+  // The element over the drawing. Its form is in a template: an app's own form
+  // can be around the drawing, and a form in a form breaks both.
+  const area = () => document.getElementById(id)?.querySelector(':scope > ' + SEL);
+  const form = (f) => f.querySelector('template').content.firstElementChild;
+  const fields = (f) => [...form(f).querySelectorAll('input')];
   const size = (f) => f.getAttribute('data-fui-canvas-select').split(' ').map(Number);
   const spanOf = ([x0, y0, x1, y1]) => [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
 
@@ -56,11 +60,11 @@
   function set(b) {
     box = b;
     unsent = !!b;
-    show(form(), b);
+    show(area(), b);
   }
   // leave shows the server's box on the drawing the reader is done with.
   function leave() {
-    const f = form();
+    const f = area();
     if (f) show(f, sent(f));
   }
   function turnPage() {
@@ -88,7 +92,7 @@
   // answer to a form that has left the page, so a copy that no update of the
   // drawing replaces does the asking.
   function submit() {
-    const f = form();
+    const f = area();
     if (!f) return;
     const unit = size(f), b = box && spanOf(box);
     fields(f).forEach((input, i) => {
@@ -98,17 +102,14 @@
     });
     unsent = false;
     asking.get(id)?.remove();
-    const copy = f.cloneNode();
+    const copy = document.importNode(form(f), true);
     asking.set(id, copy);
-    copy.removeAttribute('data-fui-canvas-select');
-    copy.hidden = true;
-    copy.append(...fields(f).map((input) => input.cloneNode()));
     (f.closest('[data-cui-widget]') || document.body).append(copy);
     HTMLFormElement.prototype.requestSubmit.call(copy);
   }
 
   const at = (e) => {
-    const r = form().getBoundingClientRect();
+    const r = area().getBoundingClientRect();
     return [hold((e.clientX - r.left) / r.width), hold((e.clientY - r.top) / r.height)];
   };
 
@@ -123,14 +124,14 @@
   });
   function cancel(e) {
     if (drag?.pointer !== e.pointerId) return;
-    const f = form();
+    const f = area();
     set(drag.unsent || !f ? drag.was : sent(f));
     unsent = drag.unsent;
     drag = null;
   }
   document.addEventListener('pointercancel', cancel);
   document.addEventListener('pointermove', (e) => {
-    if (drag?.pointer !== e.pointerId || !form()) return;
+    if (drag?.pointer !== e.pointerId || !area()) return;
     // The button came up where the page could not see it.
     if (!e.buttons) return cancel(e);
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
@@ -174,6 +175,7 @@
       const b = box ? spanOf(box) : [0.4, 0.4, 0.6, 0.6];
       if (box) {
         by.forEach((d, i) => {
+          if (!d) return;
           const long = b[i + 2] - b[i];
           if (!e.shiftKey) b[i] = Math.min(1 - long, hold(b[i] + d * STEP));
           b[i + 2] = e.shiftKey ? Math.min(1, Math.max(b[i] + STEP, b[i + 2] + d * STEP)) : b[i] + long;
@@ -189,6 +191,11 @@
 
   function scan(root) {
     turnPage();
+    asking.forEach((f, of) => {
+      if (document.getElementById(of)) return;
+      f.remove();
+      asking.delete(of);
+    });
     const scope = root && root.querySelectorAll ? root : document;
     for (const f of [scope, ...scope.querySelectorAll(SEL)]) {
       if (!f.matches?.(SEL) || seen.has(f)) continue;

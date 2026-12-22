@@ -19,6 +19,8 @@ invariants:
       - test: framework/experimental/canvas/canvaspng.TestStrokeRectStartsAtItsTopLeft
       - test: framework/experimental/canvas/canvaspng.TestShrunkImagesAreAveraged
       - test: framework/experimental/canvas/canvaspng.TestTextWithNoRoom
+      - test: framework/experimental/canvas/canvaspng.TestNothingIsCopied
+      - test: framework/experimental/canvas/canvaspng.TestSmallGradientsAreScaledUp
   - id: draws-every-method
     rule: Every method of canvas.Context has a painter, and only the HTML of Place and Link is left out of a picture.
     enforced_by:

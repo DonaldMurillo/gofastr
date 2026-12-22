@@ -92,10 +92,11 @@ func radial(x0, y0, r0, x1, y1, r1 float64) func(x, y float64) (float64, bool) {
 	if dx == 0 && dy == 0 && dr == 0 {
 		return nil
 	}
-	a := dx*dx + dy*dy - dr*dr
+	unit := dx*dx + dy*dy + dr*dr
+	a := (dx*dx + dy*dy - dr*dr) / unit
 	return func(x, y float64) (float64, bool) {
 		px, py := x-x0, y-y0
-		b, c := px*dx+py*dy+r0*dr, px*px+py*py-r0*r0
+		b, c := (px*dx+py*dy+r0*dr)/unit, (px*px+py*py-r0*r0)/unit
 		first, last, ok := roots(a, b, c)
 		if !ok {
 			return 0, false

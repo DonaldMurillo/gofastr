@@ -97,7 +97,7 @@ invariants:
       - test: framework/experimental/canvas.TestADrawingThatLeftIsFreed
       - test: framework/experimental/canvas.TestTransitionJumps
   - id: marking-survives-an-update
-    rule: A box a reader is dragging, and one they have not sent while its drawing has the keyboard focus, stay when an update replaces the drawing, and so do that focus and the answer to a box on its way; any other box is the server's, which says it in Select.Area. A box ends with its page, and one still unsent when the reader starts another.
+    rule: A box a reader is dragging, and one they have not sent while its drawing has the keyboard focus, stay when an update replaces the drawing, and so do that focus and the answer to a box on its way; any other box is the server's, which says it in Select.Area. An update that takes the drawing away drops that answer. A box ends with its page, and one still unsent when the reader starts another.
     enforced_by:
       - test: framework/experimental/canvas.TestDragSelectsAcrossAnUpdate
       - test: framework/experimental/canvas.TestTheServersAreaIsShown
@@ -109,10 +109,15 @@ invariants:
       - test: framework/experimental/canvas.TestAnAnswerSurvivesAnUpdate
       - test: framework/experimental/canvas.TestOneFormWaits
       - test: framework/experimental/canvas.TestFormsGoWithTheirPage
+      - test: framework/experimental/canvas.TestAFormGoesWithItsDrawing
       - test: framework/experimental/canvas.TestEachDrawingGetsItsAnswer
       - test: framework/experimental/canvas.TestFocusStaysWhereTheReaderPutIt
       - test: framework/experimental/canvas.TestABoxStaysOnItsPage
       - test: framework/experimental/canvas.TestASecondDrawingTakesTheBox
+  - id: a-drawing-fits-in-a-form
+    rule: A drawing with a Select can sit in an app's own form, which keeps its fields and sends none of the drawing's.
+    enforced_by:
+      - test: framework/experimental/canvas.TestADrawingInAForm
   - id: escape-takes-the-box-away
     rule: Escape ends a drag and clears the box, tells the server with four empty fields when the server has a box, and closes what holds the drawing only when there is no box.
     enforced_by:
@@ -125,6 +130,7 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas.TestOnlyItsKeysAreTaken
       - test: framework/experimental/canvas.TestKeysSelect
+      - test: framework/experimental/canvas.TestAThinBoxGrowsOneWay
   - id: keys-say-where-the-box-is
     rule: A key that moves the box writes its place to a status region in the language of Select.Ctx.
     enforced_by:
