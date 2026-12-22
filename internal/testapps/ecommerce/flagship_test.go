@@ -1,13 +1,15 @@
 package ecommerce_test
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,11 +30,21 @@ const (
 	shopAdminPassword = "change-me-now-123" // not-a-secret: the example's seeded demo account
 )
 
-// startShopfront generates the app from gofastr.yml with the in-tree CLI
-// source, builds the generated binary into a temp dir, boots it on a free
-// port with an isolated SQLite database, and returns the base URL. Each
-// caller gets its own server + database, so tests stay independent.
+// startShopfront builds the storefront, boots it with an isolated SQLite
+// database, and returns the base URL. Each caller gets its own server +
+// database, so tests stay independent.
 func startShopfront(t *testing.T) string {
+	t.Helper()
+	base, err := servingAt(t, shopfront(t, buildShopfront(t), "localhost:0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base
+}
+
+// buildShopfront generates the app from gofastr.yml with the in-tree CLI
+// source and builds it into a temp dir.
+func buildShopfront(t *testing.T) string {
 	t.Helper()
 
 	// Regenerate from the app spec with the current CLI source, this
@@ -58,8 +70,12 @@ func startShopfront(t *testing.T) string {
 	if err := build.Run(); err != nil {
 		t.Fatalf("go build the generated app: %v", err)
 	}
+	return bin
+}
 
-	addr := freeAddr(t)
+// shopfront is the command that serves bin at addr with a new database.
+func shopfront(t *testing.T, bin, addr string) *exec.Cmd {
+	t.Helper()
 	// Run from a clean dir so the app does not pick up this directory's
 	// gofastr.yml (which is an app spec, not an isolation config).
 	runDir := t.TempDir()
@@ -73,15 +89,74 @@ func startShopfront(t *testing.T) string {
 		// boot rather than come up with an account nobody can log into.
 		"ADMIN_SEED_PASSWORD="+shopAdminPassword,
 	)
-	srv.Stdout, srv.Stderr = io.Discard, io.Discard
-	if err := srv.Start(); err != nil {
-		t.Fatalf("start server: %v", err)
-	}
-	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
+	return srv
+}
 
-	base := "http://" + addr
-	waitReady(t, base)
-	return base
+// servingAt starts srv and returns the base URL it prints once it has bound
+// its port, or an error with what it printed if it ends first.
+func servingAt(t *testing.T, srv *exec.Cmd) (string, error) {
+	t.Helper()
+	out, in := io.Pipe()
+	srv.Stdout, srv.Stderr = in, in
+	if err := srv.Start(); err != nil {
+		return "", err
+	}
+	go func() { _ = in.CloseWithError(srv.Wait()) }()
+
+	var printed strings.Builder
+	serving, ended := make(chan string, 1), make(chan struct{})
+	go func() {
+		defer close(ended)
+		for lines := bufio.NewReader(out); ; {
+			line, err := lines.ReadString('\n')
+			printed.WriteString(line)
+			if base, ok := strings.CutPrefix(line, "Server running at "); ok {
+				serving <- strings.TrimSpace(base)
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		_ = srv.Process.Kill()
+		<-ended
+		if t.Failed() {
+			t.Logf("the server printed:\n%s", printed.String())
+		}
+	})
+
+	select {
+	case base := <-serving:
+		return base, nil
+	case <-ended:
+		return "", fmt.Errorf("the server ended before it served:\n%s", printed.String())
+	case <-time.After(time.Minute):
+		return "", errors.New("the server printed no address within a minute")
+	}
+}
+
+// TestShopfrontIsTheServerThatAnswers holds a port with a server that says
+// yes to everything, as another package's test can.
+func TestShopfrontIsTheServerThatAnswers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds + runs the generated binary; skipped under -short")
+	}
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer other.Close()
+	bin := buildShopfront(t)
+
+	base, err := servingAt(t, shopfront(t, bin, other.Listener.Addr().String()))
+	if err == nil || !strings.Contains(err.Error(), other.Listener.Addr().String()) {
+		t.Errorf("on a port that is taken: base %q, error %v, want the bind error", base, err)
+	}
+	base, err = servingAt(t, shopfront(t, bin, "localhost:0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := httpStatus(t, base+"/api/orders"); code != http.StatusUnauthorized {
+		t.Errorf("anonymous GET %s/api/orders = %d, want 401", base, code)
+	}
 }
 
 // TestFlagship_AllSurfacesFromAppSpec builds and runs the generated
@@ -439,32 +514,6 @@ func request(t *testing.T, client *http.Client, method, url, body string) (int, 
 	defer resp.Body.Close()
 	got, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(got)
-}
-
-// freeAddr returns a localhost host:port that was free a moment ago.
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "localhost:0")
-	if err != nil {
-		t.Fatalf("reserve port: %v", err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
-	return addr
-}
-
-func waitReady(t *testing.T, base string) {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		resp, err := http.Get(base + "/")
-		if err == nil {
-			_ = resp.Body.Close()
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatal("server did not become ready within 15s")
 }
 
 func httpStatus(t *testing.T, url string) int {
