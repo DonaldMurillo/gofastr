@@ -84,10 +84,30 @@ func mountSlide(app *framework.App) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = fmt.Fprintf(w, "<p>%s %.0f %.0f %.0f %.0f</p>", r.Header.Get("X-FUI-Widget"), area.X, area.Y, area.W, area.H)
 	}))
-	widget.MountBuilder(app.Router(), preset.Popover("chart").Pages("/popover").LabelledBy("chart-title").Hidden().
-		Slot("body", uiapp.NewStaticComponent(ui.Stack(ui.StackConfig{},
-			html.Heading(html.HeadingConfig{Level: 2, ID: "chart-title"}, render.Text("Chart")),
-			html.Div(html.DivConfig{ID: "region"}, slide(0, "", canvas.Rect{}))))))
+	for _, w := range []*widget.Builder{preset.Popover("chart").Pages("/popover"), preset.Modal("dialog").Pages("/modal")} {
+		widget.MountBuilder(app.Router(), w.LabelledBy("chart-title").Hidden().
+			Slot("body", uiapp.NewStaticComponent(ui.Stack(ui.StackConfig{},
+				html.Heading(html.HeadingConfig{Level: 2, ID: "chart-title"}, render.Text("Chart")),
+				html.Div(html.DivConfig{ID: "region"}, slide(0, "", canvas.Rect{}))))))
+	}
+}
+
+// opener is a page whose button opens the widget with the slide in it.
+func opener(widget string) func() render.HTML {
+	return func() render.HTML {
+		return ui.Stack(ui.StackConfig{}, interactive.OpenOnClick(ui.Button(ui.ButtonConfig{Label: "Open", ID: "open"}), widget), rows())
+	}
+}
+
+const openJS = `!!document.querySelector('#region')?.checkVisibility()`
+
+func openedTab(t *testing.T, path string) context.Context {
+	t.Helper()
+	base := startHost(t)
+	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	chromedptest.MustDo(t, tab, focusOn, chromedp.Navigate(base+path), poll(`!!window.__gofastr?.openWidget`), chromedp.Click(chromedp.CSS("#open")),
+		poll(`!!document.querySelector('#slide canvas')?.style.width && !!window.__gofastr._moduleScanners['canvas-select'] && `+openJS))
+	return tab
 }
 
 // swapSlide puts a drawing in the page the way a poll's answer goes in.
@@ -120,7 +140,6 @@ const leftJS = `parseFloat(document.querySelector('[data-fui-canvas-box]').style
 func TestTransitionMovesMarksAndLinks(t *testing.T) {
 	tab := slideTab(t)
 	var lefts []float64
-	var end string
 	chromedptest.MustDo(t, tab, swapSlide(slide(180, "", canvas.Rect{})),
 		chromedptest.EvalInto(`new Promise((done) => {
 			const seen = [];
@@ -130,7 +149,8 @@ func TestTransitionMovesMarksAndLinks(t *testing.T) {
 				left < 90 ? requestAnimationFrame(look) : done(seen);
 			})();
 		})`, &lefts, chromedp.EvalAwaitPromise),
-		chromedptest.EvalInto(`[pixel(10, 10), pixel(190, 10), pixel(190, 50), pixel(100, 50)].join(' ')`, &end))
+		// The link's place rounds to its last one a frame before the move ends.
+		poll(`[pixel(10, 10), pixel(190, 10), pixel(190, 50), pixel(100, 50)].join(' ') === '0,0,0,0 255,0,0,255 255,0,0,255 255,0,0,255'`))
 	between := 0
 	for i, v := range lefts {
 		if i > 0 && v < lefts[i-1] {
@@ -142,9 +162,6 @@ func TestTransitionMovesMarksAndLinks(t *testing.T) {
 	}
 	if between < 3 {
 		t.Errorf("the link jumped: its left edge was at %v", lefts)
-	}
-	if end != "0,0,0,0 255,0,0,255 255,0,0,255 255,0,0,255" {
-		t.Errorf("after the move the pixels are %s", end)
 	}
 }
 
@@ -269,16 +286,44 @@ func TestDragSelectsAcrossAnUpdate(t *testing.T) {
 // A page's iframe would take the pointer from a drag that crosses it, after an
 // update too.
 func TestDragCrossesAFrame(t *testing.T) {
+	for name, between := range map[string]chromedp.Action[chromedp.Void]{
+		"with an update": swapSlide(slide(0, "", canvas.Rect{})),
+		"with none":      chromedp.Sleep(0),
+	} {
+		t.Run(name, func(t *testing.T) {
+			tab := slideTab(t)
+			x, y := origin(t, tab)
+			chromedptest.MustDo(t, tab, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
+				const frame = document.body.appendChild(document.createElement('iframe'));
+				Object.assign(frame.style, { position: 'fixed', left: '%vpx', top: '%vpx', width: '300px', height: '100px' });
+			})()`, x+120, y)),
+				mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40), between, mouse(moved, x+140, y+30), mouse(released, x+140, y+30),
+				poll(rowsJS+` === '60 30 80 50'`))
+		})
+	}
+}
+
+// The click that a drag ends in does nothing to what holds the drawing, and
+// the one of a press does.
+func TestADragIsNotAClick(t *testing.T) {
 	tab := slideTab(t)
+	chromedptest.MustDo(t, tab, run(`(() => {
+		const region = document.querySelector('#region'), holder = document.createElement('details');
+		region.replaceWith(holder);
+		holder.appendChild(document.createElement('summary')).append(region);
+		window.clicks = 0;
+		holder.addEventListener('click', () => clicks++);
+	})()`))
 	x, y := origin(t, tab)
-	chromedptest.MustDo(t, tab, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
-		const frame = document.body.appendChild(document.createElement('iframe'));
-		Object.assign(frame.style, { position: 'fixed', left: '%vpx', top: '%vpx', width: '300px', height: '100px' });
-	})()`, x+120, y)),
-		mouse(input.DispatchMouseEventTypeMousePressed, x+60, y+80), mouse(input.DispatchMouseEventTypeMouseMoved, x+100, y+40),
-		swapSlide(slide(0, "", canvas.Rect{})),
-		mouse(input.DispatchMouseEventTypeMouseMoved, x+140, y+30), mouse(input.DispatchMouseEventTypeMouseReleased, x+140, y+30),
-		poll(rowsJS+` === '60 30 80 50'`))
+	const state = `document.querySelector('details').open + ' ' + clicks`
+	chromedptest.MustDo(t, tab, mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40), mouse(released, x+140, y+30), poll(rowsJS+` === '60 40 40 40'`))
+	if got := ask(t, tab, state); got != "false 0" {
+		t.Errorf("after a drag what holds the drawing is open and was clicked: %s", got)
+	}
+	chromedptest.MustDo(t, tab, mouse(pressed, x+60, y+80), mouse(released, x+60, y+80))
+	if got := ask(t, tab, state); got != "true 1" {
+		t.Errorf("after a press what holds the drawing is open and was clicked: %s", got)
+	}
 }
 
 func TestAPressIsNotASelection(t *testing.T) {

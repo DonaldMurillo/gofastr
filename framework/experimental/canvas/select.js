@@ -16,9 +16,13 @@
   // the box is still to be submitted, and the drag that is moving it. It ends
   // with the page it is on (shown). focused is the id of the drawing that has
   // the keyboard focus.
-  let id = '', box = null, unsent = false, drag = null, focused = '', shown = NS._navShown;
+  let id = '', box = null, unsent = false, drag = null, focused, shown = NS._navShown;
   let asking = null;
   const seen = new WeakSet();
+
+  // Asked once here too: a modal focuses the drawing before this script loads.
+  const look = () => { focused = document.activeElement?.closest(SEL)?.parentElement.id; };
+  look();
 
   const form = () => document.getElementById(id)?.querySelector(':scope > ' + SEL);
   const fields = (f) => [...f.querySelectorAll('input')];
@@ -53,18 +57,24 @@
     unsent = !!b;
     show(form(), b);
   }
+  // leave shows the server's box on the drawing the reader is done with.
+  function leave() {
+    const f = form();
+    if (f) show(f, sent(f));
+  }
   function turnPage() {
     if (shown === NS._navShown) return;
     shown = NS._navShown;
+    leave();
     id = focused = '';
     box = drag = null;
     unsent = false;
   }
   function start(f) {
     turnPage();
-    const next = f.parentElement.id, left = form();
+    const next = f.parentElement.id;
     if (next === id) return;
-    if (left) show(left, sent(left));
+    leave();
     id = next;
     box = sent(f);
     unsent = false;
@@ -100,6 +110,8 @@
   document.addEventListener('pointerdown', (e) => {
     const f = e.target.closest?.(SEL);
     if (!f || e.button || !e.isPrimary) return;
+    // A mouse and a finger are each the primary one of their kind.
+    if (drag) cancel({ pointerId: drag.pointer });
     start(f);
     drag = { pointer: e.pointerId, x: e.clientX, y: e.clientY, from: at(e), was: box, unsent };
     f.firstElementChild.setPointerCapture(e.pointerId);
@@ -124,16 +136,22 @@
     if (drag?.pointer !== e.pointerId) return;
     const { moved } = drag;
     drag = null;
-    if (moved) submit();
+    if (!moved) return;
+    // The click that comes with it is not for what holds the drawing.
+    const take = (click) => {
+      click.stopPropagation();
+      click.preventDefault();
+    };
+    document.addEventListener('click', take, true);
+    setTimeout(() => document.removeEventListener('click', take, true));
+    submit();
   });
 
   // An update that removes the focused area leaves it out of the page, and one
   // the reader left stays in it.
-  const look = ({ target }) => queueMicrotask(() => {
-    if (target.isConnected) focused = document.activeElement?.closest(SEL)?.parentElement.id;
-  });
-  document.addEventListener('focusin', look);
-  document.addEventListener('focusout', look);
+  const refocus = ({ target }) => queueMicrotask(() => target.isConnected && look());
+  document.addEventListener('focusin', refocus);
+  document.addEventListener('focusout', refocus);
 
   const KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   const STEP = 0.02;
@@ -142,8 +160,6 @@
     if (!f || !by && e.key !== 'Enter' && e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     start(f);
     if (e.key === 'Escape' && (box || drag)) {
-      // What holds the drawing closes at the next Escape.
-      e.stopPropagation();
       drag = null;
       set(null);
       say(f);
@@ -161,6 +177,8 @@
       set(b);
       say(f);
     } else return;
+    // Not for a shortcut on the same key, nor for what holds the drawing.
+    e.stopPropagation();
     e.preventDefault();
   }, true);
 
