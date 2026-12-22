@@ -17,6 +17,11 @@ invariants:
       - test: cmd/gofastr/internal/appspec.TestFlatProtectiveBoolErrorsFromLoad
       - test: cmd/gofastr/internal/appspec.TestConstraintFlagsRejectNonBools
       - test: cmd/gofastr/internal/appspec.TestRelationHiddenRejectsNonBools
+  - id: numbers-are-not-guessed
+    rule: A field's min and max, max_list_limit in both spellings, a block's level and limit and a heading's props.level each take a YAML number and, but for min and max, a whole one; a quoted number, a word, a list or plain digits past int64 is an error naming the key and its line, and a key with no value sets nothing.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestNumberKeysRefuseWhatIsNoNumber
+      - test: cmd/gofastr/internal/appspec.TestNumberKeysReadEveryNumberSpelling
   - id: dev-mode-defaults-on
     rule: app.auth.dev_mode is true when omitted and otherwise accepts only true or false.
     enforced_by:

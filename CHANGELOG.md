@@ -184,6 +184,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr.yml` refuses a number written in quotes or in words, for `min`,
+  `max`, `max_list_limit`, `limit` and `level`, and names the line. Before,
+  it was read as 0, so `max: "200"` made an app that refused every value.
 - On Postgres, `DiffSchema` no longer reports a destructive key change and
   foreign key changes that are not real when two entities share one table.
 - A Kiln page with a card, callout or link button the design system refuses
