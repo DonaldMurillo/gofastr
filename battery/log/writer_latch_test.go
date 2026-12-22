@@ -67,6 +67,32 @@ func TestAccessWriterKeepsReadFrom(t *testing.T) {
 	}
 }
 
+func TestAccessWriterEmptyReadFromDoesNotLatch200(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rw := &countingResponseWriter{ResponseWriter: rec, status: http.StatusOK}
+	type plainReader struct{ io.Reader }
+	if n, err := io.Copy(rw, plainReader{strings.NewReader("")}); err != nil || n != 0 {
+		t.Fatalf("empty ReadFrom = (%d, %v), want (0, nil)", n, err)
+	}
+	rw.WriteHeader(http.StatusInternalServerError)
+	if rw.status != http.StatusInternalServerError || rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = (%d, %d), want (500, 500)", rw.status, rec.Code)
+	}
+}
+
+func TestAccessWriterReadFromPreservesHTMLContentTypeSniffing(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rw := &countingResponseWriter{ResponseWriter: rec, status: http.StatusOK}
+	type plainReader struct{ io.Reader }
+	html := "<!doctype html><html><body>hello</body></html>"
+	if n, err := io.Copy(rw, plainReader{strings.NewReader(html)}); err != nil || n != int64(len(html)) {
+		t.Fatalf("ReadFrom HTML = (%d, %v), want (%d, nil)", n, err, len(html))
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Fatalf("Content-Type = %q, want text/html; charset=utf-8", ct)
+	}
+}
+
 // TestRecoveryAfterStartCutsConnection: the log battery's recover wrote
 // its 500 unconditionally, so a panic after the handler had sent a 200
 // and part of the body appended the error document to that body. It now

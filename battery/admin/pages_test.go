@@ -12,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 )
@@ -189,6 +190,116 @@ func TestCardsDrawAndPoll(t *testing.T) {
 		if _, _, err := trySetup(t, nil, Config{Cards: bad}, nil); err == nil {
 			t.Errorf("cards %+v were accepted", bad)
 		}
+	}
+}
+
+func TestCardAccessRefusesInitialRenderAndPoll(t *testing.T) {
+	built := 0
+	card := Card{
+		Key:    "platform_only",
+		Title:  testPhrase("Platform Health"),
+		Poll:   15 * time.Second,
+		Access: func(ctx context.Context) bool { return adminActorID(ctx) == "boss-1" },
+		Build:  func(*http.Request) (component.Component, error) { built++; return text("secret-health"), nil },
+	}
+	x := setup(t, nil, Config{Cards: []Card{card}}, nil)
+
+	// Refused caller: card is omitted from /admin and Build never runs.
+	if dash := get(x.as(theAdmin), "/admin").Body.String(); strings.Contains(dash, "secret-health") || strings.Contains(dash, "Platform Health") {
+		t.Fatalf("SECURITY: refused caller saw gated card on dashboard")
+	}
+	if rr := get(x.as(theAdmin), "/admin/_card/platform_only"); rr.Code != http.StatusForbidden || strings.Contains(rr.Body.String(), "secret-health") {
+		t.Fatalf("SECURITY: refused caller polled gated card: %d", rr.Code)
+	}
+	if built != 0 {
+		t.Fatalf("SECURITY: gated card Build ran %d times for a refused caller", built)
+	}
+
+	// Admitted caller: card renders on /admin and refreshes on /_card/{key}.
+	boss := roleUser{id: "boss-1", roles: []string{"admin"}}
+	if dash := get(x.as(boss), "/admin").Body.String(); !strings.Contains(dash, "secret-health") {
+		t.Error("admitted caller did not see gated card on dashboard")
+	}
+	if rr := get(x.as(boss), "/admin/_card/platform_only"); rr.Code != http.StatusOK || rr.Body.String() != "secret-health" {
+		t.Errorf("admitted caller poll = %d %q", rr.Code, rr.Body.String())
+	}
+}
+
+func TestPageActionRefusesUnauthorizedCaller(t *testing.T) {
+	ran := 0
+	p := page("/triage", "Triage", says("ok"))
+	p.Access = func(ctx context.Context) bool { return adminActorID(ctx) == "boss-1" }
+	p.Action = func(w http.ResponseWriter, _ *http.Request) {
+		ran++
+		w.WriteHeader(http.StatusNoContent)
+	}
+	x := setup(t, nil, Config{Pages: []Page{p}}, nil)
+	actionPath := PageActionPath("/admin", "/triage")
+
+	for _, tc := range []struct {
+		name string
+		h    http.Handler
+		want int
+	}{
+		{"signed out", x.h, http.StatusUnauthorized},
+		{"non-admin reader", x.as(aReader), http.StatusForbidden},
+		{"refused by Access", x.as(theAdmin), http.StatusForbidden},
+	} {
+		if rr := serve(tc.h, newPost(actionPath, nil)); rr.Code != tc.want {
+			t.Fatalf("SECURITY: %s Page.Action status = %d, want %d", tc.name, rr.Code, tc.want)
+		}
+	}
+	if ran != 0 {
+		t.Fatal("SECURITY: Page.Action ran for a refused caller")
+	}
+	boss := roleUser{id: "boss-1", roles: []string{"admin"}}
+	if rr := serve(x.as(boss), newPost(actionPath, nil)); rr.Code != http.StatusNoContent || ran != 1 {
+		t.Fatalf("admitted caller Page.Action = %d (ran=%d)", rr.Code, ran)
+	}
+}
+
+func TestPageActionDropsAdminElevation(t *testing.T) {
+	var eui *entityui.UI
+	var sawCount string
+	p := page("/triage-el", "Triage", says("ok"))
+	p.Action = func(w http.ResponseWriter, r *http.Request) {
+		sawCount = eui.StatValue(r.Context(), "posts", "count", "", "", "")
+		w.WriteHeader(http.StatusNoContent)
+	}
+	x := setup(t, map[string]entity.EntityConfig{"posts": lockedPosts()},
+		Config{Entities: []string{"posts"}, Pages: []Page{p}},
+		func(_ *env, c *Config) { eui = c.UI })
+	x.insert("posts", map[string]any{"id": "p1", "title": "Locked one", "status": "draft"})
+	h := withPolicy(x.as(theAdmin))
+	// Pre-elevate the request context so removing crud.WithoutElevation lets Page.Action read locked posts.
+	req := newPost(PageActionPath("/admin", "/triage-el"), nil)
+	req = req.WithContext(crud.WithElevation(req.Context(), "posts"))
+	rr := serve(h, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("Page.Action = %d, want 204", rr.Code)
+	}
+	if sawCount == "1" {
+		t.Fatalf("SECURITY: Page.Action read locked entity through admin elevation (count=%q)", sawCount)
+	}
+}
+
+func TestAdminDashboardAndPagesNoScreenCache(t *testing.T) {
+	live := page("/live", "Live", says("live"))
+	live.NoCache = true
+	cached := page("/cached", "Cached", says("cached"))
+	x := setup(t, nil, Config{Pages: []Page{live, cached}}, nil)
+	byPath := map[string]bool{}
+	for _, r := range x.site.Routes() {
+		byPath[strings.TrimRight(r.Path, "/")] = r.NoScreenCache
+	}
+	if !byPath["/admin"] {
+		t.Fatalf("admin dashboard route missing NoScreenCache=true: %v", byPath)
+	}
+	if !byPath["/admin/live"] {
+		t.Fatalf("admin Page{NoCache:true} missing NoScreenCache=true: %v", byPath)
+	}
+	if byPath["/admin/cached"] {
+		t.Fatalf("admin Page{NoCache:false} unexpectedly set NoScreenCache=true: %v", byPath)
 	}
 }
 

@@ -110,6 +110,7 @@ func (p *Plugin) newAlerts() (*itel.Alerts, error) {
 	for i, r := range rules {
 		internal[i] = itel.AlertRule{Name: r.Name, Kind: r.Kind, AtLeast: r.AtLeast, Within: r.Within, Route: r.Route}
 	}
+	p.alertRules = append([]AlertRule(nil), rules...)
 	return itel.NewAlerts(internal)
 }
 
@@ -129,6 +130,7 @@ func (p *Plugin) watch(app *framework.App, w *itel.Writer, counts *itel.Rollup, 
 
 func (p *Plugin) tick(app *framework.App, w *itel.Writer, counts *itel.Rollup, alerts *itel.Alerts, now time.Time) {
 	_ = w.FlushStats(counts, false)
+	_ = w.FlushVisitors(p.visitors.Load(), false)
 	minute := now.Unix() / 60
 	fresh := minute != p.hostMinute
 	if fresh {
@@ -165,6 +167,12 @@ func (p *Plugin) readMachine(app *framework.App, now time.Time) (r itel.HostRead
 func (p *Plugin) checkAlerts(app *framework.App, alerts *itel.Alerts, now time.Time) {
 	for _, e := range alerts.Check(now) {
 		a := fromEvent(e)
+		p.alertHistMu.Lock()
+		p.alertHistory = append(p.alertHistory, a)
+		if len(p.alertHistory) > 100 {
+			p.alertHistory = p.alertHistory[len(p.alertHistory)-100:]
+		}
+		p.alertHistMu.Unlock()
 		logger := app.Logger()
 		if a.Firing {
 			logger.Error("telemetry.alert", "rule", a.Rule.Name, "state", "firing", "count", a.Count, "text", a.Text())
