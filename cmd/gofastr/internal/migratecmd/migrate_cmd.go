@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/framework"
 	fwmigrate "github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -549,25 +549,14 @@ func hasFlag(args []string, flag string) bool {
 	return false
 }
 
-var (
-	reKeywordStart = regexp.MustCompile(`^\s*[a-z_]+\s*=`)
-	reKeywordPair  = regexp.MustCompile(`(?:^|\s)(?:host|dbname|user)\s*=\s*(?:'[^']*'|/\S*|[^\s/']+)(?:\s|$)`)
-)
-
-func isKeywordDSN(url string) bool {
-	return reKeywordStart.MatchString(url) && reKeywordPair.MatchString(url)
-}
-
-const keywordDSNRefusal = "is a Postgres keyword string (host=... dbname=...), and with no driver named it would be opened as a SQLite file of that name"
-
 func migrateURLError(subcmd string, args []string) error {
 	if !slices.Contains(migrateFlags[subcmd].valued, "--db-url") || slices.ContainsFunc(args, isMigrateDriverFlag) {
 		return nil
 	}
-	if url, err := getMigrateDBURL(args); err != nil || !isKeywordDSN(url) {
+	if url, err := getMigrateDBURL(args); err != nil || !dsnredact.IsKeyword(url) {
 		return nil
 	}
-	return fmt.Errorf("migrate %s: the database URL %s; write it as postgres://user:password@host:5432/dbname, or pass --driver=postgres (--driver=sqlite if it is a file)", subcmd, keywordDSNRefusal)
+	return fmt.Errorf("migrate %s: the database URL %s; write it as postgres://user:password@host:5432/dbname, or pass --driver=postgres (--driver=sqlite if it is a file)", subcmd, appspec.KeywordDSNRefusal)
 }
 
 func isMigrateDriverFlag(arg string) bool {
@@ -581,22 +570,10 @@ func migrateDriverForURL(args []string, dbURL string) string {
 			return project.CanonicalDBDriver(v)
 		}
 	}
-	if isPostgresURL(dbURL) {
+	if dsnredact.IsPostgresURL(dbURL) {
 		return "postgres"
 	}
 	return "sqlite3"
-}
-
-func isPostgresURL(url string) bool {
-	scheme, _, ok := strings.Cut(url, "://")
-	if !ok {
-		return false
-	}
-	switch strings.ToLower(scheme) {
-	case "postgres", "postgresql":
-		return true
-	}
-	return false
 }
 
 func migrateDriverFlag(arg string) (string, bool) {

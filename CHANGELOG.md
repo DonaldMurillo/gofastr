@@ -184,6 +184,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A `gofastr.yml` with a `postgres://` `app.db.url` and no `app.db.driver` now
+  generates a Postgres app. Before, the app opened the URL as a SQLite file
+  while `gofastr migrate generate` wrote Postgres SQL. An address written as
+  `host=... dbname=...` with no driver is now refused.
 - `gofastr migrate generate` now refuses a many-to-many relation that is
   pointed at another table while it keeps its generated join table, as the app
   already did at start. Before, it counted the change as done.

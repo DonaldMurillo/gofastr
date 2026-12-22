@@ -80,6 +80,16 @@ app:
       surface: "#111827"
 ```
 
+### Database
+
+`app.db.driver` is `sqlite` or `postgres`. Leave it out and a `postgres://` or
+`postgresql://` `app.db.url` picks Postgres; anything else picks SQLite. The
+generated app, its e2e tests and `gofastr migrate generate` all read it this
+way. Name the driver when the URL does not show the engine, as with
+`url: ${DATABASE_URL}`. A Postgres keyword string
+(`host=db dbname=notes`) with no driver is refused. `DB_DRIVER` and
+`DATABASE_URL` replace both values when the app starts.
+
 ### API prefix and route ownership
 
 - `app.api_prefix` defaults to `"api"`, mounting entity JSON APIs at `/api/<table>` so bare `/<table>` paths stay free for HTML screens. MCP tools, OpenAPI, and generated `entityui` screens follow the prefix automatically. The prefix is cleaned the way the framework mounts it, so `v1/api`, `/v1/api/`, `v1//api` and `./v1/api` all mount at `/v1/api`, and generated screens, the PWA deny list and the route checks use that one path.

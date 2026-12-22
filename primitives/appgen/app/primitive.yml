@@ -22,6 +22,13 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestGeneratedCatchAllMountMatchesRouter
     applies:
       - core-ui/app/router.go
+  - id: app-follows-the-urls-engine
+    rule: The generated app, its const block and its e2e and axe tests take the driver AppSpecApp.DatabaseDriver names, the one migrate generate reads, so a postgres:// app.db.url with no app.db.driver makes a Postgres app; a Postgres keyword string with no driver is refused before a file is rendered.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppFollowsTheURLsEngine
+      - test: cmd/gofastr/internal/appgen.TestKeywordDSNNeedsADriver
+    applies:
+      - cmd/gofastr/internal/appspec/dbdriver.go
   - id: form-relation-keys-stay-exact
     rule: A generated entity form reads its relation options through the SDK's parseJSON source (jsParseJSON), so an integer key past 2^53 keeps the digits the server sent.
     enforced_by:
