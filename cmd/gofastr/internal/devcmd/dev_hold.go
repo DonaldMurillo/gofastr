@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 )
 
@@ -164,6 +165,7 @@ func (h *devHold) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveLiveReload(w, r)
 		return
 	case holdScriptURL:
+		w.Header().Set("X-Gofastr-Dev", "script")
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = fmt.Fprint(w, holdReloadJS)
@@ -244,12 +246,13 @@ func holdMessage(phase string, withheld, exposed bool) (title, lead string) {
 
 const holdScriptURL = "/__gofastr/dev-hold.js"
 
-const holdReloadJS = `(() => {
-  const id = document.currentScript.dataset.holdId;
-  const es = new EventSource('/__livereload');
-  es.addEventListener('ready', (e) => {
+var holdReloadJS = "(() => {\n" + devmode.FollowJS + `  const id = document.currentScript.dataset.holdId;
+  const live = window.__gofastrLiveReload = { waiting: true };
+  follow('/__livereload', (es) => es.addEventListener('ready', (e) => {
+    live.waiting = e.data !== id;
     if (e.data !== id) location.reload();
-  });
+  }), { down: (again) => { live.waiting = again; }, refused: () => fetch('` + holdScriptURL + `', { cache: 'no-store', redirect: 'manual' })
+    .then((r) => { if (r.status < 500 && !r.headers.has('X-Gofastr-Dev')) location.reload(); }, () => {}) });
 })();`
 
 func holdPage(title, lead, detail, id string) string {

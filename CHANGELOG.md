@@ -27,6 +27,17 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
+  changes only the HTML and CSS that differ. Typed text, focus, scroll and
+  open dialogs stay. A changed script or route, an edit to a part the page
+  has changed since it loaded, or any other change the tab cannot apply
+  safely is still a full reload, and the browser console says why. A
+  build error now shows in a panel over the page instead of replacing it.
+  In dev the tab requests each page and its files again after it loads, so
+  a screen's `Load` runs two or three times per visit. Set
+  `GOFASTR_DEV_SWAP=0` for a full reload every time. See
+  [Dev livereload](framework/docs/content/dev-livereload.md#hot-swap).
+
 - **`gofastr dev` shows a coding agent what the terminal shows, by
   default.** The MCP tool `dev_status` reports the build state, compiler
   error or crash. `dev_output` returns recent build and app output, panics
@@ -282,6 +293,9 @@ few lines, and link the PR or the docs page for the rest.
   `ui.Switch` lines up with its label (#1170).
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
+- **Tabs under `gofastr dev` and Kiln notice a restarted server sooner.**
+  They ask again every 150 ms. Before, the browser waited about three
+  seconds.
 - **iMessage shows link cards.** Apple's preview creates its own
   Trusted Types policy, which the default CSP's named list refused, so
   it showed no card. A request whose User-Agent names

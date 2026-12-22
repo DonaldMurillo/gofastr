@@ -3,11 +3,14 @@ package live
 import (
 	"fmt"
 	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 )
 
-const reloadJS = `// kiln build-mode reload (dev only)
+var reloadJS = `// kiln build-mode reload (dev only)
 (() => {
   'use strict';
+` + devmode.FollowJS + `
   if (window.__kilnReloadWired) return;
   window.__kilnReloadWired = true;
   const SHELL_OPS = { set_app_config: 1, set_scaffold: 1 };
@@ -31,9 +34,8 @@ const reloadJS = `// kiln build-mode reload (dev only)
     try { return new URL(document.currentScript.src).searchParams.get('w') || ''; } catch (_) { return ''; }
   })();
   const worldOf = (ev) => { try { return (JSON.parse(ev.data) || {}).world || ''; } catch (_) { return ''; } };
-  const connect = () => {
-    const es = new EventSource('/.kiln/events');
-    es.onopen = () => mark(true);
+  follow('/.kiln/events', (es) => {
+    es.addEventListener('open', () => mark(true));
     es.addEventListener('ready', (ev) => {
       const now = worldOf(ev);
       if (dirty || (rendered && now && now !== rendered)) { dirty = false; reloadDocument(); }
@@ -41,9 +43,7 @@ const reloadJS = `// kiln build-mode reload (dev only)
     es.addEventListener('world_edit', onEdit);
     es.addEventListener('` + EventUndo + `', onEdit);
     es.addEventListener('session_reset', reloadDocument);
-    es.onerror = () => { mark(false); dirty = true; es.close(); setTimeout(connect, 3000); };
-  };
-  connect();
+  }, { insist: true, down: () => { mark(false); dirty = true; } });
 })();
 `
 
