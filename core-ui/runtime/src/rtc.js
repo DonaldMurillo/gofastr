@@ -92,13 +92,14 @@
   //
   // Chrome sometimes hands out a pc that cannot make a description
   // ("Fingerprint provided but no identity available"). A pc that
-  // fails to make, take or answer an offer before it has completed its
-  // first offer and answer is replaced, at most three times in a row,
-  // and the new one is given the offer and candidates the old one got.
-  // The same goes for a pc kept over a reconnect until it has completed
-  // the next ones: the far side rebuilt its own, and its offer can list
-  // the media in an order the kept pc refuses. Any other refusal leaves
-  // the pc alone, since the call on it still works.
+  // cannot make its first offer, or that refuses an offer from a far pc
+  // it has not negotiated with, is replaced, and the new one is given
+  // the offer and candidates the old one got. The second case also
+  // comes up in a call: the far side rebuilt its pc (see Generations,
+  // and the burst limit above), and its offer can list the media in an
+  // order the pc on this side refuses. A pc that refuses anything else
+  // is kept: its call still works, and a fresh pc might refuse the same
+  // description. A peer gets three replacements per generation.
   //
   // Generations: a reconnect is a new WebSocket generation; peers
   // still present in the reconnect snapshot keep their pc while it is
@@ -140,7 +141,10 @@
     const newPC = (peer, tries = 1) => {
       const pc = new RTCPeerConnection(iceCfg()); // may throw: the peer keeps the one it has
       closePC(peer);
-      const st = { offer: false, ans: false, ice: false, timer: 0, remote: false, win: 0, n: 0, rechan: 0, sigs: [], tries };
+      // Unset until needed: offer (making one), ans (applying an answer),
+      // remote (got an offer or answer), far (the id of the far pc this
+      // one negotiated with), ice (restarted), n (offers in the window).
+      const st = { win: 0, rechan: 0, sigs: [], tries };
       nst.set(pc, st);
       peer.pc = pc;
       peer.state = pc.connectionState;
@@ -150,7 +154,7 @@
         if (now - st.win > 5000) { st.win = now; st.n = 0; }
         if (++st.n > 12) return newPC(peer);
         st.offer = true;
-        pc.setLocalDescription().then(() => sig(peer, 'offer', { sdp: pc.localDescription }), () => replacePC(peer, pc)).finally(() => { st.offer = false; });
+        pc.setLocalDescription().then(() => sig(peer, 'offer', { sdp: pc.localDescription }), () => { if (!st.far) replacePC(peer, pc); }).finally(() => { st.offer = false; });
       };
       pc.onnegotiationneeded = () => {
         // The local side is polite when the remote is not (peer.polite
@@ -159,16 +163,12 @@
         // initial glare would mean rollback, which wedges Chrome's
         // first ICE gathering (see the header). Chrome re-fires this
         // event once the impolite side's offer is answered and
-        // signaling is stable again. One fallback timer per pc: if no
+        // signaling is stable again. It does not fire before that, so
+        // there is one fallback timer per pc: if no
         // remote description has arrived when it fires, the impolite
         // side had nothing to negotiate and the polite side offers.
         if (!peer.polite && !pc.remoteDescription) {
-          if (!st.timer) {
-            st.timer = setTimeout(() => {
-              st.timer = 0;
-              if (!st.remote && pc.signalingState === 'stable') offer();
-            }, 1500);
-          }
+          setTimeout(() => { if (!st.remote && pc.signalingState === 'stable') offer(); }, 1500);
           return;
         }
         offer();
@@ -209,11 +209,11 @@
     const closePC = (peer) => { try { peer.pc.close(); } catch (_) {} };
 
     // Replace a pc that refused a description (see the header). A closed
-    // pc was replaced or dropped already. st.tries counts the pcs in a
-    // row; it is 0 on one that is not to be replaced.
+    // pc was replaced or dropped already. st.tries is which one this pc
+    // is, counted from the last generation.
     const replacePC = (peer, pc) => {
       const st = nst.get(pc);
-      if (pc.signalingState === 'closed' || !st.tries || st.tries > 3) return;
+      if (pc.signalingState === 'closed' || st.tries > 3) return;
       try { newPC(peer, st.tries + 1); } catch (_) { return; }
       st.sigs.forEach(onSignal);
     };
@@ -275,9 +275,10 @@
         }
         st.ans = !offered;
         if (offered) st.sigs = [p];
+        const far = String(p.data.sdp.sdp).split(' ')[1]; // from "o=- <id> ...", one id per pc
         let done = pc.setRemoteDescription(p.data.sdp);
         if (offered) done = done.then(() => pc.setLocalDescription()).then(() => sig(peer, 'answer', { sdp: pc.localDescription }));
-        done.then(() => { st.tries = 0; }, () => { if (offered) replacePC(peer, pc); }).finally(() => { st.ans = false; st.sigs = []; });
+        done.then(() => { st.far = far; }, () => { if (offered && st.far !== far) replacePC(peer, pc); }).finally(() => { st.ans = false; if (st.sigs[0] === p) st.sigs = []; });
         return;
       }
       if (p.type === 'ice' && p.data.candidate) {

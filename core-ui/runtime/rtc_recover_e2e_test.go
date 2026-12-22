@@ -202,7 +202,8 @@ func rtcAddVideo(t *testing.T, tab context.Context) {
 }
 
 // The call on a connection that has completed an offer and answer goes
-// on when it refuses a later one. Another connection might refuse it too.
+// on when it fails to make an offer, or refuses an answer or an offer
+// from the connection it did that with. A new one might refuse it too.
 func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
 	ownOffer := func(t *testing.T, env *rtcEnv) {
 		rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.next = true`))
@@ -259,6 +260,61 @@ func TestRTCReplacementThatCannotBeBuilt(t *testing.T) {
 	if got := rtcEval(t, env.a, `(window.__room.peers.get('bravo').pc === window.__pcB && window.__pcB.signalingState) + ' ' + window.__rejected.join()`); got != "stable " {
 		t.Errorf("the connection it had and unhandled rejections: %q, want it stable and none", got)
 	}
+}
+
+// rtcMakeOffers has a tab add and remove a video track, one offer each
+// time, until stop is true. The tab's clock stands still, so every offer
+// counts toward the twelve a connection may make in five seconds: the
+// next one opens a new connection. offers is how many were made, and
+// window.__toggle() makes another.
+func rtcMakeOffers(t *testing.T, tab context.Context, stop string) {
+	t.Helper()
+	rtcFront(t, tab, chromedp.Evaluate[chromedp.Void](`(() => {
+      const R = window.__rtc, peer = [...window.__room.peers.values()][0], first = peer.pc;
+      const now = Date.now() + 10000, base = R.offers, s = document.createElement('canvas').captureStream(1), track = s.getVideoTracks()[0];
+      Date.now = () => now;
+      let made = 0;
+      window.__toggle = () => { made += 1; if (made % 2) window.__room.addTrack(track, s); else window.__room.removeTrack(track); };
+      const id = setInterval(() => {
+        const pc = peer.pc, offers = R.offers - base;
+        if (`+stop+`) { clearInterval(id); window.__stopped = true; return; }
+        if (pc.signalingState === 'stable' && offers === made) window.__toggle();
+      }, 20);
+    })()`))
+	rtcPollTrue(t, tab, `window.__stopped === true`, 30*time.Second)
+}
+
+// bravo makes too many offers and opens a new connection. Its offer then
+// lacks alpha's video, which the connection alpha still has refuses, and
+// no socket reconnected.
+func TestRTCCallSurvivesAFarSideThatStartsOver(t *testing.T) {
+	env := rtcSetup(t)
+	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
+	rtcAddVideo(t, env.a)
+	rtcPollTrue(t, env.b, `window.__rtc.tracks.length === 1`, 20*time.Second)
+	rtcMakeOffers(t, env.b, `pc !== first`)
+	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.length > 1 && window.__rtc.tracks.length > 1`, 20*time.Second)
+	rtcPollTrue(t, env.a, `window.__room.send('chat', 'back') === 1`, 20*time.Second)
+	rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.includes('alpha:chat:back')`, 10*time.Second)
+}
+
+// The offer from alpha's new connection reaches bravo right behind the
+// answer from alpha's old one, while bravo still applies that answer.
+// bravo's connection refuses the offer. alpha is the impolite side: it
+// waits for the answer to that offer and ignores any other, so bravo's
+// new connection has to get it.
+func TestRTCReplacesForAnOfferBehindAnAnswer(t *testing.T) {
+	env := rtcSetup(t, "&pairAnswer=1", "")
+	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
+	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
+	rtcMakeOffers(t, env.a, `offers === 12 && pc.signalingState === 'stable'`)
+	// The server holds alpha's answer to this until alpha's next offer.
+	rtcAddVideo(t, env.b)
+	rtcPollTrue(t, env.a, `window.__rtc.tracks.length === 1 && window.__room.peers.get('bravo').pc.signalingState === 'stable'`, 20*time.Second)
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__toggle()`))
+	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length > 1 && window.__rtc.tracks.length > 1`, 20*time.Second)
+	rtcPollTrue(t, env.a, `window.__room.send('chat', 'back') === 1`, 20*time.Second)
+	rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.includes('alpha:chat:back')`, 10*time.Second)
 }
 
 // alpha's socket drops and comes back, so alpha keeps its connection and
