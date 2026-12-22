@@ -17,11 +17,8 @@ var errNotInvited = errors.New("auth: AuthConfig.InviteOnly is set and no accoun
 
 // MagicLinkOptions shapes a link CreateLink mints.
 type MagicLinkOptions struct {
-	// TTL is how long the link works; zero means MagicLinkConfig.TokenTTL.
-	TTL time.Duration
-
-	// Next is the same-origin path the sign-in lands on; "" means OnSuccessURL.
-	Next string
+	TTL  time.Duration // zero means MagicLinkConfig.TokenTTL
+	Next string        // the same-origin path the sign-in lands on; "" means OnSuccessURL
 }
 
 // CreateLink returns a one-time sign-in link for email, for the app to put in its own mail.
@@ -61,7 +58,6 @@ func (p *MagicLinkPlugin) linkURL(token, next string) string {
 	return p.config.BaseURL + p.mgr.Config().BasePath + "/magic-link/verify?" + q.Encode()
 }
 
-// admitsAddress reports whether a mailed sign-in may go ahead for email: always, or with InviteOnly only for an account that exists.
 func (m *AuthManager) admitsAddress(ctx context.Context, email string) (bool, error) {
 	if !m.Config().InviteOnly {
 		return true, nil
@@ -80,8 +76,7 @@ func (m *AuthManager) admitsAddress(ctx context.Context, email string) (bool, er
 	return u != nil, nil
 }
 
-// mailInvited queues send for an address with an account and drops it for any other.
-// Both return at once, so the answer's timing says nothing about who has an account.
+// mailInvited queues send only for an account, and returns at once either way, so timing tells a stranger nothing.
 func (m *AuthManager) mailInvited(w http.ResponseWriter, r *http.Request, q *mailQueue, email string, send func(context.Context) error) bool {
 	admitted, err := m.admitsAddress(r.Context(), email)
 	if err != nil {

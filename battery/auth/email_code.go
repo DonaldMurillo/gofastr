@@ -45,9 +45,7 @@ type EmailCodeConfig struct {
 	// same-origin path. Required next to a 2FA plugin.
 	TwoFactorURL string
 
-	// OnFailureURL is the same-origin page that holds the code form. A code that
-	// does not sign in goes back there with the reason in ?error= and next kept;
-	// empty uses the Referer, which a no-referrer page does not send.
+	// OnFailureURL is the same-origin page a refused code goes back to, with ?error= and next; empty uses the Referer.
 	OnFailureURL string
 
 	// RateLimit is the per-IP limit on /email-code/send (default: 10 a
@@ -501,7 +499,6 @@ func (p *EmailCodePlugin) finishSignIn(w http.ResponseWriter, r *http.Request, i
 	writeAuthJSON(w, r, http.StatusOK, out)
 }
 
-// refuse answers a refused code; a form goes back to its page with ?error= and its next.
 func (p *EmailCodePlugin) refuse(w http.ResponseWriter, r *http.Request, isForm bool, status int, reason i18n.Phrase) {
 	if isForm && p.config.OnFailureURL != "" {
 		redirectAuthError(w, r, p.config.OnFailureURL, reason, formNext(r))

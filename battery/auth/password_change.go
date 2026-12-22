@@ -326,23 +326,46 @@ func (m *AuthManager) revokeUserSessions(ctx context.Context, userID, reason, re
 	return nil
 }
 
-func (m *AuthManager) dropMagicLinks(ctx context.Context, userID, reason, remote string) error {
-	type mailed struct {
-		store   MagicLinkTokenStore
-		purpose tokenPurpose
-		kind    string
-	}
-	var flows []mailed
+type mailedFlow struct {
+	store   MagicLinkTokenStore
+	purpose tokenPurpose
+	kind    string
+}
+
+func (m *AuthManager) mailedFlows() []mailedFlow {
+	var flows []mailedFlow
 	if p, ok := m.Plugin("magic-link"); ok {
 		if mp, ok := p.(*MagicLinkPlugin); ok {
-			flows = append(flows, mailed{mp.tokenStore, purposeMagicLink, "magiclink_tokens.purged"})
+			flows = append(flows, mailedFlow{mp.tokenStore, purposeMagicLink, "magiclink_tokens.purged"})
 		}
 	}
 	if p, ok := m.Plugin("email-code"); ok {
 		if ep, ok := p.(*EmailCodePlugin); ok {
-			flows = append(flows, mailed{ep.tokenStore, purposeEmailCode, "emailcode_tokens.purged"})
+			flows = append(flows, mailedFlow{ep.tokenStore, purposeEmailCode, "emailcode_tokens.purged"})
 		}
 	}
+	return flows
+}
+
+// WithdrawMailedSignIns ends the codes and links already mailed to email, so none signs in to a later account.
+func (m *AuthManager) WithdrawMailedSignIns(ctx context.Context, email string) error {
+	address, err := m.canonicalizeEmail(email)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, f := range m.mailedFlows() {
+		_, supported, err := purgePurposeTokens(ctx, f.store, f.purpose, address)
+		if err == nil && !supported {
+			err = fmt.Errorf("auth: the %s token store does not implement MagicLinkTokenPurger", f.purpose)
+		}
+		failed = errors.Join(failed, err)
+	}
+	return failed
+}
+
+func (m *AuthManager) dropMagicLinks(ctx context.Context, userID, reason, remote string) error {
+	flows := m.mailedFlows()
 	if len(flows) == 0 {
 		return nil
 	}

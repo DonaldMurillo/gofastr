@@ -846,7 +846,6 @@ func (p *OAuth2Plugin) resolveOAuthUser(ctx context.Context, store UserStore, in
 	return p.createLinkedUser(ctx, store, linker, info)
 }
 
-// refreshLinkedUser copies what the provider says now onto an account it already signs in.
 func refreshLinkedUser(ctx context.Context, store UserStore, found User, info *OAuth2UserInfo) {
 	if refresher, ok := store.(OAuthProfileRefresher); ok {
 		_ = refresher.RefreshOAuthProfile(ctx, found.GetID(), info.Provider, info.ID, OAuthAccountProfile{
@@ -860,8 +859,6 @@ func refreshLinkedUser(ctx context.Context, store UserStore, found User, info *O
 	}
 }
 
-// linkExistingUser adds the provider to the account that has its address, when that account has no
-// password and proved the address itself.
 func (p *OAuth2Plugin) linkExistingUser(ctx context.Context, store UserStore, linker OAuthLinker, existing User, info *OAuth2UserInfo) (User, bool, error) {
 	hasPw := true // conservative default when PasswordChecker is absent
 	if checker, ok := store.(PasswordChecker); ok {
@@ -887,7 +884,6 @@ func (p *OAuth2Plugin) linkExistingUser(ctx context.Context, store UserStore, li
 	return owner, err == nil, err
 }
 
-// createLinkedUser makes an account for an address nobody has.
 func (p *OAuth2Plugin) createLinkedUser(ctx context.Context, store UserStore, linker OAuthLinker, info *OAuth2UserInfo) (User, bool, error) {
 	made, err := createWithoutPassword(ctx, store, info.Email, p.mgr.DefaultRoles())
 	if err != nil {
@@ -903,8 +899,7 @@ func (p *OAuth2Plugin) createLinkedUser(ctx context.Context, store UserStore, li
 	return owner, true, nil
 }
 
-// linkAndRead links the provider to userID and returns whoever the link names, which is another
-// account when two callbacks raced.
+// linkAndRead returns whoever the link names: another account when two callbacks raced.
 func (p *OAuth2Plugin) linkAndRead(ctx context.Context, store UserStore, linker OAuthLinker, userID string, info *OAuth2UserInfo) (User, error) {
 	if err := linkOAuthPreferEnriched(ctx, store, linker, userID, info); err != nil {
 		return nil, fmt.Errorf("%w: LinkOAuth: %v", errOAuthLookupFailed, err)

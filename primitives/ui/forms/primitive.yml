@@ -295,6 +295,10 @@ invariants:
     rule: FormConfig.SubmitVariant sets the submit button's variant; empty is primary.
     enforced_by:
       - test: framework/ui.TestFormSubmitVariant
+  - id: search-input-stays-in-its-column
+    rule: SearchInput's frame is never wider than its container, whatever size its input asks for.
+    enforced_by:
+      - test: framework/ui.TestSearchInputSizeStaysInsideItsColumn
   - id: one-time-code-stays-on-one-line
     rule: OneTimeCode's cells narrow together in a small column, so a code never breaks over two lines.
     enforced_by:
