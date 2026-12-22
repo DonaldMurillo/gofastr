@@ -11,8 +11,9 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 | 3 | 14 min | `TestRoles`, `TestTeamChanges` over HTTPS; `e2e/level3.mjs` invites a technician and works as them in a browser |
 | 4 | 16 min | `e2e/level4.mjs`: a move in one browser shows on another open board in about 100 ms with no reload; a technician sees only their own cards, another company none |
 | 5 | 17 min | `TestCompletionEmail`: a local SMTP catcher refuses the first two tries, the queue retries, one message arrives; a refused completion stores no email |
-| 6 | 19 min | `TestFilesArePrivate` and `e2e/level6.mjs`: upload and download as members, 404 for another company and for another technician, a stolen storage key is refused |
-| 7 | 21 min | `TestAuditLog`: create, edits, moves and deletes of jobs are recorded with actor and company; dispatcher and technician get 403; another company sees none of it |
+| 6 | 18 min | `TestFilesArePrivate` and `e2e/level6.mjs`: upload and download as members, 404 for another company and for another technician, a stolen storage key is refused |
+| 7 | 19 min | `TestAuditLog`: create, edits, moves and deletes of jobs are recorded with actor and company; dispatcher and technician get 403; another company sees none of it |
+| 8 | 21 min | `TestSearch`: finds by customer name and by note text; other technicians and other companies find nothing |
 
 ## Stuck points and surprises
 
@@ -68,7 +69,7 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 - `gofastr docs events` names the constants for the entity, owner and tenant keys but not the key that holds the record. I guessed `"record"` and it was right.
 - `DBQueue` has no way to enqueue inside a caller's transaction. The docs say so and point at the outbox, which is what I used.
 
-### 20 min, level 7: the admin audit page shows user ids, not people
+### 19 min, level 7: the admin audit page shows user ids, not people
 - `UI.WithActorName` puts emails on a job's Activity tab, but `/admin/audit` still prints the raw actor id although it gets the same `UI`. I found no option for it in `gofastr docs admin` or `go doc`, so the admin page keeps ids and the Activity tab is the readable view.
 - A job with notes, files or emails cannot be deleted (409, foreign keys). That suits an audit trail, so I kept it.
 
@@ -82,6 +83,7 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 - Companies, memberships and "which company is this user in" (`company.go`, `identity.go`). `gofastr docs multi-tenant` starts from `verifiedTenantForUser(ctx)` and leaves that part to the app.
 - Invites, joining and the team page (`team.go`, `screens_team.go`). `battery/admin` has role assignment, but for global roles, not a role per company.
 - 403 from a hook (`forbidden.go`), see above.
+- Combined search (`search.go`). `battery/search` indexes one tenant value per document, but a technician's rows change with each assignment. `App.Reader` with `SearchFields` applies every rule at query time, so I merged four Reader queries instead. It is a substring search with no ranking.
 
 ## `//gofastr:allow` suppressions
 

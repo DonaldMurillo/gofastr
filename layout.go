@@ -15,7 +15,8 @@ func appLayout(ctx context.Context, layout *app.LayoutTree) render.HTML {
 	links := []render.HTML{ui.Link(ui.LinkConfig{Href: "/", Text: "FieldOps"})}
 	if _, ok := auth.SessionFrom(ctx); ok {
 		if access.Can(ctx, "jobs:read") {
-			links = append(links, ui.Link(ui.LinkConfig{Href: "/board", Text: "Board"}))
+			links = append(links, ui.Link(ui.LinkConfig{Href: "/board", Text: "Board"}),
+				ui.Link(ui.LinkConfig{Href: "/search", Text: "Search"}))
 		}
 		for _, s := range sections {
 			if access.Can(ctx, access.Permission(s.entity+":read")) {

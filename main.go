@@ -135,6 +135,8 @@ func buildApp() (*framework.App, string, error) {
 		WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly).WithPolicy(may("team:manage")), nil)
 	site.RegisterScreen(app.NewScreen("/board", &BoardScreen{board: liveBoard(fwApp)}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly).WithPolicy(may("jobs:read")), nil)
+	site.RegisterScreen(app.NewScreen("/search", &SearchScreen{fw: fwApp}).
+		WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly).WithPolicy(may("jobs:read")), nil)
 	paths := basePaths()
 	records := fwApp.EntityUI(entityui.Extensions{FilesURL: filesURL, Entities: map[string]entityui.Extension{
 		"jobs": {Side: []entityui.SidePanel{visitPanel(fwApp)}},
