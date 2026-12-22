@@ -214,13 +214,28 @@ func (p *parser) startDoc() {
 	p.endWord()
 	p.pos += 2
 	rest := strings.TrimLeft(strings.TrimPrefix(p.src[p.pos:], "-"), " \t")
-	stop := rest
-	if i := strings.IndexAny(rest, " \t\n;&|)<>"); i >= 0 {
-		stop = rest[:i]
+	p.pos = len(p.src) - len(rest)
+	stop, plain := p.delimiter()
+	p.docs = append(p.docs, heredoc{stop: stop, plain: plain, owner: -1})
+}
+
+// delimiter reads the word that ends a here-document, and whether no part of
+// it was quoted.
+func (p *parser) delimiter() (word string, plain bool) {
+	plain = true
+	for p.pos < len(p.src) && strings.IndexByte(" \t\r\n;&|()<>", p.src[p.pos]) < 0 {
+		switch c := p.src[p.pos]; c {
+		case '\'', '"':
+			word, plain = word+p.until(string(c)), false
+		case '\\':
+			word, plain = word+p.src[p.pos+1:min(p.pos+2, len(p.src))], false
+			p.pos = min(p.pos+2, len(p.src))
+		default:
+			word += p.src[p.pos : p.pos+1]
+			p.pos++
+		}
 	}
-	p.pos = len(p.src) - len(rest) + len(stop)
-	name := strings.Trim(stop, `'"\`)
-	p.docs = append(p.docs, heredoc{stop: name, plain: name == stop, owner: -1})
+	return word, plain
 }
 
 func (p *parser) readDocs() {
