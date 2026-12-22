@@ -198,6 +198,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A JSON field answers 400 naming the field for a value Postgres `jsonb` cannot
+  store: a number with more than 131072 digits before the decimal point or
+  16383 after it, or half of a surrogate pair (`\ud800`) in JSON sent as text.
+  Postgres answered 500, and SQLite, which stored such values, now refuses them
+  too.
 - Two Kilns can no longer write one journal, which could leave a file neither
   could open. The second is refused and told to use its own `--journal`.
 - WebRTC rooms: two peers that join a busy server at the same moment no longer
