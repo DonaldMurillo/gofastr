@@ -1,0 +1,47 @@
+primitive: tools.mergegate
+summary: The pre-tool hook that refuses a coding agent's pull request merge until the merge labels allow it and every review thread is resolved, run by scripts/merge-gate.sh in each harness.
+code:
+  - cmd/mergegate/
+on_change:
+  - "gofastr-native carries the same cmd/mergegate and scripts/merge-gate.sh; change both."
+invariants:
+  - id: ready-unblocked-and-resolved
+    rule: Unless the user permitted it, a merge is refused until the pull request has ready-to-merge, none of agent-working, changes-needed and needs-owner, no unresolved review thread, and no commit pushed after ready-to-merge was last added; a stack merge checks every open pull request it lands.
+    enforced_by:
+      - test: cmd/mergegate.TestPullRequestState
+      - test: cmd/mergegate.TestAStackMergeChecksEveryLayer
+  - id: unknown-is-refused
+    rule: A merge command that hides its repository or number, a state that cannot be read, and a check that cannot run are all refused.
+    enforced_by:
+      - test: cmd/mergegate.TestWhatACommandMerges
+      - test: cmd/mergegate.TestAnUnreadableStateIsRefused
+      - test: cmd/mergegate.TestScript
+      - test: cmd/mergegate.TestCommand
+    applies:
+      - scripts/merge-gate.sh
+  - id: the-user-can-permit-a-merge
+    rule: A shell merge that quotes the user's permission in MERGE_PERMISSION on that same command skips the label and thread checks, but still has to name its repository and number.
+    enforced_by:
+      - test: cmd/mergegate.TestTheUserCanPermitAMerge
+  - id: every-harness-runs-it
+    rule: The Claude Code, Codex and Antigravity configs run scripts/merge-gate.sh before shell commands, and the first two before merge tools; the omp extension does the same from its tool_call handler.
+    enforced_by:
+      - test: cmd/mergegate.TestEveryHarnessRunsTheGate
+      - test: cmd/primitives.TestOMPExtensionGuards
+decisions:
+  - id: hook-not-status-check
+    date: 2026-12-22
+    status: accepted
+    decision: The merge labels are enforced by the agents' own pre-tool hooks.
+    rejected:
+      - option: A commit status posted by a pull_request_target workflow.
+        why: GitHub blocks that trigger by default in public repositories, so every run failed to start; the owner chose hooks over allowing it.
+    upholds: [ready-unblocked-and-resolved]
+  - id: permission-is-quoted-by-the-agent
+    date: 2026-12-22
+    status: accepted
+    decision: The user permits a merge by saying so in the conversation; the agent quotes those words in MERGE_PERMISSION on the command.
+    rejected:
+      - option: Read the conversation file and check that the user wrote them.
+        why: Its format is private to each harness and changes without notice, which would refuse merges the user did permit.
+    upholds: [the-user-can-permit-a-merge]
