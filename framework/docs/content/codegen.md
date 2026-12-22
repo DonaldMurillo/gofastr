@@ -2,7 +2,7 @@
 
 Every generator runs via `gofastr generate <name>` and falls into one of two categories:
 
-- **Scaffold generators (one-shot, you own the files):** `app [spec]`, `entity <name>`, `screen <name>`, `package [<name>]`. Refuse to overwrite existing files without `--force` (`app --add` writes only new files).
+- **Scaffold generators (one-shot, you own the files):** `app [spec]`, `entity <name>`, `screen <name>`, `package [<name>]`. None overwrites a file that exists: `app` refuses unless you pass `--force` (`app --add` writes only new files), `entity` and `screen` skip it, and `package` refuses.
 - **Derived generators (regenerated from source, `DO NOT EDIT`):** `client`, `endpoints`, `cli` (rebuilds `*.gen.go`, leaves `custom.go` untouched), `sdk`, `styles [patterns]`.
 
 Plain `gofastr generate` (also run by `gofastr build` and `gofastr generate --watch`) runs derived generators and project extensions configured in [`gofastr.settings.yml`](settings.md), plus automatically refreshes `entities/endpoints.gen.go` (when `endpoints:` is present) and `entities/client/client.go` (when it exists). Scaffold generators are refused inside `codegen:` so builds can never clobber owned code. These generators read each entity's declaration back from `entities/`; they never use its `Exposure`, so an `Exposure` that `gofastr pack` cannot read (a permission held in a constant, a helper call) does not fail the build.
@@ -73,7 +73,7 @@ codegen:
 
 Security & protocol rules for command extensions:
 - **Explicit opt-in:** auto-discovered settings files do not execute arbitrary commands automatically — pass `--config <path>` or set `GOFASTR_CODEGEN_ALLOW_COMMANDS=1`.
-- **Allowlisted env:** child processes receive only `PATH`, `HOME`, temp dir, locale, and Go toolchain vars (never `GOFASTR_SECRET` or `DATABASE_URL`). Pass custom values via `extension.config`.
+- **Allowlisted env:** child processes receive only `PATH`, `HOME`, temp dir, user, shell, terminal, locale, XDG cache/config dirs, `CC`/`CXX`, and Go toolchain vars (never `GOFASTR_SECRET` or `DATABASE_URL`). `GOPROXY` is one of them, so keep credentials out of it. Pass custom values via `extension.config`.
 - **Strict JSON stdin/stdout protocol (`protocol_version: 1`):** runs phases `load` → `validate` → `render` → `finalize`; `severity: error` diagnostics fail generation; `clean: true` removes only files listed in `.codegen-manifest.json`. Each phase sends an `ExtensionRequest` on stdin and reads an `ExtensionResponse` on stdout:
 
 ```json
@@ -86,7 +86,7 @@ Security & protocol rules for command extensions:
 
 ## Provenance markers
 
-Built-in generators stamp a single comment header at the top of each generated file (for formats supporting comments) recording the generator name, kind (`scaffold` or `derived`), version, optional `source` (for unmounted packages), and a 16-hex SHA-256 content sum:
+Built-in generators stamp a single comment header at the top of each generated file (for formats supporting comments) recording the generator name, kind (`scaffold` or `derived`), version (scaffold files only), optional `source` (for unmounted packages), and a 16-hex SHA-256 content sum:
 
 ```go
 //gofastr:generated generator=app kind=scaffold version=v0.92.0 sum=3f9a0c51d2e87b14

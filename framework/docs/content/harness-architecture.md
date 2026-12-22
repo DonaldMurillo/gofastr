@@ -224,6 +224,49 @@ design intent without presenting it as shipped behavior):
   `/profiles:*`, `/skills:*`, `/agents:*`, `/mcp:*`, `/permissions*`) are
   not yet dispatched locally and remain target design.
 
+- **Hooks.** The runner in `hook/` is built and tested on its own, but no
+  engine code calls it, so no hook runs and `HookTimeout` and `HookError`
+  are never published. `--allow-project-hooks` changes nothing yet.
+- **Memory and skills in the prompt.** Skills are loaded and listed over
+  the API, and the memory store opens, but neither reaches the model: the
+  request middleware is the profile's prompt header plus the context files.
+- **Untrusted-content tags beyond context files.** AGENTS.md and the other
+  context files are wrapped in `<untrusted-...>` tags. Tool results,
+  including fetched pages, are not (rule 12).
+- **Tool middleware beyond permissions.** The dispatcher runs
+  `PermissionMiddleware` only. There is no sandbox, and tool results are
+  not redacted before they are stored (rule 8).
+- **Session log encryption, retention and crash resume.** `sessions.db` is
+  plaintext SQLite with owner-only file permissions. The encrypting store in
+  `session/sqlite` is not opened by the harness. Nothing expires old
+  content. There are no `tool_call_intents` rows, so a turn cut short by a
+  crash is not resumed.
+- **Credential-helper subprocess.** The helper runs inside the harness
+  process, which therefore holds the raw provider keys.
+- **Unix socket and token issuance.** The harness listens only on loopback
+  TCP: a random port when run in a terminal, or `--listen`. `/web` in the
+  TUI shows that session's URL and token. No route issues, refreshes or
+  revokes a token, and there is no `mcp-parents.lock` or parent-process
+  check.
+- **Panic boundary per turn.** A panic in a provider ends the process.
+- **REST routes.** `POST /v1/sessions` answers `405`. `DELETE
+  /v1/sessions/{id}`, `/plan-mode`, `/v1/mcp/servers` and `/v1/auth/token`
+  answer `404`, and `?wait=turn` is ignored (the answer is `202`).
+- **Model and plan-mode commands.** `SetModel`, `EnterPlanMode` and
+  `ExitPlanMode` are defined on every transport, but the engine does not act
+  on them.
+- **MCP tools and prompts.** `harness.end_session`,
+  `harness.wait_for_turn` and `harness.send_input` do not exist; pass
+  `wait: "turn"` to `harness.run_agent_with_shell_access` to block until the
+  turn ends.
+- **Handshake enforcement.** A server does not refuse a command sent before
+  the handshake.
+- **Web client on GoFastr.** The bundled page is plain `net/http` in
+  `client/web`, with no entities or islands. It starts by default in a
+  terminal; `--no-web` turns it off.
+- **Conformance suite.** There is no `control/conformance/` package and no
+  `conformance` subcommand.
+
 Shipped profile defaults: the `default` profile targets `zai:glm-5.1`
 (first in the ZAI catalog), and the `framework` profile targets
 `openrouter:anthropic/claude-sonnet-4`.
@@ -404,7 +447,7 @@ posture.
 - Persistence: SQLite session log, keychain-encrypted; redaction
   middleware on `ToolResult`; 30-day TTL on full-content events.
 - Memory: file-based typed memory.
-- Threat model: complete; all defenses listed above active.
+- Threat model: complete. § Maturity lists the defenses not built yet.
 - Profiles: `framework` and `default` shipped. `framework` defaults
   to `openrouter:anthropic/claude-sonnet-4` (not Copilot).
 
@@ -1281,8 +1324,8 @@ GET /v1/ws?session={id}
 Bidirectional. Frames are tagged JSON:
 
 ```json
-{"kind":"command","cmd":"SendInput","sessionId":"…","content":[{"text":"…"}]}
-{"kind":"event","event":"TextDelta","sessionId":"…","data":{"text":"…"}}
+{"frame":"command","body":{…}}
+{"frame":"event","body":{…}}
 ```
 
 Reconnect resumes from a `lastEventId` query param.
@@ -1896,9 +1939,7 @@ gofastr harness conformance --against unix:///path/to/control.sock
 gofastr harness conformance --against stdio:///usr/local/bin/some-other-harness
 ```
 
-(The `conformance` subcommand is specified here but not yet wired into
-`cmd/gofastr`; the suite itself lives in `control/conformance/` and runs
-via `go test`.)
+(Neither the subcommand nor the suite exists yet; see § Maturity.)
 
 The suite is versioned alongside `protocol_version`. v0.1's suite
 runs against v0.1 servers; v0.2 adds new scenarios behind the
@@ -2000,8 +2041,8 @@ GoFastr `App` on a random local port chosen at boot. Entities:
 `Session`, `Turn`, `Message`, `ToolCall`, `Event`. Pages are
 server-rendered with island hydration per the GoFastr UI runtime.
 Live event push uses SSE (`stream.go`) bridged from the control-plane
-event stream. The web client is started opt-in (`--web`); when on, it
-runs alongside the TUI.
+event stream. The web client starts by default in a terminal and runs
+alongside the TUI; `--no-web` turns it off.
 
 This is real dogfooding: the framework's UI runtime, entity model,
 hooks, and SSE plumbing all exercise themselves through the harness.

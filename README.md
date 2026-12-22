@@ -64,11 +64,11 @@ Most web stacks make you choose between a build-time JS/CSS bundler (Vite, Next,
 Because GoFastr renders UI from typed Go components (`core-ui/` and `framework/ui/`), each component registers its own scoped CSS and small JavaScript behavior module right beside its Go code. By the time the server renders a page, it knows every control on that page:
 
 1. **Runtime tree shaking with zero bundler.**
-   On first load, the server scans the rendered HTML and ships only the scoped CSS used on that page (combining active component CSS into one content-hashed stylesheet, or inlining it into `<head>` when it fits the 16 KiB compressed first-paint budget with CSP SHA-256 hashes). Pages without interactive controls load only the shared browser core (~18 KB gzipped, size-budgeted in CI) and zero optional behavior modules.
+   On first load, the server scans the rendered HTML and ships only the scoped CSS used on that page (combining active component CSS into one content-hashed stylesheet, or inlining it into `<head>` when it fits the 16 KiB compressed first-paint budget with CSP SHA-256 hashes). Pages without interactive controls load only the shared browser core (~19 KB gzipped, size-budgeted in CI) and zero optional behavior modules.
 2. **Progressive hydration and delta navigation.**
    The shared JavaScript core scans HTML markers (`data-cui-*` / `data-hui-*`), loads only the behavior modules the current page uses, and reuses modules already in memory across navigations. On a live GoFastr server, clicking a link fetches only the changing regions plus any missing CSS or JS deltas; a static export fetches full HTML files while keeping loaded behavior modules in memory.
 3. **Shared layouts with `Layout` and `RouteArea`.**
-   With `app.NewLayout`, shared chrome (header, sidebar, footer) stays in the DOM while only `l.Primary()`, named outlets (`l.Place`), and URL-derived areas (`l.RouteArea`) swap. Nested `ScreenGroup` layers keep outer panes mounted across sibling routes, and the `layoutfunc` analyzer flags accidental route reads inside static chrome before they ship.
+   With `app.NewLayout`, shared chrome (header, sidebar, footer) stays in the DOM while only `l.Primary()`, named outlets (`l.Place`), and URL-derived areas (`l.RouteArea`) swap. Nested `ScreenGroup` layers keep outer panes mounted across sibling routes, and `gofastr verify` reports route reads inside static chrome.
 4. **Static export from the same screens.**
    For pages without per-user state, `gofastr export` renders every eligible static route—and any dynamic route that lists its `StaticPaths`—to static HTML with content-hashed per-component CSS and minimal JS for a CDN or GitHub Pages.
 

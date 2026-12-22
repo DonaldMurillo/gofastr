@@ -15,7 +15,7 @@ the README makes claims about, against both SQLite and Postgres.
 | 5    | TechEmpower-style endpoints (Plaintext, JSON, SingleQuery, MultiQuery, Fortunes-like, Updates) | Both |
 | 6    | Latency percentiles + concurrency (p50/p90/p99/p999 at parallelism 1/8/64) | Both |
 | 7    | Stdlib baselines (`net/http` + `database/sql` paired with framework equivalents) | Both |
-| 8    | Operational (cold start, sustained heap, goroutine leak check) | SQLite |
+| 8    | Operational (cold start; sustained heap; goroutine leak check) | Cold start: SQLite. Heap and goroutines: both |
 | 9    | UI runtime: streaming list at real volume, SSE EventStream end-to-end, island RPC swap, UI host page render | Both |
 
 ## Running
@@ -60,7 +60,7 @@ suite:
    docker-compose and prints the DSN), or
 2. **skip**: Postgres sub-benchmarks are silently skipped, not failed.
 
-`make bench-pg` fails fast if neither path is available; `make bench` and
+`make bench-pg` stops with an error when `TEST_POSTGRES_DSN` is unset; `make bench` and
 the tier targets will just skip the Postgres half.
 
 Use `make bench-pg-evidence` for CI or release notes. It runs the
@@ -102,11 +102,11 @@ per-request middleware overhead. The gap is widest on Postgres where the
 network round-trips dominate.
 
 ### 1.4 Streaming vs buffered
-**Known caveat:** `parsePagination` clamps `?limit=` to ≤100, so the
-workload streaming is meant for (`limit ≥ streamListThreshold =
-1000`) can't be reached over HTTP. The benchmark therefore
-exercises streaming at limit=100, which measures the per-row encode/write
-overhead but does not show the bounded-memory advantage. Worth fixing.
+**Known caveat:** the benchmark's entity keeps the default `?limit=` cap
+of 100, so it streams 100 rows with `?stream=true`. That measures the
+per-row encode/write overhead, not the bounded memory of a long list. An
+entity with `Pagination.MaxListLimit: 1000` streams `?limit=1000` without
+the parameter. `StreamingListRealVolume` in tier 9 measures 1k to 10k rows.
 
 ## Tier 2: what to look for
 
@@ -115,8 +115,8 @@ overhead but does not show the bounded-memory advantage. Worth fixing.
 - **Middleware chain**: measure the cost of `Recovery → RequestID →
   Logging → SecurityHeaders → Timeout`. The Logging middleware writes
   stdout; benchmarks that don't redirect it will see I/O overhead.
-- **JSON casing**: every request runs `mapToCamelCase` once
-  (write paths run `mapToSnakeCase` too). 4 allocations per 10-key
+- **JSON casing**: every response row has its keys converted
+  (`convertMapKeys`), and a write converts the request body's keys too. 4 allocations per 10-key
   row is the 2026-10-18 baseline.
 - **DSL parse**: agents may invoke this per prompt. Should stay well
   under 100µs for a complex query.
@@ -185,12 +185,12 @@ What to look for:
 - **p99 ÷ p50 ratio**: under load, anything above 3× means significant
   tail growth. SQLite write-heavy workloads will hit this immediately
   because writes serialise.
-- **List concurrency slope**: read-only list endpoints should scale
-  near-linearly on Postgres (no write lock) but stay flat (or get worse)
-  on SQLite (single connection).
-- **Mixed RW reads vs writes ratio**: should match the 9:1 mix the
-  benchmark drives. If reads drastically outnumber that, writes are
-  starving on the lock.
+- **List concurrency slope**: the benchmark opens one connection for both
+  databases, so read-only lists stay flat on Postgres too. Raise
+  `SetMaxOpenConns` in `framework/bench_helpers_test.go` to see Postgres
+  scale.
+- **Mixed RW**: each worker sends one write per ten requests, so a run
+  that stops mid-cycle is slightly off 9:1.
 
 ## Tier 7: stdlib baselines (the overhead tax)
 
@@ -252,11 +252,11 @@ those paths.
 
 | Bench | Workload |
 |-------|----------|
-| `StreamingListRealVolume` | Calls `serveStreamingList` directly with 1k / 5k / 10k row limits, which bypasses parsePagination's ≤100 cap. The honest streaming-throughput measurement. |
+| `StreamingListRealVolume` | Calls `serveStreamingList` directly with 1k / 5k / 10k row limits, which bypasses the default `?limit=` cap of 100. The honest streaming-throughput measurement. |
 | `StreamingVsBuffered_RealVolume` | Buffered (50 paginated requests × 100 rows = 5000) vs streaming (one request × 5000). Apples-to-apples comparison at real volume. |
 | `SSEEventStream` | Subscribes to `/posts/_events` via the real handler, fires 500 events, reports `events_delivered`, `events_dropped`, `delivery_ratio`, `bytes_received`. |
 | `IslandRPC` | One island RPC swap end-to-end: GET against an island endpoint that renders ~10 row fragments. Measures the canonical "click → fetch → swap" pattern. |
-| `IslandRPC_Concurrency` | Same handler under `b.RunParallel` at parallelism 1/8/64, with p50/p90/p99 reporting. |
+| `IslandRPC_Concurrency` | Same handler from 1, 8 and 64 concurrent workers, with p50/p90/p99 reporting. |
 | `UIHostPageRender` | Full SSR through `uihost.Mount`: layout + screen + runtime injection. Two screens (simple + 50-item list). |
 
 Two more benchmarks live beside the UI host and are not part of
@@ -317,7 +317,7 @@ Three bench apps under `benchmarks/apps/<name>/`:
 |-----------|----------------------------------------------------------------------|
 | `minimal` | `NewApp` + one plaintext route. No DB, no entities. Establishes the floor. |
 | `crud`    | One entity, SQLite + auto-migrate + CRUD routes.                     |
-| `full`    | Upper bound, every supported framework feature wired on: three related entities with relations, audit log, cron, MCP, UI host + one screen, file storage, in-memory search backend, RolePolicy + RequirePermission, multi-tenant scope, custom endpoints, plugin, OpenAPI + Swagger UI, lifecycle hooks. |
+| `full`    | Most framework features on, with two batteries (`search`, `storage`): three related entities with relations, audit log, cron, MCP, UI host + one screen, file storage, in-memory search backend, RolePolicy + RequirePermission, multi-tenant scope, custom endpoints, plugin, OpenAPI + its HTML docs page, lifecycle hooks. |
 
 Plus the two cmd binaries (`gofastr`, `kiln`) for build-only comparison.
 The entity-backed apps refuse invalid entity declarations at startup,
@@ -342,7 +342,7 @@ The `gofastr` CLI builds to 52.2 MB and `kiln` to 31.2 MB.
   migration packages.
 - **Bin size delta `full` − `crud`** is what every other framework
   feature costs at once: UI host, file storage, search backend, audit,
-  cron, MCP, access control, multi-tenant, OpenAPI/Swagger, plugins.
+  cron, MCP, access control, multi-tenant, OpenAPI, plugins.
   About **+1.1 MB** total. They're code paths inside the framework
   and its sibling packages, not separate binaries' worth of code.
 - **Build peak RAM** is mostly compiling the SQLite driver, a large
@@ -464,8 +464,8 @@ go run ./benchmarks/reactive/cmd/reactive-compare -o _results/COMPARE.md _result
 `go test ./benchmarks/reactive/...` runs a smoke test only: one SUT in
 process per delivery path, a few clients, a few seconds. It checks that a
 write reaches readers of the project and never an outsider or a revoked
-member, that a grant brings rows back without a page read, and, on
-`native`, that the contention mutation commits one writer and answers the
+member, that a grant brings rows back without a page read (not on
+`baseline`), and, on `native`, that the contention mutation commits one writer and answers the
 other 409.
 
 ### The app

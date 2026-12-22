@@ -15,7 +15,7 @@ GoFastr enforces accessibility in three layers: accessible semantics built into 
 gofastr audit a11y
 ```
 
-Scans non-test, non-generated `.go` files for missing required accessibility fields on `core-ui/html` and `framework/ui` configs (`Image`, `Button`, `Link`, `Nav`, `Section`, `Aside`, `Group`, `Label`, `Input`, `Select`, `TextArea`, `FieldSet`, `Heading`, `Form`, `Abbr`, `Time`, `Source`), printing concrete fix hints and exiting `1` on findings.
+Scans non-test, non-generated `.go` files for missing required accessibility fields on `core-ui/html` configs (`Image`, `Button`, `Link`, `LinkHTML`, `Nav`, `Section`, `Aside`, `Group`, `Label`, `Input`, `Select`, `TextArea`, `FieldSet`, `Heading`, `Form`, `Abbr`, `Time`, `Source`), printing concrete fix hints and exiting `1` on findings.
 
 Both `gofastr dev` and `gofastr build` run this lint automatically and block builds on findings (`--no-a11y` is an emergency escape hatch, not a project setting).
 

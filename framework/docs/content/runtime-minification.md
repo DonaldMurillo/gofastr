@@ -18,7 +18,7 @@ Minification strips comments and collapses whitespace while preserving JS identi
 
 ## Size budgets and compression
 
-- **Core runtime (`runtime.js`):** held under strict automated gzip gates in `core-ui/runtime/budget_test.go`; feature modules (`copy`, `toasts`, `widgets`, `popover`, `sse`, `activelink`, `preload`, `actionloader`, etc.) load on demand only when a page emits their markers.
+- **Core runtime (`runtime.js`):** held under strict automated gzip gates in `core-ui/runtime/budget_test.go`; feature modules (`headless-copy`, `headless-feedback`, `widgets`, `popover`, `sse`, etc.) load only when a page emits their markers. The rest load from other signals: `preload`, `intercept` and `parts` when a route declares the feature, `actionloader` when a screen has compiled actions, and `activelink` when the browser is idle, on every page with navigation.
 - **HTTP compression:** enable `AppConfig.Compression` (or gzip/brotli at your reverse proxy/CDN) to compress served JS, CSS, and HTML on the wire (see [Security](security.md#compression)).
 - **Tests inspecting served CSS:** use `minify.ServedCSS(needle)` instead of asserting unminified whitespace so tests pass in both dev and production modes.
 
