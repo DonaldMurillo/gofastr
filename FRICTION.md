@@ -15,7 +15,7 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 | 7 | 19 min | `TestAuditLog`: create, edits, moves and deletes of jobs are recorded with actor and company; dispatcher and technician get 403; another company sees none of it |
 | 8 | 20 min | `TestSearch`: finds by customer name and by note text; other technicians and other companies find nothing |
 | 9 | 22 min | **Blocked by the environment**: no server and no domain. Local part done, see below |
-| 10 | 24 min | `TestAgentAccess` over HTTPS and `e2e/level10.mjs` with the official MCP SDK client: a technician's agent cannot see or change another technician's job |
+| 10 | 25 min | `TestAgentAccess` over HTTPS and `e2e/level10.mjs` with the official MCP SDK client: a technician's agent cannot see or change another technician's job |
 
 ## Stuck points and surprises
 
@@ -94,6 +94,12 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 - `gofastr init` writes `screens_auth.go` in a form `gofmt` changes.
 - `AGENTS.md` says to `cat .../agents.md` out of the module cache. This run was not allowed to read the module cache, so I used `gofastr docs` and `go doc` instead.
 - Cancelled page loads log `WARN session: user-store lookup failed ... context canceled`, which looks like a fault and is not one.
+
+## Final check
+
+All ten levels were checked again on the last commit: `go test ./...`, `e2e/run.sh` and `gofastr verify`. Levels 1 to 8 and 10 pass; level 9 stays blocked.
+
+I never opened the framework's source. `gofastr docs`, `go doc` (which `gofastr docs ui-getting-started` recommends) and the error messages were enough.
 
 ## Hand-rolled replacements
 
