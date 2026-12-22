@@ -205,9 +205,11 @@ func TestStopLeavesNoBuiltProgram(t *testing.T) {
 		t.Fatalf("app holds %q after stop, want only go.mod and main.go", got)
 	}
 
-	// Proves stop did build the module: a skipped build leaves no program either.
-	putFixture(t, root, "app/main.go", "package main\n\nfunc main() { doesNotExist() }\n")
-	if out := stopOutput(); !strings.Contains(out, "go build ./... failed") || !strings.Contains(out, "doesNotExist") {
-		t.Fatalf("stop did not report the program that no longer builds: %q", out)
+	// A skipped build leaves no program either. This one compiles and fails
+	// only at link time, so stop must have built the whole program.
+	putFixture(t, root, "app/main.go", "package main\n\nfunc missing()\n\nfunc main() { missing() }\n")
+	putFixture(t, root, "app/main.s", "")
+	if out := stopOutput(); !strings.Contains(out, "go build ./... failed") || !strings.Contains(out, "relocation target main.missing not defined") {
+		t.Fatalf("stop did not report the program that no longer links: %q", out)
 	}
 }
