@@ -61,7 +61,9 @@ few lines, and link the PR or the docs page for the rest.
   `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
   `App.SetDevPeople` and `App.DevPeople`.
 
-- `ui.SearchInputConfig.SubmitLabel` adds a submit button beside the field.
+- `ui.SearchInputConfig.SubmitLabel` adds a submit button beside the field, and
+  `Autofocus` puts the cursor in an empty one when its page opens, after a
+  client navigation too.
 - `data-cui-live-say` in a live region speaks its words to a screen reader when
   a swap changes them, and `data-cui-live-held` shows words of yours, taken from
   the new content, while an edit keeps that content waiting ([live data](framework/docs/content/live-data.md)).
