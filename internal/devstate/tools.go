@@ -129,6 +129,16 @@ func Status(dir string) map[string]any {
 	return out
 }
 
+// OpenStatus is Status for a caller without the loop's key: what the app printed can hold panic text.
+func OpenStatus(dir string) map[string]any {
+	out := Status(dir)
+	if _, printed := out["output"]; printed {
+		delete(out, "output")
+		out["next"] = "Call dev_output for what the app printed before it exited."
+	}
+	return out
+}
+
 // Query selects lines of the recorded output.
 type Query struct {
 	Lines     int

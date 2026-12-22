@@ -14,13 +14,13 @@ invariants:
       - test: internal/devstate.TestStatusFollowsTheLoop
       - test: internal/devstate.TestStatusWithoutARecordSaysNotRunning
   - id: a-dead-loop-reads-stopped
-    rule: A record whose process is gone, or whose PID a later process has, reads as stopped, and a recorder holds the record's lock until it closes or its process ends, which refuses every second recorder.
+    rule: A record whose process is gone, or whose PID a later process has, reads as stopped, and a recorder holds the record's lock until it closes or its process ends, which refuses every second recorder. A system without file locks gets no recorder.
     enforced_by:
       - test: internal/devstate.TestALoopThatDiedBlocksNoLaterOne
       - test: internal/devstate.TestDeadLoopReadsAsStopped
       - test: internal/devstate.TestSecondLoopIsRefusedWhileTheFirstLives
   - id: record-is-bounded
-    rule: The output is kept in at most two files of maxOutputFile, however long one write is, and an answer holds at most maxOutputLines lines and maxOutputBytes bytes, newest kept.
+    rule: The output is kept in at most two files of maxOutputFile, however long one write is, and an answer holds at most maxOutputLines lines and maxOutputBytes bytes, newest kept. What an app prints after the next build began is not kept.
     enforced_by:
       - test: internal/devstate.TestOutputIsBounded
       - test: internal/devstate.TestOutputCoversTheCurrentBuild
@@ -32,9 +32,11 @@ invariants:
       - test: internal/devstate.TestRecordClosesADirectoryLeftOpen
       - test: internal/devstate.TestRecordFollowsNoLinkOut
   - id: recording-never-breaks-the-loop
-    rule: A failed write to the output never fails the app's own write, dev_status reports it as output_error at once, and a nil Recorder does nothing.
+    rule: A failed write to the output never fails the app's own write, dev_status reports it as output_error at once, a save that failed is tried again on the next write, and a nil Recorder does nothing.
     enforced_by:
       - test: internal/devstate.TestLostOutputIsReported
+      - test: internal/devstate.TestOutputLostToARotationIsReported
+      - test: internal/devstate.TestFailedSaveIsTriedAgain
       - test: internal/devstate.TestNilRecorderRecordsNothing
   - id: each-loop-has-its-own-key
     rule: Each recorder writes a new random key to a 0600 file before the app starts, and a record without one has no key.

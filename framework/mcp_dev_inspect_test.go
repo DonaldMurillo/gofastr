@@ -229,7 +229,9 @@ func explainedApp(t *testing.T) *App {
 			_ = r.ParseForm()
 			_, _ = w.Write([]byte(r.Header.Get("Content-Type") + " " + r.PostForm.Get("a")))
 		}))
-		a.Router().Get("/slow", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+		a.Router().Get("/big", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(strings.Repeat("x", devBodyMax+1000)))
+		}))
 		a.Router().Get("/long", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			for _, tail := range []string{"1", "2"} {
 				if _, err := a.DB.ExecContext(r.Context(), "SELECT 1 /* "+strings.Repeat("x", devStatementText)+" */ + "+tail); err != nil {
@@ -302,7 +304,11 @@ func TestDevRequestKeepsLongStatementsApart(t *testing.T) {
 }
 
 func TestDevRequestLogHoldsWhatTheClientGot(t *testing.T) {
-	a := explainedApp(t)
+	release := make(chan struct{})
+	defer close(release)
+	a := devApp(t, func(a *App) {
+		a.Router().Get("/slow", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	w := httptest.NewRecorder()
@@ -336,6 +342,9 @@ func TestDevToolsBoundWhatAClientAsksFor(t *testing.T) {
 		if out := callDev(t, a, "dev_request", map[string]any{"path": "/n1?q=body", "max_body": most}, nil); strings.Contains(out.text(), "body:") {
 			t.Errorf("max_body %d = %q", most, out.text())
 		}
+	}
+	if out := callDev(t, a, "dev_request", map[string]any{"path": "/big", "max_body": 1e9}, nil).text(); len(out) < devBodyMax || len(out) > devBodyMax+100 {
+		t.Errorf("max_body 1e9 answered %d bytes", len(out))
 	}
 	callDev(t, a, "dev_requests", map[string]any{"limit": -1}, &got)
 	if len(got.Requests) != 1 {

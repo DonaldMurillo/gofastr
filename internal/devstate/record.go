@@ -120,19 +120,15 @@ func NewRecorder(projectDir, addr string) (*Recorder, error) {
 	return r, nil
 }
 
-// own takes the lock that a recorder holds until it closes or its process ends. Where the system has no file locks, a
-// live process in the record is what refuses a second one.
+// own takes the lock that a recorder holds until it closes or its process ends. There is no record without one.
 func own(root *os.Root, dir string) (*os.File, error) {
 	f, err := root.OpenFile(lockFile, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	free, err := filelock.TryLock(f)
-	prev, unread := Read(dir)
-	if errors.Is(err, errors.ErrUnsupported) {
-		free, err = unread != nil || prev.Phase == Stopped, nil
-	}
 	if err == nil && !free {
+		prev, _ := Read(dir)
 		err = &OwnedError{prev}
 	}
 	if err != nil {
@@ -240,22 +236,28 @@ func (r *Recorder) Restarting(id string) {
 	r.state.Restart = id
 }
 
-// Tee returns a writer that passes everything to w and keeps a copy in the record. A failed copy never fails the write.
+// Tee returns a writer that passes everything to w and keeps a copy in the record while the build of now is the current
+// one, so what an earlier app still prints never shows as a later one's. A failed copy never fails the write.
 func (r *Recorder) Tee(w io.Writer) io.Writer {
 	if r == nil {
 		return w
 	}
-	return tee{w, r}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return tee{w, r, r.state.Build}
 }
 
 type tee struct {
-	w io.Writer
-	r *Recorder
+	w     io.Writer
+	r     *Recorder
+	build int
 }
 
 func (t tee) Write(p []byte) (int, error) {
 	t.r.mu.Lock()
-	t.r.appendLocked(p)
+	if t.r.state.Build == t.build {
+		t.r.appendLocked(p)
+	}
 	t.r.mu.Unlock()
 	return t.w.Write(p)
 }

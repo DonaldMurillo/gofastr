@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -28,7 +29,8 @@ func TestMatchNamesTheRouteWithoutServingIt(t *testing.T) {
 	if m, ok = r.Match(httptest.NewRequest(http.MethodGet, "/nope", nil)); ok || len(m.Allowed) != 0 {
 		t.Errorf("no route = %+v, %v", m, ok)
 	}
-	r.SetRouteGate(func(string) bool { return false })
+	r.Group("/api").Handle(http.MethodPost, "/posts/{id}", handler)
+	r.SetRouteGate(func(pattern string) bool { return strings.HasPrefix(pattern, http.MethodPost) })
 	if m, ok = r.Match(httptest.NewRequest(http.MethodGet, "/api/posts/4", nil)); ok || len(m.Allowed) != 0 {
 		t.Errorf("SECURITY: [route-disclosure] a gated route: %+v, %v", m, ok)
 	}
