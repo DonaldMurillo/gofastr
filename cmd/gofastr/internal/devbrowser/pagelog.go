@@ -201,9 +201,6 @@ func (l *pageLog) unreported() (console []string, failed []Request) {
 	return console, failed
 }
 
-// followsBuilds reports whether url is the stream that tells a tab of a new
-// build. The tab asks for it many times while the app restarts, and each
-// refusal would read as a failed request of the page.
 func followsBuilds(raw string) bool {
 	return origin(raw) != "" && strings.TrimPrefix(raw, origin(raw)) == "/__livereload"
 }

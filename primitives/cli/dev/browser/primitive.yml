@@ -30,7 +30,7 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devbrowser.TestAPageThatNeverRestsIsReportedAsSuch
   - id: a-report-is-of-the-running-build
-    rule: A tool waits up to swapBudget for the open tab to show a new build it already knows of before it reads the page, and leaves the tab's own /__livereload stream out of the console lines and the failed requests.
+    rule: A tool waits up to swapBudget for the open tab to show a new build it already knows of before it reads the page, and leaves the tab's own /__livereload stream, which is refused many times during a restart, out of the console lines and the failed requests.
     enforced_by:
       - test: cmd/gofastr/internal/devbrowser.TestAReportWaitsForTheTabToCatchUp
       - test: cmd/gofastr/internal/devbrowser.TestARestartIsNoErrorOfThePage
