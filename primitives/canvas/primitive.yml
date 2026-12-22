@@ -44,6 +44,7 @@ invariants:
     rule: Color.Alpha holds its argument to 0 to 1 and reads NaN as 0, SetGlobalAlpha holds its argument to 0 to 1, and a gradient stop one rounding step past 1 is accepted as 1. An arc given against its direction by a whole turn is a whole circle, however the browser rounds its angles.
     enforced_by:
       - test: framework/experimental/canvas.TestAlphaIsHeldToItsRange
+      - test: framework/experimental/canvas.TestAWholeTurnGoesItsOwnWay
       - test: framework/experimental/canvas/canvaspng.TestLooksLikeChrome
   - id: faded-colors-keep-their-hue
     rule: Color.Alpha never writes an opacity of 0, because a browser reads a color mixed down to nothing as black and a gradient to it would turn dark.
