@@ -264,7 +264,7 @@ By default, `gofastr generate app` writes a flat `package main` at the module ro
 - `app.go` — `RegisterGenerated` wiring (DB, auth, theme, admin, entityui); it returns the auth battery's setup error, and `buildApp` returns it to `framework.MainFunc`
 - `screens_register.go` — mounts every screen in declaration order
 - `screen_<name>.go` — one file per screen; screens bound to an entity share `screen_<entity>_crud.go`
-- `entities/` — one `<entity>.go` per entity plus `register.go` and `events.go`
+- `entities/` — one `<entity>.go` per entity plus `register.go` and `events.go`. Go builds a file such as `user_windows.go` on one system only and `notes_test.go` only in tests, so an entity with a name like that gets `user_windows_.go`
 - `extensions.go` — always written; holds the `entityui` extensions you add beside the generated screens
 - `stubs.go` — written when the spec declares hooks, middleware, plugins, helpers, or a seed. Endpoint handlers go in the file each endpoint names
 
@@ -331,6 +331,10 @@ The same approach applies when an existing owned screen file needs a new
 screen declaration; edit an existing screen and registration directly to
 resolve a route collision. `gofastr pack` is a lossy snapshot and must not
 be used as an edit/regenerate sync loop over an owned app.
+
+When a project still has `entities/user_windows.go` from an earlier release,
+`--add` keeps that file and asks you to rename it to
+`entities/user_windows_.go`; `--force` replaces it.
 
 ## Quick scaffolds (`generate entity`/`screen`)
 

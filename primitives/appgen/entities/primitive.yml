@@ -22,6 +22,13 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestRenderRegisterSeamIdenticalForAnyEntityCount
       - test: cmd/gofastr/internal/appgen.TestRenderEventHelpersSeamIdenticalForAnyEntityCount
       - test: cmd/gofastr/internal/appgen.TestPackRoundTripPerEntityFiles
+  - id: entity-file-is-in-every-build
+    rule: An entity's file has a name project.BuiltOnEverySystem accepts, <name>_.go when go/build would read <name>.go as a file for one operating system or CPU type or as a test, and a project's file under the older name is kept by --add with a warning and replaced by --force, never left beside the new one.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestEveryEntityFileIsBuilt
+      - test: cmd/gofastr/internal/appgen.TestAddKeepsAnOlderEntityFile
+      - test: cmd/gofastr/internal/appgen.TestForceReplacesAnOlderEntityFile
+      - test: cmd/gofastr/internal/appgen.TestHandWrittenTestIsNoOlderEntityFile
   - id: model-types-follow-the-wire
     rule: A JSON field is any in every generated Go shape, an entity keyed on a declared integer id types its id int throughout, and an enum's value type gets one constant per value whose name is a Go identifier no other name in the file shares.
     enforced_by:
