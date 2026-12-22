@@ -2,7 +2,6 @@ package localfirst
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"sort"
 
@@ -10,8 +9,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
-	"github.com/DonaldMurillo/gofastr/framework/entity"
-	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/live"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -74,11 +71,20 @@ func page(title string, body ...render.HTML) render.HTML {
 }
 
 func post(ctx context.Context, action, label string, variant ui.ButtonVariant, values map[string]string) render.HTML {
+	return postAbout(ctx, action, label, "", variant, values)
+}
+
+// postAbout is post with a button whose name says what it is about.
+func postAbout(ctx context.Context, action, label, about string, variant ui.ButtonVariant, values map[string]string) render.HTML {
 	var fields []render.HTML
 	for _, name := range sortedKeys(values) {
 		fields = append(fields, html.Input(html.InputConfig{Type: "hidden", Name: name, Value: values[name]}))
 	}
-	fields = append(fields, ui.Button(ui.ButtonConfig{Ctx: ctx, Label: label, Type: "submit", Variant: variant}))
+	button := ui.ButtonConfig{Ctx: ctx, Label: label, Type: "submit", Variant: variant}
+	if about != "" {
+		button.AriaLabel = label + ": " + about
+	}
+	fields = append(fields, ui.Button(button))
 	return ui.Form(ui.FormConfig{Ctx: ctx, Action: action, HideSubmit: true}, fields...)
 }
 
@@ -112,6 +118,14 @@ func (signedOutScreen) ScreenTitle(ctx context.Context) string { return phraseSi
 
 func (signedOutScreen) RenderCtx(ctx context.Context) render.HTML {
 	return page(phraseSignedOutTitle.Text(ctx), html.Paragraph(html.TextConfig{}, render.Text(phraseSignedOutBody.Text(ctx))))
+}
+
+type unsureScreen struct{ component.ContextOnly }
+
+func (unsureScreen) ScreenTitle(ctx context.Context) string { return phraseUnsureTitle.Text(ctx) }
+
+func (unsureScreen) RenderCtx(ctx context.Context) render.HTML {
+	return page(phraseUnsureTitle.Text(ctx), html.Paragraph(html.TextConfig{}, render.Text(phraseUnsureBody.Text(ctx))))
 }
 
 type unsentScreen struct {
@@ -160,112 +174,4 @@ func (s blockedScreen) RenderCtx(ctx context.Context) render.HTML {
 		html.Paragraph(html.TextConfig{}, render.Text(line.Text(ctx, vars))),
 		ui.Cluster(ui.ClusterConfig{}, signIn,
 			post(ctx, Path+"/forget", phraseBlockedForget.Text(ctx), ui.ButtonDanger, nil)))
-}
-
-// ChangesScreen lists the changes the server refused, to mount at
-// Config.ChangesPath.
-func ChangesScreen(b *Battery) component.Component { return &changesScreen{b: b} }
-
-type changesScreen struct {
-	component.ContextOnly
-	b *Battery
-}
-
-func (s *changesScreen) ScreenTitle(ctx context.Context) string { return phraseChangesTitle.Text(ctx) }
-
-func (s *changesScreen) RenderCtx(ctx context.Context) render.HTML {
-	title := phraseChangesTitle.Text(ctx)
-	var list []refusedChange
-	if s.b.device != nil {
-		var err error
-		if list, err = s.b.device.refusedChanges(ctx); err != nil {
-			s.b.app.Logger().Error("localfirst: read the refused changes", "err", err)
-		}
-	}
-	if len(list) == 0 {
-		return titled(title, ui.EmptyState(ui.EmptyStateConfig{Title: phraseChangesNone.Text(ctx), HeadingLevel: 2}))
-	}
-	body := []render.HTML{html.Paragraph(html.TextConfig{}, render.Text(phraseChangesBody.Text(ctx)))}
-	for _, c := range list {
-		body = append(body, s.card(ctx, c))
-	}
-	return titled(title, body...)
-}
-
-type refusedChange struct {
-	refusal
-	op   op
-	gone bool
-}
-
-func (d *device) refusedChanges(ctx context.Context) ([]refusedChange, error) {
-	rs, err := d.app.DB.QueryContext(ctx, `SELECT gone, refusal, op FROM _localfirst_refused ORDER BY entity, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
-	var out []refusedChange
-	for rs.Next() {
-		var c refusedChange
-		var no, lost string
-		if err := rs.Scan(&c.gone, &no, &lost); err != nil {
-			return nil, err
-		}
-		if err := errors.Join(json.Unmarshal([]byte(no), &c.refusal), json.Unmarshal([]byte(lost), &c.op)); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rs.Err()
-}
-
-func (s *changesScreen) card(ctx context.Context, c refusedChange) render.HTML {
-	e := s.b.device.entity(c.Entity)
-	if e == nil {
-		return ""
-	}
-	display := e.ent.Config.Display
-	if display == nil {
-		display = &entity.DisplayConfig{}
-	}
-	why := []render.HTML{render.Text(c.Text)}
-	var items []ui.DetailItem
-	labels := map[string]string{}
-	for _, f := range e.ent.GetFields() {
-		labels[e.ch.WireKey(f.Name)] = i18nui.FieldLabel(ctx, s.b.app.Translator(), e.name, f.Name, display.Fields[f.Name].Label)
-	}
-	for _, name := range sortedKeys(c.Fields) {
-		for _, text := range c.Fields[name] {
-			why = append(why, html.Paragraph(html.TextConfig{}, render.Text(labels[name]+": "+text)))
-		}
-	}
-	for _, name := range sortedKeys(c.op.Set) {
-		items = append(items, ui.DetailItem{Label: labels[name], Value: render.Text(shown(c.op.Set[name]))})
-	}
-	body := []render.HTML{ui.Callout(ui.CalloutConfig{Variant: ui.StatusWarning, Standing: true}, why...)}
-	switch {
-	case c.op.Delete:
-		body = append(body, html.Paragraph(html.TextConfig{}, render.Text(phraseDeleted.Text(ctx))))
-	case len(items) > 0:
-		body = append(body, ui.DetailList(ui.DetailListConfig{Items: items}))
-	}
-	do := func(label, what string, v ui.ButtonVariant) render.HTML {
-		return post(ctx, Path+"/changes", label, v, map[string]string{"entity": c.Entity, "id": c.ID, "do": what})
-	}
-	actions := []render.HTML{do(phraseRetry.Text(ctx), "retry", ui.ButtonPrimary), do(phraseUndo.Text(ctx), "undo", ui.ButtonSecondary)}
-	if c.gone {
-		actions = []render.HTML{do(phraseDismiss.Text(ctx), "dismiss", ui.ButtonSecondary)}
-	}
-	return ui.Card(ui.CardConfig{
-		Heading: i18nui.EntitySingular(ctx, s.b.app.Translator(), e.name, display.Singular), HeadingLevel: 2,
-		Footer: ui.Cluster(ui.ClusterConfig{}, actions...),
-	}, ui.Stack(ui.StackConfig{}, body...))
-}
-
-func shown(raw json.RawMessage) string {
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return text
-	}
-	return string(raw)
 }

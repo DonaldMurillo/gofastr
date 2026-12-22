@@ -40,6 +40,9 @@ invariants:
     enforced_by:
       - test: framework/crud.TestCreateWithIDKeepsTheID
       - test: framework/crud.TestCreateWithIDRefusals
+      - test: framework/crud.TestCreateWithIDGivesTheIDToNoOtherRow
+      - test: framework/crud.TestCreateWithIDSplitsACompositeKey
+      - test: framework/crud.TestCreateWithIDRefusesAKeyTheDatabaseNumbers
   - id: refusal-hides-unknown-errors
     rule: Refusal answers a known write error as the entity's routes do, and any other with a logged, generic 500.
     enforced_by:

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -750,4 +751,56 @@ func reentrantShutdownChild(t *testing.T) {
 	// The blocked run is the contract under test: end the process rather
 	// than unwind it.
 	os.Exit(0)
+}
+
+// preparer empties a table the boot could not migrate with its rows in it.
+type preparer struct {
+	calls int
+	err   error
+}
+
+func (*preparer) Name() string              { return "preparer" }
+func (*preparer) Init(*framework.App) error { return nil }
+func (p *preparer) BeforeMigrate(ctx context.Context, app *framework.App) error {
+	p.calls++
+	if _, err := app.DB.ExecContext(ctx, `DELETE FROM cards`); err != nil {
+		return err
+	}
+	return p.err
+}
+
+func TestBatteryPreparesItsTablesBeforeTheMigration(t *testing.T) {
+	failed := errors.New("no room to move the rows")
+	for name, tc := range map[string]struct {
+		battery *preparer
+		opts    []framework.AppOption
+		calls   int
+		want    error
+	}{
+		"prepares":             {battery: &preparer{}, calls: 1},
+		"fails":                {battery: &preparer{err: failed}, calls: 1, want: failed},
+		"without auto-migrate": {battery: &preparer{}, opts: []framework.AppOption{framework.WithoutAutoMigrate()}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newLocalRun(t, t.TempDir(), tc.opts...)
+			for _, q := range []string{`CREATE TABLE cards (id TEXT PRIMARY KEY, code TEXT)`, `INSERT INTO cards VALUES ('1', 'a'), ('2', 'a')`} {
+				if _, err := r.data.DB.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.app.Entity("cards", framework.EntityConfig{Fields: []schema.Field{{Name: "code", Type: schema.String, Unique: true}}})
+			r.app.RegisterBattery(tc.battery)
+			host := newRecordingHost(r.rec)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := r.run(ctx, host)
+			if tc.want == nil {
+				waitReady(t, r.app, done)
+				cancel()
+			}
+			if err := waitRun(t, done); !errors.Is(err, tc.want) || tc.battery.calls != tc.calls {
+				t.Fatalf("Run = %v after %d calls, want %v after %d", err, tc.battery.calls, tc.want, tc.calls)
+			}
+		})
+	}
 }

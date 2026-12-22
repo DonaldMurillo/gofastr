@@ -10,17 +10,19 @@ import (
 	"slices"
 
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 // Path is the route a browser copy syncs through.
 const Path = "/__gofastr/localfirst"
 
 const (
-	maxOps      = 500
+	maxOps      = 500                                     // the writes one request may ask for
 	maxOpBytes  = int(bodylimit.MaxJSONBodyBytes) - 4<<10 // the rest is for who sends them
 	answerBytes = 4 << 20
 	bucketRows  = 32
 	maxBits     = 10
+	maxCopyID   = 64
 )
 
 // person is who is signed in, as each side's request context carries them.
@@ -36,6 +38,9 @@ func (p *person) GetRoles() []string { return p.Roles }
 
 // op is one row the browser copy changed.
 type op struct {
+	// N numbers the changes one copy sends, so the server applies each once
+	// however often it is sent.
+	N      int64  `json:"n"`
 	Entity string `json:"entity"`
 	ID     string `json:"id"`
 	// New says the server has never confirmed the row, so a missing one is
@@ -43,7 +48,17 @@ type op struct {
 	New    bool                       `json:"new,omitempty"`
 	Delete bool                       `json:"delete,omitempty"`
 	Set    map[string]json.RawMessage `json:"set,omitempty"`
+	// Moves is the moves that led to the state in Set, the first one first.
+	Moves []move `json:"moves,omitempty"`
 }
+
+// move is a transition the person ran and the state it left.
+type move struct {
+	Key  string `json:"key"`
+	From string `json:"from"`
+}
+
+func (o op) steps() int { return 1 + len(o.Moves) }
 
 // held is what a copy holds of one entity: a digest for each of 1<<Bits
 // buckets, "" for an empty one.
@@ -55,12 +70,13 @@ type held struct {
 type syncRequest struct {
 	User   string          `json:"user"`
 	Tenant string          `json:"tenant,omitempty"`
+	Copy   string          `json:"copy,omitempty"`
 	Ops    []op            `json:"ops,omitempty"`
 	Have   map[string]held `json:"have"`
 }
 
 // refusal is an op the server did not apply. Status 500 and up is a failure
-// worth trying again.
+// that may pass.
 type refusal struct {
 	Entity string              `json:"entity"`
 	ID     string              `json:"id"`
@@ -99,6 +115,8 @@ type syncResponse struct {
 	Bits map[string]int `json:"bits,omitempty"`
 	// More says buckets were left out to keep the answer small.
 	More bool `json:"more,omitempty"`
+	// Problem says why some entities are missing from Buckets and Bits.
+	Problem string `json:"problem,omitempty"`
 }
 
 func bucketOf(id string, bits int) int {
@@ -118,7 +136,6 @@ func versionOf(raw []byte) string {
 	return base64.RawStdEncoding.EncodeToString(sum[:12])
 }
 
-// split sorts rows into 1<<bits buckets, each ordered by id.
 func split(rows []row, bits int) [][]row {
 	out := make([][]row, 1<<bits)
 	for _, r := range rows {
@@ -144,6 +161,24 @@ func digests(rows []row, bits int) []string {
 		out[n] = base64.RawStdEncoding.EncodeToString(h.Sum(nil)[:9])
 	}
 	return out
+}
+
+// valid reports whether the server can tell the ops apart: each has a number
+// higher than the one before it.
+func (r *syncRequest) valid() bool {
+	last, steps := int64(0), 0
+	for _, o := range r.Ops {
+		if o.N <= last {
+			return false
+		}
+		last, steps = o.N, steps+o.steps()
+	}
+	for _, h := range r.Have {
+		if !h.valid() {
+			return false
+		}
+	}
+	return steps <= maxOps && (len(r.Ops) == 0 || r.Copy != "" && len(r.Copy) <= maxCopyID && textsafe.Storable(r.Copy))
 }
 
 func (h held) valid() bool {

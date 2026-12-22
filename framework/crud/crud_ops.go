@@ -79,14 +79,14 @@ func (ch *CrudHandler) fillCreate(ctx context.Context, body map[string]any) (con
 	}
 	ch.InjectTenant(body, ctx)
 	ch.InjectOwner(body, ctx)
-	ctx, givenID := takeGivenID(ctx)
+	ctx, given := takeGivenKey(ctx)
 	for _, f := range ch.Entity.GetFields() {
 		if f.AutoGenerate == schema.AutoNone {
 			continue
 		}
 		body[f.Name] = generateFieldValue(f.AutoGenerate)
-		if givenID != "" && ch.isKeyCol(f.Name) {
-			body[f.Name] = givenID
+		if part, ok := given[f.Name]; ok {
+			body[f.Name] = part
 		}
 	}
 	return ctx, nil

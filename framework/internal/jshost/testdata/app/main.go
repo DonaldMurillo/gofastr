@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -31,7 +32,7 @@ func main() {
 		w.Header().Add("Set-Cookie", "b=2; Expires=Wed, 23 Dec 2026 00:00:00 GMT")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"method": r.Method, "uri": r.URL.RequestURI(), "host": r.Host, "x": r.Header["X-Test"], "body": string(body),
-			"remote": r.RemoteAddr, "tls": r.TLS != nil, "encoding": r.Header.Get("Accept-Encoding"), "page": r.Header.Get("X-Gofastr-Page"), "length": r.ContentLength,
+			"remote": r.RemoteAddr, "tls": r.TLS != nil, "encoding": r.Header.Get("Accept-Encoding"), "page": r.Header.Get("X-Gofastr-Page"), "answered": r.Header.Get("X-Gofastr-Answered"), "length": r.ContentLength,
 			"cookie": r.Header.Get("Cookie"), "origins": r.Header["Origin"],
 			"site": r.Header.Get("Sec-Fetch-Site"), //gofastr:allow(GOFASTR1411) shows the tests the header as it came, and decides nothing by it
 		})
@@ -51,8 +52,19 @@ func main() {
 	mux.HandleFunc("/passed", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("X-Gofastr-Answer", "network")
+		w.Header().Set("X-Gofastr-Tell", "https://elsewhere.example/told?"+r.URL.RawQuery)
 		w.Header().Set("Set-Cookie", "app=1; Path=/")
 		_, _ = fmt.Fprintf(w, "the app's own answer to %q", body)
+	})
+	var told []string
+	var telling sync.Mutex
+	mux.HandleFunc("/told", func(w http.ResponseWriter, r *http.Request) {
+		telling.Lock()
+		defer telling.Unlock()
+		if r.Method == http.MethodPost {
+			told = append(told, r.URL.RawQuery+" "+r.Header.Get("X-Gofastr-Answered"))
+		}
+		_ = json.NewEncoder(w).Encode(told)
 	})
 	mux.HandleFunc("/sum", func(w http.ResponseWriter, r *http.Request) {
 		h := sha256.New()

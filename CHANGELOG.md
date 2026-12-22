@@ -70,8 +70,9 @@ few lines, and link the PR or the docs page for the rest.
   signed-in person's rows in their browser, so pages open and edits save
   without a connection, and syncs it with your server. The copy is the same
   app built with `gofastr build --target=browser`. `CrudHandler.Copy`,
-  `CrudHandler.CreateWithID`, `CrudHandler.Refusal` and
-  `framework.LocalUserRequest` are new. See
+  `CrudHandler.CreateWithID`, `CrudHandler.Refusal`,
+  `framework.LocalUserRequest` and `framework.SchemaPreparer`, for a battery
+  that rearranges its tables before they are migrated, are new. See
   [Local-first apps](framework/docs/content/local-first.md).
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
   banner (`Consent`), keeps the choice in a first-party cookie, and loads

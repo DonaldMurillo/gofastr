@@ -3,12 +3,17 @@ package localfirst
 import "github.com/DonaldMurillo/gofastr/core/i18n"
 
 var (
-	reasonScopedToken = i18n.Define("localfirst.scoped_token", "a token with scopes cannot sync; sign in with a browser session")
-	reasonTooManyRows = i18n.Define("localfirst.too_many_rows", "you can read more than {{max}} rows of {{entity}}, which is more than a browser copy holds")
-	reasonNotSynced   = i18n.Define("localfirst.not_synced", "This kind of record is not synced.")
-	reasonTooLarge    = i18n.Define("localfirst.too_large", "This change is too large to send.")
-	reasonGone        = i18n.Define("localfirst.gone", "The record was deleted, or you can no longer see it.")
-	reasonForbidden   = i18n.Define("localfirst.forbidden", "You are not allowed to make this change.")
+	reasonScopedToken  = i18n.Define("localfirst.scoped_token", "a token with scopes cannot sync; sign in with a browser session")
+	reasonTooManyRows  = i18n.Define("localfirst.too_many_rows", "you can read more than {{max}} rows of {{entity}}, which is more than a browser copy holds")
+	reasonNotSynced    = i18n.Define("localfirst.not_synced", "This kind of record is not synced.")
+	reasonTooLarge     = i18n.Define("localfirst.too_large", "This change is too large to send.")
+	reasonGone         = i18n.Define("localfirst.gone", "The record was deleted, or you can no longer see it.")
+	reasonOtherVersion = i18n.Define("localfirst.other_version", "This change was made with another version of the app. Reload the page, then try again.")
+	reasonUnknownField = i18n.Define("localfirst.unknown_field", "The server does not take this field.")
+	reasonTaken        = i18n.Define("localfirst.taken", "Another record holds the same value.")
+	reasonNewBuild     = i18n.Define("localfirst.new_build", "This change does not fit the new version of the app.")
+	reasonFailed       = i18n.Define("localfirst.failed", "The server failed while saving this change. Each sync tries it again.")
+	reasonForbidden    = i18n.Define("localfirst.forbidden", "You are not allowed to make this change.")
 
 	phraseSaved       = i18n.Define("localfirst.status.saved", "All changes saved")
 	phraseSaving      = i18n.Define("localfirst.status.saving", "Unsent changes: {{count}}")
@@ -25,6 +30,9 @@ var (
 	phraseSignedOutTitle = i18n.Define("localfirst.signed_out.title", "You are signed out")
 	phraseSignedOutBody  = i18n.Define("localfirst.signed_out.body", "Your records are deleted from this browser. Connect and reload this page to end the session on the server too.")
 
+	phraseUnsureTitle = i18n.Define("localfirst.unsure.title", "Who is signed in is not known")
+	phraseUnsureBody  = i18n.Define("localfirst.unsure.body", "Someone may have signed in or out in this browser, and the server has not answered since. Connect and reload this page.")
+
 	phraseUnsentTitle = i18n.Define("localfirst.unsent.title", "Some changes are only in this browser")
 	phraseUnsentBody  = i18n.Define("localfirst.unsent.body", "Unsent changes: {{count}}. Signing out deletes them. To keep them, go back and wait until they are saved.")
 	phraseUnsentLine  = i18n.Define("localfirst.unsent.line", "Some changes are only in this browser. Signing out would delete them.")
@@ -39,11 +47,12 @@ var (
 	phraseBlockedSignIn = i18n.Define("localfirst.blocked.sign_in", "Sign in as {{owner}}")
 	phraseBlockedForget = i18n.Define("localfirst.blocked.forget", "Delete the changes")
 
-	phraseChangesTitle = i18n.Define("localfirst.changes.title", "Refused changes")
-	phraseChangesBody  = i18n.Define("localfirst.changes.body", "The server did not accept these. They are kept in this browser until you decide.")
-	phraseChangesNone  = i18n.Define("localfirst.changes.none", "No refused changes")
-	phraseRetry        = i18n.Define("localfirst.changes.retry", "Try again")
-	phraseUndo         = i18n.Define("localfirst.changes.undo", "Undo my change")
-	phraseDismiss      = i18n.Define("localfirst.changes.dismiss", "Dismiss")
-	phraseDeleted      = i18n.Define("localfirst.changes.deleted", "You deleted this record.")
+	phraseChangesTitle  = i18n.Define("localfirst.changes.title", "Refused changes")
+	phraseChangesBody   = i18n.Define("localfirst.changes.body", "The server did not accept these. They are kept in this browser until you decide.")
+	phraseChangesNone   = i18n.Define("localfirst.changes.none", "No refused changes")
+	phraseChangesUnread = i18n.Define("localfirst.changes.unread", "The list could not be read. Reload the page to try again.")
+	phraseRetry         = i18n.Define("localfirst.changes.retry", "Try again")
+	phraseUndo          = i18n.Define("localfirst.changes.undo", "Undo my change")
+	phraseDismiss       = i18n.Define("localfirst.changes.dismiss", "Dismiss")
+	phraseDeleted       = i18n.Define("localfirst.changes.deleted", "You deleted this record.")
 )

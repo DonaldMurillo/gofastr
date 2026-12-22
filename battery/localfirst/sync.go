@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/core/handler"
-	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/live"
 )
 
@@ -30,7 +28,6 @@ const (
 	maxGreetings   = 3
 )
 
-// sync brings this copy and the server level, one caller at a time.
 func (d *device) sync(ctx context.Context) (err error) {
 	select {
 	case d.turn <- struct{}{}:
@@ -41,15 +38,12 @@ func (d *device) sync(ctx context.Context) (err error) {
 		<-d.turn
 		d.problem.Store(&err)
 		if err == nil {
-			d.synced.Store(time.Now().UnixNano())
+			d.synced.Store(new(time.Now()))
 		}
 		if err := d.statusChanged.Notify(context.WithoutCancel(ctx), live.Params{}); err != nil {
 			d.app.Logger().Warn("localfirst: redraw the sync status", "err", err)
 		}
 	}()
-	if d.left.Load() {
-		return errSignedOut
-	}
 	last, err := lastChange(ctx, d.app.DB)
 	if err != nil {
 		return err
@@ -62,11 +56,12 @@ func (d *device) sync(ctx context.Context) (err error) {
 }
 
 func (d *device) rounds(ctx context.Context) error {
+	failed := map[key]bool{}
 	for greetings := 0; ; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		more, err := d.round(ctx)
+		more, err := d.round(ctx, failed)
 		if errors.Is(err, errGreet) && greetings < maxGreetings {
 			greetings++
 			if err := d.alone(ctx, d.greet); err != nil {
@@ -80,25 +75,29 @@ func (d *device) rounds(ctx context.Context) error {
 	}
 }
 
+// meet settles whose copy this is, asking the server when that is not sure.
 func (d *device) meet(ctx context.Context) error {
-	s := d.now()
-	if s.LogOut {
-		posted, err := d.logOut(ctx, "")
-		if posted {
-			d.left.Store(true)
-			return errors.Join(errSignedOut, err)
-		}
-		if err != nil {
-			return err
-		}
-		if err := d.change(ctx, func(s *session) { s.LogOut = false }); err != nil {
-			return err
-		}
-	}
-	if d.csrf.Load() != nil && s.User != nil && !s.unsure() && s.Other == nil {
+	s, last := d.now(), d.problem.Load()
+	// After a sync that failed, a change made since is best not sent before it
+	// is known that the server answers.
+	if last != nil && *last == nil && d.csrf.Load() != nil && s.User != nil && !s.Unsure && s.Other == nil {
 		return nil
 	}
 	return d.greet(ctx)
+}
+
+func (d *device) endSession(ctx context.Context) error {
+	s := d.now()
+	if !s.LogOut {
+		return nil
+	}
+	if !d.ended.Load() {
+		if err := d.leave(ctx, s.LogOutID); err != nil {
+			return err
+		}
+	}
+	d.ended.Store(false)
+	return d.change(ctx, func(s *session) { s.LogOut, s.LogOutID = false, "" })
 }
 
 func (d *device) whoIs(ctx context.Context) (h hello, err error) {
@@ -106,82 +105,128 @@ func (d *device) whoIs(ctx context.Context) (h hello, err error) {
 	if err != nil {
 		return h, err
 	}
+	if status == http.StatusUnauthorized {
+		return hello{SignedOut: true}, nil // the app lets nobody unknown in
+	}
 	if status != http.StatusOK || (h.User == nil) != h.SignedOut {
 		return h, fmt.Errorf("localfirst: the server answered %d when asked who is signed in", status)
 	}
 	return h, nil
 }
 
-// greet asks the server who is signed in and makes this copy theirs.
 func (d *device) greet(ctx context.Context) error {
+	if err := d.endSession(ctx); err != nil {
+		return err
+	}
+	s := d.now()
 	h, err := d.whoIs(ctx)
 	if err != nil {
 		return err
 	}
-	s := d.now()
 	switch {
-	case h.User == nil && s.User == nil:
-		return errSignedOut
-	case h.User == nil && !s.Leaving && s.Other == nil:
-		d.csrf.Store(nil)
-		return errors.Join(errSignedOut, d.change(ctx, func(s *session) { s.heard(false) }))
-	case h.User != nil && (s.User == nil || s.User.ID == h.User.ID && s.Tenant == h.Tenant):
+	case h.User == nil && (s.User == nil || !s.Leaving && s.Other == nil):
+		return errors.Join(errSignedOut, d.change(ctx, func(now *session) { now.heard(s, false) }))
+	case h.User != nil && s.User == nil:
+		return d.adopt(ctx, s, h)
+	case h.User != nil && s.User.ID == h.User.ID && s.Tenant == h.Tenant:
 		d.csrf.Store(&h.CSRF)
-		return d.change(ctx, func(s *session) {
-			s.User, s.Tenant = h.User, h.Tenant
-			s.heard(true)
+		return d.change(ctx, func(now *session) {
+			now.User = h.User
+			now.heard(s, true)
 		})
 	}
-	return d.makeWay(ctx, h)
+	return d.makeWay(ctx, s, h)
+}
+
+// adopt makes a copy of nobody's h's person's. asked is the session when the
+// server was asked.
+func (d *device) adopt(ctx context.Context, asked session, h hello) error {
+	if err := d.finishForget(ctx); err != nil {
+		return err
+	}
+	err := d.quiet(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		return d.empty(ctx, tx, func(now *session) {
+			now.User, now.Tenant = h.User, h.Tenant
+			now.heard(asked, true)
+		})
+	})
+	if err == nil {
+		d.csrf.Store(&h.CSRF)
+	}
+	return err
 }
 
 // makeWay hands the browser to h's person or tenant unless changes are unsent.
-func (d *device) makeWay(ctx context.Context, h hello) error {
+func (d *device) makeWay(ctx context.Context, asked session, h hello) error {
 	d.csrf.Store(nil)
-	waiting, refused, err := d.unsent(ctx)
-	if err != nil {
+	// No page is the last person's from here on, also when their requests do
+	// not end and the copy cannot be emptied.
+	if err := d.change(ctx, func(now *session) { now.Unsure = true }); err != nil {
 		return err
 	}
-	if waiting+refused > 0 {
+	err := d.forget(ctx, false, func(*session) {})
+	if _, ok := errors.AsType[*unsentError](err); ok {
 		other := h.User
 		if other == nil {
 			other = &person{}
 		}
-		return errors.Join(errOther, d.change(ctx, func(s *session) { s.Other = other }))
+		return errors.Join(errOther, d.change(ctx, func(now *session) {
+			now.heard(asked, true)
+			now.Other = other
+		}))
 	}
-	if err := d.forget(ctx, func(*session) {}); err != nil {
+	if err != nil {
 		return err
 	}
 	if h.User == nil {
-		return errSignedOut
+		return errors.Join(errSignedOut, d.finishForget(ctx))
 	}
-	d.csrf.Store(&h.CSRF)
-	return d.change(ctx, func(s *session) { s.User, s.Tenant = h.User, h.Tenant })
+	return d.adopt(ctx, asked, h)
 }
 
-// logOut ends the browser's session on the server. Once posted, nothing can be
-// saved here, unless keep asks the server to leave Clear-Site-Data out.
-func (d *device) logOut(ctx context.Context, keep string) (posted bool, err error) {
-	for try := 0; ; try++ {
+// leave signs id out on the server and saves nothing more from the moment the
+// server hears of it, for its answer has the browser delete what is saved here.
+func (d *device) leave(ctx context.Context, id string) error {
+	d.leaving.Lock()
+	defer d.leaving.Unlock()
+	posted, err := d.logOut(ctx, id, "") //gofastr:allow(iounderlock) what would save has to wait for this answer, call limits how long
+	if !posted {
+		return err
+	}
+	d.left.Store(true)
+	d.ended.Store(err == nil)
+	return errors.Join(errSignedOut, err)
+}
+
+// logOut ends the session of the person id names, "" for anybody, on the
+// server. Once posted, nothing can be saved here, unless keep asks the server
+// to leave Clear-Site-Data out.
+func (d *device) logOut(ctx context.Context, id, keep string) (posted bool, err error) {
+	var status int
+	for range 2 {
 		h, err := d.whoIs(ctx)
-		if err != nil || h.SignedOut {
+		if err != nil || h.User == nil || id != "" && h.User.ID != id {
 			return posted, err
 		}
-		if try == 2 {
-			return posted, fmt.Errorf("localfirst: the person is still signed in after a post to %s", d.cfg.SignOutPath)
-		}
 		d.csrf.Store(&h.CSRF)
-		_, err = d.call(ctx, http.MethodPost, d.cfg.SignOutPath, struct{}{}, nil, keepHeader, keep)
+		status, err = d.call(ctx, http.MethodPost, d.cfg.SignOutPath, struct{}{}, nil, keepHeader, keep)
 		d.csrf.Store(nil)
-		posted = true
 		if err != nil {
 			return posted, err
 		}
+		posted = true
 	}
+	h, err := d.whoIs(ctx)
+	if err == nil && h.User != nil && (id == "" || h.User.ID == id) {
+		return false, fmt.Errorf("localfirst: the person is still signed in after %s answered %d", d.cfg.SignOutPath, status)
+	}
+	return posted, err
 }
 
-func (d *device) round(ctx context.Context) (more bool, err error) {
-	out, err := d.collect(ctx)
+// round sends what fits one request and stores the answer. more asks for
+// another; without it, err also covers what this sync could not do.
+func (d *device) round(ctx context.Context, failed map[key]bool) (more bool, err error) {
+	out, err := d.collect(ctx, failed)
 	if err != nil {
 		return false, err
 	}
@@ -195,16 +240,17 @@ func (d *device) round(ctx context.Context) (more bool, err error) {
 	case status != http.StatusOK, in.User == nil:
 		return false, fmt.Errorf("localfirst: the server refused to sync: %d", status)
 	}
-	in.Refused = append(in.Refused, out.kept...)
-	if err := d.store(ctx, out, in); err != nil {
-		return false, err
+	did, err := d.store(ctx, out, in, failed)
+	if err != nil || did.more {
+		return did.more, err
 	}
-	for _, no := range in.Refused {
-		if no.Status >= http.StatusInternalServerError {
-			return false, fmt.Errorf("localfirst: the server failed to save %s %s: %s", no.Entity, no.ID, no.Text)
-		}
+	if in.Problem != "" {
+		return false, fmt.Errorf("localfirst: the server left rows out: %s", in.Problem)
 	}
-	return in.More || out.more, nil
+	if len(failed) > 0 {
+		return false, fmt.Errorf("localfirst: the server failed to save %d changes", len(failed))
+	}
+	return false, did.unfit
 }
 
 func (d *device) call(ctx context.Context, method, path string, body, into any, header ...string) (int, error) {
@@ -261,248 +307,4 @@ func (d *device) request(ctx context.Context, method, path string, body any, hea
 		req.Header.Set("X-CSRF-Token", *token)
 	}
 	return req, nil
-}
-
-type key struct{ entity, id string }
-
-type baseRow struct {
-	version string
-	row     map[string]json.RawMessage
-}
-
-// outgoing is what a round sends, and what it needs to read the answer.
-type outgoing struct {
-	req  syncRequest
-	copy int64 // session.Copy when it was read
-	seq  int64 // the last change this batch can hold
-	more bool  // the next batch has changes, or the question, left out of this one
-	sent map[key]sentRow
-	same []key // marked changed, but as the server has them
-	kept []refusal
-	size int // of req.Ops as JSON
-}
-
-type sentRow struct {
-	op  op
-	row map[string]json.RawMessage // nil when deleted
-}
-
-func (d *device) collect(ctx context.Context) (out *outgoing, err error) {
-	out = &outgoing{sent: map[key]sentRow{}}
-	err = d.app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		s, err := readSession(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if s.User == nil {
-			return errGreet
-		}
-		out.req.User, out.req.Tenant, out.copy = s.User.ID, s.Tenant, s.Copy
-		if out.seq, err = lastChange(ctx, tx); err != nil {
-			return err
-		}
-		if out.req.Have, err = d.held(ctx, tx, s.Bits); err != nil {
-			return err
-		}
-		return d.addChanges(ctx, tx, out)
-	})
-	return out, err
-}
-
-func (d *device) held(ctx context.Context, tx *sql.Tx, bits map[string]int) (map[string]held, error) {
-	out := map[string]held{}
-	for _, e := range d.entities {
-		rows, err := baseVersions(ctx, tx, e.name)
-		if err != nil {
-			return nil, err
-		}
-		n := min(max(bits[e.name], 0), maxBits)
-		out[e.name] = held{Bits: n, Digests: digests(rows, n)}
-	}
-	return out, nil
-}
-
-// addChanges puts the changes that fit one request in out.
-func (d *device) addChanges(ctx context.Context, tx *sql.Tx, out *outgoing) error {
-	changed, err := dirtyKeys(ctx, tx)
-	if err != nil {
-		return err
-	}
-	for _, k := range changed {
-		o, row, err := d.diff(ctx, tx, k)
-		if err != nil {
-			return err
-		}
-		if o == nil {
-			out.same = append(out.same, k)
-			continue
-		}
-		fits, err := out.add(ctx, k, o, row)
-		if err != nil {
-			return err
-		}
-		if !fits {
-			out.more = true
-			break
-		}
-	}
-	have, err := json.Marshal(out.req.Have)
-	if out.size > 0 && out.size+len(have) > maxOpBytes {
-		out.req.Have, out.more = map[string]held{}, true
-	}
-	return err
-}
-
-// add puts a change in the request, or keeps it as refused when the server
-// would take no request that holds it. It reports false when there is no room.
-func (out *outgoing) add(ctx context.Context, k key, o *op, row map[string]json.RawMessage) (fits bool, err error) {
-	raw, err := json.Marshal(o)
-	if err != nil {
-		return false, err
-	}
-	size := out.size + len(raw) + 1
-	if len(raw) >= maxOpBytes {
-		out.kept = append(out.kept, refusal{Entity: k.entity, ID: k.id, Status: http.StatusRequestEntityTooLarge, Text: reasonTooLarge.Text(ctx)})
-	} else if err := handler.CheckObjectKeys(raw, handler.FoldJSONKey); err != nil {
-		text, _ := i18n.ErrorText(ctx, err, i18n.StatusPhrase(http.StatusBadRequest))
-		out.kept = append(out.kept, refusal{Entity: k.entity, ID: k.id, Status: http.StatusBadRequest, Text: text})
-	} else if len(out.req.Ops) == maxOps || size > maxOpBytes {
-		return false, nil
-	} else {
-		out.req.Ops, out.size = append(out.req.Ops, *o), size
-	}
-	out.sent[k] = sentRow{op: *o, row: row}
-	return true, nil
-}
-
-func lastChange(ctx context.Context, conn rowQuerier) (n int64, err error) {
-	err = conn.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM _localfirst_state WHERE key = 'seq'`).Scan(&n)
-	return n, err
-}
-
-func baseVersions(ctx context.Context, tx *sql.Tx, entity string) ([]row, error) {
-	return scan(ctx, tx, func(rs *sql.Rows) (r row, err error) { err = rs.Scan(&r.ID, &r.Version); return },
-		`SELECT id, version FROM _localfirst_base WHERE entity = $1`, entity)
-}
-
-// dirtyKeys is the changed rows in the order they were first changed, without
-// those the server refused and nobody has touched since.
-func dirtyKeys(ctx context.Context, tx *sql.Tx) ([]key, error) {
-	return scan(ctx, tx, func(rs *sql.Rows) (k key, err error) { err = rs.Scan(&k.entity, &k.id); return },
-		`SELECT entity, id FROM _localfirst_dirty d WHERE NOT EXISTS
-			(SELECT 1 FROM _localfirst_refused r WHERE r.entity = d.entity AND r.id = d.id AND d.last <= r.seq) ORDER BY first, id`)
-}
-
-func scan[T any](ctx context.Context, tx *sql.Tx, one func(*sql.Rows) (T, error), q string, args ...any) ([]T, error) {
-	rs, err := tx.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
-	var out []T
-	for rs.Next() {
-		v, err := one(rs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rs.Err()
-}
-
-func (d *device) entity(name string) *replicated {
-	for _, e := range d.entities {
-		if e.name == name {
-			return e
-		}
-	}
-	return nil
-}
-
-func (d *device) diff(ctx context.Context, tx *sql.Tx, k key) (*op, map[string]json.RawMessage, error) {
-	e := d.entity(k.entity)
-	if e == nil {
-		return nil, nil, nil
-	}
-	here, err := e.local(ctx, k.id)
-	if err != nil {
-		return nil, nil, err
-	}
-	base, err := readBase(ctx, tx, k)
-	if err != nil {
-		return nil, nil, err
-	}
-	switch {
-	case here == nil && base == nil:
-		return nil, nil, nil
-	case here == nil:
-		return &op{Entity: k.entity, ID: k.id, Delete: true}, nil, nil
-	}
-	set := e.edits(here, base)
-	if base != nil && len(set) == 0 {
-		return nil, nil, nil
-	}
-	return &op{Entity: k.entity, ID: k.id, New: base == nil, Set: set}, here, nil
-}
-
-// edits is the fields of here a person may change that differ from base. A
-// field base lacks is one an older build did not know, not an edit.
-func (e *replicated) edits(here map[string]json.RawMessage, base *baseRow) map[string]json.RawMessage {
-	set := map[string]json.RawMessage{}
-	for name, v := range here {
-		if !e.writable[name] {
-			continue
-		}
-		if base != nil {
-			was, known := base.row[name]
-			if !known || bytes.Equal(was, v) {
-				continue
-			}
-		}
-		set[name] = v
-	}
-	return set
-}
-
-func (e *replicated) local(ctx context.Context, id string) (map[string]json.RawMessage, error) {
-	r, ok, err := e.ch.Copy().Get(ctx, id)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return rawFields(r)
-}
-
-func rawFields(r map[string]any) (map[string]json.RawMessage, error) {
-	out := make(map[string]json.RawMessage, len(r))
-	for name, v := range r {
-		raw, err := json.Marshal(v)
-		if err != nil {
-			return nil, err
-		}
-		out[name] = raw
-	}
-	return out, nil
-}
-
-func readBase(ctx context.Context, tx *sql.Tx, k key) (*baseRow, error) {
-	var b baseRow
-	var raw string
-	err := tx.QueryRowContext(ctx, `SELECT version, row FROM _localfirst_base WHERE entity = $1 AND id = $2`, k.entity, k.id).Scan(&b.version, &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &b, json.Unmarshal([]byte(raw), &b.row)
-}
-
-func writeBase(ctx context.Context, tx *sql.Tx, k key, b baseRow) error {
-	raw, err := json.Marshal(b.row)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO _localfirst_base (entity, id, version, row) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (entity, id) DO UPDATE SET version = excluded.version, row = excluded.row`, k.entity, k.id, b.version, string(raw))
-	return err
 }
