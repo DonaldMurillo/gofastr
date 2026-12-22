@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/kiln/noderender"
@@ -42,7 +43,7 @@ func RenderNode(n world.Node) render.HTML {
 		return ui.Card(ui.CardConfig{
 			Heading:      propString(n.Props, "heading", "title"),
 			Description:  propString(n.Props, "description", "subtitle"),
-			HeadingLevel: propInt(n.Props, "heading_level", "level"),
+			HeadingLevel: cardHeadingLevel(n.Props),
 			Href:         safeHref(propString(n.Props, "href")), Variant: cardVariant(propString(n.Props, "variant")),
 			ID: propString(n.Props, "id"),
 		}, withTextFallback(children, propString(n.Props, "text"))...)
@@ -61,10 +62,7 @@ func RenderNode(n world.Node) render.HTML {
 			ID: propString(n.Props, "id"),
 		})
 	case "callout":
-		return ui.Callout(ui.CalloutConfig{
-			Title: propString(n.Props, "title"), Variant: statusVariant(propString(n.Props, "variant", "status")),
-			ID: propString(n.Props, "id"),
-		}, withTextFallback(children, propString(n.Props, "text", "description"))...)
+		return renderCallout(n, children)
 	case "stat_card":
 		label, value := propString(n.Props, "label"), propString(n.Props, "value")
 		if label == "" || value == "" {
@@ -104,6 +102,18 @@ func RenderNode(n world.Node) render.HTML {
 	}
 }
 
+func renderCallout(n world.Node, children []render.HTML) render.HTML {
+	title := propString(n.Props, "title")
+	body := render.Join(withTextFallback(children, propString(n.Props, "text", "description"))...)
+	if title == "" && body == "" {
+		return renderLeaf(n, children)
+	}
+	return ui.Callout(ui.CalloutConfig{
+		Title: title, Variant: statusVariant(propString(n.Props, "variant", "status")),
+		ID: propString(n.Props, "id"),
+	}, body)
+}
+
 func renderLeaf(n world.Node, children []render.HTML) render.HTML {
 	props := n.Props
 	if len(props) > 0 {
@@ -141,27 +151,19 @@ func safeToolName(name string) bool {
 }
 
 func safeHref(href string) string {
-	trimmed := strings.TrimSpace(href)
-	if trimmed == "" {
+	href = strings.TrimSpace(href)
+	if !urlsafe.OK(strings.ReplaceAll(href, " ", ""), urlsafe.Anchor) {
 		return ""
 	}
-	var b strings.Builder
-	for _, r := range trimmed {
-		if r <= 0x20 || r == 0x7f {
-			continue
-		}
-		b.WriteRune(r)
+	return urlsafe.CleanAnchor(href)
+}
+
+func cardHeadingLevel(props map[string]any) int {
+	level := propInt(props, "heading_level", "level")
+	if level < 1 || level > 6 {
+		return 0
 	}
-	clean := strings.ToLower(b.String())
-	scheme, _, hasScheme := strings.Cut(clean, ":")
-	if !hasScheme || strings.ContainsAny(scheme, "/?#") {
-		return trimmed
-	}
-	switch scheme {
-	case "http", "https", "mailto", "tel":
-		return trimmed
-	}
-	return ""
+	return level
 }
 
 func renderChildren(nodes []world.Node) []render.HTML {

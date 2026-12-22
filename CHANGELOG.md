@@ -184,6 +184,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A Kiln page with a card, callout or link button the design system refuses
+  now shows its other blocks. Before, one such block made the whole page
+  answer 500, although `add_page` had said ok.
 - `primitives stop` no longer leaves things behind. In a module with a single
   program, its build wrote that program into the folder as a new file. And
   when its tests ran past five minutes, the test programs kept running for up
