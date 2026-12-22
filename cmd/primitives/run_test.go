@@ -174,3 +174,26 @@ func TestStopBuildsAChangedModuleWhole(t *testing.T) {
 		t.Fatalf("stop after a go.mod change did not report the unchanged package that no longer builds: %q", out)
 	}
 }
+
+// go build ./... in a module whose only package is a program writes the
+// program there, and the next git status showed it as a new file.
+func TestStopBuildLeavesNoProgram(t *testing.T) {
+	root := fixtureRepo(t, map[string]string{
+		"go.mod":                     "module example.test/m\n\ngo 1.24\n",
+		"main.go":                    "package main\n\nfunc main() {}\n",
+		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - main.go\n",
+	})
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/m\n\ngo 1.24\n\n// changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	run(root, []string{"stop"}, strings.NewReader(`{}`), &stdout, io.Discard)
+	if out := stdout.String(); strings.Contains(out, "go build") {
+		t.Fatalf("stop refused a module that builds: %q", out)
+	}
+	for _, name := range []string{"m", "m.exe"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+			t.Errorf("stop left the program %s in the module", name)
+		}
+	}
+}
