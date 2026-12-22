@@ -10,6 +10,7 @@ when:
 covers:
   - crud
   - db
+  - sqlite
   - entity
   - entityui
   - schema

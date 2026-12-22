@@ -6,6 +6,7 @@ import (
 
 func printBuildUsage() {
 	fmt.Println(`Usage: gofastr build [--no-generate] [--no-a11y] [--no-embed-check] [--no-contracts] [--allow-unverified-embeds] [--pkg=<path>] [-o=<output>]
+       gofastr build --target=browser|cloudflare [--check] [--env-file=<path>] [flags above]
 
 Run from the project root. Build runs codegen for a codegen: section,
 an existing entities/client, or app endpoints. It then runs go vet,
@@ -18,5 +19,14 @@ server-action gate, the contract gate (gofastr verify), and go build.
 --no-contracts            skip the contract gate
 --allow-unverified-embeds keep proven violations fatal but downgrade a surface the analyzer cannot follow
 --pkg=<path>              package to compile (default .); e.g. --pkg ./cmd/server
--o=<output>               binary output path (default bin/server); --output=<output> also works`)
+-o=<output>               binary output path (default bin/server); --output=<output> also works
+--target=browser          compile to WebAssembly and write the static files that run the
+                          app in the browser alone, to dist/browser or the -o directory
+                          (experimental, not supported yet)
+--target=cloudflare       compile to WebAssembly and write a Cloudflare Worker, to
+                          dist/cloudflare or the -o directory (experimental, not
+                          supported yet)
+--check                   with --target: only report the packages that cannot work there
+                          and a Worker over Cloudflare's size limit
+--env-file=<path>         with --target=browser: the app's environment. Anyone can read it`)
 }

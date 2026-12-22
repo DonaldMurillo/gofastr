@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/framework/semcov"
 )
@@ -64,77 +66,84 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 
 	manifest, err := semcov.Read(semcov.DirFor(p.Root))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return []contracts.Diagnostic{{
-				RuleID:  contracts.RuleNoCoverageManifest,
-				File:    semcov.FileName,
-				Message: "no semantic-coverage manifest: the route, permission, and entity coverage checks did not run",
-			}}
-		}
-		return []contracts.Diagnostic{{
-			RuleID:     contracts.RuleCoverageManifestBroken,
-			File:       semcov.FileName,
-			Message:    "semantic-coverage manifest is unreadable: " + err.Error(),
-			Suggestion: "delete " + semcov.FileName + " and re-run `go test ./...`",
-		}}
+		return unreadManifest(err)
 	}
 
 	var out []contracts.Diagnostic
 	if cfg.Routes {
-		for _, r := range table.Routes {
-			if manifest.CoveredRoute(r.Method, r.Pattern) {
-				continue
-			}
-			d := diag(p, contracts.RuleRouteNotExercised, r.File, r.Pos,
-				fmt.Sprintf("no recorded test request reached %s %s", r.Method, r.Pattern))
-			d.Evidence = map[string]string{"method": r.Method, "pattern": r.Pattern}
-			out = append(out, d)
-		}
+		out = append(out, uncovered(table.Routes, func(r Route) bool { return coveredRoute(manifest, r) }, func(r Route) contracts.Diagnostic {
+			return unexercised(p, contracts.RuleRouteNotExercised, r.File, r.Pos,
+				fmt.Sprintf("no recorded test request reached %s %s", r.Method, r.Pattern),
+				map[string]string{"method": r.Method, "pattern": r.Pattern})
+		})...)
 	}
 	if cfg.Entities {
-		for _, e := range entities {
-			if !e.Exposed() || manifest.CoveredEntity(e.Name) {
-				continue
-			}
-			d := diag(p, contracts.RuleEntityNotExercised, e.File, e.Pos,
-				fmt.Sprintf("no recorded test exercised any CRUD operation on entity %q", e.Name))
-			d.Evidence = map[string]string{"entity": e.Name}
-			out = append(out, d)
-		}
-		for _, h := range hooks {
-			if manifest.CoveredHook(h.Entity, h.Type) {
-				continue
-			}
-			d := diag(p, contracts.RuleHookNotFired, h.File, h.Pos, fmt.Sprintf(
-				"the %s hook on %q never ran during the recorded test run", h.Type, h.Entity))
-			d.Evidence = map[string]string{"entity": h.Entity, "hook": h.Type}
-			out = append(out, d)
-		}
-	}
-	if cfg.Entities {
-		for _, s := range subs {
-			if manifest.CoveredEvent(s.Type) {
-				continue
-			}
-			d := diag(p, contracts.RuleEventNotEmitted, s.File, s.Pos, fmt.Sprintf(
-				"nothing published %q during the recorded test run, so this subscriber never ran", s.Type))
-			d.Evidence = map[string]string{"event": s.Type}
-			out = append(out, d)
-		}
+		out = append(out, uncovered(entities, func(e EntityInfo) bool { return !e.Exposed() || manifest.CoveredEntity(e.Name) }, func(e EntityInfo) contracts.Diagnostic {
+			return unexercised(p, contracts.RuleEntityNotExercised, e.File, e.Pos,
+				fmt.Sprintf("no recorded test exercised any CRUD operation on entity %q", e.Name),
+				map[string]string{"entity": e.Name})
+		})...)
+		out = append(out, uncovered(hooks, func(h HookDecl) bool { return manifest.CoveredHook(h.Entity, h.Type) }, func(h HookDecl) contracts.Diagnostic {
+			return unexercised(p, contracts.RuleHookNotFired, h.File, h.Pos,
+				fmt.Sprintf("the %s hook on %q never ran during the recorded test run", h.Type, h.Entity),
+				map[string]string{"entity": h.Entity, "hook": h.Type})
+		})...)
+		out = append(out, uncovered(subs, func(s EventSub) bool { return manifest.CoveredEvent(s.Type) }, func(s EventSub) contracts.Diagnostic {
+			return unexercised(p, contracts.RuleEventNotEmitted, s.File, s.Pos,
+				fmt.Sprintf("nothing published %q during the recorded test run, so this subscriber never ran", s.Type),
+				map[string]string{"event": s.Type})
+		})...)
 	}
 	if cfg.Permissions {
 		out = append(out, uncoveredPermissions(p, manifest, permissions)...)
-		for _, r := range roles {
-			if manifest.CoveredRole(r.Role) {
-				continue
-			}
-			d := diag(p, contracts.RuleRoleNotExercised, r.File, r.Pos, fmt.Sprintf(
-				"no recorded test request carried the %q role", r.Role))
-			d.Evidence = map[string]string{"role": r.Role}
-			out = append(out, d)
+		out = append(out, uncovered(roles, func(r RoleGrant) bool { return manifest.CoveredRole(r.Role) }, func(r RoleGrant) contracts.Diagnostic {
+			return unexercised(p, contracts.RuleRoleNotExercised, r.File, r.Pos,
+				fmt.Sprintf("no recorded test request carried the %q role", r.Role),
+				map[string]string{"role": r.Role})
+		})...)
+	}
+	return out
+}
+
+func unreadManifest(err error) []contracts.Diagnostic {
+	if errors.Is(err, fs.ErrNotExist) {
+		return []contracts.Diagnostic{{
+			RuleID:  contracts.RuleNoCoverageManifest,
+			File:    semcov.FileName,
+			Message: "no semantic-coverage manifest: the route, permission, and entity coverage checks did not run",
+		}}
+	}
+	return []contracts.Diagnostic{{
+		RuleID:     contracts.RuleCoverageManifestBroken,
+		File:       semcov.FileName,
+		Message:    "semantic-coverage manifest is unreadable: " + err.Error(),
+		Suggestion: "delete " + semcov.FileName + " and re-run `go test ./...`",
+	}}
+}
+
+// coveredRoute looks a screen up by the pattern its router serves it
+// under, which is what a test run records: /reports/{id} is /reports/:id.
+func coveredRoute(m *semcov.Manifest, r Route) bool {
+	if r.Screen {
+		return m.CoveredRoute(r.Method, app.CanonicalRoutePattern(r.Pattern))
+	}
+	return m.CoveredRoute(r.Method, r.Pattern)
+}
+
+func uncovered[T any](items []T, covered func(T) bool, finding func(T) contracts.Diagnostic) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	for _, item := range items {
+		if !covered(item) {
+			out = append(out, finding(item))
 		}
 	}
 	return out
+}
+
+func unexercised(p *contracts.Pass, ruleID, file string, pos token.Pos, msg string, evidence map[string]string) contracts.Diagnostic {
+	d := diag(p, ruleID, file, pos, msg)
+	d.Evidence = evidence
+	return d
 }
 
 func uncoveredPermissions(p *contracts.Pass, manifest *semcov.Manifest, declared map[string]permUse) []contracts.Diagnostic {

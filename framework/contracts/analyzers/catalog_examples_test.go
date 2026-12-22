@@ -136,7 +136,6 @@ func TestNoRuleFiresOnItsOwnGoodExample(t *testing.T) {
 // comment previously asserted the coverage existed when for four rules it
 // did not, which is worse than the gap: it tells a reader not to look.
 var examplesNeedingMoreContext = map[string]string{
-	contracts.RuleUnguardedMutation:      "needs a route table with no access declaration anywhere in the package",
 	contracts.RuleUnscopedPII:            "needs an entity declaration with PII-shaped columns and no scoping",
 	contracts.RuleAuthNotWired:           "needs the app's auth wiring to be absent, which one file cannot show",
 	contracts.RuleLayerViolation:         "needs a module path and a multi-package layout",

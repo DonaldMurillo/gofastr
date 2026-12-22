@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 // WatchOptions configures a [Watcher].
@@ -214,7 +215,7 @@ func (w *Watcher) scanRoot(ctx context.Context, abs string, seen map[string]stru
 }
 
 func (w *Watcher) readCapped(root *os.Root, rel string) (data []byte, skip bool, err error) {
-	f, err := root.OpenFile(rel, os.O_RDONLY|openNonblock, 0)
+	f, err := root.OpenFile(rel, os.O_RDONLY|fileperm.OpenNonblock, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, true, nil

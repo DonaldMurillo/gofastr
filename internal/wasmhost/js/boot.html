@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starting</title>
+<style>
+body { font: 1rem/1.5 system-ui, sans-serif; display: grid; place-content: center; min-height: 100vh; margin: 0; padding: 1rem; color-scheme: light dark; }
+</style>
+<p id="status" role="status">Starting the app. The first visit downloads it.</p>
+<noscript>This app runs in the browser and needs JavaScript.</noscript>
+<script>
+(async () => {
+  const say = (text) => { document.getElementById("status").textContent = text; };
+  if (!("serviceWorker" in navigator)) {
+    say(window.isSecureContext ? "This browser does not allow service workers here, which the app runs in. A private window can cause that."
+      : "The app needs https or localhost to run.");
+    return;
+  }
+  try {
+    const registration = await navigator.serviceWorker.register("/sw.js");
+    const installing = registration.installing;
+    if (installing) installing.addEventListener("statechange", () => {
+      if (installing.state === "redundant") say("The app could not be downloaded. Check the connection and reload the page.");
+    });
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      await new Promise((resolve) => {
+        navigator.serviceWorker.addEventListener("controllerchange", resolve, {once: true});
+        registration.active.postMessage("claim");
+      });
+    }
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+    await fetch(location.href);
+    location.reload();
+  } catch (err) {
+    say("The app could not start: " + err.message + ". It must be served from the root of its own origin.");
+  }
+})();
+</script>
+</html>

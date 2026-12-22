@@ -256,7 +256,8 @@ in `.claude/settings.json`).
   whose only change is to its comments. A project with prose limits still
   checks those limits for comment-only edits and for Markdown outside its
   owned paths. Packages under a nested `go.mod`
-  run in that module. A testdata module is skipped: those trees exist to
+  run in that module. A changed `go.mod` or `go.sum` builds its whole
+  module, and the build leaves no program in the tree. A testdata module is skipped: those trees exist to
   be wrong, so `go build ./...` there is not a session failure. A failure sends the agent back once, with the
   output, as a block decision on stdout: the hook runs through `go run`,
   which cannot pass on the exit code Claude Code treats as blocking. A tree that already passed is not tested again. Once the

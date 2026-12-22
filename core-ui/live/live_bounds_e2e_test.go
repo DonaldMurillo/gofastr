@@ -83,6 +83,38 @@ func TestLiveRecordBytesStayUnderTheBodyBound(t *testing.T) {
 	}
 }
 
+// Records take up to 30 KiB of a sync, the number live-data.md gives: 256 of
+// them go together just under it, and fewer go just past it.
+func TestLiveRecordsTakeUpTo30KiB(t *testing.T) {
+	for width, together := range map[int]bool{111: true, 113: false} {
+		all := syncReq{Recs: map[string]map[string]string{"e": {}}, Fields: map[string][]string{"e": {"priority"}}}
+		f := newFake(t, func(f *fakeLive) string {
+			b := strings.Builder{}
+			b.WriteString(f.region("ra", "count-a"))
+			for i := range 256 {
+				id := fmt.Sprintf("%0*d", width, i)
+				all.Recs["e"][id] = "v3"
+				fmt.Fprintf(&b, `<span data-cui-live-field="e.priority" data-cui-live-id="%s" data-cui-live-version="v3">high</span>`, id)
+			}
+			return b.String()
+		})
+		gate := make(chan struct{})
+		f.admitHook = func(int) chan struct{} { return gate }
+		ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+		chromedptest.MustDo(t, ctx, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
+		until(t, ctx, `['live-region', 'live-field'].every(m => window.__gofastr?.loadedModules?.[m])`)
+		close(gate)
+		waitFor(t, "a sync the server read", func() bool { return f.syncCount() > 0 })
+		size := recordBytes(t, all)
+		if (size <= 30<<10) != together || size < 30<<10-512 || size > 30<<10+512 {
+			t.Fatalf("256 records of %d-byte ids are %d bytes, which does not test the 30 KiB bound", width, size)
+		}
+		if held := len(f.syncAt(0).Recs["e"]); (held == 256) != together {
+			t.Errorf("a sync sent %d of 256 records that take %d bytes together", held, size)
+		}
+	}
+}
+
 // A new stream syncs at once, whatever the old one's failed syncs
 // backed off to.
 func TestLiveReconnectSyncsWithoutTheOldBackoff(t *testing.T) {

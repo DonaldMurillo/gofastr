@@ -39,8 +39,9 @@
   // keeps its query (the click takes the entry by path + search); the
   // route match reads the path alone.
   const routeFor = (path) => {
-    const bare = path.split('?')[0];
-    const p = NS._unlocalize?.(bare) ?? bare;
+    const bare = path.split('?')[0].split('#')[0];
+    const u = NS._unlocalize?.(bare) ?? bare;
+    const p = NS._routeSeg ? u.split('/').map(NS._routeSeg).join('/') : u;
     return routes().find((r) => r.path && matchRoute(r.path, p));
   };
 
@@ -98,7 +99,7 @@
     if (store.has(path) || inFlight.has(path)) return;
     if (path === location.pathname + location.search || path === location.pathname) return;
     const target = routeFor(path);
-    if (!target) return;
+    if (!target || target.noCache) return;
     // Never prefetch a route that would overlay the CURRENT page, the
     // click goes through the intercept module and overlay HTML must not
     // enter any cache.

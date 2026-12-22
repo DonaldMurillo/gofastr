@@ -261,7 +261,7 @@ func writeOverrideRefusal(w http.ResponseWriter, r *http.Request, ctx context.Co
 	case isWriteInvalid(err):
 		writeOverrideError(w, r, ctx, http.StatusUnprocessableEntity, reasonOverrideFailed)
 	case crud.IsHookRefusal(err):
-		writeOverrideError(w, r, ctx, http.StatusBadRequest, reasonOverrideFailed)
+		writeOverrideError(w, r, ctx, crud.HookRefusalStatus(err), reasonOverrideFailed)
 	default:
 		slog.ErrorContext(ctx, "entityui: state override", "entity", m.name, "error", err)
 		writeOverrideError(w, r, ctx, http.StatusInternalServerError, reasonOverrideFailed)

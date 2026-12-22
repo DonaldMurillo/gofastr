@@ -84,15 +84,21 @@ func (b *Browser) start(ctx context.Context) error {
 	if _, ok := browserpath.Find(); !ok {
 		return errors.New("no Chrome, Chromium or Edge was found: install one, or set GOFASTR_BROWSER_PATH to its executable")
 	}
+	SweepProfiles()
+	home, err := newProfile()
+	if err != nil {
+		return err
+	}
 	life, end := context.WithCancel(context.WithoutCancel(ctx))
 	stillWanted := context.AfterFunc(ctx, end)
-	browser, cancel, err := axetest.NewBrowserContext(life)
+	browser, cancel, err := axetest.NewBrowserContextWith(life, chromedp.UserDataDir(home.dir))
 	if err != nil {
 		end()
+		home.remove()
 		return cmp.Or(ctx.Err(), err)
 	}
-	b.tab, b.close, b.log = browser, func() { cancel(); end() }, &pageLog{}
-	err = errors.Join(b.log.follow(browser), b.log.stayHome(browser))
+	b.tab, b.close, b.log = browser, func() { cancel(); end(); home.remove() }, &pageLog{}
+	err = errors.Join(home.usedBy(chromedp.FromContext(browser).Browser.Process()), b.log.follow(browser), b.log.stayHome(browser))
 	if !stillWanted() {
 		err = ctx.Err()
 	}

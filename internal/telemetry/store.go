@@ -38,6 +38,46 @@ func (s *Store) Dir() string { return s.cfg.Dir }
 // Close releases the directory handle.
 func (s *Store) Close() error { return s.root.Close() }
 
+// DiskUsage summarizes the rotatable day files' size and retained day span
+// (matching Writer's MaxDiskBytes scope; auxiliary state files are excluded).
+func (s *Store) DiskUsage() (used int64, sealedDays int, oldest, newest time.Time) {
+	entries, err := fs.ReadDir(s.root.FS(), ".")
+	if err != nil {
+		return 0, 0, time.Time{}, time.Time{}
+	}
+	sealedSet := map[time.Time]bool{}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || strings.HasSuffix(e.Name(), extTmp) {
+			continue
+		}
+		_, day, ext, ok := splitName(e.Name())
+		if !ok {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			used += info.Size()
+		}
+		oldest, newest = extendDaySpan(oldest, newest, day)
+		if ext == extIndex {
+			sealedSet[day] = true
+		}
+	}
+	return used, len(sealedSet), oldest, newest
+}
+
+func extendDaySpan(oldest, newest, day time.Time) (time.Time, time.Time) {
+	if oldest.IsZero() || day.Before(oldest) {
+		oldest = day
+	}
+	if newest.IsZero() || day.After(newest) {
+		newest = day
+	}
+	return oldest, newest
+}
+
+// MaxDiskBytes returns the configured disk budget.
+func (s *Store) MaxDiskBytes() int64 { return s.cfg.MaxDiskBytes }
+
 type dayRef struct {
 	base   string
 	day    time.Time
@@ -46,7 +86,7 @@ type dayRef struct {
 
 func splitName(name string) (kind string, day time.Time, ext string, ok bool) {
 	kind, rest, found := strings.Cut(name, "-")
-	if !found || (kind != KindLogs && kind != KindTraces && kind != KindStats && kind != KindHost) || len(rest) < len(dayLayout) {
+	if !found || (kind != KindLogs && kind != KindTraces && kind != KindStats && kind != KindHost && kind != KindVisitors) || len(rest) < len(dayLayout) {
 		return "", time.Time{}, "", false
 	}
 	day, err := time.Parse(dayLayout, rest[:len(dayLayout)])
