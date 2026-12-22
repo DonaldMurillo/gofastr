@@ -184,6 +184,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr validate` refuses seed rows the app's first start would refuse,
+  naming the entity, row and field: a required field left out, a unique value
+  used twice, a date or decimal that is none. A seed's `count:` now makes
+  values that fit the field's `min`, `max` and `unique`.
 - A command that worked is no longer reported as failed when it leaves a
   program running, such as a dev server started with `&`: in the harness
   Bash tool and hooks, in CLI plugins and in Kiln's agent turns. A command
