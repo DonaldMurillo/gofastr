@@ -14,6 +14,14 @@ kiln agent -p "build a small issue tracker"
 kiln serve --agent auto
 ```
 
+One running Kiln at a time can use a journal. While `kiln serve`, `kiln mcp`,
+`kiln acp` or `kiln agent` has it open, it holds a lock on
+`.kiln.session.jsonl.lock`, and a second one on the same file exits with an
+error. Stop the first, or give the second its own file with
+`--journal other.jsonl`. `kiln freeze` only reads, so it works while a Kiln
+runs. The lock ends with the process, also when it is killed; the empty
+`.lock` file stays and can be ignored by Git along with the journal.
+
 Default bind: `127.0.0.1:8765` (loopback-only). Important routes:
 - `GET /kiln/world` / `GET /kiln/status` — current redacted world IR and status
 - `POST /kiln/tool/<name>` — JSON authoring tool dispatch
