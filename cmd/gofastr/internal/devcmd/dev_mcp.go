@@ -101,7 +101,6 @@ type devBridge struct {
 	tools map[string]appTool
 }
 
-// appKey is one app process of one loop.
 type appKey struct {
 	loop, app, build int
 }
@@ -525,7 +524,6 @@ func (b *devBridge) ask(ctx context.Context, app devstate.State, method string, 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	// Read on every call: a new loop has a new key.
 	if proof := devstate.Proof(b.dir, app.AppPID); proof != "" {
 		req.Header.Set(devstate.KeyHeader, proof)
 	}

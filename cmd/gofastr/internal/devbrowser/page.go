@@ -29,7 +29,6 @@ const (
 	shotHeight   = 6000
 )
 
-// Report is the page as it is after a call.
 type Report struct {
 	URL    string `json:"url"`
 	Title  string `json:"title"`
@@ -75,7 +74,6 @@ func (b *Browser) report(tab context.Context) (Report, error) {
 	return out, err
 }
 
-// Step is one thing to do to the page.
 type Step struct{ Do, Target, Value string }
 
 // Act runs steps in order, stops at the first that fails, and reports the page they lead to.
@@ -152,7 +150,6 @@ func (s Step) press(ctx context.Context) error {
 	return chromedp.Do(ctx, chromedp.SendKeys(el, key))
 }
 
-// on is the action for the steps that need an element.
 func (s Step) on(el chromedp.NodeIDs) (chromedp.Action[chromedp.Void], error) {
 	switch s.Do {
 	case "click":

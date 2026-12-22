@@ -24,7 +24,6 @@ const (
 	quietPoll   = 30 * time.Millisecond
 )
 
-// Request is one request the page made.
 type Request struct {
 	Method string `json:"method"`
 	URL    string `json:"url"`

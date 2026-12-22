@@ -88,6 +88,25 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **Deployed apps no longer carry the contract analyzers.** Only the dev
+  loop runs them, so `framework` links them behind the `gofastr_dev` build
+  tag, which `gofastr dev` and `gofastr desktop` set. A small app's binary
+  is about 3 MB smaller and boots about a fifth faster. An app started
+  with `GOFASTR_DEV=1 go run .` has no `contracts_verify` or
+  `contracts_fix` until you add `-tags gofastr_dev`. See
+  [contracts](framework/docs/content/contracts.md#dev-loop-mcp-integration).
+
+- **Pages cost less CPU.** The host settles ids in the render buffer
+  instead of in page-sized strings, and skips the template and social-tag
+  parsing on pages that hold neither. `render.RegionBatch` gains
+  `SettleBuf` and `ReserveRenderedBytes` for this.
+
+- **An open live connection holds less memory.** A streaming or hijacked
+  response gives its page buffer back when it starts, instead of when the
+  connection closes. The compression, idempotency, response cache and
+  locale prefix wrappers also drop what they buffered once a response
+  streams.
+
 - **The Acme Tracker example is gone.** `/examples/tracker` and
   its pages no longer exist on the docs site. `examples/meridian` carries
   the app shell and marketing layouts the

@@ -66,11 +66,15 @@ func newTimeoutWriter(w http.ResponseWriter) *timeoutWriter {
 
 func (tw *timeoutWriter) release() {
 	tw.mu.Lock()
-	b := tw.body
-	tw.body = nil
+	tw.freeBodyLocked()
 	tw.pregz = nil
 	tw.returned = true
 	tw.mu.Unlock()
+}
+
+func (tw *timeoutWriter) freeBodyLocked() {
+	b := tw.body
+	tw.body = nil
 	if b != nil && poolableBody(b) {
 		b.Reset()
 		timeoutBodies.Put(b)
@@ -183,7 +187,9 @@ func (tw *timeoutWriter) FlushError() error {
 	}
 	if !tw.streaming {
 		tw.streaming = true
-		if err := tw.commitBufferedLocked(); err != nil {
+		err := tw.commitBufferedLocked()
+		tw.freeBodyLocked()
+		if err != nil {
 			return err
 		}
 	}
@@ -213,6 +219,7 @@ func (tw *timeoutWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		tw.hijacking = false
 		if ok && err == nil {
 			tw.streaming = true
+			tw.freeBodyLocked()
 		}
 		tw.hijackDone.Broadcast()
 		tw.mu.Unlock()
