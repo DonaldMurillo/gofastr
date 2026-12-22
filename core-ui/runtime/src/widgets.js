@@ -511,19 +511,14 @@
     w.addEventListener('click', (e) => {
       // A signal mutation wins over data-cui-rpc on the same click, as on
       // the document bridge; the document signal delegate applies it.
-      const sig = NS._E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
-      const btn = !sig && NS._E('closest', e.target, '[data-cui-rpc]');
+      const btn = !NS._E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]') && NS._E('closest', e.target, '[data-cui-rpc]');
       if (btn && w.contains(btn) && !NS._isF(btn) && NS._E('getAttribute', btn, 'data-cui-rpc-trigger') !== 'input') {
         // An open tab can hold an older build's boot, without _rpcClick.
-        if (NS._rpcClick) NS._rpcClick(e, btn);
-        else {
-          if (!/^(checkbox|radio)$/.test(btn.type)) { e.preventDefault(); }
-          NS._rpc(btn);
-        }
-        return;
+        if (NS._rpcClick) return NS._rpcClick(e, btn);
+        if (!/^(checkbox|radio)$/.test(btn.type)) { e.preventDefault(); }
+        return NS._rpc(btn).catch(NS._rpcUnavailable);
       }
-      const close = NS._E('closest', e.target, '[data-cui-action="close"]');
-      if (close && w.contains(close)) {
+      if (w.contains(NS._E('closest', e.target, '[data-cui-action="close"]'))) {
         e.preventDefault();
         dismiss();
       }

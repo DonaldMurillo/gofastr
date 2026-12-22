@@ -24,6 +24,7 @@ func TestCopyButtonKeepsItsWidthWhenCopied(t *testing.T) {
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(400, 300))
 	var got map[string]map[string]float64
 	var shown map[string]string
+	var apart map[string]float64
 	if err := chromedp.Do(ctx,
 		chromedptest.EvalInto(`(() => {
 			const out = {};
@@ -46,12 +47,34 @@ func TestCopyButtonKeepsItsWidthWhenCopied(t *testing.T) {
 			for (const s of ['done', 'failed']) { w.setAttribute('data-hui-copy-state', s); out[s] = seen(); }
 			return out;
 		})()`, &shown),
+		// How far each word's middle is from the label's.
+		chromedptest.EvalInto(`(() => {
+			const out = {};
+			for (const id of ['shorter', 'longer']) {
+				const b = document.getElementById(id), w = b.closest('[data-hui-copy]');
+				const mid = (part) => { const r = b.querySelector('.fui-copy-btn__' + part).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+				for (const [state, part] of [['done', 'copied'], ['failed', 'failed']]) {
+					w.setAttribute('data-hui-copy-state', state);
+					const [x, y] = mid('label'), [px, py] = mid(part);
+					out[id + ' ' + part] = Math.hypot(px - x, py - y);
+				}
+			}
+			return out;
+		})()`, &apart),
 	); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	for id, w := range got {
 		if w["idle"] == 0 || math.Abs(w["idle"]-w["done"]) > 0.5 {
 			t.Errorf("%s: %.1fpx idle, %.1fpx copied; the button must keep its width", id, w["idle"], w["done"])
+		}
+	}
+	if len(apart) != 4 {
+		t.Errorf("measured %v, want two words on two buttons", apart)
+	}
+	for word, d := range apart {
+		if d > 1 {
+			t.Errorf("%s: the word sits %.1fpx from the label it replaces, want the same place", word, d)
 		}
 	}
 	if shown["idle"] != "Copy" || shown["done"] != "Copied" || shown["failed"] != "Not copied" {
