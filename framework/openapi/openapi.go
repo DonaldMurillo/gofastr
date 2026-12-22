@@ -290,6 +290,7 @@ type entityBuildMeta struct {
 	batchFailed   map[string]any
 	scopeSkip     []string
 	includeDesc   string
+	nestedDesc    string
 	fieldsDesc    string
 	jc            crud.JSONCase
 	gated         bool
@@ -405,6 +406,7 @@ func newEntityBuildMeta(registry entity.Registry, o Options, ent *entity.Entity,
 	errorRef := map[string]any{"$ref": "#/components/schemas/Error"}
 	batchRespRef := map[string]any{"$ref": "#/components/schemas/BatchResponse"}
 	st := ent.Config.States
+	relations := reachableRelations(registry, ent, filtered, emitted)
 	return entityBuildMeta{
 		ent:           ent,
 		entityName:    ent.GetName(),
@@ -424,7 +426,8 @@ func newEntityBuildMeta(registry entity.Registry, o Options, ent *entity.Entity,
 		batchRespRef:  batchRespRef,
 		batchFailed:   map[string]any{"anyOf": []any{batchRespRef, errorRef}},
 		scopeSkip:     entityScopeSkip(ent),
-		includeDesc:   includeDescription(registry, ent, filtered, emitted),
+		includeDesc:   includeDescription(relations),
+		nestedDesc:    nestedFilterDescription(registry, ent, relations),
 		fieldsDesc:    fieldsDescription(visibleFields, o.JSONCase),
 		jc:            o.JSONCase,
 		gated:         isEntityGated(ent),
@@ -451,19 +454,55 @@ func isEntityGated(ent *entity.Entity) bool {
 	return !ent.Config.Exposure.Public || ent.Config.Scope.OwnerField != "" || ent.Config.Scope.MultiTenant || rbacGated
 }
 
-func includeDescription(registry entity.Registry, ent *entity.Entity, filtered bool, emitted map[*entity.Entity]string) string {
-	includeNames := make([]string, 0, len(ent.Config.Relations))
-	for _, rel := range ent.Config.Relations {
-		if ent.HidesRelation(rel) || !relationTargetVisible(registry, ent, rel.Entity, filtered, emitted) {
-			continue
-		}
-		includeNames = append(includeNames, rel.Name)
+// reachableRelations are ent's relations a read may follow; the route
+// answers 403 to every other one.
+func reachableRelations(registry entity.Registry, ent *entity.Entity, filtered bool, emitted map[*entity.Entity]string) []entity.Relation {
+	closed := func(e *entity.Entity) bool {
+		return e != nil && (!isEntityCRUDExposed(e, nil) || filtered && emitted[e] == "")
 	}
+	return slices.DeleteFunc(slices.Clone(ent.Config.Relations), func(rel entity.Relation) bool {
+		if ent.HidesRelation(rel) || !relationTargetVisible(registry, ent, rel.Entity, filtered, emitted) {
+			return true
+		}
+		target, _ := entity.ResolveTarget(registry, ent, rel.Entity)
+		return closed(target) || closed(joinEntity(registry, ent, rel))
+	})
+}
+
+func joinEntity(registry entity.Registry, ent *entity.Entity, rel entity.Relation) *entity.Entity {
+	if rel.Type != entity.RelManyToMany {
+		return nil
+	}
+	pivot, _ := entity.PivotEntity(registry, ent, rel.Through)
+	return pivot
+}
+
+func includeDescription(relations []entity.Relation) string {
 	desc := "Comma-separated list of relations to eager-load."
-	if len(includeNames) > 0 {
-		desc += " Available: " + strings.Join(includeNames, ", ") + "."
+	if len(relations) > 0 {
+		names := make([]string, len(relations))
+		for i, rel := range relations {
+			names[i] = rel.Name
+		}
+		desc += " Available: " + strings.Join(names, ", ") + "."
 	}
 	return desc
+}
+
+func nestedFilterDescription(registry entity.Registry, ent *entity.Entity, relations []entity.Relation) string {
+	var names []string
+	for _, rel := range relations {
+		target, err := entity.ResolveTarget(registry, ent, rel.Entity)
+		if err != nil || target == nil || entity.CheckRelationKeys(ent, rel, target) != nil {
+			continue
+		}
+		names = append(names, fmt.Sprintf("%s (%s)", rel.Name, target.GetName()))
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "Also filters on a related record: a query key <relation>.<field>, with the operator suffixes of this entity's own filters (<relation>.<field>_like), keeps the rows whose related record matches. " +
+		"A key may follow the related record's own relations (<relation>.<relation>.<field>). Relations: " + strings.Join(names, ", ") + "."
 }
 
 func fieldsDescription(visibleFields []schema.Field, jc crud.JSONCase) string {
@@ -491,6 +530,7 @@ func addAuthResponses(op *openapi.Operation, gated bool, errorRef map[string]any
 func addListOp(s *openapi.Spec, registry entity.Registry, m entityBuildMeta, listRef, cursorRef map[string]any) {
 	listOp := openapi.NewOperation()
 	listOp.Summary = "List " + m.entityName
+	listOp.Description = m.nestedDesc
 	listOp.OperationID = "list_" + m.schemaName
 	listOp.Tags = []string{m.tagName}
 
@@ -514,6 +554,7 @@ func addListOp(s *openapi.Spec, registry entity.Registry, m entityBuildMeta, lis
 		desc := "Free-text search across: " + strings.Join(m.ent.Config.SearchFields, ", ")
 		listOp.AddParameter("q", "query", desc, false, strSchema)
 	}
+	addAllowedParams(listOp, m.ent)
 	listOp.AddResponse(200, "List of "+m.entityName, map[string]any{"oneOf": []any{listRef, cursorRef}})
 	listOp.AddResponse(400, "Invalid filters or unknown include", m.errorRef)
 	addReadRefusals(listOp, m)
@@ -548,6 +589,21 @@ func addListFilterParams(listOp *openapi.Operation, registry entity.Registry, en
 			f.Type = schema.Int
 		}
 		addFieldFilterOps(listOp, spell, name, f, hasSearch)
+	}
+}
+
+// addAllowedParams documents the keys the list accepts for the app's own
+// code. A dotted key is always read as a relation filter, and a key named
+// after a Hidden or NoQuery field would name that field.
+func addAllowedParams(listOp *openapi.Operation, ent *entity.Entity) {
+	for _, name := range ent.Config.AllowedFilterParams {
+		private := slices.ContainsFunc(ent.GetFields(), func(f schema.Field) bool {
+			return (f.Hidden || f.NoQuery) && (name == f.Name || name == f.WireName)
+		})
+		if name == "" || private || strings.Contains(name, ".") {
+			continue
+		}
+		listOp.AddParameter(name, "query", "Read by this app's own code; the generated filters leave it alone.", false, map[string]any{"type": "string"})
 	}
 }
 
@@ -607,14 +663,12 @@ func addEventsOp(s *openapi.Spec, m entityBuildMeta) {
 const crossSiteForm = "A cross-site form post"
 
 func addCRUDWriteOps(s *openapi.Spec, m entityBuildMeta) {
-	fields := m.ent.GetFields()
-	st := m.ent.Config.States
 	if m.perms.canCreate {
 		createOp := openapi.NewOperation()
 		createOp.Summary = "Create " + m.entityName
 		createOp.OperationID = "create_" + m.schemaName
 		createOp.Tags = []string{m.tagName}
-		createOp.SetRequestBody("application/json", requestSchema(m.entitySchema, fields, st, m.scopeSkip, false, m.jc), true)
+		setWriteBody(createOp, m, false, true)
 		createOp.AddResponse(201, "Created "+m.entityName, m.singleRef)
 		createOp.AddResponse(400, "Validation error", m.errorRef)
 		createOp.AddResponse(409, "A unique value is already taken, or a relation names a record that does not exist", m.errorRef)
@@ -644,12 +698,35 @@ func addCRUDWriteOps(s *openapi.Spec, m entityBuildMeta) {
 	}
 }
 
+// setWriteBody documents a create or update body: JSON, and for an entity
+// with a writable File or Image field a form whose part for it is the file.
+func setWriteBody(op *openapi.Operation, m entityBuildMeta, update, required bool) {
+	body := requestSchema(m.entitySchema, m.ent.GetFields(), m.ent.Config.States, m.scopeSkip, update, m.jc)
+	op.SetRequestBody("application/json", body, required)
+	props, _ := body["properties"].(map[string]any)
+	form := maps.Clone(props)
+	hasFile := false
+	for _, f := range m.ent.GetFields() {
+		key := wireKeyOf(f, m.jc)
+		if _, writable := props[key]; writable && (f.Type == schema.File || f.Type == schema.Image) {
+			form[key] = map[string]any{"type": "string", "format": "binary"}
+			hasFile = true
+		}
+	}
+	if !hasFile {
+		return
+	}
+	formBody := maps.Clone(body)
+	formBody["properties"] = form
+	(*op.RequestBody)["content"].(map[string]any)["multipart/form-data"] = map[string]any{"schema": formBody}
+}
+
 func addUpdateOp(s *openapi.Spec, m entityBuildMeta, method, summaryPrefix, idPrefix, respPrefix string, required bool) {
 	op := openapi.NewOperation()
 	op.Summary = summaryPrefix + m.entityName
 	op.OperationID = idPrefix + m.schemaName
 	op.Tags = []string{m.tagName}
-	op.SetRequestBody("application/json", requestSchema(m.entitySchema, m.ent.GetFields(), m.ent.Config.States, m.scopeSkip, true, m.jc), required)
+	setWriteBody(op, m, true, required)
 	op.AddResponse(200, respPrefix+m.entityName, m.singleRef)
 	op.AddResponse(400, "Validation error", m.errorRef)
 	op.AddResponse(409, "A unique value is already taken, or a relation names a record that does not exist", m.errorRef)
@@ -974,10 +1051,7 @@ func readSchema(reg entity.Registry, ent *entity.Entity, base map[string]any, jc
 	props = maps.Clone(props)
 	out["properties"] = props
 	wire := entityWireKeys(ent, jc)
-	for _, rel := range ent.Config.Relations {
-		if ent.HidesRelation(rel) || !relationTargetVisible(reg, ent, rel.Entity, filtered, emitted) {
-			continue
-		}
+	for _, rel := range reachableRelations(reg, ent, filtered, emitted) {
 		key, ok := wire[rel.Name]
 		if !ok {
 			key = columnKey(rel.Name, jc)
