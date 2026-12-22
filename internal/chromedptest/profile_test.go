@@ -23,27 +23,27 @@ func TestRemoveProfileRetriesAFailedRemove(t *testing.T) {
 		}
 		return os.RemoveAll(dir)
 	}
-	if err := removeProfile(profile, 5*time.Second, flaky); err != nil {
-		t.Fatalf("removeProfile: %v", err)
+	if err := RemoveProfile(profile, 5*time.Second, flaky); err != nil {
+		t.Fatalf("RemoveProfile: %v", err)
 	}
 	if calls != 4 {
 		t.Fatalf("remove called %d times, want 4", calls)
 	}
 	if _, err := os.Stat(profile); !os.IsNotExist(err) {
-		t.Fatalf("profile still there after removeProfile: %v", err)
+		t.Fatalf("profile still there after RemoveProfile: %v", err)
 	}
 }
 
-// removeProfile gives up and reports the error once its wait runs out.
+// RemoveProfile gives up and reports the error once its wait runs out.
 func TestRemoveProfileGivesUpAfterItsWait(t *testing.T) {
 	stuck := errors.New("file in use")
 	start := time.Now()
-	err := removeProfile(t.TempDir(), 200*time.Millisecond, func(string) error { return stuck })
+	err := RemoveProfile(t.TempDir(), 200*time.Millisecond, func(string) error { return stuck })
 	if !errors.Is(err, stuck) {
-		t.Fatalf("removeProfile = %v, want %v", err, stuck)
+		t.Fatalf("RemoveProfile = %v, want %v", err, stuck)
 	}
 	if d := time.Since(start); d < 200*time.Millisecond || d > 3*time.Second {
-		t.Fatalf("removeProfile gave up after %v, want about 200ms", d)
+		t.Fatalf("RemoveProfile gave up after %v, want about 200ms", d)
 	}
 }
 
@@ -62,10 +62,10 @@ func TestRemoveProfileWaitsForAHeldFile(t *testing.T) {
 	defer released.Stop()
 	defer held.Close()
 
-	if err := removeProfile(profile, 5*time.Second, os.RemoveAll); err != nil {
-		t.Fatalf("removeProfile: %v", err)
+	if err := RemoveProfile(profile, 5*time.Second, os.RemoveAll); err != nil {
+		t.Fatalf("RemoveProfile: %v", err)
 	}
 	if _, err := os.Stat(profile); !os.IsNotExist(err) {
-		t.Fatalf("profile still there after removeProfile: %v", err)
+		t.Fatalf("profile still there after RemoveProfile: %v", err)
 	}
 }
