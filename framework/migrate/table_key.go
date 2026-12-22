@@ -7,12 +7,13 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // tableKey is the name two spellings of one table share: lower case, the
 // default schema (main, public) dropped.
 func tableKey(dialect Dialect, table string) string {
-	return strings.TrimPrefix(strings.ToLower(table), defaultSchema(dialect)+".")
+	return strings.TrimPrefix(asciicase.Lower(table), defaultSchema(dialect)+".")
 }
 
 func defaultSchema(dialect Dialect) string {
