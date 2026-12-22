@@ -149,7 +149,7 @@ Mount `auth.SessionMiddleware(mgr)` globally to resolve the session cookie into 
 
 ### A link from another site into a guarded page
 
-Because session cookies use `SameSite=Strict`, top-level links from email or chat omit the cookie. When a cross-site `GET`/`HEAD` document navigation arrives with no session cookie and would hit a `401` or a login redirect, `SessionMiddleware` responds with a `200` (`Cache-Control: no-store`) same-origin hop page (`Refresh: 0;url=<path>` + Continue link, customizable via `AuthConfig.Pages.Hop`). The browser reloads same-site with the cookie attached. Non-navigation requests (`fetch`, islands, `POST`, `curl`) are untouched.
+Because session cookies use `SameSite=Strict`, top-level links from email or chat omit the cookie. When a cross-site `GET`/`HEAD` document navigation arrives with no session cookie and would hit a `401` or a login redirect, `SessionMiddleware` responds with a `200` (`Cache-Control: no-store`) same-origin hop page (`Refresh: 0;url=<path>` + Continue link, customizable via `AuthConfig.Pages.Hop`). The browser reloads same-site with the cookie attached. A navigation that a service worker passes on, which arrives with `Sec-Fetch-Dest: empty`, gets the hop too. Non-navigation requests (`fetch`, islands, `POST`, `curl`) are untouched.
 
 Built-in gates (`RequireSession`, `SessionPolicy`, `RolePolicy`, `battery/admin`) mark login redirects automatically. Custom redirect guards should call `handler.NoteSessionRefusal(ctx)` before redirecting:
 

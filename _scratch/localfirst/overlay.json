@@ -1,9 +1,0 @@
-{
-  "Replace": {
-    "../../core/settings/regular_unix.go": "overlay/settings_regular.go",
-    "../../framework/localrun/securedir_unix.go": "overlay/localrun_securedir.go",
-    "../../framework/processmodule_probe_unix.go": "overlay/framework_processmodule.go",
-    "../../framework/processmodule_probe_limits_unix.go": "",
-    "../../framework/processmodule_sysproc_unix.go": ""
-  }
-}

@@ -93,6 +93,7 @@ var (
 	reasonNotArray         = i18n.Define("validation.not_array", "must be an array")
 	reasonNotObjectOrID    = i18n.Define("validation.not_object_or_id", "must be an object or ID")
 	reasonBeyondPrecision  = i18n.Define("validation.beyond_precision", "number is beyond exact float64 precision; send the integer as a JSON integer literal or a string")
+	reasonKeyMalformed     = i18n.Define("validation.key_malformed", "not an id this record can have")
 	reasonKeyNotExact      = i18n.Define("validation.key_not_exact", "primary key number is not exactly representable; send it as a JSON integer literal or a string")
 	reasonUnsafeURL        = i18n.Define("validation.unsafe_url", "unsafe URL or path")
 	reasonKeyNotUploaded   = i18n.Define("validation.key_not_uploaded", "storage key was not uploaded by this request")

@@ -5,6 +5,7 @@ code:
   - framework/doc.go
   - framework/flags.go
   - framework/inprocess.go
+  - internal/browserbuild/
   - framework/unmounted.go
   - framework/i18n.go
 docs:
@@ -217,6 +218,11 @@ invariants:
     rule: InProcessHandler answers 403 to a request carrying any credential header in any letter case, URL userinfo or a TLS peer certificate.
     enforced_by:
       - test: framework.TestInProcessHandlerRefusesCredentials
+  - id: local-user-only-in-a-browser-build
+    rule: LocalUserRequest, which has the App take a user from no session and ask for no CSRF token, panics unless this process is a browser build, which has one person, and drops every credential header but Cookie.
+    enforced_by:
+      - test: framework.TestSecurity_LocalUserRequestOnlyInABrowserBuild
+      - test: battery/auth.TestLocalUserRequestKeepsItsUser
   - id: flags-follow-the-request-app
     rule: The flag context middleware puts this App's evaluator on every request, and SetFlagStore panics once the evaluator has been used.
     enforced_by:

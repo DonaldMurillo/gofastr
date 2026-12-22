@@ -199,8 +199,6 @@ func defaultHead(ref string) string {
 	return ref
 }
 
-// changeBase returns the commit this change starts from: where HEAD left ref,
-// or, while a merge is open, where the merge commit to come will have left it.
 func changeBase(root, ref string) string {
 	tips := []string{"HEAD"}
 	if exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").Run() == nil {

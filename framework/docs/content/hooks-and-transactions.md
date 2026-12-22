@@ -181,6 +181,8 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 - **Events on commit:** Lifecycle events emitted inside `App.InTx` are queued and published only after the outer transaction commits. If you manage a `*sql.Tx` manually instead of `App.InTx`, attach a commit queue with `ctx, q := db.WithTxQueue(ctx, tx)` and call `q.RunAfterCommit()` after `tx.Commit()`.
 - **Prepared statements:** CRUD inside a transaction reuses the App's [statement cache](statement-cache.md) through `Tx.StmtContext`, binding each statement once per transaction. A statement first seen inside a transaction runs uncached and is prepared from the commit queue after commit, so a manual `*sql.Tx` without `db.WithTxQueue` runs every statement uncached and never warms the cache.
 - **Validation errors in process:** Check `var ve *crud.ValidationError; errors.As(err, &ve)` and read `ve.Fields()`.
+- **What the routes would answer:** `ch.Refusal(ctx, err, body)` turns an error of a write into the status, the text in the caller's language and the messages per field that the entity's own routes send. An unknown error is logged and becomes a generic 500.
+- **A row another database already named:** `ch.CreateWithID(ctx, id, body)` is `CreateOne` with the id given: same hooks, validation and defaults. The key must be a generated UUID or one a create request carries. A taken id is a unique conflict.
 - **A nil body:** `CreateOne`, `UpsertOne`, `UpdateOne` and each body passed to `BatchCreateMany` or `BatchUpdateMany` treat a nil map as an empty one. Defaults, required-field checks and hooks still apply.
 
 If an after-commit callback panics, `RunAfterCommit` finishes the remaining
@@ -194,6 +196,7 @@ transaction has already committed.
 | `_batch` requests | One transaction; per-item `Before*`/`After*` fire in order; any error rolls back the entire batch; events publish after commit. |
 | `TypedQuery.UpdateAll` / `DeleteAll` | Skips `Before*`/`After*` hooks and lifecycle events (bulk SQL), but joins the ambient transaction. |
 | `UpsertOne` | **Refuses entities with any `BeforeUpdate` hook** (prevents TOCTOU—use `CreateOne` or `UpdateOne`). Without `BeforeUpdate`: `BeforeCreate` prepares the body; inserts run `AfterCreate`, conflict updates run `AfterUpdate`, no-op conflicts run no after-hooks. |
+| `CrudHandler.Copy()`: `Get`, `Put`, `Delete` | Skips hooks, validation, permissions, scopes and lifecycle events, and keeps the ids and timestamps it is given. For a second copy of rows that were accepted elsewhere, as [`battery/localfirst`](local-first.md) keeps. Pages on live data still refresh. |
 | `?include=` children | Runs the child entity's `BeforeList`/`AfterList` (and `BeforeGet`/`AfterGet` for to-one relations). |
 | `_events` SSE deliveries | Evaluates each subscriber's `BeforeList`/`BeforeGet` and redacts with `AfterGet` at delivery time. |
 | Create/update HTTP responses | Runs `BeforeGet`/`AfterGet` on the returned body (if `BeforeGet` hides the written row, responds with its ID only). |

@@ -35,13 +35,14 @@ Read `stability/stability.go` for the exact rules (longest matching path prefix
 wins). The seed:
 
 - **Provisional**: `framework/` (except `framework/experimental/`), `core/`,
-  `core-ui/`, `battery/` (except `battery/ai`, `battery/desktop`, `battery/rtc`,
-  `battery/service` and `battery/telemetry`), `sqlite/`, `primitives/` (the registry API) and `cmd/`
+  `core-ui/`, `battery/` (except `battery/ai`, `battery/desktop`,
+  `battery/localfirst`, `battery/rtc`, `battery/service` and
+  `battery/telemetry`), `sqlite/`, `primitives/` (the registry API) and `cmd/`
   (the CLI entrypoints and `cmd/primitives/importcheck`). Packages under
   `cmd/*/internal/` are `Internal`.
 - **Experimental**: `framework/experimental/*`, `kiln/`, `codegen/`,
-  `battery/ai`, `battery/desktop`, `battery/rtc`, `battery/service`,
-  `battery/telemetry`.
+  `battery/ai`, `battery/desktop`, `battery/localfirst`, `battery/rtc`,
+  `battery/service`, `battery/telemetry`.
 - **Internal**: anything under an `internal/` directory (including
   `internal/testapps/`), the `stability` gate package, and `assets/`
   (the project's own brand files).

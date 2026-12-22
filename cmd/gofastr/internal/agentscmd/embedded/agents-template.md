@@ -69,6 +69,7 @@ ui, `entities/` in fullstack) is the reference wiring.
 | notify, magic link, reset link | `battery/notify` | notifications |
 | full-text search / site search | `battery/search` / `battery/sitesearch` | search, site-search |
 | cookie banner, consent, gated analytics | `battery/consent` | consent |
+| offline edits with sync | `battery/localfirst` | local-first |
 | vector search, RAG | `battery/semantic` | semantic-search |
 | uploads, S3 | `battery/storage` + `framework.WithFileStorage` | storage, uploads |
 | image thumbnails, blur placeholder | `framework.WithImagePipeline` | image |
