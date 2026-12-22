@@ -43,6 +43,40 @@ invariants:
     enforced_by:
       - test: framework/docs.TestDocumentedDefaultsMatchTheCode
     judge: Does this change add or edit a default a guide quotes without a row in TestDocumentedDefaultsMatchTheCode or a behaviour test for it?
+  - id: quoted-defaults-are-what-runs
+    rule: Each default in TestDocumentedDefaultsMatchTheCode names a test that runs the code at the default and compares it with the guide's number written out, never with the code's own constant.
+    enforced_by:
+      - test: battery/auth.TestDefaultArgon2Cost
+      - test: battery/auth.TestDefaultPasskeyCapIs20
+      - test: battery/auth.TestDefaultPasskeyChallengeLasts5Minutes
+      - test: battery/auth.TestDefaultReauthNeedsAPasskeyOneHourOld
+      - test: battery/auth.TestDefaultReauthProofLasts5Minutes
+      - test: battery/cache.TestDefaultMiddlewareCaches8MiB
+      - test: battery/email.TestDefaultDialTimeoutIs10Seconds
+      - test: battery/relay.TestProxiedRequestGetsTheRequestDeadline
+      - test: battery/rtc.TestDefaultRoomHolds8Peers
+      - test: battery/rtc.TestDefaultSignalIsUpTo48KiB
+      - test: battery/semantic.TestTokenLockoutNumbers
+      - test: battery/telemetry.TestAlertsAreCheckedEvery15Seconds
+      - test: battery/webhook.TestDefaultRetrySchedule
+      - test: battery/webhook/webhookapi.TestDefaultWebhookCaps
+      - test: core-ui/island.TestDefaultPresenceTimes
+      - test: core-ui/live.TestLiveRecordsPerSyncAreBoundedAcrossEntities
+      - test: core-ui/live.TestLiveRecordsTakeUpTo30KiB
+      - test: core/middleware.TestDefaultIdempotencyLimits
+      - test: core/middleware.TestDefaultIdempotencyStoreHolds100000Entries
+      - test: framework.TestExportReads1000RowsAPage
+      - test: framework.TestReadinessChecksHave5Seconds
+      - test: framework.TestReadinessDrainIs5SecondsInProduction
+      - test: framework.TestRetentionIsSweptHourly
+      - test: framework.TestShutdownHas15Seconds
+      - test: framework/access.TestDefaultResolverCachesFor30Seconds
+      - test: framework/access.TestDefaultResolverHolds100000Keys
+      - test: framework/docs.TestDocumentedDefaultsMatchTheCode
+      - test: framework/internal/livehub.TestEnvelopeIsUpTo64KiB
+      - test: framework/internal/livehub.TestSyncBodyIsUpTo64KiB
+      - test: internal/telemetry.TestResolvedDefaults
+    judge: Does a test named in that table compare with the code's constant, or stay green when the default changes?
   - id: tutorial-steps-run
     rule: The AppSpec tutorial's file generates an app that builds and answers as each step says, its owned files included, and app-spec.md's endpoint example generates.
     enforced_by:
