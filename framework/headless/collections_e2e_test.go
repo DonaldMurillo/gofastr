@@ -217,7 +217,8 @@ func TestE2E_TagInputEnterCommitsWithoutSubmittingTheForm(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	// A trusted Enter, the kind that triggers implicit submission.
+	// KeyEvent, not PressEnter: its separate char event submits the form after
+	// a cancelled keydown, which is the submit the module has to stop.
 	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
 		t.Fatal(err)
 	}

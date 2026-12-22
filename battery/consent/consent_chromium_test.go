@@ -13,7 +13,6 @@ import (
 
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
-	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -150,7 +149,7 @@ func TestEnterSavesTheTickedBox(t *testing.T) {
 			chromedp.Navigate(site.URL+path),
 			pollPage(pageReady+` && !!`+box),
 			chromedp.Evaluate[chromedp.Void](open+`; `+box+`.click(); `+box+`.focus()`),
-			chromedp.KeyEvent(kb.Enter),
+			chromedptest.PressEnter(),
 			pollPage(pageReady+` && window.__probe === 1`),
 			chromedptest.EvalInto(readState, &after),
 		)
