@@ -50,6 +50,9 @@ func TestAppAddsItsOwnDevTools(t *testing.T) {
 			t.Errorf("%s = %+v, want %q", tc.tool, out, tc.want)
 		}
 	}
+	if got := listDev(t, a, a.devInspect.key); !containsAll(got, []string{"app_plugins", "app_unmounted", "dev_db_schema", "dev_requests"}) {
+		t.Errorf("replacing a tool lost others: %v", got)
+	}
 	var refused devAnswer
 	if err := askMCP(t, a, a.devInspect.key, "tools/call", map[string]any{"name": "seed_notes", "arguments": map[string]any{"count": "three"}}, &refused); err == nil && !refused.IsError {
 		t.Errorf("a wrong argument reached the tool: %+v", refused)
