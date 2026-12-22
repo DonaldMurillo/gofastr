@@ -35,6 +35,12 @@ invariants:
     rule: Redacting a redacted DSN changes nothing.
     enforced_by:
       - test: internal/dsnredact.TestRedactIdempotent
+  - id: one-keyword-dsn-reader
+    rule: Code that needs the assignments of a Postgres keyword DSN reads them with Assignments, which gives each value as lib/pq reads it and refuses an unclosed quote or a part with no "=" with an error that quotes none of the DSN.
+    enforced_by:
+      - test: internal/dsnredact.TestAssignmentsReadAsTheDriver
+      - test: internal/dsnredact.TestAssignmentsRefuseWithoutQuoting
+    judge: Does this change split a keyword DSN into assignments anywhere other than dsnredact.Assignments?
 decisions:
   - id: quote-aware-fields
     date: 2026-11-29

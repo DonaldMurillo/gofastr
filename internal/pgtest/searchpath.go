@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
 // DSNWithSearchPath pins schema on every pool connection, preserving other
@@ -44,79 +46,19 @@ func rewriteSearchPath(dsn, schema string) (string, error) {
 		u.RawQuery = q.Encode()
 		return u.String(), nil
 	}
-	pairs, err := splitKeywordValueDSN(dsn)
+	assignments, err := dsnredact.Assignments(dsn)
 	if err != nil {
 		return "", err
 	}
-	if len(pairs) == 0 {
+	if len(assignments) == 0 {
 		return "", errors.New("empty DSN")
 	}
-	kept := make([]string, 0, len(pairs)+1)
+	kept := make([]string, 0, len(assignments)+1)
 	kept = append(kept, "search_path="+schema)
-	for _, pair := range pairs {
-		if pair.key != "search_path" {
-			kept = append(kept, pair.raw)
+	for _, a := range assignments {
+		if a.Key != "search_path" {
+			kept = append(kept, a.Raw)
 		}
 	}
 	return strings.Join(kept, " "), nil
-}
-
-type dsnPair struct{ key, raw string }
-
-func splitKeywordValueDSN(dsn string) ([]dsnPair, error) {
-	var out []dsnPair
-	i := 0
-	isSpace := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
-	for {
-		for i < len(dsn) && isSpace(dsn[i]) {
-			i++
-		}
-		if i >= len(dsn) {
-			return out, nil
-		}
-		start := i
-		for i < len(dsn) && dsn[i] != '=' && !isSpace(dsn[i]) {
-			i++
-		}
-		key := dsn[start:i]
-		if key == "" {
-			return nil, fmt.Errorf("dsn: empty key at offset %d", start)
-		}
-		for i < len(dsn) && isSpace(dsn[i]) {
-			i++
-		}
-		if i >= len(dsn) || dsn[i] != '=' {
-			return nil, fmt.Errorf("dsn: key %q has no value", key)
-		}
-		i++
-		for i < len(dsn) && isSpace(dsn[i]) {
-			i++
-		}
-		if i < len(dsn) && dsn[i] == '\'' {
-			i++
-			for {
-				if i >= len(dsn) {
-					return nil, fmt.Errorf("dsn: unterminated quoted value for key %q", key)
-				}
-				if dsn[i] == '\\' && i+1 < len(dsn) {
-					i += 2
-					continue
-				}
-				if dsn[i] == '\'' {
-					i++
-					break
-				}
-				i++
-			}
-		} else {
-			for i < len(dsn) && !isSpace(dsn[i]) {
-				if dsn[i] == '\\' && i+1 < len(dsn) {
-					i += 2
-					continue
-				}
-				i++
-			}
-		}
-		out = append(out, dsnPair{key: key, raw: dsn[start:i]})
-	}
 }

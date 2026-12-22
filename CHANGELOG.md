@@ -184,6 +184,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr migrate up --create-db` accepts every way a Postgres address can
+  name its database: a quoted or spaced `dbname`, and `?dbname=` in a URL.
+  An address that names two now creates the one the driver connects to.
 - Kiln tells its agent where to read the ids of page elements, and no longer
   says that `undo` and `reset_session` need an approved plan.
 - Kiln answers a field or entity name that already exists in another case

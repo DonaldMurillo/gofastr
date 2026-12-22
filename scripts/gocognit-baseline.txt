@@ -3051,7 +3051,6 @@
 22 internal/linuxbundle/open_linux.go OpenDirectory
 35 internal/linuxbundle/open_linux_test.go TestOpenDirectoryRefusesAnUnsafeChain
 48 internal/localstoragetest/localstoragetest.go (Suite).RefusesMidResolvePlant
-50 internal/pgtest/searchpath.go splitKeywordValueDSN
 23 internal/primitives/lint.go (*linter).decisions
 32 internal/retired/scan.go Scan
 36 internal/retired/scan.go scanAttrs
