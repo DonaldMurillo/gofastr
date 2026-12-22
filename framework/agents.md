@@ -131,8 +131,8 @@ new binary boots, an open tab that runs the GoFastr runtime swaps in the
 HTML and CSS that changed and keeps typed text, focus and open dialogs. A
 changed script or route, a change it cannot apply safely, or a page without
 the runtime is a full reload; the browser console says why. The tab requests
-each page a second time to compare with, so in dev a screen's `Load` runs
-twice per visit. No host code needed.
+each page again to compare with, so in dev a screen's `Load` runs two or
+three times per visit. No host code needed.
 
 **Disable:** `GOFASTR_DEV_SWAP=0` (always a full reload) or
 `GOFASTR_DEV_LIVERELOAD=0` (keeps only the rebuild loop). Production

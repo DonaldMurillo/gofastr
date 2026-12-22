@@ -29,12 +29,13 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
   changes only the HTML and CSS that differ. Typed text, focus, scroll and
-  open dialogs stay. A changed script or route, an edit to a list the page
+  open dialogs stay. A changed script or route, an edit to a part the page
   has changed since it loaded, or any other change the tab cannot apply
   safely is still a full reload, and the browser console says why. A
   build error now shows in a panel over the page instead of replacing it.
-  In dev the tab requests each page twice, so a screen's `Load` runs twice
-  per visit. Set `GOFASTR_DEV_SWAP=0` for a full reload every time. See
+  In dev the tab requests each page again after it loads, so a screen's
+  `Load` runs two or three times per visit. Set `GOFASTR_DEV_SWAP=0` for a
+  full reload every time. See
   [Dev livereload](framework/docs/content/dev-livereload.md#hot-swap).
 
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in

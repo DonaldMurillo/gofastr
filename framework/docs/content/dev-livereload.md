@@ -31,6 +31,8 @@ When an edit replaces a form field, for example because you wrapped its form in 
 
 What you typed stays only while its form sends it to the same place. When the edit changes an address in the form (`action`, `formaction`, `data-cui-rpc`), its method, a `data-param-*` value or a hidden field, the tab resets the form and the console names the fields. A hidden field with a new value on every render, such as a CSRF token, does not count. Without this, a reply typed for record 7 could be sent to record 8.
 
+A field in a row, a card or any other repeated part is also cleared, and named in the console, when the edit gives that part another record: the part no longer has the words that told it from the ones beside it, or the field has another `name`.
+
 ```bash
 gofastr dev                      # swap, with a full reload as the fallback
 GOFASTR_DEV_SWAP=0 gofastr dev   # always a full reload
@@ -49,7 +51,8 @@ A tab does a full reload when:
 - an image, a font or a file behind a CSS `@import` changed at the same address, or the page got it just before the restart and the tab could not check it in time
 - a security header of the page changed (`Content-Security-Policy`, `Permissions-Policy`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`), or a `<meta http-equiv>`
 - a screen, server action or runtime module was added, renamed or removed
-- the page has changed the text or attribute your edit touches since it loaded, or the row or the list around it
+- the page has changed the text or attribute your edit touches since it loaded, or [something around it](#what-counts-as-around-an-edit)
+- the server's data changed between the page load and the tab's second request for it
 - your edit replaces or removes an element, and the page has changed or added something inside it, or a dialog or popover inside it is open
 - CSS changed for a component the page only got through a client navigation, or a `<style>` block changed
 - the page links another stylesheet than before
@@ -62,6 +65,29 @@ A tab does a full reload when:
 
 `gofastr dev` rebuilds when a `.go`, `.js`, `.css`, `.html` or `.md` file changes. An edited image shows with the next rebuild.
 
+### What counts as around an edit
+
+An edit is made for the record the server rendered there. If your script, a server action or a poll has put another record in its place, a new Delete link would point at the wrong one. So the tab checks everything in the same `<main>`, or everything outside `<main>` for an edit to the layout, and reloads if any of this differs from what the server sent:
+
+- the text, and the order of the elements
+- an element the page added that has text, or that took the place of another
+- an `id`, `href`, `src`, `alt`, `title`, `action`, `method`, `data-cui-rpc` or `data-param-*` attribute
+
+A part the page removed does not count, nor does a class or any other attribute. Two kinds of element may show something else, as long as your edit is not inside them:
+
+- **A region that changes on its own:** `data-cui-poll`, `data-island`, `data-cui-live`, an outlet or area of a layout, a widget, and an element that shows a signal's value.
+- **A readout:** `<output>`, and an element with `aria-live` or `role="status"`, `"alert"`, `"log"` or `"timer"`.
+
+A clock that your own script writes into a plain `<p>` makes every edit to that page a full reload. Give it `role="timer"`, or write it through a signal. The console names the element:
+
+```text
+[gofastr] reloaded the page: the page has changed p#clock
+```
+
+An edit inside a polled region that has polled since takes the new build's content for the whole region, as the next poll would.
+
+### What the tab does not swap
+
 A region that a server action filled after the page loaded is not part of the page's own render. The tab leaves it as the last build rendered it and names it in the console:
 
 ```text
@@ -70,7 +96,9 @@ A region that a server action filled after the page loaded is not part of the pa
 
 Only HTML and CSS are swapped. Your Go process restarts on every build, so anything it held in memory is gone. Keep state in the database or in signals ([reactivity](reactivity.md)).
 
-To have something to compare with, the tab requests each page a second time, right after it loads and after each client navigation. In dev, a screen's `Load` therefore runs twice per visit. After a rebuild it requests the new page once, or twice when the page has hidden form fields. Nothing is requested twice with `GOFASTR_DEV_SWAP=0` or in production.
+### Extra requests in dev
+
+To have something to compare with, the tab requests each page a second time, right after it loads and after each client navigation. If the two answers differ, it asks a third time about a second later, to tell what every render changes, such as a clock, from data that changed on the server. In dev, a screen's `Load` therefore runs two or three times per visit. After a rebuild it requests the new page once, or twice when the page has hidden form fields. Nothing is requested twice with `GOFASTR_DEV_SWAP=0` or in production.
 
 ## Layout inspector (`Alt+Shift+L` / `Option+Shift+L`)
 
@@ -84,7 +112,7 @@ Under `gofastr dev`, GoFastr mounts `/mcp` automatically with introspection tool
 
 ## Common mistakes
 
-- **Counting visits, writing to the database or using up a one-time token in a screen's `Load`:** the second request described under [Hot swap](#hot-swap) does it twice in dev, and it counts against a rate limit. Set `GOFASTR_DEV_SWAP=0` when you need one request per visit.
+- **Counting visits, writing to the database or using up a one-time token in a screen's `Load`:** the [extra requests](#extra-requests-in-dev) of the hot swap do it two or three times in dev, and they count against a rate limit. Set `GOFASTR_DEV_SWAP=0` when you need one request per visit.
 - **Expecting an edit to an initial signal value to leave the page's value alone:** when the value the server seeds changes, the swap sets the signal to the new one.
 - **Setting `GOFASTR_ENV=production` (or `prod`/`live`/`staging`) locally and wondering why livereload stopped:** those values override `GOFASTR_DEV=1`.
 - **Registering `/__livereload` or adding `/__livereload.js` to `WithExtraScripts` manually:** already wired automatically in dev mode; doing it by hand causes route collisions or duplicate script tags.
