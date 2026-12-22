@@ -897,7 +897,9 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 		scr := newProjectDocScreen(page)
 		group.Screen(guideScreen(page.Path, scr, out).Fill(out.Rail, app.NewStaticComponent(scr.TOC())), nil)
 	}
-	group.Screen(guideScreen("/faq", FAQScreen{}, out).Fill(out.Rail, app.NewStaticComponent(articleOutline(faqBody))), nil)
+	for _, page := range sitePages {
+		group.Screen(guideScreen(page.Path, page, out).Fill(out.Rail, app.NewStaticComponent(page.TOC())), nil)
+	}
 	group.Screen(groupScreen("/examples", &ExamplesScreen{}), nil)
 	// Advanced, full-page interactive example: a master-detail workspace
 	// on ui.PaneHost. Its /__site/workspace/* detail endpoints are mounted

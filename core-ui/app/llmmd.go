@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -137,6 +138,17 @@ type ScreenLLMMDResult struct {
 	Component component.Component
 	Decision  Decision
 	Err       error // A screen pipeline failure that prevented rendering the document.
+	resolvers *resolverState
+	match     Match
+}
+
+// WithResolvers returns ctx carrying the resolvers the document ran and the route match a resolver not
+// yet run reads.
+func (r ScreenLLMMDResult) WithResolvers(ctx context.Context) context.Context {
+	if r.resolvers == nil {
+		return ctx
+	}
+	return r.resolvers.carry(WithMatch(ctx, r.match))
 }
 
 // ScreenLLMMDForPath generates the per-screen llm.md for a CONCRETE URL of a (possibly dynamic) route.
@@ -155,59 +167,31 @@ func ScreenLLMMDForPath(ctx context.Context, a *App, path string) (ScreenLLMMDRe
 	}
 
 	ctx, phase := runPolicyPhase(ctx, screen, path, chain)
-	if errors.Is(phase.err, ErrNotFound) {
-		return ScreenLLMMDResult{}, false
-	}
 	if phase.err != nil {
-		return ScreenLLMMDResult{Err: phase.err}, true
+		return llmmdFailure(phase.err)
 	}
-	if phase.decision.Kind != DecisionAllow {
-		return ScreenLLMMDResult{MD: ScreenLLMMDWithheld(screen), Decision: phase.decision}, true
+	refusal := phase.decision
+	if refusal.Kind == DecisionAllow && phase.redirect.Kind == DecisionRedirect {
+		refusal = phase.redirect
 	}
-	guards, guardRedirect := phase.guards, phase.redirect
-	if guardRedirect.Kind == DecisionRedirect {
-		return ScreenLLMMDResult{MD: ScreenLLMMDWithheld(screen), Decision: guardRedirect}, true
+	if refusal.Kind != DecisionAllow {
+		return ScreenLLMMDResult{MD: ScreenLLMMDWithheld(screen), Decision: refusal}, true
 	}
 	comp := screen.newInstance()
-	if len(params) > 0 {
-		if ps, ok := comp.(ParamSetter); ok {
-			ps.SetParams(params)
-		}
+	if ps, ok := comp.(ParamSetter); ok && len(params) > 0 {
+		ps.SetParams(params)
 	}
 	if err := a.injectComponent(comp, path); err != nil {
 		return ScreenLLMMDResult{Err: err}, true
 	}
 	ctx = withResolvePhase(ctx, resolvePhaseLoad)
-	var loadErr error
-	if loader, ok := comp.(ScreenLoader); ok {
-		loadErr = safeScreenLoad(loader, ctx)
-	}
-	if pe := resolverPageError(ctx, path); pe != nil {
-		if errors.Is(pe, ErrNotFound) {
-			return ScreenLLMMDResult{}, false
-		}
-		return ScreenLLMMDResult{Err: pe}, true
-	}
-	if errors.Is(loadErr, ErrNotFound) {
-		return ScreenLLMMDResult{}, false
-	}
-	if loadErr != nil {
-		return ScreenLLMMDResult{Err: fmt.Errorf("app: load failed for %q: %w", path, loadErr)}, true
+	if err := loadForLLMMD(ctx, comp, path); err != nil {
+		return llmmdFailure(err)
 	}
 
-	title := screen.Title
-	if t, ok := comp.(ScreenTitler); ok {
-		if tt := SafeScreenTitle(ctx, t); tt != "" {
-			title = tt
-		}
-	}
-	headTitle := title
-	if headTitle == "" {
-		headTitle = path
-	}
-
+	title := llmmdTitle(ctx, screen, comp)
 	var b strings.Builder
-	writeScreenLLMMDHead(&b, screen, headTitle, path)
+	writeScreenLLMMDHead(&b, screen, cmp.Or(title, path), path)
 
 	b.WriteString("---\n\n")
 	b.WriteString("## Page Content\n\n")
@@ -217,16 +201,41 @@ func ScreenLLMMDForPath(ctx context.Context, a *App, path string) (ScreenLLMMDRe
 		log.Printf("llm.md: render error for %s: %s", textsafe.ScrubControlBytes(path), textsafe.Recovered(err))
 		return ScreenLLMMDResult{Err: screenRenderPanicError(path, err)}, true
 	}
-	if fills := a.resolveFills(ctx, path, params, screen, chain, false, guards); fills != nil && fills.notFoundOutlet {
+	if fills := a.resolveFills(ctx, path, params, screen, chain, false, phase.guards); fills != nil && fills.notFoundOutlet {
 		return ScreenLLMMDResult{}, false
 	}
-	if m := htmlToMarkdown(string(localizeLinks(ctx, content))); m != "" {
-		b.WriteString(m)
-		b.WriteString("\n")
-	} else {
-		b.WriteString("_(Screen renders no static content.)_\n")
+	md := cmp.Or(htmlToMarkdown(string(localizeLinks(ctx, content))), "_(Screen renders no static content.)_")
+	b.WriteString(md + "\n")
+	match, _ := MatchFromContext(ctx)
+	return ScreenLLMMDResult{MD: b.String(), Title: title, Allowed: true, Component: comp, resolvers: resolversFrom(ctx), match: match}, true
+}
+
+func llmmdFailure(err error) (ScreenLLMMDResult, bool) {
+	if errors.Is(err, ErrNotFound) {
+		return ScreenLLMMDResult{}, false
 	}
-	return ScreenLLMMDResult{MD: b.String(), Title: title, Allowed: true, Component: comp}, true
+	return ScreenLLMMDResult{Err: err}, true
+}
+
+func loadForLLMMD(ctx context.Context, comp component.Component, path string) error {
+	var loadErr error
+	if loader, ok := comp.(ScreenLoader); ok {
+		loadErr = safeScreenLoad(loader, ctx)
+	}
+	if err := resolverPageError(ctx, path); err != nil {
+		return err
+	}
+	if loadErr != nil {
+		return fmt.Errorf("app: load failed for %q: %w", path, loadErr)
+	}
+	return nil
+}
+
+func llmmdTitle(ctx context.Context, screen *Screen, comp component.Component) string {
+	if t, ok := comp.(ScreenTitler); ok {
+		return cmp.Or(SafeScreenTitle(ctx, t), screen.Title)
+	}
+	return screen.Title
 }
 
 func localizeLinks(ctx context.Context, content render.HTML) render.HTML {
