@@ -46,6 +46,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/buildcmd.TestCheckSaysAWorkerIsTooLarge
       - test: cmd/gofastr/internal/wasmcmd.TestAWorkerOverTheLimitIsNotWritten
+  - id: the-build-says-it-is-an-experiment
+    rule: A build or --check for either target that finds an app it can build prints that the target is an experiment and not supported yet.
+    enforced_by:
+      - test: cmd/gofastr/internal/buildcmd.TestAWasmBuildSaysItIsAnExperiment
 decisions:
   - id: judge-by-what-is-linked
     date: 2026-12-22

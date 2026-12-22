@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import * as real from "node:fs";
 import {tmpdir} from "node:os";
 
-const O = real.constants;
+// The disk's own flags are Linux's; real.constants are those of the machine.
+const O = {O_RDONLY: 0, ...gofastrDisk(gofastrMemoryStore()).constants};
 
 // random is a small seeded generator, so a failure names a run to repeat.
 function random(seed) {
