@@ -19,13 +19,14 @@ gofastr verify --changed=main             # report changes since branch fork poi
 gofastr verify --rule GOFASTR1005 --fix   # apply safe autofixes for one rule
 gofastr verify --json                     # machine-readable report for CI/agents
 gofastr verify --sarif verify.sarif       # SARIF 2.1.0 for GitHub code scanning
+gofastr verify --report                   # what the project uses, and why it writes the rest by hand
 ```
 
 | Capability | What it catches |
 |---|---|
-| `routing` | Duplicate routes, `:id` instead of ServeMux `{id}`, lowercase HTTP methods, in-page state modeled as navigation, untested routes, unsafe prefix checks |
+| `routing` | Duplicate routes, `:id` instead of ServeMux `{id}`, lowercase HTTP methods, in-page state modeled as navigation, untested routes, unsafe prefix checks, a second router beside the app's own (`GOFASTR1007`) |
 | `permissions` | Per-user entities missing `OwnerField`, mutating routes outside guarded groups, auth configured but unmounted |
-| `security` | SQL string concatenation, POST forms missing CSRF, raw `render.HTML` concatenation, insecure cookies, committed secrets, raw `encoding/json` bypassing `core/handler` strict decode |
+| `security` | SQL string concatenation, POST forms missing CSRF, raw `render.HTML` concatenation, insecure cookies, committed secrets, raw `encoding/json` bypassing `core/handler` strict decode, protections turned off by an option (`GOFASTR1419`) |
 | `data` | Discarded DB write errors (`db.Exec(...)`) |
 | `entities` | MCP tools on non-CRUD entities, public anonymous entities, exposed CRUD with no auth wired |
 | `architecture` | Upward layer imports and forbidden package edges |
@@ -33,7 +34,9 @@ gofastr verify --sarif verify.sarif       # SARIF 2.1.0 for GitHub code scanning
 | `accessibility` | Static WCAG floor: missing alt text, unnamed controls/landmarks, broken form wiring, skipped heading levels |
 | `performance` | Per-call `regexp.Compile`, N+1 queries, reflection on the request path |
 | `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor |
-| `ai` | Hand-rolled CRUD for declared entities, reimplementing built-in batteries, raw SQL bypassing entity scoping |
+| `ai` | Hand-rolled CRUD, write routes by hand for a declared entity (`GOFASTR2004`), components and JavaScript the framework already has (`GOFASTR2005`, `GOFASTR2006`), reimplementing built-in batteries, raw SQL bypassing entity scoping |
+
+The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or `&noCRUD` when `noCRUD` is a local variable, or an unexported variable of the same package, that only ever holds `true` or only ever holds `false`. Taking the variable's address anywhere outside an `app.Entity` or `app.GroupEntity` call makes it unreadable. When a value cannot be read, such as `Exposure: headless()` or a variable set from the environment, `GOFASTR1901` still reports unscoped personal data and says it could not read the setting. `GOFASTR1701` and `GOFASTR1703` stay quiet, because they state that the routes are off or on.
 
 `gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
 
@@ -63,6 +66,51 @@ To waive an intentional vettool finding, add a reasoned directive at the end of 
 //gofastr:allow(clienttimeout) health probe against a local port, bounded by ctx
 resp, err := http.Get(probeURL)
 ```
+
+## Ask why
+
+`--report` prints the same run as a review of the project: what it uses from GoFastr, what it writes by hand that GoFastr already has, and which protections it turned off. For each choice it asks why. If the code already says why, it prints that answer instead of asking.
+
+```bash
+gofastr verify --report
+```
+
+```text
+GoFastr report: example.com/shop on gofastr v0.97.0
+
+What the project uses
+  Entities    2 declared · 1 serve CRUD · 1 with CRUD off · 1 public
+  Routes      0 screens · 3 hand-written · 3 of them write · 3 of those outside a guarded group
+  Sign-in     battery/auth, configured but not mounted
+  ...
+
+Entities and endpoints
+  ? Why not use the entity's own endpoints? GOFASTR2004, 1 place
+      main.go:20  POST/PUT on /posts is written by hand for entity "posts", whose CRUD is turned off
+      Instead: leave the verb to auto-CRUD and put the custom part in a hook, or name the operation in the entity's Endpoints
+
+Answered in the code
+  ✓ Why a second router? GOFASTR1007, main.go:24
+      the vendor SDK insists on the default mux
+```
+
+The questions come in six groups: entities and endpoints, sign-in and protections, batteries, components, styles, and JavaScript. To answer one, change the code or write the reason on the line with a [suppression](#per-site-suppression):
+
+```go
+//gofastr:allow(GOFASTR2004) the importer posts 10,000 rows in one transaction
+r.Post("/posts", http.HandlerFunc(importPosts))
+```
+
+The question then moves to "Answered in the code" with your reason beside it.
+
+- **Exit codes do not change.** The report passes or fails exactly as `gofastr verify` does. Most questions are `info`, which fails a run only with `fail_on: info`; one marked `error` fails it.
+- **Filters work as usual.** Capabilities, `--rule` and `--changed` narrow the questions and the answers. "What the project uses" always counts the whole project.
+- **Each question prints its first 5 places.** `--verbose` prints them all. The last lines count what is not shown: findings with no question, findings the baseline accepts, and findings outside the change.
+- **`go vet` runs first.** Pass `--no-vet` to report on a project that does not compile yet.
+- **`--json` adds one field.** The document is the one `gofastr verify --json` prints, plus `report`, which holds `project`, `framework`, `usage`, `open`, `questions`, `answered`, `other` and `unread`.
+- **`--baseline-write` is refused** together with `--report`.
+
+`--report` reads the source without running it. When a variable that sets `CRUD` changes, or a function returns the value, the report says "set CRUD in a way verify cannot read" and does not guess.
 
 ## Suppressions, config & baselines
 
@@ -122,7 +170,7 @@ This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file
 ## Dev loop & MCP integration
 
 - **`gofastr dev`:** Runs changed-file contract analysis *after* each reload (coalescing rapid saves) and prints a compact summary only when findings change.
-- **MCP tools:** With `framework.WithMCPIntrospection()`, agents can query `contracts_list`, `contracts_explain`, and `contracts_capabilities`. Under `gofastr dev`, `contracts_verify` (honors the baseline; skips `go vet` since the dev loop compiles) and `contracts_fix` (one rule at a time) let agents check and fix without shelling out.
+- **MCP tools:** With `framework.WithMCPIntrospection()`, agents can query `contracts_list`, `contracts_explain`, and `contracts_capabilities`. Under `gofastr dev`, `contracts_verify` (honors the baseline; skips `go vet` since the dev loop compiles) and `contracts_fix` (one rule at a time) let agents check and fix without shelling out. Those two need the analyzers in the binary: `gofastr dev` builds the app with `-tags gofastr_dev`, which links them, and a plain `go build` leaves them out. To get the tools without `gofastr dev`, run `GOFASTR_DEV=1 go run -tags gofastr_dev .`.
 - **`--json` output:** Emits a single schema-versioned JSON object (`schema`, `passed`, `vet`, `counts`, `diagnostics` with embedded `ruleDoc`, `baselined`, `outsideChange`, `unparsed`, `relaxations`). Gate CI on `passed`.
 
 ## Semantic coverage

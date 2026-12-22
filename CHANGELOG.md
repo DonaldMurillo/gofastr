@@ -65,7 +65,36 @@ few lines, and link the PR or the docs page for the rest.
   header's Docs button opens `/docs/`, and `/examples` lists the apps
   built with GoFastr.
 
+- **`gofastr verify --report` asks why.** It prints what a project uses from
+  GoFastr, what it writes by hand that GoFastr already has, which
+  protections are off, and the reasons already in the code. It passes or
+  fails as `gofastr verify` does. Five new rules back it, all `info`, so
+  only a build with `fail_on: info` can start failing: `GOFASTR1007` (a
+  second router), `GOFASTR1419` (a protection turned off), `GOFASTR2004` (an
+  entity's write routes by hand), `GOFASTR2005` (a kit component by hand)
+  and `GOFASTR2006` (JavaScript the runtime does not manage). See
+  [Contracts](framework/docs/content/contracts.md#ask-why).
+
 ### Changed
+
+- **Deployed apps no longer carry the contract analyzers.** Only the dev
+  loop runs them, so `framework` links them behind the `gofastr_dev` build
+  tag, which `gofastr dev` and `gofastr desktop` set. A small app's binary
+  is about 3 MB smaller and boots about a fifth faster. An app started
+  with `GOFASTR_DEV=1 go run .` has no `contracts_verify` or
+  `contracts_fix` until you add `-tags gofastr_dev`. See
+  [contracts](framework/docs/content/contracts.md#dev-loop-mcp-integration).
+
+- **Pages cost less CPU.** The host settles ids in the render buffer
+  instead of in page-sized strings, and skips the template and social-tag
+  parsing on pages that hold neither. `render.RegionBatch` gains
+  `SettleBuf` and `ReserveRenderedBytes` for this.
+
+- **An open live connection holds less memory.** A streaming or hijacked
+  response gives its page buffer back when it starts, instead of when the
+  connection closes. The compression, idempotency, response cache and
+  locale prefix wrappers also drop what they buffered once a response
+  streams.
 
 - **The Acme Tracker example is gone.** `/examples/tracker` and
   its pages no longer exist on the docs site. `examples/meridian` carries
@@ -99,6 +128,15 @@ few lines, and link the PR or the docs page for the rest.
 - **Tabs under `gofastr dev` and Kiln notice a restarted server sooner.**
   They ask again every 150 ms. Before, the browser waited about three
   seconds.
+- **`gofastr verify` reads `CRUD: &noCRUD`.** The spelling the docs teach
+  was read as CRUD on, so an entity with no routes got `GOFASTR1901` and
+  `GOFASTR1703` findings, and `MCP: true` beside it got no `GOFASTR1701`.
+  A variable that only ever holds one literal value now counts. If you
+  waived one of those findings, `GOFASTR0002` asks you to delete the
+  waiver. When the setting cannot be read, `GOFASTR1901` still reports and
+  says so, and `GOFASTR1703` no longer does. See
+  [Contracts](framework/docs/content/contracts.md).
+
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own

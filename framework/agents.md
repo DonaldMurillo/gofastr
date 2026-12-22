@@ -182,8 +182,9 @@ runs the analyzers over the app's own source tree and returns the
 findings as structured diagnostics, and `contracts_fix` applies one
 rule's autofixes and reports which files changed. Both read local
 source, and `contracts_fix` also writes it, so they are registered **only**
-when dev implies the MCP surface. A production `/mcp` does not gate
-them; it does not have them.
+when dev implies the MCP surface and the binary links the analyzers,
+which `gofastr dev` does by building with `-tags gofastr_dev`. A
+production `/mcp` does not gate them; it does not have them.
 
 `framework.WithMCPControl()` is the mutating counterpart: adds
 `app_module_enable` / `app_module_disable` for runtime state control

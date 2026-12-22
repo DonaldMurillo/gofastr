@@ -74,7 +74,7 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 
 ## Daily development
 
-- **`gofastr dev`**: run the dev loop—rebuilds on save, swaps the new build into open tabs, runs contract checks on changed files, and mounts dev MCP tools for Claude Code or Codex ([dev-livereload](dev-livereload.md)).
+- **`gofastr dev`**: run the dev loop—rebuilds on save, swaps the new build into open tabs, runs contract checks on changed files, and mounts dev MCP tools for Claude Code or Codex ([dev-livereload](dev-livereload.md)). It builds the app with the `gofastr_dev` build tag added to any tags in `GOFLAGS`, which links the [contract analyzers](contracts.md) a deployed app leaves out; `gofastr desktop run` does the same.
   - Flags: `--dir <path>`, `--pkg <pkg>`, `--addr <host:port>` / `-p <port>`, `--no-a11y`.
   - Previews: `--share=lan|cloudflare`, `--share-routes` (Cloudflare), `--share-qr`, and `--json`. See [Development previews](local-network.md#development-previews).
   - While building or after a compile error, the server responds `503` with the build error rather than dropping connections.
@@ -89,6 +89,7 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 ## Verification & audits
 
 - **`gofastr verify [capability...]`**: check your app against the contract rules covering routing, permissions, security, data, entities, architecture, rendering, accessibility, performance, testing, and AI ([contracts](contracts.md)).
+  - `--report`: print what the project uses, what it writes by hand that GoFastr already has, and which protections are off, with the reason on record for each ([report](contracts.md#ask-why)).
   - `--list` / `--explain <rule>`: inspect rules, rationale, and worked fixes.
   - `--fix` / `--rule <id> --fix`: apply mechanical fixes and re-verify.
   - `--changed[=<ref>]`: report only findings in touched files (for pre-commit hooks and PR checks).

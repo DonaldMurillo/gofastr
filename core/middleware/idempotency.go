@@ -331,14 +331,19 @@ type idempotencyRecorder struct {
 }
 
 func (r *idempotencyRecorder) FlushError() error {
-	r.streamed = true
+	r.stream()
 	return http.NewResponseController(r.ResponseWriter).Flush()
 }
 
 func (r *idempotencyRecorder) Flush() { _ = r.FlushError() }
 
-func (r *idempotencyRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+func (r *idempotencyRecorder) stream() {
 	r.streamed = true
+	r.body = bytes.Buffer{}
+}
+
+func (r *idempotencyRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	r.stream()
 	return http.NewResponseController(r.ResponseWriter).Hijack()
 }
 
@@ -346,10 +351,10 @@ func (r *idempotencyRecorder) Write(p []byte) (int, error) {
 	if !r.wroteHeader {
 		r.WriteHeader(http.StatusOK)
 	}
-	if !r.bodyOverflow {
+	if !r.bodyOverflow && !r.streamed {
 		if int64(r.body.Len())+int64(len(p)) > r.maxBody {
 			r.bodyOverflow = true
-			r.body.Reset()
+			r.body = bytes.Buffer{}
 		} else {
 			r.body.Write(p)
 		}

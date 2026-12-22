@@ -17,6 +17,11 @@ twins:
       - path: core/middleware/idempotency_sql.go
         note: SQLIdempotencyStore.Begin, its rate-limited reap and Finish.
 invariants:
+  - id: unstored-body-is-not-kept
+    rule: The recorder drops the body it recorded, and records no more, once a flush, a hijack or the response cap means the response will not be stored.
+    enforced_by:
+      - test: core/middleware.TestIdempotencyStreamKeepsNoBody
+      - test: core/middleware.TestIdempotencyOverCapBodyIsFreed
   - id: memory-store-judges-the-deploy-shape
     rule: The in-memory idempotency store refuses more than one replica and warns on a host that scales to zero.
     enforced_by:
