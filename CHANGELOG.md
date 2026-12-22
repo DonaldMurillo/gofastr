@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`CacheMiddleware` does not store a page that was read before a write
+  evicted it.** A slow `GET` that finished after the write put the old page
+  back, and anonymous visitors got it until it expired.
 - **`gofastr migrate generate` counts hand-written files such as `0007.sql`
   and `0007-backfill.sql`.** It gave their number out again, and
   `gofastr migrate up` then refused the directory.

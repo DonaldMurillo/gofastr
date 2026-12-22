@@ -99,3 +99,54 @@ func TestSafeRequestKeepsGET(t *testing.T) {
 		t.Errorf("a DELETE of /items/2 evicted /items/1")
 	}
 }
+
+// slowPages answers GET with body. The first GET closes read once it has
+// read body, and answers only when write is closed.
+func slowPages(body *string, vary string, read, write chan struct{}) http.Handler {
+	first := true
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := *body
+		if first {
+			first = false
+			close(read)
+			<-write
+		}
+		if vary != "" {
+			w.Header().Set("Vary", vary)
+		}
+		io.WriteString(w, page)
+	})
+}
+
+// A GET that read the page before a write and answers after it must not
+// store what it read: the write already evicted the page.
+func TestUnsafeRequestKeepsRunningGETOut(t *testing.T) {
+	for _, vary := range []string{"", "Accept-Language"} {
+		t.Run("Vary "+vary, func(t *testing.T) {
+			c := cache.NewMemoryCache()
+			t.Cleanup(func() { c.Close() })
+			body := "v1"
+			read, write := make(chan struct{}), make(chan struct{})
+			pages := cache.CacheMiddleware(c, time.Minute)(slowPages(&body, vary, read, write))
+			// A route group of its own, over the same cache.
+			writes := cache.CacheMiddleware(c, time.Minute)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { body = "v2" }))
+
+			first := make(chan string)
+			go func() {
+				got, _ := doCache(pages, http.MethodGet, "/items/1")
+				first <- got
+			}()
+			<-read
+			doCache(writes, http.MethodPost, "/items/1")
+			close(write)
+			if got := <-first; got != "v1" {
+				t.Fatalf("the running GET answered %q, want the v1 it read", got)
+			}
+			for _, want := range []string{"MISS", "HIT"} {
+				if got, xc := doCache(pages, http.MethodGet, "/items/1"); got != "v2" || xc != want {
+					t.Errorf("GET after the POST = %q %s, want a v2 %s", got, xc, want)
+				}
+			}
+		})
+	}
+}
