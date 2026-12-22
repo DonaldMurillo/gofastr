@@ -91,7 +91,7 @@ An edit is made for the record the server rendered there. If your script, a serv
 - an `id`, `href`, `src`, `srcset`, `poster`, `data`, `alt`, `title`, `action`, `method`, `data-cui-rpc` or `data-param-*` attribute, or a picture in a `style` attribute
 - a `data-` attribute of your own that ends in `id`, `key` or `slug`, such as `data-user-id`
 
-A part the page removed does not count, nor does a class or any other attribute. Three kinds of element may show something else, as long as your edit is not inside them:
+A part the page removed does not count, unless your edit adds something right beside it. A class or any other attribute does not count either. Three kinds of element may show something else, as long as your edit is not inside them:
 
 - **A region that changes on its own:** `data-cui-poll`, `data-island`, `data-cui-live`, an outlet or area of a layout, a widget, and an element that shows a signal's value.
 - **A readout:** `<output>`, and an element with `aria-live` or `role="status"`, `"alert"`, `"log"` or `"timer"`.
