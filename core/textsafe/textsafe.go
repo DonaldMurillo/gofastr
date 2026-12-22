@@ -11,8 +11,7 @@ func Storable(s string) bool {
 	return utf8.ValidString(s) && strings.IndexByte(s, 0) < 0
 }
 
-// StorableText returns s as text Storable accepts: U+FFFD replaces each NUL and each run of invalid
-// bytes, and ScrubControlBytes encodes what is left of the unsafe set.
+// StorableText returns s as text Storable accepts, through ScrubControlBytes.
 func StorableText(s string) string {
 	return ScrubControlBytes(strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", "\uFFFD"), "\uFFFD"))
 }
