@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **The ACP server's answer to a line it cannot parse has an `id`.** JSON-RPC
+  requires one, `null` when the request's own could not be read, and it was
+  missing.
 - **The webhook management routes answer `400` when a request body breaks
   off.** They answered `413`, as if the body were too large.
 - **A process module that answers and exits right away has its answer
