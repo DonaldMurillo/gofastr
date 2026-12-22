@@ -162,7 +162,7 @@ If your project starts from an optional `gofastr.yml` app spec, `gofastr migrate
 
 Changing an entity's `PrimaryKey` (for example moving a join table from `id` to `(student_id, course_id)`) is flagged as destructive:
 
-- **Postgres:** Drops dependent declared foreign keys, drops the old primary key, clears old implicit `NOT NULL` flags (unless `Required`), adds the new `PRIMARY KEY`, and re-adds declared foreign keys. Hand-added undeclared foreign keys block the change until removed or run with `AllowDestructive`.
+- **Postgres:** Drops dependent declared foreign keys, drops the old primary key, clears old implicit `NOT NULL` flags (unless `Required`), adds the new `PRIMARY KEY`, and re-adds declared foreign keys. A foreign key whose relation you remove in the same migration goes too. Hand-added undeclared foreign keys block the change until removed or run with `AllowDestructive`.
 - **SQLite:** Rebuilds the table (forward-only, no `Down`). Refused by boot and `migrate generate` if other tables reference the old key.
 - **Boot safety:** Auto-migrate only applies a primary-key change to an empty table; a populated table fails boot and directs you to `gofastr migrate generate`.
 
