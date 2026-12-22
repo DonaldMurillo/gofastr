@@ -43,8 +43,14 @@
 
   function flush() {
     for (const el of waiting) if (!el.isConnected) waiting.delete(el); else if (!busyIn(el)) { swap(el, later.get(el)); later.delete(el); waiting.delete(el); }
-      // The region's own words for a reader whose edit holds it back.
-      else for (const h of el.querySelectorAll('[data-cui-live-held]')) h.hidden = false;
+      // The region's own words for a reader whose edit holds it back,
+      // as the content that waits puts them.
+      else {
+        const t = document.createElement('template'), H = '[data-cui-live-held]', html = later.get(el).html;
+        t.innerHTML = NS._html?.(html) ?? html;
+        const now = [...t.content.querySelectorAll(H)];
+        [...el.querySelectorAll(H)].forEach((h, i) => { const s = now[i]?.textContent; if (s && s != h.textContent) h.textContent = s; h.hidden = false; });
+      }
   }
 
   // grp groups the regions a sync wants: one group per descriptor, every

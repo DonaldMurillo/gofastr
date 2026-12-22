@@ -1,9 +1,9 @@
 (function () {
   'use strict';
   const NAME = 'headless-leaveguard';
-  const NS = window.__gofastr = window.__gofastr || {};
-  if (NS.loadedModules && Object.prototype.hasOwnProperty.call(NS.loadedModules, NAME)) return;
-  NS.loadedModules = NS.loadedModules || {};
+  const NS = window.__gofastr ||= {};
+  NS.loadedModules ||= {};
+  if (Object.hasOwn(NS.loadedModules, NAME)) return;
   NS.loadedModules[NAME] = true;
 
   // One shared "changed" state per guarded form. A form marked
@@ -42,23 +42,16 @@
   function guardOf(el) {
     if (!el) return null;
     // A form's own .form is a named control called "form", never an owner.
-    const f = el.tagName !== 'FORM' ? el.form : null;
-    if (f && f.matches && f.matches(GUARD)) return f;
-    return el.closest ? el.closest(GUARD) : null;
+    const f = el.tagName !== 'FORM' && el.form;
+    return f?.matches?.(GUARD) ? f : el.closest?.(GUARD) ?? null;
   }
 
   // dirtyIn walks the scope the move would discard: an element (a
   // layer), several (a stack's closing layers), or the whole document.
   function dirtyIn(scope) {
-    const roots = scope ? (Array.isArray(scope) ? scope : [scope]) : [document];
-    for (const root of roots) {
-      if (!root) continue;
-      if (root.matches && root.matches(GUARD) && dirty.has(root)) return root;
-      if (root.querySelectorAll) {
-        for (const f of root.querySelectorAll(GUARD)) {
-          if (dirty.has(f)) return f;
-        }
-      }
+    for (const root of [scope || document].flat()) {
+      const f = root && [root, ...root.querySelectorAll(GUARD)].find((x) => dirty.has(x) && x.matches(GUARD));
+      if (f) return f;
     }
     return null;
   }
@@ -71,36 +64,23 @@
   // (a closed layer, a replaced pane, a dismissed widget) discards
   // nothing on reload, and no removal path has to remember to disarm.
   function onBeforeUnload(e) {
-    if (!dirtyIn(document)) { syncBeforeUnload(); return; }
+    if (!dirtyIn(document)) return syncBeforeUnload();
     e.preventDefault();
     e.returnValue = '';
   }
 
   function syncBeforeUnload() {
     const any = !!dirtyIn(document);
-    if (any && !armed) {
-      window.addEventListener('beforeunload', onBeforeUnload);
-      armed = true;
-    } else if (!any && armed) {
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      armed = false;
-    }
+    if (any === armed) return;
+    armed = any;
+    window[any ? 'addEventListener' : 'removeEventListener']('beforeunload', onBeforeUnload);
   }
 
   // The state also shows as data-hui-dirty, on the form and on every
   // control that names it by form= from outside (a header Save), so
   // styling can follow it.
-  function setDirty(el, on) {
-    if (on) el.setAttribute('data-hui-dirty', '');
-    else el.removeAttribute('data-hui-dirty');
-  }
-
   function reflect(f, on) {
-    setDirty(f, on);
-    if (!f.id) return;
-    for (const c of document.querySelectorAll('[form="' + CSS.escape(f.id) + '"]')) {
-      setDirty(c, on);
-    }
+    for (const c of [f, ...(f.id ? document.querySelectorAll('[form="' + CSS.escape(f.id) + '"]') : [])]) on ? c.setAttribute('data-hui-dirty', '') : c.removeAttribute('data-hui-dirty');
   }
 
   function mark(f, on) {
@@ -126,20 +106,14 @@
 
   // A control outside its form names it, so every named one is a candidate.
   const controls = () => document.querySelectorAll(GUARD + ' :is(input,select,textarea),[form]');
-  function forget(f) {
-    for (const c of controls()) if (guardOf(c) === f) saved.delete(c);
-  }
-  // keep takes the form as it stands for the saved one.
-  function keep(f) {
-    for (const c of controls()) if (guardOf(c) === f) saved.set(c, stateOf(c));
-  }
+  const within = (f) => [...controls()].filter((c) => guardOf(c) === f);
 
   function edited(e) {
     const c = e.target, f = guardOf(c);
     if (!f) return;
     const edits = dirty.get(f) || new Set(), now = stateOf(c);
     // Picking one radio also unpicks another, so each of the group counts.
-    const all = c.type === 'radio' && c.name ? [...controls(f)].filter((r) => r.type === 'radio' && r.name === c.name && guardOf(r) === f) : [c];
+    const all = c.type === 'radio' && c.name ? within(f).filter((r) => r.type === 'radio' && r.name === c.name) : [c];
     for (const x of all) {
       if (now !== null && stateOf(x) === (saved.get(x) ?? stateOf(x, true))) edits.delete(x);
       else edits.add(now === null ? f : x);
@@ -151,9 +125,9 @@
   // Capture so a component that stops propagation cannot hide an edit.
   document.addEventListener('input', edited, true);
   document.addEventListener('change', edited, true);
-  document.addEventListener('reset', function (e) {
+  document.addEventListener('reset', (e) => {
     const f = guardOf(e.target);
-    if (f) forget(f);
+    if (f) for (const c of within(f)) saved.delete(c);
     mark(f, false);
   }, true);
   // A submit commits the form only when it goes ahead. The router's
@@ -162,28 +136,20 @@
   // native submit still uncancelled when it reaches window (after every
   // document listener) leaves the page, and a carried one reports
   // through gofastr:formresult; until then the edits are unsaved.
-  window.addEventListener('submit', function (e) {
+  window.addEventListener('submit', (e) => {
     if (!e.defaultPrevented) mark(guardOf(e.target), false);
   });
-  document.addEventListener('gofastr:formresult', function (e) {
+  document.addEventListener('gofastr:formresult', (e) => {
     if (!e.detail) return;
     const f = guardOf(e.target), ok = e.detail.ok !== false;
-    if (f && ok) keep(f);
+    // What was saved stands in for what was rendered.
+    if (f && ok) for (const c of within(f)) saved.set(c, stateOf(c));
     mark(f, !ok);
   });
 
   // One dialog at a time: a move made while it is open (Back under a
   // modal dialog) is declined without a second ask.
   let asking = false;
-
-  function themed() {
-    return typeof NS.loadModule === 'function' &&
-      !!document.querySelector('template[data-cui-confirm-dialog]');
-  }
-
-  function discard(scope) {
-    for (let f = dirtyIn(scope); f; f = dirtyIn(scope)) mark(f, false);
-  }
 
   // ask answers whether the move may go ahead now. retry makes the same
   // move again; with it, on a themed page, the answer is no for now and
@@ -192,26 +158,18 @@
     const f = dirtyIn(scope);
     if (!f) return true;
     if (asking) return false;
-    if (typeof retry !== 'function' || !themed()) {
-      return typeof window.confirm !== 'function' || !!window.confirm(messageOf(f));
+    if (!retry || !NS.loadModule || !document.querySelector('template[data-cui-confirm-dialog]')) {
+      return window.confirm?.(messageOf(f)) ?? true;
     }
     asking = true;
     NS.loadModule('confirm')
-      .then(function () {
-        return NS.askWords({
-          message: messageOf(f),
-          title: f.getAttribute('data-hui-leave-guard-title'),
-          accept: f.getAttribute('data-hui-leave-guard-accept'),
-          cancel: f.getAttribute('data-hui-leave-guard-cancel'),
-          danger: true,
-        });
-      })
-      .then(function (yes) {
+      .then(() => NS.askWords({ message: messageOf(f), title: f.getAttribute('data-hui-leave-guard-title'), accept: f.getAttribute('data-hui-leave-guard-accept'), cancel: f.getAttribute('data-hui-leave-guard-cancel'), danger: true }))
+      .then((yes) => {
         asking = false;
         if (!yes) return;
-        discard(scope);
+        for (let d; (d = dirtyIn(scope));) mark(d, false);
         retry();
-      }, function () { asking = false; });
+      }, () => { asking = false; });
     return false;
   }
 
@@ -222,17 +180,16 @@
   // will not claim the click at all.
   // Discard clicks the link again (its forms clean now, so the router
   // takes it), or navigates to its path when it has left the page.
-  document.addEventListener('gofastr:beforenavigate', function (e) {
+  document.addEventListener('gofastr:beforenavigate', (e) => {
     const d = e.detail || {};
     const scope = NS._interceptScope ? NS._interceptScope(d.path || '', d.anchor) : undefined;
     if (scope === null) return;
-    const again = function () {
-      if (d.anchor && d.anchor.isConnected) d.anchor.click();
-      else if (typeof NS.navigate === 'function' && d.path) NS.navigate(d.path);
+    const again = () => {
+      if (d.anchor?.isConnected) d.anchor.click();
+      else if (d.path) NS.navigate?.(d.path);
     };
     if (!ask(scope, again)) {
-      const epoch = NS._navEpoch;
-      ++NS._navEpoch;
+      const epoch = NS._navEpoch++;
       const base = NS._navBase;
       if (base != null) {
         NS._pushURL(base, { replace: true });
@@ -278,8 +235,8 @@
   let pos = 0;
   let repair = null;
   function tagOf() {
-    const t = history.state && history.state.hlg;
-    return t && t.d === numbering ? t : null;
+    const t = history.state?.hlg;
+    return t?.d === numbering ? t : null;
   }
   function tag(i) {
     if (i === null) {
@@ -287,30 +244,25 @@
       i = 0;
     }
     pos = i;
-    try { history.replaceState(Object.assign({}, history.state, { hlg: { d: numbering, i: i } }), '', location.href); } catch (_) {}
+    try { history.replaceState({ ...history.state, hlg: { d: numbering, i } }, '', location.href); } catch {}
   }
   function pushBack() {
     history.pushState(null, '', here);
     tag(null);
   }
-  function replay(delta, dest) {
-    if (delta) history.go(delta);
-    else if (typeof NS.navigate === 'function') NS.navigate(dest);
-  }
   function guardedPopstate() {
     const t = tagOf();
     const to = location.pathname + location.search;
     if (repair !== null) {
-      const want = repair;
+      if (t?.i !== repair || to !== here) pushBack();
       repair = null;
-      if (!t || t.i !== want || to !== here) pushBack();
       return true;
     }
-    if (!(NS._interceptOpen && NS._interceptOpen())) {
+    if (!NS._interceptOpen?.()) {
       if (to !== here) {
         const delta = t && pos !== null && t.i !== pos ? t.i - pos : 0;
         const dest = to + location.hash;
-        if (!ask(document, function () { replay(delta, dest); })) {
+        if (!ask(document, () => { delta ? history.go(delta) : NS.navigate?.(dest); })) {
           if (delta) {
             repair = pos;
             history.go(-delta);
@@ -327,15 +279,15 @@
   }
   Object.defineProperty(NS, '_interceptPopstate', {
     configurable: true,
-    get: function () { return guardedPopstate; },
-    set: function (f) { inner = f; },
+    get: () => guardedPopstate,
+    set: (f) => { inner = f; },
   });
 
   // The kernel-side seam: the intercept module's close paths (Esc, the
   // close control, a popstate that would close layers or refetch a
   // pane) ask through here, scoped to the content the move discards,
   // passing the retry that makes their move again.
-  NS._leaveGuard = { ok: ask, carry: carry };
+  NS._leaveGuard = { ok: ask, carry };
 
   // A save that comes back to its own page redraws the page, and the
   // other forms on it with it. carry puts what they hold aside for the
@@ -347,7 +299,7 @@
   // A hidden input keeps the new page's value unless it is marked
   // data-hui-carry: the version an edit began from belongs to the edit.
   const KEEP = 'gofastr:carry';
-  const named = (f) => [...controls(f)].filter((c) => c.name && guardOf(c) === f && (stateOf(c) !== null || c.hasAttribute('data-hui-carry')));
+  const named = (f) => within(f).filter((c) => c.name && (stateOf(c) !== null || c.hasAttribute('data-hui-carry')));
   const place = (f) => {
     const a = f.getAttribute('action') || '';
     return [a, [...document.querySelectorAll('form' + GUARD)].filter((x) => (x.getAttribute('action') || '') === a).indexOf(f)];
@@ -361,7 +313,7 @@
       said: [...dirty.get(f)].filter((c) => /^(TEXTAREA|INPUT)$/.test(c.tagName) && !/^(checkbox|radio|password)$/.test(c.type) && c.value.trim()).map((c) => c.value).join('\n\n'),
       has: named(f).map((c) => [c.name, c.tagName === 'SELECT' ? [...c.options].filter((o) => o.selected).map((o) => o.value) : /^(checkbox|radio)$/.test(c.type) ? [c.value, c.checked] : c.value]),
     }));
-    try { sessionStorage.setItem(KEEP, JSON.stringify({ path: location.pathname, at: Date.now(), forms: forms })); } catch (_) { return; }
+    try { sessionStorage.setItem(KEEP, JSON.stringify({ path: location.pathname, at: Date.now(), forms })); } catch { return; }
     for (const f of held) mark(f, false);
   }
   function bring() {
@@ -369,7 +321,7 @@
     try {
       k = JSON.parse(sessionStorage.getItem(KEEP));
       sessionStorage.removeItem(KEEP);
-    } catch (_) {}
+    } catch {}
     if (!k || k.path !== location.pathname || Date.now() - k.at > 60000) return;
     const all = [...document.querySelectorAll('form' + GUARD)];
     for (const h of k.forms) {
@@ -414,13 +366,10 @@
     };
   }
   tag(null);
-  window.addEventListener('gofastr:navigate', function () {
+  window.addEventListener('gofastr:navigate', () => {
     here = location.pathname + location.search;
   });
 
-  function scan() { syncBeforeUnload(); }
-  scan();
   bring();
-  NS._moduleScanners = NS._moduleScanners || {};
-  NS._moduleScanners[NAME] = scan;
+  (NS._moduleScanners ||= {})[NAME] = syncBeforeUnload;
 })();
