@@ -2,7 +2,7 @@
 
 GoFastr supports two complementary migration paths that share the same DDL type mapping:
 
-1. **Boot auto-migrate (`framework.AutoMigrate`):** Runs on `App.Start` to create missing tables (with their foreign keys), indexes, and columns (`ALTER TABLE ADD COLUMN`). A relation added to a table that already exists gets no foreign key at boot; `gofastr migrate generate` writes it. Strictly additive—boot never drops, renames, or retypes columns. Best for development and entity-driven apps.
+1. **Boot auto-migrate (`framework.AutoMigrate`):** Runs on `App.Start` to create missing tables (with their foreign keys), indexes, and columns (`ALTER TABLE ADD COLUMN`). A relation added to a table that already exists gets no foreign key at boot; `gofastr migrate generate` writes it. Strictly additive—boot never drops, renames, or retypes columns. It never drops an index either: an index you change under the same name (made unique, or moved to other columns) stays as it was, and boot logs a warning when that leaves a unique index you declared out of force. See [Changed indexes](#changed-indexes). Best for development and entity-driven apps.
 2. **Versioned SQL migrations (`core/migrate`):** Runs numbered `.sql` files with checksums, locks, dirty-state tracking, and `Down` rollbacks. Best for data backfills, renames, destructive changes, and controlled production rollouts.
 
 Neither path migrates rows from another database; see [Data export & import](data-export.md#what-this-does-not-do) for one-off copy jobs.
@@ -157,6 +157,14 @@ If your project starts from an optional `gofastr.yml` app spec, `gofastr migrate
 - **Type changes:** Treated as destructive (refused by `ApplySchemaDiff` unless `AllowDestructive` is set). Type-change detection catches type classes (e.g., `TEXT → INTEGER`) and compares character widths on Postgres (`VARCHAR(50) → VARCHAR(100)` emits `ALTER COLUMN ... TYPE`; SQLite ignores widths). Decimal precision/scale changes (`DECIMAL(10,2) → DECIMAL(19,4)`) are normalized away and should be hand-written; `RawType` columns are skipped.
 - **SQLite table rebuilds:** Because SQLite cannot alter column types, constraints, or drop unique/indexed/FK columns in place, `migrate generate` emits a full table rebuild (`CREATE` + `INSERT ... SELECT` + `DROP` + `RENAME`) with no `Down`. Rebuilds on tables referenced by other foreign keys are refused by `generate` (write a `-- +migrate NoTransaction` migration with `PRAGMA foreign_keys=OFF` / `ON` instead).
 - **Identifiers:** Reserved SQL keywords (`order`, `user`, `group`, etc.) are quoted automatically (`core/query`). Index names past Postgres's 63-byte limit are deterministically truncated with an 8-hex hash (`query.FitIdent`); duplicate index names across tables are rejected.
+
+### Changed indexes
+
+An index is found by its name, and the default name comes from the table and the columns, so adding `Unique: true` to an index keeps its name. Each path treats a changed index its own way:
+
+- **Boot:** Leaves the index in the database as it is and starts. When a declared unique index is not unique in the database, covers other columns, or is missing because another table's index has its name, each boot logs one warning with the table and the index, because rows the index should refuse are accepted. A partial or expression index in the database counts as deliberate and is not reported.
+- **`DiffSchema`:** Returns a change that drops the index and creates the declared one, for `ApplySchemaDiff` to run. If rows repeat a value of the new unique index, the whole change set is rolled back. On Postgres, a foreign key that depends on the index is dropped and put back in the same statement. A partial index in the database stays unless the declared index is unique and it is not. A changed `Expression` under the same name is not detected: give the index a new name.
+- **`migrate generate`:** Compares with the recorded snapshot and writes the drop and the create.
 
 ### Primary-key changes
 

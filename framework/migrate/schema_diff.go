@@ -127,24 +127,25 @@ func readLiveDiffEnv(ctx context.Context, db *sql.DB, ordered []*entity.Entity, 
 	}
 	canonicalRefTables(fks, all, dialect)
 	env := &fkDiffEnv{fks: fks, tables: live, keyChanged: map[string][]string{}, staleUniques: map[string][]string{}}
+	indexes, err := liveIndexes(ctx, db, existing, dialect)
+	if err != nil {
+		return nil, nil, err
+	}
+	for table, held := range indexes {
+		k := keys[table]
+		k.indexes = held
+		keys[table] = k
+	}
 	if dialect == DialectSQLite {
-		if env.indexed, err = readSQLiteIndexedColumnsQ(ctx, db, existing); err != nil {
-			return nil, nil, err
-		}
+		env.indexed = indexedColumns(indexes)
 	}
 	for _, ent := range ordered {
-		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 || len(live[ent.GetTable()]) == 0 {
-			continue
-		}
-		stale, err := readStaleUniques(ctx, db, ent, dialect)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(stale) > 0 {
+		stale := staleUniqueColumns(ent, uniquesAlone(indexes[ent.GetTable()]), dialect)
+		if !ent.Config.Unmanaged && len(stale) > 0 {
 			env.staleUniques[ent.GetTable()] = stale
 		}
 	}
-	return env, keys, readIndexNames(ctx, db, ordered, live, keys, dialect)
+	return env, keys, nil
 }
 
 func checkLivePivots(ctx context.Context, db *sql.DB, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect, env *fkDiffEnv) error {
@@ -331,7 +332,7 @@ func diffEntity(ent *entity.Entity, all map[string]*entity.Entity, dialect Diale
 	}
 	d := newEntityDiff(ent, all, dialect, qtable, live, env)
 	if lk != nil {
-		d.lk = &liveKey{constraint: lk.constraint, cols: uncutKey(ent, lk.cols, dialect), indexNames: lk.indexNames}
+		d.lk = &liveKey{constraint: lk.constraint, cols: uncutKey(ent, lk.cols, dialect), indexes: maps.Clone(lk.indexes)}
 	}
 	for _, step := range []func() error{
 		d.renameColumns,
@@ -344,6 +345,7 @@ func diffEntity(ent *entity.Entity, all map[string]*entity.Entity, dialect Diale
 		d.dropStaleUniques,
 		d.changeConstraints,
 		d.rebuildSQLite,
+		d.replaceIndexes,
 	} {
 		if err := step(); err != nil {
 			return nil, err

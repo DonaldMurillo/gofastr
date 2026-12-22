@@ -1,7 +1,6 @@
 package migrate
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -85,7 +84,11 @@ func (d *entityDiff) moveIndexes() {
 	if d.lk == nil {
 		return
 	}
-	for _, m := range freeNamesFirst(d.indexMoves(d.lk.indexNames)) {
+	for name, x := range d.lk.indexes {
+		x.cols = liveNames(d.dialect, renamedColumns(x.cols, d.renameNewByOld)...)
+		d.lk.indexes[name] = x
+	}
+	for _, m := range freeNamesFirst(d.indexMoves(d.lk.indexes)) {
 		old := m.idx
 		old.Name, old.Unique = m.from, m.wasUnique
 		change := SchemaChange{
@@ -93,12 +96,18 @@ func (d *entityDiff) moveIndexes() {
 			SQL:     dropIndexSQL(d.qtable, m.from) + ";\n" + createNewSQL(indexDDL(d.dialect, d.qtable, m.idx)),
 			Down:    dropIndexSQL(d.qtable, m.to) + ";\n" + createNewSQL(indexDDL(d.dialect, d.qtable, old)),
 		}
+		from, to := liveNames(d.dialect, m.from)[0], liveNames(d.dialect, m.to)[0]
+		x := d.lk.indexes[from]
 		// A foreign key can hang on the index, and then Postgres refuses to
 		// drop it.
-		if d.dialect == DialectPostgres && m.wasUnique == m.idx.Unique {
+		if d.dialect == DialectPostgres {
 			change.SQL, change.Down = renameIndexSQL(d.qtable, m.from, m.to), renameIndexSQL(d.qtable, m.to, m.from)
+		} else {
+			x.unique = m.idx.Unique
 		}
 		d.changes = append(d.changes, change)
+		delete(d.lk.indexes, from)
+		d.lk.indexes[to] = x
 	}
 }
 
@@ -120,7 +129,7 @@ func freeNamesFirst(moves []indexMove) []indexMove {
 // indexMoves lists the declared indexes that live holds under the name their
 // columns gave them before the renames, unless a declared index a rename does
 // not touch has that name.
-func (d *entityDiff) indexMoves(live map[string]bool) []indexMove {
+func (d *entityDiff) indexMoves(live map[string]liveIndex) []indexMove {
 	oldNames := map[string]string{}
 	for oldName, newName := range d.ent.Config.Renames {
 		if _, ok := d.renameNewByOld[asciicase.Lower(oldName)]; ok {
@@ -141,63 +150,9 @@ func (d *entityDiff) indexMoves(live map[string]bool) []indexMove {
 			continue
 		}
 		from := defaultIndexName(d.qtable, cols)
-		if wasUnique, ok := live[asciicase.Lower(from)]; ok {
-			moves = append(moves, indexMove{from: from, to: defaultIndexName(d.qtable, idx.Columns), idx: idx, wasUnique: wasUnique})
+		if x, ok := live[liveNames(d.dialect, from)[0]]; ok {
+			moves = append(moves, indexMove{from: from, to: defaultIndexName(d.qtable, idx.Columns), idx: idx, wasUnique: x.unique})
 		}
 	}
 	return slices.DeleteFunc(moves, func(m indexMove) bool { return kept[asciicase.Lower(m.from)] })
-}
-
-// readIndexNames fills in keys' index names for the live tables whose
-// entities have rename hints.
-func readIndexNames(ctx context.Context, q queryer, ordered []*entity.Entity, live map[string]map[string]string, keys map[string]liveKey, dialect Dialect) error {
-	for _, ent := range ordered {
-		table := ent.GetTable()
-		if ent.Config.Unmanaged || len(ent.Config.Renames) == 0 || len(live[table]) == 0 {
-			continue
-		}
-		names, err := liveIndexNames(ctx, q, table, dialect)
-		if err != nil {
-			return err
-		}
-		k := keys[table]
-		k.indexNames = names
-		keys[table] = k
-	}
-	return nil
-}
-
-// liveIndexNames returns table's indexes by name, in lower case, and whether
-// each is unique.
-func liveIndexNames(ctx context.Context, q queryer, table string, dialect Dialect) (map[string]bool, error) {
-	stmt, args := "", []any(nil)
-	if dialect == DialectPostgres {
-		stmt, args = pgTableRefs([]string{table})
-		stmt = `SELECT ic.relname, i.indisunique FROM ` + stmt + `
-			JOIN pg_namespace n ON n.nspname = coalesce(t.s, current_schema())
-			JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.n
-			JOIN pg_index i ON i.indrelid = c.oid
-			JOIN pg_class ic ON ic.oid = i.indexrelid`
-	} else {
-		schema, base := splitTable(table)
-		if schema == "" {
-			schema = defaultSchema(dialect)
-		}
-		stmt, args = `SELECT name, "unique" FROM pragma_index_list(?, ?)`, []any{base, schema}
-	}
-	rows, err := q.QueryContext(ctx, stmt, args...)
-	if err != nil {
-		return nil, fmt.Errorf("read the index names of %s: %w", table, err)
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var name string
-		var unique bool
-		if err := rows.Scan(&name, &unique); err != nil {
-			return nil, err
-		}
-		out[asciicase.Lower(name)] = unique
-	}
-	return out, rows.Err()
 }

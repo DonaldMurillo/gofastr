@@ -160,6 +160,19 @@ invariants:
       - test: framework/migrate.TestUniqueFieldNameCollisions
       - test: framework/migrate.TestSweepCorePivotIndexNameIsClaimed
       - test: framework/migrate.TestSweepCoreIndexNamesCompareCut
+  - id: changed-index-is-replaced-by-the-diff
+    rule: DiffSchema drops and creates an index the database holds under a declared name with another uniqueness or other columns, putting back the Postgres foreign keys that sit on it, and leaves a partial index alone unless the declared one is unique and it is not.
+    enforced_by:
+      - test: framework/migrate.TestChangedIndexIsReplacedByDiff
+      - test: framework/migrate.TestDiffReplacesOnlyDeclarableIndexes
+      - test: framework/migrate.TestDiffReplacesAnIndexUnderAForeignKey
+      - test: framework/migrate.TestDiffReplacesAConstraintsIndex
+  - id: boot-warns-of-a-unique-index-not-in-force
+    rule: Boot drops no index; it logs one warning per declared unique index that the database lacks, holds without its uniqueness or holds on other columns, naming the table, the index and the way out, and none for an index that is partial, on an expression, or different only in column order, direction or the 63-byte cut of its name.
+    enforced_by:
+      - test: framework/migrate.TestChangedIndexIsReplacedByDiff
+      - test: framework/migrate.TestBootWarnsWhenAnIndexNameIsTaken
+      - test: framework/migrate.TestBootAcceptsHarmlessIndexDifference
   - id: unqualified-table-shares-its-schemas-index-names
     rule: The index-name check puts a table named without a schema in main on SQLite and, on Postgres, in the connection's current schema for boot and DiffSchema and in public for a generated file, so naming the schema on one table hides no clash with a table that leaves it off, and two spellings of one table claim one index.
     enforced_by:

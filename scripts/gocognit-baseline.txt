@@ -2254,7 +2254,6 @@
 33 framework/migrate/snapshot.go sortDroppedTables
 17 framework/migrate/snapshot.go viewChanges
 19 framework/migrate/sqlite_drop_column.go sqliteHeldColumns
-24 framework/migrate/sqlite_drop_column.go sqliteIndexColumns
 21 framework/migrate/sqlite_drop_column_test.go TestGeneratedSQLiteColumnDropApplies
 26 framework/migrate/sqlite_drop_column_test.go TestLiveSQLiteColumnDropApplies
 24 framework/migrate/sqlite_live_rebuild_trigger_test.go TestLiveSQLiteRebuildKeepsTriggers

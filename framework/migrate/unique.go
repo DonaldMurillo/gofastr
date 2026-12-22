@@ -213,46 +213,9 @@ func ensureUniqueIndexes(ctx context.Context, q execQueryer, ent *entity.Entity,
 	return nil
 }
 
-// liveUniqueColumns returns the lower-cased columns of table that a valid,
-// non-partial unique index on that column alone covers.
 func liveUniqueColumns(ctx context.Context, q queryer, table string, dialect Dialect) (map[string]bool, error) {
-	out := map[string]bool{}
-	if dialect == DialectPostgres {
-		refs, args := pgTableRefs([]string{table})
-		rows, err := q.QueryContext(ctx, fmt.Sprintf(`
-			SELECT a.attname
-			FROM %s
-			JOIN pg_namespace n ON n.nspname = coalesce(t.s, current_schema())
-			JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.n
-			JOIN pg_index i ON i.indrelid = c.oid AND i.indisunique AND i.indisvalid
-				AND i.indnkeyatts = 1 AND i.indpred IS NULL AND i.indexprs IS NULL
-			JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[0]
-		`, refs), args...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var col string
-			if err := rows.Scan(&col); err != nil {
-				return nil, err
-			}
-			out[strings.ToLower(col)] = true
-		}
-		return out, rows.Err()
-	}
-	indexes, err := sqliteIndexColumns(ctx, q, table, func(unique, partial int) bool {
-		return unique == 1 && partial == 0
-	}, false)
-	if err != nil {
-		return nil, err
-	}
-	for _, cols := range indexes {
-		if len(cols) == 1 && cols[0] != nil && *cols[0] != "" {
-			out[strings.ToLower(*cols[0])] = true
-		}
-	}
-	return out, nil
+	indexes, err := liveIndexes(ctx, q, []string{table}, dialect)
+	return uniquesAlone(indexes[table]), err
 }
 
 // holdsColumn reports whether cols, read from the database in lower case and
@@ -308,25 +271,17 @@ func staleUniqueColumns(ent *entity.Entity, liveUnique map[string]bool, dialect 
 	return out
 }
 
-func readStaleUniques(ctx context.Context, q queryer, ent *entity.Entity, dialect Dialect) ([]string, error) {
-	if !hasCompositeUnique(ent) {
-		return nil, nil
-	}
-	qtable, err := query.SafeIdent(ent.GetTable())
-	if err != nil {
-		return nil, fmt.Errorf("invalid table name %q: %w", ent.GetTable(), err)
-	}
-	covered, err := liveUniqueColumns(ctx, q, qtable, dialect)
-	if err != nil {
-		return nil, fmt.Errorf("read unique indexes of %s: %w", ent.GetTable(), err)
-	}
-	return staleUniqueColumns(ent, covered, dialect), nil
-}
-
 func refuseStaleUniques(ctx context.Context, q queryer, ent *entity.Entity, dialect Dialect) error {
-	stale, err := readStaleUniques(ctx, q, ent, dialect)
-	if err != nil || len(stale) == 0 {
-		return err
+	if !hasCompositeUnique(ent) {
+		return nil
+	}
+	covered, err := liveUniqueColumns(ctx, q, ent.GetTable(), dialect)
+	if err != nil {
+		return fmt.Errorf("read unique indexes of %s: %w", ent.GetTable(), err)
+	}
+	stale := staleUniqueColumns(ent, covered, dialect)
+	if len(stale) == 0 {
+		return nil
 	}
 	cols := make([]string, len(stale))
 	for i, c := range stale {

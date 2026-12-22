@@ -184,6 +184,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- An index you change under the same name, by making it unique or moving it to
+  other columns, is now replaced by `DiffSchema`. Before, boot and
+  `DiffSchema` both left the old index in place without a message, so the
+  table went on taking rows the new index should refuse. Boot still drops
+  nothing, and now logs a warning for each unique index you declared that the
+  database does not enforce.
 - The OpenAPI document now lists the `multipart/form-data` body that creating
   and updating an entity with `File` or `Image` fields accepts, the relations a
   list can filter through (`?author.name=`), and the query keys an app allows

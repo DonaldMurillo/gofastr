@@ -197,6 +197,7 @@ func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan Plan) error {
 	if dialect == DialectSQLite {
 		warnStaleOwnerKeys(ctx, db, plan.Registry)
 	}
+	warnUniquesNotInForce(ctx, db, ordered, dialect)
 	return nil
 }
 
