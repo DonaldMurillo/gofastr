@@ -18,6 +18,7 @@ func RegisterAll(app *framework.App) {
 	app.Entity("sites", sites())
 	app.Entity("technicians", technicians())
 	app.Entity("jobs", jobs())
+	app.Entity("job_files", jobFiles())
 	app.Entity("emails", emails())
 }
 
@@ -189,6 +190,33 @@ func jobs() framework.EntityConfig {
 			TitleFields: []string{"title"},
 			Columns:     []string{"title", "status", "customer_id", "technician_id", "scheduled_for"},
 			Facets:      []string{"status"},
+		},
+	}
+}
+
+// jobFiles are photos and signed forms attached to a job. The file bytes live in file storage.
+func jobFiles() framework.EntityConfig {
+	noEdits := access("job_files")
+	noEdits.Create, noEdits.Update, noEdits.Delete = "job_files:create", "", "job_files:delete"
+	return framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "name", Type: schema.String, Required: true, Max: ptr(200.0)},
+			{Name: "kind", Type: schema.Enum, Values: []string{"photo", "signed_form"}, Default: "photo"},
+			{Name: "job_id", Type: schema.Relation, To: "jobs", Required: true},
+			{Name: "file", Type: schema.File, Required: true},
+		},
+		Relations: []framework.Relation{
+			{Type: framework.RelManyToOne, Name: "job", Entity: "jobs", ForeignKey: []string{"job_id"}},
+		},
+		Indices:  []framework.Index{{Name: "job_files_file", Columns: []string{"file"}, Unique: true}},
+		Exposure: &framework.ExposureConfig{CRUD: ptr(true), MCP: true, Access: noEdits},
+		Scope:    &framework.ScopeConfig{MultiTenant: true},
+		Display: &framework.DisplayConfig{
+			Singular: "File", Plural: "Files",
+			TitleFields: []string{"name"},
+			Columns:     []string{"name", "kind", "job_id", "file"},
+			Facets:      []string{"kind"},
+			NoBulk:      true,
 		},
 	}
 }

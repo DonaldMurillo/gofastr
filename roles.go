@@ -23,12 +23,13 @@ func newRolePolicy() (*access.RolePolicy, error) {
 		"technicians:read", "technicians:write",
 		"jobs:read", "jobs:update", "jobs:write",
 		"team:manage", "emails:read",
+		"job_files:read", "job_files:create", "job_files:delete",
 	)
-	office := []access.Permission{"customers:*", "sites:*", "technicians:*", "jobs:*", "emails:read"}
+	office := []access.Permission{"customers:*", "sites:*", "technicians:*", "jobs:*", "emails:read", "job_files:*"}
 	for role, grants := range map[string][]access.Permission{
 		"admin":      append([]access.Permission{"team:manage"}, office...),
 		"dispatcher": office,
-		"technician": {"customers:read", "sites:read", "technicians:read", "jobs:read", "jobs:update"},
+		"technician": {"customers:read", "sites:read", "technicians:read", "jobs:read", "jobs:update", "job_files:read", "job_files:create"},
 	} {
 		if err := p.Grant(role, grants...); err != nil {
 			return nil, err
@@ -43,11 +44,14 @@ func officeStaff(ctx context.Context) bool {
 	return slices.Contains(roles, "admin") || slices.Contains(roles, "dispatcher")
 }
 
+const ownJobs = `(SELECT id FROM jobs WHERE technician_id = ` + ownTechnician + `)`
+
 const ownTechnician = `(SELECT technician_id FROM memberships WHERE user_id = $1)`
 
 // technicianRows is the extra row filter per entity for callers who are not office staff.
 var technicianRows = map[string]string{
 	"jobs":        `technician_id = ` + ownTechnician,
+	"job_files":   `job_id IN ` + ownJobs,
 	"technicians": `id = ` + ownTechnician,
 	"customers":   `id IN (SELECT customer_id FROM jobs WHERE technician_id = ` + ownTechnician + `)`,
 	"sites":       `id IN (SELECT site_id FROM jobs WHERE technician_id = ` + ownTechnician + `)`,

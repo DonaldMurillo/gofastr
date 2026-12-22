@@ -21,10 +21,11 @@ type crudSection struct {
 }
 
 var crudSections = []crudSection{
-	{"jobs", "Jobs", "Job", nil},
+	{"jobs", "Jobs", "Job", []string{"job_files"}},
 	{"customers", "Customers", "Customer", []string{"sites", "jobs"}},
 	{"sites", "Sites", "Site", []string{"jobs"}},
 	{"technicians", "Technicians", "Technician", []string{"jobs"}},
+	{"job_files", "Files", "File", nil},
 	{"emails", "Emails", "Email", nil},
 }
 
@@ -87,10 +88,17 @@ func registerCRUDScreens(fwApp *framework.App, site *app.App, eui *entityui.UI) 
 		if sec.entity == "emails" {
 			continue
 		}
-		add(base+"/create", "create", access.Permission(sec.entity+":write"))
+		add(base+"/create", "create", createPermission(sec.entity))
 		add(base+"/{id}", "record", access.Permission(sec.entity+":read"))
 	}
 	fwApp.Use(invalidateOnWrite)
+}
+
+func createPermission(entity string) access.Permission {
+	if entity == "job_files" {
+		return "job_files:create"
+	}
+	return access.Permission(entity + ":write")
 }
 
 // invalidateOnWrite evicts cached screens after any API write.
