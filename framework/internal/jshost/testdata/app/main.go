@@ -130,7 +130,9 @@ func main() {
 				logger.Log(context.Background(), level, "said by "+name, "about", "level=ERROR")
 			}
 		}
-		fmt.Fprintln(os.Stderr, "no level=INFO at the start")
+		for _, line := range []string{"no level=INFO at the start", "level=WARN: no record", "2026/12/22 18:53:35 INFO: no record", `{"level":"INFO"`} {
+			fmt.Fprintln(os.Stderr, line)
+		}
 		fmt.Println("level=ERROR on stdout")
 	})
 	mux.HandleFunc("/exit", func(http.ResponseWriter, *http.Request) {
