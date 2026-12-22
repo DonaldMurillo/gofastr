@@ -66,6 +66,13 @@ invariants:
       - test: core-ui/live.TestLiveReconnectSyncsWithoutTheOldBackoff
       - test: core-ui/live.TestLiveWritesAroundAdmissionAndTheFirstRead
       - test: core-ui/live.TestLiveModuleLoadedAfterReadyReconciles
+  - id: swapped-content-is-as-old-as-its-sync
+    rule: What a region swap brings, nested regions, record fields and feeds, counts as read when the sync that brought it went out, not when it lands. If a bump or a clear that would reach it was heard since, while the answer was on its way or an edit held the swap, the page reads it again after the swap; otherwise it does not. The page remembers the last bump of 4096 address and tag pairs and reads again any content older than the oldest one it dropped. The benchmark's headless client applies the same rule to the rows a sync brings.
+    enforced_by:
+      - test: core-ui/live.TestLiveSwapReadsAgainWhatABumpPassed
+      - test: core-ui/live.TestLiveSwapHeldByAnEditReadsAgainWhatABumpPassed
+      - test: core-ui/live.TestLiveSwapDoesNotBringBackWhatAClearEmptied
+      - test: benchmarks/reactive/internal/load.TestLiveClientReadsAgainTheRowsABumpPassed
   - id: tags-pick-the-rows
     rule: A bump re-reads every region that follows its address unless the region shows one record (data-cui-live-rt) the bump's tags leave out, and the held records whose tag it names, every one when it names none.
     enforced_by:
