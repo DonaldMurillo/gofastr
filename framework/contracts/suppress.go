@@ -230,14 +230,21 @@ func (s *suppressionSet) addRules(p *Pass, sup *suppression, directive string, r
 }
 
 func (s *suppressionSet) suppressed(d Diagnostic, rule Rule) bool {
-	hit := false
+	_, hit := s.waive(d, rule)
+	return hit
+}
+
+func (s *suppressionSet) waive(d Diagnostic, rule Rule) (reason string, hit bool) {
 	for _, sup := range s.byFile[d.File] {
 		if sup.covers(rule, d.Line) {
 			sup.used = true
+			if !hit {
+				reason = sup.Reason
+			}
 			hit = true
 		}
 	}
-	return hit
+	return reason, hit
 }
 
 func (s *suppressionSet) stale(active func(Rule) bool) []*suppression {
