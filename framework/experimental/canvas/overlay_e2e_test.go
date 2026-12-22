@@ -231,10 +231,17 @@ func TestColumnsReplay(t *testing.T) {
 			c.FillCircles(nil, nil, 8)
 			c.Fill()
 			c.FillRect(0, 0, 10, 10)
+			// The last point is left out, so the path is the circle before it.
+			c.SetFillStyle(canvas.RGB(0, 0, 255).Alpha(0.5))
+			c.FillCircles([]float64{100, math.NaN()}, []float64{80, 80}, 8)
+			c.Fill()
 		},
 	})), poll(`pixel(5, 5).split(',')[3] === '255'`))
 	if got := ask(t, tab, `pixel(100, 50).split(',')[3]`); got != "0" {
 		t.Error("FillCircles with no points left the path before it, which Fill painted")
+	}
+	if got := ask(t, tab, `pixel(100, 80).split(',')[3]`); got != "191" && got != "192" {
+		t.Errorf("the circle before a gap was filled to %s, want it filled twice", got)
 	}
 }
 

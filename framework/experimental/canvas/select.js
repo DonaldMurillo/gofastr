@@ -8,6 +8,8 @@
   if (NS.loadedModules && Object.prototype.hasOwnProperty.call(NS.loadedModules, NAME)) return;
   NS.loadedModules = NS.loadedModules || {};
   NS.loadedModules[NAME] = true;
+  // The kernel does not see the form of a drawing, which is in a template.
+  if (!document.__fuiStaticDispatch) NS.loadModule('rpc').catch(() => {});
 
   const SEL = '[data-fui-canvas-select]';
   const hold = (v) => Math.min(1, Math.max(0, v));
@@ -17,8 +19,7 @@
   // with the page it is on (shown). focused is the id of the drawing that has
   // the keyboard focus.
   let id = '', box = null, unsent = false, drag = null, focused, shown = NS._navShown;
-  // The form that waits for the answer, by its drawing's id, while the drawing
-  // is in the page.
+  // The form that waits for the answer, by its drawing's id.
   const asking = new Map();
   const seen = new WeakSet();
 
@@ -90,7 +91,9 @@
   // submit sends the box, or four empty fields for none. A side is at least a
   // pixel: a drag straight across marks a thin area. The runtime drops an
   // answer to a form that has left the page, so a copy that no update of the
-  // drawing replaces does the asking.
+  // drawing replaces does the asking. It leaves when the answer finds no
+  // drawing. The answer can also take the drawing's place, and the rest of its
+  // action needs the form, so that one stays until the next box.
   function submit() {
     const f = area();
     if (!f) return;
@@ -101,9 +104,15 @@
       input.value = b ? +((i < 2 ? low : Math.max(b[i], low + least)) * unit[side]).toFixed(2) : '';
     });
     unsent = false;
-    asking.get(id)?.remove();
+    const of = id, inPage = (drawing) => !!document.getElementById(drawing);
+    asking.forEach((old, drawing) => {
+      if (drawing !== of && (inPage(drawing) || old.hasAttribute('aria-busy'))) return;
+      old.remove();
+      asking.delete(drawing);
+    });
     const copy = document.importNode(form(f), true);
-    asking.set(id, copy);
+    asking.set(of, copy);
+    copy.addEventListener('gofastr:formresult', () => inPage(of) || copy.remove());
     (f.closest('[data-cui-widget]') || document.body).append(copy);
     HTMLFormElement.prototype.requestSubmit.call(copy);
   }
@@ -191,11 +200,6 @@
 
   function scan(root) {
     turnPage();
-    asking.forEach((f, of) => {
-      if (document.getElementById(of)) return;
-      f.remove();
-      asking.delete(of);
-    });
     const scope = root && root.querySelectorAll ? root : document;
     for (const f of [scope, ...scope.querySelectorAll(SEL)]) {
       if (!f.matches?.(SEL) || seen.has(f)) continue;

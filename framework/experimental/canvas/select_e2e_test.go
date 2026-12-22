@@ -78,6 +78,9 @@ func TestAnAnswerSurvivesAnUpdate(t *testing.T) {
 	if got := ask(t, tab, `document.querySelectorAll('form').length`); got != "1" {
 		t.Errorf("the page has %s forms after one area was sent, want one", got)
 	}
+	// Its place says "Loading" while the answer is on its way.
+	chromedptest.MustDo(t, tab, run(`document.querySelector('#rows').textContent = ''`), chromedp.Evaluate[chromedp.Void](`(async () => {`+
+		focusArea+`;`+press("ArrowRight")+press("Enter")+swapJS("<p>Loading</p>")+`;await 0;await 0;`+swapJS(slide(0, "", canvas.Rect{}))+`})()`), poll(rowsJS+` === '80 40 40 20'`))
 }
 
 func TestAnUnsentBoxSurvivesAnUpdate(t *testing.T) {
@@ -184,12 +187,36 @@ func TestOneFormWaits(t *testing.T) {
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`),
 		chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '84 40 40 20'`))
-	if got := ask(t, tab, `document.querySelectorAll('form').length`); got != "1" {
-		t.Errorf("the page has %s forms after two boxes, want one", got)
+	forms := func(after string) {
+		t.Helper()
+		if got := ask(t, tab, `document.querySelectorAll('form').length`); got != "1" {
+			t.Errorf("the page has %s forms after %s, want one", got, after)
+		}
 	}
+	forms("two boxes")
+	other := canvas.Render(canvas.Config{Width: 200, Height: 100, Label: "Other", ID: "other", Draw: func(*canvas.Context) {},
+		Select: &canvas.Select{Label: "Choose", Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal("rows"))}})
+	chromedptest.MustDo(t, tab, swapSlide(other), run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`))
+	forms("a box on the next drawing")
 }
 
-// The answer to a box is dropped when an update takes its drawing away.
+// The rest of the action runs when the answer takes the place of the drawing.
+func TestAnAnswerCanReplaceItsDrawing(t *testing.T) {
+	base := startHost(t)
+	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	chart := canvas.Render(canvas.Config{Width: 200, Height: 100, Label: "Chart", ID: "chart", Draw: func(*canvas.Context) {},
+		Select: &canvas.Select{Label: "Choose", Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal("rows"), interactive.OpenWidget("dialog"))}})
+	chromedptest.MustDo(t, tab, focusOn, chromedp.Navigate(base+"/modal"), poll(`!!window.__gofastr?._html`),
+		run(fmt.Sprintf(`document.querySelector('#rows').innerHTML = window.__gofastr._html(%q)`, chart)), poll(`!!window.__gofastr._moduleScanners?.['canvas-select']`),
+		run(`document.querySelector('#chart-select').focus()`), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`), poll(openJS))
+}
+
+// The page has the module that sends a box before the first one.
+func TestTheRequestModuleComesWithTheDrawing(t *testing.T) {
+	chromedptest.MustDo(t, slideTab(t), poll(`!!window.__gofastr.loadedModules.rpc`))
+}
+
+// The answer to a box is dropped when it finds no drawing.
 func TestAFormGoesWithItsDrawing(t *testing.T) {
 	tab := slideTab(t)
 	const mark = `;for (const key of ['ArrowRight', 'Enter']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
