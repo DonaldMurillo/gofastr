@@ -176,6 +176,57 @@ func TestFirstPaintSharedByteBudget(t *testing.T) {
 	}
 }
 
+// recurringPaints asks for n bundles and n subsets twice each, every one
+// carrying body, and returns the bytes and entries the store then holds.
+func recurringPaints(c *paintStore, n int, body string) (held int64, entries int) {
+	for i := range 2 * n {
+		full := paintTestKey(i / 2)
+		sub := full
+		sub.present = "01"
+		block := bundleBlock{key: full.bundleKey, inlineBlock: inlineBlock{body: body}}
+		c.get(full, func() bundleBlock { return block })
+		c.get(sub, func() bundleBlock { return block })
+	}
+	for _, idx := range []*paintIndex{&c.full, &c.subsets} {
+		entries += len(idx.entries)
+		for key, e := range idx.entries {
+			held += paintBytes(key, e.block)
+		}
+	}
+	return held, entries
+}
+
+func TestFirstPaintDefaultByteBudget(t *testing.T) {
+	const pages, limit = 64, int64(16 << 20)
+	body := strings.Repeat("x", 512<<10)
+	for name, opt := range map[string]Option{
+		"unset":    func(*UIHost) {},
+		"adaptive": WithFirstPaintCache(FirstPaintCacheConfig{}),
+		"fixed":    WithFirstPaintCache(FirstPaintCacheConfig{Mode: FirstPaintCacheFixed}),
+		"compact":  WithFirstPaintCache(FirstPaintCacheConfig{Mode: FirstPaintCacheCompact}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ds := &UIHost{}
+			opt(ds)
+			c := ds.firstPaint.blocks()
+			held, _ := recurringPaints(c, pages, body)
+			if held > limit || held < limit-int64(2*len(body)) {
+				t.Fatalf("held %d bytes, want just under %d", held, limit)
+			}
+			if held != c.bytes {
+				t.Fatalf("counted %d bytes, hold %d", c.bytes, held)
+			}
+		})
+	}
+	t.Run("raised", func(t *testing.T) {
+		ds := &UIHost{}
+		WithFirstPaintCache(FirstPaintCacheConfig{MaxBytes: 8 * limit})(ds)
+		if _, entries := recurringPaints(ds.firstPaint.blocks(), pages, body); entries != 2*pages {
+			t.Fatalf("a larger budget kept %d of %d entries", entries, 2*pages)
+		}
+	})
+}
+
 func TestFirstPaintFixedByteBudget(t *testing.T) {
 	key := paintTestKey(1)
 	first := bundleBlock{key: key.bundleKey, inlineBlock: inlineBlock{body: "first"}}

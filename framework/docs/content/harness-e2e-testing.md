@@ -105,11 +105,13 @@ In a Claude Code conversation:
 
 1. **`tools/list` shape**: ask Claude Code to list MCP tools. You should
    see `gofastr-harness` exposing:
-   - `harness.create_session`
-   - `harness.list_sessions`
+   - `harness.list_sessions` (the process starts with one session; its ID
+     is here)
    - `harness.run_agent_with_shell_access`, the honestly-named tool
    - `harness.cancel_turn`, `harness.answer_permission`, `harness.set_model`
    - `harness.enter_plan_mode`, `harness.exit_plan_mode`
+
+   The engine does not act on `set_model` or the plan-mode tools yet.
 
 2. **Resource listing**: ask for `resources/list`. URIs should appear
    under the `harness/v1://` scheme.
@@ -117,7 +119,8 @@ In a Claude Code conversation:
 3. **Run-agent smoke test**: in Claude Code, ask:
 
    > "Use the `gofastr-harness` MCP server to call `run_agent_with_shell_access`
-   > with prompt 'Reply PONG' on the default session. Wait for the turn."
+   > with prompt 'Reply PONG' on the session `list_sessions` returns. Wait
+   > for the turn."
 
    Expected: Claude Code invokes the tool, the inner harness completes
    one turn, and the result block contains "PONG" plus a `_meta` object
@@ -131,25 +134,26 @@ In a Claude Code conversation:
 
 ## 4. WebSocket transport
 
-```bash
-# Start the harness with the WS listener.
-gofastr harness --listen 127.0.0.1:8421 &
+Start the harness in a terminal of its own. It exits when its input
+closes, so it does not stay up with `&`:
 
-# Token issuance requires the interactive confirmation channel (a code
-# printed to the harness TTY, see control/auth/issuance.go), so mint
-# the token from that interactive session, then connect with `websocat`
-# or a small WebSocket client:
-websocat -H 'X-Harness-Token: <token>' ws://127.0.0.1:8421/v1/ws?session=sess_...
+```bash
+gofastr harness --listen 127.0.0.1:8421
 ```
 
-There is no headless token-file flag yet, so fully non-interactive CI
-setups must mint interactively once and reuse the token.
+Type `/web` there to see the session's URL and token. Then connect from a
+second terminal with `websocat` or a small WebSocket client:
+
+```bash
+websocat -H 'X-Harness-Token: <token>' 'ws://127.0.0.1:8421/v1/ws?session=sess_...'
+```
+
+The token belongs to that run. There is no flag that sets one for an
+unattended setup yet.
 
 ## 5. What this guide does NOT cover
 
-- **Copilot OAuth device flow**: requires interactive GitHub auth in a
-  browser. The adapter is built and unit-tested against stubs; real
-  validation needs a separate session.
+- **Copilot**: there is no Copilot provider. OpenRouter and ZAI ship.
 - **Multi-week chaos testing**: concurrency-heavy scenarios that
   unit tests can't stress.
 - **Large-scale cost reconciliation**: the local ledger is in place;
@@ -169,7 +173,4 @@ setups must mint interactively once and reuse the token.
 - **Omitting `-count=1`.** A cached pass from a previous run can mask
   a provider-side regression. The whole point of this suite is to hit
   the real endpoint now.
-- **Assuming Copilot is covered.** The OAuth device flow needs
-  interactive browser auth; the adapter is unit-tested against stubs
-  only. Real Copilot validation is explicitly out of this guide's
-  scope.
+

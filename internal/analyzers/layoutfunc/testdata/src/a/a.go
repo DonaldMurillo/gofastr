@@ -7,8 +7,8 @@ import (
 	"context"
 	"net/http"
 
-	app "example.app/core-ui/app"
-	route "example.app/core-ui/route"
+	app "github.com/DonaldMurillo/gofastr/core-ui/app"
+	route "github.com/DonaldMurillo/gofastr/core-ui/route"
 )
 
 // flaggedLiteral covers every read arm in a build literal passed

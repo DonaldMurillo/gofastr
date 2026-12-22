@@ -323,6 +323,9 @@ func printBanner(logger *log.Logger, addr string, stdioMode bool) {
 	logger.Printf("  events:   http://%s/.kiln/events", host)
 	logger.Printf("  tool API: POST http://%s/kiln/tool/{name}", host)
 	logger.Printf("  MCP HTTP: http://%s/mcp", host)
+	if !isLoopbackBindAddr(addr) {
+		logger.Printf("WARNING: listening beyond this machine's loopback; the tool API is unauthenticated, so anyone who can reach %s can rewrite the app", addr)
+	}
 	if stdioMode {
 		logger.Printf("  stdio transport active: JSON-RPC frames on stdin/stdout")
 	}

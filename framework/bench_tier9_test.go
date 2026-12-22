@@ -37,8 +37,7 @@ import (
 // ----------------------------------------------------------------------------
 
 // BenchmarkT9_StreamingListRealVolume calls ServeStreamingList directly so
-// it can exercise the streaming surface at limits parsePagination would
-// otherwise clamp to ≤100. Measures per-row encode/write cost and
+// it can stream past the default ?limit= cap of 100. Measures per-row encode/write cost and
 // throughput for the 1k / 5k / 10k row case.
 func BenchmarkT9_StreamingListRealVolume(b *testing.B) {
 	forEachBenchDialect(b, func(b *testing.B, db *sql.DB, _ Dialect) {

@@ -44,9 +44,10 @@ few lines, and link the PR or the docs page for the rest.
   lists what it stores on a new `/cookies` page. See
   [Cookie consent](framework/docs/content/consent.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
-  compact or uncached component CSS builds, with optional byte and idle
-  limits. The new adaptive default caches recurring styles. Select
-  `uihost.FirstPaintCacheFixed` for the previous first-use policy. Cached
+  compact or uncached component CSS builds, with byte and idle limits.
+  The new adaptive default caches recurring styles. Every mode now keeps
+  at most about 16 MiB of prepared CSS per host; set `MaxBytes` to change
+  it. Select `uihost.FirstPaintCacheFixed` for first-use admission. Cached
   styles no longer retain pages through component names. See [first-paint CSS caching](framework/docs/content/runtime-contract.md#first-paint-css-caching).
 - `ui.StatusPillConfig.Slice` binds a status pill's label to a client
   signal or a `store.Computed` slice. The server paints the slice's value
@@ -76,6 +77,14 @@ few lines, and link the PR or the docs page for the rest.
   [Contracts](framework/docs/content/contracts.md#ask-why).
 
 ### Changed
+
+- **`battery/rtc` is listed as Experimental.** `stability.md` and the
+  stability manifest left it out, though its guide already said so. The
+  package is unchanged.
+- **`make bench-pg` needs `TEST_POSTGRES_DSN`** and runs only the Postgres
+  half of the benchmarks.
+- **`kiln serve` warns on a public bind.** Its tool API has no sign-in, and
+  `--addr 0.0.0.0:...` used to say nothing about it.
 
 - **Deployed apps no longer carry the contract analyzers.** Only the dev
   loop runs them, so `framework` links them behind the `gofastr_dev` build
@@ -125,9 +134,33 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
-- **Tabs under `gofastr dev` and Kiln notice a restarted server sooner.**
-  They ask again every 150 ms. Before, the browser waited about three
-  seconds.
+- **The docs match the code.** The guides, the README and the site were
+  checked claim by claim, and 66 guides changed. Quickstarts that did
+  not run now do (the AppSpec tutorial's owned files, `battery/service`,
+  `battery/telemetry`), and
+  [the harness design](framework/docs/content/harness-architecture.md#maturity-what-is-and-isnt-built)
+  lists everything it describes that is not built. Tests now fail when a
+  quoted default, the core runtime's size, the experimental battery list or
+  the auth event list stops matching the code.
+- **`app.AddQueue` accepts a `queue.Scheduler`.** `Scheduler.Start` blocks,
+  so the app hung in boot and never answered. A queue whose `StartBlocks()`
+  returns true now starts on its own goroutine, and shutdown waits for it.
+  See [Queues](framework/docs/content/queue.md).
+- **`gofastr verify` reports route reads in a layout's static chrome.** The
+  `layoutfunc` analyzer only ever fired in this repository, not in apps.
+  An app with such a read now fails verify: read the state inside
+  `l.RouteArea`, or bind a `route.*` signal. For a read that never reaches
+  the markup, add `//gofastr:allow(layoutfunc) <reason>` to its line. See
+  [Layouts](framework/docs/content/layouts.md).
+- **A page left for another keeps its event stream closed.** A DOM change
+  still being scanned when the page was hidden could reopen the stream, so
+  a page in the back/forward cache held one of the browser's connections.
+- **An idle `/{table}/_events` stream sends a heartbeat comment** each time
+  the caller's access is checked again, so proxies no longer drop a quiet
+  connection.
+- **Three discovery endpoints send `X-Content-Type-Options: nosniff`** as
+  documented: `/auth.md`, `/.well-known/agent-card.json` and
+  `/.well-known/jwks.json`.
 - **`gofastr verify` reads `CRUD: &noCRUD`.** The spelling the docs teach
   was read as CRUD on, so an entity with no routes got `GOFASTR1901` and
   `GOFASTR1703` findings, and `MCP: true` beside it got no `GOFASTR1701`.
@@ -139,6 +172,9 @@ few lines, and link the PR or the docs page for the rest.
 
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
+- **Tabs under `gofastr dev` and Kiln notice a restarted server sooner.**
+  They ask again every 150 ms. Before, the browser waited about three
+  seconds.
 - **iMessage shows link cards.** Apple's preview creates its own
   Trusted Types policy, which the default CSP's named list refused, so
   it showed no card. A request whose User-Agent names
