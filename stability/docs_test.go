@@ -8,7 +8,10 @@ import (
 	"testing"
 )
 
-var experimentalNotice = regexp.MustCompile("(?m)^# .*\\(`(battery/[a-z]+)`, experimental\\)$")
+var (
+	batteryName        = regexp.MustCompile("`(battery/[a-z]+)`")
+	experimentalNotice = regexp.MustCompile("(?m)^# .*\\(`(battery/[a-z]+)`, experimental\\)$")
+)
 
 // The tier a reader is told and the tier the manifest assigns are the same:
 // stability.md and public-api.md list exactly the manifest's experimental
@@ -17,37 +20,50 @@ var experimentalNotice = regexp.MustCompile("(?m)^# .*\\(`(battery/[a-z]+)`, exp
 //gofastr:test-reads /docs/public-api.md
 //gofastr:test-reads framework/docs/content/
 func TestExperimentalBatteriesMatchTheDocs(t *testing.T) {
-	want := map[string]bool{}
+	want := experimentalBatteries()
+	content := filepath.Join("..", "framework", "docs", "content")
+	checkExperimentalList(t, want, filepath.Join(content, "stability.md"), "- Packages classified as Experimental", "are exempt")
+	checkExperimentalList(t, want, filepath.Join("..", "docs", "public-api.md"), "- **Experimental**:", "- **Internal**:")
+	checkExperimentalTitles(t, want, content)
+}
+
+func experimentalBatteries() map[string]bool {
+	set := map[string]bool{}
 	for _, r := range manifest {
 		if r.tier == Experimental && strings.HasPrefix(r.prefix, "battery/") {
-			want[r.prefix] = true
+			set[r.prefix] = true
 		}
 	}
-	content := filepath.Join("..", "framework", "docs", "content")
-	battery := regexp.MustCompile("`(battery/[a-z]+)`")
-	for _, list := range []struct{ path, from, to string }{
-		{filepath.Join(content, "stability.md"), "- Packages classified as Experimental", "are exempt"},
-		{filepath.Join("..", "docs", "public-api.md"), "- **Experimental**:", "- **Internal**:"},
-	} {
-		_, rest, found := strings.Cut(readFile(t, list.path), list.from)
-		section, _, ended := strings.Cut(rest, list.to)
-		if !found || !ended {
-			t.Fatalf("%s: no experimental list between %q and %q", list.path, list.from, list.to)
-		}
-		got := map[string]bool{}
-		for _, m := range battery.FindAllStringSubmatch(section, -1) {
-			got[m[1]] = true
-			if !want[m[1]] {
-				t.Errorf("%s calls %s experimental; the manifest does not", list.path, m[1])
-			}
-		}
-		for b := range want {
-			if !got[b] {
-				t.Errorf("%s leaves %s out of its experimental list", list.path, b)
-			}
-		}
-	}
+	return set
+}
 
+// checkExperimentalList compares want with the batteries path names between
+// from and to.
+func checkExperimentalList(t *testing.T, want map[string]bool, path, from, to string) {
+	t.Helper()
+	_, rest, found := strings.Cut(readFile(t, path), from)
+	section, _, ended := strings.Cut(rest, to)
+	if !found || !ended {
+		t.Fatalf("%s: no experimental list between %q and %q", path, from, to)
+	}
+	got := map[string]bool{}
+	for _, m := range batteryName.FindAllStringSubmatch(section, -1) {
+		got[m[1]] = true
+	}
+	for b := range got {
+		if !want[b] {
+			t.Errorf("%s calls %s experimental; the manifest does not", path, b)
+		}
+	}
+	for b := range want {
+		if !got[b] {
+			t.Errorf("%s leaves %s out of its experimental list", path, b)
+		}
+	}
+}
+
+func checkExperimentalTitles(t *testing.T, want map[string]bool, content string) {
+	t.Helper()
 	guides, err := filepath.Glob(filepath.Join(content, "*.md"))
 	if err != nil {
 		t.Fatal(err)
