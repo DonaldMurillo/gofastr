@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"path"
+	"slices"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 )
@@ -37,7 +38,7 @@ func (s configSite) crud(e ast.Expr) (on, known bool) {
 // does not resolve scopes: every binding of the name the config could see,
 // and every write to it, has to give the same literal.
 func (s configSite) flag(name string) (on, known bool) {
-	trace := flagTrace{name: name}
+	trace := flagTrace{name: name, aliases: s.aliases}
 	ast.Inspect(s.decl, trace.visit)
 	pkg := s.packageFlag(name)
 	trace.on = trace.on || pkg.on
@@ -61,6 +62,7 @@ func (s configSite) packageFlag(name string) flagTrace {
 				continue
 			}
 			declared = declared || declaresName(file, name)
+			trace.aliases = importAliases(file)
 			ast.Inspect(file, trace.visit)
 		}
 		if !declared {
@@ -97,7 +99,9 @@ func indexOfName(names []*ast.Ident, name string) int {
 
 // flagTrace collects what one name is given across the syntax it visits.
 type flagTrace struct {
-	name            string
+	name string
+	// aliases are the imports of the file being visited.
+	aliases         map[string]string
 	on, off, unread bool
 }
 
@@ -113,9 +117,9 @@ func (t *flagTrace) visit(n ast.Node) bool {
 		t.declare(v)
 	case *ast.AssignStmt:
 		t.assign(v)
-	case *ast.KeyValueExpr:
-		// A config field that takes the address reads through it.
-		if name, ok := addressedName(v.Value); ok && name == t.name {
+	case *ast.CompositeLit:
+		if t.isEntityConfig(v.Type) {
+			t.config(v)
 			return false
 		}
 	case *ast.UnaryExpr:
@@ -124,6 +128,28 @@ func (t *flagTrace) visit(n ast.Node) bool {
 		}
 	}
 	return true
+}
+
+// isEntityConfig reports a config type of the framework, which only reads
+// through the addresses its fields hold.
+func (t *flagTrace) isEntityConfig(typ ast.Expr) bool {
+	sel, ok := typ.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "EntityConfig" && sel.Sel.Name != "ExposureConfig" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && slices.Contains([]string{frameworkModule + "/framework", frameworkModule + "/framework/entity"}, t.aliases[pkg.Name])
+}
+
+func (t *flagTrace) config(lit *ast.CompositeLit) {
+	for _, elt := range lit.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			elt = kv.Value
+		}
+		if name, ok := addressedName(elt); !ok || name != t.name {
+			ast.Inspect(elt, t.visit)
+		}
+	}
 }
 
 func (t *flagTrace) declare(spec *ast.ValueSpec) {
