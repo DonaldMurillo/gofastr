@@ -117,6 +117,12 @@ invariants:
     rule: A masked Int, Float or Decimal field's Replace input carries the step numberStep gives the plain input on a blank value, so it takes the fractions the column holds and its step says nothing about the stored value.
     enforced_by:
       - test: framework/entityui.TestMaskedNumberReplaceTakesFractions
+  - id: decimal-input-steps-by-the-column
+    rule: "A Decimal input steps by the scale schema.DecimalColumn reads from the field's column (four digits with no RawType, nine for a column with no declared scale), and by finer only for a stored value or a Min that is finer; the money kind steps by at most two of those digits. Outside a kind, a Decimal is shown rounded to that scale, four digits where none is declared."
+    enforced_by:
+      - test: framework/entityui.TestDecimalStepIsTheColumnScale
+      - test: framework/entityui.TestDecimalStepReachesTheColumnFromMin
+      - test: framework/entityui.TestDecimalShowsEveryDigitTheColumnHolds
   - id: state-field-is-the-badge
     rule: The state field and its stamps are never appended to the form; the state shows as the header's badge, and a ShowWhen on the state field is decided on the server against the stored value.
     enforced_by:

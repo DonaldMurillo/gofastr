@@ -895,16 +895,20 @@ func numberStep(f schema.Field, val string) float64 {
 	case schema.Int:
 		return 1
 	case schema.Float:
-		return 1e-9
+		return math.Pow10(-openScale)
 	case schema.Decimal:
-		return decimalStep(val)
+		return decimalStep(f, val, columnScale(f, openScale))
 	default:
 		return 0
 	}
 }
 
-func decimalStep(val string) float64 {
-	return fractionStep(val, defaultScale)
+const openScale = 9
+
+const maxStepDigits = 300
+
+func decimalStep(f schema.Field, val string, digits int) float64 {
+	return min(fractionStep(val, digits), fractionStep(bound(f.Min), digits))
 }
 
 func fractionStep(val string, digits int) float64 {
@@ -913,7 +917,7 @@ func fractionStep(val string, digits int) float64 {
 			digits = len(frac)
 		}
 	}
-	return math.Pow10(-digits)
+	return math.Pow10(-min(digits, maxStepDigits))
 }
 
 func intInputValue(s string) int {
