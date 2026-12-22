@@ -15,6 +15,7 @@ A web framework for one developer working with coding agents. Write the UI and s
 [![Release](https://img.shields.io/github/v/release/DonaldMurillo/gofastr)](https://github.com/DonaldMurillo/gofastr/releases)
 [![Go version](https://img.shields.io/github/go-mod/go-version/DonaldMurillo/gofastr)](go.mod)
 [![Go Reference](https://pkg.go.dev/badge/github.com/DonaldMurillo/gofastr.svg)](https://pkg.go.dev/github.com/DonaldMurillo/gofastr)
+[![Mentioned in Awesome Go](https://awesome.re/mentioned-badge.svg)](https://github.com/avelino/awesome-go#web-frameworks)
 [![License: MIT](https://img.shields.io/github/license/DonaldMurillo/gofastr)](LICENSE)
 
 **[Docs & component gallery →](https://gofastr.dev/)**
@@ -298,7 +299,7 @@ func main() {
 | `core/` | Stdlib-first building blocks: router, typed handlers, HTML render, SQL query builder, schema, migrate, OpenAPI, MCP. Usable standalone. |
 | `core-ui/` | Server-driven UI kernel: HTML builders, layouts (`NewLayout`, `RouteArea`), owned styles (`ownstyle`), islands, widgets, signals, and the vanilla JS runtime. |
 | `framework/` | Full-stack layer (`App`, UI host, styled component kit, headless primitives, CRUD/hooks/migrations, access control, contracts). |
-| `battery/` | Opt-in infrastructure: experimental AI, auth, admin, cache, email, log, mdns, notify, print, queue, relay, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/rtc/service/telemetry packages. |
+| `battery/` | Opt-in infrastructure: experimental AI, auth, admin, cache, consent, email, log, mdns, notify, print, queue, relay, search, semantic, setup, sitesearch, storage, webhook, plus experimental desktop/rtc/service/telemetry packages. |
 | `cmd/gofastr` | CLI for scaffolding (`init`, `new`, `generate`), project rules and hooks (`primitives`), dev server (`dev`), verification (`verify`), migrations, SDK/CLI generation, releases, CLI plugins (`plugin`), and offline docs (`docs`). |
 | `examples/` | Reference apps: [`meridian`](examples/meridian) (SaaS app) and [`site`](examples/site) (docs site and component gallery). |
 
