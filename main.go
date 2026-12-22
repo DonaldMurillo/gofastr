@@ -103,6 +103,8 @@ func buildApp() (*framework.App, string, error) {
 
 	site.RegisterScreen(app.NewScreen("/onboarding", &OnboardingScreen{}).WithPolicy(auth.SessionPolicy()), nil)
 	fwApp.Router().Post("/onboarding", http.HandlerFunc(co.handleOnboarding))
+	site.RegisterScreen(app.NewScreen("/board", &BoardScreen{lane: newBoard(fwApp)}).
+		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy).WithPolicy(needs("jobs:read")), nil)
 	site.RegisterScreen(app.NewScreen("/team", &TeamScreen{co: co}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy).WithPolicy(needs(permTeam)), nil)
 	fwApp.Router().Post("/team", framework.RequirePermission(permTeam)(http.HandlerFunc(co.handleAddMember)))
