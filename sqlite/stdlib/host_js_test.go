@@ -3,6 +3,7 @@ package stdlib
 import (
 	"database/sql"
 	"os"
+	"path/filepath"
 	"slices"
 	"syscall/js"
 	"testing"
@@ -81,6 +82,15 @@ func TestDriverReturnsOnceItsChangeIsStored(t *testing.T) {
 	}
 	if got, err := numbers(db, "SELECT n FROM t ORDER BY n"); err != nil || !slices.Equal(got, []int{2, 3, 4, 5, 6, 7}) {
 		t.Errorf("the table holds %v, %v", got, err)
+	}
+
+	logged, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "log.db")+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, logged, "CREATE TABLE t (n INTEGER)")
+	if err := logged.Close(); err != nil || unsaved.Invoke().Bool() {
+		t.Errorf("Close returned before the log it moved into the database was stored, %v", err)
 	}
 }
 

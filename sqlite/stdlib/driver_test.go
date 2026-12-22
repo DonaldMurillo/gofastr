@@ -435,12 +435,15 @@ func TestDriverHasTheFeaturesTheFrameworkUses(t *testing.T) {
 	db := openFile(t, "")
 	mustExec(t, db, "CREATE VIRTUAL TABLE docs USING fts5(body)")
 	mustExec(t, db, "INSERT INTO docs VALUES ('a quick fox'), ('a slow dog')")
+	mustExec(t, db, `CREATE TABLE kinds (kind TEXT CHECK (kind IN ("a", "b")))`)
+	mustExec(t, db, `INSERT INTO kinds VALUES ("b")`)
 	for query, want := range map[string]string{
 		"SELECT body FROM docs WHERE docs MATCH 'quick'":                "a quick fox",
 		`SELECT json_extract('{"a":{"b":"c"}}', '$.a.b')`:               "c",
 		"SELECT CAST(sum(n) OVER () AS TEXT) FROM (SELECT 1 n) LIMIT 1": "1",
 		"SELECT strftime('%Y', '2026-12-22')":                           "2026",
 		"SELECT name FROM pragma_table_info('docs')":                    "body",
+		`SELECT "no column" FROM kinds WHERE kind = "b"`:                "no column",
 	} {
 		var got string
 		if err := db.QueryRow(query).Scan(&got); err != nil || got != want {

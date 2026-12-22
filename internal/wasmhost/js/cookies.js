@@ -48,9 +48,8 @@ function gofastrCookies(saved, save, store, now = Date.now) {
     await keep([...all.values()].filter(own), [...all.values()].filter((c) => !own(c)));
     const refused = [];
     for (const c of store ? all.values() : []) {
-      if (c.httpOnly) continue;
       try {
-        if (live(c)) await store.set({name: c.name, value: c.value, path: c.path, expires: c.expires, sameSite: c.sameSite});
+        if (live(c) && !c.httpOnly) await store.set({name: c.name, value: c.value, path: c.path, expires: c.expires, sameSite: c.sameSite});
         else await store.delete({name: c.name, path: c.path});
       } catch {
         if (live(c)) refused.push(c);

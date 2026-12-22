@@ -167,7 +167,7 @@ function gofastrDisk(store, {onFail = () => {}, now = Date.now} = {}) {
         if (!node.sectors.has(i)) {
           const zero = new Uint8Array(GOFASTR_SECTOR);
           node.sectors.set(i, zero);
-          sectors.push([i, zero]);
+          sectors.push([i, last ? zero.slice() : zero]);
         }
       }
       clean += node.dirty.size;
