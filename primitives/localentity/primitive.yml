@@ -29,6 +29,10 @@ invariants:
       - test: framework/localentity.TestIndexedBuiltinsAndPatterns
       - test: framework/localentity.TestCheckPatternRefusesJSGoAmbiguous
       - test: framework/localentity.TestPatternQuantifierForms
+  - id: pattern-compiles-in-javascript
+    rule: checkPattern refuses what Go compiles and JavaScript u-mode does not, a - after \w, \W, \d, \D, \p or \P in a class unless it ends the class, and a repeat of ^, $, \b or \B, so no field ships a pattern under which the browser refuses every value.
+    enforced_by:
+      - test: framework/localentity.TestCheckPatternRefusesWhatOnlyGoCompiles
   - id: list-needs-an-index
     rule: List panics when OrderBy names a field with no index or Limit is negative, and renders the order, direction, limit and Failed message as data-fui-local-* attributes.
     enforced_by:
