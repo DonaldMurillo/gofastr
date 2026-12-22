@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
@@ -43,6 +44,11 @@ type EmailCodeConfig struct {
 	// TwoFactorURL is where a sign-in of a 2FA account goes, a
 	// same-origin path. Required next to a 2FA plugin.
 	TwoFactorURL string
+
+	// OnFailureURL is the same-origin page that holds the code form. A code that
+	// does not sign in goes back there with the reason in ?error= and next kept;
+	// empty uses the Referer, which a no-referrer page does not send.
+	OnFailureURL string
 
 	// RateLimit is the per-IP limit on /email-code/send (default: 10 a
 	// minute, 15-minute block).
@@ -144,6 +150,9 @@ func (p *EmailCodePlugin) Init(mgr *AuthManager) error {
 		if err := refuseInMemoryTokenStore(mgr, "email-code"); err != nil {
 			return err
 		}
+	}
+	if to := p.config.OnFailureURL; to != "" && !handler.IsSafeRelativePath(to) {
+		return fmt.Errorf("auth: email-code plugin: EmailCodeConfig.OnFailureURL %q is not a same-origin path (one leading \"/\", no scheme or host)", to)
 	}
 	if err := checkTwoFactorURL("email-code", "EmailCodeConfig.TwoFactorURL", p.config.TwoFactorURL); err != nil {
 		return err
@@ -388,27 +397,29 @@ func (p *EmailCodePlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	if refuseUndecodedMediaType(w, r, true) {
 		return
 	}
-	if !guardAuthLimit(p.verifyLimit, w, r) {
+	isForm := isFormRequest(r)
+	if allowed, retry := p.verifyLimit.AllowContext(r.Context(), p.verifyLimit.clientIP(r)); !allowed {
+		w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))
+		p.refuse(w, r, isForm, http.StatusTooManyRequests, reasonRateLimit)
 		return
 	}
-	isForm := isFormRequest(r)
 	raw, ok := readField(w, r, isForm, "code")
 	if !ok {
 		return
 	}
 	code := normalizeCode(raw)
 	if code == "" {
-		refuseCode(w, r, isForm, http.StatusBadRequest, reasonCodeRequired)
+		p.refuse(w, r, isForm, http.StatusBadRequest, reasonCodeRequired)
 		return
 	}
 	token, ok := p.challengeToken(r)
 	if !ok {
-		refuseCode(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
+		p.refuse(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
 		return
 	}
 	email, ok := p.challengeAddress(r, token)
 	if !ok {
-		refuseCode(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
+		p.refuse(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
 		return
 	}
 
@@ -420,7 +431,7 @@ func (p *EmailCodePlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	if !p.codeMatches(code, token) {
 		p.mgr.emitSecurity(r.Context(), SecurityEvent{Kind: "emailcode.failed", Email: email, Remote: remoteHost(r)})
-		refuseCode(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
+		p.refuse(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
 		return
 	}
 	p.finishSignIn(w, r, isForm, email, token)
@@ -454,14 +465,14 @@ func (p *EmailCodePlugin) codeMatches(code, token string) bool {
 // finishSignIn redeems the proved challenge and answers with the session it mints for the address.
 func (p *EmailCodePlugin) finishSignIn(w http.ResponseWriter, r *http.Request, isForm bool, email, token string) {
 	if _, err := redeemPurposeToken(r.Context(), p.tokenStore, purposeEmailCode, token); err != nil {
-		refuseCode(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
+		p.refuse(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
 		return
 	}
 	p.setChallengeCookie(w, "")
 
 	user, sess, pending, refused := p.mgr.signInMailboxOwner(r.Context(), r, email, "email_code")
 	if refused != nil {
-		refuseCode(w, r, isForm, refused.status(), refused.reason)
+		p.refuse(w, r, isForm, refused.status(), refused.reason)
 		return
 	}
 	mintSessionCookie(w, p.mgr.Config(), sess.Token, sess.ExpiresAt)
@@ -490,8 +501,12 @@ func (p *EmailCodePlugin) finishSignIn(w http.ResponseWriter, r *http.Request, i
 	writeAuthJSON(w, r, http.StatusOK, out)
 }
 
-// refuseCode answers a refused code; a form goes back to its page with ?error= and its next.
-func refuseCode(w http.ResponseWriter, r *http.Request, isForm bool, status int, reason i18n.Phrase) {
+// refuse answers a refused code; a form goes back to its page with ?error= and its next.
+func (p *EmailCodePlugin) refuse(w http.ResponseWriter, r *http.Request, isForm bool, status int, reason i18n.Phrase) {
+	if isForm && p.config.OnFailureURL != "" {
+		redirectAuthError(w, r, p.config.OnFailureURL, reason, formNext(r))
+		return
+	}
 	if isForm {
 		writeLoginFormError(w, r, status, reason)
 		return
@@ -518,6 +533,6 @@ func (p *EmailCodePlugin) spendGuess(w http.ResponseWriter, r *http.Request, rl 
 	}
 	p.mgr.emitSecurity(r.Context(), SecurityEvent{Kind: "emailcode.locked", Email: email, Remote: remoteHost(r)})
 	w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))
-	refuseCode(w, r, isFormRequest(r), http.StatusTooManyRequests, reasonCodeAttemptsSpent)
+	p.refuse(w, r, isFormRequest(r), http.StatusTooManyRequests, reasonCodeAttemptsSpent)
 	return false
 }

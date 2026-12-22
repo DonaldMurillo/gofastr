@@ -39,6 +39,10 @@ type FormConfig struct {
 	// SubmitLabel is the submit button's label; empty reads "Save".
 	SubmitLabel string
 
+	// SubmitVariant defaults to ButtonPrimary. A form that is not the page's
+	// main action takes ButtonSecondary.
+	SubmitVariant ButtonVariant
+
 	// HideSubmit omits the submit button.
 	HideSubmit bool
 
@@ -73,9 +77,10 @@ type FormConfig struct {
 
 	// LeaveGuard is the sentence asked before unsaved edits are left.
 	LeaveGuard string
-	// LeaveGuardTitle and LeaveGuardAccept word the guard's dialog.
+	// LeaveGuardTitle, LeaveGuardAccept and LeaveGuardCancel word the guard's dialog.
 	LeaveGuardTitle  string
 	LeaveGuardAccept string
+	LeaveGuardCancel string
 }
 
 // Form renders a <form>: an optional error summary, the fields, a submit button.
@@ -102,6 +107,7 @@ func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
 		LeaveGuard:       cfg.LeaveGuard,
 		LeaveGuardTitle:  cfg.LeaveGuardTitle,
 		LeaveGuardAccept: cfg.LeaveGuardAccept,
+		LeaveGuardCancel: cfg.LeaveGuardCancel,
 		Request:          request,
 		ID:               cfg.ID,
 		ExtraAttrs:       plain,
@@ -144,7 +150,7 @@ func formSubmitAction(ctx context.Context, cfg FormConfig) render.HTML {
 	if submitLabel == "" {
 		submitLabel = i18nui.FormSave.Text(ctx)
 	}
-	return headless.Own(Button(ButtonConfig{Ctx: ctx, Label: submitLabel, Type: "submit"}))
+	return headless.Own(Button(ButtonConfig{Ctx: ctx, Label: submitLabel, Type: "submit", Variant: cfg.SubmitVariant}))
 }
 
 func formErrorsIfAny(ctx context.Context, cfg FormConfig) render.HTML {

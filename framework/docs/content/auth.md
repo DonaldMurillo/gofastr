@@ -335,7 +335,7 @@ mgr.Use(auth.NewEmailCodePlugin(auth.EmailCodeConfig{
 - `POST /auth/email-code/send` (`email`) sets an `HttpOnly`, `SameSite=Strict` challenge cookie (`__Host-gofastr_email_code`) and returns uniform success.
 - `POST /auth/email-code/verify` (`code`, ignoring spaces/hyphens) only succeeds in the browser holding that cookie. Capped at 5 guesses per challenge, `AddressGuessLimit` (default 10/hr) per address, and `CodeTTL` (default 10m). Codes are derived via HMAC from `JWTSecret` (nothing reusable stored). Account auto-creation, unverified-account claiming, and 2FA work identically to magic links.
 
-A form post's `next` (a same-origin path) wins over `OnSuccessURL` on `verify`, and a wrong code sends the form back to its page with `?error=` and the same `next`.
+A form post's `next` (a same-origin path) wins over `OnSuccessURL` on `verify`, and a wrong code sends the form back to its page with `?error=` and the same `next`. Set `EmailCodeConfig.OnFailureURL` to that page: without it the way back is the `Referer`, which GoFastr's default `Referrer-Policy: no-referrer` leaves out, so the form falls back to the login error path.
 
 ## Invite-only apps
 

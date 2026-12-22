@@ -47,7 +47,7 @@ func leaveDialogClick(part string) chromedp.Action[chromedp.Void] {
 }
 
 const leaveDialogForm = `<form id="gf" data-hui-leave-guard data-hui-leave-guard-message="Your edits will be lost."` +
-	` data-hui-leave-guard-title="Discard changes?" data-hui-leave-guard-accept="Discard">` +
+	` data-hui-leave-guard-title="Discard changes?" data-hui-leave-guard-accept="Discard" data-hui-leave-guard-cancel="Keep writing">` +
 	`<input id="gf-name" name="name"></form>`
 
 func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
@@ -56,7 +56,7 @@ func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard']`) {
 		t.Fatal("the guard marker never loaded headless-leaveguard")
 	}
-	var state, path, dirty string
+	var state, path, dirty, keep string
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](leaveGuardYes),
 		leaveGuardEdit(`#gf-name`, "typed"),
@@ -70,11 +70,15 @@ func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedptest.EvalInto(leaveDialogState, &state),
 		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`document.querySelector('body > dialog [data-cui-confirm-part="cancel"]').textContent`, &keep),
 	); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if state != "Discard changes?|Your edits will be lost.|Discard" {
 		t.Errorf("dialog = %q, want the form's title, message and danger accept", state)
+	}
+	if keep != "Keep writing" {
+		t.Errorf("the cancel button says %q", keep)
 	}
 	if path != "/" {
 		t.Errorf("the link moved while its dialog was open: at %q", path)

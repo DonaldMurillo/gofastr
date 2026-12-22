@@ -27,6 +27,16 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- `auth.EmailCodeConfig.OnFailureURL` names the page that holds the code
+  form, so a wrong code returns there with its reason
+  ([auth](framework/docs/content/auth.md)).
+- `ui.FormConfig.SubmitVariant` gives a form that is not the page's main
+  action a quieter submit button.
+- `ui.MarkdownConfig.TopLevel` sets the level a `#` heading renders at, so
+  a text inside a page does not add a second h1.
+- `interactive.Confirm.Cancel` (`data-cui-confirm-cancel`) labels the button
+  that declines a confirm dialog, and `ui.FormConfig.LeaveGuardCancel` the
+  one that keeps the reader on a form with unsaved edits.
 - `auth.MagicLinkConfig.OnFailureURL` sends a used or expired magic link to a
   page of the app, with the reason in `?error=`, instead of answering JSON
   ([auth](framework/docs/content/auth.md)).
@@ -124,6 +134,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `ui.OneTimeCode` keeps its cells on one line in a narrow column.
+- An auto-growing `ui.TextArea` no longer widens the page when its container
+  is narrower than 20 characters, and inline code in `ui.Markdown` wraps
+  instead of widening a narrow column.
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own

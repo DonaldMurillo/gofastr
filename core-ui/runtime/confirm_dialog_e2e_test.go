@@ -38,6 +38,7 @@ const confirmDialogState = `(() => {
 		message: p('message').textContent,
 		accept: !!p('accept'),
 		danger: p('accept-danger') ? p('accept-danger').textContent : null,
+		cancel: p('cancel').textContent,
 		focused: document.activeElement === p('cancel'),
 	};
 })()`
@@ -60,7 +61,7 @@ func TestConfirmDialogGatesRPCButton(t *testing.T) {
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <button id="b" data-cui-rpc="/act" data-cui-rpc-method="POST"
  data-cui-confirm="It cannot be undone." data-cui-confirm-title="Delete this invoice?"
- data-cui-confirm-accept="Delete" data-cui-confirm-tone="danger">Delete</button>
+ data-cui-confirm-accept="Delete" data-cui-confirm-cancel="Keep it" data-cui-confirm-tone="danger">Delete</button>
 `+confirmTemplate+`
 <script src="/__gofastr/runtime.js"></script></body></html>`, map[string]http.HandlerFunc{
 		"/act": func(w http.ResponseWriter, _ *http.Request) {
@@ -85,6 +86,9 @@ func TestConfirmDialogGatesRPCButton(t *testing.T) {
 	}
 	if opened["accept"] != false || opened["danger"] != "Delete" {
 		t.Errorf("a danger confirm must keep only the danger button, labelled Delete: %v", opened)
+	}
+	if opened["cancel"] != "Keep it" {
+		t.Errorf("the cancel button does not carry its label: %v", opened)
 	}
 	if opened["focused"] != true {
 		t.Errorf("cancel must take focus when the dialog opens: %v", opened)

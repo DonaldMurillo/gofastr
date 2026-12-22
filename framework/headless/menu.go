@@ -465,7 +465,7 @@ func checkMenuRowShape(it MenuItem) {
 		checkSameOrigin("MenuItem", "RPCAttrs data-cui-rpc", it.RPCAttrs["data-cui-rpc"])
 		for k := range it.RPCAttrs {
 			switch k {
-			case "data-cui-confirm", "data-cui-confirm-title", "data-cui-confirm-accept", "data-cui-confirm-tone":
+			case "data-cui-confirm", "data-cui-confirm-title", "data-cui-confirm-accept", "data-cui-confirm-cancel", "data-cui-confirm-tone":
 				continue
 			}
 			if !strings.HasPrefix(k, "data-cui-rpc") {
