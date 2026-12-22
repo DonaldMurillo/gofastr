@@ -26,6 +26,7 @@ const (
 type devShareOptions struct {
 	mode, routes string
 	qr, json     bool
+	noMCP        bool
 }
 
 func (o devShareOptions) validateFlags(seen map[string]bool) error {

@@ -47,7 +47,7 @@ In handlers and hooks, log through `App.Logger()`: the plugin installs its logge
 - `log.ConsoleOn`: always attached, terminal or not.
 - `log.ConsoleOff`: never attached automatically.
 
-The attached sink colors its output under the same terminal and `NO_COLOR` checks in every mode, so piping to a file drops the ANSI codes. An explicit `log.ConsoleSink(log.ConsoleOpts{...})` in `Sinks` sets its own writer and color.
+Under `gofastr dev`, stderr counts as a terminal when `gofastr dev` itself runs in one. The attached sink colors its output under the same terminal and `NO_COLOR` checks in every mode, so piping to a file drops the ANSI codes. An explicit `log.ConsoleSink(log.ConsoleOpts{...})` in `Sinks` sets its own writer and color.
 
 ## MCP debugging tools and metrics
 

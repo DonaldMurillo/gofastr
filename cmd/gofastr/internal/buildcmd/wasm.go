@@ -28,7 +28,6 @@ func (opts buildOptions) packages() []string {
 	return opts.project.Packages
 }
 
-// loadWasm gives the later gates the packages to check.
 func loadWasm(opts *buildOptions) bool {
 	p, err := wasmcmd.LoadProject(context.Background(), opts.pkg)
 	if err != nil {
@@ -39,7 +38,6 @@ func loadWasm(opts *buildOptions) bool {
 	return true
 }
 
-// canWriteWasm reports what would stop the build before its long steps run.
 func canWriteWasm(opts buildOptions) bool {
 	if opts.target == "" || opts.check {
 		return true

@@ -21,6 +21,12 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevTagLinksTheContractAnalyzers
       - test: cmd/gofastr/internal/devcmd.TestDevBuildKeepsTheTagsInGoflags
+      - test: cmd/gofastr/internal/devcmd.TestDevBuildKeepsTheTagsGoEnvSaved
+      - test: cmd/gofastr/internal/devcmd.TestWatchListsWhatTheDevTagAdds
+  - id: reading-goflags-downloads-nothing
+    rule: The go env that reads GOFLAGS runs with GOTOOLCHAIN=local, so a toolchain go.mod names is downloaded by the build, under its heartbeat and where a signal stops it.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestReadingGoflagsDownloadsNoToolchain
   - id: child-env-is-platform-independent
     rule: BuildDevChildEnv puts GOFASTR_DEV=1 first and drops every other GOFASTR_DEV entry, and, when addr is set, drops the parent's PORT and adds PORT=addr once; with no addr PORT is left as it was.
     enforced_by:
@@ -33,6 +39,12 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestParseDevFlagsAcceptsEqualsAndSpaceForms
       - test: cmd/gofastr/internal/devcmd.TestParseDevFlagsRefusesTypos
+  - id: no-mcp-opts-out-of-the-record
+    rule: The loop records its phases and output by default, and records nothing and starts the app with its own stdout and stderr when --no-mcp or GOFASTR_DEV_MCP turns MCP off, GOFASTR_ENV is production-like, the run is a shared preview, or the address is on port 0.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestDevRecordsByDefault
+      - test: cmd/gofastr/internal/devcmd.TestDevRecordOptOuts
+      - test: cmd/gofastr/internal/devcmd.TestNoMCPFlagTurnsTheAppsDevToolsOff
   - id: bad-addr-or-dir-refused-up-front
     rule: An address with no port or one that is not a number from 0 to 65535, and a --dir that is missing or not a directory, end gofastr dev before the loop starts; a bare port is taken as :port.
     enforced_by:
@@ -86,6 +98,16 @@ invariants:
     rule: addrInUse treats WSAEADDRINUSE (10048) as address in use, which syscall.EADDRINUSE does not match on Windows.
     judge: Does this change drop the 10048 errno from addrInUse, so a busy port on Windows is no longer reported as in use?
 decisions:
+  - id: record-on-by-default
+    date: 2026-12-21
+    status: accepted
+    decision: gofastr dev records its state and output for the dev MCP tools unless the developer opts out.
+    rejected:
+      - option: Record only when asked, with a flag.
+        why: An agent that meets a crash cannot turn it on after the fact, and in the trial runs no agent saw the panic the terminal had printed.
+      - option: Keep the app's stdout and stderr the terminal itself and record only the build.
+        why: Request panics and boot crashes reach only the app's stderr, which are the two failures an agent could not see. The cost is that the app sees a pipe, so battery/log is told through GOFASTR_DEV_TERMINAL.
+    upholds: [no-mcp-opts-out-of-the-record]
   - id: no-vcs-stamp-in-dev
     date: 2026-11-19
     status: accepted
