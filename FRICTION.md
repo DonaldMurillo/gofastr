@@ -13,7 +13,8 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 | 5 | 17 min | `TestCompletionEmail`: a local SMTP catcher refuses the first two tries, the queue retries, one message arrives; a refused completion stores no email |
 | 6 | 18 min | `TestFilesArePrivate` and `e2e/level6.mjs`: upload and download as members, 404 for another company and for another technician, a stolen storage key is refused |
 | 7 | 19 min | `TestAuditLog`: create, edits, moves and deletes of jobs are recorded with actor and company; dispatcher and technician get 403; another company sees none of it |
-| 8 | 21 min | `TestSearch`: finds by customer name and by note text; other technicians and other companies find nothing |
+| 8 | 20 min | `TestSearch`: finds by customer name and by note text; other technicians and other companies find nothing |
+| 9 | 22 min | **Blocked by the environment**: no server and no domain. Local part done, see below |
 
 ## Stuck points and surprises
 
@@ -72,6 +73,12 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 ### 19 min, level 7: the admin audit page shows user ids, not people
 - `UI.WithActorName` puts emails on a job's Activity tab, but `/admin/audit` still prints the raw actor id although it gets the same `UI`. I found no option for it in `gofastr docs admin` or `go doc`, so the admin page keeps ids and the Activity tab is the readable view.
 - A job with notes, files or emails cannot be deleted (409, foreign keys). That suits an audit trail, so I kept it.
+
+### 22 min, level 9: blocked, and what was checked instead
+- Done: `gofastr build`, a static `CGO_ENABLED=0` binary, `.env.example`, a production start in an empty folder, and `e2e/level9.mjs`: after stopping one process and starting another on the same data folder, the session, the data, an uploaded file and an unsent email all survive.
+- Done: with `GOFASTR_TLS_DOMAINS` set (what `gofastr deploy --domain` sets) the app listens in TLS mode, answers plain HTTP with 400 and refuses a host that is not listed.
+- Not done: `gofastr deploy` itself (the sandbox has no `ssh`), a Let's Encrypt certificate, a public address, and a redeploy on a server. Nobody has proved these for this app.
+- Cosmetic: in TLS mode the scaffold's own `OnReady` line still prints `Server running at http://...`.
 
 ### Small ones
 - `gofastr init` writes `screens_auth.go` in a form `gofmt` changes.
