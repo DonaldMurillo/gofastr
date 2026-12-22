@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 	"golang.org/x/term"
 )
 
@@ -231,5 +232,30 @@ func TestEscapersPinPreMergeOutputs(t *testing.T) {
 		if got := quoteTerminalSafe(tc.in); got != tc.wantQuoted {
 			t.Errorf("%s: quoteTerminalSafe = %q, want %q", tc.name, got, tc.wantQuoted)
 		}
+	}
+}
+
+func TestConsoleColorsThroughTheDevLoopsPipe(t *testing.T) {
+	if termIsTTY() {
+		t.Skip("stderr is a terminal here")
+	}
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("GOFASTR_ENV", "")
+	t.Setenv("GOFASTR_DEV", "1")
+	t.Setenv(devmode.TerminalEnv, "1")
+	if !shouldColor(os.Stderr) {
+		t.Error("gofastr dev passes stderr on to a terminal, so the console must stay on")
+	}
+	if shouldColor(os.Stdout) {
+		t.Error("the hint is about stderr only")
+	}
+	t.Setenv("NO_COLOR", "1")
+	if shouldColor(os.Stderr) {
+		t.Error("NO_COLOR must win over the hint")
+	}
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("GOFASTR_DEV", "")
+	if shouldColor(os.Stderr) {
+		t.Error("the hint counts only under gofastr dev")
 	}
 }

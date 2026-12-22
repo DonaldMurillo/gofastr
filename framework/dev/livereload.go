@@ -5,7 +5,6 @@ package dev
 import (
 	_ "embed"
 	"net/http"
-	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -46,17 +45,12 @@ func LiveReloadEnabled() bool {
 }
 
 func devFeatureEnabled(optOutEnv string) bool {
-	return Enabled() && !optedOut(optOutEnv)
-}
-
-func optedOut(env string) bool {
-	on, err := strconv.ParseBool(os.Getenv(env))
-	return err == nil && !on
+	return Enabled() && !devmode.OptedOut(optOutEnv)
 }
 
 func liveReloadScript() string {
 	return "(() => {\n" + devmode.FollowJS + liveReloadJS +
-		"liveReload(" + strconv.FormatBool(!optedOut("GOFASTR_DEV_SWAP")) + ");\n})();\n"
+		"liveReload(" + strconv.FormatBool(!devmode.OptedOut("GOFASTR_DEV_SWAP")) + ");\n})();\n"
 }
 
 // Enabled reports whether the process runs under `gofastr dev`: GOFASTR_DEV
