@@ -33,6 +33,8 @@ func serveTest(t *testing.T) (*Browser, string) {
 		switch r.URL.Path {
 		case "/missing":
 			http.NotFound(w, r)
+		case "/away":
+			http.Redirect(w, r, r.URL.Query().Get("to"), http.StatusFound)
 		case "/who":
 			w.Header().Set("Content-Type", "text/html")
 			who := "nobody"
@@ -200,5 +202,39 @@ func TestBrowserSessionIsReplacedAndDropped(t *testing.T) {
 	}
 	if r := open(t, b, View{URL: url + "/who"}); !strings.Contains(r.Outline, "nobody") {
 		t.Errorf("a cancelled call broke the tab:\n%s", r.Outline)
+	}
+}
+
+func TestTheTabStaysOnTheApp(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, "<!doctype html><title>other</title><p>other site</p>")
+	}))
+	defer other.Close()
+	b, url := serveTest(t)
+	open(t, b, View{URL: url + "/"})
+	for _, js := range []string{"location.href = " + quoteJS(other.URL), "location.href = " + quoteJS(url+"/away?to="+other.URL)} {
+		if _, err := b.Eval(t.Context(), js); err != nil {
+			t.Fatal(err)
+		}
+		r, err := b.Act(t.Context(), []Step{{Do: "press", Value: "Escape"}})
+		if err != nil || !strings.HasPrefix(r.URL, url) || !strings.Contains(strings.Join(r.Console, "\n"), "is not this app") {
+			t.Errorf("SECURITY: [browser-escape] after %s: %+v, %v", js, r, err)
+		}
+	}
+	if _, err := b.Open(t.Context(), View{URL: url + "/away?to=" + other.URL}); err == nil || !strings.Contains(err.Error(), "is not this app") {
+		t.Errorf("open a page that redirects away: %v", err)
+	}
+	local := strings.Replace(url, "127.0.0.1", "localhost", 1)
+	open(t, b, View{URL: url + "/"})
+	if _, err := b.Eval(t.Context(), "location.href = "+quoteJS(local+"/who")); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := b.Act(t.Context(), []Step{{Do: "wait_text", Value: "nobody"}}); err != nil || r.URL != local+"/who" {
+		t.Errorf("the app by its other name: %+v, %v", r, err)
+	}
+	r := open(t, b, View{URL: url + "/?body=<iframe src=" + other.URL + "></iframe>"})
+	if len(r.Console) != 0 || r.Note != "" {
+		t.Errorf("a frame of another site: %+v", r)
 	}
 }

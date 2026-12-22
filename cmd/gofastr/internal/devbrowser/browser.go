@@ -91,7 +91,7 @@ func (b *Browser) start(ctx context.Context) error {
 		return err
 	}
 	b.tab, b.close, b.log = browser, cancel, &pageLog{}
-	if err := b.log.follow(browser); err != nil {
+	if err := errors.Join(b.log.follow(browser), b.log.stayHome(browser)); err != nil {
 		b.stop()
 		return err
 	}
@@ -123,14 +123,13 @@ func (b *Browser) Open(ctx context.Context, v View) (Report, error) {
 	var out Report
 	err := b.use(ctx, callBudget, func(tab context.Context) error {
 		b.log.clear()
+		b.log.setHome(v.URL)
 		if err := chromedp.Do(tab, v.steps()...); err != nil {
 			return err
 		}
-		nav, cancel := context.WithTimeout(tab, navigateBudget)
-		defer cancel()
-		resp, err := chromedp.RunResponse(nav, chromedp.Navigate(v.URL))
+		status, err := b.visit(tab, v.URL)
 		if err != nil {
-			return fmt.Errorf("open %s: %w", v.URL, err)
+			return err
 		}
 		if v.Scheme != "" {
 			// A choice stored by an earlier visit would win over the scheme asked for.
@@ -138,12 +137,27 @@ func (b *Browser) Open(ctx context.Context, v View) (Report, error) {
 				return err
 			}
 		}
-		if out, err = b.report(tab); err == nil && resp != nil {
-			out.Status = resp.Status
-		}
+		out, err = b.report(tab)
+		out.Status = status
 		return err
 	})
 	return out, err
+}
+
+func (b *Browser) visit(tab context.Context, url string) (status int64, err error) {
+	nav, cancel := context.WithTimeout(tab, navigateBudget)
+	defer cancel()
+	resp, err := chromedp.RunResponse(nav, chromedp.Navigate(url))
+	if err != nil {
+		if site := b.log.leftFor(); site != "" {
+			return 0, fmt.Errorf("%s sends the browser to %s, which is not this app: the browser opens only the app", url, site)
+		}
+		return 0, fmt.Errorf("open %s: %w", url, err)
+	}
+	if resp == nil {
+		return 0, nil
+	}
+	return resp.Status, nil
 }
 
 func (v View) steps() []chromedp.Action[chromedp.Void] {

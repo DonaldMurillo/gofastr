@@ -24,9 +24,10 @@ invariants:
       - test: internal/devstate.TestOutputIsBounded
       - test: internal/devstate.TestOutputCoversTheCurrentBuild
   - id: record-is-private
-    rule: The directory is 0700 and its files 0600, it ignores itself in Git, and neither writing nor reading follows a link out of the project.
+    rule: The directory is 0700, also one that was there with a wider mode, and its files are 0600, except on Windows, which keeps no such mode; it ignores itself in Git, and neither writing nor reading follows a link out of the project.
     enforced_by:
       - test: internal/devstate.TestRecordIsPrivateAndIgnored
+      - test: internal/devstate.TestRecordClosesADirectoryLeftOpen
       - test: internal/devstate.TestRecordFollowsNoLinkOut
   - id: recording-never-breaks-the-loop
     rule: A failed write to the output never fails the app's own write, dev_status reports it as output_error, and a nil Recorder does nothing.

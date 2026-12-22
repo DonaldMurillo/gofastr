@@ -49,6 +49,8 @@ type pageLog struct {
 	requests []Request
 	reported int
 	lastMove time.Time
+	home     string
+	away     string
 }
 
 func (l *pageLog) clear() {

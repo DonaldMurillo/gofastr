@@ -69,8 +69,8 @@ Connect with `gofastr dev mcp` (stdio; new apps list it in `.mcp.json`). It
 serves `dev_status` and `dev_output` even while the app builds, fails to build
 or has crashed, when `/mcp` itself answers 503, and forwards the app's own
 tools while it is up. It also has `dev_restart` and a headless browser on the
-app (`browser_*`). The `dev_request`, `dev_db_*`, `dev_user*` and `dev_cron`
-tools answer only through it, not on `/mcp`. After a save, call `dev_status` with `after_build` set to
+app (`browser_*`). The `dev_output`, `dev_request`, `dev_db_*`, `dev_user*` and
+`dev_cron` tools answer only through it, not on `/mcp`. After a save, call `dev_status` with `after_build` set to
 the last build number you saw.
 
 Outside the dev loop, the app opts in explicitly:

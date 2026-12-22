@@ -184,6 +184,24 @@ func TestRecordIsPrivateAndIgnored(t *testing.T) {
 	}
 }
 
+func TestRecordClosesADirectoryLeftOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps no such mode")
+	}
+	project := t.TempDir()
+	if err := os.MkdirAll(Dir(project), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Chmod, since a umask would narrow what MkdirAll asks for.
+	if err := os.Chmod(Dir(project), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	r := newLoop(t, project)
+	if fi, err := os.Stat(r.Dir()); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("SECURITY: [record-exposure] mode %v, %v; want 0700", fi.Mode(), err)
+	}
+}
+
 func TestRecordFollowsNoLinkOut(t *testing.T) {
 	secret := filepath.Join(t.TempDir(), "secret")
 	if err := os.WriteFile(secret, []byte("private key"), 0o600); err != nil {

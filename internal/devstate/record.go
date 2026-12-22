@@ -93,6 +93,10 @@ func NewRecorder(projectDir, addr string) (*Recorder, error) {
 	if err := project.MkdirAll(filepath.Join(".gofastr", "dev"), 0o700); err != nil {
 		return nil, err
 	}
+	// MkdirAll leaves the mode of a directory that was already there.
+	if err := project.Chmod(filepath.Join(".gofastr", "dev"), 0o700); err != nil {
+		return nil, err
+	}
 	root, err := project.OpenRoot(filepath.Join(".gofastr", "dev"))
 	if err != nil {
 		return nil, err

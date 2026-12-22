@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"strings"
@@ -20,9 +21,11 @@ const (
 	devRowsDefault = 50
 	devRowsMax     = 500
 	devCellText    = 2 << 10
-	devQueryBudget = 15 * time.Second
 	devTablesMax   = 500
 )
+
+// devQueryBudget is a var so that a test need not wait it out.
+var devQueryBudget = 15 * time.Second
 
 func (a *App) devDBTools() []mcpToolSpec {
 	return []mcpToolSpec{
@@ -36,7 +39,7 @@ func (a *App) devDBTools() []mcpToolSpec {
 		{
 			name: "dev_db_query",
 			description: "Run one read-only SQL statement (SELECT, WITH, VALUES or EXPLAIN) on the app's database, in a read-only transaction, and return its rows. " +
-				"Columns that look like passwords, tokens or secrets come back as \"hidden\". To change data, use dev_request or the entity tools, so the app's own rules run.",
+				"A column named like a password, token or secret comes back as \"hidden\"; do not rename one to read it. To change data, use dev_request or the entity tools, so the app's own rules run.",
 			schema: toolSchema([]string{"sql"}, map[string]any{
 				"sql":   prop("string", "One statement, in the database's own dialect (see dev_db_schema)."),
 				"args":  map[string]any{"type": "array", "description": "Values for its placeholders."},
@@ -68,7 +71,7 @@ func (a *App) toolDevDBQuery(ctx context.Context, params map[string]any) (any, e
 func (a *App) devQuery(ctx context.Context, text string, args []any, limit int) (out map[string]any, err error) {
 	ctx, cancel := context.WithTimeout(ctx, devQueryBudget)
 	defer cancel()
-	err = a.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	err = a.inDevReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		// The engine prepares one statement and never a second one, whatever oneReadStatement made of the text.
 		stmt, err := tx.PrepareContext(ctx, text)
 		if err != nil {
@@ -82,8 +85,32 @@ func (a *App) devQuery(ctx context.Context, text string, args []any, limit int) 
 		defer rows.Close()
 		out, err = readDevRows(rows, limit)
 		return err
-	}, TxReadOnly())
+	})
 	return out, err
+}
+
+// inDevReadTx runs fn in a read-only transaction. On Postgres a read can still change its session, with set_config or
+// an advisory lock, so there the transaction rolls back and its connection never serves the app again.
+func (a *App) inDevReadTx(ctx context.Context, fn func(context.Context, *sql.Tx) error) error {
+	dialect, err := a.txDialect()
+	if err != nil {
+		return err
+	}
+	if dialect != migrate.DialectPostgres {
+		return a.InTx(ctx, fn, TxReadOnly())
+	}
+	conn, err := a.DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }()
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return fn(ctx, tx)
 }
 
 func readDevRows(rows *sql.Rows, limit int) (map[string]any, error) {
