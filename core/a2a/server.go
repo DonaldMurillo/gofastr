@@ -985,33 +985,51 @@ func (s *Server) prepareNewTask(r *http.Request, owner string, p *SendMessageReq
 	return t, rn, h, nil
 }
 
+// resumeMismatch refuses a resume whose contextId or push config names something other than task.
+func resumeMismatch(p *SendMessageRequest, task *Task) *Error {
+	if id := p.Message.ContextID; id != "" && id != task.ContextID {
+		return Errorf(CodeInvalidParams, "message.contextId %q does not match the context of task %q", id, task.ID)
+	}
+	if cfg := pushConfigOf(p); cfg != nil && cfg.TaskID != "" && cfg.TaskID != task.ID {
+		return Errorf(CodeInvalidParams, "taskPushNotificationConfig.taskId %q does not match addressed task %q", cfg.TaskID, task.ID)
+	}
+	return nil
+}
+
+// pausedTask reads the task p resumes, refusing one the caller cannot see, that is not paused, or that p contradicts.
+func (s *Server) pausedTask(r *http.Request, owner string, p *SendMessageRequest) (*TaskRecord, *Error) {
+	taskID := p.Message.TaskID
+	sc := s.callerScope(r)
+	if sc.refused {
+		return nil, ErrUnauthenticated()
+	}
+	rec, err := s.getTask(r.Context(), owner, sc, taskID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrTaskNotFound(taskID)
+	}
+	if err != nil {
+		s.log.Error("a2a: get task for resume", "taskId", taskID, "err", err)
+		return nil, Errorf(CodeInternalError, "internal error")
+	}
+	state := rec.Task.Status.State
+	if state.Terminal() {
+		return nil, ErrUnsupportedOperation(fmt.Sprintf("task %s is %s", taskID, state))
+	}
+	if !state.Interrupted() {
+		return nil, ErrUnsupportedOperation(fmt.Sprintf("task %s is running", taskID))
+	}
+	return rec, resumeMismatch(p, &rec.Task)
+}
+
 func (s *Server) prepareResume(r *http.Request, owner string, p *SendMessageRequest) (*taskRun, *run, Handler, *Error) {
 	msg := p.Message
 	if msg.MessageID == "" {
 		msg.MessageID = s.newID()
 	}
 	taskID := msg.TaskID
-	sc := s.callerScope(r)
-	if sc.refused {
-		return nil, nil, nil, ErrUnauthenticated()
-	}
-	rec, err := s.getTask(r.Context(), owner, sc, taskID)
-	if errors.Is(err, ErrNotFound) {
-		return nil, nil, nil, ErrTaskNotFound(taskID)
-	}
-	if err != nil {
-		s.log.Error("a2a: get task for resume", "taskId", taskID, "err", err)
-		return nil, nil, nil, Errorf(CodeInternalError, "internal error")
-	}
-	state := rec.Task.Status.State
-	if state.Terminal() {
-		return nil, nil, nil, ErrUnsupportedOperation(fmt.Sprintf("task %s is %s", taskID, state))
-	}
-	if !state.Interrupted() {
-		return nil, nil, nil, ErrUnsupportedOperation(fmt.Sprintf("task %s is running", taskID))
-	}
-	if cfg := pushConfigOf(p); cfg != nil && cfg.TaskID != "" && cfg.TaskID != taskID {
-		return nil, nil, nil, Errorf(CodeInvalidParams, "taskPushNotificationConfig.taskId %q does not match addressed task %q", cfg.TaskID, taskID)
+	rec, aerr := s.pausedTask(r, owner, p)
+	if aerr != nil {
+		return nil, nil, nil, aerr
 	}
 	rn, claimResult := s.claimRun(taskID, owner)
 	if claimResult == runClaimTaskAlreadyActive {

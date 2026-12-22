@@ -334,6 +334,39 @@ func TestResumeMismatchedPushTaskID32602(t *testing.T) {
 	}
 }
 
+// A resume that names its task and another conversation's contextId is refused, blocking or streaming, and leaves the
+// paused task as it was; the task's own contextId, or none, resumes it.
+func TestResumeMismatchedContextID32602(t *testing.T) {
+	h := newHarness(t, nil)
+	h.setHandler(func(_ context.Context, tc TaskContext) error {
+		return tc.RequireInput(TextPart("need input"))
+	})
+	task, other := h.send("alice"), h.send("alice")
+	resume := func(method, contextID string) *env {
+		t.Helper()
+		_, e, _ := h.call("alice", method, map[string]any{"message": map[string]any{
+			"taskId": task.ID, "contextId": contextID, "role": "ROLE_USER",
+			"parts": []any{map[string]any{"text": "for the other conversation"}},
+		}})
+		return e
+	}
+	if e := resume(MethodSendMessage, other.ContextID); e.Error == nil || e.Error.Code != CodeInvalidParams {
+		t.Errorf("SendMessage to task in context %s naming context %s: err = %+v, want -32602", task.ContextID, other.ContextID, e.Error)
+	}
+	stored, err := h.srv.store.GetTask(context.Background(), "alice", task.ID)
+	if err != nil || stored.Task.Status.State != TaskStateInputRequired || len(stored.Task.History) != 2 {
+		t.Fatalf("paused task disturbed: %s history=%d (%v)", stored.Task.Status.State, len(stored.Task.History), err)
+	}
+	if e := resume(MethodSendStreamingMessage, other.ContextID); e.Error == nil || e.Error.Code != CodeInvalidParams {
+		t.Errorf("SendStreamingMessage with another context: err = %+v, want -32602", e.Error)
+	}
+	for _, own := range []string{task.ContextID, ""} {
+		if e := resume(MethodSendMessage, own); e.Error != nil {
+			t.Errorf("resume with contextId %q: %+v", own, e.Error)
+		}
+	}
+}
+
 // TestResumeLostVersionRace32004 pins the resume-vs-writer edge: when a
 // competing write bumps the stored version between the resume's read
 // and its WORKING transition, the resume is refused with -32004, the
