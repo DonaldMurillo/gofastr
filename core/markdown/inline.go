@@ -212,7 +212,7 @@ func runLen(s string, i int, ch byte) int {
 }
 
 func findClosingDelim(runs *backtickRuns, links *linkIndex, s string, base, start int, delim byte, run int) int {
-	i := start
+	i, inner := start, 0
 	for i < len(s) {
 		if next := skipLinkOrCode(runs, links, s, base, i); next > i {
 			i = next
@@ -223,8 +223,14 @@ func findClosingDelim(runs *backtickRuns, links *linkIndex, s string, base, star
 			continue
 		}
 		n := runLen(s, i, delim)
-		if n == run && !isBlank(s[i-1]) && (delim != '_' || !wordByteAt(s, i+n)) {
-			return i
+		closes := !isBlank(s[i-1]) && (delim != '_' || !wordByteAt(s, i+n))
+		switch {
+		case closes && (n == run || n == 3 && inner == n-run):
+			return i + n - run
+		case closes && n == inner:
+			inner = 0
+		case i+n < len(s) && !isBlank(s[i+n]) && (delim != '_' || !wordByteBefore(s, i)):
+			inner = n
 		}
 		i += n
 	}
@@ -241,6 +247,8 @@ func skipLinkOrCode(runs *backtickRuns, links *linkIndex, s string, base, i int)
 	case '`':
 		end, open := runs.findCodeEnd(i)
 		return max(i, end) + open
+	case '\\':
+		return min(i+2, len(s))
 	}
 	return i
 }
