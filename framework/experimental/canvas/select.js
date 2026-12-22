@@ -40,8 +40,7 @@
 
   // The element over the drawing. Its form is in a template: an app's own form
   // can be around the drawing, and a form in a form breaks both.
-  const areaOf = (drawing) => document.getElementById(drawing)?.querySelector(':scope > ' + SEL);
-  const area = () => areaOf(id);
+  const area = () => document.getElementById(id)?.querySelector(':scope > ' + SEL);
   const form = (f) => f.querySelector('template').content.firstElementChild;
   const fields = (el) => [...el.querySelectorAll('input')];
   const size = (f) => f.getAttribute('data-fui-canvas-select').split(' ').map(Number);
@@ -55,7 +54,7 @@
   // The box of the request that is out, or else the server's.
   function sent(f) {
     const copy = copies.get(f);
-    return taken(f, copy?.hasAttribute('aria-busy') && !answered.has(copy) ? copy : undefined);
+    return taken(f, copy?.hasAttribute('aria-busy') ? copy : undefined);
   }
 
   function show(f, b) {
@@ -102,18 +101,13 @@
     if (drag) cancel({ pointerId: drag.pointer });
     leave();
     id = next;
-    show(f, box = sent(f));
+    box = sent(f);
     unsent = false;
   }
   // settle ends a submit. A box the server refused was not sent, and one it did
-  // not clear is back. An answer can also have ended the request of another
-  // drawing, so each one the reader has left shows its box again.
+  // not clear is back.
   function settle(f, values, ok) {
     if (ok) fields(form(f)).forEach((input, i) => { input.value = values[i]; });
-    asking.forEach((_, of) => {
-      const other = of !== id && areaOf(of);
-      if (other) show(other, sent(other));
-    });
     if (f !== area()) return;
     if (!ok && box) unsent = true;
     else if (!unsent) {
@@ -146,6 +140,8 @@
       answered.add(copy);
       settle(f, values, detail.ok);
     });
+    // It is busy until its request ends, which a newer one on its signal does too.
+    new MutationObserver(() => f === area() || show(f, sent(f))).observe(copy, { attributeFilter: ['aria-busy'] });
     put(copy, f);
     HTMLFormElement.prototype.requestSubmit.call(copy);
   }

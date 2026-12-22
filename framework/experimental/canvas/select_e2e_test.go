@@ -274,7 +274,7 @@ func TestABoxOnItsWay(t *testing.T) {
 		"Escape, and it is refused":        {"others", `key('a', 'Escape'); await wait(20); log(); await done(422); log(); said(); key('a', 'Escape'); await wait(20); out.push(open.length)`, "none 10%, 10% 10%, Box from 10% to 30% across, 10% to 50% down., 1"},
 		"Escape is refused during a press": {"others", `key('a', 'Escape'); await wait(20); pointer('pointerdown', 0.6); await done(422); log()`, "10% 10%"},
 		"a drag, and it is taken":          {"others", `pointer('pointerdown', 0.6); pointer('pointermove', 0.9); pointer('pointerup', 0.9); await wait(20); await done(200); log(); said()`, "60% 10%, "},
-		"a press after a newer one":        {"rows", `await send('a'); await send('b'); pointer('pointerdown', 0.6); log()`, "10% 12%"},
+		"a newer one still out":            {"rows", `await send('a'); await send('b'); log(); pointer('pointerdown', 0.6); log()`, "10% 12%, 10% 12%"},
 		"a newer one on its signal":        {"rows", `await send('a'); await send('b'); await done(200); log()`, "10% 12%"},
 	} {
 		t.Run(name, func(t *testing.T) {
