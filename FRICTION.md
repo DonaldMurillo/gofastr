@@ -8,6 +8,7 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 |---|---|---|
 | 1 | 7 min | `e2e/level1.mjs`: logged-out redirects and 401s, create/read/update/delete through a real browser |
 | 2 | 10 min | `TestCompaniesAreIsolated`: list, search, export, read, write, delete, batch, transitions, foreign keys and MCP across two companies over HTTPS |
+| 3 | 15 min | `TestRoles`, `TestTeamChanges` over HTTPS; `e2e/level3.mjs` invites a technician and works as them in a browser |
 
 ## Stuck points and surprises
 
@@ -31,6 +32,24 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 - `Scope.MultiTenant` plus `tenant.ResolveMiddleware` covered REST, CSV export, screens, foreign keys and MCP with one flag per entity. My test passed on its first full run.
 - The company sign-up, the membership table and the lookup from user to company are mine: the framework ships no organization or membership battery.
 
+### 12 min, level 3: `CreateOne` refuses a Go `time.Time` for a Timestamp field
+- Trying: create an invite with `"expiresAt": time.Now().Add(...)` from server code.
+- Happened: `validation failed`, with no field in the error text. I had to unwrap `crud.ValidationError` to see `expires_at: must be a valid RFC 3339 timestamp`.
+- Worked: pass `.Format(time.RFC3339)`.
+- Docs: `hooks-and-transactions` shows `errors.As` and `Fields()`; nothing says in-process writes take wire values, not Go values.
+
+### 13 min, level 3: a hook cannot answer 403
+- Trying: a technician may PATCH a job's description but gets 403 for changing its technician.
+- Tried: returning `handler.Fail(403, ...)`, then an error wrapping `crud.ErrForbidden`. Both came back as 400. `ErrForbidden` does mean 403 in live mutations, so I expected it here.
+- Worked: a 40-line middleware (`forbidden.go`) that turns a refusal the hook marked into a 403.
+- Docs: `hooks-and-transactions` does say every `Before*` refusal is 400. I found no per-field write permission.
+
+### 14 min, level 3: `BeforeUpdate` receives form keys that are not fields
+- Trying: let the hook refuse every key except `description`.
+- Happened: saving from the generated form failed with my own 403, because the hook's map also holds `_csrf`. JSON writes pass unknown keys the same way.
+- Worked: list the fields to refuse instead of the ones to allow. An allow list would have been the safer shape.
+- Docs: not mentioned; found by printing the map.
+
 ### Small ones
 - `gofastr init` writes `screens_auth.go` in a form `gofmt` changes.
 - `AGENTS.md` says to `cat .../agents.md` out of the module cache. This run was not allowed to read the module cache, so I used `gofastr docs` and `go doc` instead.
@@ -39,6 +58,8 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 ## Hand-rolled replacements
 
 - Companies, memberships and "which company is this user in" (`company.go`, `identity.go`). `gofastr docs multi-tenant` starts from `verifiedTenantForUser(ctx)` and leaves that part to the app.
+- Invites, joining and the team page (`team.go`, `screens_team.go`). `battery/admin` has role assignment, but for global roles, not a role per company.
+- 403 from a hook (`forbidden.go`), see above.
 
 ## `//gofastr:allow` suppressions
 

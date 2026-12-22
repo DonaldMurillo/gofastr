@@ -7,6 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -36,10 +37,12 @@ func basePaths() map[string]string {
 
 func registerRecordScreens(site *app.App, records *entityui.UI) {
 	for _, s := range sections {
-		member := func(sc *app.Screen) *app.Screen { return sc.WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly) }
-		site.RegisterScreen(member(app.NewScreen(s.path, &listScreen{s: s, ui: records})), nil)
-		site.RegisterScreen(member(app.NewScreen(s.path+"/create", &createScreen{s: s, ui: records})), nil)
-		site.RegisterScreen(member(app.NewScreen(s.path+"/{id}", &recordScreen{s: s, ui: records})), nil)
+		gated := func(sc *app.Screen, verb string) *app.Screen {
+			return sc.WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly).WithPolicy(may(access.Permission(s.entity + ":" + verb)))
+		}
+		site.RegisterScreen(gated(app.NewScreen(s.path, &listScreen{s: s, ui: records}), "read"), nil)
+		site.RegisterScreen(gated(app.NewScreen(s.path+"/create", &createScreen{s: s, ui: records}), "create"), nil)
+		site.RegisterScreen(gated(app.NewScreen(s.path+"/{id}", &recordScreen{s: s, ui: records}), "read"), nil)
 	}
 }
 
@@ -83,6 +86,9 @@ func (r *recordScreen) ScreenType() app.ScreenType               { return app.Sc
 func (r *recordScreen) RenderCtx(ctx context.Context) render.HTML {
 	paths := basePaths()
 	b := r.ui.Record(r.s.entity, r.id).Base(r.s.path).Delete()
+	if r.s.entity == "jobs" && !seesWholeCompany(ctx) {
+		b = b.Omit("title", "customer_id", "site_id", "technician_id", "scheduled_for")
+	}
 	for _, rel := range r.s.related {
 		b = b.RelatedAt(rel, paths[rel])
 	}

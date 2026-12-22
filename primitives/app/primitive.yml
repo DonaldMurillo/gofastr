@@ -29,6 +29,11 @@ invariants:
     rule: Every business entity is scoped to a company. Another company's record answers 404 in the UI, API and MCP.
     enforced_by:
       - test: ..TestCompaniesAreIsolated
+  - id: role-permissions
+    rule: newPolicy grants each role its verbs and technicianRows limits a technician to their own jobs. The wrong role answers 403 and another technician's record 404.
+    enforced_by:
+      - test: ..TestRoles
+      - test: ..TestTeamChanges
   - id: rules-have-one-home
     rule: Durable project rules live in the registry and the agent guide points to them.
     judge: Does the change put a lasting rule in a code comment or a new Markdown file instead of the owning primitive?

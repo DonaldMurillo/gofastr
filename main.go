@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 
@@ -90,6 +91,13 @@ func buildApp() (*framework.App, string, error) {
 	fwApp.Use(auth.SessionMiddleware(authMgr))
 	people := directory{db: db}
 	fwApp.Use(tenant.ResolveMiddleware(people.company))
+	policy, err := newPolicy()
+	if err != nil {
+		return nil, "", err
+	}
+	fwApp.Use(framework.AccessMiddleware(policy, people.roles))
+	fwApp.Use(forbiddenRefusals)
+	guardRows(fwApp)
 	fwApp.Use(auth.CSRF(
 		auth.WithCSRFSecret([]byte(os.Getenv("JWT_SECRET"))),
 		auth.WithCSRFCookieSecure(!dev.Enabled()),
@@ -104,8 +112,15 @@ func buildApp() (*framework.App, string, error) {
 	site.RegisterScreen(app.NewScreen("/welcome", &WelcomeScreen{}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(withoutCompany), nil)
 	fwApp.Router().Post("/company", auth.RequireSession()(createCompany(fwApp)))
+	crew := team{fw: fwApp, people: people}
+	crew.routes()
+	site.RegisterScreen(app.NewScreen("/join", &JoinScreen{}).WithPolicy(auth.SessionPolicy()), nil)
+	site.RegisterScreen(app.NewScreen("/team", &TeamScreen{team: crew}).
+		WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly).WithPolicy(may("team:manage")), nil)
 	paths := basePaths()
-	records := fwApp.EntityUI(entityui.Extensions{}).
+	records := fwApp.EntityUI(entityui.Extensions{Entities: map[string]entityui.Extension{
+		"jobs": {Side: []entityui.SidePanel{visitPanel(fwApp)}},
+	}}).
 		WithRecordPath(func(e *entity.Entity) (string, bool) {
 			p, ok := paths[e.GetName()]
 			return p, ok
@@ -117,7 +132,9 @@ func buildApp() (*framework.App, string, error) {
 	registerRecordScreens(site, records)
 
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
-	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static")))
+	host := uihost.New(site, uihost.WithStaticDir("static"))
+	fwApp.Router().Post("/team/invites", framework.RequirePermission("team:manage")(crew.createInvite(host)))
+	fwApp.Mount(host)
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
@@ -127,6 +144,15 @@ func buildApp() (*framework.App, string, error) {
 		fmt.Printf("  %s Server running at http://%s\n", "✓", boundAddr)
 	})
 	return fwApp, addr, nil
+}
+
+// publicURL is the origin people reach the app at. PUBLIC_URL pins it.
+func publicURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return strings.TrimRight(getEnv("PUBLIC_URL", scheme+"://"+r.Host), "/")
 }
 
 func getEnv(key, fallback string) string {

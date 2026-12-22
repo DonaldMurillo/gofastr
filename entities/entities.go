@@ -36,6 +36,7 @@ func RegisterAll(app *framework.App) {
 	app.Entity("customers", customers())
 	app.Entity("sites", sites())
 	app.Entity("technicians", technicians())
+	app.Entity("invites", invites())
 	app.Entity("jobs", jobs())
 	app.Entity("job_notes", jobNotes())
 }
@@ -61,6 +62,22 @@ func memberships() entity.EntityConfig {
 	}
 }
 
+// invites let an admin add someone. The code itself is never stored.
+func invites() entity.EntityConfig {
+	return entity.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "code_hash", Type: schema.String, Required: true, Unique: true, Hidden: true},
+			{Name: "role", Type: schema.Enum, Values: Roles, Required: true},
+			{Name: "technician_id", Type: schema.Relation, To: "technicians"},
+			{Name: "expires_at", Type: schema.Timestamp, Required: true},
+			{Name: "used_at", Type: schema.Timestamp},
+		},
+		Relations: []entity.Relation{entity.BelongsTo("technician", "technicians", "technician_id")},
+		Scope:     perCompany(),
+		Exposure:  &entity.ExposureConfig{CRUD: new(false)},
+	}
+}
+
 func customers() entity.EntityConfig {
 	return entity.EntityConfig{
 		Fields: []schema.Field{
@@ -74,7 +91,7 @@ func customers() entity.EntityConfig {
 		},
 		SearchFields: []string{"name", "email", "phone"},
 		Scope:        perCompany(),
-		Exposure:     exposed(),
+		Exposure:     exposed("customers"),
 		Display: &entity.DisplayConfig{
 			Singular: "Customer", Plural: "Customers",
 			TitleFields: []string{"name"},
@@ -96,7 +113,7 @@ func sites() entity.EntityConfig {
 		},
 		SearchFields: []string{"name", "address"},
 		Scope:        perCompany(),
-		Exposure:     exposed(),
+		Exposure:     exposed("sites"),
 		Display: &entity.DisplayConfig{
 			Singular: "Site", Plural: "Sites",
 			TitleFields: []string{"name"},
@@ -112,15 +129,17 @@ func technicians() entity.EntityConfig {
 			{Name: "name", Type: schema.String, Required: true, Max: ptr(200)},
 			{Name: "phone", Type: schema.String, Max: ptr(40)},
 			{Name: "skills", Type: schema.String, Max: ptr(400)},
+			{Name: "user_id", Type: schema.String, ReadOnly: true},
 		},
 		Relations:    []entity.Relation{entity.HasMany("jobs", "jobs", "technician_id")},
 		SearchFields: []string{"name", "skills"},
 		Scope:        perCompany(),
-		Exposure:     exposed(),
+		Exposure:     exposed("technicians"),
 		Display: &entity.DisplayConfig{
 			Singular: "Technician", Plural: "Technicians",
 			TitleFields: []string{"name"},
 			Columns:     []string{"name", "phone", "skills"},
+			Fields:      map[string]entity.FieldDisplay{"user_id": {Omit: true}},
 		},
 	}
 }
@@ -148,14 +167,14 @@ func jobs() entity.EntityConfig {
 			Field:   "status",
 			Initial: []string{StatusNew},
 			Transitions: []entity.Transition{
-				{Key: "schedule", Label: "Schedule", From: []string{StatusNew}, To: StatusScheduled},
+				{Key: "schedule", Label: "Schedule", From: []string{StatusNew}, To: StatusScheduled, Permission: "jobs:dispatch"},
 				{Key: "start", Label: "Start", From: []string{StatusScheduled}, To: StatusInProgress},
 				{Key: "complete", Label: "Complete", From: []string{StatusInProgress}, To: StatusCompleted, Stamp: "completed_at"},
-				{Key: "cancel", Label: "Cancel job", From: []string{StatusNew, StatusScheduled, StatusInProgress}, To: StatusCancelled, Variant: "danger"},
+				{Key: "cancel", Label: "Cancel job", From: []string{StatusNew, StatusScheduled, StatusInProgress}, To: StatusCancelled, Variant: "danger", Permission: "jobs:dispatch"},
 			},
 		},
 		Scope:    perCompany(),
-		Exposure: exposed(),
+		Exposure: exposed("jobs"),
 		Display: &entity.DisplayConfig{
 			Singular: "Job", Plural: "Jobs",
 			TitleFields: []string{"title"},
@@ -179,7 +198,7 @@ func jobNotes() entity.EntityConfig {
 		Relations:    []entity.Relation{entity.BelongsTo("job", "jobs", "job_id")},
 		SearchFields: []string{"body"},
 		Scope:        perCompany(),
-		Exposure:     exposed(),
+		Exposure:     exposed("job_notes"),
 		Display: &entity.DisplayConfig{
 			Singular: "Note", Plural: "Notes",
 			TitleFields: []string{"body"},
@@ -191,6 +210,11 @@ func jobNotes() entity.EntityConfig {
 
 func perCompany() *entity.ScopeConfig { return &entity.ScopeConfig{MultiTenant: true} }
 
-func exposed() *entity.ExposureConfig { return &entity.ExposureConfig{MCP: true} }
+// exposed opens an entity over HTTP and MCP behind one permission per verb.
+func exposed(name string) *entity.ExposureConfig {
+	return &entity.ExposureConfig{MCP: true, Access: entity.AccessControl{
+		Read: name + ":read", Create: name + ":create", Update: name + ":update", Delete: name + ":delete",
+	}}
+}
 
 func ptr(f float64) *float64 { return &f }

@@ -85,6 +85,19 @@ func (s *server) value(query string, args ...any) string {
 	return out.String
 }
 
+// exec changes the app's database behind its back.
+func (s *server) exec(query string, args ...any) {
+	s.t.Helper()
+	db, err := sql.Open("sqlite3", os.Getenv("DATABASE_URL"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(query, args...); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
 func selfSigned(t *testing.T) *tls.Config {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
