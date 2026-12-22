@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/battery/storage"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -55,12 +56,14 @@ func buildApp() (*framework.App, string, error) {
 		return nil, "", err
 	}
 
+	store := storage.NewLocalStorage(getEnv("UPLOAD_DIR", "uploads"))
 	fwApp := framework.NewApp(
 		framework.WithConfig(framework.AppConfig{Name: "fieldops"}),
 		framework.WithDB(db),
 		framework.WithAPIPrefix("/api"),
 		// Review Exposure.MCP on each entity before opening /mcp to untrusted callers.
 		framework.WithOutbox(outbox.WithRetention(7*24*time.Hour)),
+		framework.WithFileStorage(store),
 		framework.WithMCP(),
 		framework.WithMCPTools(mcptools.Register),
 	)
@@ -110,6 +113,8 @@ func buildApp() (*framework.App, string, error) {
 
 	site.RegisterScreen(app.NewScreen("/onboarding", &OnboardingScreen{}).WithPolicy(auth.SessionPolicy()), nil)
 	fwApp.Router().Post("/onboarding", http.HandlerFunc(co.handleOnboarding))
+	fwApp.Router().Get(filesURL+"{key...}", serveFiles(fwApp, store))
+	deleteFilesWithJob(fwApp)
 	site.RegisterScreen(app.NewScreen("/board", &BoardScreen{lane: newBoard(fwApp)}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy).WithPolicy(needs("jobs:read")), nil)
 	site.RegisterScreen(app.NewScreen("/team", &TeamScreen{co: co}).
