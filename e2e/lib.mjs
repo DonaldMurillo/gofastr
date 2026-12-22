@@ -49,7 +49,7 @@ export function check(ok, what) {
 
 export const PASSWORD = 'correct-horse-battery';
 
-export async function signUp(page, base, email) {
+export async function signUp(page, base, email, company) {
   page.setDefaultTimeout(8000);
   await page.goto(base + '/register');
   await page.fill('[name=email]', email);
@@ -60,6 +60,11 @@ export async function signUp(page, base, email) {
   await page.fill('[name=password]', PASSWORD);
   await page.click('main button[type=submit]');
   await page.waitForURL((u) => u.pathname !== '/login');
+  if (!company) return;
+  await page.goto(base + '/welcome');
+  await page.fill('[name=name]', company);
+  await page.click('main button[type=submit]');
+  await page.waitForURL(base + '/jobs');
 }
 
 // pick chooses a relation in the entity form's search box.

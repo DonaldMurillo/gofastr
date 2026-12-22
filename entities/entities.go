@@ -19,13 +19,46 @@ const (
 // JobStatuses lists every job state in board order.
 var JobStatuses = []string{StatusNew, StatusScheduled, StatusInProgress, StatusCompleted, StatusCancelled}
 
+// Roles a member can hold in a company.
+const (
+	RoleAdmin      = "admin"
+	RoleDispatcher = "dispatcher"
+	RoleTechnician = "technician"
+)
+
+// Roles lists every role a member can hold.
+var Roles = []string{RoleAdmin, RoleDispatcher, RoleTechnician}
+
 // RegisterAll registers all entity definitions with the app.
 func RegisterAll(app *framework.App) {
+	app.Entity("companies", companies())
+	app.Entity("memberships", memberships())
 	app.Entity("customers", customers())
 	app.Entity("sites", sites())
 	app.Entity("technicians", technicians())
 	app.Entity("jobs", jobs())
 	app.Entity("job_notes", jobNotes())
+}
+
+// companies are the tenants. No route or tool reads this table.
+func companies() entity.EntityConfig {
+	return entity.EntityConfig{
+		Fields:   []schema.Field{{Name: "name", Type: schema.String, Required: true, Max: ptr(200)}},
+		Exposure: &entity.ExposureConfig{CRUD: new(false)},
+	}
+}
+
+// memberships tie one account to one company. Only server code creates them.
+func memberships() entity.EntityConfig {
+	return entity.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "user_id", Type: schema.String, Required: true, Unique: true, ReadOnly: true},
+			{Name: "email", Type: schema.String, Required: true, ReadOnly: true},
+			{Name: "role", Type: schema.Enum, Values: Roles, Required: true},
+		},
+		Scope:    perCompany(),
+		Exposure: &entity.ExposureConfig{CRUD: new(false)},
+	}
 }
 
 func customers() entity.EntityConfig {
@@ -40,6 +73,7 @@ func customers() entity.EntityConfig {
 			entity.HasMany("jobs", "jobs", "customer_id"),
 		},
 		SearchFields: []string{"name", "email", "phone"},
+		Scope:        perCompany(),
 		Exposure:     exposed(),
 		Display: &entity.DisplayConfig{
 			Singular: "Customer", Plural: "Customers",
@@ -61,6 +95,7 @@ func sites() entity.EntityConfig {
 			entity.HasMany("jobs", "jobs", "site_id"),
 		},
 		SearchFields: []string{"name", "address"},
+		Scope:        perCompany(),
 		Exposure:     exposed(),
 		Display: &entity.DisplayConfig{
 			Singular: "Site", Plural: "Sites",
@@ -80,6 +115,7 @@ func technicians() entity.EntityConfig {
 		},
 		Relations:    []entity.Relation{entity.HasMany("jobs", "jobs", "technician_id")},
 		SearchFields: []string{"name", "skills"},
+		Scope:        perCompany(),
 		Exposure:     exposed(),
 		Display: &entity.DisplayConfig{
 			Singular: "Technician", Plural: "Technicians",
@@ -118,6 +154,7 @@ func jobs() entity.EntityConfig {
 				{Key: "cancel", Label: "Cancel job", From: []string{StatusNew, StatusScheduled, StatusInProgress}, To: StatusCancelled, Variant: "danger"},
 			},
 		},
+		Scope:    perCompany(),
 		Exposure: exposed(),
 		Display: &entity.DisplayConfig{
 			Singular: "Job", Plural: "Jobs",
@@ -141,6 +178,7 @@ func jobNotes() entity.EntityConfig {
 		},
 		Relations:    []entity.Relation{entity.BelongsTo("job", "jobs", "job_id")},
 		SearchFields: []string{"body"},
+		Scope:        perCompany(),
 		Exposure:     exposed(),
 		Display: &entity.DisplayConfig{
 			Singular: "Note", Plural: "Notes",
@@ -151,6 +189,8 @@ func jobNotes() entity.EntityConfig {
 	}
 }
 
-func exposed() *entity.ExposureConfig { return &entity.ExposureConfig{} }
+func perCompany() *entity.ScopeConfig { return &entity.ScopeConfig{MultiTenant: true} }
+
+func exposed() *entity.ExposureConfig { return &entity.ExposureConfig{MCP: true} }
 
 func ptr(f float64) *float64 { return &f }

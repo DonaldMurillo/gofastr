@@ -36,10 +36,10 @@ func basePaths() map[string]string {
 
 func registerRecordScreens(site *app.App, records *entityui.UI) {
 	for _, s := range sections {
-		signedIn := auth.SessionPolicy()
-		site.RegisterScreen(app.NewScreen(s.path, &listScreen{s: s, ui: records}).WithPolicy(signedIn), nil)
-		site.RegisterScreen(app.NewScreen(s.path+"/create", &createScreen{s: s, ui: records}).WithPolicy(signedIn), nil)
-		site.RegisterScreen(app.NewScreen(s.path+"/{id}", &recordScreen{s: s, ui: records}).WithPolicy(signedIn), nil)
+		member := func(sc *app.Screen) *app.Screen { return sc.WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly) }
+		site.RegisterScreen(member(app.NewScreen(s.path, &listScreen{s: s, ui: records})), nil)
+		site.RegisterScreen(member(app.NewScreen(s.path+"/create", &createScreen{s: s, ui: records})), nil)
+		site.RegisterScreen(member(app.NewScreen(s.path+"/{id}", &recordScreen{s: s, ui: records})), nil)
 	}
 }
 
