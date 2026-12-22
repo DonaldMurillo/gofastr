@@ -266,6 +266,21 @@ func coercePKValue(reg entity.Registry, ent *entity.Entity, colName string, val 
 	return val
 }
 
+// childKey binds val as the target's key column; ok is false for a value
+// that can equal no stored key, which the database or its driver refuses.
+func (ch *CrudHandler) childKey(target *entity.Entity, targetPK string, val any) (key any, ok bool) {
+	key = coercePKValue(ch.Registry, target, targetPK, val)
+	switch key.(type) {
+	case map[string]any, []any:
+		return nil, false
+	case string, json.Number, float64, float32, bool:
+		return key, !slices.ContainsFunc(entity.ValueFields(ch.Registry, target), func(f schema.Field) bool {
+			return f.Name == targetPK && f.Type == schema.Int
+		})
+	}
+	return key, true
+}
+
 // checkChildOwnership refuses, with errNotFound, a child that is missing,
 // belongs to another parent, or is hidden from the caller.
 func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, targetPK, fkCol string, childIDVal, parentID any) error {
@@ -298,7 +313,10 @@ func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request,
 	if err != nil {
 		return err
 	}
-	coercedChildID := coercePKValue(ch.Registry, target, targetPK, childIDVal)
+	coercedChildID, ok := ch.childKey(target, targetPK, childIDVal)
+	if !ok {
+		return fmt.Errorf("%w: child %s/%v names no row", errNotFound, target.GetName(), childIDVal)
+	}
 	coercedParentID := coercePKValue(ch.Registry, ch.Entity, parentPK, parentID)
 	q, allArgs := scopedTargetQuery(ctx, target, table, "1", conds, []any{coercedChildID, coercedParentID}, ch.Registry)
 	var belongs int
@@ -380,7 +398,10 @@ func (ch *CrudHandler) checkTargetRowScope(ctx context.Context, r *http.Request,
 	if err != nil {
 		return fmt.Errorf("target key %q: %w", targetPK, err)
 	}
-	coercedID := coercePKValue(ch.Registry, target, targetPK, idVal)
+	coercedID, ok := ch.childKey(target, targetPK, idVal)
+	if !ok {
+		return fmt.Errorf("%w: target %s/%v names no row", errNotFound, target.GetName(), idVal)
+	}
 	q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(pkCol),
 		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(pkCol))}, []any{coercedID}, ch.Registry)
 	var hit any

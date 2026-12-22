@@ -155,6 +155,10 @@ invariants:
     rule: A cascade child whose generated key is sent as "" or null is a child sent without a key, whatever the relation type, so it is created (a has_one update still finds the parent's existing child).
     enforced_by:
       - test: framework/crud.TestCascadeChildBlankIDIsCreated
+  - id: unusable-child-id-is-not-found
+    rule: A has_one, has_many or many_to_many child id that can equal no value of the target's key (text, a fraction or a bool for an Int key, an object or list for any) answers 404 on both engines, never the driver's error as a 500; a many_to_many number that is no exact integer keeps its 400 (link-target-reachable).
+    enforced_by:
+      - test: framework/crud.TestCascadeChildUnusableIDIsNotFound
   - id: batch-delete-requires-ids
     rule: An HTTP batch delete with a null or empty ID marks the failing item, rolls back prior deletes and skips later items.
     enforced_by:
