@@ -82,6 +82,47 @@ func TestRegisterServesScript(t *testing.T) {
 	}
 }
 
+// The client compares the build a page came from with the build on the
+// stream, so every answer names its build, under the id the stream sends.
+func TestResponsesNameTheirBuild(t *testing.T) {
+	r := router.New()
+	dev.RegisterLiveReload(r)
+	r.Get("/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Add("Server-Timing", "db;dur=3")
+	}))
+	page := func() string {
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/", nil))
+		return strings.Join(rr.Header().Values("Server-Timing"), ", ")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	stream := httptest.NewRecorder()
+	r.ServeHTTP(stream, httptest.NewRequest(http.MethodGet, dev.LiveReloadStreamURL, nil).WithContext(ctx))
+	_, id, _ := strings.Cut(stream.Body.String(), "event: ready\ndata: ")
+	id, _, _ = strings.Cut(id, "\n")
+	if want := `gofastr-build;desc="` + id + `", db;dur=3`; id == "" || page() != want {
+		t.Errorf("Server-Timing = %q, want %q", page(), want)
+	}
+	dev.WithdrawLiveReload(r)
+	if got := page(); got != "db;dur=3" {
+		t.Errorf("Server-Timing after the withdrawal = %q, want the handler's own only", got)
+	}
+}
+
+func TestSwapHasItsOwnOptOut(t *testing.T) {
+	for env, want := range map[string]string{"": "true", "0": "false", "false": "false", "1": "true", "nope": "true"} {
+		t.Setenv("GOFASTR_DEV_SWAP", env)
+		r := router.New()
+		dev.RegisterLiveReload(r)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, dev.LiveReloadScriptURL, nil))
+		if !strings.Contains(rr.Body.String(), "liveReload("+want+");") {
+			t.Errorf("GOFASTR_DEV_SWAP=%q: the script does not call liveReload(%s)", env, want)
+		}
+	}
+}
+
 func TestRegisterSSEReadyEvent(t *testing.T) {
 	r := router.New()
 	dev.RegisterLiveReload(r)

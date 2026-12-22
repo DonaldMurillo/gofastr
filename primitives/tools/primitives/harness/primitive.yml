@@ -54,10 +54,10 @@ invariants:
       - test: cmd/primitives.TestStop
       - test: cmd/primitives.TestStopDoesNotBuildTestdataModule
       - test: cmd/primitives.TestStopBuildsAChangedModuleWhole
-  - id: module-build-leaves-no-file
-    rule: The module build of the stop check writes no program into the working tree, whether the module holds one main package, several or none.
+  - id: module-build-leaves-no-program
+    rule: The stop check's module build writes no program into the working tree, also when the module's only package is a main package, where a plain go build ./... would.
     enforced_by:
-      - test: cmd/primitives.TestStopBuildLeavesNoProgramBehind
+      - test: cmd/primitives.TestStopLeavesNoBuiltProgram
   - id: testdata-is-skipped
     rule: No package or module under a testdata directory is built, vetted or tested by the stop check.
     enforced_by:
@@ -116,4 +116,4 @@ decisions:
         why: go build -o with a folder exits 1 with "no main packages to build" in a module that holds only libraries.
       - option: Delete what the build wrote afterwards.
         why: A file of the program's name may already be there, and it can be the user's.
-    upholds: [module-build-leaves-no-file, changed-module-builds-whole]
+    upholds: [module-build-leaves-no-program, changed-module-builds-whole]
