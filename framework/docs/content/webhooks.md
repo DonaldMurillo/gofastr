@@ -253,7 +253,8 @@ last error, so the deliveries list never shows the address either.
 
 Every answer is `Cache-Control: no-store`. The routes read only a JSON
 body of at most 64 KiB (`415` for any other content type, `413` past the
-limit), and a forgeable cross-site write — including a sandboxed-iframe
+limit, `400` with reason `body_unreadable` when the body fails to
+arrive), and a forgeable cross-site write — including a sandboxed-iframe
 `Origin: null` post with no `Sec-Fetch-Site` header — is refused (`403`)
 before `Config.Middleware` (rate limiters) or any route runs, the
 bodyless `test`, `replay` and `rotate-secret` posts included.
