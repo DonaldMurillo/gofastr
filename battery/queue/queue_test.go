@@ -463,7 +463,7 @@ func (m *mockRedis) Eval(_ context.Context, script string, keys []string, args .
 	if script == moveScript {
 		return m.evalMove(keys, args)
 	}
-	if script != eraseScript || len(keys) != 5 || len(args) != 2 {
+	if script != eraseScript || len(keys) != 6 || len(args) != 2 {
 		return nil, fmt.Errorf("mockRedis: unknown script call")
 	}
 	m.mu.Lock()
@@ -475,39 +475,39 @@ func (m *mockRedis) Eval(_ context.Context, script string, keys []string, args .
 		var v map[string]json.RawMessage
 		return json.Unmarshal([]byte(raw), &v) == nil && string(v["user_id"]) == uid
 	}
-	var n int64
-	for i, key := range keys[:2] {
-		for f, raw := range m.hashes[key] {
-			if i == 1 {
-				var e map[string]any
-				if json.Unmarshal([]byte(raw), &e) != nil {
-					continue
-				}
-				job, _ := e["job"].(string)
-				raw = job
-			}
-			if names(raw) {
-				n++
-				if !dry {
-					delete(m.hashes[key], f)
-				}
-			}
-		}
+	claimNames := func(raw string) bool {
+		var e map[string]any
+		_ = json.Unmarshal([]byte(raw), &e)
+		job, _ := e["job"].(string)
+		return names(job)
 	}
+	n := m.eraseHash(keys[0], names, dry) + m.eraseHash(keys[1], claimNames, dry)
 	for _, key := range keys[2:] {
-		kept := m.lists[key][:0:0]
-		for _, raw := range m.lists[key] {
-			if names(raw) {
-				n++
-				if !dry {
-					continue
-				}
-			}
-			kept = append(kept, raw)
-		}
-		m.lists[key] = kept
+		n += m.eraseList(key, names, dry)
 	}
 	return n, nil
+}
+
+func (m *mockRedis) eraseHash(key string, names func(string) bool, dry bool) (n int64) {
+	for f, raw := range m.hashes[key] {
+		if !names(raw) {
+			continue
+		}
+		n++
+		if !dry {
+			delete(m.hashes[key], f)
+		}
+	}
+	return n
+}
+
+func (m *mockRedis) eraseList(key string, names func(string) bool, dry bool) int64 {
+	kept := slices.DeleteFunc(slices.Clone(m.lists[key]), names)
+	n := len(m.lists[key]) - len(kept)
+	if !dry {
+		m.lists[key] = kept
+	}
+	return int64(n)
 }
 
 // noScripts, embedded beside *mockRedis, hides mockRedis's Eval: two
