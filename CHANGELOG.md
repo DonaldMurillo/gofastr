@@ -159,6 +159,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **The webhook management routes answer `400` when a request body breaks
+  off.** They answered `413`, as if the body were too large.
 - **A process module that answers and exits right away has its answer
   delivered.** The host sometimes reported the exit instead and answered `503`
   with `Retry-After`, which asked the client to repeat a write already made.
