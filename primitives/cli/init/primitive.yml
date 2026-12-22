@@ -35,6 +35,11 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/initcmd.TestInitProjectRegistry
       - test: cmd/gofastr/internal/initcmd.TestProjectCommitHookChecksIndex
+  - id: scaffold-connects-claude-code
+    rule: Every template with framework onboarding lists gofastr dev mcp in .mcp.json, and an existing .mcp.json is kept.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestInitProjectRegistry
+      - test: cmd/gofastr/internal/initcmd.TestInitKeepsProjectRulesAndHooks
   - id: starter-tests-match-the-registry
     rule: A fresh starter registers its port test and any template-specific tests in the app primitive. In-place initialization keeps an existing main_test.go and only names tests it supplied.
     enforced_by:

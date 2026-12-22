@@ -35,6 +35,10 @@ invariants:
     rule: UpdateRoles stores an empty role list as empty, not ["user"].
     enforced_by:
       - test: battery/auth.TestUpdateRolesEmptyStaysEmpty
+  - id: created-with-no-roles
+    rule: CreateUser stores nil roles as ["user"] and an empty list as no roles, in the one insert.
+    enforced_by:
+      - test: battery/auth.TestDevAccountWithNoRolesIsOneWrite
   - id: auth-entities-private
     rule: UserEntityConfig and SessionEntityConfig turn CRUD and MCP off, and VerifyAuthEntitiesPrivate warns for any version of them registered with either on.
     enforced_by:
