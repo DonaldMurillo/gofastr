@@ -38,6 +38,44 @@ func TestFenceUnderListItem(t *testing.T) {
 	}
 }
 
+// An item whose first line starts a block holds that block. The first line
+// was read as text, so a fence's code came out as prose before an empty
+// code box, and a heading, quote or nested list kept its marker.
+func TestBlockOnAnItemsFirstLine(t *testing.T) {
+	const code = "<pre tabindex=\"0\"><code class=\"language-go\">x := 1\n\n  y()\n</code></pre>\n"
+	cases := map[string]string{
+		"- ```go\n  x := 1\n\n    y()\n  ```\n- two":      "<ul>\n  <li>" + code + "</li>\n  <li>two</li>\n</ul>\n",
+		"1. ```go\n   x := 1\n\n     y()\n   ```\n2. two": "<ol>\n  <li>" + code + "</li>\n  <li>two</li>\n</ol>\n",
+		"* ~~~go\n  x := 1\n\n    y()\n  ~~~\n  after":    "<ul>\n  <li>" + code + "<p>after</p>\n</li>\n</ul>\n",
+		"- ```\n  a\n- two":                               "<ul>\n  <li><pre tabindex=\"0\"><code>a\n</code></pre>\n</li>\n  <li>two</li>\n</ul>\n",
+		"- ```":                                           "<ul>\n  <li><pre tabindex=\"0\"><code></code></pre>\n</li>\n</ul>\n",
+		"- # Setup\n  text":                               "<ul>\n  <li><h1 id=\"setup\">Setup</h1>\n<p>text</p>\n</li>\n</ul>\n",
+		"- > quoted\n  > more":                            "<ul>\n  <li><blockquote>\n<p>quoted\nmore</p>\n</blockquote>\n</li>\n</ul>\n",
+		"- - a\n  - b\n- c":                               "<ul>\n  <li><ul>\n  <li>a</li>\n  <li>b</li>\n</ul>\n</li>\n  <li>c</li>\n</ul>\n",
+		"1. - a\n   - b":                                  "<ol>\n  <li><ul>\n  <li>a</li>\n  <li>b</li>\n</ul>\n</li>\n</ol>\n",
+		"- 3. a\n  4. b":                                  "<ul>\n  <li><ol start=\"3\">\n  <li>a</li>\n  <li>b</li>\n</ol>\n</li>\n</ul>\n",
+		"- | a | b |\n  |--|--|\n  | 1 | 2 |":             "<ul>\n  <li><table>\n<thead>\n<tr><th>a</th><th>b</th></tr>\n</thead>\n<tbody>\n<tr><td>1</td><td>2</td></tr>\n</tbody>\n</table>\n</li>\n</ul>\n",
+		"- * * *":                                         "<ul>\n  <li><hr>\n</li>\n</ul>\n",
+		"- <!-- note -->\n  text":                         "<ul>\n  <li><p>text</p>\n</li>\n</ul>\n",
+		"- `x` and\n  more\n- #1\n- 3.5\n- -1\n- [ ] todo\n- a | b": "<ul>\n  <li><code>x</code> and\nmore</li>\n  <li>#1</li>\n  <li>3.5</li>\n  <li>-1</li>\n  <li>[ ] todo</li>\n  <li>a | b</li>\n</ul>\n",
+	}
+	for src, want := range cases {
+		if got := string(RenderHTML(src)); got != want {
+			t.Errorf("%q:\n got %q\nwant %q", src, got, want)
+		}
+	}
+}
+
+// Markers on one line nest a list each, so they share the nesting cap: a
+// line of 50,000 renders in the time of 32.
+func TestMarkersOnOneLineAreBounded(t *testing.T) {
+	renderWithin(t, "markers on one line", strings.Repeat("- ", 50000)+"x", 5*time.Second)
+	got := string(RenderHTML(strings.Repeat("- ", 50) + "x"))
+	if n := strings.Count(got, "<ul>"); n != maxBlockquoteDepth {
+		t.Errorf("50 markers on one line rendered %d lists, want %d", n, maxBlockquoteDepth)
+	}
+}
+
 // Items separated by a blank line are one list. As two lists, a numbered
 // one counted 1, 1.
 func TestBlankLineBetweenItemsKeepsOneList(t *testing.T) {

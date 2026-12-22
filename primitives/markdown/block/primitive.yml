@@ -57,6 +57,11 @@ invariants:
       - test: core/markdown.TestFenceUnderListItem
       - test: core/markdown.TestBlankLineBetweenItemsKeepsOneList
       - test: core/markdown.TestIndentedListSiblings
+  - id: list-item-first-line-may-start-a-block
+    rule: A list item's first line is read as any other line is, so a fence, heading, blockquote, table, rule, comment block or nested list may start on it, and markers on one line count against the nesting cap.
+    enforced_by:
+      - test: core/markdown.TestBlockOnAnItemsFirstLine
+      - test: core/markdown.TestMarkersOnOneLineAreBounded
   - id: table-cells-are-safe
     rule: A table splits rows on unescaped pipes only, ignores separator cells past the header's count, and writes alignment as class md-align-left, -right or -center, never an inline style.
     enforced_by:

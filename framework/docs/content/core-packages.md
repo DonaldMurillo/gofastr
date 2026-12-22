@@ -88,7 +88,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Direct for all SSR markup. Start at `core/render/html.go` (`HTML`, `HTMLHandler`) or `core/render/node.go` (`Node` / `Buf` for single-buffer streaming).
 
 ### `core/markdown`
-- **What:** CommonMark-subset renderer with no third-party Markdown library, emitting `render.HTML` with all raw HTML escaped, safe URL filtering (`core-ui/urlsafe`), frontmatter stripping, table `\|` escapes, and `ParseFenceInfo` (`Lang` + `Meta` on `data-meta`, consumed by `ui.Markdown` / `CodeBlock`).
+- **What:** CommonMark-subset renderer with no third-party Markdown library, emitting `render.HTML` with all raw HTML escaped, safe URL filtering (`core-ui/urlsafe`), frontmatter stripping, table `\|` escapes, list items that may start with any block (``- ```go``), and `ParseFenceInfo` (`Lang` + `Meta` on `data-meta`, consumed by `ui.Markdown` / `CodeBlock`).
 - **Use:** Direct. Start at `core/markdown/markdown.go` (`Render`).
 
 ### `core/static`
