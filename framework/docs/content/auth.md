@@ -114,7 +114,7 @@ mgr.SetSessionStore(auth.NewEntitySessionStore(db, "sessions"))
 
 - `auth.HashPassword(pw)` returns a hash from `auth.DefaultHasher` (`auth.ErrPasswordEmpty` on an empty password); `auth.CheckPassword(pw, hash)` returns a bool. Use them for seeds and custom stores instead of calling bcrypt.
 - `auth.DefaultHasher` defaults to `auth.BcryptHasher{}`. Switch to `auth.Argon2Hasher{}` (64 MiB, t=3, p=2) before `Init`; `CheckPassword` checks the `$argon2id$` prefix so legacy bcrypt rows continue working.
-- `ValidatePasswordStrength` enforces at least `RecommendedMinPasswordBytes` (8) characters (up to 128 bytes).
+- `ValidatePasswordStrength` enforces at least `RecommendedMinPasswordBytes` (8) characters. The built-in handlers also refuse a password over 128 bytes; the function itself has no upper limit.
 - `POST /auth/password` (`{"current_password", "password"}`, optional `"confirm_password"`) requires an interactive non-pending cookie session (never API tokens or embed grants) and refuses cross-site requests, missing sessions, and non-JSON content types (`415`) before counting against the shared per-IP login limiter. On success it rotates the caller's session cookie, revokes all other sessions, purges reset/magic-link tokens, and invalidates older JWTs (JWTs embed a tag derived from the password hash). API tokens stay active.
 
 ### Canonical emails
@@ -127,7 +127,7 @@ All auth flows canonicalize emails via `auth.CanonicalEmail` (strip invisible/bi
 - `application/json`: JSON response (`200` with `{user, token}` on login; `202 {"accepted": true}` on register—uniform for free or taken emails, never auto-logs in, burns the same hash work either way; optional `AuthConfig.RegisterEmailSender` notifies existing holders async).
 - `application/x-www-form-urlencoded` or `multipart/form-data` (1 MiB cap, no file parts): `303` redirect to `?next=` (validated same-origin path starting with `/`) or `/`. Failed form posts redirect `303` back to same-origin `Referer` or configured fallbacks (`auth.SetDefaultLoginErrorPath("/login")`, `auth.SetDefaultRegisterErrorPath("/register")`) with `?error=<code>`. Standard codes include `invalid_credentials`, `credentials_required`, `weak_password`, and `rate_limit`.
 
-Duplicate or case-folded JSON/form keys (and unknown JSON keys) are refused with `400`.
+Duplicate, case-folded and unknown JSON keys, and repeated form fields, are refused with `400`. A form field spelled in another case is ignored.
 
 Build login forms with `ui.Form`, `ui.Control` (`AutoComplete: "username"`, `NoSpellCheck: true`), and `ui.PasswordInput` (`Autocomplete: "current-password"` or `"new-password"`).
 
@@ -300,7 +300,7 @@ app.Use(auth.TokenMiddleware(mgr.UserStore(), ss, ts, auth.WithTokenAudit(auditS
 app.Use(auth.RequireAPIScopes("/api")) // enforces <resource>:read / <resource>:write across /api; the prefix is cleaned like WithAPIPrefix's
 ```
 
-- **Scopes narrow capabilities:** Scopes follow `resource:verb` with `*` wildcards (`posts:*`, `*:read`, `*:*`; max 32 scopes). Sessions and JWTs pass `auth.RequireScope` / `auth.RequireAPIScopes` unscoped; API tokens must hold the required scope on the route, on any `?include=` / `?rel.field=` / cascade target, and `"role:<name>"` for role gates (`RequireRole`, `MCPRole`). Without `RequireAPIScopes` or `RequireScope`, token scopes are advisory only.
+- **Scopes narrow capabilities:** Scopes follow `resource:verb` with `*` wildcards (`posts:*`, `*:read`, `*:*`; max 32 scopes). Sessions and JWTs pass `auth.RequireScope` / `auth.RequireAPIScopes` unscoped; API tokens must hold the required scope on the route, on any `?include=` / `?rel.field=` / cascade target, and `"role:<name>"` for role gates (`RequireRole`, `MCPRole`). Without `RequireAPIScopes` or `RequireScope`, scopes still limit what declared `Access` permissions, role gates and relation reads allow, but a route with no permission of its own does not check them.
 - **Self-service (`TokensPlugin`):** `POST/GET /auth/tokens` and `DELETE /auth/tokens/{id}` require an interactive browser session (and completed 2FA if enrolled)—an API token or embed grant cannot mint or list tokens (`401`). Omitted `ttl_seconds` mints a non-expiring token.
 - **Generated clients:** Set `client.Token = plaintext`; Bearer requests skip CSRF automatically.
 
@@ -550,7 +550,7 @@ oauth := auth.NewOAuth2Plugin(auth.OAuth2Config{
 
 ## Rate limiting & security audit trail
 
-All auth endpoints ship with built-in per-IP rate-limit floors (plus per-account login limits and a shared per-address mail cooldown `MailAddressRateLimit` across magic-link and password-reset endpoints). `X-Forwarded-For` is ignored unless `TrustForwardedFor: true` (and `TrustedProxies` for multi-hop proxies) is set.
+Endpoints that take a credential, send mail or finish a sign-in ship with built-in per-IP rate-limit floors. `/auth/me`, `/auth/logout`, `/auth/tokens`, `/auth/accounts`, `/auth/unlink`, the OAuth start and link routes, the magic-link confirm page, and 2FA enroll, disable and backup-codes have none, so add your own [rate limit](rate-limit.md) if you need one there. Login is also limited per account, and the magic-link and password-reset endpoints share a per-address mail cooldown (`MailAddressRateLimit`). `X-Forwarded-For` is ignored unless `TrustForwardedFor: true` (and `TrustedProxies` for multi-hop proxies) is set.
 
 Limits are in-memory per replica by default. Share them across replicas with a SQL store (fails closed on store errors):
 

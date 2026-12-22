@@ -19,7 +19,7 @@ gofastr upgrade --from vA.B.C   # if go.mod was already bumped before scanning
 
 Notes on `gofastr upgrade`:
 - Exits `1` while any **BREAKING** edit note still matches your code (`2` for a refused downgrade without `--allow-downgrade`).
-- Lists any unreadable, oversized (>8 MiB), symlink-escaping, or complex build-tag files under **Unscanned** so you can review them manually.
+- Lists any unreadable, oversized (>8 MiB), symlink-escaping, or complex build-tag files in a note at the end (`could not be scanned`) so you can review them manually.
 - Reports any [unmounted](unmount.md) framework packages with links to their upstream diffs (never overwrites unmounted copies).
 
 ## Manual upgrade checklist
@@ -57,4 +57,4 @@ GoFastr's `go.mod` pins chromedp, and Go's minimal version selection gives your 
 - **Running `go get` without updating the `gofastr` CLI:** generators, `gofastr build` gates, and embedded docs fall out of sync with your module version.
 - **Running `gofastr upgrade` with the old CLI binary:** install the target CLI first so it carries the target release's migration notes.
 - **Bumping `go.mod` before running `gofastr upgrade` without `--from`:** `gofastr upgrade` sees you're already on the target version and skips intermediate notes. Pass `--from vOld`.
-- **Ignoring the **Unscanned** list:** review unscanned files before assuming zero matches means a clean migration.
+- **Ignoring the `could not be scanned` note:** review unscanned files before assuming zero matches means a clean migration.

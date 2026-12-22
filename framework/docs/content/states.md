@@ -42,11 +42,11 @@ What GoFastr generates and enforces automatically:
 - Moving from a state not listed in `From` returns `409 Conflict`.
 - Missing `Permission` returns `403 Forbidden`.
 - Missing or out-of-scope row (`OwnerField` / `MultiTenant` / `SoftDelete`) returns `404 Not Found`.
-- Transitions run the entity's normal `BeforeUpdate` and `AfterUpdate` hooks—call `crud.TransitionFromContext(ctx)` inside those hooks to inspect which transition is running, run domain checks (like verifying line items exist before sending), or enqueue post-commit side effects.
+- Transitions run the entity's normal `BeforeUpdate` and `AfterUpdate` hooks—call `crud.TransitionFromContext(ctx)` inside those hooks to inspect which transition is running, run domain checks (like verifying line items exist before sending), or write an outbox row. Both hooks run inside the transaction, so an error from either rolls the transition back.
 
 ## Common mistakes
 
 - **Trying to update a state-managed field via `PATCH /invoices/{id}`:** direct writes to the state column are rejected. Call `POST /invoices/{id}/transitions/{key}` (or the typed transition helper in Go).
 - **Forgetting to list the `Stamp` column in `Fields`:** every `Stamp` target must be a declared `schema.Timestamp` or `schema.Date` field on the entity.
-- **Putting side effects (sending email, charging a card) inside `BeforeUpdate`:** `BeforeUpdate` runs inside the DB transaction. Enqueue jobs or call external APIs in `AfterUpdate` (or write to an outbox in the transaction).
+- **Putting side effects (sending email, charging a card) inside `BeforeUpdate` or `AfterUpdate`:** both run inside the DB transaction, so the effect survives a rollback. Subscribe to the entity's `entity.updated` event, which is published after the commit, or use the [outbox](events.md).
 - **Omitting `Variant: "danger"` on irreversible moves like `void` or `cancel`:** marking destructive moves `Variant: "danger"` keeps them styled as destructive actions with confirmation in entityui.

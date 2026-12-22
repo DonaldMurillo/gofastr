@@ -26,7 +26,7 @@ Security bugs: see [SECURITY.md](SECURITY.md). Do not open a public issue.
 
 ```sh
 make build       # → dist/gofastr, dist/kiln
-make build-all   # also builds every example into dist/examples/
+make build-all   # also builds site and meridian into dist/examples/
 ```
 
 `dist/` is the **only** sanctioned build output location and is gitignored.
@@ -53,7 +53,7 @@ SHORT=1 ./scripts/test-all.sh          # -short, skips the slow suites
 ```
 
 Quick iteration: `go test ./path/to/pkg/` on the packages you touched, plus
-`make test` (`-short ./...`) for a fast sweep.
+`make test` (`-short`, the packages your change affects) for a fast sweep.
 
 `scripts/coverage-floors.sh` fails closed when a successful test run emits
 no coverage percentage (for example, `[no test files]`). It names the

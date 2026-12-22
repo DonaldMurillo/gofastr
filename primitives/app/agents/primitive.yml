@@ -124,6 +124,7 @@ invariants:
     rule: Every well-known handler sets X-Content-Type-Options nosniff directly, even without DefaultMiddleware.
     enforced_by:
       - test: framework.TestWellKnownSetsNoSniff
+      - test: framework/uihost.TestAgentCardAndJWKSSetNoSniffThemselves
 decisions:
   - id: a2a-through-app-router
     date: 2026-11-16

@@ -57,10 +57,15 @@ invariants:
     enforced_by:
       - test: battery/consent.TestGrantCountsForThePolicyShown
   - id: refusal-deletes-the-categorys-cookies
-    rule: A saved choice expires each request cookie that a refused category's Cookies name and no granted category's do, for the host and each parent domain of two or more labels, in the partitioned jar too, and New panics on a name or pattern that covers a cookie GoFastr sets, any __Host- name included.
+    rule: Within the bound of refusal-answer-is-bounded, a saved choice expires each request cookie that a refused category's Cookies name and no granted category's do, for the host and each parent domain of two or more labels, in the partitioned jar too, and New panics on a name or pattern that covers a cookie GoFastr sets, any __Host- name included.
     enforced_by:
       - test: battery/consent.TestRefusingDeletesTheCategorysCookies
       - test: battery/consent.TestConfigRefusesIneffective
+  - id: refusal-answer-is-bounded
+    rule: The Set-Cookie headers that delete refused cookies take at most 8 KiB of one answer, after the choice's own; a cookie is deleted from every place or, when that does not fit, from none, so choices saved again delete the rest, apart from a cookie whose own deletions pass 8 KiB; and a host or parent that is no valid cookie domain gets no header, so no request makes the answer or the log grow with its Host or its cookies.
+    enforced_by:
+      - test: battery/consent.TestRefusalAnswerIsBounded
+      - test: battery/consent.TestRepeatedRefusalsDeleteTheRest
   - id: saved-note-reads-the-choice
     rule: The settings page says a choice is saved only when its request carries a valid choice.
     enforced_by:

@@ -79,7 +79,7 @@ gofastr dev                           # dev server with hot reload; the loop for
 
 When `go.mod` does not yet require GoFastr, `gofastr generate` pins the framework version matching your CLI so `go mod tidy` resolves compatible dependencies.
 
-The generated files are plain `package main` Go (`main.go`, `app.go`, `screens_register.go`, `screen_home.go`) plus `entities/notes.go`, `entities/register.go`, and `entities/events.go`. Smoke-test the REST API (under `/api`, the default `api_prefix`) and the SSR UI:
+The generated files are plain `package main` Go, among them `main.go`, `app.go`, `screens_register.go` and `screen_notes_crud.go` (the screens bound to `notes`), plus `entities/notes.go`, `entities/register.go`, and `entities/events.go`. Smoke-test the REST API (under `/api`, the default `api_prefix`) and the SSR UI:
 
 ```bash
 curl -s -X POST http://localhost:8080/api/notes \
@@ -109,18 +109,23 @@ app.Entity("notes", framework.EntityConfig{
 	Exposure: &framework.ExposureConfig{
 		MCP: true,
 		Access: framework.AccessControl{
+			Create: "notes:write",
+			Update: "notes:write",
 			Delete: "notes:delete",
 		},
 	},
 })
 ```
 
-Wire a `RolePolicy` and `access.Middleware` in `app.go` (after `auth.SessionMiddleware`) so roles such as `admin` or `editor` actually hold `notes:delete` (without a policy, every delete returns `403`):
+Once any `Access` permission is set, a write with no permission of its own is refused for everyone, so name all three.
+
+Wire a `RolePolicy` and `access.Middleware` in `app.go` (after `auth.SessionMiddleware`) so roles such as `admin` or `editor` actually hold `notes:delete`, and signed-in users (role `user`) hold `notes:write` (without a policy, every write returns `403`):
 
 ```go
 policy := framework.NewRolePolicy()
-policy.Grant("admin", "notes:delete")
-policy.Grant("editor", "notes:delete")
+policy.Grant("user", "notes:write")
+policy.Grant("admin", "notes:write", "notes:delete")
+policy.Grant("editor", "notes:write", "notes:delete")
 fwApp.Use(access.Middleware(policy, func(ctx context.Context) []string {
 	if u := auth.GetCurrentUser(ctx); u != nil {
 		return u.GetRoles()
@@ -176,6 +181,12 @@ type AboutScreen struct{ component.ContextOnly }
 func (s *AboutScreen) ScreenTitle(context.Context) string { return "About Notes" }
 func (s *AboutScreen) ScreenType() app.ScreenType         { return app.ScreenPage }
 
+// Generated apps run in strict mode, which refuses to boot with a page that
+// has no description.
+func (s *AboutScreen) ScreenDescription(context.Context) string {
+	return "What the notes app is and how it is built."
+}
+
 func (s *AboutScreen) RenderCtx(ctx context.Context) render.HTML {
 	return ui.Container(ui.ContainerConfig{},
 		ui.PageHeader(ui.PageHeaderConfig{
@@ -186,7 +197,7 @@ func (s *AboutScreen) RenderCtx(ctx context.Context) render.HTML {
 }
 ```
 
-Register it alongside your generated screens in `screens_register.go`:
+Register it alongside your generated screens, inside `mountGenerated` in `screens_register.go`:
 
 ```go
 site.Register("/about", &AboutScreen{}, nil)

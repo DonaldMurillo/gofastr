@@ -372,19 +372,15 @@ func BenchmarkTier1_BatchVsN(b *testing.B) {
 // BenchmarkTier1_StreamingVsBuffered compares the buffered list response
 // (default) against the streaming JSON response (?stream=true).
 //
-// Caveat: parsePagination clamps `?limit=` to ≤100 (MaxPageSize), so the
-// `?limit=N` knob can't push the page large enough for streaming to show
-// its memory + first-byte advantage. This benchmark therefore measures the
-// per-row encode/write overhead at the max client-controllable page size
-// of 100, not the streaming surface's full intended workload. The auto-
-// stream trigger (perPage ≥ streamListThreshold = 1000) is unreachable
-// through the documented HTTP surface, flagged as a feature gap.
+// Caveat: the entity keeps the default ?limit= cap of 100, so this measures
+// per-row encode/write overhead, not the bounded memory of a long list.
+// Pagination.MaxListLimit raises the cap; tier 9 streams 1k to 10k rows.
 func BenchmarkTier1_StreamingVsBuffered(b *testing.B) {
 	forEachBenchDialect(b, func(b *testing.B, db *sql.DB, _ Dialect) {
 		const N = 5000
 		app := setupBlogDomain(b, db, N, 0)
 
-		const limit = 100 // ceiling enforced by parsePagination
+		const limit = 100 // the default MaxListLimit
 
 		for _, mode := range []struct{ name, query string }{
 			{"buffered", fmt.Sprintf("/posts?limit=%d", limit)},

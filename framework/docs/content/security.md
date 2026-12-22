@@ -299,9 +299,9 @@ For guarded recovery screens:
 Loopback-bound control surfaces verify `Host` (not just `Origin`) to block DNS rebinding attacks:
 
 - **`/mcp`:** `core/mcp.Server` checks same-origin `Origin`; use `SetAllowedHosts` or `SetRequireLoopbackHost(true)` on local transports (`gofastr dev` pins loopback automatically). Allow tunnels via `SetAllowedOrigins`.
-- **`gofastr harness`**, **`kiln serve`**, and **`battery/service`**: all pin `Host` to their loopback address when bound locally. The harness chat page, `gofastr dev`'s hold page, `gofastr theme edit` and the harness web sidecar pin it to the exact authorities of the address they bound, through `netguard.LoopbackGuards` and `netguard.HostAllowed`. `kiln` also refuses request-supplied agent commands unless started with `--allow-custom-agent`.
+- **`gofastr harness`**, **`kiln serve`**, and **`battery/service`**: all pin `Host` when bound locally. The harness chat page, `gofastr dev`'s hold page, `gofastr theme edit` and the harness web sidecar pin it to the exact authorities of the address they bound, through `netguard.LoopbackGuards` and `netguard.HostAllowed`. `kiln` also refuses request-supplied agent commands unless started with `--allow-custom-agent`.
 
-Binding publicly (`--addr 0.0.0.0:...`) skips loopback pinning and logs an unauthenticated warning on startup.
+On a public bind (`--addr 0.0.0.0:...`), `kiln serve` skips the `Host` pin and prints a warning that its tool API is unauthenticated. `gofastr harness` refuses to start. `gofastr theme edit` serves on `127.0.0.1` when given a wildcard address (`0.0.0.0`, `::`) and refuses any other public one. `battery/service` logs a warning and still pins `Host`.
 
 ## Entity, CRUD & widget security
 

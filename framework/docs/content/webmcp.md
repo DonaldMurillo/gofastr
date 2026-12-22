@@ -1,6 +1,6 @@
 # WebMCP (browser-native agent tools, experimental)
 
-> **Experimental:** WebMCP tracks Chrome's WebMCP origin trial (`navigator.modelContext`). APIs and browser flags may change as the W3C proposal evolves.
+> **Experimental:** WebMCP tracks Chrome's WebMCP origin trial (`document.modelContext`, or `navigator.modelContext` in older builds). APIs and browser flags may change as the W3C proposal evolves.
 
 WebMCP lets browser-based AI agents invoke structured tools exposed directly by a live web page — using the visitor's already-authenticated browser session, CSRF protection, and same-origin UI state — instead of scraping DOM pixels or clicking brittle CSS selectors.
 
@@ -40,14 +40,14 @@ wm.Mount(fwApp.Router(), host,
 - `webmcp.WithDocumentScope(include)` ships the bridge only on pages whose route pattern `include` accepts; navigating across that edge is a full page load.
 - `webmcp.WithAssetAuthorization(mw...)` wraps the script, manifest and instructions routes with your middleware and makes them private.
 - `webmcp.WithPrivateAssets()` serves the assets with `Cache-Control: private, no-store`, so a shared cache never hands one user's tool list to another.
-- `Host.Mount(router, host)` serves the manifest/bridge and registers the bridge script on every full-page render through `UIHost` (doing nothing on browsers without `navigator.modelContext`).
+- `Host.Mount(router, host)` serves the manifest/bridge and registers the bridge script on every full-page render through `UIHost` (doing nothing on browsers with neither `document.modelContext` nor `navigator.modelContext`, unless mounted with `WithPolyfill`).
 
 ## Security model
 
 Every WebMCP call runs inside the user's browser session and re-enters the GoFastr server through the registered HTTP route:
 - **Enforce auth & RBAC on the server:** `Host.Handle` does not add authorization for you—wrap every tool route with session auth, CSRF, owner/tenant scoping, and RBAC checks.
 - **Hints are advisory only:** `ConsequentialHint`, `ReadOnlyHint`, and `UntrustedContentHint` are forwarded to the browser/agent as advisory annotations; they are **not** server-enforced confirmation gates. Always enforce permissions and safety checks server-side regardless of hints.
-- **Explicit allowlist:** only tools explicitly declared on the `Host` are exposed to `navigator.modelContext`.
+- **Explicit allowlist:** only tools explicitly declared on the `Host` are exposed to the browser's `modelContext`.
 - **Never trust page-side tool arguments:** validate types, bounds, and permissions on the server just like any HTTP form or API request.
 
 ## WebMCP vs. server `/mcp`
@@ -57,7 +57,7 @@ Every WebMCP call runs inside the user's browser session and re-enters the GoFas
 
 ## Common mistakes
 
-- **Assuming WebMCP works in every browser today:** it is progressive enhancement behind a feature check (`navigator.modelContext`). Always keep your normal SSR forms and links working without it.
+- **Assuming WebMCP works in every browser today:** it is progressive enhancement behind a feature check for `modelContext`. Always keep your normal SSR forms and links working without it.
 - **Skipping server-side permission checks on `Host.Handle`:** browser agents can be prompt-injected by untrusted page content, and `Host.Handle` installs no auth or RBAC automatically.
 - **Treating `ConsequentialHint: true` as an enforced server gate:** hints are advisory to the browser/agent; enforce destructive permissions and server-side checks unconditionally.
 - **Treating WebMCP as a replacement for `/mcp`:** external agents (Claude Code, Codex, CI bots) talk to `/mcp`, not a browser tab.
