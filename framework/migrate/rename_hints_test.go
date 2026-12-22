@@ -203,6 +203,23 @@ func TestLiveRenameTakesTheUniqueIndexAlong(t *testing.T) {
 	})
 }
 
+func applyDiff(t *testing.T, db *sql.DB, reg fkReg) []migrate.SchemaChange {
+	t.Helper()
+	changes, err := migrate.DiffSchema(context.Background(), db, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fkApply(t, db, changes)
+	return changes
+}
+
+func undo(t *testing.T, db *sql.DB, changes []migrate.SchemaChange) {
+	t.Helper()
+	for _, c := range slices.Backward(changes) {
+		fkExec(t, db, c.Down)
+	}
+}
+
 // indexedW is hinted with four indexes that cover the column first: two named
 // by default, one of them over two columns, and two with a Name.
 func indexedW(hints map[string]string, first, cols string) migrate.Plan {
@@ -249,16 +266,10 @@ func TestLiveRenameTakesDefaultIndexesAlong(t *testing.T) {
 	check := func(t *testing.T, db *sql.DB, d migrate.Dialect, table string) {
 		bootPlan(t, db, "before", in(table, indexedW(nil, "name", "name code"))...)
 		renamed := in(table, indexedW(hint, "label", "label code"))
-		changes, err := migrate.DiffSchema(context.Background(), db, renamed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fkApply(t, db, changes)
+		changes := applyDiff(t, db, renamed)
 		wantIndexes(t, db, d, "after the rename", labelIndexes)
 		kwDiffEmpty(t, db, renamed)
-		for _, c := range slices.Backward(changes) {
-			fkExec(t, db, c.Down)
-		}
+		undo(t, db, changes)
 		wantIndexes(t, db, d, "after the Down", nameIndexes)
 		fkApply(t, db, changes)
 		bootPlan(t, db, "with name used again", in(table, reusedName(hint))...)
@@ -283,11 +294,7 @@ func TestLiveRenameKeepsANamedIndex(t *testing.T) {
 		before := withNamed(nil, "name").Registry.(fkReg)
 		before[0].Config.Indices = before[0].Config.Indices[1:]
 		bootPlan(t, db, "before", before...)
-		changes, err := migrate.DiffSchema(context.Background(), db, withNamed(map[string]string{"name": "label"}, "label").Registry)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fkApply(t, db, changes)
+		applyDiff(t, db, withNamed(map[string]string{"name": "label"}, "label").Registry.(fkReg))
 		wantIndexes(t, db, d, "after the rename", "idx_w_name")
 	})
 }
@@ -320,14 +327,76 @@ func TestRenamesHandAnIndexNameOn(t *testing.T) {
 			wantUnique(t, db, when, map[string]bool{"a": false, "z": true})
 		}
 		bootPlan(t, db, "before", before.Registry.(fkReg)...)
-		changes, err := migrate.DiffSchema(context.Background(), db, after.Registry)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fkApply(t, db, changes)
+		applyDiff(t, db, after.Registry.(fkReg))
 		want("live renames")
 		fkExec(t, db, "DROP TABLE w")
 		genChain(t, db, d, before, after)
 		want("generated renames")
+	})
+}
+
+// keyedPosts keys posts on key, with its column col unique by a field, or by
+// an index without a Name.
+func keyedPosts(key, col string, hint map[string]string, field bool) *entity.Entity {
+	cfg := entity.EntityConfig{
+		Table:      "posts",
+		Fields:     []schema.Field{{Name: "id", Type: schema.String, Required: true}, {Name: col, Type: schema.String, Required: true, Unique: field}},
+		PrimaryKey: []string{key},
+		Renames:    hint,
+	}
+	if !field {
+		cfg.Indices = []entity.Index{{Columns: []string{col}, Unique: true}}
+	}
+	return entity.Define("posts", cfg.WithTimestamps(false))
+}
+
+func repliesToPosts() *entity.Entity {
+	return entity.Define("replies", entity.EntityConfig{
+		Table:      "replies",
+		Fields:     []schema.Field{{Name: "id", Type: schema.String, Required: true}, {Name: "post", Type: schema.String}},
+		PrimaryKey: []string{"id"},
+		Relations:  []entity.Relation{entity.BelongsTo("parent", "posts", "post")},
+	}.WithTimestamps(false))
+}
+
+// Postgres hangs a foreign key on the oldest unique index over the column it
+// names. Once posts was keyed on code, that was the index code had before, and
+// a rename that dropped the index was refused.
+func TestLiveRenameUnderAForeignKey(t *testing.T) {
+	for name, field := range map[string]bool{"index without a Name": false, "Unique column": true} {
+		t.Run(name, func(t *testing.T) {
+			testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+				replies, hint := repliesToPosts(), map[string]string{"code": "slug"}
+				renamed := fkReg{keyedPosts("slug", "slug", hint, field), replies}
+				for _, reg := range []fkReg{{keyedPosts("id", "code", nil, field)}, {keyedPosts("code", "code", nil, field)}, {keyedPosts("code", "code", nil, field), replies}, renamed} {
+					applyDiff(t, db, reg)
+				}
+				kwDiffEmpty(t, db, renamed)
+				bootPlan(t, db, "after the rename", renamed...)
+				fkExec(t, db, "INSERT INTO posts (id, slug) VALUES ('1', 'p')", "INSERT INTO replies (id, post) VALUES ('r', 'p')")
+				if _, err := db.Exec("INSERT INTO replies (id, post) VALUES ('s', 'none')"); err == nil {
+					t.Error("replies takes a post that does not exist")
+				}
+				if _, err := db.Exec("INSERT INTO posts (id, slug) VALUES ('2', 'p')"); err == nil {
+					t.Error("posts takes one slug twice")
+				}
+			})
+		})
+	}
+}
+
+// An index that becomes unique in the change that renames its column is made
+// anew: a rename alone would keep it as it was.
+func TestLiveRenameAppliesANewUnique(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		before, after := hinted(nil, "name"), hinted(map[string]string{"name": "label"}, "label")
+		before.Registry.(fkReg)[0].Config.Indices = []entity.Index{{Columns: []string{"name"}}}
+		after.Registry.(fkReg)[0].Config.Indices = []entity.Index{{Columns: []string{"label"}, Unique: true}}
+		bootPlan(t, db, "before", before.Registry.(fkReg)...)
+		changes := applyDiff(t, db, after.Registry.(fkReg))
+		wantUnique(t, db, "after the rename", map[string]bool{"label": true})
+		undo(t, db, changes)
+		wantUnique(t, db, "after the Down", map[string]bool{"name": false})
+		wantIndexes(t, db, d, "after the Down", "idx_w_name")
 	})
 }

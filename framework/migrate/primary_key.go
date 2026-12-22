@@ -19,7 +19,8 @@ import (
 type liveKey struct {
 	cols       []string
 	constraint string
-	// indexNames is read only for a live diff of a table with rename hints.
+	// indexNames tells which live indexes are unique. It is read only for a
+	// live diff of a table with rename hints.
 	indexNames map[string]bool
 }
 
