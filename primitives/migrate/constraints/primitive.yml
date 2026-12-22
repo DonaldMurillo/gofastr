@@ -51,6 +51,10 @@ invariants:
     rule: The Postgres key change compares the foreign keys it finds with the declared ones by names cut to 63 bytes, so a declared foreign key on a longer column or table is detached and re-added, not refused.
     enforced_by:
       - test: framework/migrate.TestKeyChangeKnowsALongForeignKey
+  - id: finished-long-rename-is-not-pending
+    rule: On Postgres, a rename hint left in place after its rename has run counts as done in a key change even when the new name is past 63 bytes and the old name is declared again, so the parent's key still changes at boot.
+    enforced_by:
+      - test: framework/migrate.TestBootKeyChangeWithFinishedRenameToLongName
   - id: foreign-key-is-its-pairs
     rule: A foreign key is its referenced table, its column to key-column pairs and its ON DELETE action, so a composite key paired the other way round or with another action is a different constraint.
     enforced_by:

@@ -199,3 +199,23 @@ func TestKeptKeysLeaveUnmanagedTablesAlone(t *testing.T) {
 		})
 	}
 }
+
+// A rename hint may stay after its rename has run. With a new name past 63
+// bytes and the old name declared again, the live columns, read as Postgres
+// cut them, made the hint look pending, and the app no longer booted once
+// the parent's key changed: "no relation declares it".
+func TestBootKeyChangeWithFinishedRenameToLongName(t *testing.T) {
+	replies := linkEntity("replies", longLink, true)
+	replies.Config.Fields = append(replies.Config.Fields, schema.Field{Name: "old_ref", Type: schema.String})
+	replies.Config.Renames = map[string]string{"old_ref": longLink}
+	db := testdb.Open(t, migrate.DialectPostgres)
+	for _, key := range []string{"id", "code", "code"} {
+		if err := migrate.AutoMigrate(db, fkReg{codeEntity("posts", key), replies}); err != nil {
+			t.Fatalf("boot with posts keyed on %s: %v", key, err)
+		}
+		want := "replies FOREIGN KEY (" + longLink[:63] + ") REFERENCES posts(" + key + ")"
+		if got := pgKeyDefs(t, db); got != want {
+			t.Fatalf("foreign keys with posts keyed on %s:\n%s\nwant:\n%s", key, got, want)
+		}
+	}
+}

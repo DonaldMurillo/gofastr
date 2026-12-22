@@ -477,49 +477,13 @@ END $$`, quoteSQLLiteral(qtable), only)
 // incomingForeignKeys lists the declared foreign keys onto ent held by the
 // tables in tables, entity tables and generated pivots.
 func incomingForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, tables map[string]map[string]string, extraKeep []string) (incomingFKs, error) {
-	var in incomingFKs
-	in.keep = append(in.keep, extraKeep...)
-	add := func(holder, table string, cols map[string]string, oldNames map[string]string, fks []declaredFK) error {
-		qchild, err := query.SafeIdent(table)
-		if err != nil {
-			return fmt.Errorf("invalid table name %q: %w", table, err)
-		}
-		holds := false
-		for _, fk := range fks {
-			if fk.target != ent {
-				continue
-			}
-			holds = true
-			old := make([]string, len(fk.cols))
-			for i, c := range fk.cols {
-				old[i] = c
-				if o, ok := oldNames[strings.ToLower(c)]; ok {
-					old[i] = o
-				}
-			}
-			in.keep = append(in.keep, fkKeepKey(table, old))
-			stmt := fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qchild), fk.clause(DialectPostgres))
-			if hasColumns(cols, fk.cols) {
-				in.readd = append(in.readd, stmt)
-				continue
-			}
-			in.deferred = append(in.deferred, SchemaChange{
-				Summary: fmt.Sprintf("%s: add foreign key %s after the key change of %s (fails if existing rows violate it)",
-					holder, describeFK(fk.cols, fk.refTable, fk.refCols), ent.GetTable()),
-				SQL: stmt,
-			})
-		}
-		if holds && !slices.Contains(in.children, qchild) {
-			in.children = append(in.children, qchild)
-		}
-		return nil
-	}
+	in := incomingFKs{keep: slices.Clone(extraKeep)}
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		other := all[name]
 		if other.Config.Unmanaged {
 			continue
 		}
-		cols := lookupTableCols(tables, other.GetTable())
+		cols := uncutLiveColumns(other, lookupTableCols(tables, other.GetTable()), DialectPostgres)
 		if len(cols) == 0 {
 			continue
 		}
@@ -531,13 +495,54 @@ func incomingForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, tabl
 		for o, n := range renamesApplied(other, cols) {
 			oldNames[strings.ToLower(n)] = o
 		}
-		if err := add(other.GetName(), other.GetTable(), cols, oldNames, fks); err != nil {
+		if err := in.add(ent, other.GetName(), other.GetTable(), cols, oldNames, fks); err != nil {
 			return incomingFKs{}, err
 		}
 	}
+	if err := in.addPivots(ent, all, tables); err != nil {
+		return incomingFKs{}, err
+	}
+	return in, nil
+}
+
+// add records those of fks, held by table, that reference ent.
+func (in *incomingFKs) add(ent *entity.Entity, holder, table string, cols, oldNames map[string]string, fks []declaredFK) error {
+	qchild, err := query.SafeIdent(table)
+	if err != nil {
+		return fmt.Errorf("invalid table name %q: %w", table, err)
+	}
+	for _, fk := range fks {
+		if fk.target != ent {
+			continue
+		}
+		if !slices.Contains(in.children, qchild) {
+			in.children = append(in.children, qchild)
+		}
+		old := slices.Clone(fk.cols)
+		for i, c := range fk.cols {
+			if o, ok := oldNames[strings.ToLower(c)]; ok {
+				old[i] = o
+			}
+		}
+		in.keep = append(in.keep, fkKeepKey(table, old))
+		stmt := fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qchild), fk.clause(DialectPostgres))
+		if hasColumns(cols, fk.cols) {
+			in.readd = append(in.readd, stmt)
+			continue
+		}
+		in.deferred = append(in.deferred, SchemaChange{
+			Summary: fmt.Sprintf("%s: add foreign key %s after the key change of %s (fails if existing rows violate it)",
+				holder, describeFK(fk.cols, fk.refTable, fk.refCols), ent.GetTable()),
+			SQL: stmt,
+		})
+	}
+	return nil
+}
+
+func (in *incomingFKs) addPivots(ent *entity.Entity, all map[string]*entity.Entity, tables map[string]map[string]string) error {
 	ordered, err := topoSortEntities(all)
 	if err != nil {
-		return incomingFKs{}, err
+		return err
 	}
 	for owner, rel := range generatedPivots(ordered, all) {
 		cols := lookupTableCols(tables, rel.Through)
@@ -546,19 +551,14 @@ func incomingForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, tabl
 		}
 		spec, err := buildPivotSpec(owner, rel, all, DialectPostgres)
 		if err != nil {
-			return incomingFKs{}, err
+			return err
 		}
-		var fks []declaredFK
-		for _, fk := range spec.fks {
-			if hasColumns(cols, fk.cols) {
-				fks = append(fks, fk)
-			}
-		}
-		if err := add(rel.Through, rel.Through, cols, nil, fks); err != nil {
-			return incomingFKs{}, err
+		fks := slices.DeleteFunc(slices.Clone(spec.fks), func(fk declaredFK) bool { return !hasColumns(cols, fk.cols) })
+		if err := in.add(ent, rel.Through, rel.Through, cols, nil, fks); err != nil {
+			return err
 		}
 	}
-	return in, nil
+	return nil
 }
 
 func pivotTablesOnto(ent *entity.Entity, all map[string]*entity.Entity) ([]string, error) {

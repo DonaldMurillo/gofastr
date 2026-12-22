@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- An app on Postgres starts again when a parent table's key changes while a
+  child still has the hint of a finished rename to a column name longer than
+  63 bytes.
 - `gofastr migrate` refuses a `host=... dbname=...` database address when no
   driver is named, instead of creating a SQLite file of that name and
   reporting success. Write it as `postgres://...` or add `--driver=postgres`;
