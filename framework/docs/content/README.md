@@ -38,6 +38,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Presence](presence.md): live user rosters over the SSE lane.
 - [Runtime contract](runtime-contract.md): full SSR/hydration/island model and `data-cui-*` reference.
 - [Headless components](ui-headless.md): unstyled structure and behavior hooks for custom design systems.
+- [Canvas (experimental)](canvas.md): typed 2D canvas drawing from Go.
 - [Browser-local storage](localdb.md) and [Local entities](local-entities.md): IndexedDB stores declared in Go.
 - [SEO](seo.md), [PWA](pwa.md), and [Accessibility](accessibility.md): metadata, sitemaps, offline shells, and a11y checks.
 - [Static-site export](static-export.md) and [Site search](site-search.md): render routes to static HTML with offline search.
