@@ -814,7 +814,7 @@ func lastErrorText(reason error) string {
 	if reason == nil {
 		return ""
 	}
-	msg := textsafe.ScrubControlBytes(reason.Error())
+	msg := textsafe.StorableText(reason.Error())
 	if r := []rune(msg); len(r) > maxLastError {
 		msg = string(r[:maxLastError-1]) + "…"
 	}
