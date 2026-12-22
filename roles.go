@@ -80,6 +80,14 @@ func seesWholeCompany(ctx context.Context) bool {
 	return slices.Contains(roles, entities.RoleAdmin) || slices.Contains(roles, entities.RoleDispatcher)
 }
 
+// isAdmin says who may see the audit log.
+func isAdmin(ctx context.Context) bool {
+	return slices.Contains(framework.GetRoles(ctx), entities.RoleAdmin)
+}
+
+// audited lists the entities whose changes are recorded.
+var audited = []string{"jobs", "job_notes", "attachments", "customers", "sites", "technicians", "memberships"}
+
 var technicianEdit = i18n.Define("fieldops.technician_edit", "Technicians can change a job's description and status only.")
 
 // officeOnly holds the job fields a technician may not write. The hook also
