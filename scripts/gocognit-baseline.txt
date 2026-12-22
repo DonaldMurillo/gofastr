@@ -1032,7 +1032,6 @@
 53 core-ui/app/layout_tree.go NewLayout
 16 core-ui/app/layout_tree_test.go TestFillErrorContainedToOutlet
 45 core-ui/app/llmmd.go AppLLMMDCtx
-27 core-ui/app/llmmd.go ScreenLLMMDForPath
 27 core-ui/app/notfound_outlet_test.go TestNotFoundOutletOutcome
 16 core-ui/app/outlet.go NewOutlet
 16 core-ui/app/policy_test.go TestRenderAlt_FactoryConcurrentAcrossScreens

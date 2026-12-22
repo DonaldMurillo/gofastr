@@ -28,6 +28,11 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestHeadReadsTheRoutesResolvers
       - test: framework/uihost.TestHeadResolverSeesTheOverlay
+  - id: llm-md-reads-the-routes-resolvers
+    rule: The front matter of a page's llm.md reads the resolvers that document ran, without running them again; a resolver only the front matter reads runs with the route's match.
+    enforced_by:
+      - test: framework/uihost.TestLLMMDReadsTheRoutesResolvers
+      - test: framework/uihost.TestLLMMDDescriptionSeesTheRouteMatch
   - id: og-description-follows-the-page
     rule: A page whose head carries any og tag but no og:description gets one copying its meta description, its own or the WithDescription default; og tags written through WithHeadHTML count, so they neither go without a description nor gain a second one; a head with no og tag gets none.
     enforced_by:

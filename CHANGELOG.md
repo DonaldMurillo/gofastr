@@ -97,14 +97,16 @@ few lines, and link the PR or the docs page for the rest.
   [Security](framework/docs/content/security.md#trusted-types).
 - **Shared links unfurl with the page's own title and description.** On a
   site with `og:` or `twitter:` tags, each page, error pages included,
-  now shares its `<title>` and its own meta description. Values from
-  `WithOpenGraph`, `WithTwitterCard` and `og:` or `twitter:` tags in
-  `WithHeadHTML` are defaults: a page's own title, description or image
-  replaces both the `og:` and the `twitter:` one. Before, every link showed the site-wide
-  title, and Discord showed no text. See
-  [SEO](framework/docs/content/seo.md).
+  now shares its `<title>` and its own meta description, unless it sets
+  its own share tags. Values from `WithOpenGraph`, `WithTwitterCard` and
+  `og:` or `twitter:` tags in `WithHeadHTML` are defaults: a page's own
+  title, description or `og:image` also replaces the site's `twitter:`
+  one, and a page titled only with the app name keeps the site's title.
+  Before, every link showed the site-wide title, and Discord showed no
+  text. See [SEO](framework/docs/content/seo.md).
 - `ScreenDescription` and `ScreenSEO` can read a route resolver with
-  `Key.Get(ctx)`; it answered `ErrNoResolver` there before.
+  `Key.Get(ctx)`, for the page and for its `llm.md`; it answered
+  `ErrNoResolver` there before.
 - **The section menu sheet's title bar holds still.** A `BottomSheet`
   slot root marked `.cui-slot-scroll` becomes the sheet's scroller.
   `SectionMenuDrawer` uses it, so its title, close button and filter no
