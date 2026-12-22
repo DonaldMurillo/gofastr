@@ -113,6 +113,8 @@ func printHelp() {
                         performance, testing, ai. Strict by default; relax in
                         gofastr.settings.yml or waive a line with //gofastr:allow(RULE).
                         --list catalog · --explain <rule> · --json · --sarif <file> · --fix
+                        --report: what the project uses, and why it writes the
+                        rest by hand or turns a protection off
   audit <sub>           Inspect the project for security- and accessibility-relevant patterns
                         deps  list packages that perform init-time global registrations
                         a11y  guided accessibility lint; --url <base> runs the full

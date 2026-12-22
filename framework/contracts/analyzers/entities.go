@@ -40,17 +40,24 @@ func init() {
 // the fields that decide exposure and scoping, read straight off the
 // composite literal.
 type EntityInfo struct {
-	Name   string
+	Name string
+	// Table is the literal Table value, "" when the config sets none.
+	Table  string
 	Fields []string
 	// FieldsResolved is false when Fields is not a literal slice.
 	FieldsResolved bool
 
 	CRUDDisabled bool
-	MCP          bool
-	Public       bool
-	readGated    bool
-	OwnerField   string
-	MultiTenant  bool
+	// CRUDUnread is true when source does not settle whether CRUD is on: the
+	// Exposure is not a literal, or its CRUD is neither a literal true or
+	// false nor the address of a variable that only ever holds one of them.
+	// CRUDDisabled is then false.
+	CRUDUnread  bool
+	MCP         bool
+	Public      bool
+	readGated   bool
+	OwnerField  string
+	MultiTenant bool
 	// AccessPermissions are the non-blank permission strings the Access block names.
 	AccessPermissions []string
 
@@ -259,46 +266,48 @@ func collectEntities(p *contracts.Pass) []EntityInfo {
 		if !ok || !importsAny(file, "framework", "framework/entity") {
 			continue
 		}
-		aliases := importAliases(file)
-		ast.Inspect(file, func(n ast.Node) bool {
-			_, method, call, isCall := selectorCall(n)
-			if !isCall {
-				return true
-			}
-			var nameArg, configArg ast.Expr
-			switch method {
-			case "Entity":
-				if len(call.Args) != 2 {
-					return true
-				}
-				nameArg, configArg = call.Args[0], call.Args[1]
-			case "GroupEntity":
-				if len(call.Args) != 3 {
-					return true
-				}
-				nameArg, configArg = call.Args[1], call.Args[2]
-			default:
-				return true
-			}
-			name, litOK := stringLit(nameArg)
-			if !litOK {
-				return true
-			}
-			lit, isLit := configArg.(*ast.CompositeLit)
-			if !isLit {
-				return true
-			}
-			pos := p.Position(call.Pos())
-			info := EntityInfo{Name: name, File: f.Rel, Line: pos.Line, Pos: call.Pos()}
-			readEntityConfig(lit, &info, aliases)
-			out = append(out, info)
-			return true
-		})
+		site := configSite{pass: p, file: f.Rel, aliases: importAliases(file)}
+		for _, decl := range file.Decls {
+			site.decl = decl
+			out = append(out, site.entities()...)
+		}
 	}
 	return out
 }
 
-func readEntityConfig(lit *ast.CompositeLit, info *EntityInfo, aliases map[string]string) {
+func (s configSite) entities() []EntityInfo {
+	var out []EntityInfo
+	ast.Inspect(s.decl, func(n ast.Node) bool {
+		call, nameArg, configArg := entityCall(n)
+		if call == nil {
+			return true
+		}
+		name, litOK := stringLit(nameArg)
+		lit, isLit := configArg.(*ast.CompositeLit)
+		if !litOK || !isLit {
+			return true
+		}
+		info := EntityInfo{Name: name, File: s.file, Line: s.pass.Position(call.Pos()).Line, Pos: call.Pos()}
+		readEntityConfig(lit, &info, s)
+		out = append(out, info)
+		return true
+	})
+	return out
+}
+
+func entityCall(n ast.Node) (call *ast.CallExpr, name, config ast.Expr) {
+	_, method, call, isCall := selectorCall(n)
+	switch {
+	case !isCall:
+	case method == "Entity" && len(call.Args) == 2:
+		return call, call.Args[0], call.Args[1]
+	case method == "GroupEntity" && len(call.Args) == 3:
+		return call, call.Args[1], call.Args[2]
+	}
+	return nil, nil, nil
+}
+
+func readEntityConfig(lit *ast.CompositeLit, info *EntityInfo, site configSite) {
 	for _, elt := range lit.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
@@ -311,10 +320,12 @@ func readEntityConfig(lit *ast.CompositeLit, info *EntityInfo, aliases map[strin
 		switch key.Name {
 		case "Fields":
 			info.Fields, info.FieldsResolved = readFieldNames(kv.Value)
+		case "Table":
+			info.Table, _ = stringLit(kv.Value)
 		case "Scope":
 			readScope(kv.Value, info)
 		case "Exposure":
-			readExposure(kv.Value, info, aliases)
+			readExposure(kv.Value, info, site)
 		}
 	}
 }
@@ -344,9 +355,10 @@ func readScope(e ast.Expr, info *EntityInfo) {
 	}
 }
 
-func readExposure(e ast.Expr, info *EntityInfo, aliases map[string]string) {
+func readExposure(e ast.Expr, info *EntityInfo, site configSite) {
 	lit := compositeOf(e)
 	if lit == nil {
+		info.CRUDUnread = !isNil(e)
 		return
 	}
 	for _, elt := range lit.Elts {
@@ -364,9 +376,11 @@ func readExposure(e ast.Expr, info *EntityInfo, aliases map[string]string) {
 		case "Public":
 			info.Public = isTrue(kv.Value)
 		case "CRUD":
-			info.CRUDDisabled = pointsToFalse(kv.Value)
+			on, known := site.crud(kv.Value)
+			info.CRUDDisabled = known && !on
+			info.CRUDUnread = !known
 		case "Access":
-			info.AccessPermissions, info.readGated = readAccess(kv.Value, aliases)
+			info.AccessPermissions, info.readGated = readAccess(kv.Value, site.aliases)
 		}
 	}
 }
@@ -424,22 +438,27 @@ func isTrue(e ast.Expr) bool {
 	return ok && id.Name == "true"
 }
 
-func pointsToFalse(e ast.Expr) bool {
+func pointsTo(e ast.Expr, want string) bool {
 	switch v := e.(type) {
 	case *ast.UnaryExpr:
 		if v.Op == token.AND {
-			return pointsToFalse(v.X)
+			return pointsTo(v.X, want)
 		}
 	case *ast.Ident:
-		return v.Name == "false"
+		return v.Name == want
 	case *ast.CallExpr:
 		if len(v.Args) == 1 {
-			return pointsToFalse(v.Args[0])
+			return pointsTo(v.Args[0], want)
 		}
 	case *ast.ParenExpr:
-		return pointsToFalse(v.X)
+		return pointsTo(v.X, want)
 	}
 	return false
+}
+
+func isNil(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "nil"
 }
 
 func readFieldNames(e ast.Expr) ([]string, bool) {
@@ -495,32 +514,41 @@ func runEntities(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 			d.Evidence = map[string]string{"entity": e.Name}
 			out = append(out, d)
 		}
-		if noAuth && !e.CRUDDisabled && !e.Public {
+		if noAuth && !e.CRUDDisabled && !e.CRUDUnread && !e.Public {
 			d := diag(p, contracts.RuleCrudWithoutAuth, e.File, e.Pos, fmt.Sprintf(
 				"entity %q mounts auto-CRUD routes but the app wires no auth: every operation 401s for every caller; wire battery/auth or mark the entity Public", e.Name))
 			d.Evidence = map[string]string{"entity": e.Name}
 			out = append(out, d)
 		}
-		readScoped := piicheck.Scoped(e.OwnerField, e.MultiTenant, e.readGated)
-		if !e.Exposed() || readScoped || e.Public || !e.FieldsResolved {
-			continue
+		if pii := unscopedPII(e); len(pii) > 0 {
+			d := diag(p, contracts.RuleUnscopedPII, e.File, e.Pos, unscopedPIIMessage(e, pii))
+			d.Evidence = map[string]string{"entity": e.Name, "fields": strings.Join(pii, ",")}
+			out = append(out, d)
 		}
-		var pii []string
-		for _, f := range e.Fields {
-			if piicheck.Field(f) {
-				pii = append(pii, f)
-			}
-		}
-		if len(pii) == 0 {
-			continue
-		}
-		d := diag(p, contracts.RuleUnscopedPII, e.File, e.Pos, fmt.Sprintf(
-			"entity %q exposes %s through auto-CRUD/MCP with no owner field, tenant scope, or read permission",
-			e.Name, strings.Join(pii, ", ")))
-		d.Evidence = map[string]string{"entity": e.Name, "fields": strings.Join(pii, ",")}
-		out = append(out, d)
 	}
 	return out, nil
+}
+
+func unscopedPII(e EntityInfo) []string {
+	if !e.Exposed() || e.Public || !e.FieldsResolved || piicheck.Scoped(e.OwnerField, e.MultiTenant, e.readGated) {
+		return nil
+	}
+	var pii []string
+	for _, f := range e.Fields {
+		if piicheck.Field(f) {
+			pii = append(pii, f)
+		}
+	}
+	return pii
+}
+
+func unscopedPIIMessage(e EntityInfo, pii []string) string {
+	verb, doubt := "exposes", ""
+	if e.CRUDUnread && !e.MCP {
+		verb, doubt = "may expose", "; verify cannot read whether its CRUD is on"
+	}
+	return fmt.Sprintf("entity %q %s %s through auto-CRUD/MCP with no owner field, tenant scope, or read permission%s",
+		e.Name, verb, strings.Join(pii, ", "), doubt)
 }
 
 func runPermissions(p *contracts.Pass) ([]contracts.Diagnostic, error) {

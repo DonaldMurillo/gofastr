@@ -38,6 +38,7 @@ const (
 	RuleStateAsRoute          = "GOFASTR1004"
 	RuleNonUppercaseVerb      = "GOFASTR1005"
 	RulePrefixSegmentBoundary = "GOFASTR1006"
+	RuleForeignRouter         = "GOFASTR1007"
 )
 
 // Testing rules.
@@ -90,6 +91,7 @@ const (
 	RuleDDLConstraint      = "GOFASTR1416"
 	RuleSettleStamp        = "GOFASTR1417"
 	RuleNullableKey        = "GOFASTR1418"
+	RuleSafeDefaultOff     = "GOFASTR1419"
 )
 
 // Performance rules.
@@ -151,9 +153,12 @@ const (
 
 // AI-guidance rules.
 const (
-	RuleHandrolledCRUD    = "GOFASTR2001"
-	RuleHandrolledBattery = "GOFASTR2002"
-	RuleRawSQLOverRepo    = "GOFASTR2003"
+	RuleHandrolledCRUD      = "GOFASTR2001"
+	RuleHandrolledBattery   = "GOFASTR2002"
+	RuleRawSQLOverRepo      = "GOFASTR2003"
+	RuleEntityRouteByHand   = "GOFASTR2004"
+	RuleHandrolledComponent = "GOFASTR2005"
+	RuleHandrolledScript    = "GOFASTR2006"
 )
 
 func init() {
@@ -319,6 +324,17 @@ func routingRules() []Rule {
 		Doc: "project-structure",
 		Examples: example(`if strings.HasPrefix(rel, r.prefix) { tier = r.tier } // "cmd" also classifies cmdline`,
 			`if rel == root || strings.HasPrefix(rel, root+"/") { tier = r.tier }`),
+	}, {
+		ID: RuleForeignRouter, Slug: "routing/foreign-router",
+		Title: "Routes on a router the app does not own", Severity: SeverityInfo,
+		Summary: "An app that uses the framework also builds an `http.NewServeMux`, registers on net/http's default mux, or imports chi, gin, echo, gorilla/mux or fiber.",
+		Why: "A route outside the app's router skips the default middleware (panic recovery, security headers, the " +
+			"request timeout), the session and access checks, and the lists other tools read: `/openapi.json`, " +
+			"introspection and the route rules of `gofastr verify`. It works, and nothing else in the app knows it is there.",
+		Fix: "Register the route on `app.Router()` or a group of it. If another router has to stay (a library that brings its own), mount it once under the app and say why: `//gofastr:allow(GOFASTR1007) <why>`.",
+		Doc: "endpoints",
+		Examples: example(`http.HandleFunc("/reports", listReports)`,
+			`app.Router().GetFunc("/reports", listReports)`),
 	}}
 }
 
@@ -743,6 +759,17 @@ func securityRules() []Rule {
 		Doc:      "security",
 		Examples: example("func (s *Store) ensure() error {\n\t_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS flags (key TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL)`)\n\treturn err\n}",
 			"func (s *Store) ensure() error {\n\t_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS flags (key TEXT PRIMARY KEY NOT NULL, enabled BOOLEAN NOT NULL)`)\n\treturn err\n}"),
+	}, {
+		ID: RuleSafeDefaultOff, Slug: "security/safe-default-off",
+		Title: "A protection the framework ships on is turned off", Severity: SeverityInfo,
+		Summary: "The code calls an option that drops a protection (`framework.WithoutDefaultMiddleware`, `auth.WithCSRFSkipPaths`, `semantic.WithInsecureDisabledAuth`, `AllowCrossOwner`, `AllowCrossTenant`) or sets one to true (`DisablePKCE`, `AllowInMemoryStores`, `AllowPrivateNetworks`, `DisableToken`, `PublicOpenAPI` and the rest). A value read from a variable is not reported.",
+		Why: "Each option exists because some app needs it, so this is a question and not a mistake. The risk is an " +
+			"option set to get past an error during development and never set back: the app keeps working, and the " +
+			"protection is gone in production.",
+		Fix: "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) <why>`. `gofastr verify --report` lists the reasons on record.",
+		Doc: "security",
+		Examples: example("app = framework.NewApp(framework.WithoutDefaultMiddleware())",
+			"app = framework.NewApp()"),
 	}, {
 		ID: RuleFoldedKey, Slug: "security/folded-key-save",
 		Title:    "Local-filesystem Save with no folded-key refusal",
@@ -1331,5 +1358,37 @@ func aiRules() []Rule {
 		Doc: "query-dsl",
 		Examples: example("db.Query(\"SELECT * FROM invoices WHERE user_id = ?\", uid) // invoices is a declared entity",
 			"repo.List(ctx, filter) // the generated repository applies the scoping"),
+	}, {
+		ID: RuleEntityRouteByHand, Slug: "ai/entity-route-by-hand",
+		Title: "Hand-written route where an entity serves its own", Severity: SeverityInfo,
+		Summary: "A create, update or delete route is written by hand on a declared entity's own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another parent such as `/users/{id}/posts` are not reported.",
+		Why: "The entity already serves these verbs, with validation, hooks, owner and tenant scoping, events, OpenAPI " +
+			"and MCP tools. The hand-written route has only what its author remembered, and a scoping rule added to " +
+			"the entity later does not reach it.",
+		Fix: "Leave the verb to auto-CRUD and move the custom part into a hook (`framework.OnBeforeCreate`), or declare a named operation in the entity's `Endpoints`. If the route has to stay, write why: `//gofastr:allow(GOFASTR2004) <why>`.",
+		Doc: "entity-declarations",
+		Examples: example("app.Entity(\"posts\", entity.EntityConfig{Exposure: &entity.ExposureConfig{CRUD: boolPtr(false)}})\nr.Post(\"/posts\", createPost)",
+			"app.Entity(\"posts\", entity.EntityConfig{})\nframework.OnBeforeCreate[Post](app, \"posts\", fillSlug)"),
+	}, {
+		ID: RuleHandrolledComponent, Slug: "ai/handrolled-component",
+		Title: "Markup written by hand where the kit has a component", Severity: SeverityInfo,
+		Summary: "Go code builds a table, dialog, tab strip, menu, select, form or similar from `core-ui/html`, `render.Tag` or an HTML string, and `framework/ui` or the widget presets ship that component. Reported once per file and component.",
+		Why: "The kit's component carries the keyboard handling, focus order, ARIA state, theme tokens, dark mode and " +
+			"phone layout. Markup written by hand starts with none of them, and it stays as it was when the kit's version is fixed.",
+		Fix: "Use the component the finding names. When it is close but not right, `framework/headless` has the same behaviour with no styling. Keep the markup only for something the kit does not have, and write why: `//gofastr:allow(GOFASTR2005) <why>`.",
+		Doc: "ui-capability-map",
+		Examples: example("_ = html.Table(html.TableConfig{}, rows...)",
+			"_ = ui.DataTable(ui.DataTableConfig{}, items, columns...)"),
+	}, {
+		ID: RuleHandrolledScript, Slug: "ai/handrolled-script",
+		Title: "Client JavaScript outside the runtime", Severity: SeverityInfo,
+		Summary: "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata` and test scripts are not reported.",
+		Why: "The runtime already sends requests, swaps regions, polls and keeps signals from `data-cui-*` attributes. A " +
+			"separate script does not know when a client navigation or an island swap replaces the markup it bound, so its " +
+			"handlers go missing or run twice, and it loads on every page that links it.",
+		Fix: "Use the `data-cui-*` attribute that does the job (`gofastr docs runtime-contract`). For behaviour the runtime does not have, embed the file and register it: `registry.RegisterBehavior(\"name\", js, registry.Markers(\"[data-x]\"))`.",
+		Doc: "runtime-contract",
+		Examples: example("// static/orders.js\ndocument.querySelector(\"#save\").addEventListener(\"click\", () => fetch(\"/orders\", {method: \"POST\"}))",
+			"//go:embed orders.js\nvar ordersJS string\n\nvar _ = registry.RegisterBehavior(\"orders\", ordersJS, registry.Markers(\"[data-orders]\"))"),
 	}}
 }
