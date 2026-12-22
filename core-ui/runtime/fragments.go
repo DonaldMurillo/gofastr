@@ -150,6 +150,7 @@ var moduleAttrs = map[string][]string{
 		"data-cui-confirm-accept",
 		"data-cui-confirm-cancel",
 		"data-cui-confirm-tone",
+		"data-cui-confirm-if",
 		"data-cui-confirm-dialog",
 		"data-cui-confirm-part",
 		"data-cui-confirming",

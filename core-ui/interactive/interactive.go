@@ -91,6 +91,7 @@ type Confirm struct {
 	Accept  string
 	Cancel  string // the button that declines; empty keeps the kit's Cancel
 	Danger  bool
+	If      string // asks only while a field this CSS selector matches holds words; empty always asks
 }
 
 // WithConfirm gates the action behind a PRE-FLIGHT confirmation.
@@ -584,6 +585,9 @@ func visitConfirmAttrs(fn func(k, v string), c Confirm) {
 	}
 	if c.Cancel != "" {
 		fn("data-cui-confirm-cancel", c.Cancel)
+	}
+	if c.If != "" {
+		fn("data-cui-confirm-if", c.If)
 	}
 	if c.Title != "" {
 		fn("data-cui-confirm-title", c.Title)
