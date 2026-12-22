@@ -149,3 +149,56 @@ func TestDeleteUserTxFollowsItsTransaction(t *testing.T) {
 		t.Fatalf("provider link after a rollback: %v", err)
 	}
 }
+
+func changeEmail(t *testing.T, db *sql.DB, store *EntityUserStore, id, email string, end func(*sql.Tx) error) error {
+	t.Helper()
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := store.ChangeEmailTx(context.Background(), tx, id, email)
+	if err := end(tx); err != nil {
+		t.Fatal(err)
+	}
+	return changed
+}
+
+func TestChangeEmailTxMovesTheAccount(t *testing.T) {
+	db, store, u, cookie, who := deleteUserRig(t)
+	ctx := context.Background()
+	if err := changeEmail(t, db, store, u.GetID(), "undone@test.com", (*sql.Tx).Rollback); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.FindByEmail(ctx, "leaving@test.com"); err != nil {
+		t.Fatalf("after a rollback the old address is gone: %v", err)
+	}
+	if err := changeEmail(t, db, store, u.GetID(), "moved@test.com", (*sql.Tx).Commit); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.FindByEmail(ctx, "leaving@test.com"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("the old address still signs in: %v", err)
+	}
+	moved, _, err := store.FindByEmail(ctx, "moved@test.com")
+	if err != nil || moved.GetID() != u.GetID() {
+		t.Fatalf("the new address finds %v, %v", moved, err)
+	}
+	if ok, err := store.IsEmailVerified(ctx, u.GetID()); err != nil || !ok {
+		t.Fatalf("verified = %v, %v", ok, err)
+	}
+	if got := signedInAs(who, cookie); got != u.GetID() {
+		t.Fatalf("the open session signs in as %q", got)
+	}
+}
+
+func TestChangeEmailTxRefuses(t *testing.T) {
+	db, store, u, _, _ := deleteUserRig(t)
+	if _, err := store.CreateUserNoPassword(context.Background(), "taken@test.com", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeEmail(t, db, store, u.GetID(), "taken@test.com", (*sql.Tx).Rollback); !errors.Is(err, ErrEmailTaken) {
+		t.Errorf("another account's address: %v, want ErrEmailTaken", err)
+	}
+	if err := changeEmail(t, db, store, "nobody", "new@test.com", (*sql.Tx).Rollback); !errors.Is(err, ErrUserNotFound) {
+		t.Errorf("unknown id: %v, want ErrUserNotFound", err)
+	}
+}

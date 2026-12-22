@@ -75,3 +75,8 @@ invariants:
     enforced_by:
       - test: battery/auth.TestDeleteUserTxEndsAccess
       - test: battery/auth.TestDeleteUserTxFollowsItsTransaction
+  - id: change-email-tx-keeps-the-account
+    rule: ChangeEmailTx moves the account to another address on the caller's transaction and marks it verified, keeps its id and sessions, and refuses an address another account has.
+    enforced_by:
+      - test: battery/auth.TestChangeEmailTxMovesTheAccount
+      - test: battery/auth.TestChangeEmailTxRefuses

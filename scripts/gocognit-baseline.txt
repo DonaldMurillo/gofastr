@@ -64,12 +64,10 @@
 18 battery/auth/loadtest_test.go TestLoad_LoginEndpoint_RateLimiterHoldsUnderConcurrency
 27 battery/auth/login_reset_race_security_test.go TestLoginLosesRaceToReset
 21 battery/auth/magiclink_reset_race_security_test.go TestMagicLinkLosesRaceToReset
-39 battery/auth/mailbox_signin.go (*AuthManager).signInMailboxOwner
 26 battery/auth/memory_erase.go registerMemoryStoreEraser
 36 battery/auth/memory_erase_security_test.go TestMemoryStoresReachedByErasure
 19 battery/auth/mixed_case_test.go TestMixedCaseTwoFAStore
 51 battery/auth/mixed_case_test.go TestMixedCaseUserStore
-49 battery/auth/oauth2.go (*OAuth2Plugin).resolveOAuthUser
 80 battery/auth/oauth2_link_samesite_security_test.go TestOAuthLinkSurvivesStrictCookie
 22 battery/auth/oauth2_resolve_security_test.go TestOAuthLinksKeyedToRegistryName
 16 battery/auth/oauth2_resolve_security_test.go TestResolveOAuth_ConcurrentSameIdentityProducesOneLink
@@ -2161,7 +2159,6 @@
 24 framework/headless/harness_test.go TestFilledSlotsKeepTheContract
 26 framework/headless/harness_test.go exportedComponents
 18 framework/headless/menu.go checkMenuItemCoherence
-19 framework/headless/menu.go checkMenuRowShape
 49 framework/headless/menu.go menuItemEl
 17 framework/headless/menu.go menuSubmenu
 38 framework/headless/nav.go Steps
@@ -2519,7 +2516,6 @@
 16 framework/ui/componentoptions_test.go TestCompilerEmitsTreatmentVariables
 22 framework/ui/content_row.go ContentRow
 22 framework/ui/css_wellformed_test.go TestRegisteredStylesheetsAreWellFormed
-50 framework/ui/diffviewer.go DiffViewer
 19 framework/ui/diffviewer.go diffFileHeaders
 16 framework/ui/entrylist.go EntryList
 65 framework/ui/extraattrs_contract_test.go TestEveryComponentConfigHasExtraAttrs

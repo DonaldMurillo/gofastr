@@ -496,6 +496,28 @@ func (s *EntityUserStore) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID s
 	return ErrUserNotFound
 }
 
+// ChangeEmailTx gives the account another address in tx and marks it verified, so prove the address
+// first: mail it a one-time token and redeem that. It answers ErrUserNotFound or ErrEmailTaken; after
+// either, roll tx back. Sessions stay, and codes and links mailed to the old address stop working.
+func (s *EntityUserStore) ChangeEmailTx(ctx context.Context, tx *sql.Tx, userID, email string) error {
+	if !textsafe.Storable(userID) {
+		return ErrUserNotFound
+	}
+	q := fmt.Sprintf("UPDATE %s SET %s = $1, %s = TRUE WHERE %s = $2", query.QuoteFolded(s.table),
+		query.QuoteFolded(s.fieldMap.Email), query.QuoteFolded(s.fieldMap.EmailVerified), query.QuoteFolded(s.fieldMap.ID))
+	res, err := tx.ExecContext(ctx, q, email, userID)
+	if err != nil && isUniqueViolation(err) {
+		return ErrEmailTaken
+	}
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return ErrUserNotFound
+}
+
 type userInserter interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
