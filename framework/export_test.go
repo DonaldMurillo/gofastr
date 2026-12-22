@@ -44,6 +44,28 @@ func TestExportStaticUsesAppCSP(t *testing.T) {
 	}
 }
 
+// TestExportStaticUsesAppMediaSources: ExportStatic hands the builder the
+// media sources the app allows on its live responses.
+func TestExportStaticUsesAppMediaSources(t *testing.T) {
+	site := coreapp.NewApp("export-media")
+	site.Register("/", &exportHomeComp{}, nil)
+	const cdn = "https://media.example.com/tracks/"
+	fwApp := NewApp(WithoutDefaultMiddleware(), WithSecurityHeaders(middleware.SecurityHeadersConfig{
+		MediaSources: []string{cdn},
+	})).Mount(uihost.New(site))
+	dir := t.TempDir()
+	if err := fwApp.ExportStatic(context.Background(), dir, ""); err != nil {
+		t.Fatalf("ExportStatic: %v", err)
+	}
+	headers, err := os.ReadFile(filepath.Join(dir, "_headers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(headers), "media-src 'self' "+cdn) {
+		t.Errorf("_headers ignored the app's MediaSources:\n%s", headers)
+	}
+}
+
 type exportHomeComp struct{}
 
 func (exportHomeComp) Render() render.HTML { return render.HTML("<main>home</main>") }

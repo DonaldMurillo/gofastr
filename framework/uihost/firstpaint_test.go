@@ -218,6 +218,8 @@ func TestCSPAllowInline(t *testing.T) {
 			"default-src 'self'; style-src 'self' https://cdn " + S + "; script-src 'self' " + J, true},
 		{"elem directive wins", "default-src 'self'; style-src-elem 'self'; style-src 'self'; script-src-elem 'self'",
 			"default-src 'self'; style-src-elem 'self' " + S + "; style-src 'self'; script-src-elem 'self' " + J, true},
+		{"media-src left alone", "default-src 'self'; media-src 'self' https://m.example/t/",
+			"default-src 'self'; media-src 'self' https://m.example/t/; style-src 'self' " + S + "; script-src 'self' " + J, true},
 		{"unsafe-inline kept", "default-src 'self'; style-src 'self' 'unsafe-inline'",
 			"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' " + J, true},
 		{"nonce disables unsafe-inline", "default-src 'self'; style-src 'self' 'unsafe-inline' 'nonce-n'",

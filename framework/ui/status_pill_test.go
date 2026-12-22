@@ -1,9 +1,13 @@
 package ui
 
 import (
+	"context"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
@@ -44,7 +48,7 @@ func TestStatusPillAccentToneModifier(t *testing.T) {
 func TestStatusPillRequiresLabel(t *testing.T) {
 	defer func() {
 		if r := recover(); r == nil {
-			t.Fatal("StatusPill with empty Label should panic")
+			t.Fatal("StatusPill with neither Label nor Slice should panic")
 		}
 	}()
 	StatusPill(StatusPillConfig{})
@@ -92,5 +96,82 @@ func TestStatusPillAndFactBoxKeepTheirHostKnobs(t *testing.T) {
 		if !strings.Contains(box, knob) {
 			t.Errorf("the fact box lost %s:\n%s", knob, box)
 		}
+	}
+}
+
+var (
+	statusPillStore    = store.New("statuspilltest")
+	statusPillState    = statusPillStore.String("state", "Idle")
+	statusPillDerived  = store.Computed[string](statusPillStore, "derived", "statuspilltest.derived", "statuspilltest.state")
+	statusPillBoundRe  = regexp.MustCompile(`<span class="fui-status-pill__label"[^>]*>([^<]*)</span>`)
+	statusPillSignalRe = regexp.MustCompile(`data-cui-signal="([^"]*)"`)
+)
+
+// A pill given a Slice binds a label span of its own to the signal and
+// paints the request's value, so the dot beside it survives the
+// runtime's text update and the first paint matches the seed.
+func TestStatusPillSliceBindsTheLabel(t *testing.T) {
+	ctx := store.WithValues(context.Background())
+	statusPillState.Seed(ctx, "Degraded")
+	h := string(StatusPill(StatusPillConfig{Slice: statusPillState, Ctx: ctx, Dot: true, Tone: StatusPillAccent}))
+	m := statusPillBoundRe.FindStringSubmatch(h)
+	if m == nil {
+		t.Fatalf("no label span in a bound pill:\n%s", h)
+	}
+	if m[1] != "Degraded" {
+		t.Errorf("bound label paints %q, want the request's Degraded:\n%s", m[1], h)
+	}
+	if !strings.Contains(m[0], `data-cui-signal="statuspilltest.state"`) {
+		t.Errorf("label span does not carry the signal binding:\n%s", m[0])
+	}
+	sigs := statusPillSignalRe.FindAllStringSubmatch(h, -1)
+	if len(sigs) != 1 {
+		t.Errorf("bound pill carries %d signal bindings, want exactly the label's:\n%s", len(sigs), h)
+	}
+	if !strings.Contains(h, `data-cui-comp="ui-status-pill"`) || !strings.Contains(h, "fui-status-pill--accent") {
+		t.Errorf("bound pill lost its marker or tone class:\n%s", h)
+	}
+	dot := strings.Index(h, "fui-status-pill__dot")
+	if dot < 0 || dot > strings.Index(h, "fui-status-pill__label") {
+		t.Errorf("the dot must render before the bound label, outside it:\n%s", h)
+	}
+}
+
+// A computed slice keeps its reducer wiring on the bound label, and a
+// bound pill needs no Label: the slice's value is the text.
+func TestStatusPillComputedSliceKeepsItsReducer(t *testing.T) {
+	ctx := store.WithValues(context.Background())
+	statusPillDerived.Seed(ctx, "All clear")
+	h := string(StatusPill(StatusPillConfig{Slice: statusPillDerived, Ctx: ctx, Label: "ignored"}))
+	for _, want := range []string{
+		`data-cui-signal="statuspilltest.derived"`,
+		`data-cui-computed="statuspilltest.derived"`,
+		`data-cui-computed-deps="statuspilltest.state"`,
+		">All clear</span>",
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("computed pill missing %q:\n%s", want, h)
+		}
+	}
+	if strings.Contains(h, "ignored") {
+		t.Errorf("Slice wins over Label, but the Label text rendered:\n%s", h)
+	}
+}
+
+// ExtraAttrs still cannot reach the signal wiring on a bound pill, so
+// a caller's data-cui-signal never rebinds the root.
+func TestStatusPillSliceRefusesExtraAttrWiring(t *testing.T) {
+	h := string(StatusPill(StatusPillConfig{
+		Slice:      statusPillState,
+		ExtraAttrs: html.Attrs{"data-cui-signal": "other", "aria-live": "polite"},
+	}))
+	if strings.Contains(h, `data-cui-signal="other"`) {
+		t.Errorf("ExtraAttrs set a signal binding:\n%s", h)
+	}
+	if !strings.Contains(h, `aria-live="polite"`) {
+		t.Errorf("ExtraAttrs dropped aria-live:\n%s", h)
+	}
+	if m := statusPillBoundRe.FindStringSubmatch(h); m == nil || m[1] != "Idle" {
+		t.Errorf("a pill with no request seed paints %v, want the default Idle:\n%s", m, h)
 	}
 }
