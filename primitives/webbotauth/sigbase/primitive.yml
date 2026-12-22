@@ -19,6 +19,10 @@ invariants:
       - test: core/webbotauth.TestAuthorityKeepsIPv6Brackets
       - test: core/webbotauth.TestFieldValue_MultiValueSerializesAsList
       - test: core/webbotauth.TestHostlessAndInvertedWindowRefused
+  - id: query-param-name-is-encoded
+    rule: "@query-param resolves only the query parameter whose name, percent-encoded, equals the component's name parameter, so name=\"a%20b\" covers \"a b\" and never a parameter sent as a%2520b, and a name that is not in that encoded form fails the base."
+    enforced_by:
+      - test: core/webbotauth.TestQueryParamNameIsEncoded
   - id: sfv-strict
     rule: Structured fields keep parameter order, overwrite duplicate dictionary keys and parameters in place (RFC 9651 last-wins), serialize decimals from their digits, and refuse truncated input without panicking.
     enforced_by:
