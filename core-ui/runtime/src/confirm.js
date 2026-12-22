@@ -46,8 +46,10 @@
     const live = () => e === NS._navShown;
     // A second ask is declined here, before it could drop the first one's mark.
     if (!live() || busy()) return Promise.resolve(false);
+    // A question nobody is asked answers in a task of its own: the browser
+    // drops a requestSubmit made while the submit event is still going round.
     const held = _ga(el, A + '-if');
-    if (held && ![...document.querySelectorAll(held)].some((c) => c.value?.trim())) return Promise.resolve(true);
+    if (held && ![...document.querySelectorAll(held)].some((c) => c.value?.trim())) return new Promise((r) => setTimeout(() => r(live())));
     // Regions that redraw wait while a control in them is asked about: a
     // form swapped out behind its dialog submits nothing. The mark goes
     // after the caller has acted on the answer.

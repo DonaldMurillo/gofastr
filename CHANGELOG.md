@@ -228,6 +228,8 @@ few lines, and link the PR or the docs page for the rest.
   was sent, in the new phrase `runtime.submit_offline`.
 - A form does not go out while a file that was too large is still named beside
   its picker. It used to go without the file.
+- A form with `data-cui-confirm-if` and no words to ask about submits when the
+  confirm module is already in. The press did nothing.
 - The toast that says no answer came to a submit leaves when a later submit is
   answered, instead of staying after the connection is back.
 - A server's refusal of a `ui.FileUpload` is dressed as an error, and an error

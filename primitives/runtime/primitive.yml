@@ -244,6 +244,10 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestConfirmAsksOneAtATime
       - test: core-ui/runtime.TestConfirmAsksAFormWithNamedControls
+  - id: an-unasked-question-still-submits
+    rule: A form whose data-cui-confirm-if question is not asked submits on every press, whether the confirm module came with that press or was in already. The submit goes out in a later task than the event it follows.
+    enforced_by:
+      - test: core-ui/runtime.TestConfirmIfSubmitsAFormOnceLoaded
   - id: refresh-leaves-unheld-focus-alone
     rule: refresh() on a page where nothing holds focus moves none, so the browser draws no focus ring round the whole page.
     enforced_by:
