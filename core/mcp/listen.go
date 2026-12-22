@@ -107,11 +107,12 @@ func (s *Server) serveListen(w http.ResponseWriter, r *http.Request, ctx context
 	}
 	defer s.removeSSESubscriber(sub)
 	caller := subscriptionCaller(ctx)
-	if msg := s.holdListenURIs(caller, want.ResourceSubscriptions); msg != "" {
+	epoch, msg := s.holdListenURIs(caller, want.ResourceSubscriptions)
+	if msg != "" {
 		answer(newErrorResponse(req.ID, ErrInvalidParams, msg))
 		return
 	}
-	defer s.releaseListenURIs(caller, want.ResourceSubscriptions)
+	defer s.releaseListenURIs(caller, want.ResourceSubscriptions, epoch)
 	ack, err := json.Marshal(jsonrpcNotification{JSONRPC: "2.0", Method: "notifications/subscriptions/acknowledged", Params: map[string]any{
 		"_meta":         map[string]any{MetaSubscriptionID: req.ID},
 		"notifications": want,
@@ -182,10 +183,10 @@ func (f *listenFilter) encode(n sseNotification) ([]byte, bool) {
 
 // holdListenURIs counts uris as listened to by caller, in counters of their own so resources/unsubscribe cannot
 // release them, under the limits resources/subscribe applies to both kinds together. It answers why when they would be
-// passed, and holds nothing then.
-func (s *Server) holdListenURIs(caller string, uris []string) string {
+// passed, and holds nothing then. The epoch it returns is what releaseListenURIs needs to release these counts.
+func (s *Server) holdListenURIs(caller string, uris []string) (epoch int, refusal string) {
 	if len(uris) == 0 {
-		return ""
+		return 0, ""
 	}
 	s.sseMu.Lock()
 	defer s.sseMu.Unlock()
@@ -205,27 +206,32 @@ func (s *Server) holdListenURIs(caller string, uris []string) string {
 		}
 	}
 	if s.distinctURIsLocked()+freshURIs > maxResourceSubscriptions {
-		return fmt.Sprintf("too many distinct subscribed resource uris (max %d)", maxResourceSubscriptions)
+		return 0, fmt.Sprintf("too many distinct subscribed resource uris (max %d)", maxResourceSubscriptions)
 	}
 	if s.pairsLocked()+freshPairs > maxResourceSubscriptionPairs {
-		return fmt.Sprintf("too many resource subscriptions (max %d)", maxResourceSubscriptionPairs)
+		return 0, fmt.Sprintf("too many resource subscriptions (max %d)", maxResourceSubscriptionPairs)
 	}
 	if s.callerPairsLocked(caller)+freshPairs > maxResourceSubscriptionsPerCaller {
-		return fmt.Sprintf("too many distinct subscribed resource uris for this caller (max %d)", maxResourceSubscriptionsPerCaller)
+		return 0, fmt.Sprintf("too many distinct subscribed resource uris for this caller (max %d)", maxResourceSubscriptionsPerCaller)
 	}
 	for _, uri := range uris {
 		s.listenSubs[uri]++
 		s.listenSubsBy[resourceSubKey{caller: caller, uri: uri}]++
 	}
-	return ""
+	return s.listenEpoch, ""
 }
 
-func (s *Server) releaseListenURIs(caller string, uris []string) {
+// releaseListenURIs undoes the holdListenURIs that returned epoch. When the last stream's leaving has cleared the
+// counts since, that hold is already gone and any count now there belongs to a stream opened after it.
+func (s *Server) releaseListenURIs(caller string, uris []string, epoch int) {
 	if len(uris) == 0 {
 		return
 	}
 	s.sseMu.Lock()
 	defer s.sseMu.Unlock()
+	if epoch != s.listenEpoch {
+		return
+	}
 	for _, uri := range uris {
 		if n := s.listenSubs[uri]; n <= 1 {
 			delete(s.listenSubs, uri)
