@@ -45,6 +45,7 @@ invariants:
     rule: browser_open takes only a path, which it opens on the loopback address of the running app.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestBrowserOpensOnlyThisApp
+      - test: cmd/gofastr/internal/devcmd.TestBrowserSignsInWithTheAppsSession
   - id: restart-goes-through-the-loop
     rule: dev_restart asks the running loop to rebuild and answers once that build has settled, and starts no loop.
     enforced_by:
