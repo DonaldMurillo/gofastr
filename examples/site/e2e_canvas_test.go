@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"image/png"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/cdp"
 	cdplog "github.com/chromedp/cdproto/log"
@@ -77,6 +79,24 @@ func TestCanvasDemoListsWhatIsInTheBox(t *testing.T) {
 	}
 	for _, query := range []string{"?from=1", "?from=1&to=2&fastest=0&slowest=1", "?from=1&to=2&fastest=1&slowest=Inf", "?from=1&to=2&fastest=NaN&slowest=1"} {
 		get(t, http.HandlerFunc(serveLatency), "/"+query, http.StatusBadRequest)
+	}
+}
+
+func TestCanvasDemoKeepsSlowRequestsOnTheChart(t *testing.T) {
+	now := time.Now()
+	slow := request{At: now.Add(-time.Minute), Took: time.Minute}
+	draw := drawLatency([]request{slow, {At: now, Took: 1}}, now)
+	for _, call := range canvas.Record(canvas.Config{Width: latencyWidth, Height: latencyHeight, Label: "x", Draw: draw}) {
+		if call.Name != "fillCircles" {
+			continue
+		}
+		if ys := call.Args[1].([]float64); ys[0] < 4 || ys[1] > latencyHeight-28 {
+			t.Errorf("the dots are at %v", ys)
+		}
+	}
+	_, up := latencyScales(now)
+	if box := (latencyArea{From: now.Add(-2 * time.Minute), To: now, Fastest: 1000, Slowest: math.Pow(10, up.Value(0))}); !box.holds(slow) {
+		t.Error("a box to the top of the chart leaves out the slowest request")
 	}
 }
 
