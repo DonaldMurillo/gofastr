@@ -370,6 +370,9 @@ func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
 		// alpha's reconnect has bravo open a new connection, which the one
 		// alpha kept negotiates with.
 		"the offer of a far side that started over": {state: "connected", refuse: func(t *testing.T, env *rtcEnv) {
+			// Connected comes first, and a channel that never opened would
+			// open once in all.
+			rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 			if !env.room.kill("alpha") {
 				t.Fatal("no alpha socket to kill")
 			}
