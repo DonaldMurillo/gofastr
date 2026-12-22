@@ -45,6 +45,10 @@ type Job struct {
 	// job types.
 	SequenceKey string `json:"sequence_key,omitempty"`
 
+	// TraceParent carries the producer's W3C traceparent captured at Enqueue
+	// so worker spans link back to the request that enqueued the job.
+	TraceParent string `json:"trace_parent,omitempty"`
+
 	// Status, UpdatedAt and LastError report a stored job's state to a
 	// browsing backend.
 	Status    string    `json:"status,omitempty"`

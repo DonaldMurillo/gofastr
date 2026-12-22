@@ -65,8 +65,9 @@ type Collector struct {
 
 	kept, sampledOut, dropped, spansDropped, writeErrs atomic.Int64
 
-	alerts *Alerts
-	rollup *Rollup
+	alerts  *Alerts
+	rollup  *Rollup
+	onIssue func(at time.Time, traceID, spanID, issueID string)
 }
 
 // WatchAlerts has the collector count every finished request against a.
@@ -76,6 +77,13 @@ func (c *Collector) WatchAlerts(a *Alerts) { c.alerts = a }
 // WatchStats has the collector count every finished request into r,
 // leaving out the quiet paths. Call it before the collector sees a span.
 func (c *Collector) WatchStats(r *Rollup) { c.rollup = r }
+
+// WatchIssues notifies fn with the finalized issue ID whenever a root trace
+// finishes (or empty issueID when a root succeeds, is sampled out, or is
+// dropped unfinished). Call it before the collector sees a span.
+func (c *Collector) WatchIssues(fn func(at time.Time, traceID, spanID, issueID string)) {
+	c.onIssue = fn
+}
 
 // CollectorStats counts what a Collector has decided.
 type CollectorStats struct {
@@ -92,17 +100,55 @@ type CollectorStats struct {
 	BufferedBytes int64
 }
 
+type bufferedSpan struct {
+	span  Span
+	start time.Time
+	cost  int64
+	err   string
+	stack string
+}
+
+const (
+	maxOverflowErrors = 64
+	maxLogErrors      = 32
+	maxDroppedParents = 4096
+)
+
+type overflowErrItem struct {
+	spanID   string
+	parentID string
+	err      string
+	stack    string
+	cost     int64
+}
+
+type logErrItem struct {
+	spanID string
+	err    string
+	stack  string
+	cost   int64
+}
+
 type openTrace struct {
-	id     string
-	first  time.Time
+	id             string
+	first          time.Time
+	items          []bufferedSpan
+	overflow       []overflowErrItem
+	logErrs        []logErrItem
+	droppedParents map[string]string
+	droppedFailed  map[string]int
+	bytes          int64
+	multiRoot      bool
+	elem           *list.Element
+}
+
+type extractedTrace struct {
 	spans  []Span
 	starts []time.Time
-	bytes  int64
 	failed int
 	err    string
 	logErr string
 	stack  string
-	elem   *list.Element
 }
 
 // NewCollector returns a collector that hands kept traces to sink,
@@ -144,6 +190,44 @@ func spanCost(s Span) int64 {
 
 // SpanEnded records one finished span.
 func (c *Collector) SpanEnded(e SpanEnd) {
+	s := trimSpan(e)
+	ext, dropped := c.recordSpan(e, s, spanCost(s), c.now())
+	if c.onIssue != nil {
+		for _, id := range dropped {
+			c.onIssue(time.Time{}, id, "", "")
+		}
+	}
+	if !e.Root {
+		return
+	}
+	c.observeRoot(e, s.Dur)
+	if !c.shouldKeep(e, s.Dur) {
+		if c.onIssue != nil {
+			c.onIssue(e.Start, e.TraceID, s.SpanID, "")
+		}
+		c.sampledOut.Add(1)
+		return
+	}
+	tr := buildTrace(e, s.Dur, ext)
+	if c.onIssue != nil {
+		id := ""
+		if tr.Error {
+			id = IssueID(TraceSummary{
+				Route:  summaryText(tr.Route, maxRouteLen),
+				Status: tr.Status,
+				Err:    summaryText(tr.Err, maxErrLen),
+			})
+		}
+		c.onIssue(tr.Time, tr.TraceID, s.SpanID, id)
+	}
+	if err := c.sink(tr); err != nil {
+		c.writeErrs.Add(1)
+		return
+	}
+	c.kept.Add(1)
+}
+
+func trimSpan(e SpanEnd) Span {
 	s := e.Span
 	s.Error = e.Error
 	s.Name = cut(s.Name, maxSpanName)
@@ -153,100 +237,341 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 	for i := range s.Attrs {
 		s.Attrs[i].Value = cut(s.Attrs[i].Value, maxAttrValue)
 	}
-	cost := spanCost(s)
-	now := c.now()
+	return s
+}
 
+func (c *Collector) recordSpan(e SpanEnd, s Span, cost int64, now time.Time) (*extractedTrace, []string) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	ot := c.open[e.TraceID]
 	if ot == nil {
 		ot = &openTrace{id: e.TraceID, first: now}
 		ot.elem = c.order.PushBack(ot)
 		c.open[e.TraceID] = ot
 	}
-	if e.Error {
-		ot.failed++
-		if !e.Root && ot.err == "" {
-			ot.err = e.Err
-		}
-		if ot.stack == "" && e.Stack != "" {
-			ot.stack = strings.ToValidUTF8(e.Stack[:min(len(e.Stack), maxStackLen)], "")
-			ot.bytes += int64(len(ot.stack))
-			c.bytes += int64(len(ot.stack))
-		}
+	if e.Root {
+		ext := c.extractRootLocked(ot, e, s)
+		return ext, c.makeRoom(now)
 	}
-	if len(ot.spans) < maxSpansPerTrace || e.Root {
-		ot.spans = append(ot.spans, s)
-		ot.starts = append(ot.starts, e.Start)
+	c.bufferChildLocked(ot, e, s, cost)
+	return nil, c.makeRoom(now)
+}
+
+func trimStack(stack string) string {
+	if stack == "" {
+		return ""
+	}
+	return strings.ToValidUTF8(stack[:min(len(stack), maxStackLen)], "")
+}
+
+func (c *Collector) bufferChildLocked(ot *openTrace, e SpanEnd, s Span, cost int64) {
+	var errText, stack string
+	if e.Error {
+		errText = summaryText(e.Err, maxErrLen)
+		stack = trimStack(e.Stack)
+	}
+	if len(ot.items) < maxSpansPerTrace {
+		itemCost := cost + int64(len(errText)+len(stack))
+		ot.items = append(ot.items, bufferedSpan{span: s, start: e.Start, cost: itemCost, err: errText, stack: stack})
+		ot.bytes += itemCost
+		c.bytes += itemCost
+		return
+	}
+	c.spansDropped.Add(1)
+	if !e.Error {
+		c.recordDroppedParentLocked(ot, s.SpanID, s.ParentID)
+		return
+	}
+	if len(ot.overflow) >= maxOverflowErrors {
+		c.recordDroppedParentLocked(ot, s.SpanID, s.ParentID)
+		c.recordDroppedFailureLocked(ot, s.ParentID)
+		return
+	}
+	var itemCost int64 = 64 + int64(len(s.SpanID)+len(s.ParentID)+len(errText)+len(stack))
+	ot.overflow = append(ot.overflow, overflowErrItem{
+		spanID: s.SpanID, parentID: s.ParentID, err: errText, stack: stack, cost: itemCost,
+	})
+	ot.bytes += itemCost
+	c.bytes += itemCost
+}
+
+func (c *Collector) recordDroppedParentLocked(ot *openTrace, spanID, parentID string) {
+	if spanID == "" {
+		return
+	}
+	if ot.droppedParents == nil {
+		ot.droppedParents = map[string]string{}
+	}
+	if _, exists := ot.droppedParents[spanID]; exists || len(ot.droppedParents) >= maxDroppedParents {
+		return
+	}
+	ot.droppedParents[spanID] = parentID
+	cost := int64(32 + len(spanID) + len(parentID))
+	ot.bytes += cost
+	c.bytes += cost
+}
+
+func (c *Collector) recordDroppedFailureLocked(ot *openTrace, parentID string) {
+	if ot.droppedFailed == nil {
+		ot.droppedFailed = map[string]int{}
+	}
+	if _, exists := ot.droppedFailed[parentID]; !exists {
+		if len(ot.droppedFailed) >= maxDroppedParents {
+			return
+		}
+		cost := int64(32 + len(parentID))
 		ot.bytes += cost
 		c.bytes += cost
-	} else {
-		c.spansDropped.Add(1)
 	}
-	if e.Root {
-		c.remove(ot)
-	}
-	c.makeRoom(now)
-	c.mu.Unlock()
+	ot.droppedFailed[parentID]++
+}
 
-	if !e.Root {
-		return
+func ownedSpanSet(ot *openTrace, rootID string) map[string]bool {
+	owned := map[string]bool{rootID: true}
+	for growOwnedSpans(ot, owned) {
 	}
-	if c.alerts != nil && !e.Stray {
-		c.alerts.Observe(e.Start.Add(s.Dur), e.Route, e.Error, s.Dur >= c.cfg.SlowThreshold)
-	}
-	if c.rollup != nil && !e.Stray && !e.Quiet {
-		if e.Job {
-			c.rollup.ObserveJob(e.Start.Add(s.Dur), e.Route, s.Dur, e.Error)
-		} else {
-			c.rollup.Observe(e.Start.Add(s.Dur), e.Route, s.Dur, e.Error, s.Dur >= c.cfg.SlowThreshold)
+	return owned
+}
+
+func growOwnedSpans(ot *openTrace, owned map[string]bool) bool {
+	changed := false
+	for _, it := range ot.items {
+		if addOwnedSpan(owned, it.span.SpanID, it.span.ParentID) {
+			changed = true
 		}
 	}
-	keep := s.Dur >= c.cfg.SlowThreshold
-	if !e.Stray {
-		keep = keep || e.Error || (!e.Quiet && sampled(e.TraceID, c.cfg.SampleRate))
+	for _, ov := range ot.overflow {
+		if addOwnedSpan(owned, ov.spanID, ov.parentID) {
+			changed = true
+		}
 	}
-	if !keep {
-		c.sampledOut.Add(1)
+	for sid, pid := range ot.droppedParents {
+		if addOwnedSpan(owned, sid, pid) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func addOwnedSpan(owned map[string]bool, spanID, parentID string) bool {
+	if spanID == "" || owned[spanID] {
+		return false
+	}
+	if parentID != "" && !owned[parentID] {
+		return false
+	}
+	owned[spanID] = true
+	return true
+}
+
+func belongsToRoot(sp Span, rootID string, owned map[string]bool) bool {
+	if rootID == "" || sp.ParentID == "" {
+		return true
+	}
+	return owned[sp.ParentID]
+}
+
+func (c *Collector) extractRootLocked(ot *openTrace, e SpanEnd, root Span) *extractedTrace {
+	owned := ownedSpanSet(ot, root.SpanID)
+	ext := &extractedTrace{
+		spans:  make([]Span, 1, len(ot.items)+1),
+		starts: make([]time.Time, 1, len(ot.items)+1),
+	}
+	ext.spans[0], ext.starts[0] = root, e.Start
+	rest, extractedBytes := partitionOwnedSpans(ot.items, root.SpanID, owned, ext)
+	restOv, ovBytes := partitionOwnedOverflow(ot.overflow, root.SpanID, owned, ext)
+	dfCount, dfBytes := consumeOwnedDroppedFailures(ot.droppedFailed, root.SpanID, owned)
+	ext.failed += dfCount
+	dpBytes := pruneOwnedDroppedParents(ot.droppedParents, owned)
+	hasOther := ot.multiRoot || len(rest) > 0 || len(restOv) > 0 || len(ot.droppedParents) > 0 || len(ot.droppedFailed) > 0
+	restLogs, logBytes := partitionOwnedLogs(ot.logErrs, root.SpanID, owned, hasOther, ext)
+	extractedBytes += ovBytes + logBytes + dpBytes + dfBytes
+	if len(rest) == 0 && len(restOv) == 0 && len(restLogs) == 0 && len(ot.droppedParents) == 0 && len(ot.droppedFailed) == 0 {
+		c.remove(ot)
+	} else {
+		ot.multiRoot = true
+		ot.items = rest
+		ot.overflow = restOv
+		ot.logErrs = restLogs
+		ot.bytes = max(ot.bytes-extractedBytes, 0)
+		c.bytes = max(c.bytes-extractedBytes, 0)
+	}
+	if e.Error && ext.stack == "" {
+		ext.stack = trimStack(e.Stack)
+	}
+	return ext
+}
+
+func consumeOwnedDroppedFailures(df map[string]int, rootID string, owned map[string]bool) (int, int64) {
+	if len(df) == 0 {
+		return 0, 0
+	}
+	var count int
+	var freed int64
+	for pid, n := range df {
+		if rootID == "" || pid == "" || owned[pid] {
+			count += n
+			freed += int64(32 + len(pid))
+			delete(df, pid)
+		}
+	}
+	return count, freed
+}
+
+func pruneOwnedDroppedParents(dp map[string]string, owned map[string]bool) int64 {
+	if len(dp) == 0 {
+		return 0
+	}
+	var freed int64
+	for sid, pid := range dp {
+		if owned[sid] {
+			freed += int64(32 + len(sid) + len(pid))
+			delete(dp, sid)
+		}
+	}
+	return freed
+}
+
+func partitionOwnedLogs(items []logErrItem, rootID string, owned map[string]bool, hasOther bool, ext *extractedTrace) ([]logErrItem, int64) {
+	if len(items) == 0 {
+		return nil, 0
+	}
+	var rest []logErrItem
+	var extractedBytes int64
+	for _, li := range items {
+		mine := (li.spanID == "" && !hasOther) || (li.spanID != "" && (rootID == "" || li.spanID == rootID || owned[li.spanID]))
+		if !mine {
+			rest = append(rest, li)
+			continue
+		}
+		extractedBytes += li.cost
+		if ext.logErr == "" && li.err != "" {
+			ext.logErr = li.err
+		}
+		if ext.stack == "" && li.stack != "" {
+			ext.stack = li.stack
+		}
+	}
+	return rest, extractedBytes
+}
+
+func partitionOwnedSpans(items []bufferedSpan, rootID string, owned map[string]bool, ext *extractedTrace) ([]bufferedSpan, int64) {
+	var rest []bufferedSpan
+	var extractedBytes int64
+	for _, it := range items {
+		if !belongsToRoot(it.span, rootID, owned) {
+			rest = append(rest, it)
+			continue
+		}
+		extractedBytes += it.cost
+		ext.spans = append(ext.spans, it.span)
+		ext.starts = append(ext.starts, it.start)
+		foldExtractedSpanError(it, ext)
+	}
+	return rest, extractedBytes
+}
+
+func partitionOwnedOverflow(items []overflowErrItem, rootID string, owned map[string]bool, ext *extractedTrace) ([]overflowErrItem, int64) {
+	if len(items) == 0 {
+		return nil, 0
+	}
+	var rest []overflowErrItem
+	var extractedBytes int64
+	for _, ov := range items {
+		if !belongsToRoot(Span{SpanID: ov.spanID, ParentID: ov.parentID}, rootID, owned) {
+			rest = append(rest, ov)
+			continue
+		}
+		extractedBytes += ov.cost
+		ext.failed++
+		if ext.err == "" {
+			ext.err = ov.err
+		}
+		if ext.stack == "" {
+			ext.stack = ov.stack
+		}
+	}
+	return rest, extractedBytes
+}
+
+func foldExtractedSpanError(it bufferedSpan, ext *extractedTrace) {
+	if !it.span.Error {
 		return
 	}
-	last := len(ot.spans) - 1
-	ot.spans[0], ot.spans[last] = ot.spans[last], ot.spans[0]
-	ot.starts[0], ot.starts[last] = ot.starts[last], ot.starts[0]
-	for i := range ot.spans {
-		ot.spans[i].Offset = ot.starts[i].Sub(e.Start)
+	ext.failed++
+	if ext.err == "" {
+		ext.err = it.err
 	}
-	if e.Error {
-		ot.failed--
+	if ext.stack == "" {
+		ext.stack = it.stack
 	}
-	errText := ot.err
-	if errText == "" && (e.Error || ot.failed > 0) {
-		errText = ot.logErr
+}
+
+func (c *Collector) observeRoot(e SpanEnd, dur time.Duration) {
+	if e.Stray {
+		return
+	}
+	end := e.Start.Add(dur)
+	slow := dur >= c.cfg.SlowThreshold
+	if c.alerts != nil {
+		c.alerts.Observe(end, e.Route, e.Error, slow)
+	}
+	if c.rollup == nil || e.Quiet {
+		return
+	}
+	if e.Job {
+		c.rollup.ObserveJob(end, e.Route, dur, e.Error)
+	} else {
+		c.rollup.ObserveStatus(end, e.Route, e.Status, dur, e.Error, slow)
+	}
+}
+
+func (c *Collector) shouldKeep(e SpanEnd, dur time.Duration) bool {
+	if dur >= c.cfg.SlowThreshold {
+		return true
+	}
+	if e.Stray {
+		return false
+	}
+	return e.Error || (!e.Quiet && sampled(e.TraceID, c.cfg.SampleRate))
+}
+
+func buildTrace(e SpanEnd, dur time.Duration, ext *extractedTrace) Trace {
+	for i := range ext.spans {
+		ext.spans[i].Offset = ext.starts[i].Sub(e.Start)
+	}
+	errText := ext.err
+	if errText == "" && (e.Error || ext.failed > 0) {
+		errText = ext.logErr
 	}
 	if errText == "" && e.Error {
 		errText = e.Err
 	}
 	t := Trace{
-		Time: e.Start.Add(s.Dur), TraceID: e.TraceID, Route: e.Route, Path: e.Path, Status: e.Status,
-		Dur: s.Dur, Error: e.Error, FailedSteps: ot.failed, Err: errText, Spans: ot.spans,
+		Time: e.Start.Add(dur), TraceID: e.TraceID, Route: e.Route, Path: e.Path, Status: e.Status,
+		Dur: dur, Error: e.Error, FailedSteps: ext.failed, Err: errText, Spans: ext.spans,
 	}
-	if e.Error || ot.failed > 0 {
-		t.Stack = ot.stack
+	if e.Error || ext.failed > 0 {
+		t.Stack = ext.stack
 	}
-	if err := c.sink(t); err != nil {
-		c.writeErrs.Add(1)
-		return
-	}
-	c.kept.Add(1)
+	return t
 }
 
 // NoteError records declared failure metadata (code or Go type) and the
 // origin stack from a log line inside a trace; the trace keeps the first of each.
 func (c *Collector) NoteError(traceID, text, stack string) {
+	c.NoteSpanError(traceID, "", text, stack)
+}
+
+// NoteSpanError records declared failure metadata and origin stack from a log
+// line scoped to spanID inside traceID, preventing sibling roots sharing a
+// trace ID from inheriting each other's logged errors.
+func (c *Collector) NoteSpanError(traceID, spanID, text, stack string) {
 	if text == "" && stack == "" {
 		return
 	}
-	text = cut(text, maxErrLen)
-	stack = strings.ToValidUTF8(stack[:min(len(stack), maxStackLen)], "")
+	text = summaryText(text, maxErrLen)
+	stack = trimStack(stack)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ot := c.open[traceID]
@@ -257,13 +582,10 @@ func (c *Collector) NoteError(traceID, text, stack string) {
 		c.open[traceID] = ot
 		cost += 160
 	}
-	if ot.logErr == "" && text != "" {
-		ot.logErr = text
-		cost += int64(len(text))
-	}
-	if ot.stack == "" && stack != "" {
-		ot.stack = stack
-		cost += int64(len(stack))
+	if len(ot.logErrs) < maxLogErrors {
+		itemCost := int64(48 + len(spanID) + len(text) + len(stack))
+		ot.logErrs = append(ot.logErrs, logErrItem{spanID: spanID, err: text, stack: stack, cost: itemCost})
+		cost += itemCost
 	}
 	if cost > 0 {
 		ot.bytes += cost
@@ -277,31 +599,42 @@ func (c *Collector) NoteError(traceID, text, stack string) {
 // "error.type", or a "panic" marker as the constant "panic" — never arbitrary
 // error or panic message text) and the origin of its "stack".
 func LoggedError(entry []byte) (traceID, text, stack string, ok bool) {
+	traceID, _, text, stack, ok = LoggedSpanError(entry)
+	return traceID, text, stack, ok
+}
+
+// LoggedSpanError reads a log entry at ERROR or above inside a trace for
+// trace_id, optional span_id, declared failure metadata, and origin stack.
+func LoggedSpanError(entry []byte) (traceID, spanID, text, stack string, ok bool) {
 	lv, found := stringField(entry, `"level":`)
 	if !found || len(lv) < 5 || lv[:5] != "ERROR" {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	if traceID, found = stringField(entry, `"trace_id":`); !found || len(traceID) != 32 {
-		return "", "", "", false
+		return "", "", "", "", false
+	}
+	if sid, has := stringField(entry, `"span_id":`); has && len(sid) == 16 {
+		spanID = sid
 	}
 	if st, has := stringField(entry, `"stack":`); has && st != "" {
 		stack = panicstack.Origin(st)
 	}
 	for _, key := range []string{`"error_code":`, `"error.code":`, `"panic_type":`, `"error_type":`, `"error.type":`} {
 		if val, has := stringField(entry, key); has && val != "" {
-			return traceID, val, stack, true
+			return traceID, spanID, val, stack, true
 		}
 	}
 	if val, has := stringField(entry, `"panic":`); has && val != "" {
-		return traceID, "panic", stack, true
+		return traceID, spanID, "panic", stack, true
 	}
 	if stack != "" {
-		return traceID, "", stack, true
+		return traceID, spanID, "", stack, true
 	}
-	return "", "", "", false
+	return "", "", "", "", false
 }
 
-func (c *Collector) makeRoom(now time.Time) {
+func (c *Collector) makeRoom(now time.Time) []string {
+	var dropped []string
 	for front := c.order.Front(); front != nil; front = c.order.Front() {
 		old := front.Value.(*openTrace)
 		if c.bytes <= c.cfg.MaxMemoryBytes && now.Sub(old.first) < maxOpenAge {
@@ -309,7 +642,9 @@ func (c *Collector) makeRoom(now time.Time) {
 		}
 		c.remove(old)
 		c.dropped.Add(1)
+		dropped = append(dropped, old.id)
 	}
+	return dropped
 }
 
 func (c *Collector) remove(ot *openTrace) {

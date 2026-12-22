@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
 )
 
 type routeInfoJSON struct {
 	Path         string         `json:"path"`
 	Preload      string         `json:"preload,omitempty"`
+	NoCache      bool           `json:"noCache,omitempty"`
 	Layouts      []string       `json:"layouts,omitempty"`
 	Deferred     []string       `json:"deferred,omitempty"`
 	DocScripts   []string       `json:"docScripts,omitempty"`
@@ -54,35 +57,41 @@ func (ds *UIHost) buildRouteScriptUncached(ctx context.Context) string {
 	}
 	infos := make([]routeInfoJSON, len(routes))
 	for i, r := range routes {
-		infos[i] = routeInfoJSON{
-			Path:     r.Path,
-			Preload:  r.Preload,
-			Layouts:  r.Layouts,
-			Deferred: r.Deferred,
-			Redirect: r.RedirectTo,
-		}
-		for _, s := range ds.extraScripts {
-			if s.scope != nil && s.scope(r.Path) {
-				infos[i].DocScripts = append(infos[i].DocScripts, s.src)
-			}
-		}
-		sort.Strings(infos[i].DocScripts)
-		if r.Loading != nil {
-			infos[i].Loading = r.Loading.HTML(ctx)
-			infos[i].LoadingAfter = r.Loading.After
-			infos[i].LoadingMin = r.Loading.Min
-		}
-		if r.Intercept != nil {
-			infos[i].Intercept = &interceptJSON{
-				From: r.Intercept.From,
-				Also: r.Intercept.AlsoFrom,
-				As:   r.Intercept.As.String(),
-			}
-		}
+		infos[i] = ds.routeInfoEntry(ctx, r)
 	}
 	ds.routeMarshalCount.Add(1)
 	rgJSON, _ := json.Marshal(infos)
 	return fmt.Sprintf("window.__gofastr_routes = %s;", string(rgJSON))
+}
+
+func (ds *UIHost) routeInfoEntry(ctx context.Context, r app.RouteEntry) routeInfoJSON {
+	info := routeInfoJSON{
+		Path:     r.Path,
+		Preload:  r.Preload,
+		NoCache:  r.NoScreenCache,
+		Layouts:  r.Layouts,
+		Deferred: r.Deferred,
+		Redirect: r.RedirectTo,
+	}
+	for _, s := range ds.extraScripts {
+		if s.scope != nil && s.scope(r.Path) {
+			info.DocScripts = append(info.DocScripts, s.src)
+		}
+	}
+	sort.Strings(info.DocScripts)
+	if r.Loading != nil {
+		info.Loading = r.Loading.HTML(ctx)
+		info.LoadingAfter = r.Loading.After
+		info.LoadingMin = r.Loading.Min
+	}
+	if r.Intercept != nil {
+		info.Intercept = &interceptJSON{
+			From: r.Intercept.From,
+			Also: r.Intercept.AlsoFrom,
+			As:   r.Intercept.As.String(),
+		}
+	}
+	return info
 }
 
 func (ds *UIHost) hasInterceptingRoute() bool {
