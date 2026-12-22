@@ -231,6 +231,11 @@ invariants:
     rule: FileUpload and FileDropzone list the chosen files in sight, and the status sentence that repeats their names is for screen readers only.
     enforced_by:
       - test: framework/ui.TestUploadStatusIsOutOfSight
+  - id: a-large-file-is-refused-where-it-was-chosen
+    rule: FileUpload and FileDropzone are form fields (data-hui-field), so a server's refusal of the file reads beside the picker. A chosen file over MaxSizeMB leaves the input at once, before anything is sent, with its name and size in that same place, and the next pick takes the words away. Remove empties the input.
+    enforced_by:
+      - test: framework/headless.TestE2E_DropRefusesALargeFileAndTakesOneBack
+      - test: framework/ui.TestDropzoneAndUploadMarkupGolden
   - id: repeater-empty-row-holds-no-fields
     rule: A Repeater row whose item renders empty hands headless no fields, so the row is marked as the component's own.
     enforced_by:

@@ -286,6 +286,8 @@ var (
 	ToneDanger               = i18n.Define("ui.tone.danger", "Error")
 	FileSelected             = i18n.Define("ui.fileUpload.fileSelected", "{{name}} selected.")
 	FilesSelected            = i18n.Define("ui.fileUpload.filesSelected", "{{n}} files selected: {{names}}.")
+	FileTooBig               = i18n.Define("ui.fileUpload.tooBig", "{{name}} is {{size}} MB, which is too large. Choose a smaller file.")
+	FileClear                = i18n.Define("ui.fileUpload.clear", "Remove")
 	ValidationProblem        = i18n.Define("ui.validationSummary.problem", "There is a problem")
 	TableSortedBy            = i18n.Define("ui.table.sortedBy", "Sorted by {{column}}, {{direction}}")
 	TableDirAscending        = i18n.Define("ui.table.dirAscending", "ascending")

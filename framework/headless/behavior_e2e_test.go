@@ -571,6 +571,43 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 	}
 }
 
+// A file over the limit is refused beside the picker and leaves the
+// input; the next pick takes the refusal away, and Remove empties it.
+func TestE2E_DropRefusesALargeFileAndTakesOneBack(t *testing.T) {
+	b := startBehaviorServer(t, `<div data-hui-field>`+string(FileUpload(FileUploadProps{
+		Name: "backup", ID: "backup", Label: "Drag an archive here, or ", CTA: "choose a file", MaxMB: 1, Clearable: true,
+	}, nil))+`</div>`)
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, moduleLoadedExpr) {
+		t.Fatal("the module never loaded")
+	}
+	pick := func(name string, size int) string {
+		t.Helper()
+		var got string
+		chromedptest.MustDof(t, ctx, "choosing "+name, chromedptest.EvalInto(fmt.Sprintf(`(() => {
+			const dt = new DataTransfer(), input = document.getElementById('backup');
+			if (%[2]d) { dt.items.add(new File([new Uint8Array(%[2]d)], %[1]q)); input.files = dt.files; input.dispatchEvent(new Event('change', {bubbles: true})); }
+			else document.querySelector('[data-hui-drop-clear]').click();
+			const err = document.querySelector('[data-hui-field] > [data-hui-field-error]');
+			return [input.files.length, document.querySelector('[data-hui-drop-clear]').hidden, err ? err.textContent : ''].join('|');
+		})()`, name, size), &got))
+		return got
+	}
+	for _, step := range []struct {
+		name string
+		size int
+		want string
+	}{
+		{"big.zip", 3<<20 - 5, "0|true|big.zip is 3 MB, which is too large. Choose a smaller file."},
+		{"small.zip", 100, "1|false|"},
+		{"", 0, "0|true|"},
+	} {
+		if got := pick(step.name, step.size); got != step.want {
+			t.Errorf("after %q: %q, want %q", step.name, got, step.want)
+		}
+	}
+}
+
 // A rolled-back optimistic mutation announces its failure sentence in
 // the polite status span, the words coming from the root's
 // data-hui-action-failed. The 422 is a real response from the test

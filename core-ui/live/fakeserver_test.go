@@ -325,6 +325,8 @@ func (f *fakeLive) regionHTML(d string) (string, bool) {
 	case d == "sum":
 		// Content without versions, so a change back renders the same tag.
 		return fmt.Sprintf(`<p id="sum">urgent: %d</p><input id="note" type="text" value="">`, f.urgent()), true
+	case d == "say":
+		return f.sayHTML(), true
 	case d == "sort":
 		return f.sortHTML(), true
 	case d == "feeds":
@@ -380,6 +382,19 @@ func (f *fakeLive) listHTML() string {
 		`<details id="more"><summary>More</summary>more</details>`+
 		`<details class="add"><summary>Add</summary>one</details><details class="add"><summary>Add</summary>two</details>`+
 		`<div id="scroller"><div class="tall">tall</div></div>`, f.urgent(), b.String())
+}
+
+// sayHTML is a region that says its count, tells a reader it waits, and
+// grows at its top by a tall row per urgent record, above a long list.
+func (f *fakeLive) sayHTML() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<p id="sum" data-cui-live-say="%d urgent">urgent: %[1]d</p><p id="held" data-cui-live-held hidden>Newer content waits.</p>`, f.urgent())
+	b.WriteString(`<form id="add" data-cui-rpc="/add" data-cui-rpc-reset><input id="note" name="note" value=""></form>`)
+	b.WriteString(strings.Repeat(`<div class="tall">urgent</div>`, f.urgent()))
+	for i := range 60 {
+		fmt.Fprintf(&b, `<p>Line %d</p>`, i)
+	}
+	return b.String()
 }
 
 // sortHTML is a sortable list the way ui.SortableList renders one with

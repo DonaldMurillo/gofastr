@@ -62,6 +62,12 @@ few lines, and link the PR or the docs page for the rest.
   `App.SetDevPeople` and `App.DevPeople`.
 
 - `ui.SearchInputConfig.SubmitLabel` adds a submit button beside the field.
+- `data-cui-live-say` in a live region speaks its words to a screen reader when
+  a swap changes them, and `data-cui-live-held` shows words of yours while an
+  edit keeps new content waiting ([live data](framework/docs/content/live-data.md)).
+- `ui.FileUpload` and `ui.FileDropzone` refuse a file over `MaxSizeMB` as it is
+  chosen, beside the picker, and gain a button that takes the chosen files
+  back. `headless.FileUploadProps` has `MaxMB` and `Clearable`.
 - `--size-widget-bottom` sets how far the toasts and other bottom-corner
   widgets sit from the edge, to clear a bar fixed to the bottom.
 - `core-ui/browserzone` tells a page the browser's time zone:
@@ -204,6 +210,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A live region's swap no longer moves what the reader is looking at, and a
+  form that emptied itself after its save lets the region's new content in.
+- The second press of a double click no longer sends a form its first press
+  has just emptied.
+- A form that got no answer says so until the message is closed, and to check
+  whether it went through before sending it again.
+- A server's refusal of a file reads beside `ui.FileUpload` and
+  `ui.FileDropzone`, not under the form's button.
+- Back to an earlier search shows that search's words in `ui.SearchInput`.
 - A live page no longer keeps showing old data when a change arrives while a
   region that holds other live regions, fields or feeds is being read again.
   The change was forgotten when the region's older content came in; now the

@@ -156,6 +156,8 @@
   }
 
 
+  // _rz is when a form was last emptied after its save, and its edit then.
+  const _rz = new WeakMap();
   async function _rpc(node, opts, p) {
     const a = p ? p.a : opts?.a;
     let url = p ? p.url : (a ? a[3] : _ga(node, 'data-cui-rpc'));
@@ -170,6 +172,10 @@
     const src = p || _isF(node) ? node : node.form;
     const once = src === node && method === 'POST' && !opts?.input;
     const reset = !p && src === node && _ha(node, 'data-cui-rpc-reset');
+    // The second press of a pair, landing after the first one's answer
+    // emptied the form, would only earn an error about empty fields.
+    const z = reset && _rz.get(node);
+    if (z && Date.now() - z[0] < 250 && _eq(z[1], _edit(node))) return;
     // sig is a POST form's destination + payload, its lock's key.
     let body = p ? p.body : (a ? a[5] : _ga(node, 'data-cui-rpc-body'));
     const en = p ? a[2] : ((a ? a[2] : src && _ga(src, 'enctype')) || '').toLowerCase();
@@ -401,7 +407,7 @@
       // Through the prototype: a control named reset shadows the form's.
       // Refresh edit after reset so the runtime's own reset never reads
       // as a newer edit when an open or navigate checks left() below.
-      if (reset && !e) HTMLFormElement.prototype.reset.call(node), edit = _edit(src);
+      if (reset && !e) HTMLFormElement.prototype.reset.call(node), edit = _edit(src), _rz.set(node, [Date.now(), edit]);
 
       // data-cui-rpc-after-done is written through dataset so repeated clicks
       // cannot reapply one-shot text or disabled state.
@@ -439,7 +445,8 @@
         // press submit again and duplicate it.
         console.error('[gofastr] form submit could not complete', err);
         _res(src, false);
-        NS.toast?.({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'), ttl: 6000 });
+        NS.toast?.({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'),
+          body: got ? '' : NS.say('runtime.submit_lost', 'No answer came back. Check your connection, and whether it went through, before you send it again.'), ttl: got ? 6000 : 0 });
         return;
       }
       // A form fetch that never answered (offline) toasts, opted in or
