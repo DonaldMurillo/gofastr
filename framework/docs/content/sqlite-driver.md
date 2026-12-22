@@ -16,6 +16,8 @@ import (
 db, err := sql.Open("sqlite3", "app.db")
 ```
 
+In an app built with [`gofastr build --target`](wasm.md) the same import and the same DSNs open SQLite's own WebAssembly build, because `modernc.org/sqlite` does not compile there. A function or hook registered on `modernc.org/sqlite` is not available in it. `Rows.ColumnTypes` there knows a column's name and declared type (`DatabaseTypeName`), and not its `ScanType`, `Length` or `Nullable`.
+
 Common DSNs:
 - `app.db` or `file:app.db` — persistent file on disk
 - `file::memory:?cache=shared` — in-memory database for tests (shared cache keeps tables alive across pooled connections)
