@@ -53,6 +53,8 @@ Generates a self-contained CLI (with its own `internal/client`) directly from Op
 
 Each parameter becomes a flag. A parameter named after a flag the CLI keeps for itself (`url`, `token`, `o`, `json`, `file`, `help`, `h`, `with-token`) is refused. In a GoFastr app this includes the keys you list in `AllowedFilterParams`. Rename the parameter in the API or, if other clients already use it, delete it from the saved document: the CLI is then generated without that flag.
 
+An answer the document declares as something other than JSON, such as `text/csv` or `image/png`, goes to stdout as it arrives and may have any size: `pets export > pets.csv`. If the connection breaks off, the command exits 1. Every other answer may be at most 1 MiB, so declare the media type of a large download in the document.
+
 A JSON body field gets no flag when its name is one of those, when a parameter already has that flag, or when it holds a list or an object. The command's help lists these fields. Pass the whole body with `--json` to set them. `--url` always names the server: on an operation whose body has a `url` field, the command refuses `--url` without `--json`, so a call such as `create-hook --url https://example.com/hook` does not send your token there.
 
 Operations pretty-print JSON responses even if the server capitalizes the `Content-Type` (for example, `Application/JSON` or `application/problem+JSON`). Other bodies are written as received.

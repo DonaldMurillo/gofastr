@@ -75,6 +75,10 @@ invariants:
     rule: A --from-openapi command names in its help the body fields that only --json can set. Without --json it sends nothing when a required one is missing, or when --url is given and the body has a url field, since --url names the server the token goes to.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestSECURITY_CLIBodyFieldIsNotTheServer
+  - id: openapi-downloads-have-no-size-limit
+    rule: A --from-openapi command whose document declares a 2xx answer that is not JSON writes it to stdout as it arrives, whatever its size, and exits 1 when it is cut off. Every other answer is read under the 1 MiB cap.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestOpenAPICLIWritesDownloadsOfAnySize
   - id: openapi-json-refuses-only-body-flags
     rule: A --from-openapi command refuses --json beside one of its body-field flags and accepts it beside a query flag.
     enforced_by:

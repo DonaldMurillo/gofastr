@@ -209,6 +209,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A CLI made with `gofastr generate cli --from-openapi` can
+  [download a file of any size](framework/docs/content/app-cli.md). It stopped
+  with an error at 1 MiB. The OpenAPI document must declare the answer's media
+  type, such as `text/csv`. Generate your CLI again to get this.
 - A generated `client.js` no longer calls another address for an id of `".."`,
   `"."` or `""`. Deleting the member `".."` of an org sent
   `DELETE /orgs/a/`. Such a call now
