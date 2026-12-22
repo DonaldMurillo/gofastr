@@ -67,6 +67,11 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestInboundOutcomeSurvivesCancel
       - test: battery/webhook.TestProcessInbound_FailedStateUpdateLogged
+  - id: enqueue-outcome-outlives-the-request
+    rule: IngestHandler registers the dedupe key of a queued envelope, and marks an envelope the queue refused failed, on settle.Context of the request, so a sender that closes the connection as the enqueue returns cannot drop either.
+    enforced_by:
+      - test: battery/webhook.TestIngestKeepsDedupeKeyWhenSenderHangsUp
+      - test: battery/webhook.TestIngestMarksRefusedEnqueueWhenSenderHangsUp
 decisions:
   - id: no-unique-dedupe-constraint
     date: 2026-11-20
