@@ -210,7 +210,7 @@ few lines, and link the PR or the docs page for the rest.
 - `__gofastr.connectRoom` replaces a peer connection that cannot be
   negotiated. Before, two peers never connected when Chrome handed out
   a broken connection, and a reconnect of the signaling socket could
-  end a call that had a data channel and video from one side. See
+  end a call that had a data channel and video. See
   [WebRTC](framework/docs/content/rtc.md).
 
 ## [0.102.0] - 2026-12-20
