@@ -141,14 +141,17 @@ function gofastrPage(body, status, headers) {
   return new Response(body, {status, headers});
 }
 
-async function gofastrAnswer(request) {
+// page is the id the browser gives the page a request comes from, or the one a
+// navigation makes. The app can only trust it because a sent one is dropped.
+async function gofastrAnswer(request, page) {
   const url = new URL(request.url);
   // The app's own worker for offline pages would replace this one.
   if (url.pathname === "/__gofastr/pwa/register.js") return new Response("", {headers: {"Content-Type": "text/javascript"}});
   const site = gofastrSite(request);
   const running = await gofastrStart();
-  const headers = [...request.headers];
+  const headers = [...request.headers].filter(([name]) => name !== "x-gofastr-page");
   const add = (name, value) => value && headers.push([name, value]);
+  add("x-gofastr-page", page);
   add("cookie", await running.cookies.header(url.pathname, site, request.method === "GET" && request.destination === "document"));
   add("sec-fetch-site", site);
   add("sec-fetch-mode", request.mode);
@@ -193,5 +196,6 @@ self.addEventListener("activate", (event) => {
 });
 self.addEventListener("fetch", (event) => {
   if (new URL(event.request.url).origin !== location.origin) return;
-  event.respondWith(gofastrAnswer(event.request).catch(gofastrFailure));
+  const page = event.request.mode === "navigate" ? event.resultingClientId : event.clientId;
+  event.respondWith(gofastrAnswer(event.request, page).catch(gofastrFailure));
 });
