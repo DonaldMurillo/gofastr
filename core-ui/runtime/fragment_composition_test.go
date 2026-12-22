@@ -461,9 +461,9 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 		if end >= 0 {
 			window = seg[:min(len(seg), end+220)]
 		}
-		if !strings.Contains(window, "_rpcUnavailable") && !strings.Contains(window, "_rpcFormFallback") {
+		if !strings.Contains(window, "_rpcFormFallback") {
 			t.Errorf("rpc await #%d in src/widgets.js swallows a module-load failure — "+
-				"call NS._rpcUnavailable()/NS._rpcFormFallback() so the action is not lost silently:\n%s",
+				"call NS._rpcFormFallback() so the action is not lost silently:\n%s",
 				i+1, window)
 		}
 	}
@@ -472,9 +472,18 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read boot fragment: %v", err)
 	}
-	for _, sym := range []string{"__gofastr._rpc =", "__gofastr._rpcUnavailable", "__gofastr._rpcFormFallback"} {
+	for _, sym := range []string{"__gofastr._rpc =", "__gofastr._rpcClick =", "__gofastr._rpcFormFallback"} {
 		if !strings.Contains(string(boot), sym) {
 			t.Errorf("boot.js does not expose %s — the widgets module cannot recover without it", sym)
 		}
+	}
+	// Clicks go through core's _rpcClick, whose own catch is the recovery.
+	if !strings.Contains(src, "NS._rpcClick(") {
+		t.Error("src/widgets.js does not dispatch clicks through NS._rpcClick, whose catch reports a missing module")
+	}
+	_, click, _ := strings.Cut(string(boot), "__gofastr._rpcClick =")
+	click, _, _ = strings.Cut(click, "};")
+	if !strings.Contains(click, "_rpc(n).catch(_rpcUnavailable)") {
+		t.Errorf("_rpcClick swallows a module-load failure:\n%s", click)
 	}
 }

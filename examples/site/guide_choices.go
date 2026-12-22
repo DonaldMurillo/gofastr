@@ -30,7 +30,7 @@ var choiceGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Checked and unchecked payloads",
-				Description: "Submit the GET form to compare a checkbox backed by a hidden false fallback against a standalone checkbox omitted when unchecked.",
+				Description: "Submit the GET form to compare a checkbox backed by a hidden false fallback against a standalone checkbox omitted when unchecked. Checked, the first sends both values, [false true], and the last one is the answer; unchecked, it sends [false].",
 				RenderCtx:   exampleCheckboxPayloads,
 				Source:      []string{"exampleCheckboxPayloads"},
 			},
@@ -140,7 +140,7 @@ var choiceGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Placeholder and required selection",
-				Description: "Submit without choosing to see native required validation hold on the disabled empty placeholder option, then choose a role and apply.",
+				Description: "Submit without choosing to see native required validation hold on the disabled empty placeholder option, then choose a role and apply. The placeholder cannot be picked again, so use Start over to retry the empty state.",
 				RenderCtx:   exampleSelectPlaceholder,
 				Source:      []string{"exampleSelectPlaceholder"},
 			},
@@ -476,7 +476,7 @@ func exampleCheckboxPayloads(ctx context.Context) render.HTML {
 					Value:   "true",
 					Label:   "Weekly digest",
 					Checked: digestChecked,
-					Help:    "Preceded by a hidden false input so unchecked submits false.",
+					Help:    "A hidden false input comes first: checked sends [false true], unchecked sends [false].",
 				}),
 				ui.Checkbox(ui.ToggleConfig{
 					ID:      "guide-marketing",
@@ -803,8 +803,12 @@ func exampleSignalToggleSlice(ctx context.Context) render.HTML {
 func exampleSelectPlaceholder(ctx context.Context) render.HTML {
 	role := guideQuery(ctx).Get("guide-role")
 	readout := "Not submitted yet"
+	// Before a submit a reset empties the select. After one the page itself
+	// was rendered with the role, so starting over is a fresh page.
+	startOver := ui.Button(ui.ButtonConfig{Label: "Start over", Type: "reset", Variant: ui.ButtonGhost})
 	if role != "" {
 		readout = role
+		startOver = ui.LinkButton(ui.LinkButtonConfig{Label: "Start over", Href: "/components/select", Variant: ui.ButtonGhost})
 	}
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
 		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
@@ -828,6 +832,7 @@ func exampleSelectPlaceholder(ctx context.Context) render.HTML {
 						{Value: "admin", Text: "Administrator"},
 					},
 				}),
+				startOver,
 			),
 			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-select-payload": ""}},
 				render.Text("Applied role: "),
