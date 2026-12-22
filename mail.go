@@ -112,7 +112,10 @@ func (m *mailer) jobCompleted(ctx context.Context, data any) error {
 	if crud.TransitionFromContext(ctx) != "complete" {
 		return nil
 	}
-	job, _ := data.(map[string]any)
+	job, ok := data.(map[string]any)
+	if !ok {
+		return fmt.Errorf("completion email: unexpected record %T", data)
+	}
 	customer, err := m.fw.MustCrudHandler("customers").GetOne(ctx, fmt.Sprint(job["customerId"]), nil)
 	if err != nil {
 		return fmt.Errorf("completion email: %w", err)

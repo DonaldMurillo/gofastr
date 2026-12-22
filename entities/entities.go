@@ -47,6 +47,7 @@ func RegisterAll(app *framework.App) {
 	app.Entity("invites", invites())
 	app.Entity("jobs", jobs())
 	app.Entity("job_notes", jobNotes())
+	app.Entity("attachments", attachments())
 	app.Entity("emails", emails())
 }
 
@@ -170,6 +171,7 @@ func jobs() entity.EntityConfig {
 			entity.BelongsTo("site", "sites", "site_id"),
 			entity.BelongsTo("technician", "technicians", "technician_id"),
 			entity.HasMany("notes", "job_notes", "job_id"),
+			entity.HasMany("attachments", "attachments", "job_id"),
 		},
 		SearchFields: []string{"title", "description"},
 		States: &entity.StatesConfig{
@@ -213,6 +215,27 @@ func jobNotes() entity.EntityConfig {
 			TitleFields: []string{"body"},
 			Columns:     []string{"body", "job_id", "created_at"},
 			Fields:      map[string]entity.FieldDisplay{"job_id": {Label: "Job"}, "body": {Label: "Note"}},
+		},
+	}
+}
+
+// attachments are photos and signed forms. The bytes live in file storage.
+func attachments() entity.EntityConfig {
+	return entity.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "job_id", Type: schema.Relation, To: "jobs", Required: true},
+			{Name: "kind", Type: schema.Enum, Values: []string{"photo", "signed_form"}, Default: "photo"},
+			{Name: "caption", Type: schema.String, Required: true, Max: ptr(200)},
+			{Name: "file", Type: schema.File, Required: true},
+		},
+		Relations: []entity.Relation{entity.BelongsTo("job", "jobs", "job_id")},
+		Scope:     perCompany(),
+		Exposure:  exposed("attachments"),
+		Display: &entity.DisplayConfig{
+			Singular: "File", Plural: "Files",
+			TitleFields: []string{"caption"},
+			Columns:     []string{"caption", "kind", "file", "job_id", "created_at"},
+			Fields:      map[string]entity.FieldDisplay{"job_id": {Label: "Job"}},
 		},
 	}
 }
