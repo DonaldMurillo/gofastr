@@ -42,7 +42,7 @@ invariants:
     enforced_by:
       - test: internal/wasmhost.TestCookiesFollowTheirRules
   - id: cross-site-visits-look-cross-site
-    rule: A browser build tells the app Sec-Fetch-Site cross-site, and keeps Strict cookies back, for a visit from another site, one whose page hid its referrer included, unless the tab showed the app or the app sent it on with Refresh; a form without a referrer is always cross-site, and the app sees one Origin.
+    rule: A browser build tells the app Sec-Fetch-Site cross-site, and keeps Strict cookies back, for a visit from another site, one whose page hid its referrer included, unless the tab showed the app or the app sent it on with Refresh; the one exception is a visit by GET from a page without an origin, such as a sandboxed or srcdoc frame, which looks like a typed address and gets none, as wasm.md says. A form without a referrer is always cross-site, and the app sees one Origin.
     enforced_by:
       - test: internal/wasmhost.TestTheAppIsToldWhereAVisitComesFrom
       - test: internal/wasmhost.TestARequestWithoutAReferrer

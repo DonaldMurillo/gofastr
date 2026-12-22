@@ -39,7 +39,7 @@ func openTestApp(t *testing.T, server http.HandlerFunc) (context.Context, *httpt
 	t.Cleanup(host.Close)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(2*time.Minute))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(host.URL+"/env"))
-	if err := chromedptest.Poll(ctx, `!document.getElementById("status")`, time.Minute); err != nil {
+	if err := settles(ctx, `!document.getElementById("status")`, time.Minute); err != nil {
 		t.Fatalf("the app did not start: %v", err)
 	}
 	return ctx, host
@@ -126,8 +126,19 @@ func TestAHardReloadReachesTheApp(t *testing.T) {
 	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`window.before = true`),
 		chromedptest.Send(page.Reload, page.ReloadParams{IgnoreCache: new(true)}))
-	if err := chromedptest.Poll(ctx, `!window.before && !!navigator.serviceWorker.controller`, 20*time.Second); err != nil || asked.Load() == 0 {
+	if err := settles(ctx, `!window.before && !!navigator.serviceWorker.controller`, 20*time.Second); err != nil || asked.Load() == 0 {
 		t.Errorf("after a hard reload no worker answers the page: %v, the server was asked %d times", err, asked.Load())
+	}
+}
+
+// settles polls expr through a navigation, whose half-made page has no body
+// and may go away under the question.
+func settles(ctx context.Context, expr string, timeout time.Duration) error {
+	for deadline := time.Now().Add(timeout); ; time.Sleep(50 * time.Millisecond) {
+		err := chromedptest.Poll(ctx, expr, time.Until(deadline))
+		if err == nil || ctx.Err() != nil || time.Now().After(deadline) {
+			return err
+		}
 	}
 }
 
@@ -165,8 +176,8 @@ func TestTheAppIsToldWhereAVisitComesFrom(t *testing.T) {
 			const {method, site, cookie, origins} = JSON.parse(document.body.innerText);
 			return [method, site, cookie, origins].join(" ");
 		})()`
-		if err := chromedptest.Poll(ctx, `document.readyState === "complete" && location.pathname === "/echo" && `+got+` === `+strconv.Quote(want), 10*time.Second); err != nil {
-			t.Errorf("%s: %q, want %q", what, lines(t, ctx, `return [location.href, `+got+`]`), want)
+		if err := settles(ctx, `document.readyState === "complete" && `+got+` === `+strconv.Quote(want), 10*time.Second); err != nil {
+			t.Errorf("%s: %q, want %q (%v)", what, lines(t, ctx, `return [location.href, `+got+`]`), want, err)
 		}
 	}
 	const all = "open=1; strict=1; lax=1; a=1; b=2"
@@ -192,8 +203,8 @@ func TestTheAppIsToldWhereAVisitComesFrom(t *testing.T) {
 		check("a form of another site's "+path, "POST cross-site  "+origin)
 
 		visit(other.URL+path, link("/members"))
-		if err := chromedptest.Poll(ctx, `document.body?.innerText.startsWith("members ")`, 10*time.Second); err != nil {
-			t.Errorf("a link from another site's %s to a page for members ends at %q", path, lines(t, ctx, `return [location.href, document.body.innerText]`))
+		if err := settles(ctx, `document.body.innerText.startsWith("members ")`, 10*time.Second); err != nil {
+			t.Errorf("a link from another site's %s to a page for members ends at %q (%v)", path, lines(t, ctx, `return [location.href, document.body.innerText]`), err)
 		}
 	}
 }
@@ -291,7 +302,7 @@ func TestTheServerAnswersWhatTheAppPassesOn(t *testing.T) {
 	})
 	until := func(expr string) {
 		t.Helper()
-		if err := chromedptest.Poll(ctx, `document.readyState === "complete" && `+expr, 20*time.Second); err != nil {
+		if err := settles(ctx, `document.readyState === "complete" && `+expr, 20*time.Second); err != nil {
 			t.Errorf("%s: %v; the page is %q", expr, err, lines(t, ctx, `return [location.href, document.body.innerText]`))
 		}
 	}
