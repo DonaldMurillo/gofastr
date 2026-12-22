@@ -117,3 +117,88 @@ func TestRenameOntoAFreedName(t *testing.T) {
 		kwDiffEmpty(t, db, after.Registry.(fkReg))
 	})
 }
+
+func uniqueW(hint map[string]string, cols map[string]bool) migrate.Plan {
+	fields := []schema.Field{{Name: "id", Type: schema.String, Required: true}}
+	for _, c := range slices.Sorted(maps.Keys(cols)) {
+		fields = append(fields, schema.Field{Name: c, Type: schema.String, Unique: cols[c]})
+	}
+	return hintedFields(hint, fields)
+}
+
+func wantUnique(t *testing.T, db *sql.DB, when string, cols map[string]bool) {
+	t.Helper()
+	for c, unique := range cols {
+		if acceptsDuplicate(t, db, "w", c) == unique {
+			t.Errorf("%s: %s unique = %t, want %t", when, c, !unique, unique)
+		}
+	}
+}
+
+// A renamed Unique column kept its index under the old column's name. A new
+// Unique column of that name then got none, because CREATE INDEX IF NOT EXISTS
+// skips a name in use, and clearing Unique on the renamed column dropped
+// nothing on Postgres.
+func TestRenamedUniqueColumnTakesItsIndexAlong(t *testing.T) {
+	hint := map[string]string{"name": "label"}
+	created := []migrate.Plan{uniqueW(nil, map[string]bool{"name": true})}
+	starts := map[string][]migrate.Plan{
+		"unique in CREATE TABLE": created,
+		"unique added later":     {uniqueW(nil, map[string]bool{"name": false}), created[0]},
+	}
+	for name, start := range starts {
+		t.Run(name, func(t *testing.T) {
+			testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+				renamed := map[string]bool{"label": true}
+				both := map[string]bool{"label": true, "name": true}
+				plans := append(slices.Clone(start), uniqueW(hint, renamed), uniqueW(hint, both))
+				migs := genChain(t, db, d, plans...)
+				wantUnique(t, db, "name used again", both)
+				genDown(t, db, d, migs)
+				genDown(t, db, d, migs)
+				wantUnique(t, db, "rename rolled back", map[string]bool{"name": true})
+			})
+			testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+				cleared := map[string]bool{"label": false}
+				genChain(t, db, d, append(slices.Clone(start), uniqueW(hint, map[string]bool{"label": true}), uniqueW(hint, cleared))...)
+				wantUnique(t, db, "Unique cleared", cleared)
+			})
+		})
+	}
+}
+
+// An index already holding the new name fails the migration, so the renamed
+// column does not lose its own index to one on another column.
+func TestRenamedUniqueIndexNameTaken(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		before := uniqueW(nil, map[string]bool{"name": true})
+		genChain(t, db, d, uniqueW(nil, map[string]bool{"name": false}), before)
+		fkExec(t, db, "CREATE INDEX w_label_key ON w (id)")
+		up, _, _, err := migrate.GeneratePlan(uniqueW(map[string]string{"name": "label"}, map[string]bool{"label": true}), migrate.SnapshotFromPlan(before, d), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(up); err == nil || !strings.Contains(err.Error(), "w_label_key") {
+			t.Fatalf("Up = %v, want an error naming w_label_key:\n%s", err, up)
+		}
+	})
+}
+
+// DiffSchema renames the index too: boot refused to start on a new Unique
+// column of the old name, whose index name was still in use.
+func TestLiveRenameTakesTheUniqueIndexAlong(t *testing.T) {
+	hint := map[string]string{"name": "label"}
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		for step, cols := range []map[string]bool{{"name": false}, {"name": true}} {
+			bootPlan(t, db, []string{"plain", "unique"}[step], uniqueW(nil, cols).Registry.(fkReg)...)
+		}
+		changes, err := migrate.DiffSchema(context.Background(), db, uniqueW(hint, map[string]bool{"label": true}).Registry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fkApply(t, db, changes)
+		both := map[string]bool{"label": true, "name": true}
+		bootPlan(t, db, "with name used again", uniqueW(hint, both).Registry.(fkReg)...)
+		wantUnique(t, db, "after the boot", both)
+	})
+}

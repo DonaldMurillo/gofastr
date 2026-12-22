@@ -36,10 +36,18 @@ func createIndexSQL(dialect Dialect, unique bool, name, table, body string) stri
 }
 
 func dropIndexSQL(table, name string) string {
+	return "DROP INDEX IF EXISTS " + indexInSchemaOf(table, name)
+}
+
+func renameIndexSQL(table, from, to string) string {
+	return "ALTER INDEX IF EXISTS " + indexInSchemaOf(table, from) + " RENAME TO " + ddlIdent(to)
+}
+
+func indexInSchemaOf(table, name string) string {
 	if s, _ := splitTable(table); s != "" {
 		name = s + "." + name
 	}
-	return "DROP INDEX IF EXISTS " + ddlIdent(name)
+	return ddlIdent(name)
 }
 
 func referencedTable(dialect Dialect, table string) string {

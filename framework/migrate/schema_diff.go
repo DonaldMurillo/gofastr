@@ -442,6 +442,9 @@ func (d *entityDiff) renameColumns() error {
 			Down:    fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", ddlIdent(d.qtable), ddlIdent(qNew), ddlIdent(qOld)),
 		})
 		d.renameOldByNew[strings.ToLower(newName)] = oldLow
+		if err := d.renameUniqueIndex(oldName, newName, qNew); err != nil {
+			return err
+		}
 	}
 	return nil
 }
