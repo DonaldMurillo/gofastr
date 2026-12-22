@@ -25,7 +25,7 @@ gofastr verify --report                   # what the project uses, and why it wr
 | Capability | What it catches |
 |---|---|
 | `routing` | Duplicate routes, `:id` instead of ServeMux `{id}`, lowercase HTTP methods, in-page state modeled as navigation, untested routes, unsafe prefix checks, a second router beside the app's own (`GOFASTR1007`) |
-| `permissions` | Per-user entities missing `OwnerField`, mutating routes outside guarded groups, auth configured but unmounted |
+| `permissions` | Per-user entities missing `OwnerField`, mutating routes with no guard on their group or around their handler, auth configured but unmounted |
 | `security` | SQL string concatenation, POST forms missing CSRF, raw `render.HTML` concatenation, insecure cookies, committed secrets, raw `encoding/json` bypassing `core/handler` strict decode, protections turned off by an option (`GOFASTR1419`) |
 | `data` | Discarded DB write errors (`db.Exec(...)`) |
 | `entities` | MCP tools on non-CRUD entities, public anonymous entities, exposed CRUD with no auth wired |
@@ -80,7 +80,7 @@ GoFastr report: example.com/shop on gofastr v0.97.0
 
 What the project uses
   Entities    2 declared · 1 serve CRUD · 1 with CRUD off · 1 public
-  Routes      0 screens · 3 hand-written · 3 of them write · 3 of those outside a guarded group
+  Routes      0 screens · 3 hand-written · 3 of them write · 3 of those with no guard
   Sign-in     battery/auth, configured but not mounted
   ...
 
@@ -177,7 +177,7 @@ This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file
 
 Line coverage doesn't prove a route was reached through your real router and middleware, or that a hook or event subscriber actually fired. `framework/semcov` records six runtime dimensions into `.gofastr/semantic-coverage.json` (routes `GOFASTR1101`, permissions `GOFASTR1102`, entity ops `GOFASTR1103`, registered hooks `GOFASTR1107`, event subscribers `GOFASTR1108`, roles `GOFASTR1109`):
 
-- `framework.TestHarness` records automatically; for custom in-process tests call `framework.RecordSemanticCoverage(t, app)`.
+- `framework.TestHarness` records automatically, screens as well as API routes; for custom in-process tests call `framework.RecordSemanticCoverage(t, app)`.
 - For subprocess E2E tests, pass `GOFASTR_SEMANTIC_COVERAGE=1` in the server's environment.
 - Disable with `GOFASTR_NO_SEMANTIC_COVERAGE=1`; override directory with `GOFASTR_SEMANTIC_COVERAGE_DIR`.
 - Missing manifest on a fresh clone reports `info` only; an existing manifest missing a route warns (`GOFASTR1101`), and fails under `--strict`.

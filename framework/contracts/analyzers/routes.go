@@ -19,7 +19,8 @@ type Route struct {
 	RawPattern string
 	// Group is the receiver identifier, "" for a direct router call.
 	Group string
-	// Guarded is true when the route's group was given access or middleware.
+	// Guarded is true when the route's group was given access or middleware,
+	// or its handler is wrapped in a guard (wrappedInGuard).
 	Guarded bool
 	// Handler is the handler expression, for evidence.
 	Handler string
@@ -238,84 +239,126 @@ func routerish(scope *routerScope, recv ast.Expr) (name string, prefix string, g
 }
 
 func collectRegistrations(p *contracts.Pass, src contracts.SourceFile, file *ast.File, scope *routerScope, table *RouteTable) {
-	rel, pkg := src.Rel, src.Package
+	imports := importAliases(file)
 	ast.Inspect(file, func(n ast.Node) bool {
 		recv, method, call, ok := selectorCall(n)
 		if !ok {
 			return true
 		}
-
 		switch method {
 		case "Entity":
-			if len(call.Args) >= 1 {
-				if name, litOK := stringLit(call.Args[0]); litOK {
-					pos := p.Position(call.Pos())
-					table.Entities = append(table.Entities, EntityDecl{
-						Name: name, File: rel, Line: pos.Line, Pos: call.Pos(),
-					})
-					table.Registered = true
-				}
-			}
-			return true
+			appendEntity(p, table, src.Rel, call, 0)
 		case "GroupEntity":
-			if len(call.Args) >= 2 {
-				if name, litOK := stringLit(call.Args[1]); litOK {
-					pos := p.Position(call.Pos())
-					group := exprText(call.Args[0])
-					table.Entities = append(table.Entities, EntityDecl{
-						Name: name, Group: group, File: rel, Line: pos.Line, Pos: call.Pos(),
-					})
-					table.Registered = true
-				}
-			}
-			return true
-		}
-
-		if method == "NewScreen" && len(call.Args) >= 1 {
-			if pattern, litOK := stringLit(call.Args[0]); litOK && strings.HasPrefix(pattern, "/") {
-				pos := p.Position(call.Pos())
-				table.Routes = append(table.Routes, Route{
-					Method: "GET", Pattern: pattern, RawPattern: pattern,
-					Handler: exprText(call.Args[len(call.Args)-1]),
-					File:    rel, Line: pos.Line, Col: pos.Column, Pos: call.Pos(),
-					Package: pkg,
-					Screen:  true,
-					Guarded: true, // screens run through the host's policy chain
-				})
-				table.Registered = true
-			}
-			return true
-		}
-
-		name, prefix, guarded, isRouter := routerish(scope, recv)
-		if !isRouter {
-			return true
-		}
-
-		switch {
-		case (method == "Handle" || method == "HandleFunc") && len(call.Args) >= 2:
-			verb, verbOK := stringLit(call.Args[0])
-			pattern, patOK := stringLit(call.Args[1])
-			if !verbOK || !patOK {
-				return true
-			}
-			appendRoute(p, table, rel, pkg, call, name, verb, pattern, prefix, guarded, handlerText(call, 2))
-		case routeVerbs[method] != "" && len(call.Args) >= 1:
-			pattern, patOK := stringLit(call.Args[0])
-			if !patOK {
-				return true
-			}
-			appendRoute(p, table, rel, pkg, call, name, routeVerbs[method], pattern, prefix, guarded, handlerText(call, 1))
+			appendEntity(p, table, src.Rel, call, 1)
+		case "NewScreen":
+			appendScreen(p, table, src, call)
+		default:
+			collectRoute(p, table, src, imports, scope, recv, method, call)
 		}
 		return true
 	})
 }
 
-func handlerText(call *ast.CallExpr, idx int) string {
-	if idx < len(call.Args) {
-		return exprText(call.Args[idx])
+// appendEntity records the entity the call names in argument nameIdx, in the
+// group named by the argument before it.
+func appendEntity(p *contracts.Pass, table *RouteTable, rel string, call *ast.CallExpr, nameIdx int) {
+	if len(call.Args) <= nameIdx {
+		return
 	}
-	return ""
+	name, litOK := stringLit(call.Args[nameIdx])
+	if !litOK {
+		return
+	}
+	group := ""
+	if nameIdx > 0 {
+		group = exprText(call.Args[nameIdx-1])
+	}
+	table.Entities = append(table.Entities, EntityDecl{
+		Name: name, Group: group, File: rel, Line: p.Position(call.Pos()).Line, Pos: call.Pos(),
+	})
+	table.Registered = true
+}
+
+func appendScreen(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, call *ast.CallExpr) {
+	if len(call.Args) == 0 {
+		return
+	}
+	pattern, litOK := stringLit(call.Args[0])
+	if !litOK || !strings.HasPrefix(pattern, "/") {
+		return
+	}
+	pos := p.Position(call.Pos())
+	table.Routes = append(table.Routes, Route{
+		Method: "GET", Pattern: pattern, RawPattern: pattern,
+		Handler: exprText(call.Args[len(call.Args)-1]),
+		File:    src.Rel, Line: pos.Line, Col: pos.Column, Pos: call.Pos(),
+		Package: src.Package,
+		Screen:  true,
+		Guarded: true, // screens run through the host's policy chain
+	})
+	table.Registered = true
+}
+
+// collectRoute records a route a router or a group registers under a
+// literal verb and pattern.
+func collectRoute(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, imports map[string]string, scope *routerScope, recv ast.Expr, method string, call *ast.CallExpr) {
+	name, prefix, guarded, isRouter := routerish(scope, recv)
+	if !isRouter {
+		return
+	}
+	verb, verbOK := routeVerbs[method], true
+	args := call.Args
+	if (method == "Handle" || method == "HandleFunc") && len(args) >= 2 {
+		verb, verbOK = stringLit(args[0])
+		args = args[1:]
+	} else if verb == "" {
+		return
+	}
+	if !verbOK || len(args) == 0 {
+		return
+	}
+	pattern, patOK := stringLit(args[0])
+	if !patOK {
+		return
+	}
+	appendRoute(p, table, src.Rel, src.Package, call, name, verb, pattern, prefix, guarded || wrappedInGuard(imports, args[1:]), handlerText(args[1:]))
+}
+
+// guardConstructors return middleware that refuses a caller who is not
+// signed in or not permitted. RequireScope and RequireAPIScopes are left
+// out: they refuse a token's missing scope and pass an anonymous caller.
+var guardConstructors = map[string]map[string]bool{
+	frameworkPkg:                      {"RequirePermission": true},
+	frameworkPkg + "/access":          {"RequirePermission": true},
+	frameworkModule + "/battery/auth": {"RequireAuth": true, "RequireRole": true, "RequireSession": true},
+}
+
+// wrappedInGuard reports whether the handler argument is built by calling
+// a guardConstructors function, as in RequirePermission("x")(h). What a
+// function literal does is not read.
+func wrappedInGuard(imports map[string]string, afterPattern []ast.Expr) bool {
+	if len(afterPattern) == 0 {
+		return false
+	}
+	guarded := false
+	ast.Inspect(afterPattern[0], func(n ast.Node) bool {
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
+		}
+		recv, name, _, _ := selectorCall(n)
+		if pkg, isIdent := recv.(*ast.Ident); isIdent && guardConstructors[imports[pkg.Name]][name] {
+			guarded = true
+		}
+		return !guarded
+	})
+	return guarded
+}
+
+func handlerText(afterPattern []ast.Expr) string {
+	if len(afterPattern) == 0 {
+		return ""
+	}
+	return exprText(afterPattern[0])
 }
 
 func appendRoute(p *contracts.Pass, table *RouteTable, rel, pkg string, call *ast.CallExpr, group, verb, pattern, prefix string, guarded bool, handler string) {

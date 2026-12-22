@@ -196,7 +196,7 @@ func checkUntested(p *contracts.Pass, table *RouteTable) []contracts.Diagnostic 
 		}
 		d := diag(p, contracts.RuleUntestedRoute, r.File, r.Pos,
 			fmt.Sprintf("no test file mentions %s", r.Pattern))
-		d.Suggestion = fmt.Sprintf("add a test that requests %s: testkit.NewApp gives you an in-process client", r.Pattern)
+		d.Suggestion = fmt.Sprintf("add a test that requests %s: framework.TestHarness(t, app) gives you an in-process client", r.Pattern)
 		d.Evidence = map[string]string{"pattern": r.Pattern, "method": r.Method}
 		out = append(out, d)
 	}

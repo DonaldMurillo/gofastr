@@ -21,6 +21,11 @@ invariants:
       - test: framework/crud.TestCrossSiteMultipartCreateRefused
       - test: framework/crud.TestBatchRefusesMultipartLabel
       - test: framework/crud.TestTransitionRefusesMultipart
+  - id: form-token-is-not-a-field
+    rule: A JSON or multipart write drops middleware.CSRFFormField before any hook sees the body, unless the entity has a column that key maps to.
+    enforced_by:
+      - test: framework/crud.TestHooksNeverSeeTheFormToken
+      - test: framework/crud.TestAFieldNamedLikeTheFormTokenIsKept
   - id: failed-write-leaves-no-upload
     rule: A file saved while parsing a multipart body is deleted on every failure path where its storage delete succeeds; a failed delete is logged.
     enforced_by:

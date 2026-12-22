@@ -10,6 +10,10 @@ invariants:
     rule: RecordSemanticCoverage and the GOFASTR_SEMANTIC_COVERAGE=1 serving path install the same observers through installSemanticCoverage, so both record routes, entity operations, permissions, roles, hooks and events, and differ only in when they flush.
     enforced_by:
       - test: framework.TestBothCoverageEntrypointsRecordEveryKind
+  - id: screens-are-recorded-as-get-routes
+    rule: A page request that matches a UI host screen records GET on the screen's own pattern, through uihost.SetObserver, and credits no entity.
+    enforced_by:
+      - test: framework.TestBothCoverageEntrypointsRecordEveryKind
   - id: harness-initializes-plugins
     rule: TestHarness runs InitPlugins before it returns, so plugin and battery wiring is in place for the first request.
     enforced_by:
@@ -37,6 +41,7 @@ invariants:
     enforced_by:
       - test: framework.TestSweepServeSemanticCoverageFlushesAtTestEnd
       - test: framework.TestSweepServeServingCoverageFlushesPerRoute
+      - test: framework.TestServingCoverageFlushesPerScreen
   - id: coverage-entity-from-last-segment
     rule: A served route pattern is credited to the entity its last non-parameter segment names, by table or by name.
     enforced_by:

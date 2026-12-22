@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
@@ -38,6 +39,44 @@ func TestCoerceRefusesExponentIntPastExactRange(t *testing.T) {
 	var ve *ValidationError
 	if !errors.As(err, &ve) || len(ve.Fields()["count"]) == 0 || ve.Fields()["count"][0].Reason != reasonBeyondPrecision {
 		t.Fatalf("count 1e16: %v, want the beyond-precision field error", err)
+	}
+}
+
+// TestColumnValueLeavesWhatItCannotRead: a value a column has no reading
+// for stays as sent, for validation to name; only a number the column
+// cannot hold is refused here.
+func TestColumnValueLeavesWhatItCannotRead(t *testing.T) {
+	ch := coerceHandler()
+	for _, tc := range []struct {
+		typ     schema.FieldType
+		raw     any
+		want    any
+		refused i18n.Phrase
+	}{
+		{schema.Bool, "maybe", "maybe", i18n.Phrase{}},
+		{schema.Float, "abc", "abc", i18n.Phrase{}},
+		{schema.Float, "1.5", 1.5, i18n.Phrase{}},
+		{schema.Float, true, true, i18n.Phrase{}},
+		{schema.Float, json.Number("2.5"), 2.5, i18n.Phrase{}},
+		{schema.Float, json.Number("1e999"), json.Number("1e999"), schema.ReasonNotFinite},
+		{schema.Timestamp, "soon", "soon", i18n.Phrase{}},
+		{schema.Timestamp, json.Number("7"), 7.0, i18n.Phrase{}},
+		{schema.JSON, json.Number("7"), json.Number("7"), i18n.Phrase{}},
+		{schema.Int, "x", "x", i18n.Phrase{}},
+		{schema.Int, 1.5, 1.5, i18n.Phrase{}},
+		{schema.Int, float32(3), int64(3), i18n.Phrase{}},
+		{schema.Int, 1e300, 1e300, reasonBeyondPrecision},
+		{schema.Int, json.Number("1.5"), json.Number("1.5"), schema.ReasonNotInteger},
+	} {
+		got, refused := ch.columnValue(schema.Field{Name: "v", Type: tc.typ}, tc.raw)
+		if got != tc.want || refused.Code() != tc.refused.Code() {
+			t.Errorf("%v %#v: got %#v refused %q, want %#v refused %q", tc.typ, tc.raw, got, refused.Code(), tc.want, tc.refused.Code())
+		}
+	}
+	for raw, want := range map[any]string{"": "", "12": "", "acme": schema.ReasonNotInteger.Code()} {
+		if got, refused := intRelationValue(raw); refused.Code() != want {
+			t.Errorf("relation %#v: got %#v refused %q, want %q", raw, got, refused.Code(), want)
+		}
 	}
 }
 

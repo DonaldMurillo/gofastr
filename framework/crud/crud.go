@@ -39,18 +39,61 @@ func getHandlerUser(ctx context.Context) (any, bool) {
 	return handler.GetUser(ctx)
 }
 
-// beforeHookError is a Before hook's rejection, answered 400.
+// beforeHookError is a Before hook's rejection; hookRefusal answers it.
 type beforeHookError struct{ err error }
 
 func (e *beforeHookError) Error() string { return e.err.Error() }
 func (e *beforeHookError) Unwrap() error { return e.err }
 
 // IsHookRefusal reports whether err is a BeforeCreate, BeforeUpdate or
-// BeforeDelete hook's rejection, the error the HTTP handlers answer 400.
-// A hook that panicked is not a refusal.
+// BeforeDelete hook's rejection, which the HTTP handlers answer with
+// HookRefusalStatus. A hook that panicked is not a refusal.
 func IsHookRefusal(err error) bool {
 	_, ok := errors.AsType[*beforeHookError](err)
 	return ok && !isHookPanic(err)
+}
+
+// HookRefusalStatus returns the status the HTTP handlers answer err with
+// when IsHookRefusal(err): the code of a *handler.Error the hook returned
+// when that is a 4xx, 403 for an error wrapping ErrForbidden, else 400.
+// For any other err it returns 0.
+func HookRefusalStatus(err error) int {
+	if !IsHookRefusal(err) {
+		return 0
+	}
+	return hookErrorStatus(err)
+}
+
+func hookErrorStatus(err error) int {
+	if he, ok := errors.AsType[*handler.Error](err); ok && he.Code >= 400 && he.Code < 500 {
+		return he.Code
+	}
+	if errors.Is(err, ErrForbidden) {
+		return http.StatusForbidden
+	}
+	return http.StatusBadRequest
+}
+
+// hookRefusal answers a Before hook's returned error. As in
+// handler.WriteError, a *handler.Error's wrapped cause stays out of the body.
+func hookRefusal(ctx context.Context, err error, fieldKey func(string) string) refusal {
+	code := hookErrorStatus(err)
+	if ve, ok := errors.AsType[*ValidationError](err); ok {
+		return fieldsRefusal(ctx, code, validationFailed, ve.fieldsBy(fieldKey), nil)
+	}
+	he, ok := errors.AsType[*handler.Error](err)
+	if !ok {
+		return errRefusal(ctx, code, err, i18n.Phrase{})
+	}
+	f := refusal{code: code, text: he.Message}
+	if !he.Reason.IsZero() {
+		f = phraseRefusal(ctx, code, he.Reason, he.Params)
+	}
+	if len(he.Violations) > 0 {
+		f.fieldsShape = true
+		f.fields, f.fieldReasons = handler.ViolationBodies(ctx, (&ValidationError{fields: he.Violations}).fieldsBy(fieldKey))
+	}
+	return f
 }
 
 func isHookPanic(err error) bool {
@@ -939,11 +982,32 @@ func (ch *CrudHandler) Delete() http.HandlerFunc {
 // return when validation rejects the body. Branch on it with errors.As.
 type ValidationError struct{ fields map[string][]schema.Violation }
 
-// Error is the generic "validation failed"; Fields has the detail.
-func (e *ValidationError) Error() string { return handler.ReasonValidationFailed.English() }
+// Error is "validation failed" and each column's violations, in column
+// order; an HTTP answer carries them as fields instead.
+func (e *ValidationError) Error() string {
+	var details []string
+	for _, column := range slices.Sorted(maps.Keys(e.fields)) {
+		for _, v := range e.fields[column] {
+			details = append(details, column+" "+v.Error())
+		}
+	}
+	text := handler.ReasonValidationFailed.English()
+	if len(details) > 0 {
+		text += ": " + strings.Join(details, "; ")
+	}
+	return text
+}
 
 // Fields returns the violations by column. Treat it as read-only.
 func (e *ValidationError) Fields() map[string][]schema.Violation { return e.fields }
+
+func (e *ValidationError) fieldsBy(key func(string) string) map[string][]schema.Violation {
+	out := make(map[string][]schema.Violation, len(e.fields))
+	for column, violations := range e.fields {
+		out[key(column)] = violations
+	}
+	return out
+}
 
 // NewValidationError builds a ValidationError from field violations, for
 // hooks and tests. Define each message with i18n.Define("validation.<code>", …).
@@ -1020,14 +1084,10 @@ func crudRefusal(ctx context.Context, err error, wireKeys ...func(string) string
 		return phraseRefusal(ctx, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 	}
 	if bhe, ok := errors.AsType[*beforeHookError](err); ok {
-		return errRefusal(ctx, http.StatusBadRequest, bhe, i18n.Phrase{})
+		return hookRefusal(ctx, bhe.err, fieldKey)
 	}
 	if ve, ok := errors.AsType[*ValidationError](err); ok {
-		fields := make(map[string][]schema.Violation)
-		for column, violations := range ve.Fields() {
-			fields[fieldKey(column)] = violations
-		}
-		return fieldsRefusal(ctx, http.StatusBadRequest, validationFailed, fields, nil)
+		return fieldsRefusal(ctx, http.StatusBadRequest, validationFailed, ve.fieldsBy(fieldKey), nil)
 	}
 	if se, ok := errors.AsType[*StateError](err); ok {
 		p, params := se.Phrased()
@@ -1056,6 +1116,10 @@ func crudRefusal(ctx context.Context, err error, wireKeys ...func(string) string
 	if errors.Is(err, errNoFieldsToUpdate) {
 		return phraseRefusal(ctx, http.StatusBadRequest, reasonNoFieldsToUpdate)
 	}
+	return databaseRefusal(ctx, err)
+}
+
+func databaseRefusal(ctx context.Context, err error) refusal {
 	if isUniqueViolation(err) {
 		return conflictRefusal(ctx, err, i18n.StatusPhrase(http.StatusConflict))
 	}
