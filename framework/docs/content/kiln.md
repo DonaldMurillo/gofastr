@@ -49,6 +49,10 @@ package that does this is `kiln/db`: `Converge` compares the entities before
 and after an edit, and `DeferDanglingRelations` leaves out a relation whose
 entity the world does not have yet.
 
+`add_entity`, `update_entity` and `add_field` answer a field type the runtime
+does not have, or a field name that cannot be a column name, with a
+`validation` error that names the field and says what is allowed.
+
 `add_route` rejects a numeric `respond_json` status that is not an integer
 from 200 to 999 after JSON decoding. If decoding rounds a number to an integer,
 Kiln uses that integer both when adding the route and when serving it. For

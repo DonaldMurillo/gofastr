@@ -58,6 +58,10 @@ invariants:
     rule: AddEntity, UpdateEntity and AddField compare field names without case, and AddEntity and UpdateEntity refuse a table another entity already serves over CRUD; each answers kind conflict naming what exists, as does a column the database reports twice, such as the runtime's own id.
     enforced_by:
       - test: kiln/live.TestRepeatedNamesAnswerConflict
+  - id: unusable-field-answers-validation
+    rule: AddEntity, UpdateEntity and AddField answer kind validation for a field type entity.FieldDeclaration.Field refuses and for a name that is not one safe SQL identifier, naming the field and hinting entity.FieldTypeNames or the name form, before the edit is applied.
+    enforced_by:
+      - test: kiln/live.TestUnusableFieldAnswersValidation
   - id: element-id-directions-name-a-read-that-answers
     rule: Every text that tells an agent where element ids are read names world_get with the page's path, which answers the tree with each node's _id.
     enforced_by:

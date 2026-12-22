@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
@@ -70,8 +71,7 @@ func BuildFrameworkSlab(tools []protocol.Descriptor) string {
 			b.WriteString("    (destructive: " + planRule(d) + ")\n")
 		}
 	}
-	b.WriteString("\nField types: string, text, int, float, decimal, bool, enum, uuid, timestamp, ")
-	b.WriteString("date, json, relation, image, file.\n")
+	b.WriteString("\nField types: " + strings.Join(entity.FieldTypeNames(), ", ") + ".\n")
 	b.WriteString("Hook events: " + strings.Join(world.HookEvents, ", ") + ".\n")
 	b.WriteString("Hook action kinds: " + strings.Join(world.HookActionKinds, ", ") + ".\n")
 	b.WriteString("Route action kinds: " + strings.Join(world.RouteActionKinds, ", ") + ".\n")
