@@ -128,6 +128,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A decimal input follows its column's scale.** Every one stepped by
+  0.0001, so the browser refused fine values a `NUMERIC(20,8)` column holds
+  and took ones a `NUMERIC(10,2)` column refuses. Lists round to that scale
+  too, so `NUMERIC(30,18)` shows all its digits.
 - **Web Bot Auth skips a directory key it cannot use, such as X25519.** One
   such key made the agent's whole key directory unusable, so every signed
   request from it was refused in require mode.

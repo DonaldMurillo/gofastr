@@ -68,24 +68,14 @@ func decimal(ctx context.Context, f schema.Field, val string) string {
 const defaultScale = 4
 
 func fractionDigits(f schema.Field) int {
-	t := strings.ToLower(strings.ReplaceAll(f.RawType, " ", ""))
-	for _, name := range []string{"numeric(", "decimal("} {
-		args, ok := strings.CutPrefix(t, name)
-		if !ok {
-			continue
-		}
-		args, ok = strings.CutSuffix(args, ")")
-		if !ok {
-			break
-		}
-		if _, sc, ok := strings.Cut(args, ","); ok {
-			if n, err := strconv.Atoi(sc); err == nil && n >= 0 && n <= 15 {
-				return n
-			}
-		}
-		break
+	return columnScale(f, defaultScale)
+}
+
+func columnScale(f schema.Field, unbounded int) int {
+	if _, scale, bounded := schema.DecimalColumn(f); bounded {
+		return scale
 	}
-	return defaultScale
+	return unbounded
 }
 
 func integer(ctx context.Context, val string) string {

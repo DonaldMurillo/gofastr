@@ -64,6 +64,7 @@ Returning `false` hides create links for that entity. Use `WithRecordPath` to cu
 - **Missing route detection:** the first time a list renders record links pointing at an unregistered route, entityui logs a warning (`entityui: list rows link to a path no screen serves`). Pass `.NoLinks()` to disable row links.
 - **Form wire names:** form inputs submit using the CRUD handler's JSON wire key (`WireName` or default camelCase, e.g., `addressLine1` for `address_line_1`), so validation errors bind directly back to each field.
 - **JSON defaults:** create forms render JSON defaults as JSON text. They preserve pre-encoded JSON and serialize typed Go maps and slices.
+- **Decimal inputs:** a `schema.Decimal` input steps by its column's scale: four digits for the default `DECIMAL(19,4)`, eight for a `RawType` of `NUMERIC(20,8)`. The `money` input steps by at most two digits.
 - **Server-owned columns:** `Scope.OwnerField`, `MultiTenant` tenant columns, auto-generated primary keys, and state/stamp fields never render as editable inputs. Caller-assigned primary keys (composite keys or required non-auto keys) render on Create, become read-only on Record, and clear on Duplicate.
 
 ## List screens
