@@ -21,7 +21,10 @@ func (h *HomeScreen) RenderCtx(ctx context.Context) render.HTML {
 		ui.LinkButton(ui.LinkButtonConfig{Label: "Create account", Href: "/register", Variant: ui.ButtonSecondary}),
 	}
 	if auth.GetCurrentUser(ctx) != nil {
-		actions = []render.HTML{ui.LinkButton(ui.LinkButtonConfig{Label: "View jobs", Href: "/jobs"})}
+		actions = []render.HTML{
+			ui.LinkButton(ui.LinkButtonConfig{Label: "Open the board", Href: "/board"}),
+			ui.LinkButton(ui.LinkButtonConfig{Label: "View jobs", Href: "/jobs", Variant: ui.ButtonSecondary}),
+		}
 	}
 	return ui.PageHeader(ui.PageHeaderConfig{
 		Eyebrow:  "Field service",

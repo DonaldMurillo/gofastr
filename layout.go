@@ -17,6 +17,9 @@ func appLayout(ctx context.Context, layout *app.LayoutTree) render.HTML {
 	if auth.GetCurrentUser(ctx) == nil {
 		links = append(links, ui.Link(ui.LinkConfig{Href: "/login", Text: "Sign in"}))
 	} else {
+		if access.Can(ctx, "jobs:read") {
+			links = append(links, ui.Link(ui.LinkConfig{Href: "/board", Text: "Board"}))
+		}
 		for _, sec := range crudSections {
 			if access.Can(ctx, access.Permission(sec.entity+":read")) {
 				links = append(links, ui.Link(ui.LinkConfig{Href: "/" + sec.entity, Text: sec.plural}))
