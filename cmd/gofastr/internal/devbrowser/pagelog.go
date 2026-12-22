@@ -11,6 +11,7 @@ import (
 
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -50,6 +51,7 @@ type pageLog struct {
 	lastMove time.Time
 	home     string
 	away     string
+	windows map[target.ID]bool
 }
 
 func (l *pageLog) clear() {

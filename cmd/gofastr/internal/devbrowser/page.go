@@ -26,6 +26,7 @@ const (
 	settleBudget = 12 * time.Second
 	targetPoll   = 50 * time.Millisecond
 	htmlBytes    = 64 << 10
+	valueBytes   = 64 << 10
 	shotHeight   = 6000
 )
 
@@ -349,7 +350,7 @@ func (b *Browser) Screenshot(ctx context.Context, target string, fullPage bool) 
 	return png, err
 }
 
-// Eval runs js in the page, waits for a promise it returns, and returns its value.
+// Eval runs js in the page, waits for a promise it returns, and returns its value, or an error for one over 64 KiB.
 func (b *Browser) Eval(ctx context.Context, js string) (value any, err error) {
 	err = b.use(ctx, callBudget, func(tab context.Context) error {
 		res, err := chromedp.Call(tab, runtime.Evaluate, runtime.EvaluateParams{
@@ -359,7 +360,11 @@ func (b *Browser) Eval(ctx context.Context, js string) (value any, err error) {
 			return err
 		}
 		if res.ExceptionDetails != nil {
-			return &chromedp.ExceptionError{ExceptionDetails: res.ExceptionDetails}
+			thrown := &chromedp.ExceptionError{ExceptionDetails: res.ExceptionDetails}
+			return errors.New(textsafe.Truncate(thrown.Error(), keptLine))
+		}
+		if n := len(res.Result.Value); n > valueBytes {
+			return fmt.Errorf("the script ran, but its value is %d bytes of JSON and at most %d are returned: return less of it", n, valueBytes)
 		}
 		if len(res.Result.Value) == 0 {
 			value = string(res.Result.Type)

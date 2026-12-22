@@ -381,7 +381,7 @@ func TestDevDBQueryOnlyReads(t *testing.T) {
 		t.Errorf("rows = %+v", got)
 	}
 	for _, sql := range []string{
-		"DELETE FROM notes", "WITH x AS (SELECT 1) DELETE FROM notes", "SELECT 1; DELETE FROM notes", "COMMIT", "PRAGMA writable_schema=1", "",
+		"DELETE FROM notes", "WITH x AS (SELECT 1) DELETE FROM notes", "SELECT 1; DELETE FROM notes", "SELECT 1; PRAGMA query_only=0; DELETE FROM notes", "COMMIT", "PRAGMA writable_schema=1", "",
 	} {
 		if out := callDev(t, a, "dev_db_query", map[string]any{"sql": sql}, nil); !out.IsError {
 			t.Errorf("%q ran: %+v", sql, out)
@@ -419,6 +419,27 @@ func TestDevQueryLeavesTheEngineNoWrite(t *testing.T) {
 			}
 		}
 		mustExec(t, db, `INSERT INTO notes VALUES (2, 'two')`)
+	})
+}
+
+// A sequence keeps its new value through a rollback, so only the read-only transaction stops this one.
+func TestDevQueryMovesNoSequence(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, dialect Dialect) {
+		if dialect != DialectPostgres {
+			t.Skip("SQLite has no sequences")
+		}
+		mustExec(t, db, `CREATE SEQUENCE ticket`)
+		a := NewApp(WithDB(db))
+		for _, text := range []string{"SELECT setval('ticket', 99)", "SELECT nextval('ticket')"} {
+			if _, err := a.devQuery(t.Context(), text, nil, 5); err == nil {
+				t.Errorf("SECURITY: [dev-query-writes] %s ran", text)
+			}
+		}
+		var last int
+		var called bool
+		if err := db.QueryRow("SELECT last_value, is_called FROM ticket").Scan(&last, &called); err != nil || last != 1 || called {
+			t.Errorf("the sequence is at %d, called %v, %v", last, called, err)
+		}
 	})
 }
 

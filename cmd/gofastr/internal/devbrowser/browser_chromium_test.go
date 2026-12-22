@@ -5,13 +5,17 @@ package devbrowser
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/chromedp/chromedp"
 )
 
 const testPage = `<!doctype html><html lang="en"><head><title>Test page</title><meta name="viewport" content="width=device-width"><style>
@@ -136,6 +140,14 @@ func readThePage(t *testing.T, b *Browser) {
 	if _, err := b.Eval(t.Context(), "nope.foo"); err == nil || !strings.Contains(err.Error(), "nope is not defined") {
 		t.Errorf("eval error = %v", err)
 	}
+	if v, err := b.Eval(t.Context(), fmt.Sprintf("'x'.repeat(%d)", valueBytes-2)); err != nil || len(v.(string)) != valueBytes-2 {
+		t.Errorf("a value of the most bytes allowed: %v", err)
+	}
+	for _, js := range []string{fmt.Sprintf("'x'.repeat(%d)", valueBytes), "throw new Error('x'.repeat(1e6))"} {
+		if v, err := b.Eval(t.Context(), js); err == nil || len(err.Error()) > keptLine+100 {
+			t.Errorf("%s answered %T and %d bytes of error", js, v, len(fmt.Sprint(err)))
+		}
+	}
 }
 
 func shotSize(t *testing.T, b *Browser, target string, full bool) (width, height int) {
@@ -239,6 +251,55 @@ func TestTheTabStaysOnTheApp(t *testing.T) {
 	r := open(t, b, View{URL: url + "/?body=<iframe src=" + other.URL + "></iframe>"})
 	if len(r.Console) != 0 || r.Note != "" {
 		t.Errorf("a frame of another site: %+v", r)
+	}
+}
+
+func tabCount(t *testing.T, b *Browser) (n int) {
+	t.Helper()
+	targets, err := chromedp.Targets(b.tab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range targets {
+		if on.Type == "page" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestTheBrowserKeepsToOneTab(t *testing.T) {
+	var visits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { visits.Add(1) }))
+	defer other.Close()
+	b, url := serveTest(t)
+	away := quoteJS(other.URL + "/popup")
+	link := "const a = Object.assign(document.createElement('a'), {href: " + away + ", textContent: 'Out'}); document.body.append(a); "
+	for name, js := range map[string]string{
+		"window.open":          "void window.open(" + away + ")",
+		"window.open noopener": "void window.open(" + away + ", '_blank', 'noopener')",
+		"window.open sized":    "void window.open(" + away + ", 'w', 'width=300,height=300')",
+		"blank first":          "const w = window.open(''); if (w) w.location = " + away + "; else window.open(" + away + ")",
+		"target":               link + "a.target = '_blank'; a.click()",
+		"ctrl click":           link + "a.dispatchEvent(new MouseEvent('click', {ctrlKey: true, bubbles: true, cancelable: true}))",
+		"form":                 "const f = Object.assign(document.createElement('form'), {action: " + away + ", target: '_blank'}); document.body.append(f); f.submit()",
+		"the app's own page":   "void window.open('/popup')",
+	} {
+		open(t, b, View{URL: url + "/"})
+		if _, err := b.Eval(t.Context(), "{ "+js+" }"); err != nil {
+			t.Fatal(err)
+		}
+		begun := time.Now()
+		if _, err := b.Screenshot(t.Context(), "", false); err != nil || time.Since(begun) > 20*time.Second {
+			t.Errorf("%s: a screenshot took %v: %v", name, time.Since(begun), err)
+		}
+		r, err := b.Read(t.Context())
+		if err != nil || strings.Count(strings.Join(r.Console, "\n"), " in a new window") != 1 {
+			t.Errorf("%s: %+v, %v", name, r, err)
+		}
+		if tabs := tabCount(t, b); tabs != 1 || visits.Load() != 0 {
+			t.Errorf("SECURITY: [browser-escape] %s: %d tabs, %d visits to another site", name, tabs, visits.Load())
+		}
 	}
 }
 
