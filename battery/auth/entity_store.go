@@ -459,7 +459,7 @@ func (s *EntityUserStore) ListUsers(ctx context.Context, opts ListUsersOptions) 
 	return users, total, nil
 }
 
-// CreateUser inserts a user with a real password, or returns ErrEmailTaken.
+// CreateUser inserts a user with a real password, or returns ErrEmailTaken. Nil roles store ["user"]; an empty list stores none.
 func (s *EntityUserStore) CreateUser(ctx context.Context, email, hashedPassword string, roles []string) (User, error) {
 	return s.create(ctx, email, hashedPassword, roles, true)
 }
@@ -934,7 +934,7 @@ func parseRoles(s string) []string {
 }
 
 func formatRoles(roles []string) string {
-	if len(roles) == 0 {
+	if roles == nil {
 		roles = []string{"user"}
 	}
 	b, _ := json.Marshal(roles)

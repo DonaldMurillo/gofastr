@@ -93,6 +93,7 @@ type tracedConn struct {
 }
 
 func (c *tracedConn) end(ctx context.Context, query string, start time.Time, err error) {
+	c.tell(ctx, query, start, err)
 	span := startAt(ctx, spanName(query), start, c.system)
 	defer span.End()
 	if !span.IsRecording() {
