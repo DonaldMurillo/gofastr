@@ -126,6 +126,7 @@ func TestBuiltinMCPToolsCarryListingHints(t *testing.T) {
 		"app_routes": read, "app_plugins": read, "app_batteries": read, "app_modules": read,
 		"app_config": read, "app_readiness": read, "app_goroutine_leaks": read,
 		"app_routines": read, "app_unmounted": read,
+		"app_pages": read, "app_entities": read, "app_find_route": read,
 		"contracts_list": read, "contracts_explain": read, "contracts_capabilities": read,
 		"contracts_verify": read, "contracts_fix": write,
 		"app_module_enable": toggle, "app_module_disable": toggle,

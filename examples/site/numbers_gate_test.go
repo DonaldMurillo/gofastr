@@ -16,7 +16,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
-	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 )
 
 func TestNumbersStripRendersMeasuredValues(t *testing.T) {
