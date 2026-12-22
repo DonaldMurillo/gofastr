@@ -364,8 +364,8 @@ func (c *cutter) widen(pixels float64) {
 	}
 	if !(wide > 1) || c.times*float64(len(c.pen.dash)) <= 2 {
 		wide = 0
-	} else {
-		wide = c.times / max(1, math.Floor(c.times/wide))
+	} else if wide = c.times / max(1, math.Floor(c.times/wide)); c.share > 1 {
+		wide = c.times
 	}
 	if wide == c.wide {
 		return
@@ -374,15 +374,20 @@ func (c *cutter) widen(pixels float64) {
 	c.wide, c.cap, c.pattern = wide, c.pen.cap, c.pen.dash
 	if wide > 0 {
 		long := wide * c.period
-		c.cap, c.pattern, c.at = canvas.ButtCap, []float64{long * c.share, long * (1 - c.share)}, c.at%2
+		on := long * c.share
+		if c.cap = canvas.ButtCap; c.share > 1 {
+			// The paint does not fit in the line, so its caps stay.
+			c.cap, on = c.pen.cap, min(long, on-c.capped(math.Inf(1)))
+		}
+		c.pattern, c.at = []float64{on, long - on}, c.at%2
 	}
 	if was > 0 {
 		c.left *= c.pattern[c.at] / was
 	}
 }
 
-// painted is how many times its pattern a line has, and how much of it the
-// dashes and their caps paint.
+// painted is how many times its pattern a line has, and what the dashes and
+// their caps paint as a share of it.
 func (s *stroker) painted(points polygon, closed bool) (times, share float64) {
 	for i, b := range points[1:] {
 		times += between(points[i], b).long / s.period
@@ -392,6 +397,11 @@ func (s *stroker) painted(points polygon, closed bool) (times, share float64) {
 		each += s.part(i, v)
 	}
 	first, left := s.start()
+	// How long the gap is that the caps at the ends are in.
+	ends := math.Inf(1)
+	if closed {
+		ends = left * float64(first%2)
+	}
 	whole := max(0, math.Ceil(times)-1)
 	sum, rest := whole*each, (times-whole)*s.period
 	if first%2 == 1 {
@@ -407,11 +417,10 @@ func (s *stroker) painted(points polygon, closed bool) (times, share float64) {
 	}
 	if at%2 == 0 {
 		sum += rest
+	} else {
+		ends += rest
 	}
-	if !closed || first%2 == 1 || at%2 == 1 {
-		sum += s.capped(math.Inf(1))
-	}
-	return times, min(1, sum/(times*s.period))
+	return times, (sum + s.capped(ends)) / (times * s.period)
 }
 
 // part is how much is painted of a dash with this much left, or of a gap.
@@ -425,7 +434,15 @@ func (s *stroker) part(at int, left float64) float64 {
 func (s *stroker) cut(points polygon, closed bool) {
 	c := cutter{stroker: s, pattern: s.pen.dash}
 	c.at, c.left = s.start()
-	c.times, c.share = s.painted(points, closed)
+	if c.times, c.share = s.painted(points, closed); c.times < 100 {
+		// A line this short has its pattern a whole number of times only when each
+		// is as wide.
+		long := 0.0
+		for i, b := range points[1:] {
+			long += s.pixels(points[i], b)
+		}
+		c.widen(long / c.times)
+	}
 	c.hold = closed && c.at%2 == 0
 	c.begin(points[0])
 	for i, b := range points[1:] {
@@ -448,7 +465,9 @@ func (s *stroker) cut(points polygon, closed bool) {
 func (c *cutter) along(a, b point) {
 	d := between(a, b)
 	long := d.long
-	c.widen(c.period * c.pixels(a, b) / long)
+	if c.times >= 100 {
+		c.widen(c.period * c.pixels(a, b) / long)
+	}
 	from, to := c.sight(a, b)
 	done := 0.0
 	place := func() point { return point{a.x + d.x*done, a.y + d.y*done} }

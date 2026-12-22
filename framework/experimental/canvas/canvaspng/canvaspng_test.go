@@ -741,6 +741,7 @@ func TestShortLinesKeepTheirShade(t *testing.T) {
 		c.LineTo(x+2, y+6)
 		c.ClosePath()
 	}
+	box := func(c *canvas.Context, x, y float64) { c.Rect(x+2, y+2, 6, 4) }
 	for name, tc := range map[string]struct {
 		shape        func(c *canvas.Context, x, y float64)
 		cell         image.Point
@@ -757,29 +758,64 @@ func TestShortLinesKeepTheirShade(t *testing.T) {
 		"two dashes each":          {line(6), image.Pt(10, 8), 2, canvas.RoundCap, []float64{1, 4}, 0, 100_000, 0.02},
 		"one dash in the second":   {two, image.Pt(34, 10), 2, canvas.RoundCap, []float64{3, 3}, 0, 40_000, 0.02},
 		"a gap at the start":       {line(12), image.Pt(16, 6), 1, canvas.RoundCap, []float64{1, 3, 1, 3}, 5.5, 150_000, 0.02},
+		"no room for its caps":     {line(6), image.Pt(14, 10), 4, canvas.RoundCap, []float64{1, 3}, 0, 110_000, 0.01},
+		"no room in a long line":   {line(17), image.Pt(26, 10), 4, canvas.RoundCap, []float64{1, 3}, 0, 30_000, 0.01},
+		"no room after a gap":      {line(17), image.Pt(26, 10), 4, canvas.RoundCap, []float64{1, 3}, 1.5, 30_000, 0.02},
+		"a wide gap for two caps":  {box, image.Pt(12, 10), 2, canvas.RoundCap, []float64{0, 3.5}, 0, 80_000, 0.03},
+		"a gap for two caps":       {box, image.Pt(12, 10), 2, canvas.RoundCap, []float64{0, 3.3}, 0, 80_000, 0.03},
 		"a dash across the corner": {triangle, image.Pt(12, 10), 1, canvas.RoundCap, []float64{3, 2.5}, 0, 90_000, 0.03},
 		"a gap at the corner":      {triangle, image.Pt(12, 10), 1, canvas.RoundCap, []float64{2, 2.5}, 3, 90_000, 0.03},
 	} {
-		each := func(shapes int) float64 {
-			across := 4000 / tc.cell.X
-			img, err := canvaspng.Render(canvas.Config{Width: 4000, Height: tc.cell.Y * (shapes/across + 1), Label: name, Draw: func(c *canvas.Context) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			each := paintOf(t, tc.cell, tc.shape, func(c *canvas.Context) {
 				c.SetLineWidth(tc.width)
 				c.SetLineCap(tc.cap)
 				c.SetLineDash(tc.dash...)
 				c.SetLineDashOffset(tc.offset)
-				for i := range shapes {
-					tc.shape(c, float64(tc.cell.X*(i%across)), float64(tc.cell.Y*(i/across)))
-				}
-				c.Stroke()
-			}}, canvaspng.Options{Background: "transparent"})
-			if err != nil {
-				t.Fatal(name, err)
+			})
+			got, want := each(int(tc.many)), each(400)
+			t.Logf("a shape has %.3f pixels of paint, alone %.3f", got, want)
+			if math.Abs(got-want) > tc.within*want {
+				t.Errorf("a shape has %.3f pixels of paint, want %.3f", got, want)
 			}
-			return paint(img) / float64(shapes)
+		})
+	}
+}
+
+// The dashes of a flat drawing are of one length in its own units, and not in
+// pixels.
+func TestShortLinesOfAFlatDrawingKeepTheirShade(t *testing.T) {
+	bent := func(c *canvas.Context, x, y float64) {
+		c.MoveTo(x+2, 10*(y+2))
+		c.LineTo(x+22, 10*(y+2))
+		c.LineTo(x+22, 10*(y+9))
+	}
+	each := paintOf(t, image.Pt(25, 11), bent, func(c *canvas.Context) {
+		c.SetLineDash(1, 2)
+		c.Scale(1, 0.1)
+	})
+	if got, want := each(60_000), each(400); math.Abs(got-want) > 0.02*want {
+		t.Errorf("a shape has %.3f pixels of paint, want %.3f", got, want)
+	}
+}
+
+// paintOf is what one of many shapes next to each other paints, in pixels.
+func paintOf(t *testing.T, cell image.Point, shape func(c *canvas.Context, x, y float64), pen func(*canvas.Context)) func(shapes int) float64 {
+	return func(shapes int) float64 {
+		t.Helper()
+		across := 4000 / cell.X
+		img, err := canvaspng.Render(canvas.Config{Width: 4000, Height: cell.Y * (shapes/across + 1), Label: "x", Draw: func(c *canvas.Context) {
+			pen(c)
+			for i := range shapes {
+				shape(c, float64(cell.X*(i%across)), float64(cell.Y*(i/across)))
+			}
+			c.Stroke()
+		}}, canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if got, want := each(int(tc.many)), each(400); math.Abs(got-want) > tc.within*want {
-			t.Errorf("%s: a shape has %.3f pixels of paint, want %.3f", name, got, want)
-		}
+		return paint(img) / float64(shapes)
 	}
 }
 
