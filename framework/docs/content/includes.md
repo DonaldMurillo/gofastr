@@ -27,7 +27,7 @@ Includes are bounded to keep queries predictable:
 - **Depth cap:** nested chains deeper than `4` levels return `400`.
 - **Path & row caps:** a single request is capped at `32` include paths and a `20,000`-row total include budget so one list request cannot blow up memory.
 - **Unknown relations:** requesting a name not declared in `EntityConfig.Relations` returns `400`.
-- **Batching:** GoFastr collects parent keys per level and fetches each included entity in one batched `IN (...)` query (composite keys use tuple comparisons).
+- **Batching:** GoFastr collects parent keys per level and fetches each included entity in batched `IN (...)` queries of up to 1,000 key values each (composite keys use tuple comparisons), so a `ListAll` or `EagerLoad` over any number of rows stays under the database's parameter limit.
 
 ## Eager loading from Go
 
