@@ -95,7 +95,7 @@ invariants:
       - test: framework/dev.TestHotSwapMarkup
       - test: cmd/gofastr.TestE2E_HotReload_BrowserAutoRefreshes
   - id: swap-edits-the-node-it-was-rendered-for
-    rule: An edit lands only on the node the server's markup put in the page for it, and only while all of the main element around it, or all outside main for an edit there, holds the text, the order, the addresses and record parameters that the server sent and a second render of that build repeats; otherwise the client adopts markup that already shows the new render, fills a polled region again, or does a full reload. A part the page removed may be missing, and a region or readout the edit is not in may show something else, unless the page has drawn the edited part again since.
+    rule: An edit lands only on the node the server's markup put in the page for it, and only while all of the main element around it, or all outside main for an edit there, holds the text, the order, the addresses and record parameters that the server sent and a second render of that build repeats; otherwise the client adopts markup that already shows the new render, fills a polled region again, or does a full reload. A part the page removed may be missing, unless the edit adds something right beside it, and a region or readout the edit is not in may show something else, unless the page has drawn the edited part again since.
     enforced_by:
       - test: framework/dev.TestHotSwapEditsOneOfTwoRegions
       - test: framework/dev.TestHotSwapEditsTheRecordItWasRenderedFor
