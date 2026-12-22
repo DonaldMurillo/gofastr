@@ -128,6 +128,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Web Bot Auth verifies `@target-uri` behind a proxy that ends TLS.** With
+  the proxy in `AppConfig.TrustedProxies`, the signed address was still
+  checked as `http`, so a correct `https` signature got a 403. An address
+  ending in a bare `?` failed too.
 - **Duplicating a record asks for its uploaded image or file again.** The
   form showed the original's, but saving the copy answered 400, or stored it
   without the file when the field was optional.
