@@ -52,7 +52,10 @@ const liveReload = (swapOn) => {
   let base = null, heard = false, settled = false;
   const UNNAMED = 'something replaces the Server-Timing header, so the tab cannot tell which build rendered the page';
   let missing = 'there is no copy of this page from the last build to compare with';
-  window.__gofastrLiveReload = { reason, get build() { return shown; }, get ready() { return !!base && settled; } };
+  // waiting is true from the moment the stream drops until the page shows what
+  // the next build sent. gofastr dev mcp waits for it before it reads the page.
+  let waiting = false;
+  window.__gofastrLiveReload = { reason, get build() { return shown; }, get ready() { return !!base && settled; }, get waiting() { return waiting; } };
 
   const STYLE = /<style\b([^>]*)>([^]*?)<\/style\s*>/gi;
   const isManifest = (src) => src.split('?')[0].endsWith('/__gofastr/manifest.js');
@@ -63,12 +66,16 @@ const liveReload = (swapOn) => {
   // answers in its place. The next ready event starts another swap.
   class Gone extends Error {}
   const hostFetch = (u, i) => ((window.__gofastr && window.__gofastr.fetch) || fetch)(u, i);
-  const request = (url, init) => hostFetch(url, init).catch(() => { throw new Gone(); });
+  // The page's own address may hold a password, and fetch takes no such URL.
+  const address = (url) => Object.assign(new URL(url, location.href), { username: '', password: '' }).href;
+  const request = (url, init) => hostFetch(address(url), init).catch(() => { throw new Gone(url + ' could not be read'); });
   const ask = async (url, init) => {
     const r = await request(url, init);
     if (r.headers.has('X-Gofastr-Dev')) throw new Gone();
     return r;
   };
+  // No service worker keeps this one, so an answer is the app's own.
+  const appAnswers = () => ask('/__livereload.js', { cache: 'no-store' });
   const getText = async (url, cache) => {
     const r = await ask(url, { cache });
     if (!r.ok) full(new URL(url, location.href).pathname + ' answered ' + r.status);
@@ -129,7 +136,7 @@ const liveReload = (swapOn) => {
       forget();
       pair(page.doc.body, copyOf.get(document.body));
       base = { ...page, adopted, sheet };
-      await learnLoose(page.doc.body);
+      await steady(page.doc.body);
     } catch (_) {}
     settled = true;
   };
@@ -144,16 +151,21 @@ const liveReload = (swapOn) => {
   let counted = null, fixed = new Set();
   const shape = (s) => s.replace(/\d+/g, '#');
   const stem = (s) => s.replace(/-[0-9a-z]+$/, '-*');
-  const kinds = (id) => [stem(id), shape(id)].filter((f) => f !== id);
+  // A family without a letter would take in every number of the page.
+  const kinds = (id) => [stem(id), shape(id)].filter((f) => f !== id && /[a-z]/i.test(f));
   const family = (id) => kinds(id).find((f) => families.has(f));
   const idsOf = (root) => new Set([...root.querySelectorAll('[id]')].map(idOf));
   const noteIds = (root) => { for (const id of idsOf(root)) if (!fixed.has(id) && family(id)) minted.add(id); };
+  const newKinds = (ids, ...known) => new Set([...ids].filter((id) => !known.some((k) => k.has(id))).flatMap(kinds));
   const learnCounters = (doc) => {
     const root = copyOf.get(document.documentElement), rendered = idsOf(doc), sent = idsOf(root);
-    const odd = [...sent].filter((id) => !rendered.has(id));
-    const odds = new Set(odd.flatMap(kinds));
+    const went = newKinds(sent, rendered);
     // Both kinds count: 88 and 89 look like numbers until 8a follows.
-    for (const id of rendered) if (!sent.has(id)) for (const f of kinds(id)) if (odds.has(f)) families.add(f);
+    for (const f of newKinds(rendered, sent)) if (went.has(f)) families.add(f);
+    maskFamilies(doc, root, rendered, sent);
+  };
+  const maskFamilies = (doc, root, rendered = idsOf(doc), sent = idsOf(root)) => {
+    counted = null;
     if (!families.size) return;
     const parts = [...families].map((f) => f.replace(/[^\w#*-]/g, '\\$&').replace(/#/g, '\\d+').replace('*', '[0-9a-z]+'));
     counted = new RegExp('(?<![\\w-])(?:' + parts.join('|') + ')(?![\\w-])', 'g');
@@ -167,11 +179,13 @@ const liveReload = (swapOn) => {
   const changed = (a, b) => [...new Set([...a.getAttributeNames(), ...b.getAttributeNames()])]
     .filter((name) => !alike(a.getAttribute(name), b.getAttribute(name)));
 
-  let prints = new WeakMap(), words = new WeakMap();
-  const forget = () => { prints = new WeakMap(); words = new WeakMap(); };
+  // What was worked out about a node holds until its tree changes.
+  let prints, words, sayings, groups, names;
+  const forget = () => { [prints, words, sayings, groups, names] = Array.from({ length: 5 }, () => new WeakMap()); };
+  forget();
   const print = (n) => {
     let p = prints.get(n);
-    if (p === undefined) prints.set(n, p = mask(n.nodeType === 1 ? n.outerHTML : n.data));
+    if (p === undefined) prints.set(n, p = mask(n.nodeType === 1 ? n.outerHTML : 'text ' + n.data));
     return p;
   };
 
@@ -181,12 +195,119 @@ const liveReload = (swapOn) => {
     return t;
   };
 
+  // ---- Which record a part of the page is about
+
+  // A part is a row, or one of several cards or the like that hold something
+  // to use. Its record is known by the words and the keys (addresses, ids and
+  // field names) that not every part beside it has.
+  const FIELDS = 'input, select, textarea';
+  const ROW = 'li, tr, article, [role="row"], [role="listitem"], [role="option"], [role="article"]';
+  const USES = 'a, button, summary, form, ' + FIELDS + ', [data-cui-rpc]';
+  const TICK = /^(?:checkbox|radio)$/, PRESS = /^(?:submit|button|reset|image)$/;
+  const SAYS = /^(?:alt|title|aria-label)$/;
+  const KEYS = /^(?:id|name|href|src|action|formaction|style|data-cui-rpc|data-param-.*|data-(?!cui-|hui-|fui-).*)$/;
+  const says = (el) => {
+    const known = sayings.get(el);
+    if (known) return known;
+    const words = [], labels = [], keys = [];
+    for (const n of nodes(el)) {
+      if (n.nodeType === 3) {
+        const p = n.parentNode;
+        if (n.data.trim() && !p.closest('select, textarea')) (p.closest('label') ? labels : words).push(n.data.trim());
+        continue;
+      }
+      for (const name of n.getAttributeNames()) {
+        if (SAYS.test(name)) words.push(n.getAttribute(name));
+        else if (KEYS.test(name) && (name !== 'style' || pictured(n))) keys.push(name + ' ' + mask(n.getAttribute(name)));
+      }
+      const value = n.localName === 'textarea' ? n.textContent : n.getAttribute('value');
+      if (!value || !n.matches(FIELDS + ', button')) continue;
+      if (n.type === 'hidden' || TICK.test(n.type) || PRESS.test(n.type)) keys.push('value ' + value); else words.push(value);
+    }
+    const s = { words, labels, keys, all: new Set([...words, ...labels, ...keys]) };
+    sayings.set(el, s);
+    return s;
+  };
+
+  const bones = (el) => [...el.querySelectorAll('*')].map((x) => x.localName).join();
+  const groupOf = (el) => {
+    const kind = (x) => x.nodeName + (x.matches(ROW) ? '' : ' ' + (x.classList[0] || ''));
+    let all = groups.get(el.parentNode);
+    if (!all) {
+      groups.set(el.parentNode, all = new Map());
+      for (const k of kids(el.parentNode).filter((k) => k.nodeType === 1)) {
+        if (!all.has(kind(k))) all.set(kind(k), []);
+        all.get(kind(k)).push(k);
+      }
+    }
+    return all.get(kind(el));
+  };
+  // marksOf answers what tells a part from those beside it, or null for an
+  // element that is no part. A row that stands alone is told by its words.
+  const marksOf = (el) => {
+    if (el.parentNode?.nodeType !== 1) return null;
+    const group = groupOf(el), row = el.matches(ROW), alone = group.length < 2;
+    if (alone ? !row || el.matches('article, [role="article"]') : !row && !el.querySelector(USES)) return null;
+    if (!group.marks) {
+      const count = new Map(), shaped = new Map(), built = new Map();
+      const add = (map, list) => { for (const t of new Set(list)) map.set(t, (map.get(t) || 0) + 1); };
+      for (const x of group) {
+        add(count, says(x).all);
+        add(shaped, says(x).keys.map(shape));
+        if (!row) add(built, [bones(x)]);
+      }
+      const own = (t) => alone || count.get(t) < group.length;
+      group.marks = new Map(group.map((x) => {
+        const s = says(x), words = s.words.filter(own), keys = s.keys.filter(own);
+        return [x, {
+          words: words.length || alone ? words : s.labels.filter(own), keys,
+          // A key that differs in its number alone may be a mere position.
+          strong: keys.filter((t) => (alone ? /^(?!id |name )\S+ .*\p{L}/u.test(t) : shaped.get(shape(t)) < group.length)),
+          repeats: row || built.get(bones(x)) > 1,
+        }];
+      }));
+    }
+    return group.marks.get(el);
+  };
+
+  // same tells whether el, in another build's markup, is about the record
+  // that has these marks: it has the first of their words, or all the keys
+  // under another name, or a first word that differs in its number ("2 min
+  // ago") beside another word that stayed.
+  const same = ({ words, keys, strong }, el) => {
+    const s = says(el), has = (t) => s.all.has(t), first = words[0];
+    if (first === undefined) return keys.every(has);
+    if (strong.length && strong.every(has)) return true;
+    if (has(first)) return words.every(has) || !strong.length || strong.some(has);
+    return s.words.some((w) => shape(w) === shape(first)) && words.some((w) => /\p{L}/u.test(w) && has(w));
+  };
+
+  // called names a field: what kind it is, what the app calls it, and for a
+  // box to tick what it stands for.
+  const kindOf = (x) => (/^(?:text|email|tel|url|search)$/.test(x.type) ? 'text' : x.type);
+  const called = (x) => JSON.stringify([kindOf(x), shape(x.name || ''), shape(mask(idOf(x))), TICK.test(x.type) ? x.getAttribute('value') : '']);
+  const labelled = (x) => (x.getAttribute('aria-label') || '') + ' ' + (x.getAttribute('placeholder') || '');
+  const fieldsIn = (el) => {
+    let t = names.get(el);
+    if (t === undefined) names.set(el, t = [el, ...el.querySelectorAll('*')].filter((x) => x.matches(FIELDS)).map((x) => called(x) + labelled(x)).join());
+    return t;
+  };
+
   const likeness = (x, y) => {
     if (x.nodeName !== y.nodeName) return 0;
     if (print(x) === print(y)) return x.nodeType === 1 || x.data.trim() ? 100 : 1;
     if (x.nodeType !== 1) return 1;
-    if (idOf(x) && idOf(y)) return alike(idOf(x), idOf(y)) ? 60 : 1;
+    if (x.nodeName === 'OPTION' && x.value !== y.value) return 0;
+    const marks = marksOf(x);
     let n = 2;
+    if (marks) {
+      // A row of another record is drawn anew, since a script of the page may
+      // have tied the old one to its record.
+      if (same(marks, y)) n += 30;
+      else if (marks.repeats) return 0;
+    }
+    if (idOf(x) && idOf(y)) return alike(idOf(x), idOf(y)) ? 60 : 1;
+    if (fieldsIn(x) && fieldsIn(x) === fieldsIn(y)) n += 20;
     if (x.getAttribute('class') === y.getAttribute('class')) n += 8;
     else if ([...x.classList].some((c) => y.classList.contains(c))) n += 5;
     for (const a of ['name', 'href', 'for', 'data-cui-comp']) {
@@ -254,8 +375,9 @@ const liveReload = (swapOn) => {
   const spot = (el) => el.localName + (idOf(el) ? '#' + idOf(el) : '');
   const widgetSel = (name) => '[data-cui-widget="' + CSS.escape(name) + '"]';
   const widgetOf = (n) => n.nodeType === 1 && n.getAttribute('data-cui-widget');
-  // A client navigation brings its page's head along, in a <template>.
-  const kids = (n) => [...n.childNodes].filter((k) => k.nodeType === 3 || (k.nodeType === 1 && !k.matches('script, link, template[data-cui-page-head]')));
+  // A client navigation brings its page's head along, in a <template>. What a
+  // <noscript> holds is text here and markup in a render, and never shows.
+  const kids = (n) => [...(n.nodeName === 'NOSCRIPT' ? [] : n.childNodes)].filter((k) => k.nodeType === 3 || (k.nodeType === 1 && !k.matches('script, link, template[data-cui-page-head]')));
 
   // pair links a render to the copy of another render of the same build.
   const pair = (was, copy) => {
@@ -272,25 +394,49 @@ const liveReload = (swapOn) => {
   // unlike names what a render says otherwise than its copy, the render the
   // page was given: attributes, or 'text'. A client navigation moves the
   // class and the aria-current of a link, and a live region reports its own
-  // changes.
+  // changes. A style counts when it shows a picture.
   const nodes = (n) => [n, ...kids(n).flatMap(nodes)];
-  const unlike = (a, b) => (a.nodeType === 1 ? changed(a, b).filter((n) => !/^(?:class|style|nonce|aria-current|data-cui-live.*)$/.test(n)) : alike(a.data, b.data) ? [] : ['text']);
+  const pictured = (...els) => els.some((el) => /url\(/i.test(el.getAttribute('style')));
+  const unlike = (a, b) => (a.nodeType === 1
+    ? changed(a, b).filter((n) => (n === 'style' ? pictured(a, b) : !/^(?:class|nonce|aria-current|data-cui-live.*)$/.test(n)))
+    : alike(a.data, b.data) ? [] : ['text']);
 
-  // loose holds what every render of a build draws anew, such as a clock: it
-  // is no sign that the server's data changed since the page was loaded.
-  const loose = new WeakMap();
-  const learnLoose = async (body) => {
-    const odd = new Map(nodes(body).filter((a) => link.has(a) && unlike(a, link.get(a)).length).map((a) => [link.get(a), a]));
-    if (!odd.size) return;
+  // steady takes a third render of the build, which tells what every render
+  // draws anew, such as a clock or a counted id, from what changed since the
+  // page was loaded. The last build's render then says there what the page
+  // was given, so the next build's is an edit. unsteady names such fields.
+  const unsteady = new Set();
+  const steady = async (body) => {
+    const copy = copyOf.get(document.body), root = copyOf.get(document.documentElement);
+    const oddOnes = () => nodes(body).filter((a) => link.has(a) && unlike(a, link.get(a)).length);
+    let odd = oddOnes();
+    if (!odd.length && !families.size) return;
     // A clock that shows seconds has moved on by then.
-    await new Promise((done) => setTimeout(done, 1100));
-    const page = await readPage();
-    if (!page.ok || page.build !== shown || page.url !== here()) return;
-    pair(page.doc.body, copyOf.get(document.body));
-    for (const b of nodes(page.doc.body)) {
-      const copy = link.get(b), a = odd.get(copy);
-      if (a) loose.set(copy, new Set(unlike(a, b)));
+    if (odd.length) await new Promise((done) => setTimeout(done, 1100));
+    // Another build's render will do: it draws the same parts anew.
+    const page = await readPage(), third = page.ok ? page.doc : null;
+    const again = newKinds(third ? idsOf(third) : [], idsOf(body), idsOf(root));
+    if ([...families].some((f) => !again.has(f))) {
+      for (const f of families) if (!again.has(f)) families.delete(f);
+      maskFamilies(body, root);
+      forget();
+      nodes(body).forEach((a) => link.delete(a));
+      pair(body, copy);
+      odd = oddOnes();
     }
+    if (!third) return;
+    const second = new Map(odd.map((a) => [link.get(a), a]));
+    pair(third.body, copy);
+    for (const b of nodes(third.body)) {
+      const c = link.get(b), a = second.get(c);
+      for (const name of a ? unlike(a, b) : []) {
+        if (name === 'text') a.data = c.data;
+        else if (c.hasAttribute(name)) a.setAttribute(name, c.getAttribute(name));
+        else a.removeAttribute(name);
+        if (name === 'value') unsteady.add(a.getAttribute('name'));
+      }
+    }
+    forget();
   };
 
   // boundAttr names the attribute the signal store writes on an element.
@@ -318,7 +464,6 @@ const liveReload = (swapOn) => {
 
   // A module reads its element's wiring once, when it takes the element over.
   const WIRING = /^data-(?:(?:cui|hui|fui)-|component|island|action)/;
-  const ROW = 'li, tr, article, [role="row"], [role="listitem"], [role="option"], [role="article"]';
 
   // aliases names the live id that stands for an id of the new build: its
   // counter started over, so one it counts out may be on the page already.
@@ -363,8 +508,9 @@ const liveReload = (swapOn) => {
   });
 
   // near holds each node of the copy that an edit touches, and all it is in up
-  // to <main>; taken those whose content is the new build's already.
-  let near = new Set(), taken = new Set();
+  // to <main>; taken those whose content is the new build's already; redone
+  // those the page has drawn again.
+  let near = new Set(), taken = new Set(), redone = new Set();
   const touch = (copy) => { for (let c = copy; c && !near.has(c); c = c.localName === 'main' ? null : c.parentNode) near.add(c); };
 
   // retie takes nodes the page drew again, the same, for the ones it was sent.
@@ -375,30 +521,50 @@ const liveReload = (swapOn) => {
   // may be named anywhere up to the region the edit is in. So all of it must
   // be what the last build renders and the server sent; only a part the page
   // took out may be missing. A region changes on its own, and answers for the
-  // edits in it. PAINTED is what the runtime writes in a component's readout.
+  // edits in it. PAINTED is what a component's module writes in, and what the
+  // user types in outside a field.
   const REGION = 'main, [data-cui-outlet], [data-cui-area], [data-cui-widget], [data-island], [data-cui-poll], [data-cui-live], [data-cui-live-field], [data-cui-signal]:not([data-cui-signal-mode="attr"])';
-  const PAINTED = 'output, [role="status"], [role="alert"], [role="log"], [role="timer"], [aria-live], [data-cui-comp="cui-sheet-pill"], [data-hui-resizable-size]';
-  const NAMES = /^(?:id|href|src|alt|title)$/;
+  const PAINTED = 'output, [role="status"], [role="alert"], [role="log"], [role="timer"], [aria-live], [data-cui-comp="cui-sheet-pill"], [data-hui-resizable-size], [data-hui-reveal], [data-hui-drop-list], [data-hui-tag-input-list], [contenteditable]';
+  const NAMES = /^(?:id|href|src|srcset|poster|data|alt|title)$/;
   const SENDS = /^(?:(?:form)?(?:action|method)|data-cui-rpc(?:-method|-body)?|data-param-.*)$/;
   const checkAround = (a) => {
     const copy = link.get(a), live = liveOf.get(copy), was = kids(a), cs = kids(copy);
+    // A filter marks what it finds, and the words stay.
+    if (live.querySelector(':scope > mark') && live.textContent === copy.textContent && !copy.children.length && print(a) === print(copy)) return;
     retie(live, copy);
     if (was.length !== cs.length || was.some((n, i) => link.get(n) !== cs[i])) drift(live);
     const ls = kids(live), at = cs.map((c) => ls.indexOf(liveOf.get(c)));
     // The runtime keeps nodes of its own in <body>, and moves some of the
     // server's into a dialog.
-    const placed = (l) => (l.nodeType === 1 && l.matches('dialog, [popover], [data-cui-widget]')) || (copyOf.has(l) && live.closest('dialog, [popover]'));
-    const news = live === document.body ? [] : ls.filter((l) => !cs.includes(copyOf.get(l)) && !placed(l));
-    const lost = cs.some((c, i) => at[i] < 0 && (c.nodeType === 1 || c.data.trim())), here = at.filter((i) => i >= 0);
-    if (news.some((l) => lost || l.textContent.trim()) || here.some((n, i) => n < here[i - 1])) clash(spot(live));
+    const LAYER = 'dialog, [popover], [data-cui-widget]';
+    const placed = (l) => (l.nodeType === 1 && l.matches(LAYER)) || (copyOf.has(l) && live.closest('dialog, [popover]'));
+    const lost = cs.filter((c, i) => at[i] < 0 && (c.nodeType === 1 || c.data.trim())), here = at.filter((i) => i >= 0);
+    const stands = (l) => live !== document.body || lost.some((c) => c.nodeName === l.nodeName && !liveOf.get(c)?.isConnected);
+    const news = ls.filter((l) => !cs.includes(copyOf.get(l)) && !placed(l) && stands(l));
+    const moved = (l) => l?.isConnected && l.nodeType === 1 && !l.closest(LAYER);
+    if (news.some((l) => lost.length || copyOf.has(l) || l.textContent.trim()) || lost.some((c) => moved(liveOf.get(c))) || here.some((n, i) => n < here[i - 1])) clash(spot(live));
     was.forEach((n, i) => {
       const c = cs[i], l = liveOf.get(c);
       if (!l?.isConnected) return;
-      if (unlike(n, c).some((name) => !loose.get(c)?.has(name))) drift(n.nodeType === 1 ? l : live);
+      if (unlike(n, c).length) drift(n.nodeType === 1 ? l : live);
       if (n.nodeType !== 1) return void (l.data === c.data || near.has(c) || clash(spot(live)));
       if (c.getAttributeNames().some((name) => (NAMES.test(name) || SENDS.test(name)) && l.getAttribute(name) !== c.getAttribute(name) && name !== boundAttr(c))) clash(spot(l));
       if (!n.matches(REGION) && !taken.has(c) && (near.has(c) || !n.matches(PAINTED))) checkAround(n);
     });
+  };
+
+  // checkRegions is for an edit in a part the page drew again. That part can
+  // be about another record by now and look the same, and the other regions
+  // tell.
+  const checkRegions = () => {
+    const about = (el) => [...says(el).all].join('\n');
+    for (const c of redone) {
+      const main = c.closest('main');
+      for (const o of c.getRootNode().querySelectorAll(REGION)) {
+        const live = liveOf.get(o);
+        if (o.closest('main') === main && !o.contains(c) && !c.contains(o) && live?.isConnected && about(live) !== about(o)) clash(spot(live));
+      }
+    }
   };
 
   // bound names how the signal store writes into an element the page seeds.
@@ -417,7 +583,11 @@ const liveReload = (swapOn) => {
         continue;
       }
       if (is !== copy.getAttribute(name) && is !== now) clash(name + ' on ' + spot(live) + ' since it loaded');
-      ops.push(() => { for (const el of [live, copy]) now === null ? el.removeAttribute(name) : el.setAttribute(name, localIds(now)); });
+      ops.push(() => {
+        for (const el of [live, copy]) now === null ? el.removeAttribute(name) : el.setAttribute(name, localIds(now));
+        // A player reads its <source> once.
+        if (live.localName === 'source') live.parentNode.load?.();
+      });
     }
   };
 
@@ -437,14 +607,28 @@ const liveReload = (swapOn) => {
   };
 
   // goes refuses to take out a part the page has changed or opened.
+  const shut = (live) => {
+    if (live.nodeType === 1 && [live, ...live.querySelectorAll('dialog, [popover]')].some((el) => el.matches('dialog[open]') || popped(el))) full('an open dialog or popover is inside what the edit replaces');
+  };
   const goes = (live, copy, what) => {
     if (!still(copy, true)) clash(what);
-    if (live.nodeType === 1 && [live, ...live.querySelectorAll('dialog, [popover]')].some((el) => el.matches('dialog[open]') || popped(el))) full('an open dialog or popover is inside what the edit replaces');
+    shut(live);
+  };
+
+  // redraw puts the new build's element in the place of the live one. One the
+  // page has hidden stays hidden.
+  const redraw = (b, live, copy) => {
+    const el = make(b);
+    if (live.hidden && !copy.hasAttribute('hidden')) el.hidden = live.hidden;
+    live.replaceWith(el);
+    copy.replaceWith(copyOf.get(el));
+    paintSignals(el);
   };
 
   const showsNow = (live, b) => mask(live.innerHTML) === mask(b.innerHTML);
   const planKids = (a, b, copy, ops) => {
     const live = liveOf.get(copy);
+    if (redrew(live, copy)) redone.add(copy);
     retie(live, copy);
     if (redrew(live, copy) && showsNow(live, b)) throw new Clash('');
     const was = kids(a), now = kids(b), became = align(was, now), kept = new Set(became);
@@ -482,10 +666,10 @@ const liveReload = (swapOn) => {
     if (a.nodeName === 'STYLE') full('a <style> in the page body changed');
     const names = changed(a, b);
     if (names.length) touch(copy);
-    if (a.nodeName === 'TEMPLATE' || names.some((n) => WIRING.test(n))) {
+    if (a.nodeName === 'TEMPLATE' || (a.nodeName === 'INPUT' && names.includes('type')) || names.some((n) => WIRING.test(n))) {
       if (live === document.body || widgetOf(a)) full(spot(live) + ' is wired differently');
       goes(live, copy, 'what is inside ' + spot(live));
-      ops.push(() => { const el = make(b); live.replaceWith(el); copy.replaceWith(copyOf.get(el)); paintSignals(el); });
+      ops.push(() => redraw(b, live, copy));
       return;
     }
     planAttrs(a, b, copy, ops);
@@ -496,79 +680,57 @@ const liveReload = (swapOn) => {
       if (near.has(copy) && (live === document.body || a.matches(REGION))) checkAround(a);
     } catch (err) {
       // The page may show the new markup already, from a server action. A
-      // polled region takes the new render, as its next poll would.
+      // polled region is drawn again, as a load would, and polls from there.
       const shows = showsNow(live, b);
       if (!(err instanceof Clash) || !(shows || a.hasAttribute('data-cui-poll'))) throw err;
       ops.length = mark;
       touch(copy);
       taken.add(copy);
+      if (!shows) {
+        shut(live);
+        ops.push(() => redraw(b, live, copy));
+        return;
+      }
+      redone.delete(copy);
       ops.push(() => {
-        if (!shows) live.replaceChildren(...[...b.childNodes].map(make));
-        copy.replaceChildren(...[...live.childNodes].map((l) => (shows ? record(l) : copyOf.get(l))));
-        if (shows) linkAll(b, copy);
+        copy.replaceChildren(...[...live.childNodes].map(record));
+        linkAll(b, copy);
       });
     }
   };
 
   // ---- What the user typed
 
-  const FIELDS = 'input, select, textarea';
   const typedIn = (x) => {
     if (x.localName === 'select') {
       const set = [...x.options].findLastIndex((o) => o.defaultSelected);
       return x.multiple ? [...x.options].some((o) => o.selected !== o.defaultSelected) : x.selectedIndex !== Math.max(set, 0);
     }
-    if (/^(checkbox|radio)$/.test(x.type)) return x.checked !== x.defaultChecked;
-    if (x.type === 'hidden') return copyOf.has(x) && x.value !== (copyOf.get(x).getAttribute('value') || '');
-    return !/^(submit|button|reset|image)$/.test(x.type) && x.value !== x.defaultValue;
+    if (TICK.test(x.type)) return x.checked !== x.defaultChecked;
+    const copy = copyOf.get(x);
+    if (x.type === 'hidden') return !!copy && x.value !== (copy.getAttribute('value') || '');
+    // A slider or a color has a value of its own before anyone sets it.
+    return !PRESS.test(x.type) && (x.validity.badInput || (x.value !== x.defaultValue && x.value !== copy?.value));
   };
-  const stateOf = (x) => {
-    let at = [];
-    try { at = [x.selectionStart, x.selectionEnd]; } catch (_) {}
-    return { typed: typedIn(x), value: x.value, checked: x.checked, files: x.files, at, picked: x.options && [...x.selectedOptions].map((o) => o.value) };
-  };
-  const restore = (x, { value, checked, files, picked }) => {
+  // restore answers whether the field now has all that was typed.
+  const restore = (x, { value, checked, files, picked, partial }) => {
     if (picked) {
-      if ([...x.options].some((o) => picked.includes(o.value))) for (const o of x.options) o.selected = picked.includes(o.value);
-    } else if (x.type === 'file') x.files = files;
-    else if (/^(checkbox|radio)$/.test(x.type)) x.checked = checked;
-    else x.value = value;
-  };
-
-  // A field in a repeated part, such as a row, belongs to what that part says.
-  const peers = (el) => kids(el.parentNode).filter((s) => s !== el && s.nodeName === el.nodeName && (el.matches(ROW) || s.getAttribute('class') === el.getAttribute('class')));
-  const repeats = (el) => el.matches(ROW) || peers(el).length > 0;
-  const above = (x) => {
-    const out = [];
-    for (let p = x.parentElement; p; p = p.parentElement) if (repeats(p)) out.push([p, p.textContent.trim()]);
-    return out;
-  };
-
-  // owners notes, for each repeated part around a field in the server's markup,
-  // what tells it from the others: the name of the field where no other part
-  // has one, else the words that not all of them say. A label tells nothing.
-  const says = (p) => nodes(p).filter((t) => t.nodeType === 3 && t.data.trim() && !t.parentNode.closest('select, textarea')).map((t) => t.data.trim());
-  const owners = (x) => {
-    const out = [];
-    for (let p = copyOf.get(x)?.parentNode; p?.parentNode?.nodeType === 1; p = p.parentNode) {
-      if (!repeats(p)) continue;
-      const others = peers(p), named = x.name && others.length && !others.some((o) => [...o.querySelectorAll(FIELDS)].some((f) => f.getAttribute('name') === x.name));
-      const theirs = named ? [] : others.map((o) => new Set(says(o)));
-      out.push({ p, name: named && x.name, words: named ? [] : says(p).filter((t) => !theirs.length || !theirs.every((w) => w.has(t))) });
+      const found = picked.filter((v) => [...x.options].some((o) => o.value === v));
+      if (found.length) for (const o of x.options) o.selected = found.includes(o.value);
+      return found.length === picked.length;
     }
-    return out;
+    if (x.type === 'file') x.files = files;
+    else if (TICK.test(x.type)) x.checked = checked;
+    else if (!partial) x.value = value;
+    return !partial;
   };
-  const sameOwner = (list, x) => list.every(({ p, name, words }) => {
-    if (name) return x.name === name;
-    const now = new Set(says(p));
-    return words.every((t) => now.has(t));
-  });
 
-  // target lists where the server's markup sends a field: the addresses and
-  // the record ids written in its form. drawn names the hidden fields that
-  // every render of the build fills anew, such as a CSRF token: two renders
-  // have no value in common.
+  // target lists what the server's markup sends with a field: the addresses
+  // and record ids in its form, and the values nobody can type there. drawn
+  // names the hidden fields that every render of the build fills anew, such
+  // as a CSRF token: two renders have no value in common.
   const drawn = new Set();
+  const FIXED = 'input[type="hidden"], button[name], input[type="submit"][name], input[type="image"][name], [readonly][name]';
   const hidden = (root) => [...root.querySelectorAll('input[type="hidden"]')];
   const valuesOf = (doc, name) => hidden(doc).filter((h) => h.getAttribute('name') === name).map((h) => h.getAttribute('value'));
   const learnDrawn = async (doc, read) => {
@@ -580,32 +742,70 @@ const liveReload = (swapOn) => {
     }
   };
   const target = (x) => {
-    const holder = copyOf.get(x.form || x.closest('[data-cui-rpc]'));
-    return holder ? [holder, ...holder.querySelectorAll('*')].flatMap((el) => {
-      const names = el.matches('input[type="hidden"]') ? (drawn.has(el.getAttribute('name')) ? [] : ['name', 'value']) : el.getAttributeNames().filter((n) => SENDS.test(n));
+    const form = x.form || x.closest('[data-cui-rpc]');
+    if (!form) return [];
+    const beside = idOf(form) ? [...document.querySelectorAll('[form="' + CSS.escape(idOf(form)) + '"]')] : [];
+    // A form that came with a poll has no copy.
+    return [form, ...beside].map((el) => copyOf.get(el) || el).flatMap((el) => [el, ...el.querySelectorAll('*')]).flatMap((el) => {
+      const name = el.getAttribute('name');
+      const names = el.getAttributeNames().filter((n) => SENDS.test(n));
+      if (el.matches(FIXED) && !drawn.has(name) && !unsteady.has(name)) names.push('name', 'value');
       return names.length ? [JSON.stringify(names.map((n) => [n, mask(el.getAttribute(n) || '')]))] : [];
-    }) : [];
+    });
   };
   const reset = (x, form) => {
     if (form) HTMLFormElement.prototype.reset.call(form);
     else if (x.options) for (const o of x.options) o.selected = o.defaultSelected;
-    else if (/^(checkbox|radio)$/.test(x.type)) x.checked = x.defaultChecked;
+    else if (TICK.test(x.type)) x.checked = x.defaultChecked;
     else x.value = (x.type === 'hidden' ? copyOf.get(x)?.getAttribute('value') : x.defaultValue) || '';
   };
 
+  // line lists the parts an element is in, the innermost first, by the
+  // server's markup, and heirs finds who took the place of the replaced ones:
+  // the same kind of element in the part about the same record.
+  const line = (copy) => {
+    const out = [];
+    for (let p = copy; p; p = p.parentNode) {
+      const marks = p.nodeType === 1 && marksOf(p);
+      if (marks) out.push({ p, marks });
+    }
+    return out;
+  };
+  const inPage = (copy) => !!liveOf.get(copy)?.isConnected;
+  // headOf is the heading a field stands under. Its number may be all that
+  // names the record: Ticket 12.
+  const headOf = (copy) => [...(copy.closest('main') || copy.getRootNode()).querySelectorAll('h1, h2, h3, h4, h5, h6, legend')]
+    .findLast((h) => h.compareDocumentPosition(copy) & 4)?.textContent || '';
+  const heirs = (lost, sel, key, label) => {
+    const made = [...fresh].filter((el) => el.isConnected && el.nodeType === 1);
+    const news = lost.length ? made.flatMap((el) => [el, ...el.querySelectorAll('*')].filter((x) => x.matches(sel)).map((x) => ({ x, key: key(copyOf.get(x)), label: label(copyOf.get(x)), top: copyOf.get(el), line: line(copyOf.get(x)) }))) : [];
+    const fits = (o, n) => {
+      if (o.key !== n.key) return false;
+      const gone = o.line.filter(({ p }) => !inPage(p)), stays = o.line.find(({ p }) => inPage(p));
+      const came = n.line.filter(({ p }) => n.top.contains(p)), around = n.line.find(({ p }) => !n.top.contains(p));
+      return (!stays || !around || stays.p === around.p) && gone.every(({ marks }, i) => same(marks, (came[i] || { p: n.top }).p));
+    };
+    return (o) => {
+      const near = (list) => { const l = list.filter((e) => e.label === o.label); return l.length ? l : list; };
+      const to = near(news.filter((n) => fits(o, n))), olds = to.length > 1 ? near(lost.filter((e) => fits(e, to[0]))) : [o];
+      return olds.length === to.length ? to[olds.indexOf(o)].x : null;
+    };
+  };
+
   // holdViews does for a scrolled box or a <details> what holdState does for
-  // a field: the one in its place is as many-th of the same kind.
-  const face = (el) => { const c = copyOf.get(el); return c && [el.localName, mask(idOf(c)), c.getAttribute('class')].join(' '); };
-  const kin = (el, looks) => [...document.getElementsByTagName(el.localName)].filter((x) => face(x) === looks);
+  // a field.
   const holdViews = () => {
+    const face = (c) => [c.localName, mask(idOf(c)), c.getAttribute('class')].join(' ');
     const used = (el) => el.scrollTop || el.scrollLeft || (el.localName === 'details' && el.open !== copyOf.get(el).hasAttribute('open'));
-    const views = [...document.body.querySelectorAll('*')].filter((el) => copyOf.has(el) && used(el)).map((el) => {
-      const looks = face(el), all = kin(el, looks);
-      return { el, looks, i: all.indexOf(el), count: all.length, open: el.open, at: { top: el.scrollTop, left: el.scrollLeft, behavior: 'instant' } };
-    });
+    const views = [...document.body.querySelectorAll('*')].filter((el) => copyOf.has(el) && used(el));
+    const faces = new Set(views.map((el) => face(copyOf.get(el))));
+    const all = !views.length ? [] : [...document.body.querySelectorAll('*')].filter((el) => copyOf.has(el) && faces.has(face(copyOf.get(el)))).map((el) => ({
+      el, used: views.includes(el), key: face(copyOf.get(el)), label: '', line: line(copyOf.get(el)), open: el.open, at: { top: el.scrollTop, left: el.scrollLeft, behavior: 'instant' },
+    }));
     return () => {
-      for (const v of views.filter(({ el }) => !el.isConnected)) {
-        const now = kin(v.el, v.looks), to = now.length === v.count && now[v.i];
+      const lost = all.filter(({ el }) => !el.isConnected), heir = heirs(lost, '*', face, () => '');
+      for (const v of lost.filter((v) => v.used)) {
+        const to = heir(v);
         if (!to) continue;
         if (to.localName === 'details') to.open = v.open;
         to.scrollTo(v.at);
@@ -613,45 +813,64 @@ const liveReload = (swapOn) => {
     };
   };
 
+  // holdTabs keeps the open tab open: a strip knows it by its number, which
+  // an edit may have given to another tab, or to none.
+  const holdTabs = () => {
+    const TAB = '[role="tab"][data-cui-signal-set]';
+    const open = (el) => el.getAttribute('aria-selected') === 'true';
+    const was = [...document.querySelectorAll(TAB)].filter(open).map((el) => ({ el, list: el.closest('[role="tablist"]'), text: el.textContent }));
+    return () => {
+      for (const { list, text } of was.filter((w) => w.list?.isConnected)) {
+        const tabs = [...list.querySelectorAll(TAB)], now = tabs.find(open);
+        if (now?.textContent !== text) (tabs.find((el) => el.textContent === text) || (!now && tabs[0]))?.click?.();
+      }
+    };
+  };
+
   // holdState notes each field's state and answers the function that puts it
   // back after the swap, in the field that took the place of a replaced one.
-  // That one answers the names of the fields whose text found no new place,
-  // of those whose form got another target, and of those whose part of the
-  // page now shows another record.
+  // That one answers the names of the fields whose text found no place, of
+  // those whose form or own value the server changed, and of those whose part
+  // of the page now shows another record.
   const holdState = () => {
-    const showViews = holdViews();
-    const focused = document.activeElement;
-    const fields = [...document.querySelectorAll(FIELDS)].map((x) => ({ x, called: x.name || x.id || x.localName, ...stateOf(x) }));
+    const showViews = holdViews(), focused = document.activeElement;
+    const given = (x) => (x.type === 'hidden' || TICK.test(x.type) || x.type === 'file' || x.localName === 'select' || unsteady.has(x.name) ? '' : (copyOf.get(x) || x).defaultValue);
+    const fields = [...document.querySelectorAll(FIELDS)].map((x) => ({ x, typed: typedIn(x), form: x.form, value: x.value, checked: x.checked, files: x.files, partial: x.validity.badInput, picked: x.options && [...x.selectedOptions].map((o) => o.value) }));
     const matter = fields.filter((f) => f.typed || f.x === focused);
-    if (matter.length) for (const f of fields) f.above = above(f.x);
-    for (const f of matter) [f.sends, f.owners] = [target(f.x), owners(f.x)];
+    if (matter.length) for (const f of fields) {
+      const copy = copyOf.get(f.x) || f.x;
+      Object.assign(f, { key: called(copy), label: labelled(copy), line: line(copy) });
+    }
+    for (const f of matter) Object.assign(f, { sends: target(f.x), given: given(f.x), head: headOf(copyOf.get(f.x) || f.x) });
+    let at = [];
+    try { at = [focused.selectionStart, focused.selectionEnd]; } catch (_) {}
     return () => {
-      const lost = fields.filter((f) => !f.x.isConnected);
-      const key = (x, parts) => JSON.stringify([x.localName, x.type, x.name, mask(x.id), ...parts.map(([, text]) => text)]);
-      const news = matter.some((f) => !f.x.isConnected)
-        ? [...fresh].filter((el) => el.isConnected && el.nodeType === 1).flatMap((el) => [...(el.matches(FIELDS) ? [el] : []), ...el.querySelectorAll(FIELDS)]
-          .map((x) => ({ x, key: key(x, above(x).filter(([p]) => el.contains(p))) }))) : [];
-      const heir = (f) => {
-        if (f.x.isConnected) return f.x;
-        const keyOf = (o) => key(o.x, o.above.filter(([p]) => !p.isConnected)), mine = keyOf(f);
-        const olds = lost.filter((o) => keyOf(o) === mine), to = news.filter((n) => n.key === mine);
-        return olds.length === to.length ? to[olds.indexOf(f)].x : null;
-      };
+      const heir = heirs(matter.some((f) => !f.x.isConnected) ? fields.filter((f) => !f.x.isConnected) : [], FIELDS, called, labelled);
       const dropped = [], cleared = [], disowned = [];
-      const tell = (list, { x, called }) => { if (x.type !== 'hidden') list.push(called); };
-      for (const f of matter) {
-        const to = heir(f), sends = to && f.typed ? target(to) : [];
-        if (f.typed && !to) tell(dropped, f);
-        else if (f.typed && f.sends.some((s) => !sends.includes(s))) {
-          tell(cleared, f);
-          if (to === f.x) reset(to, to.form);
-        } else if (f.typed && !sameOwner(f.owners, to)) {
-          tell(disowned, f);
-          reset(to);
-        } else if (f.typed && (to !== f.x || f.picked)) restore(to, f);
+      // A field edited into what another beside it was is that other one now.
+      const another = (f, to) => {
+        const copy = copyOf.get(to) || to, key = called(copy), label = labelled(copy);
+        if (key === f.key && label === f.label) return false;
+        const named = label !== f.label && label.trim();
+        return (TICK.test(to.type) && key !== f.key) || fields.some((o) => o !== f && (named || o.key === key) && o.label === label && o.line[0]?.p === f.line[0]?.p);
+      };
+      const renumbered = (f, to) => { const now = headOf(copyOf.get(to) || to); return shape(now) === shape(f.head) && !alike(now, f.head); };
+      const judge = (f) => {
+        const kept = f.x.isConnected, to = kept ? f.x : heir(f);
+        if (!to) return [dropped];
+        const sends = target(to);
+        if (f.sends.some((s) => !sends.includes(s))) return [cleared, to, kept && to.form === f.form && to.form];
+        if (given(to) !== f.given) return [cleared, to];
+        if (another(f, to) || renumbered(f, to) || !f.line.every(({ p, marks }) => !inPage(p) || same(marks, p))) return [disowned, to];
+        return restore(to, f) ? [null, to] : [dropped, to];
+      };
+      const verdicts = matter.map((f) => [f, ...(f.typed ? judge(f) : [null, f.x.isConnected ? f.x : heir(f)])]);
+      for (const [f, list, to, form] of verdicts) {
+        if (list && f.x.type !== 'hidden') list.push(f.x.name || f.x.id || f.x.localName);
+        if (list && list !== dropped && f.x.isConnected) reset(to, form);
         if (f.x === focused && to && to !== f.x) {
           to.focus({ preventScroll: true });
-          try { to.setSelectionRange(...f.at); } catch (_) {}
+          try { to.setSelectionRange(...at); } catch (_) {}
         }
       }
       if (focused?.id && !focused.isConnected && !focused.matches(FIELDS)) document.getElementById(focused.id)?.focus({ preventScroll: true });
@@ -750,8 +969,7 @@ const liveReload = (swapOn) => {
     try {
       const { old, waits } = await linkSheets(prior, next, edited, made, undos);
       if ((await Promise.all(waits)).includes(false)) {
-        // No service worker keeps this one, so an answer is the app's own.
-        await ask('/__livereload.js', { cache: 'no-store' });
+        await appAnswers();
         full('a stylesheet of the new build did not load');
       }
       return { undo, drop: () => old.forEach((el) => el.remove()) };
@@ -838,10 +1056,13 @@ const liveReload = (swapOn) => {
     for (const byte of bytes) sum = Math.imul(sum ^ byte, 16777619);
     return { sum: sum + ' ' + bytes.length, build: buildOf(r) };
   };
+  // The browser lists a preload, an SVG <use> and a poster under other types.
+  const LOADS = 'link[rel~="modulepreload"], link[rel~="preload"]:is([as="image"], [as="script"], [as="font"], [as="style"]), use, [poster]';
+  const loads = (url) => [...document.querySelectorAll(LOADS)].some((el) => ['href', 'xlink:href', 'poster'].some((a) => el.hasAttribute(a) && absolute(el.getAttribute(a)).split('#')[0] === url));
   const track = (e) => {
-    const url = new URL(untag(e.name)), type = e.initiatorType, ours = url.pathname.startsWith('/__gofastr/');
+    const url = new URL(untag(e.name).split('#')[0]), type = e.initiatorType, ours = url.pathname.startsWith('/__gofastr/');
     const sheet = type === 'link' && sheetLinks().some((l) => untag(l.href) === url.href);
-    if (url.origin !== location.origin || assets.has(url.href) || !(sheet || /^(script|css|img|image)$/.test(type))) return;
+    if (url.origin !== location.origin || assets.has(url.href) || !(sheet || /^(script|css|img|image|input|object)$/.test(type) || loads(url.href))) return;
     if (ours && (type !== 'script' || url.searchParams.has('v'))) return;
     const from = e.serverTiming?.find((s) => s.name === 'gofastr-build')?.description;
     assets.set(url.href, { sheet, from, was: readAsset(url.href, 'force-cache').catch(() => null) });
@@ -851,7 +1072,14 @@ const liveReload = (swapOn) => {
     const edited = [];
     await Promise.all([...assets].map(async ([url, asset]) => {
       if (asset.sheet && !sheetLinks().some((l) => untag(l.href) === url)) return void assets.delete(url);
-      const now = await readAsset(url, 'reload'), was = await asset.was;
+      const was = await asset.was, now = await readAsset(url, 'reload').catch(() => null);
+      if (!now) {
+        await appAnswers();
+        // One the tab could never read, such as a redirect to a file store or
+        // an address that an extension blocks, says nothing about the build.
+        if (was) full(new URL(url).pathname + ' could not be read');
+        return;
+      }
       // The tab first read it after the restart, so the page may show another.
       const unsure = was?.build === build && asset.from !== build;
       if (now.sum === was?.sum && !unsure) return;
@@ -933,17 +1161,20 @@ const liveReload = (swapOn) => {
     try {
       if (base !== prior || here() !== prior.url) full('the page moved on while the swap was loading');
       forget();
-      aliases = new Map(); fresh = new Set(); near = new Set(); taken = new Set();
+      aliases = new Map(); fresh = new Set(); near = new Set(); taken = new Set(); redone = new Set();
       for (const p of open) noteIds(p.now);
       planAttrs(prior.doc.documentElement, next.doc.documentElement, copyOf.get(document.documentElement), ops);
       plan(prior.doc.body, next.doc.body, ops);
       for (const p of open) plan(p.was.body.firstElementChild, p.now.body.firstElementChild, ops);
+      checkRegions();
     } catch (err) {
       sheets.undo();
       throw err;
     }
-    const settle = holdState();
+    const settle = holdState(), openTabs = holdTabs();
     ops.forEach((op) => op());
+    forget();
+    openTabs();
     patchHead(prior.doc.head, next.doc.head);
     patchSignals(seed(prior.doc), seed(next.doc));
     sheets.drop();
@@ -970,7 +1201,7 @@ const liveReload = (swapOn) => {
     }
     mine.sheet = await adoptedText(prior.adopted);
     console.info('[gofastr] swapped the new build in, ' + Math.round(performance.now() - t0) + ' ms');
-    if (cleared.length) console.warn('[gofastr] cleared what you had typed, since an address or a hidden field of its form changed: ' + cleared.join(', '));
+    if (cleared.length) console.warn('[gofastr] cleared what you had typed, since an address or a value that the server puts in its form changed: ' + cleared.join(', '));
     if (disowned.length) console.warn('[gofastr] cleared what you had typed, since the part around it now shows something else: ' + disowned.join(', '));
     if (dropped.length) console.warn('[gofastr] the edit replaced a field you had typed in: ' + dropped.join(', '));
     const old = redrawn();
@@ -1009,9 +1240,12 @@ const liveReload = (swapOn) => {
     if (failure.matches(':popover-open')) failure.hidePopover();
     failure.showPopover();
   };
+  // A script may take out the dialog that the report is in.
+  const left = new MutationObserver(() => { if (failure && !failure.isConnected) raise(); });
   let from = null;
   const hideFailure = () => {
     if (!failure) return;
+    left.disconnect();
     const back = document.activeElement === failure && from;
     failure.remove();
     failure = null;
@@ -1054,6 +1288,7 @@ const liveReload = (swapOn) => {
       root.append(pre);
     }
     raise();
+    left.observe(document, { childList: true, subtree: true });
   };
   const raiseSoon = (e) => { if (failure && e.target !== failure) setTimeout(raise); };
   // Ahead of the runtime, whose modals wrap Tab and close on Escape.
@@ -1073,17 +1308,24 @@ const liveReload = (swapOn) => {
 
   // ---- The stream
 
+  // change answers true when what the page is to show is still to come.
   const change = async (build) => {
     if (build === shown) return;
     if (!swapOn) return reload(build, 'the app restarted');
     if (!runtime()?._parseDoc) return reload(build, 'this page does not run the GoFastr runtime');
     let next;
-    // The app is already gone again: its next ready event brings the change.
-    try { next = await readPage(); } catch (err) { return err instanceof Gone ? undefined : reload(build, err.message); }
-    if (next.phase) return next.phase === 'building' ? undefined : showFailure(next.doc);
+    try { next = await readPage(); } catch (err) { return failed(build, err); }
+    if (next.phase === 'building') return true;
+    if (next.phase) return showFailure(next.doc);
     if (next.build === shown) return;
     hideFailure();
-    try { await swap(next); } catch (err) { if (!(err instanceof Gone)) reload(build, err.message); }
+    try { await swap(next); } catch (err) { return failed(build, err); }
+  };
+  // The app may be gone again already: then its next ready event brings the
+  // change. While the same build answers, no such event comes.
+  const failed = async (build, err) => {
+    if (err instanceof Gone && buildOf(await appAnswers().catch(() => new Response())) !== build) return true;
+    reload(build, err.message || 'a request of the swap failed');
   };
 
   let work = Promise.resolve(), timer = 0;
@@ -1100,9 +1342,10 @@ const liveReload = (swapOn) => {
     if (!heard && swapOn) new PerformanceObserver((l) => l.getEntries().forEach(track)).observe({ type: 'resource', buffered: true });
     heard = true;
     shown ??= build;
-    if (build !== shown) then(() => change(build));
-    else if (!base) stale();
-  }));
+    if (build !== shown) return then(async () => { waiting = await change(build) === true; });
+    waiting = false;
+    if (!base) stale();
+  }), { down: () => { waiting = true; } });
 
   let at = here();
   given();

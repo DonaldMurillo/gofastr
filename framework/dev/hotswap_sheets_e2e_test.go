@@ -32,6 +32,7 @@ func missing(build string) func(*router.Router) {
 func drawing(class string) func(*router.Router) {
 	return func(rt *router.Router) {
 		rt.Get("/pic.svg", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
 			http.ServeContent(w, r, "pic.svg", time.Unix(1, 0), strings.NewReader(`<svg xmlns="http://www.w3.org/2000/svg" class="`+class+`"/>`))
 		}))
 	}
@@ -88,7 +89,7 @@ func TestHotSwapDoesNotTakeANewFileForTheOldOne(t *testing.T) {
 		s.do("show the image before the swap reads the page", chromedp.Evaluate[chromedp.Void](`(() => {
 			const G = window.__gofastr, get = G.fetch || window.fetch;
 			G.fetch = async (url, init) => {
-				if (url !== location.pathname || window.__asked) return get(url, init);
+				if (new URL(url, location.href).pathname !== location.pathname || window.__asked) return get(url, init);
 				window.__asked = true;
 				document.body.insertAdjacentHTML('beforeend', '<img alt="" src="/pic.svg">');
 				while (!performance.getEntriesByName(location.origin + '/pic.svg').length) await new Promise((done) => setTimeout(done, 20));
@@ -115,6 +116,15 @@ func TestHotSwapSheets(t *testing.T) {
 	}
 	twice := `<link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/site.css" media="screen">`
 	var drawn atomic.Int64
+	for name, markup := range map[string]string{
+		"a preloaded image": `<link rel="preload" as="image" href="/pic.svg"><p>x</p>`,
+		"a drawing by part": `<svg width="10" height="10"><use href="/pic.svg#i"></use></svg>`,
+		"a poster":          `<video poster="/pic.svg"></video>`,
+		"an object":         `<object data="/pic.svg"></object>`,
+		"an image button":   `<form><input type="image" alt="Go" src="/pic.svg"></form>`,
+	} {
+		runSwapCases(t, []swapCase{{name: name, first: func(b *swapBuild) { b.raw, b.mount = fixed(markup), drawing("a") }, next: func(b *swapBuild) { b.mount = drawing("b") }, reload: "/pic.svg changed"}})
+	}
 	runSwapCases(t, []swapCase{
 		{name: "an image drawn for each request", first: func(b *swapBuild) {
 			b.raw = fixed(`<img id="pic" alt="" src="/chart.svg">`)

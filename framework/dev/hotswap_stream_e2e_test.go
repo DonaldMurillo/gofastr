@@ -229,11 +229,14 @@ func TestHotSwapWithAServiceWorker(t *testing.T) {
 	s.do("load through the worker", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitReady(chromedp.CSS("#greeting")))
 	s.mark()
 	gone := make(chan struct{})
-	b.primary, b.greeting = "#b00020", "never shown"
-	b.css = func(http.ResponseWriter) bool {
+	leave := sync.OnceFunc(func() {
 		h := heldBuild("building", "")
 		s.cur.Store(&h)
 		close(gone)
+	})
+	b.primary, b.greeting = "#b00020", "never shown"
+	b.css = func(http.ResponseWriter) bool {
+		leave()
 		panic(http.ErrAbortHandler)
 	}
 	s.serve(b.handler(t))
@@ -247,6 +250,132 @@ func TestHotSwapWithAServiceWorker(t *testing.T) {
 	b.css, b.primary, b.greeting = nil, "#b00021", "shown"
 	s.swapTo(b)
 	s.want(`document.querySelector('#greeting').textContent`, "shown")
+}
+
+// An address the tab cannot read says nothing about the build, unless the tab
+// could read it before.
+func TestHotSwapPastAnAssetItCannotRead(t *testing.T) {
+	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		_, _ = fmt.Fprint(w, `<svg xmlns="http://www.w3.org/2000/svg"/>`)
+	}))
+	defer store.Close()
+	away := func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, store.URL+"/x.svg", http.StatusFound)
+	}
+	drops := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+	pic := func(h http.HandlerFunc) func(*router.Router) {
+		return func(rt *router.Router) { rt.Get("/pic.svg", h) }
+	}
+	for name, tc := range map[string]struct {
+		first, next func(*router.Router)
+		reason      string
+	}{
+		"a redirect to a file store": {pic(away), pic(away), ""},
+		"one that never answers":     {pic(drops), pic(drops), ""},
+		"one that answered before":   {drawing("a"), pic(drops), "/pic.svg could not be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := firstBuild()
+			b.raw, b.mount = fixed(`<img alt="" src="/pic.svg">`), tc.first
+			s := newSwapSite(t, b)
+			s.wait(`performance.getEntriesByName(location.origin + '/pic.svg').length`)
+			b.greeting, b.mount = "edited", tc.next
+			if tc.reason != "" {
+				s.reloadTo(b, tc.reason)
+				return
+			}
+			s.swapTo(b)
+			s.want(`document.querySelector('#greeting').textContent`, "edited")
+		})
+	}
+}
+
+// The app that no longer answers for a file is gone, and another is coming.
+func TestHotSwapWaitsWhenTheAppGoesWhileItReadsAFile(t *testing.T) {
+	b := firstBuild()
+	b.raw, b.mount = fixed(`<img alt="" src="/pic.svg">`), drawing("a")
+	s := newSwapSite(t, b)
+	gone := make(chan struct{})
+	leave := sync.OnceFunc(func() {
+		h := heldBuild("building", "")
+		s.cur.Store(&h)
+		close(gone)
+	})
+	s.do("listen for errors", chromedp.Evaluate[chromedp.Void](`console.error = (...a) => { window.__wrong = a.join(' '); }; undefined`))
+	next := b
+	next.greeting = "never shown"
+	next.mount = func(rt *router.Router) {
+		rt.Get("/pic.svg", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leave(); panic(http.ErrAbortHandler) }))
+	}
+	s.serve(next.handler(t))
+	select {
+	case <-gone:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the page never asked for the image")
+	}
+	s.do("let the failed read settle", chromedp.Sleep(500*time.Millisecond))
+	s.want(`window.__kept + document.querySelector('#greeting').textContent + (window.__wrong || '')`, "truehello")
+	b.greeting = "shown"
+	s.swapTo(b)
+	s.want(`document.querySelector('#greeting').textContent`, "shown")
+}
+
+func TestHotSwapWithAPasswordInTheAddress(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	s.do("open the page with a password", chromedp.Navigate(strings.Replace(s.srv.URL, "://", "://ann:secret@", 1)+"/"), chromedp.WaitReady(chromedp.CSS("#greeting")))
+	s.mark()
+	b.greeting = "edited"
+	s.swapTo(b)
+	s.want(`document.querySelector('#greeting').textContent`, "edited")
+}
+
+// The build that dropped one request still answers, so no new one is coming.
+func TestHotSwapReloadsWhenOnlyOneRequestFails(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	b.greeting = "edited"
+	h := b.handler(t)
+	s.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" && r.Header.Get("Sec-Fetch-Dest") == "empty" {
+			panic(http.ErrAbortHandler)
+		}
+		h.ServeHTTP(w, r)
+	}))
+	s.wait(`document.readyState === 'complete' && !window.__kept`)
+	s.want(`window.__gofastrLiveReload.reason + '/' + document.querySelector('#greeting').textContent`, "/ could not be read/edited")
+}
+
+// gofastr dev mcp reads the page once the tab is done with a restart.
+func TestLiveReloadSaysItIsWaiting(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	const waiting = `window.__gofastrLiveReload.waiting`
+	s.wait(waiting + ` === false`)
+	s.serve(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	s.wait(waiting)
+	s.serve(heldBuild("building", ""))
+	s.do("let the tab ask what is building", chromedp.Sleep(700*time.Millisecond))
+	s.want(waiting, "true")
+	b.greeting = "edited"
+	h := b.handler(t)
+	s.do("note when it stops waiting", chromedp.Evaluate[chromedp.Void](`(() => {
+		const look = setInterval(() => {
+			if (window.__gofastrLiveReload.waiting) return;
+			clearInterval(look);
+			window.__shown = document.querySelector('#greeting').textContent;
+		}, 1);
+	})()`))
+	s.serve(h)
+	s.wait(`window.__shown`)
+	s.want(`window.__shown`, "edited")
+	s.serve(h)
+	s.do("drop the stream alone", chromedp.Sleep(700*time.Millisecond))
+	s.want(waiting, "false")
+	s.serve(heldBuild("build-failed", "boom"))
+	s.wait(`document.querySelector('fui-dev-failure')`)
+	s.wait(waiting + ` === false`)
 }
 
 func TestHotSwapReloadsUnderAnOverlay(t *testing.T) {
@@ -366,6 +495,39 @@ func TestFollowSlowsDownAndGivesUp(t *testing.T) {
 	}
 }
 
+// The waits of follow, read from a page whose timers are done at once.
+func TestFollowWaits(t *testing.T) {
+	path := chromedptest.BrowserPath(t)
+	mux := http.NewServeMux()
+	mux.Handle("/refused", &followed{opens: func(ask int32) bool { return ask == 1 }})
+	mux.HandleFunc("/dead", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	mux.HandleFunc("/{$}", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `<!doctype html><script src="/follow.js"></script>`)
+	})
+	mux.HandleFunc("/follow.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		_, _ = fmt.Fprint(w, devmode.FollowJS+`
+			const later = setTimeout, waits = window.waits = { '/dead': [], '/refused': [] }, said = window.said = [];
+			console.warn = (...a) => said.push(a.join(' '));
+			let on = '';
+			window.setTimeout = (f, ms) => { const at = on; waits[at].push(ms); return later(() => { on = at; f(); }, 0); };
+			const Stream = EventSource;
+			window.EventSource = class extends Stream {
+				constructor(url) { super(url); this.addEventListener('error', () => { on = url; }); }
+			};
+			follow('/dead', () => {});
+			follow('/refused', () => {});`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	s := &swapSite{t: t, srv: srv, ctx: chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))}
+	s.do("open the page", chromedp.Navigate(srv.URL+"/"))
+	s.wait(`waits['/dead'].length > 100 && said.length`)
+	s.want(`[0, 19, 20, 40, 79, 99].map((i) => waits['/dead'][i]).join()`, "150,150,525,1025,2000,2000")
+	s.want(`waits['/refused'].join()`, "150"+strings.Repeat(",2000", 19))
+	s.want(`said.join()`, "[gofastr] the server refused /refused 20 times in a row, so this tab no longer follows it. Reload the page.")
+}
+
 func TestFailurePanelByKeyboard(t *testing.T) {
 	const at = `(document.activeElement.shadowRoot?.activeElement || document.activeElement).localName + '/' + document.activeElement.id`
 	key := func(s *swapSite, combo string) {
@@ -450,6 +612,18 @@ func TestFailurePanelInsideTheLastOneOpened(t *testing.T) {
 			s.want(`document.querySelector('#`+tc.top+`').matches(':modal, :popover-open')`, "true")
 		})
 	}
+}
+
+// A script of the page may take out the dialog that the report is in.
+func TestFailurePanelOutlivesItsDialog(t *testing.T) {
+	b := firstBuild()
+	b.raw = fixed(`<div id="box"><dialog id="d"><p>d</p></dialog></div>`)
+	s := newSwapSite(t, b)
+	s.do("open the dialog", chromedp.Evaluate[chromedp.Void](`document.querySelector('#d').showModal()`))
+	s.serve(heldBuild("build-failed", "boom.go:3:1"))
+	s.wait(`document.querySelector('fui-dev-failure')?.parentNode.id === 'd'`)
+	s.do("take it out", chromedp.Evaluate[chromedp.Void](`document.querySelector('#box').replaceChildren()`))
+	s.wait(`document.querySelector('fui-dev-failure')?.matches(':popover-open')`)
 }
 
 // Whatever opens or closes while the report shows, the report stays on top.

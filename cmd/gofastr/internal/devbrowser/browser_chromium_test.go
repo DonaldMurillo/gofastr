@@ -36,7 +36,7 @@ func serveTest(t *testing.T) (*Browser, string) {
 	t.Helper()
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/missing":
+		case "/missing", "/__livereload":
 			http.NotFound(w, r)
 		case "/hang":
 			<-r.Context().Done()
@@ -304,14 +304,45 @@ func TestTheBrowserKeepsToOneTab(t *testing.T) {
 	}
 }
 
-func TestAPageThatNeverRestsIsReportedAsSuch(t *testing.T) {
+// readAfter opens the test page, runs js in it and reads what came of it.
+func readAfter(t *testing.T, js string) Report {
+	t.Helper()
 	b, url := serveTest(t)
 	open(t, b, View{URL: url + "/"})
-	if _, err := b.Eval(t.Context(), "void fetch('/hang')"); err != nil {
+	if _, err := b.Eval(t.Context(), js); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := b.Read(t.Context()); err != nil || !strings.Contains(r.Note, "did not settle") {
-		t.Errorf("report = %+v, %v", r, err)
+	r, err := b.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestAPageThatNeverRestsIsReportedAsSuch(t *testing.T) {
+	if r := readAfter(t, "void fetch('/hang')"); !strings.Contains(r.Note, "did not settle") {
+		t.Errorf("report = %+v", r)
+	}
+}
+
+// The tab learns of a restart when its stream drops, before it shows the new build.
+func TestAReportWaitsForTheTabToCatchUp(t *testing.T) {
+	r := readAfter(t, `void (() => {
+		window.__gofastrLiveReload = { waiting: true };
+		setTimeout(() => { document.querySelector('h1').textContent = 'New build'; window.__gofastrLiveReload.waiting = false; }, 1500);
+	})()`)
+	if !strings.Contains(r.Outline, "New build") {
+		t.Errorf("report = %+v", r)
+	}
+}
+
+func TestARestartIsNoErrorOfThePage(t *testing.T) {
+	r := readAfter(t, `void (() => { new EventSource('/__livereload'); new EventSource('/missing'); })()`)
+	if len(r.FailedRequests) != 1 || !strings.HasSuffix(r.FailedRequests[0].URL, "/missing") {
+		t.Errorf("failed requests = %+v", r.FailedRequests)
+	}
+	if lines := strings.Join(r.Console, "\n"); strings.Contains(lines, "__livereload") || !strings.Contains(lines, "/missing") {
+		t.Errorf("console = %s", lines)
 	}
 }
 

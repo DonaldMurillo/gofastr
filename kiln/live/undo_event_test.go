@@ -57,8 +57,12 @@ func TestReloadClientCoversEveryEdit(t *testing.T) {
 func TestReloadClientFollowsLikeTheOthers(t *testing.T) {
 	rec := httptest.NewRecorder()
 	live.ServeReloadJS(rec, httptest.NewRequest("GET", "/.kiln/reload.js", nil))
-	if js := rec.Body.String(); !strings.Contains(js, devmode.FollowJS) || strings.Count(js, "new EventSource(") != 1 {
+	js := rec.Body.String()
+	if !strings.Contains(js, devmode.FollowJS) || strings.Count(js, "new EventSource(") != 1 {
 		t.Error("the reload client opens its stream without devmode.FollowJS")
+	}
+	if !strings.Contains(js, "{ insist: true, ") {
+		t.Error("the reload client gives up on a stream that Kiln refuses")
 	}
 }
 
