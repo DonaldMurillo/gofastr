@@ -282,7 +282,7 @@ func renderList(p *parser, sb *strings.Builder, ordered bool) {
 	if ordered {
 		tag = "ol"
 	}
-	base := leadingSpaces(p.line())
+	need := leadingSpaces(p.line()) + 2
 	if n, ok := listStart(p.line()); ordered && ok && n != 1 {
 		fmt.Fprintf(sb, "<ol start=\"%d\">\n", n)
 	} else {
@@ -294,48 +294,45 @@ func renderList(p *parser, sb *strings.Builder, ordered bool) {
 		if !ok {
 			break
 		}
-		width := len(line) - len(content)
-		item := []string{content}
 		p.advance()
-		for !p.eof() {
-			next := p.line()
-			if strings.TrimSpace(next) == "" {
-				j := p.pos
-				for j < len(p.lines) && strings.TrimSpace(p.lines[j]) == "" {
-					j++
-				}
-				if j == len(p.lines) || leadingSpaces(p.lines[j]) < base+2 {
-					break
-				}
-				for ; p.pos < j; p.advance() {
-					item = append(item, "")
-				}
-				continue
-			}
-			if leadingSpaces(next) < base+2 {
-				break
-			}
-			if end := p.commentEnd(); end >= 0 {
-				p.pos = end + 1
-				continue
-			}
-			item = append(item, stripIndent(next, width))
-			p.advance()
-		}
+		item := p.itemLines(content, need, len(line)-len(content))
 		sb.WriteString("  <li>")
 		writeListItem(p, sb, item)
 		sb.WriteString("</li>\n")
-		j := p.pos
-		for j < len(p.lines) && strings.TrimSpace(p.lines[j]) == "" {
-			j++
-		}
-		if j > p.pos && j < len(p.lines) && leadingSpaces(p.lines[j]) < base+2 {
+		if j := p.nextText(); j > p.pos && j < len(p.lines) && leadingSpaces(p.lines[j]) < need {
 			if _, _, sibling := splitListItem(p.lines[j], ordered); sibling {
 				p.pos = j
 			}
 		}
 	}
 	sb.WriteString("</" + tag + ">\n")
+}
+
+func (p *parser) nextText() int {
+	j := p.pos
+	for j < len(p.lines) && strings.TrimSpace(p.lines[j]) == "" {
+		j++
+	}
+	return j
+}
+
+func (p *parser) itemLines(first string, need, width int) []string {
+	item := []string{first}
+	for {
+		j := p.nextText()
+		if j == len(p.lines) || leadingSpaces(p.lines[j]) < need {
+			return item
+		}
+		for ; p.pos < j; p.advance() {
+			item = append(item, "")
+		}
+		if end := p.commentEnd(); end >= 0 {
+			p.pos = end + 1
+			continue
+		}
+		item = append(item, stripIndent(p.line(), width))
+		p.advance()
+	}
 }
 
 func writeListItem(p *parser, sb *strings.Builder, item []string) {
