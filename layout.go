@@ -51,7 +51,7 @@ func navLinks(ctx context.Context) []navLink {
 		}
 	}
 	if framework.Can(ctx, permTeam) {
-		links = append(links, navLink{"/team", "Team"})
+		links = append(links, navLink{"/team", "Team"}, navLink{"/admin/audit", "Audit log"})
 	}
 	return links
 }
