@@ -6,7 +6,7 @@ docs:
   - framework/docs/content/rtc.md
 invariants:
   - id: refused-connection-is-replaced
-    rule: A connection that cannot make its first offer, or that refuses an offer from a far connection it has not negotiated with, is closed and replaced, at most three times for each socket generation. The new one gets the offer and the candidates the old one was given, since the far side sends them once. The id in the SDP's o= line tells the far side's connections apart.
+    rule: A connection that cannot make its first offer, or that refuses an offer from a far connection it has not negotiated with, is closed and replaced, at most three times for each socket generation. The new one gets the offer and the candidates the old one was given, since the far side sends them once. The id in the SDP's o= line tells the far side's connections apart. An offer that cannot be read is dropped, and the candidates behind it are not kept.
     enforced_by:
       - test: core-ui/runtime.TestRTCReplacesAConnectionThatCannotNegotiate
       - test: core-ui/runtime.TestRTCStopsReplacingBrokenConnections
