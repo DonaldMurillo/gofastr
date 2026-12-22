@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Web Bot Auth no longer refuses a signed request because another one hung
+  up.** Requests from one agent share a fetch of its key directory. When the
+  first of them left early, the others got its error and a 403.
 - **A bulk action works on more than 1,000 selected records.** It answered
   500, and a list page of more than 1,000 rows showed none of its related
   records' names. Both read every id in one query, past the list limit.
