@@ -13,12 +13,14 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
-	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"github.com/DonaldMurillo/gofastr/internal/contractsrun"
 )
 
 // getwd is a test seam: a dev server can outlive its working directory.
 var getwd = os.Getwd
+
+// contractAnalyzersLinked is a test seam: framework's own tests always link them.
+var contractAnalyzersLinked = func() bool { return len(contracts.Analyzers()) > 0 }
 
 func contractsSourceRoot() (string, error) {
 	wd, err := getwd()

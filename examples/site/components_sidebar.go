@@ -32,7 +32,7 @@ var componentGroups = []componentGroup{
 	newComponentGroup("disclosure", "Menus and dialogs", "layers",
 		"menu dropdown tooltip popover collapsible disclosure modal confirmaction drawer drawerbar bottomsheet"),
 	newComponentGroup("feedback", "Feedback and loading", "bell",
-		"banner callout notification notificationbell toast emptystate spinner progress skeleton skeletontimeline skeletonline pollingindicator networkretrybanner"),
+		"banner consentbanner callout notification notificationbell toast emptystate spinner progress skeleton skeletontimeline skeletonline pollingindicator networkretrybanner"),
 	newComponentGroup("tags-badges", "Records and activity", "list",
 		"recordsummary detaillist factbox entrylist timeline commentthread changelist shortid tag statusbadge statuspill rating-display"),
 	newComponentGroup("charts", "Metrics and charts", "activity",

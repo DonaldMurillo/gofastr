@@ -33,6 +33,12 @@ few lines, and link the PR or the docs page for the rest.
   Object. Both name the packages that cannot work there; `--check` runs only
   that check. Open the database through `sqlite/stdlib`. See
   [WebAssembly builds](framework/docs/content/wasm.md).
+- `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
+  banner (`Consent`), keeps the choice in a first-party cookie, and loads
+  gated scripts only for granted categories. `ui.ConsentBanner`,
+  `ui.ConsentSettings` and `uihost.IsStaticExport` are new. gofastr.dev
+  lists what it stores on a new `/cookies` page. See
+  [Cookie consent](framework/docs/content/consent.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with optional byte and idle
   limits. The new adaptive default caches recurring styles. Select
@@ -56,6 +62,25 @@ few lines, and link the PR or the docs page for the rest.
   built with GoFastr.
 
 ### Changed
+
+- **Deployed apps no longer carry the contract analyzers.** Only the dev
+  loop runs them, so `framework` links them behind the `gofastr_dev` build
+  tag, which `gofastr dev` and `gofastr desktop` set. A small app's binary
+  is about 3 MB smaller and boots about a fifth faster. An app started
+  with `GOFASTR_DEV=1 go run .` has no `contracts_verify` or
+  `contracts_fix` until you add `-tags gofastr_dev`. See
+  [contracts](framework/docs/content/contracts.md#dev-loop-mcp-integration).
+
+- **Pages cost less CPU.** The host settles ids in the render buffer
+  instead of in page-sized strings, and skips the template and social-tag
+  parsing on pages that hold neither. `render.RegionBatch` gains
+  `SettleBuf` and `ReserveRenderedBytes` for this.
+
+- **An open live connection holds less memory.** A streaming or hijacked
+  response gives its page buffer back when it starts, instead of when the
+  connection closes. The compression, idempotency, response cache and
+  locale prefix wrappers also drop what they buffered once a response
+  streams.
 
 - **The Acme Tracker example is gone.** `/examples/tracker` and
   its pages no longer exist on the docs site. `examples/meridian` carries
@@ -86,6 +111,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Telemetry pages no longer leave out a whole day when they are read in the
+  moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own
   Trusted Types policy, which the default CSP's named list refused, so
   it showed no card. A request whose User-Agent names
@@ -93,10 +120,18 @@ few lines, and link the PR or the docs page for the rest.
   'allow-duplicates'`, and that response varies on User-Agent. Browsers
   keep the named list. See
   [Security](framework/docs/content/security.md#trusted-types).
-- **Shared links unfurl with their description.** A page with any `og:`
-  tag but no `og:description` now gets one copied from its meta
-  description. Discord showed only the title before. See
-  [SEO](framework/docs/content/seo.md).
+- **Shared links unfurl with the page's own title and description.** On a
+  site with `og:` or `twitter:` tags, each page, error pages included,
+  now shares its `<title>` and its own meta description, unless it sets
+  its own share tags. Values from `WithOpenGraph`, `WithTwitterCard` and
+  `og:` or `twitter:` tags in `WithHeadHTML` are defaults: a page's own
+  title, description or `og:image` also replaces the site's `twitter:`
+  one, and a page titled only with the app name keeps the site's title.
+  Before, every link showed the site-wide title, and Discord showed no
+  text. See [SEO](framework/docs/content/seo.md).
+- `ScreenDescription` and `ScreenSEO` can read a route resolver with
+  `Key.Get(ctx)`, for the page and for its `llm.md`; it answered
+  `ErrNoResolver` there before.
 - **The section menu sheet's title bar holds still.** A `BottomSheet`
   slot root marked `.cui-slot-scroll` becomes the sheet's scroller.
   `SectionMenuDrawer` uses it, so its title, close button and filter no

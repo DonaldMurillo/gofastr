@@ -408,7 +408,7 @@ func frameworkHub() *TeachHubScreen {
 			},
 			{
 				Title:    "Theming",
-				Body:     []render.HTML{hubP("Set Primary once to theme every component.")},
+				Body:     []render.HTML{hubP("Primary colors every component, light and dark.")},
 				CodeFile: "theme.go",
 				CodeLang: "go",
 				Code: `t := theme.Default(theme.Overrides{
@@ -431,10 +431,10 @@ site.WithTheme(t)`,
     SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 })
 authMgr.Use(auth.NewCorePlugin())
-if err := authMgr.Init(fwApp); err != nil {
+if err := authMgr.Init(app); err != nil {
     log.Fatal(err)
 }
-fwApp.Use(auth.SessionMiddleware(authMgr))`,
+app.Use(auth.SessionMiddleware(authMgr))`,
 				RefSlug: "auth",
 			},
 			{
