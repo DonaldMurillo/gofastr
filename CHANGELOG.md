@@ -159,6 +159,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **The admin's Related tab shows no "Couldn't load this section" box for an
+  entity that points at the record only through a `Hidden` or `NoQuery`
+  column.** An entity that also holds a visible key is listed by that one:
+  `ForeignKeyTo` returns a hidden key only when there is no other.
 - **`CacheMiddleware` does not store a page that was read before a write
   evicted it.** A slow `GET` that finished after the write put the old page
   back, and anonymous visitors got it until it expired.

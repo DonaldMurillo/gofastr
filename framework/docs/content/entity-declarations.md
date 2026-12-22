@@ -108,7 +108,7 @@ Declare relationships in `Relations: []entity.Relation{...}` alongside foreign-k
 - `entity.RelHasMany` / `entity.RelHasOne` (`has_many` / `has_one` — `ForeignKey` lives on `Entity`)
 - `entity.RelManyToMany` (`many_to_many` — uses a `Through` pivot table)
 
-`(*Entity).ForeignKeyTo("customers")` returns the entity's own columns that point at `customers`: the key of its first `belongs_to` to it, or nil when it has none. Asked about the entity itself, it returns the key of its first relation to itself, whatever the type.
+`(*Entity).ForeignKeyTo("customers")` returns the entity's own columns that point at `customers`: the key of its first `belongs_to` to it, or nil when it has none. Asked about the entity itself, it returns the key of its first relation to itself, whatever the type. A key that holds a `Hidden` or `NoQuery` column comes last, whatever its place in the list.
 
 For composite keys, `Relation.ForeignKey` and the target's `PrimaryKey` pair column-for-column in declaration order. Foreign keys are validated on write against the target entity's active scopes (owner, tenant, soft delete, `ReadScope`, and `Before` hooks); an inaccessible target returns `404` rather than revealing existence.
 

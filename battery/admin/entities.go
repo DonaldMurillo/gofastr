@@ -154,7 +154,8 @@ func (b *Battery) singular(ctx context.Context, e *entity.Entity) string {
 func (b *Battery) relatedTo(e *entity.Entity) []string {
 	var out []string
 	for _, other := range b.ents {
-		if len(other.ForeignKeyTo(e.GetName())) > 0 {
+		key := entity.Relation{Type: entity.RelManyToOne, ForeignKey: other.ForeignKeyTo(e.GetName())}
+		if len(key.ForeignKey) > 0 && !other.HidesRelation(key) {
 			out = append(out, other.GetName())
 		}
 	}

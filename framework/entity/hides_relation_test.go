@@ -2,6 +2,7 @@ package entity
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -76,6 +77,35 @@ func TestHidesRelationBehindNoQueryKey(t *testing.T) {
 	} {
 		if got := ent.HidesRelation(tc.rel); got != tc.want {
 			t.Errorf("HidesRelation(%s %q fk %v) = %v, want %v", relKind(tc.rel.Type), tc.rel.Name, tc.rel.ForeignKey, got, tc.want)
+		}
+	}
+}
+
+// ForeignKeyTo prefers a key whose columns a read may filter on, and names
+// the hidden one only when it is the one key there is.
+func TestForeignKeyToPrefersAVisibleKey(t *testing.T) {
+	note := func(relations ...Relation) *Entity {
+		return Define("notes", EntityConfig{
+			Fields: []schema.Field{
+				{Name: "reviewer_id", Type: schema.String, NoQuery: true},
+				{Name: "assignee_id", Type: schema.String},
+			},
+			Scope:     &ScopeConfig{OwnerField: "user_id"},
+			Relations: relations,
+		})
+	}
+	author, reviewer, assignee := BelongsTo("user", "users", "user_id"), BelongsTo("reviewer", "users", "reviewer_id"), BelongsTo("assignee", "users", "assignee_id")
+	for _, tc := range []struct {
+		relations []Relation
+		want      []string
+	}{
+		{[]Relation{author, reviewer, assignee}, []string{"assignee_id"}},
+		{[]Relation{assignee, author}, []string{"assignee_id"}},
+		{[]Relation{author, reviewer}, []string{"user_id"}},
+		{nil, nil},
+	} {
+		if got := note(tc.relations...).ForeignKeyTo("users"); !slices.Equal(got, tc.want) {
+			t.Errorf("ForeignKeyTo with relations %v = %v, want %v", tc.relations, got, tc.want)
 		}
 	}
 }
