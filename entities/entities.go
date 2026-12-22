@@ -27,6 +27,7 @@ func RegisterAll(app *framework.App) {
 	app.Entity("technicians", perCompany("technicians", technicians()))
 	app.Entity("jobs", perCompany("jobs", jobs()))
 	app.Entity("job_notes", perCompany("job_notes", jobNotes()))
+	app.Entity("job_files", perCompany("job_files", jobFiles()))
 	app.Entity("customer_emails", customerEmails())
 }
 
@@ -137,6 +138,7 @@ func jobs() entity.EntityConfig {
 			entity.BelongsTo("site", "sites", "site_id"),
 			entity.BelongsTo("technician", "technicians", "technician_id"),
 			entity.HasMany("job_notes", "job_notes", "job_id"),
+			entity.HasMany("job_files", "job_files", "job_id"),
 		},
 		SearchFields: []string{"title", "description", "work_summary"},
 		States:       &JobStates,
@@ -166,6 +168,24 @@ func jobNotes() entity.EntityConfig {
 			Singular: "Note", Plural: "Notes",
 			TitleFields: []string{"body"},
 			Columns:     []string{"body", "job_id", "created_at"},
+			Fields:      map[string]entity.FieldDisplay{"job_id": {Label: "Job"}},
+		},
+	}
+}
+
+func jobFiles() entity.EntityConfig {
+	return entity.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "job_id", Type: schema.Relation, To: "jobs", Required: true},
+			{Name: "kind", Type: schema.Enum, Values: []string{"photo", "signed_form"}, Default: "photo"},
+			{Name: "caption", Type: schema.String, Max: ptr(200)},
+			{Name: "file", Type: schema.File, Required: true},
+		},
+		Relations: []entity.Relation{entity.BelongsTo("job", "jobs", "job_id").OnDeleteCascade()},
+		Display: &entity.DisplayConfig{
+			Singular: "File", Plural: "Files",
+			TitleFields: []string{"kind", "caption"},
+			Columns:     []string{"kind", "caption", "file", "job_id", "created_at"},
 			Fields:      map[string]entity.FieldDisplay{"job_id": {Label: "Job"}},
 		},
 	}

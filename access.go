@@ -23,7 +23,7 @@ const (
 	permAudit access.Permission = "audit:read"
 )
 
-var managed = []string{"customers", "sites", "technicians", "jobs", "job_notes"}
+var managed = []string{"customers", "sites", "technicians", "jobs", "job_notes", "job_files"}
 
 // newPolicy grants each role its permissions. The verbs match the API token
 // scopes: read, create, write, delete.
@@ -46,7 +46,7 @@ func newPolicy() (*access.RolePolicy, error) {
 	}
 	err := p.Grant(roleTechnician,
 		"jobs:read", "jobs:write", "customers:read", "sites:read", "technicians:read",
-		"job_notes:read", "job_notes:create")
+		"job_notes:read", "job_notes:create", "job_files:read", "job_files:create")
 	return p, err
 }
 
@@ -79,6 +79,7 @@ var ownRows = map[string]string{
 	"jobs":        `technician_id IN (SELECT id FROM technicians WHERE user_id = $1)`,
 	"technicians": `user_id = $1`,
 	"job_notes":   `job_id IN (SELECT j.id FROM jobs j JOIN technicians t ON t.id = j.technician_id WHERE t.user_id = $1)`,
+	"job_files":   `job_id IN (SELECT j.id FROM jobs j JOIN technicians t ON t.id = j.technician_id WHERE t.user_id = $1)`,
 	"customers":   `id IN (SELECT j.customer_id FROM jobs j JOIN technicians t ON t.id = j.technician_id WHERE t.user_id = $1)`,
 	"sites":       `id IN (SELECT j.site_id FROM jobs j JOIN technicians t ON t.id = j.technician_id WHERE t.user_id = $1)`,
 }

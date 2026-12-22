@@ -19,11 +19,12 @@ type entityPages struct {
 }
 
 var pages = []entityPages{
-	{entity: "jobs", base: "/jobs", plural: "Jobs", singular: "Job", related: map[string]string{"job_notes": "/notes"}},
+	{entity: "jobs", base: "/jobs", plural: "Jobs", singular: "Job", related: map[string]string{"job_notes": "/notes", "job_files": "/attachments"}},
 	{entity: "customers", base: "/customers", plural: "Customers", singular: "Customer", related: map[string]string{"sites": "/sites", "jobs": "/jobs"}},
 	{entity: "sites", base: "/sites", plural: "Sites", singular: "Site", related: map[string]string{"jobs": "/jobs"}},
 	{entity: "technicians", base: "/technicians", plural: "Technicians", singular: "Technician", related: map[string]string{"jobs": "/jobs"}},
 	{entity: "job_notes", base: "/notes", plural: "Notes", singular: "Note"},
+	{entity: "job_files", base: "/attachments", plural: "Files", singular: "File"},
 	{entity: "customer_emails", base: "/emails", plural: "Emails", singular: "Email", readOnly: true},
 }
 

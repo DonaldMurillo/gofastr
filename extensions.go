@@ -17,7 +17,7 @@ var visitTitle = i18n.Define("fieldops.visit", "Visit")
 // entityExtensions adds the customer and address panel to the job screen, so
 // a technician sees where to go without editing rights over the job.
 func entityExtensions(fw *framework.App) entityui.Extensions {
-	return entityui.Extensions{Entities: map[string]entityui.Extension{
+	return entityui.Extensions{FilesURL: filesURL, Entities: map[string]entityui.Extension{
 		"jobs": {Side: []entityui.SidePanel{{Key: "visit", Title: visitTitle, Build: func(rc entityui.RecordContext) (component.Component, error) {
 			return visitPanel{fw: fw, id: rc.Record.ID}, nil
 		}}}},
