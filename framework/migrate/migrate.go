@@ -171,179 +171,210 @@ func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan Plan) error {
 	if db == nil {
 		return nil
 	}
-	var ordered []*entity.Entity
-	all := map[string]*entity.Entity{}
-	if plan.Registry != nil {
-		all = UnionEntities(plan.Registry)
-		var err error
-		ordered, err = topoSortEntities(all)
-		if err != nil {
-			return err
-		}
-		if err := checkIndexNames(ordered, all); err != nil {
-			return err
-		}
+	ordered, all, err := planEntities(plan.Registry)
+	if err != nil {
+		return err
 	}
 	dialect, err := DetectDialectStrictContext(ctx, db)
 	if err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
+	if err := checkLiveIndexNames(ctx, db, ordered, all, dialect); err != nil {
+		return err
+	}
 	if err := checkGeneratedPivotDeclarations(ordered, all, dialect); err != nil {
 		return err
 	}
-	appliedRoutines, skippedRoutines := partitionRoutinesByDialect(plan.Routines, dialect)
-	if len(skippedRoutines) > 0 {
-		names := make([]string, 0, len(skippedRoutines))
-		for _, r := range skippedRoutines {
-			names = append(names, r.Name)
-		}
-		sort.Strings(names)
-		slog.Info("migrate: skipping routines declared for a different dialect",
-			"declared", DialectLabel(skippedRoutines[0].Dialect),
-			"running", DialectLabel(dialect),
-			"routines", strings.Join(names, ","),
-			"count", len(names),
-		)
+	b := bootRun{plan: plan, dialect: dialect, ordered: ordered, all: all}
+	b.applies, b.skipped = partitionRoutinesByDialect(plan.Routines, dialect)
+	b.logSkippedRoutines()
+	if err := b.readTables(ctx, db); err != nil {
+		return fmt.Errorf("migrate: read live schema: %w", wrapConnErr(err))
 	}
-	liveByTable := map[string]map[string]string{}
-	tableNames := make([]string, 0, len(ordered))
-	for _, ent := range ordered {
-		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
-			continue
-		}
-		tableNames = append(tableNames, ent.GetTable())
-	}
-	keysByTable := map[string]liveKey{}
-	if len(tableNames) > 0 {
-		var err error
-		liveByTable, err = ReadLiveColumnsBulk(ctx, db, tableNames, dialect)
-		if err != nil {
-			return fmt.Errorf("migrate: read live schema: %w", wrapConnErr(err))
-		}
-		keysByTable, err = readLiveKeysQ(ctx, db, existingEntityTables(ordered, liveByTable), dialect)
-		if err != nil {
-			return fmt.Errorf("migrate: read live schema: %w", wrapConnErr(err))
-		}
-	}
-
-	if err := coremig.WithAdvisoryLock(ctx, db, dialect, func(conn *sql.Conn) error {
-		tx, err := conn.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("migrate: begin tx: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }()
-		var deferred []SchemaChange
-		for _, ent := range ordered {
-			var lk *liveKey
-			if len(liveByTable[ent.GetTable()]) > 0 {
-				k := keysByTable[ent.GetTable()]
-				lk = &k
-			}
-			if err := migrateEntity(ctx, tx, ent, all, dialect, liveByTable[ent.GetTable()], lk, &deferred); err != nil {
-				return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
-			}
-		}
-		for _, c := range deferred {
-			if _, err := tx.ExecContext(ctx, c.SQL); err != nil {
-				return fmt.Errorf("migrate: %s: %w", c.Summary, err)
-			}
-		}
-		if err := migratePivotTables(ctx, tx, ordered, all, dialect); err != nil {
-			return err
-		}
-		if len(plan.Routines) > 0 {
-			if err := ensureRoutineLedger(ctx, tx, dialect); err != nil {
-				return fmt.Errorf("migrate: ensure routine ledger: %w", err)
-			}
-			prevLedger, err := readRoutineLedger(ctx, tx)
-			if err != nil {
-				return fmt.Errorf("migrate: read routine ledger: %w", err)
-			}
-
-			if err := applyViews(ctx, tx, plan.Views, dialect); err != nil {
-				return err
-			}
-			for _, r := range appliedRoutines {
-				if _, err := tx.ExecContext(ctx, r.Up); err != nil {
-					return fmt.Errorf("migrate routine %s: %w", r.Name, err)
-				}
-			}
-
-			var (
-				appliedCount   = len(appliedRoutines)
-				changedCount   int
-				firstTimeCount int
-			)
-			for _, r := range appliedRoutines {
-				newSum := RoutineChecksum(r)
-				if oldSum, ok := prevLedger[r.Name]; ok {
-					if oldSum != newSum {
-						changedCount++
-					}
-				} else {
-					firstTimeCount++
-				}
-				if err := upsertRoutineLedger(ctx, tx, dialect, r.Name, newSum); err != nil {
-					return fmt.Errorf("migrate: record routine %s: %w", r.Name, err)
-				}
-			}
-
-			registeredNames := make(map[string]struct{}, len(appliedRoutines)+len(skippedRoutines))
-			for _, r := range appliedRoutines {
-				registeredNames[r.Name] = struct{}{}
-			}
-			for _, r := range skippedRoutines {
-				registeredNames[r.Name] = struct{}{}
-			}
-			var orphaned []string
-			for name := range prevLedger {
-				if _, ok := registeredNames[name]; !ok {
-					orphaned = append(orphaned, name)
-				}
-			}
-			sort.Strings(orphaned)
-			for _, name := range orphaned {
-				slog.Warn("migrate: previously applied routine is no longer registered; not dropped (additive-only)",
-					"routine", name,
-					"hint", "drop via Routine.Down in a versioned migration, or remove the ledger row manually",
-				)
-			}
-
-			slog.Info("migrate: routine apply summary",
-				"applied", appliedCount,
-				"changed", changedCount,
-				"first_time", firstTimeCount,
-				"skipped", len(skippedRoutines),
-				"orphaned", len(orphaned),
-			)
-		} else {
-			if err := applyViews(ctx, tx, plan.Views, dialect); err != nil {
-				return err
-			}
-		}
-
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("migrate: commit: %w", err)
-		}
-		return nil
-	}); err != nil {
+	if err := coremig.WithAdvisoryLock(ctx, db, dialect, func(conn *sql.Conn) error { return b.apply(ctx, conn) }); err != nil {
 		return fmt.Errorf("migrate: %w", wrapConnErr(err))
 	}
 	if dialect == DialectSQLite {
-		stale, scanErr := FindStaleOwnerForeignKeys(ctx, db, plan.Registry)
-		if scanErr != nil {
-			slog.Warn("migrate: could not scan for stale owner-column foreign keys", "err", scanErr)
-		}
-		for _, s := range stale {
-			slog.Warn("migrate: table carries a foreign key on the column its entity declares as Scope.OwnerField; creates that stamp it from the session fail unless the referenced table holds those ids",
-				"table", s.Table,
-				"column", s.Column,
-				"references", s.References,
-				"fix", "gofastr migrate repair --from=<gofastr.yml> --db-url=<url> --apply",
-			)
-		}
+		warnStaleOwnerKeys(ctx, db, plan.Registry)
 	}
 	return nil
+}
+
+func planEntities(reg entity.Registry) (ordered []*entity.Entity, all map[string]*entity.Entity, err error) {
+	if reg == nil {
+		return nil, map[string]*entity.Entity{}, nil
+	}
+	all = UnionEntities(reg)
+	ordered, err = topoSortEntities(all)
+	return ordered, all, err
+}
+
+// bootRun is one AutoMigrate run: the plan, and the tables as they were read
+// before the lock.
+type bootRun struct {
+	plan             Plan
+	dialect          Dialect
+	ordered          []*entity.Entity
+	all              map[string]*entity.Entity
+	applies, skipped []Routine
+	live             map[string]map[string]string
+	keys             map[string]liveKey
+}
+
+func (b *bootRun) logSkippedRoutines() {
+	if len(b.skipped) == 0 {
+		return
+	}
+	names := make([]string, 0, len(b.skipped))
+	for _, r := range b.skipped {
+		names = append(names, r.Name)
+	}
+	sort.Strings(names)
+	slog.Info("migrate: skipping routines declared for a different dialect",
+		"declared", DialectLabel(b.skipped[0].Dialect),
+		"running", DialectLabel(b.dialect),
+		"routines", strings.Join(names, ","),
+		"count", len(names),
+	)
+}
+
+func managedTables(ordered []*entity.Entity) []string {
+	tables := make([]string, 0, len(ordered))
+	for _, ent := range ordered {
+		if !ent.Config.Unmanaged && len(ent.GetFields()) > 0 {
+			tables = append(tables, ent.GetTable())
+		}
+	}
+	return tables
+}
+
+func (b *bootRun) readTables(ctx context.Context, db *sql.DB) error {
+	tables := managedTables(b.ordered)
+	if len(tables) == 0 {
+		return nil
+	}
+	var err error
+	if b.live, err = ReadLiveColumnsBulk(ctx, db, tables, b.dialect); err != nil {
+		return err
+	}
+	b.keys, err = readLiveKeysQ(ctx, db, existingEntityTables(b.ordered, b.live), b.dialect)
+	return err
+}
+
+func (b *bootRun) apply(ctx context.Context, conn *sql.Conn) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("migrate: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := b.applyTables(ctx, tx); err != nil {
+		return err
+	}
+	if len(b.plan.Routines) > 0 {
+		err = b.applyObjects(ctx, tx)
+	} else {
+		err = applyViews(ctx, tx, b.plan.Views, b.dialect)
+	}
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("migrate: commit: %w", err)
+	}
+	return nil
+}
+
+func (b *bootRun) applyTables(ctx context.Context, tx *sql.Tx) error {
+	var deferred []SchemaChange
+	for _, ent := range b.ordered {
+		var lk *liveKey
+		if len(b.live[ent.GetTable()]) > 0 {
+			k := b.keys[ent.GetTable()]
+			lk = &k
+		}
+		if err := migrateEntity(ctx, tx, ent, b.all, b.dialect, b.live[ent.GetTable()], lk, &deferred); err != nil {
+			return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
+		}
+	}
+	for _, c := range deferred {
+		if _, err := tx.ExecContext(ctx, c.SQL); err != nil {
+			return fmt.Errorf("migrate: %s: %w", c.Summary, err)
+		}
+	}
+	return migratePivotTables(ctx, tx, b.ordered, b.all, b.dialect)
+}
+
+func (b *bootRun) applyObjects(ctx context.Context, tx *sql.Tx) error {
+	if err := ensureRoutineLedger(ctx, tx, b.dialect); err != nil {
+		return fmt.Errorf("migrate: ensure routine ledger: %w", err)
+	}
+	prevLedger, err := readRoutineLedger(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("migrate: read routine ledger: %w", err)
+	}
+	if err := applyViews(ctx, tx, b.plan.Views, b.dialect); err != nil {
+		return err
+	}
+	for _, r := range b.applies {
+		if _, err := tx.ExecContext(ctx, r.Up); err != nil {
+			return fmt.Errorf("migrate routine %s: %w", r.Name, err)
+		}
+	}
+	var changed, firstTime int
+	for _, r := range b.applies {
+		newSum := RoutineChecksum(r)
+		if oldSum, ok := prevLedger[r.Name]; !ok {
+			firstTime++
+		} else if oldSum != newSum {
+			changed++
+		}
+		if err := upsertRoutineLedger(ctx, tx, b.dialect, r.Name, newSum); err != nil {
+			return fmt.Errorf("migrate: record routine %s: %w", r.Name, err)
+		}
+	}
+	orphaned := b.warnOrphanedRoutines(prevLedger)
+	slog.Info("migrate: routine apply summary",
+		"applied", len(b.applies),
+		"changed", changed,
+		"first_time", firstTime,
+		"skipped", len(b.skipped),
+		"orphaned", orphaned,
+	)
+	return nil
+}
+
+func (b *bootRun) warnOrphanedRoutines(ledger map[string]string) int {
+	registered := map[string]bool{}
+	for _, r := range b.plan.Routines {
+		registered[r.Name] = true
+	}
+	orphaned := 0
+	for _, name := range slices.Sorted(maps.Keys(ledger)) {
+		if registered[name] {
+			continue
+		}
+		orphaned++
+		slog.Warn("migrate: previously applied routine is no longer registered; not dropped (additive-only)",
+			"routine", name,
+			"hint", "drop via Routine.Down in a versioned migration, or remove the ledger row manually",
+		)
+	}
+	return orphaned
+}
+
+func warnStaleOwnerKeys(ctx context.Context, db *sql.DB, reg entity.Registry) {
+	stale, err := FindStaleOwnerForeignKeys(ctx, db, reg)
+	if err != nil {
+		slog.Warn("migrate: could not scan for stale owner-column foreign keys", "err", err)
+	}
+	for _, s := range stale {
+		slog.Warn("migrate: table carries a foreign key on the column its entity declares as Scope.OwnerField; creates that stamp it from the session fail unless the referenced table holds those ids",
+			"table", s.Table,
+			"column", s.Column,
+			"references", s.References,
+			"fix", "gofastr migrate repair --from=<gofastr.yml> --db-url=<url> --apply",
+		)
+	}
 }
 
 func partitionRoutinesByDialect(routines []Routine, running Dialect) (applies, skipped []Routine) {

@@ -2228,14 +2228,12 @@
 25 framework/migrate/index_fit_rename_test.go TestFittedIndexNameDropsNothing
 26 framework/migrate/index_fit_rename_test.go TestRetainedIndexDroppedOnRemoval
 22 framework/migrate/index_name_collision_test.go TestIndexNameCollisionRefused
-38 framework/migrate/index_names.go checkIndexNames
 17 framework/migrate/keyword_golden_test.go TestNonKeywordSchemaRendersUnchanged
 36 framework/migrate/keyword_ident_more_test.go TestKeywordColumnsAlterThroughGenerate
 28 framework/migrate/keyword_ident_test.go TestKeywordNamesBootAndConverge
 35 framework/migrate/keyword_ident_test.go TestKeywordNamesGenerate
 23 framework/migrate/long_ident_fk_test.go TestLongIdentifierForeignKeysConverge
 24 framework/migrate/long_ident_test.go TestLongIdentifiersConverge
-100 framework/migrate/migrate.go AutoMigratePlanContext
 21 framework/migrate/migrate.go declaredForeignKeys
 22 framework/migrate/migrate.go generatedPivots
 32 framework/migrate/migrate.go migrateEntity
@@ -2261,7 +2259,6 @@
 41 framework/migrate/required_rebuild_test.go TestRebuildDefersNewRequiredFields
 18 framework/migrate/retype_rollback_default_test.go TestRetypeDownRestoresOldDefault
 41 framework/migrate/routines_fs.go RoutinesFS
-57 framework/migrate/schema_diff.go DiffSchema
 26 framework/migrate/schema_diff.go columnDefs
 24 framework/migrate/schema_diff.go sqliteRebuildChange
 24 framework/migrate/snapshot.go diffTableIndices

@@ -160,6 +160,11 @@ invariants:
       - test: framework/migrate.TestUniqueFieldNameCollisions
       - test: framework/migrate.TestSweepCorePivotIndexNameIsClaimed
       - test: framework/migrate.TestSweepCoreIndexNamesCompareCut
+  - id: unqualified-table-shares-its-schemas-index-names
+    rule: The index-name check puts a table named without a schema in main on SQLite and, on Postgres, in the connection's current schema for boot and DiffSchema and in public for a generated file, so naming the schema on one table hides no clash with a table that leaves it off, and two spellings of one table claim one index.
+    enforced_by:
+      - test: framework/migrate.TestIndexNameSharedAcrossSpellingsRefused
+      - test: framework/migrate.TestIndexNamesInOtherSchemasBoot
   - id: seeds-run-once
     rule: RunSeeds probes the dialect only when some entity has a Seed, runs each Seed once across replicas under the seed lock (a Postgres advisory lock distinct from the migration lock, skipped with a warning on a one-connection pool; a leased row on SQLite), stops between seeds once ctx is cancelled, and records a seed that ran on a context that outlives the cancel, a second record being a no-op.
     enforced_by:

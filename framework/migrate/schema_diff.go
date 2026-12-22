@@ -54,97 +54,106 @@ func DiffSchema(ctx context.Context, db *sql.DB, registry entity.Registry) ([]Sc
 	if err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	all := UnionEntities(registry)
-
-	ordered, err := topoSortEntities(all)
+	ordered, all, err := planEntities(registry)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkIndexNames(ordered, all); err != nil {
+	if err := checkLiveIndexNames(ctx, db, ordered, all, dialect); err != nil {
 		return nil, err
 	}
 	if err := checkGeneratedPivotDeclarations(ordered, all, dialect); err != nil {
 		return nil, err
 	}
-
+	env, keys, err := readLiveDiffEnv(ctx, db, ordered, all, dialect)
+	if err != nil {
+		return nil, err
+	}
 	var out []SchemaChange
-	tables := make([]string, 0, len(ordered))
-	for _, ent := range ordered {
-		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
-			continue
-		}
-		tables = append(tables, ent.GetTable())
-	}
-	seenThrough := make(map[string]bool)
-	for _, ent := range ordered {
-		for _, rel := range ent.Config.Relations {
-			if rel.Type == entity.RelManyToMany && rel.Through != "" {
-				key := strings.ToLower(rel.Through)
-				if !seenThrough[key] {
-					seenThrough[key] = true
-					tables = append(tables, rel.Through)
-				}
-			}
-		}
-	}
-	liveByTable, err := ReadLiveColumnsBulk(ctx, db, tables, dialect)
-	if err != nil {
-		return nil, err
-	}
-	existing := existingEntityTables(ordered, liveByTable)
-	keysByTable, err := readLiveKeysQ(ctx, db, existing, dialect)
-	if err != nil {
-		return nil, err
-	}
-	fksByTable, err := readLiveForeignKeysQ(ctx, db, existing, dialect)
-	if err != nil {
-		return nil, err
-	}
-	canonicalRefTables(fksByTable, all, dialect)
-	env := &fkDiffEnv{fks: fksByTable, tables: liveByTable, keyChanged: map[string][]string{}}
-	if dialect == DialectSQLite {
-		if env.indexed, err = readSQLiteIndexedColumnsQ(ctx, db, existing); err != nil {
-			return nil, err
-		}
-	}
-	for _, ent := range ordered {
-		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 || len(liveByTable[ent.GetTable()]) == 0 {
-			continue
-		}
-		stale, err := readStaleUniques(ctx, db, ent, dialect)
-		if err != nil {
-			return nil, err
-		}
-		if len(stale) > 0 {
-			if env.staleUniques == nil {
-				env.staleUniques = map[string][]string{}
-			}
-			env.staleUniques[ent.GetTable()] = stale
-		}
-	}
 	for _, ent := range ordered {
 		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
 			continue
 		}
 		var lk *liveKey
-		if len(liveByTable[ent.GetTable()]) > 0 {
-			k := keysByTable[ent.GetTable()]
+		if len(env.tables[ent.GetTable()]) > 0 {
+			k := keys[ent.GetTable()]
 			lk = &k
 		}
-		changes, err := diffEntity(ent, all, dialect, liveByTable[ent.GetTable()], lk, env)
+		changes, err := diffEntity(ent, all, dialect, env.tables[ent.GetTable()], lk, env)
 		if err != nil {
 			return nil, fmt.Errorf("diff %s: %w", ent.GetName(), err)
 		}
 		out = append(out, changes...)
 	}
 	out = append(out, env.deferred...)
+	if err := checkLivePivots(ctx, db, ordered, all, dialect, env); err != nil {
+		return nil, err
+	}
+	pivotChanges, err := diffPivotTables(ordered, all, dialect, env.tables)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, pivotChanges...), nil
+}
+
+func throughTables(ordered []*entity.Entity) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, ent := range ordered {
+		for _, rel := range ent.Config.Relations {
+			key := strings.ToLower(rel.Through)
+			if rel.Type == entity.RelManyToMany && key != "" && !seen[key] {
+				seen[key] = true
+				out = append(out, rel.Through)
+			}
+		}
+	}
+	return out
+}
+
+func readLiveDiffEnv(ctx context.Context, db *sql.DB, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect) (*fkDiffEnv, map[string]liveKey, error) {
+	live, err := ReadLiveColumnsBulk(ctx, db, append(managedTables(ordered), throughTables(ordered)...), dialect)
+	if err != nil {
+		return nil, nil, err
+	}
+	existing := existingEntityTables(ordered, live)
+	keys, err := readLiveKeysQ(ctx, db, existing, dialect)
+	if err != nil {
+		return nil, nil, err
+	}
+	fks, err := readLiveForeignKeysQ(ctx, db, existing, dialect)
+	if err != nil {
+		return nil, nil, err
+	}
+	canonicalRefTables(fks, all, dialect)
+	env := &fkDiffEnv{fks: fks, tables: live, keyChanged: map[string][]string{}, staleUniques: map[string][]string{}}
+	if dialect == DialectSQLite {
+		if env.indexed, err = readSQLiteIndexedColumnsQ(ctx, db, existing); err != nil {
+			return nil, nil, err
+		}
+	}
+	for _, ent := range ordered {
+		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 || len(live[ent.GetTable()]) == 0 {
+			continue
+		}
+		stale, err := readStaleUniques(ctx, db, ent, dialect)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(stale) > 0 {
+			env.staleUniques[ent.GetTable()] = stale
+		}
+	}
+	return env, keys, nil
+}
+
+func checkLivePivots(ctx context.Context, db *sql.DB, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect, env *fkDiffEnv) error {
 	for ent, relation := range generatedPivots(ordered, all) {
-		if len(lookupTableCols(liveByTable, relation.Through)) == 0 {
+		if len(lookupTableCols(env.tables, relation.Through)) == 0 {
 			continue
 		}
 		spec, err := buildPivotSpec(ent, relation, all, dialect)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for index, foreignKey := range spec.fks {
 			if liveCols, rewritten := env.keyChanged[strings.ToLower(foreignKey.refTable)]; rewritten {
@@ -152,16 +161,10 @@ func DiffSchema(ctx context.Context, db *sql.DB, registry entity.Registry) ([]Sc
 			}
 		}
 		if err := checkLivePivotConstraints(ctx, db, spec, all, dialect); err != nil {
-			return nil, err
+			return err
 		}
 	}
-
-	pivotChanges, err := diffPivotTables(ordered, all, dialect, liveByTable)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, pivotChanges...)
-	return out, nil
+	return nil
 }
 
 func diffPivotTables(ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect, existingTables map[string]map[string]string) ([]SchemaChange, error) {
