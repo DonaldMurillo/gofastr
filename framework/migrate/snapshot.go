@@ -313,7 +313,7 @@ func (g *planDiff) changes() ([]SchemaChange, error) {
 	if err := g.checkRebuilds(tables); err != nil {
 		return nil, err
 	}
-	released, dropped, err := g.droppedTableChanges()
+	restored, dropped, err := g.droppedTableChanges()
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +324,7 @@ func (g *planDiff) changes() ([]SchemaChange, error) {
 	if rebuilt {
 		routineUpserts, _, _ = routineChanges(routines, nil, routineRemovalOrder)
 	}
-	return dedupeChanges(slices.Concat(routineDrops, viewRedrops, viewDrops, moved, released,
+	return dedupeChanges(slices.Concat(routineDrops, viewRedrops, viewDrops, moved, restored,
 		tables, pivots, dropped, viewUpserts, routineUpserts)), nil
 }
 
@@ -488,13 +488,17 @@ func refuseRebuild(why string, refs []string) error {
 		strings.Join(refs, ", "))
 }
 
-func (g *planDiff) droppedTableChanges() (released, drops []SchemaChange, err error) {
+// droppedTableChanges returns the DROPs, which run after the table changes,
+// and the changes to run before them: the indexes whose name another table
+// takes, and each table's re-creation, which has no Up.
+func (g *planDiff) droppedTableChanges() (before, drops []SchemaChange, err error) {
 	var tables []string
 	for table := range g.prev.Tables {
 		if !g.declared[tableKey(g.dialect, table)] {
 			tables = append(tables, table)
 		}
 	}
+	var restores []SchemaChange
 	for _, table := range sortDroppedTables(g.dialect, tables, g.prev.TableDDL) {
 		if kept := g.keptReferrers(table); len(kept) > 0 {
 			return nil, nil, fmt.Errorf("%s: cannot drop table while kept tables %s reference it; remove their foreign keys in a separate migration first", table, strings.Join(kept, ", "))
@@ -503,15 +507,18 @@ func (g *planDiff) droppedTableChanges() (released, drops []SchemaChange, err er
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate: invalid table name %q: %w", table, err)
 		}
-		released = append(released, g.releasedIndexes(qtable)...)
+		before = append(before, g.releasedIndexes(qtable)...)
+		restores = append(restores, SchemaChange{
+			Summary: fmt.Sprintf("%s: restore table", table),
+			Down:    g.recreateDropped(table),
+		})
 		drops = append(drops, SchemaChange{
 			Summary:     fmt.Sprintf("%s: drop table", table),
 			SQL:         fmt.Sprintf("DROP TABLE IF EXISTS %s", ddlIdent(qtable)),
-			Down:        g.recreateDropped(table),
 			Destructive: true,
 		})
 	}
-	return released, drops, nil
+	return append(before, restores...), drops, nil
 }
 
 func (g *planDiff) releasedIndexes(qtable string) []SchemaChange {
@@ -600,7 +607,9 @@ func renderChanges(changes []SchemaChange) (up, down string) {
 	}
 	ups := make([]string, 0, len(changes))
 	for _, c := range changes {
-		ups = append(ups, trimStatement(c.SQL))
+		if stmt := trimStatement(c.SQL); stmt != "" {
+			ups = append(ups, stmt)
+		}
 	}
 	up = strings.Join(ups, ";\n") + ";"
 	if slices.ContainsFunc(changes, func(c SchemaChange) bool { return c.irreversible }) {
