@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Duplicating a record keeps its empty text fields empty.** The copy's form
+  filled them with the field's default, so saving it stored a value the
+  original never had.
 - **Local file storage answers 404 for a path under a stored file**, such as
   `/photo.jpg/x`, as memory storage does. It answered 500.
 - **Web Bot Auth no longer refuses a signed request because another one hung

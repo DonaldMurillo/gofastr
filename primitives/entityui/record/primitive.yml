@@ -37,6 +37,10 @@ invariants:
       - test: framework/entityui.TestDuplicateBlanksUniqueIndex
       - test: framework/entityui.TestDuplicateBlanksRelationIndex
       - test: framework/entityui.TestCompositeDuplicateBlanksKey
+  - id: duplicate-keeps-empty-text-empty
+    rule: A text field the original leaves empty, or one a duplicate blanks for being unique, starts empty on the copy instead of at its Default unless a prefill names it. A field of another type shows its Default there, because a create stores the Default for a blank one (crud.write/blank-form-value-is-not-provided).
+    enforced_by:
+      - test: framework/entityui.TestDuplicateKeepsEmptyTextEmpty
   - id: create-starts-at-defaults
     rule: A create form starts each field a create may set at its declared Default, and a Prefill, a ?prefill_<field> (never for Image or File fields) or a duplicate overrides it.
     enforced_by:

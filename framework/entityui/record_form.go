@@ -38,6 +38,7 @@ func (b *RecordBuilder) createScreen(ctx context.Context, m *meta, base string) 
 			return m.notFound(ctx)
 		}
 	}
+	fillDefaults(m, values)
 	cfg := ui.PageHeaderConfig{
 		Title: i18nui.EntityNew.Text(ctx, map[string]any{"entity": m.singular(ctx)}),
 	}
@@ -55,11 +56,6 @@ func (b *RecordBuilder) createScreen(ctx context.Context, m *meta, base string) 
 
 func createPrefillValues(m *meta, prefill map[string]string, q url.Values) map[string]string {
 	values := map[string]string{}
-	for _, f := range m.fields {
-		if f.Default != nil && mayCreateSet(m, f) {
-			values[f.Name] = fieldtext.Form(f, f.Default)
-		}
-	}
 	for k, v := range prefill {
 		values[k] = v
 	}
@@ -73,6 +69,14 @@ func createPrefillValues(m *meta, prefill map[string]string, q url.Values) map[s
 		}
 	}
 	return values
+}
+
+func fillDefaults(m *meta, values map[string]string) {
+	for _, f := range m.fields {
+		if _, set := values[f.Name]; !set && f.Default != nil && mayCreateSet(m, f) {
+			values[f.Name] = fieldtext.Form(f, f.Default)
+		}
+	}
 }
 
 func mayQueryPrefill(m *meta, f schema.Field) bool {
@@ -91,19 +95,28 @@ func applyDuplicateValues(ctx context.Context, m *meta, dup string, values map[s
 	if err != nil || row == nil {
 		return false
 	}
+	masked := changedFields(m, row, hooked, nil)
 	blank := uniqueBlank(m)
 	for _, f := range m.fields {
-		if !mayCreateSet(m, f) || blank[f.Name] {
+		if !mayCreateSet(m, f) || masked[f.Name] && !blank[f.Name] {
 			continue
 		}
-		if fieldtext.Cell(m.rowValue(row, f.Name)) != fieldtext.Cell(m.rowValue(hooked, f.Name)) {
-			continue
+		v := ""
+		if !blank[f.Name] {
+			v = fieldtext.Form(f, m.rowValue(row, f.Name))
 		}
-		if v := fieldtext.Form(f, m.rowValue(row, f.Name)); v != "" {
-			values[f.Name] = v
-		}
+		setDuplicateValue(f, v, values)
 	}
 	return true
+}
+
+func setDuplicateValue(f schema.Field, v string, values map[string]string) {
+	if v == "" && f.Type != schema.String && f.Type != schema.Text {
+		return
+	}
+	if _, set := values[f.Name]; v != "" || !set {
+		values[f.Name] = v
+	}
 }
 
 func uniqueBlank(m *meta) map[string]bool {
