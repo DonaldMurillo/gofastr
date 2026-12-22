@@ -36,7 +36,7 @@ gofastr verify --report                   # what the project uses, and why it wr
 | `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor |
 | `ai` | Hand-rolled CRUD, write routes by hand for a declared entity (`GOFASTR2004`), components and JavaScript the framework already has (`GOFASTR2005`, `GOFASTR2006`), reimplementing built-in batteries, raw SQL bypassing entity scoping |
 
-The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or `&noCRUD` when `noCRUD` is a local variable, or an unexported variable of the same package, that only ever holds `true` or only ever holds `false`. When a value cannot be read, such as `Exposure: headless()` or a variable set from the environment, `GOFASTR1901` still reports unscoped personal data and says it could not read the setting. `GOFASTR1701` and `GOFASTR1703` stay quiet, because they state that the routes are off or on.
+The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or `&noCRUD` when `noCRUD` is a local variable, or an unexported variable of the same package, that only ever holds `true` or only ever holds `false`. Taking the variable's address anywhere outside an `app.Entity` or `app.GroupEntity` call makes it unreadable. When a value cannot be read, such as `Exposure: headless()` or a variable set from the environment, `GOFASTR1901` still reports unscoped personal data and says it could not read the setting. `GOFASTR1701` and `GOFASTR1703` stay quiet, because they state that the routes are off or on.
 
 `gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
 
@@ -103,7 +103,7 @@ r.Post("/posts", http.HandlerFunc(importPosts))
 
 The question then moves to "Answered in the code" with your reason beside it.
 
-- **Exit codes do not change.** The report passes or fails exactly as `gofastr verify` does. Most questions are `info`, which never fails a run; one marked `error` does.
+- **Exit codes do not change.** The report passes or fails exactly as `gofastr verify` does. Most questions are `info`, which fails a run only with `fail_on: info`; one marked `error` fails it.
 - **Filters work as usual.** Capabilities, `--rule` and `--changed` narrow the questions and the answers. "What the project uses" always counts the whole project.
 - **Each question prints its first 5 places.** `--verbose` prints them all. The last lines count what is not shown: findings with no question, findings the baseline accepts, and findings outside the change.
 - **`go vet` runs first.** Pass `--no-vet` to report on a project that does not compile yet.

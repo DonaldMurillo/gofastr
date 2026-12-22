@@ -57,7 +57,7 @@ func TestCRUDFlagInALocalVariable(t *testing.T) {
 		{"zero value", "var flag bool", "off"},
 		{"one of several", "on, flag := true, false\n\t_ = on", "off"},
 		{"set twice to the same value", "flag := false\n\tflag = false", "off"},
-		{"shared with another option", "flag := false\n\t_ = entity.EntityConfig{Timestamps: &flag}", "off"},
+		{"shared with another option", "flag := false\n\tapp.Entity(name(), entity.EntityConfig{Timestamps: &flag})", "off"},
 		{"changed later", "flag := false\n\tif dev() {\n\t\tflag = true\n\t}", "unread"},
 		{"changed in a closure", "flag := false\n\tfunc() { flag = true }()", "unread"},
 		{"computed", "flag := dev()", "unread"},
@@ -67,6 +67,16 @@ func TestCRUDFlagInALocalVariable(t *testing.T) {
 		{"written through another struct", "flag := false\n\tholder := struct{ Value *bool }{Value: &flag}\n\t*holder.Value = true", "unread"},
 		{"written through a map", "flag := false\n\tflags := map[string]*bool{\"crud\": &flag}\n\t*flags[\"crud\"] = true", "unread"},
 		{"written through a local config type", "type ExposureConfig struct{ CRUD *bool }\n\tflag := false\n\tholder := ExposureConfig{CRUD: &flag}\n\t*holder.CRUD = true", "unread"},
+		{"written through a kept config", "flag := false\n\tshared := entity.ExposureConfig{CRUD: &flag}\n\t*shared.CRUD = true", "unread"},
+		{"written through a nested kept config", "flag := false\n\tcfg := entity.EntityConfig{Exposure: &entity.ExposureConfig{CRUD: &flag}}\n\t*cfg.Exposure.CRUD = true", "unread"},
+		{"config passed to a function", "flag := false\n\tturnOn(entity.ExposureConfig{CRUD: &flag})", "unread"},
+		{"written through a kept Timestamps", "flag := false\n\tcfg := entity.EntityConfig{Timestamps: &flag}\n\t*cfg.Timestamps = true", "unread"},
+		{"another package's config type", "flag := false\n\treg.Entity(name(), other.EntityConfig{CRUD: &flag})", "unread"},
+		{"written inside a registration", "flag := false\n\tapp.Entity(name(), entity.EntityConfig{Fields: fields(func() { flag = true })})", "unread"},
+		{"address passed inside a registration", "flag := false\n\tapp.Entity(name(), entity.EntityConfig{Fields: fields(&flag)})", "unread"},
+		{"written in a registration's name", "flag := false\n\tapp.Entity(name(&flag), entity.EntityConfig{})", "unread"},
+		{"set from two results", "flag := false\n\tflag, err = load()", "unread"},
+		{"zero value of another type", "var flag toggle", "unread"},
 		{"address kept", "flag := false\n\tp := &flag\n\t*p = true", "unread"},
 		{"range variable", "flag := false\n\tfor _, flag = range flags() {\n\t}", "unread"},
 		{"declared nowhere", "", "unread"},
@@ -106,6 +116,13 @@ func TestCRUDFlagInAPackageVariable(t *testing.T) {
 	local := crudOf(t, map[string]string{"e.go": usersEntity("flag := true", crudFlag), "flags.go": "package main\n\nvar flag = false\n"})
 	if local == "off" {
 		t.Error("a local true was read as the package's false")
+	}
+	inTest := crudOf(t, map[string]string{
+		"e.go": usersEntity("", crudFlag), "flags.go": "package main\n\nvar flag = false\n",
+		"flags_test.go": "package main\n\nfunc init() { flag = true }\n",
+	})
+	if inTest != "off" {
+		t.Errorf("a write in a test file read as %s: it does not run in the app", inTest)
 	}
 	inPackage := crudOf(t, map[string]string{"sub/flags.go": "package sub\n\nvar flag = false\n", "e.go": usersEntity("", crudFlag)})
 	if inPackage != "unread" {

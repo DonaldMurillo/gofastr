@@ -80,6 +80,7 @@ func entityRoutesByHand(p *contracts.Pass) []contracts.Diagnostic {
 	if len(byPath) == 0 {
 		return nil
 	}
+	mounts := apiPrefixes(p)
 	found := map[string]*handWritten{}
 	var order []*handWritten
 	for _, r := range Routes(p).Routes {
@@ -87,7 +88,7 @@ func entityRoutesByHand(p *contracts.Pass) []contracts.Diagnostic {
 		if r.Screen || !mutatingMethods[verb] || frameworkSource(p, r.File) {
 			continue
 		}
-		e, ok := byPath[recordPath(r.Pattern)]
+		e, ok := byPath[mounts.recordPath(r.Pattern)]
 		if !ok {
 			continue
 		}
@@ -118,14 +119,54 @@ func entitiesByPath(p *contracts.Pass) map[string]EntityInfo {
 	return byPath
 }
 
-// recordPath returns the lower-case last segment of a collection or item
-// pattern, or "" for a pattern with more than one parameter after it.
-func recordPath(pattern string) string {
-	collection := collectionPath(pattern)
+// mountPrefixes are the APIPrefix values the app sets, as "/api".
+type mountPrefixes map[string]bool
+
+func apiPrefixes(p *contracts.Pass) mountPrefixes {
+	out := mountPrefixes{"/": true}
+	add := func(value ast.Expr) {
+		if s, ok := stringLit(value); ok {
+			out["/"+strings.ToLower(strings.Trim(s, "/"))] = true
+		}
+	}
+	for _, f := range p.AppFiles() {
+		file, ok := p.AST(f.Rel)
+		if !ok {
+			continue
+		}
+		aliases := importAliases(file)
+		ast.Inspect(file, func(n ast.Node) bool {
+			if call, ok := qualifiedCall(n, aliases, "gofastr/framework", "WithAPIPrefix"); ok && len(call.Args) == 1 {
+				add(call.Args[0])
+			}
+			if kv, ok := n.(*ast.KeyValueExpr); ok && isIdentNamed(kv.Key, "APIPrefix") {
+				add(kv.Value)
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func isIdentNamed(e ast.Expr, name string) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == name
+}
+
+var reAPIPath = regexp.MustCompile(`^(/(api|v\d+))+$`)
+
+// recordPath returns the lower-case collection segment of a pattern an
+// entity could serve: the segment and at most one parameter, under nothing,
+// an APIPrefix, or a path such as /api/v1. It returns "" for any other.
+func (m mountPrefixes) recordPath(pattern string) string {
+	collection := strings.ToLower(collectionPath(pattern))
 	if collection == "" || strings.Count(strings.Trim(pattern, "/"), "/")-strings.Count(strings.Trim(collection, "/"), "/") > 1 {
 		return ""
 	}
-	return strings.ToLower(path.Base(collection))
+	if under := path.Dir(collection); !m[under] && !reAPIPath.MatchString(under) {
+		return ""
+	}
+	return path.Base(collection)
 }
 
 func (m *handWritten) diagnostic(p *contracts.Pass) contracts.Diagnostic {
@@ -207,6 +248,11 @@ var safeDefaultCalls = []safeDefault{
 	{"framework/tenant", "AllowCrossTenant", "the query sees every tenant's rows"},
 }
 
+// safeDefaultMethods are found by name in a file that imports the package.
+var safeDefaultMethods = []safeDefault{
+	{"battery/semantic", "WithInsecureNoAuth", "the search endpoints answer without authentication"},
+}
+
 var safeDefaultFields = []safeDefault{
 	{"framework", "PublicOpenAPI", "/openapi.json and /api/docs/ answer without a session"},
 	{"framework", "DebugEndpoints", "the /.debug/ endpoints are mounted"},
@@ -228,16 +274,15 @@ var safeDefaultFields = []safeDefault{
 }
 
 func safeDefaultsOff(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
-	scan := safeDefaultScan{aliases: importAliases(file)}
-	for _, s := range safeDefaultFields {
-		if importsAny(file, "gofastr/"+s.pkg) {
-			scan.fields = append(scan.fields, s)
-		}
+	scan := safeDefaultScan{file: file, aliases: importAliases(file)}
+	imported := func(options []safeDefault) []safeDefault {
+		return slices.DeleteFunc(slices.Clone(options), func(s safeDefault) bool { return !importsAny(file, "gofastr/"+s.pkg) })
 	}
+	scan.fields, scan.methods = imported(safeDefaultFields), imported(safeDefaultMethods)
 	var out []contracts.Diagnostic
 	ast.Inspect(file, func(n ast.Node) bool {
 		for _, s := range scan.off(n) {
-			d := diag(p, contracts.RuleSafeDefaultOff, rel, n.Pos(), fmt.Sprintf("%s: %s", s.name, s.off))
+			d := diag(p, contracts.RuleSafeDefaultOff, rel, s.pos, fmt.Sprintf("%s: %s", s.name, s.off))
 			d.Evidence = map[string]string{"option": s.name, "package": s.pkg}
 			out = append(out, d)
 		}
@@ -247,48 +292,146 @@ func safeDefaultsOff(p *contracts.Pass, rel string, file *ast.File) []contracts.
 }
 
 type safeDefaultScan struct {
+	file    *ast.File
 	aliases map[string]string
-	// fields are the options of the packages the file imports.
-	fields []safeDefault
+	// fields and methods are the options of the packages the file imports.
+	fields, methods []safeDefault
+}
+
+type turnedOff struct {
+	safeDefault
+	pos token.Pos
 }
 
 // off returns the protections n itself turns off.
-func (s safeDefaultScan) off(n ast.Node) []safeDefault {
+func (s safeDefaultScan) off(n ast.Node) []turnedOff {
 	switch v := n.(type) {
 	case *ast.CallExpr:
-		return slices.DeleteFunc(slices.Clone(safeDefaultCalls), func(d safeDefault) bool {
-			_, ok := qualifiedCall(v, s.aliases, "gofastr/"+d.pkg, d.name)
-			return !ok
-		})
-	case *ast.KeyValueExpr:
-		if key, ok := v.Key.(*ast.Ident); ok {
-			return s.setTrue(key.Name, v.Value)
-		}
+		return s.called(v)
+	case *ast.CompositeLit:
+		return s.literal(v)
 	case *ast.AssignStmt:
 		return s.assigned(v)
 	}
 	return nil
 }
 
-func (s safeDefaultScan) assigned(v *ast.AssignStmt) []safeDefault {
-	if len(v.Lhs) != len(v.Rhs) {
-		return nil
+func (s safeDefaultScan) called(call *ast.CallExpr) []turnedOff {
+	var out []turnedOff
+	for _, d := range safeDefaultCalls {
+		if _, ok := qualifiedCall(call, s.aliases, "gofastr/"+d.pkg, d.name); ok {
+			out = append(out, turnedOff{d, call.Pos()})
+		}
 	}
-	var out []safeDefault
-	for i, lhs := range v.Lhs {
-		if sel, ok := lhs.(*ast.SelectorExpr); ok {
-			out = append(out, s.setTrue(sel.Sel.Name, v.Rhs[i])...)
+	_, method, _, _ := selectorCall(call)
+	for _, d := range s.methods {
+		if d.name == method {
+			out = append(out, turnedOff{d, call.Pos()})
 		}
 	}
 	return out
 }
 
-func (s safeDefaultScan) setTrue(name string, value ast.Expr) []safeDefault {
-	i := slices.IndexFunc(s.fields, func(d safeDefault) bool { return d.name == name })
-	if i < 0 || !isTrue(unparen(value)) {
+func (s safeDefaultScan) literal(lit *ast.CompositeLit) []turnedOff {
+	var out []turnedOff
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		if key, ok := kv.Key.(*ast.Ident); ok {
+			out = append(out, s.setTrue(lit.Type, key.Name, kv.Value, kv.Pos())...)
+		}
+	}
+	return out
+}
+
+func (s safeDefaultScan) assigned(v *ast.AssignStmt) []turnedOff {
+	if len(v.Lhs) != len(v.Rhs) {
 		return nil
 	}
-	return s.fields[i : i+1]
+	var out []turnedOff
+	for i, lhs := range v.Lhs {
+		if sel, ok := lhs.(*ast.SelectorExpr); ok {
+			out = append(out, s.setTrue(s.boundTo(sel.X), sel.Sel.Name, v.Rhs[i], v.Pos())...)
+		}
+	}
+	return out
+}
+
+// setTrue takes the expression that names the option's type, nil when the
+// source does not show it.
+func (s safeDefaultScan) setTrue(typ ast.Expr, name string, value ast.Expr, pos token.Pos) []turnedOff {
+	i := slices.IndexFunc(s.fields, func(d safeDefault) bool { return d.name == name })
+	if i < 0 || !isTrue(unparen(value)) || typ != nil && s.packageOf(typ) != frameworkModule+"/"+s.fields[i].pkg {
+		return nil
+	}
+	return []turnedOff{{s.fields[i], pos}}
+}
+
+// packageOf returns the import path a type is qualified with, "" for a type
+// of the file's own package.
+func (s safeDefaultScan) packageOf(typ ast.Expr) string {
+	if star, ok := typ.(*ast.StarExpr); ok {
+		return s.packageOf(star.X)
+	}
+	if sel, ok := typ.(*ast.SelectorExpr); ok {
+		if pkg, ok := sel.X.(*ast.Ident); ok {
+			return s.aliases[pkg.Name]
+		}
+	}
+	return ""
+}
+
+// typeOf returns the type a value shows: a literal's own, or for a call to
+// another package the function, which that package's types come from.
+func (s safeDefaultScan) typeOf(value ast.Expr) ast.Expr {
+	if lit := compositeOf(value); lit != nil {
+		return lit.Type
+	}
+	if call, ok := value.(*ast.CallExpr); ok && s.packageOf(call.Fun) != "" {
+		return call.Fun
+	}
+	return nil
+}
+
+// boundTo returns the type the file's nearest earlier binding gives a
+// variable, nil when e is no variable or the source does not show its type.
+func (s safeDefaultScan) boundTo(e ast.Expr) ast.Expr {
+	id, ok := unparen(e).(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	var last ast.Expr
+	ast.Inspect(s.file, func(n ast.Node) bool {
+		if n == nil || n.Pos() >= id.Pos() {
+			return false
+		}
+		if typ, bound := s.bindingOf(n, id.Name); bound {
+			last = typ
+		}
+		return true
+	})
+	return last
+}
+
+func (s safeDefaultScan) bindingOf(n ast.Node, name string) (typ ast.Expr, bound bool) {
+	switch v := n.(type) {
+	case *ast.Field:
+		return v.Type, indexOfName(v.Names, name) >= 0
+	case *ast.ValueSpec:
+		i := indexOfName(v.Names, name)
+		if i >= 0 && v.Type == nil && i < len(v.Values) {
+			return s.typeOf(v.Values[i]), true
+		}
+		return v.Type, i >= 0
+	case *ast.AssignStmt:
+		i := slices.IndexFunc(v.Lhs, func(e ast.Expr) bool { return isIdentNamed(e, name) })
+		if v.Tok == token.DEFINE && i >= 0 {
+			return s.typeOf(v.Rhs[min(i, len(v.Rhs)-1)]), true
+		}
+	}
+	return nil, false
 }
 
 var kitElements = map[string]string{

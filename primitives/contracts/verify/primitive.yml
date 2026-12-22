@@ -148,6 +148,8 @@ invariants:
     rule: --report prints a finding waived by gofastr:allow as answered with its reason and never as an open question, and --rule, a capability and --changed narrow the answers as they narrow the questions.
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestReportAsksAndShowsAnswers
+      - test: cmd/gofastr/internal/verifycmd.TestReportAnswersAreScrubbed
+      - test: cmd/gofastr/internal/verifycmd.TestReportAnswersAreInFileOrder
       - test: cmd/gofastr/internal/verifycmd.TestReportNarrowsQuestionsAndAnswers
       - test: cmd/gofastr/internal/verifycmd.TestReportChangedNarrowsAnswers
   - id: every-question-is-a-catalog-rule
