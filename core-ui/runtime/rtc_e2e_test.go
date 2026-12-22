@@ -468,7 +468,7 @@ func rtcModulePage(t *testing.T, mux *http.ServeMux, script string) string {
 // flags, connection states, channel traffic, status documents, an
 // offers-sent counter, and leave events. No SDP or candidates are
 // recorded here, and nothing here logs: the console tap is the point.
-const rtcPageScript = wsConsoleTap + `
+const rtcPageScript = wsConsoleTap + rtcBrokenScript + `
 (() => {
   const qp = new URLSearchParams(location.search);
   const peer = qp.get('peer');

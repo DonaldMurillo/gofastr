@@ -89,6 +89,12 @@
   // says. Offers are also burst-limited per pc: more than twelve in
   // five seconds is a loop, and the pc is rebuilt to leave it.
   //
+  // Chrome sometimes hands out a pc that refuses every description
+  // ("Fingerprint provided but no identity available"). A pc that
+  // refuses one before its first offer and answer are through is
+  // replaced, at most three times in a row, and the new one is given
+  // the offer and candidates the old one got.
+  //
   // Generations: a reconnect is a new WebSocket generation; peers
   // still present in the reconnect snapshot keep their pc while it is
   // connected or connecting (no renegotiation storm), anything else
@@ -125,9 +131,11 @@
     const send = (obj) => { if (ws) ws.send(obj); };
     const sig = (peer, type, data) => send({ kind: 'signal', to: peer.id, type: type, data: data });
 
-    const newPC = (peer) => {
+    // Give the peer a fresh pc in place of the one it has, if any.
+    const newPC = (peer, tries = 0) => {
+      closePC(peer);
       const pc = new RTCPeerConnection(iceCfg());
-      const st = { offer: false, ans: false, ice: false, timer: 0, remote: false, win: 0, n: 0, rechan: 0 };
+      const st = { offer: false, ans: false, ice: false, timer: 0, remote: false, win: 0, n: 0, rechan: 0, sigs: [], tries };
       nst.set(pc, st);
       peer.pc = pc;
       peer.state = pc.connectionState;
@@ -135,9 +143,9 @@
       const offer = () => {
         const now = Date.now();
         if (now - st.win > 5000) { st.win = now; st.n = 0; }
-        if (++st.n > 12) { closePC(peer); newPC(peer); return; }
+        if (++st.n > 12) return newPC(peer);
         st.offer = true;
-        pc.setLocalDescription().then(() => sig(peer, 'offer', { sdp: pc.localDescription }), () => {}).finally(() => { st.offer = false; });
+        pc.setLocalDescription().then(() => sig(peer, 'offer', { sdp: pc.localDescription }), () => replacePC(peer, pc)).finally(() => { st.offer = false; });
       };
       pc.onnegotiationneeded = () => {
         // The local side is polite when the remote is not (peer.polite
@@ -196,9 +204,17 @@
     const closePC = (peer) => {
       const pc = peer.pc;
       if (!pc) return;
-      const st = nst.get(pc);
-      if (st && st.timer) { clearTimeout(st.timer); st.timer = 0; }
+      clearTimeout(nst.get(pc).timer);
       try { pc.close(); } catch (_) {}
+    };
+
+    // Replace a pc that refused a description (see the header). A closed
+    // pc was replaced or dropped already.
+    const replacePC = (peer, pc) => {
+      const st = nst.get(pc);
+      if (pc.signalingState === 'closed' || pc.currentRemoteDescription || st.tries > 2) return;
+      newPC(peer, st.tries + 1);
+      st.sigs.forEach(onSignal);
     };
 
     // A join for an id already present is a peer that reconnected
@@ -250,22 +266,26 @@
         // negotiated before. A first-offer collision discards the pc
         // and answers from a fresh one (see the header for why).
         if (p.type === 'offer' && !ready && !pc.remoteDescription) {
-          closePC(peer);
           newPC(peer);
           pc = peer.pc;
           st = nst.get(pc);
           st.remote = true;
         }
         st.ans = p.type === 'answer';
+        if (!st.ans) st.sigs.push(p);
         pc.setRemoteDescription(p.data.sdp).then(() => {
-          if (st.timer) { clearTimeout(st.timer); st.timer = 0; }
+          clearTimeout(st.timer);
+          st.timer = 0;
           if (p.type === 'offer') {
             return pc.setLocalDescription().then(() => sig(peer, 'answer', { sdp: pc.localDescription }));
           }
-        }, () => {}).finally(() => { st.ans = false; });
+        }).catch(() => { if (p.type === 'offer') replacePC(peer, pc); }).finally(() => { st.ans = false; st.sigs = []; });
         return;
       }
-      if (p.type === 'ice' && p.data.candidate) pc.addIceCandidate(p.data.candidate).catch(() => {});
+      if (p.type === 'ice' && p.data.candidate) {
+        if (st.sigs[0]) st.sigs.push(p);
+        pc.addIceCandidate(p.data.candidate).catch(() => {});
+      }
     };
 
     // Reconcile the live peer objects against a fresh snapshot roster:
@@ -284,11 +304,10 @@
           peer.status = info.status;
           hook('onStatus', peer, peer.status);
         }
-        const cs = peer.pc ? peer.pc.connectionState : 'closed';
-        const st = peer.pc ? nst.get(peer.pc) : null;
+        const cs = peer.pc && peer.pc.connectionState; // no pc if its constructor threw
+        const st = nst.get(peer.pc);
         if (st) { st.ice = false; st.rechan = 0; } // one restartIce, fresh channel budget, per generation
         if (reborn || (cs !== 'connected' && cs !== 'connecting') || peer.pc.signalingState !== 'stable') {
-          closePC(peer);
           newPC(peer);
         }
       });

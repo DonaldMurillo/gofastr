@@ -1,0 +1,17 @@
+primitive: runtime.rtc
+summary: The browser half of a room, the rtc demand module's connectRoom, which keeps one RTCPeerConnection per remote peer and negotiates it over the signaling socket.
+code:
+  - core-ui/runtime/src/rtc.js
+docs:
+  - framework/docs/content/rtc.md
+invariants:
+  - id: refused-connection-is-replaced
+    rule: A connection that refuses a description before its first offer and answer are through is replaced, at most three times in a row, and the new one gets the offer and the candidates the old one was given, since the far side sends them once.
+    enforced_by:
+      - test: core-ui/runtime.TestRTCReplacesAConnectionThatCannotNegotiate
+      - test: core-ui/runtime.TestRTCStopsReplacingBrokenConnections
+  - id: refusal-ends-no-call
+    rule: A refused description replaces neither a connection that has completed an offer and answer nor one that a closed room or a departed peer left behind.
+    enforced_by:
+      - test: core-ui/runtime.TestRTCRefusedDescriptionKeepsTheCall
+      - test: core-ui/runtime.TestRTCClosedRoomReplacesNoConnection
