@@ -344,10 +344,16 @@ func (env *fkDiffEnv) keysToCompare(ent *entity.Entity, all map[string]*entity.E
 
 func (env *fkDiffEnv) renamedKey(fk liveFK, all map[string]*entity.Entity, renames map[string]string) liveFK {
 	fk.cols = renamedColumns(fk.cols, renames)
-	if ref := entityForTable(all, fk.refTable); ref != nil {
-		fk.refCols = renamedColumns(fk.refCols, renamesApplied(ref, lookupTableCols(env.tables, ref.GetTable())))
-	}
+	fk.refCols = env.renamedCols(fk.refTable, fk.refCols, all)
 	return fk
+}
+
+func (env *fkDiffEnv) renamedCols(table string, cols []string, all map[string]*entity.Entity) []string {
+	ent := entityForTable(all, table)
+	if ent == nil {
+		return cols
+	}
+	return renamedColumns(cols, renamesApplied(ent, lookupTableCols(env.tables, table)))
 }
 
 func unmatchedKeys(live []liveFK, declared []declaredFK) (missing []declaredFK, stale []liveFK) {
@@ -608,12 +614,15 @@ func incomingForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, tabl
 		if err != nil {
 			return incomingFKs{}, err
 		}
-		oldNames := map[string]string{}
-		for o, n := range renamesApplied(other, cols) {
+		oldNames, renames := map[string]string{}, renamesApplied(other, cols)
+		for o, n := range renames {
 			oldNames[strings.ToLower(n)] = o
 		}
 		ready := maps.Clone(cols)
-		maps.DeleteFunc(ready, func(c, _ string) bool { return retypesUnder(other, all, cols, []string{c}) })
+		maps.DeleteFunc(ready, func(c, _ string) bool {
+			_, moves := renames[strings.ToLower(c)]
+			return moves || retypesUnder(other, all, cols, []string{c})
+		})
 		if err := in.add(ent, other.GetName(), other.GetTable(), ready, oldNames, fks); err != nil {
 			return incomingFKs{}, err
 		}

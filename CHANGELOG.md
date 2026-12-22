@@ -198,6 +198,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- On Postgres, a migration that changes a table's key while another table
+  renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
+  the right column. It landed on `c` without an error. `DiffSchema` also accepts
+  a table that relates to itself and renames that column along with its key.
 - A column that is both a `schema.Relation` field and an `entity.BelongsTo` gets
   one index statement in a generated migration instead of two, and `DiffSchema`
   can rename it: SQLite refused with "index already exists", and on Postgres the
