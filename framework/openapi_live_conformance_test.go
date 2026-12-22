@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/internal/teststorage"
 )
 
 // specCheck validates v against an OpenAPI 3.1 schema node, resolving local
@@ -668,4 +670,163 @@ func TestOpenAPI_IncludedRelationsConformToSpec(t *testing.T) {
 			t.Error("the create schema takes a related record where the route takes its key")
 		}
 	})
+}
+
+// inputsApp registers "posts" with file fields, query keys of its own, and
+// three relations: "author", "secret" to an entity whose CRUD routes are
+// off, and "editors" through a join entity whose CRUD routes are off.
+func inputsApp(t *testing.T, db *sql.DB) (*TestApp, map[string]any) {
+	t.Helper()
+	app := NewApp(WithDB(db), WithPublicOpenAPI(), WithFileStorage(teststorage.New(t, t.TempDir())))
+	off := false
+	closed := &entity.ExposureConfig{CRUD: &off}
+	name := []schema.Field{{Name: "full_name", Type: schema.String, Required: true}}
+	app.Entity("people", entity.EntityConfig{Table: "people", Fields: name})
+	app.Entity("secrets", entity.EntityConfig{Table: "secrets", Fields: name, Exposure: closed})
+	app.Entity("post_editors", entity.EntityConfig{Table: "post_editors", Exposure: closed, Fields: []schema.Field{
+		{Name: "post_id", Type: schema.Relation, To: "posts"},
+		{Name: "person_id", Type: schema.Relation, To: "people"},
+	}})
+	app.Entity("posts", entity.EntityConfig{
+		Table: "posts",
+		Fields: []schema.Field{
+			{Name: "title", Type: schema.String, Required: true},
+			{Name: "cover_art", Type: schema.Image, Required: true},
+			{Name: "notes", Type: schema.File},
+			{Name: "stamp", Type: schema.File, ReadOnly: true},
+			{Name: "margin", Type: schema.Int, NoQuery: true},
+			{Name: "author_id", Type: schema.Relation, To: "people"},
+			{Name: "secret_id", Type: schema.Relation, To: "secrets"},
+		},
+		Relations: []entity.Relation{
+			entity.BelongsTo("author", "people", "author_id"),
+			entity.BelongsTo("secret", "secrets", "secret_id"),
+			entity.ManyToMany("editors", "people", "post_editors", "post_id", "person_id"),
+		},
+		AllowedFilterParams: []string{"campaign", "geo.near", "margin"},
+	})
+	doc := servedSpecApp(t, db, app)
+	return TestHarness(t, app).AsUser(struct{ ID string }{ID: "u1"}), doc
+}
+
+// The writes of an entity with file fields take a form, the only body that
+// can carry a file, and the document offered JSON alone.
+func TestOpenAPI_DocumentsTheFormBodyOfFileFields(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		ta, doc := inputsApp(t, db)
+		files := map[string][2]string{"coverArt": {"a.png", pngBytes("x")}, "notes": {"n.txt", "plain"}}
+		values := map[string]string{"title": "hello"}
+		created := sendForm(t, ta, http.MethodPost, "/posts", files, values)
+		created.AssertStatus(t, http.StatusCreated)
+		var made struct{ Data struct{ ID, CoverArt string } }
+		if err := created.JSON(&made); err != nil || made.Data.CoverArt == "" {
+			t.Fatalf("the form stored no cover: %v %s", err, created.Body())
+		}
+		assertFormBody(t, doc, "/posts", "post", []string{"coverArt", "notes"})
+		for _, method := range []string{"put", "patch"} {
+			sendForm(t, ta, strings.ToUpper(method), "/posts/"+made.Data.ID, files, values).AssertStatus(t, http.StatusOK)
+			assertFormBody(t, doc, "/posts/{id}", method, []string{"coverArt", "notes"})
+		}
+		if content := writeContent(t, doc, "/people", "post"); content["multipart/form-data"] != nil {
+			t.Error("an entity with no file field documents a form body")
+		}
+	})
+}
+
+func sendForm(t *testing.T, ta *TestApp, method, path string, files map[string][2]string, values map[string]string) *TestResponse {
+	t.Helper()
+	body, contentType := buildMultipartBody(t, files, values)
+	return ta.Request(method, path, body).WithHeader("Content-Type", contentType).Execute()
+}
+
+func writeContent(t *testing.T, doc map[string]any, path, method string) map[string]any {
+	t.Helper()
+	return specOp(t, doc, path, method)["requestBody"].(map[string]any)["content"].(map[string]any)
+}
+
+// assertFormBody asserts path's form body takes what its JSON body takes,
+// with each of files as a binary part.
+func assertFormBody(t *testing.T, doc map[string]any, path, method string, files []string) {
+	t.Helper()
+	content := writeContent(t, doc, path, method)
+	media, ok := content["multipart/form-data"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s %s documents no form body: %v", method, path, specKeys(content))
+	}
+	form := media["schema"].(map[string]any)
+	asJSON := content["application/json"].(map[string]any)["schema"].(map[string]any)
+	props := form["properties"].(map[string]any)
+	if got, want := specKeys(props), specKeys(asJSON["properties"].(map[string]any)); !slices.Equal(got, want) {
+		t.Errorf("%s %s form fields = %v, JSON fields = %v", method, path, got, want)
+	}
+	if !reflect.DeepEqual(form["required"], asJSON["required"]) {
+		t.Errorf("%s %s form requires %v, JSON %v", method, path, form["required"], asJSON["required"])
+	}
+	for _, f := range files {
+		if p, _ := props[f].(map[string]any); p["type"] != "string" || p["format"] != "binary" {
+			t.Errorf("%s %s form part %s = %v, want a binary string", method, path, f, props[f])
+		}
+	}
+}
+
+// A list narrows by a related record's fields and takes the keys the app
+// allows, and the document named neither. A relation the route always
+// refuses, and a key it does, stay out.
+func TestOpenAPI_DocumentsRelationFiltersAndAllowedParams(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		ta, doc := inputsApp(t, db)
+		var ann struct{ Data struct{ ID string } }
+		_ = ta.Post("/people", map[string]any{"fullName": "ann"}).JSON(&ann)
+		cover := map[string][2]string{"coverArt": {"a.png", pngBytes("x")}}
+		for _, values := range []map[string]string{{"title": "a", "authorId": ann.Data.ID}, {"title": "b"}} {
+			sendForm(t, ta, http.MethodPost, "/posts", cover, values).AssertStatus(t, http.StatusCreated)
+		}
+
+		for query, want := range map[string]int{
+			"author.full_name=ann":      http.StatusOK,
+			"author.fullName_like=an":   http.StatusOK,
+			"include=author&campaign=x": http.StatusOK,
+			"secret.full_name=ann":      http.StatusForbidden,
+			"include=secret":            http.StatusForbidden,
+			"editors.full_name=ann":     http.StatusForbidden,
+			"include=editors":           http.StatusForbidden,
+			"geo.near=1":                http.StatusBadRequest,
+			"margin=1":                  http.StatusBadRequest,
+			"campaing=x":                http.StatusBadRequest,
+		} {
+			ta.Get("/posts?"+query).AssertStatus(t, want)
+		}
+		var list struct{ Total int }
+		if err := ta.Get("/posts?author.fullName_like=an").JSON(&list); err != nil || list.Total != 1 {
+			t.Fatalf("?author.fullName_like= matched %d rows, want 1 (%v)", list.Total, err)
+		}
+		assertListInputs(t, doc)
+	})
+}
+
+func assertListInputs(t *testing.T, doc map[string]any) {
+	t.Helper()
+	op := specOp(t, doc, "/posts", "get")
+	if desc, _ := op["description"].(string); !strings.Contains(desc, "<relation>.<field>") || !strings.HasSuffix(desc, "Relations: author (people), author_id (people).") {
+		t.Errorf("the list's description does not name its relation filters: %q", desc)
+	}
+	params := map[string]string{}
+	for _, p := range op["parameters"].([]any) {
+		p := p.(map[string]any)
+		params[p["name"].(string)], _ = p["description"].(string)
+	}
+	if _, ok := params["campaign"]; !ok {
+		t.Error("the list does not document the campaign parameter the app allows")
+	}
+	if !strings.HasSuffix(params["include"], "Available: author, author_id.") {
+		t.Errorf("include = %q, want author and its key field alone", params["include"])
+	}
+	for _, name := range []string{"geo.near", "margin"} {
+		if _, ok := params[name]; ok {
+			t.Errorf("the list documents ?%s=, which it refuses", name)
+		}
+	}
+	if desc := specOp(t, doc, "/people", "get")["description"]; desc != nil {
+		t.Errorf("a list with no relation is described as %q", desc)
+	}
 }

@@ -167,6 +167,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- The OpenAPI document now lists the `multipart/form-data` body that creating
+  and updating an entity with `File` or `Image` fields accepts, the relations a
+  list can filter through (`?author.name=`), and the query keys an app allows
+  with `AllowedFilterParams`. It no longer offers `?include=` for a relation
+  the route always refuses.
+  `gofastr generate cli --from-openapi` now gives each allowed key a flag, and
+  refuses the document if the CLI already uses that name, such as `url`:
+  rename the key.
 - An app on Postgres starts again when a parent table's key changes while a
   child still has the hint of a finished rename to a column name longer than
   63 bytes.
