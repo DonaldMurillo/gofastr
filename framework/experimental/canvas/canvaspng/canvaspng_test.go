@@ -786,6 +786,35 @@ func TestShortLinesKeepTheirShade(t *testing.T) {
 	}
 }
 
+// Dashes that leave no gaps are drawn as a solid line, which has the fewest
+// corners.
+func TestManyShapesWithNoGapsAreDrawn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cap   canvas.Cap
+		dash  []float64
+		many  int
+		shape func(c *canvas.Context, x, y float64)
+	}{
+		"boxes": {canvas.SquareCap, []float64{1, 1}, 110_000, func(c *canvas.Context, x, y float64) { c.Rect(x, y, 18, 18) }},
+		"open boxes": {canvas.ButtCap, []float64{1, 0}, 130_000, func(c *canvas.Context, x, y float64) {
+			c.Polyline([]float64{x, x + 18, x + 18, x, x}, []float64{y, y, y + 18, y + 18, y + 1})
+		}},
+	} {
+		_, err := canvaspng.Render(canvas.Config{Width: 2000, Height: 2000, Label: name, Draw: func(c *canvas.Context) {
+			c.SetLineWidth(2)
+			c.SetLineCap(tc.cap)
+			c.SetLineDash(tc.dash...)
+			for i := range tc.many {
+				tc.shape(c, 30+math.Mod(float64(i)*7.31, 1940), 30+math.Mod(float64(i)*3.77, 1940))
+			}
+			c.Stroke()
+		}}, canvaspng.Options{})
+		if err != nil {
+			t.Error(name, err)
+		}
+	}
+}
+
 // The dashes of a flat drawing are of one length in its own units, and not in
 // pixels.
 func TestShortLinesOfAFlatDrawingKeepTheirShade(t *testing.T) {

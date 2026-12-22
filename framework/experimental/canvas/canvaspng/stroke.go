@@ -63,7 +63,7 @@ func (s *stroker) all(p path, back matrix) bool {
 		s.curved, s.cap = sub.curved, s.pen.cap
 		points := sub.line(back)
 		switch {
-		case s.dashed(points):
+		case s.dashed(points, sub.closed):
 			s.cut(points, sub.closed)
 		case len(points) > 1, len(sub.points) > 1 && s.period == 0:
 			s.line(points, sub.closed)
@@ -269,7 +269,7 @@ func (s *stroker) shortestPattern(p path, back matrix) float64 {
 
 // dashed is false for a line with no gaps to see, or more than float64 can
 // place.
-func (s *stroker) dashed(points polygon) bool {
+func (s *stroker) dashed(points polygon, closed bool) bool {
 	if len(points) < 2 || !(s.period > 0) {
 		return false
 	}
@@ -277,9 +277,11 @@ func (s *stroker) dashed(points polygon) bool {
 	for i, b := range points[1:] {
 		times += between(points[i], b).long / s.period
 	}
-	// A short line that starts in a gap is shorter than the solid one.
 	short := s.crowded || s.period*s.m.size() < s.shortest
-	return times < 1e12 && !(short && times >= 100 && s.filled())
+	// A line of few dashes with caps is shorter than the solid one when it starts
+	// in a gap.
+	solid := closed || s.pen.cap == canvas.ButtCap || times >= 100
+	return times < 1e12 && !(short && solid && s.filled())
 }
 
 // filled is true when the caps of the dashes fill the gaps, or nearly.
