@@ -40,7 +40,7 @@ var feedbackGuides = map[string]componentGuide{
 	},
 	"consentbanner": {
 		Use:     "Cookie banner for a site's root layout. battery/consent renders it, saves the choice in a cookie, and loads your analytics only after the visitor allows them. Call ConsentBanner directly only when you store the choice yourself.",
-		Notes:   "Title, Action and PolicyHref are required. Reject all and Accept all use the same variant and size, with Reject all first. Every category starts unticked unless Checked or Locked is set. The form posts choice=reject|accept|save and grant.<Name>=1 as a page load; answer with a redirect to Return. Notice renders one OK button (choice=ack) for a site with only necessary cookies. The banner takes no focus and traps none. ui.ConsentSettings renders the same choices for the cookie policy page.",
+		Notes:   "Title, Action and PolicyHref are required. Reject all and Accept all use the same variant and size, with Reject all first. Every category starts unticked unless Checked or Locked is set. The form posts choice=reject|accept|save and grant.<Name>=1 as a page load; answer with a redirect to Return. Set Policy to post the policy version the visitor saw, and refuse a grant made for another. Notice renders one OK button (choice=ack) for a site with only necessary cookies. The banner takes no focus and traps none. ui.ConsentSettings renders the same choices for the cookie policy page.",
 		Symbols: []string{"ConsentBanner", "ConsentSettings", "ConsentBannerConfig", "ConsentCategory"},
 		Related: []string{"banner", "callout", "checkbox", "form"},
 		Examples: []componentExample{

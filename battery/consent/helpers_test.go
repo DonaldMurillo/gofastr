@@ -85,7 +85,11 @@ func httpsReq(r *http.Request) *http.Request {
 	return r
 }
 
+// formPost posts values from a form that shows testConfig's policy.
 func formPost(values url.Values) *http.Request {
+	if !values.Has("policy") {
+		values.Set("policy", "v1")
+	}
 	r := httptest.NewRequest(http.MethodPost, Path, strings.NewReader(values.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Sec-Fetch-Site", "same-origin")

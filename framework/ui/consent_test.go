@@ -8,6 +8,7 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
 func consentTestConfig(ctx context.Context) ConsentBannerConfig {
@@ -181,17 +182,66 @@ func TestConsentBannerFormWiring(t *testing.T) {
 	}
 }
 
-// From is posted when it is set, and only then.
+// From and Policy are posted when they are set, and only then.
 func TestConsentPostsFrom(t *testing.T) {
 	cfg := consentTestConfig(context.Background())
-	if out := string(ConsentBanner(cfg)); strings.Contains(out, `name="from"`) {
-		t.Error("an empty From is posted")
+	if out := string(ConsentBanner(cfg)); strings.Contains(out, `name="from"`) || strings.Contains(out, `name="policy"`) {
+		t.Error("an empty From or Policy is posted")
 	}
-	cfg.From = "shown"
+	cfg.From, cfg.Policy = "shown", "2026-01"
 	for _, form := range []string{string(ConsentBanner(cfg)), string(ConsentSettings(cfg))} {
 		if !strings.Contains(form, `name="from"`) || !strings.Contains(form, `value="shown"`) {
 			t.Errorf("From is not posted:\n%s", form)
 		}
+		if n, want := strings.Count(form, `value="2026-01"`), strings.Count(form, "<form"); n != want || !strings.Contains(form, `name="policy"`) {
+			t.Errorf("Policy is posted by %d of %d forms", n, want)
+		}
+	}
+}
+
+// Enter in a form presses its first submit button: with a box in the form
+// that button saves the boxes.
+func TestConsentEnterSavesTheBoxes(t *testing.T) {
+	cfg := consentTestConfig(context.Background())
+	for name, out := range map[string]render.HTML{"banner": ConsentBanner(cfg), "settings": ConsentSettings(cfg)} {
+		forms := consentFormsWithBoxes(parseConsent(t, string(out)))
+		if len(forms) != 1 {
+			t.Fatalf("%s: %d forms hold boxes, want 1", name, len(forms))
+		}
+		if v, _ := consentAttr(consentButtons(forms[0])[0], "value"); v != "save" {
+			t.Errorf("%s: Enter beside the boxes presses %q", name, v)
+		}
+	}
+}
+
+func consentFormsWithBoxes(root *html.Node) []*html.Node {
+	var forms []*html.Node
+	consentWalk(root, func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "form" && consentHasBox(n) {
+			forms = append(forms, n)
+		}
+	})
+	return forms
+}
+
+func consentHasBox(form *html.Node) bool {
+	found := false
+	consentWalk(form, func(n *html.Node) {
+		ty, _ := consentAttr(n, "type")
+		found = found || ty == "checkbox"
+	})
+	return found
+}
+
+// The settings form keeps Reject all and Accept all alike too.
+func TestConsentSettingsRejectLooksLikeAccept(t *testing.T) {
+	class := map[string]string{}
+	for _, b := range consentButtons(parseConsent(t, string(ConsentSettings(consentTestConfig(context.Background()))))) {
+		v, _ := consentAttr(b, "value")
+		class[v], _ = consentAttr(b, "class")
+	}
+	if class["reject"] == "" || class["reject"] != class["accept"] {
+		t.Errorf("reject class %q, accept class %q", class["reject"], class["accept"])
 	}
 }
 
@@ -338,7 +388,7 @@ func TestConsentConfigRefusesMissingFields(t *testing.T) {
 // ExtraAttrs reach one element in every mode, and cannot plant wiring.
 func TestConsentForwardsExtraAttrs(t *testing.T) {
 	cfg := consentTestConfig(context.Background())
-	cfg.ExtraAttrs = map[string]string{"data-track": "consent", "data-cui-rpc": "/evil"}
+	cfg.ExtraAttrs = map[string]string{"data-track": "consent", "data-cui-rpc": "/evil", "style": "display:none"}
 	notice := cfg
 	notice.Notice, notice.Categories = true, nil
 	for name, out := range map[string]string{
@@ -348,6 +398,9 @@ func TestConsentForwardsExtraAttrs(t *testing.T) {
 	} {
 		if n := strings.Count(out, `data-track="consent"`); n != 1 {
 			t.Errorf("%s: data-track rendered %d times, want 1", name, n)
+		}
+		if strings.Contains(out, "display:none") {
+			t.Errorf("%s: ExtraAttrs hid the component with a style", name)
 		}
 		if strings.Contains(out, "/evil") {
 			t.Errorf("%s: ExtraAttrs planted RPC wiring", name)

@@ -17,7 +17,7 @@ consent, cookie policy page.
 cookies := consent.New(consent.Config{
     PolicyVersion: "1",
     PolicyHref:    "/cookies",
-    Categories:    []consent.Category{{Name: "analytics", Label: "Analytics", Description: "Counts visits."}},
+    Categories:    []consent.Category{{Name: "analytics", Label: "Analytics", Description: "Counts visits.", Cookies: []string{"_ga", "_ga_*"}}},
     Scripts:       []consent.Script{{Category: "analytics", Name: "plausible", JS: analyticsJS}},
 })
 app.Batteries.Register(cookies)
@@ -31,4 +31,5 @@ stop and use this battery instead:
 - A `<script>` tag or `RegisterExternalScript` for analytics that runs before the visitor answers
 - A modal that traps focus until the visitor accepts
 - An Accept button styled louder than Reject, or optional boxes ticked by default
+- A handler that deletes analytics cookies after a refusal: list them in `Category.Cookies`
 - A banner that saves the choice with fetch or an RPC: a Reject queued behind an Accept can be lost

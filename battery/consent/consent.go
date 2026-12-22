@@ -43,6 +43,9 @@ const (
 // Category is what a visitor grants or refuses as one. Name matches ^[a-z][a-z0-9]{0,23}$.
 type Category struct {
 	Name, Label, Description string
+	// Cookies are the names the category's scripts set, "_ga" or "_ga_*". A choice that refuses the
+	// category deletes them.
+	Cookies []string
 }
 
 // Script is same-origin JavaScript that only a visitor who granted Category loads.
@@ -64,7 +67,7 @@ type Config struct {
 	Scripts              []Script
 	// MaxAge is 182 days by default, between 24 hours and 395 days.
 	MaxAge time.Duration
-	// OnChoice hears every saved choice, after the browser has its answer.
+	// OnChoice hears every saved choice once its answer is sent; the browser may still not keep it.
 	OnChoice func(context.Context, Choice)
 }
 
@@ -83,10 +86,13 @@ type Battery struct {
 	cats map[string]bool
 }
 
+var ownCookies = []string{"gofastr*", "__gofastr*", "__Host-*", "session_id", "auth_csrf", "csrf_token"}
+
 var (
 	categoryName = regexp.MustCompile(`^[a-z][a-z0-9]{0,23}$`)
 	scriptName   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	policyName   = regexp.MustCompile(`^[a-z0-9-]{1,16}$`)
+	cookieLike   = regexp.MustCompile(`^[A-Za-z0-9!#$%&'+.^_|~\x60-]+\*?$`)
 )
 
 // New returns a consent battery; a config it cannot act on panics.
@@ -105,6 +111,9 @@ func New(cfg Config) *Battery {
 	}
 	checkMode(cfg)
 	cfg.Categories, cfg.Scripts = slices.Clone(cfg.Categories), slices.Clone(cfg.Scripts)
+	for i := range cfg.Categories {
+		cfg.Categories[i].Cookies = slices.Clone(cfg.Categories[i].Cookies)
+	}
 	for i := range cfg.Scripts {
 		cfg.Scripts[i].JS = slices.Clone(cfg.Scripts[i].JS)
 	}
@@ -143,9 +152,23 @@ func checkCategories(categories []Category) map[string]bool {
 		if c.Label == "" {
 			panic("consent: category " + c.Name + " has no Label")
 		}
+		checkCookies(c)
 		cats[c.Name] = true
 	}
 	return cats
+}
+
+func checkCookies(c Category) {
+	for _, p := range c.Cookies {
+		if !cookieLike.MatchString(p) {
+			panic(fmt.Sprintf("consent: category %s: cookie %q must be a cookie name, with at most one * at its end", c.Name, p))
+		}
+		if slices.ContainsFunc(ownCookies, func(own string) bool {
+			return namesCookie(own, strings.TrimSuffix(p, "*")) || namesCookie(p, strings.TrimSuffix(own, "*"))
+		}) {
+			panic(fmt.Sprintf("consent: category %s: cookie %q would delete GoFastr's own cookies", c.Name, p))
+		}
+	}
 }
 
 func checkScripts(scripts []Script, cats map[string]bool) {
@@ -226,7 +249,6 @@ func cookieNameFor(r *http.Request) string {
 	return cookieName
 }
 
-// encode is the cookie value parse reads.
 func (c Choice) encode() string {
 	if !c.Made {
 		return noGrants

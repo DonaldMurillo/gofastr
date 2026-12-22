@@ -6,10 +6,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"html"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +90,7 @@ func TestBadChoiceRefused(t *testing.T) {
 			t.Errorf("%s: set a cookie", name)
 		}
 	}
-	rec := serve(nApp.Router(), formPost(url.Values{"choice": {"ack"}, "return": {"/"}}))
+	rec := serve(nApp.Router(), formPost(url.Values{"choice": {"ack"}, "policy": {"1"}, "return": {"/"}}))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("notice ack = %d", rec.Code)
 	}
@@ -122,13 +124,13 @@ func TestOnChoiceCalled(t *testing.T) {
 // slow consent log must not let an older save land after a later Reject.
 func TestAnswerDoesNotWaitForOnChoice(t *testing.T) {
 	cfg := testConfig()
-	release, ran := make(chan struct{}), make(chan error, 1)
-	cfg.OnChoice = func(ctx context.Context, _ Choice) { <-release; ran <- ctx.Err() }
+	release := make(chan struct{})
+	cfg.OnChoice = func(context.Context, Choice) { <-release }
 	app, _ := consentSite(t, New(cfg))
 	srv := httptest.NewServer(app.Router())
 	defer srv.Close()
 	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	r, _ := http.NewRequest(http.MethodPost, srv.URL+Path, strings.NewReader("choice=accept"))
+	r, _ := http.NewRequest(http.MethodPost, srv.URL+Path, strings.NewReader("choice=accept&policy=v1"))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := client.Do(r)
 	if err == nil {
@@ -142,8 +144,18 @@ func TestAnswerDoesNotWaitForOnChoice(t *testing.T) {
 	if res.StatusCode != http.StatusSeeOther || len(res.Cookies()) == 0 {
 		t.Errorf("answer = %d, cookies %v", res.StatusCode, res.Cookies())
 	}
-	if err := <-ran; err != nil {
-		t.Errorf("OnChoice got a canceled context: %v", err)
+}
+
+// A visitor who leaves before OnChoice ends does not cancel its context.
+func TestOnChoiceOutlivesTheRequest(t *testing.T) {
+	cfg := testConfig()
+	ctx, leave := context.WithCancel(context.Background())
+	var err error
+	cfg.OnChoice = func(ctx context.Context, _ Choice) { leave(); err = ctx.Err() }
+	app, _ := consentSite(t, New(cfg), framework.WithoutDefaultMiddleware())
+	serve(app.Router(), formPost(url.Values{"choice": {"accept"}}).WithContext(ctx))
+	if ctx.Err() == nil || err != nil {
+		t.Errorf("OnChoice ran: %v, its context: %v", ctx.Err() != nil, err)
 	}
 }
 
@@ -273,6 +285,14 @@ func TestCookieAttributes(t *testing.T) {
 	if c.Name != secureCookieName || !c.Secure || !c.HttpOnly || c.Path != "/" || c.SameSite != http.SameSiteLaxMode || c.Domain != "" {
 		t.Errorf("HTTPS cookie = %+v", c)
 	}
+	for proxy, want := range map[string]string{"192.0.2.0/24": secureCookieName, "10.0.0.0/8": cookieName} {
+		app, _ := consentSite(t, New(cfg), framework.WithoutDefaultMiddleware(), framework.WithConfig(framework.AppConfig{TrustedProxies: []string{proxy}}))
+		r := formPost(url.Values{"choice": {"reject"}})
+		r.Header.Set("X-Forwarded-Proto", "https")
+		if c := setCookie(t, serve(app.Router(), r)); c.Name != want || c.Secure != (want == secureCookieName) {
+			t.Errorf("trusting %s, a post forwarded from HTTPS set %+v, want %s", proxy, c, want)
+		}
+	}
 }
 
 // The settings page saves through a plain form and comes back to
@@ -294,6 +314,9 @@ func TestSettingsSavesAndReturns(t *testing.T) {
 	}
 	if !regexp.MustCompile(`checked=""[^>]*name="grant.analytics"`).MatchString(page) {
 		t.Errorf("saved grant not ticked:\n%s", page)
+	}
+	if page := pageWith(t, app.Router(), "/cookies?saved=1", nil); strings.Contains(page, "Your choice is saved.") || !strings.Contains(page, "Your choice was not saved.") {
+		t.Error("a browser that kept no cookie is told its choice is saved")
 	}
 }
 
@@ -325,8 +348,8 @@ func TestStaleSettingsSaveIsNotKept(t *testing.T) {
 			t.Errorf("form showing %s: %d, Set-Cookie %v; want a 303 and no cookie", what, rec.Code, rec.Result().Cookies())
 		}
 		page := pageWith(t, app.Router(), rec.Header().Get("Location"), withdrawn)
-		if !strings.Contains(page, "changed in another tab") || strings.Contains(page, "Your choice is saved.") {
-			t.Errorf("form showing %s: %s does not say the choice changed", what, rec.Header().Get("Location"))
+		if !strings.Contains(page, "Nothing was saved") || strings.Contains(page, "Your choice is saved.") {
+			t.Errorf("form showing %s: %s does not say nothing was saved", what, rec.Header().Get("Location"))
 		}
 	}
 	if rec := post(form(pageWith(t, app.Router(), "/cookies", granted)), granted); !strings.HasSuffix(setCookie(t, rec).Value, ".analytics") {
@@ -336,6 +359,134 @@ func TestStaleSettingsSaveIsNotKept(t *testing.T) {
 	stale.Set("choice", "reject")
 	if rec := post(stale, withdrawn); !strings.HasSuffix(setCookie(t, rec).Value, ".none") {
 		t.Error("a Reject all from an old form was not kept")
+	}
+}
+
+// A form shows one policy. A grant sent from it after the policy changed is
+// not kept, whichever form it was; a refusal is.
+func TestGrantCountsForThePolicyShown(t *testing.T) {
+	cfg := testConfig()
+	cfg.PolicyVersion = "v2"
+	app, _ := consentSite(t, New(cfg), framework.WithoutDefaultMiddleware())
+	notice, _ := consentSite(t, New(noticeConfig()), framework.WithoutDefaultMiddleware())
+	for name, tc := range map[string]struct {
+		h    http.Handler
+		form url.Values
+		to   string
+		kept bool
+	}{
+		"accept":              {app.Router(), url.Values{"choice": {"accept"}}, "/pricing", false},
+		"save a grant":        {app.Router(), url.Values{"choice": {"save"}, "grant.ads": {"1"}}, "/pricing", false},
+		"settings accept":     {app.Router(), url.Values{"choice": {"accept"}, "from": {"none"}}, "/pricing?saved=stale", false},
+		"no policy named":     {app.Router(), url.Values{"choice": {"accept"}, "policy": {""}}, "/pricing", false},
+		"save with no boxes":  {app.Router(), url.Values{"choice": {"save"}}, "/pricing", true},
+		"settings all off":    {app.Router(), url.Values{"choice": {"save"}, "from": {"1.v1.1.analytics"}}, "/pricing", true},
+		"grant since removed": {app.Router(), url.Values{"choice": {"save"}, "grant.video": {"1"}}, "/pricing", false},
+		"accept this policy":  {app.Router(), url.Values{"choice": {"accept"}, "policy": {"v2"}}, "/pricing", true},
+		"reject":              {app.Router(), url.Values{"choice": {"reject"}}, "/pricing", true},
+		"notice, another one": {notice.Router(), url.Values{"choice": {"ack"}, "policy": {"0"}}, "/pricing", false},
+	} {
+		tc.form.Set("return", "/pricing")
+		rec := serve(tc.h, formPost(tc.form))
+		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != tc.to {
+			t.Errorf("%s: %d to %q, want 303 to %q", name, rec.Code, loc, tc.to)
+		}
+		if kept := len(rec.Result().Cookies()) > 0; kept != tc.kept {
+			t.Errorf("%s: kept = %v, want %v", name, kept, tc.kept)
+		}
+	}
+	for _, path := range []string{"/", "/cookies"} {
+		if page := pageWith(t, app.Router(), path, nil); !regexp.MustCompile(`name="policy"[^>]*value="v2"`).MatchString(page) {
+			t.Errorf("%s: the form does not name its policy", path)
+		}
+	}
+}
+
+// visitorPost is a form post to host, over plain http only on localhost.
+func visitorPost(host string, values url.Values, cookies ...string) *http.Request {
+	r := formPost(values)
+	if host != "localhost" {
+		r = httpsReq(r)
+	}
+	r.Host = host
+	for _, n := range cookies {
+		r.AddCookie(&http.Cookie{Name: n, Value: "1"})
+	}
+	return r
+}
+
+func jarOf(c *http.Cookie) string {
+	if c.Partitioned {
+		return c.Domain + " partitioned"
+	}
+	return c.Domain
+}
+
+// Refusing a category deletes the cookies it names, partitioned or not, on
+// every domain a script could have set them for, and leaves all others.
+func TestRefusingDeletesTheCategorysCookies(t *testing.T) {
+	cfg := testConfig()
+	cfg.Categories[0].Cookies = []string{"_ga", "_ga_*", "shared"}
+	cfg.Categories[1].Cookies = []string{"ad", "shared"}
+	b := New(cfg)
+	deleted := func(host string, values url.Values) map[string][]string {
+		app, _ := consentSite(t, b, framework.WithoutDefaultMiddleware())
+		r := visitorPost(host, values, "_ga", "_ga_X1", "_gat", "shared", "ad", "session")
+		out := map[string][]string{}
+		for _, c := range serve(app.Router(), r).Result().Cookies() {
+			if c.Name == cookieNameFor(r) {
+				continue
+			}
+			if c.MaxAge >= 0 || c.Path != "/" || c.Secure != (c.Partitioned || host != "localhost") {
+				t.Errorf("%s is not deleted by %+v", c.Name, c)
+			}
+			out[c.Name] = append(out[c.Name], jarOf(c))
+		}
+		return out
+	}
+	all := []string{"", " partitioned", "www.shop.example", "www.shop.example partitioned", "shop.example", "shop.example partitioned"}
+	address := all[:2]
+	for _, tc := range []struct {
+		name, host string
+		form       url.Values
+		want       map[string][]string
+	}{
+		{"reject", "www.shop.example:8443", url.Values{"choice": {"reject"}}, map[string][]string{"_ga": all, "_ga_X1": all, "shared": all, "ad": all}},
+		{"grant ads only", "www.shop.example", url.Values{"choice": {"save"}, "grant.ads": {"1"}}, map[string][]string{"_ga": all, "_ga_X1": all}},
+		{"accept", "www.shop.example", url.Values{"choice": {"accept"}}, map[string][]string{}},
+		{"reject over http", "localhost", url.Values{"choice": {"reject"}}, map[string][]string{"_ga": address, "_ga_X1": address, "shared": address, "ad": address}},
+		{"reject on an address", "192.0.2.7:80", url.Values{"choice": {"reject"}}, map[string][]string{"_ga": address, "_ga_X1": address, "shared": address, "ad": address}},
+	} {
+		if got := deleted(tc.host, tc.form); !maps.EqualFunc(got, tc.want, slices.Equal[[]string]) {
+			t.Errorf("%s: deleted %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// On the settings page the settings form asks; a second set of buttons in
+// the banner would only repeat it. A notice has no settings form.
+func TestSettingsPageHasOneForm(t *testing.T) {
+	absolute, withPort, otherPort, elsewhere := testConfig(), testConfig(), testConfig(), testConfig()
+	withPort.PolicyHref, otherPort.PolicyHref = "https://Example.com:443/cookies", "https://example.com:8443/cookies"
+	absolute.PolicyHref, elsewhere.PolicyHref = "https://example.com/cookies", "https://legal.example/cookies"
+	for name, tc := range map[string]struct {
+		cfg  Config
+		path string
+		want int
+	}{
+		"full address of here": {absolute, "/cookies", 1},
+		"with its port":        {withPort, "/cookies", 1},
+		"policy on other port": {otherPort, "/cookies", 3},
+		"policy on other host": {elsewhere, "/cookies", 3},
+		"settings page":        {testConfig(), "/cookies", 1},
+		"settings with query":  {testConfig(), "/cookies?saved=stale", 1},
+		"notice's policy page": {noticeConfig(), "/cookies", 1},
+		"another page":         {testConfig(), "/pricing", 2},
+	} {
+		app, _ := consentSite(t, New(tc.cfg), framework.WithoutDefaultMiddleware())
+		if got := strings.Count(pageWith(t, app.Router(), tc.path, nil), `action="`+Path+`"`); got != tc.want {
+			t.Errorf("%s: %d consent forms, want %d", name, got, tc.want)
+		}
 	}
 }
 

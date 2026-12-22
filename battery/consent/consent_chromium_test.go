@@ -13,6 +13,7 @@ import (
 
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -134,5 +135,27 @@ func TestRejectBeatsAPendingAccept(t *testing.T) {
 	}
 	if rejected.Banner || rejected.Probe != 0 || site.fetched.Load() != 0 {
 		t.Errorf("after Reject all: %+v, script fetched %d times", rejected, site.fetched.Load())
+	}
+}
+
+// Enter on a ticked box saves it, in the banner's disclosure and on the
+// settings page: it presses the form's first button.
+func TestEnterSavesTheTickedBox(t *testing.T) {
+	site := newSlowSite(t)
+	const box = `document.querySelector('input[name="grant.analytics"]')`
+	for path, open := range map[string]string{"/": `document.querySelector('details').open = true`, "/cookies": `0`} {
+		ctx := chromedptest.Context(t)
+		var after browserState
+		chromedptest.MustDof(t, ctx, "press Enter on "+path,
+			chromedp.Navigate(site.URL+path),
+			pollPage(pageReady+` && !!`+box),
+			chromedp.Evaluate[chromedp.Void](open+`; `+box+`.click(); `+box+`.focus()`),
+			chromedp.KeyEvent(kb.Enter),
+			pollPage(pageReady+` && window.__probe === 1`),
+			chromedptest.EvalInto(readState, &after),
+		)
+		if after.Path != path || after.Probe != 1 {
+			t.Errorf("after Enter on %s: %+v", path, after)
+		}
 	}
 }
