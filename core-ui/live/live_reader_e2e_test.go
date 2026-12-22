@@ -46,7 +46,7 @@ func TestLiveHeldRegionSaysSo(t *testing.T) {
 		t.Fatal("the region says it waits with nothing waiting")
 	}
 	f.set("42", "priority", "urgent", true)
-	until(t, c, `!document.getElementById('held').hidden`)
+	until(t, c, `!document.getElementById('held').hidden && document.getElementById('held').textContent === '1 urgent waits.'`)
 	chromedptest.MustDo(t, c, chromedp.Evaluate[chromedp.Void](`document.activeElement.blur()`))
 	until(t, c, `document.getElementById('sum').textContent === 'urgent: 1' && document.getElementById('held').hidden`)
 }

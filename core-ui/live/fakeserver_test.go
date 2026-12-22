@@ -388,7 +388,7 @@ func (f *fakeLive) listHTML() string {
 // grows at its top by a tall row per urgent record, above a long list.
 func (f *fakeLive) sayHTML() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `<p id="sum" data-cui-live-say="%d urgent">urgent: %[1]d</p><p id="held" data-cui-live-held hidden>Newer content waits.</p>`, f.urgent())
+	fmt.Fprintf(&b, `<p id="sum" data-cui-live-say="%d urgent">urgent: %[1]d</p><p id="held" data-cui-live-held hidden>%[1]d urgent waits.</p>`, f.urgent())
 	b.WriteString(`<form id="add" data-cui-rpc="/add" data-cui-rpc-reset><input id="note" name="note" value=""></form>`)
 	b.WriteString(strings.Repeat(`<div class="tall">urgent</div>`, f.urgent()))
 	for i := range 60 {
