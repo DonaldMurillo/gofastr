@@ -31,7 +31,7 @@ Because `battery/admin` reuses your app's `*entityui.UI` (passed via `Config.UI`
 | `<prefix>/search` | Global search across exposed entities and admin pages |
 | `<prefix>/entities/<name>` | List view with query box, columns menu, facets, trash view, saved views, bulk actions, and CSV export |
 | `<prefix>/entities/<name>/create` | Create record form |
-| `<prefix>/entities/<name>/<id>` | Record detail with Edit, Related, Activity (audit trail), and API JSON tabs |
+| `<prefix>/entities/<name>/<id>` | Record detail with Edit, Related (one list per exposed entity that holds a foreign key to this one), Activity (audit trail), and API JSON tabs |
 | `<prefix>/queue` | `battery/queue` job inspector and dead-letter replay (when `Config.Queue` is set) |
 | `<prefix>/audit` | Filterable audit log viewer (tenant-scoped when a tenant is in context) |
 | `<prefix>/rbac/roles` | Role permissions manager (when `Config.Policy` is set) |
