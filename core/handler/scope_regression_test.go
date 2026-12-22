@@ -32,7 +32,7 @@ type scopeRecursiveBody struct {
 
 func TestRecursiveEmbeddedBodyTerminates(t *testing.T) {
 	if os.Getenv("GOFASTR_SCOPE_BODY_CHILD") == "1" {
-		jsonTagSet(reflectTypeScopeBody())
+		jsonFieldsOf(reflectTypeScopeBody())
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
