@@ -21,7 +21,7 @@ docs:
   - framework/docs/content/runtime-contract.md
 invariants:
   - id: css-colors-are-read-in-one-place
-    rule: csscolor.Parse reads hex, rgb(), hsl(), oklab() and oklch() into sRGB for the contrast check and for canvaspng, and refuses anything else, a number CSS would not accept included.
+    rule: csscolor.Parse reads hex, rgb(), hsl(), oklab() and oklch() into sRGB for the contrast check and for canvaspng, and refuses anything else, a number or a mix of commas, percentages and none that CSS would not accept included.
     enforced_by:
       - test: internal/csscolor.TestParse
       - test: internal/csscolor.TestOKLabRoundTrip

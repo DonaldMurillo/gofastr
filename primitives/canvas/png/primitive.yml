@@ -27,17 +27,19 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestRefusals
   - id: odd-drawings-finish
-    rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error.
+    rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic, and an image drawn again at the same size is not resized again. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestOddDrawingsFinish
       - test: framework/experimental/canvas/canvaspng.TestHugeBlurFinishes
       - test: framework/experimental/canvas/canvaspng.TestHugeScalesFinish
+      - test: framework/experimental/canvas/canvaspng.TestImagesAreResizedOnce
       - test: framework/experimental/canvas/canvaspng.TestStrokesStaySmall
       - test: framework/experimental/canvas/canvaspng.TestLinesThroughOnePoint
   - id: colors-come-from-the-theme
-    rule: Tokens take their values from Options.Theme, light or dark, a theme with no value for one is an error, and a color function reads as the browser reads it.
+    rule: Tokens take their values from Options.Theme, light or dark, a theme with no value for one the drawing uses is an error, and a color function reads as the browser reads it.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestThemeAndBackground
+      - test: framework/experimental/canvas/canvaspng.TestADrawingWithNoTokensNeedsNoTheme
       - test: framework/experimental/canvas/canvaspng.TestColors
       - test: framework/experimental/canvas/canvaspng.TestRefusals
 decisions:

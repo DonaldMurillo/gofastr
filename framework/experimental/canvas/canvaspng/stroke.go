@@ -16,8 +16,8 @@ type pen struct {
 	offset       float64
 }
 
-// maxDashes is the most dashes a path is cut into. Past it the line is solid,
-// as in Chrome.
+// maxDashes is the most dashes a line is cut into where it can be seen. Past
+// it the line is solid.
 const maxDashes = 1_000_000
 
 // maxCorners is the most corners an outline may have in the picture. Each
@@ -33,13 +33,22 @@ func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 	if !ok {
 		return nil, nil
 	}
-	s := stroker{m: m, pen: pen, half: pen.width / 2, round: circle(pen.width / 2 * m.size()), views: views}
+	half := pen.width / 2
+	s := stroker{
+		m: m, pen: pen, half: half, round: circle(half * m.size()), views: views,
+		reach: point{half * (math.Abs(m.a) + math.Abs(m.c)), half * (math.Abs(m.b) + math.Abs(m.d))},
+	}
+	if len(pen.dash)%2 == 1 {
+		s.pen.dash = slices.Concat(pen.dash, pen.dash)
+	}
+	for _, v := range s.pen.dash {
+		s.period += v
+	}
 	for _, sub := range p.subs {
-		points := sub.line(back)
-		if len(points) < 2 {
-			continue
-		}
-		if !dashes(points, pen.dash, pen.offset, func(dash polygon) { s.line(dash, false) }) {
+		switch points := sub.line(back); {
+		case len(points) > 1 && s.dashed(points):
+			s.cut(points, sub.closed)
+		case len(points) > 1, len(sub.points) > 1 && s.period == 0:
 			s.line(points, sub.closed)
 		}
 		if s.corners > maxCorners {
@@ -47,6 +56,19 @@ func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 		}
 	}
 	return s.out, nil
+}
+
+// hasSize is false for a path that is all in one place, for which the browser
+// draws nothing. Such a part of a path that has a size is a dot.
+func (p path) hasSize() bool {
+	var lines []polygon
+	for _, sub := range p.subs {
+		if len(sub.points) > 1 {
+			lines = append(lines, sub.points)
+		}
+	}
+	b := boxOf(lines...)
+	return b.lo.x < b.hi.x || b.lo.y < b.hi.y
 }
 
 // near is how close two points of a path are one, in pixels. A closed curve
@@ -79,6 +101,10 @@ type stroker struct {
 	m    matrix
 	pen  pen
 	half float64
+	// reach is how far, in pixels, the pen's circle goes from its middle.
+	reach point
+	// period is the length of the pen's dashes and gaps.
+	period float64
 	// round is a circle of radius 1.
 	round   polygon
 	views   []box
@@ -86,7 +112,7 @@ type stroker struct {
 	corners int
 	// free is room for the next pieces.
 	free    polygon
-	turns   []point
+	turns   []step
 	dotted  bool
 	lastDot point
 }
@@ -123,8 +149,7 @@ func (s *stroker) add(points ...point) {
 // dot draws the pen's circle, unless it is out of sight or another is there.
 func (s *stroker) dot(at point) {
 	c := s.m.at(at.x, at.y)
-	x, y := s.half*(math.Abs(s.m.a)+math.Abs(s.m.c)), s.half*(math.Abs(s.m.b)+math.Abs(s.m.d))
-	if s.dotted && math.Hypot(c.x-s.lastDot.x, c.y-s.lastDot.y) < flatness || !s.seen(box{point{c.x - x, c.y - y}, point{c.x + x, c.y + y}}) {
+	if s.dotted && math.Hypot(c.x-s.lastDot.x, c.y-s.lastDot.y) < flatness || !s.seen(box{c, c}.grown(s.reach.x, s.reach.y)) {
 		return
 	}
 	s.dotted, s.lastDot = true, c
@@ -135,17 +160,30 @@ func (s *stroker) dot(at point) {
 	s.add(points...)
 }
 
-func direction(a, b point) point {
+// step is the way from one point to the next.
+type step struct {
+	// point is its direction, of length 1.
+	point
+	long float64
+}
+
+func between(a, b point) step {
 	long := math.Hypot(b.x-a.x, b.y-a.y)
-	return point{(b.x - a.x) / long, (b.y - a.y) / long}
+	return step{point{(b.x - a.x) / long, (b.y - a.y) / long}, long}
 }
 
 func (s *stroker) line(points polygon, closed bool) {
+	if len(points) == 1 {
+		// A dot has no direction, so its caps are level.
+		s.end(points[0], point{1, 0})
+		s.end(points[0], point{-1, 0})
+		return
+	}
 	turns := slices.Grow(s.turns[:0], len(points)-1)[:len(points)-1]
 	s.turns = turns
 	for i := range turns {
 		a, b := points[i], points[i+1]
-		d := direction(a, b)
+		d := between(a, b)
 		turns[i] = d
 		x, y := -d.y*s.half, d.x*s.half
 		s.add(point{a.x + x, a.y + y}, point{b.x + x, b.y + y}, point{b.x - x, b.y - y}, point{a.x - x, a.y - y})
@@ -159,7 +197,7 @@ func (s *stroker) line(points polygon, closed bool) {
 		return
 	}
 	s.end(points[0], point{-turns[0].x, -turns[0].y})
-	s.end(points[last], turns[last-1])
+	s.end(points[last], turns[last-1].point)
 }
 
 // end caps a line that arrives at p along d.
@@ -174,13 +212,13 @@ func (s *stroker) end(p, d point) {
 	}
 }
 
-// join fills the outside of the corner at p, between the directions d and e.
-func (s *stroker) join(p, d, e point) {
+// join fills the outside of the corner at p, between the steps d and e.
+func (s *stroker) join(p point, d, e step) {
 	cross, dot := d.x*e.y-d.y*e.x, d.x*e.x+d.y*e.y
 	if cross == 0 && dot > 0 {
 		return
 	}
-	// A corner this slight is a step along a curve.
+	// A corner this slight, 0.14 or less, is a step along a curve.
 	slight := dot > 0.99
 	if s.pen.join == canvas.RoundJoin && !slight {
 		s.dot(p)
@@ -188,85 +226,144 @@ func (s *stroker) join(p, d, e point) {
 	}
 	side := -math.Copysign(s.half, cross)
 	a, b := point{p.x - d.y*side, p.y + d.x*side}, point{p.x - e.y*side, p.y + e.x*side}
-	if slight || s.pen.join == canvas.MiterJoin && 2 <= s.pen.miter*s.pen.miter*(1+dot) {
-		s.add(p, a, point{p.x + (a.x+b.x-2*p.x)/(1+dot), p.y + (a.y+b.y-2*p.y)/(1+dot)}, b)
+	if !slight && (s.pen.join != canvas.MiterJoin || 2 > s.pen.miter*s.pen.miter*(1+dot)) {
+		s.add(p, a, b)
 		return
 	}
-	s.add(p, a, b)
+	tip := point{p.x + (a.x+b.x-2*p.x)/(1+dot), p.y + (a.y+b.y-2*p.y)/(1+dot)}
+	s.add(p, a, tip, b)
+	if slight && s.half*math.Abs(cross) > min(d.long, e.long) {
+		// The curve is tighter than the pen, which goes past its middle.
+		across := func(q point) point { return point{2*p.x - q.x, 2*p.y - q.y} }
+		s.add(p, across(a), across(tip), across(b))
+	}
 }
 
-// dashes cuts a line by the pattern. It draws nothing and is false for a solid
-// line.
-func dashes(points polygon, pattern []float64, offset float64, draw func(polygon)) bool {
-	if len(pattern)%2 == 1 {
-		pattern = append(slices.Clone(pattern), pattern...)
-	}
-	var period, long float64
-	for _, v := range pattern {
-		period += v
-	}
-	for i := 1; i < len(points); i++ {
-		long += math.Hypot(points[i].x-points[i-1].x, points[i].y-points[i-1].y)
-	}
-	if !(period > 0) || long/period*float64(len(pattern)) > maxDashes {
+// dashed reports whether the pen cuts the line, and into few enough dashes.
+func (s *stroker) dashed(points polygon) bool {
+	if !(s.period > 0) {
 		return false
 	}
-	at, left := patternAt(pattern, period, offset)
-	cut(points, pattern, at, left, draw)
-	return true
+	periods := 0.0
+	for i, b := range points[1:] {
+		a := points[i]
+		long := between(a, b).long / s.period
+		if !(long < 1e12) {
+			// Too long to know where a dash is.
+			return false
+		}
+		from, to := s.sight(a, b)
+		periods += min(long, (to-from)*long+2)
+	}
+	return periods*float64(len(s.pen.dash)) <= maxDashes
 }
 
-// patternAt is the piece of the pattern at an offset, and what is left of it.
-func patternAt(pattern []float64, period, offset float64) (at int, left float64) {
-	into := math.Mod(offset, period)
+// sight is the part of the line from a to b that may be seen, from 0 to 1.
+func (s *stroker) sight(a, b point) (from, to float64) {
+	from, to = 1, 0
+	p, q := s.m.at(a.x, a.y), s.m.at(b.x, b.y)
+	for _, v := range s.views {
+		// A square cap reaches further than the pen's circle.
+		if in, out := v.grown(2*s.reach.x, 2*s.reach.y).within(p, q); in <= out {
+			from, to = min(from, in), max(to, out)
+		}
+	}
+	return min(from, to), to
+}
+
+// pattern is the place in the pen's pattern at its offset, and what is left
+// of that dash or gap.
+func (s *stroker) pattern() (at int, left float64) {
+	into := math.Mod(s.pen.offset, s.period)
 	if into < 0 {
-		into += period
+		into += s.period
 	}
-	for into > pattern[at] || into == pattern[at] && into > 0 {
-		into -= pattern[at]
-		at = (at + 1) % len(pattern)
+	dash := s.pen.dash
+	for into > dash[at] || into == dash[at] && into > 0 {
+		into -= dash[at]
+		at = (at + 1) % len(dash)
 	}
-	return at, pattern[at] - into
+	return at, dash[at] - into
 }
 
-// cut draws each dash. The dash is good until draw returns.
-func cut(points polygon, pattern []float64, at int, left float64, draw func(polygon)) {
-	var dash polygon
-	if at%2 == 0 {
-		dash = append(dash, points[0])
+// cutter draws the dashes of a line one by one.
+type cutter struct {
+	*stroker
+	// at is the place in the pen's pattern, and left what is left of that dash
+	// or gap.
+	at   int
+	left float64
+	// dash has no points in a gap.
+	dash polygon
+	// first is the first dash of a closed line. It is held back, to be drawn as
+	// the end of the last.
+	first polygon
+	hold  bool
+}
+
+func (s *stroker) cut(points polygon, closed bool) {
+	c := cutter{stroker: s}
+	c.at, c.left = s.pattern()
+	c.hold = closed && c.at%2 == 0
+	c.begin(points[0])
+	for i, b := range points[1:] {
+		c.along(points[i], b)
 	}
-	for i := 1; i < len(points); i++ {
-		a, b := points[i-1], points[i]
-		d, rest := direction(a, b), math.Hypot(b.x-a.x, b.y-a.y)
-		for rest > left {
-			a = point{a.x + d.x*left, a.y + d.y*left}
-			rest -= left
-			if at%2 == 0 {
-				draw(finish(dash, a, d))
-				dash = dash[:0]
-			} else {
-				dash = append(dash[:0], a)
-			}
-			at = (at + 1) % len(pattern)
-			left = pattern[at]
-		}
-		left -= rest
-		if len(dash) > 0 && dash[len(dash)-1] != b {
-			dash = append(dash, b)
-		}
-	}
-	if len(dash) > 1 {
-		draw(dash)
+	switch {
+	case c.hold:
+		s.line(points, true)
+	case len(c.first) > 0 && len(c.dash) > 0:
+		s.line(append(c.dash, c.first[1:]...), false)
+	case len(c.first) > 0:
+		s.line(c.first, false)
+	case len(c.dash) > 1:
+		s.line(c.dash, false)
 	}
 }
 
-// finish ends a dash at p. One of no length still has a direction, for its caps.
-func finish(dash polygon, p, d point) polygon {
-	if dash[len(dash)-1] != p {
-		return append(dash, p)
+// along goes on from a to b, over what is out of sight in one step.
+func (c *cutter) along(a, b point) {
+	d := between(a, b)
+	long := d.long
+	from, to := c.sight(a, b)
+	done := 0.0
+	place := func() point { return point{a.x + d.x*done, a.y + d.y*done} }
+	for long-done > c.left {
+		done += c.left
+		c.turn(place())
+		hidden := from*long - done
+		if done > to*long {
+			hidden = long - done
+		}
+		if periods := math.Floor(hidden / c.period); periods > 0 {
+			done += periods * c.period
+			c.begin(place())
+		}
 	}
-	if len(dash) == 1 {
-		return append(dash, point{p.x + d.x*1e-6, p.y + d.y*1e-6})
+	c.left -= long - done
+	c.goTo(b)
+}
+
+// turn ends the dash or the gap at p and begins the next.
+func (c *cutter) turn(p point) {
+	if c.goTo(p); c.hold {
+		c.first, c.hold = slices.Clone(c.dash), false
+	} else if len(c.dash) > 0 {
+		c.line(c.dash, false)
 	}
-	return dash
+	c.at = (c.at + 1) % len(c.pen.dash)
+	c.left = c.pen.dash[c.at]
+	c.begin(p)
+}
+
+func (c *cutter) begin(p point) {
+	if c.dash = c.dash[:0]; c.at%2 == 0 {
+		c.dash = append(c.dash, p)
+	}
+}
+
+func (c *cutter) goTo(p point) {
+	if n := len(c.dash); n > 0 && c.dash[n-1] != p {
+		c.dash = append(c.dash, p)
+	}
 }

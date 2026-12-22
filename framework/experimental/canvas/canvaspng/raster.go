@@ -213,6 +213,28 @@ func (b box) meets(c box) bool {
 	return b.lo.x < c.hi.x && c.lo.x < b.hi.x && b.lo.y < c.hi.y && c.lo.y < b.hi.y
 }
 
+func (b box) grown(x, y float64) box {
+	return box{point{b.lo.x - x, b.lo.y - y}, point{b.hi.x + x, b.hi.y + y}}
+}
+
+// within is the part of the line from p to q inside the box, from 0 to 1. It
+// ends before it starts when there is none.
+func (b box) within(p, q point) (from, to float64) {
+	from, to = 0, 1
+	for _, side := range [2][4]float64{{p.x, q.x, b.lo.x, b.hi.x}, {p.y, q.y, b.lo.y, b.hi.y}} {
+		start, long := side[0], side[1]-side[0]
+		if long == 0 {
+			if start < side[2] || start > side[3] {
+				return 1, 0
+			}
+			continue
+		}
+		u, v := (side[2]-start)/long, (side[3]-start)/long
+		from, to = max(from, min(u, v)), min(to, max(u, v))
+	}
+	return from, to
+}
+
 func boxOf(shapes ...polygon) box {
 	b := box{point{math.Inf(1), math.Inf(1)}, point{math.Inf(-1), math.Inf(-1)}}
 	for _, shape := range shapes {

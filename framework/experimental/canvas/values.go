@@ -107,8 +107,9 @@ func newGradient(name string, coords []float64, stops []Stop) *Gradient {
 	}
 	stops = slices.Clone(stops)
 	for i, s := range stops {
-		at := float64(float32(s.At))
-		if !(at >= 0 && at <= 1) {
+		// A place worked out in steps can come out a rounding step below 0.
+		at := float64(float32(max(s.At, 0)))
+		if !(s.At > -1e-7 && at <= 1) {
 			panic(fmt.Sprintf("canvas: %s: stop at %v is not in 0 to 1", name, s.At))
 		}
 		stops[i].At = at
@@ -149,10 +150,13 @@ func (g *Gradient) set(c *Context, property string) {
 // fonts.
 type Family string
 
-var families = func() *regexp.Regexp {
+// families matches such a list, and keywords one with a name that is a word of
+// CSS, for which the browser ignores the whole font.
+var families, keywords = func() (*regexp.Regexp, *regexp.Regexp) {
 	const word = `-?[\pL_][\pL\pN_-]*`
-	const one = `(?:"[^"\\\n]+"|'[^'\\\n]+'|var\(--[\w-]+(?:,[^()]*)?\)|` + word + `(?: +` + word + `)*)`
-	return regexp.MustCompile(`^` + one + `(?: *, *` + one + `)*$`)
+	const one = `(?:"[^"\\\n\r\f]+"|'[^'\\\n\r\f]+'|var\(--[\w-]+(?:,[^(){}\[\];!]*)?\)|` + word + `(?: +` + word + `)*)`
+	return regexp.MustCompile(`^` + one + `(?: *, *` + one + `)*$`),
+		regexp.MustCompile(`(?i)^(?:` + one + ` *, *)*(?:inherit|initial|unset|revert|revert-layer|default) *(?:,|$)`)
 }()
 
 // The theme's font tokens.
@@ -186,7 +190,7 @@ func (f Font) css() string {
 	if f.Family == "" {
 		f.Family = BodyFont
 	}
-	if !families.MatchString(string(f.Family)) {
+	if !families.MatchString(string(f.Family)) || keywords.MatchString(string(f.Family)) {
 		panic(fmt.Sprintf("canvas: SetFont: Family %s is not a CSS font-family list: quote a name with a digit or punctuation, as in \"Exo 2\", sans-serif", f.Family))
 	}
 	css := fmt.Sprintf("%d %spx %s", f.Weight, strconv.FormatFloat(f.Size, 'f', -1, 32), f.Family)

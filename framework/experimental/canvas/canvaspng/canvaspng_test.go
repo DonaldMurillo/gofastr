@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -221,6 +222,16 @@ func TestDrawsEveryMethod(t *testing.T) {
 	}
 }
 
+func TestADrawingWithNoTokensNeedsNoTheme(t *testing.T) {
+	plain := small(func(c *canvas.Context) {
+		c.SetFillStyle(red)
+		c.FillRect(0, 0, 40, 20)
+	})
+	if got := at(t, plain, canvaspng.Options{Theme: style.Theme{Name: "bare"}, Background: "white"}, 5, 5); got != (color.NRGBA{220, 40, 40, 255}) {
+		t.Errorf("the mark is %v", got)
+	}
+}
+
 // A label is the page's text over the drawing, whatever is drawn after it.
 func TestLabelsGoOverTheDrawing(t *testing.T) {
 	img, err := canvaspng.Render(small(func(c *canvas.Context) {
@@ -412,6 +423,13 @@ func TestLinesHaveTheirCorners(t *testing.T) {
 		"a dash around the corner": {corner(30), 21, 2, 255},
 		"a gap around the corner":  {corner(10, 100), 21, 2, 0},
 		"a gap down to the end":    {corner(10, 100), 20, 15, 0},
+		"a gap in a line of a million dashes": {func(c *canvas.Context) {
+			c.SetLineWidth(4)
+			c.SetLineDash(10, 10)
+			c.MoveTo(-1e7, 10)
+			c.LineTo(1e7, 10)
+			c.Stroke()
+		}, 15, 10, 0},
 		"a gap over the whole line": {func(c *canvas.Context) {
 			c.SetLineDashOffset(20)
 			corner(10, 100)(c)
@@ -496,13 +514,88 @@ func TestTextWithNoRoom(t *testing.T) {
 }
 
 func TestHugeScalesFinish(t *testing.T) {
-	at(t, small(func(c *canvas.Context) {
-		for range 12 {
-			c.Scale(1e30, 1e30)
+	for name, draw := range map[string]func(*canvas.Context){
+		"past every number": func(c *canvas.Context) {
+			for range 12 {
+				c.Scale(1e30, 1e30)
+			}
+			c.FillCircles([]float64{1}, []float64{1}, 0)
+			c.StrokeRect(0, 0, 5, 5)
+		},
+		"dashes to far outside the picture": func(c *canvas.Context) {
+			c.SetLineDash(5, 5)
+			for _, far := range []float64{1e12, 1e30} {
+				for _, y := range []float64{-100, 5} {
+					c.MoveTo(-far, y)
+					c.LineTo(far, y)
+				}
+			}
+			c.Stroke()
+		},
+		// Seen from the pen the line is about as long as a number can be.
+		"dashes on a squeezed line": func(c *canvas.Context) {
+			c.SetLineDash(5, 5)
+			c.MoveTo(0, 0)
+			c.LineTo(10, 0)
+			c.LineTo(20, 10)
+			c.Scale(5/math.MaxFloat64, 1)
+			c.Stroke()
+		},
+	} {
+		done := make(chan error, 1)
+		go func() {
+			_, err := canvaspng.Render(small(draw), canvaspng.Options{})
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s: not drawn in 20 seconds", name)
 		}
-		c.FillCircles([]float64{1}, []float64{1}, 0)
-		c.StrokeRect(0, 0, 5, 5)
-	}), canvaspng.Options{}, 0, 0)
+	}
+}
+
+// counted is an image that counts how often a pixel of it is read.
+type counted struct {
+	image.Image
+	reads *int
+}
+
+func (c counted) At(x, y int) color.Color {
+	*c.reads++
+	return c.Image.At(x, y)
+}
+
+func TestImagesAreResizedOnce(t *testing.T) {
+	const side = 300
+	reads := 0
+	opts := canvaspng.Options{Image: func(string) (image.Image, error) {
+		return counted{image.NewGray(image.Rect(0, 0, side, side)), &reads}, nil
+	}}
+	stamp := func(times int, x float64) canvas.Config {
+		return small(func(c *canvas.Context) {
+			for i := range times {
+				c.DrawImage("/a.png", x+float64(i%5), 2, 15, 15)
+			}
+		})
+	}
+	readsOf := func(cfg canvas.Config) int {
+		reads = 0
+		if _, err := canvaspng.Render(cfg, opts); err != nil {
+			t.Fatal(err)
+		}
+		return reads
+	}
+	once := readsOf(stamp(1, 3))
+	if many := readsOf(stamp(50, 3)); once < side*side || many != once {
+		t.Errorf("drawn once an image of %d pixels is read %d times, drawn 50 times %d", side*side, once, many)
+	}
+	if away := readsOf(stamp(1, 500)); away != 0 {
+		t.Errorf("an image outside the picture is read %d times", away)
+	}
 }
 
 func TestHugeBlurFinishes(t *testing.T) {

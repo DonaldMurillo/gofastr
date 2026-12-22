@@ -132,6 +132,7 @@ func TestRefusals(t *testing.T) {
 		"image":              {call(func(c *canvas.Context) { c.DrawImage("", 0, 0, 1, 1) }), "src"},
 		"gradient stops":     {func() { canvas.LinearGradient(0, 0, 1, 1) }, "no stops"},
 		"gradient stop":      {func() { canvas.ConicGradient(0, 0, 0, canvas.Stop{At: 2, Color: canvas.Primary}) }, "stop at 2"},
+		"gradient stop low":  {func() { canvas.ConicGradient(0, 0, 0, canvas.Stop{At: -1e-6, Color: canvas.Primary}) }, "stop at -1e-06"},
 		"gradient by hand":   {call(func(c *canvas.Context) { c.SetFillStyle(&canvas.Gradient{}) }), "LinearGradient"},
 		"gradient nil":       {call(func(c *canvas.Context) { c.SetFillStyle((*canvas.Gradient)(nil)) }), "LinearGradient"},
 		"gradient radius":    {func() { canvas.RadialGradient(0, 0, -1, 0, 0, 1, red) }, "-1"},
@@ -150,11 +151,22 @@ func TestRefusals(t *testing.T) {
 }
 
 func TestFontFamilies(t *testing.T) {
-	for _, family := range []canvas.Family{"", canvas.MonoFont, "serif", "Open Sans", `"Exo 2"`, `'Exo 2', "Noto Sans" , sans-serif`, "var(--brand, Georgia), -apple-system", "ヒラギノ角ゴ"} {
+	for _, family := range []canvas.Family{"", canvas.MonoFont, "serif", "Open Sans", "Inherit Me", `"a, inherit, b"`, "var(--x, inherit)", `"Exo 2"`, `'Exo 2', "Noto Sans" , sans-serif`, "var(--brand, Georgia), -apple-system", "ヒラギノ角ゴ"} {
 		page := payload(t, draw(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Family: family}) }))
 		if !strings.Contains(page, `"font":["400 1px `) {
 			t.Errorf("%q is drawn as %s", family, page)
 		}
+	}
+	// With one of these the browser ignores the size and the weight too.
+	for _, family := range []canvas.Family{"inherit", "Exo, INITIAL", "revert-layer , serif", "\"a\rb\"", "'a\fb'", "var(--x, a;b)", "var(--x, })", "var(--x, a!b)"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%q is taken", family)
+				}
+			}()
+			draw(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Family: family}) })
+		}()
 	}
 }
 
@@ -170,8 +182,16 @@ func TestAlphaIsHeldToItsRange(t *testing.T) {
 	if got := payload(t, draw(func(c *canvas.Context) { c.SetGlobalAlpha(-1); c.SetGlobalAlpha(2) })); !strings.HasSuffix(got, `"run":[0,0,0,1]}`) {
 		t.Errorf("SetGlobalAlpha(-1) and (2) record %s", got)
 	}
-	// A share of a total can land a rounding step past 1.
-	canvas.ConicGradient(0, 0, 0, canvas.Stop{At: math.Nextafter(1, 2), Color: canvas.Primary})
+	// A share of a total can land a rounding step past 1, and what is left of
+	// one a step below 0.
+	left := 0.3
+	for _, share := range []float64{0.1, 0.2} {
+		left -= share
+	}
+	stops := canvas.ConicGradient(0, 0, 0, canvas.Stop{At: math.Nextafter(1, 2), Color: canvas.Primary}, canvas.Stop{At: left, Color: canvas.Primary}).Stops()
+	if left >= 0 || stops[0].At != 1 || stops[1].At != 0 {
+		t.Errorf("stops a step past the ends are at %v and %v, the second given as %v", stops[0].At, stops[1].At, left)
+	}
 }
 
 func TestMarkup(t *testing.T) {
@@ -221,6 +241,10 @@ func TestAWholeTurnGoesItsOwnWay(t *testing.T) {
 		{1, 1 - whole, canvas.Counterclockwise, 1 - whole},
 		{1, 1 + math.Pi, canvas.Counterclockwise, 1 + math.Pi},
 		{1, 0, canvas.Clockwise, 0},
+		{1, 1, canvas.Clockwise, 1},
+		{1, 1 - 5, canvas.Clockwise, 1 - 5},
+		// The browser reads these angles as less than a whole turn.
+		{2.22, 2.22 - whole, canvas.Clockwise, 2.22 + whole},
 	} {
 		calls := canvas.Record(canvas.Config{Width: 100, Height: 50, Label: "x", Draw: func(c *canvas.Context) {
 			c.Arc(10, 10, 5, tc.from, tc.to, tc.turn)

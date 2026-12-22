@@ -123,6 +123,173 @@ func drawStyles(c *canvas.Context) {
 	c.DrawImage("/ramp.png", 460, 320, 128, -12)
 }
 
+// corners has a cell of 100 by 100 for each place where a browser ends, joins
+// or places a mark in a way of its own.
+var corners = []func(*canvas.Context){
+	// Only the lines whose dash does not reach its end have an open corner.
+	func(c *canvas.Context) { c.SetLineDash(45, 10); c.StrokeRect(20, 20, 50, 50) },
+	func(c *canvas.Context) { c.SetLineDash(1e4, 10); c.StrokeRect(20, 20, 50, 50) },
+	func(c *canvas.Context) { c.SetLineDash(40, 14); c.StrokeRect(75, 75, -50, -40) },
+	func(c *canvas.Context) {
+		c.SetLineDash(40, 14)
+		c.Rect(75, 30, -50, 40)
+		// The line is above the picture and half of its width is in it.
+		c.MoveTo(-900, -4)
+		c.LineTo(900, -4)
+		c.Stroke()
+	},
+	func(c *canvas.Context) { c.SetLineDash(40, 14); c.RoundRect(75, 30, -50, 40, 12); c.Stroke() },
+	func(c *canvas.Context) { c.SetLineDash(40, 14); c.RoundRect(75, 70, -50, -40, 90); c.Stroke() },
+
+	// A point is a dot when the path has more than it.
+	func(c *canvas.Context) {
+		c.SetLineCap(canvas.RoundCap)
+		c.MoveTo(20, 20)
+		c.LineTo(20, 20)
+		c.MoveTo(50, 50)
+		c.ClosePath()
+		c.ClosePath()
+		c.Polyline([]float64{80, 80, math.NaN(), 20}, []float64{80, 80, 0, 80})
+		c.Rect(80, 20, 0, 0)
+		c.Stroke()
+	},
+	func(c *canvas.Context) {
+		c.Rotate(0.2)
+		c.SetLineCap(canvas.SquareCap)
+		c.Arc(40, 30, 0, 0, 5, canvas.Clockwise)
+		c.MoveTo(80, 60)
+		c.LineTo(80, 60)
+		c.Stroke()
+	},
+	// Dashes leave a point with no dot.
+	func(c *canvas.Context) {
+		c.SetLineJoin(canvas.BevelJoin)
+		c.SetLineWidth(60)
+		c.Arc(50, 50, 4, 0.4, 0.4+math.Pi, canvas.Clockwise)
+		c.Stroke()
+		c.BeginPath()
+		c.SetLineWidth(16)
+		c.SetLineCap(canvas.RoundCap)
+		c.SetLineDash(3, 5)
+		c.MoveTo(20, 20)
+		c.LineTo(20, 20)
+		c.MoveTo(80, 80)
+		c.LineTo(80, 80)
+		c.Stroke()
+	},
+	func(c *canvas.Context) {
+		c.SetLineJoin(canvas.BevelJoin)
+		c.SetLineCap(canvas.RoundCap)
+		c.MoveTo(20, 20)
+		c.LineTo(80, 30)
+		c.LineTo(40, 80)
+		c.ClosePath()
+		c.ClosePath()
+		c.Stroke()
+		c.BeginPath()
+		c.MoveTo(50, 50)
+		c.LineTo(50, 50)
+		c.Stroke()
+	},
+	func(c *canvas.Context) {
+		c.SetLineCap(canvas.SquareCap)
+		c.SetLineDash(0, 30)
+		c.MoveTo(10, 20)
+		c.LineTo(90, 80)
+		c.Stroke()
+	},
+	// Longer than a line that is all in the picture may be.
+	func(c *canvas.Context) {
+		c.SetLineDash(1, 0.6)
+		c.SetLineWidth(4)
+		c.Translate(-4e5, 0)
+		c.Scale(10, 1)
+		c.MoveTo(0, 30)
+		c.LineTo(8e4, 30)
+		c.Stroke()
+	},
+
+	// What is left of a path after a shape.
+	func(c *canvas.Context) { c.RoundRect(75, 75, -50, -50, 12); c.LineTo(50, 50); c.Stroke() },
+	func(c *canvas.Context) {
+		c.SetLineWidth(24)
+		c.FillCircles([]float64{20, math.MaxFloat64, 50}, []float64{20, 20, 50}, 30)
+		c.Stroke()
+	},
+	func(c *canvas.Context) {
+		c.Polyline([]float64{10, 40, 50, 60, 90}, []float64{50, 50, math.MaxFloat64, 50, 50})
+		c.Stroke()
+	},
+	// A ring and a slice end as they would with no corners in them.
+	func(c *canvas.Context) {
+		c.SetLineWidth(40)
+		c.Arc(50, 50, 25, 0.4, 0.4+2*math.Pi, canvas.Clockwise)
+		c.Stroke()
+	},
+	func(c *canvas.Context) {
+		c.SetLineWidth(17)
+		c.MoveTo(20, 80)
+		c.LineTo(20, 40)
+		c.Arc(50, 40, 30, -2.6, 0.3, canvas.Clockwise)
+		c.ClosePath()
+		c.Stroke()
+	},
+	func(c *canvas.Context) {
+		c.MoveTo(20, 20)
+		c.ArcTo(60, 20, 80, 20, 30)
+		c.LineTo(80, 60)
+		c.ArcTo(80, 80, 80, 80, 30)
+		c.Stroke()
+	},
+
+	func(c *canvas.Context) { c.DrawImage("/ramp.png", 10.4, 10.6, 75.3, 60.3) },
+	func(c *canvas.Context) { c.DrawImage("/ramp.png", 90.5, 80.5, -75.3, -0.4) },
+	func(c *canvas.Context) {
+		c.SetFont(canvas.Font{Size: 30, Weight: 700, Family: goFont})
+		c.FillText("HEH", 12, 40.45)
+		c.FillText("HEH", 12, 80.55)
+	},
+	func(c *canvas.Context) {
+		c.FillRect(10, 10, 80, 80)
+		c.SetGlobalAlpha(0.3)
+		c.ClearRect(80, 80, -60, -60)
+	},
+	// These draw nothing, so they leave what is there.
+	func(c *canvas.Context) {
+		c.FillRect(10, 10, 80, 80)
+		c.SetGlobalComposite(canvas.Copy)
+		c.BeginPath()
+		c.Fill()
+		c.MoveTo(50, 50)
+		c.LineTo(50, 50)
+		c.Stroke()
+	},
+	func(c *canvas.Context) {
+		c.SetFillStyle(canvas.LinearGradient(10, 0, 90, 0, canvas.Stop{Color: "oklab(0.45 -0.03 -0.15)"}, canvas.Stop{At: 1, Color: "oklch(0.88 0.15 100)"}))
+		c.Rect(10, 10, 80, 80)
+		c.Fill()
+		c.SetFillStyle(blue)
+		c.Scale(0, 1)
+		c.Fill()
+		c.Stroke()
+	},
+}
+
+func drawCorners(c *canvas.Context) {
+	for i, draw := range corners {
+		c.Save()
+		c.Translate(float64(i%6)*100, float64(i/6)*100)
+		c.Rect(0, 0, 100, 100)
+		c.Clip()
+		c.SetFillStyle(blue)
+		c.SetStrokeStyle(red)
+		c.SetLineWidth(16)
+		c.BeginPath()
+		draw(c)
+		c.Restore()
+	}
+}
+
 // drawWords has text that is squeezed, turned over or has no room.
 func drawWords(c *canvas.Context) {
 	c.SetFillStyle(canvas.Text)

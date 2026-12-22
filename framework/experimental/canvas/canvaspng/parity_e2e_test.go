@@ -240,7 +240,7 @@ func (s screen) RenderCtx(context.Context) render.HTML {
 
 var scenes = map[string]func(*canvas.Context){
 	"paths": drawPaths, "paints": drawPaints, "composites": drawComposites, "text": drawText,
-	"turns": drawTurns, "styles": drawStyles, "words": drawWords,
+	"turns": drawTurns, "styles": drawStyles, "words": drawWords, "corners": drawCorners,
 }
 
 type labelPlace struct {
