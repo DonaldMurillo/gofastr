@@ -391,6 +391,15 @@ func TestStrokesStaySmall(t *testing.T) {
 			c.LineTo(800, 150)
 			c.Stroke()
 		}, 100 << 20},
+		"short lines of a thick pen": {func(c *canvas.Context) {
+			c.SetLineDash(0.5, 0.5)
+			c.SetLineWidth(280)
+			for i := range 40_000 {
+				c.MoveTo(float64(i%793), 150)
+				c.LineTo(float64(i%793+7), 150)
+			}
+			c.Stroke()
+		}, 100 << 20},
 	} {
 		cfg := canvas.Config{Width: 800, Height: 300, Label: name, Draw: tc.draw}
 		if got, err := allocated(cfg, canvaspng.Options{}); err != nil || got > tc.most {
@@ -651,6 +660,7 @@ func TestCapsKeepTheirShade(t *testing.T) {
 		"two kinds of dots":  {0.5, canvas.RoundCap, []float64{0.1, 0.3, 0, 0.45}, 0.4464},
 		"millions of dashes": {0.5, canvas.ButtCap, []float64{0.0005, 0.0005}, 0.25},
 		"gaps too small":     {1.5, canvas.RoundCap, []float64{0, 0.4}, 1.5},
+		"gaps nearly full":   {0.625, canvas.RoundCap, []float64{0, 0.3125}, 0.5979},
 	} {
 		img, err := canvaspng.Render(canvas.Config{Width: 800, Height: 4 * lines, Label: name, Draw: func(c *canvas.Context) {
 			c.SetLineWidth(tc.width)
@@ -715,35 +725,60 @@ func paint(img *image.RGBA) float64 {
 }
 
 func TestShortLinesKeepTheirShade(t *testing.T) {
+	line := func(long float64) func(c *canvas.Context, x, y float64) {
+		return func(c *canvas.Context, x, y float64) {
+			c.MoveTo(x+2, y+3)
+			c.LineTo(x+2+long, y+3)
+		}
+	}
+	two := func(c *canvas.Context, x, y float64) {
+		line(30)(c, x, y)
+		line(2.9)(c, x, y+4)
+	}
+	triangle := func(c *canvas.Context, x, y float64) {
+		c.MoveTo(x+2, y+2)
+		c.LineTo(x+8, y+2)
+		c.LineTo(x+2, y+6)
+		c.ClosePath()
+	}
 	for name, tc := range map[string]struct {
-		long, width float64
-		cap         canvas.Cap
-		dash        []float64
-		many        int
+		shape        func(c *canvas.Context, x, y float64)
+		cell         image.Point
+		width        float64
+		cap          canvas.Cap
+		dash         []float64
+		offset       float64
+		many, within float64
 	}{
-		"one dash each":           {6, 2, canvas.RoundCap, []float64{3, 3}, 85_000},
-		"a few dots each":         {6, 1, canvas.RoundCap, []float64{0, 1.5}, 130_000},
-		"too many dashes to draw": {6.5, 1, canvas.ButtCap, []float64{0.1, 0.1}, 130_000},
+		"dashes that fit":          {line(6), image.Pt(10, 6), 2, canvas.RoundCap, []float64{3, 3}, 0, 85_000, 0.001},
+		"tiny dashes":              {line(6.5), image.Pt(10, 6), 1, canvas.ButtCap, []float64{0.1, 0.1}, 0, 130_000, 0.01},
+		"part of a long pattern":   {line(6.5), image.Pt(10, 6), 1, canvas.ButtCap, slices.Repeat([]float64{0.1}, 80), 0, 130_000, 0.01},
+		"a dot at both ends":       {line(60.06), image.Pt(64, 6), 1, canvas.SquareCap, []float64{0, 3}, 0, 27_972, 0.01},
+		"two dashes each":          {line(6), image.Pt(10, 8), 2, canvas.RoundCap, []float64{1, 4}, 0, 100_000, 0.02},
+		"one dash in the second":   {two, image.Pt(34, 10), 2, canvas.RoundCap, []float64{3, 3}, 0, 40_000, 0.02},
+		"a gap at the start":       {line(12), image.Pt(16, 6), 1, canvas.RoundCap, []float64{1, 3, 1, 3}, 5.5, 150_000, 0.02},
+		"a dash across the corner": {triangle, image.Pt(12, 10), 1, canvas.RoundCap, []float64{3, 2.5}, 0, 90_000, 0.03},
+		"a gap at the corner":      {triangle, image.Pt(12, 10), 1, canvas.RoundCap, []float64{2, 2.5}, 3, 90_000, 0.03},
 	} {
-		each := func(lines int) float64 {
-			img, err := canvaspng.Render(canvas.Config{Width: 4000, Height: 6 * (lines/400 + 1), Label: name, Draw: func(c *canvas.Context) {
+		each := func(shapes int) float64 {
+			across := 4000 / tc.cell.X
+			img, err := canvaspng.Render(canvas.Config{Width: 4000, Height: tc.cell.Y * (shapes/across + 1), Label: name, Draw: func(c *canvas.Context) {
 				c.SetLineWidth(tc.width)
 				c.SetLineCap(tc.cap)
 				c.SetLineDash(tc.dash...)
-				for i := range lines {
-					x, y := float64(10*(i%400)+2), float64(6*(i/400)+3)
-					c.MoveTo(x, y)
-					c.LineTo(x+tc.long, y)
+				c.SetLineDashOffset(tc.offset)
+				for i := range shapes {
+					tc.shape(c, float64(tc.cell.X*(i%across)), float64(tc.cell.Y*(i/across)))
 				}
 				c.Stroke()
 			}}, canvaspng.Options{Background: "transparent"})
 			if err != nil {
 				t.Fatal(name, err)
 			}
-			return paint(img) / float64(lines)
+			return paint(img) / float64(shapes)
 		}
-		if got, want := each(tc.many), each(400); math.Abs(got-want) > 0.02*want {
-			t.Errorf("%s: a line has %.2f pixels of paint, want %.2f", name, got, want)
+		if got, want := each(int(tc.many)), each(400); math.Abs(got-want) > tc.within*want {
+			t.Errorf("%s: a shape has %.3f pixels of paint, want %.3f", name, got, want)
 		}
 	}
 }

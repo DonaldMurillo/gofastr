@@ -43,11 +43,15 @@ func arcSteps(radius, sweep float64) int {
 	return int(min(max(math.Ceil(math.Abs(sweep)/(2*math.Acos(1-flatness/radius))), 1), 1024))
 }
 
+// circle has as much area as the circle it stands for, so a small dot keeps its
+// shade.
 func circle(pixels float64) polygon {
-	out := make(polygon, arcSteps(pixels, 2*math.Pi))
+	out := make(polygon, max(3, arcSteps(pixels, 2*math.Pi)))
+	turn := 2 * math.Pi / float64(len(out))
+	r := math.Sqrt(turn / math.Sin(turn))
 	for i := range out {
-		sin, cos := math.Sincos(2 * math.Pi * float64(i) / float64(len(out)))
-		out[i] = point{cos, sin}
+		sin, cos := math.Sincos(turn * float64(i))
+		out[i] = point{r * cos, r * sin}
 	}
 	return out
 }
