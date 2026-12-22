@@ -313,6 +313,10 @@ invariants:
     rule: A SystemBanner renders its dismiss button unless Dismiss points at false.
     enforced_by:
       - test: framework/headless.TestSystemBannerDismissDefaultsToYes
+  - id: summary-checkbox-keeps-its-click
+    rule: A click on a checkbox or radio in a disclosure's summary changes the control and leaves the section open or closed as it was, since cancelling the click would undo the change; any other control in the summary toggles the section.
+    enforced_by:
+      - test: framework/headless.TestE2E_CheckboxInASummaryChanges
   - id: disclosure-refuses-broken-props
     rule: Disclosure panics on a blank Summary, an invalid PersistKey and a Name carrying control bytes, and ExtraAttrs cannot set open or name.
     enforced_by:

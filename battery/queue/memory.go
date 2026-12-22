@@ -483,6 +483,7 @@ func (q *MemoryQueue) enqueue(ctx context.Context, job Job, acquire bool) error 
 	if err := normalizeJob(&job, func(job *Job) { defaultCreatedAt(job, q.now) }); err != nil {
 		return err
 	}
+	captureTraceParent(ctx, &job)
 	q.pmu.Lock()
 	defer q.pmu.Unlock()
 	if q.closed {

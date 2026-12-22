@@ -567,7 +567,7 @@ func runPermissions(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 			continue
 		}
 		d := diag(p, contracts.RuleUnguardedMutation, r.File, r.Pos, fmt.Sprintf(
-			"%s %s is registered outside any group carrying access or middleware", r.Method, r.Pattern))
+			"%s %s: verify found no guard on its group or directly around its handler", r.Method, r.Pattern))
 		d.Evidence = map[string]string{
 			"method": r.Method, "pattern": r.Pattern, "handler": r.Handler,
 		}

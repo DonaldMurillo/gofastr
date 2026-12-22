@@ -246,13 +246,19 @@ func (b *Battery) appCards(ctx context.Context) render.HTML {
 	if len(b.cfg.Cards) == 0 {
 		return ""
 	}
-	cards := make([]render.HTML, len(b.cfg.Cards))
-	for i, c := range b.cfg.Cards {
+	cards := make([]render.HTML, 0, len(b.cfg.Cards))
+	for _, c := range b.cfg.Cards {
+		if !b.cardAllows(ctx, c) {
+			continue
+		}
 		body := b.buildSlot(ctx, "card "+c.Key, c.Build)
 		if c.Poll > 0 {
 			body = polled(b.cardPath(c.Key), c.Poll.String(), body)
 		}
-		cards[i] = ui.Card(ui.CardConfig{Heading: c.Title.Text(ctx), HeadingLevel: 2}, body)
+		cards = append(cards, ui.Card(ui.CardConfig{Heading: c.Title.Text(ctx), HeadingLevel: 2}, body))
+	}
+	if len(cards) == 0 {
+		return ""
 	}
 	return ui.Grid(ui.GridConfig{Min: "20rem", Gap: ui.GapLG}, cards...)
 }

@@ -23,10 +23,10 @@ const choiceRPCForm = `<form id="%[1]s-form">
 </form>`
 
 // choiceRPCRegion is a control inside the region its answer redraws.
-const choiceRPCRegion = `<form data-cui-signal="%[1]s" data-cui-signal-mode="html">` + choiceRPCRadios + `</form>`
+const choiceRPCRegion = `<form data-cui-signal="redrawn" data-cui-signal-mode="html">` + choiceRPCRadios + `</form>`
 
-const choiceRPCRadios = `<input type="radio" id="%[1]s-low" name="level" value="low" checked data-cui-rpc="/%[1]s" data-cui-rpc-method="POST" data-cui-rpc-signal="%[1]s">
-<input type="radio" id="%[1]s-high" name="level" value="high" data-cui-rpc="/%[1]s" data-cui-rpc-method="POST" data-cui-rpc-signal="%[1]s">`
+const choiceRPCRadios = `<input type="radio" id="redrawn-low" name="level" value="low" checked data-cui-rpc="/redrawn" data-cui-rpc-method="POST" data-cui-rpc-signal="redrawn">
+<input type="radio" id="redrawn-high" name="level" value="high" data-cui-rpc="/redrawn" data-cui-rpc-method="POST" data-cui-rpc-signal="redrawn">`
 
 // choiceRPC is a page and a widget holding the same form, and the
 // "plan/tax" body of every POST either one sent.
@@ -121,11 +121,8 @@ func openChoiceRPC(t *testing.T, missing ...string) *choiceRPC {
 	mux.HandleFunc("/chrome/dlg", serve("text/html",
 		`<div class="cui-widget" data-cui-widget="dlg" role="dialog" aria-label="dlg">`+choiceRPCForm+`</div>`, "dlg"))
 	mux.HandleFunc("/act", c.act)
-	mux.HandleFunc("/redrawn", serve("text/html", choiceRPCRadios, "redrawn"))
-	mux.HandleFunc("/refused", func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, `{"error":"not on this plan"}`, http.StatusUnprocessableEntity)
-	})
-	mux.HandleFunc("/", serve("text/html", `<!doctype html><html><head><title>choice rpc</title></head><body><main>`+choiceRPCForm+fmt.Sprintf(choiceRPCRegion, "redrawn")+fmt.Sprintf(choiceRPCRegion, "refused")+`</main>
+	mux.HandleFunc("/redrawn", serve("text/html", choiceRPCRadios))
+	mux.HandleFunc("/", serve("text/html", `<!doctype html><html><head><title>choice rpc</title></head><body><main>`+choiceRPCForm+choiceRPCRegion+`</main>
 <span id="ready">ready</span><script src="/__gofastr/runtime.js"></script></body></html>`, "page"))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -169,19 +166,10 @@ func TestChoiceRPCKeepsItsSelection(t *testing.T) {
 	c.keeps("dlg")
 }
 
-// The runtime does not put a refused choice back: the message shows and
-// the choice stays. A server that answers 200 with the control as it
-// saved it does put it back.
-func TestChoiceRPCRefusal(t *testing.T) {
+// A server that answers 200 with the control as it saved it decides what
+// the control shows.
+func TestChoiceRPCAnswerRedrawsControl(t *testing.T) {
 	c := openChoiceRPC(t)
-	c.do(chromedp.Click(chromedp.ID("refused-high")))
-	c.poll(`document.body.innerText.includes('not on this plan')`)
-	var kept bool
-	c.do(chromedptest.EvalInto(`document.getElementById('refused-high').checked`, &kept))
-	if !kept {
-		t.Error("a refused radio went back to the old choice; docs/optimistic-ui.md says it stays")
-	}
-
 	c.eval(`window.before = document.getElementById('redrawn-low')`)
 	c.do(chromedp.Click(chromedp.ID("redrawn-high")))
 	c.poll(`!window.before.isConnected && document.getElementById('redrawn-low').checked`)

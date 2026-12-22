@@ -63,30 +63,56 @@ func (s *Store) TailLogs(n int, minLevel slog.Level) ([]LogEntry, error) {
 }
 
 func wordMatcher(text string) func(line []byte) bool {
-	var needles [][]byte
-	words := strings.FieldsFunc(text, func(r rune) bool {
-		return r == '=' || r == '→' || unicode.IsSpace(r)
-	})
-	if t := strings.TrimSpace(text); len(t) > 2 && t[0] == '"' && t[len(t)-1] == '"' {
-		words = []string{t[1 : len(t)-1]}
-	}
-	for _, w := range words {
-		n := appendJSONString(nil, w)
-		needles = append(needles, lowerASCII(n[1:len(n)-1]))
-	}
-	if len(needles) == 0 {
+	includes, excludes := parseWordTerms(text)
+	if len(includes) == 0 && len(excludes) == 0 {
 		return func([]byte) bool { return true }
 	}
 	var low []byte
 	return func(line []byte) bool {
 		low = lowerASCII(append(low[:0], line...))
-		for _, n := range needles {
-			if !bytes.Contains(low, n) {
-				return false
-			}
-		}
-		return true
+		return matchWordTerms(low, includes, excludes)
 	}
+}
+
+func parseWordTerms(text string) (includes, excludes [][]byte) {
+	words, quoted := splitWordQuery(text)
+	for _, w := range words {
+		if !quoted && len(w) > 1 && w[0] == '-' {
+			excludes = append(excludes, lowerJSONTerm(w[1:]))
+			continue
+		}
+		includes = append(includes, lowerJSONTerm(w))
+	}
+	return includes, excludes
+}
+
+func splitWordQuery(text string) ([]string, bool) {
+	if t := strings.TrimSpace(text); len(t) > 2 && t[0] == '"' && t[len(t)-1] == '"' {
+		return []string{t[1 : len(t)-1]}, true
+	}
+	words := strings.FieldsFunc(text, func(r rune) bool {
+		return r == '=' || r == '→' || unicode.IsSpace(r)
+	})
+	return words, false
+}
+
+func lowerJSONTerm(w string) []byte {
+	n := appendJSONString(nil, w)
+	return lowerASCII(n[1 : len(n)-1])
+}
+
+func matchWordTerms(low []byte, includes, excludes [][]byte) bool {
+	for _, n := range includes {
+		if !bytes.Contains(low, n) {
+			return false
+		}
+	}
+	for _, n := range excludes {
+		if bytes.Contains(low, n) {
+			return false
+		}
+	}
+	return true
 }
 
 func lowerASCII(b []byte) []byte {
@@ -305,10 +331,16 @@ func (s *Store) LogsWithin(q LogQuery, limit int, budget time.Duration) (out []L
 type TraceQuery struct {
 	// Route, when set, is the exact route listed.
 	Route string
+	// Search, when set, matches route, path, or error text (case-insensitive).
+	Search string
+	// StatusClass, when set ("2xx", "3xx", "4xx", "5xx"), filters by HTTP status class.
+	StatusClass string
 	// Failed lists only traces with a failed span.
 	Failed bool
 	// MinDur lists only traces that took at least this long.
 	MinDur time.Duration
+	// MaxDur, when positive, lists only traces shorter than this duration.
+	MaxDur time.Duration
 	// From and To bound when the trace ended, inclusive; zero leaves a
 	// side open.
 	From, To time.Time
@@ -319,28 +351,118 @@ type TraceQuery struct {
 	OldestFirst bool
 }
 
+func matchesStatusClass(status int, class string) bool {
+	switch class {
+	case "":
+		return true
+	case "2xx":
+		return status >= 200 && status < 300
+	case "3xx":
+		return status >= 300 && status < 400
+	case "4xx":
+		return status >= 400 && status < 500
+	case "5xx":
+		return status >= 500 && status < 600
+	default:
+		return true
+	}
+}
+
+type traceFilter struct {
+	routeNeedle []byte
+	searchLow   string
+	failed      bool
+	statusClass string
+	issue       string
+	minDur      time.Duration
+	maxDur      time.Duration
+}
+
+func newTraceFilter(q TraceQuery) traceFilter {
+	var needle []byte
+	if q.Route != "" {
+		needle = appendJSONString([]byte(`"route":`), q.Route)
+	}
+	return traceFilter{
+		routeNeedle: needle,
+		searchLow:   strings.ToLower(strings.TrimSpace(q.Search)),
+		failed:      q.Failed,
+		statusClass: q.StatusClass,
+		issue:       q.Issue,
+		minDur:      q.MinDur,
+		maxDur:      q.MaxDur,
+	}
+}
+
+func (f traceFilter) parseLine(line []byte) (TraceSummary, bool) {
+	if f.routeNeedle != nil && !bytes.Contains(head(line), f.routeNeedle) {
+		return TraceSummary{}, false
+	}
+	return summary(line)
+}
+
+func (f traceFilter) matchesAttrs(sum TraceSummary) bool {
+	if (f.failed && !sum.Error) || !matchesStatusClass(sum.Status, f.statusClass) {
+		return false
+	}
+	if sum.Dur < f.minDur || (f.maxDur > 0 && sum.Dur >= f.maxDur) {
+		return false
+	}
+	if f.searchLow != "" && !matchesTraceSearch(sum, f.searchLow) {
+		return false
+	}
+	return f.issue == "" || (sum.Error && IssueID(sum) == f.issue)
+}
+
+func (f traceFilter) matchesQuery(line []byte, q TraceQuery) (TraceSummary, bool) {
+	sum, ok := f.parseLine(line)
+	if !ok || !inWindow(sum.Time, q.From, q.To) {
+		return sum, false
+	}
+	return sum, f.matchesAttrs(sum)
+}
+
+func matchesTraceSearch(sum TraceSummary, searchLow string) bool {
+	return strings.Contains(strings.ToLower(sum.Route), searchLow) ||
+		strings.Contains(strings.ToLower(sum.Path), searchLow) ||
+		strings.Contains(strings.ToLower(sum.Err), searchLow)
+}
+
+type scanBudget struct {
+	start  time.Time
+	budget time.Duration
+	seen   int
+}
+
+func newScanBudget(budget time.Duration) scanBudget {
+	return scanBudget{start: time.Now(), budget: budget}
+}
+
+func (b *scanBudget) exceeded() bool {
+	if b.budget <= 0 {
+		return false
+	}
+	b.seen++
+	return b.seen%budgetEvery == 0 && time.Since(b.start) > b.budget
+}
+
+func sliceStep(from, to time.Time, count int) time.Duration {
+	step := to.Sub(from) / time.Duration(count)
+	if step <= 0 {
+		return time.Second
+	}
+	return step
+}
+
 // Traces returns up to limit trace summaries matching q, newest first.
 func (s *Store) Traces(q TraceQuery, limit int) ([]TraceSummary, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	var needle []byte
-	if q.Route != "" {
-		needle = appendJSONString([]byte(`"route":`), q.Route)
-	}
-	match := func(line []byte) (TraceSummary, bool) {
-		if needle != nil && !bytes.Contains(head(line), needle) {
-			return TraceSummary{}, false
-		}
-		sum, ok := summary(line)
-		if !ok || !inWindow(sum.Time, q.From, q.To) || (q.Failed && !sum.Error) || sum.Dur < q.MinDur {
-			return sum, false
-		}
-		return sum, q.Issue == "" || (sum.Error && IssueID(sum) == q.Issue)
-	}
+	filter := newTraceFilter(q)
 	pg := pageOf[TraceSummary]{limit: limit, newestFirst: !q.OldestFirst, at: func(t TraceSummary) time.Time { return t.Time }}
 	err := s.scan(KindTraces, q.From, q.To, !q.OldestFirst, true, func(line []byte) bool {
-		if sum, ok := match(line); ok {
+		if sum, ok := filter.matchesQuery(line, q); ok {
 			pg.add(sum)
 		}
 		return pg.more(line)
@@ -350,6 +472,134 @@ func (s *Store) Traces(q TraceQuery, limit int) ([]TraceSummary, error) {
 		slices.Reverse(out)
 	}
 	return out, err
+}
+
+// LatencyBand defines one row of the latency distribution heatmap.
+type LatencyBand struct {
+	Label string
+	Min   time.Duration
+	Max   time.Duration // 0 means unbounded
+}
+
+// HeatmapBands are the latency bands drawn from slowest (top) to fastest (bottom).
+var HeatmapBands = []LatencyBand{
+	{Label: "> 2 s", Min: 2 * time.Second},
+	{Label: "500 ms–2 s", Min: 500 * time.Millisecond, Max: 2 * time.Second},
+	{Label: "200–500 ms", Min: 200 * time.Millisecond, Max: 500 * time.Millisecond},
+	{Label: "50–200 ms", Min: 50 * time.Millisecond, Max: 200 * time.Millisecond},
+	{Label: "< 50 ms", Min: 0, Max: 50 * time.Millisecond},
+}
+
+// TraceHeatmap counts traces across (latency band × time slice) within budget.
+func (s *Store) TraceHeatmap(q TraceQuery, from, to time.Time, cols int, budget time.Duration) ([][]float64, time.Duration, error) {
+	if cols <= 0 || !to.After(from) {
+		return nil, 0, nil
+	}
+	step := sliceStep(from, to, cols)
+	grid := make([][]float64, len(HeatmapBands))
+	for r := range grid {
+		grid[r] = make([]float64, cols)
+	}
+	filter := newTraceFilter(q)
+	clock := newScanBudget(budget)
+	err := s.scan(KindTraces, from, to, true, true, func(line []byte) bool {
+		if clock.exceeded() {
+			return false
+		}
+		sum, ok := filter.parseLine(line)
+		if !ok || sum.Time.Before(from) || !sum.Time.Before(to) || !filter.matchesAttrs(sum) {
+			return true
+		}
+		recordHeatmapCell(grid, cols, from, step, sum)
+		return true
+	})
+	return grid, step, err
+}
+
+func recordHeatmapCell(grid [][]float64, cols int, from time.Time, step time.Duration, sum TraceSummary) {
+	c := int(sum.Time.Sub(from) / step)
+	if c < 0 {
+		c = 0
+	} else if c >= cols {
+		c = cols - 1
+	}
+	for r, b := range HeatmapBands {
+		if sum.Dur >= b.Min && (b.Max == 0 || sum.Dur < b.Max) {
+			grid[r][c]++
+			return
+		}
+	}
+}
+
+// LogBucket holds severity counts for one time slice of the log histogram.
+type LogBucket struct {
+	Time   time.Time
+	Total  int
+	Errors int
+	Warns  int
+}
+
+// LogHistogram counts matching log lines per time slice within budget.
+func (s *Store) LogHistogram(q LogQuery, from, to time.Time, buckets int, budget time.Duration) ([]LogBucket, error) {
+	if buckets <= 0 || !to.After(from) {
+		return nil, nil
+	}
+	step := sliceStep(from, to, buckets)
+	out := make([]LogBucket, buckets)
+	for i := range out {
+		out[i].Time = from.Add(time.Duration(i) * step)
+	}
+	has := wordMatcher(q.Text)
+	skips := skipPathNeedles(q.SkipPaths)
+	clock := newScanBudget(budget)
+	err := s.scan(KindLogs, from, to, true, false, func(line []byte) bool {
+		if clock.exceeded() {
+			return false
+		}
+		if !has(line) || matchesAnyNeedle(line, skips) {
+			return true
+		}
+		e, ok := entry(line)
+		if !ok || e.Level < q.MinLevel || e.Time.Before(from) || !e.Time.Before(to) {
+			return true
+		}
+		recordLogBucket(out, from, step, e)
+		return true
+	})
+	return out, err
+}
+
+func skipPathNeedles(paths []string) [][]byte {
+	skips := make([][]byte, 0, 2*len(paths))
+	for _, p := range paths {
+		skips = append(skips, UnderNeedles(p)...)
+	}
+	return skips
+}
+
+func matchesAnyNeedle(line []byte, needles [][]byte) bool {
+	for _, n := range needles {
+		if bytes.Contains(line, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func recordLogBucket(out []LogBucket, from time.Time, step time.Duration, e LogEntry) {
+	i := int(e.Time.Sub(from) / step)
+	if i < 0 {
+		return
+	}
+	if i >= len(out) {
+		i = len(out) - 1
+	}
+	out[i].Total++
+	if e.Level >= slog.LevelError {
+		out[i].Errors++
+	} else if e.Level >= slog.LevelWarn {
+		out[i].Warns++
+	}
 }
 
 type pageOf[T any] struct {

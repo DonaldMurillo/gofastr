@@ -93,8 +93,8 @@ func TestRouteTableStopsAtItsLimit(t *testing.T) {
 	if !strings.Contains(out, "10 more routes not listed.") {
 		t.Error("the table does not say what it left out")
 	}
-	if !strings.Contains(out, "GET /r049") || strings.Contains(out, "GET /r050") {
-		t.Error("the rows are not the first fifty")
+	if !strings.Contains(out, fmt.Sprintf("GET /r%03d", routesShown-1)) || strings.Contains(out, fmt.Sprintf("GET /r%03d", routesShown)) {
+		t.Errorf("the rows are not the first %d", routesShown)
 	}
 	if !strings.Contains(out, itel.OtherRoute) || strings.Contains(out, "route=%28other%29") {
 		t.Error("the row for the routes counted together is missing or is a link")
@@ -198,5 +198,30 @@ func TestPeakSaysTheHighestBar(t *testing.T) {
 	}
 	if got := percentOf100(ctx, 37.5); got != "37.5%" && got != "38%" {
 		t.Errorf("percentOf100(37.5) = %q", got)
+	}
+}
+
+func TestRequestsChartCardRendersComparisonForUnalignedWindow(t *testing.T) {
+	s := &Screens{base: "/t"}
+	ctx := context.Background()
+	now := time.Date(2026, 6, 20, 12, 5, 30, 0, time.UTC)
+	first := now.Add(-24 * time.Hour).Truncate(15 * time.Minute)
+	// Current window has 97 buckets (including partial 12:00 bucket), while the
+	// non-overlapping previous 24h window has 96 buckets.
+	d := chartSeriesData{
+		reqVals: make([]float64, 97),
+		reqBars: make([]ui.BarChartBar, 97),
+	}
+	for i := range d.reqVals {
+		d.reqVals[i] = float64(i + 1)
+		d.reqBars[i] = ui.BarChartBar{Label: fmt.Sprintf("%d", i), Value: float64(i + 1)}
+	}
+	prev := make([]itel.StatsPoint, 96)
+	for i := range prev {
+		prev[i] = itel.StatsPoint{N: int64(i + 2)}
+	}
+	out := string(s.requestsChartCard(ctx, spans[1], d, prev, nil, first, now))
+	if !strings.Contains(out, "<title>Previous</title>") || !strings.Contains(out, "fui-line-chart__line--dashed") {
+		t.Fatalf("unaligned 97 vs 96 window suppressed comparison curve:\n%s", out)
 	}
 }

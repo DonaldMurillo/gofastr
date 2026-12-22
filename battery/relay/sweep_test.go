@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -107,17 +108,20 @@ func (d *deadlineTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 }
 
-// A proxied request with no inherited deadline runs under the 30s request deadline.
+// A proxied request with no inherited deadline runs under the 30s request
+// deadline relay.md gives.
 func TestProxiedRequestGetsTheRequestDeadline(t *testing.T) {
-	r := New(defaultCfg("http://127.0.0.1:1/base"))
-	rt := r.routes[0]
-	tr := &deadlineTransport{}
-	rt.proxy.Transport = tr
-	req := httptest.NewRequest(http.MethodGet, "/__gofastr/t/e/x", nil)
-	req.SetPathValue("rest", "x")
-	start := time.Now()
-	r.handler(rt).ServeHTTP(httptest.NewRecorder(), req)
-	if tr.deadline.IsZero() || tr.deadline.Sub(start) > requestDeadline+time.Second || tr.deadline.Sub(start) < requestDeadline-time.Second {
-		t.Fatalf("upstream request deadline %v after start, want %v", tr.deadline.Sub(start), requestDeadline)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		r := New(defaultCfg("http://127.0.0.1:1/base"))
+		rt := r.routes[0]
+		tr := &deadlineTransport{}
+		rt.proxy.Transport = tr
+		req := httptest.NewRequest(http.MethodGet, "/__gofastr/t/e/x", nil)
+		req.SetPathValue("rest", "x")
+		start := time.Now()
+		r.handler(rt).ServeHTTP(httptest.NewRecorder(), req)
+		if got := tr.deadline.Sub(start); got != 30*time.Second {
+			t.Fatalf("the upstream request has %v, want 30s", got)
+		}
+	})
 }

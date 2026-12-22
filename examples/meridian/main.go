@@ -191,7 +191,7 @@ func buildApp() (*framework.App, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	fwApp.RegisterBattery(admin.New(admin.Config{PathPrefix: "/admin", Title: appName, AdminRole: "admin", LoginPath: "/login", UI: appUI, DB: db, AuditTable: "audit_log", AllEntities: true, SavedViews: true, Auth: authMgr, Policy: rolePolicy, GrantStore: grants, Metrics: adminMetrics, Attention: adminAttention, Queue: adminBrowsable(), BulkJobs: adminBulkJobs, Themes: adminThemes, Pages: append([]admin.Page{revenuePage}, telemetryadmin.Pages(tel, "/admin")...), EmailPreviews: adminEmails(), DashboardNew: "customers"}))
+	fwApp.RegisterBattery(admin.New(admin.Config{PathPrefix: "/admin", Title: appName, AdminRole: "admin", LoginPath: "/login", UI: appUI, DB: db, AuditTable: "audit_log", AllEntities: true, SavedViews: true, Auth: authMgr, Policy: rolePolicy, GrantStore: grants, Metrics: adminMetrics, Attention: adminAttention, Queue: adminBrowsable(), BulkJobs: adminBulkJobs, Themes: adminThemes, Cards: []admin.Card{telemetryadmin.DashboardCard(tel, "/admin")}, Pages: append([]admin.Page{revenuePage}, telemetryadmin.Pages(tel, "/admin")...), EmailPreviews: adminEmails(), DashboardNew: "customers"}))
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
 		return nil, "", err

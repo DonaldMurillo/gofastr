@@ -482,8 +482,8 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 		t.Error("src/widgets.js does not dispatch clicks through NS._rpcClick, whose catch reports a missing module")
 	}
 	_, click, _ := strings.Cut(string(boot), "__gofastr._rpcClick =")
-	click, _, _ = strings.Cut(click, "};")
-	if !strings.Contains(click, "_rpc(n).catch(_rpcUnavailable)") {
+	click, _, _ = strings.Cut(click, "\n  };")
+	if _, recovery, _ := strings.Cut(click, "_rpc(n, 0, { on: n.checked }).catch(async () => {"); !strings.Contains(recovery, "await _warnModuleUnavailable('RPC');") {
 		t.Errorf("_rpcClick swallows a module-load failure:\n%s", click)
 	}
 }

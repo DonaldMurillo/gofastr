@@ -43,7 +43,7 @@ func TestWhatACommandMerges(t *testing.T) {
 		"gh pr merge --squash --subject 'Fix 12 things' '#5'":                                      five,
 		"gh pr merge 5 --body 'see --help'":                                                        five,
 		"GH_DEBUG=1 timeout -k 5 60 /usr/bin/gh pr merge --auto 5":                                 five,
-		`GH_TOKEN="$(cat tok)" gh pr merge 5`:                                                      five,
+		`GH_TOKEN="$(cat tok)" gh pr merge 5`:                                                      five, // not-a-secret: synthetic shell command fixture for parser test
 		"if gh pr merge 5; then echo ok; fi":                                                       five,
 		"until gh pr merge 5; do sleep 30; done":                                                   five,
 		"while ! gh pr merge 5; do sleep 30; done":                                                 five,
