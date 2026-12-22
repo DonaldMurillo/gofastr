@@ -543,6 +543,7 @@ func (s *Screens) maybeRequestHeatmap(ctx context.Context, store *itel.Store, tq
 		nf := f
 		nf.minMS, nf.maxMS = minStr, maxStr
 		nf.sinceP, nf.untilP = cursorParam(colFrom), cursorParam(colTo)
+		nf.wkey = "all"
 		return nf.link()
 	})
 }
@@ -1459,13 +1460,7 @@ func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, allIs
 	case selected != nil:
 		detail = s.issueDetailCard(ctx, store, *selected, affected[selected.ID], now, stateFilter, search, wkey)
 	case selID != "":
-		detail = s.issueNotInViewCard(ctx, selID, findIssue(allIssues, selID), stateFilter, search, wkey, now)
-		if detail == "" {
-			detail = ui.EmptyState(ui.EmptyStateConfig{
-				Title: i18nui.TelemetryIssueDetail.Text(ctx), HeadingLevel: 2,
-				Description: i18nui.TelemetryIssueNotInView.Text(ctx),
-			})
-		}
+		detail = s.resolveUnlistedIssueDetail(ctx, store, allIssues, selID, stateFilter, search, wkey, from, now)
 	default:
 		detail = ui.ListDetailPlaceholder(s.issueDetailCard(ctx, store, issues[0], affected[issues[0].ID], now, stateFilter, search, wkey))
 	}
@@ -1475,6 +1470,25 @@ func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, allIs
 		MobileSinglePane: true,
 		BackHref:         link(s.IssuesPath(), "state", stateFilter, "q", search, "window", wkey),
 		BackLabel:        i18nui.TelemetryIssues.Text(ctx),
+	})
+}
+
+func (s *Screens) resolveUnlistedIssueDetail(ctx context.Context, store *itel.Store, allIssues []itel.Issue, selID, stateFilter, search, wkey string, from, now time.Time) render.HTML {
+	found := findIssue(allIssues, selID)
+	if found != nil && matchesIssueState(s.tel.Triage().EffectiveStatus(found.ID, found.Last, now), stateFilter) &&
+		(search == "" || strings.Contains(strings.ToLower(found.Err), strings.ToLower(search)) || strings.Contains(strings.ToLower(found.Route), strings.ToLower(search))) {
+		aff, err := store.IssueAffected(from, now, found.ID, s.tel.Visitors())
+		if err != nil {
+			slog.WarnContext(ctx, "telemetry: read affected users for issue", "err", err)
+		}
+		return s.issueDetailCard(ctx, store, *found, aff, now, stateFilter, search, wkey)
+	}
+	if card := s.issueNotInViewCard(ctx, selID, found, stateFilter, search, wkey, now); card != "" {
+		return card
+	}
+	return ui.EmptyState(ui.EmptyStateConfig{
+		Title: i18nui.TelemetryIssueDetail.Text(ctx), HeadingLevel: 2,
+		Description: i18nui.TelemetryIssueNotInView.Text(ctx),
 	})
 }
 
@@ -1850,7 +1864,7 @@ func (s *Screens) logHistogram(ctx context.Context, store *itel.Store, lq itel.L
 		color := "primary"
 		if b.Errors > 0 && b.Errors*5 >= b.Total {
 			color = "danger"
-		} else if b.Errors > 0 || (b.Warns > 0 && b.Warns*5 >= b.Total) {
+		} else if (b.Errors > 0 && b.Errors*20 >= b.Total) || (b.Warns > 0 && b.Warns*5 >= b.Total) {
 			color = "warning"
 		}
 		bars[i] = ui.BarChartBar{Label: barTime(ctx, b.Time, to), Value: float64(b.Total), Color: color}

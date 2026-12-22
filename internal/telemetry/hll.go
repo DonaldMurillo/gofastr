@@ -207,24 +207,29 @@ func (h *HLL) Clone() *HLL {
 }
 
 const (
-	seenBloomGenBytes = 32 << 10 // 32 KiB per generation (262,144 bits)
+	seenBloomGenBytes = 128 << 10
 	seenBloomBytes    = 2 * seenBloomGenBytes
 	bloomGenBits      = uint64(seenBloomGenBytes) * 8
-	// Rotate active -> prev once 40% of active bits are set (~33k new accounts
-	// per generation), keeping combined false-positive rate under ~5% at any scale.
-	bloomRotateBits = int(bloomGenBits * 2 / 5)
+	bloomRotateBits   = int(bloomGenBits * 2 / 5)
+	anonBloomBytes    = 32 << 10
+	anonBloomBits     = uint64(anonBloomBytes) * 8
 )
 
-// SeenBloom is a 64 KiB two-generation sliding Bloom filter (4 hashes) rotating at 40% fill.
+// SeenBloom is a 256 KiB two-generation sliding Bloom filter (4 hashes) rotating at 40% fill.
 type SeenBloom struct {
 	active     [seenBloomGenBytes]byte
 	prev       [seenBloomGenBytes]byte
 	activeBits int
 }
 
-// TestAndAdd reports whether h1/h2 was NOT previously seen (true = new) and
-// marks it seen in the active generation, rotating when active reaches 40% fill.
+// TestAndAdd reports whether h1/h2 was unseen in both generations and adds it to active.
 func (b *SeenBloom) TestAndAdd(h1, h2 uint64) (isNew bool) {
+	isNew, _ = b.Touch(h1, h2)
+	return isNew
+}
+
+// Touch adds h1/h2 to active and reports whether it was unseen (isNew) and whether active changed (promoted).
+func (b *SeenBloom) Touch(h1, h2 uint64) (isNew, promoted bool) {
 	inPrev := true
 	inActive := true
 	for i := range uint64(4) {
@@ -245,10 +250,33 @@ func (b *SeenBloom) TestAndAdd(h1, h2 uint64) (isNew bool) {
 		clear(b.active[:])
 		b.activeBits = 0
 	}
-	return !inActive && !inPrev
+	return !inActive && !inPrev, !inActive
 }
 
-// Bytes returns the raw 64 KiB two-generation bitset for persistence.
+// AnonBloom is a daily RAM-only 32 KiB Bloom filter deduplicating new anonymous visitors.
+type AnonBloom struct {
+	bits [anonBloomBytes]byte
+}
+
+// TestAndAdd reports whether h1/h2 was unseen today and marks it seen.
+func (a *AnonBloom) TestAndAdd(h1, h2 uint64) bool {
+	seen := true
+	for i := range uint64(4) {
+		pos := (h1 + i*h2) % anonBloomBits
+		mask := byte(1 << (pos & 7))
+		idx := pos >> 3
+		if a.bits[idx]&mask == 0 {
+			seen = false
+			a.bits[idx] |= mask
+		}
+	}
+	return !seen
+}
+
+// Clear resets the daily anonymous filter.
+func (a *AnonBloom) Clear() { clear(a.bits[:]) }
+
+// Bytes returns the raw 256 KiB two-generation bitset for persistence.
 func (b *SeenBloom) Bytes() []byte {
 	out := make([]byte, seenBloomBytes)
 	copy(out[:seenBloomGenBytes], b.active[:])

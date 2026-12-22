@@ -81,7 +81,7 @@ few lines, and link the PR or the docs page for the rest.
   and evict the currently displayed route from the screen cache. See
   [runtime contract](framework/docs/content/runtime-contract.md).
 - `battery/telemetry` adds pseudonymous visitor tracking (per-minute
-  HyperLogLog sketches, a 2-generation 64 KiB sliding `visitors.bloom`
+  HyperLogLog sketches, a 2-generation 256 KiB sliding `visitors.bloom`
   filter, and opt-in `VisitorCookie` off by default), issue triage
   (`Resolve`, `Mute`, `Reopen`, automatic `Regressed` detection), a
   redesigned observability UI (`Overview`, `Requests`, `Issues`, `Logs`,

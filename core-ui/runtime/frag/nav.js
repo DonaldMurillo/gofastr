@@ -24,6 +24,7 @@
   // none of it; the kernel reads the inline block into
   // window.__gofastr_routes before this runs.
   // -----------------------------------------------------------------------
+  const _G = window.__gofastr;
   const routes = new Map(); // path → { preload, layouts, redirect, docScripts }
   const registerRoutes = (routeList) => {
     if (!Array.isArray(routeList)) return;
@@ -71,7 +72,7 @@
     // hook at write time (the commit settles the pick before the apply
     // writes), so a replay keeps the Back/Forward edge rule.
     screenCache.set(path, { html, title, layer: layer || '',
-      vt: (window.__gofastr._navHooks.transition?.pick() || '') });
+      vt: (_G._navHooks.transition?.pick() || '') });
   };
 
   // --- Layout chain primitives ---
@@ -171,8 +172,8 @@
   // A server redirect (X-Gofastr-Location) into another document loads
   // it in place of the requested URL. Both navigators ask before they
   // replace the URL: the boundary reads the locale off location.
-  const _docRedirect = (to) => !window.__gofastr._originOK(to) || (crossesDocBoundary(to) && (location.replace(to), true));
-  window.__gofastr._docRedirect = _docRedirect;
+  const _docRedirect = (to) => !_G._originOK(to) || (crossesDocBoundary(to) && (location.replace(to), true));
+  _G._docRedirect = _docRedirect;
   // fetch follows a 3xx itself (uihost answers one for any target that
   // is not a safe relative path), so only the response URL says where
   // the reader landed. Another origin or another document loads as a
@@ -188,11 +189,11 @@
       return null;
     }
     if (!r.redirected || !r.url) return '';
-    if (!window.__gofastr._sameOrigin(r.url)) { location.replace(r.url); return null; }
+    if (!_G._sameOrigin(r.url)) { location.replace(r.url); return null; }
     const to = resolvePath(r.url);
     return to === path ? '' : _docRedirect(to) ? null : to;
   };
-  window.__gofastr._followed = _followed;
+  _G._followed = _followed;
 
   // Page-owned metadata travels with cached page content, independently of
   // the layout boundaries the navigator keeps. Scripts are never copied.
@@ -236,7 +237,7 @@
     while ((m = re.exec(h)) && !m[2]) if (m[1]) { out += h.slice(i, m.index); i = re.lastIndex; }
     return new DOMParser().parseFromString(_html(m ? out + h.slice(i) : h), 'text/html');
   };
-  window.__gofastr._parseDoc = parseDoc;
+  _G._parseDoc = parseDoc;
   const docCarrier = (source) => {
     const carrier = source.createElement('template');
     carrier.setAttribute('data-cui-page-head', Array.from(source.head.querySelectorAll(':is(meta,link)[data-cui-page-meta],meta[name="csrf-token"]'), node => node.outerHTML).join(''));
@@ -251,7 +252,7 @@
     carrier.setAttribute('data-cui-strings', JSON.stringify(source == document ? _says : _json(source.getElementById('gofastr-strings')?.textContent)));
     return carrier.outerHTML;
   };
-  window.__gofastr._docCarrier = docCarrier;
+  _G._docCarrier = docCarrier;
   // docSeed is a whole document's page-scoped signal seed, as the
   // #gofastr-signals-partial island a partial carries. The head seed
   // mixes scopes; #gofastr-signals-page names its page-scoped keys, so
@@ -272,7 +273,7 @@
     // "</script>" must not end it.
     return '<script type="application/json" id="gofastr-signals-partial">' + JSON.stringify({ p }).replace(/</g, '\\u003c') + '</script>';
   };
-  window.__gofastr._docSeed = docSeed;
+  _G._docSeed = docSeed;
 
   // Cache the initial page so back-navigation to it works instantly.
   // Route through cacheScreen() so the LRU cap is enforced uniformly.
@@ -321,7 +322,7 @@
   // parts pump — and nothing else may decide it. The epoch is the
   // shared NS._navEpoch slot, so the plain navigator, the envelope
   // module's navigator and the demand modules all read one counter.
-  const _navLive = (epoch) => epoch === window.__gofastr._navEpoch;
+  const _navLive = (epoch) => epoch === _G._navEpoch;
 
   // Mini toast used by loadPage failures, strict-CSP-clean (no
   // inline styles since the .cui-nav-toast class is shipped via
@@ -355,9 +356,9 @@
     addEventListener(ev, _userIntent, { capture: true, passive: true });
   }
   const _settleScroll = async (fn) => {
-    const epoch = window.__gofastr._navEpoch;
+    const epoch = _G._navEpoch;
     const u0 = _userScrolls;
-    await window.__gofastr._sheetsFor(document);
+    await _G._sheetsFor(document);
     if (!_navLive(epoch) || _userScrolls !== u0) return;
     fn();
     const x = scrollX, y = scrollY;
@@ -540,7 +541,7 @@
   // The PUBLIC alias every runtime call site uses: modules wrap
   // NS._pushURL to observe leaves (the envelope module's scroll
   // records). Internal callers must not bypass it.
-  const _pushPub = (url, o) => window.__gofastr._pushURL(url, o);
+  const _pushPub = (url, o) => _G._pushURL(url, o);
   // Single choke point for every history write in the runtime (the click
   // hijack, navigate(), RPC X-Gofastr-Push-State, widget/pane deep
   // links, intercepts). Assigns the entry id for scroll restoration,
@@ -563,7 +564,7 @@
     // still loading (a redirect leg) does not: the page left stays
     // shown, and its scrolls stay its own. A rollback to the page shown
     // (_navBase: a failed or declined navigation) makes this entry its.
-    if (!replace || url === window.__gofastr._navBase) _held = 0;
+    if (!replace || url === _G._navBase) _held = 0;
     currentPath = location.pathname + location.search;
   };
 
@@ -588,7 +589,7 @@
   const swapAtSlot = (slot, html) => {
     slot.innerHTML = _html(html);
     mergeSeedFromDOM(slot);
-    window.__gofastr.scanAndLoadCSS(slot);
+    _G.scanAndLoadCSS(slot);
     // Move focus onto the fresh content so keyboard users are not
     // stranded on a detached node. Cells carry tabindex="-1".
     _focusSwapTarget(slot);
@@ -614,7 +615,7 @@
     mergeSeedFromDOM(el);
     // The parent: the new shell root itself carries its layout's
     // data-cui-scope, and the scan reads descendants only.
-    window.__gofastr.scanAndLoadCSS(el.parentNode);
+    _G.scanAndLoadCSS(el.parentNode);
     const m = el.matches('main, [role="main"]') ? el : (el.querySelector('[role="main"]') || el.querySelector('main'));
     if (m) _focusSwapTarget(m);
     return el;
@@ -643,7 +644,7 @@
     if (link) link.textContent = skip;
   };
 
-  window.__gofastr._applyDocShell = applyDocShell;
+  _G._applyDocShell = applyDocShell;
 
   // Shared tail of every successful swap. root is the swapped element,
   // exposed on the navigate event so teardown-aware modules can scope
@@ -657,14 +658,13 @@
   // second Back or Forward to the same page while the first loads
   // moves the entry, and the commit restores the one the browser is on.
   const finishNav = (path, prevPath, cached, root, ps, skipCSRF) => {
-    const G = window.__gofastr;
     ps &&= ps();
     // _navShown counts the swaps this document committed (false before
     // the first): the page generation. It moves when a swap commits,
     // never when a navigation starts, so a form refusal that answers
     // while the old page still shows, or after the navigation failed, is
     // still its page's (src/formerrors.js report).
-    G._navShown++;
+    _G._navShown++;
     applyDocShell(root, cached || skipCSRF);
     if (!ps && (location.hash || (prevPath || '').split('?')[0] != path.split('?')[0])) scrollToHash();
     // A Back/Forward puts the entry's keyed containers back before the
@@ -676,7 +676,7 @@
     // that stayed on screen keeps the offset just restored too. The
     // page shown is the destination now: a listener (a drawer opened
     // on the event) reads no _navBase.
-    G._navBase = null;
+    _G._navBase = null;
     window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path, prevPath, cached, root, restored: !!ps } }));
     // Restore AFTER the navigate listeners ran: overlay scroll-lock
     // releases (panes, modals) fire on that event and would clamp the
@@ -708,17 +708,17 @@
   // route announcement or the swap move to the new page; the
   // transition module reads the incoming vocabulary off it.
   const _swapCommit = async (epoch, from, to, apply, pickSrc, css, title) => {
-    await window.__gofastr._cssReady(css);
+    await _G._cssReady(css);
     if (!_navLive(epoch)) return;
     document.title = title;
     announceRoute(title);
-    const T = window.__gofastr._navHooks.transition;
+    const T = _G._navHooks.transition;
     if (T) return T.commit(epoch, from, to, apply, pickSrc, css);
     apply();
   };
 
   const loadPage = (path, opts) => {
-    if (!window.__gofastr._originOK(path)) return;
+    if (!_G._originOK(path)) return;
     // The router keys on path+search: currentPath, the screen cache and
     // gofastr:navigate's detail.path, in this navigator and the envelope
     // module's. A link click and popstate arrive in that form; the
@@ -1080,7 +1080,7 @@
   const mergeSeedFromDOM = (root) => {
     if (!root || !root.querySelector) return;
     // The feeds the swap brought mark their slots before any value lands.
-    window.__gofastr._fedScan();
+    _G._fedScan();
     const el = root.querySelector('#gofastr-signals-partial');
     if (!el) return paintGlobals(root);
     const data = _json(el.textContent);
@@ -1119,16 +1119,16 @@
   // cart count), but its markup shows the server's value: paintGlobals
   // renders the stored one into root.
   const paintGlobals = (root) => {
-    const store = window.__gofastr._signals;
+    const store = _G._signals;
     root.querySelectorAll('[data-cui-signal]').forEach((node) => {
       const name = node.getAttribute('data-cui-signal');
       const slot = own(store, name) && store[name];
-      if (slot?.global) window.__gofastr._renderSignal(node, slot, slot.value);
+      if (slot?.global) _G._renderSignal(node, slot, slot.value);
     });
   };
-  window.__gofastr._paintGlobals = paintGlobals;
+  _G._paintGlobals = paintGlobals;
   // The intercept module's pane swap applies its answer's seed too.
-  window.__gofastr._mergeSeed = mergeSeedFromDOM;
+  _G._mergeSeed = mergeSeedFromDOM;
 
   // Link clicks: cross-page navigation (/a → /b) is intercepted and
   // handled client-side via partial fetch + cache. No hard refresh.
@@ -1148,7 +1148,8 @@
     const h = a && a.getAttribute('href');
     if (!h || /^(http|\/\/|#|mailto:|tel:)/.test(h)) return null;
     if (a.matches('[download],[data-cui-rpc],[data-cui-open],[data-cui-nav="off"]')) return null;
-    if (a.target && String(a.target).toLowerCase() !== '_self') return null;
+    const t = a.getAttribute('target');
+    if (t && t.toLowerCase() !== '_self') return null;
     return routeEntry(resolvePath(h)) ? a : null;
   };
 
@@ -1195,11 +1196,11 @@
     _navRing = e.detail < 1;
     // The departure itself waits on the navigation guards (kernel
     // _navAsk): it runs now, or after an asynchronous allow, or never.
-    window.__gofastr._navAsk({ to: fullPath + navHash, anchor }, () => {
+    _G._navAsk({ to: fullPath + navHash, anchor }, () => {
       // An intercepting route presents as an overlay when reached from
       // its declared origin. The module owns the URL and the fetch in
       // that case; returning true means it took the navigation.
-      if (window.__gofastr._intercept?.(fullPath, navHash, anchor)) return;
+      if (_G._intercept?.(fullPath, navHash, anchor)) return;
       // Capture the origin BEFORE _pushURL syncs currentPath to the
       // destination, loadPage's X-Gofastr-From must name where the
       // user came from.
@@ -1501,9 +1502,8 @@
   });
 
   const _warmEnv = (e) => {
-    const G = window.__gofastr;
-    if (!G._navHooks.envelope && document.querySelector('[data-cui-outlet],[data-cui-area],template[data-cui-loading]') && _navLink(e.target)) {
-      G.loadModule('envelope').catch(() => {});
+    if (!_G._navHooks.envelope && document.querySelector('[data-cui-outlet],[data-cui-area],template[data-cui-loading]') && _navLink(e.target)) {
+      _G.loadModule('envelope').catch(() => {});
     }
   };
   document.addEventListener('pointerover', _warmEnv, { capture: true, passive: true });

@@ -345,3 +345,123 @@ func TestLayoutOwnedPollEvictsActiveRoute(t *testing.T) {
 		t.Fatalf("layout-owned poll cache eviction: %v", err)
 	}
 }
+
+func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
+	js, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pollMod, ok := Module("poll")
+	if !ok {
+		t.Fatal("missing poll module")
+	}
+	intMod, ok := Module("intercept")
+	if !ok {
+		t.Fatal("missing intercept module")
+	}
+	var listHits, pollHits atomic.Int32
+	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/items/1","intercept":{"from":"/list","as":"drawer"}},{"path":"/other"}]</script>`
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(js))
+	})
+	mux.HandleFunc("/__gofastr/runtime/poll.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(pollMod))
+	})
+	mux.HandleFunc("/__gofastr/runtime/intercept.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(intMod))
+	})
+	mux.HandleFunc("/poll", func(w http.ResponseWriter, r *http.Request) {
+		n := pollHits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<span id="pv">tick-%d</span>`, n)
+	})
+	mux.HandleFunc("/list", func(w http.ResponseWriter, r *http.Request) {
+		n := listHits.Add(1)
+		body := fmt.Sprintf(`<h1 id="v">list-%d</h1><div data-cui-poll="5s" data-cui-poll-src="/poll"><span id="pv">init</span></div><a id="open-drawer" href="/items/1">open</a><a id="to-other" href="/other">other</a>`, n)
+		if r.Header.Get("X-Gofastr-Navigate") == "1" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-Gofastr-Partial", "true")
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>list</title>%s</head><body><main role="main" tabindex="-1">%s</main><script src="/__gofastr/runtime.js"></script></body></html>`, routesJSON, body)
+	})
+	mux.HandleFunc("/items/1", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Gofastr-Partial", "true")
+		w.Header().Set("X-Gofastr-Overlay", "drawer")
+		_, _ = w.Write([]byte(`<div id="drawer-body">item-1</div><a id="drawer-other" href="/other">other</a>`))
+	})
+	mux.HandleFunc("/other", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Gofastr-Partial", "true")
+		_, _ = w.Write([]byte(`<h1 id="v">other</h1><a id="back-list" href="/list">list</a>`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/list"),
+		waitText("#v", "list-1"),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-poll]')?.__fuiPollWired && !!window.__gofastr?.loadedModules?.intercept`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+		// Open intercepted drawer so location.pathname becomes /items/1 while currentPath stays /list.
+		chromedp.Click(chromedp.ID("open-drawer")),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/items/1' && document.querySelector('#drawer-body')?.textContent === 'item-1'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+		// Wait for the poll on /list to tick underneath the open drawer.
+		waitText("#pv", "tick-1"),
+		// Navigate away to /other and return to /list; /list must re-fetch as list-2.
+		chromedp.Click(chromedp.ID("drawer-other")),
+		waitText("#v", "other"),
+		chromedp.Click(chromedp.ID("back-list")),
+		waitText("#v", "list-2"),
+	); err != nil {
+		t.Fatalf("poll swap eviction with open drawer: %v", err)
+	}
+}
+
+func TestSVGAnchorNavigatesClientSide(t *testing.T) {
+	js, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/a"},{"path":"/b"}]</script>`
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(js))
+	})
+	mux.HandleFunc("/a", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>a</title>%s</head><body><main role="main" tabindex="-1"><h1 id="v">a</h1><svg width="80" height="40"><a id="svg-link" href="/b"><rect width="80" height="40" fill="blue"/></a></svg></main><script src="/__gofastr/runtime.js"></script></body></html>`, routesJSON)
+	})
+	mux.HandleFunc("/b", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Gofastr-Partial", "true")
+		_, _ = w.Write([]byte(`<h1 id="v">b</h1>`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	var stayed int
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && typeof window.__gofastr.navigate === 'function'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+		chromedp.Evaluate[chromedp.Void](`window.__stay = 42;`),
+		chromedp.Click(chromedp.ID("svg-link")),
+		waitText("#v", "b"),
+		chromedptest.EvalInto(`window.__stay || 0`, &stayed),
+	); err != nil {
+		t.Fatalf("SVG anchor navigation: %v", err)
+	}
+	if stayed != 42 {
+		t.Fatalf("SVG anchor triggered full page reload (window.__stay=%d, want 42)", stayed)
+	}
+}

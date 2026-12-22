@@ -285,7 +285,7 @@
           s.held = 0;
           s.lastHTML = html;
           el.innerHTML = NS._html?.(html) ?? html;
-          const live = (NS._navBase || location.pathname).split('?')[0];
+          const live = (NS._navBase || NS.currentPath || location.pathname).split('?')[0];
           NS.invalidate?.(NS._unlocalize?.(live) ?? live);
           if (NS.scanAndLoadCSS) NS.scanAndLoadCSS(el);
           refocus(el, was);

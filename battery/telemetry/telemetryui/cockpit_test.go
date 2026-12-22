@@ -254,6 +254,13 @@ func TestIssuesFiltersBeforeTruncatingList(t *testing.T) {
 			t.Fatalf("filtered resolved issue %s (%s) missing (truncated before filtering)", is.ID, is.Err)
 		}
 	}
+
+	// Direct-linked open issue ranked past issuesShown (100) still renders full detail with Resolve.
+	if err := tel.Triage().Set(all[102].ID, itel.IssueOpen, "", 0, now); err != nil {
+		t.Fatal(err)
+	}
+	_, unlistedOpen := get(t, app.Router(), "/telemetry/issues?state=open&sel="+all[102].ID, true)
+	has(t, "unlisted open issue detail", unlistedOpen, []string{all[102].Err, "Resolve", "Mute 1h"}, []string{"no longer in the current filter"})
 }
 
 func TestIssuesResolveDoesNotSubstituteNextIssue(t *testing.T) {
@@ -298,6 +305,15 @@ func TestIssuesResolveDoesNotSubstituteNextIssue(t *testing.T) {
 	if strings.Contains(body, `id="issue-`+secondID+`" aria-current="page"`) {
 		t.Fatalf("second issue must not be highlighted as active while sel=%s is resolved", firstID)
 	}
+
+	// Resolving the final remaining open issue (empty filtered list) also renders the confirmation card with Reopen.
+	if err := tel.Triage().Set(secondID, itel.IssueResolved, "", 0, now); err != nil {
+		t.Fatal(err)
+	}
+	_, emptyFiltered := get(t, app.Router(), "/telemetry/issues?state=open&sel="+secondID, true)
+	has(t, "empty filtered list resolved card", emptyFiltered,
+		[]string{"This issue is no longer in the current filter.", "Reopen", "Resolved"},
+		[]string{"Nothing failed"})
 }
 
 func TestRequestsHeatmapLinksCarryTimeBoundsAndLogsToolbarLayout(t *testing.T) {
@@ -316,9 +332,50 @@ func TestRequestsHeatmapLinksCarryTimeBoundsAndLogsToolbarLayout(t *testing.T) {
 	if !strings.Contains(cellHref, "since=") || !strings.Contains(cellHref, "until=") {
 		t.Fatalf("heatmap cell link missing column time bounds (since/until): %s", cellHref)
 	}
-	// Following the cell link renders the time-slice chip and pauses live polling.
+	// Following the cell link renders the time-slice chip, carries window=all, and pauses live polling.
+	if !strings.Contains(cellHref, "window=all") {
+		t.Fatalf("heatmap cell link missing window=all (1h window would expire slice): %s", cellHref)
+	}
 	_, sliced := get(t, h, cellHref, true)
 	has(t, "heatmap slice", sliced, []string{"Time:"}, []string{"data-cui-poll"})
+
+	// Verify since/until genuinely filters requests AND distinct heatmap columns emit distinct column start times.
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	const earlyID = "ddddddddddddddddddddddddddddddd1"
+	const lateID = "ddddddddddddddddddddddddddddddd2"
+	telemetrytest.Append(t, dir, itel.KindTraces, now.Add(-10*time.Hour),
+		itel.AppendTrace(nil, itel.Trace{Time: now.Add(-10 * time.Hour), TraceID: earlyID, Route: "GET /early", Status: 200, Dur: 10 * time.Millisecond}))
+	telemetrytest.Append(t, dir, itel.KindTraces, now.Add(-10*time.Minute),
+		itel.AppendTrace(nil, itel.Trace{Time: now.Add(-10 * time.Minute), TraceID: lateID, Route: "GET /late", Status: 200, Dur: 10 * time.Millisecond}))
+	tel := telemetry.New(telemetry.Config{Dir: dir, ExternalTracerProvider: true})
+	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
+	app.Mount(uihost.New(appui.NewApp("test")))
+	app.RegisterPlugin(tel)
+	app.RegisterPlugin(telemetryui.New(tel, telemetryui.Config{Authorize: func(context.Context) bool { return true }}))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+
+	sinceStr := url.QueryEscape(now.Add(-time.Hour).Format(time.RFC3339Nano))
+	untilStr := url.QueryEscape(now.Format(time.RFC3339Nano))
+	_, filteredReqs := get(t, app.Router(), "/telemetry/requests?window=all&since="+sinceStr+"&until="+untilStr, true)
+	has(t, "requests since/until filter", filteredReqs, []string{lateID}, []string{earlyID})
+
+	_, twoColList := get(t, app.Router(), "/telemetry/requests", true)
+	hm2 := twoColList[strings.Index(twoColList, `id="telemetry-heatmap"`):]
+	matches := regexp.MustCompile(`<a href="([^"]+)" class="fui-heatmap__link"`).FindAllStringSubmatch(hm2, -1)
+	seenSince := map[string]bool{}
+	for _, mm := range matches {
+		u, err := url.Parse(strings.ReplaceAll(mm[1], "&amp;", "&"))
+		if err == nil && u.Query().Get("since") != "" {
+			seenSince[u.Query().Get("since")] = true
+		}
+	}
+	if len(seenSince) < 2 {
+		t.Fatalf("heatmap cells across two distinct time columns emitted %d distinct since values, want >= 2: %v", len(seenSince), seenSince)
+	}
 
 	// Logs toolbar must keep the quiet-requests toggle outside FilterToolbar so 390px search keeps full width.
 	_, logs := get(t, h, "/telemetry/logs", true)
@@ -351,9 +408,9 @@ func TestNPlusOneUTF8SafeTruncationAndOverviewBuiltinLegends(t *testing.T) {
 	}
 	telemetrytest.Append(t, dir, itel.KindTraces, now.Add(-time.Minute),
 		itel.AppendTrace(nil, itel.Trace{Time: now.Add(-time.Minute), TraceID: utf8ID, Route: "GET /unicode", Status: 200, Dur: 80 * time.Millisecond, Spans: spans}))
-	// Also append 10 log lines (1 error, 9 info) in one bucket so logHistogram uses warning rather than danger.
+	// Append 30 log lines (1 error, 29 info = 3.3% errors) so logHistogram keeps bar primary, not danger or warning.
 	var lbuf []byte
-	for i := range 9 {
+	for i := range 29 {
 		lbuf = append(lbuf, `{"time":"`+now.Add(-time.Duration(i+1)*time.Second).Format(time.RFC3339Nano)+`","level":"INFO","msg":"ok"}`+"\n"...)
 	}
 	lbuf = append(lbuf, `{"time":"`+now.Add(-15*time.Second).Format(time.RFC3339Nano)+`","level":"ERROR","msg":"one err"}`+"\n"...)
@@ -381,8 +438,13 @@ func TestNPlusOneUTF8SafeTruncationAndOverviewBuiltinLegends(t *testing.T) {
 		t.Fatalf("logs page missing telemetry-log-volume card")
 	}
 	histHTML := logBody[svgIdx:]
-	if strings.Contains(histHTML, "fui-bar-chart__bar--danger") {
-		t.Fatalf("1/10 error log bucket should not color bar danger:\n%s", histHTML)
+	if strings.Contains(histHTML, "fui-bar-chart__bar--danger") || strings.Contains(histHTML, "fui-bar-chart__bar--warning") {
+		t.Fatalf("1/30 error log bucket should stay primary, not danger/warning:\n%s", histHTML)
 	}
-	has(t, "log histogram warning", histHTML, []string{"fui-bar-chart__bar--warning"}, nil)
+	has(t, "log histogram primary", histHTML, []string{"fui-bar-chart__bar--primary"}, nil)
+
+	// Overview multi-series charts must emit built-in LineChart legends.
+	h := newApp(t)
+	_, ovBody := get(t, h, "/telemetry/overview", true)
+	has(t, "overview built-in legends", ovBody, []string{"fui-line-chart__legend"}, nil)
 }

@@ -209,6 +209,21 @@ func (p *Plugin) resolveInitConfig(app *framework.App) (itel.Config, error) {
 	}.Resolve()
 }
 
+func (p *Plugin) openVisitors(dir string, c *itel.Collector, logger *slog.Logger) (*itel.VisitorTracker, error) {
+	if p.cfg.NoVisitorTracking {
+		return nil, nil
+	}
+	vt, warn, err := itel.NewVisitorTrackerRecover(dir)
+	if err != nil {
+		return nil, err
+	}
+	if warn != "" && logger != nil {
+		logger.Warn("telemetry: visitor key recovered", "detail", warn)
+	}
+	c.WatchIssues(vt.ObserveTraceIssue)
+	return vt, nil
+}
+
 func (p *Plugin) openComponents(cfg itel.Config, logger *slog.Logger) (*initComponents, error) {
 	w, err := itel.NewWriter(cfg)
 	if err != nil {
@@ -238,15 +253,11 @@ func (p *Plugin) openComponents(cfg itel.Config, logger *slog.Logger) (*initComp
 	p.startedAt = time.Now().UTC()
 	counts.SetRelease(p.release)
 	c.WatchStats(counts)
-	var vt *itel.VisitorTracker
-	if !p.cfg.NoVisitorTracking {
-		vt, err = itel.NewVisitorTracker(cfg.Dir)
-		if err != nil {
-			_ = w.Close()
-			_ = store.Close()
-			return nil, err
-		}
-		c.WatchIssues(vt.ObserveTraceIssue)
+	vt, err := p.openVisitors(cfg.Dir, c, logger)
+	if err != nil {
+		_ = w.Close()
+		_ = store.Close()
+		return nil, err
 	}
 	triage, backup, triageErr := itel.OpenTriageRecover(cfg.Dir)
 	if triage == nil {
@@ -391,7 +402,7 @@ func (p *Plugin) Reader() *itel.Store { return p.store.Load() }
 // the in-progress current minute without waiting for flush.
 func (p *Plugin) LiveRollup() *itel.Rollup { return p.rollup.Load() }
 
-// Visitors returns the non-reversible unique/new user tracker, or nil.
+// Visitors returns the pseudonymous unique/new user tracker, or nil.
 func (p *Plugin) Visitors() *itel.VisitorTracker { return p.visitors.Load() }
 
 // Triage returns the local issue triage store, or nil before Init.

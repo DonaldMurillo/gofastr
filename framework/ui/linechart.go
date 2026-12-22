@@ -563,6 +563,12 @@ func lineChartCSS(_ style.Theme) string {
   fill: var(--color-text-subtle, #71717A);
   font-variant-numeric: tabular-nums;
 }
+[data-cui-comp="ui-line-chart"] .fui-line-chart__ref-label {
+  paint-order: stroke;
+  stroke: var(--color-surface, #fff);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
 .fui-line-chart__line--primary { stroke: var(--color-primary, #18181B); }
 .fui-line-chart__line--info    { stroke: var(--color-info, #1D4ED8); }
 .fui-line-chart__line--success { stroke: var(--color-success, #166534); }
