@@ -42,7 +42,7 @@ export class GoFastrApp extends DurableObject {
       const vars = Object.fromEntries(Object.entries(this.env).filter(([, value]) => typeof value === "string"));
       vars.GOFASTR_SECRET ||= gofastrSecret(store.getMeta("secret"), (s) => store.putMeta("secret", s));
       return gofastrBoot({
-        app: gofastrApp, sqliteModule: gofastrSQLiteModule, store, env: vars, address,
+        host: "cloudflare", app: gofastrApp, sqliteModule: gofastrSQLiteModule, store, env: vars, address,
         overrides: {fetch: gofastrFetch},
         onStop: (err) => {
           console.error(err);

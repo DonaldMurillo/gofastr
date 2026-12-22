@@ -34,6 +34,16 @@ invariants:
     enforced_by:
       - test: internal/wasmhost.TestWorkerRunsTheApp
       - test: examples/teamwork.TestRunsInADurableObject
+  - id: passed-on-request-is-the-servers
+    rule: When the app answers with X-Gofastr-Answer network, a browser build sends the visitor's own request to the server and returns the server's answer, with the origin, site and cookies the browser gives it; the app's answer, without that header, is used only when the fetch fails, and always on Cloudflare.
+    enforced_by:
+      - test: internal/wasmhost.TestTheServerAnswersWhatTheAppPassesOn
+      - test: internal/wasmhost.TestWorkerRunsTheApp
+  - id: app-is-told-its-host
+    rule: GOFASTR_WASM_HOST is browser or cloudflare in the app's environment, and neither an env file nor a Worker's variable changes it.
+    enforced_by:
+      - test: internal/wasmhost.TestTheServerAnswersWhatTheAppPassesOn
+      - test: internal/wasmhost.TestWorkerRunsTheApp
   - id: files-named-by-content
     rule: The two WebAssembly files of a browser build are named by a hash of what they hold, so a cached one is never the wrong version, and building one app twice writes the same bytes.
     enforced_by:
@@ -71,6 +81,16 @@ decisions:
     rejected:
       - option: Fetch the page and write it into the document.
         why: The document would keep boot.html's response headers, so the app's Content-Security-Policy and other headers would not apply to the first page.
+  - id: a-handler-passes-a-request-on
+    date: 2026-12-22
+    status: accepted
+    decision: The app's handler decides, with a response header, that the server answers a request, and its own answer is what the visitor gets without a connection.
+    rejected:
+      - option: List the server's paths in the build or in sw.js.
+        why: The paths would be written down twice, beside the app's routes, and a path that depends on the request could not be listed.
+      - option: Try the server first for every request.
+        why: Each page would wait for the network the app does not need, and a slow connection would be worse than none.
+    upholds: [passed-on-request-is-the-servers]
   - id: vendored-sqlite-binary
     date: 2026-12-22
     status: accepted
