@@ -34,6 +34,11 @@ invariants:
     rule: When a module has its own registry inside a larger Git checkout, check, stop, judge and prove compare paths from the module root and ignore changes outside it.
     enforced_by:
       - test: cmd/primitives.TestChecksRelativeToNestedRegistry
+  - id: a-branch-answers-for-its-own-changes
+    rule: check, judge and stop compare the working tree with the commit HEAD shares with the base, counting MERGE_HEAD while a merge is not yet committed, so a file or rule that only the base changed is not listed. A base that shares no commit with HEAD is compared directly.
+    enforced_by:
+      - test: cmd/primitives.TestAMainThatMovedOnIsNotThisBranchsChange
+      - test: cmd/primitives.TestABaseWithNoSharedCommitIsComparedDirectly
   - id: strict-uses-selected-tree
     rule: Lint and check accept --strict. Check --staged loads project settings and guides from the same index as the rules, even when the working copy opts out.
     enforced_by:
