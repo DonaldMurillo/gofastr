@@ -561,7 +561,7 @@ func TestBridgeRemovesAKilledCommandsProfile(t *testing.T) {
 	}
 	startBridge(t, t.TempDir())
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(left); os.IsNotExist(err) {
+		if found, err := os.ReadDir(temp); err == nil && len(found) == 0 {
 			return
 		}
 		if time.Now().After(deadline) {

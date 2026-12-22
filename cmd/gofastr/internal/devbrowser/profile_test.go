@@ -57,11 +57,8 @@ func TestSweepRemovesOnlyAbandonedProfiles(t *testing.T) {
 			}
 		}
 		SweepProfiles()
-		if _, err := os.Stat(filepath.Join(dir, "Default", "Cookies")); os.IsNotExist(err) != c.gone {
+		if gone(dir) != c.gone || isDir(filepath.Join(dir, "Default")) == c.gone {
 			t.Errorf("%s: gone is %v, want %v", c.name, !c.gone, c.gone)
-		}
-		if _, err := os.Stat(dir); os.IsNotExist(err) != c.gone {
-			t.Errorf("%s: the directory: %v", c.name, err)
 		}
 	}
 
@@ -73,6 +70,9 @@ func TestSweepRemovesOnlyAbandonedProfiles(t *testing.T) {
 		t.Error("a directory with no record was removed")
 	}
 }
+
+// gone is false for a profile that was only set aside.
+func gone(dir string) bool { return !isDir(dir) && !isDir(dir+asideSuffix) }
 
 func isDir(path string) bool {
 	info, err := os.Stat(path)
@@ -92,7 +92,7 @@ func TestSweepKeepsAProfileInUse(t *testing.T) {
 	if SweepProfiles(); !isDir(p.dir) {
 		t.Fatal("a profile was removed under the command that made it")
 	}
-	if p.remove(); isDir(p.dir) {
+	if p.remove(); !gone(p.dir) {
 		t.Error("remove left the profile")
 	}
 }
@@ -137,7 +137,7 @@ func TestSweepFollowsNoLinkOutOfAProfile(t *testing.T) {
 	if _, err := os.Stat(kept); err != nil {
 		t.Errorf("a link led the sweep to another directory: %v", err)
 	}
-	if isDir(dir) {
+	if !gone(dir) {
 		t.Error("the profile that holds a link stayed")
 	}
 }
@@ -155,7 +155,7 @@ func TestSweepTakesAnUnnamedProfileLater(t *testing.T) {
 	if err := os.Chtimes(record, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if SweepProfiles(); isDir(dir) {
+	if SweepProfiles(); !gone(dir) {
 		t.Error("a profile whose start was cut short stays for good")
 	}
 }
@@ -180,7 +180,7 @@ func TestALateWriteLeavesTheRecord(t *testing.T) {
 		SweepProfiles()
 		close(stop)
 		<-stopped
-		if SweepProfiles(); isDir(dir) {
+		if SweepProfiles(); !gone(dir) {
 			t.Fatal("a late write kept the profile from every later sweep")
 		}
 	}

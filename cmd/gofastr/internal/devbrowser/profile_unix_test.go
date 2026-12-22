@@ -19,7 +19,7 @@ func TestSweepLeavesAnotherUsersDirectory(t *testing.T) {
 		t.Error("a sweep took a directory another user owns")
 	}
 	userID = me
-	if SweepProfiles(); isDir(dir) {
+	if SweepProfiles(); !gone(dir) {
 		t.Error("a sweep left the user's own")
 	}
 }
