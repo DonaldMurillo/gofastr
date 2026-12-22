@@ -33,6 +33,13 @@ func (h *httpHost) preflight() error {
 	}
 	h.network = "tcp"
 	if h.ln == nil {
+		platform, err := a.platformListener()
+		if err != nil {
+			return fmt.Errorf("listen and serve: %w", err)
+		}
+		h.ln = platform
+	}
+	if h.ln == nil {
 		passed, err := sdlisten.Inherited()
 		if err != nil {
 			return fmt.Errorf("listen and serve: %w", err)

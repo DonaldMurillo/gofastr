@@ -1,6 +1,7 @@
 package buildcmd
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,6 +18,35 @@ func TestBuildUsageListsEveryFlag(t *testing.T) {
 		}
 		if !strings.Contains(usage, flag) {
 			t.Errorf("build usage does not mention %s", flag)
+		}
+	}
+}
+
+func TestBuildTargetFlags(t *testing.T) {
+	usage := clitest.CovT_capStdout(t, printBuildUsage)
+	for _, c := range []struct {
+		args   []string
+		output string // empty when the flags are refused
+	}{
+		{[]string{"--target=browser"}, filepath.Join("dist", "browser")},
+		{[]string{"--target", "cloudflare"}, filepath.Join("dist", "cloudflare")},
+		{[]string{"--target=browser", "-o=site"}, "site"},
+		{[]string{"--target=browser", "--env-file=app.env"}, filepath.Join("dist", "browser")},
+		{[]string{"--target=cloudflare", "--check"}, filepath.Join("dist", "cloudflare")},
+		{[]string{"--target=wasi"}, ""},
+		{[]string{"--target="}, ""},
+		{[]string{"--check"}, ""},
+		{[]string{"--env-file=app.env"}, ""},
+		{[]string{"--target=cloudflare", "--env-file=app.env"}, ""},
+		{[]string{"--target=browser", "--check", "-o=site"}, ""},
+		{[]string{"--target=browser", "--check", "--env-file=app.env"}, ""},
+	} {
+		opts, err := parseBuildOptions(c.args)
+		if opts.output != c.output || (err == nil) != (c.output != "") {
+			t.Errorf("parseBuildOptions(%q) writes to %q, %v, want %q", c.args, opts.output, err, c.output)
+		}
+		if name, _, _ := strings.Cut(c.args[0], "="); !strings.Contains(usage, name) {
+			t.Errorf("build usage does not mention %s", name)
 		}
 	}
 }
