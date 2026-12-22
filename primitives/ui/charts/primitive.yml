@@ -12,6 +12,7 @@ code:
   - framework/ui/chart_empty.go
   - framework/ui/chart_finite.go
   - framework/ui/chart_palette.go
+  - internal/nicenum/
   - framework/ui/ago.go
   - framework/ui/animatedcounter.go
   - framework/ui/counter.go
@@ -280,7 +281,7 @@ decisions:
   - id: chart-log10-for-subnormals
     date: 2026-11-16
     status: accepted
-    decision: chartLog10 computes a subnormal's log through math.Log2, and keeps math.Log10 for normal values.
+    decision: nicenum.Log10 computes a subnormal's log through math.Log2, and keeps math.Log10 for normal values.
     rejected:
       - option: math.Log10 for every value.
         why: On amd64 math.Log reads a subnormal as normal, and log10(1e-310) came out -307.95.

@@ -745,6 +745,9 @@ func setupServer() *framework.App {
 	// battery/print demo documents under /print/*.
 	registerPrintDemos(fwApp)
 
+	mountCanvasDemo(fwApp.Router())
+	fwApp.Use(siteRequests.middleware)
+
 	// ── Live-dashboard demo wiring (additive) ───────────────────
 	// /examples/live-dashboard, a queue
 	// ops dashboard fed by SSE island push. The demo state lives in
@@ -922,6 +925,7 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 	// dashboard fed by SSE island push. The ticker that advances the
 	// demo state is wired in setupServer; see screen_livedash.go.
 	group.Screen(groupScreen("/examples/live-dashboard", &LiveDashboardScreen{}), nil)
+	group.Screen(groupScreen("/examples/canvas", &CanvasScreen{}), nil)
 
 	// The headless showcases stay out of the docs layer on purpose:
 	// each renders a whole themed product page (its own theme scope), so a

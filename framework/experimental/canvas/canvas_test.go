@@ -7,8 +7,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	corehtml "github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
@@ -55,7 +57,7 @@ func TestDrawingWire(t *testing.T) {
 
 func TestNonFiniteDropsTheCall(t *testing.T) {
 	for name, bad := range map[string]float64{"NaN": math.NaN(), "+Inf": math.Inf(1), "-Inf": math.Inf(-1), "past float32": 1e300} {
-		got := payload(t, draw(func(c *canvas.Context) {
+		page := draw(func(c *canvas.Context) {
 			c.MoveTo(1, 2)
 			c.LineTo(bad, 2)
 			c.Arc(1, 2, bad, 0, 1, canvas.Clockwise)
@@ -63,10 +65,16 @@ func TestNonFiniteDropsTheCall(t *testing.T) {
 			c.SetGlobalAlpha(bad)
 			c.SetLineDash(1, bad)
 			c.SetShadow(canvas.Shadow{Color: canvas.Danger, Blur: 1, Y: bad})
+			c.FillCircles([]float64{1}, []float64{2}, bad)
+			c.Place("<p>x</p>", bad, 0, 1, 1)
+			c.Label("x", bad, 0, canvas.AlignLeft, canvas.TopBaseline)
 			c.LineTo(3, 4)
-		}))
-		if want := `{"w":100,"h":50,"ops":["moveTo nn","lineTo nn"],"run":[0,1,2,1,3,4]}`; got != want {
+		})
+		if got, want := payload(t, page), `{"w":100,"h":50,"ops":["moveTo nn","lineTo nn"],"run":[0,1,2,1,3,4]}`; got != want {
 			t.Errorf("%s: drawing\n got %s\nwant %s", name, got, want)
+		}
+		if strings.Contains(string(page), "data-fui-canvas-box") {
+			t.Errorf("%s: a dropped Place left its HTML in the page", name)
 		}
 	}
 }
@@ -89,7 +97,6 @@ func TestRefusals(t *testing.T) {
 		"line width":         {call(func(c *canvas.Context) { c.SetLineWidth(0) }), "lineWidth"},
 		"miter limit":        {call(func(c *canvas.Context) { c.SetMiterLimit(-1) }), "miterLimit"},
 		"dash":               {call(func(c *canvas.Context) { c.SetLineDash(1, -1) }), "SetLineDash"},
-		"alpha":              {call(func(c *canvas.Context) { c.SetGlobalAlpha(1.5) }), "SetGlobalAlpha"},
 		"arc radius":         {call(func(c *canvas.Context) { c.Arc(0, 0, -1, 0, 1, canvas.Clockwise) }), "Arc"},
 		"arcTo radius":       {call(func(c *canvas.Context) { c.ArcTo(0, 0, 1, 1, -1) }), "ArcTo"},
 		"ellipse radius":     {call(func(c *canvas.Context) { c.Ellipse(0, 0, 1, -1, 0, 0, 1, canvas.Clockwise) }), "Ellipse"},
@@ -105,6 +112,17 @@ func TestRefusals(t *testing.T) {
 		"color url":          {call(func(c *canvas.Context) { c.SetFillStyle(canvas.Color("url(x)")) }), "url(x)"},
 		"font size":          {call(func(c *canvas.Context) { c.SetFont(canvas.Font{}) }), "Size"},
 		"font weight":        {call(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Weight: 1001}) }), "1001"},
+		"columns":            {call(func(c *canvas.Context) { c.Polyline([]float64{1}, nil) }), "1 xs and 0 ys"},
+		"circles radius":     {call(func(c *canvas.Context) { c.FillCircles(nil, nil, -1) }), "FillCircles"},
+		"link without id":    {call(func(c *canvas.Context) { c.Link("/a", "A", 0, 0, 1, 1) }), "Config.ID"},
+		"link without label": {call(func(c *canvas.Context) { c.Link("/a", "", 0, 0, 1, 1) }), "label"},
+		"transition":         {config(canvas.Config{Width: 1, Height: 1, Label: "x", Draw: noop, Transition: time.Second}), "Config.ID"},
+		"negative time":      {config(canvas.Config{Width: 1, Height: 1, Label: "x", Draw: noop, ID: "a", Transition: -1}), "negative"},
+		"select without id":  {config(canvas.Config{Width: 1, Height: 1, Label: "x", Draw: noop, Select: &canvas.Select{Label: "x", Action: interactive.Get("/a")}}), "Config.ID"},
+		"select label":       {config(canvas.Config{Width: 1, Height: 1, Label: "x", Draw: noop, ID: "a", Select: &canvas.Select{Action: interactive.Get("/a")}}), "Select.Label"},
+		"select post":        {config(canvas.Config{Width: 1, Height: 1, Label: "x", Draw: noop, ID: "a", Select: &canvas.Select{Label: "x", Action: interactive.Post("/a")}}), "interactive.Get"},
+		"label align":        {call(func(c *canvas.Context) { c.Label("a", 0, 0, canvas.AlignStart, canvas.TopBaseline) }), "start"},
+		"label baseline":     {call(func(c *canvas.Context) { c.Label("a", 0, 0, canvas.AlignLeft, canvas.HangingBaseline) }), "hanging"},
 		"image":              {call(func(c *canvas.Context) { c.DrawImage("", 0, 0, 1, 1) }), "src"},
 		"gradient stops":     {func() { canvas.LinearGradient(0, 0, 1, 1) }, "no stops"},
 		"gradient stop":      {func() { canvas.ConicGradient(0, 0, 0, canvas.Stop{At: 2, Color: canvas.Primary}) }, "stop at 2"},
@@ -132,8 +150,10 @@ func TestAlphaIsHeldToItsRange(t *testing.T) {
 	if got, want := canvas.Primary.Alpha(math.NaN()), canvas.Primary.Alpha(0); got != want {
 		t.Errorf("Alpha(NaN) = %s, want %s", got, want)
 	}
+	if got := payload(t, draw(func(c *canvas.Context) { c.SetGlobalAlpha(-1); c.SetGlobalAlpha(2) })); !strings.HasSuffix(got, `"run":[0,0,0,1]}`) {
+		t.Errorf("SetGlobalAlpha(-1) and (2) record %s", got)
+	}
 	// A share of a total can land a rounding step past 1.
-	draw(func(c *canvas.Context) { c.SetGlobalAlpha(math.Nextafter(1, 2)) })
 	canvas.ConicGradient(0, 0, 0, canvas.Stop{At: math.Nextafter(1, 2), Color: canvas.Primary})
 }
 
