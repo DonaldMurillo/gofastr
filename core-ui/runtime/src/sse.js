@@ -36,6 +36,8 @@
 //     at boot and after every apply; if one is
 //     present, idle-loads this module.
 //   - reconnects on transport error with capped, jittered exponential backoff.
+//   - closes the transport while the page is out of sight, unless a
+//     [data-cui-push] island is on it, and reopens it in sight.
 //   - closes the transport on pagehide and re-establishes it on a
 //     bfcache restore (pageshow.persisted). See the lifecycle block.
 (() => {
@@ -199,7 +201,12 @@
   // requires this module, so loading it loads this one, and content that
   // follows a channel ([data-cui-live-ch]) counts only once that module
   // can name what the stream joins.
-  const PUSH_TARGETS = '[data-cui-push],[data-hui-system-offline]';
+  //
+  // want: a page out of sight holds a stream only for a pushed island,
+  // or six open tabs take every connection. Live data reads itself again
+  // when a stream opens; a pushed island cannot.
+  const want = () => !away && document.querySelector(document.hidden ? '[data-cui-push]' :
+    NS._liveJ ? '[data-cui-push],[data-hui-system-offline],[data-cui-live-ch]' : '[data-cui-push],[data-hui-system-offline]');
 
   // demand is the open/close decision: the stream exists only while
   // the live document holds a push target. Called at module load,
@@ -214,7 +221,7 @@
   // retry count plus connected:false would read as an outage to a
   // banner arriving on the reopening page).
   function demand() {
-    if (document.querySelector(PUSH_TARGETS) || NS._liveJ && document.querySelector('[data-cui-live-ch]')) {
+    if (want()) {
       if (!source && !retryTimer) connect();
       return;
     }
@@ -277,6 +284,7 @@
     // onopen's emit after the pageshow reconnect.
     status.connected = false;
   });
+  document.addEventListener('visibilitychange', demand);
   addEventListener('pageshow', (e) => {
     away = 0;
     if (e.persisted && !source) demand();

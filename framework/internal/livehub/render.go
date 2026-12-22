@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
@@ -74,13 +75,25 @@ func (h *Hub) verify(ctx context.Context, s string) (descriptor, bool) {
 	return d, true
 }
 
+// maskedInput starts a form's CSRF field, whose value gets a fresh mask in every render.
+var maskedInput = strings.TrimSuffix(middleware.CSRFHiddenInput("m1."), `">`)
+
+// contentTag hashes a region's HTML without the masks of its CSRF fields, so a form alone is no change.
 func contentTag(html render.HTML) string {
 	h := sha256.New()
 	var buf [512]byte
 	for s := string(html); s != ""; {
-		n := copy(buf[:], s)
-		h.Write(buf[:n])
-		s = s[n:]
+		part, rest, field := strings.Cut(s, maskedInput)
+		for part != "" {
+			n := copy(buf[:], part)
+			h.Write(buf[:n])
+			part = part[n:]
+		}
+		if field {
+			h.Write(buf[:copy(buf[:], maskedInput)])
+			_, rest, _ = strings.Cut(rest, `"`)
+		}
+		s = rest
 	}
 	var sum [sha256.Size]byte
 	return hex.EncodeToString(h.Sum(sum[:0])[:8])
