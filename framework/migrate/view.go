@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	fwdb "github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // View is a declared database view: a SELECT over entity tables, created
@@ -205,30 +206,31 @@ func pgDropView(ctx context.Context, exec execQueryer, v View) error {
 }
 
 // viewDependents maps each view to the views that read it, directly or
-// through another view, in the dependency order of ordered.
+// through another view, in the dependency order of ordered. DependsOn is
+// matched as both engines match names, without case.
 func viewDependents(ordered []View) map[string][]View {
 	pos := make(map[string]int, len(ordered))
 	for i, v := range ordered {
-		pos[v.Name] = i
+		pos[asciicase.Lower(v.Name)] = i
 	}
 	out := map[string][]View{}
 	for i, v := range ordered {
-		reads := map[string]bool{}
+		reads := map[int]bool{}
 		var walk func(View)
 		walk = func(x View) {
 			for _, d := range x.DependsOn {
-				j, ok := pos[d]
-				if !ok || reads[d] {
+				j, ok := pos[asciicase.Lower(d)]
+				if !ok || reads[j] {
 					continue
 				}
-				reads[d] = true
+				reads[j] = true
 				walk(ordered[j])
 			}
 		}
 		walk(v)
-		for _, d := range slices.Sorted(maps.Keys(reads)) {
-			if d != v.Name {
-				out[d] = append(out[d], ordered[i])
+		for _, j := range slices.Sorted(maps.Keys(reads)) {
+			if j != i {
+				out[ordered[j].Name] = append(out[ordered[j].Name], v)
 			}
 		}
 	}
@@ -241,31 +243,24 @@ func topoSortViews(views []View) []View {
 	byName := make(map[string]View, len(views))
 	names := make([]string, 0, len(views))
 	for _, v := range views {
-		byName[v.Name] = v
+		byName[asciicase.Lower(v.Name)] = v
 		names = append(names, v.Name)
 	}
 	sort.Strings(names)
 
 	visited := map[string]bool{}
-	temp := map[string]bool{}
 	out := make([]View, 0, len(views))
 	var visit func(name string)
 	visit = func(name string) {
-		if visited[name] || temp[name] {
-			return
-		}
+		name = asciicase.Lower(name)
 		v, ok := byName[name]
-		if !ok {
+		if !ok || visited[name] {
 			return
 		}
-		temp[name] = true
-		deps := append([]string(nil), v.DependsOn...)
-		sort.Strings(deps)
-		for _, d := range deps {
+		visited[name] = true
+		for _, d := range slices.Sorted(slices.Values(v.DependsOn)) {
 			visit(d)
 		}
-		temp[name] = false
-		visited[name] = true
 		out = append(out, v)
 	}
 	for _, n := range names {

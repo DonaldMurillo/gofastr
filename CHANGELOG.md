@@ -159,6 +159,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A view's `DependsOn` now matches the other view's name in any case, so on
+  Postgres boot and generated migrations create the two in the right order.
 - Renaming a column with `DiffSchema` now renames the indexes named after it
   too, so a new column that takes the old name gets its own index. Before, a
   unique one was left out without a message and duplicates got in.
