@@ -355,59 +355,32 @@ func combineFieldValues(values []string) string {
 }
 
 func strictSerializeField(s string) (string, error) {
-	if _, err := parseSFDictionary(s); err == nil {
-		return serializeDictionaryString(s)
+	if list, err := parseSFList(s); err == nil {
+		return serializeSFList(list)
 	}
-	if it, err := parseSFItem(s); err == nil {
-		return serializeItem(*it), nil
-	}
-	p := &sfParser{s: s}
-	var items []sfItem
-	p.skipOWS()
-	if p.eof() {
-		return "", fmt.Errorf("empty structured field")
-	}
-	for {
-		it, err := p.parseItem()
-		if err != nil {
-			return "", fmt.Errorf("not a parseable structured field")
-		}
-		items = append(items, *it)
-		p.skipOWS()
-		if p.eof() {
-			break
-		}
-		if p.peek() != ',' {
-			return "", fmt.Errorf("not a parseable structured field")
-		}
-		p.pos++
-		p.skipOWS()
-		if p.eof() {
-			return "", fmt.Errorf("trailing comma in structured field")
-		}
-	}
-	return serializeList(items), nil
-}
-
-func serializeDictionaryString(s string) (string, error) {
 	d, err := parseSFDictionary(s)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("not a parseable structured field")
 	}
+	return serializeSFDictionary(d)
+}
+
+func serializeSFDictionary(d *sfDictionary) (string, error) {
 	var b strings.Builder
 	for i, m := range d.members {
 		if i > 0 {
 			b.WriteString(", ")
 		}
 		b.WriteString(m.key)
-		if !m.bare {
-			b.WriteByte('=')
-			if m.item != nil {
-				writeItem(&b, *m.item)
-			} else if m.list != nil {
-				b.WriteString(serializeInnerList(*m.list))
-			}
+		if m.item != nil && m.item.typ == sfBool && m.item.b {
+			writeParams(&b, m.item.p)
+			continue
 		}
+		v, err := serializeMemberValue(&m)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString("=" + v)
 	}
 	return b.String(), nil
 }

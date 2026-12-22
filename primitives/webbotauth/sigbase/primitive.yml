@@ -34,3 +34,8 @@ invariants:
       - test: core/webbotauth.TestParseSFDictionary_TruncatedMemberIsRejected
       - test: core/webbotauth.TestVerifyRequest_TruncatedHeadersDoNotPanic
       - test: core/webbotauth.TestDuplicateSFKeysLastWins
+  - id: sfv-grammar-is-whole
+    rule: A token may hold ":" and "/" and start with "*", a dictionary member may carry parameters without a value, a list may hold inner lists, and a true dictionary member serializes without its value, so a covered ;sf or ;key field any RFC 9651 signer can write is resolved, while input the grammar refuses fails the base.
+    enforced_by:
+      - test: core/webbotauth.TestSignedStructuredFieldsVerify
+      - test: core/webbotauth.TestMalformedStructuredFieldsRefused

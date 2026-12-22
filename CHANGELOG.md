@@ -159,6 +159,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Web Bot Auth accepts a signature over a header such as `Content-Type:
+  application/json` covered with `;sf` or `;key`.** It refused a token holding
+  `/` or `:` or starting with `*`, a dictionary member with parameters and no
+  value, and a list of inner lists, so a correct signature was answered as
+  invalid.
 - **A nested child sent with an id its key cannot hold answers 404,** such as
   text for an integer key. It answered 500 on Postgres, and an object or a
   list as the id answered 500 on SQLite too.
