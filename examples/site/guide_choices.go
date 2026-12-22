@@ -30,7 +30,7 @@ var choiceGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Checked and unchecked payloads",
-				Description: "Submit the GET form to compare the two. The digest has a hidden false in front of it, so checked sends false then true, and Go reads the last value. The other box sends nothing when unchecked.",
+				Description: "Submit the GET form to compare a checkbox backed by a hidden false fallback against a standalone checkbox omitted when unchecked. Checked, the first sends both values, [false true], and the last one is the answer; unchecked, it sends [false].",
 				RenderCtx:   exampleCheckboxPayloads,
 				Source:      []string{"exampleCheckboxPayloads"},
 			},
@@ -133,21 +133,21 @@ var choiceGuides = map[string]componentGuide{
 	},
 	"select": {
 		Use:     "Use Select for choosing one option from a known list using the browser's native <select> control (zero JS, native mobile picker). For fewer than five always-visible choices use RadioGroup; for a custom styled dropdown panel, rich rows, type-ahead filtering, or remote options use Combobox; for custom action/choice popovers outside a form use Dropdown or Menu.",
-		Notes:   "Name and Label are required. Placeholder adds a disabled first <option value=\"\"> so Required blocks submission until a real option is picked. Selected overrides per-option Selected flags; if neither is set and Placeholder is empty, an option with an empty Value defaults to the first option. A placeholder cannot be picked again: where the reader may go back to no choice, leave Placeholder empty and give the first option an empty Value. Help and Error wire through FormField; Action places a companion control on the same row.",
+		Notes:   "Name and Label are required. Placeholder adds a disabled first <option value=\"\"> so Required blocks submission until a real option is picked. Selected overrides per-option Selected flags; if neither is set and Placeholder is empty, an option with an empty Value defaults to the first option. Help and Error wire through FormField; Action places a companion control on the same row.",
 		Symbols: []string{"Select", "SelectConfig", "SelectOption"},
 		Related: []string{"combobox", "dropdown", "menu", "radio", "multiselect"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
-				Title:       "Required selection",
-				Description: "Apply without choosing and the browser holds the form, because the first option has an empty value. Choose a role and apply, or go back to the first option and try again.",
-				RenderCtx:   exampleSelectRequired,
-				Source:      []string{"exampleSelectRequired"},
+				Title:       "Placeholder and required selection",
+				Description: "Submit without choosing to see native required validation hold on the disabled empty placeholder option, then choose a role and apply. The placeholder cannot be picked again, so use Start over to retry the empty state.",
+				RenderCtx:   exampleSelectPlaceholder,
+				Source:      []string{"exampleSelectPlaceholder"},
 			},
 			{
 				ID:          "states",
 				Title:       "Preselected, server validation error, and disabled",
-				Description: "Selected picks the initial value by key. Primary region starts on its Placeholder, which cannot be picked again; choose a region and save to clear the server's error.",
+				Description: "Selected picks the initial value by key; pick a primary region and save to clear the server validation error via formerrors.js.",
 				Demo:        exampleSelectStates,
 				Source:      []string{"exampleSelectStates"},
 			},
@@ -455,7 +455,7 @@ func exampleCheckboxPayloads(ctx context.Context) render.HTML {
 		if marketingChecked {
 			marketing = fmt.Sprintf("%v", q["guide-marketing"])
 		}
-		readout = fmt.Sprintf("guide-digest=%v, guide-marketing=%s. The digest is %t: the last value wins.", q["guide-digest"], marketing, digestChecked)
+		readout = fmt.Sprintf("guide-digest=%v, guide-marketing=%s", q["guide-digest"], marketing)
 	}
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
 		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
@@ -476,7 +476,7 @@ func exampleCheckboxPayloads(ctx context.Context) render.HTML {
 					Value:   "true",
 					Label:   "Weekly digest",
 					Checked: digestChecked,
-					Help:    "Preceded by a hidden false input so unchecked submits false.",
+					Help:    "A hidden false input comes first: checked sends [false true], unchecked sends [false].",
 				}),
 				ui.Checkbox(ui.ToggleConfig{
 					ID:      "guide-marketing",
@@ -800,11 +800,15 @@ func exampleSignalToggleSlice(ctx context.Context) render.HTML {
 	)
 }
 
-func exampleSelectRequired(ctx context.Context) render.HTML {
+func exampleSelectPlaceholder(ctx context.Context) render.HTML {
 	role := guideQuery(ctx).Get("guide-role")
 	readout := "Not submitted yet"
+	// Before a submit a reset empties the select. After one the page itself
+	// was rendered with the role, so starting over is a fresh page.
+	startOver := ui.Button(ui.ButtonConfig{Label: "Start over", Type: "reset", Variant: ui.ButtonGhost})
 	if role != "" {
 		readout = role
+		startOver = ui.LinkButton(ui.LinkButtonConfig{Label: "Start over", Href: "/components/select", Variant: ui.ButtonGhost})
 	}
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
 		ui.Stack(ui.StackConfig{Gap: ui.GapSM},
@@ -815,19 +819,20 @@ func exampleSelectRequired(ctx context.Context) render.HTML {
 				SubmitLabel: "Apply role",
 			},
 				ui.Select(ui.SelectConfig{
-					ID:       "guide-role",
-					Name:     "guide-role",
-					Label:    "Team role",
-					Selected: role,
-					Required: true,
-					Help:     "The form does not submit until you choose a role.",
+					ID:          "guide-role",
+					Name:        "guide-role",
+					Label:       "Team role",
+					Placeholder: "Choose a role…",
+					Selected:    role,
+					Required:    true,
+					Help:        "Required native select stays invalid until a non-empty option is chosen.",
 					Options: []ui.SelectOption{
-						{Value: "", Text: "Choose a role…"},
 						{Value: "viewer", Text: "Viewer"},
 						{Value: "editor", Text: "Editor"},
 						{Value: "admin", Text: "Administrator"},
 					},
 				}),
+				startOver,
 			),
 			html.Paragraph(html.TextConfig{ExtraAttrs: html.Attrs{"data-guide-select-payload": ""}},
 				render.Text("Applied role: "),

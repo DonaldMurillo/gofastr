@@ -185,22 +185,16 @@ few lines, and link the PR or the docs page for the rest.
   - An entity named in both `Related` and `RelatedAt` is listed once.
   - The docs cover `Extensions.FilesURL`, `RelatedAt`, and the names MCP
     tools use for arguments and answers.
-- **A checkbox or radio that sends an RPC keeps the reader's choice.** The
-  runtime cancelled the click, so the browser put the control back: a
-  `SegmentedControl` with `RPCPath` sent the new value and still showed
-  the old one. The control goes back when the server refuses the choice,
-  and one behind `data-cui-confirm` sends the new value once the question
-  is accepted. Of two radios clicked while `rpc.js` loads, only the last
-  is sent.
+- A checkbox or radio that posts on click goes back when the server
+  refuses the choice or does not answer, or the reader declines its
+  `data-cui-confirm` question. The page showed a choice the server did not
+  have ([#1170](https://github.com/DonaldMurillo/gofastr/issues/1170)).
+  - The put-back fires `input` and `change`, so a `ui.ConditionalField`
+    follows it.
+  - Clicking a control twice while its question loads no longer changes what
+    the answer sends.
 - A checkbox or radio in a `headless.Disclosure` summary can be changed. A
   click on it used to fold or unfold the section and undo the choice.
-- `ui.CopyButton` keeps one width before and after a copy. The error under
-  a `ui.Checkbox` or `ui.Radio` starts where its label starts.
-- The component guides stay on the page when you try them: toolbar menu
-  rows no longer link away, the text field and subdomain examples refuse
-  a value that breaks their pattern, and the shortcut example uses Alt+L
-  in place of Alt+R, which the NVIDIA and AMD overlays claim.
-  ([#1170](https://github.com/DonaldMurillo/gofastr/issues/1170))
 - A live page no longer keeps showing old data when a change arrives while a
   region that holds other live regions, fields or feeds is being read again.
   The change was forgotten when the region's older content came in; now the
@@ -249,6 +243,14 @@ few lines, and link the PR or the docs page for the rest.
   waiver. When the setting cannot be read, `GOFASTR1901` still reports and
   says so, and `GOFASTR1703` no longer does. See
   [Contracts](framework/docs/content/contracts.md).
+- **A radio or checkbox that posts on click keeps the new choice.** The
+  runtime cancelled the click before sending the request, and the browser
+  then put the old choice back. `ui.SegmentedControl` with `RPCPath` sent
+  the right value once and then looked stuck on its first option (#1170).
+- `ui.CopyButton` keeps its width while it shows "Copied", so it no longer
+  jumps to another line and back in a narrow row (#1170).
+- The help and error text of a lone `ui.Checkbox`, `ui.Radio` or
+  `ui.Switch` lines up with its label (#1170).
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own

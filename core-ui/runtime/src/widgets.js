@@ -46,14 +46,7 @@
   // CustomEvent constructions pushed the module past its gzip budget.
   const NS = window.__gofastr ||= {};
 
-  // A tab opened before a deploy has a boot.js without _rpcClick.
-  NS._rpcClick ||= (n, e) => {
-    if (NS._isF(n) || NS._E('getAttribute', n, 'data-cui-rpc-trigger') === 'input') return;
-    e.preventDefault();
-    return NS._rpc(n).catch(NS._rpcUnavailable);
-  };
-
-  NS._chromeCache ||= {};
+  NS._chromeCache = NS._chromeCache || {};
 
   // The epoch of the last navigation that committed (set on
   // gofastr:navigate below). An open is stale once a navigation that
@@ -82,7 +75,7 @@
   // during the navigation now committing.
   // A registry read as an own property: an attribute-borne name like
   // "constructor" must not resolve to an Object.prototype member.
-  const own = name => Object.hasOwn(NS._widgets, name) ? NS._widgets[name] : null;
+  const own = n => Object.hasOwn(NS._widgets, n) ? NS._widgets[n] : null;
   const stamp = (name, e, layer) => { const r = own(name); if (r) { r.ep = e; r.layer = layer; } };
   const layerCurrent = (layer, generation) => !layer || layer.isConnected && layer._cuiGen === generation;
 
@@ -90,7 +83,7 @@
     for (const name of [...NS._modalStack].reverse()) if (own(name)?.layer === layer) NS.closeWidget(name);
   };
 
-  const catalogEntry = name => NS._widgetCatalog && Object.hasOwn(NS._widgetCatalog, name) ? NS._widgetCatalog[name] : null;
+  const catalogEntry = name => NS._widgetCatalog && Object.hasOwn(NS._widgetCatalog, name) && NS._widgetCatalog[name];
 
   NS.openWidget = async function (name, opts) {
     const entry = catalogEntry(name);
@@ -289,7 +282,7 @@
   // Core's boot and navigate passes both end here, so the loop lives
   // once, in the module, not twice in core.
   NS._catalogPass = function (list) {
-    const cat = NS._widgetCatalog ||= {};
+    const cat = NS._widgetCatalog = NS._widgetCatalog || {};
     const mounts = [];
     for (const item of list) {
       cat[item.cfg.name] = item;
@@ -520,7 +513,15 @@
       // the document bridge; the document signal delegate applies it.
       const sig = NS._E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
       const btn = !sig && NS._E('closest', e.target, '[data-cui-rpc]');
-      if (btn && w.contains(btn) && NS._rpcClick(btn, e)) return;
+      if (btn && w.contains(btn) && !NS._isF(btn) && NS._E('getAttribute', btn, 'data-cui-rpc-trigger') !== 'input') {
+        // An open tab can hold an older build's boot, without _rpcClick.
+        if (NS._rpcClick) NS._rpcClick(e, btn);
+        else {
+          if (!/^(checkbox|radio)$/.test(btn.type)) { e.preventDefault(); }
+          NS._rpc(btn);
+        }
+        return;
+      }
       const close = NS._E('closest', e.target, '[data-cui-action="close"]');
       if (close && w.contains(close)) {
         e.preventDefault();

@@ -58,16 +58,6 @@ invariants:
   - id: per-instance-weakmap-and-navigate-cleanup
     rule: Runtime and behaviour modules store per-instance state in a WeakMap keyed by the root element (never module-globals) with a sibling active-instance Set whose observers and intervals are disconnected and cleared on gofastr:navigate.
     judge: Does this change store per-instance widget or behaviour state in module-level globals or fail to disconnect observers and clear timers on gofastr:navigate?
-  - id: rpc-control-keeps-its-choice
-    rule: A click on a data-cui-rpc checkbox or radio is not cancelled, since cancelling it puts the control back; the document bridge and a mounted widget root dispatch the click through the one _rpcClick in core-ui/runtime/frag/boot.js; widgets.js brings its own only for a tab whose older boot.js has none, and there the click is cancelled as before. An accepted choice is kept in the group's defaultChecked, and a refused, redirected or unanswered request, or a missing rpc module, puts the group back to it unless the reader chose again. A control behind data-cui-confirm is still cancelled, so a declined question leaves it as it was, and an accepted one sets the choice before it is sent. A radio another one replaced while rpc.js loaded is not sent.
-    enforced_by:
-      - test: core-ui/runtime.TestCheckableRPCKeepsTheChoice
-      - test: core-ui/runtime.TestReplacedRadioRPCIsNotSent
-      - test: core-ui/runtime.TestWidgetRPCClickUnderAnOlderBoot
-      - test: core-ui/runtime.TestRefusedCheckableRPCGoesBack
-      - test: core-ui/runtime.TestConfirmedCheckboxRPCDeclinedStaysPut
-      - test: core-ui/runtime.TestConfirmedCheckboxRPCAcceptedSendsTheChoice
-      - test: core-ui/runtime.TestWidgetRPCListenersRecoverFromMissingModule
   - id: refused-submit-focuses-first-invalid
     rule: A refused form submit, on the data-cui-rpc path and the plain-form bridge alike, moves focus to the first refused control in form.elements order that can take it, a control associated from outside the form included and a hidden input or disabled control (a disabled fieldset's included) skipped, a radio group on its checked or first enabled radio, while focus is still on the body, in the form or on one of its controls; a click-dispatched control or an as-you-type dispatch never moves focus.
     enforced_by:
@@ -278,6 +268,17 @@ invariants:
     rule: The kernel page fetch (fetchPage), server-action POST (_serverActionFor), kiln tool POST, desktop bridge POST, and embed grant refresh fetch pass redirect error so cookies, CSRF tokens, grants, and request bodies never follow a redirect.
     enforced_by:
       - test: core-ui/runtime.TestCredentialedFetchRefusesRedirects
+  - id: choice-rpc-keeps-its-selection
+    rule: A click on a radio or checkbox carrying data-cui-rpc is dispatched without cancelling the click, on the page and in a mounted widget alike, since a cancelled click makes the browser put the previous choice back; a radio that another one replaced before the rpc module arrived is not sent.
+    enforced_by:
+      - test: core-ui/runtime.TestChoiceRPCKeepsItsSelection
+  - id: refused-rpc-choice-goes-back
+    rule: A radio or checkbox whose data-cui-rpc click is refused, redirected or unanswered, whose data-cui-confirm question is declined, or whose rpc or confirm module is missing, goes back to the newest choice the server accepted or has yet to answer, else to the rendered one, and fires change (with rpc.js also input). A choice made since stays, one that a later request of the form sends too waits for that answer, one dispatched on input stays, and one whose request a newer one on its signal replaced counts as accepted unless the newer one sends it too. A control swapped in since is not touched, and a second click while a question loads is not an answer to it. The accepted choice is kept in rpc.js, not in defaultChecked, which a form reset reads.
+    enforced_by:
+      - test: core-ui/runtime.TestRefusedCheckableRPCGoesBack
+      - test: core-ui/runtime.TestConfirmedCheckableRPC
+      - test: core-ui/runtime.TestCheckableRPCInAnyOrder
+      - test: core-ui/runtime.TestChoiceRPCKeepsItsSelection
   - id: safe-rpc-omits-csrf-header
     rule: Safe GET and HEAD data-cui-rpc dispatches omit X-CSRF-Token while unsafe write methods attach the page meta token.
     enforced_by:

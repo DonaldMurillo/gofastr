@@ -522,9 +522,13 @@ func setupServer() *framework.App {
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/textarea/summary", textareaSummaryDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/textfield/workspace", textFieldDemo)
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/password/check", passwordCheckDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/onetimecode/verify", http.HandlerFunc(handleOneTimeCodeDemo))
+	fwApp.Router().Post("/__site/onetimecode/verify", echoDemoField(oneTimeCodeField, "✓ Received verbatim: "))
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/inputgroup/subdomain", echoDemoField(subdomainField, "✓ Received: "))
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/numberfield/seats", numberFieldSeatsDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
@@ -533,10 +537,6 @@ func setupServer() *framework.App {
 	fwApp.Router().Post("/__site/switch/mfa", switchMFADemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/select/region", selectRegionDemo)
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/textfield/workspace", textFieldWorkspaceDemo)
-	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/inputgroup/subdomain", http.HandlerFunc(handleSubdomainDemo))
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/form/project", formProjectDemo)
 
@@ -994,29 +994,15 @@ var (
 	checkboxTermsDemo    = demoValidator(schema.Field{Name: "terms", Type: schema.Enum, Required: true, Values: []string{"accepted"}})
 	switchMFADemo        = demoValidator(schema.Field{Name: "enforce_mfa", Type: schema.Enum, Required: true, Values: []string{"true"}})
 	selectRegionDemo     = demoValidator(schema.Field{Name: "region", Type: schema.Enum, Required: true, Values: []string{"us", "eu"}})
-	formProjectDemo      = demoValidator(
+	textFieldDemo        = demoValidator(
+		schema.Field{Name: "workspace_slug", Type: schema.String, Required: true, Min: new(3.0), Max: new(32.0), Pattern: "^[a-z]+(-[a-z]+)*$"},
+		schema.Field{Name: "custom_domain", Type: schema.String, Required: true, Max: new(253.0), Pattern: `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`},
+	)
+	formProjectDemo = demoValidator(
 		projectSlugField,
 		schema.Field{Name: "seat_limit", Type: schema.Int, Required: true, Min: new(1.0)},
 	)
-	textFieldWorkspaceDemo = demoValidator(
-		schema.Field{Name: "workspace_slug", Type: schema.String, Required: true, Min: new(3.0), Max: new(32.0), Pattern: wholeValue(workspaceSlugPattern)},
-		schema.Field{Name: "custom_domain", Type: schema.String, Required: true, Pattern: wholeValue(hostnamePattern)},
-	)
 )
-
-// The patterns a guide input's pattern attribute and its endpoint share.
-// A browser compiles the attribute with the v flag, where a hyphen inside
-// a class must be escaped.
-const (
-	workspaceSlugPattern = `[a-z]+(-[a-z]+)*`
-	subdomainPattern     = `[a-z0-9]([a-z0-9\-]*[a-z0-9])?`
-	hostnamePattern      = `[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?)+`
-)
-
-// wholeValue anchors p as the pattern attribute does.
-func wholeValue(p string) string { return "^(?:" + p + ")$" }
-
-var subdomainField = schema.Field{Name: "subdomain", Type: schema.String, Required: true, Max: new(63.0), Pattern: wholeValue(subdomainPattern)}
 
 // projectSlugField is the slug rule every guide form that takes a
 // project slug or handle shares.
@@ -1024,6 +1010,12 @@ var projectSlugField = schema.Field{Name: "project_slug", Type: schema.String, R
 
 // isSlugToken reports whether s passes projectSlugField.
 func isSlugToken(s string) bool { return schema.Validate(projectSlugField, s) == nil }
+
+// subdomainPattern is the InputGroup guide's pattern attribute, and with
+// the ends anchored, as the browser anchors it, its endpoint's rule.
+const subdomainPattern = "[a-z0-9]+(?:-+[a-z0-9]+)*"
+
+var subdomainField = schema.Field{Name: "subdomain", Type: schema.String, Required: true, Max: new(63.0), Pattern: "^(?:" + subdomainPattern + ")$"}
 
 var oneTimeCodeField = schema.Field{Name: "code", Type: schema.String, Required: true, Pattern: "^[0-9]{6}$"}
 
@@ -1065,31 +1057,23 @@ func decodeDemoBody(w http.ResponseWriter, r *http.Request) (map[string]any, boo
 	return values, true
 }
 
-// handleOneTimeCodeDemo echoes the code back, so the guide can show the
-// value arrived as typed.
-func handleOneTimeCodeDemo(w http.ResponseWriter, r *http.Request) {
-	echoDemoField(w, r, oneTimeCodeField, "✓ Received verbatim: ")
-}
-
-// handleSubdomainDemo echoes the subdomain back, so the guide can show
-// that only the input's own value was sent.
-func handleSubdomainDemo(w http.ResponseWriter, r *http.Request) {
-	echoDemoField(w, r, subdomainField, "✓ Received: ")
-}
-
 // echoDemoField answers prefix and field's value once the value passes
-// field's rules, and the field's violations otherwise.
-func echoDemoField(w http.ResponseWriter, r *http.Request, field schema.Field, prefix string) {
-	values, ok := decodeDemoBody(w, r)
-	if !ok {
-		return
+// field's rules, so a guide can show what arrived, and the field's
+// violations otherwise.
+func echoDemoField(field schema.Field, prefix string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		values, ok := decodeDemoBody(w, r)
+		if !ok {
+			return
+		}
+		res := schema.ValidateAll(schema.Schema{Fields: []schema.Field{field}}, values)
+		if !res.Valid {
+			handler.WriteError(w, r, handler.ValidationError(res.Errors))
+			return
+		}
+		value, _ := values[field.Name].(string)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(prefix + value)
 	}
-	res := schema.ValidateAll(schema.Schema{Fields: []schema.Field{field}}, values)
-	if !res.Valid {
-		handler.WriteError(w, r, handler.ValidationError(res.Errors))
-		return
-	}
-	value, _ := values[field.Name].(string)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(prefix + value)
 }

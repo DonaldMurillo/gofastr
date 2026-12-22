@@ -59,11 +59,9 @@ boot	4	lm
 boot	4	method
 boot	4	modPromise
 boot	4	name
-boot	4	names
 boot	4	node
 boot	4	replay
 boot	4	routes
-boot	4	scope
 boot	4	scope
 boot	4	scriptSrc
 boot	4	sub
@@ -79,6 +77,7 @@ boot	6	load
 boot	6	msg
 boot	6	name
 boot	6	name
+boot	6	node
 boot	6	o
 boot	6	o
 boot	6	observeNode
@@ -94,11 +93,14 @@ boot	6	url
 boot	6	v
 boot	8	G
 boot	8	G
+boot	8	enctype
 boot	8	form
 boot	8	id
 boot	8	lb
+boot	8	method
 boot	8	node
 boot	8	s
+boot	8	target
 boot-embed	4	PROTO
 boot-embed	4	REQUEST_TIMEOUT_MS
 boot-embed	4	_fetch
