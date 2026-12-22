@@ -152,6 +152,7 @@ var moduleAttrs = map[string][]string{
 		"data-cui-confirm-tone",
 		"data-cui-confirm-dialog",
 		"data-cui-confirm-part",
+		"data-cui-confirming",
 	},
 	"rpc": {
 		"data-cui-rpc",
