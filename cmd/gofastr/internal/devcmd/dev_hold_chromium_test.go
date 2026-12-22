@@ -75,3 +75,23 @@ func TestDevHoldGivesWayToAnAppWithoutLiveReload(t *testing.T) {
 		t.Errorf("the app served its page %d times, want once", n)
 	}
 }
+
+// The browser tools read the page once it no longer waits.
+func TestDevHoldSaysWhenItWaits(t *testing.T) {
+	path := chromedptest.BrowserPath(t)
+	h := newTestHold(t)
+	ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))
+	waits := func(when string, want bool) {
+		t.Helper()
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](fmt.Sprintf(`window.__gofastrLiveReload?.waiting === %t`, want), chromedp.WithPollingTimeout(10*time.Second))); err != nil {
+			t.Errorf("%s: waiting is not %t: %v", when, want, err)
+		}
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Navigate("http://"+h.addr+"/"))
+	waits("while it builds", true)
+	h.show(holdBuildFailed, "boom.go:3:1")
+	chromedptest.MustDo(t, ctx, chromedp.WaitReady(chromedp.CSS("pre")))
+	waits("with the build error on show", false)
+	h.release()
+	waits("while the fixed app starts", true)
+}

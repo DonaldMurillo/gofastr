@@ -183,7 +183,8 @@ const liveReload = (swapOn) => {
   // What the page says, and where it links and sends, may hold an id too, of
   // a record. So only an attribute that can point at an element is masked.
   const pictures = (style) => (/url\([^)]*\)/gi.test(style) ? style.match(/url\([^)]*\)/gi).join() : '');
-  const refers = (name, v) => name === 'id' || (/href$/.test(name) ? v[0] === '#'
+  // An attribute of the app does when it names one the last render counted.
+  const refers = (name, v) => name === 'id' || (OWN.test(name) && !RECORD.test(name) && minted.has(v.replace(/^#/, ''))) || (/href$/.test(name) ? v[0] === '#'
     : !(SAYS.test(name) || SENDS.test(name) || KEYS.test(name) || name === 'value'));
   const maskIn = (name, v) => (counted && v !== null && refers(name, v) ? mask(v) : v);
   const changed = (a, b) => [...new Set([...a.getAttributeNames(), ...b.getAttributeNames()])]
@@ -232,7 +233,7 @@ const liveReload = (swapOn) => {
   const TICK = /^(?:checkbox|radio)$/, PRESS = /^(?:submit|button|reset|image)$/;
   const SAYS = /^(?:alt|title|aria-label|placeholder)$/;
   const SENDS = /^(?:(?:form)?(?:action|method)|data-cui-rpc(?:-method|-body)?|data-param-.*)$/;
-  const OWN = /^data-(?!cui-|hui-|fui-)/;
+  const OWN = /^data-(?!cui-|hui-|fui-)/, RECORD = /^data-(?!cui-|hui-|fui-)(?:.*-)?(?:id|key|slug)$/;
   const KEYS = /^(?:id|name|href|src|srcset|poster|data|action|formaction|style|data-cui-rpc|data-param-.*|data-(?!cui-|hui-|fui-).*)$/;
 
   // odd names, for a node, the attributes that every render draws anew, or
@@ -290,10 +291,12 @@ const liveReload = (swapOn) => {
   };
 
   // A part is a row, or one of several cards or the like that are built much
-  // the same and hold something to use. bones counts the tags in it.
-  const bones = (el) => { const tags = new Map(); for (const x of el.querySelectorAll('*')) tags.set(x.localName, (tags.get(x.localName) || 0) + 1); return tags; };
+  // the same and hold something to use. bones counts the tags in it, up to
+  // most: of two tickets, one has many comments and the other none.
+  const bones = (el, most) => { const tags = new Map(); for (const x of el.querySelectorAll('*')) tags.set(x.localName, Math.min((tags.get(x.localName) || 0) + 1, most)); return tags; };
   const twinned = (el, other) => {
-    const mine = bones(el), its = bones(other), count = (tags) => [...tags.values()].reduce((x, y) => x + y, 0);
+    const most = el.classList.length ? 1 : Infinity;
+    const mine = bones(el, most), its = bones(other, most), count = (tags) => [...tags.values()].reduce((x, y) => x + y, 0);
     return 2 * [...mine].reduce((n, [tag, times]) => n + Math.min(times, its.get(tag) || 0), 0) >= Math.max(count(mine), count(its));
   };
   const groupOf = (el) => {
@@ -311,8 +314,7 @@ const liveReload = (swapOn) => {
 
   const within = (few, many) => [...few].every((t) => many.has(t));
   // tell gathers what tells an element from those beside it. A <dd> belongs
-  // to the <dt> before it, and a row that says nothing of its own to the row
-  // before it, unless it is a record too: Lamp after Lamp XL.
+  // to the <dt> before it.
   const wordsOf = (el) => {
     let dt = el.nodeName === 'DD' && el.previousElementSibling;
     while (dt && dt.nodeName === 'DD') dt = dt.previousElementSibling;
@@ -321,27 +323,38 @@ const liveReload = (swapOn) => {
   const keyOf = (x) => (x.name || idOf(x)) + (TICK.test(x.type) ? '=' + x.getAttribute('value') : '');
   const fieldsOf = (el) => [...el.querySelectorAll(FIELDS)].filter((x) => x.type !== 'hidden' && !PRESS.test(x.type) && keyOf(x)).map(keyOf);
   const built = (el) => nodes(el).map((n) => n.nodeName) + ' ' + fieldsOf(el).map(shape);
-  const shorter = (el, prior) => within(says(el), new Set(says(prior))) && built(el) === built(prior);
+  // leadsOf ties each row that goes on about the record of a row before it to
+  // that row, since it says nothing of its own but the names of its fields.
+  // One built like that row is a record too, and column headings are none.
+  const leadsOf = (group, tokens) => {
+    const leads = new Map(), shapes = group.map(built), times = (i) => shapes.filter((s) => s === shapes[i]).length;
+    let head = -1;
+    group.forEach((x, i) => {
+      if (head >= 0 && shapes[i] !== shapes[head] && !wordsOf(x).some((t) => tokens.get(t) === 1 && !/^(?:name|id) /.test(t))) leads.set(x, group[head]);
+      else head = x.querySelector('th') && !x.querySelector('td') && times(i) === 1 ? -1 : i;
+    });
+    return leads;
+  };
+  const tally = (lists) => { const out = new Map(); for (const list of lists) for (const t of new Set(list)) out.set(t, (out.get(t) || 0) + 1); return out; };
   const tell = (el) => once(parts, el, () => {
     const part = isPart(el), group = part ? groupOf(el) : [el];
     const all = once(groups, group, () => {
-      const tokens = new Map(), names = new Map();
-      const add = (map, list) => { for (const t of new Set(list)) map.set(t, (map.get(t) || 0) + 1); };
-      for (const x of group) {
-        // What a <dt> says counts once for all of its <dd>.
-        add(tokens, x.nodeName === 'DD' && x.previousElementSibling?.nodeName === 'DD' ? says(x) : wordsOf(x));
-        add(names, fieldsOf(x).map(shape));
-      }
+      // What a <dt> says counts once for all of its <dd>, and what the rows
+      // of one record say counts once too.
+      const words = (x) => (x.nodeName === 'DD' && x.previousElementSibling?.nodeName === 'DD' ? says(x) : wordsOf(x));
+      const leads = leadsOf(group, tally(group.map(words))), records = new Map();
+      for (const x of group) records.set(leads.get(x) || x, [...(records.get(leads.get(x)) || []), ...words(x)]);
       // The parts of a form have fields of their own each: their names tell
       // them apart, whatever the labels say.
+      const names = tally(group.map((x) => fieldsOf(x).map(shape)));
       const mine = (x) => { const f = fieldsOf(x); return f.length > 0 && f.every((n) => names.get(shape(n)) === 1); };
-      return { size: group.length, tokens, mine, form: group.filter(mine).length > 1 };
+      return { size: records.size, tokens: tally(records.values()), leads, mine, form: group.filter(mine).length > 1 };
     });
-    const list = wordsOf(el), at = group.indexOf(el);
-    const alone = list.filter((t) => all.tokens.get(t) === 1).map((t) => '^' + t);
-    const lead = alone.length || !at || shorter(el, group[at - 1]) ? [] : tell(group[at - 1]).alone;
-    return { part, all, lead, alone: alone.length ? alone : lead, seq: [...lead, ...list].join('\n'), has: new Set([...lead, ...list]), named: all.form && all.mine(el) ? fieldsOf(el) : [], own: new Map() };
+    const head = all.leads.get(el), list = [...(head ? wordsOf(head) : []), ...wordsOf(el)];
+    return { part, all, seq: list.join('\n'), has: new Set(list), named: all.form && all.mine(el) ? fieldsOf(el) : [], own: new Map() };
   });
+  // apart answers what x says and not every part beside it.
+  const apart = (x) => [...tell(x).has].filter((t) => { const { tokens, size } = tell(x).all; return size < 2 || tokens.get(t) !== size; });
   // ownTo answers what x alone says in its group, apart from what the edit
   // took out of, or put in, several parts at once.
   const ownTo = (x, y) => once(tell(x).own, tell(y).all, () => {
@@ -349,18 +362,24 @@ const liveReload = (swapOn) => {
     return new Set([...has].filter((t) => { const n = all.tokens.get(t) || 1; return n < 2 || (n < all.size && other.has(t)); }));
   });
 
-  // same tells whether x of the last build and y of the new one are about the
-  // same record: one says all that is the other's own. It is 2 when both do.
-  const same = (x, y) => {
+  // ways tells whether x of the last build and y of the new one are about the
+  // same record: 1 when y says all that is x's own, 2 the other way, 3 both.
+  const ways = (x, y) => {
     const a = tell(x), b = tell(y), mine = ownTo(x, y), its = ownTo(y, x);
     const names = a.named.length ? new Set(fieldsOf(y)) : null;
     if (names && a.named.some((n) => names.has(n))) {
       const keys = (set) => new Set([...set].filter((t) => /^(?:value|data-)/.test(t)));
-      return (within(a.named, names) || within(names, new Set(a.named))) && (within(keys(mine), b.has) || within(keys(its), a.has)) ? 2 : 0;
+      return (within(a.named, names) || within(names, new Set(a.named))) && (within(keys(mine), b.has) || within(keys(its), a.has)) ? 3 : 0;
     }
-    if (!mine.size || !its.size) return mine.size === its.size ? 2 : 0;
-    return within(mine, b.has) + within(its, a.has);
+    if (!mine.size && !its.size) return within(apart(x), b.has) || within(apart(y), a.has) ? 3 : 0;
+    if (!mine.size || !its.size) return 0;
+    // Where nothing but words came or went, they are another name: Lamp XL
+    // is not Lamp.
+    const words = (list, has) => [...list].some((t) => t[0] === ' ' && !has.has(t));
+    if ((words(mine, b.has) || words(its, a.has)) && built(x) === built(y)) return 0;
+    return within(mine, b.has) + 2 * within(its, a.has);
   };
+  const same = (x, y) => [0, 1, 1, 2][ways(x, y)];
 
   // mates pairs each of xs with the one of ys that it fits best. When it fits
   // several, only those that show just the same count, and only when there
@@ -385,11 +404,16 @@ const liveReload = (swapOn) => {
 
   // equal also asks a part whether the one it belongs to is the same.
   const equal = (x, y) => print(x) === print(y) && (x.nodeType !== 1 || !tell(x).part || tell(x).seq === tell(y).seq);
-  const likeness = (x, y, mate) => {
+  // renamed tells whether y names another record than x, in a data attribute
+  // that both have and an element beside one of them has too.
+  const renamed = (x, y) => changed(x, y).some((n) => RECORD.test(n) && !isOdd(x, n) && x.hasAttribute(n) && y.hasAttribute(n)
+    && [x, y].some((el) => [el.previousElementSibling, el.nextElementSibling].some((o) => o?.hasAttribute(n))));
+  const likeness = (x, y, mate, again) => {
     if (x.nodeName !== y.nodeName) return 0;
     if (equal(x, y)) return x.nodeType === 1 || x.data.trim() ? 100 : 1;
     if (x.nodeType !== 1) return 1;
     if (x.nodeName === 'OPTION' && x.value !== y.value) return 0;
+    if (!again && renamed(x, y)) return 0;
     let n = 2;
     if (x.matches(FIELDS)) {
       const reads = caption(x) === caption(y), one = called(x) === called(y);
@@ -415,8 +439,9 @@ const liveReload = (swapOn) => {
   };
 
   // align pairs two child lists in order, keeping the most alike pairs: the
-  // answer's i-th entry is the index in ys that xs[i] became, or -1.
-  const align = (xs, ys) => {
+  // answer's i-th entry is the index in ys that xs[i] became, or -1. Again
+  // says that both are of one build.
+  const align = (xs, ys, again) => {
     const out = xs.map(() => -1);
     let lo = 0, xe = xs.length, ye = ys.length;
     while (lo < xe && lo < ye && equal(xs[lo], ys[lo])) { out[lo] = lo; lo++; }
@@ -435,7 +460,7 @@ const liveReload = (swapOn) => {
     const mate = mates(xs.slice(lo, xe).filter(isElement), ys.slice(lo, ye).filter(isElement),
       (x, y) => x.nodeName === y.nodeName && (tell(x).part || tell(y).part) && same(x, y), (n) => tell(n).seq);
     const sum = Array.from({ length: h + 1 }, () => new Float64Array(w + 1));
-    const pair = Array.from({ length: h }, (_, i) => Float64Array.from({ length: w }, (_, j) => likeness(xs[lo + i], ys[lo + j], mate)));
+    const pair = Array.from({ length: h }, (_, i) => Float64Array.from({ length: w }, (_, j) => likeness(xs[lo + i], ys[lo + j], mate, again)));
     for (let i = h - 1; i >= 0; i--) {
       for (let j = w - 1; j >= 0; j--) {
         sum[i][j] = Math.max(sum[i + 1][j], sum[i][j + 1], pair[i][j] && pair[i][j] + sum[i + 1][j + 1]);
@@ -499,7 +524,7 @@ const liveReload = (swapOn) => {
     link.set(was, copy);
     if (was.nodeType !== 1 || was.nodeName === 'TEMPLATE') return;
     const xs = kids(was), ys = kids(copy);
-    align(xs, ys).forEach((j, i) => {
+    align(xs, ys, true).forEach((j, i) => {
       if (j < 0) return;
       const [x, y] = [xs[i], ys[j]];
       if (x.nodeType !== 1 || !idOf(x) || !idOf(y) || sameId(x, y)) pair(x, y);
@@ -650,6 +675,8 @@ const liveReload = (swapOn) => {
   // to <main>; taken those whose content is the new build's already; redone
   // those the page has drawn again.
   let near = new Set(), taken = new Set(), redone = new Set();
+  // drawn holds those that showed the new build before the tab swapped it in.
+  const drawn = new WeakSet();
   // became ties each node of the last build's render to what the new build
   // makes of it, where the element stays in the page.
   let became = new Map();
@@ -667,7 +694,7 @@ const liveReload = (swapOn) => {
   const REGION = 'main, [data-cui-outlet], [data-cui-area], [data-cui-widget], [data-island], [data-cui-poll], [data-cui-live], [data-cui-live-field], [data-cui-signal]:not([data-cui-signal-mode="attr"])';
   const READOUT = 'output, [role="status"], [role="alert"], [role="log"], [role="timer"], [aria-live]';
   const PAINTED = READOUT + ', [data-cui-comp="cui-sheet-pill"], [data-hui-resizable-size], [data-hui-reveal], [data-hui-drop-list], [data-hui-tag-input-list], [contenteditable]';
-  const NAMES = /^(?:id|href|src|srcset|poster|data|alt|title|data-(?!cui-|hui-|fui-)(?:.*-)?(?:id|key|slug))$/;
+  const NAMES = /^(?:id|href|src|srcset|poster|data|alt|title)$/;
   const ADDED = /^(?:href|src|srcset|action|formaction|data-cui-rpc)$/;
   const checkAround = (a) => {
     const copy = link.get(a), live = liveOf.get(copy), was = kids(a), cs = kids(copy);
@@ -691,7 +718,7 @@ const liveReload = (swapOn) => {
       if (unlike(n, c).length) drift(n.nodeType === 1 ? l : live);
       if (n.nodeType !== 1) return void (l.data === c.data || near.has(c) || clash(spot(live)));
       const differs = (name) => name !== boundAttr(c) && l.getAttribute(name) !== c.getAttribute(name);
-      if (c.getAttributeNames().some((name) => (NAMES.test(name) || SENDS.test(name)) && differs(name)) || l.getAttributeNames().some((name) => ADDED.test(name) && differs(name))) clash(spot(l));
+      if (c.getAttributeNames().some((name) => (NAMES.test(name) || RECORD.test(name) || SENDS.test(name)) && differs(name)) || l.getAttributeNames().some((name) => ADDED.test(name) && differs(name))) clash(spot(l));
       if (pictures(l.getAttribute('style') || '') !== pictures(c.getAttribute('style') || '')) clash(spot(l));
       if (taken.has(c)) return;
       if (!n.matches(REGION) && (near.has(c) || !n.matches(PAINTED))) checkAround(n);
@@ -774,7 +801,7 @@ const liveReload = (swapOn) => {
   const showsNow = (live, b) => bare(live).innerHTML === bare(b).innerHTML;
   const planKids = (a, b, copy, ops) => {
     const live = liveOf.get(copy);
-    if (redrew(live, copy)) redone.add(copy);
+    if (redrew(live, copy) || drawn.has(copy)) redone.add(copy);
     retie(live, copy);
     if (redrew(live, copy) && showsNow(live, b)) throw new Clash('');
     const was = kids(a), now = kids(b), turned = align(was, now), kept = new Set(turned);
@@ -793,7 +820,7 @@ const liveReload = (swapOn) => {
     const blank = (n) => added.has(n) || (n.nodeType === 3 && !n.data.trim());
     for (const n of added) {
       const j = now.indexOf(n), beside = [now.slice(0, j).findLast((x) => !blank(x)), now.slice(j + 1).find((x) => !blank(x))];
-      for (const x of n.nodeType === 1 ? beside.filter(Boolean) : []) {
+      for (const x of n.nodeType === 1 || n.data.trim() ? beside.filter(Boolean) : []) {
         const c = link.get(was[turned.indexOf(now.indexOf(x))]);
         if (c && !liveOf.get(c)?.isConnected) clash(spot(live));
       }
@@ -841,7 +868,8 @@ const liveReload = (swapOn) => {
       // The page may show the new markup already, from a server action. A
       // polled region is drawn again, as a load would, and polls from there.
       const shows = showsNow(live, b);
-      if (!(err instanceof Clash) || !(shows || a.hasAttribute('data-cui-poll'))) throw err;
+      const entered = () => [...live.querySelectorAll(FIELDS)].some((x) => copyOf.has(x) && typedIn(x));
+      if (!(err instanceof Clash) || !(shows || (a.hasAttribute('data-cui-poll') && (still(copy) || !entered())))) throw err;
       ops.length = mark;
       for (const n of [...became.keys()].slice(stayed)) became.delete(n);
       touch(copy);
@@ -856,6 +884,7 @@ const liveReload = (swapOn) => {
       ops.push(() => {
         refill(copy, live);
         linkAll(b, copy);
+        drawn.add(copy);
       });
     }
   };
@@ -893,32 +922,44 @@ const liveReload = (swapOn) => {
   };
 
   // sends lists what the server's markup sends with a field: the addresses
-  // and record ids in its form, and the values nobody can type there.
+  // and record ids in its form, the values nobody can type there, and those
+  // it puts in the other fields, apart from the fields of another record.
   const FIXED = 'input[type="hidden"], button[name], input[type="submit"][name], input[type="image"][name], [readonly][name]';
+  const moves = (x) => (x.matches(FIELDS) ? nodes(x) : [x]).some((n) => ['value', 'selected', 'checked', 'text'].some((k) => isOdd(n, k)));
+  const put = (x) => (x.options ? [...x.options].filter((o) => (x.multiple ? o.defaultSelected : o === preset(x))).map((o) => o.value) : TICK.test(x.type) ? [x.value, x.defaultChecked] : x.type === 'file' ? '' : x.defaultValue);
   const sends = (x) => {
     const form = x.form || x.closest('form, [data-cui-rpc]');
     if (!form) return [];
     const beside = idOf(form) ? [...x.getRootNode().querySelectorAll('[form="' + CSS.escape(idOf(form)) + '"]')] : [];
+    const ours = (el) => chain(el).every((p) => p.contains(x) || tell(p).named.length);
     return [form, ...beside].flatMap((el) => [el, ...el.querySelectorAll('*')]).flatMap((el) => {
-      const names = el.getAttributeNames().filter((n) => SENDS.test(n));
-      if (el.matches(FIXED)) names.push('name', 'value');
-      return names.length ? [{ el, name: el.getAttribute('name'), key: JSON.stringify(names.map((n) => [n, el.getAttribute(n) || ''])) }] : [];
+      const names = el.getAttributeNames().filter((n) => SENDS.test(n)), name = el.getAttribute('name'), fixed = el.matches(FIXED);
+      const open = !fixed && !!name && name !== x.name && el.matches(FIELDS) && ours(el);
+      if (fixed) names.push('name', 'value');
+      return names.length || open ? [{ el, name, open, key: JSON.stringify([names.map((n) => [n, el.getAttribute(n) || '']), open && [name, put(el)]]) }] : [];
     });
   };
   const sendsAlike = (x, y) => {
     const to = sends(y);
-    return sends(x).every(({ el, name, key }) => isOdd(el, 'value') || to.some((o) => o.key === key || (o.name === name && isOdd(o.el, 'value'))));
+    return sends(x).every(({ el, name, key, open }) => {
+      const its = to.filter((o) => o.name === name);
+      return moves(el) || to.some((o) => o.key === key) || its.some((o) => moves(o.el)) || (open && !its.length);
+    });
   };
-  const presets = (x) => (x.type === 'hidden' || TICK.test(x.type) || x.type === 'file' || x.options || nodes(x).some((n) => isOdd(n, n === x ? 'value' : 'text')) ? '' : x.defaultValue);
+  const presets = (x) => (x.type === 'hidden' || TICK.test(x.type) || x.type === 'file' || x.options || moves(x) ? '' : x.defaultValue);
 
-  // around lists the numbers in the headings a field stands under and in its
-  // caption, and the ids and data attributes of the app that it is inside of.
-  // A heading ends the sections of its own rank and below.
+  // around lists the numbers in the headings a field stands under, in its
+  // caption, its name and its id, and the ids and data attributes of the app
+  // that it is inside of. A heading ends the sections of its own rank and
+  // below.
   const around = (x) => {
     const before = [...(x.closest('main') || x.getRootNode()).querySelectorAll('h1, h2, h3, h4, h5, h6, legend')]
       .filter((h) => h.compareDocumentPosition(x) & 4 && chain(h).every((p) => p.contains(x)));
     const heads = before.filter((h, i) => !before.slice(i + 1).some((o) => o.localName[0] === 'h' && o.localName <= h.localName));
-    const numbers = [...heads.flatMap(says).filter((t) => t[0] === ' '), ...(chain(x).length ? [] : split(caption(x)))].filter((t) => /\d/.test(t)).map((t) => t.trim());
+    // What tells its part from those beside it is about the part.
+    const shared = (t) => chain(x).every((p) => { const { all, named } = tell(p); return named.length || (all.size > 1 && all.tokens.get(t) === all.size); });
+    const ofField = Object.entries({ '': caption(x), name: x.name || '', id: mask(idOf(x)) }).flatMap(([kind, v]) => split(v).map((w) => kind + ' ' + w)).filter(shared);
+    const numbers = [...heads.flatMap(says).filter((t) => t[0] === ' '), ...ofField].filter((t) => /\d/.test(t));
     const keys = [];
     for (let p = x; p?.nodeType === 1; p = p.parentNode) {
       for (const name of p.getAttributeNames()) if ((OWN.test(name) || (name === 'id' && p !== x)) && !isOdd(p, name)) keys.push([name, maskIn(name, p.getAttribute(name))]);
@@ -953,24 +994,33 @@ const liveReload = (swapOn) => {
       for (const n of nodes(b)) if (n.nodeType === 1 && !kept.has(n)) news.push(n);
       for (const t of says(a)) known.add(t);
     }
-    const about = (n) => once(memo, n, () => ({ chain: chain(n), key: n.matches(FIELDS) && called(n), caption: n.matches(FIELDS) ? caption(n) : '' }));
+    const about = (n) => once(memo, n, () => ({ chain: chain(n), key: n.matches(FIELDS) && called(n), caption: n.matches(FIELDS) ? caption(n) : '', says: n.matches(FIELDS) ? [...says(n), ...split(caption(n)).map((w) => ' ' + w)] : [] }));
     // place tells how well y fits the part about the record that x is in. The
-    // new build may put one more part around it, that says nothing new.
-    const meet = (p, q) => (p.nodeName === q.nodeName && same(p, q)) || +(ownTo(p, q).size > 0 && within(ownTo(p, q), tell(q).has));
+    // parts around the two stand for each other in order. One that is there in
+    // one build only says nothing that the other does not say there.
+    const meet = (p, q) => (p.nodeName === q.nodeName ? ways(p, q) : +(ownTo(p, q).size > 0 && within(ownTo(p, q), tell(q).has)));
     const place = (x, y) => {
-      const [ps, qs] = [x, y].map((n) => about(n).chain);
-      const [was, now] = [ps.filter((p) => !became.has(p)), qs.filter((q) => !kept.has(q))];
-      const says = (q) => 2 * tell(q).alone.every((t) => known.has(t.slice(1)));
-      return Math.min(2,
-        ...ps.map((p) => (became.has(p) ? 2 * qs.includes(became.get(p)) : Math.max(0, ...now.map((q) => meet(p, q))))),
-        ...qs.map((q) => (kept.has(q) ? 2 * ps.includes(kept.get(q)) : Math.max(0, ...was.map((p) => meet(p, q))) || says(q))));
+      const ps = about(x).chain, qs = about(y).chain;
+      if (ps.some((p) => became.has(p) && !became.get(p).contains(y)) || qs.some((q) => kept.has(q) && !kept.get(q).contains(x))) return 0;
+      const was = ps.filter((p) => !became.has(p)), now = qs.filter((q) => !kept.has(q));
+      const there = new Set([...about(y).says, ...now.flatMap((q) => [...tell(q).has])]);
+      const go = (i, j) => {
+        if (i === was.length && j === now.length) return 3;
+        const met = i < was.length && j < now.length && meet(was[i], now[j]);
+        return met ? met & go(i + 1, j + 1) : Math.max(
+          i < was.length && within(apart(was[i]), there) && go(i + 1, j) & 1,
+          j < now.length && within(apart(now[j]), known) && go(i, j + 1));
+      };
+      return [0, 1, 1, 2][go(0, 0)];
     };
     const face = (n) => about(n).caption + about(n).chain.map((p) => '\0' + tell(p).seq).join('');
 
     const lost = olds.filter((n) => !became.has(n)), oldFields = olds.filter((n) => n.matches(FIELDS));
+    const newFields = pairs.flatMap(([, b]) => [...b.querySelectorAll(FIELDS)]);
     // A field edited into what another beside it was is that other one now.
-    const another = (x, y) => about(x).caption !== about(y).caption && !!about(y).caption
-      && oldFields.some((o) => o !== x && about(o).caption === about(y).caption);
+    const beside = (list, x, key) => list.some((o) => o !== x && about(o).key === key && about(o).chain[0] === about(x).chain[0]);
+    const another = (x, y) => (about(x).caption !== about(y).caption && !!about(y).caption && oldFields.some((o) => o !== x && about(o).caption === about(y).caption))
+      || (about(x).key !== about(y).key && (beside(oldFields, x, about(y).key) || beside(newFields, y, about(x).key)));
     const heir = mates(lost.filter((n) => n.matches(FIELDS)), news.filter((n) => n.matches(FIELDS)),
       (x, y) => about(x).key === about(y).key && !another(x, y) && place(x, y), face);
 
@@ -989,8 +1039,13 @@ const liveReload = (swapOn) => {
       if (became.has(f.a) && another(f.a, f.to)) typed('it is another field now');
       if (!sameAround(f.a, f.to)) typed('the page around it is about something else now');
     }
-    for (const a of olds.filter((n) => became.has(n) && n.matches('form, [data-cui-rpc]') && n.querySelector(FIELDS + ', [contenteditable]'))) {
-      if (!still(link.get(a), true) && !sendsAlike(a, became.get(a))) full('the page has changed what is inside ' + spot(a) + ', and the edit changes what it sends, or where');
+    // Files, tags and formatted text are not in a field.
+    for (const a of olds.filter((n) => became.has(n) && n.matches('form, [data-cui-rpc], [contenteditable]'))) {
+      const copy = link.get(a), live = liveOf.get(copy), b = became.get(a), editor = a.matches('[contenteditable]');
+      if (!(editor || live.querySelector(FIELDS)) || still(copy, true)) continue;
+      const changed = (why) => full('the page has changed what is inside ' + spot(a) + ', and ' + why);
+      if (!sendsAlike(a, b)) changed('the edit changes what it sends, or where');
+      if (editor && !sameAround(a, b)) changed('the page around it is about something else now');
     }
 
     const looks = (n) => [n.localName, mask(idOf(n)), n.getAttribute('class')].join(' ');
