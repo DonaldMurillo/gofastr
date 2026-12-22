@@ -123,3 +123,15 @@ func canMove(ctx context.Context, from []string, status, permission string) bool
 	return slices.Contains(from, status) && framework.Can(ctx, "jobs:write") &&
 		(permission == "" || framework.Can(ctx, access.Permission(permission)))
 }
+
+// auditActor names the person in the audit log, which prints it as stored.
+func auditActor(ctx context.Context) string {
+	user := auth.GetCurrentUser(ctx)
+	if user == nil {
+		return ""
+	}
+	if m, ok := memberFrom(ctx); ok {
+		return fmt.Sprintf("%s (%s)", m.Name, user.GetEmail())
+	}
+	return user.GetEmail()
+}

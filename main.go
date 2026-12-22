@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
 	"os"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/battery/admin"
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/battery/storage"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -69,6 +71,7 @@ func buildApp() (*framework.App, string, error) {
 	)
 
 	entities.RegisterAll(fwApp)
+	fwApp.WithAuditLog(framework.AuditConfig{Entities: managed, Actor: auditActor})
 
 	// Outside gofastr dev, set JWT_SECRET and serve over HTTPS for Secure cookies.
 	users := auth.NewEntityUserStore(db, "auth_users")
@@ -120,7 +123,15 @@ func buildApp() (*framework.App, string, error) {
 	site.RegisterScreen(app.NewScreen("/team", &TeamScreen{co: co}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy).WithPolicy(needs(permTeam)), nil)
 	fwApp.Router().Post("/team", framework.RequirePermission(permTeam)(http.HandlerFunc(co.handleAddMember)))
-	registerEntityScreens(site, fwApp.EntityUI(entityExtensions(fwApp)))
+	eui := fwApp.EntityUI(entityExtensions(fwApp))
+	registerEntityScreens(site, eui)
+	// The back office: audit log and record history for the company's admins.
+	fwApp.RegisterBattery(admin.New(admin.Config{
+		Title: "FieldOps admin", UI: eui, Entities: managed, LoginPath: "/login",
+		Authorize: func(ctx context.Context) bool {
+			return framework.GetTenantID(ctx) != "" && framework.Can(ctx, permAudit)
+		},
+	}))
 
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
 	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static")))

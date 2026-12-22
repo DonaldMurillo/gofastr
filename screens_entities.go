@@ -7,6 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 )
@@ -89,6 +90,9 @@ func (s *recordScreen) RenderCtx(ctx context.Context) render.HTML {
 	rec := s.eui.Record(s.pages.entity, s.id).Base(s.pages.base).Delete()
 	for name, base := range s.pages.related {
 		rec = rec.RelatedAt(name, base)
+	}
+	if framework.Can(ctx, permAudit) {
+		rec = rec.Activity()
 	}
 	if s.pages.entity == "jobs" && isTechnician(ctx) {
 		rec = rec.Omit("title", "description", "customer_id", "site_id", "technician_id", "scheduled_for")
