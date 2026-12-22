@@ -98,7 +98,7 @@ the site up with the repo's normal dev workflow:
 ```bash
 ./scripts/dev-watch.sh                    # examples/site on :8082, auto-rebuild, log_* tools on
 # or
-GOFASTR_DEV=1 go run ./examples/site      # :8083; plain `go run` exposes introspection but NOT log_* (dev-only)
+GOFASTR_DEV=1 go run -tags gofastr_dev ./examples/site   # :8083; without GOFASTR_DEV no log_*, without the tag no contracts_verify
 ```
 
 Then point curl at `http://localhost:8082/mcp` (or `:8083` for the

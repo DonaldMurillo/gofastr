@@ -38,7 +38,6 @@ type Browser struct {
 	log   *pageLog
 }
 
-// New returns a Browser that has started nothing yet.
 func New() *Browser { return &Browser{turn: make(chan struct{}, 1)} }
 
 // Close ends the browser, if one runs.
@@ -72,8 +71,7 @@ func (b *Browser) use(ctx context.Context, budget time.Duration, fn func(tab con
 	return fn(tab)
 }
 
-// start opens the browser, or opens it again after it died. A caller that gives up ends a browser that is still starting,
-// not one that has started.
+// start opens the browser, or opens it again after it died.
 func (b *Browser) start(ctx context.Context) error {
 	select {
 	case b.turn <- struct{}{}:
@@ -117,13 +115,11 @@ type View struct {
 	SignOut bool
 }
 
-// Cookie is a session cookie for the app.
 type Cookie struct {
 	Name, Value string
 	Secure      bool
 }
 
-// Open shows v and reports the page.
 func (b *Browser) Open(ctx context.Context, v View) (Report, error) {
 	if err := b.start(ctx); err != nil {
 		return Report{}, err

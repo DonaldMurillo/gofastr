@@ -16,6 +16,11 @@ invariants:
     judge: Does this change make the gofastr dev or gofastr desktop watch loop run a go build of its own instead of calling devcmd.BuildCommand?
     applies:
       - cmd/gofastr/internal/desktopcmd/desktop.go
+  - id: dev-build-sets-the-dev-tag
+    rule: The dev loop's go build and go list set the gofastr_dev tag, which links the contract analyzers into framework, and keep the tags GOFLAGS sets.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestDevTagLinksTheContractAnalyzers
+      - test: cmd/gofastr/internal/devcmd.TestDevBuildKeepsTheTagsInGoflags
   - id: child-env-is-platform-independent
     rule: BuildDevChildEnv puts GOFASTR_DEV=1 first and drops every other GOFASTR_DEV entry, and, when addr is set, drops the parent's PORT and adds PORT=addr once; with no addr PORT is left as it was.
     enforced_by:

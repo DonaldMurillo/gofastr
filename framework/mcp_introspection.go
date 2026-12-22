@@ -448,12 +448,21 @@ func (a *App) registerDevTools() {
 		name     string
 		register func() error
 	}{
-		{"contract source", a.registerContractDevTools}, {"loop", a.registerDevLoopTools}, {"shape", a.registerDevShapeTools}, {"inspection", a.registerDevInspectTools},
+		{"contract source", a.registerLinkedContractTools}, {"loop", a.registerDevLoopTools}, {"shape", a.registerDevShapeTools}, {"inspection", a.registerDevInspectTools},
 	} {
 		if err := set.register(); err != nil {
 			a.Logger().Warn("dev MCP "+set.name+" tools partially skipped", "error", err)
 		}
 	}
+}
+
+func (a *App) registerLinkedContractTools() error {
+	if !contractAnalyzersLinked() {
+		a.Logger().Info("contracts_verify and contracts_fix are off: this binary was built without the contract analyzers",
+			"fix", "start the app with gofastr dev, or build it with -tags gofastr_dev")
+		return nil
+	}
+	return a.registerContractDevTools()
 }
 
 func (a *App) initMCPControl() error {
