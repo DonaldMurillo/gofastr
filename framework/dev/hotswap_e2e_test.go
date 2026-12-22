@@ -53,8 +53,12 @@ type swapBuild struct {
 	primary  string
 	pad      string
 	js       string // /extra.js, served without a version
+	site     string // /site.css, served without a version
 	data     string // a JSON block a module would read
 	extra    bool   // a second modal and its button
+	qty      int    // a number the page's own script may change
+	renders  *atomic.Int64
+	css      func(http.ResponseWriter) bool // answers app.css when it reports true
 	routes   []string
 	status   int // answered by "/" when set
 }
@@ -79,6 +83,10 @@ func (b swapBuild) handler(t *testing.T) http.Handler {
 		w.Header().Set("Content-Type", "text/javascript")
 		_, _ = fmt.Fprint(w, b.js)
 	}))
+	rt.Get("/site.css", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/css")
+		_, _ = fmt.Fprint(w, b.site)
+	}))
 	panel := preset.Modal("quick").Hidden().LabelledBy("quick-title").Pages("/").Slot("body", app.NewStaticComponent(b.panel())).Build()
 	widget.Mount(rt, &panel)
 	if b.extra {
@@ -86,11 +94,11 @@ func (b swapBuild) handler(t *testing.T) http.Handler {
 		widget.Mount(rt, &second)
 	}
 	uihost.New(application, uihost.WithExtraScripts("/extra.js")).Mount(rt)
-	if b.status == 0 {
-		return rt
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
+		if b.css != nil && strings.HasSuffix(r.URL.Path, "/app.css") && b.css(w) {
+			return
+		}
+		if b.status != 0 && r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html")
 			w.WriteHeader(b.status)
 			_, _ = fmt.Fprint(w, `<!doctype html><h1 id="failed">refused</h1>`)
@@ -109,6 +117,7 @@ func (b swapBuild) home() render.HTML {
 		render.Raw(`<h1>Home</h1><p id="greeting" class="` + b.lead + `">` + html.EscapeString(b.greeting) + `</p>`),
 		render.Raw(`<p><label for="note">Note</label> <input id="note" name="note"></p>`),
 		render.Raw(`<p id="clock">now</p>`),
+		render.Raw(fmt.Sprintf(`<p id="qty">Quantity: %d</p>`, b.qty)),
 		ui.CodeBlock(ui.CodeBlockConfig{Code: "go run .", Language: "shell"}),
 		ui.AvatarGroup(ui.AvatarGroupConfig{ShowNames: true, Avatars: []ui.AvatarConfig{{Name: "Ann Lee"}, {Name: "Bo Diaz"}}}),
 		render.Raw(`<script type="application/json" id="opts">{"size":"` + b.data + `"}</script>`),
@@ -118,6 +127,12 @@ func (b swapBuild) home() render.HTML {
 	}
 	if b.extra {
 		parts = append(parts, interactive.OpenOnClick(ui.Button(ui.ButtonConfig{Label: "More", ID: "open-second"}), "second"))
+	}
+	if b.site != "" {
+		parts = append(parts, render.Raw(`<link rel="stylesheet" href="/site.css">`))
+	}
+	if b.renders != nil {
+		parts = append(parts, render.Raw(fmt.Sprintf(`<p id="renders">Render %d</p>`, b.renders.Add(1))))
 	}
 	if b.card != "" {
 		parts = append(parts, ui.Card(ui.CardConfig{Heading: b.card}, render.Raw(`<p id="card-body">New</p>`)))
@@ -244,7 +259,10 @@ func firstBuild() swapBuild {
 	return swapBuild{greeting: "hello", lead: "lead", rows: []string{"ann", "bob", "cid"}, modal: "first note", href: "/save", pad: "11px", js: "window.__extra = 1;"}
 }
 
-const paint = `getComputedStyle(document.querySelector('#open')).backgroundColor`
+const (
+	paint      = `getComputedStyle(document.querySelector('#open')).backgroundColor`
+	rootSheets = `[...document.styleSheets].filter((s) => [...s.cssRules].some((r) => r.selectorText === ':root')).length`
+)
 
 func TestHotSwapKeepsThePage(t *testing.T) {
 	b := firstBuild()
@@ -265,7 +283,7 @@ func TestHotSwapKeepsThePage(t *testing.T) {
 		b.primary = "#b00020"
 		s.swapTo(b)
 		s.wait(paint + ` === 'rgb(176, 0, 32)'`)
-		s.want(`[...document.styleSheets].filter((s) => [...s.cssRules].some((r) => r.selectorText === ':root')).length`, "1")
+		s.want(rootSheets, "1")
 	})
 	t.Run("a component new to the page", func(t *testing.T) {
 		b.card = "Card"
@@ -403,11 +421,28 @@ func TestHotSwapReloadsWhatItCannotProve(t *testing.T) {
 		{"a new route", "", "the routes, actions or runtime modules changed", `true`, func(b *swapBuild) { b.routes = []string{"/more"} }},
 		{"a JSON block", "", "the data in script #opts changed", `document.querySelector('#opts').textContent.includes('large')`, func(b *swapBuild) { b.data = "large" }},
 		{"text the page changed", setText("greeting", "mine"), "the page has changed the text the edit touches", `document.querySelector('#greeting').textContent === 'edited'`, func(b *swapBuild) { b.greeting = "edited" }},
+		{"a number the page changed", setText("qty", "Quantity: 12"), "the page has changed the text the edit touches", `document.querySelector('#qty').textContent === 'Quantity: 2'`, func(b *swapBuild) { b.qty = 2 }},
+		{"a number the page changed in a removed row", `document.querySelectorAll('#rows span')[1].textContent = 'row 7'`, "the page has changed what the edit removes", `document.querySelectorAll('#rows span').length === 1`, func(b *swapBuild) { b.rows = b.rows[:1] }},
+		{"a stylesheet that does not load", "", "a stylesheet of the new build did not load", paint + ` === 'rgb(176, 0, 32)'`, func(b *swapBuild) {
+			b.primary = "#b00020"
+			var asked atomic.Bool
+			b.css = func(w http.ResponseWriter) bool {
+				if asked.Swap(true) {
+					return false
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				return true
+			}
+		}},
 		{"rows the page changed", `document.querySelectorAll('#rows span')[1].textContent = 'zoe'`, "the page has changed what the edit removes", `document.querySelectorAll('#rows span').length === 1`, func(b *swapBuild) { b.rows = b.rows[:1] }},
 		{"an error page", "", "", `document.querySelector('#failed') && sessionStorage.getItem('gofastr.dev.reload').includes('answers it with an error')`, func(b *swapBuild) { b.status = http.StatusInternalServerError }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := firstBuild()
+			b.qty = 1
+			if strings.Contains(tc.name, "row") && strings.Contains(tc.name, "number") {
+				b.rows = []string{"row 1", "row 2"}
+			}
 			s := newSwapSite(t, b)
 			if tc.script != "" {
 				s.do("change the page", chromedp.Evaluate[chromedp.Void](tc.script))
@@ -437,6 +472,72 @@ func TestHotSwapLeavesWhatThePageChangedElsewhere(t *testing.T) {
 	s.want(`document.querySelector('#clock').textContent`, "ticked")
 	s.want(`document.querySelector('#greeting').className`, "is-open lede")
 	s.want(`document.querySelector('#feed').textContent`, "13 orders today")
+}
+
+// A page rendered on every request may hold a clock or a count. Its number is
+// not an edit the page made.
+func TestHotSwapTakesANumberEveryRenderChanges(t *testing.T) {
+	b := firstBuild()
+	b.renders = new(atomic.Int64)
+	s := newSwapSite(t, b)
+	for _, greeting := range []string{"one", "two"} {
+		b.greeting = greeting
+		s.swapTo(b)
+		s.want(`document.querySelector('#greeting').textContent`, greeting)
+	}
+	s.want(`document.querySelector('#renders').textContent`, fmt.Sprintf("Render %d", b.renders.Load()))
+
+	s.do("leave the page", chromedp.Click(chromedp.CSS("#to-other")))
+	s.wait(`document.querySelector('#panel') && window.__gofastrLiveReload.ready`)
+	s.do("come back", chromedp.Evaluate[chromedp.Void](`history.back()`))
+	s.wait(`document.querySelector('#renders') && window.__gofastrLiveReload.ready`)
+	b.greeting = "three"
+	s.swapTo(b)
+	s.want(`document.querySelector('#greeting').textContent`, "three")
+}
+
+// A second save can stop the new build while the page loads its CSS. The page
+// keeps the sheets it had until a build answers.
+func TestHotSwapSurvivesABuildThatGoesAway(t *testing.T) {
+	b := firstBuild()
+	b.site = "#greeting { padding-left: 3px }"
+	s := newSwapSite(t, b)
+	was := s.eval(paint)
+	gone := make(chan struct{})
+	b.primary, b.greeting, b.site = "#b00020", "never shown", "#greeting { padding-left: 5px }"
+	b.css = func(http.ResponseWriter) bool {
+		h := heldBuild("building", "")
+		s.cur.Store(&h)
+		close(gone)
+		panic(http.ErrAbortHandler)
+	}
+	s.serve(b.handler(t))
+	select {
+	case <-gone:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the page never asked for the new app.css")
+	}
+	s.do("let the failed load settle", chromedp.Sleep(500*time.Millisecond))
+	s.want(paint, was)
+	s.want(`document.querySelector('#greeting').textContent + '/' + document.querySelectorAll('#cui-app-css').length`, "hello/1")
+
+	b.css, b.primary, b.greeting = nil, "#b00021", "shown"
+	s.swapTo(b)
+	s.wait(paint + ` === 'rgb(176, 0, 33)'`)
+	s.want(`document.querySelector('#greeting').textContent`, "shown")
+	s.want(`getComputedStyle(document.querySelector('#greeting')).paddingLeft`, "5px")
+	s.want(rootSheets, "1")
+}
+
+// The app's own script changes a number before the page is read a second time.
+func TestHotSwapKeepsANumberTheAppsScriptSet(t *testing.T) {
+	b := firstBuild()
+	b.qty = 1
+	b.js = `document.querySelector('#qty').textContent = 'Quantity: 12';`
+	s := newSwapSite(t, b)
+	s.wait(`document.querySelector('#qty').textContent === 'Quantity: 12'`)
+	b.qty = 2
+	s.reloadTo(b, "the page has changed the text the edit touches")
 }
 
 func TestHotSwapOptOutReloads(t *testing.T) {
