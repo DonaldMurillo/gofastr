@@ -1,0 +1,13 @@
+primitive: jsonstorable
+summary: Whether a JSON document is one Postgres jsonb stores, asked before a write by the JSON field check in core/schema and by the metadata check in battery/semantic.
+code:
+  - internal/jsonstorable/
+invariants:
+  - id: one-jsonb-check
+    rule: Check names the syntax, the text (invalid UTF-8, a NUL, half a surrogate pair written as an escape) or the number (more than 131072 digits before the decimal point or 16383 after it) that jsonb refuses, and schema.Validate and semantic's metadata check both decide through it, so a write answers 400 on Postgres and SQLite alike.
+    enforced_by:
+      - test: internal/jsonstorable.TestCheck
+      - test: framework/crud.TestJSONFieldRefusesWhatJSONBCannotStore
+      - test: battery/semantic.TestAddRefusesNumbersJSONBCannotHold
+      - test: battery/semantic.TestAddMetadataMatchesStoredJSON
+    judge: Does this change decide what jsonb can store with a check of its own instead of calling jsonstorable.Check?
