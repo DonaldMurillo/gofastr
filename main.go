@@ -81,6 +81,7 @@ func buildApp() (*framework.App, string, error) {
 	fwApp.AddQueue(mail.queue)
 
 	entities.RegisterAll(fwApp)
+	fwApp.WithAuditLog(framework.AuditConfig{Entities: entities.Audited})
 
 	// Outside gofastr dev, set JWT_SECRET and serve over HTTPS for Secure cookies.
 	authMgr := auth.New(auth.AuthConfig{
@@ -122,7 +123,9 @@ func buildApp() (*framework.App, string, error) {
 	registerFiles(fwApp, store)
 	registerBoard(fwApp, site)
 	registerTeam(fwApp, site, host, members)
-	registerCRUDScreens(fwApp, site, fwApp.EntityUI(entityui.Extensions{FilesURL: filesURL}))
+	screens := fwApp.EntityUI(entityui.Extensions{FilesURL: filesURL})
+	registerCRUDScreens(fwApp, site, screens)
+	site.RegisterScreen(app.NewScreen("/audit", &AuditScreen{members: members, ui: screens}).WithPolicy(permissionPolicy("audit:read")), nil)
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
 	fwApp.Mount(host)
 

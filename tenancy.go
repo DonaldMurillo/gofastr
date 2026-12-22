@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -59,6 +60,7 @@ func (m *memberStore) createCompany(ctx context.Context, userID, name string) er
 		if err != nil {
 			return err
 		}
+		ctx = tenant.SetTenantID(ctx, fmt.Sprint(company["id"]))
 		_, err = m.app.MustCrudHandler("memberships").CreateOne(ctx, map[string]any{"userId": userID, "companyId": company["id"], "role": "admin"})
 		return err
 	})

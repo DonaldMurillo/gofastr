@@ -58,9 +58,10 @@ func (m *memberStore) acceptInvite(ctx context.Context, userID, code string) err
 		} else if err != nil {
 			return err
 		}
+		ctx = tenant.SetTenantID(ctx, company)
 		member := map[string]any{"userId": userID, "companyId": company, "role": role}
 		if role == "technician" {
-			tech, err := m.app.MustCrudHandler("technicians").CreateOne(tenant.SetTenantID(ctx, company), map[string]any{"name": name})
+			tech, err := m.app.MustCrudHandler("technicians").CreateOne(ctx, map[string]any{"name": name})
 			if err != nil {
 				return err
 			}
