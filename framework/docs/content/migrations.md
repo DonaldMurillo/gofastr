@@ -179,11 +179,11 @@ CREATE TABLE IF NOT EXISTS people (
 	id TEXT PRIMARY KEY DEFAULT gen_random_uuid(),
 	team_id TEXT
 );
-ALTER TABLE teams ADD CONSTRAINT teams_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES people(id);
-ALTER TABLE people ADD CONSTRAINT people_team_id_fkey FOREIGN KEY (team_id) REFERENCES teams(id);
+ALTER TABLE teams DROP CONSTRAINT IF EXISTS teams_lead_id_fkey, ADD CONSTRAINT teams_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES people(id);
+ALTER TABLE people DROP CONSTRAINT IF EXISTS people_team_id_fkey, ADD CONSTRAINT people_team_id_fkey FOREIGN KEY (team_id) REFERENCES teams(id);
 ```
 
-The next boot finds the tables and changes nothing. A relation from an entity to itself stays inside its `CREATE TABLE`, and so does every foreign key on SQLite, which does not check that the referenced table exists.
+The next boot finds the tables and changes nothing. The first migration you generate for a database that boot made runs on it too: `CREATE TABLE IF NOT EXISTS` leaves the tables alone, and each `ALTER TABLE` replaces the foreign key boot added, for which Postgres checks the rows again. A relation from an entity to itself stays inside its `CREATE TABLE`, and so does every foreign key on SQLite, which does not check that the referenced table exists.
 
 - **Leave one of the columns nullable.** The database checks a foreign key on every write. If both are `Required`, the first create has no row to point at and is refused. Create the team without a lead, then the person, then set the lead.
 - **Removing them:** when no entity is left that references them, `migrate generate` drops them in one `DROP TABLE teams, people`, because Postgres refuses to drop either one alone.

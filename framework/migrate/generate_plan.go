@@ -285,7 +285,7 @@ func (g *generation) dropCircle(tables []string) SchemaChange {
 	var creates, later []string
 	for _, table := range tables {
 		ddl, fks := withoutForeignKeysOnto(g.recordedTable(table), table, func(ref string) bool {
-			return slices.ContainsFunc(tables, func(t string) bool { return refersTo(g.dialect, table, ref, t) })
+			return slices.ContainsFunc(tables, func(t string) bool { return t != table && refersTo(g.dialect, table, ref, t) })
 		})
 		creates = append(append(creates, ddl), lookupIndicesCase(g.prev.Indices, table)...)
 		later = append(later, fks...)
@@ -307,13 +307,21 @@ func withoutForeignKeysOnto(ddl, table string, waits func(ref string) bool) (str
 	if !ok {
 		return ddl, nil
 	}
+	var fks []declaredFK
+	for _, def := range defs {
+		if m := reForeignKeyDef.FindStringSubmatch(def); m != nil {
+			fks = append(fks, declaredFK{cols: strings.Split(unquoteDDLIdent(m[1]), ", ")})
+		}
+	}
+	names := keysByName(table, fks)
 	var later []string
 	defs = slices.DeleteFunc(defs, func(def string) bool {
 		m := reForeignKeyDef.FindStringSubmatch(def)
 		if m == nil || !waits(unquoteDDLIdent(m[2])) {
 			return false
 		}
-		later = append(later, addConstraintSQL(table, strings.Split(unquoteDDLIdent(m[1]), ", "), def))
+		add, _ := addForeignKeySQL(table, circleKeyName(table, strings.Split(unquoteDDLIdent(m[1]), ", "), names), def)
+		later = append(later, add)
 		return true
 	})
 	return head + " (\n\t" + strings.Join(defs, ",\n\t") + "\n)", later

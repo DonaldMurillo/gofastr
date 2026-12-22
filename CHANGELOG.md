@@ -202,6 +202,8 @@ few lines, and link the PR or the docs page for the rest.
   foreign keys between them afterwards. Removing all of them at once also
   generates SQL that Postgres runs. See
   [Migrations](framework/docs/content/migrations.md#tables-that-reference-each-other).
+- `DiffSchema` returns the foreign key onto a table together with the primary
+  key that table lacked. It took a second run.
 - A link from another site keeps a signed-in person signed in when a service
   worker passes the visit to the server. It used to open the sign-in page,
   because `battery/auth` took the visit for a script's request.
