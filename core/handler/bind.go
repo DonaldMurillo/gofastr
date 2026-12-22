@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -124,26 +125,25 @@ func validateBodyKeys(body []byte, dst any, skipSources bool) error {
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return nil
 	}
-	st := derefType(rv.Type().Elem())
-	if st.Kind() != reflect.Struct {
-		return nil
+	t := derefType(rv.Type().Elem())
+	if t.Kind() == reflect.Struct {
+		if err := checkTopLevelKeys(body, jsonFieldsOf(t).exact); err != nil {
+			return err
+		}
 	}
-	if err := checkTopLevelKeys(body, jsonTagSet(st)); err != nil {
-		return err
-	}
-	if !skipSources || !hasSourceTags(st) {
+	if !skipSources || !reachesOwned(t) {
 		return nil
 	}
 	var tree any
 	if err := jsonexact.Unmarshal(body, &tree); err != nil {
 		return nil // the strict decoder reports malformed JSON
 	}
-	return checkOwnedKeys(tree, st)
+	return checkOwnedKeys(tree, t)
 }
 
 // checkTopLevelKeys refuses a duplicate or unknown key of the body's
 // top-level object; a body that is not an object is left to the decoder.
-func checkTopLevelKeys(body []byte, allowed map[string]struct{}) error {
+func checkTopLevelKeys(body []byte, allowed map[string]reflect.StructField) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	first, err := dec.Token()
 	if err != nil {
@@ -179,18 +179,32 @@ func checkTopLevelKeys(body []byte, allowed map[string]struct{}) error {
 	return nil
 }
 
-func jsonTagSet(t reflect.Type) map[string]struct{} {
-	out := make(map[string]struct{}, t.NumField())
-	collectJSONTags(t, out)
-	return out
+var ownedReach sync.Map
+
+// reachesOwned reports whether a body decoded into t can meet a field only
+// a header, query or path tag owns.
+func reachesOwned(t reflect.Type) bool {
+	known, ok := ownedReach.Load(t)
+	if !ok {
+		known, _ = ownedReach.LoadOrStore(t, findsOwned(t, map[reflect.Type]bool{}))
+	}
+	return known.(bool)
 }
 
-// hasSourceTags reports whether a header, query or path tag names any
-// field of t, a promoted one included.
-func hasSourceTags(t reflect.Type) bool {
-	for _, key := range []string{"header", "query", "path"} {
-		if fields, err := taggedFields(t, key); err == nil && len(fields) > 0 {
-			return true
+func findsOwned(t reflect.Type, seen map[reflect.Type]bool) bool {
+	t = derefType(t)
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch t.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map:
+		return findsOwned(t.Elem(), seen)
+	case reflect.Struct:
+		for _, f := range jsonFieldsOf(t).exact {
+			if sourceOwned(f) || findsOwned(f.Type, seen) {
+				return true
+			}
 		}
 	}
 	return false
@@ -200,40 +214,42 @@ func hasSourceTags(t reflect.Type) bool {
 // a header, query or path tag owns. A key no field answers is left to the
 // strict decoder.
 func checkOwnedKeys(v any, t reflect.Type) error {
+	t = derefType(t)
 	switch v := v.(type) {
 	case map[string]any:
 		return checkOwnedObject(v, t)
 	case []any:
-		return checkOwnedElements(v, t)
+		if t.Kind() != reflect.Slice && t.Kind() != reflect.Array {
+			return nil
+		}
+		for _, elem := range v {
+			if err := checkOwnedKeys(elem, t.Elem()); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
 
 func checkOwnedObject(obj map[string]any, t reflect.Type) error {
-	if t = derefType(t); t.Kind() != reflect.Struct {
-		return nil
-	}
 	for _, key := range slices.Sorted(maps.Keys(obj)) {
-		f, ok := jsonTarget(t, key)
-		if !ok {
-			continue
+		target := t
+		switch t.Kind() {
+		case reflect.Map:
+			target = t.Elem()
+		case reflect.Struct:
+			fits := jsonFieldsOf(t).fitting(key)
+			if len(fits) == 0 {
+				continue
+			}
+			if len(fits) > 1 || sourceOwned(fits[0]) {
+				return Fail(400, ReasonJSONUnknownField, map[string]any{"key": strconv.Quote(key)})
+			}
+			target = fits[0].Type
+		default:
+			return nil
 		}
-		if sourceOwned(f) {
-			return Fail(400, ReasonJSONUnknownField, map[string]any{"key": strconv.Quote(key)})
-		}
-		if err := checkOwnedKeys(obj[key], f.Type); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func checkOwnedElements(arr []any, t reflect.Type) error {
-	if t = derefType(t); t.Kind() != reflect.Slice && t.Kind() != reflect.Array {
-		return nil
-	}
-	for _, v := range arr {
-		if err := checkOwnedKeys(v, t.Elem()); err != nil {
+		if err := checkOwnedKeys(obj[key], target); err != nil {
 			return err
 		}
 	}
@@ -254,71 +270,86 @@ func sourceOwned(f reflect.StructField) bool {
 	return false
 }
 
-// maxEmbedDepth bounds the embedded structs a JSON field is promoted
-// through, as encoding/json bounds them.
-const maxEmbedDepth = 10
-
-// jsonTarget is the field a JSON key of an object decoded into struct t
-// writes, by encoding/json's rules as far as they matter here: a field's
-// json name or, without one, its Go name, and a field of an embedded struct
-// that has no json name of its own is promoted, the shallowest winning.
-func jsonTarget(t reflect.Type, key string) (reflect.StructField, bool) {
-	for depth := 0; depth <= maxEmbedDepth; depth++ {
-		fields := fieldsAtDepth(t, depth)
-		if len(fields) == 0 {
-			break
-		}
-		if f, ok := fieldNamed(fields, key); ok {
-			return f, true
-		}
-	}
-	return reflect.StructField{}, false
+// jsonFields is the fields encoding/json can write in a struct, by JSON name
+// and by folded name.
+type jsonFields struct {
+	exact  map[string]reflect.StructField
+	folded map[string][]reflect.StructField
 }
 
-// fieldsAtDepth lists the JSON-visible fields at exactly depth levels of
-// embedded structs that carry no json name.
-func fieldsAtDepth(t reflect.Type, depth int) []reflect.StructField {
-	t = derefType(t)
-	var out []reflect.StructField
+var jsonFieldCache sync.Map
+
+func jsonFieldsOf(t reflect.Type) jsonFields {
+	known, ok := jsonFieldCache.Load(t)
+	if !ok {
+		known, _ = jsonFieldCache.LoadOrStore(t, newJSONFields(t))
+	}
+	return known.(jsonFields)
+}
+
+func newJSONFields(t reflect.Type) jsonFields {
+	out := jsonFields{exact: map[string]reflect.StructField{}, folded: map[string][]reflect.StructField{}}
+	all := appendJSONFields(nil, t, nil, nil)
+	for _, f := range all {
+		if slices.ContainsFunc(all, func(g reflect.StructField) bool { return hidesField(g, f) }) {
+			continue
+		}
+		name := jsonName(f)
+		out.exact[name] = f
+		out.folded[FoldJSONKey(name)] = append(out.folded[FoldJSONKey(name)], f)
+	}
+	return out
+}
+
+// fitting is the field with key as its exact name, else each whose name
+// differs only by case: Go's two JSON decoders pick another one of several.
+func (fs jsonFields) fitting(key string) []reflect.StructField {
+	if f, ok := fs.exact[key]; ok {
+		return []reflect.StructField{f}
+	}
+	return fs.folded[FoldJSONKey(key)]
+}
+
+// appendJSONFields appends t's JSON-visible fields, a field's Index leading
+// to it from the outermost struct. A struct embedded, or tagged ",embed", with
+// no json name promotes its own.
+func appendJSONFields(out []reflect.StructField, t reflect.Type, prefix []int, within []reflect.Type) []reflect.StructField {
+	if slices.Contains(within, t) {
+		return out
+	}
+	within = append(slices.Clip(within), t)
 	for f := range t.Fields() {
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		if f.Tag.Get("json") == "-" {
 			continue
 		}
-		if f.Anonymous && name == "" {
-			if depth > 0 && derefType(f.Type).Kind() == reflect.Struct {
-				out = append(out, fieldsAtDepth(f.Type, depth-1)...)
-			}
-			continue
+		f.Index = append(slices.Clone(prefix), f.Index...)
+		ft := derefType(f.Type)
+		promotes := !jsonNamed(f) && ft.Kind() == reflect.Struct
+		if promotes && (f.Anonymous || slices.Contains(strings.Split(f.Tag.Get("json"), ","), "embed")) {
+			out = appendJSONFields(out, ft, f.Index, within)
 		}
-		if depth == 0 && f.IsExported() {
+		if f.IsExported() && !(f.Anonymous && promotes) {
 			out = append(out, f)
 		}
 	}
 	return out
 }
 
-// fieldNamed picks the field a key names among the candidates of one depth:
-// the only match, or the one its json tag names when several do.
-func fieldNamed(fields []reflect.StructField, key string) (reflect.StructField, bool) {
-	var plain, named []reflect.StructField
-	for _, f := range fields {
-		if jsonName(f) != key {
-			continue
-		}
-		if n, _, _ := strings.Cut(f.Tag.Get("json"), ","); n != "" {
-			named = append(named, f)
-		} else {
-			plain = append(plain, f)
-		}
+// hidesField reports whether g keeps f from being written: it has the same
+// name and is shallower, or as deep and not less tagged.
+func hidesField(g, f reflect.StructField) bool {
+	if jsonName(g) != jsonName(f) || slices.Equal(g.Index, f.Index) {
+		return false
 	}
-	switch {
-	case len(named) == 1:
-		return named[0], true
-	case len(named) == 0 && len(plain) == 1:
-		return plain[0], true
+	if len(g.Index) != len(f.Index) {
+		return len(g.Index) < len(f.Index)
 	}
-	return reflect.StructField{}, false
+	return jsonNamed(g) || !jsonNamed(f)
+}
+
+func jsonNamed(f reflect.StructField) bool {
+	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	return name != ""
 }
 
 // jsonName is the key the decoder matches f by: its json tag's name, or
@@ -328,44 +359,6 @@ func jsonName(f reflect.StructField) string {
 		return name
 	}
 	return f.Name
-}
-
-func collectJSONTags(t reflect.Type, out map[string]struct{}) {
-	collectJSONTagsSeen(t, out, make(map[reflect.Type]bool))
-}
-func collectJSONTagsSeen(t reflect.Type, out map[string]struct{}, active map[reflect.Type]bool) {
-	if active[t] {
-		return
-	}
-	active[t] = true
-	defer delete(active, t)
-	for f := range t.Fields() {
-		tag := f.Tag.Get("json")
-		if tag == "-" {
-			continue
-		}
-		name, _, _ := strings.Cut(tag, ",")
-
-		if f.Anonymous && name == "" {
-			ft := f.Type
-			if ft.Kind() == reflect.Pointer {
-				ft = ft.Elem()
-			}
-			if ft.Kind() == reflect.Struct {
-				collectJSONTagsSeen(ft, out, active)
-				continue
-			}
-		}
-
-		if !f.IsExported() {
-			continue
-		}
-
-		if name == "" {
-			name = f.Name
-		}
-		out[name] = struct{}{}
-	}
 }
 
 func sanitizeQueryParam(s string) string {

@@ -1289,7 +1289,6 @@
 24 core/fanout/subscriber_queue.go dropOldestQueue
 19 core/featureflag/sweep_featureflag_test.go TestSweepFeatureflagStoreParity
 22 core/handler/bind.go Bind
-18 core/handler/bind.go collectJSONTagsSeen
 31 core/handler/bind.go collectTagged
 17 core/handler/bind.go setField
 18 core/handler/bind_tool_parity_test.go TestBindAndToolParamsAgree

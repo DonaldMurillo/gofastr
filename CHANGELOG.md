@@ -198,6 +198,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A JSON body or an MCP tool param can no longer set a field that only a
+  `header`, `query` or `path` tag names. An input made only of embedded structs,
+  such as `struct { PathID; UpdateBody }`, let the body replace the id from the
+  path. Nested structs, maps, lists at the top and keys in another case were
+  open too. Such a key is a 400, as it already was
+  [elsewhere](framework/docs/content/core-packages.md).
 - `kiln freeze` carries a callout's text, a card's title and description and a
   hero's buttons into the app, whichever name the page used for them. It dropped
   them without a word. It now prints a warning for each part of a block that
