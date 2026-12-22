@@ -39,7 +39,7 @@ Use `static.Builder.Watch` to rebuild when files change under the watch roots. I
 
 ## PWA and offline behavior
 
-When `WithPWA` is enabled, a static export emits a full-site service worker that precaches every exported page and asset at install time so the entire site works offline after one visit, using a separate `gofastr-pwa-static-…` cache prefix (see [PWA](pwa.md)).
+When `WithPWA` is enabled, a static export emits a full-site service worker that precaches the exported pages and assets at install time, so the pages open offline after one visit (widget overlays still need a connection), using a separate `gofastr-pwa-static-…` cache prefix (see [PWA](pwa.md)).
 
 ## Example: site radio player and upstream asset cache (`examples/site/siteradio`)
 

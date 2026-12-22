@@ -4,16 +4,17 @@ Optimistic UI paints the expected result immediately on click, then lets the HTT
 
 ## Rollback and conflict reconciliation
 
-Every optimistic primitive follows the same five-state machine (`data-state` on the trigger or sortable `<ol>`):
+An action button (`ToggleAction`, `OptimisticAction`) moves through `data-state`:
 
 ```text
-capture previous projection
-  → apply optimistic projection (data-state="pending", aria-busy="true")
-  → send HTTP mutation (with Idempotency-Key / version token as needed)
-  → 2xx: committed (reconcile authoritative result)
-  → 409 (with version token): conflicted → conflict reconciliation (fetch authoritative HTML)
-  → non-2xx / network error: failed → rollback after ~600ms and announce
+idle
+  → click: pending (shows the new state, aria-busy="true"), then sends the request
+  → 2xx: committed
+  → non-2xx / network error: error (the old label is back at once, and the failure is announced)
+  → idle about 600ms later
 ```
+
+A `SortableList` has no `data-state`. It moves the row at once and sends the move. On a failure it puts the rows back, and on a `409` for a stale version it fetches the list's current HTML. It announces the outcome either way.
 
 - **Re-entry safe per button:** During `pending`, controls set `aria-busy="true"` (never `disabled`, so keyboard focus doesn't jump to `<body>`) and ignore duplicate clicks. For cross-tab or financial idempotency ("charge once"), send an `Idempotency-Key` header (see [idempotency.md](idempotency.md)).
 - **HTTP response is the authority—never SSE:** The initiating tab commits, reconciles, or rolls back from its HTTP response. SSE is push-only for *other* sessions; never wait on an SSE event to confirm your own write.

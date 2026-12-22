@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"cmp"
 	"hash/maphash"
 	"sync"
 	"time"
@@ -24,12 +25,15 @@ const (
 	FirstPaintCacheOff
 )
 
+const defaultFirstPaintCacheBytes = 16 << 20
+
 // FirstPaintCacheConfig configures the per-host bundle and subset caches.
-// The zero value selects adaptive admission without byte or time limits.
+// The zero value selects adaptive admission, a 16 MiB byte budget and no
+// timed expiry.
 type FirstPaintCacheConfig struct {
 	Mode FirstPaintCacheMode
 	// MaxBytes limits estimated retained payload bytes across both caches.
-	// Zero leaves only the entry limits. This is not a process memory limit.
+	// Zero selects 16 MiB in every mode. This is not a process memory limit.
 	MaxBytes int64
 	// IdleTTL expires unused entries even without traffic. Zero disables timed expiry.
 	IdleTTL time.Duration
@@ -42,6 +46,10 @@ func WithFirstPaintCache(cfg FirstPaintCacheConfig) Option {
 		panic("uihost: invalid first-paint cache mode, byte budget or idle TTL")
 	}
 	return func(ds *UIHost) { ds.firstPaint.config = cfg }
+}
+
+func (cfg FirstPaintCacheConfig) byteBudget() int64 {
+	return cmp.Or(cfg.MaxBytes, defaultFirstPaintCacheBytes)
 }
 
 type paintStore struct {
@@ -180,12 +188,9 @@ func (c *paintStore) remove(idx *paintIndex, key subsetKey) {
 
 // put reports whether admission was deferred for lack of a second use.
 func (c *paintStore) put(key subsetKey, block bundleBlock) bool {
-	var size int64
-	if c.cfg.MaxBytes > 0 {
-		size = paintBytes(key, block)
-		if size > c.cfg.MaxBytes {
-			return false
-		}
+	size := paintBytes(key, block)
+	if size > c.cfg.byteBudget() {
+		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -217,12 +222,12 @@ func (c *paintStore) makeRoom(idx *paintIndex, size int64) bool {
 		limit = 64
 	}
 	if c.cfg.Mode == FirstPaintCacheFixed {
-		return len(idx.entries) < limit && size <= c.cfg.MaxBytes-c.bytes
+		return len(idx.entries) < limit && size <= c.cfg.byteBudget()-c.bytes
 	}
 	if len(idx.entries) >= limit {
 		c.evict(idx)
 	}
-	for size > c.cfg.MaxBytes-c.bytes {
+	for size > c.cfg.byteBudget()-c.bytes {
 		c.evict(&c.full, &c.subsets)
 	}
 	return true

@@ -91,6 +91,7 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 ## Verification & audits
 
 - **`gofastr verify [capability...]`**: check your app against the contract rules covering routing, permissions, security, data, entities, architecture, rendering, accessibility, performance, testing, and AI ([contracts](contracts.md)).
+  - `--report`: print what the project uses, what it writes by hand that GoFastr already has, and which protections are off, with the reason on record for each ([report](contracts.md#ask-why)).
   - `--list` / `--explain <rule>`: inspect rules, rationale, and worked fixes.
   - `--fix` / `--rule <id> --fix`: apply mechanical fixes and re-verify.
   - `--changed[=<ref>]`: report only findings in touched files (for pre-commit hooks and PR checks).
@@ -98,7 +99,7 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
   - `--json` / `--sarif <file>`: machine-readable output (each JSON finding includes its full rule text).
   - `--analyzer <name>`, `--config <file>`, `--no-vet`.
 - **`gofastr audit a11y --url <base>`**: run a live axe-core accessibility scan in light and dark mode (`--email`, `--password -` reads from `GOFASTR_AUDIT_PASSWORD` or stdin).
-- **`gofastr audit deps`**: list dependencies with `init()` global registrations and any [unmounted](unmount.md) packages.
+- **`gofastr audit deps`**: list the calls to global registration APIs in a source tree, and any [unmounted](unmount.md) packages.
 
 ## Generators & packages
 
@@ -137,8 +138,8 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 ## CLI behavior & safety
 
 - **Version mismatch check:** Project commands compare your `go.mod` GoFastr version against the installed CLI and warn on stderr if they differ (silence with `GOFASTR_NO_VERSION_CHECK=1`).
-- **Machine-readable `--json`:** Commands supporting `--json` write one JSON document to stdout and all prose/warnings to stderr (`generate --watch --json` streams newline-delimited JSON).
-- **Project confinement & safe output:** Scaffold commands (`init`, `generate app`, `generate package`) refuse to follow symlinks outside the project root and never overwrite existing files unless `--force` is passed (derived generators like `generate styles`, `generate client`, `generate cli`, and `generate sdk` rebuild their derived outputs on each run). External text is scrubbed of terminal control and bidi sequences before printing.
+- **Machine-readable `--json`:** Commands supporting `--json` write one JSON document to stdout and all prose/warnings to stderr (`generate --watch --json` and `telemetry --json` stream one JSON object per line).
+- **Project confinement & safe output:** Scaffold commands (`init`, `generate app`, `generate package`) refuse to follow symlinks outside the project root and never overwrite existing files, except `init .` and `generate app` when you pass `--force` (derived generators like `generate styles`, `generate client`, `generate cli`, and `generate sdk` rebuild their derived outputs on each run). External text is scrubbed of terminal control and bidi sequences before printing.
 - **Windows `init` double-invocation:** `gofastr init <name>` exits 1 if the destination already exists and leaves it untouched. If a wrapper or agent runner reports "already exists" alongside a complete scaffold, check whether the runner retried the command after it already succeeded rather than passing `--force`.
 
 ## Common mistakes

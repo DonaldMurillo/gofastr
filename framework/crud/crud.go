@@ -103,7 +103,8 @@ type CrudHandler struct {
 	// MaxOffset caps the row skip of ?offset= or a deep ?page=. Zero means
 	// the page cap × 1000.
 	MaxOffset int
-	// EventStreamReauth is how often an idle SSE feed re-runs its read gate.
+	// EventStreamReauth is how often an idle SSE feed re-runs its read gate
+	// and writes its heartbeat comment.
 	// Zero means 30s; the re-check cannot be switched off.
 	EventStreamReauth time.Duration
 	// EventStreamSeats caps one principal's concurrent EventStream

@@ -62,6 +62,16 @@ type FixedDiagnostic struct {
 	Line int    `json:"line"`
 }
 
+// Waiver is one finding a `//gofastr:allow` directive silenced.
+type Waiver struct {
+	Rule    string `json:"rule"`
+	File    string `json:"file"`
+	Line    int    `json:"line"`
+	Message string `json:"message"`
+	// Reason is the text after the directive's rule list.
+	Reason string `json:"reason"`
+}
+
 // Report is the outcome of a verify run.
 type Report struct {
 	// Vet records the `go vet` stage, when the caller ran one.
@@ -76,6 +86,10 @@ type Report struct {
 	Diagnostics []Diagnostic `json:"diagnostics"`
 	// Suppressed counts findings silenced by a `//gofastr:allow` directive.
 	Suppressed int `json:"suppressed"`
+
+	// Waivers are the suppressed findings with the reason each directive
+	// gave, in the order [Run] met them. FormatJSON leaves them out.
+	Waivers []Waiver `json:"-"`
 
 	suppressedAt    map[string]map[string]int
 	baselineApplied bool
@@ -145,8 +159,10 @@ func (r *Report) summarize() {
 	})
 }
 
-func (r *Report) noteSuppressed(ruleID, file string) {
+func (r *Report) noteSuppressed(ruleID string, d Diagnostic, reason string) {
+	file := d.File
 	r.Suppressed++
+	r.Waivers = append(r.Waivers, Waiver{Rule: ruleID, File: file, Line: d.Line, Message: d.Message, Reason: reason})
 	if r.suppressedAt == nil {
 		r.suppressedAt = map[string]map[string]int{}
 	}

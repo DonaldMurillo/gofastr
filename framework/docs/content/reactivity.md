@@ -17,7 +17,7 @@ Signals hold lightweight UI state in the browser with no server round-trip:
 |---|---|
 | `data-cui-signal-set="name:value"` | Sets `name` to `value` |
 | `data-cui-signal-inc="name[:delta]"` | Increments `name` by `delta` (default `1`) |
-| `data-cui-signal-toggle="name"` | Flips `name` between `"true"` and `"false"` |
+| `data-cui-signal-toggle="name"` | Flips `name` between `true` and `false` (the strings `"false"` and `"0"` count as false) |
 
 Any element carrying `data-cui-signal="<name>"` updates automatically when that signal changes. For typed, namespaced, SSR-seeded state shared across components, use `core-ui/store` ([Signal store](signal-store.md)).
 

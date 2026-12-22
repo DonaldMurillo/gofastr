@@ -2,7 +2,7 @@
 
 `uihost.WithStrict()` turns launch-hygiene omissions into immediate boot failures — listing every missing title, description, icon, sitemap, robots config, broken chrome link, and (in dev) missing axe accessibility test all at once so incomplete public surfaces never silently ship.
 
-Generated apps enable strict mode by default. Opt in on any app:
+Apps from `gofastr generate app` enable strict mode; the `gofastr init` starters do not. Opt in on any app:
 
 ```go
 host := uihost.New(ui,
