@@ -100,8 +100,10 @@ type cliOp struct {
 	HeaderParams []cliOpParam
 	// BodyKind: "" (none), "json" (object with field flags + --json),
 	// "raw" (--json only), "binary" (--file).
-	BodyKind        string
-	BodyFields      []cliOpBodyField
+	BodyKind   string
+	BodyFields []cliOpBodyField
+	// NoFlagFields are the body fields only --json can set.
+	NoFlagFields    []cliOpBodyField
 	BodyContentType string
 	// BodyRequired mirrors requestBody.required: the runner refuses to
 	// send nothing.
@@ -542,11 +544,40 @@ func BuildOpenAPICLISpec(doc map[string]any, opts CliOptions, clientImport strin
 	if err != nil {
 		return spec, err
 	}
+	for i := range spec.Ops {
+		if spec.Ops[i].NoFlagFields, err = oaNoFlagFields(doc, spec.Ops[i]); err != nil {
+			return spec, err
+		}
+	}
 	spec.Binary = binary
 	spec.EnvPrefix = CLIEnvPrefix(binary)
 	spec.ClientImport = clientImport
 	spec.SelfClient = true
 	return spec, nil
+}
+
+func oaNoFlagFields(doc map[string]any, op cliOp) ([]cliOpBodyField, error) {
+	if op.BodyKind != "json" {
+		return nil, nil
+	}
+	schema, err := oaRequestSchema(doc, op.node)
+	if err != nil {
+		return nil, err
+	}
+	if schema, err = oaResolve(doc, orEmpty(schema)); err != nil {
+		return nil, err
+	}
+	props, _ := schema["properties"].(map[string]any)
+	required, _ := schema["required"].([]any)
+	var out []cliOpBodyField
+	for _, name := range slices.Sorted(maps.Keys(props)) {
+		if slices.ContainsFunc(op.BodyFields, func(f cliOpBodyField) bool { return f.Wire == name }) ||
+			slices.ContainsFunc(op.PathParams, func(p cliOpParam) bool { return p.Name == name }) {
+			continue
+		}
+		out = append(out, cliOpBodyField{Wire: name, Flag: oaKebab(name), Required: slices.Contains(required, any(name))})
+	}
+	return out, nil
 }
 
 type oaModelOptions struct {
