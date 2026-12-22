@@ -339,16 +339,18 @@ func renderList(p *parser, sb *strings.Builder, ordered bool) {
 }
 
 func writeListItem(p *parser, sb *strings.Builder, item []string) {
-	ip := &parser{lines: item, pos: 1}
-	for !ip.eof() && strings.TrimSpace(ip.line()) != "" && !ip.atBlockStart() {
+	ip := &parser{lines: item}
+	for !ip.eof() && (ip.pos == 0 || strings.TrimSpace(ip.line()) != "") && !ip.atBlockStart() {
 		ip.advance()
 	}
 	if ip.eof() || p.depth+1 >= maxBlockquoteDepth {
 		sb.WriteString(renderInline(strings.Join(item, "\n")))
 		return
 	}
-	sb.WriteString(renderInline(strings.Join(item[:ip.pos], "\n")))
-	sb.WriteByte('\n')
+	if ip.pos > 0 {
+		sb.WriteString(renderInline(strings.Join(item[:ip.pos], "\n")))
+		sb.WriteByte('\n')
+	}
 	sub, _ := renderBodyDepth(strings.Join(item[ip.pos:], "\n"), p.depth+1, p.headingIDs, p.headingUsed)
 	sb.WriteString(string(sub))
 }

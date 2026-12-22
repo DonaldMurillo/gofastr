@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Markdown list items may start with a code block, heading, quote, table or
+  nested list.** A code block there came out as plain text followed by an
+  empty box, and the others kept their markers.
 - **The ACP server's answer to a line it cannot parse has an `id`.** JSON-RPC
   requires one, `null` when the request's own could not be read, and it was
   missing.
