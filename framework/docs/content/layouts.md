@@ -201,6 +201,8 @@ p, err := ProjectKey.Get(ctx)
 
 Errors read during policies, `Requires`, or screen `Load` become whole-page outcomes (`app.ErrNotFound` → 404, other errors → 500 via `uihost.WithErrorScreen`); errors read only inside a fill or area stay contained to that region.
 
+The screen's `ScreenTitle`, `ScreenDescription` and `ScreenSEO` can read the same key with `Get(ctx)`. They get the value the page already resolved, on a full load and on in-app navigation.
+
 ### Region guards
 
 Attach a policy to a single outlet (`OutletOptions.Policy`), area (`AreaSpec.Policy`), or fill (`app.FillPolicy`):

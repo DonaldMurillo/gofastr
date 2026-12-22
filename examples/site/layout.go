@@ -181,6 +181,7 @@ func siteFooterColumns() []sitefooter.Column {
 			{Label: "Roadmap", Href: "/roadmap"},
 			{Label: "Security", Href: "/security"},
 			{Label: "License", Href: "/license"},
+			{Label: "Cookies", Href: "/cookies"},
 			{Label: "Contribute", Href: "/contributing"},
 		}},
 		{Title: "Elsewhere", Links: []sitefooter.Link{
