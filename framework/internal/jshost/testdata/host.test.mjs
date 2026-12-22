@@ -25,7 +25,7 @@ test("requests and answers", async (t) => {
     const got = JSON.parse(await text(answer));
     assert.match(got.remote, /^203\.0\.113\.9:\d+$/);
     delete got.remote;
-    assert.deepEqual(got, {method: "PUT", uri: "/echo?q=a%20b&q=%2F", host: "app.test", x: ["1", "2"], body: "höla", tls: true, encoding: "", site: "", length: 5});
+    assert.deepEqual(got, {method: "PUT", uri: "/echo?q=a%20b&q=%2F", host: "app.test", x: ["1", "2"], body: "höla", tls: true, encoding: "", site: "", page: "", length: 5});
   });
   await t.test("http is not https", async () => {
     assert.equal(JSON.parse(await text(await get(running, "", {url: "http://app.test/echo"}))).tls, false);
