@@ -10,8 +10,8 @@ This is a proof, not a package. Nothing outside this directory changed.
 
 ## Run it
 
-`./run.sh` builds both halves and checks them with two browsers and a server
-that is killed twice. `./run.sh serve` serves the app on
+`./run.sh` tests the sync rules, builds both halves and checks them with two
+browsers and a server that is killed twice. `./run.sh serve` serves the app on
 http://localhost:8099; reload once and the page says "your browser" rendered it.
 
 ## What is here
@@ -46,7 +46,8 @@ http://localhost:8099; reload once and the page says "your browser" rendered it.
 - **Postgres.** The sync log relies on SQLite's single writer for its order. On
   Postgres a slow transaction could be skipped.
 - **Refused edits.** The server's refusal comes back, but the edit is dropped
-  and no screen shows it.
+  and no screen shows it. The refusal is also raw error text, which the
+  framework never sends to a browser.
 - **Schema changes.** An old worker talking to a new server is not handled.
 - **Two database drivers.** `modernc.org/sqlite` does not build for the
   browser, so the worker uses `ncruces/go-sqlite3`.

@@ -12,7 +12,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -172,15 +174,21 @@ func Follow(app *framework.App, d *sql.DB, entity string, fields []string, url s
 	return &Replica{DB: d, Table: entity, Fields: fields, URL: url + Path, Client: http.DefaultClient}
 }
 
+// local is the row's fields, or nil when the row is gone. A failed read is an
+// error, never a missing row: a missing dirty row is sent as a delete.
 func (r *Replica) local(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, id string) (map[string]any, bool) {
+}, id string) (map[string]any, error) {
 	vals, ptrs := make([]sql.NullString, len(r.Fields)), make([]any, len(r.Fields))
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
-	if q.QueryRowContext(ctx, `SELECT `+strings.Join(r.Fields, ",")+` FROM `+r.Table+` WHERE id=? AND deleted_at IS NULL`, id).Scan(ptrs...) != nil {
-		return nil, false
+	err := q.QueryRowContext(ctx, `SELECT `+strings.Join(r.Fields, ",")+` FROM `+r.Table+` WHERE id=? AND deleted_at IS NULL`, id).Scan(ptrs...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	m := map[string]any{}
 	for i, f := range r.Fields {
@@ -190,7 +198,7 @@ func (r *Replica) local(ctx context.Context, q interface {
 			m[f] = nil
 		}
 	}
-	return m, true
+	return m, nil
 }
 
 // Sync sends what is dirty and applies what came back. It reports what it did.
@@ -203,8 +211,8 @@ func (r *Replica) Sync(ctx context.Context) (sent, got int, rejected map[string]
 	if err != nil {
 		return
 	}
-	for _, d := range dirty {
-		req.Ops = append(req.Ops, r.op(ctx, d))
+	if req.Ops, err = r.ops(ctx, dirty); err != nil {
+		return
 	}
 	out, err := r.post(ctx, req)
 	if err != nil {
@@ -235,24 +243,37 @@ func (r *Replica) dirty(ctx context.Context) ([]dirtyRow, error) {
 	return out, rows.Err()
 }
 
-// op is the fields that differ from the last copy the server confirmed.
-func (r *Replica) op(ctx context.Context, d dirtyRow) Op {
-	cur, ok := r.local(ctx, r.DB, d.id)
-	if !ok {
-		return Op{ID: d.id, Delete: true}
-	}
-	was := decode(d.base)
-	for f := range cur {
-		if was != nil && reflect.DeepEqual(cur[f], was[f]) {
-			delete(cur, f)
+// ops is, for each dirty row, a delete or the fields that differ from the last
+// copy the server confirmed. A row changed back to that copy sends nothing.
+func (r *Replica) ops(ctx context.Context, dirty []dirtyRow) ([]Op, error) {
+	var out []Op
+	for _, d := range dirty {
+		cur, err := r.local(ctx, r.DB, d.id)
+		if err != nil {
+			return nil, err
+		}
+		if cur == nil {
+			out = append(out, Op{ID: d.id, Delete: true})
+			continue
+		}
+		was, err := decode(d.base)
+		if err != nil {
+			return nil, err
+		}
+		maps.DeleteFunc(cur, func(f string, v any) bool { return was != nil && reflect.DeepEqual(v, was[f]) })
+		if len(cur) > 0 {
+			out = append(out, Op{ID: d.id, Set: cur})
 		}
 	}
-	return Op{ID: d.id, Set: cur}
+	return out, nil
 }
 
-func decode(row string) (m map[string]any) {
-	json.Unmarshal([]byte(row), &m)
-	return m
+// decode reads a stored copy; "" is a row the server has not confirmed.
+func decode(row string) (m map[string]any, err error) {
+	if row != "" {
+		err = json.Unmarshal([]byte(row), &m)
+	}
+	return m, err
 }
 
 func (r *Replica) post(ctx context.Context, req Request) (out Response, err error) {
@@ -301,8 +322,6 @@ func (r *Replica) settle(ctx context.Context, sent []dirtyRow, out Response) err
 }
 
 func (r *Replica) take(ctx context.Context, tx *sql.Tx, c Change) error {
-	var dirty int
-	tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM _sync_dirty WHERE id=?`, c.ID).Scan(&dirty)
 	if c.Row == nil {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+r.Table+` WHERE id=?`, c.ID); err != nil {
 			return err
@@ -310,24 +329,55 @@ func (r *Replica) take(ctx context.Context, tx *sql.Tx, c Change) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM _sync_base WHERE id=?`, c.ID)
 		return err
 	}
-	var base string
-	tx.QueryRowContext(ctx, `SELECT row FROM _sync_base WHERE id=?`, c.ID).Scan(&base)
-	was := decode(base)
-	cur, _ := r.local(ctx, tx, c.ID)
-	raw, _ := json.Marshal(c.Row)
+	mine, gone, err := r.editedSince(ctx, tx, c.ID)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(c.Row)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO _sync_base VALUES (?,?) ON CONFLICT(id) DO UPDATE SET row=excluded.row`, c.ID, raw); err != nil {
 		return err
 	}
-	cols, marks, vals := []string{"id", "user_id", "created_at", "updated_at"}, []string{"?", "?", "?", "?"}, []any{c.ID, c.Row["userId"], c.Row["createdAt"], c.Row["updatedAt"]}
-	for _, f := range r.Fields {
-		v := c.Row[f]
-		if dirty > 0 && cur != nil && !reflect.DeepEqual(cur[f], was[f]) {
-			v = cur[f] // edited here since: keep it, it goes out next time
-		}
-		cols, marks, vals = append(cols, f), append(marks, "?"), append(vals, v)
+	if gone {
+		return nil // the delete goes out next time
 	}
-	_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO `+r.Table+`(`+strings.Join(cols, ",")+`) VALUES (`+strings.Join(marks, ",")+`)`, vals...)
+	cols, vals := []string{"id", "user_id", "created_at", "updated_at"}, []any{c.ID, c.Row["userId"], c.Row["createdAt"], c.Row["updatedAt"]}
+	for _, f := range r.Fields {
+		v, edited := mine[f]
+		if !edited {
+			v = c.Row[f]
+		}
+		cols, vals = append(cols, f), append(vals, v)
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(cols)), ",")
+	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO `+r.Table+`(`+strings.Join(cols, ",")+`) VALUES (`+marks+`)`, vals...)
 	return err
+}
+
+// editedSince is what was written here while the request was out: the fields
+// that go out next time, or gone when the row was deleted.
+func (r *Replica) editedSince(ctx context.Context, tx *sql.Tx, id string) (mine map[string]any, gone bool, err error) {
+	var base string
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(b.row,'') FROM _sync_dirty d LEFT JOIN _sync_base b USING(id) WHERE d.id=?`, id).Scan(&base)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	was, err := decode(base)
+	if err != nil {
+		return nil, false, err
+	}
+	mine, err = r.local(ctx, tx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	gone = mine == nil
+	maps.DeleteFunc(mine, func(f string, v any) bool { return was != nil && reflect.DeepEqual(v, was[f]) })
+	return mine, gone, nil
 }
 
 func must(_ sql.Result, err error) {
