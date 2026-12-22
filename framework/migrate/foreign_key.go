@@ -10,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // liveFK is one foreign key as the database records it.
@@ -391,7 +392,7 @@ type incomingFKs struct {
 // fkKeepKey identifies a foreign key by its child table and sorted
 // lower-case column set, each name as Postgres cuts it.
 func fkKeepKey(table string, cols []string) string {
-	schema, name := splitTable(strings.ToLower(table))
+	schema, name := splitTable(asciicase.Lower(table))
 	if name = pgIdentCut(name); schema != "" {
 		name = pgIdentCut(schema) + "." + name
 	}
@@ -402,7 +403,7 @@ func fkKeepKey(table string, cols []string) string {
 func fkColumns(cols []string) string {
 	low := make([]string, len(cols))
 	for i, c := range cols {
-		low[i] = pgIdentCut(strings.ToLower(strings.Trim(strings.TrimSpace(c), `"`)))
+		low[i] = pgIdentCut(asciicase.Lower(strings.Trim(strings.TrimSpace(c), `"`)))
 	}
 	slices.Sort(low)
 	return strings.Join(low, ",")
@@ -520,7 +521,7 @@ func (in *incomingFKs) add(ent *entity.Entity, holder, table string, cols, oldNa
 		}
 		old := slices.Clone(fk.cols)
 		for i, c := range fk.cols {
-			if o, ok := oldNames[strings.ToLower(c)]; ok {
+			if o, ok := oldNames[asciicase.Lower(c)]; ok {
 				old[i] = o
 			}
 		}

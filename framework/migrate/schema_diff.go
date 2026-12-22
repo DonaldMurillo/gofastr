@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // SchemaChange is one DDL statement of a diff, with a summary.
@@ -100,7 +101,7 @@ func throughTables(ordered []*entity.Entity) []string {
 	seen := map[string]bool{}
 	for _, ent := range ordered {
 		for _, rel := range ent.Config.Relations {
-			key := strings.ToLower(rel.Through)
+			key := asciicase.Lower(rel.Through)
 			if rel.Type == entity.RelManyToMany && key != "" && !seen[key] {
 				seen[key] = true
 				out = append(out, rel.Through)

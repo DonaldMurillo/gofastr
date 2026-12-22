@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // renamesApplied maps each column a rename hint renames (lower case) to its
@@ -107,7 +108,7 @@ func freeNamesFirst(moves []indexMove) []indexMove {
 	var out []indexMove
 	for len(moves) > 0 {
 		i := slices.IndexFunc(moves, func(m indexMove) bool {
-			return !slices.ContainsFunc(moves, func(o indexMove) bool { return strings.EqualFold(o.from, m.to) })
+			return !slices.ContainsFunc(moves, func(o indexMove) bool { return asciicase.EqualFold(o.from, m.to) })
 		})
 		i = max(i, 0)
 		out = append(out, moves[i])
@@ -122,8 +123,8 @@ func freeNamesFirst(moves []indexMove) []indexMove {
 func (d *entityDiff) indexMoves(live map[string]bool) []indexMove {
 	oldNames := map[string]string{}
 	for oldName, newName := range d.ent.Config.Renames {
-		if _, ok := d.renameNewByOld[strings.ToLower(oldName)]; ok {
-			oldNames[strings.ToLower(newName)] = oldName
+		if _, ok := d.renameNewByOld[asciicase.Lower(oldName)]; ok {
+			oldNames[asciicase.Lower(newName)] = oldName
 		}
 	}
 	var moves []indexMove
@@ -131,20 +132,20 @@ func (d *entityDiff) indexMoves(live map[string]bool) []indexMove {
 	for _, idx := range entityIndices(d.ent) {
 		cols, renamed := slices.Clone(idx.Columns), false
 		for i, c := range cols {
-			if oldName, ok := oldNames[strings.ToLower(c)]; ok {
+			if oldName, ok := oldNames[asciicase.Lower(c)]; ok {
 				cols[i], renamed = oldName, true
 			}
 		}
 		if idx.Name != "" || !renamed {
-			kept[strings.ToLower(parseIndexName(indexDDL(d.dialect, d.qtable, idx)))] = true
+			kept[asciicase.Lower(parseIndexName(indexDDL(d.dialect, d.qtable, idx)))] = true
 			continue
 		}
 		from := defaultIndexName(d.qtable, cols)
-		if wasUnique, ok := live[strings.ToLower(from)]; ok {
+		if wasUnique, ok := live[asciicase.Lower(from)]; ok {
 			moves = append(moves, indexMove{from: from, to: defaultIndexName(d.qtable, idx.Columns), idx: idx, wasUnique: wasUnique})
 		}
 	}
-	return slices.DeleteFunc(moves, func(m indexMove) bool { return kept[strings.ToLower(m.from)] })
+	return slices.DeleteFunc(moves, func(m indexMove) bool { return kept[asciicase.Lower(m.from)] })
 }
 
 // readIndexNames fills in keys' index names for the live tables whose
@@ -196,7 +197,7 @@ func liveIndexNames(ctx context.Context, q queryer, table string, dialect Dialec
 		if err := rows.Scan(&name, &unique); err != nil {
 			return nil, err
 		}
-		out[strings.ToLower(name)] = unique
+		out[asciicase.Lower(name)] = unique
 	}
 	return out, rows.Err()
 }
