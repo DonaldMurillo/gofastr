@@ -36,6 +36,7 @@ const liveReload = (swapOn) => {
   class Clash extends Error {}
   const full = (why) => { throw new Error(why); };
   const clash = (what) => { throw new Clash('the page has changed ' + what); };
+  const drift = (el) => { throw new Clash('two renders of the last build differ in ' + spot(el)); };
 
   const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
   const own = (o, k) => (hasOwn(o, k) ? o[k] : undefined);
@@ -48,10 +49,10 @@ const liveReload = (swapOn) => {
   // renders for this address.
   let shown = performance.getEntriesByType('navigation')[0]?.serverTiming
     ?.find((t) => t.name === 'gofastr-build')?.description || null;
-  let base = null, heard = false;
+  let base = null, heard = false, settled = false;
   const UNNAMED = 'something replaces the Server-Timing header, so the tab cannot tell which build rendered the page';
   let missing = 'there is no copy of this page from the last build to compare with';
-  window.__gofastrLiveReload = { reason, get build() { return shown; }, get ready() { return !!base; } };
+  window.__gofastrLiveReload = { reason, get build() { return shown; }, get ready() { return !!base && settled; } };
 
   const STYLE = /<style\b([^>]*)>([^]*?)<\/style\s*>/gi;
   const isManifest = (src) => src.split('?')[0].endsWith('/__gofastr/manifest.js');
@@ -117,6 +118,7 @@ const liveReload = (swapOn) => {
   };
 
   const snapshot = async () => {
+    settled = false;
     if (!swapOn || !heard || !runtime()?._parseDoc) return;
     try {
       const page = await readPage();
@@ -127,7 +129,9 @@ const liveReload = (swapOn) => {
       forget();
       pair(page.doc.body, copyOf.get(document.body));
       base = { ...page, adopted, sheet };
+      await learnLoose(page.doc.body);
     } catch (_) {}
+    settled = true;
   };
 
   // ---- Comparing markup
@@ -140,17 +144,16 @@ const liveReload = (swapOn) => {
   let counted = null, fixed = new Set();
   const shape = (s) => s.replace(/\d+/g, '#');
   const stem = (s) => s.replace(/-[0-9a-z]+$/, '-*');
-  const family = (id) => [shape(id), stem(id)].find((f) => f !== id && families.has(f));
+  const kinds = (id) => [stem(id), shape(id)].filter((f) => f !== id);
+  const family = (id) => kinds(id).find((f) => families.has(f));
   const idsOf = (root) => new Set([...root.querySelectorAll('[id]')].map(idOf));
   const noteIds = (root) => { for (const id of idsOf(root)) if (!fixed.has(id) && family(id)) minted.add(id); };
   const learnCounters = (doc) => {
     const root = copyOf.get(document.documentElement), rendered = idsOf(doc), sent = idsOf(root);
     const odd = [...sent].filter((id) => !rendered.has(id));
-    const odds = new Set([...odd.map(shape), ...odd.map(stem)]);
-    for (const id of rendered) {
-      const f = !sent.has(id) && [shape(id), stem(id)].find((x) => x !== id && odds.has(x));
-      if (f) families.add(f);
-    }
+    const odds = new Set(odd.flatMap(kinds));
+    // Both kinds count: 88 and 89 look like numbers until 8a follows.
+    for (const id of rendered) if (!sent.has(id)) for (const f of kinds(id)) if (odds.has(f)) families.add(f);
     if (!families.size) return;
     const parts = [...families].map((f) => f.replace(/[^\w#*-]/g, '\\$&').replace(/#/g, '\\d+').replace('*', '[0-9a-z]+'));
     counted = new RegExp('(?<![\\w-])(?:' + parts.join('|') + ')(?![\\w-])', 'g');
@@ -251,7 +254,8 @@ const liveReload = (swapOn) => {
   const spot = (el) => el.localName + (idOf(el) ? '#' + idOf(el) : '');
   const widgetSel = (name) => '[data-cui-widget="' + CSS.escape(name) + '"]';
   const widgetOf = (n) => n.nodeType === 1 && n.getAttribute('data-cui-widget');
-  const kids = (n) => [...n.childNodes].filter((k) => k.nodeType === 3 || (k.nodeType === 1 && !/^(SCRIPT|LINK)$/.test(k.nodeName)));
+  // A client navigation brings its page's head along, in a <template>.
+  const kids = (n) => [...n.childNodes].filter((k) => k.nodeType === 3 || (k.nodeType === 1 && !k.matches('script, link, template[data-cui-page-head]')));
 
   // pair links a render to the copy of another render of the same build.
   const pair = (was, copy) => {
@@ -265,12 +269,39 @@ const liveReload = (swapOn) => {
     });
   };
 
+  // unlike names what a render says otherwise than its copy, the render the
+  // page was given: attributes, or 'text'. A client navigation moves the
+  // class and the aria-current of a link, and a live region reports its own
+  // changes.
+  const nodes = (n) => [n, ...kids(n).flatMap(nodes)];
+  const unlike = (a, b) => (a.nodeType === 1 ? changed(a, b).filter((n) => !/^(?:class|style|nonce|aria-current|data-cui-live.*)$/.test(n)) : alike(a.data, b.data) ? [] : ['text']);
+
+  // loose holds what every render of a build draws anew, such as a clock: it
+  // is no sign that the server's data changed since the page was loaded.
+  const loose = new WeakMap();
+  const learnLoose = async (body) => {
+    const odd = new Map(nodes(body).filter((a) => link.has(a) && unlike(a, link.get(a)).length).map((a) => [link.get(a), a]));
+    if (!odd.size) return;
+    // A clock that shows seconds has moved on by then.
+    await new Promise((done) => setTimeout(done, 1100));
+    const page = await readPage();
+    if (!page.ok || page.build !== shown || page.url !== here()) return;
+    pair(page.doc.body, copyOf.get(document.body));
+    for (const b of nodes(page.doc.body)) {
+      const copy = link.get(b), a = odd.get(copy);
+      if (a) loose.set(copy, new Set(unlike(a, b)));
+    }
+  };
+
+  // boundAttr names the attribute the signal store writes on an element.
+  const boundAttr = (el) => (el.getAttribute('data-cui-signal-mode') === 'attr' ? (el.getAttribute('data-cui-signal-attr') || 'value').toLowerCase() : null);
+
   // still reports that the page shows this part of the copy as it was given.
   // The signal store owns what a bound element shows.
   const still = (copy, whole) => {
     const live = liveOf.get(copy);
     if (copy.nodeType !== 1) return live?.data === copy.data;
-    if (own(runtime()._signals, copy.getAttribute('data-cui-signal'))) return true;
+    if (boundAttr(copy) === null && own(runtime()._signals, copy.getAttribute('data-cui-signal'))) return true;
     // With whole, the page has added nothing either.
     if (whole && kids(live).some((k) => copyOf.get(k)?.parentNode !== copy)) return false;
     let last = null;
@@ -331,14 +362,43 @@ const liveReload = (swapOn) => {
     if (y.nodeType === 1 && live) standFor(idOf(y), idOf(live));
   });
 
-  // What an edit in a row says is about that row's record, so the row must
-  // still show it. A row the page added would not get the edit.
-  const checkRow = (n) => {
-    const row = (n.nodeType === 1 ? n : n.parentElement)?.closest(ROW), copy = link.get(row);
-    if (!row) return;
-    if (!(copy && still(copy) && row.textContent === copy.textContent)) clash('the row the edit touches');
-    const list = liveOf.get(copy).parentElement;
-    if (kids(list).some((k) => k.nodeName === row.nodeName && !copyOf.has(k))) clash('the list the edit touches in ' + spot(list));
+  // near holds each node of the copy that an edit touches, and all it is in up
+  // to <main>; taken those whose content is the new build's already.
+  let near = new Set(), taken = new Set();
+  const touch = (copy) => { for (let c = copy; c && !near.has(c); c = c.localName === 'main' ? null : c.parentNode) near.add(c); };
+
+  // retie takes nodes the page drew again, the same, for the ones it was sent.
+  const redrew = (live, copy) => kids(copy).some((c) => liveOf.get(c)?.parentNode !== live);
+  const retie = (live, copy) => { if (redrew(live, copy) && live.innerHTML === copy.innerHTML) tie(live, copy); };
+
+  // What an edit says is about the record the page shows around it, and that
+  // may be named anywhere up to the region the edit is in. So all of it must
+  // be what the last build renders and the server sent; only a part the page
+  // took out may be missing. A region changes on its own, and answers for the
+  // edits in it. PAINTED is what the runtime writes in a component's readout.
+  const REGION = 'main, [data-cui-outlet], [data-cui-area], [data-cui-widget], [data-island], [data-cui-poll], [data-cui-live], [data-cui-live-field], [data-cui-signal]:not([data-cui-signal-mode="attr"])';
+  const PAINTED = 'output, [role="status"], [role="alert"], [role="log"], [role="timer"], [aria-live], [data-cui-comp="cui-sheet-pill"], [data-hui-resizable-size]';
+  const NAMES = /^(?:id|href|src|alt|title)$/;
+  const SENDS = /^(?:(?:form)?(?:action|method)|data-cui-rpc(?:-method|-body)?|data-param-.*)$/;
+  const checkAround = (a) => {
+    const copy = link.get(a), live = liveOf.get(copy), was = kids(a), cs = kids(copy);
+    retie(live, copy);
+    if (was.length !== cs.length || was.some((n, i) => link.get(n) !== cs[i])) drift(live);
+    const ls = kids(live), at = cs.map((c) => ls.indexOf(liveOf.get(c)));
+    // The runtime keeps nodes of its own in <body>, and moves some of the
+    // server's into a dialog.
+    const placed = (l) => (l.nodeType === 1 && l.matches('dialog, [popover], [data-cui-widget]')) || (copyOf.has(l) && live.closest('dialog, [popover]'));
+    const news = live === document.body ? [] : ls.filter((l) => !cs.includes(copyOf.get(l)) && !placed(l));
+    const lost = cs.some((c, i) => at[i] < 0 && (c.nodeType === 1 || c.data.trim())), here = at.filter((i) => i >= 0);
+    if (news.some((l) => lost || l.textContent.trim()) || here.some((n, i) => n < here[i - 1])) clash(spot(live));
+    was.forEach((n, i) => {
+      const c = cs[i], l = liveOf.get(c);
+      if (!l?.isConnected) return;
+      if (unlike(n, c).some((name) => !loose.get(c)?.has(name))) drift(n.nodeType === 1 ? l : live);
+      if (n.nodeType !== 1) return void (l.data === c.data || near.has(c) || clash(spot(live)));
+      if (c.getAttributeNames().some((name) => (NAMES.test(name) || SENDS.test(name)) && l.getAttribute(name) !== c.getAttribute(name) && name !== boundAttr(c))) clash(spot(l));
+      if (!n.matches(REGION) && !taken.has(c) && (near.has(c) || !n.matches(PAINTED))) checkAround(n);
+    });
   };
 
   // bound names how the signal store writes into an element the page seeds.
@@ -346,7 +406,7 @@ const liveReload = (swapOn) => {
 
   const planAttrs = (a, b, copy, ops) => {
     const live = liveOf.get(copy);
-    const signal = bound(b) === 'attr' && (b.getAttribute('data-cui-signal-attr') || 'value').toLowerCase();
+    const signal = bound(b) && boundAttr(b);
     for (const name of changed(a, b)) {
       const now = b.getAttribute(name), is = live.getAttribute(name);
       if (name === signal) continue;
@@ -359,18 +419,6 @@ const liveReload = (swapOn) => {
       if (is !== copy.getAttribute(name) && is !== now) clash(name + ' on ' + spot(live) + ' since it loaded');
       ops.push(() => { for (const el of [live, copy]) now === null ? el.removeAttribute(name) : el.setAttribute(name, localIds(now)); });
     }
-  };
-
-  // An added or removed child is placed by the children beside it, so those of
-  // its kind must be the ones the server sent. The runtime keeps nodes of its
-  // own in <body>.
-  const checkList = (kind, was, live, copy) => {
-    if (live === document.body) return;
-    const only = (list) => list.filter((n) => n.nodeName === kind);
-    const ws = only(was), cs = only(kids(copy)), ls = only(kids(live));
-    const same = ws.length === cs.length && cs.length === ls.length && cs.every((c, i) => liveOf.get(c) === ls[i]
-      && link.get(ws[i]) === c && (c.nodeType === 1 && c.matches(ROW) ? still(c) && ws[i].textContent === c.textContent : said(ws[i]) === said(c)));
-    if (!same) clash('the list the edit touches in ' + spot(live));
   };
 
   const insert = (now, added, live, copy) => {
@@ -394,10 +442,11 @@ const liveReload = (swapOn) => {
     if (live.nodeType === 1 && [live, ...live.querySelectorAll('dialog, [popover]')].some((el) => el.matches('dialog[open]') || popped(el))) full('an open dialog or popover is inside what the edit replaces');
   };
 
+  const showsNow = (live, b) => mask(live.innerHTML) === mask(b.innerHTML);
   const planKids = (a, b, copy, ops) => {
     const live = liveOf.get(copy);
-    // The page drew the same markup again: these nodes stand for the copy now.
-    if (kids(copy).some((c) => liveOf.get(c)?.parentNode !== live) && live.innerHTML === copy.innerHTML) tie(live, copy);
+    retie(live, copy);
+    if (redrew(live, copy) && showsNow(live, b)) throw new Clash('');
     const was = kids(a), now = kids(b), became = align(was, now), kept = new Set(became);
     const gone = was.filter((_, i) => became[i] < 0), added = new Set(now.filter((_, j) => !kept.has(j)));
     for (const n of gone) {
@@ -409,9 +458,12 @@ const liveReload = (swapOn) => {
       if (n.nodeType === 1 && (n.nodeName === 'STYLE' || n.querySelector('style'))) full('a <style> in the page body changed');
       if (n.nodeType === 1 && n.querySelector('template[shadowrootmode]')) full('a shadow root in the page changed');
     }
-    for (const kind of new Set([...gone, ...added].map((n) => n.nodeName))) checkList(kind, was, live, copy);
-    if (gone.length || added.size) checkRow(a);
-    became.forEach((j, i) => { if (j >= 0) plan(was[i], now[j], ops); });
+    if (gone.length || added.size) touch(copy);
+    became.forEach((j, i) => {
+      if (j < 0) return;
+      if (!link.has(was[i])) drift(live);
+      plan(was[i], now[j], ops);
+    });
     if (added.size) ops.push(() => insert(now, added, live, copy));
   };
 
@@ -422,14 +474,14 @@ const liveReload = (swapOn) => {
     link.set(b, copy);
     if (a.nodeType !== 1) {
       if (live.data !== copy.data && live.data !== b.data) clash('the text the edit touches');
-      checkRow(a);
+      touch(copy);
       ops.push(() => { live.data = copy.data = b.data; });
       return;
     }
     if (alike(idOf(a), idOf(b))) standFor(idOf(b), idOf(live));
     if (a.nodeName === 'STYLE') full('a <style> in the page body changed');
     const names = changed(a, b);
-    if (names.length) checkRow(a);
+    if (names.length) touch(copy);
     if (a.nodeName === 'TEMPLATE' || names.some((n) => WIRING.test(n))) {
       if (live === document.body || widgetOf(a)) full(spot(live) + ' is wired differently');
       goes(live, copy, 'what is inside ' + spot(live));
@@ -441,12 +493,15 @@ const liveReload = (swapOn) => {
     const mark = ops.length;
     try {
       planKids(a, b, copy, ops);
+      if (near.has(copy) && (live === document.body || a.matches(REGION))) checkAround(a);
     } catch (err) {
       // The page may show the new markup already, from a server action. A
       // polled region takes the new render, as its next poll would.
-      const shows = mask(live.innerHTML) === mask(b.innerHTML);
+      const shows = showsNow(live, b);
       if (!(err instanceof Clash) || !(shows || a.hasAttribute('data-cui-poll'))) throw err;
       ops.length = mark;
+      touch(copy);
+      taken.add(copy);
       ops.push(() => {
         if (!shows) live.replaceChildren(...[...b.childNodes].map(make));
         copy.replaceChildren(...[...live.childNodes].map((l) => (shows ? record(l) : copyOf.get(l))));
@@ -481,18 +536,38 @@ const liveReload = (swapOn) => {
   };
 
   // A field in a repeated part, such as a row, belongs to what that part says.
-  const repeats = (el) => el.matches(ROW) || kids(el.parentNode).some((s) => s !== el && s.nodeName === el.nodeName && s.getAttribute?.('class') === el.getAttribute('class'));
+  const peers = (el) => kids(el.parentNode).filter((s) => s !== el && s.nodeName === el.nodeName && (el.matches(ROW) || s.getAttribute('class') === el.getAttribute('class')));
+  const repeats = (el) => el.matches(ROW) || peers(el).length > 0;
   const above = (x) => {
     const out = [];
     for (let p = x.parentElement; p; p = p.parentElement) if (repeats(p)) out.push([p, p.textContent.trim()]);
     return out;
   };
 
+  // owners notes, for each repeated part around a field in the server's markup,
+  // what tells it from the others: the name of the field where no other part
+  // has one, else the words that not all of them say. A label tells nothing.
+  const says = (p) => nodes(p).filter((t) => t.nodeType === 3 && t.data.trim() && !t.parentNode.closest('select, textarea')).map((t) => t.data.trim());
+  const owners = (x) => {
+    const out = [];
+    for (let p = copyOf.get(x)?.parentNode; p?.parentNode?.nodeType === 1; p = p.parentNode) {
+      if (!repeats(p)) continue;
+      const others = peers(p), named = x.name && others.length && !others.some((o) => [...o.querySelectorAll(FIELDS)].some((f) => f.getAttribute('name') === x.name));
+      const theirs = named ? [] : others.map((o) => new Set(says(o)));
+      out.push({ p, name: named && x.name, words: named ? [] : says(p).filter((t) => !theirs.length || !theirs.every((w) => w.has(t))) });
+    }
+    return out;
+  };
+  const sameOwner = (list, x) => list.every(({ p, name, words }) => {
+    if (name) return x.name === name;
+    const now = new Set(says(p));
+    return words.every((t) => now.has(t));
+  });
+
   // target lists where the server's markup sends a field: the addresses and
   // the record ids written in its form. drawn names the hidden fields that
   // every render of the build fills anew, such as a CSRF token: two renders
   // have no value in common.
-  const SENDS = /^(?:(?:form)?(?:action|method)|data-cui-rpc(?:-method|-body)?|data-param-.*)$/;
   const drawn = new Set();
   const hidden = (root) => [...root.querySelectorAll('input[type="hidden"]')];
   const valuesOf = (doc, name) => hidden(doc).filter((h) => h.getAttribute('name') === name).map((h) => h.getAttribute('value'));
@@ -511,11 +586,11 @@ const liveReload = (swapOn) => {
       return names.length ? [JSON.stringify(names.map((n) => [n, mask(el.getAttribute(n) || '')]))] : [];
     }) : [];
   };
-  const reset = (x) => {
-    if (x.form) HTMLFormElement.prototype.reset.call(x.form);
+  const reset = (x, form) => {
+    if (form) HTMLFormElement.prototype.reset.call(form);
     else if (x.options) for (const o of x.options) o.selected = o.defaultSelected;
     else if (/^(checkbox|radio)$/.test(x.type)) x.checked = x.defaultChecked;
-    else x.value = x.defaultValue;
+    else x.value = (x.type === 'hidden' ? copyOf.get(x)?.getAttribute('value') : x.defaultValue) || '';
   };
 
   // holdViews does for a scrolled box or a <details> what holdState does for
@@ -541,14 +616,15 @@ const liveReload = (swapOn) => {
   // holdState notes each field's state and answers the function that puts it
   // back after the swap, in the field that took the place of a replaced one.
   // That one answers the names of the fields whose text found no new place,
-  // and of those whose form got another target.
+  // of those whose form got another target, and of those whose part of the
+  // page now shows another record.
   const holdState = () => {
     const showViews = holdViews();
     const focused = document.activeElement;
-    const fields = [...document.querySelectorAll(FIELDS)].map((x) => ({ x, ...stateOf(x) }));
+    const fields = [...document.querySelectorAll(FIELDS)].map((x) => ({ x, called: x.name || x.id || x.localName, ...stateOf(x) }));
     const matter = fields.filter((f) => f.typed || f.x === focused);
     if (matter.length) for (const f of fields) f.above = above(f.x);
-    for (const f of matter) f.sends = target(f.x);
+    for (const f of matter) [f.sends, f.owners] = [target(f.x), owners(f.x)];
     return () => {
       const lost = fields.filter((f) => !f.x.isConnected);
       const key = (x, parts) => JSON.stringify([x.localName, x.type, x.name, mask(x.id), ...parts.map(([, text]) => text)]);
@@ -561,14 +637,17 @@ const liveReload = (swapOn) => {
         const olds = lost.filter((o) => keyOf(o) === mine), to = news.filter((n) => n.key === mine);
         return olds.length === to.length ? to[olds.indexOf(f)].x : null;
       };
-      const dropped = [], cleared = [];
-      const tell = (list, { x }) => { if (x.type !== 'hidden') list.push(x.name || x.id || x.localName); };
+      const dropped = [], cleared = [], disowned = [];
+      const tell = (list, { x, called }) => { if (x.type !== 'hidden') list.push(called); };
       for (const f of matter) {
         const to = heir(f), sends = to && f.typed ? target(to) : [];
         if (f.typed && !to) tell(dropped, f);
         else if (f.typed && f.sends.some((s) => !sends.includes(s))) {
           tell(cleared, f);
-          if (to === f.x) reset(to);
+          if (to === f.x) reset(to, to.form);
+        } else if (f.typed && !sameOwner(f.owners, to)) {
+          tell(disowned, f);
+          reset(to);
         } else if (f.typed && (to !== f.x || f.picked)) restore(to, f);
         if (f.x === focused && to && to !== f.x) {
           to.focus({ preventScroll: true });
@@ -577,7 +656,7 @@ const liveReload = (swapOn) => {
       }
       if (focused?.id && !focused.isConnected && !focused.matches(FIELDS)) document.getElementById(focused.id)?.focus({ preventScroll: true });
       showViews();
-      return { dropped, cleared };
+      return { dropped, cleared, disowned };
     };
   };
 
@@ -754,7 +833,7 @@ const liveReload = (swapOn) => {
   // build the page has the asset from.
   const assets = new Map();
   const readAsset = async (url, cache) => {
-    const r = await ask(url, { cache }), bytes = new Uint8Array(await r.arrayBuffer());
+    const r = await ask(url, { cache }), bytes = r.ok ? new Uint8Array(await r.arrayBuffer()) : [];
     let sum = r.status;
     for (const byte of bytes) sum = Math.imul(sum ^ byte, 16777619);
     return { sum: sum + ' ' + bytes.length, build: buildOf(r) };
@@ -854,7 +933,7 @@ const liveReload = (swapOn) => {
     try {
       if (base !== prior || here() !== prior.url) full('the page moved on while the swap was loading');
       forget();
-      aliases = new Map(); fresh = new Set();
+      aliases = new Map(); fresh = new Set(); near = new Set(); taken = new Set();
       for (const p of open) noteIds(p.now);
       planAttrs(prior.doc.documentElement, next.doc.documentElement, copyOf.get(document.documentElement), ops);
       plan(prior.doc.body, next.doc.body, ops);
@@ -868,7 +947,7 @@ const liveReload = (swapOn) => {
     patchHead(prior.doc.head, next.doc.head);
     patchSignals(seed(prior.doc), seed(next.doc));
     sheets.drop();
-    const { dropped, cleared } = settle();
+    const { dropped, cleared, disowned } = settle();
     for (const p of open) panels.set(p.name, { root: p.root, doc: p.now });
     for (const [url, now] of edited) assets.get(url).was = now;
     shown = next.build;
@@ -892,6 +971,7 @@ const liveReload = (swapOn) => {
     mine.sheet = await adoptedText(prior.adopted);
     console.info('[gofastr] swapped the new build in, ' + Math.round(performance.now() - t0) + ' ms');
     if (cleared.length) console.warn('[gofastr] cleared what you had typed, since an address or a hidden field of its form changed: ' + cleared.join(', '));
+    if (disowned.length) console.warn('[gofastr] cleared what you had typed, since the part around it now shows something else: ' + disowned.join(', '));
     if (dropped.length) console.warn('[gofastr] the edit replaced a field you had typed in: ' + dropped.join(', '));
     const old = redrawn();
     if (old.length) console.info('[gofastr] still from the last build, until the server sends it again: ' + old.map(spot).join(', '));

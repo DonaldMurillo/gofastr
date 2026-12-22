@@ -21,6 +21,13 @@ func sheetFiles(head string, files map[string]string) func(*swapBuild) {
 	return func(b *swapBuild) { b.head, b.files = head, files }
 }
 
+// missing answers for an image with an error page that names the build.
+func missing(build string) func(*router.Router) {
+	return func(rt *router.Router) {
+		rt.Get("/pic.svg", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, build, http.StatusNotFound) }))
+	}
+}
+
 // drawing serves an image as a file whose size and time say nothing new.
 func drawing(class string) func(*router.Router) {
 	return func(rt *router.Router) {
@@ -118,7 +125,8 @@ func TestHotSwapSheets(t *testing.T) {
 				}))
 			}
 		}, next: func(b *swapBuild) { b.greeting = "edited" }, want: map[string]string{`document.querySelector('#greeting').textContent`: "edited"}},
-		{name: "an image of the same size and time", first: func(b *swapBuild) { b.raw, b.mount = fixed(`<img alt="" src="/pic.svg">`), drawing("a") }, next: func(b *swapBuild) { b.mount = drawing("b") }, reload: "/pic.svg changed"},
+		{name: "an image that is missing in both", first: func(b *swapBuild) { b.raw, b.mount = fixed(`<img alt="" src="/pic.svg">`), missing("one") }, next: func(b *swapBuild) { b.greeting, b.mount = "new", missing("two") }},
+		{name: "an image of the same size and time", first: func(b *swapBuild) { b.raw, b.mount = fixed(`<img alt="" src="/pic.svg">`), drawing("ab") }, next: func(b *swapBuild) { b.mount = drawing("ba") }, reload: "/pic.svg changed"},
 		{name: "a file whose address says a version by hand", first: sheetFiles(site, map[string]string{"/site.css": rule(greeting, "1px")}), next: sheetFiles(site, map[string]string{"/site.css": rule(greeting, "2px")}),
 			want: map[string]string{top(greeting): "2px", `document.querySelectorAll('link[href*="/site.css"]').length`: "1"}},
 		{name: "a file another one imports", first: sheetFiles(site, map[string]string{"/site.css": `@import "/in.css";`, "/in.css": rule(greeting, "1px")}), next: sheetFiles(site, map[string]string{"/site.css": `@import "/in.css";`, "/in.css": rule(greeting, "2px")}),

@@ -88,18 +88,24 @@ invariants:
       - test: framework/dev.TestHotSwapAfterAClientNavigation
       - test: framework/dev.TestHotSwapReplacesAComponentsSheet
       - test: framework/dev.TestHotSwapLeavesWhatThePageChangedElsewhere
+      - test: framework/dev.TestHotSwapChangesAnIDAfterOneLikeItWent
       - test: framework/dev.TestHotSwapWidgets
       - test: framework/dev.TestHotSwapSignals
       - test: framework/dev.TestHotSwapMarkup
       - test: cmd/gofastr.TestE2E_HotReload_BrowserAutoRefreshes
   - id: swap-edits-the-node-it-was-rendered-for
-    rule: An edit lands only on the node the server's markup put in the page for it, inside a row only while that row still says what the server sent and its list holds no row the page added, and beside other children only while they are the ones the server sent; otherwise the client adopts markup that already shows the new render, fills a polled region again, or does a full reload.
+    rule: An edit lands only on the node the server's markup put in the page for it, and only while all of the main element around it, or all outside main for an edit there, holds the text, the order, the addresses and record parameters that the server sent and a second render of that build repeats; otherwise the client adopts markup that already shows the new render, fills a polled region again, or does a full reload. A part the page removed may be missing, and a region or readout the edit is not in may show something else.
     enforced_by:
+      - test: framework/dev.TestHotSwapEditsTheRecordItWasRenderedFor
+      - test: framework/dev.TestHotSwapEditsTheRecordARegionWasRefilledWith
+      - test: framework/dev.TestHotSwapEditsBesideWhatChangesOnItsOwn
       - test: framework/dev.TestHotSwapEditsTheRightRow
       - test: framework/dev.TestHotSwapRemembersThePageAcrossANavigation
   - id: swap-carries-typed-text
-    rule: The state, focus and selection of a field the edit replaces, and the scroll offset or open state of a replaced box or details, move to the one element that took its place, never to one in a row that says something else, and the console names a field whose text found no new place.
+    rule: The state, focus and selection of a field the edit replaces, and the scroll offset or open state of a replaced box or details, move to the one element that took its place, never to one in a row that says something else. The console names a field whose text found no new place, and one cleared because its row, card or other repeated part lost the words, or the field the name, that told it from the parts beside it.
     enforced_by:
+      - test: framework/dev.TestHotSwapClearsTextOfARecordThatWent
+      - test: framework/dev.TestHotSwapWithTextInManyRows
       - test: framework/dev.TestHotSwapKeepsWhatWasTyped
       - test: framework/dev.TestHotSwapSaysWhichTextItDropped
   - id: typed-text-keeps-its-target
@@ -135,7 +141,7 @@ invariants:
       - test: framework/dev.TestHotSwapGivesTheSheetsBackWhenTheReloadIsRefused
       - test: framework/dev.TestHotSwapStylesNewMarkupFirst
   - id: changed-number-is-a-conflict
-    rule: A number in the live page that differs from the old render is a conflict where the edit lands, unless it is an id a render counts out or the text is still what the server sent.
+    rule: A number in the live page that differs from the old render is a conflict anywhere around the edit, unless it is an id a render counts out or the text is still what the server sent.
     enforced_by:
       - test: framework/dev.TestHotSwapReloadsWhatItCannotProve
       - test: framework/dev.TestHotSwapKeepsANumberTheAppsScriptSet
@@ -206,7 +212,7 @@ decisions:
   - id: compare-two-renders
     date: 2026-12-21
     status: accepted
-    decision: The client requests its page a second time after each load and client navigation and keeps that render, so an edit is the difference between two server renders and a conflict is a live node that differs from the old one where the edit lands.
+    decision: The client requests its page a second time after each load and client navigation and keeps that render, so an edit is the difference between two server renders and a conflict is a live node that differs from the old one around the edit. When that render differs from the one the page was given, a third a second later tells what every render draws anew from data that changed.
     rejected:
       - option: Morph the live page into the new HTML.
         why: Everything the page changed since it loaded would read as a difference and be undone.
@@ -223,6 +229,17 @@ decisions:
       - option: Compare the live page with the old render and allow for numbers.
         why: Two renders of one build differ in more than numbers, and a number the page changed read as one of them.
     upholds: [swap-edits-the-node-it-was-rendered-for, swap-keeps-the-page]
+  - id: check-all-of-main
+    date: 2026-12-22
+    status: accepted
+    decision: The client compares everything in the main element around an edit with what the server sent, and leaves out only the regions and readouts the runtime writes in.
+    rejected:
+      - option: Compare the row the edit is in, found by its tag or role.
+        why: Apps draw records as plain divs, cards and islands too, and yan's card got ann's Delete link.
+      - option: Compare only up to the nearest region.
+        why: An island of actions inside a card is about the record that the card's heading names.
+    revisit_if: Pages of real apps reload for text that a script of the app writes beside the edit.
+    upholds: [swap-edits-the-node-it-was-rendered-for]
   - id: assets-by-content
     date: 2026-12-22
     status: accepted
@@ -241,6 +258,16 @@ decisions:
       - option: Do a full reload.
         why: It clears the text of every other form on the page too.
     upholds: [typed-text-keeps-its-target]
+  - id: clear-a-draft-for-another-record
+    date: 2026-12-22
+    status: accepted
+    decision: A repeated part is known by the words, or by the field name, that no part beside it shares, and text typed in it is cleared when the new build gives it others.
+    rejected:
+      - option: Know it by all of its text.
+        why: An edit to a label that every row has would clear every row.
+      - option: Leave the text where it was typed.
+        why: A quantity typed for bob stood in dee's row after the server's rows changed.
+    upholds: [swap-carries-typed-text]
   - id: failure-over-the-page
     date: 2026-12-21
     status: accepted

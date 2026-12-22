@@ -204,7 +204,7 @@ func (b swapBuild) home() render.HTML {
 	parts := []render.HTML{
 		render.Raw(`<h1>Home</h1><p id="greeting" class="` + b.lead + `">` + html.EscapeString(b.greeting) + `</p>`),
 		render.Raw(`<p><label for="note">Note</label> <input id="note" name="note"></p>`),
-		render.Raw(`<p id="clock">now</p>`),
+		render.Raw(`<p id="clock" role="timer">now</p>`),
 		render.Raw(fmt.Sprintf(`<p id="qty">Quantity: %d</p>`, b.qty)),
 		ui.CodeBlock(ui.CodeBlockConfig{Code: "go run .", Language: "shell"}),
 		ui.AvatarGroup(ui.AvatarGroupConfig{ShowNames: true, Avatars: []ui.AvatarConfig{{Name: "Ann Lee"}, {Name: "Bo Diaz"}}}),
