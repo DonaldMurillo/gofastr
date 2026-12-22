@@ -99,8 +99,8 @@
   // and the burst limit above), and its offer can list the media in an
   // order the pc on this side refuses. A pc that refuses anything else
   // is kept: in a call it still works, and a fresh pc might refuse the
-  // same description. Two limits keep a peer from having pcs opened
-  // without end. After three replacements in a row that never negotiated
+  // same description. Two limits slow down a peer that has pcs opened
+  // over and over. After three replacements in a row that never negotiated
   // there are no more until the next generation. And five seconds,
   // counted from the first replacement in them, have room for three: the
   // next one waits, with its offer and up to 98 of the candidates that
@@ -165,9 +165,14 @@
       const offer = () => {
         const now = Date.now();
         if (now - st.win > 5000) { st.win = now; st.n = 0; }
-        if (++st.n > 12) return newPC(peer, st.tries);
+        if (++st.n > 12) { newPC(peer, st.tries); st.sigs.forEach(onSignal); return; }
         st.offer = true;
-        pc.setLocalDescription().then(() => sig(peer, 'offer', { sdp: pc.localDescription }), () => replacePC(peer, pc, () => !st.far)).finally(() => { st.offer = false; });
+        pc.setLocalDescription().then(() => {
+          // The far side yields to an offer from the impolite side, and
+          // may open a new pc for it. An offer still kept here is over.
+          if (peer.polite) st.sigs = [];
+          sig(peer, 'offer', { sdp: pc.localDescription });
+        }, () => replacePC(peer, pc, () => !st.far)).finally(() => { st.offer = false; });
       };
       pc.onnegotiationneeded = () => {
         // The local side is polite when the remote is not (peer.polite
