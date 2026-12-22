@@ -53,6 +53,11 @@ invariants:
     enforced_by:
       - test: core/webbotauth.TestKeyCountCap
       - test: core/webbotauth.TestJWKMalformedFieldsRefused
+  - id: unknown-keys-are-skipped
+    rule: A directory key whose type or curve is not OKP Ed25519, or that names neither, is skipped whatever its other members hold, and the keys beside it still verify (RFC 7517 section 5).
+    enforced_by:
+      - test: core/webbotauth.TestUnknownCurveLeavesTheOtherKeysUsable
+      - test: core/webbotauth.TestJWKMalformedFieldsRefused
 decisions:
   - id: stale-keys-over-revocation
     date: 2026-11-19

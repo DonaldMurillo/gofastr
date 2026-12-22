@@ -50,16 +50,24 @@ func (a signedAgent) send(ctx context.Context, h http.Handler) *httptest.Respons
 
 // directory serves the agent's key; with stallFirst the first fetch answers only when its context ends.
 func (a signedAgent) directory(stallFirst bool) http.RoundTripper {
+	keys := directoryOf(fmt.Sprintf(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":%q}]}`, a.x))
 	fetches := 0
 	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if fetches++; stallFirst && fetches == 1 {
 			<-r.Context().Done()
 			return nil, r.Context().Err()
 		}
+		return keys(r)
+	})
+}
+
+// directoryOf answers every fetch with body.
+func directoryOf(body string) roundTripFunc {
+	return func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Request: r,
 			Header: http.Header{"Content-Type": {"application/json"}},
-			Body:   io.NopCloser(strings.NewReader(fmt.Sprintf(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":%q}]}`, a.x)))}, nil
-	})
+			Body:   io.NopCloser(strings.NewReader(body))}, nil
+	}
 }
 
 // Two correctly signed requests from one agent share a directory fetch. The first caller goes away before it is

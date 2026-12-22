@@ -57,7 +57,7 @@ func parseJWKS(body []byte) (*jwkSet, error) {
 			return nil, fmt.Errorf("jwks key %d: %w", i, err)
 		}
 		if k == nil {
-			continue // unsupported type: skip
+			continue // unsupported type or curve: skip
 		}
 		set.keys = append(set.keys, *k)
 	}
@@ -80,15 +80,12 @@ func parseJWK(m map[string]json.RawMessage) (*jwk, error) {
 	var kty, crv, x string
 	_ = json.Unmarshal(m["kty"], &kty)
 	_ = json.Unmarshal(m["crv"], &crv)
-	if kty != "OKP" {
+	if kty != "OKP" || crv != "Ed25519" {
 		return nil, nil
 	}
 	kid, err := jwkString(m, "kid")
 	if err != nil {
 		return nil, err
-	}
-	if crv != "Ed25519" {
-		return nil, fmt.Errorf("unsupported OKP curve %q", crv)
 	}
 	if err := json.Unmarshal(m["x"], &x); err != nil || x == "" {
 		return nil, fmt.Errorf("missing x")
@@ -113,20 +110,24 @@ func parseJWK(m map[string]json.RawMessage) (*jwk, error) {
 	}
 	k := &jwk{kid: kid, pub: ed25519.PublicKey(raw)}
 	k.thumbprint = okpThumbprint(crv, kty, x)
-	var nbf, exp int64
-	if m["nbf"] != nil {
-		if err := json.Unmarshal(m["nbf"], &nbf); err != nil {
-			return nil, fmt.Errorf("nbf: %w", err)
-		}
-		k.nbf = &nbf
+	if k.nbf, err = jwkTime(m, "nbf"); err != nil {
+		return nil, err
 	}
-	if m["exp"] != nil {
-		if err := json.Unmarshal(m["exp"], &exp); err != nil {
-			return nil, fmt.Errorf("exp: %w", err)
-		}
-		k.exp = &exp
+	if k.exp, err = jwkTime(m, "exp"); err != nil {
+		return nil, err
 	}
 	return k, nil
+}
+
+func jwkTime(m map[string]json.RawMessage, name string) (*int64, error) {
+	if m[name] == nil {
+		return nil, nil
+	}
+	var unix int64
+	if err := json.Unmarshal(m[name], &unix); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return &unix, nil
 }
 
 func (s *jwkSet) selectKey(keyid string, now time.Time) *jwk {

@@ -1467,7 +1467,6 @@
 29 core/upload/symlink_security_test.go TestLocalStorageRefusesSymlinkEscape
 19 core/webbotauth/base.go responseComponentValue
 22 core/webbotauth/directory.go responseTTL
-19 core/webbotauth/jwks.go parseJWK
 20 core/webbotauth/legacy_busy_security_test.go TestResolverBusy_SurvivesTheLegacyAgentHeader
 16 core/webbotauth/sfv.go (*sfParser).parseBareItem
 25 core/webbotauth/sfv.go (*sfParser).parseNumber

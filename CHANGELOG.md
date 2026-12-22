@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Web Bot Auth skips a directory key it cannot use, such as X25519.** One
+  such key made the agent's whole key directory unusable, so every signed
+  request from it was refused in require mode.
 - **An entity served at several versions can have two relations that name the
   same column.** Posts whose comments and likes both use `post_id`, or a tree
   with children and a parent, failed at boot with "declared with incompatible
