@@ -202,6 +202,7 @@ func TestConfigRefusesIneffective(t *testing.T) {
 		"bad version":            func(c *Config) { c.PolicyVersion = "1.0" },
 		"long version":           func(c *Config) { c.PolicyVersion = strings.Repeat("1", 17) },
 		"no policy href":         func(c *Config) { c.PolicyHref = "" },
+		"relative policy href":   func(c *Config) { c.PolicyHref = "cookies" },
 		"unsafe policy href":     func(c *Config) { c.PolicyHref = "javascript:alert(1)" },
 		"consent no categories":  func(c *Config) { c.Categories = nil; c.Scripts = nil },
 		"script declared twice":  func(c *Config) { c.Scripts = append(c.Scripts, c.Scripts[0]) },

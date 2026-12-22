@@ -16,15 +16,31 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
-const maxBodyBytes = 16 << 10
+const (
+	maxBodyBytes    = 16 << 10
+	onChoiceTimeout = 30 * time.Second
+)
 
 // Init implements framework.Battery.
 func (b *Battery) Init(app *framework.App) error {
 	app.Router().Post(Path, handler.RefuseCrossSite(http.HandlerFunc(b.serveChoice)))
 	for _, s := range b.cfg.Scripts {
-		app.Router().Get(s.path(), uihost.ScriptHandler(s.JS))
+		app.Router().Get(s.path(), serveScript(s))
 	}
 	return nil
+}
+
+// serveScript refuses an address naming other content: a visitor granted the script their page named.
+func serveScript(s Script) http.Handler {
+	next, version := uihost.ScriptHandler(s.JS), strings.TrimPrefix(uihost.ScriptURL("", s.JS), "?v=")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("v") != version {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (b *Battery) serveChoice(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +79,9 @@ func (b *Battery) serveChoice(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, textsafe.ScrubControlBytes(ret), http.StatusSeeOther)
 	if b.cfg.OnChoice != nil {
 		_ = http.NewResponseController(w).Flush()
-		b.cfg.OnChoice(context.WithoutCancel(r.Context()), c)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), onChoiceTimeout)
+		defer cancel()
+		b.cfg.OnChoice(ctx, c)
 	}
 }
 

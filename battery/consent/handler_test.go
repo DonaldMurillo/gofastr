@@ -18,6 +18,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
 // A choice sets the cookie and answers 303 to the page the visitor was
@@ -151,11 +152,19 @@ func TestOnChoiceOutlivesTheRequest(t *testing.T) {
 	cfg := testConfig()
 	ctx, leave := context.WithCancel(context.Background())
 	var err error
-	cfg.OnChoice = func(ctx context.Context, _ Choice) { leave(); err = ctx.Err() }
+	bounded := false
+	cfg.OnChoice = func(ctx context.Context, _ Choice) {
+		leave()
+		err = ctx.Err()
+		_, bounded = ctx.Deadline()
+	}
 	app, _ := consentSite(t, New(cfg), framework.WithoutDefaultMiddleware())
 	serve(app.Router(), formPost(url.Values{"choice": {"accept"}}).WithContext(ctx))
 	if ctx.Err() == nil || err != nil {
 		t.Errorf("OnChoice ran: %v, its context: %v", ctx.Err() != nil, err)
+	}
+	if !bounded {
+		t.Error("a stalled OnChoice holds its request open for good")
 	}
 }
 
@@ -416,6 +425,9 @@ func visitorPost(host string, values url.Values, cookies ...string) *http.Reques
 }
 
 func jarOf(c *http.Cookie) string {
+	if !c.Secure {
+		return c.Domain + " insecure"
+	}
 	if c.Partitioned {
 		return c.Domain + " partitioned"
 	}
@@ -437,7 +449,7 @@ func TestRefusingDeletesTheCategorysCookies(t *testing.T) {
 			if c.Name == cookieNameFor(r) {
 				continue
 			}
-			if c.MaxAge >= 0 || c.Path != "/" || c.Secure != (c.Partitioned || host != "localhost") {
+			if c.MaxAge >= 0 || c.Path != "/" {
 				t.Errorf("%s is not deleted by %+v", c.Name, c)
 			}
 			out[c.Name] = append(out[c.Name], jarOf(c))
@@ -445,7 +457,7 @@ func TestRefusingDeletesTheCategorysCookies(t *testing.T) {
 		return out
 	}
 	all := []string{"", " partitioned", "www.shop.example", "www.shop.example partitioned", "shop.example", "shop.example partitioned"}
-	address := all[:2]
+	address, plain := all[:2], []string{" insecure", "", " partitioned"}
 	for _, tc := range []struct {
 		name, host string
 		form       url.Values
@@ -454,7 +466,7 @@ func TestRefusingDeletesTheCategorysCookies(t *testing.T) {
 		{"reject", "www.shop.example:8443", url.Values{"choice": {"reject"}}, map[string][]string{"_ga": all, "_ga_X1": all, "shared": all, "ad": all}},
 		{"grant ads only", "www.shop.example", url.Values{"choice": {"save"}, "grant.ads": {"1"}}, map[string][]string{"_ga": all, "_ga_X1": all}},
 		{"accept", "www.shop.example", url.Values{"choice": {"accept"}}, map[string][]string{}},
-		{"reject over http", "localhost", url.Values{"choice": {"reject"}}, map[string][]string{"_ga": address, "_ga_X1": address, "shared": address, "ad": address}},
+		{"reject over http", "localhost", url.Values{"choice": {"reject"}}, map[string][]string{"_ga": plain, "_ga_X1": plain, "shared": plain, "ad": plain}},
 		{"reject on an address", "192.0.2.7:80", url.Values{"choice": {"reject"}}, map[string][]string{"_ga": address, "_ga_X1": address, "shared": address, "ad": address}},
 	} {
 		if got := deleted(tc.host, tc.form); !maps.EqualFunc(got, tc.want, slices.Equal[[]string]) {
@@ -467,8 +479,10 @@ func TestRefusingDeletesTheCategorysCookies(t *testing.T) {
 // the banner would only repeat it. A notice has no settings form.
 func TestSettingsPageHasOneForm(t *testing.T) {
 	absolute, withPort, otherPort, elsewhere := testConfig(), testConfig(), testConfig(), testConfig()
-	withPort.PolicyHref, otherPort.PolicyHref = "https://Example.com:443/cookies", "https://example.com:8443/cookies"
+	withPort.PolicyHref, otherPort.PolicyHref = "https://Example.com:0443/cookies", "https://example.com:8443/cookies"
 	absolute.PolicyHref, elsewhere.PolicyHref = "https://example.com/cookies", "https://legal.example/cookies"
+	relative := testConfig()
+	relative.PolicyHref = "/legal/../cookies"
 	for name, tc := range map[string]struct {
 		cfg  Config
 		path string
@@ -476,6 +490,7 @@ func TestSettingsPageHasOneForm(t *testing.T) {
 	}{
 		"full address of here": {absolute, "/cookies", 1},
 		"with its port":        {withPort, "/cookies", 1},
+		"relative address":     {relative, "/cookies", 1},
 		"policy on other port": {otherPort, "/cookies", 3},
 		"policy on other host": {elsewhere, "/cookies", 3},
 		"settings page":        {testConfig(), "/cookies", 1},
@@ -486,6 +501,38 @@ func TestSettingsPageHasOneForm(t *testing.T) {
 		app, _ := consentSite(t, New(tc.cfg), framework.WithoutDefaultMiddleware())
 		if got := strings.Count(pageWith(t, app.Router(), tc.path, nil), `action="`+Path+`"`); got != tc.want {
 			t.Errorf("%s: %d consent forms, want %d", name, got, tc.want)
+		}
+	}
+}
+
+// A policy address may name a locale; the router takes the prefix off the
+// page's own path.
+func TestSettingsPageHasOneFormInEveryLocale(t *testing.T) {
+	cfg := testConfig()
+	cfg.PolicyHref = "/es/cookies"
+	cat := i18n.NewMapCatalog()
+	cat.Set("es", phraseSettings.Key(), i18n.Message{Text: "Ajustes de cookies"})
+	app, _ := consentSite(t, New(cfg), framework.WithI18n(i18n.NewTranslator(cat, "en")), framework.WithLocalePrefixes())
+	for _, path := range []string{"/es/cookies", "/cookies"} {
+		if got := strings.Count(pageWith(t, app.Router(), path, nil), `action="`+Path+`"`); got != 1 {
+			t.Errorf("%s: %d consent forms, want 1", path, got)
+		}
+	}
+}
+
+// A page names the exact script its visitor granted; a server that holds
+// another version under that name does not answer with it.
+func TestOutdatedScriptAddressIsNotServed(t *testing.T) {
+	app, _ := consentSite(t, New(testConfig()), framework.WithoutDefaultMiddleware())
+	s := testConfig().Scripts[0]
+	for address, want := range map[string]int{
+		uihost.ScriptURL(s.path(), s.JS):                http.StatusOK,
+		uihost.ScriptURL(s.path(), []byte("/* old */")): http.StatusNotFound,
+		s.path(): http.StatusNotFound,
+	} {
+		rec := serve(app.Router(), httptest.NewRequest(http.MethodGet, address, nil))
+		if rec.Code != want || want != http.StatusOK && rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s = %d %q, want %d", address, rec.Code, rec.Header().Get("Cache-Control"), want)
 		}
 	}
 }
@@ -515,7 +562,7 @@ func TestEachBatteryServesItsOwnScripts(t *testing.T) {
 		if rec.Body.String() != "/* "+name+" */" || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/javascript") || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
 			t.Errorf("%s = %d %v %q", m[1], rec.Code, rec.Header(), rec.Body)
 		}
-		if rec := serve(sites[name], httptest.NewRequest(http.MethodGet, Path+"/analytics/"+other+".js", nil)); rec.Code != http.StatusNotFound {
+		if rec := serve(sites[name], httptest.NewRequest(http.MethodGet, uihost.ScriptURL(Path+"/analytics/"+other+".js", []byte("/* "+other+" */")), nil)); rec.Code != http.StatusNotFound {
 			t.Errorf("site %s serves %s.js: %d", name, other, rec.Code)
 		}
 	}

@@ -18,9 +18,13 @@ func (b *Battery) deleteRefused(w http.ResponseWriter, r *http.Request, granted 
 		}
 		done[c.Name] = true
 		for _, domain := range cookieDomains(r.Host) {
-			gone := http.Cookie{Name: c.Name, Path: "/", Domain: domain, MaxAge: -1, Secure: handler.IsHTTPS(r)}
+			gone := http.Cookie{Name: c.Name, Path: "/", Domain: domain, MaxAge: -1}
+			if !handler.IsHTTPS(r) {
+				http.SetCookie(w, &gone)
+			}
+			gone.Secure = true
 			http.SetCookie(w, &gone)
-			gone.Secure, gone.Partitioned = true, true
+			gone.Partitioned = true
 			http.SetCookie(w, &gone)
 		}
 	}
