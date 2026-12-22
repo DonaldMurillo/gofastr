@@ -1,0 +1,33 @@
+//go:build !js
+
+package jshost
+
+import (
+	"os"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/wasmhost"
+	"github.com/DonaldMurillo/gofastr/internal/wasmhost/wasmtest"
+)
+
+// TestServesAJavaScriptHost runs testdata/app in Node behind the script every
+// host uses.
+//
+//gofastr:test-reads framework/internal/jshost/
+//gofastr:test-reads internal/jspromise/
+func TestServesAJavaScriptHost(t *testing.T) {
+	wasmtest.Node(t)
+	script, err := os.ReadFile("testdata/host.test.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := wasmtest.Build(t, "./testdata/app")
+	worker, err := wasmhost.Cloudflare(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasmtest.Run(t, map[string][]byte{
+		"app.wasm": app.Wasm, "sqlite3.wasm": worker["sqlite3.wasm"],
+		"host.test.mjs": wasmhost.TestHost(app, string(script)),
+	}, "host.test.mjs")
+}

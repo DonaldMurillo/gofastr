@@ -1,9 +1,10 @@
 primitive: cli.build
-summary: gofastr build - codegen, go vet, the accessibility, .ui.go sandbox, embed and contract gates, then go build of the app's main package.
+summary: gofastr build - codegen, go vet, the accessibility, .ui.go sandbox, embed and contract gates, then go build of the app's main package or, with --target, its WebAssembly build.
 code:
   - cmd/gofastr/internal/buildcmd/
 docs:
   - framework/docs/content/cli.md
+  - framework/docs/content/wasm.md
 on_change:
   - A new step or skip flag goes in printBuildUsage and framework/docs/content/cli.md, and runs before go build so a failing gate never leaves a binary.
   - buildEmbedGate shares embedcheck.CheckAll with cmd/check-embed; the verdict is still written in both, so a change to what fails one changes the other (the tools.check-embed twin).
@@ -13,6 +14,11 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/buildcmd.TestRunBuildCallsEmbedGate
       - test: cmd/gofastr/internal/buildcmd.TestNoA11yStillRunsTheSandboxGate
+  - id: wasm-build-runs-after-the-gates
+    rule: gofastr build --target compiles and writes only after every gate has passed, and --check stops after the package check and writes nothing.
+    enforced_by:
+      - test: cmd/gofastr/internal/buildcmd.TestAFailedGateWritesNoWasmBuild
+      - test: cmd/gofastr/internal/buildcmd.TestBuildForAWasmTarget
   - id: sandbox-gate-has-no-skip
     rule: --no-a11y skips only the accessibility gate; the .ui.go sandbox gate runs on every build and no flag turns it off.
     enforced_by:
@@ -47,6 +53,10 @@ invariants:
       - test: cmd/gofastr/internal/buildcmd.TestBuildRejectsUnexpectedPositionalArgument
       - test: cmd/gofastr/internal/buildcmd.TestBuildRejectsOptionLikePackageValue
       - test: cmd/gofastr/internal/buildcmd.TestBuildRejectsEmptyFlagValues
+  - id: target-flags-that-would-do-nothing
+    rule: build refuses an unknown --target, --check without a target or together with an output or environment file, and --env-file with any target but browser.
+    enforced_by:
+      - test: cmd/gofastr/internal/buildcmd.TestBuildTargetFlags
 decisions:
   - id: fail-on-blocking-notes-only
     date: 2026-11-28
