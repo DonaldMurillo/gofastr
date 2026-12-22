@@ -19,6 +19,8 @@ import (
 //
 //	$(id)          the element
 //	sent(n)        wait until the server holds n requests
+//	inOrder()      send each request once the one before has arrived, for
+//	               a case whose requests leave together
 //	answer(n, st)  answer request n with st (0 drops the connection, -422
 //	               sends the status and holds the body back)
 //	asked()        wait for the confirm dialog
@@ -38,6 +40,15 @@ const $ = (id) => document.getElementById(id), seen = [];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await wait(25); };
 const sent = (n) => fetch('/sent?n=' + n);
+const inOrder = () => {
+  const send = window.fetch; let n = 0, last = Promise.resolve();
+  window.fetch = (url, o) => {
+    if (!String(url).includes('/act')) return send(url, o);
+    const at = ++n, answered = last.then(() => send(url, o));
+    last = last.then(() => sent(at));
+    return answered;
+  };
+};
 const answer = async (n, st) => { await fetch('/answer?n=' + n + '&st=' + st); await wait(250); };
 const asked = () => until(() => document.querySelector('body > dialog[open]'));
 const reply = async (part) => { document.querySelector('body > dialog [data-cui-confirm-part="' + part + '"]').click(); await wait(250); };
@@ -391,11 +402,17 @@ $('x').click(); await sent(1); $('save').click(); await sent(2); await answer(1,
 			script: `$('x').click(); await answer(1, 422); see(); $('x').click(); await answer(2, 302); see()`,
 			want:   []string{"", ""}},
 		{name: "radios clicked around a save before rpc.js", page: saved(choices("", ""), ""), slow: "rpc",
-			script: `$('b').click(); $('save').click(); $('c').click(); await sent(2); await answer(2, 422); see(); await answer(1, 422); see()`,
+			script: `inOrder(); $('b').click(); $('save').click(); $('c').click(); await sent(2); await answer(2, 422); see(); await answer(1, 422); see()`,
 			want:   []string{"b", "a"}, sent: []string{`{"p":"b"}`, `{"p":"c"}`}},
 		{name: "a checkbox clicked around a save before rpc.js", page: saved(rpcBox, ""), slow: "rpc",
-			script: `$('x').click(); $('save').click(); $('x').click(); await sent(3); await answer(1, 422); await answer(3, 422); see(); await answer(2, 422); see()`,
+			script: `inOrder(); $('x').click(); $('save').click(); $('x').click(); await sent(3); await answer(1, 422); await answer(3, 422); see(); await answer(2, 422); see()`,
 			want:   []string{"x", ""}, sent: []string{`{}`, `{"x":"on"}`, `{}`}},
+		{name: "radio disabled before a save, then refused", page: saved(choices("", ""), ""),
+			script: `$('b').click(); await sent(1); $('b').disabled = true; $('save').click(); await answer(1, 422); see(); await answer(2, 204); see()`,
+			want:   []string{"a", "a"}, sent: []string{`{"p":"b"}`, `{}`}},
+		{name: "radio disabled before a save, then accepted", page: saved(choices("", ""), ""),
+			script: `$('b').click(); await sent(1); $('b').disabled = true; $('save').click(); await answer(2, 204); await answer(1, 204); $('c').click(); await answer(3, 422); see()`,
+			want:   []string{"b"}},
 		{name: "input and change events follow", page: inForm(choices("", "")),
 			script: `$('b').click(); for (const t of ['input', 'change']) $('f').addEventListener(t, (e) => seen.push(t + ' ' + e.target.id)); await answer(1, 422)`,
 			want:   []string{"input a", "change a"}},
@@ -403,6 +420,12 @@ $('x').click(); await sent(1); $('save').click(); await sent(2); await answer(1,
 			page:   inForm(choices("", "")) + `<form><input type="radio" id="g1" name="p" checked><input type="radio" id="g2" name="p"></form><input type="checkbox" id="x" data-cui-rpc="/act">`,
 			script: `document.body.addEventListener('change', (e) => e.isTrusted || seen.push('changed ' + e.target.id)); $('g2').checked = true; $('b').click(); $('x').click(); await wait(600); see()`,
 			want:   []string{"changed b", "changed x", "a+g2"}},
+		{name: "no rpc.js, beside a checkbox of the same name and another group", missing: "rpc",
+			page:   inForm(choices("", "") + `<input type="checkbox" id="q" name="p"><input type="radio" id="g1" name="g" checked><input type="radio" id="g2" name="g">`),
+			script: `$('q').click(); $('g2').click(); $('b').click(); await wait(600); see()`, want: []string{"a+q+g2"}},
+		{name: "no rpc.js, radios with an empty name", missing: "rpc",
+			page:   inForm(`<input type="radio" id="u" name="" data-cui-rpc="/act"><input type="radio" id="v" name="">`),
+			script: `$('v').click(); $('u').click(); await wait(600); see()`, want: []string{"v"}},
 		{name: "no rpc.js, clicks since", missing: "rpc",
 			page:   inForm(choices("", "")+plainD) + rpcBox + rpcBox2 + `<input type="radio" id="u" data-cui-rpc="/act">`,
 			script: `$('b').click(); $('d').click(); $('x').checked = true; $('x').click(); $('y').click(); $('y').click(); $('u').click(); await wait(600); see()`,

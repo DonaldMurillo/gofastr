@@ -336,9 +336,9 @@ var guardConstructors = map[string]map[string]bool{
 
 // wrappedInGuard reports whether every request to the handler argument
 // passes a guardConstructors middleware: the argument is that middleware
-// applied to a handler, alone or in a middleware.Chain, or a call whose
-// only argument is one. A guard in one argument of several may cover one
-// branch only, so it does not count.
+// applied to a handler, alone or in a middleware.Chain, or such a handler
+// inside http.HandlerFunc or a framework middleware. Any other function
+// around it, the app's own included, may drop the handler it is given.
 func wrappedInGuard(imports map[string]string, afterPattern []ast.Expr) bool {
 	return len(afterPattern) > 0 && guardedHandler(imports, afterPattern[0])
 }
@@ -348,9 +348,29 @@ func guardedHandler(imports map[string]string, e ast.Expr) bool {
 	case *ast.SelectorExpr:
 		return e.Sel.Name == "ServeHTTP" && guardedHandler(imports, e.X)
 	case *ast.CallExpr:
-		return len(e.Args) == 1 && (isGuard(imports, e.Fun) || guardedHandler(imports, e.Args[0]))
+		return len(e.Args) == 1 && (isGuard(imports, e.Fun) || runsItsHandler(imports, e.Fun) && guardedHandler(imports, e.Args[0]))
 	}
 	return false
+}
+
+// runsItsHandler reports whether wrap serves the one handler passed to it:
+// http.HandlerFunc and the like, or a middleware that a framework
+// package's constructor returned.
+func runsItsHandler(imports map[string]string, wrap ast.Expr) bool {
+	wrap = ast.Unparen(wrap)
+	if sel, ok := wrap.(*ast.SelectorExpr); ok {
+		return importedAs(imports, sel.X) == "net/http"
+	}
+	recv, _, _, ok := selectorCall(wrap)
+	return ok && strings.HasPrefix(importedAs(imports, recv)+"/", frameworkModule+"/")
+}
+
+// importedAs is the path of the import e names, or "".
+func importedAs(imports map[string]string, e ast.Expr) string {
+	if pkg, ok := e.(*ast.Ident); ok {
+		return imports[pkg.Name]
+	}
+	return ""
 }
 
 // isGuard reports whether mw is a call that returns a guard.

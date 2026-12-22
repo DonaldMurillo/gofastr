@@ -1011,10 +1011,8 @@ var projectSlugField = schema.Field{Name: "project_slug", Type: schema.String, R
 // isSlugToken reports whether s passes projectSlugField.
 func isSlugToken(s string) bool { return schema.Validate(projectSlugField, s) == nil }
 
-// subdomainPattern is the InputGroup guide's pattern attribute, and with
-// the ends anchored, as the browser anchors it, its endpoint's rule.
-const subdomainPattern = "[a-z0-9]+(?:-+[a-z0-9]+)*"
-
+// subdomainField is the InputGroup guide's pattern with the ends
+// anchored, as the browser anchors it.
 var subdomainField = schema.Field{Name: "subdomain", Type: schema.String, Required: true, Max: new(63.0), Pattern: "^(?:" + subdomainPattern + ")$"}
 
 var oneTimeCodeField = schema.Field{Name: "code", Type: schema.String, Required: true, Pattern: "^[0-9]{6}$"}
@@ -1057,8 +1055,8 @@ func decodeDemoBody(w http.ResponseWriter, r *http.Request) (map[string]any, boo
 	return values, true
 }
 
-// echoDemoField answers prefix and field's value once the value passes
-// field's rules, so a guide can show what arrived, and the field's
+// echoDemoField answers prefix and field's value once it is a string that
+// passes field's rules, so a guide can show what arrived, and the field's
 // violations otherwise.
 func echoDemoField(field schema.Field, prefix string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -1066,12 +1064,15 @@ func echoDemoField(field schema.Field, prefix string) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		value, isString := values[field.Name].(string)
+		if !isString {
+			delete(values, field.Name) // a number would pass as its digits
+		}
 		res := schema.ValidateAll(schema.Schema{Fields: []schema.Field{field}}, values)
 		if !res.Valid {
 			handler.WriteError(w, r, handler.ValidationError(res.Errors))
 			return
 		}
-		value, _ := values[field.Name].(string)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(prefix + value)
