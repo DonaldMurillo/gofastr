@@ -128,6 +128,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A missing S3 object answers 404 whatever error your `S3Client` returns.**
+  `S3Storage.Get` passed the client's own error through, so
+  `upload.ServeHandler` answered 500. It now asks `HeadObject` when
+  `GetObject` fails.
 - **`LocalStorage` follows its base folder when it is replaced while the app
   runs.** After a move, new files went into the old folder. After a delete,
   every save failed until a restart. A missing folder is created again.

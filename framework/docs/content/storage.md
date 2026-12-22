@@ -66,6 +66,7 @@ store := storage.NewLocalStorage("./uploads",
 Key safety guarantees across local, memory, and S3 backends:
 - Strict key validation (`DefaultKeyValidator`, enforced on every `MemoryStorage` operation; `checkObjectKey` on `S3Storage`): rejects empty keys, leading `/`, `..`, control bytes, and uncleaned aliases (`a//b`, `./a`, trailing `/`) with `upload.ErrInvalidKey` (plus backslashes in `DefaultKeyValidator` and `MemoryStorage`).
 - On case-insensitive/Unicode-folding filesystems (macOS APFS), `LocalStorage` refuses keys that fold onto an existing byte-different spelling so one key cannot overwrite or delete another.
+- `S3Storage.Get` of a missing object wraps `upload.ErrNotFound`, so `upload.ServeHandler` answers 404 whatever error your `S3Client` returns: when `GetObject` fails, `Get` asks `HeadObject` whether the object exists. `GetObject` must return that error itself; some SDKs hand back a reader that only fails on the first read, so check there before you return it.
 - For large S3 uploads/downloads or video streaming, configure `WithPresigner` to mint time-limited `PresignedPutURL` / `PresignedGetURL` links (positive expiry required).
 
 ## Checksums
