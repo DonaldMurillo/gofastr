@@ -41,6 +41,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Browser-local storage](localdb.md) and [Local entities](local-entities.md): IndexedDB stores declared in Go.
 - [SEO](seo.md), [PWA](pwa.md), and [Accessibility](accessibility.md): metadata, sitemaps, offline shells, and a11y checks.
 - [Static-site export](static-export.md) and [Site search](site-search.md): render routes to static HTML with offline search.
+- [Cookie consent](consent.md): a cookie notice or opt-in banner, and scripts that load only after consent.
 - [Porting an existing frontend](porting.md): serving an external design system or `html/template` pages.
 
 ## Data, APIs & entities

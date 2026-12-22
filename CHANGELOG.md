@@ -27,6 +27,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
+  banner (`Consent`), keeps the choice in a first-party cookie, and loads
+  gated scripts only for granted categories. `ui.ConsentBanner`,
+  `ui.ConsentSettings` and `uihost.IsStaticExport` are new. gofastr.dev
+  lists what it stores on a new `/cookies` page. See
+  [Cookie consent](framework/docs/content/consent.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with optional byte and idle
   limits. The new adaptive default caches recurring styles. Select
@@ -79,7 +85,6 @@ few lines, and link the PR or the docs page for the rest.
 - The docs site's wizard demo at `/forms/wizard` renders through the
   host's document pipeline, as an island with a no-script POST fallback,
   instead of writing its own HTML documents.
-
 - **Sign in with ChatGPT is tested on macOS.** The ticket desk example
   (`examples/ai-desktop`) ran its smoke test with a real ChatGPT plan on
   macOS arm64. Its [README](examples/ai-desktop/README.md) lists what passed
@@ -100,6 +105,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Telemetry pages no longer leave out a whole day when they are read in the
+  moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own
   Trusted Types policy, which the default CSP's named list refused, so
   it showed no card. A request whose User-Agent names
@@ -107,10 +114,18 @@ few lines, and link the PR or the docs page for the rest.
   'allow-duplicates'`, and that response varies on User-Agent. Browsers
   keep the named list. See
   [Security](framework/docs/content/security.md#trusted-types).
-- **Shared links unfurl with their description.** A page with any `og:`
-  tag but no `og:description` now gets one copied from its meta
-  description. Discord showed only the title before. See
-  [SEO](framework/docs/content/seo.md).
+- **Shared links unfurl with the page's own title and description.** On a
+  site with `og:` or `twitter:` tags, each page, error pages included,
+  now shares its `<title>` and its own meta description, unless it sets
+  its own share tags. Values from `WithOpenGraph`, `WithTwitterCard` and
+  `og:` or `twitter:` tags in `WithHeadHTML` are defaults: a page's own
+  title, description or `og:image` also replaces the site's `twitter:`
+  one, and a page titled only with the app name keeps the site's title.
+  Before, every link showed the site-wide title, and Discord showed no
+  text. See [SEO](framework/docs/content/seo.md).
+- `ScreenDescription` and `ScreenSEO` can read a route resolver with
+  `Key.Get(ctx)`, for the page and for its `llm.md`; it answered
+  `ErrNoResolver` there before.
 - **The section menu sheet's title bar holds still.** A `BottomSheet`
   slot root marked `.cui-slot-scroll` becomes the sheet's scroller.
   `SectionMenuDrawer` uses it, so its title, close button and filter no
