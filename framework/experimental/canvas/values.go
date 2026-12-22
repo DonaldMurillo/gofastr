@@ -46,8 +46,7 @@ func RGB(r, g, b uint8) Color {
 	return Color(fmt.Sprintf("#%02x%02x%02x", r, g, b))
 }
 
-// faintest is an opacity that leaves no mark. A browser reads a color mixed
-// down to 0 as black, which a gradient would show on the way there.
+// faintest leaves no mark. At 0 a browser reads black, which a gradient shows.
 const faintest = 0.0001
 
 // Alpha returns the color at opacity a, held to 0 to 1. NaN is 0, so a
@@ -150,9 +149,8 @@ func (g *Gradient) set(c *Context, property string) {
 // fonts.
 type Family string
 
-// families matches such a list, and keywords one with a name that is a word of
-// CSS or starts with a family CSS names, for which the browser ignores the
-// whole font.
+// families matches such a list, and keywords one with a name CSS has a meaning
+// for, which makes the browser ignore the whole font.
 var families, keywords = func() (*regexp.Regexp, *regexp.Regexp) {
 	const word = `-?[\pL_][\pL\pN_-]*`
 	const one = `(?:"[^"\\\n\r\f]+"|'[^'\\\n\r\f]+'|var\(--[\w-]+(?:,[^(){}\[\];!]*)?\)|` + word + `(?: +` + word + `)*)`
@@ -218,8 +216,7 @@ const (
 	Counterclockwise Turn = true
 )
 
-// end puts the end of a whole turn on the side the arc goes to. On the other
-// side the browser may read it a rounding step short, and draw nothing.
+// end keeps a whole turn from being read a rounding step short, as no turn.
 func (t Turn) end(start, end float64) float64 {
 	ahead := 2 * math.Pi
 	if t == Counterclockwise {

@@ -85,8 +85,7 @@ func (f *faces) load(i int) (*face, error) {
 	if typoUp, typoDown, ok := typographic(data); ok {
 		up, down = typoUp, typoDown
 	}
-	// The em box is as tall as the font size, split as the font's own ascent
-	// and descent are.
+	// The em box splits the font size as the font's ascent and descent do.
 	out.top = up / (up + down)
 	out.bottom = 1 - out.top
 	if f.read == nil {
@@ -96,8 +95,7 @@ func (f *faces) load(i int) (*face, error) {
 	return out, nil
 }
 
-// perEm is the size glyphs are read at. fixed.Int26_6 then holds a glyph 30
-// ems wide, to 1/65536 of an em.
+// perEm is the size glyphs are read at: up to 30 ems wide, to 1/65536 of one.
 const perEm = fixed.Int26_6(1024 << 6)
 
 func ems(v fixed.Int26_6) float64 { return float64(v) / float64(perEm) }
@@ -122,8 +120,7 @@ func typographic(data []byte) (up, down float64, ok bool) {
 	return 0, 0, false
 }
 
-// scripts are the ones whose letters stand side by side, left to right, with
-// no joining or reordering.
+// scripts run left to right, with no joined, stacked or reordered letters.
 var scripts = []*unicode.RangeTable{
 	unicode.Latin, unicode.Greek, unicode.Cyrillic, unicode.Armenian, unicode.Georgian,
 	unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Bopomofo, unicode.Common,

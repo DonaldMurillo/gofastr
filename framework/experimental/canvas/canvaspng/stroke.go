@@ -18,9 +18,8 @@ type pen struct {
 
 const maxCorners = 4_000_000
 
-// maxDashed is about how many corners dashes too short to see may have, and
-// fewer when each is tall: a dash takes as long to fill as it has rows. Ones
-// that can be seen may have twice as many.
+// maxDashed is about how many corners dashes too short to see may have. Tall
+// ones take longer to fill and may have fewer, ones to be seen twice as many.
 const maxDashed = 1_000_000
 
 // outline is the area a pen covers, in pieces that turn the same way, so the
@@ -57,7 +56,6 @@ func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 	return nil, fmt.Errorf("canvaspng: Stroke: the line's outline has over %d corners in the picture: draw fewer points, fewer dashes or a thinner line", maxCorners)
 }
 
-// all is false for a path with too many corners.
 func (s *stroker) all(p path, back matrix) bool {
 	for _, sub := range p.subs {
 		s.curved, s.cap = sub.curved, s.pen.cap
@@ -267,8 +265,7 @@ func (s *stroker) shortestPattern(p path, back matrix) float64 {
 	return seen * float64(2*len(s.pen.dash)) * (1 + tall/10) / maxDashed
 }
 
-// dashed is false for a line with no gaps to see, or more than float64 can
-// place.
+// dashed is false with no gaps to see, or more than float64 can place.
 func (s *stroker) dashed(points polygon, closed bool) bool {
 	if len(points) < 2 || !(s.period > 0) {
 		return false
@@ -278,8 +275,7 @@ func (s *stroker) dashed(points polygon, closed bool) bool {
 		times += between(points[i], b).long / s.period
 	}
 	short := s.crowded || s.period*s.m.size() < s.shortest
-	// A line of few dashes with caps is shorter than the solid one when it starts
-	// in a gap.
+	// A capped line of few dashes that starts in a gap is shorter than a solid one.
 	solid := closed || s.pen.cap == canvas.ButtCap || times >= 100
 	return times < 1e12 && !(short && solid && s.filled())
 }
@@ -340,8 +336,8 @@ func (s *stroker) start() (at int, left float64) {
 
 type cutter struct {
 	*stroker
-	// pattern is the pen's. Where that is too short it is one dash and one gap,
-	// wide times as long, and the line holds it a whole number of times.
+	// pattern is the pen's or, where that is too short, one dash and one gap, wide
+	// times as long, that fit the line a whole number of times.
 	pattern []float64
 	wide    float64
 	times   float64
@@ -389,8 +385,7 @@ func (c *cutter) widen(pixels float64) {
 	}
 }
 
-// painted is how many times its pattern a line has, and what the dashes and
-// their caps paint as a share of it.
+// painted is how many patterns a line has, and the share dashes and caps paint.
 func (s *stroker) painted(points polygon, closed bool) (times, share float64) {
 	for i, b := range points[1:] {
 		times += between(points[i], b).long / s.period
@@ -426,7 +421,6 @@ func (s *stroker) painted(points polygon, closed bool) (times, share float64) {
 	return times, (sum + s.capped(ends)) / (times * s.period)
 }
 
-// part is how much is painted of a dash with this much left, or of a gap.
 func (s *stroker) part(at int, left float64) float64 {
 	if at%2 == 0 {
 		return left
@@ -438,8 +432,7 @@ func (s *stroker) cut(points polygon, closed bool) {
 	c := cutter{stroker: s, pattern: s.pen.dash}
 	c.at, c.left = s.start()
 	if c.times, c.share = s.painted(points, closed); c.times < 100 {
-		// A line this short has its pattern a whole number of times only when each
-		// is as wide.
+		// Only equally wide patterns fit a line this short a whole number of times.
 		long := 0.0
 		for i, b := range points[1:] {
 			long += s.pixels(points[i], b)
@@ -457,8 +450,7 @@ func (s *stroker) cut(points polygon, closed bool) {
 	}
 	switch {
 	case c.hold:
-		// The browser joins the ends of a dash as long as the whole line only on
-		// a rectangle that is on its own.
+		// The browser joins the ends of one long dash only on a lone rectangle.
 		s.line(points, s.box)
 	case len(c.first) > 0 && len(c.dash) > 0:
 		s.line(append(c.dash, c.first[1:]...), false)
