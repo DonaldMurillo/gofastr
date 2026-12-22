@@ -1737,8 +1737,6 @@
 38 framework/crud/decimal_sqlite_digits_test.go TestDecimalSQLiteRefusesDigitsItWouldDrop
 26 framework/crud/decimal_sum_test.go TestSQLiteDecimalSumIsExact
 18 framework/crud/dialect_cache_test.go TestDialectMemoDoesNotKeepADatabaseAlive
-25 framework/crud/eager_filtered.go loadBelongsToFiltered
-16 framework/crud/eager_filtered.go loadHasManyFiltered
 36 framework/crud/eager_filtered.go loadIncludeNode
 69 framework/crud/error_wire_keys_test.go TestCascadeErrorsUseEachTargetsWireKeys
 31 framework/crud/error_wire_keys_test.go TestWriteErrorsUseWireKeys
@@ -1813,7 +1811,6 @@
 44 framework/crud/readhooks.go (*CrudHandler).applyChildReadHooksUnder
 17 framework/crud/readhooks.go attachedRows
 36 framework/crud/readhooks.go reattachHookResults
-19 framework/crud/relation_keys.go belongsToFKs
 20 framework/crud/relations_sweep_test.go TestRelationsSweepReplacedChildRowsReachTheParents
 18 framework/crud/require_read_security_test.go TestRequireReadRefusesAsListRoute
 16 framework/crud/restore_purge_test.go TestRestoreOneHooksAuditOpAndEvent

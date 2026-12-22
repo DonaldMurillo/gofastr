@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Including a relation works for any number of rows.** `ListAll` without a
+  limit, or `EagerLoad` with a long id list, failed with "too many SQL
+  variables" past 32,766 rows on SQLite (65,535 on Postgres).
 - **Rolling back a generated migration that dropped a table and renamed its
   parent's key works on Postgres.** The rollback created the dropped table
   again before the key had its old name back, so it failed and changed

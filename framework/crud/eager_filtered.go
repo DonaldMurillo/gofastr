@@ -2,6 +2,7 @@ package crud
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -180,34 +181,60 @@ func (h hookScope) also(o hookScope) hookScope {
 	return hookScope{sql: where, args: args}
 }
 
-func loadHasManyFiltered(ctx context.Context, db DBExecutor, safeEntity string, safeFKs []string, rel entity.Relation, target *entity.Entity, filters, readScopes []filter.ParsedFilter, scope hookScope, ids []string, result map[string]map[string]any, softDeleteFilter string, served servedCols, budget *includeBudget) error {
-	where, keyArgs, ok, err := keyInClause(safeFKs, ids, scope.next())
+// targetRead reads a relation target's rows by key, under the relation's
+// filters and scopes.
+type targetRead struct {
+	table               string
+	key                 []string
+	target              *entity.Entity
+	filters, readScopes []filter.ParsedFilter
+	scope               hookScope
+	softDeleteFilter    string
+	served              servedCols
+	budget              *includeBudget
+}
+
+// each calls add with every row whose key is one of ids, and that key.
+func (tr targetRead) each(ctx context.Context, db DBExecutor, ids []string, add func(key string, row map[string]any)) error {
+	return eachKeyChunk(ids, len(tr.key), func(ids []string) error {
+		q, args, ok, err := tr.statement(ids)
+		if err != nil || !ok {
+			return err
+		}
+		rows, err := db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		return tr.scan(rows, add)
+	})
+}
+
+func (tr targetRead) statement(ids []string) (string, []any, bool, error) {
+	where, keyArgs, ok, err := keyInClause(tr.key, ids, tr.scope.next())
 	if err != nil || !ok {
-		return err
+		return "", nil, false, err
 	}
-	args := append(append([]any(nil), scope.args...), keyArgs...)
-	extra, extraArgs := filterClause(filters, len(args)+1)
-	readClause, readArgs := renderReadScope(readScopes, "", len(args)+len(extraArgs)+1)
+	args := append(append([]any(nil), tr.scope.args...), keyArgs...)
+	extra, extraArgs := filterClause(tr.filters, len(args)+1)
+	readClause, readArgs := renderReadScope(tr.readScopes, "", len(args)+len(extraArgs)+1)
 	if readClause != "" {
 		readClause = " AND " + readClause
 	}
 	q := fmt.Sprintf("SELECT * FROM %s WHERE %s%s%s%s",
-		query.QuoteKeyword(safeEntity), scope.and(where), extra, readClause, softDeleteFilter)
+		query.QuoteKeyword(tr.table), tr.scope.and(where), extra, readClause, tr.softDeleteFilter)
 	args = append(args, extraArgs...)
-	args = append(args, readArgs...)
-	rows, err := db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
+	return q, append(args, readArgs...), true, nil
+}
 
+func (tr targetRead) scan(rows *sql.Rows, add func(key string, row map[string]any)) error {
 	cols, err := rows.Columns()
 	if err != nil {
 		return err
 	}
-	boolCols := databaseBoolColumnsForEntity(rows, len(cols), entityFieldsOf(target), cols)
+	boolCols := databaseBoolColumnsForEntity(rows, len(cols), entityFieldsOf(tr.target), cols)
 	for rows.Next() {
-		if err := budget.spend(1); err != nil {
+		if err := tr.budget.spend(1); err != nil {
 			return err
 		}
 		vals := make([]any, len(cols))
@@ -220,76 +247,37 @@ func loadHasManyFiltered(ctx context.Context, db DBExecutor, safeEntity string, 
 		}
 		row := make(map[string]any, len(cols))
 		for i, c := range cols {
-			served.set(row, c, convertDatabaseValue(vals[i], boolCols[i]))
+			tr.served.set(row, c, convertDatabaseValue(vals[i], boolCols[i]))
 		}
-		if parentID, ok := scannedKey(cols, vals, safeFKs); ok {
-			attachChildRow(rel, parentID, row, result)
+		if key, ok := scannedKey(cols, vals, tr.key); ok {
+			add(key, row)
 		}
 	}
 	return rows.Err()
 }
 
+func loadHasManyFiltered(ctx context.Context, db DBExecutor, safeEntity string, safeFKs []string, rel entity.Relation, target *entity.Entity, filters, readScopes []filter.ParsedFilter, scope hookScope, ids []string, result map[string]map[string]any, softDeleteFilter string, served servedCols, budget *includeBudget) error {
+	children := targetRead{table: safeEntity, key: safeFKs, target: target, filters: filters, readScopes: readScopes, scope: scope, softDeleteFilter: softDeleteFilter, served: served, budget: budget}
+	return children.each(ctx, db, ids, func(parentID string, row map[string]any) {
+		attachChildRow(rel, parentID, row, result)
+	})
+}
+
 func loadBelongsToFiltered(ctx context.Context, db DBExecutor, parentTable string, parentKey []string, safeEntity string, safeFKs, targetKey []string, rel entity.Relation, target *entity.Entity, filters, readScopes []filter.ParsedFilter, scope hookScope, ids []string, result map[string]map[string]any, softDeleteFilter string, served servedCols, budget *includeBudget) error {
-	sourceToFK, unique, err := belongsToFKs(ctx, db, parentTable, parentKey, safeFKs, ids)
-	if err != nil || len(unique) == 0 {
-		return err
-	}
-	where, keyArgs, ok, err := keyInClause(targetKey, unique, scope.next())
-	if err != nil || !ok {
-		return err
-	}
-	fkArgs := append(append([]any(nil), scope.args...), keyArgs...)
-	extra, extraArgs := filterClause(filters, len(fkArgs)+1)
-	readClause, readArgs := renderReadScope(readScopes, "", len(fkArgs)+len(extraArgs)+1)
-	if readClause != "" {
-		readClause = " AND " + readClause
-	}
-	tgtQuery := fmt.Sprintf("SELECT * FROM %s WHERE %s%s%s%s",
-		query.QuoteKeyword(safeEntity), scope.and(where), extra, readClause, softDeleteFilter)
-	fkArgs = append(fkArgs, extraArgs...)
-	fkArgs = append(fkArgs, readArgs...)
-
-	tgtRows, err := db.QueryContext(ctx, tgtQuery, fkArgs...)
+	sourceToFK, fks, err := belongsToFKs(ctx, db, parentTable, parentKey, safeFKs, ids)
 	if err != nil {
 		return err
 	}
-	defer tgtRows.Close()
-
-	cols, err := tgtRows.Columns()
-	if err != nil {
-		return err
-	}
-	boolCols := databaseBoolColumnsForEntity(tgtRows, len(cols), entityFieldsOf(target), cols)
 	targetByID := map[string]map[string]any{}
-	for tgtRows.Next() {
-		if err := budget.spend(1); err != nil {
-			return err
-		}
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
-		if err := tgtRows.Scan(ptrs...); err != nil {
-			return err
-		}
-		row := make(map[string]any, len(cols))
-		for i, c := range cols {
-			served.set(row, c, convertDatabaseValue(vals[i], boolCols[i]))
-		}
-		if id, ok := scannedKey(cols, vals, targetKey); ok {
-			targetByID[id] = row
-		}
-	}
-	if err := tgtRows.Err(); err != nil {
+	targets := targetRead{table: safeEntity, key: targetKey, target: target, filters: filters, readScopes: readScopes, scope: scope, softDeleteFilter: softDeleteFilter, served: served, budget: budget}
+	err = targets.each(ctx, db, fks, func(id string, row map[string]any) { targetByID[id] = row })
+	if err != nil {
 		return err
 	}
-
 	for srcID, fk := range sourceToFK {
-		if tgt, ok := targetByID[fk]; ok {
-			if entry, ok := result[srcID]; ok {
-				entry[rel.Name] = tgt
-			}
+		tgt, found := targetByID[fk]
+		if entry, ok := result[srcID]; ok && found {
+			entry[rel.Name] = tgt
 		}
 	}
 	return nil
@@ -316,11 +304,16 @@ func validatePivotIdentifiers(rel entity.Relation) (pivotIdentifiers, error) {
 }
 
 func loadManyToManyFiltered(ctx context.Context, db DBExecutor, safeEntity, targetPK string, pivotKeys pivotIdentifiers, node *IncludeNode, scope hookScope, ids []string, result map[string]map[string]any, softDeleteFilter string, served servedCols, budget *includeBudget) error {
-	rel := node.Relation
-	target, filters, readScopes := node.Target, node.Filters, node.ReadScopes
 	pivotHook, pivotHookArgs := pivotHookScope(node.Pivot, pivotKeys.through, node.PivotHookScopes)
 	scope = scope.also(hookScope{sql: pivotHook, args: pivotHookArgs})
+	return eachKeyChunk(ids, 1, func(ids []string) error {
+		return loadLinkedRows(ctx, db, safeEntity, targetPK, pivotKeys, node, scope, ids, result, softDeleteFilter, served, budget)
+	})
+}
 
+func loadLinkedRows(ctx context.Context, db DBExecutor, safeEntity, targetPK string, pivotKeys pivotIdentifiers, node *IncludeNode, scope hookScope, ids []string, result map[string]map[string]any, softDeleteFilter string, served servedCols, budget *includeBudget) error {
+	rel := node.Relation
+	target, filters, readScopes := node.Target, node.Filters, node.ReadScopes
 	placeholders := make([]string, len(ids))
 	args := make([]any, 0, len(scope.args)+len(ids))
 	args = append(args, scope.args...)
