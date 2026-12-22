@@ -233,6 +233,42 @@ func TestCreateLinkRefusals(t *testing.T) {
 	}
 }
 
+func TestWithdrawMailedSignIns(t *testing.T) {
+	f := newInviteOnlyRig(t)
+	f.invite(t, "elena@client.test")
+	f.invite(t, "devon@client.test")
+	ctx := context.Background()
+	open := func(email string) func() int {
+		link, err := f.links.CreateLink(ctx, email, MagicLinkOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, _ := url.Parse(link)
+		form := url.Values{"token": {u.Query().Get("token")}}.Encode()
+		return func() int { return f.do(http.MethodPost, "/auth/magic-link/verify", formType, form).Code }
+	}
+	hers, theirs := open("elena@client.test"), open("devon@client.test")
+	sent := f.do(http.MethodPost, "/auth/email-code/send", "application/json", `{"email":"elena@client.test"}`)
+	code := f.mail.one(t).body
+
+	if err := f.mgr.WithdrawMailedSignIns(ctx, " Elena@Client.test "); err != nil {
+		t.Fatal(err)
+	}
+	if got := hers(); got != http.StatusUnauthorized {
+		t.Errorf("a withdrawn link answers %d", got)
+	}
+	if got := f.do(http.MethodPost, "/auth/email-code/verify", "application/json", `{"code":"`+code+`"}`, sent.Result().Cookies()...).Code; got != http.StatusUnauthorized {
+		t.Errorf("a withdrawn code answers %d", got)
+	}
+	if got := theirs(); got != http.StatusFound {
+		t.Errorf("another address lost its link: %d", got)
+	}
+	f.links.tokenStore = struct{ MagicLinkTokenStore }{NewMemoryMagicLinkTokenStore()}
+	if err := f.mgr.WithdrawMailedSignIns(ctx, "elena@client.test"); err == nil {
+		t.Error("a store that cannot withdraw a link was not reported")
+	}
+}
+
 func TestMagicLinkVerifyIgnoresOffSiteNext(t *testing.T) {
 	f := newInviteOnlyRig(t)
 	f.invite(t, "elena@client.test")

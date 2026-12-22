@@ -274,7 +274,6 @@ func writeLoginFormError(w http.ResponseWriter, r *http.Request, status int, rea
 	redirectFormAuthError(w, r, status, reason, formNext(r))
 }
 
-// formNext is the same-origin page a posted form asked to land on, "" without one.
 func formNext(r *http.Request) string {
 	return handler.SafeRelativePathOr(cmp.Or(r.URL.Query().Get("next"), r.PostForm.Get("next")), "")
 }

@@ -47,7 +47,6 @@ func (m *AuthManager) signInMailboxOwner(ctx context.Context, r *http.Request, e
 	return user, sess, pending, nil
 }
 
-// mailboxAccount finds the account for email, or creates it unless the app is invite only.
 func (m *AuthManager) mailboxAccount(ctx context.Context, userStore UserStore, email string) (user User, hash string, created bool, refused *mailboxSignInRefusal) {
 	user, hash, err := userStore.FindByEmail(ctx, email)
 	if err == nil {
@@ -72,7 +71,6 @@ func (m *AuthManager) mailboxAccount(ctx context.Context, userStore UserStore, e
 	return user, hash, false, nil
 }
 
-// createWithoutPassword creates an account nobody can sign in to with a password.
 func createWithoutPassword(ctx context.Context, store UserStore, email string, roles []string) (User, error) {
 	if creator, ok := store.(OAuthUserCreator); ok {
 		return creator.CreateUserNoPassword(ctx, email, roles)
@@ -80,8 +78,6 @@ func createWithoutPassword(ctx context.Context, store UserStore, email string, r
 	return store.CreateUser(ctx, email, placeholderPasswordHash(), roles)
 }
 
-// proveMailbox records that the caller owns the address: a new account is marked verified, and an
-// unverified one is claimed from whoever made it.
 func (m *AuthManager) proveMailbox(ctx context.Context, r *http.Request, userStore UserStore, user User, created bool, via string) (claimed bool, refused *mailboxSignInRefusal) {
 	if created {
 		if verifier, ok := userStore.(EmailVerifier); ok && verifier.MarkEmailVerified(ctx, user.GetID()) != nil {
@@ -108,7 +104,6 @@ func (m *AuthManager) proveMailbox(ctx context.Context, r *http.Request, userSto
 	return true, nil
 }
 
-// mintMailboxSession opens the session, and drops it when the credential changed meanwhile.
 func (m *AuthManager) mintMailboxSession(ctx context.Context, r *http.Request, userStore UserStore, user User, email, hash, via string) (*Session, bool, *mailboxSignInRefusal) {
 	sess, pending, err := m.MintSession(ctx, user.GetID(), m.Config().SessionTTL)
 	if errors.Is(err, ErrTwoFactorEnforcement) {

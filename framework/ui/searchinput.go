@@ -146,6 +146,8 @@ var searchInputStyle = registry.RegisterStyle("ui-search-input", searchInputCSS)
 func searchInputCSS(theme style.Theme) string {
 	return `.fui-search {
   display: inline-flex;
+  /* A size attribute sets the preferred width; the page sets the most. */
+  max-inline-size: 100%;
   align-items: stretch;
   border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
   border-radius: var(--radii-md, 8px);
@@ -227,6 +229,7 @@ func searchInputCSS(theme style.Theme) string {
    gives the root. */
 .fui-search__landmark {
   display: inline-flex;
+  max-inline-size: 100%;
 }
 .fui-search__landmark > .fui-search__form {
   flex: 1 1 auto;

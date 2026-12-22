@@ -469,15 +469,13 @@ func (s *EntityUserStore) CreateUserNoPassword(ctx context.Context, email string
 	return s.create(ctx, s.db, email, placeholderPasswordHash(), roles, false)
 }
 
-// CreateUserNoPasswordTx is CreateUserNoPassword in tx, which must be on the store's database, so an
-// account commits with the app's own row for the person. After ErrEmailTaken, roll tx back.
+// CreateUserNoPasswordTx is CreateUserNoPassword in tx, on the store's database. After ErrEmailTaken, roll tx back.
 func (s *EntityUserStore) CreateUserNoPasswordTx(ctx context.Context, tx *sql.Tx, email string, roles []string) (User, error) {
 	return s.create(ctx, tx, email, placeholderPasswordHash(), roles, false)
 }
 
-// DeleteUserTx removes the account and its provider links in tx, or answers ErrUserNotFound. Its
-// sessions, API tokens and mailed links stop working, because each names an account that is gone; the
-// address can be added again. The app's rows and the audit log keep the id, unlike App.EraseUserData.
+// DeleteUserTx removes the account and its provider links in tx, or answers ErrUserNotFound. The app's rows and
+// the audit log keep the id. After the commit, call AuthManager.WithdrawMailedSignIns with the address.
 func (s *EntityUserStore) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	if !textsafe.Storable(userID) {
 		return ErrUserNotFound
@@ -496,9 +494,8 @@ func (s *EntityUserStore) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID s
 	return ErrUserNotFound
 }
 
-// ChangeEmailTx gives the account another address in tx and marks it verified, so prove the address
-// first: mail it a one-time token and redeem that. It answers ErrUserNotFound or ErrEmailTaken; after
-// either, roll tx back. Sessions stay, and codes and links mailed to the old address stop working.
+// ChangeEmailTx gives the account another address in tx and marks it verified, so prove the address first. After
+// an error, roll tx back; after the commit, call AuthManager.WithdrawMailedSignIns with the old address.
 func (s *EntityUserStore) ChangeEmailTx(ctx context.Context, tx *sql.Tx, userID, email string) error {
 	if !textsafe.Storable(userID) {
 		return ErrUserNotFound

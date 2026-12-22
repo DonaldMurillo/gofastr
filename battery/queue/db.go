@@ -540,8 +540,7 @@ func (q *DBQueue) Enqueue(ctx context.Context, job Job) error {
 	return q.enqueueWith(ctx, q.db, job)
 }
 
-// EnqueueTx inserts a job in tx, which must be on the queue's own database: the job exists
-// only if tx commits, and no worker sees it before.
+// EnqueueTx inserts a job in tx, on the queue's own database; no worker sees it before tx commits.
 func (q *DBQueue) EnqueueTx(ctx context.Context, tx *sql.Tx, job Job) error {
 	return q.enqueueWith(ctx, tx, job)
 }

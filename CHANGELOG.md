@@ -52,6 +52,8 @@ few lines, and link the PR or the docs page for the rest.
   transaction and leaves the audit log as it is.
 - `auth.EntityUserStore.ChangeEmailTx` moves an account to another proven
   address in the caller's transaction and keeps its id and sessions.
+- `auth.AuthManager.WithdrawMailedSignIns` ends the codes and links already
+  mailed to an address, for after an account is deleted or its address changes.
 - `queue.DBQueue.EnqueueTx` inserts a job in the caller's transaction, so the
   job commits or rolls back with the write it is about. See
   [Enqueue with a write](framework/docs/content/queue.md#enqueue-with-a-write).
@@ -159,7 +161,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
-- `ui.OneTimeCode` keeps its cells on one line in a narrow column.
+- `ui.OneTimeCode` keeps its cells on one line in a narrow column, and a
+  `ui.SearchInput` with a `size` stops at the width of its container.
 - An auto-growing `ui.TextArea` no longer widens the page when its container
   is narrower than 20 characters, and inline code in `ui.Markdown` wraps
   instead of widening a narrow column.
