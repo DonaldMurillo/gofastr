@@ -221,8 +221,7 @@ func (s *Server) holdListenURIs(caller string, uris []string) (epoch int, refusa
 	return s.listenEpoch, ""
 }
 
-// releaseListenURIs undoes the holdListenURIs that returned epoch. When the last stream's leaving has cleared the
-// counts since, that hold is already gone and any count now there belongs to a stream opened after it.
+// releaseListenURIs undoes the holdListenURIs that returned epoch, unless the counts were cleared since.
 func (s *Server) releaseListenURIs(caller string, uris []string, epoch int) {
 	if len(uris) == 0 {
 		return

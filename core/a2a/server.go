@@ -985,7 +985,6 @@ func (s *Server) prepareNewTask(r *http.Request, owner string, p *SendMessageReq
 	return t, rn, h, nil
 }
 
-// resumeMismatch refuses a resume whose contextId or push config names something other than task.
 func resumeMismatch(p *SendMessageRequest, task *Task) *Error {
 	if id := p.Message.ContextID; id != "" && id != task.ContextID {
 		return Errorf(CodeInvalidParams, "message.contextId %q does not match the context of task %q", id, task.ID)
@@ -996,7 +995,6 @@ func resumeMismatch(p *SendMessageRequest, task *Task) *Error {
 	return nil
 }
 
-// pausedTask reads the task p resumes, refusing one the caller cannot see, that is not paused, or that p contradicts.
 func (s *Server) pausedTask(r *http.Request, owner string, p *SendMessageRequest) (*TaskRecord, *Error) {
 	taskID := p.Message.TaskID
 	sc := s.callerScope(r)
