@@ -25,6 +25,10 @@ invariants:
     rule: A job keeps its handler error's text with control bytes scrubbed and cut to maxLastError runes.
     enforced_by:
       - test: battery/queue.TestDBListJobsCarriesStatusUpdatedAndLastError
+  - id: unstorable-error-still-settles
+    rule: lastErrorText passes a handler's error through textsafe.StorableText before the cap, so an error quoting NUL or invalid UTF-8 cannot make Postgres refuse the retry or the dead-letter that stores it.
+    enforced_by:
+      - test: battery/queue.TestFailureWithUnstorableErrorIsSettled
   - id: lease-outlasts-the-handler-budget
     rule: NewDBQueue and SetLeaseTimeout refuse a claim lease no longer than WithDBHandlerTimeout.
     enforced_by:

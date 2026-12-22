@@ -128,6 +128,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A failed queue job on Postgres is retried whatever its error says.** An
+  error quoting invalid UTF-8 made Postgres refuse the update, so the job
+  stayed claimed until its lease ran out. A NUL in a stored job error now
+  reads as `U+FFFD`, not `%00`.
 - **The A2A server refuses a message that names one conversation's task and
   another's `contextId`.** It used to add the message to the task and run
   it. It now answers `-32602` and the task stays paused; leaving
