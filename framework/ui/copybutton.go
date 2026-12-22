@@ -162,7 +162,7 @@ func copyButtonCSS(_ style.Theme) string {
    without reaching into it: the framed CodeBlock head sets them for a
    quiet button on its dark chrome. */
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn {
-  display: inline-flex;
+  display: inline-grid;
   align-items: center;
   justify-content: center;
   gap: var(--spacing-sm, 4px);
@@ -201,24 +201,25 @@ func copyButtonCSS(_ style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn .fui-copy-btn__copied,
+/* The label and the two state words share one cell, and the copied word
+   holds its place while hidden, so the button is one width before and
+   after a copy. The icon ends where that cell starts: a button with no
+   icon has no track, and no gap, before its words. */
+[data-cui-comp="ui-copy-btn"] .fui-copy-btn :is(.fui-copy-btn__label, .fui-copy-btn__copied, .fui-copy-btn__failed) {
+  grid-area: 1 / 1;
+  justify-self: center;
+}
+[data-cui-comp="ui-copy-btn"] .fui-copy-btn .fui-copy-btn__copied { visibility: hidden; }
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn .fui-copy-btn__failed { display: none; }
 /* Success tint mixes the theme's own success color over the surface, so it
    adapts to light and dark schemes alike (--color-success-bg was never a real
    token; its light fallback always applied). */
 [data-cui-comp="ui-copy-btn"][data-hui-copy-state="done"] .fui-copy-btn { background: color-mix(in oklab, var(--color-success, #166534) 14%, transparent); border-color: var(--color-success, #166534); }
-/* The label leaves the eye but not the accessible name while the
-   copied or failed word shows: that word is aria-hidden, so hiding
+/* The label leaves the eye but not the accessible name or its cell while
+   the copied or failed word shows: that word is aria-hidden, so hiding
    the label with display none left the button unnamed. */
-[data-cui-comp="ui-copy-btn"]:is([data-hui-copy-state="done"], [data-hui-copy-state="failed"]) .fui-copy-btn .fui-copy-btn__label {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-[data-cui-comp="ui-copy-btn"][data-hui-copy-state="done"] .fui-copy-btn .fui-copy-btn__copied { display: inline; color: var(--color-success, #166534); }
+[data-cui-comp="ui-copy-btn"]:is([data-hui-copy-state="done"], [data-hui-copy-state="failed"]) .fui-copy-btn .fui-copy-btn__label { opacity: 0; }
+[data-cui-comp="ui-copy-btn"][data-hui-copy-state="done"] .fui-copy-btn .fui-copy-btn__copied { visibility: visible; color: var(--color-success, #166534); }
 /* A refused clipboard is shown, not only announced: the danger tint and,
    on a labelled button, the short failed label for the module's window. */
 [data-cui-comp="ui-copy-btn"][data-hui-copy-state="failed"] .fui-copy-btn { background: color-mix(in oklab, var(--color-danger, #B91C1C) 12%, transparent); border-color: var(--color-danger, #B91C1C); }
@@ -252,6 +253,7 @@ func copyButtonCSS(_ style.Theme) string {
 /* The icon glyph: one line-box tall so the aria-hidden ⧉ never stretches
    the icon-only button past the touch target the base rule sets. */
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn__icon {
+  grid-area: 1 / auto / auto / 1;
   line-height: 1;
 }
 /* Copyable catalog tiles share the feedback and keyboard behavior of the
@@ -261,8 +263,10 @@ func copyButtonCSS(_ style.Theme) string {
   block-size: 100%;
 }
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: center;
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: var(--ui-copy-btn-tile-min-height, 6rem);
@@ -275,6 +279,7 @@ func copyButtonCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile .fui-copy-btn__icon {
   display: flex;
+  grid-area: auto / 1 / 1 / auto;
 }
 [data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile :is(.fui-copy-btn__label, .fui-copy-btn__copied, .fui-copy-btn__failed) {
   max-inline-size: 100%;

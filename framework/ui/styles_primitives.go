@@ -591,6 +591,12 @@ func toggleCSS(t style.Theme) string {
 .fui-choice + [data-hui-field-error],
 .fui-switch + [data-hui-field-error] { color: var(--color-danger, #B91C1C); }
 .fui-choice-field__hint { color: var(--color-text-muted, #52525B); }
+/* A lone choice's message starts where its label starts, past the box and
+   the run's gap, like the hint inside the run. A group's message speaks
+   for every option, so it starts at the group's edge. */
+:not(.fui-choice-group) > .fui-choice + :is(.fui-choice-field__error, [data-hui-field-error]) {
+  margin-inline-start: calc(var(--ui-choice-box-size, 1.25rem) + var(--spacing-md, 8px));
+}
 
 /* ─── Choice groups: a real fieldset, laid out as a stack of rows. ─── */
 .fui-choice-group {

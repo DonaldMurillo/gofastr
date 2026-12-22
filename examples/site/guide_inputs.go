@@ -24,7 +24,7 @@ var inputGuides = map[string]componentGuide{
 			{ID: "variants", Title: "Variants", Description: "Try each button to see which variant it uses.", Demo: exampleButtonVariants, Source: []string{"exampleButtonVariants"}},
 			{ID: "sizes", Title: "Sizes and disabled state", Description: "Only the first three buttons update the count.", Demo: exampleButtonSizesAndDisabled, Source: []string{"exampleButtonSizesAndDisabled"}},
 			{ID: "icons", Title: "Icons and shortcuts", Description: "The trash icon still needs a label for screen readers.", Demo: exampleButtonIconsAndShortcut, Source: []string{"exampleButtonIconsAndShortcut"}},
-			{ID: "submit", Title: "Submitting a form", Description: "Enter a note. Compare Check locally with Send, which waits for a reply from Go.", Demo: exampleButtonSubmit, Source: []string{"exampleButtonSubmit"}},
+			{ID: "submit", Title: "Submitting a form", Description: "Enter a note and press Send: Go replies with it. Press Don't send: the same form stays as it is, because that button is type=\"button\".", Demo: exampleButtonSubmit, Source: []string{"exampleButtonSubmit"}},
 		},
 	},
 	"link": {
@@ -72,23 +72,23 @@ var inputGuides = map[string]componentGuide{
 	},
 	"toolbar": {
 		Use:     "Use Toolbar to organize related controls—toggles, menus, copy actions, and buttons—into a single horizontal strip with automatic separators and optional responsive overflow.",
-		Notes:   "Label (aria-label) and at least one non-empty ToolbarGroup are required; empty groups are skipped. Each group with a Label gets its own role=\"group\", and CSS draws a divider between adjacent sibling groups (suppressed under Align: \"between\", where whitespace separates groups) so separators never take focus. The root uses role=\"group\" so every control stays in normal Tab order, which lets ui.Menu, ui.Dropdown, ui.CopyButton, and toggle buttons compose directly inside any group. Set Collapsible: true to collapse trailing unpinned groups into an anchored overflow disclosure popover on narrow widths via headless-toolbar (without script, groups wrap normally), and set Pin: true on any ToolbarGroup that should stay on the bar. Align accepts \"start\" (default), \"center\", \"end\", or \"between\"; set Plain: true inside existing chrome.",
+		Notes:   "Label (aria-label) and at least one non-empty ToolbarGroup are required; empty groups are skipped. Each group with a Label gets its own role=\"group\", and CSS draws a divider between adjacent sibling groups (suppressed under Align: \"between\", where whitespace separates groups) so separators never take focus. The root uses role=\"group\" so every control stays in normal Tab order, which lets ui.Menu, ui.Dropdown, ui.CopyButton, and toggle buttons compose directly inside any group. Set Collapsible: true to collapse trailing unpinned groups into an anchored overflow disclosure popover on narrow widths via headless-toolbar (without script, groups wrap normally), and set Pin: true on any ToolbarGroup that should stay on the bar. Groups collapse whole and from the end, so keep them small, and put the pinned group first or it moves ahead of the groups that collapse. Align accepts \"start\" (default), \"center\", \"end\", or \"between\"; set Plain: true inside existing chrome.",
 		Related: []string{"button", "menu", "actionlist", "filtertoolbar", "cluster"},
 		Symbols: []string{"Toolbar", "ToolbarConfig", "ToolbarGroup"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
 				Title:       "Rich text toolbar with toggles, menus, and responsive collapse",
-				Description: "Pair pressed-state toggle buttons (interactive.ToggleLocal + BindAttr on aria-pressed) with an Insert menu, copy button, and overflow menu. Collapsible: true keeps the pinned Text style group on the bar and moves trailing groups into a top-layer overflow popover on narrow viewports.",
+				Description: "Pair pressed-state toggle buttons (interactive.ToggleLocal + BindAttr on aria-pressed) with an Add menu, copy button, and Export menu. On a phone, Collapsible: true keeps the groups that fit on the bar, the pinned Text style first, and moves the rest into an overflow popover.",
 				Demo:        exampleToolbarGrouped,
-				Source:      []string{"exampleToolbarGrouped", "toolbarToggleButton"},
+				Source:      []string{"exampleToolbarGrouped", "toolbarToggleButton", "toolbarDone"},
 			},
 			{
 				ID:          "plain-between",
 				Title:       "Plain bar with split alignment and pinned publish actions",
-				Description: "Combine Plain: true, Align: \"between\", and Collapsible: true with Pin: true on the Publish group so Save draft and Publish stay visible while Destinations collapse into overflow on phones.",
+				Description: "Combine Plain: true, Align: \"between\", and Collapsible: true with Pin: true on the Publish group, which comes first, so Save draft and Publish keep their place while Destinations and Options collapse on phones.",
 				Demo:        exampleToolbarPlainBetween,
-				Source:      []string{"exampleToolbarPlainBetween"},
+				Source:      []string{"exampleToolbarPlainBetween", "toolbarDone"},
 			},
 		},
 	},
@@ -130,14 +130,14 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "on-button",
 				Title:       "Inline shortcut on a Button",
-				Description: "Pass Shortcut and ID directly on ButtonConfig to render the platform hint inside the button (⌥ R on macOS, Alt R on Windows/Linux) with aria-keyshortcuts; touch-only devices hide inline button hints automatically.",
+				Description: "Pass Shortcut and ID directly on ButtonConfig to render the platform hint inside the button (⌥ L on macOS, Alt L on Windows/Linux) with aria-keyshortcuts; touch-only devices hide inline button hints automatically. Pick a chord nothing else on the reader's machine takes: the NVIDIA and AMD overlays both claim Alt+R.",
 				Demo:        exampleShortcutHintOnButton,
 				Source:      []string{"exampleShortcutHintOnButton"},
 			},
 			{
 				ID:          "chord-reference",
 				Title:       "Chord reference with ShortcutList",
-				Description: "Pair ui.ShortcutList with ShortcutItem rows for a cheat sheet; ShortcutList sets AlwaysShow: true so keycaps stay visible on phones and tablets.",
+				Description: "Pair ui.ShortcutList with ShortcutItem rows for a cheat sheet. The list only names keys and binds none of them; the ones below work on this page. ShortcutList sets AlwaysShow: true so keycaps stay visible on phones and tablets.",
 				Demo:        exampleShortcutHintChords,
 				Source:      []string{"exampleShortcutHintChords"},
 			},
@@ -159,7 +159,7 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "chords-and-sequences",
 				Title:       "Nested chords and menu paths",
-				Description: "Nest html.Kbd elements for chords, key sequences, and menu paths: the built-in floor boxes only leaf <kbd> tags so wrappers never double-border.",
+				Description: "Nest html.Kbd elements for chords, key sequences, and menu paths: the built-in floor boxes only leaf <kbd> tags so wrappers never double-border. Kbd names keys and binds nothing, so pressing these does nothing here.",
 				Demo:        exampleKbdNested,
 				Source:      []string{"exampleKbdNested"},
 			},
@@ -225,7 +225,7 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Help, required, server-error and disabled states",
-				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled field in one form.",
+				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled field in one form. The pattern attribute refuses a bad value in the browser, title says why, and the server checks the same patterns again.",
 				Demo:        exampleTextFieldStates,
 				Source:      []string{"exampleTextFieldStates"},
 			},
@@ -400,7 +400,7 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "domain",
 				Title:       "Fixed URL prefix, suffix, and disabled state",
-				Description: "Wrap a text Control with Prepend and Append to capture only the editable subdomain segment, or disable the inner Control to mute the whole group.",
+				Description: "Wrap a text Control with Prepend and Append to capture only the editable subdomain segment, which the browser and the server check against one pattern, or disable the inner Control to mute the whole group.",
 				Demo:        exampleInputGroupDomain,
 				Source:      []string{"exampleInputGroupDomain"},
 			},
@@ -519,9 +519,9 @@ func exampleButtonSubmit() render.HTML {
 			ui.Cluster(ui.ClusterConfig{},
 				ui.Button(ui.ButtonConfig{Label: "Send", Type: "submit", Variant: ui.ButtonPrimary}),
 				interactive.SetLocal(
-					ui.Button(ui.ButtonConfig{Label: "Check locally", Variant: ui.ButtonSecondary}),
+					ui.Button(ui.ButtonConfig{Label: "Don't send", Variant: ui.ButtonSecondary}),
 					"guide-btn-submit-result",
-					"Default type=\"button\" stayed local without posting.",
+					"Nothing was sent. The note is still in the form.",
 				),
 				ui.Button(ui.ButtonConfig{Label: "Reset", Type: "reset", Variant: ui.ButtonGhost}),
 			),
@@ -538,7 +538,7 @@ func exampleLinkVariants() render.HTML {
 		html.Paragraph(html.TextConfig{},
 			render.Text("Read the "),
 			ui.Link(ui.LinkConfig{Href: "/docs/", Text: "framework documentation"}),
-			render.Text(" for server-rendered routing and reactivity."),
+			render.Text(" (opens in this tab; Back returns here)."),
 		),
 		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
 			ui.Link(ui.LinkConfig{Href: "/components/button", Text: "Button", Variant: ui.LinkTitle}),
@@ -588,7 +588,7 @@ func exampleCopyButtonWithFeedback() render.HTML {
 		ui.CopyButton(ui.CopyButtonConfig{
 			ID:           "guide-copy-cmd-btn",
 			Target:       "guide-copy-cmd",
-			Label:        "Copy command",
+			Label:        "Copy",
 			CopiedLabel:  "Copied",
 			FailedLabel:  "Clipboard blocked",
 			AnnounceText: "Copied command to clipboard",
@@ -647,6 +647,13 @@ func toolbarToggleButton(label, icon, signal string) render.HTML {
 	return interactive.ToggleLocal(interactive.BindAttr(btn, signal, "aria-pressed"), signal)
 }
 
+// toolbarDone stands in for a server action: the row posts and a toast
+// reports it, so trying a menu never leaves the page.
+func toolbarDone(toast string) *interactive.Action {
+	action := interactive.Post("/__site/toggle/noop").OnSuccessToast(toast)
+	return &action
+}
+
 func exampleToolbarGrouped() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},
 		ui.Toolbar(ui.ToolbarConfig{
@@ -664,19 +671,21 @@ func exampleToolbarGrouped() render.HTML {
 					},
 				},
 				{
-					Label: "Insert",
+					Label: "Add",
 					Children: []render.HTML{
 						ui.Menu(ui.MenuConfig{
-							ID:    "guide-toolbar-insert",
-							Label: "Insert",
-							Icon:  "plus",
+							ID:    "guide-toolbar-add",
+							Label: "Add",
 							Items: []ui.MenuItem{
-								{Label: "Copy Markdown snippet", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Copy: &ui.MenuCopy{Target: "guide-toolbar-snippet", Toast: "Copied Markdown"}},
-								{Separator: true},
-								{Label: "CodeBlock guide", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Href: "/components/codeblock"},
-								{Label: "Link guide", Icon: ui.Icon("link", ui.IconConfig{Size: "16"}), Href: "/components/link"},
+								{Label: "Code block", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Do: toolbarDone("Code block added")},
+								{Label: "Link", Icon: ui.Icon("link", ui.IconConfig{Size: "16"}), Do: toolbarDone("Link added")},
 							},
 						}),
+					},
+				},
+				{
+					Label: "Share",
+					Children: []render.HTML{
 						ui.CopyButton(ui.CopyButtonConfig{
 							Target:      "guide-toolbar-snippet",
 							Label:       "Copy snippet",
@@ -685,11 +694,6 @@ func exampleToolbarGrouped() render.HTML {
 							ToastOnCopy: true,
 							ToastTitle:  "Copied snippet",
 						}),
-					},
-				},
-				{
-					Label: "Export",
-					Children: []render.HTML{
 						ui.Menu(ui.MenuConfig{
 							ID:       "guide-toolbar-more",
 							Label:    "Export",
@@ -697,10 +701,10 @@ func exampleToolbarGrouped() render.HTML {
 							Items: []ui.MenuItem{
 								{Label: "Formats", Children: []ui.MenuItem{
 									{Label: "Copy Markdown", Copy: &ui.MenuCopy{Target: "guide-toolbar-snippet", Toast: "Copied Markdown"}},
-									{Label: "Headless primitive", Href: "/headless/toolbar"},
+									{Label: "HTML", Do: toolbarDone("Exported as HTML")},
 								}},
 								{Separator: true},
-								{Label: "Menu component docs", Href: "/components/menu"},
+								{Label: "Export every page", Do: toolbarDone("Exported every page")},
 							},
 						}),
 					},
@@ -727,18 +731,18 @@ func exampleToolbarPlainBetween() render.HTML {
 				Collapsible: true,
 				Groups: []ui.ToolbarGroup{
 					{
-						Label: "Destinations",
-						Children: []render.HTML{
-							ui.LinkButton(ui.LinkButtonConfig{Label: "Components", Href: "/components/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
-							ui.LinkButton(ui.LinkButtonConfig{Label: "Docs", Href: "/docs/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
-						},
-					},
-					{
 						Label: "Publish",
 						Pin:   true,
 						Children: []render.HTML{
 							interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Save draft", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-toolbar-doc", "Draft saved"),
 							interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Publish", Variant: ui.ButtonPrimary, Size: ui.ButtonSizeSmall}), "guide-toolbar-doc", "Published"),
+						},
+					},
+					{
+						Label: "Destinations",
+						Children: []render.HTML{
+							ui.LinkButton(ui.LinkButtonConfig{Label: "Components", Href: "/components/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
+							ui.LinkButton(ui.LinkButtonConfig{Label: "Docs", Href: "/docs/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
 						},
 					},
 					{
@@ -750,7 +754,7 @@ func exampleToolbarPlainBetween() render.HTML {
 								Position: ui.MenuBottomEnd,
 								Items: []ui.MenuItem{
 									{Label: "Copy document slug", Copy: &ui.MenuCopy{Target: "guide-toolbar-doc-slug", Toast: "Copied slug"}},
-									{Label: "Headless Toolbar", Href: "/headless/toolbar"},
+									{Label: "Duplicate document", Do: toolbarDone("Document duplicated")},
 									{Separator: true},
 									{Label: "Archive document", Danger: true, Disabled: true},
 								},
@@ -862,11 +866,11 @@ func exampleShortcutHintOnButton() render.HTML {
 		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
 			interactive.SetLocal(ui.Button(ui.ButtonConfig{
 				ID:       "guide-shortcut-refresh",
-				Label:    "Refresh view",
+				Label:    "Load latest",
 				Icon:     "refresh-cw",
-				Shortcut: "Alt+R",
+				Shortcut: "Alt+L",
 				Variant:  ui.ButtonPrimary,
-			}), "guide-shortcut-status", "Refreshed via Alt+R"),
+			}), "guide-shortcut-status", "Latest loaded"),
 			interactive.SetLocal(ui.Button(ui.ButtonConfig{
 				ID:      "guide-shortcut-reset",
 				Label:   "Reset",
@@ -883,12 +887,11 @@ func exampleShortcutHintOnButton() render.HTML {
 func exampleShortcutHintChords() render.HTML {
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
 		ui.ShortcutList(context.Background(), []ui.ShortcutItem{
-			{Chord: "Mod+K", Label: "Open command search"},
-			{Chord: "Alt+R", Label: "Refresh current view"},
-			{Chord: "Mod+Shift+Enter", Label: "Publish and close"},
-			{Chord: "Esc", Label: "Dismiss active dialog"},
-			{Chord: "Up", Label: "Previous result"},
-			{Chord: "?", Label: "Open keyboard shortcuts"},
+			{Chord: "Mod+K", Label: "Search the site"},
+			{Chord: "Down", Label: "Next search result"},
+			{Chord: "Esc", Label: "Close the search"},
+			{Chord: "Mod+Shift+K", Label: "Ping the counter above"},
+			{Chord: "Alt+L", Label: "Load latest, above"},
 		}),
 	)
 }
@@ -1097,7 +1100,7 @@ func exampleTextFieldStates() render.HTML {
 		ID:          "guide-tf-form",
 		Action:      "/__gallery/demo-form?demo=textfield",
 		SubmitLabel: "Validate and save",
-		ExtraAttrs: interactive.Post("/__site/toggle/noop").
+		ExtraAttrs: interactive.Post("/__site/textfield/workspace").
 			OnSuccessToast("Workspace fields accepted").Attrs(),
 	},
 		ui.TextField(ui.TextFieldConfig{
@@ -1110,6 +1113,10 @@ func exampleTextFieldStates() render.HTML {
 			MinLength:    3,
 			MaxLength:    32,
 			AutoComplete: "off",
+			ExtraAttrs: html.Attrs{
+				"pattern": workspaceSlugPattern,
+				"title":   "Use lowercase letters, with single hyphens between them.",
+			},
 		}),
 		ui.TextField(ui.TextFieldConfig{
 			ID:       "guide-tf-domain",
@@ -1117,8 +1124,12 @@ func exampleTextFieldStates() render.HTML {
 			Label:    "Custom domain",
 			Value:    "bad domain",
 			Help:     "Point a CNAME record before verifying.",
-			Error:    "Must be a valid hostname without spaces.",
+			Error:    "Enter a hostname without spaces, like app.example.com.",
 			Required: true,
+			ExtraAttrs: html.Attrs{
+				"pattern": hostnamePattern,
+				"title":   "Enter a hostname without spaces, like app.example.com.",
+			},
 		}),
 		ui.TextField(ui.TextFieldConfig{
 			ID:       "guide-tf-region",
@@ -1629,23 +1640,28 @@ func exampleInputGroupDomain() render.HTML {
 			ID:          "guide-ig-domain-form",
 			Action:      "/__gallery/demo-form?demo=inputgroup",
 			SubmitLabel: "Check subdomain",
-			ExtraAttrs: interactive.Post("/__site/interactive/submit").
+			ExtraAttrs: interactive.Post("/__site/inputgroup/subdomain").
 				OnSuccess(interactive.SetSignal("guide-ig-domain-result")).Attrs(),
 		},
 			ui.FormField(ui.FormFieldConfig{
 				Label:    "Workspace URL",
 				For:      "guide-ig-subdomain",
 				Required: true,
-				Help:     "Enter only the subdomain segment.",
+				Help:     "Enter only the subdomain: letters, digits and hyphens.",
 				Input: func(c headless.FieldControl) render.HTML {
 					return ui.InputGroup(ui.InputGroupConfig{
 						Prepend: render.Text("https://"),
 						Input: ui.Control(ui.ControlConfig{
 							Field:        c,
 							Type:         "text",
-							Name:         "message",
+							Name:         "subdomain",
 							Value:        "acme",
 							NoSpellCheck: true,
+							ExtraAttrs: html.Attrs{
+								"pattern":   subdomainPattern,
+								"maxlength": "63",
+								"title":     "Use lowercase letters, digits and hyphens, with no hyphen at either end.",
+							},
 						}),
 						Append: render.Text(".gofastr.app"),
 					})

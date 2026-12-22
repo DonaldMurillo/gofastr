@@ -124,6 +124,17 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A checkbox or radio that sends an RPC keeps the reader's choice.** The
+  runtime cancelled the click, so the browser put the control back: a
+  `SegmentedControl` with `RPCPath` sent the new value and still showed
+  the old one.
+- `ui.CopyButton` keeps one width before and after a copy. The error under
+  a `ui.Checkbox` or `ui.Radio` starts where its label starts.
+- The component guides stay on the page when you try them: toolbar menu
+  rows no longer link away, the text field and subdomain examples refuse
+  a value that breaks their pattern, and the shortcut example uses Alt+L
+  in place of Alt+R, which the NVIDIA and AMD overlays claim.
+  ([#1170](https://github.com/DonaldMurillo/gofastr/issues/1170))
 - **The docs match the code.** The guides, the README and the site were
   checked claim by claim, and 66 guides changed. Quickstarts that did
   not run now do (the AppSpec tutorial's owned files, `battery/service`,
