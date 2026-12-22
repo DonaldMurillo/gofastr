@@ -18,6 +18,7 @@ func TestConfirmWordingRidesTheGate(t *testing.T) {
 		"data-cui-confirm-accept": "Delete",
 		"data-cui-confirm-cancel": "Keep it",
 		"data-cui-confirm-tone":   "danger",
+		"data-cui-confirm-if":     "#note",
 	}
 	got := Button(ButtonProps{Label: "Delete", Action: worded}, nil)
 	for k, v := range worded {

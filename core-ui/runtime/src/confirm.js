@@ -13,7 +13,8 @@
 // Hooks on the gated element: data-cui-confirm (the message, required),
 // data-cui-confirm-title, data-cui-confirm-accept (the accept button's
 // label), data-cui-confirm-cancel (the cancel button's label) and
-// data-cui-confirm-tone="danger". Hooks in the template:
+// data-cui-confirm-tone="danger". data-cui-confirm-if="<selector>" asks
+// only while a field it matches holds words. Hooks in the template:
 // data-cui-confirm-part="title|message|accept|accept-danger|cancel".
 // The template carries the default title and labels; the two accept
 // buttons are the kit's primary and danger variants, and the tone
@@ -45,6 +46,8 @@
     const live = () => e === NS._navShown;
     // A second ask is declined here, before it could drop the first one's mark.
     if (!live() || busy()) return Promise.resolve(false);
+    const held = _ga(el, A + '-if');
+    if (held && ![...document.querySelectorAll(held)].some((c) => c.value?.trim())) return Promise.resolve(true);
     // Regions that redraw wait while a control in them is asked about: a
     // form swapped out behind its dialog submits nothing. The mark goes
     // after the caller has acted on the answer.
