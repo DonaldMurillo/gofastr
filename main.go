@@ -72,6 +72,8 @@ func buildApp() (*framework.App, string, error) {
 		framework.WithDB(db),
 		framework.WithAPIPrefix("/api"),
 		framework.WithMCP(),
+		framework.WithMCPGate(framework.MCPRequireUser()),
+		framework.WithMCPInstructions("FieldOps field-service jobs. List jobs with jobs_list, move them with jobs_dispatch, jobs_start and jobs_complete, and add remarks with job_notes_create. You see what the token's owner sees."),
 		framework.WithMCPTools(mcpTools),
 		framework.WithFileStorage(store),
 		framework.WithOutbox(),
@@ -97,6 +99,12 @@ func buildApp() (*framework.App, string, error) {
 	auth.SetDefaultLoginErrorPath("/login")
 	auth.SetDefaultRegisterErrorPath("/register")
 	fwApp.Use(auth.SessionMiddleware(authMgr))
+	tokens, err := auth.NewSQLAPITokenStore(db)
+	if err != nil {
+		return nil, "", err
+	}
+	fwApp.Use(auth.TokenMiddleware(authMgr.UserStore(), nil, tokens))
+	fwApp.Use(auth.RequireAPIScopes("/api"))
 	fwApp.Use(auth.CSRF(
 		auth.WithCSRFSecret(derivedKey("csrf")),
 		auth.WithCSRFCookieSecure(!dev.Enabled()),
@@ -123,6 +131,7 @@ func buildApp() (*framework.App, string, error) {
 	registerFiles(fwApp, store)
 	site.RegisterScreen(app.NewScreen("/search", &SearchScreen{app: fwApp}).WithPolicy(permissionPolicy("jobs:read")), nil)
 	registerBoard(fwApp, site)
+	registerAgents(fwApp, site, host, tokens)
 	registerTeam(fwApp, site, host, members)
 	screens := fwApp.EntityUI(entityui.Extensions{FilesURL: filesURL})
 	registerCRUDScreens(fwApp, site, screens)

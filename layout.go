@@ -32,6 +32,9 @@ func appLayout(ctx context.Context, layout *app.LayoutTree) render.HTML {
 		if access.Can(ctx, "audit:read") {
 			links = append(links, ui.Link(ui.LinkConfig{Href: "/audit", Text: "Audit log"}))
 		}
+		if access.Can(ctx, "jobs:read") {
+			links = append(links, ui.Link(ui.LinkConfig{Href: "/agents", Text: "Agents"}))
+		}
 		links = append(links, ui.SignOut(ui.SignOutConfig{}))
 	}
 	nav := html.Nav(html.NavConfig{Label: "Main"},

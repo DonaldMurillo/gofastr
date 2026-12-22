@@ -47,7 +47,7 @@ module.exports = async () => {
   for (const [k, p] of Object.entries(wrong)) { const r = await p; check(`wrong role, ${k}: 403`, r.status === 403, [r.status, r.text.slice(0, 200)]); }
 
   const batch = await t1.req('PATCH', '/api/jobs/_batch', { items: [{ id: j1.id, technicianId: tom.id }] });
-  const viaMCP = await tool(t1, 'jobs_update', { id: j1.id, technicianId: tom.id });
+  const viaMCP = await tool(t1, 'jobs_update', { id: j1.id, technician_id: tom.id });
   const after = (await disp.get(`/api/jobs/${j1.id}`)).json.data;
   check('reassigning through batch or MCP is refused too', batch.status >= 400 && toolFailed(viaMCP) && after.technicianId === tess.id, [batch.status, toolText(viaMCP), after]);
   const via = await t1.get('/api/customers?include=jobs');
