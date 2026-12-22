@@ -18,6 +18,12 @@ func TestListDetailViewportResetKeysContentRow(t *testing.T) {
 	if !strings.Contains(css, ".fui-content-row--viewport .fui-list-detail__detail > .layout-content") {
 		t.Fatalf("the viewport detail-cell reset must key on .fui-content-row--viewport:\n%s", css)
 	}
+	if !strings.Contains(css, "container-type: inline-size") || !strings.Contains(css, "@container (max-width: 37.99rem)") {
+		t.Fatalf("ListDetail must adapt via a container query so narrow containers beside a sidebar collapse cleanly:\n%s", css)
+	}
+	if !strings.Contains(css, "min(var(--ui-list-detail-list-width, 20rem), 42%)") {
+		t.Fatalf("ListDetail must cap the list track at 42%% so tablet detail panes keep breathing room:\n%s", css)
+	}
 }
 
 func TestListDetailBackLinkInDetailPane(t *testing.T) {

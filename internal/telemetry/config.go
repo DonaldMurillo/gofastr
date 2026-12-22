@@ -22,8 +22,9 @@ type Config struct {
 	Dir string
 	// Retention is how long a day's files are kept.
 	Retention time.Duration
-	// MaxDiskBytes caps the directory's total size; the oldest days go
-	// first.
+	// MaxDiskBytes caps the rotatable day files' total size; the oldest
+	// days go first. Fixed auxiliary state files (keys, bloom, triage)
+	// are excluded so small caps never disable writes.
 	MaxDiskBytes int64
 	// SampleRate is the share of ordinary traces kept, from 0 to 1. Error
 	// and slow traces are always kept.

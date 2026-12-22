@@ -24,7 +24,7 @@ test("a person signs in, changes an issue, and finds both in the next object", a
   const ana = visitor(env);
   const signIn = await ana("/sign-in");
   const token = /name="_csrf"[^>]*value="([^"]+)"/.exec(signIn.body)[1];
-  const form = new URLSearchParams({_csrf: token, email: "ana@teamwork.test", password: "teamwork-demo"});
+  const form = new URLSearchParams({_csrf: token, email: "ana@teamwork.test", password: "teamwork-demo"}); // not-a-secret: demo login fixture for local wasm test
   assert.deepEqual((({status, to}) => [status, to])(await ana("/auth/login", {method: "POST", body: form})), [303, "/"]);
 
   const [project] = /\/projects\/[0-9a-f-]{36}/.exec((await ana("/")).body);
