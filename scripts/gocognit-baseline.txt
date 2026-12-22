@@ -1266,8 +1266,6 @@
 30 core/acp/params_strict_security_test.go TestACPParamsRedRefuseFoldedKeys
 21 core/acp/server.go (*Server).Serve
 23 core/acp/server.go (*serverState).startPrompt
-16 core/acp/server_test.go TestHeldBytesReleased
-21 core/acp/server_test.go TestHeldFramesBounded
 20 core/acp/server_test.go TestInitializeDeclaresAbsencesExplicitly
 33 core/acp/server_test.go TestNewSessionRefusesHeldID
 18 core/acp/sessions.go (*serverState).recordSession
