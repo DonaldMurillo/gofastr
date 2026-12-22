@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/heapprofiler"
 	"github.com/chromedp/chromedp"
 )
 
@@ -110,18 +112,19 @@ __gofastr.loadModule('rtc').then(() => { window.__first = window.__join('first')
 
 // rtcBrokenScript stands in for a connection Chrome sometimes hands out,
 // which cannot make a description and fails with this error. ?broken=N
-// breaks the first N connections that negotiate. Chrome's take an offer
+// breaks the first N connections that negotiate, and &brokenFrom=M every
+// one from the one after the first M. Chrome's take an offer
 // and fail to answer it, which &brokenAt=answer does; without it they
 // refuse the offer too. next = true breaks one description of any
 // connection, and next = 'offer' one offer from the far side. Each
 // refusal comes late enough for the offer's candidates to arrive before
-// it. all = true breaks every connection from then on.
+// it.
 const rtcBrokenScript = `
 (() => {
-  const qp = new URLSearchParams(location.search), n = Number(qp.get('broken')), answer = qp.get('brokenAt') === 'answer';
+  const qp = new URLSearchParams(location.search), n = Number(qp.get('broken')), from = Number(qp.get('brokenFrom') || Infinity), answer = qp.get('brokenAt') === 'answer';
   const seen = new Map();
-  const B = window.__broken = { tried: () => seen.size, open: () => [...seen.keys()].filter((pc) => pc.signalingState !== 'closed').length, ice: 0, lost: 0, next: false, all: false };
-  const bad = (pc) => { if (!seen.has(pc)) seen.set(pc, B.all || seen.size < n); return seen.get(pc); };
+  const B = window.__broken = { tried: () => seen.size, open: () => [...seen.keys()].filter((pc) => pc.signalingState !== 'closed').length, ice: 0, lost: 0, next: false };
+  const bad = (pc) => { if (!seen.has(pc)) seen.set(pc, seen.size < n || seen.size >= from); return seen.get(pc); };
   const refuse = () => new Promise((_, no) => setTimeout(no, 300, new DOMException('Fingerprint provided but no identity available', 'OperationError')));
   const P = RTCPeerConnection.prototype, local = P.setLocalDescription, remote = P.setRemoteDescription, ice = P.addIceCandidate;
   const once = (type) => (B.next === true || (type && B.next === type)) && !(B.next = false);
@@ -172,19 +175,62 @@ func TestRTCStopsReplacingBrokenConnections(t *testing.T) {
 	}
 }
 
-// The new connection that too many offers open gets what is left of the
-// three replacements. A far side that causes those offers could have
-// connections opened forever otherwise.
-func TestRTCTooManyOffersGiveNoNewReplacements(t *testing.T) {
-	env := rtcSetup(t, "&broken=2", "")
-	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
-	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.all = true`))
-	rtcMakeOffers(t, env.a, `pc !== first`)
-	rtcPollTrue(t, env.a, `window.__broken.tried() >= 5`, 20*time.Second)
+// A connection opened for another reason than a refusal gets what is left
+// of the three replacements. A far side that causes such connections could
+// have them opened forever otherwise.
+func TestRTCNewConnectionGetsNoNewReplacements(t *testing.T) {
+	t.Run("too many offers", func(t *testing.T) {
+		env := rtcSetup(t, "&broken=2&brokenFrom=3", "")
+		rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
+		rtcMakeOffers(t, env.a, `pc !== first`)
+		rtcWantTried(t, env.a, "5", "two broken, the call, one for the offers and the last replacement")
+	})
+	// bravo's second connection makes an offer, and alpha's arrives right
+	// behind it.
+	t.Run("two first offers that cross", func(t *testing.T) {
+		env := rtcSetup(t, "&crossOffer=1", "&broken=1&brokenFrom=2")
+		rtcWantTried(t, env.b, "5", "one broken, the one that offers, one for the crossing and two replacements")
+	})
+}
+
+// rtcWantTried waits until the tab has tried want connections, and then
+// long enough for one more to show.
+func rtcWantTried(t *testing.T, tab context.Context, want, what string) {
+	t.Helper()
+	rtcPollTrue(t, tab, `window.__broken.tried() >= `+want, 20*time.Second)
 	time.Sleep(time.Second)
-	if got := rtcEval(t, env.a, `String(window.__broken.tried())`); got != "5" {
-		t.Errorf("%s connections tried, want 5: two broken, the call, one for the offers and the last replacement", got)
+	if got := rtcEval(t, tab, `String(window.__broken.tried())`); got != want {
+		t.Errorf("%s connections tried, want %s: %s", got, want, what)
 	}
+}
+
+// An offer that cannot be read is dropped whole. The candidates that
+// follow it are not kept for a replay of it, which would let a hostile
+// peer fill the page's memory.
+func TestRTCUnreadableOfferKeepsNoCandidates(t *testing.T) {
+	env := rtcSetup(t, "&channels=", "&channels=") // nothing to negotiate
+	rtcPollTrue(t, env.b, `window.__room.peers.size === 1`, 20*time.Second)
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`window.__ice = [];
+      const parse = JSON.parse;
+      JSON.parse = (...a) => {
+        const v = parse(...a);
+        if (v && v.payload && v.payload.type === 'ice') window.__ice.push(new WeakRef(v.payload));
+        return v;
+      };`))
+	env.room.signal("alpha", rtcInbound{To: "bravo", Type: "offer", Data: json.RawMessage(`{"sdp":{"type":"offer","sdp":{"toString":1,"valueOf":1}}}`)})
+	for range 20 {
+		env.room.signal("alpha", rtcInbound{To: "bravo", Type: "ice", Data: json.RawMessage(`{"candidate":{"candidate":"","sdpMid":"0"}}`)})
+	}
+	rtcPollTrue(t, env.b, `window.__ice.length === 20`, 10*time.Second)
+	kept := ""
+	for range 20 {
+		rtcFront(t, env.b, chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
+		if kept = rtcEval(t, env.b, `String(window.__ice.filter((r) => r.deref()).length)`); kept == "0" {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Errorf("%s of 20 candidates still in memory, want 0", kept)
 }
 
 func TestRTCDroppedPeerReplacesNoConnection(t *testing.T) {
