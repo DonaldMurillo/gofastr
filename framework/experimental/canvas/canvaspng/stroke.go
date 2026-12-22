@@ -23,6 +23,10 @@ const maxCorners = 4_000_000
 // that can be seen may have twice as many.
 const maxDashed = 1_000_000
 
+// fewest is how many times a line has its pattern before that is drawn longer.
+// The shade of a shorter line depends on where its last dash ends.
+const fewest = 8
+
 // outline is the area a pen covers, in pieces that turn the same way, so the
 // non-zero rule fills them as one.
 func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
@@ -45,9 +49,22 @@ func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 		s.rows = max(s.rows, v.hi.y-v.lo.y)
 	}
 	s.box = p.isBox()
-	s.spaceDashes(p, back)
+	s.shortest = s.shortestPattern(p, back)
+	if s.all(p, back) {
+		return s.out, nil
+	}
+	// Dashes with caps have the most corners, so longer ones may do.
+	s.crowded, s.out, s.corners, s.dotted = true, nil, 0, false
+	if s.period > 0 && s.all(p, back) {
+		return s.out, nil
+	}
+	return nil, fmt.Errorf("canvaspng: Stroke: the line's outline has over %d corners in the picture: draw fewer points, fewer dashes or a thinner line", maxCorners)
+}
+
+// all is false for a path with too many corners.
+func (s *stroker) all(p path, back matrix) bool {
 	for _, sub := range p.subs {
-		s.curved, s.cap = sub.curved, pen.cap
+		s.curved, s.cap = sub.curved, s.pen.cap
 		points := sub.line(back)
 		switch {
 		case s.dashed(points):
@@ -56,10 +73,10 @@ func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 			s.line(points, sub.closed)
 		}
 		if s.corners > maxCorners {
-			return nil, fmt.Errorf("canvaspng: Stroke: the line's outline has over %d corners in the picture: draw fewer points, fewer dashes or a thinner line", maxCorners)
+			return false
 		}
 	}
-	return s.out, nil
+	return true
 }
 
 // hasSize is false for a path the browser draws nothing for.
@@ -105,7 +122,7 @@ type stroker struct {
 	reach    point
 	period   float64
 	shortest float64
-	crowded  float64
+	crowded  bool
 	rows     float64
 	box      bool
 	curved   bool
@@ -236,47 +253,28 @@ func (s *stroker) join(p point, d, e step) {
 	}
 }
 
-// spaceDashes finds how many pixels of a line a pattern under one pixel takes
-// for no more dashes than maxDashed, and below how many any pattern has too
-// many corners with its caps.
-func (s *stroker) spaceDashes(p path, back matrix) {
+// shortestPattern is how many pixels of a line a pattern under one pixel takes
+// for no more dashes than maxDashed.
+func (s *stroker) shortestPattern(p path, back matrix) float64 {
 	if !(s.period > 0) {
-		return
+		return 0
 	}
-	seen, turns := 0.0, 0.0
+	seen := 0.0
 	for _, sub := range p.subs {
 		points := sub.line(back)
 		for i := 1; i < len(points); i++ {
 			from, to := s.sight(points[i-1], points[i])
-			if from < to {
-				seen += (to - from) * s.pixels(points[i-1], points[i])
-				turns++
-			}
+			seen += max(0, to-from) * s.pixels(points[i-1], points[i])
 		}
 	}
 	tall := min(s.rows, 2*s.reach.y+1)
-	s.shortest = seen * float64(2*len(s.pen.dash)) * (1 + tall/10) / maxDashed
-	most := maxCorners*3/4 - turns*float64(4+len(s.round))
-	s.crowded = seen * float64(s.patternCorners()) / max(most, maxCorners/4)
-}
-
-func (s *stroker) patternCorners() int {
-	corners := 0
-	for i := 0; i < len(s.pen.dash); i += 2 {
-		caps := map[canvas.Cap]int{canvas.RoundCap: 2 * len(s.round), canvas.SquareCap: 8}[s.pen.cap]
-		if s.pen.dash[i] > 0 {
-			corners += 4 + caps
-		} else {
-			corners += caps / 2
-		}
-	}
-	return corners
+	return seen * float64(2*len(s.pen.dash)) * (1 + tall/10) / maxDashed
 }
 
 // dashed is false for a line with no gaps to see, or more than float64 can
 // place.
 func (s *stroker) dashed(points polygon) bool {
-	if len(points) < 2 || !(s.period > 0) || s.period*s.m.size() < max(s.shortest, s.crowded) && s.filled() {
+	if len(points) < 2 || !(s.period > 0) || (s.crowded || s.period*s.m.size() < s.shortest) && s.filled() {
 		return false
 	}
 	for i, b := range points[1:] {
@@ -346,6 +344,7 @@ type cutter struct {
 	// pattern is the pen's, drawn wide times as long with the same shade.
 	pattern []float64
 	wide    float64
+	times   float64
 	at      int
 	left    float64
 	dash    polygon
@@ -362,11 +361,13 @@ func (c *cutter) widen(pixels float64) {
 		shortest /= 2
 	}
 	wide := math.Ceil(shortest / pixels)
-	if pixels < c.crowded {
+	if c.crowded {
 		wide = max(wide, 2)
 	}
-	if !(wide > 1) {
+	if !(wide > 1) || c.times < fewest {
 		wide = 1
+	} else {
+		wide = c.times / max(1, math.Floor(c.times/wide))
 	}
 	if wide == c.wide {
 		return
@@ -390,6 +391,9 @@ func (c *cutter) widen(pixels float64) {
 func (s *stroker) cut(points polygon, closed bool) {
 	c := cutter{stroker: s, pattern: slices.Clone(s.pen.dash), wide: 1}
 	c.at, c.left = s.start()
+	for i, b := range points[1:] {
+		c.times += between(points[i], b).long / s.period
+	}
 	c.hold = closed && c.at%2 == 0
 	c.begin(points[0])
 	for i, b := range points[1:] {

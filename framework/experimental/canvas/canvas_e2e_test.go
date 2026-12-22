@@ -149,8 +149,8 @@ func TestTheHostStylesWhatIsItsOwn(t *testing.T) {
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, tab, chromedp.Navigate(base+"/"), poll(`!!window.__gofastr?.navigate`), run(`window.__gofastr.navigate('/styled')`), poll(`!!document.querySelector('.narrow canvas')?.style.width`))
-	const want = "60px rgb(0, 128, 0)"
-	const got = `getComputedStyle(document.querySelector('.narrow')).width + ' ' + getComputedStyle(document.querySelector('.mine')).color`
+	const want = "60px rgb(0, 128, 0) grid"
+	const got = `getComputedStyle(document.querySelector('.narrow')).width + ' ' + getComputedStyle(document.querySelector('.mine')).color + ' ' + getComputedStyle(document.querySelector('.narrow')).display`
 	chromedptest.MustDo(t, tab, poll(got+` === '`+want+`'`))
 }
 
