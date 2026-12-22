@@ -359,13 +359,19 @@ user, err := store.CreateUserNoPassword(ctx, email, []string{"client"})
 link, err := links.CreateLink(ctx, email, auth.MagicLinkOptions{TTL: 7 * 24 * time.Hour, Next: "/welcome"})
 ```
 
+Inside `App.InTx`, use `store.CreateUserNoPasswordTx(ctx, tx, email, roles)`, so the account commits with your own row for the person. Mint the link after the commit, in the job that sends the mail (see [Enqueue with a write](queue.md#enqueue-with-a-write)).
+
 The link works once and lands on `Next`. Treat it as a password: put it in the mail and nowhere else.
+
+To take someone's access away and keep the record of what they did, call `store.DeleteUserTx(ctx, tx, userID)`. The account and its provider links go, so its sessions, API tokens and mailed links stop working, and the address can be invited again. Your own rows and the audit log keep the id. When the person asks to be forgotten, call `App.EraseUserData` instead.
 
 ## Magic links, unverified-account claiming & custom pages
 
 ### Following a magic link does not sign you in; confirming does
 
 `GET /auth/magic-link/verify?token=...` renders a confirmation page ("Continue to sign in as …?") and redeems nothing—blocking mail scanners and login-CSRF links. A same-origin `POST` from that page redeems the token and redirects `302` to `OnSuccessURL` (or `TwoFactorURL` when 2FA is enabled).
+
+Set `MagicLinkConfig.OnFailureURL` to a page of your app, such as `/sign-in`. A used or expired link then lands there with the reason in `?error=` (`invalid_token`) instead of answering `401` JSON.
 
 ### Proving the mailbox claims an unverified account
 

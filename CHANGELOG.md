@@ -27,12 +27,19 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- `auth.MagicLinkConfig.OnFailureURL` sends a used or expired magic link to a
+  page of the app, with the reason in `?error=`, instead of answering JSON
+  ([auth](framework/docs/content/auth.md)).
 - `auth.AuthConfig.InviteOnly` stops every sign-in flow from creating
   accounts. Register is not mounted, and mailed sign-ins answer a stranger
   and a member alike. `MagicLinkPlugin.CreateLink` mints a sign-in link for
   your own invitation mail, with its own lifetime and landing page. An
   emailed-code form now honours `next`, and keeps it after a wrong code.
   See [Invite-only apps](framework/docs/content/auth.md#invite-only-apps).
+- `auth.EntityUserStore.CreateUserNoPasswordTx` creates an account in the
+  caller's transaction, so it commits with the app's own row for the person.
+- `auth.EntityUserStore.DeleteUserTx` ends an account in the caller's
+  transaction and leaves the audit log as it is.
 - `queue.DBQueue.EnqueueTx` inserts a job in the caller's transaction, so the
   job commits or rolls back with the write it is about. See
   [Enqueue with a write](framework/docs/content/queue.md#enqueue-with-a-write).
@@ -66,6 +73,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- `ui.DiffViewer` is one Tab stop that scrolls sideways as a whole, named
+  "Code changes" or by the new `Label`. Every line used to be its own scroller
+  and its own Tab stop.
 - **Deployed apps no longer carry the contract analyzers.** Only the dev
   loop runs them, so `framework` links them behind the `gofastr_dev` build
   tag, which `gofastr dev` and `gofastr desktop` set. A small app's binary
