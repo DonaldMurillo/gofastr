@@ -151,6 +151,10 @@ invariants:
     rule: An Int key given in an in-process write body as an exact whole-number float is its integer before any hook, media or masked-value check reads it.
     enforced_by:
       - test: framework/crud.TestUpsertFloatIDNamesTheRow
+  - id: blank-child-id-is-a-new-child
+    rule: A cascade child whose generated key is sent as "" or null is a child sent without a key, whatever the relation type, so it is created (a has_one update still finds the parent's existing child).
+    enforced_by:
+      - test: framework/crud.TestCascadeChildBlankIDIsCreated
   - id: batch-delete-requires-ids
     rule: An HTTP batch delete with a null or empty ID marks the failing item, rolls back prior deletes and skips later items.
     enforced_by:

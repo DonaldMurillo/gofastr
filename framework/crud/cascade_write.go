@@ -527,14 +527,15 @@ func (ch *CrudHandler) refuseHiddenDependents(ctx context.Context, body map[stri
 }
 
 // childColumns keys a cascade child's body by column, by the rule its
-// parent's body used, a whole-number float key as an integer; m is not modified.
+// parent's body used, a whole-number float key as an integer and a blank
+// generated key dropped; m is not modified.
 func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]any) (map[string]any, error) {
 	if inProcess(r) {
 		out := maps.Clone(m)
 		if err := ch.bodyColumns(out); err != nil {
 			return nil, fmt.Errorf("%s: %w", field, err)
 		}
-		return out, nil
+		return ch.dropBlankGeneratedKey(out), nil
 	}
 	seen := make(map[string]string, len(m))
 	for _, k := range slices.Sorted(maps.Keys(m)) {
@@ -546,7 +547,16 @@ func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]
 		}
 		seen[col] = k
 	}
-	return ch.wholeKeys(ch.unconvertMapKeys(m)), nil
+	return ch.dropBlankGeneratedKey(ch.wholeKeys(ch.unconvertMapKeys(m))), nil
+}
+
+func (ch *CrudHandler) dropBlankGeneratedKey(body map[string]any) map[string]any {
+	for _, col := range ch.keyCols() {
+		if v := body[col]; (v == nil || v == "") && ch.fieldByName(col).AutoGenerate != schema.AutoNone {
+			delete(body, col)
+		}
+	}
+	return body
 }
 
 func (ch *CrudHandler) wholeKeys(body map[string]any) map[string]any {
