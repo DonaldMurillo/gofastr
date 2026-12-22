@@ -2209,7 +2209,6 @@
 21 framework/migrate/fk_keychange_test.go TestKeyChangeRefusesUndeclaredKey
 18 framework/migrate/fk_keychange_test.go TestParentKeyRenameKeepsChildKey
 20 framework/migrate/fk_keychange_test.go TestSQLiteKeyChangeRefusesStrandedKeys
-49 framework/migrate/foreign_key.go foreignKeyChanges
 29 framework/migrate/foreign_key.go readLiveForeignKeysQ
 45 framework/migrate/generate_file_atomic_security_test.go TestMigrationWritePublishesWholeFile
 16 framework/migrate/genfile_snapshot_crash_security_test.go TestGenFileRerunAfterSnapshotFail

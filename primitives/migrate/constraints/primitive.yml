@@ -47,6 +47,10 @@ invariants:
       - test: framework/migrate.TestSweepConstraintsPivotKeyNeedsItsColumns
       - test: framework/migrate.TestSweepConstraintsKeyChangedParentKeepsChildKeys
       - test: framework/migrate.TestSweepPGPivotKeyNeedsItsColumns
+  - id: retyped-key-releases-its-foreign-keys
+    rule: On Postgres, when a column a recorded or live foreign key references changes to a type Postgres does not compare with the old one, such as text to a number, a generated file and DiffSchema drop that foreign key before the table changes and add it back as declared after them; a key change adds a foreign key whose own column changes that way only after the child's changes.
+    enforced_by:
+      - test: framework/migrate.TestRetypedKeyTakesItsRelationsAlong
   - id: key-change-knows-cut-names
     rule: The Postgres key change compares the foreign keys it finds with the declared ones by names cut to 63 bytes, so a declared foreign key on a longer column or table is detached and re-added, not refused.
     enforced_by:

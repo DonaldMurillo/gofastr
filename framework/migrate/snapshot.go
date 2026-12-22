@@ -553,9 +553,10 @@ func (g *planDiff) releasedKeys(qtable string) []SchemaChange {
 }
 
 // foreignKeyChanges drops the recorded foreign keys of kept tables that no
-// relation declares any more or that sit on a key or a unique index the table
-// changes drop, which Postgres refuses (2BP01), and adds the declared ones
-// that are new or were dropped. A key change adds those onto its table itself.
+// relation declares any more or that sit on a key, a unique index or a column
+// type the table changes replace, which Postgres refuses (2BP01, 42804), and
+// adds the declared ones that are new or were dropped. A key change adds those
+// onto its table itself.
 func (g *planDiff) foreignKeyChanges(changes []SchemaChange) (dropped, added []SchemaChange, err error) {
 	if g.dialect != DialectPostgres {
 		return nil, nil, nil
@@ -634,7 +635,8 @@ func (g *planDiff) foreignKeyChange(qchild string, d fkDiff, changes []SchemaCha
 	ref, rekeyed, held := fk.ref, false, false
 	if parent := g.entityOf(qchild, ref); parent != nil {
 		ref, rekeyed = parent.GetTable(), g.keyChanges(parent)
-		held = rekeyed || g.dropsUniqueUnder(changes, parent, fk.refCols)
+		held = rekeyed || g.dropsUniqueUnder(changes, parent, fk.refCols) ||
+			retypesUnder(parent, g.all, lookupTableCols(g.prev.Tables, ref), fk.refCols)
 	}
 	if d.same && !held {
 		return nil, nil
@@ -660,7 +662,7 @@ func (g *planDiff) foreignKeyChange(qchild string, d fkDiff, changes []SchemaCha
 func addForeignKeysSQL(qtable string, fks []recordedFK) string {
 	adds := make([]string, len(fks))
 	for i, fk := range fks {
-		adds[i] = fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qtable), fk.clause)
+		adds[i] = addClauseSQL(qtable, fk.clause)
 	}
 	return strings.Join(adds, ";\n")
 }

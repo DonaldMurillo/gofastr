@@ -184,6 +184,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- On Postgres, a primary key can now change between text and a number while
+  other tables reference it, both in files from `gofastr migrate generate` and
+  in `DiffSchema`. Before, the whole migration failed with a foreign key
+  error.
 - `gofastr migrate generate` now writes the foreign key when you add, remove
   or change a relation on a table that already exists. Before, the file only
   changed the index, and the snapshot counted the relation as done. On SQLite

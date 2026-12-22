@@ -1,0 +1,71 @@
+package migrate_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/internal/testdb"
+	"github.com/DonaldMurillo/gofastr/framework/migrate"
+)
+
+// keyTyped is posts and a table that references it, both sides of type tp,
+// and posts itself through up_id.
+func keyTyped(tp schema.FieldType, action entity.OnDeleteAction) fkReg {
+	id := func(table string, more ...schema.Field) entity.EntityConfig {
+		cfg := keyedOn(table, "id", more...)
+		cfg.Fields[0].Type = tp
+		return cfg
+	}
+	posts := id("posts", schema.Field{Name: "up_id", Type: tp})
+	posts.Relations = []entity.Relation{entity.BelongsTo("up", "posts", "up_id")}
+	replies := keyedOn("replies", "id", schema.Field{Name: "post_id", Type: tp})
+	replies.Relations = []entity.Relation{onDelete(entity.BelongsTo("post", "posts", "post_id"), action)}
+	return fkReg{entity.Define("posts", posts), entity.Define("replies", replies)}
+}
+
+// numbered is posts keyed on a number beside its id.
+func numbered(key string) *entity.Entity {
+	cfg := keyedOn("posts", "id", schema.Field{Name: "num", Type: schema.Int, Required: true})
+	cfg.PrimaryKey = []string{key}
+	return entity.Define("posts", cfg)
+}
+
+// A foreign key holds both its columns to types Postgres can compare, so a
+// key that changed from text to a number could not change while one
+// referenced it (42804), whichever side went first.
+func TestRetypedKeyTakesItsRelationsAlong(t *testing.T) {
+	const own, onPosts = "posts FOREIGN KEY (up_id) REFERENCES posts(id)\n", "replies FOREIGN KEY (post_id) REFERENCES posts("
+	text, number := schema.String, schema.Int
+	reply := func(tp schema.FieldType) *entity.Entity {
+		return relatedTo(entity.Define("replies", keyedOn("replies", "id", schema.Field{Name: "post_id", Type: tp})), entity.BelongsTo("post", "posts", "post_id"))
+	}
+	cases := map[string]relationCase{
+		"both sides":     {own + onPosts + "id)", []fkReg{keyTyped(text, ""), keyTyped(number, "")}},
+		"and a new rule": {own + onPosts + "id) ON DELETE CASCADE", []fkReg{keyTyped(text, ""), keyTyped(number, entity.OnDeleteCascade)}},
+		"and removed": {own[:len(own)-1], []fkReg{keyTyped(text, ""),
+			{keyTyped(number, "")[0], relatedTo(keyTyped(number, "")[1])}}},
+		"key moves to a number": {onPosts + "num)", []fkReg{{numbered("id"), reply(text)}, {numbered("num"), reply(number)}}},
+	}
+	checkRelations(t, migrate.DialectPostgres, cases)
+	for name, c := range cases {
+		t.Run("live "+name, func(t *testing.T) {
+			const d = migrate.DialectPostgres
+			db := testdb.Open(t, d)
+			for _, reg := range c.steps {
+				changes, err := migrate.DiffSchema(context.Background(), db, reg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fkApply(t, db, changes)
+			}
+			if got := keyDefs(t, db, d); got != c.want {
+				t.Errorf("foreign keys:\n%s\nwant:\n%s", got, c.want)
+			}
+			if again, err := migrate.DiffSchema(context.Background(), db, c.steps[1]); err != nil || len(again) > 0 {
+				t.Errorf("diffing again = %v, %v; want nothing", again, err)
+			}
+		})
+	}
+}
