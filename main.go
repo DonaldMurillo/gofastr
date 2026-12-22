@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/battery/storage"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
@@ -61,6 +62,7 @@ func buildApp() (*framework.App, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	store := storage.NewLocalStorage(getEnv("UPLOAD_DIR", "uploads"))
 	mcpTools := func(*mcp.Server) error { return nil }
 	if dev.Enabled() {
 		mcpTools = mcptools.Register
@@ -71,6 +73,7 @@ func buildApp() (*framework.App, string, error) {
 		framework.WithAPIPrefix("/api"),
 		framework.WithMCP(),
 		framework.WithMCPTools(mcpTools),
+		framework.WithFileStorage(store),
 		framework.WithOutbox(),
 		framework.WithOutboxConsumer("job-completed-email", framework.EntityUpdated, mail.onJobUpdated),
 	)
@@ -116,9 +119,10 @@ func buildApp() (*framework.App, string, error) {
 
 	registerWelcome(fwApp, site, members)
 	host := uihost.New(site, uihost.WithStaticDir("static"))
+	registerFiles(fwApp, store)
 	registerBoard(fwApp, site)
 	registerTeam(fwApp, site, host, members)
-	registerCRUDScreens(fwApp, site, fwApp.EntityUI(entityui.Extensions{}))
+	registerCRUDScreens(fwApp, site, fwApp.EntityUI(entityui.Extensions{FilesURL: filesURL}))
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
 	fwApp.Mount(host)
 
