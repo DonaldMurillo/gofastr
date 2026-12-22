@@ -29,18 +29,20 @@ func (b *Battery) actorNames(ctx context.Context, rows []auditRow) map[string]st
 	return names
 }
 
+// actorName is the email of the account Auth holds for id, else the name
+// the app's UI gives it (entityui.UI.WithActorName).
 func (b *Battery) actorName(ctx context.Context, id string) string {
-	if b.cfg.Auth == nil || id == "" {
+	if id == "" {
 		return ""
 	}
-	store := b.cfg.Auth.UserStore()
-	if store == nil {
-		return ""
+	if b.cfg.Auth != nil {
+		if store := b.cfg.Auth.UserStore(); store != nil {
+			if u, err := store.FindByID(ctx, id); err == nil && u != nil && u.GetEmail() != "" {
+				return u.GetEmail()
+			}
+		}
 	}
-	if u, err := store.FindByID(ctx, id); err == nil && u != nil {
-		return u.GetEmail()
-	}
-	return ""
+	return b.cfg.UI.ActorName(ctx, id)
 }
 
 func actorLabel(ctx context.Context, names map[string]string, r auditRow) string {
@@ -73,7 +75,7 @@ func (b *Battery) activityLead(ctx context.Context, names map[string]string, r a
 }
 
 func activityActor(ctx context.Context, names map[string]string, r auditRow) render.HTML {
-	if email, ok := names[r.ActorID.String]; ok && r.ActorID.Valid {
+	if email, ok := names[r.ActorID.String]; ok && r.ActorID.Valid && !strings.ContainsAny(email, " \t") {
 		if at := strings.LastIndexByte(email, '@'); at > 0 {
 			return html.Strong(html.TextConfig{ExtraAttrs: html.Attrs{"title": email}}, render.Text(email[:at]))
 		}
