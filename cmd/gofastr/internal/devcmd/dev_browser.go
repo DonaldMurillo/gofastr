@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/devbrowser"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
+	"github.com/DonaldMurillo/gofastr/internal/samepath"
 )
 
 const (
@@ -123,8 +124,8 @@ func (b *devBridge) browserOpen(ctx context.Context, params map[string]any) (any
 	); err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.HasPrefix(path, `/\`) {
-		return nil, errors.New("path must start with a single /: the browser opens only this app")
+	if !samepath.SameOrigin(path) {
+		return nil, errors.New("path must start with a single / and hold no backslash: the browser opens only this app")
 	}
 	if as != "" && view.SignOut {
 		return nil, errors.New("give either as or signed_out")
