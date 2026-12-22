@@ -66,6 +66,7 @@ type chartRoot struct {
 	class, id, labelledBy, comp string
 	extra                       html.Attrs
 	fullWidth                   bool
+	interactive                 bool
 }
 
 // svgNum is one numeric SVG attribute.
@@ -122,9 +123,15 @@ func (r chartRoot) write(sb *strings.Builder) {
 		sb.WriteString(`"`)
 	}
 	if r.labelledBy != "" {
-		sb.WriteString(` role="img" aria-labelledby="`)
+		if r.interactive {
+			sb.WriteString(` role="group" aria-labelledby="`)
+		} else {
+			sb.WriteString(` role="img" aria-labelledby="`)
+		}
 		sb.WriteString(render.Escape(r.labelledBy))
 		sb.WriteString(`"`)
+	} else if r.interactive {
+		sb.WriteString(` role="group"`)
 	} else {
 		sb.WriteString(` aria-hidden="true"`)
 	}

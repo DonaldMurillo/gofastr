@@ -8,6 +8,8 @@ import (
 
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
+
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestLiveGuides(t *testing.T) {
@@ -156,7 +158,7 @@ func TestE2E_SearchGuides(t *testing.T) {
 		waitFor(`!!document.querySelector('#component-search-listbox a[href="/components/searchresults?q=date+pick"]')`),
 		chromedp.KeyEvent(kb.ArrowDown),
 		waitFor(`document.getElementById(document.activeElement.getAttribute('aria-activedescendant'))?.pathname === '/components/datepicker'`),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		waitFor(`location.pathname === '/components/datepicker'`),
 	); err != nil {
 		t.Fatalf("suggestions: %v", err)
@@ -293,6 +295,11 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-insert"]').open === true`),
 		chromedp.KeyEvent(kb.Escape),
 		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-insert"]').open === false`),
+		// A menu row acts in place: it never leaves the page.
+		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-insert"] > summary`)),
+		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-insert"] [data-cui-rpc]`)),
+		waitFor(`[...document.querySelectorAll('.ui-toast, [data-cui-comp="ui-toast"], [role="status"]')].some(e => e.textContent.includes('Code block added'))`),
+		waitFor(`location.pathname === '/components/toolbar'`),
 		chromedp.Click(chromedp.CSS(`#guide-toolbar-plain [aria-label="Publish"] button.fui-button--primary`)),
 		waitFor(`document.querySelector('#plain-between strong').textContent.trim() === 'Published'`),
 		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-doc-menu"] > summary`)),

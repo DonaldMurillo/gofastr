@@ -36,7 +36,6 @@ boot	2	_res
 boot	2	_rpc
 boot	2	_rpcClick
 boot	2	_rpcFormFallback
-boot	2	_rpcUnavailable
 boot	2	_runMountActions
 boot	2	_runScanners
 boot	2	_scanForModules
@@ -60,11 +59,9 @@ boot	4	lm
 boot	4	method
 boot	4	modPromise
 boot	4	name
-boot	4	names
 boot	4	node
 boot	4	replay
 boot	4	routes
-boot	4	scope
 boot	4	scope
 boot	4	scriptSrc
 boot	4	sub
@@ -246,6 +243,7 @@ nav	10	u
 nav	12	m
 nav	2	MAX_CACHE_SIZE
 nav	2	SCROLL_KEY
+nav	2	_G
 nav	2	_adopt
 nav	2	_announceTimer
 nav	2	_bootEntry
@@ -307,8 +305,6 @@ nav	2	sseMeta
 nav	2	swapAtSlot
 nav	2	swapShell
 nav	2	syncPageHead
-nav	4	G
-nav	4	G
 nav	4	G
 nav	4	G
 nav	4	G0

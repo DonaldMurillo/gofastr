@@ -339,6 +339,7 @@ func (q *RedisQueue) Enqueue(ctx context.Context, job Job) (err error) {
 	if err := normalizeJob(&job, func(job *Job) { defaultCreatedAt(job, q.now) }); err != nil {
 		return err
 	}
+	captureTraceParent(ctx, &job)
 	data, err := json.Marshal(job)
 	if err != nil {
 		return fmt.Errorf("marshal job: %w", err)

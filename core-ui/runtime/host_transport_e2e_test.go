@@ -146,9 +146,13 @@ func TestGlobalFetchPattern(t *testing.T) {
 
 // fetchExempt holds the JavaScript that runs where no host transport
 // exists or that is built from checked sources: boot-embed.js runs in a
-// third-party frame and carries embed grants of its own.
+// third-party frame and carries embed grants of its own, and the two of
+// internal/wasmhost are the service worker and the Worker that answer a
+// WebAssembly build's requests, where there is no page.
 var fetchExempt = map[string]bool{
 	"core-ui/runtime/frag/boot-embed.js": true,
+	"internal/wasmhost/js/browser.js":    true,
+	"internal/wasmhost/js/cloudflare.js": true,
 }
 
 // TestJSFetchesThroughHost: every request page JavaScript makes goes

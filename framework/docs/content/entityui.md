@@ -92,8 +92,8 @@ When a field's `ShowWhen` condition refers to the entity's state, the create scr
 - **Header:** title, current state badge, timestamps, non-danger state transition buttons, primary Save button (`Mod+S`, idle until dirty), and an overflow menu (Copy link, Copy API URL, danger transitions with confirm dialog, Duplicate, Create another, Delete). Copy links trust `X-Forwarded-Proto` only from `AppConfig.TrustedProxies`.
 - **Tabs:**
   - **Edit:** form generated from `Display.Form`, plus a Details sidebar (ID with copy button, timestamps, transition stamps).
-  - **Related:** embedded lists for related entities, each gated by the related entity's own read scope and offering prefilled Add links.
-  - **Activity** (opt-in): newest-first audit timeline using `ui.ChangeList`, omitting `Hidden`, `NoQuery`, and `AfterGet`-masked fields.
+  - **Related:** embedded lists for the entities named with `.Related("invoices", "payments")`, each gated by the related entity's own read scope and offering prefilled Add links. Links go to the related entity's path beside `Base` (`/deals` gives `/invoices`). Use `.RelatedAt("payments", "/money/payments")` for a list whose screens are elsewhere, or `.RelatedAt("payments", "")` for one with no screens: it draws no links and no New. An entity named in both is listed once, at the `RelatedAt` path.
+  - **Activity** (opt-in): newest-first audit timeline using `ui.ChangeList`, omitting `Hidden`, `NoQuery`, and `AfterGet`-masked fields. It shows each actor's id until `UI.WithActorName` gives a function that turns an id into a name. `UI.ActorName(ctx, id)` returns that name, or `""`, for a page of your own.
   - **API** (opt-in): raw JSON view of the record.
   - Custom tabs added via `Extensions`.
 - **Drawer mode:** when opened via `app.InterceptFrom`, the record renders inside `ui.DrawerBar`. Pass `.Steps(list)` with the same `ListBuilder` to step to the previous or next record in the active filtered order (skipping rows refused by the per-record read gate or `BeforeGet`), and `.Panel()` on the full record page to offer an "Open in panel" link.
@@ -116,6 +116,7 @@ Pass `entityui.Extensions` to `App.EntityUI` to customize behavior without forki
 - **Custom tabs** on record pages
 - **Named views (`Where`)** and **custom record/bulk actions** with role/permission gates
 - **Custom field widgets** and **inline editors**
+- **`FilesURL`**, the path of your download route (`"/files/"`), so `Image` and `File` values draw as previews and links; see [Uploads](uploads.md#quickstart)
 
 ## Common mistakes
 

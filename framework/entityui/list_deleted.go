@@ -204,6 +204,8 @@ func writeDeletedWriteErr(ctx context.Context, w http.ResponseWriter, r *http.Re
 		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
 	case errors.Is(writeErr, crud.ErrNotSoftDeleted):
 		writeBulkError(w, r, http.StatusConflict, reasonNotDeleted)
+	case crud.IsHookRefusal(writeErr):
+		writeBulkError(w, r, crud.HookRefusalStatus(writeErr), reasonWriteFailed)
 	default:
 		slog.ErrorContext(ctx, "entityui: trash write", "entity", m.name, "op", op, "error", writeErr)
 		writeBulkError(w, r, http.StatusInternalServerError, reasonWriteFailed)
