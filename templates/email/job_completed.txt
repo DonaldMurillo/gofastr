@@ -1,0 +1,6 @@
+Subject: Completed: {{.Job}}
+Hello {{.Customer}},
+
+Good news: the job "{{.Job}}" is complete.
+
+Reply to this email if anything needs another look.

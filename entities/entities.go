@@ -18,6 +18,7 @@ func RegisterAll(app *framework.App) {
 	app.Entity("sites", sites())
 	app.Entity("technicians", technicians())
 	app.Entity("jobs", jobs())
+	app.Entity("emails", emails())
 }
 
 // companies are the tenants. No generated route reaches them.
@@ -188,6 +189,33 @@ func jobs() framework.EntityConfig {
 			TitleFields: []string{"title"},
 			Columns:     []string{"title", "status", "customer_id", "technician_id", "scheduled_for"},
 			Facets:      []string{"status"},
+		},
+	}
+}
+
+// emails record each customer notice. Only the mail worker writes them; a blank write permission denies callers.
+func emails() framework.EntityConfig {
+	return framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "job_id", Type: schema.Relation, To: "jobs", Required: true},
+			{Name: "recipient", Type: schema.String, Max: ptr(254.0)},
+			{Name: "subject", Type: schema.String, Required: true, Max: ptr(300.0)},
+			{Name: "status", Type: schema.Enum, Values: []string{"queued", "sent", "failed", "skipped"}, Default: "queued"},
+			{Name: "attempts", Type: schema.Int, Default: 0},
+			{Name: "sent_at", Type: schema.Timestamp},
+		},
+		Relations: []framework.Relation{
+			{Type: framework.RelManyToOne, Name: "job", Entity: "jobs", ForeignKey: []string{"job_id"}},
+		},
+		Indices:  []framework.Index{{Name: "emails_job", Columns: []string{"job_id"}, Unique: true}},
+		Exposure: &framework.ExposureConfig{CRUD: ptr(true), Access: framework.AccessControl{Read: "emails:read"}},
+		Scope:    &framework.ScopeConfig{MultiTenant: true},
+		Display: &framework.DisplayConfig{
+			Singular: "Email", Plural: "Emails",
+			TitleFields: []string{"subject"},
+			Columns:     []string{"subject", "recipient", "status", "attempts", "sent_at"},
+			Facets:      []string{"status"},
+			NoBulk:      true,
 		},
 	}
 }

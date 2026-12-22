@@ -22,9 +22,9 @@ func newRolePolicy() (*access.RolePolicy, error) {
 		"customers:read", "customers:write", "sites:read", "sites:write",
 		"technicians:read", "technicians:write",
 		"jobs:read", "jobs:update", "jobs:write",
-		"team:manage",
+		"team:manage", "emails:read",
 	)
-	office := []access.Permission{"customers:*", "sites:*", "technicians:*", "jobs:*"}
+	office := []access.Permission{"customers:*", "sites:*", "technicians:*", "jobs:*", "emails:read"}
 	for role, grants := range map[string][]access.Permission{
 		"admin":      append([]access.Permission{"team:manage"}, office...),
 		"dispatcher": office,
