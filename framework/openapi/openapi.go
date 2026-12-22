@@ -680,7 +680,7 @@ func buildTransitionOp(m entityBuildMeta, st *entity.StatesConfig, t entity.Tran
 		label = t.Key
 	}
 	moveOp := openapi.NewOperation()
-	moveOp.Summary = strings.ToUpper(label[:1]) + label[1:] + " " + m.entityName
+	moveOp.Summary = casing.UpperFirst(label) + " " + m.entityName
 	moveOp.OperationID = t.Key + "_" + m.schemaName
 	moveOp.Tags = []string{m.tagName}
 	desc := fmt.Sprintf("Move %s from %s to %s", st.Field, strings.Join(t.From, " or "), t.To)

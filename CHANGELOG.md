@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A move label or entity name that starts with an accented letter reads
+  correctly in the API docs.** `éditer` showed as two replacement characters
+  and `diter`.
 - **The page cache drops a page when the write that changed it panics.** A
   handler that saved its change and then panicked left the old page cached
   until it expired.
