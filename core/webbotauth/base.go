@@ -6,6 +6,8 @@ import (
 	"net/textproto"
 	"net/url"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 type requestCtx struct {
@@ -28,16 +30,13 @@ type responseCtx struct {
 func newRequestCtx(r *http.Request) *requestCtx {
 	scheme := r.URL.Scheme
 	if scheme == "" {
-		scheme = "http"
-		if r.TLS != nil {
-			scheme = "https"
-		}
+		scheme, _ = clientip.Scheme(r, clientip.TrustedFrom(r.Context()))
 	}
 	authority := normalizeAuthority(r.Host, scheme)
 	path := r.URL.EscapedPath()
 	query := r.URL.RawQuery
 	reqTarget := path
-	if query != "" {
+	if query != "" || r.URL.ForceQuery {
 		reqTarget += "?" + query
 	}
 	targetURI := scheme + "://" + authority + reqTarget
