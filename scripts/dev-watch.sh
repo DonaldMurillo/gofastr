@@ -26,8 +26,13 @@ WATCH_DIRS=(core-ui framework "$TARGET" core/render core/markdown)
 BIN=/tmp/$NAME-live
 PORT=${PORT:-8082}
 # -tags on the command line replaces the ones GOFLAGS sets, so carry them over.
-TAGS=$(go env GOFLAGS | sed -n "s/.*-tags=\([^ \"']*\).*/\1,/p")gofastr_dev
+# xargs splits off the quoted flags; go takes tags apart at spaces too, but not mixed with commas.
+TAGS=$(go env GOFLAGS | xargs -n1 printf '%s\n' | sed -nE 's/^--?tags=//p' | tail -1 | tr -s "\"', \t" , | sed 's/^,//; s/,$//')
+TAGS=${TAGS:+$TAGS,}gofastr_dev
 case $PORT in *:*) ADDR=$PORT ;; *) ADDR=localhost:$PORT ;; esac
+
+# Prints each file's save time and name.
+if stat -c %Y . >/dev/null 2>&1; then STAT=(stat -c '%Y %n'); else STAT=(stat -f '%m %N'); fi
 
 last_hash=""
 PID=""
@@ -40,7 +45,7 @@ current_hash() {
   # //go:embed'd into core-ui/runtime, theme.css is built from .go but inline tweaks to
   # the runtime/CSS need a rebuild too.
   find "${WATCH_DIRS[@]}" \( -name '*.go' -o -name '*.js' -o -name '*.css' \) -type f -print0 2>/dev/null \
-    | xargs -0 stat -f '%m %N' 2>/dev/null \
+    | xargs -0 "${STAT[@]}" 2>/dev/null \
     | sort | shasum | awk '{print $1}'
 }
 
