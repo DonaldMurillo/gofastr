@@ -174,3 +174,40 @@ func TestStopBuildsAChangedModuleWhole(t *testing.T) {
 		t.Fatalf("stop after a go.mod change did not report the unchanged package that no longer builds: %q", out)
 	}
 }
+
+func TestStopLeavesNoBuiltProgram(t *testing.T) {
+	root := fixtureRepo(t, map[string]string{
+		"go.mod":                     "module example.test/m\n\ngo 1.24\n",
+		"a/a.go":                     "package a\n",
+		"app/go.mod":                 "module example.test/app\n\ngo 1.24\n",
+		"app/main.go":                "package main\n\nfunc main() {}\n",
+		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - a/\n",
+	})
+	putFixture(t, root, "app/go.mod", "module example.test/app\n\ngo 1.24\n\n// changed\n")
+	stopOutput := func() string {
+		t.Helper()
+		var stdout bytes.Buffer
+		run(root, []string{"stop"}, strings.NewReader(`{}`), &stdout, io.Discard)
+		return stdout.String()
+	}
+	if out := stopOutput(); strings.Contains(out, "go build") {
+		t.Fatalf("stop blocked a module that builds: %q", out)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if got := strings.Join(names, " "); got != "go.mod main.go" {
+		t.Fatalf("app holds %q after stop, want only go.mod and main.go", got)
+	}
+
+	// Proves stop did build the module: a skipped build leaves no program either.
+	putFixture(t, root, "app/main.go", "package main\n\nfunc main() { doesNotExist() }\n")
+	if out := stopOutput(); !strings.Contains(out, "go build ./... failed") || !strings.Contains(out, "doesNotExist") {
+		t.Fatalf("stop did not report the program that no longer builds: %q", out)
+	}
+}
