@@ -73,6 +73,11 @@ invariants:
       - test: internal/wasmhost.TestThePageWaitsUntilTheAppHasHeard
       - test: internal/wasmhost.TestTheAppThatRunsHearsHowARequestEnded
       - test: internal/wasmhost.TestWorkerRunsTheApp
+  - id: app-names-the-servers-csrf-token
+    rule: A browser build passes a request on with the app's X-Gofastr-Csrf as its X-CSRF-Token, in place of what the page sent, on that request only; the page never sees the header, nor does the client of a Cloudflare build.
+    enforced_by:
+      - test: internal/wasmhost.TestTheServerGetsTheTokenTheAppNames
+      - test: internal/wasmhost.TestWorkerRunsTheApp
   - id: app-is-told-its-host
     rule: GOFASTR_WASM_HOST is browser or cloudflare in the app's environment, and neither an env file nor a Worker's variable changes it.
     enforced_by:

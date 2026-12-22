@@ -52,6 +52,15 @@ invariants:
     enforced_by:
       - test: sqlite/stdlib.TestDriverReportsAFailureAfterTheFirstRow
       - test: sqlite/stdlib.TestDriverInWebAssembly
+  - id: guarded-sql-asks-first
+    rule: A statement or BeginTx with a context made by guard.With, or one made from it, calls its Enter before it runs, told whether somebody else's transaction is open, does not run when that refuses, and calls leave once it ran. A transaction, also one begun by the text BEGIN, asks each With once and calls leave when it is over. Its end is never refused, for an open one would stay on a connection that others get. The WebAssembly driver is guarded; the native one is not.
+    enforced_by:
+      - test: sqlite/guard.TestEveryStatementAsksFirst
+      - test: sqlite/guard.TestATransactionAsksOnceAndLeavesWhenItIsOver
+      - test: sqlite/guard.TestATransactionThatEndsOtherwiseLeaves
+      - test: sqlite/guard.TestATextThatHoldsATransactionLeavesAtItsEnd
+      - test: sqlite/guard.TestRowsOutliveTheGuard
+      - test: sqlite/stdlib.TestDriverInWebAssembly
 decisions:
   - id: busy-waiting-in-go
     date: 2026-12-22

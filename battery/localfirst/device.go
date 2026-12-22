@@ -24,6 +24,7 @@ const (
 	answerHeader   = "X-Gofastr-Answer"
 	tellHeader     = "X-Gofastr-Tell"
 	answeredHeader = "X-Gofastr-Answered"
+	csrfHeader     = "X-Gofastr-Csrf"
 	pageHeader     = "X-Gofastr-Page"
 	keepHeader     = "X-Gofastr-Localfirst-Keep"
 
@@ -41,16 +42,18 @@ type device struct {
 	cfg      Config
 	entities []*replicated
 
+	token   string // of the copy's own session, with the copy's name after it
 	session atomic.Pointer[session]
 	csrf    atomic.Pointer[string]
 	problem atomic.Pointer[error]     // how the last sync ended
 	synced  atomic.Pointer[time.Time] // when one last succeeded, nil for never
 	queued  atomic.Bool
-	tried   atomic.Int64 // the last change a sync tried to send
-	left    atomic.Bool  // the server has just signed the person out, see logOut
-	ended   atomic.Bool  // and that is known for sure
-	leaving sync.Mutex   // see saving
-	gate    gate
+	tried   atomic.Int64  // the last change a sync tried to send
+	left    atomic.Bool   // the server has just signed the person out, see logOut
+	ended   atomic.Bool   // and that is known for sure
+	leaving sync.Mutex    // see saving
+	gate    gate          // of the requests this copy answers
+	sqlGate gate          // of the statements and transactions a person's work runs
 	turn    chan struct{} // held by the sync that runs
 	asking  chan struct{} // held by whoever settles or changes whose copy this is
 	pages   sync.Map      // ids of the open pages this copy rendered
@@ -69,7 +72,7 @@ type device struct {
 }
 
 func newDevice(app *framework.App, host *uihost.UIHost, cfg Config, entities []*replicated) *device {
-	d := &device{app: app, host: host, cfg: cfg, entities: entities, turn: make(chan struct{}, 1), asking: make(chan struct{}, 1),
+	d := &device{app: app, host: host, cfg: cfg, entities: entities, token: rand.Text(), turn: make(chan struct{}, 1), asking: make(chan struct{}, 1),
 		client: http.DefaultClient, timeout: callTimeout, patience: askTimeout, delay: settleDelay}
 	d.session.Store(&session{})
 	d.running, d.stop = context.WithCancel(context.Background())
@@ -140,9 +143,10 @@ func (d *device) serve(w http.ResponseWriter, r *http.Request, next http.Handler
 		d.serveLeft(w, r, next)
 		return
 	}
+	d.learnToken(r)
 	s, leaving := d.now(), path == d.cfg.SignOutPath && unsafeMethod(r)
 	switch {
-	case !s.Ready, isPart(r) && (s.Unsure || s.Other != nil), !leaving && (d.isOnline(path) || !d.fromOurPage(r)):
+	case !s.Ready, isPart(r) && (s.Unsure || s.Other != nil), !leaving && (d.isOnline(path) || otherSignIn(r) || formOfServer(r, s) || !d.fromOurPage(r)):
 		d.pass(w, r, next)
 	default:
 		d.serveHere(w, r, next, leaving)
@@ -243,14 +247,7 @@ func (d *device) answer(w http.ResponseWriter, r *http.Request, next http.Handle
 	if !d.rememberPage(w, r) {
 		return true
 	}
-	if s.Tenant != "" {
-		r = r.WithContext(handler.SetTenantID(r.Context(), s.Tenant))
-	}
-	r = framework.LocalUserRequest(r, s.User)
-	r = r.WithContext(handler.AddPrincipalCheck(r.Context(), func(ctx context.Context) (context.Context, bool) {
-		now := d.now()
-		return ctx, now.Ready && !now.Unsure && now.Other == nil && now.User != nil && now.User.ID == s.User.ID
-	}))
+	r = d.asPerson(r, s)
 	if routedPath(r) == Path+"/changes" && r.Method == http.MethodPost {
 		if d.serveChange(w, r) {
 			leave()
@@ -260,7 +257,7 @@ func (d *device) answer(w http.ResponseWriter, r *http.Request, next http.Handle
 		return true
 	}
 	next.ServeHTTP(w, r)
-	if unsafeMethod(r) && d.wrote(r.Context()) {
+	if unsafeMethod(r) && d.wrote(outside) {
 		d.soon()
 	}
 	return true
@@ -281,7 +278,7 @@ func (d *device) pass(w http.ResponseWriter, r *http.Request, next http.Handler)
 		return
 	}
 	if path := routedPath(r); unsafeMethod(r) || opensPage(r) && d.isOnline(path) {
-		if s := d.now(); s.Ready && !s.Unsure && !isNavigation(r) && !d.reachable(r.Context()) {
+		if !d.reachable(w, r, next) {
 			w.Header().Del(answerHeader)
 			d.sayOffline(w, r)
 			return
@@ -300,10 +297,23 @@ func (d *device) pass(w http.ResponseWriter, r *http.Request, next http.Handler)
 	d.sayOffline(w, r)
 }
 
-// reachable asks the server something before a script's request goes there.
-func (d *device) reachable(ctx context.Context) bool {
-	_, err := d.whoIs(ctx)
-	return !errors.Is(err, errOffline)
+// reachable asks the server who is signed in before it gets r, a script's
+// request or one that a page of this copy sends without the server's token. That
+// page is s.User's, so only their session, or nobody's, is given the token.
+func (d *device) reachable(w http.ResponseWriter, r *http.Request, next http.Handler) bool {
+	s, script := d.now(), !isNavigation(r)
+	if !s.Ready {
+		return true
+	}
+	ours := unsafeMethod(r) && d.fromOurPage(r) && d.signed(r, next, s)
+	if !ours && (s.Unsure || !script) {
+		return true
+	}
+	h, err := d.whoIs(r.Context())
+	if err == nil && ours && (h.User == nil || s.isOf(session{User: h.User, Tenant: h.Tenant})) && h.CSRF != "" {
+		w.Header().Set(csrfHeader, h.CSRF)
+	}
+	return s.Unsure || !script || !errors.Is(err, errOffline)
 }
 
 // serveTold hears how a request that went to the server ended.
@@ -361,10 +371,12 @@ func (d *device) alone(ctx context.Context, fn func(context.Context) error) erro
 	return fn(ctx)
 }
 
-func (d *device) ask(ctx context.Context) bool {
+func (d *device) ask(ctx context.Context) bool { return d.askFor(ctx, d.meet) }
+
+func (d *device) askFor(ctx context.Context, meet func(context.Context) error) bool {
 	ctx, cancel := context.WithTimeout(ctx, d.patience)
 	defer cancel()
-	err := d.alone(ctx, d.meet)
+	err := d.alone(ctx, meet)
 	if err != nil && !expected(err) {
 		d.app.Logger().Warn("localfirst: could not ask the server who is signed in", "err", err)
 	}

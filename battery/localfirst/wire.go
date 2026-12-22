@@ -32,7 +32,14 @@ type person struct {
 	ID    string   `json:"id"`
 	Email string   `json:"email,omitempty"`
 	Roles []string `json:"roles,omitempty"`
+	// Factor is "" for no second factor, or how it stands in the server's session.
+	Factor string `json:"factor,omitempty"`
 }
+
+const (
+	factorOn     = "on" // and not asked for yet
+	factorPassed = "passed"
+)
 
 func (p *person) GetID() string      { return p.ID }
 func (p *person) GetEmail() string   { return p.Email }

@@ -29,6 +29,20 @@ type visit struct {
 
 type visitKey struct{}
 
+// visiting reports whether ctx is of a request that is still being answered.
+func visiting(ctx context.Context) bool {
+	v, ok := ctx.Value(visitKey{}).(*visit)
+	if !ok {
+		return false
+	}
+	select {
+	case <-v.done:
+		return false
+	default:
+		return true
+	}
+}
+
 // enter waits until the gate is open. leave may be called twice.
 func (g *gate) enter(ctx context.Context) (_ context.Context, leave func(), err error) {
 	for {

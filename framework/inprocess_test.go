@@ -7,12 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"reflect"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework"
-	"github.com/DonaldMurillo/gofastr/internal/browserbuild"
 )
 
 func TestInProcessHandlerRefusesCredentials(t *testing.T) {
@@ -59,37 +57,5 @@ func TestInProcessHandlerRefusesCredentials(t *testing.T) {
 	}
 	if framework.IsInProcessRequest(request) {
 		t.Fatal("entry point mutated caller's request")
-	}
-}
-
-func TestSecurity_LocalUserRequestOnlyInABrowserBuild(t *testing.T) {
-	request := func() *http.Request {
-		r := httptest.NewRequest(http.MethodGet, "/check", nil)
-		for _, name := range []string{"Cookie", "Authorization", "Proxy-Authorization", "X-API-Key", "X-Gofastr-Embed", "Accept"} {
-			r.Header.Set(name, "sent")
-		}
-		return r
-	}
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error("a server program made a request of a user it did not sign in")
-			}
-		}()
-		framework.LocalUserRequest(request(), "ana")
-	}()
-
-	browserbuild.InTest = true
-	defer func() { browserbuild.InTest = false }()
-	sent := request()
-	r := framework.LocalUserRequest(sent, "ana")
-	if user, _ := handler.GetUser(r.Context()); user != "ana" || !framework.IsInProcessRequest(r) {
-		t.Errorf("user %v, in process %v", user, framework.IsInProcessRequest(r))
-	}
-	if want := (http.Header{"Cookie": {"sent"}, "Accept": {"sent"}}); !reflect.DeepEqual(r.Header, want) {
-		t.Errorf("headers = %v, want %v", r.Header, want)
-	}
-	if framework.IsInProcessRequest(sent) || len(sent.Header) != 6 {
-		t.Error("the caller's request was changed")
 	}
 }

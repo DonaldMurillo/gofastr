@@ -1,12 +1,16 @@
 package stdlib
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"syscall/js"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/sqlite/guard"
 )
 
 func execOnly(db *sql.DB, query string) error {
@@ -49,6 +53,19 @@ func numbers(db *sql.DB, query string) (got []int, err error) {
 		got = append(got, n)
 	}
 	return got, rows.Err()
+}
+
+func TestDriverAsksTheGuard(t *testing.T) {
+	db := openFile(t, "")
+	mustExec(t, db, "CREATE TABLE t (n INTEGER)")
+	refusal := errors.New("no")
+	ctx := guard.With(t.Context(), func(context.Context, bool) (func(), error) { return nil, refusal })
+	if _, err := db.ExecContext(ctx, "INSERT INTO t VALUES (1)"); !errors.Is(err, refusal) {
+		t.Errorf("a refused statement: %v", err)
+	}
+	if got, err := numbers(db, "SELECT COUNT(*) FROM t"); err != nil || !slices.Equal(got, []int{0}) {
+		t.Errorf("rows after it: %v, %v", got, err)
+	}
 }
 
 // TestDriverReturnsOnceItsChangeIsStored asks the disk after each call whether

@@ -56,6 +56,7 @@ func newApp(cfg config) (*framework.App, error) {
 
 	offline := localfirst.New(localfirst.Config{
 		Entities:    []string{"lists", "tasks"},
+		Auth:        mgr,
 		SignInPath:  "/sign-in",
 		ChangesPath: "/changes",
 		Build:       cfg.Browser,

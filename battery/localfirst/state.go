@@ -45,6 +45,8 @@ type session struct {
 	Bits  map[string]int `json:"bits,omitempty"`
 	// Copy names this copy to the server. An emptied browser gets a new one.
 	Copy string `json:"copy,omitempty"`
+	// CSRF is the token the server gave User's browser.
+	CSRF string `json:"csrf,omitempty"`
 }
 
 func (s *session) pass(id string) { s.Passed, s.Turns = append(s.Passed, id), s.Turns+1 }
@@ -145,6 +147,7 @@ func dropTriggers(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (d *device) start(ctx context.Context) error {
+	d.signIn()
 	d.watchWho() // now that every entity is registered
 	for _, stmt := range deviceTables {
 		if _, err := d.app.DB.ExecContext(ctx, stmt); err != nil {
@@ -216,7 +219,7 @@ func (d *device) save(ctx context.Context, tx *sql.Tx, edit func(*session)) erro
 	return nil
 }
 
-func (d *device) quiet(ctx context.Context, fn func(ctx context.Context, tx *sql.Tx) error) error {
+func (d *device) quiet(ctx context.Context, fn write) error {
 	return d.saving(func() error { return quietly(ctx, d.app.DB, fn) })
 }
 
@@ -230,12 +233,18 @@ func (d *device) saving(fn func() error) error {
 	return fn()
 }
 
-func quietly(ctx context.Context, from *sql.DB, fn func(ctx context.Context, tx *sql.Tx) error) (err error) {
+type write func(ctx context.Context, tx *sql.Tx) error
+
+func quietly(ctx context.Context, from *sql.DB, fn write) error {
 	conn, err := from.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+	return quietlyOn(ctx, conn, fn)
+}
+
+func quietlyOn(ctx context.Context, conn *sql.Conn, fn write) (err error) {
 	var keys int
 	if err := conn.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&keys); err != nil {
 		return err
@@ -376,23 +385,43 @@ func (d *device) forget(ctx context.Context, discard string, edit func(*session)
 		return err
 	}
 	defer reopen()
-	err = d.quiet(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		unsent, err := findUnsent(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if unsent.count > 0 && discard != unsent.mark {
-			return unsent
-		}
-		return d.empty(ctx, tx, func(s *session) {
-			s.ForgetDue = d.cfg.Forget != nil
-			edit(s)
+	err = d.saving(func() error {
+		return d.inPeace(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			unsent, err := findUnsent(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if unsent.count > 0 && discard != unsent.mark {
+				return unsent
+			}
+			return d.empty(ctx, tx, func(s *session) {
+				s.ForgetDue = d.cfg.Forget != nil
+				edit(s)
+			})
 		})
 	})
 	if err == nil {
 		d.pages.Clear()
 	}
 	return err
+}
+
+// inPeace is quietly while no work that outlives its request runs SQL.
+func (d *device) inPeace(ctx context.Context, fn write) error {
+	short, cancel := context.WithTimeout(ctx, gateLimit)
+	defer cancel()
+	// First, for once the gate is shut, who waits there may hold the only one.
+	conn, err := d.app.DB.Conn(short)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	reopen, err := d.sqlGate.shut(ctx, gateGrace, gateLimit)
+	if err != nil {
+		return err
+	}
+	defer reopen()
+	return quietlyOn(ctx, conn, fn)
 }
 
 // finishForget has the app delete what it keeps of the last person.

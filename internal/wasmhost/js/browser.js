@@ -158,8 +158,12 @@ function gofastrPage(body, status, headers) {
 function gofastrWithoutOurs(request) {
   const ours = ["x-gofastr-page", "x-gofastr-answered"].filter((name) => request.headers.has(name));
   if (!ours.length) return request;
+  return gofastrWithHeaders(request, (headers) => ours.forEach((name) => headers.delete(name)));
+}
+
+function gofastrWithHeaders(request, change) {
   const headers = new Headers(request.headers), {referrer, referrerPolicy} = request;
-  for (const name of ours) headers.delete(name);
+  change(headers);
   return new Request(request, {headers, referrer, referrerPolicy});
 }
 
@@ -185,7 +189,7 @@ async function gofastrAnswer(request, page, shown) {
   const site = await gofastrSite(request, shown);
   const running = await gofastrStart();
   const reads = request.method === "GET" || request.method === "HEAD";
-  const asked = gofastrWithoutOurs(reads ? request : request.clone());
+  let asked = gofastrWithoutOurs(reads ? request : request.clone());
   const added = {
     "x-gofastr-page": page,
     "x-gofastr-answered": "",
@@ -201,6 +205,7 @@ async function gofastrAnswer(request, page, shown) {
     method: request.method, url: request.url, headers, signal: request.signal,
     body: reads ? null : new Uint8Array(await request.arrayBuffer()),
   });
+  if (answer.passOn && answer.csrf) asked = gofastrWithHeaders(asked, (headers) => headers.set("x-csrf-token", answer.csrf));
   // A failed fetch means there is no connection, which the app's own answer is for.
   const sent = answer.passOn && await fetch(asked).catch(() => null);
   // The app hears of it before the page can act on the answer, which the page

@@ -59,7 +59,7 @@ invariants:
       - test: battery/localfirst.TestEditAndMovesInEitherOrder
       - test: battery/localfirst.TestOrderThatIsRefusedLeavesNothingBehind
   - id: a-change-is-applied-once
-    rule: The copy keeps a change it sent, with its number, until the server answers, and sends it again as it was; the server leaves a receipt with each change it applies, in the same transaction, for the person, the copy, the number and what the change says, and applies or refuses none that has one, though it is in an older build's terms. A receipt stays for an hour at least, for the first of two sends can arrive after later changes.
+    rule: The copy keeps a change it sent, with its number, until the server answers, and sends it again as it was; the server leaves a receipt with each change it applies, in the same transaction, for the person, the copy, the number and what the change says, and applies or refuses none that has one, though it is in an older build's terms. When a commit fails, the server looks for the receipt, waiting for a commit that is still under way, and answers nothing if it cannot tell; what waited for a commit that was made runs then. A receipt stays for an hour at least, for the first of two sends can arrive after later changes.
     enforced_by:
       - test: battery/localfirst.TestLostAnswerIsAskedForAgain
       - test: battery/localfirst.TestChangesAfterALostAnswer
@@ -71,6 +71,8 @@ invariants:
       - test: battery/localfirst.TestReceiptOfAnUnansweredChangeStays
       - test: battery/localfirst.TestNumberUsedAgainIsAnotherChange
       - test: battery/localfirst.TestSecurity_ReceiptsOfOnePersonStopNobodyElse
+      - test: battery/localfirst.TestAChangeWhoseCommitFailedIsMadeOnce
+      - test: battery/localfirst.TestACommitThatTakesItsTimeIsWaitedFor
   - id: a-row-follows-what-it-points-at
     rule: A new row is sent after the synced rows its links name, and otherwise in the order it was made, its moves counted in; it waits while the server fails on one of them or refused it, and where two need each other, one goes without its link and the link follows. Its moves follow once the server has the row, for they may need rows that point at it. A change is shown as refused unless the row it points at is a new one that was.
     enforced_by:
@@ -149,7 +151,7 @@ invariants:
       - test: battery/localfirst.TestOneRequestThatFailsSaysNothingOfAnother
       - test: battery/localfirst.TestTheSessionInMemoryIsTheOneSaved
   - id: nothing-of-the-last-person-runs-on
-    rule: A copy is emptied only once no request is being answered from it, cancelling those that do not end by themselves, and a write that runs hooks in the name of somebody else than the copy's person, or in another tenant, is refused. Raw SQL and TypedQuery.UpdateAll and DeleteAll run no hook, so work an app starts beside a request passes its context on to them.
+    rule: A copy is emptied only once no request is being answered from it, cancelling those that do not end by themselves. SQL of any kind with a request's context, or one made from it, a transaction until it is over, keeps the copy from being emptied while it runs, also in the request that has the copy emptied, and is refused once the copy is somebody else's or another tenant's, as is a write that runs hooks in the name of another person. SQL in an open transaction does not wait for a copy that is being emptied, for that waits for the database. Who empties it takes the connection first, for one that waits there may hold the only one. The battery's own SQL asks nobody.
     enforced_by:
       - test: battery/localfirst.TestGateWaitsThenCancelsThenGivesUp
       - test: battery/localfirst.TestARequestCanShutTheGateItIsIn
@@ -162,6 +164,38 @@ invariants:
       - test: battery/localfirst.TestSyncInAHandlerEndsItWhenSomebodyElseIsHere
       - test: battery/localfirst.TestADecisionDoesNotHoldUpAHandover
       - test: battery/localfirst.TestAnOpenStreamDoesNotHoldUpASignOut
+      - test: battery/localfirst.TestSecurity_NoSQLRunsForSomebodyWhoLeft
+      - test: battery/localfirst.TestSecurity_AHandlerThatHandsOverWritesNothingMore
+      - test: battery/localfirst.TestSecurity_SQLThatWaitsForTheDatabaseIsWaitedFor
+      - test: battery/localfirst.TestASyncDoesNotWaitForItself
+      - test: battery/localfirst.TestAHandOverOverOneConnection
+      - test: battery/localfirst.TestSecurity_AHandOverWaitsForSQLThatRuns
+      - test: battery/localfirst.TestAnOpenTransactionEndsBeforeAHandOver
+      - test: battery/localfirst.TestSecurity_AContextIsOfOnePersonInOneTenant
+  - id: the-copy-signs-its-person-in
+    rule: Under Config.Auth the copy's person is found by the app's own session middleware, through one session whose token holds a secret of this process and the copy's name, ahead of any cookie the browser sent under that name; while the server has yet to say who is signed in, only a request under way finds it. A server whose session came from another manager than Config.Auth refuses hello and sync, and logs why.
+    enforced_by:
+      - test: battery/localfirst.TestSecurity_TheCopysSessionIsItsPersons
+      - test: battery/localfirst.TestConfigAuthIsNotForgotten
+  - id: the-second-factor-is-the-servers
+    rule: The copy knows whether its person has a second factor on, and whether the session on the server passed it, from the server's last hello, and RequireTwoFA in the copy answers from that; a server that cannot read the factor refuses the hello.
+    enforced_by:
+      - test: battery/localfirst.TestSecurity_TheCopyIsNotToldOfNoFactorWhenNobodyKnows
+      - test: battery/localfirst.TestTheSecondFactorCountsInTheCopy
+  - id: the-auth-routes-are-where-the-manager-has-them
+    rule: The path only the server answers and the default SignOutPath are under the BasePath of Config.Auth, /auth without one.
+    enforced_by:
+      - test: battery/localfirst.TestTheAuthRoutesAreWhereConfigAuthHasThem
+  - id: each-side-checks-its-own-token
+    rule: A page of the copy saves in it with the copy's CSRF token. A form that carries the server's goes to the server. An unsafe request of such a page that goes to the server gets the server's token from the worker, but only once it passed the copy's own CSRF check, sent through the app's middleware as a request of its own, and not when the server names somebody else than the copy's person. A page of the copy may hold the server's token, after a part of it came from the server, and saves in the copy with it. The copy asks the server for its token when a request brings one that the browser has in a cookie and the copy does not know.
+    enforced_by:
+      - test: battery/localfirst.TestSecurity_TheCopyChecksTheTokenOfItsPages
+      - test: battery/localfirst.TestAPageOfTheCopyPostsToTheServer
+      - test: battery/localfirst.TestAPageOfTheCopyCanHoldTheServersToken
+  - id: other-credentials-go-to-the-server
+    rule: A request with a bearer token, an X-API-Key header or an embed grant goes to the server, for the copy knows its person's session and nothing else.
+    enforced_by:
+      - test: battery/localfirst.TestSecurity_AnotherCredentialGoesToTheServer
   - id: paths-are-known-in-every-language
     rule: The sign-out, sign-in and Online paths and the battery's own are recognised with a WithLocalePrefixes language in front.
     enforced_by:
@@ -364,6 +398,16 @@ decisions:
         why: A browser stops a worker that no request waits on, after about 30 seconds in Chrome, so the loop would stop with it.
       - option: Have the server push changes over SSE.
         why: The worker cannot hold a stream of its own without a page, and the server would have to work out for each write which copies it concerns.
+  - id: the-copy-has-a-session
+    date: 2026-12-22
+    status: accepted
+    decision: The copy replaces the session, user and 2FA stores of the app's own AuthManager and adds a session cookie to each request it answers, so every rule of battery/auth and of the CSRF middleware holds in the copy as it is written.
+    rejected:
+      - option: Mark a request of the copy as one of App.InProcessHandler, whose user the session middleware keeps.
+        why: Each rule that names the callers it lets by, for the session middleware, CSRF, RequireAuth and RequireTwoFA, would need the copy as one more.
+      - option: Copy the server's session to the browser.
+        why: The browser would hold a credential that works on the server and that every script on the page can read.
+    upholds: [the-copy-signs-its-person-in, the-second-factor-is-the-servers, each-side-checks-its-own-token]
   - id: receipts-over-comparing
     date: 2026-12-22
     status: accepted

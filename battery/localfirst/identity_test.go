@@ -566,11 +566,7 @@ func TestSecurity_APageThatWaitedIsNotOfWhoLeft(t *testing.T) {
 			go func() { slow <- b.do(ask{path: "/tasks?slow=1", fetch: true, page: page}) }()
 			<-started
 			go func() { synced <- d.sync(t.Context()) }()
-			for shut := false; !shut; time.Sleep(time.Millisecond) {
-				d.gate.mu.Lock()
-				shut = d.gate.reopens != nil
-				d.gate.mu.Unlock()
-			}
+			b.untilShut()
 			time.AfterFunc(100*time.Millisecond, func() { close(end) })
 			a := b.do(ask{path: "/"})
 			if strings.Contains(a.body, "signed in as ana@example.com") || unsent != (a.status == http.StatusConflict) {

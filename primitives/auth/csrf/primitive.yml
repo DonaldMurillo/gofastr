@@ -21,6 +21,15 @@ invariants:
     rule: CSRFToken and CSRFTokenFromCtx return the token masked with a fresh pad on every call, from the context and from a cookie alike, never the raw token.
     enforced_by:
       - test: battery/auth.TestCSRFTokensAreMaskedPerRender
+  - id: a-browser-build-has-its-own-token
+    rule: In a browser build CSRF puts BrowserCSRFPrefix, gofastr_, in front of the cookie's name, a custom one included, and derives an empty key from GOFASTR_SECRET, so the app there and a server of the same origin never replace each other's cookie, and a page outlives the worker that drew it.
+    enforced_by:
+      - test: battery/auth.TestCSRFInABrowserBuild
+  - id: the-servers-token-stands-for-the-cookies
+    rule: In a browser build a request that carries the token WithServerCSRFToken put on its context is checked as one that carries its own cookie's token, so it still needs that cookie, validly signed; a native build ignores the context.
+    enforced_by:
+      - test: battery/auth.TestCSRFInABrowserBuild
+      - test: battery/auth.TestCSRFInABrowserBuildLooksWhereTheAppSays
   - id: bff-guard
     rule: WithBFFPosture refuses an invalid token brand, answers 403 to an Origin outside the exact allowlist and to a bearer JWT under the API prefix (cleaned as framework.App mounts it, the whole app without one, matched by segment), and lets the form-post OAuth callback through.
     enforced_by:

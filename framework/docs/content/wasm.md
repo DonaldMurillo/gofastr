@@ -123,6 +123,15 @@ A page cannot set `X-Gofastr-Answered` in a browser build, so refuse a post with
 
 A page the server answered has the server's CSRF token and signed state, which the app in the browser cannot check, so its later requests have to go to the server too. To tell them apart, the app reads `X-Gofastr-Page`: the browser's id for the page a request comes from, or for the one a visit opens. It is missing when the browser gives none. A page cannot set it in a browser build, and a Cloudflare build removes it. A native build passes on whatever the visitor sends, so read it only when `GOFASTR_WASM_HOST` is `browser`.
 
+A page the app drew has the app's CSRF token, which the server cannot check. When a request from such a page has to go to the server, name the token the server gave this browser in `X-Gofastr-Csrf`:
+
+```go
+w.Header().Set("X-Gofastr-Answer", "network")
+w.Header().Set("X-Gofastr-Csrf", token)
+```
+
+The browser then sends the request on with `X-CSRF-Token: <token>`. The page does not get to see the header, and a Cloudflare build removes it. Have a route of your server answer with `auth.CSRFToken(r)` to get the token. Do not set the header on a request from another site, or that site can post in the visitor's name.
+
 ## Cloudflare
 
 ```bash

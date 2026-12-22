@@ -61,10 +61,9 @@ test("a start that fails is tried again by the next request", async () => {
 test("the app answers for itself, and is told which host it has", async () => {
   const env = namespace(GoFastrApp, {GOFASTR_WASM_HOST: "mine"});
   assert.equal(await text("/env?name=GOFASTR_WASM_HOST", env), "cloudflare");
-  const answer = await worker.fetch(new Request(at("/passed"), {method: "POST", body: "hi"}), env);
+  const answer = await worker.fetch(new Request(at("/passed?token"), {method: "POST", body: "hi"}), env);
   assert.equal(await answer.text(), `the app's own answer to "hi"`);
-  assert.equal(answer.headers.get("x-gofastr-answer"), null);
-  assert.equal(answer.headers.get("x-gofastr-tell"), null);
+  assert.deepEqual([...answer.headers.keys()].filter((name) => name.startsWith("x-gofastr-")), []);
 });
 
 test("a WebSocket is refused before the app sees it", async () => {
