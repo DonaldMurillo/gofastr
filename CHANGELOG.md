@@ -184,6 +184,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Kiln keeps a field's seed values when `update_entity` renames it only by
+  case, such as `title` to `Title`. Before, the next restart lost them.
 - A `gofastr.yml` with a `postgres://` `app.db.url` and no `app.db.driver` now
   generates a Postgres app. Before, the app opened the URL as a SQLite file
   while `gofastr migrate generate` wrote Postgres SQL. An address written as
