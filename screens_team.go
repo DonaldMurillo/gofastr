@@ -100,7 +100,11 @@ func (s *InviteScreen) RenderCtx(ctx context.Context) render.HTML {
 
 func (t team) createInvite(host *uihost.UIHost) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		code, err := t.invite(r.Context(), r.FormValue("role"), r.FormValue("technician_id"))
+		form, ok := readForm(w, r)
+		if !ok {
+			return
+		}
+		code, err := t.invite(r.Context(), form.Get("role"), form.Get("technician_id"))
 		if err != nil {
 			t.fw.Logger().WarnContext(r.Context(), "create invite", "error", reason(err))
 			http.Error(w, "could not create the invite", http.StatusBadRequest)

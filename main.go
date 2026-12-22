@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
+	"github.com/DonaldMurillo/gofastr/framework/routegroup"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	uitheme "github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
@@ -111,12 +112,15 @@ func buildApp() (*framework.App, string, error) {
 	site.Register("/register", &RegisterScreen{}, nil)
 	site.RegisterScreen(app.NewScreen("/welcome", &WelcomeScreen{}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(withoutCompany), nil)
-	fwApp.Router().Post("/company", auth.RequireSession()(createCompany(fwApp)))
+	signedIn := fwApp.Group("", routegroup.WithAccess(auth.RequireSession()))
+	signedIn.Post("/company", createCompany(fwApp))
 	crew := team{fw: fwApp, people: people}
-	crew.routes()
+	signedIn.Post("/join", http.HandlerFunc(crew.handleJoin))
 	site.RegisterScreen(app.NewScreen("/join", &JoinScreen{}).WithPolicy(auth.SessionPolicy()), nil)
 	site.RegisterScreen(app.NewScreen("/team", &TeamScreen{team: crew}).
 		WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly).WithPolicy(may("team:manage")), nil)
+	site.RegisterScreen(app.NewScreen("/board", &BoardScreen{board: liveBoard(fwApp)}).
+		WithPolicy(auth.SessionPolicy()).WithPolicy(memberOnly).WithPolicy(may("jobs:read")), nil)
 	paths := basePaths()
 	records := fwApp.EntityUI(entityui.Extensions{Entities: map[string]entityui.Extension{
 		"jobs": {Side: []entityui.SidePanel{visitPanel(fwApp)}},
@@ -133,7 +137,10 @@ func buildApp() (*framework.App, string, error) {
 
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
 	host := uihost.New(site, uihost.WithStaticDir("static"))
-	fwApp.Router().Post("/team/invites", framework.RequirePermission("team:manage")(crew.createInvite(host)))
+	manage := fwApp.Group("/team", routegroup.WithAccess(framework.RequirePermission("team:manage")))
+	manage.Post("/invites", crew.createInvite(host))
+	manage.Post("/members/{id}/role", crew.edit(wantedRole))
+	manage.Post("/members/{id}/remove", crew.edit(noRole))
 	fwApp.Mount(host)
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))

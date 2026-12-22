@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
@@ -119,22 +120,23 @@ func (t team) change(ctx context.Context, memberID, role string) error {
 	})
 }
 
-func (t team) routes() {
-	manage := framework.RequirePermission("team:manage")
-	r := t.fw.Router()
-	r.Post("/team/members/{id}/role", manage(t.edit(func(req *http.Request) string { return req.FormValue("role") })))
-	r.Post("/team/members/{id}/remove", manage(t.edit(func(*http.Request) string { return "" })))
-	r.Post("/join", auth.RequireSession()(http.HandlerFunc(t.handleJoin)))
-}
-
-func (t team) edit(role func(*http.Request) string) http.Handler {
+func (t team) edit(role func(url.Values) string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		wanted := role(r)
+		form, ok := readForm(w, r)
+		if !ok {
+			return
+		}
+		member := r.PathValue("id")
+		if !textsafe.Storable(member) {
+			http.NotFound(w, r)
+			return
+		}
+		wanted := role(form)
 		if wanted != "" && !slices.Contains(entities.Roles, wanted) {
 			http.Error(w, "unknown role", http.StatusBadRequest)
 			return
 		}
-		switch err := t.change(r.Context(), r.PathValue("id"), wanted); {
+		switch err := t.change(r.Context(), member, wanted); {
 		case crud.IsNotFound(err):
 			http.NotFound(w, r)
 		case errors.Is(err, errLastAdmin):
@@ -148,9 +150,17 @@ func (t team) edit(role func(*http.Request) string) http.Handler {
 	})
 }
 
+func wantedRole(form url.Values) string { return form.Get("role") }
+
+func noRole(url.Values) string { return "" }
+
 func (t team) handleJoin(w http.ResponseWriter, r *http.Request) {
-	code, user := r.FormValue("code"), auth.GetCurrentUser(r.Context())
-	name := strings.TrimSpace(r.FormValue("name"))
+	form, ok := readForm(w, r)
+	if !ok {
+		return
+	}
+	code, user := form.Get("code"), auth.GetCurrentUser(r.Context())
+	name := strings.TrimSpace(form.Get("name"))
 	back := func(reason string) {
 		q := url.Values{"code": {code}, "error": {reason}}
 		http.Redirect(w, r, "/join?"+q.Encode(), http.StatusSeeOther)

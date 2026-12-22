@@ -47,6 +47,9 @@ func TestCompaniesAreIsolated(t *testing.T) {
 		s.has("A's record after B's attempts", string(a.must(200, "A reads "+entity, a.get(api+"/"+id)).body), "SECRET")
 	}
 
+	s.has("A's board", string(a.must(200, "A opens the board", a.get("/board")).body), "SECRET-job")
+	s.lacks("B's board", string(b.must(200, "B opens the board", b.get("/board")).body), "SECRET")
+
 	b.must(404, "B moves A's job", b.send("POST", "/api/jobs/"+ids["jobs"]+"/transitions/schedule", nil))
 	b.tool("jobs_schedule", map[string]any{"id": ids["jobs"]})
 	s.has("A's job state", string(a.get("/api/jobs/"+ids["jobs"]).body), `"status":"new"`)
