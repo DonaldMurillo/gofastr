@@ -79,6 +79,7 @@ type shellInput struct {
 	ComponentCSS string
 	DocCSS       string
 	AppCSSHref   string
+	AppCSS       string // in place of AppCSSHref, for a page that opens without the app
 	AutoPrintSrc string
 	CSP          string
 }
@@ -126,6 +127,9 @@ func renderShell(in shellInput) string {
 	fmt.Fprintf(&b, "  <title>%s</title>\n", render.Escape(in.Title))
 	if appCSSHref != "" {
 		fmt.Fprintf(&b, "  <link rel=\"stylesheet\" href=\"%s\">\n", render.Escape(appCSSHref))
+	}
+	if in.AppCSS != "" {
+		fmt.Fprintf(&b, "  <style>%s</style>\n", in.AppCSS)
 	}
 	fmt.Fprintf(&b, "  <style>%s</style>\n", in.BaseCSS)
 	if strings.TrimSpace(in.ComponentCSS) != "" {

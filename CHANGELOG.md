@@ -55,7 +55,8 @@ few lines, and link the PR or the docs page for the rest.
   [Add your own tools](framework/docs/content/dev-livereload.md#add-your-own-tools).
 
 - `print.Config.Refuse` answers a refused or missing print document with the
-  app's own page.
+  app's own page. `Battery.File` renders a document as one HTML page that opens
+  without the app, for a download or a mail.
 
 - New in the packages under those tools: `tracing.WithStatements`,
   `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,

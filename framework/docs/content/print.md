@@ -34,6 +34,8 @@ app.RegisterBattery(pb)
 
 This mounts `GET /print/invoice/{id}` (HTML) and `GET /print/invoice/{id}/pdf` (`501` for admitted callers until a `PDFRenderer` is wired). Link to printable pages in a new tab with `pb.PrintLink(ctx, "invoice", map[string]string{"id": inv.ID}, "Print invoice")` (set `Document.AutoPrint: true` to open the browser print dialog via a CSP-safe external script).
 
+`pb.File(ctx, "invoice", map[string]string{"id": inv.ID})` answers the same document as one HTML page that opens without the app, for a ZIP or a mail attachment. Its styles are inside and it does not open the print dialog. The reader is the user in `ctx`, and the access policy decides as it does for the page: `print.ErrForbidden` or `print.ErrNotFound`.
+
 ## Page setup and access control
 
 - **Paper sizes & margins:** `print.A4Portrait(m)`, `print.LetterPortrait(m)`, or `print.Custom` (e.g. `80mm` × `auto` thermal receipts); built-in helpers `.page-break`, `.avoid-break`, `.print-only`, `.screen-only`.
