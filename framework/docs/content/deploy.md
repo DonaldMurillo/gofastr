@@ -18,7 +18,7 @@ gofastr build
 gofastr build --pkg ./cmd/server
 ```
 
-- **WebAssembly:** `gofastr build --target=browser` and `--target=cloudflare` write the files that run the app in a browser or a Cloudflare Worker. Both are experimental. See [WebAssembly builds](wasm.md).
+- **WebAssembly:** `gofastr build --target=browser` and `--target=cloudflare` write the files that run the app in a browser or a Cloudflare Worker. Both are experiments and not supported yet. See [WebAssembly builds](wasm.md).
 - **Go toolchain:** GoFastr targets `go 1.27.5` (minimum security floor for `crypto/x509`, `encoding/json`, `mime/multipart`, and `net/http` fixes, plus 1.27 stdlib features). With default `GOTOOLCHAIN=auto`, Go downloads it automatically.
 - **SQLite vs. Postgres:** `CGO_ENABLED=0` works with pure-Go Postgres (`jackc/pgx` stdlib driver) and `modernc.org/sqlite`. If you use CGO `mattn/go-sqlite3`, build with `CGO_ENABLED=1` and run on a base image with libc.
 
