@@ -77,8 +77,10 @@ func (p *parser) skipComment() {
 	p.pos = p.commentEnd() + 1
 }
 
-func (p *parser) atHR() bool {
-	t := strings.TrimSpace(p.line())
+func (p *parser) atHR() bool { return isRule(p.line()) }
+
+func isRule(line string) bool {
+	t := strings.TrimSpace(line)
 	if len(t) < 3 {
 		return false
 	}
@@ -318,6 +320,8 @@ func (p *parser) nextText() int {
 
 func (p *parser) itemLines(first string, need, width int) []string {
 	item := []string{first}
+	var fence itemFence
+	fence.read(first)
 	for {
 		j := p.nextText()
 		if j == len(p.lines) || leadingSpaces(p.lines[j]) < need {
@@ -326,11 +330,13 @@ func (p *parser) itemLines(first string, need, width int) []string {
 		for ; p.pos < j; p.advance() {
 			item = append(item, "")
 		}
-		if end := p.commentEnd(); end >= 0 {
+		line := stripIndent(p.line(), width)
+		if end := p.commentEnd(); end >= 0 && !fence.holds(leadingSpaces(line)) {
 			p.pos = end + 1
 			continue
 		}
-		item = append(item, stripIndent(p.line(), width))
+		fence.read(line)
+		item = append(item, line)
 		p.advance()
 	}
 }
@@ -386,6 +392,13 @@ func splitListItem(line string, ordered bool) (marker, content string, ok bool) 
 		return "", "", false
 	}
 	return string(t[0]), t[2:], true
+}
+
+func nestedItem(line string) (content string, ok bool) {
+	if _, content, ok = splitListItem(line, false); !ok {
+		_, content, ok = splitListItem(line, true)
+	}
+	return content, ok
 }
 
 func renderTable(p *parser, sb *strings.Builder) {

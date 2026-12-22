@@ -34,6 +34,11 @@ invariants:
     enforced_by:
       - test: core/markdown.TestCommentInListItemRendersNothing
       - test: core/markdown.TestSweepMarkdownListCommentMaySpanUnindentedLines
+  - id: comment-in-a-list-items-fence-is-code
+    rule: A comment line inside a fence that a list item or an item nested in it holds, the fence opening on the item's first line or never closing included, stays in the code block; once the fence closes or its item ends, comments render as nothing again.
+    enforced_by:
+      - test: core/markdown.TestCommentInAListItemsFenceStaysCode
+      - test: core/markdown.TestCommentAfterAListItemsFenceRendersNothing
   - id: heading-ids-unique-per-document
     rule: Each heading gets a slug id unique across the whole document, nested blockquotes and list items included, suffixing -2, -3 and skipping any id already emitted, and the count restarts for every Render.
     enforced_by:

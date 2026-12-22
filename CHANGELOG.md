@@ -159,6 +159,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A line that holds only an HTML comment is no longer dropped from a code
+  block inside a Markdown list item.
 - A view's `DependsOn` now matches the other view's name in any case, so on
   Postgres boot and generated migrations create the two in the right order.
 - Renaming a column with `DiffSchema` now renames the indexes named after it
