@@ -270,7 +270,7 @@ By default, `gofastr generate app` writes a flat `package main` at the module ro
 
 ## Seed data (`seed:`)
 
-The generated app inserts a `seed:` block's rows the first time it starts with an empty table, through the same checks as a create request. One refused row stops the start, so `gofastr validate` refuses such a row first, naming the entity and the field.
+The generated app inserts a `seed:` block's rows the first time it starts with an empty table, through the same checks as a create request. One refused row stops the start, so `gofastr validate` refuses such a row first, naming the entity and the field. Each entity's rows are written in one transaction, so a start that stops partway leaves none of them and the next start tries again.
 
 ```yaml
 seed:

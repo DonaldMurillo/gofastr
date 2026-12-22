@@ -198,6 +198,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A generated app adds an entity's demo data in one step. When a row failed on
+  the first start, the rows before it stayed, and every later start saw a table
+  with data and left out the rest.
 - On Postgres, new entities that relate to each other, as a pair or in a longer
   circle, are now created at start, by `gofastr migrate generate` and by
   `DiffSchema`. All three failed with `relation "..." does not exist`. A
