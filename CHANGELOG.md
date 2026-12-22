@@ -136,6 +136,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A live page no longer keeps showing old data when a change arrives while a
+  region that holds other live regions, fields or feeds is being read again.
+  The change was forgotten when the region's older content came in; now the
+  page reads that content again.
 - `EntityUserStore.CreateUser` and `CreateUserNoPassword` store an empty,
   non-nil role list as no roles. They stored `["user"]` and returned a user
   without roles. Nil still means `["user"]`.

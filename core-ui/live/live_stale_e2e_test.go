@@ -117,7 +117,7 @@ func TestLiveRegionAddedWhileStaleIsMarked(t *testing.T) {
 		c.id = 'list2';
 		c.removeAttribute('data-cui-live-stale');
 		document.body.append(c);
-		window.__gofastr._moduleScanners.live(c, true);
+		window.__gofastr._moduleScanners.live(c, () => true);
 	})()`)
 	until(t, a, `document.getElementById('list2').hasAttribute('data-cui-live-stale')`)
 }
