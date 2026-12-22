@@ -19,6 +19,11 @@ invariants:
     enforced_by:
       - test: core/middleware.TestTimeoutLetsStreamsThrough
       - test: core/middleware.TestTimeoutStreamDisconnectAfterDeadline
+  - id: stream-frees-its-buffer
+    rule: The first flush or a successful hijack gives the body buffer back, so a response that stays open for hours holds none.
+    enforced_by:
+      - test: core/middleware.TestTimeoutStreamFreesTheBuffer
+      - test: core/middleware.TestTimeoutHijackFreesTheBuffer
   - id: context-advertises-no-deadline
     rule: The handler's context reports no Deadline, since a response that starts streaming sheds the one it had.
     enforced_by:
