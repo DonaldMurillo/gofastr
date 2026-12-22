@@ -62,10 +62,10 @@ type pageCache struct {
 func (c *pageCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet || isPartialOrConditional(r) {
 		w.Header().Set("X-Cache", "BYPASS")
-		c.next.ServeHTTP(w, r)
 		if !safeMethod(r.Method) {
-			c.pages.evict(getKeys(r))
+			defer c.pages.evict(getKeys(r))
 		}
+		c.next.ServeHTTP(w, r)
 		return
 	}
 

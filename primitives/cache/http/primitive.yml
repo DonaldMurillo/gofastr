@@ -46,6 +46,10 @@ invariants:
       - test: battery/cache.TestUnsafeRequestEvictsEveryLocale
       - test: battery/cache.TestUnsafeRequestEvictsEveryVariant
       - test: battery/cache.TestSafeRequestKeepsGET
+  - id: panicking-write-evicts
+    rule: An unsafe request evicts its target's stored GET when the handler panics too, since the write may already have committed.
+    enforced_by:
+      - test: battery/cache.TestUnsafeRequestEvictsWhenTheHandlerPanics
   - id: eviction-reaches-running-gets
     rule: A GET still being answered when an unsafe request evicts its page is not stored, whichever middleware over the same cache served either one. This holds within one process; a cache shared by several leaves the page to its TTL.
     enforced_by:

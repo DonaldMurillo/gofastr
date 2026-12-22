@@ -9,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/cache"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 )
 
 // invalidateServer serves /items/1 behind CacheMiddleware from body,
@@ -50,6 +51,30 @@ func TestUnsafeRequestEvictsGET(t *testing.T) {
 				t.Errorf("GET after %s = %q %s, want a v2 MISS", method, got, xc)
 			}
 		})
+	}
+}
+
+// A handler that commits its write and then panics has still changed the
+// page. Behind a recovery middleware the client read a 500, and every
+// anonymous GET kept answering HIT with the old body until the TTL ran out.
+func TestUnsafeRequestEvictsWhenTheHandlerPanics(t *testing.T) {
+	body := "v1"
+	c := cache.NewMemoryCache()
+	t.Cleanup(func() { c.Close() })
+	h := middleware.Recovery()(cache.CacheMiddleware(c, time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			body = "v2"
+			panic("after the commit")
+		}
+		_, _ = w.Write([]byte(body))
+	})))
+	doCache(h, http.MethodGet, "/items/1")
+	if got, xc := doCache(h, http.MethodGet, "/items/1"); got != "v1" || xc != "HIT" {
+		t.Fatalf("second GET = %q %s, want a v1 HIT", got, xc)
+	}
+	doCache(h, http.MethodPost, "/items/1")
+	if got, xc := doCache(h, http.MethodGet, "/items/1"); got != "v2" || xc != "MISS" {
+		t.Errorf("GET after a POST that wrote and panicked = %q %s, want a v2 MISS", got, xc)
 	}
 }
 

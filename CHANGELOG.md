@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **The page cache drops a page when the write that changed it panics.** A
+  handler that saved its change and then panicked left the old page cached
+  until it expired.
 - **`/openapi.json` lists the refusals and read parameters its routes have.**
   It left out the `400` of a refused delete or move, the `401` of the bulk,
   export and pick routes, the `429` and `503` of `_events`, the `403` of a
