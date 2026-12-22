@@ -115,6 +115,7 @@ func main() {
 			}
 		}()
 	})
+	mux.HandleFunc("/later", func(http.ResponseWriter, *http.Request) { time.AfterFunc(time.Hour, func() {}) })
 	mux.HandleFunc("/exit", func(http.ResponseWriter, *http.Request) {
 		fmt.Fprintln(os.Stderr, "the last words")
 		os.Exit(3)

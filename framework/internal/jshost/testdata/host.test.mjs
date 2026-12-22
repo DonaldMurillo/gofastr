@@ -99,6 +99,21 @@ test("a stopped app runs no more of its own work", async (t) => {
   assert.equal(await ticks(200), before);
 });
 
+test("a stopped app leaves no timer to hold on to it", async (t) => {
+  const set = t.mock.method(globalThis, "setTimeout"), cleared = t.mock.method(globalThis, "clearTimeout");
+  for (const end of ["/save", "/exit"]) {
+    const store = gofastrMemoryStore(), running = await boot(store);
+    await text(await get(running, "/later"));
+    store.failWrites = new Error("disk full");
+    await assert.rejects(get(running, end, {method: "POST", body: new Uint8Array(1)}));
+    await new Promise((resolve) => setImmediate(resolve));
+    const long = set.mock.calls.filter((c) => c.arguments[1] > 3_000_000).map((c) => c.result);
+    assert.ok(long.length > 0);
+    assert.ok(long.every((timer) => cleared.mock.calls.some((c) => c.arguments[0] === timer)), end);
+    set.mock.resetCalls();
+  }
+});
+
 test("an app whose store fails stops instead of going on unsaved", async () => {
   const store = gofastrMemoryStore();
   let why;

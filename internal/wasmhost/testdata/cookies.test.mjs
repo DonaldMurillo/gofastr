@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 function browserCookies() {
   const held = new Map();
   return {held, set: async (c) => void held.set(c.name, c), delete: async ({name}) => void held.delete(name),
-    getAll: async () => [...held.values()].filter((c) => c.path === "/")
+    getAll: async () => [...held.values()].filter((c) => c.path === "/" || c.path === "/sw.js")
       .map(({name, value, path, sameSite}) => ({name, value, path, sameSite}))};
 }
 
@@ -73,8 +73,14 @@ test("the last of two lines for one cookie counts, and one the browser refuses i
 
 test("SameSite holds for a request another site made", async () => {
   const jar = gofastrCookies(undefined, () => {}, browserCookies());
-  await jar.take(["lax=1; HttpOnly; Path=/", "strict=2; HttpOnly; Path=/; SameSite=Strict", "none=3; HttpOnly; Path=/; SameSite=None", "open=4; Path=/", "shut=5; Path=/; SameSite=Strict"], "/");
-  assert.equal(await jar.header("/", "same-origin", false), "lax=1; strict=2; none=3; open=4; shut=5");
-  assert.equal(await jar.header("/", "cross-site", true), "lax=1; none=3; open=4", "a link followed here");
-  assert.equal(await jar.header("/", "cross-site", false), "none=3", "a form another site posts here");
+  await jar.take(["lax=1; HttpOnly; Path=/", "strict=2; HttpOnly; Path=/; SameSite=Strict", "none=3; HttpOnly; Path=/; SameSite=None", "open=4; Path=/", "shut=5; Path=/; SameSite=Strict", "all=6; Path=/; SameSite=None; Secure"], "/");
+  assert.equal(await jar.header("/", "same-origin", false), "lax=1; strict=2; none=3; open=4; shut=5; all=6");
+  assert.equal(await jar.header("/", "cross-site", true), "lax=1; none=3; open=4; all=6", "a link followed here");
+  assert.equal(await jar.header("/", "cross-site", false), "none=3; all=6", "a form another site posts here");
+});
+
+test("a cookie a script set for the worker's own path goes nowhere else", async () => {
+  const store = browserCookies(), jar = gofastrCookies(undefined, () => {}, store);
+  await store.set({name: "worker", value: "1", path: "/sw.js", sameSite: "lax"});
+  assert.equal(await jar.header("/account", "same-origin", false), "");
 });

@@ -159,7 +159,7 @@ func TestEachKindOfCallIsNamed(t *testing.T) {
 		usesLock.problem:   {"lock: filelock.Lock"},
 		usesGuard.problem:  {"guarded: netguard.GuardedTransport"},
 		usesPlugin.problem: {"load: plugin.Open"},
-		usesServer.problem: {"serve: http.Server.Serve"},
+		usesServer.problem: {"serve: http.Server.Serve", "serveTLS: http.Server.ListenAndServeTLS"},
 	}
 	if !maps.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("findings\n%q\nwant\n%q", got, want)

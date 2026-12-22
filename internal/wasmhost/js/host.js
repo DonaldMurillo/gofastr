@@ -40,9 +40,12 @@ async function gofastrBoot({host, app, sqliteModule, store, env, address, overri
     failBoot(err);
     for (const reject of rejecters) reject(err);
     rejecters.clear();
-    // Go runs only when a timer or a callback resumes it. wasm_exec.js repeats a
-    // timer's resume for as long as the timer is listed.
-    go._resume = () => go._scheduledTimeouts.clear();
+    // Go runs only when a timer or a callback resumes it. A timer still set
+    // would hold on to the whole app, and Go may set one before it next yields.
+    go._resume = () => {
+      for (const timer of go._scheduledTimeouts.values()) clearTimeout(timer);
+    };
+    queueMicrotask(go._resume);
     onStop(err);
   }
 
