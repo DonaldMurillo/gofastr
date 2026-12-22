@@ -47,6 +47,10 @@ invariants:
     rule: A stored file is served only to a caller who may read the attachment that owns it.
     enforced_by:
       - test: ..TestFilesArePrivate
+  - id: audit-trail
+    rule: Every change to a job records who, what and when in the same transaction. Only admins of that company can read it.
+    enforced_by:
+      - test: ..TestAuditLog
   - id: rules-have-one-home
     rule: Durable project rules live in the registry and the agent guide points to them.
     judge: Does the change put a lasting rule in a code comment or a new Markdown file instead of the owning primitive?

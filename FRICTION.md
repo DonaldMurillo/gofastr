@@ -12,6 +12,7 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 | 4 | 16 min | `e2e/level4.mjs`: a move in one browser shows on another open board in about 100 ms with no reload; a technician sees only their own cards, another company none |
 | 5 | 17 min | `TestCompletionEmail`: a local SMTP catcher refuses the first two tries, the queue retries, one message arrives; a refused completion stores no email |
 | 6 | 19 min | `TestFilesArePrivate` and `e2e/level6.mjs`: upload and download as members, 404 for another company and for another technician, a stolen storage key is refused |
+| 7 | 21 min | `TestAuditLog`: create, edits, moves and deletes of jobs are recorded with actor and company; dispatcher and technician get 403; another company sees none of it |
 
 ## Stuck points and surprises
 
@@ -66,6 +67,10 @@ Elapsed times are minutes since `go install` started. Framework: v0.102.0 (CLI a
 - Trying: read the created row in a `WithOutboxConsumer` handler.
 - `gofastr docs events` names the constants for the entity, owner and tenant keys but not the key that holds the record. I guessed `"record"` and it was right.
 - `DBQueue` has no way to enqueue inside a caller's transaction. The docs say so and point at the outbox, which is what I used.
+
+### 20 min, level 7: the admin audit page shows user ids, not people
+- `UI.WithActorName` puts emails on a job's Activity tab, but `/admin/audit` still prints the raw actor id although it gets the same `UI`. I found no option for it in `gofastr docs admin` or `go doc`, so the admin page keeps ids and the Activity tab is the readable view.
+- A job with notes, files or emails cannot be deleted (409, foreign keys). That suits an audit trail, so I kept it.
 
 ### Small ones
 - `gofastr init` writes `screens_auth.go` in a form `gofmt` changes.

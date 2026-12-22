@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -67,7 +68,9 @@ func startServer(t *testing.T) *server {
 		t.Fatal("server did not start")
 	}
 	t.Cleanup(func() {
-		if err := fw.Shutdown(t.Context()); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := fw.Shutdown(ctx); err != nil {
 			t.Log("shutdown:", err)
 		}
 		<-done

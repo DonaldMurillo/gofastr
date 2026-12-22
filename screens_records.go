@@ -93,6 +93,9 @@ func (r *recordScreen) RenderCtx(ctx context.Context) render.HTML {
 	for _, rel := range r.s.related {
 		b = b.RelatedAt(rel, paths[rel])
 	}
+	if isAdmin(ctx) {
+		b = b.Activity()
+	}
 	if r.s.entity == "jobs" && access.Can(ctx, "emails:read") {
 		b = b.RelatedAt("emails", "")
 	}

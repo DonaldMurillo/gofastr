@@ -53,6 +53,17 @@ func (d directory) companyName(ctx context.Context) string {
 	return name
 }
 
+// memberEmail names a member of the caller's company in the audit log.
+func (d directory) memberEmail(ctx context.Context, id string) string {
+	var address string
+	err := d.db.QueryRowContext(ctx, `SELECT email FROM memberships WHERE user_id = $1 AND tenant_id = $2`,
+		id, tenant.GetTenantID(ctx)).Scan(&address)
+	if err != nil {
+		return ""
+	}
+	return address
+}
+
 // memberOnly sends a signed-in user without a company to the page that creates one.
 var memberOnly = app.PolicyFunc(func(ctx context.Context) app.Decision {
 	if tenant.GetTenantID(ctx) == "" {

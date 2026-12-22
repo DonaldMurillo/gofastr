@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/battery/admin"
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/battery/storage"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -86,6 +87,7 @@ func buildApp() (*framework.App, string, error) {
 
 	entities.RegisterAll(fwApp)
 	mail.attach(fwApp)
+	fwApp.WithAuditLog(framework.AuditConfig{Actor: userID, Entities: audited})
 
 	// Outside gofastr dev, set JWT_SECRET and serve over HTTPS for Secure cookies.
 	authMgr := auth.New(auth.AuthConfig{
@@ -145,7 +147,11 @@ func buildApp() (*framework.App, string, error) {
 			p, ok := paths[e.GetName()]
 			return p + "/create", ok
 		})
+	records = records.WithActorName(people.memberEmail)
 	registerRecordScreens(site, records)
+	fwApp.RegisterBattery(admin.New(admin.Config{
+		Title: "FieldOps admin", UI: records, Authorize: isAdmin, LoginPath: "/login",
+	}))
 
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
 	host := uihost.New(site, uihost.WithStaticDir("static"))
