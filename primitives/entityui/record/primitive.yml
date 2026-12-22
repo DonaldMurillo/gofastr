@@ -186,6 +186,12 @@ invariants:
     rule: A record link under a base of "/" starts with one slash, never "//", which a browser reads as a host.
     enforced_by:
       - test: framework/entityui.TestRootBaseLinksOneSlash
+  - id: related-list-pins-the-key-the-entity-holds
+    rule: A Related list is pinned by the columns the related entity itself holds for this record (entity.ForeignKeyTo, its belongs_to key, or any relation's when the entity relates to itself), never by a has_many's, whose column is on the record's own table; an entity that holds none fails only its section and logs why.
+    enforced_by:
+      - test: framework/entityui.TestRelatedPinsTheBelongsToKey
+      - test: framework/entityui.TestRelatedThroughHasManyFailsOnlyItsSection
+      - test: framework/entityui.TestRelatedChildrenThroughSelfHasMany
   - id: activity-hides-what-the-read-hides
     rule: The Activity tab and Changes leave out NoQuery fields and every field the caller's AfterGet hooks rewrite on that record, found by diffing its stored and hooked reads and by probing its empty fields as the caller without elevation; a failed probe hides every probed field, and a record the caller's hooked read refuses shows no change.
     enforced_by:
