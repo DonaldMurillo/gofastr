@@ -42,7 +42,7 @@ const room = __gofastr.connectRoom('/__gofastr/rtc?room=standup', {
 });
 ```
 
-`connectRoom` keeps one `RTCPeerConnection` per remote peer with perfect negotiation and trickle ICE. `opts.iceServers` entries are appended after the list the server sent.
+`connectRoom` keeps one `RTCPeerConnection` per remote peer with perfect negotiation and trickle ICE. `opts.iceServers` entries are appended after the list the server sent. A new connection that the browser cannot negotiate is closed and replaced, up to three times in a row, so `peer.pc` can change before the first connect; read it when you need it instead of keeping a copy.
 
 Camera, microphone and screen share need a `Permissions-Policy` that opens them. `rtc.PermissionsPolicy` returns a header value that closes `geolocation`, `camera`, `microphone` and `display-capture` and opens only the features you name to your own origin:
 

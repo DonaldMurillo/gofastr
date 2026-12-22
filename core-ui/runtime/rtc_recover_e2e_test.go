@@ -104,3 +104,87 @@ __gofastr.loadModule('rtc').then(() => { window.__first = window.__join('first')
 		t.Fatalf("ws module fetched %d times, want 2 (the failed load, then the retry)", n)
 	}
 }
+
+// rtcBrokenScript stands in for a connection Chrome sometimes hands out,
+// which refuses every description with this error. ?broken=N breaks the
+// first N connections that negotiate; with &brokenAt=answer they take
+// the offer and refuse to answer it. Each refusal comes late enough for
+// the offer's candidates to arrive before it.
+const rtcBrokenScript = `
+(() => {
+  const qp = new URLSearchParams(location.search), n = Number(qp.get('broken')), answer = qp.get('brokenAt') === 'answer';
+  const seen = new Map();
+  const B = window.__broken = { tried: () => seen.size, ice: 0, next: false };
+  const bad = (pc) => { if (!seen.has(pc)) seen.set(pc, seen.size < n); return seen.get(pc); };
+  const refuse = () => new Promise((_, no) => setTimeout(no, 300, new DOMException('Fingerprint provided but no identity available', 'OperationError')));
+  const P = RTCPeerConnection.prototype, local = P.setLocalDescription, remote = P.setRemoteDescription, ice = P.addIceCandidate;
+  P.setLocalDescription = function (...a) {
+    if (B.next) { B.next = false; return refuse(); }
+    return bad(this) && (!answer || this.signalingState === 'have-remote-offer') ? refuse() : local.apply(this, a);
+  };
+  P.setRemoteDescription = function (d) { return bad(this) && !answer ? refuse() : remote.call(this, d); };
+  P.addIceCandidate = function (c) { return ice.call(this, c).then(() => { if (!seen.get(this)) B.ice += 1; }); };
+})();
+`
+
+func TestRTCReplacesAConnectionThatCannotNegotiate(t *testing.T) {
+	// alpha joined first, so alpha offers and bravo answers. With nothing
+	// to send alpha makes no offer, and bravo's is the only one.
+	for name, q := range map[string]struct{ alpha, bravo string }{
+		"making the offer": {alpha: "&broken=1"},
+		"making it alone":  {alpha: "&channels=", bravo: "&broken=1"},
+		"taking the offer": {bravo: "&broken=1"},
+		"answering it":     {bravo: "&broken=1&brokenAt=answer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := rtcSetup(t, q.alpha, q.bravo)
+			rtcPollTrue(t, env.a, `window.__rtc.states.includes('bravo:connected')`, 20*time.Second)
+			rtcPollTrue(t, env.b, `window.__rtc.states.includes('alpha:connected')`, 20*time.Second)
+			tab := env.a
+			if q.bravo != "" {
+				tab = env.b
+			}
+			// The far side sends its candidates once, so the new
+			// connection has to get the ones the broken one was given.
+			if got := rtcEval(t, tab, `(window.__broken.tried() > 1) + ' ' + (window.__broken.ice > 0)`); got != "true true" {
+				t.Errorf("replaced, and given the candidates: %s, want true true", got)
+			}
+		})
+	}
+}
+
+// A machine where no connection can negotiate must not open them forever.
+func TestRTCStopsReplacingBrokenConnections(t *testing.T) {
+	env := rtcSetup(t, "&broken=99", "")
+	rtcPollTrue(t, env.a, `window.__broken.tried() >= 4`, 20*time.Second)
+	time.Sleep(2 * time.Second) // bravo makes its own offer in this time
+	if got := rtcEval(t, env.a, `String(window.__broken.tried())`); got != "4" {
+		t.Errorf("%s connections tried, want 4: the first and three more", got)
+	}
+}
+
+func TestRTCClosedRoomReplacesNoConnection(t *testing.T) {
+	env := rtcSetup(t, "&broken=99", "")
+	rtcPollTrue(t, env.a, `window.__broken.tried() >= 1`, 20*time.Second)
+	before := rtcEval(t, env.a, `window.__room.close(), String(window.__broken.tried())`)
+	time.Sleep(time.Second)
+	if got := rtcEval(t, env.a, `String(window.__broken.tried())`); got != before {
+		t.Errorf("%s connections tried after the room closed at %s", got, before)
+	}
+}
+
+// A connection that has carried a call works. One description it refuses
+// must not end the call.
+func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
+	env := rtcSetup(t)
+	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 20*time.Second)
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__pcB = window.__room.peers.get('bravo').pc;
+      window.__broken.next = true;
+      const s = document.createElement('canvas').captureStream(1);
+      window.__room.addTrack(s.getVideoTracks()[0], s);`))
+	rtcPollTrue(t, env.a, `window.__broken.next === false`, 10*time.Second)
+	time.Sleep(time.Second)
+	if got := rtcEval(t, env.a, `(window.__room.peers.get('bravo').pc === window.__pcB) + ' ' + window.__pcB.connectionState`); got != "true connected" {
+		t.Errorf("same connection and its state: %s, want true connected", got)
+	}
+}
