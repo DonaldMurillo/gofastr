@@ -156,6 +156,18 @@
   }
 
 
+  // A clicked checkbox or radio shows the reader's choice before the
+  // server has it. _took keeps an accepted one in the group's
+  // defaultChecked, and puts the group back to it when on is not given.
+  // runtime/rpc-control-keeps-its-choice
+  function _took(n, on) {
+    for (const c of n.type === 'radio' && n.name ? document.querySelectorAll('input[type=radio]') : [n]) {
+      if (c.name !== n.name || c.form !== n.form) continue;
+      if (on === undefined) c.checked = c.defaultChecked;
+      else c.defaultChecked = c === n && on;
+    }
+  }
+
   async function _rpc(node, opts, p) {
     const a = p ? p.a : opts?.a;
     let url = p ? p.url : (a ? a[3] : _ga(node, 'data-cui-rpc'));
@@ -185,6 +197,8 @@
       const e = NS._navShown;
       await NS.loadModule('confirm');
       if (!(await NS.ask(node, e))) return;
+      // The question put a clicked checkbox or radio back; an input event's stayed.
+      if (!opts?.input && _cb.test(node.type)) node.checked = node.type === 'radio' || !node.checked;
     }
     if (once && _hd(node, sig, opts, snap)) return;
     // The form holds an edit newer than the save while its editable
@@ -277,6 +291,8 @@
     }
     if (once) _lk(node, sig, tok);
     let got; // answered: a later throw is no network failure
+    const on = !p && !opts?.input && _cb.test(node.type) ? node.checked : null;
+    let took; // the server accepted
     try {
       if (!p && !NS._originOK(url)) return;
       const r = await NS.fetch(NS._lp?.(url) ?? url, {
@@ -298,7 +314,8 @@
       // gone. A followed redirect is another URL's answer (below).
       // nav is absent from the embed composition, so invalidation is
       // optional.
-      if (r.ok && !r.redirected) {
+      if (took = r.ok && !r.redirected) {
+        on !== null && _took(node, on);
         NS._inval?.(r);
         if (ro && method !== 'GET') NS.invalidate(ro);
       }
@@ -455,6 +472,8 @@
       if (busy) _rb.delete(node);
       // A dispatch that took the node over owns its busy state now.
       if (_own.get(node) === tok) {
+        // A control changed since keeps its newer choice.
+        if (!took && node.checked === on && !ctl?.signal.aborted) _took(node);
         // An after-disable that already ran keeps the node disabled.
         if (di && !(node.hasAttribute('data-cui-rpc-after-disable') && node.dataset.cuiRpcAfterDone)) node.disabled = false;
         p || node.classList.remove('cui-loading');

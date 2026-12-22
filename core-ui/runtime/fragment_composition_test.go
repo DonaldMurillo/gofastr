@@ -462,9 +462,9 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 		if end >= 0 {
 			window = seg[:min(len(seg), end+220)]
 		}
-		if !strings.Contains(window, "_rpcUnavailable") && !strings.Contains(window, "_rpcFormFallback") {
+		if !strings.Contains(window, "_rpcFormFallback") {
 			t.Errorf("rpc await #%d in src/widgets.js swallows a module-load failure — "+
-				"call NS._rpcUnavailable()/NS._rpcFormFallback() so the action is not lost silently:\n%s",
+				"call NS._rpcFormFallback() so the action is not lost silently:\n%s",
 				i+1, window)
 		}
 	}
@@ -478,8 +478,8 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 	}
 	_, click, ok := strings.Cut(string(boot), "__gofastr._rpcClick = ")
 	click, _, _ = strings.Cut(click, "\n  };")
-	if !ok || !strings.Contains(click, "_rpc(n).catch(_rpcUnavailable)") {
-		t.Error("boot.js _rpcClick swallows a module-load failure: it must end in _rpc(n).catch(_rpcUnavailable)")
+	if !ok || !strings.Contains(click, "_rpc(n).catch(() => {\n      _warnModuleUnavailable('RPC');") {
+		t.Error("boot.js _rpcClick swallows a module-load failure: its catch must call _warnModuleUnavailable('RPC')")
 	}
 	for _, sym := range []string{"__gofastr._rpc =", "__gofastr._rpcFormFallback"} {
 		if !strings.Contains(string(boot), sym) {

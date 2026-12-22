@@ -157,7 +157,11 @@ few lines, and link the PR or the docs page for the rest.
 - **A checkbox or radio that sends an RPC keeps the reader's choice.** The
   runtime cancelled the click, so the browser put the control back: a
   `SegmentedControl` with `RPCPath` sent the new value and still showed
-  the old one.
+  the old one. The control goes back when the server refuses the choice,
+  and one behind `data-cui-confirm` sends the new value once the question
+  is accepted.
+- A checkbox or radio in a `headless.Disclosure` summary can be changed. A
+  click on it used to fold or unfold the section and undo the choice.
 - `ui.CopyButton` keeps one width before and after a copy. The error under
   a `ui.Checkbox` or `ui.Radio` starts where its label starts.
 - The component guides stay on the page when you try them: toolbar menu

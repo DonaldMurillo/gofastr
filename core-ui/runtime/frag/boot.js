@@ -204,7 +204,6 @@
   // the user's click or submit in silence. When RPC was compiled into
   // core that could not happen; carving it out reintroduced the risk, so
   // failure has to be loud, and a form has to still go somewhere.
-  const _rpcUnavailable = () => console.warn('[gofastr] RPC module unavailable — serve /__gofastr/runtime/rpc.js');
   const _E = (m, el, a, b) => (typeof Element === 'function' ? (el instanceof Element ? Element.prototype[m] : null) : el?.[m])?.call(el, a, b);
   const _isF = (n) => typeof HTMLFormElement === 'function' ? n instanceof HTMLFormElement : n?.tagName === 'FORM';
   const _conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
@@ -215,7 +214,7 @@
   };
   const _edit = (f) => [..._els(f)]
     .filter((c) => c.matches('input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type))
-    .flatMap((c) => [c, /^(checkbox|radio)$/.test(c.type) ? c.checked : c.value, ...(c.files || []), ...(c.selectedOptions || [])]);
+    .flatMap((c) => [c, c.checked, c.value, ...(c.files || []), ...(c.selectedOptions || [])]);
   // A submit button can override the form's action, encoding and browsing
   // context. Resolve those before deciding whether the browser should own it.
   const _formAttr = (form, submitter, name) => submitter?.hasAttribute('form' + name)
@@ -233,7 +232,7 @@
   const _ok = new WeakSet();
   Object.assign(window.__gofastr, { _E, _isF, _conn, _els, _eq, _res, _edit, _formAttr, _ok });
   const _rpcFormFallback = (form, submitter, o) => {
-    _rpcUnavailable();
+    _warnModuleUnavailable('RPC');
     if (!_conn(form)) return;
     const sub = submitter?.form === form ? submitter : null;
     const a = _formAttrs(form, sub);
@@ -284,7 +283,10 @@
   const _rpcClick = window.__gofastr._rpcClick = (n, e) => {
     if (!n || _isF(n) || _E('getAttribute', n, 'data-cui-rpc-trigger') === 'input') return;
     /^(checkbox|radio)$/.test(n.type) && !_E('getAttribute', n, 'data-cui-confirm') || e.preventDefault();
-    return _rpc(n).catch(_rpcUnavailable);
+    return _rpc(n).catch(() => {
+      _warnModuleUnavailable('RPC');
+      document.getElementsByName(n.name).forEach((c) => c.checked = c.defaultChecked);
+    });
   };
 
   if (!document.__fuiStaticDispatch && !document.__fuiGlobalDispatch) {
@@ -505,7 +507,7 @@
   // always-loaded runtime, and the loop body below is the same for
   // both tables: what it does with a descriptor is already right.
   const _interactionReplay = new WeakSet();
-  const _warnModuleUnavailable = (name) => console.warn('[gofastr] ' + name + ' module unavailable — retrying may help');
+  const _warnModuleUnavailable = (name) => console.warn('[gofastr] ' + name + ' module unavailable');
   // The selector is guarded, not trusted. The Go registry validates
   // every descriptor it builds, but the behaviours block is JSON the
   // host hands the page, and a hand-written or corrupted one can carry
