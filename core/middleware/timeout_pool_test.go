@@ -66,6 +66,15 @@ func TestTimeoutBigBufferNotPooled(t *testing.T) {
 	if poolableBody(bytes.NewBuffer(make([]byte, 0, maxPooledBody+1))) {
 		t.Error("a buffer past the cap was pooled")
 	}
+
+	big := newTimeoutWriter(httptest.NewRecorder())
+	_, _ = big.Write(make([]byte, maxPooledBody+1))
+	big.release()
+	for range 8 {
+		if b := timeoutBodies.Get().(*bytes.Buffer); !poolableBody(b) {
+			t.Fatalf("the pool handed out a %d byte buffer, over the %d cap", b.Cap(), maxPooledBody)
+		}
+	}
 }
 
 // TestTimeoutLateStreamWriteRefused: a handler that flushed and then
@@ -171,18 +180,18 @@ func TestTimeoutStreamFreesTheBuffer(t *testing.T) {
 	h := Timeout(time.Second)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		tw := w.(*timeoutWriter)
 		if tw.body == nil {
-			t.Fatal("no buffer before the first flush")
+			t.Error("no buffer before the first flush")
 		}
 		_, _ = w.Write([]byte("open "))
 		if err := http.NewResponseController(w).Flush(); err != nil {
-			t.Fatalf("flush: %v", err)
+			t.Errorf("flush: %v", err)
 		}
 		if tw.body != nil {
 			t.Error("the stream still holds its body buffer")
 		}
 		_, _ = w.Write([]byte("tick "))
 		if err := http.NewResponseController(w).Flush(); err != nil {
-			t.Fatalf("second flush: %v", err)
+			t.Errorf("second flush: %v", err)
 		}
 		_, _ = w.Write([]byte("tock"))
 	}))
@@ -198,7 +207,7 @@ func TestTimeoutHijackFreesTheBuffer(t *testing.T) {
 	rec := &lateCallRecorder{ResponseRecorder: httptest.NewRecorder()}
 	Timeout(time.Second)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if _, _, err := w.(http.Hijacker).Hijack(); err != nil {
-			t.Fatalf("hijack: %v", err)
+			t.Errorf("hijack: %v", err)
 		}
 		if w.(*timeoutWriter).body != nil {
 			t.Error("the hijacked writer still holds its body buffer")

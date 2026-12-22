@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -434,6 +435,7 @@ func cloneHeader(h http.Header) map[string][]string {
 }
 
 type responseRecorder struct {
+	mu         sync.Mutex // a handler may flush from one goroutine and write from another
 	header     http.Header
 	body       *bytes.Buffer
 	statusCode int
@@ -445,6 +447,8 @@ type responseRecorder struct {
 }
 
 func (r *responseRecorder) Header() http.Header {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.overflow {
 		return r.w.Header()
 	}
@@ -452,6 +456,12 @@ func (r *responseRecorder) Header() http.Header {
 }
 
 func (r *responseRecorder) WriteHeader(code int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.writeHeaderLocked(code)
+}
+
+func (r *responseRecorder) writeHeaderLocked(code int) {
 	if r.wrote || r.overflow {
 		return
 	}
@@ -474,20 +484,22 @@ func (r *responseRecorder) WriteHeader(code int) {
 }
 
 func (r *responseRecorder) Write(b []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if !r.wrote {
-		r.WriteHeader(http.StatusOK)
+		r.writeHeaderLocked(http.StatusOK)
 	}
 	if r.overflow {
 		return r.w.Write(b)
 	}
 	if r.maxBytes > 0 && r.body.Len()+len(b) > r.maxBytes {
-		r.streamThrough()
+		r.streamThroughLocked()
 		return r.w.Write(b)
 	}
 	return r.body.Write(b)
 }
 
-func (r *responseRecorder) streamThrough() {
+func (r *responseRecorder) streamThroughLocked() {
 	if r.overflow {
 		return
 	}
@@ -509,7 +521,9 @@ func (r *responseRecorder) streamThrough() {
 // FlushError is a streaming response's signal that its bytes must reach
 // the client now, so the response streams through and is not cached.
 func (r *responseRecorder) FlushError() error {
-	r.streamThrough()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.streamThroughLocked()
 	return http.NewResponseController(r.w).Flush()
 }
 
@@ -521,6 +535,8 @@ func (r *responseRecorder) Flush() { _ = r.FlushError() }
 func (r *responseRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	conn, rw, err := http.NewResponseController(r.w).Hijack()
 	if err == nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
 		r.overflow = true
 		r.body = &bytes.Buffer{}
 	}

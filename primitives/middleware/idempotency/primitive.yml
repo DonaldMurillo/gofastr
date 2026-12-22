@@ -22,6 +22,15 @@ invariants:
     enforced_by:
       - test: core/middleware.TestIdempotencyStreamKeepsNoBody
       - test: core/middleware.TestIdempotencyOverCapBodyIsFreed
+      - test: core/middleware.TestIdempotencyHijackIsNotStored
+  - id: refused-hijack-is-stored
+    rule: A hijack the connection refuses changes nothing in the recorder, so the answer the handler then writes is stored and replayed to the retry.
+    enforced_by:
+      - test: core/middleware.TestIdempotencyRefusedHijackIsStored
+  - id: recorder-takes-concurrent-calls
+    rule: The recorder guards the body it records with its own mutex, because Idempotency mounts inside the request timeout and a handler may flush from one goroutine while another writes.
+    enforced_by:
+      - test: framework.TestIdempotencyFlushWhileWriting
   - id: memory-store-judges-the-deploy-shape
     rule: The in-memory idempotency store refuses more than one replica and warns on a host that scales to zero.
     enforced_by:
