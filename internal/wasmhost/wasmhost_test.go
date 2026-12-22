@@ -107,8 +107,8 @@ func TestCloudflareFiles(t *testing.T) {
 		t.Errorf("wrangler.jsonc does not match the Worker: %+v", config)
 	}
 	// wrangler warns on every deploy about a rule that leaves fallthrough out.
-	if len(config.Rules) != 1 || config.Rules[0].Type != "CompiledWasm" || config.Rules[0].Fallthrough == nil {
-		t.Errorf("wrangler.jsonc has the module rules %+v, want one for .wasm that sets fallthrough", config.Rules)
+	if r := config.Rules; len(r) != 1 || r[0].Type != "CompiledWasm" || !slices.Equal(r[0].Globs, []string{"*.wasm"}) || r[0].Fallthrough == nil || *r[0].Fallthrough {
+		t.Errorf("wrangler.jsonc has the module rules %+v, want one for *.wasm with fallthrough false", r)
 	}
 	for _, m := range regexp.MustCompile(`from "\./([^"]+)"`).FindAllStringSubmatch(worker, -1) {
 		if files[m[1]] == nil {

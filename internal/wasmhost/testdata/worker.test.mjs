@@ -56,7 +56,10 @@ test("a log line keeps its level on the console", async (t) => {
     const levels = seen.filter((line) => line.includes("said by " + name)).map((line) => line.split(" ")[0]);
     assert.deepEqual(levels, ["debug", "info", "info", "warn", "error"], name);
   }
-  assert.deepEqual(seen.filter((line) => !line.includes("said by")), ["error no level=INFO at the start", "log level=ERROR on stdout"]);
+  assert.deepEqual(seen.filter((line) => !line.includes("said by")), [
+    "error no level=INFO at the start", "error level=WARN: no record", "error 2026/12/22 18:53:35 INFO: no record", `error {"level":"INFO"`,
+    "log level=ERROR on stdout",
+  ]);
 });
 
 test("a start that fails is tried again by the next request", async () => {

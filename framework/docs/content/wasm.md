@@ -118,12 +118,12 @@ cd dist/cloudflare
 npx wrangler deploy
 ```
 
-- **First deploy:** a new account needs a `workers.dev` address. Register it in the dashboard first, or `wrangler` tries to claim one named after the folder.
+- **First deploy:** a new account needs a `workers.dev` address. `wrangler` asks for one, but when a coding agent runs it, it registers the folder's name without asking. The address is part of every Worker's URL in the account, so register your own in the dashboard first.
 - **`wrangler.jsonc`** is written once and is then yours to edit: name, routes, variables. Later builds replace the other files and keep it. Commit it.
 - **Environment:** the app's environment is the Worker's variables and secrets. Set a secret with `npx wrangler secret put STRIPE_KEY`. `GOFASTR_SECRET` is generated and stored on the first start when you do not set it.
 - **Data:** the database and the app's files are stored in the Durable Object and survive restarts and deploys.
 - **Deploys:** an app in use can keep running the old version for up to 5 minutes. To switch at once, use `npx wrangler deploy --durable-objects-code-update-mode immediate` ([code updates](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)).
-- **Logs:** a line `slog` writes keeps its level. Anything else the app writes to stderr is logged as an error.
+- **Logs:** a `slog` record keeps its level when it comes from the JSON or text handler, or from the default one with `log`'s standard flags. Any other line on stderr is logged as an error, the later lines of a message with line breaks included.
 - **One object runs the app.** Every request goes to one place in Cloudflare's network, and one process answers it. It does not run a copy near each visitor.
 - **Size:** Cloudflare accepts a Worker of up to 64 MiB before compression and gives it 128 MB of memory ([limits](https://developers.cloudflare.com/workers/platform/limits/)). The build stops when the app is larger. `examples/teamwork` is 58 MiB.
 - **Sleep:** Cloudflare drops an idle object from memory and the next request starts the app again. [Cron](cron.md) jobs and [queue](queue.md) workers stop while it sleeps. To keep a schedule, add a cron trigger to `wrangler.jsonc`; each run wakes the app:
