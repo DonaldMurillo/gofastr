@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/middleware"
@@ -29,9 +27,8 @@ func csrfVisit(t *testing.T, h http.Handler, cookies ...*http.Cookie) (*http.Coo
 	return set[0], w.Body.String()
 }
 
-func csrfPost(h http.Handler, token, server string, cookies ...*http.Cookie) int {
+func csrfPost(h http.Handler, token string, cookies ...*http.Cookie) int {
 	r := httptest.NewRequest(http.MethodPost, "/", nil)
-	r = r.WithContext(WithServerCSRFToken(r.Context(), server))
 	r.Header.Set(CSRFHeaderName, token)
 	for _, c := range cookies {
 		r.AddCookie(c)
@@ -66,22 +63,19 @@ func TestCSRFInABrowserBuild(t *testing.T) {
 	elsewhere := CSRF()(http.HandlerFunc(echoToken))
 	planted := &http.Cookie{Name: own.Name, Value: "planted"}
 	for name, c := range map[string]struct {
-		h             http.Handler
-		token, server string
-		cookie        *http.Cookie
-		want          int
+		h      http.Handler
+		token  string
+		cookie *http.Cookie
+		want   int
 	}{
-		"its own token":                       {before, token, "", own, 200},
-		"after a restart":                     {after, token, "", own, 200},
-		"in another browser":                  {elsewhere, token, "", own, 403},
-		"the server's token":                  {after, serverToken, "", own, 403},
-		"the server's, which the caller has":  {after, serverToken, middleware.MaskCSRFToken(servers.Value), own, 200},
-		"another, while the caller has one":   {after, "other", serverToken, own, 403},
-		"the server's beside a planted one":   {after, serverToken, serverToken, planted, 403},
-		"the server's to a server":            {native, serverToken, serverToken, servers, 200},
-		"another to a server, named the same": {native, "other", "other", servers, 403},
+		"its own token":            {before, token, own, 200},
+		"after a restart":          {after, token, own, 200},
+		"in another browser":       {elsewhere, token, own, 403},
+		"the server's token":       {after, serverToken, own, 403},
+		"beside a planted cookie":  {after, "planted", planted, 403},
+		"the server's to a server": {native, serverToken, servers, 200},
 	} {
-		if got := csrfPost(c.h, c.token, c.server, c.cookie, servers); got != c.want {
+		if got := csrfPost(c.h, c.token, c.cookie, servers); got != c.want {
 			t.Errorf("%s: %d, want %d", name, got, c.want)
 		}
 	}
@@ -90,35 +84,6 @@ func TestCSRFInABrowserBuild(t *testing.T) {
 	r.AddCookie(own)
 	if !(middleware.CSRFConfig{}).Carries(withHeader(r, CSRFToken(r)), own.Value) {
 		t.Error("a page outside the middleware holds the server's token")
-	}
-}
-
-// An app can have the token sent elsewhere, and in larger forms.
-func TestCSRFInABrowserBuildLooksWhereTheAppSays(t *testing.T) {
-	t.Setenv("GOFASTR_WASM_HOST", "browser")
-	h := CSRF(func(c *middleware.CSRFConfig) { c.HeaderName, c.FormField, c.MaxFormBytes = "X-Token", "token", 2<<20 })(http.HandlerFunc(echoToken))
-	own, _ := csrfVisit(t, h)
-	form := func(field, token string) *http.Request {
-		body := url.Values{"a": {strings.Repeat("x", 1<<20)}, field: {token}}.Encode()
-		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		return r
-	}
-	header := httptest.NewRequest(http.MethodPost, "/", nil)
-	header.Header.Set("X-Token", "the server's")
-	for name, c := range map[string]struct {
-		r    *http.Request
-		want int
-	}{
-		"its header": {header, 200}, "its field": {form("token", "the server's"), 200}, "another field": {form(CSRFFormField, "the server's"), 403},
-		"another token": {form("token", "of nobody"), 403},
-	} {
-		c.r.AddCookie(own)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, c.r.WithContext(WithServerCSRFToken(t.Context(), "the server's")))
-		if w.Code != c.want {
-			t.Errorf("%s: %d, want %d", name, w.Code, c.want)
-		}
 	}
 }
 

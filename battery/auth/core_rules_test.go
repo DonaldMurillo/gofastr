@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,13 +21,14 @@ func (s failingCreateStore) CreateUser(context.Context, string, string, []string
 	return nil, errors.New("db down")
 }
 
+// panickingSender panics for one address, as the workers may take two notices in any order.
 type panickingSender struct {
-	calls atomic.Int32
-	sent  chan string
+	panics string
+	sent   chan string
 }
 
 func (s *panickingSender) Send(_ context.Context, to, _ string) error {
-	if s.calls.Add(1) == 1 {
+	if to == s.panics {
 		panic("sender exploded")
 	}
 	s.sent <- to
@@ -207,7 +207,7 @@ func TestRegisterStoreFailureIs500(t *testing.T) {
 }
 
 func TestDuplicateNoticeSenderPanicRecovered(t *testing.T) {
-	sender := &panickingSender{sent: make(chan string, 1)}
+	sender := &panickingSender{panics: "first@example.com", sent: make(chan string, 1)}
 	store := newMemoryUserStore()
 	mgr := New(AuthConfig{JWTSecret: "s", DevMode: true, UserStore: store, RegisterEmailSender: sender})
 	mgr.Use(NewCorePlugin())

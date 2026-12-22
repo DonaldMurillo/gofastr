@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -127,9 +126,9 @@ func TestAnOpenTransactionEndsBeforeAHandOver(t *testing.T) {
 	t.Parallel()
 	keep := make(chan context.Context, 1)
 	_, b := anaAndBen(t, later(keep))
-	d, ctx, her := b.copy.b.device, b.later(keep), b.id()
+	d, ctx, another, her := b.copy.b.device, b.later(keep), b.later(keep), b.id()
 	b.signIn("ben@example.com")
-	// Of two transactions, one has yet to use ana's context.
+	// Of two transactions, one has yet to use a context of ana's.
 	var open [2]*sql.Tx
 	for i, begin := range []context.Context{ctx, t.Context()} {
 		tx, err := b.copy.db.BeginTx(begin, &sql.TxOptions{ReadOnly: true}) // both can be open, as neither locks
@@ -143,7 +142,7 @@ func TestAnOpenTransactionEndsBeforeAHandOver(t *testing.T) {
 	go func() { synced <- b.copy.b.Sync(t.Context()) }()
 	b.untilShutTo(&d.sqlGate)
 	var n int
-	if err := open[1].QueryRowContext(ctx, `SELECT 1`).Scan(&n); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > gateGrace {
+	if err := open[1].QueryRowContext(another, `SELECT 1`).Scan(&n); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > gateGrace {
 		t.Errorf("a transaction that comes too late: %v after %v", err, time.Since(start))
 	}
 	if err := open[1].Rollback(); err != nil {
@@ -152,6 +151,9 @@ func TestAnOpenTransactionEndsBeforeAHandOver(t *testing.T) {
 	if _, err := open[0].ExecContext(ctx, addTask, testID(3), her, "Ana's"); err != nil {
 		t.Errorf("the open transaction: %v", err)
 	}
+	if err := b.copy.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks`).Scan(&n); err != nil {
+		t.Errorf("a read beside the open transaction: %v", err)
+	}
 	if err := open[0].Commit(); err != nil {
 		t.Errorf("the open transaction: %v", err)
 	}
@@ -159,6 +161,102 @@ func TestAnOpenTransactionEndsBeforeAHandOver(t *testing.T) {
 		t.Errorf("a sync for ben over ana's unsent task: %v after %v, want %v", err, time.Since(start), errOther)
 	}
 	wantRows(t, b.copy, "tasks", "title", map[string]string{testID(3): "Ana's"})
+}
+
+// A transaction that nobody ends, and BeginTx did not begin, reads what was
+// there before, so the next person must not get its connection.
+func TestSecurity_AnAbandonedSavepointShowsNothingToTheNextPerson(t *testing.T) {
+	t.Parallel()
+	keep := make(chan context.Context, 1)
+	v := later(keep)
+	s := startServer(t, sqliteDB(t), v)
+	register(t, s, ana)
+	register(t, s, "ben@example.com")
+	b := openBrowserWith(t, s, browserDB(t, "?_pragma=journal_mode(WAL)"), v)
+	b.signIn(ana)
+	b.sync()
+	b.visit()
+	b.create("tasks", map[string]any{"title": "Ana's"})
+	b.sync()
+
+	ctx := b.later(keep)
+	c, err := b.copy.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, text := range []string{"SAVEPOINT s", "SELECT COUNT(*) FROM tasks"} {
+		if _, err := c.ExecContext(ctx, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.signIn("ben@example.com")
+	synced := make(chan error, 1)
+	go func() { synced <- b.copy.b.Sync(t.Context()) }()
+	b.untilShutTo(&b.copy.b.device.sqlGate)
+	time.Sleep(50 * time.Millisecond)
+	if u := b.copy.b.device.now().User; u.Email != ana {
+		t.Errorf("the copy became %s's while ana's work had a transaction open", u.Email)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	wantRows(t, b.copy, "tasks", "title", map[string]string{})
+	b.visit()
+	his := b.create("tasks", map[string]any{"title": "Ben's"})
+	b.sync()
+	wantRows(t, b.copy, "tasks", "title", map[string]string{his: "Ben's"})
+}
+
+// Work that holds on to the database keeps the copy from being emptied, and
+// from saving that somebody else signed in.
+func TestSecurity_ACopyThatCannotBeSavedIsNobodysPage(t *testing.T) {
+	t.Parallel()
+	s := startServer(t, sqliteDB(t), variant{})
+	register(t, s, ana)
+	register(t, s, "ben@example.com")
+	b := openBrowserWith(t, s, browserDB(t, "?_pragma=busy_timeout(50)"), variant{})
+	b.signIn(ana)
+	b.sync()
+	b.visit()
+	b.create("tasks", map[string]any{"title": "Ana's"})
+	b.sync()
+	b.signInUnheard("ben@example.com")
+	letGo := holdDatabase(t, b.copy.db)
+	for range 2 { // the first does not get to ask who is here
+		if err := b.copy.b.Sync(t.Context()); err == nil {
+			t.Fatal("the copy was saved")
+		}
+	}
+	letGo()
+	if err := b.copy.b.device.change(t.Context(), func(*session) {}); err != nil {
+		t.Fatal(err)
+	}
+	if !b.copy.b.device.now().Unsure {
+		t.Error("the copy is still sure that ana is signed in")
+	}
+	b.sync()
+	b.wantPageOf("ben@example.com")
+}
+
+// Whoever has the only connection does not keep every request waiting.
+func TestAHandOverGivesUpOnAConnection(t *testing.T) {
+	t.Parallel()
+	_, b := anaAndBen(t, variant{})
+	b.copy.db.SetMaxOpenConns(1)
+	c, err := b.copy.db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	start := time.Now()
+	err = b.copy.b.device.inPeace(t.Context(), func(context.Context, *sql.Tx) error { return nil })
+	if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 2*gateLimit {
+		t.Errorf("%v after %v, want %v", err, took, context.DeadlineExceeded)
+	}
 }
 
 // inCopy has POST /work run do in the browser's copy.
@@ -258,11 +356,7 @@ func waitsForTheDatabase(t *testing.T, lock string, save saveIn) {
 	s := startServer(t, sqliteDB(t), v)
 	register(t, s, ana)
 	register(t, s, "ben@example.com")
-	conn, err := sql.Open("sqlite3-guarded", "file:"+filepath.ToSlash(filepath.Join(t.TempDir(), "app.db"))+"?_txlock="+lock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.Close() })
+	conn := browserDB(t, "?_txlock="+lock)
 	b = openBrowserWith(t, s, conn, v)
 	b.signIn(ana)
 	b.sync()
@@ -403,6 +497,12 @@ func TestSecurity_TheCopysSessionIsItsPersons(t *testing.T) {
 	get("nobody's copy", t.Context(), d.token+was.Copy, auth.ErrSessionNotFound)
 	d.session.Store(&was)
 
+	for id, want := range map[string]bool{was.User.ID: true, "ben": false, "": false} {
+		if u, _ := (copyUsers{auth.NewEntityUserStore(b.copy.db, "auth_users"), d}).FindByID(t.Context(), id); (u != nil) != want {
+			t.Errorf("the user %q: %+v", id, u)
+		}
+	}
+
 	r := note.request(t, "")
 	r.AddCookie(&http.Cookie{Name: "session_id", Value: "planted"})
 	r.AddCookie(&http.Cookie{Name: "other", Value: "kept"})
@@ -420,7 +520,13 @@ func TestSecurity_AContextIsOfOnePersonInOneTenant(t *testing.T) {
 	unsure := was
 	unsure.Unsure = true
 	d := &device{} // of an app that signs people in without battery/auth
+	was.User.Factor = factorPassed
 	d.session.Store(&was)
+	for id, want := range map[string]bool{"ana": true, "ben": false, "": false} {
+		if f, err := (copyFactors{d: d}).GetTwoFA(t.Context(), id); err != nil || (f != nil) != want {
+			t.Errorf("the second factor of %q: %+v, %v", id, f, err)
+		}
+	}
 	ctx := d.asPerson(note.request(t, ""), was).Context()
 	for name, c := range map[string]struct {
 		now                  session

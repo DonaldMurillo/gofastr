@@ -10,6 +10,10 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
 const ana = "ana@example.com"
@@ -67,6 +71,10 @@ func TestAPageOfTheCopyPostsToTheServer(t *testing.T) {
 	forged.crossSite = true
 	b.wantAnswer("another site's form", forged, http.StatusForbidden, "", true)
 	b.visit()
+	token, _ := b.tokens.Load(b.page)
+	forged.form.Set("_csrf", token.(string))
+	b.wantAnswer("another site's form with the page's token", forged, http.StatusForbidden, "", true)
+	b.visit()
 
 	unsigned := online
 	unsigned.page = "a page of the server"
@@ -85,6 +93,70 @@ func TestAPageOfTheCopyPostsToTheServer(t *testing.T) {
 	b.wantAnswer("ana's page, with ben signed in", online, http.StatusForbidden, "", true)
 	delete(b.jar.server, "session_id")
 	b.wantAnswer("ana's page, with nobody signed in", online, http.StatusOK, "nobody", true)
+}
+
+// The server's token is for requests the copy's own check let through, and
+// there is none.
+func TestSecurity_ACopyThatChecksNothingGivesNoTokenAway(t *testing.T) {
+	t.Parallel()
+	s := startServer(t, sqliteDB(t), variant{})
+	register(t, s, ana)
+	for name, csrf := range map[string]func() middleware.Middleware{
+		"no check": func() middleware.Middleware { return func(next http.Handler) http.Handler { return next } },
+		"all of it skipped": func() middleware.Middleware {
+			return auth.CSRF(func(c *middleware.CSRFConfig) { c.Skip = func(*http.Request) bool { return true } })
+		},
+	} {
+		b := signedIn(t, s, ana, variant{csrf: csrf})
+		b.wantAnswer(name+", in the copy", note, http.StatusOK, ana, false)
+		b.wantAnswer(name+", on the server", ask{method: "POST", path: "/online", fetch: true}, http.StatusForbidden, "", true)
+	}
+}
+
+// Ana's page of one tenant does not post to another one.
+func TestSecurity_APageOfTheCopyPostsToItsTenant(t *testing.T) {
+	t.Parallel()
+	v, current := inTenant("acme", &entity.ScopeConfig{MultiTenant: true})
+	_, b := anaOn(t, v)
+	online := ask{method: "POST", path: "/online", fetch: true}
+	b.wantAnswer("in its tenant", online, http.StatusOK, ana, true)
+	current.Store(new("globex"))
+	b.wantAnswer("in another", online, http.StatusForbidden, "", true)
+}
+
+// Some apps let nobody in who is not signed in, whatever they ask for. What a
+// post did to the session is not known before the server is asked.
+func TestAPageOfTheCopyPostsAgainBehindASignInWall(t *testing.T) {
+	t.Parallel()
+	_, b := anaOn(t, variant{more: func(app *framework.App, browser bool) {
+		if !browser {
+			return
+		}
+		app.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if auth.GetCurrentUser(r.Context()) == nil {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+	}})
+	for _, what := range []string{"once", "again"} {
+		b.wantAnswer(what, ask{method: "POST", path: "/online", fetch: true}, http.StatusOK, ana, true)
+	}
+}
+
+func TestALargeFormOfTheServerGoesThere(t *testing.T) {
+	t.Parallel()
+	_, b := anaOn(t, variant{csrf: func() middleware.Middleware {
+		return auth.CSRF(func(c *middleware.CSRFConfig) { c.MaxFormBytes = 4 << 20 })
+	}})
+	form := note.asForm()
+	form.form.Set("a", strings.Repeat("x", 2<<20))
+	b.wantAnswer("the copy's form", form, http.StatusOK, ana, false)
+	b.tokens.Store(b.page, b.serverToken())
+	b.wantAnswer("the server's form", form, http.StatusOK, ana, true)
 }
 
 // The runtime puts the token of a page it fetched into the open one, and keeps
@@ -122,6 +194,14 @@ func TestAPageOfTheCopyCanHoldTheServersToken(t *testing.T) {
 		t.Error("the pages show the token itself")
 	}
 	b.wantAnswer("the copy's form", note.asForm(), http.StatusOK, ana, false)
+
+	// The app's own check has the last word: without the copy's cookie there is
+	// nothing the token could stand for.
+	b.online()
+	b.visit()
+	b.tokens.Store(b.page, b.serverToken())
+	delete(b.jar.shared, auth.BrowserCSRFPrefix+auth.CSRFCookieName)
+	b.wantAnswer("the server's token without the copy's cookie", note, http.StatusForbidden, "", false)
 }
 
 // The copy knows one person, and only the server knows whose a key is.
@@ -154,6 +234,49 @@ func TestTheSecondFactorCountsInTheCopy(t *testing.T) {
 	b.sync()
 	b.offline()
 	b.wantAnswer("a factor passed", vault, http.StatusOK, ana, false)
+}
+
+// An app can sign people in without battery/auth. In the copy its middleware
+// finds no session, and leaves the person who is there.
+func TestAnAppThatSignsPeopleInItself(t *testing.T) {
+	t.Parallel()
+	v := variant{
+		session: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if c, err := r.Cookie("session_id"); err == nil {
+					r = r.WithContext(handler.SetUser(r.Context(), &auth.BasicUser{ID: c.Value, Email: c.Value}))
+				}
+				next.ServeHTTP(w, r)
+			})
+		},
+		signIn: func(cfg *Config, _ bool) { cfg.Auth, cfg.Online = nil, []string{"/enter"} },
+		more: func(app *framework.App, _ bool) {
+			app.Router().Post("/enter", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.SetCookie(w, &http.Cookie{Name: "session_id", Value: r.FormValue("as"), HttpOnly: true, Path: "/"})
+			}))
+		},
+	}
+	s := startServer(t, sqliteDB(t), v)
+	b := openBrowserWith(t, s, sqliteDB(t), v)
+	enter := func(who string) {
+		t.Helper()
+		b.do(ask{path: "/"})
+		if a := b.do(ask{method: "POST", path: "/enter", form: url.Values{"as": {who}}, fetch: true}); a.status != http.StatusOK || !a.fromNetwork {
+			t.Fatalf("%s signs in: %d %s, from the server: %v", who, a.status, a.body, a.fromNetwork)
+		}
+		b.sync()
+	}
+	enter(ana)
+	b.offline()
+	b.wantPageOf(ana)
+	b.wantAnswer("a handler of the copy", note, http.StatusOK, ana, false)
+	id := b.create("tasks", map[string]any{"title": "Ana's"})
+	b.online()
+	b.sync()
+	wantRows(t, s, "tasks", "user_id", map[string]string{id: ana})
+	enter("ben")
+	b.wantPageOf("ben")
+	wantRows(t, b.copy, "tasks", "title", map[string]string{})
 }
 
 // breaking is a store that can fail.

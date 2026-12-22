@@ -198,11 +198,26 @@ func (d *device) change(ctx context.Context, edit func(*session)) error {
 	})
 }
 
+// doubt makes the copy unsure who is signed in, also when that cannot be saved.
+func (d *device) doubt(ctx context.Context) error {
+	err := d.saving(func() error {
+		s := d.now()
+		s.Unsure = true
+		d.session.Store(&s)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return d.change(ctx, func(*session) {})
+}
+
 func (d *device) save(ctx context.Context, tx *sql.Tx, edit func(*session)) error {
 	s, err := readSession(ctx, tx)
 	if err != nil {
 		return err
 	}
+	s.Unsure = s.Unsure || d.now().Unsure
 	edit(s)
 	next, err := json.Marshal(s)
 	if err != nil {

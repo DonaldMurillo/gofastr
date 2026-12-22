@@ -247,7 +247,7 @@ func (d *device) answer(w http.ResponseWriter, r *http.Request, next http.Handle
 	if !d.rememberPage(w, r) {
 		return true
 	}
-	r = d.asPerson(r, s)
+	r = withOwnToken(d.asPerson(r, s), next, s.CSRF)
 	if routedPath(r) == Path+"/changes" && r.Method == http.MethodPost {
 		if d.serveChange(w, r) {
 			leave()
@@ -305,7 +305,7 @@ func (d *device) reachable(w http.ResponseWriter, r *http.Request, next http.Han
 	if !s.Ready {
 		return true
 	}
-	ours := unsafeMethod(r) && d.fromOurPage(r) && d.signed(r, next, s)
+	ours := unsafeMethod(r) && !handler.IsCrossSiteRequest(r) && d.fromOurPage(r) && d.signed(r, next, s)
 	if !ours && (s.Unsure || !script) {
 		return true
 	}

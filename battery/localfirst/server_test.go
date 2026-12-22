@@ -203,8 +203,8 @@ func TestMalformedSyncIsRefused(t *testing.T) {
 	})
 }
 
-// The change is sent again: the receipt could not be read, so that it was not
-// applied before is not known.
+// Whether an older build applied the change is not known, so it is not refused
+// but sent again under its number.
 func TestUnknownEntityWhileTheDatabaseFails(t *testing.T) {
 	t.Parallel()
 	s := startServer(t, sqliteDB(t), variant{})
@@ -212,9 +212,9 @@ func TestUnknownEntityWhileTheDatabaseFails(t *testing.T) {
 	if _, err := s.db.Exec(`DROP TABLE localfirst_applied`); err != nil {
 		t.Fatal(err)
 	}
-	status, out, body := b.raw(syncRequest{User: b.id(), Copy: "a", Ops: []op{{N: 1, Entity: "songs", ID: testID(1), Delete: true}}, Have: map[string]held{}})
-	if status != http.StatusOK || len(out.Refused) != 1 || out.Refused[0].Status != http.StatusInternalServerError || out.Refused[0].Text == "" {
-		t.Errorf("%d %s, want one failure", status, body)
+	status, _, body := b.raw(syncRequest{User: b.id(), Copy: "a", Ops: []op{{N: 1, Entity: "songs", ID: testID(1), Delete: true}}, Have: map[string]held{}})
+	if status != http.StatusInternalServerError {
+		t.Errorf("%d %s, want no answer about the change", status, body)
 	}
 }
 

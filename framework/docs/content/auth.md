@@ -255,7 +255,7 @@ Every POST form must then carry the token:
 - In a plain handler, use `auth.CSRFInputHTML(r)` or `auth.CSRFToken(r)`.
 - JavaScript sends the token in the `X-CSRF-Token` header (`auth.CSRFHeaderName`). Read it from the cookie, which is not HttpOnly: on HTTPS the middleware names it `__Host-auth_csrf`, on plain HTTP `auth_csrf` (`auth.CSRFCookieName`). Check the `__Host-` name first.
 
-In a [browser build](wasm.md) `auth.CSRF` puts `auth.BrowserCSRFPrefix` in front of the cookie's name, as in `gofastr_auth_csrf`, so the app in the browser and a server at the same address keep a cookie each. Without a key of yours it makes one from the `GOFASTR_SECRET` of that browser, so an open page can still save after the browser restarted the app. When such an app also shows pages of its server, `auth.WithServerCSRFToken(ctx, token)` on the request context lets a request through that carries `token`, the one the server gave this browser. [`battery/localfirst`](local-first.md) sets it for you.
+In a [browser build](wasm.md) `auth.CSRF` puts `auth.BrowserCSRFPrefix` in front of the cookie's name, as in `gofastr_auth_csrf`, so the app in the browser and a server at the same address keep a cookie each. Without a key of yours it makes one from the `GOFASTR_SECRET` of that browser, so an open page can still save after the browser restarted the app. Have a script in a page of such an app read the token from `<meta name="csrf-token">`, not from a cookie: the server's cookie is there too.
 
 Bearer tokens (`Authorization: Bearer`, `X-API-Key`), verified embed exchanges, and `App.InProcessHandler()` calls skip CSRF; Basic/Digest/Negotiate do not.
 

@@ -74,7 +74,7 @@ invariants:
       - test: internal/wasmhost.TestTheAppThatRunsHearsHowARequestEnded
       - test: internal/wasmhost.TestWorkerRunsTheApp
   - id: app-names-the-servers-csrf-token
-    rule: A browser build passes a request on with the app's X-Gofastr-Csrf as its X-CSRF-Token, in place of what the page sent, on that request only; the page never sees the header, nor does the client of a Cloudflare build.
+    rule: A browser build passes a request on with the app's X-Gofastr-Csrf as its X-CSRF-Token, in place of what the page sent, on that request only, a beacon's included; the page never sees the header, nor does the client of a Cloudflare build.
     enforced_by:
       - test: internal/wasmhost.TestTheServerGetsTheTokenTheAppNames
       - test: internal/wasmhost.TestWorkerRunsTheApp

@@ -73,8 +73,7 @@ few lines, and link the PR or the docs page for the rest.
   without a connection, and syncs it with your server. The copy is the same
   app built with `gofastr build --target=browser`. `CrudHandler.Copy`,
   `CrudHandler.CreateWithID`, `CrudHandler.Refusal`, `auth.SessionManager`,
-  `auth.WithServerCSRFToken`, `auth.BrowserCSRFPrefix`,
-  `(*auth.TwoFAPlugin).SetStore`,
+  `auth.BrowserCSRFPrefix`, `(*auth.TwoFAPlugin).SetStore`,
   `middleware.CSRFConfig.Carries`, `sqlite/guard` and
   `framework.SchemaPreparer`, for a battery that rearranges its tables before
   they are migrated, are new. In a browser build `auth.CSRF` puts `gofastr_`

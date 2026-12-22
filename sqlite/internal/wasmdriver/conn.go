@@ -94,12 +94,18 @@ func (c *conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, e
 
 func (c *conn) Commit() error {
 	_, err := c.ExecContext(c.tx, "COMMIT", nil)
-	if err != nil && c.db != 0 {
-		if open, stateErr := c.call("inTransaction", c.db); stateErr == nil && open.Bool() {
-			_ = c.Rollback()
-		}
+	if err != nil && c.InTransaction() {
+		_ = c.Rollback()
 	}
 	return err
+}
+
+func (c *conn) InTransaction() bool {
+	if c.db == 0 {
+		return false
+	}
+	open, err := c.call("inTransaction", c.db)
+	return err == nil && open.Bool()
 }
 
 func (c *conn) Rollback() error {

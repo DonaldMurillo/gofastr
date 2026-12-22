@@ -2,13 +2,12 @@ package localfirst
 
 import (
 	"database/sql"
-	"database/sql/driver"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
 
-	"github.com/DonaldMurillo/gofastr/sqlite/guard"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 var building sync.Mutex
@@ -29,14 +28,7 @@ func inBuild(browser bool) (done func()) {
 }
 
 // The SQLite of a browser build is guarded, and this makes the test's one the same.
-func init() {
-	conn, err := sql.Open("sqlite3", "")
-	if err != nil {
-		panic(err)
-	}
-	defer conn.Close()
-	sql.Register("sqlite3-guarded", guard.Driver(conn.Driver().(driver.DriverContext)))
-}
+func init() { sql.Register("sqlite3-guarded", sqltest.GuardedSQLite()) }
 
 func testID(i int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", i) }
 

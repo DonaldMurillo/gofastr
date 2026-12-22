@@ -27,6 +27,7 @@ import (
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -73,7 +74,9 @@ type variant struct {
 	more    func(app *framework.App, browser bool) // before the battery is registered
 	opts    []framework.AppOption
 	signIn  func(cfg *Config, browser bool)
-	base    string // AuthConfig.BasePath
+	session middleware.Middleware        // when not auth.SessionMiddleware
+	csrf    func() middleware.Middleware // when not auth.CSRF with its defaults
+	base    string                       // AuthConfig.BasePath
 }
 
 // tasksApp is one app: lists, their tasks, and tags anyone may read but only
@@ -123,8 +126,14 @@ func tasksApp(conn *sql.DB, browser bool, v variant) (*half, error) {
 	if err := mgr.Init(app); err != nil {
 		return nil, err
 	}
-	app.Use(auth.SessionMiddleware(mgr))
-	app.Use(auth.CSRF(auth.WithCSRFAuthRoutes(mgr)))
+	if v.session == nil {
+		v.session = auth.SessionMiddleware(mgr)
+	}
+	app.Use(v.session)
+	if v.csrf == nil {
+		v.csrf = func() middleware.Middleware { return auth.CSRF(auth.WithCSRFAuthRoutes(mgr)) }
+	}
+	app.Use(v.csrf())
 	policy := framework.NewRolePolicy()
 	policy.Grant("staff", "tags:read", "tags:write")
 	policy.Grant("reader", "tags:read")
@@ -211,9 +220,12 @@ func (h *half) serve(t *testing.T) {
 	})
 }
 
-func sqliteDB(t *testing.T) *sql.DB {
+func sqliteDB(t *testing.T) *sql.DB { return browserDB(t, "") }
+
+// browserDB is an SQLite of its own, with the parameters params.
+func browserDB(t *testing.T, params string) *sql.DB {
 	t.Helper()
-	conn, err := sql.Open("sqlite3-guarded", "file:"+filepath.ToSlash(filepath.Join(t.TempDir(), "app.db")))
+	conn, err := sql.Open("sqlite3-guarded", "file:"+filepath.ToSlash(filepath.Join(t.TempDir(), "app.db"))+params)
 	if err != nil {
 		t.Fatal(err)
 	}

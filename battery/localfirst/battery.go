@@ -140,6 +140,7 @@ func (b *Battery) Init(app *framework.App) error {
 		for _, e := range entities {
 			b.device.watchWrites(e)
 		}
+		app.Router().Get(tokenPath, http.HandlerFunc(serveToken))
 		app.Router().Post(tokenPath, http.HandlerFunc(serveToken))
 		app.WrapServer(b.device.wrap)
 		return b.addScript()

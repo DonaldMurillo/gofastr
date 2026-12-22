@@ -66,11 +66,13 @@ func (s *server) applyOne(ctx context.Context, user, copy string, o op) (*refusa
 		return nil, err
 	}
 	e := s.entity(o.Entity)
+	var known, first bool
 	var written *db.CommitQueue // what the change has run once it is committed
 	body, bad := e.body(o)
-	err = s.app.InTx(e.asked(ctx, o), func(ctx context.Context, tx *sql.Tx) error {
+	err = s.app.InTx(e.asked(ctx, o), func(ctx context.Context, tx *sql.Tx) (err error) {
 		// An older version of the app may have applied what this one refuses.
-		if first, err := mark.leave(ctx, tx); err != nil || !first {
+		first, err = mark.leave(ctx, tx)
+		if known = err == nil; !known || !first {
 			return err
 		}
 		if bad != nil {
@@ -82,7 +84,12 @@ func (s *server) applyOne(ctx context.Context, user, copy string, o op) (*refusa
 		written, _ = db.CommitQueueFromContext(ctx)
 		return nil
 	})
-	if err != nil && written != nil {
+	switch {
+	case !known:
+		return nil, err
+	case !first:
+		return nil, nil // applied before, however this transaction ended
+	case err != nil && written != nil:
 		s.app.Logger().WarnContext(ctx, "localfirst: commit a change", "err", err)
 		switch made, err := s.applied(ctx, mark); {
 		case err != nil:
@@ -113,9 +120,6 @@ func (s *server) refusal(ctx context.Context, e *replicated, o op, body map[stri
 		no.Status, no.Text = http.StatusNotFound, reasonGone.Text(ctx)
 	case errors.Is(err, errForbidden):
 		no.Status, no.Text = http.StatusForbidden, reasonForbidden.Text(ctx)
-	case e == nil:
-		s.app.Logger().WarnContext(ctx, "localfirst: look for the receipt of a change", "err", err)
-		no.Status, no.Text = http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError).Text(ctx)
 	default:
 		no.Status, no.Text, no.Fields = e.ch.Refusal(ctx, err, body)
 	}

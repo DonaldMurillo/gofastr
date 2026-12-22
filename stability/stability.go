@@ -83,6 +83,7 @@ var manifest = []rule{
 	{"battery/rtc", Experimental},
 	{"battery/service", Experimental},
 	{"battery/telemetry", Experimental},
+	{"sqlite/guard", Experimental},
 
 	// --- Provisional: supported, not yet frozen ---
 	{"framework", Provisional},

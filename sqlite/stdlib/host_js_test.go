@@ -60,6 +60,20 @@ func TestDriverAsksTheGuard(t *testing.T) {
 	mustExec(t, db, "CREATE TABLE t (n INTEGER)")
 	refusal := errors.New("no")
 	ctx := guard.With(t.Context(), func(context.Context, bool) (func(), error) { return nil, refusal })
+	left := 0
+	first := guard.With(t.Context(), func(context.Context, bool) (func(), error) { return func() { left++ }, nil })
+	c, err := db.Conn(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"SAVEPOINT s", "SELECT n FROM t"} {
+		if _, err := c.ExecContext(first, text); err != nil || left != 0 {
+			t.Errorf("%s: %v, and %d left while the transaction is open", text, err, left)
+		}
+	}
+	if err := c.Close(); err != nil || left != 1 {
+		t.Errorf("a connection given back with its transaction open: %v, and %d left", err, left)
+	}
 	if _, err := db.ExecContext(ctx, "INSERT INTO t VALUES (1)"); !errors.Is(err, refusal) {
 		t.Errorf("a refused statement: %v", err)
 	}
