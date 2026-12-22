@@ -347,15 +347,26 @@ func (m *AuthManager) mailedFlows() []mailedFlow {
 	return flows
 }
 
-// WithdrawMailedSignIns ends the codes and links already mailed to email, so none signs in to a later account.
+// WithdrawMailedSignIns ends what was already mailed to email while the account had it: codes and links, which
+// name the address, and password-reset links, which name the account. None signs in to a later account.
 // One being redeemed at that moment reaches only the account that held the address when it was read. If none did
 // and InviteOnly is off, it still finishes as a first sign-in.
-func (m *AuthManager) WithdrawMailedSignIns(ctx context.Context, email string) error {
+func (m *AuthManager) WithdrawMailedSignIns(ctx context.Context, userID, email string) error {
+	if userID == "" {
+		return errors.New("auth: WithdrawMailedSignIns needs the id of the account that had the address")
+	}
 	address, err := m.canonicalizeEmail(email)
 	if err != nil {
 		return err
 	}
 	var failed error
+	if reset, ok := m.plugins["password-reset"].(*PasswordResetPlugin); ok {
+		_, supported, err := purgePurposeTokens(ctx, reset.store, purposeReset, userID)
+		if err == nil && !supported {
+			err = fmt.Errorf("auth: the %s token store does not implement MagicLinkTokenPurger", purposeReset)
+		}
+		failed = errors.Join(failed, err)
+	}
 	for _, f := range m.mailedFlows() {
 		_, supported, err := purgePurposeTokens(ctx, f.store, f.purpose, address)
 		if _, peeks := f.store.(MagicLinkTokenPeeker); err == nil && (!supported || !peeks) {

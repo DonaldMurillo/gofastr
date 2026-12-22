@@ -14,4 +14,4 @@ var uploadJS string
 const UploadBehaviorName = "headless-upload"
 
 var _ = uiregistry.RegisterBehavior(UploadBehaviorName, uploadJS,
-	uiregistry.Markers("[data-hui-drop-max]", "[data-hui-drop-clear]"))
+	uiregistry.Markers("[data-hui-drop]"))

@@ -252,7 +252,7 @@ func TestWithdrawMailedSignIns(t *testing.T) {
 	sent := f.do(http.MethodPost, "/auth/email-code/send", "application/json", `{"email":"elena@client.test"}`)
 	code := f.mail.one(t).body
 
-	if err := f.mgr.WithdrawMailedSignIns(ctx, " Elena@Client.test "); err != nil {
+	if err := f.mgr.WithdrawMailedSignIns(ctx, "her-id", " Elena@Client.test "); err != nil {
 		t.Fatal(err)
 	}
 	if got := hers(); got != http.StatusUnauthorized {
@@ -272,7 +272,7 @@ func TestWithdrawMailedSignIns(t *testing.T) {
 		}{NewMemoryMagicLinkTokenStore(), NewMemoryMagicLinkTokenStore()},
 	} {
 		f.links.tokenStore = store
-		if err := f.mgr.WithdrawMailedSignIns(ctx, "elena@client.test"); err == nil {
+		if err := f.mgr.WithdrawMailedSignIns(ctx, "her-id", "elena@client.test"); err == nil {
 			t.Errorf("a store that cannot %s was not reported", name)
 		}
 	}
@@ -295,7 +295,7 @@ func (s *afterRedeem) RedeemToken(ctx context.Context, token string) (string, er
 
 func (f *inviteOnlyRig) withdraw(t *testing.T, email string) {
 	t.Helper()
-	if err := f.mgr.WithdrawMailedSignIns(context.Background(), email); err != nil {
+	if err := f.mgr.WithdrawMailedSignIns(context.Background(), "her-id", email); err != nil {
 		t.Error(err)
 	}
 }

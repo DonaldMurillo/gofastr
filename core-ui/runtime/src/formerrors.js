@@ -256,7 +256,8 @@
     if (!on[0]) return;
     const p = field ? box.querySelector(':scope>' + ERR) : box.nextElementSibling;
     if (p?.matches(ERR)) drop(p, on);
-    on.forEach((c) => c.removeAttribute('aria-invalid'));
+    // What the browser or a JSON field's own check still refuses stays marked.
+    on.forEach((c) => c.matches(':user-invalid') || c.validity?.customError || c.removeAttribute('aria-invalid'));
   });
 
   // A page the reader navigated to keeps no other page's refusal.

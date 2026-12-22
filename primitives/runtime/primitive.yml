@@ -270,10 +270,11 @@ invariants:
       - test: core-ui/runtime.TestRefusalNamesTheGroupAndClearsOnNavigation
       - test: core-ui/runtime.TestRuntimeModule_FormErrors
   - id: a-refusal-is-shown-once-where-it-can-be-fixed
-    rule: A refusal that names no field is the last line of a form the reader types into, and a toast only when that line is out of sight or the form is just a button; a refused field loses its mark, its description and its message once the reader changes it, and the other fields keep theirs.
+    rule: A refusal that names no field is the last line of a form the reader types into, and a toast only when that line is out of sight or the form is just a button; a refused field loses its mark, its description and its message once the reader changes it, unless the browser or the field's own check still refuses the value, and the other fields keep theirs.
     enforced_by:
       - test: core-ui/runtime.TestRefusalNamingNoFieldStaysInTheForm
       - test: core-ui/runtime.TestAChangedFieldLosesItsRefusal
+      - test: core-ui/runtime.TestAChangedFieldKeepsAnotherChecksMark
   - id: autogrow-defers-to-field-sizing
     rule: Where CSS.supports reports field-sizing content, the textarea module sets field-sizing content on each autogrow textarea, with its rows and cols as minimum block and inline size, the inline one capped at its container, so an empty one keeps its rendered size, and measures nothing after (no inline height, no ResizeObserver); elsewhere its scrollHeight fallback grows it, a hidden textarea included.
     enforced_by:
