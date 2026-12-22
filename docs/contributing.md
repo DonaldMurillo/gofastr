@@ -50,7 +50,7 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
 ## Common operations
 
 - **Build / run the example website**: `./scripts/dev-watch.sh` (auto-rebuild + livereload, port `:8082`). Dev-watch writes to `/tmp/` because the watched tree must stay clean.
-- **Build canonical binaries**: `make build` (→ `dist/gofastr`, `dist/kiln`) or `make build-all` (also builds every example into `dist/examples/`). The `dist/` directory is the **only** sanctioned build output location and is gitignored.
+- **Build canonical binaries**: `make build` (→ `dist/gofastr`, `dist/kiln`) or `make build-all` (also builds `site` and `meridian` into `dist/examples/`). The `dist/` directory is the **only** sanctioned build output location and is gitignored.
 - **Test what you changed**: `make test`. Every local gate (`make test`,
   `make analyze`, `make test-race`, `make test-pg`, the pre-commit and
   pre-push hooks, `make red-tests`, `scripts/coverage-floors.sh`) and CI's

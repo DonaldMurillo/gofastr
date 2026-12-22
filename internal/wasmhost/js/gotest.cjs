@@ -19,6 +19,7 @@ if (node.env.GOFASTR_WASM_DISK === "memory") {
   fs = disk(memoryStore());
   commit = () => fs.flush();
   cwd = () => "/";
+  globalThis.gofastrTestUnsaved = () => fs.flush() !== undefined;
   const output = {1: node.stdout, 2: node.stderr};
   const {write} = fs;
   fs.write = (fd, buffer, offset, length, position, done) => {
@@ -41,7 +42,10 @@ const go = new Go();
 go.argv = node.argv.slice(2);
 go.env = Object.fromEntries(Object.entries(node.env).filter(([name]) => passed.test(name)));
 go.env.TMPDIR ??= require("os").tmpdir();
-if (fs !== nodeFS) go.env.TMPDIR = "/tmp";
+if (fs !== nodeFS) {
+  fs.mkdirSync("/stored"); // Nothing under /tmp reaches the store.
+  go.env.TMPDIR = "/stored";
+}
 const exit = (code) => node.exit(code);
 go.exit = exit;
 WebAssembly.instantiate(nodeFS.readFileSync(node.argv[2]), go.importObject).then(({instance}) => {

@@ -211,6 +211,14 @@ func (c *conn) each(ctx context.Context, query string, run func(s *stmt, final b
 	return nil
 }
 
+// saved waits until what the call that ended with err committed is stored.
+func (c *conn) saved(err error) error {
+	if unsaved := await(c.Get("pending")); unsaved != nil {
+		return errors.Join(err, unsaved)
+	}
+	return err
+}
+
 func (c *conn) compile(ctx context.Context, sql []byte, at int) (*stmt, int, error) {
 	if bytes.IndexByte(sql, 0) >= 0 {
 		return nil, 0, errors.New("sqlite: the statement holds a NUL byte")
@@ -433,7 +441,7 @@ func (r *rows) fetch() error {
 	}
 	v, err := r.s.c.call("step", r.s.handle, batchRows, batchBytes)
 	if err != nil {
-		return err
+		return r.s.c.saved(err)
 	}
 	b := bytesFromJS(v)
 	flags := b[0]
@@ -451,7 +459,7 @@ func (r *rows) fetch() error {
 		r.result = result{changes: int64(binary.LittleEndian.Uint64(b[5:])), lastID: int64(binary.LittleEndian.Uint64(b[13:]))}
 	}
 	if flags&flagPending != 0 {
-		return await(r.s.c.Get("pending"))
+		return r.s.c.saved(nil)
 	}
 	return nil
 }
@@ -478,10 +486,8 @@ func (r *rows) Close() error {
 	var err error
 	if !r.done && s.c.db != 0 {
 		r.done = true
-		pending, resetErr := s.c.call("reset", s.handle)
-		if err = resetErr; err == nil {
-			err = await(pending)
-		}
+		_, err = s.c.call("reset", s.handle)
+		err = s.c.saved(err)
 	}
 	r.left = 0
 	if r.owned {

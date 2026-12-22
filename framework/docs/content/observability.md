@@ -4,7 +4,7 @@ GoFastr integrates with OpenTelemetry and structured logging through a thin opt-
 
 ## Quickstart
 
-Enable request, SQL, cron, and job tracing on your app:
+Trace every HTTP request:
 
 ```go
 app := framework.NewApp(
@@ -12,6 +12,8 @@ app := framework.NewApp(
 	framework.WithTracing(),
 )
 ```
+
+Cron runs and queue jobs are traced whenever a `TracerProvider` is installed, with or without `WithTracing()`. SQL needs its database opened with [`tracing.OpenDB`](#spans-for-sql-jobs-and-outbound-calls).
 
 Configure an OpenTelemetry `TracerProvider` for external OTLP export (or register the [`battery/telemetry`](telemetry.md) plugin for zero-infra local files on disk). Every incoming HTTP request starts a root span named by method and matched route pattern (never raw paths with high-cardinality IDs).
 
@@ -21,11 +23,11 @@ When `framework.WithTracing()` is enabled alongside [`battery/log`](log.md), eve
 
 ## Spans for SQL, jobs, and outbound calls
 
-Passing `ctx` through GoFastr's primitives creates child spans under the active trace:
+What each part records:
 
 - **HTTP requests:** root server span with method, route template, status code, and error recording on 5xx.
-- **SQL queries:** open your DB with `tracing.OpenDB` or wrap its driver with `tracing.WrapConnector` (`core/tracing`) to record operation, table/entity context, and latency (SQL literals/parameters are never put in span attributes to avoid leaking PII or secrets). Pair with `framework/slowquery` to log slow queries above a threshold. On failure the slow query log records an `err` category and may include `sqlstate` or a numeric `driver_code`. It omits the driver message.
-- **Background jobs (`battery/queue`):** `Enqueue` injects trace context into job metadata and workers extract it as a linked/child span when executing, preserving end-to-end causality from HTTP request to worker execution.
+- **SQL queries:** open your DB with `tracing.OpenDB` or wrap its driver with `tracing.WrapConnector` (`core/tracing`) to record each statement as a child span of the `ctx` you pass, named by its first keyword, with the database system and the query text. Literals are redacted and parameters are left out, so no user data or secret reaches a span. Pair with `framework/slowquery` to log slow queries above a threshold. On failure the slow query log records an `err` category and may include `sqlstate` or a numeric `driver_code`. It omits the driver message.
+- **Background jobs (`battery/queue`):** each attempt starts its own trace named `process <job type>`, with the job ID, lane and attempt number. It is not linked to the request that enqueued the job; put an ID of your own in the payload to match the two.
 - **Cron jobs (`framework.Scheduler`):** each firing starts a root trace named `cron <job name>` and marks the span failed on returned error or panic.
 - **Outbound HTTP / webhooks:** propagate `traceparent` headers on outbound calls using `otelhttp` or your configured propagator.
 

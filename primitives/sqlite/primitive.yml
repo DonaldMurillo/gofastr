@@ -34,9 +34,14 @@ invariants:
       - test: sqlite/stdlib.TestDriverRefusesALockedWriteAfterTheTimeout
       - test: sqlite/stdlib.TestDriverInWebAssembly
   - id: a-commit-is-stored
-    rule: What a committed transaction wrote is in the file, and in a WebAssembly build in the host's store, when the call that committed it returns.
+    rule: What a statement or transaction committed is in the file, and in a WebAssembly build in the host's store, when the call that committed it returns, also when that call returns an error, as INSERT OR FAIL does after the rows it keeps.
     enforced_by:
       - test: sqlite/stdlib.TestDriverKeepsWhatItCommitted
+      - test: sqlite/stdlib.TestDriverInWebAssembly
+  - id: a-failed-commit-is-reported
+    rule: A statement whose commit fails after it gave rows returns that error from the next read or from closing the rows, on both drivers.
+    enforced_by:
+      - test: sqlite/stdlib.TestDriverReportsAFailureAfterTheFirstRow
       - test: sqlite/stdlib.TestDriverInWebAssembly
 decisions:
   - id: busy-waiting-in-go

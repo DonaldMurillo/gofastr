@@ -289,6 +289,26 @@ func TestDriverStopsForACancelledContext(t *testing.T) {
 	mustExec(t, db, "SELECT 1")
 }
 
+func TestDriverReportsAFailureAfterTheFirstRow(t *testing.T) {
+	db := openFile(t, "")
+	mustExec(t, db, "CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+	mustExec(t, db, "CREATE TABLE child (parent INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)")
+	for _, rows := range []int{1, 5000} {
+		var n int
+		err := db.QueryRow("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < ?) INSERT INTO child SELECT n FROM c RETURNING parent", rows).Scan(&n)
+		if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+			t.Errorf("%d rows whose commit fails gave %d, %v", rows, n, err)
+		}
+	}
+	var n int
+	if err := db.QueryRow("SELECT CASE n WHEN 1 THEN 1 ELSE abs(-9223372036854775807 - 1) END FROM (SELECT 1 AS n UNION ALL SELECT 2)").Scan(&n); err != nil || n != 1 {
+		t.Errorf("a failure in a row nobody read gave %d, %v", n, err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM child").Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d rows were kept, %v", n, err)
+	}
+}
+
 func TestDriverKeepsWhatItCommitted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kept.db")
 	for _, params := range []string{"?_pragma=journal_mode(WAL)", "?_pragma=journal_mode(DELETE)"} {

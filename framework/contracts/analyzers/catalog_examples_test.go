@@ -177,6 +177,7 @@ var examplesNeedingMoreContext = map[string]string{
 	contracts.RuleBareThemeLiteral:       "fires only inside the design-system trees, like GOFASTR1807; an app-root snippet is GOFASTR1801's finding",
 	contracts.RulePhysicalSide:           "fires only inside the design-system trees, like GOFASTR1807; an app-root snippet is GOFASTR1801's finding",
 	contracts.RuleFlexReverse:            "fires only inside the design-system trees, like GOFASTR1824; an app-root snippet is GOFASTR1801's finding",
+	contracts.RuleHandrolledScript:       "fires on a .js file; its example is JavaScript, which no Go snippet can carry",
 	contracts.RuleEraseCover:             "fires only on store code under core/, framework/ and battery/; an app-root snippet is the app's own table",
 }
 
