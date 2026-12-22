@@ -752,6 +752,19 @@ func TestRepairHandlesAwkwardButLegalDDL(t *testing.T) {
 		repairAndAssertCreatable(t, db)
 	})
 
+	// The keyword was looked up in an uppercased copy at positions counted in
+	// the original, and these letters take fewer or more bytes uppercased.
+	for _, note := range []string{"kullanıcı", "ɐ"} {
+		t.Run("a letter whose uppercase has another length, "+note, func(t *testing.T) {
+			db := legacyDB(t,
+				`CREATE TABLE users (id TEXT PRIMARY KEY)`,
+				"CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT, user_id TEXT NOT NULL /* "+note+" */ REFERENCES users(id) ON DELETE CASCADE)",
+				`INSERT INTO tasks (id, user_id, title) VALUES ('t1','auth-user-1','kept')`,
+			)
+			repairAndAssertCreatable(t, db)
+		})
+	}
+
 	t.Run("a line comment before REFERENCES, owner column last", func(t *testing.T) {
 		// THE dangerous shape: DDL SQLite ACCEPTS, so the repair reported
 		// success on a mangled table. head was TrimSpace'd, which ate the
