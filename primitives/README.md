@@ -69,10 +69,13 @@ For earlier in-session twin notices (`primitives hook`) and end-of-turn checks
 (`primitives stop`), the repo ships thin hook configs for all four supported
 harnesses:
 
-- Claude Code: `.claude/settings.json` (`PostToolUse` + `Stop`)
-- Codex CLI: `.codex/hooks.json` (`PostToolUse` + `Stop`)
-- Antigravity: `.agents/hooks.json` (`PreInvocation` + `Stop`, camelCase protojson)
-- Oh My Pi (`omp`): `.omp/extensions/primitives.ts` (`tool_result` + `agent_end`)
+- Claude Code: `.claude/settings.json` (`PreToolUse` + `PostToolUse` + `Stop`)
+- Codex CLI: `.codex/hooks.json` (`PreToolUse` + `PostToolUse` + `Stop`)
+- Antigravity: `.agents/hooks.json` (`PreToolUse` + `PreInvocation` + `Stop`, camelCase protojson)
+- Oh My Pi (`omp`): `.omp/extensions/primitives.ts` (`tool_call` + `tool_result` + `session_stop`)
+
+The pre-tool entries run `scripts/merge-gate.sh` (`tools.mergegate`), not a
+`primitives` command.
 
 Run `primitives about <type of work>` before starting a task when you do not yet
 know which packages exist: it prints the governing north stars' decisions,
