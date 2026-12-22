@@ -198,6 +198,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `DiffSchema` on Postgres changes a table's key when the tables relate to each
+  other in a circle. Applying the diff failed with "there is no unique
+  constraint matching given keys".
 - A [local entity](framework/docs/content/local-entities.md) refuses a `Pattern`
   that JavaScript cannot compile, such as `^[\w-.]+$`, and says how to write it.
   The app used to start, and the browser then refused every value.

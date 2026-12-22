@@ -149,6 +149,8 @@ func readLiveDiffEnv(ctx context.Context, db *sql.DB, ordered []*entity.Entity, 
 	}
 	if dialect == DialectSQLite {
 		env.indexed = indexedColumns(indexes)
+	} else {
+		env.recordKeyChanges(ordered, keys)
 	}
 	for _, ent := range ordered {
 		stale := staleUniqueColumns(ent, uniquesAlone(indexes[ent.GetTable()]), dialect)
@@ -157,6 +159,21 @@ func readLiveDiffEnv(ctx context.Context, db *sql.DB, ordered []*entity.Entity, 
 		}
 	}
 	return env, keys, nil
+}
+
+// recordKeyChanges runs before any table is compared: a key change puts back
+// the foreign keys onto its table, also those of a table that comes first.
+func (env *fkDiffEnv) recordKeyChanges(ordered []*entity.Entity, keys map[string]liveKey) {
+	for _, ent := range ordered {
+		live := uncutLiveColumns(ent, env.tables[ent.GetTable()], DialectPostgres)
+		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 || len(live) == 0 {
+			continue
+		}
+		old := renamedColumns(uncutKey(ent, keys[ent.GetTable()].cols, DialectPostgres), renamesApplied(ent, live))
+		if !sameKey(old, ent.KeyColumns()) {
+			env.keyChanged[strings.ToLower(ent.GetTable())] = old
+		}
+	}
 }
 
 func checkLivePivots(ctx context.Context, db *sql.DB, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect, env *fkDiffEnv) error {
@@ -633,9 +650,6 @@ func (d *entityDiff) changeKey() error {
 	}
 	d.changes = append(d.changes, c)
 	if d.env != nil {
-		if d.env.keyChanged != nil {
-			d.env.keyChanged[strings.ToLower(d.ent.GetTable())] = d.lk.cols
-		}
 		d.env.deferred.changes = append(d.env.deferred.changes, c.deferredFKs...)
 	}
 	return nil
