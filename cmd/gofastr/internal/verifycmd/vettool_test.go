@@ -240,7 +240,7 @@ func TestVettoolHandoffNeedsTheEnv(t *testing.T) {
 }
 
 // An analyzer that looks for the framework's packages finds them in an app,
-// whose module path is its own.
+// whose module path is its own, and an allow marker there silences it.
 func TestVerifyReportsRouteReadsInAnAppsLayout(t *testing.T) {
 	repoRoot := clitest.RepoRootDir(t)
 	goVersion, err := clitest.RepoGoVersion(repoRoot)
@@ -266,6 +266,7 @@ var _ = app.NewLayout("shell", app.LayoutSpec{}, func(ctx context.Context, l *ap
 	if m, ok := app.MatchFromContext(ctx); ok {
 		_ = m.Path()
 	}
+	_, _ = app.MatchFromContext(ctx) //gofastr:allow(layoutfunc) for the log only
 	return l.Primary()
 })
 `)

@@ -1,6 +1,7 @@
 package crud
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -135,6 +136,9 @@ func TestEventStreamIdleTickerClosesOnRevoke(t *testing.T) {
 	case <-time.After(6 * time.Second):
 		t.Fatal("SECURITY: [sse-stale-authz] an idle stream stayed open after revocation: the ticker re-check did not close it")
 	}
+	if strings.Contains(rec.Body.String(), "heartbeat") {
+		t.Fatal("a refused caller was sent a heartbeat: the re-check must come before the write")
+	}
 }
 
 // TestEventStreamIdleHeartbeats: a stream no event reaches still writes a
@@ -150,6 +154,33 @@ func TestEventStreamIdleHeartbeats(t *testing.T) {
 	ch.EventStream()(rec, req.WithContext(ctx))
 	if !strings.Contains(rec.Body.String(), ": heartbeat\n\n") {
 		t.Fatalf("an idle stream wrote no heartbeat in 1.5s with a 1s re-check; body %q", rec.Body.String())
+	}
+}
+
+// deadOnHeartbeat is a client that went away: writing a heartbeat to it fails.
+type deadOnHeartbeat struct{ *httptest.ResponseRecorder }
+
+func (w deadOnHeartbeat) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("heartbeat")) {
+		return 0, errors.New("broken pipe")
+	}
+	return w.ResponseRecorder.Write(b)
+}
+
+func (w deadOnHeartbeat) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
+
+// TestEventStreamClosesWhenAHeartbeatFails: a heartbeat that cannot be
+// written ends the stream, which gives its seat back.
+func TestEventStreamClosesWhenAHeartbeatFails(t *testing.T) {
+	ch, _ := setupPermissionedHandler(t)
+	ch.Events = event.NewEventBus()
+	ch.WithEventStreamReauth(time.Second)
+	req := grantReq(withTestUser(httptest.NewRequest(http.MethodGet, "/api/docs/_events", nil), "u1"), "docs:read")
+	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
+	defer cancel()
+	ch.EventStream()(deadOnHeartbeat{httptest.NewRecorder()}, req.WithContext(ctx))
+	if ctx.Err() != nil {
+		t.Fatal("the stream stayed open after its heartbeat failed to write")
 	}
 }
 

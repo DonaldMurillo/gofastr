@@ -301,7 +301,7 @@ Loopback-bound control surfaces verify `Host` (not just `Origin`) to block DNS r
 - **`/mcp`:** `core/mcp.Server` checks same-origin `Origin`; use `SetAllowedHosts` or `SetRequireLoopbackHost(true)` on local transports (`gofastr dev` pins loopback automatically). Allow tunnels via `SetAllowedOrigins`.
 - **`gofastr harness`**, **`kiln serve`**, and **`battery/service`**: all pin `Host` when bound locally. The harness chat page, `gofastr dev`'s hold page, `gofastr theme edit` and the harness web sidecar pin it to the exact authorities of the address they bound, through `netguard.LoopbackGuards` and `netguard.HostAllowed`. `kiln` also refuses request-supplied agent commands unless started with `--allow-custom-agent`.
 
-On a public bind (`--addr 0.0.0.0:...`), `kiln serve` skips the `Host` pin and prints a warning that its tool API is unauthenticated. `gofastr harness` and `gofastr theme edit` refuse to start. `battery/service` logs a warning and still pins `Host`.
+On a public bind (`--addr 0.0.0.0:...`), `kiln serve` skips the `Host` pin and prints a warning that its tool API is unauthenticated. `gofastr harness` refuses to start. `gofastr theme edit` serves on `127.0.0.1` when given a wildcard address (`0.0.0.0`, `::`) and refuses any other public one. `battery/service` logs a warning and still pins `Host`.
 
 ## Entity, CRUD & widget security
 

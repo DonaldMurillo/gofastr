@@ -37,7 +37,7 @@ Layer 0's `l.Primary()` renders the page's single `<main id="main-content">`; in
 | Static chrome (header, footer, sidebar) | Plain components in `build` | Only when the layer changes |
 | Persistent pane across sibling routes (list/detail) | `ScreenGroup` with its own layout | Only when the group prefix changes |
 
-Do not read route params or query state in static chrome outside a `RouteArea` closure: the value goes stale after the first navigation. `gofastr verify` reports it (the `layoutfunc` analyzer).
+Do not read route params or query state in static chrome outside a `RouteArea` closure: the value goes stale after the first navigation. `gofastr verify` reports it (the `layoutfunc` analyzer), including a read that only goes to a log. Where the read never reaches the markup, put `//gofastr:allow(layoutfunc) <reason>` on that line or the line above.
 
 ## Outlets, fills & route areas
 
