@@ -204,19 +204,20 @@ func writeHeatmapCell(sb *strings.Builder, cfg HeatmapConfig, lay heatmapLayout,
 		href = urlsafe.CleanAnchor(cfg.CellHref(i, j))
 	}
 	label := i18nui.HeatmapCell.Text(cfg.Ctx, map[string]any{"row": cfg.Rows[i], "col": cfg.Cols[j], "value": value})
-	if href != "" {
-		sb.WriteString(`<a href="`)
-		sb.WriteString(render.Escape(href))
-		sb.WriteString(`" class="fui-heatmap__link" aria-label="`)
-		sb.WriteString(render.Escape(label))
-		sb.WriteString(`" data-cui-internal="">`)
-	}
-	openHeatmapRect(sb, lay.colX(j), y, lay.cellW, heatCellH, level)
+	x := lay.colX(j)
+	openHeatmapRect(sb, x, y, lay.cellW, heatCellH, level)
 	sb.WriteString(`><title>`)
 	sb.WriteString(render.Escape(label))
 	sb.WriteString(`</title></rect>`)
 	if href != "" {
-		sb.WriteString(`</a>`)
+		openChartShape(sb, "foreignObject", svgNum{"x", x}, svgNum{"y", y}, svgNum{"width", lay.cellW}, svgNum{"height", heatCellH})
+		sb.WriteString(` data-cui-internal=""><a href="`)
+		sb.WriteString(render.Escape(href))
+		sb.WriteString(`" class="fui-heatmap__link" aria-label="`)
+		sb.WriteString(render.Escape(label))
+		sb.WriteString(`" title="`)
+		sb.WriteString(render.Escape(label))
+		sb.WriteString(`" xmlns="http://www.w3.org/1999/xhtml" data-cui-internal=""></a></foreignObject>`)
 	}
 }
 
@@ -250,10 +251,17 @@ func heatmapCSS(_ style.Theme) string {
 :where([data-cui-comp="ui-heatmap"].fui-heatmap--full) {
   inline-size: 100%;
 }
-[data-cui-comp="ui-heatmap"] .fui-heatmap__link:hover .fui-heatmap__cell,
-[data-cui-comp="ui-heatmap"] .fui-heatmap__link:focus-visible .fui-heatmap__cell {
-  stroke: var(--color-text, #09090B);
-  stroke-width: 1.5;
+[data-cui-comp="ui-heatmap"] .fui-heatmap__link {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: calc(var(--radii-sm, 6px) * 0.5);
+  box-sizing: border-box;
+}
+[data-cui-comp="ui-heatmap"] .fui-heatmap__link:hover,
+[data-cui-comp="ui-heatmap"] .fui-heatmap__link:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text, #09090B);
+  outline-offset: calc(-1 * var(--stroke-focus, 2px));
 }
 [data-cui-comp="ui-heatmap"] .fui-heatmap__label {
   font-size: var(--text-xs, 0.75rem);

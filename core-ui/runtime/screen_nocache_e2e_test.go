@@ -10,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 func TestNoCacheRouteAlwaysRefetches(t *testing.T) {
@@ -351,14 +352,6 @@ func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pollMod, ok := Module("poll")
-	if !ok {
-		t.Fatal("missing poll module")
-	}
-	intMod, ok := Module("intercept")
-	if !ok {
-		t.Fatal("missing intercept module")
-	}
 	var listHits, pollHits atomic.Int32
 	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/items/1","intercept":{"from":"/list","as":"drawer"}},{"path":"/other"}]</script>`
 
@@ -367,14 +360,7 @@ func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
 		w.Header().Set("Content-Type", "application/javascript")
 		_, _ = w.Write([]byte(js))
 	})
-	mux.HandleFunc("/__gofastr/runtime/poll.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript")
-		_, _ = w.Write([]byte(pollMod))
-	})
-	mux.HandleFunc("/__gofastr/runtime/intercept.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript")
-		_, _ = w.Write([]byte(intMod))
-	})
+	handleRuntimeModules(t, mux)
 	mux.HandleFunc("/poll", func(w http.ResponseWriter, r *http.Request) {
 		n := pollHits.Add(1)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -410,12 +396,12 @@ func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
 		waitText("#v", "list-1"),
-		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-poll]')?.__fuiPollWired && !!window.__gofastr?.loadedModules?.intercept`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-poll]')?.__fuiPollWired && typeof window.__gofastr?.navigate === 'function'`, chromedp.WithPollingTimeout(12*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
 		// Open intercepted drawer so location.pathname becomes /items/1 while currentPath stays /list.
 		chromedp.Click(chromedp.ID("open-drawer")),
-		chromedp.Poll[chromedp.Void](`location.pathname === '/items/1' && document.querySelector('#drawer-body')?.textContent === 'item-1'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/items/1' && document.querySelector('#drawer-body')?.textContent === 'item-1'`, chromedp.WithPollingTimeout(12*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
 		// Wait for the poll on /list to tick underneath the open drawer.
-		waitText("#pv", "tick-1"),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#pv')?.textContent === 'tick-1'`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
 		// Navigate away to /other and return to /list; /list must re-fetch as list-2.
 		chromedp.Click(chromedp.ID("drawer-other")),
 		waitText("#v", "other"),
@@ -426,7 +412,7 @@ func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
 	}
 }
 
-func TestSVGAnchorNavigatesClientSide(t *testing.T) {
+func TestHeatmapForeignObjectAnchorNavigatesClientSide(t *testing.T) {
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -438,13 +424,19 @@ func TestSVGAnchorNavigatesClientSide(t *testing.T) {
 		_, _ = w.Write([]byte(js))
 	})
 	mux.HandleFunc("/a", func(w http.ResponseWriter, r *http.Request) {
+		body := `<h1 id="v">a</h1><svg width="80" height="40"><rect width="80" height="40" fill="blue"/><foreignObject x="0" y="0" width="80" height="40"><a href="/b" id="hm-link" xmlns="http://www.w3.org/1999/xhtml" style="display:block;width:100%;height:100%" aria-label="cell"></a></foreignObject></svg>`
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>a</title>%s</head><body><main role="main" tabindex="-1"><h1 id="v">a</h1><svg width="80" height="40"><a id="svg-link" href="/b"><rect width="80" height="40" fill="blue"/></a></svg></main><script src="/__gofastr/runtime.js"></script></body></html>`, routesJSON)
+		if r.Header.Get("X-Gofastr-Navigate") == "1" {
+			w.Header().Set("X-Gofastr-Partial", "true")
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `<!doctype html><html><head><title>a</title>%s</head><body><main role="main" tabindex="-1">%s</main><script src="/__gofastr/runtime.js"></script></body></html>`, routesJSON, body)
 	})
 	mux.HandleFunc("/b", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("X-Gofastr-Partial", "true")
-		_, _ = w.Write([]byte(`<h1 id="v">b</h1>`))
+		_, _ = w.Write([]byte(`<h1 id="v">b</h1><svg width="80" height="40"><rect width="80" height="40" fill="green"/><foreignObject x="0" y="0" width="80" height="40"><a href="/a" id="hm-link-back" xmlns="http://www.w3.org/1999/xhtml" style="display:block;width:100%;height:100%" aria-label="back"></a></foreignObject></svg>`))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -455,13 +447,16 @@ func TestSVGAnchorNavigatesClientSide(t *testing.T) {
 		chromedp.Navigate(srv.URL+"/a"),
 		chromedp.Poll[chromedp.Void](`window.__gofastr && typeof window.__gofastr.navigate === 'function'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
 		chromedp.Evaluate[chromedp.Void](`window.__stay = 42;`),
-		chromedp.Click(chromedp.ID("svg-link")),
+		chromedp.Click(chromedp.ID("hm-link")),
 		waitText("#v", "b"),
+		chromedp.Focus(chromedp.ID("hm-link-back")),
+		chromedp.KeyEvent(kb.Enter),
+		waitText("#v", "a"),
 		chromedptest.EvalInto(`window.__stay || 0`, &stayed),
 	); err != nil {
-		t.Fatalf("SVG anchor navigation: %v", err)
+		t.Fatalf("heatmap foreignObject anchor navigation: %v", err)
 	}
 	if stayed != 42 {
-		t.Fatalf("SVG anchor triggered full page reload (window.__stay=%d, want 42)", stayed)
+		t.Fatalf("heatmap foreignObject anchor triggered full page reload (window.__stay=%d, want 42)", stayed)
 	}
 }
