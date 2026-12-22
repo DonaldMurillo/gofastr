@@ -151,13 +151,15 @@ func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation
 			close(stop)
 			return false
 		case <-reload:
-		case <-restarts:
+		case id := <-restarts:
+			hold.recorder().Restarting(id)
 			why = "Restart asked for; rebuilding..."
 		}
 		fmt.Println()
 		cli.Info("%s", why)
 		share.pause()
 		KillServer(&mu, &server)
+		hold.awaitOutput()
 		hold.show(holdBuilding, "")
 		if buildAndServe(dir, pkg, resolvedAddr, runtimeIsolation, &mu, &server, noA11y, hold, shutdown, share) {
 			cli.Success("Reloaded!")
@@ -374,9 +376,11 @@ func buildAndServe(dir, pkg, addr string, runtimeIsolation *isolation.Runtime, m
 	}
 
 	record.Started(runCmd.Process.Pid)
+	drained := hold.appOutput()
 	share.appStarted(runCmd.Process.Pid)
 	go func(stdout *os.File) {
 		err := runCmd.Wait()
+		close(drained)
 		if errors.Is(err, exec.ErrWaitDelay) {
 			err = nil
 		}

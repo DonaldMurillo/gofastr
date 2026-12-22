@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
@@ -256,11 +257,11 @@ func TestBridgeSendsTheKeyOfTheLoopThatRuns(t *testing.T) {
 	}
 	for range 2 {
 		record := newRecord(t, project, appAddr(app))
-		if err := b.ask(t.Context(), appAddr(app), "tools/list", nil, &struct{}{}); err != nil {
+		if err := b.ask(t.Context(), devstate.State{Addr: appAddr(app), AppPID: 7}, "tools/list", nil, &struct{}{}); err != nil {
 			t.Fatal(err)
 		}
-		if got, want := <-keys, devstate.Key(record.Dir()); got != want || got == "" {
-			t.Errorf("sent the key %q, the loop's is %q", got, want)
+		if got, want := <-keys, devstate.Proof(record.Dir(), 7); got != want || got == "" {
+			t.Errorf("sent the proof %q, the loop's for that process is %q", got, want)
 		}
 		record.Close()
 	}
@@ -280,7 +281,11 @@ func TestBridgeRestartAsksTheLoop(t *testing.T) {
 	defer cancel()
 	asked := h.restarts(ctx)
 	go func() {
-		<-asked
+		id := <-asked
+		record.Phase(devstate.Building, "")
+		record.Phase(devstate.BuildFailed, "a save's error")
+		time.Sleep(10 * bridgePoll)
+		record.Restarting(id)
 		record.Phase(devstate.Building, "")
 		record.Phase(devstate.BuildFailed, "new error")
 	}()
@@ -394,9 +399,63 @@ func TestBridgeStaysOnThisMachine(t *testing.T) {
 		return nil, io.EOF
 	})
 	for _, addr := range []string{"192.0.2.1:80", "example.com:80", "127.0.0.1.example.com:80"} {
-		if err := b.ask(context.Background(), addr, "tools/list", nil, nil); err == nil {
+		if err := b.ask(context.Background(), devstate.State{Addr: addr}, "tools/list", nil, nil); err == nil {
 			t.Errorf("ask(%s) succeeded", addr)
 		}
+	}
+}
+
+func TestBridgeFollowsNoRedirect(t *testing.T) {
+	project := t.TempDir()
+	newRecord(t, project, "127.0.0.1:1")
+	b, err := newDevBridge(devstate.Dir(project), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("SECURITY: [credential-leak] %s with %q followed a redirect", r.Method, r.Header.Get(devstate.KeyHeader))
+	}))
+	defer stranger.Close()
+	for _, code := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+		app := httptest.NewServer(http.RedirectHandler(stranger.URL, code))
+		defer app.Close()
+		if err := b.ask(t.Context(), devstate.State{Addr: appAddr(app), AppPID: 7}, "tools/list", nil, nil); err == nil {
+			t.Errorf("a %d passed for an answer", code)
+		}
+	}
+}
+
+func TestHandshakeIsReadAsJSON(t *testing.T) {
+	const initialized = `{"jsonrpc":"2.0","method":"notifications\/initialized"}`
+	for in, want := range map[string]bool{
+		initialized + "\n": true,
+		`{"method":"ping"}` + "\n" + initialized + "\n":              true,
+		`{"method":"x","params":"notifications/initialized"}` + "\n": false,
+		initialized: false,
+	} {
+		h := &handshakeReader{r: iotest.OneByteReader(strings.NewReader(in)), ready: make(chan struct{})}
+		if got, err := io.ReadAll(h); err != nil || string(got) != in || closed(h.ready) != want {
+			t.Errorf("%q: ready %v, want %v, passed on %q, %v", in, closed(h.ready), want, got, err)
+		}
+	}
+}
+
+func TestStoppedAppsOutputStaysInItsBuild(t *testing.T) {
+	project := t.TempDir()
+	h := newTestHold(t)
+	h.record = newRecord(t, project, "127.0.0.1:1")
+	h.awaitOutput()
+	drained := h.appOutput()
+	time.AfterFunc(20*time.Millisecond, func() {
+		io.WriteString(h.record.Tee(io.Discard), "last words\n")
+		close(drained)
+	})
+	h.awaitOutput()
+	h.show(holdBuilding, "")
+	<-drained
+	got, err := devstate.Output(devstate.Dir(project), devstate.Query{Lines: 10})
+	if err != nil || strings.Contains(got["output"].(string), "last words") {
+		t.Errorf("the next build's output = %v, %v", got, err)
 	}
 }
 

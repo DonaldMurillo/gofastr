@@ -33,7 +33,7 @@ func TestRunJobRunsOneJobNowWhateverItsSchedule(t *testing.T) {
 	if err := s.RunJob(t.Context(), "panics"); err == nil || strings.Contains(err.Error(), "boom") || !strings.Contains(err.Error(), "string") {
 		t.Errorf("panics: %v", err)
 	}
-	if len(reported) != 1 || !strings.HasPrefix(reported[0], "panics: panic: boom\n") {
+	if len(reported) != 2 || reported[0] != "fails: no disk" || !strings.HasPrefix(reported[1], "panics: panic: boom\n") {
 		t.Errorf("reported = %q", reported)
 	}
 	if err := s.RunJob(t.Context(), "missing"); !errors.Is(err, ErrUnknownJob) {

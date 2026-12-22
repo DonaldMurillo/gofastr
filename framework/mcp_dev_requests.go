@@ -3,6 +3,7 @@ package framework
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"net/http"
 	"net/url"
 	"slices"
@@ -30,6 +31,9 @@ type devStatement struct {
 	Count int     `json:"count"`
 	MS    float64 `json:"ms"`
 	Error string  `json:"error,omitempty"`
+
+	// sum tells apart two long texts that are shown cut to the same words.
+	sum [sha256.Size]byte
 }
 
 // devSQL collects the statements of one request.
@@ -41,18 +45,19 @@ type devSQL struct {
 }
 
 func (s *devSQL) add(st tracing.Statement) {
-	text := textsafe.Truncate(unindent(st.Query), devStatementText)
+	text := unindent(st.Query)
+	sum := sha256.Sum256([]byte(text))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.total++
-	i := slices.IndexFunc(s.statements, func(d devStatement) bool { return d.Query == text })
+	i := slices.IndexFunc(s.statements, func(d devStatement) bool { return d.sum == sum })
 	if i < 0 {
 		if len(s.statements) == devKeptStatements {
 			s.unlisted++
 			return
 		}
 		i = len(s.statements)
-		s.statements = append(s.statements, devStatement{Query: text})
+		s.statements = append(s.statements, devStatement{Query: textsafe.Truncate(text, devStatementText), sum: sum})
 	}
 	d := &s.statements[i]
 	d.Count++
@@ -139,17 +144,53 @@ func (l *devRequestLog) newest(limit int, keep func(devRequest) bool) []devReque
 	return out
 }
 
-type devSQLKey struct{}
+type devSeenKey struct{}
 
-// middleware records every request it wraps, but for the ones the tools and the page's runtime make on their own.
+// devSeen is what is learned of a request on its way through the middleware.
+type devSeen struct {
+	devSQL
+	id, panicked, stack string
+}
+
+func devSeenIn(r *http.Request) *devSeen {
+	seen, _ := r.Context().Value(devSeenKey{}).(*devSeen)
+	return seen
+}
+
+// middleware goes outside the app's default middleware, where a request has the status its client gets: the timeout's own
+// answer too. It records every request but those that the tools and the page's runtime make on their own.
 func (l *devRequestLog) middleware() router.Middleware {
 	observe := middleware.Observe(l.finished)
 	return func(next http.Handler) http.Handler {
 		observed := observe(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			seen := &devSQL{}
-			ctx := tracing.WithStatements(context.WithValue(r.Context(), devSQLKey{}, seen), seen.add)
+			seen := &devSeen{}
+			ctx := tracing.WithStatements(context.WithValue(r.Context(), devSeenKey{}, seen), seen.add)
 			observed.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// devRequestInside goes inside the default middleware, which gives a request its id and answers for its panic.
+func devRequestInside() router.Middleware {
+	observe := middleware.Observe(func(o middleware.Observation) {
+		seen := devSeenIn(o.Request)
+		if seen == nil || o.Panic == nil || o.Panic == http.ErrAbortHandler {
+			return
+		}
+		seen.mu.Lock()
+		defer seen.mu.Unlock()
+		seen.panicked, seen.stack = textsafe.Recovered(o.Panic), topFrames(o.Stack)
+	})
+	return func(next http.Handler) http.Handler {
+		observed := observe(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if seen := devSeenIn(r); seen != nil {
+				seen.mu.Lock()
+				seen.id = middleware.GetRequestID(r.Context())
+				seen.mu.Unlock()
+			}
+			observed.ServeHTTP(w, r)
 		})
 	}
 }
@@ -160,15 +201,14 @@ func (l *devRequestLog) finished(o middleware.Observation) {
 		return
 	}
 	out := devRequest{
-		ID: cmp.Or(middleware.GetRequestID(r.Context()), r.Header.Get(middleware.HeaderRequestID)), At: o.Started.UTC().Format(time.RFC3339Nano),
+		ID: r.Header.Get(middleware.HeaderRequestID), At: o.Started.UTC().Format(time.RFC3339Nano),
 		Method: r.Method, Path: shownPath(r.URL), Route: r.Pattern, Status: o.Status, MS: millis(o.Duration),
 	}
-	if seen, ok := r.Context().Value(devSQLKey{}).(*devSQL); ok {
+	if seen := devSeenIn(r); seen != nil {
 		out.SQL, out.SQLTotal, out.Unlisted = seen.read()
-	}
-	if o.Panic != nil && o.Panic != http.ErrAbortHandler {
-		out.Panic = textsafe.Recovered(o.Panic)
-		out.Stack = topFrames(o.Stack)
+		seen.mu.Lock()
+		out.ID, out.Panic, out.Stack = cmp.Or(seen.id, out.ID), seen.panicked, seen.stack
+		seen.mu.Unlock()
 	}
 	l.add(out)
 }

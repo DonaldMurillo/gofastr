@@ -59,12 +59,6 @@ func (p devPeople) DevCreateUser(ctx context.Context, email, password string, ro
 	if err != nil {
 		return framework.DevUser{}, err
 	}
-	if len(roles) == 0 {
-		// EntityUserStore.CreateUser stores an empty list as ["user"].
-		if err := store.UpdateRoles(ctx, u.GetID(), roles); err != nil {
-			return framework.DevUser{}, err
-		}
-	}
 	return devUser(u), nil
 }
 

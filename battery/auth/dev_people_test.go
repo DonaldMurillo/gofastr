@@ -67,6 +67,25 @@ func TestDevAccountWithNoRoles(t *testing.T) {
 	}
 }
 
+func TestDevAccountWithNoRolesIsOneWrite(t *testing.T) {
+	p := newDevPeople(t)
+	store, ok := p.m.UserStore().(*EntityUserStore)
+	if !ok {
+		t.Fatalf("store = %T", p.m.UserStore())
+	}
+	for email, tc := range map[string]struct{ give, want []string }{
+		"nil@example.com":   {nil, []string{"user"}},
+		"empty@example.com": {[]string{}, []string{}},
+	} {
+		if _, err := store.CreateUser(t.Context(), email, "hash", tc.give); err != nil {
+			t.Fatal(err)
+		}
+		if u, _, err := store.FindByEmail(t.Context(), email); err != nil || !slices.Equal(u.GetRoles(), tc.want) {
+			t.Errorf("SECURITY: [privilege] %s has %v, %v; want %v", email, u.GetRoles(), err, tc.want)
+		}
+	}
+}
+
 func TestDevSessionDoesNotSkipASecondFactor(t *testing.T) {
 	p := newDevPeople(t)
 	p.m.Use(enrolledCheckerPlugin{})

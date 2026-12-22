@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"slices"
 	"strconv"
@@ -162,15 +161,8 @@ func clip(text string) string {
 }
 
 func readOutput(dir string) (string, error) {
-	var text string
-	for _, name := range []string{olderFile, outputFile} {
-		data, err := readRecord(dir, name)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		text += string(data)
-	}
-	return text, nil
+	older, newer, err := readBoth(func(name string) (printed, error) { return readIdentified(dir, name) })
+	return string(older.text) + string(newer.text), err
 }
 
 // pick returns the lines of text q asks for, as plain text.

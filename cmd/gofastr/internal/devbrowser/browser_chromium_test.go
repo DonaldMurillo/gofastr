@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testPage = `<!doctype html><html lang="en"><head><title>Test page</title><meta name="viewport" content="width=device-width"><style>
@@ -33,6 +34,8 @@ func serveTest(t *testing.T) (*Browser, string) {
 		switch r.URL.Path {
 		case "/missing":
 			http.NotFound(w, r)
+		case "/hang":
+			<-r.Context().Done()
 		case "/away":
 			http.Redirect(w, r, r.URL.Query().Get("to"), http.StatusFound)
 		case "/who":
@@ -236,5 +239,64 @@ func TestTheTabStaysOnTheApp(t *testing.T) {
 	r := open(t, b, View{URL: url + "/?body=<iframe src=" + other.URL + "></iframe>"})
 	if len(r.Console) != 0 || r.Note != "" {
 		t.Errorf("a frame of another site: %+v", r)
+	}
+}
+
+func TestAPageThatNeverRestsIsReportedAsSuch(t *testing.T) {
+	b, url := serveTest(t)
+	open(t, b, View{URL: url + "/"})
+	if _, err := b.Eval(t.Context(), "void fetch('/hang')"); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := b.Read(t.Context()); err != nil || !strings.Contains(r.Note, "did not settle") {
+		t.Errorf("report = %+v, %v", r, err)
+	}
+}
+
+func TestACallerThatGaveUpLeavesNoBrowser(t *testing.T) {
+	b := New()
+	defer b.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(5*time.Millisecond, cancel)
+	begun := time.Now()
+	if err := b.start(ctx); err != context.Canceled || b.tab != nil {
+		t.Errorf("start = %v, tab %v", err, b.tab)
+	}
+	if took := time.Since(begun); took > 10*time.Second {
+		t.Errorf("a cancelled start took %v", took)
+	}
+	ctx, cancel = context.WithCancel(t.Context())
+	if err := b.start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cancel(); b.tab.Err() != nil {
+		t.Error("the call that started the browser took it along when it ended")
+	}
+}
+
+func TestAuditPutsTheSchemeBackAfterAFailedScan(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	giveUp := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		cancel()
+		time.Sleep(200 * time.Millisecond)
+	}))
+	defer giveUp.Close()
+	b, url := serveTest(t)
+	open(t, b, View{URL: url + "/"})
+	// The scan waits in set until the call has been given up.
+	if _, err := b.Eval(t.Context(), `void (window.__gofastr_colorScheme = {get: () => 'auto', set: s => {
+		sessionStorage.scheme = s;
+		if (s !== 'dark') return;
+		const r = new XMLHttpRequest();
+		r.open('GET', '`+giveUp.URL+`', false);
+		try { r.send() } catch {}
+	}})`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Audit(ctx); err == nil {
+		t.Error("the scan's error is lost")
+	}
+	if got, err := b.Eval(t.Context(), "sessionStorage.scheme"); err != nil || got != "auto" {
+		t.Errorf("the scheme left behind is %v, %v", got, err)
 	}
 }

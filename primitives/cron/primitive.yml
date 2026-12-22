@@ -98,7 +98,7 @@ invariants:
       - test: framework/cron.TestFixedTimeJobAcrossDST
       - test: framework/cron.TestLeaderElectedFallBackRunsOnce
   - id: run-job-ignores-the-schedule
-    rule: RunJob runs the named job once whatever its schedule and gate say, and returns its error, while a panic is reported to OnError and the returned error names only the type of its value.
+    rule: RunJob runs the named job once whatever its schedule and gate say, reports its error or panic to OnError as a scheduled run does, and returns its error, which for a panic names only the type of its value.
     enforced_by:
       - test: framework/cron.TestRunJobRunsOneJobNowWhateverItsSchedule
   - id: jobs-lists-next-runs

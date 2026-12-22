@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
@@ -38,7 +39,7 @@ func (a *App) registerDevShapeTools() error {
 		},
 		{
 			name: "app_find_route",
-			description: "Tell what answers a URL: the route or page that matches, its Go handler and source file, or, when nothing does, " +
+			description: "Tell what answers a URL: the route or page that matches, its Go handler and source file, where a redirect leads, or, when nothing does, " +
 				"the methods the path takes. Use it on a 404 or 405, or to find the code behind a URL.",
 			schema: toolSchema([]string{"path"}, map[string]any{
 				"path":   prop("string", "A concrete path, such as /api/posts/42."),
@@ -111,10 +112,17 @@ func put(m map[string]any, key, value string) {
 // methodSource is where v's first of the named methods is written, or "".
 func methodSource(v any, names ...string) string {
 	t := reflect.TypeOf(v)
+	types := []reflect.Type{t}
+	if t.Kind() == reflect.Pointer {
+		// The pointer's method is generated when the source has it on the value.
+		types = append(types, t.Elem())
+	}
 	for _, name := range names {
-		if m, ok := t.MethodByName(name); ok {
-			if _, source := funcSource(m.Func.Pointer()); source != "" {
-				return source
+		for _, t := range types {
+			if m, ok := t.MethodByName(name); ok {
+				if _, source := funcSource(m.Func.Pointer()); source != "" {
+					return source
+				}
 			}
 		}
 	}
@@ -168,20 +176,48 @@ func (a *App) findRoute(r *http.Request) map[string]any {
 		put(out, "source", source)
 		return out
 	}
-	if len(m.Allowed) > 0 {
-		return map[string]any{"matched": "nothing", "why": "the path takes other methods", "allowed": m.Allowed}
+	if m.Redirect != "" {
+		return redirectFound(m.Redirect)
 	}
-	for _, site := range a.siteApps() {
-		if screen, _, ok := site.Router.Resolve(uiapp.RoutePath(r.URL.EscapedPath())); ok {
-			i := slices.IndexFunc(site.Routes(), func(e uiapp.RouteEntry) bool { return e.Path == screen.Path })
-			if i >= 0 {
-				out := describePage(site, site.Routes()[i])
-				out["matched"] = "page"
-				return out
-			}
+	allowed := m.Allowed
+	if page := a.findPage(uiapp.RoutePath(m.Request.URL.EscapedPath())); page != nil {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || page["matched"] == "redirect" && len(allowed) == 0 {
+			return page
+		}
+		if page["matched"] == "page" {
+			allowed = append([]string{http.MethodGet, http.MethodHead}, allowed...)
+			slices.Sort(allowed)
+			allowed = slices.Compact(allowed)
 		}
 	}
+	if len(allowed) > 0 {
+		return map[string]any{"matched": "nothing", "why": "the path takes other methods", "allowed": allowed}
+	}
 	return map[string]any{"matched": "nothing", "why": "no route or page has this path; a static file may still answer it"}
+}
+
+func redirectFound(target string) map[string]any {
+	return map[string]any{"matched": "redirect", "redirect_to": target}
+}
+
+// findPage is the page or registered redirect at path, or nil.
+func (a *App) findPage(path string) map[string]any {
+	for _, site := range a.siteApps() {
+		if target, ok := site.ResolveRedirect(path); ok && handler.IsSafeRelativePath(target) {
+			return redirectFound(target)
+		}
+		screen, _, ok := site.Router.Resolve(path)
+		if !ok {
+			continue
+		}
+		i := slices.IndexFunc(site.Routes(), func(e uiapp.RouteEntry) bool { return e.Path == screen.Path })
+		if i >= 0 {
+			out := describePage(site, site.Routes()[i])
+			out["matched"] = "page"
+			return out
+		}
+	}
+	return nil
 }
 
 func (a *App) toolEntities(_ context.Context, params map[string]any) (any, error) {

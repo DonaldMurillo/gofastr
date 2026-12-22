@@ -14,23 +14,25 @@ invariants:
       - test: internal/devstate.TestStatusFollowsTheLoop
       - test: internal/devstate.TestStatusWithoutARecordSaysNotRunning
   - id: a-dead-loop-reads-stopped
-    rule: A record whose process is gone reads as stopped, and only a record whose process is alive refuses a second recorder.
+    rule: A record whose process is gone, or whose PID a later process has, reads as stopped, and a recorder holds the record's lock until it closes or its process ends, which refuses every second recorder.
     enforced_by:
+      - test: internal/devstate.TestALoopThatDiedBlocksNoLaterOne
       - test: internal/devstate.TestDeadLoopReadsAsStopped
       - test: internal/devstate.TestSecondLoopIsRefusedWhileTheFirstLives
   - id: record-is-bounded
-    rule: The output is kept in at most two files of maxOutputFile, and an answer holds at most maxOutputLines lines and maxOutputBytes bytes, newest kept.
+    rule: The output is kept in at most two files of maxOutputFile, however long one write is, and an answer holds at most maxOutputLines lines and maxOutputBytes bytes, newest kept.
     enforced_by:
       - test: internal/devstate.TestOutputIsBounded
       - test: internal/devstate.TestOutputCoversTheCurrentBuild
   - id: record-is-private
-    rule: The directory is 0700, also one that was there with a wider mode, and its files are 0600, except on Windows, which keeps no such mode; it ignores itself in Git, and neither writing nor reading follows a link out of the project.
+    rule: The directory is 0700, also one that was there with a wider mode, and its files are 0600, except on Windows, which keeps no such mode; it ignores itself in Git, and no writer or reader of it, the bridge included, follows a link out of the project.
     enforced_by:
+      - test: internal/devstate.TestRecordBelongsToItsOwnProject
       - test: internal/devstate.TestRecordIsPrivateAndIgnored
       - test: internal/devstate.TestRecordClosesADirectoryLeftOpen
       - test: internal/devstate.TestRecordFollowsNoLinkOut
   - id: recording-never-breaks-the-loop
-    rule: A failed write to the output never fails the app's own write, dev_status reports it as output_error, and a nil Recorder does nothing.
+    rule: A failed write to the output never fails the app's own write, dev_status reports it as output_error at once, and a nil Recorder does nothing.
     enforced_by:
       - test: internal/devstate.TestLostOutputIsReported
       - test: internal/devstate.TestNilRecorderRecordsNothing
@@ -38,8 +40,13 @@ invariants:
     rule: Each recorder writes a new random key to a 0600 file before the app starts, and a record without one has no key.
     enforced_by:
       - test: internal/devstate.TestEachLoopHasItsOwnPrivateKey
+  - id: the-key-itself-is-never-sent
+    rule: What a caller sends the app is Proof, made from the loop's key and the PID of the app process it is for, so whatever else receives it can use it on no other process.
+    enforced_by:
+      - test: internal/devstate.TestProofIsGoodForOneProcess
+      - test: cmd/gofastr/internal/devcmd.TestBridgeSendsTheKeyOfTheLoopThatRuns
   - id: a-restart-request-is-used-once
-    rule: A restart asked of the loop reaches it once, and one asked of an earlier loop is dropped.
+    rule: A restart asked of the loop reaches it once with its id, and one asked of an earlier loop is dropped.
     enforced_by:
       - test: internal/devstate.TestRestartRequestReachesTheLoopOnce
   - id: since-returns-what-came-after
@@ -47,6 +54,7 @@ invariants:
     enforced_by:
       - test: internal/devstate.TestSinceReturnsOnlyWhatCameAfterTheMark
       - test: internal/devstate.TestSinceFollowsTheMarkAcrossRotations
+      - test: internal/devstate.TestOutputRotatedBetweenItsReadsIsReadOnce
   - id: answers-explain-themselves
     rule: A dev tool answers an error as isError with the error's text, and sends a long text as a block of its own, unquoted.
     enforced_by:

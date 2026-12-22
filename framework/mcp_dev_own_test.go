@@ -20,7 +20,9 @@ func answerWith(value any, err error) func(context.Context, map[string]any) (any
 func TestAppAddsItsOwnDevTools(t *testing.T) {
 	a := devApp(t, func(a *App) {
 		a.AddDevTool(DevTool{
-			Name: "seed_notes", Description: "Fill the database.", Input: []schema.Field{{Name: "count", Type: schema.Int, Required: true}},
+			Name: "seed_notes", Description: "Fill the database.", Input: []schema.Field{
+				{Name: "count", Type: schema.Int, Required: true, Min: new(1.0), Max: new(9.0)}, {Name: "note_kind", WireName: "kind", Type: schema.String, Pattern: "^[a-z]+$"},
+			},
 			Run: func(_ context.Context, args map[string]any) (any, error) {
 				return map[string]any{"made": args["count"]}, nil
 			},
@@ -38,6 +40,9 @@ func TestAppAddsItsOwnDevTools(t *testing.T) {
 		isError    bool
 	}{
 		{"seed_notes", `{"made":3}`, map[string]any{"count": 3}, false},
+		{"seed_notes", "count: ", map[string]any{"count": 10}, true},
+		{"seed_notes", "kind: ", map[string]any{"count": 1, "kind": "A"}, true},
+		{"seed_notes", `{"made":9}`, map[string]any{"count": 9, "kind": "a"}, false},
 		{"app_routes", "our routes", nil, false},
 		{"dev_db_query", "our rows", nil, false},
 		{"fails", "no disk", nil, true},

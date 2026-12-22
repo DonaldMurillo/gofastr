@@ -8,7 +8,7 @@ Start `gofastr dev` once in the background (after `go mod tidy`) and leave it.
 It rebuilds on save and reloads the browser; sets `GOFASTR_DEV=1`, `go run .`
 does not. A 503 with `X-Gofastr-Dev` means a failed build or crash: fix and
 save, never start a second. MCP `dev_status` has the error (`after_build` waits
-for the rebuild). Check with `browser_*` (`as` signs in as any user),
+for the rebuild). Check with `browser_*` (`as` signs in as a user),
 `dev_request` and `dev_db_query`. In a git worktree port and SQLite file
 differ (`gofastr.settings.yml`): open the URL it prints.
 

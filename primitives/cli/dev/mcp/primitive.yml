@@ -20,6 +20,7 @@ invariants:
   - id: tools-follow-the-app
     rule: The bridge lists the tools of each new app process, keeps dev_status and dev_output its own, and announces a changed list once the client is initialized, never before.
     enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestHandshakeIsReadAsJSON
       - test: cmd/gofastr/internal/devcmd.TestBridgeServesTheAppsTools
   - id: a-forwarded-call-is-sent-once
     rule: A call whose connection breaks is reported as may or may not have run and is never sent again.
@@ -30,11 +31,12 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestBridgeStatusWaitsForTheNextBuild
   - id: forwards-to-loopback-only
-    rule: The bridge sends requests only to a loopback address and through no proxy, whatever address the record in the checkout names.
+    rule: The bridge sends requests only to a loopback address, through no proxy and to no redirect's target, whatever address the record in the checkout names.
     enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgeFollowsNoRedirect
       - test: cmd/gofastr/internal/devcmd.TestBridgeStaysOnThisMachine
   - id: sends-the-running-loops-key
-    rule: The bridge reads the loop's key again for every call it sends to the app.
+    rule: The bridge reads the loop's key again for every call it sends to the app, and sends the proof for the app process the record names.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestBridgeSendsTheKeyOfTheLoopThatRuns
   - id: own-tools-win-and-sessions-stay-in
@@ -48,7 +50,7 @@ invariants:
       - test: cmd/gofastr/internal/devcmd.TestBrowserSignsInWithTheAppsSession
       - test: cmd/gofastr/internal/devbrowser.TestTheTabStaysOnTheApp
   - id: restart-goes-through-the-loop
-    rule: dev_restart asks the running loop to rebuild and answers once that build has settled, and starts no loop.
+    rule: dev_restart asks the running loop to rebuild answers once the build that took up this request has settled, whatever a save built before it, and starts no loop.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestBridgeRestartAsksTheLoop
   - id: dev-call-reaches-only-the-apps-tools
@@ -59,6 +61,14 @@ invariants:
     rule: A bridge tool that can change the app or its data is hinted destructive and not idempotent, one that only moves the browser is hinted neither read-only nor destructive, and only the rest are hinted read-only.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestBridgesHintsSayWhatACallChanges
+  - id: bounds-hold-without-the-schema
+    rule: The browser tools refuse a window side outside browserMinSide to browserMaxSide and a list of no steps or more than browserMaxSteps, since a client may ignore the schema that states them.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBrowserHoldsItsBounds
+  - id: output-belongs-to-its-build
+    rule: The loop copies the last output of the app it stopped before it opens the next build in the record, waiting at most outputDrain.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestStoppedAppsOutputStaysInItsBuild
   - id: own-names-are-reserved
     rule: devstate.Reserved knows every name the bridge keeps from the app's list.
     enforced_by:

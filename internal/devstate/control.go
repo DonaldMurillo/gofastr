@@ -3,8 +3,12 @@ package devstate
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -14,7 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 )
 
-// KeyHeader carries the loop's key from gofastr dev mcp to the app. Only a process that can read the record has it.
+// KeyHeader carries Proof from gofastr dev mcp to the app.
 const KeyHeader = "X-Gofastr-Dev-Key"
 
 const (
@@ -34,25 +38,41 @@ func Key(dir string) string {
 	return strings.TrimSpace(string(data))
 }
 
-func (r *Recorder) newKey() error { return r.write(keyFile, []byte(rand.Text())) }
-
-// RequestRestart asks the loop that records in dir to rebuild and start the app again.
-func RequestRestart(dir string) error {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
+// Proof shows the app process pid that its caller can read the record, or is "" without a key. It is of no use for any
+// other process, so a stranger that took the app's port learns nothing it could send to the app that comes next.
+func Proof(dir string, pid int) string {
+	key := Key(dir)
+	if key == "" {
+		return ""
 	}
-	defer root.Close()
-	return atomicfile.WriteFileAt(root, restartFile, []byte("1\n"), 0o600, atomicfile.Mode(0o600))
+	mac := hmac.New(sha256.New, []byte(key))
+	fmt.Fprint(mac, pid)
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// Restarts sends once for each restart asked for until ctx ends; requests made while one waits are one. It is nil, which
-// never sends, for a nil Recorder.
-func (r *Recorder) Restarts(ctx context.Context) <-chan struct{} {
+func (r *Recorder) newKey() error { return r.write(keyFile, []byte(rand.Text())) }
+
+// RequestRestart asks the loop that records in dir to rebuild and start the app again. State.Restart holds the id once
+// a build answers it. Requests made while one waits are one, with one id.
+func RequestRestart(dir string) (id string, err error) {
+	root, err := openRecord(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	if waiting, err := root.ReadFile(restartFile); err == nil && len(waiting) > 0 {
+		return string(waiting), nil
+	}
+	id = rand.Text()
+	return id, atomicfile.WriteFileAt(root, restartFile, []byte(id), 0o600, atomicfile.Mode(0o600))
+}
+
+// Restarts sends the id of each restart asked for until ctx ends. It is nil, which never sends, for a nil Recorder.
+func (r *Recorder) Restarts(ctx context.Context) <-chan string {
 	if r == nil {
 		return nil
 	}
-	asked := make(chan struct{})
+	asked := make(chan string)
 	go func() {
 		tick := time.NewTicker(restartPoll)
 		defer tick.Stop()
@@ -62,11 +82,12 @@ func (r *Recorder) Restarts(ctx context.Context) <-chan struct{} {
 				return
 			case <-tick.C:
 			}
-			if r.root.Remove(restartFile) != nil {
+			id, err := r.root.ReadFile(restartFile)
+			if err != nil || r.root.Remove(restartFile) != nil {
 				continue
 			}
 			select {
-			case asked <- struct{}{}:
+			case asked <- string(id):
 			case <-ctx.Done():
 				return
 			}
@@ -81,61 +102,80 @@ type Mark struct {
 	head []byte
 }
 
-// in reports whether data, read from file, goes on from m. A file made later can get a deleted one's identity, so the
-// text up to the mark has to match too.
-func (m Mark) in(file os.FileInfo, data []byte) bool {
-	return m.file != nil && file != nil && os.SameFile(m.file, file) && bytes.HasPrefix(data, m.head)
+// printed is one file of the recorded output, empty when there is none.
+type printed struct {
+	file os.FileInfo
+	text []byte
+}
+
+// in reports whether p goes on from m. A file made later can get a deleted one's identity, so the text up to the mark
+// has to match too.
+func (m Mark) in(p printed) bool {
+	return m.file != nil && p.file != nil && os.SameFile(m.file, p.file) && bytes.HasPrefix(p.text, m.head)
+}
+
+// readBoth reads the two files of the output. The newer can become the older one between the reads, and is then read
+// again, or its text would be in both.
+func readBoth(read func(name string) (printed, error)) (older, newer printed, err error) {
+	for range 3 {
+		if newer, err = read(outputFile); err != nil {
+			return older, newer, err
+		}
+		if older, err = read(olderFile); err != nil {
+			return older, newer, err
+		}
+		if newer.file == nil || older.file == nil || !os.SameFile(newer.file, older.file) {
+			return older, newer, nil
+		}
+	}
+	return older, printed{}, nil
 }
 
 // MarkOutput is the end of the output recorded in dir so far.
 func MarkOutput(dir string) Mark {
-	file, data, err := readIdentified(dir, outputFile)
+	p, err := readIdentified(dir, outputFile)
 	if err != nil {
 		return Mark{}
 	}
-	return Mark{file, data}
+	return Mark{p.file, p.text}
 }
 
 // Since is what was printed after m, newest kept, as plain text.
 func Since(dir string, m Mark) (string, error) {
-	file, text, err := readIdentified(dir, outputFile)
+	older, newer, err := readBoth(func(name string) (printed, error) { return readIdentified(dir, name) })
 	if err != nil {
 		return "", err
 	}
-	if m.in(file, text) {
-		text = text[len(m.head):]
-	} else {
-		older, old, err := readIdentified(dir, olderFile)
-		if err != nil {
-			return "", err
-		}
-		if m.in(older, old) {
-			old = old[len(m.head):]
-		}
-		text = append(old, text...)
+	var text []byte
+	switch {
+	case m.in(newer):
+		text = newer.text[len(m.head):]
+	case m.in(older):
+		text = append(older.text[len(m.head):], newer.text...)
+	default:
+		text = append(older.text, newer.text...)
 	}
 	out := Query{AllBuilds: true}.pick(string(text))
 	return clip(strings.Join(out, "\n")), nil
 }
 
-// readIdentified is a file of the recorded output and its identity, both empty when there is none.
-func readIdentified(dir, name string) (os.FileInfo, []byte, error) {
-	root, err := os.OpenRoot(dir)
+func readIdentified(dir, name string) (printed, error) {
+	root, err := openRecord(dir)
 	if err != nil {
-		return nil, nil, noneYet(err)
+		return printed{}, noneYet(err)
 	}
 	defer root.Close()
 	f, err := root.Open(name)
 	if err != nil {
-		return nil, nil, noneYet(err)
+		return printed{}, noneYet(err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, nil, err
+		return printed{}, err
 	}
-	data, err := io.ReadAll(f)
-	return info, data, err
+	text, err := io.ReadAll(f)
+	return printed{info, text}, err
 }
 
 func noneYet(err error) error {

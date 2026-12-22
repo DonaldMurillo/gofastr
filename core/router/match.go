@@ -4,15 +4,40 @@ import "net/http"
 
 type RouteMatch struct {
 	RegisteredRoute
-	Handler http.Handler
-	Allowed []string
+	Handler  http.Handler
+	Allowed  []string
+	Redirect string
+	// Request is the request as the PreRoute hook left it.
+	Request *http.Request
 }
 
-// Match finds the route req reaches without serving it; ok is false when a 404 or 405 would answer, which Allowed tells apart.
+// Match finds the route req reaches, or else its Redirect or its Allowed methods, without serving it.
 func (r *Router) Match(req *http.Request) (m RouteMatch, ok bool) {
-	h, _ := r.mux.Handler(req)
-	if route, matched := h.(*cachedRoute); matched && r.gateAllows(req.Context(), route.gateKey) {
-		return RouteMatch{RegisteredRoute: RegisteredRoute{route.method, route.pattern}, Handler: route.raw}, true
+	req, target, completed := r.beforeRouting(req)
+	m.Request, m.Redirect = req, target
+	if !completed || target != "" {
+		return m, false
 	}
-	return RouteMatch{Allowed: r.allowedMethods(req)}, false
+	h, pattern := r.mux.Handler(req)
+	if route, matched := h.(*cachedRoute); matched {
+		if !r.gateAllows(req.Context(), route.gateKey) {
+			return m, false
+		}
+		m.RegisteredRoute, m.Handler = RegisteredRoute{route.method, route.pattern}, route.raw
+		return m, true
+	}
+	if pattern != "" && r.redirectAllowed(req, pattern) {
+		w := headerOnly{}
+		h.ServeHTTP(w, req)
+		m.Redirect = http.Header(w).Get("Location")
+		return m, false
+	}
+	m.Allowed = r.allowedMethods(req)
+	return m, false
 }
+
+type headerOnly http.Header
+
+func (h headerOnly) Header() http.Header         { return http.Header(h) }
+func (h headerOnly) Write(p []byte) (int, error) { return len(p), nil }
+func (h headerOnly) WriteHeader(int)             {}

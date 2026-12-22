@@ -159,18 +159,19 @@ func (l *pageLog) quiet() bool {
 	return time.Since(l.lastMove) >= quietFor && !slices.ContainsFunc(l.requests, func(r Request) bool { return !r.done && !r.stream })
 }
 
-// waitQuiet waits for the page's requests to finish. Streams never do, and a page that never rests is read as it is.
-func (l *pageLog) waitQuiet(ctx context.Context) {
+// waitQuiet waits for the page's requests to finish, and reports whether they did. Streams never do, and are not waited for.
+func (l *pageLog) waitQuiet(ctx context.Context) bool {
 	for deadline := time.Now().Add(quietBudget); time.Now().Before(deadline); {
 		if l.quiet() {
-			return
+			return true
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(quietPoll):
 		}
 	}
+	return false
 }
 
 // unreported returns the console lines no report has carried yet, and the requests that failed.
