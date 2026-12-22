@@ -170,6 +170,8 @@ func rpcControlServer(t *testing.T, page, chrome string, plan http.HandlerFunc) 
 	return srv
 }
 
+const rpcControlPage = `<!doctype html><html><body>%s<span id="ready">ready</span><script src="/__gofastr/runtime.js"></script></body></html>`
+
 const twoPlans = `<form><label for="plan--single"><input type="radio" name="plan" value="single" id="plan--single" checked data-cui-rpc="/plan/set" data-cui-rpc-signal="plan-echo"><span>Single</span></label>
 <label for="plan--unlimited"><input type="radio" name="plan" value="unlimited" id="plan--unlimited" data-cui-rpc="/plan/set" data-cui-rpc-signal="plan-echo"><span>Unlimited</span></label></form>
 <p id="echo" data-cui-signal="plan-echo">single</p>`
@@ -181,7 +183,6 @@ const twoPlans = `<form><label for="plan--single"><input type="radio" name="plan
 // arrow key, and inside a mounted widget root, whose own listener
 // dispatches it.
 func TestCheckableRPCKeepsTheChoice(t *testing.T) {
-	const page = `<!doctype html><html><body>%s<span id="ready">ready</span><script src="/__gofastr/runtime.js"></script></body></html>`
 	for _, tc := range []struct {
 		name   string
 		widget bool
@@ -204,7 +205,7 @@ func TestCheckableRPCKeepsTheChoice(t *testing.T) {
 			if tc.widget {
 				body, chrome = "", twoPlans
 			}
-			srv := rpcControlServer(t, fmt.Sprintf(page, body), chrome, planSetHandler(t, &mu, &recorded, &hits))
+			srv := rpcControlServer(t, fmt.Sprintf(rpcControlPage, body), chrome, planSetHandler(t, &mu, &recorded, &hits))
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			steps := append([]chromedp.Action[chromedp.Void]{chromedp.Navigate(srv.URL + "/"), chromedp.WaitVisible(chromedp.ID(`ready`))}, tc.act...)
 			var got string
@@ -222,6 +223,109 @@ func TestCheckableRPCKeepsTheChoice(t *testing.T) {
 				t.Errorf("one choice sent %d requests, want 1", hits)
 			}
 		})
+	}
+}
+
+// TestRefusedCheckableRPCGoesBack: the click is not cancelled, so nothing
+// but the answer says whether the server took the choice. One it did not
+// take goes back to the last one it did.
+func TestRefusedCheckableRPCGoesBack(t *testing.T) {
+	const box = `<input type="checkbox" id="b" name="on" data-cui-rpc="/plan/set">`
+	const radios = `<input type="radio" id="a" name="p" value="a" checked data-cui-rpc="/plan/set"><input type="radio" id="b" name="p" value="b" data-cui-rpc="/plan/set"><input type="radio" id="c" name="p" value="c" data-cui-rpc="/plan/set">`
+	for _, tc := range []struct {
+		name, page string
+		// answers are the server's, in order: a status, or 0 for a
+		// connection dropped before one; noModule serves no rpc.js.
+		answers  []int
+		noModule bool
+		clicks   []string
+		want     string
+	}{
+		{name: "checkbox accepted", page: box, answers: []int{200}, clicks: []string{"b"}, want: "b"},
+		{name: "checkbox accepted on then off", page: box, answers: []int{200, 200}, clicks: []string{"b", "b"}, want: ""},
+		{name: "checkbox refused", page: box, answers: []int{403}, clicks: []string{"b"}, want: ""},
+		{name: "checkbox refused in a form", page: `<form>` + box + `</form>`, answers: []int{422}, clicks: []string{"b"}, want: ""},
+		{name: "checkbox off refused after on", page: box, answers: []int{200, 500}, clicks: []string{"b", "b"}, want: "b"},
+		{name: "checkbox unanswered", page: box, answers: []int{0}, clicks: []string{"b"}, want: ""},
+		{name: "checkbox without rpc.js", page: box, noModule: true, clicks: []string{"b"}, want: ""},
+		{name: "radio refused", page: `<form>` + radios + `</form>`, answers: []int{422}, clicks: []string{"b"}, want: "a"},
+		{name: "radio refused after another", page: radios, answers: []int{200, 500}, clicks: []string{"b", "c"}, want: "b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answer, _ := answering(tc.answers)
+			srv := rpcControlServer(t, fmt.Sprintf(rpcControlPage, tc.page), "", answer)
+			if tc.noModule {
+				withoutModule(srv, "rpc")
+			}
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			steps := []chromedp.Action[chromedp.Void]{chromedp.Navigate(srv.URL + "/"), chromedp.WaitVisible(chromedp.ID(`ready`))}
+			for _, id := range tc.clicks {
+				steps = append(steps, chromedp.Click(chromedp.ID(id)), chromedp.Sleep(700*time.Millisecond))
+			}
+			var got string
+			steps = append(steps, chromedptest.EvalInto(`[...document.querySelectorAll(':checked')].map((c) => c.id).join()`, &got))
+			chromedptest.MustDo(t, ctx, steps...)
+			if got != tc.want {
+				t.Errorf("checked after the last answer: %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// answering answers each request with the next status, dropping the
+// connection for a 0, and sends the request's body on bodies.
+func answering(answers []int) (h http.HandlerFunc, bodies chan string) {
+	bodies = make(chan string, 8)
+	return func(w http.ResponseWriter, r *http.Request) {
+		status := answers[min(len(bodies), len(answers)-1)] // a browser resends after a dropped connection
+		body, _ := io.ReadAll(r.Body)
+		bodies <- string(body)
+		if status == 0 {
+			panic(http.ErrAbortHandler)
+		}
+		w.WriteHeader(status)
+	}, bodies
+}
+
+// withoutModule makes srv answer 404 for one runtime module.
+func withoutModule(srv *httptest.Server, name string) {
+	served := srv.Config.Handler
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__gofastr/runtime/"+name+".js" {
+			http.NotFound(w, r)
+			return
+		}
+		served.ServeHTTP(w, r)
+	})
+}
+
+// TestConfirmedCheckboxRPCAcceptedSendsTheChoice: the question puts the
+// box back while it is open, and accepting it sent that old value.
+func TestConfirmedCheckboxRPCAcceptedSendsTheChoice(t *testing.T) {
+	for _, trigger := range []string{"click", "input"} {
+		t.Run(trigger, func(t *testing.T) { acceptCheckbox(t, trigger) })
+	}
+}
+
+func acceptCheckbox(t *testing.T, trigger string) {
+	t.Helper()
+	answer, bodies := answering([]int{http.StatusNoContent})
+	srv := rpcControlServer(t, fmt.Sprintf(rpcControlPage, confirmTemplate+`<form><input type="checkbox" id="go" name="on" value="yes" data-cui-rpc="/plan/set" data-cui-confirm="Turn it on?" data-cui-rpc-trigger="`+trigger+`"></form>`), "", answer)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var checked bool
+	chromedptest.MustDo(t, ctx,
+		chromedp.Navigate(srv.URL),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.WaitVisible(chromedp.CSS(`body > dialog [data-cui-confirm-part="accept"]`)),
+		chromedp.Click(chromedp.CSS(`body > dialog [data-cui-confirm-part="accept"]`)),
+		chromedp.Sleep(700*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('go').checked`, &checked),
+	)
+	if !checked || len(bodies) != 1 {
+		t.Fatalf("accepting left the box checked=%v after %d requests, want true after 1", checked, len(bodies))
+	}
+	if body := <-bodies; body != `{"on":"yes"}` {
+		t.Errorf("accepting sent %s, want the box on", body)
 	}
 }
 

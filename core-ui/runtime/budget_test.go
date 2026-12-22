@@ -2222,7 +2222,12 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// in place until the response settles instead of clearing before fetch
 		// and clear synchronously on 2xx with a stale guard (2026-12-16,
 		// TestDispatchRPC_RetryKeepsErrorsUntilResponse).
-		"rpc": 4361,
+		// 4532 (4530 measured, +169, plus 2 clearance) after a clicked
+		// checkbox or radio goes back when its request is refused or
+		// unanswered, and an accepted data-cui-confirm sends the new
+		// choice (2026-12-22, TestRefusedCheckableRPCGoesBack). Core only
+		// keeps the fallback for a missing rpc.js, and got smaller.
+		"rpc": 4532,
 	}
 	const coreOverride = 0
 

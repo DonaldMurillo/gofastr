@@ -17,6 +17,7 @@ type CopyButtonConfig struct {
 	// Label is the text before copying. Default "Copy".
 	Label string
 	// CopiedLabel is the text shown briefly after success. Default "Copied".
+	// The button is always wide enough for it, so keep it short.
 	CopiedLabel string
 	// FailedLabel is the text shown for a few seconds when the clipboard
 	// refuses the copy. Default "Not copied".

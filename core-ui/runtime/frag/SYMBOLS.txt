@@ -36,7 +36,6 @@ boot	2	_res
 boot	2	_rpc
 boot	2	_rpcClick
 boot	2	_rpcFormFallback
-boot	2	_rpcUnavailable
 boot	2	_runMountActions
 boot	2	_runScanners
 boot	2	_scanForModules
