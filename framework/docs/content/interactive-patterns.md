@@ -6,7 +6,7 @@ For the wider reactivity ladder (signals → RPC → polling → SSE), see [Reac
 
 ## Client-only patterns (no server round-trip)
 
-- **Signals:** Named DOM strings mutated via `interactive.SetLocal`, `IncLocal`, `ToggleLocal` (`data-cui-signal-set="name:val"`, `data-cui-signal-inc="name[:delta]"`, `data-cui-signal-toggle="name"`). Elements with `data-cui-signal="name"` update automatically (add `data-cui-flash-on-update` for a reduced-motion-safe highlight).
+- **Signals:** Named client values mutated via `interactive.SetLocal`, `IncLocal`, `ToggleLocal` (`data-cui-signal-set="name:val"`, `data-cui-signal-inc="name[:delta]"`, `data-cui-signal-toggle="name"`). Elements with `data-cui-signal="name"` update automatically (add `data-cui-flash-on-update` for a reduced-motion-safe highlight).
 - **Controls:**
   - `ui.Counter` (`Slice` or `SignalName`, configurable `Step`).
   - `ui.Tabs` (signal-driven tabs; opt-in `StateAttrs`, `ID`, and `VacateHidden` to keep hidden panels out of DOM—leave `VacateHidden` off if server pushes move tabs before user interaction).
@@ -47,7 +47,7 @@ del := ui.Button(ui.ButtonConfig{Label: "Delete", Variant: ui.ButtonDanger,
 |---|---|
 | `OnClick(el, action)` | Button click → `fetch()` with CSRF token forwarding |
 | `OnSubmit(form, action)` | Intercepts `<form>` submit → JSON (or multipart) `fetch()` |
-| `LiveSearch(form, action, debounceMs)` | Debounced `input` trigger (default 300ms) for search & filter forms |
+| `LiveSearch(form, action, debounceMs)` | Debounced `input` trigger (default 250ms) for search & filter forms |
 | `.WithBody(json)` | Attaches a validated static JSON body to a non-form RPC |
 | `.WithConfirm(msg)` / `.WithConfirmDialog(Confirm{Title, Message, Accept, Danger})` | Pre-flight themed confirmation dialog (Cancel focused by default); also `ui.MenuItem.Confirm` |
 | `.OnSuccess(interactive.SetSignal(name))` | Writes response into `interactive.BindHTML` / `BindText` / `BindAttr` regions |
@@ -217,5 +217,5 @@ ui.AvatarGroup(ui.AvatarGroupConfig{
 - **Decoding RPC JSON by input `id` instead of `name`.** Browser form serialization uses `name`.
 - **Modeling in-page state as routes or `location.href`.** Keep tabs, expands, and embedded table state on the current route (islands or query params).
 - **Duplicating sort/filter/pagination math in JS.** Let the server compute and return HTML fragments.
-- **Treating signals as typed booleans/numbers.** DOM signals are strings (`"true"`/`"false"`).
+- **Comparing a signal with only one type.** `data-cui-signal-set` stores a string (`"true"`), `-toggle` stores a boolean and `-inc` stores a number. A reducer that reads the signal should accept each form its elements write.
 - **Delivering user-action responses over SSE.** Return the result directly in the HTTP RPC response; SSE is push-only for background updates.

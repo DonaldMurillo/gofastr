@@ -465,7 +465,8 @@ permission changes later, run the joins again:
 - Every replica also rechecks its streams in the background, at most 256
   joins a minute per tenant: 128 for one signed-in user's streams and
   64 for all of the tenant's anonymous streams together. A stream past
-  its share goes first the next minute. Each stream runs its own joins;
+  its share goes first the next minute, up to 1024 such streams and 2
+  per user (or per tenant's anonymous streams). Each stream runs its own joins;
   no answer is shared between streams. The three calls above never count
   against this budget.
 
@@ -665,7 +666,9 @@ POST /__gofastr/live
 ### Receipts
 
 Every same-origin write the runtime sends carries
-`X-Gofastr-Live-Want`, the page's addresses in the `j` encoding. The
+`X-Gofastr-Live-Want`, the page's addresses in the `j` encoding (a call to
+the runtime's `fetch` with a `Headers` object goes out without it; pass
+plain headers). The
 answer carries `X-Gofastr-Live-Changes`: the bumps the write's own
 commits made on those addresses, `{"b":[...]}` in the frame's shape,
 with value patches read as the writer's audience. Every entry passes the
@@ -746,7 +749,7 @@ your user.
 | Join time at admission | 2 seconds | The addresses still waiting are denied. |
 | Join time for one receipt | 2 seconds, at most 64 joins, one per address the write's commits hit | The entries still waiting are left out. |
 | Time one sync takes | 5 seconds | The server answers 503 and the browser module sends it again in halves, then retries later. |
-| Background rechecks | Per replica per minute, 256 joins per tenant, of them 128 per signed-in user and 64 for all anonymous streams; 256 tenants and 4096 users with a share of their own | The rest wait, and the streams that waited go first the next minute. Past the table bounds, the remaining tenants share one more share, and so do the remaining users. |
+| Background rechecks | Per replica per minute, 256 joins per tenant, of them 128 per signed-in user and 64 for all anonymous streams; 256 tenants and 4096 users with a share of their own | The rest wait, and the streams that waited go first the next minute, up to 1024 of them and 2 per user (or per tenant's anonymous streams). Past the table bounds, the remaining tenants share one more share, and so do the remaining users. |
 | Joins named by one client's stream requests | 2048 at once, refilled at 256 a second, per client (the signed-in user in its tenant, else the address); 4096 clients with a rate of their own | The stream answers 429 before it takes a seat, and the page reconnects later. Past 4096 clients the rest share one rate. |
 | Regions in one sync | 256 | The browser module sends the rest in the next sync; the server answers 413. |
 | Records held in one sync, across entities | 1024 | The browser module leaves the rest out of that sync; the server answers 413 to a sync that lists more. |
@@ -768,7 +771,7 @@ your user.
 Closing a stream removes every index entry it held.
 
 The browser module keeps each sync body under 60 KiB. Records take at
-most 45 KiB of it, and the records past that are left out of the sync.
+most 30 KiB of it, and the records past that are left out of the sync.
 Regions fill the rest, and those that do not fit wait for the next sync.
 A region too big to fit beside the records stays as rendered.
 

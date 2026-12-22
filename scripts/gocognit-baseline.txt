@@ -705,7 +705,6 @@
 22 cmd/gofastr/internal/appgen/pack.go packEntityOrder
 16 cmd/gofastr/internal/appgen/pack.go packFindEntityCall
 25 cmd/gofastr/internal/appgen/project_app.go projectShell
-16 cmd/gofastr/internal/appgen/readme_quickstart_test.go TestReadmeQuickstartAppSpecRuns
 21 cmd/gofastr/internal/appgen/relation_hidden_security_test.go TestHiddenRelationSurvivesGeneration
 45 cmd/gofastr/internal/appgen/sdk_wire_shape_test.go TestSDKShapesMatchCRUDResponse
 16 cmd/gofastr/internal/appgen/sdk_wire_shape_test.go goStructTags

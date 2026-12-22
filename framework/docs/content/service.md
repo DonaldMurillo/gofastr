@@ -1,9 +1,11 @@
 # Background services (`battery/service`)
 
-`battery/service` turns a GoFastr app into a local background daemon with a browser UI, managed by the OS service manager (`launchd` on macOS, `systemd --user` on Linux, Windows Task Scheduler / Service on Windows) — no root required.
+`battery/service` turns a GoFastr app into a local background daemon with a browser UI, managed by the OS service manager (`launchd` on macOS, `systemd --user` on Linux, Task Scheduler on Windows) — no root required.
 
 ## Quickstart
 
+<!-- gofastr:compile
+-->
 ```go
 import (
 	"context"
@@ -19,6 +21,7 @@ func main() {
 	svc := service.New(service.Config{
 		ID:   "dev.example.syncd",
 		Name: "syncd", // executable base name: letters, digits, ., _, - (no spaces)
+		Port: 47811,   // required: the loopback port the installed daemon listens on
 	})
 
 	// Dispatches `syncd service <verb>` or runs the app:
@@ -92,6 +95,6 @@ Because the daemon's HTTP `/mcp` route sits behind its browser session gate, dia
 ## Common mistakes
 
 - **Dialing the daemon's HTTP `/mcp` URL directly from an agent:** returns `401` by design. Use `<app> service mcp` (or read `mcp_command` from `localrun.List()`).
-- **Running `service install` with `sudo`:** `battery/service` targets per-user OS service managers (`launchd` user agents, `systemd --user`). Installing as root splits the state directory and permissions.
+- **Running `service install` with `sudo`:** `battery/service` targets per-user OS service managers (`launchd` user agents, `systemd --user`), and `install` refuses to run as root.
 - **Forgetting `rt.AppOptions()` inside the builder:** without it the app won't inherit the service's persistent state dir, SQLite DB, and session secret.
 - **Expecting `service uninstall` to wipe `app.db`:** uninstall stops and removes the service registration while preserving user data.

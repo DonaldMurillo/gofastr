@@ -17,8 +17,8 @@ kiln serve --agent auto
 Default bind: `127.0.0.1:8765` (loopback-only). Important routes:
 - `GET /kiln/world` / `GET /kiln/status` — current redacted world IR and status
 - `POST /kiln/tool/<name>` — JSON authoring tool dispatch
-- `POST/GET /mcp` — Kiln authoring tools over Streamable HTTP MCP (`kiln mcp` speaks stdio; `kiln acp` speaks [ACP](acp.md))
-- `POST/GET /mcp/app` — the rebuilt preview app's own entity MCP tools
+- `POST /mcp` — Kiln authoring tools over Streamable HTTP MCP (`kiln mcp` speaks stdio; `kiln acp` speaks [ACP](acp.md))
+- `POST /mcp/app` — the rebuilt preview app's own entity MCP tools
 - `GET /.kiln/events` — journal/rebuild SSE stream
 
 When an HTML fallback is configured, Kiln serves the widget host page for
@@ -82,7 +82,7 @@ Notes on freezing:
 
 ## Security boundary
 
-Kiln is **local-development only**. Its loopback bind (`127.0.0.1`) and Host/Origin checks are the security boundary, and `.kiln.session.jsonl` is written `0600` inside a `0700` directory. In browser panel mode, a per-turn working directory is only created when the adapter has a configured directory; the turnkey `kiln agent` path runs in its chosen working directory and inherits the environment. **Neither path is an OS sandbox** (child processes still run with your user's privileges, though they run in their own process group for clean cancel/shutdown). Do not bind `--addr 0.0.0.0` without an external auth and network boundary.
+Kiln is **local-development only**. Its loopback bind (`127.0.0.1`) and Host/Origin checks are the security boundary, and `.kiln.session.jsonl` is written `0600` (a missing parent directory is created `0700`; an existing one keeps its mode). In browser panel mode, a per-turn working directory is only created when the adapter has a configured directory; the turnkey `kiln agent` path runs in its chosen working directory and inherits the environment. **Neither path is an OS sandbox** (child processes still run with your user's privileges, though they run in their own process group for clean cancel/shutdown). Do not bind `--addr 0.0.0.0` without an external auth and network boundary.
 
 Browser-panel agent turns on Unix keep a process-group holder until the turn finishes. Cancel signals the group immediately; final cleanup kills remaining descendants before reaping the holder, so a completed adapter cannot leave a reusable process-group ID behind for cleanup to signal.
 

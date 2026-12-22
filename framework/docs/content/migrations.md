@@ -2,7 +2,7 @@
 
 GoFastr supports two complementary migration paths that share the same DDL type mapping:
 
-1. **Boot auto-migrate (`framework.AutoMigrate`):** Runs on `App.Start` to create missing tables, indexes, foreign keys, and columns (`ALTER TABLE ADD COLUMN`). Strictly additive—boot never drops, renames, or retypes columns. Best for development and entity-driven apps.
+1. **Boot auto-migrate (`framework.AutoMigrate`):** Runs on `App.Start` to create missing tables (with their foreign keys), indexes, and columns (`ALTER TABLE ADD COLUMN`). A relation added to a table that already exists gets no foreign key at boot; `gofastr migrate generate` writes it. Strictly additive—boot never drops, renames, or retypes columns. Best for development and entity-driven apps.
 2. **Versioned SQL migrations (`core/migrate`):** Runs numbered `.sql` files with checksums, locks, dirty-state tracking, and `Down` rollbacks. Best for data backfills, renames, destructive changes, and controlled production rollouts.
 
 Neither path migrates rows from another database; see [Data export & import](data-export.md#what-this-does-not-do) for one-off copy jobs.
@@ -323,12 +323,12 @@ Use `RegisterFromReader` to load directive `.sql` files from an `embed.FS`.
 
 - **Cross-replica locking:** Postgres uses `pg_advisory_lock`; SQLite uses a leased lock row in `_gofastr_migrate_lock` (60s lease renewed per migration). Dialect detection fails closed if the DB is unreachable rather than silently guessing SQLite.
 - **SQLite lock waits:** SQLite migrations in the same process are serialized through `core/migrate.AcquireGate`, even across different databases. Waiting for that lock returns the caller's context error (wrapped) if the context is canceled or reaches its deadline. SQLite `RunSeeds` uses `AcquireGate` on a separate process lock, so seeds do not contend for the migration process lock. SQLite still allows only one writer at a time.
-- **Atomicity & immutability:** Auto-migrate runs in one transaction; each versioned migration runs in its own transaction (unless `NoTransaction`). Applied migrations are SHA-256 checksummed in `_migrations`—editing an applied file fails with `ChecksumMismatchError`.
+- **Atomicity & immutability:** Auto-migrate runs in one transaction; each versioned migration runs in its own transaction (unless `NoTransaction`). The `Up` SQL of an applied migration is SHA-256 checksummed in `_migrations`: editing it fails with `ChecksumMismatchError`. An edit to `Down` is not detected.
 - **SQLite vs. Postgres:** SQLite serializes writes—set `MaxOpenConns(1)` for SQLite and switch to Postgres for concurrent write workloads. For pure-Go builds without CGO (smaller binaries, scratch containers), import `_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"` ([The SQLite driver](sqlite-driver.md)).
 
 ## Common mistakes
 
-- **Editing an already-applied migration.** The runner verifies SHA-256 checksums and aborts with `ChecksumMismatchError`. Write a new migration instead.
+- **Editing an already-applied migration.** The runner verifies the SHA-256 checksum of its `Up` SQL and aborts with `ChecksumMismatchError`. Write a new migration instead.
 - **Omitting `-- +migrate Down`.** `migrate down` refuses with `ErrNoDown` before rolling anything back.
 - **Mixing auto-migrate and hand-written SQL on the same table.** Pick one strategy per table (or disable boot DDL with `WithoutAutoMigrate()` and use `migrate generate` + `migrate up`).
 - **Using `?` placeholders in raw SQL.** Works in SQLite tests, fails in Postgres production—use `$1`, `$2`, … everywhere.

@@ -105,6 +105,7 @@ func TestClassifyLongestPrefixWins(t *testing.T) {
 		{ModulePath + "/kiln/journal", Experimental},
 		{ModulePath + "/battery/ai/chatgpt", Experimental},
 		{ModulePath + "/battery/desktop", Experimental},
+		{ModulePath + "/battery/rtc", Experimental},
 		{ModulePath + "/battery/service", Experimental},
 		{ModulePath + "/battery/telemetry", Experimental},
 		{ModulePath + "/battery/auth", Provisional},

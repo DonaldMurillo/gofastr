@@ -75,6 +75,7 @@ func TestCRUDFlagInALocalVariable(t *testing.T) {
 		{"written inside a registration", "flag := false\n\tapp.Entity(name(), entity.EntityConfig{Fields: fields(func() { flag = true })})", "unread"},
 		{"address passed inside a registration", "flag := false\n\tapp.Entity(name(), entity.EntityConfig{Fields: fields(&flag)})", "unread"},
 		{"written in a registration's name", "flag := false\n\tapp.Entity(name(&flag), entity.EntityConfig{})", "unread"},
+		{"written in a registration's receiver", "flag := false\n\tappFor(&flag).Entity(name(), entity.EntityConfig{})", "unread"},
 		{"set from two results", "flag := false\n\tflag, err = load()", "unread"},
 		{"zero value of another type", "var flag toggle", "unread"},
 		{"address kept", "flag := false\n\tp := &flag\n\t*p = true", "unread"},
