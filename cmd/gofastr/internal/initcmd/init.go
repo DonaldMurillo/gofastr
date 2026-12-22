@@ -351,6 +351,10 @@ func writeScaffoldConfig(name, dbURL string, opts initOptions) {
 .env.*
 !.env.example
 bin/
+# gofastr build --target writes its files here. wrangler.jsonc is yours to keep.
+dist/browser/
+dist/cloudflare/*
+!dist/cloudflare/wrangler.jsonc
 `
 	if err := writeGitignore(name, gitignoreContent); err != nil {
 		cli.Fail("Failed to write .gitignore: %v", err)

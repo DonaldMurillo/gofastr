@@ -3,7 +3,7 @@ summary: The rotating file sink, its default per-app path, and the file tail the
 code:
   - battery/log/file.go
   - battery/log/file_unix.go
-  - battery/log/file_windows.go
+  - battery/log/file_other.go
   - battery/log/tail.go
 docs:
   - framework/docs/content/log.md

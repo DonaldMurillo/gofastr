@@ -7,6 +7,7 @@ when:
   - locking files across processes or checking live PIDs
   - spawning, signaling, or killing subprocesses and process groups
   - handling Windows, macOS, or Linux platform differences
+  - making a package compile or work for js/wasm, in a browser or on Cloudflare
 covers:
   - atomicfile
   - filelock
@@ -20,6 +21,7 @@ covers:
   - localrun
   - desktop
   - service
+  - wasmhost
 decisions:
   - id: kernel-contained-reads-and-atomic-owner-only-writes
     date: 2026-12-09
