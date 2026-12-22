@@ -2225,7 +2225,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// 4372 measured (+11) after a plain form follows its own redirect
 		// when a live region redrew without it before the answer
 		// (2026-12-22, TestPlainFormRefusesCrossOriginAssign).
-		"rpc": 4372,
+		// 4382 measured (+10) after a plain form's redirect hands the leave
+		// guard its target, so a save that redraws its own page keeps what
+		// another form holds (2026-12-22, TestLeaveGuardCarriesTheOtherForm).
+		"rpc": 4382,
 	}
 	const coreOverride = 0
 

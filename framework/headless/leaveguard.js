@@ -9,7 +9,8 @@
   // One shared "changed" state per guarded form. A form marked
   // data-hui-leave-guard becomes dirty on input/change and clean again
   // once a submit commits (the rpc module's gofastr:formresult ok, or a
-  // native submit nobody cancelled) or on a reset. A move asks only when
+  // native submit nobody cancelled), on a reset, or once every edited
+  // control is back to what it held at the last save or as rendered. A move asks only when
   // it would discard a dirty form: a link (gofastr:beforenavigate),
   // Back or Forward on a page (the router's first popstate hook), and
   // the intercept module's close paths (through _leaveGuard.ok, scoped
@@ -27,7 +28,12 @@
   // template, a caller that passes no retry, or a browser with no
   // module loader asks with window.confirm, the synchronous fallback.
   const GUARD = '[data-hui-leave-guard]';
-  const dirty = new WeakSet();
+  // dirty maps a form to what was edited in it: the native controls
+  // that differ now, and the form itself for an edit that cannot be
+  // compared. saved holds a control's state at the last save, which
+  // stands in for the rendered one.
+  const dirty = new WeakMap();
+  const saved = new WeakMap();
   let armed = false;
 
   // The guarded form an event belongs to: a control's own form, which
@@ -99,21 +105,56 @@
 
   function mark(f, on) {
     if (!f) return;
-    if (on) dirty.add(f);
+    if (on) dirty.has(f) || dirty.set(f, new Set([f]));
     else dirty.delete(f);
     reflect(f, on);
     syncBeforeUnload();
   }
 
+  // stateOf reads a control the reader edits directly, now or as it was
+  // rendered, and answers null for anything else: a hidden input's
+  // rendered value follows its value, and an editor or a file has none.
+  function stateOf(c, first) {
+    if (c.tagName === 'SELECT') {
+      const o = [...c.options], some = o.some((x) => x.defaultSelected);
+      return JSON.stringify(o.map((x, i) => first ? (some || c.multiple ? x.defaultSelected : i === 0) : x.selected));
+    }
+    if (c.tagName !== 'TEXTAREA' && (c.tagName !== 'INPUT' || /^(hidden|file|button|submit|reset|image)$/.test(c.type))) return null;
+    if (/^(checkbox|radio)$/.test(c.type)) return String(first ? c.defaultChecked : c.checked);
+    return first ? c.defaultValue : c.value;
+  }
+
+  // A control outside its form names it, so every named one is a candidate.
+  const controls = () => document.querySelectorAll(GUARD + ' :is(input,select,textarea),[form]');
+  function forget(f) {
+    for (const c of controls()) if (guardOf(c) === f) saved.delete(c);
+  }
+  // keep takes the form as it stands for the saved one.
+  function keep(f) {
+    for (const c of controls()) if (guardOf(c) === f) saved.set(c, stateOf(c));
+  }
+
+  function edited(e) {
+    const c = e.target, f = guardOf(c);
+    if (!f) return;
+    const edits = dirty.get(f) || new Set(), now = stateOf(c);
+    // Picking one radio also unpicks another, so each of the group counts.
+    const all = c.type === 'radio' && c.name ? [...controls(f)].filter((r) => r.type === 'radio' && r.name === c.name && guardOf(r) === f) : [c];
+    for (const x of all) {
+      if (now !== null && stateOf(x) === (saved.get(x) ?? stateOf(x, true))) edits.delete(x);
+      else edits.add(now === null ? f : x);
+    }
+    if (edits.size) dirty.set(f, edits);
+    mark(f, edits.size > 0);
+  }
+
   // Capture so a component that stops propagation cannot hide an edit.
-  document.addEventListener('input', function (e) {
-    mark(guardOf(e.target), true);
-  }, true);
-  document.addEventListener('change', function (e) {
-    mark(guardOf(e.target), true);
-  }, true);
+  document.addEventListener('input', edited, true);
+  document.addEventListener('change', edited, true);
   document.addEventListener('reset', function (e) {
-    mark(guardOf(e.target), false);
+    const f = guardOf(e.target);
+    if (f) forget(f);
+    mark(f, false);
   }, true);
   // A submit commits the form only when it goes ahead. The router's
   // submit listener cancels both a declined data-cui-confirm and every
@@ -125,7 +166,10 @@
     if (!e.defaultPrevented) mark(guardOf(e.target), false);
   });
   document.addEventListener('gofastr:formresult', function (e) {
-    if (e.detail) mark(guardOf(e.target), e.detail.ok === false);
+    if (!e.detail) return;
+    const f = guardOf(e.target), ok = e.detail.ok !== false;
+    if (f && ok) keep(f);
+    mark(f, !ok);
   });
 
   // One dialog at a time: a move made while it is open (Back under a
@@ -291,7 +335,58 @@
   // close control, a popstate that would close layers or refetch a
   // pane) ask through here, scoped to the content the move discards,
   // passing the retry that makes their move again.
-  NS._leaveGuard = { ok: ask };
+  NS._leaveGuard = { ok: ask, carry: carry };
+
+  // A save that comes back to its own page redraws the page, and the
+  // other forms on it with it. carry puts what they hold aside for the
+  // redraw, so one save neither discards nor asks about the rest, and
+  // bring puts it back. It stays in this tab, for this path, for one
+  // load within a minute. An edit that cannot be put back (a file, an
+  // editor, a guard that is no form) carries nothing, and the browser
+  // asks as before.
+  // A hidden input keeps the new page's value unless it is marked
+  // data-hui-carry: the version an edit began from belongs to the edit.
+  const KEEP = 'gofastr:carry';
+  const named = (f) => [...controls(f)].filter((c) => c.name && guardOf(c) === f && (stateOf(c) !== null || c.hasAttribute('data-hui-carry')));
+  const place = (f) => {
+    const a = f.getAttribute('action') || '';
+    return [a, [...document.querySelectorAll('form' + GUARD)].filter((x) => (x.getAttribute('action') || '') === a).indexOf(f)];
+  };
+  function carry(url) {
+    if (new URL(url, location.href).pathname !== location.pathname) return;
+    const held = [...document.querySelectorAll(GUARD)].filter((f) => dirty.has(f));
+    if (!held.length || held.some((f) => f.tagName !== 'FORM' || dirty.get(f).has(f))) return;
+    const forms = held.map((f) => ({
+      at: place(f),
+      has: named(f).map((c) => [c.name, c.tagName === 'SELECT' ? [...c.options].filter((o) => o.selected).map((o) => o.value) : /^(checkbox|radio)$/.test(c.type) ? [c.value, c.checked] : c.value]),
+    }));
+    try { sessionStorage.setItem(KEEP, JSON.stringify({ path: location.pathname, at: Date.now(), forms: forms })); } catch (_) { return; }
+    for (const f of held) mark(f, false);
+  }
+  function bring() {
+    let k = null;
+    try {
+      k = JSON.parse(sessionStorage.getItem(KEEP));
+      sessionStorage.removeItem(KEEP);
+    } catch (_) {}
+    if (!k || k.path !== location.pathname || Date.now() - k.at > 60000) return;
+    const all = [...document.querySelectorAll('form' + GUARD)];
+    for (const h of k.forms) {
+      const f = all.find((x) => String(place(x)) === String(h.at));
+      const now = f ? named(f) : [];
+      // A form that asks for other things now is another form.
+      if (!f || now.length !== h.has.length || now.some((c, i) => c.name !== h.has[i][0])) continue;
+      now.forEach((c, i) => {
+        const v = h.has[i][1];
+        if (c.tagName === 'SELECT') for (const o of c.options) o.selected = v.includes(o.value);
+        else if (/^(checkbox|radio)$/.test(c.type)) { if (c.value === v[0]) c.checked = v[1]; }
+        else c.value = v;
+        if (c.type === 'hidden' || stateOf(c) === stateOf(c, true)) return;
+        c.dispatchEvent(new Event('input', { bubbles: true }));
+        for (let d = c.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
+      });
+    }
+  }
 
   // The page the popstate guard compares against moves with the router:
   // every history write it makes (a click, navigate(), an RPC's
@@ -320,6 +415,7 @@
 
   function scan() { syncBeforeUnload(); }
   scan();
+  bring();
   NS._moduleScanners = NS._moduleScanners || {};
   NS._moduleScanners[NAME] = scan;
 })();

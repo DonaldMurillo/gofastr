@@ -334,7 +334,7 @@
     t.textContent = msg;
     t.classList.add('is-visible');
     clearTimeout(t._fuiTimer);
-    t._fuiTimer = setTimeout(() => t.classList.remove('is-visible'), 4000);
+    t._fuiTimer = setTimeout(() => t.classList.remove('is-visible'), 8000);
   };
 
   // Wait for component styles before measuring hash/history destinations.
@@ -1028,8 +1028,8 @@
       // destination when this one started while that one loaded.
       console.warn('[gofastr] Nav failed:', err);
       _showNavToast(err && /^HTTP \d+$/.test(err.message)
-        ? say('runtime.load_failed_status', 'Could not load {{path}} ({{status}})', { path, status: err.message })
-        : say('runtime.load_failed', 'Could not load {{path}}: check your connection', { path }));
+        ? say('runtime.load_failed_status', 'Could not load this page ({{status}})', { path, status: err.message })
+        : say('runtime.load_failed', 'Could not load this page: check your connection', { path }));
       const base = G._navBase;
       _pushPub(base || location.pathname, { replace: true });
       currentPath = base;

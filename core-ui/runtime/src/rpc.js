@@ -311,7 +311,7 @@
             if (!NS._originOK(r.url)) throw new Error('cross-origin redirect');
             const s = same();
             if (!r.ok || s) _res(src, r.ok);
-            if (s) location.assign(r.url);
+            if (s) NS._leaveGuard?.carry(r.url), location.assign(r.url);
             return;
           }
         } else {

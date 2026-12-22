@@ -192,7 +192,7 @@
     t.textContent = msg;
     t.classList.add('is-visible');
     clearTimeout(t._fuiTimer);
-    t._fuiTimer = setTimeout(() => t.classList.remove('is-visible'), 4000);
+    t._fuiTimer = setTimeout(() => t.classList.remove('is-visible'), 8000);
   };
 
   const _focusSwapTarget = (el) => {
@@ -1174,8 +1174,8 @@
       // shows (NS._navBase), not a superseded navigation's destination.
       console.warn('[gofastr] Nav failed:', err);
       _showNavToast(err && /^HTTP \d+$/.test(err.message)
-        ? NS.say('runtime.load_failed_status', 'Could not load {{path}} ({{status}})', { path, status: err.message })
-        : NS.say('runtime.load_failed', 'Could not load {{path}}: check your connection', { path }));
+        ? NS.say('runtime.load_failed_status', 'Could not load this page ({{status}})', { path, status: err.message })
+        : NS.say('runtime.load_failed', 'Could not load this page: check your connection', { path }));
       const base = NS._navBase;
       NS._pushURL(base || location.pathname, { replace: true });
       NS._setCurrentPath(base);

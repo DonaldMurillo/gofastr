@@ -205,12 +205,12 @@ article[tabindex="-1"]:focus:not(:focus-visible),
   text-decoration: none;
 }
 /* SPA-nav failure toast — shown when loadPage can't fetch the new
-   page (offline, server error). Positioned bottom-right; auto-hides
-   after 4s via the runtime. Strict-CSP-clean (no inline styles). */
+   page (offline, server error). Positioned bottom-right, over any bar
+   --size-widget-bottom clears; auto-hides after 8s via the runtime. Strict-CSP-clean (no inline styles). */
 .cui-nav-toast {
   position: fixed;
   inset-inline-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-end));
-  inset-block-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-block-end));
+  inset-block-end: calc(var(--size-widget-bottom, var(--spacing-lg, 16px)) + var(--fui-safe-block-end));
   z-index: var(--z-toast, 500);
   max-width: calc(100vi - var(--spacing-2xl, 32px));
   padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px);
