@@ -80,7 +80,7 @@ Jobs live in the `queue_jobs` table (`queue.WithTable` renames it). `Dequeue` se
   The database queue checks expired leases and claims retries using the same
   cutoff. A lease that expires during a dequeue waits for the next age check.
 - Set `SequenceKey` (on `DBQueue`) to serialize jobs sharing a key (for example per-customer billing updates) while other keys run in parallel.
-- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Concurrent `ReplayJob` calls for the same dead-letter job re-enqueue it at most once and report `true` to one caller, on `MemoryQueue`, `DBQueue` and `RedisQueue`. Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
+- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Concurrent `ReplayJob` calls for the same dead-letter job re-enqueue it at most once and report `true` to one caller, on `MemoryQueue`, `DBQueue` and `RedisQueue`; a `RedisQueue` whose client lacks [`ScriptRunner`](#optional-scriptrunner) has two limits when a call stalls or a process dies. Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
 
 ## Inspecting jobs (`Browsable`)
 
@@ -171,10 +171,17 @@ is the only one that queues the job, so your adapter must return `LRem`'s
 count. When a process dies between those steps, `Reclaim` puts the job back on
 the dead-letter list after the visibility timeout.
 
-Without scripts, a job can show up on the dead-letter list after it was already
-queued: when the process died or lost Redis's reply just after queueing it, or
-when the replay stalled for longer than the visibility timeout. It does not run
-again by itself. Check such a job before you replay it.
+Those steps are separate commands, so two limits remain without scripts:
+
+- The dead-letter list can show a job that was already queued: after a process
+  died, a replay was cancelled, a Redis reply was lost, or a replay or a
+  `Reclaim` stalled for longer than the visibility timeout. Check a job before
+  you replay it.
+- A replay that stalls that long just before it queues the job can queue it
+  after another replay already did, so the job runs twice.
+
+An adapter with `ScriptRunner` has neither limit. Without one, a longer
+`SetVisibilityTimeout` leaves more room for a stall.
 
 ## Sentinel errors
 

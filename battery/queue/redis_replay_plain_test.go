@@ -2,7 +2,6 @@ package queue
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"sync"
@@ -16,6 +15,8 @@ type replayHookRedis struct {
 	*mockRedis
 	noScripts
 	before func(op string) error
+	// lost names a list whose next push arrives but whose reply does not.
+	lost string
 }
 
 func (f *replayHookRedis) run(ctx context.Context, op string) error {
@@ -31,7 +32,11 @@ func (f *replayHookRedis) LPush(ctx context.Context, key string, values ...any) 
 	if err := f.run(ctx, "LPush "+key); err != nil {
 		return err
 	}
-	return f.mockRedis.LPush(ctx, key, values...)
+	if err := f.mockRedis.LPush(ctx, key, values...); err != nil || key != f.lost {
+		return err
+	}
+	f.lost = ""
+	return errors.New("reply lost")
 }
 
 func (f *replayHookRedis) LRem(ctx context.Context, key string, count int64, value any) (int64, error) {
@@ -206,19 +211,72 @@ func TestRedisStalledReplayTakesBackTheReclaimedCopy(t *testing.T) {
 	}
 }
 
+// A replay can also stall before it takes the job off the failed list:
+// Reclaim finds the job still listed and drops the record. The replay then
+// takes the job with that record gone, and a failure or a crash after it
+// must not lose the job.
+func TestRedisReplayStalledBeforeItsClaimLosesNothing(t *testing.T) {
+	for name, fault := range map[string]func(*replayHookRedis){
+		"push fails": func(r *replayHookRedis) { r.once("LPush test", func() error { return errors.New("redis down") }) },
+		"crash":      func(r *replayHookRedis) { r.dieAt("LPush test") },
+		"push fails, second record too": func(r *replayHookRedis) {
+			r.once("LPush test:replaying", func() error {
+				r.once("LPush test", func() error { return errors.New("redis down") })
+				return errors.New("redis down")
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, q, id := plainReplayQueue(t)
+			r.once("LRem test:dead", func() error {
+				reclaimAfter(t, q, time.Minute)
+				wantReplayRecords(t, r, "after Reclaim", 0)
+				fault(r)
+				return nil
+			})
+			wantReplayFails(t, q, id)
+			r.before = nil
+			reclaimAfter(t, q, time.Minute)
+			wantFailedJobs(t, q, id)
+			wantReplayRecords(t, r, "at the end", 0)
+		})
+	}
+}
+
+// A replay that queues its job drops the records of that job only.
+func TestRedisReplayLeavesOtherJobsRecordsAlone(t *testing.T) {
+	r, q, a := plainReplayQueue(t)
+	r.dieAt("LPush test")
+	wantReplayFails(t, q, a)
+	r.before = nil
+	b := driveToFailure(t, q)
+	mustReplay(t, q, b)
+	reclaimAfter(t, q, time.Minute)
+	wantFailedJobs(t, q, a)
+}
+
+// A record whose reply was lost is taken off again: nothing was replayed.
+func TestRedisReplayDropsARecordWhoseReplyWasLost(t *testing.T) {
+	r, q, id := plainReplayQueue(t)
+	r.lost = "test:replaying"
+	wantReplayFails(t, q, id)
+	wantReplayRecords(t, r, "after the failure", 0)
+	wantFailedJobs(t, q, id)
+}
+
 // A process that dies after taking the job off the failed list has it put
 // back there by Reclaim, once the visibility timeout has passed. One that
 // dies before taking it leaves a record Reclaim drops.
 func TestRedisReclaimPutsBackAnInterruptedReplay(t *testing.T) {
-	for _, at := range replayWrites[1:3] {
+	for at, records := range map[string]int{"LRem test:dead": 1, "LPush test": 2} {
 		t.Run(at, func(t *testing.T) {
 			r, q, id := plainReplayQueue(t)
 			r.dieAt(at)
 			wantReplayFails(t, q, id)
 			r.before = nil
-			wantReplayRecords(t, r, "after the crash", 1)
+			wantReplayRecords(t, r, "after the crash", records)
 			reclaimAfter(t, q, 0)
-			wantReplayRecords(t, r, "while the replay may still run", 1)
+			wantReplayRecords(t, r, "while the replay may still run", records)
 			reclaimAfter(t, q, time.Minute)
 			wantReplayRecords(t, r, "after the timeout", 0)
 			wantFailedJobs(t, q, id)
@@ -229,14 +287,15 @@ func TestRedisReclaimPutsBackAnInterruptedReplay(t *testing.T) {
 	}
 }
 
-// Two jobs can carry one ID. The other one on the failed list is no reason
-// to drop the record of an interrupted replay: that lost the job.
+// Two jobs can be alike but for their claim. The other one on the failed
+// list is no reason to drop the record of an interrupted replay: that lost
+// the job.
 func TestRedisReclaimKeepsBothJobsOfOneID(t *testing.T) {
 	r := &replayHookRedis{mockRedis: newMockRedis()}
 	q := NewRedisQueue(r, "test")
 	t.Cleanup(func() { _ = q.Close() })
-	for _, payload := range []string{`"one"`, `"two"`} {
-		if err := q.Enqueue(t.Context(), Job{ID: "x", Type: "t", MaxAttempts: 1, Payload: json.RawMessage(payload)}); err != nil {
+	for range 2 {
+		if err := q.Enqueue(t.Context(), Job{ID: "x", Type: "t", MaxAttempts: 1, CreatedAt: time.Unix(1, 0).UTC()}); err != nil {
 			t.Fatal(err)
 		}
 		job, err := q.Dequeue(t.Context())
@@ -251,10 +310,7 @@ func TestRedisReclaimKeepsBothJobsOfOneID(t *testing.T) {
 	wantReplayFails(t, q, "x")
 	r.before = nil
 	reclaimAfter(t, q, time.Minute)
-	jobs, err := q.ListJobs(t.Context(), "failed", 10, 0)
-	if err != nil || len(jobs) != 2 || string(jobs[0].Payload) == string(jobs[1].Payload) {
-		t.Fatalf("failed jobs = %+v, %v; want both payloads", jobs, err)
-	}
+	wantFailedJobs(t, q, "x", "x")
 }
 
 // A second Reclaim runs whole at every write of the first: the job comes
@@ -273,24 +329,54 @@ func TestRedisConcurrentReclaimsRestoreOnce(t *testing.T) {
 	}
 }
 
+// interruptTwice leaves two records of one job that is on no list: one
+// replay died after taking it, another lost the reply to its LRem.
+func interruptTwice(t *testing.T, q *RedisQueue, id string) {
+	t.Helper()
+	raw, job, found, err := q.findDead(t.Context(), func(_ string, j Job) bool { return j.ID == id })
+	if err != nil || !found {
+		t.Fatalf("findDead = %v, %v", found, err)
+	}
+	q.now = func() time.Time { return time.Now().Add(-time.Minute) }
+	defer func() { q.now = time.Now }()
+	for range 2 {
+		if _, err := q.recordReplay(t.Context(), raw, job.UserID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := q.client.LRem(t.Context(), q.deadLetterQueue, 1, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Two records of one job do not let two Reclaims each restore it.
+func TestRedisConcurrentReclaimsOfTwoRecordsRestoreOnce(t *testing.T) {
+	for _, at := range []string{"LPush test:replaying", "LRem test:replaying", "LPush test:dead"} {
+		t.Run(at, func(t *testing.T) {
+			r, q, id := plainReplayQueue(t)
+			interruptTwice(t, q, id)
+			r.once(at, func() error { reclaimAfter(t, q, 0); return nil })
+			reclaimAfter(t, q, 0)
+			wantFailedJobs(t, q, id)
+			wantReplayRecords(t, r, "after both", 0)
+		})
+	}
+}
+
 // A Reclaim that read the record before another restored the job, and a
 // replay queued it, leaves the failed list alone.
 func TestRedisLateReclaimLeavesAReplayedJobAlone(t *testing.T) {
-	for _, at := range []string{"LPush test:replaying", "LRem test:replaying"} {
-		t.Run(at, func(t *testing.T) {
-			r, q, id := plainReplayQueue(t)
-			r.dieAt("LPush test")
-			wantReplayFails(t, q, id)
-			r.once(at, func() error {
-				reclaimAfter(t, q, time.Minute)
-				mustReplay(t, q, id)
-				return nil
-			})
-			reclaimAfter(t, q, time.Minute)
-			wantFailedJobs(t, q)
-			assertSingleReplay(t, q, id)
-		})
-	}
+	r, q, id := plainReplayQueue(t)
+	r.dieAt("LPush test")
+	wantReplayFails(t, q, id)
+	r.once("LPush test:replaying", func() error {
+		reclaimAfter(t, q, time.Minute)
+		mustReplay(t, q, id)
+		return nil
+	})
+	reclaimAfter(t, q, time.Minute)
+	wantFailedJobs(t, q)
+	assertSingleReplay(t, q, id)
 }
 
 // An erasure reaches the job an interrupted replay holds in its record.
@@ -308,6 +394,26 @@ func TestEraseReachesAnInterruptedReplay(t *testing.T) {
 	}
 	if got := redisHolds(r, "u1-secret"); len(got) != 0 {
 		t.Fatalf("the job survives in %v", got)
+	}
+}
+
+// The record a Reclaim writes while it restores a job names the user too.
+func TestEraseReachesAReclaimedReplay(t *testing.T) {
+	r := &replayHookRedis{mockRedis: newMockRedis()}
+	q := NewRedisQueue(r, "test")
+	t.Cleanup(func() { _ = q.Close() })
+	if _, err := q.recordReplay(t.Context(), string(mustJSON(t, secretJob("a", "u1"))), "u1"); err != nil {
+		t.Fatal(err)
+	}
+	r.dieAt("LPush test:dead")
+	q.now = func() time.Time { return time.Now().Add(time.Minute) }
+	if _, err := q.Reclaim(t.Context()); err == nil {
+		t.Fatal("Reclaim hid the failed restore")
+	}
+	scripted := NewRedisQueue(r.mockRedis, "test")
+	t.Cleanup(func() { _ = scripted.Close() })
+	if n, err := scripted.eraseUser(t.Context(), "u1", false); n != 1 || err != nil {
+		t.Fatalf("erase = %d, %v; want 1", n, err)
 	}
 }
 
@@ -333,23 +439,12 @@ func TestLiveRedisReplayWithoutScriptsQueuesOnce(t *testing.T) {
 	}
 }
 
-// Three processes reclaim one interrupted replay at the same time.
+// Three processes reclaim one job, interrupted twice, at the same time.
 func TestLiveRedisConcurrentReclaimsRestoreOnce(t *testing.T) {
 	c, q := livePlainQueue(t)
 	for range 100 {
 		id := driveToFailure(t, q)
-		raw, job, _, err := q.findDead(t.Context(), func(j Job) bool { return j.ID == id })
-		if err != nil {
-			t.Fatal(err)
-		}
-		q.now = func() time.Time { return time.Now().Add(-time.Minute) }
-		if _, err := q.recordReplay(t.Context(), raw, job.UserID); err != nil {
-			t.Fatal(err)
-		}
-		q.now = time.Now
-		if err := c.Del(t.Context(), q.deadLetterQueue); err != nil {
-			t.Fatal(err)
-		}
+		interruptTwice(t, q, id)
 		var wg sync.WaitGroup
 		for range 3 {
 			wg.Go(func() {
