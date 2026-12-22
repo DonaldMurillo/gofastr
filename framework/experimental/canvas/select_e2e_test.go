@@ -234,55 +234,67 @@ func TestAFormGoesWithItsDrawing(t *testing.T) {
 	}
 }
 
-func wantBox(t *testing.T, tab context.Context, when, want string) {
-	t.Helper()
-	if got := ask(t, tab, markJS); got != want {
-		t.Errorf("%s the box is at %s, want %s", when, got, want)
-	}
-}
+// waitingJS drives two drawings, a and b, whose requests wait for done. Each
+// log says where their boxes are.
+const waitingJS = `
+	const out = [], open = [], wait = (ms) => new Promise((r) => setTimeout(r, ms));
+	window.__gofastr.fetch = (url, o) => new Promise((yes, no) => {
+		open.push(yes);
+		o.signal?.addEventListener('abort', () => no(new DOMException('', 'AbortError')));
+	});
+	Element.prototype.setPointerCapture = () => {};
+	const area = (id) => document.querySelector('#' + id + '-select');
+	const key = (id, key) => { area(id).focus(); area(id).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); };
+	const send = async (id) => { key(id, 'ArrowRight'); key(id, 'Enter'); await wait(20); };
+	const pointer = (type, share) => {
+		const r = area('a').getBoundingClientRect(), at = { clientX: r.left + r.width * share, clientY: r.top + r.height * share };
+		area('a').dispatchEvent(new PointerEvent(type, { pointerId: 1, isPrimary: true, buttons: 1, bubbles: true, ...at }));
+	};
+	const done = async (status) => {
+		open.pop()(new Response(status === 200 ? 'rows' : '{"error":"Too wide"}', { status, headers: { 'Content-Type': status === 200 ? 'text/html' : 'application/json' } }));
+		await wait(50);
+	};
+	const log = () => out.push(['a', 'b'].map((id) => { const s = area(id).querySelector('span'); return s.hidden ? 'none' : s.style.left; }).join(' '));
+	const said = () => out.push(document.querySelector('#a [role=status]').textContent);`
 
-// A box the server refuses, and one the reader does not confirm, was not sent.
-func TestABoxNotTakenIsNotSent(t *testing.T) {
-	const server, moved = "10% 10% 20% 40%", "12% 10% 20% 40%"
-	press := func(key string) string {
-		return `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '` + key + `', bubbles: true }));`
+// The server's boxes are at 10%, and the reader moves one to 12% and sends it.
+func TestABoxOnItsWay(t *testing.T) {
+	drawing := func(id, signal string) render.HTML {
+		return canvas.Render(canvas.Config{Width: 200, Height: 100, Label: id, ID: id, Draw: func(*canvas.Context) {},
+			Select: &canvas.Select{Label: "Choose", Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal(signal)), Area: canvas.Rect{X: 20, Y: 10, W: 40, H: 40}}})
 	}
-	other := run(`document.querySelector('#other-select').focus();` + press("ArrowDown"))
-	start := func(t *testing.T, action interactive.Action, refuse string) context.Context {
-		tab := slideTab(t)
-		drawing := func(id string) render.HTML {
-			return canvas.Render(canvas.Config{Width: 200, Height: 100, Label: id, ID: id, Draw: func(*canvas.Context) {},
-				Select: &canvas.Select{Label: "Choose", Action: action, Area: canvas.Rect{X: 20, Y: 10, W: 40, H: 40}}})
-		}
-		chromedptest.MustDo(t, tab, swapSlide(ui.Stack(ui.StackConfig{}, drawing("chart"), drawing("other"))), run(`window.asked = 0; `+refuse),
-			run(focusArea+`;`+press("ArrowRight")+press("Enter")), poll(`asked === 1`))
-		wantBox(t, tab, "before the reader leaves,", moved)
-		chromedptest.MustDo(t, tab, other)
-		wantBox(t, tab, "after the reader left,", server)
-		return tab
+	for name, tc := range map[string]struct{ signal, do, want string }{
+		"taken":                            {"others", `await send('a'); log(); key('b', 'ArrowDown'); log(); await done(200); log()`, "12% 10%, 12% 10%, 12% 10%"},
+		"refused":                          {"others", `await send('a'); await done(422); log(); key('b', 'ArrowDown'); log()`, "12% 10%, 10% 10%"},
+		"refused, and sent again":          {"others", `await send('a'); await done(422); key('a', 'Enter'); await wait(20); await done(200); key('b', 'ArrowDown'); log()`, "12% 10%"},
+		"the reader leaves and comes back": {"others", `await send('a'); key('b', 'ArrowDown'); key('a', 'ArrowRight'); log(); await done(200); log(); key('b', 'ArrowDown'); log()`, "14% 10%, 14% 10%, 12% 10%"},
+		"refused after the reader left":    {"others", `await send('a'); key('b', 'ArrowDown'); log(); await done(422); log()`, "12% 10%, 10% 10%"},
+		"a drag the browser cancels":       {"others", `await send('a'); pointer('pointerdown', 0.6); pointer('pointermove', 0.9); log(); pointer('pointercancel', 0.9); log(); await done(200); log()`, "60% 10%, 12% 10%, 12% 10%"},
+		"Escape, and it is taken":          {"others", `key('a', 'Escape'); await wait(20); log(); await done(200); log(); said()`, "none 10%, none 10%, "},
+		"Escape, and it is refused":        {"others", `key('a', 'Escape'); await wait(20); log(); await done(422); log(); said(); key('a', 'Escape'); await wait(20); out.push(open.length)`, "none 10%, 10% 10%, Box from 10% to 30% across, 10% to 50% down., 1"},
+		"Escape is refused during a press": {"others", `key('a', 'Escape'); await wait(20); pointer('pointerdown', 0.6); await done(422); log()`, "10% 10%"},
+		"a drag, and it is taken":          {"others", `pointer('pointerdown', 0.6); pointer('pointermove', 0.9); pointer('pointerup', 0.9); await wait(20); await done(200); log(); said()`, "60% 10%, "},
+		"a press after a newer one":        {"rows", `await send('a'); await send('b'); pointer('pointerdown', 0.6); log()`, "10% 12%"},
+		"a newer one on its signal":        {"rows", `await send('a'); await send('b'); await done(200); log()`, "10% 12%"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tab := slideTab(t)
+			chromedptest.MustDo(t, tab, swapSlide(ui.Stack(ui.StackConfig{}, drawing("a", "rows"), drawing("b", tc.signal))), poll(`!!window.__gofastr.loadedModules.rpc`),
+				run(`(async () => {`+waitingJS+tc.do+`; window.log = out.join(', '); })()`), poll(`window.log !== undefined`))
+			if got := ask(t, tab, `window.log`); got != tc.want {
+				t.Errorf("the boxes are at %s, want %s", got, tc.want)
+			}
+		})
 	}
-	// The server still has its box, so Escape asks again.
-	clearBox := run(focusArea + `;` + press("Escape"))
-	action := interactive.Get("/rows").OnSuccess(interactive.SetSignal("rows"))
-	t.Run("refused", func(t *testing.T) {
-		tab := start(t, action, `window.__gofastr.fetch = () => { setTimeout(() => asked++, 50); return Promise.resolve(new Response('{"error":"Too wide"}', { status: 422, headers: { 'Content-Type': 'application/json' } })); }`)
-		chromedptest.MustDo(t, tab, clearBox, poll(`asked === 2`))
-		wantBox(t, tab, "after Escape,", server)
-		chromedptest.MustDo(t, tab, clearBox, poll(`asked === 3`))
-	})
-	t.Run("not confirmed", func(t *testing.T) {
-		tab := start(t, action.WithConfirm("Sure?"), `document.querySelector('template[data-cui-confirm-dialog]')?.remove(); window.confirm = () => { setTimeout(() => asked++, 50); return false; }`)
-		chromedptest.MustDo(t, tab, clearBox, poll(`asked === 2`), other)
-		wantBox(t, tab, "after Escape,", server)
-		chromedptest.MustDo(t, tab, clearBox, poll(`asked === 3`))
-	})
 }
 
 func TestEscapeTakesBackABoxOnItsWay(t *testing.T) {
 	tab := slideTab(t)
 	const keys = `;for (const key of ['ArrowRight', 'Enter', 'Escape']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
 	chromedptest.MustDo(t, tab, run(focusArea+keys), poll(rowsJS+` === '0 0 0 0'`))
-	wantBox(t, tab, "after Escape,", "none")
+	if got := ask(t, tab, markJS); got != "none" {
+		t.Errorf("the box is at %s, want none", got)
+	}
 }
 
 // An app's own form keeps its fields when a drawing sits in it, and gets none
