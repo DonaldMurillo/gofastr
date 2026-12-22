@@ -291,6 +291,14 @@ invariants:
     enforced_by:
       - test: framework/ui.TestFormSPADefaultsAndOptOut
       - test: framework/ui.TestFormNativeSubmitRejectsSPAAttribute
+  - id: form-submit-variant
+    rule: FormConfig.SubmitVariant sets the submit button's variant; empty is primary.
+    enforced_by:
+      - test: framework/ui.TestFormSubmitVariant
+  - id: one-time-code-stays-on-one-line
+    rule: OneTimeCode's cells narrow together in a small column, so a code never breaks over two lines.
+    enforced_by:
+      - test: framework/ui.TestOneTimeCodeStaysOnOneLine
   - id: one-time-code-renders-segmented-field
     rule: OneTimeCode requires a Field, renders segmented cells with optional grouping, forwards Disabled and Placeholder, and uses the field's label for the digit group.
     enforced_by:

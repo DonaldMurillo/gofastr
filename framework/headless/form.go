@@ -30,9 +30,10 @@ type FormProps struct {
 	NoValidate bool
 	// LeaveGuard is the sentence the leave guard asks with; empty is unguarded.
 	LeaveGuard string
-	// LeaveGuardTitle and LeaveGuardAccept word the guard's dialog.
+	// LeaveGuardTitle, LeaveGuardAccept and LeaveGuardCancel word the guard's dialog.
 	LeaveGuardTitle  string
 	LeaveGuardAccept string
+	LeaveGuardCancel string
 	// Island is where the form's answer renders again over RPC.
 	Island Island
 	// Request is the form's RPC contract; an unknown key, or Island too, panics.
@@ -80,6 +81,9 @@ func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
 		}
 		if p.LeaveGuardAccept != "" {
 			own["data-hui-leave-guard-accept"] = p.LeaveGuardAccept
+		}
+		if p.LeaveGuardCancel != "" {
+			own["data-hui-leave-guard-cancel"] = p.LeaveGuardCancel
 		}
 	}
 

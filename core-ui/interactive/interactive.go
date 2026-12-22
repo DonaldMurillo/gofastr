@@ -89,6 +89,7 @@ type Confirm struct {
 	Title   string
 	Message string
 	Accept  string
+	Cancel  string // the button that declines; empty keeps the kit's Cancel
 	Danger  bool
 }
 
@@ -422,6 +423,9 @@ func (a Action) attrs() map[string]string {
 		if a.confirm.Accept != "" {
 			m["data-cui-confirm-accept"] = a.confirm.Accept
 		}
+		if a.confirm.Cancel != "" {
+			m["data-cui-confirm-cancel"] = a.confirm.Cancel
+		}
 		if a.confirm.Danger {
 			m["data-cui-confirm-tone"] = "danger"
 		}
@@ -591,6 +595,9 @@ func visitConfirmAttrs(fn func(k, v string), c Confirm) {
 	fn("data-cui-confirm", c.Message)
 	if c.Accept != "" {
 		fn("data-cui-confirm-accept", c.Accept)
+	}
+	if c.Cancel != "" {
+		fn("data-cui-confirm-cancel", c.Cancel)
 	}
 	if c.Title != "" {
 		fn("data-cui-confirm-title", c.Title)

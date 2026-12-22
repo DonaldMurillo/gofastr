@@ -288,6 +288,27 @@ func TestMagicLinkInitRefusesOffSiteOnFailureURL(t *testing.T) {
 	}
 }
 
+func TestEmailCodeRefusalGoesToOnFailureURL(t *testing.T) {
+	mgr := New(AuthConfig{DevMode: true, JWTSecret: "on-failure-test-secret", UserStore: newMemoryUserStore(), AllowInMemoryStores: true})
+	mgr.Use(NewEmailCodePlugin(EmailCodeConfig{EmailSender: mailTap{ch: make(chan invitedMail, 1)}, OnFailureURL: "/sign-in/code"}))
+	if err := mgr.Init(nil); err != nil {
+		t.Fatal(err)
+	}
+	r := router.New()
+	mgr.RegisterRoutes(r)
+	req := httptest.NewRequest(http.MethodPost, "/auth/email-code/verify", strings.NewReader("code=12345678&next=%2Fwork"))
+	req.Header.Set("Content-Type", formType)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != "/sign-in/code?error=invalid_code&next=%2Fwork" {
+		t.Errorf("a wrong code with no Referer went to %d %q", rec.Code, got)
+	}
+	bad := NewEmailCodePlugin(EmailCodeConfig{OnFailureURL: "https://evil.test/"})
+	if err := bad.Init(New(AuthConfig{DevMode: true, JWTSecret: "x", AllowInMemoryStores: true})); err == nil || !strings.Contains(err.Error(), "OnFailureURL") {
+		t.Errorf("an off-site OnFailureURL was accepted: %v", err)
+	}
+}
+
 func TestEmailCodeFormKeepsNext(t *testing.T) {
 	f := newInviteOnlyRig(t)
 	f.invite(t, "elena@client.test")

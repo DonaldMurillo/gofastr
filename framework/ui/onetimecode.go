@@ -139,9 +139,9 @@ func oneTimeCodeCSS(_ style.Theme) string {
 .fui-otp__cells {
   direction: ltr;
   display: none;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-sm, 4px);
+  max-inline-size: 100%;
 }
 .fui-otp[data-hui-otp-ready] .fui-otp__cells {
   display: inline-flex;
@@ -162,7 +162,10 @@ func oneTimeCodeCSS(_ style.Theme) string {
   pointer-events: none;
 }
 .fui-otp__cell {
+  /* The cells narrow together, so a code never breaks over two lines. */
+  flex: 0 1 var(--fui-density-control-h);
   inline-size: var(--fui-density-control-h);
+  min-inline-size: 0;
   block-size: var(--fui-density-control-h);
   box-sizing: border-box;
   padding: 0;

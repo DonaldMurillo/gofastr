@@ -604,18 +604,28 @@ func TestTextareaFloorsAtDensityHeight(t *testing.T) {
 	}
 }
 
+func TestFormSubmitVariant(t *testing.T) {
+	if got := string(Form(FormConfig{Action: "/x", SubmitVariant: ButtonSecondary})); !strings.Contains(got, "fui-button--secondary") || strings.Contains(got, "fui-button--primary") {
+		t.Errorf("a secondary submit is not one:\n%s", got)
+	}
+	if got := string(Form(FormConfig{Action: "/x"})); !strings.Contains(got, "fui-button--primary") {
+		t.Errorf("a submit is primary unless told otherwise:\n%s", got)
+	}
+}
+
 // LeaveGuard is the record form's hook: non-empty marks the form for
 // headless-leaveguard with these words, and the dialog's title and
 // accept label ride beside them; empty emits none of them (a bare mark
 // with no message is a different caller's shape).
 func TestFormLeaveGuard(t *testing.T) {
 	guarded := string(Form(FormConfig{Action: "/x", LeaveGuard: "You have unsaved changes.",
-		LeaveGuardTitle: "Discard changes?", LeaveGuardAccept: "Discard"}))
+		LeaveGuardTitle: "Discard changes?", LeaveGuardAccept: "Discard", LeaveGuardCancel: "Keep writing"}))
 	for _, want := range []string{
 		`data-hui-leave-guard=""`,
 		`data-hui-leave-guard-message="You have unsaved changes."`,
 		`data-hui-leave-guard-title="Discard changes?"`,
 		`data-hui-leave-guard-accept="Discard"`,
+		`data-hui-leave-guard-cancel="Keep writing"`,
 	} {
 		if !strings.Contains(guarded, want) {
 			t.Errorf("a guarded form is missing %s:\n%s", want, guarded)

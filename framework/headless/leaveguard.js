@@ -20,7 +20,7 @@
   // not. On a page carrying the kit's <template data-cui-confirm-dialog>
   // the guard declines the move at once, then asks in that dialog (the
   // confirm module's askWords, worded by the form's
-  // data-hui-leave-guard-message, -title and -accept, with the danger
+  // data-hui-leave-guard-message, -title, -accept and -cancel, with the danger
   // accept); Cancel leaves everything where the decline put it, and
   // Discard cleans the dirty forms in the move's scope and makes the
   // move again through the retry its caller passed. A page without the
@@ -158,6 +158,7 @@
           message: messageOf(f),
           title: f.getAttribute('data-hui-leave-guard-title'),
           accept: f.getAttribute('data-hui-leave-guard-accept'),
+          cancel: f.getAttribute('data-hui-leave-guard-cancel'),
           danger: true,
         });
       })

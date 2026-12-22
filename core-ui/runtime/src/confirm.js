@@ -12,7 +12,8 @@
 //
 // Hooks on the gated element: data-cui-confirm (the message, required),
 // data-cui-confirm-title, data-cui-confirm-accept (the accept button's
-// label) and data-cui-confirm-tone="danger". Hooks in the template:
+// label), data-cui-confirm-cancel (the cancel button's label) and
+// data-cui-confirm-tone="danger". Hooks in the template:
 // data-cui-confirm-part="title|message|accept|accept-danger|cancel".
 // The template carries the default title and labels; the two accept
 // buttons are the kit's primary and danger variants, and the tone
@@ -46,6 +47,7 @@
       message: _ga(el, A) || '',
       title: _ga(el, A + '-title'),
       accept: _ga(el, A + '-accept'),
+      cancel: _ga(el, A + '-cancel'),
       danger: _ga(el, A + '-tone') === 'danger',
     }, live).then((ok) => ok && live());
   }
@@ -83,8 +85,8 @@
     return Promise.all(waits);
   }
 
-  // askWords: {message, title, accept, danger}; an empty title or
-  // accept keeps the template's own. live reports whether the question
+  // askWords: {message, title, accept, cancel, danger}; an empty title,
+  // accept or cancel keeps the template's own. live reports whether the question
   // is still the page's: one that stops being so while the dialog waits
   // on its sheets is declined and never opens.
   function askWords(w, live = () => true) {
@@ -110,6 +112,7 @@
       const text = part(ok, 'label') || ok;
       text.textContent = label;
     }
+    if (cancel && w.cancel) (part(cancel, 'label') || cancel).textContent = w.cancel;
     const back = document.activeElement;
     const mine = { dlg, opened: false, live };
     pending = mine;

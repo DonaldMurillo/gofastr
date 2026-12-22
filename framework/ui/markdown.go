@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	stdhtml "html"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -20,8 +22,11 @@ type MarkdownConfig struct {
 	Compact bool
 	// Measure caps the line length at --ui-markdown-measure (72ch).
 	Measure bool
-	ID      string
-	Class   string
+	// TopLevel is the level a "#" heading renders at, deeper ones following
+	// down to h6; 0 is h1. Set 2 for a text inside a page with its own h1.
+	TopLevel int
+	ID       string
+	Class    string
 	// ExtraAttrs lands on the root <div>; class, id and data-cui-* are dropped.
 	ExtraAttrs html.Attrs
 	// Ctx is the request context the code blocks' words are said in.
@@ -52,7 +57,7 @@ func (n markdownNode) RenderTo(w *render.Buf) {
 		w.WriteAttrs(extra)
 	}
 	w.PutByte('>')
-	w.WriteString(enrichCodeBlocks(n.cfg.Ctx, scrollTables(string(markdown.RenderHTML(n.cfg.Source)))))
+	w.WriteString(enrichCodeBlocks(n.cfg.Ctx, scrollTables(lowerHeadings(string(markdown.RenderHTML(n.cfg.Source)), n.cfg.TopLevel))))
 	w.WriteString("</div>")
 }
 
@@ -69,6 +74,19 @@ func MarkdownNode(cfg MarkdownConfig) render.Node {
 // highlighted CodeBlock. It panics without Source.
 func Markdown(cfg MarkdownConfig) render.HTML {
 	return render.Render(MarkdownNode(cfg))
+}
+
+// core/markdown escapes the source's own tags, so every heading tag is one it wrote.
+var headingTag = regexp.MustCompile(`(</?h)([1-6])`)
+
+func lowerHeadings(body string, top int) string {
+	if top <= 1 {
+		return body
+	}
+	return headingTag.ReplaceAllStringFunc(body, func(tag string) string {
+		level := int(tag[len(tag)-1] - '0')
+		return tag[:len(tag)-1] + strconv.Itoa(min(level+top-1, 6))
+	})
 }
 
 // scrollTables wraps each table in a focusable box that scrolls sideways.
@@ -296,6 +314,7 @@ func markdownCSS(_ style.Theme) string {
   padding: 0.12em 0.4em;
   border-radius: var(--radii-sm, 6px);
   font-size: 0.875em;
+  overflow-wrap: break-word;
 }
 
 /* Fenced code blocks are upgraded to framed ui.CodeBlock surfaces (syntax
