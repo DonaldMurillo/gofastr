@@ -30,7 +30,7 @@ var choiceGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Checked and unchecked payloads",
-				Description: "Submit the GET form to compare a checkbox backed by a hidden false fallback against a standalone checkbox omitted when unchecked.",
+				Description: "Submit the GET form to compare a checkbox backed by a hidden false fallback against a standalone checkbox omitted when unchecked. Checked, the first sends both values, [false true], and the last one is the answer; unchecked, it sends [false].",
 				RenderCtx:   exampleCheckboxPayloads,
 				Source:      []string{"exampleCheckboxPayloads"},
 			},
@@ -140,7 +140,7 @@ var choiceGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Placeholder and required selection",
-				Description: "Submit without choosing to see native required validation hold on the disabled empty placeholder option, then choose a role and apply.",
+				Description: "Submit without choosing to see native required validation hold on the disabled empty placeholder option, then choose a role and apply. The placeholder cannot be picked again, so use Start over to retry the empty state.",
 				RenderCtx:   exampleSelectPlaceholder,
 				Source:      []string{"exampleSelectPlaceholder"},
 			},
@@ -476,7 +476,7 @@ func exampleCheckboxPayloads(ctx context.Context) render.HTML {
 					Value:   "true",
 					Label:   "Weekly digest",
 					Checked: digestChecked,
-					Help:    "Preceded by a hidden false input so unchecked submits false.",
+					Help:    "A hidden false input comes first: checked sends [false true], unchecked sends [false].",
 				}),
 				ui.Checkbox(ui.ToggleConfig{
 					ID:      "guide-marketing",
@@ -833,6 +833,7 @@ func exampleSelectPlaceholder(ctx context.Context) render.HTML {
 				render.Text("Applied role: "),
 				html.Strong(html.TextConfig{}, render.Text(readout)),
 			),
+			ui.Link(ui.LinkConfig{Href: "/components/select", Text: "Start over", Variant: ui.LinkAction}),
 		),
 	)
 }

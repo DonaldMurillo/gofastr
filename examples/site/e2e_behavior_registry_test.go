@@ -120,6 +120,7 @@ func TestE2E_BehaviorRegistry_MarkerLoadsAndAttaches(t *testing.T) {
 		// The attached module must own the click: aria-pressed flips.
 		chromedp.Click(chromedp.ID(`site-ping-btn`)),
 		waitFor(`document.getElementById('site-ping-btn').getAttribute('aria-pressed') === 'true'`),
+		waitFor(`document.querySelector('[data-site-ping-count]').textContent === 'Pings received: 1'`),
 		chromedptest.EvalInto(`document.getElementById('site-ping-btn').getAttribute('aria-pressed') || ''`, &pressed),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)

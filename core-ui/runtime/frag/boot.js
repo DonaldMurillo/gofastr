@@ -232,7 +232,9 @@
   const _fdSig = (fd) => [...fd].flatMap(([k, v]) => [k, typeof v === 'string' ? v : (!v.name && !v.size ? 0 : v)]);
   const _ok = new WeakSet();
   Object.assign(window.__gofastr, { _E, _isF, _conn, _els, _eq, _res, _edit, _formAttr, _ok });
-  const _rpcFormFallback = (form, submitter, o) => {
+  // Exported: a widget root's submit listener lives in the widgets MODULE
+  // and prevents the default before awaiting rpc too, so it needs this.
+  const _rpcFormFallback = window.__gofastr._rpcFormFallback = (form, submitter, o) => {
     _rpcUnavailable();
     if (!_conn(form)) return;
     const sub = submitter?.form === form ? submitter : null;
@@ -259,10 +261,6 @@
     catch (_) {}
     finally { delete form._cuiNativeSubmit; }
   };
-  // Widget-scoped listeners live in the widgets MODULE and prevent the
-  // default before awaiting rpc too, so they need the same recovery.
-  window.__gofastr._rpcUnavailable = _rpcUnavailable;
-  window.__gofastr._rpcFormFallback = _rpcFormFallback;
   // _rpc hands an interaction to the RPC module once it is in. One that
   // a navigation committed past meanwhile (_navShown moved) is dropped.
   // A confirmed form submission snapshots its FormData, edit baseline, and
@@ -275,6 +273,14 @@
       o.a ||= _formAttrs(n, sub);
     }
     return loadModule('rpc').then(() => e === G._navShown && G.dispatchRPC(n, s, o), (x) => { if (e === G._navShown) throw x; });
+  };
+
+  // _rpcClick is both click listeners' dispatch, the document's and a
+  // widget root's. Cancelling a radio's or checkbox's click would put
+  // the old choice back, so those keep their default.
+  const _rpcClick = window.__gofastr._rpcClick = (e, n) => {
+    if (!/^(checkbox|radio)$/.test(n.type)) { e.preventDefault(); }
+    _rpc(n).catch(_rpcUnavailable);
   };
 
   if (!document.__fuiStaticDispatch && !document.__fuiGlobalDispatch) {
@@ -292,8 +298,7 @@
       if (_E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
       const node = _E('closest', e.target, '[data-cui-rpc],[data-kiln-tool]');
       if (!node || _isF(node) || _E('matches', node, '[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
-      e.preventDefault();
-      _rpc(node).catch(_rpcUnavailable);
+      _rpcClick(e, node);
     });
 
     document.addEventListener('submit', (e) => {

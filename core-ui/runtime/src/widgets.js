@@ -510,14 +510,13 @@
     // Widget-scoped click + submit. __fuiW tells the document bridge
     // (frag/boot.js) this root's listener is live; dismiss clears it.
     w.__fuiW = 1;
-    w.addEventListener('click', async (e) => {
+    w.addEventListener('click', (e) => {
       // A signal mutation wins over data-cui-rpc on the same click, as on
       // the document bridge; the document signal delegate applies it.
       const sig = NS._E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
       const btn = !sig && NS._E('closest', e.target, '[data-cui-rpc]');
       if (btn && w.contains(btn) && !NS._isF(btn) && NS._E('getAttribute', btn, 'data-cui-rpc-trigger') !== 'input') {
-        e.preventDefault();
-        try { await NS._rpc(btn); } catch (_) { NS._rpcUnavailable?.(); }
+        NS._rpcClick(e, btn);
         return;
       }
       const close = NS._E('closest', e.target, '[data-cui-action="close"]');
