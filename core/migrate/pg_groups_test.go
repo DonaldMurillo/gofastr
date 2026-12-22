@@ -328,3 +328,41 @@ func TestPG_SiblingSchemaDoesNotFalsePositive(t *testing.T) {
 		t.Fatalf("applied = %d, want 1", len(st.Applied))
 	}
 }
+
+// newTableMigration returns a migration that creates and drops one table.
+func newTableMigration(group, table string) migrate.Migration {
+	return migrate.Migration{Group: group, Version: 1, Name: table, Up: "CREATE TABLE " + table + " (id INT)", Down: "DROP TABLE " + table}
+}
+
+func must(t *testing.T, step string, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", step, err)
+	}
+}
+
+// CreateMigrationsTable takes no lock, so like Status it leaves an existing
+// plain table's group column and key to Up, Down and Force. Adding only the
+// column gave a table that Force could not write to.
+func TestRT_CreateTableLeavesPlainTableAlone(t *testing.T) {
+	forEachRealDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		ctx := context.Background()
+		plain, grouped := mig(t, db, d), mig(t, db, d)
+		must(t, "register plain", plain.Register(newTableMigration("", "cpt_core")))
+		must(t, "register grouped", grouped.Register(newTableMigration("kb", "cpt_kb")))
+
+		must(t, "plain Up", plain.Up(ctx))
+		must(t, "grouped CreateMigrationsTable", grouped.CreateMigrationsTable(ctx))
+		must(t, "plain Force after grouped CreateMigrationsTable", plain.Force(ctx, 1, true))
+		if _, err := db.Exec("SELECT group_name FROM _migrations"); err == nil {
+			t.Fatal("CreateMigrationsTable added group_name to an existing plain table")
+		}
+
+		must(t, "grouped Up", grouped.Up(ctx))
+		st, err := grouped.Status(ctx)
+		must(t, "Status", err)
+		if len(st.Applied) != 2 {
+			t.Fatalf("applied = %+v, want the core and kb version 1", st.Applied)
+		}
+	})
+}

@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`CreateMigrationsTable` leaves an older tracking table usable.** Called
+  from a runner with migration groups, it added the group column without its
+  key, so `Force` from a runner without groups failed.
 - **App specs and settings files report block text and text after a list.**
   `key: |` or `key: >-` with nothing under it was stored as the text `|` or
   `>-`, and `[a] [b]` read as one item. Both are now errors with the line and

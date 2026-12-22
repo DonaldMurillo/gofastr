@@ -99,6 +99,9 @@ func (m *Migrator) prepareTable(ctx context.Context, x connish, tbl string, ga b
 	if !ga {
 		return m.hasGroupColumn(ctx, x, tbl)
 	}
+	if err := m.ensureTrackingColumn(ctx, x, tbl, "group_name", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return false, err
+	}
 	return true, m.ensureCompositeKey(ctx, x, tbl)
 }
 
@@ -221,7 +224,10 @@ func (m *Migrator) createMigrationsTable(ctx context.Context, x connish, tbl str
 	if _, err := x.ExecContext(ctx, ddl); err != nil {
 		return err
 	}
-	return m.ensureTrackingColumns(ctx, x, tbl, ga)
+	if err := m.ensureTrackingColumn(ctx, x, tbl, "checksum", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	return m.ensureTrackingColumn(ctx, x, tbl, "dirty", "BOOLEAN NOT NULL DEFAULT FALSE")
 }
 
 func (m *Migrator) hasGroupColumn(ctx context.Context, x connish, tbl string) (bool, error) {
