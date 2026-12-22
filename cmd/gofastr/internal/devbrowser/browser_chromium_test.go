@@ -40,7 +40,7 @@ func serveTest(t *testing.T) (*Browser, string) {
 	t.Helper()
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/missing":
+		case "/missing", "/__livereload":
 			http.NotFound(w, r)
 		case "/hang":
 			<-r.Context().Done()
@@ -308,14 +308,96 @@ func TestTheBrowserKeepsToOneTab(t *testing.T) {
 	}
 }
 
-func TestAPageThatNeverRestsIsReportedAsSuch(t *testing.T) {
+// readAfter opens the test page, runs js in it and reads what came of it.
+func readAfter(t *testing.T, js string) Report {
+	t.Helper()
 	b, url := serveTest(t)
 	open(t, b, View{URL: url + "/"})
-	if _, err := b.Eval(t.Context(), "void fetch('/hang')"); err != nil {
+	if _, err := b.Eval(t.Context(), js); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := b.Read(t.Context()); err != nil || !strings.Contains(r.Note, "did not settle") {
-		t.Errorf("report = %+v, %v", r, err)
+	r, err := b.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestAPageThatNeverRestsIsReportedAsSuch(t *testing.T) {
+	if r := readAfter(t, "void fetch('/hang')"); !strings.Contains(r.Note, "did not settle") {
+		t.Errorf("report = %+v", r)
+	}
+}
+
+// The tab learns of a restart when its stream drops, before it shows the new build.
+func TestAReportWaitsForTheTabToCatchUp(t *testing.T) {
+	r := readAfter(t, `void (() => {
+		window.__gofastrLiveReload = { waiting: true };
+		setTimeout(() => { document.querySelector('h1').textContent = 'New build'; window.__gofastrLiveReload.waiting = false; }, 1500);
+	})()`)
+	if !strings.Contains(r.Outline, "New build") || r.Note != "" {
+		t.Errorf("report = %+v", r)
+	}
+	if r := readAfter(t, `void (window.__gofastrLiveReload = { waiting: true })`); !strings.Contains(r.Note, "still shows the last build") {
+		t.Errorf("report of a tab that never catches up = %+v", r)
+	}
+}
+
+func TestEveryToolWaitsForTheTabToCatchUp(t *testing.T) {
+	b, url := serveTest(t)
+	open(t, b, View{URL: url + "/"})
+	for name, read := range map[string]func() (any, error){
+		"eval": func() (any, error) { return b.Eval(t.Context(), `document.querySelector('h1').textContent`) },
+		"html": func() (any, error) { html, _, err := b.HTML(t.Context(), "h1"); return html, err },
+		"console": func() (any, error) {
+			lines, _, err := b.Traffic(t.Context())
+			return strings.Join(lines, "\n"), err
+		},
+		"act": func() (any, error) {
+			_, err := b.Act(t.Context(), []Step{{Do: "click", Target: "h1"}})
+			if err != nil {
+				return nil, err
+			}
+			return b.Eval(t.Context(), `window.clicked`)
+		},
+	} {
+		open(t, b, View{URL: url + "/"})
+		if _, err := b.Eval(t.Context(), `void (() => {
+			window.__gofastrLiveReload = { waiting: true };
+			const h = document.querySelector('h1');
+			h.onclick = () => { window.clicked = h.textContent; };
+			setTimeout(() => { h.textContent = 'New build'; console.log('New build'); window.__gofastrLiveReload.waiting = false; }, 800);
+		})()`); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := read(); err != nil || !strings.Contains(fmt.Sprint(got), "New build") {
+			t.Errorf("%s = %v, %v", name, got, err)
+		}
+	}
+}
+
+// Chrome does not say that a reload ended a request.
+func TestARequestThatAReloadCutOffIsOver(t *testing.T) {
+	b, url := serveTest(t)
+	open(t, b, View{URL: url + "/"})
+	for range 3 {
+		if _, err := b.Eval(t.Context(), `void (fetch('/hang'), setTimeout(() => location.reload(), 50))`); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(300 * time.Millisecond)
+		if r, err := b.Read(t.Context()); err != nil || r.Note != "" {
+			t.Errorf("report = %+v, %v", r, err)
+		}
+	}
+}
+
+func TestARestartIsNoErrorOfThePage(t *testing.T) {
+	r := readAfter(t, `void (() => { new EventSource('/__livereload'); new EventSource('/missing'); })()`)
+	if len(r.FailedRequests) != 1 || !strings.HasSuffix(r.FailedRequests[0].URL, "/missing") {
+		t.Errorf("failed requests = %+v", r.FailedRequests)
+	}
+	if lines := strings.Join(r.Console, "\n"); strings.Contains(lines, "__livereload") || !strings.Contains(lines, "/missing") {
+		t.Errorf("console = %s", lines)
 	}
 }
 

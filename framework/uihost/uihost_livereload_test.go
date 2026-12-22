@@ -28,6 +28,24 @@ func TestUIHostAutoInjectsLiveReloadScriptWhenDev(t *testing.T) {
 	}
 }
 
+func TestLiveReloadScriptRunsBeforeTheAppsOwn(t *testing.T) {
+	t.Setenv("GOFASTR_DEV", "1")
+	t.Setenv("GOFASTR_DEV_LIVERELOAD", "")
+	t.Setenv("GOFASTR_ENV", "")
+
+	application := app.NewApp("Test")
+	application.SetDefaultLayout(bareLayout("main"))
+	application.RegisterScreen(app.NewScreen("/", &testHomeComp{}).WithTitle("Home").WithDescription("h"), nil)
+
+	rec := httptest.NewRecorder()
+	New(application, WithExtraScripts("/extra.js")).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	page := rec.Body.String()
+	client, own := strings.Index(page, `src="/__livereload.js"`), strings.Index(page, `src="/extra.js"`)
+	if client < 0 || own < client {
+		t.Fatalf("livereload script at %d, /extra.js at %d; want the livereload script first", client, own)
+	}
+}
+
 func TestUIHostOmitsLiveReloadScriptByDefault(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "")
 	t.Setenv("GOFASTR_ENV", "")
