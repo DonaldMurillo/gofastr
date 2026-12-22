@@ -104,6 +104,7 @@ type cliOp struct {
 	BodyFields []cliOpBodyField
 	// NoFlagFields are the body fields only --json can set.
 	NoFlagFields    []cliOpBodyField
+	Download        bool
 	BodyContentType string
 	// BodyRequired mirrors requestBody.required: the runner refuses to
 	// send nothing.
@@ -545,9 +546,12 @@ func BuildOpenAPICLISpec(doc map[string]any, opts CliOptions, clientImport strin
 		return spec, err
 	}
 	for i := range spec.Ops {
-		if spec.Ops[i].NoFlagFields, err = oaNoFlagFields(doc, spec.Ops[i]); err != nil {
+		op := &spec.Ops[i]
+		if op.NoFlagFields, err = oaNoFlagFields(doc, *op); err != nil {
 			return spec, err
 		}
+		answer, _, _, _ := oaResponse(doc, op.node)
+		op.Download = answer == "binary"
 	}
 	spec.Binary = binary
 	spec.EnvPrefix = CLIEnvPrefix(binary)
