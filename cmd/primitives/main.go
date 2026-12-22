@@ -527,7 +527,7 @@ func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 			return 2
 		}
 	}
-	changed, err := changedFiles(c.Root, base)
+	changed, err := changedFiles(c.Root, changeBase(c.Root, base))
 	if err != nil {
 		fmt.Fprintf(stderr, "primitives: %v\n", err)
 		return 2
