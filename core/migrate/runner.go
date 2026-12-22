@@ -588,24 +588,28 @@ func (m *Migrator) Force(ctx context.Context, version uint64, applied bool, grou
 			return err
 		}
 
-		name, checksum := "forced", ""
-		for _, mig := range m.migrations {
-			if mig.Group == group && mig.Version == version {
-				name, checksum = mig.Name, checksumOf(mig)
-				break
-			}
-		}
-		cols, args := recordColumns(Migration{Group: group, Version: version, Name: name}, checksum, tableGa)
-		key := "version"
-		if tableGa {
-			key = "group_name, version"
-		}
-		upsert := fmt.Sprintf("INSERT INTO %s (%s, dirty) VALUES (%s, FALSE) "+
-			"ON CONFLICT (%s) DO UPDATE SET dirty = FALSE, name = EXCLUDED.name, checksum = EXCLUDED.checksum",
-			tbl, cols, m.placeholders(len(args)), key)
-		_, err = conn.ExecContext(ctx, upsert, args...)
-		return err
+		return m.forceRecord(ctx, conn, tbl, group, version, tableGa)
 	})
+}
+
+func (m *Migrator) forceRecord(ctx context.Context, x connish, tbl, group string, version uint64, ga bool) error {
+	name, checksum := "forced", ""
+	for _, mig := range m.migrations {
+		if mig.Group == group && mig.Version == version {
+			name, checksum = mig.Name, checksumOf(mig)
+			break
+		}
+	}
+	key, err := m.primaryKeyColumns(ctx, x, tbl)
+	if err != nil {
+		return err
+	}
+	cols, args := recordColumns(Migration{Group: group, Version: version, Name: name}, checksum, ga)
+	upsert := fmt.Sprintf("INSERT INTO %s (%s, dirty) VALUES (%s, FALSE) "+
+		"ON CONFLICT (%s) DO UPDATE SET dirty = FALSE, name = EXCLUDED.name, checksum = EXCLUDED.checksum",
+		tbl, cols, m.placeholders(len(args)), strings.Join(key, ", "))
+	_, err = x.ExecContext(ctx, upsert, args...)
+	return err
 }
 
 // Status reports the applied, pending, modified and unregistered

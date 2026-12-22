@@ -669,6 +669,7 @@ func TestForce_GroupBranches(t *testing.T) {
 		expectLock(mock)
 		expectCreateTableGA(mock)
 		expectPKComposite(mock)
+		expectPKComposite(mock)
 		mock.ExpectExec("DO UPDATE SET dirty").
 			WithArgs("knowledge", uint64(1), "k1", sqlmock.AnyArg(), sqlmock.AnyArg()).
 			WillReturnResult(sqlmock.NewResult(0, 1))

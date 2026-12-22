@@ -366,3 +366,35 @@ func TestRT_CreateTableLeavesPlainTableAlone(t *testing.T) {
 		}
 	})
 }
+
+// CreateMigrationsTable on an older build, or an upgrade cut off half way,
+// left the group_name column on a table still keyed on the version alone. A
+// runner with no groups must not change that key, and its Force has to work
+// on it: it is the way out of a dirty migration.
+func TestRT_ForceOnHalfUpgradedTable(t *testing.T) {
+	forEachRealDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		ctx := context.Background()
+		plain := mig(t, db, d)
+		must(t, "register", plain.Register(newTableMigration("", "fhu_core")))
+		must(t, "Up", plain.Up(ctx))
+		for _, stmt := range []string{
+			"ALTER TABLE _migrations ADD COLUMN group_name TEXT NOT NULL DEFAULT ''",
+			"UPDATE _migrations SET dirty = TRUE",
+		} {
+			_, err := db.Exec(stmt)
+			must(t, stmt, err)
+		}
+
+		must(t, "Force of the dirty version", plain.Force(ctx, 1, true))
+		must(t, "Force of a new version", plain.Force(ctx, 2, true))
+		must(t, "Up after Force", plain.Up(ctx))
+		st, err := plain.Status(ctx)
+		must(t, "Status", err)
+		if len(st.Applied) != 2 || st.Applied[0].Dirty || st.Applied[1].Name != "forced" {
+			t.Fatalf("applied = %+v, want a clean version 1 and a forced version 2", st.Applied)
+		}
+		if _, err := db.Exec("INSERT INTO _migrations (group_name, version) VALUES ('kb', 1)"); err == nil {
+			t.Fatal("Force changed the key of the table")
+		}
+	})
+}

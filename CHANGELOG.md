@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr migrate force` works on a tracking table an older build left
+  half upgraded.** The table had the group column but still a key on the
+  version alone, so a dirty migration could not be cleared.
 - **Including a relation works for any number of rows.** `ListAll` without a
   limit, or `EagerLoad` with a long id list, failed with "too many SQL
   variables" past 32,766 rows on SQLite (65,535 on Postgres).

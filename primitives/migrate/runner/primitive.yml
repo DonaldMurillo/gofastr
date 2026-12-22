@@ -113,6 +113,10 @@ invariants:
       - test: core/migrate.TestForce_Baseline
       - test: core/migrate.TestForce_NotAppliedRemovesRow
       - test: core/migrate.TestForceClearsDirtyOnBothShapes
+  - id: force-works-on-a-half-upgraded-table
+    rule: Force resolves its conflict on the primary key the tracking table has, so a runner without groups can force a version on a table that holds group_name and is still keyed on version alone, and leaves that key as it is.
+    enforced_by:
+      - test: core/migrate.TestRT_ForceOnHalfUpgradedTable
   - id: lost-lease-stops-the-run
     rule: Up and Down renew the SQLite lease before each migration and stop with an error once another process holds it.
     enforced_by:
