@@ -111,25 +111,29 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 	if cfg.Action != "" {
 		labelAttrs["data-cui-internal"] = ""
 	}
-	innerWrapper := render.Tag("label", labelAttrs, inner...)
-	if cfg.Action != "" {
-		action := urlsafe.CleanAnchor(cfg.Action)
-		if action == "" {
-			panic("ui: SearchInput Action " + strconv.Quote(cfg.Action) + " is not a URL the anchor policy allows")
-		}
-		if cfg.SubmitLabel != "" {
-			innerWrapper += Button(ButtonConfig{Label: cfg.SubmitLabel, Type: "submit", Variant: ButtonSecondary})
-		}
-		return searchInputStyle.WrapHTML(render.Tag("search", map[string]string{"class": "fui-search__landmark"},
-			render.Tag("form", map[string]string{
-				"action":            action,
-				"method":            method,
-				"class":             "fui-search__form",
-				"data-cui-internal": "",
-			}, innerWrapper)))
+	labelled := render.Tag("label", labelAttrs, inner...)
+	if cfg.Action == "" {
+		return searchInputStyle.WrapHTML(labelled)
 	}
+	return searchInputStyle.WrapHTML(searchInputForm(ctx, cfg, method, labelled))
+}
 
-	return searchInputStyle.WrapHTML(innerWrapper)
+// searchInputForm is the landmark and form around a field that has an Action.
+func searchInputForm(ctx context.Context, cfg SearchInputConfig, method string, field render.HTML) render.HTML {
+	action := urlsafe.CleanAnchor(cfg.Action)
+	if action == "" {
+		panic("ui: SearchInput Action " + strconv.Quote(cfg.Action) + " is not a URL the anchor policy allows")
+	}
+	if cfg.SubmitLabel != "" {
+		field += Button(ButtonConfig{Ctx: ctx, Label: cfg.SubmitLabel, Type: "submit", Variant: ButtonSecondary})
+	}
+	return render.Tag("search", map[string]string{"class": "fui-search__landmark"},
+		render.Tag("form", map[string]string{
+			"action":            action,
+			"method":            method,
+			"class":             "fui-search__form",
+			"data-cui-internal": "",
+		}, field))
 }
 
 func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
