@@ -24,20 +24,35 @@ func (b *Battery) Banner(ctx context.Context, _ coreapp.Match) render.HTML {
 	if c := b.Choice(r); c.Made {
 		return b.scriptTags(c.Granted)
 	}
-	if b.cfg.Mode == Consent && b.onPolicyPage(r) {
+	if b.cfg.Mode == Consent && b.onPolicyPage(ctx, r) {
 		return ""
 	}
 	return ui.ConsentBanner(b.bannerConfig(ctx, currentPage(ctx, r), Choice{}))
 }
 
-func (b *Battery) onPolicyPage(r *http.Request) bool {
-	u, err := url.Parse(b.cfg.PolicyHref)
-	return err == nil && r != nil && r.URL != nil && (u.Host == "" || sameHost(u, r.Host)) && u.Path == r.URL.Path
+func (b *Battery) onPolicyPage(ctx context.Context, r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	u, err := r.URL.Parse(b.cfg.PolicyHref)
+	if err != nil || u.Host != "" && !sameHost(u, r.Host) {
+		return false
+	}
+	set, _, _ := i18n.PathLocale(ctx)
+	return slices.ContainsFunc(set.All(), func(tag string) bool { return set.Path(tag, r.URL.Path) == u.Path })
 }
 
 func sameHost(u *url.URL, host string) bool {
-	port := map[string]string{"http": ":80", "https": ":443"}[u.Scheme]
-	return strings.EqualFold(strings.TrimSuffix(u.Host, port), strings.TrimSuffix(host, port))
+	own := url.URL{Scheme: u.Scheme, Host: host}
+	return strings.EqualFold(u.Hostname(), own.Hostname()) && portOf(u) == portOf(&own)
+}
+
+func portOf(u *url.URL) string {
+	port := strings.TrimLeft(u.Port(), "0")
+	if port == map[string]string{"http": "80", "https": "443"}[u.Scheme] {
+		return ""
+	}
+	return port
 }
 
 // currentPage is r's address with its query and the locale prefix the router took off.

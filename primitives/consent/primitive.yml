@@ -69,6 +69,19 @@ invariants:
     rule: In Consent mode Banner renders nothing on the page PolicyHref names, by path or by full address on the same host, where the settings form asks.
     enforced_by:
       - test: battery/consent.TestSettingsPageHasOneForm
+  - id: one-consent-form-in-every-locale
+    rule: The settings page shows one consent form whatever locale prefix its address or PolicyHref carries, and PolicyHref is a rooted path or a full http(s) address, so no page is mistaken for it.
+    enforced_by:
+      - test: battery/consent.TestSettingsPageHasOneFormInEveryLocale
+      - test: battery/consent.TestConfigRefusesIneffective
+  - id: on-choice-has-a-deadline
+    rule: OnChoice's context ends 30 seconds after the answer, so a log write that honours its context cannot hang for good.
+    enforced_by:
+      - test: battery/consent.TestOnChoiceOutlivesTheRequest
+  - id: script-address-names-its-content
+    rule: A gated script answers only the URL holding its own content hash and 404s, uncached, any other, so no page runs a version its visitor was not asked about.
+    enforced_by:
+      - test: battery/consent.TestOutdatedScriptAddressIsNotServed
   - id: enter-saves-the-ticked-boxes
     rule: Enter on a category box submits Save choices, in the banner and on the settings page.
     enforced_by:

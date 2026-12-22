@@ -63,9 +63,9 @@ func main() {
 ```
 
 - Mount `Banner` as a route area of the root layout, so it is on every page. Before a choice, it renders the banner. After one, it renders a `<script defer src>` for each script of a granted category, or nothing. The form names the page to come back to, and a [route area](layouts.md#route-areas-lroutearea) re-renders with every navigation, so that page is the one the visitor answered on.
-- Mount `SettingsScreen(b, policy)` at `PolicyHref`. It shows your policy text and, in Consent mode, a settings form. The banner stays off that page, whether `PolicyHref` is a path or a full address on the same host, so there is one set of buttons. `SettingsLink(ctx)` links it; put it in your footer.
+- Mount `SettingsScreen(b, policy)` at `PolicyHref`. It shows your policy text and, in Consent mode, a settings form. In Consent mode the banner stays off that page, so there is one set of buttons. A `NoticeOnly` notice still shows there until the visitor presses OK. `SettingsLink(ctx)` links it; put it in your footer.
 - Read the choice on the server with `Choice(r)` or `Granted(r, "analytics")`. `Granted` panics on a category you did not declare.
-- `OnChoice` runs on every saved choice, if you keep a consent log. The answer is sent first, so a slow log does not hold up the page. It says what the visitor asked for, not what the browser kept: the connection can drop, or the browser can refuse the cookie. If the process stops between the answer and `OnChoice`, that choice is missing from the log. Decide what to load from `Choice(r)`, never from the log.
+- `OnChoice` runs on every saved choice, if you keep a consent log. The answer is sent first, so a slow log does not hold up the page. It says what the visitor asked for, not what the browser kept: the connection can drop, or the browser can refuse the cookie. Its context ends after 30 seconds, so pass it to your store. If the process stops between the answer and `OnChoice`, that choice is missing from the log. Decide what to load from `Choice(r)`, never from the log.
 
 ## Options
 
@@ -75,7 +75,7 @@ func main() {
 |---|---|---|---|
 | `Mode` | no | `Consent` | `Consent` asks before optional cookies. `NoticeOnly` shows a notice and takes no categories or scripts. |
 | `PolicyVersion` | yes | | Matches `^[a-z0-9-]{1,16}$`. Change it to ask every visitor again. |
-| `PolicyHref` | yes | | The cookie policy page. Must be a safe link. |
+| `PolicyHref` | yes | | The cookie policy page: a path starting with `/`, or a full `http(s)` address. |
 | `NecessaryDescription` | no | none | The help text under the locked "Strictly necessary" box. |
 | `Categories` | in Consent mode | none | What a visitor grants or refuses. At most 32. |
 | `Scripts` | no | none | Scripts that load only after a grant. |
@@ -99,7 +99,7 @@ func main() {
 | `Name` | yes | Matches `^[a-z][a-z0-9-]{0,31}$`, unique in its category. Part of the URL. |
 | `JS` | yes | The script's source. |
 
-`New` panics on an invalid config: NoticeOnly with categories or scripts, Consent with no categories, more than 32 categories, a script naming an undeclared category or declared twice, a category name outside `^[a-z][a-z0-9]{0,23}$` (or `necessary` / `none`), a `PolicyVersion` outside `^[a-z0-9-]{1,16}$`, a missing or unsafe `PolicyHref`, a `MaxAge` outside 24 hours to 395 days, or a `Cookies` entry that is not a cookie name or would match a cookie GoFastr sets: names starting `gofastr`, `__gofastr` or `__Host-`, and `session_id`, `auth_csrf` and `csrf_token`. If you renamed the session or CSRF cookie, `New` cannot know its name, so keep it out of `Cookies`.
+`New` panics on an invalid config: NoticeOnly with categories or scripts, Consent with no categories, more than 32 categories, a script naming an undeclared category or declared twice, a category name outside `^[a-z][a-z0-9]{0,23}$` (or `necessary` / `none`), a `PolicyVersion` outside `^[a-z0-9-]{1,16}$`, a missing, unsafe or relative `PolicyHref`, a `MaxAge` outside 24 hours to 395 days, or a `Cookies` entry that is not a cookie name or would match a cookie GoFastr sets: names starting `gofastr`, `__gofastr` or `__Host-`, and `session_id`, `auth_csrf` and `csrf_token`. If you renamed the session or CSRF cookie, `New` cannot know its name, so keep it out of `Cookies`.
 
 ## Storage
 
@@ -130,6 +130,8 @@ A choice the mode does not offer (`ack` in Consent mode, `accept` in notice mode
 Each `Script` is served same-origin from `/__gofastr/consent/<category>/<name>.js` with its content hash in the URL, so browsers cache it for good. Only the pages of a visitor who granted the category carry its tag. The default CSP allows it: same-origin, no inline script, no extra policy. The file itself is public, so keep secrets out of it.
 
 A script runs once per page load. In-app navigation keeps the document, so a script that counts page views listens for [`gofastr:navigate`](runtime-contract.md) as well.
+
+The script's URL carries a hash of its content. A server answers only the hash it holds and sends a `404` for any other, so during a deploy a page never runs a version of the script its visitor was not asked about. That page goes without the script until the next full page load.
 
 Write the script as a plain same-origin file. If it loads a vendor SDK, load the SDK through [`battery/relay`](relay.md) and follow the Trusted Types notes in [Analytics recipes](analytics-recipes.md).
 

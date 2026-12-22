@@ -59,7 +59,7 @@ type Config struct {
 	Mode Mode
 	// PolicyVersion matches ^[a-z0-9-]{1,16}$; changing it asks every visitor again.
 	PolicyVersion string
-	// PolicyHref is the cookie policy page the banner links.
+	// PolicyHref is the cookie policy page the banner links: a path from the root, or a full address.
 	PolicyHref string
 	// NecessaryDescription says what the strictly necessary cookies do.
 	NecessaryDescription string
@@ -67,7 +67,7 @@ type Config struct {
 	Scripts              []Script
 	// MaxAge is 182 days by default, between 24 hours and 395 days.
 	MaxAge time.Duration
-	// OnChoice hears every saved choice once its answer is sent; the browser may still not keep it.
+	// OnChoice hears a choice once its answer is sent, kept or not; its context ends after 30 seconds.
 	OnChoice func(context.Context, Choice)
 }
 
@@ -91,6 +91,7 @@ var ownCookies = []string{"gofastr*", "__gofastr*", "__Host-*", "session_id", "a
 var (
 	categoryName = regexp.MustCompile(`^[a-z][a-z0-9]{0,23}$`)
 	scriptName   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	policyHref   = regexp.MustCompile(`^(/|(?i:https?)://)`)
 	policyName   = regexp.MustCompile(`^[a-z0-9-]{1,16}$`)
 	cookieLike   = regexp.MustCompile(`^[A-Za-z0-9!#$%&'+.^_|~\x60-]+\*?$`)
 )
@@ -100,8 +101,8 @@ func New(cfg Config) *Battery {
 	if !policyName.MatchString(cfg.PolicyVersion) {
 		panic(fmt.Sprintf("consent: PolicyVersion %q must match ^[a-z0-9-]{1,16}$", cfg.PolicyVersion))
 	}
-	if cfg.PolicyHref == "" || urlsafe.CleanAnchor(cfg.PolicyHref) == "" {
-		panic(fmt.Sprintf("consent: PolicyHref %q must be a safe link to the cookie policy", cfg.PolicyHref))
+	if !policyHref.MatchString(cfg.PolicyHref) || urlsafe.CleanAnchor(cfg.PolicyHref) == "" {
+		panic(fmt.Sprintf("consent: PolicyHref %q must be a safe link to the cookie policy, starting with / or http(s)://", cfg.PolicyHref))
 	}
 	if cfg.MaxAge == 0 {
 		cfg.MaxAge = defaultMaxAge
