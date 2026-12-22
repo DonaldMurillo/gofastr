@@ -1,6 +1,7 @@
 package upgradecmd
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,7 +32,7 @@ func TestUpgradePlanRevendorsVendoredApp(t *testing.T) {
 	out := clitest.CovT_capStdout(t, func() { RunUpgrade([]string{dir, "--to", "v0.86.0"}) })
 	tidy := strings.Index(out, "2. go mod tidy")
 	vendor := strings.Index(out, "3. go mod vendor")
-	build := strings.Index(out, "4. go build ./...")
+	build := strings.Index(out, "4. go build -o "+os.DevNull+" ./...")
 	if tidy < 0 || vendor < tidy || build < vendor {
 		t.Fatalf("a vendored app's plan must run go mod vendor after tidy and before build:\n%s", out)
 	}
@@ -43,6 +44,39 @@ func TestUpgradePlanRevendorsVendoredApp(t *testing.T) {
 		if strings.Join(s, " ") == "go mod vendor" {
 			t.Fatalf("an app with no vendor/modules.txt must not vendor: %v", plain)
 		}
+	}
+}
+
+// go build ./... writes the program into an app whose only package is its
+// main one, and the reader is then told to review and commit the diff.
+func TestUpgradeBuildStepLeavesNoProgram(t *testing.T) {
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOWORK", "off")
+	dir := t.TempDir()
+	clitest.WriteFileAll(t, filepath.Join(dir, "go.mod"), "module example.test/app\n\ngo 1.24\n")
+	clitest.WriteFileAll(t, filepath.Join(dir, "main.go"), "package main\n\nfunc main() {}\n")
+	build := func() error {
+		for _, s := range applySteps(dir, "v0.86.0") {
+			if s[1] == "build" {
+				return runStep(s[0], s[1:], dir)
+			}
+		}
+		t.Fatal("no build step")
+		return nil
+	}
+	if err := build(); err != nil {
+		t.Fatalf("the build step failed on an app that builds: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Errorf("the build step left %v, want only go.mod and main.go", entries)
+	}
+	clitest.WriteFileAll(t, filepath.Join(dir, "main.go"), "package main\n\nfunc main() { missing() }\n")
+	if build() == nil {
+		t.Error("the build step passed an app that does not compile")
 	}
 }
 

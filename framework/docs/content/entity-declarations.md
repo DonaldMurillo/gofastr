@@ -90,7 +90,9 @@ The equivalent `"999999999999999e3"` would round during SQLite's integer
 conversion, so validation returns `decimal_rounding`
 (`schema.ReasonDecimalRounding`).
 
-Useful `schema.Field` options: `Required`, `Unique`, `Default`, `Min`, `Max` (numeric bounds or string min/max length), `Pattern`, `WireName` (override JSON key; defaults to camelCase), `Hidden` (omitted from HTTP responses and queries), `NoQuery` (refused by filters, sorts, stats, charts, and activity diffs), `ReadOnly` (server-owned), and `AutoGenerate` (`schema.AutoUUID`, `schema.AutoTimestamp`, `schema.AutoIncrement`).
+Useful `schema.Field` options: `Required`, `Unique`, `Default`, `Min`, `Max` (numeric bounds or string min/max length), `Pattern` (an RE2 expression the text must match), `WireName` (override JSON key; defaults to camelCase), `Hidden` (omitted from HTTP responses and queries), `NoQuery` (refused by filters, sorts, stats, charts, and activity diffs), `ReadOnly` (server-owned), and `AutoGenerate` (`schema.AutoUUID`, `schema.AutoTimestamp`, `schema.AutoIncrement`).
+
+A form posts an untouched field as `""`. For an optional text field whose `Min` or `Pattern` refuses `""`, GoFastr reads that as no value: a create stores the `Default`, or `NULL` without one, and an update stores `NULL`. An optional text field that allows `""` stores it.
 
 ## Record ids
 
@@ -153,6 +155,33 @@ entities:
       - name: subject
         type: string
 ```
+
+`Exposure.ReadScope` keeps rows out of reads by fixed column values, for example so that visitors see only published posts:
+
+```go
+Exposure: &framework.ExposureConfig{
+	Public: true,
+	ReadScope: &framework.ReadScopeConfig{
+		Filter:       []framework.RowPredicate{{Field: "status", Value: "published"}},
+		Unrestricted: "posts:review",
+	},
+},
+```
+
+```yaml
+exposure:
+  public: true
+  read_scope:
+    unrestricted: posts:review
+    filter:
+      - field: status
+        value: published
+```
+
+- `Filter`: a row must match every entry. `Op` is `eq` (the default) or `neq` with one `Value`, or `in` or `not_in` with a `Values` list. `Field` is a column of this entity.
+- `Unrestricted`: the permission that lifts the filter. Left blank, every signed-in caller reads all rows and only anonymous callers are filtered.
+- It filters reads only. Limit writes with `Exposure.Access`, `Scope.OwnerField` or a `Before` hook.
+- The values are the same for every caller. For a rule that depends on who asks, such as "technicians see the jobs assigned to them", add a condition in the [`BeforeList` and `BeforeGet` hooks](hooks-and-transactions.md).
 
 See [Access control](access-control.md) for `RolePolicy` grants and per-row `Decider` hooks, and [Multi-tenancy](multi-tenant.md) for `Scope.MultiTenant`.
 

@@ -247,5 +247,6 @@ access.ScopeMatch(nil, "posts:read")                            // false (deny b
 - **Forgetting `WithPolicy` or `AccessMiddleware`.** Every check fails closed; if `RequirePermission` denies everyone, check your middleware order.
 - **Mutating a different `*RolePolicy` instance.** Grant on the same instance passed to `AccessMiddleware`.
 - **Gating an SSR screen on `CanRead` instead of `CanReadScoped`.** `CanRead` only checks RBAC and passes anonymous users on default-posture entities.
+- **Guarding a form's `POST` with a route group at the page's own path.** The group's middleware also answers the page's `GET`, so `Router().Group("/team", framework.RequirePermission("team:manage")).Post("", save)` gives a visitor to the `/team` screen a JSON `403` in place of the page. Wrap the handler, `Router().Post("/team", framework.RequirePermission("team:manage")(save))`, or give the form a path no screen uses.
 - **Trusting client-supplied roles.** Roles must come from your auth layer, never from request headers or bodies.
 - **Looking for `Wildcard` on the `framework` facade.** Unlike `NewRolePolicy`, `Wildcard` is not re-exported on `framework`—import `access.Wildcard` from `github.com/DonaldMurillo/gofastr/framework/access`.

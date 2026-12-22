@@ -47,6 +47,10 @@ invariants:
     rule: The steps are go get gofastr@target, go mod tidy, go mod vendor when vendor/modules.txt exists, go build ./... and go test ./..., in that order.
     enforced_by:
       - test: cmd/gofastr/internal/upgradecmd.TestUpgradePlanRevendorsVendoredApp
+  - id: apply-build-leaves-no-program
+    rule: The build step, printed and run, writes to the null device, so an app whose only package is its main package gets no compiled program in its folder; it still fails on code that does not compile.
+    enforced_by:
+      - test: cmd/gofastr/internal/upgradecmd.TestUpgradeBuildStepLeavesNoProgram
   - id: latest-is-what-go-get-picks
     rule: Without --to the target is the newest tagged release, or the newest prerelease when there is no release, listed with -mod=mod so a vendored app can resolve it.
     enforced_by:
