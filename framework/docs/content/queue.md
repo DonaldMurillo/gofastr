@@ -164,6 +164,15 @@ Implement `queue.PopRecorder.RPopHSet` to record a pop atomically and
 `queue.ScriptRunner.Eval` to support atomic moves during recovery. Use
 hash-tagged queue keys like `{myapp}:jobs` on Redis Cluster.
 
+`Eval` passes the script to the driver. Where `rdb` is a go-redis client, it
+is one line:
+
+```go
+func (c client) Eval(ctx context.Context, script string, keys []string, args ...any) (any, error) {
+	return c.rdb.Eval(ctx, script, keys, args...).Result()
+}
+```
+
 A dead-letter replay is one atomic move with `ScriptRunner`. Without it,
 `ReplayJob` writes a record to the list `<queue>:replaying`, takes the job off
 the dead-letter list, then queues it. The caller whose `LRem` removed the entry
