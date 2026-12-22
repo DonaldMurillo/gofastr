@@ -15,8 +15,13 @@ type replayHookRedis struct {
 	*mockRedis
 	noScripts
 	before func(op string) error
-	// lost names a list whose next push arrives but whose reply does not.
+	// twice names a list whose next push the driver resends: it is stored twice.
+	twice string
+	// lost names a list whose next write arrives but whose reply does not.
 	lost string
+	// resent names a list whose next LRem runs twice, as when the driver
+	// resends a command whose reply was lost: the second count is returned.
+	resent string
 }
 
 func (f *replayHookRedis) run(ctx context.Context, op string) error {
@@ -32,8 +37,16 @@ func (f *replayHookRedis) LPush(ctx context.Context, key string, values ...any) 
 	if err := f.run(ctx, "LPush "+key); err != nil {
 		return err
 	}
-	if err := f.mockRedis.LPush(ctx, key, values...); err != nil || key != f.lost {
-		return err
+	if key == f.twice {
+		f.twice = ""
+		_ = f.mockRedis.LPush(ctx, key, values...)
+	}
+	return errors.Join(f.mockRedis.LPush(ctx, key, values...), f.reply(key))
+}
+
+func (f *replayHookRedis) reply(key string) error {
+	if key != f.lost {
+		return nil
 	}
 	f.lost = ""
 	return errors.New("reply lost")
@@ -43,7 +56,12 @@ func (f *replayHookRedis) LRem(ctx context.Context, key string, count int64, val
 	if err := f.run(ctx, "LRem "+key); err != nil {
 		return 0, err
 	}
-	return f.mockRedis.LRem(ctx, key, count, value)
+	n, err := f.mockRedis.LRem(ctx, key, count, value)
+	if key == f.resent {
+		f.resent = ""
+		n, err = f.mockRedis.LRem(ctx, key, count, value)
+	}
+	return n, errors.Join(err, f.reply(key))
 }
 
 // once runs fault in place of the first write named at.
@@ -211,36 +229,204 @@ func TestRedisStalledReplayTakesBackTheReclaimedCopy(t *testing.T) {
 	}
 }
 
-// A replay can also stall before it takes the job off the failed list:
-// Reclaim finds the job still listed and drops the record. The replay then
-// takes the job with that record gone, and a failure or a crash after it
-// must not lose the job.
+// A replay can also stall before it takes the job off the failed list. A
+// Reclaim meanwhile keeps the record of a job still listed: the replay then
+// takes the job, and an error, a lost reply or a crash must not lose it.
 func TestRedisReplayStalledBeforeItsClaimLosesNothing(t *testing.T) {
 	for name, fault := range map[string]func(*replayHookRedis){
-		"push fails": func(r *replayHookRedis) { r.once("LPush test", func() error { return errors.New("redis down") }) },
-		"crash":      func(r *replayHookRedis) { r.dieAt("LPush test") },
-		"push fails, second record too": func(r *replayHookRedis) {
-			r.once("LPush test:replaying", func() error {
-				r.once("LPush test", func() error { return errors.New("redis down") })
-				return errors.New("redis down")
-			})
-		},
+		"push fails":       func(r *replayHookRedis) { r.once("LPush test", func() error { return errors.New("redis down") }) },
+		"crash":            func(r *replayHookRedis) { r.dieAt("LPush test") },
+		"claim reply lost": func(r *replayHookRedis) { r.lost = "test:dead" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, q, id := plainReplayQueue(t)
 			r.once("LRem test:dead", func() error {
 				reclaimAfter(t, q, time.Minute)
-				wantReplayRecords(t, r, "after Reclaim", 0)
+				wantReplayRecords(t, r, "after Reclaim", 1)
 				fault(r)
 				return nil
 			})
 			wantReplayFails(t, q, id)
 			r.before = nil
-			reclaimAfter(t, q, time.Minute)
-			wantFailedJobs(t, q, id)
-			wantReplayRecords(t, r, "at the end", 0)
+			reclaimAfter(t, q, 2*time.Minute)
+			wantReplaysCleanly(t, r, q, id)
 		})
 	}
+}
+
+// wantReplaysCleanly wants id on the failed list once, replays it, and wants
+// no trace of the earlier replays: no record, and nothing for a Reclaim to
+// bring back.
+func wantReplaysCleanly(t *testing.T, r *replayHookRedis, q *RedisQueue, id string) {
+	t.Helper()
+	wantFailedJobs(t, q, id)
+	mustReplay(t, q, id)
+	wantReplayRecords(t, r, "after the replay", 0)
+	assertSingleReplay(t, q, id)
+	reclaimAfter(t, q, time.Hour)
+	wantFailedJobs(t, q)
+}
+
+// A Reclaim at any step of a replay's cleanup never finds only the old
+// record of an earlier, interrupted replay: it would list the queued job.
+func TestRedisReplayCleansUpOldRecordsFirst(t *testing.T) {
+	r, q, id := plainReplayQueue(t)
+	r.dieAt("LRem test:dead")
+	wantReplayFails(t, q, id)
+	q.now = func() time.Time { return time.Now().Add(time.Minute) }
+	reclaiming := false
+	r.before = func(op string) error {
+		if op != "LRem test:replaying" || reclaiming {
+			return nil
+		}
+		reclaiming = true
+		defer func() { reclaiming = false }()
+		_, err := q.Reclaim(t.Context())
+		return err
+	}
+	mustReplay(t, q, id)
+	wantFailedJobs(t, q)
+	wantReplayRecords(t, r, "after the replay", 0)
+}
+
+// A record that could not be taken off at the first try is tried again: left
+// behind, it would list the queued job.
+func TestRedisReplayRetriesItsCleanup(t *testing.T) {
+	r, q, id := plainReplayQueue(t)
+	r.once("LRem test:replaying", func() error { return errors.New("redis down") })
+	mustReplay(t, q, id)
+	wantReplayRecords(t, r, "after the replay", 0)
+}
+
+// An adapter that gained scripts still clears the records written before.
+func TestRedisScriptedReplayClearsOldRecords(t *testing.T) {
+	r, q, id := plainReplayQueue(t)
+	r.dieAt("LRem test:dead")
+	wantReplayFails(t, q, id)
+	r.before = nil
+	scripted := NewRedisQueue(r.mockRedis, "test")
+	t.Cleanup(func() { _ = scripted.Close() })
+	mustReplay(t, scripted, id)
+	wantReplayRecords(t, r, "after the replay", 0)
+	assertSingleReplay(t, scripted, id)
+}
+
+// A driver may resend an LRem whose reply was lost. The first one removed the
+// entry, so the count is 0, as if another caller had won.
+func TestRedisResentReplayClaimLosesNothing(t *testing.T) {
+	r, q, id := plainReplayQueue(t)
+	r.resent = "test:dead"
+	if replayed, err := q.ReplayJob(t.Context(), id); replayed || err != nil {
+		t.Fatalf("ReplayJob = %v, %v; want false, nil", replayed, err)
+	}
+	reclaimAfter(t, q, time.Minute)
+	wantReplaysCleanly(t, r, q, id)
+}
+
+// A driver may resend the push of a record too: both copies go.
+func TestRedisReplayDropsAResentRecord(t *testing.T) {
+	r, q, id := plainReplayQueue(t)
+	r.twice = "test:replaying"
+	mustReplay(t, q, id)
+	wantReplayRecords(t, r, "after the replay", 0)
+	reclaimAfter(t, q, time.Hour)
+	wantFailedJobs(t, q)
+}
+
+func TestRedisResentReclaimClaimLosesNothing(t *testing.T) {
+	r, q, id := plainReplayQueue(t)
+	r.dieAt("LPush test")
+	wantReplayFails(t, q, id)
+	r.before = nil
+	r.resent = "test:replaying"
+	reclaimAfter(t, q, time.Minute)
+	reclaimAfter(t, q, time.Hour)
+	wantReplaysCleanly(t, r, q, id)
+}
+
+// The caller that lost the race leaves no record, wherever the winner ran:
+// a record left behind would list the queued job again.
+func TestRedisReplayThatLostTheRaceLeavesNoRecord(t *testing.T) {
+	for _, at := range []string{"LPush test:replaying", "LRem test:dead"} {
+		t.Run(at, func(t *testing.T) {
+			r, q, id := plainReplayQueue(t)
+			r.once(at, func() error { mustReplay(t, q, id); return nil })
+			if replayed, err := q.ReplayJob(t.Context(), id); replayed || err != nil {
+				t.Fatalf("ReplayJob = %v, %v; want false, nil", replayed, err)
+			}
+			wantReplayRecords(t, r, "after both", 0)
+			reclaimAfter(t, q, time.Hour)
+			wantFailedJobs(t, q)
+		})
+	}
+}
+
+// A Reclaim that stalled just before its claim finds the record gone. The job
+// was put back and replayed meanwhile, so it must not be listed again.
+func TestRedisStalledReclaimDoesNotListAReplayedJob(t *testing.T) {
+	r, q, id := plainReplayQueue(t)
+	r.dieAt("LPush test")
+	wantReplayFails(t, q, id)
+	r.once("LRem test:replaying", func() error {
+		reclaimAfter(t, q, time.Hour)
+		mustReplay(t, q, id)
+		return nil
+	})
+	reclaimAfter(t, q, time.Minute)
+	wantFailedJobs(t, q)
+}
+
+// A Reclaim that read the records before a replay began can write its own
+// while that replay cleans up: the replay looks again, and takes it off too.
+func TestRedisReplaySweepsARecordWrittenDuringItsCleanup(t *testing.T) {
+	r, q, id := plainReplayQueue(t)
+	r.dieAt("LRem test:dead")
+	wantReplayFails(t, q, id)
+	r.before = nil
+
+	other := &replayHookRedis{mockRedis: r.mockRedis}
+	reclaimer := NewRedisQueue(other, "test")
+	t.Cleanup(func() { _ = reclaimer.Close() })
+	reclaimer.now = func() time.Time { return time.Now().Add(time.Minute) }
+
+	hasRead, sweeping, claiming, swept := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	other.before = func(op string) error {
+		switch op {
+		case "LPush test:replaying":
+			close(hasRead)
+			<-sweeping
+		case "LRem test:replaying":
+			close(claiming)
+			<-swept
+		}
+		return nil
+	}
+	cleanups := 0
+	r.before = func(op string) error {
+		if op != "LRem test:replaying" {
+			return nil
+		}
+		switch cleanups++; cleanups {
+		case 1:
+			close(sweeping)
+			<-claiming
+		case 2:
+			close(swept)
+		}
+		return nil
+	}
+	reclaimed := make(chan error, 1)
+	go func() {
+		_, err := reclaimer.Reclaim(t.Context())
+		reclaimed <- err
+	}()
+	<-hasRead
+	mustReplay(t, q, id)
+	if err := <-reclaimed; err != nil {
+		t.Fatal(err)
+	}
+	wantReplayRecords(t, r, "after both", 0)
+	wantFailedJobs(t, q)
 }
 
 // A replay that queues its job drops the records of that job only.
@@ -266,23 +452,23 @@ func TestRedisReplayDropsARecordWhoseReplyWasLost(t *testing.T) {
 
 // A process that dies after taking the job off the failed list has it put
 // back there by Reclaim, once the visibility timeout has passed. One that
-// dies before taking it leaves a record Reclaim drops.
+// dies before taking it leaves the job listed.
 func TestRedisReclaimPutsBackAnInterruptedReplay(t *testing.T) {
-	for at, records := range map[string]int{"LRem test:dead": 1, "LPush test": 2} {
+	for at, listed := range map[string]int{"LRem test:dead": 1, "LPush test": 0} {
 		t.Run(at, func(t *testing.T) {
 			r, q, id := plainReplayQueue(t)
 			r.dieAt(at)
 			wantReplayFails(t, q, id)
 			r.before = nil
-			wantReplayRecords(t, r, "after the crash", records)
 			reclaimAfter(t, q, 0)
-			wantReplayRecords(t, r, "while the replay may still run", records)
+			if n := len(r.lists["test:dead"]); n != listed {
+				t.Fatalf("%d failed jobs while the replay may still run, want %d", n, listed)
+			}
 			reclaimAfter(t, q, time.Minute)
-			wantReplayRecords(t, r, "after the timeout", 0)
-			wantFailedJobs(t, q, id)
 			if job, err := q.Dequeue(t.Context()); !errors.Is(err, ErrNoJob) {
 				t.Errorf("Dequeue = %q, %v; want the job on the failed list only", job.ID, err)
 			}
+			wantReplaysCleanly(t, r, q, id)
 		})
 	}
 }
@@ -323,8 +509,8 @@ func TestRedisConcurrentReclaimsRestoreOnce(t *testing.T) {
 			wantReplayFails(t, q, id)
 			r.once(at, func() error { reclaimAfter(t, q, time.Minute); return nil })
 			reclaimAfter(t, q, time.Minute)
-			wantFailedJobs(t, q, id)
-			wantReplayRecords(t, r, "after both", 0)
+			wantReplayRecords(t, r, "after both", 1)
+			wantReplaysCleanly(t, r, q, id)
 		})
 	}
 }
@@ -357,8 +543,8 @@ func TestRedisConcurrentReclaimsOfTwoRecordsRestoreOnce(t *testing.T) {
 			interruptTwice(t, q, id)
 			r.once(at, func() error { reclaimAfter(t, q, 0); return nil })
 			reclaimAfter(t, q, 0)
-			wantFailedJobs(t, q, id)
-			wantReplayRecords(t, r, "after both", 0)
+			wantReplayRecords(t, r, "after both", 1)
+			wantReplaysCleanly(t, r, q, id)
 		})
 	}
 }
