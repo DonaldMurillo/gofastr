@@ -439,8 +439,9 @@ func TestSignalMutationTakesPrecedenceOverRPC(t *testing.T) {
 // module has to recover when the module never arrives, or it eats the
 // user's click in silence. The document bridge in boot.js does this, and
 // deliberately skips anything inside [data-cui-widget], so the
-// widget-scoped listeners in src/widgets.js cannot be covered by it and
-// must handle their own failure. They shipped with a bare `catch (_) {}`,
+// widget-scoped listeners in src/widgets.js cannot be covered by it. Their
+// click goes through core's _rpcClick, which the bridge uses too; their
+// submit handles its own failure. They shipped with a bare `catch (_) {}`,
 // which is exactly the swallow the bridge was written to prevent.
 func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 	src, ok := Module("widgets")
@@ -472,7 +473,15 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read boot fragment: %v", err)
 	}
-	for _, sym := range []string{"__gofastr._rpc =", "__gofastr._rpcUnavailable", "__gofastr._rpcFormFallback"} {
+	if !strings.Contains(src, "NS._rpcClick(") {
+		t.Error("the widget click listener does not go through core's _rpcClick")
+	}
+	_, click, ok := strings.Cut(string(boot), "__gofastr._rpcClick = ")
+	click, _, _ = strings.Cut(click, "\n  };")
+	if !ok || !strings.Contains(click, "_rpc(n).catch(_rpcUnavailable)") {
+		t.Error("boot.js _rpcClick swallows a module-load failure: it must end in _rpc(n).catch(_rpcUnavailable)")
+	}
+	for _, sym := range []string{"__gofastr._rpc =", "__gofastr._rpcFormFallback"} {
 		if !strings.Contains(string(boot), sym) {
 			t.Errorf("boot.js does not expose %s — the widgets module cannot recover without it", sym)
 		}

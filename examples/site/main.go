@@ -534,6 +534,10 @@ func setupServer() *framework.App {
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/select/region", selectRegionDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/textfield/workspace", textFieldWorkspaceDemo)
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/inputgroup/subdomain", http.HandlerFunc(handleSubdomainDemo))
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/form/project", formProjectDemo)
 
 	// Sortable kanban demo (/components/sortablelist): a 3-column board held
@@ -994,7 +998,25 @@ var (
 		projectSlugField,
 		schema.Field{Name: "seat_limit", Type: schema.Int, Required: true, Min: new(1.0)},
 	)
+	textFieldWorkspaceDemo = demoValidator(
+		schema.Field{Name: "workspace_slug", Type: schema.String, Required: true, Min: new(3.0), Max: new(32.0), Pattern: wholeValue(workspaceSlugPattern)},
+		schema.Field{Name: "custom_domain", Type: schema.String, Required: true, Pattern: wholeValue(hostnamePattern)},
+	)
 )
+
+// The patterns a guide input's pattern attribute and its endpoint share.
+// A browser compiles the attribute with the v flag, where a hyphen inside
+// a class must be escaped.
+const (
+	workspaceSlugPattern = `[a-z]+(-[a-z]+)*`
+	subdomainPattern     = `[a-z0-9]([a-z0-9\-]*[a-z0-9])?`
+	hostnamePattern      = `[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?)+`
+)
+
+// wholeValue anchors p as the pattern attribute does.
+func wholeValue(p string) string { return "^(?:" + p + ")$" }
+
+var subdomainField = schema.Field{Name: "subdomain", Type: schema.String, Required: true, Max: new(63.0), Pattern: wholeValue(subdomainPattern)}
 
 // projectSlugField is the slug rule every guide form that takes a
 // project slug or handle shares.
@@ -1046,16 +1068,28 @@ func decodeDemoBody(w http.ResponseWriter, r *http.Request) (map[string]any, boo
 // handleOneTimeCodeDemo echoes the code back, so the guide can show the
 // value arrived as typed.
 func handleOneTimeCodeDemo(w http.ResponseWriter, r *http.Request) {
+	echoDemoField(w, r, oneTimeCodeField, "✓ Received verbatim: ")
+}
+
+// handleSubdomainDemo echoes the subdomain back, so the guide can show
+// that only the input's own value was sent.
+func handleSubdomainDemo(w http.ResponseWriter, r *http.Request) {
+	echoDemoField(w, r, subdomainField, "✓ Received: ")
+}
+
+// echoDemoField answers prefix and field's value once the value passes
+// field's rules, and the field's violations otherwise.
+func echoDemoField(w http.ResponseWriter, r *http.Request, field schema.Field, prefix string) {
 	values, ok := decodeDemoBody(w, r)
 	if !ok {
 		return
 	}
-	res := schema.ValidateAll(schema.Schema{Fields: []schema.Field{oneTimeCodeField}}, values)
+	res := schema.ValidateAll(schema.Schema{Fields: []schema.Field{field}}, values)
 	if !res.Valid {
 		handler.WriteError(w, r, handler.ValidationError(res.Errors))
 		return
 	}
-	code, _ := values["code"].(string)
+	value, _ := values[field.Name].(string)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode("✓ Received verbatim: " + code)
+	json.NewEncoder(w).Encode(prefix + value)
 }

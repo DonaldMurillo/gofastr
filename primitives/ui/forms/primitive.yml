@@ -234,6 +234,10 @@ invariants:
       - test: framework/ui.TestSwitchMessageWiresDescribedBy
       - test: framework/ui.TestSweepFormsChoiceErrorReplacesHelp
       - test: framework/ui.TestSweepFormsChoiceErrorCarriesTheFormErrorsHook
+  - id: choice-error-lines-up-with-the-label
+    rule: The error under a standalone Checkbox or Radio starts where the label text starts, as its hint does, and an error placed inside a choice group starts at the group's edge.
+    enforced_by:
+      - test: framework/ui.TestChoiceErrorLinesUpWithTheLabel
   - id: switch-help-is-described
     rule: A Switch with Help and no Error renders the hint after the run with id ID+"-hint" and describes the input by it.
     enforced_by:

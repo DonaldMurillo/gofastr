@@ -34,6 +34,7 @@ boot	2	_registered
 boot	2	_replayInteraction
 boot	2	_res
 boot	2	_rpc
+boot	2	_rpcClick
 boot	2	_rpcFormFallback
 boot	2	_rpcUnavailable
 boot	2	_runMountActions
@@ -79,7 +80,6 @@ boot	6	load
 boot	6	msg
 boot	6	name
 boot	6	name
-boot	6	node
 boot	6	o
 boot	6	o
 boot	6	observeNode
@@ -95,14 +95,11 @@ boot	6	url
 boot	6	v
 boot	8	G
 boot	8	G
-boot	8	enctype
 boot	8	form
 boot	8	id
 boot	8	lb
-boot	8	method
 boot	8	node
 boot	8	s
-boot	8	target
 boot-embed	4	PROTO
 boot-embed	4	REQUEST_TIMEOUT_MS
 boot-embed	4	_fetch

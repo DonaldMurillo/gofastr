@@ -234,6 +234,10 @@ invariants:
     enforced_by:
       - test: framework/ui.TestCopyButtonShowsAFailure
       - test: framework/ui.TestCopyButtonKeepsItsNameWhileAStateShows
+  - id: copy-width-holds
+    rule: A labelled CopyButton is the same width before and after a copy, and never narrower than its label while the failed word shows.
+    enforced_by:
+      - test: framework/ui.TestCopyButtonKeepsItsWidth
 decisions:
   - id: action-strips-use-ordinary-tab-order
     date: 2026-11-19

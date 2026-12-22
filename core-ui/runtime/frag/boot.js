@@ -222,8 +222,8 @@
     ? submitter.getAttribute('form' + name) : _E('getAttribute', form, name);
   const _formAttrs = (f, s) => [
     _formAttr(f, s, 'action') || location.href,
-    _formAttr(f, s, 'method'),
-    _formAttr(f, s, 'enctype') || '',
+    (_formAttr(f, s, 'method') || '').toLowerCase(),
+    (_formAttr(f, s, 'enctype') || '').toLowerCase(),
     _E('getAttribute', f, 'data-cui-rpc'),
     _E('getAttribute', f, 'data-cui-rpc-method'),
     _E('getAttribute', f, 'data-cui-rpc-body'),
@@ -237,7 +237,7 @@
     if (!_conn(form)) return;
     const sub = submitter?.form === form ? submitter : null;
     const a = _formAttrs(form, sub);
-    const method = (a[1] || '').toLowerCase();
+    const method = a[1];
     let curFd;
     try { curFd = o?.fd && _fdSig(new FormData(form, sub)); } catch (_) {}
     // Native submit is correct ONLY for a form the browser could have
@@ -245,7 +245,7 @@
     // payload, submitter, and target attributes have not changed since submission.
     // Otherwise keep the form dirty and surface a visible failure toast.
     if (a[3] !== null || _E('matches', form, '[data-kiln-tool]') ||
-        (method !== 'get' && (method !== 'post' || a[2].toLowerCase() === 'application/json')) ||
+        (method !== 'get' && (method !== 'post' || a[2] === 'application/json')) ||
         (o && ((o.submitter && (!sub || sub.disabled)) || !_eq(o.ed, _edit(form)) || !_eq(o.a, a) ||
                (o.fd && (!curFd || !_eq(_fdSig(o.fd), curFd)))))) {
       _res(form, false);
@@ -259,9 +259,9 @@
     catch (_) {}
     finally { delete form._cuiNativeSubmit; }
   };
-  // Widget-scoped listeners live in the widgets MODULE and prevent the
-  // default before awaiting rpc too, so they need the same recovery.
-  window.__gofastr._rpcUnavailable = _rpcUnavailable;
+  // The widget-scoped submit listener lives in the widgets MODULE and
+  // prevents the default before awaiting rpc too, so it needs the same
+  // recovery.
   window.__gofastr._rpcFormFallback = _rpcFormFallback;
   // _rpc hands an interaction to the RPC module once it is in. One that
   // a navigation committed past meanwhile (_navShown moved) is dropped.
@@ -277,6 +277,16 @@
     return loadModule('rpc').then(() => e === G._navShown && G.dispatchRPC(n, s, o), (x) => { if (e === G._navShown) throw x; });
   };
 
+  // _rpcClick dispatches a click on the RPC node n, for the bridge below
+  // and for a mounted widget root alike. It returns nothing when the
+  // click is not n's to take.
+  // runtime/rpc-control-keeps-its-choice
+  const _rpcClick = window.__gofastr._rpcClick = (n, e) => {
+    if (!n || _isF(n) || _E('getAttribute', n, 'data-cui-rpc-trigger') === 'input') return;
+    /^(checkbox|radio)$/.test(n.type) && !_E('getAttribute', n, 'data-cui-confirm') || e.preventDefault();
+    return _rpc(n).catch(_rpcUnavailable);
+  };
+
   if (!document.__fuiStaticDispatch && !document.__fuiGlobalDispatch) {
     document.__fuiGlobalDispatch = true;
     document.addEventListener('click', (e) => {
@@ -290,10 +300,7 @@
       // data-cui-rpc. Two listeners would otherwise both fire on an
       // element carrying each attribute.
       if (_E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
-      const node = _E('closest', e.target, '[data-cui-rpc],[data-kiln-tool]');
-      if (!node || _isF(node) || _E('matches', node, '[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
-      e.preventDefault();
-      _rpc(node).catch(_rpcUnavailable);
+      _rpcClick(_E('closest', e.target, '[data-cui-rpc],[data-kiln-tool]'), e);
     });
 
     document.addEventListener('submit', (e) => {
@@ -320,14 +327,12 @@
       }
       // A control named matches shadows the form's method (see above).
       if (!_E('matches', form, '[data-cui-rpc],[data-kiln-tool]')) {
-        const target = _formAttr(form, sub, 'target') ?? document.querySelector('base[target]')?.getAttribute('target');
-        const method = (_formAttr(form, sub, 'method') || '').toLowerCase();
-        const enctype = (_formAttr(form, sub, 'enctype') || '').toLowerCase();
+        const [action, method, enctype, , , , target] = _formAttrs(form, sub);
         // Preserve native browsing contexts, dialog submits, image coordinates
         // and plain-text POSTs before any asynchronous module loading.
         if ((target && target.toLowerCase() !== '_self') || method === 'dialog' ||
             sub?.type === 'image' || (method !== 'get' && enctype === 'text/plain')) return;
-        if (!window.__gofastr._sameOrigin(new URL(_formAttr(form, sub, 'action') || location.href, document.baseURI))) return;
+        if (!window.__gofastr._sameOrigin(new URL(action, document.baseURI))) return;
         if (enctype !== 'application/json' && !_E('hasAttribute', form, 'data-cui-spa')) return;
       }
       e.preventDefault();

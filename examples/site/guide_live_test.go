@@ -287,20 +287,28 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 		waitFor(`document.querySelector('#guide-toolbar-editor button[aria-label="Italic"]').getAttribute('aria-pressed') === 'true'`),
 		chromedp.Click(chromedp.CSS(`#guide-toolbar-editor button[aria-label="Bold"]`)),
 		waitFor(`document.querySelector('#guide-toolbar-editor button[aria-label="Bold"]').getAttribute('aria-pressed') === 'false'`),
-		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-insert"] > summary`)),
-		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-insert"]').open === true`),
+		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-add"] > summary`)),
+		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-add"]').open === true`),
 		chromedp.KeyEvent(kb.Escape),
-		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-insert"]').open === false`),
+		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-add"]').open === false`),
 		chromedp.Click(chromedp.CSS(`#guide-toolbar-plain [aria-label="Publish"] button.fui-button--primary`)),
 		waitFor(`document.querySelector('#plain-between strong').textContent.trim() === 'Published'`),
 		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-doc-menu"] > summary`)),
 		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-doc-menu"]').open === true`),
 		chromedp.KeyEvent(kb.Escape),
-		// Shrink to phone width: pinned Text style stays on bar, trailing groups move into overflow popover.
+		// A menu row acts in place: it never leaves the page.
+		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-add"] > summary`)),
+		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-add"] [data-cui-rpc]`)),
+		waitFor(`[...document.querySelectorAll('.ui-toast, [data-cui-comp="ui-toast"], [role="status"]')].some(e => e.textContent.includes('Code block added'))`),
+		waitFor(`location.pathname === '/components/toolbar'`),
+		// Shrink to phone width: Text style and Add stay on the bar, the last group moves into the overflow popover.
 		chromedp.EmulateViewport(390, 844),
 		waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').hidden === false`),
 		waitFor(`document.querySelector('#guide-toolbar-editor > [aria-label="Text style"]') !== null`),
-		waitFor(`document.querySelector('#guide-toolbar-editor [data-hui-toolbar-overflow-panel] [aria-label="Insert"]') !== null`),
+		waitFor(`document.querySelector('#guide-toolbar-editor > [aria-label="Add"]') !== null`),
+		waitFor(`document.querySelector('#guide-toolbar-editor [data-hui-toolbar-overflow-panel] [aria-label="Share"]') !== null`),
+		// The pinned Publish group is first at both widths, so it holds its place.
+		waitFor(`document.querySelector('#guide-toolbar-plain > :first-child').getAttribute('aria-label') === 'Publish'`),
 		chromedp.Click(chromedp.CSS(`#guide-toolbar-editor > [data-hui-toolbar-overflow-menu] > summary`)),
 		waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').open === true`),
 		chromedp.KeyEvent(kb.Escape),
@@ -317,7 +325,7 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 		// Widen back to desktop: all groups return to the bar and the overflow trigger hides again.
 		chromedp.EmulateViewport(1280, 900),
 		waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').hidden === true`),
-		waitFor(`document.querySelector('#guide-toolbar-editor > [aria-label="Insert"]') !== null`),
+		waitFor(`document.querySelector('#guide-toolbar-editor > [aria-label="Share"]') !== null`),
 	); err != nil {
 		t.Fatalf("toolbar guide e2e: %v", err)
 	}
@@ -359,13 +367,13 @@ func TestE2E_ShortcutHintGuide(t *testing.T) {
 		chromedp.EmulateViewport(1280, 900),
 		chromedp.Navigate(base+"/components/shortcuthint"), pageReady(),
 		waitFor(`document.getElementById('guide-shortcut-hint')?.getAttribute('data-hui-shortcut-click') === 'Mod+Shift+K'`),
-		waitFor(`document.getElementById('guide-shortcut-refresh')?.getAttribute('aria-keyshortcuts') === 'Alt+R'`),
+		waitFor(`document.getElementById('guide-shortcut-refresh')?.getAttribute('aria-keyshortcuts') === 'Alt+L'`),
 		// Bound Mod+Shift+K increments the counter via BindTarget.
 		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'K',code:'KeyK',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}))`),
 		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-hits"]')?.textContent?.trim() === '1'`),
-		// macOS Option+R (e.key="®", e.code="KeyR") triggers the Button.Shortcut handler.
-		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'®',code:'KeyR',altKey:true,bubbles:true,cancelable:true}))`),
-		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-status"]')?.textContent?.trim() === 'Refreshed via Alt+R'`),
+		// macOS Option+L (e.key="¬", e.code="KeyL") triggers the Button.Shortcut handler.
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'¬',code:'KeyL',altKey:true,bubbles:true,cancelable:true}))`),
+		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-status"]')?.textContent?.trim() === 'Latest loaded'`),
 		chromedp.Click(chromedp.ID(`guide-shortcut-reset`)),
 		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-status"]')?.textContent?.trim() === 'Idle'`),
 		// Platform CSS swaps both Mod (⌘/Ctrl) and Alt (⌥/Alt) via html[data-cui-os].
@@ -468,6 +476,17 @@ func TestE2E_TextFieldGuide(t *testing.T) {
 		// Error ID precedes help ID in aria-describedby on the invalid field.
 		waitFor(`document.getElementById('guide-tf-domain')?.getAttribute('aria-invalid') === 'true'`),
 		waitFor(`document.getElementById('guide-tf-domain')?.getAttribute('aria-describedby') === 'guide-tf-domain-error guide-tf-domain-hint'`),
+		// A slug or hostname that breaks its pattern is refused, and the error stays.
+		chromedp.SetValue(chromedp.ID("guide-tf-slug"), "Bad Slug!"),
+		chromedp.SetValue(chromedp.ID("guide-tf-domain"), "a domain.com sadf"),
+		waitFor(`!document.getElementById('guide-tf-slug').checkValidity() && !document.getElementById('guide-tf-domain').checkValidity()`),
+		chromedp.Click(chromedp.CSS(`#guide-tf-form button[type="submit"]`)),
+		waitFor(`document.activeElement?.id === 'guide-tf-slug' && document.getElementById('guide-tf-domain').getAttribute('aria-invalid') === 'true'`),
+		// Values that match both patterns pass the server and clear the error.
+		chromedp.SetValue(chromedp.ID("guide-tf-slug"), "acme-ops"),
+		chromedp.SetValue(chromedp.ID("guide-tf-domain"), "app.example.com"),
+		chromedp.Click(chromedp.CSS(`#guide-tf-form button[type="submit"]`)),
+		waitFor(`document.getElementById('guide-tf-domain').getAttribute('aria-invalid') === null && document.getElementById('guide-tf-domain-error').textContent.trim() === ''`),
 		// Disabled field shows not-allowed cursor and disabled state.
 		waitFor(`document.getElementById('guide-tf-region')?.disabled === true && getComputedStyle(document.getElementById('guide-tf-region')).cursor === 'not-allowed'`),
 		// LabelHidden keeps the label in the DOM at 1px for screen readers.
@@ -746,6 +765,11 @@ func TestE2E_InputGroupGuide(t *testing.T) {
 		// Submitting posts only the raw number without $ or USD.
 		chromedp.Click(chromedp.CSS(`#guide-ig-amount-form button[type="submit"]`)),
 		waitFor(`(() => { const s = document.querySelector('[data-cui-signal="guide-ig-amount-result"]')?.textContent || ''; return s.includes('250.00') && !s.includes('$') && !s.includes('USD'); })()`),
+		// A subdomain that breaks the pattern is not sent.
+		chromedp.SetValue(chromedp.ID("guide-ig-subdomain"), "acme qe.#$%@"),
+		chromedp.Click(chromedp.CSS(`#guide-ig-domain-form button[type="submit"]`)),
+		waitFor(`document.activeElement?.id === 'guide-ig-subdomain' && document.querySelector('[data-cui-signal="guide-ig-domain-result"]').textContent.trim() === 'Not submitted yet'`),
+		chromedp.SetValue(chromedp.ID("guide-ig-subdomain"), "acme"),
 		// Submitting the domain form posts only the subdomain segment.
 		chromedp.Click(chromedp.CSS(`#guide-ig-domain-form button[type="submit"]`)),
 		waitFor(`(() => { const s = document.querySelector('[data-cui-signal="guide-ig-domain-result"]')?.textContent || ''; return s.includes('acme') && !s.includes('https://'); })()`),
@@ -798,7 +822,7 @@ func TestE2E_CheckboxAndRadioGuides(t *testing.T) {
 		chromedp.Navigate(base+"/components/checkbox"), pageReady(),
 		chromedp.Click(chromedp.ID("guide-digest")),
 		chromedp.Click(chromedp.CSS(`#guide-checkbox-form button[type="submit"]`)),
-		waitFor(`document.querySelector('[data-guide-checkbox-payload]')?.textContent?.includes('guide-digest=[false]') && document.querySelector('[data-guide-checkbox-payload]')?.textContent?.includes('guide-marketing=(omitted)')`),
+		waitFor(`document.querySelector('[data-guide-checkbox-payload]')?.textContent?.includes('guide-digest=[false]') && document.querySelector('[data-guide-checkbox-payload]')?.textContent?.includes('guide-marketing=(omitted). The digest is false')`),
 		waitFor(`document.getElementById('guide-terms')?.getAttribute('aria-invalid') === 'true'`),
 		chromedp.Click(chromedp.ID("guide-terms")),
 		chromedp.Click(chromedp.CSS(`#guide-checkbox-terms-form button[type="submit"]`)),
@@ -877,11 +901,12 @@ func TestE2E_SelectMultiSelectTagInputGuides(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 900),
-		// Select: required placeholder blocks empty submit, selecting applies GET readout, live RPC region validation clears error.
+		// Select: the empty choice blocks submit and can be picked again, selecting applies GET readout, live RPC region validation clears error.
 		chromedp.Navigate(base+"/components/select"), pageReady(),
 		waitFor(`document.getElementById('guide-role')?.checkValidity() === false`),
 		chromedp.SetValue(chromedp.ID("guide-role"), "editor"),
 		waitFor(`document.getElementById('guide-role')?.checkValidity() === true`),
+		waitFor(`document.querySelector('#guide-role option[value=""]')?.disabled === false`),
 		chromedp.Click(chromedp.CSS(`#guide-role-form button[type="submit"]`)),
 		waitFor(`document.querySelector('[data-guide-select-payload]')?.textContent?.includes('editor')`),
 		waitFor(`document.getElementById('guide-region')?.getAttribute('aria-invalid') === 'true'`),

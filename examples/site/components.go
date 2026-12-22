@@ -243,14 +243,15 @@ func (s *ComponentShowcaseScreen) registeredBehaviorSection() render.HTML {
 	}
 	return ui.Section(ui.SectionConfig{
 		Heading:     "Registered behaviour",
-		Description: "This button's behaviour is registered by the site itself with registry.RegisterBehavior and demand-loaded by the runtime when it sees the data-site-ping marker.",
+		Description: "Click Ping: it stays pressed until the next click. Nothing is sent to the server. The site registers this behaviour itself with registry.RegisterBehavior, and the runtime loads it when it sees the data-site-ping marker.",
 		Compact:     true,
 	},
 		// A Cluster, so the button keeps its own width inside the
 		// section's stacked body.
 		ui.Cluster(ui.ClusterConfig{}, ui.Button(ui.ButtonConfig{
-			Label: "Ping",
-			ID:    "site-ping-btn",
+			Label:   "Ping",
+			ID:      "site-ping-btn",
+			Variant: ui.ButtonSecondary,
 			// data-cui-prefetch warms the module on hover; aria-pressed
 			// is the attribute the behaviour toggles on click.
 			ExtraAttrs: html.Attrs{

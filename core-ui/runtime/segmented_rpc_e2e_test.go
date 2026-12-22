@@ -12,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 // segmentedRadio emits the exact <input type="radio"> markup the
@@ -138,6 +139,111 @@ func TestSegmentedControl_RPCPostsSelectedValue(t *testing.T) {
 	// clicking "Unlimited machines". Assert the CHOSEN value renders.
 	if echo != "unlimited" {
 		t.Errorf("echo rendered %q, want \"unlimited\" — the server echoed its default because the selection never arrived", echo)
+	}
+}
+
+// rpcControlServer serves page at / and the plan handler at /plan/set,
+// plus a hidden widget named dlg whose chrome is the same page fragment.
+func rpcControlServer(t *testing.T, page, chrome string, plan http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		fmt.Fprint(w, MustRuntimeJS())
+	})
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/__gofastr/widgets", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `[{"hidden":true,"cfg":{"name":"dlg","chromePath":"/chrome/dlg"}}]`)
+	})
+	mux.HandleFunc("/chrome/dlg", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<div class="cui-widget" data-cui-widget="dlg" role="dialog" aria-label="dlg">`+chrome+`</div>`)
+	})
+	mux.HandleFunc("/plan/set", plan)
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, page)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+const twoPlans = `<form><label for="plan--single"><input type="radio" name="plan" value="single" id="plan--single" checked data-cui-rpc="/plan/set" data-cui-rpc-signal="plan-echo"><span>Single</span></label>
+<label for="plan--unlimited"><input type="radio" name="plan" value="unlimited" id="plan--unlimited" data-cui-rpc="/plan/set" data-cui-rpc-signal="plan-echo"><span>Unlimited</span></label></form>
+<p id="echo" data-cui-signal="plan-echo">single</p>`
+
+// A data-cui-rpc radio keeps the choice the reader made. The dispatcher
+// used to cancel the click, and a cancelled click puts a radio or a
+// checkbox back, so the POST carried the new value while the page showed
+// the old one. The choice is made on the input, on its label, with an
+// arrow key, and inside a mounted widget root, whose own listener
+// dispatches it.
+func TestCheckableRPCKeepsTheChoice(t *testing.T) {
+	const page = `<!doctype html><html><body>%s<span id="ready">ready</span><script src="/__gofastr/runtime.js"></script></body></html>`
+	for _, tc := range []struct {
+		name   string
+		widget bool
+		act    []chromedp.Action[chromedp.Void]
+	}{
+		{name: "input", act: []chromedp.Action[chromedp.Void]{chromedp.Click(chromedp.ID(`plan--unlimited`))}},
+		{name: "label", act: []chromedp.Action[chromedp.Void]{chromedp.Click(chromedp.CSS(`label[for="plan--unlimited"] span`))}},
+		{name: "arrow key", act: []chromedp.Action[chromedp.Void]{chromedp.Focus(chromedp.ID(`plan--single`)), chromedp.KeyEvent(kb.ArrowRight)}},
+		{name: "widget root", widget: true, act: []chromedp.Action[chromedp.Void]{
+			chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg')`, chromedp.EvalAsValue),
+			chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="dlg"]')?.__fuiW`, chromedp.WithPollingTimeout(5*time.Second)),
+			chromedp.Click(chromedp.ID(`plan--unlimited`)),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var recorded map[string]string
+			hits := 0
+			body, chrome := twoPlans, ""
+			if tc.widget {
+				body, chrome = "", twoPlans
+			}
+			srv := rpcControlServer(t, fmt.Sprintf(page, body), chrome, planSetHandler(t, &mu, &recorded, &hits))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			steps := append([]chromedp.Action[chromedp.Void]{chromedp.Navigate(srv.URL + "/"), chromedp.WaitVisible(chromedp.ID(`ready`))}, tc.act...)
+			var got string
+			steps = append(steps,
+				chromedp.Poll[chromedp.Void](`document.getElementById('echo').textContent === 'unlimited'`, chromedp.WithPollingTimeout(5*time.Second)),
+				chromedptest.EvalInto(`document.querySelector('input[name="plan"]:checked').value`, &got),
+			)
+			chromedptest.MustDo(t, ctx, steps...)
+			if got != "unlimited" {
+				t.Errorf("after the POST the checked radio is %q, want \"unlimited\"", got)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if hits != 1 {
+				t.Errorf("one choice sent %d requests, want 1", hits)
+			}
+		})
+	}
+}
+
+// A checkbox behind data-cui-confirm shows what was sent, so a declined
+// question leaves it as it was and sends nothing.
+func TestConfirmedCheckboxRPCDeclinedStaysPut(t *testing.T) {
+	srv, hits, _ := busyRig(t, confirmTemplate+`<input type="checkbox" id="go" name="on" data-cui-rpc="/rpc" data-cui-confirm="Turn it on?">`)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var checked bool
+	chromedptest.MustDo(t, ctx,
+		chromedp.Navigate(srv.URL),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.KeyEvent(kb.Escape),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('body > dialog')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`document.getElementById('go').checked`, &checked),
+	)
+	if checked {
+		t.Error("declining the question left the checkbox on")
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("a declined question sent %d requests, want 0", n)
 	}
 }
 
