@@ -32,6 +32,13 @@ func (d directory) lookup(ctx context.Context) (membership, bool) {
 	return m, err == nil
 }
 
+func userID(ctx context.Context) string {
+	if user := auth.GetCurrentUser(ctx); user != nil {
+		return user.GetID()
+	}
+	return ""
+}
+
 func (d directory) company(ctx context.Context) string {
 	m, _ := d.lookup(ctx)
 	return m.CompanyID
