@@ -13,7 +13,7 @@ import (
 
 // activityEnv exposes posts, holds one post and one signed-up user, and
 // wires Auth so the admin can name an actor.
-func activityEnv(t *testing.T) (*env, string) {
+func activityEnv(t *testing.T, more ...func(*Config)) (*env, string) {
 	t.Helper()
 	var userID string
 	x := setup(t, map[string]entity.EntityConfig{"posts": postsConfig()}, Config{Entities: []string{"posts"}}, func(x *env, c *Config) {
@@ -28,6 +28,9 @@ func activityEnv(t *testing.T) (*env, string) {
 		}
 		userID = u.GetID()
 		c.Auth = auth.New(auth.AuthConfig{JWTSecret: "test-secret", UserStore: users})
+		for _, f := range more {
+			f(c)
+		}
 	})
 	x.insert("posts", map[string]any{"id": "p-1", "title": "Hello world", "status": "draft"})
 	return x, userID
@@ -96,6 +99,61 @@ func TestAuditPageNamesTheActor(t *testing.T) {
 	body := get(x.as(theAdmin), "/admin/audit").Body.String()
 	if !strings.Contains(body, "ada@example.com") || strings.Contains(body, ">"+userID+"<") {
 		t.Errorf("the audit page does not name the actor:\n%s", body)
+	}
+}
+
+// TestActorNamedByTheAppsUI: an app that names its actors on Config.UI
+// (WithActorName) and gives the admin no Auth, or an Auth whose accounts do
+// not hold the actor, gets that name whole on the audit page and the
+// dashboard, and the id where the app gives none. An account Auth holds
+// keeps its email.
+func TestActorNamedByTheAppsUI(t *testing.T) {
+	name := func(_ context.Context, id string) string {
+		switch id {
+		case "ghost-1":
+			return " "
+		case "boom-1":
+			panic("account store down")
+		case "crew-1":
+			return "<b>Kim</b> @ Depot"
+		}
+		return "Dispatcher " + id
+	}
+	without := func(m *auth.AuthManager) *env {
+		x := setup(t, map[string]entity.EntityConfig{"posts": postsConfig()}, Config{Entities: []string{"posts"}, Auth: m},
+			func(_ *env, c *Config) { c.UI = c.UI.WithActorName(name) })
+		x.insert("posts", map[string]any{"id": "p-1", "title": "Hello world", "status": "draft"})
+		return x
+	}
+	withAuth, userID := activityEnv(t, func(c *Config) { c.UI = c.UI.WithActorName(name) })
+	now := time.Now().UTC()
+	for label, x := range map[string]*env{
+		"no Auth":                  without(nil),
+		"Auth without a store":     without(auth.New(auth.AuthConfig{JWTSecret: "test-secret"})),
+		"Auth without the account": withAuth,
+	} {
+		x.seedAudit("n1", "", "posts", "update", "p-1", "emp-7", now)
+		x.seedAudit("n2", "", "posts", "update", "p-1", "ghost-1", now.Add(-time.Minute))
+		x.seedAudit("n4", "", "posts", "update", "p-1", "boom-1", now.Add(-time.Minute))
+		x.seedAudit("n5", "", "posts", "update", "p-1", "crew-1", now.Add(-time.Minute))
+		for _, path := range []string{"/admin", "/admin/audit", "/admin/entities/posts/p-1?tab=activity"} {
+			body := get(x.as(theAdmin), path).Body.String()
+			for _, want := range []string{"Dispatcher emp-7", "ghost-1", "boom-1", "&lt;b&gt;Kim&lt;/b&gt; @ Depot<"} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s: %s does not show %q", label, path, want)
+				}
+			}
+		}
+	}
+	withAuth.seedAudit("n3", "", "posts", "update", "p-1", userID, now)
+	if body := get(withAuth.as(theAdmin), "/admin/audit").Body.String(); !strings.Contains(body, "ada@example.com") {
+		t.Error("an account Auth holds is not named by its email")
+	}
+	if _, err := withAuth.db.Exec("UPDATE users SET email = ''"); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(withAuth.as(theAdmin), "/admin/audit").Body.String(); !strings.Contains(body, "Dispatcher "+userID) {
+		t.Error("an account with no email is not named by the app")
 	}
 }
 

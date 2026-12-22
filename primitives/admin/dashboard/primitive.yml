@@ -17,9 +17,10 @@ invariants:
     enforced_by:
       - test: battery/admin.TestAuditChangesAskHooksOncePerRealRecord
   - id: activity-names-actors
-    rule: An activity row names its actor by their account's email through Auth, by the id when no account matches, and as System for a row with no actor, and a bulk run reads as one sentence.
+    rule: An activity row names its actor by their account's email through Auth, else by the name Config.UI's WithActorName function gives, else by the id, and as System for a row with no actor, and a bulk run reads as one sentence.
     enforced_by:
       - test: battery/admin.TestAuditPageNamesTheActor
+      - test: battery/admin.TestActorNamedByTheAppsUI
       - test: battery/admin.TestRecentActivityReadsAsSentences
       - test: battery/admin.TestRecentActivityNamesBulkRuns
   - id: watches-are-checked

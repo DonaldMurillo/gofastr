@@ -210,6 +210,10 @@ few lines, and link the PR or the docs page for the rest.
   - An entity named in both `Related` and `RelatedAt` is listed once.
   - The docs cover `Extensions.FilesURL`, `RelatedAt`, and the names MCP
     tools use for arguments and answers.
+  - The admin's audit page, dashboard and Activity tab show the name
+    `UI.WithActorName` gives when no account matches the actor. They
+    showed the raw id. An account's email still comes first
+    ([Admin](framework/docs/content/admin.md#what-it-mounts)).
 - A checkbox or radio that posts on click goes back when the server
   refuses the choice or does not answer, or the reader declines its
   `data-cui-confirm` question. The page showed a choice the server did not
