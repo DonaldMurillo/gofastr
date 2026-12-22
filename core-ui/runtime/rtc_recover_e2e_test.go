@@ -119,8 +119,9 @@ __gofastr.loadModule('rtc').then(() => { window.__first = window.__join('first')
 // refusal comes late enough for the offer's candidates to arrive before
 // it. ?hold=N keeps the module's timers of N ms from firing and puts them
 // in held: 1500 is a fallback offer, 5000 a replacement that waits its
-// turn. For those the module's clock stands still, and pass() moves it on
-// by the five seconds and runs them.
+// turn. sets counts them, cleared ones included. For those of 5000 ms the
+// module's clock stands still, and pass() moves it on by the five seconds
+// and runs them.
 const rtcBrokenScript = `
 (() => {
   const qp = new URLSearchParams(location.search), n = Number(qp.get('broken')), from = Number(qp.get('brokenFrom') || Infinity), answer = qp.get('brokenAt') === 'answer';
@@ -128,10 +129,18 @@ const rtcBrokenScript = `
   const B = window.__broken = { tried: () => seen.size, open: () => [...seen.keys()].filter((pc) => pc.signalingState !== 'closed').length, ice: 0, lost: 0, next: false };
   const bad = (pc) => { if (!seen.has(pc)) seen.set(pc, seen.size < n || seen.size >= from); return seen.get(pc); };
   const refuse = () => new Promise((_, no) => setTimeout(no, 300, new DOMException('Fingerprint provided but no identity available', 'OperationError')));
-  const hold = Number(qp.get('hold')), set = window.setTimeout;
+  const hold = Number(qp.get('hold')), set = window.setTimeout, clear = window.clearTimeout;
   if (hold) {
     B.held = [];
-    window.setTimeout = (f, ms, ...a) => (ms === hold ? B.held.push(() => f(...a)) : set(f, ms, ...a));
+    B.sets = 0;
+    window.setTimeout = (f, ms, ...a) => {
+      if (ms !== hold) return set(f, ms, ...a);
+      const run = () => f(...a);
+      B.held.push(run);
+      B.sets += 1;
+      return run;
+    };
+    window.clearTimeout = (id) => { if (B.held.includes(id)) B.held.splice(B.held.indexOf(id), 1); else clear(id); };
   }
   if (hold === 5000) {
     let now = Math.ceil(performance.now()); // whole, so adding 5000 and taking it away again is exact
