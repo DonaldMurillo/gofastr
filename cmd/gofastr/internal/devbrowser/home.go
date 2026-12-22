@@ -60,7 +60,11 @@ func (l *pageLog) answer(tab context.Context, own target.ID, ev *fetch.EventRequ
 
 // The top frame of a tab or window has its target's ID.
 func (l *pageLog) refuses(own, frame target.ID, url string) bool {
-	return l.isWindow(frame) || frame == own && !l.isHome(url)
+	if l.isWindow(frame) {
+		l.windowClosed(url)
+		return true
+	}
+	return frame == own && !l.isHome(url)
 }
 
 func (l *pageLog) windowOpened(on *target.Info) {
@@ -70,9 +74,9 @@ func (l *pageLog) windowOpened(on *target.Info) {
 	}
 	l.windows[on.TargetID] = true
 	l.mu.Unlock()
-	// A ctrl+click sends no EventWindowOpen, but its window has the address already.
-	if on.URL != "" {
-		l.windowClosed(on.URL)
+	// Chrome announces every window that has an opener with an EventWindowOpen too.
+	if on.URL != "" || on.OpenerID == "" {
+		l.windowClosed(cmp.Or(on.URL, "an address it did not give"))
 	}
 }
 
@@ -82,8 +86,9 @@ func (l *pageLog) isWindow(frame target.ID) bool {
 	return l.windows[frame]
 }
 
+// windowClosed is called for each sign of a window: Chrome's versions differ in which of them a ctrl+click gives.
 func (l *pageLog) windowClosed(url string) {
-	l.print(fmt.Sprintf("the page tried to open %s in a new window, which was closed; to see a page of the app, open its path", url))
+	l.printOnce(fmt.Sprintf("the page tried to open %s in a new window, which was closed; to see a page of the app, open its path", url))
 }
 
 func (l *pageLog) setHome(app string) {

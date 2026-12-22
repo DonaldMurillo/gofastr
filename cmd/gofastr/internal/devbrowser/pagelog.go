@@ -51,7 +51,7 @@ type pageLog struct {
 	lastMove time.Time
 	home     string
 	away     string
-	windows map[target.ID]bool
+	windows  map[target.ID]bool
 }
 
 func (l *pageLog) clear() {
@@ -102,9 +102,22 @@ func describeMessage(m chromedp.ConsoleMessage) string {
 }
 
 func (l *pageLog) print(line string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.keep(textsafe.Truncate(line, keptLine))
+}
+
+// printOnce leaves out a line that already waits for the next report.
+func (l *pageLog) printOnce(line string) {
 	line = textsafe.Truncate(line, keptLine)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if !slices.Contains(l.console[l.reported:], line) {
+		l.keep(line)
+	}
+}
+
+func (l *pageLog) keep(line string) {
 	if len(l.console) == keptLines {
 		l.console = slices.Delete(l.console, 0, 1)
 		l.reported = max(0, l.reported-1)
