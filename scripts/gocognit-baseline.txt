@@ -2287,8 +2287,6 @@
 26 framework/migrate/stale_unique_security_test.go TestBootRefusesStaleUnique
 17 framework/migrate/sweep_core_test.go TestSweepCoreUnmanagedEntityGetsNoDDL
 16 framework/migrate/table_key.go respellTables
-16 framework/migrate/unique.go ensureUniqueIndexes
-22 framework/migrate/unique.go staleUniqueColumns
 18 framework/migrate/unique.go uniqueFlipChanges
 20 framework/migrate/unit_coverage_test.go TestDiffEntityFromLive_Branches
 19 framework/migrate/varchar_width_change_test.go TestVarcharWidthChangeDiffs

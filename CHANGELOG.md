@@ -159,6 +159,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Renaming a `Unique` column in a generated migration renames its index too.**
+  The index kept the old column's name, so a new `Unique` column given that
+  name got none and accepted duplicates, and clearing `Unique` on the renamed
+  column could do nothing on Postgres. A database that already renamed such a
+  column keeps the old index name: check it before you reuse the old column
+  name.
 - **Markdown list items may start with a code block, heading, quote, table or
   nested list.** A code block there came out as plain text followed by an
   empty box, and the others kept their markers.

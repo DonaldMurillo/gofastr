@@ -45,6 +45,12 @@ invariants:
     rule: DiffSchema and migrate generate refuse a Renames hint they cannot carry out instead of writing part of it, naming the columns. They refuse when the entity still declares the old name and no other rename fills it, and when the table still has a column of the new name as the rename runs (a merge, a swap, two hints onto one name, a chain whose old-name order is the wrong one). Boot applies no rename and does not refuse.
     enforced_by:
       - test: framework/migrate.TestImpossibleRenameRefused
+  - id: renamed-unique-column-takes-its-index-along
+    rule: A rename of a column that stays Unique also gives its unique index the name entity.UniqueKeyName builds from the new column name, so a new Unique column of the old name gets an index of its own and a later clear finds the index; when another index holds that name the migration fails.
+    enforced_by:
+      - test: framework/migrate.TestRenamedUniqueColumnTakesItsIndexAlong
+      - test: framework/migrate.TestRenamedUniqueIndexNameTaken
+      - test: framework/migrate.TestLiveRenameTakesTheUniqueIndexAlong
   - id: required-column-added-nullable
     rule: A Required field with no default is added nullable, its NOT NULL deferred, a SQLite rebuild in the same change leaves it nullable, and the snapshot records the table as applied so a later generation tightens it.
     enforced_by:
