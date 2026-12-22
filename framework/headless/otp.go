@@ -38,6 +38,9 @@ type OneTimeCodeProps struct {
 	Required     bool
 	Disabled     bool
 	Invalid      bool
+	// Autofocus puts the cursor in the first cell when the page opens, after a
+	// client navigation too. It takes focus from nothing the reader is using.
+	Autofocus bool
 
 	// ID and Extra land on the canonical input so a host Field's <label for>
 	// points directly at the submitted control.
@@ -176,6 +179,7 @@ func otpCanonicalInput(p OneTimeCodeProps, digitLen, enter, val, placeholder str
 	attrsSet(input, "aria-describedby", p.DescribedBy)
 	Flag(input, "required", p.Required)
 	Flag(input, "disabled", p.Disabled)
+	Flag(input, "autofocus", p.Autofocus)
 	if p.Invalid {
 		input["aria-invalid"] = "true"
 	}

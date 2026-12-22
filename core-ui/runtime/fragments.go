@@ -90,6 +90,7 @@ var moduleAttrs = map[string][]string{
 		"data-cui-match-prefix",
 		"data-cui-activelink-skip",
 	},
+	"formerrors": {"data-cui-clear-on-refusal"},
 	"animate": {
 		"data-cui-animate-signal",
 		"data-cui-animate-class",

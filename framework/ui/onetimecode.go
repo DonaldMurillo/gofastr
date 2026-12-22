@@ -35,6 +35,9 @@ type OneTimeCodeConfig struct {
 	Placeholder string
 	// Disabled renders the code input disabled.
 	Disabled bool
+	// Autofocus puts the cursor in the first cell when the page opens, after a
+	// client navigation too. It takes focus from nothing the reader is using.
+	Autofocus bool
 	// Class appends an extra class to the root wrapper.
 	Class string
 	// Ctx resolves the digit cell labels; nil reads English.
@@ -84,6 +87,7 @@ func OneTimeCode(cfg OneTimeCodeConfig) render.HTML {
 		EnterKeyHint: cfg.EnterKeyHint,
 		Required:     cfg.Field.Required,
 		Disabled:     cfg.Disabled,
+		Autofocus:    cfg.Autofocus,
 		Invalid:      cfg.Field.Invalid,
 		ID:           cfg.Field.ID,
 		DescribedBy:  cfg.Field.DescribedBy,

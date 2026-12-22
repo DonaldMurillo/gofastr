@@ -49,8 +49,12 @@ func TestRuntimeModule_FormErrors(t *testing.T) {
 	// the form's last line (TestRefusalNamingNoFieldStaysInTheForm).
 	// 4540 → 5040: that line is toasted only when it is out of sight, and a
 	// changed field loses its error (TestAChangedFieldLosesItsRefusal).
-	if size := ModuleSize("formerrors"); size > 5040 {
-		t.Errorf("formerrors module is %d bytes, budget is 5040", size)
+	// 5040 → 5180: a line just out of sight is scrolled to, where the toast
+	// used to cover the button the reader presses again.
+	// 5180 → 5240: a refusal takes an earlier "Saved" notice away
+	// (TestARefusalTakesTheSavedNoticeAway).
+	if size := ModuleSize("formerrors"); size > 5240 {
+		t.Errorf("formerrors module is %d bytes, budget is 5240", size)
 	}
 	trimmed := strings.TrimSpace(src)
 	if !strings.HasPrefix(trimmed, "(()=>{'use strict'") && !strings.HasPrefix(trimmed, "(() => {") {
