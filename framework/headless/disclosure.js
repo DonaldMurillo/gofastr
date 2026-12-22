@@ -389,7 +389,8 @@
     const t = e.target;
     if (!t || !t.closest) return;
     const interactive = t.closest('button, a, input, select, textarea, [role="button"]');
-    if (!interactive) return;
+    // Cancelling a checkbox's or radio's click would undo its change.
+    if (!interactive || /^(checkbox|radio)$/.test(interactive.type)) return;
     const d = interactive.closest('summary')?.closest(HOOK);
     if (!d) return;
     e.preventDefault();

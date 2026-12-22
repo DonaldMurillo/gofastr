@@ -18,7 +18,24 @@ Entity lifecycle hooks run inside the same database transaction as the write the
 | `AfterGet` | After single-row `SELECT`, before response | `*hook.GetPayload` |
 
 - Hooks run in registration order per entity (`app.HookRegistry("posts").RegisterHook(...)`).
-- A `Before*` error refuses the request (`400` on HTTP; `crud.IsHookRefusal(err)` is true in process). A panic is recovered, logged, rolled back, and returned as `*hook.PanicError` (`500` on HTTP).
+- A `Before*` error refuses the request. Over HTTP a `BeforeCreate`, `BeforeUpdate` or `BeforeDelete` hook picks the status: a `*handler.Error` with a 4xx code answers with that code, an error wrapping `crud.ErrForbidden` answers `403`, and any other error answers `400`. In process, `crud.IsHookRefusal(err)` is true and `crud.HookRefusalStatus(err)` is that status.
+
+  ```go
+  import "github.com/DonaldMurillo/gofastr/core/handler"
+
+  app.HookRegistry("jobs").RegisterHook(framework.BeforeUpdate, func(ctx context.Context, data any) error {
+      if _, ok := data.(map[string]any)["technician_id"]; ok && !isDispatcher(ctx) {
+          return handler.Errorf(http.StatusForbidden, "only a dispatcher may reassign a job")
+      }
+      return nil
+  })
+  ```
+
+  A hook that returns a `*crud.ValidationError` or `handler.ValidationError` answers with a `fields` object, so forms show the message beside the field; in a nested write the field carries the child's path (`notes.0.body`). A `_batch` request with a refused item stays `400` and names the item. An error from `BeforeList`, or from `BeforeGet` on a read, is always `400`; from `BeforeGet` before an update or delete it is `404`.
+
+  The client receives a plain error's text. When a hook fails on a query or on a write to another entity, return `&handler.Error{Code: http.StatusConflict, Message: "could not add the invoice", Err: err}`: the message is sent and `Err` is not.
+- A panic is recovered, logged, rolled back, and returned as `*hook.PanicError` (`500` on HTTP).
+- The CSRF form field (`_csrf`) is removed from the top level of a create or update body before any hook runs, unless the entity declares a column of that name.
 - `BeforeCreate`/`BeforeUpdate` run **before** schema validation so you can compute or normalize fields that must pass validation.
 - `BeforeUpdate`/`BeforeDelete` only run after the target row passes tenant, owner, soft-delete, and `BeforeGet` scope checks—missing or out-of-scope rows return `404` before any hook runs.
 - Any `crud.WithElevation` on the outer context is stripped before hooks execute so hooks never inherit elevated privileges.
@@ -180,7 +197,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 - On SQLite, `App.InTx` releases the read-only connection before running after-commit callbacks. A callback can use the database even when the pool has a single connection.
 - **Events on commit:** Lifecycle events emitted inside `App.InTx` are queued and published only after the outer transaction commits. If you manage a `*sql.Tx` manually instead of `App.InTx`, attach a commit queue with `ctx, q := db.WithTxQueue(ctx, tx)` and call `q.RunAfterCommit()` after `tx.Commit()`.
 - **Prepared statements:** CRUD inside a transaction reuses the App's [statement cache](statement-cache.md) through `Tx.StmtContext`, binding each statement once per transaction. A statement first seen inside a transaction runs uncached and is prepared from the commit queue after commit, so a manual `*sql.Tx` without `db.WithTxQueue` runs every statement uncached and never warms the cache.
-- **Validation errors in process:** Check `var ve *crud.ValidationError; errors.As(err, &ve)` and read `ve.Fields()`.
+- **Validation errors in process:** Check `var ve *crud.ValidationError; errors.As(err, &ve)` and read `ve.Fields()`. `ve.Error()` names each field and its message: `validation failed: name is required`.
 - **What the routes would answer:** `ch.Refusal(ctx, err, body)` turns an error of a write into the status, the text in the caller's language and the messages per field that the entity's own routes send. An unknown error is logged and becomes a generic 500.
 - **A row another database already named:** `ch.CreateWithID(ctx, id, body)` is `CreateOne` with the id given: same hooks, validation and defaults. The key must be a generated UUID or one a create request carries. A taken id is a unique conflict.
 - **A nil body:** `CreateOne`, `UpsertOne`, `UpdateOne` and each body passed to `BatchCreateMany` or `BatchUpdateMany` treat a nil map as an empty one. Defaults, required-field checks and hooks still apply.
