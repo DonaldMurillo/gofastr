@@ -1286,10 +1286,10 @@ func permissionRules() []Rule {
 		Why: "A write endpoint that nothing guards is reachable by anyone who can reach the process. " +
 			"This is the single most common way an internal admin action becomes a public one, not " +
 			"by decision, but by a route added outside the group that carried the guard.",
-		Fix: "Register it inside a guarded `app.Group(...)`, or attach access explicitly. If it is genuinely public (a webhook receiver, a health probe), say so with `//gofastr:allow(GOFASTR1902) <why>`.",
+		Fix: "Register it inside a guarded `app.Group(...)`, or wrap its handler: `framework.RequirePermission(\"users:delete\")(deleteUser)`. If it is genuinely public (a webhook receiver, a health probe), say so with `//gofastr:allow(GOFASTR1902) <why>`.",
 		Doc: "access-control",
-		Examples: example(`app.Delete("/admin/users/:id", deleteUser)`,
-			"admin := app.Group(\"/admin\", access.Require(\"users:delete\"))\nadmin.Delete(\"/users/:id\", deleteUser)"),
+		Examples: example(`app.Router().Delete("/admin/users/{id}", deleteUser)`,
+			"guard := routegroup.WithAccess(framework.RequirePermission(\"users:delete\"))\nadmin := app.Group(\"/admin\", guard)\nadmin.Delete(\"/users/{id}\", deleteUser)"),
 	}, {
 		ID: RuleUnregisteredPermission, Slug: "permissions/unregistered-permission",
 		Title: "Permission checked but never registered", Severity: SeverityError,

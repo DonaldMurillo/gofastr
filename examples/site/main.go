@@ -526,7 +526,9 @@ func setupServer() *framework.App {
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/password/check", passwordCheckDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
-	fwApp.Router().Post("/__site/onetimecode/verify", http.HandlerFunc(handleOneTimeCodeDemo))
+	fwApp.Router().Post("/__site/onetimecode/verify", echoDemoField(oneTimeCodeField, "✓ Received verbatim: "))
+	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
+	fwApp.Router().Post("/__site/inputgroup/subdomain", echoDemoField(subdomainField, "✓ Received: "))
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
 	fwApp.Router().Post("/__site/numberfield/seats", numberFieldSeatsDemo)
 	//gofastr:allow(GOFASTR1902) docs-site demo endpoint, unauthenticated by design (the NOTE at the interactive endpoints), keeps no state
@@ -1013,6 +1015,10 @@ var projectSlugField = schema.Field{Name: "project_slug", Type: schema.String, R
 // isSlugToken reports whether s passes projectSlugField.
 func isSlugToken(s string) bool { return schema.Validate(projectSlugField, s) == nil }
 
+// subdomainField is the InputGroup guide's pattern with the ends
+// anchored, as the browser anchors it.
+var subdomainField = schema.Field{Name: "subdomain", Type: schema.String, Required: true, Max: new(63.0), Pattern: "^(?:" + subdomainPattern + ")$"}
+
 var oneTimeCodeField = schema.Field{Name: "code", Type: schema.String, Required: true, Pattern: "^[0-9]{6}$"}
 
 // demoValidator answers a guide form's island POST: 204 when every
@@ -1053,19 +1059,26 @@ func decodeDemoBody(w http.ResponseWriter, r *http.Request) (map[string]any, boo
 	return values, true
 }
 
-// handleOneTimeCodeDemo echoes the code back, so the guide can show the
-// value arrived as typed.
-func handleOneTimeCodeDemo(w http.ResponseWriter, r *http.Request) {
-	values, ok := decodeDemoBody(w, r)
-	if !ok {
-		return
+// echoDemoField answers prefix and field's value once it is a string that
+// passes field's rules, so a guide can show what arrived, and the field's
+// violations otherwise.
+func echoDemoField(field schema.Field, prefix string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		values, ok := decodeDemoBody(w, r)
+		if !ok {
+			return
+		}
+		value, isString := values[field.Name].(string)
+		if !isString {
+			delete(values, field.Name) // a number would pass as its digits
+		}
+		res := schema.ValidateAll(schema.Schema{Fields: []schema.Field{field}}, values)
+		if !res.Valid {
+			handler.WriteError(w, r, handler.ValidationError(res.Errors))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(prefix + value)
 	}
-	res := schema.ValidateAll(schema.Schema{Fields: []schema.Field{oneTimeCodeField}}, values)
-	if !res.Valid {
-		handler.WriteError(w, r, handler.ValidationError(res.Errors))
-		return
-	}
-	code, _ := values["code"].(string)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode("✓ Received verbatim: " + code)
 }

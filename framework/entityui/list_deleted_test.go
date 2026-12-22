@@ -1,6 +1,8 @@
 package entityui
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
 
 // The trash view: ?view=deleted lists only soft-deleted rows, with the
@@ -235,6 +238,31 @@ func TestTrashWriteJSONAnswersStatus(t *testing.T) {
 	}
 	if got := w.Header().Get("X-Gofastr-Toast"); !strings.Contains(got, "Note restored") {
 		t.Errorf("JSON restore toast header = %q, want Note restored", got)
+	}
+}
+
+// TestTrashWriteAnswersTheHooksStatus: a hook that refused a restore or a
+// purge read as a server fault, a 500 logged as an error.
+func TestTrashWriteAnswersTheHooksStatus(t *testing.T) {
+	installOwnerExtractor(t)
+	for want, refusal := range map[int]error{
+		http.StatusBadRequest: errors.New("closed period"),
+		http.StatusConflict:   handler.Errorf(http.StatusConflict, "closed period"),
+	} {
+		x := deletedUI(t)
+		ch, err := x.host.Crud(mustEntity(t, x, "notes"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch.Hooks = hook.NewHookRegistry()
+		for _, ht := range []hook.HookType{hook.BeforeUpdate, hook.BeforeDelete} {
+			ch.Hooks.RegisterHook(ht, func(context.Context, any) error { return refusal })
+		}
+		for _, op := range []string{"_restore", "_purge"} {
+			if w := postDeletedWrite(t, x, "/api/notes/n2/"+op, "/notes?view=deleted"); w.Code != want {
+				t.Errorf("%s answered %d (%s), want the hook's %d", op, w.Code, w.Body, want)
+			}
+		}
 	}
 }
 

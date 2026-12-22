@@ -385,11 +385,11 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "severity": "warn",
       "summary": "A POST, PUT, PATCH, or DELETE route declares no middleware, group, or access rule.",
       "why": "A write endpoint that nothing guards is reachable by anyone who can reach the process. This is the single most common way an internal admin action becomes a public one, not by decision, but by a route added outside the group that carried the guard.",
-      "fix": "Register it inside a guarded `app.Group(...)`, or attach access explicitly. If it is genuinely public (a webhook receiver, a health probe), say so with `//gofastr:allow(GOFASTR1902) \u003cwhy\u003e`.",
+      "fix": "Register it inside a guarded `app.Group(...)`, or wrap its handler: `framework.RequirePermission(\"users:delete\")(deleteUser)`. If it is genuinely public (a webhook receiver, a health probe), say so with `//gofastr:allow(GOFASTR1902) \u003cwhy\u003e`.",
       "examples": [
         {
-          "bad": "app.Delete(\"/admin/users/:id\", deleteUser)",
-          "good": "admin := app.Group(\"/admin\", access.Require(\"users:delete\"))\nadmin.Delete(\"/users/:id\", deleteUser)"
+          "bad": "app.Router().Delete(\"/admin/users/{id}\", deleteUser)",
+          "good": "guard := routegroup.WithAccess(framework.RequirePermission(\"users:delete\"))\nadmin := app.Group(\"/admin\", guard)\nadmin.Delete(\"/users/{id}\", deleteUser)"
         }
       ],
       "doc": "access-control",
@@ -2843,14 +2843,16 @@ Why
   group that carried the guard.
 
 Fix
-  Register it inside a guarded `app.Group(...)`, or attach access explicitly.
-  If it is genuinely public (a webhook receiver, a health probe), say so with
+  Register it inside a guarded `app.Group(...)`, or wrap its handler:
+  `framework.RequirePermission("users:delete")(deleteUser)`. If it is
+  genuinely public (a webhook receiver, a health probe), say so with
   `//gofastr:allow(GOFASTR1902) <why>`.
 
 Example
-  ✗ app.Delete("/admin/users/:id", deleteUser)
-  ✓ admin := app.Group("/admin", access.Require("users:delete"))
-  ✓ admin.Delete("/users/:id", deleteUser)
+  ✗ app.Router().Delete("/admin/users/{id}", deleteUser)
+  ✓ guard := routegroup.WithAccess(framework.RequirePermission("users:delete"))
+  ✓ admin := app.Group("/admin", guard)
+  ✓ admin.Delete("/users/{id}", deleteUser)
 
 Docs
   gofastr docs access-control
@@ -2876,11 +2878,11 @@ Relax project-wide
       "severity": "warn",
       "summary": "A POST, PUT, PATCH, or DELETE route declares no middleware, group, or access rule.",
       "why": "A write endpoint that nothing guards is reachable by anyone who can reach the process. This is the single most common way an internal admin action becomes a public one, not by decision, but by a route added outside the group that carried the guard.",
-      "fix": "Register it inside a guarded `app.Group(...)`, or attach access explicitly. If it is genuinely public (a webhook receiver, a health probe), say so with `//gofastr:allow(GOFASTR1902) \u003cwhy\u003e`.",
+      "fix": "Register it inside a guarded `app.Group(...)`, or wrap its handler: `framework.RequirePermission(\"users:delete\")(deleteUser)`. If it is genuinely public (a webhook receiver, a health probe), say so with `//gofastr:allow(GOFASTR1902) \u003cwhy\u003e`.",
       "examples": [
         {
-          "bad": "app.Delete(\"/admin/users/:id\", deleteUser)",
-          "good": "admin := app.Group(\"/admin\", access.Require(\"users:delete\"))\nadmin.Delete(\"/users/:id\", deleteUser)"
+          "bad": "app.Router().Delete(\"/admin/users/{id}\", deleteUser)",
+          "good": "guard := routegroup.WithAccess(framework.RequirePermission(\"users:delete\"))\nadmin := app.Group(\"/admin\", guard)\nadmin.Delete(\"/users/{id}\", deleteUser)"
         }
       ],
       "doc": "access-control",
