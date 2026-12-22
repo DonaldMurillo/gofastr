@@ -21,8 +21,8 @@ isolation:
 
 ## How auto-isolation works
 
-- **Linked worktrees only:** the main checkout keeps its normal port and database. Inside any linked git worktree, `mode: worktree` auto-activates, deterministically remapping the listen port (logging a warning naming both ports) and isolating database paths.
-- **SQLite & Postgres:** SQLite DSNs move into owner-only `.gofastr/isolation/{id}/` (`0700`); Postgres database names gain a stable `_{id}` suffix within Postgres's 63-byte identifier limit.
+- **Linked worktrees only:** the main checkout keeps its normal port and database. Inside any linked git worktree, `mode: worktree` auto-activates, deterministically remapping the listen port (logging a warning naming both ports) and isolating database paths. No two ports share a mapping: when a port's usual mapping is already given to another port or service, it takes the next free one.
+- **SQLite & Postgres:** SQLite DSNs move into owner-only `.gofastr/isolation/{id}/` (`0700`); Postgres database names gain a stable `_{id}` suffix within Postgres's 63-byte identifier limit. An in-memory SQLite DSN (`:memory:`, `file::memory:` or `mode=memory`) is left as it is.
 - **Safe `isolation.env`:** only template values (`{id}`, `{project_dir}`, `{port}`, `{port:name}`) are allowed; static secrets and process-shaping vars (`PATH`, `HOME`, proxies, `GOFASTR_ISOLATION*`) are rejected, and exported shell env vars always win.
 - **Overrides:** set `GOFASTR_ISOLATION=off` to disable all isolation for a process, or `GOFASTR_ISOLATION_REWRITE=0` to keep DB/worktree isolation while honoring your explicit `PORT` and `DATABASE_URL`.
 

@@ -159,6 +159,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- In a linked git worktree, an in-memory SQLite database written as
+  `file::memory:` or with `mode=memory` or options stays in memory, instead of
+  becoming a file that kept the last run's rows. Two ports or
+  `isolation.services` are never given the same isolated port. A SQLite
+  address without `file:` and with a slash in its options, such as
+  `app.db?_timezone=America/New_York`, keeps its file name and options, so
+  such a worktree starts on a new `app.db`.
 - Two tables that use the same index name in one schema are now refused when
   only one of them names the schema, as with `main.orders` and `invoices` on
   SQLite. Before, the second table's index was left out without a message, so
