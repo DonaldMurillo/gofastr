@@ -48,6 +48,10 @@ invariants:
       - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
       - test: cmd/repolint.TestPreCommitHookRunsTheCognitGate
       - test: cmd/gofastr.TestRedScriptRunsAllWhenAffectedFails
+  - id: untracked-files-are-read
+    rule: The gate also reads a Go file git does not track yet, unless git ignores it, so it answers the same before and after git add.
+    enforced_by:
+      - test: cmd/repolint.TestCognitGateReadsUntrackedFiles
   - id: threshold-only-goes-down
     rule: The script writes THRESHOLD once, as THRESHOLD=<n>, runs gocognit once with -over "$THRESHOLD" as its only threshold flag, and the value is at most the highest TestCognitThresholdOnlyGoesDown names.
     enforced_by:

@@ -51,6 +51,7 @@ gen/
 .vscode/
 *.swp
 *.swo
+.#*
 *~
 
 # OS
@@ -164,6 +165,7 @@ kiln-*
 /affected
 /check-embed
 /mutate
+/mergegate
 /repolint
 *.png
 !assets/brand/*.png
