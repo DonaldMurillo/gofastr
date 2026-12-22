@@ -37,13 +37,15 @@ func TestCompaniesAreIsolated(t *testing.T) {
 
 		s.has("A's MCP get", a.tool(entity+"_get", map[string]any{"id": id}), "SECRET")
 		s.lacks("B's MCP get", b.tool(entity+"_get", map[string]any{"id": id}), "SECRET")
+		s.has("A's MCP list", a.tool(entity+"_list", nil), "SECRET", id)
 		s.lacks("B's MCP list", b.tool(entity+"_list", nil), "SECRET", id)
 		args := map[string]any{"id": id}
 		for k, v := range patch[entity] {
 			args[k] = v
 		}
-		b.tool(entity+"_update", args)
-		b.tool(entity+"_delete", map[string]any{"id": id})
+		b.deniedTool(entity+"_get", map[string]any{"id": id})
+		b.deniedTool(entity+"_update", args)
+		b.deniedTool(entity+"_delete", map[string]any{"id": id})
 		s.has("A's record after B's attempts", string(a.must(200, "A reads "+entity, a.get(api+"/"+id)).body), "SECRET")
 	}
 
@@ -51,12 +53,13 @@ func TestCompaniesAreIsolated(t *testing.T) {
 	s.lacks("B's board", string(b.must(200, "B opens the board", b.get("/board")).body), "SECRET")
 
 	b.must(404, "B moves A's job", b.send("POST", "/api/jobs/"+ids["jobs"]+"/transitions/schedule", nil))
-	b.tool("jobs_schedule", map[string]any{"id": ids["jobs"]})
+	b.deniedTool("jobs_schedule", map[string]any{"id": ids["jobs"]})
 	s.has("A's job state", string(a.get("/api/jobs/"+ids["jobs"]).body), `"status":"new"`)
 
 	if r := b.send("POST", "/api/jobs", map[string]any{"title": "steal", "customerId": ids["customers"]}); r.status < 400 {
 		t.Errorf("B links a job to A's customer: status %d: %s", r.status, r.body)
 	}
+	b.deniedTool("jobs_create", map[string]any{"title": "steal", "customer_id": ids["customers"]})
 	tenantA := s.value(`SELECT tenant_id FROM customers WHERE id = $1`, ids["customers"])
 	for _, key := range []string{"tenantId", "tenant_id"} {
 		planted := b.create("customers", map[string]any{"name": "planted", key: tenantA})
