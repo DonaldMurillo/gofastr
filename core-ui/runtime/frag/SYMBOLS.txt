@@ -243,6 +243,7 @@ nav	10	u
 nav	12	m
 nav	2	MAX_CACHE_SIZE
 nav	2	SCROLL_KEY
+nav	2	_G
 nav	2	_adopt
 nav	2	_announceTimer
 nav	2	_bootEntry
@@ -304,8 +305,6 @@ nav	2	sseMeta
 nav	2	swapAtSlot
 nav	2	swapShell
 nav	2	syncPageHead
-nav	4	G
-nav	4	G
 nav	4	G
 nav	4	G
 nav	4	G0

@@ -30,55 +30,69 @@ type SegmentedLinksConfig struct {
 	Items []SegmentLink
 	// IconOnly hides each segment's text visually.
 	IconOnly bool
+	// FullWidth stretches the strip across its container with equal-width
+	// segments so a single 2-4 item switcher leaves no ragged gap on mobile.
+	FullWidth bool
 	// ExtraAttrs forwards attributes to the root.
 	ExtraAttrs html.Attrs
 	Ctx        context.Context
 }
 
-// SegmentedLinks renders a segmented control of plain links, one current.
+// SegmentedLinks renders a single 2-4 item URL view switcher (such as
+// Table/Cards or one time range), one current. Never stack multiple
+// SegmentedLinks as multi-facet list filters — use FilterToolbar with
+// Dropdown: true and Compact: true so mobile stays one compact row.
 func SegmentedLinks(cfg SegmentedLinksConfig) render.HTML {
 	if cfg.Label == "" || len(cfg.Items) == 0 {
 		panic("ui: SegmentedLinks requires Label and Items")
 	}
 	kids := make([]render.HTML, 0, len(cfg.Items))
 	for _, it := range cfg.Items {
-		if it.Href == "" || it.Text == "" {
-			panic("ui: SegmentedLinks item requires Text and Href")
-		}
-		attrs := map[string]string{"class": "fui-seglinks__item", "data-cui-internal": ""}
-		tag := "span"
-		if href := urlsafe.CleanAnchor(it.Href); href != "" {
-			tag = "a"
-			attrs["href"] = href
-		} else {
-			attrs["aria-disabled"] = "true"
-		}
-		if it.Current {
-			attrs["aria-current"] = "true"
-		}
-		var body []render.HTML
-		if it.Icon != "" {
-			body = append(body, Icon(it.Icon, IconConfig{Size: "16"}))
-		}
-		if cfg.IconOnly {
-			attrs["aria-label"] = it.Text
-			attrs["title"] = it.Text
-		} else {
-			body = append(body, render.Text(it.Text))
-			if it.Count != "" {
-				body = append(body, render.Tag("span", map[string]string{"class": "fui-seglinks__count"}, render.Text(it.Count)))
-			}
-		}
-		kids = append(kids, render.Tag(tag, attrs, body...))
+		kids = append(kids, renderSegmentLink(it, cfg.IconOnly))
 	}
 	root := map[string]string{}
 	for k, v := range html.SafeExtraAttrs(cfg.ExtraAttrs, "role", "aria-label") {
 		root[k] = v
 	}
-	root["class"] = "fui-seglinks"
+	cls := "fui-seglinks"
+	if cfg.FullWidth {
+		cls += " fui-seglinks--full"
+	}
+	root["class"] = cls
 	root["role"] = "group"
 	root["aria-label"] = cfg.Label
 	return segmentedLinksStyle.WrapHTML(render.Tag("div", root, kids...))
+}
+
+func renderSegmentLink(it SegmentLink, iconOnly bool) render.HTML {
+	if it.Href == "" || it.Text == "" {
+		panic("ui: SegmentedLinks item requires Text and Href")
+	}
+	attrs := map[string]string{"class": "fui-seglinks__item", "data-cui-internal": ""}
+	tag := "span"
+	if href := urlsafe.CleanAnchor(it.Href); href != "" {
+		tag = "a"
+		attrs["href"] = href
+	} else {
+		attrs["aria-disabled"] = "true"
+	}
+	if it.Current {
+		attrs["aria-current"] = "true"
+	}
+	var body []render.HTML
+	if it.Icon != "" {
+		body = append(body, Icon(it.Icon, IconConfig{Size: "16"}))
+	}
+	if iconOnly {
+		attrs["aria-label"] = it.Text
+		attrs["title"] = it.Text
+		return render.Tag(tag, attrs, body...)
+	}
+	body = append(body, render.Text(it.Text))
+	if it.Count != "" {
+		body = append(body, render.Tag("span", map[string]string{"class": "fui-seglinks__count"}, render.Text(it.Count)))
+	}
+	return render.Tag(tag, attrs, body...)
 }
 
 var segmentedLinksStyle = registry.RegisterStyle("ui-segmented-links", segmentedLinksCSS)
@@ -98,6 +112,13 @@ func segmentedLinksCSS(_ style.Theme) string {
   border: var(--stroke-thin, 1px) solid var(--color-border);
   border-radius: var(--radii-md, 8px);
   background: var(--color-surface-soft);
+}
+:where([data-cui-comp="ui-segmented-links"]).fui-seglinks--full {
+  display: flex;
+  inline-size: 100%;
+}
+[data-cui-comp="ui-segmented-links"].fui-seglinks--full .fui-seglinks__item {
+  flex: 1 1 0;
 }
 [data-cui-comp="ui-segmented-links"] .fui-seglinks__item {
   display: inline-flex;

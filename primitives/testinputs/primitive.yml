@@ -1,5 +1,5 @@
 primitive: testinputs
-summary: Puts a subprocess's source files into the calling test's Go test cache key, for a test that runs go run on a command of this module, in internal/testinputs.
+summary: Puts a subprocess's source files into the calling test's Go test cache key, for a test that runs go run or go build on a command of this module, in internal/testinputs.
 code:
   - internal/testinputs/
 invariants:

@@ -75,6 +75,10 @@ invariants:
     rule: MustDo runs a chromedp.Do list and stops the test with the first error, and MustDof does the same with what the list was doing in front of the error; tests call these rather than a package-local run-and-fail helper.
     enforced_by:
       - test: internal/chromedptest.TestMustDoStopsOnTheFirstError
+  - id: enter-as-a-keyboard-sends-it
+    rule: PressEnter sends Enter as one keydown that carries its text, so a page that cancels the keydown also stops the form from being sent, as with a real keyboard; chromedp.KeyEvent sends the form anyway.
+    enforced_by:
+      - test: internal/chromedptest.TestPressEnterObeysACancelledKeydown
 decisions:
   - id: share-chrome-isolate-contexts
     date: 2026-11-29

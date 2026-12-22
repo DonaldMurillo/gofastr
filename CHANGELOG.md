@@ -58,6 +58,16 @@ few lines, and link the PR or the docs page for the rest.
   `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
   `App.SetDevPeople` and `App.DevPeople`.
 
+- `axetest.NewBrowserContextWith` starts the audit browser with chromedp
+  allocator options of your own.
+- Experimental: `gofastr build --target=browser` writes static files that run
+  the whole app, its server and SQLite included, in the visitor's browser, and
+  `--target=cloudflare` writes a Cloudflare Worker that runs it in a Durable
+  Object. Both name the packages that cannot work there; `--check` runs only
+  that check. Open the database through `sqlite/stdlib`. A handler of a
+  browser build passes a request on to a server with
+  `X-Gofastr-Answer: network`. See
+  [WebAssembly builds](framework/docs/content/wasm.md).
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
   banner (`Consent`), keeps the choice in a first-party cookie, and loads
   gated scripts only for granted categories. `ui.ConsentBanner`,
@@ -74,6 +84,21 @@ few lines, and link the PR or the docs page for the rest.
   signal or a `store.Computed` slice. The server paints the slice's value
   and the runtime updates the label in place. See
   [the signal store](framework/docs/content/signal-store.md).
+- `app.NoScreenCache()` and `Screen.WithNoScreenCache()` (plus
+  `admin.Page.NoCache`) opt live operational screens out of the client
+  router's per-tab screen cache and preloader (`noCache: true` in the
+  route manifest), and `data-cui-poll` swaps now send `X-Gofastr-Poll: 1`
+  and evict the currently displayed route from the screen cache. See
+  [runtime contract](framework/docs/content/runtime-contract.md).
+- `battery/telemetry` adds pseudonymous visitor tracking (per-minute
+  HyperLogLog sketches, a 2-generation 256 KiB sliding `visitors.bloom`
+  filter, and opt-in `VisitorCookie` off by default), issue triage
+  (`Resolve`, `Mute`, `Reopen`, automatic `Regressed` detection), a
+  redesigned observability UI (`Overview`, `Requests`, `Issues`, `Logs`,
+  plus `telemetryadmin.DashboardCard`), and chart extensions
+  (`ui.HeatmapConfig.CellHref`, `ui.ChartMarker`, `ui.WaterfallInfo`,
+  and container-query responsive `ui.ListDetail` / `ui.RecordSummary`).
+  See [telemetry](framework/docs/content/telemetry.md).
 - `middleware.SecurityHeadersConfig.MediaSources` adds origins to the
   default policy's `media-src`, in served pages and in static exports.
   Setting it beside `ContentSecurityPolicy` panics, since the default
