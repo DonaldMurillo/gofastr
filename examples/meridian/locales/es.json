@@ -1053,7 +1053,8 @@
       "fileSelected": "{{name}} seleccionado.",
       "filesSelected": "{{n}} archivos seleccionados: {{names}}.",
       "maxSize": "Máx. {{n}} MB",
-      "remove": "Quitar"
+      "remove": "Quitar",
+      "tooBig": "{{name}} ocupa {{size}} MB, que es demasiado. Elige un archivo más pequeño."
     },
     "filterChipBar": {
       "clearAll": "Borrar todo",
