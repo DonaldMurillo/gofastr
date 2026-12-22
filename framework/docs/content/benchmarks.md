@@ -259,6 +259,19 @@ those paths.
 | `IslandRPC_Concurrency` | Same handler under `b.RunParallel` at parallelism 1/8/64, with p50/p90/p99 reporting. |
 | `UIHostPageRender` | Full SSR through `uihost.Mount`: layout + screen + runtime injection. Two screens (simple + 50-item list). |
 
+Two more benchmarks live beside the UI host and are not part of
+`make bench-tier9`:
+
+```sh
+go test ./framework/uihost -run='^$' -bench=FirstPaint
+```
+
+`FirstPaintCold` prepares the inlined CSS of pages with component sets the
+host has not seen. `FirstPaintWarm` repeats 32 or 256 different pages, a few
+of them popular, under three byte budgets. It reports the heap the
+[first-paint cache](runtime-contract.md#first-paint-css-caching) keeps
+(`heap-MiB`) beside what it counts against its budget (`counted-MiB`).
+
 ### What to look for
 
 - **Streaming avoids the round trips of buffered pagination.** For 5,000
