@@ -127,6 +127,10 @@ type Screen struct {
 	// loads instead of soft navigations.
 	NoSPA bool
 
+	// NoScreenCache keeps the client router from storing rendered HTML for this screen in the
+	// per-tab screen cache, so every navigation to it fetches fresh server state.
+	NoScreenCache bool
+
 	// Intercept, when set, makes this screen present as an overlay for a soft navigation that started
 	// on the declared origin route.
 	Intercept *Intercept
@@ -165,6 +169,18 @@ func (s *Screen) RoutePath() string { return s.Path }
 func (s *Screen) WithTitle(title string) *Screen {
 	s.Title = title
 	return s
+}
+
+// WithNoScreenCache disables the client router's per-tab screen cache for this screen.
+func (s *Screen) WithNoScreenCache() *Screen {
+	s.NoScreenCache = true
+	return s
+}
+
+// NoScreenCache is a ScreenOption that disables the client router's per-tab screen cache for this
+// screen so every navigation fetches fresh server state.
+func NoScreenCache() ScreenOption {
+	return func(s *Screen) { s.NoScreenCache = true }
 }
 
 // WithDescription sets the screen's description.

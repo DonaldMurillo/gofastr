@@ -41,12 +41,7 @@ func ListDetail(cfg ListDetailConfig) render.HTML {
 	if cfg.ListLabel == "" {
 		panic("ui: ListDetail requires ListLabel")
 	}
-	attrs := html.SafeCarrierAttrs(cfg.ExtraAttrs)
-	for key := range attrs {
-		if lk := strings.ToLower(key); (strings.HasPrefix(lk, "data-cui-") || strings.HasPrefix(lk, "data-fui-")) && key != "data-cui-vt" && key != "data-cui-vt-when" {
-			delete(attrs, key)
-		}
-	}
+	attrs := filterListDetailRootAttrs(html.SafeCarrierAttrs(cfg.ExtraAttrs))
 	if cfg.BackHref != "" && !cfg.MobileSinglePane {
 		panic("ui: ListDetail BackHref requires MobileSinglePane: the back link only exists when a phone shows the detail pane alone")
 	}
@@ -54,20 +49,7 @@ func ListDetail(cfg ListDetailConfig) render.HTML {
 	if cfg.MobileSinglePane {
 		class += " fui-list-detail--single-mobile"
 	}
-	var back render.HTML
-	if cfg.BackHref != "" {
-		label := cfg.BackLabel
-		if label == "" {
-			label = i18nui.ListDetailBack.Text(cfg.Ctx)
-		}
-		backAttrs := html.Attrs{}
-		if cfg.Detail != "" {
-			backAttrs["data-cui-internal"] = ""
-		}
-		back = html.Div(html.DivConfig{Class: "fui-list-detail__back", ExtraAttrs: backAttrs}, LinkButton(LinkButtonConfig{
-			Href: cfg.BackHref, Label: label, Variant: ButtonGhost, Icon: "chevron-left",
-		}))
-	}
+	back := listDetailBack(cfg)
 	listAttrs := map[string]string{"class": "fui-list-detail__list", "aria-label": cfg.ListLabel, "tabindex": "0"}
 	if cfg.List == "" {
 		listAttrs["data-cui-internal"] = ""
@@ -76,10 +58,43 @@ func ListDetail(cfg ListDetailConfig) render.HTML {
 	if cfg.Detail == "" {
 		detailAttrs["data-cui-internal"] = ""
 	}
+	gridAttrs := html.Attrs{}
+	if cfg.List == "" && cfg.Detail == "" {
+		gridAttrs["data-cui-internal"] = ""
+	}
 	return listDetailStyle.WrapHTML(html.Div(html.DivConfig{Class: class, ExtraAttrs: attrs},
-		render.Tag("nav", listAttrs, cfg.List),
-		html.Div(html.DivConfig{Class: "fui-list-detail__detail", ExtraAttrs: detailAttrs}, back, cfg.Detail),
+		html.Div(html.DivConfig{Class: "fui-list-detail__grid", ExtraAttrs: gridAttrs},
+			render.Tag("nav", listAttrs, cfg.List),
+			html.Div(html.DivConfig{Class: "fui-list-detail__detail", ExtraAttrs: detailAttrs}, back, cfg.Detail),
+		),
 	))
+}
+
+func filterListDetailRootAttrs(attrs html.Attrs) html.Attrs {
+	for key := range attrs {
+		lk := strings.ToLower(key)
+		if (strings.HasPrefix(lk, "data-cui-") || strings.HasPrefix(lk, "data-fui-")) && key != "data-cui-vt" && key != "data-cui-vt-when" {
+			delete(attrs, key)
+		}
+	}
+	return attrs
+}
+
+func listDetailBack(cfg ListDetailConfig) render.HTML {
+	if cfg.BackHref == "" {
+		return ""
+	}
+	label := cfg.BackLabel
+	if label == "" {
+		label = i18nui.ListDetailBack.Text(cfg.Ctx)
+	}
+	backAttrs := html.Attrs{}
+	if cfg.Detail != "" {
+		backAttrs["data-cui-internal"] = ""
+	}
+	return html.Div(html.DivConfig{Class: "fui-list-detail__back", ExtraAttrs: backAttrs}, LinkButton(LinkButtonConfig{
+		Href: cfg.BackHref, Label: label, Variant: ButtonGhost, Icon: "chevron-left",
+	}))
 }
 
 // ListDetailPlaceholder marks an unselected detail screen, which a MobileSinglePane
@@ -92,15 +107,16 @@ var listDetailStyle = registry.RegisterStyle("ui-list-detail", listDetailCSS)
 
 func listDetailCSS(_ style.Theme) string {
 	return `
-.fui-list-detail { display: grid; grid-template-columns: minmax(0, var(--ui-list-detail-list-width, 20rem)) minmax(0, 1fr); min-inline-size: 0; gap: var(--spacing-lg); }
+.fui-list-detail { container-type: inline-size; min-inline-size: 0; }
+.fui-list-detail__grid { display: grid; grid-template-columns: minmax(0, min(var(--ui-list-detail-list-width, 20rem), 42%)) minmax(0, 1fr); min-inline-size: 0; gap: var(--spacing-lg); }
 .fui-list-detail__list { min-inline-size: 0; max-block-size: var(--ui-list-detail-list-height, 70vh); max-block-size: var(--ui-list-detail-list-height, 70dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; --ui-sticky-top: 0px; }
 .fui-list-detail__detail { min-inline-size: 0; }
 .fui-list-detail__back { display: none; margin-block-end: var(--spacing-md); }
-@media (max-width: 47.99rem) {
-  .fui-list-detail--single-mobile > .fui-list-detail__detail > .fui-list-detail__back { display: block; }
-  .fui-list-detail { grid-template-columns: minmax(0, 1fr); }
-  .fui-list-detail--single-mobile:has(> .fui-list-detail__detail .fui-list-detail__placeholder) > .fui-list-detail__detail { display: none; }
-  .fui-list-detail--single-mobile:not(:has(> .fui-list-detail__detail .fui-list-detail__placeholder)) > .fui-list-detail__list { display: none; }
+@container (max-width: 37.99rem) {
+  .fui-list-detail--single-mobile > .fui-list-detail__grid > .fui-list-detail__detail > .fui-list-detail__back { display: block; }
+  .fui-list-detail__grid { grid-template-columns: minmax(0, 1fr); }
+  .fui-list-detail--single-mobile > .fui-list-detail__grid:has(> .fui-list-detail__detail .fui-list-detail__placeholder) > .fui-list-detail__detail { display: none; }
+  .fui-list-detail--single-mobile > .fui-list-detail__grid:not(:has(> .fui-list-detail__detail .fui-list-detail__placeholder)) > .fui-list-detail__list { display: none; }
 }
 /* A viewport row confines scrolling to the panes and pads its cells;
   the layout cell a group layer renders inside the DETAIL pane carries no

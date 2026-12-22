@@ -10,6 +10,7 @@ import (
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -40,33 +41,42 @@ func (*Plugin) Name() string { return "telemetry-ui" }
 
 // Init registers the four screens behind Authorize.
 func (p *Plugin) Init(app *framework.App) error {
+	path, host, err := p.validateInit(app)
+	if err != nil {
+		return err
+	}
+	screens := NewScreens(p.tel, path, false)
+	screens.Live = func(list string) string { return path + "/_rows/" + list }
+	screens.TriageURL = path + "/_triage"
+	allowed := func(ctx context.Context) bool { return p.cfg.Authorize(ctx) }
+	host.App.Router.ScreenGroup(buildScreenGroup(path, screens, allowed))
+	mountTelemetryRoutes(app, path, screens, allowed)
+	return nil
+}
+
+func (p *Plugin) validateInit(app *framework.App) (string, *uihost.UIHost, error) {
 	if p.tel == nil {
-		return errors.New("telemetryui: New needs the telemetry plugin")
+		return "", nil, errors.New("telemetryui: New needs the telemetry plugin")
 	}
 	if p.cfg.Authorize == nil {
-		return errors.New("telemetryui: Config.Authorize is required: these pages show request paths, client addresses and log lines")
+		return "", nil, errors.New("telemetryui: Config.Authorize is required: these pages show request paths, client addresses and log lines")
 	}
 	path := strings.TrimRight(p.cfg.Path, "/")
 	if path == "" {
 		path = "/telemetry"
 	}
 	if !strings.HasPrefix(path, "/") {
-		return errors.New("telemetryui: Config.Path must start with /")
+		return "", nil, errors.New("telemetryui: Config.Path must start with /")
 	}
-	var host *uihost.UIHost
 	for _, m := range app.Mountables() {
 		if h, ok := m.(*uihost.UIHost); ok {
-			host = h
-			break
+			return path, h, nil
 		}
 	}
-	if host == nil {
-		return errors.New("telemetryui: the screens render through the app's UI host; mount one first (framework.NewUIHostApp or uihost.New)")
-	}
+	return "", nil, errors.New("telemetryui: the screens render through the app's UI host; mount one first (framework.NewUIHostApp or uihost.New)")
+}
 
-	screens := NewScreens(p.tel, path, false)
-	screens.Live = func(list string) string { return path + "/_rows/" + list }
-	allowed := func(ctx context.Context) bool { return p.cfg.Authorize(ctx) }
+func buildScreenGroup(path string, screens *Screens, allowed func(context.Context) bool) *appui.ScreenGroup {
 	policy := appui.PolicyFunc(func(ctx context.Context) appui.Decision {
 		if allowed(ctx) {
 			return decide.Allow()
@@ -87,14 +97,17 @@ func (p *Plugin) Init(app *framework.App) error {
 			name = func(ctx context.Context) string { return title.Text(ctx) }
 		}
 		group.Screen(appui.NewScreen(at, &screen{allowed: allowed, name: name, draw: draw}).
-			WithTitle(title.Text(context.Background())), nil)
+			WithTitle(title.Text(context.Background())).
+			WithNoScreenCache(), nil)
 	}
 	add(screens.OverviewPath(), i18nui.TelemetryOverview, nil, screens.Overview)
 	add(screens.RequestsPath(), i18nui.TelemetryRequests, screens.RequestsTitle, screens.Requests)
 	add(screens.IssuesPath(), i18nui.TelemetryIssues, nil, screens.Issues)
 	add(screens.LogsPath(), i18nui.TelemetryLogs, screens.LogsTitle, screens.Logs)
-	host.App.Router.ScreenGroup(group)
+	return group
+}
 
+func mountTelemetryRoutes(app *framework.App, path string, screens *Screens, allowed func(context.Context) bool) {
 	rows := func(draw func(context.Context) render.HTML) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := appui.WithRequest(r.Context(), r)
@@ -110,6 +123,15 @@ func (p *Plugin) Init(app *framework.App) error {
 	app.Router().Get(path+"/_rows/overview", rows(screens.OverviewRows))
 	app.Router().Get(path+"/_rows/requests", rows(screens.RequestsRows))
 	app.Router().Get(path+"/_rows/logs", rows(screens.LogsRows))
+	app.Router().Post(path+"/_triage", handler.RefuseCrossSite(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := appui.WithRequest(r.Context(), r)
+		w.Header().Set("Cache-Control", "private, no-store")
+		if !allowed(ctx) {
+			i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+			return
+		}
+		screens.HandleTriage(w, r.WithContext(ctx))
+	})))
 
 	target := screens.OverviewPath()
 	app.Router().Get(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +141,6 @@ func (p *Plugin) Init(app *framework.App) error {
 		}
 		http.Redirect(w, r, to, http.StatusSeeOther)
 	}))
-	return nil
 }
 
 type screen struct {

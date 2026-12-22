@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -538,5 +539,33 @@ func TestNoMCPFlagTurnsTheAppsDevToolsOff(t *testing.T) {
 	clitest.CovT_capExit(t, func() { RunDev([]string{"--no-mcp", "--dir", filepath.Join(t.TempDir(), "missing")}) })
 	if got := os.Getenv(dev.MCPOptOutEnv); got != "0" {
 		t.Errorf("%s = %q after --no-mcp, want 0 for the app to inherit", dev.MCPOptOutEnv, got)
+	}
+}
+
+func TestBridgeRemovesAKilledCommandsProfile(t *testing.T) {
+	temp := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, temp)
+	}
+	ended := exec.Command(os.Args[0], "-test.run=^$")
+	if err := ended.Run(); err != nil {
+		t.Fatal(err)
+	}
+	left := filepath.Join(temp, "gofastr-dev-browser-1")
+	if err := os.Mkdir(left, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := fmt.Sprintf("%d 1\n", ended.Process.Pid)
+	if err := os.WriteFile(filepath.Join(left, "gofastr.lock"), []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startBridge(t, t.TempDir())
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if found, err := os.ReadDir(temp); err == nil && len(found) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the profile a killed command left is still there")
+		}
 	}
 }
