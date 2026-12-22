@@ -6,14 +6,13 @@ docs:
   - framework/docs/content/rtc.md
 invariants:
   - id: refused-connection-is-replaced
-    rule: A connection that fails to make its first offer, or to take or answer an offer at any time, is closed and replaced, at most three times in a row, and the new one gets the offer and the candidates the old one was given, since the far side sends them once.
+    rule: A connection that fails to make, take or answer an offer before it has completed its first offer and answer, or the next ones after this side's signaling reconnect, is closed and replaced, at most three times in a row. The new one gets the offer and the candidates the old one was given, since the far side sends them once.
     enforced_by:
       - test: core-ui/runtime.TestRTCReplacesAConnectionThatCannotNegotiate
-      - test: core-ui/runtime.TestRTCReplacesForAnOfferBehindAnAnswer
       - test: core-ui/runtime.TestRTCStopsReplacingBrokenConnections
       - test: core-ui/runtime.TestRTCCallWithVideoSurvivesReconnects
   - id: refusal-ends-no-call
-    rule: A connection that has completed an offer and answer is kept when it fails to make an offer, refuses an answer, or refuses an offer while the browser cannot build another. One that a closed room or a departed peer left behind is never replaced.
+    rule: Any other connection that refuses a description is kept, since its call still works and a new one might refuse the same description. So is one whose replacement the browser cannot build. One that a closed room or a departed peer left behind is never replaced.
     enforced_by:
       - test: core-ui/runtime.TestRTCRefusedDescriptionKeepsTheCall
       - test: core-ui/runtime.TestRTCReplacementThatCannotBeBuilt

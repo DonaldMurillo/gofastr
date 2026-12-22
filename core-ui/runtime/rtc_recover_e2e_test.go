@@ -162,23 +162,6 @@ func TestRTCReplacesAConnectionThatCannotNegotiate(t *testing.T) {
 	}
 }
 
-// alpha's offer reaches bravo right behind alpha's answer, while bravo
-// still applies the answer, and bravo's connection refuses it. bravo is
-// the polite side: alpha waits for an answer to that offer and ignores
-// any other, so bravo's new connection has to get it.
-func TestRTCReplacesForAnOfferBehindAnAnswer(t *testing.T) {
-	env := rtcSetup(t, "&pairAnswer=1", "")
-	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
-	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
-	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`window.__broken.next = 'offer'`))
-	rtcAddVideo(t, env.b)
-	rtcPollTrue(t, env.a, `window.__rtc.tracks.length === 1 && window.__room.peers.get('bravo').pc.signalingState === 'stable'`, 20*time.Second)
-	rtcAddVideo(t, env.a)
-	rtcPollTrue(t, env.b, `window.__broken.next === false && window.__rtc.tracks.includes('alpha')`, 20*time.Second)
-	rtcPollTrue(t, env.a, `window.__room.send('chat', 'back') === 1`, 20*time.Second)
-	rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.includes('alpha:chat:back')`, 10*time.Second)
-}
-
 // A machine where no connection can negotiate must not open them forever.
 func TestRTCStopsReplacingBrokenConnections(t *testing.T) {
 	env := rtcSetup(t, "&broken=99", "")
@@ -218,8 +201,8 @@ func rtcAddVideo(t *testing.T, tab context.Context) {
     })()`))
 }
 
-// A connection that has completed an offer and answer is kept when it
-// fails to make an offer and when it refuses an answer.
+// The call on a connection that has completed an offer and answer goes
+// on when it refuses a later one. Another connection might refuse it too.
 func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
 	ownOffer := func(t *testing.T, env *rtcEnv) {
 		rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.next = true`))
@@ -234,13 +217,18 @@ func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
 		"its own offer": {state: "connected", refuse: ownOffer},
 		// With no relay to use, the pair negotiates and never connects.
 		"its own offer, before it connects": {query: "&relay=1", state: "new", refuse: ownOffer},
+		"the far side's offer": {state: "connected", refuse: func(t *testing.T, env *rtcEnv) {
+			rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.next = 'offer'`))
+			rtcAddVideo(t, env.b)
+			rtcPollTrue(t, env.a, `window.__broken.next === false`, 10*time.Second)
+		}},
 		"an answer it did not ask for": {state: "connected", refuse: func(_ *testing.T, env *rtcEnv) {
 			env.room.signal("bravo", rtcInbound{To: "alpha", Type: "answer", Data: json.RawMessage(`{"sdp":{"type":"answer","sdp":"x"}}`)})
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := rtcSetup(t, tc.query, tc.query)
-			rtcPollTrue(t, env.a, `(({ pc }) => pc.currentRemoteDescription && pc.connectionState === '`+tc.state+`')(window.__room.peers.get('bravo'))`, 20*time.Second)
+			rtcPollTrue(t, env.a, `((p) => !!p && !!p.pc.currentRemoteDescription && p.pc.connectionState === '`+tc.state+`')(window.__room.peers.get('bravo'))`, 20*time.Second)
 			rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__pcB = window.__room.peers.get('bravo').pc`))
 			tc.refuse(t, env)
 			time.Sleep(time.Second)
@@ -251,30 +239,32 @@ func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
 	}
 }
 
-// A browser that cannot build a replacement, here for a bad ICE list,
-// keeps the connection it has and logs nothing.
+// A browser that cannot build a replacement keeps the connection it has
+// and logs nothing.
 func TestRTCReplacementThatCannotBeBuilt(t *testing.T) {
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
-	if !env.room.pushICE("alpha", []string{"stun:127.0.0.1:99999"}) {
-		t.Fatal("no alpha to send the ICE list to")
-	}
-	rtcPollTrue(t, env.a, `window.__rtc.cfgs.some((c) => c.includes('99999'))`, 10*time.Second)
-	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.next = true;
+	rtcAddVideo(t, env.a)
+	rtcPollTrue(t, env.b, `window.__rtc.tracks.length === 1`, 20*time.Second)
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__pcB = window.__room.peers.get('bravo').pc;
+      window.__built = 0;
+      window.RTCPeerConnection = function () { window.__built += 1; throw new DOMException('none left', 'UnknownError'); };
       window.__rejected = [];
       addEventListener('unhandledrejection', (ev) => window.__rejected.push(String(ev.reason)));`))
-	rtcAddVideo(t, env.b)
-	rtcPollTrue(t, env.a, `window.__broken.next === false`, 10*time.Second)
-	time.Sleep(time.Second)
-	if got := rtcEval(t, env.a, `window.__room.peers.get('bravo').pc.connectionState + ' ' + window.__rejected.join()`); got != "connected " {
-		t.Errorf("state and unhandled rejections: %q, want connected and none", got)
+	if !env.room.kill("alpha") { // see TestRTCCallWithVideoSurvivesReconnects
+		t.Fatal("no alpha socket to kill")
+	}
+	rtcPollTrue(t, env.a, `window.__built > 0`, 20*time.Second)
+	time.Sleep(500 * time.Millisecond)
+	if got := rtcEval(t, env.a, `(window.__room.peers.get('bravo').pc === window.__pcB && window.__pcB.signalingState) + ' ' + window.__rejected.join()`); got != "stable " {
+		t.Errorf("the connection it had and unhandled rejections: %q, want it stable and none", got)
 	}
 }
 
 // alpha's socket drops and comes back, so alpha keeps its connection and
 // bravo opens a new one. bravo's offer then lacks alpha's video, which
 // the connection alpha kept refuses. It happens on every reconnect, so
-// more of them than replacements in a row are allowed must all recover.
+// more of them than there may be replacements in a row must all recover.
 func TestRTCCallWithVideoSurvivesReconnects(t *testing.T) {
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)

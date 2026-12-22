@@ -92,12 +92,13 @@
   //
   // Chrome sometimes hands out a pc that cannot make a description
   // ("Fingerprint provided but no identity available"). A pc that
-  // fails to make its first offer, or to take or answer an offer at any
-  // time, is replaced, at most three times in a row, and the new one is
-  // given the offer and candidates the old one got. A kept pc refuses
-  // an offer when the far side rebuilt its own (see Generations) and
-  // the media now comes in another order. A negotiated pc that fails to
-  // make an offer is kept, and so is one that refuses an answer.
+  // fails to make, take or answer an offer before it has completed its
+  // first offer and answer is replaced, at most three times in a row,
+  // and the new one is given the offer and candidates the old one got.
+  // The same goes for a pc kept over a reconnect until it has completed
+  // the next ones: the far side rebuilt its own, and its offer can list
+  // the media in an order the kept pc refuses. Any other refusal leaves
+  // the pc alone, since the call on it still works.
   //
   // Generations: a reconnect is a new WebSocket generation; peers
   // still present in the reconnect snapshot keep their pc while it is
@@ -149,7 +150,7 @@
         if (now - st.win > 5000) { st.win = now; st.n = 0; }
         if (++st.n > 12) return newPC(peer);
         st.offer = true;
-        pc.setLocalDescription().then(() => sig(peer, 'offer', { sdp: pc.localDescription }), () => { if (st.tries) replacePC(peer, pc); }).finally(() => { st.offer = false; });
+        pc.setLocalDescription().then(() => sig(peer, 'offer', { sdp: pc.localDescription }), () => replacePC(peer, pc)).finally(() => { st.offer = false; });
       };
       pc.onnegotiationneeded = () => {
         // The local side is polite when the remote is not (peer.polite
@@ -165,7 +166,7 @@
           if (!st.timer) {
             st.timer = setTimeout(() => {
               st.timer = 0;
-              if (!st.remote && !pc.remoteDescription && pc.signalingState === 'stable') offer();
+              if (!st.remote && pc.signalingState === 'stable') offer();
             }, 1500);
           }
           return;
@@ -208,11 +209,11 @@
     const closePC = (peer) => { try { peer.pc.close(); } catch (_) {} };
 
     // Replace a pc that refused a description (see the header). A closed
-    // pc was replaced or dropped already. st.tries is which one in a row
-    // this pc is, 0 once it has completed an offer and answer.
+    // pc was replaced or dropped already. st.tries counts the pcs in a
+    // row; it is 0 on one that is not to be replaced.
     const replacePC = (peer, pc) => {
       const st = nst.get(pc);
-      if (pc.signalingState === 'closed' || st.tries > 3) return;
+      if (pc.signalingState === 'closed' || !st.tries || st.tries > 3) return;
       try { newPC(peer, st.tries + 1); } catch (_) { return; }
       st.sigs.forEach(onSignal);
     };
@@ -276,7 +277,7 @@
         if (offered) st.sigs = [p];
         let done = pc.setRemoteDescription(p.data.sdp);
         if (offered) done = done.then(() => pc.setLocalDescription()).then(() => sig(peer, 'answer', { sdp: pc.localDescription }));
-        done.then(() => { st.tries = 0; }, () => { if (offered) replacePC(peer, pc); }).finally(() => { st.ans = false; if (st.sigs[0] === p) st.sigs = []; });
+        done.then(() => { st.tries = 0; }, () => { if (offered) replacePC(peer, pc); }).finally(() => { st.ans = false; st.sigs = []; });
         return;
       }
       if (p.type === 'ice' && p.data.candidate) {
@@ -303,7 +304,7 @@
         }
         const cs = peer.pc && peer.pc.connectionState; // no pc if its constructor threw
         const st = nst.get(peer.pc);
-        if (st) { st.ice = false; st.rechan = 0; } // one restartIce, fresh channel budget, per generation
+        if (st) { st.ice = false; st.rechan = 0; st.tries = 1; } // one restartIce, fresh channel and replacement budgets, per generation
         if (reborn || (cs !== 'connected' && cs !== 'connecting') || peer.pc.signalingState !== 'stable') {
           newPC(peer);
         }
