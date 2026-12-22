@@ -1252,7 +1252,6 @@
 19 core/a2a/server.go (*Server).handleListTasks
 36 core/a2a/server.go (*Server).pollEvents
 27 core/a2a/server.go (*Server).prepareNewTask
-21 core/a2a/server.go (*Server).prepareResume
 25 core/a2a/server.go (*Server).watchRemoteCancel
 30 core/a2a/server.go DefaultRouter
 23 core/a2a/server.go NewServer

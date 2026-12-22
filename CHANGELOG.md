@@ -128,6 +128,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **The A2A server refuses a message that names one conversation's task and
+  another's `contextId`.** It used to add the message to the task and run
+  it. It now answers `-32602` and the task stays paused; leaving
+  `contextId` out still works. See [A2A](framework/docs/content/a2a.md).
 - **A list filter with more than ten terms survives Apply.** The query box
   drew a row for every term but read back only ten, so pressing Apply
   without a change dropped the rest and the excluded rows came back.
