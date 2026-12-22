@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import * as real from "node:fs";
 import {tmpdir} from "node:os";
 
-const O = real.constants;
+// The disk's own flags, as real.constants are those of the machine.
+const O = {O_RDONLY: 0, ...gofastrDisk(gofastrMemoryStore()).constants};
 
 // random is a small seeded generator, so a failure names a run to repeat.
 function random(seed) {
@@ -15,7 +16,7 @@ function random(seed) {
 
 for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
   test(`behaves as Linux's file system does, seed ${seed}`, {skip: process.platform !== "linux"}, async () => {
-    const root = real.mkdtempSync(tmpdir() + "/disk-");
+    const O = real.constants, root = real.mkdtempSync(tmpdir() + "/disk-");
     let store = gofastrMemoryStore(), disk = gofastrDisk(store);
     const pick = random(seed), names = ["/a", "/b", "/d", "/d/a", "/d/e", "/d/e/f", "/g/h"];
     const name = () => names[pick(names.length)];

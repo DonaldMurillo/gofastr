@@ -1617,7 +1617,6 @@
 18 framework/contracts/analyzers/rendering.go collectDeclared
 88 framework/contracts/analyzers/rendering.go runRendering
 26 framework/contracts/analyzers/rendering.go stylesheetOnlyCustomProperties
-39 framework/contracts/analyzers/routes.go collectRegistrations
 38 framework/contracts/analyzers/routes.go collectRouterIdents
 79 framework/contracts/analyzers/routing.go bodyScopedLits
 34 framework/contracts/analyzers/routing.go checkPrefixBoundary
@@ -1649,7 +1648,6 @@
 23 framework/contracts/analyzers/settlestamp.go ssSetColumns
 19 framework/contracts/analyzers/styleimports.go styleBuildExpr
 36 framework/contracts/analyzers/testing.go ruleDisabledTests
-38 framework/contracts/analyzers/testing.go semanticCoverage
 18 framework/contracts/analyzers/urlattrescape.go escapedIdents
 16 framework/contracts/analyzers/urlattrescape.go guardedExprs
 87 framework/contracts/analyzers/urlattrescape.go ruleURLAttrEscape
@@ -1706,7 +1704,6 @@
 29 framework/crud/crud.go (*CrudHandler).Get
 93 framework/crud/crud.go (*CrudHandler).List
 26 framework/crud/crud.go (*CrudHandler).convertKey
-20 framework/crud/crud.go crudRefusal
 16 framework/crud/crud_api.go (*CrudHandler).BatchUpdateMany
 18 framework/crud/crud_api.go (*CrudHandler).scopedSelect
 28 framework/crud/crud_batch.go (*CrudHandler).BatchUpdate
@@ -1795,7 +1792,6 @@
 16 framework/crud/nested_in_cap_security_test.go TestNestedINListCapEverySurface
 17 framework/crud/null_key_test.go TestCreateRefusesNullKey
 20 framework/crud/null_key_test.go TestNullKeyReadsTheWrittenRow
-83 framework/crud/numberexact.go (*CrudHandler).coerceColumnValues
 16 framework/crud/offset_page_test.go TestListEnvelopePageFollowsOffset
 18 framework/crud/open_read_gated_write_security_test.go TestCanReadScoped_PostureMatrix
 27 framework/crud/opmatrix_test.go TestLLMMDOperatorRowsMatchOpMatrix
@@ -2424,7 +2420,6 @@
 16 framework/sdkdocs/sdkdocs.go (*site).includedEntities
 22 framework/sdkdocs/sdkdocs.go (*site).resolved
 17 framework/sdkdocs/sdkdocs_test.go TestMenuMarksOnlyTheCurrentPage
-20 framework/semanticcoverage_parity_test.go TestBothCoverageEntrypointsRecordEveryKind
 30 framework/semcov/reset_record_test.go TestResetDuringRecording
 33 framework/semcov/semcov.go mergeManifests
 16 framework/shutdown_streams_test.go TestShutdownClosesWebSocket

@@ -60,12 +60,12 @@ few lines, and link the PR or the docs page for the rest.
 
 - `axetest.NewBrowserContextWith` starts the audit browser with chromedp
   allocator options of your own.
-- Experimental: `gofastr build --target=browser` writes static files that run
-  the whole app, its server and SQLite included, in the visitor's browser, and
-  `--target=cloudflare` writes a Cloudflare Worker that runs it in a Durable
-  Object. Both name the packages that cannot work there; `--check` runs only
-  that check. Open the database through `sqlite/stdlib`. A handler of a
-  browser build passes a request on to a server with
+- Experimental and not supported yet: `gofastr build --target=browser` writes
+  static files that run the whole app, its server and SQLite included, in the
+  visitor's browser, and `--target=cloudflare` writes a Cloudflare Worker that
+  runs it in a Durable Object. Both name the packages that cannot work there;
+  `--check` runs only that check. Open the database through `sqlite/stdlib`. A
+  handler of a browser build passes a request on to a server with
   `X-Gofastr-Answer: network`. See
   [WebAssembly builds](framework/docs/content/wasm.md).
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
@@ -131,8 +131,22 @@ few lines, and link the PR or the docs page for the rest.
   and `GOFASTR2006` (JavaScript the runtime does not manage). See
   [Contracts](framework/docs/content/contracts.md#ask-why).
 
+- `crud.HookRefusalStatus(err)` is the HTTP status a hook's refusal
+  answers with, for code that writes in process. `uihost.SetObserver`
+  reports the screen each page request matched, for test tooling.
+
 ### Changed
 
+- **A `BeforeCreate`, `BeforeUpdate` or `BeforeDelete` hook picks its HTTP
+  status.** Returning
+  `handler.Errorf(http.StatusForbidden, ...)` or an error wrapping
+  `crud.ErrForbidden` now answers that status; it answered 400 before. A
+  client that checks for the 400 needs the new code. A hook's
+  `ValidationError` now answers with its `fields`, and any other error is
+  still 400. A trash restore or purge and a live mutation answer the same
+  status; they answered 500 before. See
+  [hooks](framework/docs/content/hooks-and-transactions.md#hook-points)
+  ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)).
 - **`battery/rtc` is listed as Experimental.** `stability.md` and the
   stability manifest left it out, though its guide already said so. The
   package is unchanged.
@@ -193,6 +207,28 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
+  - Hooks no longer receive the `_csrf` form field.
+  - An in-process write or a hook may set a Timestamp to a `time.Time`.
+    `ValidationError.Error()` names each field and its message, and a
+    generated app's failed seed row prints that text once.
+  - `gofastr verify` counts a screen a `TestHarness` test requested as
+    reached (`GOFASTR1101`), and a handler wrapped in
+    `framework.RequirePermission` or `auth.RequireSession` as guarded
+    (`GOFASTR1902`). The rule's example now compiles.
+  - An entity named in both `Related` and `RelatedAt` is listed once.
+  - The docs cover `Extensions.FilesURL`, `RelatedAt`, and the names MCP
+    tools use for arguments and answers.
+- A checkbox or radio that posts on click goes back when the server
+  refuses the choice or does not answer, or the reader declines its
+  `data-cui-confirm` question. The page showed a choice the server did not
+  have ([#1170](https://github.com/DonaldMurillo/gofastr/issues/1170)).
+  - The put-back fires `input` and `change`, so a `ui.ConditionalField`
+    follows it.
+  - Clicking a control twice while its question loads no longer changes what
+    the answer sends.
+- A checkbox or radio in a `headless.Disclosure` summary can be changed. A
+  click on it used to fold or unfold the section and undo the choice.
 - A live page no longer keeps showing old data when a change arrives while a
   region that holds other live regions, fields or feeds is being read again.
   The change was forgotten when the region's older content came in; now the

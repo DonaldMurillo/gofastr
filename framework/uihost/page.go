@@ -108,6 +108,7 @@ func (ds *UIHost) handlePage(w http.ResponseWriter, r *http.Request) {
 func (ds *UIHost) dispatchPage(w http.ResponseWriter, r *http.Request) {
 	w, r = renderdiag.TestResponse(w, r)
 	path := routePath(r)
+	ds.observeScreen(r.Context(), path)
 	if addr := r.Header.Get("X-Gofastr-Part"); addr != "" {
 		ds.handlePartRequest(w, r, path, addr)
 		return

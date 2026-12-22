@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/semcov"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
 const semanticCoverageOptOut = "GOFASTR_NO_SEMANTIC_COVERAGE"
@@ -23,7 +25,7 @@ func RecordSemanticCoverage(t testing.TB, app *App) {
 	if app == nil || app.router == nil || os.Getenv(semanticCoverageOptOut) != "" {
 		return
 	}
-	app.installSemanticCoverage(nil)
+	app.installSemanticCoverage(func() {})
 	t.Cleanup(func() {
 		if err := semcov.Flush(); err != nil {
 			t.Logf("semantic coverage: %v", err)
@@ -49,7 +51,7 @@ func (a *App) enableSemanticCoverageFromEnv() {
 		"manifest", semcov.FileName, "dir", semcov.DefaultDir())
 }
 
-// installSemanticCoverage turns recording on and installs every observer; afterRoute, if set, runs after each served route is recorded.
+// installSemanticCoverage turns recording on and installs every observer; afterRoute runs after each served route or screen is recorded.
 func (a *App) installSemanticCoverage(afterRoute func()) {
 	semcov.Enable("")
 	a.router.SetServeHook(func(method, pattern string) {
@@ -57,9 +59,11 @@ func (a *App) installSemanticCoverage(afterRoute func()) {
 		if name := a.entityForPattern(pattern); name != "" {
 			semcov.RecordEntityOp(name, entityOpFor(method, pattern))
 		}
-		if afterRoute != nil {
-			afterRoute()
-		}
+		afterRoute()
+	})
+	uihost.SetObserver(func(pattern string) {
+		semcov.RecordRoute(http.MethodGet, pattern)
+		afterRoute()
 	})
 	access.SetObserver(func(e access.Evaluation) {
 		semcov.RecordPermission(string(e.Permission))
