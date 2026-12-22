@@ -143,6 +143,8 @@ The form also posts `from`, the saved choice its boxes show. If the visitor chan
 
 Refusing a category deletes the cookies it lists in `Cookies`, unless a granted category lists them too. The answer expires each one for the current host and its parent domains, partitioned (`Partitioned`) or not, because the request does not say how the script set it. It cannot reach a cookie set with a `Path` other than `/`, one on another company's domain, or anything in `localStorage`. List every cookie your scripts set: without `Cookies`, refusing stops the script but leaves its old cookies in the browser.
 
+These deletions take at most 8 KiB of the answer. At `www.example.com` that is a little under 20 cookies; the rest stay until the visitor saves a choice again. A proxy may allow less for all response headers: nginx starts at 4 or 8 KiB, set by `proxy_buffer_size`, and answers `502` when they do not fit. If your categories name many cookies, raise that limit.
+
 A script that already ran cannot be unloaded from the current page, so withdrawing consent takes effect on the next page load. The settings form's `303` redirect triggers that load. A second tab that is already open keeps its scripts until it loads a page.
 
 ## Static export
