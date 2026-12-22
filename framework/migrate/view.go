@@ -94,6 +94,10 @@ func (v View) ToEntity() *entity.Entity {
 // applyViews runs every view's Up at boot, a view after the views it
 // depends on.
 func applyViews(ctx context.Context, tx *sql.Tx, views []View, dialect Dialect) error {
+	views, err := mergeViews(views, dialect)
+	if err != nil {
+		return err
+	}
 	ordered := orderViews(views, dialect)
 	dependents := viewDependents(ordered)
 	for _, v := range ordered {
@@ -213,6 +217,47 @@ func pgDropView(ctx context.Context, exec execQueryer, v View) error {
 	_, down := as.render(DialectPostgres)
 	_, err = exec.ExecContext(ctx, down)
 	return err
+}
+
+// mergeViews folds views of one name, as tableKey reads it, into the first of
+// them, which takes the DependsOn of all. Two that would create different
+// objects are an error.
+func mergeViews(views []View, dialect Dialect) ([]View, error) {
+	at := make(map[string]int, len(views))
+	out := make([]View, 0, len(views))
+	for _, v := range views {
+		key := tableKey(dialect, v.Name)
+		i, repeated := at[key]
+		if !repeated {
+			at[key] = len(out)
+			out = append(out, v)
+			continue
+		}
+		renamed := v
+		renamed.Name = out[i].Name
+		want, _ := out[i].render(dialect)
+		if got, _ := renamed.render(dialect); got != want {
+			return nil, fmt.Errorf("migrate: view %q is already declared, as %q, with another definition: the database holds one view of that name, so rename one or remove it", v.Name, out[i].Name)
+		}
+		out[i].DependsOn = slices.Concat(out[i].DependsOn, v.DependsOn)
+	}
+	return out, nil
+}
+
+// respellViews re-keys prev to the spelling views declares. A snapshot that
+// holds one view under two spellings keeps the other one, so the view is
+// recreated rather than dropped.
+func respellViews(prev map[string]RoutineDef, views []View, dialect Dialect) map[string]RoutineDef {
+	out := maps.Clone(prev)
+	for _, v := range views {
+		for _, name := range slices.Sorted(maps.Keys(prev)) {
+			if name != v.Name && tableKey(dialect, name) == tableKey(dialect, v.Name) {
+				out[v.Name] = prev[name]
+				delete(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // orderViews is topoSortViews over views whose DependsOn spells each view of

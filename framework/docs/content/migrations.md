@@ -279,6 +279,8 @@ app.View(migrate.View{
 })
 ```
 
+Two views with the same name, in any letter case, and different definitions stop the boot and `migrate generate` with an error that names them. The same view declared twice is created once.
+
 ## Auto-migrate, programmatic runner & placeholders
 
 ### Turning off boot DDL

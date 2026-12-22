@@ -270,12 +270,16 @@ func newPlanDiff(plan Plan, prev SchemaSnapshot, dialect Dialect) (*planDiff, er
 	if err := checkGeneratedPivotDeclarations(ordered, all, dialect); err != nil {
 		return nil, err
 	}
+	if plan.Views, err = mergeViews(plan.Views, dialect); err != nil {
+		return nil, err
+	}
 	g := &planDiff{plan: plan, dialect: dialect, ordered: ordered, all: all, declared: map[string]bool{}}
 	tables := declaredTableNames(g.all)
 	for _, t := range tables {
 		g.declared[tableKey(dialect, t)] = true
 	}
 	g.prev = respellTables(prev, tables, dialect)
+	g.prev.Views = respellViews(prev.Views, plan.Views, dialect)
 	g.env = &fkDiffEnv{tables: g.prev.Tables, uniques: snapshotUniques(g.prev), tableDDL: g.prev.TableDDL}
 	g.next = snapshotFromPlan(plan, dialect, &g.prev)
 	g.owners = indexOwners(g.next.Indices, dialect)
