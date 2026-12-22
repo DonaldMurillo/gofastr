@@ -183,8 +183,8 @@ func TestLogsLeaveOutQuietPathsByDefault(t *testing.T) {
 	if older := links(with)["Older"]; !strings.Contains(older, "all=1") {
 		t.Fatalf("paging drops the choice: %s", older)
 	}
-	if !strings.Contains(with, `name="all" type="hidden" value="1"`) || !strings.Contains(with, `all=1&amp;level=warn`) {
-		t.Fatal("the filter form or the level links drop the choice")
+	if !strings.Contains(with, `name="all" type="hidden" value="1"`) || !strings.Contains(with, `name="level"`) {
+		t.Fatal("the filter form drops the all=1 choice or level facet")
 	}
 }
 

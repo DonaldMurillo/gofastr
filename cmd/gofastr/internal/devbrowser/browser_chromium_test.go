@@ -3,6 +3,7 @@
 package devbrowser
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -10,6 +11,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -360,5 +364,70 @@ func TestAuditPutsTheSchemeBackAfterAFailedScan(t *testing.T) {
 	}
 	if got, err := b.Eval(t.Context(), "sessionStorage.scheme"); err != nil || got != "auto" {
 		t.Errorf("the scheme left behind is %v, %v", got, err)
+	}
+}
+
+// TestSignedInUntilKilled is the command that TestAKilledCommandsProfileIsRemoved kills.
+func TestSignedInUntilKilled(t *testing.T) {
+	url := os.Getenv("DEVBROWSER_KILLED_URL")
+	if url == "" {
+		t.Skip("run by TestAKilledCommandsProfileIsRemoved")
+	}
+	b := New()
+	open(t, b, View{URL: url + "/who", Cookie: &Cookie{Name: "sid", Value: "ann"}})
+	fmt.Println("signed in")
+	select {}
+}
+
+func TestAKilledCommandsProfileIsRemoved(t *testing.T) {
+	root := tempRoot(t)
+	_, url := serveTest(t)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSignedInUntilKilled$", "-test.v")
+	cmd.Env = append(os.Environ(), "DEVBROWSER_KILLED_URL="+url)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	defer cmd.Process.Kill()
+	lines := bufio.NewScanner(out)
+	for lines.Scan() && lines.Text() != "signed in" {
+	}
+	profiles := func() []string {
+		found, err := filepath.Glob(filepath.Join(root, "*", "Default"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if SweepProfiles(); len(profiles()) != 1 {
+		t.Fatalf("the profile of a running command: %q, want one", profiles())
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Wait()
+	// Its browser ends a moment after it.
+	for deadline := time.Now().Add(20 * time.Second); len(profiles()) > 0 && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		SweepProfiles()
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, profilePrefix+"*")); len(left) > 0 {
+		t.Errorf("the killed command left %q", left)
+	}
+}
+
+func TestClosingRemovesTheProfile(t *testing.T) {
+	root := tempRoot(t)
+	b, url := serveTest(t)
+	open(t, b, View{URL: url + "/"})
+	if made, _ := filepath.Glob(filepath.Join(root, profilePrefix+"*")); len(made) != 1 {
+		t.Fatalf("profiles while the browser runs: %q, want one", made)
+	}
+	b.Close()
+	if left, _ := filepath.Glob(filepath.Join(root, profilePrefix+"*")); len(left) > 0 {
+		t.Errorf("closing left %q", left)
 	}
 }
