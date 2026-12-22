@@ -118,6 +118,10 @@ func TestDroppedUniqueIndexKeepsForeignKeys(t *testing.T) {
 		return ent
 	}
 	posts := func(key string, idx ...entity.Index) *entity.Entity { return codeEntity("posts", key, idx...) }
+	byCode := entity.Index{Columns: []string{"code"}, Unique: true}
+	slug := keyedOn("posts", "id", schema.Field{Name: "slug", Type: schema.String, Required: true})
+	slug.PrimaryKey, slug.Renames = []string{"slug"}, map[string]string{"code": "slug"}
+	slug.Indices = []entity.Index{{Columns: []string{"slug"}, Unique: true}}
 	articles := codeEntity("articles", "id", uxCode)
 	cases := map[string]struct {
 		want  string
@@ -130,6 +134,8 @@ func TestDroppedUniqueIndexKeepsForeignKeys(t *testing.T) {
 		"no longer Unique": {onCode, []fkReg{{unique("id")}, {unique("code"), replies}, {posts("code"), replies}}},
 		"child column renamed": {"replies FOREIGN KEY (link) REFERENCES posts(code)",
 			[]fkReg{{posts("id", uxCode)}, {posts("code", uxCode), replies}, {posts("code"), renamed}}},
+		"indexed column renamed": {"replies FOREIGN KEY (post_id) REFERENCES posts(slug)",
+			[]fkReg{{posts("id", byCode)}, {posts("code", byCode), replies}, {entity.Define("posts", slug), replies}}},
 		"pivot": {"post_tags FOREIGN KEY (post_id) REFERENCES posts(code) ON DELETE CASCADE\npost_tags FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE",
 			[]fkReg{{posts("id", uxCode), tags}, {tagged(uxCode), tags}, {tagged(), tags, articles}}},
 		"key changes": {"replies FOREIGN KEY (post_id) REFERENCES posts(id)",
