@@ -368,7 +368,7 @@ decisions:
   - id: dev-tools-show-panic-text
     date: 2026-12-22
     status: accepted
-    decision: The keyed dev tools answer with a panic's scrubbed text and stack, an exception to error-and-panic-text-only-in-operator-logs, made with the owner's leave, for gofastr dev alone.
+    decision: The keyed dev tools answer with a panic's scrubbed text and stack, an exception to error-and-panic-text-only-in-operator-logs, for gofastr dev alone; the owner left the choice to the implementer and asked that it stay dev only.
     rejected:
       - option: Answer with the panic's Go type and leave its text to the log.
         why: The holder of the loop's key already reads that log through dev_output, so the agent would make a second call for the same text and nothing would be kept from it.
