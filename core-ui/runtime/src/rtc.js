@@ -98,8 +98,8 @@
   // comes up in a call: the far side rebuilt its pc (see Generations,
   // and the burst limit above), and its offer can list the media in an
   // order the pc on this side refuses. A pc that refuses anything else
-  // is kept: its call still works, and a fresh pc might refuse the same
-  // description. A peer gets three replacements per generation.
+  // is kept: in a call it still works, and a fresh pc might refuse the
+  // same description. A peer gets three replacements per generation.
   //
   // Generations: a reconnect is a new WebSocket generation; peers
   // still present in the reconnect snapshot keep their pc while it is
@@ -152,7 +152,7 @@
       const offer = () => {
         const now = Date.now();
         if (now - st.win > 5000) { st.win = now; st.n = 0; }
-        if (++st.n > 12) return newPC(peer);
+        if (++st.n > 12) return newPC(peer, st.tries);
         st.offer = true;
         pc.setLocalDescription().then(() => sig(peer, 'offer', { sdp: pc.localDescription }), () => { if (!st.far) replacePC(peer, pc); }).finally(() => { st.offer = false; });
       };
@@ -253,6 +253,9 @@
       const offered = p.type === 'offer';
       if (offered || p.type === 'answer') {
         if (!p.data.sdp) return;
+        // The id of the far pc, from "o=- <id> ...". Read first: it
+        // throws on a malformed frame, which must leave no trace in st.
+        const far = String(p.data.sdp.sdp).split(' ')[1];
         st.remote = true;
         // W3C perfect negotiation: on a colliding offer (this side is
         // mid-offer, or not stable) the impolite side ignores it and
@@ -268,14 +271,13 @@
         // negotiated before. A first-offer collision discards the pc
         // and answers from a fresh one (see the header for why).
         if (offered && !ready && !pc.remoteDescription) {
-          newPC(peer);
+          newPC(peer, st.tries);
           pc = peer.pc;
           st = nst.get(pc);
           st.remote = true;
         }
         st.ans = !offered;
         if (offered) st.sigs = [p];
-        const far = String(p.data.sdp.sdp).split(' ')[1]; // from "o=- <id> ...", one id per pc
         let done = pc.setRemoteDescription(p.data.sdp);
         if (offered) done = done.then(() => pc.setLocalDescription()).then(() => sig(peer, 'answer', { sdp: pc.localDescription }));
         done.then(() => { st.far = far; }, () => { if (offered && st.far !== far) replacePC(peer, pc); }).finally(() => { st.ans = false; if (st.sigs[0] === p) st.sigs = []; });

@@ -115,13 +115,13 @@ __gofastr.loadModule('rtc').then(() => { window.__first = window.__join('first')
 // refuse the offer too. next = true breaks one description of any
 // connection, and next = 'offer' one offer from the far side. Each
 // refusal comes late enough for the offer's candidates to arrive before
-// it.
+// it. all = true breaks every connection from then on.
 const rtcBrokenScript = `
 (() => {
   const qp = new URLSearchParams(location.search), n = Number(qp.get('broken')), answer = qp.get('brokenAt') === 'answer';
   const seen = new Map();
-  const B = window.__broken = { tried: () => seen.size, open: () => [...seen.keys()].filter((pc) => pc.signalingState !== 'closed').length, ice: 0, lost: 0, next: false };
-  const bad = (pc) => { if (!seen.has(pc)) seen.set(pc, seen.size < n); return seen.get(pc); };
+  const B = window.__broken = { tried: () => seen.size, open: () => [...seen.keys()].filter((pc) => pc.signalingState !== 'closed').length, ice: 0, lost: 0, next: false, all: false };
+  const bad = (pc) => { if (!seen.has(pc)) seen.set(pc, B.all || seen.size < n); return seen.get(pc); };
   const refuse = () => new Promise((_, no) => setTimeout(no, 300, new DOMException('Fingerprint provided but no identity available', 'OperationError')));
   const P = RTCPeerConnection.prototype, local = P.setLocalDescription, remote = P.setRemoteDescription, ice = P.addIceCandidate;
   const once = (type) => (B.next === true || (type && B.next === type)) && !(B.next = false);
@@ -172,6 +172,21 @@ func TestRTCStopsReplacingBrokenConnections(t *testing.T) {
 	}
 }
 
+// The new connection that too many offers open gets what is left of the
+// three replacements. A far side that causes those offers could have
+// connections opened forever otherwise.
+func TestRTCTooManyOffersGiveNoNewReplacements(t *testing.T) {
+	env := rtcSetup(t, "&broken=2", "")
+	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.all = true`))
+	rtcMakeOffers(t, env.a, `pc !== first`)
+	rtcPollTrue(t, env.a, `window.__broken.tried() >= 5`, 20*time.Second)
+	time.Sleep(time.Second)
+	if got := rtcEval(t, env.a, `String(window.__broken.tried())`); got != "5" {
+		t.Errorf("%s connections tried, want 5: two broken, the call, one for the offers and the last replacement", got)
+	}
+}
+
 func TestRTCDroppedPeerReplacesNoConnection(t *testing.T) {
 	for name, bravoLeaves := range map[string]bool{"the room closed": false, "the peer left": true} {
 		t.Run(name, func(t *testing.T) {
@@ -219,6 +234,17 @@ func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
 		// With no relay to use, the pair negotiates and never connects.
 		"its own offer, before it connects": {query: "&relay=1", state: "new", refuse: ownOffer},
 		"the far side's offer": {state: "connected", refuse: func(t *testing.T, env *rtcEnv) {
+			rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.next = 'offer'`))
+			rtcAddVideo(t, env.b)
+			rtcPollTrue(t, env.a, `window.__broken.next === false`, 10*time.Second)
+		}},
+		// alpha's reconnect has bravo open a new connection, which the one
+		// alpha kept negotiates with.
+		"the offer of a far side that started over": {state: "connected", refuse: func(t *testing.T, env *rtcEnv) {
+			if !env.room.kill("alpha") {
+				t.Fatal("no alpha socket to kill")
+			}
+			rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 2 && window.__pcB.connectionState === 'connected'`, 20*time.Second)
 			rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.next = 'offer'`))
 			rtcAddVideo(t, env.b)
 			rtcPollTrue(t, env.a, `window.__broken.next === false`, 10*time.Second)
