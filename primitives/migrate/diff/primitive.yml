@@ -166,6 +166,10 @@ invariants:
     rule: A generated Up drops a table after every other table's changes, and its Down creates that table again only once those changes are undone, parents first, so its recorded foreign keys name columns their tables hold again.
     enforced_by:
       - test: framework/migrate.TestDownRecreatesTableUnderRenamedParent
+  - id: dropped-table-releases-its-parents-first
+    rule: On Postgres, when a table that a dropped table's recorded foreign keys reference changes in the same file, or gives an index name away, the Up drops the dropped table's foreign keys before any index drop or table change, since Postgres refuses to drop a key, column or index they depend on; re-creating the table in the Down brings them back.
+    enforced_by:
+      - test: framework/migrate.TestDroppedTableLetsGoOfItsParents
   - id: down-unwinds-the-up
     rule: The Down runs the changes' inverses in reverse order, a statement repeated in the Up is written once, and a file holding an irreversible change has no Down.
     enforced_by:

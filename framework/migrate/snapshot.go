@@ -324,7 +324,7 @@ func (g *planDiff) changes() ([]SchemaChange, error) {
 	if rebuilt {
 		routineUpserts, _, _ = routineChanges(routines, nil, nil, routineRemovalOrder)
 	}
-	return dedupeChanges(slices.Concat(routineDrops, viewRedrops, viewDrops, moved, restored,
+	return dedupeChanges(slices.Concat(routineDrops, viewRedrops, viewDrops, restored, moved,
 		tables, pivots, dropped, viewUpserts, routineUpserts)), nil
 }
 
@@ -489,8 +489,9 @@ func refuseRebuild(why string, refs []string) error {
 }
 
 // droppedTableChanges returns the DROPs, which run after the table changes,
-// and the changes to run before them: the indexes whose name another table
-// takes, and each table's re-creation, which has no Up.
+// and the changes to run before them: the foreign keys onto a table that
+// changes, the indexes whose name another table takes, and each table's
+// re-creation, which has no Up and brings its foreign keys back.
 func (g *planDiff) droppedTableChanges() (before, drops []SchemaChange, err error) {
 	var tables []string
 	for table := range g.prev.Tables {
@@ -507,6 +508,7 @@ func (g *planDiff) droppedTableChanges() (before, drops []SchemaChange, err erro
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate: invalid table name %q: %w", table, err)
 		}
+		before = append(before, g.releasedKeys(qtable)...)
 		before = append(before, g.releasedIndexes(qtable)...)
 		restores = append(restores, SchemaChange{
 			Summary: fmt.Sprintf("%s: restore table", table),
@@ -519,6 +521,38 @@ func (g *planDiff) droppedTableChanges() (before, drops []SchemaChange, err erro
 		})
 	}
 	return append(before, restores...), drops, nil
+}
+
+// releasedKeys drops the foreign keys of a table to be dropped when a table
+// they reference changes first: Postgres refuses to drop a key, column or
+// index a foreign key depends on.
+func (g *planDiff) releasedKeys(qtable string) []SchemaChange {
+	held := map[string]string{qtable: lookupStringCase(g.prev.TableDDL, qtable)}
+	if g.dialect != DialectPostgres || !slices.ContainsFunc(slices.Collect(maps.Keys(g.prev.Tables)), func(parent string) bool {
+		return len(recordedReferencesOnto(g.dialect, held, parent)) > 0 && g.changesFirst(parent)
+	}) {
+		return nil
+	}
+	return []SchemaChange{{
+		Summary: fmt.Sprintf("%s: release foreign keys", qtable),
+		SQL: fmt.Sprintf(`DO $$
+DECLARE fk name;
+BEGIN
+	FOR fk IN SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid = to_regclass(%[1]s) LOOP
+		EXECUTE format('ALTER TABLE %%s DROP CONSTRAINT %%I', to_regclass(%[1]s), fk);
+	END LOOP;
+END $$`, quoteSQLLiteral(qtable)),
+	}}
+}
+
+// changesFirst reports whether table, or an index of it, changes before the
+// dropped tables go.
+func (g *planDiff) changesFirst(table string) bool {
+	if !g.declared[tableKey(g.dialect, table)] {
+		return len(g.releasedIndexes(table)) > 0
+	}
+	return lookupStringCase(g.prev.TableDDL, table) != lookupStringCase(g.next.TableDDL, table) ||
+		!slices.Equal(lookupIndicesCase(g.prev.Indices, table), lookupIndicesCase(g.next.Indices, table))
 }
 
 func (g *planDiff) releasedIndexes(qtable string) []SchemaChange {

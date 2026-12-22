@@ -159,6 +159,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **On Postgres, a generated migration can drop a table and change the key of
+  a table it referenced.** The old key could not go while the dropped table's
+  foreign key still depended on it. The same holds for a unique index whose
+  name moves to another table in that file.
 - **A generated migration can change a trigger or function together with a
   column it reads.** Rolling back a rename failed, because the old body came
   back before the column had its old name, and dropping a column failed while
