@@ -31,7 +31,7 @@ invariants:
       - test: core-ui/runtime.TestRTCAnswerFromAnOlderModuleIsTaken
       - test: core-ui/runtime.TestRTCOnlyTheNewestOfferIsAnswered
   - id: only-own-offers-collide
-    rule: The impolite side ignores an offer only while an offer of its own is out. One that comes while an older offer from the far side is applied or answered takes that one's place, since the far side has given the older one up.
+    rule: The impolite side ignores an offer only while an offer of its own is being made or is out. One that comes while an older offer from the far side is applied or answered takes that one's place, since the far side has given the older one up.
     enforced_by:
       - test: core-ui/runtime.TestRTCNewerOfferIsNoCollision
   - id: refusal-ends-no-call
