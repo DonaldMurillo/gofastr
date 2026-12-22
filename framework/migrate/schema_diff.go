@@ -1274,7 +1274,7 @@ func entityIndices(ent *entity.Entity) []entity.Index {
 		if len(fks) == 1 && ent.Config.Scope.OwnerField != "" && strings.EqualFold(fks[0], ent.Config.Scope.OwnerField) {
 			continue
 		}
-		hasIdx := slices.ContainsFunc(ent.Config.Indices, func(idx entity.Index) bool {
+		hasIdx := slices.ContainsFunc(out, func(idx entity.Index) bool {
 			return slices.EqualFunc(idx.Columns, fks, strings.EqualFold)
 		})
 		if !hasIdx {

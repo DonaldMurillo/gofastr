@@ -198,6 +198,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A column that is both a `schema.Relation` field and an `entity.BelongsTo` gets
+  one index statement in a generated migration instead of two, and `DiffSchema`
+  can rename it: SQLite refused with "index already exists", and on Postgres the
+  change could not be undone.
 - A generated app adds an entity's demo data in one step. When a row failed on
   the first start, the rows before it stayed, and every later start saw a table
   with data and left out the rest.

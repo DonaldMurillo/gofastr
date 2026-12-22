@@ -149,6 +149,11 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestSweepDiffForeignKeyIndexNotDoubled
       - test: framework/migrate.TestAutoMigrateSkipsOwnerFKIndex
+  - id: relation-declared-twice-has-one-index
+    rule: A column declared both as a Relation field and in a belongs_to gets one automatic index, so it is created, renamed and replaced once. Two declared indexes are never merged. A snapshot of an older release that records the index twice compares equal to one that records it once.
+    enforced_by:
+      - test: framework/migrate.TestRelationDeclaredBothWaysHasOneIndex
+      - test: framework/migrate.TestSnapshotWithARepeatedIndexGeneratesNothing
   - id: key-change-detaches-referrers
     rule: A Postgres key change detaches and re-adds the foreign keys onto the table, pivot keys and keys no relation declares included, and compares a pivot's live keys under the key they still name.
     enforced_by:
