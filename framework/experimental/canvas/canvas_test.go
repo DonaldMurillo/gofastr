@@ -210,7 +210,7 @@ func TestMarkup(t *testing.T) {
 		t.Errorf("hostile input reached the markup: %s", got)
 	}
 	root, rest, _ := strings.Cut(got, "<canvas")
-	for _, want := range []string{`id="c1"`, `class="chart"`, `data-x="1"`, `data-cui-comp="canvas"`} {
+	for _, want := range []string{`id="c1"`, `class="chart"`, `data-x="1"`, `data-cui-scope="canvas"`} {
 		if !strings.Contains(root, want) {
 			t.Errorf("root %q lacks %s", root, want)
 		}

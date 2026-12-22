@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas/internal/look"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
@@ -50,17 +51,27 @@ type LabelText struct {
 // FillText it keeps its size when the canvas shrinks to fit a phone. Screen
 // readers skip it: Config.Label and DescribedBy say what the drawing shows.
 func (c *Context) Label(text string, x, y float64, align Align, baseline Baseline) {
-	if !slices.Contains([]Align{AlignLeft, AlignCenter, AlignRight}, align) {
+	class := look.Style.CanvasLabel()
+	switch align {
+	case AlignLeft:
+	case AlignCenter:
+		class += " " + look.Style.CanvasLabelCenter()
+	case AlignRight:
+		class += " " + look.Style.CanvasLabelRight()
+	default:
 		panic(fmt.Sprintf("canvas: Label: align %q is not left, center or right", align))
 	}
-	if !slices.Contains([]Baseline{TopBaseline, MiddleBaseline, BottomBaseline}, baseline) {
+	switch baseline {
+	case TopBaseline:
+	case MiddleBaseline:
+		class += " " + look.Style.CanvasLabelMiddle()
+	case BottomBaseline:
+		class += " " + look.Style.CanvasLabelBottom()
+	default:
 		panic(fmt.Sprintf("canvas: Label: baseline %q is not top, middle or bottom", baseline))
 	}
 	c.over(box{
-		html: render.Tag("span", map[string]string{
-			"class":       "fui-canvas__label fui-canvas__label--" + string(align) + " fui-canvas__label--" + string(baseline),
-			"aria-hidden": "true",
-		}, render.Text(text)),
+		html: render.Tag("span", map[string]string{"class": class, "aria-hidden": "true"}, render.Text(text)),
 		text: &LabelText{Text: text, Align: align, Baseline: baseline},
 	}, "label bnn", x, y)
 }
@@ -76,7 +87,7 @@ func (c *Context) Link(href, label string, x, y, w, h float64) {
 	}
 	c.Place(ui.Tooltip(
 		ui.TooltipConfig{Text: label, ID: c.id + "-tip-" + strconv.Itoa(len(c.boxes))},
-		html.Link(html.LinkConfig{Href: href, Text: label, Class: "fui-canvas__link"}),
+		html.Link(html.LinkConfig{Href: href, Text: label, Class: look.Style.CanvasLink()}),
 	), x, y, w, h)
 }
 
@@ -120,11 +131,11 @@ func (s *Select) render(cfg Config) render.HTML {
 	helpID := cfg.ID + "-select-help"
 	parts := []render.HTML{
 		render.Tag("div", map[string]string{
-			"class": "fui-canvas__area", "id": cfg.ID + "-select", "role": "application", "tabindex": "0",
+			"class": look.Style.CanvasArea(), "id": cfg.ID + "-select", "role": "application", "tabindex": "0",
 			"aria-label": s.Label, "aria-describedby": helpID,
 		}, render.Tag("span", map[string]string{"hidden": ""})),
 		render.Tag("p", map[string]string{"id": helpID, "hidden": ""}, render.Text(selectHelp.Text(s.Ctx))),
-		render.Tag("p", map[string]string{"class": "fui-canvas__status", "role": "status", "data-fui-canvas-select-text": selectBox.Text(s.Ctx)}),
+		render.Tag("p", map[string]string{"class": look.Style.CanvasStatus(), "role": "status", "data-fui-canvas-select-text": selectBox.Text(s.Ctx)}),
 	}
 	var values [4]string
 	x0, y0 := max(s.Area.X, 0), max(s.Area.Y, 0)
@@ -138,6 +149,7 @@ func (s *Select) render(cfg Config) render.HTML {
 		parts = append(parts, render.VoidTag("input", map[string]string{"type": "hidden", "name": name, "value": values[i]}))
 	}
 	return interactive.OnSubmit(render.Tag("form", map[string]string{
+		"class":                  look.Style.CanvasForm(),
 		"data-fui-canvas-select": fmt.Sprintf("%d %d", cfg.Width, cfg.Height),
 	}, parts...), s.Action)
 }

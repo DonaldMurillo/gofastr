@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas/canvaspng"
+	"golang.org/x/image/draw"
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/sfnt"
 )
@@ -125,6 +126,8 @@ func TestRefusals(t *testing.T) {
 		"image with no source":  {picture, canvaspng.Options{}, "Options.Image"},
 		"image that fails":      {picture, canvaspng.Options{Image: func(string) (image.Image, error) { return nil, errors.New("gone") }}, "gone"},
 		"image with no end":     {picture, canvaspng.Options{Image: func(string) (image.Image, error) { return image.NewUniform(color.White), nil }}, "/a.png"},
+		"image that is long":    {picture, canvaspng.Options{Image: func(string) (image.Image, error) { return image.NewAlpha(image.Rect(0, 0, 65_536, 1)), nil }}, "/a.png"},
+		"image that is large":   {picture, canvaspng.Options{Image: func(string) (image.Image, error) { return checks(20_000), nil }}, "/a.png"},
 		"image that is nothing": {picture, canvaspng.Options{Image: func(string) (image.Image, error) { return nil, nil }}, "/a.png"},
 		"color space":           {fill(canvas.Color("color-mix(in lch, lab(50 0 0), red)")), canvaspng.Options{}, "lab(50 0 0)"},
 		"mix of two colors":     {fill(canvas.Color("color-mix(in oklab, red 50%, blue)")), canvaspng.Options{}, "blue"},
@@ -612,6 +615,119 @@ func TestThinDashesKeepTheirShade(t *testing.T) {
 	}
 }
 
+func TestDashesThatCanBeSeenKeepTheirLength(t *testing.T) {
+	img, err := canvaspng.Render(canvas.Config{Width: 1200, Height: 2000, Label: "x", Draw: func(c *canvas.Context) {
+		c.SetLineDash(2, 2)
+		c.MoveTo(0, 0.5)
+		for i := range 1000 {
+			x, y := float64((i+1)%2*1200), float64(2*i)+0.5
+			c.LineTo(x, y)
+			c.LineTo(x, y+2)
+		}
+		c.Stroke()
+	}}, canvaspng.Options{Background: "transparent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for x := range 1199 {
+		if got, want := img.RGBAAt(x, 1000).A, uint8((x/2+1)%2*255); got != want {
+			t.Fatalf("the line is %d at %d, want %d", got, x, want)
+		}
+	}
+}
+
+func TestCapsKeepTheirShade(t *testing.T) {
+	const lines = 400
+	for name, tc := range map[string]struct {
+		width float64
+		cap   canvas.Cap
+		dash  []float64
+		want  float64
+	}{
+		"no caps":            {0.5, canvas.ButtCap, []float64{0.1, 0.2, 0.3, 0.1}, 0.5 * 0.4 / 0.7},
+		"square caps":        {0.25, canvas.SquareCap, []float64{0.05, 0.4}, 0.25 * 0.3 / 0.45},
+		"dots":               {0.5, canvas.RoundCap, []float64{0.05, 0.8}, (0.5*0.05 + math.Pi/16) / 0.85},
+		"dots on each other": {0.5, canvas.RoundCap, []float64{0, 0.4}, 0.4398},
+		"two kinds of dots":  {0.5, canvas.RoundCap, []float64{0.1, 0.3, 0, 0.45}, 0.4464},
+		"millions of dashes": {0.5, canvas.ButtCap, []float64{0.0005, 0.0005}, 0.25},
+		"gaps too small":     {1.5, canvas.RoundCap, []float64{0, 0.4}, 1.5},
+	} {
+		img, err := canvaspng.Render(canvas.Config{Width: 800, Height: 4 * lines, Label: name, Draw: func(c *canvas.Context) {
+			c.SetLineWidth(tc.width)
+			c.SetLineCap(tc.cap)
+			c.SetLineDash(tc.dash...)
+			for i := range lines {
+				c.MoveTo(0, float64(4*i)+2.5)
+				c.LineTo(800, float64(4*i)+2.5)
+			}
+			c.Stroke()
+		}}, canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := 0
+		for i := 3; i < len(img.Pix); i += 4 {
+			sum += int(img.Pix[i])
+		}
+		if got := float64(sum) / (lines * 800 * 255); math.Abs(got-tc.want) > 0.02*tc.want {
+			t.Errorf("%s: the lines are %.4f, want %.4f", name, got, tc.want)
+		}
+	}
+}
+
+func TestManyDashesKeepTheEndsOfTheLine(t *testing.T) {
+	img, err := canvaspng.Render(small(func(c *canvas.Context) {
+		c.SetLineWidth(16)
+		c.SetLineCap(canvas.RoundCap)
+		c.SetLineDash(1e-4, 1e-4)
+		c.MoveTo(10, 10)
+		c.LineTo(30, 10)
+		c.Stroke()
+	}), canvaspng.Options{Background: "transparent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, right := img.RGBAAt(4, 10).A, img.RGBAAt(35, 10).A; left != 255 || right != 255 {
+		t.Errorf("the ends are %d and %d", left, right)
+	}
+}
+
+// The drawing is a hundredth as high, so its dashes are too short to see on the
+// way down and not on the way across.
+func TestDashesOfAFlatDrawing(t *testing.T) {
+	for end, want := range map[canvas.Cap][2]int{canvas.ButtCap: {1, 3}, canvas.SquareCap: {40, 40}} {
+		img, err := canvaspng.Render(canvas.Config{Width: 800, Height: 1000, Label: "x", Draw: func(c *canvas.Context) {
+			c.Scale(1, 0.01)
+			c.SetLineWidth(50)
+			c.SetLineCap(end)
+			c.SetLineDash(2, 2)
+			for i := range 8 {
+				x := float64(100*i + 50)
+				for j := range 40 {
+					c.LineTo(x, float64((i+j)%2*80_000+10_000))
+				}
+			}
+			c.Stroke()
+		}}, canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 7 {
+			row, run, most := 100+(i+1)%2*800, 0, 0
+			for x := 100*i + 80; x < 100*i+120; x++ {
+				a := max(img.RGBAAt(x, row-1).A, img.RGBAAt(x, row).A)
+				if run++; a < 40 {
+					run = 0
+				}
+				most = max(most, run)
+			}
+			if most < want[0] || most > want[1] {
+				t.Errorf("with %s caps the longest dash across is %d, want %d", end, most, want)
+			}
+		}
+	}
+}
+
 // The browser starts at the top left of the rectangle and goes right, also when
 // its size is negative.
 func TestStrokeRectStartsAtItsTopLeft(t *testing.T) {
@@ -631,45 +747,112 @@ func TestStrokeRectStartsAtItsTopLeft(t *testing.T) {
 // and it is where the same part of the image goes when that is drawn alone.
 func TestLargeImagesAreCropped(t *testing.T) {
 	const side = 16_000
-	opts := canvaspng.Options{Image: func(string) (image.Image, error) { return checks(side), nil }}
+	opts := canvaspng.Options{Background: "transparent", Image: func(string) (image.Image, error) { return checks(side), nil }}
 	for name, turn := range map[string]func(*canvas.Context){
 		"level":  func(c *canvas.Context) {},
 		"turned": func(c *canvas.Context) { c.Rotate(0.3); c.Scale(1.5, 0.7) },
+		"near":   func(c *canvas.Context) { c.Scale(3, 3); c.Translate(-1, -1) },
 		"in a shadow": func(c *canvas.Context) {
 			c.SetShadow(canvas.Shadow{Color: canvas.Text, X: 30, Y: 10, Blur: 3})
 			c.SetGlobalComposite(canvas.DestinationOver)
 		},
 	} {
-		drawn := func(draw func(*canvas.Context)) *image.RGBA {
-			got, err := canvaspng.Render(small(func(c *canvas.Context) { turn(c); draw(c) }), opts)
-			if err != nil {
-				t.Fatal(err)
+		t.Run(name, func(t *testing.T) {
+			drawn := func(draw func(*canvas.Context)) *image.RGBA {
+				got, err := canvaspng.Render(small(func(c *canvas.Context) { turn(c); draw(c) }), opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
 			}
-			return got
-		}
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		whole := drawn(func(c *canvas.Context) { c.DrawImage("/a.png", -9095, -9095, side, side) })
-		if runtime.ReadMemStats(&after); after.TotalAlloc-before.TotalAlloc > 10<<20 {
-			t.Errorf("%s: a picture of 40 by 20 pixels takes %d MB", name, (after.TotalAlloc-before.TotalAlloc)>>20)
-		}
-		part := drawn(func(c *canvas.Context) {
-			c.DrawImageRect("/a.png", canvas.Rect{X: 8900, Y: 8900, W: 400, H: 400}, canvas.Rect{X: -195, Y: -195, W: 400, H: 400})
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			whole := drawn(func(c *canvas.Context) {
+				c.DrawImageRect("/a.png", canvas.Rect{X: 600, Y: 1200, W: 15_000, H: 14_000}, canvas.Rect{X: -8495, Y: -7895, W: 15_000, H: 14_000})
+			})
+			if runtime.ReadMemStats(&after); after.TotalAlloc-before.TotalAlloc > 10<<20 {
+				t.Errorf("a picture of 40 by 20 pixels takes %d MB", (after.TotalAlloc-before.TotalAlloc)>>20)
+			}
+			part := drawn(func(c *canvas.Context) {
+				c.DrawImageRect("/a.png", canvas.Rect{X: 8900, Y: 8900, W: 400, H: 400}, canvas.Rect{X: -195, Y: -195, W: 400, H: 400})
+			})
+			for i, v := range whole.Pix {
+				if w := part.Pix[i]; max(v, w)-min(v, w) > 1 {
+					t.Fatalf("byte %d is %d, want %d", i, v, w)
+				}
+			}
 		})
-		for i, v := range whole.Pix {
-			if w := part.Pix[i]; max(v, w)-min(v, w) > 1 {
-				t.Fatalf("%s: byte %d is %d, want %d", name, i, v, w)
+	}
+	reads := 0
+	_, err := canvaspng.Render(small(func(c *canvas.Context) { c.DrawImage("/a.png", -2000, -2000, side/4, side/4) }), canvaspng.Options{Image: func(string) (image.Image, error) {
+		return counted{checks(side), &reads}, nil
+	}})
+	if err != nil || reads < 40*20*16 || reads > 100_000 {
+		t.Errorf("40 by 20 pixels of a quarter of the size take %d reads: %v", reads, err)
+	}
+}
+
+func TestResizeIsBilinear(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 1))
+	for range 50 {
+		img := image.NewNRGBA(image.Rect(3, 4, 5+rng.IntN(100), 6+rng.IntN(100)))
+		for i := range img.Pix {
+			img.Pix[i] = uint8(rng.UintN(256))
+		}
+		part := image.Rect(4, 5, img.Rect.Max.X, img.Rect.Max.Y)
+		got := canvaspng.Resize(img, part, image.Pt(1+rng.IntN(part.Dx()), 1+rng.IntN(part.Dy())))
+		want := image.NewRGBA(got.Rect)
+		draw.BiLinear.Scale(want, want.Rect, img, part, draw.Src, nil)
+		for i, v := range want.Pix {
+			if w := got.Pix[i]; max(v, w)-min(v, w) > 1 {
+				t.Fatalf("%v to %v: byte %d is %d, want %d", part, got.Rect.Max, i, w, v)
 			}
 		}
 	}
 }
 
-// checks is a picture of black and white squares of 3 pixels.
+func TestLongImagesAreReadByTheRow(t *testing.T) {
+	tall := image.NewGray(image.Rect(0, 0, 64, 60_000))
+	for i := range tall.Pix {
+		tall.Pix[i] = uint8(i / 64 * 256 / 60_000)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, err := canvaspng.Render(small(func(c *canvas.Context) { c.DrawImage("/a.png", 0, 0, 40, 20) }), canvaspng.Options{Image: func(string) (image.Image, error) { return tall, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.ReadMemStats(&after); after.TotalAlloc-before.TotalAlloc > 5<<20 {
+		t.Errorf("an image of 60,000 rows takes %d MB", (after.TotalAlloc-before.TotalAlloc)>>20)
+	}
+	for y := range 20 {
+		if v := int(got.RGBAAt(20, y).G); v < y*255/20 || v > (y+1)*255/20 {
+			t.Errorf("row %d is %d", y, v)
+		}
+	}
+}
+
+func TestResizedImagesHaveALimit(t *testing.T) {
+	const turn = math.Sqrt2 / 2
+	for _, tc := range []struct{ w, h, by, wantW, wantH int }{
+		{5793, 5793, 1, 5793, 5793},
+		{16_384, 16_384, 1, 8192, 8192},
+		{65_535, 4096, 1, 32_767, 2048},
+		{60_000, 4000, 4, 15_000, 1000},
+	} {
+		by := turn * float64(tc.by)
+		if w, h := canvaspng.Fit(tc.w, tc.h, by, -by, by, by); w != tc.wantW || h != tc.wantH {
+			t.Errorf("%d×%d, turned and %d times as small, is %d×%d, want %d×%d", tc.w, tc.h, tc.by, w, h, tc.wantW, tc.wantH)
+		}
+	}
+}
+
+// checks is a picture of white squares of 3 pixels, with nothing between them.
 type checks int
 
-func (c checks) ColorModel() color.Model { return color.GrayModel }
+func (c checks) ColorModel() color.Model { return color.AlphaModel }
 func (c checks) Bounds() image.Rectangle { return image.Rect(0, 0, int(c), int(c)) }
-func (c checks) At(x, y int) color.Color { return color.Gray{Y: uint8((x/3 + y/3) % 2 * 255)} }
+func (c checks) At(x, y int) color.Color { return color.Alpha{A: uint8((x/3 + y/3) % 2 * 255)} }
 
 // counted is an image that counts how often a pixel of it is read.
 type counted struct {
@@ -691,7 +874,7 @@ func TestImagesAreResizedOnce(t *testing.T) {
 	stamp := func(times int, x float64) canvas.Config {
 		return small(func(c *canvas.Context) {
 			for i := range times {
-				c.DrawImage("/a.png", x+float64(i%5), 2, 15, 15)
+				c.DrawImage("/a.png", x+float64(i%5), 2, 15, 15+float64(i%2))
 			}
 		})
 	}
@@ -702,9 +885,9 @@ func TestImagesAreResizedOnce(t *testing.T) {
 		}
 		return reads
 	}
-	once := readsOf(stamp(1, 3))
-	if many := readsOf(stamp(50, 3)); once < side*side || many != once {
-		t.Errorf("drawn once an image of %d pixels is read %d times, drawn 50 times %d", side*side, once, many)
+	twice := readsOf(stamp(2, 3))
+	if many := readsOf(stamp(50, 3)); twice < 2*side*side || many != twice {
+		t.Errorf("drawn at two sizes an image of %d pixels is read %d times, drawn 25 times at each %d", side*side, twice, many)
 	}
 	if away := readsOf(stamp(1, 500)); away != 0 {
 		t.Errorf("an image outside the picture is read %d times", away)

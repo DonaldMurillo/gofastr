@@ -376,7 +376,7 @@ func TestLabelsSitWhereThePageHasThem(t *testing.T) {
 		var want point
 		inChrome(t, tab, base+"/"+name)
 		chromedptest.MustDo(t, tab, chromedptest.EvalInto(`(() => {
-			const label = document.querySelector('.fui-canvas__label'), foot = document.createElement('i');
+			const label = document.querySelector('.canvas-label'), foot = document.createElement('i');
 			label.style.fontFamily = 'Go';
 			const box = label.getBoundingClientRect();
 			foot.style.display = 'inline-block';

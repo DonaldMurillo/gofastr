@@ -30,16 +30,21 @@ func (s Scale) Ticks(n int) []float64 {
 		return nil
 	}
 	step := nicenum.Step(span / float64(n))
-	// 0.6/0.2 is a little under 3.
+	// 0.6/0.2 is a little under 3. A tick this near an end is on it.
 	const slack = 1e-9
 	first := math.Ceil(s.Min/step - slack)
 	count := math.Floor(s.Max/step+slack) - first + 1
 	if !(count >= 1 && count <= float64(2*n+1) && math.Abs(first) < 1<<52) {
 		return nil
 	}
+	// 3/5 is 0.6, and 3*0.2 is a little more.
+	parts := math.Round(1 / step)
 	out := make([]float64, int(count))
 	for i := range out {
-		out[i] = min(max((first+float64(i))*step+0, s.Min), s.Max)
+		at := first + float64(i)
+		if out[i] = at * step; parts > 1 && !math.IsInf(parts, 0) {
+			out[i] = at / parts
+		}
 	}
 	return out
 }
