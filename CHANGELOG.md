@@ -128,6 +128,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **An entity served at several versions can have two relations that name the
+  same column.** Posts whose comments and likes both use `post_id`, or a tree
+  with children and a parent, failed at boot with "declared with incompatible
+  definitions across versions" although the versions were identical.
 - **A missing S3 object answers 404 whatever error your `S3Client` returns.**
   `S3Storage.Get` passed the client's own error through, so
   `upload.ServeHandler` answered 500. It now asks `HeadObject` when
