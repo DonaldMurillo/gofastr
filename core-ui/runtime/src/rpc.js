@@ -225,6 +225,8 @@
         const i = e.indexOf(x) + 1;
         if (i) e[i] = on;
       }
+      // Shown for a request still out, it goes when that is refused too.
+      _bad[on].add(x);
       if ((x.checked = on)) to = x;
     }
     _said(to);
