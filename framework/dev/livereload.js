@@ -39,6 +39,8 @@ const liveReload = (swapOn) => {
 
   const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
   const own = (o, k) => (hasOwn(o, k) ? o[k] : undefined);
+  // A form answers its field named "id" for form.id, and so for any property.
+  const idOf = (el) => el.getAttribute('id') || '';
 
   // ---- Reading a build's version of this page
 
@@ -47,6 +49,7 @@ const liveReload = (swapOn) => {
   let shown = performance.getEntriesByType('navigation')[0]?.serverTiming
     ?.find((t) => t.name === 'gofastr-build')?.description || null;
   let base = null, heard = false;
+  const UNNAMED = 'something replaces the Server-Timing header, so the tab cannot tell which build rendered the page';
   let missing = 'there is no copy of this page from the last build to compare with';
   window.__gofastrLiveReload = { reason, get build() { return shown; }, get ready() { return !!base; } };
 
@@ -71,6 +74,16 @@ const liveReload = (swapOn) => {
     return r.text();
   };
 
+  const buildOf = (r) => /(?:^|,)\s*gofastr-build;desc="([^"]*)"/.exec(r.headers.get('Server-Timing') || '')?.[1];
+
+  // The browser takes these from the response it loaded the page with. A
+  // nonce or a hash names an inline block, and those are compared themselves.
+  const POLICIES = ['Content-Security-Policy', 'Permissions-Policy', 'Referrer-Policy', 'Cross-Origin-Opener-Policy', 'Cross-Origin-Embedder-Policy'];
+  const policyOf = (r, doc) => JSON.stringify([
+    ...POLICIES.map((h) => r.headers.get(h)), ...[...doc.querySelectorAll('meta[http-equiv]')].map((m) => m.outerHTML),
+  ]).replace(/\s*'(?:nonce|sha\d+)-[^']*'/g, '');
+  const scriptOf = (s) => JSON.stringify([srcOf(s) || s.textContent, ...s.getAttributeNames().filter((n) => !/^(src|nonce)$/.test(n)).sort().map((n) => [n, s.getAttribute(n)])]);
+
   const readPage = async () => {
     const url = here();
     const r = await request(url, { headers: { Accept: 'text/html' }, cache: 'no-store', redirect: 'manual' });
@@ -81,7 +94,7 @@ const liveReload = (swapOn) => {
     const page = {
       url, doc,
       ok: r.ok && /^text\/html/i.test(r.headers.get('Content-Type') || ''),
-      build: /(?:^|,)\s*gofastr-build;desc="([^"]*)"/.exec(r.headers.get('Server-Timing') || '')?.[1],
+      build: buildOf(r), policy: policyOf(r, doc),
       scripts: [], data: new Map(), app: '', styles: '', manifest: '', catalog: {},
     };
     // _parseDoc drops the head's <style> elements, so they are read here.
@@ -91,7 +104,7 @@ const liveReload = (swapOn) => {
     }
     for (const s of doc.scripts) {
       if (isManifest(srcOf(s))) page.manifest = srcOf(s);
-      else if (executable(s)) page.scripts.push(srcOf(s) || s.textContent);
+      else if (executable(s)) page.scripts.push(scriptOf(s));
       else if (s.type !== 'application/ld+json') page.data.set(s.id ? '#' + s.id : s.type + ' ' + page.data.size, s.textContent);
     }
     if (page.ok && page.manifest) {
@@ -108,7 +121,7 @@ const liveReload = (swapOn) => {
     try {
       const page = await readPage();
       const adopted = adoptedNames(), sheet = await adoptedText(adopted);
-      if (page.ok && !page.build) missing = 'something replaces the Server-Timing header, so the tab cannot tell which build rendered the page';
+      if (page.ok && !page.build) missing = UNNAMED;
       if (!page.ok || page.build !== shown || page.url !== here()) return;
       learnCounters(page.doc);
       forget();
@@ -128,7 +141,7 @@ const liveReload = (swapOn) => {
   const shape = (s) => s.replace(/\d+/g, '#');
   const stem = (s) => s.replace(/-[0-9a-z]+$/, '-*');
   const family = (id) => [shape(id), stem(id)].find((f) => f !== id && families.has(f));
-  const idsOf = (root) => new Set([...root.querySelectorAll('[id]')].map((el) => el.id));
+  const idsOf = (root) => new Set([...root.querySelectorAll('[id]')].map(idOf));
   const noteIds = (root) => { for (const id of idsOf(root)) if (!fixed.has(id) && family(id)) minted.add(id); };
   const learnCounters = (doc) => {
     const root = copyOf.get(document.documentElement), rendered = idsOf(doc), sent = idsOf(root);
@@ -169,7 +182,7 @@ const liveReload = (swapOn) => {
     if (x.nodeName !== y.nodeName) return 0;
     if (print(x) === print(y)) return x.nodeType === 1 || x.data.trim() ? 100 : 1;
     if (x.nodeType !== 1) return 1;
-    if (x.id && y.id) return alike(x.id, y.id) ? 60 : 1;
+    if (idOf(x) && idOf(y)) return alike(idOf(x), idOf(y)) ? 60 : 1;
     let n = 2;
     if (x.getAttribute('class') === y.getAttribute('class')) n += 8;
     else if ([...x.classList].some((c) => y.classList.contains(c))) n += 5;
@@ -235,7 +248,7 @@ const liveReload = (swapOn) => {
     else record(document.documentElement);
   };
 
-  const spot = (el) => el.localName + (el.id ? '#' + el.id : '');
+  const spot = (el) => el.localName + (idOf(el) ? '#' + idOf(el) : '');
   const widgetSel = (name) => '[data-cui-widget="' + CSS.escape(name) + '"]';
   const widgetOf = (n) => n.nodeType === 1 && n.getAttribute('data-cui-widget');
   const kids = (n) => [...n.childNodes].filter((k) => k.nodeType === 3 || (k.nodeType === 1 && !/^(SCRIPT|LINK)$/.test(k.nodeName)));
@@ -246,23 +259,29 @@ const liveReload = (swapOn) => {
     if (was.nodeType !== 1 || was.nodeName === 'TEMPLATE') return;
     const xs = kids(was), ys = kids(copy);
     align(xs, ys).forEach((j, i) => {
-      if (j >= 0 && !(xs[i].id && ys[j].id && !alike(xs[i].id, ys[j].id))) pair(xs[i], ys[j]);
+      if (j < 0) return;
+      const [x, y] = [xs[i], ys[j]].map((n) => (n.nodeType === 1 ? idOf(n) : ''));
+      if (!(x && y) || alike(x, y)) pair(xs[i], ys[j]);
     });
   };
 
   // still reports that the page shows this part of the copy as it was given.
   // The signal store owns what a bound element shows.
-  const still = (copy) => {
+  const still = (copy, whole) => {
     const live = liveOf.get(copy);
     if (copy.nodeType !== 1) return live?.data === copy.data;
     if (own(runtime()._signals, copy.getAttribute('data-cui-signal'))) return true;
+    // With whole, the page has added nothing either.
+    if (whole && kids(live).some((k) => copyOf.get(k)?.parentNode !== copy)) return false;
     let last = null;
     return kids(copy).every((c) => {
-      const l = liveOf.get(c), ok = l?.parentNode === live && !(last && l.compareDocumentPosition(last) & 4) && still(c);
+      const l = liveOf.get(c), ok = l?.parentNode === live && !(last && l.compareDocumentPosition(last) & 4) && still(c, whole);
       last = l;
       return ok;
     });
   };
+
+  const popped = (el) => typeof el.popover === 'string' && el.matches(':popover-open');
 
   // ---- Planning a swap: nothing in the page changes until all of it fits
 
@@ -287,8 +306,8 @@ const liveReload = (swapOn) => {
   const make = (n) => {
     const el = document.importNode(n, true), all = el.nodeType === 1 ? [el, ...el.querySelectorAll('*')] : [];
     for (const x of all) {
-      for (const { name, value } of [...x.attributes]) {
-        const now = localIds(value);
+      for (const name of x.getAttributeNames()) {
+        const value = x.getAttribute(name), now = localIds(value);
         if (now !== value) x.setAttribute(name, now);
       }
     }
@@ -304,11 +323,12 @@ const liveReload = (swapOn) => {
     return el;
   };
 
+  const standFor = (id, mine) => { if (id && mine && id !== mine) aliases.set(id, mine); };
   const carryLinks = (a, b) => both(a, b, (x, y) => {
     const copy = link.get(x), live = liveOf.get(copy);
     if (!copy) return;
     link.set(y, copy);
-    if (y.id && live?.id && live.id !== y.id) aliases.set(y.id, live.id);
+    if (y.nodeType === 1 && live) standFor(idOf(y), idOf(live));
   });
 
   // What an edit in a row says is about that row's record, so the row must
@@ -318,7 +338,7 @@ const liveReload = (swapOn) => {
     if (!row) return;
     if (!(copy && still(copy) && row.textContent === copy.textContent)) clash('the row the edit touches');
     const list = liveOf.get(copy).parentElement;
-    if ([...list.children].some((k) => k.nodeName === row.nodeName && !copyOf.has(k))) clash('the list the edit touches in ' + spot(list));
+    if (kids(list).some((k) => k.nodeName === row.nodeName && !copyOf.has(k))) clash('the list the edit touches in ' + spot(list));
   };
 
   // bound names how the signal store writes into an element the page seeds.
@@ -368,6 +388,12 @@ const liveReload = (swapOn) => {
     });
   };
 
+  // goes refuses to take out a part the page has changed or opened.
+  const goes = (live, copy, what) => {
+    if (!still(copy, true)) clash(what);
+    if (live.nodeType === 1 && [live, ...live.querySelectorAll('dialog, [popover]')].some((el) => el.matches('dialog[open]') || popped(el))) full('an open dialog or popover is inside what the edit replaces');
+  };
+
   const planKids = (a, b, copy, ops) => {
     const live = liveOf.get(copy);
     // The page drew the same markup again: these nodes stand for the copy now.
@@ -376,7 +402,7 @@ const liveReload = (swapOn) => {
     const gone = was.filter((_, i) => became[i] < 0), added = new Set(now.filter((_, j) => !kept.has(j)));
     for (const n of gone) {
       const c = link.get(n), l = liveOf.get(c);
-      if (l?.isConnected && !still(c)) clash('what the edit removes from ' + spot(live));
+      if (l?.isConnected) goes(l, c, 'what the edit removes from ' + spot(live));
       ops.push(() => { l?.remove(); c?.remove(); });
     }
     for (const n of [...gone, ...added]) {
@@ -400,13 +426,13 @@ const liveReload = (swapOn) => {
       ops.push(() => { live.data = copy.data = b.data; });
       return;
     }
-    if (b.id && live.id && live.id !== b.id && alike(a.id, b.id)) aliases.set(b.id, live.id);
+    if (alike(idOf(a), idOf(b))) standFor(idOf(b), idOf(live));
     if (a.nodeName === 'STYLE') full('a <style> in the page body changed');
     const names = changed(a, b);
     if (names.length) checkRow(a);
     if (a.nodeName === 'TEMPLATE' || names.some((n) => WIRING.test(n))) {
       if (live === document.body || widgetOf(a)) full(spot(live) + ' is wired differently');
-      if (!still(copy)) clash('what is inside ' + spot(live));
+      goes(live, copy, 'what is inside ' + spot(live));
       ops.push(() => { const el = make(b); live.replaceWith(el); copy.replaceWith(copyOf.get(el)); paintSignals(el); });
       return;
     }
@@ -438,7 +464,8 @@ const liveReload = (swapOn) => {
       return x.multiple ? [...x.options].some((o) => o.selected !== o.defaultSelected) : x.selectedIndex !== Math.max(set, 0);
     }
     if (/^(checkbox|radio)$/.test(x.type)) return x.checked !== x.defaultChecked;
-    return !/^(hidden|submit|button|reset|image)$/.test(x.type) && x.value !== x.defaultValue;
+    if (x.type === 'hidden') return copyOf.has(x) && x.value !== (copyOf.get(x).getAttribute('value') || '');
+    return !/^(submit|button|reset|image)$/.test(x.type) && x.value !== x.defaultValue;
   };
   const stateOf = (x) => {
     let at = [];
@@ -454,21 +481,74 @@ const liveReload = (swapOn) => {
   };
 
   // A field in a repeated part, such as a row, belongs to what that part says.
-  const repeats = (el) => el.matches(ROW) || [...(el.parentNode?.children || [])].some((s) => s !== el && s.nodeName === el.nodeName && s.className === el.className);
+  const repeats = (el) => el.matches(ROW) || kids(el.parentNode).some((s) => s !== el && s.nodeName === el.nodeName && s.getAttribute?.('class') === el.getAttribute('class'));
   const above = (x) => {
     const out = [];
     for (let p = x.parentElement; p; p = p.parentElement) if (repeats(p)) out.push([p, p.textContent.trim()]);
     return out;
   };
 
+  // target lists where the server's markup sends a field: the addresses and
+  // the record ids written in its form. drawn names the hidden fields that
+  // every render of the build fills anew, such as a CSRF token: two renders
+  // have no value in common.
+  const SENDS = /^(?:(?:form)?(?:action|method)|data-cui-rpc(?:-method|-body)?|data-param-.*)$/;
+  const drawn = new Set();
+  const hidden = (root) => [...root.querySelectorAll('input[type="hidden"]')];
+  const valuesOf = (doc, name) => hidden(doc).filter((h) => h.getAttribute('name') === name).map((h) => h.getAttribute('value'));
+  const learnDrawn = async (doc, read) => {
+    if (!hidden(doc).length) return;
+    const again = await read();
+    for (const name of new Set(hidden(doc).map((h) => h.getAttribute('name')))) {
+      const was = valuesOf(again, name);
+      if (!valuesOf(doc, name).some((v) => was.includes(v))) drawn.add(name);
+    }
+  };
+  const target = (x) => {
+    const holder = copyOf.get(x.form || x.closest('[data-cui-rpc]'));
+    return holder ? [holder, ...holder.querySelectorAll('*')].flatMap((el) => {
+      const names = el.matches('input[type="hidden"]') ? (drawn.has(el.getAttribute('name')) ? [] : ['name', 'value']) : el.getAttributeNames().filter((n) => SENDS.test(n));
+      return names.length ? [JSON.stringify(names.map((n) => [n, mask(el.getAttribute(n) || '')]))] : [];
+    }) : [];
+  };
+  const reset = (x) => {
+    if (x.form) HTMLFormElement.prototype.reset.call(x.form);
+    else if (x.options) for (const o of x.options) o.selected = o.defaultSelected;
+    else if (/^(checkbox|radio)$/.test(x.type)) x.checked = x.defaultChecked;
+    else x.value = x.defaultValue;
+  };
+
+  // holdViews does for a scrolled box or a <details> what holdState does for
+  // a field: the one in its place is as many-th of the same kind.
+  const face = (el) => { const c = copyOf.get(el); return c && [el.localName, mask(idOf(c)), c.getAttribute('class')].join(' '); };
+  const kin = (el, looks) => [...document.getElementsByTagName(el.localName)].filter((x) => face(x) === looks);
+  const holdViews = () => {
+    const used = (el) => el.scrollTop || el.scrollLeft || (el.localName === 'details' && el.open !== copyOf.get(el).hasAttribute('open'));
+    const views = [...document.body.querySelectorAll('*')].filter((el) => copyOf.has(el) && used(el)).map((el) => {
+      const looks = face(el), all = kin(el, looks);
+      return { el, looks, i: all.indexOf(el), count: all.length, open: el.open, at: { top: el.scrollTop, left: el.scrollLeft, behavior: 'instant' } };
+    });
+    return () => {
+      for (const v of views.filter(({ el }) => !el.isConnected)) {
+        const now = kin(v.el, v.looks), to = now.length === v.count && now[v.i];
+        if (!to) continue;
+        if (to.localName === 'details') to.open = v.open;
+        to.scrollTo(v.at);
+      }
+    };
+  };
+
   // holdState notes each field's state and answers the function that puts it
   // back after the swap, in the field that took the place of a replaced one.
-  // That one answers the names of the fields whose text found no new place.
+  // That one answers the names of the fields whose text found no new place,
+  // and of those whose form got another target.
   const holdState = () => {
+    const showViews = holdViews();
     const focused = document.activeElement;
     const fields = [...document.querySelectorAll(FIELDS)].map((x) => ({ x, ...stateOf(x) }));
     const matter = fields.filter((f) => f.typed || f.x === focused);
     if (matter.length) for (const f of fields) f.above = above(f.x);
+    for (const f of matter) f.sends = target(f.x);
     return () => {
       const lost = fields.filter((f) => !f.x.isConnected);
       const key = (x, parts) => JSON.stringify([x.localName, x.type, x.name, mask(x.id), ...parts.map(([, text]) => text)]);
@@ -481,25 +561,30 @@ const liveReload = (swapOn) => {
         const olds = lost.filter((o) => keyOf(o) === mine), to = news.filter((n) => n.key === mine);
         return olds.length === to.length ? to[olds.indexOf(f)].x : null;
       };
-      const dropped = [];
+      const dropped = [], cleared = [];
+      const tell = (list, { x }) => { if (x.type !== 'hidden') list.push(x.name || x.id || x.localName); };
       for (const f of matter) {
-        const to = heir(f);
-        if (f.typed && !to) dropped.push(f.x.name || f.x.id || f.x.localName);
-        if (f.typed && to && (to !== f.x || f.picked)) restore(to, f);
+        const to = heir(f), sends = to && f.typed ? target(to) : [];
+        if (f.typed && !to) tell(dropped, f);
+        else if (f.typed && f.sends.some((s) => !sends.includes(s))) {
+          tell(cleared, f);
+          if (to === f.x) reset(to);
+        } else if (f.typed && (to !== f.x || f.picked)) restore(to, f);
         if (f.x === focused && to && to !== f.x) {
           to.focus({ preventScroll: true });
           try { to.setSelectionRange(...f.at); } catch (_) {}
         }
       }
       if (focused?.id && !focused.isConnected && !focused.matches(FIELDS)) document.getElementById(focused.id)?.focus({ preventScroll: true });
-      return dropped;
+      showViews();
+      return { dropped, cleared };
     };
   };
 
   // The head is a list of facts, not a tree: a meta is found by its name.
   const patchHead = (a, b) => {
-    const facts = (head) => [...head.querySelectorAll('meta, link:not([rel~="stylesheet"], [rel~="preload"], [rel~="prefetch"], [rel~="modulepreload"])')];
-    const metaKey = (n) => n.localName === 'meta' && ['name', 'property', 'http-equiv', 'media'].map((k) => n.getAttribute(k) || '').join(' ').trim();
+    const facts = (head) => [...head.querySelectorAll('meta:not([http-equiv]), link:not([rel~="stylesheet"], [rel~="preload"], [rel~="prefetch"], [rel~="modulepreload"])')];
+    const metaKey = (n) => n.localName === 'meta' && ['name', 'property', 'media'].map((k) => n.getAttribute(k) || '').join(' ').trim();
     const was = facts(a), now = facts(b), is = facts(document.head);
     const olds = new Set(was.map((n) => n.outerHTML)), news = new Set(now.map((n) => n.outerHTML));
     const kept = new Set(now.map(metaKey).filter(Boolean));
@@ -665,35 +750,34 @@ const liveReload = (swapOn) => {
   };
 
   // What a page loads from an address that does not say when its content
-  // changed: each build's answer is kept and compared. A script or a
-  // stylesheet is compared by its text, an image or a font by its headers.
+  // changed: a sum of each build's answer is kept and compared, with the name
+  // of the build that gave it.
   const assets = new Map();
-  const readText = async (url, cache) => {
-    const r = await ask(url, { cache });
-    return r.status + ' ' + await r.text();
-  };
-  const readHead = async (url) => {
-    const r = await ask(url, { method: 'HEAD', cache: 'no-store' });
-    return [r.status, ...['ETag', 'Content-Length', 'Last-Modified'].map((h) => r.headers.get(h))].join(' ');
+  const readAsset = async (url, cache) => {
+    const r = await ask(url, { cache }), bytes = new Uint8Array(await r.arrayBuffer());
+    let sum = r.status;
+    for (const byte of bytes) sum = Math.imul(sum ^ byte, 16777619);
+    return { sum: sum + ' ' + bytes.length, build: buildOf(r) };
   };
   const track = (e) => {
     const url = new URL(untag(e.name)), type = e.initiatorType, ours = url.pathname.startsWith('/__gofastr/');
     const sheet = type === 'link' && sheetLinks().some((l) => untag(l.href) === url.href);
     if (url.origin !== location.origin || assets.has(url.href) || !(sheet || /^(script|css|img|image)$/.test(type))) return;
     if (ours && (type !== 'script' || url.searchParams.has('v'))) return;
-    const read = sheet || type === 'script' || /\.css$/.test(url.pathname) ? readText : readHead;
-    assets.set(url.href, { sheet, read, was: read(url.href, 'force-cache').catch(() => null) });
+    assets.set(url.href, { sheet, was: readAsset(url.href, 'force-cache').catch(() => null) });
   };
 
-  const readAssets = async () => {
+  const readAssets = async (build) => {
     const edited = [];
     await Promise.all([...assets].map(async ([url, asset]) => {
       if (asset.sheet && !sheetLinks().some((l) => untag(l.href) === url)) return void assets.delete(url);
-      const now = await asset.read(url, 'reload');
-      if (now === await asset.was) return;
+      const now = await readAsset(url, 'reload'), was = await asset.was;
+      // The tab first read it after the restart, so the page may show another.
+      if (was?.build === build) full(new URL(url).pathname + ' may have changed');
+      if (now.sum === was?.sum) return;
       if (asset.sheet) edited.push([url, now]);
       // One that differs again was drawn for the request, not edited.
-      else if (await asset.read(url, 'reload') === now) full(new URL(url).pathname + ' changed');
+      else if ((await readAsset(url, 'reload')).sum === now.sum) full(new URL(url).pathname + ' changed');
     }));
     return edited;
   };
@@ -717,9 +801,9 @@ const liveReload = (swapOn) => {
   const readPanels = async (prior, next) => {
     const G = runtime(), out = [];
     const list = await ask(G._lp('/__gofastr/widgets') + '?page=' + encodeURIComponent(G._unlocalize(location.pathname)),
-      { headers: { 'X-Gofastr-Widget-Discovery': '1' } }).then((r) => (r.ok && !r.redirected ? r.json() : [])) || [];
+      { headers: { 'X-Gofastr-Widget-Discovery': '1' } }).then((r) => (r.ok && !r.redirected ? r.json().then((l) => l || []) : null));
     for (const [name, { cfg, ctx, root }] of Object.entries(G._widgets || {})) {
-      const entry = list.find((e) => e.cfg.name === name);
+      const entry = list?.find((e) => e.cfg.name === name);
       if (JSON.stringify(entry?.cfg) !== JSON.stringify(cfg)) full('the open ' + name + ' widget is set up differently');
       if (prior.doc.querySelector(widgetSel(name))) {
         if (!next.doc.querySelector(widgetSel(name))) full('the open ' + name + ' widget left the page');
@@ -728,7 +812,9 @@ const liveReload = (swapOn) => {
       const was = panels.get(name);
       if (was?.root !== root) full('the open ' + name + ' widget has nothing to compare with');
       const path = cfg.chromePath || '/core-ui/widget/' + name + '/chrome';
-      const doc = G._parseDoc(await getText(G._lp(ctx ? path + (path.includes('?') ? '&' : '?') + 'ctx=' + encodeURIComponent(ctx) : path), 'no-store'));
+      const read = async () => G._parseDoc(await getText(G._lp(ctx ? path + (path.includes('?') ? '&' : '?') + 'ctx=' + encodeURIComponent(ctx) : path), 'no-store'));
+      const doc = await read();
+      await learnDrawn(doc, read);
       out.push({ name, root, was: was.doc, now: doc });
     }
     return { list, open: out };
@@ -745,7 +831,9 @@ const liveReload = (swapOn) => {
     const t0 = performance.now(), G = runtime(), prior = base;
     if (!prior) full(missing);
     if (!next.ok) full('the new build redirects this page or answers it with an error');
+    if (!next.build) full(UNNAMED);
     if (next.url !== prior.url) full('the address changed');
+    if (prior.policy !== next.policy) full('the page\'s security headers changed');
     noteIds(next.doc);
     if (G._interceptOpen?.()) full('a page is open over another one');
     if (prior.scripts.join('\n') !== next.scripts.join('\n')) full('the page\'s scripts changed');
@@ -756,7 +844,9 @@ const liveReload = (swapOn) => {
       if (id.startsWith('#gofastr-signals')) continue;
       if (was === undefined || now === undefined || !alike(was, now)) full('the data in script ' + id + ' changed');
     }
-    const edited = await readAssets();
+    const edited = await readAssets(next.build);
+    drawn.clear();
+    await learnDrawn(next.doc, async () => (await readPage()).doc);
     const { list, open } = await readPanels(prior, next);
     const sheets = await swapSheets(prior, next, edited.map(([url]) => url)), ops = [];
     try {
@@ -776,9 +866,9 @@ const liveReload = (swapOn) => {
     patchHead(prior.doc.head, next.doc.head);
     patchSignals(seed(prior.doc), seed(next.doc));
     sheets.drop();
-    const dropped = settle();
+    const { dropped, cleared } = settle();
     for (const p of open) panels.set(p.name, { root: p.root, doc: p.now });
-    for (const [url, text] of edited) assets.get(url).was = text;
+    for (const [url, now] of edited) assets.get(url).was = now;
     shown = next.build;
     const mine = base = { ...next, adopted: prior.adopted, sheet: null };
     forget();
@@ -788,14 +878,18 @@ const liveReload = (swapOn) => {
     if (G._chromeCache) G._chromeCache = {};
     // Not _catalogPass: it closes a panel whose deep link the URL lacks. A
     // panel the last build had and the page does not show was closed here.
-    if (list.length) await G.loadModule('widgets');
-    for (const item of list) {
+    if (list?.length) await G.loadModule('widgets');
+    for (const name of list ? Object.keys(G._widgetCatalog || {}) : []) {
+      if (!list.some((e) => e.cfg.name === name)) delete G._widgetCatalog[name];
+    }
+    for (const item of list || []) {
       const known = hasOwn(G._widgetCatalog, item.cfg.name);
       (G._widgetCatalog ||= {})[item.cfg.name] = item;
       if (!item.hidden && !known) G._mountByName(item.cfg.name);
     }
     mine.sheet = await adoptedText(prior.adopted);
     console.info('[gofastr] swapped the new build in, ' + Math.round(performance.now() - t0) + ' ms');
+    if (cleared.length) console.warn('[gofastr] cleared what you had typed, since an address or a hidden field of its form changed: ' + cleared.join(', '));
     if (dropped.length) console.warn('[gofastr] the edit replaced a field you had typed in: ' + dropped.join(', '));
     const old = redrawn();
     if (old.length) console.info('[gofastr] still from the last build, until the server sends it again: ' + old.map(spot).join(', '));
@@ -804,6 +898,16 @@ const liveReload = (swapOn) => {
   // ---- A build that failed
 
   let failure = null;
+  // opened holds the dialogs and popovers in the order they last opened. A
+  // dialog says so by its attribute, a popover by an event.
+  const opened = [...document.querySelectorAll('dialog, [popover]')];
+  const opens = (el) => {
+    if (opened.includes(el)) opened.splice(opened.indexOf(el), 1);
+    opened.push(el);
+  };
+  new MutationObserver((l) => l.forEach(({ target }) => opens(target)))
+    .observe(document, { subtree: true, attributeFilter: ['open'] });
+  document.addEventListener('beforetoggle', ({ target: el, newState }) => { if (newState === 'open') opens(el); }, true);
   const css = (el, props) => { for (const k in props) el.style.setProperty(k, props[k]); return el; };
   const elem = (tag, props, text) => {
     const el = css(document.createElement(tag), props);
@@ -815,10 +919,9 @@ const liveReload = (swapOn) => {
   // inside it, and it re-enters the top layer above whatever opened last.
   const raise = () => {
     if (!failure) return;
-    const on = (el) => el !== failure && el.matches(':popover-open') && el.popover !== 'manual';
-    const top = [...document.querySelectorAll('dialog:modal')].at(-1) || document.documentElement;
+    const top = opened.findLast((el) => el.matches('dialog:modal')) || document.documentElement;
     // Inside an open popover, a click on the report does not close it.
-    const parent = [...top.querySelectorAll('[popover]')].filter(on).at(-1) || top;
+    const parent = opened.findLast((el) => popped(el) && el.popover !== 'manual' && top.contains(el)) || top;
     if (failure.parentNode !== parent) parent.append(failure);
     if (!failure.showPopover) return;
     if (failure.matches(':popover-open')) failure.hidePopover();

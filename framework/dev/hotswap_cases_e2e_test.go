@@ -236,10 +236,22 @@ func TestHotSwapKeepsWhatWasTyped(t *testing.T) {
 		long = append(long, fmt.Sprintf("n%d", i))
 	}
 	qty := func(n string) string { return name(n) + `<input name="qty">` }
+	const box = `<div class="box" style="height: 20px; width: 20px; overflow: auto"><p style="height: 200px; width: 200px">tall and wide</p></div>`
+	const clobber = `<input name="id"><input name="children"><input name="attributes"><input name="className"><button name="reset">x</button>`
+	const boxes = box + box + `<details><summary>a</summary>x</details><details><summary>b</summary>x</details><details open><summary>c</summary>x</details>`
 	runSwapCases(t, []swapCase{
 		{name: "a form gets a wrapper", first: markup(form("", field)), script: typed, next: markup(`<div class="box">` + form("", field) + `</div>`), want: kept},
-		{name: "a form gets another action path", first: markup(form(` data-cui-rpc="/a"`, field)), script: typed + `window.__form = document.querySelector('#f');`, next: markup(form(` data-cui-rpc="/b"`, field)),
-			want: map[string]string{state: "typed/nm/1/3", `window.__form.isConnected`: "false", `document.querySelector('#f').getAttribute('data-cui-rpc')`: "/b"}},
+		{name: "a form is wired differently", first: markup(form(` data-cui-rpc="/a" data-cui-rpc-signal="a"`, field)), script: typed + `window.__form = document.querySelector('#f');`, next: markup(form(` data-cui-rpc="/a" data-cui-rpc-signal="b"`, field)),
+			want: map[string]string{state: "typed/nm/1/3", `window.__form.isConnected`: "false", `document.querySelector('#f').getAttribute('data-cui-rpc-signal')`: "b"}},
+		{name: "a form whose fields are named as properties", first: markup(form("", field+clobber)), script: typed, next: markup(`<div>` + form(` class="wide"`, field+clobber) + `</div>`), want: kept},
+		{name: "a form gets one more button", first: markup(form(` action="/a"`, field+`<button>Save</button>`)), script: typed, next: markup(form(` action="/a"`, field+`<button>Save</button><button formaction="/b">Send</button><input type="hidden" name="more" value="1">`)), want: kept},
+		{name: "a hidden field the page set", first: markup(form("", field+`<input type="hidden" name="who" value="">`)), script: typed + `document.querySelector('[name=who]').value = 'ann';`, next: markup(`<div>` + form("", field+`<input type="hidden" name="who" value="">`) + `</div>`),
+			want: map[string]string{state: "typed/nm/1/3", `document.querySelector('[name=who]').value`: "ann"}},
+		{name: "a scrolled box and an open part", first: markup(form(` data-cui-rpc="/a" data-cui-rpc-signal="a"`, boxes)), script: `document.querySelector('.box').scrollLeft = 20; const b = document.querySelectorAll('.box')[1]; b.classList.add('seen'); b.scrollTop = 40; b.scrollLeft = 30; document.querySelectorAll('details')[1].open = true; document.querySelectorAll('details')[2].open = false;`,
+			next: markup(form(` data-cui-rpc="/a" data-cui-rpc-signal="b"`, `<div>new</div>`+boxes)),
+			want: map[string]string{`[...document.querySelectorAll('.box')].map((x) => x.scrollTop + '-' + x.scrollLeft).join()`: "0-20,40-30", `[...document.querySelectorAll('details')].map((x) => x.open).join()`: "false,true,false"}},
+		{name: "one more scrolled box", first: markup(`<div>` + boxes + `</div>`), script: `document.querySelectorAll('.box')[1].scrollTop = 40;`, next: markup(`<div><section>` + boxes + `</section></div>` + boxes),
+			want: map[string]string{`[...document.querySelectorAll('.box')].map((x) => x.scrollTop).join()`: "0,0,0,0"}},
 		{name: "fields change places", first: markup(form("", `<p>`+field+`</p><p><input id="two"></p>`)), script: typed + `document.querySelector('#two').value = 'second';`, next: markup(form("", `<p><input id="two"></p><p>`+field+`</p>`)),
 			want: map[string]string{state: "typed/nm/1/3", `document.querySelector('#two').value`: "second"}},
 		{name: "a wrapper around every kind of field", first: markup(form("", `<input type="checkbox" id="c"><input type="radio" name="r" id="r1" checked><input type="radio" name="r" id="r2"><textarea id="t"></textarea>`+pick("", ""))),
@@ -250,6 +262,14 @@ func TestHotSwapKeepsWhatWasTyped(t *testing.T) {
 			want: map[string]string{texts("#people li"): "bob,dee", `[...document.querySelectorAll('#people input')].map((x) => x.value).join()`: ","}},
 		{name: "a row of a long list", first: markup(people(qty, long[1:]...)), script: `document.querySelectorAll('#people input')[4].value = '7';`, next: markup(strings.ReplaceAll(people(qty, long...), "<li>", `<li class="row">`)),
 			want: map[string]string{`[...document.querySelectorAll('#people input')].filter((x) => x.value).map((x) => x.value + x.closest('.row').textContent).join()`: "7n5", `document.querySelectorAll('#people .row').length`: "601"}},
+		{name: "what the page added to a form", first: markup(form(` data-cui-rpc="/a"`, `<div id="tips"><p>one</p></div>`+clobber)), script: `document.querySelector('#tips').append(document.querySelector('#tips p').cloneNode(true));`, next: markup(form(` data-cui-rpc="/b"`, `<div id="tips"><p>one</p></div>`+clobber)),
+			reload: "the page has changed what is inside form#f"},
+		{name: "what the page added to a removed part", first: markup(`<div id="box"><section><p class="tip">one</p></section></div>`), script: `document.querySelector('#box section').append('mine');`, next: markup(`<div id="box"></div>`),
+			reload: "the page has changed what the edit removes from div#box"},
+		{name: "an open dialog in a form", first: markup(form(` data-cui-rpc="/a"`, `<dialog id="ask"><p>sure?</p></dialog>`)), script: `document.querySelector('#ask').showModal();`, next: markup(form(` data-cui-rpc="/b"`, `<dialog id="ask"><p>sure?</p></dialog>`)),
+			reload: "an open dialog or popover is inside what the edit replaces"},
+		{name: "an open popover the edit wraps", first: markup(`<div id="box"><div id="pop" popover>x</div></div>`), script: `document.querySelector('#pop').showPopover();`, next: markup(`<div id="box"><section><div id="pop" popover>x</div></section></div>`),
+			reload: "an open dialog or popover is inside what the edit replaces"},
 		{name: "what the page wrote in a form", first: markup(form(` data-cui-rpc="/a"`, `<p id="tip">one</p>`)), script: `document.querySelector('#tip').firstChild.data = 'mine';`, next: markup(form(` data-cui-rpc="/b"`, `<p id="tip">one</p>`)),
 			reload: "the page has changed what is inside form#f", want: map[string]string{texts("#tip"): "one"}},
 		{name: "one more field that looks the same", first: markup(`<div id="box"><p><input></p><p><input></p></div>`), script: `document.querySelector('#box input').value = 'typed';`, next: markup(`<div id="box"><section><p><input></p><p><input></p><p><input></p></section></div>`),
@@ -262,18 +282,99 @@ func TestHotSwapKeepsWhatWasTyped(t *testing.T) {
 	})
 }
 
+// Text typed for one record is not left in a form that now sends it to another.
+func TestHotSwapClearsTextTypedForAnotherTarget(t *testing.T) {
+	const field = `<input id="nm" name="nm"><input type="checkbox" id="c"><select id="s"><option>one</option><option>two</option></select>`
+	form := func(attrs, more string) string {
+		return `<form id="f"` + attrs + `>` + field + more + `<button name="reset">x</button></form>`
+	}
+	hidden := func(v string) string { return form("", `<input type="hidden" name="id" value="`+v+`">`) }
+	button := func(id string) string {
+		return form("", `<button type="button" data-cui-rpc="/reply" data-param-id="`+id+`">Reply</button>`)
+	}
+	for name, builds := range map[string][2]string{
+		"a form's action":         {form(` action="/t/7"`, ""), form(` action="/t/8"`, "")},
+		"a form's request":        {form(` data-cui-rpc="/t/7"`, ""), form(` data-cui-rpc="/t/8"`, "")},
+		"a hidden field":          {hidden("7"), hidden("8")},
+		"a wrapped form":          {hidden("7"), `<div>` + hidden("8") + `</div>`},
+		"a button's request":      {button("7"), button("8")},
+		"a removed button":        {form("", `<button formaction="/t/7">Go</button>`), form("", "")},
+		"a part with one request": {`<div data-cui-rpc="/t">` + field + `<input type="hidden" name="id" value="7"></div>`, `<div data-cui-rpc="/t">` + field + `<input type="hidden" name="id" value="8"></div>`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := firstBuild()
+			b.raw = fixed(builds[0])
+			s := newSwapSite(t, b)
+			s.do("type", chromedp.Evaluate[chromedp.Void](hearWarnings+`document.querySelector('#nm').value = 'for seven'; document.querySelector('#c').checked = true; document.querySelector('#s').value = 'two'; document.querySelector('#note').value = 'kept'; undefined`))
+			b.raw = fixed(builds[1])
+			s.swapTo(b)
+			s.wait(`window.__warned`)
+			s.want(`window.__warned`, "[gofastr] cleared what you had typed, since an address or a hidden field of its form changed: nm, c, s")
+			s.want(`[document.querySelector('#nm').value, document.querySelector('#c').checked, document.querySelector('#s').value, document.querySelector('#note').value].join()`, ",false,one,kept")
+		})
+	}
+	t.Run("a reset that a module hears, and no word about a field left empty", func(t *testing.T) {
+		b := firstBuild()
+		b.raw = fixed(form(` action="/t/7"`, ""))
+		s := newSwapSite(t, b)
+		s.do("focus", chromedp.Evaluate[chromedp.Void](hearWarnings+`document.querySelector('#nm').focus(); document.querySelector('#f').addEventListener('reset', () => { window.__reset = true; })`))
+		b.raw = fixed(form(` action="/t/8"`, ""))
+		s.swapTo(b)
+		s.want(`[document.activeElement.id, window.__reset, window.__warned].join()`, "nm,,")
+		s.do("type", chromedp.Evaluate[chromedp.Void](`document.querySelector('#nm').value = 'for eight'; undefined`))
+		b.raw = fixed(form(` action="/t/9"`, ""))
+		s.swapTo(b)
+		s.want(`[document.querySelector('#nm').value, window.__reset].join()`, ",true")
+	})
+	// A page's own token and a panel's are drawn for every render.
+	t.Run("a token", func(t *testing.T) {
+		var renders atomic.Int64
+		token := func(name string) string {
+			return fmt.Sprintf(`<input type="hidden" name="%s" value="t%d">`, name, renders.Add(1))
+		}
+		b := firstBuild()
+		b.inModal = func() string { return `<form id="in-quick">` + token("panel") + `<input id="q"></form>` }
+		s := newSwapSite(t, b)
+		b.raw = func() string { return form("", `<input type="hidden" name="id" value="7">`+token("page")) }
+		s.swapTo(b)
+		s.do("open the modal", chromedp.Click(chromedp.CSS("#open")), chromedp.WaitVisible(chromedp.CSS("#q")))
+		s.wait(`document.activeElement.id === 'q'`)
+		s.do("type", chromedp.Evaluate[chromedp.Void](`document.querySelector('#nm').value = 'page'; document.querySelector('#q').value = 'panel'; undefined`))
+		for _, b.greeting = range []string{"one", "two"} {
+			s.swapTo(b)
+			s.want(`['nm', 'q', 'greeting'].map((id) => { const x = document.getElementById(id); return x.value || x.textContent; }).join()`, "page,panel,"+b.greeting)
+		}
+		// The same field, once the render no longer fills it anew.
+		for i, want := range []string{"", "eight", ""} {
+			b.raw = fixed(form("", fmt.Sprintf(`<input type="hidden" name="page" value="%d">`, 8+i/2)))
+			b.greeting = fmt.Sprint(i)
+			s.swapTo(b)
+			s.want(`document.querySelector('#nm').value`, want)
+			s.do("type", chromedp.Evaluate[chromedp.Void](`document.querySelector('#nm').value = 'eight'; undefined`))
+		}
+	})
+}
+
+// hearWarnings keeps the last console warning in window.__warned.
+const hearWarnings = `(() => { const warn = console.warn; console.warn = (...a) => { window.__warned = a.join(' '); warn(...a); }; })();`
+
 func TestHotSwapSaysWhichTextItDropped(t *testing.T) {
 	b := firstBuild()
-	b.raw = fixed(`<p><input name="old-field"></p>`)
+	b.raw = fixed(`<p><input name="old-field"><input type="hidden" name="set"></p>`)
 	s := newSwapSite(t, b)
-	s.do("type", chromedp.Evaluate[chromedp.Void](`(() => {
-		document.querySelector('[name=old-field]').value = 'typed';
-		const warn = console.warn; console.warn = (...a) => { window.__warned = a.join(' '); warn(...a); };
-	})()`))
+	s.do("type", chromedp.Evaluate[chromedp.Void](hearWarnings+`document.querySelector('[name=old-field]').value = 'typed'; document.querySelector('[name=set]').value = 'by the page'; undefined`))
 	b.raw = fixed(`<p>no field</p>`)
 	s.swapTo(b)
 	s.wait(`window.__warned`)
 	s.want(`window.__warned`, "[gofastr] the edit replaced a field you had typed in: old-field")
+}
+
+// policy is one that names what a render drew for its own inline blocks.
+func policy(drawn string) func(*swapBuild) {
+	return func(b *swapBuild) {
+		b.head = `<meta http-equiv="Content-Security-Policy" content="img-src 'self' 'nonce-` + drawn + `'">`
+		b.header = http.Header{"Content-Security-Policy": {"style-src 'self' 'unsafe-inline'; img-src 'self' 'nonce-" + drawn + "' 'sha256-" + drawn + "'"}}
+	}
 }
 
 func TestHotSwapMarkup(t *testing.T) {
@@ -321,7 +422,14 @@ func TestHotSwapMarkup(t *testing.T) {
 		{name: "a template", first: markup(`<template id="tpl"><b>one</b></template>`), next: markup(`<template id="tpl"><b>two</b></template>`), want: map[string]string{`document.querySelector('#tpl').content.textContent`: "two"}},
 		{name: "a style block in the body", first: markup(`<style>#tip { color: red }</style>`), next: markup(`<style>#tip { color: blue }</style>`), reload: "a <style> in the page body changed"},
 		{name: "a style block new to the body", first: markup(`<div id="box"></div>`), next: markup(`<div id="box"><section><style>#tip { color: blue }</style></section></div>`), reload: "a <style> in the page body changed"},
+		{name: "a stricter policy", first: func(b *swapBuild) {}, next: func(b *swapBuild) { b.header = http.Header{"Content-Security-Policy": {"img-src 'none'"}} }, reload: "the page's security headers changed"},
+		{name: "another referrer policy", first: func(b *swapBuild) {}, next: func(b *swapBuild) { b.header = http.Header{"Referrer-Policy": {"no-referrer"}} }, reload: "the page's security headers changed"},
+		{name: "a policy with a nonce and a hash", first: policy("a"), next: policy("b"),
+			// Another policy in the head would count beside the first.
+			want: map[string]string{`[...document.querySelectorAll('meta[http-equiv]')].map((m) => m.content).join()`: "img-src 'self' 'nonce-a'"}},
+		{name: "a policy in the head", first: func(b *swapBuild) { b.head = `<meta http-equiv="Content-Security-Policy" content="img-src *">` }, next: func(b *swapBuild) { b.head = `<meta http-equiv="Content-Security-Policy" content="img-src 'none'">` }, reload: "the page's security headers changed"},
 		{name: "a style block in the head", first: func(b *swapBuild) { b.head = `<style>#tip { color: red }</style>` }, next: func(b *swapBuild) { b.head = `<style>#tip { color: blue }</style>` }, reload: "a <style> in the head changed"},
+		{name: "a script turns into a module", first: markup(`<script src="/extra.js?m"></script>`), next: markup(`<script src="/extra.js?m" type="module"></script>`), reload: "the page's scripts changed"},
 		{name: "another script", first: func(*swapBuild) {}, next: markup(`<script src="/extra.js?more"></script>`), reload: "the page's scripts changed"},
 		{name: "a title and the head's facts",
 			first: func(b *swapBuild) {
@@ -382,6 +490,17 @@ func TestHotSwapGivesNewMarkupItsOwnIDs(t *testing.T) {
 	s.swapTo(b)
 	s.want(`[...document.querySelectorAll('#blocks a')].map((x) => document.querySelector(x.getAttribute('href')).textContent).join()`, "zero,half,one,two?")
 	s.want(`window.__first === document.querySelectorAll('#blocks section')[2]`, "true")
+
+	// A fixed id that turns into a counted one is an edit.
+	var n atomic.Int64
+	for _, id := range []string{"intro", "block-%d"} {
+		blocks := process("zero", "half", "one", "two?")
+		b.raw = func() string {
+			return blocks() + fmt.Sprintf(`<h5 id="%s">x</h5>`, strings.Replace(id, "%d", fmt.Sprint(100+n.Add(1)), 1))
+		}
+		s.swapTo(b)
+	}
+	s.want(`/^block-\d+$/.test(document.querySelector('h5').id)`, "true")
 }
 
 func TestHotSwapSignals(t *testing.T) {
@@ -433,6 +552,25 @@ func TestHotSwapWidgets(t *testing.T) {
 		s.swapTo(b)
 		s.do("let a mount land", chromedp.Sleep(300*time.Millisecond))
 		s.want(`!!document.querySelector('#side-note')?.checkVisibility()`, "false")
+	})
+	t.Run("a closed one that left the page", func(t *testing.T) {
+		b := firstBuild()
+		b.extra, b.panel, b.shut = true, "one", true
+		s := newSwapSite(t, b)
+		const known = `Object.keys(window.__gofastr._widgetCatalog).sort().join()`
+		s.wait(known + ` === 'quick,second,side'`)
+		s.do("fail the next question about widgets", chromedp.Evaluate[chromedp.Void](`(() => {
+			const G = window.__gofastr, get = G.fetch || window.fetch;
+			G.fetch = (url, init) => (String(url).includes('/__gofastr/widgets') ? (G.fetch = get, Promise.resolve(new Response('', { status: 500 }))) : get(url, init));
+		})()`))
+		b.elsewhere = true
+		s.swapTo(b)
+		s.want(known, "quick,second,side")
+		b.greeting = "edited"
+		s.swapTo(b)
+		s.want(known, "quick,side")
+		s.do("ask for it", chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('second')`))
+		s.want(`!!document.querySelector('#second-title')`, "false")
 	})
 	t.Run("an open one with nothing to compare", func(t *testing.T) {
 		b := firstBuild()

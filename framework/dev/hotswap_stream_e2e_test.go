@@ -203,7 +203,15 @@ func TestHotSwapNamesAReplacedServerTimingHeader(t *testing.T) {
 	s.do("open the page", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitReady(chromedp.CSS("#greeting")))
 	s.wait(`window.__gofastrLiveReload?.build`)
 	s.do("let the page be read", chromedp.Sleep(400*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__kept = true`))
-	b.greeting = "edited"
+	b.greeting, b.header = "edited", nil
+	s.reloadTo(b, "something replaces the Server-Timing header")
+	s.want(`document.querySelector('#greeting').textContent`, "edited")
+}
+
+func TestHotSwapReloadsWhenTheHeaderGoes(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	b.header, b.greeting = http.Header{"Server-Timing": {"db;dur=5"}}, "edited"
 	s.reloadTo(b, "something replaces the Server-Timing header")
 	s.want(`document.querySelector('#greeting').textContent`, "edited")
 }
@@ -253,6 +261,8 @@ func TestHotSwapStopsWhenThePageMovesOn(t *testing.T) {
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	asked, release := make(chan struct{}), make(chan struct{})
+	answer := sync.OnceFunc(func() { close(release) })
+	defer answer()
 	b.primary, b.greeting = "#b00020", "edited"
 	b.css = func(http.ResponseWriter) bool {
 		select {
@@ -270,7 +280,7 @@ func TestHotSwapStopsWhenThePageMovesOn(t *testing.T) {
 		t.Fatal("the page never asked for the new app.css")
 	}
 	s.do("leave the page", chromedp.Click(chromedp.CSS("#to-other")), chromedp.WaitVisible(chromedp.CSS("#panel")))
-	close(release)
+	answer()
 	s.wait(`document.readyState === 'complete' && !window.__kept`)
 	s.want(`window.__gofastrLiveReload.reason + location.pathname`, "the page moved on while the swap was loading/other")
 }
@@ -407,6 +417,35 @@ func TestFailurePanelOverAPopover(t *testing.T) {
 	s.want(`document.querySelector('fui-dev-failure')`, "null")
 	s.want(`window.__outside`, "undefined")
 	s.want(open, "true/kept/in-box")
+}
+
+// The dialog or popover on top is the one opened last, wherever it is in the
+// page. Everything outside a modal dialog is inert.
+func TestFailurePanelInsideTheLastOneOpened(t *testing.T) {
+	for name, tc := range map[string]struct{ markup, open, top string }{
+		"dialogs":            {`<dialog id="a"><p>a</p></dialog><dialog id="b"><p>b</p></dialog>`, `document.querySelector('#b').showModal(); document.querySelector('#a').showModal()`, "a"},
+		"again":              {`<dialog id="a"><p>a</p></dialog><dialog id="b"><p>b</p></dialog>`, `const [a, b] = document.querySelectorAll('dialog'); a.showModal(); b.showModal(); a.close(); a.showModal()`, "a"},
+		"closed":             {`<dialog id="a"><p>a</p></dialog><dialog id="b"><p>b</p></dialog>`, `const [a, b] = document.querySelectorAll('dialog'); a.showModal(); b.showModal(); b.close()`, "a"},
+		"before this script": {`<dialog id="a"><p>a</p></dialog><script>document.querySelector('#a').showModal()</script>`, ``, "a"},
+		"a manual popover":   {`<dialog id="a"><p>a</p><div id="t" popover="manual">t</div></dialog>`, `document.querySelector('#a').showModal(); document.querySelector('#t').showPopover()`, "a"},
+		"a popover behind":   {`<dialog id="a"><p>a</p></dialog><div id="t" popover>t</div>`, `document.querySelector('#a').showModal(); document.querySelector('#t').showPopover()`, "a"},
+		"popovers":           {`<div id="a" popover>a</div><div id="b" popover><button popovertarget="a">a</button></div>`, `document.querySelector('#b').showPopover(); document.querySelector('#b button').click()`, "a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := firstBuild()
+			b.raw = fixed(tc.markup)
+			s := newSwapSite(t, b)
+			s.do("open them", chromedp.Evaluate[chromedp.Void](`(() => { `+tc.open+`; })()`))
+			s.serve(heldBuild("build-failed", "boom.go:3:1"))
+			s.wait(`document.querySelector('fui-dev-failure')?.matches(':popover-open')`)
+			s.want(`document.querySelector('fui-dev-failure').parentNode.id`, tc.top)
+			var x, y float64
+			_, _ = fmt.Sscan(s.eval(`(() => { const r = document.querySelector('fui-dev-failure').shadowRoot.querySelector('button').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2].join(' '); })()`), &x, &y)
+			s.do("hide the report", chromedp.MouseClickXY(x, y))
+			s.want(`document.querySelector('fui-dev-failure')`, "null")
+			s.want(`document.querySelector('#`+tc.top+`').matches(':modal, :popover-open')`, "true")
+		})
+	}
 }
 
 // Whatever opens or closes while the report shows, the report stays on top.

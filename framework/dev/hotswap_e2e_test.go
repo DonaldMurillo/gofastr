@@ -46,37 +46,39 @@ var swapPanel = registry.RegisterStyle("swap-panel", func(t style.Theme) string 
 
 // swapBuild is what one build of the fixture app renders.
 type swapBuild struct {
-	greeting string
-	lead     string // the greeting's class
-	rows     []string
-	card     string // a component no other part of the page uses
-	modal    string // the quick panel's note
-	href     string // the rows' form action
-	poll     string // a polled region's text
-	primary  string
-	pad      string
-	js       string // /extra.js, served without a version
-	site     string // /site.css, served without a version
-	data     string // a JSON block a module would read
-	extra    bool   // a second modal and its button
-	qty      int    // a number the page's own script may change
-	renders  *atomic.Int64
-	css      func(http.ResponseWriter) bool // answers app.css when it reports true
-	routes   []string
-	status   int                  // answered by "/" when set
-	redirect string               // where "/" sends the browser when set
-	title    string               // the page's title, "Home" when empty
-	raw      func() string        // markup at the end of the page, asked for on every render
-	head     string               // markup at the end of the head
-	header   http.Header          // set over the page's own
-	mount    func(*router.Router) // more routes
-	files    map[string]string    // bodies served by path, whatever the query
-	patience string               // milliseconds a new stylesheet is waited for, ten seconds when empty
-	panel    string               // a floating panel's text, shown from the start
-	shut     bool                 // the floating panel starts closed
-	stuck    bool                 // the quick modal ignores a click outside
-	over     bool                 // "/other" opens over "/"
-	pwa      bool
+	greeting  string
+	lead      string // the greeting's class
+	rows      []string
+	card      string // a component no other part of the page uses
+	modal     string // the quick panel's note
+	tip       string // the rows' form title
+	poll      string // a polled region's text
+	primary   string
+	pad       string
+	js        string        // /extra.js, served without a version
+	site      string        // /site.css, served without a version
+	data      string        // a JSON block a module would read
+	extra     bool          // a second modal and its button
+	inModal   func() string // more of the modal
+	elsewhere bool          // the second modal belongs to "/other" alone
+	qty       int           // a number the page's own script may change
+	renders   *atomic.Int64
+	css       func(http.ResponseWriter) bool // answers app.css when it reports true
+	routes    []string
+	status    int                  // answered by "/" when set
+	redirect  string               // where "/" sends the browser when set
+	title     string               // the page's title, "Home" when empty
+	raw       func() string        // markup at the end of the page, asked for on every render
+	head      string               // markup at the end of the head
+	header    http.Header          // set over the page's own
+	mount     func(*router.Router) // more routes
+	files     map[string]string    // bodies served by path, whatever the query
+	patience  string               // milliseconds a new stylesheet is waited for, ten seconds when empty
+	panel     string               // a floating panel's text, shown from the start
+	shut      bool                 // the floating panel starts closed
+	stuck     bool                 // the quick modal ignores a click outside
+	over      bool                 // "/other" opens over "/"
+	pwa       bool
 }
 
 // fixed is markup that every render repeats.
@@ -127,7 +129,7 @@ func (b swapBuild) app() *app.App {
 }
 
 func (b swapBuild) mountWidgets(rt *router.Router) {
-	quick := preset.Modal("quick").Hidden().LabelledBy("quick-title").Pages("/").Slot("body", app.NewStaticComponent(b.quick())).Build()
+	quick := preset.Modal("quick").Hidden().LabelledBy("quick-title").Pages("/").Slot("body", app.NewContextComponent(func(context.Context) render.HTML { return b.quick() })).Build()
 	quick.CloseOnClickOutside = !b.stuck
 	widget.Mount(rt, &quick)
 	if b.panel != "" {
@@ -136,7 +138,11 @@ func (b swapBuild) mountWidgets(rt *router.Router) {
 		widget.Mount(rt, &side)
 	}
 	if b.extra {
-		second := preset.Modal("second").Hidden().LabelledBy("second-title").Pages("/").Slot("body", app.NewStaticComponent(render.Raw(`<h2 id="second-title">Second</h2>`))).Build()
+		on := "/"
+		if b.elsewhere {
+			on = "/other"
+		}
+		second := preset.Modal("second").Hidden().LabelledBy("second-title").Pages(on).Slot("body", app.NewStaticComponent(render.Raw(`<h2 id="second-title">Second</h2>`))).Build()
 		widget.Mount(rt, &second)
 	}
 }
@@ -193,7 +199,7 @@ func (b swapBuild) serveImpatient(w http.ResponseWriter, r *http.Request, next h
 func (b swapBuild) home() render.HTML {
 	rows := make([]render.HTML, len(b.rows))
 	for i, row := range b.rows {
-		rows[i] = render.Raw(fmt.Sprintf(`<li class="row"><span>%s</span><form action="%s"><input name="%s" aria-label="%s"></form></li>`, row, b.href, row, row))
+		rows[i] = render.Raw(fmt.Sprintf(`<li class="row"><span>%s</span><form action="/save" title="%s"><input name="%s" aria-label="%s"></form></li>`, row, b.tip, row, row))
 	}
 	parts := []render.HTML{
 		render.Raw(`<h1>Home</h1><p id="greeting" class="` + b.lead + `">` + html.EscapeString(b.greeting) + `</p>`),
@@ -236,7 +242,12 @@ func (b swapBuild) other() render.HTML {
 }
 
 func (b swapBuild) quick() render.HTML {
+	more := ""
+	if b.inModal != nil {
+		more = b.inModal()
+	}
 	return render.Join(
+		render.Raw(more),
 		render.Raw(`<h2 id="quick-title">Quick</h2><p id="quick-note">`+html.EscapeString(b.modal)+`</p><p><label for="quick-in">Name</label> <input id="quick-in"></p>`),
 		swapPanel.WrapHTML(render.Raw(`<div id="quick-panel">panel</div>`)),
 	)
@@ -341,7 +352,7 @@ func (s *swapSite) reloadTo(b swapBuild, reason string) {
 }
 
 func firstBuild() swapBuild {
-	return swapBuild{greeting: "hello", lead: "lead", rows: []string{"ann", "bob", "cid"}, modal: "first note", href: "/save", pad: "11px", js: "window.__extra = 1;"}
+	return swapBuild{greeting: "hello", lead: "lead", rows: []string{"ann", "bob", "cid"}, modal: "first note", tip: "one", pad: "11px", js: "window.__extra = 1;"}
 }
 
 const (
@@ -378,10 +389,10 @@ func TestHotSwapKeepsThePage(t *testing.T) {
 	})
 	t.Run("list rows and an attribute", func(t *testing.T) {
 		b.rows = []string{"abe", "ann", "cid", "dee"}
-		b.href = "/store"
+		b.tip = "two"
 		s.swapTo(b)
 		s.want(`[...document.querySelectorAll('#rows span')].map((e) => e.textContent).join()`, "abe,ann,cid,dee")
-		s.want(`[...document.querySelectorAll('#rows form')].every((f) => f.getAttribute('action') === '/store')`, "true")
+		s.want(`[...document.querySelectorAll('#rows form')].every((f) => f.title === 'two')`, "true")
 	})
 	t.Run("a dialog new to the page", func(t *testing.T) {
 		b.extra = true

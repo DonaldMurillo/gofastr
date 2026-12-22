@@ -34,7 +34,7 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevHoldServesItsReloadScript
   - id: page-gives-way-to-an-app-without-a-stream
-    rule: When the stream the hold page follows is refused after it was open, the page asks for its own address and reloads once the answer is not a 5xx, so an app started with GOFASTR_DEV_LIVERELOAD=0 replaces the report.
+    rule: When the stream the hold page follows is refused after it was open, the page asks for holdScriptURL, which the hold answers with X-Gofastr-Dev, and reloads once the answer is neither the hold's nor a 5xx, so an app started with GOFASTR_DEV_LIVERELOAD=0 replaces the report and answers its page's own address only for the reload.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevHoldGivesWayToAnAppWithoutLiveReload
   - id: output-is-escaped-stripped-and-tailed

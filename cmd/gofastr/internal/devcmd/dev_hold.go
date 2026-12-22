@@ -153,6 +153,7 @@ func (h *devHold) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveLiveReload(w, r)
 		return
 	case holdScriptURL:
+		w.Header().Set("X-Gofastr-Dev", "script")
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = fmt.Fprint(w, holdReloadJS)
@@ -236,8 +237,8 @@ const holdScriptURL = "/__gofastr/dev-hold.js"
 var holdReloadJS = "(() => {\n" + devmode.FollowJS + `  const id = document.currentScript.dataset.holdId;
   follow('/__livereload', (es) => es.addEventListener('ready', (e) => {
     if (e.data !== id) location.reload();
-  }), { refused: () => fetch(location.href, { headers: { Accept: 'text/html' }, cache: 'no-store' })
-    .then((r) => { if (r.status < 500) location.reload(); }, () => {}) });
+  }), { refused: () => fetch('` + holdScriptURL + `', { cache: 'no-store', redirect: 'manual' })
+    .then((r) => { if (r.status < 500 && !r.headers.has('X-Gofastr-Dev')) location.reload(); }, () => {}) });
 })();`
 
 func holdPage(title, lead, detail, id string) string {

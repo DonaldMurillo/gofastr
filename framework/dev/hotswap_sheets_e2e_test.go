@@ -21,6 +21,33 @@ func sheetFiles(head string, files map[string]string) func(*swapBuild) {
 	return func(b *swapBuild) { b.head, b.files = head, files }
 }
 
+// drawing serves an image as a file whose size and time say nothing new.
+func drawing(class string) func(*router.Router) {
+	return func(rt *router.Router) {
+		rt.Get("/pic.svg", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.ServeContent(w, r, "pic.svg", time.Unix(1, 0), strings.NewReader(`<svg xmlns="http://www.w3.org/2000/svg" class="`+class+`"/>`))
+		}))
+	}
+}
+
+// The tab's first look at a file can reach the build that replaced the file.
+func TestHotSwapDoesNotTakeANewFileForTheOldOne(t *testing.T) {
+	b := firstBuild()
+	b.mount = drawing("a")
+	s := newSwapSite(t, b)
+	s.do("show the image and hold the tab's own request", chromedp.Evaluate[chromedp.Void](`(() => {
+		const G = window.__gofastr, get = G.fetch || window.fetch;
+		G.fetch = (url, init) => (String(url).includes('/pic.svg') && !window.__send ? new Promise((done) => { window.__send = () => done(get(url, init)); }) : get(url, init));
+		const img = document.createElement('img'); img.src = '/pic.svg'; img.id = 'mine'; document.body.append(img);
+	})()`))
+	s.wait(`window.__send`)
+	b.mount = drawing("b")
+	s.serve(b.handler(t))
+	s.do("send it", chromedp.Sleep(400*time.Millisecond), chromedp.Evaluate[chromedp.Void](`window.__send()`))
+	s.wait(`document.readyState === 'complete' && !window.__kept`)
+	s.want(`window.__gofastrLiveReload.reason`, "/pic.svg may have changed")
+}
+
 func top(id string) string {
 	return `getComputedStyle(document.querySelector('` + id + `')).marginTop`
 }
@@ -38,14 +65,13 @@ func TestHotSwapSheets(t *testing.T) {
 		{name: "an image drawn for each request", first: func(b *swapBuild) {
 			b.raw = fixed(`<img id="pic" alt="" src="/chart.svg">`)
 			b.mount = func(rt *router.Router) {
-				draw := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				rt.Get("/chart.svg", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "image/svg+xml")
-					w.Header().Set("ETag", fmt.Sprintf(`"%d"`, drawn.Add(1)))
-				})
-				rt.Get("/chart.svg", draw)
-				rt.Handle(http.MethodHead, "/chart.svg", draw)
+					_, _ = fmt.Fprintf(w, `<svg xmlns="http://www.w3.org/2000/svg" id="n%d"/>`, drawn.Add(1))
+				}))
 			}
 		}, next: func(b *swapBuild) { b.greeting = "edited" }, want: map[string]string{`document.querySelector('#greeting').textContent`: "edited"}},
+		{name: "an image of the same size and time", first: func(b *swapBuild) { b.raw, b.mount = fixed(`<img alt="" src="/pic.svg">`), drawing("a") }, next: func(b *swapBuild) { b.mount = drawing("b") }, reload: "/pic.svg changed"},
 		{name: "a file whose address says a version by hand", first: sheetFiles(site, map[string]string{"/site.css": rule(greeting, "1px")}), next: sheetFiles(site, map[string]string{"/site.css": rule(greeting, "2px")}),
 			want: map[string]string{top(greeting): "2px", `document.querySelectorAll('link[href*="/site.css"]').length`: "1"}},
 		{name: "a file another one imports", first: sheetFiles(site, map[string]string{"/site.css": `@import "/in.css";`, "/in.css": rule(greeting, "1px")}), next: sheetFiles(site, map[string]string{"/site.css": `@import "/in.css";`, "/in.css": rule(greeting, "2px")}),
@@ -178,11 +204,10 @@ func TestHotSwapDoesNotWaitForASheet(t *testing.T) {
 			s := newSwapSite(t, b)
 			b.primary = "#b00020"
 			next := b.handler(t)
-			asked := false
+			var asked atomic.Bool
 			start := time.Now()
 			s.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/__gofastr/app.css" && !asked {
-					asked = true
+				if r.URL.Path == "/__gofastr/app.css" && !asked.Swap(true) {
 					refuse(w, r)
 					return
 				}

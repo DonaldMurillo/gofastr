@@ -20,8 +20,9 @@ import (
 const captureEventSources = `(() => {
   const ES = window.EventSource;
   window.__kilnES = [];
-  window.EventSource = function (u, o) { const es = new ES(window.__kilnOffline ? '/.kiln/offline' : u, o); window.__kilnES.push(es); return es; };
-  window.EventSource.prototype = ES.prototype;
+  window.EventSource = class extends ES {
+    constructor(u, o) { super(window.__kilnOffline ? '/.kiln/offline' : u, o); window.__kilnES.push(this); }
+  };
 })();`
 
 // A shell edit (here the theme) made while the reload client was
