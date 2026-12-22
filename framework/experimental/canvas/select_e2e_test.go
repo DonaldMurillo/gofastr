@@ -234,6 +234,57 @@ func TestAFormGoesWithItsDrawing(t *testing.T) {
 	}
 }
 
+func wantBox(t *testing.T, tab context.Context, when, want string) {
+	t.Helper()
+	if got := ask(t, tab, markJS); got != want {
+		t.Errorf("%s the box is at %s, want %s", when, got, want)
+	}
+}
+
+// A box the server refuses, and one the reader does not confirm, was not sent.
+func TestABoxNotTakenIsNotSent(t *testing.T) {
+	const server, moved = "10% 10% 20% 40%", "12% 10% 20% 40%"
+	press := func(key string) string {
+		return `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '` + key + `', bubbles: true }));`
+	}
+	other := run(`document.querySelector('#other-select').focus();` + press("ArrowDown"))
+	start := func(t *testing.T, action interactive.Action, refuse string) context.Context {
+		tab := slideTab(t)
+		drawing := func(id string) render.HTML {
+			return canvas.Render(canvas.Config{Width: 200, Height: 100, Label: id, ID: id, Draw: func(*canvas.Context) {},
+				Select: &canvas.Select{Label: "Choose", Action: action, Area: canvas.Rect{X: 20, Y: 10, W: 40, H: 40}}})
+		}
+		chromedptest.MustDo(t, tab, swapSlide(ui.Stack(ui.StackConfig{}, drawing("chart"), drawing("other"))), run(`window.asked = 0; `+refuse),
+			run(focusArea+`;`+press("ArrowRight")+press("Enter")), poll(`asked === 1`))
+		wantBox(t, tab, "before the reader leaves,", moved)
+		chromedptest.MustDo(t, tab, other)
+		wantBox(t, tab, "after the reader left,", server)
+		return tab
+	}
+	// The server still has its box, so Escape asks again.
+	clearBox := run(focusArea + `;` + press("Escape"))
+	action := interactive.Get("/rows").OnSuccess(interactive.SetSignal("rows"))
+	t.Run("refused", func(t *testing.T) {
+		tab := start(t, action, `window.__gofastr.fetch = () => { setTimeout(() => asked++, 50); return Promise.resolve(new Response('{"error":"Too wide"}', { status: 422, headers: { 'Content-Type': 'application/json' } })); }`)
+		chromedptest.MustDo(t, tab, clearBox, poll(`asked === 2`))
+		wantBox(t, tab, "after Escape,", server)
+		chromedptest.MustDo(t, tab, clearBox, poll(`asked === 3`))
+	})
+	t.Run("not confirmed", func(t *testing.T) {
+		tab := start(t, action.WithConfirm("Sure?"), `document.querySelector('template[data-cui-confirm-dialog]')?.remove(); window.confirm = () => { setTimeout(() => asked++, 50); return false; }`)
+		chromedptest.MustDo(t, tab, clearBox, poll(`asked === 2`), other)
+		wantBox(t, tab, "after Escape,", server)
+		chromedptest.MustDo(t, tab, clearBox, poll(`asked === 3`))
+	})
+}
+
+func TestEscapeTakesBackABoxOnItsWay(t *testing.T) {
+	tab := slideTab(t)
+	const keys = `;for (const key of ['ArrowRight', 'Enter', 'Escape']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
+	chromedptest.MustDo(t, tab, run(focusArea+keys), poll(rowsJS+` === '0 0 0 0'`))
+	wantBox(t, tab, "after Escape,", "none")
+}
+
 // An app's own form keeps its fields when a drawing sits in it, and gets none
 // of the drawing's.
 func TestADrawingInAForm(t *testing.T) {
@@ -416,11 +467,11 @@ func TestEachDrawingGetsItsAnswer(t *testing.T) {
 	const mark = `;for (const key of ['ArrowRight', 'Enter']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
 	second := `;document.querySelector('#second-select').focus()` + mark
 	answered := []chromedp.Action[chromedp.Void]{poll(othersJS + ` === '80 40 40 20'`), poll(rowsJS + ` === '80 40 40 20'`)}
-	chromedptest.MustDo(t, tab, swapSlide(both(canvas.Rect{})), run(focusArea+mark+second), answered[0], answered[1])
+	chromedptest.MustDo(t, tab, swapSlide(both(canvas.Rect{})), run(focusArea+mark+second), answered[0], answered[1], poll(markJS+` === '40% 40% 20% 20%'`))
 	// The first drawing is out of the page while the second asks.
 	chromedptest.MustDo(t, tab, run(`document.querySelector('#rows').textContent = ''`), swapSlide(both(canvas.Rect{})), chromedp.Evaluate[chromedp.Void](`(async () => {
 		const drawing = document.querySelector('#slide'), place = drawing.parentElement;
-		`+focusArea+mark+`await 0; drawing.remove(); await 0`+second+`await 0; place.prepend(drawing);
+		`+focusArea+mark+`drawing.remove()`+second+`await 0; place.prepend(drawing);
 	})()`), answered[0], answered[1])
 }
 
