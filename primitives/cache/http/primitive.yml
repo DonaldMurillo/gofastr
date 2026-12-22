@@ -65,6 +65,10 @@ invariants:
       - test: battery/cache.TestCacheMiddleware_DoesNotCachePrivateResponses
       - test: battery/cache.TestCacheMiddleware_DoesNotCacheNoCacheResponses
       - test: battery/cache.TestVaryStarOnSecondLineNotStored
+  - id: hit-carries-its-age
+    rule: A hit sends one Age header, the seconds since the origin made the response, counting the Age or Date it was stored with, so a client does not restart max-age at the hit.
+    enforced_by:
+      - test: battery/cache.TestCacheHitSendsAge
   - id: variant-keys-are-unambiguous
     rule: A variant's key digests each captured field with its length, so two variants whose fields concatenate to the same string get two keys.
     enforced_by:

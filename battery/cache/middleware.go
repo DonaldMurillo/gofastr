@@ -28,6 +28,8 @@ type cachedResponse struct {
 	Body       []byte              `json:"body"`
 	Vary       []string            `json:"vary,omitempty"`
 	Generation string              `json:"generation,omitempty"`
+	// AgeZero is when the origin made the response, by its Age and Date.
+	AgeZero time.Time `json:"age_zero,omitzero"`
 }
 
 // DefaultMaxCacheableBytes caps how large a response CacheMiddleware will
@@ -91,24 +93,27 @@ func (c *pageCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	responseTTL, fresh := originTTL(c.ttl, time.Now(), w.Header(), rec.header)
+	now := time.Now()
+	responseTTL, fresh := originTTL(c.ttl, now, w.Header(), rec.header)
 	if fresh && isStoreable(rec, w.Header(), hasCreds, reqCC["no-store"]) {
-		page.storeRecorded(r, rec, w.Header(), responseTTL)
+		page.storeRecorded(r, rec, w.Header(), now, responseTTL)
 	}
 	rec.replay(w)
 }
 
-func (f pageFill) storeRecorded(r *http.Request, rec *responseRecorder, outer http.Header, ttl time.Duration) {
+func (f pageFill) storeRecorded(r *http.Request, rec *responseRecorder, outer http.Header, now time.Time, ttl time.Duration) {
 	varyHeader := allValues("Vary", outer, rec.header)
 	if varyHasStar(varyHeader) {
 		return
 	}
 	vary := parseVary(varyHeader)
+	age, _ := originAge(now, outer, rec.header)
 	f.store(vary, cachedResponse{
 		StatusCode: rec.statusCode,
 		Headers:    cloneHeader(rec.header),
 		Body:       append([]byte(nil), rec.body.Bytes()...),
 		Vary:       captureVariant(r, vary),
+		AgeZero:    now.Add(-wholeSeconds(age)),
 	}, ttl)
 }
 
@@ -226,6 +231,10 @@ func writeCached(w http.ResponseWriter, cached *cachedResponse, cacheStatus stri
 		}
 	}
 	w.Header().Set("X-Cache", cacheStatus)
+	if !cached.AgeZero.IsZero() {
+		age := max(0, time.Since(cached.AgeZero))
+		w.Header().Set("Age", strconv.FormatInt(int64(age/time.Second), 10))
+	}
 	w.WriteHeader(cached.StatusCode)
 	w.Write(cached.Body)
 }
@@ -278,37 +287,46 @@ func originTTL(ttl time.Duration, now time.Time, headers ...http.Header) (time.D
 	if !explicit {
 		return ttl, allValues("Expires", headers...) == ""
 	}
-	var age uint64
-	if raw := allValues("Age", headers...); raw != "" {
-		var valid bool
-		age, valid = deltaSeconds(strings.TrimSpace(raw))
-		if !valid {
-			return 0, false
-		}
-	}
-	if raw := allValues("Date", headers...); raw != "" {
-		date, err := http.ParseTime(raw)
-		if err != nil {
-			return 0, false
-		}
-		if elapsed := now.Sub(date); elapsed > 0 {
-			apparent := uint64(elapsed / time.Second)
-			if elapsed%time.Second != 0 {
-				apparent++
-			}
-			age = max(age, apparent)
-		}
-	}
-	if age >= lifetime {
+	age, valid := originAge(now, headers...)
+	if !valid || age >= lifetime {
 		return 0, false
 	}
-	remaining := lifetime - age
-	const maxSeconds = uint64((1<<63 - 1) / time.Second)
-	bounded := time.Duration(min(remaining, maxSeconds)) * time.Second
+	bounded := wholeSeconds(lifetime - age)
 	if ttl == 0 || bounded < ttl {
 		ttl = bounded
 	}
 	return ttl, ttl > 0
+}
+
+// originAge is how old the response already was at now, in seconds, by its
+// Age and Date; valid is false when either cannot be read.
+func originAge(now time.Time, headers ...http.Header) (age uint64, valid bool) {
+	if raw := allValues("Age", headers...); raw != "" {
+		if age, valid = deltaSeconds(strings.TrimSpace(raw)); !valid {
+			return 0, false
+		}
+	}
+	raw := allValues("Date", headers...)
+	if raw == "" {
+		return age, true
+	}
+	date, err := http.ParseTime(raw)
+	if err != nil {
+		return 0, false
+	}
+	if elapsed := now.Sub(date); elapsed > 0 {
+		apparent := uint64(elapsed / time.Second)
+		if elapsed%time.Second != 0 {
+			apparent++
+		}
+		age = max(age, apparent)
+	}
+	return age, true
+}
+
+func wholeSeconds(n uint64) time.Duration {
+	const most = uint64((1<<63 - 1) / time.Second)
+	return time.Duration(min(n, most)) * time.Second
 }
 
 func deltaSeconds(raw string) (uint64, bool) {
