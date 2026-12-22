@@ -461,15 +461,46 @@ func (s *EntityUserStore) ListUsers(ctx context.Context, opts ListUsersOptions) 
 
 // CreateUser inserts a user with a real password, or returns ErrEmailTaken.
 func (s *EntityUserStore) CreateUser(ctx context.Context, email, hashedPassword string, roles []string) (User, error) {
-	return s.create(ctx, email, hashedPassword, roles, true)
+	return s.create(ctx, s.db, email, hashedPassword, roles, true)
 }
 
 // CreateUserNoPassword inserts a user holding the shared placeholder hash and password_set false. Implements OAuthUserCreator.
 func (s *EntityUserStore) CreateUserNoPassword(ctx context.Context, email string, roles []string) (User, error) {
-	return s.create(ctx, email, placeholderPasswordHash(), roles, false)
+	return s.create(ctx, s.db, email, placeholderPasswordHash(), roles, false)
 }
 
-func (s *EntityUserStore) create(ctx context.Context, email, hashedPassword string, roles []string, passwordSet bool) (User, error) {
+// CreateUserNoPasswordTx is CreateUserNoPassword in tx, which must be on the store's database, so an
+// account commits with the app's own row for the person. After ErrEmailTaken, roll tx back.
+func (s *EntityUserStore) CreateUserNoPasswordTx(ctx context.Context, tx *sql.Tx, email string, roles []string) (User, error) {
+	return s.create(ctx, tx, email, placeholderPasswordHash(), roles, false)
+}
+
+// DeleteUserTx removes the account and its provider links in tx, or answers ErrUserNotFound. Its
+// sessions, API tokens and mailed links stop working, because each names an account that is gone; the
+// address can be added again. The app's rows and the audit log keep the id, unlike App.EraseUserData.
+func (s *EntityUserStore) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	if !textsafe.Storable(userID) {
+		return ErrUserNotFound
+	}
+	links := fmt.Sprintf("DELETE FROM %s WHERE %s = $1", query.QuoteFolded(s.oauthLinksTable()), query.QuoteFolded("user_id"))
+	if _, err := tx.ExecContext(ctx, links, userID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = $1", query.QuoteFolded(s.table), query.QuoteFolded(s.fieldMap.ID)), userID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return ErrUserNotFound
+}
+
+type userInserter interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func (s *EntityUserStore) create(ctx context.Context, to userInserter, email, hashedPassword string, roles []string, passwordSet bool) (User, error) {
 	id, err := generateUserID()
 	if err != nil {
 		return nil, err
@@ -484,7 +515,7 @@ func (s *EntityUserStore) create(ctx context.Context, email, hashedPassword stri
 		query.QuoteFolded(s.fieldMap.Roles),
 		query.QuoteFolded(s.fieldMap.PasswordSet),
 	)
-	_, err = s.db.ExecContext(ctx, q, id, email, hashedPassword, rolesJSON, passwordSet)
+	_, err = to.ExecContext(ctx, q, id, email, hashedPassword, rolesJSON, passwordSet)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrEmailTaken

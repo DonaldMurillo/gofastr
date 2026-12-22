@@ -248,6 +248,46 @@ func TestMagicLinkVerifyIgnoresOffSiteNext(t *testing.T) {
 	}
 }
 
+func TestMagicLinkRefusalGoesToOnFailureURL(t *testing.T) {
+	f := newInviteOnlyRig(t)
+	f.invite(t, "elena@client.test")
+	f.links.config.OnFailureURL = "/sign-in?from=link"
+	link, err := f.links.CreateLink(context.Background(), "elena@client.test", MagicLinkOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(link)
+	form := url.Values{"token": {u.Query().Get("token")}}.Encode()
+	if got := f.do(http.MethodPost, u.Path, formType, form).Header().Get("Location"); got != "/home" {
+		t.Fatalf("a good link landed on %q", got)
+	}
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"open a used link":    f.do(http.MethodGet, u.RequestURI(), "", ""),
+		"confirm a used link": f.do(http.MethodPost, u.Path, formType, form),
+		"open without token":  f.do(http.MethodGet, u.Path, "", ""),
+	} {
+		at, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil || rec.Code != http.StatusSeeOther || at.Path != "/sign-in" || at.Query().Get("from") != "link" || at.Query().Get("error") == "" {
+			t.Errorf("%s: %d to %q", name, rec.Code, rec.Header().Get("Location"))
+		}
+		if len(rec.Result().Cookies()) != 0 || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: cookies %v, Cache-Control %q", name, rec.Result().Cookies(), rec.Header().Get("Cache-Control"))
+		}
+	}
+	f.links.config.OnFailureURL = ""
+	if rec := f.do(http.MethodGet, u.RequestURI(), "", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("without OnFailureURL: %d", rec.Code)
+	}
+}
+
+func TestMagicLinkInitRefusesOffSiteOnFailureURL(t *testing.T) {
+	for _, to := range []string{"https://evil.test/", "//evil.test", "sign-in"} {
+		if err := NewMagicLinkPlugin(MagicLinkConfig{BaseURL: "https://app.test", OnFailureURL: to}).Init(New(AuthConfig{DevMode: true})); err == nil || !strings.Contains(err.Error(), "OnFailureURL") {
+			t.Errorf("OnFailureURL %q: %v", to, err)
+		}
+	}
+}
+
 func TestEmailCodeFormKeepsNext(t *testing.T) {
 	f := newInviteOnlyRig(t)
 	f.invite(t, "elena@client.test")

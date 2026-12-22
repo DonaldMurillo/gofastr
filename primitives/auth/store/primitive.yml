@@ -66,3 +66,12 @@ invariants:
   - id: dollar-placeholders
     rule: The SQL stores use $N placeholders only, which both lib/pq and the SQLite driver bind.
     judge: Does this change add SQL with ? placeholders to battery/auth?
+  - id: create-user-tx-follows-its-transaction
+    rule: CreateUserNoPasswordTx inserts the account on the caller's transaction, so a rollback leaves no account and a commit leaves one without a password.
+    enforced_by:
+      - test: battery/auth.TestCreateUserTxFollowsItsTransaction
+  - id: delete-user-ends-access-keeps-record
+    rule: DeleteUserTx removes the account and its provider links on the caller's transaction, so its live session no longer signs anyone in and its address can be created again, and it leaves the audit log untouched.
+    enforced_by:
+      - test: battery/auth.TestDeleteUserTxEndsAccess
+      - test: battery/auth.TestDeleteUserTxFollowsItsTransaction
