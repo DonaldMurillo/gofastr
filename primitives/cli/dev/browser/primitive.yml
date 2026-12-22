@@ -33,3 +33,33 @@ invariants:
     rule: A caller that gives up while the browser starts ends it, and one that ends after the start leaves the tab open.
     enforced_by:
       - test: cmd/gofastr/internal/devbrowser.TestACallerThatGaveUpLeavesNoBrowser
+  - id: a-killed-commands-profile-goes
+    rule: The browser's profile is removed when the command ends, and one that a killed command left is removed by the first later start of gofastr dev mcp, or of its browser, that finds the old browser ended. One whose browser was killed while it started names no browser and is removed once it is unnamedAge old. A removal that fails leaves the record, so the next start takes it up.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestClosingRemovesTheProfile
+      - test: cmd/gofastr/internal/devbrowser.TestAKilledCommandsProfileIsRemoved
+      - test: cmd/gofastr/internal/devcmd.TestBridgeRemovesAKilledCommandsProfile
+      - test: cmd/gofastr/internal/devbrowser.TestSweepTakesAnUnnamedProfileLater
+      - test: cmd/gofastr/internal/devbrowser.TestALateWriteLeavesTheRecord
+      - test: cmd/gofastr/internal/devbrowser.TestASweepThatFailsIsTakenUpByTheNext
+  - id: a-sweep-takes-only-abandoned-profiles
+    rule: A sweep removes only a directory of this command's name that the user owns (on Windows the temp directory is the user's own), whose record is unlocked and names a browser that is gone or none for unnamedAge. It follows no link out of it, one swapped in after the listing included, and waits on no pipe put there.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestSweepRemovesOnlyAbandonedProfiles
+      - test: cmd/gofastr/internal/devbrowser.TestSweepKeepsAProfileInUse
+      - test: cmd/gofastr/internal/devbrowser.TestSweepFollowsNoLinkOutOfAProfile
+      - test: cmd/gofastr/internal/devbrowser.TestSweepLeavesAnotherUsersDirectory
+      - test: cmd/gofastr/internal/devbrowser.TestSweepOpensNoPipe
+decisions:
+  - id: sweep-by-lock-and-browser
+    date: 2026-12-22
+    status: accepted
+    decision: The command locks a record in the profile for as long as it runs and writes the browser's process identity in it, and a later start removes a profile when the lock is free and that browser is gone. A temp directory that takes no lock fails the browser's start, since its profile could then stay for good.
+    rejected:
+      - option: A helper process that removes the profile when the command dies, as internal/chromedptest does.
+        why: It needs a POSIX shell, and a kill of the whole process group takes it too.
+      - option: Go by the command's process id alone.
+        why: The browser can outlive the command for a moment, and a container that shares the temp directory does not see the other's processes.
+      - option: Keep the profile in the user's cache directory.
+        why: A Chromium installed as a snap cannot open a hidden directory in the home directory.
+    upholds: [a-killed-commands-profile-goes, a-sweep-takes-only-abandoned-profiles]
