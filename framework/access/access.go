@@ -322,7 +322,7 @@ func (rp *RolePolicy) permissionsFor(role string) []Permission {
 	return out
 }
 
-// Roles returns the sorted roles that hold at least one permission.
+// Roles returns every role the policy knows, sorted, even one left with no permissions.
 func (rp *RolePolicy) Roles() []string {
 	rp.mu.RLock()
 	defer rp.mu.RUnlock()
