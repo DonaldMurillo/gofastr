@@ -102,3 +102,38 @@ func TestDriverKnowsTheHostsTimeZone(t *testing.T) {
 		}
 	}
 }
+
+// TestDriverRunsAStatementAgainWhileItsRowsAreRead covers what modernc refuses
+// with an error.
+func TestDriverRunsAStatementAgainWhileItsRowsAreRead(t *testing.T) {
+	db := openFile(t, "")
+	mustExec(t, db, "CREATE TABLE t (n INTEGER)")
+	mustExec(t, db, "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 1000) INSERT INTO t SELECT n FROM c")
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	st, err := conn.PrepareContext(t.Context(), "SELECT n FROM t WHERE n >= ?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer, err := st.Query(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outer.Close()
+	read := 0
+	for outer.Next() {
+		if read++; read != 10 {
+			continue
+		}
+		var n int
+		if err := st.QueryRow(900).Scan(&n); err != nil || n != 900 {
+			t.Errorf("the second run gave %d, %v", n, err)
+		}
+	}
+	if outer.Err() != nil || read != 1000 {
+		t.Errorf("the first run gave %d rows, %v", read, outer.Err())
+	}
+}

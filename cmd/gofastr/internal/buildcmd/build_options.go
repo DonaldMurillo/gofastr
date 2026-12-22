@@ -23,6 +23,7 @@ type buildOptions struct {
 
 	target, envFile string
 	check           bool
+	project         *wasmcmd.Project
 }
 
 func parseBuildOptions(args []string) (buildOptions, error) {

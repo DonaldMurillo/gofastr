@@ -19,13 +19,20 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jspromise"
 )
 
-// Listen returns the listener that accepts the JavaScript host's requests, or
-// nil when the program runs under none, as a test binary does.
-func Listen() (net.Listener, error) {
+// Hosted reports a JavaScript host that has requests to give. A test binary
+// runs under none.
+func Hosted() bool {
 	h := js.Global().Get("gofastrHost")
-	if h.Type() != js.TypeObject || h.Get("serve").Type() != js.TypeFunction {
+	return h.Type() == js.TypeObject && h.Get("serve").Type() == js.TypeFunction
+}
+
+// Listen returns the listener that accepts the host's requests, or nil when
+// there is none.
+func Listen() (net.Listener, error) {
+	if !Hosted() {
 		return nil, nil
 	}
+	h := js.Global().Get("gofastrHost")
 	l := &listener{addr: hostAddr(h.Get("address").String()), conns: make(chan net.Conn), closed: make(chan struct{})}
 	transport := &http.Transport{DialContext: l.dial, DisableKeepAlives: true, DisableCompression: true}
 	serve := js.FuncOf(func(_ js.Value, args []js.Value) any {

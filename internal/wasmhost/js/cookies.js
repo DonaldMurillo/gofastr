@@ -1,9 +1,10 @@
 // gofastrCookies keeps the cookies a service worker may not see. A browser
 // shows a worker neither Set-Cookie nor Cookie, so the app's HttpOnly cookies
 // live here, saved through save. The others go to the browser's own cookies
-// through store, a CookieStore, where the page's scripts read them.
+// through store, a CookieStore, where the page's scripts read them. It gives a
+// worker only the ones for its own path, so one for another is also kept here.
 function gofastrCookies(saved, save, store, now = Date.now) {
-  const jar = new Map(saved);
+  let jar = new Map(saved), last = Promise.resolve();
   const key = (c) => `${c.name};${c.path}`;
   const live = (c) => c.expires === null || c.expires > now();
   const under = (path, base) => path === base || path.startsWith(base.endsWith("/") ? base : base + "/");
@@ -29,26 +30,42 @@ function gofastrCookies(saved, save, store, now = Date.now) {
     return c;
   }
 
-  return {
-    // take stores the Set-Cookie lines of a response to requestPath.
-    async take(lines, requestPath) {
-      let changed = false;
-      for (const line of lines) {
-        const c = parse(line, requestPath);
-        if (!c) continue;
-        if (!c.httpOnly && store) {
-          try {
-            if (live(c)) await store.set({name: c.name, value: c.value, path: c.path, expires: c.expires, sameSite: c.sameSite});
-            else await store.delete({name: c.name, path: c.path});
-            changed = jar.delete(key(c)) || changed;
-            continue;
-          } catch {}
-        }
-        if (live(c)) jar.set(key(c), c);
-        else jar.delete(key(c));
-        changed = true;
+  // keep saves the jar with set in it and without gone, then uses it.
+  async function keep(set, gone) {
+    if (!set.length && !gone.some((c) => jar.has(key(c)))) return;
+    const next = new Map(jar);
+    for (const c of gone) next.delete(key(c));
+    for (const c of set) next.set(key(c), c);
+    await save([...next]);
+    jar = next;
+  }
+  // The jar is saved first: a save that fails leaves the browser's cookies as
+  // they were too.
+  async function apply(lines, requestPath) {
+    const all = new Map();
+    for (const c of lines.map((line) => parse(line, requestPath))) if (c) all.set(key(c), c);
+    const own = (c) => live(c) && (c.httpOnly || !store || c.path !== "/");
+    await keep([...all.values()].filter(own), [...all.values()].filter((c) => !own(c)));
+    const refused = [];
+    for (const c of store ? all.values() : []) {
+      if (c.httpOnly) continue;
+      try {
+        if (live(c)) await store.set({name: c.name, value: c.value, path: c.path, expires: c.expires, sameSite: c.sameSite});
+        else await store.delete({name: c.name, path: c.path});
+      } catch {
+        if (live(c)) refused.push(c);
       }
-      if (changed) await save([...jar]);
+    }
+    await keep(refused, []);
+  }
+
+  return {
+    // take stores the Set-Cookie lines of a response to requestPath, one
+    // response at a time.
+    take(lines, requestPath) {
+      const taken = last.then(() => apply(lines, requestPath));
+      last = taken.catch(() => {});
+      return taken;
     },
     // header is the Cookie header for a request. site is its Sec-Fetch-Site
     // and safe says a cross-site one is a link followed to a page, the one
@@ -56,8 +73,10 @@ function gofastrCookies(saved, save, store, now = Date.now) {
     async header(path, site, safe) {
       const sent = (c) => site !== "cross-site" || c.sameSite === "none" || c.sameSite !== "strict" && safe;
       const all = [...jar.values()].filter((c) => live(c) && under(path, c.path) && sent(c));
-      if (store && (site !== "cross-site" || safe)) {
-        for (const c of await store.getAll()) if (!all.some((have) => have.name === c.name)) all.push({name: c.name, value: c.value, path: "/"});
+      if (store) {
+        for (const {name, value, path = "/", sameSite = "lax"} of await store.getAll()) {
+          if (sent({sameSite}) && !all.some((have) => have.name === name && have.path === path)) all.push({name, value, path});
+        }
       }
       return all.sort((a, b) => b.path.length - a.path.length).map((c) => c.name ? `${c.name}=${c.value}` : c.value).join("; ");
     },

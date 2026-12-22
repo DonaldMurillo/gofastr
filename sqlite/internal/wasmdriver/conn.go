@@ -162,6 +162,7 @@ func (c *conn) PrepareContext(ctx context.Context, query string) (driver.Stmt, e
 		return nil, err
 	}
 	if s != nil && blank(query[next:]) {
+		s.script = query
 		return s, nil
 	}
 	if s != nil {
@@ -253,10 +254,13 @@ func (c *conn) compile(ctx context.Context, sql []byte, at int) (*stmt, int, err
 
 type column struct{ name, decl string }
 
+// stmt is a prepared statement. A script, which has no handle, is compiled
+// each time it runs, and so is a statement whose last rows are still being read.
 type stmt struct {
 	c       *conn
 	handle  int
 	script  string
+	reading bool
 	columns []column
 	params  []string
 }
@@ -310,14 +314,14 @@ func named(args []driver.Value) []driver.NamedValue {
 }
 
 func (s *stmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	if s.c.db != 0 && s.handle == 0 {
+	if s.c.db != 0 && (s.handle == 0 || s.reading) {
 		return s.c.ExecContext(ctx, s.script, args)
 	}
 	return s.exec(ctx, args)
 }
 
 func (s *stmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	if s.c.db != 0 && s.handle == 0 {
+	if s.c.db != 0 && (s.handle == 0 || s.reading) {
 		return s.c.QueryContext(ctx, s.script, args)
 	}
 	return s.query(ctx, args)
@@ -354,6 +358,7 @@ func (s *stmt) query(ctx context.Context, args []driver.NamedValue) (*rows, erro
 	if err := s.c.waitForLock(ctx, r.fetch); err != nil {
 		return nil, err
 	}
+	s.reading = !r.done
 	return r, nil
 }
 
@@ -455,7 +460,7 @@ func (r *rows) fetch() error {
 		r.s.describe(bytesFromJS(d))
 	}
 	if flags&flagDone != 0 {
-		r.done = true
+		r.done, r.s.reading = true, false
 		r.result = result{changes: int64(binary.LittleEndian.Uint64(b[5:])), lastID: int64(binary.LittleEndian.Uint64(b[13:]))}
 	}
 	if flags&flagPending != 0 {
@@ -482,7 +487,7 @@ func (r *rows) Close() error {
 		return nil
 	}
 	s := r.s
-	r.s = &stmt{columns: s.columns}
+	r.s, s.reading = &stmt{columns: s.columns}, r.done && s.reading
 	var err error
 	if !r.done && s.c.db != 0 {
 		r.done = true

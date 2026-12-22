@@ -15,7 +15,7 @@ Both targets are experimental. The Cloudflare build has been run in `workerd`, t
 gofastr build --target=browser --check
 ```
 
-`--check` compiles the app, reports every package that cannot work there and writes nothing. It does not generate code either, so run `gofastr generate` first if yours is out of date. A build without `--check` runs the same check after its other gates.
+`--check` compiles the app, reports every package that cannot work there and writes nothing. It does not generate code either, so run `gofastr generate` first if yours is out of date. A build without `--check` runs the same check after its other gates. With `--target`, `go vet` and the embed check look only at the packages in the build, as the build compiles them and without their tests, so files for `js` alone are fine.
 
 Two kinds of package are reported:
 
@@ -29,7 +29,14 @@ Two kinds of package are reported:
     fix: do that work in Go, or in a service the app calls over HTTP
 ```
 
-The second kind covers starting programs, opening network connections (SMTP, Postgres, Redis, DNS lookups), running a second HTTP server, loading Go plugins, locking files, sending through the framework's address-checking HTTP transport, and packages partly written in C. The check reads the functions the linker kept, so a library that mentions `os/exec` in a function your app never calls is not reported. It does not look inside the standard library or the framework's own packages; the table below has what those cannot do. Batteries are checked.
+The second kind covers starting programs, opening network connections (SMTP, Postgres, Redis, DNS lookups), running a second HTTP server, loading Go plugins, locking files, sending through the framework's address-checking HTTP transport, and packages partly written in C. The check reads the functions the linker kept, so a library that mentions `os/exec` in a function your app never calls is not reported. For Cloudflare, an app over the [size limit](#cloudflare) stops the build too.
+
+What the check cannot see:
+
+- It knows a call by the standard library function or method the code names. A call made through reflection or `//go:linkname` is not reported, and neither is one that another standard library package makes for you, such as `Dial` in `net/rpc`.
+- It does not look inside the standard library or the framework's own packages. The [table below](#what-does-not-work) has what those cannot do. Batteries are checked.
+
+Test the app in the browser or in `npx wrangler dev` as well.
 
 The app must open its database through [`sqlite/stdlib`](sqlite-driver.md), which has a WebAssembly driver. `modernc.org/sqlite`, `mattn/go-sqlite3`, `lib/pq` and `pgx` do not work, and the report says so.
 
@@ -40,7 +47,7 @@ gofastr build --target=browser
 python3 -m http.server --directory dist/browser 8090   # then open http://localhost:8090
 ```
 
-`dist/browser` holds `index.html`, `404.html`, `sw.js` and the two WebAssembly files. Upload them to any static host.
+`dist/browser` holds `index.html`, `404.html`, `sw.js` and the two WebAssembly files. Upload them to any static host. A later build replaces them. With `-o` naming another directory, the build stops before it starts when one of those files is there and no build wrote it.
 
 - **Origin:** serve the files from the root of their own `https` origin, or from `localhost`. A service worker answers every request of that origin, so a subpath such as `/shop/` does not work.
 - **First visit:** the page says the app is starting while it downloads. `examples/teamwork` is a download of about 14 MB. Opening a deep link first needs a host that answers unknown paths with `404.html`, as GitHub Pages, Cloudflare Pages and Netlify do.
@@ -52,12 +59,21 @@ framework.WithSecurityHeaders(middleware.SecurityHeadersConfig{
 })
 ```
 
-- **Data:** the database and every file the app writes, except under `/tmp`, are kept in the browser's IndexedDB. Each visitor has their own copy, in that browser only. Clearing the site's data deletes it.
+- **Data:** the database and every file the app writes, except under `/tmp`, are kept in the browser's IndexedDB. Each visitor has their own copy, in that browser only. Clearing the site's data deletes it. When the browser refuses to save, because its storage is full for example, the app stops and says so, and the next visit starts it from what was saved.
 - **Nothing is hidden from the visitor.** They can read the app's code, its data and its environment. Do not put a key or another person's data in a browser build. Permission checks in the app do not protect it from the person whose browser runs it.
-- **Environment:** `--env-file=app.env` puts the variables of that file into `sw.js`, where anyone can read them. Your `.env` is not used. `GOFASTR_SECRET` is generated in each browser when the file does not set it.
+- **Environment:** `--env-file=app.env` puts the variables of that file into `sw.js`, where anyone can read them. The build lists their names. Your `.env` is not used. `GOFASTR_SECRET` is generated in each browser when the file does not set it.
 - **Updates:** upload the new files. A browser starts using them once every tab of the app is closed, and keeps its data. Migrations run as they do on any boot.
 
 The browser stops an idle worker, Chrome after about 30 seconds, and the next request starts it again. An open live-update stream keeps it running.
+
+### Cookies in a browser build
+
+The browser does not show cookies to a service worker, so the app's cookies work a little differently:
+
+- **`HttpOnly` cookies** are left out of `document.cookie`, but they and the app's `GOFASTR_SECRET` are stored in IndexedDB, which every script on the page can read. A script from another site that you add to a page can take the visitor's session. In a native build it cannot.
+- **`SameSite=Strict` and `Sec-Fetch-Site`** follow the page a visit came from. A link on another site that hides its page, with `rel="noreferrer"`, counts as from another site. A few pages that have no origin, such as a sandboxed frame, look the same as an address the visitor typed.
+- **`Referrer-Policy: no-referrer`** on the app's pages becomes `same-origin`, so the app can tell its own forms from another site's. Requests to the app's origin then name the page they come from. Other sites are still told nothing. With `<meta name="referrer" content="no-referrer">` in a page, its forms count as from another site.
+- **A `Path` other than `/`** works for cookies the app sets. When a script on the page sets or changes such a cookie, the app does not see it.
 
 ### Let a server answer a request
 
@@ -74,6 +90,7 @@ func signIn(w http.ResponseWriter, r *http.Request) {
 - The rest of the handler's answer, cookies included, is used only when the server cannot be reached.
 - Middleware that refuses the request before the handler runs, such as an auth or CSRF check, answers it in the app.
 - The server sees `Sec-Fetch-Dest: empty` on a page visit passed on this way. `Origin`, `Sec-Fetch-Site` and `SameSite` cookies are as without the app.
+- A server answer with `Clear-Site-Data: "storage"` deletes the app's database and stops the app in that browser. `battery/auth` sends it on sign-out. Use `WithLogoutClearSiteData` on the server if the data has to stay. The app's own answers do not delete anything.
 
 A Cloudflare build removes the header and sends the handler's own answer.
 
