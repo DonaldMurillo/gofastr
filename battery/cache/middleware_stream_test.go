@@ -1,6 +1,9 @@
 package cache
 
 import (
+	"bufio"
+	"bytes"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -47,5 +50,38 @@ func TestCacheLetsStreamsFlush(t *testing.T) {
 	}
 	if *runs != 2 {
 		t.Fatalf("handler ran %d times, want 2: a streamed response was cached", *runs)
+	}
+}
+
+// A streamed or hijacked response is never stored and can stay open for
+// hours, so the recorder lets go of what it buffered for the store.
+func TestCacheStreamKeepsNoBody(t *testing.T) {
+	const event = "data: one\n\n"
+	rec := &responseRecorder{header: http.Header{}, body: &bytes.Buffer{}, statusCode: http.StatusOK, w: httptest.NewRecorder()}
+	_, _ = rec.Write([]byte(event))
+	if rec.body.Len() != len(event) {
+		t.Fatalf("buffered %d bytes before the flush, want %d", rec.body.Len(), len(event))
+	}
+	if err := rec.FlushError(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	_, _ = rec.Write([]byte(event))
+	if rec.body.Cap() != 0 {
+		t.Errorf("the stream still holds a %d byte body", rec.body.Cap())
+	}
+}
+
+type hijackableWriter struct{ *httptest.ResponseRecorder }
+
+func (hijackableWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) { return nil, nil, nil }
+
+func TestCacheHijackKeepsNoBody(t *testing.T) {
+	rec := &responseRecorder{header: http.Header{}, body: &bytes.Buffer{}, statusCode: http.StatusOK, w: hijackableWriter{httptest.NewRecorder()}}
+	_, _ = rec.Write([]byte("dropped by the upgrade"))
+	if _, _, err := rec.Hijack(); err != nil {
+		t.Fatalf("hijack: %v", err)
+	}
+	if rec.body.Cap() != 0 {
+		t.Errorf("the hijacked connection still holds a %d byte body", rec.body.Cap())
 	}
 }

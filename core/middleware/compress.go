@@ -588,7 +588,7 @@ func (w *compressWriter) decide(compress bool) error {
 		w.sendHeader()
 		if w.buf.Len() > 0 {
 			_, err := w.rw.Write(w.buf.Bytes())
-			w.buf.Reset()
+			w.buf = bytes.Buffer{}
 			return err
 		}
 		return nil
@@ -626,7 +626,7 @@ func (w *compressWriter) startStream() error {
 	w.rawSize = 0
 	if w.buf.Len() > 0 {
 		_, err := w.writeFlate(w.buf.Bytes())
-		w.buf.Reset()
+		w.buf = bytes.Buffer{}
 		if err != nil {
 			w.streamErr = err
 			return err

@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/seo"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	xhtml "golang.org/x/net/html"
 )
 
@@ -393,6 +394,13 @@ func tagsWithout(tags []string, set map[string]bool) []string {
 // socialKeys reads the og: and twitter: keys the meta tags in head set,
 // from property or name, lower-cased; a commented-out tag sets none.
 func socialKeys(head string) map[string]bool {
+	if !mayHoldSocialKey(head) {
+		return nil
+	}
+	return readSocialKeys(head)
+}
+
+func readSocialKeys(head string) map[string]bool {
 	keys := map[string]bool{}
 	z := xhtml.NewTokenizer(strings.NewReader(head))
 	for {
@@ -413,6 +421,24 @@ func socialKeys(head string) map[string]bool {
 			}
 		}
 	}
+}
+
+// mayHoldSocialKey is false only when no attribute of head can read as a
+// social key: one is spelled out up to its colon, or hidden in an entity.
+func mayHoldSocialKey(head string) bool {
+	if strings.IndexByte(head, '&') >= 0 {
+		return true
+	}
+	for i, c := range []byte(head) {
+		if c == ':' && (endsFold(head[:i], "og") || endsFold(head[:i], "tter")) {
+			return true
+		}
+	}
+	return false
+}
+
+func endsFold(s, suffix string) bool {
+	return len(s) >= len(suffix) && asciicase.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
 // markRepeat adds keys to seen and reports whether one that holds a single
