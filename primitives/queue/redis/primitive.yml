@@ -41,6 +41,18 @@ invariants:
       - test: battery/queue.TestRedisStalledReplayTakesBackTheReclaimedCopy
       - test: battery/queue.TestRedisReplayStalledBeforeItsClaimLosesNothing
       - test: battery/queue.TestRedisReplayLeavesOtherJobsRecordsAlone
+      - test: battery/queue.TestRedisResentReplayClaimLosesNothing
+      - test: battery/queue.TestRedisResentReclaimClaimLosesNothing
+  - id: queued-replay-leaves-no-record
+    rule: A ReplayJob that queues a job removes every record of that job, the older ones before its own, over a client with ScriptRunner too, so no later Reclaim lists the queued job again.
+    enforced_by:
+      - test: battery/queue.TestRedisReplayCleansUpOldRecordsFirst
+      - test: battery/queue.TestRedisReplayRetriesItsCleanup
+      - test: battery/queue.TestRedisScriptedReplayClearsOldRecords
+      - test: battery/queue.TestRedisReplayThatLostTheRaceLeavesNoRecord
+      - test: battery/queue.TestRedisReplayDropsAResentRecord
+      - test: battery/queue.TestRedisReplaySweepsARecordWrittenDuringItsCleanup
+      - test: battery/queue.TestRedisStalledReclaimDoesNotListAReplayedJob
   - id: erase-reaches-replay-records
     rule: The erase script removes a user's jobs from the records of interrupted replays too.
     enforced_by:
@@ -60,4 +72,14 @@ decisions:
         why: HDel does not say whether it removed anything, so two Reclaims both restore the job, and a stalled replay cannot tell its record was taken.
       - option: Refuse a replay without ScriptRunner.
         why: LRem's count already names one winner, so refusing would take a working feature from those clients for nothing.
+    revisit_if: RedisClient requires scripts, which makes the atomic move the only path.
+  - id: replay-record-outlives-the-claim
+    date: 2026-12-22
+    status: accepted
+    decision: A record of an unfinished scriptless replay stays while its job is on the dead-letter list or nobody can tell who took it; the replay that queues the job removes it.
+    rejected:
+      - option: Drop the record when LRem removed nothing.
+        why: A driver that resends an LRem whose reply was lost reports 0 for an entry it did remove, and the record is then the last copy of the job.
+      - option: Drop a record in Reclaim when its job is still listed.
+        why: A stalled replay may take the job a moment later, and nothing would hold it if that replay then failed.
     revisit_if: RedisClient requires scripts, which makes the atomic move the only path.

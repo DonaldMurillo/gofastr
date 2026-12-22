@@ -80,7 +80,7 @@ Jobs live in the `queue_jobs` table (`queue.WithTable` renames it). `Dequeue` se
   The database queue checks expired leases and claims retries using the same
   cutoff. A lease that expires during a dequeue waits for the next age check.
 - Set `SequenceKey` (on `DBQueue`) to serialize jobs sharing a key (for example per-customer billing updates) while other keys run in parallel.
-- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Concurrent `ReplayJob` calls for the same dead-letter job re-enqueue it at most once and report `true` to one caller, on `MemoryQueue`, `DBQueue` and `RedisQueue`; a `RedisQueue` whose client lacks [`ScriptRunner`](#optional-scriptrunner) has two limits when a call stalls or a process dies. Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
+- Replay dead-letter jobs via `Replayable` / `ReplayReporter` (`ReplayJob(ctx, jobID)`), which `battery/admin` exposes on its Jobs page. Concurrent `ReplayJob` calls for the same dead-letter job re-enqueue it at most once and report `true` to one caller, on `MemoryQueue`, `DBQueue` and `RedisQueue`; a `RedisQueue` whose client lacks [`ScriptRunner`](#optional-scriptrunner) can, after a fault, list a queued job again or run it twice. Replaying a job whose `UniqueKey` is already held by a live job returns `queue.ErrDuplicateJob`.
 
 ## Inspecting jobs (`Browsable`)
 
@@ -169,18 +169,23 @@ A dead-letter replay is one atomic move with `ScriptRunner`. Without it,
 the dead-letter list, then queues it. The caller whose `LRem` removed the entry
 is the only one that queues the job, so your adapter must return `LRem`'s
 count. When a process dies between those steps, `Reclaim` puts the job back on
-the dead-letter list after the visibility timeout.
+the dead-letter list after the visibility timeout. It does the same when the
+driver resends an `LRem` whose reply was lost, as go-redis does by default:
+`ReplayJob` returned `false` then. If you empty the dead-letter list by hand,
+delete `<queue>:replaying` too, or `Reclaim` lists those jobs again.
 
 Those steps are separate commands, so two limits remain without scripts:
 
-- The dead-letter list can show a job that was already queued: after a process
-  died, a replay was cancelled, a Redis reply was lost, or a replay or a
-  `Reclaim` stalled for longer than the visibility timeout. Check a job before
-  you replay it.
+- The dead-letter list can show a job that was already queued, or show one job
+  twice: after a process died, a replay was cancelled, a Redis command failed,
+  the driver resent a push, or a replay or a `Reclaim` stalled for longer than
+  the visibility timeout. Check a job before you replay it.
 - A replay that stalls that long just before it queues the job can queue it
-  after another replay already did, so the job runs twice.
+  after another replay already did, so the job runs twice. So can a driver that
+  resends the `LPush`.
 
-An adapter with `ScriptRunner` has neither limit. Without one, a longer
+An adapter with `ScriptRunner` has neither limit, once `<queue>:replaying`
+holds no records from an adapter without it. Without one, a longer
 `SetVisibilityTimeout` leaves more room for a stall.
 
 ## Sentinel errors
