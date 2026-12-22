@@ -27,7 +27,9 @@ func load() error {
 
 func serve(ln net.Listener) error { return (&http.Server{}).Serve(ln) }
 
+func serveTLS() error { return (*http.Server).ListenAndServeTLS(&http.Server{}, "cert", "key") }
+
 func main() {
 	ln, err := listen()
-	fmt.Println(dialer.KeepAlive, err, lock(), guarded(), load(), serve(ln))
+	fmt.Println(dialer.KeepAlive, err, lock(), guarded(), load(), serve(ln), serveTLS())
 }

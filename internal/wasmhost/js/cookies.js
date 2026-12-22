@@ -74,8 +74,8 @@ function gofastrCookies(saved, save, store, now = Date.now) {
       const sent = (c) => site !== "cross-site" || c.sameSite === "none" || c.sameSite !== "strict" && safe;
       const all = [...jar.values()].filter((c) => live(c) && under(path, c.path) && sent(c));
       if (store) {
-        for (const {name, value, path = "/", sameSite = "lax"} of await store.getAll()) {
-          if (sent({sameSite}) && !all.some((have) => have.name === name && have.path === path)) all.push({name, value, path});
+        for (const {name, value, path: base = "/", sameSite = "lax"} of await store.getAll()) {
+          if (under(path, base) && sent({sameSite}) && !all.some((have) => have.name === name && have.path === base)) all.push({name, value, path: base});
         }
       }
       return all.sort((a, b) => b.path.length - a.path.length).map((c) => c.name ? `${c.name}=${c.value}` : c.value).join("; ");
