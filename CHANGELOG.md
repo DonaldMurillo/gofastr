@@ -333,6 +333,8 @@ few lines, and link the PR or the docs page for the rest.
   value differs on every page. A form whose action names its record sets
   `ui.FormConfig.LeaveGuardAnyQuery`, so a notice in the query does not matter
   ([runtime contract](framework/docs/content/runtime-contract.md)).
+- A live region swapped under a focused control that has no id or other name no
+  longer throws, which held back the regions after it.
 - A refusal that names no field stays as the form's last line until the next
   answer. It used to leave with its toast after six seconds.
 - A form still sending after a moment shows it on its submit button.

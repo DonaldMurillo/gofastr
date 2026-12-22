@@ -1,6 +1,8 @@
 package headless
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,7 +19,7 @@ import (
 )
 
 const carryPage = `<form id="save" action="/save" method="POST" data-cui-spa data-hui-leave-guard><input id="save-name" name="name"><button id="go" type="submit">Save</button></form>
-<details><summary>More</summary><form id="other" action="/other" method="POST" data-cui-spa data-hui-leave-guard>
+<details><summary>More</summary><form id="other" action="/other" method="POST" data-cui-spa data-hui-leave-guard data-hui-carry>
 <input type="hidden" name="was" value="new" data-hui-carry><input type="hidden" name="return" value="new" data-hui-carry="new"><input type="hidden" name="id" value="7">
 <textarea id="words" name="words"></textarea><select id="pick" name="pick"><option>a</option><option>b</option></select><input type="checkbox" id="box" name="box" value="1">%FILE%</form></details>`
 
@@ -94,7 +96,7 @@ func TestLeaveGuardShowsWordsWhoseFormIsGone(t *testing.T) {
 	}
 	// The form leaves the page the save comes back to before the guard looks for it.
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](carryType+carryNow+`.then(() => {
-const kept = JSON.parse(sessionStorage.getItem('gofastr:carry')); kept.forms.find((f) => f.said === 'half written').at[0] = '/no-such-form'; sessionStorage.setItem('gofastr:carry', JSON.stringify(kept)); location.reload(); })`))
+const kept = JSON.parse(sessionStorage.getItem('gofastr:carry')); kept.forms.find((f) => f.said.startsWith('half written')).at[0] = '/no-such-form'; sessionStorage.setItem('gofastr:carry', JSON.stringify(kept)); location.reload(); })`))
 	if !pollTrue(ctx, `/What you wrote was not sent\.[\s\S]*half written/.test(document.body.innerText)`) {
 		t.Error("the words of a form that is gone are nowhere on the page")
 	}
@@ -127,6 +129,8 @@ const (
 	saveForm  = `<form action="/save" method="POST" data-cui-spa><button id="go" type="submit">Save</button></form>`
 	noteWords = `<textarea class="words" name="words"></textarea>`
 )
+
+func postsTo(id string) string { return `<button formaction="/note/` + id + `">Post</button>` }
 
 func noteRow(id string) string {
 	return noteForm(id, "", `<input type="hidden" name="id" value="`+id+`">`+noteWords)
@@ -162,9 +166,12 @@ func TestLeaveGuardNeverCarriesToAnotherRecord(t *testing.T) {
 		}},
 		"other fields": {back: "/item?id=1", in: "note", page: rows(noteForm("", "", noteWords),
 			noteForm("", "", `<textarea class="words" name="reason"></textarea>`))},
-		"a notice joins the query": {back: "/item?id=1&notice=saved", in: "note", lands: "note", page: func(_ url.Values, saves int32) string {
+		"the same query": {back: "/item?id=1", in: "note", lands: "note", page: func(_ url.Values, saves int32) string {
 			return noteForm("", "", token(saves)+noteWords)
 		}},
+		"a record joins the query": {from: "?", back: "/item?id=2", in: "note", page: func(url.Values, int32) string { return noteForm("", "", noteWords) }},
+		"rows sorted again, told apart by where a button posts": {back: "/item?id=1", in: "notea", lands: "noteb", page: rows(noteForm("a", "", noteWords+postsTo("1"))+noteForm("b", "", noteWords+postsTo("2")),
+			noteForm("a", "", noteWords+postsTo("2"))+noteForm("b", "", noteWords+postsTo("1")))},
 		"a form that says the query is not about it": {back: "/item?notice=saved", in: "note", lands: "note", page: func(_ url.Values, saves int32) string {
 			return noteForm("", "data-hui-carry", token(saves)+noteWords)
 		}},
@@ -176,6 +183,7 @@ func TestLeaveGuardNeverCarriesToAnotherRecord(t *testing.T) {
 // carryCase saves one form while another holds words, and says where they are after it.
 type carryCase struct {
 	back, in string
+	from     string // the query the words were written under, "?id=1" when empty
 	page     func(q url.Values, saves int32) string
 	lands    string // the form that has the words after the save; "" shows them instead
 }
@@ -186,7 +194,7 @@ func (c carryCase) run(t *testing.T) {
 		return saveForm + fmt.Sprintf(`<i id="saves">%d</i>`, saves) + c.page(q, saves)
 	})
 	ctx := behaviorPage(t, b)
-	chromedptest.MustDo(t, ctx, chromedp.Navigate(b.srv.URL+"/item?id=1"))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(b.srv.URL+"/item"+cmp.Or(c.from, "?id=1")))
 	if !pollTrue(ctx, `!!window.__gofastr?._carry`) {
 		t.Fatal("the leave guard never loaded")
 	}
@@ -216,6 +224,7 @@ func TestLeaveGuardAsksWhenTheAnswerCannotTakeTheWords(t *testing.T) {
 		"no guarded form comes back": {noteWords, ".words", ""},
 		"a typed password":           {`<input id="pw" type="password" name="pw">`, "#pw", noteRow("1")},
 		"a password being shown":     {`<input id="pw" type="text" autocomplete="new-password" name="pw">`, "#pw", noteRow("1")},
+		"the kit's password shown":   {`<input id="pw" type="text" data-hui-password name="pw">`, "#pw", noteRow("1")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := itemServer(t, "/item", func(_ url.Values, saves int32) string {
@@ -248,7 +257,7 @@ addEventListener('beforeunload', (e) => sessionStorage.setItem('seen', e.default
 // A password the reader did not type (the browser filled it in) stays out of the tab's storage, and the rest comes back.
 func TestLeaveGuardPutsNoPasswordAside(t *testing.T) {
 	b := itemServer(t, "/item", func(url.Values, int32) string {
-		return noteForm("", "", noteWords+`<input id="pw" type="password" name="pw"><input id="shown" type="text" autocomplete="current-password" name="shown">`)
+		return noteForm("", "", noteWords+`<input id="pw" type="password" name="pw"><input id="shown" type="text" autocomplete="current-password" name="shown"><input id="kit" type="text" data-hui-password name="kit">`)
 	})
 	ctx := behaviorPage(t, b)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(b.srv.URL+"/item"))
@@ -256,7 +265,7 @@ func TestLeaveGuardPutsNoPasswordAside(t *testing.T) {
 		t.Fatal("the leave guard never loaded")
 	}
 	var kept string
-	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => { document.getElementById('pw').value = document.getElementById('shown').value = 's3cret';
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => { document.getElementById('pw').value = document.getElementById('shown').value = document.getElementById('kit').value = 's3cret';
 const w = document.querySelector('.words'); w.value = 'half written'; w.dispatchEvent(new Event('input', {bubbles: true}));
 return `+carryNow+`.then(() => sessionStorage.getItem('gofastr:carry')); })()`, &kept, chromedp.EvalAwaitPromise))
 	if !strings.Contains(kept, "half written") || strings.Contains(kept, "s3cret") {
@@ -291,6 +300,60 @@ func TestLeaveGuardCarriesToItsOwnPathOnly(t *testing.T) {
 			chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.getElementById('words').value`, &got))
 			if (got == "half written") != c.want {
 				t.Errorf("the form holds %q, want the words %v", got, c.want)
+			}
+		})
+	}
+}
+
+// noteAnd writes one edit in a note form, saves another form and waits for the page that comes back.
+func noteAnd(t *testing.T, edit string, page func(saves int32) string) context.Context {
+	t.Helper()
+	b := itemServer(t, "/item", func(_ url.Values, saves int32) string {
+		return saveForm + fmt.Sprintf(`<i id="saves">%d</i>`, saves) + page(saves)
+	})
+	ctx := behaviorPage(t, b)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(b.srv.URL+"/item"))
+	if !pollTrue(ctx, `!!window.__gofastr?._carry`) {
+		t.Fatal("the leave guard never loaded")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`{ const c = document.getElementById('c'); `+edit+`; c.dispatchEvent(new Event('input', {bubbles: true})); }`), chromedp.Click(chromedp.ID(`go`)))
+	if !pollTrue(ctx, `document.getElementById('saves')?.textContent === '1' && !!window.__gofastr?._carry`) {
+		t.Fatal("the save did not bring the page back")
+	}
+	return ctx
+}
+
+// What the reader did not change shows what the save made of it, and is not sent as an edit.
+func TestLeaveGuardBringsBackOnlyWhatChanged(t *testing.T) {
+	ctx := noteAnd(t, `c.value = 'half written'`, func(saves int32) string {
+		if saves > 0 {
+			return noteForm("", "", `<textarea id="c" name="words"></textarea><input name="status" value="closed"><select name="who"><option>Ann</option><option selected>Bo</option></select><input type="checkbox" name="done" value="1" checked>`)
+		}
+		return noteForm("", "", `<textarea id="c" name="words"></textarea><input name="status" value="open"><select name="who"><option selected>Ann</option><option>Bo</option></select><input type="checkbox" name="done" value="1">`)
+	})
+	var got string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`new URLSearchParams(new FormData(document.getElementById('note'))).toString()`, &got))
+	if want := "words=half+written&status=closed&who=Bo&done=1"; got != want {
+		t.Errorf("the form would send %q, want %q", got, want)
+	}
+}
+
+// A choice that cannot come back is said like words are.
+func TestLeaveGuardSaysAChoiceWasNotSent(t *testing.T) {
+	for name, c := range map[string]struct{ field, edit, says string }{
+		"an option": {`<select id="c" name="pick"><option>Ann</option><option>Bo</option></select>`, `c.value = 'Bo'`, `Bo`},
+		"a tick":    {`<label><input type="checkbox" id="c" name="pick" value="1">Send a copy</label>`, `c.checked = true`, `Send a copy`},
+		"no tick":   {`<label><input type="checkbox" id="c" name="pick" value="1" checked>Send a copy</label>`, `c.checked = false`, ``},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := noteAnd(t, c.edit, func(saves int32) string {
+				if saves > 0 {
+					return noteRow("2")
+				}
+				return noteForm("", "", c.field)
+			})
+			if !pollTrue(ctx, `/What you wrote was not sent\.[\s\S]*`+c.says+`/.test(document.body.innerText)`) {
+				t.Error("the page says nothing about the choice")
 			}
 		})
 	}

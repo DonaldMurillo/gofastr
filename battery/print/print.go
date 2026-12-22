@@ -89,6 +89,7 @@ type Config struct {
 
 	// Refuse, when set, answers a 401, 403 or 404 in place of the bare status
 	// page, so a dead link shows the app's own page. It must write a response.
+	// File answers an error instead.
 	Refuse func(w http.ResponseWriter, r *http.Request, status int)
 }
 
@@ -337,7 +338,7 @@ func (b *Battery) baseCSS() string {
 func (b *Battery) refuse(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase) {
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-		if b.cfg.Refuse != nil {
+		if _, file := r.Context().Value(fileKey{}).(string); b.cfg.Refuse != nil && !file {
 			b.cfg.Refuse(w, r, status)
 			return
 		}

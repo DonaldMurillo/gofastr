@@ -14,13 +14,13 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
-func fileApp(t *testing.T) (*Battery, *framework.App) {
+func fileApp(t *testing.T, refuse func(http.ResponseWriter, *http.Request, int)) (*Battery, *framework.App) {
 	t.Helper()
 	app := framework.NewApp()
 	app.Router().Get("/app.css", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(":root{--from-the-app:1}"))
 	}))
-	b := New(Config{AppCSSURL: "/app.css", DefaultAccess: RequireOwner(func(_ *http.Request, user any) bool { return user == "ruth" })})
+	b := New(Config{AppCSSURL: "/app.css", Refuse: refuse, DefaultAccess: RequireOwner(func(_ *http.Request, user any) bool { return user == "ruth" })})
 	b.Document(Document{Name: "invoice", Path: "/invoice/{id}", Title: "Invoice", AutoPrint: true, Stylesheet: ".sum{color:red}", Build: func(r *http.Request) (component.Component, error) {
 		if router.Param(r, "id") != "a 7" {
 			return nil, ErrNotFound
@@ -34,7 +34,7 @@ func fileApp(t *testing.T) (*Battery, *framework.App) {
 }
 
 func TestFileOpensWithoutTheApp(t *testing.T) {
-	b, app := fileApp(t)
+	b, app := fileApp(t, nil)
 	ruth := handler.SetUser(context.Background(), "ruth")
 	page, err := b.File(ruth, "invoice", map[string]string{"id": "a 7"})
 	if err != nil {
@@ -61,7 +61,18 @@ func TestFileOpensWithoutTheApp(t *testing.T) {
 }
 
 func TestFileAsksTheAccessPolicy(t *testing.T) {
-	b, _ := fileApp(t)
+	// The app's own page for a dead link is never taken for the document.
+	for name, refuse := range map[string]func(http.ResponseWriter, *http.Request, int){
+		"no page of its own": nil,
+		"a page of its own":  func(w http.ResponseWriter, _ *http.Request, _ int) { _, _ = w.Write([]byte("Sorry, not found")) },
+		"a redirect":         func(w http.ResponseWriter, r *http.Request, _ int) { http.Redirect(w, r, "/", http.StatusSeeOther) },
+	} {
+		t.Run(name, func(t *testing.T) { fileRefuses(t, refuse) })
+	}
+}
+
+func fileRefuses(t *testing.T, refuse func(http.ResponseWriter, *http.Request, int)) {
+	b, _ := fileApp(t, refuse)
 	ruth, sam := handler.SetUser(context.Background(), "ruth"), handler.SetUser(context.Background(), "sam")
 	for name, c := range map[string]struct {
 		ctx     context.Context

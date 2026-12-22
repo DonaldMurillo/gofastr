@@ -22,7 +22,7 @@ invariants:
     enforced_by:
       - test: battery/print.TestShellAssetsRedSchemeGuarded
   - id: a-file-opens-without-the-app
-    rule: File renders a document through its own route, so the access policy and Build decide as for the page, with every stylesheet inside and no script or link.
+    rule: File renders a document through its own route, so the access policy and Build decide as for the page, with every stylesheet inside and no script or link. A refusal is an error, never the app's own page for a dead link.
     enforced_by:
       - test: battery/print.TestFileOpensWithoutTheApp
       - test: battery/print.TestFileAsksTheAccessPolicy

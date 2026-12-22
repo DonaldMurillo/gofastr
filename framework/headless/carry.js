@@ -19,7 +19,7 @@
   // guarded form to look for it, carries nothing, and the browser asks as
   // before.
   // What a form was about is what it sends that its reader did not
-  // enter: its hidden inputs and named buttons, and the page's query. It
+  // enter: its hidden inputs, its buttons and the page's query. It
   // comes back only to a form about the same. A hidden input marked
   // data-hui-carry (the version an edit began from) comes back with the
   // edit instead, one marked data-hui-carry="new" says nothing about the
@@ -27,12 +27,11 @@
   const KEEP = 'gofastr:carry';
   const named = (f) => within(f).filter((c) => c.name && (stateOf(c) !== null || c.getAttribute('data-hui-carry') === ''));
   // A password, shown or not, never goes into the tab's storage.
-  const secret = (c) => /password/.test(c.type + c.getAttribute('autocomplete'));
-  const kept = (c) => secret(c) ? null : c.tagName === 'SELECT' ? [...c.options].filter((o) => o.selected).map((o) => o.value) : /^(checkbox|radio)$/.test(c.type) ? [c.value, c.checked] : c.value;
-  const about = (f) => JSON.stringify([...within(f).filter((c) => c.type === 'hidden' && !c.hasAttribute('data-hui-carry')), ...f.querySelectorAll('button')].filter((c) => c.name && c.name !== '_csrf').map((c) => [c.name, c.value]));
-  // A save adds to the query (a notice); one that changes or drops what
-  // was there answers with another view.
-  const sameQuery = (was) => [...new URLSearchParams(was)].every(([k, v]) => new URLSearchParams(location.search).getAll(k).includes(v));
+  const secret = (c) => c.hasAttribute('data-hui-password') || /password/.test(c.type + c.getAttribute('autocomplete'));
+  const kept = (c) => c.tagName === 'SELECT' ? [...c.options].filter((o) => o.selected).map((o) => o.value) : /^(checkbox|radio)$/.test(c.type) ? [c.value, c.checked] : c.value;
+  const about = (f) => JSON.stringify([...within(f).filter((c) => c.type === 'hidden' && !c.hasAttribute('data-hui-carry')), ...f.querySelectorAll('button')].filter((c) => (c.name && c.name !== '_csrf') || c.hasAttribute('formaction')).map((c) => [c.name, c.value, c.getAttribute('formaction')]));
+  // What an edit reads as when it cannot go back to its form.
+  const words = (c) => c.tagName === 'SELECT' ? [...c.selectedOptions].map((o) => o.label).join(', ') : /^(checkbox|radio)$/.test(c.type) ? (c.checked && c.labels?.[0]?.textContent) || '' : c.value;
   const place = (f) => {
     // Forms nothing tells apart are counted: with one more or less of
     // them, which is which is a guess.
@@ -49,8 +48,9 @@
     if (!held.length || held.some((f) => f.tagName !== 'FORM' || dirty.get(f).has(f) || [...dirty.get(f)].some(secret))) return;
     const forms = held.map((f) => ({
       at: place(f),
-      said: [...dirty.get(f)].filter((c) => /^(TEXTAREA|INPUT)$/.test(c.tagName) && !/^(checkbox|radio)$/.test(c.type) && c.value.trim()).map((c) => c.value).join('\n\n'),
-      has: named(f).map((c) => [c.name, kept(c)]),
+      said: [...dirty.get(f)].map((c) => words(c).trim()).filter(Boolean).join('\n\n'),
+      // Only what the reader changed: the save may have changed the rest.
+      has: named(f).map((c) => [c.name, c.type === 'hidden' || dirty.get(f).has(c) ? kept(c) : null]),
     }));
     try { sessionStorage.setItem(KEEP, JSON.stringify({ path: location.pathname, query: location.search, at: Date.now(), forms })); } catch { return; }
     for (const f of held) mark(f, false);
@@ -68,8 +68,8 @@
     const now = f ? named(f) : [];
     // A form that asks for other things now is another form. The words
     // for a form that is gone are shown until the reader closes them.
-    if (!f || !(f.hasAttribute('data-hui-carry') || sameQuery(k.query)) || now.length !== h.has.length || now.some((c, i) => c.name !== h.has[i][0])) {
-      if (h.said) NS._toastOrFallback?.({ variant: 'warning', title: NS.say('headless.leave_guard_unsent', 'What you wrote was not sent.'), body: h.said });
+    if (!f || !(f.hasAttribute('data-hui-carry') || location.search === k.query) || now.length !== h.has.length || now.some((c, i) => c.name !== h.has[i][0])) {
+      NS._toastOrFallback?.({ variant: 'warning', title: NS.say('headless.leave_guard_unsent', 'What you wrote was not sent.'), body: h.said });
       continue;
     }
     now.forEach((c, i) => {
