@@ -184,6 +184,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `primitives stop` no longer leaves things behind. In a module with a single
+  program, its build wrote that program into the folder as a new file. And
+  when its tests ran past five minutes, the test programs kept running for up
+  to ten more, with their temporary files left on disk.
 - A view whose `DependsOn` names another view with the default schema
   (`public.v`, or `main.v` on SQLite) is now created after that view and
   dropped before it. Before, the app could fail to start on Postgres.

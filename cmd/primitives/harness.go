@@ -13,11 +13,13 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/primitives"
@@ -212,7 +214,9 @@ func stopTreeState(root, base string, changed []string) string {
 }
 
 func runStopGoChecks(modules []string, groups []packageGroup) ([]string, string) {
-	ctx, cancel := context.WithTimeout(context.Background(), stopBudget)
+	signalled, unhook := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer unhook()
+	ctx, cancel := context.WithTimeout(signalled, stopBudget)
 	defer cancel()
 	problems, warn := buildChangedModules(ctx, modules)
 	if warn != "" {
@@ -231,7 +235,7 @@ func runStopGoChecks(modules []string, groups []packageGroup) ([]string, string)
 func buildChangedModules(ctx context.Context, modules []string) ([]string, string) {
 	var problems []string
 	for _, dir := range modules {
-		failText, err := runGoCommand(ctx, dir, "build", "./...")
+		failText, err := runGoCommand(ctx, dir, "build", "-o", os.DevNull, "./...")
 		if ctx.Err() != nil {
 			return problems, fmt.Sprintf("primitives stop: go build did not finish in %s in %s; run it yourself before you call this done.", stopBudget, dir)
 		}
@@ -262,6 +266,7 @@ func runGoCommand(ctx context.Context, dir string, args ...string) (string, erro
 	cmd.Dir = dir
 	cmd.Env = primitives.ProjectEnv(cmd)
 	cmd.WaitDelay = 10 * time.Second
+	defer ownGoGroup(cmd)()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return failures(string(out), 40), err
