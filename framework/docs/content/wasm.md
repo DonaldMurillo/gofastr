@@ -15,7 +15,7 @@ Both targets are experimental. The Cloudflare build has been run in `workerd`, t
 gofastr build --target=browser --check
 ```
 
-`--check` compiles the app, reports every package that cannot work there and writes nothing. A build without `--check` runs the same check after its other gates.
+`--check` compiles the app, reports every package that cannot work there and writes nothing. It does not generate code either, so run `gofastr generate` first if yours is out of date. A build without `--check` runs the same check after its other gates.
 
 Two kinds of package are reported:
 

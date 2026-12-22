@@ -49,6 +49,17 @@ func TestBuildForAWasmTarget(t *testing.T) {
 	}
 }
 
+func TestCheckGeneratesNoCode(t *testing.T) {
+	dir := covT_tinyModule(t)
+	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      output: cmd/shop\n      config:\n        binary: shop\n        from_openapi: openapi.json\n")
+	addFile(t, dir, "openapi.json", `{"openapi": "3.0.3", "info": {"title": "Shop", "version": "1.0.0"},
+		"paths": {"/items": {"get": {"operationId": "listItems", "responses": {"200": {"description": "OK"}}}}}}`)
+	code := clitest.CovT_capExit(t, func() { RunBuild([]string{"--target=browser", "--check"}) })
+	if _, err := os.Stat(filepath.Join(dir, "cmd")); code != -1 || !os.IsNotExist(err) {
+		t.Errorf("exit %d, and cmd/shop: %v", code, err)
+	}
+}
+
 func TestBuildStopsOnAPackageWasmCannotCompile(t *testing.T) {
 	dir := covT_tinyModule(t)
 	addFile(t, dir, "lock.go", "package main\n\nvar _ = take()\n")

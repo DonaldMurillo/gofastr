@@ -8,6 +8,8 @@ import (
 
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
+
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestLiveGuides(t *testing.T) {
@@ -156,7 +158,7 @@ func TestE2E_SearchGuides(t *testing.T) {
 		waitFor(`!!document.querySelector('#component-search-listbox a[href="/components/searchresults?q=date+pick"]')`),
 		chromedp.KeyEvent(kb.ArrowDown),
 		waitFor(`document.getElementById(document.activeElement.getAttribute('aria-activedescendant'))?.pathname === '/components/datepicker'`),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		waitFor(`location.pathname === '/components/datepicker'`),
 	); err != nil {
 		t.Fatalf("suggestions: %v", err)
