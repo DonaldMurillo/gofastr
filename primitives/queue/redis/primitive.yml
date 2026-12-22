@@ -36,12 +36,16 @@ invariants:
       - test: battery/queue.TestRedisReclaimPutsBackAnInterruptedReplay
       - test: battery/queue.TestRedisReclaimKeepsBothJobsOfOneID
       - test: battery/queue.TestRedisConcurrentReclaimsRestoreOnce
+      - test: battery/queue.TestRedisConcurrentReclaimsOfTwoRecordsRestoreOnce
       - test: battery/queue.TestRedisLateReclaimLeavesAReplayedJobAlone
       - test: battery/queue.TestRedisStalledReplayTakesBackTheReclaimedCopy
+      - test: battery/queue.TestRedisReplayStalledBeforeItsClaimLosesNothing
+      - test: battery/queue.TestRedisReplayLeavesOtherJobsRecordsAlone
   - id: erase-reaches-replay-records
     rule: The erase script removes a user's jobs from the records of interrupted replays too.
     enforced_by:
       - test: battery/queue.TestEraseReachesAnInterruptedReplay
+      - test: battery/queue.TestEraseReachesAReclaimedReplay
 decisions:
   - id: scriptless-replay-claims-with-lrem
     date: 2026-12-22
