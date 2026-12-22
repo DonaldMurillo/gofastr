@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/dsl"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -80,7 +81,7 @@ func fillDefaults(m *meta, values map[string]string) {
 }
 
 func mayQueryPrefill(m *meta, f schema.Field) bool {
-	return mayCreateSet(m, f) && f.Type != schema.Image && f.Type != schema.File
+	return mayCreateSet(m, f) && !isFile(f)
 }
 
 func applyDuplicateValues(ctx context.Context, m *meta, dup string, values map[string]string) bool {
@@ -104,6 +105,9 @@ func applyDuplicateValues(ctx context.Context, m *meta, dup string, values map[s
 		v := ""
 		if !blank[f.Name] {
 			v = fieldtext.Form(f, m.rowValue(row, f.Name))
+		}
+		if isFile(f) && !file.IsExternalURL(v) {
+			continue
 		}
 		setDuplicateValue(f, v, values)
 	}

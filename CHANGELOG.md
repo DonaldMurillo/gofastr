@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Duplicating a record asks for its uploaded image or file again.** The
+  form showed the original's, but saving the copy answered 400, or stored it
+  without the file when the field was optional.
 - **Duplicating a record keeps its empty text fields empty.** The copy's form
   filled them with the field's default, so saving it stored a value the
   original never had.
