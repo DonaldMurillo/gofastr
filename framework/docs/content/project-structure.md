@@ -25,6 +25,7 @@ myapp/
 │   └── app/primitive.yml            # file ownership and review questions
 ├── .codex/hooks.json       # Codex edit and stop hooks
 ├── .claude/                # Claude Code hooks and host skill (except barebones)
+├── .mcp.json               # connects Claude Code to gofastr dev (except barebones)
 └── AGENTS.md, CLAUDE.md    # CLAUDE.md imports AGENTS.md
 ```
 

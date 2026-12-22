@@ -51,6 +51,11 @@ type liveRegion struct {
 
 func (r *liveRegion) follows(a string) bool { return slices.Contains(r.chs, a) }
 
+// hears reports whether a bump on k naming tags, nil for an unkeyed one, rereads r.
+func (r *liveRegion) hears(k string, tags *[]string) bool {
+	return r.follows(k) && (tags == nil || r.rt == "" || slices.Contains(*tags, r.rt))
+}
+
 type liveState struct {
 	on      bool
 	csrf    string
@@ -89,6 +94,7 @@ type liveState struct {
 	shows            []show
 	syncs            []span
 	waiting          []*liveRegion // unsent regions in order, ahead of retries
+	passed           []liveEntry   // bumps and clears heard since the last sync went out
 	solo             int           // after a mixed sync fails, send each kind in turn
 }
 
@@ -346,8 +352,9 @@ func (c *client) rereadAllLocked() {
 // hitLocked marks what a bump on k rereads; nil tags is an unkeyed bump.
 func (c *client) hitLocked(k string, tags *[]string) {
 	l := &c.live
+	l.passed = append(l.passed, liveEntry{K: k, R: tags})
 	for _, r := range l.regions {
-		if r.follows(k) && (tags == nil || r.rt == "" || slices.Contains(*tags, r.rt)) {
+		if r.hears(k, tags) {
 			l.dirty[r] = true
 		}
 	}
@@ -396,6 +403,7 @@ func (c *client) clearLocked(addrs []string) {
 	for _, a := range addrs {
 		l.denied[a] = true
 		l.cut[a] = l.cg
+		l.passed = append(l.passed, liveEntry{K: a})
 		for _, r := range l.regions {
 			if r.follows(a) {
 				delete(l.dirty, r)
@@ -550,7 +558,7 @@ func (c *client) nextSync() sentSync {
 	l := &c.live
 	want := l.wanted()
 	p := sentSync{cg: l.cg, gen: l.gen, csrf: l.csrf}
-	l.all, l.busy = false, true
+	l.all, l.busy, l.passed = false, true, nil
 	clear(l.dirty)
 	for _, r := range want {
 		l.dirty[r] = true
@@ -810,6 +818,8 @@ func compareChild(a, b *liveRegion) int {
 	return 1
 }
 
+// replaceChildren takes the rows a sync brought; one a bump passed on
+// the way is read again.
 func (c *client) replaceChildren(markup string) {
 	l := &c.live
 	kept := l.regions[:0]
@@ -820,7 +830,13 @@ func (c *client) replaceChildren(markup string) {
 		}
 		delete(l.dirty, r)
 	}
-	l.regions = append(kept, parseRegions(markup, false)...)
+	fresh := parseRegions(markup, false)
+	for _, r := range fresh {
+		if slices.ContainsFunc(l.passed, func(e liveEntry) bool { return r.hears(e.K, e.R) }) {
+			l.dirty[r], l.need = true, true
+		}
+	}
+	l.regions = append(kept, fresh...)
 	c.setChangeLocked()
 }
 

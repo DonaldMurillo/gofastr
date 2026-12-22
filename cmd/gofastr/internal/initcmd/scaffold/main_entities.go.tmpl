@@ -1,13 +1,13 @@
 package main
 
 import (
-	"database/sql"
 	"fmt"
 	"os"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
+	"github.com/DonaldMurillo/gofastr/core/tracing"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
@@ -47,7 +47,7 @@ func buildApp() (*framework.App, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	db, err := sql.Open(driver, resolvedDSN)
+	db, err := tracing.OpenDB(driver, resolvedDSN)
 	if err != nil {
 		return nil, "", err
 	}

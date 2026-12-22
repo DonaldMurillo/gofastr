@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -317,22 +318,7 @@ func (s *Scheduler) RunOnce(ctx context.Context, now time.Time) {
 }
 
 func (s *Scheduler) runOnce(ctx context.Context, now time.Time, tickJobs *tickGroup, fixedOnly bool) {
-	s.mu.RLock()
-	var firing []CronJob
-	var gate func(jobName string) bool
-	for i := range s.jobs {
-		sj := &s.jobs[i]
-		sched := Schedule{expr: sj.expr}
-		if fixedOnly && !sched.FixedTime() {
-			continue
-		}
-		if sched.FiresAt(now.Add(-time.Minute), now) {
-			firing = append(firing, sj.job)
-		}
-	}
-	gate = s.gate
-	s.mu.RUnlock()
-
+	firing, gate := s.due(now, fixedOnly)
 	for _, job := range firing {
 		if gate != nil && !s.gateAllow(gate, job.Name) {
 			continue
@@ -347,16 +333,81 @@ func (s *Scheduler) runOnce(ctx context.Context, now time.Time, tickJobs *tickGr
 			if tickJobs != nil {
 				defer tickJobs.Done()
 			}
-			defer func() {
-				if r := recover(); r != nil {
-					s.reportError(j.Name, fmt.Errorf("panic: %s\n%s", textsafe.Recovered(r), debug.Stack()))
-				}
-			}()
-			if err := tracing.Job(ctx, "cron "+j.Name, j.Run); err != nil {
+			if err := runJob(ctx, j); err != nil {
 				s.reportError(j.Name, err)
 			}
 		}(job)
 	}
+}
+
+// due copies out the jobs that fire in the minute up to now, and the gate, so neither runs under the lock.
+func (s *Scheduler) due(now time.Time, fixedOnly bool) (firing []CronJob, gate func(jobName string) bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i := range s.jobs {
+		sched := Schedule{expr: s.jobs[i].expr}
+		if (!fixedOnly || sched.FixedTime()) && sched.FiresAt(now.Add(-time.Minute), now) {
+			firing = append(firing, s.jobs[i].job)
+		}
+	}
+	return firing, s.gate
+}
+
+// jobPanic is a job's recovered panic; its text is for reportError alone.
+type jobPanic struct{ value, report string }
+
+func (p *jobPanic) Error() string { return p.report }
+
+func runJob(ctx context.Context, j CronJob) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = &jobPanic{value: fmt.Sprintf("%T", r), report: fmt.Sprintf("panic: %s\n%s", textsafe.Recovered(r), debug.Stack())}
+		}
+	}()
+	return tracing.Job(ctx, "cron "+j.Name, j.Run)
+}
+
+// ErrUnknownJob is RunJob's error for a name no registered job has.
+var ErrUnknownJob = errors.New("cron: no such job")
+
+// JobInfo names a registered job, its spec and the next minute it is due after now.
+type JobInfo struct {
+	Name, Spec string
+	Next       time.Time
+}
+
+// Jobs lists the registered jobs in the order they were registered.
+func (s *Scheduler) Jobs() []JobInfo {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]JobInfo, 0, len(s.jobs))
+	for _, sj := range s.jobs {
+		out = append(out, JobInfo{Name: sj.job.Name, Spec: sj.job.Spec, Next: Schedule{expr: sj.expr}.Next(s.clock())})
+	}
+	return out
+}
+
+// RunJob runs the named job once, now, whatever its schedule, gate and leader election say. Its error goes to OnError, as
+// on a scheduled run, and is returned. For a panic the returned error names only the type of its value.
+func (s *Scheduler) RunJob(ctx context.Context, name string) error {
+	s.mu.RLock()
+	i := slices.IndexFunc(s.jobs, func(sj scheduledJob) bool { return sj.job.Name == name })
+	if i < 0 {
+		s.mu.RUnlock()
+		return fmt.Errorf("%w: %q", ErrUnknownJob, name)
+	}
+	job := s.jobs[i].job
+	s.mu.RUnlock()
+	s.inflight.Add(1)
+	defer s.inflight.Done()
+	err := runJob(ctx, job)
+	if err != nil {
+		s.reportError(name, err)
+	}
+	if p, ok := err.(*jobPanic); ok {
+		return fmt.Errorf("cron: job %q panicked with a %s; its report went to OnError, or to the log without one", name, p.value)
+	}
+	return err
 }
 
 func (s *Scheduler) gateAllow(gate func(jobName string) bool, name string) (allow bool) {
