@@ -105,6 +105,7 @@ analyze: $(DIST_DIR)
 	$(DIST_DIR)/affected $(ANALYZE_AFFECTED) -- go vet -vettool=$(DIST_DIR)/vettool
 	CGO_ENABLED=0 GOOS=windows $(DIST_DIR)/affected $(ANALYZE_AFFECTED) -files-differ-from "$(ANALYZE_HOST)" -- go vet -vettool=$(DIST_DIR)/vettool
 	CGO_ENABLED=0 GOOS=darwin $(DIST_DIR)/affected $(ANALYZE_AFFECTED) -files-differ-from "$(ANALYZE_HOST)" -- go vet -vettool=$(DIST_DIR)/vettool
+	CGO_ENABLED=0 GOOS=js GOARCH=wasm $(DIST_DIR)/affected $(ANALYZE_AFFECTED) -files-differ-from "$(ANALYZE_HOST)" -match '/sqlite/|/internal/(jspromise|jshost)$$' -- go vet -vettool=$(DIST_DIR)/vettool
 
 # Run framework tests against Postgres via TEST_POSTGRES_DSN. Set the DSN to
 # point at a local PG you don't mind us creating per-test schemas in.

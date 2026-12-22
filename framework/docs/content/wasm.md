@@ -1,0 +1,107 @@
+# WebAssembly builds: browser and Cloudflare
+
+`gofastr build --target` compiles your app to WebAssembly with the standard Go toolchain and writes the files that run it in one of two places:
+
+- **`--target=browser`** writes static files. The whole app, its HTTP server and SQLite included, runs in the visitor's browser. After the first visit no server is involved, and the app works offline.
+- **`--target=cloudflare`** writes a Cloudflare Worker. One Durable Object runs the app for all visitors and stores its files.
+
+The app's code stays the same. Pages, forms, islands, sign-in, entities, migrations, file uploads and live updates go through the same `net/http` server as in a native build.
+
+Both targets are experimental. The Cloudflare build has been run in `workerd`, the runtime Cloudflare publishes, on a local machine. It has not been tested on a Cloudflare account.
+
+## Check your packages first
+
+```bash
+gofastr build --target=browser --check
+```
+
+`--check` compiles the app, reports every package that cannot work there and writes nothing. A build without `--check` runs the same check after its other gates.
+
+Two kinds of package are reported:
+
+- **A package that does not compile for WebAssembly** stops the build with exit code 1. The report has the compiler's error and the imports that brought the package in.
+- **A package that compiles and calls something that is missing there** is a warning, and the build goes on. Those calls return an error when the app makes them. The report names the functions that make them:
+
+```text
+  - example.com/shop/thumbs starts other programs, which cannot run there
+    in Render: exec.Command
+    imported by example.com/shop
+    fix: do that work in Go, or in a service the app calls over HTTP
+```
+
+The second kind covers starting programs, opening network connections (SMTP, Postgres, Redis, DNS lookups), running a second HTTP server, loading Go plugins, locking files, sending through the framework's address-checking HTTP transport, and packages partly written in C. The check reads the functions the linker kept, so a library that mentions `os/exec` in a function your app never calls is not reported. It does not look inside the standard library or the framework's own packages; the table below has what those cannot do. Batteries are checked.
+
+The app must open its database through [`sqlite/stdlib`](sqlite-driver.md), which has a WebAssembly driver. `modernc.org/sqlite`, `mattn/go-sqlite3`, `lib/pq` and `pgx` do not work, and the report says so.
+
+## Browser
+
+```bash
+gofastr build --target=browser
+python3 -m http.server --directory dist/browser 8090   # then open http://localhost:8090
+```
+
+`dist/browser` holds `index.html`, `404.html`, `sw.js` and the two WebAssembly files. Upload them to any static host.
+
+- **Origin:** serve the files from the root of their own `https` origin, or from `localhost`. A service worker answers every request of that origin, so a subpath such as `/shop/` does not work.
+- **First visit:** the page says the app is starting while it downloads. `examples/teamwork` is a download of about 14 MB. Opening a deep link first needs a host that answers unknown paths with `404.html`, as GitHub Pages, Cloudflare Pages and Netlify do.
+- **Content-Security-Policy:** most static hosts send none. If yours does, it has to allow the start page's inline script and style and the compiling of WebAssembly, or the page stays on "Starting the app". A GoFastr server's default policy blocks all three, so to serve the files from one, set this on it:
+
+```go
+framework.WithSecurityHeaders(middleware.SecurityHeadersConfig{
+	ContentSecurityPolicy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'",
+})
+```
+
+- **Data:** the database and every file the app writes, except under `/tmp`, are kept in the browser's IndexedDB. Each visitor has their own copy, in that browser only. Clearing the site's data deletes it.
+- **Nothing is hidden from the visitor.** They can read the app's code, its data and its environment. Do not put a key or another person's data in a browser build. Permission checks in the app do not protect it from the person whose browser runs it.
+- **Environment:** `--env-file=app.env` puts the variables of that file into `sw.js`, where anyone can read them. Your `.env` is not used. `GOFASTR_SECRET` is generated in each browser when the file does not set it.
+- **Updates:** upload the new files. A browser starts using them once every tab of the app is closed, and keeps its data. Migrations run as they do on any boot.
+
+The browser stops an idle worker, Chrome after about 30 seconds, and the next request starts it again. An open live-update stream keeps it running.
+
+## Cloudflare
+
+```bash
+gofastr build --target=cloudflare
+cd dist/cloudflare
+npx wrangler deploy
+```
+
+- **`wrangler.jsonc`** is written once and is then yours to edit: name, routes, variables. Later builds replace the other files and keep it. Commit it.
+- **Environment:** the app's environment is the Worker's variables and secrets. Set a secret with `npx wrangler secret put STRIPE_KEY`. `GOFASTR_SECRET` is generated and stored on the first start when you do not set it.
+- **Data:** the database and the app's files are stored in the Durable Object and survive restarts and deploys.
+- **One object runs the app.** Every request goes to one place in Cloudflare's network, and one process answers it. It does not run a copy near each visitor.
+- **Size:** Cloudflare accepts a Worker of up to 64 MiB before compression and gives it 128 MB of memory ([limits](https://developers.cloudflare.com/workers/platform/limits/)). The build stops when the app is larger. `examples/teamwork` is 58 MiB.
+- **Sleep:** Cloudflare drops an idle object from memory and the next request starts the app again. [Cron](cron.md) jobs and [queue](queue.md) workers stop while it sleeps. To keep a schedule, add a cron trigger to `wrangler.jsonc`; each run wakes the app:
+
+```jsonc
+"triggers": {"crons": ["*/5 * * * *"]}
+```
+
+An open live-update stream keeps the object awake, and Cloudflare bills for that time.
+
+## What does not work
+
+| Feature | Why |
+|---|---|
+| WebSockets | Neither target passes them to the app. Live updates over SSE work. |
+| [Webhooks](webhooks.md) and A2A push notifications | They check the address they connect to, which a `fetch` does not show. Sending is refused. |
+| SMTP email | There are no raw network connections. Use an email service's HTTP API. |
+| Postgres and Redis | There are no raw network connections. |
+| [Process modules](process-modules.md) and `os/exec` | There are no processes. |
+| `Config.TLS` | The browser or Cloudflare ends TLS. `Start` returns an error when it is set. |
+| File locks | They return an error, because the files have no locks to take. |
+| More than one replica | One worker or object holds the files. |
+
+Other differences:
+
+- Requests made with Go's default HTTP transport go through `fetch`. In a browser, the other site must allow them with CORS headers.
+- Goroutines share one thread, so a long calculation delays every other request.
+- The browser build holds the whole database in memory. Keep it to tens of megabytes.
+- A single SQL statement that has started cannot be cancelled. A cancelled context stops the query between rows.
+
+## Common mistakes
+
+- **Registering another service worker in a browser build:** the app itself is the origin's service worker. [PWA](pwa.md) registration is switched off in the build for that reason.
+- **Expecting two visitors of a browser build to see the same data:** each browser has its own database. Use the Cloudflare target or a [server](deploy.md) for shared data.
+- **Copying `dist/cloudflare` without `wrangler.jsonc`:** the next build writes a new one and your settings are gone.

@@ -778,7 +778,6 @@
 19 cmd/gofastr/internal/auditcmd/audit_a11y_axe.go auditA11yURL
 35 cmd/gofastr/internal/auditcmd/audit_a11y_axe.go discoverA11yPages
 21 cmd/gofastr/internal/auditcmd/audit_a11y_test.go TestAuditA11yReadsPasswordOnlyForValidatedRuntime
-24 cmd/gofastr/internal/buildcmd/build.go RunBuild
 22 cmd/gofastr/internal/cli/flags.go ParseFlags
 16 cmd/gofastr/internal/cli/json_test.go TestJSONSessionOwnsStdout
 27 cmd/gofastr/internal/cli/raw_print_test.go (inertness).inert
@@ -3194,7 +3193,6 @@
 29 internal/testapps/webmcp-remote-assist/main.go (*assistApp).guard
 62 internal/testapps/webmcp-remote-assist/session.go (*assistApp).handleWS
 24 internal/testapps/webmcp-remote-assist/ws_seats_security_test.go TestWSSeatCappedPerRole
-23 internal/testinputs/testinputs.go Command
 16 internal/testinputs/testinputs_test.go TestCommandListsEmbeddedDirs
 48 internal/upgrade/changelog_breaking_test.go TestChangelogArchiveLayout
 18 internal/upgrade/examplescan/examples_test.go TestExamplesStaySilent

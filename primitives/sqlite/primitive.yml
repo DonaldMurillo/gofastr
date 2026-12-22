@@ -1,0 +1,49 @@
+primitive: sqlite
+summary: The "sqlite3" database/sql driver and the defaults it adds to every DSN, in sqlite/stdlib - modernc.org/sqlite in a native build, and the driver in sqlite/internal/wasmdriver over the host's SQLite in one compiled to WebAssembly.
+code:
+  - sqlite/
+docs:
+  - framework/docs/content/sqlite-driver.md
+  - framework/docs/content/wasm.md
+on_change:
+  - A DSN parameter the native driver takes is one the WebAssembly driver takes; give both the same case in driver_test.go.
+twins:
+  - job: Run SQL against SQLite for database/sql, with modernc's DSN parameters, time layouts, busy waiting and errors.
+    why: modernc.org/sqlite does not compile for js/wasm, so the WebAssembly driver talks to an SQLite in JavaScript, where a wait must give the thread back.
+    status: apart
+    parity:
+      - sqlite/stdlib.TestDriverInWebAssembly
+      - sqlite/stdlib.TestDriverRoundTripsEveryType
+      - sqlite/stdlib.TestDriverWritersWaitForEachOther
+    sites:
+      - path: sqlite/stdlib/driver_native.go
+        note: modernc.org/sqlite.
+      - path: sqlite/internal/wasmdriver/driver.go
+        note: The driver of a WebAssembly build.
+invariants:
+  - id: explicit-dsn-settings-win
+    rule: The DSN rewrite adds _time_format, busy_timeout, foreign_keys and _txlock=immediate only where the DSN does not set that parameter itself, in whatever case or URL encoding.
+    enforced_by:
+      - test: sqlite/stdlib.TestWithCompatDefaultsRespectsExplicitSettings
+      - test: sqlite/stdlib.TestForeignKeysOptOutSurvivesEncodingAndCase
+      - test: sqlite/stdlib.TestSingleQuotedPragmaSuppressesDefault
+  - id: writers-take-turns
+    rule: Transactions that read then write wait for each other up to the busy timeout and lose no update, on both drivers.
+    enforced_by:
+      - test: sqlite/stdlib.TestDriverWritersWaitForEachOther
+      - test: sqlite/stdlib.TestDriverRefusesALockedWriteAfterTheTimeout
+      - test: sqlite/stdlib.TestDriverInWebAssembly
+  - id: a-commit-is-stored
+    rule: What a committed transaction wrote is in the file, and in a WebAssembly build in the host's store, when the call that committed it returns.
+    enforced_by:
+      - test: sqlite/stdlib.TestDriverKeepsWhatItCommitted
+      - test: sqlite/stdlib.TestDriverInWebAssembly
+decisions:
+  - id: busy-waiting-in-go
+    date: 2026-12-22
+    status: accepted
+    decision: The WebAssembly driver retries a busy statement from Go with short sleeps instead of setting SQLite's busy handler.
+    rejected:
+      - option: Use PRAGMA busy_timeout as modernc does.
+        why: SQLite would wait inside a call on the only thread, so the goroutine that holds the lock could never run to release it.
+    upholds: [writers-take-turns]

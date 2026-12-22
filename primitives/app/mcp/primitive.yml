@@ -18,6 +18,10 @@ imports:
     from: [framework]
     why: The framework_docs_* tools are a separate opt-in that carries the docs corpus with it.
     instead: Let the host pass mcptools.Register to WithMCPTools.
+  - deny: framework/contracts/analyzers
+    from: [framework]
+    why: The analyzers carry the Go parser and type checker, and only the dev loop runs them, so linking them costs every deployed app about 3 MB of binary, 2 MB of heap and a fifth of its boot.
+    instead: Import them behind the gofastr_dev build tag, which gofastr dev and gofastr desktop set.
 invariants:
   - id: one-dialect-label
     rule: The app_routines tool and migrate's routine logs render a dialect with migrate.DialectLabel, the empty dialect as all.
@@ -95,6 +99,10 @@ invariants:
     enforced_by:
       - test: framework.TestContractDevToolsAreAbsentOutsideDevLoop
       - test: framework.TestContractToolsFollowDevMode
+  - id: contract-dev-tools-need-the-analyzers
+    rule: A binary built without the contract analyzers registers neither contracts_verify nor contracts_fix in the dev loop, and logs the build that has them.
+    enforced_by:
+      - test: framework.TestContractDevToolsNeedTheAnalyzersLinked
   - id: verify-never-echoes-secrets
     rule: contracts_verify replaces the message of a diagnostic marked RedactSnippet with its rule title.
     judge: Does this change let contracts_verify return the message of a diagnostic marked RedactSnippet instead of its rule title?
@@ -254,6 +262,18 @@ decisions:
       - option: Run analyzers from the catalog tools.
         why: A live app has no source tree of its own, and gofastr verify --json is the run surface agents already have.
     upholds: [contract-dev-tools-dev-loop-only]
+  - id: analyzers-behind-a-dev-build-tag
+    date: 2026-12-21
+    status: accepted
+    decision: framework imports the contract analyzers only under the gofastr_dev build tag, and devcmd.BuildCommand sets it.
+    rejected:
+      - option: Import them unconditionally.
+        why: Every deployed app carried a Go type checker it had no tool to run.
+      - option: Ask the host to import them, as it does for the docs tools.
+        why: An app that already exists would lose contracts_verify under gofastr dev until someone edited it.
+      - option: Run the gofastr command from the tool.
+        why: The CLI on PATH may be another version than the framework the app links, and would check the app against that version's rules.
+    upholds: [contract-dev-tools-need-the-analyzers, contract-dev-tools-dev-loop-only]
   - id: baseline-applies-to-verify-only
     date: 2026-11-16
     status: accepted

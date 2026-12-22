@@ -114,6 +114,9 @@ jobs:
       # test-cache input.
       GOFASTR_REQUIRE_TSC: "1"
       GOFASTR_TSC_VERSION: "6.0.2"
+      # The WebAssembly tests run a compiled app in Node and skip without a
+      # new enough one. Here they fail instead.
+      GOFASTR_REQUIRE_NODE: "1"
       # Affected scope (cmd/affected). On a pull request, vet, the
       # deterministic test step and the coverage floors run over the
       # import-graph closure of the PR's changes: the checkout is the PR's
@@ -249,6 +252,16 @@ jobs:
         # reads and checks against tsc --version. TestCITypeScriptIsPinned
         # holds the install, the variable and GOFASTR_REQUIRE_TSC together.
         run: npm install -g "typescript@${GOFASTR_TSC_VERSION}" && tsc --version
+
+      - name: Node 22 or newer (WebAssembly tests)
+        # The newest Node of the runner's tool cache takes the place of an
+        # older default one, under the same path: Go's test cache keys on
+        # PATH, which this leaves alone.
+        run: |
+          if [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 22 ]; then
+            sudo ln -sf "$(ls -d "$RUNNER_TOOL_CACHE"/node/*/x64/bin/node | sort -V | tail -1)" "$(command -v node)"
+          fi
+          node --version
 
       - name: Install bubblewrap (linux sandbox backend + P1-P7 probes)
         # The process-module SandboxRunner (framework) shells to `bwrap` for
@@ -520,20 +533,23 @@ jobs:
       - name: repo-lint
         run: make repo-lint
 
-      - name: Cross-compile smoke (windows, darwin, linux/386)
+      - name: Cross-compile smoke (windows, darwin, linux/386, js/wasm)
         # The runner is ubuntu-only, so windows-tagged files never compile
         # in any gate without this. Compile-only, no tests run. CGO_ENABLED
         # is forced off: the job-level "1" would make the cross-build
         # compile runtime/cgo with the host gcc, which cannot target the
         # other OSes. linux/386 catches a constant past a 32-bit int or
         # uint (an untyped 1<<53 bound, a uint compared to MaxInt64); test
-        # files hold 64-bit constants on purpose and are not built.
+        # files hold 64-bit constants on purpose and are not built. js/wasm
+        # covers what an app of gofastr build --target can import, every
+        # battery included.
         env:
           CGO_ENABLED: "0"
         run: |
           GOOS=windows go build ./...
           GOOS=darwin go build ./...
           GOOS=linux GOARCH=386 go build ./...
+          GOOS=js GOARCH=wasm go build ./framework ./framework/ui/... ./battery/... ./sqlite/... ./examples/teamwork
 
       - name: gofmt (tracked files must be clean)
         run: |
@@ -579,6 +595,9 @@ jobs:
             echo "vettool, GOOS=$os, packages whose files differ from $first"
             CGO_ENABLED=0 GOOS=$os /tmp/gofastr-affected $vet_flags -files-differ-from "$first" -- go vet -vettool=/tmp/gofastr-vettool
           done
+          # The rest of the tree has tests that do not compile for js/wasm.
+          echo "vettool, GOOS=js GOARCH=wasm, the packages written for it"
+          CGO_ENABLED=0 GOOS=js GOARCH=wasm /tmp/gofastr-affected $vet_flags -files-differ-from "$first" -match '/sqlite/|/internal/(jspromise|jshost)$' -- go vet -vettool=/tmp/gofastr-vettool
 
       - name: Duplicate code (dupl, baseline-gated)
         # make dupl runs dupl (scripts/dupl.sh sets the threshold) over the

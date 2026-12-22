@@ -15,6 +15,7 @@ import (
 type RenderResult struct {
 	Kind   DecisionKind
 	HTML   render.HTML // populated for DecisionAllow and DecisionRenderAlt
+	doc    *render.Buf // a streamed page in place of HTML, until withPageIDs settles its ids
 	URL    string      // populated for DecisionRedirect
 	Status int         // populated for DecisionBlock
 	// Reason and Params are the DecisionBlock body, translated per request; a zero Reason means the

@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/security.md
 invariants:
+  - id: stream-frees-its-buffer
+    rule: Once a response is passed through or its gzip stream has started, the writer drops the buffer it decided on, so a response that stays open holds none.
+    enforced_by:
+      - test: core/middleware.TestCompressStreamKeepsNoBuffer
   - id: gzip-only-when-accepted
     rule: A response is gzipped only when some Accept-Encoding line admits gzip or x-gzip with a non-zero q, or names only a non-zero *, and a named gzip;q=0 refuses it.
     enforced_by:

@@ -74,13 +74,15 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 
 ## Daily development
 
-- **`gofastr dev`**: run the dev loop—rebuilds on save, live-reloads the browser, runs contract checks on changed files, and mounts dev MCP tools for Claude Code or Codex ([dev-livereload](dev-livereload.md)).
+- **`gofastr dev`**: run the dev loop—rebuilds on save, live-reloads the browser, runs contract checks on changed files, and mounts dev MCP tools for Claude Code or Codex ([dev-livereload](dev-livereload.md)). It builds the app with the `gofastr_dev` build tag added to any tags in `GOFLAGS`, which links the [contract analyzers](contracts.md) a deployed app leaves out; `gofastr desktop run` does the same.
   - Flags: `--dir <path>`, `--pkg <pkg>`, `--addr <host:port>` / `-p <port>`, `--no-a11y`.
   - Previews: `--share=lan|cloudflare`, `--share-routes` (Cloudflare), `--share-qr`, and `--json`. See [Development previews](local-network.md#development-previews).
   - While building or after a compile error, the server responds `503` with the build error rather than dropping connections.
   - On Unix, interruptible dev and desktop builds keep a process-group holder until cleanup finishes. Shutdown kills compiler/linker descendants, and cleanup cannot signal an unrelated group that reused the build process ID.
 - **`gofastr build`**: run codegen, `go vet`, accessibility checks, embed checks, contract verification, and `go build` (default output `bin/server`).
   - Flags: `-o`/`--output`, `--pkg`, `--no-generate`, `--no-a11y`, `--no-embed-check`, `--no-contracts`, `--allow-unverified-embeds`.
+  - `--target=browser` or `--target=cloudflare`: compile the app to WebAssembly and write the files that run it there (default `dist/browser` or `dist/cloudflare`). It names each package that cannot work there and stops if one does not compile ([WebAssembly builds](wasm.md)).
+  - `--check` with `--target`: only run that package check. `--env-file <path>` with `--target=browser`: the app's environment, which anyone can read.
 - **`gofastr test [flags] [packages]`**: run Go tests (`./...` by default). Supports `--run`, `--bench`, `--timeout`, `--race`, `--cover`, `--short`.
   - Test logs are printed with terminal control characters removed. Long log lines do not change whether a test passes or fails.
 - **`gofastr docs [topic]`**: browse embedded docs offline (`--list`, `--grep <term>`).

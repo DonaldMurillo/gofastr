@@ -32,86 +32,111 @@ func RunBuild(args []string) {
 	if err != nil {
 		cli.Fail("%v", err)
 		cli.OsExit(2)
+		return
 	}
-
-	if !opts.noGenerate {
-		plan, err := appgen.PlanGenerate(appgen.GenerateOptions{})
-		if err != nil {
-			if errors.Is(err, codegen.ErrCommandExtensionNotAllowed) {
-				cli.Fail("%s", buildCommandExtRefusal(plan.Discovery))
-			} else {
-				cli.Fail("Failed to load codegen config: %v", err)
-			}
-			cli.OsExit(1)
-			return
-		}
-		if plan.HasWork() {
-			cli.Info("Generating code...")
-			plan.Run()
-		}
+	if !opts.noGenerate && !generate() {
+		cli.OsExit(1)
+		return
 	}
-
 	if err := project.ValidateBuildTarget(context.Background(), opts.pkg); err != nil {
 		cli.Fail("Build target %q is invalid: %v", opts.pkg, err)
 		cli.OsExit(1)
+		return
 	}
-
-	cli.Info("Running go vet...")
-	vetCmd := exec.Command("go", "vet", "./...")
-	vetCmd.Stdout = os.Stdout
-	vetCmd.Stderr = os.Stderr
-	if err := vetCmd.Run(); err != nil {
-		cli.Fail("go vet found issues")
+	if opts.check {
+		if compileWasm(opts) == nil {
+			cli.OsExit(1)
+		}
+		return
+	}
+	if !passesGates(opts) || !compile(opts) {
 		cli.OsExit(1)
+		return
 	}
-	cli.Success("go vet passed")
+	cli.Success("Build completed in %s", time.Since(start).Round(time.Millisecond))
+	cli.Printf("  Output: "+cli.Bold("%s")+"\n", opts.output)
+}
 
-	if !opts.noA11y {
-		cli.Info("Checking accessibility...")
-		if !buildA11yGate(".") {
-			cli.Fail("Accessibility lint failed. Fix the findings above (guided), or skip once with --no-a11y")
-			cli.OsExit(1)
+func generate() bool {
+	plan, err := appgen.PlanGenerate(appgen.GenerateOptions{})
+	if err != nil {
+		if errors.Is(err, codegen.ErrCommandExtensionNotAllowed) {
+			cli.Fail("%s", buildCommandExtRefusal(plan.Discovery))
+		} else {
+			cli.Fail("Failed to load codegen config: %v", err)
 		}
-		cli.Success("accessibility lint passed")
+		return false
 	}
-
-	cli.Info("Checking .ui.go sandbox...")
-	if !buildSandboxGate(".") {
-		cli.Fail(".ui.go sandbox lint failed. Move goroutines/channels/IO out of .ui.go (see findings above)")
-		cli.OsExit(1)
+	if plan.HasWork() {
+		cli.Info("Generating code...")
+		plan.Run()
 	}
-	cli.Success(".ui.go sandbox lint passed")
+	return true
+}
 
-	if !opts.noEmbedCheck {
-		cli.Info("Checking embed surfaces for server actions...")
-		if !buildEmbedGate("./...", opts.allowUnverifiedEmbeds) {
-			cli.Fail("check-embed failed: an embeddable surface registers a G.serverAction, which is refused inside a frame. Fix the findings above, or skip once with --no-embed-check")
-			cli.OsExit(1)
+type gate struct {
+	skip                  bool
+	start, passed, failed string
+	run                   func() bool
+}
+
+func passesGates(opts buildOptions) bool {
+	for _, g := range []gate{
+		{
+			start: "Running go vet...", passed: "go vet passed", failed: "go vet found issues",
+			run: func() bool { return runGo("vet", "./...") },
+		},
+		{
+			skip: opts.noA11y, start: "Checking accessibility...", passed: "accessibility lint passed",
+			failed: "Accessibility lint failed. Fix the findings above (guided), or skip once with --no-a11y",
+			run:    func() bool { return buildA11yGate(".") },
+		},
+		{
+			start: "Checking .ui.go sandbox...", passed: ".ui.go sandbox lint passed",
+			failed: ".ui.go sandbox lint failed. Move goroutines/channels/IO out of .ui.go (see findings above)",
+			run:    func() bool { return buildSandboxGate(".") },
+		},
+		{
+			skip: opts.noEmbedCheck, start: "Checking embed surfaces for server actions...", passed: "no embeddable surface registers a server action",
+			failed: "check-embed failed: an embeddable surface registers a G.serverAction, which is refused inside a frame. Fix the findings above, or skip once with --no-embed-check",
+			run:    func() bool { return buildEmbedGate("./...", opts.allowUnverifiedEmbeds) },
+		},
+		{
+			skip: opts.noContracts, start: "Verifying contracts...", passed: "contracts verified",
+			failed: "Contract verification failed. Run `gofastr verify` for the full report, or skip once with --no-contracts",
+			run:    func() bool { return buildContractsGate(".") },
+		},
+	} {
+		if g.skip {
+			continue
 		}
-		cli.Success("no embeddable surface registers a server action")
-	}
-
-	if !opts.noContracts {
-		cli.Info("Verifying contracts...")
-		if !buildContractsGate(".") {
-			cli.Fail("Contract verification failed. Run `gofastr verify` for the full report, or skip once with --no-contracts")
-			cli.OsExit(1)
+		cli.Info("%s", g.start)
+		if !g.run() {
+			cli.Fail("%s", g.failed)
+			return false
 		}
-		cli.Success("contracts verified")
+		cli.Success("%s", g.passed)
 	}
+	return true
+}
 
+func compile(opts buildOptions) bool {
+	if opts.target != "" {
+		compiled := compileWasm(opts)
+		return compiled != nil && writeWasm(compiled)
+	}
 	cli.Info("Compiling %s...", opts.pkg)
-	buildCmd := exec.Command("go", "build", "-o", opts.output, opts.pkg)
-	buildCmd.Stdout = os.Stdout
-	buildCmd.Stderr = os.Stderr
-	if err := buildCmd.Run(); err != nil {
+	if !runGo("build", "-o", opts.output, opts.pkg) {
 		cli.Fail("Build target %q failed", opts.pkg)
-		cli.OsExit(1)
+		return false
 	}
+	return true
+}
 
-	elapsed := time.Since(start)
-	cli.Success("Build completed in %s", elapsed.Round(time.Millisecond))
-	cli.Printf("  Binary: "+cli.Bold("%s")+"\n", opts.output)
+func runGo(args ...string) bool {
+	cmd := exec.Command("go", args...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run() == nil
 }
 
 func buildContractsGate(root string) bool {
