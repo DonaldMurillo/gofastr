@@ -60,6 +60,8 @@ entities:
         max: 2000.5
       - name: day
         type: date
+      - name: fee
+        type: decimal
 screens:
   - name: home
     route: /
@@ -74,6 +76,12 @@ seed:
       - title: Owner-scoped seed post
   - entity: gauges
     count: 40
+    rows:
+      - code: N
+        slot: 1000
+        price: 2000
+        day: null
+        fee: null
 `
 
 func TestAppSpecSeed_OwnerScopedRowsOnFreshDB(t *testing.T) {
@@ -276,11 +284,11 @@ func (a *seedOrderApp) checkOwnedRows() {
 // columns with values the app took.
 func (a *seedOrderApp) checkGeneratedRows() {
 	var n int
-	if err := a.db.QueryRow("SELECT COUNT(DISTINCT slot) FROM gauges WHERE slot >= 100 AND length(code) <= 3").Scan(&n); err != nil {
+	if err := a.db.QueryRow("SELECT COUNT(DISTINCT slot) FROM gauges WHERE slot >= 100 AND length(code) <= 3 AND (fee IS NOT NULL OR code = 'N')").Scan(&n); err != nil {
 		a.t.Fatalf("count gauges: %v", err)
 	}
-	if n != 40 {
-		a.t.Errorf("seed count 40 left %d gauges inside their bounds. App output:\n%s", n, a.out.String())
+	if n != 41 {
+		a.t.Errorf("one written row and a seed count of 40 left %d gauges inside their bounds. App output:\n%s", n, a.out.String())
 	}
 }
 
