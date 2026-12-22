@@ -44,6 +44,14 @@ python3 -m http.server --directory dist/browser 8090   # then open http://localh
 
 - **Origin:** serve the files from the root of their own `https` origin, or from `localhost`. A service worker answers every request of that origin, so a subpath such as `/shop/` does not work.
 - **First visit:** the page says the app is starting while it downloads. `examples/teamwork` is a download of about 14 MB. Opening a deep link first needs a host that answers unknown paths with `404.html`, as GitHub Pages, Cloudflare Pages and Netlify do.
+- **Content-Security-Policy:** most static hosts send none. If yours does, it has to allow the start page's inline script and style and the compiling of WebAssembly, or the page stays on "Starting the app". A GoFastr server's default policy blocks all three, so to serve the files from one, set this on it:
+
+```go
+framework.WithSecurityHeaders(middleware.SecurityHeadersConfig{
+	ContentSecurityPolicy: "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'",
+})
+```
+
 - **Data:** the database and every file the app writes, except under `/tmp`, are kept in the browser's IndexedDB. Each visitor has their own copy, in that browser only. Clearing the site's data deletes it.
 - **Nothing is hidden from the visitor.** They can read the app's code, its data and its environment. Do not put a key or another person's data in a browser build. Permission checks in the app do not protect it from the person whose browser runs it.
 - **Environment:** `--env-file=app.env` puts the variables of that file into `sw.js`, where anyone can read them. Your `.env` is not used. `GOFASTR_SECRET` is generated in each browser when the file does not set it.
