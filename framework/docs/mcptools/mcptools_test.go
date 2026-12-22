@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework"
+	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers" // as in a gofastr dev build, so the contract dev tools register
 	"github.com/DonaldMurillo/gofastr/framework/docs"
 )
 

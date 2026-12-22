@@ -35,6 +35,11 @@ invariants:
       - test: core-ui/registry.TestRenderRejectsBareText
       - test: core-ui/registry.TestRenderRejectsMultiSibling
       - test: core-ui/registry.TestStyleRenderNilPanicHelpful
+  - id: template-shortcut-misses-none
+    rule: ScanSplit walks a page's tags for inert templates only when mayHoldTemplate finds `<template` in it in any letter case, so a page that opens no template is scanned once for markers and never copied.
+    enforced_by:
+      - test: core-ui/registry.TestTemplateShortcutMissesNoTemplate
+      - property: core-ui/registry.FuzzTemplateShortcut
   - id: scan-reads-rendered-markers
     rule: Scan returns the sorted, deduplicated names of data-cui-comp and data-cui-scope attributes at attribute positions, refusing a name outside [a-zA-Z0-9_:.-], and leaves out markers inside an inert <template>, which ScanSplit returns as held unless the page renders them too; a declarative shadow root renders, and a template tag inside a comment, attribute value or raw-text element is not one.
     enforced_by:

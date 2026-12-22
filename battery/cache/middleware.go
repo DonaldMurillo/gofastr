@@ -503,7 +503,7 @@ func (r *responseRecorder) streamThrough() {
 	if r.body.Len() > 0 {
 		_, _ = r.w.Write(r.body.Bytes())
 	}
-	r.body.Reset()
+	r.body = &bytes.Buffer{}
 }
 
 // FlushError is a streaming response's signal that its bytes must reach
@@ -522,6 +522,7 @@ func (r *responseRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	conn, rw, err := http.NewResponseController(r.w).Hijack()
 	if err == nil {
 		r.overflow = true
+		r.body = &bytes.Buffer{}
 	}
 	return conn, rw, err
 }

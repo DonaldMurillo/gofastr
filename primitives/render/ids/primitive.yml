@@ -51,6 +51,14 @@ invariants:
     rule: Every id a namespace scope hands out or reserves is also reserved in the scope the namespace was opened in.
     enforced_by:
       - test: core/render.TestSweepRenderNamespaceReservesInOuterScope
+  - id: settle-buf-matches-settle
+    rule: SettleBuf leaves in the buffer the bytes Settle's replacer gives for the same output, touches nothing before start, and returns that replacer.
+    enforced_by:
+      - test: core/render.TestSettleBufMatchesSettle
+  - id: reserve-bytes-keeps-no-buffer
+    rule: ReserveRenderedBytes reads a pooled buffer in place and clones every id it reserves, so no reserved id shares bytes with a buffer the next page overwrites.
+    enforced_by:
+      - test: core/render.TestReserveRenderedBytesKeepsNoBuffer
   - id: reserve-rendered-reads-elements-only
     rule: ReserveRendered reserves the first decoded id attribute on each complete start tag in a region's HTML when the id contains no placeholder. After the first Settle it reserves in the parent scope at once.
     enforced_by:

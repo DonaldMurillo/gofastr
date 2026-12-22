@@ -74,7 +74,7 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 
 ## Daily development
 
-- **`gofastr dev`**: run the dev loop—rebuilds on save, live-reloads the browser, runs contract checks on changed files, and mounts dev MCP tools for Claude Code or Codex ([dev-livereload](dev-livereload.md)).
+- **`gofastr dev`**: run the dev loop—rebuilds on save, live-reloads the browser, runs contract checks on changed files, and mounts dev MCP tools for Claude Code or Codex ([dev-livereload](dev-livereload.md)). It builds the app with the `gofastr_dev` build tag added to any tags in `GOFLAGS`, which links the [contract analyzers](contracts.md) a deployed app leaves out; `gofastr desktop run` does the same.
   - Flags: `--dir <path>`, `--pkg <pkg>`, `--addr <host:port>` / `-p <port>`, `--no-a11y`.
   - Previews: `--share=lan|cloudflare`, `--share-routes` (Cloudflare), `--share-qr`, and `--json`. See [Development previews](local-network.md#development-previews).
   - While building or after a compile error, the server responds `503` with the build error rather than dropping connections.
