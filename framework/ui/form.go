@@ -81,6 +81,9 @@ type FormConfig struct {
 	LeaveGuardTitle  string
 	LeaveGuardAccept string
 	LeaveGuardCancel string
+	// LeaveGuardAnyQuery says that the action or hidden inputs name the record, so what the form holds
+	// comes back after another form's save even when the page's query changed.
+	LeaveGuardAnyQuery bool
 }
 
 // Form renders a <form>: an optional error summary, the fields, a submit button.
@@ -97,21 +100,22 @@ func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
 	request, plain := splitFormAttrs(cfg.ExtraAttrs)
 
 	return formStyle.WrapHTML(headless.Form(headless.FormProps{
-		Action:           cfg.Action,
-		Method:           method,
-		Errors:           errorsHTML,
-		Actions:          actions,
-		NoValidate:       cfg.NoValidate,
-		Multipart:        cfg.Multipart,
-		SPA:              formShouldSPA(method, cfg, request),
-		LeaveGuard:       cfg.LeaveGuard,
-		LeaveGuardTitle:  cfg.LeaveGuardTitle,
-		LeaveGuardAccept: cfg.LeaveGuardAccept,
-		LeaveGuardCancel: cfg.LeaveGuardCancel,
-		Request:          request,
-		ID:               cfg.ID,
-		ExtraAttrs:       plain,
-		Parts:            rootClassParts(formRootClass(cfg)),
+		Action:             cfg.Action,
+		Method:             method,
+		Errors:             errorsHTML,
+		Actions:            actions,
+		NoValidate:         cfg.NoValidate,
+		Multipart:          cfg.Multipart,
+		SPA:                formShouldSPA(method, cfg, request),
+		LeaveGuard:         cfg.LeaveGuard,
+		LeaveGuardTitle:    cfg.LeaveGuardTitle,
+		LeaveGuardAccept:   cfg.LeaveGuardAccept,
+		LeaveGuardCancel:   cfg.LeaveGuardCancel,
+		LeaveGuardAnyQuery: cfg.LeaveGuardAnyQuery,
+		Request:            request,
+		ID:                 cfg.ID,
+		ExtraAttrs:         plain,
+		Parts:              rootClassParts(formRootClass(cfg)),
 	}, formClasses, body...))
 }
 

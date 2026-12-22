@@ -619,25 +619,26 @@ func TestFormSubmitVariant(t *testing.T) {
 // with no message is a different caller's shape).
 func TestFormLeaveGuard(t *testing.T) {
 	guarded := string(Form(FormConfig{Action: "/x", LeaveGuard: "You have unsaved changes.",
-		LeaveGuardTitle: "Discard changes?", LeaveGuardAccept: "Discard", LeaveGuardCancel: "Keep writing"}))
+		LeaveGuardTitle: "Discard changes?", LeaveGuardAccept: "Discard", LeaveGuardCancel: "Keep writing", LeaveGuardAnyQuery: true}))
 	for _, want := range []string{
 		`data-hui-leave-guard=""`,
 		`data-hui-leave-guard-message="You have unsaved changes."`,
 		`data-hui-leave-guard-title="Discard changes?"`,
 		`data-hui-leave-guard-accept="Discard"`,
 		`data-hui-leave-guard-cancel="Keep writing"`,
+		`data-hui-carry=""`,
 	} {
 		if !strings.Contains(guarded, want) {
 			t.Errorf("a guarded form is missing %s:\n%s", want, guarded)
 		}
 	}
-	plain := string(Form(FormConfig{Action: "/x", LeaveGuardTitle: "Discard changes?", LeaveGuardAccept: "Discard"}))
-	if strings.Contains(plain, "data-hui-leave-guard") {
+	plain := string(Form(FormConfig{Action: "/x", LeaveGuardTitle: "Discard changes?", LeaveGuardAccept: "Discard", LeaveGuardAnyQuery: true}))
+	if strings.Contains(plain, "data-hui-leave-guard") || strings.Contains(plain, "data-hui-carry") {
 		t.Errorf("an unguarded form must carry no guard:\n%s", plain)
 	}
 	bare := string(Form(FormConfig{Action: "/x", LeaveGuard: "You have unsaved changes."}))
-	if strings.Contains(bare, "data-hui-leave-guard-title") || strings.Contains(bare, "data-hui-leave-guard-accept") {
-		t.Errorf("an empty title or accept must be left to the dialog's own:\n%s", bare)
+	if strings.Contains(bare, "data-hui-leave-guard-title") || strings.Contains(bare, "data-hui-leave-guard-accept") || strings.Contains(bare, "data-hui-carry") {
+		t.Errorf("an empty title or accept must be left to the dialog's own, and the query counts unless told otherwise:\n%s", bare)
 	}
 }
 
