@@ -251,9 +251,10 @@ By default, `gofastr generate app` writes a flat `package main` at the module ro
 - `main.go` — entrypoint and server startup; `main` calls `framework.MainFunc(buildApp)`, so the built binary also runs `./app migrate`, and `buildApp` holds the setup ([deploy](deploy.md#running-migrations-from-the-app-binary))
 - `app.go` — `RegisterGenerated` wiring (DB, auth, theme, admin, entityui); it returns the auth battery's setup error, and `buildApp` returns it to `framework.MainFunc`
 - `screens_register.go` — mounts every screen in declaration order
-- `screen_<name>.go` — one file per screen
+- `screen_<name>.go` — one file per screen; screens bound to an entity share `screen_<entity>_crud.go`
 - `entities/` — one `<entity>.go` per entity plus `register.go` and `events.go`
-- `extensions.go` / `stubs.go` — generated only when hooks, middleware, plugins, or custom endpoints are declared
+- `extensions.go` — always written; holds the `entityui` extensions you add beside the generated screens
+- `stubs.go` — written when the spec declares hooks, middleware, plugins, helpers, or a seed. Endpoint handlers go in the file each endpoint names
 
 ## Custom endpoints (`endpoints:`)
 
@@ -265,12 +266,12 @@ endpoints:
     entity: digests
     method: POST
     path: publish
-    handler: entities/digests.go#PublishDigest
+    handler: entities/digests_endpoints.go#PublishDigest
     description: Publish the current digest draft.
     mcp: true
 ```
 
-Allowed keys per endpoint: `name`, `entity`, `method`, `path`, `handler`, `description`, `mcp`, `public`, and `hints`. See [Custom endpoints](endpoints.md) for implementing the handler, configuring `MCPGate`, and setting MCP tool hints.
+Allowed keys per endpoint: `name`, `entity`, `method`, `path`, `handler`, `description`, `mcp`, `public`, and `hints`. The handler's file is one of its own: `entities/<entity>.go` belongs to the generator and is refused. See [Custom endpoints](endpoints.md) for implementing the handler, configuring `MCPGate`, and setting MCP tool hints.
 
 ## Additive generation (`--add`)
 

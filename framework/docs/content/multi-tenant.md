@@ -4,7 +4,7 @@ GoFastr supports shared-database, column-scoped multi-tenancy: every query, crea
 
 ## Enabling multi-tenancy
 
-1. **Resolve the tenant per request** with `tenant.ResolveMiddleware` (recommended — derives and verifies the tenant from the authenticated session or membership) or `framework.TenantMiddleware("X-Tenant-ID")` (only behind a trusted proxy that strips and sets the header):
+1. **Resolve the tenant per request** with `tenant.ResolveMiddleware` (recommended — derives and verifies the tenant from the authenticated session or membership), or set it in your own middleware with `handler.SetTenant` and add `framework.TenantMiddleware` after it, which copies that value. `TenantMiddleware` ignores its header argument and reads no request header, so to trust a proxy's header, read it in your own middleware:
 
 ```go
 app.Use(tenant.ResolveMiddleware(func(ctx context.Context) string {
