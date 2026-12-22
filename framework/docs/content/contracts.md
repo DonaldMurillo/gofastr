@@ -25,7 +25,7 @@ gofastr verify --report                   # what the project uses, and why it wr
 | Capability | What it catches |
 |---|---|
 | `routing` | Duplicate routes, `:id` instead of ServeMux `{id}`, lowercase HTTP methods, in-page state modeled as navigation, untested routes, unsafe prefix checks, a second router beside the app's own (`GOFASTR1007`) |
-| `permissions` | Per-user entities missing `OwnerField`, mutating routes with no guard on their group or around their handler, auth configured but unmounted |
+| `permissions` | Per-user entities missing `OwnerField`, mutating routes with no guard found on their group or directly around their handler, auth configured but unmounted |
 | `security` | SQL string concatenation, POST forms missing CSRF, raw `render.HTML` concatenation, insecure cookies, committed secrets, raw `encoding/json` bypassing `core/handler` strict decode, protections turned off by an option (`GOFASTR1419`) |
 | `data` | Discarded DB write errors (`db.Exec(...)`) |
 | `entities` | MCP tools on non-CRUD entities, public anonymous entities, exposed CRUD with no auth wired |
@@ -80,7 +80,7 @@ GoFastr report: example.com/shop on gofastr v0.97.0
 
 What the project uses
   Entities    2 declared · 1 serve CRUD · 1 with CRUD off · 1 public
-  Routes      0 screens · 3 hand-written · 3 of them write · 3 of those with no guard
+  Routes      0 screens · 3 hand-written · 3 of them write · 3 of those with no guard found
   Sign-in     battery/auth, configured but not mounted
   ...
 

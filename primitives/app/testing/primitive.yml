@@ -14,6 +14,10 @@ invariants:
     rule: A page request that matches a UI host screen records GET on the screen's own pattern, through uihost.SetObserver, and credits no entity.
     enforced_by:
       - test: framework.TestBothCoverageEntrypointsRecordEveryKind
+  - id: recorded-screen-clears-its-finding
+    rule: GOFASTR1101 looks a screen up by the pattern its router serves it under, so a screen written with braces or with a colon clears once a recorded request reaches it.
+    enforced_by:
+      - test: framework.TestSemanticCoverageLoopFromRecordingToRule
   - id: harness-initializes-plugins
     rule: TestHarness runs InitPlugins before it returns, so plugin and battery wiring is in place for the first request.
     enforced_by:

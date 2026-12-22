@@ -5,12 +5,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
+	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"github.com/DonaldMurillo/gofastr/framework/semcov"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
 // The producer (RecordSemanticCoverage → semcov → the manifest file) and
@@ -20,7 +22,7 @@ import (
 // from the parsed shape, both suites would still pass while the feature
 // reported every route untested.
 //
-// This drives the whole loop, exercise one of two routes, flush the
+// This drives the whole loop: exercise some of the routes, flush the
 // manifest the real code writes, and let the real analyzer read it.
 func TestSemanticCoverageLoopFromRecordingToRule(t *testing.T) {
 	// cmd/affected sets it; this test records into and verifies dir.
@@ -32,6 +34,7 @@ func TestSemanticCoverageLoopFromRecordingToRule(t *testing.T) {
 import (
 	"net/http"
 
+	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -39,6 +42,10 @@ func build() *framework.App {
 	app := framework.NewApp()
 	app.Router().Get("/covered", http.HandlerFunc(nil))
 	app.Router().Get("/never-tested", http.HandlerFunc(nil))
+	uiapp.NewScreen("/reports/{id}", nil)
+	uiapp.NewScreen("/files/{path...}", nil)
+	uiapp.NewScreen("/teams/:id", nil)
+	uiapp.NewScreen("/untested/{id}", nil)
 	return app
 }
 `
@@ -49,21 +56,28 @@ func build() *framework.App {
 		t.Fatal(err)
 	}
 
-	// Record against a real app with the same two routes, exercising one.
-	app := NewApp()
+	// Record against a real app with the same routes, exercising all but
+	// the ones named for it. A screen's pattern takes either spelling.
+	site := uiapp.NewApp("loop")
+	for _, pattern := range []string{"/reports/{id}", "/files/{path...}", "/teams/:id", "/untested/{id}"} {
+		site.RegisterScreen(uiapp.NewScreen(pattern, covScreen{}), nil)
+	}
+	app := NewUIHostApp(uihost.New(site))
 	app.Router().Get("/covered", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	app.Router().Get("/never-tested", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 
 	semcov.Reset()
 	t.Cleanup(semcov.Reset)
+	t.Cleanup(clearCoverageObservers)
+	app.installSemanticCoverage(func() {})
 	semcov.Enable(dir)
-	app.router.SetServeHook(func(method, pattern string) { semcov.RecordRoute(method, pattern) })
-	t.Cleanup(func() { app.router.SetServeHook(nil) })
 
-	rec := httptest.NewRecorder()
-	app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/covered", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("fixture request returned %d", rec.Code)
+	for _, path := range []string{"/covered", "/reports/7", "/files/a/b", "/teams/7"} {
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s returned %d", path, rec.Code)
+		}
 	}
 	if err := semcov.Flush(); err != nil {
 		t.Fatalf("Flush: %v", err)
@@ -96,13 +110,11 @@ func build() *framework.App {
 	if sawNoManifest {
 		t.Error("a manifest was written but the analyzer reported none — producer and consumer disagree on the path")
 	}
-	if len(untested) != 1 {
-		t.Fatalf("want exactly one untested route, got %d: %v", len(untested), untested)
-	}
-	if !strings.Contains(untested[0], "/never-tested") {
-		t.Errorf("the wrong route was reported untested: %s", untested[0])
-	}
-	if strings.Contains(untested[0], "/covered") {
-		t.Errorf("the exercised route was reported untested: %s", untested[0])
+	slices.Sort(untested)
+	if want := []string{
+		"no recorded test request reached GET /never-tested",
+		"no recorded test request reached GET /untested/{id}",
+	}; !slices.Equal(untested, want) {
+		t.Errorf("reported untested:\n got %q\nwant %q", untested, want)
 	}
 }

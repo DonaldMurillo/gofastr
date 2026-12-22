@@ -169,7 +169,7 @@ func usageRows(u analyzers.Usage) [][2]string {
 			some(u.Entities.CRUDUnread, "%d set CRUD in a way verify cannot read"), some(u.Entities.MCP, "%d on MCP"), some(u.Entities.OwnerScoped, "%d scoped by owner"),
 			some(u.Entities.TenantScoped, "%d by tenant"), some(u.Entities.Public, "%d public"))},
 		{"Routes", list(plural(u.Routes.Screens, "screen"), fmt.Sprintf("%d hand-written", u.Routes.Handler),
-			some(u.Routes.Writes, "%d of them write"), some(u.Routes.Writes-u.Routes.GuardedWrites, "%d of those with no guard"))},
+			some(u.Routes.Writes, "%d of them write"), some(u.Routes.Writes-u.Routes.GuardedWrites, "%d of those with no guard found"))},
 		{"Sign-in", auth},
 		{"Batteries", batteries},
 		{"Components", list(fmt.Sprintf("%s to %s", plural(u.UI.Kit, "call"), plural(u.UI.Components, "kit component")),
