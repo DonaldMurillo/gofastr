@@ -6,7 +6,7 @@
 
 Your server is the ordinary build of the app. The copy is the same `main.go`, built with [`gofastr build --target=browser`](wasm.md), so pages, forms, validation, hooks and access rules are written once.
 
-The browser build it needs is experimental too.
+The browser build it needs is [experimental and not supported yet](wasm.md), so do not depend on a local-first app for live use.
 
 ## A whole app
 
