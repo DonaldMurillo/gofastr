@@ -1,11 +1,16 @@
 package entityui
 
 import (
+	"html"
 	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
 
 // The rows bind the whole query box, however its or is spelled. The box
@@ -61,5 +66,66 @@ func TestFilterRowsKeepUnrowableTerms(t *testing.T) {
 	h := listHTML(t, b, x.ctx("/orders", "?filter="+url.QueryEscape(`name = "zeta"`)))
 	if !strings.Contains(h, `value="zeta"`) {
 		t.Errorf("a plain term is not a row:\n%s", h)
+	}
+}
+
+// submitQueryBox is the query a browser sends when h's filter rows and
+// box are applied as drawn.
+func submitQueryBox(h string) url.Values {
+	q := url.Values{}
+	for _, m := range regexp.MustCompile(`(?s)<select[^>]*name="(rf|ro)"[^>]*>(.*?)</select>`).FindAllStringSubmatch(h, -1) {
+		opts := regexp.MustCompile(`<option[^>]*>`).FindAllString(m[2], -1)
+		i := max(slices.IndexFunc(opts, func(o string) bool { return strings.Contains(o, " selected") }), 0)
+		q.Add(m[1], tagValue(opts[i]))
+	}
+	for _, m := range regexp.MustCompile(`<input[^>]*name="(rv|filter)"[^>]*>`).FindAllStringSubmatch(h, -1) {
+		q.Add(m[1], tagValue(m[0]))
+	}
+	return q
+}
+
+func tagValue(tag string) string {
+	if m := regexp.MustCompile(` value="([^"]*)"`).FindStringSubmatch(tag); m != nil {
+		return html.UnescapeString(m[1])
+	}
+	return ""
+}
+
+// The box drew a row for every plain term while a submit reads ten, so a
+// filter of eleven lost its last ones, and the rows they kept out came
+// back, when the page was applied unchanged.
+func TestFilterRowsKeepTermsPastTheCap(t *testing.T) {
+	x := newTestUI(t,
+		map[string]entity.EntityConfig{"orders": ordersConfig()},
+		map[string][]map[string]any{"orders": ordersRows()},
+	)
+	b := x.ui.List("orders").QueryBox()
+	var terms []string
+	for i := range maxFilterRows {
+		terms = append(terms, `name != "x`+strconv.Itoa(i)+`"`)
+	}
+	q := url.Values{"filter": {strings.Join(append(terms, `name != "alpha"`), " and ")}}
+	h := listHTML(t, b, x.ctx("/orders", "?"+q.Encode()))
+	if strings.Contains(h, ">alpha<") || !strings.Contains(h, "zeta") {
+		t.Fatalf("setup: the filter did not narrow the list:\n%s", h)
+	}
+	q = submitQueryBox(h)
+	h = listHTML(t, b, x.ctx("/orders", "?"+q.Encode()))
+	if strings.Contains(h, ">alpha<") {
+		t.Fatalf("applying the page unchanged brought alpha back; it submitted %q and %q", q["rv"], q["filter"])
+	}
+	// The blank row is one a submit reads, and filling it again and again
+	// never nests the filter past what the parser takes.
+	for i := range 10 {
+		q = submitQueryBox(h)
+		last := len(q["rv"]) - 1
+		q["rf"][last], q["ro"][last], q["rv"][last] = "name", "!=", "y"+strconv.Itoa(i)
+		h = listHTML(t, b, x.ctx("/orders", "?"+q.Encode()))
+		if strings.Contains(h, ">alpha<") || strings.Contains(h, i18nui.EntityFilterInvalidTitle.English()) {
+			t.Fatalf("round %d lost the filter; it submitted %q and %q", i, q["rv"], q["filter"])
+		}
+		if !strings.Contains(h, "y"+strconv.Itoa(i)) {
+			t.Fatalf("round %d ignored the row filled in; it submitted %q and %q", i, q["rv"], q["filter"])
+		}
 	}
 }

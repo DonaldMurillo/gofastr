@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A list filter with more than ten terms survives Apply.** The query box
+  drew a row for every term but read back only ten, so pressing Apply
+  without a change dropped the rest and the excluded rows came back.
 - **The record drawer steps in the order its list shows.** With
   `ColumnsMenu`, a list ignores a sort on a column the reader hid, but the
   drawer's previous and next kept using it.
