@@ -27,6 +27,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- Experimental: `gofastr build --target=browser` writes static files that run
+  the whole app, its server and SQLite included, in the visitor's browser, and
+  `--target=cloudflare` writes a Cloudflare Worker that runs it in a Durable
+  Object. Both name the packages that cannot work there; `--check` runs only
+  that check. Open the database through `sqlite/stdlib`. See
+  [WebAssembly builds](framework/docs/content/wasm.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with optional byte and idle
   limits. The new adaptive default caches recurring styles. Select

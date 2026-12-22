@@ -10,6 +10,18 @@ and its license are in `framework/experimental/webmcp/vendor/webmcp-polyfill`.
 - [npm release archive](https://registry.npmjs.org/@w3c/webmcp-polyfill/-/webmcp-polyfill-0.1.1.tgz)
 - Archive integrity: `sha512-oIVCnVLd8pEvf8dPoU1j5SizqMi01LDeg4He0gfDRr34Krq64FA8J6CBELFKVfrmF0C3OfXehFVAgDRFqQZ8LQ==`
 
+## SQLite WebAssembly build
+
+`@sqlite.org/sqlite-wasm@3.55.0-build1` is distributed under Apache-2.0.
+SQLite itself is in the public domain. The unmodified `dist/sqlite3.wasm` of
+the package and its license are in `internal/wasmhost/vendor`. Every build made
+with `gofastr build --target` holds a copy of `sqlite3.wasm`.
+
+- [Repository](https://github.com/sqlite/sqlite-wasm)
+- [npm release archive](https://registry.npmjs.org/@sqlite.org/sqlite-wasm/-/sqlite-wasm-3.55.0-build1.tgz)
+- Archive integrity: `sha512-2ajHNbyUy2uYQRSRJzHOV/AofeV2Cf0EuXg/3oCvlvJa7QXurx2BEn5YiDsCpnUcilXbtc178Tf5um1ZpYZ5BA==`
+- `sqlite3.wasm` SHA-256: `179b9ead9276152427a51ff88a9e670fb35a13ff432713f9fdf0a4788ecdb3b5`
+
 ## Feather icons
 
 Repository: https://github.com/feathericons/feather
