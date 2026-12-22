@@ -26,20 +26,7 @@ func appSpecSeedFieldIsDecimal(bp appspec.AppSpec, entity, field string) bool {
 	return false
 }
 
-func appSpecDecimalLiteral(v any) string {
-	switch val := v.(type) {
-	case string:
-		return val
-	case float64:
-		return strconv.FormatFloat(val, 'f', -1, 64)
-	case int:
-		return strconv.Itoa(val)
-	case int64:
-		return strconv.FormatInt(val, 10)
-	default:
-		return fmt.Sprint(val)
-	}
-}
+var appSpecDecimalLiteral = appspec.AppSpecDecimalLiteral
 
 func RenderAppSpecStubs(bp appspec.AppSpec) string {
 	var sb strings.Builder
