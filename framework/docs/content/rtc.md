@@ -44,7 +44,7 @@ const room = __gofastr.connectRoom('/__gofastr/rtc?room=standup', {
 
 `connectRoom` keeps one `RTCPeerConnection` per remote peer with perfect negotiation and trickle ICE. `opts.iceServers` entries are appended after the list the server sent.
 
-A new connection that the browser cannot negotiate is closed and replaced, up to three times. If all of them fail, the two peers do not connect. A connection can also be replaced during a call, for example after a signaling reconnect. Each replacement sets `peer.state` back to `new` without calling `onPeerState`, which runs when the new connection starts to connect. Write the page for that:
+A new connection that the browser cannot negotiate is closed and replaced. After three replacements in a row that also fail, the two peers stay unconnected until the signaling socket reconnects. A connection can also be replaced during a call, for example after a signaling reconnect. The five seconds that start with a replacement have room for three, and a fourth waits until they have passed. Each replacement sets `peer.state` back to `new` without calling `onPeerState`, which runs when the new connection starts to connect. Write the page for that:
 
 - Read `peer.pc` and `peer.channels` when you need them instead of keeping a copy.
 - Add media with `room.addTrack`. What you add to `peer.pc` yourself is lost with that connection.

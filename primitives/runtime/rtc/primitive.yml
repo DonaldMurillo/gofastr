@@ -6,18 +6,36 @@ docs:
   - framework/docs/content/rtc.md
 invariants:
   - id: refused-connection-is-replaced
-    rule: A connection that cannot make its first offer, or that refuses an offer from a far connection it has not negotiated with, is closed and replaced, at most three times for each socket generation. The new one gets the offer and the candidates the old one was given, since the far side sends them once. The id in the SDP's o= line tells the far side's connections apart. An offer that cannot be read is dropped, and the candidates behind it are not kept.
+    rule: A connection that cannot make its first offer, or that refuses an offer from a far connection it has not negotiated with, is closed and replaced. The new one gets the offer and the candidates the old one was given, since the far side sends them once. The id in the SDP's o= line tells the far side's connections apart. An offer that cannot be read is dropped, and the candidates behind it are not kept.
     enforced_by:
       - test: core-ui/runtime.TestRTCReplacesAConnectionThatCannotNegotiate
-      - test: core-ui/runtime.TestRTCStopsReplacingBrokenConnections
-      - test: core-ui/runtime.TestRTCNewConnectionGetsNoNewReplacements
-      - test: core-ui/runtime.TestRTCUnreadableOfferKeepsNoCandidates
+      - test: core-ui/runtime.TestRTCCandidatesKeptForAnOfferAreBounded
       - test: core-ui/runtime.TestRTCCallWithVideoSurvivesReconnects
       - test: core-ui/runtime.TestRTCCallSurvivesAFarSideThatStartsOver
       - test: core-ui/runtime.TestRTCReplacesForAnOfferBehindAnAnswer
+  - id: replacements-are-limited
+    rule: A far side cannot have connections opened without end. After three replacements in a row that never negotiated there are no more until the signaling socket reconnects. The five seconds that start with a replacement have room for three. The next one waits for them to pass, keeps its offer and at most 98 candidates, and is not made when the connection has agreed with the far side by then.
+    enforced_by:
+      - test: core-ui/runtime.TestRTCStopsReplacingBrokenConnections
+      - test: core-ui/runtime.TestRTCNewConnectionGetsNoNewReplacements
+      - test: core-ui/runtime.TestRTCFourthReplacementWaits
+      - test: core-ui/runtime.TestRTCCandidatesKeptForAnOfferAreBounded
+  - id: answer-names-its-offer
+    rule: An answer says which offer it is for, by the id and number in that offer's o= line, and a connection drops an answer to any other offer. An answer to a connection that was replaced can still be on its way, and the new connection may take it and then refuse the right one. An answer that names no offer comes from a page with an older module and is taken.
+    enforced_by:
+      - test: core-ui/runtime.TestRTCAnswerToAnotherOfferIsDropped
+      - test: core-ui/runtime.TestRTCAnswerFromAnOlderModuleIsTaken
   - id: refusal-ends-no-call
     rule: A connection that has completed an offer and answer is kept when it cannot make another offer, refuses an answer, or refuses an offer from the far connection it did that with. Its call still works, and a new one might refuse the same description. So is one whose replacement the browser cannot build. One that a closed room or a departed peer left behind is never replaced.
     enforced_by:
       - test: core-ui/runtime.TestRTCRefusedDescriptionKeepsTheCall
       - test: core-ui/runtime.TestRTCReplacementThatCannotBeBuilt
       - test: core-ui/runtime.TestRTCDroppedPeerReplacesNoConnection
+decisions:
+  - id: over-the-size-goal
+    date: 2026-12-22
+    status: accepted
+    decision: The rtc module is larger than the 3072-byte gzip goal and carries a budget override. The owner chose this in the PR 1185 review, since a page that uses WebRTC is worth the bytes.
+    rejected:
+      - option: Stay under the goal and leave three rare failures in, a lost call, a missing video and a call that stays down until the socket reconnects.
+        why: Only pages that open a room load the module, and those need a call that lasts.
