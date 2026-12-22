@@ -143,7 +143,7 @@ func readLiveDiffEnv(ctx context.Context, db *sql.DB, ordered []*entity.Entity, 
 			env.staleUniques[ent.GetTable()] = stale
 		}
 	}
-	return env, keys, nil
+	return env, keys, readIndexNames(ctx, db, ordered, live, keys, dialect)
 }
 
 func checkLivePivots(ctx context.Context, db *sql.DB, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect, env *fkDiffEnv) error {
@@ -330,7 +330,7 @@ func diffEntity(ent *entity.Entity, all map[string]*entity.Entity, dialect Diale
 	}
 	d := newEntityDiff(ent, all, dialect, qtable, live, env)
 	if lk != nil {
-		d.lk = &liveKey{constraint: lk.constraint, cols: uncutKey(ent, lk.cols, dialect)}
+		d.lk = &liveKey{constraint: lk.constraint, cols: uncutKey(ent, lk.cols, dialect), indexNames: lk.indexNames}
 	}
 	for _, step := range []func() error{
 		d.renameColumns,
@@ -449,6 +449,7 @@ func (d *entityDiff) renameColumns() error {
 			return err
 		}
 	}
+	d.moveIndexes()
 	return nil
 }
 

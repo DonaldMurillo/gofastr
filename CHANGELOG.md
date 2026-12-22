@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Renaming a column with `DiffSchema` now renames the indexes named after it
+  too, so a new column that takes the old name gets its own index. Before, a
+  unique one was left out without a message and duplicates got in.
 - On Postgres, a generated migration that changes a table's primary key, or
   drops a unique index on it, no longer fails with "other objects depend on
   it" or leaves the old foreign key behind when a table that stays references

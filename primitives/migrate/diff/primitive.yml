@@ -51,6 +51,13 @@ invariants:
       - test: framework/migrate.TestRenamedUniqueColumnTakesItsIndexAlong
       - test: framework/migrate.TestRenamedUniqueIndexNameTaken
       - test: framework/migrate.TestLiveRenameTakesTheUniqueIndexAlong
+  - id: renamed-column-moves-its-default-index-names
+    rule: A rename, live or generated, gives each index without a Name that covers the renamed column the default name built from the new columns, so a new column of the old name can have an index of its own, and its Down gives the old name back; an index with a Name keeps it.
+    enforced_by:
+      - test: framework/migrate.TestLiveRenameTakesDefaultIndexesAlong
+      - test: framework/migrate.TestGeneratedRenameTakesDefaultIndexesAlong
+      - test: framework/migrate.TestRenamesHandAnIndexNameOn
+      - test: framework/migrate.TestLiveRenameKeepsANamedIndex
   - id: required-column-added-nullable
     rule: A Required field with no default is added nullable, its NOT NULL deferred, a SQLite rebuild in the same change leaves it nullable, and the snapshot records the table as applied so a later generation tightens it.
     enforced_by:
