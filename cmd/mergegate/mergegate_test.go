@@ -328,6 +328,12 @@ func TestScript(t *testing.T) {
 		{"allowed", call, "exit 0", "", 0, "", ""},
 		{"refused", call, "echo why", "", 2, "", "why"},
 		{"cannot run", call, "exit 1", "", 2, "", "failed to run"},
+		{"cannot run, second line", `{"tool_input":{"command":"ls\ngh pr merge 5"}}`, "exit 1", "", 2, "", "failed to run"},
+		{"cannot run, stack", `{"tool_input":{"command":"scripts/stack.sh merge 5"}}`, "exit 1", "", 2, "", "failed to run"},
+		{"cannot run, merge tool", `{"tool_name":"mcp__github__merge_pull_request"}`, "exit 1", "", 2, "", "failed to run"},
+		{"cannot run, auto-merge tool", `{"tool_name":"mcp__github__enable_pr_auto_merge"}`, "exit 1", "", 2, "", "failed to run"},
+		{"cannot run, git merge", `{"tool_input":{"command":"git merge --abort"}}`, "exit 1", "", 0, "", ""},
+		{"cannot run, building the check", `{"tool_input":{"command":"go build ./cmd/mergegate"}}`, "exit 1", "", 0, "", ""},
 		{"refused as json", call, "echo why", "-json", 0, "why", ""},
 		{"cannot run as json", call, "exit 1", "-json", 0, `{"decision":"deny"`, ""},
 	} {

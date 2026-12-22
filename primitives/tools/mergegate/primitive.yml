@@ -11,7 +11,7 @@ invariants:
       - test: cmd/mergegate.TestPullRequestState
       - test: cmd/mergegate.TestAStackMergeChecksEveryLayer
   - id: unknown-is-refused
-    rule: A merge command that hides its repository or number, a state that cannot be read, and a check that cannot run are all refused.
+    rule: A merge command that hides its repository or number, a state that cannot be read, and a pull request merge whose check cannot run are all refused; git merge still works in a checkout that does not build.
     enforced_by:
       - test: cmd/mergegate.TestWhatACommandMerges
       - test: cmd/mergegate.TestAnUnreadableStateIsRefused
