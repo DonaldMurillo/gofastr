@@ -265,6 +265,14 @@ func newE2EChrome(t *testing.T, timeout ...time.Duration) context.Context {
 	return chromedptest.Context(t, opts...)
 }
 
+// pageLoaded waits until the page that a click opened has loaded. The page
+// shows before that, while its script still loads, and once it has loaded
+// Chrome gives its nodes new ids. A step that found its node before then
+// fails with "No node with given id found". Navigate waits by itself.
+func pageLoaded() chromedp.Action[chromedp.Void] {
+	return chromedp.Poll[chromedp.Void](`document.readyState === 'complete'`, chromedp.WithPollingTimeout(10*time.Second))
+}
+
 // ---- TESTS ----
 
 // TestUIE2E_OwnerScope_CrossUserIsolation is the headline browser
@@ -297,6 +305,7 @@ func TestUIE2E_OwnerScope_CrossUserIsolation(t *testing.T) {
 		chromedp.SendKeys(chromedp.ID(`password`), "hunter22"),
 		chromedp.Click(chromedp.ID(`submit`)),
 		chromedp.WaitVisible(chromedp.ID(`dashboard`)),
+		pageLoaded(),
 		chromedptest.Into(&aliceDashboard, chromedp.Text(chromedp.ID(`user-email`))),
 		chromedp.SendKeys(chromedp.ID(`notes`), "alice-secret-log"),
 		// The runtime posts the application/json form to /api/logs with
@@ -339,6 +348,7 @@ func TestUIE2E_OwnerScope_CrossUserIsolation(t *testing.T) {
 		chromedp.SendKeys(chromedp.ID(`password`), "hunter22"),
 		chromedp.Click(chromedp.ID(`submit`)),
 		chromedp.WaitVisible(chromedp.ID(`dashboard`)),
+		pageLoaded(),
 		chromedptest.Into(&bobLogText, chromedp.Text(chromedp.ID(`logs`))),
 	); err != nil {
 		t.Fatalf("bob flow: %v", err)
@@ -418,6 +428,7 @@ func TestUIE2E_AuthForm_LoginRedirectFollowed(t *testing.T) {
 		chromedp.SendKeys(chromedp.ID(`password`), "hunter22"),
 		chromedp.Click(chromedp.ID(`submit`)),
 		chromedp.WaitVisible(chromedp.ID(`dashboard`)),
+		pageLoaded(),
 		chromedptest.Into(&afterLogin, chromedp.Text(chromedp.ID(`user-email`))),
 	); err != nil {
 		t.Fatalf("login flow: %v (the runtime form interceptor's Location-follow path is broken)", err)
