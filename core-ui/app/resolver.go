@@ -201,6 +201,11 @@ func withResolverState(ctx context.Context, screen *Screen) context.Context {
 	})
 }
 
+func resolversFrom(ctx context.Context) *resolverState {
+	st, _ := ctx.Value(resolverContextKey{}).(*resolverState)
+	return st
+}
+
 func withResolvePhase(ctx context.Context, phase resolvePhase) context.Context {
 	st, ok := ctx.Value(resolverContextKey{}).(*resolverState)
 	if !ok {

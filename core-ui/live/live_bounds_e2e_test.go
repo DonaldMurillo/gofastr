@@ -37,8 +37,14 @@ func TestLiveRecordBytesStayUnderTheBodyBound(t *testing.T) {
 		}
 		return b.String()
 	})
+	// The stream is ready once both modules hold what the page shows, so the
+	// first sync carries regions and records whichever loaded first.
+	gate := make(chan struct{})
+	f.admitHook = func(int) chan struct{} { return gate }
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
+	until(t, ctx, `['live-region', 'live-field'].every(m => window.__gofastr?.loadedModules?.[m])`)
+	close(gate)
 	waitFor(t, "a sync the server read", func() bool { return f.syncCount() > 0 })
 	s := f.syncAt(0)
 	if len(s.Regions) != 2 {

@@ -14,6 +14,10 @@ code:
 docs:
   - framework/docs/content/runtime-contract.md
 invariants:
+  - id: static-export-is-readable
+    rule: IsStaticExport reports true for a context inside RenderStaticPage or RenderStaticNotFoundPage and false for a live request or a plain context, so layout parts that need a server can render nothing in an export.
+    enforced_by:
+      - test: framework/uihost.TestIsStaticExportReportsExportRenders
   - id: location-scrubs-control-bytes
     rule: Every Location and X-Gofastr-Document value the page render writes from a request-derived path has each C0 control byte, tab included, and DEL percent-encoded.
     enforced_by:
