@@ -632,6 +632,7 @@ func TestOGTitleFollowsThePage(t *testing.T) {
 	a.Register("/page", titledComp{title: "Security"}, nil)
 	a.Register("/bare", titledComp{}, nil)
 	a.Register("/own", ownOGTitleComp{titledComp{title: "Security"}}, nil)
+	a.Register("/quoted", titledComp{title: `5" <b>pipe</b>`}, nil)
 	a.RegisterScreen(resolvedScreen(new(int)), nil)
 	typed := WithOpenGraph(OG{Title: "Typed", Type: "website"})
 	raw := WithHeadHTML(`<meta property="og:title" content="Raw"><meta name="x" content="kept">`)
@@ -646,7 +647,7 @@ func TestOGTitleFollowsThePage(t *testing.T) {
 	} {
 		ds := New(a, host.opts...)
 		for path, want := range map[string]string{
-			"/page": "Security — Site", "/bare": host.site, "/own": "Own title", "/order": "Order 42 — Site",
+			"/page": "Security — Site", "/bare": host.site, "/own": "Own title", "/quoted": `5" <b>pipe</b> — Site`, "/order": "Order 42 — Site",
 		} {
 			for _, partial := range []bool{false, true} {
 				if got := ogTitlesOf(t, ds, path, partial); len(got) != 1 || got[0] != want {
@@ -846,6 +847,136 @@ func TestPageImageReplacesTheHostHeadsImage(t *testing.T) {
 		if got := strings.Count(body, want); got != n {
 			t.Errorf("%s appears %d times, want %d", want, got, n)
 		}
+	}
+}
+
+// X reads og: tags when a page has no twitter: ones, so a page's title,
+// description and image also replace the site's twitter: values. An
+// untitled page keeps them.
+func TestPageReplacesTheSitesTwitterTags(t *testing.T) {
+	a := app.NewApp("Site")
+	page := describedComp{desc: "Page text."}
+	a.Register("/page", struct {
+		describedComp
+		ownImageComp
+	}{page, ownImageComp{}}, nil)
+	a.Register("/titled", titledComp{title: "Security"}, nil)
+	a.Register("/bare", titledComp{}, nil)
+	card := TwitterCard{Card: "summary", Title: "Site title", Description: "Site text", Image: "https://x.test/site.png"}
+	og := OG{Description: "Site card", Type: "website"}
+	for name, opts := range map[string][]Option{
+		"typed": {WithTwitterCard(card), WithOpenGraph(og)},
+		"raw":   {WithHeadHTML(strings.Join(append(twitterTags(card), ogTags(og)...), ""))},
+	} {
+		ds := New(a, opts...)
+		for path, want := range map[string]map[string]int{
+			"/page":   {"Site title": 1, "Site text": 0, "Site card": 0, "site.png": 0, `og:description" content="Page text."`: 1, "summary": 1},
+			"/titled": {"Site title": 0, "Site text": 1, "Site card": 1, "site.png": 1, "summary": 1},
+			"/bare":   {"Site title": 1, "Site text": 1, "Site card": 1, "site.png": 1, "summary": 1},
+		} {
+			w := httptest.NewRecorder()
+			ds.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+			for s, n := range want {
+				if got := strings.Count(w.Body.String(), s); got != n {
+					t.Errorf("%s host, %s: %q appears %d times, want %d", name, path, s, got, n)
+				}
+			}
+		}
+	}
+}
+
+// A site with only twitter: tags shares each page's own title and text too.
+func TestTwitterOnlySiteSharesThePage(t *testing.T) {
+	a := app.NewApp("Site")
+	a.Register("/page", describedTitledComp{describedComp{desc: "Page text."}, titledComp{title: "Security"}}, nil)
+	a.Register("/bare", titledComp{}, nil)
+	card := TwitterCard{Card: "summary", Title: "Site title", Description: "Site text"}
+	for name, opts := range map[string][]Option{
+		"typed": {WithTwitterCard(card)},
+		"raw":   {WithHeadHTML(strings.Join(twitterTags(card), ""))},
+	} {
+		ds := New(a, opts...)
+		for path, want := range map[string][2]string{"/page": {"Security — Site", "Page text."}, "/bare": {"Site title", "Site text"}} {
+			w := httptest.NewRecorder()
+			ds.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+			body := w.Body.String()
+			for i, field := range []string{"title", "description"} {
+				tag := `name="twitter:` + field + `" content="` + want[i] + `">`
+				if strings.Count(body, "twitter:"+field) != 1 || !strings.Contains(body, tag) {
+					t.Errorf("%s host, %s: want only %s", name, path, tag)
+				}
+			}
+			if strings.Contains(body, `"og:`) {
+				t.Errorf("%s host, %s: gained an og: tag", name, path)
+			}
+		}
+	}
+}
+
+type describedTitledComp struct {
+	describedComp
+	titledComp
+}
+
+func (describedTitledComp) Render() render.HTML { return render.Raw("<p>page</p>") }
+
+type imageAltComp struct{ ownImageComp }
+
+func (imageAltComp) HeadHTML() string {
+	return `<meta property="og:image:alt" content="A chart">`
+}
+
+type twoImagesComp struct{ ownImageComp }
+
+func (twoImagesComp) HeadHTML() string {
+	return `<meta property="og:image" content="/other.png"><meta property="og:image:alt" content="Other">`
+}
+
+// An og:image:alt belongs to the og:image it stands beside: it follows the
+// typed image of the same page or site, and leaves with its own image.
+func TestImageAltStaysWithItsImage(t *testing.T) {
+	a := app.NewApp("Site")
+	a.Register("/alt", imageAltComp{}, nil)
+	a.Register("/two", twoImagesComp{}, nil)
+	a.Register("/bare", titledComp{}, nil)
+	ds := New(a, WithOpenGraph(OG{Image: "https://x.test/site.png"}), WithHeadHTML(`<meta property="og:image:alt" content="The site">`))
+	for path, want := range map[string]string{
+		"/alt":  "og:image https://x.test/page.png, og:image:alt A chart",
+		"/two":  "og:image https://x.test/page.png",
+		"/bare": "og:image https://x.test/site.png, og:image:alt The site",
+	} {
+		w := httptest.NewRecorder()
+		ds.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		var got []string
+		for _, m := range regexp.MustCompile(`property="(og:image[^"]*)" content="([^"]*)"`).FindAllStringSubmatch(w.Body.String(), -1) {
+			got = append(got, m[1]+" "+m[2])
+		}
+		if strings.Join(got, ", ") != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
+		}
+	}
+}
+
+// Taking a tag out of a head never joins what stood around it into a tag.
+func TestRemovedTagLeavesNoScript(t *testing.T) {
+	for _, tag := range []string{`<meta property="og:title" content="x">`, `<meta name="description" content="x">`} {
+		head := "<" + tag + "script>alert(1)"
+		rest, _ := splitSocialTags(head)
+		rest, _ = scanDescriptions(rest, 0)
+		if strings.Contains(rest, "<script") || strings.Contains(rest, tag) {
+			t.Errorf("%s left %q", head, rest)
+		}
+	}
+}
+
+// Requests share the OG a screen returns, so filling it must not write to it.
+func TestArticleLeavesTheScreensOGAlone(t *testing.T) {
+	own := &OG{Description: "Own"}
+	if got := mergeArticleOG(own, app.ArticleMeta{Headline: "News"}, nil); got.Title != "News" {
+		t.Errorf("merged og = %+v", got)
+	}
+	if *own != (OG{Description: "Own"}) {
+		t.Errorf("the screen's own OG became %+v", *own)
 	}
 }
 

@@ -2623,7 +2623,6 @@
 16 framework/uihost/screen_panic_500_test.go TestErrorBoundaryScreenKeepsFallback
 20 framework/uihost/seo.go (*UIHost).RobotsTXT
 49 framework/uihost/seo.go (*UIHost).sitemapEntries
-19 framework/uihost/seo_screen.go scanDescriptions
 19 framework/uihost/server_action_identity_security_test.go TestActionHandlerObservesCaller
 28 framework/uihost/static_cache_test.go TestStaticFSNonSeekingFile
 16 framework/uihost/static_cache_test.go TestStaticFSPreconditionParity

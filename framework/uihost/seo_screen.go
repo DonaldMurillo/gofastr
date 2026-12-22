@@ -102,18 +102,35 @@ func scanDescriptions(html string, keep int) (out, first string) {
 			b.Write(raw)
 			return b.String(), first
 		}
-		if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken {
-			if tok := z.Token(); tok.Data == "meta" && isDescriptionMeta(tok.Attr) {
-				if seen == 0 {
-					first = string(raw)
-				}
-				seen++
-				if seen > keep {
-					continue
-				}
-			}
+		if !atDescriptionMeta(z, tt) {
+			b.Write(raw)
+			continue
 		}
-		b.Write(raw)
+		if seen == 0 {
+			first = string(raw)
+		}
+		seen++
+		if seen > keep {
+			separate(&b)
+		} else {
+			b.Write(raw)
+		}
+	}
+}
+
+func atDescriptionMeta(z *xhtml.Tokenizer, tt xhtml.TokenType) bool {
+	if tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
+		return false
+	}
+	tok := z.Token()
+	return tok.Data == "meta" && isDescriptionMeta(tok.Attr)
+}
+
+// separate stands in for a removed tag, so "<" before it and "script>"
+// after it do not join into a tag that was never there.
+func separate(b *strings.Builder) {
+	if s := b.String(); s != "" && s[len(s)-1] != '>' && s[len(s)-1] != '\n' {
+		b.WriteByte('\n')
 	}
 }
 
@@ -156,16 +173,14 @@ func metaContent(tag string) string {
 
 // ogTitleFallback returns an og:title naming the page, the same text as its
 // <title>, when the head carries any og: tag and the page sets no og:title;
-// the site-wide one then stays out. A page titled only by the app's name
-// is untitled and leaves the site-wide og:title in place, if there is one.
-func (ds *UIHost) ogTitleFallback(ctx context.Context, pageHead string, site []string) string {
+// the site-wide one then stays out. A head with only twitter: tags gets a
+// twitter:title. A page titled only by the app's name is not titled and
+// leaves the site-wide title in place, if there is one.
+func (ds *UIHost) ogTitleFallback(ctx context.Context, pageHead string, site []string) (tag string, titled bool) {
 	title, _ := ctx.Value(pageTitleKey{}).(string)
+	titled = title != ds.appTitle()
 	keys, siteKeys := socialKeys(pageHead), socialKeys(strings.Join(site, "\n"))
-	if title == "" || keys["og:title"] || title == ds.appTitle() && siteKeys["og:title"] ||
-		!hasOGKey(keys) && !hasOGKey(siteKeys) {
-		return ""
-	}
-	return fmt.Sprintf(`<meta property="og:title" content="%s">`, stdhtml.EscapeString(title))
+	return shareTag("title", title, titled, keys, siteKeys), titled
 }
 
 func (ds *UIHost) appTitle() string {
@@ -175,9 +190,25 @@ func (ds *UIHost) appTitle() string {
 	return textsafe.StripInvisible(ds.App.Name)
 }
 
-func hasOGKey(keys map[string]bool) bool {
+// shareTag writes text as the head's og: tag for field, or as its twitter:
+// one when the head has no og: tag. It writes none where the page has that
+// tag, where the site has it and text is not the page's own, and in a head
+// with neither kind.
+func shareTag(field, text string, own bool, page, site map[string]bool) string {
+	attr, prefix := "property", "og:"
+	if !hasKind(page, prefix) && !hasKind(site, prefix) {
+		attr, prefix = "name", "twitter:"
+	}
+	key := prefix + field
+	if text == "" || page[key] || !own && site[key] || !hasKind(page, prefix) && !hasKind(site, prefix) {
+		return ""
+	}
+	return fmt.Sprintf(`<meta %s="%s" content="%s">`, attr, key, stdhtml.EscapeString(text))
+}
+
+func hasKind(keys map[string]bool, prefix string) bool {
 	for k := range keys {
-		if strings.HasPrefix(k, "og:") {
+		if strings.HasPrefix(k, prefix) {
 			return true
 		}
 	}
@@ -185,21 +216,12 @@ func hasOGKey(keys map[string]bool) bool {
 }
 
 // ogDescriptionFallback returns an og:description copying the page's meta
-// description when the head carries og: tags but no og:description: link
-// unfurlers such as Discord read only og:description once a page has og:
-// tags. A head with no og: tag, or no description, gets none.
-func ogDescriptionFallback(parts []string) string {
-	head := strings.Join(parts, "\n")
-	keys := socialKeys(head)
-	if keys["og:description"] || !hasOGKey(keys) {
-		return ""
-	}
-	_, tag := scanDescriptions(head, 0)
-	desc := metaContent(tag)
-	if desc == "" {
-		return ""
-	}
-	return fmt.Sprintf(`<meta property="og:description" content="%s">`, stdhtml.EscapeString(desc))
+// description (own), or the site's when neither the page nor the site sets
+// an og:description: link unfurlers such as Discord read only that once a
+// page has og: tags. A head with only twitter: tags gets a
+// twitter:description; one with neither kind, or no description, gets none.
+func ogDescriptionFallback(own, siteDesc, pageHead string, site []string) string {
+	return shareTag("description", metaContent(own+siteDesc), own != "", socialKeys(pageHead), socialKeys(strings.Join(site, "\n")))
 }
 
 func resolveScreenSEOFor(ctx context.Context, screen *app.Screen, comp component.Component) SEO {
@@ -327,6 +349,7 @@ func splitSocialTags(head string) (rest string, social []string) {
 				if !markRepeat(seen, keys) {
 					social = append(social, raw)
 				}
+				separate(&b)
 				continue
 			}
 		}
@@ -339,19 +362,30 @@ func splitSocialTags(head string) (rest string, social []string) {
 
 // siteTagsNotOverridden drops each site-wide og: or twitter: tag whose
 // property the page's own head already sets, so a crawler sees one value.
-// A page's og:image (or og:video, og:audio) also drops the site's
-// og:image:width and the like, which describe the file it replaced.
+// A page's og:title, og:description or og:image also drops the site's
+// twitter: one, since X reads the og: tag when there is no twitter: tag.
 func siteTagsNotOverridden(tags []string, screenHead string) []string {
 	set := socialKeys(screenHead)
+	for _, k := range []string{"title", "description", "image"} {
+		if set["og:"+k] {
+			set["twitter:"+k] = true
+		}
+	}
+	return tagsWithout(tags, set)
+}
+
+// tagsWithout drops the tags whose key is in set. An og:image (or og:video,
+// og:audio) in set also drops og:image:width and the like, which describe
+// the file it replaced.
+func tagsWithout(tags []string, set map[string]bool) []string {
 	if len(set) == 0 {
 		return tags
 	}
 	out := make([]string, 0, len(tags))
 	for _, t := range tags {
-		if setsAny(set, socialKeys(t)) {
-			continue
+		if !setsAny(set, socialKeys(t)) {
+			out = append(out, t)
 		}
-		out = append(out, t)
 	}
 	return out
 }

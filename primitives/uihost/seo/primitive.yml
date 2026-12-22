@@ -32,6 +32,30 @@ invariants:
     rule: A page whose head carries any og tag but no og:description gets one copying its meta description, its own or the WithDescription default; og tags written through WithHeadHTML count, so they neither go without a description nor gain a second one; a head with no og tag gets none.
     enforced_by:
       - test: framework/uihost.TestOGDescriptionFollowsThePage
+  - id: own-description-beats-site-og-description
+    rule: A page with its own meta description shares it as og:description in place of the site's; a page without one keeps the site's.
+    enforced_by:
+      - test: framework/uihost.TestOGDescriptionFollowsThePage
+  - id: page-values-drop-site-twitter-values
+    rule: A page with its own title, description or image leaves out the site's twitter tag for that value, so X reads the page's og tag; a value the page does not set keeps the site's twitter tag.
+    enforced_by:
+      - test: framework/uihost.TestPageReplacesTheSitesTwitterTags
+  - id: twitter-only-head-names-the-page
+    rule: A head with twitter tags and no og tag gets its twitter:title and twitter:description by the og:title and og:description rules, at most one of each, and gains no og tag.
+    enforced_by:
+      - test: framework/uihost.TestTwitterOnlySiteSharesThePage
+  - id: image-alt-stays-with-its-image
+    rule: An og:image sub-property in a page's own HeadHTML stays beside the og:image its ScreenSEO sets, and a site's sub-properties stay with the site's image only.
+    enforced_by:
+      - test: framework/uihost.TestImageAltStaysWithItsImage
+  - id: removed-tag-joins-nothing
+    rule: Taking a tag out of a head never joins the text on its two sides into markup.
+    enforced_by:
+      - test: framework/uihost.TestRemovedTagLeavesNoScript
+  - id: article-writes-its-own-og
+    rule: Metadata derived for an article is written to a copy, never to the OpenGraph value its screen returned.
+    enforced_by:
+      - test: framework/uihost.TestArticleLeavesTheScreensOGAlone
   - id: sitemap-lists-readable-pages
     rule: The sitemap lists each static route, and a dynamic route only through its StaticPaths, leaving out redirects, ExcludePaths prefixes and every page whose policy redirects or blocks an anonymous GET, whoever requests the sitemap.
     enforced_by:

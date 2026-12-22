@@ -7,10 +7,12 @@ import (
 	stdhtml "html"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -481,26 +483,29 @@ func (ds *UIHost) injectChrome(ctx context.Context, page, pagePath, sessionID, p
 
 // screenHeadHTML is the head a client navigation swaps: the page's own
 // tags plus the site description and site social tags it does not set.
-// The site's social tags are WithHeadHTML's, then the typed options'.
+// The site's social tags are the typed options', then WithHeadHTML's.
 func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp component.Component) string {
 	head, own := scanDescriptions(ds.screenOwnHead(ctx, pagePath, comp), 1)
-	var parts []string
-	if desc := ds.siteDescriptionTag(); own == "" && desc != "" {
-		parts = append(parts, desc)
+	_, host := ds.hostHead()
+	site := slices.Concat(tagsWithout(ds.socialTags, socialKeys(strings.Join(host, "\n"))), host)
+	title, titled := ds.ogTitleFallback(ctx, head, site)
+	siteDesc, defaults := "", []string{}
+	if own == "" {
+		siteDesc = ds.siteDescriptionTag()
 	}
-	_, site := ds.hostHead()
-	site = append(site, siteTagsNotOverridden(ds.socialTags, strings.Join(site, "\n"))...)
-	if tag := ds.ogTitleFallback(ctx, head, site); tag != "" {
-		head = strings.TrimPrefix(head+"\n"+tag, "\n")
+	desc := ogDescriptionFallback(own, siteDesc, head, site)
+	if titled {
+		head += "\n" + title
+	} else {
+		defaults = append(defaults, title)
 	}
-	if head != "" {
-		parts = append(parts, head)
+	if own != "" {
+		head += "\n" + desc
+	} else {
+		defaults = append(defaults, desc)
 	}
-	parts = append(parts, siteTagsNotOverridden(site, head)...)
-	if tag := ogDescriptionFallback(parts); tag != "" {
-		parts = append(parts, tag)
-	}
-	return strings.Join(parts, "\n")
+	parts := slices.Concat([]string{siteDesc, strings.TrimSpace(head)}, siteTagsNotOverridden(site, head), defaults)
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n")
 }
 
 func (ds *UIHost) screenOwnHead(ctx context.Context, pagePath string, comp component.Component) string {
@@ -520,7 +525,8 @@ func (ds *UIHost) screenOwnHead(ctx context.Context, pagePath string, comp compo
 }
 
 // ownHeadHTML is the HeadHTML of a screen, scrubbed, without the social
-// tags its typed ones already set, nor a second description.
+// tags its typed ones already set, nor a second description. A raw
+// og:image:alt stays beside a typed og:image: both are the page's.
 func ownHeadHTML(src component.Component, typed []string, described bool) string {
 	s, ok := src.(SEOScreen)
 	if !ok {
@@ -531,7 +537,9 @@ func ownHeadHTML(src component.Component, typed []string, described bool) string
 		h, _ = scanDescriptions(h, 0)
 	}
 	rest, social := splitSocialTags(h)
-	social = siteTagsNotOverridden(social, strings.Join(typed, "\n"))
+	set, raw := socialKeys(strings.Join(typed, "\n")), socialKeys(h)
+	maps.DeleteFunc(set, func(k string, _ bool) bool { return !raw[k] })
+	social = tagsWithout(social, set)
 	return strings.TrimSpace(rest + "\n" + strings.Join(social, "\n"))
 }
 
