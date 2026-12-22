@@ -701,8 +701,14 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 		if presenceTopic != "" {
 			sseURL += "&presence=" + url.QueryEscape(presenceTopic)
 		}
+		declared := ""
 		if status == 0 || (status >= 200 && status < 300) {
-			sseURL += ds.declaredPresenceQuery(ctx, comp)
+			declared = ds.declaredPresenceQuery(ctx, comp)
+		}
+		sseURL += declared
+		// Presence counts the page's own stream, so such a page shares none.
+		if tag := ds.tabTag(ctx); tag != "" && presenceTopic == "" && declared == "" {
+			sseURL += "&" + tabParam + "=" + tag
 		}
 		headClose.WriteString(`<meta name="gofastr-sse" content="`)
 		headClose.WriteString(sseURL)

@@ -46,6 +46,14 @@ type Hooks struct {
 	Admit func(ctx context.Context, q url.Values, mb Mailbox) (Conn, string)
 }
 
+type movedKey struct{}
+
+// WithMoved marks a stream asked for on behalf of tabs its request does not match.
+func WithMoved(ctx context.Context) context.Context { return context.WithValue(ctx, movedKey{}, true) }
+
+// Moved reports whether WithMoved marked ctx.
+func Moved(ctx context.Context) bool { moved, _ := ctx.Value(movedKey{}).(bool); return moved }
+
 type Islands interface {
 	SetLiveHooks(h *Hooks)
 	SetStaleWindow(minWindow, maxWindow time.Duration)

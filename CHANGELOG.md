@@ -98,9 +98,12 @@ few lines, and link the PR or the docs page for the rest.
 - `interactive.Confirm.If` (`data-cui-confirm-if`) asks a confirm question only
   while a field its selector matches holds words
   ([runtime contract](framework/docs/content/runtime-contract.md)).
-- A tab nobody is looking at closes its event stream, unless it shows a
-  `data-cui-push` island, and joins again when it is seen, so many open tabs no
-  longer use up the browser's connections ([live data](framework/docs/content/live-data.md)).
+- The open tabs of one viewer share one event stream over a `BroadcastChannel`,
+  so many tabs no longer use up the browser's connections. A live channel's
+  `Join` must decide from the user, the tenant and the sign-in session alone,
+  since its answer now holds for every tab that shares; code that signs a user in
+  itself names the session with `handler.SetCredential` to take part
+  ([live data](framework/docs/content/live-data.md)).
 - `auth.MagicLinkConfig.OnFailureURL` sends a used or expired magic link to a
   page of the app, with the reason in `?error=`, instead of answering JSON
   ([auth](framework/docs/content/auth.md)).

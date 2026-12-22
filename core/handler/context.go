@@ -7,6 +7,7 @@ import (
 
 type userKey struct{}
 type userSlotKey struct{}
+type credentialKey struct{}
 type tenantKey struct{}
 type tenantIDKey struct{}
 type requestIDKey struct{}
@@ -50,7 +51,23 @@ func SetUser(ctx context.Context, user any) context.Context {
 	if cur, _ := ctx.Value(principalCheckKey{}).(*principalChecks); cur != nil {
 		ctx = context.WithValue(ctx, principalCheckKey{}, (*principalChecks)(nil))
 	}
+	if Credential(ctx) != "" {
+		ctx = SetCredential(ctx, "")
+	}
 	return context.WithValue(ctx, userKey{}, user)
+}
+
+// SetCredential names the sign-in the user in ctx came from, as a digest and
+// never the secret itself. Two sign-ins of one user have different names, so
+// what one was allowed is never taken for the other. SetUser clears it.
+func SetCredential(ctx context.Context, digest string) context.Context {
+	return context.WithValue(ctx, credentialKey{}, digest)
+}
+
+// Credential returns what SetCredential stored, or "" when nothing did.
+func Credential(ctx context.Context) string {
+	digest, _ := ctx.Value(credentialKey{}).(string)
+	return digest
 }
 
 // GetUser retrieves the user value from the context.

@@ -136,12 +136,28 @@ invariants:
       - test: core-ui/runtime.TestPushSubscribersReconnectAcrossNavigation
       - test: core-ui/runtime.TestNeededModules_SSEOpensOnPushTargets
   - id: hidden-page-holds-no-stream
-    rule: Between pagehide and pageshow a page holds no event stream; a DOM scan, a rejoin or a pending retry in that window opens none, and pageshow from the back/forward cache opens one. A tab out of sight holds none either, unless a data-cui-push island is on it, and opens one when it is seen again.
+    rule: Between pagehide and pageshow a page holds no event stream; a DOM scan, a rejoin or a pending retry in that window opens none, and pageshow from the back/forward cache opens one.
     enforced_by:
-      - test: core-ui/runtime.TestATabOutOfSightHoldsNoStream
       - test: core-ui/runtime.TestSSEClosesStreamOnHardNav
       - test: core-ui/runtime.TestSSERetriesBackOffWithJitter
       - test: framework/uie2e.TestLiveE2E_RealServerTwoSessions
+  - id: tabs-share-one-stream
+    rule: Tabs whose stream address carries the same tab tag hold one event stream between them, in sight or not; one tab holds it, joined to the addresses all of them follow, and posts its frames over a BroadcastChannel, and each tab applies only entries, clears, refusals and stale marks of addresses it follows. When the holder closes, or answers nothing for two seconds while a tab in sight asks, another opens a stream, whose ready frame makes every page read again. A page with a data-cui-push island, an address without the tag, a tab whose addresses pass the join bounds beside the others' and a browser without BroadcastChannel hold a stream of their own.
+    enforced_by:
+      - test: core-ui/live.TestLiveTabsShareOneStream
+      - test: core-ui/live.TestLiveTabsOutliveTheOneHoldingTheStream
+      - test: core-ui/live.TestLiveTabTakesOverFromAFrozenOne
+      - test: core-ui/live.TestLiveTabsHearOnlyWhatTheyFollow
+      - test: core-ui/live.TestLiveTabPastTheJoinBoundHoldsItsOwnStream
+      - test: core-ui/live.TestLiveTabWithAPushedIslandHoldsItsOwnStream
+      - test: core-ui/live.TestLiveTabOutOfSightKeepsTheStream
+  - id: only-one-viewers-tabs-share
+    rule: The tab tag is a MAC over the user id, the tenant and the digest of the sign-in session, and a page of a user whose sign-in has no digest, or with presence, carries none. A stream whose request does not match its tag says so in its ready frame, and the tabs that asked for it stop sharing before any of them applies a frame of it.
+    enforced_by:
+      - test: framework/uihost.TestTabTagNamesOneViewer
+      - test: framework/uihost.TestStreamOfAnotherViewerSaysMoved
+      - test: battery/auth.TestSessionMiddlewareNamesTheSignIn
+      - test: core-ui/live.TestLiveTabsPartWhenTheViewerMoved
   - id: no-list-math-in-js
     rule: Pagination, sort and filter are computed on the server; the runtime only follows the links and swaps the regions the server returns.
     judge: Does this change compute a page, a sort order or a filter result in JavaScript instead of asking the server?

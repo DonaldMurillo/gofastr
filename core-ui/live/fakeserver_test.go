@@ -48,6 +48,11 @@ type fakeLive struct {
 	// deny refuses addr to the viewer: at join, in a sync and in a
 	// receipt.
 	deny func(viewer, addr string) bool
+	// tabs is the tag the page's stream address carries, under which tabs
+	// share one stream (empty: none). moved answers a stream that the
+	// browser's viewer is not the one of the tag.
+	tabs  string
+	moved bool
 	// vals holds each value channel's revision and object.
 	vals map[string]*fakeVal
 	// admitHook holds a stream's admission, before its ready frame: a
@@ -269,13 +274,19 @@ func (f *fakeLive) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := f.snapshotBody()
+	f.mu.Lock()
+	tab := f.tabs
+	f.mu.Unlock()
+	if tab != "" {
+		tab = "&amp;tab=" + tab
+	}
 	w.Header().Set("Content-Type", "text/html")
 	fmt.Fprintf(w, `<!doctype html><html><head><title>live</title>`+
-		`<meta name="gofastr-sse" content="/__gofastr/sse?session=s1">`+
+		`<meta name="gofastr-sse" content="/__gofastr/sse?session=s1%s">`+
 		`<meta name="csrf-token" content="tok-1"><link rel="stylesheet" href="/s.css">`+
 		`<script type="application/json" id="gofastr-behaviors">%s</script>`+
 		`</head><body><main>%s<span id="ready">ready</span></main>`+
-		`<script src="/__gofastr/runtime.js"></script></body></html>`, runtime.BehaviorsJSON(), body)
+		`<script src="/__gofastr/runtime.js"></script></body></html>`, tab, runtime.BehaviorsJSON(), body)
 }
 
 // shutdown releases every held handler, ends every open stream and
@@ -517,7 +528,7 @@ func (f *fakeLive) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	f.conns[c.id] = c
 	c.next = 1
-	ready, _ := json.Marshal(map[string]any{"ready": 1, "denied": denied, "skipped": []string{}})
+	ready, _ := json.Marshal(map[string]any{"ready": 1, "denied": denied, "skipped": []string{}, "moved": f.moved})
 	fmt.Fprintf(w, "id: 1\nevent: live\ndata: %s\n\n", ready)
 	f.mu.Unlock()
 	fl.Flush()
