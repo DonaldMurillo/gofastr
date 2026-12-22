@@ -58,6 +58,11 @@ invariants:
       - test: framework/entityui.TestListRelationLabelSkipsRefusedRow
       - test: framework/entityui.TestNamedExportSkipsRefusedRow
       - test: framework/entityui.TestPerRecordReadGateAndGetHooksHold
+  - id: many-ids-read-in-parts
+    rule: A read of records by id (a bulk selection, relation titles) goes through meta.listByIDs, which splits the ids so no in-list passes filter.MaxINListEntries, so a selection up to EveryMatchCap and a page of any size read every record they name.
+    enforced_by:
+      - test: framework/entityui.TestBulkSelectionPastTheInListCap
+      - test: framework/entityui.TestRelationLabelsPastTheInListCap
   - id: writes-drawn-only-where-the-route-allows
     rule: A screen draws a create, edit or delete control only when the entity mounts write routes and the caller passes that route's own gate (canCreate, canUpdate, canDelete).
     enforced_by:

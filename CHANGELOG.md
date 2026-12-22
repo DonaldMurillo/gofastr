@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A bulk action works on more than 1,000 selected records.** It answered
+  500, and a list page of more than 1,000 rows showed none of its related
+  records' names. Both read every id in one query, past the list limit.
 - **A harness WebSocket client gets every event sent after it connects.**
   The server answered the upgrade before it subscribed the socket to the
   session, so an event published right after the 101 was lost.
