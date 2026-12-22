@@ -13,6 +13,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -111,4 +113,30 @@ func resolverForServer(t *testing.T, srv *testTLSServer) *directoryResolver {
 func freshWindow() string {
 	now := time.Now().Unix()
 	return "created=" + strconv.FormatInt(now, 10) + ";expires=" + strconv.FormatInt(now+60, 10)
+}
+
+// signedOver returns a func that has an agent sign r over @authority, component with the given value and
+// signature-agent, and answers what a verifier makes of it.
+func signedOver(t *testing.T) func(r *http.Request, component, value string) Result {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := base64.RawURLEncoding.EncodeToString(pub)
+	res, _ := directoryServer(t, "bot.example", fmt.Sprintf(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":%q,"use":"sig"}]}`, x))
+	now := time.Unix(1735689600, 0)
+	ver := testVerifier(res, now, false)
+	return func(r *http.Request, component, value string) Result {
+		params := fmt.Sprintf(`("@authority" %s "signature-agent";key="sig1");created=%d;expires=%d;keyid=%q;alg="ed25519";tag="web-bot-auth"`,
+			component, now.Unix(), now.Unix()+60, okpThumbprint("Ed25519", "OKP", x))
+		base := "\"@authority\": app.example\n" + component + ": " + value + "\n" +
+			"\"signature-agent\";key=\"sig1\": \"https://bot.example\"\n" +
+			"\"@signature-params\": " + params
+		r.Host = "app.example"
+		r.Header.Set("Signature-Agent", `sig1="https://bot.example"`)
+		r.Header.Set("Signature-Input", "sig1="+params)
+		r.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(base)))+":")
+		return ver.VerifyRequest(r)
+	}
 }

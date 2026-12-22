@@ -1,14 +1,10 @@
 package webbotauth
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 )
 
 // RFC 9421 section 2.2.8: @query-param's name holds the percent-encoded name of the parameter, so name="a%20b" covers
@@ -16,29 +12,10 @@ import (
 // ?a%20b=x was refused, and its signature verified on a query where "a b" had another value and a second parameter,
 // sent as a%2520b, held the signed one.
 func TestQueryParamNameIsEncoded(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	x := base64.RawURLEncoding.EncodeToString(pub)
-	res, _ := directoryServer(t, "bot.example", fmt.Sprintf(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":%q,"use":"sig"}]}`, x))
-	now := time.Unix(1735689600, 0)
-	ver := testVerifier(res, now, false)
-
+	signed := signedOver(t)
 	verify := func(signedName, signedValue, query string) Result {
 		t.Helper()
-		params := fmt.Sprintf(`("@authority" "@query-param";name=%q "signature-agent";key="sig1");created=%d;expires=%d;keyid=%q;alg="ed25519";tag="web-bot-auth"`,
-			signedName, now.Unix(), now.Unix()+60, okpThumbprint("Ed25519", "OKP", x))
-		base := "\"@authority\": app.example\n" +
-			fmt.Sprintf("\"@query-param\";name=%q: %s\n", signedName, signedValue) +
-			"\"signature-agent\";key=\"sig1\": \"https://bot.example\"\n" +
-			"\"@signature-params\": " + params
-		r := httptest.NewRequest(http.MethodGet, "/orders?"+query, nil)
-		r.Host = "app.example"
-		r.Header.Set("Signature-Agent", `sig1="https://bot.example"`)
-		r.Header.Set("Signature-Input", "sig1="+params)
-		r.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(base)))+":")
-		return ver.VerifyRequest(r)
+		return signed(httptest.NewRequest(http.MethodGet, "/orders?"+query, nil), fmt.Sprintf(`"@query-param";name=%q`, signedName), signedValue)
 	}
 
 	for _, c := range []struct{ name, value, query string }{
