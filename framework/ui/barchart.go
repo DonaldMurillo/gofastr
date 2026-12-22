@@ -304,12 +304,15 @@ func barSlots(plotW float64, n int) (barW, gap float64) {
 	return barW, gap
 }
 
+// chartLog10 is math.Log10 that holds for subnormals too.
+func chartLog10(v float64) float64 { return nicenum.Log10(v) }
+
 // niceCeil rounds v up to 1, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten.
 func niceCeil(v float64) float64 {
 	if v <= 0 {
 		return 1
 	}
-	exp := math.Floor(nicenum.Log10(v))
+	exp := math.Floor(chartLog10(v))
 	base := math.Pow(10, exp)
 	f := v / base
 	var nf float64

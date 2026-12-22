@@ -20,8 +20,8 @@ func TestChartScaleHoldsForSubnormals(t *testing.T) {
 		}
 	}
 	for _, v := range []float64{1, 7, 1000, 1.2e5, 3e-300} {
-		if got, want := nicenum.Log10(v), math.Log10(v); got != want {
-			t.Errorf("nicenum.Log10(%g) = %v, math.Log10 says %v", v, got, want)
+		if got, want := chartLog10(v), math.Log10(v); got != want {
+			t.Errorf("chartLog10(%g) = %v, math.Log10 says %v", v, got, want)
 		}
 	}
 }
