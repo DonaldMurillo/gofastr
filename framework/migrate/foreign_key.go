@@ -229,6 +229,8 @@ type fkDiffEnv struct {
 	staleUniques    map[string][]string
 	tableDDL        map[string]string
 	indexed         map[string]map[string]bool
+	addedRefs       map[string]map[string]string
+	rebuildFKs      map[string]bool
 }
 
 func entityForTable(all map[string]*entity.Entity, table string) *entity.Entity {
@@ -433,18 +435,18 @@ func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table s
 	return out
 }
 
-var reForeignKeyClause = regexp.MustCompile(`(?i)\bFOREIGN KEY \(([^)]*)\) REFERENCES ("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*\(([^)]*)\)(?: ON DELETE (?:CASCADE|SET NULL|RESTRICT|NO ACTION))?`)
+var reForeignKeyClause = regexp.MustCompile(`(?i)\bFOREIGN KEY \(([^)]*)\) REFERENCES ("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*\(([^)]*)\)(?: ON DELETE (CASCADE|SET NULL|RESTRICT|NO ACTION))?`)
 
 // recordedFK is one foreign key of a snapshot's CREATE TABLE.
 type recordedFK struct {
-	clause, ref   string
-	cols, refCols []string
+	clause, ref, onDelete string
+	cols, refCols         []string
 }
 
 func recordedForeignKeys(ddl string) []recordedFK {
 	var out []recordedFK
 	for _, m := range reForeignKeyClause.FindAllStringSubmatch(ddlWithoutLiterals(ddl), -1) {
-		out = append(out, recordedFK{clause: m[0], cols: splitKeyColumns(m[1]), ref: unquoteDDLIdent(m[2]), refCols: splitKeyColumns(m[3])})
+		out = append(out, recordedFK{clause: m[0], cols: splitKeyColumns(m[1]), ref: unquoteDDLIdent(m[2]), refCols: splitKeyColumns(m[3]), onDelete: m[4]})
 	}
 	return out
 }

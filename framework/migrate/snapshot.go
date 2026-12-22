@@ -222,7 +222,6 @@ func recordDeferredNotNull(all map[string]*entity.Entity, next SchemaSnapshot, d
 // GenerateMigration diffs the registered entities against prev and returns
 // the up and down DDL for the delta and the snapshot to save; up is empty
 // when nothing changed and down is empty when the delta has no inverse.
-// Foreign keys are not compared: the snapshot records no constraint names.
 func GenerateMigration(reg entity.Registry, prev SchemaSnapshot, dialect Dialect) (up, down string, next SchemaSnapshot, err error) {
 	return GeneratePlan(Plan{Registry: reg}, prev, dialect)
 }
@@ -280,6 +279,7 @@ func newPlanDiff(plan Plan, prev SchemaSnapshot, dialect Dialect) (*planDiff, er
 	g.env = &fkDiffEnv{tables: g.prev.Tables, uniques: snapshotUniques(g.prev), tableDDL: g.prev.TableDDL}
 	g.next = snapshotFromPlan(plan, dialect, &g.prev)
 	g.owners = indexOwners(g.next.Indices, dialect)
+	g.planSQLiteKeys()
 	return g, nil
 }
 
@@ -314,7 +314,7 @@ func (g *planDiff) changes() ([]SchemaChange, error) {
 	if err != nil {
 		return nil, err
 	}
-	released, reattached, err := g.keptForeignKeys(slices.Concat(moved, tables))
+	released, reattached, err := g.foreignKeyChanges(slices.Concat(moved, tables))
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +418,9 @@ func (g *planDiff) checkRebuilds(changes []SchemaChange) error {
 	for _, check := range []func(*entity.Entity) error{
 		func(ent *entity.Entity) error { return g.refuseStrandedReferrers(ent, rebuilt) },
 		g.refuseMutatingReferrers,
-		g.refuseReferrers,
+		func(ent *entity.Entity) error {
+			return g.refuseReferrers(ent, rebuilds[:slices.Index(rebuilds, ent)+1])
+		},
 	} {
 		for _, ent := range rebuilds {
 			if err := check(ent); err != nil {
@@ -474,8 +476,18 @@ func (g *planDiff) refuseMutatingReferrers(ent *entity.Entity) error {
 	return refuseRebuild("the ON DELETE CASCADE / SET NULL foreign keys in %s would delete or unlink their rows", refs)
 }
 
-func (g *planDiff) refuseReferrers(ent *entity.Entity) error {
+// refuseReferrers takes the tables rebuilt up to ent, itself included: their
+// copies hold the declared foreign keys when ent's old table goes.
+func (g *planDiff) refuseReferrers(ent *entity.Entity, copies []*entity.Entity) error {
 	refs := slices.Sorted(maps.Keys(recordedReferencesOnto(g.dialect, g.prev.TableDDL, ent.GetTable())))
+	for _, c := range copies {
+		table := c.GetTable()
+		if !slices.Contains(refs, table) && slices.ContainsFunc(recordedForeignKeys(lookupStringCase(g.next.TableDDL, table)), func(fk recordedFK) bool {
+			return refersTo(g.dialect, table, fk.ref, ent.GetTable())
+		}) {
+			refs = append(refs, table)
+		}
+	}
 	if len(refs) == 0 {
 		return nil
 	}
@@ -540,11 +552,11 @@ func (g *planDiff) releasedKeys(qtable string) []SchemaChange {
 	}}
 }
 
-// keptForeignKeys drops the recorded foreign keys of kept tables that sit on
-// a key or a unique index the table changes drop, which Postgres refuses
-// (2BP01), and puts back the ones still declared. A key change brings the
-// declared ones back itself.
-func (g *planDiff) keptForeignKeys(changes []SchemaChange) (released, restored []SchemaChange, err error) {
+// foreignKeyChanges drops the recorded foreign keys of kept tables that no
+// relation declares any more or that sit on a key or a unique index the table
+// changes drop, which Postgres refuses (2BP01), and adds the declared ones
+// that are new or were dropped. A key change adds those onto its table itself.
+func (g *planDiff) foreignKeyChanges(changes []SchemaChange) (dropped, added []SchemaChange, err error) {
 	if g.dialect != DialectPostgres {
 		return nil, nil, nil
 	}
@@ -556,41 +568,135 @@ func (g *planDiff) keptForeignKeys(changes []SchemaChange) (released, restored [
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate: invalid table name %q: %w", child, err)
 		}
-		for _, fk := range recordedForeignKeys(g.prev.TableDDL[child]) {
-			out, back := g.keptForeignKey(qchild, fk, changes)
-			released, restored = append(released, out...), append(restored, back...)
+		for _, diff := range g.foreignKeyDiffs(child) {
+			out, in := g.foreignKeyChange(qchild, diff, changes)
+			dropped, added = append(dropped, out...), append(added, in...)
 		}
 	}
-	return released, restored, nil
+	return dropped, added, nil
 }
 
-func (g *planDiff) keptForeignKey(qchild string, fk recordedFK, changes []SchemaChange) (released, restored []SchemaChange) {
-	parent := g.entityOf(qchild, fk.ref)
-	if parent == nil {
+// fkDiff is the foreign keys one table holds on one set of columns onto one
+// parent: was as the snapshot records them, now as the plan declares them.
+type fkDiff struct {
+	was, now []recordedFK
+	same     bool
+}
+
+func (g *planDiff) foreignKeyDiffs(child string) []fkDiff {
+	var diffs []fkDiff
+	at := map[string]int{}
+	group := func(ref string, cols []string) *fkDiff {
+		key := fkKeepKey(tableKey(g.dialect, ref), cols)
+		if _, ok := at[key]; !ok {
+			at[key] = len(diffs)
+			diffs = append(diffs, fkDiff{})
+		}
+		return &diffs[at[key]]
+	}
+	for _, fk := range recordedForeignKeys(lookupStringCase(g.prev.TableDDL, child)) {
+		d := group(fk.ref, g.renamedIn(child, fk.cols))
+		d.was = append(d.was, fk)
+	}
+	for _, fk := range recordedForeignKeys(lookupStringCase(g.next.TableDDL, child)) {
+		d := group(fk.ref, fk.cols)
+		d.now = append(d.now, fk)
+	}
+	for i, d := range diffs {
+		diffs[i].same = len(d.was) == len(d.now) && !slices.ContainsFunc(d.was, func(was recordedFK) bool {
+			return !slices.ContainsFunc(d.now, func(now recordedFK) bool { return g.sameRecordedKey(child, was, now) })
+		})
+	}
+	return diffs
+}
+
+// sameRecordedKey reports whether child's recorded foreign key was, renames
+// applied, is the declared one.
+func (g *planDiff) sameRecordedKey(child string, was, now recordedFK) bool {
+	refCols := was.refCols
+	if parent := g.entityOf(child, was.ref); parent != nil {
+		refCols = g.renamedIn(parent.GetTable(), refCols)
+	}
+	return sameForeignKey(
+		liveFK{cols: g.renamedIn(child, was.cols), refTable: tableKey(g.dialect, was.ref), refCols: refCols, onDelete: was.onDelete},
+		declaredFK{cols: now.cols, refTable: tableKey(g.dialect, now.ref), refCols: now.refCols, onDelete: entity.OnDeleteAction(now.onDelete)})
+}
+
+func (g *planDiff) renamedIn(table string, cols []string) []string {
+	if ent := entityForTable(g.all, table); ent != nil {
+		return renamedColumns(cols, g.renamesOf(ent))
+	}
+	return cols
+}
+
+func (g *planDiff) foreignKeyChange(qchild string, d fkDiff, changes []SchemaChange) (dropped, added []SchemaChange) {
+	fk := slices.Concat(d.was, d.now)[0]
+	ref, rekeyed, held := fk.ref, false, false
+	if parent := g.entityOf(qchild, ref); parent != nil {
+		ref, rekeyed = parent.GetTable(), g.keyChanges(parent)
+		held = rekeyed || g.dropsUniqueUnder(changes, parent, fk.refCols)
+	}
+	if d.same && !held {
 		return nil, nil
 	}
-	rekeyed := g.keyChanges(parent)
-	if !rekeyed && !g.dropsUniqueUnder(changes, parent, fk.refCols) {
-		return nil, nil
-	}
-	what := fmt.Sprintf("foreign key %s", describeFK(fk.cols, fk.ref, fk.refCols))
-	released = []SchemaChange{{
-		Summary: fmt.Sprintf("%s: release %s", qchild, what),
-		SQL:     dropForeignKeysSQL(qchild, parent.GetTable(), fk.cols),
-		Down:    addForeignKeySQL(qchild, fk),
-	}}
-	if next, declared := g.nextForeignKey(qchild, parent, fk); declared && !rekeyed {
-		restored = []SchemaChange{{
-			Summary: fmt.Sprintf("%s: restore %s", qchild, what),
-			SQL:     addForeignKeySQL(qchild, next),
-			Down:    dropForeignKeysSQL(qchild, parent.GetTable(), next.cols),
+	what := fmt.Sprintf("foreign key %s", describeFK(fk.cols, ref, fk.refCols))
+	if len(d.was) > 0 {
+		dropped = []SchemaChange{{
+			Summary: fmt.Sprintf("%s: drop %s", qchild, what),
+			SQL:     dropForeignKeysSQL(qchild, ref, d.was[0].cols),
+			Down:    addForeignKeysSQL(qchild, d.was),
 		}}
 	}
-	return released, restored
+	if len(d.now) > 0 && !rekeyed {
+		added = []SchemaChange{{
+			Summary: fmt.Sprintf("%s: add %s (fails if existing rows violate it)", qchild, what),
+			SQL:     addForeignKeysSQL(qchild, d.now),
+			Down:    dropForeignKeysSQL(qchild, ref, d.now[0].cols),
+		}}
+	}
+	return dropped, added
 }
 
-func addForeignKeySQL(qtable string, fk recordedFK) string {
-	return fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qtable), fk.clause)
+func addForeignKeysSQL(qtable string, fks []recordedFK) string {
+	adds := make([]string, len(fks))
+	for i, fk := range fks {
+		adds[i] = fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qtable), fk.clause)
+	}
+	return strings.Join(adds, ";\n")
+}
+
+// planSQLiteKeys finds the tables SQLite has to rebuild for their foreign
+// keys. An added column brings its own along when it has no default, and an
+// old one on the owner column is left to migrate repair.
+func (g *planDiff) planSQLiteKeys() {
+	g.env.addedRefs, g.env.rebuildFKs = map[string]map[string]string{}, map[string]bool{}
+	for _, ent := range g.ordered {
+		table := ent.GetTable()
+		if g.dialect != DialectSQLite || !g.altersTable(table) || lookupStringCase(g.prev.TableDDL, table) == "" {
+			continue
+		}
+		refs := map[string]string{}
+		for _, d := range g.foreignKeyDiffs(table) {
+			if d.same || len(d.now) == 0 && slices.EqualFunc(d.was[0].cols, []string{ent.Config.Scope.OwnerField}, asciicase.EqualFold) {
+				continue
+			}
+			if len(d.was) == 0 && g.addsPlainColumn(ent, d.now[0].cols) {
+				refs[asciicase.Lower(d.now[0].cols[0])] = d.now[0].clause[strings.Index(d.now[0].clause, " REFERENCES "):]
+				continue
+			}
+			g.env.rebuildFKs[table] = true
+		}
+		g.env.addedRefs[table] = refs
+	}
+}
+
+// addsPlainColumn reports whether cols is one column the plan adds to ent's
+// table without a default.
+func (g *planDiff) addsPlainColumn(ent *entity.Entity, cols []string) bool {
+	prev := lookupTableCols(g.prev.Tables, ent.GetTable())
+	f, ok := declaredField(ent, cols[0])
+	return ok && len(cols) == 1 && !hasColumns(prev, cols) && ColumnDefaultClause(f, g.dialect) == "" &&
+		!slices.ContainsFunc(slices.Collect(maps.Values(g.renamesOf(ent))), func(to string) bool { return asciicase.EqualFold(to, f.Name) })
 }
 
 // altersTable reports whether the plan may write DDL for table: it is a
@@ -615,24 +721,9 @@ func (g *planDiff) entityOf(child, ref string) *entity.Entity {
 	return nil
 }
 
-// nextForeignKey is the foreign key the plan declares in fk's place: child's
-// one onto parent with the same columns, renames applied.
-func (g *planDiff) nextForeignKey(child string, parent *entity.Entity, fk recordedFK) (recordedFK, bool) {
-	cols := fk.cols
-	if ent := entityForTable(g.all, child); ent != nil {
-		cols = renamedColumns(cols, g.renamesOf(ent))
-	}
-	for _, next := range recordedForeignKeys(lookupStringCase(g.next.TableDDL, child)) {
-		if g.entityOf(child, next.ref) == parent && sameColumnSet(next.cols, cols) {
-			return next, true
-		}
-	}
-	return recordedFK{}, false
-}
-
 func (g *planDiff) keyChanges(ent *entity.Entity) bool {
 	key, ok := lookupKeyCase(g.prev.PrimaryKeys, ent.GetTable())
-	return ok && !sameKey(renamedColumns(key, g.renamesOf(ent)), ent.KeyColumns())
+	return ok && len(key) > 0 && !sameKey(renamedColumns(key, g.renamesOf(ent)), ent.KeyColumns())
 }
 
 func (g *planDiff) renamesOf(ent *entity.Entity) map[string]string {

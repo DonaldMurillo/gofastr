@@ -492,8 +492,8 @@ func (d *entityDiff) addColumn(f schema.Field) error {
 	d.added[f.Name] = colType
 	d.changes = append(d.changes, SchemaChange{
 		Summary: summary,
-		SQL: fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s%s%s",
-			ddlIdent(d.qtable), ddlIdent(qcol), colType, nullable, defaultClause),
+		SQL: fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s%s%s%s",
+			ddlIdent(d.qtable), ddlIdent(qcol), colType, nullable, defaultClause, d.addedRef(f.Name)),
 		Down: fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", ddlIdent(d.qtable), ddlIdent(qcol)),
 	})
 	if f.Unique {
@@ -509,6 +509,13 @@ func (d *entityDiff) addColumn(f schema.Field) error {
 	}
 	d.indexAddedColumn(f.Name)
 	return nil
+}
+
+func (d *entityDiff) addedRef(col string) string {
+	if d.env == nil {
+		return ""
+	}
+	return d.env.addedRefs[d.ent.GetTable()][asciicase.Lower(col)]
 }
 
 func (d *entityDiff) deferNotNull(col string) {
@@ -672,7 +679,11 @@ func (d *entityDiff) drops(col string) bool {
 }
 
 func (d *entityDiff) changeForeignKeys() error {
-	if d.env == nil || d.env.fks == nil {
+	if d.env == nil {
+		return nil
+	}
+	if d.env.fks == nil {
+		d.fkDiffer = d.env.rebuildFKs[d.ent.GetTable()]
 		return nil
 	}
 	changes, differ, err := foreignKeyChanges(d.ent, d.all, d.dialect, d.qtable, d.env, d.renameNewByOld)

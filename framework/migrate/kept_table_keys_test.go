@@ -32,12 +32,21 @@ func linkEntity(table, col string, linked bool) *entity.Entity {
 	return entity.Define(table, cfg)
 }
 
-// pgKeyDefs is every foreign key of the test's schema, one a line.
-func pgKeyDefs(t *testing.T, db *sql.DB) string {
+// keyDefs is every foreign key of the test's schema, one a line.
+func keyDefs(t *testing.T, db *sql.DB, d migrate.Dialect) string {
 	t.Helper()
+	q := `SELECT coalesce(string_agg(conrelid::regclass || ' ' || pg_get_constraintdef(oid), E'\n' ORDER BY conrelid::regclass::text, conname), '')
+		FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace`
+	if d == migrate.DialectSQLite {
+		q = `SELECT coalesce(group_concat(def, char(10)), '') FROM (
+			SELECT tbl || ' FOREIGN KEY (' || group_concat(col, ', ') || ') REFERENCES ' || parent || '(' || group_concat(ref, ', ') || ')' ||
+				CASE act WHEN 'NO ACTION' THEN '' ELSE ' ON DELETE ' || act END AS def
+			FROM (SELECT m.name AS tbl, f.id AS id, f."from" AS col, f."table" AS parent, f."to" AS ref, f.on_delete AS act
+				FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table' ORDER BY m.name, f.id DESC, f.seq)
+			GROUP BY tbl, id ORDER BY tbl, id DESC)`
+	}
 	var out string
-	if err := db.QueryRow(`SELECT coalesce(string_agg(conrelid::regclass || ' ' || pg_get_constraintdef(oid), E'\n' ORDER BY conrelid::regclass::text, conname), '')
-		FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace`).Scan(&out); err != nil {
+	if err := db.QueryRow(q).Scan(&out); err != nil {
 		t.Fatal(err)
 	}
 	return out
@@ -45,25 +54,24 @@ func pgKeyDefs(t *testing.T, db *sql.DB) string {
 
 // checkKeptKeys applies steps, wants the last one to leave the foreign keys
 // want, and its Down, when it has one, to bring back those it found.
-func checkKeptKeys(t *testing.T, want string, steps []fkReg) {
+func checkKeptKeys(t *testing.T, d migrate.Dialect, want string, steps []fkReg) {
 	t.Helper()
-	const d = migrate.DialectPostgres
 	db := testdb.Open(t, d)
 	plans := make([]migrate.Plan, len(steps))
 	for i, reg := range steps {
 		plans[i] = migrate.Plan{Registry: reg}
 	}
 	genChain(t, db, d, plans[:len(plans)-1]...)
-	before := pgKeyDefs(t, db)
+	before := keyDefs(t, db, d)
 	migs := genChain(t, db, d, plans...)
-	if got := pgKeyDefs(t, db); got != want {
+	if got := keyDefs(t, db, d); got != want {
 		t.Errorf("foreign keys after the Up:\n%s\nwant:\n%s", got, want)
 	}
 	if migs[len(migs)-1].Down == "" {
 		return
 	}
 	genDown(t, db, d, migs)
-	if got := pgKeyDefs(t, db); got != before {
+	if got := keyDefs(t, db, d); got != before {
 		t.Errorf("foreign keys after the Down:\n%s\nwant:\n%s", got, before)
 	}
 }
@@ -93,7 +101,7 @@ func TestKeyChangeReleasesRemovedRelation(t *testing.T) {
 			if c.child == nil {
 				steps = []fkReg{{self("id", true)}, {self("code", false)}}
 			}
-			checkKeptKeys(t, "", steps)
+			checkKeptKeys(t, migrate.DialectPostgres, "", steps)
 		})
 	}
 }
@@ -142,7 +150,7 @@ func TestDroppedUniqueIndexKeepsForeignKeys(t *testing.T) {
 			[]fkReg{{posts("id", uxCode)}, {posts("code", uxCode), replies}, {posts("id", uxCode), replies}}},
 	}
 	for name, c := range cases {
-		t.Run(name, func(t *testing.T) { checkKeptKeys(t, c.want, c.steps) })
+		t.Run(name, func(t *testing.T) { checkKeptKeys(t, migrate.DialectPostgres, c.want, c.steps) })
 	}
 }
 
@@ -150,7 +158,7 @@ func TestDroppedUniqueIndexKeepsForeignKeys(t *testing.T) {
 // at the parent's key change as one no relation declares.
 func TestKeyChangeKnowsALongForeignKey(t *testing.T) {
 	replies := linkEntity("replies", longLink, true)
-	checkKeptKeys(t, "replies FOREIGN KEY ("+longLink[:63]+") REFERENCES posts(code)",
+	checkKeptKeys(t, migrate.DialectPostgres, "replies FOREIGN KEY ("+longLink[:63]+") REFERENCES posts(code)",
 		[]fkReg{{codeEntity("posts", "id"), replies}, {codeEntity("posts", "code"), replies}})
 }
 
@@ -165,7 +173,7 @@ func checkLeftAlone(t *testing.T, before []fkReg, after fkReg) {
 		plans = append(plans, migrate.Plan{Registry: reg})
 	}
 	genChain(t, db, d, plans...)
-	keys := pgKeyDefs(t, db)
+	keys := keyDefs(t, db, d)
 	up, _, _, err := migrate.GeneratePlan(migrate.Plan{Registry: after}, migrate.SnapshotFromRegistry(before[len(before)-1], d), d)
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +184,7 @@ func checkLeftAlone(t *testing.T, before []fkReg, after fkReg) {
 	if _, err := db.Exec(up); err == nil || !strings.Contains(err.Error(), "2BP01") {
 		t.Errorf("Up = %v, want Postgres to refuse it (2BP01)", err)
 	}
-	if got := pgKeyDefs(t, db); got != keys {
+	if got := keyDefs(t, db, d); got != keys {
 		t.Errorf("foreign keys after the refused Up:\n%s\nwant:\n%s", got, keys)
 	}
 }
@@ -208,13 +216,14 @@ func TestBootKeyChangeWithFinishedRenameToLongName(t *testing.T) {
 	replies := linkEntity("replies", longLink, true)
 	replies.Config.Fields = append(replies.Config.Fields, schema.Field{Name: "old_ref", Type: schema.String})
 	replies.Config.Renames = map[string]string{"old_ref": longLink}
-	db := testdb.Open(t, migrate.DialectPostgres)
+	const d = migrate.DialectPostgres
+	db := testdb.Open(t, d)
 	for _, key := range []string{"id", "code", "code"} {
 		if err := migrate.AutoMigrate(db, fkReg{codeEntity("posts", key), replies}); err != nil {
 			t.Fatalf("boot with posts keyed on %s: %v", key, err)
 		}
 		want := "replies FOREIGN KEY (" + longLink[:63] + ") REFERENCES posts(" + key + ")"
-		if got := pgKeyDefs(t, db); got != want {
+		if got := keyDefs(t, db, d); got != want {
 			t.Fatalf("foreign keys with posts keyed on %s:\n%s\nwant:\n%s", key, got, want)
 		}
 	}

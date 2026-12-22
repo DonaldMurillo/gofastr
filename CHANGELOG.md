@@ -184,6 +184,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr migrate generate` now writes the foreign key when you add, remove
+  or change a relation on a table that already exists. Before, the file only
+  changed the index, and the snapshot counted the relation as done. On SQLite
+  such a change rebuilds the table, which `generate` refuses when other tables
+  or the table's own rows reference it.
 - An index you change under the same name, by making it unique or moving it to
   other columns, is now replaced by `DiffSchema`. Before, boot and
   `DiffSchema` both left the old index in place without a message, so the
