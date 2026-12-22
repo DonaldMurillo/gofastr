@@ -128,6 +128,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A webhook subscriber stored before an upgrade is guarded against stale
+  writes.** Saving a copy read before its secret was rotated brought the old
+  secret back. It answers `ErrConflict` now. `NewSQLStore` moves such rows
+  to revision 1.
 - **`UpsertOne` finds its row by a float id when the body has a masked value
   or a file key.** Such an id, at a million or more, was refused as another
   owner's row when a `BeforeGet` hook checked ids. On Postgres a

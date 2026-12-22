@@ -168,32 +168,27 @@ func (s *SQLStore) ensureTables() error {
 			return err
 		}
 	}
-	for _, def := range []string{
+	if err := addColumns(s.db, s.dialect, s.delTable,
 		"owner TEXT NOT NULL DEFAULT ''",
 		"response_status INTEGER NOT NULL DEFAULT 0",
-		"response_body TEXT NOT NULL DEFAULT ''",
-	} {
-		if err := addColumn(s.db, s.dialect, s.delTable, def); err != nil {
-			return err
-		}
+		"response_body TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
 	}
-	for _, def := range []string{
+	if err := addColumns(s.db, s.dialect, s.subTable,
 		"auth TEXT NOT NULL DEFAULT ''",
 		"previous_secret TEXT NOT NULL DEFAULT ''",
-		"previous_until " + ts,
+		"previous_until "+ts,
 		"consecutive_failures INTEGER NOT NULL DEFAULT 0",
-		"revision INTEGER NOT NULL DEFAULT 0",
-		"created_by TEXT NOT NULL DEFAULT ''",
-	} {
-		if err := addColumn(s.db, s.dialect, s.subTable, def); err != nil {
-			return err
-		}
+		"revision INTEGER NOT NULL DEFAULT 1",
+		"created_by TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.liftZeroRevisions(context.Background()); err != nil {
+		return err
 	}
 	if s.addScope {
-		for _, def := range []string{"owner TEXT NOT NULL DEFAULT ''", "tenant TEXT NOT NULL DEFAULT ''"} {
-			if err := addColumn(s.db, s.dialect, s.subTable, def); err != nil {
-				return err
-			}
+		if err := addColumns(s.db, s.dialect, s.subTable, "owner TEXT NOT NULL DEFAULT ''", "tenant TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
 		}
 		if _, err := s.db.Exec(fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (owner, tenant)",
 			query.IndexOn(s.dialect == "sqlite", s.subTable+"_scope_idx", s.subTable))); err != nil {
@@ -258,6 +253,29 @@ func rewriteSQLiteTime(db *sql.DB, table, id string, fix query.TimeFix) error {
 	_, err := db.Exec(fmt.Sprintf(`UPDATE %[1]s SET %[2]s = ? WHERE id = ? AND CAST(%[2]s AS TEXT) = ?`,
 		table, fix.Col), fix.At, id, fix.Read)
 	return err
+}
+
+// liftZeroRevisions moves every row an earlier release left at revision 0,
+// which a write takes as "do not check", to revision 1.
+func (s *SQLStore) liftZeroRevisions(ctx context.Context) error {
+	var zeros bool
+	if err := s.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT EXISTS (SELECT 1 FROM %s WHERE revision = 0)", s.subTable)).Scan(&zeros); err != nil || !zeros {
+		return err
+	}
+	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET revision = 1 WHERE revision = 0", s.subTable))
+		return err
+	})
+}
+
+func addColumns(db *sql.DB, dialect, table string, defs ...string) error {
+	for _, def := range defs {
+		if err := addColumn(db, dialect, table, def); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func addColumn(db *sql.DB, dialect, table, def string) error {

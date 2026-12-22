@@ -51,6 +51,10 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestSubscriberRevisionGuardsStaleWritesOnEveryStore
       - test: battery/webhook.TestStaleSubscribeCannotRevertARotation
+  - id: no-stored-row-reads-at-revision-zero
+    rule: A stored subscriber never reads back at Revision 0, which a write takes as "do not check"; the revision column defaults to 1, and opening the SQLStore moves the rows an earlier release left at 0 to 1, so a copy read before a rotation is refused on an upgraded table too.
+    enforced_by:
+      - test: battery/webhook.TestUpgradedSubscriberRefusesStaleWrite
   - id: claim-consumes-one-attempt
     rule: ClaimDueDeliveries on every store bumps the stored attempts by one per claimed row and returns the bumped value, so a crash loop reaches MaxAttempts.
     enforced_by:
