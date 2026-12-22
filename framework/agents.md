@@ -154,7 +154,8 @@ Adds `app_routes`, `app_plugins`, `app_batteries`,
 `app_modules`, `app_config`, `app_readiness`, `app_goroutine_leaks`,
 `app_routines` (the registered cron/routine bodies, so "did my routine
 body change land" is answerable from the session), `app_unmounted` (the
-unmounted package copies compiled into the binary), so a
+unmounted package copies compiled into the binary), and under `gofastr dev`
+`app_pages`, `app_entities` and `app_find_route` (what answers a URL), so a
 connected agent can answer "what routes exist" / "is the app
 ready" / "is anything leaking goroutines" without leaving the session.
 
@@ -186,7 +187,11 @@ on trusted /mcp endpoints.
 
 **Under `gofastr dev` the whole surface auto-enables** (mount +
 introspection + control + battery/log's `log_*` debug tools) with no
-options, livereload for agents. Opt out with `GOFASTR_DEV_MCP=0`.
+options, livereload for agents. `dev_status` (build state, compiler error,
+crash output) joins it. `gofastr dev mcp`, listed in a new app's `.mcp.json`,
+serves it over stdio even while the app is down, with `dev_output` (recent
+build and app output, panics) and more. Opt out with `gofastr dev --no-mcp` or
+`GOFASTR_DEV_MCP=0`.
 Production processes never see `GOFASTR_DEV`, so the explicit options
 stay the only path there.
 

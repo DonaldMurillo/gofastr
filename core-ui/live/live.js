@@ -97,16 +97,16 @@
 
   // scan, after content came in: a region new to the page since a stream
   // was admitted is read once, as it may have been rendered before a
-  // change the stream already brought; one a region swap brought (fresh)
-  // was rendered just now, and one following an address the next stream
-  // adds is read by that stream's ready.
+  // change the stream already brought; one a region swap brought is read
+  // only when fresh(el) says a bump passed it, and one following an
+  // address the next stream adds is read by that stream's ready.
   function scan(root, fresh) {
     let add;
     for (const el of [...(root?.matches?.(RG) ? [root] : []), ...(root?.querySelectorAll?.(RG) || [])]) {
       if (seen.has(el)) continue;
       seen.add(el);
       add ||= fit(here())[0].filter((x) => !pj.includes(x));
-      if (gen && !fresh && !chs(el).some((x) => add.includes(x))) { dirty.add(el); need = true; }
+      if (gen && !fresh?.(el) && !chs(el).some((x) => add.includes(x))) { dirty.add(el); need = true; }
     }
     if (st.size) mark(); // a region that came in follows an address still stale
     setChange();
@@ -233,6 +233,7 @@
   // follows k, unless it shows one record whose tag r leaves out, and the
   // held records r names, every one when r is absent (an unkeyed bump).
   function hit(k, r) {
+    L.log?.(k, r);
     for (const el of document.querySelectorAll(RG + '[' + CH + '~="' + CSS.escape(k) + '"]')) if (!r || !el.hasAttribute(RT) || r.includes(el.getAttribute(RT))) dirty.add(el);
     L.hitRecs?.(r);
     need = true;
@@ -265,6 +266,7 @@
       fv.delete(a);
       denied.add(a);
       cut.set(a, cg);
+      L.log?.(a);
       for (const el of document.querySelectorAll(RG + '[' + CH + '~="' + CSS.escape(a) + '"]')) { dirty.delete(el); bad.delete(el); L.empty?.(el); }
       NS._liveV?.clear(a);
     }

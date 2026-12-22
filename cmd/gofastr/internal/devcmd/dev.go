@@ -18,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/gates"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
 )
 
@@ -42,6 +43,10 @@ func BuildDevChildEnv(parent []string, addr string) []string {
 }
 
 func RunDev(args []string) {
+	if IsMCP(args) {
+		runDevMCP(args[1:])
+		return
+	}
 	var sharing devShareOptions
 	if cli.HasHelpFlag(args) {
 		printDevUsage()
@@ -53,6 +58,10 @@ func RunDev(args []string) {
 		printDevUsage()
 		cli.OsExit(2)
 		return
+	}
+
+	if sharing.noMCP {
+		_ = os.Setenv(dev.MCPOptOutEnv, "0")
 	}
 
 	if err := checkDevDir(dir); err != nil {
@@ -87,6 +96,7 @@ func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation
 		return false
 	}
 	defer hold.release()
+	defer recordDevLoop(hold, dir, resolvedAddr, sharing.mode)()
 
 	var (
 		mu     sync.Mutex
@@ -128,8 +138,10 @@ func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation
 	go watch.Notify(before, since, stop, reload)
 
 	contractWatch := NewDevContractWatch(dir)
+	restarts := hold.restarts(watchCtx)
 
 	for {
+		why := "Change detected; rebuilding..."
 		select {
 		case <-shutdown:
 			close(stop)
@@ -139,18 +151,22 @@ func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation
 			close(stop)
 			return false
 		case <-reload:
-			fmt.Println()
-			cli.Info("Change detected; rebuilding...")
-			share.pause()
-			KillServer(&mu, &server)
-			hold.show(holdBuilding, "")
-			if buildAndServe(dir, pkg, resolvedAddr, runtimeIsolation, &mu, &server, noA11y, hold, shutdown, share) {
-				cli.Success("Reloaded!")
-				go watch.Refresh()
-				contractWatch.Run()
-			} else if !closed(shutdown) {
-				cli.Fail("Build failed. Fixing and saving will retry")
-			}
+		case id := <-restarts:
+			hold.recorder().Restarting(id)
+			why = "Restart asked for; rebuilding..."
+		}
+		fmt.Println()
+		cli.Info("%s", why)
+		share.pause()
+		KillServer(&mu, &server)
+		hold.awaitOutput()
+		hold.show(holdBuilding, "")
+		if buildAndServe(dir, pkg, resolvedAddr, runtimeIsolation, &mu, &server, noA11y, hold, shutdown, share) {
+			cli.Success("Reloaded!")
+			go watch.Refresh()
+			contractWatch.Run()
+		} else if !closed(shutdown) {
+			cli.Fail("Build failed. Fixing and saving will retry")
 		}
 	}
 }
@@ -230,7 +246,7 @@ func parseDevFlags(args []string, share *devShareOptions) (addr, dir, pkg string
 	seen, err := cli.ParseFlags(args,
 		map[string]*string{"--addr": &addr, "-p": &port, "--dir": &dir, "--pkg": &pkg,
 			"--share": &share.mode, "--share-routes": &share.routes},
-		map[string]*bool{"--no-a11y": &noA11y, "--share-qr": &share.qr, "--json": &share.json})
+		map[string]*bool{"--no-a11y": &noA11y, "--share-qr": &share.qr, "--json": &share.json, "--no-mcp": &share.noMCP})
 	if err != nil {
 		return addr, dir, pkg, noA11y, err
 	}
@@ -321,7 +337,7 @@ func devA11yGate(dir string, noA11y bool, out io.Writer) bool {
 
 func buildAndServe(dir, pkg, addr string, runtimeIsolation *isolation.Runtime, mu *sync.Mutex, cmd **exec.Cmd, noA11y bool, hold *devHold, interrupt <-chan struct{}, sharing ...*devShare) bool {
 	out := &holdOutput{}
-	if !buildGatesAndBinary(dir, pkg, runtimeIsolation, mu, cmd, noA11y, out, interrupt) {
+	if !buildGatesAndBinary(dir, pkg, runtimeIsolation, mu, cmd, noA11y, hold.recorder().Tee(out), interrupt) {
 		hold.show(holdBuildFailed, out.String())
 		return false
 	}
@@ -330,13 +346,15 @@ func buildAndServe(dir, pkg, addr string, runtimeIsolation *isolation.Runtime, m
 	childEnv := BuildDevChildEnv(runtimeIsolation.Env(os.Environ()), addr)
 	runCmd := exec.Command(tmpBin, "--addr", addr)
 	runCmd.Dir = dir
-	runCmd.Stdout = os.Stdout
-	runCmd.Stderr = os.Stderr
+	record := hold.recorder()
+	runCmd.Stdout = record.Tee(os.Stdout)
+	runCmd.Stderr = record.Tee(os.Stderr)
+	runCmd.WaitDelay = 2 * time.Second
 	var share *devShare
 	if len(sharing) != 0 {
 		share = sharing[0]
 	}
-	runCmd.Env = share.childEnv(childEnv)
+	runCmd.Env = recordEnv(share.childEnv(childEnv), record)
 	TieToParent(runCmd)
 
 	mu.Lock()
@@ -357,9 +375,15 @@ func buildAndServe(dir, pkg, addr string, runtimeIsolation *isolation.Runtime, m
 		return false
 	}
 
+	record.Started(runCmd.Process.Pid)
+	drained := hold.appOutput()
 	share.appStarted(runCmd.Process.Pid)
 	go func(stdout *os.File) {
 		err := runCmd.Wait()
+		close(drained)
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil
+		}
 		if err != nil {
 			fmt.Fprintf(stdout, "\n%s\n", cli.InfoString("Server exited"))
 		}

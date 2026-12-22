@@ -27,6 +27,37 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`gofastr dev` shows a coding agent what the terminal shows, by
+  default.** The MCP tool `dev_status` reports the build state, compiler
+  error or crash. `dev_output` returns recent build and app output, panics
+  included. `gofastr dev mcp`, which new apps except barebones list in
+  `.mcp.json`, keeps Claude Code connected while the app is down. In any
+  other app, add [that entry](framework/docs/content/dev-livereload.md#dev-loop-and-agents).
+  Turn it off with `gofastr dev --no-mcp` or `GOFASTR_DEV_MCP=0`. With it
+  on, the app's stdout and stderr are pipes, and recent output is kept in
+  `.gofastr/dev/`, ignored by Git.
+
+- **A coding agent can use the app `gofastr dev` runs.** `gofastr dev mcp`
+  gives it a headless browser (`browser_open`, `browser_act`,
+  `browser_screenshot`, `browser_page`, `browser_eval`, `browser_audit`),
+  requests with their SQL, panic and output (`dev_request`, `dev_requests`),
+  the database read-only (`dev_db_schema`, `dev_db_query`), the app's
+  accounts to act as (`dev_users`, `dev_user_create`), cron jobs
+  (`dev_cron`), a restart (`dev_restart`), and the code behind a URL
+  (`app_find_route`, `app_pages`, `app_entities`). To see SQL in an app you
+  already have, open its database with `tracing.OpenDB`. Do not point the
+  dev app at a database that a deployed app uses. See
+  [the tools, who can call them and what to know first](framework/docs/content/dev-livereload.md#dev-loop-and-agents).
+
+- **Add your own tools to `gofastr dev mcp`.** `app.AddDevTool` gives the
+  agent a tool for a step your project repeats, or replaces one of GoFastr's.
+  It does nothing outside `gofastr dev`. See
+  [Add your own tools](framework/docs/content/dev-livereload.md#add-your-own-tools).
+
+- New in the packages under those tools: `tracing.WithStatements`,
+  `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
+  `App.SetDevPeople` and `App.DevPeople`.
+
 - `ui.SearchInputConfig.SubmitLabel` adds a submit button beside the field.
 - `--size-widget-bottom` sets how far the toasts and other bottom-corner
   widgets sit from the edge, to clear a bar fixed to the bottom.
@@ -169,6 +200,14 @@ few lines, and link the PR or the docs page for the rest.
   when no origin is stamped at build time.
 
 ### Fixed
+
+- A live page no longer keeps showing old data when a change arrives while a
+  region that holds other live regions, fields or feeds is being read again.
+  The change was forgotten when the region's older content came in; now the
+  page reads that content again.
+- `EntityUserStore.CreateUser` and `CreateUserNoPassword` store an empty,
+  non-nil role list as no roles. They stored `["user"]` and returned a user
+  without roles. Nil still means `["user"]`.
 
 - A form inside a live region follows the redirect of its save even when the
   region redraws before the answer. The page used to stay as it was.
