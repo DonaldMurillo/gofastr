@@ -1,13 +1,16 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -130,4 +133,79 @@ func heldClickOrder(t *testing.T, srv *httptest.Server, between, wantPath, wantT
 	if path != wantPath || text != wantText {
 		t.Fatalf("landed on %s showing %q, want %s showing %q", path, text, wantPath, wantText)
 	}
+}
+
+// A held click keeps its pointer modality when the transition module
+// delivers it: the page it lands on focuses its fresh cell without the
+// focus ring. The click is real mouse input sent through CDP while a view
+// transition runs, because Chrome honors focus({focusVisible: true}) only
+// after real user input, so a script-dispatched click could not show the
+// difference. Enter on the same link paints the ring, which shows the
+// probe can see one.
+func TestHeldClickKeepsPointerModality(t *testing.T) {
+	srv := heldClickServer(t)
+
+	t.Run("held pointer click lands without a ring", func(t *testing.T) {
+		ctx := chromedptest.Context(t)
+		chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
+		if !pollTrue(ctx, `!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.transition)`) {
+			t.Fatal("the transition module never loaded on a page with a [data-cui-vt] cell")
+		}
+		var at struct {
+			Armed bool    `json:"armed"`
+			X     float64 `json:"x"`
+			Y     float64 `json:"y"`
+		}
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
+			if (!document.startViewTransition || !('activeViewTransition' in document)) return {armed: false};
+			document.startViewTransition({ update: () => new Promise((r) => { window.__release = r; }) });
+			const b = document.querySelector('#goA').getBoundingClientRect();
+			return {armed: true, x: b.x + b.width / 2, y: b.y + b.height / 2};
+		})()`, &at))
+		if !at.Armed {
+			t.Skip("this browser has no view transitions with document.activeViewTransition")
+		}
+		if !pollTrue(ctx, `typeof window.__release === 'function'`) {
+			t.Fatal("the held transition's update never ran, so no click was held behind it")
+		}
+		for _, typ := range []input.DispatchMouseEventType{input.DispatchMouseEventTypeMousePressed, input.DispatchMouseEventTypeMouseReleased} {
+			chromedptest.MustDo(t, ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{
+				Type: typ, X: at.X, Y: at.Y, Button: input.MouseButtonLeft, ClickCount: 1,
+			}))
+		}
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__release(); 1`))
+		waitTextContent(t, ctx, `#main`, "PAGE-A")
+		if ring := heldClickRing(t, ctx); ring {
+			t.Error("the page a held pointer click landed on paints the focus ring; the delivered click lost its pointer modality")
+		}
+	})
+
+	t.Run("Enter paints the ring", func(t *testing.T) {
+		ctx := chromedptest.Context(t)
+		chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
+		if !pollTrue(ctx, `!!(window.__gofastr && window.__gofastr.navigate)`) {
+			t.Fatal("the runtime never booted")
+		}
+		chromedptest.MustDo(t, ctx,
+			chromedp.Evaluate[chromedp.Void](`document.querySelector('#goA').focus(); 1`),
+			chromedp.KeyEvent(kb.Enter))
+		waitTextContent(t, ctx, `#main`, "PAGE-A")
+		if ring := heldClickRing(t, ctx); !ring {
+			t.Error("Enter on a link landed without the focus ring, so this probe cannot tell the modalities apart")
+		}
+	})
+}
+
+// heldClickRing waits for the navigation's focus to settle on the main
+// cell and reports whether it paints the focus ring.
+func heldClickRing(t *testing.T, ctx context.Context) bool {
+	t.Helper()
+	if !pollTrue(ctx, `document.activeElement && document.activeElement.id === 'main'`) {
+		var active string
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.activeElement ? document.activeElement.outerHTML.slice(0, 80) : 'none'`, &active))
+		t.Fatalf("the navigation never focused #main; focus is on %s", active)
+	}
+	var ring bool
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.activeElement.matches(':focus-visible')`, &ring))
+	return ring
 }

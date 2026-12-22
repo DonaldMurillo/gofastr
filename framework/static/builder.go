@@ -66,6 +66,10 @@ type Builder struct {
 	// fields of the same names do; a ContentSecurityPolicy ignores both.
 	TrustedTypesPolicies []string
 	NoTrustedTypes       bool
+	// MediaSources adds media-src 'self' and these sources to the built-in
+	// policy, as middleware.SecurityHeadersConfig.MediaSources does. Build
+	// refuses it beside a ContentSecurityPolicy, which it cannot change.
+	MediaSources []string
 
 	extraDirs    map[string]fs.FS
 	redirectDirs redirectDirs
@@ -188,6 +192,9 @@ func (b *Builder) validateAndStart(ctx context.Context) error {
 	}
 	if strings.TrimSpace(b.OutDir) == "" {
 		return fmt.Errorf("static: OutDir is required")
+	}
+	if strings.TrimSpace(b.ContentSecurityPolicy) != "" && len(b.MediaSources) > 0 {
+		return fmt.Errorf("static: MediaSources has no effect beside ContentSecurityPolicy: add the media-src directive to ContentSecurityPolicy or drop it to use the built-in policy")
 	}
 	if err := checkExportCSP(b.policy()); err != nil {
 		return err

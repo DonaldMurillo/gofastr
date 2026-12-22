@@ -15,6 +15,7 @@ A web framework for one developer working with coding agents. Write the UI and s
 [![Release](https://img.shields.io/github/v/release/DonaldMurillo/gofastr)](https://github.com/DonaldMurillo/gofastr/releases)
 [![Go version](https://img.shields.io/github/go-mod/go-version/DonaldMurillo/gofastr)](go.mod)
 [![Go Reference](https://pkg.go.dev/badge/github.com/DonaldMurillo/gofastr.svg)](https://pkg.go.dev/github.com/DonaldMurillo/gofastr)
+[![Mentioned in Awesome Go](https://awesome.re/mentioned-badge.svg)](https://github.com/avelino/awesome-go#web-frameworks)
 [![License: MIT](https://img.shields.io/github/license/DonaldMurillo/gofastr)](LICENSE)
 
 **[Docs & component gallery →](https://gofastr.dev/)**

@@ -3,7 +3,7 @@ summary: "layoutlab, the tree-layout runtime's fixture app: one shell layout (to
 code:
   - internal/testapps/layoutlab/
 on_change:
-  - A fixture route or marker renamed here is renamed in the e2e tests that click and read it, and examples/site/tracker, the showcase built on the same features, is checked for the same change.
+  - A fixture route or marker renamed here is renamed in the e2e tests that click and read it.
 twins:
   - job: The breadcrumb and the path-and-id mix of the computed route slices.
     why: The server paints them in Go for the first load and the runtime recomputes them in the JS reducers after a navigation; the two languages cannot share code.

@@ -83,6 +83,12 @@ invariants:
     rule: PageHeader renders a plain <header> and drops a caller's role, leaving role=banner to the page frame.
     enforced_by:
       - test: framework/ui.TestSweepBasicsPageHeaderClaimsNoRole
+  - id: status-pill-binds-its-label
+    rule: A StatusPill given a Slice binds a label span of its own to the slice, painted with the slice's value for Ctx and carrying a computed slice's reducer wiring, so the dot and the root's classes, marker and ExtraAttrs stay put when the signal changes, and ExtraAttrs still cannot add data-cui-* wiring.
+    enforced_by:
+      - test: framework/ui.TestStatusPillSliceBindsTheLabel
+      - test: framework/ui.TestStatusPillComputedSliceKeepsItsReducer
+      - test: framework/ui.TestStatusPillSliceRefusesExtraAttrWiring
   - id: avatar-status-dot-is-named
     rule: An avatar's presence dot is role=img with an aria-label, since axe rejects a name on a bare span.
     enforced_by:
