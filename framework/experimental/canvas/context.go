@@ -3,7 +3,6 @@ package canvas
 import (
 	"fmt"
 	"slices"
-	"strconv"
 )
 
 // Context records drawing calls. Methods carry the browser's
@@ -13,17 +12,22 @@ import (
 // missing reading leaves no mark. A call the browser would refuse, such as a
 // negative radius, panics.
 type Context struct {
+	id            string
 	width, height float64
 	saved         int
 
-	run    []byte
-	ops    index
-	texts  index
-	colors index
-	fonts  index
-	images index
-	grads  [][2][]float64
-	gradAt map[*Gradient]int
+	run       []float64
+	ops       index
+	texts     index
+	colors    index
+	fonts     index
+	images    index
+	faces     []Font
+	gradients []*Gradient
+	stops     [][2][]float64
+	gradAt    map[*Gradient]int
+	columns   [][]float64
+	boxes     []box
 }
 
 type index struct {
@@ -49,17 +53,7 @@ func (c *Context) op(signature string, args ...float64) {
 		return
 	}
 	at, _ := c.ops.of(signature)
-	c.put(at)
-	for _, v := range args {
-		c.put(v)
-	}
-}
-
-func (c *Context) put(v float64) {
-	if len(c.run) > 0 {
-		c.run = append(c.run, ',')
-	}
-	c.run = strconv.AppendFloat(c.run, v, 'g', -1, 32)
+	c.run = append(append(c.run, at), args...)
 }
 
 func (c *Context) text(s string) float64 {
@@ -154,10 +148,10 @@ func (c *Context) SetLineDash(segments ...float64) {
 // SetLineDashOffset starts the dash pattern offset pixels in.
 func (c *Context) SetLineDashOffset(offset float64) { c.op("=lineDashOffset n", offset) }
 
-// SetGlobalAlpha sets the opacity of what follows, from 0 to 1.
+// SetGlobalAlpha sets the opacity of what follows, held to 0 to 1.
 func (c *Context) SetGlobalAlpha(alpha float64) {
-	if a := float32(alpha); finite(alpha) && (a < 0 || a > 1) {
-		panic(fmt.Sprintf("canvas: SetGlobalAlpha: %v is not in 0 to 1", alpha))
+	if finite(alpha) {
+		alpha = min(max(alpha, 0), 1)
 	}
 	c.op("=globalAlpha n", alpha)
 }
@@ -184,7 +178,10 @@ func (c *Context) SetShadow(s Shadow) {
 
 // SetFont sets the font of FillText and StrokeText.
 func (c *Context) SetFont(f Font) {
-	at, _ := c.fonts.of(f.css())
+	at, added := c.fonts.of(f.css())
+	if added {
+		c.faces = append(c.faces, f)
+	}
 	c.op("=font f", at)
 }
 
@@ -219,7 +216,7 @@ func (c *Context) BezierCurveTo(c1x, c1y, c2x, c2y, x, y float64) {
 // Arc adds part of the circle around (x, y), from angle start to end in radians.
 func (c *Context) Arc(x, y, radius, start, end float64, turn Turn) {
 	notNegative("Arc", radius)
-	c.op("arc nnnnnn", x, y, radius, start, end, turn.number())
+	c.op("arc nnnnnk", x, y, radius, start, end, turn.number())
 }
 
 // ArcTo adds a line towards (x1, y1), rounded by radius towards (x2, y2).
@@ -232,7 +229,7 @@ func (c *Context) ArcTo(x1, y1, x2, y2, radius float64) {
 // angle start to end. Angles are in radians.
 func (c *Context) Ellipse(x, y, radiusX, radiusY, rotation, start, end float64, turn Turn) {
 	notNegative("Ellipse", radiusX, radiusY)
-	c.op("ellipse nnnnnnnn", x, y, radiusX, radiusY, rotation, start, end, turn.number())
+	c.op("ellipse nnnnnnnk", x, y, radiusX, radiusY, rotation, start, end, turn.number())
 }
 
 // Rect adds a rectangle.

@@ -1,15 +1,15 @@
 primitive: canvas
-summary: Experimental HTML canvas drawing from Go - Render records typed 2D context calls into a JSON drawing on the canvas element, and the canvas behaviour replays it at the screen's pixel ratio in the page's theme.
+summary: Experimental HTML canvas drawing from Go - Render records typed 2D context calls into a JSON drawing on the canvas element, the canvas behaviour replays it at the screen's pixel ratio in the page's theme, and the canvas-select behaviour sends the area a reader marks.
 code:
   - framework/experimental/canvas/
 docs:
   - framework/docs/content/canvas.md
 on_change:
-  - Screenshot a page with a drawing in light, dark and at a phone width, and look at it; the pixel tests read nine spots of one drawing.
+  - Screenshot /examples/canvas on the docs site in light, dark and at a phone width, and look at it; the pixel tests read a few spots of small drawings.
   - The browser tests run in Chromium only; try a change to how colors or fonts are resolved in Firefox and Safari by hand.
 invariants:
   - id: every-call-exists-in-the-browser
-    rule: Every op a Context method records names a member of CanvasRenderingContext2D, and a drawing that calls each method once replays without an error.
+    rule: Every op a Context method records names a member of CanvasRenderingContext2D or one of canvas.js's own five (fillCircles, polyline, label, place, resetTransform), and a drawing that calls each method once replays without an error.
     enforced_by:
       - test: framework/experimental/canvas.TestEveryMethodReplays
   - id: drawing-wire
@@ -26,7 +26,7 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas.TestRefusals
   - id: rounding-is-not-a-refusal
-    rule: Color.Alpha holds its argument to 0 to 1 and reads NaN as 0, and a global alpha or gradient stop one rounding step past 1 is accepted as 1.
+    rule: Color.Alpha holds its argument to 0 to 1 and reads NaN as 0, SetGlobalAlpha holds its argument to 0 to 1, and a gradient stop one rounding step past 1 is accepted as 1.
     enforced_by:
       - test: framework/experimental/canvas.TestAlphaIsHeldToItsRange
   - id: one-unit-is-a-css-pixel
@@ -59,6 +59,48 @@ invariants:
     rule: Every Color and Family constant names a custom property the default theme declares.
     enforced_by:
       - test: framework/experimental/canvas.TestTokensAreInTheTheme
+  - id: points-travel-as-columns
+    rule: FillCircles and Polyline send each column of coordinates as 16-bit steps between its smallest and largest value, at most 5.4 bytes a point for the pair, and a reader of the steps gets every coordinate back within one step and a gap where the coordinate was not finite.
+    enforced_by:
+      - test: framework/experimental/canvas.TestColumnsKeepTheirPlaces
+      - test: framework/experimental/canvas.TestShortColumns
+      - test: framework/experimental/canvas.TestColumnsReplay
+  - id: marks-move-between-like-drawings
+    rule: A drawing with a Transition moves numbers from what its predecessor of the same ID shows at that moment to its own, and shows at once when the calls differ or the reader asked for less motion.
+    enforced_by:
+      - test: framework/experimental/canvas.TestTransitionMovesMarksAndLinks
+      - test: framework/experimental/canvas.TestTransitionStartsFromWhatIsShown
+      - test: framework/experimental/canvas.TestTransitionJumps
+  - id: marking-survives-an-update
+    rule: A box a reader is dragging, and the keyboard focus that moves one, stay when an update replaces the drawing; a box already sent is the server's, which says it in Select.Area.
+    enforced_by:
+      - test: framework/experimental/canvas.TestDragSelectsAcrossAnUpdate
+      - test: framework/experimental/canvas.TestTheServersAreaIsShown
+      - test: framework/experimental/canvas.TestKeysMoveTheServersArea
+      - test: framework/experimental/canvas.TestKeysSelect
+  - id: a-drag-keeps-the-pointer
+    rule: A drag that started on the drawing keeps the pointer until it ends, over an iframe too.
+    enforced_by:
+      - test: framework/experimental/canvas.TestDragCrossesAFrame
+  - id: marking-is-not-a-press
+    rule: A press without a drag marks nothing and still follows a link under the pointer.
+    enforced_by:
+      - test: framework/experimental/canvas.TestAPressIsNotASelection
+  - id: selected-area-is-checked
+    rule: SelectedArea is a 400 for an area that is missing, empty or not made of finite numbers, and Select.Action is a GET.
+    enforced_by:
+      - test: framework/experimental/canvas.TestSelectedArea
+      - test: framework/experimental/canvas.TestRefusals
+  - id: links-are-elements
+    rule: A Link is an anchor over its rectangle that takes the keyboard focus, shows its label as a tooltip and is listed when JavaScript is off.
+    enforced_by:
+      - test: framework/experimental/canvas.TestLinksAreReachable
+      - test: framework/experimental/canvas.TestLinksWithoutJavaScript
+      - test: framework/experimental/canvas.TestSelectAndLinkMarkup
+  - id: record-reads-the-wire
+    rule: Record returns every call a drawing holds, with its arguments as the Go values that made them.
+    enforced_by:
+      - test: framework/experimental/canvas.TestRecordNamesEveryCall
 decisions:
   - id: record-on-the-server
     date: 2026-12-22
@@ -67,9 +109,9 @@ decisions:
     rejected:
       - option: Compile the drawing code to WebAssembly and call the canvas from Go in the browser.
         why: Every page with a drawing would download a Go runtime, and the drawing would become client code outside the reactivity ladder.
-      - option: Draw a PNG on the server.
+      - option: Put a PNG drawn on the server in the page.
         why: The picture would have one pixel ratio and one color scheme, and the server would need font files.
-    revisit_if: A drawing has to follow the pointer or run at the display's frame rate.
+    revisit_if: A drawing has to follow the pointer in ways a marked area cannot serve, or run at the display's frame rate.
     upholds: [every-call-exists-in-the-browser]
   - id: drawing-names-its-ops
     date: 2026-12-22
@@ -105,3 +147,22 @@ decisions:
         why: It would add a second way to update the page, with state the server's HTML does not show.
     revisit_if: A drawing has to change more often than polling allows.
     upholds: [swapped-in-canvas-is-drawn]
+  - id: moves-are-between-two-drawings
+    date: 2026-12-22
+    status: accepted
+    decision: A move is worked out in the browser from two whole drawings the server sent, matched call by call.
+    rejected:
+      - option: Let Draw say how a mark moves, with keyframes or a function of time.
+        why: The server would send a program instead of a drawing, and a drawing would no longer be what the page shows.
+      - option: Match marks by a key of their own.
+        why: It would add a key to every call; looping over the data in a fixed order gives the same match.
+    revisit_if: Drawings that gain or lose marks have to move as well.
+    upholds: [marks-move-between-like-drawings]
+  - id: over-the-drawing-is-html
+    date: 2026-12-22
+    status: accepted
+    decision: Labels, links and other controls on a drawing are HTML elements placed over the canvas in percentages of it.
+    rejected:
+      - option: Send pointer events to a handler that works out which mark was hit.
+        why: A keyboard or a screen reader would not reach the mark, and hovering would ask the server.
+    upholds: [links-are-elements]

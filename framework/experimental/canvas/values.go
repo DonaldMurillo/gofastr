@@ -111,6 +111,13 @@ func newGradient(name string, coords []float64, stops []Stop) *Gradient {
 	return &Gradient{coords: coords, stops: stops}
 }
 
+// Coords are the numbers the gradient was made from: 4 for a linear, 6 for a
+// radial and 3 for a conic one.
+func (g *Gradient) Coords() []float64 { return slices.Clone(g.coords) }
+
+// Stops are the gradient's colors.
+func (g *Gradient) Stops() []Stop { return slices.Clone(g.stops) }
+
 func (g *Gradient) set(c *Context, property string) {
 	at, seen := c.gradAt[g]
 	if !seen {
@@ -118,8 +125,9 @@ func (g *Gradient) set(c *Context, property string) {
 		for _, s := range g.stops {
 			stops = append(stops, s.At, c.color(s.Color))
 		}
-		at = len(c.grads)
-		c.grads = append(c.grads, [2][]float64{g.coords, stops})
+		at = len(c.gradients)
+		c.gradients = append(c.gradients, g)
+		c.stops = append(c.stops, [2][]float64{g.coords, stops})
 		if c.gradAt == nil {
 			c.gradAt = map[*Gradient]int{}
 		}

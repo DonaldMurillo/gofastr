@@ -29,9 +29,13 @@ few lines, and link the PR or the docs page for the rest.
 
 - `framework/experimental/canvas` draws on an HTML canvas from Go.
   `canvas.Render` records typed 2D calls on the server, and a runtime
-  module replays them at the screen's pixel ratio and in the page's theme.
-  Experimental: it can change in any release. See
-  [Canvas](framework/docs/content/canvas.md).
+  module draws them at the screen's pixel ratio and in the page's theme.
+  `FillCircles` and `Polyline` send points in about 5 bytes each,
+  `Transition` moves marks between updates, `Link` puts links on a
+  drawing, and `Select` sends the area a reader marks to a handler.
+  `canvaspng` draws the same `Config` as a PNG without a browser.
+  gofastr.dev has a live page at `/examples/canvas`. Experimental: it can
+  change in any release. See [Canvas](framework/docs/content/canvas.md).
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
   banner (`Consent`), keeps the choice in a first-party cookie, and loads
   gated scripts only for granted categories. `ui.ConsentBanner`,

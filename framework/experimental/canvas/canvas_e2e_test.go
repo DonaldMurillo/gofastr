@@ -109,6 +109,10 @@ func everything(c *canvas.Context) {
 	c.StrokeText("a", 0, 0)
 	c.DrawImage("/dot.png", 0, 0, 5, 5)
 	c.DrawImageRect("/dot.png", canvas.Rect{W: 1, H: 1}, canvas.Rect{W: 5, H: 5})
+	c.FillCircles([]float64{1, 2}, []float64{3, 4}, 1)
+	c.Polyline([]float64{1, 2}, []float64{3, 4})
+	c.Link("/", "Home", 0, 0, 5, 5)
+	c.Label("L", 1, 2, canvas.AlignRight, canvas.MiddleBaseline)
 	c.Restore()
 }
 
@@ -137,13 +141,14 @@ func startHost(t *testing.T) string {
 	for path, body := range map[string]func() render.HTML{
 		"/": probeHTML,
 		"/every": func() render.HTML {
-			return canvas.Render(canvas.Config{Width: 20, Height: 20, Label: "Every", Draw: everything})
+			return canvas.Render(canvas.Config{Width: 20, Height: 20, Label: "Every", ID: "every", Draw: everything})
 		},
 		"/swap": func() render.HTML {
 			return ui.Stack(ui.StackConfig{},
 				ui.Button(ui.ButtonConfig{Label: "Draw", ExtraAttrs: interactive.Get("/probe.html").OnSuccess(interactive.SetSignal("probe")).Attrs()}),
 				html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-signal": "probe", "data-cui-signal-mode": "html"}}))
 		},
+		"/slide": slideRegion,
 		"/wide": func() render.HTML {
 			return canvas.Render(canvas.Config{Width: 3000, Height: 1000, Label: "Wide", Draw: probe})
 		},
@@ -161,6 +166,7 @@ func startHost(t *testing.T) string {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(probeHTML()))
 	}))
+	mountSlide(app)
 	app.Mount(uihost.New(site))
 	srv := httptest.NewServer(app.Router())
 	t.Cleanup(srv.Close)
@@ -300,7 +306,7 @@ func TestEveryMethodReplays(t *testing.T) {
 		chromedp.Navigate(base+"/every"),
 		poll(`!!document.querySelector('canvas').style.width && [...document.images].every((i) => i.complete)`),
 		chromedptest.EvalInto(`JSON.parse(document.querySelector('canvas').getAttribute('data-fui-canvas')).ops
-			.map((op) => op.split(' ')[0].replace('=', '')).filter((n) => !(n in CanvasRenderingContext2D.prototype))`, &unknown),
+			.map((op) => op.split(' ')[0].replace('=', '')).filter((n) => !(n in CanvasRenderingContext2D.prototype) && !['fillCircles', 'polyline', 'place', 'label'].includes(n))`, &unknown),
 		// Replaying again, with the console watched, reaches every call.
 		chromedptest.EvalInto(`new Promise((done) => {
 			let said = '';
