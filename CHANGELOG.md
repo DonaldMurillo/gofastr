@@ -128,6 +128,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **An MCP client that reconnects its `subscriptions/listen` stream keeps
+  getting resource updates.** If the old stream finished closing after the
+  new one opened on the same URI, the new stream silently stopped
+  receiving `notifications/resources/updated`.
 - **An inbound webhook whose sender hangs up is still recorded.** When the
   sender closed the connection just as its event was queued,
   `webhook.IngestHandler` lost the event's dedupe key with

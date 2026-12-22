@@ -129,6 +129,7 @@ type Server struct {
 	resourceSubsBy  map[resourceSubKey]int
 	listenSubs      map[string]int
 	listenSubsBy    map[resourceSubKey]int
+	listenEpoch     int // counts the clearings of listenSubs, so a hold is released only while it is still counted
 	sseSeatCap      int
 	sseStreamLimit  int
 	sseSeatOverflow SeatOverflowPolicy

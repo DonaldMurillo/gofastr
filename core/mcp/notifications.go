@@ -84,6 +84,7 @@ func (s *Server) expireResourceSubsIfIdleLocked() {
 		clear(s.resourceSubsBy)
 		clear(s.listenSubs)
 		clear(s.listenSubsBy)
+		s.listenEpoch++
 	}
 }
 
