@@ -74,3 +74,64 @@ func TestSinkRunsOutsideTheLock(t *testing.T) {
 		t.Fatal("SpanEnded is still waiting on a sink that read the collector's stats")
 	}
 }
+
+func TestIssueAttributionNormalizesLongMetadataAndBoundsChildErr(t *testing.T) {
+	var emitted Trace
+	c, err := NewCollector(Config{Dir: "unused", SampleRate: 1, MaxMemoryBytes: 64 << 10}, func(tr Trace) error {
+		emitted = tr
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotIssueID string
+	c.WatchIssues(func(_ time.Time, _, _, issueID string) { gotIssueID = issueID })
+
+	// 1. Child span error is bounded to maxErrLen and charged exactly in BufferedBytes.
+	tid1 := strings.Repeat("a", 32)
+	hugeErr := strings.Repeat("z", 2048)
+	childEnd := SpanEnd{
+		TraceID: tid1, Start: day0, Error: true, Err: hugeErr,
+		Span: Span{SpanID: "02", ParentID: "01", Name: "child", Dur: time.Millisecond},
+	}
+	c.SpanEnded(childEnd)
+	wantHeld := spanCost(trimSpan(childEnd)) + int64(maxErrLen)
+	if held := c.Stats().BufferedBytes; held != wantHeld {
+		t.Fatalf("buffered bytes = %d, want exact %d (spanCost + maxErrLen)", held, wantHeld)
+	}
+	c.SpanEnded(SpanEnd{
+		TraceID: tid1, Start: day0, Root: true, Route: "GET /child", Status: 500, Error: true,
+		Span: Span{SpanID: "01", Name: "GET /child", Dur: 2 * time.Millisecond},
+	})
+	if held := c.Stats().BufferedBytes; held != 0 {
+		t.Fatalf("buffered bytes after root extract = %d, want 0", held)
+	}
+	if len(emitted.Err) != maxErrLen {
+		t.Fatalf("emitted child Err len = %d, want %d", len(emitted.Err), maxErrLen)
+	}
+
+	// 2. Root-only failed spans with over-limit Route and Err normalize identically to AppendTrace/Store.Issues.
+	cases := []struct {
+		name  string
+		route string
+		err   string
+	}{
+		{"long-route", "GET /" + strings.Repeat("r", maxRouteLen+20), "short_err"},
+		{"long-err", "GET /short", strings.Repeat("e", maxErrLen+20)},
+	}
+	for i, tc := range cases {
+		gotIssueID = ""
+		c.SpanEnded(SpanEnd{
+			TraceID: fmt.Sprintf("%032x", i+2), Start: day0, Root: true,
+			Route: tc.route, Status: 500, Error: true, Err: tc.err,
+			Span: Span{SpanID: "01", Name: tc.route, Dur: time.Millisecond},
+		})
+		sum, ok := summary(AppendTrace(nil, emitted))
+		if !ok {
+			t.Fatalf("%s: failed to parse persisted trace summary", tc.name)
+		}
+		if wantID := IssueID(sum); gotIssueID != wantID {
+			t.Fatalf("%s: onIssue ID = %q, persisted IssueID = %q", tc.name, gotIssueID, wantID)
+		}
+	}
+}

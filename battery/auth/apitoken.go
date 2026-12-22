@@ -208,9 +208,10 @@ type serviceAccountUser struct {
 	sa *ServiceAccount
 }
 
-func (u *serviceAccountUser) GetID() string      { return u.sa.ID }
-func (u *serviceAccountUser) GetEmail() string   { return "" }
-func (u *serviceAccountUser) GetRoles() []string { return u.sa.Roles }
+func (u *serviceAccountUser) GetID() string          { return u.sa.ID }
+func (u *serviceAccountUser) GetEmail() string       { return "" }
+func (u *serviceAccountUser) GetRoles() []string     { return u.sa.Roles }
+func (u *serviceAccountUser) IsServiceAccount() bool { return true }
 
 func generateAPITokenPlaintext(prefix string) (string, error) {
 	b := make([]byte, tokenRandBytes)
