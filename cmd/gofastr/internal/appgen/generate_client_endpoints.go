@@ -183,7 +183,7 @@ var jsReservedArgs = []string{
 	"package", "private", "protected", "public", "return", "static", "super",
 	"switch", "this", "throw", "true", "try", "typeof", "var", "void", "while",
 	"with", "yield",
-	"encodeURIComponent", "undefined",
+	"encodeURIComponent", "keepSegments", "undefined",
 }
 
 func jsEndpointArg(name string) string {
@@ -205,7 +205,7 @@ func jsEndpointBinding(prop string, ep framework.Endpoint) string {
 		}
 		arg := jsEndpointArg(strings.Trim(seg, "{}"))
 		args = append(args, arg)
-		parts = append(parts, strconv.Quote(lit+"/"), "encodeURIComponent("+arg+")")
+		parts = append(parts, strconv.Quote(lit+"/"), "keepSegments(encodeURIComponent("+arg+"))")
 		lit = ""
 	}
 	if lit != "" {
