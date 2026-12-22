@@ -445,7 +445,7 @@
         console.error('[gofastr] form submit could not complete', err);
         _res(src, false);
         NS.toast?.({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'),
-          body: got ? '' : NS.say('runtime.submit_lost', 'No answer came back. Check whether it went through before sending it again.'), ttl: got ? 6000 : 0 });
+          body: got ? '' : NS.say('runtime.submit_lost', 'No answer came back. Check whether it went through before sending it again.'), ttl: 6000, lost: !got });
         return;
       }
       // A form fetch that never answered (offline) toasts, opted in or

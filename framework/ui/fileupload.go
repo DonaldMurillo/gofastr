@@ -238,7 +238,8 @@ func fileUploadCSS(_ style.Theme) string {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.fui-upload__error {
+.fui-upload__error,
+.fui-upload-field > [data-hui-field-error] {
   margin: 0;
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-danger, #B91C1C);
