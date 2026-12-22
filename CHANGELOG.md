@@ -198,6 +198,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- When a page or the app settings changed under an edit, Kiln tells the agent to
+  call `world_get` with the page's path. It named a URL that an agent on
+  `kiln mcp --no-http` does not have.
 - A JSON body or an MCP tool param can no longer set a field that only a
   `header`, `query` or `path` tag names. An input made only of embedded structs,
   such as `struct { PathID; UpdateBody }`, let the body replace the id from the

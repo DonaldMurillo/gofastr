@@ -537,7 +537,7 @@ func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs)
 		if args.IfMatch != nil && *args.IfMatch != page.Version {
 			versionRes = conflict("page %q has version %d, if_match=%d: refetch and retry",
 				args.Path, page.Version, *args.IfMatch).
-				withHint(pageRefetchHint)
+				withHint(pageRefetchHint(args.Path))
 			return
 		}
 		current = page
@@ -945,7 +945,7 @@ func (t *Tools) applyEntry(kind journal.Kind, op journal.Op, payload any) Result
 		}
 		if errors.Is(err, journal.ErrAppConfigChanged) {
 			return conflict("the app config changed while this edit was being applied: refetch and retry").
-				withHint("GET $KILN_URL/kiln/world to read the current app config, then send the edit again")
+				withHint("call world_get without a path to read the current app config under app, then send the edit again")
 		}
 		if r, ok := rowsRefusal(op, err); ok {
 			return r
@@ -955,19 +955,21 @@ func (t *Tools) applyEntry(kind journal.Kind, op journal.Op, payload any) Result
 	return Result{OK: true, Result: map[string]any{"entry_id": entry.ID}}
 }
 
-const pageRefetchHint = "GET $KILN_URL/kiln/world to read the new tree, then re-emit the patch with the current _id and version"
+func pageRefetchHint(path string) string {
+	return fmt.Sprintf("call world_get with path %q to read the new tree, then re-emit the patch with the current _id and version", "pages."+path)
+}
 
 func pageConflict(pc *journal.PageConflictError) Result {
 	if pc.Have < 0 {
 		return conflict("page %q was deleted while the patch was being applied", pc.Path).
-			withHint("GET $KILN_URL/kiln/world to see the current pages")
+			withHint("call world_get without a path to see the current pages")
 	}
 	if pc.Replaced {
 		return conflict("page %q was deleted and added again while the patch was being applied: refetch and retry", pc.Path).
-			withHint(pageRefetchHint)
+			withHint(pageRefetchHint(pc.Path))
 	}
 	return conflict("page %q changed while the patch was being applied (now version %d, patch built from version %d): refetch and retry",
-		pc.Path, pc.Have, pc.Want).withHint(pageRefetchHint)
+		pc.Path, pc.Have, pc.Want).withHint(pageRefetchHint(pc.Path))
 }
 
 const internalErr = "internal error"

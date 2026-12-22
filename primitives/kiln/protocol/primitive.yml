@@ -66,6 +66,10 @@ invariants:
     rule: Every text that tells an agent where element ids are read names world_get with the page's path, which answers the tree with each node's _id.
     enforced_by:
       - test: kiln/protocol.TestElementIDsAreReadWhereTheToolsSay
+  - id: conflict-hints-name-a-tool
+    rule: A conflict hint that sends an agent to read the world again names world_get, with the page's path when the page still exists, and no URL, because an agent on kiln mcp --no-http has the tools and no address.
+    enforced_by:
+      - test: kiln/protocol.TestConflictHintsNameAReadThatAnswers
 decisions:
   - id: preserve-element-id-on-replace-subtree
     date: 2026-12-19
