@@ -258,11 +258,12 @@ func TestRuntimeModule_SSE(t *testing.T) {
 	// timer, so neither throws nor opens a second stream
 	// (TestLiveRejoinTakesOverWhenTheOldStreamFails, 2026-12-17): 3330
 	// plus 2. Nothing opens a stream while the page is hidden
-	// (TestSSERetriesBackOffWithJitter, 2026-12-22): 3355 plus 2. A tab
-	// out of sight gives its stream back unless a pushed island needs it
-	// (TestATabOutOfSightHoldsNoStream, 2026-12-22): 3453 plus 2.
-	if size := ModuleSize("sse"); size > 3455 {
-		t.Errorf("sse module is %d bytes — budget is 3455", size)
+	// (TestSSERetriesBackOffWithJitter, 2026-12-22): 3355 plus 2. A
+	// page that may share its stream with the viewer's other tabs takes a
+	// stand-in from sse-tabs (TestLiveTabsShareOneStream, 2026-12-22):
+	// 3811 plus 2.
+	if size := ModuleSize("sse"); size > 3813 {
+		t.Errorf("sse module is %d bytes — budget is 3813", size)
 	}
 }
 

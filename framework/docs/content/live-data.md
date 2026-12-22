@@ -509,11 +509,26 @@ A stream also closes when the request's user or tenant is no longer the
 one it was admitted as, checked before every frame and every recheck. The
 page reconnects and joins again as the new one.
 
-A tab nobody is looking at holds no stream, so many open tabs do not use
-up the browser's six connections to a host over HTTP/1.1. When the tab is
-seen again its stream joins and the page reads everything again. A page
-with a `data-cui-push` island keeps its stream, since a pushed island
-cannot read itself again.
+All open tabs of one viewer share one stream, so many tabs do not use up
+the browser's six connections to a host over HTTP/1.1. One tab holds the
+stream, joined to what every tab follows, and passes its frames on over a
+`BroadcastChannel`; a tab applies only what is said of addresses it
+follows. When the holding tab closes, or the browser freezes it, another
+opens a stream and every page reads its live data again, so nothing is
+missed. A tab out of sight stays live, and reads what changed when it is
+seen.
+
+Tabs share only under one user, tenant and sign-in session. The server
+signs these into the stream's address and checks them against the request
+that opens it; after a sign-in or sign-out, tabs rendered before it each
+hold their own stream. So a `Join` must decide from the user, the tenant
+and the sign-in session. One that reads anything else from the request,
+such as a cookie of your own, answers for every tab that shares.
+
+These hold a stream of their own: a page with a `data-cui-push` island or
+declared presence, a tab whose addresses do not fit in one join beside
+the others', a user signed in by code that names no session
+(`handler.SetCredential`), and a browser without `BroadcastChannel`.
 
 ### Knowing the page is stale
 

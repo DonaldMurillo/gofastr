@@ -69,6 +69,7 @@ type readyFrame struct {
 	Ready   int      `json:"ready"`
 	Denied  []string `json:"denied"`
 	Skipped []string `json:"skipped"`
+	Moved   bool     `json:"moved,omitempty"` // the viewer is not the one the tabs sharing this stream name
 }
 
 // Admit joins the stream on mb to the addresses its query names, as the viewer.
@@ -84,7 +85,7 @@ func (h *Hub) Admit(ctx context.Context, q url.Values, mb liveseam.Mailbox) (liv
 	h.registerLocked(s)
 	h.mu.Unlock()
 	denied := h.admit(ctx, s, addrs)
-	raw, _ := json.Marshal(readyFrame{Ready: 1, Denied: nonNil(denied), Skipped: nonNil(skipped)})
+	raw, _ := json.Marshal(readyFrame{Ready: 1, Denied: nonNil(denied), Skipped: nonNil(skipped), Moved: liveseam.Moved(ctx)})
 	return s, string(raw)
 }
 

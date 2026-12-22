@@ -1688,10 +1688,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// 1379 measured + 2 (2026-12-22): nothing opens a stream between
 		// pagehide and pageshow, so a late DOM scan cannot reopen the one a
 		// hidden page closed (TestSSERetriesBackOffWithJitter).
-		// 1427 measured + 2 (2026-12-22): a tab out of sight gives its
-		// stream back, or six open tabs take every connection
-		// (TestATabOutOfSightHoldsNoStream).
-		"sse": 1429,
+		// 1540 measured + 2 (2026-12-22): a page that may share its stream
+		// with the viewer's other tabs loads sse-tabs and takes a stand-in
+		// from it (TestLiveTabsShareOneStream).
+		"sse": 1542,
 		// envelope 7696 measured (7694 + 2 clearance; that measure
 		// already carries the seen-path tracking, the stable pane
 		// keys and the hash-carrying pending slot);

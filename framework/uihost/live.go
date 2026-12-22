@@ -2,10 +2,17 @@ package uihost
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"net/http"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	"github.com/DonaldMurillo/gofastr/internal/liveseam"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/island"
 	"github.com/DonaldMurillo/gofastr/core/fanout"
@@ -29,10 +36,34 @@ func (ds *UIHost) handleSSE(w http.ResponseWriter, r *http.Request) {
 
 	identity := island.PresenceIdentityFromContext(r.Context())
 	q := r.URL.Query()
+	if tag := q.Get(tabParam); tag != "" && !hmac.Equal([]byte(tag), []byte(ds.tabTag(r.Context()))) {
+		r = r.WithContext(liveseam.WithMoved(r.Context()))
+	}
 	ds.Islands.ServeSSEWithPresence(w, r, identity, island.PresenceTopics{
 		Declared:  ds.verifiedDeclaredTopics(q, identity.UserID, time.Now()),
 		Requested: island.ParsePresenceTopics(q.Get("presence")),
 	})
+}
+
+const tabParam = "tab" // names the viewer whose tabs may share one stream
+
+// tabTag names the viewer of ctx: user, tenant and sign-in. Tabs share a
+// stream only under one tag, so no tab gets what another viewer's stream
+// was admitted to. It is empty, and nothing is shared, for a user whose
+// sign-in has no name (handler.SetCredential).
+func (ds *UIHost) tabTag(ctx context.Context) string {
+	user, _ := handler.GetUser(ctx)
+	id, cred := island.UserIDFromContext(ctx), handler.Credential(ctx)
+	if user != nil && (id == "" || cred == "") {
+		return ""
+	}
+	ds.mu.RLock()
+	mac := hmac.New(sha256.New, ds.sessionKey)
+	ds.mu.RUnlock()
+	for _, part := range []string{"uihost/tab", id, tenant.GetTenantID(ctx), cred} {
+		fmt.Fprintf(mac, "%d:%s", len(part), part)
+	}
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:16])
 }
 
 const maxPresenceParamLen = 4096

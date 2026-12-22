@@ -36,8 +36,9 @@
 //     at boot and after every apply; if one is
 //     present, idle-loads this module.
 //   - reconnects on transport error with capped, jittered exponential backoff.
-//   - closes the transport while the page is out of sight, unless a
-//     [data-cui-push] island is on it, and reopens it in sight.
+//   - shares one transport between the tabs of a session: one tab holds
+//     it and passes its frames on to the others (sse-tabs).
+//     A page with a [data-cui-push] island or presence holds its own.
 //   - closes the transport on pagehide and re-establishes it on a
 //     bfcache restore (pageshow.persisted). See the lifecycle block.
 (() => {
@@ -80,6 +81,17 @@
   // it reads, with that stream, for its ids, and reads the live ones.
   const live = (e, es) => NS._live?.(e, es);
 
+  // solo: this page holds its own stream. Tabs share one (sse-tabs) only
+  // under the tag the server gave their viewer (tab=), which a page with
+  // presence has none of, since presence counts the page itself. A pushed
+  // island cannot read again what a change of holder drops. deaf: this
+  // browser cannot share.
+  let deaf = !window.BroadcastChannel;
+  const solo = () => {
+    const url = document.querySelector('meta[name="gofastr-sse"]')?.content;
+    return deaf || !!document.querySelector('[data-cui-push]') || !/[?&]tab=/.test(url) || url == NS._tabs?.moved;
+  };
+
   // open starts a stream joining the channel addresses core-ui/live
   // names (again: beside the open one). The newest stream to answer
   // replaces the one it was opened beside, so a change of what the page
@@ -89,7 +101,7 @@
     const sseUrl = document.querySelector('meta[name="gofastr-sse"]')?.content;
     if (!sseUrl) return null;
     const j = NS._liveJ?.(again);
-    const es = new EventSource(sseUrl + (j ? '&j=' + j : ''));
+    const es = !solo() && NS._tabs?.(sseUrl, j) || new EventSource(sseUrl + (j ? '&j=' + j : ''));
     const on = () => es == source;
 
     es.onopen = () => {
@@ -176,6 +188,7 @@
     // racing the retry timer), or while a rejoin that will take over is
     // opening, must not orphan it.
     if (source || next || away) return;
+    if (!solo() && !NS._tabs) return void NS.loadModule('sse-tabs').catch(() => { deaf = true; }).then(demand);
     clearTimeout(retryTimer);
     retryTimer = 0;
     source = open();
@@ -201,12 +214,8 @@
   // requires this module, so loading it loads this one, and content that
   // follows a channel ([data-cui-live-ch]) counts only once that module
   // can name what the stream joins.
-  //
-  // want: a page out of sight holds a stream only for a pushed island,
-  // or six open tabs take every connection. Live data reads itself again
-  // when a stream opens; a pushed island cannot.
-  const want = () => !away && document.querySelector(document.hidden ? '[data-cui-push]' :
-    NS._liveJ ? '[data-cui-push],[data-hui-system-offline],[data-cui-live-ch]' : '[data-cui-push],[data-hui-system-offline]');
+  const PUSH_TARGETS = '[data-cui-push],[data-hui-system-offline]';
+  const want = () => !away && (document.querySelector(PUSH_TARGETS) || NS._liveJ && document.querySelector('[data-cui-live-ch]'));
 
   // demand is the open/close decision: the stream exists only while
   // the live document holds a push target. Called at module load,
@@ -222,6 +231,12 @@
   // banner arriving on the reopening page).
   function demand() {
     if (want()) {
+      // The page's last pushed island left, or its first came in.
+      if (source && !source.shared != solo()) {
+        next?.close();
+        source.close();
+        source = next = null;
+      }
       if (!source && !retryTimer) connect();
       return;
     }
@@ -284,7 +299,6 @@
     // onopen's emit after the pageshow reconnect.
     status.connected = false;
   });
-  document.addEventListener('visibilitychange', demand);
   addEventListener('pageshow', (e) => {
     away = 0;
     if (e.persisted && !source) demand();

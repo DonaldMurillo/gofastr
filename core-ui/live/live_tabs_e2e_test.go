@@ -1,0 +1,221 @@
+package live_test
+
+// Browser tests of the one stream the tabs of a viewer share.
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+)
+
+const updated = `document.getElementById('sum')?.textContent === 'urgent: %d'`
+
+// tabFake serves pages whose tabs may share a stream.
+func tabFake(t *testing.T, body func(f *fakeLive) string) *fakeLive {
+	f := newFake(t, body)
+	f.tabs = "viewer1"
+	return f
+}
+
+// tab opens the page in one more tab of ctx's browser.
+func tab(t *testing.T, ctx context.Context, f *fakeLive) (context.Context, context.CancelFunc) {
+	t.Helper()
+	next, cancel := chromedp.NewContext(ctx)
+	t.Cleanup(cancel)
+	visit(t, next, f)
+	return next, cancel
+}
+
+// oneStream waits until a single stream is open, and stays so.
+func oneStream(t *testing.T, f *fakeLive) {
+	t.Helper()
+	waitFor(t, "one open stream", func() bool { return f.openStreams() == 1 })
+	time.Sleep(400 * time.Millisecond)
+	if n := f.openStreams(); n != 1 {
+		t.Fatalf("%d streams open, want 1", n)
+	}
+}
+
+// Eight tabs are more than the six connections a browser opens to a host
+// over HTTP/1.1. All of them stay live, on one.
+func TestLiveTabsShareOneStream(t *testing.T) {
+	f := tabFake(t, listPage)
+	tabs := []context.Context{open(t, f)}
+	for range 7 {
+		next, _ := tab(t, tabs[0], f)
+		tabs = append(tabs, next)
+	}
+	oneStream(t, f)
+	f.set("42", "priority", "urgent", true)
+	for i, ctx := range tabs {
+		if err := chromedptest.Poll(ctx, fmt.Sprintf(updated, 1), 15*time.Second); err != nil {
+			t.Fatalf("tab %d did not hear the change: %v", i, err)
+		}
+	}
+}
+
+// The tab holding the stream closes, and a change lands before another
+// tab has taken over: the others still show it.
+func TestLiveTabsOutliveTheOneHoldingTheStream(t *testing.T) {
+	f := tabFake(t, listPage)
+	root := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	chromedptest.MustDo(t, root, chromedp.Navigate("about:blank"))
+	_, closeHolder := tab(t, root, f)
+	a, _ := tab(t, root, f)
+	b, _ := tab(t, root, f)
+	oneStream(t, f)
+	n := f.streams()
+	closeHolder()
+	f.set("42", "priority", "urgent", true)
+	until(t, a, fmt.Sprintf(updated, 1))
+	until(t, b, fmt.Sprintf(updated, 1))
+	oneStream(t, f)
+	if f.streams() == n {
+		t.Fatal("no other tab opened a stream")
+	}
+	f.set("43", "priority", "urgent", true)
+	until(t, a, fmt.Sprintf(updated, 2))
+	until(t, b, fmt.Sprintf(updated, 2))
+}
+
+// A browser freezes tabs it thinks nobody needs. One that held the stream
+// answers nothing, so a tab in sight takes over; woken, it gives way.
+func TestLiveTabTakesOverFromAFrozenOne(t *testing.T) {
+	f := tabFake(t, listPage)
+	holder := open(t, f)
+	a, _ := tab(t, holder, f)
+	oneStream(t, f)
+	n := f.streams()
+	eval[any](t, holder, `setTimeout(() => { for (const end = Date.now() + 6000; Date.now() < end;); }, 50)`)
+	time.Sleep(200 * time.Millisecond)
+	eval[any](t, a, `document.dispatchEvent(new Event('visibilitychange'))`)
+	waitFor(t, "a stream of the tab in sight", func() bool { return f.streams() > n })
+	f.set("42", "priority", "urgent", true)
+	until(t, a, fmt.Sprintf(updated, 1))
+	until(t, holder, fmt.Sprintf(updated, 1))
+	oneStream(t, f)
+}
+
+// Tabs that follow different addresses share a stream joining both, and
+// each hears only of its own: its refusals, and its values.
+func TestLiveTabsHearOnlyWhatTheyFollow(t *testing.T) {
+	const mine, theirs = "chat:mine", "chat:theirs"
+	f := tabFake(t, func(f *fakeLive) string { return f.feed(mine, "", "a.n") + f.region("list", "list") })
+	f.vals[mine] = &fakeVal{rev: 1, obj: map[string]any{"text": "one"}}
+	f.vals[theirs] = &fakeVal{rev: 1, obj: map[string]any{"text": "two"}}
+	f.deny = func(_, addr string) bool { return addr == theirs }
+	log := `window.heard = []; const L = window.__gofastr, was = L._live; L._live = (e, es) => { window.heard.push(e.data); was(e, es); };`
+	a := open(t, f)
+	eval[any](t, a, log)
+	f.mu.Lock()
+	f.body = func(f *fakeLive) string { return f.feed(theirs, "", "b.n") + f.region("list", "list") }
+	f.mu.Unlock()
+	tab(t, a, f)
+	oneStream(t, f)
+	waitFor(t, "a stream joining what both follow", func() bool {
+		j := f.joinedBy(f.streams() - 1)
+		return slices.Contains(j, mine) && slices.Contains(j, issues)
+	})
+	f.mu.Lock()
+	f.deny = nil
+	f.mu.Unlock()
+	f.eachConn(func(c *fakeConn) {
+		if !c.ended {
+			c.send("live", `{"b":[{"k":"`+theirs+`","p":{"text":"secret"},"pv":"1","v":"2"},{"k":"`+issues+`"}],"clear":["`+theirs+`"]}`, 0)
+		}
+	})
+	until(t, a, `window.heard.some((d) => d.includes('"b"'))`)
+	if got := eval[string](t, a, `window.heard.join('\n')`); strings.Contains(got, theirs) || strings.Contains(got, "secret") || strings.Contains(got, `"clear"`) || !strings.Contains(got, issues) {
+		t.Fatalf("a tab heard what only the other follows:\n%s", got)
+	}
+}
+
+// The browser's viewer changed since these tabs were rendered: none is
+// fed by another's stream.
+func TestLiveTabsPartWhenTheViewerMoved(t *testing.T) {
+	f := tabFake(t, listPage)
+	a := open(t, f)
+	b, _ := tab(t, a, f)
+	oneStream(t, f)
+	f.mu.Lock()
+	f.moved = true
+	for _, c := range f.conns {
+		if !c.ended {
+			close(c.done)
+		}
+	}
+	f.mu.Unlock()
+	waitFor(t, "a stream of each tab", func() bool { return f.openStreams() == 2 })
+	f.set("42", "priority", "urgent", true)
+	until(t, a, fmt.Sprintf(updated, 1))
+	until(t, b, fmt.Sprintf(updated, 1))
+	if n := f.openStreams(); n != 2 {
+		t.Fatalf("%d streams open, want one a tab", n)
+	}
+}
+
+// One stream joins 64 addresses. A tab whose own do not fit beside the
+// others' holds its own stream, and the rest go on sharing.
+func TestLiveTabPastTheJoinBoundHoldsItsOwnStream(t *testing.T) {
+	many := func(name string) func(f *fakeLive) string {
+		return func(f *fakeLive) string {
+			var b strings.Builder
+			for i := range 40 {
+				fmt.Fprintf(&b, `<i data-cui-live-ch="%s:%d"></i>`, name, i)
+			}
+			return b.String() + listPage(f)
+		}
+	}
+	f := tabFake(t, many("a"))
+	a := open(t, f)
+	tab(t, a, f)
+	oneStream(t, f)
+	f.mu.Lock()
+	f.body = many("b")
+	f.mu.Unlock()
+	c, _ := tab(t, a, f)
+	waitFor(t, "a second stream", func() bool { return f.openStreams() == 2 })
+	f.set("42", "priority", "urgent", true)
+	until(t, a, fmt.Sprintf(updated, 1))
+	until(t, c, fmt.Sprintf(updated, 1))
+}
+
+// A pushed island cannot be read again after a change of holder, so its
+// page holds its own stream, and shares again once the island left.
+func TestLiveTabWithAPushedIslandHoldsItsOwnStream(t *testing.T) {
+	f := tabFake(t, listPage)
+	a := open(t, f)
+	b, _ := tab(t, a, f)
+	oneStream(t, f)
+	eval[any](t, b, `document.body.insertAdjacentHTML('beforeend', '<div id="push" data-island="i" data-cui-push></div>')`)
+	waitFor(t, "a stream for the island", func() bool { return f.openStreams() == 2 })
+	f.eachConn(func(c *fakeConn) {
+		if !c.ended {
+			c.send("island", `{"island":"i","html":"pushed"}`, 0)
+		}
+	})
+	until(t, b, `document.getElementById('push').textContent === 'pushed'`)
+	eval[any](t, b, `document.getElementById('push').remove()`)
+	oneStream(t, f)
+}
+
+// A tab nobody looks at stays live.
+func TestLiveTabOutOfSightKeepsTheStream(t *testing.T) {
+	f := tabFake(t, listPage)
+	ctx := open(t, f)
+	oneStream(t, f)
+	n := f.streams()
+	eval[any](t, ctx, `Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+		document.dispatchEvent(new Event('visibilitychange'))`)
+	oneStream(t, f)
+	if f.streams() != n {
+		t.Fatal("a tab out of sight opened its stream again")
+	}
+}
