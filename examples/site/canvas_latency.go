@@ -115,7 +115,7 @@ func readLatencyArea(q url.Values) (latencyArea, bool) {
 func (a latencyArea) onChart() bool { return a.Fastest > 0 && a.Slowest < math.MaxFloat64 }
 
 func (a latencyArea) holds(r request) bool {
-	ms := milliseconds(r)
+	ms := charted(r)
 	return !r.At.Before(a.From) && !r.At.After(a.To) && ms >= a.Fastest && ms <= a.Slowest
 }
 
@@ -128,16 +128,19 @@ func latencyScales(now time.Time) (across, up canvas.Scale) {
 		canvas.Scale{Min: -2, Max: 3.5, From: latencyHeight - 28, To: 0}
 }
 
-// milliseconds is how long a request took, held to the chart's lowest line.
 func milliseconds(r request) float64 {
 	return max(float64(r.Took)/float64(time.Millisecond), 0.01)
 }
+
+// charted is where a request goes on the chart: one that took longer than the
+// chart is high goes at its top.
+func charted(r request) float64 { return min(milliseconds(r), 2500) }
 
 func drawLatency(requests []request, now time.Time) func(*canvas.Context) {
 	across, up := latencyScales(now)
 	xs, ys := make([]float64, len(requests)), make([]float64, len(requests))
 	for i, r := range requests {
-		xs[i], ys[i] = across.At(float64(r.At.UnixMilli())), up.At(math.Log10(milliseconds(r)))
+		xs[i], ys[i] = across.At(float64(r.At.UnixMilli())), up.At(math.Log10(charted(r)))
 	}
 	return func(c *canvas.Context) {
 		c.SetFillStyle(canvas.Border)
