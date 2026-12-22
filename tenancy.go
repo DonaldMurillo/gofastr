@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -27,26 +28,38 @@ type memberStore struct {
 
 // companyID resolves the request's tenant from the signed-in user, never from request input.
 func (m *memberStore) companyID(ctx context.Context) string {
-	user := auth.GetCurrentUser(ctx)
-	if user == nil {
-		return ""
-	}
-	var id string
-	err := m.db.QueryRowContext(ctx, `SELECT company_id FROM memberships WHERE user_id = $1`, user.GetID()).Scan(&id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		slog.ErrorContext(ctx, "resolve company", "error", err)
-	}
-	return id
+	company, _ := m.membership(ctx)
+	return company
 }
 
-// createCompany makes a company with userID as its first member.
+// roles resolves the signed-in user's role in their company.
+func (m *memberStore) roles(ctx context.Context) []string {
+	if _, role := m.membership(ctx); role != "" {
+		return []string{role}
+	}
+	return nil
+}
+
+func (m *memberStore) membership(ctx context.Context) (company, role string) {
+	user := auth.GetCurrentUser(ctx)
+	if user == nil {
+		return "", ""
+	}
+	err := m.db.QueryRowContext(ctx, `SELECT company_id, role FROM memberships WHERE user_id = $1`, user.GetID()).Scan(&company, &role)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.ErrorContext(ctx, "resolve membership", "error", err)
+	}
+	return company, role
+}
+
+// createCompany makes a company with userID as its admin.
 func (m *memberStore) createCompany(ctx context.Context, userID, name string) error {
 	return m.app.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error {
 		company, err := m.app.MustCrudHandler("companies").CreateOne(ctx, map[string]any{"name": name})
 		if err != nil {
 			return err
 		}
-		_, err = m.app.MustCrudHandler("memberships").CreateOne(ctx, map[string]any{"userId": userID, "companyId": company["id"]})
+		_, err = m.app.MustCrudHandler("memberships").CreateOne(ctx, map[string]any{"userId": userID, "companyId": company["id"], "role": "admin"})
 		return err
 	})
 }
@@ -60,6 +73,20 @@ func memberPolicy() app.Policy {
 		}
 		if tenant.GetTenantID(ctx) == "" {
 			return decide.Redirect("/welcome")
+		}
+		return decide.Allow()
+	})
+}
+
+// permissionPolicy is memberPolicy plus a permission; a member without it gets 403.
+func permissionPolicy(permission access.Permission) app.Policy {
+	member := memberPolicy()
+	return app.PolicyFunc(func(ctx context.Context) app.Decision {
+		if d := member.Decide(ctx); d.Kind != app.DecisionAllow {
+			return d
+		}
+		if !access.Can(ctx, permission) {
+			return decide.Block(http.StatusForbidden)
 		}
 		return decide.Allow()
 	})
@@ -110,7 +137,8 @@ func registerWelcome(fwApp *framework.App, site *app.App, members *memberStore) 
 		return decide.Allow()
 	})
 	site.RegisterScreen(app.NewScreen("/welcome", &WelcomeScreen{}).WithPolicy(newcomer), nil)
-	fwApp.Router().Post("/welcome", auth.RequireSession(auth.WithRedirectOnFail("/login"))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	signedInRoutes := fwApp.Router().Group("/welcome", auth.RequireSession(auth.WithRedirectOnFail("/login")))
+	signedInRoutes.PostFunc("", func(w http.ResponseWriter, r *http.Request) {
 		if !parseForm(w, r) {
 			return
 		}
@@ -127,7 +155,7 @@ func registerWelcome(fwApp *framework.App, site *app.App, members *memberStore) 
 			}
 		}
 		http.Redirect(w, r, "/jobs", http.StatusSeeOther)
-	})))
+	})
 }
 
 const maxFormBytes = 64 << 10

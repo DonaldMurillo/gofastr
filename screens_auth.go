@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/url"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -41,7 +42,7 @@ func (s *LoginScreen) RenderCtx(ctx context.Context) render.HTML {
 				emailField(),
 				passwordField(ctx, "current-password", 0),
 			),
-			Footer: ui.Link(ui.LinkConfig{Href: "/register", Text: "Create an account"}),
+			Footer: ui.Link(ui.LinkConfig{Href: "/register?next=" + url.QueryEscape(next), Text: "Create an account"}),
 		}),
 	)
 }
@@ -58,12 +59,16 @@ func (s *RegisterScreen) ScreenType() app.ScreenType                   { return 
 // only for new accounts would give that away. The user lands on /login
 // with a notice and signs in.
 func (s *RegisterScreen) RenderCtx(ctx context.Context) render.HTML {
+	after := "/login?registered=1"
+	if next := app.QueryFromContext(ctx).Get("next"); next != "" {
+		after += "&next=" + url.QueryEscape(next)
+	}
 	return ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow},
 		ui.AuthCard(ui.AuthCardConfig{
 			Title: "Create your account",
 			Alert: authError(ctx),
 			Body: ui.Form(ui.FormConfig{Ctx: ctx, Action: "/auth/register", Method: "POST", SubmitLabel: "Create account", SubmitFullWidth: true},
-				html.Input(html.InputConfig{Type: "hidden", Name: "next", Value: "/login?registered=1"}),
+				html.Input(html.InputConfig{Type: "hidden", Name: "next", Value: after}),
 				emailField(),
 				passwordField(ctx, "new-password", 8),
 			),

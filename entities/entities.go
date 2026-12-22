@@ -6,10 +6,14 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
+// Roles a member can hold.
+var Roles = []string{"admin", "dispatcher", "technician"}
+
 // RegisterAll registers every entity with the app.
 func RegisterAll(app *framework.App) {
 	app.Entity("companies", companies())
 	app.Entity("memberships", memberships())
+	app.Entity("invites", invites())
 	app.Entity("customers", customers())
 	app.Entity("sites", sites())
 	app.Entity("technicians", technicians())
@@ -30,9 +34,37 @@ func memberships() framework.EntityConfig {
 		Fields: []schema.Field{
 			{Name: "user_id", Type: schema.String, Required: true},
 			{Name: "company_id", Type: schema.Relation, To: "companies", Required: true},
+			{Name: "role", Type: schema.Enum, Values: Roles, Required: true},
+			{Name: "technician_id", Type: schema.UUID},
 		},
 		Indices:  []framework.Index{{Name: "memberships_user", Columns: []string{"user_id"}, Unique: true}},
 		Exposure: &framework.ExposureConfig{CRUD: ptr(false)},
+	}
+}
+
+// invites let someone join a company. Only the hash of the code is kept.
+func invites() framework.EntityConfig {
+	return framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "code_hash", Type: schema.String, Required: true},
+			{Name: "company_id", Type: schema.Relation, To: "companies", Required: true},
+			{Name: "role", Type: schema.Enum, Values: Roles, Required: true},
+			{Name: "name", Type: schema.String, Required: true, Max: ptr(200.0)},
+			{Name: "expires_unix", Type: schema.Int, Required: true},
+			{Name: "used_by", Type: schema.String},
+		},
+		Indices:  []framework.Index{{Name: "invites_code", Columns: []string{"code_hash"}, Unique: true}},
+		Exposure: &framework.ExposureConfig{CRUD: ptr(false)},
+	}
+}
+
+// access names the permissions a tenant entity's routes and MCP tools need.
+func access(entity string) framework.AccessControl {
+	return framework.AccessControl{
+		Read:   entity + ":read",
+		Create: entity + ":write",
+		Update: entity + ":write",
+		Delete: entity + ":write",
 	}
 }
 
@@ -50,7 +82,7 @@ func customers() framework.EntityConfig {
 			{Type: framework.RelHasMany, Name: "jobs", Entity: "jobs", ForeignKey: []string{"customer_id"}},
 		},
 		SearchFields: []string{"name", "email", "phone"},
-		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true, Access: access("customers")},
 		Scope:        &framework.ScopeConfig{MultiTenant: true},
 		Display: &framework.DisplayConfig{
 			Singular: "Customer", Plural: "Customers",
@@ -74,7 +106,7 @@ func sites() framework.EntityConfig {
 			{Type: framework.RelHasMany, Name: "jobs", Entity: "jobs", ForeignKey: []string{"site_id"}},
 		},
 		SearchFields: []string{"name", "address"},
-		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true, Access: access("sites")},
 		Scope:        &framework.ScopeConfig{MultiTenant: true},
 		Display: &framework.DisplayConfig{
 			Singular: "Site", Plural: "Sites",
@@ -96,7 +128,7 @@ func technicians() framework.EntityConfig {
 			{Type: framework.RelHasMany, Name: "jobs", Entity: "jobs", ForeignKey: []string{"technician_id"}},
 		},
 		SearchFields: []string{"name", "phone"},
-		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true, Access: access("technicians")},
 		Scope:        &framework.ScopeConfig{MultiTenant: true},
 		Display: &framework.DisplayConfig{
 			Singular: "Technician", Plural: "Technicians",
@@ -104,6 +136,13 @@ func technicians() framework.EntityConfig {
 			Columns:     []string{"name", "phone"},
 		},
 	}
+}
+
+// jobAccess lets technicians update jobs without creating or deleting them.
+func jobAccess() framework.AccessControl {
+	a := access("jobs")
+	a.Update = "jobs:update"
+	return a
 }
 
 // JobStatuses lists every job status in board order.
@@ -129,7 +168,7 @@ func jobs() framework.EntityConfig {
 			{Type: framework.RelManyToOne, Name: "technician", Entity: "technicians", ForeignKey: []string{"technician_id"}},
 		},
 		SearchFields: []string{"title", "description"},
-		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true, Access: jobAccess()},
 		Scope:        &framework.ScopeConfig{MultiTenant: true},
 		States: &framework.StatesConfig{
 			Field:   "status",
@@ -138,7 +177,7 @@ func jobs() framework.EntityConfig {
 				{Key: "dispatch", Label: "En route", From: []string{"scheduled"}, To: "en_route"},
 				{Key: "start", Label: "Start work", From: []string{"scheduled", "en_route"}, To: "in_progress"},
 				{Key: "complete", Label: "Complete", From: []string{"in_progress"}, To: "completed", Stamp: "completed_at"},
-				{Key: "cancel", Label: "Cancel job", From: []string{"scheduled", "en_route", "in_progress"}, To: "cancelled", Variant: "danger"},
+				{Key: "cancel", Label: "Cancel job", From: []string{"scheduled", "en_route", "in_progress"}, To: "cancelled", Variant: "danger", Permission: "jobs:write"},
 			},
 		},
 		Display: &framework.DisplayConfig{

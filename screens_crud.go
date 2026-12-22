@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -63,6 +64,9 @@ func (s *entityScreen) RenderCtx(ctx context.Context) render.HTML {
 		for _, rel := range s.section.related {
 			rec = rec.RelatedAt(rel, "/"+rel)
 		}
+		if s.section.entity == "jobs" && !access.Can(ctx, "jobs:write") {
+			rec = rec.Omit("title", "customer_id", "site_id", "technician_id", "scheduled_for")
+		}
 		body = rec.RenderCtx(ctx)
 	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapXL}, body)
@@ -71,12 +75,12 @@ func (s *entityScreen) RenderCtx(ctx context.Context) render.HTML {
 func registerCRUDScreens(fwApp *framework.App, site *app.App, eui *entityui.UI) {
 	for _, sec := range crudSections {
 		base := "/" + sec.entity
-		add := func(path, mode string) {
-			site.RegisterScreen(app.NewScreen(path, &entityScreen{ui: eui, section: sec, mode: mode}).WithPolicy(memberPolicy()), nil)
+		add := func(path, mode string, permission access.Permission) {
+			site.RegisterScreen(app.NewScreen(path, &entityScreen{ui: eui, section: sec, mode: mode}).WithPolicy(permissionPolicy(permission)), nil)
 		}
-		add(base, "list")
-		add(base+"/create", "create")
-		add(base+"/{id}", "record")
+		add(base, "list", access.Permission(sec.entity+":read"))
+		add(base+"/create", "create", access.Permission(sec.entity+":write"))
+		add(base+"/{id}", "record", access.Permission(sec.entity+":read"))
 	}
 	fwApp.Use(invalidateOnWrite)
 }
