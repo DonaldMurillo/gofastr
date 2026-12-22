@@ -18,7 +18,8 @@ type ToolbarGroup struct {
 	// Children are the group's controls.
 	Children []render.HTML
 	// Pin keeps this group on the bar when ToolbarConfig.Collapsible moves
-	// overflowing groups into the overflow panel.
+	// overflowing groups into the overflow panel. Put pinned groups first,
+	// so the bar keeps its order when the groups before them collapse.
 	Pin bool
 }
 

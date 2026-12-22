@@ -242,6 +242,10 @@ invariants:
     enforced_by:
       - test: framework/ui.TestCopyButtonShowsAFailure
       - test: framework/ui.TestCopyButtonKeepsItsNameWhileAStateShows
+  - id: copy-keeps-its-width
+    rule: A labelled CopyButton is as wide in the done state as at rest - the label and the copied word share one grid cell and the copied word holds its width while hidden - so copying never moves the button to another line of a wrapping row.
+    enforced_by:
+      - test: framework/ui.TestCopyButtonKeepsItsWidthWhenCopied
 decisions:
   - id: action-strips-use-ordinary-tab-order
     date: 2026-11-19
