@@ -25,6 +25,18 @@ invariants:
     rule: Sign-in keeps the return path, defaults to home and confirms a successful registration.
     enforced_by:
       - test: ..TestLoginReturnPath
+  - id: routes-need-a-session
+    rule: Every business screen, form post and file needs a signed-in user.
+    enforced_by:
+      - test: ..TestRoutesNeedASession
+  - id: companies-are-isolated
+    rule: Business entities are multi-tenant and the company comes from the membership, never from the client.
+    enforced_by:
+      - test: ..TestCompaniesAreIsolated
+  - id: technicians-own-jobs
+    rule: A technician reaches only jobs assigned to them and the records those jobs point at.
+    enforced_by:
+      - test: ..TestTechniciansReachOnlyTheirOwnJobs
   - id: rules-have-one-home
     rule: Durable project rules live in the registry and the agent guide points to them.
     judge: Does the change put a lasting rule in a code comment or a new Markdown file instead of the owning primitive?

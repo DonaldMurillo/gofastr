@@ -20,8 +20,8 @@ run(async (browser) => {
   await expect('technician cancels own job', tess, 403, 'POST', `/api/jobs/${tessJob.id}/transitions/cancel`, {});
   await expect('technician edits a site', tess, 403, 'PATCH', `/api/sites/${tessJob.site}`, { name: 'no' });
   await expect('technician edits own technician record', tess, 403, 'PATCH', `/api/technicians/${tessJob.tech}`, { name: 'no' });
-  await expect('dispatcher adds a team member', dispatcher, 403, 'POST', '/team');
-  await expect('technician adds a team member', tess, 403, 'POST', '/team');
+  await expect('dispatcher adds a team member', dispatcher, 403, 'POST', '/actions/team/add');
+  await expect('technician adds a team member', tess, 403, 'POST', '/actions/team/add');
 
   for (const [e, id] of [['jobs', omarJob.id], ['job_notes', omarJob.note], ['customers', omarJob.customer], ['sites', omarJob.site], ['technicians', omarJob.tech]]) {
     await expect(`technician reads another's ${e}`, tess, 404, 'GET', `/api/${e}/${id}`);
