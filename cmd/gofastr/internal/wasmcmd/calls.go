@@ -109,24 +109,41 @@ func runsAtStart(e ast.Expr) (found bool) {
 	return found
 }
 
+// usesIn passes over signatures, as naming a type there calls nothing.
 func usesIn(n ast.Node, info *types.Info, in sighting) (out []sighting) {
 	ast.Inspect(n, func(n ast.Node) bool {
+		if _, signature := n.(*ast.FuncType); signature {
+			return false
+		}
 		id, ok := n.(*ast.Ident)
 		if !ok {
 			return true
 		}
-		pkg, name := declaredName(info.Uses[id])
-		if pkg == nil || uses[pkg.Path()][name] == nil {
+		pkg, name, u := listed(info.Uses[id])
+		if u == nil {
 			return true
 		}
 		s := in
-		s.use, s.where = uses[pkg.Path()][name], fmt.Sprintf("%s: %s.%s", in.where, pkg.Name(), name)
+		s.use, s.where = u, fmt.Sprintf("%s: %s.%s", in.where, pkg.Name(), name)
 		if !slices.ContainsFunc(out, func(have sighting) bool { return have.where == s.where }) {
 			out = append(out, s)
 		}
 		return true
 	})
 	return out
+}
+
+// listed finds obj in uses. A type listed there stands for each of its methods.
+func listed(obj types.Object) (pkg *types.Package, name string, u *use) {
+	pkg, name = declaredName(obj)
+	if pkg == nil {
+		return nil, "", nil
+	}
+	if u = uses[pkg.Path()][name]; u == nil {
+		name, _, _ = strings.Cut(name, ".")
+		u = uses[pkg.Path()][name]
+	}
+	return pkg, name, u
 }
 
 // declaredName is obj's name as uses has it.

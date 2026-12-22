@@ -149,7 +149,7 @@ func (p *goPackage) isFramework() bool {
 
 // chains ends at GoFastr's own packages: what they import is not the app's doing.
 func (g *packageGraph) chains() map[string][]string {
-	return g.walk(func(p *goPackage) bool { return !p.isFramework() })
+	return g.walk(func(p *goPackage) bool { return !p.isFramework() || p.ImportPath == g.root })
 }
 
 func (g *packageGraph) walk(expand func(*goPackage) bool) map[string][]string {
