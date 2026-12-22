@@ -150,3 +150,39 @@ func TestSeedAcceptsWhatTheFirstStartAccepts(t *testing.T) {
 		})
 	}
 }
+
+// The generated seed runs as the admin the app creates, so rows that belong
+// to a user need that admin.
+func TestSeedOfOwnedRowsNeedsAnAdmin(t *testing.T) {
+	const auth, email, password = "  auth:\n    enabled: true\n", "    seed_email: a@example.com\n", "    seed_password: seed-pw-123\n"
+	cases := []struct {
+		name, app string
+		missing   []string
+	}{
+		{"auth off", "", []string{"app.auth.enabled", "app.admin.seed_email", "app.admin.seed_password"}},
+		{"auth off, admin set", "  admin:\n" + email + password, []string{"app.auth.enabled"}},
+		{"no admin", auth, []string{"app.admin.seed_email", "app.admin.seed_password"}},
+		{"admin without a password", auth + "  admin:\n    enabled: true\n" + email, []string{"app.admin.seed_password"}},
+		{"admin", auth + "  admin:\n" + email + password, nil},
+	}
+	for _, tc := range cases {
+		for _, seed := range []string{"    rows:\n      - title: One\n", "    count: 2\n", ""} {
+			spec := strings.Replace(seedBootSpec("    owner_field: owner_id\n", "", seed), "entities:\n", tc.app+"entities:\n", 1)
+			_, err := validateSeedSpec(t, spec)
+			if len(tc.missing) == 0 {
+				if err != nil {
+					t.Errorf("%s: validate refused a seed that runs as the admin: %v", tc.name, err)
+				}
+				continue
+			}
+			want := `seed for entity "tasks"`
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Set "+strings.Join(tc.missing, ", ")+",") {
+				t.Errorf("%s: validate error = %v, want %q and the settings %v", tc.name, err, want, tc.missing)
+			}
+		}
+	}
+	fragment := strings.TrimPrefix(seedBootSpec("    owner_field: owner_id\n", "", "    count: 2\n"), "app:\n  name: Demo\n  module: example.com/demo\n")
+	if _, err := validateSeedSpec(t, fragment); err != nil {
+		t.Errorf("validate judged a fragment by app settings it does not hold: %v", err)
+	}
+}

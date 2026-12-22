@@ -64,6 +64,11 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestSeedRefusesWhatTheFirstStartRefuses
       - test: cmd/gofastr/internal/appspec.TestSeedAcceptsWhatTheFirstStartAccepts
+  - id: owned-seed-rows-need-the-admin
+    rule: Validate refuses a seed block for an entity with an owner field unless auth is on and the spec sets the admin's seed email and seed password, and names the settings that are missing; a fragment without an app section is not judged.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedOfOwnedRowsNeedsAnAdmin
+      - test: cmd/gofastr.TestAppSpecSeed_OwnerScopedRowsOnFreshDB
 decisions:
   - id: mirror-the-boot-coercions
     date: 2026-11-28

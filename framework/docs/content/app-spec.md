@@ -288,6 +288,7 @@ seed:
 - `rows:` are written by hand. Each row sets every required field that has no default. A `null` counts as no value, even where the field has a default. A unique value appears once. An `image` or `file` value is an `http` or `https` URL, since a seed uploads nothing.
 - `count:` generates that many rows. Text, numbers and enums stay inside the field's `min` and `max`, and a unique field gets a different value on each row. An optional field that no generated value fits (a `pattern`, or a unique field with no values left) stays blank.
 - `count:` fills no relation, date, timestamp, JSON or file field. If one is required and has no default, write `rows:` instead.
+- Rows of an entity with an `owner_field` belong to the admin the app creates, so seeding one needs `app.auth.enabled: true`, `app.admin.seed_email` and `app.admin.seed_password`.
 - An entity with a `before_create` hook is not checked for missing or repeated values, since the hook may set them.
 
 ## Custom endpoints (`endpoints:`)
