@@ -56,7 +56,7 @@ func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard']`) {
 		t.Fatal("the guard marker never loaded headless-leaveguard")
 	}
-	var state, path, dirty, keep string
+	var state, path, dirty string
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](leaveGuardYes),
 		leaveGuardEdit(`#gf-name`, "typed"),
@@ -70,15 +70,11 @@ func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedptest.EvalInto(leaveDialogState, &state),
 		chromedptest.EvalInto(`location.pathname`, &path),
-		chromedptest.EvalInto(`document.querySelector('body > dialog [data-cui-confirm-part="cancel"]').textContent`, &keep),
 	); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if state != "Discard changes?|Your edits will be lost.|Discard" {
 		t.Errorf("dialog = %q, want the form's title, message and danger accept", state)
-	}
-	if keep != "Keep writing" {
-		t.Errorf("the cancel button says %q", keep)
 	}
 	if path != "/" {
 		t.Errorf("the link moved while its dialog was open: at %q", path)
@@ -114,6 +110,20 @@ func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
 	}
 	if asks != 0 {
 		t.Errorf("the guard fell back to window.confirm %d times with the kit's dialog on the page", asks)
+	}
+}
+
+func TestLeaveGuardDialogSaysTheFormsCancel(t *testing.T) {
+	b := startBehaviorServer(t, leaveGuardBody(leaveDialogForm)+leaveDialogTemplate)
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard']`) {
+		t.Fatal("the guard marker never loaded headless-leaveguard")
+	}
+	if err := chromedp.Do(ctx, leaveGuardEdit(`#gf-name`, "typed"), chromedp.Click(chromedp.ID(`go`))); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !pollTrue(ctx, `document.querySelector('body > dialog[open] [data-cui-confirm-part="cancel"]')?.textContent === 'Keep writing'`) {
+		t.Fatal("the dialog's cancel button does not carry the form's words")
 	}
 }
 

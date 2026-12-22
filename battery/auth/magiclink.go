@@ -595,7 +595,7 @@ func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	if pending {
 		target = p.config.TwoFactorURL
 	}
-	http.Redirect(w, r, safeRedirectURL(target), http.StatusFound)
+	http.Redirect(w, r, textsafe.SanitizeControlBytes(safeRedirectURL(target)), http.StatusFound)
 }
 
 func keepNext(r *http.Request) func(url.Values) {

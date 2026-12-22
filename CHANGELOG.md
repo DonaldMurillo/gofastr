@@ -50,6 +50,8 @@ few lines, and link the PR or the docs page for the rest.
   caller's transaction, so it commits with the app's own row for the person.
 - `auth.EntityUserStore.DeleteUserTx` ends an account in the caller's
   transaction and leaves the audit log as it is.
+- `auth.EntityUserStore.ChangeEmailTx` moves an account to another proven
+  address in the caller's transaction and keeps its id and sessions.
 - `queue.DBQueue.EnqueueTx` inserts a job in the caller's transaction, so the
   job commits or rolls back with the write it is about. See
   [Enqueue with a write](framework/docs/content/queue.md#enqueue-with-a-write).

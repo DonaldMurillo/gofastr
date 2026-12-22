@@ -365,6 +365,8 @@ The link works once and lands on `Next`. Treat it as a password: put it in the m
 
 To take someone's access away and keep the record of what they did, call `store.DeleteUserTx(ctx, tx, userID)`. The account and its provider links go, so its sessions, API tokens and mailed links stop working, and the address can be invited again. Your own rows and the audit log keep the id. When the person asks to be forgotten, call `App.EraseUserData` instead.
 
+To let someone change their address, mail a one-time token to the new one, redeem it, then call `store.ChangeEmailTx(ctx, tx, userID, email)`. It marks the address verified, so call it only after that proof. The id and open sessions stay, and the old address no longer signs in. Another account's address answers `auth.ErrEmailTaken`.
+
 ## Magic links, unverified-account claiming & custom pages
 
 ### Following a magic link does not sign you in; confirming does

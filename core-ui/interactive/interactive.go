@@ -415,21 +415,7 @@ func (a Action) attrs() map[string]string {
 		"data-cui-rpc":        a.path,
 		"data-cui-rpc-method": a.method,
 	}
-	if a.confirm.Message != "" {
-		m["data-cui-confirm"] = a.confirm.Message
-		if a.confirm.Title != "" {
-			m["data-cui-confirm-title"] = a.confirm.Title
-		}
-		if a.confirm.Accept != "" {
-			m["data-cui-confirm-accept"] = a.confirm.Accept
-		}
-		if a.confirm.Cancel != "" {
-			m["data-cui-confirm-cancel"] = a.confirm.Cancel
-		}
-		if a.confirm.Danger {
-			m["data-cui-confirm-tone"] = "danger"
-		}
-	}
+	visitConfirmAttrs(func(k, v string) { m[k] = v }, a.confirm)
 	if a.body != "" {
 		m["data-cui-rpc-body"] = a.body
 	}

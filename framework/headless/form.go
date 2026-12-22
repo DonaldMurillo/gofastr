@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"maps"
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -73,19 +74,7 @@ func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
 	}
 	Flag(own, "data-cui-spa", p.SPA)
 	Flag(own, "novalidate", p.NoValidate)
-	if p.LeaveGuard != "" {
-		Mark(own, "data-hui-leave-guard")
-		own["data-hui-leave-guard-message"] = p.LeaveGuard
-		if p.LeaveGuardTitle != "" {
-			own["data-hui-leave-guard-title"] = p.LeaveGuardTitle
-		}
-		if p.LeaveGuardAccept != "" {
-			own["data-hui-leave-guard-accept"] = p.LeaveGuardAccept
-		}
-		if p.LeaveGuardCancel != "" {
-			own["data-hui-leave-guard-cancel"] = p.LeaveGuardCancel
-		}
-	}
+	markLeaveGuard(own, p)
 
 	b := p.Parts.Box(s)
 	kids := make([]render.HTML, 0, 3)
@@ -98,6 +87,18 @@ func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
 		kids = append(kids, b.El("div", PartFormActions, internalIf(ownedSlot(p.Actions), nil), p.Actions))
 	}
 	return b.El("form", PartRoot, own, kids...)
+}
+
+// markLeaveGuard puts the guard and the words of its dialog on the form.
+func markLeaveGuard(own html.Attrs, p FormProps) {
+	if p.LeaveGuard == "" {
+		return
+	}
+	Mark(own, "data-hui-leave-guard")
+	maps.Copy(own, Attrs(map[string]string{
+		"data-hui-leave-guard-message": p.LeaveGuard, "data-hui-leave-guard-title": p.LeaveGuardTitle,
+		"data-hui-leave-guard-accept": p.LeaveGuardAccept, "data-hui-leave-guard-cancel": p.LeaveGuardCancel,
+	}))
 }
 
 func formRequestAttrs(a html.Attrs) html.Attrs {
