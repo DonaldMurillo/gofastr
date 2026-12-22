@@ -16,28 +16,34 @@ import (
 // stubGH answers the script's calls from files beside it: labels holds
 // the current labels, head the pull request's head commit and posts the
 // posted "commit:state" pairs. labels.next replaces labels after the
-// first post, churn flips ready-to-merge after every post, delete.fail and
-// head.fail hold how many of those calls still fail, and post.fail names a
-// commit that takes no status.
+// first post, head.next replaces head at the removal, churn flips
+// ready-to-merge after every post, and NAME.fail holds how many of those
+// calls still fail; post.refuse names a commit that takes no status. Like
+// the real gh, a failed call prints the response body.
 const stubGH = `#!/usr/bin/env bash
 dir=$(dirname "$0")
+flaky() {
+  local n
+  n=$(cat "$dir/$1.fail" 2>/dev/null || echo 0)
+  if [ "$n" -gt 0 ]; then echo $((n-1)) > "$dir/$1.fail"; echo '{"message":"ready-to-merge"}'; exit 1; fi
+}
 case "$*" in
   *"-X DELETE"*issues/7/labels/ready-to-merge*)
-    n=$(cat "$dir/delete.fail" 2>/dev/null || echo 0)
-    if [ "$n" -gt 0 ]; then echo $((n-1)) > "$dir/delete.fail"; exit 1; fi
+    flaky delete
+    if [ -f "$dir/head.next" ]; then mv "$dir/head.next" "$dir/head"; fi
     grep -vxF ready-to-merge "$dir/labels" > "$dir/l"; mv "$dir/l" "$dir/labels" ;;
   *"-X POST"*statuses/*'context=merge labels'*)
     sha=${4##*/}
-    if [ "$sha" = "$(cat "$dir/post.fail" 2>/dev/null)" ]; then exit 1; fi
+    flaky post
+    if [ "$sha" = "$(cat "$dir/post.refuse" 2>/dev/null)" ]; then exit 1; fi
     for a in "$@"; do case "$a" in state=*) echo "$sha:${a#state=}" >> "$dir/posts";; esac; done
     if [ -f "$dir/labels.next" ]; then mv "$dir/labels.next" "$dir/labels"; fi
     if [ -f "$dir/churn" ]; then
       if grep -q ready "$dir/labels"; then echo bug > "$dir/labels"; else echo ready-to-merge > "$dir/labels"; fi
     fi ;;
-  *issues/7/labels*) [ ! -f "$dir/fail" ] || exit 1; cat "$dir/labels" ;;
+  *issues/7/labels*) flaky labels; cat "$dir/labels" ;;
   *pulls/7*)
-    n=$(cat "$dir/head.fail" 2>/dev/null || echo 0)
-    if [ "$n" -gt 0 ]; then echo $((n-1)) > "$dir/head.fail"; exit 1; fi
+    flaky head
     cat "$dir/head" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
@@ -135,6 +141,13 @@ func TestALatePushRunCoversTheNewerCommit(t *testing.T) {
 	}
 }
 
+func TestAPushDuringTheRemovalIsCovered(t *testing.T) {
+	got := run(t, "synchronize", map[string]string{"labels": "ready-to-merge\n", "head.next": "def456\n"})
+	if got.err != nil || got.labels != "" || got.posts != "abc123:pending def456:pending abc123:pending" {
+		t.Errorf("posted %q, labels %q, err %v; want pending on the new head too", got.posts, got.labels, got.err)
+	}
+}
+
 // A step that keeps failing stops the run either before anything changed or
 // after the current head, def456, went pending.
 func TestAFailedStepNeverLeavesASuccess(t *testing.T) {
@@ -146,8 +159,10 @@ func TestAFailedStepNeverLeavesASuccess(t *testing.T) {
 		{"removal fails once", "delete.fail", "1", both + " " + both, "", false},
 		{"removal keeps failing", "delete.fail", "9", both, ready, true},
 		{"head read fails once", "head.fail", "1", both + " " + both, "", false},
+		{"label read fails once", "labels.fail", "1", both + " " + both, "", false},
+		{"post fails once", "post.fail", "1", both + " " + both, "", false},
 		{"head read keeps failing", "head.fail", "9", "", ready, true},
-		{"older commit takes no status", "post.fail", "abc123", "def456:pending", ready, true},
+		{"older commit takes no status", "post.refuse", "abc123", "def456:pending", ready, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := run(t, "synchronize", map[string]string{"labels": ready + "\n", "head": "def456\n", c.file: c.body})
@@ -165,7 +180,7 @@ func TestLabelsThatNeverSettleFail(t *testing.T) {
 }
 
 func TestUnreadableLabelsNeverPass(t *testing.T) {
-	got := run(t, "labeled", map[string]string{"labels": "ready-to-merge\n", "fail": ""})
+	got := run(t, "labeled", map[string]string{"labels": "ready-to-merge\n", "labels.fail": "9"})
 	if got.err == nil || got.posts != "" {
 		t.Errorf("posted %q (err %v), want a failure and no status", got.posts, got.err)
 	}
