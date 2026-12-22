@@ -65,6 +65,9 @@ few lines, and link the PR or the docs page for the rest.
 - `data-cui-live-say` in a live region speaks its words to a screen reader when
   a swap changes them, and `data-cui-live-held` shows words of yours, taken from
   the new content, while an edit keeps that content waiting ([live data](framework/docs/content/live-data.md)).
+- `data-cui-live-lost` on a hidden element shows it while the viewer may follow
+  none of the page's live channels, so a page left open after signing out can
+  say why it is empty ([live data](framework/docs/content/live-data.md)).
 - `ui.FileUpload` and `ui.FileDropzone` refuse a file over `MaxSizeMB` as it is
   chosen, beside the picker, and gain a button that takes the chosen files
   back. `headless.FileUploadProps` has `MaxMB` and `Clearable`.
