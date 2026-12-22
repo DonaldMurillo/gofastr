@@ -51,6 +51,10 @@ invariants:
     rule: Every change to a job records who, what and when in the same transaction. Only admins of that company can read it.
     enforced_by:
       - test: ..TestAuditLog
+  - id: scoped-search
+    rule: Search reads through App.Reader, so it finds only what the caller may open.
+    enforced_by:
+      - test: ..TestSearch
   - id: rules-have-one-home
     rule: Durable project rules live in the registry and the agent guide points to them.
     judge: Does the change put a lasting rule in a code comment or a new Markdown file instead of the owning primitive?
