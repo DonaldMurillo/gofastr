@@ -100,6 +100,8 @@ Only HTML and CSS are swapped. Your Go process restarts on every build, so anyth
 
 To have something to compare with, the tab requests each page a second time, right after it loads and after each client navigation. If the two answers differ, it asks a third time about a second later, to tell what every render changes, such as a clock, from data that changed on the server. In dev, a screen's `Load` therefore runs two or three times per visit. After a rebuild it requests the new page once, or twice when the page has hidden form fields. Nothing is requested twice with `GOFASTR_DEV_SWAP=0` or in production.
 
+These requests are in the [`dev_requests`](#dev-loop-and-agents) list too, so an agent sees one visit to a page as two or three requests.
+
 ## Layout inspector (`Alt+Shift+L` / `Option+Shift+L`)
 
 Press **Alt+Shift+L** on any dev page to toggle an overlay outlining `data-cui-layout` (purple), `data-cui-layout-slot` (blue), outlets/areas (teal), style scopes (amber), islands/widgets (green/pink), scroll boxes (grey), and **horizontal viewport overflows** (red, with pixel count). Resize to mobile widths to spot layout overflow instantly. Programmatic API: `window.__gofastrDevLayout` (`show()`, `hide()`, `toggle()`, `findings`).
