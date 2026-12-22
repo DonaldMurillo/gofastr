@@ -1,0 +1,15 @@
+//go:build js
+
+package stdlib
+
+import (
+	"database/sql/driver"
+
+	"github.com/DonaldMurillo/gofastr/sqlite/internal/wasmdriver"
+)
+
+// SQLiteDriver is the driver of an app compiled to WebAssembly, without the
+// defaults this package installs on the "sqlite3" name.
+type SQLiteDriver = wasmdriver.Driver
+
+func openDriver() driver.Driver { return &wasmdriver.Driver{} }

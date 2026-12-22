@@ -243,12 +243,12 @@ func (s *ComponentShowcaseScreen) registeredBehaviorSection() render.HTML {
 	}
 	return ui.Section(ui.SectionConfig{
 		Heading:     "Registered behaviour",
-		Description: "This button's behaviour is registered by the site itself with registry.RegisterBehavior and demand-loaded by the runtime when it sees the data-site-ping marker.",
+		Description: "This button's behaviour is registered by the site itself with registry.RegisterBehavior and demand-loaded by the runtime when it sees the data-site-ping marker. It counts pings in the browser and sends no request.",
 		Compact:     true,
 	},
 		// A Cluster, so the button keeps its own width inside the
 		// section's stacked body.
-		ui.Cluster(ui.ClusterConfig{}, ui.Button(ui.ButtonConfig{
+		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter}, ui.Button(ui.ButtonConfig{
 			Label: "Ping",
 			ID:    "site-ping-btn",
 			// data-cui-prefetch warms the module on hover; aria-pressed
@@ -258,7 +258,8 @@ func (s *ComponentShowcaseScreen) registeredBehaviorSection() render.HTML {
 				"data-cui-prefetch": "site-ping",
 				"aria-pressed":      "false",
 			},
-		})),
+		}),
+			html.Span(html.TextConfig{ExtraAttrs: html.Attrs{"data-site-ping-count": "", "role": "status"}}, render.Text("No pings yet"))),
 	)
 }
 

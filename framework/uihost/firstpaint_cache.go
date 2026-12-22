@@ -33,7 +33,8 @@ const defaultFirstPaintCacheBytes = 16 << 20
 type FirstPaintCacheConfig struct {
 	Mode FirstPaintCacheMode
 	// MaxBytes limits estimated retained payload bytes across both caches.
-	// Zero selects 16 MiB in every mode. This is not a process memory limit.
+	// Zero selects 16 MiB in every mode; math.MaxInt64 leaves only the entry
+	// limits. This is not a process memory limit.
 	MaxBytes int64
 	// IdleTTL expires unused entries even without traffic. Zero disables timed expiry.
 	IdleTTL time.Duration

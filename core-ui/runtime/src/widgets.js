@@ -36,7 +36,7 @@
     root.id ||= name;
     for (const trigger of document.querySelectorAll('[data-cui-open="' + CSS.escape(name) + '"]')) {
       trigger.setAttribute('aria-controls', root.id);
-      trigger.setAttribute('aria-expanded', String(t === 'fui:widget-open'));
+      trigger.setAttribute('aria-expanded', t === 'fui:widget-open');
     }
     document.dispatchEvent(new CustomEvent(t, { detail: d }));
   };
@@ -44,9 +44,7 @@
   // the widget-UI family; gofastr: stays reserved for window-level
   // navigation events). One shared dispatch spelling: three inline
   // CustomEvent constructions pushed the module past its gzip budget.
-  window.__gofastr = window.__gofastr || {};
-
-  const NS = window.__gofastr;
+  const NS = window.__gofastr ||= {};
 
   NS._chromeCache = NS._chromeCache || {};
 
@@ -77,7 +75,7 @@
   // during the navigation now committing.
   // A registry read as an own property: an attribute-borne name like
   // "constructor" must not resolve to an Object.prototype member.
-  const own = n => Object.prototype.hasOwnProperty.call(NS._widgets, n) ? NS._widgets[n] : null;
+  const own = n => Object.hasOwn(NS._widgets, n) ? NS._widgets[n] : null;
   const stamp = (name, e, layer) => { const r = own(name); if (r) { r.ep = e; r.layer = layer; } };
   const layerCurrent = (layer, generation) => !layer || layer.isConnected && layer._cuiGen === generation;
 
@@ -85,7 +83,7 @@
     for (const name of [...NS._modalStack].reverse()) if (own(name)?.layer === layer) NS.closeWidget(name);
   };
 
-  const catalogEntry = name => NS._widgetCatalog && Object.prototype.hasOwnProperty.call(NS._widgetCatalog, name) ? NS._widgetCatalog[name] : null;
+  const catalogEntry = name => NS._widgetCatalog && Object.hasOwn(NS._widgetCatalog, name) && NS._widgetCatalog[name];
 
   NS.openWidget = async function (name, opts) {
     const entry = catalogEntry(name);
@@ -257,7 +255,7 @@
   NS._syncDeepLinks = function () {
     const opens = [];
     const cat = NS._widgetCatalog || {};
-    const url = new URL(window.location.href);
+    const url = new URL(location.href);
     for (const name in cat) {
       const cfg = cat[name].cfg;
       if (!cfg.deepLinkKey || !cfg.deepLinkValue) continue;
@@ -468,7 +466,7 @@
         .then((state) => {
           for (const k in state) {
             const existing = NS._signals[k];
-            if (existing && existing.value !== undefined) continue;
+            if (existing?.value !== undefined) continue;
             NS.setSignal(k, state[k]);
           }
         })
@@ -510,14 +508,18 @@
     // Widget-scoped click + submit. __fuiW tells the document bridge
     // (frag/boot.js) this root's listener is live; dismiss clears it.
     w.__fuiW = 1;
-    w.addEventListener('click', async (e) => {
+    w.addEventListener('click', (e) => {
       // A signal mutation wins over data-cui-rpc on the same click, as on
       // the document bridge; the document signal delegate applies it.
       const sig = NS._E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
       const btn = !sig && NS._E('closest', e.target, '[data-cui-rpc]');
       if (btn && w.contains(btn) && !NS._isF(btn) && NS._E('getAttribute', btn, 'data-cui-rpc-trigger') !== 'input') {
-        e.preventDefault();
-        try { await NS._rpc(btn); } catch (_) { NS._rpcUnavailable?.(); }
+        // An open tab can hold an older build's boot, without _rpcClick.
+        if (NS._rpcClick) NS._rpcClick(e, btn);
+        else {
+          if (!/^(checkbox|radio)$/.test(btn.type)) { e.preventDefault(); }
+          NS._rpc(btn);
+        }
         return;
       }
       const close = NS._E('closest', e.target, '[data-cui-action="close"]');
