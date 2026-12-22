@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/log.md
 invariants:
+  - id: dev-loops-pipe-counts-as-its-terminal
+    rule: Under GOFASTR_DEV, stderr takes colour when GOFASTR_DEV_TERMINAL says gofastr dev passes it on to a terminal; NO_COLOR still wins, and stdout never takes the hint.
+    enforced_by:
+      - test: battery/log.TestConsoleColorsThroughTheDevLoopsPipe
   - id: console-writes-no-control-runes
     rule: Every time, level, message, key and value the console prints, and a malformed entry, has its control, C1 and invisible runes written as escapes.
     enforced_by:

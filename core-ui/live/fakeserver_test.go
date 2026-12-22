@@ -334,6 +334,8 @@ func (f *fakeLive) regionHTML(d string) (string, bool) {
 			return "", true
 		}
 		return f.feed("doc/1", "title", "bench.title"), true
+	case d == "nest":
+		return f.nestHTML(), true
 	case strings.HasPrefix(d, "count-"):
 		return fmt.Sprintf(`<span class="count">%d</span>`, len(f.recs)), true
 	case strings.HasPrefix(d, "card-") || strings.HasPrefix(d, "board-"):
@@ -343,6 +345,22 @@ func (f *fakeLive) regionHTML(d string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// nestHTML is a board region and a field per record, an input that can
+// hold the swap, and doc/1's feed once it holds a value.
+func (f *fakeLive) nestHTML() string {
+	var b strings.Builder
+	for _, id := range f.order {
+		if _, ok := f.recs[id]; ok {
+			b.WriteString(f.region("b"+id, "board-"+id) + f.field(id, "priority"))
+		}
+	}
+	b.WriteString(`<input id="note" type="text" value="">`)
+	if f.vals["doc/1"] != nil {
+		b.WriteString(f.feed("doc/1", "title", "bench.title"))
+	}
+	return b.String()
 }
 
 func (f *fakeLive) listHTML() string {
@@ -394,8 +412,12 @@ func tagOf(s string) string {
 }
 
 // regionAddr is the address region d follows: "card-<id>" follows the
-// record's own address, every other region "issues".
+// record's own address, "nest" one of its own, every other region
+// "issues".
 func regionAddr(d string) string {
+	if d == "nest" {
+		return d
+	}
 	if id, ok := strings.CutPrefix(d, "card-"); ok {
 		return "card/" + id
 	}

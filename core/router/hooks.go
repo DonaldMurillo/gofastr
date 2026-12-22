@@ -45,6 +45,18 @@ func preRouteSafely(req *http.Request, hook func(*http.Request) (*http.Request, 
 	return next, target, true
 }
 
+func (r *Router) beforeRouting(req *http.Request) (next *http.Request, target string, completed bool) {
+	fn := r.root.preRoute.Load()
+	if fn == nil {
+		return req, "", true
+	}
+	next, target, completed = preRouteSafely(req, *fn)
+	if next == nil || target != "" {
+		next = req
+	}
+	return next, target, completed
+}
+
 // PreRoute sets the tree-wide hook that may rewrite a request before matching, or redirect it with a 308; nil removes it.
 func (r *Router) PreRoute(fn func(*http.Request) (*http.Request, string)) {
 	if fn == nil {

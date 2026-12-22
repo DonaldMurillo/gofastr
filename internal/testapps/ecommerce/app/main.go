@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=9deb61d7bf4ef0dd
+//gofastr:generated generator=app kind=scaffold version=dev sum=91703ad7286fd0bb
 
 package main
 
@@ -14,6 +14,7 @@ import (
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/tracing"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
@@ -137,9 +138,9 @@ func openDB(runtimeIsolation *isolation.Runtime) (*sql.DB, error) {
 	case "", "none":
 		return nil, nil
 	case "sqlite", "sqlite3":
-		return sql.Open("sqlite3", dsn)
+		return tracing.OpenDB("sqlite3", dsn)
 	case "postgres", "postgresql":
-		return sql.Open("postgres", dsn)
+		return tracing.OpenDB("postgres", dsn)
 	default:
 		return nil, fmt.Errorf("unsupported db driver %q", driver)
 	}

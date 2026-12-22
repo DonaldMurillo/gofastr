@@ -5,11 +5,12 @@ GoFastr app. The framework ships most of what an app needs: look before you buil
 ## Run it
 
 Start `gofastr dev` once in the background (after `go mod tidy`) and leave it.
-It rebuilds on save and reloads the browser; only `gofastr dev` sets
-`GOFASTR_DEV=1`, so `go run .` never reloads. A 503 with `X-Gofastr-Dev` means
-build failed or app exited: fix and save, don't start a second one. In a
-linked git worktree, `gofastr.settings.yml` isolates the port and SQLite
-file, so open the URL `gofastr dev` prints.
+It rebuilds on save and reloads the browser; sets `GOFASTR_DEV=1`, `go run .`
+does not. A 503 with `X-Gofastr-Dev` means a failed build or crash: fix and
+save, never start a second. MCP `dev_status` has the error (`after_build` waits
+for the rebuild). Check with `browser_*` (`as` signs in as a user),
+`dev_request` and `dev_db_query`. In a git worktree port and SQLite file
+differ (`gofastr.settings.yml`): open the URL it prints.
 
 {{projectRules}}
 
@@ -21,7 +22,7 @@ file, so open the URL `gofastr dev` prints.
   `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"`
 - `gofastr new component [slug]` writes compiling UI starters into this package.
 - `gofastr generate screen <name>` adds a screen file and its `site.Register` line.
-- Under `gofastr dev`, `/mcp` serves `framework_docs_*`, `app_routes`, `contracts_verify`.
+- MCP (or `/mcp`): `framework_docs_*`, `contracts_verify`.
 
 The scaffold (`main.go`, `screens*.go`, plus `layout.go` in fullstack and
 ui, `entities/` in fullstack) is the reference wiring.
