@@ -400,7 +400,6 @@ func newEntityDiff(ent *entity.Entity, all map[string]*entity.Entity, dialect Di
 		liveLower:        make(map[string]string, len(live)),
 		declared:         make(map[string]bool, len(ent.GetFields())),
 		renameOldByNew:   map[string]string{},
-		renameNewByOld:   map[string]string{},
 		added:            map[string]string{},
 		deferredRequired: map[string]bool{},
 		defaultOwned:     map[string]bool{},
@@ -414,15 +413,19 @@ func newEntityDiff(ent *entity.Entity, all map[string]*entity.Entity, dialect Di
 	return d
 }
 
+// renameColumns runs the entity's rename hints. Boot passes no env and
+// applies no rename, so a hint it cannot run is not its error.
 func (d *entityDiff) renameColumns() error {
-	for _, oldName := range slices.Sorted(maps.Keys(d.ent.Config.Renames)) {
-		newName := d.ent.Config.Renames[oldName]
-		oldLow := strings.ToLower(oldName)
-		newLow := strings.ToLower(newName)
-		if _, oldLive := d.liveLower[oldLow]; !oldLive {
-			continue
+	if d.env != nil {
+		if err := checkRenames(d.ent, d.live); err != nil {
+			return err
 		}
-		if !d.declared[newLow] {
+	}
+	d.renameNewByOld = renamesApplied(d.ent, d.live)
+	for _, oldName := range slices.Sorted(maps.Keys(d.ent.Config.Renames)) {
+		oldLow := strings.ToLower(oldName)
+		newName, ok := d.renameNewByOld[oldLow]
+		if !ok {
 			continue
 		}
 		qOld, err := query.SafeIdent(oldName)
@@ -438,8 +441,7 @@ func (d *entityDiff) renameColumns() error {
 			SQL:     fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", ddlIdent(d.qtable), ddlIdent(qOld), ddlIdent(qNew)),
 			Down:    fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", ddlIdent(d.qtable), ddlIdent(qNew), ddlIdent(qOld)),
 		})
-		d.renameOldByNew[newLow] = oldLow
-		d.renameNewByOld[oldLow] = newName
+		d.renameOldByNew[strings.ToLower(newName)] = oldLow
 	}
 	return nil
 }
@@ -550,10 +552,7 @@ func (d *entityDiff) retypeColumn(f schema.Field, previous map[string]colConstra
 	if old, renamed := d.renameOldByNew[low]; renamed {
 		source = old
 	}
-	liveType, ok := d.liveLower[low]
-	if !ok {
-		liveType, ok = d.liveLower[source]
-	}
+	liveType, ok := d.liveLower[source]
 	if !ok {
 		return nil
 	}

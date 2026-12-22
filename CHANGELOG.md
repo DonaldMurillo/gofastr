@@ -159,6 +159,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`migrate generate` handles a rename hint whose old name is in use again.**
+  A hint in `Renames` stays in the code after its rename has run. When a new
+  column took the old name, every later file repeated the rename and failed to
+  apply; the hint now does nothing once both columns exist. Renaming a column
+  and declaring a new one under its old name in the same step used to leave
+  the new column out for good. That is now refused, with the columns named,
+  and so are a swap, a merge and a chain the renames cannot run in order.
 - **On Postgres, a generated migration can drop a table and change the key of
   a table it referenced.** The old key could not go while the dropped table's
   foreign key still depended on it. The same holds for a unique index whose
