@@ -241,6 +241,12 @@
     input.tabIndex = -1;
     input.setAttribute('aria-hidden', 'true');
     if (document.activeElement === input) focusCell(firstTargetCell());
+    // The browser reads autofocus once per document. After a client
+    // navigation focus sits on the page itself, so take it from there.
+    else if (input.autofocus && !input.value) requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body || at.tabIndex < 0) focusCell(firstTargetCell());
+    });
   }
 
   function scan(root) {

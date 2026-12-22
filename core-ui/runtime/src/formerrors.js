@@ -18,8 +18,8 @@
 // styles the hook, so this module names no class of the kit's and the
 // kit may rename every one of its own. When no field matched, the
 // error text is the last line of a form the reader types into until the
-// next try, and is toasted (module or fallback) when that line is out of
-// sight or the form is only a button. A refused field loses its error
+// next try, scrolled into view when it is near, and is toasted (module or
+// fallback) when it is out of sight or the form is only a button. A refused field loses its error
 // once the reader has changed it. Before this module a refused Save did
 // nothing the user could see.
 (() => {
@@ -154,6 +154,8 @@
     // The first refusal in a document loads this module after the
     // request, so rpc.js could not clear the server's own messages.
     clear(form);
+    // "Saved" over a refusal would tell the reader both.
+    for (const e of document.querySelectorAll('[data-cui-clear-on-refusal]')) e.remove();
     let d;
     try { d = JSON.parse(txt); } catch (_) {}
     // Every route refuses in one envelope ({error: "...", code, reason,
@@ -233,8 +235,10 @@
         p.setAttribute('data-hui-field-error', 'live');
         p.textContent = title;
         E.append.call(form, p);
-        const b = p.getBoundingClientRect();
-        seen = b.height && b.top >= 0 && b.bottom <= innerHeight;
+        let b = p.getBoundingClientRect();
+        // Near enough that its button stays in sight.
+        if (b.top < innerHeight * 1.5) p.scrollIntoView({ block: 'nearest', behavior: 'instant' }), b = p.getBoundingClientRect();
+        seen = b.height && b.top > -1 && b.bottom < innerHeight + 1;
       }
       if (seen) say(title, form);
       else NS._toastOrFallback?.({ variant: 'error', title, ttl: 6000 });

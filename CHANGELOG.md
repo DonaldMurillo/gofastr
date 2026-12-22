@@ -63,7 +63,10 @@ few lines, and link the PR or the docs page for the rest.
 
 - `ui.SearchInputConfig.SubmitLabel` adds a submit button beside the field, and
   `Autofocus` puts the cursor in an empty one when its page opens, after a
-  client navigation too.
+  client navigation too. `ui.OneTimeCodeConfig.Autofocus` does the same for a code.
+- A refusal that names no field scrolls into view as the form's last line. It
+  used to be a toast over the button the reader had to press again. An element
+  marked `data-cui-clear-on-refusal` (a "Saved" notice) goes when a form is refused.
 - `data-cui-live-say` in a live region speaks its words to a screen reader when
   a swap changes them, and `data-cui-live-held` shows words of yours, taken from
   the new content, while an edit keeps that content waiting ([live data](framework/docs/content/live-data.md)).

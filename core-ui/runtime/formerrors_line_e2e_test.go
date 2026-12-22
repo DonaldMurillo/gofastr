@@ -16,6 +16,7 @@ import (
 func TestRefusalNamingNoFieldStaysInTheForm(t *testing.T) {
 	url := typedRefusalServer(t, `<form id="typed" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><textarea name="body">words</textarea><button id="save" type="submit">Save</button></form>
 <form id="far" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><button id="top" type="submit">Save</button><textarea name="body">words</textarea>`+strings.Repeat("<p>line</p>", 80)+`</form>
+<form id="low" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><div id="tall" style="height:90vh"></div><textarea name="body">words</textarea><button id="again" type="submit">Save</button></form>
 <form id="bare" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><input type="hidden" name="id" value="1"><button id="press" type="submit">Close</button></form>`, "title")
 	ctx := chromedptest.Context(t)
 	wait := chromedp.WithPollingTimeout(5 * time.Second)
@@ -31,6 +32,15 @@ func TestRefusalNamingNoFieldStaysInTheForm(t *testing.T) {
 		chromedptest.EvalInto(`document.querySelectorAll('#typed > [data-hui-field-error]').length`, &lines),
 		chromedptest.EvalInto(`document.querySelector('#typed').lastElementChild.textContent`, &words),
 		chromedptest.EvalInto(`document.querySelectorAll('#bare > [data-hui-field-error]').length`, &bare))
+	// A line just under the window comes into view, and is not toasted.
+	var low string
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => { const b = document.getElementById('again'); scrollTo(0, scrollY + b.getBoundingClientRect().bottom - innerHeight); b.click(); })()`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#low > [data-hui-field-error]')`, wait),
+		chromedptest.EvalInto(`(() => { const b = document.querySelector('#low > [data-hui-field-error]').getBoundingClientRect(); return [b.top > -1 && b.bottom < innerHeight + 1, window.__toasts.length].join(); })()`, &low))
+	if low != "true,2" {
+		t.Errorf("a line just out of sight: [in view, toasts] = %s", low)
+	}
 	if lines != 1 || words != "validation failed" {
 		t.Errorf("two refusals left %d lines, the last %q; want one with the server's message", lines, words)
 	}
@@ -79,5 +89,20 @@ func TestSaveAfterACorrectionTakesOneClick(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-field-error="live"]').style.height = '80px'`),
 		chromedp.SendKeys(chromedp.ID(`a`), "Words"), chromedp.Click(chromedp.ID(`save`)), refused); err != nil {
 		t.Fatalf("the click on Save sent nothing: %v", err)
+	}
+}
+
+// A notice that an earlier save went through does not stand beside the
+// refusal of the next one.
+func TestARefusalTakesTheSavedNoticeAway(t *testing.T) {
+	url := typedRefusalServer(t, `<p id="saved" data-cui-clear-on-refusal>Saved.</p><p id="other">Stays.</p>
+<form id="f" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><textarea name="body">words</textarea><button id="save" type="submit">Save</button></form>`, "title")
+	ctx := chromedptest.Context(t)
+	var left string
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(url), chromedp.Click(chromedp.ID(`save`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#f > [data-hui-field-error]')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`[!!document.getElementById('saved'), !!document.getElementById('other')].join()`, &left))
+	if left != "false,true" {
+		t.Errorf("after the refusal [saved notice, other words] stand: %s", left)
 	}
 }
