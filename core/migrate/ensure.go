@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
 var (
@@ -26,7 +28,7 @@ func EnsureDatabase(driver, dsn string) (bool, error) {
 	if !isPostgresTarget(driver, dsn) {
 		return false, nil
 	}
-	dbName, adminDSN, err := postgresAdminDSN(dsn)
+	dbName, adminDSN, err := postgresAdminDSN(driver, dsn)
 	if err != nil {
 		return false, fmt.Errorf("ensure database: %w", err)
 	}
@@ -110,33 +112,57 @@ func isPostgresTarget(driver, dsn string) bool {
 	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
 }
 
-func postgresAdminDSN(dsn string) (dbName, adminDSN string, err error) {
+func postgresAdminDSN(driver, dsn string) (dbName, adminDSN string, err error) {
 	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-		u, perr := url.Parse(dsn)
-		if perr != nil {
-			return "", "", perr
-		}
-		dbName = strings.TrimPrefix(u.Path, "/")
-		if dbName == "" {
-			return "", "", fmt.Errorf("no database name in DSN")
-		}
-		u.Path = "/postgres"
-		return dbName, u.String(), nil
+		return postgresAdminURL(driver, dsn)
 	}
-	fields := strings.Fields(dsn)
-	out := make([]string, 0, len(fields))
-	found := false
-	for _, f := range fields {
-		if after, ok := strings.CutPrefix(f, "dbname="); ok {
-			dbName = after
-			out = append(out, "dbname=postgres")
-			found = true
-		} else {
-			out = append(out, f)
+	assignments, err := dsnredact.Assignments(dsn)
+	if err != nil {
+		return "", "", err
+	}
+	out := make([]string, len(assignments))
+	var dbname, database string
+	for i, a := range assignments {
+		out[i] = a.Raw
+		switch a.Key {
+		case "dbname":
+			dbname, out[i] = a.Value, "dbname=postgres"
+		case "database":
+			database, out[i] = a.Value, "dbname=postgres"
 		}
 	}
-	if !found || dbName == "" {
+	if dbName = cmp.Or(database, dbname); dbName == "" {
 		return "", "", fmt.Errorf("no dbname= in DSN")
 	}
 	return dbName, strings.Join(out, " "), nil
+}
+
+func postgresAdminURL(driver, dsn string) (dbName, adminDSN string, err error) {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return "", "", err
+	}
+	params := u.Query()
+	dbName = cmp.Or(params.Get("database"), urlDatabase(driver, strings.TrimPrefix(u.Path, "/"), params.Get("dbname")))
+	if dbName == "" {
+		return "", "", fmt.Errorf("no database name in DSN")
+	}
+	if params.Has("dbname") || params.Has("database") {
+		params.Del("dbname")
+		params.Del("database")
+		u.RawQuery = params.Encode()
+	}
+	u.Path, u.RawPath = "/postgres", ""
+	return dbName, u.String(), nil
+}
+
+func urlDatabase(driver, inPath, inQuery string) string {
+	if inPath == "" || inQuery == "" || driver == "pgx" {
+		return cmp.Or(inQuery, inPath)
+	}
+	quoted := strings.NewReplacer(`'`, `\'`, `\`, `\\`).Replace
+	if quoted(inPath)+"'" > quoted(inQuery)+"'" {
+		return inPath
+	}
+	return inQuery
 }

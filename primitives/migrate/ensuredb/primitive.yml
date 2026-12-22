@@ -21,3 +21,10 @@ invariants:
       - test: core/migrate.TestPG_EnsureDatabaseAcceptsExistingName
       - test: core/migrate.TestEnsureDatabaseWaitsForExistingName
       - test: core/migrate.TestEnsureDatabase_BadDSNAndName
+  - id: name-is-read-as-the-driver-reads-it
+    rule: EnsureDatabase creates the database the driver connects to with the same DSN and changes nothing else in the maintenance connection; a keyword value may be quoted, escaped or spaced, database= wins over dbname=, and when a URL names one database in its path and another in dbname=, pgx takes the query's while lib/pq, which sorts a URL's settings and keeps the last, takes the later one in order.
+    enforced_by:
+      - test: core/migrate.TestEnsureDatabaseReadsTheNameAsTheDriver
+      - test: core/migrate.TestEnsureDatabaseURLQueryWinsForPgx
+      - test: core/migrate.TestEnsureDatabaseRefusesNamesInEveryForm
+      - test: core/migrate.TestPG_EnsureDatabaseReadsDBNameSelector

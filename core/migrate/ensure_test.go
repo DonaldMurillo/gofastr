@@ -23,7 +23,7 @@ func TestEnsureDatabase_SQLiteNoop(t *testing.T) {
 }
 
 func TestPostgresAdminDSN_URLForm(t *testing.T) {
-	name, admin, err := postgresAdminDSN("postgres://user:pass@localhost:5432/myapp?sslmode=disable")
+	name, admin, err := postgresAdminDSN("postgres", "postgres://user:pass@localhost:5432/myapp?sslmode=disable")
 	if err != nil {
 		t.Fatalf("postgresAdminDSN: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestPostgresAdminDSN_URLForm(t *testing.T) {
 }
 
 func TestPostgresAdminDSN_KeywordForm(t *testing.T) {
-	name, admin, err := postgresAdminDSN("host=localhost user=u password=p dbname=myapp sslmode=disable")
+	name, admin, err := postgresAdminDSN("postgres", "host=localhost user=u password=p dbname=myapp sslmode=disable")
 	if err != nil {
 		t.Fatalf("postgresAdminDSN: %v", err)
 	}
@@ -49,10 +49,10 @@ func TestPostgresAdminDSN_KeywordForm(t *testing.T) {
 }
 
 func TestPostgresAdminDSN_NoDatabaseName(t *testing.T) {
-	if _, _, err := postgresAdminDSN("postgres://user@localhost:5432/"); err == nil {
+	if _, _, err := postgresAdminDSN("postgres", "postgres://user@localhost:5432/"); err == nil {
 		t.Error("expected an error for a URL DSN with no database name")
 	}
-	if _, _, err := postgresAdminDSN("host=localhost user=u"); err == nil {
+	if _, _, err := postgresAdminDSN("postgres", "host=localhost user=u"); err == nil {
 		t.Error("expected an error for a keyword DSN with no dbname=")
 	}
 }
