@@ -167,7 +167,8 @@ func (ch *CrudHandler) eventStreamReauthInterval() time.Duration {
 // entity, 503 with no event bus, and 429 with Retry-After when the caller
 // holds all its stream seats. The caller's authority is re-checked on each
 // delivery and every EventStreamReauth, and the stream closes once it is
-// refused. A client too slow for the 32-event buffer loses the oldest.
+// refused; a tick it passes writes a heartbeat comment. A client too slow
+// for the 32-event buffer loses the oldest.
 func (ch *CrudHandler) EventStream() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ownerID, ok := ch.requireStream(w, r)
@@ -382,7 +383,8 @@ func (ch *CrudHandler) subscribeStream(filter func(context.Context, event.Event)
 
 // serveStream is the stream's delivery loop: every buffered event and every
 // re-auth tick re-checks the caller, and the stream closes once it is
-// refused.
+// refused. A tick that holds writes a comment, so a proxy sees traffic on an
+// idle stream.
 func (ch *CrudHandler) serveStream(r *http.Request, seat *streamSeat, sse *stream.SSEWriter, a *streamAuthz, q *eventQueue, reauth <-chan time.Time) {
 	for {
 		select {
@@ -391,7 +393,7 @@ func (ch *CrudHandler) serveStream(r *http.Request, seat *streamSeat, sse *strea
 		case <-seat.done:
 			return
 		case <-reauth:
-			if !a.held() {
+			if !a.held() || sse.WriteComment("heartbeat") != nil {
 				return
 			}
 		case ev := <-q.ch:

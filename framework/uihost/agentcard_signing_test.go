@@ -434,3 +434,25 @@ func TestUnsignedCardUnchanged(t *testing.T) {
 		t.Errorf("jwks without signing keys: status %d, want 404", resp2.StatusCode)
 	}
 }
+
+// The agent card and the key set set nosniff themselves: a host mounted on a
+// router with no security middleware still sends it.
+func TestAgentCardAndJWKSSetNoSniffThemselves(t *testing.T) {
+	ds := newAgentReadyHost(WithAgentReady(AgentReadyConfig{
+		BaseURL: "https://signed.example",
+		AgentCard: &AgentCardConfig{Name: "Signed Agent", Description: "d", MCPEndpoint: "/mcp",
+			SigningKeys: []AgentCardSigningKey{{KeyID: "ed-1", Signer: fixedEd25519(t)}}},
+	}))
+	r := router.New()
+	ds.Mount(r)
+	for _, path := range []string{"/.well-known/agent-card.json", "/.well-known/jwks.json"} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", path, rec.Code)
+		}
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("SECURITY: [wellknown-nosniff] %s X-Content-Type-Options = %q, want nosniff", path, got)
+		}
+	}
+}

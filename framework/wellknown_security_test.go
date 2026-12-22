@@ -125,6 +125,10 @@ func TestWellKnownSetsNoSniff(t *testing.T) {
 		WithOAuthAuthorizationServer(OAuthAuthorizationServerConfig{Issuer: "https://auth.example"}),
 		WithOAuthProtectedResource(OAuthProtectedResourceConfig{Resource: "https://ex.test/api"}),
 		WithOpenAIAppsChallenge("tok-123"),
+		WithAuthMD(AuthMDConfig{Markdown: "# Auth"}),
+		WithWebBotAuth(WebBotAuthConfig{}),
+		WithUCP(UCPConfig{}),
+		WithACP(ACPConfig{}),
 	)
 	app.Entity("posts", entity.EntityConfig{
 		Table:  "posts",
@@ -134,6 +138,10 @@ func TestWellKnownSetsNoSniff(t *testing.T) {
 	defer cleanup()
 
 	paths := []string{
+		"/auth.md",
+		"/.well-known/http-message-signatures-directory",
+		"/.well-known/ucp",
+		"/.well-known/acp.json",
 		"/.well-known/api-catalog",
 		"/.well-known/mcp/server-card.json",
 		"/mcp/server-card",

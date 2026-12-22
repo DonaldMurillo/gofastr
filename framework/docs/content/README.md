@@ -96,6 +96,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Agent host](agent-host.md): chat-host surfaces and MCP App widgets.
 - [A2A task exchange](a2a.md): Agent2Agent v1.0 skills and task lifecycle.
 - [Web Bot Auth](web-bot-auth.md): cryptographic bot identity verification.
+- [AI providers (experimental)](ai.md): calling model providers from trusted server code with `battery/ai`.
 - [WebMCP bridge (experimental)](webmcp.md): exposing server tools to in-browser agents.
 - [Generative UI](generative-ui.md): composing the design system instead of emitting raw markup.
 - [Kiln](kiln.md) and [ACP](acp.md): experimental agent-driven build mode and Agent Client Protocol server.
@@ -103,7 +104,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 
 ## Tooling, hosts & testing
 
-- [Contracts](contracts.md) and [Strict mode](strict-mode.md): `gofastr verify` static checks and semantic coverage.
+- [Contracts](contracts.md) and [Strict mode](strict-mode.md): `gofastr verify` static checks, semantic coverage, and a [report](contracts.md#ask-why) of what a project writes by hand and why.
 - [Testkit](testkit.md) and [Factories](factories.md): real HTTP/DB integration tests and fixture helpers.
 - [AppSpec tutorial](tutorial-app-spec.md), [App specs](app-spec.md), and [Codegen](codegen.md): optional one-file app scaffolding.
 - [Client SDKs](sdk.md), [Customer CLI](app-cli.md), and [Releases](release.md): shipping Go/TS SDKs, branded CLIs, and release installers.

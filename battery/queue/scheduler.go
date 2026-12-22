@@ -277,6 +277,9 @@ func (b *ScheduleBuilder) RegisterAt(base time.Time) error {
 	return nil
 }
 
+// StartBlocks tells App.AddQueue to run Start on its own goroutine.
+func (s *Scheduler) StartBlocks() bool { return true }
+
 // Start runs the scheduling loop until ctx is cancelled.
 func (s *Scheduler) Start(ctx context.Context) {
 	timer := time.NewTimer(s.nextWake(time.Now()))

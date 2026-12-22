@@ -81,8 +81,12 @@ the site up with the repo's normal dev workflow:
 ```bash
 ./scripts/dev-watch.sh                    # examples/site on :8082, auto-rebuild, log_* tools on
 # or
-GOFASTR_DEV=1 go run -tags gofastr_dev ./examples/site   # :8083; without GOFASTR_DEV no log_*, without the tag no contracts_verify
+GOFASTR_DEV=1 PORT=localhost:8083 go run -tags gofastr_dev ./examples/site
 ```
+
+The second form needs all three parts. Without `GOFASTR_DEV` there are no
+`log_*` tools, without the tag no `contracts_verify`, and on an address
+other than localhost neither.
 
 Then point curl at `http://localhost:8082/mcp` (or `:8083` for the
 `GOFASTR_DEV=1` form) and use the log-debug + app-introspect skills'
