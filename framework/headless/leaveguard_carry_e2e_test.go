@@ -79,3 +79,18 @@ func TestLeaveGuardCarriesNothingElsewhere(t *testing.T) {
 		})
 	}
 }
+
+// Words for a form the redrawn page no longer has are shown, not dropped.
+func TestLeaveGuardShowsWordsWhoseFormIsGone(t *testing.T) {
+	b := carryServer(t, replaceFile(carryPage, ""), "/")
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, `!!window.__gofastr._leaveGuard`) {
+		t.Fatal("the leave guard never loaded")
+	}
+	// The form leaves the page the save comes back to before the guard looks for it.
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](carryType+`window.__gofastr._leaveGuard.carry('/?notice=saved');
+const kept = JSON.parse(sessionStorage.getItem('gofastr:carry')); kept.forms.find((f) => f.said === 'half written').at[0] = '/no-such-form'; sessionStorage.setItem('gofastr:carry', JSON.stringify(kept)); location.reload();`))
+	if !pollTrue(ctx, `/What you wrote was not sent\.[\s\S]*half written/.test(document.body.innerText)`) {
+		t.Error("the words of a form that is gone are nowhere on the page")
+	}
+}
