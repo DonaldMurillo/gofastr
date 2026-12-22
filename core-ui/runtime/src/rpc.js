@@ -36,8 +36,10 @@
   const _hd = (form, sig, opts, a) => {
     const f = _po.get(form), fd = f && _fd(form, opts);
     if (!f) return false;
-    if (!_eq(f.sig, sig)) _la.set(form, f.q = { ...opts, a, confirmed: true, e: NS._navShown, fd, json: _fj(fd, form), ed: _ie(form, opts) });
+    const w = f.q?.w;
+    if (!_eq(f.sig, sig)) _la.set(form, f.q = { ...opts, w: _send(form, form, opts, !a[5]), a, confirmed: true, e: NS._navShown, fd, json: _fj(fd, form), ed: _ie(form, opts) });
     else if (f.q) { f.q = null; _la.set(form, f.tok); }
+    _end(w);
     return true;
   };
   // _rel ends the hold tok placed and sends the queued save.
@@ -49,6 +51,7 @@
     clearTimeout(f.timer);
     _po.delete(form);
     if (f.q && !_gone(form, f.q.e)) (f.q.a[3] !== null ? _rpc : _plain)(form, f.q);
+    else if (f.q) _end(f.q.w);
   };
   // _lk holds form for the POST tok sends, sig its payload, until
   // the answer or 30 seconds.
@@ -157,16 +160,61 @@
 
 
   // A clicked checkbox or radio shows the reader's choice before the
-  // server has it. _took keeps an accepted one in the group's
-  // defaultChecked, and puts the group back to it when on is not given.
-  // runtime/rpc-control-keeps-its-choice
-  function _took(n, on) {
-    for (const c of n.type === 'radio' && n.name ? document.querySelectorAll('input[type=radio]') : [n]) {
-      if (c.name !== n.name || c.form !== n.form) continue;
-      if (on === undefined) c.checked = c.defaultChecked;
-      else c.defaultChecked = c === n && on;
+  // server has it, so each request that carries choices is recorded while
+  // it is out: s orders them, m maps each control to the state it sends, n
+  // is the clicked control whose own request it is, f its form. _has holds
+  // the state each control last had accepted. A choice whose own request
+  // failed is marked in _bad, by control and state, while a request still
+  // carries it. It goes back once none does, unless the reader chose again:
+  // to the newest state among those out and the one accepted, else to the
+  // rendered one. Controls are keys, so an answer that lands after a swap
+  // leaves the new ones alone. defaultChecked stays as it is: a form reset
+  // reads it.
+  // runtime/refused-rpc-choice-goes-back
+  const _out = new Set(), _has = new WeakMap(), _bad = { true: new WeakSet(), false: new WeakSet() };
+  let _seq = 0;
+  // _key is a radio's group by name, any other control itself.
+  const _key = (c) => c.type === 'radio' && c.name || c;
+  const _state = (c) => {
+    let s = _has.get(c) || [0, c.defaultChecked];
+    for (const d of _out) if (d.s > s[0] && d.m.has(c)) s = [d.s, d.m.get(c)];
+    return s[1];
+  };
+  // _send records n's request. all says its body is its whole form: a
+  // form's own submit then carries every choice in it, and a control's
+  // those that go to the same path. A group is carried whole.
+  function _send(n, f, o, all, pick) {
+    const m = new Map(), path = _ga(n, 'data-cui-rpc'), at = new Set([_key(n)]);
+    const cs = f ? _ie(f, o) : [...document.querySelectorAll('input[type=radio]')].flatMap((c) => c.form ? [] : [c, c.checked]);
+    if (all) for (const c of cs) if (_cb.test(c?.type) && c.name && !c.matches(':disabled') && (f === n || _ga(c, 'data-cui-rpc') === path)) at.add(_key(c));
+    cs.forEach((c, i) => _cb.test(c?.type) && at.has(_key(c)) && m.set(c, cs[i + 1]));
+    if (pick) m.set(n, n.checked);
+    const d = { s: ++_seq, m, n: pick && n, f };
+    _out.add(d);
+    return d;
+  }
+  // _end takes d's answer: ok when the server accepted it.
+  function _end(d, ok) {
+    if (!_out.delete(d)) return;
+    for (const [c, on] of d.m) {
+      if (!ok) c === d.n && _bad[on].add(c);
+      else if (!(_has.get(c)?.[0] > d.s)) _has.set(c, [d.s, on]);
+    }
+    for (const c of d.m.keys()) {
+      if (_bad[c.checked].has(c) && _state(c) !== c.checked) _back(c, d.f);
+      for (const on of [true, false]) if (![..._out].some((o) => o.m.get(c) === on)) _bad[on].delete(c);
     }
   }
+  // _back shows c's group as _state has it. A swapped-out c still reads as
+  // checked, so a group that shows another choice was chosen again.
+  function _back(c, f) {
+    const g = [...(f ? _els(f) : document.querySelectorAll('input[type=radio]'))].filter((x) => x !== c && _key(x) === _key(c) && (f || !x.form));
+    if (g.some((x) => x.checked)) return;
+    let to = c;
+    for (const x of [c, ...g]) if ((x.checked = _state(x))) to = x;
+    _said(to);
+  }
+  const _said = (c) => ['input', 'change'].forEach((t) => c.dispatchEvent(new Event(t, { bubbles: true })));
 
   async function _rpc(node, opts, p) {
     const a = p ? p.a : opts?.a;
@@ -190,18 +238,38 @@
     // A double click drops before the confirm asks; a changed save asks
     // first, so the queued one goes out confirmed.
     if (once && _po.get(node) && _eq(_po.get(node).sig, sig)) return void _hd(node, sig, opts, snap);
+    // w is the record of the choices this request carries (_send). A
+    // clicked control's is made before the question, so a second click
+    // cannot answer it.
+    const pick = !p && !opts?.input && _cb.test(node.type), sends = () => _send(node, src, opts, !snap[5], pick);
+    let w = opts?.w;
+    if (pick) {
+      // A checkbox was the other way round before the click, whoever set
+      // it. An older core does not say what the click showed (on).
+      if (opts?.on !== undefined && node.type === 'checkbox' && ![..._out].some((d) => d.m.has(node))) _has.set(node, [_seq, !opts.on]);
+      w = sends();
+    }
     // The page generation is taken before the confirm module loads: a
     // navigation that commits during the load drops the question, and
     // one that commits while the dialog is open drops the accept.
     if (_ga(node, 'data-cui-confirm') && opts?.confirmed !== true) {
       const e = NS._navShown;
-      await NS.loadModule('confirm');
-      if (!(await NS.ask(node, e))) return;
-      // The question put a clicked checkbox or radio back; an input event's stayed.
-      if (!opts?.input && _cb.test(node.type)) node.checked = node.type === 'radio' || !node.checked;
+      try {
+        await NS.loadModule('confirm');
+        if (!(await NS.ask(node, e))) return _end(w);
+      } catch (x) {
+        // Core's own put-back is for a page without this module.
+        if (!pick) throw x;
+        console.warn('[gofastr] confirm module unavailable');
+        return _end(w);
+      }
+      if (pick) {
+        const on = w.m.get(node);
+        _out.delete(w);
+        if (node.checked !== on) node.checked = on, _said(node);
+        w = sends();
+      }
     }
-    // Another radio replaced this one while the module loaded.
-    if (node.type === 'radio' && !node.checked) return;
     if (once && _hd(node, sig, opts, snap)) return;
     // The form holds an edit newer than the save while its editable
     // controls now differ from edit, which starts from the queued/cold
@@ -217,6 +285,7 @@
     if (busy && _rb.has(node)) return;
 
     // No signal is never a key here, so its lookup aborts nothing.
+    if (src && method !== 'GET') w ||= sends();
     _ctls.get(sn)?.abort();
     const ctl = !p && new AbortController();
     if (sn) _ctls.set(sn, ctl);
@@ -293,8 +362,6 @@
     }
     if (once) _lk(node, sig, tok);
     let got; // answered: a later throw is no network failure
-    const on = !p && !opts?.input && _cb.test(node.type) ? node.checked : null;
-    let took; // the server accepted
     try {
       if (!p && !NS._originOK(url)) return;
       const r = await NS.fetch(NS._lp?.(url) ?? url, {
@@ -316,8 +383,10 @@
       // gone. A followed redirect is another URL's answer (below).
       // nav is absent from the embed composition, so invalidation is
       // optional.
-      if (took = r.ok && !r.redirected) {
-        on !== null && _took(node, on);
+      // A plain form's save answers with a redirect; it ends here, not
+      // after the body, which a newer request on the signal can cut off.
+      _end(w, r.ok && (p || !r.redirected));
+      if (r.ok && !r.redirected) {
         NS._inval?.(r);
         if (ro && method !== 'GET') NS.invalidate(ro);
       }
@@ -418,7 +487,7 @@
       // Through the prototype: a control named reset shadows the form's.
       // Refresh edit after reset so the runtime's own reset never reads
       // as a newer edit when an open or navigate checks left() below.
-      if (reset && !e) HTMLFormElement.prototype.reset.call(node), edit = _edit(src);
+      if (reset && !e) HTMLFormElement.prototype.reset.call(node), edit = _edit(src), edit.forEach((c) => _has.delete(c));
 
       // data-cui-rpc-after-done is written through dataset so repeated clicks
       // cannot reapply one-shot text or disabled state.
@@ -472,10 +541,11 @@
       if (once) _rel(node, tok);
       if (_ctls.get(sn) === ctl) _ctls.delete(sn);
       if (busy) _rb.delete(node);
+      // The answer to a request that a newer one on its signal replaced is
+      // never read: it counts as taken unless the newer one carries it.
+      _end(w, ctl?.signal?.aborted && ![..._out].some((d) => d !== w && d.m.get(node) === w?.m.get(node)));
       // A dispatch that took the node over owns its busy state now.
       if (_own.get(node) === tok) {
-        // A control changed since keeps its newer choice.
-        if (!took && node.checked === on && !ctl?.signal.aborted) _took(node);
         // An after-disable that already ran keeps the node disabled.
         if (di && !(node.hasAttribute('data-cui-rpc-after-disable') && node.dataset.cuiRpcAfterDone)) node.disabled = false;
         p || node.classList.remove('cui-loading');
@@ -506,7 +576,9 @@
   }
 
   async function dispatchRPC(node, sr, opts) {
-    if (!node) return;
+    // A radio another one replaced while this module loaded is not sent:
+    // its request would carry the newer choice.
+    if (!node || (node.type === 'radio' && !node.checked)) return;
     // Any dispatch drops the node's pending input timer; a form submit
     // drops every pending child input timer in that form while keeping
     // sibling debounced inputs independent.

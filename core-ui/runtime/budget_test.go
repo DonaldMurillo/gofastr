@@ -2222,15 +2222,18 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// in place until the response settles instead of clearing before fetch
 		// and clear synchronously on 2xx with a stale guard (2026-12-16,
 		// TestDispatchRPC_RetryKeepsErrorsUntilResponse).
-		// 4532 (4530 measured, +169, plus 2 clearance) after a clicked
-		// checkbox or radio goes back when its request is refused or
-		// unanswered, and an accepted data-cui-confirm sends the new
-		// choice (2026-12-22, TestRefusedCheckableRPCGoesBack). Core only
-		// keeps the fallback for a missing rpc.js, and got smaller.
-		// 4541 (4539 measured, +9, plus 2 clearance) after a radio
-		// replaced while this module loaded is not sent
-		// (TestReplacedRadioRPCIsNotSent).
-		"rpc": 4541,
+		// 4374 measured (+13, 2 clearance) after a radio another one
+		// replaced while this module loaded is not sent (2026-12-22,
+		// TestChoiceRPCKeepsItsSelection).
+		// 5268 (5266 measured, +892, 2 clearance): a clicked checkbox or
+		// radio whose request is refused or unanswered, or whose question
+		// is declined, goes back to the choice the server has. The record
+		// of which choices each request out carries is what overlapping
+		// requests, a save sent since, swapped islands and a double click
+		// on a question need (2026-12-22, TestRefusedCheckableRPCGoesBack,
+		// TestConfirmedCheckableRPC). Core keeps only the put-back for a
+		// missing rpc.js, paid for by dropping guards it repeated.
+		"rpc": 5268,
 	}
 	const coreOverride = 0
 

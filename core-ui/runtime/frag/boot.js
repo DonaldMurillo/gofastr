@@ -26,7 +26,6 @@
     document.addEventListener(eventType, (e) => {
       if (e.defaultPrevented) return;
       const target = _E('closest', e.target, `[data-action-type="${eventType}"], [data-action-${eventType}]`);
-      if (!target) return;
       if (eventType === 'submit') {
         const form = _isF(e.target) ? e.target : _E('closest', e.target, 'form');
         if (form && !document.__fuiStaticDispatch && !_ok.has(form) &&
@@ -34,12 +33,10 @@
       }
 
       const action = _E('getAttribute', target, `data-action-${eventType}`) || _E('getAttribute', target, 'data-action');
-      if (!action) return;
-
       const name = closestAttr(e.target, 'data-component')
         ?? closestAttr(e.target, 'data-widget');
 
-      if (name) {
+      if (name && action) {
         e.preventDefault();
         window.__gofastr.trigger(name, action, { ...collectParams(target), value: e.target.value ?? '', eventType });
       }
@@ -49,10 +46,8 @@
   // Two-way binding: [data-bind]
   document.addEventListener('input', (e) => {
     const target = _E('closest', e.target, '[data-bind]');
-    if (!target) return;
     const key = _E('getAttribute', target, 'data-bind');
-    if (!key) return;
-    window.__gofastr.setState(key, target.value);
+    if (key) window.__gofastr.setState(key, target.value);
   });
 
   // Hydration on first interaction
@@ -221,8 +216,8 @@
     ? submitter.getAttribute('form' + name) : _E('getAttribute', form, name);
   const _formAttrs = (f, s) => [
     _formAttr(f, s, 'action') || location.href,
-    (_formAttr(f, s, 'method') || '').toLowerCase(),
-    (_formAttr(f, s, 'enctype') || '').toLowerCase(),
+    _formAttr(f, s, 'method'),
+    _formAttr(f, s, 'enctype') || '',
     _E('getAttribute', f, 'data-cui-rpc'),
     _E('getAttribute', f, 'data-cui-rpc-method'),
     _E('getAttribute', f, 'data-cui-rpc-body'),
@@ -231,12 +226,14 @@
   const _fdSig = (fd) => [...fd].flatMap(([k, v]) => [k, typeof v === 'string' ? v : (!v.name && !v.size ? 0 : v)]);
   const _ok = new WeakSet();
   Object.assign(window.__gofastr, { _E, _isF, _conn, _els, _eq, _res, _edit, _formAttr, _ok });
-  const _rpcFormFallback = (form, submitter, o) => {
+  // Exported: a widget root's submit listener lives in the widgets MODULE
+  // and prevents the default before awaiting rpc too, so it needs this.
+  const _rpcFormFallback = window.__gofastr._rpcFormFallback = (form, submitter, o) => {
     _warnModuleUnavailable('RPC');
     if (!_conn(form)) return;
     const sub = submitter?.form === form ? submitter : null;
     const a = _formAttrs(form, sub);
-    const method = a[1];
+    const method = (a[1] || '').toLowerCase();
     let curFd;
     try { curFd = o?.fd && _fdSig(new FormData(form, sub)); } catch (_) {}
     // Native submit is correct ONLY for a form the browser could have
@@ -244,7 +241,7 @@
     // payload, submitter, and target attributes have not changed since submission.
     // Otherwise keep the form dirty and surface a visible failure toast.
     if (a[3] !== null || _E('matches', form, '[data-kiln-tool]') ||
-        (method !== 'get' && (method !== 'post' || a[2] === 'application/json')) ||
+        (method !== 'get' && (method !== 'post' || a[2].toLowerCase() === 'application/json')) ||
         (o && ((o.submitter && (!sub || sub.disabled)) || !_eq(o.ed, _edit(form)) || !_eq(o.a, a) ||
                (o.fd && (!curFd || !_eq(_fdSig(o.fd), curFd)))))) {
       _res(form, false);
@@ -258,10 +255,6 @@
     catch (_) {}
     finally { delete form._cuiNativeSubmit; }
   };
-  // The widget-scoped submit listener lives in the widgets MODULE and
-  // prevents the default before awaiting rpc too, so it needs the same
-  // recovery.
-  window.__gofastr._rpcFormFallback = _rpcFormFallback;
   // _rpc hands an interaction to the RPC module once it is in. One that
   // a navigation committed past meanwhile (_navShown moved) is dropped.
   // A confirmed form submission snapshots its FormData, edit baseline, and
@@ -276,16 +269,17 @@
     return loadModule('rpc').then(() => e === G._navShown && G.dispatchRPC(n, s, o), (x) => { if (e === G._navShown) throw x; });
   };
 
-  // _rpcClick dispatches a click on the RPC node n, for the bridge below
-  // and for a mounted widget root alike. It returns nothing when the
-  // click is not n's to take.
-  // runtime/rpc-control-keeps-its-choice
-  const _rpcClick = window.__gofastr._rpcClick = (n, e) => {
-    if (!n || _isF(n) || _E('getAttribute', n, 'data-cui-rpc-trigger') === 'input') return;
-    /^(checkbox|radio)$/.test(n.type) && !_E('getAttribute', n, 'data-cui-confirm') || e.preventDefault();
-    return _rpc(n).catch(() => {
+  // _rpcClick is both click listeners' dispatch, the document's and a
+  // widget root's. Cancelling a radio's or checkbox's click would put
+  // the old choice back, so those keep their default.
+  const _rpcClick = window.__gofastr._rpcClick = (e, n) => {
+    if (!/^(checkbox|radio)$/.test(n.type)) { e.preventDefault(); }
+    _rpc(n, 0, { on: n.checked }).catch(() => {
       _warnModuleUnavailable('RPC');
-      document.getElementsByName(n.name).forEach((c) => c.checked = c.defaultChecked);
+      if (!n.checked && n.type !== 'checkbox') return;
+      n.checked = !n.checked;
+      for (const c of document.getElementsByName(n.name)) if (n.type === 'radio' && c.form === n.form) c.checked = c.defaultChecked;
+      n.dispatchEvent(new Event('change', { bubbles: true }));
     });
   };
 
@@ -302,7 +296,9 @@
       // data-cui-rpc. Two listeners would otherwise both fire on an
       // element carrying each attribute.
       if (_E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
-      _rpcClick(_E('closest', e.target, '[data-cui-rpc],[data-kiln-tool]'), e);
+      const node = _E('closest', e.target, '[data-cui-rpc],[data-kiln-tool]');
+      if (!node || _isF(node) || _E('matches', node, '[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
+      _rpcClick(e, node);
     });
 
     document.addEventListener('submit', (e) => {
@@ -329,12 +325,14 @@
       }
       // A control named matches shadows the form's method (see above).
       if (!_E('matches', form, '[data-cui-rpc],[data-kiln-tool]')) {
-        const [action, method, enctype, , , , target] = _formAttrs(form, sub);
+        const target = _formAttr(form, sub, 'target') ?? document.querySelector('base[target]')?.getAttribute('target');
+        const method = (_formAttr(form, sub, 'method') || '').toLowerCase();
+        const enctype = (_formAttr(form, sub, 'enctype') || '').toLowerCase();
         // Preserve native browsing contexts, dialog submits, image coordinates
         // and plain-text POSTs before any asynchronous module loading.
         if ((target && target.toLowerCase() !== '_self') || method === 'dialog' ||
             sub?.type === 'image' || (method !== 'get' && enctype === 'text/plain')) return;
-        if (!window.__gofastr._sameOrigin(new URL(action, document.baseURI))) return;
+        if (!window.__gofastr._sameOrigin(new URL(_formAttr(form, sub, 'action') || location.href, document.baseURI))) return;
         if (enctype !== 'application/json' && !_E('hasAttribute', form, 'data-cui-spa')) return;
       }
       e.preventDefault();
@@ -377,8 +375,7 @@
     // _moduleMarkers entry, so no scanner picks it up either; vacate
     // panels would then stay empty for the page lifetime. Re-hovers
     // while a fetch is in flight cost nothing: loadModule dedups.
-    const names = node.getAttribute('data-cui-prefetch').split(/\s+/).filter(Boolean);
-    for (const n of names) {
+    for (const n of node.getAttribute('data-cui-prefetch').split(/\s+/).filter(Boolean)) {
       loadModule(n).then(() => _prefetchAttempted.add(node), () => {});
     }
   }
@@ -564,7 +561,7 @@
     }
   }
   function _scanForModules(root) {
-    const scope = root && root.querySelectorAll ? root : document;
+    const scope = root?.querySelectorAll ? root : document;
     for (const { name, selector, idle } of _moduleMarkers.concat(_registered)) {
       // rpc-stub owns static-export clicks. The marker table is shared by all
       // compositions, so skip this one entry instead of fetching dead code.
@@ -577,8 +574,7 @@
       // markers (data-cui-drag-dismiss) on the node handed to us.
       if (!(scope.matches?.(selector) || scope.querySelector(selector))) continue;
       const load = () => loadModule(name).catch(() => {});
-      if (idle) (window.requestIdleCallback || setTimeout)(load);
-      else load();
+      idle ? (window.requestIdleCallback || setTimeout)(load) : load();
     }
   }
   // Re-scan after SPA-nav swaps content. Two phases:
@@ -688,21 +684,18 @@
   // the actionloader module's, which fires only unmarked elements, so the
   // swap a navigation's pass already fired is not fired again when the
   // mutation observer hands the same nodes over a microtask later.
-  const _runMountActions = (root) => {
+  const _runMountActions = () => {
     if (document.__fuiStaticDispatch) return;
     const G = window.__gofastr;
-    if (!G || !G.trigger) return;
-    const scope = root || document;
-    for (const el of scope.querySelectorAll('[data-action-mount]')) {
+    if (!G?.trigger) return;
+    for (const el of document.querySelectorAll('[data-action-mount]')) {
       const action = el.getAttribute('data-action-mount');
       el._cuiM = 1;
-      if (!action) continue;
       const name = closestAttr(el, 'data-component') ?? closestAttr(el, 'data-widget');
-      if (!name) continue;
-      G.trigger(name, action, collectParams(el));
+      if (name && action) G.trigger(name, action, collectParams(el));
     }
   };
-  window.addEventListener('gofastr:navigate', () => _runMountActions(document));
+  window.addEventListener('gofastr:navigate', _runMountActions);
 
   const _initialPass = () => {
     _bootstrapComponentCSS();
@@ -777,7 +770,7 @@
         () => loadModule('activelink').catch(() => {}));
     }
     _injectSignalAria();
-    _runMountActions(document);
+    _runMountActions();
   };
   // A deferred runtime.js runs at readyState 'interactive' but before
   // the deferred action scripts after it, so it waits for

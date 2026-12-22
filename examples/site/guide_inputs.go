@@ -24,7 +24,7 @@ var inputGuides = map[string]componentGuide{
 			{ID: "variants", Title: "Variants", Description: "Try each button to see which variant it uses.", Demo: exampleButtonVariants, Source: []string{"exampleButtonVariants"}},
 			{ID: "sizes", Title: "Sizes and disabled state", Description: "Only the first three buttons update the count.", Demo: exampleButtonSizesAndDisabled, Source: []string{"exampleButtonSizesAndDisabled"}},
 			{ID: "icons", Title: "Icons and shortcuts", Description: "The trash icon still needs a label for screen readers.", Demo: exampleButtonIconsAndShortcut, Source: []string{"exampleButtonIconsAndShortcut"}},
-			{ID: "submit", Title: "Submitting a form", Description: "Enter a note and press Send: Go replies with it. Press Don't send: the same form stays as it is, because that button is type=\"button\".", Demo: exampleButtonSubmit, Source: []string{"exampleButtonSubmit"}},
+			{ID: "submit", Title: "Submitting a form", Description: "Enter a note. Compare Check locally with Send, which waits for a reply from Go.", Demo: exampleButtonSubmit, Source: []string{"exampleButtonSubmit"}},
 		},
 	},
 	"link": {
@@ -72,21 +72,21 @@ var inputGuides = map[string]componentGuide{
 	},
 	"toolbar": {
 		Use:     "Use Toolbar to organize related controls—toggles, menus, copy actions, and buttons—into a single horizontal strip with automatic separators and optional responsive overflow.",
-		Notes:   "Label (aria-label) and at least one non-empty ToolbarGroup are required; empty groups are skipped. Each group with a Label gets its own role=\"group\", and CSS draws a divider between adjacent sibling groups (suppressed under Align: \"between\", where whitespace separates groups) so separators never take focus. The root uses role=\"group\" so every control stays in normal Tab order, which lets ui.Menu, ui.Dropdown, ui.CopyButton, and toggle buttons compose directly inside any group. Set Collapsible: true to collapse trailing unpinned groups into an anchored overflow disclosure popover on narrow widths via headless-toolbar (without script, groups wrap normally), and set Pin: true on any ToolbarGroup that should stay on the bar. Groups collapse whole and from the end, so keep them small, and put the pinned group first or it moves ahead of the groups that collapse. Align accepts \"start\" (default), \"center\", \"end\", or \"between\"; set Plain: true inside existing chrome.",
+		Notes:   "Label (aria-label) and at least one non-empty ToolbarGroup are required; empty groups are skipped. Each group with a Label gets its own role=\"group\", and CSS draws a divider between adjacent sibling groups (suppressed under Align: \"between\", where whitespace separates groups) so separators never take focus. The root uses role=\"group\" so every control stays in normal Tab order, which lets ui.Menu, ui.Dropdown, ui.CopyButton, and toggle buttons compose directly inside any group. Set Collapsible: true to collapse trailing unpinned groups into an anchored overflow disclosure popover on narrow widths via headless-toolbar (without script, groups wrap normally), and set Pin: true on any ToolbarGroup that should stay on the bar. Align accepts \"start\" (default), \"center\", \"end\", or \"between\"; set Plain: true inside existing chrome.",
 		Related: []string{"button", "menu", "actionlist", "filtertoolbar", "cluster"},
 		Symbols: []string{"Toolbar", "ToolbarConfig", "ToolbarGroup"},
 		Examples: []componentExample{
 			{
 				ID:          "example",
 				Title:       "Rich text toolbar with toggles, menus, and responsive collapse",
-				Description: "Pair pressed-state toggle buttons (interactive.ToggleLocal + BindAttr on aria-pressed) with an Add menu, copy button, and Export menu. On a phone, Collapsible: true keeps the groups that fit on the bar, the pinned Text style first, and moves the rest into an overflow popover.",
+				Description: "Pair pressed-state toggle buttons (interactive.ToggleLocal + BindAttr on aria-pressed) with an Insert menu, a copy button and an Export menu. Collapsible: true moves whole groups, last first, into an overflow popover when the bar is too narrow, so keep a control that should stay in a small group of its own, as Insert is here.",
 				Demo:        exampleToolbarGrouped,
 				Source:      []string{"exampleToolbarGrouped", "toolbarToggleButton", "toolbarDone"},
 			},
 			{
 				ID:          "plain-between",
 				Title:       "Plain bar with split alignment and pinned publish actions",
-				Description: "Combine Plain: true, Align: \"between\", and Collapsible: true with Pin: true on the Publish group, which comes first, so Save draft and Publish keep their place while Destinations and Options collapse on phones.",
+				Description: "Combine Plain: true, Align: \"between\", and Collapsible: true with Pin: true on the Publish group so Save draft and Publish stay visible while the other groups collapse into overflow on phones. The pinned group comes first, so the bar keeps the same order at every width.",
 				Demo:        exampleToolbarPlainBetween,
 				Source:      []string{"exampleToolbarPlainBetween", "toolbarDone"},
 			},
@@ -116,7 +116,7 @@ var inputGuides = map[string]componentGuide{
 	},
 	"shortcuthint": {
 		Use:     "Use ShortcutHint to render keyboard chords as platform-aware keycaps and optionally bind the chord to click a control on the page.",
-		Notes:   "Chord is required (for example \"Mod+K\", \"Alt+L\", \"Esc\", \"Space\", \"Up\", or \"?\"). Mod renders ⌘ on macOS and Ctrl elsewhere, and Alt renders ⌥ on macOS and Alt elsewhere, purely in CSS via html[data-cui-os]. Hints hide on coarse-pointer touch-only devices unless AlwaysShow: true is set (used by ShortcutList and docs). Setting BindTarget to a CSS selector wires headless-navigation to click that element on keydown; unmodified keys are ignored inside text fields, while Mod and Alt chords still fire (including macOS Option-composed keys via e.code). For a single button, ButtonConfig.Shortcut with ID wires both the hint and aria-keyshortcuts automatically.",
+		Notes:   "Chord is required (for example \"Mod+K\", \"Alt+R\", \"Esc\", \"Space\", \"Up\", or \"?\"). Mod renders ⌘ on macOS and Ctrl elsewhere, and Alt renders ⌥ on macOS and Alt elsewhere, purely in CSS via html[data-cui-os]. Hints hide on coarse-pointer touch-only devices unless AlwaysShow: true is set (used by ShortcutList and docs). Setting BindTarget to a CSS selector wires headless-navigation to click that element on keydown; unmodified keys are ignored inside text fields, while Mod and Alt chords still fire (including macOS Option-composed keys via e.code). For a single button, ButtonConfig.Shortcut with ID wires both the hint and aria-keyshortcuts automatically. A chord another program has claimed never reaches the page: the NVIDIA app, for one, takes Alt+R on Windows.",
 		Related: []string{"kbd", "button", "commandpalette", "globalsearch"},
 		Symbols: []string{"ShortcutHint", "ShortcutHintConfig", "ShortcutList", "ShortcutItem"},
 		Examples: []componentExample{
@@ -130,14 +130,14 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "on-button",
 				Title:       "Inline shortcut on a Button",
-				Description: "Pass Shortcut and ID directly on ButtonConfig to render the platform hint inside the button (⌥ L on macOS, Alt L on Windows/Linux) with aria-keyshortcuts; touch-only devices hide inline button hints automatically. Pick a chord nothing else on the reader's machine takes: the NVIDIA and AMD overlays both claim Alt+R.",
+				Description: "Pass Shortcut and ID directly on ButtonConfig to render the platform hint inside the button (⌥ L on macOS, Alt L on Windows/Linux) with aria-keyshortcuts; touch-only devices hide inline button hints automatically.",
 				Demo:        exampleShortcutHintOnButton,
 				Source:      []string{"exampleShortcutHintOnButton"},
 			},
 			{
 				ID:          "chord-reference",
 				Title:       "Chord reference with ShortcutList",
-				Description: "Pair ui.ShortcutList with ShortcutItem rows for a cheat sheet. The list only names keys and binds none of them; the ones below work on this page. ShortcutList sets AlwaysShow: true so keycaps stay visible on phones and tablets.",
+				Description: "Pair ui.ShortcutList with ShortcutItem rows for a cheat sheet. The rows only describe chords and bind none of them; a chord works only where a control on the page binds it. ShortcutList sets AlwaysShow: true so keycaps stay visible on phones and tablets.",
 				Demo:        exampleShortcutHintChords,
 				Source:      []string{"exampleShortcutHintChords"},
 			},
@@ -159,7 +159,7 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "chords-and-sequences",
 				Title:       "Nested chords and menu paths",
-				Description: "Nest html.Kbd elements for chords, key sequences, and menu paths: the built-in floor boxes only leaf <kbd> tags so wrappers never double-border. Kbd names keys and binds nothing, so pressing these does nothing here.",
+				Description: "Nest html.Kbd elements for chords, key sequences, and menu paths: the built-in floor boxes only leaf <kbd> tags so wrappers never double-border.",
 				Demo:        exampleKbdNested,
 				Source:      []string{"exampleKbdNested"},
 			},
@@ -225,7 +225,7 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Help, required, server-error and disabled states",
-				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled field in one form. The pattern attribute refuses a bad value in the browser, title says why, and the server checks the same patterns again.",
+				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled field in one form. The browser checks the slug and the domain against their patterns, and the runtime's POST has the server check both again.",
 				Demo:        exampleTextFieldStates,
 				Source:      []string{"exampleTextFieldStates"},
 			},
@@ -400,7 +400,7 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "domain",
 				Title:       "Fixed URL prefix, suffix, and disabled state",
-				Description: "Wrap a text Control with Prepend and Append to capture only the editable subdomain segment, which the browser and the server check against one pattern, or disable the inner Control to mute the whole group.",
+				Description: "Wrap a text Control with Prepend and Append to capture only the editable subdomain segment, or disable the inner Control to mute the whole group.",
 				Demo:        exampleInputGroupDomain,
 				Source:      []string{"exampleInputGroupDomain"},
 			},
@@ -519,9 +519,9 @@ func exampleButtonSubmit() render.HTML {
 			ui.Cluster(ui.ClusterConfig{},
 				ui.Button(ui.ButtonConfig{Label: "Send", Type: "submit", Variant: ui.ButtonPrimary}),
 				interactive.SetLocal(
-					ui.Button(ui.ButtonConfig{Label: "Don't send", Variant: ui.ButtonSecondary}),
+					ui.Button(ui.ButtonConfig{Label: "Check locally", Variant: ui.ButtonSecondary}),
 					"guide-btn-submit-result",
-					"Nothing was sent. The note is still in the form.",
+					"The Check locally button ran in the browser. Nothing was posted.",
 				),
 				ui.Button(ui.ButtonConfig{Label: "Reset", Type: "reset", Variant: ui.ButtonGhost}),
 			),
@@ -538,7 +538,7 @@ func exampleLinkVariants() render.HTML {
 		html.Paragraph(html.TextConfig{},
 			render.Text("Read the "),
 			ui.Link(ui.LinkConfig{Href: "/docs/", Text: "framework documentation"}),
-			render.Text(" (opens in this tab; Back returns here)."),
+			render.Text(" for server-rendered routing and reactivity."),
 		),
 		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
 			ui.Link(ui.LinkConfig{Href: "/components/button", Text: "Button", Variant: ui.LinkTitle}),
@@ -588,7 +588,7 @@ func exampleCopyButtonWithFeedback() render.HTML {
 		ui.CopyButton(ui.CopyButtonConfig{
 			ID:           "guide-copy-cmd-btn",
 			Target:       "guide-copy-cmd",
-			Label:        "Copy",
+			Label:        "Copy command",
 			CopiedLabel:  "Copied",
 			FailedLabel:  "Clipboard blocked",
 			AnnounceText: "Copied command to clipboard",
@@ -671,12 +671,17 @@ func exampleToolbarGrouped() render.HTML {
 					},
 				},
 				{
-					Label: "Add",
+					Label: "Insert",
 					Children: []render.HTML{
 						ui.Menu(ui.MenuConfig{
-							ID:    "guide-toolbar-add",
-							Label: "Add",
+							ID:    "guide-toolbar-insert",
+							Label: "Insert",
+							// The glyph alone, named by its Label, so Insert fits beside
+							// Text style on a phone.
+							TriggerHTML: ui.Icon("plus", ui.IconConfig{Size: "18", AriaLabel: "Insert"}),
 							Items: []ui.MenuItem{
+								{Label: "Copy Markdown snippet", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Copy: &ui.MenuCopy{Target: "guide-toolbar-snippet", Toast: "Copied Markdown"}},
+								{Separator: true},
 								{Label: "Code block", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Do: toolbarDone("Code block added")},
 								{Label: "Link", Icon: ui.Icon("link", ui.IconConfig{Size: "16"}), Do: toolbarDone("Link added")},
 							},
@@ -684,7 +689,7 @@ func exampleToolbarGrouped() render.HTML {
 					},
 				},
 				{
-					Label: "Share",
+					Label: "Copy and export",
 					Children: []render.HTML{
 						ui.CopyButton(ui.CopyButtonConfig{
 							Target:      "guide-toolbar-snippet",
@@ -701,6 +706,7 @@ func exampleToolbarGrouped() render.HTML {
 							Items: []ui.MenuItem{
 								{Label: "Formats", Children: []ui.MenuItem{
 									{Label: "Copy Markdown", Copy: &ui.MenuCopy{Target: "guide-toolbar-snippet", Toast: "Copied Markdown"}},
+									{Separator: true},
 									{Label: "HTML", Do: toolbarDone("Exported as HTML")},
 								}},
 								{Separator: true},
@@ -887,11 +893,12 @@ func exampleShortcutHintOnButton() render.HTML {
 func exampleShortcutHintChords() render.HTML {
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
 		ui.ShortcutList(context.Background(), []ui.ShortcutItem{
-			{Chord: "Mod+K", Label: "Search the site"},
-			{Chord: "Down", Label: "Next search result"},
-			{Chord: "Esc", Label: "Close the search"},
-			{Chord: "Mod+Shift+K", Label: "Ping the counter above"},
-			{Chord: "Alt+L", Label: "Load latest, above"},
+			{Chord: "Mod+K", Label: "Open command search"},
+			{Chord: "Alt+L", Label: "Load latest"},
+			{Chord: "Mod+Shift+Enter", Label: "Publish and close"},
+			{Chord: "Esc", Label: "Dismiss active dialog"},
+			{Chord: "Up", Label: "Previous result"},
+			{Chord: "?", Label: "Open keyboard shortcuts"},
 		}),
 	)
 }
@@ -1114,8 +1121,8 @@ func exampleTextFieldStates() render.HTML {
 			MaxLength:    32,
 			AutoComplete: "off",
 			ExtraAttrs: html.Attrs{
-				"pattern": workspaceSlugPattern,
-				"title":   "Use lowercase letters, with single hyphens between them.",
+				"pattern": "[a-z]+(?:-[a-z]+)*",
+				"title":   "Use lowercase letters, with single hyphens between words",
 			},
 		}),
 		ui.TextField(ui.TextFieldConfig{
@@ -1124,11 +1131,11 @@ func exampleTextFieldStates() render.HTML {
 			Label:    "Custom domain",
 			Value:    "bad domain",
 			Help:     "Point a CNAME record before verifying.",
-			Error:    "Enter a hostname without spaces, like app.example.com.",
+			Error:    "Must be a valid hostname without spaces.",
 			Required: true,
 			ExtraAttrs: html.Attrs{
-				"pattern": hostnamePattern,
-				"title":   "Enter a hostname without spaces, like app.example.com.",
+				"pattern": "(?:[a-z0-9]+(?:-+[a-z0-9]+)*[.])+[a-z]{2,}",
+				"title":   "Use a hostname such as app.example.com",
 			},
 		}),
 		ui.TextField(ui.TextFieldConfig{
@@ -1647,7 +1654,7 @@ func exampleInputGroupDomain() render.HTML {
 				Label:    "Workspace URL",
 				For:      "guide-ig-subdomain",
 				Required: true,
-				Help:     "Enter only the subdomain: letters, digits and hyphens.",
+				Help:     "Enter only the subdomain segment: lowercase letters, numbers, and hyphens.",
 				Input: func(c headless.FieldControl) render.HTML {
 					return ui.InputGroup(ui.InputGroupConfig{
 						Prepend: render.Text("https://"),
@@ -1656,11 +1663,11 @@ func exampleInputGroupDomain() render.HTML {
 							Type:         "text",
 							Name:         "subdomain",
 							Value:        "acme",
+							MaxLength:    63,
 							NoSpellCheck: true,
 							ExtraAttrs: html.Attrs{
-								"pattern":   subdomainPattern,
-								"maxlength": "63",
-								"title":     "Use lowercase letters, digits and hyphens, with no hyphen at either end.",
+								"pattern": subdomainPattern,
+								"title":   "Use lowercase letters, numbers, and hyphens, starting and ending with a letter or number",
 							},
 						}),
 						Append: render.Text(".gofastr.app"),

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -95,6 +97,59 @@ func TestTextareaSummaryDemoValidation(t *testing.T) {
 	}
 	if rec := post(`{"incident_summary":"` + strings.Repeat("x", 5<<10) + `"}`); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized summary = %d, want 413", rec.Code)
+	}
+}
+
+// The browser's pattern attribute is advice: the endpoint refuses the
+// same values on its own.
+func TestSubdomainDemoValidation(t *testing.T) {
+	app := newTestApp(t)
+	for subdomain, want := range map[string]int{
+		"acme-2":                http.StatusOK,
+		"acme qe.#$%@":          http.StatusBadRequest,
+		"a.b":                   http.StatusBadRequest,
+		"acme-":                 http.StatusBadRequest,
+		"acme\n":                http.StatusBadRequest,
+		strings.Repeat("a", 64): http.StatusBadRequest,
+	} {
+		body, err := json.Marshal(map[string]string{"subdomain": subdomain})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/__site/inputgroup/subdomain", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("subdomain %q = %d (%s), want %d", subdomain, rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
+func TestTextFieldDemoValidation(t *testing.T) {
+	app := newTestApp(t)
+	for _, tc := range []struct {
+		slug, domain string
+		want         int
+		field        string
+	}{
+		{"acme-ops", "app.example.com", http.StatusNoContent, ""},
+		{"12!@# ASDF^*()", "app.example.com", http.StatusBadRequest, "workspace_slug"},
+		{"acme-ops", "bad domain still bad", http.StatusBadRequest, "custom_domain"},
+		{"acme--ops", "app.example.com", http.StatusBadRequest, "workspace_slug"},
+		{"acme-ops", "app-.example.com", http.StatusBadRequest, "custom_domain"},
+	} {
+		body, err := json.Marshal(map[string]string{"workspace_slug": tc.slug, "custom_domain": tc.domain})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/__site/textfield/workspace", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		if rec.Code != tc.want || !strings.Contains(rec.Body.String(), tc.field) {
+			t.Errorf("slug %q domain %q = %d (%s), want %d naming %q", tc.slug, tc.domain, rec.Code, rec.Body.String(), tc.want, tc.field)
+		}
 	}
 }
 
