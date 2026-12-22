@@ -343,6 +343,7 @@ func appSpecEnumDistribution(seedKey, col string, values []string, weights map[s
 
 func validateAppSpecSeedTypes(bp AppSpec, entitiesByName map[string]framework.EntityDeclaration) error {
 	var errs schemaErrors
+	refs := newSeedRefs(bp, entitiesByName)
 	for _, seed := range bp.Seed {
 		decl, known := entitiesByName[seed.Entity]
 		if !known {
@@ -354,6 +355,7 @@ func validateAppSpecSeedTypes(bp AppSpec, entitiesByName map[string]framework.En
 		}
 		validateSeedOwner(&errs, bp, decl)
 		validateSeedBoots(&errs, bp, decl, seed)
+		refs.check(&errs, seed)
 	}
 	return errs.err()
 }

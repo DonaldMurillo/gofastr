@@ -209,6 +209,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr validate` refuses demo data whose relation names a row that is not
+  there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
+  value. It used to pass, and the generated app then stopped at its first start
+  with a foreign key error. The docs now describe how a
+  [seed row names another row](framework/docs/content/app-spec.md#seed-data-seed).
 - A CLI made with `gofastr generate cli --from-openapi` can
   [download a file of any size](framework/docs/content/app-cli.md). It stopped
   with an error at 1 MiB. The OpenAPI document must declare the answer's media

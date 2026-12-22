@@ -287,6 +287,7 @@ seed:
 ```
 
 - `rows:` are written by hand. Each row sets every required field that has no default. A `null` counts as no value, even where the field has a default. A unique value appears once. An `image` or `file` value is an `http` or `https` URL, since a seed uploads nothing.
+- A relation names a row that is seeded before it, by a value the row holds: `plan_id: "@plans.name=Team"`. The app puts that row's id in its place. A plain id works too, when the other row sets its own `id`. `gofastr validate` refuses a value that no earlier row holds, unless a hook on that entity or an `after_create` hook may supply the row.
 - `count:` generates that many rows. Text, numbers and enums stay inside the field's `min` and `max`, and a unique field gets a different value on each row. An optional field that no generated value fits (a `pattern`, or a unique field with no values left) stays blank.
 - `count:` fills no relation, date, timestamp, JSON or file field. If one is required and has no default, write `rows:` instead.
 - Rows of an entity with an `owner_field` belong to the admin the app creates, so seeding one needs `app.auth.enabled: true`, `app.admin.seed_email` and `app.admin.seed_password`.

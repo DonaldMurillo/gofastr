@@ -3,6 +3,7 @@ summary: An app spec's seed section, its decoding, the demo rows a seed count ge
 code:
   - cmd/gofastr/internal/appspec/seed.go
   - cmd/gofastr/internal/appspec/seed_boot.go
+  - cmd/gofastr/internal/appspec/seed_refs.go
   - cmd/gofastr/internal/appspec/seed_values.go
 docs:
   - framework/docs/content/app-spec.md
@@ -64,6 +65,11 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestSeedRefusesWhatTheFirstStartRefuses
       - test: cmd/gofastr/internal/appspec.TestSeedAcceptsWhatTheFirstStartAccepts
+  - id: a-relation-names-an-earlier-row
+    rule: Validate refuses, naming the row, the field and the value, a written seed row whose relation names an "@entity.field=value" or an id that no row seeded before it holds; it leaves alone a target the spec does not seed, one a hook may fill, and a value whose stored form the spec does not show.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedRefusesAReferenceNoRowAnswers
+      - test: cmd/gofastr/internal/appspec.TestSeedAcceptsAReferenceARowMayAnswer
   - id: owned-seed-rows-need-the-admin
     rule: Validate refuses a seed block for an entity with an owner field unless auth is on and the spec sets the admin's seed email and seed password, and names the settings that are missing; a fragment without an app section is not judged.
     enforced_by:
