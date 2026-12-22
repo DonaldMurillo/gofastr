@@ -37,6 +37,7 @@ Press **Alt+Shift+L** on any dev page to toggle an overlay outlining `data-cui-l
 | `dev_status` | The phase (`building`, `build-failed`, `starting`, `running`, `exited` or `stopped`), the build number and the URL. After a failed build it has the compiler error. After a crash it has the app's last output. |
 | `dev_output` | The last lines of the build and the app, with request panics and their stacks. Covers the current build. Arguments: `lines` (default 100, at most 1000), `contains`, `all_builds`. |
 | `dev_restart` | Rebuilds and restarts the app, waits, and answers as `dev_status` does. A save already does this. |
+| `dev_call` | Calls a tool of the app by its name, for a client that does not list it yet, or lists them all with their arguments. |
 | `browser_open` | Opens a page in a headless browser. Returns the status, console output, failed requests, sideways overflow, and an outline of the page with a reference on every element. `as` signs in as a user. `phone`, `width`, `height` and `scheme` set the window. |
 | `browser_act` | Clicks, fills, presses keys, selects, hovers and scrolls, in one list of steps, and returns the page after them. |
 | `browser_screenshot` | A PNG of the window, one element, or the full page. |
@@ -83,6 +84,35 @@ The client runs `gofastr dev mcp`; you never type it. It stays connected while t
 The record is in `.gofastr/dev/`: `key`, `state.json`, `output.log` and `output.old.log`, about 2 MiB at most. The files are readable by you only and Git ignores them. They hold whatever the app prints, so an app that prints a secret puts it there too. With the record on, the app's stdout and stderr are pipes. The [log battery](log.md) still prints its colored console, but a program that checks for a terminal itself will not find one.
 
 The app's `/mcp` serves `dev_status`, `dev_output`, `app_pages`, `app_entities` and `app_find_route` too, while the app is up. Under `gofastr dev`, GoFastr mounts `/mcp` automatically with introspection tools (`app_routes`, `app_readiness`, `app_config`), module toggles, all CRUD entity data tools, and—when `battery/log` is mounted—debug log tools (`log_recent`, `log_filter`, `log_metrics`, `log_set_level`). See [Agent-ready](agent-ready.md).
+
+### Add your own tools
+
+Give the agent a tool for a step your project repeats, such as filling the database with test data. Add it before the app starts:
+
+<!-- gofastr:compile
+import "context"
+import "github.com/DonaldMurillo/gofastr/framework"
+import "github.com/DonaldMurillo/gofastr/core/schema"
+var app = framework.NewApp()
+func seedOrders(ctx context.Context, count any) error { return nil }
+-->
+```go
+app.AddDevTool(framework.DevTool{
+	Name:        "seed_orders",
+	Description: "Add test orders for ada@example.com. count is how many.",
+	Input:       []schema.Field{{Name: "count", Type: schema.Int, Required: true}},
+	Run: func(ctx context.Context, args map[string]any) (any, error) {
+		return "seeded", seedOrders(ctx, args["count"])
+	},
+})
+```
+
+- **`Run`** has 25 seconds. It returns text, a value to send as JSON, or an `mcp.ToolResult`. The agent also gets its error, its panic with the stack, and what it printed.
+- **`ReadOnly: true`** says that the tool changes nothing. Without it, a client may ask you before each call.
+- **To replace a GoFastr tool,** use its name. A `dev_user_create` of yours can also create the user's workspace. The names `dev_status`, `dev_output`, `dev_restart`, `dev_call`, `dev_session` and those that start with `browser_` are taken.
+- **To change who `as` signs in and how,** pass your own `framework.DevPeople` to `app.SetDevPeople`. `battery/auth` then leaves it in place. To change only a part, wrap the one `app.DevPeople()` returns once auth is attached.
+
+Only `gofastr dev mcp` can call these tools. Outside `gofastr dev` both calls do nothing, so a deployed app never has them. An agent can write one too: it is there after the rebuild. An MCP client that does not refresh its tool list can call it through `dev_call`.
 
 ## Common mistakes
 

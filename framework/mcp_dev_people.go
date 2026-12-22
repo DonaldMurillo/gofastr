@@ -23,6 +23,14 @@ type DevPeople interface {
 	DevSession(ctx context.Context, who string) (*http.Cookie, error)
 }
 
+// DevPeople is what SetDevPeople was given, to wrap or to leave in place, or nil.
+func (a *App) DevPeople() DevPeople {
+	if a.devInspect == nil {
+		return nil
+	}
+	return a.devInspect.people
+}
+
 // SetDevPeople hands the dev tools the app's accounts. It does nothing outside gofastr dev.
 func (a *App) SetDevPeople(p DevPeople) {
 	if a.devInspect != nil {

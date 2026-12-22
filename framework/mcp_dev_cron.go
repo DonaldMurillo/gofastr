@@ -9,7 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 )
 
-const devCronBudget = 25 * time.Second
+const devToolBudget = 25 * time.Second
 
 func (a *App) devCronTools() []mcpToolSpec {
 	return []mcpToolSpec{{
@@ -43,7 +43,7 @@ func (a *App) toolDevCron(ctx context.Context, params map[string]any) (any, erro
 }
 
 func (a *App) runDevCron(ctx context.Context, name string) (any, error) {
-	ctx, cancel := context.WithTimeout(ctx, devCronBudget)
+	ctx, cancel := context.WithTimeout(ctx, devToolBudget)
 	defer cancel()
 	for _, s := range a.crons {
 		mark, start := devstate.MarkOutput(a.devInspect.dir), time.Now()

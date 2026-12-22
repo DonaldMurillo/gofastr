@@ -233,6 +233,10 @@ invariants:
     enforced_by:
       - test: battery/auth.TestDevSessionDoesNotSkipASecondFactor
       - test: battery/auth.TestDevSessionSignsInByEmailOrID
+  - id: own-dev-people-kept
+    rule: Attaching the manager hands its accounts to the dev tools only when the app has set none.
+    enforced_by:
+      - test: battery/auth.TestAttachLeavesTheAppsOwnDevPeople
 decisions:
   - id: logout-clear-site-data-skips-cookies
     date: 2026-11-17

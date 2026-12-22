@@ -48,9 +48,14 @@ few lines, and link the PR or the docs page for the rest.
   already have, open its database with `tracing.OpenDB`. See
   [the tools and who can call them](framework/docs/content/dev-livereload.md#dev-loop--agents).
 
+- **Add your own tools to `gofastr dev mcp`.** `app.AddDevTool` gives the
+  agent a tool for a step your project repeats, or replaces one of GoFastr's.
+  It does nothing outside `gofastr dev`. See
+  [Add your own tools](framework/docs/content/dev-livereload.md#add-your-own-tools).
+
 - New in the packages under those tools: `tracing.WithStatements`,
   `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
-  and `App.SetDevPeople`.
+  `App.SetDevPeople` and `App.DevPeople`.
 
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with optional byte and idle

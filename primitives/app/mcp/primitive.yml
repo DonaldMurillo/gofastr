@@ -195,6 +195,15 @@ invariants:
     rule: Outside gofastr dev, with MCP opted out, or without a keyed record, an app records no request and registers none of these tools.
     enforced_by:
       - test: framework.TestDevInspectorNeedsTheDevLoop
+  - id: app-adds-its-own-dev-tools
+    rule: AddDevTool serves the app's tool behind the loop's key, in place of the built-in tool of its name, answers its error, panic and output, and does nothing outside gofastr dev.
+    enforced_by:
+      - test: framework.TestAppAddsItsOwnDevTools
+      - test: framework.TestAddDevToolShowsWhatItPrinted
+  - id: uncallable-dev-tool-panics
+    rule: Under gofastr dev, AddDevTool panics on a tool without a name, description or Run, on a repeated name or one gofastr dev mcp reserves, and once the tools are served.
+    enforced_by:
+      - test: framework.TestAddDevToolRefusesAToolNobodyCouldCall
   - id: dev-request-shows-no-cookie-value
     rule: dev_request and dev_requests leave out the value of every Set-Cookie and of every query parameter whose name isDefaultSensitiveField matches.
     enforced_by:
@@ -356,3 +365,22 @@ decisions:
       - option: Add a tool that runs any statement.
         why: A write past the app skips its validation, hooks and owner scope, and leaves rows the app could never make; dev_request and the entity tools change data through the app.
     upholds: [dev-db-query-only-reads]
+  - id: dev-tools-show-panic-text
+    date: 2026-12-22
+    status: accepted
+    decision: The keyed dev tools answer with a panic's scrubbed text and stack, an exception to error-and-panic-text-only-in-operator-logs, made with the owner's leave, for gofastr dev alone.
+    rejected:
+      - option: Answer with the panic's Go type and leave its text to the log.
+        why: The holder of the loop's key already reads that log through dev_output, so the agent would make a second call for the same text and nothing would be kept from it.
+    revisit_if: These tools are served anywhere but under gofastr dev, or without the loop's key.
+    upholds: [dev-inspection-needs-the-loops-key, dev-inspection-dev-loop-only]
+  - id: own-dev-tools-in-the-app
+    date: 2026-12-22
+    status: accepted
+    decision: A project adds dev tools in Go on its App, and one with a built-in tool's name replaces it.
+    rejected:
+      - option: List shell commands as tools in gofastr.settings.yml.
+        why: A coding agent already runs shell commands, while the app's own services, hooks and database are only in its process.
+      - option: Refuse the names of built-in tools.
+        why: An app whose accounts need more than a user row would have to leave dev_user_create listed beside its own, and the agent would pick the wrong one.
+    upholds: [app-adds-its-own-dev-tools]

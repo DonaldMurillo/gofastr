@@ -362,9 +362,11 @@ Under `gofastr dev`, an app registers more tools. They exist only there: a deplo
 - **For every client of `/mcp`, read-only:** `dev_status`, `dev_output`, `app_pages`, `app_entities`, `app_find_route`.
 - **For `gofastr dev mcp` only,** which sends the loop's key: `dev_request`, `dev_requests`, `dev_db_schema`, `dev_db_query`, `dev_users`, `dev_user_create`, `dev_session` and `dev_cron`. `dev_session` signs in the bridge's browser and is not listed to the agent.
 
-`gofastr dev mcp` serves `dev_status` and `dev_output` over stdio while the app is down, and adds `dev_restart` and the `browser_` tools.
+`gofastr dev mcp` serves `dev_status` and `dev_output` over stdio while the app is down, and adds `dev_restart`, `dev_call` and the `browser_` tools.
 
-An app with its own accounts can offer them to these tools: implement `framework.DevPeople` and pass it to `app.SetDevPeople` before the app starts. `battery/auth` does this for you. Outside `gofastr dev` the call does nothing. See [Dev loop + agents](dev-livereload.md#dev-loop--agents) for the arguments, client setup and opt-out.
+An app with its own accounts can offer them to these tools: implement `framework.DevPeople` and pass it to `app.SetDevPeople` before the app starts. `battery/auth` does this for you. Outside `gofastr dev` the call does nothing.
+
+An app adds or replaces dev tools with `app.AddDevTool`: see [Add your own tools](dev-livereload.md#add-your-own-tools). See [Dev loop + agents](dev-livereload.md#dev-loop--agents) for the arguments, client setup and opt-out.
 
 ## MCP Apps & widget client
 

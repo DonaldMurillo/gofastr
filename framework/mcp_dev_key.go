@@ -17,6 +17,8 @@ type devInspector struct {
 	key      string
 	requests devRequestLog
 	people   DevPeople
+	added    []DevTool
+	served   bool
 }
 
 func newDevInspector() *devInspector {

@@ -50,6 +50,14 @@ invariants:
     rule: dev_restart asks the running loop to rebuild and answers once that build has settled, and starts no loop.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestBridgeRestartAsksTheLoop
+  - id: dev-call-reaches-only-the-apps-tools
+    rule: dev_call sends a named call to the app and lists the app's tools without one, and refuses every name the bridge keeps, dev_session among them.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestDevCallReachesAToolTheClientDoesNotKnow
+  - id: own-names-are-reserved
+    rule: devstate.Reserved knows every name the bridge keeps from the app's list.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestBridgesOwnNamesAreReserved
 decisions:
   - id: bridge-beside-the-loop
     date: 2026-12-21
