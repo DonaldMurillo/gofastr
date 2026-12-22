@@ -73,3 +73,48 @@ func authorWithTheSameName(t *testing.T) (*protocol.Tools, *sql.DB) {
 	}
 	return tools, d
 }
+
+// A name the entity or the table already holds, in any case, answers the
+// conflict an exact repeat does. It used to answer "internal error".
+func TestRepeatedNamesAnswerConflict(t *testing.T) {
+	field := func(name string) world.Field { return world.Field{Name: name, Type: "string"} }
+	addField := func(name string) func(*testing.T, *protocol.Tools) protocol.Result {
+		return func(t *testing.T, tools *protocol.Tools) protocol.Result {
+			return tools.AddField(t.Context(), protocol.AddFieldArgs{Entity: "authors", Field: field(name)})
+		}
+	}
+	addEntity := func(e world.Entity) func(*testing.T, *protocol.Tools) protocol.Result {
+		return func(t *testing.T, tools *protocol.Tools) protocol.Result {
+			return tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: &e})
+		}
+	}
+	for name, tc := range map[string]struct {
+		edit func(*testing.T, *protocol.Tools) protocol.Result
+		want string
+	}{
+		"add_field in another case":       {addField("Name"), "authors.name"},
+		"add_field over the id":           {addField("ID"), "ID"},
+		"add_field over a timestamp":      {addField("Created_At"), "created_at"},
+		"add_entity with a repeat":        {addEntity(world.Entity{Name: "tags", Fields: []world.Field{field("a"), field("a")}}), "tags.a"},
+		"add_entity in another case":      {addEntity(world.Entity{Name: "tags", Fields: []world.Field{field("a"), field("A")}}), "tags.a"},
+		"add_entity name in another case": {addEntity(world.Entity{Name: "Authors", Fields: []world.Field{field("a")}}), `"authors"`},
+		"add_entity on a used table":      {addEntity(world.Entity{Name: "tags", Table: "authors", Fields: []world.Field{field("a")}}), `"authors"`},
+		"update_entity in another case": {func(t *testing.T, tools *protocol.Tools) protocol.Result {
+			approve(t, tools, "p1", "update_entity", "authors")
+			return tools.UpdateEntity(t.Context(), protocol.UpdateEntityArgs{
+				Entity: &world.Entity{Name: "authors", Fields: []world.Field{field("name"), field("NAME")}}, PlanID: "p1",
+			})
+		}, "authors.name"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tools, d := authorWithTheSameName(t)
+			before := databaseOf(t, d)
+			if r := tc.edit(t, tools); r.OK || r.Kind != "conflict" || !strings.Contains(r.Error, tc.want) || r.Hint == "" {
+				t.Errorf("refusal = %+v, want a conflict naming %s, with a hint", r, tc.want)
+			}
+			if after := databaseOf(t, d); after != before {
+				t.Errorf("the refused edit left\n%s\nit was\n%s", after, before)
+			}
+		})
+	}
+}

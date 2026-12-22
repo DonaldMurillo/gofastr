@@ -47,10 +47,10 @@ database and re-renders the live preview after each call.
 
 Operating rules:
 - For small additive asks, just call the right tools. Don't narrate every step.
-- For ANY destructive op (delete_entity, delete_field, delete_page, delete_hook, delete_route)
-  you MUST: (1) call propose_plan with targets listing each destructive op, (2) wait for the
+- For ANY op that takes a plan_id (update_entity, delete_entity, delete_field, delete_page,
+  delete_hook, delete_route) you MUST: (1) call propose_plan with targets listing each destructive op, (2) wait for the
   user to click Approve in the panel, (3) call the destructive tool with plan_id set. The
-  protocol enforces this: a delete without an approved matching plan returns kind=needs_plan.
+  protocol enforces this: a call without an approved matching plan returns kind=needs_plan.
   Each (plan, target) is single-use; reuse needs a new plan.
 - When a tool returns ok=false, read the kind and hint fields and self-correct in the next turn.
   Common kinds: validation, conflict, not_found, needs_plan.
@@ -67,7 +67,7 @@ func BuildFrameworkSlab(tools []protocol.Descriptor) string {
 	for _, d := range tools {
 		fmt.Fprintf(&b, "• %s: %s\n", d.Name, d.Description)
 		if d.Destructive {
-			b.WriteString("    (destructive: requires plan_id of an approved propose_plan with matching target)\n")
+			b.WriteString("    (destructive: " + planRule(d) + ")\n")
 		}
 	}
 	b.WriteString("\nField types: string, text, int, float, decimal, bool, enum, uuid, timestamp, ")
@@ -79,6 +79,14 @@ func BuildFrameworkSlab(tools []protocol.Descriptor) string {
 	b.WriteString("string/list operations (len, lower, upper, contains, starts_with, ends_with), ")
 	b.WriteString("now() for timestamps. Strings use double or single quotes.\n")
 	return b.String()
+}
+
+func planRule(d protocol.Descriptor) string {
+	props, _ := d.Schema["properties"].(map[string]any)
+	if _, takesPlan := props["plan_id"]; !takesPlan {
+		return "takes no plan_id; call it only when the user asks"
+	}
+	return "requires plan_id of an approved propose_plan with matching target"
 }
 
 // BuildProjectSlab renders a compact, line-safe summary of sess.

@@ -23,6 +23,10 @@ invariants:
       - test: kiln/agent/mcp.TestRegisterAllTools
       - test: kiln/agent/mcp.TestSameDispatchAsNative
       - test: kiln/agent/mcp.TestEveryToolCarriesListingHints
+  - id: slab-plan-rule-follows-the-schema
+    rule: BuildFrameworkSlab says a destructive tool requires a plan_id only when the tool's schema takes one, so undo and reset_session are not described as needing a plan.
+    enforced_by:
+      - test: kiln/agent.TestFrameworkSlabPlanRuleMatchesTheTool
 decisions:
   - id: omit-hostile-slab-identifiers
     date: 2026-12-19

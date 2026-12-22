@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/kiln/internal/kid"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
@@ -322,7 +323,7 @@ func (t *Tools) AddEntity(_ context.Context, args AddEntityArgs) Result {
 			res = conflict("entity %q already exists", args.Entity.Name).withHint("use update_entity to modify")
 			return
 		}
-		res = entityPageConflict(sess.World, args.Entity)
+		res = entityConflict(sess.World, args.Entity)
 	})
 	if !res.OK && res.Error != "" {
 		return res
@@ -330,13 +331,33 @@ func (t *Tools) AddEntity(_ context.Context, args AddEntityArgs) Result {
 	return t.applyEdit(journal.OpAddEntity, journal.AddEntityPayload{Entity: args.Entity})
 }
 
-func entityPageConflict(w *world.World, e *world.Entity) Result {
-	page := world.EntityCollidesWithPage(w, e)
-	if page == "" {
-		return Result{OK: true}
+func entityConflict(w *world.World, e *world.Entity) Result {
+	if page := world.EntityCollidesWithPage(w, e); page != "" {
+		return conflict("entity %q would mount its CRUD routes at %s, where a page already is", e.Name, page).
+			withHint("set a different entity table, change app.api_prefix, or delete the page first")
 	}
-	return conflict("entity %q would mount its CRUD routes at %s, where a page already is", e.Name, page).
-		withHint("set a different entity table, change app.api_prefix, or delete the page first")
+	for _, name := range slices.Sorted(maps.Keys(w.Entities)) {
+		other := w.Entities[name]
+		if name != e.Name && servesCRUD(e) && servesCRUD(other) && other.TableName() == e.TableName() {
+			return conflict("entity %q already serves table %q", name, e.TableName()).
+				withHint("set a different table, or change the existing entity instead")
+		}
+	}
+	return fieldConflict(e.Name, e.Fields)
+}
+
+func servesCRUD(e *world.Entity) bool { return e.CRUD == nil || *e.CRUD }
+
+func fieldConflict(entity string, fields []world.Field) Result {
+	for i, f := range fields {
+		for _, earlier := range fields[:i] {
+			if asciicase.EqualFold(earlier.Name, f.Name) {
+				return conflict("%s.%s already exists", entity, earlier.Name).
+					withHint("field names are compared without case")
+			}
+		}
+	}
+	return Result{OK: true}
 }
 
 func (t *Tools) snapshotEntity(name string) *world.Entity {
@@ -364,7 +385,7 @@ func (t *Tools) UpdateEntity(_ context.Context, args UpdateEntityArgs) Result {
 		return notFound("entity %q not found", args.Entity.Name)
 	}
 	var mountRes Result
-	t.live.ReadSession(func(sess *journal.Session) { mountRes = entityPageConflict(sess.World, args.Entity) })
+	t.live.ReadSession(func(sess *journal.Session) { mountRes = entityConflict(sess.World, args.Entity) })
 	if !mountRes.OK {
 		return mountRes
 	}
@@ -398,12 +419,7 @@ func (t *Tools) AddField(_ context.Context, args AddFieldArgs) Result {
 			conflictRes = notFound("entity %q not found", args.Entity)
 			return
 		}
-		for _, f := range ent.Fields {
-			if f.Name == args.Field.Name {
-				conflictRes = conflict("%s.%s already exists", args.Entity, args.Field.Name)
-				return
-			}
-		}
+		conflictRes = fieldConflict(args.Entity, append(slices.Clone(ent.Fields), args.Field))
 	})
 	if !conflictRes.OK && conflictRes.Error != "" {
 		return conflictRes
@@ -480,7 +496,7 @@ func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs)
 		return invalid("missing path")
 	}
 	if args.ElementID == "" {
-		return invalid("missing element_id: fetch the page from /kiln/world/pages.<path> and copy the target element's _id field")
+		return invalid("missing element_id: call world_get with path pages.<path> and copy the target element's _id field")
 	}
 	if args.Patch.Op == "" {
 		return invalid("missing patch.op: one of set_props, replace_props, replace_subtree, remove, insert_before, insert_after, append_child")
@@ -511,7 +527,7 @@ func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs)
 	target, parent, idx, ok := world.FindNodeByID(&next.Tree, args.ElementID)
 	if !ok {
 		return notFound("element %q not found in page %q", args.ElementID, args.Path).
-			withHint("element ids are listed inline as _id on every node in /kiln/world/pages.<path>")
+			withHint(fmt.Sprintf("call world_get with path %q: every node in the tree it returns carries its id as _id", "pages."+args.Path))
 	}
 	if r := applyPageElementPatch(target, parent, idx, args.Patch); !r.OK {
 		return r
@@ -851,7 +867,7 @@ func (t *Tools) SetTheme(_ context.Context, args SetThemeArgs) Result {
 		next.Theme = map[string]string{}
 		for k, v := range args.Theme {
 			if !world.SafeThemeValue(v) {
-				return Result{Error: fmt.Sprintf("theme value for %q is not a safe CSS literal", k)}
+				return invalid("theme value for %q is not a safe CSS literal", k)
 			}
 			next.Theme[k] = v
 		}

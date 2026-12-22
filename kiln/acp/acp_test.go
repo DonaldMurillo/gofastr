@@ -2,6 +2,7 @@ package acp_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/internal/kilntest"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
+	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
 func newTools(t *testing.T) *protocol.Tools {
@@ -541,5 +543,31 @@ func TestLoadUnknownSessionIsResourceNotFound(t *testing.T) {
 	}
 	if e["code"] != float64(acpcore.ErrResourceNotFound) {
 		t.Errorf("code = %v, want %d", e["code"], acpcore.ErrResourceNotFound)
+	}
+}
+
+// A tool's result reaches the client as JSON. world_get's fields used to
+// arrive as Go memory addresses.
+func TestToolResultReachesTheClientAsJSON(t *testing.T) {
+	tools := newTools(t)
+	if r := tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: &world.Entity{
+		Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}},
+	}}); !r.OK {
+		t.Fatalf("add_entity: %+v", r)
+	}
+	d, sid := handshakedDialog(t, tools, kilnacp.WithProvider(&kilntest.ScriptedProvider{Turns: []agent.Turn{
+		{ToolCalls: []agent.ToolCall{{CallID: "c1", Name: "world_get"}}, StopReason: "tool_use"},
+		{StopReason: "end_turn"},
+	}}))
+	d.Request(3, "session/prompt", promptParams(sid, "read the world"))
+	_, notifs := d.untilResponse(3)
+	final := updatesOf(t, notifs)[2]
+	text := final["content"].([]any)[0].(map[string]any)["content"].(map[string]any)["text"].(string)
+	var got world.World
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatalf("result is not JSON: %v: %.200q", err, text)
+	}
+	if e := got.Entities["posts"]; e == nil || len(e.Fields) != 1 || e.Fields[0].Name != "title" {
+		t.Errorf("result = %.300s, want the posts entity and its title field", text)
 	}
 }
