@@ -444,6 +444,17 @@ func (p *EmailCodePlugin) challengeToken(r *http.Request) (string, bool) {
 	return c.Value, true
 }
 
+// SentTo is the address the browser making r last asked a code for, for the
+// page that takes the code. It is "" once the challenge is used or expired.
+func (p *EmailCodePlugin) SentTo(r *http.Request) string {
+	token, ok := p.challengeToken(r)
+	if !ok {
+		return ""
+	}
+	email, _ := p.challengeAddress(r, token)
+	return email
+}
+
 // challengeAddress is the address the browser's challenge was minted for.
 func (p *EmailCodePlugin) challengeAddress(r *http.Request, token string) (string, bool) {
 	stored, err := p.peeker.PeekToken(r.Context(), token)

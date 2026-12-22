@@ -2222,7 +2222,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// in place until the response settles instead of clearing before fetch
 		// and clear synchronously on 2xx with a stale guard (2026-12-16,
 		// TestDispatchRPC_RetryKeepsErrorsUntilResponse).
-		"rpc": 4361,
+		// 4372 measured (+11) after a plain form follows its own redirect
+		// when a live region redrew without it before the answer
+		// (2026-12-22, TestPlainFormRefusesCrossOriginAssign).
+		"rpc": 4372,
 	}
 	const coreOverride = 0
 

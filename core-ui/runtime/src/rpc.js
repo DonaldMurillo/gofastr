@@ -302,7 +302,9 @@
         NS._inval?.(r);
         if (ro && method !== 'GET') NS.invalidate(ro);
       }
-      if (gone()) return;
+      // A plain form follows its own redirect even when a live region
+      // already redrew without it: the write went through on this page.
+      if (st() || _gone(p && r.redirected ? 0 : src, tok.e)) return;
       if (r.redirected) {
         if (p) {
           if (r.url) {
