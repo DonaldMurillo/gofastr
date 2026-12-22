@@ -19,8 +19,18 @@
   // with the page it is on (shown). focused is the id of the drawing that has
   // the keyboard focus.
   let id = '', box = null, unsent = false, drag = null, focused, shown = NS._navShown;
-  // The form that waits for the answer, by its drawing's id.
-  const asking = new Map();
+  // The form that waits for the answer, by its drawing's id. The runtime drops
+  // an answer to a form that has left the page, so a form is in the page only
+  // while its drawing is. An answer can take the drawing's place, and the rest
+  // of its action needs the form: an answered one stays until the next box.
+  const asking = new Map(), answered = new WeakSet();
+  const put = (f, drawing) => (drawing.closest('[data-cui-widget]') || document.body).append(f);
+  new MutationObserver(() => asking.forEach((f, of) => {
+    const drawing = document.getElementById(of);
+    if (answered.has(f) || !drawing === !f.isConnected) return;
+    if (drawing) put(f, drawing);
+    else f.remove();
+  })).observe(document.body, { childList: true, subtree: true });
   const seen = new WeakSet();
 
   // Asked once here too: a modal focuses the drawing before this script loads.
@@ -89,11 +99,8 @@
     unsent = false;
   }
   // submit sends the box, or four empty fields for none. A side is at least a
-  // pixel: a drag straight across marks a thin area. The runtime drops an
-  // answer to a form that has left the page, so a copy that no update of the
-  // drawing replaces does the asking. It leaves when the answer finds no
-  // drawing. The answer can also take the drawing's place, and the rest of its
-  // action needs the form, so that one stays until the next box.
+  // pixel: a drag straight across marks a thin area. A copy that no update of
+  // the drawing replaces does the asking.
   function submit() {
     const f = area();
     if (!f) return;
@@ -104,16 +111,15 @@
       input.value = b ? +((i < 2 ? low : Math.max(b[i], low + least)) * unit[side]).toFixed(2) : '';
     });
     unsent = false;
-    const of = id, inPage = (drawing) => !!document.getElementById(drawing);
-    asking.forEach((old, drawing) => {
-      if (drawing !== of && (inPage(drawing) || old.hasAttribute('aria-busy'))) return;
+    asking.forEach((old, of) => {
+      if (of !== id && (document.getElementById(of) || old.hasAttribute('aria-busy'))) return;
       old.remove();
-      asking.delete(drawing);
+      asking.delete(of);
     });
     const copy = document.importNode(form(f), true);
-    asking.set(of, copy);
-    copy.addEventListener('gofastr:formresult', () => inPage(of) || copy.remove());
-    (f.closest('[data-cui-widget]') || document.body).append(copy);
+    asking.set(id, copy);
+    copy.addEventListener('gofastr:formresult', () => answered.add(copy));
+    put(copy, f);
     HTMLFormElement.prototype.requestSubmit.call(copy);
   }
 
