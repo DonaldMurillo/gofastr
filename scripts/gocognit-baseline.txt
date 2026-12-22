@@ -1937,7 +1937,6 @@
 39 framework/entityui/list_columns.go (*ListBuilder).columnsMenu
 17 framework/entityui/list_filterrows_test.go TestFilterRowsWriteTheFilter
 21 framework/entityui/list_query.go (*listState).carry
-20 framework/entityui/list_query.go (*listState).resolveColumns
 20 framework/entityui/list_querybox.go queryExample
 19 framework/entityui/list_render.go (*ListBuilder).facetControls
 22 framework/entityui/list_render.go (*ListBuilder).toolbar

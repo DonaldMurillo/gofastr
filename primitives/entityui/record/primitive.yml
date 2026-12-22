@@ -224,6 +224,12 @@ invariants:
     enforced_by:
       - test: framework/entityui.TestDrawerStepsOnlyOverTheList
       - test: framework/entityui.TestPerRecordReadGateAndGetHooksHold
+  - id: steps-follow-the-order-the-list-shows
+    rule: The drawer's previous and next records are the rows above and below in the list as it draws under the query the drawer opened over, so a sort the list ignores because ?cols= hides its column is ignored by the steps too.
+    enforced_by:
+      - test: framework/entityui.TestDrawerStepsFollowTheColumnsMenu
+      - test: framework/entityui.TestDrawerStepsFollowTheList
+      - test: framework/entityui.TestDrawerStepsKeepListConfig
   - id: record-lookups-read-behind-the-gate
     rule: RecordTitle and SearchRecords read behind each record's own gate and the read hooks, and RecordHidden hides a live or trashed record that either BeforeGet or BeforeList excludes or restricts, a record whose read fails, and a purged record from a caller whose read hooks restrict.
     enforced_by:
