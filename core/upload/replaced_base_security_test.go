@@ -38,6 +38,18 @@ func mustSave(t *testing.T, s *LocalStorage, key, body string) {
 	}
 }
 
+func wantStored(t *testing.T, restarted *LocalStorage, key, body string) {
+	t.Helper()
+	rc, err := restarted.Get(context.Background(), key)
+	if err != nil {
+		t.Fatalf("a restarted app does not find the object Save reported stored: %v", err)
+	}
+	defer rc.Close()
+	if got, err := io.ReadAll(rc); err != nil || string(got) != body {
+		t.Fatalf("object = %q, %v", got, err)
+	}
+}
+
 func moveAway(t *testing.T, base string) {
 	t.Helper()
 	if err := os.Rename(base, base+".moved"); err != nil {
@@ -74,15 +86,7 @@ func TestSaveFollowsAReplacedBase(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store, base := swapBase(t, swap)
 			mustSave(t, store, "a/new.txt", "new")
-			restarted := newTestLocalStorage(t, base)
-			rc, err := restarted.Get(context.Background(), "a/new.txt")
-			if err != nil {
-				t.Fatalf("a restarted app does not find the object Save reported stored: %v", err)
-			}
-			defer rc.Close()
-			if got, err := io.ReadAll(rc); err != nil || string(got) != "new" {
-				t.Fatalf("object = %q, %v", got, err)
-			}
+			wantStored(t, newTestLocalStorage(t, base), "a/new.txt", "new")
 		})
 	}
 }
@@ -139,5 +143,38 @@ func TestReplacedBaseNeverFollowsAPlantedLink(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
 		t.Fatalf("SECURITY: Save followed a link planted at the base after resolution: %v, %v", entries, err)
+	}
+}
+
+// onFirstRead runs swap when the body is first read, so the base changes
+// while Save stages the upload.
+type onFirstRead struct {
+	io.Reader
+	swap func()
+}
+
+func (r *onFirstRead) Read(p []byte) (int, error) {
+	if r.swap != nil {
+		r.swap()
+		r.swap = nil
+	}
+	return r.Reader.Read(p)
+}
+
+// A base replaced while an upload is being read holds the object once Save
+// reports it stored.
+func TestSaveInProgressFollowsAReplacedBase(t *testing.T) {
+	for name, swap := range map[string]func(*testing.T, string){
+		"moved away and replaced": replaceBase,
+		"moved away":              moveAway,
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, base := swapBase(t, func(*testing.T, string) {})
+			body := &onFirstRead{Reader: strings.NewReader("new"), swap: func() { swap(t, base) }}
+			if err := store.Save(context.Background(), "a/new.txt", body); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			wantStored(t, newTestLocalStorage(t, base), "a/new.txt", "new")
+		})
 	}
 }
