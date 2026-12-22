@@ -113,6 +113,13 @@ invariants:
       - test: framework/entityui.TestStatGroupsOrderAndCap
       - test: framework/entityui.TestCheckStatRefusesWhatCannotCompute
       - test: framework/entityui.TestStatsRefuseNoQueryAndGatedRel
+  - id: chart-labels-read-like-the-list
+    rule: GroupBars, GroupSlices and LineChart label a relation group by its target's title as the caller reads it (resolveLabels), or the plain id where the caller cannot read that record, a number, date, time or yes/no group as the list's cell shows it, and an empty group as a dash.
+    enforced_by:
+      - test: framework/entityui.TestRelationChartsShowTitles
+      - test: framework/entityui.TestRelationChartsKeepMaskedTitles
+      - test: framework/entityui.TestChartLabelsReadLikeTheList
+      - test: framework/entityui.TestChartLabelsOnPostgres
   - id: last-updated-skips-missing-timestamps
     rule: LastUpdated reads the newest updated_at after 1970 the caller may read, so a row with no updated_at, which Postgres sorts first in a descending read, never hides the newest date.
     enforced_by:
