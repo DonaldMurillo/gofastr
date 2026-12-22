@@ -44,7 +44,6 @@ type Report struct {
 	Outline  string `json:"-"`
 }
 
-// caughtUp waits while the open tab knows of a restart but does not show the new build yet.
 func caughtUp(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, swapBudget)
 	defer cancel()
