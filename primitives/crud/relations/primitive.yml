@@ -117,6 +117,12 @@ invariants:
     enforced_by:
       - test: framework/crud.TestEagerLoadManyToManyByteParentKey
       - test: framework/crud.TestEagerLoadJoinsOnDeclaredKeys
+  - id: key-lists-are-chunked
+    rule: A loader that binds one parameter per parent or target key reads the keys through eachKeyChunk, so an include over any number of rows stays under the database's bind limit, and a target shared by parents in different chunks is read once.
+    enforced_by:
+      - test: framework/crud.TestListAllIncludesMoreRowsThanOneStatementBinds
+      - test: framework/crud.TestEagerLoadBindsManyParentsAndTargets
+      - test: framework/crud.TestEagerLoadBindsManyCompositeKeys
 decisions:
   - id: include-uses-the-eager-builder
     date: 2026-11-14
