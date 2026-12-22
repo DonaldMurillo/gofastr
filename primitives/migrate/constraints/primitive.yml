@@ -74,6 +74,13 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestSweepConstraintsChildRenameKeepsKey
       - test: framework/migrate.TestParentKeyRenameKeepsChildKey
+  - id: new-tables-may-relate-to-each-other
+    rule: On Postgres a foreign key onto a table that the same boot, diff or generated file creates later is left out of the CREATE TABLE and added after every table exists, so new tables whose relations form a circle are created. A generated file that drops such tables drops those foreign keys first, and its Down adds them once every table is back. The snapshot records the full CREATE TABLE either way.
+    enforced_by:
+      - test: framework/migrate.TestBootCreatesTablesThatRelateToEachOther
+      - test: framework/migrate.TestGeneratedFileCreatesTablesThatRelateToEachOther
+      - test: framework/migrate.TestDiffCreatesTablesThatRelateToEachOther
+      - test: framework/migrate.TestDroppedTablesThatRelateToEachOther
   - id: postgres-reference-matches-schema
     rule: On Postgres a live foreign key references an entity table only when its schema matches too, the search-path schema for a bare table.
     enforced_by:

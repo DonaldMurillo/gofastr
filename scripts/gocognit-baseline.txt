@@ -2203,7 +2203,6 @@
 24 framework/migrate/long_ident_test.go TestLongIdentifiersConverge
 21 framework/migrate/migrate.go declaredForeignKeys
 22 framework/migrate/migrate.go generatedPivots
-32 framework/migrate/migrate.go migrateEntity
 17 framework/migrate/migrate.go migratePivotTables
 28 framework/migrate/migrate.go mutatingFKReferrers
 34 framework/migrate/migrate.go topoSortEntities
@@ -2226,8 +2225,6 @@
 41 framework/migrate/required_rebuild_test.go TestRebuildDefersNewRequiredFields
 18 framework/migrate/retype_rollback_default_test.go TestRetypeDownRestoresOldDefault
 41 framework/migrate/routines_fs.go RoutinesFS
-26 framework/migrate/schema_diff.go columnDefs
-24 framework/migrate/schema_diff.go sqliteRebuildChange
 24 framework/migrate/snapshot.go diffTableIndices
 73 framework/migrate/snapshot.go snapshotFromPlan
 33 framework/migrate/snapshot.go sortDroppedTables
