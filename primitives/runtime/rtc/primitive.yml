@@ -30,6 +30,10 @@ invariants:
       - test: core-ui/runtime.TestRTCAnswerToAnotherOfferIsDropped
       - test: core-ui/runtime.TestRTCAnswerFromAnOlderModuleIsTaken
       - test: core-ui/runtime.TestRTCOnlyTheNewestOfferIsAnswered
+  - id: only-own-offers-collide
+    rule: The impolite side ignores an offer only while an offer of its own is out. One that comes while an older offer from the far side is applied or answered takes that one's place, since the far side has given the older one up.
+    enforced_by:
+      - test: core-ui/runtime.TestRTCNewerOfferIsNoCollision
   - id: refusal-ends-no-call
     rule: A connection that has completed an offer and answer is kept when it cannot make another offer, refuses an answer, or refuses an offer from the far connection it did that with. Its call still works, and a new one might refuse the same description. So is one whose replacement the browser cannot build. One that a closed room or a departed peer left behind is never replaced.
     enforced_by:

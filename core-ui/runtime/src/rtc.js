@@ -294,14 +294,15 @@
         if (!offered && p.data.re && String(p.data.re) !== String(origin(pc.localDescription || {}))) return;
         st.remote = true;
         // W3C perfect negotiation: on a colliding offer (this side is
-        // mid-offer, or not stable) the impolite side ignores it and
-        // the polite side yields. ready reads the flag a still-pending
+        // mid-offer, or has one out) the impolite side ignores it and
+        // the polite side yields. An offer while an older one is being
+        // answered is no collision, it takes that one's place. ready reads the flag a still-pending
         // setRemoteDescription(answer) left (st.ans): an offer that
         // arrives during it is chained behind it on a connection that
         // is stable by then, so it is no collision. Writing this
         // frame's own type into the flag before the check turned that
         // offer into one and dropped it for good.
-        const ready = !st.offer && (pc.signalingState === 'stable' || st.ans);
+        const ready = !st.offer && (pc.signalingState !== 'have-local-offer' || st.ans);
         if (!polite && offered && !ready) return;
         // The polite side yields by rollback only on a pc that has
         // negotiated before. A first-offer collision discards the pc
