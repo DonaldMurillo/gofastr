@@ -18,7 +18,6 @@ import (
 
 const maxPixels = 16777216
 
-// maxResized is the most pixels an image is resized to.
 const maxResized = 4 * maxPixels
 
 const maxImageSide, maxImage = 65535, 1 << 28

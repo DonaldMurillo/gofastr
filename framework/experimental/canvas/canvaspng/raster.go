@@ -197,8 +197,7 @@ func (b box) grown(x, y float64) box {
 	return box{point{b.lo.x - x, b.lo.y - y}, point{b.hi.x + x, b.hi.y + y}}
 }
 
-// within is the part of a line inside the box, ending before it starts when
-// there is none.
+// within is the part of a line inside the box. With none, to is below from.
 func (b box) within(p, q point) (from, to float64) {
 	from, to = 0, 1
 	for _, side := range [2][4]float64{{p.x, q.x, b.lo.x, b.hi.x}, {p.y, q.y, b.lo.y, b.hi.y}} {

@@ -43,8 +43,7 @@ func arcSteps(radius, sweep float64) int {
 	return int(min(max(math.Ceil(math.Abs(sweep)/(2*math.Acos(1-flatness/radius))), 1), 1024))
 }
 
-// circle has as much area as the circle it stands for, so a small dot keeps its
-// shade.
+// circle has the area of a true circle, so a small dot keeps its shade.
 func circle(pixels float64) polygon {
 	out := make(polygon, max(3, arcSteps(pixels, 2*math.Pi)))
 	turn := 2 * math.Pi / float64(len(out))
@@ -56,8 +55,7 @@ func circle(pixels float64) polygon {
 	return out
 }
 
-// along starts and ends with a line short enough to have the curve's own
-// direction, for its caps and corners.
+// along keeps the first and last line short, so caps and corners follow the curve.
 func along(steps int, to func(t float64)) {
 	const short = 1.0 / 4096
 	to(short)
@@ -155,8 +153,7 @@ func (p *path) ellipse(m matrix, start, end float64, counterclockwise bool) {
 		sweep = -sweep
 	}
 	if sweep = min(sweep, 2*math.Pi); sweep < 0 {
-		// An end behind the start is reached the long way round, and one a
-		// whole turn behind by a whole turn.
+		// The long way round, or a whole turn for an end a whole turn behind.
 		sweep = 2*math.Pi - math.Mod(-sweep, 2*math.Pi)
 	}
 	if counterclockwise {
@@ -205,8 +202,7 @@ func (p path) isBox() bool {
 	return at >= 0 && p.subs[at].box && at == len(p.subs)-2 && len(p.subs[at+1].points) == 1
 }
 
-// roundRect starts at the top left whatever the signs of w and h, and goes the
-// other way round when one of them is negative.
+// roundRect starts at the top left, and turns the other way if only w or h is < 0.
 func (p *path) roundRect(m matrix, x, y, w, h, r float64) {
 	to := upright(x, y, w, h)
 	m = m.mul(matrix{1, 0, 0, 1, to.X, to.Y})

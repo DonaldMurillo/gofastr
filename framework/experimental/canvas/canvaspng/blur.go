@@ -8,8 +8,7 @@ import (
 // maxSigma is where Chrome stops widening a blur.
 const maxSigma = 532
 
-// maxShade is the most pixels a shadow may be blurred from, the picture and
-// what is near enough to it to show in the blur.
+// maxShade is the most pixels a blur may read, in the picture and around it.
 const maxShade = 1 << 27
 
 func blurReach(sigma float64) int { return int(math.Ceil(3 * sigma)) }

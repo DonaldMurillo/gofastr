@@ -34,8 +34,7 @@ type gradient struct {
 	back     matrix
 	position func(x, y float64) (t float64, ok bool)
 	stops    []stop
-	// oklab blends in OKLab, as Chrome does when one of the colors is written
-	// in a color space of its own. Color.Alpha writes such a color.
+	// oklab is how Chrome blends when a color names its space, as Color.Alpha's do.
 	oklab bool
 }
 
@@ -87,8 +86,7 @@ func positionOf(c []float64) func(x, y float64) (float64, bool) {
 	return radial(c[0], c[1], c[2], c[3], c[4], c[5])
 }
 
-// radial finds the last circle between the two that passes through a point and
-// has a radius.
+// radial finds the last circle between the two that passes through a point.
 func radial(x0, y0, r0, x1, y1, r1 float64) func(x, y float64) (float64, bool) {
 	dx, dy, dr := x1-x0, y1-y0, r1-r0
 	if dx == 0 && dy == 0 && dr == 0 {
@@ -179,8 +177,7 @@ func (p *painter) newPicture(url canvas.ImageURL, from, to canvas.Rect) source {
 	return picture{back: local.mul(back), img: small}
 }
 
-// fit is the size to resize an image to. Up to twice as many pixels each way
-// as the picture has are left to picture.at.
+// fit is the size to resize to; picture.at copes with up to twice the pixels.
 func fit(size image.Point, back matrix) image.Point {
 	if by := math.Hypot(back.a, back.c); by > 2 {
 		size.X = max(1, int(math.Round(float64(size.X)/by)))
@@ -268,7 +265,6 @@ func (m *mean) add(line *image.RGBA64, weight float32) {
 	m.weight += weight
 }
 
-// write puts the mean in a row, if there is such a row, and starts again.
 func (m *mean) write(img *image.RGBA, row int) {
 	if row >= 0 {
 		for i, v := range m.sum {
