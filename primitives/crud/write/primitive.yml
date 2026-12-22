@@ -143,6 +143,10 @@ invariants:
     enforced_by:
       - test: framework/crud.TestCascadeLinkOntoUnreachableTargetIsNotFound
       - test: framework/crud.TestCascadeLinkRefusesInexactIntID
+  - id: whole-float-id-is-its-integer
+    rule: An Int key given as an exact whole-number float, in a cascade child or an HTTP batch update item, names the row its integer names.
+    enforced_by:
+      - test: framework/crud.TestCascadeChildFloatIDNamesTheRow
   - id: batch-delete-requires-ids
     rule: An HTTP batch delete with a null or empty ID marks the failing item, rolls back prior deletes and skips later items.
     enforced_by:

@@ -1722,7 +1722,6 @@
 20 framework/crud/crud.go crudRefusal
 16 framework/crud/crud_api.go (*CrudHandler).BatchUpdateMany
 18 framework/crud/crud_api.go (*CrudHandler).scopedSelect
-28 framework/crud/crud_batch.go (*CrudHandler).BatchUpdate
 17 framework/crud/crud_batch.go checkEnvelopeKeys
 16 framework/crud/crud_cursor.go (*CrudHandler).cursorAnchor
 52 framework/crud/crud_cursor.go (*CrudHandler).serveCursorList

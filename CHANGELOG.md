@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Nested and batch updates find a row whose integer id arrives as a
+  float.** An id of a million or more, from `json.Unmarshal` or written `3e6`,
+  answered not found for a row that exists.
 - **An entity served at several versions keeps its `BelongsTo` foreign key.**
   When a `HasMany` named the same column and came first, the new table got no
   foreign key or index, and on Postgres a text column beside an integer id.
