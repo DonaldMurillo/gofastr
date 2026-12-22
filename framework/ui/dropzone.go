@@ -315,7 +315,8 @@ func dropzoneCSS(_ style.Theme) string {
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-text-muted, #52525B);
 }
-.fui-drop__error {
+.fui-drop__error,
+.fui-drop > [data-hui-field-error] {
   margin: 0;
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-danger, #B91C1C);

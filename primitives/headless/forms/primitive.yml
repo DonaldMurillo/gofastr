@@ -11,6 +11,7 @@ code:
   - framework/headless/otp_behavior.go
   - framework/headless/otp.js
   - framework/headless/leaveguard_behavior.go
+  - framework/headless/carry_behavior.go
   - framework/headless/when_behavior.go
 invariants:
   - id: form-action-is-required-and-safe
@@ -40,6 +41,14 @@ invariants:
     enforced_by:
       - test: framework/headless.TestSweepFormsLeaveGuardAttrsNeedTheGuard
       - test: framework/ui.TestFormLeaveGuard
+  - id: carried-words-stay-with-their-record
+    rule: When a save redraws its page, what another guarded form holds comes back only to the form with the same action, hidden inputs, named buttons and fields, on the same path with the query it had; otherwise the words are shown and no other form takes them. Where they could be neither, the page that comes back has no guarded form or the edit is a password, the browser asks first. No password is written to the tab's storage.
+    enforced_by:
+      - test: framework/headless.TestLeaveGuardCarriesTheOtherForm
+      - test: framework/headless.TestLeaveGuardNeverCarriesToAnotherRecord
+      - test: framework/headless.TestLeaveGuardAsksWhenTheAnswerCannotTakeTheWords
+      - test: framework/headless.TestLeaveGuardPutsNoPasswordAside
+      - test: framework/headless.TestLeaveGuardCarriesToItsOwnPathOnly
   - id: form-request-vocabulary-is-closed
     rule: A Form Request key outside the request vocabulary panics, data-cui-rpc-body included, so decoration and a static body never ride the request seam.
     enforced_by:

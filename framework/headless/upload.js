@@ -1,6 +1,7 @@
 // headless-upload: a file field's size limit and the button that takes
 // its chosen files back. The headless module lists what is chosen; this
-// one listens in capture, so a file it refuses is never listed.
+// one listens in capture, so a file it refuses is never listed, and
+// clears what both said when the form is reset.
 (function () {
   'use strict';
   const NAME = 'headless-upload';
@@ -29,6 +30,18 @@
     const clear = root.querySelector('[data-hui-drop-clear]');
     if (clear) clear.hidden = !big && !input.files.length;
   }, true);
+
+  // A reset empties the field once its event is over, and with it what
+  // was said about its files.
+  doc.addEventListener('reset', (e) => setTimeout(() => {
+    for (const root of doc.querySelectorAll('[data-hui-drop]')) {
+      const input = doc.getElementById(root.dataset.huiDropInput);
+      if (input?.form !== e.target || input.files.length) continue;
+      (root.closest('[data-hui-field]') || root).querySelector('[data-hui-drop-error]')?.remove();
+      root.querySelector('[data-hui-drop-clear]')?.setAttribute('hidden', '');
+      for (const said of root.querySelectorAll('[data-hui-drop-list],[data-hui-drop-status]')) said.textContent = '';
+    }
+  }));
 
   // A form does not go out without a file its reader chose: they choose
   // another, or take this one back.

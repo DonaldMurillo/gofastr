@@ -350,6 +350,7 @@ mgr.Use(links)
 - `/auth/register` is not mounted, and a magic link, an emailed code or a new OAuth identity never creates an account.
 - `send` answers a stranger exactly as it answers a member, and mails only the member. The mail goes through a queue after the answer, so timing tells nothing either; a failed send is logged, not returned.
 - An OAuth newcomer gets `403` with the reason `not_invited`.
+- An invited person's first sign-in is the mailed link or code, which proves the address. Google and the like answer `409` until then, and can be used afterwards.
 
 To invite someone, create the account, then put a link of your own in your invitation mail. `CreateLink` skips the send limits, so call it only from code that has checked who is asking:
 
@@ -361,11 +362,13 @@ link, err := links.CreateLink(ctx, email, auth.MagicLinkOptions{TTL: 7 * 24 * ti
 
 Inside `App.InTx`, use `store.CreateUserNoPasswordTx(ctx, tx, email, roles)`, so the account commits with your own row for the person. Mint the link after the commit, in the job that sends the mail (see [Enqueue with a write](queue.md#enqueue-with-a-write)).
 
+Both store the address in the manager's canonical form (`mgr.CanonicalEmail`), the one every sign-in looks up, and refuse an empty one.
+
 The link works once and lands on `Next`. Treat it as a password: put it in the mail and nowhere else.
 
-To take someone's access away and keep the record of what they did, call `store.DeleteUserTx(ctx, tx, userID)`. The account and its provider links go, so its sessions and API tokens stop working, and the address can be invited again. A code or link already mailed names the address, not the account, so after the commit call `manager.WithdrawMailedSignIns(ctx, email)` to end those too. A sign-in already under way then reaches only the account that held the address when it began; if there was none and anyone may register, it finishes as a first sign-in, so call it before the address is given to someone else. Your own rows and the audit log keep the id. When the person asks to be forgotten, call `App.EraseUserData` instead.
+To take someone's access away and keep the record of what they did, call `store.DeleteUserTx(ctx, tx, userID)`. The account and its provider links go, so its sessions and API tokens stop working, and the address can be invited again. A code or link already mailed names the address, not the account, so after the commit call `manager.WithdrawMailedSignIns(ctx, userID, email)` to end those too. A sign-in already under way then reaches only the account that held the address when it began; if there was none and anyone may register, it finishes as a first sign-in, so call it before the address is given to someone else. Your own rows and the audit log keep the id. When the person asks to be forgotten, call `App.EraseUserData` instead.
 
-To let someone change their address, mail a one-time token to the new one, redeem it, then call `store.ChangeEmailTx(ctx, tx, userID, email)`. It marks the address verified, so call it only after that proof. The id and open sessions stay, and the old address no longer signs in; call `manager.WithdrawMailedSignIns` with it after the commit. Another account's address answers `auth.ErrEmailTaken`.
+To let someone change their address, mail a one-time token to the new one, redeem it, then call `store.ChangeEmailTx(ctx, tx, userID, email)`. It marks the address verified, so call it only after that proof. The id and open sessions stay, and the old address no longer signs in; call `manager.WithdrawMailedSignIns(ctx, userID, oldEmail)` after the commit, which also ends a password-reset link mailed there. Another account's address answers `auth.ErrEmailTaken`.
 
 ## Magic links, unverified-account claiming & custom pages
 

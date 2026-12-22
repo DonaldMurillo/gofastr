@@ -76,6 +76,35 @@ func TestAChangedFieldLosesItsRefusal(t *testing.T) {
 	}
 }
 
+// A field the browser or its own check still refuses keeps that mark as the reader types, also after a refusal
+// has loaded this module; only the server's refusal goes with the change.
+func TestAChangedFieldKeepsAnotherChecksMark(t *testing.T) {
+	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST" novalidate>
+<div data-hui-field><label for="a">A</label><input id="a" name="title"></div>
+<div data-hui-field><label for="mail">M</label><input id="mail" name="mail" type="email"></div>
+<button id="save" type="submit">Save</button></form>
+<form><div data-hui-field><label for="json">J</label><input id="json" name="json"></div></form>`, "title")
+	ctx := chromedptest.Context(t)
+	wait := chromedp.WithPollingTimeout(5 * time.Second)
+	marks := `['a', 'json', 'mail'].map((id) => document.getElementById(id).getAttribute('aria-invalid')).join()`
+	var broken, mended string
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(url),
+		// What the JSON hook and the validity module do as a value changes.
+		chromedp.Evaluate[chromedp.Void](`document.addEventListener('input', ({target: t}) => { if (t.id === 'json') { const bad = !t.value.endsWith('}'); t.setCustomValidity(bad ? 'no' : ''); bad ? t.setAttribute('aria-invalid', 'true') : t.removeAttribute('aria-invalid'); } });
+document.addEventListener('focusout', ({target: t}) => { if (t.id === 'mail') setTimeout(() => t.matches(':user-invalid') && t.setAttribute('aria-invalid', 'true')); })`),
+		chromedp.Click(chromedp.ID(`save`)), chromedp.Poll[chromedp.Void](`document.getElementById('a').getAttribute('aria-invalid') === 'true'`, wait),
+		chromedp.SendKeys(chromedp.ID(`mail`), "x"), chromedp.SendKeys(chromedp.ID(`a`), "Words"),
+		chromedp.Poll[chromedp.Void](`document.getElementById('mail').getAttribute('aria-invalid') === 'true'`, wait),
+		chromedp.SendKeys(chromedp.ID(`json`), "{1"), chromedp.SendKeys(chromedp.ID(`mail`), "y"), chromedptest.EvalInto(marks, &broken),
+		chromedp.SendKeys(chromedp.ID(`json`), "}"), chromedp.SendKeys(chromedp.ID(`mail`), "@client.test"), chromedptest.EvalInto(marks, &mended))
+	if broken != ",true,true" {
+		t.Errorf("while the values are wrong the marks are %q, want the two checks' to stand", broken)
+	}
+	if mended != ",," {
+		t.Errorf("once they are right the marks are %q, want none", mended)
+	}
+}
+
 // The first click on Save after a correction sends the form. The error left
 // as the mouse went down once, and the button moved out from under it.
 func TestSaveAfterACorrectionTakesOneClick(t *testing.T) {

@@ -317,7 +317,10 @@
             if (!NS._originOK(r.url)) throw new Error('cross-origin redirect');
             const s = same();
             if (!r.ok || s) _res(src, r.ok);
-            if (s) NS._leaveGuard?.carry(r.url), location.assign(r.url);
+            if (s) {
+              await NS._carry?.(r);
+              _gone(0, tok.e) || location.assign(r.url);
+            }
             return;
           }
         } else {

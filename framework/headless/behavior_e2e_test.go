@@ -613,6 +613,47 @@ func TestE2E_DropRefusesALargeFileAndTakesOneBack(t *testing.T) {
 	}
 }
 
+// A form's reset empties its file field, so what was said about its files goes too: the refusal that held the
+// form back, Remove and the list of names. Another form's field keeps its own.
+func TestE2E_DropFollowsAFormReset(t *testing.T) {
+	form := func(id string) string {
+		return `<form id="` + id + `" onsubmit="event.preventDefault(); window.__sent = this.id"><div data-hui-field>` + string(FileUpload(FileUploadProps{
+			Name: "file", ID: "file-" + id, Label: "Drag a file here", MaxMB: 1, Clearable: true,
+		}, nil)) + `</div><button>Send</button></form>`
+	}
+	b := startBehaviorServer(t, form("f")+form("g"))
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, moduleLoadedExpr+` && !!window.__gofastr.loadedModules['headless-upload']`) {
+		t.Fatal("the modules never loaded")
+	}
+	pick := func(id string, size int) chromedp.Action[chromedp.Void] {
+		return chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`{ const dt = new DataTransfer(), input = document.getElementById('file-%s'); dt.items.add(new File([new Uint8Array(%d)], 'plan.zip')); input.files = dt.files; input.dispatchEvent(new Event('change', {bubbles: true})); }`, id, size))
+	}
+	state := func(id string) string {
+		return `(() => { const f = document.getElementById('` + id + `'); return [f.querySelector('input').files.length, f.querySelector('[data-hui-drop-clear]').hidden, f.querySelectorAll('[data-hui-field-error]').length, f.querySelector('[data-hui-drop-list]').children.length].join('|'); })()`
+	}
+	for _, size := range []int{3 << 20, 100} {
+		chromedptest.MustDo(t, ctx, pick("f", size), pick("g", 100), chromedp.Evaluate[chromedp.Void](`document.getElementById('f').reset()`))
+		if !pollTrue(ctx, state("f")+` === '0|true|0|0'`) {
+			var got string
+			chromedptest.MustDo(t, ctx, chromedptest.EvalInto(state("f"), &got))
+			t.Errorf("a file of %d bytes, then a reset: files|Remove hidden|errors|names = %s", size, got)
+		}
+		var other, sent string
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(state("g"), &other), chromedptest.EvalInto(`(window.__sent = '', document.getElementById('f').requestSubmit(), window.__sent)`, &sent))
+		if other != "1|false|0|1" || sent != "f" {
+			t.Errorf("the other form reads %s; the reset form sent %q", other, sent)
+		}
+	}
+	// A reset somebody cancels empties nothing.
+	var kept string
+	chromedptest.MustDo(t, ctx, pick("f", 100), chromedp.Evaluate[chromedp.Void](`{ const f = document.getElementById('f'); f.addEventListener('reset', (e) => e.preventDefault()); f.reset(); }`),
+		chromedptest.EvalInto(`new Promise((r) => setTimeout(() => r(`+state("f")+`), 50))`, &kept, chromedp.EvalAwaitPromise))
+	if kept != "1|false|0|1" {
+		t.Errorf("after a cancelled reset: %s", kept)
+	}
+}
+
 // A rolled-back optimistic mutation announces its failure sentence in
 // the polite status span, the words coming from the root's
 // data-hui-action-failed. The 422 is a real response from the test

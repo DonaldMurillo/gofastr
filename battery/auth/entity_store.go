@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -32,6 +33,21 @@ type EntityUserStore struct {
 	// reprobeEvery is how long an absent deleted_at stands before the table
 	// is read for it again.
 	reprobeEvery time.Duration
+	// canonicalEmail is the rule of the manager this store serves; nil is CanonicalEmail.
+	canonicalEmail atomic.Pointer[func(string) (string, error)]
+}
+
+// accountEmail is the form an address is stored and looked up in. No account has an empty one.
+func (s *EntityUserStore) accountEmail(email string) (string, error) {
+	rule := CanonicalEmail
+	if own := s.canonicalEmail.Load(); own != nil {
+		rule = *own
+	}
+	canonical, err := rule(email)
+	if err == nil && canonical == "" {
+		err = i18n.NewError(reasonInvalidEmail)
+	}
+	return canonical, err
 }
 
 const softDeleteColumn = "deleted_at"
@@ -486,18 +502,27 @@ func (s *EntityUserStore) CreateUser(ctx context.Context, email, hashedPassword 
 	return s.create(ctx, s.db, email, hashedPassword, roles, true)
 }
 
-// CreateUserNoPassword inserts a user holding the shared placeholder hash and password_set false. Implements OAuthUserCreator.
+// CreateUserNoPassword inserts a user holding the shared placeholder hash and password_set false, under the
+// canonical form of email. Implements OAuthUserCreator.
 func (s *EntityUserStore) CreateUserNoPassword(ctx context.Context, email string, roles []string) (User, error) {
-	return s.create(ctx, s.db, email, placeholderPasswordHash(), roles, false)
+	return s.createNoPassword(ctx, s.db, email, roles)
 }
 
 // CreateUserNoPasswordTx is CreateUserNoPassword in tx, on the store's database. After ErrEmailTaken, roll tx back.
 func (s *EntityUserStore) CreateUserNoPasswordTx(ctx context.Context, tx *sql.Tx, email string, roles []string) (User, error) {
-	return s.create(ctx, tx, email, placeholderPasswordHash(), roles, false)
+	return s.createNoPassword(ctx, tx, email, roles)
+}
+
+func (s *EntityUserStore) createNoPassword(ctx context.Context, to userInserter, email string, roles []string) (User, error) {
+	email, err := s.accountEmail(email)
+	if err != nil {
+		return nil, err
+	}
+	return s.create(ctx, to, email, placeholderPasswordHash(), roles, false)
 }
 
 // DeleteUserTx removes the account and its provider links in tx, or answers ErrUserNotFound. The app's rows and
-// the audit log keep the id. After the commit, call AuthManager.WithdrawMailedSignIns with the address.
+// the audit log keep the id. After the commit, call AuthManager.WithdrawMailedSignIns with the id and the address.
 func (s *EntityUserStore) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	if !textsafe.Storable(userID) {
 		return ErrUserNotFound
@@ -516,11 +541,15 @@ func (s *EntityUserStore) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID s
 	return ErrUserNotFound
 }
 
-// ChangeEmailTx gives the account another address in tx and marks it verified, so prove the address first. After
-// an error, roll tx back; after the commit, call AuthManager.WithdrawMailedSignIns with the old address.
+// ChangeEmailTx gives the account the canonical form of email in tx and marks it verified, so prove the address
+// first. After an error, roll tx back; after the commit, call AuthManager.WithdrawMailedSignIns with the old address.
 func (s *EntityUserStore) ChangeEmailTx(ctx context.Context, tx *sql.Tx, userID, email string) error {
 	if !textsafe.Storable(userID) {
 		return ErrUserNotFound
+	}
+	email, err := s.accountEmail(email)
+	if err != nil {
+		return err
 	}
 	q := fmt.Sprintf("UPDATE %s SET %s = $1, %s = TRUE WHERE %s = $2", query.QuoteFolded(s.table),
 		query.QuoteFolded(s.fieldMap.Email), query.QuoteFolded(s.fieldMap.EmailVerified), query.QuoteFolded(s.fieldMap.ID))

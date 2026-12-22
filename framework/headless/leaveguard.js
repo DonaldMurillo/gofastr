@@ -288,64 +288,9 @@
   // The kernel-side seam: the intercept module's close paths (Esc, the
   // close control, a popstate that would close layers or refetch a
   // pane) ask through here, scoped to the content the move discards,
-  // passing the retry that makes their move again.
-  NS._leaveGuard = { ok: ask, carry };
-
-  // A save that comes back to its own page redraws the page, and the
-  // other forms on it with it. carry puts what they hold aside for the
-  // redraw, so one save neither discards nor asks about the rest, and
-  // bring puts it back. It stays in this tab, for this path, for one
-  // load within a minute. An edit that cannot be put back (a file, an
-  // editor, a guard that is no form) carries nothing, and the browser
-  // asks as before.
-  // A hidden input keeps the new page's value unless it is marked
-  // data-hui-carry: the version an edit began from belongs to the edit.
-  const KEEP = 'gofastr:carry';
-  const named = (f) => within(f).filter((c) => c.name && (stateOf(c) !== null || c.hasAttribute('data-hui-carry')));
-  const place = (f) => {
-    const a = f.getAttribute('action') || '';
-    return [a, [...document.querySelectorAll('form' + GUARD)].filter((x) => (x.getAttribute('action') || '') === a).indexOf(f)];
-  };
-  function carry(url) {
-    if (new URL(url, location.href).pathname !== location.pathname) return;
-    const held = [...document.querySelectorAll(GUARD)].filter((f) => dirty.has(f));
-    if (!held.length || held.some((f) => f.tagName !== 'FORM' || dirty.get(f).has(f))) return;
-    const forms = held.map((f) => ({
-      at: place(f),
-      said: [...dirty.get(f)].filter((c) => /^(TEXTAREA|INPUT)$/.test(c.tagName) && !/^(checkbox|radio|password)$/.test(c.type) && c.value.trim()).map((c) => c.value).join('\n\n'),
-      has: named(f).map((c) => [c.name, c.tagName === 'SELECT' ? [...c.options].filter((o) => o.selected).map((o) => o.value) : /^(checkbox|radio)$/.test(c.type) ? [c.value, c.checked] : c.value]),
-    }));
-    try { sessionStorage.setItem(KEEP, JSON.stringify({ path: location.pathname, at: Date.now(), forms })); } catch { return; }
-    for (const f of held) mark(f, false);
-  }
-  function bring() {
-    let k = null;
-    try {
-      k = JSON.parse(sessionStorage.getItem(KEEP));
-      sessionStorage.removeItem(KEEP);
-    } catch {}
-    if (!k || k.path !== location.pathname || Date.now() - k.at > 60000) return;
-    const all = [...document.querySelectorAll('form' + GUARD)];
-    for (const h of k.forms) {
-      const f = all.find((x) => String(place(x)) === String(h.at));
-      const now = f ? named(f) : [];
-      // A form that asks for other things now is another form. The words
-      // for a form that is gone are shown until the reader closes them.
-      if (!f || now.length !== h.has.length || now.some((c, i) => c.name !== h.has[i][0])) {
-        if (h.said) NS._toastOrFallback?.({ variant: 'warning', title: NS.say('headless.leave_guard_unsent', 'What you wrote was not sent.'), body: h.said });
-        continue;
-      }
-      now.forEach((c, i) => {
-        const v = h.has[i][1];
-        if (c.tagName === 'SELECT') for (const o of c.options) o.selected = v.includes(o.value);
-        else if (/^(checkbox|radio)$/.test(c.type)) { if (c.value === v[0]) c.checked = v[1]; }
-        else c.value = v;
-        if (c.type === 'hidden' || stateOf(c) === stateOf(c, true)) return;
-        c.dispatchEvent(new Event('input', { bubbles: true }));
-        for (let d = c.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
-      });
-    }
-  }
+  // passing the retry that makes their move again. The rest is what the
+  // headless-carry module reads and sets.
+  NS._leaveGuard = { ok: ask, dirty, dirtyIn, within, stateOf, mark };
 
   // The page the popstate guard compares against moves with the router:
   // every history write it makes (a click, navigate(), an RPC's
@@ -372,6 +317,5 @@
     here = location.pathname + location.search;
   });
 
-  bring();
   (NS._moduleScanners ||= {})[NAME] = syncBeforeUnload;
 })();

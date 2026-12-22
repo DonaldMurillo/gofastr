@@ -111,12 +111,14 @@ few lines, and link the PR or the docs page for the rest.
   See [Invite-only apps](framework/docs/content/auth.md#invite-only-apps).
 - `auth.EntityUserStore.CreateUserNoPasswordTx` creates an account in the
   caller's transaction, so it commits with the app's own row for the person.
+  It, `CreateUserNoPassword` and `ChangeEmailTx` store the canonical form of
+  the address and refuse an empty one.
 - `auth.EntityUserStore.DeleteUserTx` ends an account in the caller's
   transaction and leaves the audit log as it is.
 - `auth.EntityUserStore.ChangeEmailTx` moves an account to another proven
   address in the caller's transaction and keeps its id and sessions.
-- `auth.AuthManager.WithdrawMailedSignIns` ends the codes and links already
-  mailed to an address, for after an account is deleted or its address changes.
+- `auth.AuthManager.WithdrawMailedSignIns` ends the codes, sign-in links and
+  password-reset links already mailed to an account's address, for after an account is deleted or its address changes.
 - `queue.DBQueue.EnqueueTx` inserts a job in the caller's transaction, so the
   job commits or rolls back with the write it is about. See
   [Enqueue with a write](framework/docs/content/queue.md#enqueue-with-a-write).
@@ -288,8 +290,10 @@ few lines, and link the PR or the docs page for the rest.
 - The leave guard no longer asks about an edit that was taken back: it
   compares each control with what the page rendered or last saved.
 - Saving one form no longer discards, or asks about, what another guarded form
-  on the same page holds: the redraw puts it back. Mark a hidden input
-  `data-hui-carry` when it names the version the edit began from
+  on the same page holds: the redraw puts it back in the same record's form,
+  or shows it when that form is gone. Mark a hidden input `data-hui-carry` when
+  it names the version the edit began from, and `data-hui-carry="new"` when its
+  value differs on every page
   ([runtime contract](framework/docs/content/runtime-contract.md)).
 - A refusal that names no field stays as the form's last line until the next
   answer. It used to leave with its toast after six seconds.

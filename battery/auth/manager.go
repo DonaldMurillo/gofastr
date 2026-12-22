@@ -249,7 +249,7 @@ func New(config AuthConfig) *AuthManager {
 	}
 
 	if config.UserStore != nil {
-		mgr.userStore = config.UserStore
+		mgr.SetUserStore(config.UserStore)
 	}
 	if config.SessionStore != nil {
 		mgr.sessionStore = config.SessionStore
@@ -356,6 +356,10 @@ func (m *AuthManager) JWT() *JWTAuth {
 // SetUserStore replaces the user store; call it before Init.
 func (m *AuthManager) SetUserStore(store UserStore) {
 	m.userStore = store
+	if own, ok := store.(*EntityUserStore); ok {
+		rule := m.canonicalizeEmail
+		own.canonicalEmail.Store(&rule)
+	}
 }
 
 // SetSessionStore allows plugins or external code to set the session store.

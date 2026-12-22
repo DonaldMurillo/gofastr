@@ -2247,7 +2247,11 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// nothing was sent, and an RPC form's lost answer stays on screen as
 		// a plain form's does (2026-12-22, TestFormsAnswerOffline). The
 		// sentence depends on this module's own failure; plus 2 clearance.
-		"rpc": 4568,
+		// 4571 measured (+5) after the carry reads the answer before the
+		// page is left, so words are put aside only for a page that can take
+		// them (2026-12-22,
+		// TestLeaveGuardAsksWhenTheAnswerCannotTakeTheWords); plus 2 clearance.
+		"rpc": 4573,
 	}
 	const coreOverride = 0
 
