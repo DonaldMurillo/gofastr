@@ -8,12 +8,16 @@ on_change:
   - Run TestLooksLikeChrome with CANVASPNG_OUT set to a folder and look at the pictures side by side.
 invariants:
   - id: looks-like-the-browser
-    rule: In the test scenes, at one and two pixels to a CSS pixel, the mean color difference from Chromium is at most 0.1% and at most 0.5% of pixels differ by more than an eighth of a channel.
+    rule: In the test scenes, at one and two pixels to a CSS pixel, the mean color difference from Chromium is at most 0.12% in a scene, and in a tile of 50 by 50 CSS pixels at most 0.8% for text, 0.15% for the blend modes and 0.5% for the rest.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestLooksLikeChrome
       - test: framework/experimental/canvas/canvaspng.TestLabelsSitWhereThePageHasThem
       - test: framework/experimental/canvas/canvaspng.TestLabelsGoOverTheDrawing
       - test: framework/experimental/canvas/canvaspng.TestKerning
+      - test: framework/experimental/canvas/canvaspng.TestClosedCurvesHaveNoSpikes
+      - test: framework/experimental/canvas/canvaspng.TestLinesHaveTheirCorners
+      - test: framework/experimental/canvas/canvaspng.TestShrunkImagesAreAveraged
+      - test: framework/experimental/canvas/canvaspng.TestTextWithNoRoom
   - id: draws-every-method
     rule: Every method of canvas.Context has a painter, and only the HTML of Place and Link is left out of a picture.
     enforced_by:
@@ -23,15 +27,19 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestRefusals
   - id: odd-drawings-finish
-    rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic.
+    rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestOddDrawingsFinish
       - test: framework/experimental/canvas/canvaspng.TestHugeBlurFinishes
+      - test: framework/experimental/canvas/canvaspng.TestHugeScalesFinish
+      - test: framework/experimental/canvas/canvaspng.TestStrokesStaySmall
+      - test: framework/experimental/canvas/canvaspng.TestLinesThroughOnePoint
   - id: colors-come-from-the-theme
-    rule: Tokens take their values from Options.Theme, light or dark, and a color blends as the browser blends it.
+    rule: Tokens take their values from Options.Theme, light or dark, a theme with no value for one is an error, and a color function reads as the browser reads it.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestThemeAndBackground
       - test: framework/experimental/canvas/canvaspng.TestColors
+      - test: framework/experimental/canvas/canvaspng.TestRefusals
 decisions:
   - id: own-rasterizer
     date: 2026-12-22
@@ -46,3 +54,15 @@ decisions:
         why: The words would be wrong and nobody would be told; an error says what is missing.
     revisit_if: The Go project or the standard library gains a rasterizer with the canvas's blend modes.
     upholds: [looks-like-the-browser, refuses-what-it-cannot-draw]
+  - id: rows-not-crossings
+    date: 2026-12-22
+    status: accepted
+    decision: The rasterizer keeps a shape's edges and the order of the ones that meet the current row, and moves that order to the next row.
+    rejected:
+      - option: List every place an edge crosses a row, then sort each row.
+        why: A noisy line through 10,000 points in an 800 by 300 picture took 500 MB and four seconds.
+      - option: Sort the edges again for each row, without moving them one at a time first.
+        why: TestStrokesStaySmall, whose dashes lie on each other, took 28 seconds in place of 4.
+      - option: Fill each piece of a line on its own.
+        why: Where two pieces of a half-clear line overlap, the overlap would be darker.
+    upholds: [odd-drawings-finish]

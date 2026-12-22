@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -45,8 +46,13 @@ func TestE2E_CanvasDemo(t *testing.T) {
 		chromedp.KeyEvent(kb.ArrowUp),
 		chromedp.KeyEvent(kb.Enter),
 		waitFor(`!!document.querySelector('#latency-rows') && document.activeElement.id === 'latency-select'`),
+		chromedp.KeyEvent(kb.Escape),
+		waitFor(`!document.querySelector('#latency-rows') && document.activeElement.id === 'latency-select'`),
+		chromedp.KeyEvent(kb.ArrowUp),
+		chromedp.KeyEvent(kb.Enter),
+		waitFor(`!!document.querySelector('#latency-rows')`),
 		chromedp.Click(chromedp.CSS(`button[data-cui-rpc="/__site/canvas/latency/select"]`)),
-		waitFor(`!document.querySelector('#latency-rows')`),
+		waitFor(`!document.querySelector('#latency-rows') && document.activeElement.textContent === 'Clear the box'`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -74,11 +80,92 @@ func TestCanvasDemoListsWhatIsInTheBox(t *testing.T) {
 	if later := string(latencyChart(area, now.Add(3*time.Minute))); !strings.Contains(later, "In the box") {
 		t.Errorf("three minutes later the box lost its request: %s", later)
 	}
+	// The box moves left with its requests and off the chart.
+	for minutes, left := range map[time.Duration]string{0: "288", 5: "0", 20: ""} {
+		want := `name="x0" type="hidden" value="` + left + `"`
+		if chart := string(latencyChart(area, now.Add(minutes*time.Minute))); !strings.Contains(chart, want) {
+			t.Errorf("%d minutes later the chart has no %s", minutes, want)
+		}
+	}
 	for _, query := range []string{"?now=x&x0=1&y0=1&x1=2&y1=2", "?now=1", "?now=1&x0=NaN&y0=1&x1=2&y1=2", "?now=1&x0=0&y0=-1e9&x1=2&y1=2", "?now=1&x0=0&y0=0&x1=2&y1=1e9"} {
 		get(t, http.HandlerFunc(serveLatencySelect), "/"+query, http.StatusBadRequest)
 	}
 	for _, query := range []string{"?from=1", "?from=1&to=2&fastest=0&slowest=1", "?from=1&to=2&fastest=1&slowest=Inf", "?from=1&to=2&fastest=NaN&slowest=1"} {
 		get(t, http.HandlerFunc(serveLatency), "/"+query, http.StatusBadRequest)
+	}
+}
+
+func TestCanvasDemoClearsTheBox(t *testing.T) {
+	for _, query := range []string{"", "?now=1&x0=&y0=&x1=&y1="} {
+		if page := get(t, http.HandlerFunc(serveLatencySelect), "/"+query, http.StatusOK); !strings.Contains(page, "Drag a box") || strings.Contains(page, "from=") {
+			t.Errorf("%q leaves a box: %s", query, page)
+		}
+	}
+}
+
+func TestCanvasDemoLogsRequests(t *testing.T) {
+	var log requestLog
+	answer := func(path, mime string) {
+		h := log.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if mime == "" {
+				panic(http.ErrAbortHandler)
+			}
+			w.Header().Set("Content-Type", mime)
+		}))
+		defer func() { _ = recover() }()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	}
+	answer("/docs", "text/html; charset=utf-8")
+	answer("/mcp", "text/event-stream")
+	answer("/__gofastr/sse", "text/event-stream")
+	answer("/__gofastr/runtime.js", "text/javascript")
+	answer("/__site/canvas/pages", "text/html")
+	answer("/robots.txt", "text/plain")
+	answer("/broken", "")
+	var kinds []string
+	now := time.Now()
+	for _, r := range log.between(now.Add(-time.Minute), now) {
+		kinds = append(kinds, r.Kind)
+	}
+	if want := []string{"Page", "Script or style", "Part of a page", "Other", "Other"}; !slices.Equal(kinds, want) {
+		t.Errorf("the log has %q, want %q", kinds, want)
+	}
+	old := now.Add(-time.Hour)
+	for range latencyKept {
+		log.add(request{At: old})
+	}
+	if left := len(log.between(now.Add(-time.Minute), now)); left != 0 {
+		t.Errorf("%d of the first requests are left after %d more", left, latencyKept)
+	}
+	log.add(request{At: now})
+	if all := log.between(old, now); len(all) != latencyKept || len(log.between(now.Add(-time.Minute), now)) != 1 {
+		t.Errorf("the log holds %d requests, want the last %d", len(all), latencyKept)
+	}
+}
+
+func TestCanvasDemoSaysWhatItCounted(t *testing.T) {
+	for n, want := range map[int]string{0: "No requests in the last 10 minutes.", 2: "2 requests in the last 10 minutes. ", latencyKept: "The last 4096 requests. "} {
+		if got := latencySummary(make([]request, n)); !strings.HasPrefix(got, want) {
+			t.Errorf("%d requests: %q, want %q", n, got, want)
+		}
+	}
+	rows := make([]request, 20)
+	for i := range rows {
+		rows[i].Took = time.Duration(i) * time.Second
+	}
+	table := string(latencyTable(latencyArea{From: time.Now()}, rows))
+	if first, next := strings.Index(table, "19000 ms"), strings.Index(table, "18000 ms"); first < 0 || next < first || strings.Contains(table, "11000 ms") {
+		t.Errorf("the table does not start with the slowest eight: %s", table)
+	}
+}
+
+func TestCanvasDemoIsNotCached(t *testing.T) {
+	for name, h := range map[string]http.HandlerFunc{"chart": serveLatency, "box": serveLatencySelect, "pages": serveDocsRegion} {
+		w := httptest.NewRecorder()
+		h(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		if got := w.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control is %q", name, got)
+		}
 	}
 }
 

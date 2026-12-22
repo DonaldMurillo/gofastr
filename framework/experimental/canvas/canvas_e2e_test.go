@@ -10,6 +10,9 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,6 +114,7 @@ func everything(c *canvas.Context) {
 	c.DrawImageRect("/dot.png", canvas.Rect{W: 1, H: 1}, canvas.Rect{W: 5, H: 5})
 	c.FillCircles([]float64{1, 2}, []float64{3, 4}, 1)
 	c.Polyline([]float64{1, 2}, []float64{3, 4})
+	c.Place(render.Text("P"), 0, 0, 5, 5)
 	c.Link("/", "Home", 0, 0, 5, 5)
 	c.Label("L", 1, 2, canvas.AlignRight, canvas.MiddleBaseline)
 	c.Restore()
@@ -298,6 +302,15 @@ func TestReplayOfSwappedMarkup(t *testing.T) {
 }
 
 func TestEveryMethodReplays(t *testing.T) {
+	source, err := os.ReadFile("canvas_e2e_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for m := range reflect.TypeFor[*canvas.Context]().Methods() {
+		if name := m.Name; name != "Width" && name != "Height" && !strings.Contains(string(source), "\tc."+name+"(") {
+			t.Errorf("everything does not call %s", name)
+		}
+	}
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var unknown []string

@@ -3,6 +3,7 @@ package canvas
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 
@@ -45,13 +46,17 @@ func RGB(r, g, b uint8) Color {
 	return Color(fmt.Sprintf("#%02x%02x%02x", r, g, b))
 }
 
+// faintest is an opacity that leaves no mark. A browser reads a color mixed
+// down to 0 as black, which a gradient would show on the way there.
+const faintest = 0.0001
+
 // Alpha returns the color at opacity a, held to 0 to 1. NaN is 0, so a
 // missing reading leaves no mark.
 func (col Color) Alpha(a float64) Color {
-	if math.IsNaN(a) {
-		a = 0
+	if !(a > faintest) {
+		a = faintest
 	}
-	a = min(max(a, 0), 1)
+	a = min(a, 1)
 	return Color("color-mix(in oklab, " + string(col) + " " + strconv.FormatFloat(a*100, 'f', -1, 32) + "%, transparent)")
 }
 
@@ -119,6 +124,9 @@ func (g *Gradient) Coords() []float64 { return slices.Clone(g.coords) }
 func (g *Gradient) Stops() []Stop { return slices.Clone(g.stops) }
 
 func (g *Gradient) set(c *Context, property string) {
+	if g == nil || len(g.stops) == 0 {
+		panic("canvas: " + property + ": make a Gradient with LinearGradient, RadialGradient or ConicGradient")
+	}
 	at, seen := c.gradAt[g]
 	if !seen {
 		stops := make([]float64, 0, 2*len(g.stops))
@@ -136,8 +144,16 @@ func (g *Gradient) set(c *Context, property string) {
 	c.op("="+property+" g", float64(at))
 }
 
-// Family is a CSS font-family list. The constants name the theme's fonts.
+// Family is a CSS font-family list, such as `"Exo 2", sans-serif`. A name
+// with a digit or punctuation needs its quotes. The constants name the theme's
+// fonts.
 type Family string
+
+var families = func() *regexp.Regexp {
+	const word = `-?[\pL_][\pL\pN_-]*`
+	const one = `(?:"[^"\\\n]+"|'[^'\\\n]+'|var\(--[\w-]+(?:,[^()]*)?\)|` + word + `(?: +` + word + `)*)`
+	return regexp.MustCompile(`^` + one + `(?: *, *` + one + `)*$`)
+}()
 
 // The theme's font tokens.
 const (
@@ -158,7 +174,7 @@ type Font struct {
 }
 
 func (f Font) css() string {
-	if !finite(f.Size) || f.Size <= 0 {
+	if !finite(f.Size) || float32(f.Size) <= 0 {
 		panic(fmt.Sprintf("canvas: SetFont: Size %v must be a positive number", f.Size))
 	}
 	if f.Weight == 0 {
@@ -169,6 +185,9 @@ func (f Font) css() string {
 	}
 	if f.Family == "" {
 		f.Family = BodyFont
+	}
+	if !families.MatchString(string(f.Family)) {
+		panic(fmt.Sprintf("canvas: SetFont: Family %s is not a CSS font-family list: quote a name with a digit or punctuation, as in \"Exo 2\", sans-serif", f.Family))
 	}
 	css := fmt.Sprintf("%d %spx %s", f.Weight, strconv.FormatFloat(f.Size, 'f', -1, 32), f.Family)
 	if f.Italic {
@@ -193,6 +212,19 @@ const (
 	Clockwise        Turn = false
 	Counterclockwise Turn = true
 )
+
+// end puts the end of a whole turn on the side the arc goes to. On the other
+// side the browser may read it a rounding step short, and draw nothing.
+func (t Turn) end(start, end float64) float64 {
+	ahead := 2 * math.Pi
+	if t == Counterclockwise {
+		ahead = -ahead
+	}
+	if turns := (end - start) / ahead; turns < -0.5 && math.Abs(turns-math.Round(turns)) < 1e-6 {
+		return start + ahead
+	}
+	return end
+}
 
 // Cap is how a line ends.
 type Cap string

@@ -170,7 +170,7 @@
       if (!img.complete) img.addEventListener('load', () => redraw(el), { once: true });
     }
     const id = el.parentElement.id, from = shown.get(id);
-    if (s.ms) shown.set(id, s);
+    if (id) shown.set(id, s);
     const alike = from && from.now.length === s.calls.length && from.now.every(([name, kinds], i) => name === s.calls[i][0] && kinds === s.calls[i][1]);
     if (s.ms && alike && !matchMedia('(prefers-reduced-motion: reduce)').matches) move(s, from);
     else draw(s);

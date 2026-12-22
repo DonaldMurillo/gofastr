@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"html"
 	"math"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -95,6 +96,7 @@ func TestRefusals(t *testing.T) {
 		"too many pixels":    {config(canvas.Config{Width: 5000, Height: 5000, Label: "x", Draw: noop}), "16777216"},
 		"restore":            {call(func(c *canvas.Context) { c.Save(); c.Restore(); c.Restore() }), "Restore"},
 		"line width":         {call(func(c *canvas.Context) { c.SetLineWidth(0) }), "lineWidth"},
+		"thin line width":    {call(func(c *canvas.Context) { c.SetLineWidth(1e-50) }), "lineWidth"},
 		"miter limit":        {call(func(c *canvas.Context) { c.SetMiterLimit(-1) }), "miterLimit"},
 		"dash":               {call(func(c *canvas.Context) { c.SetLineDash(1, -1) }), "SetLineDash"},
 		"arc radius":         {call(func(c *canvas.Context) { c.Arc(0, 0, -1, 0, 1, canvas.Clockwise) }), "Arc"},
@@ -111,6 +113,10 @@ func TestRefusals(t *testing.T) {
 		"empty color":        {call(func(c *canvas.Context) { c.SetFillStyle(canvas.Color("")) }), "empty"},
 		"color url":          {call(func(c *canvas.Context) { c.SetFillStyle(canvas.Color("url(x)")) }), "url(x)"},
 		"font size":          {call(func(c *canvas.Context) { c.SetFont(canvas.Font{}) }), "Size"},
+		"thin font size":     {call(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1e-50}) }), "Size"},
+		"font family":        {call(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Family: "Exo 2"}) }), `"Exo 2"`},
+		"font family end":    {call(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Family: "Exo; color: red"}) }), "Family"},
+		"font family list":   {call(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Family: "Exo,"}) }), "Family"},
 		"font weight":        {call(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Weight: 1001}) }), "1001"},
 		"columns":            {call(func(c *canvas.Context) { c.Polyline([]float64{1}, nil) }), "1 xs and 0 ys"},
 		"circles radius":     {call(func(c *canvas.Context) { c.FillCircles(nil, nil, -1) }), "FillCircles"},
@@ -126,6 +132,8 @@ func TestRefusals(t *testing.T) {
 		"image":              {call(func(c *canvas.Context) { c.DrawImage("", 0, 0, 1, 1) }), "src"},
 		"gradient stops":     {func() { canvas.LinearGradient(0, 0, 1, 1) }, "no stops"},
 		"gradient stop":      {func() { canvas.ConicGradient(0, 0, 0, canvas.Stop{At: 2, Color: canvas.Primary}) }, "stop at 2"},
+		"gradient by hand":   {call(func(c *canvas.Context) { c.SetFillStyle(&canvas.Gradient{}) }), "LinearGradient"},
+		"gradient nil":       {call(func(c *canvas.Context) { c.SetFillStyle((*canvas.Gradient)(nil)) }), "LinearGradient"},
 		"gradient radius":    {func() { canvas.RadialGradient(0, 0, -1, 0, 0, 1, red) }, "-1"},
 		"gradient not a num": {func() { canvas.LinearGradient(math.NaN(), 0, 1, 1, red) }, "NaN"},
 	} {
@@ -141,8 +149,17 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+func TestFontFamilies(t *testing.T) {
+	for _, family := range []canvas.Family{"", canvas.MonoFont, "serif", "Open Sans", `"Exo 2"`, `'Exo 2', "Noto Sans" , sans-serif`, "var(--brand, Georgia), -apple-system", "ヒラギノ角ゴ"} {
+		page := payload(t, draw(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Family: family}) }))
+		if !strings.Contains(page, `"font":["400 1px `) {
+			t.Errorf("%q is drawn as %s", family, page)
+		}
+	}
+}
+
 func TestAlphaIsHeldToItsRange(t *testing.T) {
-	for in, want := range map[float64]string{-1: "0%", 0.25: "25%", 0.1 + 0.2: "30%", 1.0000001: "100%", 2: "100%"} {
+	for in, want := range map[float64]string{-1: "0.01%", 0: "0.01%", 0.25: "25%", 0.1 + 0.2: "30%", 1.0000001: "100%", 2: "100%"} {
 		if got := string(canvas.Primary.Alpha(in)); got != "color-mix(in oklab, var(--color-primary) "+want+", transparent)" {
 			t.Errorf("Alpha(%v) = %s, want %s", in, got, want)
 		}
@@ -191,6 +208,13 @@ func TestMarkup(t *testing.T) {
 	}
 }
 
+func TestMarkupWithNothingExtra(t *testing.T) {
+	got := string(draw(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 10}) }))
+	if strings.Contains(got, "aria-describedby") || !strings.Contains(html.UnescapeString(got), `"font":["400 10px var(--font-body)"]`) {
+		t.Errorf("a plain drawing is %s", got)
+	}
+}
+
 func TestFallbackReplacesLabel(t *testing.T) {
 	got := string(canvas.Render(canvas.Config{Width: 1, Height: 1, Label: "Sales", Fallback: "<p>table</p>", Draw: func(*canvas.Context) {}}))
 	if !strings.Contains(got, "<noscript><p>table</p></noscript>") {
@@ -203,17 +227,17 @@ func TestFallbackReplacesLabel(t *testing.T) {
 
 func TestTokensAreInTheTheme(t *testing.T) {
 	css := style.CSSCustomPropertiesOf(theme.Default())
-	for _, token := range []string{
-		string(canvas.Primary), string(canvas.PrimaryFg), string(canvas.Secondary), string(canvas.SecondaryFg),
-		string(canvas.Background), string(canvas.Surface), string(canvas.SurfaceSoft), string(canvas.Text),
-		string(canvas.TextMuted), string(canvas.TextSubtle), string(canvas.Border), string(canvas.BorderStrong),
-		string(canvas.Danger), string(canvas.DangerFg), string(canvas.Success), string(canvas.Warning),
-		string(canvas.Info), string(canvas.Accent),
-		string(canvas.BodyFont), string(canvas.HeadingFont), string(canvas.MonoFont),
-	} {
-		name := strings.TrimSuffix(strings.TrimPrefix(token, "var("), ")")
-		if !strings.Contains(css, name+":") {
-			t.Errorf("the theme declares no %s", name)
+	source, err := os.ReadFile("values.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := regexp.MustCompile(`"var\((--[^)]*)\)"`).FindAllSubmatch(source, -1)
+	if len(tokens) < 20 {
+		t.Fatalf("values.go has %d tokens", len(tokens))
+	}
+	for _, token := range tokens {
+		if !strings.Contains(css, string(token[1])+":") {
+			t.Errorf("the theme declares no %s", token[1])
 		}
 	}
 }

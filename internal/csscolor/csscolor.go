@@ -4,6 +4,7 @@ package csscolor
 import (
 	"encoding/hex"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -61,7 +62,7 @@ func oklab(comps []string) (r, g, b float64, ok bool) {
 	l, okL := cssNumber(comps[0], 1)
 	aa, okA := cssNumber(comps[1], 0.4)
 	bb, okB := cssNumber(comps[2], 0.4)
-	r, g, b = FromOKLab(l, aa, bb)
+	r, g, b = FromOKLab(clamp01(l), aa, bb)
 	return r, g, b, okL && okA && okB
 }
 
@@ -71,47 +72,61 @@ func oklch(comps []string) (r, g, b float64, ok bool) {
 	h, okH := cssHue(comps[2])
 	sin, cos := math.Sincos(h * math.Pi / 180)
 	c = math.Max(c, 0)
-	r, g, b = FromOKLab(l, c*cos, c*sin)
+	r, g, b = FromOKLab(clamp01(l), c*cos, c*sin)
 	return r, g, b, okL && okC && okH
 }
 
+// colorArgs splits "1, 2, 3, 0.5" or "1 2 3 / 0.5". The two ways do not mix.
 func colorArgs(args string) (comps []string, alpha float64, ok bool) {
-	alpha = 1
-	if strings.Contains(args, "var(") || strings.Contains(args, "(") {
-		return nil, 0, false
-	}
-	main, alphaPart, hasSlash := strings.Cut(args, "/")
-	comps = strings.FieldsFunc(main, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
-	if !hasSlash && len(comps) == 4 {
-		alphaPart, comps, hasSlash = comps[3], comps[:3], true
-	}
-	if hasSlash {
-		a, ok := cssNumber(strings.TrimSpace(alphaPart), 1)
-		if !ok {
-			return nil, 0, false
+	var alphaPart string
+	var hasAlpha bool
+	if strings.Contains(args, ",") {
+		comps = strings.Split(args, ",")
+		if hasAlpha = len(comps) == 4; hasAlpha {
+			alphaPart, comps = comps[3], comps[:3]
 		}
-		alpha = a
+		for i, c := range comps {
+			comps[i] = strings.TrimSpace(c)
+		}
+	} else {
+		args, alphaPart, hasAlpha = strings.Cut(args, "/")
+		comps = strings.Fields(args)
+	}
+	alpha = 1
+	if hasAlpha {
+		alpha, ok = cssNumber(strings.TrimSpace(alphaPart), 1)
+		return comps, alpha, ok
 	}
 	return comps, alpha, true
 }
+
+// number is how CSS writes one: Go also reads "nan", "1_000" and "1.".
+var number = regexp.MustCompile(`^[+-]?(\d*\.)?\d+(e[+-]?\d+)?$`)
 
 func cssNumber(s string, full float64) (float64, bool) {
 	if s == "none" {
 		return 0, true
 	}
+	scale := 1.0
 	if p, isPct := strings.CutSuffix(s, "%"); isPct {
-		v, err := strconv.ParseFloat(p, 64)
-		return v / 100 * full, err == nil
+		s, scale = p, full/100
+	}
+	if !number.MatchString(s) {
+		return 0, false
 	}
 	v, err := strconv.ParseFloat(s, 64)
-	return v, err == nil
+	return v * scale, err == nil
 }
 
 func cssHue(s string) (float64, bool) {
 	scale := 1.0
 	switch {
+	case strings.HasSuffix(s, "%"):
+		return 0, false
 	case strings.HasSuffix(s, "deg"):
 		s = strings.TrimSuffix(s, "deg")
+	case strings.HasSuffix(s, "grad"):
+		s, scale = strings.TrimSuffix(s, "grad"), 0.9
 	case strings.HasSuffix(s, "turn"):
 		s, scale = strings.TrimSuffix(s, "turn"), 360
 	case strings.HasSuffix(s, "rad"):

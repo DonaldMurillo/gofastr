@@ -140,6 +140,7 @@ For other shapes, set a style once for all the marks that share it, and put shap
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
@@ -151,9 +152,12 @@ var hours = canvas.Scale{Min: 0, Max: 24, From: 0, To: 720}
 
 // chooseHours goes in Config.Select. The answer fills the page's element
 // with data-cui-signal="rows" and data-cui-signal-mode="html".
-var chooseHours = &canvas.Select{
-	Label:  "Choose hours to list",
-	Action: interactive.Get("/requests").OnSuccess(interactive.SetSignal("rows")),
+func chooseHours(ctx context.Context) *canvas.Select {
+	return &canvas.Select{
+		Label:  "Choose hours to list",
+		Action: interactive.Get("/requests").OnSuccess(interactive.SetSignal("rows")),
+		Ctx:    ctx,
+	}
 }
 
 func listRequests(w http.ResponseWriter, r *http.Request) {
@@ -162,13 +166,17 @@ func listRequests(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad area", http.StatusBadRequest)
 		return
 	}
-	from, to := hours.Value(area.X), hours.Value(area.X+area.W)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if area == (canvas.Rect{}) { // the reader pressed Escape
+		fmt.Fprint(w, "<p>Mark some hours.</p>")
+		return
+	}
+	from, to := hours.Value(area.X), hours.Value(area.X+area.W)
 	fmt.Fprintf(w, "<p>%.1f to %.1f o'clock</p>", from, to) // query for the rows here
 }
 
 func main() {
-	_ = chooseHours
+	_ = chooseHours(context.Background())
 	http.HandleFunc("GET /requests", listRequests)
 }
 ```
@@ -177,10 +185,12 @@ func main() {
 |---|---|
 | `Label` | What marking an area does, for screen readers. Required. |
 | `Action` | The `interactive.Get` that receives the area. Required. A `Post` panics, because marking an area reads. |
-| `Area` | The area already marked. |
-| `Ctx` | The request's context, which picks the language of the text that tells screen readers the keys. The default is English, and the catalog key is `canvas.select_help`. |
+| `Area` | The area already marked. What is outside the drawing is cut off. |
+| `Ctx` | The request's context, which picks the language of what screen readers say. The default is English. The catalog keys are `canvas.select_help`, which names the keys, and `canvas.select_box`, which says where the box is after a key moves it. |
 
-`SelectedArea` returns an error for an area that is missing, empty or not made of finite numbers. The numbers come from the browser, so a reader can send an area outside the drawing.
+Escape takes the box away. When the server has the box, Escape also calls your handler, and `SelectedArea` returns the zero `Rect`. It returns an error for an area that is missing, empty or not made of finite numbers. The numbers come from the browser, so a reader can send an area outside the drawing.
+
+On a touch screen, dragging sideways marks an area and dragging up or down scrolls the page.
 
 A box the reader is dragging stays while a poll replaces the drawing. After it is sent, the box stays only when the next drawing sets `Area`, so on a chart that moves on, send your values back in the poll's address and compute `Area` from them. The requests chart in the live examples does this.
 
@@ -198,7 +208,7 @@ canvas.Render(canvas.Config{
 })
 ```
 
-The two drawings must make the same calls in the same order. When they do not, the new one shows at once. To move bars to a new order, loop over them in a fixed order and change their coordinates. Positions, sizes and points move; colors and text switch at once. A reader whose system asks for less motion sees the new drawing at once.
+The marks move from what the last drawing with this `ID` shows, with or without a `Transition` of its own. The two drawings must make the same calls in the same order. When they do not, the new one shows at once. To move bars to a new order, loop over them in a fixed order and change their coordinates. Positions, sizes and points move; colors and text switch at once. A reader whose system asks for less motion sees the new drawing at once.
 
 ## Draw a PNG
 
@@ -249,9 +259,9 @@ func main() {
 
 `Encode` returns an error instead of leaving something out: text with no font file, a letter the font does not have, an image with no `Image` function, or a color it cannot read. It lays text out left to right with kerning and without ligatures. Arabic, Hebrew, Hindi and other scripts whose letters join, stack or run right to left are an error. HTML from `Place` and `Link` is left out of the picture; `Label` is drawn.
 
-The picture is close to the browser's and not identical. In our four test drawings, at one and two pixels to a CSS pixel, the average color difference from Chromium is under 0.1%, and under 0.5% of pixels differ by more than an eighth. Text differs most.
+The picture is close to the browser's and not identical. In our seven test drawings, at one and two pixels to a CSS pixel, the average color difference from Chromium is at most 0.12%, and at most 0.8% in any part of 50 by 50 CSS pixels. Text differs most.
 
-A 1600 by 800 picture of text took about 0.1 seconds on the same server, and one with 100,000 circles about 1.4 seconds. Keep the PNG instead of drawing it for every request.
+A 1600 by 800 picture of text took about 0.1 seconds on the same server, and one with 100,000 circles about 1.3 seconds. A line that crosses the picture between every two points takes longest: 10,000 such points in an 800 by 300 picture took about 0.5 seconds. One `Stroke` whose outline has more than 4 million corners in the picture is an error; a line of 500,000 points has about that many. Keep the PNG instead of drawing it for every request.
 
 ## Test a drawing
 
@@ -269,7 +279,9 @@ for _, call := range canvas.Record(chart(readings)) {
 
 - A `NaN` or infinite number drops its call, as it does in the browser, so a missing reading leaves a gap.
 - `Color.Alpha` and `SetGlobalAlpha` hold their number to 0 to 1, so an opacity computed from data needs no check. `Color.Alpha` reads `NaN` as 0.
-- A call the browser would throw on or ignore panics in Go and names the method or property: a negative radius, a line width of 0, a word outside its constants, a color that is not CSS, a `Restore` with no `Save`, or a gradient position or font size that is not a finite number.
+- A call the browser would throw on or ignore panics in Go and names the method or property: a negative radius, a line width of 0, a word outside its constants, a color that is not CSS, a font `Family` that is not a CSS list of names, a `Restore` with no `Save`, or a gradient position or font size that is not a finite number.
+
+Go does not check what is inside a color function: the browser draws `color-mix(in oklab, nonsense)` in the page's text color. In a `Family`, put a name with a digit or punctuation in quotes: `"Exo 2", sans-serif`. Drawings that come out empty are not refused: `FillTextWithin` with no room, or a rectangle with no width.
 
 A panic while a screen renders gives the reader the site's error page with status 500, and the log has the message. Check a size or radius that comes from data before you draw with it.
 

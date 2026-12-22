@@ -168,11 +168,14 @@ and hosts': `data-fui-lightbox*` and `data-fui-zoomed` (the kit's
 lightbox module), `data-fui-dropzone-preview*` (its dropzone module),
 `data-fui-local-*` (`framework/localentity`'s `localentity` and
 `localentity-form` behaviours), `data-fui-canvas`,
-`data-fui-canvas-box` and `data-fui-canvas-select`
+`data-fui-canvas-box`, `data-fui-canvas-select` and
+`data-fui-canvas-select-text`
 (`framework/experimental/canvas`'s `canvas` and `canvas-select`
 behaviours: the recorded drawing as JSON, an element the drawing places
-over itself, and the form that sends the area a reader marks, with the
-drawing's width and height), `data-fui-z-tier` (`ui.Sticky`'s sheet),
+over itself, the form that sends the area a reader marks, with the
+drawing's width and height, and the sentence that says where the box is
+after a key moves it, with `{{left}}`, `{{right}}`, `{{top}}` and
+`{{bottom}}` for its sides), `data-fui-z-tier` (`ui.Sticky`'s sheet),
 `data-fui-plugin*` (`framework/pluginhost`) and `data-fui-page-loading`
 (`framework/uihost`). (`PaneHost` and `NetworkRetryBanner` moved to
 `framework/headless` and use `data-hui-pane*` and `data-hui-network-retry`

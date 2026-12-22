@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"io"
 	"math"
+	"reflect"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
@@ -54,7 +55,7 @@ func Render(cfg canvas.Config, opts Options) (*image.RGBA, error) {
 	if opts.Scale == 0 {
 		opts.Scale = 1
 	}
-	if opts.Theme.Colors.Background.Value == "" {
+	if reflect.ValueOf(opts.Theme).IsZero() {
 		opts.Theme = theme.Default()
 	}
 	if opts.Background == "" {

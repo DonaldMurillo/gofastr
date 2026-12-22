@@ -25,19 +25,28 @@ import (
 )
 
 // slide is a drawing whose bar, circle and link sit at x. A second circle is
-// missing while x is 0, and one more shape makes the calls differ.
+// missing while x is 0, one more shape or an outline makes the calls differ,
+// and "at once" has no transition.
 func slide(x float64, extra string, area canvas.Rect) render.HTML {
 	reading := math.NaN()
 	if x > 0 {
 		reading = 100
 	}
+	move := 1500 * time.Millisecond
+	if extra == "at once" {
+		move = 0
+	}
 	return canvas.Render(canvas.Config{
 		Width: 200, Height: 100, Label: "Slide", ID: "slide",
-		Transition: 1500 * time.Millisecond,
+		Transition: move,
 		Select:     &canvas.Select{Label: "Choose rows", Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal("rows")), Area: area},
 		Draw: func(c *canvas.Context) {
 			c.SetFillStyle(canvas.RGB(255, 0, 0))
-			c.FillRect(x, 0, 20, 20)
+			if extra == "an outline" {
+				c.StrokeRect(x, 0, 20, 20)
+			} else {
+				c.FillRect(x, 0, 20, 20)
+			}
 			c.FillCircles([]float64{x + 10, reading}, []float64{50, 50}, 8)
 			if extra == "before the link" {
 				c.FillRect(0, 90, 5, 5)
@@ -137,6 +146,16 @@ func TestTransitionStartsFromWhatIsShown(t *testing.T) {
 	chromedptest.MustDo(t, tab, poll(leftJS+` === 0`))
 }
 
+func TestTransitionStartsFromADrawingWithNone(t *testing.T) {
+	tab := slideTab(t)
+	var left float64
+	chromedptest.MustDo(t, tab, swapSlide(slide(180, "at once", canvas.Rect{})),
+		chromedptest.EvalInto(`(() => { `+swapJS(slide(60, "", canvas.Rect{}))+`; return `+leftJS+`; })()`, &left))
+	if left < 85 {
+		t.Errorf("the link moves from %v%%, it was shown at 90%%", left)
+	}
+}
+
 // The points, the gap and the placed box of one drawing, by their pixels.
 func TestColumnsReplay(t *testing.T) {
 	tab := slideTab(t)
@@ -174,6 +193,7 @@ func TestTransitionJumps(t *testing.T) {
 		"for a reader who asked for less motion": {before: []chromedp.Action[chromedp.Void]{reduce}},
 		"between drawings that differ":           {extra: "before the link"},
 		"to a drawing with one more mark":        {extra: "after the link"},
+		"to a drawing with another call":         {extra: "an outline"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tab := slideTab(t, tc.before...)

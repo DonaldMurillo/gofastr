@@ -14,6 +14,11 @@ func TestParse(t *testing.T) {
 		"hsl(120 100% 50%)":        {0, 1, 0, 1},
 		"oklch(0.628 0.2577 29.2)": {1, 0, 0, 1},
 		"oklab(1 0 0 / 2)":         {1, 1, 1, 1},
+		"oklab(1.5 0.1 0)":         {1, 0.88, 0.98, 1},
+		"rgb(+2.55e2, 0,0)":        {1, 0, 0, 1},
+		"rgb(none 0 100%/.5)":      {0, 0, 1, 0.5},
+		"hsl(400grad 1e2% 50%)":    {1, 0, 0, 1},
+		"HSL(-240DEG 100% 50%)":    {0, 1, 0, 1},
 	} {
 		r, g, b, a, ok := Parse(s)
 		if !ok {
@@ -25,7 +30,8 @@ func TestParse(t *testing.T) {
 			}
 		}
 	}
-	for _, s := range []string{"", "red", "#12", "var(--x)", "rgb(1 2)", "rgb(a b c)", "lab(1 2 3)", "rgb(1 2 3 / x)", "hsl(x 1% 1%)", "oklab(x 0 0)", "oklch(x 0 0)"} {
+	for _, s := range []string{"", "red", "#12", "var(--x)", "rgb(1 2)", "rgb(a b c)", "lab(1 2 3)", "rgb(1 2 3 / x)", "hsl(x 1% 1%)", "oklab(x 0 0)", "oklch(x 0 0)",
+		"rgb(nan 0 0)", "rgb(inf 0 0)", "rgb(1_0 0 0)", "rgb(1. 0 0)", "rgb(0x1p4 0 0)", "rgb(1 2 3 4)", "rgb(1, 2, 3 / 4)", "rgb(1 2, 3)", "rgb(1,,2,3)", "rgb(1 2 3 / )", "rgb(1 2 var(--x))", "hsl(50% 50% 50%)"} {
 		if _, _, _, _, ok := Parse(s); ok {
 			t.Errorf("Parse(%q) succeeded", s)
 		}

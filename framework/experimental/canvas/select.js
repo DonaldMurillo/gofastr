@@ -14,9 +14,11 @@
   const hold = (v) => Math.min(1, Math.max(0, v));
   // The area the reader works on, by its root's id, because an update can swap
   // the drawing while they drag: its box, as shares of the drawing, whether
-  // the box is still to be submitted, the drag that is moving it, and whether
-  // the area had the focus.
-  let id = '', box = null, unsent = false, drag = null, focused = false;
+  // the box is still to be submitted, and the drag that is moving it. It ends
+  // with the page it is on (shown). focused is the id of the drawing that has
+  // the keyboard focus.
+  let id = '', box = null, unsent = false, drag = null, focused = '', shown = NS._navShown;
+  let asking = null;
   const seen = new WeakSet();
 
   const form = () => document.getElementById(id)?.querySelector(':scope > ' + SEL);
@@ -24,9 +26,9 @@
   const size = (f) => f.getAttribute('data-fui-canvas-select').split(' ').map(Number);
   const spanOf = ([x0, y0, x1, y1]) => [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
 
-  // The box the server marked: the fields' own values.
+  // The box the server has: the one it marked, or the last one it was sent.
   function sent(f) {
-    const [w, h] = size(f), v = fields(f).map((input) => input.defaultValue);
+    const [w, h] = size(f), v = fields(f).map((input) => input.value);
     return v[2] ? [v[0] / w, v[1] / h, v[2] / w, v[3] / h] : null;
   }
 
@@ -41,27 +43,53 @@
     mark.style.width = (x1 - x0) * 100 + '%';
     mark.style.height = (y1 - y0) * 100 + '%';
   }
+  function say(f) {
+    const at = f.querySelector('[role=status]');
+    const [left, top, right, bottom] = (box || []).map((v) => Math.round(v * 100));
+    at.textContent = box ? NS.say('', at.getAttribute('data-fui-canvas-select-text'), { left, top, right, bottom }) : '';
+  }
 
   function set(b) {
     box = b;
     unsent = !!b;
     show(form(), b);
   }
+  function turnPage() {
+    if (shown === NS._navShown) return;
+    shown = NS._navShown;
+    id = focused = '';
+    box = drag = null;
+    unsent = false;
+  }
   function start(f) {
+    turnPage();
     const next = f.parentElement.id;
     if (next === id) return;
     if (unsent) set(null);
     id = next;
     box = sent(f);
   }
+  // submit sends the box, or four empty fields for none. A side is at least a
+  // pixel: a drag straight across marks a thin area. The runtime drops an
+  // answer to a form that has left the page, so a copy that no update of the
+  // drawing replaces does the asking.
   function submit() {
     const f = form();
     if (!f) return;
-    const [w, h] = size(f);
-    const inputs = fields(f);
-    spanOf(box).forEach((v, i) => { inputs[i].value = +(v * (i % 2 ? h : w)).toFixed(2); });
+    const unit = size(f), b = box && spanOf(box);
+    fields(f).forEach((input, i) => {
+      const side = i % 2, least = 1 / unit[side];
+      const low = b && Math.min(b[side], 1 - least);
+      input.value = b ? +((i < 2 ? low : Math.max(b[i], low + least)) * unit[side]).toFixed(2) : '';
+    });
     unsent = false;
-    HTMLFormElement.prototype.requestSubmit.call(f);
+    asking?.remove();
+    asking = f.cloneNode();
+    asking.removeAttribute('data-fui-canvas-select');
+    asking.hidden = true;
+    asking.append(...fields(f).map((input) => input.cloneNode()));
+    (f.closest('[data-cui-widget]') || document.body).append(asking);
+    HTMLFormElement.prototype.requestSubmit.call(asking);
   }
 
   const at = (e) => {
@@ -95,15 +123,26 @@
     drag = null;
   });
 
+  // An update that removes the focused area leaves it out of the page, and one
+  // the reader left stays in it.
+  const look = ({ target }) => queueMicrotask(() => {
+    if (target.isConnected) focused = document.activeElement?.closest(SEL)?.parentElement.id;
+  });
+  document.addEventListener('focusin', look);
+  document.addEventListener('focusout', look);
+
   const KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   const STEP = 0.02;
-  document.addEventListener('focusin', (e) => { focused = !!e.target.closest?.(SEL); });
   document.addEventListener('keydown', (e) => {
     const f = e.target.closest?.(SEL), by = KEYS[e.key];
     if (!f || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     start(f);
-    if (e.key === 'Escape' && box) set(null);
-    else if (e.key === 'Enter' && box) submit();
+    if (e.key === 'Escape' && (box || drag)) {
+      drag = null;
+      set(null);
+      say(f);
+      if (sent(f)) submit();
+    } else if (e.key === 'Enter' && box) submit();
     else if (by) {
       const b = box ? spanOf(box) : [0.4, 0.4, 0.6, 0.6];
       if (box) {
@@ -114,11 +153,13 @@
         });
       }
       set(b);
+      say(f);
     } else return;
     e.preventDefault();
   });
 
   function scan(root) {
+    turnPage();
     const scope = root && root.querySelectorAll ? root : document;
     for (const f of [scope, ...scope.querySelectorAll(SEL)]) {
       if (!f.matches?.(SEL) || seen.has(f)) continue;
@@ -126,7 +167,7 @@
       const mine = f.parentElement.id === id;
       if (mine && !unsent && !drag) box = sent(f);
       show(f, mine ? box : sent(f));
-      if (mine && focused && document.activeElement === document.body) f.firstElementChild.focus({ preventScroll: true });
+      if (f.parentElement.id === focused && document.activeElement === document.body) f.firstElementChild.focus({ preventScroll: true });
     }
   }
   scan(document);

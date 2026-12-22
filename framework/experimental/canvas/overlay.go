@@ -3,6 +3,7 @@ package canvas
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -89,15 +90,22 @@ type Select struct {
 	// Action receives the area, which its handler reads with SelectedArea. It
 	// is a GET, because it reads. Required.
 	Action interactive.Action
-	// Area is the area already marked, if any. Another area the reader marked
-	// goes when a new drawing replaces this one, unless the server says it here.
+	// Area is the area already marked, if any, cut to the drawing. Another area
+	// the reader marked goes when a new drawing replaces this one, unless the
+	// server says it here.
 	Area Rect
-	// Ctx resolves the text that tells a screen reader user the keys; nil
-	// uses English.
+	// Ctx resolves the text that tells a screen reader user the keys and where
+	// the box is; nil uses English.
 	Ctx context.Context
 }
 
-var selectHelp = i18n.Define("canvas.select_help", "Arrow keys move a box over the drawing, Shift and the arrow keys resize it, Enter chooses what is in it and Escape clears it.")
+var (
+	selectHelp = i18n.Define("canvas.select_help", "Arrow keys move a box over the drawing, Shift and the arrow keys resize it, Enter chooses what is in it and Escape clears it.")
+	selectBox  = i18n.Define("canvas.select_box", "Box from {{left}}% to {{right}}% across, {{top}}% to {{bottom}}% down.")
+)
+
+// areaFields are what a Select sends: the box's corners.
+var areaFields = []string{"x0", "y0", "x1", "y1"}
 
 func (s *Select) check(cfg Config) {
 	switch {
@@ -118,14 +126,17 @@ func (s *Select) render(cfg Config) render.HTML {
 			"aria-label": s.Label, "aria-describedby": helpID,
 		}, render.Tag("span", map[string]string{"hidden": ""})),
 		render.Tag("p", map[string]string{"id": helpID, "hidden": ""}, render.Text(selectHelp.Text(s.Ctx))),
+		render.Tag("p", map[string]string{"class": "fui-canvas__status", "role": "status", "data-fui-canvas-select-text": selectBox.Text(s.Ctx)}),
 	}
 	var values [4]string
-	if s.Area.W > 0 && s.Area.H > 0 {
-		for i, v := range []float64{s.Area.X, s.Area.Y, s.Area.X + s.Area.W, s.Area.Y + s.Area.H} {
+	x0, y0 := max(s.Area.X, 0), max(s.Area.Y, 0)
+	x1, y1 := min(s.Area.X+s.Area.W, float64(cfg.Width)), min(s.Area.Y+s.Area.H, float64(cfg.Height))
+	if x0 < x1 && y0 < y1 {
+		for i, v := range []float64{x0, y0, x1, y1} {
 			values[i] = strconv.FormatFloat(v, 'f', -1, 32)
 		}
 	}
-	for i, name := range []string{"x0", "y0", "x1", "y1"} {
+	for i, name := range areaFields {
 		parts = append(parts, render.VoidTag("input", map[string]string{"type": "hidden", "name": name, "value": values[i]}))
 	}
 	return interactive.OnSubmit(render.Tag("form", map[string]string{
@@ -133,9 +144,14 @@ func (s *Select) render(cfg Config) render.HTML {
 	}, parts...), s.Action)
 }
 
-// SelectedArea reads the area a Select sent, in the drawing's CSS pixels. An
-// area that is missing or not made of finite numbers is a 400.
+// SelectedArea reads the area a Select sent, in the drawing's CSS pixels. It is
+// the zero Rect when the reader cleared a box the server had. An area that is
+// missing, empty or not made of finite numbers is a 400.
 func SelectedArea(r *http.Request) (Rect, error) {
+	q := r.URL.Query()
+	if !slices.ContainsFunc(areaFields, func(name string) bool { return !q.Has(name) || q.Get(name) != "" }) {
+		return Rect{}, nil
+	}
 	var in struct {
 		X0 *float64 `query:"x0"`
 		Y0 *float64 `query:"y0"`
@@ -152,10 +168,11 @@ func SelectedArea(r *http.Request) (Rect, error) {
 	}
 	x0, x1 := min(*in.X0, *in.X1), max(*in.X0, *in.X1)
 	y0, y1 := min(*in.Y0, *in.Y1), max(*in.Y0, *in.Y1)
-	if x0 == x1 || y0 == y1 {
+	area := Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+	if area.W == 0 || area.H == 0 || math.IsInf(area.W, 0) || math.IsInf(area.H, 0) {
 		return Rect{}, errNoArea()
 	}
-	return Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, nil
+	return area, nil
 }
 
 func errNoArea() error {

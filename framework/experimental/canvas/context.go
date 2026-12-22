@@ -69,7 +69,7 @@ func setWord[T ~string](c *Context, property string, known []T, v T) {
 }
 
 func setPositive(c *Context, property string, v float64) {
-	if finite(v) && v <= 0 {
+	if finite(v) && float32(v) <= 0 {
 		panic(fmt.Sprintf("canvas: %s: %v must be above 0", property, v))
 	}
 	c.op("="+property+" n", v)
@@ -216,7 +216,7 @@ func (c *Context) BezierCurveTo(c1x, c1y, c2x, c2y, x, y float64) {
 // Arc adds part of the circle around (x, y), from angle start to end in radians.
 func (c *Context) Arc(x, y, radius, start, end float64, turn Turn) {
 	notNegative("Arc", radius)
-	c.op("arc nnnnnk", x, y, radius, start, end, turn.number())
+	c.op("arc nnnnnk", x, y, radius, start, turn.end(start, end), turn.number())
 }
 
 // ArcTo adds a line towards (x1, y1), rounded by radius towards (x2, y2).
@@ -229,7 +229,7 @@ func (c *Context) ArcTo(x1, y1, x2, y2, radius float64) {
 // angle start to end. Angles are in radians.
 func (c *Context) Ellipse(x, y, radiusX, radiusY, rotation, start, end float64, turn Turn) {
 	notNegative("Ellipse", radiusX, radiusY)
-	c.op("ellipse nnnnnnnk", x, y, radiusX, radiusY, rotation, start, end, turn.number())
+	c.op("ellipse nnnnnnnk", x, y, radiusX, radiusY, rotation, start, turn.end(start, end), turn.number())
 }
 
 // Rect adds a rectangle.

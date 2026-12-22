@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // FillCircles fills a circle of one radius at each (xs[i], ys[i]). It is
@@ -29,7 +30,7 @@ func (c *Context) points(method, signature string, xs, ys []float64, rest ...flo
 	at, before := float64(len(c.columns)), len(c.run)
 	c.op(signature, append([]float64{at, at + 1}, rest...)...)
 	if len(c.run) > before {
-		c.columns = append(c.columns, xs, ys)
+		c.columns = append(c.columns, slices.Clone(xs), slices.Clone(ys))
 	}
 }
 
