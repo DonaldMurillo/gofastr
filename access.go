@@ -35,7 +35,7 @@ func newPolicy() (*access.RolePolicy, error) {
 			staff = append(staff, access.Permission(e+":"+verb))
 		}
 	}
-	staff = append(staff, "jobs:cancel")
+	staff = append(staff, "jobs:cancel", "customer_emails:read")
 	admin := append([]access.Permission{permTeam, permAudit}, staff...)
 	p.Register(admin...)
 	if err := p.Grant(roleAdmin, admin...); err != nil {

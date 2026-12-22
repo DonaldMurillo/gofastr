@@ -15,6 +15,7 @@ import (
 type entityPages struct {
 	entity, base, plural, singular string
 	related                        map[string]string
+	readOnly                       bool
 }
 
 var pages = []entityPages{
@@ -23,6 +24,7 @@ var pages = []entityPages{
 	{entity: "sites", base: "/sites", plural: "Sites", singular: "Site", related: map[string]string{"jobs": "/jobs"}},
 	{entity: "technicians", base: "/technicians", plural: "Technicians", singular: "Technician", related: map[string]string{"jobs": "/jobs"}},
 	{entity: "job_notes", base: "/notes", plural: "Notes", singular: "Note"},
+	{entity: "customer_emails", base: "/emails", plural: "Emails", singular: "Email", readOnly: true},
 }
 
 // registerEntityScreens mounts every entity's screens behind a session.
@@ -32,6 +34,9 @@ func registerEntityScreens(site *app.App, eui *entityui.UI) {
 			p.base:             &listScreen{pages: p, eui: eui},
 			p.base + "/create": &createScreen{pages: p, eui: eui},
 		} {
+			if p.readOnly && path != p.base {
+				continue
+			}
 			perm := access.Permission(p.entity + ":read")
 			if path != p.base {
 				perm = access.Permission(p.entity + ":create")
