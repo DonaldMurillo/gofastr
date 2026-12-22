@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -54,6 +55,40 @@ func TestRTCAnswerToAnotherOfferIsDropped(t *testing.T) {
 			rtcVideoSent(t, env, "sendonly")
 		})
 	}
+}
+
+// bravo's socket reconnects twice, and alpha opens a new connection each
+// time. Both offers reach bravo before it has answered the first, which
+// alpha gave up with the connection that made it. The answer to the second
+// has to say so, or alpha drops it and the call stays down.
+func TestRTCOnlyTheNewestOfferIsAnswered(t *testing.T) {
+	env := rtcSetup(t)
+	for _, tab := range []context.Context{env.a, env.b} {
+		rtcPollTrue(t, tab, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
+	}
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`(() => {
+      const send = WebSocket.prototype.send, kept = [];
+      WebSocket.prototype.send = function (s) { kept.push(() => send.call(this, s)); if (JSON.parse(s).type === 'offer') window.__offers += 1; };
+      window.__offers = 0;
+      window.__send = () => { WebSocket.prototype.send = send; kept.forEach((f) => f()); };
+    })()`))
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`(() => {
+      const P = RTCPeerConnection.prototype, take = P.setRemoteDescription;
+      let got = 0, both;
+      const wait = new Promise((r) => { both = r; });
+      P.setRemoteDescription = function (d) { if (++got === 2) both(); return wait.then(() => take.call(this, d)); };
+    })()`))
+	for i := 1; i <= 2; i++ {
+		if !env.room.kill("bravo") {
+			t.Fatal("no bravo socket to kill")
+		}
+		rtcPollTrue(t, env.b, fmt.Sprintf(`window.__rtc.phases.filter((p) => p === 'hydrated').length === %d`, i+1), 20*time.Second)
+		rtcPollTrue(t, env.a, fmt.Sprintf(`window.__offers === %d`, i), 10*time.Second)
+	}
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__send()`))
+	rtcPollTrue(t, env.a, `window.__room.send('chat', 'back') === 1`, 20*time.Second)
+	rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.includes('alpha:chat:back') && window.__room.send('chat', 'here') === 1`, 10*time.Second)
+	rtcPollTrue(t, env.a, `window.__rtc.chanMsgs.includes('bravo:chat:here')`, 10*time.Second)
 }
 
 // A page loaded before a deploy runs an older module, whose answers do not
@@ -143,6 +178,30 @@ const (
 	// that come later.
 	rtcTookOffer = `(((pc, o) => pc.signalingState === 'stable' && !!pc.remoteDescription && o(pc.remoteDescription) === o(JSON.parse(window.__said).sdp))(` + rtcAlphaPC + `, (d) => d.sdp.split(' ', 3).join()))`
 )
+
+// The far side sends two offers from one new connection, and alpha refuses
+// the second. The first got no answer, so alpha has not negotiated with
+// that connection and opens a new one for the second.
+func TestRTCReplacesForTheNewestOffer(t *testing.T) {
+	env := rtcSetup(t)
+	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`WebSocket.prototype.send = () => {}`))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](rtcFarScript+`; (() => {
+      const P = RTCPeerConnection.prototype, take = P.setRemoteDescription;
+      let n = 0, both, first;
+      const wait = new Promise((r) => { both = r; });
+      P.setRemoteDescription = function (d) {
+        n += 1;
+        if (n === 1) return first = wait.then(() => take.call(this, d));
+        if (n > 2) return take.call(this, d);
+        both();
+        return first.then(() => new Promise((_, no) => setTimeout(no, 100, new DOMException('refused', 'InvalidAccessError'))));
+      };
+    })()`))
+	rtcFarSays(t, env, "offer", `window.__far(0)`)
+	env.room.signal("bravo", rtcInbound{To: "alpha", Type: "offer", Data: json.RawMessage(rtcEval(t, env.a, `window.__said`))})
+	rtcPollTrue(t, env.a, `window.__replaced === 1 && `+rtcTookOffer, 10*time.Second)
+}
 
 // Three replacements in five seconds are made at once. The fourth waits
 // for the five seconds to pass. It keeps the offer it waits with and the

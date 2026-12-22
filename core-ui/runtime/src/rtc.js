@@ -112,6 +112,8 @@
   // line), and one for another offer is dropped. When a side replaces its
   // pc, an answer to the old one can still be on its way, and the new pc
   // may well take it. It would then refuse the answer meant for it.
+  // An offer that a newer one overtook gets no answer: the far side has
+  // given it up, and setLocalDescription would answer the newer one.
   //
   // Generations: a reconnect is a new WebSocket generation; peers
   // still present in the reconnect snapshot keep their pc while it is
@@ -313,7 +315,9 @@
         st.ans = !offered;
         if (offered) st.sigs = [p];
         let done = pc.setRemoteDescription(p.data.sdp);
-        if (offered) done = done.then(() => pc.setLocalDescription()).then(() => sig(peer, 'answer', { sdp: pc.localDescription, re: from }));
+        // Only the newest offer is answered (see the header). For an older
+        // one no replacement is due below.
+        if (offered) done = done.then(() => { if (st.sigs[0] === p) return pc.setLocalDescription(); throw 0; }).then(() => sig(peer, 'answer', { sdp: pc.localDescription, re: from }));
         // Agreed, so too many offers (n) are no reason to replace the pc
         // any more. If one is still due, Chrome asks for it again.
         done.then(() => { st.far = far; st.tries.row = 0; st.n = Math.min(st.n, 12); }, () => replacePC(peer, pc, () => st.sigs[0] === p && st.far !== far)).then((waits) => { st.ans = false; if (!waits && st.sigs[0] === p) st.sigs = []; });
