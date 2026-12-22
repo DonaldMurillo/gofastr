@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/battery/search"
 	"github.com/DonaldMurillo/gofastr/core/featureflag"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -194,7 +195,7 @@ func TestSignOutAsksBeforeLosingChanges(t *testing.T) {
 	b.wantUnsent(1, 0)
 
 	contains(t, a.body, `name="next" type="hidden" value="/bye"`)
-	a = b.do(ask{method: "POST", path: "/auth/logout", form: url.Values{"discard": {"1"}, "next": {"/bye"}}})
+	a = b.do(ask{method: "POST", path: "/auth/logout", form: url.Values{"discard": {b.mark()}, "next": {"/bye"}}})
 	if a.status != http.StatusSeeOther || a.location != "/bye" {
 		t.Fatalf("sign out for good: %d %s", a.status, a.body)
 	}
@@ -284,7 +285,7 @@ func deletesUnsentChanges(t *testing.T, b *browser) {
 	b.net.down.Store(false)
 	b.signInHoldingBack("ana@example.com")
 	b.do(ask{path: "/"})
-	if a := b.do(ask{method: "POST", path: Path + "/forget", form: url.Values{}}); a.status != http.StatusSeeOther {
+	if a := b.do(ask{method: "POST", path: Path + "/forget", form: url.Values{"discard": {b.mark()}}}); a.status != http.StatusSeeOther {
 		t.Fatalf("forget: %d %s", a.status, a.body)
 	}
 	if a := b.do(ask{path: "/"}); !a.fromNetwork || !strings.Contains(a.body, "ana@example.com") {
@@ -349,7 +350,7 @@ func TestSecurity_SignOutDuringASyncStoresNothing(t *testing.T) {
 	b.net.onPost = func([]byte) {
 		if !out {
 			out = true
-			b.do(ask{method: "POST", path: "/auth/logout", form: url.Values{"discard": {"1"}}})
+			b.do(ask{method: "POST", path: "/auth/logout", form: url.Values{"discard": {b.mark()}}})
 		}
 	}
 	if err := b.copy.b.Sync(t.Context()); err == nil {
@@ -372,7 +373,7 @@ func TestSecurity_ASyncUnderWayDoesNotUndoASignOut(t *testing.T) {
 	b.net.onPost = func([]byte) {
 		b.net.onPost = nil
 		id := d.now().User.ID
-		if err := d.forget(t.Context(), true, func(s *session) { s.LogOut, s.LogOutID = true, id }); err != nil {
+		if err := d.forget(t.Context(), "", func(s *session) { s.LogOut, s.LogOutID = true, id }); err != nil {
 			t.Error(err)
 		}
 	}
@@ -637,8 +638,7 @@ func TestSecurity_SavesDuringASignOutLeaveNothing(t *testing.T) {
 		})
 	}
 	time.Sleep(4 * time.Millisecond)
-	if a := b.do(logout); a.status != http.StatusSeeOther {
-		t.Errorf("sign out: %d %s", a.status, a.body)
+	for b.logoutForGood().status == http.StatusConflict {
 	}
 	wg.Wait()
 	wantRows(t, b.copy, "tasks", "title", map[string]string{})
@@ -675,6 +675,9 @@ func TestSecurity_NobodyIsServedWhileTheCopyCannotAskWhoIsHere(t *testing.T) {
 	contains(t, a.body, "Who is signed in is not known")
 	if a.status != http.StatusServiceUnavailable || strings.Contains(a.body, "ana@example.com") {
 		t.Errorf("a page that could be ana's or ben's: %d %s", a.status, a.body)
+	}
+	if a := b.do(ask{path: "/__gofastr/runtime.js", fetch: true, dest: "script", page: open}); a.status != http.StatusOK {
+		t.Errorf("a script of a page that is open: %d", a.status)
 	}
 	if a := b.do(ask{path: "/tasks", fetch: true, page: open}); a.status != http.StatusServiceUnavailable || strings.Contains(a.body, "secret") {
 		t.Errorf("rows that could be ana's or ben's: %d %s", a.status, a.body)
@@ -901,7 +904,7 @@ func TestAnswerThatIsNotTheServersSettlesNothing(t *testing.T) {
 	b.sync()
 	for _, k := range []string{"text/html", "application/json"} {
 		kind.Store(&k)
-		b.do(ask{method: "POST", path: "/auth/anything", fetch: true, json: map[string]any{}})
+		b.do(ask{method: "POST", path: "/auth/anything", form: url.Values{}})
 		if a := b.do(ask{path: "/"}); a.status != http.StatusServiceUnavailable {
 			t.Errorf("%s: a page while nobody can say who is here: %d", k, a.status)
 		}
@@ -983,35 +986,37 @@ func (b *browser) onDisk(text string) bool {
 func TestSecurity_NothingOfThePersonStays(t *testing.T) {
 	t.Parallel()
 	var flags *featureflag.SQLStore
+	var words *search.SQLiteFTS
 	_, b := anaAndBen(t, variant{more: func(app *framework.App, browser bool) {
 		app.WithAuditLog(framework.AuditConfig{})
 		app.Entity("drafts", framework.EntityConfig{Scope: &entity.ScopeConfig{OwnerField: "user_id"},
 			Fields: []schema.Field{{Name: "user_id", Type: schema.String}, {Name: "text", Type: schema.String}}})
 		if browser {
-			var err error
-			if flags, err = featureflag.NewSQLStore(app.DB); err != nil {
+			var errFlags, errWords error
+			flags, errFlags = featureflag.NewSQLStore(app.DB)
+			words, errWords = search.NewSQLiteFTS(app.DB, search.SQLiteFTSConfig{Table: "found"})
+			if err := errors.Join(errFlags, errWords, words.EnsureSchema(t.Context())); err != nil {
 				panic(err)
 			}
 		}
 	}})
-	if err := flags.Set(featureflag.Flag{Key: "new-list", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
 	b.create("tasks", map[string]any{"title": "a secret"})
 	b.sync()
 	b.create("drafts", map[string]any{"text": "kept here only"})
-	if len(b.copy.rows(t, "audit_log", "diff")) == 0 || len(b.copy.rows(t, "drafts", "text")) != 1 || !b.onDisk("a secret") {
+	if err := errors.Join(flags.Set(featureflag.Flag{Key: "new-list", Enabled: true}),
+		words.Index(t.Context(), search.Document{ID: "1", Type: "tasks", Text: "zebrafish", Owner: b.id()})); err != nil {
+		t.Fatal(err)
+	}
+	if b.copy.count(t, "audit_log") == 0 || b.copy.count(t, "drafts") != 1 || !b.onDisk("a secret") {
 		t.Fatal("the browser keeps no trace that could be left behind")
 	}
 	ana := b.page
 	b.signIn("ben@example.com")
 	b.sync()
-	for table, column := range map[string]string{"audit_log": "diff", "drafts": "text", "_localfirst_pages": "at", "_localfirst_lost": "op"} {
-		if n := len(b.copy.rows(t, table, column)); n != 0 {
-			t.Errorf("%d rows of %s are left", n, table)
-		}
+	if n := b.copy.count(t, "audit_log", "drafts", "_localfirst_pages", "_localfirst_lost"); n != 0 {
+		t.Errorf("%d rows are left", n)
 	}
-	if b.onDisk("a secret") {
+	if b.onDisk("a secret") || b.onDisk("zebrafish") {
 		t.Error("the file still holds what ana wrote")
 	}
 	if a := b.do(ask{path: "/lists", fetch: true, page: ana}); !a.fromNetwork {
@@ -1020,6 +1025,18 @@ func TestSecurity_NothingOfThePersonStays(t *testing.T) {
 	if f, err := flags.Get(t.Context(), "new-list"); err != nil || f == nil {
 		t.Errorf("the app's own settings went with ana: %v", err)
 	}
+}
+
+func (h *half) count(t *testing.T, tables ...string) (total int) {
+	t.Helper()
+	for _, table := range tables {
+		var n int
+		if err := h.db.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		total += n
+	}
+	return total
 }
 
 func TestSecurity_NobodyGetsTheCopyBeforeForgetWorked(t *testing.T) {
@@ -1128,8 +1145,9 @@ func TestTheUnsentScreenIsAPageOfTheCopy(t *testing.T) {
 func TestSecurity_AnOpenStreamEndsWithItsPerson(t *testing.T) {
 	t.Parallel()
 	for name, leave := range map[string]func(b *browser){
-		"signs out":     func(b *browser) { b.do(logout) },
-		"another comes": func(b *browser) { b.signIn("ben@example.com"); b.sync() },
+		"signs out":           func(b *browser) { b.do(logout) },
+		"another comes":       func(b *browser) { b.signIn("ben@example.com"); b.sync() },
+		"another may be here": func(b *browser) { b.signIn("ben@example.com") },
 		"another waits": func(b *browser) {
 			b.offline()
 			b.create("lists", map[string]any{"name": "x"})
@@ -1196,8 +1214,15 @@ func TestSyncInAHandlerCanHandOver(t *testing.T) {
 // What an app starts beside a request goes on when the request is cancelled.
 func TestSecurity_NothingIsSavedForSomebodyWhoLeft(t *testing.T) {
 	t.Parallel()
-	_, b := anaAndBen(t, variant{})
+	_, b := anaAndBen(t, variant{more: func(app *framework.App, _ bool) {
+		app.Entity("drafts", framework.EntityConfig{Scope: &entity.ScopeConfig{OwnerField: "user_id"},
+			Fields: []schema.Field{{Name: "user_id", Type: schema.String}, {Name: "text", Type: schema.String}}})
+	}})
 	ch, err := b.copy.app.CrudHandler("tasks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drafts, err := b.copy.app.CrudHandler("drafts") // kept in the browser only
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1212,6 +1237,9 @@ func TestSecurity_NothingIsSavedForSomebodyWhoLeft(t *testing.T) {
 	b.sync()
 	if _, err := ch.CreateOne(ana, map[string]any{"title": "Ana's"}); !errors.Is(err, errLeft) {
 		t.Errorf("a create for ana in ben's copy = %v, want %v", err, errLeft)
+	}
+	if _, err := drafts.CreateOne(ana, map[string]any{"text": "Ana's"}); !errors.Is(err, errLeft) {
+		t.Errorf("a draft for ana in ben's copy = %v, want %v", err, errLeft)
 	}
 	if _, err := b.copy.db.Exec(`INSERT INTO tasks (id, user_id, title, status) VALUES ($1, $2, 'x', 'todo')`, id, her); err != nil {
 		t.Fatal(err)

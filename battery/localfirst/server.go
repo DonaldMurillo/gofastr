@@ -3,8 +3,6 @@ package localfirst
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -24,6 +22,7 @@ type server struct {
 	app      *framework.App
 	entities []*replicated
 	maxRows  int
+	maxBytes int
 }
 
 func (s *server) mount() {
@@ -110,8 +109,18 @@ func caller(r *http.Request) *person {
 	return &person{ID: who.GetID(), Email: who.GetEmail(), Roles: who.GetRoles()}
 }
 
+// refuseUnread refuses a request whose session could not be read, which says
+// nothing about who is signed in.
+func refuseUnread(w http.ResponseWriter, r *http.Request) bool {
+	if _, known := handler.RecheckPrincipal(r.Context()); known {
+		return false
+	}
+	handler.WriteError(w, r, handler.Fail(http.StatusServiceUnavailable, i18n.StatusPhrase(http.StatusServiceUnavailable)))
+	return true
+}
+
 func (s *server) serveHello(w http.ResponseWriter, r *http.Request) {
-	if refuseToken(w, r) {
+	if refuseToken(w, r) || refuseUnread(w, r) {
 		return
 	}
 	who := caller(r)
@@ -134,7 +143,7 @@ func csrfToken(ctx context.Context) string {
 }
 
 func (s *server) serveSync(w http.ResponseWriter, r *http.Request) {
-	if refuseToken(w, r) {
+	if refuseToken(w, r) || refuseUnread(w, r) {
 		return
 	}
 	who := caller(r)
@@ -160,26 +169,17 @@ func (s *server) serveSync(w http.ResponseWriter, r *http.Request) {
 		handler.WriteError(w, r, handler.Fail(http.StatusBadRequest, i18n.StatusPhrase(http.StatusBadRequest)))
 		return
 	}
-	ctx := crud.WithReadHooks(crud.WithAuditRequest(r.Context(), r))
+	ctx := crud.WithRequest(crud.WithAuditRequest(r.Context(), r), r)
 	out := syncResponse{hello: s.hello(ctx, who)}
 	if req.User != who.ID || req.Tenant != out.Tenant {
 		writeJSON(w, r, http.StatusConflict, out)
 		return
 	}
 	out.Refused = s.apply(ctx, who.ID, &req)
-	if err := s.compare(ctx, req.Have, &out); err != nil {
-		s.fail(w, r, err)
-		return
+	s.compare(crud.WithReadHooks(ctx), &req, &out)
+	if ctx.Err() == nil {
+		writeJSON(w, r, http.StatusOK, out)
 	}
-	writeJSON(w, r, http.StatusOK, out)
-}
-
-func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if r.Context().Err() != nil {
-		return
-	}
-	s.app.Logger().ErrorContext(r.Context(), "localfirst: sync failed", "err", err)
-	handler.WriteError(w, r, handler.Fail(http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError)))
 }
 
 func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
@@ -202,82 +202,4 @@ func entityNamed(entities []*replicated, name string) *replicated {
 		return nil
 	}
 	return entities[i]
-}
-
-type tooManyRows struct {
-	entity string
-	max    int
-}
-
-func (e *tooManyRows) Error() string {
-	return fmt.Sprintf("localfirst: more than %d rows of %s to copy", e.max, e.entity)
-}
-
-func (s *server) compare(ctx context.Context, have map[string]held, out *syncResponse) error {
-	out.Buckets, out.Bits = map[string][]bucket{}, map[string]int{}
-	size := 0
-	for _, e := range s.entities {
-		h, ok := have[e.name]
-		if !ok {
-			continue
-		}
-		rows, err := e.rows(ctx, s.maxRows)
-		if many, ok := errors.AsType[*tooManyRows](err); ok {
-			s.app.Logger().Error("localfirst: a user may read more rows than a browser copy holds", "entity", many.entity, "max", many.max,
-				"fix", "narrow what they read with the entity's Scope, or raise Config.MaxRows")
-			out.Problem = reasonTooManyRows.Text(ctx, map[string]any{"entity": many.entity, "max": many.max})
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		bits := bitsFor(len(rows))
-		out.Bits[e.name] = bits
-		for _, b := range differing(rows, h, max(bits, h.Bits)) {
-			if size > answerBytes {
-				out.More = true
-				break
-			}
-			for _, r := range b.Rows {
-				size += len(r.Row)
-			}
-			out.Buckets[e.name] = append(out.Buckets[e.name], b)
-		}
-	}
-	return nil
-}
-
-// differing is the buckets, 1<<bits of them, whose rows h does not hold.
-func differing(rows []row, h held, bits int) []bucket {
-	now := digests(rows, h.Bits)
-	var out []bucket
-	for n, b := range split(rows, bits) {
-		if coarse := n >> (bits - h.Bits); now[coarse] == h.Digests[coarse] {
-			continue
-		}
-		out = append(out, bucket{Bits: bits, N: n, Rows: b})
-	}
-	return out
-}
-
-func (e *replicated) rows(ctx context.Context, most int) ([]row, error) {
-	if !e.ch.CanReadScoped(ctx) {
-		return nil, nil
-	}
-	found, err := e.ch.ListAll(ctx, crud.ListOptions{Limit: most + 1})
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", e.name, err)
-	}
-	if len(found) > most {
-		return nil, &tooManyRows{entity: e.name, max: most}
-	}
-	out := make([]row, 0, len(found))
-	for _, r := range found {
-		raw, err := json.Marshal(r)
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", e.name, err)
-		}
-		out = append(out, row{ID: fmt.Sprint(r[e.keyWire()]), Version: versionOf(raw), Row: raw})
-	}
-	return out, nil
 }

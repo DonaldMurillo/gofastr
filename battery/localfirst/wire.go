@@ -1,6 +1,7 @@
 package localfirst
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
@@ -21,6 +22,7 @@ const (
 	maxOpBytes  = int(bodylimit.MaxJSONBodyBytes) - 4<<10 // the rest is for who sends them
 	answerBytes = 4 << 20
 	bucketRows  = 32
+	bucketBytes = 256 << 10 // of a large entity, so that one new row does not bring many MB again
 	maxBits     = 10
 	maxCopyID   = 64
 )
@@ -38,13 +40,11 @@ func (p *person) GetRoles() []string { return p.Roles }
 
 // op is one row the browser copy changed.
 type op struct {
-	// N numbers the changes one copy sends, so the server applies each once
-	// however often it is sent.
+	// N numbers the changes one copy sends.
 	N      int64  `json:"n"`
 	Entity string `json:"entity"`
 	ID     string `json:"id"`
-	// New says the server has never confirmed the row, so a missing one is
-	// created rather than refused.
+	// New says the server has never confirmed the row.
 	New    bool                       `json:"new,omitempty"`
 	Delete bool                       `json:"delete,omitempty"`
 	Set    map[string]json.RawMessage `json:"set,omitempty"`
@@ -60,8 +60,7 @@ type move struct {
 
 func (o op) steps() int { return 1 + len(o.Moves) }
 
-// held is what a copy holds of one entity: a digest for each of 1<<Bits
-// buckets, "" for an empty one.
+// held is a digest for each of 1<<Bits buckets of an entity, "" for an empty one.
 type held struct {
 	Bits    int      `json:"bits"`
 	Digests []string `json:"digests"`
@@ -73,10 +72,23 @@ type syncRequest struct {
 	Copy   string          `json:"copy,omitempty"`
 	Ops    []op            `json:"ops,omitempty"`
 	Have   map[string]held `json:"have"`
+	// From is Next of the last answer when this request goes on from it.
+	From *cursor `json:"from,omitempty"`
 }
 
-// refusal is an op the server did not apply. Status 500 and up is a failure
-// that may pass.
+// cursor is a place in the comparison, before bucket N of 1<<Bits of Entity.
+type cursor struct {
+	Entity string `json:"entity"`
+	Bits   int    `json:"bits"`
+	N      int    `json:"n"`
+}
+
+// passed reports whether the comparison is past bucket n of 1<<bits.
+func (c *cursor) passed(bits, n int) bool {
+	return (n+1)<<(maxBits-bits) <= c.N<<(maxBits-c.Bits)
+}
+
+// refusal is an op the server did not apply. Status 500 and up is a failure.
 type refusal struct {
 	Entity string              `json:"entity"`
 	ID     string              `json:"id"`
@@ -89,14 +101,21 @@ type row struct {
 	ID      string          `json:"id"`
 	Version string          `json:"v"`
 	Row     json.RawMessage `json:"row"`
+	size    int
 }
 
-// bucket is every row the caller may read whose id falls in bucket N of
-// 1<<Bits. A row the copy holds there and does not find here is gone.
+// bucket is every row the caller may read whose id falls in bucket N of 1<<Bits.
 type bucket struct {
 	Bits int   `json:"bits"`
 	N    int   `json:"n"`
 	Rows []row `json:"rows"`
+}
+
+// tooDeep reports JSON nested deeper than a syncResponse, with six levels of its own, can hold.
+func tooDeep(raw []byte) bool {
+	const many = 1000 // fewer than JSON allows, and few rows hold as many
+	return bytes.Count(raw, []byte("["))+bytes.Count(raw, []byte("{")) > many &&
+		!json.Valid(slices.Concat([]byte("[[[[[["), raw, []byte("]]]]]]")))
 }
 
 type hello struct {
@@ -113,8 +132,8 @@ type syncResponse struct {
 	Buckets map[string][]bucket `json:"buckets,omitempty"`
 	// Bits is how finely the copy should split each entity next time.
 	Bits map[string]int `json:"bits,omitempty"`
-	// More says buckets were left out to keep the answer small.
-	More bool `json:"more,omitempty"`
+	// Next is where to go on when buckets were left out to keep the answer small.
+	Next *cursor `json:"next,omitempty"`
 	// Problem says why some entities are missing from Buckets and Bits.
 	Problem string `json:"problem,omitempty"`
 }
@@ -127,8 +146,8 @@ func bucketOf(id string, bits int) int {
 	return int(binary.BigEndian.Uint32(sum[:4]) >> (32 - bits))
 }
 
-func bitsFor(n int) int {
-	return min(bits.Len(uint(n/bucketRows)), maxBits)
+func bitsFor(rows, size int) int {
+	return min(bits.Len(uint(max(rows/bucketRows, size/bucketBytes))), maxBits)
 }
 
 func versionOf(raw []byte) string {
@@ -163,8 +182,7 @@ func digests(rows []row, bits int) []string {
 	return out
 }
 
-// valid reports whether the server can tell the ops apart: each has a number
-// higher than the one before it.
+// valid reports whether each op has a number higher than the one before it.
 func (r *syncRequest) valid() bool {
 	last, steps := int64(0), 0
 	for _, o := range r.Ops {
@@ -177,6 +195,9 @@ func (r *syncRequest) valid() bool {
 		if !h.valid() {
 			return false
 		}
+	}
+	if c := r.From; c != nil && (c.Bits < 0 || c.Bits > maxBits || c.N < 0 || c.N >= 1<<c.Bits) {
+		return false
 	}
 	return steps <= maxOps && (len(r.Ops) == 0 || r.Copy != "" && len(r.Copy) <= maxCopyID && textsafe.Storable(r.Copy))
 }

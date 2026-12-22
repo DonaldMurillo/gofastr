@@ -583,7 +583,7 @@ func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, event
 		data := ch.eventData(ctx, record)
 		bus := ch.Events
 		q.Add(func() {
-			bus.EmitAsync(context.Background(), event.Event{Type: eventType, Data: data})
+			bus.EmitAsync(ctx, event.Event{Type: eventType, Data: data})
 		})
 		return
 	}
@@ -635,7 +635,7 @@ func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, event
 		if !committed {
 			return
 		}
-		bus.EmitAsync(context.Background(), event.Event{Type: eventType, Data: data})
+		bus.EmitAsync(ctx, event.Event{Type: eventType, Data: data})
 	}()
 }
 

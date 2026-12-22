@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
 var (
@@ -23,23 +24,21 @@ var (
 // tell, and refuses the writes a sync cannot carry.
 func (d *device) watchWrites(e *replicated) {
 	hooks, name := d.app.HookRegistry(e.name), e.name
-	for _, at := range []hook.HookType{hook.AfterCreate, hook.AfterUpdate, hook.AfterDelete} {
-		hooks.RegisterHook(at, func(ctx context.Context, _ any) error { return d.refuseLeft(ctx) })
-	}
 	// An entity with BeforeUpdate hooks refuses UpsertOne, so this comes after.
 	hooks.RegisterHook(hook.AfterUpdate, func(ctx context.Context, _ any) error {
 		id, _ := crud.AuditRecordIDFor(ctx, name)
 		what, k := crud.AuditOperationFor(ctx, name, id), key{name, id}
 		move, moved := strings.CutPrefix(what, "transition:")
-		switch st := e.ent.Config.States; {
+		switch {
 		case what == "restore":
 			return d.refuseRestore(ctx, k)
-		case !moved || st.Advisory:
+		case !moved:
 			return nil
 		}
 		from, _ := crud.AuditPreImageFromContext(ctx)[e.stateWire()].(string)
 		return inWrite(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `INSERT INTO _localfirst_moves (entity, id, move, state) VALUES ($1, $2, $3, $4)`, name, id, move, from)
+			_, err := tx.ExecContext(ctx, `INSERT INTO _localfirst_moves (entity, id, move, state, seq)
+				SELECT $1, $2, $3, $4, CAST(value AS INTEGER) FROM _localfirst_state WHERE key = 'seq'`, name, id, move, from)
 			return err
 		})
 	})
@@ -53,6 +52,19 @@ func (d *device) watchWrites(e *replicated) {
 		}
 		return nil
 	})
+}
+
+// watchWho refuses writes of somebody who left to every entity with rows of theirs.
+func (d *device) watchWho() {
+	for _, e := range d.app.Registry.All() {
+		if !d.isPersonal(e) {
+			continue
+		}
+		hooks := d.app.HookRegistry(e.GetName())
+		for _, at := range []hook.HookType{hook.AfterCreate, hook.AfterUpdate, hook.AfterDelete} {
+			hooks.RegisterHook(at, func(ctx context.Context, _ any) error { return d.refuseLeft(ctx) })
+		}
+	}
 }
 
 func inWrite(ctx context.Context, fn func(*sql.Tx) error) error {
@@ -73,10 +85,14 @@ func (d *device) refuseLeft(ctx context.Context) error {
 	}
 	return inWrite(ctx, func(tx *sql.Tx) error {
 		s, err := readSession(ctx, tx)
-		if err == nil && (s.User == nil || s.User.ID != who.GetID()) {
+		if err != nil {
+			return err
+		}
+		in := tenant.GetTenantID(ctx)
+		if s.User == nil || s.User.ID != who.GetID() || in != "" && in != s.Tenant {
 			return errLeft
 		}
-		return err
+		return nil
 	})
 }
 

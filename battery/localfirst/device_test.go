@@ -56,7 +56,7 @@ func TestSecurity_CrossSiteWriteDoesNotReachTheCopy(t *testing.T) {
 	for _, down := range []bool{false, true} {
 		b.net.down.Store(down)
 		for _, path := range []string{"/tasks", "/auth/logout", Path + "/sync", Path + "/changes"} {
-			if a := b.do(ask{method: "POST", path: path, form: url.Values{"title": {"forged"}, "discard": {"1"}}, crossSite: true}); a.status < 400 {
+			if a := b.do(ask{method: "POST", path: path, form: url.Values{"title": {"forged"}, "discard": {b.mark()}}, crossSite: true}); a.status < 400 {
 				t.Errorf("a cross-site post to %s answered %d", path, a.status)
 			}
 		}

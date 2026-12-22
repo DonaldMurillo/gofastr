@@ -1,6 +1,7 @@
 package localfirst
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 
 const (
 	defaultMaxRows     = 20_000
+	defaultMaxBytes    = 64 << 20
 	defaultEvery       = 30 * time.Second
 	minEvery           = 5 * time.Second
 	defaultSignOutPath = "/auth/logout"
@@ -44,6 +46,8 @@ type Config struct {
 	Every time.Duration
 	// MaxRows is the most rows of one entity a browser keeps, 20,000 by default.
 	MaxRows int
+	// MaxBytes is the most bytes those rows take as JSON, 64 MiB by default.
+	MaxBytes int
 	// Forget runs in the browser once a person's rows are deleted there.
 	Forget func(context.Context) error
 }
@@ -71,11 +75,9 @@ func New(cfg Config) *Battery {
 	if cfg.Every < minEvery {
 		panic(fmt.Sprintf("localfirst: Every %v is under %v", cfg.Every, minEvery))
 	}
-	if cfg.MaxRows == 0 {
-		cfg.MaxRows = defaultMaxRows
-	}
-	if cfg.MaxRows < 0 {
-		panic(fmt.Sprintf("localfirst: MaxRows %d is negative", cfg.MaxRows))
+	cfg.MaxRows, cfg.MaxBytes = cmp.Or(cfg.MaxRows, defaultMaxRows), cmp.Or(cfg.MaxBytes, defaultMaxBytes)
+	if cfg.MaxRows < 0 || cfg.MaxBytes < 0 {
+		panic(fmt.Sprintf("localfirst: MaxRows %d or MaxBytes %d is negative", cfg.MaxRows, cfg.MaxBytes))
 	}
 	return &Battery{cfg: cfg, inBrowser: os.Getenv("GOFASTR_WASM_HOST") == "browser"}
 }
@@ -138,7 +140,7 @@ func (b *Battery) Init(app *framework.App) error {
 		app.WrapServer(b.device.wrap)
 		return b.addScript()
 	}
-	srv := &server{app: app, entities: entities, maxRows: b.cfg.MaxRows}
+	srv := &server{app: app, entities: entities, maxRows: b.cfg.MaxRows, maxBytes: b.cfg.MaxBytes}
 	if err := srv.keepReceipts(context.Background()); err != nil {
 		return fmt.Errorf("localfirst: prepare the table %s: %w", receiptTable, err)
 	}
@@ -181,7 +183,7 @@ func (b *Battery) Sync(ctx context.Context) error {
 	}
 	before := b.device.now().Copy
 	err := b.device.sync(ctx)
-	if b.device.now().Copy != before {
+	if now := b.device.now(); now.Copy != before || now.Other != nil {
 		endOwn(ctx)
 	}
 	return err

@@ -332,6 +332,29 @@ func TestThePageWaitsUntilTheAppHasHeard(t *testing.T) {
 	}
 }
 
+// TestTheAppThatRunsHearsHowARequestEnded covers one that asked and stopped
+// before the server answered, so that its successor is the one to tell.
+func TestTheAppThatRunsHearsHowARequestEnded(t *testing.T) {
+	ctx, parts := workerParts(t, `{answer: gofastrAnswer, run: (app) => (gofastrRunning = app)}`)
+	got := lines(t, ctx, "const {answer, run} = "+parts+`;
+		const out = [];
+		const app = (name, next) => ({
+			cookies: {header: async () => "", take() {}},
+			handle: async ({method}) => {
+				out.push(name + " " + method);
+				if (method === "POST") return {status: 204, headers: [], body: null};
+				run(next);
+				return {status: 503, headers: [], body: null, passOn: true, tell: "/told?id=1"};
+			},
+		});
+		run(app("first", app("second")));
+		await answer(new Request("/"), "new", "");
+		return out;`)
+	if want := []string{"first GET", "second POST"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // post is a script that has the page post a form to url.
 func post(url string) string {
 	return fmt.Sprintf(`setTimeout(() => {

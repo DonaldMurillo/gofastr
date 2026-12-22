@@ -64,6 +64,7 @@ type variant struct {
 	names   []string          // Entities, when not the usual two
 	renames map[string]string // of tasks
 	maxRows int
+	maxSize int                                    // MaxBytes
 	prompt  bool                                   // the browser syncs by itself after a write, not only when a test says so
 	more    func(app *framework.App, browser bool) // before the battery is registered
 	opts    []framework.AppOption
@@ -128,7 +129,7 @@ func tasksApp(conn *sql.DB, dir string, browser bool, v variant) (*half, error) 
 	if names == nil {
 		names = []string{"lists", "tasks", "tags"}
 	}
-	b := New(Config{Entities: names, SignInPath: "/sign-in", ChangesPath: "/changes", MaxRows: v.maxRows})
+	b := New(Config{Entities: names, SignInPath: "/sign-in", ChangesPath: "/changes", MaxRows: v.maxRows, MaxBytes: v.maxSize})
 	b.inBrowser = browser
 	site := uiapp.NewApp("Tasks").WithTheme(theme.Default())
 	site.Register("/", &homeScreen{b: b}, nil)
@@ -652,7 +653,22 @@ func (b *browser) press(do, entity, id string, n int64) {
 	}
 }
 
-var logout = ask{method: "POST", path: "/auth/logout", form: url.Values{"discard": {"1"}}}
+var logout = ask{method: "POST", path: "/auth/logout", form: url.Values{}}
+
+// mark is what a page that tells of the unsent changes posts to delete them.
+func (b *browser) mark() string {
+	b.t.Helper()
+	unsent, err := findUnsent(b.t.Context(), b.copy.db)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return unsent.mark
+}
+
+func (b *browser) logoutForGood() answer {
+	b.t.Helper()
+	return b.do(ask{method: "POST", path: "/auth/logout", form: url.Values{"discard": {b.mark()}}})
+}
 
 func (b *browser) transition(entity, id string, moves ...string) {
 	b.t.Helper()

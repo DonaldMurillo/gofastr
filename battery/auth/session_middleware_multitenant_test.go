@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -114,4 +115,38 @@ func newMultiTenantTestMgr(t *testing.T) *AuthManager {
 		t.Fatalf("mgr.Init: %v", err)
 	}
 	return mgr
+}
+
+func TestUnreadSessionIsNotNobody(t *testing.T) {
+	away := errors.New("the database is away")
+	session := func(context.Context, string) (*Session, error) { return &Session{UserID: "ana"}, nil }
+	for name, c := range map[string]struct {
+		session func(context.Context, string) (*Session, error)
+		user    error
+		known   bool
+	}{
+		"no such session":           {func(context.Context, string) (*Session, error) { return nil, ErrSessionNotFound }, nil, true},
+		"no such user":              {session, ErrUserNotFound, true},
+		"the session store is away": {func(context.Context, string) (*Session, error) { return nil, away }, nil, false},
+		"the user store is away":    {session, away, false},
+		"one cookie of two is unknown": {func(_ context.Context, token string) (*Session, error) {
+			return nil, map[string]error{"a": away, "b": ErrSessionNotFound}[token]
+		}, nil, false},
+	} {
+		mgr := newTestManagerWithStores(t, &fakeSessionStore{get: c.session},
+			&fakeUserStore{findByID: func(context.Context, string) (User, error) { return nil, c.user }})
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		for _, token := range []string{"a", "b"} {
+			req.AddCookie(&http.Cookie{Name: mgr.Config().SessionCookie, Value: token})
+		}
+		var user User
+		known := !c.known
+		SessionMiddleware(mgr)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			user = GetCurrentUser(r.Context())
+			_, known = handler.RecheckPrincipal(r.Context())
+		})).ServeHTTP(httptest.NewRecorder(), req)
+		if user != nil || known != c.known {
+			t.Errorf("%s: the handler sees %v, and that it is nobody holds: %v, want %v", name, user, known, c.known)
+		}
+	}
 }

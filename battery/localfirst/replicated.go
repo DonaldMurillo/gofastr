@@ -17,6 +17,8 @@ type replicated struct {
 	name string
 	ent  *entity.Entity
 	ch   *crud.CrudHandler
+	// kept is the wire keys of the columns a caller is shown.
+	kept map[string]bool
 	// writable is the wire keys a caller of the entity's update route may set.
 	writable map[string]bool
 	// defaults is the wire keys the database or a create fills when left out.
@@ -93,17 +95,20 @@ func notSynced(column, target string) error {
 	return fmt.Errorf("%s points at %q, which is not synced, so a browser could not check it; add %q to Entities", column, target, target)
 }
 
-// checkUnique refuses a unique column whose values the browser is never sent
-// and could not leave empty: every row there would get the same one.
+// checkUnique refuses a unique column in which every row of a browser would
+// have the same value: a mask, or what stands for one the browser is not sent.
 func (r *replicated) checkUnique() error {
 	cfg := r.ent.Config
 	for _, f := range r.ent.GetFields() {
-		filled := f.Name == cfg.Scope.OwnerField || cfg.Scope.MultiTenant && f.Name == cfg.TenantColumn()
-		if !f.Hidden || filled || entity.CanHoldNull(f, r.ent.KeyColumns()) {
+		indexed := slices.ContainsFunc(cfg.Indices, func(i entity.Index) bool { return i.Unique && slices.Contains(i.Columns, f.Name) })
+		if !f.Unique && !indexed {
 			continue
 		}
-		indexed := slices.ContainsFunc(cfg.Indices, func(i entity.Index) bool { return i.Unique && slices.Contains(i.Columns, f.Name) })
-		if f.Unique || indexed {
+		if f.Mask != nil {
+			return fmt.Errorf("%s is masked and unique, and a browser is sent the same mask for each row, so it could hold one row only; drop Mask or the unique index", f.Name)
+		}
+		filled := f.Name == cfg.Scope.OwnerField || cfg.Scope.MultiTenant && f.Name == cfg.TenantColumn()
+		if f.Hidden && !filled && !entity.CanHoldNull(f, r.ent.KeyColumns()) {
 			return fmt.Errorf("%s is hidden, required and unique, so a browser, which is not sent it, could hold one row only; drop Required", f.Name)
 		}
 	}
@@ -112,7 +117,9 @@ func (r *replicated) checkUnique() error {
 
 func (r *replicated) describe() {
 	r.writable, r.defaults, r.links, r.optional = r.writableKeys(), map[string]bool{}, map[string]string{}, map[string]bool{}
+	r.kept = map[string]bool{}
 	for _, f := range r.ent.GetFields() {
+		r.kept[r.ch.WireKey(f.Name)] = !f.Hidden
 		r.defaults[r.ch.WireKey(f.Name)] = f.Default != nil
 		r.optional[r.ch.WireKey(f.Name)] = f.Default == nil && entity.CanHoldNull(f, r.ent.KeyColumns())
 		if f.To != "" {
@@ -145,6 +152,12 @@ func (r *replicated) stateField(name string) bool {
 	return r.ent.Config.States != nil && r.ent.Config.States.Field == name
 }
 
-func (r *replicated) stateWire() string { return r.ch.WireKey(r.ent.Config.States.Field) }
+// stateWire is "" for an entity with no States.
+func (r *replicated) stateWire() string {
+	if r.ent.Config.States == nil {
+		return ""
+	}
+	return r.ch.WireKey(r.ent.Config.States.Field)
+}
 
 func (r *replicated) keyWire() string { return r.ch.WireKey(r.ent.KeyColumns()[0]) }

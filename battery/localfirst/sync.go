@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -23,9 +24,8 @@ var (
 )
 
 const (
-	maxAnswerBytes = 64 << 20
-	callTimeout    = time.Minute
-	maxGreetings   = 3
+	callTimeout  = time.Minute
+	maxGreetings = 3
 )
 
 func (d *device) sync(ctx context.Context) (err error) {
@@ -56,14 +56,15 @@ func (d *device) sync(ctx context.Context) (err error) {
 }
 
 func (d *device) rounds(ctx context.Context) error {
-	failed := map[key]bool{}
+	p := newPass()
 	for greetings := 0; ; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		more, err := d.round(ctx, failed)
+		more, err := d.round(ctx, p)
 		if errors.Is(err, errGreet) && greetings < maxGreetings {
 			greetings++
+			p = newPass()
 			if err := d.alone(ctx, d.greet); err != nil {
 				return err
 			}
@@ -101,6 +102,8 @@ func (d *device) endSession(ctx context.Context) error {
 }
 
 func (d *device) whoIs(ctx context.Context) (h hello, err error) {
+	ctx, cancel := context.WithTimeout(ctx, d.patience)
+	defer cancel()
 	status, err := d.call(ctx, http.MethodGet, Path, nil, &h)
 	if err != nil {
 		return h, err
@@ -164,7 +167,7 @@ func (d *device) makeWay(ctx context.Context, asked session, h hello) error {
 	if err := d.change(ctx, func(now *session) { now.Unsure = true }); err != nil {
 		return err
 	}
-	err := d.forget(ctx, false, func(*session) {})
+	err := d.forget(ctx, "", func(*session) {})
 	if _, ok := errors.AsType[*unsentError](err); ok {
 		other := h.User
 		if other == nil {
@@ -184,8 +187,7 @@ func (d *device) makeWay(ctx context.Context, asked session, h hello) error {
 	return d.adopt(ctx, asked, h)
 }
 
-// leave signs id out on the server and saves nothing more from the moment the
-// server hears of it, for its answer has the browser delete what is saved here.
+// leave signs id out on the server, and saves nothing more once the server hears of it.
 func (d *device) leave(ctx context.Context, id string) error {
 	d.leaving.Lock()
 	defer d.leaving.Unlock()
@@ -198,35 +200,49 @@ func (d *device) leave(ctx context.Context, id string) error {
 	return errors.Join(errSignedOut, err)
 }
 
+// finishLeaving makes sure that the sign-out has ended the session before a
+// request goes to the server that may start another.
+func (d *device) finishLeaving(ctx context.Context) error {
+	d.leaving.Lock()
+	defer d.leaving.Unlock()
+	if d.ended.Load() {
+		return nil
+	}
+	_, err := d.logOut(ctx, d.now().LogOutID, "") //gofastr:allow(iounderlock) as in leave
+	d.ended.Store(err == nil)
+	return err
+}
+
 // logOut ends the session of the person id names, "" for anybody, on the
 // server. Once posted, nothing can be saved here, unless keep asks the server
 // to leave Clear-Site-Data out.
 func (d *device) logOut(ctx context.Context, id, keep string) (posted bool, err error) {
-	var status int
-	for range 2 {
-		h, err := d.whoIs(ctx)
-		if err != nil || h.User == nil || id != "" && h.User.ID != id {
-			return posted, err
-		}
-		d.csrf.Store(&h.CSRF)
-		status, err = d.call(ctx, http.MethodPost, d.cfg.SignOutPath, struct{}{}, nil, keepHeader, keep)
-		d.csrf.Store(nil)
-		if err != nil {
-			return posted, err
-		}
-		posted = true
-	}
+	here := func(h hello) bool { return h.User != nil && (id == "" || h.User.ID == id) }
 	h, err := d.whoIs(ctx)
-	if err == nil && h.User != nil && (id == "" || h.User.ID == id) {
+	if err != nil || !here(h) {
+		return false, err
+	}
+	d.csrf.Store(&h.CSRF)
+	short, cancel := context.WithTimeout(ctx, d.patience)
+	defer cancel()
+	status, err := d.call(short, http.MethodPost, d.cfg.SignOutPath, struct{}{}, nil, keepHeader, keep)
+	d.csrf.Store(nil)
+	if err != nil {
+		return false, err
+	}
+	if h, err = d.whoIs(ctx); err == nil && here(h) {
 		return false, fmt.Errorf("localfirst: the person is still signed in after %s answered %d", d.cfg.SignOutPath, status)
 	}
-	return posted, err
+	return true, err
 }
 
 // round sends what fits one request and stores the answer. more asks for
 // another; without it, err also covers what this sync could not do.
-func (d *device) round(ctx context.Context, failed map[key]bool) (more bool, err error) {
-	out, err := d.collect(ctx, failed)
+func (d *device) round(ctx context.Context, p *pass) (more bool, err error) {
+	if p.over {
+		p.lap = lap{}
+	}
+	out, err := d.collect(ctx, p)
 	if err != nil {
 		return false, err
 	}
@@ -240,17 +256,17 @@ func (d *device) round(ctx context.Context, failed map[key]bool) (more bool, err
 	case status != http.StatusOK, in.User == nil:
 		return false, fmt.Errorf("localfirst: the server refused to sync: %d", status)
 	}
-	did, err := d.store(ctx, out, in, failed)
-	if err != nil || did.more {
-		return did.more, err
+	more, err = d.store(ctx, out, in, p)
+	if err != nil {
+		return false, err
 	}
-	if in.Problem != "" {
-		return false, fmt.Errorf("localfirst: the server left rows out: %s", in.Problem)
+	if !out.more && p.release() || more {
+		return true, nil
 	}
-	if len(failed) > 0 {
-		return false, fmt.Errorf("localfirst: the server failed to save %d changes", len(failed))
+	if n := p.failures(); n > 0 {
+		return false, fmt.Errorf("localfirst: the server failed to save %d changes", n)
 	}
-	return false, did.unfit
+	return false, p.missing()
 }
 
 func (d *device) call(ctx context.Context, method, path string, body, into any, header ...string) (int, error) {
@@ -265,7 +281,11 @@ func (d *device) call(ctx context.Context, method, path string, body, into any, 
 		return 0, errors.Join(errOffline, err)
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxAnswerBytes))
+	limit := int64(d.cfg.MaxBytes)
+	if limit < math.MaxInt64-2*answerBytes {
+		limit += 2 * answerBytes
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit))
 	if err != nil {
 		return 0, errors.Join(errOffline, err)
 	}

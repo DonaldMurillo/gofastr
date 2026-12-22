@@ -11,7 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
-	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
 // apply writes a request's ops in order and returns the ones refused. One
@@ -29,7 +29,7 @@ func (s *server) apply(ctx context.Context, user string, req *syncRequest) (refu
 		var again []op
 		var taken []refusal
 		for _, o := range ops {
-			switch no := s.applyOne(ctx, receipt{user, req.Copy, o.N}, o); {
+			switch no := s.applyOne(ctx, user, req.Copy, o); {
 			case no == nil:
 			case no.Status == http.StatusConflict:
 				again, taken = append(again, o), append(taken, *no)
@@ -56,12 +56,16 @@ type unknownField string
 
 func (u unknownField) Error() string { return "localfirst: unknown field " + string(u) }
 
-func (s *server) applyOne(ctx context.Context, mark receipt, o op) *refusal {
+func (s *server) applyOne(ctx context.Context, user, copy string, o op) *refusal {
 	no := &refusal{Entity: o.Entity, ID: o.ID}
 	e := s.entity(o.Entity)
 	body, bad := e.body(o)
-	err := s.app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	err := s.app.InTx(e.asked(ctx, o), func(ctx context.Context, tx *sql.Tx) error {
 		// An older version of the app may have applied what this one refuses.
+		mark, err := receiptOf(user, copy, o)
+		if err != nil {
+			return err
+		}
 		if first, err := mark.leave(ctx, tx); err != nil || !first {
 			return err
 		}
@@ -122,103 +126,125 @@ func (e *replicated) write(ctx context.Context, o op, body map[string]any) error
 	if o.New && !o.Delete {
 		return e.create(ctx, o, body)
 	}
-	if !e.ch.CanReadScoped(ctx) {
+	may := e.ch.CanUpdateRecordScoped
+	if o.Delete {
+		may = e.ch.CanDeleteRecordScoped
+	}
+	if !e.ch.CanReadScoped(ctx) || !may(ctx, o.ID) {
 		return errForbidden
 	}
+	// The row as it is stored, whatever a hook shows; the writes answer for the hooks.
 	now, err := e.ch.GetOne(ctx, o.ID, nil)
+	if err == nil && o.Delete {
+		err = e.ch.DeleteOne(crud.WithReadHooks(ctx), o.ID)
+	}
 	switch {
 	case o.Delete && crud.IsNotFound(err):
 		return nil
-	case crud.IsNotFound(err):
-		return errGone
-	case err != nil:
+	case o.Delete || err != nil:
 		return err
-	case !o.Delete:
-		return e.update(ctx, o, now, body)
-	case !e.ch.CanDeleteRecordScoped(ctx, o.ID):
-		return errForbidden
 	}
-	return e.ch.DeleteOne(ctx, o.ID)
+	return e.update(crud.WithReadHooks(ctx), o, now, body)
 }
 
 func (e *replicated) create(ctx context.Context, o op, body map[string]any) error {
 	if !e.ch.CanCreateScoped(ctx) {
 		return errForbidden
 	}
-	st, field, to := e.moved(o, body)
-	if st != nil {
-		body[field] = o.Moves[0].From
-	}
-	if _, err := e.ch.CreateWithID(ctx, o.ID, body); err != nil || st == nil {
-		return err
-	}
-	return e.runMoves(ctx, o, o.Moves[0].From, to)
+	_, err := e.ch.CreateWithID(ctx, o.ID, body)
+	return err
 }
 
 func (e *replicated) update(ctx context.Context, o op, now, body map[string]any) error {
-	st, field, to := e.moved(o, body)
-	if st != nil {
-		delete(body, field)
-	}
-	if len(body) > 0 {
-		if !e.ch.CanUpdateRecordScoped(ctx, o.ID) {
-			return errForbidden
-		}
-		if _, err := e.ch.UpdateOne(ctx, o.ID, body); err != nil {
-			return err
+	to, moved := e.moved(o, body)
+	from, _ := now[e.stateWire()].(string)
+	if len(body) == 0 && (!moved || from == to) {
+		// There may be nothing to write, and a write is what finds that a hook hides the row.
+		if _, err := e.ch.GetOne(ctx, o.ID, nil); err != nil {
+			return errGone
 		}
 	}
-	if st == nil {
-		return nil
+	fields := func(ctx context.Context) error { _, err := e.ch.UpdateOne(ctx, o.ID, body); return err }
+	moves := func(ctx context.Context) error { return e.runMoves(ctx, o, from, to) }
+	switch {
+	case moved && len(body) > 0:
+		return inEitherOrder(ctx, fields, moves)
+	case moved:
+		return moves(ctx)
+	case len(body) > 0:
+		return fields(ctx)
 	}
-	from, _ := now[field].(string)
-	return e.runMoves(ctx, o, from, to)
+	return nil
 }
 
-// moved is the state body asks for when o's moves lead to it, and takes the
-// stamps they set out of body. A state with no moves stays in body, for the
-// write to refuse as a route does.
-func (e *replicated) moved(o op, body map[string]any) (st *entity.StatesConfig, field, to string) {
-	st = e.ent.Config.States
-	if st == nil || st.Advisory || len(o.Moves) == 0 {
-		return nil, "", ""
-	}
-	field = e.ch.WireKey(st.Field)
-	to, ok := body[field].(string)
+// inEitherOrder makes both writes, whichever the person made first: a record
+// may take an edit in only one of its states.
+func inEitherOrder(ctx context.Context, one, other func(context.Context) error) error {
+	tx, ok := db.TxFromContext(ctx)
 	if !ok {
-		return nil, "", ""
+		return errors.New("localfirst: a change is made outside a transaction")
 	}
-	for _, stamp := range st.Guarded()[1:] {
+	both := func(one, other func(context.Context) error) error {
+		return db.InSavepoint(ctx, tx, func(ctx context.Context, _ *sql.Tx) error {
+			if err := one(ctx); err != nil {
+				return err
+			}
+			return other(ctx)
+		})
+	}
+	err := both(one, other)
+	if err == nil || both(other, one) == nil {
+		return nil
+	}
+	return err
+}
+
+// moved is the state body asks for when o has moves, and takes it out of body
+// with the stamps they set. A state with no moves stays in body, for the write
+// to take or refuse as a route does.
+func (e *replicated) moved(o op, body map[string]any) (to string, moved bool) {
+	st, field := e.ent.Config.States, e.stateWire()
+	if st == nil || len(o.Moves) == 0 {
+		return "", false
+	}
+	if to, moved = body[field].(string); !moved {
+		return "", false
+	}
+	delete(body, field)
+	stamps := st.Guarded()[1:]
+	if st.Advisory {
+		// The person may have written the others.
+		stamps = nil
+		for _, m := range o.Moves {
+			if t, _ := st.Transition(m.Key); t.Stamp != "" {
+				stamps = append(stamps, t.Stamp)
+			}
+		}
+	}
+	for _, stamp := range stamps {
 		delete(body, e.ch.WireKey(stamp))
 	}
-	return st, field, to
+	return to, true
 }
 
 // runMoves makes the moves the person made, but for those that start in a
-// state the row is not in: at, when they begin. They have to end in state to.
-// A System move is the app's own to make, and nothing a caller may ask for.
+// state the row is not in: at, when they begin. A System move is the app's own
+// to make, and nothing a caller may ask for. Where they do not end in state
+// to, that is written as any field is, which only an Advisory entity takes.
 func (e *replicated) runMoves(ctx context.Context, o op, at, to string) error {
 	for _, m := range o.Moves {
-		if m.From != at {
-			continue
-		}
 		t, known := e.ent.Config.States.Transition(m.Key)
-		if known && t.System {
-			return e.refuseState(ctx, o.ID, t.To)
+		if m.From != at || !known || t.System {
+			continue
 		}
 		if _, err := e.ch.RunTransition(ctx, o.ID, m.Key); err != nil {
 			return err
 		}
 		at = t.To
 	}
-	if at != to {
-		return e.refuseState(ctx, o.ID, to)
+	if at == to {
+		return nil
 	}
-	return nil
-}
-
-// refuseState is what a route answers a state written without a move.
-func (e *replicated) refuseState(ctx context.Context, id, to string) error {
-	_, err := e.ch.UpdateOne(ctx, id, map[string]any{e.ch.WireKey(e.ent.Config.States.Field): to})
+	_, err := e.ch.UpdateOne(ctx, o.ID, map[string]any{e.stateWire(): to})
 	return err
 }

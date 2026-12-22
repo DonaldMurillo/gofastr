@@ -46,12 +46,26 @@ func (d *device) refusedChanges(ctx context.Context) (out []refusedChange, err e
 		}
 		lost, err := scan(ctx, tx, scanRefused, `SELECT 0, n, 0, refusal, op FROM _localfirst_lost ORDER BY n`)
 		for _, c := range lost {
-			c.title = d.entity(c.Entity).title(c.op.Set)
+			if err := d.nameLost(ctx, &c); err != nil {
+				return err
+			}
 			out = append(out, c)
 		}
 		return err
 	})
 	return out, err
+}
+
+// nameLost titles a change with what is left of its row where the change itself
+// does not name it.
+func (d *device) nameLost(ctx context.Context, c *refusedChange) error {
+	e := d.entity(c.Entity)
+	if c.title = e.title(c.op.Set); c.title != "" || e == nil {
+		return nil
+	}
+	here, err := e.local(ctx, c.ID)
+	c.title = e.title(here)
+	return err
 }
 
 func scanRefused(rs *sql.Rows) (c refusedChange, err error) {
@@ -131,7 +145,8 @@ func (d *device) serveChange(w http.ResponseWriter, r *http.Request) bool {
 	case "dismiss":
 		_, err = d.app.DB.ExecContext(r.Context(), `DELETE FROM _localfirst_lost WHERE n = $1`, n)
 	default:
-		_, err = d.app.DB.ExecContext(r.Context(), `DELETE FROM _localfirst_refused WHERE entity = $1 AND id = $2`, entity, id)
+		_, err = d.app.DB.ExecContext(r.Context(), `DELETE FROM _localfirst_refused WHERE entity = $1 AND id = $2
+			AND EXISTS (SELECT 1 FROM _localfirst_dirty WHERE entity = $1 AND id = $2 AND last = $3)`, entity, id, n)
 	}
 	if err != nil {
 		d.fail(w, r, err)

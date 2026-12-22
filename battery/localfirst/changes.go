@@ -10,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
 type key struct{ entity, id string }
@@ -19,10 +20,8 @@ type baseRow struct {
 	row     map[string]json.RawMessage
 }
 
-// sentOp is a change on its way: seq is the last local change it holds, move
-// the last of the row's moves in it, and row the whole row then, nil when it
-// was deleted. part says links are left out of a new row, to be sent once the
-// server has it.
+// sentOp is a change on its way: seq is its last local change, move its last move, and
+// row the whole row, nil when deleted. part says links or moves are left out for now.
 type sentOp struct {
 	key
 	op   op
@@ -48,8 +47,9 @@ const (
 	included                  // it is in the request
 	heldBack                  // it needs a row the server does not have yet
 	noRoom
-	placing // the changes it needs are being looked for
-	inCycle // one it needs is needed by it, or by one that needs it
+	goesLast // it is a delete
+	placing  // the changes it needs are being looked for
+	inCycle  // one it needs is needed by it, or by one that needs it
 )
 
 type batch struct {
@@ -59,11 +59,11 @@ type batch struct {
 	seq     int64
 	changed map[key]bool
 	placed  map[key]placement
+	gone    map[key]sentOp // the deletes
 }
 
-// collect puts the unanswered changes in a request again, as they were, and
-// after them the new ones that fit. Rows in failed wait for the next sync.
-func (d *device) collect(ctx context.Context, failed map[key]bool) (out *outgoing, err error) {
+// collect fills a request with the unanswered changes, as they were, and then new ones.
+func (d *device) collect(ctx context.Context, p *pass) (out *outgoing, err error) {
 	out = &outgoing{}
 	err = d.quiet(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		s, err := readSession(ctx, tx)
@@ -73,15 +73,17 @@ func (d *device) collect(ctx context.Context, failed map[key]bool) (out *outgoin
 		if s.User == nil {
 			return errGreet
 		}
-		out.req.User, out.req.Tenant, out.req.Copy = s.User.ID, s.Tenant, s.Copy
+		// A confirmed row put back has no tenant or hidden owner of its own.
+		ctx = handler.SetUser(tenant.SetTenantID(ctx, s.Tenant), s.User)
+		out.req.User, out.req.Tenant, out.req.Copy, out.req.From = s.User.ID, s.Tenant, s.Copy, p.from
 		if out.req.Have, err = d.held(ctx, tx, s.Bits); err != nil {
 			return err
 		}
-		b := &batch{d: d, tx: tx, out: out, changed: map[key]bool{}, placed: map[key]placement{}}
+		b := &batch{d: d, tx: tx, out: out, changed: map[key]bool{}, placed: map[key]placement{}, gone: map[key]sentOp{}}
 		if err := b.addUnanswered(ctx); err != nil {
 			return err
 		}
-		if err := b.addChanges(ctx, failed); err != nil {
+		if err := b.addChanges(ctx, p); err != nil {
 			return err
 		}
 		have, err := json.Marshal(out.req.Have)
@@ -141,7 +143,7 @@ func (b *batch) include(s sentOp, size int) {
 	b.placed[s.key] = included
 }
 
-func (b *batch) addChanges(ctx context.Context, failed map[key]bool) (err error) {
+func (b *batch) addChanges(ctx context.Context, p *pass) (err error) {
 	if b.seq, err = lastChange(ctx, b.tx); err != nil {
 		return err
 	}
@@ -150,7 +152,7 @@ func (b *batch) addChanges(ctx context.Context, failed map[key]bool) (err error)
 		return err
 	}
 	for _, k := range changed {
-		b.changed[k] = !failed[k]
+		b.changed[k] = !p.waits(k)
 	}
 	for _, k := range changed {
 		if !b.changed[k] {
@@ -162,10 +164,10 @@ func (b *batch) addChanges(ctx context.Context, failed map[key]bool) (err error)
 		}
 		if at == noRoom {
 			b.out.more = true
-			break
+			return nil
 		}
 	}
-	return nil
+	return b.addDeletes(ctx)
 }
 
 // place puts k's change in the request, after those of new rows it points at.
@@ -189,16 +191,19 @@ func (b *batch) place(ctx context.Context, k key) (at placement, err error) {
 	if s == nil {
 		return settled, b.d.settleSame(ctx, b.tx, k, b.seq)
 	}
+	s.seq = b.seq
+	if s.op.Delete {
+		b.gone[k] = *s
+		return goesLast, nil
+	}
 	if at, err := b.placeParents(ctx, s); err != nil || at != settled {
 		return at, err
 	}
-	s.seq = b.seq
 	return b.add(ctx, *s)
 }
 
-// placeParents makes sure the rows s points at are on the server first. It
-// leaves a link out of s when the row there needs s, and answers settled when
-// s can go.
+// placeParents sees to the rows s points at, and leaves a link out when the row there
+// needs s. It answers settled when s can go.
 func (b *batch) placeParents(ctx context.Context, s *sentOp) (placement, error) {
 	e := b.d.entity(s.entity)
 	for _, name := range sortedKeys(e.links) {
@@ -236,8 +241,7 @@ func (b *batch) placeParent(ctx context.Context, p key) (placement, error) {
 	return heldBack, nil
 }
 
-// add puts a change in the request, or keeps it as refused when the server
-// would take no request that holds it.
+// add puts a change in the request, or keeps it as refused when no request can hold it.
 func (b *batch) add(ctx context.Context, s sentOp) (placement, error) {
 	n, err := nextNumber(ctx, b.tx)
 	if err != nil {
@@ -245,8 +249,8 @@ func (b *batch) add(ctx context.Context, s sentOp) (placement, error) {
 	}
 	s.op.N = n
 	raw, err := json.Marshal(s.op)
-	if err != nil {
-		return settled, err
+	if err != nil { // a value is too many lists and objects deep
+		s.op.Set, raw = nil, nil
 	}
 	if no := cannotSend(ctx, s, raw); no != nil {
 		return heldBack, writeRefusal(ctx, b.tx, s, *no)
@@ -258,22 +262,22 @@ func (b *batch) add(ctx context.Context, s sentOp) (placement, error) {
 	return included, writeSent(ctx, b.tx, s, raw)
 }
 
+// cannotSend is why the server would take no request with s. raw is nil when s is no JSON.
 func cannotSend(ctx context.Context, s sentOp, raw []byte) *refusal {
-	no := refusal{Entity: s.entity, ID: s.id}
-	if len(raw) >= maxOpBytes || s.op.steps() > maxOps {
+	no := refusal{Entity: s.entity, ID: s.id, Status: http.StatusBadRequest}
+	if raw == nil || len(raw) >= maxOpBytes || s.op.steps() > maxOps || tooDeep(raw) {
 		no.Status, no.Text = http.StatusRequestEntityTooLarge, reasonTooLarge.Text(ctx)
 		return &no
 	}
-	if err := handler.CheckObjectKeys(raw, handler.FoldJSONKey); err != nil {
-		no.Status = http.StatusBadRequest
-		no.Text, _ = i18n.ErrorText(ctx, err, i18n.StatusPhrase(http.StatusBadRequest))
-		return &no
+	err := handler.CheckObjectKeys(raw, handler.FoldJSONKey)
+	if err == nil {
+		return nil
 	}
-	return nil
+	no.Text, _ = i18n.ErrorText(ctx, err, i18n.StatusPhrase(no.Status))
+	return &no
 }
 
-// diff is what the person changed in a row since the server last confirmed it,
-// nil for nothing.
+// diff is what the person changed in a row, nil for nothing.
 func (d *device) diff(ctx context.Context, tx *sql.Tx, k key) (*sentOp, error) {
 	e := d.entity(k.entity)
 	if e == nil {
@@ -297,7 +301,13 @@ func (d *device) diff(ctx context.Context, tx *sql.Tx, k key) (*sentOp, error) {
 	if s.op.Moves, s.move, err = readMoves(ctx, tx, k); err != nil {
 		return nil, err
 	}
-	if len(s.op.Moves) > 0 {
+	switch {
+	case len(s.op.Moves) == 0:
+	case base == nil:
+		if err := e.beforeMoves(s); err != nil {
+			return nil, err
+		}
+	default:
 		state := e.stateWire()
 		s.op.Set[state] = here[state]
 	}
@@ -307,8 +317,25 @@ func (d *device) diff(ctx context.Context, tx *sql.Tx, k key) (*sentOp, error) {
 	return s, nil
 }
 
-// edits is the fields of here a person may change that differ from base, or,
-// of a row the server does not have, every one that says something.
+// beforeMoves makes a new row what it was before its first move.
+func (e *replicated) beforeMoves(s *sentOp) error {
+	state := e.stateWire()
+	from, err := json.Marshal(s.op.Moves[0].From)
+	if err != nil {
+		return err
+	}
+	s.op.Set[state], s.row[state] = from, from
+	for _, stamp := range e.ent.Config.States.Guarded()[1:] {
+		stamp = e.ch.WireKey(stamp)
+		if delete(s.op.Set, stamp); s.row[stamp] != nil {
+			s.row[stamp] = json.RawMessage("null")
+		}
+	}
+	s.op.Moves, s.move, s.part = nil, 0, true
+	return nil
+}
+
+// edits is the fields a person may change that differ from base or, in a new row, say something.
 func (e *replicated) edits(here map[string]json.RawMessage, base *baseRow) map[string]json.RawMessage {
 	set := map[string]json.RawMessage{}
 	for name, v := range here {
@@ -323,8 +350,10 @@ func (e *replicated) edits(here map[string]json.RawMessage, base *baseRow) map[s
 
 func (e *replicated) pointsAt(link string, set map[string]json.RawMessage) (_ key, ok bool) {
 	var id string
-	ok = json.Unmarshal(set[link], &id) == nil && id != ""
-	return key{e.links[link], id}, ok
+	if raw := set[link]; json.Unmarshal(raw, &id) != nil {
+		id = string(raw) // a number
+	}
+	return key{e.links[link], id}, id != ""
 }
 
 func (e *replicated) local(ctx context.Context, id string) (map[string]json.RawMessage, error) {
@@ -347,17 +376,19 @@ func rawFields(r map[string]any) (map[string]json.RawMessage, error) {
 	return out, nil
 }
 
-// settleSame is for a row marked changed that is as the server has it. What a
-// change and its undoing left in it, such as updated_at, goes too.
+// settleSame drops the mark of a row that is as the server has it, and what its change left in it.
 func (d *device) settleSame(ctx context.Context, tx *sql.Tx, k key, seq int64) error {
 	base, err := readBase(ctx, tx, k)
 	if err != nil {
 		return err
 	}
-	if base != nil {
-		if err := d.entity(k.entity).putFields(ctx, base.row); err != nil {
-			return err
-		}
+	if e := d.entity(k.entity); base != nil {
+		err = e.putFields(ctx, base.row)
+	} else if e != nil {
+		err = e.ch.Copy().Delete(ctx, k.id)
+	}
+	if err != nil {
+		return err
 	}
 	return clearDirty(ctx, tx, k, seq)
 }
@@ -381,18 +412,21 @@ func baseVersions(ctx context.Context, tx *sql.Tx, entity string) ([]row, error)
 		`SELECT id, version FROM _localfirst_base WHERE entity = $1`, entity)
 }
 
+func scanText(rs *sql.Rows) (s string, err error) { err = rs.Scan(&s); return }
+
 func scanKey(rs *sql.Rows) (k key, err error) { err = rs.Scan(&k.entity, &k.id); return }
 
-// waiting is the changed rows still to send: those with no answer yet and not
-// refused, unless they changed again.
+// waiting is the changed rows still to send.
 const waiting = `FROM _localfirst_dirty d WHERE NOT EXISTS
 	(SELECT 1 FROM _localfirst_refused r WHERE r.entity = d.entity AND r.id = d.id AND d.last <= r.seq AND `
 
-// dirtyKeys is those of them that no unanswered request holds, in the order
-// they were first changed.
+// dirtyKeys is those that no unanswered request holds, in the order they go.
 func dirtyKeys(ctx context.Context, tx *sql.Tx) ([]key, error) {
 	return scan(ctx, tx, scanKey, `SELECT entity, id `+waiting+`r.tries = 0) AND NOT EXISTS
-		(SELECT 1 FROM _localfirst_sent s WHERE s.entity = d.entity AND s.id = d.id) ORDER BY first, id`)
+		(SELECT 1 FROM _localfirst_sent s WHERE s.entity = d.entity AND s.id = d.id)
+		ORDER BY CASE WHEN EXISTS (SELECT 1 FROM _localfirst_base b WHERE b.entity = d.entity AND b.id = d.id)
+			THEN (SELECT COALESCE(MAX(m.seq), first) FROM _localfirst_moves m WHERE m.entity = d.entity AND m.id = d.id)
+			ELSE first END, id`)
 }
 
 func has(ctx context.Context, conn rowQuerier, table string, k key) (found bool, err error) {

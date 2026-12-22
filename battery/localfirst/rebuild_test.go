@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -133,7 +135,7 @@ func TestNewFieldEditedBeforeTheFirstSync(t *testing.T) {
 // AutoMigrate drops no column, and an insert would leave this one empty.
 func TestRequiredFieldIsGoneAfterAnUpdate(t *testing.T) {
 	t.Parallel()
-	v := tasksWith(schema.Field{Name: "color", Type: schema.String, Required: true})
+	v := tasksWith(schema.Field{Name: "color", Type: schema.String, Required: true}, schema.Field{Name: "size", Type: schema.String, Default: "small"})
 	s, old := anaOn(t, v)
 	kept, changed := old.create("tasks", map[string]any{"title": "Milk", "color": "red"}), old.create("tasks", map[string]any{"title": "Bread", "color": "red"})
 	old.sync()
@@ -147,10 +149,15 @@ func TestRequiredFieldIsGoneAfterAnUpdate(t *testing.T) {
 	b := old.becomes(next, variant{})
 	want := map[string]string{kept: "Milk", changed: "Rye", made: "Eggs"}
 	wantRows(t, b.copy, "tasks", "title", want)
+	body := b.do(ask{path: "/changes"}).body
+	contains(t, body, "Task: Rye", "blue", "Task: Eggs", "white", "does not fit the new version of the app")
+	if n := strings.Count(body, "<dt"); n != 2 {
+		t.Errorf("%d fields are listed as not taken over, want the 2 that have no place", n)
+	}
 	want[b.create("tasks", map[string]any{"title": "Flour"})] = "Flour"
 	b.online()
 	b.sync()
-	b.wantUnsent(0, 0)
+	b.wantUnsent(0, 2)
 	wantRows(t, b.copy, "tasks", "title", want)
 	wantRows(t, next, "tasks", "title", want)
 }
@@ -287,9 +294,17 @@ func testNoLongerSynced(t *testing.T, opts []framework.AppOption) {
 		}
 	}
 	b.online()
-	if a := b.do(logout); len(b.copy.rows(t, "_localfirst_lost", "op")) != 0 {
+	if a := b.logoutForGood(); len(b.copy.rows(t, "_localfirst_lost", "op")) != 0 {
 		t.Errorf("the changes outlive the person: %d", a.status)
 	}
+}
+
+func TestNewRowWithNothingInItIsShownToo(t *testing.T) {
+	t.Parallel()
+	s, old := anaOn(t, owned("nodes", nil, nil))
+	old.offline()
+	old.create("nodes", map[string]any{})
+	old.becomes(s, variant{}).wantUnsent(0, 1)
 }
 
 // Rows the app puts in as it starts are no change of the person's.
@@ -324,17 +339,7 @@ func TestUpdateThatIsCutShort(t *testing.T) {
 	old.patch("tasks", id, map[string]any{"title": "Oat milk"})
 	made := old.create("tasks", map[string]any{"title": "Eggs"})
 	old.remove("tasks", gone)
-	old.copy.b.device.stop()
-	cut, err := tasksApp(old.copy.db, t.TempDir(), true, tasksWith(color))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cut.b.BeforeMigrate(t.Context(), cut.app); err != nil {
-		t.Fatal(err)
-	}
-	if err := framework.AutoMigrate(cut.app.DB, cut.app.Registry); err != nil {
-		t.Fatal(err)
-	}
+	cut := old.beginUpdate(tasksWith(color))
 	if _, err := cut.app.DB.Exec(`INSERT INTO tasks (id, title, status) VALUES ($1, 'a seed', 'todo')`, gone); err != nil {
 		t.Fatal(err)
 	}
@@ -369,6 +374,213 @@ func TestUpdateOfAnAppThatMigratesItself(t *testing.T) {
 	b.wantUnsent(0, 0)
 	wantRows(t, s, "tasks", "color", map[string]string{kept: "red", changed: "green"})
 	wantRows(t, s, "tasks", "notes", map[string]string{kept: "<nil>", changed: "mine"})
+}
+
+// The app's migration gave the rows here another type, and the server's.
+func TestNewTypeInAnAppThatMigratesItselfIsNoEdit(t *testing.T) {
+	t.Parallel()
+	size := func(ft schema.FieldType) variant { return tasksWith(schema.Field{Name: "size", Type: ft}) }
+	s, old := anaOn(t, size(schema.String))
+	kept, changed, answered := old.create("tasks", map[string]any{"title": "a", "size": "3"}), old.create("tasks", map[string]any{"title": "b", "size": "3"}), old.create("tasks", map[string]any{"title": "c", "size": "3"})
+	old.sync()
+	old.offline()
+	old.patch("tasks", answered, map[string]any{"notes": "sent"})
+	old.loseAnswer()
+	old.patch("tasks", changed, map[string]any{"notes": "mine"})
+	for _, q := range []string{`ALTER TABLE tasks ADD COLUMN size2 INTEGER`, `UPDATE tasks SET size2 = CAST(size AS INTEGER)`, `ALTER TABLE tasks DROP COLUMN size`, `ALTER TABLE tasks RENAME COLUMN size2 TO size`} {
+		for _, h := range []*half{old.copy, s} {
+			if _, err := h.db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE tasks SET size = 7`); err != nil { // another device
+		t.Fatal(err)
+	}
+	v := size(schema.Int)
+	v.opts = []framework.AppOption{framework.WithoutAutoMigrate()}
+	next := startServer(t, s.db, v)
+	b := old.becomes(next, v)
+	b.patch("tasks", kept, map[string]any{"notes": "later"})
+	b.online()
+	b.sync()
+	b.wantUnsent(0, 0)
+	wantRows(t, next, "tasks", "size", map[string]string{kept: "7", changed: "7", answered: "7"})
+	wantRows(t, next, "tasks", "notes", map[string]string{kept: "later", changed: "mine", answered: "sent"})
+}
+
+// Nobody typed what a new field holds, also in a change whose answer is lost.
+func TestNewFieldIsNoEditOfAChangeOnItsWay(t *testing.T) {
+	t.Parallel()
+	red := tasksWith(schema.Field{Name: "color", Type: schema.String, Default: "red"})
+	inPlace := red
+	inPlace.opts = []framework.AppOption{framework.WithoutAutoMigrate()}
+	for name, after := range map[string]variant{"table made anew": red, "table kept": inPlace} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, old := anaOn(t, variant{})
+			id := old.create("tasks", map[string]any{"title": "Bread"})
+			old.sync()
+			old.offline()
+			old.patch("tasks", id, map[string]any{"notes": "mine"})
+			made := old.create("tasks", map[string]any{"title": "Milk"})
+			old.loseAnswer()
+			if after.opts != nil {
+				if _, err := old.copy.db.Exec(`ALTER TABLE tasks ADD COLUMN color TEXT DEFAULT 'red'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			next := startServer(t, s.db, red)
+			if _, err := next.db.Exec(`UPDATE tasks SET color = 'blue'`); err != nil { // another device, on the new build
+				t.Fatal(err)
+			}
+			b := old.becomes(next, after)
+			b.online()
+			b.sync()
+			b.wantUnsent(0, 0)
+			wantRows(t, next, "tasks", "color", map[string]string{id: "blue", made: "blue"})
+		})
+	}
+}
+
+func TestDefaultOfANewFieldIsNoEditOfAnOldRow(t *testing.T) {
+	t.Parallel()
+	s, old := anaOn(t, variant{})
+	red := tasksWith(schema.Field{Name: "color", Type: schema.String, Default: "red"})
+	id := old.create("tasks", map[string]any{"title": "Milk"})
+	old.sync()
+	old.offline()
+	old.patch("tasks", id, map[string]any{"title": "Oat milk"})
+	next := startServer(t, s.db, red)
+	if _, err := next.db.Exec(`UPDATE tasks SET color = 'blue'`); err != nil {
+		t.Fatal(err)
+	}
+	b := old.becomes(next, red)
+	b.online()
+	b.sync()
+	wantRows(t, next, "tasks", "color", map[string]string{id: "blue"})
+}
+
+// This browser slept through the release that had the field as tone. In
+// another app the fields change names with each other.
+func TestFieldRenamedMoreThanOnce(t *testing.T) {
+	t.Parallel()
+	text := func(names ...string) (out []schema.Field) {
+		for _, name := range names {
+			out = append(out, schema.Field{Name: name, Type: schema.String})
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		old, now []string
+		renames  map[string]string
+		sql      []string
+	}{
+		"in turn": {[]string{"shade"}, []string{"hue"}, map[string]string{"shade": "tone", "tone": "hue"}, []string{`ALTER TABLE tasks RENAME COLUMN shade TO hue`}},
+		"in a circle": {[]string{"shade", "hue"}, []string{"shade", "hue"}, map[string]string{"shade": "hue", "hue": "shade", "color": "tone"},
+			[]string{`ALTER TABLE tasks RENAME COLUMN shade TO x`, `ALTER TABLE tasks RENAME COLUMN hue TO shade`, `ALTER TABLE tasks RENAME COLUMN x TO hue`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, old := anaOn(t, tasksWith(text(c.old...)...))
+			id := old.create("tasks", map[string]any{"title": "Milk", "shade": "red"})
+			old.sync()
+			old.offline()
+			old.patch("tasks", id, map[string]any{"shade": "typed offline"})
+			for _, q := range c.sql {
+				if _, err := s.db.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			after := variant{fields: append(text(c.now...), schema.Field{Name: "size", Type: schema.Int}), renames: c.renames}
+			next := startServer(t, s.db, after)
+			b := old.becomes(next, after)
+			b.online()
+			b.sync()
+			b.wantUnsent(0, 0)
+			wantRows(t, next, "tasks", "hue", map[string]string{id: "typed offline"})
+		})
+	}
+}
+
+func TestEditOfAFieldThatOnlyTheServerSetsNowIsShown(t *testing.T) {
+	t.Parallel()
+	shade := schema.Field{Name: "shade", Type: schema.String}
+	s, old := anaOn(t, tasksWith(shade))
+	id := old.create("tasks", map[string]any{"title": "Milk", "shade": "red"})
+	old.sync()
+	old.offline()
+	old.patch("tasks", id, map[string]any{"title": "Oat milk", "shade": "blue"})
+	shade.ReadOnly = true
+	next := startServer(t, s.db, tasksWith(shade))
+	b := old.becomes(next, tasksWith(shade))
+	b.online()
+	b.sync()
+	b.wantUnsent(0, 1)
+	contains(t, b.do(ask{path: "/changes"}).body, "blue", "does not fit the new version of the app")
+	wantRows(t, next, "tasks", "title", map[string]string{id: "Oat milk"})
+	wantRows(t, b.copy, "tasks", "shade", map[string]string{id: "red"})
+}
+
+// The worker stops while it makes the table, and the release is taken back.
+func TestUpdateThatIsCutShortAndTakenBack(t *testing.T) {
+	t.Parallel()
+	s, old := anaOn(t, variant{})
+	id := old.create("tasks", map[string]any{"title": "Milk"})
+	old.sync()
+	old.offline()
+	old.patch("tasks", id, map[string]any{"title": "Oat milk"})
+	old.beginUpdate(tasksWith(schema.Field{Name: "color", Type: schema.String, Required: true}))
+	b := old.becomes(s, variant{})
+	b.online()
+	b.sync()
+	b.wantUnsent(0, 0)
+	for _, h := range []*half{b.copy, s} {
+		wantRows(t, h, "tasks", "title", map[string]string{id: "Oat milk"})
+	}
+	b.create("tasks", map[string]any{"title": "Bread"})
+}
+
+// beginUpdate starts v on this copy's database and stops before it takes over
+// the rows.
+func (b *browser) beginUpdate(v variant) *half {
+	b.t.Helper()
+	b.copy.b.device.stop()
+	cut, err := tasksApp(b.copy.db, b.t.TempDir(), true, v)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if err := errors.Join(cut.b.BeforeMigrate(b.t.Context(), cut.app), framework.AutoMigrate(cut.app.DB, cut.app.Registry)); err != nil {
+		b.t.Fatal(err)
+	}
+	return cut
+}
+
+func TestTenantIsKeptByANewBuild(t *testing.T) {
+	t.Parallel()
+	acme := "acme"
+	var current atomic.Pointer[string]
+	current.Store(&acme)
+	notes := func(more ...schema.Field) variant {
+		v := withMemos(&current)
+		inner := v.more
+		v.names = []string{"notes"}
+		v.more = func(app *framework.App, browser bool) {
+			inner(app, browser)
+			app.Entity("notes", framework.EntityConfig{Scope: &entity.ScopeConfig{MultiTenant: true, OwnerField: "user_id"},
+				Fields: append([]schema.Field{{Name: "user_id", Type: schema.String}, {Name: "text", Type: schema.String}}, more...)})
+		}
+		return v
+	}
+	s, old := anaOn(t, notes())
+	id := old.create("notes", map[string]any{"text": "one"})
+	old.sync()
+	old.offline()
+	b := old.becomes(s, notes(color))
+	b.offline()
+	if status, row := b.api("GET", "/notes/"+id, nil); status != http.StatusOK {
+		t.Errorf("offline after the update: %d %v", status, row)
+	}
 }
 
 func TestFieldTheServerDoesNotKnowIsRefused(t *testing.T) {

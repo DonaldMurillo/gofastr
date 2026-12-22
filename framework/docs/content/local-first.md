@@ -127,13 +127,13 @@ Create an account, sign in and wait until the header says "All changes saved": p
 
 1. **First visit:** the server draws every page. A small script on it installs the service worker once somebody is signed in. The download is about 14 MB, and the app stays usable meanwhile.
 2. **First copy:** the worker asks the server for every row of `Config.Entities` that the person's list route would show them. From the next page on, the browser's copy answers.
-3. **A change:** a form, an API call or raw SQL in the copy changes its own SQLite database, through the same validation, hooks and access rules as on the server. The changed fields are then sent. A new record is sent after the ones it points at. When two new records point at each other, the server first gets one without that field, then an update that sets it.
+3. **A change:** a form, an API call or raw SQL in the copy changes its own SQLite database, through the same validation, hooks and access rules as on the server. The changed fields are then sent. A new record is sent after the ones it points at, and its [transitions](states.md) after that. When two new records point at each other, the server first gets one without that field, then an update that sets it. Deletes are sent last, in the order they were made.
 4. **On the server:** each change is checked again as a request by that person to the entity's own create, update, delete or transition route: access rules, validation and hooks. The copy cannot save anything those routes would refuse. Middleware you put on one of those paths does not run for a sync, so keep checks in access rules and hooks.
 5. **Other people's changes:** each sync compares the copy with what the person may read now, and fetches or deletes the difference. Open pages redraw their [live regions](live-data.md).
 
 A sync runs after each change and every `Every` while a page is visible. One also runs when a page opens and when the connection comes back, unless everything is sent and the last sync was less than half of `Every` ago. Nothing syncs while no page is open: browsers stop an idle worker.
 
-When the connection drops before the server's answer arrives, the browser sends the same change again and the server applies it once. For that the server notes each change in its table `localfirst_applied` until the browser has the answer, and for 90 days at most.
+When the connection drops before the server's answer arrives, the browser sends the same change again and the server applies it once. For that the server notes each change in its table `localfirst_applied`. It deletes the note an hour after the browser has moved on, and after 90 days when the browser does not come back.
 
 ## Config
 
@@ -147,6 +147,7 @@ When the connection drops before the server's answer arrives, the browser sends 
 | `Build` | nil | The browser build's folder, `os.DirFS("dist/browser")`. With nil the server logs a warning and offers no copy. |
 | `Every` | 30 seconds | How often a visible page syncs, 5 seconds or more. |
 | `MaxRows` | 20,000 | The most rows of one entity a browser holds. A person who may read more gets no copy, and the server logs the entity. If that happens once they have a copy, its changes are still sent, and only this entity's rows stay as they were. |
+| `MaxBytes` | 64 MiB | The same for the size of those rows as JSON. |
 | `Forget` | none | Runs in the browser after a person's rows are deleted there. Delete what else the app stored about them, outside the database for example. An error makes it run again, and nobody else gets the browser before it returns nil. |
 
 `New` panics on a config it cannot use.
@@ -170,19 +171,19 @@ The app refuses to start when an entity in `Entities`:
 - has a key of several columns, or one the database numbers. Two browsers offline would number two rows the same;
 - points with a `BelongsTo` relation or a relation field at an entity that is not copied. Only the owner column may;
 - has a `ManyToMany` relation. Its links are in a table no sync reads. Make that table an entity with a relation to each side, and copy it;
-- has a field that is hidden, required and unique. The browser is not sent its value, so a second row there would collide with the first.
+- has a unique field that is masked, or both hidden and required. Every row in the browser would hold the same value there, so a second one would collide with the first.
 
-Rows are copied as the entity's list route shows them, with its read hooks and field masks. A hidden field stays on the server, and holds its type's empty value in the browser.
+Rows are copied as the entity's list route shows them, with its read hooks and field masks. A hidden field stays on the server, and holds its type's empty value in the browser. A key that a read hook adds to a row is not copied when no field has that name.
 
-In the browser, restoring or purging a [soft-deleted](entity-declarations.md) record returns an error once the server has the record. List the pages that do either in `Online`.
+A [soft-deleted](entity-declarations.md) record leaves the browser once the server has the delete. In the browser, restoring or purging a record the server has returns an error. List a trash page, and the pages that restore or purge, in `Online`.
 
 ## Two people change one record
 
 Changes are kept per field. If Ana changes a title while Ben changes the due date, both stay. If both change the title, the one that reaches the server last stays.
 
-For a [state](states.md) field, the browser sends the transitions the person ran, and the server runs the same ones with their stamps and hooks. It skips those its record is already past. If the rest does not lead to the person's state, or one is not allowed any more, the change is refused. So is a `System` transition: only the server's own code can run one.
+For a [state](states.md) field, the browser sends the transitions the person ran, and the server runs the same ones with their stamps and hooks. It skips those its record is already past. If the rest does not lead to the person's state, or one is not allowed any more, the change is refused. The server never runs a `System` transition for a sync. On an `Advisory` entity it writes the person's state directly when the transitions do not lead there. Fields edited in the same change are written before the transitions, or after them if the server refuses that order.
 
-A change the server refuses, such as a taken unique value or a record somebody deleted, stays in the browser and is listed on `ChangesPath` until the person sends it again or drops it. One reaching a deleted record keeps the edited fields, not the record. A change to one record that is over 1 MiB as JSON is listed there too, because the server takes no larger request.
+A change the server does not save is sent once more at the end of the sync if others were saved, because it may depend on one of them. If it is refused again, for a taken unique value or a record somebody deleted, it stays in the browser and is listed on `ChangesPath` until the person sends it again or drops it. One reaching a deleted record keeps the edited fields, not the record. A change to one record that is over 1 MiB as JSON, or has a JSON value nested too deep, is listed there too, because the server refuses such a request.
 
 A change the server fails to save, with a `500` for example, is sent again with each sync. After the third failure it is listed on `ChangesPath` as well.
 
@@ -191,10 +192,10 @@ Each record is sent on its own. Two records changed in one transaction offline c
 ## Signing in and out
 
 - Signing in needs a connection. After that the copy goes on working when the session ends: it says "Sign in to sync" and keeps the changes.
-- Signing out deletes the rows from the browser. With unsent changes it asks first. Without a connection it deletes them at once and ends the session on the server when it can.
+- Signing out deletes the rows from the browser. With unsent changes it asks first. Without a connection it deletes them at once, or after ten seconds when the server takes the request and does not answer, and ends the session on the server when it can.
 - After a request that may have signed somebody in or out, the copy asks the server who is here before it shows a page. If the server does not answer, pages say "Who is signed in is not known" until it does. Any `POST` that goes to the server counts, and so does opening a page in `Online` or under `/auth/`.
 - When another person signs in, the copy is emptied for them. If it holds unsent changes, they see a page that says whose they are, and none of the rows. Changes are never sent as somebody else's. The same goes for one person in another [tenant](multi-tenant.md).
-- A request that is still running gets two seconds to end before the browser changes hands. Then its context is cancelled, and nothing more is saved in that person's name.
+- A request that is still running gets two seconds to end before the browser changes hands. Then its context is cancelled, and a write that runs [hooks](hooks-and-transactions.md) in that person's name is refused. Raw SQL, `UpdateAll` and `DeleteAll` run no hooks. If you call them in a goroutine beside the request, pass them the request's context.
 - Emptying a copy deletes the rows of `Entities`, of every other entity with an owner or a tenant, and of every table a battery registers for [data export](data-export.md), such as the audit log. Roles, feature flags and module settings stay.
 - `Clear-Site-Data: "storage"`, which `battery/auth` sends on a sign-out, deletes a copy with everything unsent in it. Do not send it from a route of your own while people work offline.
 
@@ -213,6 +214,12 @@ framework.OnAfterCreate(app, "orders", func(ctx context.Context, o *Order) error
 })
 ```
 
+When a change arrives, the entity's `BeforeGet` hooks decide whether its record is there for the person, as they do for its routes.
+
+Read hooks run on the server in every sync. `BeforeList` and `AfterList` decide what is copied. The request they get is the sync's: the person's headers, cookies and address, with `POST` and the path `/__gofastr/localfirst`. To give a person none of an entity's rows, return `crud.ErrForbidden` or a `handler.Fail` with status `403`. After any other error the browser keeps the rows it has and says that the sync is not complete.
+
+An [`access.Decider`](access-control.md) is asked before the change is written, outside its transaction.
+
 Seeds, cron jobs and calls to other services need the same check. Rows a seed puts into a copied table in the browser are not sent, and the next sync may delete them. Rows that arrive with a sync run no hook and emit no entity event in the browser.
 
 ## Releasing a new version
@@ -222,11 +229,11 @@ Run `gofastr build --target=browser` with each release and deploy both together.
 When the new build has other fields, the browser makes the changed tables again from the rows it holds. Unsent changes are kept:
 
 - **A new field** arrives with the first sync.
-- **A renamed field** keeps its unsent edits if the entity lists it in [`Renames`](migrations.md). Without that it is a field dropped and another one added.
-- **A dropped field** takes its unsent edits with it. An older copy that still sends the field has that change refused, and listed on `ChangesPath`, until it updates.
+- **A renamed field** keeps its unsent edits if the entity lists it in [`Renames`](migrations.md). Keep the old entries there: a browser can come back several releases later. Without them it is a field dropped and another one added.
+- **A dropped field**, or one that only the server sets now, has its unsent edits listed on `ChangesPath`. An older copy that still sends the field has that change refused and listed there.
 - **A change that does not fit any more**, such as a second row with a value that is now unique, is listed on `ChangesPath`. So are the unsent changes of an entity you take out of `Entities`.
 
-An app started with `framework.WithoutAutoMigrate` changes its own tables in the browser too.
+An app started with `framework.WithoutAutoMigrate` changes its own tables in the browser too. Edits of a column its migration drops go with the column.
 
 ## What needs a connection
 
