@@ -3,13 +3,11 @@
 package ui_test
 
 import (
-	"context"
 	"fmt"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -57,23 +55,6 @@ func guardedPaletteServer(t *testing.T) string {
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv.URL
-}
-
-// pressEnter presses Enter as a keyboard does: one keyDown carrying the
-// text, so a cancelled keydown also cancels a form's implicit
-// submission. chromedp's KeyEvent sends the text as a separate char
-// event, which submits a form whatever the keydown listeners did.
-func pressEnter() chromedp.Action[chromedp.Void] {
-	down := input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeKeyDown, Key: "Enter", Code: "Enter",
-		WindowsVirtualKeyCode: 13, Text: "\r", UnmodifiedText: "\r"}
-	up := input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeKeyUp, Key: "Enter", Code: "Enter",
-		WindowsVirtualKeyCode: 13}
-	return func(ctx context.Context, t *chromedp.Target) (chromedp.Void, error) {
-		if _, err := chromedptest.Send(input.DispatchKeyEvent, down)(ctx, t); err != nil {
-			return chromedp.Void{}, err
-		}
-		return chromedptest.Send(input.DispatchKeyEvent, up)(ctx, t)
-	}
 }
 
 // TestPalettePickAsksLeaveGuard: a click on the palette's footer keeps
@@ -133,7 +114,7 @@ func TestPalettePickAsksLeaveGuard(t *testing.T) {
 			clear,
 			typeWords("Command 004"),
 			rowActive,
-			pressEnter(),
+			chromedptest.PressEnter(),
 			poll(asked),
 			answer("cancel"),
 			chromedp.Sleep(200 * time.Millisecond),
@@ -143,7 +124,7 @@ func TestPalettePickAsksLeaveGuard(t *testing.T) {
 			clear,
 			typeWords("Command 004"),
 			rowActive,
-			pressEnter(),
+			chromedptest.PressEnter(),
 			poll(asked),
 			answer("accept-danger"),
 			poll(`window.__nav.join() === '/cmd/004'`),

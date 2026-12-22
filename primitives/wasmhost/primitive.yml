@@ -1,0 +1,142 @@
+primitive: wasmhost
+summary: The JavaScript around an app compiled to WebAssembly - its file system over IndexedDB or Durable Object storage, the official SQLite build, the request bridge and cookie jar - and the files of a browser or Cloudflare build made from it, in internal/wasmhost, with the promise wait its Go callers share.
+code:
+  - internal/wasmhost/
+  - internal/jspromise/
+docs:
+  - framework/docs/content/wasm.md
+on_change:
+  - The object host.js puts on gofastrHost is called by framework/internal/jshost and sqlite/internal/wasmdriver; change the three together and run the tests of all three packages.
+  - A change to what IndexedDB or the Durable Object's tables hold must still read what an earlier build stored, because visitors' browsers and deployed objects keep it.
+  - A new vendor/sqlite3.wasm comes from the npm archive THIRD_PARTY_NOTICES.md names; update the version, integrity and hash there and run sqlite/stdlib.TestDriverInWebAssembly.
+  - The tests run in Node and skip without one new enough; CI sets GOFASTR_REQUIRE_NODE so they fail there instead.
+invariants:
+  - id: disk-acts-as-linux
+    rule: A gofastrDisk answers each open, read, write, append, truncate, mkdir, rmdir, unlink and rename with the result or error code Linux gives, before and after its files are stored and loaded again.
+    enforced_by:
+      - property: internal/wasmhost.TestDiskActsAsAFileSystem
+  - id: a-failed-save-stops-the-app
+    rule: Once the store refuses a write the disk refuses every later write and flush, one already waiting for its turn included, and the app stops for good, timers and goroutines too, so it never answers as if it had saved.
+    enforced_by:
+      - test: internal/wasmhost.TestDiskActsAsAFileSystem
+      - test: framework/internal/jshost.TestServesAJavaScriptHost
+  - id: temporary-files-are-not-stored
+    rule: Nothing under /tmp reaches the store, a file moved there before it was saved included, and a file moved out of it does.
+    enforced_by:
+      - test: internal/wasmhost.TestDiskActsAsAFileSystem
+  - id: browser-store-holds-what-the-disk-does
+    rule: The IndexedDB store writes with strict durability and, after truncates and removals, gives back exactly the files and sectors the disk has.
+    enforced_by:
+      - test: internal/wasmhost.TestTheBrowserStoreHoldsWhatTheDiskDoes
+  - id: newest-copy-owns-the-files
+    rule: A browser build that starts takes the epoch in IndexedDB, and a copy that held an earlier one has its next save refused whole.
+    enforced_by:
+      - test: internal/wasmhost.TestASecondCopyOfTheAppStopsTheFirst
+  - id: httponly-cookies-stay-in-the-worker
+    rule: A browser build keeps the app's HttpOnly cookies out of document.cookie and sends each back only within its path, before it expires and as its SameSite value allows.
+    enforced_by:
+      - test: internal/wasmhost.TestCookiesFollowTheirRules
+      - test: examples/teamwork.TestRunsInABrowserWithNoServer
+  - id: a-responses-cookies-are-kept-together
+    rule: The worker saves its cookies before it hands the browser the others, one response at a time, so a save that fails changes neither.
+    enforced_by:
+      - test: internal/wasmhost.TestCookiesFollowTheirRules
+  - id: cross-site-visits-look-cross-site
+    rule: A browser build tells the app Sec-Fetch-Site cross-site, and keeps Strict cookies back, for a visit from another site, one whose page hid its referrer included, unless the tab showed the app or the app sent it on with Refresh; the one exception is a visit by GET from a page without an origin, such as a sandboxed or srcdoc frame, which looks like a typed address and gets none, as wasm.md says. A form without a referrer is always cross-site, and the app sees one Origin.
+    enforced_by:
+      - test: internal/wasmhost.TestTheAppIsToldWhereAVisitComesFrom
+      - test: internal/wasmhost.TestARequestWithoutAReferrer
+  - id: a-hard-reload-reaches-the-app
+    rule: After a reload that skips the worker, boot.html has the running worker take the page over and the app answers it.
+    enforced_by:
+      - test: internal/wasmhost.TestAHardReloadReachesTheApp
+  - id: worker-restarts-over-its-storage
+    rule: A Cloudflare build finds its files and its generated secret in the Durable Object's storage after an eviction or an exit, and a start that failed is tried again by the next request.
+    enforced_by:
+      - test: internal/wasmhost.TestWorkerRunsTheApp
+      - test: examples/teamwork.TestRunsInADurableObject
+  - id: passed-on-request-is-the-servers
+    rule: When the app answers with X-Gofastr-Answer network, a browser build sends the visitor's own request to the server and returns the server's answer, with the origin, site and cookies the browser gives it; the app's answer, without that header, is used only when the fetch fails, and always on Cloudflare.
+    enforced_by:
+      - test: internal/wasmhost.TestTheServerAnswersWhatTheAppPassesOn
+      - test: internal/wasmhost.TestWorkerRunsTheApp
+  - id: page-id-is-the-browsers
+    rule: X-Gofastr-Page on a request to a browser build's app is the browser's id of the page that asks, or of the page a navigation opens, never a value the page sent; a passed-on request does not carry it, and a Cloudflare build's app never sees one.
+    enforced_by:
+      - test: internal/wasmhost.TestTheAppIsToldWhichPageAsks
+      - test: internal/wasmhost.TestTheServerAnswersWhatTheAppPassesOn
+      - test: internal/wasmhost.TestWorkerRunsTheApp
+  - id: app-is-told-its-host
+    rule: GOFASTR_WASM_HOST is browser or cloudflare in the app's environment, and neither an env file nor a Worker's variable changes it.
+    enforced_by:
+      - test: internal/wasmhost.TestTheServerAnswersWhatTheAppPassesOn
+      - test: internal/wasmhost.TestWorkerRunsTheApp
+  - id: files-named-by-content
+    rule: The two WebAssembly files of a browser build are named by a hash of what they hold, so a cached one is never the wrong version, and building one app twice writes the same bytes.
+    enforced_by:
+      - test: internal/wasmhost.TestBrowserFiles
+  - id: sqlite-is-the-noticed-one
+    rule: vendor/sqlite3.wasm has the hash THIRD_PARTY_NOTICES.md names.
+    enforced_by:
+      - test: internal/wasmhost.TestSQLiteIsTheOneTheNoticesName
+decisions:
+  - id: official-sqlite-beside-the-app
+    date: 2026-12-22
+    status: accepted
+    decision: The app's SQLite is the official WebAssembly build, an instance of its own next to the app, over the same file system.
+    rejected:
+      - option: Compile modernc.org/sqlite for js/wasm.
+        why: modernc.org/libc has no js port, so it does not compile, and its generated C would add to an app Cloudflare limits to 64 MiB.
+      - option: Hand SQL to the platform, a Durable Object's own SQL storage or a browser build of SQLite over OPFS.
+        why: Durable Object storage refuses BEGIN and most PRAGMAs, which the framework's migrations and transactions use, and OPFS access handles are not open to a service worker.
+    revisit_if: modernc.org/sqlite supports js/wasm, or Durable Object storage runs transactions given as SQL.
+  - id: one-disk-for-go-and-sqlite
+    date: 2026-12-22
+    status: accepted
+    decision: Go's os calls and SQLite share one file system held in memory as 8 KiB sectors, whose changes go to the store as one transaction each time a file is closed or synced and each time a database transaction ends.
+    rejected:
+      - option: Store the database and the app's other files each their own way.
+        why: Uploads, settings and logs would be lost on a restart, or a record and the file it names would be saved at different times.
+    upholds: [disk-acts-as-linux, a-failed-save-stops-the-app]
+  - id: service-worker-is-the-server
+    date: 2026-12-22
+    status: accepted
+    decision: A browser build answers the origin's requests from a service worker, so pages, links, forms and streams reach the same net/http server as in a native build and no page code changes.
+    rejected:
+      - option: Run the app in the page and hand it the runtime's requests.
+        why: A form post, a link opened in a new tab or a reload would go to a server that is not there, and every tab would run an app of its own.
+  - id: one-reload-to-hand-over
+    date: 2026-12-22
+    status: accepted
+    decision: boot.html, the page a static host answers the first visit with, reloads once when the worker controls it, so the browser asks the app for the address the visitor opened.
+    rejected:
+      - option: Fetch the page and write it into the document.
+        why: The document would keep boot.html's response headers, so the app's Content-Security-Policy and other headers would not apply to the first page.
+  - id: a-handler-passes-a-request-on
+    date: 2026-12-22
+    status: accepted
+    decision: The app's handler decides, with a response header, that the server answers a request, and its own answer is what the visitor gets without a connection.
+    rejected:
+      - option: List the server's paths in the build or in sw.js.
+        why: The paths would be written down twice, beside the app's routes, and a path that depends on the request could not be listed.
+      - option: Try the server first for every request.
+        why: Each page would wait for the network the app does not need, and a slow connection would be worse than none.
+    upholds: [passed-on-request-is-the-servers]
+  - id: vendored-sqlite-binary
+    date: 2026-12-22
+    status: accepted
+    decision: vendor/sqlite3.wasm is committed byte for byte as the npm package ships it.
+    rejected:
+      - option: Download it during gofastr build.
+        why: A build would need the network and could differ from one day to the next.
+    upholds: [sqlite-is-the-noticed-one]
+  - id: referrer-tells-the-site
+    date: 2026-12-22
+    status: accepted
+    decision: The worker works out where a visit comes from by its referrer, so a no-referrer policy on the app's pages becomes same-origin.
+    rejected:
+      - option: Trust the page the tab showed before.
+        why: The browser names it also when another site's page moves a tab it holds, so another site's form would pass for the app's own.
+      - option: Count every visit without a referrer as from another site.
+        why: A typed address has none either, and battery/auth's same-site hop, which sends the visitor on without one, would send them on again without end.
+    upholds: [cross-site-visits-look-cross-site]

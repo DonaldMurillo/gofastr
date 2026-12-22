@@ -4,6 +4,7 @@ code:
   - framework/processmodule.go
   - framework/processmodule_app.go
   - framework/processmodule_sandbox_app.go
+  - framework/processmodule_wasm.go
 docs:
   - framework/docs/content/process-modules.md
   - framework/docs/content/isolation.md
