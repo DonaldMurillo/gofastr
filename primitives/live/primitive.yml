@@ -269,6 +269,7 @@ invariants:
       - test: framework.TestLiveFormPost
       - test: framework.TestLiveMultipartFormPost
       - test: framework/internal/livehub.TestMutationStatusFollowsTheCrudRoutes
+      - test: framework.TestLiveMutationAnswersTheHooksStatus
       - test: framework/internal/livehub.TestFormPostReturnsOnlyToItsOwnOrigin
   - id: cross-site-is-refused
     rule: The sync and mutation endpoints answer 403 to a request whose Origin or Sec-Fetch-Site names another site.

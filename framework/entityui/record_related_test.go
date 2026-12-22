@@ -51,6 +51,30 @@ func TestRelatedAtBaseOverridesDerived(t *testing.T) {
 	}
 }
 
+// TestRelatedNamesEachEntityOnce: naming an entity to Related and giving
+// its base to RelatedAt drew its list twice, under one id, and counted its
+// rows twice on the tab.
+func TestRelatedNamesEachEntityOnce(t *testing.T) {
+	for name, build := range map[string]func(*RecordBuilder) *RecordBuilder{
+		"Related then RelatedAt": func(b *RecordBuilder) *RecordBuilder {
+			return b.Related("payments").RelatedAt("payments", "/money/payments")
+		},
+		"RelatedAt then Related": func(b *RecordBuilder) *RecordBuilder {
+			return b.RelatedAt("payments", "/money/payments").Related("payments", "payments")
+		},
+	} {
+		x := newInvoiceUI(t)
+		body := string(build(x.ui.Record("invoices", "inv-1").Base("/rec/invoices")).
+			RenderCtx(x.userCtx("/rec/invoices/inv-1", "?tab=related", "u1")))
+		if n := strings.Count(body, `id="eui-related-payments"`); n != 1 {
+			t.Errorf("%s: the payments list is drawn %d times, want once", name, n)
+		}
+		if !strings.Contains(body, "/money/payments/create") || strings.Contains(body, "/rec/payments") {
+			t.Errorf("%s: the list does not hang off the base RelatedAt gave", name)
+		}
+	}
+}
+
 // The record keeps one <h1>: a related list is a section of the record,
 // so its heading sits below the record's title.
 func TestRelatedListsKeepOneH1(t *testing.T) {
