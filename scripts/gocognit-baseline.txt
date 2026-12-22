@@ -317,8 +317,6 @@
 22 battery/queue/capability_docs_test.go TestQueueCapabilityDocsMatchBackends
 16 battery/queue/catchup_ring_test.go TestCatchUpKeepsOnlyLimitTicks
 32 battery/queue/custom_table_erase_test.go TestCustomTableJobsAreErased
-18 battery/queue/db.go (*DBQueue).ListJobs
-21 battery/queue/db.go (*DBQueue).ensureTable
 23 battery/queue/db_worker_log_security_test.go TestWorkerRespawnBacksOff
 18 battery/queue/durable_scheduler.go (*DurableScheduler).Start
 19 battery/queue/durable_scheduler.go (*DurableScheduler).commitOccurrences
@@ -464,19 +462,13 @@
 19 battery/telemetry/alerts_test.go TestDefaultAlertNotifiesOnceEachWay
 19 battery/telemetry/alerts_test.go TestHeartbeatPingsOnceAMinute
 19 battery/telemetry/alerts_test.go TestWebhookNotifier
-21 battery/telemetry/mcp.go (*Plugin).toolStats
 34 battery/telemetry/mcp_test.go TestMCPStatsCountEveryRequest
 18 battery/telemetry/telemetry_test.go TestRequestLeavesLinkedLogsAndTrace
 18 battery/telemetry/telemetryui/budget_internal_test.go TestFiringAlertIsShownOnThePages
 24 battery/telemetry/telemetryui/budget_internal_test.go TestLogSearchOutOfTimeCarriesOn
-17 battery/telemetry/telemetryui/mount.go (*Plugin).Init
-18 battery/telemetry/telemetryui/overview.go (*Screens).overview
 31 battery/telemetry/telemetryui/paging_test.go TestListsPageOlderAndNewer
 17 battery/telemetry/telemetryui/paging_test.go TestNewestPageRefetchesItsRows
 18 battery/telemetry/telemetryui/review_test.go TestTabsSitOutsideMainAndKeepTheRange
-16 battery/telemetry/telemetryui/screens.go (*Screens).logs
-19 battery/telemetry/telemetryui/screens.go (*Screens).request
-24 battery/telemetry/telemetryui/screens.go readLine
 20 battery/telemetry/telemetryui/telemetryui_test.go TestIssuesGroupFailuresAndLeadToTheirRequests
 22 battery/webhook/attempts_security_test.go TestClaimConsumesAttemptCrashLoop
 26 battery/webhook/attempts_security_test.go TestInboundAttemptsCountEveryPass
@@ -2522,7 +2514,6 @@
 26 framework/ui/gallery.go Gallery
 20 framework/ui/gauge.go Gauge
 17 framework/ui/grid_min_chromium_test.go TestGridMinSetsColumnCount
-32 framework/ui/heatmap.go Heatmap
 18 framework/ui/highlight.go classifyWord
 42 framework/ui/highlight.go tokenize
 134 framework/ui/icon_usage_test.go TestSiteAndFrameworkIconNamesAreVendored
@@ -2540,7 +2531,6 @@
 38 framework/ui/internal_marks_test.go parseTagTree
 32 framework/ui/internal_marks_test.go prepInstead
 26 framework/ui/internal_marks_test.go setAll
-16 framework/ui/list_detail.go ListDetail
 35 framework/ui/markdown.go parseFenceMeta
 19 framework/ui/menu.go Menu
 22 framework/ui/palette_trigger_locale_test.go TestPaletteTriggerRequestLocale
@@ -2556,7 +2546,6 @@
 20 framework/ui/scatterchart_test.go TestScatterHugeValuesFinish
 26 framework/ui/scatterchart_test.go TestScatterTickLabelsDiffer
 22 framework/ui/segmented.go SegmentedControl
-20 framework/ui/segmentedlinks.go SegmentedLinks
 19 framework/ui/styles_ring_vars_test.go TestSheetVarsNameDeclaredTokens
 17 framework/ui/sweep_charts_test.go TestSweepChartsSVGRootParity
 17 framework/ui/tabnav.go TabNav
@@ -2567,7 +2556,6 @@
 19 framework/ui/token_references_test.go TestEveryThemeTokenReferenceResolves
 16 framework/ui/tooltip_toplayer_e2e_test.go withoutBlock
 29 framework/ui/video.go Video
-22 framework/ui/waterfall.go Waterfall
 16 framework/ui/waterfall_test.go TestWaterfallKeepsEveryBarInsideTheAxis
 24 framework/uihost/action_cache_docs_security_test.go TestActionCacheCommentsMatchPolicy
 24 framework/uihost/agentcard_fixture_test.go TestSignedCardFixtureVerifies
@@ -2605,7 +2593,6 @@
 24 framework/uihost/render_alt_meta_security_test.go TestRenderAltHidesGuardedMeta
 27 framework/uihost/renderscreen_test.go TestRecoveryLanguageMatchesPage
 46 framework/uihost/renderscreen_test.go TestRecoveryTitleAndLayoutSeeRequest
-16 framework/uihost/routescript.go (*UIHost).buildRouteScriptUncached
 32 framework/uihost/screen_method_test.go TestScreenRefusesUnsafeMethods
 16 framework/uihost/screen_panic_500_test.go TestErrorBoundaryScreenKeepsFallback
 20 framework/uihost/seo.go (*UIHost).RobotsTXT
@@ -3119,7 +3106,6 @@
 18 internal/sourcewalk/walk_test.go TestWalkFollowsLinksOnceAndKeepsExplicitRoot
 54 internal/sqlredact/sqlredact.go Text
 32 internal/telemetry/bench_test.go benchStore
-36 internal/telemetry/collect.go (*Collector).SpanEnded
 18 internal/telemetry/format.go AppendTrace
 22 internal/telemetry/format.go Steps
 24 internal/telemetry/host.go (*Store).Host
@@ -3146,8 +3132,6 @@
 29 internal/telemetry/sealed_test.go TestSealedDayHoldsTheSameLinesAsOneGzipStream
 26 internal/telemetry/sealed_test.go TestSealedTraceLookup
 25 internal/telemetry/sealed_test.go TestWriterSealsFinishedDays
-28 internal/telemetry/stats.go (*Store).Stats
-19 internal/telemetry/stats.go parseStat
 20 internal/telemetry/stats_test.go TestJobsAreCountedApartFromRequests
 57 internal/telemetry/stats_test.go TestStatsMatchCountingByHand
 17 internal/telemetry/stats_test.go refCount
@@ -3155,7 +3139,6 @@
 30 internal/telemetry/store.go (*Store).scanPlain
 37 internal/telemetry/store.go (*Store).scanSealed
 23 internal/telemetry/telemetrygen/gen.go (*gen).day
-25 internal/telemetry/writer.go (*Writer).prune
 27 internal/telemetry/writer.go (*Writer).sealPast
 16 internal/telemetry/writer.go (*Writer).write
 35 internal/telemetry/writer_review_internal_test.go TestCloseAgainstWritesInFlight

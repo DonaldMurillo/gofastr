@@ -23,6 +23,9 @@ func TestPagesSitUnderTheAdminPrefix(t *testing.T) {
 		t.Fatalf("pages: %+v", pages)
 	}
 	for _, p := range pages {
+		if !p.NoCache {
+			t.Errorf("%s: NoCache = false, want true so window switches never replay stale metrics", p.Path)
+		}
 		if p.Nav == nil || p.Nav.Group != telemetryadmin.NavGroup || p.Nav.Icon == "" || p.Title.Text(context.Background()) == "" {
 			t.Errorf("%s: nav %+v, title %q", p.Path, p.Nav, p.Title.Text(context.Background()))
 		}
@@ -58,6 +61,16 @@ func TestPagesRefuseATenantScopedCaller(t *testing.T) {
 		if !p.Access(context.Background()) {
 			t.Errorf("%s refuses the platform operator", p.Path)
 		}
+	}
+	card := telemetryadmin.DashboardCard(tel, "/admin")
+	if card.Access == nil {
+		t.Fatal("SECURITY: DashboardCard admits every admin, a tenant's included")
+	}
+	if card.Access(tenant.SetTenantID(context.Background(), "t1")) {
+		t.Error("SECURITY: DashboardCard admits a caller scoped to a tenant")
+	}
+	if !card.Access(context.Background()) {
+		t.Error("DashboardCard refuses the platform operator")
 	}
 }
 
