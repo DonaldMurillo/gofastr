@@ -19,20 +19,29 @@ func (barPage) Render() render.HTML {
 	return render.HTML(`<button id="first">First</button><div id="tall">` + strings.Repeat("<p>line</p>", 80) + `</div><button id="last">Last</button>` + strings.Repeat("<p>line</p>", 80))
 }
 
-// Tabbing to a control below the fold stops it above a bar fixed to the bottom.
+// Tabbing to a control below the fold stops it above a bar fixed to the
+// bottom, in an app that sets the bar's height and in no other.
 func TestFocusedControlClearsABottomBar(t *testing.T) {
-	site := app.NewApp("bar")
-	site.RegisterScreen(app.NewScreen("/", barPage{}).WithTitle("Bar"), nil)
-	srv := httptest.NewServer(New(site))
-	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t)
-	gap := `Math.round(innerHeight - document.getElementById('last').getBoundingClientRect().bottom)`
-	var plain, lifted int
-	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`first`)),
-		chromedp.Focus(chromedp.ID(`first`)), chromedp.KeyEvent(kb.Tab), chromedptest.EvalInto(gap, &plain),
-		chromedp.Evaluate[chromedp.Void](`document.documentElement.style.setProperty('--size-widget-bottom', '400px'); scrollTo(0, 0)`),
-		chromedp.Focus(chromedp.ID(`first`)), chromedp.KeyEvent(kb.Tab), chromedptest.EvalInto(gap, &lifted))
-	if lifted < 400 || plain >= 400 {
-		t.Errorf("the focused button stops %dpx above the edge with a 400px bar, %dpx without one", lifted, plain)
+	stop := func(css string) (gap int) {
+		site := app.NewApp("bar")
+		site.RegisterScreen(app.NewScreen("/", barPage{}).WithTitle("Bar"), nil)
+		srv := httptest.NewServer(New(site, WithCustomCSS(css)))
+		t.Cleanup(srv.Close)
+		chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`first`)),
+			chromedp.Focus(chromedp.ID(`first`)), chromedp.KeyEvent(kb.Tab),
+			chromedptest.EvalInto(`Math.round(innerHeight - document.getElementById('last').getBoundingClientRect().bottom)`, &gap))
+		return gap
+	}
+	if plain := stop(""); plain >= 400 {
+		t.Errorf("with no bar the focused button stops %dpx above the edge", plain)
+	}
+	for _, css := range []string{
+		":root { --size-widget-bottom: 400px; }",
+		`@property --size-widget-bottom { syntax: "<length>"; inherits: true; initial-value: 400px; }`,
+	} {
+		if lifted := stop(css); lifted < 400 {
+			t.Errorf("%s: the focused button stops %dpx above the edge, under the bar", css, lifted)
+		}
 	}
 }

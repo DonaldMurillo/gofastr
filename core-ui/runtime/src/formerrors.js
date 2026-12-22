@@ -242,11 +242,14 @@
   }
 
   // A refused field the reader has changed is no longer the one the server
-  // refused. A radio answers for its group, which its last one marks.
-  document.addEventListener('change', (e) => {
-    const field = e.target.closest(FIELD), box = field || e.target.closest(CHOICE);
-    const on = box ? [...box.querySelectorAll('[aria-invalid="true"]')] : [];
-    if (!on.length) return;
+  // refused. A radio answers for its group, which its last one marks. Typing
+  // counts at once: a text field's change comes as the mouse goes down on
+  // Save, and the button that moved up with the error lost its click. A
+  // dropped file or a removed chip sends only change.
+  for (const k of ['input', 'change']) document.addEventListener(k, ({ target: t }) => {
+    const field = t.closest(FIELD), box = field || t.closest(CHOICE);
+    const on = box ? [...box.querySelectorAll('*')].filter(bad) : [];
+    if (!on[0]) return;
     const p = field ? box.querySelector(':scope>' + ERR) : box.nextElementSibling;
     if (p?.matches(ERR)) drop(p, on);
     on.forEach((c) => c.removeAttribute('aria-invalid'));

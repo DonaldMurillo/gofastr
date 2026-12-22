@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -49,8 +50,15 @@ func (ds *UIHost) AppCSSFor(t style.Theme) string {
 	if css := contrib.CSS(); css != "" {
 		out += "\n" + css
 	}
+	if bottomBarSet.MatchString(out) {
+		out += "\nhtml { scroll-padding-block-end: var(--size-widget-bottom); }\n"
+	}
 	return out
 }
+
+// bottomBarSet finds an app that sets the height of a bar fixed to the
+// bottom, so only its pages carry the rule that keeps focus above the bar.
+var bottomBarSet = regexp.MustCompile(`@property\s+--size-widget-bottom\b|--size-widget-bottom\s*:`)
 
 func (ds *UIHost) frameworkCSS() string {
 	if ds.pageLoading != nil {
@@ -204,9 +212,6 @@ article[tabindex="-1"]:focus:not(:focus-visible),
   font: var(--text-sm, 0.875rem) var(--font-body, sans-serif);
   text-decoration: none;
 }
-/* What the page scrolls to, a focused control included, stops above a bar
-   fixed to the bottom. */
-html { scroll-padding-block-end: var(--size-widget-bottom); }
 /* SPA-nav failure toast — shown when loadPage can't fetch the new
    page (offline, server error). Positioned bottom-right, over any bar
    --size-widget-bottom clears; auto-hides after 8s via the runtime. Strict-CSP-clean (no inline styles). */
