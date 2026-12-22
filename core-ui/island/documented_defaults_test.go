@@ -54,13 +54,13 @@ func TestDefaultPresenceTimes(t *testing.T) {
 		}
 
 		near.cut.Store(true) // the last one that arrived was a second ago
-		time.Sleep(43 * time.Second)
+		time.Sleep(44*time.Second - time.Millisecond)
 		if n := len(b.PresenceRoster("doc:1")); n != 1 {
-			t.Errorf("%d members 44s after the last announcement, want 1", n)
+			t.Errorf("%d members just under 45s after the last announcement, want 1", n)
 		}
-		time.Sleep(2 * time.Second)
+		time.Sleep(2 * time.Millisecond)
 		if n := len(b.PresenceRoster("doc:1")); n != 0 {
-			t.Errorf("%d members 46s after the last announcement, want none", n)
+			t.Errorf("%d members just over 45s after the last announcement, want none", n)
 		}
 	})
 }

@@ -7,6 +7,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -35,9 +38,45 @@ func TestReadinessChecksHave5Seconds(t *testing.T) {
 	})
 }
 
+// drainProgram stops an app that serves every interface. It is built and run
+// because a test binary, and any app on a loopback address, drains for 0s.
+const drainProgram = `package main
+
+import (
+	"context"
+
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+func main() {
+	app := framework.NewApp()
+	app.OnReady(func(string) { go func() { _ = app.Shutdown(context.Background()) }() })
+	_ = app.Start("0.0.0.0:0")
+}
+`
+
 func TestReadinessDrainIs5SecondsInProduction(t *testing.T) {
-	if got := defaultReadinessDrain(false, false, false); got != 5*time.Second {
-		t.Errorf("the default drain is %v, want 5s", got)
+	dir := t.TempDir()
+	src, bin := filepath.Join(dir, "main.go"), filepath.Join(dir, "app.exe")
+	if err := os.WriteFile(src, []byte(drainProgram), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("go", "build", "-o", bin, src).CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.Dir = dir
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "GOFASTR_") })
+	start := time.Now()
+	out, err := cmd.CombinedOutput()
+	took := time.Since(start)
+	if err != nil || !strings.Contains(string(out), "readiness draining") {
+		t.Fatalf("the app never drained: %v\n%s", err, out)
+	}
+	if took < 5*time.Second || !strings.Contains(string(out), `"configured":"5s"`) {
+		t.Errorf("the app stopped after %v, want a 5s drain:\n%s", took, out)
 	}
 }
 

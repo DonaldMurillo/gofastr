@@ -197,6 +197,10 @@ An adapter with `ScriptRunner` has neither limit, once `<queue>:replaying`
 holds no records from an adapter without it. Without one, a longer
 `SetVisibilityTimeout` leaves more room for a stall.
 
+A driver that resends an `Eval` whose reply was lost, as go-redis does by
+default, runs the script a second time and it finds nothing left to move:
+`ReplayJob` then returns `false` for a job it did queue, once.
+
 ## Sentinel errors
 
 ```go
