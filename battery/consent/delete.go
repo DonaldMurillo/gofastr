@@ -12,23 +12,34 @@ import (
 // maxDeleteBytes bounds the Set-Cookie headers of one answer, whatever host and cookies its request names.
 const maxDeleteBytes = 8 << 10
 
-// deleteRefused expires the request's cookies that only refused categories name.
+// deleteRefused expires the cookies only refused categories name, each in every jar or, past the bound, in none.
 func (b *Battery) deleteRefused(w http.ResponseWriter, r *http.Request, granted []string) {
-	left, jars, done := maxDeleteBytes, jarsOf(r), map[string]bool{}
+	jars, done := jarsOf(r), map[string]bool{}
+	left, unnamed := maxDeleteBytes, unnamedBytes(jars)
 	for _, c := range r.Cookies() {
 		if done[c.Name] || !b.refused(c.Name, granted) {
 			continue
 		}
 		done[c.Name] = true
+		size := unnamed + len(jars)*len(c.Name)
+		if size > left {
+			continue
+		}
+		left -= size
 		for _, gone := range jars {
 			gone.Name = c.Name
-			v := gone.String()
-			if left -= len("Set-Cookie: \r\n") + len(v); left < 0 {
-				return
-			}
-			w.Header().Add("Set-Cookie", v)
+			http.SetCookie(w, &gone)
 		}
 	}
+}
+
+func unnamedBytes(jars []http.Cookie) int {
+	n := 0
+	for _, gone := range jars {
+		gone.Name = "a"
+		n += len("Set-Cookie: \r\n") + len(gone.String()) - len(gone.Name)
+	}
+	return n
 }
 
 // jarsOf is one expired, unnamed cookie for each place a script on r's host can have set one.
