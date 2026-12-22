@@ -121,6 +121,7 @@ func buildApp() (*framework.App, string, error) {
 	registerWelcome(fwApp, site, members)
 	host := uihost.New(site, uihost.WithStaticDir("static"))
 	registerFiles(fwApp, store)
+	site.RegisterScreen(app.NewScreen("/search", &SearchScreen{app: fwApp}).WithPolicy(permissionPolicy("jobs:read")), nil)
 	registerBoard(fwApp, site)
 	registerTeam(fwApp, site, host, members)
 	screens := fwApp.EntityUI(entityui.Extensions{FilesURL: filesURL})

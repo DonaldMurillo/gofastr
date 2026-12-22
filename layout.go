@@ -18,7 +18,8 @@ func appLayout(ctx context.Context, layout *app.LayoutTree) render.HTML {
 		links = append(links, ui.Link(ui.LinkConfig{Href: "/login", Text: "Sign in"}))
 	} else {
 		if access.Can(ctx, "jobs:read") {
-			links = append(links, ui.Link(ui.LinkConfig{Href: "/board", Text: "Board"}))
+			links = append(links, ui.Link(ui.LinkConfig{Href: "/board", Text: "Board"}),
+				ui.Link(ui.LinkConfig{Href: "/search", Text: "Search"}))
 		}
 		for _, sec := range crudSections {
 			if access.Can(ctx, access.Permission(sec.entity+":read")) {
