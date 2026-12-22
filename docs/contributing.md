@@ -152,7 +152,8 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   a mode, an options field naming the caller, a branch on the caller) or
   hand their own steps to is refused (`tools.dupl/merge-by-composition`).
 - **Check cognitive complexity**: `make gocognit` (gocognit over the
-  same files as dupl, tests included). Every function scoring over 15 is
+  same files as dupl: tests, and new files you have not added to git
+  yet, included). Every function scoring over 15 is
   listed in `scripts/gocognit-baseline.txt` as
   `<score> <file> <function>`, and a listed score may only fall. Two
   things fail: a new function over 15 or a listed one that grew, and a

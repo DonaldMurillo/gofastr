@@ -344,12 +344,10 @@
 18 battery/queue/queue_security_test.go TestMemoryDequeueKeepsSkippedUnderLoad
 33 battery/queue/queue_security_test.go TestSQLiteDequeueConcurrentNoBusy
 21 battery/queue/queue_security_test.go TestUnknownTypeJobDropIsObservable
-31 battery/queue/queue_test.go (*mockRedis).Eval
 18 battery/queue/queue_test.go (*mockRedis).evalMove
 20 battery/queue/reclaim_fence_security_test.go TestReclaimRedDoesNotDeleteNewerClaim
 66 battery/queue/redis.go (*RedisQueue).Dequeue
 34 battery/queue/redis.go (*RedisQueue).promoteDue
-18 battery/queue/redis.go (*RedisQueue).scanDead
 20 battery/queue/redis_erase_test.go TestEraseRemovesRedisJobs
 17 battery/queue/redis_live_test.go (*liveRedis).read
 16 battery/queue/redis_live_test.go TestEraseDeepPayloadOnLiveRedis
