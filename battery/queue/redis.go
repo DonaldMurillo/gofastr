@@ -702,7 +702,8 @@ func (q *RedisQueue) Nack(ctx context.Context, claimed Job) error {
 	return nil
 }
 
-// Reclaim re-enqueues in-flight jobs whose visibility timeout has passed.
+// Reclaim re-enqueues in-flight jobs whose visibility timeout has passed, and
+// puts a job whose replay was interrupted back on the dead-letter list.
 func (q *RedisQueue) Reclaim(ctx context.Context) (reclaimed int, err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -752,28 +753,39 @@ func (q *RedisQueue) reclaimPops(ctx context.Context) (int, error) {
 		if popped, err := strconv.ParseInt(at, 10, 64); err == nil && popped > cutoff {
 			continue
 		}
-		var job Job
-		if json.Unmarshal([]byte(raw), &job) == nil {
-			cur, _, found, err := q.currentClaim(ctx, job.ID)
-			if err != nil {
-				continue
-			}
-			if found && subtle.ConstantTimeCompare([]byte(cur.ClaimToken), []byte(token)) == 1 {
-				if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
-					return reclaimed, fmt.Errorf("reclaim: drop pop record: %w", err)
-				}
-				continue
-			}
-		}
-		moved, _, err := q.moveField(ctx, q.poppedQueue, field, raw, q.queueName, raw)
-		if err != nil && !moved {
-			return reclaimed, fmt.Errorf("reclaim: put back a popped job: %w", err)
+		moved, err := q.reclaimPop(ctx, field, raw, token)
+		if err != nil {
+			return reclaimed, err
 		}
 		if moved {
 			reclaimed++
 		}
 	}
 	return reclaimed, nil
+}
+
+func (q *RedisQueue) reclaimPop(ctx context.Context, field, raw, token string) (bool, error) {
+	var job Job
+	if json.Unmarshal([]byte(raw), &job) == nil {
+		if strings.HasPrefix(token, replayMark) {
+			return false, q.restoreReplay(ctx, field, raw, job.ID)
+		}
+		cur, _, found, err := q.currentClaim(ctx, job.ID)
+		if err != nil {
+			return false, nil
+		}
+		if found && subtle.ConstantTimeCompare([]byte(cur.ClaimToken), []byte(token)) == 1 {
+			if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
+				return false, fmt.Errorf("reclaim: drop pop record: %w", err)
+			}
+			return false, nil
+		}
+	}
+	moved, _, err := q.moveField(ctx, q.poppedQueue, field, raw, q.queueName, raw)
+	if err != nil && !moved {
+		return false, fmt.Errorf("reclaim: put back a popped job: %w", err)
+	}
+	return moved, nil
 }
 
 // Replay implements Replayable.
@@ -802,13 +814,54 @@ func (q *RedisQueue) ReplayJob(ctx context.Context, jobID string) (bool, error) 
 		}
 		return moved > 0, nil
 	}
+	return q.replayPlain(ctx, raw, string(requeued))
+}
+
+const replayMark = "replay:"
+
+func (q *RedisQueue) replayPlain(ctx context.Context, raw, requeued string) (bool, error) {
+	rec := strconv.FormatInt(q.now().UnixNano(), 10) + ":" + replayMark + randomID()
+	if err := q.client.HSet(ctx, q.poppedQueue, rec, raw); err != nil {
+		q.settle(ctx, rec)
+		return false, fmt.Errorf("replay: record the move: %w", err)
+	}
+	n, err := q.client.LRem(ctx, q.deadLetterQueue, 1, raw)
+	if err != nil {
+		return false, fmt.Errorf("replay: remove from dead-letter queue: %w", err)
+	}
+	if n == 0 {
+		q.settle(ctx, rec)
+		return false, nil
+	}
+	pushed := false
+	defer func() {
+		if !pushed {
+			_, _ = q.homePopped(ctx, rec, raw, q.deadLetterQueue, "", raw, true)
+		}
+	}()
 	if err := q.client.LPush(ctx, q.queueName, requeued); err != nil {
 		return false, fmt.Errorf("replay: re-enqueue job: %w", err)
 	}
-	if _, err := q.client.LRem(ctx, q.deadLetterQueue, 1, raw); err != nil {
-		return false, fmt.Errorf("replay: remove from dead-letter queue: %w", err)
-	}
+	pushed = true
+	q.settle(ctx, rec)
 	return true, nil
+}
+
+func (q *RedisQueue) restoreReplay(ctx context.Context, rec, raw, jobID string) error {
+	_, _, found, err := q.findDead(ctx, jobID)
+	switch {
+	case errors.Is(err, errDeadListMoved):
+		return nil
+	case err != nil:
+	case found:
+		_, err = q.releaseField(ctx, q.poppedQueue, rec, raw)
+	default:
+		_, _, err = q.moveField(ctx, q.poppedQueue, rec, raw, q.deadLetterQueue, raw)
+	}
+	if err != nil {
+		return fmt.Errorf("reclaim: restore an interrupted replay: %w", err)
+	}
+	return nil
 }
 
 const deadScanTries = 4
