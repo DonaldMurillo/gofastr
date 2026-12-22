@@ -150,6 +150,9 @@ func writeAppSpecMainImports(sb *strings.Builder, bp appspec.AppSpec, p appSpecM
 	if p.ownerSeed {
 		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core/handler\"\n")
 	}
+	if p.driver != "" || p.dbURL != "" {
+		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core/tracing\"\n")
+	}
 	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework\"\n")
 	if p.hasSeed {
 		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/crud\"\n")
@@ -432,8 +435,8 @@ func writeAppSpecOpenDB(sb *strings.Builder, p appSpecMainPlan) {
 	sb.WriteString("\tdriver, dsn = resolvedDriver, resolvedDSN\n")
 	sb.WriteString("\tswitch driver {\n")
 	sb.WriteString("\tcase \"\", \"none\":\n\t\treturn nil, nil\n")
-	sb.WriteString("\tcase \"sqlite\", \"sqlite3\":\n\t\treturn sql.Open(\"sqlite3\", dsn)\n")
-	sb.WriteString("\tcase \"postgres\", \"postgresql\":\n\t\treturn sql.Open(\"postgres\", dsn)\n")
+	sb.WriteString("\tcase \"sqlite\", \"sqlite3\":\n\t\treturn tracing.OpenDB(\"sqlite3\", dsn)\n")
+	sb.WriteString("\tcase \"postgres\", \"postgresql\":\n\t\treturn tracing.OpenDB(\"postgres\", dsn)\n")
 	sb.WriteString("\tdefault:\n\t\treturn nil, fmt.Errorf(\"unsupported db driver %q\", driver)\n")
 	sb.WriteString("\t}\n")
 	sb.WriteString("}\n\n")

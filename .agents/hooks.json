@@ -1,4 +1,18 @@
 {
+  "merge-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "top=$(git rev-parse --show-toplevel) && \"$top/scripts/merge-gate.sh\" -json",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  },
   "primitives": {
     "PreInvocation": [
       {

@@ -534,7 +534,8 @@ func toggleCSS(t style.Theme) string {
 .fui-switch__input:dir(rtl) { background-position: right var(--stroke-thin, 1px) center; }
 .fui-switch__input:checked:dir(rtl) { background-position: left var(--stroke-thin, 1px) center; }
 @media ` + style.BelowMD(t) + `, (pointer: coarse) {
-  .fui-switch__input {
+  .fui-switch,
+  .fui-switch + :is(.fui-choice-field__error, .fui-choice-field__hint, [data-hui-field-error]) {
     --ui-switch-track-width: var(--ui-switch-track-width-touch, 3rem);
     --ui-switch-track-height: var(--ui-switch-track-height-touch, 1.75rem);
   }
@@ -583,7 +584,17 @@ func toggleCSS(t style.Theme) string {
 .fui-choice + [data-hui-field-error],
 .fui-switch + [data-hui-field-error] {
   margin: 0;
+  /* Under the label's text, where a hint inside the label sits. */
+  padding-inline-start: calc(var(--ui-choice-box-size, 1.25rem) + var(--spacing-md, 8px));
   font-size: var(--text-sm, 0.875rem);
+}
+.fui-switch + :is(.fui-choice-field__error, .fui-choice-field__hint, [data-hui-field-error]) {
+  padding-inline-start: calc(var(--ui-switch-track-width, 2.25rem) + var(--spacing-md, 8px));
+}
+/* The row keeps its touch target, but its spare height goes above the
+   label so the error reads as part of the choice it belongs to. */
+.fui-choice:not(.fui-choice-group *):has(+ [data-hui-field-error]:not(:empty)) {
+  padding-block-start: max(var(--spacing-sm, 4px), calc(var(--spacing-touch-target, 44px) - var(--ui-choice-box-size, 1.25rem) - var(--spacing-sm, 4px)));
 }
 /* The hook alias dresses the paragraph the runtime's form-errors module
    places after a bare choice or switch (see the field sheet's twin). */
