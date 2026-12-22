@@ -100,9 +100,11 @@ invariants:
       - test: framework.TestContractDevToolsAreAbsentOutsideDevLoop
       - test: framework.TestContractToolsFollowDevMode
   - id: dev-loop-tools-need-the-record
-    rule: dev_status and dev_output register only under gofastr dev with its record, as dev-implied tools, so GOFASTR_DEV_MCP=0 leaves them out and an exposed bind withdraws them.
+    rule: dev_status and dev_output register only under gofastr dev with its record, as dev-implied tools, so GOFASTR_DEV_MCP=0 leaves them out and an exposed bind withdraws them, and dev_status on /mcp, which asks for no key, leaves out what the app printed.
     enforced_by:
       - test: framework.TestDevLoopToolsFollowTheRecord
+      - test: framework.TestDevStatusShowsNoOutputWithoutTheKey
+      - test: internal/devstate.TestOpenStatusHoldsNothingTheAppPrinted
   - id: contract-dev-tools-need-the-analyzers
     rule: A binary built without the contract analyzers registers neither contracts_verify nor contracts_fix in the dev loop, and logs the build that has them.
     enforced_by:

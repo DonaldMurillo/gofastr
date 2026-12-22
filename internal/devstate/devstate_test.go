@@ -157,14 +157,16 @@ func TestOutputCoversTheCurrentBuild(t *testing.T) {
 	w := r.Tee(&terminal)
 	fmt.Fprint(w, "first build\n")
 	r.Phase(Building, "")
+	fmt.Fprint(w, "late\n")
+	w = r.Tee(&terminal)
 	fmt.Fprint(w, "\x1b[31mone\x1b[0m\nTwo\nthree\n")
-	if terminal.String() != "first build\n\x1b[31mone\x1b[0m\nTwo\nthree\n" {
+	if terminal.String() != "first build\nlate\n\x1b[31mone\x1b[0m\nTwo\nthree\n" {
 		t.Errorf("the terminal got %q", terminal.String())
 	}
 	if got, cut := output(t, dir, Query{Lines: 10}); got != "=== gofastr dev: build 2 ===\none\nTwo\nthree" || cut {
 		t.Errorf("current build = %q, truncated %v", got, cut)
 	}
-	if got, _ := output(t, dir, Query{Lines: 10, AllBuilds: true}); !strings.Contains(got, "first build") {
+	if got, _ := output(t, dir, Query{Lines: 10, AllBuilds: true}); !strings.Contains(got, "first build") || strings.Contains(got, "late") {
 		t.Errorf("all builds = %q", got)
 	}
 	if got, cut := output(t, dir, Query{Lines: 2}); got != "Two\nthree" || !cut {
@@ -305,6 +307,64 @@ func TestLostOutputIsReported(t *testing.T) {
 	}
 	if got := Status(dir); got["output_error"] == nil {
 		t.Errorf("status hides the gap in the output of an app that runs on: %v", got)
+	}
+}
+
+// blockFile puts a directory that is not empty where a file of the record goes, so writing the file fails.
+func blockFile(t *testing.T, path string) (unblock func()) {
+	t.Helper()
+	if err := errors.Join(os.RemoveAll(path), os.MkdirAll(filepath.Join(path, "x"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestOutputLostToARotationIsReported(t *testing.T) {
+	r, dir := newRecorder(t, "127.0.0.1:1")
+	r.out.Close()
+	unblock := blockFile(t, filepath.Join(dir, outputFile))
+	keep := blockFile(t, filepath.Join(dir, olderFile))
+	r.size = maxOutputFile
+	w := r.Tee(&bytes.Buffer{})
+	fmt.Fprint(w, "lost\n")
+	if got := Status(dir); got["output_error"] == nil {
+		t.Errorf("status hides the failed rotation: %v", got)
+	}
+	unblock()
+	keep()
+	fmt.Fprint(w, "kept\n")
+	if got, _ := output(t, dir, Query{Lines: 10}); got != "kept" {
+		t.Errorf("after the rotation works again = %q", got)
+	}
+}
+
+func TestFailedSaveIsTriedAgain(t *testing.T) {
+	r, dir := newRecorder(t, "127.0.0.1:1")
+	unblock := blockFile(t, filepath.Join(dir, stateFile))
+	r.Phase(Exited, "exit status 2")
+	if _, err := Read(dir); err == nil {
+		t.Fatal("the state was saved over a directory")
+	}
+	unblock()
+	fmt.Fprint(r.Tee(&bytes.Buffer{}), "x")
+	if s, err := Read(dir); err != nil || s.Phase != Exited || s.Detail != "exit status 2" {
+		t.Errorf("after the next write: %+v, %v", s, err)
+	}
+}
+
+func TestOpenStatusHoldsNothingTheAppPrinted(t *testing.T) {
+	r, dir := newRecorder(t, "127.0.0.1:1")
+	fmt.Fprintln(r.Tee(&bytes.Buffer{}), "panic: s3cret")
+	r.Phase(Exited, "exit status 2")
+	if got := fmt.Sprint(Status(dir)); !strings.Contains(got, "s3cret") {
+		t.Fatalf("status = %s", got)
+	}
+	if got := OpenStatus(dir); strings.Contains(fmt.Sprint(got), "s3cret") || got["phase"] != Exited || got["error"] != "exit status 2" {
+		t.Errorf("SECURITY: [output-disclosure] open status = %v", got)
 	}
 }
 

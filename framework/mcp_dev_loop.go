@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"context"
 	"os"
 
 	"github.com/DonaldMurillo/gofastr/core/mcp"
@@ -21,6 +22,7 @@ func (a *App) registerDevLoopTools() error {
 			keyed = append(keyed, spec)
 			continue
 		}
+		spec.handler = func(context.Context, map[string]any) (any, error) { return devstate.OpenStatus(dir), nil }
 		open = append(open, spec)
 	}
 	if err := a.registerBuiltinTools("dev loop tool", open, readOnlyToolHints(), mcp.WithDevImplied()); err != nil {
