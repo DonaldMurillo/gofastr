@@ -1689,7 +1689,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// before it answers takes over without a second stream or a throw,
 		// and a failed rejoin's retry shares the one retry timer
 		// (TestLiveRejoinTakesOverWhenTheOldStreamFails).
-		"sse": 1359,
+		// 1379 measured + 2 (2026-12-22): nothing opens a stream between
+		// pagehide and pageshow, so a late DOM scan cannot reopen the one a
+		// hidden page closed (TestSSERetriesBackOffWithJitter).
+		"sse": 1381,
 		// envelope 7696 measured (7694 + 2 clearance; that measure
 		// already carries the seen-path tracking, the stable pane
 		// keys and the hash-carrying pending slot);

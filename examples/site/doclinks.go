@@ -26,12 +26,17 @@ var docSibling = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.md$`)
 const (
 	docsContentDir = "framework/docs/content"
 	repoBlobURL    = "https://github.com/DonaldMurillo/gofastr/blob/main/"
+	repoTreeURL    = "https://github.com/DonaldMurillo/gofastr/tree/main/"
 )
 
-func siteDocLinks(html string) string {
+func siteDocLinks(html string) string { return siteLinksFrom(docsContentDir, html) }
+
+// siteLinksFrom rewrites each relative href in html, read as relative to
+// the repo directory base, to the site's spelling of it.
+func siteLinksFrom(base, html string) string {
 	return docHref.ReplaceAllStringFunc(html, func(attr string) string {
 		href := docHref.FindStringSubmatch(attr)[1]
-		if to, ok := siteDocHref(href); ok {
+		if to, ok := siteHrefFrom(base, href); ok {
 			return `href="` + to + `"`
 		}
 		return attr
@@ -40,7 +45,12 @@ func siteDocLinks(html string) string {
 
 // siteDocHref is the site's spelling of a corpus href, and false for one
 // the site serves as written.
-func siteDocHref(href string) (string, bool) {
+func siteDocHref(href string) (string, bool) { return siteHrefFrom(docsContentDir, href) }
+
+// siteHrefFrom is the site's spelling of an href written in a file under
+// the repo directory base: a corpus doc is its page, a project document
+// (ROADMAP.md, LICENSE) its page, and any other repo path its GitHub page.
+func siteHrefFrom(base, href string) (string, bool) {
 	if href == "" || strings.HasPrefix(href, "/") || strings.HasPrefix(href, "#") || strings.Contains(href, ":") {
 		return "", false
 	}
@@ -48,12 +58,18 @@ func siteDocHref(href string) (string, bool) {
 	if frag != "" {
 		frag = "#" + frag
 	}
-	if docSibling.MatchString(p) {
-		return docPagePath(strings.TrimSuffix(p, ".md")) + frag, true
-	}
-	file := path.Join(docsContentDir, p)
+	file := path.Join(base, p)
 	if file == ".." || strings.HasPrefix(file, "../") {
 		return "", false
+	}
+	if dir, name := path.Split(file); dir == docsContentDir+"/" && docSibling.MatchString(name) {
+		return docPagePath(strings.TrimSuffix(name, ".md")) + frag, true
+	}
+	if page, ok := projectPagePath(file); ok {
+		return page + frag, true
+	}
+	if strings.HasSuffix(p, "/") {
+		return repoTreeURL + file + frag, true
 	}
 	return repoBlobURL + file + frag, true
 }

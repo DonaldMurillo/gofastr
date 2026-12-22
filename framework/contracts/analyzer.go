@@ -126,34 +126,12 @@ type AnalyzerTiming struct {
 // analyzer is registered, the pass found no files or could not read some,
 // or an unknown analyzer name is requested.
 func Run(p *Pass, opts RunOptions) (*Report, error) {
-	if p == nil {
-		return nil, fmt.Errorf("contracts: nil pass")
-	}
-	if len(Analyzers()) == 0 {
-		return nil, fmt.Errorf(`contracts: no analyzers registered: import _ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers" in the binary that calls Run`)
-	}
-	if len(p.files) == 0 {
-		return nil, fmt.Errorf("contracts: no analysable source files discovered under %q", p.Root)
-	}
-	if err := p.discoveryError(); err != nil {
+	if err := runnable(p); err != nil {
 		return nil, err
 	}
-	selected := make([]*Analyzer, 0)
-	for _, a := range Analyzers() {
-		if opts.wants(a) {
-			selected = append(selected, a)
-		}
-	}
-	if len(opts.Analyzers) > 0 {
-		known := map[string]bool{}
-		for _, a := range Analyzers() {
-			known[a.Name] = true
-		}
-		for _, name := range opts.Analyzers {
-			if !known[name] {
-				return nil, fmt.Errorf("unknown analyzer %q: run `gofastr verify --list` to see the catalog", name)
-			}
-		}
+	selected, err := selectAnalyzers(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	start := time.Now()
@@ -175,82 +153,14 @@ func Run(p *Pass, opts RunOptions) (*Report, error) {
 		}
 	}
 
-	raw = append(raw, sup.issues...)
-
-	active := func(r Rule) bool {
-		if !opts.includesCapability(r.Capability) || !p.Config.Enabled(r) {
-			return false
-		}
-		for _, a := range selected {
-			for _, id := range a.Rules {
-				if id == r.ID {
-					return true
-				}
-			}
-		}
-		return r.Capability == CapMeta
-	}
-
+	settle := settlement{pass: p, opts: opts, sup: sup, report: report}
 	kept := make([]Diagnostic, 0, len(raw))
-	for _, d := range raw {
-		rule, ok := LookupRule(d.RuleID)
-		if !ok {
-			report.Errors = append(report.Errors,
-				fmt.Sprintf("diagnostic references unknown rule %q at %s", d.RuleID, d.Location()))
-			continue
-		}
-		if !opts.includesCapability(rule.Capability) {
-			continue
-		}
-		sev := rule.Severity
-		if !d.Unwaivable {
-			sev = p.Config.SeverityFor(rule)
-			if sev == SeverityOff || p.Config.ExemptFor(rule, d.File) {
-				continue
-			}
-			if sup.suppressed(d, rule) {
-				report.noteSuppressed(rule.ID, d.File)
-				continue
-			}
-		}
-		d.Slug = rule.Slug
-		d.Capability = rule.Capability
-		d.Severity = sev
-		if d.Suggestion == "" {
-			d.Suggestion = rule.Fix
-		}
-		if d.Snippet == "" && d.Line > 0 && !d.RedactSnippet {
-			d.Snippet = p.Line(d.File, d.Line)
-		}
-		ruleCopy := rule
-		d.Rule = &ruleCopy
-		kept = append(kept, d)
-	}
-
-	staleRule, _ := LookupRule(RuleSuppressionStale)
-	if p.Config.Enabled(staleRule) {
-		stale := sup.stale(active)
-		// Consume GOFASTR0002 waivers before reporting the survivors.
-		for _, s := range stale {
-			if !p.Config.ExemptFor(staleRule, s.File) {
-				sup.suppressed(Diagnostic{File: s.File, Line: s.Comment.Line}, staleRule)
-			}
-		}
-		for _, s := range stale {
-			if s.used || p.Config.ExemptFor(staleRule, s.File) {
-				continue
-			}
-			d := s.staleDiagnostic(p)
-			if sup.suppressed(d, staleRule) {
-				report.noteSuppressed(staleRule.ID, d.File)
-				continue
-			}
-			d.Slug, d.Capability, d.Severity = staleRule.Slug, staleRule.Capability, p.Config.SeverityFor(staleRule)
-			d.Rule = &staleRule
-			d.Fix = s.deletion(p)
+	for _, d := range append(raw, sup.issues...) {
+		if d, ok := settle.keep(d); ok {
 			kept = append(kept, d)
 		}
 	}
+	kept = append(kept, settle.stale(selected)...)
 
 	kept = dedupe(kept)
 	sortDiagnostics(kept)
@@ -258,6 +168,125 @@ func Run(p *Pass, opts RunOptions) (*Report, error) {
 	report.Duration = time.Since(start)
 	report.summarize()
 	return report, nil
+}
+
+func runnable(p *Pass) error {
+	if p == nil {
+		return fmt.Errorf("contracts: nil pass")
+	}
+	if len(Analyzers()) == 0 {
+		return fmt.Errorf(`contracts: no analyzers registered: import _ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers" in the binary that calls Run`)
+	}
+	if len(p.files) == 0 {
+		return fmt.Errorf("contracts: no analysable source files discovered under %q", p.Root)
+	}
+	return p.discoveryError()
+}
+
+func selectAnalyzers(opts RunOptions) ([]*Analyzer, error) {
+	selected := make([]*Analyzer, 0)
+	known := map[string]bool{}
+	for _, a := range Analyzers() {
+		known[a.Name] = true
+		if opts.wants(a) {
+			selected = append(selected, a)
+		}
+	}
+	for _, name := range opts.Analyzers {
+		if !known[name] {
+			return nil, fmt.Errorf("unknown analyzer %q: run `gofastr verify --list` to see the catalog", name)
+		}
+	}
+	return selected, nil
+}
+
+// settlement decides which raw findings a report keeps.
+type settlement struct {
+	pass   *Pass
+	opts   RunOptions
+	sup    *suppressionSet
+	report *Report
+}
+
+// keep fills d from the catalog and reports whether the filters, the config
+// and the waivers leave it in the report.
+func (s settlement) keep(d Diagnostic) (Diagnostic, bool) {
+	rule, ok := LookupRule(d.RuleID)
+	if !ok {
+		s.report.Errors = append(s.report.Errors,
+			fmt.Sprintf("diagnostic references unknown rule %q at %s", d.RuleID, d.Location()))
+		return d, false
+	}
+	if !s.opts.includesCapability(rule.Capability) {
+		return d, false
+	}
+	sev := rule.Severity
+	if !d.Unwaivable {
+		sev = s.pass.Config.SeverityFor(rule)
+		if sev == SeverityOff || s.pass.Config.ExemptFor(rule, d.File) || s.waived(d, rule) {
+			return d, false
+		}
+	}
+	d.Slug = rule.Slug
+	d.Capability = rule.Capability
+	d.Severity = sev
+	if d.Suggestion == "" {
+		d.Suggestion = rule.Fix
+	}
+	if d.Snippet == "" && d.Line > 0 && !d.RedactSnippet {
+		d.Snippet = s.pass.Line(d.File, d.Line)
+	}
+	d.Rule = &rule
+	return d, true
+}
+
+func (s settlement) waived(d Diagnostic, rule Rule) bool {
+	reason, ok := s.sup.waive(d, rule)
+	if ok {
+		s.report.noteSuppressed(rule.ID, d, reason)
+	}
+	return ok
+}
+
+func (s settlement) stale(selected []*Analyzer) []Diagnostic {
+	config := s.pass.Config
+	rule, _ := LookupRule(RuleSuppressionStale)
+	if !config.Enabled(rule) {
+		return nil
+	}
+	stale := slices.DeleteFunc(s.sup.stale(s.activeRules(selected)), func(sup *suppression) bool {
+		return config.ExemptFor(rule, sup.File)
+	})
+	// Consume GOFASTR0002 waivers before reporting the survivors.
+	for _, sup := range stale {
+		s.sup.suppressed(Diagnostic{File: sup.File, Line: sup.Comment.Line}, rule)
+	}
+	var out []Diagnostic
+	for _, sup := range stale {
+		if sup.used {
+			continue
+		}
+		d := sup.staleDiagnostic(s.pass)
+		if s.waived(d, rule) {
+			continue
+		}
+		d.Slug, d.Capability, d.Severity = rule.Slug, rule.Capability, config.SeverityFor(rule)
+		d.Rule = &rule
+		d.Fix = sup.deletion(s.pass)
+		out = append(out, d)
+	}
+	return out
+}
+
+func (s settlement) activeRules(selected []*Analyzer) func(Rule) bool {
+	return func(r Rule) bool {
+		if !s.opts.includesCapability(r.Capability) || !s.pass.Config.Enabled(r) {
+			return false
+		}
+		return r.Capability == CapMeta || slices.ContainsFunc(selected, func(a *Analyzer) bool {
+			return slices.Contains(a.Rules, r.ID)
+		})
+	}
 }
 
 func runAll(p *Pass, selected []*Analyzer, parallel int) ([]Diagnostic, []AnalyzerTiming) {

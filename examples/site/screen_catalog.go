@@ -165,7 +165,7 @@ func (s *CatalogItemScreen) RenderCtx(ctx context.Context) render.HTML {
 			Path:    path,
 			Prev:    prev,
 			Next:    next,
-			CopyURL: siteOrigin + path,
+			CopyURL: publicURL() + path,
 			PageURL: path,
 			Ctx:     ctx,
 		}))

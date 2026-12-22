@@ -131,6 +131,12 @@ invariants:
       - test: core-ui/runtime.TestSSEClosesAndReopensAcrossNavigation
       - test: core-ui/runtime.TestPushSubscribersReconnectAcrossNavigation
       - test: core-ui/runtime.TestNeededModules_SSEOpensOnPushTargets
+  - id: hidden-page-holds-no-stream
+    rule: Between pagehide and pageshow a page holds no event stream; a DOM scan, a rejoin or a pending retry in that window opens none, and pageshow from the back/forward cache opens one.
+    enforced_by:
+      - test: core-ui/runtime.TestSSEClosesStreamOnHardNav
+      - test: core-ui/runtime.TestSSERetriesBackOffWithJitter
+      - test: framework/uie2e.TestLiveE2E_RealServerTwoSessions
   - id: no-list-math-in-js
     rule: Pagination, sort and filter are computed on the server; the runtime only follows the links and swaps the regions the server returns.
     judge: Does this change compute a page, a sort order or a filter result in JavaScript instead of asking the server?
@@ -155,10 +161,10 @@ invariants:
     applies:
       - framework/headless/navigation.js
   - id: held-clicks-keep-their-order
-    rule: A click the transition module holds because it landed on <html> during a view transition is delivered before any later click is handled, so the page the user clicked last is the page shown.
+    rule: A click the transition module holds because it landed on <html> during a view transition is delivered before any later click is handled, so the page the user clicked last is the page shown, and it is delivered with the pointer shape it had, so the page a held mouse click lands on paints no focus ring.
     enforced_by:
       - test: core-ui/runtime.TestHeldClickNeverLandsAfterALaterClick
-      - test: examples/site/tracker.TestTrackerSupersedingPointerClicksKeepRingOff
+      - test: core-ui/runtime.TestHeldClickKeepsPointerModality
   - id: anchored-popover-is-on-the-top-layer
     rule: An anchored popover widget's root is a manual popover while open, so it shows above whatever is already in the top layer, still placed beside its trigger by the module; it leaves the top layer when the widget closes, so a hydrated root that is only re-hidden rises above later layers when it reopens, a root that a page swap re-attaches rises again, and one a closing dialog hands back to <body> is placed again, which closes it once its trigger left with the dialog, so it is never left open and undrawn out of the top layer; a showPopover that throws drops the popover attribute so the root still draws, and a browser without the Popover API is never asked about :popover-open, so the popover is still placed.
     enforced_by:

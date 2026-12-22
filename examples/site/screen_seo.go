@@ -29,15 +29,15 @@ func (*SEOScreen) ScreenDescription(ctx context.Context) string {
 func (*SEOScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
 // ScreenCanonical → <link rel="canonical">.
-func (*SEOScreen) ScreenCanonical() string { return siteOrigin + "/seo" }
+func (*SEOScreen) ScreenCanonical() string { return publicURL() + "/seo" }
 
 // ScreenHreflangs → one <link rel="alternate" hreflang> per entry. An app
 // that routes by locale prefix (framework.WithLocalePrefixes) gets these
 // per locale without declaring them; this site is English only.
 func (*SEOScreen) ScreenHreflangs() []uihost.HreflangLink {
 	return []uihost.HreflangLink{
-		{Lang: "en", URL: siteOrigin + "/seo"},
-		{Lang: "x-default", URL: siteOrigin + "/seo"},
+		{Lang: "en", URL: publicURL() + "/seo"},
+		{Lang: "x-default", URL: publicURL() + "/seo"},
 	}
 }
 
@@ -46,12 +46,12 @@ func (*SEOScreen) ScreenSchema(ctx context.Context) []seo.Thing {
 	article := seo.NewArticle()
 	article.Headline = "GoFastr SEO module"
 	article.Description = "How per-page SEO tags compose in GoFastr."
-	article.URL = siteOrigin + "/seo"
+	article.URL = publicURL() + "/seo"
 	article.DatePublished = "2026-06-01"
 
 	bc := seo.NewBreadcrumbList(
-		seo.BreadcrumbItem{Name: "Home", URL: siteOrigin + "/"},
-		seo.BreadcrumbItem{Name: "SEO", URL: siteOrigin + "/seo"},
+		seo.BreadcrumbItem{Name: "Home", URL: publicURL() + "/"},
+		seo.BreadcrumbItem{Name: "SEO", URL: publicURL() + "/seo"},
 	)
 	return []seo.Thing{article, bc}
 }
@@ -113,16 +113,16 @@ func (*SEOBundleScreen) ScreenSEO(ctx context.Context) uihost.SEO {
 
 	return uihost.SEO{
 		Description: "Bundle-style SEO declaration in one method.",
-		Canonical:   siteOrigin + "/seo-bundle",
+		Canonical:   publicURL() + "/seo-bundle",
 		Hreflangs: []uihost.HreflangLink{
-			{Lang: "en", URL: siteOrigin + "/seo-bundle"},
-			{Lang: "x-default", URL: siteOrigin + "/seo-bundle"},
+			{Lang: "en", URL: publicURL() + "/seo-bundle"},
+			{Lang: "x-default", URL: publicURL() + "/seo-bundle"},
 		},
 		Robots: "index,follow",
 		OG: &uihost.OG{
 			Title:       "GoFastr SEO bundle",
 			Description: "Per-page SEO from one method.",
-			URL:         siteOrigin + "/seo-bundle",
+			URL:         publicURL() + "/seo-bundle",
 			Type:        "article",
 		},
 		Twitter: &uihost.TwitterCard{

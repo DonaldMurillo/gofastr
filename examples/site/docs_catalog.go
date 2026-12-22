@@ -96,6 +96,7 @@ var docIntents = []docIntent{
 			{"accessibility", "Accessibility", "Built-in ARIA guarantees, live axe audits, and static a11y checks."},
 			{"static-export", "Static-site export", "Render every route in-process to static HTML and assets."},
 			{"site-search", "Site search", "Full-text search over rendered pages, live or in static exports."},
+			{"consent", "Cookie consent", "A cookie notice or opt-in banner, and scripts that load only after consent."},
 			{"image", "Image pipeline", "Pure-Go image resizing, variants, WebP, and BlurHash."},
 			{"print", "Print documents", "Print-friendly HTML documents and optional Chromium PDF rendering."},
 			{"porting", "Porting an existing frontend", "Serving an external design system or html/template pages."},
@@ -170,7 +171,7 @@ var docIntents = []docIntent{
 			{"agent-ready", "Agent-readiness", "One-call bundle for /mcp, /llms.txt, agent cards, and markdown negotiation."},
 			{"mcp", "MCP server", "Registering custom tools, resources, prompts, and per-caller gates."},
 			{"mobile-mcp-backend", "Mobile apps & hosted MCP", "Sharing user-scoped backend APIs and /mcp tools between native mobile apps and external MCP hosts."},
-			{"contracts", "Contracts", "gofastr verify: static checks, autofixes, and semantic coverage."},
+			{"contracts", "Contracts", "gofastr verify: static checks, autofixes, semantic coverage, and a report of what you write by hand and why."},
 			{"a2a", "A2A task exchange", "Agent2Agent v1.0 skills, streaming tasks, and push notifications."},
 			{"agent-host", "Agent host", "Chat-host surfaces and authoring MCP App HTML widgets."},
 			{"web-bot-auth", "Web Bot Auth", "Publish signing JWKS and verify RFC 9421 bot signatures."},
@@ -467,7 +468,8 @@ var previousHeadings = map[string]map[string][]string{
 		"verify-and-build-title": {"s6"},
 	},
 	"auth": {
-		"service-accounts-scoped-api-tokens": {"service-accounts--scoped-api-tokens"},
+		"service-accounts-scoped-api-tokens":   {"service-accounts--scoped-api-tokens"},
+		"identity-linking-security-guarantees": {"identity-linking--security-guarantees"},
 	},
 	"app-spec": {
 		"composite-keys-primary-key": {"composite-keys-primary_key"},
@@ -650,7 +652,6 @@ func docsSectionMenuConfig() interactive.SectionMenuConfig {
 		{Label: "Reference apps", Href: "/examples"},
 		{Label: "Support workspace", Href: "/examples/workspace"},
 		{Label: "Catalog", Href: "/examples/catalog"},
-		{Label: "Issue tracker", Href: "/examples/tracker"},
 		{Label: "Live dashboard", Href: "/examples/live-dashboard"},
 		{Label: "Live presence", Href: "/examples/presence"},
 	}

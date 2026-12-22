@@ -103,9 +103,12 @@ func TestSiteDocHref(t *testing.T) {
 		{"philosophy.md#start-small", "/philosophy#start-small"},
 		{"get-started.md", "/get-started"},
 		{"get-started.md#update-an-island", "/get-started#update-an-island"},
-		{"../../../ROADMAP.md", repoBlobURL + "ROADMAP.md"},
+		// A project document is its own page.
+		{"../../../ROADMAP.md", "/roadmap"},
+		{"../../../CHANGELOG.md#unreleased", "/changelog#unreleased"},
 		{"../../uihost/uinoderender", repoBlobURL + "framework/uihost/uinoderender"},
-		{"../../../battery/admin/", repoBlobURL + "battery/admin"},
+		{"../../../battery/admin/", repoTreeURL + "battery/admin"},
+		{"../../../changelog/", repoTreeURL + "changelog"},
 		{"../../../core-ui/ARCHITECTURE.md#islands", repoBlobURL + "core-ui/ARCHITECTURE.md#islands"},
 		{"helpers.go", repoBlobURL + "framework/docs/content/helpers.go"},
 		// Left as written: no page to rewrite it to.

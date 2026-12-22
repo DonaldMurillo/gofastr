@@ -37,7 +37,7 @@ Layer 0's `l.Primary()` renders the page's single `<main id="main-content">`; in
 | Static chrome (header, footer, sidebar) | Plain components in `build` | Only when the layer changes |
 | Persistent pane across sibling routes (list/detail) | `ScreenGroup` with its own layout | Only when the group prefix changes |
 
-Do not read route params or query state in static chrome outside a `RouteArea` closure—the `layoutfunc` analyzer flags stale reads at verify/vet time.
+Do not read route params or query state in static chrome outside a `RouteArea` closure: the value goes stale after the first navigation. `gofastr verify` reports it (the `layoutfunc` analyzer), including a read that only goes to a log. Where the read never reaches the markup, put `//gofastr:allow(layoutfunc) <reason>` on that line or the line above.
 
 ## Outlets, fills & route areas
 
@@ -201,6 +201,8 @@ p, err := ProjectKey.Get(ctx)
 
 Errors read during policies, `Requires`, or screen `Load` become whole-page outcomes (`app.ErrNotFound` → 404, other errors → 500 via `uihost.WithErrorScreen`); errors read only inside a fill or area stay contained to that region.
 
+The screen's `ScreenTitle`, `ScreenDescription` and `ScreenSEO` can read the same key with `Get(ctx)`. They get the value the page already resolved, on a full load and on in-app navigation.
+
 ### Region guards
 
 Attach a policy to a single outlet (`OutletOptions.Policy`), area (`AreaSpec.Policy`), or fill (`app.FillPolicy`):
@@ -334,7 +336,7 @@ Compose page frames from `framework/ui` structural components:
   - `Sticky: true` — window stays the scroller while sidebar and toolbar stick below `--ui-sticky-top` (good for docs and admin consoles).
   - `Dense: true` — applies compact density (36px controls) on fine pointers (mouse/trackpad) while keeping 44px touch targets on phones.
   - `PhoneNavFlush: true` / `PhoneAsideFlush: true` — removes mobile column separators when navigation/TOC uses a floating `PhoneSheet` or header drawer trigger (`ui.SidebarDrawerTrigger`).
-- **Mobile navigation & TOC sheets:** `interactive.SectionMenu` (`FillColumn: true`, `Filter: true`, `SwapAt: interactive.SwapMD`/`SwapLG`, paired with `SectionMenuDrawer`/`SectionMenuDrawerFunc`) and `ui.TableOfContents` / `ui.AnchoredRail` (`PhoneSheet: true`, or `PhoneSheetTop: true` when a page already has a bottom pill) fold smoothly into native mobile sheets.
+- **Mobile navigation & TOC sheets:** `interactive.SectionMenu` (`FillColumn: true`, `Filter: true`, `SwapAt: interactive.SwapMD`/`SwapLG`, paired with `SectionMenuDrawer`/`SectionMenuDrawerFunc`) and `ui.TableOfContents` / `ui.AnchoredRail` (`PhoneSheet: true`, or `PhoneSheetTop: true` when a page already has a bottom pill) fold smoothly into native mobile sheets. In the `SectionMenuDrawer` sheet only the list scrolls; the title, close button and filter stay put (see [Widgets](widgets.md)).
 - **Phone outline:** Wrap a custom rail in `interactive.PhoneSheet` with `Top: true` to pin its trigger below the sticky header. The trigger shows the active heading as you scroll. On desktop the same rail renders beside the article.
 - **Long navigation trees:** Set `SectionMenuConfig.Filter` to `true` so readers can narrow the list. Desktop groups stay expanded. When `CurrentPath` is omitted, `interactive.SectionMenu` reads `render.RequestURI(cfg.Ctx)` and `render.RequestOrigin(cfg.Ctx)` (`app.WithRequest` populates `render.RequestPath(ctx)`, `render.RequestQuery(ctx)`, `render.RequestURI(ctx)`, and `render.RequestOrigin(ctx)` automatically; manual callers outside `app.WithRequest` can attach `render.WithRequestPath`, `render.WithRequestEscapedPath` — paired with `WithRequestPath` so the escaped path matches the decoded path — `render.WithRequestQuery`, and `render.WithRequestOrigin` so `%3F`/`%2F` and same-origin absolute URLs match browser navigation), while `ui.Sidebar` reads `render.RequestPath(ctx)` from `RenderCtx(ctx)`. Both mark the current link (`aria-current="page"`) and open its ancestor subgroups during SSR so reloads never flicker. On phones, `SectionGroup.Collapsed` starts a group closed unless it contains the current page. The drawer’s search field uses `--text-base` (16px by default) to avoid zooming the page on focus in iOS Safari.
 - **Subgroups & reload persistence:** Give consecutive `interactive.SectionItem` links the same `Subgroup` label (for example, `"Dates and time"`) to put them under one disclosure in the rail and the phone sheet. Desktop rail subgroups emit `data-hui-disclosure-persist` and the scrolling rail body emits `data-cui-scroll-persist` by default (set `SectionMenuConfig.NoPersist: true` to opt out). The core runtime restores persisted disclosures, `[data-cui-scroll-persist]` scroll offsets, and window scroll synchronously at runtime boot (usually before first paint) on a reload or a Back/Forward into the entry, while keeping the current page's branch open. A fresh load of a page (a link, a typed URL) restores no rail offset, so the rail scrolls its current link into view. Searching expands matching branches until you clear the field. Leave `Subgroup` empty for a direct link.
@@ -396,7 +398,7 @@ All `w.WriteAttr` / `w.WriteAttrs` / `w.WriteEscaped` calls enforce the same `re
 ## Common mistakes
 
 - **Hand-rolling page shells in every screen.** Declare one `NewLayout` + `SetDefaultLayout` so sibling navigations never re-render shared chrome.
-- **Reading route state in static chrome.** The `layoutfunc` lint flags it because partials don't re-run static chrome; use `RouteArea`, `app.Route.*`, or an outlet.
+- **Reading route state in static chrome.** `gofastr verify` reports it, because partials don't re-run static chrome and the value goes stale; use `RouteArea`, `app.Route.*`, or an outlet.
 - **Putting persistent panes in an outlet.** Outlets re-render every navigation; persistent panes (like a kept project list) belong in a `ScreenGroup` layer.
 - **Filling an outlet outside the screen's layout chain, or overriding a group's layout on a screen that relies on group fills.** Both fail validation at render time.
 - **Setting both `FallbackNotFound` and `Default` on an outlet.** Refused by `NewLayout`.

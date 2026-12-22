@@ -10,6 +10,7 @@ import (
 
 func TestPrimitiveImports(t *testing.T) {
 	importcheck.Run(t,
+		importcheck.Ban{Deny: "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers", Primitive: "app.mcp", Why: "The analyzers carry the Go parser and type checker, and only the dev loop runs them, so linking them costs every deployed app about 3 MB of binary, 2 MB of heap and a fifth of its boot.", Instead: "Import them behind the gofastr_dev build tag, which gofastr dev and gofastr desktop set."},
 		importcheck.Ban{Deny: "github.com/DonaldMurillo/gofastr/framework/docs/mcptools", Primitive: "app.mcp", Why: "The framework_docs_* tools are a separate opt-in that carries the docs corpus with it.", Instead: "Let the host pass mcptools.Register to WithMCPTools."},
 		importcheck.Ban{Deny: "github.com/DonaldMurillo/gofastr/framework/docs", Primitive: "app.mcp", Why: "The docs corpus is embedded markdown, and linking it into framework would rebuild and retest every package that imports framework on each docs edit.", Instead: "Expose the docs tools through WithMCPTools(mcptools.Register) from framework/docs/mcptools, which the host imports."},
 	)

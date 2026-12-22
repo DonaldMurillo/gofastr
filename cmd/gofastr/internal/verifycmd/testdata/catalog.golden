@@ -1,6 +1,6 @@
 === gofastr verify --list
 
-GoFastr contracts: 86 rules
+GoFastr contracts: 91 rules
 
 Meta
   GOFASTR0001  error    meta/suppression-without-reason    Suppression without a reason
@@ -15,6 +15,7 @@ Routing
   GOFASTR1004  info     routing/in-page-state-as-route     In-page state modelled as a route
   GOFASTR1005  error    routing/non-uppercase-method       Route method is not uppercase
   GOFASTR1006  error    routing/prefix-without-segment-boundary Path prefix matched without a segment boundary
+  GOFASTR1007  info     routing/foreign-router             Routes on a router the app does not own
 
 Permissions
   GOFASTR1901  error    permissions/unscoped-pii           Per-user data exposed without scoping
@@ -41,6 +42,7 @@ Security
   GOFASTR1416  error    security/inline-ddl-constraint     An inline DDL constraint that never runs, or runs twice
   GOFASTR1417  warn     security/status-update-skips-stamps A status UPDATE that skips the stamps its siblings write
   GOFASTR1418  error    security/nullable-primary-key      A hand-written primary key that accepts NULL
+  GOFASTR1419  info     security/safe-default-off          A protection the framework ships on is turned off
 
 Data
   GOFASTR1601  error    data/ignored-exec                  Write result discarded
@@ -111,6 +113,9 @@ AI guidance
   GOFASTR2001  warn     ai/handrolled-crud                 Hand-rolled CRUD for a declared entity
   GOFASTR2002  warn     ai/handrolled-battery              Hand-rolled subsystem a battery provides
   GOFASTR2003  info     ai/raw-sql-over-repository         Raw SQL against an entity's table
+  GOFASTR2004  info     ai/entity-route-by-hand            Hand-written route where an entity serves its own
+  GOFASTR2005  info     ai/handrolled-component            Markup written by hand where the kit has a component
+  GOFASTR2006  info     ai/handrolled-script               Client JavaScript outside the runtime
 
 gofastr verify --explain <id>   full description, why it matters, and the fix
 
@@ -135,7 +140,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR0001) \u003creason\u003e"
     },
@@ -156,7 +161,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": true,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR0002) \u003creason\u003e"
     },
@@ -177,7 +182,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR0003) \u003creason\u003e"
     },
@@ -198,7 +203,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR0004) \u003creason\u003e"
     },
@@ -220,7 +225,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "project-structure",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1001) \u003creason\u003e"
     },
@@ -241,7 +246,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "project-structure",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1002) \u003creason\u003e"
     },
@@ -262,7 +267,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "testkit",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/testkit",
+      "docUrl": "https://gofastr.dev/docs/testkit",
       "docCommand": "gofastr docs testkit",
       "suppress": "//gofastr:allow(GOFASTR1003) \u003creason\u003e"
     },
@@ -284,7 +289,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "interactive-patterns",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/interactive-patterns",
+      "docUrl": "https://gofastr.dev/docs/interactive-patterns",
       "docCommand": "gofastr docs interactive-patterns",
       "suppress": "//gofastr:allow(GOFASTR1004) \u003creason\u003e"
     },
@@ -305,7 +310,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "project-structure",
       "autofix": true,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1005) \u003creason\u003e"
     },
@@ -326,9 +331,30 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "project-structure",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1006) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR1007",
+      "slug": "routing/foreign-router",
+      "title": "Routes on a router the app does not own",
+      "capability": "routing",
+      "severity": "info",
+      "summary": "An app that uses the framework also builds an `http.NewServeMux`, registers on net/http's default mux, or imports chi, gin, echo, gorilla/mux or fiber.",
+      "why": "A route outside the app's router skips the default middleware (panic recovery, security headers, the request timeout), the session and access checks, and the lists other tools read: `/openapi.json`, introspection and the route rules of `gofastr verify`. It works, and nothing else in the app knows it is there.",
+      "fix": "Register the route on `app.Router()` or a group of it. If another router has to stay (a library that brings its own), mount it once under the app and say why: `//gofastr:allow(GOFASTR1007) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "http.HandleFunc(\"/reports\", listReports)",
+          "good": "app.Router().GetFunc(\"/reports\", listReports)"
+        }
+      ],
+      "doc": "endpoints",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/endpoints",
+      "docCommand": "gofastr docs endpoints",
+      "suppress": "//gofastr:allow(GOFASTR1007) \u003creason\u003e"
     },
     {
       "id": "GOFASTR1901",
@@ -347,7 +373,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "entity-declarations",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/entity-declarations",
+      "docUrl": "https://gofastr.dev/docs/entity-declarations",
       "docCommand": "gofastr docs entity-declarations",
       "suppress": "//gofastr:allow(GOFASTR1901) \u003creason\u003e"
     },
@@ -368,7 +394,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "access-control",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/access-control",
+      "docUrl": "https://gofastr.dev/docs/access-control",
       "docCommand": "gofastr docs access-control",
       "suppress": "//gofastr:allow(GOFASTR1902) \u003creason\u003e"
     },
@@ -390,7 +416,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "auth",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/auth",
+      "docUrl": "https://gofastr.dev/docs/auth",
       "docCommand": "gofastr docs auth",
       "suppress": "//gofastr:allow(GOFASTR1903) \u003creason\u003e"
     },
@@ -411,7 +437,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "access-control",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/access-control",
+      "docUrl": "https://gofastr.dev/docs/access-control",
       "docCommand": "gofastr docs access-control",
       "suppress": "//gofastr:allow(GOFASTR1904) \u003creason\u003e"
     },
@@ -432,7 +458,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1401) \u003creason\u003e"
     },
@@ -453,7 +479,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1402) \u003creason\u003e"
     },
@@ -474,7 +500,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1403) \u003creason\u003e"
     },
@@ -495,7 +521,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": true,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1404) \u003creason\u003e"
     },
@@ -516,7 +542,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1405) \u003creason\u003e"
     },
@@ -537,7 +563,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1406) \u003creason\u003e"
     },
@@ -558,7 +584,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1407) \u003creason\u003e"
     },
@@ -579,7 +605,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1408) \u003creason\u003e"
     },
@@ -600,7 +626,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1409) \u003creason\u003e"
     },
@@ -621,7 +647,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1410) \u003creason\u003e"
     },
@@ -642,7 +668,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1411) \u003creason\u003e"
     },
@@ -663,7 +689,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1412) \u003creason\u003e"
     },
@@ -688,7 +714,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1413) \u003creason\u003e"
     },
@@ -709,7 +735,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1414) \u003creason\u003e"
     },
@@ -730,7 +756,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1415) \u003creason\u003e"
     },
@@ -751,7 +777,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1416) \u003creason\u003e"
     },
@@ -772,7 +798,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1417) \u003creason\u003e"
     },
@@ -793,9 +819,30 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1418) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR1419",
+      "slug": "security/safe-default-off",
+      "title": "A protection the framework ships on is turned off",
+      "capability": "security",
+      "severity": "info",
+      "summary": "The code calls an option that drops a protection (`framework.WithoutDefaultMiddleware`, `auth.WithCSRFSkipPaths`, `semantic.WithInsecureDisabledAuth`, `AllowCrossOwner`, `AllowCrossTenant`) or sets one to true (`DisablePKCE`, `AllowInMemoryStores`, `AllowPrivateNetworks`, `DisableToken`, `PublicOpenAPI` and the rest). A value read from a variable is not reported.",
+      "why": "Each option exists because some app needs it, so this is a question and not a mistake. The risk is an option set to get past an error during development and never set back: the app keeps working, and the protection is gone in production.",
+      "fix": "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) \u003cwhy\u003e`. `gofastr verify --report` lists the reasons on record.",
+      "examples": [
+        {
+          "bad": "app = framework.NewApp(framework.WithoutDefaultMiddleware())",
+          "good": "app = framework.NewApp()"
+        }
+      ],
+      "doc": "security",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/security",
+      "docCommand": "gofastr docs security",
+      "suppress": "//gofastr:allow(GOFASTR1419) \u003creason\u003e"
     },
     {
       "id": "GOFASTR1601",
@@ -818,7 +865,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "hooks-and-transactions",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/hooks-and-transactions",
+      "docUrl": "https://gofastr.dev/docs/hooks-and-transactions",
       "docCommand": "gofastr docs hooks-and-transactions",
       "suppress": "//gofastr:allow(GOFASTR1601) \u003creason\u003e"
     },
@@ -839,7 +886,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "entity-declarations",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/entity-declarations",
+      "docUrl": "https://gofastr.dev/docs/entity-declarations",
       "docCommand": "gofastr docs entity-declarations",
       "suppress": "//gofastr:allow(GOFASTR1701) \u003creason\u003e"
     },
@@ -860,7 +907,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "access-control",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/access-control",
+      "docUrl": "https://gofastr.dev/docs/access-control",
       "docCommand": "gofastr docs access-control",
       "suppress": "//gofastr:allow(GOFASTR1702) \u003creason\u003e"
     },
@@ -881,7 +928,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "auth",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/auth",
+      "docUrl": "https://gofastr.dev/docs/auth",
       "docCommand": "gofastr docs auth",
       "suppress": "//gofastr:allow(GOFASTR1703) \u003creason\u003e"
     },
@@ -903,7 +950,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "project-structure",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1301) \u003creason\u003e"
     },
@@ -924,7 +971,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "project-structure",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1302) \u003creason\u003e"
     },
@@ -949,7 +996,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "ui-getting-started",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/ui-getting-started",
+      "docUrl": "https://gofastr.dev/docs/ui-getting-started",
       "docCommand": "gofastr docs ui-getting-started",
       "suppress": "//gofastr:allow(GOFASTR1801) \u003creason\u003e"
     },
@@ -970,7 +1017,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "runtime-contract",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/runtime-contract",
+      "docUrl": "https://gofastr.dev/docs/runtime-contract",
       "docCommand": "gofastr docs runtime-contract",
       "suppress": "//gofastr:allow(GOFASTR1802) \u003creason\u003e"
     },
@@ -991,7 +1038,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "reactivity",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/reactivity",
+      "docUrl": "https://gofastr.dev/docs/reactivity",
       "docCommand": "gofastr docs reactivity",
       "suppress": "//gofastr:allow(GOFASTR1803) \u003creason\u003e"
     },
@@ -1012,7 +1059,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1804) \u003creason\u003e"
     },
@@ -1033,7 +1080,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1805) \u003creason\u003e"
     },
@@ -1054,7 +1101,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1806) \u003creason\u003e"
     },
@@ -1075,7 +1122,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1807) \u003creason\u003e"
     },
@@ -1096,7 +1143,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1808) \u003creason\u003e"
     },
@@ -1117,7 +1164,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1809) \u003creason\u003e"
     },
@@ -1138,7 +1185,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1810) \u003creason\u003e"
     },
@@ -1159,7 +1206,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1811) \u003creason\u003e"
     },
@@ -1180,7 +1227,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1812) \u003creason\u003e"
     },
@@ -1201,7 +1248,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1813) \u003creason\u003e"
     },
@@ -1222,7 +1269,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "cli",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/cli",
+      "docUrl": "https://gofastr.dev/docs/cli",
       "docCommand": "gofastr docs cli",
       "suppress": "//gofastr:allow(GOFASTR1814) \u003creason\u003e"
     },
@@ -1243,7 +1290,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1815) \u003creason\u003e"
     },
@@ -1264,7 +1311,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1816) \u003creason\u003e"
     },
@@ -1285,7 +1332,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1817) \u003creason\u003e"
     },
@@ -1306,7 +1353,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "layouts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/layouts",
+      "docUrl": "https://gofastr.dev/docs/layouts",
       "docCommand": "gofastr docs layouts",
       "suppress": "//gofastr:allow(GOFASTR1818) \u003creason\u003e"
     },
@@ -1327,7 +1374,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1819) \u003creason\u003e"
     },
@@ -1348,7 +1395,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1820) \u003creason\u003e"
     },
@@ -1369,7 +1416,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1821) \u003creason\u003e"
     },
@@ -1390,7 +1437,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1822) \u003creason\u003e"
     },
@@ -1411,7 +1458,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1823) \u003creason\u003e"
     },
@@ -1432,7 +1479,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "i18n",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/i18n",
+      "docUrl": "https://gofastr.dev/docs/i18n",
       "docCommand": "gofastr docs i18n",
       "suppress": "//gofastr:allow(GOFASTR1824) \u003creason\u003e"
     },
@@ -1453,7 +1500,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1825) \u003creason\u003e"
     },
@@ -1474,7 +1521,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1826) \u003creason\u003e"
     },
@@ -1495,7 +1542,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1201) \u003creason\u003e"
     },
@@ -1516,7 +1563,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1202) \u003creason\u003e"
     },
@@ -1537,7 +1584,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1203) \u003creason\u003e"
     },
@@ -1558,7 +1605,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1204) \u003creason\u003e"
     },
@@ -1579,7 +1626,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1205) \u003creason\u003e"
     },
@@ -1600,7 +1647,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1206) \u003creason\u003e"
     },
@@ -1621,7 +1668,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "benchmarks",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/benchmarks",
+      "docUrl": "https://gofastr.dev/docs/benchmarks",
       "docCommand": "gofastr docs benchmarks",
       "suppress": "//gofastr:allow(GOFASTR1501) \u003creason\u003e"
     },
@@ -1642,7 +1689,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "includes",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/includes",
+      "docUrl": "https://gofastr.dev/docs/includes",
       "docCommand": "gofastr docs includes",
       "suppress": "//gofastr:allow(GOFASTR1502) \u003creason\u003e"
     },
@@ -1663,7 +1710,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "benchmarks",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/benchmarks",
+      "docUrl": "https://gofastr.dev/docs/benchmarks",
       "docCommand": "gofastr docs benchmarks",
       "suppress": "//gofastr:allow(GOFASTR1503) \u003creason\u003e"
     },
@@ -1684,7 +1731,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "testkit",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/testkit",
+      "docUrl": "https://gofastr.dev/docs/testkit",
       "docCommand": "gofastr docs testkit",
       "suppress": "//gofastr:allow(GOFASTR1101) \u003creason\u003e"
     },
@@ -1705,7 +1752,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "access-control",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/access-control",
+      "docUrl": "https://gofastr.dev/docs/access-control",
       "docCommand": "gofastr docs access-control",
       "suppress": "//gofastr:allow(GOFASTR1102) \u003creason\u003e"
     },
@@ -1726,7 +1773,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "testkit",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/testkit",
+      "docUrl": "https://gofastr.dev/docs/testkit",
       "docCommand": "gofastr docs testkit",
       "suppress": "//gofastr:allow(GOFASTR1103) \u003creason\u003e"
     },
@@ -1747,7 +1794,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1104) \u003creason\u003e"
     },
@@ -1768,7 +1815,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "testkit",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/testkit",
+      "docUrl": "https://gofastr.dev/docs/testkit",
       "docCommand": "gofastr docs testkit",
       "suppress": "//gofastr:allow(GOFASTR1105) \u003creason\u003e"
     },
@@ -1789,7 +1836,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "testkit",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/testkit",
+      "docUrl": "https://gofastr.dev/docs/testkit",
       "docCommand": "gofastr docs testkit",
       "suppress": "//gofastr:allow(GOFASTR1106) \u003creason\u003e"
     },
@@ -1811,7 +1858,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "hooks-and-transactions",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/hooks-and-transactions",
+      "docUrl": "https://gofastr.dev/docs/hooks-and-transactions",
       "docCommand": "gofastr docs hooks-and-transactions",
       "suppress": "//gofastr:allow(GOFASTR1107) \u003creason\u003e"
     },
@@ -1833,7 +1880,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "events",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/events",
+      "docUrl": "https://gofastr.dev/docs/events",
       "docCommand": "gofastr docs events",
       "suppress": "//gofastr:allow(GOFASTR1108) \u003creason\u003e"
     },
@@ -1855,7 +1902,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "access-control",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/access-control",
+      "docUrl": "https://gofastr.dev/docs/access-control",
       "docCommand": "gofastr docs access-control",
       "suppress": "//gofastr:allow(GOFASTR1109) \u003creason\u003e"
     },
@@ -1876,7 +1923,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1110) \u003creason\u003e"
     },
@@ -1897,7 +1944,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "entity-declarations",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/entity-declarations",
+      "docUrl": "https://gofastr.dev/docs/entity-declarations",
       "docCommand": "gofastr docs entity-declarations",
       "suppress": "//gofastr:allow(GOFASTR2001) \u003creason\u003e"
     },
@@ -1918,7 +1965,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "overview",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/overview",
+      "docUrl": "https://gofastr.dev/docs/overview",
       "docCommand": "gofastr docs overview",
       "suppress": "//gofastr:allow(GOFASTR2002) \u003creason\u003e"
     },
@@ -1939,9 +1986,72 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       ],
       "doc": "query-dsl",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/query-dsl",
+      "docUrl": "https://gofastr.dev/docs/query-dsl",
       "docCommand": "gofastr docs query-dsl",
       "suppress": "//gofastr:allow(GOFASTR2003) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2004",
+      "slug": "ai/entity-route-by-hand",
+      "title": "Hand-written route where an entity serves its own",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "A create, update or delete route is written by hand on a declared entity's own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another parent such as `/users/{id}/posts` are not reported.",
+      "why": "The entity already serves these verbs, with validation, hooks, owner and tenant scoping, events, OpenAPI and MCP tools. The hand-written route has only what its author remembered, and a scoping rule added to the entity later does not reach it.",
+      "fix": "Leave the verb to auto-CRUD and move the custom part into a hook (`framework.OnBeforeCreate`), or declare a named operation in the entity's `Endpoints`. If the route has to stay, write why: `//gofastr:allow(GOFASTR2004) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "app.Entity(\"posts\", entity.EntityConfig{Exposure: \u0026entity.ExposureConfig{CRUD: boolPtr(false)}})\nr.Post(\"/posts\", createPost)",
+          "good": "app.Entity(\"posts\", entity.EntityConfig{})\nframework.OnBeforeCreate[Post](app, \"posts\", fillSlug)"
+        }
+      ],
+      "doc": "entity-declarations",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/entity-declarations",
+      "docCommand": "gofastr docs entity-declarations",
+      "suppress": "//gofastr:allow(GOFASTR2004) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2005",
+      "slug": "ai/handrolled-component",
+      "title": "Markup written by hand where the kit has a component",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "Go code builds a table, dialog, tab strip, menu, select, form or similar from `core-ui/html`, `render.Tag` or an HTML string, and `framework/ui` or the widget presets ship that component. Reported once per file and component.",
+      "why": "The kit's component carries the keyboard handling, focus order, ARIA state, theme tokens, dark mode and phone layout. Markup written by hand starts with none of them, and it stays as it was when the kit's version is fixed.",
+      "fix": "Use the component the finding names. When it is close but not right, `framework/headless` has the same behaviour with no styling. Keep the markup only for something the kit does not have, and write why: `//gofastr:allow(GOFASTR2005) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "_ = html.Table(html.TableConfig{}, rows...)",
+          "good": "_ = ui.DataTable(ui.DataTableConfig{}, items, columns...)"
+        }
+      ],
+      "doc": "ui-capability-map",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/ui-capability-map",
+      "docCommand": "gofastr docs ui-capability-map",
+      "suppress": "//gofastr:allow(GOFASTR2005) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2006",
+      "slug": "ai/handrolled-script",
+      "title": "Client JavaScript outside the runtime",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata` and test scripts are not reported.",
+      "why": "The runtime already sends requests, swaps regions, polls and keeps signals from `data-cui-*` attributes. A separate script does not know when a client navigation or an island swap replaces the markup it bound, so its handlers go missing or run twice, and it loads on every page that links it.",
+      "fix": "Use the `data-cui-*` attribute that does the job (`gofastr docs runtime-contract`). For behaviour the runtime does not have, embed the file and register it: `registry.RegisterBehavior(\"name\", js, registry.Markers(\"[data-x]\"))`.",
+      "examples": [
+        {
+          "bad": "// static/orders.js\ndocument.querySelector(\"#save\").addEventListener(\"click\", () =\u003e fetch(\"/orders\", {method: \"POST\"}))",
+          "good": "//go:embed orders.js\nvar ordersJS string\n\nvar _ = registry.RegisterBehavior(\"orders\", ordersJS, registry.Markers(\"[data-orders]\"))"
+        }
+      ],
+      "doc": "runtime-contract",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/runtime-contract",
+      "docCommand": "gofastr docs runtime-contract",
+      "suppress": "//gofastr:allow(GOFASTR2006) \u003creason\u003e"
     }
   ]
 }
@@ -1969,7 +2079,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR0001) <reason>
@@ -2000,7 +2110,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR0001) \u003creason\u003e"
     }
@@ -2030,7 +2140,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR0002) <reason>
@@ -2061,7 +2171,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": true,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR0002) \u003creason\u003e"
     }
@@ -2091,7 +2201,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR0003) <reason>
@@ -2122,7 +2232,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR0003) \u003creason\u003e"
     }
@@ -2152,7 +2262,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR0004) <reason>
@@ -2183,7 +2293,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR0004) \u003creason\u003e"
     }
@@ -2216,7 +2326,7 @@ Example: two handlers claiming POST /orders
 
 Docs
   gofastr docs project-structure
-  https://donaldmurillo.github.io/gofastr/docs/project-structure
+  https://gofastr.dev/docs/project-structure
 
 Suppress once
   //gofastr:allow(GOFASTR1001) <reason>
@@ -2248,7 +2358,7 @@ Relax project-wide
       ],
       "doc": "project-structure",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1001) \u003creason\u003e"
     }
@@ -2282,7 +2392,7 @@ Example
 
 Docs
   gofastr docs project-structure
-  https://donaldmurillo.github.io/gofastr/docs/project-structure
+  https://gofastr.dev/docs/project-structure
 
 Suppress once
   //gofastr:allow(GOFASTR1002) <reason>
@@ -2313,7 +2423,7 @@ Relax project-wide
       ],
       "doc": "project-structure",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1002) \u003creason\u003e"
     }
@@ -2343,7 +2453,7 @@ Example
 
 Docs
   gofastr docs testkit
-  https://donaldmurillo.github.io/gofastr/docs/testkit
+  https://gofastr.dev/docs/testkit
 
 Suppress once
   //gofastr:allow(GOFASTR1003) <reason>
@@ -2374,7 +2484,7 @@ Relax project-wide
       ],
       "doc": "testkit",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/testkit",
+      "docUrl": "https://gofastr.dev/docs/testkit",
       "docCommand": "gofastr docs testkit",
       "suppress": "//gofastr:allow(GOFASTR1003) \u003creason\u003e"
     }
@@ -2415,7 +2525,7 @@ Example: pagination as navigation vs as an island
 
 Docs
   gofastr docs interactive-patterns
-  https://donaldmurillo.github.io/gofastr/docs/interactive-patterns
+  https://gofastr.dev/docs/interactive-patterns
 
 Suppress once
   //gofastr:allow(GOFASTR1004) <reason>
@@ -2447,7 +2557,7 @@ Relax project-wide
       ],
       "doc": "interactive-patterns",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/interactive-patterns",
+      "docUrl": "https://gofastr.dev/docs/interactive-patterns",
       "docCommand": "gofastr docs interactive-patterns",
       "suppress": "//gofastr:allow(GOFASTR1004) \u003creason\u003e"
     }
@@ -2476,7 +2586,7 @@ Example
 
 Docs
   gofastr docs project-structure
-  https://donaldmurillo.github.io/gofastr/docs/project-structure
+  https://gofastr.dev/docs/project-structure
 
 Suppress once
   //gofastr:allow(GOFASTR1005) <reason>
@@ -2507,7 +2617,7 @@ Relax project-wide
       ],
       "doc": "project-structure",
       "autofix": true,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1005) \u003creason\u003e"
     }
@@ -2550,7 +2660,7 @@ Example
 
 Docs
   gofastr docs project-structure
-  https://donaldmurillo.github.io/gofastr/docs/project-structure
+  https://gofastr.dev/docs/project-structure
 
 Suppress once
   //gofastr:allow(GOFASTR1006) <reason>
@@ -2581,9 +2691,74 @@ Relax project-wide
       ],
       "doc": "project-structure",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1006) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR1007
+
+GOFASTR1007  Routes on a router the app does not own
+routing · routing/foreign-router · default severity: info
+
+What
+  An app that uses the framework also builds an `http.NewServeMux`, registers
+  on net/http's default mux, or imports chi, gin, echo, gorilla/mux or fiber.
+
+Why
+  A route outside the app's router skips the default middleware (panic
+  recovery, security headers, the request timeout), the session and access
+  checks, and the lists other tools read: `/openapi.json`, introspection and
+  the route rules of `gofastr verify`. It works, and nothing else in the app
+  knows it is there.
+
+Fix
+  Register the route on `app.Router()` or a group of it. If another router has
+  to stay (a library that brings its own), mount it once under the app and say
+  why: `//gofastr:allow(GOFASTR1007) <why>`.
+
+Example
+  ✗ http.HandleFunc("/reports", listReports)
+  ✓ app.Router().GetFunc("/reports", listReports)
+
+Docs
+  gofastr docs endpoints
+  https://gofastr.dev/docs/endpoints
+
+Suppress once
+  //gofastr:allow(GOFASTR1007) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR1007: warn   # or off
+
+=== gofastr verify --explain GOFASTR1007 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR1007",
+      "slug": "routing/foreign-router",
+      "title": "Routes on a router the app does not own",
+      "capability": "routing",
+      "severity": "info",
+      "summary": "An app that uses the framework also builds an `http.NewServeMux`, registers on net/http's default mux, or imports chi, gin, echo, gorilla/mux or fiber.",
+      "why": "A route outside the app's router skips the default middleware (panic recovery, security headers, the request timeout), the session and access checks, and the lists other tools read: `/openapi.json`, introspection and the route rules of `gofastr verify`. It works, and nothing else in the app knows it is there.",
+      "fix": "Register the route on `app.Router()` or a group of it. If another router has to stay (a library that brings its own), mount it once under the app and say why: `//gofastr:allow(GOFASTR1007) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "http.HandleFunc(\"/reports\", listReports)",
+          "good": "app.Router().GetFunc(\"/reports\", listReports)"
+        }
+      ],
+      "doc": "endpoints",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/endpoints",
+      "docCommand": "gofastr docs endpoints",
+      "suppress": "//gofastr:allow(GOFASTR1007) \u003creason\u003e"
     }
   ]
 }
@@ -2614,7 +2789,7 @@ Example
 
 Docs
   gofastr docs entity-declarations
-  https://donaldmurillo.github.io/gofastr/docs/entity-declarations
+  https://gofastr.dev/docs/entity-declarations
 
 Suppress once
   //gofastr:allow(GOFASTR1901) <reason>
@@ -2645,7 +2820,7 @@ Relax project-wide
       ],
       "doc": "entity-declarations",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/entity-declarations",
+      "docUrl": "https://gofastr.dev/docs/entity-declarations",
       "docCommand": "gofastr docs entity-declarations",
       "suppress": "//gofastr:allow(GOFASTR1901) \u003creason\u003e"
     }
@@ -2679,7 +2854,7 @@ Example
 
 Docs
   gofastr docs access-control
-  https://donaldmurillo.github.io/gofastr/docs/access-control
+  https://gofastr.dev/docs/access-control
 
 Suppress once
   //gofastr:allow(GOFASTR1902) <reason>
@@ -2710,7 +2885,7 @@ Relax project-wide
       ],
       "doc": "access-control",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/access-control",
+      "docUrl": "https://gofastr.dev/docs/access-control",
       "docCommand": "gofastr docs access-control",
       "suppress": "//gofastr:allow(GOFASTR1902) \u003creason\u003e"
     }
@@ -2749,7 +2924,7 @@ Example: a manager nothing reads from
 
 Docs
   gofastr docs auth
-  https://donaldmurillo.github.io/gofastr/docs/auth
+  https://gofastr.dev/docs/auth
 
 Suppress once
   //gofastr:allow(GOFASTR1903) <reason>
@@ -2781,7 +2956,7 @@ Relax project-wide
       ],
       "doc": "auth",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/auth",
+      "docUrl": "https://gofastr.dev/docs/auth",
       "docCommand": "gofastr docs auth",
       "suppress": "//gofastr:allow(GOFASTR1903) \u003creason\u003e"
     }
@@ -2820,7 +2995,7 @@ Example
 
 Docs
   gofastr docs access-control
-  https://donaldmurillo.github.io/gofastr/docs/access-control
+  https://gofastr.dev/docs/access-control
 
 Suppress once
   //gofastr:allow(GOFASTR1904) <reason>
@@ -2851,7 +3026,7 @@ Relax project-wide
       ],
       "doc": "access-control",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/access-control",
+      "docUrl": "https://gofastr.dev/docs/access-control",
       "docCommand": "gofastr docs access-control",
       "suppress": "//gofastr:allow(GOFASTR1904) \u003creason\u003e"
     }
@@ -2883,7 +3058,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1401) <reason>
@@ -2914,7 +3089,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1401) \u003creason\u003e"
     }
@@ -2945,7 +3120,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1402) <reason>
@@ -2976,7 +3151,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1402) \u003creason\u003e"
     }
@@ -3010,7 +3185,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1403) <reason>
@@ -3041,7 +3216,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1403) \u003creason\u003e"
     }
@@ -3076,7 +3251,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1404) <reason>
@@ -3107,7 +3282,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": true,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1404) \u003creason\u003e"
     }
@@ -3138,7 +3313,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1405) <reason>
@@ -3169,7 +3344,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1405) \u003creason\u003e"
     }
@@ -3212,7 +3387,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1406) <reason>
@@ -3243,7 +3418,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1406) \u003creason\u003e"
     }
@@ -3291,7 +3466,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1407) <reason>
@@ -3322,7 +3497,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1407) \u003creason\u003e"
     }
@@ -3365,7 +3540,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1408) <reason>
@@ -3396,7 +3571,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1408) \u003creason\u003e"
     }
@@ -3439,7 +3614,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1409) <reason>
@@ -3470,7 +3645,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1409) \u003creason\u003e"
     }
@@ -3521,7 +3696,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1410) <reason>
@@ -3552,7 +3727,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1410) \u003creason\u003e"
     }
@@ -3594,7 +3769,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1411) <reason>
@@ -3625,7 +3800,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1411) \u003creason\u003e"
     }
@@ -3663,7 +3838,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1412) <reason>
@@ -3694,7 +3869,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1412) \u003creason\u003e"
     }
@@ -3735,7 +3910,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1413) <reason>
@@ -3770,7 +3945,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1413) \u003creason\u003e"
     }
@@ -3835,7 +4010,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1414) <reason>
@@ -3866,7 +4041,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1414) \u003creason\u003e"
     }
@@ -3921,7 +4096,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1415) <reason>
@@ -3952,7 +4127,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1415) \u003creason\u003e"
     }
@@ -4008,7 +4183,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1416) <reason>
@@ -4039,7 +4214,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1416) \u003creason\u003e"
     }
@@ -4098,7 +4273,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1417) <reason>
@@ -4129,7 +4304,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1417) \u003creason\u003e"
     }
@@ -4178,7 +4353,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1418) <reason>
@@ -4209,9 +4384,77 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1418) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR1419
+
+GOFASTR1419  A protection the framework ships on is turned off
+security · security/safe-default-off · default severity: info
+
+What
+  The code calls an option that drops a protection
+  (`framework.WithoutDefaultMiddleware`, `auth.WithCSRFSkipPaths`,
+  `semantic.WithInsecureDisabledAuth`, `AllowCrossOwner`, `AllowCrossTenant`)
+  or sets one to true (`DisablePKCE`, `AllowInMemoryStores`,
+  `AllowPrivateNetworks`, `DisableToken`, `PublicOpenAPI` and the rest). A
+  value read from a variable is not reported.
+
+Why
+  Each option exists because some app needs it, so this is a question and not
+  a mistake. The risk is an option set to get past an error during development
+  and never set back: the app keeps working, and the protection is gone in
+  production.
+
+Fix
+  Remove the option, or write the reason on the line:
+  `//gofastr:allow(GOFASTR1419) <why>`. `gofastr verify --report` lists the
+  reasons on record.
+
+Example
+  ✗ app = framework.NewApp(framework.WithoutDefaultMiddleware())
+  ✓ app = framework.NewApp()
+
+Docs
+  gofastr docs security
+  https://gofastr.dev/docs/security
+
+Suppress once
+  //gofastr:allow(GOFASTR1419) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR1419: warn   # or off
+
+=== gofastr verify --explain GOFASTR1419 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR1419",
+      "slug": "security/safe-default-off",
+      "title": "A protection the framework ships on is turned off",
+      "capability": "security",
+      "severity": "info",
+      "summary": "The code calls an option that drops a protection (`framework.WithoutDefaultMiddleware`, `auth.WithCSRFSkipPaths`, `semantic.WithInsecureDisabledAuth`, `AllowCrossOwner`, `AllowCrossTenant`) or sets one to true (`DisablePKCE`, `AllowInMemoryStores`, `AllowPrivateNetworks`, `DisableToken`, `PublicOpenAPI` and the rest). A value read from a variable is not reported.",
+      "why": "Each option exists because some app needs it, so this is a question and not a mistake. The risk is an option set to get past an error during development and never set back: the app keeps working, and the protection is gone in production.",
+      "fix": "Remove the option, or write the reason on the line: `//gofastr:allow(GOFASTR1419) \u003cwhy\u003e`. `gofastr verify --report` lists the reasons on record.",
+      "examples": [
+        {
+          "bad": "app = framework.NewApp(framework.WithoutDefaultMiddleware())",
+          "good": "app = framework.NewApp()"
+        }
+      ],
+      "doc": "security",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/security",
+      "docCommand": "gofastr docs security",
+      "suppress": "//gofastr:allow(GOFASTR1419) \u003creason\u003e"
     }
   ]
 }
@@ -4248,7 +4491,7 @@ Example
 
 Docs
   gofastr docs hooks-and-transactions
-  https://donaldmurillo.github.io/gofastr/docs/hooks-and-transactions
+  https://gofastr.dev/docs/hooks-and-transactions
 
 Suppress once
   //gofastr:allow(GOFASTR1601) <reason>
@@ -4283,7 +4526,7 @@ Relax project-wide
       ],
       "doc": "hooks-and-transactions",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/hooks-and-transactions",
+      "docUrl": "https://gofastr.dev/docs/hooks-and-transactions",
       "docCommand": "gofastr docs hooks-and-transactions",
       "suppress": "//gofastr:allow(GOFASTR1601) \u003creason\u003e"
     }
@@ -4312,7 +4555,7 @@ Example
 
 Docs
   gofastr docs entity-declarations
-  https://donaldmurillo.github.io/gofastr/docs/entity-declarations
+  https://gofastr.dev/docs/entity-declarations
 
 Suppress once
   //gofastr:allow(GOFASTR1701) <reason>
@@ -4343,7 +4586,7 @@ Relax project-wide
       ],
       "doc": "entity-declarations",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/entity-declarations",
+      "docUrl": "https://gofastr.dev/docs/entity-declarations",
       "docCommand": "gofastr docs entity-declarations",
       "suppress": "//gofastr:allow(GOFASTR1701) \u003creason\u003e"
     }
@@ -4375,7 +4618,7 @@ Example
 
 Docs
   gofastr docs access-control
-  https://donaldmurillo.github.io/gofastr/docs/access-control
+  https://gofastr.dev/docs/access-control
 
 Suppress once
   //gofastr:allow(GOFASTR1702) <reason>
@@ -4406,7 +4649,7 @@ Relax project-wide
       ],
       "doc": "access-control",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/access-control",
+      "docUrl": "https://gofastr.dev/docs/access-control",
       "docCommand": "gofastr docs access-control",
       "suppress": "//gofastr:allow(GOFASTR1702) \u003creason\u003e"
     }
@@ -4452,7 +4695,7 @@ Example
 
 Docs
   gofastr docs auth
-  https://donaldmurillo.github.io/gofastr/docs/auth
+  https://gofastr.dev/docs/auth
 
 Suppress once
   //gofastr:allow(GOFASTR1703) <reason>
@@ -4483,7 +4726,7 @@ Relax project-wide
       ],
       "doc": "auth",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/auth",
+      "docUrl": "https://gofastr.dev/docs/auth",
       "docCommand": "gofastr docs auth",
       "suppress": "//gofastr:allow(GOFASTR1703) \u003creason\u003e"
     }
@@ -4514,7 +4757,7 @@ Example: core reaching up into the framework
 
 Docs
   gofastr docs project-structure
-  https://donaldmurillo.github.io/gofastr/docs/project-structure
+  https://gofastr.dev/docs/project-structure
 
 Suppress once
   //gofastr:allow(GOFASTR1301) <reason>
@@ -4546,7 +4789,7 @@ Relax project-wide
       ],
       "doc": "project-structure",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1301) \u003creason\u003e"
     }
@@ -4577,7 +4820,7 @@ Example
 
 Docs
   gofastr docs project-structure
-  https://donaldmurillo.github.io/gofastr/docs/project-structure
+  https://gofastr.dev/docs/project-structure
 
 Suppress once
   //gofastr:allow(GOFASTR1302) <reason>
@@ -4608,7 +4851,7 @@ Relax project-wide
       ],
       "doc": "project-structure",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/project-structure",
+      "docUrl": "https://gofastr.dev/docs/project-structure",
       "docCommand": "gofastr docs project-structure",
       "suppress": "//gofastr:allow(GOFASTR1302) \u003creason\u003e"
     }
@@ -4651,7 +4894,7 @@ Example
 
 Docs
   gofastr docs ui-getting-started
-  https://donaldmurillo.github.io/gofastr/docs/ui-getting-started
+  https://gofastr.dev/docs/ui-getting-started
 
 Suppress once
   //gofastr:allow(GOFASTR1801) <reason>
@@ -4686,7 +4929,7 @@ Relax project-wide
       ],
       "doc": "ui-getting-started",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/ui-getting-started",
+      "docUrl": "https://gofastr.dev/docs/ui-getting-started",
       "docCommand": "gofastr docs ui-getting-started",
       "suppress": "//gofastr:allow(GOFASTR1801) \u003creason\u003e"
     }
@@ -4717,7 +4960,7 @@ Example
 
 Docs
   gofastr docs runtime-contract
-  https://donaldmurillo.github.io/gofastr/docs/runtime-contract
+  https://gofastr.dev/docs/runtime-contract
 
 Suppress once
   //gofastr:allow(GOFASTR1802) <reason>
@@ -4748,7 +4991,7 @@ Relax project-wide
       ],
       "doc": "runtime-contract",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/runtime-contract",
+      "docUrl": "https://gofastr.dev/docs/runtime-contract",
       "docCommand": "gofastr docs runtime-contract",
       "suppress": "//gofastr:allow(GOFASTR1802) \u003creason\u003e"
     }
@@ -4779,7 +5022,7 @@ Example
 
 Docs
   gofastr docs reactivity
-  https://donaldmurillo.github.io/gofastr/docs/reactivity
+  https://gofastr.dev/docs/reactivity
 
 Suppress once
   //gofastr:allow(GOFASTR1803) <reason>
@@ -4810,7 +5053,7 @@ Relax project-wide
       ],
       "doc": "reactivity",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/reactivity",
+      "docUrl": "https://gofastr.dev/docs/reactivity",
       "docCommand": "gofastr docs reactivity",
       "suppress": "//gofastr:allow(GOFASTR1803) \u003creason\u003e"
     }
@@ -4841,7 +5084,7 @@ Example
 
 Docs
   gofastr docs theming
-  https://donaldmurillo.github.io/gofastr/docs/theming
+  https://gofastr.dev/docs/theming
 
 Suppress once
   //gofastr:allow(GOFASTR1804) <reason>
@@ -4872,7 +5115,7 @@ Relax project-wide
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1804) \u003creason\u003e"
     }
@@ -4906,7 +5149,7 @@ Example
 
 Docs
   gofastr docs security
-  https://donaldmurillo.github.io/gofastr/docs/security
+  https://gofastr.dev/docs/security
 
 Suppress once
   //gofastr:allow(GOFASTR1805) <reason>
@@ -4937,7 +5180,7 @@ Relax project-wide
       ],
       "doc": "security",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/security",
+      "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1805) \u003creason\u003e"
     }
@@ -4974,7 +5217,7 @@ Example
 
 Docs
   gofastr docs theming
-  https://donaldmurillo.github.io/gofastr/docs/theming
+  https://gofastr.dev/docs/theming
 
 Suppress once
   //gofastr:allow(GOFASTR1806) <reason>
@@ -5005,7 +5248,7 @@ Relax project-wide
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1806) \u003creason\u003e"
     }
@@ -5042,7 +5285,7 @@ Example
 
 Docs
   gofastr docs theming
-  https://donaldmurillo.github.io/gofastr/docs/theming
+  https://gofastr.dev/docs/theming
 
 Suppress once
   //gofastr:allow(GOFASTR1807) <reason>
@@ -5073,7 +5316,7 @@ Relax project-wide
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1807) \u003creason\u003e"
     }
@@ -5123,7 +5366,7 @@ Example
 
 Docs
   gofastr docs theming
-  https://donaldmurillo.github.io/gofastr/docs/theming
+  https://gofastr.dev/docs/theming
 
 Suppress once
   //gofastr:allow(GOFASTR1808) <reason>
@@ -5154,7 +5397,7 @@ Relax project-wide
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1808) \u003creason\u003e"
     }
@@ -5198,7 +5441,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR1809) <reason>
@@ -5229,7 +5472,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1809) \u003creason\u003e"
     }
@@ -5264,7 +5507,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR1810) <reason>
@@ -5295,7 +5538,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1810) \u003creason\u003e"
     }
@@ -5327,7 +5570,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR1811) <reason>
@@ -5358,7 +5601,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1811) \u003creason\u003e"
     }
@@ -5392,7 +5635,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR1812) <reason>
@@ -5423,7 +5666,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1812) \u003creason\u003e"
     }
@@ -5458,7 +5701,7 @@ Example
 
 Docs
   gofastr docs accessibility
-  https://donaldmurillo.github.io/gofastr/docs/accessibility
+  https://gofastr.dev/docs/accessibility
 
 Suppress once
   //gofastr:allow(GOFASTR1813) <reason>
@@ -5489,7 +5732,7 @@ Relax project-wide
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1813) \u003creason\u003e"
     }
@@ -5529,7 +5772,7 @@ Example
 
 Docs
   gofastr docs cli
-  https://donaldmurillo.github.io/gofastr/docs/cli
+  https://gofastr.dev/docs/cli
 
 Suppress once
   //gofastr:allow(GOFASTR1814) <reason>
@@ -5560,7 +5803,7 @@ Relax project-wide
       ],
       "doc": "cli",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/cli",
+      "docUrl": "https://gofastr.dev/docs/cli",
       "docCommand": "gofastr docs cli",
       "suppress": "//gofastr:allow(GOFASTR1814) \u003creason\u003e"
     }
@@ -5595,7 +5838,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR1815) <reason>
@@ -5626,7 +5869,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1815) \u003creason\u003e"
     }
@@ -5671,7 +5914,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR1816) <reason>
@@ -5702,7 +5945,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1816) \u003creason\u003e"
     }
@@ -5749,7 +5992,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR1817) <reason>
@@ -5780,7 +6023,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1817) \u003creason\u003e"
     }
@@ -5821,7 +6064,7 @@ Example
 
 Docs
   gofastr docs layouts
-  https://donaldmurillo.github.io/gofastr/docs/layouts
+  https://gofastr.dev/docs/layouts
 
 Suppress once
   //gofastr:allow(GOFASTR1818) <reason>
@@ -5852,7 +6095,7 @@ Relax project-wide
       ],
       "doc": "layouts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/layouts",
+      "docUrl": "https://gofastr.dev/docs/layouts",
       "docCommand": "gofastr docs layouts",
       "suppress": "//gofastr:allow(GOFASTR1818) \u003creason\u003e"
     }
@@ -5887,7 +6130,7 @@ Example
 
 Docs
   gofastr docs theming
-  https://donaldmurillo.github.io/gofastr/docs/theming
+  https://gofastr.dev/docs/theming
 
 Suppress once
   //gofastr:allow(GOFASTR1819) <reason>
@@ -5918,7 +6161,7 @@ Relax project-wide
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1819) \u003creason\u003e"
     }
@@ -5952,7 +6195,7 @@ Example
 
 Docs
   gofastr docs theming
-  https://donaldmurillo.github.io/gofastr/docs/theming
+  https://gofastr.dev/docs/theming
 
 Suppress once
   //gofastr:allow(GOFASTR1820) <reason>
@@ -5983,7 +6226,7 @@ Relax project-wide
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1820) \u003creason\u003e"
     }
@@ -6017,7 +6260,7 @@ Example
 
 Docs
   gofastr docs theming
-  https://donaldmurillo.github.io/gofastr/docs/theming
+  https://gofastr.dev/docs/theming
 
 Suppress once
   //gofastr:allow(GOFASTR1821) <reason>
@@ -6048,7 +6291,7 @@ Relax project-wide
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1821) \u003creason\u003e"
     }
@@ -6089,7 +6332,7 @@ Example
 
 Docs
   gofastr docs theming
-  https://donaldmurillo.github.io/gofastr/docs/theming
+  https://gofastr.dev/docs/theming
 
 Suppress once
   //gofastr:allow(GOFASTR1822) <reason>
@@ -6120,7 +6363,7 @@ Relax project-wide
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1822) \u003creason\u003e"
     }
@@ -6179,7 +6422,7 @@ Example
 
 Docs
   gofastr docs theming
-  https://donaldmurillo.github.io/gofastr/docs/theming
+  https://gofastr.dev/docs/theming
 
 Suppress once
   //gofastr:allow(GOFASTR1823) <reason>
@@ -6210,7 +6453,7 @@ Relax project-wide
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1823) \u003creason\u003e"
     }
@@ -6254,7 +6497,7 @@ Example
 
 Docs
   gofastr docs i18n
-  https://donaldmurillo.github.io/gofastr/docs/i18n
+  https://gofastr.dev/docs/i18n
 
 Suppress once
   //gofastr:allow(GOFASTR1824) <reason>
@@ -6285,7 +6528,7 @@ Relax project-wide
       ],
       "doc": "i18n",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/i18n",
+      "docUrl": "https://gofastr.dev/docs/i18n",
       "docCommand": "gofastr docs i18n",
       "suppress": "//gofastr:allow(GOFASTR1824) \u003creason\u003e"
     }
@@ -6318,7 +6561,7 @@ Example
 
 Docs
   gofastr docs theming
-  https://donaldmurillo.github.io/gofastr/docs/theming
+  https://gofastr.dev/docs/theming
 
 Suppress once
   //gofastr:allow(GOFASTR1825) <reason>
@@ -6349,7 +6592,7 @@ Relax project-wide
       ],
       "doc": "theming",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/theming",
+      "docUrl": "https://gofastr.dev/docs/theming",
       "docCommand": "gofastr docs theming",
       "suppress": "//gofastr:allow(GOFASTR1825) \u003creason\u003e"
     }
@@ -6386,7 +6629,7 @@ Example
 
 Docs
   gofastr docs accessibility
-  https://donaldmurillo.github.io/gofastr/docs/accessibility
+  https://gofastr.dev/docs/accessibility
 
 Suppress once
   //gofastr:allow(GOFASTR1826) <reason>
@@ -6417,7 +6660,7 @@ Relax project-wide
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1826) \u003creason\u003e"
     }
@@ -6448,7 +6691,7 @@ Example
 
 Docs
   gofastr docs accessibility
-  https://donaldmurillo.github.io/gofastr/docs/accessibility
+  https://gofastr.dev/docs/accessibility
 
 Suppress once
   //gofastr:allow(GOFASTR1201) <reason>
@@ -6479,7 +6722,7 @@ Relax project-wide
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1201) \u003creason\u003e"
     }
@@ -6509,7 +6752,7 @@ Example
 
 Docs
   gofastr docs accessibility
-  https://donaldmurillo.github.io/gofastr/docs/accessibility
+  https://gofastr.dev/docs/accessibility
 
 Suppress once
   //gofastr:allow(GOFASTR1202) <reason>
@@ -6540,7 +6783,7 @@ Relax project-wide
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1202) \u003creason\u003e"
     }
@@ -6570,7 +6813,7 @@ Example
 
 Docs
   gofastr docs accessibility
-  https://donaldmurillo.github.io/gofastr/docs/accessibility
+  https://gofastr.dev/docs/accessibility
 
 Suppress once
   //gofastr:allow(GOFASTR1203) <reason>
@@ -6601,7 +6844,7 @@ Relax project-wide
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1203) \u003creason\u003e"
     }
@@ -6633,7 +6876,7 @@ Example
 
 Docs
   gofastr docs accessibility
-  https://donaldmurillo.github.io/gofastr/docs/accessibility
+  https://gofastr.dev/docs/accessibility
 
 Suppress once
   //gofastr:allow(GOFASTR1204) <reason>
@@ -6664,7 +6907,7 @@ Relax project-wide
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1204) \u003creason\u003e"
     }
@@ -6694,7 +6937,7 @@ Example
 
 Docs
   gofastr docs accessibility
-  https://donaldmurillo.github.io/gofastr/docs/accessibility
+  https://gofastr.dev/docs/accessibility
 
 Suppress once
   //gofastr:allow(GOFASTR1205) <reason>
@@ -6725,7 +6968,7 @@ Relax project-wide
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1205) \u003creason\u003e"
     }
@@ -6755,7 +6998,7 @@ Example
 
 Docs
   gofastr docs accessibility
-  https://donaldmurillo.github.io/gofastr/docs/accessibility
+  https://gofastr.dev/docs/accessibility
 
 Suppress once
   //gofastr:allow(GOFASTR1206) <reason>
@@ -6786,7 +7029,7 @@ Relax project-wide
       ],
       "doc": "accessibility",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/accessibility",
+      "docUrl": "https://gofastr.dev/docs/accessibility",
       "docCommand": "gofastr docs accessibility",
       "suppress": "//gofastr:allow(GOFASTR1206) \u003creason\u003e"
     }
@@ -6823,7 +7066,7 @@ Example
 
 Docs
   gofastr docs benchmarks
-  https://donaldmurillo.github.io/gofastr/docs/benchmarks
+  https://gofastr.dev/docs/benchmarks
 
 Suppress once
   //gofastr:allow(GOFASTR1501) <reason>
@@ -6854,7 +7097,7 @@ Relax project-wide
       ],
       "doc": "benchmarks",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/benchmarks",
+      "docUrl": "https://gofastr.dev/docs/benchmarks",
       "docCommand": "gofastr docs benchmarks",
       "suppress": "//gofastr:allow(GOFASTR1501) \u003creason\u003e"
     }
@@ -6886,7 +7129,7 @@ Example
 
 Docs
   gofastr docs includes
-  https://donaldmurillo.github.io/gofastr/docs/includes
+  https://gofastr.dev/docs/includes
 
 Suppress once
   //gofastr:allow(GOFASTR1502) <reason>
@@ -6917,7 +7160,7 @@ Relax project-wide
       ],
       "doc": "includes",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/includes",
+      "docUrl": "https://gofastr.dev/docs/includes",
       "docCommand": "gofastr docs includes",
       "suppress": "//gofastr:allow(GOFASTR1502) \u003creason\u003e"
     }
@@ -6950,7 +7193,7 @@ Example
 
 Docs
   gofastr docs benchmarks
-  https://donaldmurillo.github.io/gofastr/docs/benchmarks
+  https://gofastr.dev/docs/benchmarks
 
 Suppress once
   //gofastr:allow(GOFASTR1503) <reason>
@@ -6981,7 +7224,7 @@ Relax project-wide
       ],
       "doc": "benchmarks",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/benchmarks",
+      "docUrl": "https://gofastr.dev/docs/benchmarks",
       "docCommand": "gofastr docs benchmarks",
       "suppress": "//gofastr:allow(GOFASTR1503) \u003creason\u003e"
     }
@@ -7016,7 +7259,7 @@ Example
 
 Docs
   gofastr docs testkit
-  https://donaldmurillo.github.io/gofastr/docs/testkit
+  https://gofastr.dev/docs/testkit
 
 Suppress once
   //gofastr:allow(GOFASTR1101) <reason>
@@ -7047,7 +7290,7 @@ Relax project-wide
       ],
       "doc": "testkit",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/testkit",
+      "docUrl": "https://gofastr.dev/docs/testkit",
       "docCommand": "gofastr docs testkit",
       "suppress": "//gofastr:allow(GOFASTR1101) \u003creason\u003e"
     }
@@ -7077,7 +7320,7 @@ Example
 
 Docs
   gofastr docs access-control
-  https://donaldmurillo.github.io/gofastr/docs/access-control
+  https://gofastr.dev/docs/access-control
 
 Suppress once
   //gofastr:allow(GOFASTR1102) <reason>
@@ -7108,7 +7351,7 @@ Relax project-wide
       ],
       "doc": "access-control",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/access-control",
+      "docUrl": "https://gofastr.dev/docs/access-control",
       "docCommand": "gofastr docs access-control",
       "suppress": "//gofastr:allow(GOFASTR1102) \u003creason\u003e"
     }
@@ -7139,7 +7382,7 @@ Example
 
 Docs
   gofastr docs testkit
-  https://donaldmurillo.github.io/gofastr/docs/testkit
+  https://gofastr.dev/docs/testkit
 
 Suppress once
   //gofastr:allow(GOFASTR1103) <reason>
@@ -7170,7 +7413,7 @@ Relax project-wide
       ],
       "doc": "testkit",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/testkit",
+      "docUrl": "https://gofastr.dev/docs/testkit",
       "docCommand": "gofastr docs testkit",
       "suppress": "//gofastr:allow(GOFASTR1103) \u003creason\u003e"
     }
@@ -7204,7 +7447,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR1104) <reason>
@@ -7235,7 +7478,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1104) \u003creason\u003e"
     }
@@ -7268,7 +7511,7 @@ Example
 
 Docs
   gofastr docs testkit
-  https://donaldmurillo.github.io/gofastr/docs/testkit
+  https://gofastr.dev/docs/testkit
 
 Suppress once
   //gofastr:allow(GOFASTR1105) <reason>
@@ -7299,7 +7542,7 @@ Relax project-wide
       ],
       "doc": "testkit",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/testkit",
+      "docUrl": "https://gofastr.dev/docs/testkit",
       "docCommand": "gofastr docs testkit",
       "suppress": "//gofastr:allow(GOFASTR1105) \u003creason\u003e"
     }
@@ -7331,7 +7574,7 @@ Example
 
 Docs
   gofastr docs testkit
-  https://donaldmurillo.github.io/gofastr/docs/testkit
+  https://gofastr.dev/docs/testkit
 
 Suppress once
   //gofastr:allow(GOFASTR1106) <reason>
@@ -7362,7 +7605,7 @@ Relax project-wide
       ],
       "doc": "testkit",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/testkit",
+      "docUrl": "https://gofastr.dev/docs/testkit",
       "docCommand": "gofastr docs testkit",
       "suppress": "//gofastr:allow(GOFASTR1106) \u003creason\u003e"
     }
@@ -7397,7 +7640,7 @@ Example: registered but never exercised
 
 Docs
   gofastr docs hooks-and-transactions
-  https://donaldmurillo.github.io/gofastr/docs/hooks-and-transactions
+  https://gofastr.dev/docs/hooks-and-transactions
 
 Suppress once
   //gofastr:allow(GOFASTR1107) <reason>
@@ -7429,7 +7672,7 @@ Relax project-wide
       ],
       "doc": "hooks-and-transactions",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/hooks-and-transactions",
+      "docUrl": "https://gofastr.dev/docs/hooks-and-transactions",
       "docCommand": "gofastr docs hooks-and-transactions",
       "suppress": "//gofastr:allow(GOFASTR1107) \u003creason\u003e"
     }
@@ -7463,7 +7706,7 @@ Example: subscribed to a type nothing publishes
 
 Docs
   gofastr docs events
-  https://donaldmurillo.github.io/gofastr/docs/events
+  https://gofastr.dev/docs/events
 
 Suppress once
   //gofastr:allow(GOFASTR1108) <reason>
@@ -7495,7 +7738,7 @@ Relax project-wide
       ],
       "doc": "events",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/events",
+      "docUrl": "https://gofastr.dev/docs/events",
       "docCommand": "gofastr docs events",
       "suppress": "//gofastr:allow(GOFASTR1108) \u003creason\u003e"
     }
@@ -7529,7 +7772,7 @@ Example: granted but never authenticated as
 
 Docs
   gofastr docs access-control
-  https://donaldmurillo.github.io/gofastr/docs/access-control
+  https://gofastr.dev/docs/access-control
 
 Suppress once
   //gofastr:allow(GOFASTR1109) <reason>
@@ -7561,7 +7804,7 @@ Relax project-wide
       ],
       "doc": "access-control",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/access-control",
+      "docUrl": "https://gofastr.dev/docs/access-control",
       "docCommand": "gofastr docs access-control",
       "suppress": "//gofastr:allow(GOFASTR1109) \u003creason\u003e"
     }
@@ -7596,7 +7839,7 @@ Example
 
 Docs
   gofastr docs contracts
-  https://donaldmurillo.github.io/gofastr/docs/contracts
+  https://gofastr.dev/docs/contracts
 
 Suppress once
   //gofastr:allow(GOFASTR1110) <reason>
@@ -7627,7 +7870,7 @@ Relax project-wide
       ],
       "doc": "contracts",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/contracts",
+      "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR1110) \u003creason\u003e"
     }
@@ -7662,7 +7905,7 @@ Example
 
 Docs
   gofastr docs entity-declarations
-  https://donaldmurillo.github.io/gofastr/docs/entity-declarations
+  https://gofastr.dev/docs/entity-declarations
 
 Suppress once
   //gofastr:allow(GOFASTR2001) <reason>
@@ -7693,7 +7936,7 @@ Relax project-wide
       ],
       "doc": "entity-declarations",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/entity-declarations",
+      "docUrl": "https://gofastr.dev/docs/entity-declarations",
       "docCommand": "gofastr docs entity-declarations",
       "suppress": "//gofastr:allow(GOFASTR2001) \u003creason\u003e"
     }
@@ -7724,7 +7967,7 @@ Example
 
 Docs
   gofastr docs overview
-  https://donaldmurillo.github.io/gofastr/docs/overview
+  https://gofastr.dev/docs/overview
 
 Suppress once
   //gofastr:allow(GOFASTR2002) <reason>
@@ -7755,7 +7998,7 @@ Relax project-wide
       ],
       "doc": "overview",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/overview",
+      "docUrl": "https://gofastr.dev/docs/overview",
       "docCommand": "gofastr docs overview",
       "suppress": "//gofastr:allow(GOFASTR2002) \u003creason\u003e"
     }
@@ -7787,7 +8030,7 @@ Example
 
 Docs
   gofastr docs query-dsl
-  https://donaldmurillo.github.io/gofastr/docs/query-dsl
+  https://gofastr.dev/docs/query-dsl
 
 Suppress once
   //gofastr:allow(GOFASTR2003) <reason>
@@ -7818,9 +8061,213 @@ Relax project-wide
       ],
       "doc": "query-dsl",
       "autofix": false,
-      "docUrl": "https://donaldmurillo.github.io/gofastr/docs/query-dsl",
+      "docUrl": "https://gofastr.dev/docs/query-dsl",
       "docCommand": "gofastr docs query-dsl",
       "suppress": "//gofastr:allow(GOFASTR2003) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2004
+
+GOFASTR2004  Hand-written route where an entity serves its own
+ai · ai/entity-route-by-hand · default severity: info
+
+What
+  A create, update or delete route is written by hand on a declared entity's
+  own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path
+  such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another
+  parent such as `/users/{id}/posts` are not reported.
+
+Why
+  The entity already serves these verbs, with validation, hooks, owner and
+  tenant scoping, events, OpenAPI and MCP tools. The hand-written route has
+  only what its author remembered, and a scoping rule added to the entity
+  later does not reach it.
+
+Fix
+  Leave the verb to auto-CRUD and move the custom part into a hook
+  (`framework.OnBeforeCreate`), or declare a named operation in the entity's
+  `Endpoints`. If the route has to stay, write why:
+  `//gofastr:allow(GOFASTR2004) <why>`.
+
+Example
+  ✗ app.Entity("posts", entity.EntityConfig{Exposure: &entity.ExposureConfig{CRUD: boolPtr(false)}})
+  ✗ r.Post("/posts", createPost)
+  ✓ app.Entity("posts", entity.EntityConfig{})
+  ✓ framework.OnBeforeCreate[Post](app, "posts", fillSlug)
+
+Docs
+  gofastr docs entity-declarations
+  https://gofastr.dev/docs/entity-declarations
+
+Suppress once
+  //gofastr:allow(GOFASTR2004) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2004: warn   # or off
+
+=== gofastr verify --explain GOFASTR2004 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2004",
+      "slug": "ai/entity-route-by-hand",
+      "title": "Hand-written route where an entity serves its own",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "A create, update or delete route is written by hand on a declared entity's own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another parent such as `/users/{id}/posts` are not reported.",
+      "why": "The entity already serves these verbs, with validation, hooks, owner and tenant scoping, events, OpenAPI and MCP tools. The hand-written route has only what its author remembered, and a scoping rule added to the entity later does not reach it.",
+      "fix": "Leave the verb to auto-CRUD and move the custom part into a hook (`framework.OnBeforeCreate`), or declare a named operation in the entity's `Endpoints`. If the route has to stay, write why: `//gofastr:allow(GOFASTR2004) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "app.Entity(\"posts\", entity.EntityConfig{Exposure: \u0026entity.ExposureConfig{CRUD: boolPtr(false)}})\nr.Post(\"/posts\", createPost)",
+          "good": "app.Entity(\"posts\", entity.EntityConfig{})\nframework.OnBeforeCreate[Post](app, \"posts\", fillSlug)"
+        }
+      ],
+      "doc": "entity-declarations",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/entity-declarations",
+      "docCommand": "gofastr docs entity-declarations",
+      "suppress": "//gofastr:allow(GOFASTR2004) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2005
+
+GOFASTR2005  Markup written by hand where the kit has a component
+ai · ai/handrolled-component · default severity: info
+
+What
+  Go code builds a table, dialog, tab strip, menu, select, form or similar
+  from `core-ui/html`, `render.Tag` or an HTML string, and `framework/ui` or
+  the widget presets ship that component. Reported once per file and
+  component.
+
+Why
+  The kit's component carries the keyboard handling, focus order, ARIA state,
+  theme tokens, dark mode and phone layout. Markup written by hand starts with
+  none of them, and it stays as it was when the kit's version is fixed.
+
+Fix
+  Use the component the finding names. When it is close but not right,
+  `framework/headless` has the same behaviour with no styling. Keep the markup
+  only for something the kit does not have, and write why:
+  `//gofastr:allow(GOFASTR2005) <why>`.
+
+Example
+  ✗ _ = html.Table(html.TableConfig{}, rows...)
+  ✓ _ = ui.DataTable(ui.DataTableConfig{}, items, columns...)
+
+Docs
+  gofastr docs ui-capability-map
+  https://gofastr.dev/docs/ui-capability-map
+
+Suppress once
+  //gofastr:allow(GOFASTR2005) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2005: warn   # or off
+
+=== gofastr verify --explain GOFASTR2005 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2005",
+      "slug": "ai/handrolled-component",
+      "title": "Markup written by hand where the kit has a component",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "Go code builds a table, dialog, tab strip, menu, select, form or similar from `core-ui/html`, `render.Tag` or an HTML string, and `framework/ui` or the widget presets ship that component. Reported once per file and component.",
+      "why": "The kit's component carries the keyboard handling, focus order, ARIA state, theme tokens, dark mode and phone layout. Markup written by hand starts with none of them, and it stays as it was when the kit's version is fixed.",
+      "fix": "Use the component the finding names. When it is close but not right, `framework/headless` has the same behaviour with no styling. Keep the markup only for something the kit does not have, and write why: `//gofastr:allow(GOFASTR2005) \u003cwhy\u003e`.",
+      "examples": [
+        {
+          "bad": "_ = html.Table(html.TableConfig{}, rows...)",
+          "good": "_ = ui.DataTable(ui.DataTableConfig{}, items, columns...)"
+        }
+      ],
+      "doc": "ui-capability-map",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/ui-capability-map",
+      "docCommand": "gofastr docs ui-capability-map",
+      "suppress": "//gofastr:allow(GOFASTR2005) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2006
+
+GOFASTR2006  Client JavaScript outside the runtime
+ai · ai/handrolled-script · default severity: info
+
+What
+  The app ships a `.js` file that no `registry.RegisterBehavior` call embeds.
+  Minified files, `testdata` and test scripts are not reported.
+
+Why
+  The runtime already sends requests, swaps regions, polls and keeps signals
+  from `data-cui-*` attributes. A separate script does not know when a client
+  navigation or an island swap replaces the markup it bound, so its handlers
+  go missing or run twice, and it loads on every page that links it.
+
+Fix
+  Use the `data-cui-*` attribute that does the job (`gofastr docs
+  runtime-contract`). For behaviour the runtime does not have, embed the file
+  and register it: `registry.RegisterBehavior("name", js,
+  registry.Markers("[data-x]"))`.
+
+Example
+  ✗ // static/orders.js
+  ✗ document.querySelector("#save").addEventListener("click", () => fetch("/orders", {method: "POST"}))
+  ✓ //go:embed orders.js
+  ✓ var ordersJS string
+  ✓ 
+  ✓ var _ = registry.RegisterBehavior("orders", ordersJS, registry.Markers("[data-orders]"))
+
+Docs
+  gofastr docs runtime-contract
+  https://gofastr.dev/docs/runtime-contract
+
+Suppress once
+  //gofastr:allow(GOFASTR2006) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2006: warn   # or off
+
+=== gofastr verify --explain GOFASTR2006 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2006",
+      "slug": "ai/handrolled-script",
+      "title": "Client JavaScript outside the runtime",
+      "capability": "ai",
+      "severity": "info",
+      "summary": "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata` and test scripts are not reported.",
+      "why": "The runtime already sends requests, swaps regions, polls and keeps signals from `data-cui-*` attributes. A separate script does not know when a client navigation or an island swap replaces the markup it bound, so its handlers go missing or run twice, and it loads on every page that links it.",
+      "fix": "Use the `data-cui-*` attribute that does the job (`gofastr docs runtime-contract`). For behaviour the runtime does not have, embed the file and register it: `registry.RegisterBehavior(\"name\", js, registry.Markers(\"[data-x]\"))`.",
+      "examples": [
+        {
+          "bad": "// static/orders.js\ndocument.querySelector(\"#save\").addEventListener(\"click\", () =\u003e fetch(\"/orders\", {method: \"POST\"}))",
+          "good": "//go:embed orders.js\nvar ordersJS string\n\nvar _ = registry.RegisterBehavior(\"orders\", ordersJS, registry.Markers(\"[data-orders]\"))"
+        }
+      ],
+      "doc": "runtime-contract",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/runtime-contract",
+      "docCommand": "gofastr docs runtime-contract",
+      "suppress": "//gofastr:allow(GOFASTR2006) \u003creason\u003e"
     }
   ]
 }

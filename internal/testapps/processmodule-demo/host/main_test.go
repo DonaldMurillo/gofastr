@@ -29,10 +29,23 @@ import (
 
 var (
 	buildOnce sync.Once
+	buildDir  string
 	hostBin   string
 	moduleBin string
 	buildErr  error
 )
+
+// TestMain removes the binaries, which every test shares and so none can own
+// through t.TempDir.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if buildDir != "" {
+		if err := os.RemoveAll(buildDir); err != nil {
+			fmt.Fprintf(os.Stderr, "remove %s: %v\n", buildDir, err)
+		}
+	}
+	os.Exit(code)
+}
 
 // binaries builds the host and the demo module once per test run.
 func binaries(t *testing.T) (host, module string) {
@@ -43,6 +56,7 @@ func binaries(t *testing.T) (host, module string) {
 	buildOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "processmodule-demo-host-test-*")
 		if err == nil {
+			buildDir = dir
 			// Readable by the sandbox account: on a root host the bwrap
 			// backend runs the child as uid 65534, which must be able to
 			// mount and exec what is built here.

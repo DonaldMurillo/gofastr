@@ -52,6 +52,7 @@ func TestJSONStdoutParity(t *testing.T) {
 			{name: "success", args: []string{"--json", "--list"}},
 			{name: "explain-success", args: []string{"--json", "--explain", "GOFASTR1002"}},
 			{name: "explain-failure", args: []string{"--json", "--explain", "GOFASTR0000"}, code: 2},
+			{name: "report", args: []string{"--json", "--report", "--no-vet"}, setup: jsonParityProject},
 		},
 		"semantic": {
 			{name: "failure", args: []string{"query", "--json"}, code: 2},

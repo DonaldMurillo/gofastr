@@ -257,9 +257,10 @@ func TestRuntimeModule_SSE(t *testing.T) {
 	// first live frame, and a failed rejoin's retry shares the one retry
 	// timer, so neither throws nor opens a second stream
 	// (TestLiveRejoinTakesOverWhenTheOldStreamFails, 2026-12-17): 3330
-	// plus 2.
-	if size := ModuleSize("sse"); size > 3332 {
-		t.Errorf("sse module is %d bytes — budget is 3332", size)
+	// plus 2. Nothing opens a stream while the page is hidden
+	// (TestSSERetriesBackOffWithJitter, 2026-12-22): 3355 plus 2.
+	if size := ModuleSize("sse"); size > 3357 {
+		t.Errorf("sse module is %d bytes — budget is 3357", size)
 	}
 }
 

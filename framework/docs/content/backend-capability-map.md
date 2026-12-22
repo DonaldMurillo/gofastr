@@ -54,11 +54,12 @@ Note: `/openapi.json` and `/api/llm.md` answer `401` by default (pass `framework
 | Typed REST clients | `gofastr generate sdk` | generated Go/TS client compiles against spec | [SDK](sdk.md) |
 | Expose app to agents | `framework.WithMCP`, `framework.WithMCPTools`, `framework.WithMCPIntrospection` | `POST /mcp` (`tools/list`) or `GET /api/llm.md` | [Agent-ready](agent-ready.md) |
 | Background jobs & retries | `battery/queue` | queue depth on `/metrics` | [Queue](queue.md) |
-| Scheduled jobs | `framework.Scheduler` (cron) | run counter advances on `/metrics` | [Cron](cron.md) |
+| Scheduled jobs | `framework.Scheduler` (cron) | a `cron <name>` trace per run, or the job's own effect | [Cron](cron.md) |
 | React to writes | `framework/hook` (in-tx), `battery/webhook` (outbound) | hook error rolls back the transaction | [Hooks and transactions](hooks-and-transactions.md), [Webhooks](webhooks.md) |
 | Send email | `battery/email` | log sender prints sends in dev; swap SMTP for prod | [Email](email.md) |
 | File & image uploads | `battery/storage`, `framework/imagefield` | `curl -F file=@x.png localhost:8080/api/posts` | [Storage](storage.md), [Uploads](uploads.md) |
 | Full-text & vector search | `battery/search`, `battery/semantic` | `curl 'localhost:8080/api/posts?q=term'` | [Search](search.md), [Semantic search](semantic-search.md) |
+| Cookie notice or consent | `battery/consent` | `curl -i -X POST -d choice=reject localhost:8080/__gofastr/consent` sets `gofastr-consent` | [Cookie consent](consent.md) |
 | Site-wide page search | `battery/sitesearch` | `curl 'localhost:8080/__gofastr/search/query?q=term'` | [Site search](site-search.md) |
 | Multi-tenancy | `framework/tenant` | `gofastr verify data` | [Multi-tenant](multi-tenant.md) |
 | Soft delete | `framework/softdelete` | `?trashed=true` lists deleted rows | [Entity declarations](entity-declarations.md) |

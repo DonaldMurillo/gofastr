@@ -85,6 +85,8 @@ Every `TrustedProxies` setting (`AppConfig`, `uihost.WithTrustedProxies`, `islan
 
 The default policy ends with `require-trusted-types-for 'script'; trusted-types gofastr`. In browsers that support Trusted Types, a plain string can no longer reach an HTML or script sink (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `DOMParser.parseFromString`, `document.write`, `eval`, a created `<script>`'s or a `Worker`'s URL): only a value made by an allowed policy passes, and only the policy named `gofastr` may be created. The runtime creates that policy (`middleware.TrustedTypesPolicy`) and routes every HTML string and script URL it writes through it; `core-ui/check`'s `LintTrustedTypesSinks` keeps the framework's own JavaScript on it. The lint flags `eval`, `window.eval` and `globalThis.eval`. The policy checks nothing: `window.__gofastr.updateHTML`, `fetchPage` and the internal `_html` / `_scriptURL` wrappers write their caller's string, so pass them only trusted HTML.
 
+Link previews: Apple's preview in iMessage loads the page in WebKit and creates Trusted Types policies of its own, so under the named list it shows no card. A request whose User-Agent names `facebookexternalhit/` or `Twitterbot/` (Apple's fetch sends both) gets `trusted-types * 'allow-duplicates'` instead: sinks still need a policy, but any name may create one. That response adds `Vary: User-Agent`, so a cache never serves it to a browser. Faking the User-Agent loosens only the faker's own copy of the page. A static export's policy can't vary per request, so exported pages still show no iMessage card.
+
 Your own scripts follow the same rule: build elements with `createElement` and `textContent`, or create a policy and name it:
 
 <!-- gofastr:compile
@@ -99,6 +101,25 @@ app := framework.NewApp(framework.WithSecurityHeaders(middleware.SecurityHeaders
 ```
 
 Listing `default` only allows that name; your script still creates it with `trustedTypes.createPolicy("default", {...})`, and its callbacks decide what passes (one that returns every string unchanged lets injected strings through). `NoTrustedTypes: true` drops both directives. Both settings shape only the built-in policy; a `ContentSecurityPolicy` you set is sent as written.
+
+A script gated on cookie consent needs no policy of its own: [`battery/consent`](consent.md) serves each `consent.Script` same-origin and puts its `<script src>` only on the pages of a visitor who granted its category.
+
+### Media sources
+
+The default policy has no `media-src`, so `<audio>` and `<video>` fall back to `default-src 'self'` and load only from your own origin. To play files from another host, list it in `MediaSources`:
+
+<!-- gofastr:compile
+stmt: _ = app
+import "github.com/DonaldMurillo/gofastr/framework"
+import "github.com/DonaldMurillo/gofastr/core/middleware"
+-->
+```go
+app := framework.NewApp(framework.WithSecurityHeaders(middleware.SecurityHeadersConfig{
+    MediaSources: []string{"https://media.example.com/tracks/"},
+}))
+```
+
+The default policy then carries `media-src 'self' https://media.example.com/tracks/`, each source once (`middleware.MediaSrcDirective` builds it). A source with a path only matches files under it. A source that is blank or holds a space, quote, comma, semicolon, backslash or control byte panics when the middleware is built, and so does setting `MediaSources` beside `ContentSecurityPolicy`, because your own policy replaces the default one: write `media-src` into that policy instead.
 
 ### Violation reports
 
@@ -138,7 +159,7 @@ Unset fields keep their strict defaults.
 
 ### Static exports
 
-A static export (the app binary's `--export <dir>` flag) embeds the CSP into each page via `<meta http-equiv="Content-Security-Policy">` and writes a `_headers` file for hosts like Netlify or Cloudflare Pages. It carries the same Trusted Types directives, shaped by the app's `TrustedTypesPolicies` and `NoTrustedTypes`.
+A static export (the app binary's `--export <dir>` flag) embeds the CSP into each page via `<meta http-equiv="Content-Security-Policy">` and writes a `_headers` file for hosts like Netlify or Cloudflare Pages. It carries the same Trusted Types directives, shaped by the app's `TrustedTypesPolicies` and `NoTrustedTypes`, and the same `media-src` from its `MediaSources`. The export fails if `MediaSources` is set beside `ContentSecurityPolicy`.
 
 **The `<meta>` tag cannot enforce clickjacking protection.** Per CSP Level 3, browsers ignore `frame-ancestors` inside `<meta>` policies (and static exports emit no `X-Frame-Options` header). Hosts that ignore `_headers` (S3, GitHub Pages) serve exported pages with no clickjacking guard unless you configure your CDN to send `Content-Security-Policy` (or `X-Frame-Options: DENY`) as a real HTTP response header.
 
@@ -204,6 +225,10 @@ It returns `403` for non-GET/HEAD/OPTIONS requests with a content type another s
 For clients without `Sec-Fetch-Site`, `handler.SameSiteHopTarget` puts
 `gofastr_hop=1` in the target's query, before any fragment, so the server
 can recognize the reload.
+
+### Consent cookie
+
+`battery/consent` keeps a visitor's cookie choice in `__Host-gofastr-consent` (`gofastr-consent` over plain HTTP): `Path=/`, `HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS. It is unsigned on purpose, since editing it changes only the editor's own consent. Its endpoint, `POST /__gofastr/consent`, is wrapped in `handler.RefuseCrossSite` and works under `middleware.CSRF`. Like the CSRF cookie, it is `Secure` behind a TLS proxy only when `AppConfig.TrustedProxies` lists the proxy. See [Cookie consent](consent.md).
 
 ### Resource isolation
 
@@ -274,9 +299,9 @@ For guarded recovery screens:
 Loopback-bound control surfaces verify `Host` (not just `Origin`) to block DNS rebinding attacks:
 
 - **`/mcp`:** `core/mcp.Server` checks same-origin `Origin`; use `SetAllowedHosts` or `SetRequireLoopbackHost(true)` on local transports (`gofastr dev` pins loopback automatically). Allow tunnels via `SetAllowedOrigins`.
-- **`gofastr harness`**, **`kiln serve`**, and **`battery/service`**: all pin `Host` to their loopback address when bound locally. The harness chat page, `gofastr dev`'s hold page, `gofastr theme edit` and the harness web sidecar pin it to the exact authorities of the address they bound, through `netguard.LoopbackGuards` and `netguard.HostAllowed`. `kiln` also refuses request-supplied agent commands unless started with `--allow-custom-agent`.
+- **`gofastr harness`**, **`kiln serve`**, and **`battery/service`**: all pin `Host` when bound locally. The harness chat page, `gofastr dev`'s hold page, `gofastr theme edit` and the harness web sidecar pin it to the exact authorities of the address they bound, through `netguard.LoopbackGuards` and `netguard.HostAllowed`. `kiln` also refuses request-supplied agent commands unless started with `--allow-custom-agent`.
 
-Binding publicly (`--addr 0.0.0.0:...`) skips loopback pinning and logs an unauthenticated warning on startup.
+On a public bind (`--addr 0.0.0.0:...`), `kiln serve` skips the `Host` pin and prints a warning that its tool API is unauthenticated. `gofastr harness` refuses to start. `gofastr theme edit` serves on `127.0.0.1` when given a wildcard address (`0.0.0.0`, `::`) and refuses any other public one. `battery/service` logs a warning and still pins `Host`.
 
 ## Entity, CRUD & widget security
 

@@ -44,6 +44,7 @@ DERIVED = [
     ('gofastr-icon.png', 'gofastr-icon.svg'),
     ('gofastr-favicon.ico', 'gofastr-icon.png'),
     *[(f'gofastr-preview-{scheme}.png', f'gofastr-logo-{scheme}.png') for scheme in ['light', 'dark']],
+    ('gofastr-share.png', 'gofastr-logo-dark.png'),
 ]
 MANIFEST = ROOT / 'renders.sha256'
 
@@ -87,6 +88,19 @@ def previews():
     board.save(ROOT / 'gofastr-preview.png')
 
 
+# The link-preview card (og:image): 1200x630 is the ratio Discord, Slack,
+# iMessage, X and LinkedIn all crop to without cutting the logo.
+SHARE_SIZE = (1200, 630)
+
+
+def share():
+    card = Image.new('RGB', SHARE_SIZE, INK)
+    logo = Image.open(ROOT / 'gofastr-logo-dark.png').convert('RGBA')
+    logo.thumbnail((720, 460), Image.Resampling.LANCZOS)
+    card.paste(logo, ((SHARE_SIZE[0] - logo.width) // 2, (SHARE_SIZE[1] - logo.height) // 2), logo)
+    card.save(ROOT / 'gofastr-share.png', optimize=True)
+
+
 def generate():
     chrome = os.environ.get('CHROME_BIN') or shutil.which('google-chrome') or shutil.which('chromium')
     if not chrome:
@@ -106,6 +120,7 @@ def generate():
     with Image.open(ROOT / 'gofastr-icon.png') as image:
         image.save(ROOT / 'gofastr-favicon.ico', sizes=[(16, 16), (32, 32), (48, 48)])
     previews()
+    share()
     MANIFEST.write_text('\n'.join(manifest_lines()) + '\n')
 
 
@@ -137,6 +152,8 @@ def validate():
         assert icon.getpixel((256, 256))[3] == 255
     with Image.open(ROOT / 'gofastr-favicon.ico') as icon:
         assert icon.ico.sizes() == {(16, 16), (32, 32), (48, 48)}
+    with Image.open(ROOT / 'gofastr-share.png') as card:
+        assert card.size == SHARE_SIZE
     print('PASS: outlined SVGs, rasters current with their sources, theme-matched transparent PNGs, square icon, and favicon sizes.')
 
 

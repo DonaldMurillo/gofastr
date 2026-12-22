@@ -345,7 +345,7 @@ func (w *writer) settle() error {
 	}
 	w.commit()
 	_, err := w.ResponseWriter.Write(held)
-	w.buf.Reset()
+	w.buf = bytes.Buffer{}
 	return err
 }
 

@@ -1,6 +1,6 @@
 # Theming
 
-Every visual decision in GoFastr flows through one typed theme: `core-ui/style.Theme`. Components never hardcode colors, radii, or spacing—they read CSS custom properties (`var(--color-primary)`, `var(--spacing-md)`, …) emitted into `/__gofastr/app.css`. Change a token once and every component, admin screen, and widget updates together.
+Every visual decision in GoFastr flows through one typed theme: `core-ui/style.Theme`. Components take their colors, radii, and spacing from CSS custom properties (`var(--color-primary)`, `var(--spacing-md)`, …) emitted into `/__gofastr/app.css`. Change a token once and every component, admin screen, and widget updates together.
 
 `app.css` is composed once per process and served immutably by content hash (`/__gofastr/app.css?v=<hash>`), so register any `style.Contribute` calls before the first render.
 
@@ -210,7 +210,7 @@ owned-style compiler already passes this option for compiled sheets.
 Customize component internals through these APIs.
 1. Theme tokens (`style.Theme`) and component options (`theme.Overrides.Components`).
 2. `--ui-*` knobs (`Theme.Knobs`).
-3. Registered variants (`ui.RegisterButtonVariant`, `ui.RegisterCardVariant`, `ui.RegisterStatusVariant`, …) — see [ui-getting-started.md](ui-getting-started.md).
+3. Registered variants (`ui.RegisterButtonVariant`, `ui.RegisterCardVariant`, `ui.RegisterStatusVariant`, …).
 
 ## Common mistakes
 

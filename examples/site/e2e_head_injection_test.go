@@ -57,10 +57,12 @@ func TestE2E_HeadInjection_AllGlobalTagsPresent(t *testing.T) {
 		label string
 		attrs map[string]string
 	}{
-		// WithOpenGraph (3 fields set)
-		{"og:title", map[string]string{"property": "og:title", "content": "GoFastr"}},
-		{"og:url", map[string]string{"property": "og:url", "content": siteOrigin}},
+		// WithOpenGraph (3 fields set) and WithTwitterCard
+		{"og:title", map[string]string{"property": "og:title"}},
+		{"og:image", map[string]string{"property": "og:image", "content": publicURL() + shareImagePath}},
 		{"og:type", map[string]string{"property": "og:type", "content": "website"}},
+		{"og:description", map[string]string{"property": "og:description"}},
+		{"twitter:card", map[string]string{"name": "twitter:card", "content": "summary_large_image"}},
 		// WithDescription
 		{"description", map[string]string{"name": "description"}},
 	}
@@ -90,7 +92,7 @@ func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
 	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.head.querySelector('link[rel="canonical"]')?.href || ""`, &canonical)); err != nil {
 		t.Fatal(err)
 	}
-	if canonical != siteOrigin+"/seo" {
+	if canonical != publicURL()+"/seo" {
 		t.Errorf("/seo should emit a canonical link; head:\n%s", seoHead)
 	}
 
@@ -134,14 +136,32 @@ func TestE2E_HeadInjection_MultiplePagesAllGetGlobalTags(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
+	// A shared link names its page: og:title is the page's <title>, on a
+	// fresh load and after a client navigation swaps the head.
+	ogTitle := `[document.head.querySelector('meta[property="og:title"]')?.content || '', document.title]`
 	for _, path := range []string{"/", "/components/collapsible", "/components/tabs"} {
 		t.Run(path, func(t *testing.T) {
 			headHTML := collectHeadHTML(t, ctx, base+path)
-			// All pages should carry the global OG title.
-			if !hasHeadElement(t, "<head>"+headHTML+"</head>", "meta", map[string]string{"property": "og:title", "content": "GoFastr"}) {
-				t.Errorf("%s: head missing global og:title; head:\n%s", path, headHTML)
+			var got []string
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(ogTitle, &got)); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 || got[0] == "" || got[0] != got[1] {
+				t.Errorf("%s: og:title %q, document title %q; head:\n%s", path, got[0], got[1], headHTML)
 			}
 		})
+	}
+	var got []string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/"),
+		pageReady(),
+		sectionLayerClick(`[data-cui-scope="docsite-footer"] a[href="/philosophy"]`),
+		chromedptest.EvalInto(ogTitle, &got),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] == "" || got[0] != got[1] {
+		t.Errorf("after a client navigation: og:title %q, document title %q", got[0], got[1])
 	}
 }
 

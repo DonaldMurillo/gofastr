@@ -6,8 +6,13 @@
 
 Register `battery/telemetry` as a plugin with `app.RegisterPlugin(...)` alongside `framework.WithTracing()`:
 
+<!-- gofastr:compile
+import "database/sql"
+var db *sql.DB
+-->
 ```go
 import (
+	"os"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
@@ -15,6 +20,7 @@ import (
 )
 
 app := framework.NewApp(
+	framework.WithConfig(framework.AppConfig{Name: "myapp"}), // names the storage directory
 	framework.WithDB(db),
 	framework.WithTracing(),
 )
@@ -30,7 +36,7 @@ app.RegisterPlugin(telemetry.New(telemetry.Config{
 }))
 ```
 
-Default storage location: `telemetry/` under your app's local state directory (`$XDG_STATE_HOME/<app>` or `~/.local/state/<app>`, override with `Config.Dir`), bounded by `MaxDiskBytes` (default 5 GiB) and `MaxMemoryBytes` (default 32 MiB).
+Default storage location: `telemetry/` under your app's local state directory (`$XDG_STATE_HOME/<app>` or `~/.local/state/<app>`, override with `Config.Dir`; `Init` fails when neither `Config.Dir` nor `AppConfig.Name` is set), bounded by `MaxDiskBytes` (default 5 GiB) and `MaxMemoryBytes` (default 32 MiB).
 
 Register the plugin before `battery/log` and send log lines to it with `log.Config{Sinks: []log.Sink{tel.LogSink()}}`. Lines logged before its `Init` are dropped (counted in `Stats().LinesDropped`).
 
@@ -74,7 +80,7 @@ gofastr telemetry request <trace-id>
 - **Heartbeat:** set `Config.Heartbeat` to a monitor's check-in URL (Healthchecks, Cronitor). The app requests it once a minute; the monitor notices when the check-ins stop. An app cannot report its own death.
 - **Unique & new users (zero stored identity):** Enabled by default (`NoVisitorTracking: true` turns it off). Authenticated principals are observed via `handler.TrackUser` without extra middleware wiring, hashed with a local `0600` HMAC key in RAM, and fed into per-minute HyperLogLog sketches (for Unique, Active Now, and Users Affected) and a 16 KiB non-reversible `visitors.bloom` filter (for New accounts). Service accounts are excluded. Anonymous browsers are detected as New vs Returning with a stateless 1-bit `gf_seen=1` cookie (no unique identifier; disable with `NoVisitorCookie: true`) plus `Sec-Fetch-Site` arrival counts and daily-rotating RAM-only ephemeral hashes. Quiet paths, background polls (`X-Gofastr-Poll`, `/_rows/`, `/_part/`, `/_card/`), and known bots are excluded so open tabs never inflate active users.
 - **Admin UI & Dashboard card:** `telemetryadmin.Pages(tel, "/admin")` mounts Overview (live-minute cockpit + Needs Attention inbox, period deltas, deploy markers, p99 & route time share, machine dials, and alerts/storage health), Requests (4xx/5xx/search filters, clickable latency heatmap, interactive waterfall with span inspector and N+1 SQL warning), Issues (status filter, affected-user counts, detail panel, and Resolve/Mute/Reopen triage), and Logs (volume histogram, `-word` exclusion, JSON inspector, and ±30s context). Add `telemetryadmin.DashboardCard(tel, "/admin")` to `admin.Config.Cards` for a 15s-polled platform-only health summary on the admin dashboard.
-- **MCP debug tools:** set `EnableMCP: true` (auto-enabled on loopback under `gofastr dev`) to expose `telemetry_stats` (including `p99_us`, `s2xx`–`s5xx`, `visitors`, `release`, `storage_bytes`, `sealed_days`, and live-minute data), `telemetry_issues` (including `triage_status` and `users_affected`), `telemetry_requests` (supporting `search` and `status_class`), `telemetry_request`, and `telemetry_logs`. Asked what is breaking, call `telemetry_issues` first. The tools are gated behind `framework.MCPRequireRole("admin")` by default (override with `Config.MCPGate`).
+- **MCP debug tools:** set `EnableMCP: true` (auto-enabled on loopback under `gofastr dev`) to expose `telemetry_stats` (including `p99_us`, `s2xx`–`s5xx`, `visitors`, `release`, `storage_bytes`, `sealed_days`, and live-minute data), `telemetry_issues` (including `triage_status` and `users_affected`), `telemetry_requests` (supporting `search` and `status_class`), `telemetry_request`, and `telemetry_logs`. Asked what is breaking, call `telemetry_issues` first. By default only an `admin` with no tenant may call them (override with `Config.MCPGate`); under `gofastr dev` a loopback caller may too.
 - **Combining with external OTLP export:** `battery/telemetry` installs its own OTel `TracerProvider` by default. If you also configure an external OTLP `TracerProvider` (e.g., Grafana/Honeycomb/Jaeger), set `ExternalTracerProvider: true` and add `tel.SpanProcessor()` to your provider. Never call `otel.SetTracerProvider` as well.
 
 A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) warns about telemetry on an ephemeral disk (history is lost on redeploy), on more than 1 replica on a `shared` disk (every replica would write the same day files if `Config.Dir` is on it), on more than 1 replica with alerts on (each replica alerts on its own share of traffic), and on a host that scales to zero with a `Heartbeat` (the monitor reports an outage while the app is stopped).

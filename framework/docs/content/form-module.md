@@ -20,13 +20,13 @@ GoFastr ships accessible, server-first form primitives in `core-ui/html` and `fr
 
 | Component | Self-labeled | Runtime JS | Notes |
 |---|:---:|:---:|---|
-| `html.Checkbox` / `html.Radio` | ✓ | — | Native HTML primitives |
+| `ui.Checkbox` / `ui.Radio` / `ui.Switch` | ✓ | — | One labelled choice. `html.Checkbox` / `html.Radio` are the bare `<input>` with no label |
 | `ui.PasswordInput` | ✗ (use `FormField`) | ✓ (`headless`) | Show/hide toggle, no spellcheck/autocapitalize |
 | `ui.OneTimeCode` | ✗ (use `FormField`) | optional (`headless-otp`) | Segmented per-digit cells backed by a canonical `autocomplete="one-time-code"` text input (works without JS) |
-| `ui.SearchInput` | ✗ (use `FormField`) | ✓ (`searchinput`) | Clear button + `<search>` landmark |
+| `ui.SearchInput` | ✗ (use `FormField`) | ✓ (`searchinput`) | Clear button; `<form>` in a `<search>` landmark when `Action` is set |
 | `ui.InputGroup` | ✗ (use `FormField`) | — | Prefix/suffix adornments |
 | `ui.NumberInput` | ✓ | ✓ (`headless-controls`) | Stepper +/− controls |
-| `ui.ColorPicker` / `ui.RatingInput` | ✓ | ✓ (`headless`) | Hex/swatch sync; accessible star rating |
+| `ui.ColorPicker` / `ui.RatingInput` | ✓ | — | Native color input; star rating built on radios. `ui.ColorField` keeps a swatch and a hex text field in step |
 | `ui.TextArea` | ✓ | ✓ (`textarea`) | Optional `Autogrow: true` |
 | `ui.RadioGroup` / `ui.CheckboxGroup` | ✓ (`<fieldset>`) | — | Group-level legend and error |
 | `ui.ConditionalField` | — | ✓ (`headless-when`) | Show/hide + disable by `WhenValue` or `WhenValues` |

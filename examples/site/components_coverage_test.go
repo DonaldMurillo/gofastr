@@ -23,6 +23,7 @@ func TestComponentGalleryCoversUI(t *testing.T) {
 	// layout / utilities aren't standalone tiles.
 	notShowcased := map[string]string{
 		"AspectRatioComponent": "shown as AspectRatio (slug aspectratio)",
+		"ConsentSettings":      "the cookie policy page's form, shown on the consentbanner page",
 		"RatingInput":          "shown as Rating (slug rating)",
 		"SignalToggle":         "shown as Toggle Switch (slug toggle)",
 		"SkeletonAvatar":       "shown together as SkeletonPresets (slug skeleton)",

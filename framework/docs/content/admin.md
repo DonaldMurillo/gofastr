@@ -44,7 +44,7 @@ Because `battery/admin` reuses your app's `*entityui.UI` (passed via `Config.UI`
 - **Fail-closed:** `battery/admin` requires an authenticated user holding `AdminRole` (default `"admin"`) or passing `Config.Authorize`. Anonymous callers get `401` (or redirect to `LoginPath` on HTML requests when `LoginPath` is set); signed-in users without access get `403`.
 - **Same entity pipeline:** admin reads and writes go through the entity's CRUD handlers, hooks, validation, and `AuditLog` — never raw SQL bypasses.
 - **Tenant scoping:** when the request context carries a tenant ID, `/admin/audit`, entity lists, and overview metrics scope strictly to that tenant (`WHERE tenant_id = $1`). Platform operators with no tenant context see cross-tenant records.
-- **CSRF & origin checks:** every form POST, bulk action, role update, and job replay runs through GoFastr's CSRF and same-origin guards.
+- **Cross-site checks:** the admin itself refuses a cross-site form POST, bulk action, role update, or job replay. CSRF tokens are checked too when you mount the CSRF middleware.
 
 ## Email previews
 
@@ -79,5 +79,5 @@ Register sample payloads in `Config.EmailPreviews` so operators and developers c
 - **A `queue.MemoryQueue` behind `Config.Queue` or `Config.BulkJobs` on a host that scales to zero:** queued jobs are lost when the host stops the app. With a declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host), the battery asks both queues (once when they are the same queue), so boot refuses this and warns on more than 1 replica. Use a durable queue.
 - **Forgetting `Entities` / `AllEntities` or `UI`:** by default `Entities` is empty, so no entity panels appear until you opt in and pass `UI: app.EntityUI(...)`.
 - **Forgetting to mount auth middleware or `LoginPath`:** without session/auth middleware wired, every admin request sees an anonymous caller and refuses access; set `LoginPath` if you want browser visits redirected to `/login`.
-- **Expecting `/admin/flags` to edit flags when using a read-only `Store`:** editing requires a `featureflag.MutableStore` (`MemoryStore` or `NewSQLStore`).
+- **Looking for a feature-flag page:** the admin has none. Edit flags from your own page with a [`featureflag.MutableStore`](feature-flags.md).
 - **Rendering user-supplied HTML previews outside the sandboxed frame:** always use `Config.EmailPreviews` rather than building an un-sandboxed preview handler.
