@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/lifecycle"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
 // Host serves a booted App and owns its transport; App.Run owns every
@@ -101,7 +102,7 @@ func (a *App) run(ctx context.Context, host Host) (err error) {
 	}
 
 	join := a.shutdownWhenDone(ctx)
-	defer func() { err = joinErrors(err, join()) }()
+	defer func() { err = dsnredact.Error(joinErrors(err, join())) }()
 	defer a.abortOnPanic()
 
 	if stop, err := a.bootSchema(web); stop {

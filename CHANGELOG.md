@@ -184,6 +184,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A database address that cannot be read, for example because of a `#` in its
+  password, no longer puts the password in the error that `gofastr migrate` or
+  a starting app prints or logs. The message says what to change in the
+  address.
 - `gofastr validate` refuses seed rows that belong to a user (`owner_field`)
   when the app creates no admin to own them, and names the missing settings.
   Before, such an app stopped at every start.

@@ -19,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
 var jsonNumberLiteral = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
@@ -85,7 +86,7 @@ func DetectDialectStrictContext(ctx context.Context, db *sql.DB) (Dialect, error
 		}
 	}
 	return "", fmt.Errorf("dialect probe failed after %d attempts: %w "+
-		"(check the database connection / DATABASE_URL)", attempts, lastErr)
+		"(check the database connection / DATABASE_URL)", attempts, dsnredact.Error(lastErr))
 }
 
 func isConnectionErr(err error) bool {

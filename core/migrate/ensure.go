@@ -140,7 +140,7 @@ func postgresAdminDSN(driver, dsn string) (dbName, adminDSN string, err error) {
 func postgresAdminURL(driver, dsn string) (dbName, adminDSN string, err error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		return "", "", err
+		return "", "", dsnredact.Error(err)
 	}
 	params := u.Query()
 	dbName = cmp.Or(params.Get("database"), urlDatabase(driver, strings.TrimPrefix(u.Path, "/"), params.Get("dbname")))

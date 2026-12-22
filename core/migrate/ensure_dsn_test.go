@@ -129,3 +129,16 @@ func TestPG_EnsureDatabaseReadsDBNameSelector(t *testing.T) {
 		t.Fatalf("connect to the created database: %v", err)
 	}
 }
+
+func TestEnsureDatabaseErrorHidesTheAddress(t *testing.T) {
+	for _, dsn := range pgtest.UnreadableDSNs {
+		if !strings.HasPrefix(dsn, "postgres://") {
+			continue // read as keywords, whose errors never quote the DSN
+		}
+		_, err := EnsureDatabase("postgres", dsn)
+		if err == nil {
+			t.Fatalf("%s: no error", dsn)
+		}
+		pgtest.HidesUnreadableDSN(t, dsn, err.Error())
+	}
+}
