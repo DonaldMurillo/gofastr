@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,8 +22,12 @@ func TestDevSessionSignsInByEmailOrID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.DevCreateUser(ctx, "bob@example.com", "a long password", nil); err != nil {
-		t.Fatal(err)
+	bob, err := p.DevCreateUser(ctx, "bob@example.com", "a long password", nil)
+	if err != nil || !slices.Equal(bob.Roles, p.m.DefaultRoles()) || !slices.Equal(ada.Roles, []string{"admin"}) {
+		t.Fatalf("bob = %+v, ada = %+v, %v", bob, ada, err)
+	}
+	if _, hash, err := p.m.UserStore().FindByEmail(ctx, "bob@example.com"); err != nil || !CheckPassword("a long password", hash) {
+		t.Errorf("bob's password does not sign in: %v", err)
 	}
 	var seen User
 	h := SessionMiddleware(p.m)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = GetCurrentUser(r.Context()) }))
