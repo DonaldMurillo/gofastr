@@ -47,11 +47,16 @@ const liveReload = (swapOn) => {
   const srcOf = (s) => s.getAttribute('src') || '';
   const executable = (s) => !s.type || /javascript|module|importmap|speculationrules/i.test(s.type);
 
-  // Gone: the app stopped answering in the middle of a swap. Its next ready
-  // event starts another.
+  // Gone: the app stopped answering in the middle of a swap, or gofastr dev
+  // answers in its place. The next ready event starts another swap.
   class Gone extends Error {}
   const hostFetch = (u, i) => ((window.__gofastr && window.__gofastr.fetch) || fetch)(u, i);
-  const ask = (url, init) => hostFetch(url, init).catch(() => { throw new Gone(); });
+  const request = (url, init) => hostFetch(url, init).catch(() => { throw new Gone(); });
+  const ask = async (url, init) => {
+    const r = await request(url, init);
+    if (r.headers.has('X-Gofastr-Dev')) throw new Gone();
+    return r;
+  };
   const getText = async (url, cache) => {
     const r = await ask(url, { cache });
     if (!r.ok) full(new URL(url, location.href).pathname + ' answered ' + r.status);
@@ -60,7 +65,7 @@ const liveReload = (swapOn) => {
 
   const readPage = async () => {
     const url = here();
-    const r = await ask(url, { headers: { Accept: 'text/html' }, cache: 'no-store' });
+    const r = await request(url, { headers: { Accept: 'text/html' }, cache: 'no-store' });
     const text = await r.text();
     const doc = runtime()._parseDoc(text);
     const phase = r.headers.get('X-Gofastr-Dev');
@@ -180,6 +185,19 @@ const liveReload = (swapOn) => {
 
   // ---- Patching the live page
 
+  // served holds each text as the server sent it. A clock or a count differs
+  // between two renders of one build, so a number that is not base's is a
+  // change the page made only when it is not what the server sent either.
+  const served = new WeakMap();
+  const texts = (n) => {
+    const out = [], walk = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+    for (let t = n.nodeType === 3 ? n : walk.nextNode(); t; t = walk.nextNode()) out.push(t);
+    return out;
+  };
+  const noteServed = (root) => { if (swapOn && root) for (const t of texts(root)) served.set(t, t.data); };
+  const untouched = (live, was) => alike(live.textContent, was.textContent)
+    || (shape(live.textContent) === shape(was.textContent) && texts(live).every((t) => served.get(t) === t.data));
+
   const spot = (el) => el.localName + (el.id ? '#' + el.id : '');
   const clone = (n) => document.importNode(n, true);
   const patchable = (n) => n.nodeType === 3 || (n.nodeType === 1 && n.nodeName !== 'SCRIPT');
@@ -219,7 +237,7 @@ const liveReload = (swapOn) => {
     was.forEach((n, i) => {
       const el = liveOf[i];
       if (became[i] >= 0 || !el) return;
-      if (shape(el.textContent) !== shape(n.textContent)) full('the page has changed what the edit removes from ' + spot(live));
+      if (!untouched(el, n)) full('the page has changed what the edit removes from ' + spot(live));
       el.remove();
     });
     let prev = null;
@@ -247,7 +265,7 @@ const liveReload = (swapOn) => {
   const patch = (a, b, live) => {
     if (print(a) === print(b)) return live;
     if (a.nodeType !== 1) {
-      if (live.data !== b.data && shape(live.data) !== shape(a.data)) full('the page has changed the text the edit touches');
+      if (live.data !== b.data && !untouched(live, a)) full('the page has changed the text the edit touches');
       live.data = b.data;
       return live;
     }
@@ -328,10 +346,12 @@ const liveReload = (swapOn) => {
   // ---- Stylesheets
 
   const loaded = (link) => new Promise((done) => {
-    link.addEventListener('load', done);
-    link.addEventListener('error', done);
-    setTimeout(done, 3000);
+    link.addEventListener('load', () => done(true));
+    link.addEventListener('error', () => done(false));
+    setTimeout(done, 10000, false);
   });
+  const isSheet = (el) => el.localName === 'link' && el.relList.contains('stylesheet');
+  const sheetLinks = () => [...document.querySelectorAll('link')].filter(isSheet);
   const sheets = () => [...document.querySelectorAll('link[data-cui-style], [data-cui-bundle]')];
   const sheetNames = (el) => (el.getAttribute('data-cui-style') || el.getAttribute('data-cui-bundle')).split(',');
 
@@ -356,12 +376,40 @@ const liveReload = (swapOn) => {
   };
 
   // swapSheets links every changed stylesheet next to the one it replaces,
-  // waits for it, and answers the function that drops the old ones.
+  // waits for all of them, and answers the function that drops the old ones.
+  // When one does not load, the page goes back to the sheets it had.
   const swapSheets = async (prior, next, edited) => {
-    const G = runtime(), old = [], links = [];
+    const before = new Set(sheetLinks()), catalog = window.__gofastr_catalog, undo = [];
+    let failed = false;
+    const onError = (e) => { failed ||= isSheet(e.target); };
+    document.addEventListener('error', onError, true);
+    try {
+      const { old, waits } = await linkSheets(prior, next, edited, undo);
+      if ((await Promise.all(waits)).includes(false) || failed) {
+        await ask(next.manifest, { cache: 'no-store' });
+        full('a stylesheet of the new build did not load');
+      }
+      return () => old.forEach((el) => el.remove());
+    } catch (err) {
+      for (const link of sheetLinks()) if (!before.has(link)) link.remove();
+      undo.forEach((f) => f());
+      window.__gofastr_catalog = catalog;
+      throw err;
+    } finally {
+      document.removeEventListener('error', onError, true);
+    }
+  };
+
+  const linkSheets = async (prior, next, edited, undo) => {
+    const G = runtime(), old = [], waits = [];
     const isApp = (l) => l.id === 'cui-app-css';
     const hosts = (doc) => [...doc.querySelectorAll('link[rel~="stylesheet"]')].filter((l) => !isApp(l) && !l.dataset.cuiStyle && !l.dataset.cuiBundle);
-    const swapLink = (el, href) => { old.push(el); links.push(loaded(relink(el, href))); };
+    const swapLink = (el, href) => {
+      const id = el.id;
+      undo.push(() => { if (id) el.id = id; });
+      old.push(el);
+      waits.push(loaded(relink(el, href)));
+    };
 
     const appHref = (page) => page.doc.getElementById('cui-app-css')?.getAttribute('href') || '';
     if (appHref(prior) !== appHref(next) || prior.app !== next.app) {
@@ -378,7 +426,7 @@ const liveReload = (swapOn) => {
       if (el && l.getAttribute('href') !== was[i].getAttribute('href')) swapLink(el, l.getAttribute('href'));
     });
     for (const url of edited) {
-      const el = [...document.querySelectorAll('link[rel~="stylesheet"]')].find((x) => !old.includes(x) && untag(x.href) === url);
+      const el = sheetLinks().find((x) => !old.includes(x) && untag(x.href) === url);
       if (el) swapLink(el, url + (url.includes('?') ? '&' : '?') + 'dev=' + next.build);
     }
 
@@ -387,19 +435,24 @@ const liveReload = (swapOn) => {
       full('CSS that arrived with a page change was edited');
     }
     window.__gofastr_catalog = next.catalog;
-    const names = [];
-    for (const el of sheets()) {
-      if (!sheetNames(el).some(changed)) continue;
+    const names = new Set();
+    for (const el of sheets().filter((x) => sheetNames(x).some(changed))) {
+      sheetNames(el).forEach((name) => names.add(name));
       old.push(el);
-      names.push(...sheetNames(el));
-      for (const a of ['data-cui-style', 'data-cui-bundle', 'data-cui-bundle-href']) el.removeAttribute(a);
+      for (const a of ['data-cui-style', 'data-cui-bundle', 'data-cui-bundle-href']) {
+        const v = el.getAttribute(a);
+        if (v === null) continue;
+        undo.push(() => el.setAttribute(a, v));
+        el.removeAttribute(a);
+      }
     }
-    const before = new Set(document.querySelectorAll('link'));
+    const linked = new Set(sheetLinks());
     for (const name of names) { G._pendingLinks?.delete(name); G._sheetLinks?.delete(name); }
-    if (names.length) G._loadBundleCSS ? G._loadBundleCSS([...new Set(names)]) : names.forEach((n) => G.loadComponentCSS(n));
-    const fresh = [...document.querySelectorAll('link[rel~="stylesheet"]')].filter((l) => !before.has(l));
-    await Promise.all([...links, ...fresh.map(loaded), G._cssReady?.(next.doc.body)]);
-    return () => old.forEach((el) => el.remove());
+    undo.push(() => { for (const name of names) { G._pendingLinks?.add(name); G._sheetLinks?.delete(name); } });
+    if (names.size) G._loadBundleCSS ? G._loadBundleCSS([...names]) : names.forEach((n) => G.loadComponentCSS(n));
+    const ready = G._cssReady?.(next.doc.body);
+    waits.push(ready, ...sheetLinks().filter((l) => !linked.has(l)).map(loaded));
+    return { old, waits };
   };
 
   // Scripts and stylesheets served without a version: the address does not
@@ -422,8 +475,7 @@ const liveReload = (swapOn) => {
       const text = await getText(url, 'reload');
       if (text === await asset.text) return;
       if (!asset.css) full(new URL(url).pathname + ' changed');
-      asset.text = text;
-      edited.push(url);
+      edited.push([url, text]);
     }));
     return edited;
   };
@@ -476,7 +528,7 @@ const liveReload = (swapOn) => {
     }
     const edited = await readAssets();
     const { list, open } = await readPanels(prior, next);
-    const dropOld = await swapSheets(prior, next, edited);
+    const dropOld = await swapSheets(prior, next, edited.map(([url]) => url));
     if (base !== prior || here() !== prior.url) full('the page moved on while the swap was loading');
 
     prints = new WeakMap(); words = new WeakMap();
@@ -490,6 +542,7 @@ const liveReload = (swapOn) => {
     }
     patchSignals(seed(prior.doc), seed(next.doc));
     dropOld();
+    for (const [url, text] of edited) assets.get(url).text = text;
     shown = next.build;
     const mine = base = { ...next, adopted: prior.adopted, sheet: null };
     prints = new WeakMap(); words = new WeakMap();
@@ -600,7 +653,8 @@ const liveReload = (swapOn) => {
   }));
 
   let at = here();
-  window.addEventListener('gofastr:navigate', stale);
+  noteServed(document.body);
+  window.addEventListener('gofastr:navigate', ({ detail }) => { noteServed(detail?.root); stale(); });
   window.navigation?.addEventListener('currententrychange', () => {
     if (here() === at) return;
     at = here();

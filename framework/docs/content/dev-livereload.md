@@ -24,7 +24,7 @@ When you run `gofastr dev`, GoFastr watches your source files, rebuilds and rest
 
 ## Hot swap
 
-On a new build the tab asks for its own address again, compares that HTML with what the last build rendered, and changes only what differs. Typed text, focus, scroll position, signals and open dialogs stay. An edit inside an open modal or panel shows up in it. Changed stylesheets load before the old ones are dropped.
+On a new build the tab asks for its own address again, compares that HTML with what the last build rendered, and changes only what differs. Typed text, focus, scroll position, signals and open dialogs stay. An edit inside an open modal or panel shows up in it. Changed stylesheets load before the old ones are dropped, and if you save again while they load, the tab keeps the old ones until the next build is up.
 
 ```bash
 gofastr dev                      # swap, with a full reload as the fallback
@@ -45,6 +45,7 @@ A tab does a full reload when:
 - the page has changed the text, attribute or list items your edit touches since it loaded
 - CSS changed for a component the page only got through a client navigation, or a `<style>` block changed
 - an open widget's own configuration changed, or it is gone from the new build
+- a changed stylesheet fails to load, or takes more than 10 seconds
 - the new build redirects the page or answers it with an error
 - the page does not run the GoFastr runtime, such as a static HTML file
 

@@ -92,6 +92,17 @@ invariants:
     enforced_by:
       - test: framework/dev.TestHotSwapReloadsWhatItCannotProve
       - test: framework/dev.TestHotSwapAfterAClientNavigation
+  - id: swap-keeps-the-working-sheets
+    rule: The client drops an old stylesheet only after every replacement has loaded; when one fails or takes over 10 seconds it puts the old sheets back and does a full reload, or waits for the next build when the app has stopped answering.
+    enforced_by:
+      - test: framework/dev.TestHotSwapReloadsWhatItCannotProve
+      - test: framework/dev.TestHotSwapSurvivesABuildThatGoesAway
+  - id: changed-number-is-a-conflict
+    rule: A number in the live page that differs from the old render is a conflict where the edit lands, unless it is an id a render counts out or the text is still what the server sent.
+    enforced_by:
+      - test: framework/dev.TestHotSwapReloadsWhatItCannotProve
+      - test: framework/dev.TestHotSwapKeepsANumberTheAppsScriptSet
+      - test: framework/dev.TestHotSwapTakesANumberEveryRenderChanges
   - id: one-reload-per-build
     rule: A tab reloads at most once for one build ID, so a page that keeps coming from another build cannot reload forever.
     enforced_by:
