@@ -198,6 +198,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr validate` and `gofastr generate` warn when a screen's name makes Go
+  leave its file out of the app, as with `smoke_test`. Its page answers 404.
 - An entity whose name ends in an operating system, a CPU type or `test`, such
   as `user_windows`, is now part of the generated app. Go left its file out, so
   there was no table and no route, without a message. In an app that still has
