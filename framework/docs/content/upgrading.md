@@ -34,7 +34,7 @@ Notes on `gofastr upgrade`:
    ```
 4. Verify the resolved version (MVS may select a higher version): `go list -m github.com/DonaldMurillo/gofastr`
 5. Refresh coding-agent onboarding if your project uses it: `gofastr agents sync` updates only the battery table in `AGENTS.md`, while `gofastr init . --reinit` also refreshes the host skill and `CLAUDE.md` (preserving an edited `CLAUDE.md` or header-less skill unless `--force` is passed). To replace an older `AGENTS.md` preamble from a prior layout, delete `AGENTS.md`, run `gofastr agents init` and `gofastr init . --reinit`, and remove any old `DESIGN.md` or `.agents/` folder by hand.
-6. Build, test, and review `go.mod` / `go.sum`: `go build ./... && go test ./...`
+6. Build, test, and review `go.mod` / `go.sum`: `go build -o /dev/null ./... && go test ./...` (without `-o`, an app with one main package gets a compiled program in its folder)
 
 ## Locale calendars
 

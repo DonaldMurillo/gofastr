@@ -2,7 +2,9 @@ package initcmd
 
 import (
 	"bytes"
+	"go/format"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -59,6 +61,7 @@ func TestInitTemplateFileSets(t *testing.T) {
 			want := checkTemplateFiles(t, root, tc.name, tc.want, all)
 			checkMainGoMentions(t, root, tc.mainHas, tc.mainLacks)
 			checkInitEnv(t, root, want["entities/entities.go"])
+			checkGofmtClean(t, root)
 			if want["screens.go"] {
 				if screens := clitest.ReadFile(t, root, "screens.go"); strings.Contains(screens, "DESIGN.md") {
 					t.Errorf("screens.go names DESIGN.md, which no template writes:\n%s", screens)
@@ -90,6 +93,32 @@ func checkTemplateFiles(t *testing.T, root, name string, wantFiles, all []string
 		}
 	}
 	return want
+}
+
+func checkGofmtClean(t *testing.T, root string) {
+	t.Helper()
+	files := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".go" {
+			return err
+		}
+		files++
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		formatted, err := format.Source(src)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(src, formatted) {
+			t.Errorf("gofmt changes the new app's %s", filepath.Base(path))
+		}
+		return nil
+	})
+	if err != nil || files == 0 {
+		t.Errorf("checked %d Go files: %v", files, err)
+	}
 }
 
 func checkMainGoMentions(t *testing.T, root string, has, lacks []string) {

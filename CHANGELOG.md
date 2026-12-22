@@ -230,6 +230,19 @@ few lines, and link the PR or the docs page for the rest.
     `UI.WithActorName` gives when no account matches the actor. They
     showed the raw id. An account's email still comes first
     ([Admin](framework/docs/content/admin.md#what-it-mounts)).
+- **An optional text field with a `Pattern` or `Min` can be left empty in a
+  form.** The form posts `""`, and the server refused it as not matching. It
+  now counts as no value: the `Default` or `NULL` on create, `NULL` on
+  update. JSON and in-process writes follow the same rule. A required field
+  still refuses it.
+- **`gofastr upgrade --apply` leaves no compiled program in an app with one
+  main package.** Its build step now writes to the null device.
+- `gofastr init` writes `screens_auth.go` the way `gofmt` does.
+- The docs show how to write an `Exposure.ReadScope`, name the `"record"`
+  and `"table"` keys of a CRUD event, and say that a transition request
+  needs a JSON content type, that rows deleted by a database cascade keep
+  their stored files, and that a route group guarding a form's `POST` also
+  answers the page at that path.
 - A checkbox or radio that posts on click goes back when the server
   refuses the choice or does not answer, or the reader declines its
   `data-cui-confirm` question. The page showed a choice the server did not

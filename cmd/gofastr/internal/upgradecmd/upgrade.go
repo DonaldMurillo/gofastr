@@ -240,7 +240,7 @@ func applySteps(root, target string) [][]string {
 		steps = append(steps, []string{"go", "mod", "vendor"})
 	}
 	return append(steps,
-		[]string{"go", "build", "./..."},
+		[]string{"go", "build", "-o", os.DevNull, "./..."},
 		[]string{"go", "test", "./..."},
 	)
 }
