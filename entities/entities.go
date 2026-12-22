@@ -27,6 +27,7 @@ func RegisterAll(app *framework.App) {
 	app.Entity("technicians", perCompany("technicians", technicians()))
 	app.Entity("jobs", perCompany("jobs", jobs()))
 	app.Entity("job_notes", perCompany("job_notes", jobNotes()))
+	app.Entity("customer_emails", customerEmails())
 }
 
 // perCompany scopes an entity to the caller's company on every surface, gates

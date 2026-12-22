@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -13,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
+	"github.com/DonaldMurillo/gofastr/framework/outbox"
 	uitheme "github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
@@ -58,6 +60,7 @@ func buildApp() (*framework.App, string, error) {
 		framework.WithDB(db),
 		framework.WithAPIPrefix("/api"),
 		// Review Exposure.MCP on each entity before opening /mcp to untrusted callers.
+		framework.WithOutbox(outbox.WithRetention(7*24*time.Hour)),
 		framework.WithMCP(),
 		framework.WithMCPTools(mcptools.Register),
 	)
@@ -94,6 +97,10 @@ func buildApp() (*framework.App, string, error) {
 	}
 	fwApp.Use(framework.AccessMiddleware(policy, memberRoles))
 	registerOwnRows(fwApp)
+
+	if _, err := newMailer(fwApp, db); err != nil {
+		return nil, "", err
+	}
 
 	site := app.NewApp("fieldops").WithTheme(uitheme.Default())
 	site.SetDefaultLayout(newShell())
