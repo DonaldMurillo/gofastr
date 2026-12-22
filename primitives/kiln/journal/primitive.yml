@@ -68,6 +68,10 @@ invariants:
     enforced_by:
       - test: kiln/journal.TestDeleteEntityDropsItsSeeds
       - test: kiln/live.TestDropFieldStripsSeedRows
+  - id: case-rename-keeps-seed-columns
+    rule: OpUpdateEntity matches seed columns to fields without regard to ASCII case and gives them the field's new spelling.
+    enforced_by:
+      - test: kiln/journal.TestCaseRenameKeepsSeedColumn
 decisions:
   - id: derive-plan-consumption-from-log
     date: 2026-12-19
