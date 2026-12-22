@@ -266,9 +266,11 @@ func newE2EChrome(t *testing.T, timeout ...time.Duration) context.Context {
 }
 
 // pageLoaded waits until the page that a click opened has loaded. The page
-// shows before that, while its script still loads, and once it has loaded
-// Chrome gives its nodes new ids. A step that found its node before then
-// fails with "No node with given id found". Navigate waits by itself.
+// shows before that, while its script still loads, and Chrome gives its
+// nodes new ids once it has parsed all of it. A step that found its node
+// before then fails with "No node with given id found". Navigate waits by
+// itself. Wait for something that only the new page has first, or this
+// sees the old page.
 func pageLoaded() chromedp.Action[chromedp.Void] {
 	return chromedp.Poll[chromedp.Void](`document.readyState === 'complete'`, chromedp.WithPollingTimeout(10*time.Second))
 }

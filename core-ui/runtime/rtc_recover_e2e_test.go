@@ -118,7 +118,8 @@ __gofastr.loadModule('rtc').then(() => { window.__first = window.__join('first')
 // refuse the offer too. next = true breaks one description of any
 // connection, and next = 'offer' one offer from the far side. Each
 // refusal comes late enough for the offer's candidates to arrive before
-// it.
+// it. ?holdFallback=1 keeps the module's fallback offers from firing and
+// puts them in fallbacks.
 const rtcBrokenScript = `
 (() => {
   const qp = new URLSearchParams(location.search), n = Number(qp.get('broken')), from = Number(qp.get('brokenFrom') || Infinity), answer = qp.get('brokenAt') === 'answer';
@@ -126,6 +127,11 @@ const rtcBrokenScript = `
   const B = window.__broken = { tried: () => seen.size, open: () => [...seen.keys()].filter((pc) => pc.signalingState !== 'closed').length, ice: 0, lost: 0, next: false };
   const bad = (pc) => { if (!seen.has(pc)) seen.set(pc, seen.size < n || seen.size >= from); return seen.get(pc); };
   const refuse = () => new Promise((_, no) => setTimeout(no, 300, new DOMException('Fingerprint provided but no identity available', 'OperationError')));
+  if (qp.get('holdFallback')) {
+    const set = window.setTimeout;
+    B.fallbacks = [];
+    window.setTimeout = (f, ms, ...a) => (ms === 1500 ? B.fallbacks.push(f) : set(f, ms, ...a));
+  }
   const P = RTCPeerConnection.prototype, local = P.setLocalDescription, remote = P.setRemoteDescription, ice = P.addIceCandidate;
   const once = (type) => (B.next === true || (type && B.next === type)) && !(B.next = false);
   P.setLocalDescription = function (...a) {
@@ -201,6 +207,37 @@ func rtcWantTried(t *testing.T, tab context.Context, want, what string) {
 	time.Sleep(time.Second)
 	if got := rtcEval(t, tab, `String(window.__broken.tried())`); got != want {
 		t.Errorf("%s connections tried, want %s: %s", got, want, what)
+	}
+}
+
+// bravo, the polite side, waits 1.5 s for alpha's first offer and then
+// makes its own. It makes none once alpha's has come, and none on a
+// connection that is closed by then.
+func TestRTCFallbackOfferIsTheLastResort(t *testing.T) {
+	const silent = "&channels=" // alpha has nothing to offer
+	for name, tc := range map[string]struct {
+		alpha, until, first string
+		offers              string
+	}{
+		"nothing came":       {alpha: silent, until: `true`, offers: "1"},
+		"alpha's offer came": {until: `window.__rtc.chanOpen.length === 1`, offers: "0"},
+		"the room closed":    {alpha: silent, until: `true`, first: `window.__room.close();`, offers: "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := rtcSetup(t, tc.alpha, "&holdFallback=1")
+			rtcPollTrue(t, env.b, `window.__broken.fallbacks.length === 1 && `+tc.until, 20*time.Second)
+			if got := rtcEval(t, env.b, `(() => {
+      const P = RTCPeerConnection.prototype, local = P.setLocalDescription;
+      let made = 0;
+      P.setLocalDescription = function (...a) { made += 1; return local.apply(this, a); };
+      `+tc.first+`
+      window.__broken.fallbacks[0]();
+      P.setLocalDescription = local;
+      return String(made);
+    })()`); got != tc.offers {
+				t.Errorf("%s offers made, want %s", got, tc.offers)
+			}
+		})
 	}
 }
 
