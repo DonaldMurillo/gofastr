@@ -13,8 +13,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-func (b *Battery) actorNames(ctx context.Context, rows []auditRow) map[string]string {
-	names := map[string]string{}
+// actorText is how a page names an actor: name in full, and short for the
+// dashboard's line, which cuts an account's email at the "@".
+type actorText struct{ name, short string }
+
+func (b *Battery) actorNames(ctx context.Context, rows []auditRow) map[string]actorText {
+	names := map[string]actorText{}
 	tried := map[string]bool{}
 	for _, r := range rows {
 		id := r.ActorID.String
@@ -22,8 +26,10 @@ func (b *Battery) actorNames(ctx context.Context, rows []auditRow) map[string]st
 			continue
 		}
 		tried[id] = true
-		if n := b.actorName(ctx, id); n != "" {
-			names[id] = n
+		if email := b.accountEmail(ctx, id); email != "" {
+			names[id] = actorText{name: email, short: email[:max(strings.LastIndexByte(email, '@'), 0)]}
+		} else if n := b.cfg.UI.ActorName(ctx, id); n != "" {
+			names[id] = actorText{name: n}
 		}
 	}
 	return names
@@ -32,30 +38,37 @@ func (b *Battery) actorNames(ctx context.Context, rows []auditRow) map[string]st
 // actorName is the email of the account Auth holds for id, else the name
 // the app's UI gives it (entityui.UI.WithActorName).
 func (b *Battery) actorName(ctx context.Context, id string) string {
-	if id == "" {
-		return ""
-	}
-	if b.cfg.Auth != nil {
-		if store := b.cfg.Auth.UserStore(); store != nil {
-			if u, err := store.FindByID(ctx, id); err == nil && u != nil && u.GetEmail() != "" {
-				return u.GetEmail()
-			}
-		}
+	if email := b.accountEmail(ctx, id); email != "" {
+		return email
 	}
 	return b.cfg.UI.ActorName(ctx, id)
 }
 
-func actorLabel(ctx context.Context, names map[string]string, r auditRow) string {
+func (b *Battery) accountEmail(ctx context.Context, id string) string {
+	if b.cfg.Auth == nil || id == "" {
+		return ""
+	}
+	store := b.cfg.Auth.UserStore()
+	if store == nil {
+		return ""
+	}
+	if u, err := store.FindByID(ctx, id); err == nil && u != nil {
+		return u.GetEmail()
+	}
+	return ""
+}
+
+func actorLabel(ctx context.Context, names map[string]actorText, r auditRow) string {
 	if !r.ActorID.Valid || r.ActorID.String == "" {
 		return i18nui.AdminAuditSystem.Text(ctx)
 	}
 	if n, ok := names[r.ActorID.String]; ok {
-		return n
+		return n.name
 	}
 	return r.ActorID.String
 }
 
-func (b *Battery) activityLead(ctx context.Context, names map[string]string, r auditRow, before, after map[string]any) render.HTML {
+func (b *Battery) activityLead(ctx context.Context, names map[string]actorText, r auditRow, before, after map[string]any) render.HTML {
 	if line := b.bulkLead(ctx, names, r); line != "" {
 		return line
 	}
@@ -74,11 +87,9 @@ func (b *Battery) activityLead(ctx context.Context, names map[string]string, r a
 	})
 }
 
-func activityActor(ctx context.Context, names map[string]string, r auditRow) render.HTML {
-	if email, ok := names[r.ActorID.String]; ok && r.ActorID.Valid && !strings.ContainsAny(email, " \t") {
-		if at := strings.LastIndexByte(email, '@'); at > 0 {
-			return html.Strong(html.TextConfig{ExtraAttrs: html.Attrs{"title": email}}, render.Text(email[:at]))
-		}
+func activityActor(ctx context.Context, names map[string]actorText, r auditRow) render.HTML {
+	if n := names[r.ActorID.String]; n.short != "" {
+		return html.Strong(html.TextConfig{ExtraAttrs: html.Attrs{"title": n.name}}, render.Text(n.short))
 	}
 	return html.Strong(html.TextConfig{}, render.Text(actorLabel(ctx, names, r)))
 }
@@ -98,7 +109,7 @@ func (b *Battery) activityRecord(ctx context.Context, r auditRow, before, after 
 	return "", b.singular(ctx, e), ""
 }
 
-func (b *Battery) bulkLead(ctx context.Context, names map[string]string, r auditRow) render.HTML {
+func (b *Battery) bulkLead(ctx context.Context, names map[string]actorText, r auditRow) render.HTML {
 	e, ok := b.exposedNamed(r.Entity)
 	if r.Op != "bulk" || !ok || !r.Diff.Valid {
 		return ""
