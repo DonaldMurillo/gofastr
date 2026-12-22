@@ -277,78 +277,78 @@ func TestHotSwapStopsWhenThePageMovesOn(t *testing.T) {
 
 // follow asks a stream that drops ever less often, and gives up on one that a
 // server keeps refusing unless it is told to insist.
+// followed answers each path the page follows: with a stream that ends at
+// once when opens says so for that request, with a 404 otherwise.
+type followed struct {
+	asks  atomic.Int32
+	opens func(ask int32) bool
+}
+
+func (f *followed) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !f.opens(f.asks.Add(1)) {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprint(w, "event: ready\ndata: 1\n\n")
+}
+
 func TestFollowSlowsDownAndGivesUp(t *testing.T) {
 	path := chromedptest.BrowserPath(t)
 	if strings.Count(devmode.FollowJS, "? 2000 :") != 1 {
 		t.Fatal("follow.js no longer waits 2000 ms after a refusal")
 	}
-	js := strings.Replace(devmode.FollowJS, "? 2000 :", "? 10 :", 1)
-	var asks [3]atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ready := func() {
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = fmt.Fprint(w, "event: ready\ndata: 1\n\n")
-		}
-		switch r.URL.Path {
-		case "/":
-			_, _ = fmt.Fprint(w, `<!doctype html><script src="/follow.js"></script>`)
-		case "/follow.js":
-			w.Header().Set("Content-Type", "text/javascript")
-			_, _ = fmt.Fprint(w, js+`
-				window.refusals = window.drops = window.ends = window.nevers = 0;
-				follow('/later', () => {}, { refused: () => window.refusals++ });
-				follow('/insist', () => {}, { insist: true });
-				follow('/dead', () => {}, { down: () => window.drops++ });
-				follow('/ends', () => {}, { down: () => window.ends++ });
-				follow('/never', () => {}, { refused: () => window.nevers++ });
-				follow('/back', () => {});`)
-		case "/later":
-			if asks[0].Add(1) == 1 {
-				ready()
-				return
-			}
-			http.NotFound(w, r)
-		case "/insist":
-			asks[1].Add(1)
-			http.NotFound(w, r)
-		case "/dead":
-			panic(http.ErrAbortHandler)
-		case "/ends":
-			ready()
-		case "/never":
-			http.NotFound(w, r)
-		case "/back":
-			// Refused 15 times, open once, refused again: the count starts over.
-			if n := asks[2].Add(1); n == 1 || n == 17 {
-				ready()
-				return
-			}
-			http.NotFound(w, r)
-		}
-	}))
+	never := func(int32) bool { return false }
+	later := &followed{opens: func(ask int32) bool { return ask == 1 }}
+	insist, refused := &followed{opens: never}, &followed{opens: never}
+	ends := &followed{opens: func(int32) bool { return true }}
+	// Refused 15 times, open once, refused again: the count starts over.
+	back := &followed{opens: func(ask int32) bool { return ask == 1 || ask == 17 }}
+	mux := http.NewServeMux()
+	mux.Handle("/later", later)
+	mux.Handle("/insist", insist)
+	mux.Handle("/never", refused)
+	mux.Handle("/ends", ends)
+	mux.Handle("/back", back)
+	mux.HandleFunc("/dead", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	mux.HandleFunc("/{$}", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `<!doctype html><script src="/follow.js"></script>`)
+	})
+	mux.HandleFunc("/follow.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		_, _ = fmt.Fprint(w, strings.Replace(devmode.FollowJS, "? 2000 :", "? 10 :", 1)+`
+			window.refusals = window.drops = window.nevers = 0;
+			follow('/later', () => {}, { refused: () => window.refusals++ });
+			follow('/insist', () => {}, { insist: true });
+			follow('/dead', () => {}, { down: () => window.drops++ });
+			follow('/ends', () => {});
+			follow('/never', () => {}, { refused: () => window.nevers++ });
+			follow('/back', () => {});`)
+	})
+	srv := httptest.NewServer(mux)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.Sleep(6*time.Second))
-	var refusals, drops, ends, nevers int
+	var refusals, drops, nevers int
 	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.refusals`, &refusals), chromedptest.EvalInto(`window.drops`, &drops),
-		chromedptest.EvalInto(`window.ends`, &ends), chromedptest.EvalInto(`window.nevers`, &nevers))
-	if n := asks[0].Load(); n != 21 || refusals != 20 {
-		t.Errorf("a stream refused after it was open was asked %d times and reported %d, want 21 and 20", n, refusals)
-	}
-	if n := asks[1].Load(); n < 30 {
-		t.Errorf("with insist, a refused stream was asked %d times, want no end", n)
-	}
-	if drops < 15 || drops > 30 {
-		t.Errorf("a dead address was asked %d times in six seconds, want about 25", drops)
-	}
-	if ends < drops+5 {
-		t.Errorf("a stream that opens and ends was asked %d times and a dead address %d, want no slowing down", ends, drops)
-	}
-	if nevers != 0 {
-		t.Errorf("a stream that never opened reported %d refusals, want none", nevers)
-	}
-	if n := asks[2].Load(); n != 37 {
-		t.Errorf("a stream that opened between refusals was asked %d times, want 37", n)
+		chromedptest.EvalInto(`window.nevers`, &nevers))
+	for _, c := range []struct {
+		what     string
+		got      int
+		min, max int
+	}{
+		{"asks of a stream refused after it was open", int(later.asks.Load()), 21, 21},
+		{"refusals it reported", refusals, 20, 20},
+		{"asks of a refused stream with insist", int(insist.asks.Load()), 30, 1 << 30},
+		{"asks of a dead address in six seconds", drops, 15, 30},
+		{"asks of a stream that opens and ends", int(ends.asks.Load()), drops + 5, 1 << 30},
+		{"asks of a stream that never opened", int(refused.asks.Load()), 1, 1},
+		{"refusals it reported", nevers, 0, 0},
+		{"asks of a stream that opened between refusals", int(back.asks.Load()), 37, 37},
+	} {
+		if c.got < c.min || c.got > c.max {
+			t.Errorf("%s: %d, want %d to %d", c.what, c.got, c.min, c.max)
+		}
 	}
 }
 
