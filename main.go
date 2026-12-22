@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"net/http"
 	"os"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
@@ -84,12 +85,18 @@ func buildApp() (*framework.App, string, error) {
 		auth.WithCSRFAuthRoutes(authMgr),
 	))
 
+	co := &company{app: fwApp, db: db}
+	fwApp.Use(co.loadMember)
+	fwApp.Use(resolveTenant())
+
 	site := app.NewApp("fieldops").WithTheme(uitheme.Default())
 	site.SetDefaultLayout(newShell())
 	site.Register("/", &HomeScreen{}, nil)
 	site.Register("/login", &LoginScreen{}, nil)
 	site.Register("/register", &RegisterScreen{}, nil)
 
+	site.RegisterScreen(app.NewScreen("/onboarding", &OnboardingScreen{}).WithPolicy(auth.SessionPolicy()), nil)
+	fwApp.Router().Post("/onboarding", http.HandlerFunc(co.handleOnboarding))
 	registerEntityScreens(site, fwApp.EntityUI(entityui.Extensions{}))
 
 	// static/ is served at the site root: static/logo.svg is /logo.svg.

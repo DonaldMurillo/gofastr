@@ -39,6 +39,9 @@ func navLinks(ctx context.Context) []navLink {
 	if _, ok := auth.SessionFrom(ctx); !ok {
 		return []navLink{{"/", "Home"}, {"/login", "Sign in"}}
 	}
+	if _, ok := memberFrom(ctx); !ok {
+		return []navLink{{"/", "Home"}}
+	}
 	links := []navLink{{"/", "Home"}}
 	for _, p := range pages {
 		links = append(links, navLink{p.base, p.plural})

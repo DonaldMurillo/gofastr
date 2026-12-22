@@ -1,5 +1,6 @@
 // Level 1: a logged-out visitor is blocked, and CRUD works through the UI.
 const { BASE, RUN, check, register, login, pick, newPage, run } = require('./lib');
+const { company } = require('./setup');
 
 run(async (browser) => {
   const anon = await newPage(browser);
@@ -15,7 +16,7 @@ run(async (browser) => {
   const page = await newPage(browser);
   await register(page, `l1-${RUN}@example.com`);
   await login(page, `l1-${RUN}@example.com`);
-  await require('./setup').company(page, `L1 ${RUN}`);
+  await company(page, `L1 ${RUN}`);
 
   const create = async (base, singular, fill) => {
     await page.goto(`${BASE}${base}/create`);

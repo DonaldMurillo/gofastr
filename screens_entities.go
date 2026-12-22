@@ -31,9 +31,9 @@ func registerEntityScreens(site *app.App, eui *entityui.UI) {
 			p.base:             &listScreen{pages: p, eui: eui},
 			p.base + "/create": &createScreen{pages: p, eui: eui},
 		} {
-			site.RegisterScreen(app.NewScreen(path, screen).WithPolicy(auth.SessionPolicy()), nil)
+			site.RegisterScreen(app.NewScreen(path, screen).WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy), nil)
 		}
-		site.RegisterScreen(app.NewScreen(p.base+"/{id:uuid}", &recordScreen{pages: p, eui: eui}).WithPolicy(auth.SessionPolicy()), nil)
+		site.RegisterScreen(app.NewScreen(p.base+"/{id:uuid}", &recordScreen{pages: p, eui: eui}).WithPolicy(auth.SessionPolicy()).WithPolicy(companyPolicy), nil)
 	}
 }
 

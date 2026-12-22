@@ -20,11 +20,22 @@ var JobStatuses = []string{StatusScheduled, StatusEnRoute, StatusInProgress, Sta
 
 // RegisterAll registers the business entities with the app.
 func RegisterAll(app *framework.App) {
-	app.Entity("customers", customers())
-	app.Entity("sites", sites())
-	app.Entity("technicians", technicians())
-	app.Entity("jobs", jobs())
-	app.Entity("job_notes", jobNotes())
+	app.Entity("companies", companies())
+	app.Entity("memberships", memberships())
+	app.Entity("customers", perCompany(customers()))
+	app.Entity("sites", perCompany(sites()))
+	app.Entity("technicians", perCompany(technicians()))
+	app.Entity("jobs", perCompany(jobs()))
+	app.Entity("job_notes", perCompany(jobNotes()))
+}
+
+// perCompany scopes an entity to the caller's company on every surface and
+// indexes the tenant column.
+func perCompany(cfg entity.EntityConfig) entity.EntityConfig {
+	cfg.Scope = &entity.ScopeConfig{MultiTenant: true}
+	cfg.Exposure = &entity.ExposureConfig{MCP: true}
+	cfg.Indices = append(cfg.Indices, entity.Index{Columns: []string{"tenant_id", "created_at"}})
+	return cfg
 }
 
 func customers() entity.EntityConfig {
