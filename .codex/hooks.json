@@ -1,5 +1,18 @@
 {
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|mcp__.*(merge_pull_request|enable_(pr_)?auto_merge)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "top=$(git rev-parse --show-toplevel) && \"$top/scripts/merge-gate.sh\"",
+            "timeout": 120,
+            "statusMessage": "Checking merge labels..."
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": ".*",
