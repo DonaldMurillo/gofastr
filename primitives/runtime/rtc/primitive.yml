@@ -14,12 +14,13 @@ invariants:
       - test: core-ui/runtime.TestRTCCallSurvivesAFarSideThatStartsOver
       - test: core-ui/runtime.TestRTCReplacesForAnOfferBehindAnAnswer
   - id: replacements-are-limited
-    rule: A far side cannot have connections opened as fast as it likes. After three replacements in a row that never negotiated there are no more until the signaling socket reconnects. The five seconds that start with a replacement have room for three. The next one waits for them to pass, keeps its offer and at most 98 candidates, takes the place of one that waits already, and is not made when the connection has agreed with the far side by then, or when this side is the impolite one and has made an offer, which the far side yields to. A connection opened because of too many own offers, or because two first offers crossed, does not count as a replacement. It gets only what is left of both limits, and one opened because of too many own offers also gets the offer that waits.
+    rule: A far side cannot have connections opened as fast as it likes. After three replacements in a row that never negotiated there are no more until the signaling socket reconnects. The five seconds that start with a replacement have room for three. The next one waits for them to pass, keeps its offer and at most 98 candidates, takes the place of one that waits already, and is not made when the connection has agreed with the far side by then, or when this side is the impolite one and has made an offer, which the far side yields to. A connection opened because this side made more than twelve offers in five seconds counts as a replacement, since a far side that refuses the data channel in every answer can cause that. One opened because two first offers crossed does not count, but gets only what is left of both limits.
     enforced_by:
       - test: core-ui/runtime.TestRTCStopsReplacingBrokenConnections
       - test: core-ui/runtime.TestRTCNewConnectionGetsNoNewReplacements
       - test: core-ui/runtime.TestRTCFourthReplacementWaits
       - test: core-ui/runtime.TestRTCWaitingReplacementIsNotMade
+      - test: core-ui/runtime.TestRTCTooManyOffersWaitTheirTurn
       - test: core-ui/runtime.TestRTCCandidatesKeptForAnOfferAreBounded
   - id: answer-names-its-offer
     rule: An answer says which offer it is for, by the id and number in that offer's o= line, and a connection drops an answer to any other offer. An answer to a connection that was replaced can still be on its way, and the new connection may take it and then refuse the right one. An answer that names no offer comes from a page with an older module and is taken.
