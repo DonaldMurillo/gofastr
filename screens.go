@@ -38,7 +38,8 @@ func (h *HomeScreen) RenderCtx(ctx context.Context) render.HTML {
 		Title:    "FieldOps",
 		Subtitle: "Pick up where you left off.",
 		Actions: ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
-			ui.LinkButton(ui.LinkButtonConfig{Label: "Jobs", Href: "/jobs"}),
+			ui.LinkButton(ui.LinkButtonConfig{Label: "Dispatch board", Href: "/board"}),
+			ui.LinkButton(ui.LinkButtonConfig{Label: "Jobs", Href: "/jobs", Variant: ui.ButtonSecondary}),
 			ui.LinkButton(ui.LinkButtonConfig{Label: "Customers", Href: "/customers", Variant: ui.ButtonSecondary}),
 		),
 	})

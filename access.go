@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -114,4 +115,10 @@ func registerOwnRows(fw *framework.App) {
 		}
 		return nil
 	})
+}
+
+// canMove reports whether the caller may offer a status move from status.
+func canMove(ctx context.Context, from []string, status, permission string) bool {
+	return slices.Contains(from, status) && framework.Can(ctx, "jobs:write") &&
+		(permission == "" || framework.Can(ctx, access.Permission(permission)))
 }

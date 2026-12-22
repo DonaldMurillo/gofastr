@@ -106,6 +106,18 @@ func technicians() entity.EntityConfig {
 	}
 }
 
+// JobStates are the moves a job can make between statuses.
+var JobStates = entity.StatesConfig{
+	Field:   "status",
+	Initial: []string{StatusScheduled},
+	Transitions: []entity.Transition{
+		{Key: "dispatch", Label: "En route", From: []string{StatusScheduled}, To: StatusEnRoute},
+		{Key: "start", Label: "Start work", From: []string{StatusScheduled, StatusEnRoute}, To: StatusInProgress},
+		{Key: "complete", Label: "Complete", From: []string{StatusInProgress}, To: StatusCompleted, Stamp: "completed_at"},
+		{Key: "cancel", Label: "Cancel job", From: []string{StatusScheduled, StatusEnRoute, StatusInProgress}, To: StatusCancelled, Variant: "danger", Permission: "jobs:cancel"},
+	},
+}
+
 func jobs() entity.EntityConfig {
 	return entity.EntityConfig{
 		Fields: []schema.Field{
@@ -126,16 +138,7 @@ func jobs() entity.EntityConfig {
 			entity.HasMany("job_notes", "job_notes", "job_id"),
 		},
 		SearchFields: []string{"title", "description", "work_summary"},
-		States: &entity.StatesConfig{
-			Field:   "status",
-			Initial: []string{StatusScheduled},
-			Transitions: []entity.Transition{
-				{Key: "dispatch", Label: "En route", From: []string{StatusScheduled}, To: StatusEnRoute},
-				{Key: "start", Label: "Start work", From: []string{StatusScheduled, StatusEnRoute}, To: StatusInProgress},
-				{Key: "complete", Label: "Complete", From: []string{StatusInProgress}, To: StatusCompleted, Stamp: "completed_at"},
-				{Key: "cancel", Label: "Cancel job", From: []string{StatusScheduled, StatusEnRoute, StatusInProgress}, To: StatusCancelled, Variant: "danger", Permission: "jobs:cancel"},
-			},
-		},
+		States:       &JobStates,
 		Display: &entity.DisplayConfig{
 			Singular: "Job", Plural: "Jobs",
 			TitleFields: []string{"title"},

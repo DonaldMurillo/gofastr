@@ -43,7 +43,7 @@ func navLinks(ctx context.Context) []navLink {
 	if _, ok := memberFrom(ctx); !ok {
 		return []navLink{{"/", "Home"}}
 	}
-	links := []navLink{{"/", "Home"}}
+	links := []navLink{{"/", "Home"}, {"/board", "Board"}}
 	for _, p := range pages {
 		links = append(links, navLink{p.base, p.plural})
 	}

@@ -48,11 +48,15 @@ func (p visitPanel) RenderCtx(ctx context.Context) render.HTML {
 	}})
 }
 
-// related reads one field of an included record, "" when there is none.
-func related(row map[string]any, relation, field string) render.HTML {
+// relatedText reads one field of an included record, "" when there is none.
+func relatedText(row map[string]any, relation, field string) string {
 	rec, ok := row[relation].(map[string]any)
 	if !ok || rec[field] == nil {
 		return ""
 	}
-	return render.Text(fmt.Sprint(rec[field]))
+	return fmt.Sprint(rec[field])
+}
+
+func related(row map[string]any, relation, field string) render.HTML {
+	return render.Text(relatedText(row, relation, field))
 }
