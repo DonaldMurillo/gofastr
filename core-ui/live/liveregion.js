@@ -91,23 +91,31 @@
       f.matches('[data-cui-live-m]') ? ['m', 'set', 'id', 'value'].map((a) => 'data-cui-live-' + a).filter((a) => f.hasAttribute(a)).map((a) => q(f, a)).join('') : '';
   };
 
+  // panels names each <details> by its id, or by its summary and its
+  // place among those that read the same, when as many of them are left.
+  const panels = (el) => {
+    const all = [...el.querySelectorAll('details')], t = all.map((d) => d.id ? '#' + d.id : d.querySelector('summary')?.textContent);
+    return new Map(all.map((d, i) => [[t[i], t.filter((x, j) => x === t[i] && j < i).length, t.filter((x) => x === t[i]).length].join(), d]));
+  };
+
   // swap replaces a region's content and keeps what the reader had:
   // focus, open <details> and scroll offsets.
   function swap(el, p) {
     const f = document.activeElement, inside = f !== el && el.contains(f), to = inside && back(f, el);
-    const open = new Map([...el.querySelectorAll('details[id]')].map((n) => [n.id, n.open]));
+    const open = new Map([...panels(el)].map(([k, d]) => [k, [d.open, f.parentNode === d && f.matches('summary')]]));
     const scroll = [[el, el.scrollTop, el.scrollLeft], ...[...el.querySelectorAll('[id]')].filter((n) => n.scrollTop || n.scrollLeft).map((n) => [n.id, n.scrollTop, n.scrollLeft])];
     el.innerHTML = NS._html?.(p.html) ?? p.html;
     // The feeds it brought mark their slots fed (core's _fedScan).
     NS._fedScan?.();
     el.setAttribute('data-cui-live-tag', p.tag ?? '');
     NS.scanAndLoadCSS?.(el);
-    for (const n of el.querySelectorAll('details[id]')) if (open.has(n.id)) n.open = open.get(n.id);
+    let bar;
+    for (const [k, d] of panels(el)) if (open.has(k)) { d.open = open.get(k)[0]; if (open.get(k)[1]) bar = d.querySelector('summary'); }
     for (const [k, top, left] of scroll) {
       const n = typeof k == 'string' ? document.getElementById(k) : k;
       if (n) { n.scrollTop = top; n.scrollLeft = left; }
     }
-    if (to && !f.isConnected) el.querySelector(to)?.focus({ preventScroll: true });
+    if (inside && !f.isConnected) (bar || to && el.querySelector(to))?.focus({ preventScroll: true });
     // The scanners read again only what a bump passed.
     const M = NS._moduleScanners || {}, ok = fresh(p.run);
     M['live-field']?.(el, ok); M['live-value']?.(el, ok); M.live?.(el, ok);

@@ -368,6 +368,7 @@ var (
 	CodeBlockSource     = i18n.Define("ui.codeBlock.source", "source code")
 	CodeBlockLangSource = i18n.Define("ui.codeBlock.langSource", "{{language}} source")
 	CodeBlockLines      = i18n.Define("ui.codeBlock.lines", "{{n}} lines")
+	CodeBlockLinesOne   = i18n.Define("ui.codeBlock.linesOne", "1 line")
 	CodeBlockCopy       = i18n.Define("ui.codeBlock.copy", "copy")
 	CodeBlockCopied     = i18n.Define("ui.codeBlock.copied", "copied")
 	CodeBlockNotCopied  = i18n.Define("ui.codeBlock.notCopied", "not copied")

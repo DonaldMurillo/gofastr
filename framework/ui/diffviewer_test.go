@@ -89,7 +89,10 @@ func TestDiffViewerFileHeaderRenders(t *testing.T) {
 func TestDiffViewerExtraAttrsOnRoot(t *testing.T) {
 	h := DiffViewer(DiffViewerConfig{
 		Patch:      "+hello",
-		ExtraAttrs: map[string]string{"data-test": "hook"},
+		ExtraAttrs: map[string]string{"data-test": "hook", "ROLE": "none", "TabIndex": "-1", "ARIA-LABEL": "Other"},
 	})
 	wantRootHook(t, string(h), "root")
+	if root, _, _ := strings.Cut(string(h), ">"); strings.Contains(root, "none") || strings.Contains(root, "-1") || strings.Contains(root, "Other") {
+		t.Errorf("an extra attribute replaced one the viewer owns: %s", root)
+	}
 }

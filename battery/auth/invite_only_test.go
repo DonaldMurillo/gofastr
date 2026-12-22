@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -263,9 +264,98 @@ func TestWithdrawMailedSignIns(t *testing.T) {
 	if got := theirs(); got != http.StatusFound {
 		t.Errorf("another address lost its link: %d", got)
 	}
-	f.links.tokenStore = struct{ MagicLinkTokenStore }{NewMemoryMagicLinkTokenStore()}
-	if err := f.mgr.WithdrawMailedSignIns(ctx, "elena@client.test"); err == nil {
-		t.Error("a store that cannot withdraw a link was not reported")
+	for name, store := range map[string]MagicLinkTokenStore{
+		"withdraw a link": struct{ MagicLinkTokenStore }{NewMemoryMagicLinkTokenStore()},
+		"read a link first": struct {
+			MagicLinkTokenStore
+			MagicLinkTokenPurger
+		}{NewMemoryMagicLinkTokenStore(), NewMemoryMagicLinkTokenStore()},
+	} {
+		f.links.tokenStore = store
+		if err := f.mgr.WithdrawMailedSignIns(ctx, "elena@client.test"); err == nil {
+			t.Errorf("a store that cannot %s was not reported", name)
+		}
+	}
+}
+
+// afterRedeem runs hook between the redeem of a token and what the sign-in does next.
+type afterRedeem struct {
+	*MemoryMagicLinkTokenStore
+	hook func()
+}
+
+func (s *afterRedeem) RedeemToken(ctx context.Context, token string) (string, error) {
+	got, err := s.MemoryMagicLinkTokenStore.RedeemToken(ctx, token)
+	if hook := s.hook; hook != nil {
+		s.hook = nil
+		hook()
+	}
+	return got, err
+}
+
+func (f *inviteOnlyRig) withdraw(t *testing.T, email string) {
+	t.Helper()
+	if err := f.mgr.WithdrawMailedSignIns(context.Background(), email); err != nil {
+		t.Error(err)
+	}
+}
+
+// underWay is a mailed sign-in for who whose store runs hook right after the redeem.
+func underWay(t *testing.T, open bool, flow, who string) (f *inviteOnlyRig, store *afterRedeem, finish func() *httptest.ResponseRecorder) {
+	t.Helper()
+	f = newInviteOnlyRig(t)
+	f.mgr.config.InviteOnly = !open
+	f.invite(t, who)
+	code, _ := f.mgr.Plugin("email-code")
+	store = &afterRedeem{MemoryMagicLinkTokenStore: NewMemoryMagicLinkTokenStore()}
+	f.links.tokenStore = store
+	code.(*EmailCodePlugin).tokenStore, code.(*EmailCodePlugin).peeker = store, store
+	if flow == "code" {
+		cookies := f.do(http.MethodPost, "/auth/email-code/send", "application/json", `{"email":"`+who+`"}`).Result().Cookies()
+		body := `{"code":"` + f.mail.one(t).body + `"}`
+		return f, store, func() *httptest.ResponseRecorder {
+			return f.do(http.MethodPost, "/auth/email-code/verify", "application/json", body, cookies...)
+		}
+	}
+	link, err := f.links.CreateLink(context.Background(), who, MagicLinkOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(link)
+	body := url.Values{"token": {u.Query().Get("token")}}.Encode()
+	return f, store, func() *httptest.ResponseRecorder {
+		return f.do(http.MethodPost, "/auth/magic-link/verify", formType, body)
+	}
+}
+
+// A sign-in caught between its redeem and its lookup does not reach the account the address went to next.
+func TestWithdrawReachesASignInUnderWay(t *testing.T) {
+	const who = "elena@client.test"
+	try := func(open bool, flow, next string) {
+		t.Run(fmt.Sprintf("open=%v/%s/%s", open, flow, next), func(t *testing.T) {
+			f, store, finish := underWay(t, open, flow, who)
+			end := func() {
+				f.users.mu.Lock()
+				defer f.users.mu.Unlock()
+				delete(f.users.byID, f.users.users[who].user.GetID())
+				delete(f.users.users, who)
+			}
+			store.hook = map[string]func(){
+				"a new account": func() { end(); f.withdraw(t, who); f.invite(t, who) },
+				"no account":    func() { end(); f.withdraw(t, who) },
+			}[next]
+			rec := finish()
+			signedIn := cookieNamed(rec.Result().Cookies(), "session_id") != nil
+			if want := next == "nothing"; signedIn != want || !want && rec.Code != http.StatusUnauthorized {
+				t.Errorf("answered %d, signed in %v, want %v", rec.Code, signedIn, want)
+			}
+		})
+	}
+	for _, next := range []string{"nothing", "a new account", "no account"} {
+		try(false, "link", next)
+		try(false, "code", next)
+		try(true, "link", next)
+		try(true, "code", next)
 	}
 }
 
@@ -338,6 +428,17 @@ func TestEmailCodeRefusalGoesToOnFailureURL(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != "/sign-in/code?error=invalid_code&next=%2Fwork" {
 		t.Errorf("a wrong code with no Referer went to %d %q", rec.Code, got)
+	}
+	code, _ := mgr.Plugin("email-code")
+	code.(*EmailCodePlugin).verifyLimit = NewRateLimiter(RateLimiterConfig{MaxAttempts: 1, Window: time.Minute, BlockDuration: time.Minute})
+	for range 2 {
+		req = httptest.NewRequest(http.MethodPost, "/auth/email-code/verify", strings.NewReader("code=12345678&next=%2Fwork"))
+		req.Header.Set("Content-Type", formType)
+		rec = httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+	}
+	if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != "/sign-in/code?error=rate_limit&next=%2Fwork" {
+		t.Errorf("a try over the limit went to %d %q", rec.Code, got)
 	}
 	bad := NewEmailCodePlugin(EmailCodeConfig{OnFailureURL: "https://evil.test/"})
 	if err := bad.Init(New(AuthConfig{DevMode: true, JWTSecret: "x", AllowInMemoryStores: true})); err == nil || !strings.Contains(err.Error(), "OnFailureURL") {

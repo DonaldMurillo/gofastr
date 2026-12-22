@@ -58,6 +58,7 @@ no core-ui app). The host already holds its services, so `Build` reads
 route params, loads data, and returns the body component, which the
 battery renders panic-safely. Return `print.ErrNotFound` /
 `print.ErrForbidden` for clean 404/403 status pages (never a stack trace).
+`Config.Refuse` answers a 401, 403 or 404 with the app's own page instead.
 
 **Access is safe-by-default:** `DefaultAccess` is `RequireAuth`, so a
 per-user document (`/print/invoice/42`) is **never world-readable** unless

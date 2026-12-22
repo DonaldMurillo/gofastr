@@ -196,11 +196,12 @@
   };
 
   const _focusSwapTarget = (el) => {
-    if (typeof el.focus !== 'function') return;
-    try { el.focus({ preventScroll: true, focusVisible: _navRing }); } catch (_) { /* older Safari */ }
+    if (_navRing === null) return;
+    el?.focus({ preventScroll: true, focusVisible: _navRing });
   };
   // _navRing is core's modality record for the navigation being
-  // applied (undefined for a programmatic one: the browser decides),
+  // applied (undefined for a programmatic one: the browser decides; null
+  // for a redraw nobody holds focus in, which moves none),
   // handed over with each delegated load (nav's `ring` opt). This module never listens for clicks itself: it
   // demand-loads beside the first navigation's fetch, after that
   // click, so its own listener would miss it and the ring would

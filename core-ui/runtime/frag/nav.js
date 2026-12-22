@@ -576,11 +576,13 @@
   // paint the ring: focusVisible:false keeps it keyboard signal.
   // undefined is a programmatic navigation (no click of its own): the
   // browser's heuristic decides. focusVisible:true there forced the
-  // ring after a mouse-submitted RPC form.
+  // ring after a mouse-submitted RPC form. null is a redraw of a page
+  // whose reader has focused nothing: focus stays where it is, or the
+  // browser would ring the whole page.
   let _navRing;
   const _focusSwapTarget = (el) => {
-    if (typeof el.focus !== 'function') return;
-    try { el.focus({ preventScroll: true, focusVisible: _navRing }); } catch (_) { /* older Safari */ }
+    if (_navRing === null) return _navRing = void 0;
+    el?.focus({ preventScroll: true, focusVisible: _navRing });
   };
 
   const swapAtSlot = (slot, html) => {
@@ -613,8 +615,7 @@
     // The parent: the new shell root itself carries its layout's
     // data-cui-scope, and the scan reads descendants only.
     window.__gofastr.scanAndLoadCSS(el.parentNode);
-    const m = el.matches('main, [role="main"]') ? el : (el.querySelector('[role="main"]') || el.querySelector('main'));
-    if (m) _focusSwapTarget(m);
+    _focusSwapTarget(mainEl());
     return el;
   };
   // applyDocShell syncs the document-level markers that ride the swapped
@@ -754,6 +755,7 @@
       // after the click, so a listener of its own would miss that
       // click and paint the ring on the first mouse navigation.
       opts = Object.assign({ ring: _navRing }, opts);
+      if (_navRing === null) _navRing = void 0;
       if (N) return N(path, opts);
       // loadModule resolves only when the module registered its hooks,
       // so nav is there on the success arm. The load is this
@@ -1426,7 +1428,7 @@
     /** Re-fetch and re-render the current screen from the server,
         bypassing the cache. Goes straight to loadPage, history is not
         touched, so a #fragment on the URL survives. */
-    refresh() { _navRing = void 0; loadPage(currentPath, { bypassCache: true }); },
+    refresh() { _navRing = document.querySelector(':focus') && void 0; loadPage(currentPath, { bypassCache: true }); },
 
     // X-Gofastr-Invalidate consumer, takes the whole Response (keeps
     // the header literal in one module; the callers in rpc/widgets/

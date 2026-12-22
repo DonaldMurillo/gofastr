@@ -363,7 +363,7 @@ Inside `App.InTx`, use `store.CreateUserNoPasswordTx(ctx, tx, email, roles)`, so
 
 The link works once and lands on `Next`. Treat it as a password: put it in the mail and nowhere else.
 
-To take someone's access away and keep the record of what they did, call `store.DeleteUserTx(ctx, tx, userID)`. The account and its provider links go, so its sessions and API tokens stop working, and the address can be invited again. A code or link already mailed names the address, not the account, so after the commit call `manager.WithdrawMailedSignIns(ctx, email)` to end those too. Your own rows and the audit log keep the id. When the person asks to be forgotten, call `App.EraseUserData` instead.
+To take someone's access away and keep the record of what they did, call `store.DeleteUserTx(ctx, tx, userID)`. The account and its provider links go, so its sessions and API tokens stop working, and the address can be invited again. A code or link already mailed names the address, not the account, so after the commit call `manager.WithdrawMailedSignIns(ctx, email)` to end those too, a sign-in already under way included. Your own rows and the audit log keep the id. When the person asks to be forgotten, call `App.EraseUserData` instead.
 
 To let someone change their address, mail a one-time token to the new one, redeem it, then call `store.ChangeEmailTx(ctx, tx, userID, email)`. It marks the address verified, so call it only after that proof. The id and open sessions stay, and the old address no longer signs in; call `manager.WithdrawMailedSignIns` with it after the commit. Another account's address answers `auth.ErrEmailTaken`.
 

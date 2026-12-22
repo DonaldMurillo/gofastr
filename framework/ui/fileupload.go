@@ -136,6 +136,7 @@ func fileUploadCSS(_ style.Theme) string {
   border-color: var(--color-border, #E4E4E7);
 }
 .fui-upload {
+  position: relative;
   display: grid;
   gap: var(--spacing-xs, 2px);
 }
@@ -209,10 +210,15 @@ func fileUploadCSS(_ style.Theme) string {
 }
 .fui-upload__list:empty { display: none; }
 .fui-upload__status {
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text-muted, #52525B);
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-.fui-upload__status:empty { display: none; }
 .fui-upload__error {
   margin: 0;
   font-size: var(--text-sm, 0.875rem);

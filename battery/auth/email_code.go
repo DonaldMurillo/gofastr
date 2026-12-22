@@ -398,6 +398,11 @@ func (p *EmailCodePlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	isForm := isFormRequest(r)
 	if allowed, retry := p.verifyLimit.AllowContext(r.Context(), p.verifyLimit.clientIP(r)); !allowed {
 		w.Header().Set("Retry-After", ratelimit.RetryAfterSeconds(retry))
+		if isForm {
+			// The refusal keeps the form's next; a body that does not parse has none.
+			r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
+			_ = parseAuthForm(r)
+		}
 		p.refuse(w, r, isForm, http.StatusTooManyRequests, reasonRateLimit)
 		return
 	}
@@ -451,7 +456,10 @@ func (p *EmailCodePlugin) SentTo(r *http.Request) string {
 	if !ok {
 		return ""
 	}
-	email, _ := p.challengeAddress(r, token)
+	email, ok := p.challengeAddress(r, token)
+	if !ok {
+		return ""
+	}
 	return email
 }
 
@@ -473,13 +481,18 @@ func (p *EmailCodePlugin) codeMatches(code, token string) bool {
 
 // finishSignIn redeems the proved challenge and answers with the session it mints for the address.
 func (p *EmailCodePlugin) finishSignIn(w http.ResponseWriter, r *http.Request, isForm bool, email, token string) {
-	if _, err := redeemPurposeToken(r.Context(), p.tokenStore, purposeEmailCode, token); err != nil {
-		p.refuse(w, r, isForm, http.StatusUnauthorized, reasonInvalidCode)
+	proof, refused := p.mgr.redeemMailbox(r.Context(), p.tokenStore, purposeEmailCode, token)
+	if refused != nil {
+		reason := refused.reason
+		if refused.stale {
+			reason = reasonInvalidCode
+		}
+		p.refuse(w, r, isForm, refused.status(), reason)
 		return
 	}
 	p.setChallengeCookie(w, "")
 
-	user, sess, pending, refused := p.mgr.signInMailboxOwner(r.Context(), r, email, "email_code")
+	user, sess, pending, refused := p.mgr.signInMailboxOwner(r.Context(), r, proof, "email_code")
 	if refused != nil {
 		p.refuse(w, r, isForm, refused.status(), refused.reason)
 		return

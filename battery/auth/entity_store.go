@@ -64,6 +64,28 @@ func (s *EntityUserStore) reprobeDeleted(ctx context.Context) error {
 	return nil
 }
 
+// liveRowsTx is liveRows for a write in the caller's tx. It reads the table through tx alone, since a second
+// connection could wait on it, and records nothing, since tx may yet roll the column back.
+func (s *EntityUserStore) liveRowsTx(ctx context.Context, tx *sql.Tx) (string, error) {
+	live := query.QuoteFolded(softDeleteColumn) + " IS NULL"
+	if s.hidesDeleted.Load() {
+		return live, nil
+	}
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf("SELECT * FROM %s WHERE 1 = 0", query.QuoteFolded(s.table)))
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return "", err
+	}
+	if !slices.ContainsFunc(cols, func(c string) bool { return strings.EqualFold(c, softDeleteColumn) }) {
+		return "", rows.Err()
+	}
+	return live, rows.Err()
+}
+
 // noteDeleted records a read of the users table for deleted_at. The filter
 // only ever turns on: a read that misses the column (one that raced the
 // migration, or a column dropped later) cannot switch it off again, and a
@@ -502,6 +524,13 @@ func (s *EntityUserStore) ChangeEmailTx(ctx context.Context, tx *sql.Tx, userID,
 	}
 	q := fmt.Sprintf("UPDATE %s SET %s = $1, %s = TRUE WHERE %s = $2", query.QuoteFolded(s.table),
 		query.QuoteFolded(s.fieldMap.Email), query.QuoteFolded(s.fieldMap.EmailVerified), query.QuoteFolded(s.fieldMap.ID))
+	live, err := s.liveRowsTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
 	res, err := tx.ExecContext(ctx, q, email, userID)
 	if err != nil && isUniqueViolation(err) {
 		return ErrEmailTaken

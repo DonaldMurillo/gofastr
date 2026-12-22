@@ -378,6 +378,7 @@ func (f *fakeLive) listHTML() string {
 	return fmt.Sprintf(`<p id="sum">urgent: %d</p><ul>%s</ul>`+
 		`<input id="note" type="text" value=""><button type="button" id="focusme">Focus</button>`+
 		`<details id="more"><summary>More</summary>more</details>`+
+		`<details class="add"><summary>Add</summary>one</details><details class="add"><summary>Add</summary>two</details>`+
 		`<div id="scroller"><div class="tall">tall</div></div>`, f.urgent(), b.String())
 }
 

@@ -139,9 +139,9 @@ func textAreaCSS(theme style.Theme) string {
   line-height: var(--leading-normal, 1.5);
 }
 .fui-textarea[data-cui-autogrow] {
-  /* Autogrow rules the height; user resize would fight the JS. */
+  /* The JS sets the height. A long paste scrolls inside. */
   resize: none;
-  overflow: clip;
+  max-block-size: 60vh;
 }
 .fui-textarea::placeholder { color: var(--color-text-subtle); }
 .fui-textarea:focus-visible {

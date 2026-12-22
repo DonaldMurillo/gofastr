@@ -64,7 +64,8 @@
       if (!ta.getClientRects().length) return;
       // Reset to auto first so shrinking works; then read scrollHeight.
       ta.style.height = 'auto';
-      ta.style.height = ta.scrollHeight + 'px';
+      // The border is no part of scrollHeight; short of it the box scrolls.
+      ta.style.height = ta.scrollHeight + ta.offsetHeight - ta.clientHeight + 'px';
     };
     wired.set(ta, { grow, width: 0 });
     ta.addEventListener('input', grow);

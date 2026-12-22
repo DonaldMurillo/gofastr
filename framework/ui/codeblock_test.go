@@ -191,6 +191,9 @@ func TestCodeBlockZeroConfigUnchanged(t *testing.T) {
 	if lines != wantLines {
 		t.Errorf("Lines zero-config output changed:\n got: %s\nwant: %s", lines, wantLines)
 	}
+	if one := string(CodeBlock(CodeBlockConfig{Filename: "one.go", Lines: []render.HTML{render.Text("a := 1")}})); !strings.Contains(one, "<span>1 line</span>") {
+		t.Errorf("one line is not counted as one: %s", one)
+	}
 }
 
 // The per-line rules must extend to the block's edge (negative inline

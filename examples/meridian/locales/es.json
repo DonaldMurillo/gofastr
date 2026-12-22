@@ -774,6 +774,7 @@
       "value": "{{label}}: {{value}}"
     },
     "codeBlock": {
+      "linesOne": "1 línea",
       "copied": "copiado",
       "copy": "copiar",
       "copyOf": "copiar {{what}}",

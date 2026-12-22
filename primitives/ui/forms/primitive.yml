@@ -223,6 +223,14 @@ invariants:
     enforced_by:
       - test: framework/ui.TestRepeaterReservesExplicitID
       - test: framework/ui.TestSweepFormsRepeaterRPCSwapsItsItems
+  - id: a-long-paste-scrolls-in-its-box
+    rule: An autogrowing TextArea grows to 60vh and scrolls inside from there, so the button after it stays in reach, and shows no scrollbar before that.
+    enforced_by:
+      - test: framework/ui.TestAutogrowStopsAtMostOfTheScreen
+  - id: chosen-files-are-named-once
+    rule: FileUpload and FileDropzone list the chosen files in sight, and the status sentence that repeats their names is for screen readers only.
+    enforced_by:
+      - test: framework/ui.TestUploadStatusIsOutOfSight
   - id: repeater-empty-row-holds-no-fields
     rule: A Repeater row whose item renders empty hands headless no fields, so the row is marked as the component's own.
     enforced_by:

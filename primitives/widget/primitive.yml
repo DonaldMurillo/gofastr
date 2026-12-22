@@ -78,6 +78,10 @@ invariants:
     rule: Widgets in a bottom corner or bottom centre, the toast stack among them, take their distance from the edge from --size-widget-bottom when an app sets it.
     enforced_by:
       - test: core-ui/widget.TestCornerWidgetsClearABottomBar
+  - id: focus-stops-above-a-bottom-bar
+    rule: Where an app sets --size-widget-bottom, a control the page scrolls to for focus stops above that distance from the bottom edge.
+    enforced_by:
+      - test: framework/uihost.TestFocusedControlClearsABottomBar
   - id: ephemeral-surfaces-never-deep-link
     rule: Modals and drawers may deep-link through URL query params, while ephemeral surfaces such as toasts and dropdowns never encode open state in the URL (no ?toast= URLs).
     judge: Does this change add URL query-param deep-linking (such as ?toast= or dropdown state in the URL) to an ephemeral surface like a toast or dropdown?
