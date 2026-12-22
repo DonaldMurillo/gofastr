@@ -287,7 +287,7 @@ func (b *bootRun) apply(ctx context.Context, conn *sql.Conn) error {
 }
 
 func (b *bootRun) applyTables(ctx context.Context, tx *sql.Tx) error {
-	var deferred []SchemaChange
+	deferred := newDeferredKeys(b.ordered, b.dialect)
 	for _, ent := range b.ordered {
 		var lk *liveKey
 		if len(b.live[ent.GetTable()]) > 0 {
@@ -298,7 +298,7 @@ func (b *bootRun) applyTables(ctx context.Context, tx *sql.Tx) error {
 			return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
 		}
 	}
-	for _, c := range deferred {
+	for _, c := range deferred.changes {
 		if _, err := tx.ExecContext(ctx, c.SQL); err != nil {
 			return fmt.Errorf("migrate: %s: %w", c.Summary, err)
 		}
@@ -408,60 +408,73 @@ func MigrateEntityDialect(db *sql.DB, ent *entity.Entity, dialect Dialect) error
 	return migrateEntity(context.Background(), db, ent, nil, dialect, nil, nil, nil)
 }
 
-func migrateEntity(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, live map[string]string, lk *liveKey, deferred *[]SchemaChange) error {
-	if ent.Config.Unmanaged {
+func migrateEntity(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, live map[string]string, lk *liveKey, deferred *deferredKeys) error {
+	if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
 		return nil
 	}
-	if len(ent.GetFields()) == 0 {
-		return nil
-	}
-
 	if len(live) == 0 && all != nil {
-		table := ent.GetTable()
-		fresh, err := readEntityColumnsQ(ctx, exec, table, dialect)
-		if err != nil {
-			return fmt.Errorf("re-read columns for %s: %w", table, err)
-		}
-		if len(fresh) > 0 {
-			keys, err := readLiveKeysQ(ctx, exec, []string{table}, dialect)
-			if err != nil {
-				return fmt.Errorf("re-read the key of %s: %w", table, err)
-			}
-			k := keys[table]
-			live, lk = fresh, &k
+		var err error
+		if live, lk, err = rereadTable(ctx, exec, ent.GetTable(), dialect); err != nil {
+			return err
 		}
 	}
-
+	var err error
 	if len(live) == 0 {
-		stmt, err := buildCreateTableSQL(ent, all, dialect)
-		if err != nil {
-			return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
-		}
-		if _, err := exec.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
+		err = createEntityTable(ctx, exec, ent, all, dialect, deferred)
 	} else {
-		if err := addMissingColumns(ctx, exec, ent, all, dialect, live); err != nil {
-			return err
-		}
-		if lk != nil {
-			if err := convergeKey(ctx, exec, ent, all, dialect, *lk, deferred); err != nil {
-				return err
-			}
-		}
-		if err := ensureUniqueIndexes(ctx, exec, ent, dialect); err != nil {
-			return err
-		}
-		if err := refuseStaleUniques(ctx, exec, ent, dialect); err != nil {
+		err = convergeTable(ctx, exec, ent, all, dialect, live, lk, deferred)
+	}
+	if err != nil {
+		return err
+	}
+	return createEntityIndexes(ctx, exec, ent, dialect)
+}
+
+func rereadTable(ctx context.Context, exec execQueryer, table string, dialect Dialect) (map[string]string, *liveKey, error) {
+	live, err := readEntityColumnsQ(ctx, exec, table, dialect)
+	if err != nil {
+		return nil, nil, fmt.Errorf("re-read columns for %s: %w", table, err)
+	}
+	if len(live) == 0 {
+		return nil, nil, nil
+	}
+	keys, err := readLiveKeysQ(ctx, exec, []string{table}, dialect)
+	if err != nil {
+		return nil, nil, fmt.Errorf("re-read the key of %s: %w", table, err)
+	}
+	k := keys[table]
+	return live, &k, nil
+}
+
+func createEntityTable(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, deferred *deferredKeys) error {
+	stmt, err := deferred.createTableSQL(ent, all, dialect)
+	if err != nil {
+		return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
+	}
+	_, err = exec.ExecContext(ctx, stmt)
+	return err
+}
+
+func convergeTable(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, live map[string]string, lk *liveKey, deferred *deferredKeys) error {
+	if err := addMissingColumns(ctx, exec, ent, all, dialect, live); err != nil {
+		return err
+	}
+	if lk != nil {
+		if err := convergeKey(ctx, exec, ent, all, dialect, *lk, deferred.list()); err != nil {
 			return err
 		}
 	}
+	if err := ensureUniqueIndexes(ctx, exec, ent, dialect); err != nil {
+		return err
+	}
+	return refuseStaleUniques(ctx, exec, ent, dialect)
+}
 
+func createEntityIndexes(ctx context.Context, exec execQueryer, ent *entity.Entity, dialect Dialect) error {
 	safeTable, err := query.SafeIdent(ent.GetTable())
 	if err != nil {
 		return fmt.Errorf("migrate %s: invalid table name %q: %w", ent.GetName(), ent.GetTable(), err)
 	}
-
 	for _, idx := range entityIndices(ent) {
 		if _, err := exec.ExecContext(ctx, indexDDL(dialect, safeTable, idx)); err != nil {
 			return fmt.Errorf("create index on %s: %w", ent.GetTable(), err)

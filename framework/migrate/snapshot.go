@@ -280,7 +280,7 @@ func newPlanDiff(plan Plan, prev SchemaSnapshot, dialect Dialect) (*planDiff, er
 	}
 	g.prev = respellTables(prev, tables, dialect)
 	g.prev.Views = respellViews(prev.Views, plan.Views, dialect)
-	g.env = &fkDiffEnv{tables: g.prev.Tables, uniques: snapshotUniques(g.prev), tableDDL: g.prev.TableDDL}
+	g.env = &fkDiffEnv{deferred: newDeferredKeys(ordered, dialect), tables: g.prev.Tables, uniques: snapshotUniques(g.prev), tableDDL: g.prev.TableDDL}
 	g.next = snapshotFromPlan(plan, dialect, &g.prev)
 	g.owners = indexOwners(g.next.Indices, dialect)
 	g.planSQLiteKeys()
@@ -356,7 +356,7 @@ func (g *planDiff) tableChanges() (moved, changes []SchemaChange, err error) {
 		moved = append(moved, gone...)
 		changes = slices.Concat(changes, drops, entChanges, adds)
 	}
-	return moved, append(changes, g.env.deferred...), nil
+	return moved, append(changes, g.env.deferred.changes...), nil
 }
 
 func (g *planDiff) indexChanges(ent *entity.Entity) (moved, drops, adds []SchemaChange) {
@@ -519,7 +519,8 @@ func (g *planDiff) droppedTableChanges() (before, drops []SchemaChange, err erro
 		}
 	}
 	var restores []SchemaChange
-	for _, table := range sortDroppedTables(g.dialect, tables, g.prev.TableDDL) {
+	tables = sortDroppedTables(g.dialect, tables, g.prev.TableDDL)
+	for i, table := range tables {
 		if kept := g.keptReferrers(table); len(kept) > 0 {
 			return nil, nil, fmt.Errorf("%s: cannot drop table while kept tables %s reference it; remove their foreign keys in a separate migration first", table, strings.Join(kept, ", "))
 		}
@@ -529,9 +530,13 @@ func (g *planDiff) droppedTableChanges() (before, drops []SchemaChange, err erro
 		}
 		before = append(before, g.releasedKeys(qtable)...)
 		before = append(before, g.releasedIndexes(qtable)...)
+		later := g.keysOnto(table, tables[:i])
+		if len(later) > 0 {
+			before = append(before, releaseKeysChange(qtable, later))
+		}
 		restores = append(restores, SchemaChange{
 			Summary: fmt.Sprintf("%s: restore table", table),
-			Down:    g.recreateDropped(table),
+			Down:    g.recreateDropped(table, later),
 		})
 		drops = append(drops, SchemaChange{
 			Summary:     fmt.Sprintf("%s: drop table", table),
@@ -540,6 +545,29 @@ func (g *planDiff) droppedTableChanges() (before, drops []SchemaChange, err erro
 		})
 	}
 	return append(before, restores...), drops, nil
+}
+
+// keysOnto is the foreign keys table holds onto the tables dropped before it,
+// a cycle: they go first and come back once the Down has every table again.
+func (g *planDiff) keysOnto(table string, earlier []string) []recordedFK {
+	if g.dialect != DialectPostgres {
+		return nil
+	}
+	return slices.DeleteFunc(recordedForeignKeys(lookupStringCase(g.prev.TableDDL, table)), func(fk recordedFK) bool {
+		return !slices.ContainsFunc(earlier, func(parent string) bool { return refersTo(g.dialect, table, fk.ref, parent) })
+	})
+}
+
+func releaseKeysChange(qtable string, fks []recordedFK) SchemaChange {
+	drops := make([]string, len(fks))
+	for i, fk := range fks {
+		drops[i] = dropForeignKeysSQL(qtable, fk.ref, fk.cols)
+	}
+	return SchemaChange{
+		Summary: fmt.Sprintf("%s: release foreign keys", qtable),
+		SQL:     strings.Join(drops, ";\n"),
+		Down:    addForeignKeysSQL(qtable, fks),
+	}
 }
 
 // releasedKeys drops the foreign keys of a table to be dropped when a table
@@ -800,8 +828,11 @@ func (g *planDiff) keptReferrers(table string) []string {
 	return kept
 }
 
-func (g *planDiff) recreateDropped(table string) string {
+func (g *planDiff) recreateDropped(table string, without []recordedFK) string {
 	down := lookupStringCase(g.prev.TableDDL, table)
+	for _, fk := range without {
+		down = strings.Replace(down, ",\n\t"+fk.clause, "", 1)
+	}
 	if down == "" {
 		down = recreateTableSQL(table, lookupTableCols(g.prev.Tables, table))
 	}

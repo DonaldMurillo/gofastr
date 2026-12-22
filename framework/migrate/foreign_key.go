@@ -217,13 +217,48 @@ func postgresDeleteAction(code string) string {
 	return string(entity.OnDeleteNoAction)
 }
 
+// deferredKeys is the foreign keys a run adds after every table's own changes.
+// place is each entity's position in the order Postgres creates the tables in:
+// a foreign key onto a table created later cannot be in the CREATE TABLE.
+type deferredKeys struct {
+	place   map[*entity.Entity]int
+	changes []SchemaChange
+}
+
+func newDeferredKeys(ordered []*entity.Entity, dialect Dialect) deferredKeys {
+	place := map[*entity.Entity]int{}
+	if dialect == DialectPostgres {
+		for i, ent := range ordered {
+			place[ent] = i
+		}
+	}
+	return deferredKeys{place: place}
+}
+
+func (k *deferredKeys) list() *[]SchemaChange {
+	if k == nil {
+		return nil
+	}
+	return &k.changes
+}
+
+func (k *deferredKeys) waits(ent *entity.Entity, fk declaredFK) bool {
+	return k != nil && k.place[fk.target] > k.place[ent]
+}
+
+func (k *deferredKeys) add(ent *entity.Entity, qtable string, fk declaredFK) {
+	c := addKeyChange(ent, qtable, fk, nil)
+	c.Down = dropForeignKeysSQL(qtable, fk.refTable, fk.cols)
+	k.changes = append(k.changes, c)
+}
+
 // fkDiffEnv carries what the foreign-key comparison needs beyond the one
 // table.
 type fkDiffEnv struct {
 	fks             map[string][]liveFK
 	tables          map[string]map[string]string
 	keyChanged      map[string][]string
-	deferred        []SchemaChange
+	deferred        deferredKeys
 	deferredNotNull map[string][]string
 	uniques         map[string][]string
 	staleUniques    map[string][]string
@@ -258,6 +293,10 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 		return nil, true, nil
 	}
 	for _, d := range missing {
+		if env.deferred.waits(ent, d) && len(lookupTableCols(env.tables, d.refTable)) == 0 {
+			env.deferred.add(ent, qtable, d)
+			continue
+		}
 		replaces := func(l liveFK) bool {
 			return strings.EqualFold(l.refTable, d.refTable) && sameColumnSet(l.cols, d.cols)
 		}

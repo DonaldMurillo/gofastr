@@ -198,6 +198,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- On Postgres, new entities that relate to each other, as a pair or in a longer
+  circle, are now created at start, by `gofastr migrate generate` and by
+  `DiffSchema`. All three failed with `relation "..." does not exist`. A
+  generated file that drops such tables works too.
 - `kiln serve` exits with an error when its port is taken. It said "Kiln runtime
   ready" with no server behind it, and an `--agent` could end up editing the app
   of the Kiln that held the port. `kiln mcp` and `kiln acp` still work over

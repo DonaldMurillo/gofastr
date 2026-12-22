@@ -7,7 +7,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -100,7 +99,7 @@ func diffLiveTables(ordered []*entity.Entity, all map[string]*entity.Entity, dia
 		}
 		out = append(out, changes...)
 	}
-	out = append(out, env.deferred...)
+	out = append(out, env.deferred.changes...)
 	if dialect != DialectPostgres {
 		return out, nil
 	}
@@ -138,7 +137,7 @@ func readLiveDiffEnv(ctx context.Context, db *sql.DB, ordered []*entity.Entity, 
 		return nil, nil, err
 	}
 	canonicalRefTables(fks, all, dialect)
-	env := &fkDiffEnv{fks: fks, tables: live, keyChanged: map[string][]string{}, staleUniques: map[string][]string{}}
+	env := &fkDiffEnv{deferred: newDeferredKeys(ordered, dialect), fks: fks, tables: live, keyChanged: map[string][]string{}, staleUniques: map[string][]string{}}
 	indexes, err := liveIndexes(ctx, db, existing, dialect)
 	if err != nil {
 		return nil, nil, err
@@ -341,7 +340,11 @@ func diffEntity(ent *entity.Entity, all map[string]*entity.Entity, dialect Diale
 	}
 	live = uncutLiveColumns(ent, live, dialect)
 	if len(live) == 0 {
-		return createEntityChanges(ent, all, dialect, qtable)
+		var deferred *deferredKeys
+		if env != nil {
+			deferred = &env.deferred
+		}
+		return createEntityChanges(ent, all, dialect, qtable, deferred)
 	}
 	d := newEntityDiff(ent, all, dialect, qtable, live, env)
 	if lk != nil {
@@ -367,8 +370,8 @@ func diffEntity(ent *entity.Entity, all map[string]*entity.Entity, dialect Diale
 	return d.changes, nil
 }
 
-func createEntityChanges(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, qtable string) ([]SchemaChange, error) {
-	ddl, err := buildCreateTableSQL(ent, all, dialect)
+func createEntityChanges(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, qtable string, deferred *deferredKeys) ([]SchemaChange, error) {
+	ddl, err := deferred.createTableSQL(ent, all, dialect)
 	if err != nil {
 		return nil, err
 	}
@@ -633,7 +636,7 @@ func (d *entityDiff) changeKey() error {
 		if d.env.keyChanged != nil {
 			d.env.keyChanged[strings.ToLower(d.ent.GetTable())] = d.lk.cols
 		}
-		d.env.deferred = append(d.env.deferred, c.deferredFKs...)
+		d.env.deferred.changes = append(d.env.deferred.changes, c.deferredFKs...)
 	}
 	return nil
 }
@@ -930,58 +933,10 @@ func sqliteRebuildChange(ent *entity.Entity, all map[string]*entity.Entity, dial
 	if err != nil {
 		return SchemaChange{}, fmt.Errorf("invalid table name %q: %w", ent.GetTable(), err)
 	}
-	liveLower := make(map[string]string, len(live))
-	for k, v := range live {
-		liveLower[strings.ToLower(k)] = v
-	}
-
-	defs, err := columnDefs(ent, all, dialect, false)
+	defs, copyCols, err := rebuiltColumns(ent, all, dialect, live, renameOldByNew, keepUndeclared)
 	if err != nil {
 		return SchemaChange{}, err
 	}
-
-	copyCols := make([]string, 0, len(live))
-	declaredLower := make(map[string]bool, len(ent.GetFields()))
-	for _, f := range ent.GetFields() {
-		low := strings.ToLower(f.Name)
-		declaredLower[low] = true
-		present := low
-		if old, renamed := renameOldByNew[low]; renamed {
-			present = old
-		}
-		if _, ok := liveLower[present]; !ok {
-			continue
-		}
-		q, err := query.SafeIdent(f.Name)
-		if err != nil {
-			return SchemaChange{}, fmt.Errorf("invalid column name %q: %w", f.Name, err)
-		}
-		copyCols = append(copyCols, q)
-	}
-	managed := make([]string, 0)
-	for name, typ := range live {
-		low := strings.ToLower(name)
-		if declaredLower[low] || (!keepUndeclared && !isFrameworkManagedColumn(low, ent)) {
-			continue
-		}
-		managed = append(managed, name)
-		_ = typ
-	}
-	sort.Strings(managed)
-	var kept []string
-	for _, name := range managed {
-		q, err := query.SafeIdent(name)
-		if err != nil {
-			return SchemaChange{}, fmt.Errorf("invalid column name %q: %w", name, err)
-		}
-		kept = append(kept, fmt.Sprintf("%s %s", ddlIdent(q), liveLower[strings.ToLower(name)]))
-		copyCols = append(copyCols, q)
-	}
-	at := len(defs)
-	if len(ent.KeyColumns()) > 1 {
-		at--
-	}
-	defs = slices.Insert(defs, at, kept...)
 	if all != nil {
 		fks, err := foreignKeyClauses(ent, all, DialectSQLite)
 		if err != nil {
@@ -1012,6 +967,61 @@ func sqliteRebuildChange(ent *entity.Entity, all map[string]*entity.Entity, dial
 		rebuiltTable:    ent.GetTable(),
 		irreversible:    true,
 	}, nil
+}
+
+// rebuiltColumns is the column definitions of a rebuilt table and the columns
+// whose values its rows keep.
+func rebuiltColumns(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, live, renameOldByNew map[string]string, keepUndeclared bool) (defs, copied []string, err error) {
+	if defs, err = columnDefs(ent, all, dialect); err != nil {
+		return nil, nil, err
+	}
+	liveLower := make(map[string]string, len(live))
+	for k, v := range live {
+		liveLower[strings.ToLower(k)] = v
+	}
+	for _, f := range ent.GetFields() {
+		present := strings.ToLower(f.Name)
+		if old, renamed := renameOldByNew[present]; renamed {
+			present = old
+		}
+		if _, ok := liveLower[present]; !ok {
+			continue
+		}
+		q, err := query.SafeIdent(f.Name)
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid column name %q: %w", f.Name, err)
+		}
+		copied = append(copied, q)
+	}
+	var kept []string
+	for _, name := range undeclaredColumns(ent, live, keepUndeclared) {
+		q, err := query.SafeIdent(name)
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid column name %q: %w", name, err)
+		}
+		kept = append(kept, fmt.Sprintf("%s %s", ddlIdent(q), liveLower[strings.ToLower(name)]))
+		copied = append(copied, q)
+	}
+	at := len(defs)
+	if len(ent.KeyColumns()) > 1 {
+		at--
+	}
+	return slices.Insert(defs, at, kept...), copied, nil
+}
+
+func undeclaredColumns(ent *entity.Entity, live map[string]string, every bool) []string {
+	declared := make(map[string]bool, len(ent.GetFields()))
+	for _, f := range ent.GetFields() {
+		declared[strings.ToLower(f.Name)] = true
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(live)) {
+		low := strings.ToLower(name)
+		if !declared[low] && (every || isFrameworkManagedColumn(low, ent)) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func execRebuild(ctx context.Context, exec execQueryer, c SchemaChange) error {
@@ -1153,10 +1163,17 @@ func readLiveColumnsSQLiteQ(ctx context.Context, q queryer, table string) (map[s
 }
 
 func buildCreateTableSQL(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) (string, error) {
+	var none *deferredKeys
+	return none.createTableSQL(ent, all, dialect)
+}
+
+// createTableSQL renders ent's CREATE TABLE, its foreign keys that wait for
+// another table added to k.
+func (k *deferredKeys) createTableSQL(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) (string, error) {
 	if len(ent.GetFields()) == 0 {
 		return "", fmt.Errorf("entity %s has no fields", ent.GetName())
 	}
-	columns, err := columnDefs(ent, all, dialect, all != nil)
+	defs, err := columnDefs(ent, all, dialect)
 	if err != nil {
 		return "", fmt.Errorf("entity %s: %w", ent.GetName(), err)
 	}
@@ -1164,60 +1181,68 @@ func buildCreateTableSQL(ent *entity.Entity, all map[string]*entity.Entity, dial
 	if err != nil {
 		return "", fmt.Errorf("entity %s: invalid table name %q: %w", ent.GetName(), ent.GetTable(), err)
 	}
+	if all != nil {
+		fks, err := declaredForeignKeys(ent, all)
+		if err != nil {
+			return "", fmt.Errorf("entity %s: %w", ent.GetName(), err)
+		}
+		for _, fk := range fks {
+			if k.waits(ent, fk) {
+				k.add(ent, safeTable, fk)
+				continue
+			}
+			defs = append(defs, fk.clause(dialect))
+		}
+	}
 	return fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (\n\t%s\n)",
-		ddlIdent(safeTable), strings.Join(columns, ",\n\t")), nil
+		ddlIdent(safeTable), strings.Join(defs, ",\n\t")), nil
 }
 
-func columnDefs(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, withFKs bool) ([]string, error) {
+func columnDefs(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) ([]string, error) {
 	var columns []string
 	keys := ent.KeyColumns()
 	for _, f := range ent.GetFields() {
-		safeCol, err := query.SafeIdent(f.Name)
-		if err != nil {
-			return nil, fmt.Errorf("invalid column name %q: %w", f.Name, err)
-		}
-		colType := columnSQLType(ent, f, all, dialect)
-		col := fmt.Sprintf("%s %s", ddlIdent(safeCol), colType)
-		inKey := slices.Contains(keys, f.Name)
-		if inKey && len(keys) == 1 {
-			col += " PRIMARY KEY"
-		}
-		if f.Unique {
-			uq, err := uniqueIndexName(ent, f.Name)
-			if err != nil {
-				return nil, err
-			}
-			if dialect == DialectPostgres && uq != entity.LegacyUniqueKeyName(ent.GetTable(), f.Name) {
-				col += " CONSTRAINT " + uq
-			}
-			col += " UNIQUE"
-		}
-		c := declaredConstraint(f, keys, dialect, colType)
-		if c.notNull {
-			col += " NOT NULL"
-		}
-		col += c.dflt
-		columns = append(columns, col)
-	}
-	if len(keys) > 1 {
-		safe := make([]string, len(keys))
-		for i, k := range keys {
-			q, err := query.SafeIdent(k)
-			if err != nil {
-				return nil, fmt.Errorf("invalid key column %q: %w", k, err)
-			}
-			safe[i] = ddlIdent(q)
-		}
-		columns = append(columns, "PRIMARY KEY ("+strings.Join(safe, ", ")+")")
-	}
-	if withFKs {
-		fks, err := foreignKeyClauses(ent, all, dialect)
+		def, err := columnDef(ent, f, all, dialect, keys)
 		if err != nil {
 			return nil, err
 		}
-		columns = append(columns, fks...)
+		columns = append(columns, def)
+	}
+	if len(keys) > 1 {
+		safe, err := query.SafeColumns(keys, "key column")
+		if err != nil {
+			return nil, err
+		}
+		columns = append(columns, "PRIMARY KEY ("+strings.Join(ddlIdents(safe), ", ")+")")
 	}
 	return columns, nil
+}
+
+func columnDef(ent *entity.Entity, f schema.Field, all map[string]*entity.Entity, dialect Dialect, keys []string) (string, error) {
+	safeCol, err := query.SafeIdent(f.Name)
+	if err != nil {
+		return "", fmt.Errorf("invalid column name %q: %w", f.Name, err)
+	}
+	colType := columnSQLType(ent, f, all, dialect)
+	def := fmt.Sprintf("%s %s", ddlIdent(safeCol), colType)
+	if len(keys) == 1 && keys[0] == f.Name {
+		def += " PRIMARY KEY"
+	}
+	if f.Unique {
+		uq, err := uniqueIndexName(ent, f.Name)
+		if err != nil {
+			return "", err
+		}
+		if dialect == DialectPostgres && uq != entity.LegacyUniqueKeyName(ent.GetTable(), f.Name) {
+			def += " CONSTRAINT " + uq
+		}
+		def += " UNIQUE"
+	}
+	c := declaredConstraint(f, keys, dialect, colType)
+	if c.notNull {
+		def += " NOT NULL"
+	}
+	return def + c.dflt, nil
 }
 
 var reIndexName = regexp.MustCompile(`(?i)\bINDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:"?[a-zA-Z0-9_]+"?\.)?"?([a-zA-Z0-9_]+)`)
