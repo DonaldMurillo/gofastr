@@ -66,7 +66,9 @@ few lines, and link the PR or the docs page for the rest.
 
 - **An open live connection holds less memory.** A streaming or hijacked
   response gives its page buffer back when it starts, instead of when the
-  connection closes.
+  connection closes. The compression, idempotency, response cache and
+  locale prefix wrappers also drop what they buffered once a response
+  streams.
 
 - **The Acme Tracker example is gone.** `/examples/tracker` and
   its pages no longer exist on the docs site. `examples/meridian` carries
