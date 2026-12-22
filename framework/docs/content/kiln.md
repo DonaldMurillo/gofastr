@@ -22,6 +22,11 @@ error. Stop the first, or give the second its own file with
 runs. The lock ends with the process, also when it is killed; the empty
 `.lock` file stays and can be ignored by Git along with the journal.
 
+Kiln listens before it says it is ready. If the port is taken, `kiln serve`,
+`kiln mcp` and `kiln acp` exit with code 1: pass another `--addr`, or, for
+`kiln mcp` and `kiln acp`, `--no-http` to run without the HTTP server. An agent
+set with `--agent` works over HTTP, so it does not start with `--no-http`.
+
 Default bind: `127.0.0.1:8765` (loopback-only). Important routes:
 - `GET /kiln/world` / `GET /kiln/status` — current redacted world IR and status
 - `POST /kiln/tool/<name>` — JSON authoring tool dispatch
