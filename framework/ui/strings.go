@@ -37,7 +37,7 @@ var stringsKeys = map[string]i18n.Phrase{
 	"FileSelected":  i18nui.FileSelected,
 	"FilesSelected": i18nui.FilesSelected,
 	"FileTooBig":    i18nui.FileTooBig,
-	"FileClear":     i18nui.FileClear,
+	"FileClear":     i18nui.FileUploadRemove,
 
 	"ThereIsAProblem": i18nui.ValidationProblem,
 

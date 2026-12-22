@@ -2228,7 +2228,13 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// 4382 measured (+10) after a plain form's redirect hands the leave
 		// guard its target, so a save that redraws its own page keeps what
 		// another form holds (2026-12-22, TestLeaveGuardCarriesTheOtherForm).
-		"rpc": 4382,
+		// 4495 measured (+115) after the second press of a double click no
+		// longer sends the form its first press emptied, and a plain form
+		// with no answer says to check whether it went through (2026-12-22,
+		// TestSecondPressAfterAResetSendsNothing,
+		// TestPlainTransportAbortSurfacesFailure). Both read this module's
+		// own dispatch state; plus 2 clearance.
+		"rpc": 4497,
 	}
 	const coreOverride = 0
 

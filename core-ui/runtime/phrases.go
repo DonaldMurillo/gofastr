@@ -15,7 +15,7 @@ var (
 	saySubmitFailed      = i18n.Define("runtime.submit_failed", "Could not complete that submission.")
 	sayRequestFailed     = i18n.Define("runtime.request_failed", "Request failed")
 	sayRequestFailedCode = i18n.Define("runtime.request_failed_status", "Request failed ({{status}})")
-	saySubmitLost        = i18n.Define("runtime.submit_lost", "No answer came back. Check your connection, and whether it went through, before you send it again.")
+	saySubmitLost        = i18n.Define("runtime.submit_lost", "No answer came back. Check whether it went through before sending it again.")
 	sayNetworkError      = i18n.Define("runtime.network_error", "Network error: please try again")
 	sayDone              = i18n.Define("runtime.done", "Done")
 	sayEmbedFailed       = i18n.Define("runtime.embed_failed", "This panel could not load. Error: {{code}}.")
