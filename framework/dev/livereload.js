@@ -750,8 +750,8 @@ const liveReload = (swapOn) => {
   };
 
   // What a page loads from an address that does not say when its content
-  // changed: a sum of each build's answer is kept and compared, with the name
-  // of the build that gave it.
+  // changed: a sum of each build's answer is kept and compared. from is the
+  // build the page has the asset from.
   const assets = new Map();
   const readAsset = async (url, cache) => {
     const r = await ask(url, { cache }), bytes = new Uint8Array(await r.arrayBuffer());
@@ -764,7 +764,8 @@ const liveReload = (swapOn) => {
     const sheet = type === 'link' && sheetLinks().some((l) => untag(l.href) === url.href);
     if (url.origin !== location.origin || assets.has(url.href) || !(sheet || /^(script|css|img|image)$/.test(type))) return;
     if (ours && (type !== 'script' || url.searchParams.has('v'))) return;
-    assets.set(url.href, { sheet, was: readAsset(url.href, 'force-cache').catch(() => null) });
+    const from = e.serverTiming?.find((s) => s.name === 'gofastr-build')?.description;
+    assets.set(url.href, { sheet, from, was: readAsset(url.href, 'force-cache').catch(() => null) });
   };
 
   const readAssets = async (build) => {
@@ -773,9 +774,10 @@ const liveReload = (swapOn) => {
       if (asset.sheet && !sheetLinks().some((l) => untag(l.href) === url)) return void assets.delete(url);
       const now = await readAsset(url, 'reload'), was = await asset.was;
       // The tab first read it after the restart, so the page may show another.
-      if (was?.build === build) full(new URL(url).pathname + ' may have changed');
-      if (now.sum === was?.sum) return;
+      const unsure = was?.build === build && asset.from !== build;
+      if (now.sum === was?.sum && !unsure) return;
       if (asset.sheet) edited.push([url, now]);
+      else if (unsure) full(new URL(url).pathname + ' may have changed');
       // One that differs again was drawn for the request, not edited.
       else if ((await readAsset(url, 'reload')).sum === now.sum) full(new URL(url).pathname + ' changed');
     }));

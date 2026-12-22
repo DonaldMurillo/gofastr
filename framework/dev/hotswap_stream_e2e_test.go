@@ -136,6 +136,8 @@ func TestReloadsEndWhenTwoServersTakeTurns(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "1")
 	t.Setenv("GOFASTR_DEV_SWAP", "0")
 	b := firstBuild()
+	// The page counts: a browser asks twice when a connection closes on it.
+	b.head = `<script>sessionStorage.setItem('loads', 1 + Number(sessionStorage.getItem('loads')))</script>`
 	servers := []http.Handler{b.handler(t), b.handler(t)}
 	var loads, streams atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -155,8 +157,10 @@ func TestReloadsEndWhenTwoServersTakeTurns(t *testing.T) {
 		srv.CloseClientConnections()
 		time.Sleep(250 * time.Millisecond)
 	}
-	if n := loads.Load(); n > 3 {
-		t.Errorf("the page loaded %d times, want the visit and one reload per server at most", n)
+	var n int
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`Number(sessionStorage.getItem('loads'))`, &n))
+	if n < 2 || n > 3 {
+		t.Errorf("the page loaded %d times, want the visit and one or two reloads, one for each server", n)
 	}
 }
 
