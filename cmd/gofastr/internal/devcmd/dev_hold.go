@@ -247,9 +247,11 @@ func holdMessage(phase string, withheld, exposed bool) (title, lead string) {
 const holdScriptURL = "/__gofastr/dev-hold.js"
 
 var holdReloadJS = "(() => {\n" + devmode.FollowJS + `  const id = document.currentScript.dataset.holdId;
+  const live = window.__gofastrLiveReload = { waiting: true };
   follow('/__livereload', (es) => es.addEventListener('ready', (e) => {
+    live.waiting = e.data !== id;
     if (e.data !== id) location.reload();
-  }), { refused: () => fetch('` + holdScriptURL + `', { cache: 'no-store', redirect: 'manual' })
+  }), { down: (again) => { live.waiting = again; }, refused: () => fetch('` + holdScriptURL + `', { cache: 'no-store', redirect: 'manual' })
     .then((r) => { if (r.status < 500 && !r.headers.has('X-Gofastr-Dev')) location.reload(); }, () => {}) });
 })();`
 

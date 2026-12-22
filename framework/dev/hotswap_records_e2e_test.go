@@ -284,6 +284,11 @@ func TestHotSwapKeepsTextInItsField(t *testing.T) {
 		{name: "a slider nobody moved in a form with another address", first: `<form action="/a"><input type="range" name="vol"><input type="color" name="c"></form>`, next: `<form action="/b"><input type="range" name="vol"><input type="color" name="c"></form>`, want: "vol=50&c=%23000000"},
 		{name: "a picked file", first: form(`<input type="file" name="cv">`), script: file, next: `<div>` + form(`<input type="file" name="cv">`) + `</div>`, show: chosen, want: "1"},
 		{name: "a button's value", first: form(`<textarea name="body"></textarea><button name="to" value="7">Reply</button>`), script: fill("textarea", 0, "for 7"), next: form(`<textarea name="body"></textarea><button name="to" value="8">Reply</button>`), want: "body=", reload: "body" + newTarget},
+		{name: "the name of a submit", first: form(`<textarea name="body"></textarea><input type="submit" name="to" value="7">`), script: fill("textarea", 0, "for 7"), next: form(`<textarea name="body"></textarea><input type="submit" name="cc" value="7">`), want: "body=", reload: "body" + newTarget},
+		{name: "the name of a picture to press", first: form(`<textarea name="body"></textarea><input type="image" src="data:," alt="Go" name="to" value="7">`), script: fill("textarea", 0, "for 7"), next: form(`<textarea name="body"></textarea><input type="image" src="data:," alt="Go" name="cc" value="7">`), want: "body=", reload: "body" + newTarget},
+		{name: "a hidden field that a script set and the edit took out", first: form(`<input type="hidden" name="tz"><input name="q">`), script: fill("[name=tz]", 0, "UTC"), next: form(`<input name="q">`), want: "q="},
+		{name: "a list nobody chose from", first: `<form action="/a"><select name="who" size="3"><option>ann</option><option>bob</option></select></form>`, next: `<form action="/b"><select name="who" size="3"><option>ann</option><option>bob</option></select></form>`, want: ""},
+		{name: "the first choice of a list", first: form(`<select name="who" size="3"><option>ann</option><option>bob</option></select>`), script: `document.querySelector('option').selected = true;`, next: `<div>` + form(`<select name="who" size="3"><option>ann</option><option>bob</option></select>`) + `</div>`, want: "who=ann"},
 		{name: "a picked file and a button's value", first: form(`<input type="file" name="cv"><button name="to" value="7">Send</button>`), script: file, next: form(`<input type="file" name="cv"><button name="to" value="8">Send</button>`), show: chosen, want: "0", reload: "cv" + newTarget},
 		{name: "a field nobody can type in", first: form(`<input name="id" value="7" readonly><textarea name="body"></textarea>`), script: fill("textarea", 0, "for 7"), next: form(`<input name="id" value="8" readonly><textarea name="body"></textarea>`), want: "id=8&body=", reload: "body" + newTarget},
 		{name: "a hidden field outside the form", first: `<form id="f"><textarea name="body"></textarea></form><input type="hidden" form="f" name="id" value="7">`, script: fill("textarea", 0, "for 7"), next: `<form id="f"><textarea name="body"></textarea></form><input type="hidden" form="f" name="id" value="8">`, want: "body=&id=8", reload: "body" + newTarget},
@@ -314,13 +319,13 @@ func TestHotSwapKeepsTextInItsField(t *testing.T) {
 		form := func(class string) func() string {
 			return func() string {
 				n := renders.Add(1)
-				return fmt.Sprintf(`<form id="zone"%s><input name="at" value="time %d" readonly><input name="ref" value="ref %d"><textarea name="body"></textarea></form>`, class, n, n)
+				return fmt.Sprintf(`<form id="zone"%s><input name="at" value="time %d" readonly><input name="ref" value="ref %d"><textarea name="log">log %d</textarea><textarea name="body"></textarea></form>`, class, n, n, n)
 			}
 		}
 		b := firstBuild()
 		b.raw = form("")
 		s := newSwapSite(t, b)
-		s.do("type", chromedp.Evaluate[chromedp.Void](hearWarnings+fill("[name=ref]", 0, "mine")+fill("textarea", 0, "hello")))
+		s.do("type", chromedp.Evaluate[chromedp.Void](hearWarnings+fill("[name=ref]", 0, "mine")+fill("[name=body]", 0, "hello")))
 		b.raw = form(` class="wide"`)
 		s.swapTo(b)
 		s.want(`['ref', 'body'].map((n) => document.querySelector('#zone').elements[n].value).join()`, "mine,hello")

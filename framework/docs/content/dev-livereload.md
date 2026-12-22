@@ -33,20 +33,26 @@ What you typed stays only where you typed it for. Without this, a reply typed fo
 
 - an address in the form (`action`, `formaction`, `data-cui-rpc`), its method, or a `data-param-*` value
 - the value of a hidden field, a `readonly` field or a button with a `name`. A hidden field with a new value on every render, such as a CSRF token, does not count.
-- the value the server puts in the field, unless it is what you typed
-- the field's label, to one that another field had
-- a number in a heading above the field or in its label, as from `Ticket 12` to `Ticket 13`
+- the value the server puts in another field of the same form, such as the person selected in a **To** list
+- the text the server puts in the field itself, unless it is what you typed. An option you picked or a box you ticked stays.
+- the field's label or name, to one that another field had
+- a number in a heading above the field, in its label or in its own `name` or `id`, as from `Ticket 12` to `Ticket 13`
 - an `id` or a `data-` attribute of your own on something the field is in
 
-When only the words of a heading or of a single card change, the tab cannot tell another record from an edit, and the text stays.
+What you write in a `contenteditable` element reloads the page for the same changes to its form, its headings and what it is in.
 
-In a row, a card or any other repeated part, the text stays with its record. The tab knows a record by what the parts beside it do not have: words, links, ids, pictures, `data-` attributes of your own, and the names and values of fields. A class does not count. When the new build shows the record in another place, the text goes there. When the record is gone, the text is cleared and the console names the field. The text is cleared as well when the tab cannot tell whether it is the same record:
+The tab cannot always tell another record from an edit. The text stays when an edit changes:
+
+- only the words of a heading, or the words and links of a card that stands alone
+- the name of a field whose label stays, as from `billing_zip` to `shipping_zip`
+
+In a row, a card or any other repeated part, the text stays with its record. The tab knows a record by what the parts beside it do not have: words, links, ids, pictures, `data-` attributes of your own, and the names and values of fields. A class does not count. A table row that says nothing of its own belongs to the row above it. When the new build shows the record in another place, the text goes there. When the record is gone, the text is cleared and the console names the field. The text is cleared as well when the tab cannot tell whether it is the same record:
 
 - the list has one row, and its words changed
 - the name of the field has its place in the list, such as `lines[1].qty`, and that place changed
-- the row was renamed
+- the row was renamed, also by one word more or less, as from `Lamp XL` to `Lamp`
 
-A row that shows another record in the new build is a new element. A listener that your script added to each row when the page loaded is not on it. Add the listener to the list instead.
+A row that shows another record in the new build is a new element. So is one of several buttons or cards side by side whose `data-id` changes. A listener that your script added to each row when the page loaded is not on it. Add the listener to the list instead.
 
 ```bash
 gofastr dev                      # swap, with a full reload as the fallback
@@ -89,9 +95,9 @@ An edit is made for the record the server rendered there. If your script, a serv
 - the text, and the order of the elements
 - an element the page added that has text, or that took the place of another
 - an `id`, `href`, `src`, `srcset`, `poster`, `data`, `alt`, `title`, `action`, `method`, `data-cui-rpc` or `data-param-*` attribute, or a picture in a `style` attribute
-- a `data-` attribute of your own that ends in `id`, `key` or `slug`, such as `data-user-id`
+- a `data-` attribute of your own whose last word is `id`, `key` or `slug`, such as `data-id` or `data-user-id`. `data-userid` does not count.
 
-A part the page removed does not count, unless your edit adds something right beside it. A class or any other attribute does not count either. Three kinds of element may show something else, as long as your edit is not inside them:
+A part the page removed does not count, unless your edit adds an element or text right beside it. A class or any other attribute does not count either. Three kinds of element may show something else, as long as your edit is not inside them:
 
 - **A region that changes on its own:** `data-cui-poll`, `data-island`, `data-cui-live`, an outlet or area of a layout, a widget, and an element that shows a signal's value.
 - **A readout:** `<output>`, and an element with `aria-live` or `role="status"`, `"alert"`, `"log"` or `"timer"`.
@@ -103,7 +109,7 @@ A clock that your own script writes into a plain `<p>` makes every edit to that 
 [gofastr] reloaded the page: the page has changed p#clock
 ```
 
-An edit inside a polled region that has polled since takes the new build's content for the whole region, as the next poll would. An edit inside a region that a server action or a push has filled since reloads the page.
+An edit inside a polled region that has polled since takes the new build's content for the whole region, as the next poll would. If a script of yours changed the region and you typed in it, the page reloads instead. An edit inside a region that a server action or a push has filled since reloads the page.
 
 When the page has drawn a region again, it may be about another record and look the same. An edit inside it then also reloads the page if another region of the same `<main>` shows something else than the server sent.
 

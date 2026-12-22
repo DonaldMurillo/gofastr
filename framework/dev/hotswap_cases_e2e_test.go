@@ -25,6 +25,17 @@ type swapCase struct {
 	want   map[string]string
 }
 
+// sameWidgets refuses a build with widgets of its own: every build in the
+// process mounts them in one registry, and the cases run side by side.
+func sameWidgets(t *testing.T, b swapBuild) swapBuild {
+	t.Helper()
+	first := firstBuild()
+	if b.panel != "" || b.extra || b.stuck || b.inModal != nil || b.modal != first.modal || b.pad != first.pad {
+		t.Fatal("a case that runs beside others changes the widgets; give it a t.Run of its own")
+	}
+	return b
+}
+
 func runSwapCases(t *testing.T, cases []swapCase) {
 	t.Helper()
 	devEnv(t)
@@ -33,11 +44,12 @@ func runSwapCases(t *testing.T, cases []swapCase) {
 			t.Parallel()
 			b := firstBuild()
 			tc.first(&b)
-			s := newSwapSite(t, b)
+			s := newSwapSite(t, sameWidgets(t, b))
 			if tc.script != "" {
 				s.do("change the page", chromedp.Evaluate[chromedp.Void](`(() => { `+tc.script+` })()`))
 			}
 			tc.next(&b)
+			sameWidgets(t, b)
 			if tc.reload == "" {
 				s.swapTo(b)
 			} else {

@@ -33,6 +33,10 @@ invariants:
     rule: The hold page loads holdScriptURL, which reloads on any ready event whose ID is not the page's own, the hold's next state or the app's build.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevHoldServesItsReloadScript
+  - id: page-says-it-is-waiting
+    rule: __gofastrLiveReload.waiting is true on the hold page while a build runs and from the moment its stream drops, and false once the page shows the failure, so the dev browser tools wait for the app that replaces it.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestDevHoldSaysWhenItWaits
   - id: page-gives-way-to-an-app-without-a-stream
     rule: When the stream the hold page follows is refused after it was open, the page asks for holdScriptURL, which the hold answers with X-Gofastr-Dev, and reloads once the answer is neither the hold's nor a 5xx, so an app started with GOFASTR_DEV_LIVERELOAD=0 replaces the report and answers its page's own address only for the reload.
     enforced_by:
