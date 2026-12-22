@@ -3,7 +3,8 @@
  *
  * Bridges omp's tool_result and session_stop lifecycle events to the same
  * `go run ./cmd/primitives hook` and `go run ./cmd/primitives stop`
- * commands used by Claude Code, Codex, and Antigravity.
+ * commands used by Claude Code, Codex, and Antigravity, and tool_call to
+ * scripts/merge-gate.sh, which refuses a merge the labels do not allow.
  */
 import { execFile } from "node:child_process";
 
@@ -12,6 +13,11 @@ const MUTATING_TOOLS = new Set(["edit", "write", "bash", "ast_edit"]);
 interface HookCtx {
   cwd: string;
   sessionManager: { getSessionId: () => string };
+}
+
+interface ToolCallEvent {
+  toolName: string;
+  input: Record<string, unknown>;
 }
 
 interface ToolResultEvent {
@@ -71,8 +77,32 @@ async function runPrimitives(
   });
 }
 
+// mergeRefusal resolves to why the call must not run, or "" to let it run.
+// A check that cannot run refuses too.
+async function mergeRefusal(event: ToolCallEvent, cwd: string): Promise<string> {
+  const root = await resolveRepoRoot(cwd);
+  return new Promise((resolve) => {
+    const child = execFile(
+      "bash",
+      ["scripts/merge-gate.sh"],
+      { cwd: root, timeout: 120_000 },
+      (err, _stdout, stderr) => {
+        resolve(err ? stderr.trim() || "The merge check could not run." : "");
+      },
+    );
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(JSON.stringify({ cwd, tool_name: event.toolName, tool_input: event.input }));
+  });
+}
+
 export default function primitivesExtension(pi: ExtensionAPI): void {
   pi.setLabel?.("GoFastr Primitives");
+
+  pi.on("tool_call", async (event: ToolCallEvent, ctx: HookCtx) => {
+    if (event.toolName !== "bash" && !/merge/i.test(event.toolName)) return;
+    const reason = await mergeRefusal(event, ctx.cwd);
+    if (reason) return { block: true, reason };
+  });
 
   pi.on("tool_result", async (event: ToolResultEvent, ctx: HookCtx) => {
     if (!MUTATING_TOOLS.has(event.toolName)) return;
