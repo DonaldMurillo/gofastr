@@ -184,6 +184,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- The e2e test of a generated app no longer fails when the app's name holds an
+  ampersand, an apostrophe or a quote.
 - `gofastr validate` refuses a field whose `min` and `max` no value fits, such
   as a negative `max` on a string. The app used to start and then refuse every
   value sent for that field.
