@@ -15,9 +15,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
 )
 
-// blankIDHandler is posts with a cascade of every kind into notes, both
+// intCascadeHandler is posts with a cascade of every kind into notes, both
 // keyed by an integer the database generates.
-func blankIDHandler(t *testing.T, pg bool) (*CrudHandler, *sql.DB) {
+func intCascadeHandler(t *testing.T, pg bool) (*CrudHandler, *sql.DB) {
 	t.Helper()
 	key := "INTEGER PRIMARY KEY"
 	if pg {
@@ -63,7 +63,7 @@ func blankIDHandler(t *testing.T, pg bool) (*CrudHandler, *sql.DB) {
 func TestCascadeChildBlankIDIsCreated(t *testing.T) {
 	for engine, pg := range map[string]bool{"sqlite": false, "postgres": true} {
 		t.Run(engine, func(t *testing.T) {
-			ch, db := blankIDHandler(t, pg)
+			ch, db := intCascadeHandler(t, pg)
 			var post int64
 			if err := db.QueryRow(`INSERT INTO posts (lead_id) VALUES (NULL) RETURNING id`).Scan(&post); err != nil {
 				t.Fatal(err)

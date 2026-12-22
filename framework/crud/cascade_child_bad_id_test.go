@@ -15,7 +15,7 @@ import (
 func TestCascadeChildUnusableIDIsNotFound(t *testing.T) {
 	for engine, pg := range map[string]bool{"sqlite": false, "postgres": true} {
 		t.Run(engine, func(t *testing.T) {
-			ch, db := blankIDHandler(t, pg)
+			ch, db := intCascadeHandler(t, pg)
 			if _, err := db.Exec(`INSERT INTO posts (id) VALUES (1)`); err != nil {
 				t.Fatal(err)
 			}
