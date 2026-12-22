@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
@@ -33,6 +34,7 @@ type Request struct {
 	Error  string `json:"error,omitempty"`
 
 	id     network.RequestID
+	loader cdp.LoaderID
 	done   bool
 	stream bool
 }
@@ -81,8 +83,20 @@ func (l *pageLog) follow(tab context.Context) error {
 			}()
 			return
 		}
+		if nav, ok := ev.(*page.EventFrameNavigated); ok && nav.Frame.ParentID == "" {
+			l.left(nav.Frame.LoaderID)
+		}
 		l.network(ev)
 	})
+}
+
+// left ends the requests of the pages before loader: Chrome says nothing of one that a reload cut off.
+func (l *pageLog) left(loader cdp.LoaderID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.requests {
+		l.requests[i].done = l.requests[i].done || l.requests[i].loader != loader
+	}
 }
 
 func origin(raw string) string {
@@ -150,7 +164,7 @@ func (l *pageLog) sent(ev *network.EventRequestWillBeSent) {
 		l.requests = slices.Delete(l.requests, 0, 1)
 	}
 	l.requests = append(l.requests, Request{
-		Method: ev.Request.Method, URL: ev.Request.URL, Type: string(ev.Type), id: ev.RequestID,
+		Method: ev.Request.Method, URL: ev.Request.URL, Type: string(ev.Type), id: ev.RequestID, loader: ev.LoaderID,
 		stream: ev.Type == network.ResourceTypeEventSource || ev.Type == network.ResourceTypeWebSocket,
 	})
 	l.lastMove = time.Now()
