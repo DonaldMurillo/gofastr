@@ -202,6 +202,13 @@ func TestRTCWaitingReplacementIsNotMade(t *testing.T) {
 		"alpha made too many offers and may make them again": func(t *testing.T, env *rtcEnv, _ int) {
 			rtcOffersTooMany(t, env)
 		},
+		// Taking it settles what the offers were for.
+		"alpha made too many offers and takes one": func(t *testing.T, env *rtcEnv, n int) {
+			rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__room.peers.get('bravo').polite = false; `+rtcOffers(13)))
+			rtcPollTrue(t, env.a, rtcAlphaPC+`.signalingState === 'have-local-offer'`, 10*time.Second)
+			rtcFarSays(t, env, "offer", fmt.Sprintf(`window.__far(%d)`, n+1))
+			rtcPollTrue(t, env.a, rtcTookOffer, 10*time.Second)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := rtcSetup(t, "&hold=5000", "")
@@ -213,6 +220,18 @@ func TestRTCWaitingReplacementIsNotMade(t *testing.T) {
 				t.Errorf("alpha has opened %s connections, want the %s it had before", got, had)
 			}
 		})
+	}
+}
+
+// A far side that leaves and joins again starts with new limits, so a
+// replacement that waits must not hold on to its offer until its turn.
+func TestRTCWaitingReplacementGoesWithThePeer(t *testing.T) {
+	env := rtcSetup(t, "&hold=5000", "")
+	rtcFillWindow(t, env)
+	rtcEval(t, env.b, `window.__room.close(), ''`)
+	rtcPollTrue(t, env.a, `window.__room.peers.size === 0`, 10*time.Second)
+	if got := rtcEval(t, env.a, `String(window.__broken.held.length)`); got != "0" {
+		t.Errorf("%s replacements wait after bravo left, want 0", got)
 	}
 }
 

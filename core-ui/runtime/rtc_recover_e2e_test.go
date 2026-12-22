@@ -112,7 +112,8 @@ __gofastr.loadModule('rtc').then(() => { window.__first = window.__join('first')
 // rtcBrokenScript stands in for a connection Chrome sometimes hands out,
 // which cannot make a description and fails with this error. ?broken=N
 // breaks the first N connections that negotiate, and &brokenFrom=M every
-// one from the one after the first M. Chrome's take an offer
+// one from the one after the first M, as setting from = M does later.
+// Chrome's take an offer
 // and fail to answer it, which &brokenAt=answer does; without it they
 // refuse the offer too. next = true breaks one description of any
 // connection, and next = 'offer' one offer from the far side. Each
@@ -127,7 +128,7 @@ const rtcBrokenScript = `
   const qp = new URLSearchParams(location.search), n = Number(qp.get('broken')), from = Number(qp.get('brokenFrom') || Infinity), answer = qp.get('brokenAt') === 'answer';
   const seen = new Map();
   const B = window.__broken = { tried: () => seen.size, open: () => [...seen.keys()].filter((pc) => pc.signalingState !== 'closed').length, ice: 0, lost: 0, next: false };
-  const bad = (pc) => { if (!seen.has(pc)) seen.set(pc, seen.size < n || seen.size >= from); return seen.get(pc); };
+  const bad = (pc) => { if (!seen.has(pc)) seen.set(pc, seen.size < n || seen.size >= (B.from || from)); return seen.get(pc); };
   const refuse = () => new Promise((_, no) => setTimeout(no, 300, new DOMException('Fingerprint provided but no identity available', 'OperationError')));
   const hold = Number(qp.get('hold')), set = window.setTimeout, clear = window.clearTimeout;
   if (hold) {
@@ -201,9 +202,12 @@ func TestRTCStopsReplacingBrokenConnections(t *testing.T) {
 // connections could have them opened forever otherwise.
 func TestRTCNewConnectionGetsNoNewReplacements(t *testing.T) {
 	t.Run("too many offers", func(t *testing.T) {
-		env := rtcSetup(t, "&broken=2&brokenFrom=3&hold=5000", "")
+		env := rtcSetup(t, "&broken=2&hold=5000", "")
 		rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
-		rtcMakeOffers(t, env.a, `pc !== first`)
+		// Only now, since Chrome may have broken the third one itself. The
+		// fourth is the call then, and the one for the offers waits.
+		rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.from = window.__broken.tried()`))
+		rtcMakeOffers(t, env.a, `pc !== first || window.__broken.held.length`)
 		rtcWantTried(t, env.a, "4", "two broken, the call and one for the offers; the next one waits")
 	})
 	// bravo's second connection makes an offer, and alpha's arrives right

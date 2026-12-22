@@ -226,8 +226,9 @@
     };
 
     // Close one peer's pc, if its constructor did not throw. A fallback
-    // timer still running does nothing: a closed pc is not stable.
-    const closePC = (peer) => { try { peer.pc.close(); } catch (_) {} };
+    // timer still running does nothing: a closed pc is not stable. Nor
+    // would the timer of a replacement, but it holds on to an offer.
+    const closePC = (peer) => { try { clearTimeout(nst.get(peer.pc).tries.wait); peer.pc.close(); } catch (_) {} };
 
     // Replace a pc that refused a description (see the header), if due()
     // still says so and the pc is open: a closed one was replaced or
@@ -313,7 +314,9 @@
         if (offered) st.sigs = [p];
         let done = pc.setRemoteDescription(p.data.sdp);
         if (offered) done = done.then(() => pc.setLocalDescription()).then(() => sig(peer, 'answer', { sdp: pc.localDescription, re: from }));
-        done.then(() => { st.far = far; st.tries.row = 0; }, () => replacePC(peer, pc, () => st.sigs[0] === p && st.far !== far)).then((waits) => { st.ans = false; if (!waits && st.sigs[0] === p) st.sigs = []; });
+        // Agreed, so too many offers (n) are no reason to replace the pc
+        // any more. If one is still due, Chrome asks for it again.
+        done.then(() => { st.far = far; st.tries.row = 0; st.n = Math.min(st.n, 12); }, () => replacePC(peer, pc, () => st.sigs[0] === p && st.far !== far)).then((waits) => { st.ans = false; if (!waits && st.sigs[0] === p) st.sigs = []; });
         return;
       }
       if (p.type === 'ice' && p.data.candidate) {
