@@ -50,23 +50,32 @@ func BuildCommand(bin, pkg string) *exec.Cmd {
 	return exec.Command("go", "build", "-buildvcs=false", devTagsFlag(), "-o", bin, pkg)
 }
 
-var goflagsTags = regexp.MustCompile(`(?:^|\s)(?:"--?tags=([^"]*)"|'--?tags=([^']*)'|--?tags=(\S*))`)
+// goflagsField is one flag of GOFLAGS: quoted whole, or running to the next space.
+var goflagsField = regexp.MustCompile(`"([^"]*)"|'([^']*)'|([^\s"']\S*)`)
 
 // devTagsFlag keeps the tags GOFLAGS sets, which a -tags argument replaces.
 func devTagsFlag() string {
-	goflags := os.Getenv("GOFLAGS")
-	// go env also reads the ones go env -w saved; a go that cannot run fails the build itself.
-	if out, err := exec.Command("go", "env", "GOFLAGS").Output(); err == nil {
-		goflags = string(out)
-	}
-	tags := DevTag
-	if all := goflagsTags.FindAllStringSubmatch(goflags, -1); len(all) > 0 {
-		last := all[len(all)-1]
-		if set := strings.TrimSpace(last[1] + last[2] + last[3]); set != "" {
-			tags = set + "," + DevTag
+	var tags []string
+	for _, field := range goflagsField.FindAllStringSubmatch(goflags(), -1) {
+		flag, value, _ := strings.Cut(field[1]+field[2]+field[3], "=")
+		if flag == "-tags" || flag == "--tags" {
+			// go takes a list with spaces or quotes too, but not mixed with commas.
+			tags = strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(", \t'\"", r) })
 		}
 	}
-	return "-tags=" + tags
+	return "-tags=" + strings.Join(append(tags, DevTag), ",")
+}
+
+// goflags asks go, which also reads the flags go env -w saved, and tells it not
+// to fetch the toolchain go.mod names: the build does that, under its heartbeat.
+func goflags() string {
+	env := exec.Command("go", "env", "GOFLAGS")
+	env.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	out, err := env.Output()
+	if err != nil {
+		return os.Getenv("GOFLAGS") // the build reports a go that cannot run
+	}
+	return string(out)
 }
 
 // RunBuildWithHeartbeat runs the build, printing a line every 10s; when interrupt
