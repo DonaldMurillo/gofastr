@@ -128,6 +128,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A chart grouped by a relation shows names, not ids.** The label is the
+  related record's title, or its id when the caller cannot read that record.
+  A number keeps its minus sign, and a date or yes/no value reads as it does
+  in the list.
 - **A decimal input follows its column's scale.** Every one stepped by
   0.0001, so the browser refused fine values a `NUMERIC(20,8)` column holds
   and took ones a `NUMERIC(10,2)` column refuses. Lists round to that scale
