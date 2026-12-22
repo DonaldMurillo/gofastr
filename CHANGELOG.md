@@ -128,6 +128,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`UpsertOne` finds its row by a float id when the body has a masked value
+  or a file key.** Such an id, at a million or more, was refused as another
+  owner's row when a `BeforeGet` hook checked ids. On Postgres a
+  `json.Number` like `3e6` gave a driver error.
 - **Nested and batch updates find a row whose integer id arrives as a
   float.** An id of a million or more, from `json.Unmarshal` or written `3e6`,
   answered not found for a row that exists.

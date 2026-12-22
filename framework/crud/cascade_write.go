@@ -534,7 +534,7 @@ func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]
 		if err := ch.bodyColumns(out); err != nil {
 			return nil, fmt.Errorf("%s: %w", field, err)
 		}
-		return ch.wholeKeys(out), nil
+		return out, nil
 	}
 	seen := make(map[string]string, len(m))
 	for _, k := range slices.Sorted(maps.Keys(m)) {
