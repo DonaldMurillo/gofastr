@@ -6,6 +6,8 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,6 +27,8 @@ type line struct {
 	committed bool        // the database got the last word all the same
 	stays     bool        // broken, until it is mended
 	down      atomic.Bool
+	unmarked  atomic.Bool                        // the next receipt fails
+	hangUp    atomic.Pointer[context.CancelFunc] // ends the sync under way
 }
 
 type lineConnector struct {
@@ -69,6 +73,13 @@ func (c brittle) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx,
 	return lastWord{tx, c.l}, err
 }
 
+func (c brittle) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if strings.Contains(query, "INSERT INTO "+receiptTable) && c.l.unmarked.CompareAndSwap(true, false) {
+		return nil, errLine
+	}
+	return c.lineConn.ExecContext(ctx, query, args)
+}
+
 func (c brittle) ResetSession(ctx context.Context) error {
 	if c.l.down.Load() {
 		return driver.ErrBadConn
@@ -85,7 +96,12 @@ func (t lastWord) Commit() error {
 	if t.l.committed {
 		end = t.Tx.Commit
 	}
-	return errors.Join(errLine, end())
+	err := errors.Join(errLine, end())
+	if hangUp := t.l.hangUp.Load(); hangUp != nil {
+		(*hangUp)()
+		time.Sleep(20 * time.Millisecond) // until every context made from the request's has heard
+	}
+	return err
 }
 
 func connectorOf(t *testing.T, conn *sql.DB) (driver.Connector, error) {
@@ -116,19 +132,38 @@ func overLine(t *testing.T, conn *sql.DB, l *line) *sql.DB {
 	return over
 }
 
+// held has a commit that breaks end the sync it is of.
+func (l *line) held(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		if l.breaks.Load() && r.Method == http.MethodPost && r.URL.Path == Path {
+			l.hangUp.Store(&cancel)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 type lost struct {
 	committed, stays bool
 	syncs            bool // the first sync ends well
+	resent           bool // the server made the change before, and the answer got lost
+	unmarked         bool // it is the receipt that fails, not the commit
+	gone             bool // nobody waits for the answer any more
 }
 
 // A commit that fails says nothing of whether the database made it.
 func TestAChangeWhoseCommitFailedIsMadeOnce(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]lost{
-		"it was made":                      {committed: true, syncs: true},
-		"it was not":                       {},
-		"it was made, and nobody can tell": {committed: true, stays: true},
-		"it was not, and nobody can tell":  {stays: true},
+		"it was made":                                        {committed: true, syncs: true},
+		"it was not":                                         {},
+		"it was made, and nobody can tell":                   {committed: true, stays: true},
+		"it was not, and nobody can tell":                    {stays: true},
+		"it was made the first time":                         {committed: true, resent: true, syncs: true},
+		"it was made, and has a receipt that cannot be read": {committed: true, resent: true, unmarked: true},
+		"it was not, and has no receipt":                     {unmarked: true},
+		"it was made, and the browser hung up":               {committed: true, gone: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -151,39 +186,67 @@ func (c lost) run(t *testing.T, conn *sql.DB) {
 			queue.Add(func() { told.Add(1) })
 			return nil
 		})
+		if c.gone {
+			app.WrapServer(l.held)
+		}
 	}})
-	register(t, s, "ana@example.com")
-	b := openBrowser(t, s)
-	b.signIn("ana@example.com")
-	b.sync()
-	b.visit()
+	b := signedUp(t, s, ana)
 	id := b.create("tasks", map[string]any{"title": "Milk"})
 	b.sync()
 	b.patch("tasks", id, map[string]any{"title": "Oat milk"})
-	l.breaks.Store(true)
-	if err := b.copy.b.Sync(t.Context()); (err == nil) != c.syncs {
-		t.Errorf("the sync over a commit that failed: %v", err)
-	}
-	l.down.Store(false)
-	want := map[string]string{id: "Oat milk"}
-	if c.committed { // a later change, which the first one may not undo
-		if _, err := s.db.Exec(`UPDATE tasks SET title = 'Tea' WHERE id = $1`, id); err != nil {
-			t.Fatal(err)
-		}
-		want[id] = "Tea"
-	}
+	c.sync(t, b, l)
 	for range 2 {
 		_ = b.copy.b.Sync(t.Context())
 	}
 	b.sync()
+	want := map[string]string{id: "Oat milk"}
+	if c.committed {
+		want[id] = "Tea"
+	}
 	wantRows(t, s, "tasks", "title", want)
 	wantRows(t, b.copy, "tasks", "title", want)
 	if n := made.Load(); c.committed && n != 1 {
 		t.Errorf("the change was made %d times", n)
 	}
+	// The server is not done when a browser that hung up is.
+	for end := time.Now().Add(10 * time.Second); c.gone && told.Load() == 0 && time.Now().Before(end); time.Sleep(settleDelay / 10) {
+	}
 	// Who can no longer be asked whether it was made cannot tell of it either.
-	if n := told.Load(); n > 1 || n < 1 && (c.syncs || !c.committed) {
+	if n := told.Load(); n > 1 || n < 1 && (c.syncs || c.gone || !c.committed) {
 		t.Errorf("what waits for the commit ran %d times", n)
+	}
+}
+
+// sync sends b's change over l as it breaks. Once it is made somebody writes
+// Tea over it, which it may not undo.
+func (c lost) sync(t *testing.T, b *browser, l *line) {
+	t.Helper()
+	if c.resent {
+		b.loseAnswer()
+		c.overwrite(t, b)
+		b.online()
+	}
+	l.breaks.Store(!c.unmarked)
+	l.unmarked.Store(c.unmarked)
+	if err := b.copy.b.Sync(t.Context()); (err == nil) != c.syncs {
+		t.Errorf("the sync over a commit that failed: %v", err)
+	}
+	if l.breaks.Load() || l.unmarked.Load() {
+		t.Error("nothing failed")
+	}
+	l.down.Store(false)
+	if !c.resent {
+		c.overwrite(t, b)
+	}
+}
+
+func (c lost) overwrite(t *testing.T, b *browser) {
+	t.Helper()
+	if !c.committed {
+		return
+	}
+	if _, err := b.server.db.Exec(`UPDATE tasks SET title = 'Tea'`); err != nil {
+		t.Fatal(err)
 	}
 }
 

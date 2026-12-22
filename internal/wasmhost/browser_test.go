@@ -367,8 +367,8 @@ func post(url string) string {
 }
 
 // TestTheServerGetsTheTokenTheAppNames covers a page the app drew, whose own
-// token the server does not take: its script, and its form, which a page sends
-// without headers.
+// token the server does not take: its script, its beacon, and its form, which a
+// page sends without headers.
 //
 //gofastr:test-reads framework/internal/jshost/
 func TestTheServerGetsTheTokenTheAppNames(t *testing.T) {
@@ -385,8 +385,10 @@ func TestTheServerGetsTheTokenTheAppNames(t *testing.T) {
 			const answer = await fetch(path, {method: "POST", body: "hi", headers: {"X-CSRF-Token": "of the app"}});
 			return (await answer.text()) + ", " + answer.headers.get("X-Gofastr-Csrf");
 		};
-		return [await send("/passed?token"), await send("/passed")];`)
-	want := []string{`server: POST [] "hi" ["of the server"] same-origin, null`, `server: POST [] "hi" ["of the app"] same-origin, null`}
+		const beacon = await fetch("/passed?token", {method: "POST", body: "hi", mode: "no-cors", keepalive: true}); // what sendBeacon does
+		return [await send("/passed?token"), await send("/passed"), await beacon.text()];`)
+	want := []string{`server: POST [] "hi" ["of the server"] same-origin, null`, `server: POST [] "hi" ["of the app"] same-origin, null`,
+		`server: POST [] "hi" ["of the server"] same-origin`}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}

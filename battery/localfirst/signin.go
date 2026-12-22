@@ -3,6 +3,7 @@ package localfirst
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -42,7 +43,7 @@ func (d *device) asPerson(r *http.Request, s session) *http.Request {
 		now := d.now()
 		return ctx, now.settled() && now.isOf(s)
 	})
-	ctx = guard.With(auth.WithServerCSRFToken(ctx, s.CSRF), d.stillOf(s))
+	ctx = guard.With(ctx, d.stillOf(s))
 	r = r.Clone(ctx)
 	if d.cfg.Auth == nil {
 		return r
@@ -131,8 +132,8 @@ var isToken = middleware.SkipBearerAuth()
 // otherSignIn reports a request that brings a credential of its own, which only the server can check.
 func otherSignIn(r *http.Request) bool { return isToken(r) || r.Header.Get(embed.GrantHeader) != "" }
 
-// sentToken is where the pages of battery/auth send their token.
-var sentToken middleware.CSRFConfig
+// sentToken is where a page sends its token. The browser holds the whole body as it is.
+var sentToken = middleware.CSRFConfig{MaxFormBytes: math.MaxInt64}
 
 // formOfServer reports a form sent from a page the server drew, by its token.
 func formOfServer(r *http.Request, s session) bool {
@@ -156,24 +157,47 @@ func (d *device) learnToken(r *http.Request) {
 
 const tokenPath = Path + "/token"
 
-type passedKey struct{}
+type checkKey struct{}
 
-// signed reports whether r passes the app's own CSRF check, which it is sent
-// through on its way to serveToken.
-func (d *device) signed(r *http.Request, next http.Handler, s session) (passed bool) {
-	ctx := context.WithValue(r.Context(), passedKey{}, &passed)
-	ctx = context.WithValue(ctx, visitKey{}, &visit{cancel: func() {}, done: make(chan struct{})})
-	r = d.asPerson(r.WithContext(ctx), s)
-	r.Method, r.URL.Path = http.MethodPost, tokenPath
+// check is what the app's own CSRF check makes of a request.
+type check struct {
+	passed bool
+	token  string // the copy's, for the cookie the request has
+}
+
+// checked sends r to serveToken by method, through the app's own middleware.
+func checked(r *http.Request, next http.Handler, method string) (made check) {
+	r = r.Clone(context.WithValue(r.Context(), checkKey{}, &made))
+	r.Method, r.URL.Path = method, tokenPath
 	next.ServeHTTP(unread{http.Header{}}, r)
-	return passed
+	return made
 }
 
 func serveToken(w http.ResponseWriter, r *http.Request) {
-	if passed, ok := r.Context().Value(passedKey{}).(*bool); ok {
-		*passed = true
+	if made, ok := r.Context().Value(checkKey{}).(*check); ok {
+		_, _, made.passed = middleware.VerifiedCSRFSubmission(r.Context())
+		made.token = csrfToken(r.Context())
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// signed reports whether r, once it is withOwnToken, passes the app's own CSRF check.
+func (d *device) signed(r *http.Request, next http.Handler, s session) bool {
+	ctx := context.WithValue(r.Context(), visitKey{}, &visit{cancel: func() {}, done: make(chan struct{})})
+	return checked(withOwnToken(d.asPerson(r.WithContext(ctx), s), next, s.CSRF), next, http.MethodPost).passed
+}
+
+// withOwnToken gives r the copy's token in place of the server's, which a page
+// of the copy sends after a part of it came from there. No other site knows the
+// server's, and the app's own check then holds r to the copy's cookie.
+func withOwnToken(r *http.Request, next http.Handler, server string) *http.Request {
+	if !unsafeMethod(r) || !sentToken.Carries(r, server) {
+		return r
+	}
+	own := checked(r, next, http.MethodGet).token
+	r = r.Clone(r.Context())
+	r.Header.Set(auth.CSRFHeaderName, own)
+	return r
 }
 
 type unread struct{ header http.Header }

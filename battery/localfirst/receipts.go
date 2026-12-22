@@ -49,7 +49,10 @@ var errOnlyAsking = errors.New("localfirst: only asking")
 
 // applied reports whether the change r marks is saved, when its commit failed:
 // the database may have made it all the same, or make it yet, and a second mark waits for that.
+// It asks though nobody waits for the answer to ctx's request, for the change's callbacks do.
 func (s *server) applied(ctx context.Context, r receipt) (made bool, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
+	defer cancel()
 	err = s.app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		first, err := r.leave(ctx, tx)
 		made = !first

@@ -167,7 +167,7 @@ func (d *device) makeWay(ctx context.Context, asked session, h hello) error {
 	d.csrf.Store(nil)
 	// No page is the last person's from here on, also when their requests do
 	// not end and the copy cannot be emptied.
-	if err := d.change(ctx, func(now *session) { now.Unsure = true }); err != nil {
+	if err := d.doubt(ctx); err != nil {
 		return err
 	}
 	err := d.forget(ctx, "", func(*session) {})

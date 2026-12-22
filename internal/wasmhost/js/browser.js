@@ -164,7 +164,10 @@ function gofastrWithoutOurs(request) {
 function gofastrWithHeaders(request, change) {
   const headers = new Headers(request.headers), {referrer, referrerPolicy} = request;
   change(headers);
-  return new Request(request, {headers, referrer, referrerPolicy});
+  const init = {headers, referrer, referrerPolicy};
+  // A beacon's mode allows few headers. Every address here is of this origin.
+  if (request.mode === "no-cors") init.mode = "same-origin";
+  return new Request(request, init);
 }
 
 // gofastrTell posts to the app's path to whether a request it passed on may

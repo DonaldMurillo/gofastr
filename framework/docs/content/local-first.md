@@ -1,10 +1,12 @@
-# Local-first apps (`battery/localfirst`)
+# Local-first apps (`battery/localfirst`, experimental)
+
+> **Experimental:** the API of `battery/localfirst`, the tables it keeps and what the browser and the server send each other may change in any release. Pin the version you build with.
 
 `battery/localfirst` keeps a copy of your app and of the signed-in person's rows in their browser. Pages open and edits save there, with or without a connection. The copy sends its changes to your server and fetches everybody else's.
 
 Your server is the ordinary build of the app. The copy is the same `main.go`, built with [`gofastr build --target=browser`](wasm.md), so pages, forms, validation, hooks and access rules are written once.
 
-The battery is experimental, as the browser build is.
+The browser build it needs is experimental too.
 
 ## A whole app
 
@@ -196,7 +198,7 @@ Each record is sent on its own. Two records changed in one transaction offline c
 - Signing out deletes the rows from the browser. With unsent changes it asks first. Without a connection it deletes them at once, or after ten seconds when the server takes the request and does not answer, and ends the session on the server when it can.
 - After a request that may have signed somebody in or out, the copy asks the server who is here before it shows a page. If the server does not answer, pages say "Who is signed in is not known" until it does. Any `POST` that goes to the server counts, and so does opening a page in `Online` or under `/auth/`.
 - When another person signs in, the copy is emptied for them. If it holds unsent changes, they see a page that says whose they are, and none of the rows. Changes are never sent as somebody else's. The same goes for one person in another [tenant](multi-tenant.md).
-- A request that is still running gets two seconds to end before the browser changes hands. Then its context is cancelled. If a goroutine it started goes on with that context, or with one made from it by `context.WithoutCancel`, its writes and its SQL return an error from then on, reads and `BeginTx` included. A transaction it has open can still end, and the browser changes hands after that. SQL run with `context.Background()` belongs to nobody and is not stopped, so pass the request's context on.
+- A request that is still running gets two seconds to end before the browser changes hands. Then its context is cancelled. If a goroutine it started goes on with that context, or with one made from it by `context.WithoutCancel`, its writes and its SQL return an error from then on, reads and `BeginTx` included. A transaction it has open can go on to its end, however it was begun, and so can what it reads or writes beside it meanwhile. The browser changes hands after that. A transaction it leaves open on a connection it gives back is rolled back. SQL run with `context.Background()` belongs to nobody and is not stopped, so pass the request's context on.
 - In the copy, `auth.SessionMiddleware`, screen policies, `auth.CSRF` and `auth.RequireTwoFA` check a request as they do on the server. The copy has one session, its person's, which no other browser or server knows. It learns from the server whether the person has two-factor sign-in on and passed it.
 - A request with an API key, a bearer token or an [embed grant](embed.md) goes to the server, because only the server can check it.
 - Emptying a copy deletes the rows of `Entities`, of every other entity with an owner or a tenant, and of every table a battery registers for [data export](data-export.md), such as the audit log. Roles, feature flags and module settings stay.
@@ -249,8 +251,12 @@ Each sync reads all of a person's copied rows on the server to compare them. In 
 
 ## Common mistakes
 
+- **The copy opens, but its pages say that nobody is signed in and saving answers `401`.** The app signs people in with middleware of its own, and that middleware clears the user when the request has no session cookie. The copy never has that cookie. It puts the person on the request's context before your middleware runs, so leave a user who is already there. An app that uses `auth.SessionMiddleware` sets `Auth` instead.
 - **No browser gets a copy, and the server logs "not through Config.Auth".** Set `Config.Auth` to the manager you gave `auth.SessionMiddleware`.
 - **Saving in an open page answers `403` now and then.** The app checks CSRF with `middleware.CSRF`, which picks a new key each time the browser starts the copy. Use [`auth.CSRF`](auth.md), which keeps one key in each browser.
+- **Saving answers `403` in one tab after a sign-out in another.** The sign-out deleted the cookie that the open page's token is checked against. The next page the person opens has a new token.
+- **No browser gets a copy, and every sync answers `403`.** The app gives `auth.CSRF` another `HeaderName` or `FormField`. The copy and the pages of the framework send the token in `X-CSRF-Token` and `_csrf`, so leave both names as they are.
+- **Posts to a path in `Online` answer `403`.** The app checks CSRF on the server and not in the browser. A request gets the server's token only after the check in the browser let it through, so mount `auth.CSRF` for both and skip only the paths that need it.
 - **A page is empty in the browser and full on the server.** It reads an entity that is not in `Entities`. Add the entity, or the page's path to `Online`.
 - **Saving fails in the browser and works on the server.** A hook calls something only the server can reach, such as SMTP, and its error cancels the write. Return early when `InBrowser()` is true.
 - **A new version does not show up.** The browser uses the new build once every tab of the app is closed.

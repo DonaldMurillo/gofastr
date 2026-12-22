@@ -7,22 +7,20 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"github.com/DonaldMurillo/gofastr/sqlite/guard"
-	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 var errNo = errors.New("no")
 
 func open(t *testing.T) *sql.DB {
 	t.Helper()
-	probe, err := sql.Open("sqlite3", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer probe.Close()
-	d := guard.Driver(probe.Driver().(driver.DriverContext))
+	d := sqltest.GuardedSQLite()
 	c, err := d.(driver.DriverContext).OpenConnector(filepath.Join(t.TempDir(), "app.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +194,9 @@ func begins(t *testing.T, db *sql.DB) map[string]func(context.Context) (exec fun
 	return map[string]func(context.Context) (func(context.Context) error, func() error){
 		"Commit": usual((*sql.Tx).Commit), "Rollback": usual((*sql.Tx).Rollback),
 		"COMMIT": raw("BEGIN", "COMMIT"), "END": raw("begin immediate transaction;", "END TRANSACTION"),
-		"ROLLBACK": raw("BEGIN EXCLUSIVE", " rollback ;\n"),
+		"ROLLBACK":      raw("BEGIN EXCLUSIVE", " rollback ;\n"),
+		"with comments": raw("/* the app */ BEGIN -- a transaction", "/* the app */ COMMIT"),
+		"savepoint":     raw("SAVEPOINT s", "RELEASE s"), "script": raw(add+"; SAVEPOINT s; "+add, "ROLLBACK TO s; RELEASE s"),
 	}
 }
 
@@ -231,6 +231,92 @@ func TestATransactionAsksOnceAndLeavesWhenItIsOver(t *testing.T) {
 	}
 }
 
+// Work with a transaction open is let in on its other connections too, for who
+// holds the transaction may need that to end it.
+func TestWhatRunsBesideATransactionIsLetInWithIt(t *testing.T) {
+	db := open(t)
+	a, other := &asker{}, &asker{}
+	ctx, others := a.with(t), other.with(t)
+	begin := func(ctx context.Context) func(string) {
+		c, err := db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		run := func(text string) {
+			t.Helper()
+			if _, err := c.ExecContext(ctx, text); err != nil {
+				t.Fatalf("%s: %v", text, err)
+			}
+		}
+		run("BEGIN")
+		return run
+	}
+	read := func(ctx context.Context) error {
+		var n int
+		return db.QueryRowContext(ctx, `SELECT COUNT(*) FROM t`).Scan(&n)
+	}
+	steps := func(what string, asked, left int) {
+		t.Helper()
+		if err := read(ctx); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+		a.want(t, what, make([]bool, asked), left)
+	}
+	first := begin(ctx)
+	a.refuse = errNo
+	steps("beside one", 1, 0)
+	second := begin(ctx)
+	first("COMMIT")
+	steps("beside the second, which came with the first", 1, 0)
+	if err := read(others); err != nil {
+		t.Fatal(err)
+	}
+	other.want(t, "somebody else's read beside it", []bool{false}, 1)
+	second("ROLLBACK")
+	a.want(t, "after both", []bool{false}, 1)
+	if err := read(ctx); !errors.Is(err, errNo) {
+		t.Errorf("a read after both: %v, want %v", err, errNo)
+	}
+}
+
+// Of two transactions that asked at the same time, each lets work in beside it.
+func TestTheEndOfOneTransactionLeavesTheOther(t *testing.T) {
+	db := open(t)
+	var both sync.WaitGroup
+	both.Add(2)
+	asked := atomic.Int32{}
+	ctx := guard.With(t.Context(), func(context.Context, bool) (func(), error) {
+		if asked.Add(1) > 2 {
+			return nil, errNo
+		}
+		both.Done()
+		both.Wait()
+		return func() {}, nil
+	})
+	var txs [2]*sql.Tx
+	var begun sync.WaitGroup
+	for i := range txs {
+		begun.Go(func() {
+			var err error
+			if txs[i], err = db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	begun.Wait()
+	for i, tx := range txs {
+		if tx == nil {
+			t.FailNow()
+		}
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM t`).Scan(&n); err != nil {
+			t.Errorf("beside %d of them: %v", len(txs)-i, err)
+		}
+		_ = tx.Rollback()
+	}
+}
+
 // SQLite can end a transaction by itself, and a connection can close in one.
 func TestATransactionThatEndsOtherwiseLeaves(t *testing.T) {
 	db := open(t)
@@ -242,8 +328,10 @@ func TestATransactionThatEndsOtherwiseLeaves(t *testing.T) {
 			if _, err := c.ExecContext(ctx, `INSERT OR ROLLBACK INTO u (n) VALUES (1), (1)`); err == nil {
 				t.Error("a value was taken twice")
 			}
-			if _, err := c.ExecContext(ctx, `ROLLBACK`); err == nil {
-				t.Error("there was a transaction to roll back")
+		},
+		"ended by a text the driver does not know of": func(ctx context.Context, c *sql.Conn) {
+			if _, err := c.ExecContext(ctx, "COMMIT -- "+strings.Repeat("a long remark ", 10)); err != nil {
+				t.Fatal(err)
 			}
 		},
 		"closed": func(_ context.Context, c *sql.Conn) {
@@ -270,24 +358,84 @@ func TestATransactionThatEndsOtherwiseLeaves(t *testing.T) {
 	}
 }
 
-// An end nobody refuses is one of the connection, which others get next.
-func TestTheEndOfATransactionIsNotRefused(t *testing.T) {
+// Who has the connection to themselves may keep it after a transaction.
+func TestATransactionLeavesBeforeItsConnectionGoesBack(t *testing.T) {
 	db := open(t)
+	for name, end := range map[string]func(*sql.Tx) error{"Commit": (*sql.Tx).Commit, "Rollback": (*sql.Tx).Rollback} {
+		c, err := db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &asker{}
+		tx, err := c.BeginTx(a.with(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.want(t, name+", before", []bool{false}, 0)
+		if err := end(tx); err != nil {
+			t.Fatal(err)
+		}
+		a.want(t, name, []bool{false}, 1)
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A connection goes back to the pool without the transaction somebody left open.
+func TestATransactionNobodyEndsIsRolledBack(t *testing.T) {
+	db := open(t)
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TEMP TABLE kept (n INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	in, out := &asker{}, &asker{refuse: errNo}
+	for name, c := range map[string]struct {
+		began, ended context.Context
+		begin, end   string
+		wantLeft     int
+	}{
+		"of who was let in":            {began: in.with(t), begin: "SAVEPOINT s", ended: in.with(t), end: add, wantLeft: 2},
+		"whose end is refused":         {began: in.with(t), begin: "BEGIN", ended: out.with(t), end: "COMMIT", wantLeft: 1},
+		"of nobody, whose end is that": {began: t.Context(), begin: "BEGIN", ended: out.with(t), end: "COMMIT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in.left = 0
+			abandon(t, db, c.began, c.begin, c.ended, c.end)
+			if in.left != c.wantLeft {
+				t.Errorf("left %d times, want %d", in.left, c.wantLeft)
+			}
+			tx, err := db.Begin()
+			if err != nil {
+				t.Fatalf("the next transaction: %v", err)
+			}
+			_ = tx.Rollback()
+			if n := count(t, db); n != 0 {
+				t.Errorf("%d rows were kept", n)
+			}
+			if _, err := db.Exec(`SELECT n FROM kept`); err != nil {
+				t.Errorf("the pool has another connection: %v", err)
+			}
+		})
+	}
+}
+
+// abandon gives a connection back after three statements, of which the last may be refused.
+func abandon(t *testing.T, db *sql.DB, began context.Context, begin string, ended context.Context, end string) {
+	t.Helper()
 	c, err := db.Conn(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	a := &asker{refuse: errNo}
-	for _, text := range []string{"BEGIN", add} {
-		if _, err := c.ExecContext(t.Context(), text); err != nil {
+	for _, text := range []string{begin, add} {
+		if _, err := c.ExecContext(began, text); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := c.ExecContext(a.with(t), "COMMIT"); err != nil {
-		t.Errorf("the end was refused: %v", err)
+	if _, err := c.ExecContext(ended, end); err != nil && !errors.Is(err, errNo) {
+		t.Fatal(err)
 	}
-	a.want(t, "of somebody else's transaction", nil, 0)
 }
 
 // Only a BEGIN that worked opens a transaction, and only an end that worked closes it.
@@ -328,43 +476,23 @@ func TestABeginOrEndThatFailsChangesNothing(t *testing.T) {
 	step(ctx, "BEGIN IMMEDIATE", false, []bool{false, false}, 2)
 }
 
-type sqliteConn interface {
-	driver.Conn
-	driver.ConnBeginTx
-	driver.ConnPrepareContext
-	driver.ExecerContext
-	driver.QueryerContext
-	driver.Pinger
-	driver.SessionResetter
-	driver.Validator
-}
+type panicking struct{ guard.Conn }
 
-type panicking struct{ sqliteConn }
+func (panicking) InTransaction() bool { return false }
 
 func (panicking) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
 	panic("the driver")
 }
 
-type panics struct{ sqlite driver.Driver }
+type panics struct{}
 
 func (p panics) OpenConnector(string) (driver.Connector, error) { return p, nil }
 func (p panics) Open(string) (driver.Conn, error)               { return p.Connect(context.Background()) }
 func (p panics) Driver() driver.Driver                          { return p }
-func (p panics) Connect(context.Context) (driver.Conn, error) {
-	c, err := p.sqlite.Open(":memory:")
-	if err != nil {
-		return nil, err
-	}
-	return panicking{c.(sqliteConn)}, nil
-}
+func (p panics) Connect(context.Context) (driver.Conn, error)   { return panicking{}, nil }
 
 func TestAStatementThatPanicsLeaves(t *testing.T) {
-	probe, err := sql.Open("sqlite3", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer probe.Close()
-	c, err := guard.Driver(panics{probe.Driver()}).(driver.DriverContext).OpenConnector("")
+	c, err := guard.Driver(panics{}).(driver.DriverContext).OpenConnector("")
 	if err != nil {
 		t.Fatal(err)
 	}
