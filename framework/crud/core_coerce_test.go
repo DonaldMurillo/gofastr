@@ -3,6 +3,7 @@ package crud
 import (
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -68,14 +69,17 @@ func TestColumnValueLeavesWhatItCannotRead(t *testing.T) {
 		{schema.Int, 1e300, 1e300, reasonBeyondPrecision},
 		{schema.Int, json.Number("1.5"), json.Number("1.5"), schema.ReasonNotInteger},
 	} {
-		got, refused := ch.columnValue(schema.Field{Name: "v", Type: tc.typ}, tc.raw)
-		if got != tc.want || refused.Code() != tc.refused.Code() {
-			t.Errorf("%v %#v: got %#v refused %q, want %#v refused %q", tc.typ, tc.raw, got, refused.Code(), tc.want, tc.refused.Code())
+		got := ch.columnValue(schema.Field{Name: "v", Type: tc.typ}, tc.raw)
+		if want := (coerced{value: tc.want, converted: true}); tc.want != tc.raw && got != want {
+			t.Errorf("%v %#v: got %+v, want %+v", tc.typ, tc.raw, got, want)
+		}
+		if want := (coerced{refused: tc.refused}); tc.want == tc.raw && got != want {
+			t.Errorf("%v %#v: got %+v, want it left as sent, refused %q", tc.typ, tc.raw, got, tc.refused.Code())
 		}
 	}
 	for raw, want := range map[any]string{"": "", "12": "", "acme": schema.ReasonNotInteger.Code()} {
-		if got, refused := intRelationValue(raw); refused.Code() != want {
-			t.Errorf("relation %#v: got %#v refused %q, want %q", raw, got, refused.Code(), want)
+		if got := intRelationValue(raw); got.refused.Code() != want || got.converted {
+			t.Errorf("relation %#v: got %+v, want it left as sent, refused %q", raw, got, want)
 		}
 	}
 }
@@ -97,4 +101,33 @@ func TestStoredTextWithTrailingValueReadsAsText(t *testing.T) {
 	if got := decodeJSONColumn(stored); got != stored {
 		t.Fatalf("decodeJSONColumn(%q) = %#v, want the text", stored, got)
 	}
+}
+
+// TestCoerceWritesOnlyWhatItConverts: one body may serve several UpdateOne
+// calls at once, so a map whose values already fit is not written to. The
+// race detector names the write; without it the map access is fatal.
+func TestCoerceWritesOnlyWhatItConverts(t *testing.T) {
+	ch := NewCrudHandler(entity.Define("things", entity.EntityConfig{
+		Table: "things",
+		Fields: []schema.Field{
+			{Name: "status", Type: schema.String}, {Name: "count", Type: schema.Int},
+			{Name: "done", Type: schema.Bool}, {Name: "ratio", Type: schema.Float},
+			{Name: "at", Type: schema.Timestamp}, {Name: "meta", Type: schema.JSON},
+		},
+	}.WithTimestamps(false)), nil)
+	shared := map[string]any{
+		"status": "paid", "count": int64(3), "done": true, "ratio": 1.5,
+		"at": "2026-01-02T03:04:05Z", "meta": map[string]any{"a": []any{1}},
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 2000 {
+				ch.coerceBeforeHooks(schema.Schema{}, shared, true)
+				for range shared {
+				}
+			}
+		})
+	}
+	wg.Wait()
 }

@@ -125,7 +125,6 @@ func writeAppSpecMainImports(sb *strings.Builder, bp appspec.AppSpec, p appSpecM
 	sb.WriteString("import (\n")
 	if p.hasSeed {
 		sb.WriteString("\t\"context\"\n")
-		sb.WriteString("\t\"errors\"\n")
 	}
 	sb.WriteString("\t\"database/sql\"\n")
 	sb.WriteString("\t\"fmt\"\n")
@@ -134,7 +133,6 @@ func writeAppSpecMainImports(sb *strings.Builder, bp appspec.AppSpec, p appSpecM
 	}
 	sb.WriteString("\t\"os\"\n")
 	if p.hasSeed {
-		sb.WriteString("\t\"sort\"\n")
 		sb.WriteString("\t\"strings\"\n")
 	}
 	sb.WriteString("\n")
@@ -152,7 +150,6 @@ func writeAppSpecMainImports(sb *strings.Builder, bp appspec.AppSpec, p appSpecM
 	}
 	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework\"\n")
 	if p.hasSeed {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/crud\"\n")
 		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/filter\"\n")
 	}
 	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/docs/mcptools\"\n")
@@ -495,33 +492,12 @@ func writeAppSpecSeedHelpers(sb *strings.Builder) {
 	sb.WriteString("\t\tif id, ok := rows[0][ch.WireKey(pk)]; ok {\n\t\t\trow[k] = id\n\t\t}\n")
 	sb.WriteString("\t}\n")
 	sb.WriteString("}\n")
-	sb.WriteString("\n// seedCreateError renders a failed seed insert with the per-field detail\n")
-	sb.WriteString("// the CRUD validator already computed. ValidationError.Error() is the\n")
-	sb.WriteString("// bare string \"validation failed\": the messages worth reading live in\n")
-	sb.WriteString("// Fields(), so a plain %w would abort the boot with zero actionable\n")
-	sb.WriteString("// information. Unwrap, print every field message (sorted, so the output\n")
-	sb.WriteString("// is stable), and name the row by its one-based position in the\n")
-	sb.WriteString("// app spec's seed: block. The position, never a row value, is the\n")
-	sb.WriteString("// label: this error aborts the boot and Main prints it, so its text lands\n")
-	sb.WriteString("// in application logs, and seed rows carry admin emails and passwords.\n")
+	sb.WriteString("\n// seedCreateError names a failed seed row by its one-based position in the\n")
+	sb.WriteString("// app spec's seed: block, never by a row value: this error aborts the boot\n")
+	sb.WriteString("// and is logged, and seed rows carry admin emails and passwords. A\n")
+	sb.WriteString("// validation error's own text names each field and its message.\n")
 	sb.WriteString("func seedCreateError(entity string, index int, err error) error {\n")
-	sb.WriteString("\tvar ve *crud.ValidationError\n")
-	sb.WriteString("\tif !errors.As(err, &ve) || len(ve.Fields()) == 0 {\n")
-	sb.WriteString("\t\treturn fmt.Errorf(\"seed %s: %w\", entity, err)\n")
-	sb.WriteString("\t}\n")
-	sb.WriteString("\tnames := make([]string, 0, len(ve.Fields()))\n")
-	sb.WriteString("\tfor name := range ve.Fields() {\n")
-	sb.WriteString("\t\tnames = append(names, name)\n")
-	sb.WriteString("\t}\n")
-	sb.WriteString("\tsort.Strings(names)\n")
-	sb.WriteString("\tvar b strings.Builder\n")
-	sb.WriteString("\tfmt.Fprintf(&b, \"seed %s row %d failed validation:\", entity, index)\n")
-	sb.WriteString("\tfor _, name := range names {\n")
-	sb.WriteString("\t\tfor _, msg := range ve.Fields()[name] {\n")
-	sb.WriteString("\t\t\tfmt.Fprintf(&b, \"\\n  - %s: %s\", name, msg)\n")
-	sb.WriteString("\t\t}\n")
-	sb.WriteString("\t}\n")
-	sb.WriteString("\treturn fmt.Errorf(\"%s\\ncause: %w\", b.String(), err)\n")
+	sb.WriteString("\treturn fmt.Errorf(\"seed %s row %d: %w\", entity, index, err)\n")
 	sb.WriteString("}\n")
 }
 

@@ -54,9 +54,9 @@ func IsHookRefusal(err error) bool {
 }
 
 // HookRefusalStatus returns the status the HTTP handlers answer err with
-// when IsHookRefusal(err): the code of a *handler.Error the hook returned
-// when that is a 4xx, 403 for an error wrapping ErrForbidden, else 400.
-// For any other err it returns 0.
+// when IsHookRefusal(err): 409 for an error wrapping ErrReentrantMove, the
+// code of a *handler.Error the hook returned when that is a 4xx, 403 for
+// an error wrapping ErrForbidden, else 400. For any other err it returns 0.
 func HookRefusalStatus(err error) int {
 	if !IsHookRefusal(err) {
 		return 0
@@ -65,6 +65,9 @@ func HookRefusalStatus(err error) int {
 }
 
 func hookErrorStatus(err error) int {
+	if changedMidWrite(err) {
+		return http.StatusConflict
+	}
 	if he, ok := errors.AsType[*handler.Error](err); ok && he.Code >= 400 && he.Code < 500 {
 		return he.Code
 	}
@@ -74,15 +77,20 @@ func hookErrorStatus(err error) int {
 	return http.StatusBadRequest
 }
 
-// hookRefusal answers a Before hook's returned error. As in
-// handler.WriteError, a *handler.Error's wrapped cause stays out of the body.
+func changedMidWrite(err error) bool {
+	return errors.Is(err, ErrReentrantMove) || errors.Is(err, errImageSourceChanged)
+}
+
+// hookRefusal answers a Before hook's returned error. A *handler.Error
+// comes first: as in handler.WriteError, the cause it wraps, a
+// ValidationError included, stays out of the body.
 func hookRefusal(ctx context.Context, err error, fieldKey func(string) string) refusal {
 	code := hookErrorStatus(err)
-	if ve, ok := errors.AsType[*ValidationError](err); ok {
-		return fieldsRefusal(ctx, code, validationFailed, ve.fieldsBy(fieldKey), nil)
-	}
 	he, ok := errors.AsType[*handler.Error](err)
 	if !ok {
+		if ve, isFields := errors.AsType[*ValidationError](err); isFields {
+			return fieldsRefusal(ctx, code, validationFailed, ve.fieldsBy(fieldKey), nil)
+		}
 		return errRefusal(ctx, code, err, i18n.Phrase{})
 	}
 	f := refusal{code: code, text: he.Message}
@@ -986,8 +994,9 @@ type ValidationError struct{ fields map[string][]schema.Violation }
 // order; an HTTP answer carries them as fields instead.
 func (e *ValidationError) Error() string {
 	var details []string
-	for _, column := range slices.Sorted(maps.Keys(e.fields)) {
-		for _, v := range e.fields[column] {
+	fields := e.Fields()
+	for _, column := range slices.Sorted(maps.Keys(fields)) {
+		for _, v := range fields[column] {
 			details = append(details, column+" "+v.Error())
 		}
 	}
@@ -998,12 +1007,19 @@ func (e *ValidationError) Error() string {
 	return text
 }
 
-// Fields returns the violations by column. Treat it as read-only.
-func (e *ValidationError) Fields() map[string][]schema.Violation { return e.fields }
+// Fields returns the violations by column, none on a nil e. Treat it as
+// read-only.
+func (e *ValidationError) Fields() map[string][]schema.Violation {
+	if e == nil {
+		return nil
+	}
+	return e.fields
+}
 
 func (e *ValidationError) fieldsBy(key func(string) string) map[string][]schema.Violation {
-	out := make(map[string][]schema.Violation, len(e.fields))
-	for column, violations := range e.fields {
+	fields := e.Fields()
+	out := make(map[string][]schema.Violation, len(fields))
+	for column, violations := range fields {
 		out[key(column)] = violations
 	}
 	return out
@@ -1076,7 +1092,7 @@ func crudRefusal(ctx context.Context, err error, wireKeys ...func(string) string
 		}
 		return column
 	}
-	if errors.Is(err, ErrReentrantMove) || errors.Is(err, errImageSourceChanged) {
+	if changedMidWrite(err) {
 		return phraseRefusal(ctx, http.StatusConflict, i18n.StatusPhrase(http.StatusConflict))
 	}
 	if isHookPanic(err) {

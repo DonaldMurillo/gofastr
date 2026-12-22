@@ -1,11 +1,13 @@
 package crud
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -49,6 +51,9 @@ func TestBeforeHookChoosesItsStatus(t *testing.T) {
 		{"plain error", errors.New("no thanks"), http.StatusBadRequest, "no thanks"},
 		{"handler 403", handler.Errorf(http.StatusForbidden, "technicians may not reassign"), http.StatusForbidden, "technicians may not reassign"},
 		{"handler 409 under a wrap", fmt.Errorf("job: %w", handler.Errorf(http.StatusConflict, "already billed")), http.StatusConflict, "already billed"},
+		{"handler 409 over a validation error", &handler.Error{Code: http.StatusConflict, Message: "could not add the invoice", Err: NewValidationError(map[string][]schema.Violation{"internal_col": {{Reason: schema.ReasonRequired}}})}, http.StatusConflict, "could not add the invoice"},
+		{"moved its own record", fmt.Errorf("move: %w", ErrReentrantMove), http.StatusConflict, "onflict"},
+		{"nil validation error", (*ValidationError)(nil), http.StatusBadRequest, "validation failed"},
 		{"wraps ErrForbidden", fmt.Errorf("not your crew: %w", ErrForbidden), http.StatusForbidden, "not your crew"},
 		{"handler 500 is still a refusal", handler.Errorf(http.StatusInternalServerError, "odd"), http.StatusBadRequest, "odd"},
 		{"handler 200 is still a refusal", handler.Errorf(http.StatusOK, "odd"), http.StatusBadRequest, "odd"},
@@ -59,6 +64,12 @@ func TestBeforeHookChoosesItsStatus(t *testing.T) {
 			rr := serveHookStatus(t, http.MethodPost, "/hkstatus", `{"name":"n"}`, "", ch.Create())
 			if rr.Code != refusal.want || !strings.Contains(rr.Body.String(), refusal.text) {
 				t.Errorf("got %d %s, want %d with %q", rr.Code, rr.Body, refusal.want, refusal.text)
+			}
+			if strings.Contains(rr.Body.String(), "nternal") {
+				t.Errorf("%s names the wrapped cause's column", rr.Body)
+			}
+			if got := HookRefusalStatus(&beforeHookError{err: refusal.err}); got != refusal.want {
+				t.Errorf("HookRefusalStatus is %d, the route answers %d", got, refusal.want)
 			}
 		})
 	}
@@ -119,14 +130,14 @@ func TestHookRefusalStatus(t *testing.T) {
 // hooks, and a form puts each message at its field, but the body said only
 // "validation failed".
 func TestHookFieldErrorsReachTheClient(t *testing.T) {
-	violations := map[string][]schema.Violation{"name": {{Reason: schema.ReasonRequired}}}
+	violations := map[string][]schema.Violation{"customer_id": {{Reason: schema.ReasonRequired}}}
 	for name, refuse := range map[string]error{
 		"crud":    NewValidationError(violations),
 		"handler": handler.ValidationError(violations),
 	} {
-		ch := hookStatusHandler(t, refuse)
+		ch := hookStatusHandler(t, refuse).WithJSONCase(CaseCamel)
 		rr := serveHookStatus(t, http.MethodPost, "/hkstatus", `{"name":"n"}`, "", ch.Create())
-		if rr.Code < 400 || rr.Code > 499 || !strings.Contains(rr.Body.String(), `"fields":{"name":["is required"]}`) {
+		if rr.Code < 400 || rr.Code > 499 || !strings.Contains(rr.Body.String(), `"fields":{"customerId":["is required"]}`) {
 			t.Errorf("%s: got %d %s, want the field's message", name, rr.Code, rr.Body)
 		}
 	}
@@ -186,9 +197,59 @@ func TestAFieldNamedLikeTheFormTokenIsKept(t *testing.T) {
 		Fields: []schema.Field{{Name: "form_token", WireName: "_csrf", Type: schema.String}},
 	})
 	ch := NewCrudHandler(ent, nil)
-	req := makeRequest(t, RequestOpts{Method: http.MethodPost, Path: "/hktoken", Body: `{"_csrf":"mine"}`, UserID: "alice"})
-	body, _, err := ch.readRequestBody(req)
-	if err != nil || body["form_token"] != "mine" {
-		t.Errorf("got %v, %v, want the entity's own field", body, err)
+	var form bytes.Buffer
+	mw := multipart.NewWriter(&form)
+	_ = mw.WriteField("_csrf", "mine")
+	_ = mw.Close()
+	upload := httptest.NewRequest(http.MethodPost, "/hktoken", &form)
+	upload.Header.Set("Content-Type", mw.FormDataContentType())
+	for name, req := range map[string]*http.Request{
+		"json":      makeRequest(t, RequestOpts{Method: http.MethodPost, Path: "/hktoken", Body: `{"_csrf":"mine"}`, UserID: "alice"}),
+		"multipart": upload,
+	} {
+		body, _, err := ch.readRequestBody(req)
+		if err != nil || body["form_token"] != "mine" {
+			t.Errorf("%s: got %v, %v, want the entity's own field", name, body, err)
+		}
+	}
+}
+
+// TestNestedHookRefusalNamesItsChild: a nested write's hook refusal keeps
+// its status, and its field messages carry the child's path, so a form
+// does not show them on the parent's input of the same name.
+func TestNestedHookRefusalNamesItsChild(t *testing.T) {
+	violations := map[string][]schema.Violation{"display_name": {{Reason: schema.ReasonRequired}}}
+	for _, test := range []struct {
+		name   string
+		refuse error
+		want   int
+		text   string
+	}{
+		{"crud fields", NewValidationError(violations), http.StatusBadRequest, `"fields":{"guests.0.display":["is required"]}`},
+		{"handler fields", handler.ValidationError(violations), http.StatusBadRequest, `"fields":{"guests.0.display":["is required"]}`},
+		{"own status", &handler.Error{Code: http.StatusForbidden, Message: "not your guest", Err: NewValidationError(violations)}, http.StatusForbidden, `"not your guest"`},
+		{"plain error", errors.New("no thanks"), http.StatusBadRequest, "guests.0: no thanks"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			database := setupDB(t,
+				`CREATE TABLE posts (id TEXT PRIMARY KEY, display_name TEXT)`,
+				`CREATE TABLE guests (id TEXT PRIMARY KEY, post_id TEXT, display_name TEXT)`,
+			)
+			guests := cascadeEntity("guests", []schema.Field{
+				{Name: "post_id", Type: schema.String},
+				{Name: "display_name", WireName: "display", Type: schema.String},
+			})
+			posts := cascadeEntity("posts", []schema.Field{{Name: "display_name", Type: schema.String}},
+				entity.HasMany("guests", "guests", "post_id").WithCascadeWrite(true))
+			ch := cascadeHandler(database, CaseSnake, posts, guests)
+			ch.Hooks = hook.NewHookRegistry()
+			child := hook.NewHookRegistry()
+			child.RegisterHook(hook.BeforeCreate, func(context.Context, any) error { return test.refuse })
+			ch.ChildHooks = func(string) *hook.HookRegistry { return child }
+			rr := serveHookStatus(t, http.MethodPost, "/posts", `{"guests":[{"display":"g"}]}`, "", ch.Create())
+			if rr.Code != test.want || !strings.Contains(rr.Body.String(), test.text) {
+				t.Errorf("got %d %s, want %d with %s", rr.Code, rr.Body, test.want, test.text)
+			}
+		})
 	}
 }

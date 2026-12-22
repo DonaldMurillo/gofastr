@@ -77,7 +77,7 @@ Declare columns with `[]schema.Field`. Core field types (`schema.FieldTypeLabel`
 | String / Text | `schema.String`, `schema.Text` | Short strings (`VARCHAR`) and long bodies (`TEXT`) |
 | Numbers | `schema.Int`, `schema.Float`, `schema.Decimal` | Decimals travel on the wire as strings to avoid float drift |
 | Boolean | `schema.Bool` | `true`/`false` |
-| Time / Date | `schema.Timestamp`, `schema.Date` | RFC 3339 timestamps and calendar dates (`2006-01-02`). An in-process write (`CreateOne`, a hook's body) may also set a Timestamp to a `time.Time` or `*time.Time` |
+| Time / Date | `schema.Timestamp`, `schema.Date` | RFC 3339 timestamps and calendar dates (`2006-01-02`). An in-process write (`CreateOne`, a hook's body) may also set a Timestamp to a `time.Time` or `*time.Time`; a zero `time.Time` is stored as year 1, so leave the key out for no value |
 | Enum | `schema.Enum` | Requires `Values: []string{...}` |
 | JSON | `schema.JSON` | Arbitrary JSON values; refused by filters and sorts |
 | Media | `schema.File`, `schema.Image` | Stored keys / URLs (see [Uploads](uploads.md) and [Image processing](image.md)) |

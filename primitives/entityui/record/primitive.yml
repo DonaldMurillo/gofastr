@@ -215,7 +215,7 @@ invariants:
     enforced_by:
       - test: framework/entityui.TestRelatedNamesEachEntityOnce
   - id: override-answers-the-hooks-status
-    rule: A state override a BeforeUpdate hook refuses answers the hook's status (crud.HookRefusalStatus) and leaves the record unchanged and unaudited.
+    rule: A state override a BeforeUpdate hook refuses answers the hook's status (crud.HookRefusalStatus), or 422 when the hook returned a crud.ValidationError, and leaves the record unchanged and unaudited.
     enforced_by:
       - test: framework/entityui.TestOverrideWriteRefusalStatus
   - id: file-href-stays-safe

@@ -138,6 +138,8 @@ func mutationStatus(err error) int {
 		return http.StatusForbidden
 	case gone(err):
 		return http.StatusNotFound
+	case crud.IsHookRefusal(err):
+		return crud.HookRefusalStatus(err)
 	}
 	if _, ok := errors.AsType[*crud.ValidationError](err); ok {
 		return http.StatusBadRequest

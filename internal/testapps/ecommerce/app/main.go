@@ -1,14 +1,12 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=124d1b3e12b0a491
+//gofastr:generated generator=app kind=scaffold version=dev sum=9deb61d7bf4ef0dd
 
 package main
 
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
@@ -17,7 +15,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework"
-	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	fwimage "github.com/DonaldMurillo/gofastr/framework/image"
@@ -262,31 +259,10 @@ func resolveSeedRefs(ctx context.Context, fwApp *framework.App, row map[string]a
 	}
 }
 
-// seedCreateError renders a failed seed insert with the per-field detail
-// the CRUD validator already computed. ValidationError.Error() is the
-// bare string "validation failed": the messages worth reading live in
-// Fields(), so a plain %w would abort the boot with zero actionable
-// information. Unwrap, print every field message (sorted, so the output
-// is stable), and name the row by its one-based position in the
-// app spec's seed: block. The position, never a row value, is the
-// label: this error aborts the boot and Main prints it, so its text lands
-// in application logs, and seed rows carry admin emails and passwords.
+// seedCreateError names a failed seed row by its one-based position in the
+// app spec's seed: block, never by a row value: this error aborts the boot
+// and is logged, and seed rows carry admin emails and passwords. A
+// validation error's own text names each field and its message.
 func seedCreateError(entity string, index int, err error) error {
-	var ve *crud.ValidationError
-	if !errors.As(err, &ve) || len(ve.Fields()) == 0 {
-		return fmt.Errorf("seed %s: %w", entity, err)
-	}
-	names := make([]string, 0, len(ve.Fields()))
-	for name := range ve.Fields() {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var b strings.Builder
-	fmt.Fprintf(&b, "seed %s row %d failed validation:", entity, index)
-	for _, name := range names {
-		for _, msg := range ve.Fields()[name] {
-			fmt.Fprintf(&b, "\n  - %s: %s", name, msg)
-		}
-	}
-	return fmt.Errorf("%s\ncause: %w", b.String(), err)
+	return fmt.Errorf("seed %s row %d: %w", entity, index, err)
 }

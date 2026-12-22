@@ -78,7 +78,8 @@ few lines, and link the PR or the docs page for the rest.
   `crud.ErrForbidden` now answers that status; it answered 400 before. A
   client that checks for the 400 needs the new code. A hook's
   `ValidationError` now answers with its `fields`, and any other error is
-  still 400. See
+  still 400. A trash restore or purge and a live mutation answer the same
+  status; they answered 500 before. See
   [hooks](framework/docs/content/hooks-and-transactions.md#hook-points)
   ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)).
 - **`battery/rtc` is listed as Experimental.** `stability.md` and the
@@ -144,7 +145,8 @@ few lines, and link the PR or the docs page for the rest.
 - **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
   - Hooks no longer receive the `_csrf` form field.
   - An in-process write or a hook may set a Timestamp to a `time.Time`.
-    `ValidationError.Error()` names each field and its message.
+    `ValidationError.Error()` names each field and its message, and a
+    generated app's failed seed row prints that text once.
   - `gofastr verify` counts a screen a `TestHarness` test requested as
     reached (`GOFASTR1101`), and a handler wrapped in
     `framework.RequirePermission` or `auth.RequireSession` as guarded

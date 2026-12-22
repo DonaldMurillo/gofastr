@@ -22,7 +22,7 @@ invariants:
       - test: framework/crud.TestBatchRefusesMultipartLabel
       - test: framework/crud.TestTransitionRefusesMultipart
   - id: form-token-is-not-a-field
-    rule: A JSON or multipart write drops middleware.CSRFFormField before any hook sees the body, unless the entity has a column that key maps to.
+    rule: A JSON or multipart write drops middleware.CSRFFormField from the top level of its body before any hook sees it, unless the entity has a column that key maps to.
     enforced_by:
       - test: framework/crud.TestHooksNeverSeeTheFormToken
       - test: framework/crud.TestAFieldNamedLikeTheFormTokenIsKept
