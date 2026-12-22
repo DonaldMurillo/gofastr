@@ -519,7 +519,6 @@
 17 battery/webhook/settle_claim_fence_test.go TestStaleDeadSettleKeepsReplay
 16 battery/webhook/settle_claim_fence_test.go TestStaleRetryKeepsLiveLease
 16 battery/webhook/settle_claim_fence_test.go TestStaleSettleRecreatesNoReapedRow
-19 battery/webhook/sql.go (*SQLStore).ensureTables
 36 battery/webhook/sqlite_claim_concurrency_test.go TestSQLiteClaimConcurrentNoBusy
 20 battery/webhook/sqlite_utc_test.go TestSQLiteFencesHoldWithZonedClock
 23 battery/webhook/webhook.go (*Manager).PublishScopedFunc
