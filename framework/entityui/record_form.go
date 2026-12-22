@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/dsl"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/file"
@@ -96,8 +97,19 @@ func applyDuplicateValues(ctx context.Context, m *meta, dup string, values map[s
 	if err != nil || row == nil {
 		return false
 	}
-	masked := changedFields(m, row, hooked, nil)
+	copied := duplicateValues(m, row, changedFields(m, row, hooked, nil))
+	dropDerivedColumns(m, copied)
+	for _, f := range m.fields {
+		if v, ok := copied[f.Name]; ok {
+			setDuplicateValue(f, v, values)
+		}
+	}
+	return true
+}
+
+func duplicateValues(m *meta, row map[string]any, masked map[string]bool) map[string]string {
 	blank := uniqueBlank(m)
+	copied := make(map[string]string, len(m.fields))
 	for _, f := range m.fields {
 		if !mayCreateSet(m, f) || masked[f.Name] && !blank[f.Name] {
 			continue
@@ -109,9 +121,20 @@ func applyDuplicateValues(ctx context.Context, m *meta, dup string, values map[s
 		if isFile(f) && !file.IsExternalURL(v) {
 			continue
 		}
-		setDuplicateValue(f, v, values)
+		copied[f.Name] = v
 	}
-	return true
+	return copied
+}
+
+func dropDerivedColumns(m *meta, copied map[string]string) {
+	for _, f := range m.fields {
+		if copied[f.Name] != "" && !m.uploads() {
+			continue
+		}
+		for _, name := range crud.DerivedColumns(f) {
+			delete(copied, name)
+		}
+	}
 }
 
 func setDuplicateValue(f schema.Field, v string, values map[string]string) {

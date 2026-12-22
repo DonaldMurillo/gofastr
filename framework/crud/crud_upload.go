@@ -341,6 +341,24 @@ var derivedColumnSuffixes = struct {
 	variants:    "_variants",
 }
 
+// DerivedColumns names the sibling columns that hold what was derived from
+// f's stored file, declared on the entity or not: an Image's BlurHash,
+// placeholder and variants, a File's variants, nothing for another type.
+func DerivedColumns(f schema.Field) []string {
+	switch f.Type {
+	case schema.Image:
+		return []string{
+			f.Name + derivedColumnSuffixes.blurHash,
+			f.Name + derivedColumnSuffixes.placeholder,
+			f.Name + derivedColumnSuffixes.variants,
+		}
+	case schema.File:
+		return []string{f.Name + derivedColumnSuffixes.variants}
+	default:
+		return nil
+	}
+}
+
 func applyDerivedColumns(ent *entity.Entity, field string, d *file.ImageDerivatives, body map[string]any) {
 	declared := make(map[string]schema.FieldType, len(ent.GetFields()))
 	for _, f := range ent.GetFields() {
