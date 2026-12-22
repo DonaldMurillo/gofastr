@@ -43,7 +43,7 @@ type RouteUsage struct {
 	Screens int `json:"screens"`
 	Handler int `json:"handler"`
 	// Writes are the hand-written POST, PUT, PATCH and DELETE routes, and
-	// GuardedWrites those registered in a group carrying middleware.
+	// GuardedWrites those with a guard on their group or around their handler.
 	Writes        int `json:"writes"`
 	GuardedWrites int `json:"guardedWrites"`
 }

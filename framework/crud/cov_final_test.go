@@ -17,7 +17,7 @@ import (
 
 func TestValidationError_Error(t *testing.T) {
 	ve := &ValidationError{fields: map[string][]schema.Violation{"name": {{Reason: schema.ReasonRequired}}}}
-	if ve.Error() != "validation failed" {
+	if ve.Error() != "validation failed: name is required" {
 		t.Errorf("ValidationError.Error() = %q", ve.Error())
 	}
 }

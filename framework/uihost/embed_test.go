@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1235,5 +1236,25 @@ func TestContentFramingIsGrantOrigin(t *testing.T) {
 	}
 	if strings.Contains(ancestors, "'none'") || strings.Contains(ancestors, "*") {
 		t.Errorf("frame-ancestors must name the one grant origin, got %q", ancestors)
+	}
+}
+
+// An embed's content request renders its screen without the page
+// dispatcher, and reports the pattern to the observer as a page does.
+func TestObserverSeesAnEmbeddedScreen(t *testing.T) {
+	f := newEmbedFixture(t)
+	grant := f.grantFor(t, "reports")
+	var seen []string
+	SetObserver(func(pattern string) { seen = append(seen, pattern) })
+	t.Cleanup(func() { SetObserver(nil) })
+	content := func(grant string) {
+		f.do(t, http.MethodGet, "/__gofastr/embed/reports/content", "", func(req *http.Request) {
+			req.Header.Set(embedGrantHeader, grant)
+		})
+	}
+	content("forged")
+	content(grant)
+	if want := []string{"/reports"}; !slices.Equal(seen, want) {
+		t.Errorf("observed %q, want %q: once, for the request whose grant holds", seen, want)
 	}
 }

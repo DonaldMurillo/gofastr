@@ -136,3 +136,27 @@ func TestE2E_DrawerOpenAtLoadIsTrapped(t *testing.T) {
 		t.Fatal("closing the drawer left the page inert")
 	}
 }
+
+// A checkbox in the summary changes when it is clicked and leaves the
+// section as it was; the summary's button still toggles it.
+func TestE2E_CheckboxInASummaryChanges(t *testing.T) {
+	d := Disclosure(DisclosureProps{ID: "acc", Content: render.Text("Body"),
+		Summary: render.Raw(`<input type="checkbox" id="pick"><input type="radio" id="only"><button type="button" id="more">More</button>`)}, nil)
+	ctx := behaviorPage(t, startBehaviorServer(t, string(d)))
+	if !pollTrue(ctx, disclosureLoaded) {
+		t.Fatal("module never loaded")
+	}
+	state := `['pick', 'only'].map((id) => document.getElementById(id).checked) + ' open=' + document.getElementById('acc').open`
+	for _, step := range []struct{ click, want string }{
+		{"pick", "true,false open=false"},
+		{"only", "true,true open=false"},
+		{"more", "true,true open=true"},
+	} {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(step.click))); err != nil {
+			t.Fatal(err)
+		}
+		if got := evalString(t, ctx, state); got != step.want {
+			t.Errorf("after clicking #%s: %s, want %s", step.click, got, step.want)
+		}
+	}
+}

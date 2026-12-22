@@ -92,6 +92,10 @@ invariants:
       - test: framework/entityui.TestSweepListPurgeNeedsDeleteToDraw
       - test: framework/entityui.TestAnonymousCannotReadOrWriteTrash
       - test: framework/entityui.TestBulkDeletedScopeRequiresSignIn
+  - id: trash-write-answers-the-hooks-status
+    rule: A restore or purge a Before hook refuses answers the hook's status (crud.HookRefusalStatus) and is not logged as a server error.
+    enforced_by:
+      - test: framework/entityui.TestTrashWriteAnswersTheHooksStatus
   - id: saved-views-are-the-callers-and-rechecked
     rule: SavedViewsHandler refuses a cross-site post, a caller with no user (403) or without read, an oversized body and text Postgres cannot store, and re-checks the filter against the caller's queryable fields (excluding refused relations) and columns before storing; opening a view and computing its tab count re-check them every time, and an unknown, foreign or stale view draws the no-longer-applies callout, skips its tab count and applies nothing.
     enforced_by:
