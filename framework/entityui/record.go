@@ -3,6 +3,7 @@ package entityui
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -258,21 +259,32 @@ func (b *RecordBuilder) Tab(key string, build func(TabContext) (component.Compon
 }
 
 // Related names the entities whose lists the Related tab shows on this
-// page. App pages show none unless named; the admin passes every entity
-// it exposes. Each list still passes that entity's own read gate.
+// page, each once. App pages show none unless named; the admin passes
+// every entity it exposes. Each list still passes that entity's own read
+// gate.
 func (b *RecordBuilder) Related(entities ...string) *RecordBuilder {
 	for _, name := range entities {
-		b.related = append(b.related, relatedList{name: name})
+		b.addRelated(relatedList{name: name})
 	}
 	return b
 }
 
 // RelatedAt names one related entity whose list hangs off base instead
 // of the path Related derives. An empty base draws that list with no
-// links and no New.
+// links and no New. An entity Related already names keeps its place.
 func (b *RecordBuilder) RelatedAt(entity, base string) *RecordBuilder {
-	b.related = append(b.related, relatedList{name: entity, base: base, fixed: true})
+	b.addRelated(relatedList{name: entity, base: base, fixed: true})
 	return b
+}
+
+func (b *RecordBuilder) addRelated(rl relatedList) {
+	i := slices.IndexFunc(b.related, func(have relatedList) bool { return have.name == rl.name })
+	switch {
+	case i < 0:
+		b.related = append(b.related, rl)
+	case rl.fixed:
+		b.related[i] = rl
+	}
 }
 
 type relatedList struct {

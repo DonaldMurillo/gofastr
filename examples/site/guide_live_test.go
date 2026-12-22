@@ -295,6 +295,11 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-insert"]').open === true`),
 		chromedp.KeyEvent(kb.Escape),
 		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-insert"]').open === false`),
+		// A menu row acts in place: it never leaves the page.
+		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-insert"] > summary`)),
+		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-insert"] [data-cui-rpc]`)),
+		waitFor(`[...document.querySelectorAll('.ui-toast, [data-cui-comp="ui-toast"], [role="status"]')].some(e => e.textContent.includes('Code block added'))`),
+		waitFor(`location.pathname === '/components/toolbar'`),
 		chromedp.Click(chromedp.CSS(`#guide-toolbar-plain [aria-label="Publish"] button.fui-button--primary`)),
 		waitFor(`document.querySelector('#plain-between strong').textContent.trim() === 'Published'`),
 		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-doc-menu"] > summary`)),

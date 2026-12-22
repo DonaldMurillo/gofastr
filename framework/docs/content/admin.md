@@ -39,6 +39,10 @@ Because `battery/admin` reuses your app's `*entityui.UI` (passed via `Config.UI`
 | `<prefix>/modules` | Process module status and controls (when `Config.ProcessModules` is set) |
 | `<prefix>/emails` | Preview registered email templates with sample data (when `Config.EmailPreviews` is set) |
 
+The admin names who made a change by the email of the account `Config.Auth` holds, and by the raw id when `Config.Auth` is unset or has no such account. `UI.WithActorName` names actors on your own screens only. Setting `Config.Auth` also adds the User roles page, which lists the accounts the store's `auth.UserLister` returns. The built-in SQL store implements it and leaves out soft-deleted accounts. With a store that does not implement it, the page answers that it could not load the accounts.
+
+The audit page shows the changed fields only for entities the admin exposes (`Entities` or `AllEntities`); a change to any other entity shows its id and `—`. Changes the admin makes to a role's permissions or an account's roles are always shown.
+
 ## Security posture
 
 - **Fail-closed:** `battery/admin` requires an authenticated user holding `AdminRole` (default `"admin"`) or passing `Config.Authorize`. Anonymous callers get `401` (or redirect to `LoginPath` on HTML requests when `LoginPath` is set); signed-in users without access get `403`.
@@ -57,7 +61,8 @@ Register sample payloads in `Config.EmailPreviews` so operators and developers c
 
 - Add custom entity columns, record tabs, views, and actions once via `app.EntityUI(entityui.Extensions{...})` and pass the returned `*entityui.UI` in `admin.Config.UI`.
 - Customize navigation, `AdminRole`/`Authorize`, `LoginPath`, email previews, and dashboard options via `admin.Config`.
-- Add pages of your own with `admin.Config.Pages`, a list of `admin.Page` (`Path`, `Title`, `Nav`, `Build`, and optional `Part` for a polled region). `Build` gets the caller's own context, never the admin's elevation. Set `Page.Access` to narrow who sees a page beyond the admin gate: it returns false for a caller who gets 403, and a panic in it counts as false. Nil admits every admin.
+- Add pages of your own with `admin.Config.Pages`, a list of `admin.Page` (`Path`, `Title`, `Nav`, `Build`, optional `Part` for a polled region at `PagePartPath`, optional `Action` for POST handlers at `PageActionPath`, and optional `NoCache` to opt out of the client router's screen cache so every navigation fetches fresh server state). `Build`, `Part`, and `Action` get the caller's own context, never the admin's elevation. Set `Page.Access` to narrow who sees or posts to a page beyond the admin gate: it returns false for a caller who gets 403, and a panic in it counts as false. Nil admits every admin.
+- Add dashboard cards with `admin.Config.Cards` (`Key`, `Title`, `Build`, optional `Poll`, and optional `Access` to gate both initial render and `/_card/{key}` polling beyond the admin gate; nil admits every admin).
   ```go
   var payoutsTitle = i18n.Define("admin.payouts", "Payouts")
 

@@ -3,7 +3,7 @@ module pulsebench/dbssr/htmx
 go 1.27.5
 
 require (
-	github.com/yuin/goldmark v1.7.11
+	github.com/yuin/goldmark v1.7.17
 	modernc.org/sqlite v1.64.0
 )
 

@@ -29,8 +29,7 @@ type SegmentedControlConfig struct {
 	// Label names the radiogroup when nothing around it does.
 	Label string
 	// RPCPath POSTs the radio's form on change; outside a form the
-	// body carries no selection. A refused request leaves the new
-	// segment checked; a ToggleAction Group restores the old one.
+	// body carries no selection.
 	RPCPath string
 	// RPCSignal broadcasts the RPC response under this signal name.
 	RPCSignal string

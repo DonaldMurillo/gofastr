@@ -58,6 +58,8 @@ func TestAxeAllPagesClean(t *testing.T) {
 }
 ```
 
+Outside a test, `axetest.NewBrowserContext(ctx)` starts the same browser. `axetest.NewBrowserContextWith` also takes chromedp allocator options, such as `chromedp.UserDataDir(dir)`, which win over the defaults.
+
 Use `axetest.ScanSchemes` to scan both schemes on one loaded page. Every successful `Scan` records the final resolved path in `.gofastr/axe-coverage.json` (`framework/axecov`), which `uihost.WithStrict()` checks in dev mode so new screens cannot skip axe coverage (see [Strict mode](strict-mode.md)).
 
 ## Common mistakes

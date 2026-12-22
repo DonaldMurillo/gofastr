@@ -41,14 +41,6 @@ ui.ToggleAction(ui.ToggleActionConfig{
 
 Share a `Group` name across sibling `ToggleAction` buttons (e.g., plan pickers) for a client-side mutex. Committing one optimistically reverts the previously committed sibling; if the new POST returns 4xx, the previous sibling restores automatically.
 
-#### Choices the server can refuse
-
-A radio or checkbox with `data-cui-rpc`, which includes `ui.SegmentedControl` with `RPCPath`, does not roll back. The browser makes the choice on click and the runtime leaves it there. If the server refuses the request, or the reader declines a `data-cui-confirm` prompt, the control shows a choice that was never saved. Inside a form the reader does see the server's error message. Outside a form nothing appears unless the control has `data-cui-rpc-error-toast`.
-
-- If the server may refuse, use grouped `ui.ToggleAction` buttons. They restore the previous choice for you.
-- If you know in advance that an option is not allowed, render it disabled (`SegmentedOption.Disabled`).
-- To correct a `SegmentedControl` in place, wrap it in a region with `data-cui-signal="<name>"` and `data-cui-signal-mode="html"`, set `RPCSignal` to the same name, and always answer 200 with the control rendered from the saved value. Send the reason with `ui.AddToastError`. Every answer replaces the control, so keyboard focus leaves it each time.
-
 ### 3. One-shot optimistic commit (`ui.OptimisticAction`)
 
 Use for payload-free commits (approve, archive, freeze). Flips to `SuccessLabel` immediately; shakes and reverts on non-2xx (respecting `prefers-reduced-motion`):
@@ -131,6 +123,5 @@ All button primitives emit `action:start`, `action:committed`, `action:rolled-ba
 - **Returning 409 for authorization failures.** Return 401/403 so the client rolls back; reserve 409 for version conflicts.
 - **Forgetting `ui.RenewSortableVersion` on 2xx moves.** Without renewing the token header, the very next drag sends a stale version and conflicts.
 - **Persisting a client `temp_id` or letting users edit temp rows.** Temp IDs are client-only correlation keys until the server returns the real ID.
-- **Expecting a refused radio or checkbox to flip back.** It keeps the new choice. See [Choices the server can refuse](#choices-the-server-can-refuse).
 - **Authorizing only at the UI trigger.** Always enforce permissions in the HTTP handler and return 4xx (not a redirect) on denial so the optimistic state rolls back cleanly.
 - **Inventing parallel CSS classes for optimistic states.** Style `[data-state="pending|committed|error"]` instead.
