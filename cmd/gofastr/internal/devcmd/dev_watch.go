@@ -35,7 +35,7 @@ const listTimeout = 30 * time.Second
 var listDeps = func(ctx context.Context, dir, pkg string, env []string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	list := exec.CommandContext(ctx, "go", "list", "-buildvcs=false", "-deps", "-f", "{{if not .Standard}}{{.Dir}}{{end}}", pkg)
+	list := exec.CommandContext(ctx, "go", "list", "-buildvcs=false", devTagsFlag(), "-deps", "-f", "{{if not .Standard}}{{.Dir}}{{end}}", pkg)
 	list.Dir = dir
 	list.Env = env
 	list.WaitDelay = 5 * time.Second

@@ -46,3 +46,22 @@ func TestHTMLKeepsUnfinishedMarkup(t *testing.T) {
 		t.Errorf("HTML = %q, want unreadable input unchanged", got)
 	}
 }
+
+// A response with no Content-Type is held until 512 bytes tell its type.
+// Once it goes out as something other than a page it may stream for hours,
+// so the writer lets go of what it held.
+func TestSniffedStreamKeepsNoBuffer(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := &writer{ResponseWriter: rec, rule: es}
+	part := strings.Repeat("x", 2*sniffLen)
+	_, _ = w.Write([]byte(part))
+	if err := w.FlushError(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	if w.buf.Cap() != 0 {
+		t.Errorf("the stream still holds a %d byte buffer", w.buf.Cap())
+	}
+	if rec.Body.String() != part {
+		t.Errorf("the client got %d bytes, want %d", rec.Body.Len(), len(part))
+	}
+}

@@ -51,7 +51,7 @@ while true; do
   if [ "$h" != "$last_hash" ]; then
     last_hash="$h"
     [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null
-    if go build $LDFLAGS -o "$BIN" "./$TARGET" 2>&1; then
+    if go build -tags gofastr_dev $LDFLAGS -o "$BIN" "./$TARGET" 2>&1; then
       # GOFASTR_DEV=1 unlocks /__livereload* endpoints so the browser
       # picks up each rebuild.
       PORT=$PORT GOFASTR_DEV=1 "$BIN" > /tmp/$NAME-live.log 2>&1 &

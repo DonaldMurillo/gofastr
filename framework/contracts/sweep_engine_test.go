@@ -19,6 +19,7 @@ var sweepPinnedRuleIDs = map[string]string{
 	"GOFASTR1004": "routing/in-page-state-as-route",
 	"GOFASTR1005": "routing/non-uppercase-method",
 	"GOFASTR1006": "routing/prefix-without-segment-boundary",
+	"GOFASTR1007": "routing/foreign-router",
 	"GOFASTR1101": "testing/route-not-exercised",
 	"GOFASTR1102": "testing/permission-not-exercised",
 	"GOFASTR1103": "testing/entity-crud-not-exercised",
@@ -55,6 +56,7 @@ var sweepPinnedRuleIDs = map[string]string{
 	"GOFASTR1416": "security/inline-ddl-constraint",
 	"GOFASTR1417": "security/status-update-skips-stamps",
 	"GOFASTR1418": "security/nullable-primary-key",
+	"GOFASTR1419": "security/safe-default-off",
 	"GOFASTR1501": "performance/regexp-compile-per-call",
 	"GOFASTR1502": "performance/query-in-loop",
 	"GOFASTR1503": "performance/reflection-per-request",
@@ -95,6 +97,9 @@ var sweepPinnedRuleIDs = map[string]string{
 	"GOFASTR2001": "ai/handrolled-crud",
 	"GOFASTR2002": "ai/handrolled-battery",
 	"GOFASTR2003": "ai/raw-sql-over-repository",
+	"GOFASTR2004": "ai/entity-route-by-hand",
+	"GOFASTR2005": "ai/handrolled-component",
+	"GOFASTR2006": "ai/handrolled-script",
 }
 
 // sweepRetiredRuleIDs holds deleted IDs; none may be issued again.
