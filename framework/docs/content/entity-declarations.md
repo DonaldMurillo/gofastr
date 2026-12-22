@@ -47,7 +47,7 @@ Omitting `Exposure` does **not** hide the entity — `Exposure.CRUD` is a `*bool
 
 A JSON write body (`POST`, `PUT`, `PATCH`) must be an object: JSON `null` returns `400` and runs no hook. Send `{}` to create a record from its defaults. The generated MCP create tool sends `{}` when called without arguments.
 
-`GET /openapi.json` stays authenticated unless explicitly exposed, and documents the same pagination limits (`crud.ListLimits`), `409` conflict errors, `413`, and `415` responses.
+`GET /openapi.json` stays authenticated unless explicitly exposed, and documents the same pagination limits (`crud.ListLimits`), the `?where=` and `?trashed=` read parameters, and the refusals each route answers: `400`, `401`, `403`, `404`, `409`, `413`, `415`, `422`, and `429` from `_events` when a caller holds too many streams.
 
 **MCP tools are off by default** in production (`Exposure.MCP: true` opts in). Under `gofastr dev`, every CRUD-enabled entity exposes its data tools automatically so local agents can inspect and mutate data without extra flags.
 

@@ -17,14 +17,6 @@ func addBulkPaths(s *openapi.Spec, path, entityName, schemaName, tagName string,
 	}
 }
 
-func addBulkSecurity(op *openapi.Operation, gated bool) {
-	if !gated {
-		return
-	}
-	op.AddSecurity("bearerAuth", nil)
-	op.AddSecurity("cookieAuth", nil)
-}
-
 func newBulkOp(entityName, schemaName, tagName string, gated bool, errorRef map[string]any) *openapi.Operation {
 	ids := map[string]any{"oneOf": []any{
 		map[string]any{"type": "string"},
@@ -63,6 +55,8 @@ func newBulkOp(entityName, schemaName, tagName string, gated bool, errorRef map[
 		"count": map[string]any{"type": "integer"},
 	}))
 	bulkOp.AddResponse(400, "Invalid request body", errorRef)
+	addAuthResponses(bulkOp, gated, errorRef)
+	bulkOp.AddResponse(401, "Authentication required, for scope deleted even on a public entity", errorRef)
 	bulkOp.AddResponse(403, "Forbidden, or an action not offered to this caller", errorRef)
 	bulkOp.AddResponse(404, entityName+" has no bulk actions (a list scope with bulk off)", errorRef)
 	bulkOp.AddResponse(409, "Every match no longer matches the rows the list offered", errorRef)
@@ -70,7 +64,6 @@ func newBulkOp(entityName, schemaName, tagName string, gated bool, errorRef map[
 	bulkOp.AddResponse(415, "A body that is not JSON", errorRef)
 	bulkOp.AddResponse(422, "Nothing selected, a scope or filter the list refuses, a record scope without exactly one readable id, or over a cap", errorRef)
 	bulkOp.AddResponse(500, "A record action that failed", errorRef)
-	addBulkSecurity(bulkOp, gated)
 	return bulkOp
 }
 
@@ -87,9 +80,9 @@ func newExportOp(entityName, schemaName, tagName string, gated bool, errorRef ma
 	}
 	exportOp.AddResponse(400, "A query parameter that is not the list's own: a REST filter, a cursor, another list's parameter", errorRef)
 	exportOp.AddResponse(422, "A list key or filter the list refuses, or more matches than the cap", errorRef)
+	addAuthResponses(exportOp, gated, errorRef)
 	exportOp.AddResponse(403, "Forbidden", errorRef)
 	exportOp.AddResponse(404, entityName+" has no export", errorRef)
-	addBulkSecurity(exportOp, gated)
 	return exportOp
 }
 
@@ -109,10 +102,10 @@ func newPickOp(entityName, schemaName, tagName string, gated bool, errorRef map[
 		"content":     map[string]any{"text/html": map[string]any{"schema": map[string]any{"type": "string"}}},
 	}
 	pickOp.AddResponse(400, "Invalid request body", errorRef)
+	addAuthResponses(pickOp, gated, errorRef)
 	pickOp.AddResponse(403, "Forbidden, a cross-site post, or a related entity the caller may not read", errorRef)
 	pickOp.AddResponse(404, "Not an editable relation field", errorRef)
 	pickOp.AddResponse(413, "Request body too large", errorRef)
 	pickOp.AddResponse(415, "A body that is not JSON", errorRef)
-	addBulkSecurity(pickOp, gated)
 	return pickOp
 }

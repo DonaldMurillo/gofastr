@@ -2,10 +2,14 @@ package framework
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,6 +18,8 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/entityui"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
 
 // specCheck validates v against an OpenAPI 3.1 schema node, resolving local
@@ -395,11 +401,7 @@ func TestOpenAPI_DocumentsEveryRefusalTheRoutesAnswer(t *testing.T) {
 		big := func(method, path string) *TestResponse {
 			return ta.Request(method, path, strings.NewReader(huge)).WithHeader("Content-Type", "application/json").Execute()
 		}
-		cases := []struct {
-			path, method string
-			resp         *TestResponse
-			want         int
-		}{
+		assertDocumented(t, doc, []refusalCase{
 			{"/people", "post", plain(http.MethodPost, "/people", `{"email":"b@x.test"}`), http.StatusUnsupportedMediaType},
 			{"/people/{id}", "put", plain(http.MethodPut, "/people/"+pid, `{"email":"b@x.test"}`), http.StatusUnsupportedMediaType},
 			{"/people/{id}", "patch", plain(http.MethodPatch, "/people/"+pid, `{"email":"b@x.test"}`), http.StatusUnsupportedMediaType},
@@ -417,13 +419,195 @@ func TestOpenAPI_DocumentsEveryRefusalTheRoutesAnswer(t *testing.T) {
 			{"/people/summary", "get", anon.Get("/people/summary"), http.StatusUnauthorized},
 			{"/people/{id}/ping", "post", anon.Request(http.MethodPost, "/people/"+pid+"/ping", strings.NewReader("{}")).WithHeader("Content-Type", "application/json").Execute(), http.StatusUnauthorized},
 			{"/people/{id}/ping", "post", ta.Request(http.MethodPost, "/people/"+pid+"/ping", strings.NewReader("x")).WithHeader("Content-Type", "text/plain").WithHeader("Sec-Fetch-Site", "cross-site").Execute(), http.StatusForbidden},
+		})
+	})
+}
+
+type refusalCase struct {
+	path, method string
+	resp         *TestResponse
+	want         int
+}
+
+// assertDocumented checks each case still reaches its refusal and that the
+// operation lists that status with the body it sent.
+func assertDocumented(t *testing.T, doc map[string]any, cases []refusalCase) {
+	t.Helper()
+	for _, c := range cases {
+		if c.resp.Status() != c.want {
+			t.Errorf("%s %s answered %d, want %d (the fixture no longer reaches the refusal): %s", strings.ToUpper(c.method), c.path, c.resp.Status(), c.want, c.resp.Body())
+			continue
 		}
-		for _, c := range cases {
-			if c.resp.Status() != c.want {
-				t.Errorf("%s %s answered %d, want %d (the fixture no longer reaches the refusal): %s", strings.ToUpper(c.method), c.path, c.resp.Status(), c.want, c.resp.Body())
-				continue
+		conformsResponse(t, doc, c.path, c.method, c.resp)
+	}
+}
+
+// refusalApp registers a signed-in-only "orders" and a public "notes",
+// alike but for that: a move, soft delete, the bulk routes, and a relation
+// to "vaults", which only a signed-in caller may read.
+func refusalApp(t *testing.T, db *sql.DB) (app *App, doc map[string]any) {
+	t.Helper()
+	app = NewApp(WithDB(db), WithPublicOpenAPI())
+	app.Entity("vaults", entity.EntityConfig{
+		Table:  "vaults",
+		Fields: []schema.Field{{Name: "name", Type: schema.String, Required: true}},
+	})
+	for _, name := range []string{"orders", "notes"} {
+		app.Entity(name, entity.EntityConfig{
+			Table: name,
+			Fields: []schema.Field{
+				{Name: "title", Type: schema.String, Required: true},
+				{Name: "vault_id", Type: schema.Relation, To: "vaults"},
+				{Name: "status", Type: schema.Enum, Values: []string{"draft", "sent"}, Default: "draft", Required: true},
+			},
+			Scope:    &entity.ScopeConfig{SoftDelete: true},
+			Exposure: &entity.ExposureConfig{Public: name == "notes"},
+			States: &entity.StatesConfig{Field: "status", Initial: []string{"draft"}, Transitions: []entity.Transition{
+				{Key: "send", From: []string{"draft"}, To: "sent"},
+			}},
+		})
+	}
+	app.EntityUI(entityui.Extensions{})
+	return app, servedSpecApp(t, db, app)
+}
+
+// The refusals an operation shares with its siblings were on some of them
+// alone: a delete and a move answered an undocumented 400 (a hook's
+// refusal, a missing id), the bulk routes an undocumented 401, and a
+// public entity's reads and form posts an undocumented 403. A _batch 400
+// that refused the envelope sent the Error body where the document
+// promised only results.
+func TestOpenAPI_DocumentsSiblingRefusals(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		app, doc := refusalApp(t, db)
+		ta := TestHarness(t, app).AsUser(struct{ ID string }{ID: "u1"})
+		anon := TestHarness(t, app)
+		send := func(as *TestApp, method, path, body string) *TestResponse {
+			return as.Request(method, path, strings.NewReader(body)).WithHeader("Content-Type", "application/json").Execute()
+		}
+		crossSite := func(method, path string) *TestResponse {
+			return anon.Request(method, path, strings.NewReader("--b--\r\n")).
+				WithHeader("Content-Type", "multipart/form-data; boundary=b").
+				WithHeader("Sec-Fetch-Site", "cross-site").Execute()
+		}
+		restore := `{"scope":"deleted","action":"restore","ids":["x"]}`
+		for _, name := range []string{"orders", "notes"} {
+			base := "/" + name
+			var made map[string]any
+			_ = ta.Post(base, map[string]any{"title": "a"}).JSON(&made)
+			rec := base + "/" + made["data"].(map[string]any)["id"].(string)
+			for _, h := range []hook.HookType{hook.BeforeDelete, hook.BeforeUpdate} {
+				app.HookRegistry(name).RegisterHook(h, func(context.Context, any) error { return errors.New("closed for the year") })
 			}
-			conformsResponse(t, doc, c.path, c.method, c.resp)
+			assertDocumented(t, doc, []refusalCase{
+				{base + "/{id}", "delete", ta.Delete(rec), http.StatusBadRequest},
+				{base + "/{id}", "delete", ta.Delete(base + "/%00"), http.StatusBadRequest},
+				{base + "/{id}/transitions/send", "post", send(ta, http.MethodPost, rec+"/transitions/send", `{}`), http.StatusBadRequest},
+				{base + "/_batch", "post", send(ta, http.MethodPost, base+"/_batch", `{"items":[]}`), http.StatusBadRequest},
+				{base + "/_batch", "patch", send(ta, http.MethodPatch, base+"/_batch", `{"items":[]}`), http.StatusBadRequest},
+				{base + "/_batch", "delete", send(ta, http.MethodDelete, base+"/_batch", `{"ids":[]}`), http.StatusBadRequest},
+				{base + "/_batch", "delete", send(ta, http.MethodDelete, base+"/_batch", `{"ids":["x"]}`), http.StatusBadRequest},
+				{base + "/_bulk", "post", send(anon, http.MethodPost, base+"/_bulk", restore), http.StatusUnauthorized},
+			})
+			for _, method := range []string{"post", "patch", "delete"} {
+				body := specOp(t, doc, base+"/_batch", method)["responses"].(map[string]any)["400"].(map[string]any)["content"].(map[string]any)
+				if b, _ := json.Marshal(body); !strings.Contains(string(b), `"#/components/schemas/Error"`) {
+					t.Errorf("%s %s/_batch 400 names no Error body: %s", method, base, b)
+				}
+			}
+		}
+		assertDocumented(t, doc, []refusalCase{
+			{"/orders/_export.csv", "get", anon.Get("/orders/_export.csv"), http.StatusUnauthorized},
+			{"/orders/_pick", "post", send(anon, http.MethodPost, "/orders/_pick?field=vault_id", `{}`), http.StatusUnauthorized},
+			{"/notes", "get", anon.Get("/notes?include=vault_id"), http.StatusForbidden},
+			{"/notes/{id}", "get", noteWithVault(t, ta, anon), http.StatusForbidden},
+			{"/notes", "post", crossSite(http.MethodPost, "/notes"), http.StatusForbidden},
+			{"/notes/{id}", "put", crossSite(http.MethodPut, "/notes/x"), http.StatusForbidden},
+			{"/notes/{id}", "patch", crossSite(http.MethodPatch, "/notes/x"), http.StatusForbidden},
+		})
+	})
+}
+
+func noteWithVault(t *testing.T, ta, anon *TestApp) *TestResponse {
+	t.Helper()
+	var vault, note map[string]any
+	_ = ta.Post("/vaults", map[string]any{"name": "v"}).JSON(&vault)
+	_ = ta.Post("/notes", map[string]any{"title": "b", "vaultId": vault["data"].(map[string]any)["id"]}).JSON(&note)
+	return anon.Get("/notes/" + note["data"].(map[string]any)["id"].(string) + "?include=vault_id")
+}
+
+// A caller holding every stream seat gets 429 from _events, and a handler
+// with no event bus 503; the document listed neither.
+func TestOpenAPI_DocumentsEventStreamRefusals(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		app, doc := refusalApp(t, db)
+		srv := httptest.NewServer(stubAuthMiddleware(app.Router()))
+		t.Cleanup(srv.Close)
+		for _, name := range []string{"orders", "notes"} {
+			if !streamsRunOut(t, srv, "/"+name+"/_events") {
+				t.Fatalf("%s/_events never ran out of seats", name)
+			}
+			responses := specOp(t, doc, "/"+name+"/_events", "get")["responses"].(map[string]any)
+			for _, code := range []string{"429", "503"} {
+				if _, ok := responses[code]; !ok {
+					t.Errorf("%s/_events does not document %s (documented: %v)", name, code, specKeys(responses))
+				}
+			}
+		}
+	})
+}
+
+// streamsRunOut holds streams at path open until one is refused with 429.
+func streamsRunOut(t *testing.T, srv *httptest.Server, path string) bool {
+	t.Helper()
+	for range 64 {
+		resp, err := srv.Client().Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return true
+		}
+	}
+	return false
+}
+
+// ?where= narrows a list and ?trashed=true reads one soft-deleted record;
+// the document named neither.
+func TestOpenAPI_DocumentsWhereAndTrashedReads(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		app, doc := refusalApp(t, db)
+		ta := TestHarness(t, app).AsUser(struct{ ID string }{ID: "u1"})
+		var made map[string]any
+		_ = ta.Post("/orders", map[string]any{"title": "keep"}).JSON(&made)
+		ta.Post("/orders", map[string]any{"title": "other"}).AssertStatus(t, http.StatusCreated)
+		id := made["data"].(map[string]any)["id"].(string)
+
+		where := url.QueryEscape(`{"field":"title","op":"eq","value":"keep"}`)
+		var list struct{ Total int }
+		if err := ta.Get("/orders?where=" + where).JSON(&list); err != nil || list.Total != 1 {
+			t.Fatalf("?where= matched %d rows, want 1 (%v)", list.Total, err)
+		}
+		ta.Delete("/orders/"+id).AssertStatus(t, http.StatusNoContent)
+		ta.Get("/orders/"+id).AssertStatus(t, http.StatusNotFound)
+		ta.Get("/orders/"+id+"?trashed=true").AssertStatus(t, http.StatusOK)
+
+		for _, c := range []struct {
+			path, param string
+			want        bool
+		}{
+			{"/orders", "where", true},
+			{"/vaults", "where", true},
+			{"/orders/{id}", "trashed", true},
+			{"/vaults/{id}", "trashed", false},
+		} {
+			got := slices.ContainsFunc(specOp(t, doc, c.path, "get")["parameters"].([]any), func(p any) bool {
+				return p.(map[string]any)["name"] == c.param
+			})
+			if got != c.want {
+				t.Errorf("GET %s documents ?%s=: %v, want %v", c.path, c.param, got, c.want)
+			}
 		}
 	})
 }
