@@ -7,8 +7,13 @@ invariants:
     rule: The status is success only while the pull request has ready-to-merge and none of agent-working, changes-needed and needs-owner; labels that cannot be read never post success.
     enforced_by:
       - test: internal/mergelabels.TestOnlyReadyWithoutABlockerPasses
-      - test: internal/mergelabels.TestReadyLostWhilePostingEndsPending
       - test: internal/mergelabels.TestUnreadableLabelsNeverPass
+    applies:
+      - scripts/merge-labels.sh
+  - id: overlapping-runs-settle
+    rule: The script reads the labels again after every post and posts again when they changed, so the last run to finish leaves the status matching the labels.
+    enforced_by:
+      - test: internal/mergelabels.TestLabelsChangedWhilePostingAreReread
     applies:
       - scripts/merge-labels.sh
   - id: a-push-needs-ready-again

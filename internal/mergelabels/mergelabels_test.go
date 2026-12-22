@@ -96,10 +96,18 @@ func TestAPushTakesReadyOff(t *testing.T) {
 	}
 }
 
-func TestReadyLostWhilePostingEndsPending(t *testing.T) {
-	got := run(t, "labeled", map[string]string{"labels": "ready-to-merge\n", "labels.next": "bug\n"})
-	if got.err != nil || got.posts != "success pending" {
-		t.Errorf("posted %q (err %v), want success then pending", got.posts, got.err)
+func TestLabelsChangedWhilePostingAreReread(t *testing.T) {
+	for _, c := range []struct{ name, before, after, want string }{
+		{"ready lost", "ready-to-merge\n", "bug\n", "success pending"},
+		{"ready gained", "bug\n", "ready-to-merge\n", "pending success"},
+		{"swapped for ready", "agent-working\n", "ready-to-merge\n", "pending success"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := run(t, "labeled", map[string]string{"labels": c.before, "labels.next": c.after})
+			if got.err != nil || got.posts != c.want {
+				t.Errorf("posted %q (err %v), want %q", got.posts, got.err, c.want)
+			}
+		})
 	}
 }
 
