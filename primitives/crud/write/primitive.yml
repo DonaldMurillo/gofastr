@@ -12,6 +12,7 @@ code:
   - framework/crud/audit_ctx.go
   - framework/crud/states.go
   - framework/crud/conflict_fields.go
+  - framework/crud/copy.go
 docs:
   - framework/docs/content/batch-endpoints.md
   - framework/docs/content/hooks-and-transactions.md
@@ -27,6 +28,22 @@ twins:
       - path: framework/crud/conflict_fields.go
         note: Postgres diagnostic branches in conflictColumns and notNullColumn.
 invariants:
+  - id: copy-keeps-the-row-as-given
+    rule: Copy.Put stores a row with the id, timestamps and values it is given, bringing back a soft-deleted one, runs no hook and emits no event, and fills a column the row lacks with the context's tenant or owner, NULL or the type's zero.
+    enforced_by:
+      - test: framework/crud.TestCopyKeepsTheRowAsGiven
+      - test: framework/crud.TestCopyFillsWhatTheRowLacks
+      - test: framework/crud.TestCopyPutBringsBackASoftDeletedRow
+      - test: framework/crud.TestCopyPutTakesTheTenantFromContext
+  - id: create-with-id-is-create-one
+    rule: CreateWithID runs CreateOne with the id given, refuses an id the entity's key cannot have or that is taken, and gives that id to no other row the same create writes.
+    enforced_by:
+      - test: framework/crud.TestCreateWithIDKeepsTheID
+      - test: framework/crud.TestCreateWithIDRefusals
+  - id: refusal-hides-unknown-errors
+    rule: Refusal answers a known write error as the entity's routes do, and any other with a logged, generic 500.
+    enforced_by:
+      - test: framework/crud.TestRefusalHidesWhatItDoesNotKnow
   - id: in-process-request-matches-httptest
     rule: syntheticRequest gives an in-process call's placeholder request every field httptest.NewRequest would, plus the in-process mark, in at most six allocations.
     enforced_by:

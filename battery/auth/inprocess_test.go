@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/browserbuild"
 )
 
 func TestInProcessSessionAndCSRF(t *testing.T) {
@@ -64,5 +65,28 @@ func testInProcessAuthPosture(t *testing.T, application *framework.App, refused 
 				t.Fatalf("status = %d, want %d: %s", recorder.Code, test.status, recorder.Body.String())
 			}
 		})
+	}
+}
+
+// A copy of the app in the person's own browser has no session to resolve and
+// no server page to take a CSRF token from.
+func TestLocalUserRequestKeepsItsUser(t *testing.T) {
+	browserbuild.InTest = true
+	defer func() { browserbuild.InTest = false }()
+	application := framework.NewApp()
+	application.Use(SessionMiddleware(newMultiTenantTestMgr(t)))
+	application.Use(CSRF())
+	application.Router().Post("/check", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user := GetCurrentUser(r.Context()); user == nil || user.GetID() != "ana" {
+			t.Errorf("user = %v", user)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	request := httptest.NewRequest(http.MethodPost, "/check", nil)
+	request.AddCookie(&http.Cookie{Name: "inner_tenant_session", Value: "ended"})
+	recorder := httptest.NewRecorder()
+	application.Router().ServeHTTP(recorder, framework.LocalUserRequest(request, &BasicUser{ID: "ana"}))
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d: %s", recorder.Code, recorder.Body)
 	}
 }

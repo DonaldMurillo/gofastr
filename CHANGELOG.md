@@ -35,6 +35,13 @@ few lines, and link the PR or the docs page for the rest.
   browser build passes a request on to a server with
   `X-Gofastr-Answer: network`. See
   [WebAssembly builds](framework/docs/content/wasm.md).
+- Experimental: `battery/localfirst` keeps a copy of the app and of the
+  signed-in person's rows in their browser, so pages open and edits save
+  without a connection, and syncs it with your server. The copy is the same
+  app built with `gofastr build --target=browser`. `CrudHandler.Copy`,
+  `CrudHandler.CreateWithID`, `CrudHandler.Refusal` and
+  `framework.LocalUserRequest` are new. See
+  [Local-first apps](framework/docs/content/local-first.md).
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
   banner (`Consent`), keeps the choice in a first-party cookie, and loads
   gated scripts only for granted categories. `ui.ConsentBanner`,
@@ -132,6 +139,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A link from another site keeps a signed-in person signed in when a service
+  worker passes the visit to the server. It used to open the sign-in page,
+  because `battery/auth` took the visit for a script's request.
 - `gofastr primitives check`, `judge` and `stop` no longer report files that
   changed only on `origin/main` after your branch started. They compare from
   the merge base, with `--base <ref>` too. `check --range <ref>` still
