@@ -692,36 +692,48 @@ func TestManyDashesKeepTheEndsOfTheLine(t *testing.T) {
 	}
 }
 
-// The drawing is a hundredth as high, so its dashes are too short to see on the
-// way down and not on the way across.
+// longestRun is the most columns next to each other with paint in the area.
+func longestRun(img *image.RGBA, area image.Rectangle) int {
+	run, most := 0, 0
+	for x := area.Min.X; x < area.Max.X; x++ {
+		shade := uint8(0)
+		for y := area.Min.Y; y < area.Max.Y; y++ {
+			shade = max(shade, img.RGBAAt(x, y).A)
+		}
+		if run++; shade < 40 {
+			run = 0
+		}
+		most = max(most, run)
+	}
+	return most
+}
+
+// drawFlat goes down and up in eight places. It is a hundredth as high, so its
+// dashes are too short to see on the way down and not on the way across.
+func drawFlat(c *canvas.Context) {
+	c.Scale(1, 0.01)
+	c.SetLineWidth(50)
+	c.SetLineDash(2, 2)
+	for i := range 8 {
+		for j := range 40 {
+			c.LineTo(float64(100*i+50), float64((i+j)%2*80_000+10_000))
+		}
+	}
+	c.Stroke()
+}
+
 func TestDashesOfAFlatDrawing(t *testing.T) {
 	for end, want := range map[canvas.Cap][2]int{canvas.ButtCap: {1, 3}, canvas.SquareCap: {40, 40}} {
 		img, err := canvaspng.Render(canvas.Config{Width: 800, Height: 1000, Label: "x", Draw: func(c *canvas.Context) {
-			c.Scale(1, 0.01)
-			c.SetLineWidth(50)
 			c.SetLineCap(end)
-			c.SetLineDash(2, 2)
-			for i := range 8 {
-				x := float64(100*i + 50)
-				for j := range 40 {
-					c.LineTo(x, float64((i+j)%2*80_000+10_000))
-				}
-			}
-			c.Stroke()
+			drawFlat(c)
 		}}, canvaspng.Options{Background: "transparent"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i := range 7 {
-			row, run, most := 100+(i+1)%2*800, 0, 0
-			for x := 100*i + 80; x < 100*i+120; x++ {
-				a := max(img.RGBAAt(x, row-1).A, img.RGBAAt(x, row).A)
-				if run++; a < 40 {
-					run = 0
-				}
-				most = max(most, run)
-			}
-			if most < want[0] || most > want[1] {
+			across := image.Rect(100*i+80, 99, 100*i+120, 101).Add(image.Pt(0, (i+1)%2*800))
+			if most := longestRun(img, across); most < want[0] || most > want[1] {
 				t.Errorf("with %s caps the longest dash across is %d, want %d", end, most, want)
 			}
 		}
@@ -745,6 +757,16 @@ func TestStrokeRectStartsAtItsTopLeft(t *testing.T) {
 
 // Of an image over the limit for a picture only what can be seen is resized,
 // and it is where the same part of the image goes when that is drawn alone.
+// firstApart is the first place where two pictures differ by more than rounding.
+func firstApart(got, want []byte) int {
+	for i, v := range want {
+		if max(v, got[i])-min(v, got[i]) > 1 {
+			return i
+		}
+	}
+	return -1
+}
+
 func TestLargeImagesAreCropped(t *testing.T) {
 	const side = 16_000
 	opts := canvaspng.Options{Background: "transparent", Image: func(string) (image.Image, error) { return checks(side), nil }}
@@ -776,10 +798,8 @@ func TestLargeImagesAreCropped(t *testing.T) {
 			part := drawn(func(c *canvas.Context) {
 				c.DrawImageRect("/a.png", canvas.Rect{X: 8900, Y: 8900, W: 400, H: 400}, canvas.Rect{X: -195, Y: -195, W: 400, H: 400})
 			})
-			for i, v := range whole.Pix {
-				if w := part.Pix[i]; max(v, w)-min(v, w) > 1 {
-					t.Fatalf("byte %d is %d, want %d", i, v, w)
-				}
+			if at := firstApart(whole.Pix, part.Pix); at >= 0 {
+				t.Fatalf("byte %d is %d, want %d", at, whole.Pix[at], part.Pix[at])
 			}
 		})
 	}
@@ -803,10 +823,8 @@ func TestResizeIsBilinear(t *testing.T) {
 		got := canvaspng.Resize(img, part, image.Pt(1+rng.IntN(part.Dx()), 1+rng.IntN(part.Dy())))
 		want := image.NewRGBA(got.Rect)
 		draw.BiLinear.Scale(want, want.Rect, img, part, draw.Src, nil)
-		for i, v := range want.Pix {
-			if w := got.Pix[i]; max(v, w)-min(v, w) > 1 {
-				t.Fatalf("%v to %v: byte %d is %d, want %d", part, got.Rect.Max, i, w, v)
-			}
+		if at := firstApart(got.Pix, want.Pix); at >= 0 {
+			t.Fatalf("%v to %v: byte %d is %d, want %d", part, got.Rect.Max, at, got.Pix[at], want.Pix[at])
 		}
 	}
 }

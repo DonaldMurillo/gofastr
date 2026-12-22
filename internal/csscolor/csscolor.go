@@ -10,8 +10,7 @@ import (
 )
 
 // Parse reads a hex, rgb(), hsl(), oklab() or oklch() color as sRGB channels
-// and an alpha, each from 0 to 1. It reads no color name, var() or
-// color-mix().
+// and an alpha, each from 0 to 1.
 func Parse(s string) (r, g, b, a float64, ok bool) {
 	s = strings.ToLower(strings.Trim(s, space))
 	if strings.HasPrefix(s, "#") {
@@ -78,8 +77,7 @@ func oklch(comps []string) (r, g, b float64, ok bool) {
 	return r, g, b, okL && okC && okH
 }
 
-// takesCommas reports whether the function has the older way of writing its
-// parts, with commas, and these parts keep that way's rules.
+// takesCommas reports whether the parts fit the older way, with commas.
 func takesCommas(name string, comps []string) bool {
 	percents := 0
 	for _, c := range comps {
