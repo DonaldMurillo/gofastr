@@ -238,7 +238,7 @@ func TestE2E_DatePickerSelectingADayRoundTrips(t *testing.T) {
 	if !pollTrue(ctx, `document.activeElement.getAttribute('data-hui-date') === '2026-12-20'`) {
 		t.Fatal("PageDown did not return to December 20")
 	}
-	chromedptest.MustDo(t, ctx, dpKey(kb.ArrowLeft), dpKey(kb.Enter))
+	chromedptest.MustDo(t, ctx, dpKey(kb.ArrowLeft), chromedptest.PressEnter())
 	if !pollTrue(ctx, `document.getElementById('due').value === '2026-12-19' &&
 		document.querySelector('[data-hui-date="2026-12-19"]').closest('td').getAttribute('aria-selected') === 'true'`) {
 		t.Fatal("Enter on December 19 did not pick it")

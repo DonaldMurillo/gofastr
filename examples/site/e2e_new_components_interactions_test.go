@@ -207,6 +207,7 @@ func TestE2E_TagInput_LegitSubmitNotEatenAfterEnter(t *testing.T) {
 		pageReady(),
 		chromedp.Focus(`[data-hui-tag-input-field]`),
 		chromedp.SendKeys(`[data-hui-tag-input-field]`, "first"),
+		// KeyEvent, not PressEnter, so the Enter also sends a submit to stop.
 		chromedp.KeyEvent(kb.Enter),
 		// The submit suppression is task-scoped: the Enter handler queues
 		// a setTimeout(0) that drops it. A timer queued now fires after
