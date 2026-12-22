@@ -34,9 +34,6 @@ func main() {
 			return out, nil
 		},
 		origin: func(dir string) string {
-			if repo := os.Getenv("GH_REPO"); repo != "" {
-				return cleanRepo(repo)
-			}
 			out, err := run("git", "-C", dir, "remote", "get-url", "origin")
 			if err != nil {
 				return "" // unknown, which refuses the merge

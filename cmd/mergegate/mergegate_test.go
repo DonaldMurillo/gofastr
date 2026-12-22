@@ -31,35 +31,53 @@ func shellEvent(cmd string) event {
 }
 
 func TestWhatACommandMerges(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	t.Setenv("GOFASTR_REPO", "")
 	five := []merge{{repo: here, number: "5"}}
 	nativeFive := []merge{{repo: native, number: "5"}}
 	noRepo := []merge{{number: "5"}}
 	noNumber := []merge{{repo: here}}
 	stack := []merge{{repo: here, number: "5", stack: true}}
 	for cmd, want := range map[string][]merge{
-		"gh pr merge 5 --squash":                                       five,
-		"gh pr merge --squash --subject 'Fix 12 things' '#5'":          five,
-		"gh pr merge 5 --body 'see --help'":                            five,
-		"GH_DEBUG=1 timeout -k 5 60 /usr/bin/gh pr merge --auto 5":     five,
-		`GH_TOKEN="$(cat tok)" gh pr merge 5`:                          five,
-		"if gh pr merge 5; then echo ok; fi":                           five,
-		"until gh pr merge 5; do sleep 30; done":                       five,
-		"while ! gh pr merge 5; do sleep 30; done":                     five,
-		"sh -c 'gh pr merge 5'":                                        five,
-		"bash -euc 'sleep 1; gh pr merge 5'":                           five,
-		"bash <<'EOF'\ngh pr merge 5\nEOF":                             five,
-		"out=$(gh pr merge 5 2>&1)":                                    five,
-		"echo \"$(gh pr merge 5)\"":                                    five,
-		"gh pr merge \\\n  5":                                          five,
-		"gh pr merge 5 # done":                                         five,
-		"gh pr merge 5; gh pr merge 6":                                 {{repo: here, number: "5"}, {repo: here, number: "6"}},
-		"gh pr merge 5 -R " + native:                                   nativeFive,
-		"gh pr merge 5 --repo=github.com/" + native:                    nativeFive,
-		"gh -R " + native + " pr merge 5":                              nativeFive,
-		"gh pr -R https://github.com/" + native + " merge 5":           nativeFive,
-		"gh pr merge https://github.com/" + native + "/pull/5 --merge": nativeFive,
-		"GH_REPO=" + native + " gh pr merge 5":                         nativeFive,
-		"export GH_REPO=" + native + "\ngh pr merge 5":                 nativeFive,
+		"gh pr merge 5 --squash":                                                                   five,
+		"gh pr merge --squash --subject 'Fix 12 things' '#5'":                                      five,
+		"gh pr merge 5 --body 'see --help'":                                                        five,
+		"GH_DEBUG=1 timeout -k 5 60 /usr/bin/gh pr merge --auto 5":                                 five,
+		`GH_TOKEN="$(cat tok)" gh pr merge 5`:                                                      five,
+		"if gh pr merge 5; then echo ok; fi":                                                       five,
+		"until gh pr merge 5; do sleep 30; done":                                                   five,
+		"while ! gh pr merge 5; do sleep 30; done":                                                 five,
+		"sh -c 'gh pr merge 5'":                                                                    five,
+		"bash -euc 'sleep 1; gh pr merge 5'":                                                       five,
+		"bash <<'EOF'\ngh pr merge 5\nEOF":                                                         five,
+		"out=$(gh pr merge 5 2>&1)":                                                                five,
+		"echo \"$(gh pr merge 5)\"":                                                                five,
+		"gh pr merge \\\n  5":                                                                      five,
+		"gh pr merge 5 # done":                                                                     five,
+		"gh pr merge 5; gh pr merge 6":                                                             {{repo: here, number: "5"}, {repo: here, number: "6"}},
+		"gh pr merge 5 -R " + native:                                                               nativeFive,
+		"gh pr merge 5 --repo=github.com/" + native:                                                nativeFive,
+		"gh -R " + native + " pr merge 5":                                                          nativeFive,
+		"gh pr -R https://github.com/" + native + " merge 5":                                       nativeFive,
+		"gh pr merge https://github.com/" + native + "/pull/5 --merge":                             nativeFive,
+		"gh pr merge 5 --body MERGE_PERMISSION=approved":                                           five,
+		"gh pr merge 5 --body GH_REPO=x/y":                                                         five,
+		"GH_REPO=x/y; gh pr merge 5":                                                               noRepo,
+		"export GH_REPO=x/y; unset GH_REPO; gh pr merge 5":                                         noRepo,
+		"if true; then export GH_REPO=x/y; fi; gh pr merge 5":                                      {{repo: "x/y", number: "5"}},
+		"FOO=1; gh pr merge 5":                                                                     five,
+		"(export GH_REPO=x/y); gh pr merge 5":                                                      five,
+		"export A=1; (export GH_REPO=x/y); gh pr merge 5":                                          five,
+		"GH_REPO=" + native + " bash -c 'gh pr merge 5'":                                           nativeFive,
+		"bash -c 'cd /w/tally'; gh pr merge 5":                                                     five,
+		"bash <<'EOF'\ncd /w/tally\nEOF\ngh pr merge 5":                                            five,
+		"eval 'cd ../gofastr-native'; gh pr merge 5":                                               nativeFive,
+		"cat <<EOF\nIt's $(gh pr merge 5) \"done\nEOF":                                             five,
+		"cat <<EOF\nrun \\$(gh pr merge 5) \\`gh pr merge 6\\`\nEOF":                               nil,
+		"cat <<'EOF'\n$(gh pr merge 5)\nEOF":                                                       nil,
+		"export GOFASTR_REPO=" + native + "; scripts/stack.sh merge 5":                             {{repo: native, number: "5", stack: true}},
+		"GH_REPO=" + native + " gh pr merge 5":                                                     nativeFive,
+		"export GH_REPO=" + native + "\ngh pr merge 5":                                             nativeFive,
 		"git commit -m \"$(cat <<'EOF'\nfix: don't lose state\n1) a (b\nEOF\n)\" && gh pr merge 5": five,
 		"gh pr comment 5 --body \"$(cat <<'EOF'\nIt isn't \\` blocked\nEOF\n)\"\ngh pr merge 5":    five,
 		"(cd /w/tally && git status); gh pr merge 5":                                               five,
@@ -449,5 +467,21 @@ func TestAnAmbiguousEventIsRefused(t *testing.T) {
 	got := gate{}.check([]byte(`{"tool_name":"Bash","tool_input":{"command":"gh pr merge 5","command":"ls"}}`))
 	if len(got) != 1 || !strings.Contains(got[0], "duplicate key") {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestTheInheritedEnvironmentPicksTheRepository(t *testing.T) {
+	t.Setenv("GH_REPO", native)
+	t.Setenv("GOFASTR_REPO", native)
+	for cmd, want := range map[string]string{
+		"gh pr merge 5":                       native,
+		"GH_REPO=" + here + " gh pr merge 5":  here,
+		"scripts/stack.sh merge 5":            native,
+		"GOFASTR_REPO=x/y ./stack.sh merge 5": "x/y",
+		"export GH_REPO=x/y && gh pr merge 5": "x/y",
+	} {
+		if got := merges(shellEvent(cmd), origins); len(got) != 1 || got[0].repo != want {
+			t.Errorf("%s: got %v, want %s", cmd, got, want)
+		}
 	}
 }

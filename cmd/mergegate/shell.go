@@ -25,7 +25,8 @@ func parseShell(src string) []command {
 
 type heredoc struct {
 	stop  string
-	owner int // index of the command it feeds, or -1 until that ends
+	plain bool // unquoted, so substitutions in the body run
+	owner int  // index of the command it feeds, or -1 until that ends
 }
 
 type parser struct {
@@ -59,24 +60,44 @@ func (p *parser) endCommand() {
 		}
 	}
 	p.out = append(p.out, p.words)
-	if p.words.shell() {
-		for _, w := range p.words {
-			if strings.ContainsAny(w, " \t\n") {
-				p.out = append(p.out, parseShell(w)...)
-			}
-		}
-	}
+	p.out = append(p.out, p.words.inner()...)
 	p.words = nil
 }
 
-func (c command) shell() bool {
-	for _, w := range c {
-		switch path.Base(w) {
-		case "sh", "bash", "zsh", "dash", "eval":
-			return true
+// inner is the script the command hands to a shell in its arguments.
+func (c command) inner() []command {
+	at := c.shell()
+	if at < 0 {
+		return nil
+	}
+	vars := command{"export"}
+	for _, w := range c[:at] {
+		if assignment.MatchString(w) {
+			vars = append(vars, w)
 		}
 	}
-	return false
+	inner := []command{vars}
+	for _, w := range c {
+		if strings.ContainsAny(w, " \t\n") {
+			inner = append(inner, parseShell(w)...)
+		}
+	}
+	if c[at] == "eval" {
+		return inner[1:]
+	}
+	return scoped(inner)
+}
+
+// scoped keeps what a child shell does to its directory and variables inside.
+func scoped(inner []command) []command {
+	return slices.Concat([]command{{open}}, inner, []command{{end}})
+}
+
+// shell is the index of the shell the command starts, or -1.
+func (c command) shell() int {
+	return slices.IndexFunc(c, func(w string) bool {
+		return slices.Contains([]string{"sh", "bash", "zsh", "dash", "eval"}, path.Base(w))
+	})
 }
 
 func (p *parser) add(s string) {
@@ -96,7 +117,9 @@ func (p *parser) run() {
 		case c == '\'':
 			p.add(p.until("'"))
 		case c == '"':
-			p.double()
+			p.inWord = true
+			p.pos++
+			p.expand(`"`)
 		case c == '`' || strings.HasPrefix(p.src[p.pos:], "$("):
 			p.substitution()
 		case c == '#' && !p.inWord:
@@ -152,12 +175,13 @@ func (p *parser) until(quote string) string {
 	return text
 }
 
-func (p *parser) double() {
-	p.inWord = true
-	for p.pos++; p.pos < len(p.src); {
+// expand reads text up to the quote, or to the end without one, where only
+// substitutions run.
+func (p *parser) expand(quote string) {
+	for p.pos < len(p.src) {
 		c := p.src[p.pos]
 		switch {
-		case c == '"':
+		case string(c) == quote:
 			p.pos++
 			return
 		case c == '\\' && p.pos+1 < len(p.src):
@@ -183,7 +207,7 @@ func (p *parser) substitution() {
 		inner.run()
 		p.pos = min(inner.pos+1, len(p.src))
 	}
-	p.out = append(append(append(p.out, command{open}), inner.out...), command{end})
+	p.out = append(p.out, scoped(inner.out)...)
 }
 
 func (p *parser) startDoc() {
@@ -195,7 +219,8 @@ func (p *parser) startDoc() {
 		stop = rest[:i]
 	}
 	p.pos = len(p.src) - len(rest) + len(stop)
-	p.docs = append(p.docs, heredoc{strings.Trim(stop, `'"\`), -1})
+	name := strings.Trim(stop, `'"\`)
+	p.docs = append(p.docs, heredoc{stop: name, plain: name == stop, owner: -1})
 }
 
 func (p *parser) readDocs() {
@@ -213,8 +238,12 @@ func (p *parser) readDocs() {
 			body.WriteString(line + "\n")
 		}
 		// The rest of the line may pipe it into a shell.
-		if d.owner >= 0 && slices.ContainsFunc(p.out[d.owner:], command.shell) {
-			p.out = append(p.out, parseShell(body.String())...)
+		if d.owner >= 0 && slices.ContainsFunc(p.out[d.owner:], func(c command) bool { return c.shell() >= 0 }) {
+			p.out = append(p.out, scoped(parseShell(body.String()))...)
+		} else if d.plain {
+			inner := &parser{src: body.String()}
+			inner.expand("")
+			p.out = append(p.out, inner.out...)
 		}
 	}
 	p.docs = nil
