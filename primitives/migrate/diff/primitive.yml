@@ -2,6 +2,7 @@ primitive: migrate.diff
 summary: The schema diff between the declared plan and the live database or the recorded snapshot, and the migration files generated from it.
 code:
   - framework/migrate/schema_diff.go
+  - framework/migrate/renames.go
   - framework/migrate/snapshot.go
   - framework/migrate/generate_file.go
   - framework/migrate/generate_inspect.go
@@ -35,6 +36,15 @@ invariants:
       - test: framework/migrate.TestRenamesInSortedOrder
       - test: framework/migrate.TestDiffEntityFromLive_RenameAndTypeChange
       - test: framework/migrate.TestParentKeyRenameKeepsChildKey
+  - id: finished-rename-is-left-alone
+    rule: A Renames hint whose old and new names are both declared columns the table already has, or whose names differ only in case, changes nothing, and the foreign key comparison and the rebuild checks read the hints through the same renamesApplied as the diff.
+    enforced_by:
+      - test: framework/migrate.TestRenameHintOutlivesItsRename
+      - test: framework/migrate.TestRenameOntoAFreedName
+  - id: impossible-rename-is-refused
+    rule: DiffSchema and migrate generate refuse a Renames hint they cannot carry out instead of writing part of it, naming the columns. They refuse when the entity still declares the old name and no other rename fills it, and when the table still has a column of the new name as the rename runs (a merge, a swap, two hints onto one name, a chain whose old-name order is the wrong one). Boot applies no rename and does not refuse.
+    enforced_by:
+      - test: framework/migrate.TestImpossibleRenameRefused
   - id: required-column-added-nullable
     rule: A Required field with no default is added nullable, its NOT NULL deferred, a SQLite rebuild in the same change leaves it nullable, and the snapshot records the table as applied so a later generation tightens it.
     enforced_by:

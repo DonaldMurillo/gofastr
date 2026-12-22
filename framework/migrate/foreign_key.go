@@ -230,23 +230,6 @@ type fkDiffEnv struct {
 	indexed         map[string]map[string]bool
 }
 
-// renamesApplied maps each column a rename hint renames (lower case) to its
-// new name.
-func renamesApplied(ent *entity.Entity, live map[string]string) map[string]string {
-	out := map[string]string{}
-	for _, oldName := range slices.Sorted(maps.Keys(ent.Config.Renames)) {
-		newName := ent.Config.Renames[oldName]
-		if !hasColumns(live, []string{oldName}) {
-			continue
-		}
-		if _, ok := declaredField(ent, newName); !ok {
-			continue
-		}
-		out[strings.ToLower(oldName)] = newName
-	}
-	return out
-}
-
 func entityForTable(all map[string]*entity.Entity, table string) *entity.Entity {
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		if e := all[name]; !e.Config.Unmanaged && strings.EqualFold(e.GetTable(), table) {
