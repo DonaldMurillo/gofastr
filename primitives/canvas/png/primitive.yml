@@ -16,6 +16,7 @@ invariants:
       - test: framework/experimental/canvas/canvaspng.TestKerning
       - test: framework/experimental/canvas/canvaspng.TestClosedCurvesHaveNoSpikes
       - test: framework/experimental/canvas/canvaspng.TestLinesHaveTheirCorners
+      - test: framework/experimental/canvas/canvaspng.TestStrokeRectStartsAtItsTopLeft
       - test: framework/experimental/canvas/canvaspng.TestShrunkImagesAreAveraged
       - test: framework/experimental/canvas/canvaspng.TestTextWithNoRoom
   - id: draws-every-method
@@ -23,11 +24,11 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestDrawsEveryMethod
   - id: refuses-what-it-cannot-draw
-    rule: Text with no font or glyph, a script set right to left or with joined or stacked letters, an image with no source, a color it cannot read and a picture past 16777216 pixels are errors, never a gap in the picture.
+    rule: Text with no font or glyph, a script set right to left or with joined or stacked letters, an image with no source, one past 268435456 pixels or 65535 on a side, a color it cannot read, a picture past 16777216 pixels and a blur that takes in more than 134217728 are errors, never a gap in the picture.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestRefusals
   - id: odd-drawings-finish
-    rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic, and an image drawn again at the same size is not resized again. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error.
+    rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic, and an image drawn again at the same size is not resized again. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error. Dashes too many to draw one by one are drawn longer, and keep their shade. Of an image larger than a picture may be, only what can be seen is resized.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestOddDrawingsFinish
       - test: framework/experimental/canvas/canvaspng.TestHugeBlurFinishes
@@ -35,6 +36,9 @@ invariants:
       - test: framework/experimental/canvas/canvaspng.TestImagesAreResizedOnce
       - test: framework/experimental/canvas/canvaspng.TestStrokesStaySmall
       - test: framework/experimental/canvas/canvaspng.TestLinesThroughOnePoint
+      - test: framework/experimental/canvas/canvaspng.TestThinDashesKeepTheirShade
+      - test: framework/experimental/canvas/canvaspng.TestLargeImagesAreCropped
+      - test: framework/experimental/canvas/canvaspng.TestRefusals
   - id: colors-come-from-the-theme
     rule: Tokens take their values from Options.Theme, light or dark, a theme with no value for one the drawing uses is an error, and a color function reads as the browser reads it.
     enforced_by:

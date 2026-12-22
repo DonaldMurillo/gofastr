@@ -11,16 +11,13 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// rgba is a color with its alpha multiplied in, each from 0 to 1.
+// rgba is a color with its alpha multiplied in.
 type rgba [4]float32
 
 func (c rgba) times(f float32) rgba { return rgba{c[0] * f, c[1] * f, c[2] * f, c[3] * f} }
 
-// source is the color of the center of a pixel.
 type source interface{ at(x, y int) rgba }
 
-// paint is a fill or stroke style. It becomes a source at the transform that
-// is current when it paints.
 type paint interface{ under(m matrix) source }
 
 type solid rgba
@@ -33,7 +30,6 @@ type stop struct {
 	color [4]float64
 }
 
-// gradient blends stops along the position its shape gives a point.
 type gradient struct {
 	back     matrix
 	position func(x, y float64) (t float64, ok bool)
@@ -72,7 +68,6 @@ func (g gradient) under(m matrix) source {
 	return g
 }
 
-// positionOf is nil for a gradient that paints nothing.
 func positionOf(c []float64) func(x, y float64) (float64, bool) {
 	switch len(c) {
 	case 3:
@@ -160,13 +155,11 @@ func premultiply(c [4]float64) rgba {
 	return rgba{float32(c[0] * c[3]), float32(c[1] * c[3]), float32(c[2] * c[3]), float32(c[3])}
 }
 
-// picture samples part of an image stretched over a rectangle.
 type picture struct {
 	back matrix
 	img  *image.RGBA
 }
 
-// newPicture draws the part of an image inside from into to.
 func (p *painter) newPicture(url canvas.ImageURL, from, to canvas.Rect) source {
 	b := p.images[url].Bounds()
 	part := image.Rect(int(math.Floor(from.X)), int(math.Floor(from.Y)), int(math.Ceil(from.X+from.W)), int(math.Ceil(from.Y+from.H))).Add(b.Min).Intersect(b)
@@ -174,8 +167,6 @@ func (p *painter) newPicture(url canvas.ImageURL, from, to canvas.Rect) source {
 	if part.Empty() || !ok {
 		return solid{}
 	}
-	// A picture shrunk to less than half is averaged down first, so no pixel
-	// of it is skipped.
 	w, h := part.Dx(), part.Dy()
 	shrink := func(size int, a, b float64) int {
 		if by := math.Hypot(a, b); by > 2 {
@@ -183,21 +174,33 @@ func (p *painter) newPicture(url canvas.ImageURL, from, to canvas.Rect) source {
 		}
 		return size
 	}
+	if shrink(w, back.a, back.c)*shrink(h, back.b, back.d) > maxPixels {
+		part = part.Intersect(p.inSight(back).Add(b.Min))
+		w, h = part.Dx(), part.Dy()
+	}
 	small := p.resized.get(p.images[url], imageSize{url, part, shrink(w, back.a, back.c), shrink(h, back.b, back.d)})
 	sx, sy := float64(small.Rect.Dx())/float64(w), float64(small.Rect.Dy())/float64(h)
 	local := matrix{sx, 0, 0, sy, (from.X - float64(part.Min.X-b.Min.X)) * sx, (from.Y - float64(part.Min.Y-b.Min.Y)) * sy}
 	return picture{back: local.mul(back), img: small}
 }
 
-// imageSize is a part of an image at a width and height in pixels.
+// inSight is the part of an image the views show, and what is blended into it.
+func (p *painter) inSight(back matrix) image.Rectangle {
+	var corners polygon
+	for _, v := range p.views() {
+		for _, q := range []point{v.lo, v.hi, {v.lo.x, v.hi.y}, {v.hi.x, v.lo.y}} {
+			corners = append(corners, back.at(q.x, q.y))
+		}
+	}
+	return pixelBounds([]polygon{corners}).Inset(-int(math.Ceil(back.size())) - 2)
+}
+
 type imageSize struct {
 	url  canvas.ImageURL
 	part image.Rectangle
 	w, h int
 }
 
-// resized keeps what it made for an image that is drawn again, up to
-// maxPixels.
 type resized struct {
 	kept   map[imageSize]*image.RGBA
 	pixels int

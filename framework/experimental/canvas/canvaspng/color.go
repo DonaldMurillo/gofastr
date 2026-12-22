@@ -12,7 +12,6 @@ import (
 	"golang.org/x/image/colornames"
 )
 
-// tokens are a theme's values by custom property name, less the "--".
 type tokens map[string]string
 
 func tokensOf(t style.Theme, dark bool) tokens {
@@ -25,14 +24,11 @@ func tokensOf(t style.Theme, dark bool) tokens {
 	return out
 }
 
-// color is c as sRGB and an alpha, each from 0 to 1.
 func (t tokens) color(c canvas.Color) ([4]float64, error) {
 	out, _, err := t.lookup(c)
 	return out, err
 }
 
-// lookup also reports whether the color names a color space other than the
-// screen's sRGB.
 func (t tokens) lookup(c canvas.Color) (out [4]float64, spaced bool, err error) {
 	out, spaced, ok := t.read(string(c), 8)
 	if !ok {
@@ -41,8 +37,6 @@ func (t tokens) lookup(c canvas.Color) (out [4]float64, spaced bool, err error) 
 	return out, spaced, nil
 }
 
-// read follows var() and the color-mix() that Color.Alpha writes, up to depth
-// levels.
 func (t tokens) read(s string, depth int) (out [4]float64, spaced, ok bool) {
 	s = strings.TrimSpace(s)
 	if depth == 0 {
@@ -89,7 +83,6 @@ func (t tokens) faded(mix string, depth int) (out [4]float64, ok bool) {
 	}
 	out, _, ok = t.read(part[1], depth)
 	if out[3] *= share / 100; out[3] == 0 {
-		// What is mixed away has no color left.
 		out = [4]float64{}
 	}
 	return out, ok && share <= 100

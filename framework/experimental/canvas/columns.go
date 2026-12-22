@@ -34,8 +34,6 @@ func (c *Context) points(method, signature string, xs, ys []float64, rest ...flo
 	}
 }
 
-// column is a run of numbers as 16-bit steps between min and max, each
-// written as the difference from the one before.
 type column struct {
 	min, max float64
 	steps    []byte

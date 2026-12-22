@@ -8,11 +8,12 @@ import (
 // maxSigma is where Chrome stops widening a blur.
 const maxSigma = 532
 
-// blurReach is how far a blur carries, in pixels.
+// maxShade is the most pixels a shadow may be blurred from, the picture and
+// what is near enough to it to show in the blur.
+const maxShade = 1 << 27
+
 func blurReach(sigma float64) int { return int(math.Ceil(3 * sigma)) }
 
-// blurred spreads the coverage over rect with a Gaussian of deviation sigma,
-// in pixels.
 func (m mask) blurred(sigma float64, rect image.Rectangle) mask {
 	out := newMask(rect)
 	width, height := rect.Dx(), rect.Dy()
@@ -66,8 +67,7 @@ func gaussian(sigma float64) func(line []float32) {
 	}
 }
 
-// boxes is a Gaussian by three moving averages, as the CSS filter
-// specification describes. Its cost does not grow with sigma.
+// boxes is the three moving averages of the CSS filter specification.
 func boxes(sigma float64) func(line []float32) {
 	size := int(sigma*3*math.Sqrt(2*math.Pi)/4 + 0.5)
 	half := size / 2

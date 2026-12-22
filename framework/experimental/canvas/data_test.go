@@ -151,7 +151,7 @@ func TestRecordNamesEveryCall(t *testing.T) {
 
 func TestRecordKeepsEachStyle(t *testing.T) {
 	fades := []*canvas.Gradient{canvas.LinearGradient(0, 0, 1, 1, canvas.Stop{Color: canvas.Text}), canvas.LinearGradient(0, 0, 2, 2, canvas.Stop{Color: canvas.Text})}
-	fonts := []canvas.Font{{Size: 10}, {Size: 12, Weight: 700}, {Size: 14}}
+	fonts := []canvas.Font{{Size: 10}, {Size: 12, Weight: 700}, {Size: 10, Weight: 400, Family: canvas.BodyFont}}
 	calls := canvas.Record(canvas.Config{Width: 100, Height: 50, Label: "x", Draw: func(c *canvas.Context) {
 		for _, i := range []int{0, 1, 2, 1, 0} {
 			c.SetFont(fonts[i])
@@ -180,10 +180,12 @@ func TestScale(t *testing.T) {
 		{canvas.Scale{Min: 1, Max: 1}, 4, nil},
 		{canvas.Scale{Min: math.NaN(), Max: 1}, 4, nil},
 		{y, 0, nil},
+		{canvas.Scale{Min: 0, Max: 0.6}, 3, []float64{0, 0.2, 0.4, 0.6}},
+		{canvas.Scale{Min: -0.6, Max: 0}, 3, []float64{-0.6, -0.4, -0.2, 0}},
 		{canvas.Scale{Min: 1e300, Max: math.Nextafter(1e300, 2e300)}, 4, nil},
 	} {
 		got := tc.scale.Ticks(tc.n)
-		if len(got) > 2*max(tc.n, 1)+1 || tc.want != nil && !slices.Equal(got, tc.want) || tc.want == nil && tc.scale.Max == tc.scale.Min && got != nil {
+		if len(got) > 2*max(tc.n, 1)+1 || !slices.Equal(got, tc.want) {
 			t.Errorf("%+v.Ticks(%d) = %v, want %v", tc.scale, tc.n, got, tc.want)
 		}
 	}
@@ -194,8 +196,9 @@ func TestTicksOfOddRanges(t *testing.T) {
 	for _, a := range odd {
 		for _, b := range odd {
 			for _, scale := range []canvas.Scale{{Min: a, Max: b}, {Min: -a, Max: b}, {Min: a, Max: math.Nextafter(a, math.Inf(1))}} {
-				if got := scale.Ticks(4); len(got) > 6 {
-					t.Errorf("%+v.Ticks(4) has %d ticks", scale, len(got))
+				got := scale.Ticks(4)
+				if off := func(v float64) bool { return !(v >= scale.Min && v <= scale.Max) }; len(got) > 6 || slices.ContainsFunc(got, off) {
+					t.Errorf("%+v.Ticks(4) = %v", scale, got)
 				}
 			}
 		}

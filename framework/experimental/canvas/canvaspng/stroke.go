@@ -16,19 +16,15 @@ type pen struct {
 	offset       float64
 }
 
-// maxDashes is the most dashes and gaps a line is cut into where it can be
-// seen, and fewer when each is tall: a dash takes as long to fill as it has
-// rows. Past it the line is solid.
-const maxDashes = 1_000_000
+// maxDashes is about how many dashes and gaps a line is cut into where it can
+// be seen, and fewer when each is tall: a dash takes as long to fill as it has
+// rows. Past it the dashes and gaps are drawn longer, for the same shade.
+const maxDashes = 500_000
 
-// maxCorners is the most corners an outline may have in the picture. Each
-// takes 16 bytes, and up to 96 more while it is filled.
 const maxCorners = 4_000_000
 
-// outline is the area a pen covers along the path. The pen has its shape
-// before m, so a stretched drawing has a stretched line. The pieces overlap
-// and all turn the same way: fill them with the non-zero rule. A piece outside
-// all the views is left out.
+// outline is the area a pen covers, in pieces that turn the same way, so the
+// non-zero rule fills them as one.
 func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 	back, ok := m.inverse()
 	if !ok {
@@ -51,9 +47,10 @@ func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 	s.box = p.isBox()
 	for _, sub := range p.subs {
 		s.curved = sub.curved
-		switch points := sub.line(back); {
-		case len(points) > 1 && s.dashed(points):
-			s.cut(points, sub.closed)
+		points := sub.line(back)
+		switch wide := s.widen(points); {
+		case wide > 0:
+			s.cut(points, sub.closed, wide)
 		case len(points) > 1, len(sub.points) > 1 && s.period == 0:
 			s.line(points, sub.closed)
 		}
@@ -64,8 +61,7 @@ func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 	return s.out, nil
 }
 
-// hasSize is false for a path that is all in one place, for which the browser
-// draws nothing. Such a part of a path that has a size is a dot.
+// hasSize is false for a path the browser draws nothing for.
 func (p path) hasSize() bool {
 	var lines []polygon
 	for _, sub := range p.subs {
@@ -77,14 +73,11 @@ func (p path) hasSize() bool {
 	return b.lo.x < b.hi.x || b.lo.y < b.hi.y
 }
 
-// near is how close two points of a path are one, in pixels. A closed curve
-// comes back to its start a rounding step off.
+// near is how far off its start, in pixels, a closed curve may end.
 const near = 1e-6
 
 func (p point) isNear(q point) bool { return math.Abs(p.x-q.x) < near && math.Abs(p.y-q.y) < near }
 
-// line is the subpath's points through m with no point twice in a row, and
-// back at its start when it is closed.
 func (sub subpath) line(m matrix) polygon {
 	points := make(polygon, 0, len(sub.points)+1)
 	var last point
@@ -104,25 +97,18 @@ func (sub subpath) line(m matrix) polygon {
 }
 
 type stroker struct {
-	m    matrix
-	pen  pen
-	half float64
-	// reach is how far, in pixels, the pen's circle goes from its middle.
-	reach point
-	// period is the length of the pen's dashes and gaps.
-	period float64
-	// rows is how many rows of pixels a piece can have.
-	rows float64
-	// box is set for a path that is one rectangle.
-	box bool
-	// curved is set for a line that has a curve in it.
-	curved bool
-	// round is a circle of radius 1.
+	m       matrix
+	pen     pen
+	half    float64
+	reach   point
+	period  float64
+	rows    float64
+	box     bool
+	curved  bool
 	round   polygon
 	views   []box
 	out     []polygon
 	corners int
-	// free is room for the next pieces.
 	free    polygon
 	turns   []step
 	dotted  bool
@@ -158,7 +144,6 @@ func (s *stroker) add(points ...point) {
 	s.out = append(s.out, shape)
 }
 
-// dot draws the pen's circle, unless it is out of sight or another is there.
 func (s *stroker) dot(at point) {
 	c := s.m.at(at.x, at.y)
 	if s.dotted && math.Hypot(c.x-s.lastDot.x, c.y-s.lastDot.y) < flatness || !s.seen(box{c, c}.grown(s.reach.x, s.reach.y)) {
@@ -172,9 +157,7 @@ func (s *stroker) dot(at point) {
 	s.add(points...)
 }
 
-// step is the way from one point to the next.
 type step struct {
-	// point is its direction, of length 1.
 	point
 	long float64
 }
@@ -212,7 +195,6 @@ func (s *stroker) line(points polygon, closed bool) {
 	s.end(points[last], turns[last-1].point)
 }
 
-// end caps a line that arrives at p along d.
 func (s *stroker) end(p, d point) {
 	switch s.pen.cap {
 	case canvas.RoundCap:
@@ -224,7 +206,6 @@ func (s *stroker) end(p, d point) {
 	}
 }
 
-// join fills the outside of the corner at p, between the steps d and e.
 func (s *stroker) join(p point, d, e step) {
 	cross, dot := d.x*e.y-d.y*e.x, d.x*e.x+d.y*e.y
 	if cross == 0 && dot > 0 {
@@ -251,28 +232,27 @@ func (s *stroker) join(p point, d, e step) {
 	}
 }
 
-// dashed reports whether the pen cuts the line, and into few enough dashes.
-func (s *stroker) dashed(points polygon) bool {
-	if !(s.period > 0) {
-		return false
+// widen is how many times as long the pen's pattern is drawn, or 0 for a line
+// with no dashes or too many to know where one is.
+func (s *stroker) widen(points polygon) float64 {
+	if len(points) < 2 || !(s.period > 0) {
+		return 0
 	}
 	pieces := 0.0
 	for i, b := range points[1:] {
 		a := points[i]
 		long := between(a, b).long / s.period
 		if !(long < 1e12) {
-			// Too long to know where a dash is.
-			return false
+			return 0
 		}
 		from, to := s.sight(a, b)
 		down := s.m.b*(b.x-a.x) + s.m.d*(b.y-a.y)
 		tall := min(s.rows, 2*s.reach.y+math.Abs(down)/long)
 		pieces += min(long, (to-from)*long+2) * float64(len(s.pen.dash)) * (1 + tall/10)
 	}
-	return pieces <= maxDashes
+	return max(1, math.Ceil(pieces/maxDashes))
 }
 
-// sight is the part of the line from a to b that may be seen, from 0 to 1.
 func (s *stroker) sight(a, b point) (from, to float64) {
 	from, to = 1, 0
 	p, q := s.m.at(a.x, a.y), s.m.at(b.x, b.y)
@@ -285,14 +265,12 @@ func (s *stroker) sight(a, b point) (from, to float64) {
 	return min(from, to), to
 }
 
-// pattern is the place in the pen's pattern at its offset, and what is left
-// of that dash or gap.
-func (s *stroker) pattern() (at int, left float64) {
+// start is where in the pattern the line begins, and what is left there.
+func (s *stroker) start(dash []float64) (at int, left float64) {
 	into := math.Mod(s.pen.offset, s.period)
 	if into < 0 {
 		into += s.period
 	}
-	dash := s.pen.dash
 	for into > dash[at] || into == dash[at] && into > 0 {
 		into -= dash[at]
 		at = (at + 1) % len(dash)
@@ -300,24 +278,23 @@ func (s *stroker) pattern() (at int, left float64) {
 	return at, dash[at] - into
 }
 
-// cutter draws the dashes of a line one by one.
 type cutter struct {
 	*stroker
-	// at is the place in the pen's pattern, and left what is left of that dash
-	// or gap.
-	at   int
-	left float64
-	// dash has no points in a gap.
-	dash polygon
-	// first is the first dash of a closed line. It is held back, to be drawn as
-	// the end of the last.
+	pattern []float64
+	at      int
+	left    float64
+	dash    polygon
+	// first waits to be drawn as the end of the last dash.
 	first polygon
 	hold  bool
 }
 
-func (s *stroker) cut(points polygon, closed bool) {
-	c := cutter{stroker: s}
-	c.at, c.left = s.pattern()
+func (s *stroker) cut(points polygon, closed bool, wide float64) {
+	c := cutter{stroker: s, pattern: slices.Clone(s.pen.dash)}
+	for i := range c.pattern {
+		c.pattern[i] *= wide
+	}
+	c.at, c.left = s.start(c.pattern)
 	c.hold = closed && c.at%2 == 0
 	c.begin(points[0])
 	for i, b := range points[1:] {
@@ -337,7 +314,6 @@ func (s *stroker) cut(points polygon, closed bool) {
 	}
 }
 
-// along goes on from a to b, over what is out of sight in one step.
 func (c *cutter) along(a, b point) {
 	d := between(a, b)
 	long := d.long
@@ -360,15 +336,14 @@ func (c *cutter) along(a, b point) {
 	c.goTo(b)
 }
 
-// turn ends the dash or the gap at p and begins the next.
 func (c *cutter) turn(p point) {
 	if c.goTo(p); c.hold {
 		c.first, c.hold = slices.Clone(c.dash), false
 	} else if len(c.dash) > 0 {
 		c.line(c.dash, false)
 	}
-	c.at = (c.at + 1) % len(c.pen.dash)
-	c.left = c.pen.dash[c.at]
+	c.at = (c.at + 1) % len(c.pattern)
+	c.left = c.pattern[c.at]
 	c.begin(p)
 }
 

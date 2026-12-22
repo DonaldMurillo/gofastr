@@ -16,13 +16,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 )
 
-// maxPixels is the most a picture may hold, the size a browser's canvas stops
-// at.
 const maxPixels = 16777216
 
-// Options say what a picture takes from the page it is not on. The zero
-// Options draw at one pixel to a CSS pixel in the default theme's light
-// colors, and refuse text and images.
+const maxImageSide, maxImage = 65535, 1 << 28
+
+// Options say what a picture takes from the page it is not on.
 type Options struct {
 	// Theme gives color tokens their values. The zero Theme is theme.Default.
 	Theme style.Theme
@@ -111,6 +109,11 @@ func (p *painter) picture(src canvas.ImageURL) (image.Image, error) {
 	img, err := p.image(string(src))
 	if err == nil && img == nil {
 		err = errors.New("Options.Image returned no image")
+	}
+	if err == nil {
+		if size := img.Bounds().Size(); max(size.X, size.Y) > maxImageSide || size.X*size.Y > maxImage {
+			err = fmt.Errorf("%d×%d pixels: the limit is %d on a side and %d in all", size.X, size.Y, maxImageSide, maxImage)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("canvaspng: image %q: %w", src, err)

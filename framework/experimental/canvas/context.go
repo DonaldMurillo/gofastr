@@ -20,9 +20,10 @@ type Context struct {
 	ops       index
 	texts     index
 	colors    index
-	fonts     index
 	images    index
 	faces     []Font
+	faceAt    map[Font]int
+	fonts     []string
 	gradients []*Gradient
 	stops     [][2][]float64
 	gradAt    map[*Gradient]int
@@ -178,11 +179,17 @@ func (c *Context) SetShadow(s Shadow) {
 
 // SetFont sets the font of FillText and StrokeText.
 func (c *Context) SetFont(f Font) {
-	at, added := c.fonts.of(f.css())
-	if added {
-		c.faces = append(c.faces, f)
+	at, seen := c.faceAt[f]
+	if !seen {
+		css := f.css()
+		if c.faceAt == nil {
+			c.faceAt = map[Font]int{}
+		}
+		at = len(c.faces)
+		c.faceAt[f] = at
+		c.faces, c.fonts = append(c.faces, f), append(c.fonts, css)
 	}
-	c.op("=font f", at)
+	c.op("=font f", float64(at))
 }
 
 // SetTextAlign sets where text sits across its x.

@@ -1,6 +1,7 @@
 package canvaspng
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"slices"
@@ -8,7 +9,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
 )
 
-// state is what Save remembers.
 type state struct {
 	m            matrix
 	clip         *mask
@@ -43,7 +43,6 @@ type painter struct {
 	resized
 }
 
-// args are a call's arguments, the numbers also on their own.
 type args struct {
 	n   []float64
 	all []any
@@ -59,7 +58,6 @@ func newArgs(c canvas.Call) args {
 	return a
 }
 
-// arg is argument i as a T, or the zero T.
 func arg[T any](a args, i int) (v T) {
 	if i < len(a.all) {
 		v, _ = a.all[i].(T)
@@ -67,7 +65,6 @@ func arg[T any](a args, i int) (v T) {
 	return v
 }
 
-// does draws each call a canvas.Context records.
 var does = map[string]func(p *painter, a args) error{
 	"save":           plain(func(p *painter, _ args) { p.saved = append(p.saved, p.state) }),
 	"restore":        plain((*painter).restore),
@@ -88,7 +85,7 @@ var does = map[string]func(p *painter, a args) error{
 	"globalAlpha":              plain(func(p *painter, a args) { p.alpha = float32(a.n[0]) }),
 	"globalCompositeOperation": plain(func(p *painter, a args) { p.composite = canvas.Composite(arg[string](a, 0)) }),
 	"shadowColor":              (*painter).setShadowColor,
-	"shadowBlur":               plain(func(p *painter, a args) { p.shadow.blur = a.n[0] }),
+	"shadowBlur":               (*painter).setShadowBlur,
 	"shadowOffsetX":            plain(func(p *painter, a args) { p.shadow.x = a.n[0] }),
 	"shadowOffsetY":            plain(func(p *painter, a args) { p.shadow.y = a.n[0] }),
 	"font":                     plain(func(p *painter, a args) { p.font = arg[canvas.Font](a, 0) }),
@@ -168,6 +165,15 @@ func (p *painter) setShadowColor(a args) error {
 	return err
 }
 
+func (p *painter) setShadowBlur(a args) error {
+	p.shadow.blur = a.n[0]
+	sigma, _, _ := p.shadowPlace()
+	if r := p.out.Rect.Inset(-blurReach(sigma)); r.Dx()*r.Dy() > maxShade {
+		return fmt.Errorf("canvaspng: SetShadow: a blur of %v in a picture of %v pixels takes in %v: the limit is %d", a.n[0], p.out.Rect.Size(), r.Size(), maxShade)
+	}
+	return nil
+}
+
 func (p *painter) ellipse(x, y, rx, ry, rotation, start, end float64, counterclockwise bool) {
 	sin, cos := math.Sincos(rotation)
 	p.path.ellipse(p.m.mul(matrix{cos * rx, sin * rx, -sin * ry, cos * ry, x, y}), start, end, counterclockwise)
@@ -200,7 +206,6 @@ func (p *painter) fillPath(a args) {
 	}
 }
 
-// views are where a shape shows, or its shadow does.
 func (p *painter) views() []box {
 	sigma, x, y := p.shadowPlace()
 	return []box{boxAt(p.out.Rect, 0, 0), boxAt(p.out.Rect.Inset(-blurReach(sigma)), -x, -y)}
@@ -267,7 +272,6 @@ func (p *painter) fillCircles(a args) {
 	}
 }
 
-// draw fills the shapes, after their shadow.
 func (p *painter) draw(shapes []polygon, evenOdd bool, src source) {
 	if _, ok := p.m.inverse(); !ok {
 		return
@@ -282,7 +286,6 @@ func (p *painter) hasShadow() bool {
 	return p.shadow.color[3] > 0 && (p.shadow.blur > 0 || p.shadow.x != 0 || p.shadow.y != 0)
 }
 
-// shadowPlace is the shadow's blur and offset in pixels.
 func (p *painter) shadowPlace() (sigma, x, y float64) {
 	return min(p.shadow.blur*p.scale/2, maxSigma), p.shadow.x * p.scale, p.shadow.y * p.scale
 }
@@ -350,17 +353,14 @@ func (p *painter) text(a args, draw func(path) error) error {
 	return draw(shape)
 }
 
-// labelSize is the theme's --text-xs, the size of a canvas label in CSS
-// pixels, and labelLead the space its line has above and below the letters.
+// labelSize is the theme's --text-xs, and labelLead half its line's spacing.
 const labelSize, labelLead = 12.0, 0.2 * 12
 
-// label is a canvas label and its place in the picture.
 type label struct {
 	canvas.LabelText
 	at point
 }
 
-// writeLabels puts the labels over the finished drawing, as the page does.
 func (p *painter) writeLabels(first state) error {
 	if len(p.labels) == 0 {
 		return nil
@@ -395,7 +395,6 @@ func (p *painter) drawImage(a args) error {
 		a.n = a.n[4:]
 	}
 	to := upright(a.n[0], a.n[1], a.n[2], a.n[3])
-	// Outside the image there is nothing to draw.
 	x0, y0 := max(from.X, 0), max(from.Y, 0)
 	x1, y1 := min(from.X+from.W, float64(size.X)), min(from.Y+from.H, float64(size.Y))
 	if x0 >= x1 || y0 >= y1 || to.W == 0 || to.H == 0 {
@@ -420,7 +419,6 @@ func (p *painter) drawImage(a args) error {
 	return nil
 }
 
-// upright is a rectangle with its size made positive.
 func upright(x, y, w, h float64) canvas.Rect {
 	return canvas.Rect{X: min(x, x+w), Y: min(y, y+h), W: math.Abs(w), H: math.Abs(h)}
 }

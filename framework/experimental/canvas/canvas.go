@@ -175,7 +175,7 @@ func Render(cfg Config) render.HTML {
 	c := record(cfg)
 	payload, err := json.Marshal(drawing{
 		Width: cfg.Width, Height: cfg.Height, Millis: cfg.Transition.Milliseconds(),
-		Ops: c.ops.list, Texts: c.texts.list, Colors: c.colors.list, Fonts: c.fonts.list,
+		Ops: c.ops.list, Texts: c.texts.list, Colors: c.colors.list, Fonts: c.fonts,
 		Stops: c.stops, Columns: packColumns(c.columns), Run: runJSON(c.run),
 	})
 	if err != nil {

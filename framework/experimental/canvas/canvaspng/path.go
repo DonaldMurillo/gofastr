@@ -31,13 +31,11 @@ func (m matrix) inverse() (matrix, bool) {
 	}, true
 }
 
-// size is about how many pixels one unit becomes.
 func (m matrix) size() float64 { return max(math.Hypot(m.a, m.b), math.Hypot(m.c, m.d)) }
 
 // flatness is how far, in pixels, a drawn line may leave its curve.
 const flatness = 0.05
 
-// arcSteps is how many lines stand for sweep radians of a circle.
 func arcSteps(radius, sweep float64) int {
 	if !(radius > flatness) {
 		return 4
@@ -45,7 +43,6 @@ func arcSteps(radius, sweep float64) int {
 	return int(min(max(math.Ceil(math.Abs(sweep)/(2*math.Acos(1-flatness/radius))), 1), 1024))
 }
 
-// circle is a circle of radius 1, with the corners one of pixels needs.
 func circle(pixels float64) polygon {
 	out := make(polygon, arcSteps(pixels, 2*math.Pi))
 	for i := range out {
@@ -55,9 +52,8 @@ func circle(pixels float64) polygon {
 	return out
 }
 
-// along gives the places from 0 to 1 that the lines of a curve go to. The first
-// and the last line are so short that they have the curve's own direction there,
-// for its caps and corners.
+// along starts and ends with a line short enough to have the curve's own
+// direction, for its caps and corners.
 func along(steps int, to func(t float64)) {
 	const short = 1.0 / 4096
 	to(short)
@@ -75,15 +71,12 @@ func curveSteps(bend float64) int {
 type subpath struct {
 	points polygon
 	closed bool
-	// after is set on the one that ClosePath starts.
-	after bool
-	// curved is set when some of its lines stand for a curve.
+	after  bool
 	curved bool
-	// box is set for a rectangle.
-	box bool
+	box    bool
 }
 
-// path is a list of shapes in picture pixels, curves already made of lines.
+// path is a list of shapes in picture pixels.
 type path struct{ subs []subpath }
 
 func (p *path) moveTo(at point) { p.subs = append(p.subs, subpath{points: polygon{at}}) }
@@ -152,8 +145,6 @@ func (p *path) quadTo(c, to point) {
 	p.curveTo(third(from), third(to), to)
 }
 
-// ellipse adds the arc from angle start to end around the origin of m, on a
-// circle of radius 1.
 func (p *path) ellipse(m matrix, start, end float64, counterclockwise bool) {
 	sweep := end - start
 	if counterclockwise {
@@ -167,7 +158,6 @@ func (p *path) ellipse(m matrix, start, end float64, counterclockwise bool) {
 	if counterclockwise {
 		sweep = -sweep
 	}
-	// No step turns further than what a line's join takes for a curve.
 	steps := max(arcSteps(m.size(), sweep), int(math.Ceil(math.Abs(sweep)/0.13)))
 	to := func(t float64) { p.lineTo(m.at(math.Cos(start+sweep*t), math.Sin(start+sweep*t))) }
 	to(0)
@@ -175,8 +165,6 @@ func (p *path) ellipse(m matrix, start, end float64, counterclockwise bool) {
 	p.last().curved = true
 }
 
-// arcTo rounds the corner at b, between a and c, with a circle of radius r.
-// The points are in m's units.
 func (p *path) arcTo(m matrix, a, b, c point, r float64) {
 	ax, ay, cx, cy := a.x-b.x, a.y-b.y, c.x-b.x, c.y-b.y
 	la, lc := math.Hypot(ax, ay), math.Hypot(cx, cy)
@@ -207,8 +195,6 @@ func (p *path) rect(m matrix, x, y, w, h float64) {
 	p.close()
 }
 
-// isBox is true when there is a rectangle in the path, no other line and
-// nothing after it.
 func (p path) isBox() bool {
 	at := slices.IndexFunc(p.subs, func(sub subpath) bool { return len(sub.points) > 1 })
 	return at >= 0 && p.subs[at].box && at == len(p.subs)-2 && len(p.subs[at+1].points) == 1

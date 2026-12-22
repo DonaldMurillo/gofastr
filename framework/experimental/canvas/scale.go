@@ -30,14 +30,16 @@ func (s Scale) Ticks(n int) []float64 {
 		return nil
 	}
 	step := nicenum.Step(span / float64(n))
-	first := math.Ceil(s.Min / step)
-	count := math.Floor(s.Max/step) - first + 1
-	if !(count >= 1 && count <= float64(2*n+1)) {
+	// 0.6/0.2 is a little under 3.
+	const slack = 1e-9
+	first := math.Ceil(s.Min/step - slack)
+	count := math.Floor(s.Max/step+slack) - first + 1
+	if !(count >= 1 && count <= float64(2*n+1) && math.Abs(first) < 1<<52) {
 		return nil
 	}
 	out := make([]float64, int(count))
 	for i := range out {
-		out[i] = (first+float64(i))*step + 0
+		out[i] = min(max((first+float64(i))*step+0, s.Min), s.Max)
 	}
 	return out
 }

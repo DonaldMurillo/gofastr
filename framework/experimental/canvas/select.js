@@ -17,7 +17,8 @@
   // with the page it is on (shown). focused is the id of the drawing that has
   // the keyboard focus.
   let id = '', box = null, unsent = false, drag = null, focused, shown = NS._navShown;
-  let asking = null;
+  // The form that waits for the answer, by its drawing's id.
+  const asking = new Map();
   const seen = new WeakSet();
 
   // Asked once here too: a modal focuses the drawing before this script loads.
@@ -74,6 +75,7 @@
     turnPage();
     const next = f.parentElement.id;
     if (next === id) return;
+    if (drag) cancel({ pointerId: drag.pointer });
     leave();
     id = next;
     box = sent(f);
@@ -93,13 +95,14 @@
       input.value = b ? +((i < 2 ? low : Math.max(b[i], low + least)) * unit[side]).toFixed(2) : '';
     });
     unsent = false;
-    asking?.remove();
-    asking = f.cloneNode();
-    asking.removeAttribute('data-fui-canvas-select');
-    asking.hidden = true;
-    asking.append(...fields(f).map((input) => input.cloneNode()));
-    (f.closest('[data-cui-widget]') || document.body).append(asking);
-    HTMLFormElement.prototype.requestSubmit.call(asking);
+    asking.get(id)?.remove();
+    const copy = f.cloneNode();
+    asking.set(id, copy);
+    copy.removeAttribute('data-fui-canvas-select');
+    copy.hidden = true;
+    copy.append(...fields(f).map((input) => input.cloneNode()));
+    (f.closest('[data-cui-widget]') || document.body).append(copy);
+    HTMLFormElement.prototype.requestSubmit.call(copy);
   }
 
   const at = (e) => {

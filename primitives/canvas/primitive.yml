@@ -108,6 +108,7 @@ invariants:
       - test: framework/experimental/canvas.TestAPressLeavesTheServersArea
       - test: framework/experimental/canvas.TestAnAnswerSurvivesAnUpdate
       - test: framework/experimental/canvas.TestOneFormWaits
+      - test: framework/experimental/canvas.TestEachDrawingGetsItsAnswer
       - test: framework/experimental/canvas.TestFocusStaysWhereTheReaderPutIt
       - test: framework/experimental/canvas.TestABoxStaysOnItsPage
       - test: framework/experimental/canvas.TestASecondDrawingTakesTheBox
@@ -137,6 +138,7 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas.TestDragCrossesAFrame
       - test: framework/experimental/canvas.TestALostDragLeavesTheUnsentBox
+      - test: framework/experimental/canvas.TestADragStaysOnItsDrawing
       - test: framework/experimental/canvas.TestAPopoverStaysOpen
       - test: framework/experimental/canvas.TestTouch
       - test: framework/experimental/canvas.TestOnlyTheMainButtonMarks
@@ -176,8 +178,6 @@ decisions:
         why: Every page with a drawing would download a Go runtime, and the drawing would become client code outside the reactivity ladder.
       - option: Draw a PNG on the server.
         why: The picture would have one pixel ratio and one color scheme, and the server would need font files.
-    revisit_if: A drawing has to follow the pointer or run at the display's frame rate.
-    upholds: [every-call-exists-in-the-browser]
   - id: record-once-replay-anywhere
     date: 2026-12-22
     status: accepted
@@ -199,7 +199,6 @@ decisions:
     rejected:
       - option: Number the ops in one table in Go and the same table in canvas.js.
         why: The two tables would be one job done twice, and a page rendered by another build could replay the wrong calls.
-    upholds: [drawing-wire]
   - id: canvas-js-has-only-what-the-browser-lacks
     date: 2026-12-22
     status: accepted

@@ -7,7 +7,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
 )
 
-// blend puts a new color over the one that is there.
 type blend func(new, old rgba) rgba
 
 // The formulas are from the W3C's Compositing and Blending Level 1.
@@ -49,7 +48,6 @@ var clears = map[canvas.Composite]bool{
 	canvas.SourceIn: true, canvas.SourceOut: true, canvas.DestinationIn: true, canvas.DestinationAtop: true, canvas.Copy: true,
 }
 
-// porterDuff keeps a share of each color, chosen from their alphas.
 func porterDuff(shares func(new, old float32) (float32, float32)) blend {
 	return func(new, old rgba) rgba {
 		f, g := shares(new[3], old[3])
@@ -161,7 +159,6 @@ func withSaturation(c [3]float32, s float32) [3]float32 {
 	return c
 }
 
-// put composites what src paints inside the shape onto the picture.
 func (p *painter) put(shape mask, src source, alpha float32) {
 	op, area := blends[p.composite], shape.rect
 	if clears[p.composite] {
@@ -191,7 +188,6 @@ func (p *painter) put(shape mask, src source, alpha float32) {
 	}
 }
 
-// setPixel blends new into a pixel and keeps a share of what was there.
 func setPixel(pixel []uint8, op blend, new rgba, keep float32) {
 	var old rgba
 	for i, v := range pixel {
@@ -202,7 +198,6 @@ func setPixel(pixel []uint8, op blend, new rgba, keep float32) {
 	}
 }
 
-// under paints c behind the whole picture.
 func under(out *image.RGBA, c rgba) {
 	for i := 0; i < len(out.Pix); i += 4 {
 		setPixel(out.Pix[i:i+4], blends[canvas.DestinationOver], c, 0)
