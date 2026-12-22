@@ -87,10 +87,6 @@ func TestGeneratedRelationMeetsPostgresKeyChange(t *testing.T) {
 	longBare, longLinked := linkEntity("replies", longLink, false), linkEntity("replies", longLink, true)
 	external := codeEntity("posts", "id")
 	external.Config.Unmanaged = true
-	tags, labels := entity.Define("tags", keyedOn("tags", "id")), entity.Define("labels", keyedOn("labels", "id"))
-	tagged := func(target string) *entity.Entity {
-		return relatedTo(posts, entity.ManyToMany("tags", target, "post_tags", "post_id", "tag_id"))
-	}
 	checkRelations(t, migrate.DialectPostgres, map[string]relationCase{
 		"removed, then the key changes":   {"", []fkReg{{posts, linked}, {posts, bare}, {coded, bare}}},
 		"added with the key change":       {onCode, []fkReg{{posts, bare}, {coded, linked}}},
@@ -99,8 +95,6 @@ func TestGeneratedRelationMeetsPostgresKeyChange(t *testing.T) {
 		"added over 63 bytes":             {"replies FOREIGN KEY (" + longLink[:63] + ") REFERENCES posts(id)", []fkReg{{posts, longBare}, {posts, longLinked}}},
 		"removed over 63 bytes":           {"", []fkReg{{posts, longLinked}, {posts, longBare}}},
 		"parent turns unmanaged":          {"", []fkReg{{posts, linked}, {external, bare}}},
-		"pivot target": {"post_tags FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE\npost_tags FOREIGN KEY (tag_id) REFERENCES labels(id) ON DELETE CASCADE",
-			[]fkReg{{tagged("tags"), tags, labels}, {tagged("labels"), tags, labels}}},
 	})
 }
 
@@ -208,5 +202,20 @@ func TestRecordedOwnerKeyIsLeftToRepair(t *testing.T) {
 	up, _, _, err := migrate.GenerateMigration(fkReg{posts, owned, likes}, migrate.SnapshotFromRegistry(fkReg{posts, linked, likes}, d), d)
 	if err != nil || strings.Contains(up, "CREATE TABLE") {
 		t.Errorf("up = %q, %v; want no rebuild", up, err)
+	}
+}
+
+// Boot refuses a generated pivot whose foreign keys drifted from its
+// relation. The generator counted a pivot pointed at another table as done.
+func TestRepointedPivotRefused(t *testing.T) {
+	tags, labels := entity.Define("tags", keyedOn("tags", "id")), entity.Define("labels", keyedOn("labels", "id"))
+	tagged := func(target string) fkReg {
+		return fkReg{tags, labels, relatedTo(codeEntity("posts", "id"), entity.ManyToMany("tags", target, "post_tags", "post_id", "tag_id"))}
+	}
+	for _, d := range []migrate.Dialect{migrate.DialectSQLite, migrate.DialectPostgres} {
+		up, _, _, err := migrate.GenerateMigration(tagged("labels"), migrate.SnapshotFromRegistry(tagged("tags"), d), d)
+		if err == nil || !strings.Contains(err.Error(), `pivot table "post_tags"`) {
+			t.Errorf("%s: up = %q, %v; want the pivot refused", d, up, err)
+		}
 	}
 }

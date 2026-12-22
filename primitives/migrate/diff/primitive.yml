@@ -218,6 +218,10 @@ invariants:
     rule: On SQLite a recorded single-column foreign key on the owner column that no relation declares any more asks for no table rebuild; boot names it and gofastr migrate repair takes it out.
     enforced_by:
       - test: framework/migrate.TestRecordedOwnerKeyIsLeftToRepair
+  - id: repointed-pivot-is-refused
+    rule: GeneratePlan refuses, on either dialect, a generated pivot whose snapshot records a foreign key that its relation no longer declares, unless the key it references changes in the same file, as boot refuses a pivot whose live foreign keys drifted.
+    enforced_by:
+      - test: framework/migrate.TestRepointedPivotRefused
   - id: released-keys-are-the-plans-own
     rule: The foreign keys a generated file drops for kept-table-releases-the-key-it-sits-on belong to a generated pivot or to a managed entity with fields; the table of an unmanaged entity, or of one with no fields, keeps its foreign key, and Postgres refuses the parent's change.
     enforced_by:

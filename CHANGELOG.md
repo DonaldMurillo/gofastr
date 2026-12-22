@@ -184,6 +184,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr migrate generate` now refuses a many-to-many relation that is
+  pointed at another table while it keeps its generated join table, as the app
+  already did at start. Before, it counted the change as done.
 - An app whose many-to-many link column has a name over 63 bytes now starts
   again on Postgres. Before, the first start created the tables and every
   later one was refused, because Postgres had cut the name.
