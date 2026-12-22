@@ -8,10 +8,32 @@ import (
 
 // RegisterAll registers every entity with the app.
 func RegisterAll(app *framework.App) {
+	app.Entity("companies", companies())
+	app.Entity("memberships", memberships())
 	app.Entity("customers", customers())
 	app.Entity("sites", sites())
 	app.Entity("technicians", technicians())
 	app.Entity("jobs", jobs())
+}
+
+// companies are the tenants. No generated route reaches them.
+func companies() framework.EntityConfig {
+	return framework.EntityConfig{
+		Fields:   []schema.Field{{Name: "name", Type: schema.String, Required: true, Max: ptr(200.0)}},
+		Exposure: &framework.ExposureConfig{CRUD: ptr(false)},
+	}
+}
+
+// memberships put one user in one company. They pick the tenant, so they are not tenant-scoped.
+func memberships() framework.EntityConfig {
+	return framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "user_id", Type: schema.String, Required: true},
+			{Name: "company_id", Type: schema.Relation, To: "companies", Required: true},
+		},
+		Indices:  []framework.Index{{Name: "memberships_user", Columns: []string{"user_id"}, Unique: true}},
+		Exposure: &framework.ExposureConfig{CRUD: ptr(false)},
+	}
 }
 
 func customers() framework.EntityConfig {
@@ -28,7 +50,8 @@ func customers() framework.EntityConfig {
 			{Type: framework.RelHasMany, Name: "jobs", Entity: "jobs", ForeignKey: []string{"customer_id"}},
 		},
 		SearchFields: []string{"name", "email", "phone"},
-		Exposure:     &framework.ExposureConfig{CRUD: ptr(true)},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true},
+		Scope:        &framework.ScopeConfig{MultiTenant: true},
 		Display: &framework.DisplayConfig{
 			Singular: "Customer", Plural: "Customers",
 			TitleFields: []string{"name"},
@@ -51,7 +74,8 @@ func sites() framework.EntityConfig {
 			{Type: framework.RelHasMany, Name: "jobs", Entity: "jobs", ForeignKey: []string{"site_id"}},
 		},
 		SearchFields: []string{"name", "address"},
-		Exposure:     &framework.ExposureConfig{CRUD: ptr(true)},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true},
+		Scope:        &framework.ScopeConfig{MultiTenant: true},
 		Display: &framework.DisplayConfig{
 			Singular: "Site", Plural: "Sites",
 			TitleFields: []string{"name"},
@@ -72,7 +96,8 @@ func technicians() framework.EntityConfig {
 			{Type: framework.RelHasMany, Name: "jobs", Entity: "jobs", ForeignKey: []string{"technician_id"}},
 		},
 		SearchFields: []string{"name", "phone"},
-		Exposure:     &framework.ExposureConfig{CRUD: ptr(true)},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true},
+		Scope:        &framework.ScopeConfig{MultiTenant: true},
 		Display: &framework.DisplayConfig{
 			Singular: "Technician", Plural: "Technicians",
 			TitleFields: []string{"name"},
@@ -104,7 +129,8 @@ func jobs() framework.EntityConfig {
 			{Type: framework.RelManyToOne, Name: "technician", Entity: "technicians", ForeignKey: []string{"technician_id"}},
 		},
 		SearchFields: []string{"title", "description"},
-		Exposure:     &framework.ExposureConfig{CRUD: ptr(true)},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true), MCP: true},
+		Scope:        &framework.ScopeConfig{MultiTenant: true},
 		States: &framework.StatesConfig{
 			Field:   "status",
 			Initial: []string{"scheduled"},

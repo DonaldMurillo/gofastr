@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -70,11 +69,10 @@ func (s *entityScreen) RenderCtx(ctx context.Context) render.HTML {
 }
 
 func registerCRUDScreens(fwApp *framework.App, site *app.App, eui *entityui.UI) {
-	signedIn := auth.SessionPolicy(auth.WithRedirect("/login"))
 	for _, sec := range crudSections {
 		base := "/" + sec.entity
 		add := func(path, mode string) {
-			site.RegisterScreen(app.NewScreen(path, &entityScreen{ui: eui, section: sec, mode: mode}).WithPolicy(signedIn), nil)
+			site.RegisterScreen(app.NewScreen(path, &entityScreen{ui: eui, section: sec, mode: mode}).WithPolicy(memberPolicy()), nil)
 		}
 		add(base, "list")
 		add(base+"/create", "create")

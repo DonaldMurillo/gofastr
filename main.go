@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"os"
@@ -8,11 +9,13 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	uitheme "github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
@@ -53,13 +56,16 @@ func buildApp() (*framework.App, string, error) {
 		return nil, "", err
 	}
 
+	mcpTools := func(*mcp.Server) error { return nil }
+	if dev.Enabled() {
+		mcpTools = mcptools.Register
+	}
 	fwApp := framework.NewApp(
 		framework.WithConfig(framework.AppConfig{Name: "fieldops"}),
 		framework.WithDB(db),
 		framework.WithAPIPrefix("/api"),
-		// Review Exposure.MCP on each entity before opening /mcp to untrusted callers.
 		framework.WithMCP(),
-		framework.WithMCPTools(mcptools.Register),
+		framework.WithMCPTools(mcpTools),
 	)
 
 	entities.RegisterAll(fwApp)
@@ -78,13 +84,21 @@ func buildApp() (*framework.App, string, error) {
 	auth.SetDefaultLoginErrorPath("/login")
 	auth.SetDefaultRegisterErrorPath("/register")
 	fwApp.Use(auth.SessionMiddleware(authMgr))
+	fwApp.Use(auth.CSRF(
+		auth.WithCSRFSecret(derivedKey("csrf")),
+		auth.WithCSRFCookieSecure(!dev.Enabled()),
+		auth.WithCSRFAuthRoutes(authMgr),
+	))
+	members := &memberStore{app: fwApp, db: db}
+	fwApp.Use(tenant.ResolveMiddleware(members.companyID))
 
 	site := app.NewApp("fieldops").WithTheme(uitheme.Default())
 	site.SetDefaultLayout(app.NewLayout("app", app.LayoutSpec{}, appLayout))
-	site.Register("/", &HomeScreen{}, nil)
+	site.RegisterScreen(app.NewScreen("/", &HomeScreen{}).WithPolicy(homePolicy()), nil)
 	site.Register("/login", &LoginScreen{}, nil)
 	site.Register("/register", &RegisterScreen{}, nil)
 
+	registerWelcome(fwApp, site, members)
 	registerCRUDScreens(fwApp, site, fwApp.EntityUI(entityui.Extensions{}))
 	// static/ is served at the site root: static/logo.svg is /logo.svg.
 	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static")))
@@ -97,6 +111,16 @@ func buildApp() (*framework.App, string, error) {
 		fmt.Printf("  %s Server running at http://%s\n", "✓", boundAddr)
 	})
 	return fwApp, addr, nil
+}
+
+// derivedKey makes a per-purpose key from JWT_SECRET, or nil so the caller picks a random one.
+func derivedKey(purpose string) []byte {
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		return nil
+	}
+	key := sha256.Sum256([]byte(purpose + ":" + secret))
+	return key[:]
 }
 
 func getEnv(key, fallback string) string {

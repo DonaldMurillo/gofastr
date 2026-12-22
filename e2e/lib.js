@@ -78,6 +78,43 @@ async function signUp(base, email) {
   return c;
 }
 
+// company signs up a user and creates their company.
+async function company(base, email, name) {
+  const c = await signUp(base, email);
+  const r = await c.post('/welcome', new URLSearchParams({ company: name, _csrf: '' }));
+  if (r.status !== 303) throw new Error(`welcome ${r.status} ${r.text}`);
+  return c;
+}
+
+async function make(c, entity, body) {
+  const r = await c.post('/api/' + entity, body);
+  if (r.status !== 201) throw new Error(`create ${entity}: ${r.status} ${r.text}`);
+  return r.json.data || r.json;
+}
+
+// mcp sends one JSON-RPC request and returns {status, result, error}.
+let rpcID = 0;
+async function mcp(c, method, params = {}) {
+  const r = await c.post('/mcp', { jsonrpc: '2.0', id: ++rpcID, method, params }, { accept: 'application/json, text/event-stream' });
+  return { status: r.status, text: r.text, ...(r.json || {}) };
+}
+const tool = (c, name, args = {}) => mcp(c, 'tools/call', { name, arguments: args });
+const toolText = (r) => JSON.stringify(r.result || r.error || r.text);
+const toolFailed = (r) => !!(r.error || (r.result && r.result.isError));
+
+// listen collects everything an SSE route sends for ms while during() runs.
+async function listen(c, url, during, ms = 1200) {
+  const ac = new AbortController();
+  const cookie = Object.entries(c.jar).map(([k, v]) => `${k}=${v}`).join('; ');
+  const r = await fetch(c.base + url, { headers: { cookie, accept: 'text/event-stream' }, signal: ac.signal });
+  let text = '';
+  const pump = (async () => { try { for await (const chunk of r.body) text += Buffer.from(chunk).toString(); } catch {} })();
+  await during();
+  await new Promise((res) => setTimeout(res, ms));
+  ac.abort(); await pump;
+  return { status: r.status, text };
+}
+
 let browser;
 async function newPage(base, { signIn, viewport } = {}) {
   browser ||= await chromium.launch();
@@ -108,4 +145,4 @@ async function finish() {
   process.exit(failures ? 1 : 0);
 }
 
-module.exports = { boot, build, Client, signUp, newPage, pick, check, finish, PASSWORD };
+module.exports = { boot, build, Client, signUp, company, make, mcp, tool, toolText, toolFailed, listen, newPage, pick, check, finish, PASSWORD };
