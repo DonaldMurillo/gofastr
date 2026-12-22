@@ -236,7 +236,8 @@ const holdScriptURL = "/__gofastr/dev-hold.js"
 var holdReloadJS = "(() => {\n" + devmode.FollowJS + `  const id = document.currentScript.dataset.holdId;
   follow('/__livereload', (es) => es.addEventListener('ready', (e) => {
     if (e.data !== id) location.reload();
-  }));
+  }), { refused: () => fetch(location.href, { headers: { Accept: 'text/html' }, cache: 'no-store' })
+    .then((r) => { if (r.status < 500) location.reload(); }, () => {}) });
 })();`
 
 func holdPage(title, lead, detail, id string) string {

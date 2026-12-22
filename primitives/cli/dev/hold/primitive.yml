@@ -33,6 +33,10 @@ invariants:
     rule: The hold page loads holdScriptURL, which reloads on any ready event whose ID is not the page's own, the hold's next state or the app's build.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevHoldServesItsReloadScript
+  - id: page-gives-way-to-an-app-without-a-stream
+    rule: When the stream the hold page follows is refused after it was open, the page asks for its own address and reloads once the answer is not a 5xx, so an app started with GOFASTR_DEV_LIVERELOAD=0 replaces the report.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestDevHoldGivesWayToAnAppWithoutLiveReload
   - id: output-is-escaped-stripped-and-tailed
     rule: The output a hold shows loses every whole escape sequence through textsafe.StripANSI, OSC and nested CSI included, keeps its last holdDetailLimit bytes and is HTML-escaped in the page.
     enforced_by:

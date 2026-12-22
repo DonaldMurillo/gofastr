@@ -127,10 +127,12 @@ full HTML documents get the reload client. uihost screens inject it
 themselves, and dev middleware splices it into any other response that
 declares `Content-Type: text/html` and contains `</body>` (static file
 serving, widget pages, hand-rolled handlers that set the type). When the
-new binary boots, every open tab swaps in the HTML and CSS that changed and
-keeps typed text, focus and open dialogs. A changed script or route, or a
-change it cannot apply safely, is a full reload; the browser console says
-why. No host code needed.
+new binary boots, an open tab that runs the GoFastr runtime swaps in the
+HTML and CSS that changed and keeps typed text, focus and open dialogs. A
+changed script or route, a change it cannot apply safely, or a page without
+the runtime is a full reload; the browser console says why. The tab requests
+each page a second time to compare with, so in dev a screen's `Load` runs
+twice per visit. No host code needed.
 
 **Disable:** `GOFASTR_DEV_SWAP=0` (always a full reload) or
 `GOFASTR_DEV_LIVERELOAD=0` (keeps only the rebuild loop). Production

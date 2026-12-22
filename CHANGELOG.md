@@ -29,8 +29,9 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
   changes only the HTML and CSS that differ. Typed text, focus, scroll and
-  open dialogs stay. A changed script or route, or a change the tab cannot
-  apply safely, is still a full reload, and the browser console says why. A
+  open dialogs stay. A changed script or route, an edit to a list the page
+  has changed since it loaded, or any other change the tab cannot apply
+  safely is still a full reload, and the browser console says why. A
   build error now shows in a panel over the page instead of replacing it.
   In dev the tab requests each page twice, so a screen's `Load` runs twice
   per visit. Set `GOFASTR_DEV_SWAP=0` for a full reload every time. See

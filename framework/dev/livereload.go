@@ -19,7 +19,7 @@ import (
 )
 
 // LiveReloadStreamURL is the SSE endpoint the dev client connects to.
-// LiveReloadScriptURL is the tiny EventSource client script.
+// LiveReloadScriptURL is its client script, which swaps a new build into the page.
 const (
 	LiveReloadStreamURL = "/__livereload"
 	LiveReloadScriptURL = "/__livereload.js"
