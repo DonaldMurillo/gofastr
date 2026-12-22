@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -38,6 +39,13 @@ func (w refusalWriter) Write(b []byte) (int, error) {
 		return len(b), nil
 	}
 	return w.ResponseWriter.Write(b)
+}
+
+func (w refusalWriter) ReadFrom(src io.Reader) (int64, error) {
+	if w.refusal.err != nil {
+		return io.Copy(io.Discard, src)
+	}
+	return io.Copy(w.ResponseWriter, src)
 }
 
 func (w refusalWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

@@ -58,8 +58,12 @@ var withoutCompany = app.PolicyFunc(func(ctx context.Context) app.Decision {
 // createCompany makes a company and its first admin in one transaction.
 func createCompany(fw *framework.App) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		form, ok := readForm(w, r)
+		if !ok {
+			return
+		}
 		user := auth.GetCurrentUser(r.Context())
-		name := strings.TrimSpace(r.FormValue("name"))
+		name := strings.TrimSpace(form.Get("name"))
 		if name == "" || utf8.RuneCountInString(name) > 200 {
 			http.Redirect(w, r, "/welcome?error=name", http.StatusSeeOther)
 			return

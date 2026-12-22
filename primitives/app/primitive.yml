@@ -34,6 +34,9 @@ invariants:
     enforced_by:
       - test: ..TestRoles
       - test: ..TestTeamChanges
+  - id: live-board
+    rule: A job's status change reaches every open board of its company without a reload.
+    judge: Does the change touch the board or job writes without a passing run of e2e/level4.mjs?
   - id: rules-have-one-home
     rule: Durable project rules live in the registry and the agent guide points to them.
     judge: Does the change put a lasting rule in a code comment or a new Markdown file instead of the owning primitive?
