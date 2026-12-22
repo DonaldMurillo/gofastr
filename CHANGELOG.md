@@ -103,7 +103,7 @@ few lines, and link the PR or the docs page for the rest.
   waived one of those findings, `GOFASTR0002` asks you to delete the
   waiver. When the setting cannot be read, `GOFASTR1901` still reports and
   says so, and `GOFASTR1703` no longer does. See
-  [Contracts](framework/docs/content/contracts.md#capabilities--cli-flags).
+  [Contracts](framework/docs/content/contracts.md).
 
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
