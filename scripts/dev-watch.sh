@@ -9,6 +9,8 @@
 #
 # Usage:   PORT=8082 ./scripts/dev-watch.sh                     # examples/site (default)
 #          TARGET=examples/meridian PORT=8083 ./scripts/dev-watch.sh
+# A bare PORT listens on localhost: the framework turns livereload and the
+# dev MCP tools off on any other address. PORT=0.0.0.0:8082 listens on all.
 # Stop:    Ctrl-C
 set -u
 
@@ -23,6 +25,9 @@ NAME=$(basename "$TARGET")
 WATCH_DIRS=(core-ui framework "$TARGET" core/render core/markdown)
 BIN=/tmp/$NAME-live
 PORT=${PORT:-8082}
+# -tags on the command line replaces the ones GOFLAGS sets, so carry them over.
+TAGS=$(go env GOFLAGS | sed -n "s/.*-tags=\([^ \"']*\).*/\1,/p")gofastr_dev
+case $PORT in *:*) ADDR=$PORT ;; *) ADDR=localhost:$PORT ;; esac
 
 last_hash=""
 PID=""
@@ -51,12 +56,12 @@ while true; do
   if [ "$h" != "$last_hash" ]; then
     last_hash="$h"
     [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null
-    if go build -tags gofastr_dev $LDFLAGS -o "$BIN" "./$TARGET" 2>&1; then
+    if go build -tags "$TAGS" $LDFLAGS -o "$BIN" "./$TARGET" 2>&1; then
       # GOFASTR_DEV=1 unlocks /__livereload* endpoints so the browser
       # auto-refreshes after each rebuild.
-      PORT=$PORT GOFASTR_DEV=1 "$BIN" > /tmp/$NAME-live.log 2>&1 &
+      PORT=$ADDR GOFASTR_DEV=1 "$BIN" > /tmp/$NAME-live.log 2>&1 &
       PID=$!
-      echo "[$(date +%H:%M:%S)] restarted $NAME pid=$PID on :$PORT"
+      echo "[$(date +%H:%M:%S)] restarted $NAME pid=$PID on $ADDR"
     else
       echo "[$(date +%H:%M:%S)] BUILD FAILED — keeping previous server"
     fi
