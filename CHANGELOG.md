@@ -175,6 +175,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Entities whose relations point at each other can be created on Postgres.
+  Boot stopped with `relation "..." does not exist`. Auto-migrate,
+  `DiffSchema` and `migrate generate` now create the tables first and add the
+  foreign keys between them afterwards. Removing all of them at once also
+  generates SQL that Postgres runs. See
+  [Migrations](framework/docs/content/migrations.md#tables-that-reference-each-other).
 - A link from another site keeps a signed-in person signed in when a service
   worker passes the visit to the server. It used to open the sign-in page,
   because `battery/auth` took the visit for a script's request.

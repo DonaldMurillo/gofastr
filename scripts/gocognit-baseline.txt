@@ -2235,7 +2235,6 @@
 21 framework/migrate/fk_keychange_test.go TestKeyChangeRefusesUndeclaredKey
 18 framework/migrate/fk_keychange_test.go TestParentKeyRenameKeepsChildKey
 20 framework/migrate/fk_keychange_test.go TestSQLiteKeyChangeRefusesStrandedKeys
-49 framework/migrate/foreign_key.go foreignKeyChanges
 44 framework/migrate/foreign_key.go incomingForeignKeys
 29 framework/migrate/foreign_key.go readLiveForeignKeysQ
 45 framework/migrate/generate_file_atomic_security_test.go TestMigrationWritePublishesWholeFile
@@ -2254,7 +2253,6 @@
 21 framework/migrate/migrate.go declaredForeignKeys
 22 framework/migrate/migrate.go generatedPivots
 32 framework/migrate/migrate.go mergeEntityConfig
-32 framework/migrate/migrate.go migrateEntity
 17 framework/migrate/migrate.go migratePivotTables
 28 framework/migrate/migrate.go mutatingFKReferrers
 34 framework/migrate/migrate.go topoSortEntities
@@ -2278,12 +2276,8 @@
 18 framework/migrate/retype_rollback_default_test.go TestRetypeDownRestoresOldDefault
 41 framework/migrate/routines_fs.go RoutinesFS
 57 framework/migrate/schema_diff.go DiffSchema
-26 framework/migrate/schema_diff.go columnDefs
 194 framework/migrate/schema_diff.go diffEntity
-24 framework/migrate/schema_diff.go sqliteRebuildChange
-170 framework/migrate/snapshot.go GeneratePlan
 24 framework/migrate/snapshot.go diffTableIndices
-73 framework/migrate/snapshot.go snapshotFromPlan
 33 framework/migrate/snapshot.go sortDroppedTables
 17 framework/migrate/snapshot.go viewChanges
 19 framework/migrate/sqlite_drop_column.go sqliteHeldColumns

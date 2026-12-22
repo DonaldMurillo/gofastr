@@ -1,0 +1,387 @@
+package migrate
+
+import (
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+// generation is one GeneratePlan run.
+type generation struct {
+	plan     Plan
+	prev     SchemaSnapshot
+	dialect  Dialect
+	all      map[string]*entity.Entity
+	ordered  []*entity.Entity
+	env      *fkDiffEnv
+	declared map[string]bool // the plan's tables, by tableKey
+}
+
+func newGeneration(plan Plan, prev SchemaSnapshot, dialect Dialect) (*generation, error) {
+	g := &generation{plan: plan, dialect: dialect, all: map[string]*entity.Entity{}, declared: map[string]bool{}}
+	if plan.Registry != nil {
+		var err error
+		g.all = UnionEntities(plan.Registry)
+		if g.ordered, err = topoSortEntities(g.all); err != nil {
+			return nil, err
+		}
+		if err := checkIndexNames(g.ordered, g.all); err != nil {
+			return nil, err
+		}
+		if err := checkGeneratedPivotDeclarations(g.ordered, g.all, dialect); err != nil {
+			return nil, err
+		}
+	}
+	names := declaredTableNames(g.all)
+	for _, t := range names {
+		g.declared[tableKey(dialect, t)] = true
+	}
+	g.prev = respellTables(prev, names, dialect)
+	g.env = &fkDiffEnv{tables: g.prev.Tables, uniques: snapshotUniques(g.prev), tableDDL: g.prev.TableDDL}
+	return g, nil
+}
+
+func (g *generation) declares(table string) bool { return g.declared[tableKey(g.dialect, table)] }
+
+// changes lists what takes prev to the plan, in the order it runs.
+func (g *generation) changes() ([]SchemaChange, error) {
+	views := topoSortViews(g.plan.Views)
+	viewRoutines := make([]Routine, 0, len(views))
+	for _, v := range views {
+		viewRoutines = append(viewRoutines, v.routine(g.dialect))
+	}
+	routines, _ := partitionRoutinesByDialect(g.plan.Routines, g.dialect)
+	_, viewDrops, err := routineChanges(viewRoutines, g.prev.Views, viewRemovalOrder)
+	if err != nil {
+		return nil, err
+	}
+	routineUpserts, routineDrops, err := routineChanges(routines, g.prev.Routines, routineRemovalOrder)
+	if err != nil {
+		return nil, err
+	}
+	tables, err := g.tableChanges()
+	if err != nil {
+		return nil, err
+	}
+	viewRedrops, viewUpserts := viewChanges(views, g.prev.Views, g.dialect, retypedTables(tables, g.dialect))
+	rebuilds, err := g.keepLegacyReferences(tables)
+	if err != nil {
+		return nil, err
+	}
+	if rebuilds {
+		routineUpserts, _, _ = routineChanges(routines, nil, routineRemovalOrder)
+	}
+	return withoutRepeats(slices.Concat(routineDrops, viewRedrops, viewDrops, tables, viewUpserts, routineUpserts)), nil
+}
+
+func (g *generation) tableChanges() ([]SchemaChange, error) {
+	var changes []SchemaChange
+	for _, ent := range g.ordered {
+		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
+			continue
+		}
+		c, err := g.entityChanges(ent)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, c...)
+	}
+	changes = append(changes, g.env.deferred...)
+	pivots, err := diffPivotTables(g.ordered, g.all, g.dialect, g.prev.Tables)
+	if err != nil {
+		return nil, err
+	}
+	changes = append(changes, pivots...)
+	if err := g.checkRebuilds(changes); err != nil {
+		return nil, err
+	}
+	drops, err := g.tableDrops()
+	return append(changes, drops...), err
+}
+
+func (g *generation) entityChanges(ent *entity.Entity) ([]SchemaChange, error) {
+	prevCols := lookupTableCols(g.prev.Tables, ent.GetTable())
+	var lk *liveKey
+	if cols, ok := lookupKeyCase(g.prev.PrimaryKeys, ent.GetTable()); ok && len(prevCols) > 0 {
+		lk = &liveKey{cols: cols, constraint: defaultPKName(ent.GetTable())}
+	}
+	changes, err := diffEntity(ent, g.all, g.dialect, prevCols, lk, g.env)
+	if err != nil {
+		return nil, fmt.Errorf("generate %s: %w", ent.GetName(), err)
+	}
+	if len(prevCols) == 0 {
+		return changes, nil
+	}
+	drops, adds := g.indexChanges(ent)
+	return slices.Concat(drops, changes, adds), nil
+}
+
+func (g *generation) indexChanges(ent *entity.Entity) (drops, adds []SchemaChange) {
+	safeTable, err := query.SafeIdent(ent.GetTable())
+	if err != nil {
+		return nil, nil
+	}
+	var desired []string
+	for _, idx := range entityIndices(ent) {
+		desired = append(desired, indexDDL(g.dialect, safeTable, idx))
+	}
+	if g.prev.Indices == nil {
+		for _, ddl := range desired {
+			name, err := query.SafeIdent(parseIndexName(ddl))
+			if err != nil {
+				continue
+			}
+			adds = append(adds, SchemaChange{
+				Summary: fmt.Sprintf("%s: index %s", ent.GetName(), name),
+				SQL:     ddl,
+				Down:    dropIndexSQL(safeTable, name),
+			})
+		}
+		return nil, adds
+	}
+	for _, c := range diffTableIndices(ent.GetName(), safeTable, desired, lookupIndicesCase(g.prev.Indices, ent.GetTable())) {
+		if isIndexDrop(c.SQL) {
+			drops = append(drops, c)
+		} else {
+			adds = append(adds, c)
+		}
+	}
+	return drops, adds
+}
+
+func retypedTables(changes []SchemaChange, dialect Dialect) map[string]bool {
+	retyped := map[string]bool{}
+	for _, c := range changes {
+		for _, name := range c.pgRetypes {
+			retyped[strings.ToLower(name)] = true
+			retyped[tableKey(dialect, name)] = true
+		}
+	}
+	return retyped
+}
+
+// checkRebuilds refuses a SQLite table rebuild that foreign keys onto the
+// table would break.
+func (g *generation) checkRebuilds(changes []SchemaChange) error {
+	var rebuilt []*entity.Entity
+	for _, c := range changes {
+		if c.sqliteRebuildOf != "" {
+			rebuilt = append(rebuilt, g.all[c.sqliteRebuildOf])
+		}
+	}
+	for _, check := range []func(ent *entity.Entity, rebuilt []*entity.Entity) error{g.checkStranded, g.checkMutating, g.checkReferenced} {
+		for _, ent := range rebuilt {
+			if err := check(ent, rebuilt); err != nil {
+				return fmt.Errorf("%s: %w", ent.GetName(), err)
+			}
+		}
+	}
+	return nil
+}
+
+func (g *generation) checkStranded(ent *entity.Entity, rebuilt []*entity.Entity) error {
+	oldKey, _ := lookupKeyCase(g.prev.PrimaryKeys, ent.GetTable())
+	renames := renamesApplied(ent, lookupTableCols(g.prev.Tables, ent.GetTable()))
+	refs := recordedReferencesOnto(g.dialect, g.prev.TableDDL, ent.GetTable())
+	var stranded []string
+	for _, t := range slices.Sorted(maps.Keys(refs)) {
+		if !g.declares(t) || slices.ContainsFunc(rebuilt, func(r *entity.Entity) bool { return strings.EqualFold(r.GetTable(), t) }) {
+			continue
+		}
+		if slices.ContainsFunc(refs[t], func(cols []string) bool {
+			return strandsReference(ent, oldKey, renamedColumns(cols, renames))
+		}) {
+			stranded = append(stranded, t)
+		}
+	}
+	if len(stranded) > 0 {
+		return strandedReferrersError(ent.GetTable(), oldKey, ent.KeyColumns(), stranded, "this migration rebuilds no table but the ones whose columns change")
+	}
+	return nil
+}
+
+func (g *generation) checkMutating(ent *entity.Entity, _ []*entity.Entity) error {
+	refs := mutatingFKReferrers(ent, g.all)
+	for _, t := range snapshotMutatingReferrers(g.dialect, g.prev, ent.GetTable()) {
+		if g.declares(t) && !slices.ContainsFunc(refs, func(r string) bool { return strings.EqualFold(r, t) }) {
+			refs = append(refs, t)
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	sort.Strings(refs)
+	return refuseRebuild("the ON DELETE CASCADE / SET NULL foreign keys in %s would delete or unlink their rows", refs)
+}
+
+func (g *generation) checkReferenced(ent *entity.Entity, _ []*entity.Entity) error {
+	refs := slices.Sorted(maps.Keys(recordedReferencesOnto(g.dialect, g.prev.TableDDL, ent.GetTable())))
+	if len(refs) == 0 {
+		return nil
+	}
+	return refuseRebuild("the foreign keys in %s that reference it fail the DROP while any of their rows do", refs)
+}
+
+func refuseRebuild(why string, refs []string) error {
+	return fmt.Errorf("cannot generate this SQLite table rebuild: it drops the table, and "+why+"; "+
+		"write this migration by hand with -- +migrate NoTransaction and PRAGMA foreign_keys=OFF around the rebuild, "+
+		"or apply it with ApplySchemaDiffWithOptions, which turns foreign keys off for the rebuild", strings.Join(refs, ", "))
+}
+
+// tableDrops drops the tables the plan no longer declares.
+func (g *generation) tableDrops() ([]SchemaChange, error) {
+	var dropped []string
+	for table := range g.prev.Tables {
+		if !g.declares(table) {
+			dropped = append(dropped, table)
+		}
+	}
+	dropped = sortDroppedTables(g.dialect, dropped, g.prev.TableDDL)
+	for _, table := range dropped {
+		if kept := slices.DeleteFunc(g.referrers(table), func(r string) bool { return !g.declares(r) }); len(kept) > 0 {
+			return nil, fmt.Errorf("%s: cannot drop table while kept tables %s reference it; remove their foreign keys in a separate migration first", table, strings.Join(kept, ", "))
+		}
+		if _, err := query.SafeIdent(table); err != nil {
+			return nil, fmt.Errorf("generate: invalid table name %q: %w", table, err)
+		}
+	}
+	var out []SchemaChange
+	for i, table := range dropped {
+		later := dropped[i+1:]
+		if g.dialect == DialectPostgres && slices.ContainsFunc(g.referrers(table), func(r string) bool { return slices.Contains(later, r) }) {
+			return append(out, g.dropCircle(dropped[i:])), nil
+		}
+		out = append(out, SchemaChange{
+			Summary:     fmt.Sprintf("%s: drop table", table),
+			SQL:         fmt.Sprintf("DROP TABLE IF EXISTS %s", ddlIdent(table)),
+			Down:        joinStatements(append([]string{g.recordedTable(table)}, lookupIndicesCase(g.prev.Indices, table)...)),
+			Destructive: true,
+		})
+	}
+	return out, nil
+}
+
+func (g *generation) referrers(table string) []string {
+	return slices.Sorted(maps.Keys(recordedReferencesOnto(g.dialect, g.prev.TableDDL, table)))
+}
+
+func (g *generation) recordedTable(table string) string {
+	if ddl := lookupStringCase(g.prev.TableDDL, table); ddl != "" {
+		return ddl
+	}
+	return recreateTableSQL(table, lookupTableCols(g.prev.Tables, table))
+}
+
+// dropCircle drops tables that reference each other, which Postgres does
+// only in one statement. Its Down adds their foreign keys onto each other
+// once every table is back.
+func (g *generation) dropCircle(tables []string) SchemaChange {
+	var creates, later []string
+	for _, table := range tables {
+		ddl, fks := withoutForeignKeysOnto(g.recordedTable(table), table, func(ref string) bool {
+			return slices.ContainsFunc(tables, func(t string) bool { return refersTo(g.dialect, table, ref, t) })
+		})
+		creates = append(append(creates, ddl), lookupIndicesCase(g.prev.Indices, table)...)
+		later = append(later, fks...)
+	}
+	return SchemaChange{
+		Summary:     strings.Join(tables, ", ") + ": drop tables",
+		SQL:         "DROP TABLE IF EXISTS " + strings.Join(ddlIdents(tables), ", "),
+		Down:        joinStatements(append(creates, later...)),
+		Destructive: true,
+	}
+}
+
+var reForeignKeyDef = regexp.MustCompile(`^FOREIGN KEY \(([^)]*)\) REFERENCES ([^\s(]+)`)
+
+// withoutForeignKeysOnto takes the foreign keys onto the tables that waits
+// names out of a recorded CREATE TABLE, and returns what adds each later.
+func withoutForeignKeysOnto(ddl, table string, waits func(ref string) bool) (string, []string) {
+	head, defs, ok := recordedDefs(ddl)
+	if !ok {
+		return ddl, nil
+	}
+	var later []string
+	defs = slices.DeleteFunc(defs, func(def string) bool {
+		m := reForeignKeyDef.FindStringSubmatch(def)
+		if m == nil || !waits(unquoteDDLIdent(m[2])) {
+			return false
+		}
+		later = append(later, addConstraintSQL(table, strings.Split(unquoteDDLIdent(m[1]), ", "), def))
+		return true
+	})
+	return head + " (\n\t" + strings.Join(defs, ",\n\t") + "\n)", later
+}
+
+func joinStatements(stmts []string) string {
+	trimmed := make([]string, len(stmts))
+	for i, s := range stmts {
+		trimmed[i] = strings.TrimRight(strings.TrimSpace(s), ";")
+	}
+	return strings.Join(trimmed, ";\n")
+}
+
+// keepLegacyReferences makes each SQLite table rebuild in changes rename its
+// copy without following foreign keys, and reports whether there is one.
+func (g *generation) keepLegacyReferences(changes []SchemaChange) (bool, error) {
+	rebuilds := false
+	for i, c := range changes {
+		if c.sqliteRebuildOf == "" {
+			continue
+		}
+		rebuilds = true
+		table := g.all[c.sqliteRebuildOf].GetTable()
+		qtable, err := query.SafeIdent(table)
+		if err != nil {
+			return false, fmt.Errorf("generate: invalid table name %q: %w", table, err)
+		}
+		rename := sqliteRebuildRename(qtable)
+		changes[i].SQL = strings.Replace(c.SQL, rename, "PRAGMA legacy_alter_table=ON;\n"+rename+";\nPRAGMA legacy_alter_table=OFF", 1)
+	}
+	return rebuilds, nil
+}
+
+// withoutRepeats keeps the first of the changes that run the same SQL.
+func withoutRepeats(changes []SchemaChange) []SchemaChange {
+	seen := make(map[string]int, len(changes))
+	out := make([]SchemaChange, 0, len(changes))
+	for _, c := range changes {
+		norm := joinStatements([]string{c.SQL})
+		if i, ok := seen[norm]; ok && norm != "" {
+			out[i].irreversible = out[i].irreversible || c.irreversible
+			continue
+		}
+		seen[norm] = len(out)
+		out = append(out, c)
+	}
+	return out
+}
+
+func renderChanges(changes []SchemaChange) (up, down string) {
+	if len(changes) == 0 {
+		return "", ""
+	}
+	var ups, downs []string
+	for _, c := range changes {
+		ups = append(ups, c.SQL)
+	}
+	up = joinStatements(ups) + ";"
+	if slices.ContainsFunc(changes, func(c SchemaChange) bool { return c.irreversible }) {
+		return up, ""
+	}
+	for _, c := range slices.Backward(changes) {
+		if strings.TrimSpace(c.Down) != "" {
+			downs = append(downs, c.Down)
+		}
+	}
+	if len(downs) == 0 {
+		return up, ""
+	}
+	return up, joinStatements(downs) + ";"
+}

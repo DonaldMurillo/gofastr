@@ -376,65 +376,85 @@ func MigrateEntityDialect(db *sql.DB, ent *entity.Entity, dialect Dialect) error
 }
 
 func migrateEntity(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, live map[string]string, lk *liveKey, deferred *[]SchemaChange) error {
-	if ent.Config.Unmanaged {
+	if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
 		return nil
 	}
-	if len(ent.GetFields()) == 0 {
-		return nil
-	}
-
 	if len(live) == 0 && all != nil {
-		table := ent.GetTable()
-		fresh, err := readEntityColumnsQ(ctx, exec, table, dialect)
-		if err != nil {
-			return fmt.Errorf("re-read columns for %s: %w", table, err)
-		}
-		if len(fresh) > 0 {
-			keys, err := readLiveKeysQ(ctx, exec, []string{table}, dialect)
-			if err != nil {
-				return fmt.Errorf("re-read the key of %s: %w", table, err)
-			}
-			k := keys[table]
-			live, lk = fresh, &k
+		var err error
+		if live, lk, err = rereadTable(ctx, exec, ent.GetTable(), dialect); err != nil {
+			return err
 		}
 	}
-
+	var err error
 	if len(live) == 0 {
-		stmt, err := buildCreateTableSQL(ent, all, dialect)
-		if err != nil {
-			return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
-		}
-		if _, err := exec.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
+		err = createTable(ctx, exec, ent, all, dialect, deferred)
 	} else {
-		if err := addMissingColumns(ctx, exec, ent, all, dialect, live); err != nil {
-			return err
-		}
-		if lk != nil {
-			if err := convergeKey(ctx, exec, ent, all, dialect, *lk, deferred); err != nil {
-				return err
-			}
-		}
-		if err := ensureUniqueIndexes(ctx, exec, ent, dialect); err != nil {
-			return err
-		}
-		if err := refuseStaleUniques(ctx, exec, ent, dialect); err != nil {
-			return err
-		}
+		err = convergeTable(ctx, exec, ent, all, dialect, live, lk, deferred)
+	}
+	if err != nil {
+		return err
 	}
 
 	safeTable, err := query.SafeIdent(ent.GetTable())
 	if err != nil {
 		return fmt.Errorf("migrate %s: invalid table name %q: %w", ent.GetName(), ent.GetTable(), err)
 	}
-
 	for _, idx := range entityIndices(ent) {
 		if _, err := exec.ExecContext(ctx, indexDDL(dialect, safeTable, idx)); err != nil {
 			return fmt.Errorf("create index on %s: %w", ent.GetTable(), err)
 		}
 	}
 	return nil
+}
+
+func rereadTable(ctx context.Context, exec execQueryer, table string, dialect Dialect) (map[string]string, *liveKey, error) {
+	live, err := readEntityColumnsQ(ctx, exec, table, dialect)
+	if err != nil {
+		return nil, nil, fmt.Errorf("re-read columns for %s: %w", table, err)
+	}
+	if len(live) == 0 {
+		return nil, nil, nil
+	}
+	keys, err := readLiveKeysQ(ctx, exec, []string{table}, dialect)
+	if err != nil {
+		return nil, nil, fmt.Errorf("re-read the key of %s: %w", table, err)
+	}
+	k := keys[table]
+	return live, &k, nil
+}
+
+func createTable(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, deferred *[]SchemaChange) error {
+	stmt, err := buildCreateTableSQL(ent, all, dialect)
+	if err != nil {
+		return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
+	}
+	if _, err := exec.ExecContext(ctx, stmt); err != nil || all == nil {
+		return err
+	}
+	later, err := circleForeignKeys(ent, all, dialect)
+	if err != nil {
+		return err
+	}
+	for _, c := range later {
+		c.SQL = c.Down + ";\n" + c.SQL
+		*deferred = append(*deferred, c)
+	}
+	return nil
+}
+
+func convergeTable(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, live map[string]string, lk *liveKey, deferred *[]SchemaChange) error {
+	if err := addMissingColumns(ctx, exec, ent, all, dialect, live); err != nil {
+		return err
+	}
+	if lk != nil {
+		if err := convergeKey(ctx, exec, ent, all, dialect, *lk, deferred); err != nil {
+			return err
+		}
+	}
+	if err := ensureUniqueIndexes(ctx, exec, ent, dialect); err != nil {
+		return err
+	}
+	return refuseStaleUniques(ctx, exec, ent, dialect)
 }
 
 func addMissingColumns(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, preRead map[string]string) error {

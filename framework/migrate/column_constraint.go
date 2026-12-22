@@ -52,12 +52,12 @@ type recordedColumnDef struct {
 // recordedColumnDefs reads the column definitions of a buildCreateTableSQL
 // statement, leaving out its PRIMARY KEY and FOREIGN KEY table constraints.
 func recordedColumnDefs(ddl string) ([]recordedColumnDef, bool) {
-	_, body, ok := strings.Cut(ddl, " (\n\t")
+	_, defs, ok := recordedDefs(ddl)
 	if !ok {
 		return nil, false
 	}
 	var out []recordedColumnDef
-	for _, def := range splitColumnDefs(strings.TrimSuffix(body, "\n)")) {
+	for _, def := range defs {
 		name, rest, _ := strings.Cut(def, " ")
 		if (strings.EqualFold(name, "PRIMARY") || strings.EqualFold(name, "FOREIGN")) && strings.HasPrefix(strings.ToUpper(rest), "KEY") {
 			continue
@@ -66,6 +66,16 @@ func recordedColumnDefs(ddl string) ([]recordedColumnDef, bool) {
 		out = append(out, recordedColumnDef{name: unquoteDDLIdent(name), head: head, dflt: dflt})
 	}
 	return out, true
+}
+
+// recordedDefs splits a buildCreateTableSQL statement into what comes before
+// its parenthesis and the definitions in it.
+func recordedDefs(ddl string) (head string, defs []string, ok bool) {
+	head, body, ok := strings.Cut(ddl, " (\n\t")
+	if !ok {
+		return ddl, nil, false
+	}
+	return head, splitColumnDefs(strings.TrimSuffix(body, "\n)")), true
 }
 
 func splitColumnDefs(body string) []string {
