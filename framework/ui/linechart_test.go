@@ -67,6 +67,16 @@ func TestLineChartShowLegendEmitsCircles(t *testing.T) {
 	if !strings.Contains(h, "<circle ") {
 		t.Errorf("ShowLegend should emit a swatch <circle>:\n%s", h)
 	}
+	dashed := string(LineChart(LineChartConfig{
+		ShowLegend: true,
+		Series: []LineSeries{
+			{Name: "Now", Values: []float64{1, 2}, Color: "primary"},
+			{Name: "Prev", Values: []float64{1, 2}, Color: "info", Dashed: true},
+		},
+	}))
+	if !strings.Contains(dashed, `<line `) || !strings.Contains(dashed, `fui-line-chart__line--info fui-line-chart__line--dashed`) {
+		t.Errorf("ShowLegend should emit a dashed <line> swatch for dashed series:\n%s", dashed)
+	}
 }
 
 func TestLineChartXLabelsEmitText(t *testing.T) {

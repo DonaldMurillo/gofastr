@@ -95,14 +95,15 @@ func (p *Plugin) finishVisitor(vt *itel.VisitorTracker, r *http.Request, u any, 
 	vt.Observe(ev)
 }
 
-// maybeSetSeenCookie sets the stateless 1-bit boolean cookie ("gf_seen=1") to
-// detect new vs returning browsers with zero unique identifier on client or
-// server, falling back to Sec-Fetch-Site arrivals when NoVisitorCookie is set.
+// maybeSetSeenCookie sets the opt-in stateless 1-bit boolean cookie
+// ("gf_seen=1") when Config.VisitorCookie is true. When VisitorCookie is false
+// (the default), no cookie is set so cached responses stay cookieless and new
+// anonymous browsers fall back to Sec-Fetch-Site document arrivals.
 func (p *Plugin) maybeSetSeenCookie(w http.ResponseWriter, r *http.Request, arrival bool) bool {
 	if isLikelyBot(r.UserAgent()) {
 		return false
 	}
-	if p.cfg.NoVisitorCookie {
+	if !p.cfg.VisitorCookie {
 		return arrival
 	}
 	if !isHTMLGet(r) {
@@ -118,7 +119,7 @@ func (p *Plugin) maybeSetSeenCookie(w http.ResponseWriter, r *http.Request, arri
 		MaxAge:   365 * 24 * 60 * 60,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil,
+		Secure:   handler.IsHTTPS(r),
 	})
 	return true
 }

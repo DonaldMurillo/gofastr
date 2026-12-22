@@ -18,8 +18,10 @@ const (
 	hllSparseCap = 96
 )
 
-// HLL is a non-reversible, mergeable distinct-count sketch.
-// It stores only leading-zero register heights, never input identifiers.
+// HLL is a mergeable distinct-count sketch (10-bit = 1024 registers).
+// It stores only leading-zero register heights of pre-hashed 64-bit digests,
+// never raw input identifiers. When fed keyed HMAC hashes whose key lives
+// alongside the sketch, treat the combined directory as pseudonymous data.
 type HLL struct {
 	regs []uint8 // nil until promoted or populated
 	// sparse maps register index -> max rho when small, keeping tiny
@@ -211,52 +213,94 @@ func (h *HLL) Clone() *HLL {
 	return cp
 }
 
-// SeenBloom is a fixed-size, non-reversible Bloom filter (16 KiB = 131,072 bits,
-// 4 hashes) that detects whether a keyed hash has been seen before without
-// storing any user identifier. At 10,000 distinct users its false-positive rate
-// is ~0.5%.
-type SeenBloom struct {
-	bits [16 << 10]byte
-}
+const (
+	seenBloomGenBytes = 32 << 10 // 32 KiB per generation (262,144 bits)
+	seenBloomBytes    = 2 * seenBloomGenBytes
+	bloomGenBits      = uint64(seenBloomGenBytes) * 8
+	// Rotate active -> prev once 40% of active bits are set (~33k new accounts
+	// per generation), keeping combined false-positive rate under ~5% at any scale.
+	bloomRotateBits = int(bloomGenBits * 2 / 5)
+)
 
-const bloomBits = uint64(len(SeenBloom{}.bits)) * 8
+// SeenBloom is a fixed-size, two-generation sliding Bloom filter (64 KiB =
+// two 32 KiB generations, 4 hashes) that detects whether a pseudonymous keyed
+// hash has been seen recently without saturating as an app grows past tens of
+// thousands of accounts.
+type SeenBloom struct {
+	active     [seenBloomGenBytes]byte
+	prev       [seenBloomGenBytes]byte
+	activeBits int
+}
 
 // TestAndAdd reports whether h1/h2 was NOT previously seen (true = new) and
-// marks it seen.
+// marks it seen in the active generation, rotating when active reaches 40% fill.
 func (b *SeenBloom) TestAndAdd(h1, h2 uint64) (isNew bool) {
+	inPrev := true
+	inActive := true
 	for i := range uint64(4) {
-		pos := (h1 + i*h2) % bloomBits
+		pos := (h1 + i*h2) % bloomGenBits
 		mask := byte(1 << (pos & 7))
-		if b.bits[pos>>3]&mask == 0 {
-			isNew = true
-			b.bits[pos>>3] |= mask
+		idx := pos >> 3
+		if b.prev[idx]&mask == 0 {
+			inPrev = false
+		}
+		if b.active[idx]&mask == 0 {
+			inActive = false
+			b.active[idx] |= mask
+			b.activeBits++
 		}
 	}
-	return isNew
+	if b.activeBits > bloomRotateBits {
+		b.prev = b.active
+		clear(b.active[:])
+		b.activeBits = 0
+	}
+	return !inActive && !inPrev
 }
 
-// Bytes returns the raw 16 KiB bitset for persistence.
-func (b *SeenBloom) Bytes() []byte { return b.bits[:] }
+// Bytes returns the raw 64 KiB two-generation bitset for persistence.
+func (b *SeenBloom) Bytes() []byte {
+	out := make([]byte, seenBloomBytes)
+	copy(out[:seenBloomGenBytes], b.active[:])
+	copy(out[seenBloomGenBytes:], b.prev[:])
+	return out
+}
 
-// Merge ORs every bit of other into b and reports whether any bit changed.
+// Merge ORs other's generations into b and reports whether any bit changed.
 func (b *SeenBloom) Merge(other *SeenBloom) (changed bool) {
 	if b == nil || other == nil {
 		return false
 	}
-	for i := range b.bits {
-		if next := b.bits[i] | other.bits[i]; next != b.bits[i] {
-			b.bits[i] = next
+	for i := range b.active {
+		if next := b.active[i] | other.active[i]; next != b.active[i] {
+			b.activeBits += bits.OnesCount8(next ^ b.active[i])
+			b.active[i] = next
 			changed = true
 		}
+		if next := b.prev[i] | other.prev[i]; next != b.prev[i] {
+			b.prev[i] = next
+			changed = true
+		}
+	}
+	if b.activeBits > bloomRotateBits {
+		b.prev = b.active
+		clear(b.active[:])
+		b.activeBits = 0
+		changed = true
 	}
 	return changed
 }
 
-// Load replaces the bitset if len(p) matches.
+// Load replaces the two-generation bitset if len(p) matches.
 func (b *SeenBloom) Load(p []byte) bool {
-	if len(p) != len(b.bits) {
+	if len(p) != seenBloomBytes {
 		return false
 	}
-	copy(b.bits[:], p)
+	copy(b.active[:], p[:seenBloomGenBytes])
+	copy(b.prev[:], p[seenBloomGenBytes:])
+	b.activeBits = 0
+	for _, v := range b.active {
+		b.activeBits += bits.OnesCount8(v)
+	}
 	return true
 }

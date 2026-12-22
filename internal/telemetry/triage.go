@@ -3,6 +3,7 @@ package telemetry
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -54,6 +55,26 @@ func OpenTriage(dir string) (*TriageStore, error) {
 		return nil, err
 	}
 	return &TriageStore{root: root, items: items}, nil
+}
+
+// OpenTriageRecover loads triage.json inside dir; if the file is corrupt,
+// empty, oversized, or invalid, it quarantines the bad file under a timestamped
+// backup name and returns an empty TriageStore alongside the quarantine name
+// and original load error so callers can warn without blocking startup.
+func OpenTriageRecover(dir string) (*TriageStore, string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	items, loadErr := loadTriageFile(root)
+	if loadErr == nil {
+		return &TriageStore{root: root, items: items}, "", nil
+	}
+	backup := fmt.Sprintf("%s.corrupt.%d", triageFile, time.Now().UTC().UnixNano())
+	if rerr := root.Rename(triageFile, backup); rerr != nil {
+		backup = ""
+	}
+	return &TriageStore{root: root, items: map[string]IssueTriage{}}, backup, loadErr
 }
 
 func loadTriageFile(root *os.Root) (map[string]IssueTriage, error) {
@@ -260,7 +281,8 @@ func persistTriage(root *os.Root, data []byte) error {
 		return err
 	}
 	_, werr := f.Write(data)
-	if err := errors.Join(werr, f.Close()); err != nil {
+	serr := f.Sync()
+	if err := errors.Join(werr, serr, f.Close()); err != nil {
 		_ = root.Remove(tmp)
 		return err
 	}

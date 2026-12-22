@@ -470,12 +470,28 @@ func requestedTraceID(q url.Values, rowsOnly bool) (string, bool) {
 	return "", false
 }
 
+type reqFilter struct {
+	path, show, route, issue, search, minMS, maxMS, sinceP, untilP, wkey string
+	minDur, maxDur                                                       time.Duration
+	since, until                                                         time.Time
+}
+
+func (f reqFilter) link(extra ...string) string {
+	args := []string{
+		"show", f.show, "route", f.route, "issue", f.issue, "q", f.search,
+		"min_ms", f.minMS, "max_ms", f.maxMS, "since", f.sinceP, "until", f.untilP, "window", f.wkey,
+	}
+	args = append(args, extra...)
+	return link(f.path, args...)
+}
+
 func (s *Screens) renderRequestsList(ctx context.Context, store *itel.Store, q url.Values, header render.HTML, rowsOnly bool) render.HTML {
 	show, route, issue := choice(q, "show"), param(q, "route"), param(q, "issue")
 	search := strings.TrimSpace(param(q, "q"))
 	win, from := s.pickWindow(q)
 	cur := readCursor(q)
-	lo, hi, oldestFirst := cur.bounds(from)
+	since, until := parseLogBounds(q)
+	lo, hi, oldestFirst := applyLogBounds(cur, from, since, until)
 	minDur, maxDur := parseDurRange(q)
 	tq := itel.TraceQuery{Route: route, Search: search, Issue: issue, From: lo, To: hi, MinDur: minDur, MaxDur: maxDur, OldestFirst: oldestFirst}
 	show = s.narrowByShow(&tq, show)
@@ -485,34 +501,38 @@ func (s *Screens) renderRequestsList(ctx context.Context, store *itel.Store, q u
 		return page(s.tabNav(ctx, tabRequests), header, problem(ctx, i18nui.TelemetryLoadFailed))
 	}
 	traces, hasNewer, hasOlder := trim(cur, traces, requestsPerPage)
-	path, wkey := s.RequestsPath(), windowParam(win.key)
-	minMS, maxMS := param(q, "min_ms"), param(q, "max_ms")
-	heatmap := s.maybeRequestHeatmap(ctx, store, tq, cur, win, from, len(traces), path, show, route, issue, search, wkey)
-	topPager, table := s.requestsTableAndPager(ctx, traces, cur, hasNewer, hasOlder, path, show, route, issue, search, minMS, maxMS, wkey, minDur, maxDur)
+	f := reqFilter{
+		path: s.RequestsPath(), show: show, route: route, issue: issue, search: search,
+		minMS: param(q, "min_ms"), maxMS: param(q, "max_ms"),
+		sinceP: cursorParam(since), untilP: cursorParam(until),
+		wkey: windowParam(win.key), minDur: minDur, maxDur: maxDur, since: since, until: until,
+	}
+	heatmap := s.maybeRequestHeatmap(ctx, store, tq, cur, win, from, len(traces), f)
+	topPager, table := s.requestsTableAndPager(ctx, traces, cur, hasNewer, hasOlder, f)
 	if rowsOnly {
 		return page(heatmap, topPager, table)
 	}
-	filters := s.requestsFilterToolbar(ctx, path, show, route, issue, search, minMS, maxMS, win.key)
-	routeChip := s.requestsChips(ctx, path, show, route, issue, search, minMS, maxMS, wkey, minDur, maxDur)
-	narrowed := route != "" || issue != "" || search != "" || minDur > 0 || maxDur > 0
+	filters := s.requestsFilterToolbar(ctx, f, win.key)
+	chips := s.requestsChips(ctx, f)
+	narrowed := route != "" || issue != "" || search != "" || minDur > 0 || maxDur > 0 || !since.IsZero() || !until.IsZero()
 	live := s.keepsCurrent(cur, win, narrowed)
 	var src string
 	if live {
-		src = link(s.Live("requests"), "show", show, "route", route, "issue", issue, "window", wkey)
+		src = link(s.Live("requests"), "show", show, "route", route, "issue", issue, "window", f.wkey)
 	}
 	header = ui.PageHeader(ui.PageHeaderConfig{
 		Title:    i18nui.TelemetryRequests.Text(ctx),
 		Subtitle: i18nui.TelemetryRequestsSub.Text(ctx),
 		Actions:  s.liveBadge(ctx, live),
 	})
-	return page(s.tabNav(ctx, tabRequests), header, s.firing(ctx), filters, routeChip, s.rows(live, src, heatmap, topPager, table))
+	return page(s.tabNav(ctx, tabRequests), header, s.firing(ctx), filters, chips, s.rows(live, src, heatmap, topPager, table))
 }
 
-func (s *Screens) maybeRequestHeatmap(ctx context.Context, store *itel.Store, tq itel.TraceQuery, cur cursor, win window, from time.Time, count int, path, show, route, issue, search, wkey string) render.HTML {
-	if cur.set() || win.span == 0 || count == 0 {
+func (s *Screens) maybeRequestHeatmap(ctx context.Context, store *itel.Store, tq itel.TraceQuery, cur cursor, win window, from time.Time, count int, f reqFilter) render.HTML {
+	if cur.set() || win.span == 0 || count == 0 || !f.since.IsZero() || !f.until.IsZero() {
 		return ""
 	}
-	return s.requestHeatmap(ctx, store, tq, from, s.now(), func(band itel.LatencyBand) string {
+	return s.requestHeatmap(ctx, store, tq, from, s.now(), func(band itel.LatencyBand, colFrom, colTo time.Time) string {
 		minStr, maxStr := "", ""
 		if band.Min > 0 {
 			minStr = strconv.FormatInt(band.Min.Milliseconds(), 10)
@@ -520,22 +540,26 @@ func (s *Screens) maybeRequestHeatmap(ctx context.Context, store *itel.Store, tq
 		if band.Max > 0 {
 			maxStr = strconv.FormatInt(band.Max.Milliseconds(), 10)
 		}
-		return link(path, "show", show, "route", route, "issue", issue, "q", search, "min_ms", minStr, "max_ms", maxStr, "window", wkey)
+		nf := f
+		nf.minMS, nf.maxMS = minStr, maxStr
+		nf.sinceP, nf.untilP = cursorParam(colFrom), cursorParam(colTo)
+		return nf.link()
 	})
 }
 
-func (s *Screens) requestsFilterToolbar(ctx context.Context, path, show, route, issue, search, minMS, maxMS, winKey string) render.HTML {
+func (s *Screens) requestsFilterToolbar(ctx context.Context, f reqFilter, winKey string) render.HTML {
 	carried := slices.DeleteFunc([]ui.HiddenField{
-		{Name: "route", Value: route}, {Name: "issue", Value: issue},
-		{Name: "min_ms", Value: minMS}, {Name: "max_ms", Value: maxMS},
+		{Name: "route", Value: f.route}, {Name: "issue", Value: f.issue},
+		{Name: "min_ms", Value: f.minMS}, {Name: "max_ms", Value: f.maxMS},
+		{Name: "since", Value: f.sinceP}, {Name: "until", Value: f.untilP},
 	}, func(h ui.HiddenField) bool { return h.Value == "" })
 	return ui.FilterToolbar(ui.FilterToolbarConfig{
-		Action: path, ClientNavigation: true, Dropdown: true, Compact: true, Ctx: ctx,
+		Action: f.path, ClientNavigation: true, Dropdown: true, Compact: true, Ctx: ctx,
 		Label: i18nui.TelemetryFilters.Text(ctx), ApplyLabel: i18nui.TelemetryFind.Text(ctx),
-		Search: &ui.FilterSearch{Name: "q", Value: search, Label: i18nui.TelemetrySearchRequests.Text(ctx), Placeholder: i18nui.TelemetrySearchRequestsHint.Text(ctx)},
+		Search: &ui.FilterSearch{Name: "q", Value: f.search, Label: i18nui.TelemetrySearchRequests.Text(ctx), Placeholder: i18nui.TelemetrySearchRequestsHint.Text(ctx)},
 		Facets: []ui.Facet{
 			{
-				Name: "show", Label: i18nui.TelemetryShow.Text(ctx), Value: show,
+				Name: "show", Label: i18nui.TelemetryShow.Text(ctx), Value: f.show,
 				Options: []ui.FacetOption{
 					{Label: i18nui.TelemetryShowAll.Text(ctx), Value: ""},
 					{Label: i18nui.TelemetryShowFailed.Text(ctx), Value: "failed"},
@@ -550,17 +574,38 @@ func (s *Screens) requestsFilterToolbar(ctx context.Context, path, show, route, 
 	})
 }
 
-func (s *Screens) requestsChips(ctx context.Context, path, show, route, issue, search, minMS, maxMS, wkey string, minDur, maxDur time.Duration) render.HTML {
-	return requestFilterChips(ctx, route, issue, search, minDur, maxDur,
-		link(path, "show", show, "issue", issue, "q", search, "min_ms", minMS, "max_ms", maxMS, "window", wkey),
-		link(path, "show", show, "route", route, "q", search, "min_ms", minMS, "max_ms", maxMS, "window", wkey),
-		link(path, "show", show, "route", route, "issue", issue, "min_ms", minMS, "max_ms", maxMS, "window", wkey),
-		link(path, "show", show, "route", route, "issue", issue, "q", search, "window", wkey))
+func (s *Screens) requestsChips(ctx context.Context, f reqFilter) render.HTML {
+	noRoute := f
+	noRoute.route = ""
+	noIssue := f
+	noIssue.issue = ""
+	noSearch := f
+	noSearch.search = ""
+	noDur := f
+	noDur.minMS, noDur.maxMS = "", ""
+	noTime := f
+	noTime.sinceP, noTime.untilP = "", ""
+	chips := requestFilterChips(ctx, f.route, f.issue, f.search, f.minDur, f.maxDur,
+		noRoute.link(), noIssue.link(), noSearch.link(), noDur.link())
+	if !f.since.IsZero() || !f.until.IsZero() {
+		now := s.now()
+		fromText, toText := "…", "…"
+		if !f.since.IsZero() {
+			fromText = barTime(ctx, f.since, now)
+		}
+		if !f.until.IsZero() {
+			toText = barTime(ctx, f.until, now)
+		}
+		chips = page(chips, ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter},
+			ui.Tag(ui.TagConfig{Ctx: ctx, Label: i18nui.TelemetryTimeFilter.Text(ctx, map[string]any{"from": fromText, "to": toText}), Variant: ui.StatusInfo}),
+			ui.Link(ui.LinkConfig{Href: noTime.link(), Text: i18nui.TelemetryFilterClear.Text(ctx), Variant: ui.LinkMuted})))
+	}
+	return chips
 }
 
-func (s *Screens) requestsTableAndPager(ctx context.Context, traces []itel.TraceSummary, cur cursor, hasNewer, hasOlder bool, path, show, route, issue, search, minMS, maxMS, wkey string, minDur, maxDur time.Duration) (topPager, table render.HTML) {
+func (s *Screens) requestsTableAndPager(ctx context.Context, traces []itel.TraceSummary, cur cursor, hasNewer, hasOlder bool, f reqFilter) (topPager, table render.HTML) {
 	emptySub := i18nui.TelemetryRequestsEmptySub
-	if route != "" || issue != "" || search != "" || minDur > 0 || maxDur > 0 {
+	if f.route != "" || f.issue != "" || f.search != "" || f.minDur > 0 || f.maxDur > 0 || !f.since.IsZero() || !f.until.IsZero() {
 		emptySub = i18nui.TelemetryRequestsEmptyNarrow
 	}
 	cols := []ui.Column{
@@ -570,8 +615,7 @@ func (s *Screens) requestsTableAndPager(ctx context.Context, traces []itel.Trace
 		{Key: "time", Header: i18nui.TelemetryColTime.Text(ctx), Phone: ui.PhoneSubtitle},
 	}
 	rows := s.requestRows(ctx, traces, func(traceID string) string {
-		return link(path, "show", show, "route", route, "issue", issue, "q", search, "min_ms", minMS, "max_ms", maxMS, "window", wkey,
-			"before", cursorParam(cur.before), "after", cursorParam(cur.after), "trace", traceID) + atTop
+		return f.link("before", cursorParam(cur.before), "after", cursorParam(cur.after), "trace", traceID) + atTop
 	})
 	var newest, oldest time.Time
 	if len(traces) > 0 {
@@ -579,7 +623,7 @@ func (s *Screens) requestsTableAndPager(ctx context.Context, traces []itel.Trace
 	}
 	newerAt, olderAt := neighbours(len(traces), hasNewer, hasOlder, newest, oldest)
 	nav := pagerNav(ctx, cur, len(traces), newerAt, olderAt, func(before, after string) string {
-		return link(path, "show", show, "route", route, "issue", issue, "q", search, "min_ms", minMS, "max_ms", maxMS, "window", wkey, "before", before, "after", after) + atTop
+		return f.link("before", before, "after", after) + atTop
 	})
 	table = ui.DataTableRows(ui.DataTableConfig{
 		Ctx: ctx, Caption: i18nui.TelemetryRequests.Text(ctx), CaptionHidden: true,
@@ -608,22 +652,21 @@ func parseDurRange(q url.Values) (minDur, maxDur time.Duration) {
 	return minDur, maxDur
 }
 
-func (s *Screens) requestHeatmap(ctx context.Context, store *itel.Store, q itel.TraceQuery, from, to time.Time, cellHref func(itel.LatencyBand) string) render.HTML {
-	const cols = 16
-	grid, step, err := store.TraceHeatmap(q, from, to, cols, time.Second)
-	if err != nil || len(grid) == 0 {
-		return ""
-	}
-	hasAny := false
+func gridHasPositive(grid [][]float64) bool {
 	for _, row := range grid {
 		for _, v := range row {
 			if v > 0 {
-				hasAny = true
-				break
+				return true
 			}
 		}
 	}
-	if !hasAny {
+	return false
+}
+
+func (s *Screens) requestHeatmap(ctx context.Context, store *itel.Store, q itel.TraceQuery, from, to time.Time, cellHref func(itel.LatencyBand, time.Time, time.Time) string) render.HTML {
+	const cols = 12
+	grid, step, err := store.TraceHeatmap(q, from, to, cols, time.Second)
+	if err != nil || !gridHasPositive(grid) {
 		return ""
 	}
 	rowLabels := make([]string, len(itel.HeatmapBands))
@@ -640,16 +683,18 @@ func (s *Screens) requestHeatmap(ctx context.Context, store *itel.Store, q itel.
 		Cols:       colLabels,
 		Values:     grid,
 		Color:      "info",
-		Width:      920,
+		Width:      640,
 		FullWidth:  true,
 		ShowLegend: true,
 		LabelledBy: "telemetry-heatmap-title",
 		Format:     func(v float64) string { return i18n.Number(ctx, int(v)) },
-		CellHref: func(r, _ int) string {
-			if r >= 0 && r < len(itel.HeatmapBands) {
-				return cellHref(itel.HeatmapBands[r])
+		CellHref: func(r, c int) string {
+			if r < 0 || r >= len(itel.HeatmapBands) || c < 0 || c >= cols {
+				return ""
 			}
-			return ""
+			colFrom := from.Add(time.Duration(c) * step)
+			colTo := minTime(colFrom.Add(step), to)
+			return cellHref(itel.HeatmapBands[r], colFrom, colTo)
 		},
 	})
 	return ui.Card(ui.CardConfig{
@@ -658,6 +703,13 @@ func (s *Screens) requestHeatmap(ctx context.Context, store *itel.Store, q itel.
 		Description:  i18nui.TelemetryHeatmapSub.Text(ctx),
 		HeadingLevel: 2,
 	}, hm)
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return b
+	}
+	return a
 }
 
 func (s *Screens) narrowByShow(tq *itel.TraceQuery, show string) string {
@@ -1115,8 +1167,8 @@ func detectNPlusOne(ctx context.Context, tr itel.Trace) render.HTML {
 	if worst.count < 5 {
 		return ""
 	}
-	if len(worstQ) > 96 {
-		worstQ = worstQ[:95] + "…"
+	if runes := []rune(worstQ); len(runes) > 96 {
+		worstQ = string(runes[:95]) + "…"
 	}
 	return ui.Callout(ui.CalloutConfig{Variant: ui.StatusWarning}, render.Text(i18nui.TelemetryNPlusOne.Text(ctx, map[string]any{
 		"query":    worstQ,
@@ -1242,12 +1294,12 @@ func (s *Screens) Issues(ctx context.Context) render.HTML {
 	win, from := s.pickWindow(q)
 	now := s.now()
 	stateFilter, search := choice(q, "state"), strings.TrimSpace(param(q, "q"))
-	issues, leftOut, err := store.Issues(from, time.Time{}, itel.MaxIssues)
+	allIssues, leftOut, err := store.Issues(from, time.Time{}, itel.MaxIssues)
 	if err != nil {
 		slog.ErrorContext(ctx, "telemetry: list issues", "err", err)
 		return page(s.tabNav(ctx, tabIssues), header, problem(ctx, i18nui.TelemetryLoadFailed))
 	}
-	issues = filterIssues(issues, s.tel.Triage(), stateFilter, search, now)
+	issues := filterIssues(allIssues, s.tel.Triage(), stateFilter, search, now)
 	if len(issues) > issuesShown {
 		for _, is := range issues[issuesShown:] {
 			leftOut += is.Count
@@ -1260,13 +1312,17 @@ func (s *Screens) Issues(ctx context.Context) render.HTML {
 	if leftOut > 0 {
 		note = ui.Callout(ui.CalloutConfig{Variant: ui.StatusWarning, Standing: true}, render.Text(i18nui.TelemetryIssuesLeftOut.Text(ctx, map[string]any{"n": i18n.Number(ctx, leftOut)})))
 	}
+	selID := param(q, "sel")
 	if len(issues) == 0 {
+		if card := s.issueNotInViewCard(ctx, selID, findIssue(allIssues, selID), stateFilter, search, wkey, now); card != "" {
+			return page(s.tabNav(ctx, tabIssues), header, s.firing(ctx), filters, note, card)
+		}
 		empty := ui.EmptyState(ui.EmptyStateConfig{
 			Title: i18nui.TelemetryIssuesEmpty.Text(ctx), HeadingLevel: 2, Description: i18nui.TelemetryIssuesEmptySub.Text(ctx),
 		})
 		return page(s.tabNav(ctx, tabIssues), header, s.firing(ctx), filters, note, empty)
 	}
-	inbox := s.buildIssuesInbox(ctx, store, issues, param(q, "sel"), stateFilter, search, wkey, from, now)
+	inbox := s.buildIssuesInbox(ctx, store, allIssues, issues, selID, stateFilter, search, wkey, from, now)
 	return page(s.tabNav(ctx, tabIssues), header, s.firing(ctx), filters, note, inbox)
 }
 
@@ -1333,28 +1389,84 @@ func issueIDs(issues []itel.Issue) []string {
 	return ids
 }
 
-func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, issues []itel.Issue, selID, stateFilter, search, wkey string, from, now time.Time) render.HTML {
-	activeID := selID
-	if activeID == "" {
-		activeID = issues[0].ID
+func findIssue(all []itel.Issue, id string) *itel.Issue {
+	if id == "" {
+		return nil
 	}
+	for i := range all {
+		if all[i].ID == id {
+			cp := all[i]
+			return &cp
+		}
+	}
+	return nil
+}
+
+func (s *Screens) issueNotInViewCard(ctx context.Context, selID string, found *itel.Issue, stateFilter, search, wkey string, now time.Time) render.HTML {
+	if !isHexLen(selID, 16) {
+		return ""
+	}
+	var last time.Time
+	var httpStatus int
+	title, eyebrow := i18nui.TelemetryIssueDetail.Text(ctx), ""
+	if found != nil {
+		last, httpStatus, eyebrow = found.Last, found.Status, found.Route
+		title = found.Err
+		if title == "" {
+			title = i18nui.TelemetryIssueNoError.Text(ctx)
+		}
+	}
+	st := s.tel.Triage().EffectiveStatus(selID, last, now)
+	if found == nil && st == itel.IssueOpen {
+		return ""
+	}
+	var actions render.HTML
+	if s.TriageURL != "" && (st == itel.IssueResolved || st == itel.IssueMuted) {
+		ret := link(s.IssuesPath(), "sel", selID, "state", stateFilter, "q", search, "window", wkey)
+		actions = s.triageFormButton(ctx, selID, "reopen", ret, i18nui.TelemetryIssueReopen.Text(ctx), ui.ButtonSecondary)
+	}
+	return ui.RecordSummary(ui.RecordSummaryConfig{
+		Tone: issueTone(st, httpStatus), Eyebrow: eyebrow, Title: title, HeadingLevel: 2,
+		Description: i18nui.TelemetryIssueNotInView.Text(ctx),
+		Status:      issueStatusBadge(ctx, st),
+		Actions:     actions,
+		Footer: ui.LinkButton(ui.LinkButtonConfig{
+			Label:   i18nui.TelemetryViewAllIssues.Text(ctx),
+			Href:    link(s.IssuesPath(), "sel", selID, "q", search, "window", wkey),
+			Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall,
+		}),
+	})
+}
+
+func (s *Screens) buildIssuesInbox(ctx context.Context, store *itel.Store, allIssues, issues []itel.Issue, selID, stateFilter, search, wkey string, from, now time.Time) render.HTML {
 	affected, err := store.IssuesAffected(from, now, issueIDs(issues), s.tel.Visitors())
 	if err != nil {
 		slog.WarnContext(ctx, "telemetry: read affected users for issues", "err", err)
 	}
-	var selected *itel.Issue
+	selected := findIssue(issues, selID)
+	activeID := ""
+	if selected != nil {
+		activeID = selected.ID
+	} else if selID == "" {
+		activeID = issues[0].ID
+	}
 	rowCards := make([]render.HTML, len(issues))
 	for i, is := range issues {
-		if selID != "" && is.ID == selID {
-			cp := is
-			selected = &cp
-		}
 		rowCards[i] = s.issueRowCard(ctx, is, affected[is.ID], is.ID == activeID, stateFilter, search, wkey, now)
 	}
 	var detail render.HTML
-	if selected != nil {
+	switch {
+	case selected != nil:
 		detail = s.issueDetailCard(ctx, store, *selected, affected[selected.ID], now, stateFilter, search, wkey)
-	} else {
+	case selID != "":
+		detail = s.issueNotInViewCard(ctx, selID, findIssue(allIssues, selID), stateFilter, search, wkey, now)
+		if detail == "" {
+			detail = ui.EmptyState(ui.EmptyStateConfig{
+				Title: i18nui.TelemetryIssueDetail.Text(ctx), HeadingLevel: 2,
+				Description: i18nui.TelemetryIssueNotInView.Text(ctx),
+			})
+		}
+	default:
 		detail = ui.ListDetailPlaceholder(s.issueDetailCard(ctx, store, issues[0], affected[issues[0].ID], now, stateFilter, search, wkey))
 	}
 	return ui.ListDetail(ui.ListDetailConfig{
@@ -1692,11 +1804,12 @@ func (s *Screens) logsFilterToolbar(ctx context.Context, path, levelKey, text, w
 	if all != "" {
 		quietNote, quietLink, quietHref = i18nui.TelemetryQuietShown, i18nui.TelemetryQuietHide, link(path, "level", levelKey, "q", text, "window", wkey, "since", sinceP, "until", untilP)
 	}
-	tools := []render.HTML{ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter, NoWrap: true},
+	meta := []render.HTML{
 		ui.Muted(render.Text(quietNote.Text(ctx))),
-		ui.Link(ui.LinkConfig{Href: quietHref, Text: quietLink.Text(ctx)}))}
+		ui.Link(ui.LinkConfig{Href: quietHref, Text: quietLink.Text(ctx)}),
+	}
 	if sinceP != "" || untilP != "" {
-		tools = append(tools, ui.Link(ui.LinkConfig{
+		meta = append(meta, ui.Link(ui.LinkConfig{
 			Href:    link(path, "level", levelKey, "q", text, "window", wkey, "all", all),
 			Text:    i18nui.TelemetryShowAll.Text(ctx),
 			Variant: ui.LinkMuted,
@@ -1711,7 +1824,7 @@ func (s *Screens) logsFilterToolbar(ctx context.Context, path, levelKey, text, w
 		{Name: "since", Value: sinceP},
 		{Name: "until", Value: untilP},
 	}, func(h ui.HiddenField) bool { return h.Value == "" })
-	return ui.FilterToolbar(ui.FilterToolbarConfig{
+	toolbar := ui.FilterToolbar(ui.FilterToolbarConfig{
 		Action: path, ClientNavigation: true, Dropdown: true, Compact: true, Ctx: ctx,
 		Label: i18nui.TelemetryFilters.Text(ctx), ApplyLabel: i18nui.TelemetrySearch.Text(ctx),
 		Search: &ui.FilterSearch{Name: "q", Value: text, Label: i18nui.TelemetrySearchLogs.Text(ctx), Placeholder: i18nui.TelemetrySearchHint.Text(ctx)},
@@ -1719,9 +1832,10 @@ func (s *Screens) logsFilterToolbar(ctx context.Context, path, levelKey, text, w
 			{Name: "level", Label: i18nui.TelemetryLevel.Text(ctx), Options: levelOpts, Value: levelKey},
 			windowFacet(ctx, winKey),
 		},
-		Tools:  tools,
 		Hidden: hidden,
 	})
+	return ui.Stack(ui.StackConfig{Gap: ui.GapXS}, toolbar,
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter}, meta...))
 }
 
 func (s *Screens) logHistogram(ctx context.Context, store *itel.Store, lq itel.LogQuery, from, to time.Time) render.HTML {
@@ -1734,9 +1848,9 @@ func (s *Screens) logHistogram(ctx context.Context, store *itel.Store, lq itel.L
 	for i, b := range buckets {
 		total += b.Total
 		color := "primary"
-		if b.Errors > 0 {
+		if b.Errors > 0 && b.Errors*5 >= b.Total {
 			color = "danger"
-		} else if b.Warns > 0 {
+		} else if b.Errors > 0 || (b.Warns > 0 && b.Warns*5 >= b.Total) {
 			color = "warning"
 		}
 		bars[i] = ui.BarChartBar{Label: barTime(ctx, b.Time, to), Value: float64(b.Total), Color: color}

@@ -364,19 +364,6 @@ func (s *Screens) inboxRow(ctx context.Context, is itel.Issue, aff int64, now ti
 	}
 }
 
-type legendItem struct {
-	label string
-	tone  ui.StatusVariant
-}
-
-func seriesLegend(items ...legendItem) render.HTML {
-	pills := make([]render.HTML, len(items))
-	for i, it := range items {
-		pills[i] = ui.StatusBadge(ui.StatusBadgeConfig{Label: it.label, Variant: it.tone})
-	}
-	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter}, pills...)
-}
-
 func buildChartMarkers(releases []itel.ReleaseMarker, first, now time.Time, step time.Duration, n int) []ui.ChartMarker {
 	var markers []ui.ChartMarker
 	for _, rm := range releases {
@@ -674,34 +661,30 @@ func millisText(ctx context.Context, v float64) string {
 
 func (s *Screens) requestsChartCard(ctx context.Context, sp span, d chartSeriesData, prevPoints []itel.StatsPoint, markers []ui.ChartMarker, first, now time.Time) render.HTML {
 	series := []ui.LineSeries{{Name: i18nui.TelemetrySeriesRequests.Text(ctx), Values: d.reqVals, Color: "primary", Area: true}}
-	var legend render.HTML
 	if n := min(len(prevPoints), len(d.reqVals)); n > 0 && anyPositive(prevPoints[:n]) {
 		prevVals := make([]float64, n)
 		for i, pp := range prevPoints[:n] {
 			prevVals[i] = float64(pp.N)
 		}
 		series = append(series, ui.LineSeries{Name: i18nui.TelemetrySeriesPrev.Text(ctx), Values: prevVals, Color: "info", Dashed: true})
-		legend = seriesLegend(legendItem{i18nui.TelemetrySeriesRequests.Text(ctx), ui.StatusInfo}, legendItem{i18nui.TelemetrySeriesPrev.Text(ctx), ui.StatusNeutral})
 	}
 	chart := ui.LineChart(ui.LineChartConfig{
-		Ctx: ctx, Width: chartWidth, Height: chartHeight, FullWidth: true, ShowAxis: true,
+		Ctx: ctx, Width: chartWidth, Height: chartHeight, FullWidth: true, ShowAxis: true, ShowLegend: len(series) > 1,
 		Markers: markers, LabelledBy: "telemetry-chart-requests-title", Series: series,
 	})
-	return s.wrapChartCardLegend(ctx, "telemetry-chart-requests", i18nui.TelemetryChartRequests, chartAbout(ctx, sp, d.reqBars, wholeCount), legend, chart, first, now, 2)
+	return s.wrapChartCard(ctx, "telemetry-chart-requests", i18nui.TelemetryChartRequests, chartAbout(ctx, sp, d.reqBars, wholeCount), chart, first, now, 2)
 }
 
 func (s *Screens) failedChartCard(ctx context.Context, sp span, d chartSeriesData, markers []ui.ChartMarker, first, now time.Time) render.HTML {
 	series := []ui.LineSeries{{Name: i18nui.TelemetrySeriesFailed.Text(ctx), Values: d.failVals, Color: "danger", Area: true}}
-	var legend render.HTML
 	if d.has4xx {
 		series = append(series, ui.LineSeries{Name: i18nui.TelemetrySeries4xx.Text(ctx), Values: d.s4Vals, Color: "warning"})
-		legend = seriesLegend(legendItem{i18nui.TelemetrySeriesFailed.Text(ctx), ui.StatusDanger}, legendItem{i18nui.TelemetrySeries4xx.Text(ctx), ui.StatusWarning})
 	}
 	chart := ui.LineChart(ui.LineChartConfig{
-		Ctx: ctx, Width: chartWidth, Height: chartHeight, FullWidth: true, ShowAxis: true,
+		Ctx: ctx, Width: chartWidth, Height: chartHeight, FullWidth: true, ShowAxis: true, ShowLegend: len(series) > 1,
 		Markers: markers, LabelledBy: "telemetry-chart-failed-title", Series: series,
 	})
-	return s.wrapChartCardLegend(ctx, "telemetry-chart-failed", i18nui.TelemetryChartFailed, chartAbout(ctx, sp, d.failBars, wholeCount), legend, chart, first, now, 2)
+	return s.wrapChartCard(ctx, "telemetry-chart-failed", i18nui.TelemetryChartFailed, chartAbout(ctx, sp, d.failBars, wholeCount), chart, first, now, 2)
 }
 
 func (s *Screens) latencyChartCard(ctx context.Context, sp span, d chartSeriesData, markers []ui.ChartMarker, first, now time.Time) render.HTML {
@@ -710,21 +693,16 @@ func (s *Screens) latencyChartCard(ctx context.Context, sp span, d chartSeriesDa
 		{Name: i18nui.TelemetrySeriesP95.Text(ctx), Values: d.p95Vals, Color: "warning", Area: true},
 		{Name: i18nui.TelemetrySeriesP50.Text(ctx), Values: d.p50Vals, Color: "info"},
 	}
-	legend := seriesLegend(
-		legendItem{i18nui.TelemetrySeriesP50.Text(ctx), ui.StatusInfo},
-		legendItem{i18nui.TelemetrySeriesP95.Text(ctx), ui.StatusWarning},
-		legendItem{i18nui.TelemetrySeriesP99.Text(ctx), ui.StatusDanger},
-	)
 	var slowRef *ui.ChartReference
 	if th := s.tel.SlowThreshold(); th > 0 {
 		slowRef = &ui.ChartReference{Value: float64(th.Microseconds()) / 1000, Label: ui.DurationText(ctx, th), Color: "warning"}
 	}
 	chart := ui.LineChart(ui.LineChartConfig{
-		Ctx: ctx, Width: chartWidth, Height: chartHeight, FullWidth: true, ShowAxis: true,
+		Ctx: ctx, Width: chartWidth, Height: chartHeight, FullWidth: true, ShowAxis: true, ShowLegend: true,
 		Markers: markers, Reference: slowRef, LabelledBy: "telemetry-chart-p95-title", Series: series,
 		FormatY: func(v float64) string { return millisText(ctx, v) },
 	})
-	return s.wrapChartCardLegend(ctx, "telemetry-chart-p95", i18nui.TelemetryChartP95, chartAbout(ctx, sp, d.p95Bars, millisText), legend, chart, first, now, 2)
+	return s.wrapChartCard(ctx, "telemetry-chart-p95", i18nui.TelemetryChartP95, chartAbout(ctx, sp, d.p95Bars, millisText), chart, first, now, 2)
 }
 
 func (s *Screens) usersChartCard(ctx context.Context, sp span, releases []itel.ReleaseMarker, vis itel.VisitorSummary, visPoints []itel.VisitorPoint, now time.Time) render.HTML {
@@ -738,18 +716,14 @@ func (s *Screens) usersChartCard(ctx context.Context, sp span, releases []itel.R
 	}
 	uFirst := visPoints[0].Time
 	uChart := ui.LineChart(ui.LineChartConfig{
-		Ctx: ctx, Width: chartWidth, Height: chartHeight, FullWidth: true, ShowAxis: true,
+		Ctx: ctx, Width: chartWidth, Height: chartHeight, FullWidth: true, ShowAxis: true, ShowLegend: true,
 		Markers: buildChartMarkers(releases, uFirst, now, sp.step, len(visPoints)), LabelledBy: "telemetry-chart-users-title",
 		Series: []ui.LineSeries{
 			{Name: i18nui.TelemetrySeriesUnique.Text(ctx), Values: uVals, Color: "primary", Area: true},
 			{Name: i18nui.TelemetrySeriesNew.Text(ctx), Values: nVals, Color: "success"},
 		},
 	})
-	uParts := []render.HTML{
-		seriesLegend(legendItem{i18nui.TelemetrySeriesUnique.Text(ctx), ui.StatusInfo}, legendItem{i18nui.TelemetrySeriesNew.Text(ctx), ui.StatusSuccess}),
-		uChart,
-		s.chartTimeRange(ctx, uFirst, now),
-	}
+	uParts := []render.HTML{uChart, s.chartTimeRange(ctx, uFirst, now)}
 	if prog := newUsersProgress(ctx, vis); prog != "" {
 		uParts = append(uParts, prog)
 	}
@@ -1027,17 +1001,8 @@ func (s *Screens) chartCard(ctx context.Context, sp span, id string, title i18n.
 }
 
 func (s *Screens) wrapChartCard(ctx context.Context, id string, title i18n.Phrase, about string, chart render.HTML, first, now time.Time, level int) render.HTML {
-	return s.wrapChartCardLegend(ctx, id, title, about, "", chart, first, now, level)
-}
-
-func (s *Screens) wrapChartCardLegend(ctx context.Context, id string, title i18n.Phrase, about string, legend, chart render.HTML, first, now time.Time, level int) render.HTML {
-	parts := make([]render.HTML, 0, 3)
-	if legend != "" {
-		parts = append(parts, legend)
-	}
-	parts = append(parts, chart, s.chartTimeRange(ctx, first, now))
 	return ui.Card(ui.CardConfig{Heading: title.Text(ctx), Description: about, ID: id, HeadingLevel: level},
-		ui.Stack(ui.StackConfig{Gap: ui.GapSM}, parts...))
+		ui.Stack(ui.StackConfig{Gap: ui.GapSM}, chart, s.chartTimeRange(ctx, first, now)))
 }
 
 func (s *Screens) chartTimeRange(ctx context.Context, first, now time.Time) render.HTML {

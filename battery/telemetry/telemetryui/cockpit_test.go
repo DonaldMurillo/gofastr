@@ -180,3 +180,209 @@ func TestTriageFormCarriesCSRFUnderMiddleware(t *testing.T) {
 		t.Fatalf("POST /telemetry/_triage with rendered _csrf = %d, want 303: %s", postRec.Code, postRec.Body.String())
 	}
 }
+
+func TestStandaloneMountMarksScreensNoCache(t *testing.T) {
+	dir := t.TempDir()
+	tel := telemetry.New(telemetry.Config{Dir: dir, ExternalTracerProvider: true})
+	uiApp := appui.NewApp("test")
+	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
+	app.Mount(uihost.New(uiApp))
+	app.RegisterPlugin(tel)
+	app.RegisterPlugin(telemetryui.New(tel, telemetryui.Config{Authorize: func(context.Context) bool { return true }}))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+
+	byPath := map[string]bool{}
+	for _, r := range uiApp.Routes() {
+		byPath[strings.TrimRight(r.Path, "/")] = r.NoScreenCache
+	}
+	for _, path := range []string{"/telemetry/overview", "/telemetry/requests", "/telemetry/issues", "/telemetry/logs"} {
+		if !byPath[path] {
+			t.Fatalf("standalone telemetry route %q missing NoScreenCache=true (routes=%v)", path, byPath)
+		}
+	}
+}
+
+func TestIssuesFiltersBeforeTruncatingList(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	var buf []byte
+	for i := range 105 {
+		traceID := strings.Repeat("a", 28) + string([]byte{'0' + byte(i/1000%10), '0' + byte(i/100%10), '0' + byte(i/10%10), '0' + byte(i%10)})
+		route := "/items/" + string([]byte{'a' + byte(i/26), 'a' + byte(i%26)})
+		errText := "err_" + route
+		// First 101 issues get 2 hits each so they rank ahead of the 4 older/single-hit issues at indices 101..104.
+		hits := 2
+		if i >= 101 {
+			hits = 1
+		}
+		for range hits {
+			buf = itel.AppendTrace(buf, itel.Trace{
+				Time: now.Add(-time.Duration(i+1) * time.Second), TraceID: traceID,
+				Route: "GET " + route, Status: 500, Error: true, Err: errText, Dur: 5 * time.Millisecond,
+			})
+		}
+	}
+	telemetrytest.Append(t, dir, itel.KindTraces, now.Add(-time.Minute), buf)
+
+	tel := telemetry.New(telemetry.Config{Dir: dir, ExternalTracerProvider: true})
+	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
+	app.Mount(uihost.New(appui.NewApp("test")))
+	app.RegisterPlugin(tel)
+	app.RegisterPlugin(telemetryui.New(tel, telemetryui.Config{Authorize: func(context.Context) bool { return true }}))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+
+	// Resolve the 4 lowest-ranked issues (indices 101..104, past issuesShown=100).
+	all, _, err := tel.Reader().Issues(now.Add(-time.Hour), time.Time{}, itel.MaxIssues)
+	if err != nil || len(all) < 105 {
+		t.Fatalf("Issues len=%d err=%v, want >=105", len(all), err)
+	}
+	for _, is := range all[101:105] {
+		if err := tel.Triage().Set(is.ID, itel.IssueResolved, "", 0, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, resolved := get(t, app.Router(), "/telemetry/issues?state=resolved", true)
+	for _, is := range all[101:105] {
+		if !strings.Contains(resolved, is.Err) {
+			t.Fatalf("filtered resolved issue %s (%s) missing (truncated before filtering)", is.ID, is.Err)
+		}
+	}
+}
+
+func TestIssuesResolveDoesNotSubstituteNextIssue(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	var buf []byte
+	buf = itel.AppendTrace(buf, itel.Trace{
+		Time: now.Add(-time.Minute), TraceID: "11111111111111111111111111111111",
+		Route: "POST /pay", Status: 500, Error: true, Err: "stripe_timeout", Dur: 20 * time.Millisecond,
+	})
+	buf = itel.AppendTrace(buf, itel.Trace{
+		Time: now.Add(-2 * time.Minute), TraceID: "22222222222222222222222222222222",
+		Route: "POST /refund", Status: 500, Error: true, Err: "refund_declined", Dur: 20 * time.Millisecond,
+	})
+	telemetrytest.Append(t, dir, itel.KindTraces, now.Add(-time.Minute), buf)
+
+	tel := telemetry.New(telemetry.Config{Dir: dir, ExternalTracerProvider: true})
+	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
+	app.Mount(uihost.New(appui.NewApp("test")))
+	app.RegisterPlugin(tel)
+	app.RegisterPlugin(telemetryui.New(tel, telemetryui.Config{Authorize: func(context.Context) bool { return true }}))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+
+	all, _, err := tel.Reader().Issues(now.Add(-time.Hour), time.Time{}, itel.MaxIssues)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("Issues len=%d err=%v, want 2", len(all), err)
+	}
+	firstID, secondID := all[0].ID, all[1].ID
+	if err := tel.Triage().Set(firstID, itel.IssueResolved, "", 0, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// After resolving firstID under ?state=open, the redirected URL keeps sel=firstID.
+	// The detail pane must show firstID's resolved confirmation + Reopen, NOT silently substitute secondID with Resolve.
+	_, body := get(t, app.Router(), "/telemetry/issues?state=open&sel="+firstID, true)
+	has(t, "resolved confirmation", body,
+		[]string{"This issue is no longer in the current filter.", "Reopen", "Resolved"},
+		[]string{`name="issue" value="` + secondID + `"`, `action="resolve"`})
+	if strings.Contains(body, `id="issue-`+secondID+`" aria-current="page"`) {
+		t.Fatalf("second issue must not be highlighted as active while sel=%s is resolved", firstID)
+	}
+}
+
+func TestRequestsHeatmapLinksCarryTimeBoundsAndLogsToolbarLayout(t *testing.T) {
+	h := newApp(t)
+	_, list := get(t, h, "/telemetry/requests", true)
+	hmIdx := strings.Index(list, `id="telemetry-heatmap"`)
+	if hmIdx < 0 {
+		t.Fatalf("requests page missing heatmap")
+	}
+	hmSection := list[hmIdx:]
+	m := regexp.MustCompile(`<a href="([^"]+)" class="fui-heatmap__link"`).FindStringSubmatch(hmSection)
+	if m == nil {
+		t.Fatalf("heatmap missing clickable cell link:\n%s", hmSection)
+	}
+	cellHref := strings.ReplaceAll(m[1], "&amp;", "&")
+	if !strings.Contains(cellHref, "since=") || !strings.Contains(cellHref, "until=") {
+		t.Fatalf("heatmap cell link missing column time bounds (since/until): %s", cellHref)
+	}
+	// Following the cell link renders the time-slice chip and pauses live polling.
+	_, sliced := get(t, h, cellHref, true)
+	has(t, "heatmap slice", sliced, []string{"Time:"}, []string{"data-cui-poll"})
+
+	// Logs toolbar must keep the quiet-requests toggle outside FilterToolbar so 390px search keeps full width.
+	_, logs := get(t, h, "/telemetry/logs", true)
+	tbStart := strings.Index(logs, `data-cui-comp="ui-filter-toolbar"`)
+	if tbStart < 0 {
+		t.Fatalf("logs page missing FilterToolbar")
+	}
+	tbEnd := strings.Index(logs[tbStart:], `</form>`)
+	if tbEnd < 0 {
+		t.Fatalf("logs FilterToolbar missing closing form")
+	}
+	if strings.Contains(logs[tbStart:tbStart+tbEnd], "Asset requests hidden") {
+		t.Fatalf("quiet-requests toggle must sit outside FilterToolbar so mobile search is not crushed")
+	}
+	has(t, "logs quiet toggle below toolbar", logs, []string{"Asset requests hidden"}, nil)
+}
+
+func TestNPlusOneUTF8SafeTruncationAndOverviewBuiltinLegends(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	const utf8ID = "ccccccccccccccccccccccccccccccc1"
+	longQuery := "SELECT " + strings.Repeat("é", 100) + " FROM orders"
+	spans := []itel.Span{{SpanID: "01", Name: "GET /unicode", Dur: 80 * time.Millisecond}}
+	for i := range 5 {
+		spans = append(spans, itel.Span{
+			SpanID: "u" + string(rune('1'+i)), ParentID: "01", Name: "SELECT",
+			Offset: time.Duration(i+1) * 5 * time.Millisecond, Dur: 5 * time.Millisecond,
+			Attrs: []itel.Attr{{Key: "db.query.text", Value: longQuery}},
+		})
+	}
+	telemetrytest.Append(t, dir, itel.KindTraces, now.Add(-time.Minute),
+		itel.AppendTrace(nil, itel.Trace{Time: now.Add(-time.Minute), TraceID: utf8ID, Route: "GET /unicode", Status: 200, Dur: 80 * time.Millisecond, Spans: spans}))
+	// Also append 10 log lines (1 error, 9 info) in one bucket so logHistogram uses warning rather than danger.
+	var lbuf []byte
+	for i := range 9 {
+		lbuf = append(lbuf, `{"time":"`+now.Add(-time.Duration(i+1)*time.Second).Format(time.RFC3339Nano)+`","level":"INFO","msg":"ok"}`+"\n"...)
+	}
+	lbuf = append(lbuf, `{"time":"`+now.Add(-15*time.Second).Format(time.RFC3339Nano)+`","level":"ERROR","msg":"one err"}`+"\n"...)
+	telemetrytest.Append(t, dir, itel.KindLogs, now.Add(-time.Minute), lbuf)
+
+	tel := telemetry.New(telemetry.Config{Dir: dir, ExternalTracerProvider: true})
+	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
+	app.Mount(uihost.New(appui.NewApp("test")))
+	app.RegisterPlugin(tel)
+	app.RegisterPlugin(telemetryui.New(tel, telemetryui.Config{Authorize: func(context.Context) bool { return true }}))
+	if err := app.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+
+	_, traceBody := get(t, app.Router(), "/telemetry/requests?trace="+utf8ID, true)
+	if strings.Contains(traceBody, "\ufffd") {
+		t.Fatalf("N+1 query truncation split a UTF-8 rune")
+	}
+	has(t, "n+1 utf8", traceBody, []string{"Possible N+1 query", "…"}, nil)
+
+	_, logBody := get(t, app.Router(), "/telemetry/logs", true)
+	svgIdx := strings.Index(logBody, `id="telemetry-log-volume"`)
+	if svgIdx < 0 {
+		t.Fatalf("logs page missing telemetry-log-volume card")
+	}
+	histHTML := logBody[svgIdx:]
+	if strings.Contains(histHTML, "fui-bar-chart__bar--danger") {
+		t.Fatalf("1/10 error log bucket should not color bar danger:\n%s", histHTML)
+	}
+	has(t, "log histogram warning", histHTML, []string{"fui-bar-chart__bar--warning"}, nil)
+}
