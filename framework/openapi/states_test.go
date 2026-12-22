@@ -1,6 +1,8 @@
 package openapi
 
 import (
+	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -233,5 +235,19 @@ func TestStatesAdvisoryKeepsFieldListsMoves(t *testing.T) {
 	}
 	if _, has := resps[422]; has {
 		t.Error("advisory create documents 422; nothing refuses the write")
+	}
+}
+
+// A label can start with any letter; upper-casing its first byte alone
+// served "éditer" as two replacement characters.
+func TestTransitionSummaryUppercasesTheFirstLetter(t *testing.T) {
+	inv := invoicesStates(false)
+	inv.Config.States.Transitions[1].Label = "éditer"
+	raw, err := json.Marshal(EntityOpenAPI(reg(inv), "Test", "1.0.0", nil).Build())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"summary":"Éditer invoices"`; !strings.Contains(string(raw), want) {
+		t.Errorf("the served document has no %s: %q", want, regexp.MustCompile(`"summary":"[^"]*diter invoices"`).Find(raw))
 	}
 }
