@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go/token"
 	"os"
+	"strings"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -35,31 +36,42 @@ func CheckAllIn(env []string, patterns ...string) ([]Finding, []Unresolved, *tok
 	if len(patterns) == 0 {
 		patterns = []string{"./..."}
 	}
+	patterns, loadErr := matching(*cfg, patterns)
 	var pkgs []*packages.Package
-	var loadErr error
-	seen := map[string]bool{}
-	for _, pattern := range patterns {
-		loaded, err := packages.Load(cfg, pattern)
-		if err != nil {
-			loadErr = errors.Join(loadErr, err)
-			continue
-		}
-		if len(loaded) == 0 {
-			loadErr = errors.Join(loadErr, fmt.Errorf("check-embed: pattern %q matched no packages", pattern))
-			continue
-		}
-		for _, pkg := range loaded {
-			if !seen[pkg.ID] {
-				pkgs = append(pkgs, pkg)
-				seen[pkg.ID] = true
-			}
-		}
+	if len(patterns) > 0 {
+		var err error
+		pkgs, err = packages.Load(cfg, patterns...)
+		loadErr = errors.Join(loadErr, err)
 	}
 	findings, notes, err := checkLoaded(pkgs)
 	if len(findings) == 0 && loadErr != nil {
 		err = errors.Join(err, loadErr)
 	}
 	return findings, notes, fset, err
+}
+
+// matching drops the patterns that match nothing, which a load of several
+// passes over without a word, and returns an error for each.
+func matching(cfg packages.Config, patterns []string) ([]string, error) {
+	cfg.Mode = packages.NeedName
+	var kept []string
+	var failed error
+	for _, pattern := range patterns {
+		if pattern != "" && !strings.Contains(pattern, "...") && !strings.Contains(pattern, "=") {
+			kept = append(kept, pattern)
+			continue
+		}
+		found, err := packages.Load(&cfg, pattern)
+		switch {
+		case err != nil:
+			failed = errors.Join(failed, err)
+		case len(found) == 0:
+			failed = errors.Join(failed, fmt.Errorf("check-embed: pattern %q matched no packages", pattern))
+		default:
+			kept = append(kept, pattern)
+		}
+	}
+	return kept, failed
 }
 
 const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |

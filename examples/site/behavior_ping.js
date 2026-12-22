@@ -18,7 +18,10 @@
   function wire(el) {
     if (el.getAttribute('data-site-pinged')) return;
     el.setAttribute('data-site-pinged', '1');
+    let pings = 0;
     el.addEventListener('click', function () {
+      const count = el.parentElement && el.parentElement.querySelector('[data-site-ping-count]');
+      if (count) count.textContent = 'Pings received: ' + (++pings);
       const on = el.getAttribute('aria-pressed') === 'true';
       el.setAttribute('aria-pressed', on ? 'false' : 'true');
     });
