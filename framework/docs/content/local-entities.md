@@ -35,7 +35,7 @@ var (
 func main() { _ = Members }
 ```
 
-Supported field types: `String`, `Text`, `Int`, `Float`, `Bool`, `Enum`, `Date`, and `Timestamp` (plus automatic `id` UUIDv7, `created_at`, and `updated_at`). `Indexed(field)` requires the field to be `Required`. `Pattern` regexes must stay inside the shared Go/JS subset (no `\s`, bare `.`, inline flags, or named groups).
+Supported field types: `String`, `Text`, `Int`, `Float`, `Bool`, `Enum`, `Date`, and `Timestamp` (plus automatic `id` UUIDv7, `created_at`, and `updated_at`). `Indexed(field)` requires the field to be `Required`. `Pattern` regexes must stay inside the shared Go/JS subset (no `\s`, bare `.`, inline flags, or named groups; in a class with `\w` or `\d`, write a literal dash last or as `\-`).
 
 ## Forms and lists
 

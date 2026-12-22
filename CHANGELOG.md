@@ -198,6 +198,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A [local entity](framework/docs/content/local-entities.md) refuses a `Pattern`
+  that JavaScript cannot compile, such as `^[\w-.]+$`, and says how to write it.
+  The app used to start, and the browser then refused every value.
 - The [image guide](framework/docs/content/image.md)'s first example makes an
   upright thumbnail with the photo's own proportions. It said `Decode` turns a
   photo and `Resize` keeps its proportions, which neither does by itself.
