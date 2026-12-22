@@ -60,6 +60,7 @@ Register with `app.Batteries.Register(search.NewBattery(idx))` so other batterie
 ## Query semantics, scoping, and erasure
 
 - **Prefix matching & AND terms:** all three backends AND query terms together and prefix-match the final term (backed by dedicated unstemmed prefix indexes in Postgres and SQLite FTS5 so autocomplete works past stem boundaries).
+- **Which text is searched:** `Memory` matches words in `Document.Text` and in every string in `Document.Fields`, `SQLiteFTS` only in `Text`, and `PostgresSearch` in `Text` and the string values of the fields named in `WeightedFields`, so put what every backend must find in `Text`.
 - **In-query scoping (`FieldEquals`):** string-only exact match on `Document.Fields` (JSONB `@>` in Postgres, `json_each` in SQLite). Always put `tenant` or `owner` in `Fields` and filter via `FieldEquals` for multi-tenant/per-user search.
 - **User erasure (`Document.Owner`):** set `Owner` on documents carrying personal data; all three backends register erasers so `App.EraseUserData` deletes that user's indexed documents automatically.
 - **Tokenizer differences:** FTS5 folds diacritics by default while Postgres `english` and `Memory` keep them; Postgres and FTS5 stem while `Memory` does not. Normalize text yourself before `Index`/`Search` if you need identical tokenization across engines.
