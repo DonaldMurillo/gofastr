@@ -12,13 +12,16 @@
   // The control left focused by a form's own reset, until it is used
   // again: it holds no edit, so what the save changed may come in.
   let spent;
+  // The form whose save went through a moment ago: the page may be on its
+  // way to the answer, and a region in it would only show what the save took.
+  let went;
 
   // A region holding an edit, an open menu, a control whose confirm
   // dialog is open or a sortable list (an empty
   // one included) while a drag is under way waits: its update lands
   // when the edit ends.
   const S = '[data-hui-sortable],[data-hui-sortable-item]';
-  const busyIn = (el, a = document.activeElement) => a != spent && el.contains(a) && (a.isContentEditable || a.matches('textarea,select,input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset])')) ||
+  const busyIn = (el, a = document.activeElement) => el.closest('form[aria-busy=true]') || went?.contains(el) || a != spent && el.contains(a) && (a.isContentEditable || a.matches('textarea,select,input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset])')) ||
     el.querySelector('form[data-hui-dirty],details[data-hui-menu][open],[data-cui-confirming]') ||
     (el.matches(S) || el.querySelector(S)) && document.querySelector('[data-hui-sortable-item]:is(.is-grabbed,.is-dragging)') ||
     [...el.querySelectorAll('input,textarea')].some((i) => !/^(checkbox|radio|button|submit|reset|hidden|image|file|range|color)$/.test(i.type) && i.value != i.defaultValue);
@@ -163,6 +166,7 @@
   // Space that drops a grabbed row) or a pointer drag that ends counts.
   const soon = (e) => setTimeout(() => {
     if (e.type == 'reset' && !e.defaultPrevented) { const a = document.activeElement; spent = e.target.contains(a) ? a : 0; }
+    if (e.type == 'gofastr:formresult' && e.detail?.ok) { const f = went = e.target; setTimeout(() => { if (went == f) went = null; flush(); }, 1500); }
     flush();
   });
   document.addEventListener('input', () => { spent = 0; }, true);

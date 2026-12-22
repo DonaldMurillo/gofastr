@@ -50,7 +50,7 @@ func jsStripComments(src string) string {
 // moduleSources is every behaviour module source this package
 // registers, one entry per RegisterBehavior. The gates read them all:
 // a hook may be declared by one component and bound by any module in
-var moduleSources = []string{behaviorJS, controlsJS, collectionsJS, wizardJS, feedbackJS, copyJS, uploadJS, navigationJS, whenJS, railJS, tocJS, disclosureJS, menuJS, comboboxJS, tabsJS, carouselJS, panehostJS, sidebarJS, treeJS, sortablelistJS, sortabledragJS, multiselectJS, leaveguardJS, bellJS, selectionCopyJS, datepickerJS, validityJS, tooltipJS, toolbarJS, otpJS, resizableJS, fullscreenJS, overlayJS}
+var moduleSources = []string{behaviorJS, controlsJS, collectionsJS, wizardJS, feedbackJS, copyJS, uploadJS, readyJS, navigationJS, whenJS, railJS, tocJS, disclosureJS, menuJS, comboboxJS, tabsJS, carouselJS, panehostJS, sidebarJS, treeJS, sortablelistJS, sortabledragJS, multiselectJS, leaveguardJS, bellJS, selectionCopyJS, datepickerJS, validityJS, tooltipJS, toolbarJS, otpJS, resizableJS, fullscreenJS, overlayJS}
 
 // others' hooks unbound. The list grows as the package registers
 // more modules (headless-controls, headless-collections,

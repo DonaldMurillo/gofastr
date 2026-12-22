@@ -107,7 +107,7 @@
   const _gone = (form, e) => e !== NS._navShown || form && !_conn(form);
   // _errToast says a request failed, through the toasts module or its
   // fallback.
-  const _et = (title, body) => NS._toastOrFallback?.({ variant: 'error', title, body, ttl: 6000 });
+  const _et = (title, body, lost) => NS._toastOrFallback?.({ variant: 'error', title, body, ttl: 6000, lost });
 
   // hasFormErrors reports whether form shows an error: the validation
   // summary a server-rendered form marks data-hui-form-errors (any child
@@ -282,6 +282,7 @@
     }
     if (once) _lk(node, sig, tok);
     let got; // answered: a later throw is no network failure
+    const off = navigator.onLine === false;
     try {
       if (!p && !NS._originOK(url)) return;
       const r = await NS.fetch(NS._lp?.(url) ?? url, {
@@ -445,7 +446,7 @@
         console.error('[gofastr] form submit could not complete', err);
         _res(src, false);
         NS.toast?.({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'),
-          body: got ? '' : NS.say('runtime.submit_lost', 'No answer came back. Check whether it went through before sending it again.'), ttl: 6000, lost: !got });
+          body: got ? '' : off ? NS.say('runtime.submit_offline', 'You are offline, so nothing was sent.') : NS.say('runtime.submit_lost', 'No answer came back. Check whether it went through before sending it again.'), ttl: 6000, lost: !got });
         return;
       }
       // A form fetch that never answered (offline) toasts, opted in or
@@ -453,7 +454,7 @@
       const lost = src && !got;
       lost && _res(src, false);
       const text = NS.say('runtime.network_error', 'Network error: please try again');
-      if (lost || et !== null) _et(et || NS.say('runtime.request_failed', 'Request failed'), text);
+      if (lost || et !== null) _et(et || NS.say('runtime.request_failed', 'Request failed'), text, lost);
       if (sn) NS.setSignal(sn, { ok: false, status: 0, text });
     } finally {
       // First: the form's hold ends whatever the cleanup below meets,

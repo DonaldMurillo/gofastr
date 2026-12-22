@@ -194,6 +194,10 @@ invariants:
       - test: core-ui/live.TestLiveDeferredRegionSettlesOnTheRevertedContent
       - test: core-ui/live.TestLiveSwapKeepsFocusDetailsAndScroll
       - test: core-ui/live.TestLiveRegionSwapKeepsFocusOnGripsAndTriggers
+  - id: a-sending-form-is-left-alone
+    rule: A live region inside a form keeps its content from the moment the form goes out until its answer, and for a moment after an answer that went through, so that what the save itself changed is neither read as an edit nor shown on a page that is leaving.
+    enforced_by:
+      - test: core-ui/live.TestLiveRegionInAFormWaitsForItsAnswer
   - id: a-swap-says-what-changed
     rule: A swapped region whose data-cui-live-say words differ from the ones it replaced has them spoken once through the page's announcer, several regions' together; the first render says nothing. Words marked data-cui-live-held in a region show while an edit in it keeps new content waiting, and go with the swap.
     enforced_by:
