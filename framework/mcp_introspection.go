@@ -32,7 +32,7 @@ type mcpToolSpec struct {
 
 func (a *App) registerBuiltinTools(kind string, tools []mcpToolSpec, opts ...mcp.ToolOption) error {
 	for _, t := range tools {
-		if a.skipDevEntityMCPCollision(t.name) {
+		if a.devInspect.adds(t.name) || a.skipDevEntityMCPCollision(t.name) {
 			continue
 		}
 		toolOpts := opts
@@ -394,6 +394,9 @@ func (a *App) initMCPTools() error {
 			return fmt.Errorf("register MCP tools: %w", err)
 		}
 	}
+	if err := a.registerAddedDevTools(); err != nil {
+		return err
+	}
 	if err := a.initMCPIntrospection(); err != nil {
 		return err
 	}
@@ -434,18 +437,32 @@ func (a *App) initMCPIntrospection() error {
 		}
 		a.Logger().Warn("dev MCP contract tools partially skipped", "error", err)
 	}
-	if !dev.DevMCPEnabled() {
-		return nil
+	if dev.DevMCPEnabled() {
+		a.registerDevTools()
 	}
+	return nil
+}
+
+func (a *App) registerDevTools() {
+	for _, set := range []struct {
+		name     string
+		register func() error
+	}{
+		{"contract source", a.registerLinkedContractTools}, {"loop", a.registerDevLoopTools}, {"shape", a.registerDevShapeTools}, {"inspection", a.registerDevInspectTools},
+	} {
+		if err := set.register(); err != nil {
+			a.Logger().Warn("dev MCP "+set.name+" tools partially skipped", "error", err)
+		}
+	}
+}
+
+func (a *App) registerLinkedContractTools() error {
 	if !contractAnalyzersLinked() {
 		a.Logger().Info("contracts_verify and contracts_fix are off: this binary was built without the built-in contract analyzers",
 			"fix", "start the app with gofastr dev, from a CLI at least as new as its framework, or build it with -tags gofastr_dev")
 		return nil
 	}
-	if err := a.registerContractDevTools(); err != nil {
-		a.Logger().Warn("dev MCP contract source tools partially skipped", "error", err)
-	}
-	return nil
+	return a.registerContractDevTools()
 }
 
 func (a *App) initMCPControl() error {

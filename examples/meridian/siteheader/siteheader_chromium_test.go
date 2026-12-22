@@ -82,6 +82,9 @@ PanelSignIn:r(h+' details[open] a[href="/login"]')})})()`
 			chromedp.EmulateViewport(width, 800),
 			chromedp.Navigate(srv.URL + "/"),
 			chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+			// Opening the same URL again is a reload to the runtime, which puts the old scroll position back a frame
+			// after it boots.
+			chromedp.Evaluate[chromedp.Void](`new Promise(r => requestAnimationFrame(r))`, chromedp.EvalAwaitPromise),
 		}
 		actions = append(actions, act...)
 		var raw string
