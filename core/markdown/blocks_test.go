@@ -165,6 +165,31 @@ func TestEmphasisNeedsFlankingText(t *testing.T) {
 	}
 }
 
+// A closing run ends the inner emphasis first and the outer one with
+// what is left of it, and an escaped delimiter ends nothing.
+func TestEmphasisClosingRun(t *testing.T) {
+	for src, want := range map[string]string{
+		"**a *b***":      "<strong>a <em>b</em></strong>",
+		"*a **b***":      "<em>a <strong>b</strong></em>",
+		"__a _b___":      "<strong>a <em>b</em></strong>",
+		"**a *b*** c":    "<strong>a <em>b</em></strong> c",
+		"**a *b* *c***":  "<strong>a <em>b</em> <em>c</em></strong>",
+		"***a***":        "<strong><em>a</em></strong>",
+		"**a *b**":       "<strong>a *b</strong>",
+		"**a b***":       "**a b***",
+		"****a****":      "****a****",
+		"**a _b***":      "**a _b***",
+		`*2 \* 3*`:       "<em>2 * 3</em>",
+		`_a\_b_`:         "<em>a_b</em>",
+		`**\***`:         "<strong>*</strong>",
+		"**a `*` *b***x": "<strong>a <code>*</code> <em>b</em></strong>x",
+	} {
+		if got := string(RenderHTML(src)); got != "<p>"+want+"</p>\n" {
+			t.Errorf("%q: got %q, want %q", src, got, want)
+		}
+	}
+}
+
 // A link URL keeps its balanced parentheses.
 func TestLinkURLBalancedParens(t *testing.T) {
 	cases := map[string]string{

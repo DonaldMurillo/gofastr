@@ -184,6 +184,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Markdown bold text that ends in italic text, such as `**a *b***`, and the
+  reverse, no longer shows its asterisks. An escaped `\*` or `\_` inside
+  emphasis no longer ends it.
 - On Postgres, a primary key can now change between text and a number while
   other tables reference it, both in files from `gofastr migrate generate` and
   in `DiffSchema`. Before, the whole migration failed with a foreign key

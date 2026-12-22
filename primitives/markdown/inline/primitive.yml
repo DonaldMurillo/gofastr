@@ -50,6 +50,10 @@ invariants:
     enforced_by:
       - test: core/markdown.TestEmphasisNeedsFlankingText
       - test: core/markdown.TestIntrawordUnderscoreIsText
+  - id: emphasis-closes-inner-first
+    rule: A closing run of three ends the one or two delimiters opened last and then the outer emphasis, and a backslash-escaped delimiter, bracket or backtick inside emphasis ends nothing.
+    enforced_by:
+      - test: core/markdown.TestEmphasisClosingRun
   - id: breaks
     rule: A plain newline is a soft break kept as a newline, and two or more trailing spaces or a trailing backslash is a hard break rendered as <br>.
     enforced_by:
