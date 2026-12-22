@@ -105,7 +105,7 @@ func Cloudflare(a App) (map[string][]byte, error) {
 		"main":               "worker.mjs",
 		"compatibility_date": "2026-07-01",
 		"no_bundle":          true,
-		"rules":              []any{map[string]any{"type": "CompiledWasm", "globs": []string{"*.wasm"}}},
+		"rules":              []any{map[string]any{"type": "CompiledWasm", "globs": []string{"*.wasm"}, "fallthrough": false}},
 		"durable_objects":    map[string]any{"bindings": []any{map[string]any{"name": "APP", "class_name": "GoFastrApp"}}},
 		"migrations":         []any{map[string]any{"tag": "v1", "new_sqlite_classes": []string{"GoFastrApp"}}},
 		"observability":      map[string]any{"enabled": true},
