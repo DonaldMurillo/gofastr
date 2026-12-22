@@ -46,7 +46,7 @@ invariants:
       - test: battery/queue.TestReplayJobReportsWhetherItQueued
       - test: battery/queue.TestRedisReplayWithoutScriptsQueuesOnce
       - test: battery/queue.TestRedisReplayWithoutScriptsKeepsAFailedReplay
-      - test: battery/queue.TestRedisReplayWithoutScriptsNeedsItsRecord
+      - test: battery/queue.TestRedisReplayWithoutScriptsSurvivesACancelledRequest
       - test: battery/queue.TestBrowseAndReplayParityConcurrent
       - test: battery/queue.TestMemoryReplayWhileFirstReplayIsReturning
       - test: battery/queue.TestMemoryReplayFencesConcurrentCalls

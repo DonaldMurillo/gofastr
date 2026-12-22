@@ -51,6 +51,7 @@ gen/
 .vscode/
 *.swp
 *.swo
+.#*
 *~
 
 # OS

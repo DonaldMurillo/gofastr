@@ -165,13 +165,16 @@ Implement `queue.PopRecorder.RPopHSet` to record a pop atomically and
 hash-tagged queue keys like `{myapp}:jobs` on Redis Cluster.
 
 A dead-letter replay is one atomic move with `ScriptRunner`. Without it,
-`ReplayJob` records the move, takes the job off the dead-letter list, then
-queues it; the caller whose `LRem` removed the entry is the only one that
-queues the job, so your adapter must return `LRem`'s count. A process that dies
-between those steps leaves its record, and `Reclaim` puts the job back on the
-dead-letter list after the visibility timeout. If the process died after
-queueing the job, or lost Redis's reply, that entry can name a job that was
-already queued: check it before you replay it again.
+`ReplayJob` writes a record to the list `<queue>:replaying`, takes the job off
+the dead-letter list, then queues it. The caller whose `LRem` removed the entry
+is the only one that queues the job, so your adapter must return `LRem`'s
+count. When a process dies between those steps, `Reclaim` puts the job back on
+the dead-letter list after the visibility timeout.
+
+Without scripts, a job can show up on the dead-letter list after it was already
+queued: when the process died or lost Redis's reply just after queueing it, or
+when the replay stalled for longer than the visibility timeout. It does not run
+again by itself. Check such a job before you replay it.
 
 ## Sentinel errors
 
