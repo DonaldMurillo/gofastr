@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
@@ -102,8 +103,11 @@ func (c *company) handleOnboarding(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	if !parseForm(w, r) {
+		return
+	}
 	name, person := strings.TrimSpace(r.PostFormValue("company")), strings.TrimSpace(r.PostFormValue("name"))
-	if name == "" || person == "" {
+	if name == "" || person == "" || !textsafe.Storable(name) || !textsafe.Storable(person) {
 		http.Redirect(w, r, "/onboarding?error=required", http.StatusSeeOther)
 		return
 	}

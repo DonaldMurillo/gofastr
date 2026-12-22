@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -107,7 +108,7 @@ func registerOwnRows(fw *framework.App) {
 		if !isTechnician(ctx) || framework.TransitionFromContext(ctx) != "" {
 			return nil
 		}
-		for key := range data.(map[string]any) {
+		for _, key := range slices.Sorted(maps.Keys(data.(map[string]any))) {
 			switch key {
 			case "work_summary", "workSummary", "_csrf": // a form post carries _csrf into hooks
 			default:
