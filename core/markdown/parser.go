@@ -332,6 +332,10 @@ func (p *parser) itemLines(first string, need, width int) []string {
 		}
 		line := stripIndent(p.line(), width)
 		if end := p.commentEnd(); end >= 0 && !fence.holds(leadingSpaces(line)) {
+			if fence.open {
+				fence.read(line)
+				item = append(item, line[:leadingSpaces(line)]+"<!---->")
+			}
 			p.pos = end + 1
 			continue
 		}
