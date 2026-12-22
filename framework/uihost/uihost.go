@@ -122,7 +122,7 @@ func New(application *app.App, opts ...Option) *UIHost {
 	}
 	ds.reconcileAppIcons()
 	if dev.LiveReloadEnabled() {
-		ds.extraScripts = append(ds.extraScripts, externalScript{src: dev.LiveReloadScriptURL})
+		ds.extraScripts = append([]externalScript{{src: dev.LiveReloadScriptURL}}, ds.extraScripts...)
 	}
 	if dev.LayoutLayerEnabled() {
 		ds.extraScripts = append(ds.extraScripts, externalScript{src: dev.LayoutLayerScriptURL})
