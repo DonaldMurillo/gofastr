@@ -39,8 +39,8 @@ first-paint budget. It prepares a smaller subset when the full bundle is
 too large. By default, a host learns which stylesheet combinations recur
 and caches them on repeat use. Configure reuse per host with
 `uihost.WithFirstPaintCache`.
-For example, an application with changing traffic can limit cached CSS
-and expire entries after ten minutes without a hit.
+For example, an application with changing traffic can raise the limit on
+cached CSS and expire entries after ten minutes without a hit.
 
 ```go
 host := uihost.New(site, uihost.WithFirstPaintCache(uihost.FirstPaintCacheConfig{
@@ -57,8 +57,8 @@ host := uihost.New(site, uihost.WithFirstPaintCache(uihost.FirstPaintCacheConfig
 | `FirstPaintCacheCompact` | Same adaptive policy for smaller working sets. | 64 / 64 |
 | `FirstPaintCacheOff` | Only overlapping requests share the same build. | 0 / 0 |
 
-Choose `FirstPaintCacheFixed` to preserve the previous first-use behavior
-for a stable set of pages. Adaptive and compact modes learn from recent
+Choose `FirstPaintCacheFixed` to cache each combination on first use, for
+a stable set of pages. Adaptive and compact modes learn from recent
 stylesheet combinations on each replica. A rarely requested combination
 can be rebuilt on every visit even when there is room in the cache. This
 keeps a one-time scan from filling the cache with unused styles.
@@ -70,10 +70,13 @@ disables timed expiry.
 
 `MaxBytes` limits the estimated payload of full bundles and subsets combined,
 including prepared tags, compressed buffers and CSS pruning data. Zero
-leaves the entry limits in force. A result larger than the budget is served
-on demand. Allow extra memory for cache metadata, in-flight requests,
-shared app styles, the component registry and the Go runtime. Unknown
-modes, negative budgets and negative durations panic during configuration.
+selects 16 MiB in every mode, and the entry limits apply as well. A result
+larger than the budget is served on demand. Raise it for an app with many
+busy layouts: past the budget, a request for a combination that is no longer
+cached prepares its CSS again, a few milliseconds of CPU per page. Allow
+extra memory for cache metadata, in-flight requests, shared app styles, the
+component registry and the Go runtime. Unknown modes, negative budgets and
+negative durations panic during configuration.
 
 All modes share simultaneous builds for identical keys and preserve the
 same inline budget and CSP checks. Turning the cache off still allows
