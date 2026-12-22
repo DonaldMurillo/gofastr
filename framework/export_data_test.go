@@ -33,6 +33,11 @@ func openSQLiteMem(t *testing.T) *sql.DB {
 func newExportTestApp(t *testing.T) (*App, *sql.DB) {
 	t.Helper()
 	db := openSQLiteMem(t)
+	return newExportTestAppOn(t, db), db
+}
+
+func newExportTestAppOn(t *testing.T, db *sql.DB) *App {
+	t.Helper()
 	app := NewApp(WithDB(db))
 
 	// documents: owner-scoped + soft-delete + hidden column + multi-tenant.
@@ -55,7 +60,7 @@ func newExportTestApp(t *testing.T) (*App, *sql.DB) {
 	if err := AutoMigrate(db, app.Registry); err != nil {
 		t.Fatalf("AutoMigrate: %v", err)
 	}
-	return app, db
+	return app
 }
 
 // seedExportRows inserts rows with explicit ids/timestamps/owner/tenant,
