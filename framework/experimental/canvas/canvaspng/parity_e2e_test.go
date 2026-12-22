@@ -405,20 +405,28 @@ func TestLabelsSitWhereThePageHasThem(t *testing.T) {
 // wrong blend changes a tile of flat color by little.
 var tileLimits = map[string]float64{"text": 0.008, "composites": 0.0015}
 
-func closeTo(t *testing.T, name string, scale float64, want, got image.Image) {
+// limits are how far off a scene may be on average, and a tile of it.
+func limits(name, hinting string) (mean, tile float64) {
+	if hinting == "hintslight" {
+		return 0.002, 0.0125
+	}
+	return 0.0012, cmp.Or(tileLimits[name], 0.005)
+}
+
+func closeTo(t *testing.T, scale, mean, tile float64, want, got image.Image) {
 	t.Helper()
-	limit := cmp.Or(tileLimits[name], 0.005)
-	mean := apart(t, want, got)
+	all := apart(t, want, got)
 	at, most := worst(t, want, got, int(50*scale))
-	t.Logf("%.3f%% off on average, %.2f%% in the tile at %v", mean*100, most*100, at)
-	if mean > 0.0012 || most > limit {
-		t.Errorf("%.3f%% off on average, want 0.12%%, and %.2f%% in the tile at %v, want %.2f%%", mean*100, most*100, at, limit*100)
+	t.Logf("%.3f%% off on average, %.2f%% in the tile at %v", all*100, most*100, at)
+	if all > mean || most > tile {
+		t.Errorf("%.3f%% off on average, want %.2f%%, and %.2f%% in the tile at %v, want %.2f%%", all*100, mean*100, most*100, at, tile*100)
 	}
 }
 
-// withoutHinting is a Chrome that draws a font's outlines as they are in its
-// file. Linux systems fit small text to the pixels, each by its own settings.
-func withoutHinting(t *testing.T) chromedptest.Option {
+// withHinting is a Chrome that fits small text to the pixels as a system with
+// this fontconfig hintstyle does: hintnone draws a font's outlines as they are
+// in its file, and hintslight is what Ubuntu has.
+func withHinting(t *testing.T, style string) chromedptest.Option {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "fonts.conf")
 	if err := os.WriteFile(file, []byte(`<?xml version="1.0"?>
@@ -426,8 +434,8 @@ func withoutHinting(t *testing.T) chromedptest.Option {
 <fontconfig>
 	<include ignore_missing="yes">/etc/fonts/fonts.conf</include>
 	<match target="pattern">
-		<edit name="hinting" mode="assign"><bool>false</bool></edit>
-		<edit name="hintstyle" mode="assign"><const>hintnone</const></edit>
+		<edit name="hinting" mode="assign"><bool>true</bool></edit>
+		<edit name="hintstyle" mode="assign"><const>`+style+`</const></edit>
 		<edit name="autohint" mode="assign"><bool>false</bool></edit>
 		<edit name="rgba" mode="assign"><const>none</const></edit>
 	</match>
@@ -439,7 +447,13 @@ func withoutHinting(t *testing.T) chromedptest.Option {
 
 func TestLooksLikeChrome(t *testing.T) {
 	base := startHost(t)
-	tab := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), withoutHinting(t))
+	for _, hinting := range []string{"hintnone", "hintslight"} {
+		t.Run(hinting, func(t *testing.T) { looksLikeChrome(t, base, hinting) })
+	}
+}
+
+func looksLikeChrome(t *testing.T, base, hinting string) {
+	tab := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), withHinting(t, hinting))
 	for name, draw := range scenes {
 		for _, scale := range []float64{1, 2} {
 			t.Run(fmt.Sprintf("%s at %v", name, scale), func(t *testing.T) {
@@ -453,8 +467,9 @@ func TestLooksLikeChrome(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				closeTo(t, name, scale, want, got)
-				keep(t, fmt.Sprintf("%s-%v-chrome.png", name, scale), want)
+				mean, tile := limits(name, hinting)
+				closeTo(t, scale, mean, tile, want, got)
+				keep(t, fmt.Sprintf("%s-%v-%s-chrome.png", name, scale, hinting), want)
 				keep(t, fmt.Sprintf("%s-%v-go.png", name, scale), got)
 			})
 		}
