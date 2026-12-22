@@ -9,6 +9,18 @@ The app's code stays the same. Pages, forms, islands, sign-in, entities, migrati
 
 Both targets are experimental. The Cloudflare build has been run in `workerd`, the runtime Cloudflare publishes, on a local machine. It has not been tested on a Cloudflare account.
 
+## Options
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--target=browser` or `--target=cloudflare` | none | Where the app will run. Without it, `gofastr build` makes a native binary. |
+| `-o`, `--output` | `dist/browser` or `dist/cloudflare` | The directory the files are written to. Not with `--check`. |
+| `--pkg` | `.` | The app's `main` package. |
+| `--check` | off | Only report the packages that cannot work there and an app over Cloudflare's size limit. |
+| `--env-file` | none | The app's environment, which anyone can read. Only with `--target=browser`, and not with `--check`. |
+
+The other flags of [`gofastr build`](cli.md) work as in a native build.
+
 ## Check your packages first
 
 ```bash

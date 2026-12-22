@@ -207,7 +207,6 @@ func changeBase(root, ref string) string {
 	return gitMergeBase(root, ref, tips...)
 }
 
-// gitMergeBase returns a itself when it shares no commit with tips.
 func gitMergeBase(root, a string, tips ...string) string {
 	cmd := exec.Command("git", append([]string{"merge-base", a}, tips...)...)
 	cmd.Dir = root
