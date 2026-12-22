@@ -1081,7 +1081,7 @@ func (m *Manager) readResponse(body io.Reader, auth Auth) string {
 		if int64(len(buf)) > keep && int64(len(kept)) > keep {
 			kept = kept[:keep]
 		}
-		kept = textsafe.ScrubControlBytes(strings.ToValidUTF8(kept, "\uFFFD"))
+		kept = textsafe.StorableText(kept)
 	}
 	if total != 0 {
 		_, _ = io.Copy(io.Discard, body)

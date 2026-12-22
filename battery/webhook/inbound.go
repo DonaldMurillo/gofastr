@@ -282,7 +282,7 @@ func enqueueInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestCo
 	defer cancel()
 	if qerr != nil {
 		env.Status = InboundStatusFailed
-		env.LastError = "enqueue failed: " + qerr.Error()
+		env.LastError = "enqueue failed: " + textsafe.StorableText(qerr.Error())
 		env.UpdatedAt = time.Now().UTC()
 		if uerr := cfg.Store.UpdateEnvelope(ctx, env); uerr != nil {
 			logf("webhook: envelope %s: marking enqueue failure failed too (row stays received): %v", env.ID, uerr)
@@ -399,7 +399,7 @@ func settleInboundOutcome(settleCtx context.Context, store InboundStore, env Inb
 	if fnErr != nil {
 		failed := env
 		failed.Status = InboundStatusFailed
-		failed.LastError = fnErr.Error()
+		failed.LastError = textsafe.StorableText(fnErr.Error())
 		failed.UpdatedAt = time.Now().UTC()
 		if uerr := store.UpdateEnvelope(settleCtx, failed); uerr != nil {
 			logf("webhook: envelope %s: mark failed after handler error lost (state left stale; queue retries): %v", env.ID, uerr)
