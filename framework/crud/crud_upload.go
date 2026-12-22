@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/core/upload"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
@@ -165,7 +166,20 @@ func (ch *CrudHandler) readRequestBody(r *http.Request) (map[string]any, []strin
 	if err != nil {
 		return nil, nil, err
 	}
+	if ch.isFormToken(middleware.CSRFFormField) {
+		delete(body, middleware.CSRFFormField)
+	}
 	return ch.unconvertMapKeys(body), nil, nil
+}
+
+// isFormToken reports whether key is the CSRF token a page's form posts
+// beside its fields, not a field the entity spells that way.
+func (ch *CrudHandler) isFormToken(key string) bool {
+	if key != middleware.CSRFFormField {
+		return false
+	}
+	_, isColumn := ch.snapshot().wireKeyOf[ch.wireKeyColumn(key)]
+	return !isColumn
 }
 
 // parseMultipartBody is readRequestBody for a multipart body. On error it
@@ -209,7 +223,7 @@ func (ch *CrudHandler) readFormValues(form *multipart.Form, body map[string]any)
 	for _, key := range slices.Sorted(maps.Keys(form.Value)) {
 		vals := form.Value[key]
 		column := ch.wireKeyColumn(key)
-		if len(vals) == 0 {
+		if len(vals) == 0 || ch.isFormToken(key) {
 			continue
 		}
 		if len(vals) == 2 && vals[0] == "false" && ch.isBoolColumn(column) {

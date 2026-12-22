@@ -26,7 +26,6 @@
     document.addEventListener(eventType, (e) => {
       if (e.defaultPrevented) return;
       const target = _E('closest', e.target, `[data-action-type="${eventType}"], [data-action-${eventType}]`);
-      if (!target) return;
       if (eventType === 'submit') {
         const form = _isF(e.target) ? e.target : _E('closest', e.target, 'form');
         if (form && !document.__fuiStaticDispatch && !_ok.has(form) &&
@@ -34,12 +33,10 @@
       }
 
       const action = _E('getAttribute', target, `data-action-${eventType}`) || _E('getAttribute', target, 'data-action');
-      if (!action) return;
-
       const name = closestAttr(e.target, 'data-component')
         ?? closestAttr(e.target, 'data-widget');
 
-      if (name) {
+      if (name && action) {
         e.preventDefault();
         window.__gofastr.trigger(name, action, { ...collectParams(target), value: e.target.value ?? '', eventType });
       }
@@ -49,10 +46,8 @@
   // Two-way binding: [data-bind]
   document.addEventListener('input', (e) => {
     const target = _E('closest', e.target, '[data-bind]');
-    if (!target) return;
     const key = _E('getAttribute', target, 'data-bind');
-    if (!key) return;
-    window.__gofastr.setState(key, target.value);
+    if (key) window.__gofastr.setState(key, target.value);
   });
 
   // Hydration on first interaction
@@ -204,7 +199,6 @@
   // the user's click or submit in silence. When RPC was compiled into
   // core that could not happen; carving it out reintroduced the risk, so
   // failure has to be loud, and a form has to still go somewhere.
-  const _rpcUnavailable = () => console.warn('[gofastr] RPC module unavailable — serve /__gofastr/runtime/rpc.js');
   const _E = (m, el, a, b) => (typeof Element === 'function' ? (el instanceof Element ? Element.prototype[m] : null) : el?.[m])?.call(el, a, b);
   const _isF = (n) => typeof HTMLFormElement === 'function' ? n instanceof HTMLFormElement : n?.tagName === 'FORM';
   const _conn = (n) => Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n);
@@ -215,7 +209,7 @@
   };
   const _edit = (f) => [..._els(f)]
     .filter((c) => c.matches('input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type))
-    .flatMap((c) => [c, /^(checkbox|radio)$/.test(c.type) ? c.checked : c.value, ...(c.files || []), ...(c.selectedOptions || [])]);
+    .flatMap((c) => [c, c.checked, c.value, ...(c.files || []), ...(c.selectedOptions || [])]);
   // A submit button can override the form's action, encoding and browsing
   // context. Resolve those before deciding whether the browser should own it.
   const _formAttr = (form, submitter, name) => submitter?.hasAttribute('form' + name)
@@ -235,7 +229,7 @@
   // Exported: a widget root's submit listener lives in the widgets MODULE
   // and prevents the default before awaiting rpc too, so it needs this.
   const _rpcFormFallback = window.__gofastr._rpcFormFallback = (form, submitter, o) => {
-    _rpcUnavailable();
+    _warnModuleUnavailable('RPC');
     if (!_conn(form)) return;
     const sub = submitter?.form === form ? submitter : null;
     const a = _formAttrs(form, sub);
@@ -280,7 +274,15 @@
   // the old choice back, so those keep their default.
   const _rpcClick = window.__gofastr._rpcClick = (e, n) => {
     if (!/^(checkbox|radio)$/.test(n.type)) { e.preventDefault(); }
-    _rpc(n).catch(_rpcUnavailable);
+    _rpc(n, 0, { on: n.checked }).catch(async () => {
+      // A form's own fallback runs first: it submits only what the reader
+      // left unchanged.
+      await _warnModuleUnavailable('RPC');
+      if (n.type === 'checkbox') n.checked = !n.checked;
+      else if (!n.checked || !_conn(n)) return;
+      else for (const c of document.querySelectorAll('input[type=radio]')) if (c === n || n.name && c.name === n.name && c.form === n.form) c.checked = c.defaultChecked;
+      n.dispatchEvent(new Event('change', { bubbles: true }));
+    });
   };
 
   if (!document.__fuiStaticDispatch && !document.__fuiGlobalDispatch) {
@@ -375,8 +377,7 @@
     // _moduleMarkers entry, so no scanner picks it up either; vacate
     // panels would then stay empty for the page lifetime. Re-hovers
     // while a fetch is in flight cost nothing: loadModule dedups.
-    const names = node.getAttribute('data-cui-prefetch').split(/\s+/).filter(Boolean);
-    for (const n of names) {
+    for (const n of node.getAttribute('data-cui-prefetch').split(/\s+/).filter(Boolean)) {
       loadModule(n).then(() => _prefetchAttempted.add(node), () => {});
     }
   }
@@ -482,7 +483,7 @@
         selector: v.s.join(','),
         idle: !!v.i,
         requires: v.r || [],
-        interactions: (v.x || []).filter((y) => y && y.event),
+        interactions: (v.x || []).filter((y) => y?.event),
       }));
     } catch (_) {
       // Silent on purpose: the kernel boots on its own module table
@@ -505,7 +506,7 @@
   // always-loaded runtime, and the loop body below is the same for
   // both tables: what it does with a descriptor is already right.
   const _interactionReplay = new WeakSet();
-  const _warnModuleUnavailable = (name) => console.warn('[gofastr] ' + name + ' module unavailable — retrying may help');
+  const _warnModuleUnavailable = (name) => console.warn('[gofastr] ' + name + ' module unavailable');
   // The selector is guarded, not trusted. The Go registry validates
   // every descriptor it builds, but the behaviours block is JSON the
   // host hands the page, and a hand-written or corrupted one can carry
@@ -562,7 +563,7 @@
     }
   }
   function _scanForModules(root) {
-    const scope = root && root.querySelectorAll ? root : document;
+    const scope = root?.querySelectorAll ? root : document;
     for (const { name, selector, idle } of _moduleMarkers.concat(_registered)) {
       // rpc-stub owns static-export clicks. The marker table is shared by all
       // compositions, so skip this one entry instead of fetching dead code.
@@ -575,8 +576,7 @@
       // markers (data-cui-drag-dismiss) on the node handed to us.
       if (!(scope.matches?.(selector) || scope.querySelector(selector))) continue;
       const load = () => loadModule(name).catch(() => {});
-      if (idle) (window.requestIdleCallback || setTimeout)(load);
-      else load();
+      idle ? (window.requestIdleCallback || setTimeout)(load) : load();
     }
   }
   // Re-scan after SPA-nav swaps content. Two phases:
@@ -686,21 +686,18 @@
   // the actionloader module's, which fires only unmarked elements, so the
   // swap a navigation's pass already fired is not fired again when the
   // mutation observer hands the same nodes over a microtask later.
-  const _runMountActions = (root) => {
+  const _runMountActions = () => {
     if (document.__fuiStaticDispatch) return;
     const G = window.__gofastr;
-    if (!G || !G.trigger) return;
-    const scope = root || document;
-    for (const el of scope.querySelectorAll('[data-action-mount]')) {
+    if (!G?.trigger) return;
+    for (const el of document.querySelectorAll('[data-action-mount]')) {
       const action = el.getAttribute('data-action-mount');
       el._cuiM = 1;
-      if (!action) continue;
       const name = closestAttr(el, 'data-component') ?? closestAttr(el, 'data-widget');
-      if (!name) continue;
-      G.trigger(name, action, collectParams(el));
+      if (name && action) G.trigger(name, action, collectParams(el));
     }
   };
-  window.addEventListener('gofastr:navigate', () => _runMountActions(document));
+  window.addEventListener('gofastr:navigate', _runMountActions);
 
   const _initialPass = () => {
     _bootstrapComponentCSS();
@@ -775,7 +772,7 @@
         () => loadModule('activelink').catch(() => {}));
     }
     _injectSignalAria();
-    _runMountActions(document);
+    _runMountActions();
   };
   // A deferred runtime.js runs at readyState 'interactive' but before
   // the deferred action scripts after it, so it waits for
