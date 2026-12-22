@@ -44,8 +44,9 @@ func (c connector) Driver() driver.Driver                            { return c.
 
 // Error is a SQLite failure with its extended result code.
 type Error struct {
-	msg  string
-	code int
+	msg   string
+	code  int
+	final bool
 }
 
 func (e *Error) Error() string { return e.msg }
@@ -58,9 +59,10 @@ const (
 	codeIOErr = 10
 )
 
+// isBusy reports a refusal that waiting can end.
 func isBusy(err error) bool {
 	var e *Error
-	return errors.As(err, &e) && e.code&0xff == codeBusy
+	return errors.As(err, &e) && e.code&0xff == codeBusy && !e.final
 }
 
 func fromJS(v js.Value) *Error {
@@ -71,7 +73,7 @@ func fromJS(v js.Value) *Error {
 	if c := v.Get("code"); c.Type() == js.TypeNumber {
 		code = c.Int()
 	}
-	return &Error{msg: v.Get("message").String(), code: code}
+	return &Error{msg: v.Get("message").String(), code: code, final: v.Get("final").Truthy()}
 }
 
 type api struct{ js.Value }
@@ -118,8 +120,12 @@ func (c *conn) waitForLock(ctx context.Context, fn func() error) error {
 		return err
 	}
 	deadline := time.Now().Add(c.busy)
-	for wait := time.Millisecond; isBusy(err) && time.Now().Before(deadline); wait = min(2*wait, 25*time.Millisecond) {
-		timer := time.NewTimer(wait)
+	for wait := time.Millisecond; isBusy(err); wait = min(2*wait, 25*time.Millisecond) {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return err
+		}
+		timer := time.NewTimer(min(wait, left))
 		select {
 		case <-ctx.Done():
 			timer.Stop()

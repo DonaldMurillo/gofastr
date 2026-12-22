@@ -20,6 +20,14 @@ invariants:
       - test: cmd/gofastr/internal/buildcmd.TestCheckGeneratesNoCode
       - test: cmd/gofastr/internal/buildcmd.TestAFailedGateWritesNoWasmBuild
       - test: cmd/gofastr/internal/buildcmd.TestBuildForAWasmTarget
+  - id: each-gate-stops-the-build
+    rule: gofastr build exits 1 and writes no binary when go vet, the accessibility lint or the contracts fail.
+    enforced_by:
+      - test: cmd/gofastr/internal/buildcmd.TestEachGateStopsTheBuild
+  - id: a-wasm-build-gates-what-it-compiles
+    rule: With --target, go vet and the embed gate load the packages of the build with GOOS=js and GOARCH=wasm, without their tests, and no other package of the project.
+    enforced_by:
+      - test: cmd/gofastr/internal/buildcmd.TestAWasmBuildChecksWhatItCompiles
   - id: sandbox-gate-has-no-skip
     rule: --no-a11y skips only the accessibility gate; the .ui.go sandbox gate runs on every build and no flag turns it off.
     enforced_by:

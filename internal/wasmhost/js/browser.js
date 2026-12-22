@@ -123,15 +123,26 @@ function gofastrStart() {
   return gofastrRunning;
 }
 
+// gofastrOnward holds where the pages just answered send the visitor by
+// themselves, with a Refresh header.
+const gofastrOnward = new Set();
+const gofastrAddress = (url) => url.origin + url.pathname + url.search;
+
 // gofastrSite is the Sec-Fetch-Site the browser would send. It adds that
 // header after this worker, so the app would otherwise not see one. Only a
 // page of this origin sends anything but a navigation here, and a navigation
 // is told apart by its referrer, which gofastrAnswer has the app's pages send.
-function gofastrSite(request) {
+// One without a referrer is the visitor's own unless its policy says that a
+// page left it out. That page is taken for the app's if the tab showed one of
+// the app's, but not for a form, as another site can hold the tab.
+async function gofastrSite(request, shown) {
   if (request.mode !== "navigate") return "same-origin";
   const from = request.referrer && request.referrer !== "about:client" ? new URL(request.referrer).origin : "";
   if (from === location.origin) return "same-origin";
-  return from || request.method !== "GET" ? "cross-site" : "none";
+  if (from || request.method !== "GET") return "cross-site";
+  if (request.referrerPolicy !== "no-referrer" && request.referrerPolicy !== "same-origin") return "none";
+  const sentOn = gofastrOnward.delete(gofastrAddress(new URL(request.url)));
+  return sentOn || shown && await self.clients.get(shown) ? "same-origin" : "cross-site";
 }
 
 // gofastrPage has a page name itself as the referrer to its own origin, which
@@ -141,25 +152,36 @@ function gofastrPage(body, status, headers) {
   return new Response(body, {status, headers});
 }
 
+// gofastrWithoutPage is request as the server gets it. Only a script can have
+// sent the header, and a script does not send a navigation.
+function gofastrWithoutPage(request) {
+  if (!request.headers.has("x-gofastr-page")) return request;
+  const headers = new Headers(request.headers), {referrer, referrerPolicy} = request;
+  headers.delete("x-gofastr-page");
+  return new Request(request, {headers, referrer, referrerPolicy});
+}
+
 // page is the id the browser gives the page a request comes from, or the one a
-// navigation makes. The app can only trust it because a sent one is dropped.
-async function gofastrAnswer(request, page) {
+// navigation makes, and shown the one it replaces. The app can only trust what
+// is added here because a sent one is dropped.
+async function gofastrAnswer(request, page, shown) {
   const url = new URL(request.url);
   // The app's own worker for offline pages would replace this one.
   if (url.pathname === "/__gofastr/pwa/register.js") return new Response("", {headers: {"Content-Type": "text/javascript"}});
-  const site = gofastrSite(request);
+  const site = await gofastrSite(request, shown);
   const running = await gofastrStart();
-  const headers = [...request.headers].filter(([name]) => name !== "x-gofastr-page");
-  const add = (name, value) => value && headers.push([name, value]);
-  add("x-gofastr-page", page);
-  add("cookie", await running.cookies.header(url.pathname, site, request.method === "GET" && request.destination === "document"));
-  add("sec-fetch-site", site);
-  add("sec-fetch-mode", request.mode);
-  add("sec-fetch-dest", request.destination || "empty");
-  if (request.referrer && request.referrer !== "about:client") add("referer", request.referrer);
   const reads = request.method === "GET" || request.method === "HEAD";
-  const asked = reads ? request : request.clone();
-  if (!reads) add("origin", site === "same-origin" ? location.origin : "null");
+  const asked = gofastrWithoutPage(reads ? request : request.clone());
+  const added = {
+    "x-gofastr-page": page,
+    cookie: await running.cookies.header(url.pathname, site, request.method === "GET" && request.destination === "document"),
+    "sec-fetch-site": site,
+    "sec-fetch-mode": request.mode,
+    "sec-fetch-dest": request.destination || "empty",
+    referer: request.referrer === "about:client" ? "" : request.referrer,
+    origin: reads ? "" : request.headers.get("origin") || (site === "same-origin" ? location.origin : "null"),
+  };
+  const headers = [...request.headers].filter(([name]) => !(name in added)).concat(Object.entries(added).filter(([, value]) => value));
   const answer = await running.handle({
     method: request.method, url: request.url, headers, signal: request.signal,
     body: reads ? null : new Uint8Array(await request.arrayBuffer()),
@@ -172,7 +194,10 @@ async function gofastrAnswer(request, page) {
   }
   const cookies = answer.headers.filter(([name]) => name === "set-cookie").map(([, value]) => value);
   if (cookies.length) await running.cookies.take(cookies, url.pathname);
-  return gofastrPage(answer.body, answer.status, new Headers(answer.headers.filter(([name]) => name !== "set-cookie")));
+  const kept = new Headers(answer.headers.filter(([name]) => name !== "set-cookie"));
+  const onward = request.mode === "navigate" && /^0;\s*url=(.+)$/i.exec(kept.get("refresh"));
+  if (onward) gofastrOnward.add(gofastrAddress(new URL(onward[1], url)));
+  return gofastrPage(answer.body, answer.status, kept);
 }
 
 function gofastrFailure(err) {
@@ -194,8 +219,13 @@ self.addEventListener("activate", (event) => {
     await self.clients.claim();
   })());
 });
+// boot.html asks for this after a hard reload, which a running worker does not
+// answer and does not take over by itself.
+self.addEventListener("message", (event) => {
+  if (event.data === "claim") event.waitUntil(self.clients.claim());
+});
 self.addEventListener("fetch", (event) => {
   if (new URL(event.request.url).origin !== location.origin) return;
   const page = event.request.mode === "navigate" ? event.resultingClientId : event.clientId;
-  event.respondWith(gofastrAnswer(event.request, page).catch(gofastrFailure));
+  event.respondWith(gofastrAnswer(event.request, page, event.clientId).catch(gofastrFailure));
 });

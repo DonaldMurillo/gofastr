@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"go/token"
+	"os"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -19,10 +20,16 @@ func Check(pattern string) ([]Finding, *token.FileSet, error) {
 // CheckAll is Check over every pattern, ./... when none is given, that also
 // returns the places the walk could not follow.
 func CheckAll(patterns ...string) ([]Finding, []Unresolved, *token.FileSet, error) {
+	return CheckAllIn(nil, patterns...)
+}
+
+// CheckAllIn adds env to the go command's environment, for another GOOS.
+func CheckAllIn(env []string, patterns ...string) ([]Finding, []Unresolved, *token.FileSet, error) {
 	fset := token.NewFileSet()
 	cfg := &packages.Config{
 		Mode:  loadMode,
 		Fset:  fset,
+		Env:   append(os.Environ(), env...),
 		Tests: false,
 	}
 	if len(patterns) == 0 {

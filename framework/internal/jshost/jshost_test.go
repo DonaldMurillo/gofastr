@@ -31,3 +31,22 @@ func TestServesAJavaScriptHost(t *testing.T) {
 		"host.test.mjs": wasmhost.TestHost(app, string(script)),
 	}, "host.test.mjs")
 }
+
+// TestStartRefusesTLS has a Config.TLS, which nothing would use here.
+//
+//gofastr:test-reads framework/internal/jshost/
+//gofastr:test-reads internal/jspromise/
+func TestStartRefusesTLS(t *testing.T) {
+	wasmtest.Node(t)
+	app := wasmtest.Build(t, "./testdata/tls")
+	worker, err := wasmhost.Cloudflare(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := wasmhost.TestHost(app, `import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+const [app, sqliteModule] = ["app", "sqlite3"].map((name) => new WebAssembly.Module(readFileSync(import.meta.dirname + "/" + name + ".wasm")));
+await assert.rejects(gofastrBoot({host: "test", app, sqliteModule, store: gofastrMemoryStore(), env: {}, address: "app.test:443"}), /Config\.TLS/);
+`)
+	wasmtest.Run(t, map[string][]byte{"app.wasm": app.Wasm, "sqlite3.wasm": worker["sqlite3.wasm"], "tls.test.mjs": script}, "tls.test.mjs")
+}

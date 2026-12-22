@@ -3,9 +3,12 @@ package wasmhost
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,6 +16,22 @@ import (
 )
 
 var testApp = App{Name: "My_Shop", Wasm: []byte("the app"), WasmExec: []byte("globalThis.Go = class {};")}
+
+// TestFilesSayWhatWroteThem has the text by which a build knows its own files.
+func TestFilesSayWhatWroteThem(t *testing.T) {
+	browser, err := Browser(testApp, nil)
+	worker, workerErr := Cloudflare(testApp)
+	if err != nil || workerErr != nil {
+		t.Fatal(err, workerErr)
+	}
+	for name, data := range map[string][]byte{
+		"index.html": browser["index.html"], "404.html": browser["404.html"], "sw.js": browser["sw.js"], "worker.mjs": worker["worker.mjs"],
+	} {
+		if !bytes.Contains(data, []byte(Mark)) {
+			t.Errorf("%s does not say what wrote it", name)
+		}
+	}
+}
 
 func TestBrowserFiles(t *testing.T) {
 	files, err := Browser(testApp, map[string]string{"GREETING": "</script>"})
@@ -98,5 +117,20 @@ func TestWorkerNameIsOneCloudflareTakes(t *testing.T) {
 		if got := workerName(name); got != want {
 			t.Errorf("workerName(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// TestSQLiteIsTheOneTheNoticesName keeps vendor/sqlite3.wasm the file SQLite's
+// npm package ships.
+//
+//gofastr:test-reads /THIRD_PARTY_NOTICES.md
+func TestSQLiteIsTheOneTheNoticesName(t *testing.T) {
+	notices, err := os.ReadFile("../../THIRD_PARTY_NOTICES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf("- `sqlite3.wasm` SHA-256: `%x`\n", sha256.Sum256([]byte(asset("vendor/sqlite3.wasm"))))
+	if !strings.Contains(string(notices), line) {
+		t.Errorf("THIRD_PARTY_NOTICES.md has no line %s", line)
 	}
 }
