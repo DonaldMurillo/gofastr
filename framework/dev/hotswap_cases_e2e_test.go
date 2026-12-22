@@ -3,6 +3,7 @@ package dev_test
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -995,6 +996,35 @@ func TestHotSwapWithTextInManyRows(t *testing.T) {
 	b.raw = fixed(table("two"))
 	s.swapTo(b)
 	s.want(`[...document.querySelectorAll('.two li [name="qty"]')].filter((x) => x.value === '7').length`, "120")
+}
+
+// Weighing each row of a table against each other row takes a second when that
+// is slow, or when the table is long. The two sizes are on either side of the
+// limit from which rows are no longer weighed, and neither may take many times
+// as long as the other, on any machine.
+func TestHotSwapIsQuickInATableOfAnyLength(t *testing.T) {
+	const listen = `(() => { const info = console.info; window.__took = []; console.info = (...a) => { const ms = / in, (\d+) ms$/.exec(a[0]); if (ms) window.__took.push(+ms[1]); info(...a); }; })()`
+	took := map[int]int{}
+	for _, rows := range []int{490, 2000} {
+		b := firstBuild()
+		b.raw = fixed(longTable("a", rows))
+		s := newSwapSite(t, b)
+		s.do("listen", chromedp.Evaluate[chromedp.Void](listen))
+		for _, class := range []string{"b", "c", "d"} {
+			b.raw = fixed(longTable(class, rows))
+			s.swapTo(b)
+		}
+		s.wait(`window.__took.length === 3`)
+		ms, err := strconv.Atoi(s.eval(`Math.min(...window.__took)`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		took[rows] = ms
+	}
+	t.Logf("490 rows took %d ms, 2000 rows %d ms", took[490], took[2000])
+	if took[490] > 4*took[2000] || took[2000] > 4*took[490] {
+		t.Errorf("490 rows took %d ms and 2000 rows %d ms, want neither to take four times the other", took[490], took[2000])
+	}
 }
 
 func TestHotSwapEditsTheRecordARegionWasRefilledWith(t *testing.T) {

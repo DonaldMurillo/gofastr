@@ -130,6 +130,10 @@ invariants:
       - test: framework/dev.TestHotSwapWithTextInManyRows
       - test: framework/dev.TestHotSwapKeepsWhatWasTyped
       - test: framework/dev.TestHotSwapSaysWhichTextItDropped
+  - id: swap-is-quick-in-a-long-list
+    rule: The client weighs each edited row of a list against each other one up to 250000 pairs, which is 500 rows. In a longer list only the rows with the same text in the same place keep their element, so the time a swap takes does not grow with the square of the rows.
+    enforced_by:
+      - test: framework/dev.TestHotSwapIsQuickInATableOfAnyLength
   - id: typed-text-keeps-its-target
     rule: Typed text stays only in a form that still has every address, method, record parameter and value of a hidden field, a readonly field or a named button that the last build gave it, whether in the form or tied to it by a form attribute; otherwise the client does a full reload and names the field as the reason. So it does when the server puts another value in another field of the form, or other text in the field itself than what was typed, when the field got a label or a name that another one had, and when a number in the headings above it, in its label, its name or its id, or an id or a data attribute of the app around it, changed. A contenteditable element counts as a field, and so do the fields a script added to a form. A value that two renders of one build do not share is left out of that comparison.
     enforced_by:
@@ -162,10 +166,11 @@ invariants:
       - test: framework/dev.TestHotSwapKeepsWhatWasTyped
       - test: framework/dev.TestHotSwapDoesNotTakeANewFileForTheOldOne
   - id: failed-request-does-not-end-the-swaps
-    rule: When a request of the swap fails, the client waits for the next build only while the app is gone; while the same build answers it does a full reload, and it leaves out a file that it could never read.
+    rule: When a request of the swap fails, or its answer is cut off, the client waits for the next build only while the app is gone; while the same build answers it does a full reload, and it leaves out a file that it could never read.
     enforced_by:
       - test: framework/dev.TestHotSwapPastAnAssetItCannotRead
       - test: framework/dev.TestHotSwapReloadsWhenOnlyOneRequestFails
+      - test: framework/dev.TestHotSwapWaitsAfterAnAnswerThatWasCutOff
       - test: framework/dev.TestHotSwapWithAPasswordInTheAddress
   - id: tab-says-it-is-waiting
     rule: __gofastrLiveReload.waiting is true from the moment the stream drops until the page shows what the next build sent, through a reload as well, or the same build answers. It is true again when the stream drops once more before that, and false once the client gives up on a stream that the server refuses.

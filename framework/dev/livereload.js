@@ -70,7 +70,9 @@ const liveReload = (swapOn) => {
   const hostFetch = (u, i) => ((window.__gofastr && window.__gofastr.fetch) || fetch)(u, i);
   // The page's own address may hold a password, and fetch takes no such URL.
   const address = (url) => Object.assign(new URL(url, location.href), { username: '', password: '' }).href;
-  const request = (url, init) => hostFetch(address(url), init).catch(() => { throw new Gone(url + ' could not be read'); });
+  // An app that stops can cut off an answer in the middle of its body too.
+  const unread = (url) => () => { throw new Gone(url + ' could not be read'); };
+  const request = (url, init) => hostFetch(address(url), init).catch(unread(url));
   const ask = async (url, init) => {
     const r = await request(url, init);
     if (r.headers.has('X-Gofastr-Dev')) throw new Gone();
@@ -81,7 +83,7 @@ const liveReload = (swapOn) => {
   const getText = async (url, cache) => {
     const r = await ask(url, { cache });
     if (!r.ok) full(new URL(url, location.href).pathname + ' answered ' + r.status);
-    return r.text();
+    return r.text().catch(unread(url));
   };
 
   const buildOf = (r) => /(?:^|,)\s*gofastr-build;desc="([^"]*)"/.exec(r.headers.get('Server-Timing') || '')?.[1];
@@ -97,7 +99,7 @@ const liveReload = (swapOn) => {
   const readPage = async () => {
     const url = here();
     const r = await request(url, { headers: { Accept: 'text/html' }, cache: 'no-store', redirect: 'manual' });
-    const text = await r.text();
+    const text = await r.text().catch(unread(url));
     const doc = runtime()._parseDoc(text);
     const phase = r.headers.get('X-Gofastr-Dev');
     if (phase) return { phase, doc };
@@ -192,8 +194,8 @@ const liveReload = (swapOn) => {
   const sameId = (x, y) => mask(idOf(x)) === mask(idOf(y));
 
   // What was worked out about a node holds until its tree changes.
-  let prints, words, masked, sayings, groups, parts;
-  const forget = () => { [prints, words, masked, sayings, groups, parts] = Array.from({ length: 6 }, () => new WeakMap()); };
+  let prints, words, masked, sayings, groups, parts, aparts;
+  const forget = () => { [prints, words, masked, sayings, groups, parts, aparts] = Array.from({ length: 7 }, () => new WeakMap()); };
   forget();
   const once = (map, k, f) => {
     let v = map.get(k);
@@ -312,7 +314,7 @@ const liveReload = (swapOn) => {
     return !!el.querySelector(USES) && group.some((x) => x !== el && twinned(el, x));
   };
 
-  const within = (few, many) => [...few].every((t) => many.has(t));
+  const within = (few, many) => { for (const t of few) if (!many.has(t)) return false; return true; };
   // tell gathers what tells an element from those beside it. A <dd> belongs
   // to the <dt> before it.
   const wordsOf = (el) => {
@@ -354,7 +356,7 @@ const liveReload = (swapOn) => {
     return { part, all, seq: list.join('\n'), has: new Set(list), named: all.form && all.mine(el) ? fieldsOf(el) : [], own: new Map() };
   });
   // apart answers what x says and not every part beside it.
-  const apart = (x) => [...tell(x).has].filter((t) => { const { tokens, size } = tell(x).all; return size < 2 || tokens.get(t) !== size; });
+  const apart = (x) => once(aparts, x, () => [...tell(x).has].filter((t) => { const { tokens, size } = tell(x).all; return size < 2 || tokens.get(t) !== size; }));
   // ownTo answers what x alone says in its group, apart from what the edit
   // took out of, or put in, several parts at once.
   const ownTo = (x, y) => once(tell(x).own, tell(y).all, () => {
@@ -372,12 +374,11 @@ const liveReload = (swapOn) => {
       return (within(a.named, names) || within(names, new Set(a.named))) && (within(keys(mine), b.has) || within(keys(its), a.has)) ? 3 : 0;
     }
     if (!mine.size && !its.size) return within(apart(x), b.has) || within(apart(y), a.has) ? 3 : 0;
-    if (!mine.size || !its.size) return 0;
+    const fit = mine.size && its.size ? within(mine, b.has) + 2 * within(its, a.has) : 0;
     // Where nothing but words came or went, they are another name: Lamp XL
     // is not Lamp.
     const words = (list, has) => [...list].some((t) => t[0] === ' ' && !has.has(t));
-    if ((words(mine, b.has) || words(its, a.has)) && built(x) === built(y)) return 0;
-    return within(mine, b.has) + 2 * within(its, a.has);
+    return fit && (words(mine, b.has) || words(its, a.has)) && built(x) === built(y) ? 0 : fit;
   };
   const same = (x, y) => [0, 1, 1, 2][ways(x, y)];
 
@@ -406,25 +407,22 @@ const liveReload = (swapOn) => {
   const equal = (x, y) => print(x) === print(y) && (x.nodeType !== 1 || !tell(x).part || tell(x).seq === tell(y).seq);
   // renamed tells whether y names another record than x, in a data attribute
   // that both have and an element beside one of them has too.
-  const renamed = (x, y) => changed(x, y).some((n) => RECORD.test(n) && !isOdd(x, n) && x.hasAttribute(n) && y.hasAttribute(n)
+  const renamed = (x, y) => x.getAttributeNames().some((n) => RECORD.test(n) && !isOdd(x, n) && y.hasAttribute(n) && x.getAttribute(n) !== y.getAttribute(n)
     && [x, y].some((el) => [el.previousElementSibling, el.nextElementSibling].some((o) => o?.hasAttribute(n))));
   const likeness = (x, y, mate, again) => {
     if (x.nodeName !== y.nodeName) return 0;
     if (equal(x, y)) return x.nodeType === 1 || x.data.trim() ? 100 : 1;
     if (x.nodeType !== 1) return 1;
     if (x.nodeName === 'OPTION' && x.value !== y.value) return 0;
-    if (!again && renamed(x, y)) return 0;
-    let n = 2;
+    // A row of another record is drawn anew, since a script of the page may
+    // have tied the old one to its record.
+    const part = tell(x).part || tell(y).part;
+    if ((part && mate(x) !== y) || (!again && renamed(x, y))) return 0;
+    let n = part ? 32 : 2;
     if (x.matches(FIELDS)) {
       const reads = caption(x) === caption(y), one = called(x) === called(y);
       if (!one && (TICK.test(x.type) || !caption(x) || !reads)) return 0;
       n += (reads ? 40 : 0) + (one && (x.name || idOf(x)) ? 40 : 0);
-    }
-    // A row of another record is drawn anew, since a script of the page may
-    // have tied the old one to its record.
-    if (tell(x).part || tell(y).part) {
-      if (mate(x) !== y) return 0;
-      n += 30;
     }
     if (idOf(x) && idOf(y)) return sameId(x, y) ? 60 : 1;
     if (x.getAttribute('class') === y.getAttribute('class')) n += 8;
@@ -1274,7 +1272,7 @@ const liveReload = (swapOn) => {
   // build the page has the asset from.
   const assets = new Map();
   const readAsset = async (url, cache) => {
-    const r = await ask(url, { cache }), bytes = r.ok ? new Uint8Array(await r.arrayBuffer()) : [];
+    const r = await ask(url, { cache }), bytes = r.ok ? new Uint8Array(await r.arrayBuffer().catch(unread(url))) : [];
     let sum = r.status;
     for (const byte of bytes) sum = Math.imul(sum ^ byte, 16777619);
     return { sum: sum + ' ' + bytes.length, build: buildOf(r) };
@@ -1334,8 +1332,9 @@ const liveReload = (swapOn) => {
 
   const readPanels = async (prior, next) => {
     const G = runtime(), out = [];
-    const list = await ask(G._lp('/__gofastr/widgets') + '?page=' + encodeURIComponent(G._unlocalize(location.pathname)),
-      { headers: { 'X-Gofastr-Widget-Discovery': '1' } }).then((r) => (r.ok && !r.redirected ? r.json().then((l) => l || []) : null));
+    const url = G._lp('/__gofastr/widgets') + '?page=' + encodeURIComponent(G._unlocalize(location.pathname));
+    const list = await ask(url, { headers: { 'X-Gofastr-Widget-Discovery': '1' } })
+      .then((r) => (r.ok && !r.redirected ? r.json().then((l) => l || [], unread(url)) : null));
     for (const [name, { cfg, ctx, root }] of Object.entries(G._widgets || {})) {
       const entry = list?.find((e) => e.cfg.name === name);
       if (JSON.stringify(entry?.cfg) !== JSON.stringify(cfg)) full('the open ' + name + ' widget is set up differently');

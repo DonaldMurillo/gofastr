@@ -52,7 +52,7 @@ In a row, a card or any other repeated part, the text stays with its record. The
 - the name of the field has its place in the list, such as `lines[1].qty`, and that place changed
 - the row was renamed, also by one word more or less, as from `Lamp XL` to `Lamp`
 
-A row that shows another record in the new build is a new element. So is one of several buttons or cards side by side whose `data-id` changes. A listener that your script added to each row when the page loaded is not on it. Add the listener to the list instead.
+A row that shows another record in the new build is a new element. So is one of several buttons or cards side by side whose `data-id` changes. A listener that your script added to each row when the page loaded is not on it. Add the listener to the list instead. When an edit changes more than 500 rows of one list, only the rows with the same text in the same place keep their element.
 
 ```bash
 gofastr dev                      # swap, with a full reload as the fallback
