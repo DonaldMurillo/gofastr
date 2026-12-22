@@ -15,102 +15,103 @@ import (
 // RenderNode renders n using design-system components or leaf semantic HTML.
 func RenderNode(n world.Node) render.HTML {
 	children := renderChildren(n.Children)
-	switch strings.ToLower(strings.TrimSpace(n.Kind)) {
+	props := world.BlockProps(n)
+	switch world.BlockKind(n.Kind) {
 	case "page_header":
-		title := propString(n.Props, "title", "text")
+		title := propString(props, "title")
 		if title == "" {
 			return renderLeaf(n, children)
 		}
 		return ui.PageHeader(ui.PageHeaderConfig{
-			Title: title, Subtitle: propString(n.Props, "subtitle", "description"),
-			Eyebrow: propString(n.Props, "eyebrow"), Actions: render.Join(children...),
-			HeadingLevel: propInt(n.Props, "heading_level", "level"), ID: propString(n.Props, "id"),
+			Title: title, Subtitle: propString(props, "subtitle"),
+			Eyebrow: propString(props, "eyebrow"), Actions: render.Join(children...),
+			HeadingLevel: propInt(props, "heading_level"), ID: propString(props, "id"),
 		})
 	case "hero":
 		return ui.Hero(ui.HeroConfig{
-			Title:    propString(n.Props, "title", "text"),
-			Subtitle: propString(n.Props, "subtitle", "description"),
-			Eyebrow:  propString(n.Props, "eyebrow"), Actions: children,
+			Title:    propString(props, "title"),
+			Subtitle: propString(props, "subtitle"),
+			Eyebrow:  propString(props, "eyebrow"), Actions: children,
 		})
 	case "section":
 		return ui.Section(ui.SectionConfig{
-			Heading:     propString(n.Props, "heading", "title"),
-			Description: propString(n.Props, "description", "subtitle"),
-			Eyebrow:     propString(n.Props, "eyebrow"), Label: propString(n.Props, "label"),
-			ID: propString(n.Props, "id"),
+			Heading:     propString(props, "heading"),
+			Description: propString(props, "description"),
+			Eyebrow:     propString(props, "eyebrow"), Label: propString(props, "label"),
+			ID: propString(props, "id"),
 		}, children...)
 	case "card":
 		return ui.Card(ui.CardConfig{
-			Heading:      propString(n.Props, "heading", "title"),
-			Description:  propString(n.Props, "description", "subtitle"),
-			HeadingLevel: cardHeadingLevel(n.Props),
-			Href:         safeHref(propString(n.Props, "href")), Variant: cardVariant(propString(n.Props, "variant")),
-			ID: propString(n.Props, "id"),
-		}, withTextFallback(children, propString(n.Props, "text"))...)
+			Heading:      propString(props, "heading"),
+			Description:  propString(props, "description"),
+			HeadingLevel: cardHeadingLevel(props),
+			Href:         safeHref(propString(props, "href")), Variant: cardVariant(propString(props, "variant")),
+			ID: propString(props, "id"),
+		}, withTextFallback(children, propString(props, "text"))...)
 	case "link_button":
-		label, href := propString(n.Props, "label", "text"), safeHref(propString(n.Props, "href"))
+		label, href := propString(props, "label"), safeHref(propString(props, "href"))
 		if label == "" || href == "" {
 			return renderLeaf(n, children)
 		}
-		variant, ok := ui.ParseButtonVariant(propString(n.Props, "variant"))
+		variant, ok := ui.ParseButtonVariant(propString(props, "variant"))
 		if !ok {
 			variant = ui.ButtonPrimary
 		}
 		return ui.LinkButton(ui.LinkButtonConfig{
 			Label: label, Href: href, Variant: variant,
-			Size: buttonSize(propString(n.Props, "size")), External: propBool(n.Props, "external"),
-			ID: propString(n.Props, "id"),
+			Size: buttonSize(propString(props, "size")), External: propBool(props, "external"),
+			ID: propString(props, "id"),
 		})
 	case "callout":
-		return renderCallout(n, children)
+		return renderCallout(n, props, children)
 	case "stat_card":
-		label, value := propString(n.Props, "label"), propString(n.Props, "value")
+		label, value := propString(props, "label"), propString(props, "value")
 		if label == "" || value == "" {
 			return renderLeaf(n, children)
 		}
 		return ui.StatCard(ui.StatCardConfig{
-			Label: label, Value: value, Trend: propString(n.Props, "trend"),
-			Direction: trendDirection(propString(n.Props, "direction")), ID: propString(n.Props, "id"),
+			Label: label, Value: value, Trend: propString(props, "trend"),
+			Direction: trendDirection(propString(props, "direction")), ID: propString(props, "id"),
 		})
 	case "stat_row", "stat_grid":
-		return ui.Grid(ui.GridConfig{Min: "12rem", Gap: gap(propString(n.Props, "gap")), ID: propString(n.Props, "id")}, children...)
+		return ui.Grid(ui.GridConfig{Min: "12rem", Gap: gap(propString(props, "gap")), ID: propString(props, "id")}, children...)
 	case "stack":
 		return ui.Stack(ui.StackConfig{
-			Gap: gap(propString(n.Props, "gap")), Align: align(propString(n.Props, "align")),
-			Justify: justify(propString(n.Props, "justify")), ID: propString(n.Props, "id"),
+			Gap: gap(propString(props, "gap")), Align: align(propString(props, "align")),
+			Justify: justify(propString(props, "justify")), ID: propString(props, "id"),
 		}, children...)
 	case "cluster":
 		return ui.Cluster(ui.ClusterConfig{
-			Gap: gap(propString(n.Props, "gap")), Align: align(propString(n.Props, "align")),
-			Justify: justify(propString(n.Props, "justify")), NoWrap: propBool(n.Props, "no_wrap"),
-			ID: propString(n.Props, "id"),
+			Gap: gap(propString(props, "gap")), Align: align(propString(props, "align")),
+			Justify: justify(propString(props, "justify")), NoWrap: propBool(props, "no_wrap"),
+			ID: propString(props, "id"),
 		}, children...)
 	case "grid":
 		return ui.Grid(ui.GridConfig{
-			Min: propString(n.Props, "min"), Gap: gap(propString(n.Props, "gap")), ID: propString(n.Props, "id"),
+			Min: propString(props, "min"), Gap: gap(propString(props, "gap")), ID: propString(props, "id"),
 		}, children...)
 	case "divider":
 		orientation := ui.DividerHorizontal
-		if propString(n.Props, "orientation") == "vertical" {
+		if propString(props, "orientation") == "vertical" {
 			orientation = ui.DividerVertical
 		}
 		return ui.Divider(ui.DividerConfig{
-			Label: propString(n.Props, "label", "text"), Orientation: orientation, ID: propString(n.Props, "id"),
+			Label: propString(props, "label"), Orientation: orientation, ID: propString(props, "id"),
 		})
 	default:
 		return renderLeaf(n, children)
 	}
 }
 
-func renderCallout(n world.Node, children []render.HTML) render.HTML {
-	title := propString(n.Props, "title")
-	body := render.Join(withTextFallback(children, propString(n.Props, "text", "description"))...)
+func renderCallout(n world.Node, props map[string]any, children []render.HTML) render.HTML {
+	title := propString(props, "title")
+	body := render.Join(withTextFallback(children, propString(props, "text"))...)
 	if title == "" && body == "" {
 		return renderLeaf(n, children)
 	}
 	return ui.Callout(ui.CalloutConfig{
-		Title: title, Variant: statusVariant(propString(n.Props, "variant", "status")),
-		ID: propString(n.Props, "id"),
+		Title: title, Variant: statusVariant(propString(props, "variant")),
+		ID: propString(props, "id"),
 	}, body)
 }
 
@@ -159,7 +160,7 @@ func safeHref(href string) string {
 }
 
 func cardHeadingLevel(props map[string]any) int {
-	level := propInt(props, "heading_level", "level")
+	level := propInt(props, "heading_level")
 	if level < 1 || level > 6 {
 		return 0
 	}
@@ -181,35 +182,24 @@ func withTextFallback(children []render.HTML, text string) []render.HTML {
 	return children
 }
 
-func propString(props map[string]any, keys ...string) string {
-	for _, key := range keys {
-		if value, ok := props[key]; ok && value != nil {
-			switch v := value.(type) {
-			case string:
-				if v != "" {
-					return v
-				}
-			default:
-				return fmt.Sprint(v)
-			}
-		}
+func propString(props map[string]any, key string) string {
+	if value := props[key]; value != nil {
+		return fmt.Sprint(value)
 	}
 	return ""
 }
 
-func propInt(props map[string]any, keys ...string) int {
-	for _, key := range keys {
-		switch value := props[key].(type) {
-		case int:
-			return value
-		case int64:
-			return int(value)
-		case float64:
-			return int(value)
-		case json.Number:
-			if i, err := value.Int64(); err == nil {
-				return int(i)
-			}
+func propInt(props map[string]any, key string) int {
+	switch value := props[key].(type) {
+	case int:
+		return value
+	case int64:
+		return int(value)
+	case float64:
+		return int(value)
+	case json.Number:
+		if i, err := value.Int64(); err == nil {
+			return int(i)
 		}
 	}
 	return 0

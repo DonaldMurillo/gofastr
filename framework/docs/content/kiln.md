@@ -77,8 +77,8 @@ expressions when a request runs the route.
 
 ## API prefix and hook points
 
-`kiln/world` exports the two rules the world applies to `api_prefix` and
-to hooks, so a tool that reads a world spells them the same way:
+`kiln/world` exports the rules the world applies to `api_prefix`, to hooks
+and to page blocks, so a tool that reads a world spells them the same way:
 
 - `world.CleanAPIPrefix(prefix)` returns the prefix as the app mounts
   entity CRUD, without the leading slash: `v1//api`, `/v1/api/` and
@@ -92,6 +92,11 @@ to hooks, so a tool that reads a world spells them the same way:
   lists the same names in lifecycle order, and the app spec's hook check
   reads the same table, so a hook that freezes is one `gofastr generate
   app` accepts.
+- `world.BlockPropNames` maps each design-system kind to the props the
+  preview draws and the names each answers to; the first name set wins.
+  `world.BlockProps(node)` returns a node's props under those keys, and
+  `world.BlockKind(kind)` returns the spelling the map is keyed by. The
+  preview and `kiln freeze` both read them.
 
 ## Graduating to owned Go
 
@@ -110,6 +115,7 @@ Notes on freezing:
 - `app.json_case` must be camelCase (or empty) to freeze for generated clients.
 - Freeze reports map keys with control or invisible characters or invalid UTF-8 before writing any files. Rename the key in the Kiln world and run freeze again.
 - Freeze quotes keys with YAML punctuation such as `:` or `#` so the parser reads the original key.
+- A page block keeps what `gofastr.yml` can hold, whichever name the page used for a prop (`title` or `heading` on a card, `text` or `description` on a callout). Freeze prints a warning for each part it cannot hold, such as a card's `href` or a callout's children, with the page and block it was on. `world.json` keeps those parts; add them in the generated Go.
 - Declarative hooks and entity endpoints graduate as owned Go handler stubs to implement in your generated app.
 
 ## Security boundary
