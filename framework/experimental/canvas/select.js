@@ -24,6 +24,7 @@
   // while its drawing is. An answer can take the drawing's place, and the rest
   // of its action needs the form: an answered one stays until the next box.
   const asking = new Map(), answered = new WeakSet();
+  const waits = (of) => asking.has(of) && !answered.has(asking.get(of));
   const put = (f, drawing) => (drawing.closest('[data-cui-widget]') || document.body).append(f);
   new MutationObserver(() => asking.forEach((f, of) => {
     const drawing = document.getElementById(of);
@@ -41,13 +42,13 @@
   // can be around the drawing, and a form in a form breaks both.
   const area = () => document.getElementById(id)?.querySelector(':scope > ' + SEL);
   const form = (f) => f.querySelector('template').content.firstElementChild;
-  const fields = (f) => [...form(f).querySelectorAll('input')];
+  const fields = (el) => [...el.querySelectorAll('input')];
   const size = (f) => f.getAttribute('data-fui-canvas-select').split(' ').map(Number);
   const spanOf = ([x0, y0, x1, y1]) => [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
 
-  // The box the server has: the one it marked, or the last one it was sent.
-  function sent(f) {
-    const [w, h] = size(f), v = fields(f).map((input) => input.value);
+  // The box the server has: the one it marked, or the last one it took.
+  function taken(f) {
+    const [w, h] = size(f), v = fields(form(f)).map((input) => input.value);
     return v[2] ? [v[0] / w, v[1] / h, v[2] / w, v[3] / h] : null;
   }
 
@@ -76,7 +77,7 @@
   // leave shows the server's box on the drawing the reader is done with.
   function leave() {
     const f = area();
-    if (f) show(f, sent(f));
+    if (f) show(f, taken(f));
   }
   function turnPage() {
     if (shown === NS._navShown) return;
@@ -95,8 +96,16 @@
     if (drag) cancel({ pointerId: drag.pointer });
     leave();
     id = next;
-    box = sent(f);
+    box = taken(f);
     unsent = false;
+  }
+  // settle ends a submit. A box the server refused was not sent, and one it did
+  // not clear is back.
+  function settle(f, values, ok) {
+    if (ok) fields(form(f)).forEach((input, i) => { input.value = values[i]; });
+    if (f !== area()) show(f, taken(f));
+    else if (!ok && box) unsent = true;
+    else if (!drag && !unsent) show(f, box = taken(f));
   }
   // submit sends the box, or four empty fields for none. A side is at least a
   // pixel: a drag straight across marks a thin area. A copy that no update of
@@ -104,21 +113,24 @@
   function submit() {
     const f = area();
     if (!f) return;
-    const unit = size(f), b = box && spanOf(box);
-    fields(f).forEach((input, i) => {
+    const unit = size(f), b = box && spanOf(box), copy = document.importNode(form(f), true);
+    fields(copy).forEach((input, i) => {
       const side = i % 2, least = 1 / unit[side];
       const low = b && Math.min(b[side], 1 - least);
       input.value = b ? +((i < 2 ? low : Math.max(b[i], low + least)) * unit[side]).toFixed(2) : '';
     });
     unsent = false;
     asking.forEach((old, of) => {
-      if (of !== id && (document.getElementById(of) || old.hasAttribute('aria-busy'))) return;
+      if (of !== id && (document.getElementById(of) || waits(of))) return;
       old.remove();
       asking.delete(of);
     });
-    const copy = document.importNode(form(f), true);
     asking.set(id, copy);
-    copy.addEventListener('gofastr:formresult', () => answered.add(copy));
+    const values = fields(copy).map((input) => input.value);
+    copy.addEventListener('gofastr:formresult', ({ detail }) => {
+      answered.add(copy);
+      settle(f, values, detail.ok);
+    });
     put(copy, f);
     HTMLFormElement.prototype.requestSubmit.call(copy);
   }
@@ -140,7 +152,7 @@
   function cancel(e) {
     if (drag?.pointer !== e.pointerId) return;
     const f = area();
-    set(drag.unsent || !f ? drag.was : sent(f));
+    set(drag.unsent || !f ? drag.was : taken(f));
     unsent = drag.unsent;
     drag = null;
   }
@@ -184,7 +196,7 @@
       drag = null;
       set(null);
       say(f);
-      if (sent(f)) submit();
+      if (taken(f) || waits(id)) submit();
     } else if (e.key === 'Enter' && box) submit();
     else if (by) {
       const b = box ? spanOf(box) : [0.4, 0.4, 0.6, 0.6];
@@ -212,10 +224,10 @@
       seen.add(f);
       const mine = f.parentElement.id === id;
       if (mine && !drag?.moved && !(unsent && focused === id)) {
-        box = sent(f);
+        box = taken(f);
         unsent = false;
       }
-      show(f, mine ? box : sent(f));
+      show(f, mine ? box : taken(f));
       if (f.parentElement.id === focused && document.activeElement === document.body) f.firstElementChild.focus({ preventScroll: true });
       if (mine && drag) f.firstElementChild.setPointerCapture(drag.pointer);
     }
