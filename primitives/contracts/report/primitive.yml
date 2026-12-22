@@ -12,6 +12,10 @@ invariants:
       - test: framework/contracts.TestUnparsedReportCannotPass
       - test: framework/contracts.TestPassedAccountsForTheVetStage
       - test: framework/contracts.TestExitCodeAndFailOn
+  - id: waivers-carry-the-reason
+    rule: Report.Waivers holds each finding a gofastr:allow directive suppressed, with the reason that directive gives.
+    enforced_by:
+      - test: framework/contracts.TestReportWaiversCarryTheReason
   - id: skipped-vet-has-no-verdict
     rule: A VetResult that did not run serialises without "passed", and one that ran always carries it.
     enforced_by:
