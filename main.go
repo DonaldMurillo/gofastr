@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -14,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	uitheme "github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
@@ -28,6 +30,13 @@ func main() {
 
 func databaseURL() (string, error) {
 	dsn := getEnv("DATABASE_URL", "file:fieldops.db")
+	if strings.HasPrefix(dsn, "file:") && !strings.Contains(dsn, "journal_mode") {
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		dsn += sep + "_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	}
 	return dsn, nil
 }
 
@@ -79,6 +88,8 @@ func buildApp() (*framework.App, string, error) {
 	auth.SetDefaultLoginErrorPath("/login")
 	auth.SetDefaultRegisterErrorPath("/register")
 	fwApp.Use(auth.SessionMiddleware(authMgr))
+	people := directory{db: db}
+	fwApp.Use(tenant.ResolveMiddleware(people.company))
 	fwApp.Use(auth.CSRF(
 		auth.WithCSRFSecret([]byte(os.Getenv("JWT_SECRET"))),
 		auth.WithCSRFCookieSecure(!dev.Enabled()),
@@ -90,6 +101,9 @@ func buildApp() (*framework.App, string, error) {
 	site.Register("/", &HomeScreen{}, nil)
 	site.Register("/login", &LoginScreen{}, nil)
 	site.Register("/register", &RegisterScreen{}, nil)
+	site.RegisterScreen(app.NewScreen("/welcome", &WelcomeScreen{}).
+		WithPolicy(auth.SessionPolicy()).WithPolicy(withoutCompany), nil)
+	fwApp.Router().Post("/company", auth.RequireSession()(createCompany(fwApp)))
 	paths := basePaths()
 	records := fwApp.EntityUI(entityui.Extensions{}).
 		WithRecordPath(func(e *entity.Entity) (string, bool) {

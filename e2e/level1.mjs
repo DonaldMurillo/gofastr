@@ -12,7 +12,7 @@ try {
     check((await page.request.get(app.base + api)).status() === 401, `logged out: ${api} answers 401`);
   }
 
-  await signUp(page, app.base, 'owner@acme.test');
+  await signUp(page, app.base, 'owner@acme.test', 'Acme');
   await create(page, app.base, '/customers', (p) => p.fill('[name=name]', 'Harbor Cafe'));
   await create(page, app.base, '/sites', async (p) => {
     await p.fill('[name=name]', 'Pier 4'); await p.fill('[name=address]', '4 Pier Road'); await pick(p, /Customer/, 'Harbor Cafe');

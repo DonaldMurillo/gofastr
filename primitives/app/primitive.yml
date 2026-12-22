@@ -25,6 +25,10 @@ invariants:
     rule: Sign-in keeps the return path, defaults to home and confirms a successful registration.
     enforced_by:
       - test: ..TestLoginReturnPath
+  - id: tenant-isolation
+    rule: Every business entity is scoped to a company. Another company's record answers 404 in the UI, API and MCP.
+    enforced_by:
+      - test: ..TestCompaniesAreIsolated
   - id: rules-have-one-home
     rule: Durable project rules live in the registry and the agent guide points to them.
     judge: Does the change put a lasting rule in a code comment or a new Markdown file instead of the owning primitive?
