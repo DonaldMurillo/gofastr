@@ -222,100 +222,150 @@ func (ch *CrudHandler) coerceBeforeHooks(s schema.Schema, body map[string]any, u
 	return cleared
 }
 
+// coerced is what a column makes of a raw value: value when converted, the
+// reason when refused, and neither when the value stays as it came, for
+// validation to judge.
+type coerced struct {
+	value     any
+	converted bool
+	refused   i18n.Phrase
+}
+
+func convertedTo(v any) coerced { return coerced{value: v, converted: true} }
+
+// coerceColumnValues writes body only where a value converts, so one body
+// that needs no conversion can serve several writes at once.
 func (ch *CrudHandler) coerceColumnValues(body map[string]any, lenient bool) error {
 	for _, f := range ch.snapshotFields() {
 		raw, ok := body[f.Name]
 		if !ok {
 			continue
 		}
-		if f.Type == schema.Bool {
-			if b, ok := boolSpelling(raw); ok {
-				body[f.Name] = b
-			}
-			continue
-		}
-		if s, isText := raw.(string); isText && f.Type == schema.Float {
-			if n, ok := floatText(s); ok {
-				body[f.Name] = n
-			}
-			continue
-		}
-		if s, isText := raw.(string); isText && f.Type == schema.Timestamp {
-			if ts, ok := zonelessTimestamp(s); ok {
-				body[f.Name] = ts
-			}
-			continue
-		}
-		if f.Type == schema.Relation && ch.Entity != nil && entity.RelationHoldsInt(ch.Registry, ch.Entity, f.Name) {
-			if raw == nil || raw == "" {
-				continue
-			}
-			s, ok := relationIntText(raw)
-			if !ok {
-				if lenient {
-					continue
-				}
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: schema.ReasonNotInteger}}}}
-			}
-			body[f.Name] = s
-			continue
-		}
-		if n, isNum := raw.(json.Number); isNum && f.Type != schema.Int && f.Type != schema.JSON {
-			fl, err := n.Float64()
-			if err != nil {
-				if lenient {
-					continue
-				}
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: schema.ReasonNotFinite}}}}
-			}
-			body[f.Name] = fl
-			continue
-		}
-		if f.Type != schema.Int {
-			continue
-		}
-		switch x := raw.(type) {
-		case json.Number:
-			if i, err := x.Int64(); err == nil {
-				body[f.Name] = i
-				continue
-			}
-			fl, err := x.Float64()
-			if err != nil || !integerText(x.String()) {
-				if lenient {
-					continue
-				}
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: schema.ReasonNotInteger}}}}
-			}
-			if i, ok := exactFloatInt64(fl); ok {
-				body[f.Name] = i
-				continue
-			}
-			if fl == math.Trunc(fl) && !lenient {
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: reasonBeyondPrecision}}}}
-			}
-		case float64:
-			if i, ok := exactFloatInt64(x); ok {
-				body[f.Name] = i
-				continue
-			}
-			if x == math.Trunc(x) && !lenient {
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: reasonBeyondPrecision}}}}
-			}
-		case float32:
-			if i, ok := exactFloatInt64(float64(x)); ok {
-				body[f.Name] = i
-				continue
-			}
-			if float64(x) == math.Trunc(float64(x)) && !lenient {
-				return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: reasonBeyondPrecision}}}}
-			}
-		case string:
-			if i, err := strconv.ParseInt(x, 10, 64); err == nil {
-				body[f.Name] = i
-			}
-		default:
+		c := ch.columnValue(f, raw)
+		if c.converted {
+			body[f.Name] = c.value
+		} else if !c.refused.IsZero() && !lenient {
+			return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: c.refused}}}}
 		}
 	}
 	return nil
+}
+
+func (ch *CrudHandler) columnValue(f schema.Field, raw any) coerced {
+	switch f.Type {
+	case schema.JSON:
+		return coerced{}
+	case schema.Int:
+		return intColumnValue(raw)
+	case schema.Bool:
+		if b, ok := boolSpelling(raw); ok && raw != any(b) {
+			return convertedTo(b)
+		}
+		return coerced{}
+	case schema.Timestamp:
+		return timestampValue(raw)
+	case schema.Float:
+		return floatColumnValue(raw)
+	case schema.Relation:
+		if ch.Entity != nil && entity.RelationHoldsInt(ch.Registry, ch.Entity, f.Name) {
+			return intRelationValue(raw)
+		}
+		return finiteNumber(raw)
+	default:
+		return finiteNumber(raw)
+	}
+}
+
+// timestampValue is a Go time or a form's zoneless text as the zoned text
+// validation reads.
+func timestampValue(raw any) coerced {
+	switch v := raw.(type) {
+	case string:
+		if ts, ok := zonelessTimestamp(v); ok {
+			return convertedTo(ts)
+		}
+		return coerced{}
+	case *time.Time:
+		if v == nil {
+			return convertedTo(nil)
+		}
+		return convertedTo(schema.TimestampArg(v))
+	case time.Time:
+		return convertedTo(schema.TimestampArg(v))
+	default:
+		return finiteNumber(raw)
+	}
+}
+
+func floatColumnValue(raw any) coerced {
+	s, isText := raw.(string)
+	if !isText {
+		return finiteNumber(raw)
+	}
+	if n, ok := floatText(s); ok {
+		return convertedTo(n)
+	}
+	return coerced{}
+}
+
+func intRelationValue(raw any) coerced {
+	if raw == nil || raw == "" {
+		return coerced{}
+	}
+	s, ok := relationIntText(raw)
+	switch {
+	case !ok:
+		return coerced{refused: schema.ReasonNotInteger}
+	case raw == any(s):
+		return coerced{}
+	default:
+		return convertedTo(s)
+	}
+}
+
+func finiteNumber(raw any) coerced {
+	n, isNum := raw.(json.Number)
+	if !isNum {
+		return coerced{}
+	}
+	fl, err := n.Float64()
+	if err != nil {
+		return coerced{refused: schema.ReasonNotFinite}
+	}
+	return convertedTo(fl)
+}
+
+func intColumnValue(raw any) coerced {
+	switch x := raw.(type) {
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return convertedTo(i)
+		}
+		fl, err := x.Float64()
+		if err != nil || !integerText(x.String()) {
+			return coerced{refused: schema.ReasonNotInteger}
+		}
+		return wholeFloat(fl)
+	case float64:
+		return wholeFloat(x)
+	case float32:
+		return wholeFloat(float64(x))
+	case string:
+		if i, err := strconv.ParseInt(x, 10, 64); err == nil {
+			return convertedTo(i)
+		}
+	}
+	return coerced{}
+}
+
+// wholeFloat is fl as an int64 when it holds one exactly; validation
+// judges a fraction.
+func wholeFloat(fl float64) coerced {
+	if i, ok := exactFloatInt64(fl); ok {
+		return convertedTo(i)
+	}
+	if fl == math.Trunc(fl) {
+		return coerced{refused: reasonBeyondPrecision}
+	}
+	return coerced{}
 }

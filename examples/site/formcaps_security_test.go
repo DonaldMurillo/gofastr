@@ -100,6 +100,34 @@ func TestTextareaSummaryDemoValidation(t *testing.T) {
 	}
 }
 
+// The browser's pattern attribute is advice: the endpoint refuses the
+// same values on its own.
+func TestSubdomainDemoValidation(t *testing.T) {
+	app := newTestApp(t)
+	for subdomain, want := range map[any]int{
+		"acme-2":                http.StatusOK,
+		"123":                   http.StatusOK,
+		123:                     http.StatusBadRequest,
+		"acme qe.#$%@":          http.StatusBadRequest,
+		"a.b":                   http.StatusBadRequest,
+		"acme-":                 http.StatusBadRequest,
+		"acme\n":                http.StatusBadRequest,
+		strings.Repeat("a", 64): http.StatusBadRequest,
+	} {
+		body, err := json.Marshal(map[string]any{"subdomain": subdomain})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/__site/inputgroup/subdomain", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.Router().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("subdomain %#v = %d (%s), want %d", subdomain, rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
 func TestTextFieldDemoValidation(t *testing.T) {
 	app := newTestApp(t)
 	for _, tc := range []struct {
@@ -288,5 +316,14 @@ func TestFormProjectDemoValidation(t *testing.T) {
 	}
 	if rec := post(`{"project_slug":"` + strings.Repeat("a", 5<<10) + `"}`); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized project = %d, want 413", rec.Code)
+	}
+}
+
+// The InputGroup guide shows the pattern its example's code names.
+func TestInputGroupGuideShowsItsPattern(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newTestApp(t).Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/components/inputgroup", nil))
+	if n := strings.Count(rec.Body.String(), "subdomainPattern"); n != 2 {
+		t.Errorf("the page (%d) names subdomainPattern %d times, want its declaration and its use", rec.Code, n)
 	}
 }

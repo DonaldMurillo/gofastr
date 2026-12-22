@@ -25,7 +25,7 @@ gofastr verify --report                   # what the project uses, and why it wr
 | Capability | What it catches |
 |---|---|
 | `routing` | Duplicate routes, `:id` instead of ServeMux `{id}`, lowercase HTTP methods, in-page state modeled as navigation, untested routes, unsafe prefix checks, a second router beside the app's own (`GOFASTR1007`) |
-| `permissions` | Per-user entities missing `OwnerField`, mutating routes outside guarded groups, auth configured but unmounted |
+| `permissions` | Per-user entities missing `OwnerField`, mutating routes with no guard found on their group or directly around their handler, auth configured but unmounted |
 | `security` | SQL string concatenation, POST forms missing CSRF, raw `render.HTML` concatenation, insecure cookies, committed secrets, raw `encoding/json` bypassing `core/handler` strict decode, protections turned off by an option (`GOFASTR1419`) |
 | `data` | Discarded DB write errors (`db.Exec(...)`) |
 | `entities` | MCP tools on non-CRUD entities, public anonymous entities, exposed CRUD with no auth wired |
@@ -37,6 +37,8 @@ gofastr verify --report                   # what the project uses, and why it wr
 | `ai` | Hand-rolled CRUD, write routes by hand for a declared entity (`GOFASTR2004`), components and JavaScript the framework already has (`GOFASTR2005`, `GOFASTR2006`), reimplementing built-in batteries, raw SQL bypassing entity scoping |
 
 The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or `&noCRUD` when `noCRUD` is a local variable, or an unexported variable of the same package, that only ever holds `true` or only ever holds `false`. Taking the variable's address anywhere outside an `app.Entity` or `app.GroupEntity` call makes it unreadable. When a value cannot be read, such as `Exposure: headless()` or a variable set from the environment, `GOFASTR1901` still reports unscoped personal data and says it could not read the setting. `GOFASTR1701` and `GOFASTR1703` stay quiet, because they state that the routes are off or on.
+
+`GOFASTR1902` accepts any middleware on the route's group, or a guard around its handler. It also finds the guard inside `http.HandlerFunc`, or another `net/http` function that takes only the handler, and inside a middleware a framework package returned, such as `middleware.Timeout(d)`. A guarded handler inside your own wrapper is still reported, because the rule does not read whether the wrapper calls it. Put the guard outside: `auth.RequireSession()(logged(h))`, not `logged(auth.RequireSession()(h))`. In `middleware.Chain`, list the guard before your own middleware.
 
 `gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
 
@@ -80,7 +82,7 @@ GoFastr report: example.com/shop on gofastr v0.97.0
 
 What the project uses
   Entities    2 declared · 1 serve CRUD · 1 with CRUD off · 1 public
-  Routes      0 screens · 3 hand-written · 3 of them write · 3 of those outside a guarded group
+  Routes      0 screens · 3 hand-written · 3 of them write · 3 of those with no guard found
   Sign-in     battery/auth, configured but not mounted
   ...
 
@@ -177,7 +179,7 @@ This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file
 
 Line coverage doesn't prove a route was reached through your real router and middleware, or that a hook or event subscriber actually fired. `framework/semcov` records six runtime dimensions into `.gofastr/semantic-coverage.json` (routes `GOFASTR1101`, permissions `GOFASTR1102`, entity ops `GOFASTR1103`, registered hooks `GOFASTR1107`, event subscribers `GOFASTR1108`, roles `GOFASTR1109`):
 
-- `framework.TestHarness` records automatically; for custom in-process tests call `framework.RecordSemanticCoverage(t, app)`.
+- `framework.TestHarness` records automatically, screens as well as API routes; for custom in-process tests call `framework.RecordSemanticCoverage(t, app)`.
 - For subprocess E2E tests, pass `GOFASTR_SEMANTIC_COVERAGE=1` in the server's environment.
 - Disable with `GOFASTR_NO_SEMANTIC_COVERAGE=1`; override directory with `GOFASTR_SEMANTIC_COVERAGE_DIR`.
 - Missing manifest on a fresh clone reports `info` only; an existing manifest missing a route warns (`GOFASTR1101`), and fails under `--strict`.
