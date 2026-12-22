@@ -797,8 +797,11 @@ func (g *planDiff) changesFirst(table string) bool {
 	if !g.declared[tableKey(g.dialect, table)] {
 		return len(g.releasedIndexes(table)) > 0
 	}
+	indexes := func(snap SchemaSnapshot) []string {
+		return slices.Compact(slices.Sorted(slices.Values(lookupIndicesCase(snap.Indices, table))))
+	}
 	return lookupStringCase(g.prev.TableDDL, table) != lookupStringCase(g.next.TableDDL, table) ||
-		!slices.Equal(lookupIndicesCase(g.prev.Indices, table), lookupIndicesCase(g.next.Indices, table))
+		!slices.Equal(indexes(g.prev), indexes(g.next))
 }
 
 func (g *planDiff) releasedIndexes(qtable string) []SchemaChange {
