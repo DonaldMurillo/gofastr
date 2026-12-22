@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`CacheMiddleware` sends `Age` on a cache hit.** Without it, a browser
+  counted `max-age` from the hit and could keep a page almost twice as long
+  as the handler allowed.
 - **The admin's Related tab shows no "Couldn't load this section" box for an
   entity that points at the record only through a `Hidden` or `NoQuery`
   column.** An entity that also holds a visible key is listed by that one:

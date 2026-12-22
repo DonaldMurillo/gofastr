@@ -132,7 +132,6 @@
 23 battery/cache/memory_bench_test.go BenchmarkMemoryCacheSetCapacity
 17 battery/cache/memory_expiry_test.go TestMemoryCacheExpiryHeapTracksEntryChanges
 20 battery/cache/memory_expiry_test.go TestMemoryCachePopsExpiredHeapEntriesAtCapacity
-24 battery/cache/middleware.go originTTL
 29 battery/cache/redis_negative_ttl_security_test.go TestRedisCache_NegativeTTLNotImmortal
 23 battery/cache/ttl_rule_test.go TestSetTTLRuleIsShared
 17 battery/desktop/appstate/appstate_test.go TestFlushRacingTimerWholeFile
