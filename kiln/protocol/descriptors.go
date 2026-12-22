@@ -3,6 +3,7 @@ package protocol
 import (
 	"sort"
 
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
@@ -324,7 +325,7 @@ func entitySchema() map[string]any {
 func fieldSchema() map[string]any {
 	return object(map[string]any{
 		"name":          str(""),
-		"type":          enum("string", "text", "int", "float", "decimal", "bool", "enum", "uuid", "timestamp", "date", "json", "relation", "image", "file"),
+		"type":          enum(entity.FieldTypeNames()...),
 		"required":      boolean(),
 		"unique":        boolean(),
 		"default":       map[string]any{},

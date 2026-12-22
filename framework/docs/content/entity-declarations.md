@@ -84,6 +84,9 @@ Declare columns with `[]schema.Field`. Core field types (`schema.FieldTypeLabel`
 | Relation | `schema.Relation` | Foreign key pointing to `To: "other_entity"` |
 | UUID | `schema.UUID` | Auto-generated or caller-supplied UUIDs |
 
+`entity.FieldTypeNames()` returns the names a JSON declaration's `type`
+(`entity.FieldDeclaration`) takes.
+
 On SQLite, send large integral decimals as plain integer strings. For
 example, a `DECIMAL(19,0)` column stores `"999999999999999000"` exactly.
 The equivalent `"999999999999999e3"` would round during SQLite's integer

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
@@ -116,5 +117,51 @@ func TestRepeatedNamesAnswerConflict(t *testing.T) {
 				t.Errorf("the refused edit left\n%s\nit was\n%s", after, before)
 			}
 		})
+	}
+}
+
+// A field type the runtime does not have, or a name no column can take,
+// used to answer "internal error". It names the field and says what is allowed.
+func TestUnusableFieldAnswersValidation(t *testing.T) {
+	types := strings.Join(entity.FieldTypeNames(), ", ")
+	const letters = "starts with a letter or _"
+	for name, tc := range map[string]struct {
+		field world.Field
+		hint  string
+	}{
+		"unknown type":      {world.Field{Name: "a", Type: "zzz"}, types},
+		"space in the name": {world.Field{Name: "a b", Type: "string"}, letters},
+		"dash in the name":  {world.Field{Name: "a-b", Type: "string"}, letters},
+		"dot in the name":   {world.Field{Name: "a.b", Type: "string"}, letters},
+		"leading digit":     {world.Field{Name: "1a", Type: "string"}, letters},
+	} {
+		for tool, edit := range map[string]func(*protocol.Tools) protocol.Result{
+			"add_field": func(tools *protocol.Tools) protocol.Result {
+				return tools.AddField(t.Context(), protocol.AddFieldArgs{Entity: "authors", Field: tc.field})
+			},
+			"add_entity": func(tools *protocol.Tools) protocol.Result {
+				return tools.AddEntity(t.Context(), protocol.AddEntityArgs{
+					Entity: &world.Entity{Name: "tags", Fields: []world.Field{tc.field}},
+				})
+			},
+			"update_entity": func(tools *protocol.Tools) protocol.Result {
+				approve(t, tools, "p1", "update_entity", "authors")
+				return tools.UpdateEntity(t.Context(), protocol.UpdateEntityArgs{
+					Entity: &world.Entity{Name: "authors", Fields: []world.Field{tc.field}}, PlanID: "p1",
+				})
+			},
+		} {
+			t.Run(tool+"/"+name, func(t *testing.T) {
+				tools, d := authorWithTheSameName(t)
+				before := databaseOf(t, d)
+				r := edit(tools)
+				if r.OK || r.Kind != "validation" || !strings.Contains(r.Error, `"`+tc.field.Name+`"`) || !strings.Contains(r.Hint, tc.hint) {
+					t.Errorf("refusal = %+v, want a validation error naming field %q, with the hint %q", r, tc.field.Name, tc.hint)
+				}
+				if after := databaseOf(t, d); after != before {
+					t.Errorf("the refused edit left\n%s\nit was\n%s", after, before)
+				}
+			})
+		}
 	}
 }

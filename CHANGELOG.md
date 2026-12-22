@@ -184,6 +184,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Kiln says which field is wrong when its type does not exist or its name
+  cannot be a column, and what is allowed, instead of "internal error". New:
+  `entity.FieldTypeNames()` lists the field types a declaration takes.
 - `gofastr generate --no-clean`, and a run whose write fails halfway, no
   longer lose track of generated files, so the next clean run removes the
   ones whose generator is gone. A list of files (`.codegen-manifest.json`)

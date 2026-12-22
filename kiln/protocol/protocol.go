@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/kiln/internal/kid"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
@@ -328,6 +330,9 @@ func (t *Tools) AddEntity(_ context.Context, args AddEntityArgs) Result {
 	if !res.OK && res.Error != "" {
 		return res
 	}
+	if r := fieldsInvalid(args.Entity.Name, args.Entity.Fields); !r.OK {
+		return r
+	}
 	return t.applyEdit(journal.OpAddEntity, journal.AddEntityPayload{Entity: args.Entity})
 }
 
@@ -344,6 +349,20 @@ func entityConflict(w *world.World, e *world.Entity) Result {
 		}
 	}
 	return fieldConflict(e.Name, e.Fields)
+}
+
+func fieldsInvalid(entityName string, fields []world.Field) Result {
+	for _, f := range fields {
+		if !query.IsSafeSingleIdent(f.Name) {
+			return invalid("entity %q: field name %q cannot be a column name", entityName, f.Name).
+				withHint("a field name holds ASCII letters, digits and _, and starts with a letter or _")
+		}
+		if _, err := (entity.FieldDeclaration{Name: f.Name, Type: f.Type}).Field(); err != nil {
+			return invalid("entity %q: field %q: %v", entityName, f.Name, err).
+				withHint("field types: " + strings.Join(entity.FieldTypeNames(), ", "))
+		}
+	}
+	return Result{OK: true}
 }
 
 func servesCRUD(e *world.Entity) bool { return e.CRUD == nil || *e.CRUD }
@@ -389,6 +408,9 @@ func (t *Tools) UpdateEntity(_ context.Context, args UpdateEntityArgs) Result {
 	if !mountRes.OK {
 		return mountRes
 	}
+	if r := fieldsInvalid(args.Entity.Name, args.Entity.Fields); !r.OK {
+		return r
+	}
 	target := journal.PlanTarget{Op: "update_entity", Name: args.Entity.Name}
 	if r := t.requirePlan(args.PlanID, target); !r.OK {
 		return r
@@ -423,6 +445,9 @@ func (t *Tools) AddField(_ context.Context, args AddFieldArgs) Result {
 	})
 	if !conflictRes.OK && conflictRes.Error != "" {
 		return conflictRes
+	}
+	if r := fieldsInvalid(args.Entity, []world.Field{args.Field}); !r.OK {
+		return r
 	}
 	return t.applyEdit(journal.OpAddField, journal.AddFieldPayload{Entity: args.Entity, Field: args.Field})
 }
