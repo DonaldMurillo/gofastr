@@ -1792,7 +1792,6 @@
 56 framework/crud/media_cleanup_security_test.go TestImageChangeClearsDerivedColumns
 68 framework/crud/media_cleanup_security_test.go TestImageDerivedSourceRaceRefused
 30 framework/crud/media_cleanup_security_test.go TestImageSourceGuardsUsePortableSQL
-26 framework/crud/media_derived.go (*CrudHandler).resetImageDerived
 20 framework/crud/media_provenance.go (*CrudHandler).rowObjects
 25 framework/crud/multipart_blank_bool_test.go TestMultipartBlankBoolIsNotFalse
 68 framework/crud/multipart_wire_security_test.go TestMultipartWireNames

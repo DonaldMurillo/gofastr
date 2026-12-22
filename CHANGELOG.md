@@ -128,6 +128,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Duplicating a record with an image leaves out the image's previews.** The
+  copy got the original's variants, blurhash and placeholder without its
+  image, so saving it answered 400. `crud.DerivedColumns` names those columns.
 - **A webhook subscriber stored before an upgrade is guarded against stale
   writes.** Saving a copy read before its secret was rotated brought the old
   secret back. It answers `ErrConflict` now. `NewSQLStore` moves such rows

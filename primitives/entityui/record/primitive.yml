@@ -47,6 +47,11 @@ invariants:
       - test: framework/entityui.TestDuplicateAsksForTheFileAgain
       - test: framework/entityui.TestDuplicateCopiesOnlyFileURLsACreateTakes
       - test: framework/entityui.TestCreateShowsADefaultFileOnlyWhereItIsSaved
+  - id: duplicate-leaves-out-derived-image-columns
+    rule: A duplicate copies the columns crud.DerivedColumns names for an Image or File field only when the create form keeps that field's URL, so a copy with no photo starts with no previews and never posts a variant key the create refuses.
+    enforced_by:
+      - test: framework/entityui.TestDuplicateLeavesDerivedImageColumnsBlank
+      - test: framework/entityui.TestDuplicateKeepsDerivedColumnsOfACopiedURL
   - id: create-starts-at-defaults
     rule: A create form starts each field a create may set at its declared Default, and a Prefill, a ?prefill_<field> (never for Image or File fields) or a duplicate overrides it.
     enforced_by:
