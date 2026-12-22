@@ -5,6 +5,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
@@ -49,17 +50,42 @@ func (b *Battery) serveChoice(w http.ResponseWriter, r *http.Request) {
 	}
 	ret := handler.SafeRelativePathOr(r.PostForm.Get("return"), "/")
 	w.Header().Set("Cache-Control", "no-store")
-	if from := r.PostForm.Get("from"); r.PostForm.Get("choice") == "save" && from != "" && from != b.Choice(r).encode() {
-		http.Redirect(w, r, textsafe.ScrubControlBytes(savedPath(ret, savedStale)), http.StatusSeeOther)
+	if b.outdated(r) {
+		if r.PostForm.Get("from") != "" {
+			ret = savedPath(ret, savedStale)
+		}
+		http.Redirect(w, r, textsafe.ScrubControlBytes(ret), http.StatusSeeOther)
 		return
 	}
 	c := Choice{Made: true, Policy: b.cfg.PolicyVersion, Granted: granted, At: time.Now()}
 	b.setCookie(w, r, c)
+	b.deleteRefused(w, r, granted)
 	http.Redirect(w, r, textsafe.ScrubControlBytes(ret), http.StatusSeeOther)
 	if b.cfg.OnChoice != nil {
 		_ = http.NewResponseController(w).Flush()
 		b.cfg.OnChoice(context.WithoutCancel(r.Context()), c)
 	}
+}
+
+// outdated reports a form that grants under a policy it did not show, or saves over a choice made since.
+func (b *Battery) outdated(r *http.Request) bool {
+	if r.PostForm.Get("policy") != b.cfg.PolicyVersion {
+		return !refuses(r.PostForm)
+	}
+	from := r.PostForm.Get("from")
+	return r.PostForm.Get("choice") == "save" && from != "" && from != b.Choice(r).encode()
+}
+
+func refuses(form url.Values) bool {
+	if form.Get("choice") != "save" {
+		return form.Get("choice") == "reject"
+	}
+	for k := range form {
+		if strings.HasPrefix(k, "grant.") {
+			return false
+		}
+	}
+	return true
 }
 
 const (

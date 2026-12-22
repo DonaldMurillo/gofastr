@@ -32,7 +32,10 @@ type ConsentBannerConfig struct {
 	Action, Return string
 	// From names the saved choice the form shows, posted as "from", so
 	// the endpoint can tell a save made from an outdated form. Optional.
-	From       string
+	From string
+	// Policy names the policy version the form shows, posted as "policy",
+	// so the endpoint can refuse a grant made for another. Optional.
+	Policy     string
 	Categories []ConsentCategory
 	// Notice renders one acknowledging button and no categories.
 	Notice bool
@@ -56,21 +59,24 @@ func ConsentBanner(cfg ConsentBannerConfig) render.HTML {
 			Strip:  true,
 			Action: render.Join(headless.Own(consentPolicyLink(ctx, cfg)), ack),
 
-			ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs),
+			ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs, "style"),
 		})
 	}
 	boxes := consentBoxes(cfg)
 	boxes = append(boxes, consentButton(ctx, i18nui.ConsentSave.Text(ctx), "save", ButtonSecondary))
-	return consentCard(ctx, cfg, consentForm(ctx, cfg,
-		consentChoiceRow(ctx),
+	// The boxes have a form of their own: Enter in a form presses its first
+	// button, which must be Save choices there, not Reject all.
+	return consentCard(ctx, cfg, render.Join(
+		consentForm(ctx, cfg, consentChoiceRow(ctx)),
 		Collapsible(CollapsibleConfig{Summary: i18nui.ConsentChoose.Text(ctx)},
-			Stack(StackConfig{Gap: GapSM}, boxes...)),
+			consentForm(ctx, cfg, Stack(StackConfig{Gap: GapSM}, boxes...))),
 	))
 }
 
 // ConsentSettings renders the settings form a cookie policy page holds:
-// every category open and ticked as chosen, Reject all and Accept all,
-// and Save choices. It has no notice mode: there is nothing to choose.
+// every category open and ticked as chosen, Save choices first, so Enter
+// saves what is ticked, then Reject all and Accept all. It has no notice
+// mode: there is nothing to choose.
 func ConsentSettings(cfg ConsentBannerConfig) render.HTML {
 	ctx := consentCheck("ConsentSettings", &cfg)
 	if cfg.Notice {
@@ -80,9 +86,9 @@ func ConsentSettings(cfg ConsentBannerConfig) render.HTML {
 	form := consentForm(ctx, cfg,
 		Stack(StackConfig{Gap: GapSM}, boxes...),
 		Cluster(ClusterConfig{Gap: GapMD},
+			consentButton(ctx, i18nui.ConsentSave.Text(ctx), "save", ButtonPrimary),
 			consentButton(ctx, i18nui.ConsentReject.Text(ctx), "reject", ButtonSecondary),
 			consentButton(ctx, i18nui.ConsentAccept.Text(ctx), "accept", ButtonSecondary),
-			consentButton(ctx, i18nui.ConsentSave.Text(ctx), "save", ButtonPrimary),
 		),
 	)
 	return consentRoot(cfg, Section(SectionConfig{Ctx: ctx, Heading: cfg.Title, Description: cfg.Body, Compact: true}, form))
@@ -118,7 +124,7 @@ func consentCard(ctx context.Context, cfg ConsentBannerConfig, form render.HTML)
 // consentRoot is the element an owner places; all of inner is the
 // component's own markup.
 func consentRoot(cfg ConsentBannerConfig, inner render.HTML) render.HTML {
-	return html.Div(html.DivConfig{ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs)}, headless.Own(inner))
+	return html.Div(html.DivConfig{ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs, "style")}, headless.Own(inner))
 }
 
 func consentPolicyLink(ctx context.Context, cfg ConsentBannerConfig) render.HTML {
@@ -163,8 +169,10 @@ func consentBoxes(cfg ConsentBannerConfig) []render.HTML {
 // request can lose a later Reject to an earlier Accept.
 func consentForm(ctx context.Context, cfg ConsentBannerConfig, body ...render.HTML) render.HTML {
 	fields := []render.HTML{html.Input(html.InputConfig{Type: "hidden", Name: "return", Value: cfg.Return})}
-	if cfg.From != "" {
-		fields = append(fields, html.Input(html.InputConfig{Type: "hidden", Name: "from", Value: cfg.From}))
+	for _, f := range [][2]string{{"from", cfg.From}, {"policy", cfg.Policy}} {
+		if f[1] != "" {
+			fields = append(fields, html.Input(html.InputConfig{Type: "hidden", Name: f[0], Value: f[1]}))
+		}
 	}
 	return headless.Own(Form(FormConfig{Ctx: ctx, Action: cfg.Action, HideSubmit: true}, append(fields, body...)...))
 }

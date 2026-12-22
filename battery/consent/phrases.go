@@ -15,5 +15,6 @@ var (
 	phraseChoices      = i18n.Define("consent.choices", "Your cookie choices")
 	phraseChoicesBody  = i18n.Define("consent.choices_body", "Change your choice at any time. If you turn a category off, it stops on the next page you load.")
 	phraseSavedNote    = i18n.Define("consent.saved_note", "Your choice is saved.")
-	phraseStaleNote    = i18n.Define("consent.stale_note", "Nothing was saved, because your choice changed in another tab. Check the boxes below and save again.")
+	phraseStaleNote    = i18n.Define("consent.stale_note", "Nothing was saved, because this page was out of date. Check the boxes below and save again.")
+	phraseNotKeptNote  = i18n.Define("consent.not_kept_note", "Your choice was not saved. Your browser may be blocking cookies from this site.")
 )

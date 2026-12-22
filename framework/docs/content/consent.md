@@ -10,52 +10,96 @@ The banner is a named region (`<section aria-labelledby>`), not a dialog: it tak
 ## Wiring
 
 <!-- gofastr:compile
-import (
-	"context"
-
-	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
-	"github.com/DonaldMurillo/gofastr/core/render"
-	"github.com/DonaldMurillo/gofastr/framework/uihost"
-)
-var site = coreapp.NewApp("shop")
-var policyHTML render.HTML
-var analyticsJS = []byte("/* your analytics.js */")
 -->
 ```go
+package main
+
 import (
+	"context"
+	"log"
+
 	"github.com/DonaldMurillo/gofastr/battery/consent"
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
 func main() {
 	cookies := consent.New(consent.Config{
-		Mode:          consent.Consent,
 		PolicyVersion: "2026-01",
 		PolicyHref:    "/cookies",
-		Categories: []consent.Category{
-			{Name: "analytics", Label: "Analytics", Description: "Counts visits so we can see which pages help."},
-		},
-		Scripts: []consent.Script{{Category: "analytics", Name: "plausible", JS: analyticsJS}},
+		Categories: []consent.Category{{
+			Name:        "analytics",
+			Label:       "Analytics",
+			Description: "Counts visits so we can see which pages help.",
+			Cookies:     []string{"visits"},
+		}},
+		Scripts: []consent.Script{{
+			Category: "analytics",
+			Name:     "visits",
+			JS:       []byte(`document.cookie = "visits=1; path=/; max-age=86400";`),
+		}},
 	})
-	site.SetDefaultLayout(coreapp.NewLayout("main", coreapp.LayoutSpec{
-		Areas: []coreapp.AreaSpec{{Name: "consent"}},
-	}, func(ctx context.Context, l *coreapp.LayoutTree) render.HTML {
+
+	site := app.NewApp("Shop")
+	site.SetDefaultLayout(app.NewLayout("main", app.LayoutSpec{
+		Areas: []app.AreaSpec{{Name: "consent"}},
+	}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
 		return render.Join(l.RouteArea("consent", cookies.Banner), l.Primary(), cookies.SettingsLink(ctx))
 	}))
-	site.Register("/cookies", consent.SettingsScreen(cookies, policyHTML), nil)
-	app := framework.NewApp().Mount(uihost.New(site))
-	if err := app.Batteries.Register(cookies); err != nil {
-		panic(err)
+	home := ui.PageHeader(ui.PageHeaderConfig{Title: "Shop"})
+	policy := render.Tag("p", nil, render.Text("We set one cookie that counts visits."))
+	site.Register("/", app.NewStaticComponent(home), nil)
+	site.Register("/cookies", consent.SettingsScreen(cookies, policy), nil)
+
+	fw := framework.NewApp().Mount(uihost.New(site))
+	if err := fw.Batteries.Register(cookies); err != nil {
+		log.Fatal(err)
 	}
+	log.Fatal(fw.Start(":8080"))
 }
 ```
 
 - Mount `Banner` as a route area of the root layout, so it is on every page. Before a choice, it renders the banner. After one, it renders a `<script defer src>` for each script of a granted category, or nothing. The form names the page to come back to, and a [route area](layouts.md#route-areas-lroutearea) re-renders with every navigation, so that page is the one the visitor answered on.
-- Mount `SettingsScreen(b, policy)` at `PolicyHref`. It shows your policy text and, in Consent mode, a settings form. `SettingsLink(ctx)` links it; put it in your footer.
+- Mount `SettingsScreen(b, policy)` at `PolicyHref`. It shows your policy text and, in Consent mode, a settings form. The banner stays off that page, whether `PolicyHref` is a path or a full address on the same host, so there is one set of buttons. `SettingsLink(ctx)` links it; put it in your footer.
 - Read the choice on the server with `Choice(r)` or `Granted(r, "analytics")`. `Granted` panics on a category you did not declare.
-- `OnChoice` runs on every saved choice, if you keep a consent log. The browser gets its answer first, so a slow log does not hold up the page.
+- `OnChoice` runs on every saved choice, if you keep a consent log. The answer is sent first, so a slow log does not hold up the page. It says what the visitor asked for, not what the browser kept: the connection can drop, or the browser can refuse the cookie. If the process stops between the answer and `OnChoice`, that choice is missing from the log. Decide what to load from `Choice(r)`, never from the log.
 
-`New` panics on an invalid config: NoticeOnly with categories or scripts, Consent with no categories, more than 32 categories, a script naming an undeclared category or declared twice, a category name outside `^[a-z][a-z0-9]{0,23}$` (or `necessary` / `none`), a `PolicyVersion` outside `^[a-z0-9-]{1,16}$`, a missing or unsafe `PolicyHref`, or a `MaxAge` outside 24 hours to 395 days.
+## Options
+
+`consent.Config`:
+
+| Field | Required | Default | What it does |
+|---|---|---|---|
+| `Mode` | no | `Consent` | `Consent` asks before optional cookies. `NoticeOnly` shows a notice and takes no categories or scripts. |
+| `PolicyVersion` | yes | | Matches `^[a-z0-9-]{1,16}$`. Change it to ask every visitor again. |
+| `PolicyHref` | yes | | The cookie policy page. Must be a safe link. |
+| `NecessaryDescription` | no | none | The help text under the locked "Strictly necessary" box. |
+| `Categories` | in Consent mode | none | What a visitor grants or refuses. At most 32. |
+| `Scripts` | no | none | Scripts that load only after a grant. |
+| `MaxAge` | no | 182 days | How long a choice lasts, from 24 hours to 395 days. |
+| `OnChoice` | no | none | `func(context.Context, consent.Choice)`, called after each saved choice. |
+
+`consent.Category`:
+
+| Field | Required | What it does |
+|---|---|---|
+| `Name` | yes | Matches `^[a-z][a-z0-9]{0,23}$`, unique, and not `necessary` or `none`. |
+| `Label` | yes | The name beside the box. |
+| `Description` | no | The help text under it. |
+| `Cookies` | no | Names of the cookies the category's scripts set. A `*` at the end matches any ending, as in `_ga_*`; a `*` anywhere else is refused. [Withdrawing consent](#withdrawing-consent) deletes them. |
+
+`consent.Script`:
+
+| Field | Required | What it does |
+|---|---|---|
+| `Category` | yes | A declared category name. |
+| `Name` | yes | Matches `^[a-z][a-z0-9-]{0,31}$`, unique in its category. Part of the URL. |
+| `JS` | yes | The script's source. |
+
+`New` panics on an invalid config: NoticeOnly with categories or scripts, Consent with no categories, more than 32 categories, a script naming an undeclared category or declared twice, a category name outside `^[a-z][a-z0-9]{0,23}$` (or `necessary` / `none`), a `PolicyVersion` outside `^[a-z0-9-]{1,16}$`, a missing or unsafe `PolicyHref`, a `MaxAge` outside 24 hours to 395 days, or a `Cookies` entry that is not a cookie name or would match a cookie GoFastr sets: names starting `gofastr`, `__gofastr` or `__Host-`, and `session_id`, `auth_csrf` and `csrf_token`. If you renamed the session or CSRF cookie, `New` cannot know its name, so keep it out of `Cookies`.
 
 ## Storage
 
@@ -69,7 +113,11 @@ Change `PolicyVersion` when your cookies change. Every visitor is asked again.
 
 ## How a choice is saved
 
-The banner is a plain form that posts to `consent.Path` (`/__gofastr/consent`) as a page load, with or without script: `choice=reject|accept|save|ack`, `grant.<category>=1` per ticked box and a hidden `return` path. The endpoint sets the cookie and redirects (`303`) to `return` if it is a safe same-origin path, or to `/` otherwise.
+The banner is a plain form that posts to `consent.Path` (`/__gofastr/consent`) as a page load, with or without script: `choice=reject|accept|save|ack`, `grant.<category>=1` per ticked box, a hidden `return` path and the `policy` version the form shows. The endpoint sets the cookie and redirects (`303`) to `return` if it is a safe same-origin path, or to `/` otherwise.
+
+A form grants only what it showed. If you change `PolicyVersion` while a visitor has the page open, their Accept all, or a save with a box ticked, is not kept: the page comes back and asks again under the new policy. A refusal is always kept. If you build a form of your own for this endpoint, post `policy` too.
+
+Pressing Enter on a category's box presses Save choices.
 
 The page reloads once on purpose. If a visitor clicks Accept all and then Reject all, the browser drops the first request and the second one counts. A choice sent in the background could queue the Reject and lose it when the visitor moved to another page.
 
@@ -87,9 +135,11 @@ Write the script as a plain same-origin file. If it loads a vendor SDK, load the
 
 ## Withdrawing consent
 
-The settings page is where a visitor changes or withdraws a choice. It posts the same fields and comes back to the settings page with `?saved=1`, which shows "Your choice is saved."
+The settings page is where a visitor changes or withdraws a choice. It posts the same fields and comes back to the settings page with `?saved=1`. The page then says "Your choice is saved.", or that it was not when the request carries no choice, as when the browser blocks cookies.
 
-The form also posts `from`, the saved choice its boxes show. If the visitor changed the choice in another tab since, Save choices keeps nothing: the page comes back with `?saved=stale`, says so and shows the current choice. Otherwise a tab left open could bring back a grant the visitor had withdrawn. Reject all and Accept all are always kept, and so is a save from the banner: its boxes start off, so a ticked box is the visitor's own. The check covers choices the browser had already stored when it sent the save. If two tabs submit at the same moment, the answer that arrives last counts.
+The form also posts `from`, the saved choice its boxes show. If the visitor changed the choice in another tab since, under the same policy, Save choices keeps nothing: the page comes back with `?saved=stale`, says it was out of date and shows the current choice. Otherwise a tab left open could bring back a grant the visitor had withdrawn. Reject all and Accept all are kept whatever was chosen since, and so is a save from the banner: its boxes start off, so a ticked box is the visitor's own. The check covers choices the browser had already stored when it sent the save. If two tabs submit at the same moment, the answer that arrives last counts.
+
+Refusing a category deletes the cookies it lists in `Cookies`, unless a granted category lists them too. The answer expires each one for the current host and its parent domains, partitioned (`Partitioned`) or not, because the request does not say how the script set it. It cannot reach a cookie set with a `Path` other than `/`, one on another company's domain, or anything in `localStorage`. List every cookie your scripts set: without `Cookies`, refusing stops the script but leaves its old cookies in the browser.
 
 A script that already ran cannot be unloaded from the current page, so withdrawing consent takes effect on the next page load. The settings form's `303` redirect triggers that load. A second tab that is already open keeps its scripts until it loads a page.
 

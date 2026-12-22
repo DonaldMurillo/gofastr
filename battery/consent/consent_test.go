@@ -187,6 +187,17 @@ func TestConfigRefusesIneffective(t *testing.T) {
 		"none is reserved":       func(c *Config) { c.Categories[0].Name = "none" },
 		"duplicate category":     func(c *Config) { c.Categories[1].Name = "analytics" },
 		"no label":               func(c *Config) { c.Categories[0].Label = "" },
+		"session cookie":         func(c *Config) { c.Categories[0].Cookies = []string{"__Host-gofastr-session"} },
+		"pattern over sessions":  func(c *Config) { c.Categories[0].Cookies = []string{"__*"} },
+		"auth session cookie":    func(c *Config) { c.Categories[0].Cookies = []string{"__Host-session"} },
+		"dev session cookie":     func(c *Config) { c.Categories[0].Cookies = []string{"session_id"} },
+		"http csrf cookie":       func(c *Config) { c.Categories[0].Cookies = []string{"csrf_token"} },
+		"desktop cookie":         func(c *Config) { c.Categories[0].Cookies = []string{"__gofastr_desktop*"} },
+		"pattern over csrf":      func(c *Config) { c.Categories[0].Cookies = []string{"auth_*"} },
+		"banner dismissals":      func(c *Config) { c.Categories[0].Cookies = []string{"gofastr.banner-dismiss.x"} },
+		"not a cookie name":      func(c *Config) { c.Categories[0].Cookies = []string{"a b"} },
+		"bare star":              func(c *Config) { c.Categories[0].Cookies = []string{"*"} },
+		"star in the middle":     func(c *Config) { c.Categories[0].Cookies = []string{"_g*a"} },
 		"no version":             func(c *Config) { c.PolicyVersion = "" },
 		"bad version":            func(c *Config) { c.PolicyVersion = "1.0" },
 		"long version":           func(c *Config) { c.PolicyVersion = strings.Repeat("1", 17) },
@@ -207,6 +218,9 @@ func TestConfigRefusesIneffective(t *testing.T) {
 		mustPanic(t, name, func() { New(cfg) })
 	}
 	New(noticeConfig())
+	cfg := testConfig()
+	cfg.Categories[0].Cookies = []string{"vendor+id", "session_recording", "_ga_*"}
+	New(cfg)
 }
 
 // A gated script's tag renders only for a category the visitor granted,

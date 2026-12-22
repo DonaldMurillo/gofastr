@@ -2,6 +2,7 @@ package consent
 
 import (
 	"context"
+	"net/http"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -24,17 +25,26 @@ type settingsScreen struct {
 
 func (s *settingsScreen) ScreenTitle(ctx context.Context) string { return phraseScreenTitle.Text(ctx) }
 
+// savedNote answers from the choice this request carries: a browser can refuse the cookie.
+func (s *settingsScreen) savedNote(ctx context.Context, r *http.Request) render.HTML {
+	note, variant := phraseStaleNote, ui.StatusWarning
+	switch saved := coreapp.QueryFromContext(ctx).Get("saved"); {
+	case saved == savedOK && s.b.Choice(r).Made:
+		note, variant = phraseSavedNote, ui.StatusSuccess
+	case saved == savedOK:
+		note = phraseNotKeptNote
+	case saved != savedStale:
+		return ""
+	}
+	return ui.Callout(ui.CalloutConfig{Variant: variant}, render.Text(note.Text(ctx)))
+}
+
 func (s *settingsScreen) RenderCtx(ctx context.Context) render.HTML {
 	body := []render.HTML{ui.PageHeader(ui.PageHeaderConfig{Title: phraseScreenTitle.Text(ctx)})}
 	r := coreapp.RequestFromContext(ctx)
 	live := !uihost.IsStaticExport(ctx)
 	if live {
-		switch coreapp.QueryFromContext(ctx).Get("saved") {
-		case savedOK:
-			body = append(body, ui.Callout(ui.CalloutConfig{Variant: ui.StatusSuccess}, render.Text(phraseSavedNote.Text(ctx))))
-		case savedStale:
-			body = append(body, ui.Callout(ui.CalloutConfig{Variant: ui.StatusWarning}, render.Text(phraseStaleNote.Text(ctx))))
-		}
+		body = append(body, s.savedNote(ctx, r))
 	}
 	body = append(body, s.policy)
 	if live && s.b.cfg.Mode == Consent {

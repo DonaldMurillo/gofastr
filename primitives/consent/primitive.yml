@@ -39,18 +39,41 @@ invariants:
     enforced_by:
       - test: battery/consent.TestNewCopiesItsConfig
   - id: stale-settings-never-save
-    rule: Save choices from a settings form that shows another choice than the saved one sets no cookie and returns to the settings page, which says so; Reject all and Accept all are always kept.
+    rule: Save choices from a settings form of the current policy that shows another choice than the saved one sets no cookie and returns to the settings page, which says so; Reject all and Accept all are kept whatever was chosen since.
     enforced_by:
       - test: battery/consent.TestStaleSettingsSaveIsNotKept
   - id: answer-before-on-choice
-    rule: The browser has its answer, cookie included, before OnChoice runs, and OnChoice's context outlives the request.
+    rule: The answer, cookie included, is sent before OnChoice runs, and OnChoice's context outlives the request; OnChoice reports the visitor's request, never that the browser kept it.
     enforced_by:
+      - test: battery/consent.TestOnChoiceOutlivesTheRequest
       - test: battery/consent.TestAnswerDoesNotWaitForOnChoice
   - id: return-keeps-the-address
     rule: The banner and the settings form return to the visitor's own address, with the path's escapes and its locale prefix kept.
     enforced_by:
       - test: battery/consent.TestReturnKeepsTheLocale
       - test: battery/consent.TestSettingsReturnKeepsEscapes
+  - id: grant-counts-for-the-policy-shown
+    rule: Every consent form posts the PolicyVersion it shows, and an Accept all, a save that grants or a notice's OK posted with another or no version sets no cookie; a refusal, a save with every box off included, is kept whatever version it names, and a box ticked for a category since removed is a grant, not a refusal.
+    enforced_by:
+      - test: battery/consent.TestGrantCountsForThePolicyShown
+  - id: refusal-deletes-the-categorys-cookies
+    rule: A saved choice expires each request cookie that a refused category's Cookies name and no granted category's do, for the host and each parent domain of two or more labels, in the partitioned jar too, and New panics on a name or pattern that covers a cookie GoFastr sets, any __Host- name included.
+    enforced_by:
+      - test: battery/consent.TestRefusingDeletesTheCategorysCookies
+      - test: battery/consent.TestConfigRefusesIneffective
+  - id: saved-note-reads-the-choice
+    rule: The settings page says a choice is saved only when its request carries a valid choice.
+    enforced_by:
+      - test: battery/consent.TestSettingsSavesAndReturns
+  - id: one-consent-form-on-the-settings-page
+    rule: In Consent mode Banner renders nothing on the page PolicyHref names, by path or by full address on the same host, where the settings form asks.
+    enforced_by:
+      - test: battery/consent.TestSettingsPageHasOneForm
+  - id: enter-saves-the-ticked-boxes
+    rule: Enter on a category box submits Save choices, in the banner and on the settings page.
+    enforced_by:
+      - test: battery/consent.TestEnterSavesTheTickedBox
+      - test: framework/ui.TestConsentEnterSavesTheBoxes
   - id: reject-beats-a-pending-accept
     rule: A Reject all clicked while an Accept all is still on its way is the choice that is saved.
     enforced_by:
@@ -127,6 +150,15 @@ decisions:
       - option: Post from in the banner too and refuse its save after a choice made elsewhere.
         why: The banner's boxes start off, so a ticked one is the visitor's own and pressing Save is their latest choice, as pressing Accept all is; refusing it would drop that choice.
     upholds: [stale-settings-never-save]
+  - id: refused-cookies-expire-on-every-parent-domain
+    date: 2026-12-21
+    status: accepted
+    decision: A refusal expires a category's cookies for the host and each of its parent domains, in the answer to the choice.
+    rejected:
+      - option: Leave the cookies and only stop the script.
+        why: The visitor withdrew consent, and the identifiers would keep being sent with every request.
+      - option: Ask the app for the cookie's domain.
+        why: Analytics scripts pick the widest domain the browser allows by trying them, so the app does not know it either.
   - id: null-origin-without-fetch-metadata-passes
     date: 2026-12-21
     status: accepted

@@ -3,7 +3,9 @@ package consent
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -22,7 +24,20 @@ func (b *Battery) Banner(ctx context.Context, _ coreapp.Match) render.HTML {
 	if c := b.Choice(r); c.Made {
 		return b.scriptTags(c.Granted)
 	}
+	if b.cfg.Mode == Consent && b.onPolicyPage(r) {
+		return ""
+	}
 	return ui.ConsentBanner(b.bannerConfig(ctx, currentPage(ctx, r), Choice{}))
+}
+
+func (b *Battery) onPolicyPage(r *http.Request) bool {
+	u, err := url.Parse(b.cfg.PolicyHref)
+	return err == nil && r != nil && r.URL != nil && (u.Host == "" || sameHost(u, r.Host)) && u.Path == r.URL.Path
+}
+
+func sameHost(u *url.URL, host string) bool {
+	port := map[string]string{"http": ":80", "https": ":443"}[u.Scheme]
+	return strings.EqualFold(strings.TrimSuffix(u.Host, port), strings.TrimSuffix(host, port))
 }
 
 // currentPage is r's address with its query and the locale prefix the router took off.
@@ -45,6 +60,7 @@ func (b *Battery) bannerConfig(ctx context.Context, ret string, c Choice) ui.Con
 		PolicyHref: b.cfg.PolicyHref,
 		Action:     Path,
 		Return:     ret,
+		Policy:     b.cfg.PolicyVersion,
 	}
 	if b.cfg.Mode == NoticeOnly {
 		cfg.Notice = true
