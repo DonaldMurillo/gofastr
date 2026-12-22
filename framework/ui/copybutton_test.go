@@ -196,8 +196,8 @@ func TestCopyButtonShowsAFailure(t *testing.T) {
 	css := copyButtonCSS(style.Theme{})
 	for _, want := range []string{
 		`[data-hui-copy-state="failed"] .fui-copy-btn { background: color-mix(in oklab, var(--color-danger`,
-		`:is([data-hui-copy-state="done"], [data-hui-copy-state="failed"]) .fui-copy-btn .fui-copy-btn__label { opacity: 0; }`,
-		`[data-hui-copy-state="failed"] .fui-copy-btn .fui-copy-btn__failed { display: inline;`,
+		`:is([data-hui-copy-state="done"], [data-hui-copy-state="failed"]) .fui-copy-btn__label { opacity: 0; }`,
+		`[data-hui-copy-state="failed"] .fui-copy-btn__failed { display: inline;`,
 		`.fui-copy-btn--tile :is(.fui-copy-btn__label, .fui-copy-btn__copied, .fui-copy-btn__failed)`,
 	} {
 		if !strings.Contains(css, want) {
