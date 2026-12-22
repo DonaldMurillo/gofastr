@@ -26,8 +26,9 @@ WATCH_DIRS=(core-ui framework "$TARGET" core/render core/markdown)
 BIN=/tmp/$NAME-live
 PORT=${PORT:-8082}
 # -tags on the command line replaces the ones GOFLAGS sets, so carry them over.
-# xargs splits off the quoted flags; go takes tags apart at spaces too, but not mixed with commas.
-TAGS=$(go env GOFLAGS | xargs -n1 printf '%s\n' | sed -nE 's/^--?tags=//p' | tail -1 | tr -s "\"', \t" , | sed 's/^,//; s/,$//')
+# grep splits GOFLAGS as go does: a field is quoted whole or runs to the next space.
+# go takes tags apart at spaces too, but not mixed with commas.
+TAGS=$(go env GOFLAGS | grep -oE "\"[^\"]*\"|'[^']*'|[^[:space:]\"'][^[:space:]]*" | sed -nE "s/^[\"']?--?tags=//p" | tail -1 | tr -s "\"', \t" , | sed 's/^,//; s/,$//')
 TAGS=${TAGS:+$TAGS,}gofastr_dev
 case $PORT in *:*) ADDR=$PORT ;; *) ADDR=localhost:$PORT ;; esac
 

@@ -50,6 +50,9 @@ var goflagsTags = map[string]string{
 	"-tags=old -tags=new":              "-tags=new,gofastr_dev",
 	`'-tags=fts5' "-ldflags=-s -w"`:    "-tags=fts5,gofastr_dev",
 	`"-ldflags=-X=main.v=1" -trimpath`: "-tags=gofastr_dev",
+	// A quote inside a field is a plain character to go.
+	`-ldflags=-X=main.v=O'Reilly -tags=fts5`:          "-tags=fts5,gofastr_dev",
+	`-ldflags=-X=main.v=it's -tags=fts5 -gcflags=x's`: "-tags=fts5,gofastr_dev",
 	// go build takes these spellings too, but not mixed with a comma.
 	`"-tags=fts5 json1"`: "-tags=fts5,json1,gofastr_dev",
 	`"-tags='a' 'b'"`:    "-tags=a,b,gofastr_dev",
