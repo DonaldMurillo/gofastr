@@ -3,6 +3,7 @@ package appgen
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -141,6 +142,41 @@ func runTutorialApp(t *testing.T, dir string) (baseURL string, output *clitest.S
 func TestTutorialOwnedStepsRun(t *testing.T) {
 	clitest.VariantBuild(t, "framework/docs/content/tutorial-app-spec.md")
 	dir := generateTutorialApp(t)
+	applyTutorialOwnedSteps(t, dir)
+	baseURL, output := runTutorialApp(t, dir)
+	clitest.WaitForHTTP(t, baseURL+"/about", output)
+	c := tutorialClient{t, baseURL, output}
+
+	resp, body := c.call(nil, http.MethodGet, "/about", "")
+	c.want("GET /about", resp, body, http.StatusOK)
+	resp, body = c.call(nil, http.MethodGet, "/api/notes", "")
+	c.want("anonymous list", resp, body, http.StatusUnauthorized)
+
+	ada, grace := c.signIn("ada@example.com"), c.signIn("grace@example.com")
+	resp, body = c.call(ada, http.MethodPost, "/api/notes", `{"title":"Private note"}`)
+	c.want("create a note", resp, body, http.StatusCreated)
+	var created struct {
+		Data struct{ ID, UserID string }
+	}
+	err := json.Unmarshal([]byte(body), &created)
+	note := created.Data
+	if err != nil || note.ID == "" || note.UserID == "" {
+		t.Fatalf("the created note has no id or no stamped owner: %s (%v)", body, err)
+	}
+	resp, body = c.call(grace, http.MethodGet, "/api/notes/"+note.ID, "")
+	c.want("another user's note", resp, body, http.StatusNotFound)
+	resp, body = c.call(grace, http.MethodGet, "/api/notes", "")
+	c.want("another user's list", resp, body, http.StatusOK)
+	if strings.Contains(body, "Private note") {
+		t.Fatalf("a second user's list holds the first user's note: %s", body)
+	}
+	resp, body = c.call(ada, http.MethodDelete, "/api/notes/"+note.ID, "")
+	c.want("delete without notes:delete", resp, body, http.StatusForbidden)
+}
+
+// applyTutorialOwnedSteps makes the edits steps 2 and 3 tell the reader to make.
+func applyTutorialOwnedSteps(t *testing.T, dir string) {
+	t.Helper()
 	entity := clitest.TutorialBlock(t, "## 2.", "app.Entity(")
 	policy := clitest.TutorialBlock(t, "## 2.", "NewRolePolicy()")
 	screen := clitest.TutorialBlock(t, "## 3.", "type AboutScreen")
@@ -164,74 +200,54 @@ func TestTutorialOwnedStepsRun(t *testing.T) {
 		const mount = "func mountGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {\n"
 		return replaceOnce(t, src, mount, mount+register+"\n")
 	})
+}
 
-	baseURL, output := runTutorialApp(t, dir)
-	clitest.WaitForHTTP(t, baseURL+"/about", output)
-	call := func(session *http.Cookie, method, path, body string) (*http.Response, string) {
-		t.Helper()
-		req, err := http.NewRequest(method, baseURL+path, strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		if session != nil {
-			req.AddCookie(session)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("%s %s: %v\n%s", method, path, err, output.String())
-		}
-		defer resp.Body.Close()
-		got, _ := io.ReadAll(resp.Body)
-		return resp, string(got)
-	}
-	want := func(what string, resp *http.Response, body string, code int) {
-		t.Helper()
-		if resp.StatusCode != code {
-			t.Fatalf("%s = %d, want %d: %s\n%s", what, resp.StatusCode, code, body, output.String())
-		}
-	}
-	signIn := func(email string) *http.Cookie {
-		t.Helper()
-		creds := `{"email":"` + email + `","password":"correct-horse-battery-staple"}`
-		resp, body := call(nil, http.MethodPost, "/auth/register", creds)
-		want("register", resp, body, http.StatusAccepted)
-		resp, body = call(nil, http.MethodPost, "/auth/login", creds)
-		want("login", resp, body, http.StatusOK)
-		for _, c := range resp.Cookies() {
-			if strings.Contains(c.Name, "session") {
-				return c
-			}
-		}
-		t.Fatalf("login set no session cookie: %v", resp.Cookies())
-		return nil
-	}
+type tutorialClient struct {
+	t       *testing.T
+	baseURL string
+	output  fmt.Stringer
+}
 
-	resp, body := call(nil, http.MethodGet, "/about", "")
-	want("GET /about", resp, body, http.StatusOK)
-	resp, body = call(nil, http.MethodGet, "/api/notes", "")
-	want("anonymous list", resp, body, http.StatusUnauthorized)
+func (c tutorialClient) call(session *http.Cookie, method, path, body string) (*http.Response, string) {
+	c.t.Helper()
+	req, err := http.NewRequest(method, c.baseURL+path, strings.NewReader(body))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if session != nil {
+		req.AddCookie(session)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatalf("%s %s: %v\n%s", method, path, err, c.output)
+	}
+	defer resp.Body.Close()
+	got, _ := io.ReadAll(resp.Body)
+	return resp, string(got)
+}
 
-	ada, grace := signIn("ada@example.com"), signIn("grace@example.com")
-	resp, body = call(ada, http.MethodPost, "/api/notes", `{"title":"Private note"}`)
-	want("create a note", resp, body, http.StatusCreated)
-	var created struct {
-		Data struct{ ID, UserID string }
+func (c tutorialClient) want(what string, resp *http.Response, body string, code int) {
+	c.t.Helper()
+	if resp.StatusCode != code {
+		c.t.Fatalf("%s = %d, want %d: %s\n%s", what, resp.StatusCode, code, body, c.output)
 	}
-	err := json.Unmarshal([]byte(body), &created)
-	note := created.Data
-	if err != nil || note.ID == "" || note.UserID == "" {
-		t.Fatalf("the created note has no id or no stamped owner: %s (%v)", body, err)
+}
+
+func (c tutorialClient) signIn(email string) *http.Cookie {
+	c.t.Helper()
+	creds := `{"email":"` + email + `","password":"correct-horse-battery-staple"}`
+	resp, body := c.call(nil, http.MethodPost, "/auth/register", creds)
+	c.want("register", resp, body, http.StatusAccepted)
+	resp, body = c.call(nil, http.MethodPost, "/auth/login", creds)
+	c.want("login", resp, body, http.StatusOK)
+	for _, cookie := range resp.Cookies() {
+		if strings.Contains(cookie.Name, "session") {
+			return cookie
+		}
 	}
-	resp, body = call(grace, http.MethodGet, "/api/notes/"+note.ID, "")
-	want("another user's note", resp, body, http.StatusNotFound)
-	resp, body = call(grace, http.MethodGet, "/api/notes", "")
-	want("another user's list", resp, body, http.StatusOK)
-	if strings.Contains(body, "Private note") {
-		t.Fatalf("a second user's list holds the first user's note: %s", body)
-	}
-	resp, body = call(ada, http.MethodDelete, "/api/notes/"+note.ID, "")
-	want("delete without notes:delete", resp, body, http.StatusForbidden)
+	c.t.Fatalf("login set no session cookie: %v", resp.Cookies())
+	return nil
 }
 
 func editTestFile(t *testing.T, path string, edit func(string) string) {

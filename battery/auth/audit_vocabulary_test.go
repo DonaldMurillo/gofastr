@@ -12,18 +12,40 @@ import (
 	"testing"
 )
 
+var eventKind = regexp.MustCompile(`^[a-z0-9_]+\.[a-z0-9_]+$`)
+
 // audit-log.md's event table lists exactly the security events this package
-// emits. A kind is a "family.event" string literal; the catalog's message keys
-// and the WebAuthn ceremony types share the shape and are left out.
+// emits.
 //
 //gofastr:test-reads /framework/docs/content/audit-log.md
 func TestAuditLogDocListsEveryEventKind(t *testing.T) {
-	kind := regexp.MustCompile(`^[a-z0-9_]+\.[a-z0-9_]+$`)
+	emitted := emittedEventKinds(t)
+	if len(emitted) < 30 {
+		t.Fatalf("found %d event kinds in the package; the scan no longer sees them", len(emitted))
+	}
+	listed := listedEventKinds(t)
+	for k := range listed {
+		if emitted[k] == "" {
+			t.Errorf("audit-log.md lists `%s`, which nothing in this package emits", k)
+		}
+	}
+	for k, file := range emitted {
+		if !listed[k] {
+			t.Errorf("%s emits %q, which audit-log.md's event table does not list", file, k)
+		}
+	}
+}
+
+// emittedEventKinds maps each kind to a file that names it. A kind is a
+// "family.event" string literal; the catalog's message keys and the WebAuthn
+// ceremony types share the shape and are left out.
+func emittedEventKinds(t *testing.T) map[string]string {
+	t.Helper()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	emitted := map[string]string{}
+	kinds := map[string]string{}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -33,21 +55,30 @@ func TestAuditLogDocListsEveryEventKind(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			s, _ := strconv.Unquote(lit.Value)
-			if kind.MatchString(s) && !strings.HasPrefix(s, "auth.") && !strings.HasPrefix(s, "webauthn.") {
-				emitted[s] = name
+			if s := stringLiteral(n); isEventKind(s) {
+				kinds[s] = name
 			}
 			return true
 		})
 	}
-	if len(emitted) < 30 {
-		t.Fatalf("found %d event kinds in the package; the scan no longer sees them", len(emitted))
-	}
+	return kinds
+}
 
+func stringLiteral(n ast.Node) string {
+	lit, ok := n.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return ""
+	}
+	s, _ := strconv.Unquote(lit.Value)
+	return s
+}
+
+func isEventKind(s string) bool {
+	return eventKind.MatchString(s) && !strings.HasPrefix(s, "auth.") && !strings.HasPrefix(s, "webauthn.")
+}
+
+func listedEventKinds(t *testing.T) map[string]bool {
+	t.Helper()
 	doc, err := os.ReadFile("../../framework/docs/content/audit-log.md")
 	if err != nil {
 		t.Fatal(err)
@@ -57,16 +88,9 @@ func TestAuditLogDocListsEveryEventKind(t *testing.T) {
 	if !ok || !ended {
 		t.Fatal("audit-log.md has no event table")
 	}
-	listed := map[string]bool{}
+	kinds := map[string]bool{}
 	for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(table, -1) {
-		listed[m[1]] = true
-		if emitted[m[1]] == "" {
-			t.Errorf("audit-log.md lists `%s`, which nothing in this package emits", m[1])
-		}
+		kinds[m[1]] = true
 	}
-	for k, file := range emitted {
-		if !listed[k] {
-			t.Errorf("%s emits %q, which audit-log.md's event table does not list", file, k)
-		}
-	}
+	return kinds
 }
