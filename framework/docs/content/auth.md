@@ -97,6 +97,7 @@ mgr.SetSessionStore(auth.NewEntitySessionStore(db, "sessions"))
 
 - **Auth entities are private by default:** `*EntityConfig()` keeps user/session tables off auto-CRUD and MCP. Soft-deleting a user (`Scope.SoftDelete`) immediately signs out all of their sessions, JWTs, and API tokens, blocks session-authenticated account routes, 2FA challenges, pre-delete password-reset links, and lasting-credential mints, and causes `EntityUserStore` lookups and mutations (`SetPassword`, `SwapPassword`, `ClearPassword`, `HasPassword`, `IsEmailVerified`, `MarkEmailVerified`, `UpdateRoles`, `UserName`, `SetUserName`) to skip soft-deleted rows and reject unstorable IDs with `auth.ErrUserNotFound`.
 - **Durable 2FA store:** Seal TOTP secrets at rest with AES-GCM via `auth.NewEntityTwoFAStore(db, "auth_twofa", auth.EntityTwoFAStoreConfig{EncryptionKey: key, PreviousEncryptionKeys: oldKeys})`. Retired keys auto-re-seal on read.
+- **Changing the 2FA store:** `(*auth.TwoFAPlugin).SetStore(store)` replaces it, before `Init` or after, but before the app serves requests, as `SetUserStore` and `SetSessionStore` do for theirs.
 - **Default roles:** New accounts receive `AuthConfig.DefaultRoles` (default `["user"]`). Client-supplied `roles` fields on registration are ignored. When your own code calls `EntityUserStore.CreateUser`, nil roles store `["user"]` and an empty list stores no roles.
 - **Listing users:** Use `mgr.ListUsers(ctx, auth.ListUsersOptions{Limit: 50, Offset: 0})` from trusted admin code instead of raw SQL; returns `id`/`email`/`roles` (never `password_hash`).
 - **Data erasure:** `AuthManager.Init` binds `App.EraseUserData` to your configured user, session, OAuth, passkey, token, and rate-limit tables.
@@ -254,6 +255,8 @@ Every POST form must then carry the token:
 - In a plain handler, use `auth.CSRFInputHTML(r)` or `auth.CSRFToken(r)`.
 - JavaScript sends the token in the `X-CSRF-Token` header (`auth.CSRFHeaderName`). Read it from the cookie, which is not HttpOnly: on HTTPS the middleware names it `__Host-auth_csrf`, on plain HTTP `auth_csrf` (`auth.CSRFCookieName`). Check the `__Host-` name first.
 
+In a [browser build](wasm.md) `auth.CSRF` puts `auth.BrowserCSRFPrefix` in front of the cookie's name, as in `gofastr_auth_csrf`, so the app in the browser and a server at the same address keep a cookie each. Without a key of yours it makes one from the `GOFASTR_SECRET` of that browser, so an open page can still save after the browser restarted the app. When such an app also shows pages of its server, `auth.WithServerCSRFToken(ctx, token)` on the request context lets a request through that carries `token`, the one the server gave this browser. [`battery/localfirst`](local-first.md) sets it for you.
+
 Bearer tokens (`Authorization: Bearer`, `X-API-Key`), verified embed exchanges, and `App.InProcessHandler()` calls skip CSRF; Basic/Digest/Negotiate do not.
 
 **Login/register/logout carry their own cross-site guard.** Because login CSRF requires no pre-existing cookie, those endpoints (and bodyless 2FA endpoints `/2fa/{enroll,disable,backup-codes}`) refuse cross-site POSTs for all preflight-free content types (`application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`, and missing `Content-Type`) whenever `Origin` or `Sec-Fetch-Site: cross-site` indicates another site. JSON POSTs stay exempt because browsers preflight cross-site JSON.
@@ -315,6 +318,7 @@ GET  /auth/me            → 200
 
 - HTML form logins redirect `303` to `WithTwoFactorURL`; render the 6-digit TOTP input with `ui.OneTimeCode` (or `ui.Control` for 8-char backup codes) posting `code` + `next` to `/auth/2fa/challenge`.
 - **Every login path must mint via `AuthManager.MintSession(ctx, userID, ttl)`** so pending 2FA is enforced uniformly and fails closed (`ErrTwoFactorEnforcement`) if 2FA state cannot be read.
+- **Reading it in a handler:** `mgr, twoFactor := auth.SessionManager(ctx)` returns the manager whose session named the request's user, and whether that session passed the second factor. `mgr` is nil for a request that no session signed in, such as one with an API token.
 - **Positive step-up:** Self-service 2FA routes (`enroll`, `verify`, `disable`, `backup-codes`) and `RequireTwoFA()` verify `Session.TwoFactorVerified` (so a session minted *before* 2FA enrollment cannot disable 2FA), and all 2FA routes (including `/auth/2fa/challenge`) refuse API tokens, embed grants, and soft-deleted users with `401`. `RequireTwoFA` also binds to the same user's stepped-up cookie session on network requests (or outer recorded assurance on marked in-process calls).
 - **Challenge limit:** `TwoFAConfig.ChallengeAttemptsPerSession` (default 10) deletes the pending session after too many failed guesses across any IP.
 

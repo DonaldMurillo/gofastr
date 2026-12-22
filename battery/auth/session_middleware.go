@@ -87,6 +87,13 @@ func SessionMiddleware(mgr *AuthManager, opts ...SessionMiddlewareOption) middle
 	}
 }
 
+// SessionManager returns the manager whose SessionMiddleware found the request's user, nil when none did,
+// and whether that session passed the two-factor challenge.
+func SessionManager(ctx context.Context) (mgr *AuthManager, twoFactor bool) {
+	assurance, _ := ctx.Value(sessionAssuranceKey{}).(sessionAssurance)
+	return assurance.manager, assurance.verified
+}
+
 func sessionRecheck(mgr *AuthManager, tokens []string, principal sessionAssurance, log *slog.Logger) handler.PrincipalCheck {
 	return func(ctx context.Context) (context.Context, bool) {
 		lookupContext := ctx

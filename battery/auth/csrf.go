@@ -2,8 +2,11 @@ package auth
 
 import (
 	"context"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"html/template"
 	"net/http"
+	"os"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -21,7 +24,14 @@ const CSRFFormField = middleware.CSRFFormField
 // CSRFHeaderName is the request header name JavaScript clients use.
 const CSRFHeaderName = "X-CSRF-Token"
 
+// BrowserCSRFPrefix starts the name of the cookie of a browser build, after "__Host-" if it has that.
+const BrowserCSRFPrefix = "gofastr_"
+
+const browserCSRFPurpose = "gofastr/auth/csrf/v1"
+
 // CSRF returns double-submit-cookie CSRF middleware for unsafe methods, skipping bearer, embed and in-process requests.
+// In a browser build the cookie's name starts with "gofastr_", so that a server of the same origin keeps its own,
+// and the key defaults to one made from GOFASTR_SECRET, so that open pages outlive the worker that drew them.
 func CSRF(opts ...CSRFOption) middleware.Middleware {
 	cfg := middleware.CSRFConfig{
 		CookieName: CSRFCookieName,
@@ -32,7 +42,51 @@ func CSRF(opts ...CSRFOption) middleware.Middleware {
 	for _, fn := range opts {
 		fn(&cfg)
 	}
+	if inBrowser() {
+		return browserCSRF(cfg)
+	}
 	return middleware.CSRF(cfg)
+}
+
+func inBrowser() bool { return os.Getenv("GOFASTR_WASM_HOST") == "browser" }
+
+func browserCSRF(cfg middleware.CSRFConfig) middleware.Middleware {
+	cfg.CookieName = BrowserCSRFPrefix + cfg.CookieName
+	if secret := os.Getenv("GOFASTR_SECRET"); len(cfg.SecretKey) == 0 && secret != "" {
+		key, err := hkdf.Key(sha256.New, []byte(secret), nil, browserCSRFPurpose, 32)
+		if err != nil {
+			panic("auth: make the CSRF key: " + err.Error())
+		}
+		cfg.SecretKey = key
+	}
+	check := middleware.CSRF(cfg)
+	return func(next http.Handler) http.Handler {
+		checked := check(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if other, _ := r.Context().Value(serverCSRFKey{}).(string); cfg.Carries(r, other) {
+				r = r.Clone(r.Context())
+				r.Header.Set(cfg.HeaderName, firstCookie(r, "__Host-"+cfg.CookieName, cfg.CookieName))
+			}
+			checked.ServeHTTP(w, r)
+		})
+	}
+}
+
+type serverCSRFKey struct{}
+
+// WithServerCSRFToken has CSRF, in a browser build, take a request that sends token, which the server gave this browser,
+// as one with the app's own. A page of the app holds the server's after it showed one of the server's.
+func WithServerCSRFToken(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, serverCSRFKey{}, token)
+}
+
+func firstCookie(r *http.Request, names ...string) string {
+	for _, name := range names {
+		if c, err := r.Cookie(name); err == nil && c.Value != "" {
+			return c.Value
+		}
+	}
+	return ""
 }
 
 // CSRFOption configures the auth CSRF middleware.
@@ -81,12 +135,11 @@ func CSRFToken(r *http.Request) string {
 	if tok := middleware.TokenFromContext(r.Context()); tok != "" {
 		return middleware.MaskCSRFToken(tok)
 	}
-	for _, name := range []string{"__Host-" + CSRFCookieName, CSRFCookieName} {
-		if c, err := r.Cookie(name); err == nil && c.Value != "" {
-			return middleware.MaskCSRFToken(c.Value)
-		}
+	name := CSRFCookieName
+	if inBrowser() {
+		name = BrowserCSRFPrefix + name
 	}
-	return ""
+	return middleware.MaskCSRFToken(firstCookie(r, "__Host-"+name, name))
 }
 
 // CSRFInputHTML returns the hidden CSRF input for the request, or "" when it has no token.

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -180,8 +181,19 @@ func TestGoesOnWithoutAConnection(t *testing.T) {
 	chromedptest.MustDo(t, one.ctx,
 		chromedptest.Send(serviceworker.Enable, cdp.Empty{}),
 		chromedptest.Send(serviceworker.StopAllWorkers, cdp.Empty{}))
+	// The open page's token outlives the worker that gave it, and nothing is saved without one.
+	var saved []int
+	chromedptest.MustDo(t, one.ctx, chromedptest.EvalInto(`(async () => {
+		const save = async (headers) => (await fetch('/api/tasks', {method: 'POST', body: JSON.stringify({title: 'Feed the cat'}),
+			headers: {'Content-Type': 'application/json', ...headers}})).status;
+		return [await save({}), await save({'X-CSRF-Token': document.querySelector('meta[name=csrf-token]').content})];
+	})()`, &saved, chromedp.EvalAwaitPromise))
+	if !slices.Equal(saved, []int{403, 201}) {
+		t.Errorf("saving without the page's token and with it: %v", saved)
+	}
 	one.visit("/")
 	one.shows("Water the plants")
+	one.shows("Feed the cat")
 	one.visit("/sign-in")
 	one.shows("You are offline")
 
@@ -190,6 +202,19 @@ func TestGoesOnWithoutAConnection(t *testing.T) {
 	one.visit("/")
 	one.shows("All changes saved")
 	two.shows("Water the plants") // the open page redraws itself after a sync
+
+	// A form of the copy's page, sent to a path that only the server answers.
+	chromedptest.MustDo(t, one.ctx, chromedptest.EvalInto(`setTimeout(() => {
+		const form = document.createElement('form');
+		form.method = 'post';
+		form.action = '/auth/login';
+		const sent = {email: 'ana@example.com', password: '`+demoPassword+`', next: '/lists', _csrf: document.querySelector('meta[name=csrf-token]').content}; // not-a-secret: the demo's
+		for (const name in sent) form.append(Object.assign(document.createElement('input'), {name, value: sent[name]}));
+		document.body.append(form);
+		form.submit();
+	})`, nil))
+	one.until(`location.pathname === '/lists'`)
+	one.shows("All changes saved")
 
 	one.press("Sign out")
 	one.shows("Continue as Ana")

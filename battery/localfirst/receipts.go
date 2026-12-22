@@ -1,9 +1,11 @@
 package localfirst
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -41,6 +43,22 @@ func (r receipt) leave(ctx context.Context, tx *sql.Tx) (first bool, err error) 
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+var errOnlyAsking = errors.New("localfirst: only asking")
+
+// applied reports whether the change r marks is saved, when its commit failed:
+// the database may have made it all the same, or make it yet, and a second mark waits for that.
+func (s *server) applied(ctx context.Context, r receipt) (made bool, err error) {
+	err = s.app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		first, err := r.leave(ctx, tx)
+		made = !first
+		return cmp.Or(err, errOnlyAsking)
+	})
+	if errors.Is(err, errOnlyAsking) {
+		return made, nil
+	}
+	return false, err
 }
 
 // forgetAnswered deletes the receipts of changes the copy no longer sends, for

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/live"
+	"github.com/DonaldMurillo/gofastr/sqlite/guard"
 )
 
 var (
@@ -29,6 +30,8 @@ const (
 )
 
 func (d *device) sync(ctx context.Context) (err error) {
+	// The SQL of a sync is this copy's own, whoever asks for it.
+	ctx = guard.With(ctx, nil)
 	select {
 	case d.turn <- struct{}{}:
 	case <-ctx.Done():
@@ -134,7 +137,7 @@ func (d *device) greet(ctx context.Context) error {
 	case h.User != nil && s.User.ID == h.User.ID && s.Tenant == h.Tenant:
 		d.csrf.Store(&h.CSRF)
 		return d.change(ctx, func(now *session) {
-			now.User = h.User
+			now.User, now.CSRF = h.User, h.CSRF
 			now.heard(s, true)
 		})
 	}
@@ -149,7 +152,7 @@ func (d *device) adopt(ctx context.Context, asked session, h hello) error {
 	}
 	err := d.quiet(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		return d.empty(ctx, tx, func(now *session) {
-			now.User, now.Tenant = h.User, h.Tenant
+			now.User, now.Tenant, now.CSRF = h.User, h.Tenant, h.CSRF
 			now.heard(asked, true)
 		})
 	})

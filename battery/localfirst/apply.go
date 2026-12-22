@@ -16,10 +16,11 @@ import (
 
 // apply writes a request's ops in order and returns the ones refused. One
 // that meets a taken value is tried again while others still succeed, for a
-// later op can free the value.
-func (s *server) apply(ctx context.Context, user string, req *syncRequest) (refused []refusal) {
+// later op can free the value. An error means that what became of an op is not
+// known: the copy has to send it again under the same number.
+func (s *server) apply(ctx context.Context, user string, req *syncRequest) (refused []refusal, err error) {
 	if len(req.Ops) == 0 {
-		return nil
+		return nil, nil
 	}
 	if err := s.forgetAnswered(ctx, user, req); err != nil {
 		s.app.Logger().WarnContext(ctx, "localfirst: delete the receipts of answered changes", "err", err)
@@ -29,7 +30,10 @@ func (s *server) apply(ctx context.Context, user string, req *syncRequest) (refu
 		var again []op
 		var taken []refusal
 		for _, o := range ops {
-			switch no := s.applyOne(ctx, user, req.Copy, o); {
+			no, err := s.applyOne(ctx, user, req.Copy, o)
+			switch {
+			case err != nil:
+				return nil, err
 			case no == nil:
 			case no.Status == http.StatusConflict:
 				again, taken = append(again, o), append(taken, *no)
@@ -38,7 +42,7 @@ func (s *server) apply(ctx context.Context, user string, req *syncRequest) (refu
 			}
 		}
 		if len(again) == 0 || len(again) == len(ops) || len(again) > extra || ctx.Err() != nil {
-			return append(refused, taken...)
+			return append(refused, taken...), nil
 		}
 		ops = again
 	}
@@ -56,24 +60,44 @@ type unknownField string
 
 func (u unknownField) Error() string { return "localfirst: unknown field " + string(u) }
 
-func (s *server) applyOne(ctx context.Context, user, copy string, o op) *refusal {
-	no := &refusal{Entity: o.Entity, ID: o.ID}
+func (s *server) applyOne(ctx context.Context, user, copy string, o op) (*refusal, error) {
+	mark, err := receiptOf(user, copy, o)
+	if err != nil {
+		return nil, err
+	}
 	e := s.entity(o.Entity)
+	var written *db.CommitQueue // what the change has run once it is committed
 	body, bad := e.body(o)
-	err := s.app.InTx(e.asked(ctx, o), func(ctx context.Context, tx *sql.Tx) error {
+	err = s.app.InTx(e.asked(ctx, o), func(ctx context.Context, tx *sql.Tx) error {
 		// An older version of the app may have applied what this one refuses.
-		mark, err := receiptOf(user, copy, o)
-		if err != nil {
-			return err
-		}
 		if first, err := mark.leave(ctx, tx); err != nil || !first {
 			return err
 		}
 		if bad != nil {
 			return bad
 		}
-		return e.write(ctx, o, body)
+		if err := e.write(ctx, o, body); err != nil {
+			return err
+		}
+		written, _ = db.CommitQueueFromContext(ctx)
+		return nil
 	})
+	if err != nil && written != nil {
+		s.app.Logger().WarnContext(ctx, "localfirst: commit a change", "err", err)
+		switch made, err := s.applied(ctx, mark); {
+		case err != nil:
+			return nil, err
+		case made:
+			written.RunAfterCommit()
+			return nil, nil
+		}
+	}
+	return s.refusal(ctx, e, o, body, err), nil
+}
+
+// refusal says why err kept o from being saved, nil when nothing did.
+func (s *server) refusal(ctx context.Context, e *replicated, o op, body map[string]any, err error) *refusal {
+	no := &refusal{Entity: o.Entity, ID: o.ID}
 	unknown, isUnknown := errors.AsType[unknownField](err)
 	switch {
 	case err == nil:

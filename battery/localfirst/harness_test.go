@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -53,10 +55,12 @@ func (h *homeScreen) RenderCtx(ctx context.Context) render.HTML {
 }
 
 type half struct {
-	app  *framework.App
-	b    *Battery
-	db   *sql.DB
-	base string
+	app     *framework.App
+	b       *Battery
+	db      *sql.DB
+	base    string
+	mgr     *auth.AuthManager
+	factors auth.TwoFAStore
 }
 
 type variant struct {
@@ -68,11 +72,14 @@ type variant struct {
 	prompt  bool                                   // the browser syncs by itself after a write, not only when a test says so
 	more    func(app *framework.App, browser bool) // before the battery is registered
 	opts    []framework.AppOption
+	signIn  func(cfg *Config, browser bool)
+	base    string // AuthConfig.BasePath
 }
 
 // tasksApp is one app: lists, their tasks, and tags anyone may read but only
 // staff may write.
-func tasksApp(conn *sql.DB, dir string, browser bool, v variant) (*half, error) {
+func tasksApp(conn *sql.DB, browser bool, v variant) (*half, error) {
+	defer inBuild(browser)()
 	app := framework.NewApp(append([]framework.AppOption{framework.WithDB(conn)}, v.opts...)...)
 	owned := func() *entity.ScopeConfig { return &entity.ScopeConfig{OwnerField: "user_id"} }
 	app.Entity("lists", framework.EntityConfig{
@@ -107,14 +114,17 @@ func tasksApp(conn *sql.DB, dir string, browser bool, v variant) (*half, error) 
 		Exposure: &framework.ExposureConfig{Access: framework.AccessControl{Read: "tags:read", Create: "tags:write", Update: "tags:write", Delete: "tags:write"}},
 	})
 
-	mgr := auth.New(auth.AuthConfig{DevMode: true,
+	mgr := auth.New(auth.AuthConfig{DevMode: true, BasePath: v.base,
 		UserStore: auth.NewEntityUserStore(conn, "auth_users"), SessionStore: auth.NewEntitySessionStore(conn, "auth_sessions")})
-	mgr.Use(auth.NewCorePlugin())
+	factors := auth.NewMemoryTwoFAStore()
+	factor := auth.NewTwoFAPlugin(auth.TwoFAConfig{Store: factors})
+	mgr.Use(auth.NewCorePlugin().WithTwoFactorURL("/sign-in"))
+	mgr.Use(factor)
 	if err := mgr.Init(app); err != nil {
 		return nil, err
 	}
 	app.Use(auth.SessionMiddleware(mgr))
-	app.Use(auth.CSRF(auth.WithDevCSRFKey(filepath.Join(dir, "csrf.key")), auth.WithCSRFAuthRoutes(mgr)))
+	app.Use(auth.CSRF(auth.WithCSRFAuthRoutes(mgr)))
 	policy := framework.NewRolePolicy()
 	policy.Grant("staff", "tags:read", "tags:write")
 	policy.Grant("reader", "tags:read")
@@ -129,17 +139,31 @@ func tasksApp(conn *sql.DB, dir string, browser bool, v variant) (*half, error) 
 	if names == nil {
 		names = []string{"lists", "tasks", "tags"}
 	}
-	b := New(Config{Entities: names, SignInPath: "/sign-in", ChangesPath: "/changes", MaxRows: v.maxRows, MaxBytes: v.maxSize})
-	b.inBrowser = browser
+	cfg := Config{Entities: names, SignInPath: "/sign-in", ChangesPath: "/changes", Auth: mgr, MaxRows: v.maxRows, MaxBytes: v.maxSize, Online: []string{"/online"}}
+	if v.signIn != nil {
+		v.signIn(&cfg, browser)
+	}
+	b := New(cfg)
 	site := uiapp.NewApp("Tasks").WithTheme(theme.Default())
 	site.Register("/", &homeScreen{b: b}, nil)
 	site.Register("/changes", ChangesScreen(b), nil)
 	app.Mount(uihost.New(site))
+	says := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		who := "nobody"
+		if u := auth.GetCurrentUser(r.Context()); u != nil {
+			who = u.GetEmail()
+		}
+		_, _ = io.WriteString(w, who)
+	})
+	app.Router().Post("/online", says)
+	app.Router().Put("/online", says)
+	app.Router().Post("/note", says)
+	app.Router().Get("/vault", factor.RequireTwoFA()(says))
 	if v.more != nil {
 		v.more(app, browser)
 	}
 	app.RegisterBattery(b)
-	return &half{app: app, b: b, db: conn}, nil
+	return &half{app: app, b: b, db: conn, mgr: mgr, factors: factors}, nil
 }
 
 // owned is an app with one entity of a person's own rows, each with a title.
@@ -189,7 +213,7 @@ func (h *half) serve(t *testing.T) {
 
 func sqliteDB(t *testing.T) *sql.DB {
 	t.Helper()
-	conn, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(filepath.Join(t.TempDir(), "app.db")))
+	conn, err := sql.Open("sqlite3-guarded", "file:"+filepath.ToSlash(filepath.Join(t.TempDir(), "app.db")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +234,7 @@ func onBothWith(t *testing.T, v variant, fn func(t *testing.T, s *half)) {
 
 func startServer(t *testing.T, conn *sql.DB, v variant) *half {
 	t.Helper()
-	s, err := tasksApp(conn, t.TempDir(), false, v)
+	s, err := tasksApp(conn, false, v)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,11 +248,54 @@ type browser struct {
 	t      *testing.T
 	server *half
 	copy   *half
-	jar    http.CookieJar
+	jar    *cookies
 	net    *network
 	page   string // the open page, "" for none
 	pages  int
-	sent   int64 // the changes made by hand, see raw
+	tokens *sync.Map // the CSRF token each page holds
+	sent   int64     // the changes made by hand, see raw
+}
+
+// cookies are a browser's, as internal/wasmhost/js/cookies.js shares them out:
+// the copy never sees the server's HttpOnly ones nor the server the copy's.
+type cookies struct {
+	mu                     sync.Mutex
+	server, copies, shared map[string]string
+}
+
+func newCookies() *cookies {
+	return &cookies{server: map[string]string{}, copies: map[string]string{}, shared: map[string]string{}}
+}
+
+func (c *cookies) SetCookies(_ *url.URL, set []*http.Cookie) { c.take(c.server, set) }
+func (c *cookies) Cookies(*url.URL) []*http.Cookie           { return c.sent(c.server) }
+
+func (c *cookies) take(own map[string]string, set []*http.Cookie) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, k := range set {
+		to := c.shared
+		if k.HttpOnly || k.Name == "session_id" {
+			to = own
+		}
+		if to[k.Name] = k.Value; k.MaxAge < 0 || !k.Expires.IsZero() && k.Expires.Before(time.Now()) {
+			delete(to, k.Name)
+		}
+	}
+}
+
+func (c *cookies) sent(own map[string]string) (out []*http.Cookie) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for name, value := range c.shared {
+		if _, hidden := own[name]; !hidden {
+			out = append(out, &http.Cookie{Name: name, Value: value})
+		}
+	}
+	for name, value := range own {
+		out = append(out, &http.Cookie{Name: name, Value: value})
+	}
+	return out
 }
 
 // network is the way to the server. down makes every request fail before it
@@ -285,12 +352,11 @@ func openBrowser(t *testing.T, s *half) *browser {
 
 func openBrowserWith(t *testing.T, s *half, conn *sql.DB, v variant) *browser {
 	t.Helper()
-	c, err := tasksApp(conn, t.TempDir(), true, v)
+	c, err := tasksApp(conn, true, v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jar, _ := cookiejar.New(nil)
-	b := &browser{t: t, server: s, copy: c, jar: jar, net: &network{}}
+	b := &browser{t: t, server: s, copy: c, jar: newCookies(), net: &network{}, tokens: &sync.Map{}}
 	c.app.InitPlugins()
 	c.b.device.server, c.b.device.client = s.base, b.client()
 	if !v.prompt {
@@ -346,10 +412,12 @@ type ask struct {
 	form         url.Values
 	json         any
 	fetch        bool   // a script's request, not a page visit
-	csrf         string // sent as X-CSRF-Token
+	partial      bool   // the runtime's visit, which keeps the open page
+	csrf         string // sent as X-CSRF-Token, for a token other than the open page's
 	page         string // a page id other than the open one
 	crossSite    bool
 	dest         string // Sec-Fetch-Dest
+	header       string // another header, as name=value
 	between      func() // runs once the copy has passed the request on, before the server has it
 }
 
@@ -370,6 +438,12 @@ func (a ask) request(t *testing.T, base string) *http.Request {
 	if a.fetch {
 		header["Sec-Fetch-Mode"] = "cors"
 	}
+	if a.partial {
+		header["X-Gofastr-Navigate"] = "1"
+	}
+	if name, value, ok := strings.Cut(a.header, "="); ok {
+		header[name] = value
+	}
 	r, err := http.NewRequest(a.method, base+a.path, bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
@@ -388,10 +462,15 @@ func (b *browser) do(a ask) answer {
 	if a.method == "" {
 		a.method = http.MethodGet
 	}
-	r := a.request(b.t, b.copy.base)
 	page := a.page
 	if page == "" {
 		page = b.page
+	}
+	token, _ := b.tokens.Load(page)
+	a = a.withToken(token)
+	r := a.request(b.t, b.copy.base)
+	for _, c := range b.jar.sent(b.jar.copies) {
+		r.AddCookie(c)
 	}
 	if !a.fetch {
 		b.pages++
@@ -404,33 +483,77 @@ func (b *browser) do(a ask) answer {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	fromNetwork := false
-	if res.Header.Get(answerHeader) == "network" {
-		if a.between != nil {
-			a.between()
-		}
-		tell := res.Header.Get(tellHeader)
-		if sent, err := b.sender(a).Do(a.request(b.t, b.server.base)); err == nil {
-			res.Body.Close()
-			res, fromNetwork = sent, true
-		}
-		b.tell(tell, fromNetwork || a.fetch)
-	}
+	res, fromNetwork := b.passOn(a, res)
 	defer res.Body.Close()
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
 		b.t.Fatal(err)
 	}
+	if !fromNetwork {
+		b.jar.take(b.jar.copies, res.Cookies())
+	}
+	b.keepToken(a, page, token, res.StatusCode, string(body))
 	return answer{status: res.StatusCode, body: string(body), location: res.Header.Get("Location"), fromNetwork: fromNetwork}
+}
+
+// passOn does what the browser does with an answer of the copy that sends a to the server.
+func (b *browser) passOn(a ask, res *http.Response) (_ *http.Response, fromNetwork bool) {
+	if res.Header.Get(answerHeader) != "network" {
+		return res, false
+	}
+	if a.between != nil {
+		a.between()
+	}
+	on := a.request(b.t, b.server.base)
+	if token := res.Header.Get(csrfHeader); token != "" {
+		on.Header.Set("X-CSRF-Token", token)
+	}
+	tell := res.Header.Get(tellHeader)
+	if sent, err := b.sender(a).Do(on); err == nil {
+		res.Body.Close()
+		res, fromNetwork = sent, true
+	}
+	b.tell(tell, fromNetwork || a.fetch)
+	return res, fromNetwork
+}
+
+// keepToken gives page the token of the body it drew, or that of the page
+// before when it is only sent on to another.
+func (b *browser) keepToken(a ask, page string, before any, status int, body string) {
+	if own := csrfMeta(body); own != "" && (!a.fetch || a.partial) {
+		b.tokens.Store(page, own)
+	} else if !a.fetch && status == http.StatusSeeOther {
+		b.tokens.Store(page, before)
+	}
+}
+
+// withToken is a with the token that its page has a script or a form send.
+func (a ask) withToken(held any) ask {
+	token, _ := held.(string)
+	switch {
+	case a.method == http.MethodGet || a.csrf != "" || token == "" || a.crossSite:
+	case a.fetch:
+		a.csrf = token
+	default:
+		form := url.Values{"_csrf": {token}}
+		maps.Copy(form, a.form)
+		a.form = form
+	}
+	return a
+}
+
+func csrfMeta(page string) string {
+	_, after, _ := strings.Cut(page, `name="csrf-token" content="`)
+	token, _, _ := strings.Cut(after, `"`)
+	return token
 }
 
 // serverToken is the CSRF token a page the server rendered would hold.
 func (b *browser) serverToken() string {
 	b.t.Helper()
 	a := b.do(ask{path: "/", fetch: true, page: "a page of the server"})
-	_, after, ok := strings.Cut(a.body, `name="csrf-token" content="`)
-	token, _, _ := strings.Cut(after, `"`)
-	if !ok || !a.fromNetwork {
+	token := csrfMeta(a.body)
+	if token == "" || !a.fromNetwork {
 		b.t.Fatalf("no token on the server's page: %d %s", a.status, a.body)
 	}
 	return token
@@ -452,9 +575,18 @@ func (b *browser) land(path string) answer {
 
 func (b *browser) signIn(email string) { b.signInWhile(email, nil) }
 
+// signInUnheard signs email in on the server, which this copy does not hear of.
+func (b *browser) signInUnheard(email string) {
+	base, err := url.Parse(b.server.base)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.jar.SetCookies(base, cookiesOf(b.t, b.server, email))
+}
+
 func (b *browser) signInWhile(email string, between func()) {
 	b.t.Helper()
-	a := b.do(ask{method: "POST", path: "/auth/login", fetch: true, csrf: b.serverToken(), between: between,
+	a := b.do(ask{method: "POST", path: b.server.mgr.Config().BasePath + "/login", fetch: true, csrf: b.serverToken(), between: between,
 		json: map[string]string{"email": email, "password": password}})
 	if a.status != http.StatusOK || !a.fromNetwork {
 		b.t.Fatalf("sign in as %s: %d %s (from the server: %v)", email, a.status, a.body, a.fromNetwork)
@@ -544,12 +676,10 @@ func register(t *testing.T, s *half, email string, roles ...string) {
 	}
 	raw, _ := io.ReadAll(page.Body)
 	page.Body.Close()
-	_, after, _ := strings.Cut(string(raw), `name="csrf-token" content="`)
-	token, _, _ := strings.Cut(after, `"`)
 	body, _ := json.Marshal(map[string]string{"email": email, "password": password})
-	r, _ := http.NewRequest("POST", s.base+"/auth/register", bytes.NewReader(body))
+	r, _ := http.NewRequest("POST", s.base+s.mgr.Config().BasePath+"/register", bytes.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("X-CSRF-Token", token)
+	r.Header.Set("X-CSRF-Token", csrfMeta(string(raw)))
 	res, err := c.Do(r)
 	if err != nil {
 		t.Fatal(err)
@@ -627,7 +757,7 @@ func (old *browser) becomes(s *half, v variant) *browser {
 	old.t.Helper()
 	old.copy.b.device.stop()
 	b := openBrowserWith(old.t, s, old.copy.db, v)
-	b.jar, b.page = old.jar, old.page
+	b.jar, b.page, b.tokens = old.jar, old.page, old.tokens
 	b.copy.b.device.client = b.client()
 	b.offline()
 	b.visit()

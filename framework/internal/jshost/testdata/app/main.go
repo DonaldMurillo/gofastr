@@ -53,6 +53,9 @@ func main() {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("X-Gofastr-Answer", "network")
 		w.Header().Set("X-Gofastr-Tell", "https://elsewhere.example/told?"+r.URL.RawQuery)
+		if r.URL.RawQuery == "token" {
+			w.Header().Set("X-Gofastr-Csrf", "of the server")
+		}
 		w.Header().Set("Set-Cookie", "app=1; Path=/")
 		_, _ = fmt.Fprintf(w, "the app's own answer to %q", body)
 	})

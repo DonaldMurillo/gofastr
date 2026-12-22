@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -20,12 +21,10 @@ import (
 )
 
 const (
-	defaultMaxRows     = 20_000
-	defaultMaxBytes    = 64 << 20
-	defaultEvery       = 30 * time.Second
-	minEvery           = 5 * time.Second
-	defaultSignOutPath = "/auth/logout"
-	authPrefix         = "/auth/"
+	defaultMaxRows  = 20_000
+	defaultMaxBytes = 64 << 20
+	defaultEvery    = 30 * time.Second
+	minEvery        = 5 * time.Second
 )
 
 // Config configures the battery. The server and the browser build share it.
@@ -36,8 +35,10 @@ type Config struct {
 	SignInPath string
 	// ChangesPath is where the app mounts ChangesScreen.
 	ChangesPath string
-	// SignOutPath is the route a sign-out posts to, "/auth/logout" by default.
+	// SignOutPath is the route a sign-out posts to, "/logout" under Auth's BasePath by default.
 	SignOutPath string
+	// Auth is the manager that signs people in, for an app that uses battery/auth.
+	Auth *auth.AuthManager
 	// Online lists paths only the server answers; "/admin/" is all under it.
 	Online []string
 	// Build is the browser build's folder, os.DirFS("dist/browser").
@@ -63,12 +64,14 @@ type Battery struct {
 
 // New returns the battery; a config it cannot act on panics.
 func New(cfg Config) *Battery {
-	if cfg.SignOutPath == "" {
-		cfg.SignOutPath = defaultSignOutPath
+	accounts := "/auth"
+	if cfg.Auth != nil {
+		accounts = cfg.Auth.Config().BasePath
 	}
+	cfg.SignOutPath = cmp.Or(cfg.SignOutPath, accounts+"/logout")
 	checkEntities(cfg.Entities)
 	checkPaths(cfg)
-	cfg.Online = append(slices.Clone(cfg.Online), authPrefix, cfg.SignInPath)
+	cfg.Online = append(slices.Clone(cfg.Online), accounts+"/", cfg.SignInPath)
 	if cfg.Every == 0 {
 		cfg.Every = defaultEvery
 	}
@@ -137,10 +140,11 @@ func (b *Battery) Init(app *framework.App) error {
 		for _, e := range entities {
 			b.device.watchWrites(e)
 		}
+		app.Router().Post(tokenPath, http.HandlerFunc(serveToken))
 		app.WrapServer(b.device.wrap)
 		return b.addScript()
 	}
-	srv := &server{app: app, entities: entities, maxRows: b.cfg.MaxRows, maxBytes: b.cfg.MaxBytes}
+	srv := &server{app: app, auth: b.cfg.Auth, entities: entities, maxRows: b.cfg.MaxRows, maxBytes: b.cfg.MaxBytes}
 	if err := srv.keepReceipts(context.Background()); err != nil {
 		return fmt.Errorf("localfirst: prepare the table %s: %w", receiptTable, err)
 	}

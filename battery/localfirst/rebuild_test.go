@@ -546,7 +546,7 @@ func TestUpdateThatIsCutShortAndTakenBack(t *testing.T) {
 func (b *browser) beginUpdate(v variant) *half {
 	b.t.Helper()
 	b.copy.b.device.stop()
-	cut, err := tasksApp(b.copy.db, b.t.TempDir(), true, v)
+	cut, err := tasksApp(b.copy.db, true, v)
 	if err != nil {
 		b.t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -20,6 +21,7 @@ import (
 
 type server struct {
 	app      *framework.App
+	auth     *auth.AuthManager
 	entities []*replicated
 	maxRows  int
 	maxBytes int
@@ -95,18 +97,31 @@ func refuseToken(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// caller is the browser session's user, nil when nobody is signed in.
-func caller(r *http.Request) *person {
-	u, _ := handler.GetUser(r.Context())
+// caller is the browser session's user, nil when nobody is signed in. It is
+// not ok once it has refused the request.
+func (s *server) caller(w http.ResponseWriter, r *http.Request) (_ *person, ok bool) {
+	if refuseToken(w, r) || refuseUnread(w, r) {
+		return nil, false
+	}
+	ctx := r.Context()
+	u, _ := handler.GetUser(ctx)
 	who, ok := u.(interface {
 		GetID() string
 		GetEmail() string
 		GetRoles() []string
 	})
 	if !ok || who.GetID() == "" {
-		return nil
+		return nil, true
 	}
-	return &person{ID: who.GetID(), Email: who.GetEmail(), Roles: who.GetRoles()}
+	factor, err := s.factor(ctx, who.GetID())
+	if err != nil {
+		s.app.Logger().ErrorContext(ctx, "localfirst: look for a second factor", "err", err)
+	}
+	if err != nil || s.strange(ctx) {
+		handler.WriteError(w, r, handler.Fail(http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError)))
+		return nil, false
+	}
+	return &person{ID: who.GetID(), Email: who.GetEmail(), Roles: who.GetRoles(), Factor: factor}, true
 }
 
 // refuseUnread refuses a request whose session could not be read, which says
@@ -120,15 +135,13 @@ func refuseUnread(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *server) serveHello(w http.ResponseWriter, r *http.Request) {
-	if refuseToken(w, r) || refuseUnread(w, r) {
-		return
+	switch who, ok := s.caller(w, r); {
+	case !ok:
+	case who == nil:
+		writeJSON(w, r, http.StatusOK, hello{SignedOut: true, CSRF: csrfToken(r.Context())})
+	default:
+		writeJSON(w, r, http.StatusOK, s.hello(r.Context(), who))
 	}
-	who := caller(r)
-	if who == nil {
-		writeJSON(w, r, http.StatusOK, hello{SignedOut: true})
-		return
-	}
-	writeJSON(w, r, http.StatusOK, s.hello(r.Context(), who))
 }
 
 func (s *server) hello(ctx context.Context, who *person) hello {
@@ -143,10 +156,10 @@ func csrfToken(ctx context.Context) string {
 }
 
 func (s *server) serveSync(w http.ResponseWriter, r *http.Request) {
-	if refuseToken(w, r) || refuseUnread(w, r) {
+	who, ok := s.caller(w, r)
+	if !ok {
 		return
 	}
-	who := caller(r)
 	if who == nil {
 		handler.WriteError(w, r, handler.Fail(http.StatusUnauthorized, handler.ReasonAuthenticationRequired))
 		return
@@ -175,7 +188,11 @@ func (s *server) serveSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, r, http.StatusConflict, out)
 		return
 	}
-	out.Refused = s.apply(ctx, who.ID, &req)
+	if out.Refused, err = s.apply(ctx, who.ID, &req); err != nil {
+		s.app.Logger().ErrorContext(ctx, "localfirst: find out whether a change is saved", "err", err)
+		handler.WriteError(w, r, handler.Fail(http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError)))
+		return
+	}
 	s.compare(crud.WithReadHooks(ctx), &req, &out)
 	if ctx.Err() == nil {
 		writeJSON(w, r, http.StatusOK, out)

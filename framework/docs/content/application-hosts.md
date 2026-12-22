@@ -73,8 +73,6 @@ if err := <-done; err != nil {
 
 Owner scoping, RBAC, and hooks apply identically to in-process calls. To call through the HTTP router and middleware without opening a socket (as generated local SDK repositories do), use `app.InProcessHandler()` (see [SDK](sdk.md#typed-repositories)).
 
-In a [browser build](wasm.md) the App has one visitor. `framework.LocalUserRequest(r, user)`, called in a `WrapServer` wrapper, passes a request on as that person without a session or a CSRF token, which is how [`battery/localfirst`](local-first.md) keeps somebody signed in without a connection. It panics in every other build. The wrapper has to refuse forged cross-site writes itself with `handler.IsForgedCrossSiteWrite`.
-
 ## Readiness and lifecycle rules
 
 - **`ServicesReady()` vs. `OnReady`:** `App.ServicesReady()` closes as soon as all boot phases succeed on *any* host. `OnReady(func(addr string))` requires an HTTP listener, so `App.Run` refuses apps with `OnReady` hooks (or interactive HTTP first-run setup) when running under a non-HTTP host.

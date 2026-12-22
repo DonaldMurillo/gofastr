@@ -81,7 +81,7 @@ func TestTheCopySurvivesARestart(t *testing.T) {
 	id := before.create("tasks", map[string]any{"title": "Milk"})
 
 	after := openBrowserWith(t, s, conn, variant{})
-	after.jar, after.page = before.jar, before.page
+	after.jar, after.page, after.tokens = before.jar, before.page, before.tokens
 	after.copy.b.device.client = after.client()
 	after.net.down.Store(true)
 	if status, row := after.api("GET", "/tasks/"+id, nil); status != http.StatusOK || row["title"] != "Milk" {

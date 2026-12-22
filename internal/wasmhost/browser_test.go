@@ -366,6 +366,48 @@ func post(url string) string {
 	})`, url)
 }
 
+// TestTheServerGetsTheTokenTheAppNames covers a page the app drew, whose own
+// token the server does not take: its script, and its form, which a page sends
+// without headers.
+//
+//gofastr:test-reads framework/internal/jshost/
+func TestTheServerGetsTheTokenTheAppNames(t *testing.T) {
+	ctx, host := openTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.PostFormValue("then") != "" {
+			http.Redirect(w, r, "/passed?token&then", http.StatusSeeOther)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		_, _ = fmt.Fprintf(w, "server: %s %q %q %q %s", r.Method, r.PostForm["a"], body, r.Header["X-Csrf-Token"], r.Header.Get("Sec-Fetch-Site"))
+	})
+	got := lines(t, ctx, `
+		const send = async (path) => {
+			const answer = await fetch(path, {method: "POST", body: "hi", headers: {"X-CSRF-Token": "of the app"}});
+			return (await answer.text()) + ", " + answer.headers.get("X-Gofastr-Csrf");
+		};
+		return [await send("/passed?token"), await send("/passed")];`)
+	want := []string{`server: POST [] "hi" ["of the server"] same-origin, null`, `server: POST [] "hi" ["of the app"] same-origin, null`}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	for field, want := range map[string]string{
+		"a":    `server: POST ["1"] "" ["of the server"] same-origin`,
+		"then": `server: GET [] "" [] same-origin`,
+	} {
+		chromedptest.MustDo(t, ctx, chromedp.Navigate(host.URL+"/env"), chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`setTimeout(() => {
+			const form = document.createElement("form");
+			form.method = "post";
+			form.action = "/passed?token";
+			form.innerHTML = '<input name="%s" value="1">';
+			document.body.append(form);
+			form.submit();
+		})`, field)))
+		if err := settles(ctx, fmt.Sprintf(`document.body.innerText === %q`, want), 20*time.Second); err != nil {
+			t.Errorf("a form with %s: %q, want %q (%v)", field, lines(t, ctx, `return [location.href, document.body.innerText]`), want, err)
+		}
+	}
+}
+
 // TestTheServerAnswersWhatTheAppPassesOn covers what a sign-in needs of it: the
 // body, the server's HttpOnly cookie, a redirect to another site, and the
 // site a request came from.

@@ -80,7 +80,7 @@ func main() {
 		a.Use(auth.SessionMiddleware(mgr))
 		a.Use(auth.CSRF(auth.WithCSRFAuthRoutes(mgr)))
 
-		cfg := localfirst.Config{Entities: []string{"notes"}, SignInPath: "/sign-in", ChangesPath: "/changes"}
+		cfg := localfirst.Config{Entities: []string{"notes"}, Auth: mgr, SignInPath: "/sign-in", ChangesPath: "/changes"}
 		if _, err := os.Stat("dist/browser/sw.js"); err == nil {
 			cfg.Build = os.DirFS("dist/browser")
 		}
@@ -133,16 +133,17 @@ Create an account, sign in and wait until the header says "All changes saved": p
 
 A sync runs after each change and every `Every` while a page is visible. One also runs when a page opens and when the connection comes back, unless everything is sent and the last sync was less than half of `Every` ago. Nothing syncs while no page is open: browsers stop an idle worker.
 
-When the connection drops before the server's answer arrives, the browser sends the same change again and the server applies it once. For that the server notes each change in its table `localfirst_applied`. It deletes the note an hour after the browser has moved on, and after 90 days when the browser does not come back.
+When the connection drops before the server's answer arrives, the browser sends the same change again and the server applies it once. The same goes for a change whose database commit fails without a word on whether it was made. For that the server notes each change in its table `localfirst_applied`. It deletes the note an hour after the browser has moved on, and after 90 days when the browser does not come back.
 
 ## Config
 
 | Field | Default | What it does |
 |---|---|---|
 | `Entities` | required | Names of the entities to copy. |
+| `Auth` | nil | The `*auth.AuthManager` you gave `auth.SessionMiddleware`. Set it whenever you use that middleware. Without it the server logs an error and answers no sync, so browsers get no copy. |
 | `SignInPath` | required | Your sign-in screen. The server always answers it. |
 | `ChangesPath` | required | Where you mount `ChangesScreen`. |
-| `SignOutPath` | `/auth/logout` | The route a sign-out posts to. |
+| `SignOutPath` | `/auth/logout` | The route a sign-out posts to. The `/auth` here and below is the `BasePath` of `Auth` when you set one. |
 | `Online` | none | More paths only the server answers: `/billing` is that path, `/admin/` everything under it. `/auth/` always is one. |
 | `Build` | nil | The browser build's folder, `os.DirFS("dist/browser")`. With nil the server logs a warning and offers no copy. |
 | `Every` | 30 seconds | How often a visible page syncs, 5 seconds or more. |
@@ -195,7 +196,9 @@ Each record is sent on its own. Two records changed in one transaction offline c
 - Signing out deletes the rows from the browser. With unsent changes it asks first. Without a connection it deletes them at once, or after ten seconds when the server takes the request and does not answer, and ends the session on the server when it can.
 - After a request that may have signed somebody in or out, the copy asks the server who is here before it shows a page. If the server does not answer, pages say "Who is signed in is not known" until it does. Any `POST` that goes to the server counts, and so does opening a page in `Online` or under `/auth/`.
 - When another person signs in, the copy is emptied for them. If it holds unsent changes, they see a page that says whose they are, and none of the rows. Changes are never sent as somebody else's. The same goes for one person in another [tenant](multi-tenant.md).
-- A request that is still running gets two seconds to end before the browser changes hands. Then its context is cancelled, and a write that runs [hooks](hooks-and-transactions.md) in that person's name is refused. Raw SQL, `UpdateAll` and `DeleteAll` run no hooks. If you call them in a goroutine beside the request, pass them the request's context.
+- A request that is still running gets two seconds to end before the browser changes hands. Then its context is cancelled. If a goroutine it started goes on with that context, or with one made from it by `context.WithoutCancel`, its writes and its SQL return an error from then on, reads and `BeginTx` included. A transaction it has open can still end, and the browser changes hands after that. SQL run with `context.Background()` belongs to nobody and is not stopped, so pass the request's context on.
+- In the copy, `auth.SessionMiddleware`, screen policies, `auth.CSRF` and `auth.RequireTwoFA` check a request as they do on the server. The copy has one session, its person's, which no other browser or server knows. It learns from the server whether the person has two-factor sign-in on and passed it.
+- A request with an API key, a bearer token or an [embed grant](embed.md) goes to the server, because only the server can check it.
 - Emptying a copy deletes the rows of `Entities`, of every other entity with an owner or a tenant, and of every table a battery registers for [data export](data-export.md), such as the audit log. Roles, feature flags and module settings stay.
 - `Clear-Site-Data: "storage"`, which `battery/auth` sends on a sign-out, deletes a copy with everything unsent in it. Do not send it from a route of your own while people work offline.
 
@@ -238,7 +241,7 @@ An app started with `framework.WithoutAutoMigrate` changes its own tables in the
 ## What needs a connection
 
 - Every path in `Online` and `/auth/`. Without a connection they show a page that says so.
-- Pages that change the account or need two-factor sign-in (`auth.RequireTwoFA`). The copy has no session, so list them in `Online`.
+- Pages of your own that change the account, such as a list of passkeys. The copy has no passwords, passkeys, tokens or two-factor codes, so list those pages in `Online`.
 - Uploaded files. The copy holds the file's key, not its bytes.
 - Rows of an entity that is not in `Entities`. In the browser its table is empty, so list the pages that show it in `Online`.
 
@@ -246,6 +249,8 @@ Each sync reads all of a person's copied rows on the server to compare them. In 
 
 ## Common mistakes
 
+- **No browser gets a copy, and the server logs "not through Config.Auth".** Set `Config.Auth` to the manager you gave `auth.SessionMiddleware`.
+- **Saving in an open page answers `403` now and then.** The app checks CSRF with `middleware.CSRF`, which picks a new key each time the browser starts the copy. Use [`auth.CSRF`](auth.md), which keeps one key in each browser.
 - **A page is empty in the browser and full on the server.** It reads an entity that is not in `Entities`. Add the entity, or the page's path to `Online`.
 - **Saving fails in the browser and works on the server.** A hook calls something only the server can reach, such as SMTP, and its error cancels the write. Return early when `InBrowser()` is true.
 - **A new version does not show up.** The browser uses the new build once every tab of the app is closed.
