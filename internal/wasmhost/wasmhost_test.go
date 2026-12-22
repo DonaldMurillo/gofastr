@@ -1,0 +1,102 @@
+package wasmhost
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var testApp = App{Name: "My_Shop", Wasm: []byte("the app"), WasmExec: []byte("globalThis.Go = class {};")}
+
+func TestBrowserFiles(t *testing.T) {
+	files, err := Browser(testApp, map[string]string{"GREETING": "</script>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := slices.Sorted(maps.Keys(files))
+	if len(names) != 5 || !regexp.MustCompile(`^404\.html app-[0-9a-f]{12}\.wasmz index\.html sqlite-[0-9a-f]{12}\.wasmz sw\.js$`).MatchString(strings.Join(names, " ")) {
+		t.Fatalf("a browser build is %q", names)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(files[names[1]]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app, err := io.ReadAll(zr); err != nil || string(app) != "the app" {
+		t.Errorf("%s holds %q, %v", names[1], app, err)
+	}
+	m := regexp.MustCompile(`(?m)^const gofastrBuild = (.*);$`).FindSubmatch(files["sw.js"])
+	if m == nil {
+		t.Fatal("sw.js names no build")
+	}
+	var build struct {
+		ID, App, SQLite string
+		Env             map[string]string
+	}
+	if err := json.Unmarshal(m[1], &build); err != nil {
+		t.Fatal(err)
+	}
+	if build.App != names[1] || build.SQLite != names[3] || build.ID == "" || build.Env["GREETING"] != "</script>" {
+		t.Errorf("sw.js names %+v, the files are %q", build, names)
+	}
+	again, err := Browser(testApp, map[string]string{"GREETING": "</script>"})
+	if err != nil || !maps.EqualFunc(files, again, bytes.Equal) {
+		t.Errorf("the same app built twice differs, %v", err)
+	}
+	changed := testApp
+	changed.Wasm = []byte("another")
+	if other, err := Browser(changed, nil); err != nil || other[names[1]] != nil {
+		t.Errorf("another app has the name of the first, %v", err)
+	}
+}
+
+func TestCloudflareFiles(t *testing.T) {
+	files, err := Cloudflare(testApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Name, Main string
+		Rules      []struct{ Globs []string }
+		Durable    struct {
+			Bindings []struct {
+				Name  string
+				Class string `json:"class_name"`
+			}
+		} `json:"durable_objects"`
+		Migrations []struct {
+			Classes []string `json:"new_sqlite_classes"`
+		}
+	}
+	if err := json.Unmarshal(files["wrangler.jsonc"], &config); err != nil {
+		t.Fatal(err)
+	}
+	worker := string(files[config.Main])
+	bindings := config.Durable.Bindings
+	if config.Name != "my-shop" || len(bindings) != 1 || config.Migrations[0].Classes[0] != bindings[0].Class ||
+		!strings.Contains(worker, "export class "+bindings[0].Class+" extends DurableObject") ||
+		!strings.Contains(worker, "env."+bindings[0].Name+".get(") {
+		t.Errorf("wrangler.jsonc does not match the Worker: %+v", config)
+	}
+	for _, m := range regexp.MustCompile(`from "\./([^"]+)"`).FindAllStringSubmatch(worker, -1) {
+		if files[m[1]] == nil {
+			t.Errorf("the Worker imports %s, which the build does not write", m[1])
+		}
+	}
+}
+
+func TestWorkerNameIsOneCloudflareTakes(t *testing.T) {
+	for name, want := range map[string]string{
+		"shop": "shop", "My_Shop.v2": "my-shop-v2", "-x-": "x", "ünï": "n", "!!": "gofastr-app",
+		strings.Repeat("a", 62) + "--b": strings.Repeat("a", 62),
+	} {
+		if got := workerName(name); got != want {
+			t.Errorf("workerName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

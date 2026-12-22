@@ -1,0 +1,32 @@
+primitive: app.serve.jshost
+summary: The listener App.Start serves in an app compiled to WebAssembly - each request of the service worker or Durable Object goes over an in-memory connection to the same net/http server a native build runs, in framework/internal/jshost.
+code:
+  - framework/internal/jshost/
+  - framework/listen_js.go
+  - framework/listen_native.go
+docs:
+  - framework/docs/content/wasm.md
+on_change:
+  - The fields handle reads and response sets are host.js's side of the bridge in internal/wasmhost; change both and run both packages' tests.
+invariants:
+  - id: requests-cross-whole
+    rule: A request's method, URL, repeated headers, body, client address and scheme reach the handler as the host gave them, and the answer's status, headers, each Set-Cookie and body come back whole, streamed as they are written.
+    enforced_by:
+      - test: framework/internal/jshost.TestServesAJavaScriptHost
+  - id: a-reader-that-leaves-cancels
+    rule: Cancelling the answer's body or aborting the request cancels the request's context in the app.
+    enforced_by:
+      - test: framework/internal/jshost.TestServesAJavaScriptHost
+  - id: an-exit-rejects-what-waits
+    rule: When the app exits, every request still waiting and every later one is rejected with the exit code and the app's last lines of output.
+    enforced_by:
+      - test: framework/internal/jshost.TestServesAJavaScriptHost
+decisions:
+  - id: a-listener-not-a-handler
+    date: 2026-12-22
+    status: accepted
+    decision: The bridge is a net.Listener under the app's own http.Server, so timeouts, limits, flushing and shutdown act as they do on a socket.
+    rejected:
+      - option: Call the app's http.Handler with a ResponseWriter written for JavaScript.
+        why: Every rule net/http's server applies to headers, bodies, flushes and panics would be written a second time and could differ from a native build.
+    upholds: [requests-cross-whole]

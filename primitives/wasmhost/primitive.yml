@@ -1,0 +1,80 @@
+primitive: wasmhost
+summary: The JavaScript around an app compiled to WebAssembly - its file system over IndexedDB or Durable Object storage, the official SQLite build, the request bridge and cookie jar - and the files of a browser or Cloudflare build made from it, in internal/wasmhost, with the promise wait its Go callers share.
+code:
+  - internal/wasmhost/
+  - internal/jspromise/
+docs:
+  - framework/docs/content/wasm.md
+on_change:
+  - The object host.js puts on gofastrHost is called by framework/internal/jshost and sqlite/internal/wasmdriver; change the three together and run the tests of all three packages.
+  - A change to what IndexedDB or the Durable Object's tables hold must still read what an earlier build stored, because visitors' browsers and deployed objects keep it.
+  - A new vendor/sqlite3.wasm comes from the npm archive THIRD_PARTY_NOTICES.md names; update the version, integrity and hash there and run sqlite/stdlib.TestDriverInWebAssembly.
+  - The tests run in Node and skip without one new enough; CI sets GOFASTR_REQUIRE_NODE so they fail there instead.
+invariants:
+  - id: disk-acts-as-linux
+    rule: A gofastrDisk answers each open, read, write, append, truncate, mkdir, rmdir, unlink and rename with the result or error code Linux gives, before and after its files are stored and loaded again.
+    enforced_by:
+      - property: internal/wasmhost.TestDiskActsAsAFileSystem
+  - id: a-failed-save-stops-the-app
+    rule: Once the store refuses a write the disk refuses every later write and flush, and the app stops, so it never answers as if it had saved.
+    enforced_by:
+      - test: internal/wasmhost.TestDiskActsAsAFileSystem
+      - test: framework/internal/jshost.TestServesAJavaScriptHost
+  - id: newest-copy-owns-the-files
+    rule: A browser build that starts takes the epoch in IndexedDB, and a copy that held an earlier one has its next save refused whole.
+    enforced_by:
+      - test: internal/wasmhost.TestASecondCopyOfTheAppStopsTheFirst
+  - id: httponly-cookies-stay-in-the-worker
+    rule: A browser build keeps the app's HttpOnly cookies out of document.cookie and sends each back only within its path, before it expires and as its SameSite value allows.
+    enforced_by:
+      - test: internal/wasmhost.TestCookiesFollowTheirRules
+      - test: examples/teamwork.TestRunsInABrowserWithNoServer
+  - id: worker-restarts-over-its-storage
+    rule: A Cloudflare build finds its files and its generated secret in the Durable Object's storage after an eviction or an exit, and a start that failed is tried again by the next request.
+    enforced_by:
+      - test: internal/wasmhost.TestWorkerRunsTheApp
+      - test: examples/teamwork.TestRunsInADurableObject
+  - id: files-named-by-content
+    rule: The two WebAssembly files of a browser build are named by a hash of what they hold, so a cached one is never the wrong version, and building one app twice writes the same bytes.
+    enforced_by:
+      - test: internal/wasmhost.TestBrowserFiles
+decisions:
+  - id: official-sqlite-beside-the-app
+    date: 2026-12-22
+    status: accepted
+    decision: The app's SQLite is the official WebAssembly build, an instance of its own next to the app, over the same file system.
+    rejected:
+      - option: Compile modernc.org/sqlite for js/wasm.
+        why: modernc.org/libc has no js port, so it does not compile, and its generated C would add to an app Cloudflare limits to 64 MiB.
+      - option: Hand SQL to the platform, a Durable Object's own SQL storage or a browser build of SQLite over OPFS.
+        why: Durable Object storage refuses BEGIN and most PRAGMAs, which the framework's migrations and transactions use, and OPFS access handles are not open to a service worker.
+    revisit_if: modernc.org/sqlite supports js/wasm, or Durable Object storage runs transactions given as SQL.
+  - id: one-disk-for-go-and-sqlite
+    date: 2026-12-22
+    status: accepted
+    decision: Go's os calls and SQLite share one file system held in memory as 8 KiB sectors, whose changes go to the store as one transaction each time a file is closed or synced and each time a database transaction ends.
+    rejected:
+      - option: Store the database and the app's other files each their own way.
+        why: Uploads, settings and logs would be lost on a restart, or a record and the file it names would be saved at different times.
+    upholds: [disk-acts-as-linux, a-failed-save-stops-the-app]
+  - id: service-worker-is-the-server
+    date: 2026-12-22
+    status: accepted
+    decision: A browser build answers the origin's requests from a service worker, so pages, links, forms and streams reach the same net/http server as in a native build and no page code changes.
+    rejected:
+      - option: Run the app in the page and hand it the runtime's requests.
+        why: A form post, a link opened in a new tab or a reload would go to a server that is not there, and every tab would run an app of its own.
+  - id: one-reload-to-hand-over
+    date: 2026-12-22
+    status: accepted
+    decision: boot.html, the page a static host answers the first visit with, reloads once when the worker controls it, so the browser asks the app for the address the visitor opened.
+    rejected:
+      - option: Fetch the page and write it into the document.
+        why: The document would keep boot.html's response headers, so the app's Content-Security-Policy and other headers would not apply to the first page.
+  - id: vendored-sqlite-binary
+    date: 2026-12-22
+    status: accepted
+    decision: vendor/sqlite3.wasm is committed byte for byte as the npm package ships it.
+    rejected:
+      - option: Download it during gofastr build.
+        why: A build would need the network and could differ from one day to the next.
