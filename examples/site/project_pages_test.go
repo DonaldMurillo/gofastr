@@ -10,7 +10,7 @@ import (
 )
 
 // The project's documents (CHANGELOG.md, ROADMAP.md, SECURITY.md,
-// CONTRIBUTING.md, LICENSE) and the FAQ are site pages, each with its own
+// CONTRIBUTING.md, LICENSE), the FAQ and the cookie list are site pages, each with its own
 // title and description, and every relative link in them reaches a page:
 // a corpus doc its /docs page, a project document its page, anything else
 // its GitHub page.
@@ -25,6 +25,7 @@ func TestProjectPagesRender(t *testing.T) {
 		"/contributing": "Before sending a PR",
 		"/license":      "Permission is hereby granted",
 		"/faq":          "Which databases does it support?",
+		"/cookies":      "__Host-gofastr-session",
 		"/examples":     "Built with GoFastr",
 	}
 	get := func(path string) (string, int) {
