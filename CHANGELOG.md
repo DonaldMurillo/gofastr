@@ -207,8 +207,10 @@ few lines, and link the PR or the docs page for the rest.
 - A handler behind `middleware.Idempotency` can write from several
   goroutines. Before, a retry could get the bytes in another order than
   the first client did.
-- `__gofastr.connectRoom` replaces a new peer connection that Chrome
-  cannot negotiate. Before, those two peers never connected. See
+- `__gofastr.connectRoom` replaces a peer connection that cannot be
+  negotiated. Before, two peers never connected when Chrome handed out
+  a broken connection, and a call with a data channel and video ended
+  when the signaling socket reconnected. See
   [WebRTC](framework/docs/content/rtc.md).
 
 ## [0.102.0] - 2026-12-20

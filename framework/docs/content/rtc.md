@@ -42,7 +42,13 @@ const room = __gofastr.connectRoom('/__gofastr/rtc?room=standup', {
 });
 ```
 
-`connectRoom` keeps one `RTCPeerConnection` per remote peer with perfect negotiation and trickle ICE. `opts.iceServers` entries are appended after the list the server sent. A new connection that the browser cannot negotiate is closed and replaced, up to three times in a row, so `peer.pc` can change before the first connect; read it when you need it instead of keeping a copy.
+`connectRoom` keeps one `RTCPeerConnection` per remote peer with perfect negotiation and trickle ICE. `opts.iceServers` entries are appended after the list the server sent.
+
+A connection that the browser cannot negotiate is closed and replaced, up to three times in a row. If all of them fail, the two peers do not connect and `peer.state` stays `new`. A signaling reconnect can replace a connection too, during a call as well. Write the page for that:
+
+- Read `peer.pc` and `peer.channels` when you need them instead of keeping a copy.
+- Add media with `room.addTrack`. What you add to `peer.pc` yourself is lost with that connection.
+- `onTrack` runs again for the same peer when its connection is replaced, so store what you show under `peer.id`.
 
 Camera, microphone and screen share need a `Permissions-Policy` that opens them. `rtc.PermissionsPolicy` returns a header value that closes `geolocation`, `camera`, `microphone` and `display-capture` and opens only the features you name to your own origin:
 
