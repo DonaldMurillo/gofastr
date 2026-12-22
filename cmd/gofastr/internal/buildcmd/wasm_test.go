@@ -51,6 +51,15 @@ func TestBuildForAWasmTarget(t *testing.T) {
 	}
 }
 
+func TestAWasmBuildSaysItIsAnExperiment(t *testing.T) {
+	covT_tinyModule(t)
+	for _, args := range [][]string{{"--target=browser"}, {"--target=cloudflare"}, {"--target=browser", "--check"}, {"--target=cloudflare", "--check"}} {
+		if code, output := runBuild(t, args...); code != -1 || !strings.Contains(output, "an experiment and not supported yet") {
+			t.Errorf("%q: exit %d\n%s", args, code, output)
+		}
+	}
+}
+
 func TestCheckGeneratesNoCode(t *testing.T) {
 	dir := covT_tinyModule(t)
 	clitest.WriteSettings(t, dir, "codegen:\n  generators:\n    - name: cli\n      output: cmd/shop\n      config:\n        binary: shop\n        from_openapi: openapi.json\n")
