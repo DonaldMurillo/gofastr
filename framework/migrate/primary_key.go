@@ -19,9 +19,8 @@ import (
 type liveKey struct {
 	cols       []string
 	constraint string
-	// indexNames tells which live indexes are unique. It is read only for a
-	// live diff of a table with rename hints.
-	indexNames map[string]bool
+	// indexes is read only for a live diff.
+	indexes map[string]liveIndex
 }
 
 func sameKey(a, b []string) bool {
