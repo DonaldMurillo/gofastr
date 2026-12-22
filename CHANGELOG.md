@@ -128,6 +128,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Local file storage answers 404 for a path under a stored file**, such as
+  `/photo.jpg/x`, as memory storage does. It answered 500.
 - **Web Bot Auth no longer refuses a signed request because another one hung
   up.** Requests from one agent share a fetch of its key directory. When the
   first of them left early, the others got its error and a 403.

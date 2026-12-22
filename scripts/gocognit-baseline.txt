@@ -1467,7 +1467,6 @@
 18 core/upload/keyfold.go foldedEntryName
 21 core/upload/keyfold_security_test.go TestFoldedKeysDoNotAlias
 26 core/upload/local.go (*LocalStorage).Save
-17 core/upload/local.go ResolveUnderRoot
 16 core/upload/serve_security_test.go TestServeGuardAppliesToHeadRequests
 29 core/upload/symlink_security_test.go TestLocalStorageRefusesSymlinkEscape
 19 core/webbotauth/base.go responseComponentValue

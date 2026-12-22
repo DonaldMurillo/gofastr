@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
@@ -408,7 +409,7 @@ func (s *LocalStorage) Delete(ctx context.Context, key string) error {
 }
 
 // Get opens the object at key, or returns an error wrapping [ErrNotFound]
-// for a missing key or a directory. No error names an absolute path.
+// for a missing key, a directory or a key under a file. No error names an absolute path.
 func (s *LocalStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	return s.open(ctx, key)
 }
@@ -423,6 +424,9 @@ func (s *LocalStorage) open(ctx context.Context, key string) (*os.File, error) {
 		return nil, err
 	}
 	path, root, err := s.resolve(key)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return nil, fmt.Errorf("%w: %q", ErrNotFound, key)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -482,18 +486,7 @@ func ResolveUnderRoot(absBase, absPath string) (resolved, realBase string, err e
 	}
 	escape := fmt.Errorf("%w: path escapes base directory through a symlink", ErrInvalidKey)
 
-	resolved, err = filepath.EvalSymlinks(absPath)
-	if err == nil {
-		if !underRoot(resolved, realBase) {
-			return "", "", escape
-		}
-		return resolved, realBase, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return "", "", fmt.Errorf("resolving storage path: %s", ScrubPath(err.Error(), absBase, absPath))
-	}
-
-	for dir := filepath.Dir(absPath); ; dir = filepath.Dir(dir) {
+	for dir := absPath; ; dir = filepath.Dir(dir) {
 		realDir, err := filepath.EvalSymlinks(dir)
 		if err == nil {
 			if !underRoot(realDir, realBase) {
@@ -502,7 +495,7 @@ func ResolveUnderRoot(absBase, absPath string) (resolved, realBase string, err e
 			return filepath.Join(realDir, strings.TrimPrefix(absPath, dir)), realBase, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return "", "", fmt.Errorf("resolving storage directory: %s", ScrubPath(err.Error(), absBase, dir))
+			return "", "", fmt.Errorf("resolving storage path: %w", scrubPathError(err, "<file>"))
 		}
 		if dir == string(os.PathSeparator) {
 			return absPath, realBase, nil
