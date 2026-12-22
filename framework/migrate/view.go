@@ -94,36 +94,46 @@ func (v View) ToEntity() *entity.Entity {
 // applyViews runs every view's Up at boot, a view after the views it
 // depends on.
 func applyViews(ctx context.Context, tx *sql.Tx, views []View, dialect Dialect) error {
-	ordered := topoSortViews(views)
+	ordered := orderViews(views, dialect)
 	dependents := viewDependents(ordered)
 	for _, v := range ordered {
-		if dialect == DialectPostgres {
-			stale, err := pgStaleViewKind(ctx, tx, v)
-			if err != nil {
-				return fmt.Errorf("migrate view %s: %w", v.Name, err)
-			}
-			if v.Materialized || stale != "" {
-				for _, d := range slices.Backward(dependents[v.Name]) {
-					if err := pgDropView(ctx, tx, d); err != nil {
-						return fmt.Errorf("migrate view %s: drop dependent view %s: %w", v.Name, d.Name, err)
-					}
-				}
-			}
-			if stale != "" {
-				if _, err := tx.ExecContext(ctx, stale); err != nil {
-					return fmt.Errorf("migrate view %s: drop the old kind: %w", v.Name, err)
-				}
-			}
-		}
-		if dialect == DialectPostgres && !v.Materialized {
-			if err := pgReplaceView(ctx, tx, v, dependents[v.Name]); err != nil {
-				return fmt.Errorf("migrate view %s: %w", v.Name, err)
-			}
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, v.routine(dialect).Up); err != nil {
+		if err := applyView(ctx, tx, v, dependents[v.Name], dialect); err != nil {
 			return fmt.Errorf("migrate view %s: %w", v.Name, err)
 		}
+	}
+	return nil
+}
+
+func applyView(ctx context.Context, tx *sql.Tx, v View, dependents []View, dialect Dialect) error {
+	if dialect == DialectPostgres {
+		if err := pgClearView(ctx, tx, v, dependents); err != nil {
+			return err
+		}
+		if !v.Materialized {
+			return pgReplaceView(ctx, tx, v, dependents)
+		}
+	}
+	_, err := tx.ExecContext(ctx, v.routine(dialect).Up)
+	return err
+}
+
+// pgClearView drops what stands in the way of creating v: a live relation of
+// the other kind and, when v itself is dropped, the plan's views that read it.
+func pgClearView(ctx context.Context, tx *sql.Tx, v View, dependents []View) error {
+	stale, err := pgStaleViewKind(ctx, tx, v)
+	if err != nil || (stale == "" && !v.Materialized) {
+		return err
+	}
+	for _, d := range slices.Backward(dependents) {
+		if err := pgDropView(ctx, tx, d); err != nil {
+			return fmt.Errorf("drop dependent view %s: %w", d.Name, err)
+		}
+	}
+	if stale == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, stale); err != nil {
+		return fmt.Errorf("drop the old kind: %w", err)
 	}
 	return nil
 }
@@ -203,6 +213,25 @@ func pgDropView(ctx context.Context, exec execQueryer, v View) error {
 	_, down := as.render(DialectPostgres)
 	_, err = exec.ExecContext(ctx, down)
 	return err
+}
+
+// orderViews is topoSortViews over views whose DependsOn spells each view of
+// the plan as that view's Name does.
+func orderViews(views []View, dialect Dialect) []View {
+	names := make(map[string]string, len(views))
+	for _, v := range views {
+		names[tableKey(dialect, v.Name)] = v.Name
+	}
+	out := slices.Clone(views)
+	for i, v := range out {
+		out[i].DependsOn = slices.Clone(v.DependsOn)
+		for j, d := range v.DependsOn {
+			if name, ok := names[tableKey(dialect, d)]; ok {
+				out[i].DependsOn[j] = name
+			}
+		}
+	}
+	return topoSortViews(out)
 }
 
 // viewDependents maps each view to the views that read it, directly or

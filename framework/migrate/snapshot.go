@@ -284,12 +284,14 @@ func newPlanDiff(plan Plan, prev SchemaSnapshot, dialect Dialect) (*planDiff, er
 }
 
 func (g *planDiff) changes() ([]SchemaChange, error) {
-	views := topoSortViews(g.plan.Views)
+	views := orderViews(g.plan.Views, g.dialect)
 	viewRoutines := make([]Routine, 0, len(views))
 	for _, v := range views {
 		viewRoutines = append(viewRoutines, v.routine(g.dialect))
 	}
-	_, viewDrops, err := routineChanges(viewRoutines, g.prev.Views, nil, viewRemovalOrder)
+	_, viewDrops, err := routineChanges(viewRoutines, g.prev.Views, nil, func(removed []string, prev map[string]RoutineDef) []string {
+		return viewRemovalOrder(g.dialect, removed, prev)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1025,7 +1027,7 @@ func earlyRoutineChange(name string, def RoutineDef, replaced bool) (SchemaChang
 	return c, nil
 }
 
-func viewRemovalOrder(removed []string, prev map[string]RoutineDef) []string {
+func viewRemovalOrder(dialect Dialect, removed []string, prev map[string]RoutineDef) []string {
 	out := make([]string, 0, len(removed))
 	done := map[string]bool{}
 	var visit func(name string)
@@ -1035,7 +1037,7 @@ func viewRemovalOrder(removed []string, prev map[string]RoutineDef) []string {
 		}
 		done[name] = true
 		for _, other := range removed {
-			if slices.ContainsFunc(prev[other].DependsOn, func(d string) bool { return strings.EqualFold(d, name) }) {
+			if slices.ContainsFunc(prev[other].DependsOn, func(d string) bool { return tableKey(dialect, d) == tableKey(dialect, name) }) {
 				visit(other)
 			}
 		}
