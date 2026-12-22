@@ -102,7 +102,8 @@ func rtcFarSays(t *testing.T, env *rtcEnv, kind, call string) {
 
 // Three replacements in five seconds are made at once. The fourth waits
 // for the five seconds to pass, and is not made when alpha's connection
-// has agreed with the far side by then.
+// has agreed with the far side by then. However many offers alpha refuses
+// while it waits, one timer runs, which keeps one offer.
 func TestRTCFourthReplacementWaits(t *testing.T) {
 	const pc = `window.__room.peers.get('bravo').pc`
 	for name, tc := range map[string]struct {
@@ -110,6 +111,13 @@ func TestRTCFourthReplacementWaits(t *testing.T) {
 		want      string
 	}{
 		"nothing else comes": {want: "4", meanwhile: func(*testing.T, *rtcEnv) {}},
+		"alpha refuses a newer offer too": {want: "4", meanwhile: func(t *testing.T, env *rtcEnv) {
+			rtcFarSays(t, env, "offer", `window.__far(5)`)
+			rtcPollTrue(t, env.a, `window.__broken.sets === 2`, 10*time.Second)
+			if got := rtcEval(t, env.a, `String(window.__broken.held.length)`); got != "1" {
+				t.Errorf("%s replacements wait, want 1", got)
+			}
+		}},
 		"alpha takes a newer offer": {want: "3", meanwhile: func(t *testing.T, env *rtcEnv) {
 			rtcFarSays(t, env, "offer", `window.__far(4)`)
 			rtcPollTrue(t, env.a, pc+`.remoteDescription.sdp === JSON.parse(window.__said).sdp.sdp && `+pc+`.signalingState === 'stable'`, 10*time.Second)

@@ -155,7 +155,8 @@
       // remote (got an offer or answer), far (the id of the far pc this
       // one negotiated with), ice (restarted), n (offers in the window).
       // tries is handed from pc to pc: row (replacements since one last
-      // negotiated) and n (replacements in the window from win).
+      // negotiated), n (replacements in the window from win) and wait (the
+      // timer of the next one).
       const st = { win: 0, rechan: 0, sigs: [], tries };
       nst.set(pc, st);
       peer.pc = pc;
@@ -227,7 +228,8 @@
       const st = nst.get(pc), t = st.tries, now = performance.now();
       if (pc.signalingState === 'closed' || !due() || t.row > 2) return;
       if (!(now - t.win < 5000)) { t.win = now; t.n = 0; }
-      if (t.n > 2) { setTimeout(replacePC, t.win + 5000 - now, peer, pc, due); return true; }
+      clearTimeout(t.wait); // one may wait, with one offer to keep
+      if (t.n > 2) { t.wait = setTimeout(replacePC, t.win + 5000 - now, peer, pc, due); return true; }
       try { newPC(peer, t); } catch (_) { return; }
       t.row++;
       t.n++;

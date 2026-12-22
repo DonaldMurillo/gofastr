@@ -2226,14 +2226,14 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// replaced while this module loaded is not sent (2026-12-22,
 		// TestChoiceRPCKeepsItsSelection).
 		"rpc": 4376,
-		// 3228 measured + 2 (2026-12-22), over the goal by the owner's
+		// 3243 measured + 2 (2026-12-22), over the goal by the owner's
 		// decision (over-the-size-goal in primitives/runtime/rtc). It
 		// bought an answer that says which offer it is for
 		// (TestRTCAnswerToAnotherOfferIsDropped), and a limit on
 		// replacements over time in place of three in all, so a call
 		// outlives more of them (TestRTCCallSurvivesAFarSideThatStartsOver,
 		// TestRTCFourthReplacementWaits).
-		"rtc": 3230,
+		"rtc": 3245,
 	}
 	const coreOverride = 0
 
