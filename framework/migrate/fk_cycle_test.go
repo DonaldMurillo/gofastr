@@ -14,11 +14,18 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
 )
 
-// pointsAt is an entity with one foreign key per target, <target>_id.
+// pointsAt is an entity with one foreign key per target, <target>_id, or
+// the target's own name where that is a keyword.
 func pointsAt(name string, targets ...string) *entity.Entity {
-	cfg := entity.EntityConfig{Fields: []schema.Field{{Name: "note", Type: schema.String, Default: "it's a, b"}}}
+	cfg := entity.EntityConfig{
+		Fields:  []schema.Field{{Name: "note", Type: schema.String, Default: "it's a, b"}},
+		Indices: []entity.Index{{Columns: []string{"note"}}},
+	}
 	for _, to := range targets {
-		col := strings.ReplaceAll(to, ".", "_") + "_id"
+		col := to + "_id"
+		if to == "order" || to == "user" {
+			col = to
+		}
 		cfg.Fields = append(cfg.Fields, schema.Field{Name: col, Type: schema.String})
 		cfg.Relations = append(cfg.Relations, entity.BelongsTo(to, to, col).OnDeleteAction(entity.OnDeleteSetNull))
 	}
@@ -87,16 +94,14 @@ func checkForeignKeys(t *testing.T, db *sql.DB, d migrate.Dialect, reg fkReg) {
 	}
 	for _, e := range reg {
 		for _, rel := range e.Config.Relations {
-			set := fmt.Sprintf(`UPDATE "%s" SET %s = `, e.GetTable(), rel.ForeignKey[0])
+			set := fmt.Sprintf(`UPDATE "%s" SET "%s" = `, e.GetTable(), rel.ForeignKey[0])
 			fkExec(t, db, set+"'1'")
 			if _, err := db.Exec(set + "'nobody'"); err == nil && d == migrate.DialectPostgres {
 				t.Errorf("%s.%s took an id that %s does not have", e.GetTable(), rel.ForeignKey[0], rel.Entity)
 			}
 		}
 	}
-	if changes, err := migrate.DiffSchema(t.Context(), db, reg); err != nil || len(changes) != 0 {
-		t.Errorf("a difference is left: %+v, %v", changes, err)
-	}
+	noDifference(t, db, reg)
 }
 
 func TestAutoMigrateCreatesTablesThatPointAtEachOther(t *testing.T) {
@@ -115,40 +120,269 @@ func TestAutoMigrateCreatesTablesThatPointAtEachOther(t *testing.T) {
 	})
 }
 
+func keyedOn(key string, e *entity.Entity) *entity.Entity {
+	e.Config.Fields = append(e.Config.Fields, schema.Field{Name: "code", Type: schema.String, Required: true})
+	e.Config.PrimaryKey = []string{key}
+	return e
+}
+
+const (
+	longA = "a_table_with_a_name_that_leaves_no_room_for_a_column"
+	longB = "b_table_with_a_name_that_leaves_no_room_for_a_column"
+)
+
+// oneKeyOntoCode fails unless table holds one foreign key, onto the code of
+// another.
+func oneKeyOntoCode(t *testing.T, db *sql.DB, d migrate.Dialect, table *entity.Entity) {
+	t.Helper()
+	if held := foreignKeys(t, db, d, fkReg{table}); len(held) != 1 || !strings.Contains(held[0], "(code)") {
+		t.Errorf("%s holds %v", table.GetTable(), held)
+	}
+}
+
 // The key change of the one adds the other's foreign key back, in the boot
 // that also creates the other.
 func TestAutoMigrateClosesACircleOntoAChangedKey(t *testing.T) {
-	keyed := func(key string, targets ...string) *entity.Entity {
-		e := pointsAt("ca", targets...)
-		e.Config.Fields = append(e.Config.Fields, schema.Field{Name: "code", Type: schema.String, Required: true})
-		e.Config.PrimaryKey = []string{key}
-		return e
+	for _, pair := range [][2]string{{"ca", "cb"}, {longA, longB}} {
+		testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+			if err := migrate.AutoMigrate(db, fkReg{keyedOn("id", pointsAt(pair[0]))}); err != nil {
+				t.Fatal(err)
+			}
+			reg := fkReg{keyedOn("code", pointsAt(pair[0], pair[1])), pointsAt(pair[1], pair[0])}
+			if err := migrate.AutoMigrate(db, reg); err != nil {
+				t.Fatal(err)
+			}
+			oneKeyOntoCode(t, db, d, reg[1])
+		})
 	}
+}
+
+// Whichever of the tables comes first, a foreign key onto a key that changes
+// is added once.
+func TestDiffClosesACircleOntoAChangedKey(t *testing.T) {
+	for _, pair := range [][2]string{{"ca", "cb"}, {"cb", "ca"}, {longA, longB}, {longB, longA}} {
+		a, b := pair[0], pair[1]
+		for name, before := range map[string]fkReg{
+			"the relation is new": {keyedOn("id", pointsAt(a)), pointsAt(b)},
+			"the relation is old": {keyedOn("id", pointsAt(a)), pointsAt(b, a)},
+			"there was no key":    {pointsAt(b)},
+		} {
+			t.Run(a+" "+name, func(t *testing.T) {
+				testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+					if len(before) == 1 {
+						fkExec(t, db, "CREATE TABLE "+a+" (id TEXT, note TEXT, code TEXT)")
+					}
+					closeOntoCode(t, db, d, before, fkReg{keyedOn("code", pointsAt(a, b)), pointsAt(b, a)})
+				})
+			})
+		}
+	}
+}
+
+func closeOntoCode(t *testing.T, db *sql.DB, d migrate.Dialect, before, reg fkReg) {
+	t.Helper()
+	if err := migrate.AutoMigrate(db, before); err != nil {
+		t.Fatal(err)
+	}
+	if d == migrate.DialectPostgres {
+		fkExec(t, db, renameKeys)
+	}
+	fkApply(t, db, mustDiff(t, db, reg))
+	oneKeyOntoCode(t, db, d, reg[1])
+	noDifference(t, db, reg)
+}
+
+func noDifference(t *testing.T, db *sql.DB, reg fkReg) {
+	t.Helper()
+	if left := mustDiff(t, db, reg); len(left) != 0 {
+		t.Errorf("a difference is left: %+v", left)
+	}
+}
+
+// The key that changes is known by the name its column will have.
+func TestDiffOfACircleOntoAKeyWithANewName(t *testing.T) {
+	long := strings.Repeat("k", 70)
+	for _, pair := range [][2]string{{"ca", "cb"}, {"cb", "ca"}} {
+		for _, key := range []string{"was", long} {
+			db := testdb.Open(t, migrate.DialectPostgres)
+			parent := pointsAt(pair[0])
+			parent.Config.Fields = append(parent.Config.Fields, schema.Field{Name: key, Type: schema.String, Required: true})
+			parent.Config.PrimaryKey = []string{key}
+			if err := migrate.AutoMigrate(db, fkReg{parent, pointsAt(pair[1], pair[0])}); err != nil {
+				t.Fatal(err)
+			}
+			moved := keyedOn("code", pointsAt(pair[0], pair[1]))
+			moved.Config.Fields = append(moved.Config.Fields, schema.Field{Name: strings.Replace(key, "was", "now", 1), Type: schema.String, Required: true})
+			moved.Config.Renames = map[string]string{"was": "now"}
+			reg := fkReg{moved, pointsAt(pair[1], pair[0])}
+			changes := mustDiff(t, db, reg)
+			if slices.ContainsFunc(changes, func(c migrate.SchemaChange) bool { return strings.Contains(c.Summary, "drop foreign key") }) {
+				t.Errorf("drops a foreign key that a relation declares: %+v", changes)
+			}
+			fkApply(t, db, changes)
+			oneKeyOntoCode(t, db, migrate.DialectPostgres, reg[1])
+		}
+	}
+}
+
+func TestChangedKeyOfACircleHasNoWayBack(t *testing.T) {
+	db := testdb.Open(t, migrate.DialectPostgres)
+	if err := migrate.AutoMigrate(db, cycles["two"]); err != nil {
+		t.Fatal(err)
+	}
+	reg := fkReg{pointsAt("ca", "cb"), pointsAt("cb", "ca")}
+	reg[0].Config.Relations[0].OnDelete = entity.OnDeleteCascade
+	if changes := mustDiff(t, db, reg); len(changes) != 1 || changes[0].Down != "" {
+		t.Errorf("the changes are %+v", changes)
+	}
+}
+
+// renameKeys gives every foreign key a name nobody derives.
+const renameKeys = `DO $$ DECLARE c record; BEGIN
+	FOR c IN SELECT conrelid::regclass AS t, conname, oid FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace LOOP
+		EXECUTE format('ALTER TABLE %s RENAME CONSTRAINT %I TO by_hand_%s', c.t, c.conname, c.oid);
+	END LOOP;
+END $$`
+
+func mustDiff(t *testing.T, db *sql.DB, reg fkReg) []migrate.SchemaChange {
+	t.Helper()
+	changes, err := migrate.DiffSchema(t.Context(), db, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return changes
+}
+
+// A column that was renamed leaves its foreign key the old name, which is
+// the one the new column's key would get.
+func TestCircleKeepsTheKeyOfARenamedColumn(t *testing.T) {
 	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
-		if err := migrate.AutoMigrate(db, fkReg{keyed("id")}); err != nil {
+		if err := migrate.AutoMigrate(db, cycles["two"]); err != nil {
 			t.Fatal(err)
 		}
-		reg := fkReg{keyed("code", "cb"), pointsAt("cb", "ca")}
+		ca := pointsAt("ca", "cb")
+		ca.Config.Fields = append(ca.Config.Fields, schema.Field{Name: "was_cb_id", Type: schema.String})
+		ca.Config.Relations = append(ca.Config.Relations, entity.BelongsTo("was", "cb", "was_cb_id").OnDeleteAction(entity.OnDeleteSetNull))
+		fkExec(t, db, "ALTER TABLE ca RENAME COLUMN cb_id TO was_cb_id")
+		reg := fkReg{ca, pointsAt("cb", "ca")}
+		fkApply(t, db, mustDiff(t, db, reg))
+		checkForeignKeys(t, db, d, reg)
+	})
+}
+
+// sharedName is a circle with two foreign keys in one table, one of them of
+// two columns, that Postgres would call the same.
+func sharedName(person *entity.Entity) fkReg {
+	x := entity.Define("x", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "team", Type: schema.String}, {Name: "lead", Type: schema.String}, {Name: "team_lead", Type: schema.String}},
+		Relations: []entity.Relation{
+			entity.BelongsTo("o", "org", "team", "lead"), entity.BelongsTo("p", "person", "team_lead"),
+		},
+		Indices: []entity.Index{{Name: "x_by_org", Columns: []string{"team", "lead"}}},
+	})
+	org := pointsAt("org", "x")
+	org.Config.Fields = append(org.Config.Fields,
+		schema.Field{Name: "region", Type: schema.String, Required: true}, schema.Field{Name: "num", Type: schema.String, Required: true})
+	org.Config.PrimaryKey = []string{"region", "num"}
+	return fkReg{x, org, person}
+}
+
+func TestCircleKeysThatShareAName(t *testing.T) {
+	boot := func(t *testing.T, db *sql.DB, _ migrate.Dialect, reg fkReg) {
 		if err := migrate.AutoMigrate(db, reg); err != nil {
 			t.Fatal(err)
 		}
-		if held := foreignKeys(t, db, d, reg[1:]); len(held) != 1 || !strings.Contains(held[0], "ca(code)") {
-			t.Errorf("cb holds %v", held)
+	}
+	diff := func(t *testing.T, db *sql.DB, _ migrate.Dialect, reg fkReg) { fkApply(t, db, mustDiff(t, db, reg)) }
+	for how, make := range map[string]func(t *testing.T, db *sql.DB, d migrate.Dialect, reg fkReg){
+		"boot": boot,
+		"diff": diff,
+		"boot that changes a key": func(t *testing.T, db *sql.DB, d migrate.Dialect, reg fkReg) {
+			if d == migrate.DialectPostgres {
+				fkExec(t, db, "CREATE TABLE org (id TEXT PRIMARY KEY, note TEXT, region TEXT NOT NULL, num TEXT NOT NULL, x_id TEXT)")
+			}
+			boot(t, db, d, reg)
+			diff(t, db, d, reg) // boot adds no foreign key to a table that was there
+		},
+		"generated": func(t *testing.T, db *sql.DB, d migrate.Dialect, reg fkReg) {
+			genDown(t, db, d, genChain(t, db, d, migrate.Plan{Registry: reg}, migrate.Plan{Registry: fkReg{}}))
+		},
+	} {
+		for name, reg := range map[string]fkReg{"both wait": sharedName(pointsAt("person", "x")), "one waits": sharedName(pointsAt("person"))} {
+			t.Run(name+" "+how, func(t *testing.T) {
+				testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+					make(t, db, d, reg)
+					if held := foreignKeys(t, db, d, reg[:1]); d == migrate.DialectPostgres && len(held) != 2 {
+						t.Errorf("x holds %v", held)
+					}
+					noDifference(t, db, reg)
+				})
+			})
 		}
+	}
+}
+
+// A database that boot made gets migrations later.
+func TestGeneratedMigrationOverTablesFromBoot(t *testing.T) {
+	forEachCycle(t, func(t *testing.T, db *sql.DB, d migrate.Dialect, reg fkReg) {
+		if err := migrate.AutoMigrate(db, reg); err != nil {
+			t.Fatal(err)
+		}
+		before := foreignKeys(t, db, d, reg)
+		genChain(t, db, d, migrate.Plan{Registry: reg})
+		if after := foreignKeys(t, db, d, reg); len(after) != len(before) {
+			t.Errorf("the foreign keys were\n%v\nand are\n%v", before, after)
+		}
+		checkForeignKeys(t, db, d, reg)
+	})
+}
+
+func TestCircleThroughAnUnmanagedTable(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		fkExec(t, db, "CREATE TABLE cb (id TEXT PRIMARY KEY, ca_id TEXT)")
+		theirs := pointsAt("cb", "ca")
+		theirs.Config.Unmanaged = true
+		reg := fkReg{pointsAt("ca", "cb"), theirs}
+		up, _, _, err := migrate.GeneratePlan(migrate.Plan{Registry: reg}, migrate.SchemaSnapshot{}, d)
+		if err != nil || strings.Contains(up, "ALTER TABLE cb") {
+			t.Errorf("generated for a table that is not managed: %v\n%s", err, up)
+		}
+		fkApply(t, db, mustDiff(t, db, reg))
+		noDifference(t, db, reg)
+	})
+}
+
+// The snapshot of a table whose new column waits for its NOT NULL still
+// holds the foreign keys that waited for the other table.
+func TestSnapshotKeepsACircleThroughANewRequiredColumn(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		more := pointsAt("ca", "cb")
+		more.Config.Fields = append(more.Config.Fields, schema.Field{Name: "rank", Type: schema.Int, Required: true})
+		genChain(t, db, d, migrate.Plan{Registry: cycles["two"]}, migrate.Plan{Registry: fkReg{more, pointsAt("cb", "ca")}}, migrate.Plan{Registry: fkReg{}})
 	})
 }
 
 // Only a key that has to wait is written apart from its table.
 func TestOtherForeignKeysStayInTheirTable(t *testing.T) {
+	adds := func(sql string) int { return strings.Count(sql, "ADD CONSTRAINT") }
+	// On the way back a key also waits for a table dropped with the circle.
+	waiting := map[string][2]int{"two": {2, 2}, "three": {3, 3}, "crossed": {6, 6}, "beside": {2, 3}, "keywords": {2, 2}, "long": {4, 4}}
 	for name, reg := range cycles {
 		for _, d := range []migrate.Dialect{migrate.DialectSQLite, migrate.DialectPostgres} {
-			up, _, _, err := migrate.GeneratePlan(migrate.Plan{Registry: reg}, migrate.SchemaSnapshot{}, d)
+			up, _, made, err := migrate.GeneratePlan(migrate.Plan{Registry: reg}, migrate.SchemaSnapshot{}, d)
 			if err != nil {
 				t.Fatal(err)
 			}
-			waits := d == migrate.DialectPostgres && name != "itself" && name != "one-way"
-			if strings.Contains(up, "ALTER TABLE") != waits {
-				t.Errorf("%s on %s:\n%s", name, d, up)
+			_, down, _, err := migrate.GeneratePlan(migrate.Plan{Registry: fkReg{}}, made, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := [2]int{}
+			if d == migrate.DialectPostgres {
+				want = waiting[name]
+			}
+			if got := [2]int{adds(up), adds(down)}; got != want {
+				t.Errorf("%s on %s adds %v foreign keys apart, up and down, want %v:\n%s\n%s", name, d, got, want, up, down)
 			}
 		}
 	}
@@ -163,9 +397,7 @@ func TestCircleInAnotherSchema(t *testing.T) {
 	}
 	made := genChain(t, db, migrate.DialectPostgres, migrate.Plan{Registry: reg}, migrate.Plan{Registry: fkReg{}})
 	genDown(t, db, migrate.DialectPostgres, made)
-	if changes, err := migrate.DiffSchema(t.Context(), db, reg); err != nil || len(changes) != 0 {
-		t.Errorf("a difference is left: %+v, %v", changes, err)
-	}
+	noDifference(t, db, reg)
 }
 
 // One of the tables can be there already, without the relation that closes
@@ -181,15 +413,29 @@ func TestDiffClosesACircleOntoTablesThatAreThere(t *testing.T) {
 				if err := migrate.AutoMigrate(db, fkReg{pointsAt(there.GetName())}); err != nil {
 					t.Fatal(err)
 				}
-				changes, err := migrate.DiffSchema(t.Context(), db, reg)
-				if err != nil {
-					t.Fatal(err)
-				}
+				changes := mustDiff(t, db, reg)
 				fkApply(t, db, changes)
 				checkForeignKeys(t, db, d, reg)
+				if d == migrate.DialectPostgres {
+					undo(t, db, changes, reg)
+				}
 			})
 		}
 	})
+}
+
+// undo runs what takes changes back, last first, and fails if a foreign key
+// of reg is left.
+func undo(t *testing.T, db *sql.DB, changes []migrate.SchemaChange, reg fkReg) {
+	t.Helper()
+	for _, c := range slices.Backward(changes) {
+		if c.Down != "" {
+			fkExec(t, db, c.Down)
+		}
+	}
+	if left := foreignKeys(t, db, migrate.DialectPostgres, reg); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
 }
 
 func TestGeneratedMigrationOfTablesThatPointAtEachOther(t *testing.T) {
@@ -202,6 +448,13 @@ func TestGeneratedMigrationOfTablesThatPointAtEachOther(t *testing.T) {
 		}
 		made := genChain(t, db, d, migrate.Plan{Registry: reg})
 		checkForeignKeys(t, db, d, reg)
+		indexes := func() (names []string) {
+			for _, e := range reg {
+				names = append(names, indexNames(t, db, d, e.GetTable())...)
+			}
+			return names
+		}
+		indexed := indexes()
 		genDown(t, db, d, made)
 		none(t)
 
@@ -212,5 +465,8 @@ func TestGeneratedMigrationOfTablesThatPointAtEachOther(t *testing.T) {
 		}
 		genDown(t, db, d, dropped)
 		checkForeignKeys(t, db, d, reg)
+		if held := indexes(); !slices.Equal(held, indexed) {
+			t.Errorf("the indexes were %v and are %v", indexed, held)
+		}
 	})
 }

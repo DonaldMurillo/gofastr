@@ -2227,7 +2227,6 @@
 21 framework/migrate/fk_keychange_test.go TestKeyChangeRefusesUndeclaredKey
 18 framework/migrate/fk_keychange_test.go TestParentKeyRenameKeepsChildKey
 20 framework/migrate/fk_keychange_test.go TestSQLiteKeyChangeRefusesStrandedKeys
-44 framework/migrate/foreign_key.go incomingForeignKeys
 29 framework/migrate/foreign_key.go readLiveForeignKeysQ
 45 framework/migrate/generate_file_atomic_security_test.go TestMigrationWritePublishesWholeFile
 16 framework/migrate/genfile_snapshot_crash_security_test.go TestGenFileRerunAfterSnapshotFail
@@ -2267,7 +2266,6 @@
 41 framework/migrate/required_rebuild_test.go TestRebuildDefersNewRequiredFields
 18 framework/migrate/retype_rollback_default_test.go TestRetypeDownRestoresOldDefault
 41 framework/migrate/routines_fs.go RoutinesFS
-57 framework/migrate/schema_diff.go DiffSchema
 194 framework/migrate/schema_diff.go diffEntity
 24 framework/migrate/snapshot.go diffTableIndices
 33 framework/migrate/snapshot.go sortDroppedTables

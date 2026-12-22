@@ -435,10 +435,7 @@ func createTable(ctx context.Context, exec execQueryer, ent *entity.Entity, all 
 	if err != nil {
 		return err
 	}
-	for _, c := range later {
-		c.SQL = c.Down + ";\n" + c.SQL
-		*deferred = append(*deferred, c)
-	}
+	*deferred = append(*deferred, later...)
 	return nil
 }
 
