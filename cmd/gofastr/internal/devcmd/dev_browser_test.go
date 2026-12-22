@@ -78,6 +78,11 @@ func TestBrowserRefusesWhatItCannotDo(t *testing.T) {
 	if _, err := b.browserOpen(t.Context(), map[string]any{"path": "/", "as": "ada", "signed_out": true}); err == nil || !strings.Contains(err.Error(), "either as or signed_out") {
 		t.Errorf("as and signed_out: %v", err)
 	}
+	for _, path := range []string{"", "about", "//evil.example", `/\evil.example`, "/%2Fevil.example", "https://evil.example/"} {
+		if _, err := b.browserOpen(t.Context(), map[string]any{"path": path}); err == nil || !strings.Contains(err.Error(), "single /") {
+			t.Errorf("SECURITY: [foreign-address] path %q: %v", path, err)
+		}
+	}
 }
 
 func TestBrowserHoldsItsBounds(t *testing.T) {

@@ -187,13 +187,17 @@ func (l *pageLog) unreported() (console []string, failed []Request) {
 	return console, failed
 }
 
-// toolPath starts the path of what the runtime and gofastr dev load for themselves.
-const toolPath = "/__"
+// loadedByTools reports whether url is one the runtime or gofastr dev loads
+// for itself: their first path segments start with "__".
+func loadedByTools(url string) bool {
+	segment, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(url, origin(url)), "/"), "/")
+	return strings.HasPrefix(segment, "__")
+}
 
 func (l *pageLog) all() (console []string, requests []Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.console), slices.DeleteFunc(slices.Clone(l.requests), func(r Request) bool {
-		return !r.failed() && strings.HasPrefix(strings.TrimPrefix(r.URL, origin(r.URL)), toolPath)
+		return !r.failed() && loadedByTools(r.URL)
 	})
 }
