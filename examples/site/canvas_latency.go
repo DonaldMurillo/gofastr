@@ -119,8 +119,11 @@ func readLatencyArea(q url.Values) (latencyArea, bool) {
 	return area, err1 == nil && err2 == nil && err3 == nil && err4 == nil && area.onChart()
 }
 
-// onChart reports whether the area's durations have a logarithm.
-func (a latencyArea) onChart() bool { return a.Fastest > 0 && a.Slowest < math.MaxFloat64 }
+// onChart reports whether the area ends after it starts, both ways, and its
+// durations have a logarithm.
+func (a latencyArea) onChart() bool {
+	return a.Fastest > 0 && a.Fastest <= a.Slowest && a.Slowest < math.MaxFloat64 && !a.To.Before(a.From)
+}
 
 func (a latencyArea) holds(r request) bool {
 	ms := charted(r)

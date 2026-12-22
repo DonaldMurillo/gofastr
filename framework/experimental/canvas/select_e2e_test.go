@@ -320,21 +320,43 @@ func TestAPopoverKeepsNoBoxOfAnotherPage(t *testing.T) {
 	}
 }
 
+// both is the slide and a second drawing, whose rows are others.
+func both(area canvas.Rect) render.HTML {
+	return ui.Stack(ui.StackConfig{}, slide(0, "", area), html.Div(html.DivConfig{}, canvas.Render(canvas.Config{
+		Width: 200, Height: 100, Label: "Second", ID: "second", Draw: func(*canvas.Context) {},
+		Select: &canvas.Select{Label: "Choose others", Area: area, Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal("others"))},
+	})), html.Div(html.DivConfig{ID: "others", ExtraAttrs: html.Attrs{"data-cui-signal": "others", "data-cui-signal-mode": "html"}}))
+}
+
+const othersJS = `document.querySelector('#others').textContent.trim()`
+
+func TestEachDrawingGetsItsAnswer(t *testing.T) {
+	tab := slideTab(t)
+	const mark = `;for (const key of ['ArrowRight', 'Enter']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
+	chromedptest.MustDo(t, tab, swapSlide(both(canvas.Rect{})), run(focusArea+mark+`document.querySelector('#second-select').focus()`+mark), poll(othersJS+` === '80 40 40 20'`), poll(rowsJS+` === '80 40 40 20'`))
+}
+
+// The keys take the box to the second drawing while the button is down on the
+// first, whose drag ends without a box.
+func TestADragStaysOnItsDrawing(t *testing.T) {
+	tab := slideTab(t)
+	x, y := origin(t, tab)
+	chromedptest.MustDo(t, tab, swapSlide(both(canvas.Rect{})), mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40),
+		run(`document.querySelector('#second-select').focus()`), chromedp.KeyEvent(kb.ArrowDown), mouse(moved, x+140, y+30), mouse(released, x+140, y+30), chromedp.Sleep(200*time.Millisecond))
+	if got := ask(t, tab, markJS+` + ' ' + document.querySelector('#second-select > span').style.top + ' ' + `+rowsJS+` + `+othersJS); got != "none 40% " {
+		t.Errorf("the boxes and the rows are %q", got)
+	}
+}
+
 // Only one drawing on a page has a box that was not sent, and to pass through
 // another with Tab does not start one.
 func TestASecondDrawingTakesTheBox(t *testing.T) {
 	tab := slideTab(t)
-	both := func(area canvas.Rect) render.HTML {
-		return ui.Stack(ui.StackConfig{}, slide(0, "", area), html.Div(html.DivConfig{}, canvas.Render(canvas.Config{
-			Width: 200, Height: 100, Label: "Second", ID: "second", Draw: func(*canvas.Context) {},
-			Select: &canvas.Select{Label: "Choose others", Area: area, Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal("rows"))},
-		})))
-	}
 	const hidden = `[...document.querySelectorAll('.fui-canvas__area > span')].map((s) => s.hidden).join(' ')`
 	focusSecond := run(`document.querySelector('#second-select').focus()`)
 	chromedptest.MustDo(t, tab, swapSlide(both(canvas.Rect{})), run(focusArea), chromedp.KeyEvent(kb.ArrowRight), focusSecond, chromedp.KeyEvent(kb.Shift), poll(hidden+` === 'false true'`),
 		chromedp.KeyEvent(kb.ArrowDown), poll(hidden+` === 'true false'`),
-		chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`),
+		chromedp.KeyEvent(kb.Enter), poll(othersJS+` === '80 40 40 20'`),
 		// The server's area shows again when the reader leaves a box that moved it.
 		swapSlide(both(canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), run(focusArea), chromedp.KeyEvent(kb.ArrowRight), poll(markJS+` === '12% 10% 20% 40%'`),
 		focusSecond, chromedp.KeyEvent(kb.ArrowDown), poll(markJS+` === '10% 10% 20% 40%'`),

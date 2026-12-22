@@ -38,7 +38,8 @@ func Parse(s string) (r, g, b, a float64, ok bool) {
 	default:
 		return 0, 0, 0, 0, false
 	}
-	if !ok {
+	// A number too large for the conversion ends as none at all.
+	if !ok || math.IsNaN(r+g+b) {
 		return 0, 0, 0, 0, false
 	}
 	return r, g, b, clamp01(alpha), true
@@ -149,7 +150,7 @@ func cssHue(s string) (float64, bool) {
 	}
 	scale := 1.0
 	switch {
-	case strings.HasSuffix(s, "%"):
+	case strings.Contains(s, "%"):
 		return 0, false
 	case strings.HasSuffix(s, "deg"):
 		s = strings.TrimSuffix(s, "deg")

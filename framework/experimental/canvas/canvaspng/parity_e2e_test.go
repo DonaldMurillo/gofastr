@@ -416,9 +416,30 @@ func closeTo(t *testing.T, name string, scale float64, want, got image.Image) {
 	}
 }
 
+// withoutHinting is a Chrome that draws a font's outlines as they are in its
+// file. Linux systems fit small text to the pixels, each by its own settings.
+func withoutHinting(t *testing.T) chromedptest.Option {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "fonts.conf")
+	if err := os.WriteFile(file, []byte(`<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+	<include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+	<match target="pattern">
+		<edit name="hinting" mode="assign"><bool>false</bool></edit>
+		<edit name="hintstyle" mode="assign"><const>hintnone</const></edit>
+		<edit name="autohint" mode="assign"><bool>false</bool></edit>
+		<edit name="rgba" mode="assign"><const>none</const></edit>
+	</match>
+</fontconfig>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return chromedptest.AllocatorOptions(chromedp.Env("FONTCONFIG_FILE=" + file))
+}
+
 func TestLooksLikeChrome(t *testing.T) {
 	base := startHost(t)
-	tab := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	tab := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), withoutHinting(t))
 	for name, draw := range scenes {
 		for _, scale := range []float64{1, 2} {
 			t.Run(fmt.Sprintf("%s at %v", name, scale), func(t *testing.T) {

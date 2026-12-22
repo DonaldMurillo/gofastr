@@ -16,7 +16,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// box is HTML over the drawing: what Place was given, or a Label's text.
 type box struct {
 	html render.HTML
 	text *LabelText
@@ -104,7 +103,6 @@ var (
 	selectBox  = i18n.Define("canvas.select_box", "Box from {{left}}% to {{right}}% across, {{top}}% to {{bottom}}% down.")
 )
 
-// areaFields are what a Select sends: the box's corners.
 var areaFields = []string{"x0", "y0", "x1", "y1"}
 
 func (s *Select) check(cfg Config) {

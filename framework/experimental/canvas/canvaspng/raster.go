@@ -9,10 +9,8 @@ import (
 
 type point struct{ x, y float64 }
 
-// polygon is a closed outline in picture pixels.
 type polygon []point
 
-// mask is how much of each pixel in rect a shape covers, from 0 to 1.
 type mask struct {
 	rect image.Rectangle
 	cov  []float32
@@ -29,27 +27,20 @@ func (m mask) at(x, y int) float32 {
 	return m.cov[(y-m.rect.Min.Y)*m.rect.Dx()+x-m.rect.Min.X]
 }
 
-// subRows is how many lines sample each pixel row. Along a line the coverage
-// is exact.
+// subRows is how many lines sample each pixel row.
 const subRows = 16
 
-// edge is a side of an outline: from (x, y) below the picture's top, slope
-// across for each pixel down, over the sampling lines first to last. now is
-// where it meets the current line, in pixels from the mask's left side.
+// edge is a side of an outline. now is where it meets the current line.
 type edge struct {
 	now, x, y, slope float64
 	first, last      int32
 	dir              int32
 }
 
-// rasterizer covers outlines a sampling line at a time, so it holds their
-// edges and the order the current ones stand in. Reuse one for its memory.
 type rasterizer struct {
 	edges, active []edge
 }
 
-// cover is what is inside the polygons, by the non-zero or the even-odd rule,
-// within bounds.
 func (r *rasterizer) cover(bounds image.Rectangle, shapes []polygon, evenOdd bool) mask {
 	m := newMask(pixelBounds(shapes).Intersect(bounds))
 	if m.rect.Empty() {
@@ -70,7 +61,6 @@ func (r *rasterizer) cover(bounds image.Rectangle, shapes []polygon, evenOdd boo
 	return m
 }
 
-// collect lists the edges that meet a sampling line of rect, the highest first.
 func (r *rasterizer) collect(rect image.Rectangle, shapes []polygon) {
 	corners := 0
 	for _, shape := range shapes {
@@ -106,8 +96,6 @@ func (e *edge) moveTo(line int32, width float64) {
 
 func byPlace(a, b edge) int { return cmp.Compare(a.now, b.now) }
 
-// step takes the active edges to the next line. Few edges cross between two
-// lines, so each goes back into place from where it was.
 func (r *rasterizer) step(line int32, width float64) {
 	n, moves, most := 0, 0, 8*len(r.active)
 	for i := range r.active {
@@ -127,8 +115,6 @@ func (r *rasterizer) step(line int32, width float64) {
 	}
 }
 
-// sink moves the last edge left to its place among the others, and is how far
-// that was.
 func sink(edges []edge) int {
 	last := len(edges) - 1
 	at, now := last, edges[last].now
@@ -143,8 +129,6 @@ func sink(edges []edge) int {
 	return last - at
 }
 
-// join puts the edges that start at a line among the active ones, from the
-// right.
 func (r *rasterizer) join(starting []edge, line int32, width float64) {
 	for i := range starting {
 		starting[i].moveTo(line, width)
@@ -177,8 +161,6 @@ func (m mask) addLine(row int, line []edge, evenOdd bool) {
 	}
 }
 
-// addSpan covers one sampling line of a row, between two places inside the
-// mask.
 func (m mask) addSpan(row int, from, to float64) {
 	if from == to {
 		return
@@ -197,7 +179,6 @@ func (m mask) addSpan(row int, from, to float64) {
 	pixels[last] += float32((to - float64(last)) / subRows)
 }
 
-// pixelBounds is the rectangle of pixels the polygons touch.
 func pixelBounds(shapes []polygon) image.Rectangle {
 	b := boxOf(shapes...)
 	return image.Rectangle{
@@ -206,7 +187,6 @@ func pixelBounds(shapes []polygon) image.Rectangle {
 	}
 }
 
-// box is a rectangle from lo to hi.
 type box struct{ lo, hi point }
 
 func (b box) meets(c box) bool {
@@ -217,8 +197,8 @@ func (b box) grown(x, y float64) box {
 	return box{point{b.lo.x - x, b.lo.y - y}, point{b.hi.x + x, b.hi.y + y}}
 }
 
-// within is the part of the line from p to q inside the box, from 0 to 1. It
-// ends before it starts when there is none.
+// within is the part of a line inside the box, ending before it starts when
+// there is none.
 func (b box) within(p, q point) (from, to float64) {
 	from, to = 0, 1
 	for _, side := range [2][4]float64{{p.x, q.x, b.lo.x, b.hi.x}, {p.y, q.y, b.lo.y, b.hi.y}} {
@@ -246,7 +226,6 @@ func boxOf(shapes ...polygon) box {
 	return b
 }
 
-// wholePixels rounds v, held to what an image.Rectangle can be moved by.
 func wholePixels(v float64) int {
 	const far = 1 << 24
 	return int(math.Round(min(max(v, -far), far)))

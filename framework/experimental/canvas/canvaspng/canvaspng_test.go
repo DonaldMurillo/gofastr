@@ -124,6 +124,7 @@ func TestRefusals(t *testing.T) {
 		"letters that join":     {text("سلام"), fonts, "joined"},
 		"image with no source":  {picture, canvaspng.Options{}, "Options.Image"},
 		"image that fails":      {picture, canvaspng.Options{Image: func(string) (image.Image, error) { return nil, errors.New("gone") }}, "gone"},
+		"image with no end":     {picture, canvaspng.Options{Image: func(string) (image.Image, error) { return image.NewUniform(color.White), nil }}, "/a.png"},
 		"image that is nothing": {picture, canvaspng.Options{Image: func(string) (image.Image, error) { return nil, nil }}, "/a.png"},
 		"color space":           {fill(canvas.Color("color-mix(in lch, lab(50 0 0), red)")), canvaspng.Options{}, "lab(50 0 0)"},
 		"mix of two colors":     {fill(canvas.Color("color-mix(in oklab, red 50%, blue)")), canvaspng.Options{}, "blue"},
@@ -135,8 +136,12 @@ func TestRefusals(t *testing.T) {
 		"gradient color":        {fill(canvas.LinearGradient(0, 0, 1, 1, canvas.Stop{Color: "var(--nope)"})), canvaspng.Options{}, "--nope"},
 		"background":            {text("a"), canvaspng.Options{Background: "var(--nope)"}, "--nope"},
 		"too many pixels":       {text("a"), canvaspng.Options{Scale: 200}, "limit"},
-		"scale below nothing":   {text("a"), canvaspng.Options{Scale: -1}, "Scale"},
-		"scale not a number":    {text("a"), canvaspng.Options{Scale: math.NaN()}, "Scale"},
+		"too long a blur": {canvas.Config{Width: 1, Height: 16384, Label: "x", Draw: func(c *canvas.Context) {
+			c.SetShadow(canvas.Shadow{Color: canvas.Text, Blur: 1000})
+			c.FillRect(0, 0, 1, 16384)
+		}}, canvaspng.Options{Scale: 32}, "blur"},
+		"scale below nothing": {text("a"), canvaspng.Options{Scale: -1}, "Scale"},
+		"scale not a number":  {text("a"), canvaspng.Options{Scale: math.NaN()}, "Scale"},
 	} {
 		if _, err := canvaspng.Render(tc.cfg, tc.opts); err == nil || !strings.HasPrefix(err.Error(), "canvaspng: ") || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want an error naming %q", name, err, tc.want)
@@ -573,6 +578,98 @@ func TestHugeScalesFinish(t *testing.T) {
 		}
 	}
 }
+
+// A pixel over many thin dashes is as clear as their gaps are wide, however
+// thin and tall they are.
+func TestThinDashesKeepTheirShade(t *testing.T) {
+	for name, tc := range map[string]struct {
+		width, dash, gap float64
+		want             int
+	}{
+		"few enough to draw":   {90, 0.05, 0.05, 127},
+		"too many to draw all": {300, 0.01, 0.01, 127},
+		"with wider gaps":      {300, 0.004, 0.012, 64},
+		"past a million":       {300, 0.0001, 0.0001, 127},
+	} {
+		img, err := canvaspng.Render(canvas.Config{Width: 800, Height: 300, Label: name, Draw: func(c *canvas.Context) {
+			c.SetLineWidth(tc.width)
+			c.SetLineDash(tc.dash, tc.gap)
+			c.SetLineDashOffset(1e4 + tc.dash/2)
+			c.MoveTo(0, 150)
+			c.LineTo(400, 150)
+			c.MoveTo(400, 150)
+			c.LineTo(800, 150)
+			c.Stroke()
+		}}, canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for x := 5; x < 800; x += 79 {
+			if got := int(img.RGBAAt(x, 150).A); max(got-tc.want, tc.want-got) > 8 {
+				t.Errorf("%s: the line is %d at %d, want %d", name, got, x, tc.want)
+			}
+		}
+	}
+}
+
+// The browser starts at the top left of the rectangle and goes right, also when
+// its size is negative.
+func TestStrokeRectStartsAtItsTopLeft(t *testing.T) {
+	img, err := canvaspng.Render(small(func(c *canvas.Context) {
+		c.SetLineDash(5, 100)
+		c.StrokeRect(30, 15, -20, -10)
+	}), canvaspng.Options{Background: "transparent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ink(img), image.Rect(10, 4, 15, 6); got != want {
+		t.Errorf("the dash is at %v, want %v", got, want)
+	}
+}
+
+// Of an image over the limit for a picture only what can be seen is resized,
+// and it is where the same part of the image goes when that is drawn alone.
+func TestLargeImagesAreCropped(t *testing.T) {
+	const side = 16_000
+	opts := canvaspng.Options{Image: func(string) (image.Image, error) { return checks(side), nil }}
+	for name, turn := range map[string]func(*canvas.Context){
+		"level":  func(c *canvas.Context) {},
+		"turned": func(c *canvas.Context) { c.Rotate(0.3); c.Scale(1.5, 0.7) },
+		"in a shadow": func(c *canvas.Context) {
+			c.SetShadow(canvas.Shadow{Color: canvas.Text, X: 30, Y: 10, Blur: 3})
+			c.SetGlobalComposite(canvas.DestinationOver)
+		},
+	} {
+		drawn := func(draw func(*canvas.Context)) *image.RGBA {
+			got, err := canvaspng.Render(small(func(c *canvas.Context) { turn(c); draw(c) }), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		whole := drawn(func(c *canvas.Context) { c.DrawImage("/a.png", -9095, -9095, side, side) })
+		if runtime.ReadMemStats(&after); after.TotalAlloc-before.TotalAlloc > 10<<20 {
+			t.Errorf("%s: a picture of 40 by 20 pixels takes %d MB", name, (after.TotalAlloc-before.TotalAlloc)>>20)
+		}
+		part := drawn(func(c *canvas.Context) {
+			c.DrawImageRect("/a.png", canvas.Rect{X: 8900, Y: 8900, W: 400, H: 400}, canvas.Rect{X: -195, Y: -195, W: 400, H: 400})
+		})
+		for i, v := range whole.Pix {
+			if w := part.Pix[i]; max(v, w)-min(v, w) > 1 {
+				t.Fatalf("%s: byte %d is %d, want %d", name, i, v, w)
+			}
+		}
+	}
+}
+
+// checks is a picture of black and white squares of 3 pixels.
+type checks int
+
+func (c checks) ColorModel() color.Model { return color.GrayModel }
+func (c checks) Bounds() image.Rectangle { return image.Rect(0, 0, int(c), int(c)) }
+func (c checks) At(x, y int) color.Color { return color.Gray{Y: uint8((x/3 + y/3) % 2 * 255)} }
 
 // counted is an image that counts how often a pixel of it is read.
 type counted struct {

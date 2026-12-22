@@ -96,7 +96,7 @@ func TestCanvasDemoListsWhatIsInTheBox(t *testing.T) {
 	for _, query := range []string{"?now=x&x0=1&y0=1&x1=2&y1=2", "?now=1", "?now=1&x0=NaN&y0=1&x1=2&y1=2", "?now=1&x0=0&y0=-1e9&x1=2&y1=2", "?now=1&x0=0&y0=0&x1=2&y1=1e9"} {
 		get(t, http.HandlerFunc(serveLatencySelect), "/"+query, http.StatusBadRequest)
 	}
-	for _, query := range []string{"?from=1", "?from=1&to=2&fastest=0&slowest=1", "?from=1&to=2&fastest=1&slowest=Inf", "?from=1&to=2&fastest=NaN&slowest=1"} {
+	for _, query := range []string{"?from=1", "?from=1&to=2&fastest=0&slowest=1", "?from=1&to=2&fastest=1&slowest=0", "?from=1&to=2&fastest=3&slowest=2", "?from=2&to=1&fastest=1&slowest=2", "?from=1&to=2&fastest=1&slowest=Inf", "?from=1&to=2&fastest=NaN&slowest=1"} {
 		get(t, http.HandlerFunc(serveLatency), "/"+query, http.StatusBadRequest)
 	}
 }

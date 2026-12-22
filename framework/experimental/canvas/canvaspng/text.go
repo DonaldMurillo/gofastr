@@ -32,14 +32,12 @@ type face struct {
 	top, bottom     float64 // of the em box, in ems
 }
 
-// faces reads each font file once.
 type faces struct {
 	fonts []Font
 	read  map[int]*face
 	buf   sfnt.Buffer
 }
 
-// find picks the family's file with the nearest weight.
 func (f *faces) find(want canvas.Font) (*face, error) {
 	if want.Weight == 0 {
 		want.Weight = 400
@@ -104,7 +102,6 @@ const perEm = fixed.Int26_6(1024 << 6)
 
 func ems(v fixed.Int26_6) float64 { return float64(v) / float64(perEm) }
 
-// typographic reads sTypoAscender and sTypoDescender from the OS/2 table.
 func typographic(data []byte) (up, down float64, ok bool) {
 	if len(data) < 12 {
 		return 0, 0, false
@@ -137,7 +134,6 @@ type glyph struct {
 	index sfnt.GlyphIndex
 }
 
-// layout places a line of text's glyphs. Lengths are in ems.
 func (f *faces) layout(face *face, text string) (line []glyph, width float64, err error) {
 	var last sfnt.GlyphIndex
 	for _, r := range norm.NFC.String(text) {
@@ -166,7 +162,6 @@ func (f *faces) layout(face *face, text string) (line []glyph, width float64, er
 	return line, width, nil
 }
 
-// unseen tells whether a letter only says how its neighbors join or break.
 func unseen(r rune) bool {
 	switch r {
 	case '\u00ad', '\u034f', '\u200b', '\u200c', '\u200d', '\u200e', '\u2060', '\ufeff':
@@ -193,7 +188,6 @@ func (f *faces) index(face *face, r rune, text string) (sfnt.GlyphIndex, error) 
 	return index, nil
 }
 
-// outline adds a glyph's shape to the path. m's unit is an em.
 func (f *faces) outline(p *path, face *face, m matrix, g glyph) error {
 	shape, err := face.LoadGlyph(&f.buf, g.index, perEm, nil)
 	if err != nil {
@@ -217,7 +211,6 @@ func (f *faces) outline(p *path, face *face, m matrix, g glyph) error {
 	return nil
 }
 
-// baseline is how far above its y a text's baseline sits, in ems.
 func (f *face) baseline(b canvas.Baseline) float64 {
 	switch b {
 	case canvas.TopBaseline:
