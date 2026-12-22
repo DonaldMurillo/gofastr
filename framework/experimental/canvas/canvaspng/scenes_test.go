@@ -110,6 +110,7 @@ func drawStyles(c *canvas.Context) {
 	c.Rotate(0.1)
 	c.StrokeRect(520, 180, 50, 50)
 	// The line is out of sight and its shadow is not.
+	c.SetLineDash(12, 7)
 	c.SetShadow(canvas.Shadow{Color: green, X: 700})
 	c.StrokeRect(-120, 150, 30, 30)
 	c.Restore()
@@ -127,8 +128,28 @@ func drawStyles(c *canvas.Context) {
 // or places a mark in a way of its own.
 var corners = []func(*canvas.Context){
 	// Only the lines whose dash does not reach its end have an open corner.
-	func(c *canvas.Context) { c.SetLineDash(45, 10); c.StrokeRect(20, 20, 50, 50) },
-	func(c *canvas.Context) { c.SetLineDash(1e4, 10); c.StrokeRect(20, 20, 50, 50) },
+	func(c *canvas.Context) {
+		c.SetLineDash(45, 10)
+		c.StrokeRect(20, 20, 50, 50)
+		c.SetLineWidth(8)
+		c.MoveTo(-900, 90)
+		c.LineTo(90, 90)
+		c.Stroke()
+	},
+	// A shape shorter than its dash has one, but for a rectangle on its own.
+	func(c *canvas.Context) {
+		c.SetLineDash(1e4, 10)
+		c.StrokeRect(15, 60, 25, 25)
+		c.MoveTo(50, 15)
+		c.LineTo(90, 20)
+		c.LineTo(80, 85)
+		c.ClosePath()
+		c.Stroke()
+		c.BeginPath()
+		c.Rect(15, 15, 20, 20)
+		c.MoveTo(30, 30)
+		c.Stroke()
+	},
 	func(c *canvas.Context) { c.SetLineDash(40, 14); c.StrokeRect(75, 75, -50, -40) },
 	func(c *canvas.Context) {
 		c.SetLineDash(40, 14)
@@ -197,6 +218,12 @@ var corners = []func(*canvas.Context){
 		c.MoveTo(10, 20)
 		c.LineTo(90, 80)
 		c.Stroke()
+		c.BeginPath()
+		c.SetLineDash(20, 30)
+		c.SetLineDashOffset(20)
+		c.MoveTo(10, 60)
+		c.LineTo(50, 90)
+		c.Stroke()
 	},
 	// Longer than a line that is all in the picture may be.
 	func(c *canvas.Context) {
@@ -250,6 +277,11 @@ var corners = []func(*canvas.Context){
 		c.FillText("HEH", 12, 80.55)
 	},
 	func(c *canvas.Context) {
+		c.FillRect(0, 0, 100, 100)
+		c.SetGlobalComposite(canvas.Copy)
+		c.SetFont(canvas.Font{Size: 30, Family: goFont})
+		c.StrokeText(" ", 20, 50)
+		c.SetGlobalComposite(canvas.SourceOver)
 		c.FillRect(10, 10, 80, 80)
 		c.SetGlobalAlpha(0.3)
 		c.ClearRect(80, 80, -60, -60)
@@ -263,6 +295,7 @@ var corners = []func(*canvas.Context){
 		c.MoveTo(50, 50)
 		c.LineTo(50, 50)
 		c.Stroke()
+		c.DrawImageRect("/ramp.png", canvas.Rect{X: 64, W: 16, H: 16}, canvas.Rect{X: 30, Y: 30, W: 20, H: 20})
 	},
 	func(c *canvas.Context) {
 		c.SetFillStyle(canvas.LinearGradient(10, 0, 90, 0, canvas.Stop{Color: "oklab(0.45 -0.03 -0.15)"}, canvas.Stop{At: 1, Color: "oklch(0.88 0.15 100)"}))

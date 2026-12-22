@@ -16,8 +16,9 @@ type pen struct {
 	offset       float64
 }
 
-// maxDashes is the most dashes a line is cut into where it can be seen. Past
-// it the line is solid.
+// maxDashes is the most dashes and gaps a line is cut into where it can be
+// seen, and fewer when each is tall: a dash takes as long to fill as it has
+// rows. Past it the line is solid.
 const maxDashes = 1_000_000
 
 // maxCorners is the most corners an outline may have in the picture. Each
@@ -44,7 +45,12 @@ func (p path) outline(m matrix, pen pen, views []box) ([]polygon, error) {
 	for _, v := range s.pen.dash {
 		s.period += v
 	}
+	for _, v := range views {
+		s.rows = max(s.rows, v.hi.y-v.lo.y)
+	}
+	s.box = p.isBox()
 	for _, sub := range p.subs {
+		s.curved = sub.curved
 		switch points := sub.line(back); {
 		case len(points) > 1 && s.dashed(points):
 			s.cut(points, sub.closed)
@@ -105,6 +111,12 @@ type stroker struct {
 	reach point
 	// period is the length of the pen's dashes and gaps.
 	period float64
+	// rows is how many rows of pixels a piece can have.
+	rows float64
+	// box is set for a path that is one rectangle.
+	box bool
+	// curved is set for a line that has a curve in it.
+	curved bool
 	// round is a circle of radius 1.
 	round   polygon
 	views   []box
@@ -232,7 +244,7 @@ func (s *stroker) join(p point, d, e step) {
 	}
 	tip := point{p.x + (a.x+b.x-2*p.x)/(1+dot), p.y + (a.y+b.y-2*p.y)/(1+dot)}
 	s.add(p, a, tip, b)
-	if slight && s.half*math.Abs(cross) > min(d.long, e.long) {
+	if slight && s.curved && s.half*math.Abs(cross) > min(d.long, e.long) {
 		// The curve is tighter than the pen, which goes past its middle.
 		across := func(q point) point { return point{2*p.x - q.x, 2*p.y - q.y} }
 		s.add(p, across(a), across(tip), across(b))
@@ -244,7 +256,7 @@ func (s *stroker) dashed(points polygon) bool {
 	if !(s.period > 0) {
 		return false
 	}
-	periods := 0.0
+	pieces := 0.0
 	for i, b := range points[1:] {
 		a := points[i]
 		long := between(a, b).long / s.period
@@ -253,9 +265,11 @@ func (s *stroker) dashed(points polygon) bool {
 			return false
 		}
 		from, to := s.sight(a, b)
-		periods += min(long, (to-from)*long+2)
+		down := s.m.b*(b.x-a.x) + s.m.d*(b.y-a.y)
+		tall := min(s.rows, 2*s.reach.y+math.Abs(down)/long)
+		pieces += min(long, (to-from)*long+2) * float64(len(s.pen.dash)) * (1 + tall/10)
 	}
-	return periods*float64(len(s.pen.dash)) <= maxDashes
+	return pieces <= maxDashes
 }
 
 // sight is the part of the line from a to b that may be seen, from 0 to 1.
@@ -311,7 +325,9 @@ func (s *stroker) cut(points polygon, closed bool) {
 	}
 	switch {
 	case c.hold:
-		s.line(points, true)
+		// The browser joins the ends of a dash as long as the whole line only on
+		// a rectangle that is on its own.
+		s.line(points, s.box)
 	case len(c.first) > 0 && len(c.dash) > 0:
 		s.line(append(c.dash, c.first[1:]...), false)
 	case len(c.first) > 0:

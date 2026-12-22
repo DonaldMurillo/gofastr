@@ -1,6 +1,9 @@
 package canvaspng
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // matrix is [a c e; b d f], as in the browser's DOMMatrix.
 type matrix struct{ a, b, c, d, e, f float64 }
@@ -74,6 +77,10 @@ type subpath struct {
 	closed bool
 	// after is set on the one that ClosePath starts.
 	after bool
+	// curved is set when some of its lines stand for a curve.
+	curved bool
+	// box is set for a rectangle.
+	box bool
 }
 
 // path is a list of shapes in picture pixels, curves already made of lines.
@@ -81,12 +88,14 @@ type path struct{ subs []subpath }
 
 func (p *path) moveTo(at point) { p.subs = append(p.subs, subpath{points: polygon{at}}) }
 
+func (p *path) last() *subpath { return &p.subs[len(p.subs)-1] }
+
 func (p *path) lineTo(at point) {
 	if len(p.subs) == 0 {
 		p.moveTo(at)
 		return
 	}
-	last := &p.subs[len(p.subs)-1]
+	last := p.last()
 	last.points = append(last.points, at)
 }
 
@@ -94,7 +103,7 @@ func (p *path) close() {
 	if len(p.subs) == 0 {
 		return
 	}
-	last := &p.subs[len(p.subs)-1]
+	last := p.last()
 	if len(last.points) == 1 {
 		if last.after {
 			return
@@ -110,7 +119,7 @@ func (p *path) pen() (at point, ok bool) {
 	if len(p.subs) == 0 {
 		return point{}, false
 	}
-	points := p.subs[len(p.subs)-1].points
+	points := p.last().points
 	return points[len(points)-1], true
 }
 
@@ -128,6 +137,7 @@ func (p *path) curveTo(c1, c2, to point) {
 			u*u*u*from.y + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*to.y,
 		})
 	})
+	p.last().curved = true
 }
 
 func (p *path) quadTo(c, to point) {
@@ -162,6 +172,7 @@ func (p *path) ellipse(m matrix, start, end float64, counterclockwise bool) {
 	to := func(t float64) { p.lineTo(m.at(math.Cos(start+sweep*t), math.Sin(start+sweep*t))) }
 	to(0)
 	along(steps, to)
+	p.last().curved = true
 }
 
 // arcTo rounds the corner at b, between a and c, with a circle of radius r.
@@ -192,7 +203,15 @@ func (p *path) rect(m matrix, x, y, w, h float64) {
 	p.lineTo(m.at(x+w, y))
 	p.lineTo(m.at(x+w, y+h))
 	p.lineTo(m.at(x, y+h))
+	p.last().box = true
 	p.close()
+}
+
+// isBox is true when there is a rectangle in the path, no other line and
+// nothing after it.
+func (p path) isBox() bool {
+	at := slices.IndexFunc(p.subs, func(sub subpath) bool { return len(sub.points) > 1 })
+	return at >= 0 && p.subs[at].box && at == len(p.subs)-2 && len(p.subs[at+1].points) == 1
 }
 
 // roundRect starts at the top left whatever the signs of w and h, and goes the
