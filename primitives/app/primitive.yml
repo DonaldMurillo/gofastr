@@ -28,3 +28,10 @@ invariants:
   - id: rules-have-one-home
     rule: Durable project rules live in the registry and the agent guide points to them.
     judge: Does the change put a lasting rule in a code comment or a new Markdown file instead of the owning primitive?
+  - id: visitors-turned-away
+    rule: Only home, sign-in and registration answer a visitor. Every other page and action needs a session.
+    enforced_by:
+      - test: ..TestAnonymousRoutes
+  - id: rows-are-scoped
+    rule: Read company data through App.Reader or the entity routes, which apply the company, the role and the technician's own-jobs filter. Raw SQL on company data names the tenant.
+    judge: Does the change read company rows any other way, or add an entity without MultiTenant, an Access block and a technicianRows filter?
