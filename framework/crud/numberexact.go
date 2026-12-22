@@ -222,57 +222,48 @@ func (ch *CrudHandler) coerceBeforeHooks(s schema.Schema, body map[string]any, u
 	return cleared
 }
 
-// timestampValue is a Timestamp column's raw value in the text validation
-// reads: a Go time formatted, a form's zoneless text given its zone, and
-// a nil *time.Time as nil. Anything else is returned as it came.
-func timestampValue(raw any) any {
-	switch v := raw.(type) {
-	case string:
-		if ts, ok := zonelessTimestamp(v); ok {
-			return ts
-		}
-	case *time.Time:
-		if v == nil {
-			return nil
-		}
-		return schema.TimestampArg(v)
-	case time.Time:
-		return schema.TimestampArg(v)
-	}
-	return raw
+// coerced is what a column makes of a raw value: value when converted, the
+// reason when refused, and neither when the value stays as it came, for
+// validation to judge.
+type coerced struct {
+	value     any
+	converted bool
+	refused   i18n.Phrase
 }
 
+func convertedTo(v any) coerced { return coerced{value: v, converted: true} }
+
+// coerceColumnValues writes body only where a value converts, so one body
+// that needs no conversion can serve several writes at once.
 func (ch *CrudHandler) coerceColumnValues(body map[string]any, lenient bool) error {
 	for _, f := range ch.snapshotFields() {
 		raw, ok := body[f.Name]
 		if !ok {
 			continue
 		}
-		v, refused := ch.columnValue(f, raw)
-		if refused.IsZero() {
-			body[f.Name] = v
-		} else if !lenient {
-			return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: refused}}}}
+		c := ch.columnValue(f, raw)
+		if c.converted {
+			body[f.Name] = c.value
+		} else if !c.refused.IsZero() && !lenient {
+			return &ValidationError{fields: map[string][]schema.Violation{f.Name: {{Reason: c.refused}}}}
 		}
 	}
 	return nil
 }
 
-// columnValue is raw as f's column binds it, or the reason it cannot be; a
-// value it has no reading for is returned as it came, for validation.
-func (ch *CrudHandler) columnValue(f schema.Field, raw any) (any, i18n.Phrase) {
+func (ch *CrudHandler) columnValue(f schema.Field, raw any) coerced {
 	switch f.Type {
 	case schema.JSON:
-		return raw, i18n.Phrase{}
+		return coerced{}
 	case schema.Int:
 		return intColumnValue(raw)
 	case schema.Bool:
-		if b, ok := boolSpelling(raw); ok {
-			return b, i18n.Phrase{}
+		if b, ok := boolSpelling(raw); ok && raw != any(b) {
+			return convertedTo(b)
 		}
-		return raw, i18n.Phrase{}
+		return coerced{}
 	case schema.Timestamp:
-		return finiteNumber(timestampValue(raw))
+		return timestampValue(raw)
 	case schema.Float:
 		return floatColumnValue(raw)
 	case schema.Relation:
@@ -285,71 +276,96 @@ func (ch *CrudHandler) columnValue(f schema.Field, raw any) (any, i18n.Phrase) {
 	}
 }
 
-func floatColumnValue(raw any) (any, i18n.Phrase) {
+// timestampValue is a Go time or a form's zoneless text as the zoned text
+// validation reads.
+func timestampValue(raw any) coerced {
+	switch v := raw.(type) {
+	case string:
+		if ts, ok := zonelessTimestamp(v); ok {
+			return convertedTo(ts)
+		}
+		return coerced{}
+	case *time.Time:
+		if v == nil {
+			return convertedTo(nil)
+		}
+		return convertedTo(schema.TimestampArg(v))
+	case time.Time:
+		return convertedTo(schema.TimestampArg(v))
+	default:
+		return finiteNumber(raw)
+	}
+}
+
+func floatColumnValue(raw any) coerced {
 	s, isText := raw.(string)
 	if !isText {
 		return finiteNumber(raw)
 	}
 	if n, ok := floatText(s); ok {
-		return n, i18n.Phrase{}
+		return convertedTo(n)
 	}
-	return raw, i18n.Phrase{}
+	return coerced{}
 }
 
-func intRelationValue(raw any) (any, i18n.Phrase) {
+func intRelationValue(raw any) coerced {
 	if raw == nil || raw == "" {
-		return raw, i18n.Phrase{}
+		return coerced{}
 	}
 	s, ok := relationIntText(raw)
-	if !ok {
-		return raw, schema.ReasonNotInteger
+	switch {
+	case !ok:
+		return coerced{refused: schema.ReasonNotInteger}
+	case raw == any(s):
+		return coerced{}
+	default:
+		return convertedTo(s)
 	}
-	return s, i18n.Phrase{}
 }
 
-func finiteNumber(raw any) (any, i18n.Phrase) {
+func finiteNumber(raw any) coerced {
 	n, isNum := raw.(json.Number)
 	if !isNum {
-		return raw, i18n.Phrase{}
+		return coerced{}
 	}
 	fl, err := n.Float64()
 	if err != nil {
-		return raw, schema.ReasonNotFinite
+		return coerced{refused: schema.ReasonNotFinite}
 	}
-	return fl, i18n.Phrase{}
+	return convertedTo(fl)
 }
 
-func intColumnValue(raw any) (any, i18n.Phrase) {
+func intColumnValue(raw any) coerced {
 	switch x := raw.(type) {
 	case json.Number:
 		if i, err := x.Int64(); err == nil {
-			return i, i18n.Phrase{}
+			return convertedTo(i)
 		}
 		fl, err := x.Float64()
 		if err != nil || !integerText(x.String()) {
-			return raw, schema.ReasonNotInteger
+			return coerced{refused: schema.ReasonNotInteger}
 		}
-		return wholeFloat(raw, fl)
+		return wholeFloat(fl)
 	case float64:
-		return wholeFloat(raw, x)
+		return wholeFloat(x)
 	case float32:
-		return wholeFloat(raw, float64(x))
+		return wholeFloat(float64(x))
 	case string:
 		if i, err := strconv.ParseInt(x, 10, 64); err == nil {
-			return i, i18n.Phrase{}
+			return convertedTo(i)
 		}
 	}
-	return raw, i18n.Phrase{}
+	return coerced{}
 }
 
-// wholeFloat is fl as an int64 when it holds one exactly; raw stays for
-// validation when fl has a fraction.
-func wholeFloat(raw any, fl float64) (any, i18n.Phrase) {
+// wholeFloat is fl as an int64 when it holds one exactly; validation
+// judges a fraction.
+func wholeFloat(fl float64) coerced {
 	if i, ok := exactFloatInt64(fl); ok {
-		return i, i18n.Phrase{}
+		return convertedTo(i)
 	}
 	if fl == math.Trunc(fl) {
-		return raw, reasonBeyondPrecision
+		return coerced{refused: reasonBeyondPrecision}
 	}
-	return raw, i18n.Phrase{}
+	return coerced{}
 }

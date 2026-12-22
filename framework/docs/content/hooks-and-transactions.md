@@ -31,9 +31,11 @@ Entity lifecycle hooks run inside the same database transaction as the write the
   })
   ```
 
-  A hook that returns a `*crud.ValidationError` or `handler.ValidationError` answers with a `fields` object, so forms show the message beside the field. A `_batch` request with a refused item stays `400` and names the item, and an error from `BeforeList` or `BeforeGet` is always `400`.
+  A hook that returns a `*crud.ValidationError` or `handler.ValidationError` answers with a `fields` object, so forms show the message beside the field; in a nested write the field carries the child's path (`notes.0.body`). A `_batch` request with a refused item stays `400` and names the item. An error from `BeforeList`, or from `BeforeGet` on a read, is always `400`; from `BeforeGet` before an update or delete it is `404`.
+
+  The client receives a plain error's text. When a hook fails on a query or on a write to another entity, return `&handler.Error{Code: http.StatusConflict, Message: "could not add the invoice", Err: err}`: the message is sent and `Err` is not.
 - A panic is recovered, logged, rolled back, and returned as `*hook.PanicError` (`500` on HTTP).
-- The CSRF form field (`_csrf`) is removed from the body before any hook runs, unless the entity declares a column of that name.
+- The CSRF form field (`_csrf`) is removed from the top level of a create or update body before any hook runs, unless the entity declares a column of that name.
 - `BeforeCreate`/`BeforeUpdate` run **before** schema validation so you can compute or normalize fields that must pass validation.
 - `BeforeUpdate`/`BeforeDelete` only run after the target row passes tenant, owner, soft-delete, and `BeforeGet` scope checks—missing or out-of-scope rows return `404` before any hook runs.
 - Any `crud.WithElevation` on the outer context is stripped before hooks execute so hooks never inherit elevated privileges.

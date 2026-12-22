@@ -464,6 +464,25 @@ func TestLiveMutation(t *testing.T) {
 	})
 }
 
+// TestLiveMutationAnswersTheHooksStatus: a Before hook that refused a
+// mutation's write read as a server fault, a 500 logged as an error.
+func TestLiveMutationAnswersTheHooksStatus(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		for want, refusal := range map[int]error{
+			http.StatusBadRequest: errors.New("closed period"),
+			http.StatusConflict:   handler.Errorf(http.StatusConflict, "closed period"),
+		} {
+			f := newLiveFixture(t, db)
+			n1 := f.create("u1", "a", "one")
+			f.app.HookRegistry(f.ent).RegisterHook(BeforeUpdate, func(context.Context, any) error { return refusal })
+			rec, _ := f.mutate(livehub.MutationPath(f.ent+"set"), map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "two"}, nil)
+			if rec.Code != want {
+				t.Errorf("answered %d (%s), want the hook's %d", rec.Code, rec.Body, want)
+			}
+		}
+	})
+}
+
 func TestLiveFormPost(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		f := newLiveFixture(t, db)

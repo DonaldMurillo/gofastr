@@ -152,11 +152,12 @@ invariants:
       - test: framework/crud.TestReadHookPanicIsAServerError
       - test: framework/crud.TestHookPanicIsNotARefusal
   - id: before-hook-chooses-its-status
-    rule: A BeforeCreate, BeforeUpdate or BeforeDelete hook's refusal answers the 4xx code of a *handler.Error it returned, 403 for an error wrapping ErrForbidden and 400 for any other, with a ValidationError's fields in the body and a *handler.Error's wrapped cause left out; a refused batch item and a BeforeList or BeforeGet error answer 400.
+    rule: A BeforeCreate, BeforeUpdate or BeforeDelete hook's refusal answers 409 for an error wrapping ErrReentrantMove, the 4xx code of a *handler.Error it returned, 403 for an error wrapping ErrForbidden and 400 for any other, with a ValidationError's fields in the body and the cause a *handler.Error wraps, a ValidationError included, left out; a nested write's refusal keeps its status and puts the child's path before each field; a refused batch item answers 400, as does a BeforeList or BeforeGet error on a read.
     enforced_by:
       - test: framework/crud.TestBeforeHookChoosesItsStatus
       - test: framework/crud.TestBeforeUpdateAndDeleteHooksChooseTheirStatus
       - test: framework/crud.TestHookRefusalStatus
+      - test: framework/crud.TestNestedHookRefusalNamesItsChild
       - test: framework/crud.TestHookFieldErrorsReachTheClient
       - test: framework/crud.TestHookReasonReachesTheClient
       - test: framework/crud.TestHookErrorCauseStaysOutOfTheBody
@@ -276,6 +277,10 @@ invariants:
       - test: framework/crud.TestZonelessTimestampWrites
       - test: framework/crud.TestMCPToolsAcceptTheIntegerReferenceTheyReturn
       - test: framework/crud.TestColumnValueLeavesWhatItCannotRead
+  - id: coercion-writes-only-conversions
+    rule: Coercing a body assigns only the columns whose value converts, so one body that needs no conversion serves concurrent writes.
+    enforced_by:
+      - test: framework/crud.TestCoerceWritesOnlyWhatItConverts
   - id: pre-hook-coercion-refuses-nothing
     rule: The coercion before the Before hooks leaves a value it cannot read as sent and still converts every other column.
     enforced_by:
