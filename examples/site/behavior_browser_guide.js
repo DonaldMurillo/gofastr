@@ -5,10 +5,14 @@
   if (Object.prototype.hasOwnProperty.call(runtime.loadedModules, 'site-browser-guide')) return;
   runtime.loadedModules['site-browser-guide'] = true;
 
-  const rail = () => document.querySelector('.cui-section-menu__rail');
+  // The rail's id comes from the status element (siteRailID in Go), so
+  // this script reads no class the section menu owns.
+  let railId = '';
+  const rail = () => (railId ? document.getElementById(railId) : null);
   let departure, visit;
   function inspect() {
     const status = document.querySelector('[data-site-browser-guide]');
+    if (status) railId = status.dataset.siteBrowserGuideRail || '';
     if (!status) {
       visit = departure && document.querySelector('[data-hui-datepicker]') ? departure : null;
       departure = null;
