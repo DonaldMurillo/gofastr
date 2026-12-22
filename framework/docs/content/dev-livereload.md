@@ -16,15 +16,18 @@ When you run `gofastr dev`, GoFastr watches your source files, rebuilds and rest
 ## How livereload works
 
 - `framework.NewApp()` registers `GET /__livereload` (SSE stream sending a build ID on connect) and `GET /__livereload.js` (CSP-safe external script injected automatically into `uihost` and full HTML responses).
-- Open tabs change only when a reconnect reports a **new** build ID; a dropped connection alone changes nothing. A tab reconnects within about 150 ms of the new binary answering.
-- Every response carries the build ID in a `Server-Timing: gofastr-build` header, so a tab knows which build rendered it.
-- **Hold page while building/failing:** during builds or compile/a11y failures, `gofastr dev` holds the port and answers `503` with compiler/lint output (localhost only; the output and the hold's `/__livereload` stream answer only the bind's own loopback host names). A tab that was open before the failure keeps its page and shows the output in a panel at the bottom, above any open dialog. The panel goes away when your fix compiles. With `GOFASTR_DEV_SWAP=0` it reloads into the hold page instead. A tab opened during the failure shows the hold page and reloads once the app is back.
+- Open tabs change only when a reconnect reports a **new** build ID; a dropped connection alone changes nothing. A tab asks again every 150 ms for the first three seconds, then less and less often, up to every two seconds. After an error answer it waits two seconds, and after 20 in a row it stops.
+- Every response carries the build ID in a `Server-Timing: gofastr-build` header, so a tab knows which build rendered it. A handler that replaces that header with `Header().Set` hides the build ID, and its page reloads on every build. Use `Header().Add`.
+- **Hold page while building/failing:** during builds or compile/a11y failures, `gofastr dev` holds the port and answers `503` with compiler/lint output (localhost only; the output and the hold's `/__livereload` stream answer only the bind's own loopback host names). A tab that was open before the failure keeps its page and shows the output in a panel at the bottom, above any open dialog. **Tab** reaches the panel, **Escape** or **Hide** closes it, and it goes away when your fix compiles. A page without the GoFastr runtime, or any page with `GOFASTR_DEV_SWAP=0`, reloads into the hold page instead. A tab opened during the failure shows the hold page and reloads once the app is back.
 - **Loopback-only by default:** if you bind a non-loopback address (`0.0.0.0:8080`), livereload and dev MCP turn off unless you opt in with `GOFASTR_DEV_LIVERELOAD_EXPOSE=1` or `GOFASTR_DEV_MCP_EXPOSE=1` (exposing dev MCP grants unauthenticated remote access). `dev.LiveReloadKept(loopback)` is that rule for livereload, and the `gofastr dev` hold page applies it too.
+- **One connection per tab:** each open tab holds its `/__livereload` stream. Over HTTP/1.1 a browser opens six connections to one host, so a seventh tab waits until you close one.
 - **Uncached project assets:** static files serve with `Cache-Control: no-store` in dev mode so CSS/JS edits never stick in browser cache.
 
 ## Hot swap
 
 On a new build the tab asks for its own address again, compares that HTML with what the last build rendered, and changes only what differs. Typed text, focus, scroll position, signals and open dialogs stay. An edit inside an open modal or panel shows up in it. Changed stylesheets load before the old ones are dropped, and if you save again while they load, the tab keeps the old ones until the next build is up.
+
+When an edit replaces a form field, for example because you wrapped its form in a `<div>`, what you typed moves to the field that took its place: the same tag, type, `name` and `id`, in a row with the same text. If the new build has no such field, or the number of fields that match differs, the console names the field whose text it dropped.
 
 ```bash
 gofastr dev                      # swap, with a full reload as the fallback
@@ -41,13 +44,25 @@ The browser console says which one happened, and why:
 A tab does a full reload when:
 
 - a script changed: the runtime, one of its modules, or a file you serve from `WithExtraScripts`
+- an image, a font or a file behind a CSS `@import` changed at the same address
 - a screen, server action or runtime module was added, renamed or removed
-- the page has changed the text, attribute or list items your edit touches since it loaded
+- the page has changed the text or attribute your edit touches since it loaded, or the row or the list around it
 - CSS changed for a component the page only got through a client navigation, or a `<style>` block changed
+- the page links another stylesheet than before
+- an inline event handler (`onclick`) or a shadow root changed
 - an open widget's own configuration changed, or it is gone from the new build
+- a page is open over another one (`app.InterceptFrom`)
 - a changed stylesheet fails to load, or takes more than 10 seconds
 - the new build redirects the page or answers it with an error
 - the page does not run the GoFastr runtime, such as a static HTML file
+
+`gofastr dev` rebuilds when a `.go`, `.js`, `.css`, `.html` or `.md` file changes. An edited image shows with the next rebuild.
+
+A region that a server action filled after the page loaded is not part of the page's own render. The tab leaves it as the last build rendered it and names it in the console:
+
+```text
+[gofastr] still from the last build, until the server sends it again: div#results
+```
 
 Only HTML and CSS are swapped. Your Go process restarts on every build, so anything it held in memory is gone. Keep state in the database or in signals ([reactivity](reactivity.md)).
 
@@ -65,7 +80,7 @@ Under `gofastr dev`, GoFastr mounts `/mcp` automatically with introspection tool
 
 ## Common mistakes
 
-- **Counting visits or writing to the database in a screen's `Load`:** the second request described under [Hot swap](#hot-swap) doubles it in dev. Set `GOFASTR_DEV_SWAP=0` when you need one request per visit.
+- **Counting visits, writing to the database or using up a one-time token in a screen's `Load`:** the second request described under [Hot swap](#hot-swap) does it twice in dev, and it counts against a rate limit. Set `GOFASTR_DEV_SWAP=0` when you need one request per visit.
 - **Expecting an edit to an initial signal value to leave the page's value alone:** when the value the server seeds changes, the swap sets the signal to the new one.
 - **Setting `GOFASTR_ENV=production` (or `prod`/`live`/`staging`) locally and wondering why livereload stopped:** those values override `GOFASTR_DEV=1`.
 - **Registering `/__livereload` or adding `/__livereload.js` to `WithExtraScripts` manually:** already wired automatically in dev mode; doing it by hand causes route collisions or duplicate script tags.

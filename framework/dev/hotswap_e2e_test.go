@@ -1,9 +1,12 @@
 package dev_test
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"html"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,23 +63,29 @@ type swapBuild struct {
 	renders  *atomic.Int64
 	css      func(http.ResponseWriter) bool // answers app.css when it reports true
 	routes   []string
-	status   int // answered by "/" when set
+	status   int                  // answered by "/" when set
+	redirect string               // where "/" sends the browser when set
+	title    string               // the page's title, "Home" when empty
+	raw      func() string        // markup at the end of the page, asked for on every render
+	head     string               // markup at the end of the head
+	header   http.Header          // set over the page's own
+	mount    func(*router.Router) // more routes
+	files    map[string]string    // bodies served by path, whatever the query
+	patience string               // milliseconds a new stylesheet is waited for, ten seconds when empty
+	panel    string               // a floating panel's text, shown from the start
+	shut     bool                 // the floating panel starts closed
+	stuck    bool                 // the quick modal ignores a click outside
+	over     bool                 // "/other" opens over "/"
+	pwa      bool
 }
+
+// fixed is markup that every render repeats.
+func fixed(markup string) func() string { return func() string { return markup } }
 
 func (b swapBuild) handler(t *testing.T) http.Handler {
 	t.Helper()
+	widget.IsolateForTest(t)
 	swapPanelPad.Store(b.pad)
-	th := theme.Default()
-	if b.primary != "" {
-		th.Colors.Primary = style.Color{Name: "primary", Value: b.primary}
-	}
-	application := app.NewApp("Swap").WithTheme(th)
-	application.RegisterScreen(app.NewScreen("/", app.NewContextComponent(func(context.Context) render.HTML { return b.home() })).WithTitle("Home").WithDescription("h"), nil)
-	application.RegisterScreen(app.NewScreen("/other", app.NewStaticComponent(b.other())).WithTitle("Other").WithDescription("o"), nil)
-	for _, path := range b.routes {
-		application.RegisterScreen(app.NewScreen(path, app.NewStaticComponent(b.other())).WithTitle("More").WithDescription("m"), nil)
-	}
-
 	rt := router.New()
 	dev.RegisterLiveReload(rt)
 	rt.Get("/extra.js", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -87,25 +96,98 @@ func (b swapBuild) handler(t *testing.T) http.Handler {
 		w.Header().Set("Content-Type", "text/css")
 		_, _ = fmt.Fprint(w, b.site)
 	}))
-	panel := preset.Modal("quick").Hidden().LabelledBy("quick-title").Pages("/").Slot("body", app.NewStaticComponent(b.panel())).Build()
-	widget.Mount(rt, &panel)
+	b.mountWidgets(rt)
+	if b.mount != nil {
+		b.mount(rt)
+	}
+	opts := []uihost.Option{uihost.WithExtraScripts("/extra.js")}
+	if b.pwa {
+		opts = append(opts, uihost.WithPWA(uihost.PWAConfig{Name: "Swap"}))
+	}
+	uihost.New(b.app(), opts...).Mount(rt)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { b.serve(w, r, rt) })
+}
+
+func (b swapBuild) app() *app.App {
+	th := theme.Default()
+	if b.primary != "" {
+		th.Colors.Primary = style.Color{Name: "primary", Value: b.primary}
+	}
+	application := app.NewApp("Swap").WithTheme(th)
+	application.RegisterScreen(app.NewScreen("/", app.NewContextComponent(func(context.Context) render.HTML { return b.home() })).WithTitle(cmp.Or(b.title, "Home")).WithDescription("h"), nil)
+	other := app.NewScreen("/other", app.NewStaticComponent(b.other())).WithTitle("Other").WithDescription("o")
+	if b.over {
+		app.InterceptFrom("/", app.ScreenDrawer)(other)
+	}
+	application.RegisterScreen(other, nil)
+	for _, path := range b.routes {
+		application.RegisterScreen(app.NewScreen(path, app.NewStaticComponent(b.other())).WithTitle("More").WithDescription("m"), nil)
+	}
+	return application
+}
+
+func (b swapBuild) mountWidgets(rt *router.Router) {
+	quick := preset.Modal("quick").Hidden().LabelledBy("quick-title").Pages("/").Slot("body", app.NewStaticComponent(b.quick())).Build()
+	quick.CloseOnClickOutside = !b.stuck
+	widget.Mount(rt, &quick)
+	if b.panel != "" {
+		side := preset.FloatingPanel("side").Pages("/", "/other").Slot("body", app.NewStaticComponent(render.Raw(`<p id="side-note">`+b.panel+`</p>`))).Build()
+		side.Hidden = b.shut
+		widget.Mount(rt, &side)
+	}
 	if b.extra {
 		second := preset.Modal("second").Hidden().LabelledBy("second-title").Pages("/").Slot("body", app.NewStaticComponent(render.Raw(`<h2 id="second-title">Second</h2>`))).Build()
 		widget.Mount(rt, &second)
 	}
-	uihost.New(application, uihost.WithExtraScripts("/extra.js")).Mount(rt)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if b.css != nil && strings.HasSuffix(r.URL.Path, "/app.css") && b.css(w) {
-			return
-		}
-		if b.status != 0 && r.URL.Path == "/" {
-			w.Header().Set("Content-Type", "text/html")
-			w.WriteHeader(b.status)
-			_, _ = fmt.Fprint(w, `<!doctype html><h1 id="failed">refused</h1>`)
-			return
-		}
+}
+
+func (b swapBuild) serve(w http.ResponseWriter, r *http.Request, rt http.Handler) {
+	if b.css != nil && strings.HasSuffix(r.URL.Path, "/app.css") && b.css(w) {
+		return
+	}
+	body, isFile := b.files[r.URL.Path]
+	switch {
+	case r.URL.Path == "/":
+		b.serveHome(w, r, rt)
+	case isFile:
+		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(body))))
+		http.ServeContent(w, r, r.URL.Path, time.Time{}, strings.NewReader(body))
+	case b.patience != "" && r.URL.Path == dev.LiveReloadScriptURL:
+		b.serveImpatient(w, r, rt)
+	default:
 		rt.ServeHTTP(w, r)
-	})
+	}
+}
+
+func (b swapBuild) serveHome(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	if b.redirect != "" {
+		http.Redirect(w, r, b.redirect, http.StatusFound)
+		return
+	}
+	if b.status != 0 {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(b.status)
+		_, _ = fmt.Fprint(w, `<!doctype html><h1 id="failed">refused</h1>`)
+		return
+	}
+	rec := httptest.NewRecorder()
+	next.ServeHTTP(rec, r)
+	rec.Header().Del("Content-Length")
+	maps.Copy(w.Header(), rec.Header())
+	maps.Copy(w.Header(), b.header)
+	w.WriteHeader(rec.Code)
+	_, _ = fmt.Fprint(w, strings.Replace(rec.Body.String(), "</head>", b.head+"</head>", 1))
+}
+
+func (b swapBuild) serveImpatient(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	rec := httptest.NewRecorder()
+	next.ServeHTTP(rec, r)
+	js := rec.Body.String()
+	if strings.Count(js, "10000") != 1 {
+		panic("livereload.js no longer waits 10000 ms for a stylesheet")
+	}
+	w.Header().Set("Content-Type", "text/javascript")
+	_, _ = fmt.Fprint(w, strings.Replace(js, "10000", b.patience, 1))
 }
 
 func (b swapBuild) home() render.HTML {
@@ -140,6 +222,9 @@ func (b swapBuild) home() render.HTML {
 	if b.poll != "" {
 		parts = append(parts, render.Raw(`<div id="feed" data-cui-poll="60s" data-cui-poll-src="/feed"><span>`+b.poll+`</span></div>`))
 	}
+	if b.raw != nil {
+		parts = append(parts, render.Raw(b.raw()))
+	}
 	return render.Join(parts...)
 }
 
@@ -150,7 +235,7 @@ func (b swapBuild) other() render.HTML {
 	)
 }
 
-func (b swapBuild) panel() render.HTML {
+func (b swapBuild) quick() render.HTML {
 	return render.Join(
 		render.Raw(`<h2 id="quick-title">Quick</h2><p id="quick-note">`+html.EscapeString(b.modal)+`</p><p><label for="quick-in">Name</label> <input id="quick-in"></p>`),
 		swapPanel.WrapHTML(render.Raw(`<div id="quick-panel">panel</div>`)),

@@ -5,8 +5,8 @@ GoFastr app. The framework ships most of what an app needs: look before you buil
 ## Run it
 
 Start `gofastr dev` once in the background (after `go mod tidy`) and leave it.
-It rebuilds on save and reloads the browser; only `gofastr dev` sets
-`GOFASTR_DEV=1`, so `go run .` never reloads. A 503 with `X-Gofastr-Dev` means
+It rebuilds on save and swaps the change into open tabs, or reloads them;
+only `gofastr dev` sets `GOFASTR_DEV=1`, so `go run .` does neither. A 503 with `X-Gofastr-Dev` means
 build failed or app exited: fix and save, don't start a second one. In a
 linked git worktree, `gofastr.settings.yml` isolates the port and SQLite
 file, so open the URL `gofastr dev` prints.
