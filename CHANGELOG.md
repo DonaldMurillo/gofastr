@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A process module that answers and exits right away has its answer
+  delivered.** The host sometimes reported the exit instead and answered `503`
+  with `Retry-After`, which asked the client to repeat a write already made.
 - **`gofastr migrate` no longer crashes on some non-English comments while it
   repairs owner keys on SQLite.** It panicked when a hand-written table had a
   letter such as the Turkish `ı` before `REFERENCES`, and refused a table with
