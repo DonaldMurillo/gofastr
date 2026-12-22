@@ -145,7 +145,8 @@
   // MAX_HELD is how many ticks in a row a region may be held for the
   // person inside it before it is brought up to date anyway: a status
   // that never changes because a caret was left in a field is worse
-  // than a moved caret.
+  // than a moved caret. An open confirm dialog about a control in the
+  // region holds it for as long as the question stands.
   const MAX_HELD = 6;
 
   // within returns the focused element when it is a descendant of el.
@@ -280,7 +281,7 @@
           // applies. A held tick still counts as a tick: the poll is
           // alive.
           if (!stop && html === s.lastHTML && s.dom !== undefined && el.innerHTML === s.dom) { s.held = 0; pollTicked(); return; }
-          if (!stop && occupied(el) && s.held < MAX_HELD) { s.held++; pollTicked(); return; }
+          if (!stop && (el.querySelector('[data-cui-confirming]') || occupied(el) && s.held < MAX_HELD)) { s.held++; pollTicked(); return; }
           const was = within(el);
           s.held = 0;
           s.lastHTML = html;

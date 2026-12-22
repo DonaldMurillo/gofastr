@@ -178,10 +178,11 @@ invariants:
       - test: core-ui/live.TestLiveFailedWriteIsShownAndAnnounced
       - test: core-ui/live.TestLiveWriteWithoutAnAnswerRereads
   - id: edits-hold-region-swaps
-    rule: A region holding the focused text control, changed text the reader has not sent, a dirty form, an open menu, or a sortable list (an empty one included) while a drag is under way keeps its content until the edit ends, which a focus change, a key release, a pointer drag ending or losing its capture, a closed menu or a form result signals; while it waits its syncs name the waiting content's tag, so a change back to what it shows still answers; a swap keeps open details, scroll offsets and focus, found again by id, by aria-controls, by a sortable row's data-hui-sort-key (its grip when the grip had focus), or for a write trigger by its mutation, field, record and value.
+    rule: A region holding the focused text control, changed text the reader has not sent, a dirty form, an open menu, a control whose confirm dialog is open, or a sortable list (an empty one included) while a drag is under way keeps its content until the edit ends, which a focus change, a key release, a pointer drag ending or losing its capture, a closed menu or a form result signals; while it waits its syncs name the waiting content's tag, so a change back to what it shows still answers; a swap keeps open details, scroll offsets and focus, found again by id, by aria-controls, by a sortable row's data-hui-sort-key (its grip when the grip had focus), or for a write trigger by its mutation, field, record and value.
     enforced_by:
       - test: core-ui/live.TestLiveDefersARegionWhileEditing
       - test: core-ui/live.TestLiveDefersARegionDuringADragAndAnOpenMenu
+      - test: core-ui/live.TestLiveRegionWaitsForAnOpenConfirm
       - test: core-ui/live.TestLiveSortableDropsLetAWaitingRegionIn
       - test: core-ui/live.TestLiveDeferredRegionSettlesOnTheRevertedContent
       - test: core-ui/live.TestLiveSwapKeepsFocusDetailsAndScroll

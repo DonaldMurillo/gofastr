@@ -10,12 +10,13 @@
   (NS.loadedModules ||= {})['live-region'] = true;
   const L = NS._liveW, later = new WeakMap(), waiting = new Set();
 
-  // A region holding an edit, an open menu or a sortable list (an empty
+  // A region holding an edit, an open menu, a control whose confirm
+  // dialog is open or a sortable list (an empty
   // one included) while a drag is under way waits: its update lands
   // when the edit ends.
   const S = '[data-hui-sortable],[data-hui-sortable-item]';
   const busyIn = (el, a = document.activeElement) => el.contains(a) && (a.isContentEditable || a.matches('textarea,select,input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset])')) ||
-    el.querySelector('form[data-hui-dirty],details[data-hui-menu][open]') ||
+    el.querySelector('form[data-hui-dirty],details[data-hui-menu][open],[data-cui-confirming]') ||
     (el.matches(S) || el.querySelector(S)) && document.querySelector('[data-hui-sortable-item]:is(.is-grabbed,.is-dragging)') ||
     [...el.querySelectorAll('input,textarea')].some((i) => !/^(checkbox|radio|button|submit|reset|hidden|image|file|range|color)$/.test(i.type) && i.value != i.defaultValue);
 
@@ -97,7 +98,7 @@
   // An edit that ends lets a waiting region in: a key (Escape, or the
   // Space that drops a grabbed row) or a pointer drag that ends counts.
   const soon = () => setTimeout(flush);
-  for (const t of ['focusout', 'toggle', 'dragend', 'pointerup', 'lostpointercapture', 'keyup', 'reset', 'gofastr:formresult']) document.addEventListener(t, soon, true);
+  for (const t of ['focusout', 'toggle', 'dragend', 'pointerup', 'lostpointercapture', 'keyup', 'reset', 'gofastr:formresult', 'gofastr:confirmed']) document.addEventListener(t, soon, true);
   (NS._moduleScanners ||= {})['live-region'] = () => {};
   // A sync that waited for this module to take its answer runs now.
   L.kick();
