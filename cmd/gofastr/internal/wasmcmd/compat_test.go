@@ -2,6 +2,8 @@ package wasmcmd
 
 import (
 	"errors"
+	"go/types"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/internal/testinputs"
 	"github.com/DonaldMurillo/gofastr/internal/wasmhost/wasmtest"
+	"golang.org/x/tools/go/packages"
 )
 
 const mainFile = `package main
@@ -18,13 +21,22 @@ import (
 	"net/http"
 
 	"example.com/app/cee"
+	"example.com/app/copied"
+	"example.com/app/dialer"
+	"example.com/app/dot"
+	"example.com/app/generic"
+	"example.com/app/literal"
 	"example.com/app/mail"
+	"example.com/app/server"
 	"example.com/app/shell"
+	"example.com/app/tagged"
 	"example.com/app/unused"
+	"example.com/app/value"
 )
 
 func main() {
-	fmt.Println(mail.Send(), shell.New().Go(), cee.Name(), unused.Fine())
+	fmt.Println(mail.Send(), shell.New().Go(), cee.Name(), tagged.Name(), unused.Fine())
+	fmt.Println(value.Run("ls"), dialer.Dial(), server.Run(), copied.Run(), dot.Run(), literal.Run(), (&generic.Pool[int]{}).Dial())
 	fmt.Println(http.ListenAndServe(":1", nil))
 }
 `
@@ -48,6 +60,16 @@ func TestEveryPackageThatCannotWorkIsNamed(t *testing.T) {
 		"mail/mail.go":  "package mail\n\nimport \"net/smtp\"\n\nfunc Send() error { return smtp.SendMail(\"a:25\", nil, \"a\", nil, nil) }\n",
 		"cee/cee.go":    "package cee\n\nfunc Name() string { return \"go\" }\n",
 		"cee/native.go": "package cee\n\nimport \"C\"\n\nfunc Fast() int { return 1 }\n",
+
+		"tagged/tagged.go":   "package tagged\n\nfunc Name() string { return \"go\" }\n",
+		"tagged/tag.go":      "//go:build fast\n\npackage tagged\n\nimport \"C\"\n",
+		"value/value.go":     "package value\n\nimport \"os/exec\"\n\nvar command = exec.Command\n\nfunc Run(name string) error { return command(name).Err }\n",
+		"dialer/dialer.go":   "package dialer\n\nimport \"net\"\n\nvar d = &net.Dialer{}\n\nfunc Dial() any { return d }\n",
+		"server/server.go":   "package server\n\nimport \"net/http\"\n\nfunc Run() error { return (&http.Server{}).ListenAndServe() }\n",
+		"copied/copied.go":   "package copied\n\nimport \"os/exec\"\n\nfunc Run() error {\n\tcmd := exec.Command(\"ls\")\n\tcmd.Dir = \"/\"\n\treturn cmd.Err\n}\n",
+		"generic/generic.go": "package generic\n\nimport \"net\"\n\ntype Pool[T any] struct{ open []net.Conn }\n\nfunc (p *Pool[T]) Dial() error {\n\tfor range 3 {\n\t\tc, err := net.Dial(\"tcp\", \"db:1\")\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tp.open = append(p.open, c)\n\t}\n\treturn nil\n}\n",
+		"dot/dot.go":         "package dot\n\nimport . \"os/exec\"\n\nfunc Run() error { return Command(\"ls\").Err }\n",
+		"literal/literal.go": "package literal\n\nimport \"os/exec\"\n\nfunc Run() error { return (&exec.Cmd{Path: \"ls\"}).Run() }\n",
 		"shell/shell.go": `package shell
 
 import run "os/exec"
@@ -69,7 +91,11 @@ func (t *T) Go() error {
 
 import "os/exec"
 
+var never = exec.Command
+
 func Fine() int { return 1 }
+
+func Short() error { return never("ls").Run() }
 
 func Never(a int) error {
 	a++
@@ -95,14 +121,69 @@ func Never(a int) error {
 	want := []string{
 		"app runs main: http.ListenAndServe",
 		"app/cee is ",
+		"app/copied starts Run: exec.Command",
+		"app/dialer opens var d: net.Dialer",
+		"app/dot starts Run: exec.Command",
+		"app/generic opens (*Pool).Dial: net.Dial",
+		"app/literal starts Run: exec.Cmd.Run",
 		"app/mail opens Send: smtp.SendMail",
-		"app/shell starts (*T).Go: run.Command",
+		"app/server runs Run: http.Server.ListenAndServe",
+		"app/shell starts (*T).Go: exec.Command, (*T).Go: exec.Cmd.Run",
+		"app/value starts var command: exec.Command",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("findings\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if text := c.Findings[3].String(); !strings.Contains(text, "imported by example.com/app\n") {
+	if text := c.Findings[9].String(); !strings.Contains(text, "imported by example.com/app\n") {
 		t.Errorf("a finding does not say who imports the package:\n%s", text)
+	}
+}
+
+// TestEachKindOfCallIsNamed builds testdata/app, which is in this module to
+// reach the framework's own packages.
+//
+//gofastr:test-reads cmd/gofastr/internal/wasmcmd/testdata/app/
+func TestEachKindOfCallIsNamed(t *testing.T) {
+	const app = "./testdata/app"
+	testinputs.Command(t, app, wasmtest.Target...)
+	c, err := Compile(t.Context(), Options{Pkg: app, Target: "browser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, f := range c.Findings {
+		got[f.Problem] = f.Where
+	}
+	want := map[string][]string{
+		usesSocket.problem: {"var dialer: net.Dialer", "listen: net.Listen"},
+		usesLock.problem:   {"lock: filelock.Lock"},
+		usesGuard.problem:  {"guarded: netguard.GuardedTransport"},
+		usesPlugin.problem: {"load: plugin.Open"},
+		usesServer.problem: {"serve: http.Server.Serve", "serveTLS: http.Server.ListenAndServeTLS"},
+	}
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("findings\n%q\nwant\n%q", got, want)
+	}
+}
+
+// TestUsesNamesWhatIsThere finds every entry of uses in its package.
+func TestUsesNamesWhatIsThere(t *testing.T) {
+	loaded, err := packages.Load(&packages.Config{Context: t.Context(), Env: wasmEnv(), Mode: packages.NeedName | packages.NeedTypes | packages.NeedImports},
+		slices.Sorted(maps.Keys(uses))...)
+	if err != nil || len(loaded) != len(uses) {
+		t.Fatalf("loaded %d of %d packages: %v", len(loaded), len(uses), err)
+	}
+	for _, p := range loaded {
+		for entry := range uses[p.PkgPath] {
+			name, method, isMethod := strings.Cut(entry, ".")
+			obj := p.Types.Scope().Lookup(name)
+			if obj != nil && isMethod {
+				obj, _, _ = types.LookupFieldOrMethod(types.NewPointer(obj.Type()), true, p.Types, method)
+			}
+			if pkg, got := declaredName(obj); pkg != p.Types || got != entry {
+				t.Errorf("%s has no %s", p.PkgPath, entry)
+			}
+		}
 	}
 }
 
@@ -139,6 +220,15 @@ func TestAKnownPackageGetsItsReplacement(t *testing.T) {
 	}
 }
 
+func TestAKnownFixHoldsForThePackagesBelow(t *testing.T) {
+	if fix := fixFor("github.com/jackc/pgx/v5/pgconn", "other"); !strings.Contains(fix, "gofastr/sqlite/stdlib") {
+		t.Errorf("the fix for pgconn is %q", fix)
+	}
+	if fix := fixFor("github.com/jackc/other", "other"); fix != "other" {
+		t.Errorf("the fix for a package nobody knows is %q", fix)
+	}
+}
+
 func TestOnlyTheFrameworkItselfIsLeftOut(t *testing.T) {
 	for path, want := range map[string]bool{
 		frameworkModule: true, frameworkModule + "/framework/ui": true, frameworkModule + "/core/a2a": true,
@@ -156,10 +246,11 @@ func TestLinkedSymbolsReadsTheLinkersNames(t *testing.T) {
 		"main.main -> example.com/a%2eb.Run",
 		"main.main -> example.com/x.(*T).Go.func1 <ReflectMethod>",
 		"main.main -> example.com/x.Each[go.shape.int].func2.1",
+		"main.main -> example.com/x.(*Set[go.shape.map[string][]int]).Add.func1 <UsedInIface>",
 		"main.main -> example.com/x.init.0",
 		"./main.go:3:1: something wrong",
 	}, "\n"))
-	for _, name := range []string{"example.com/a%2eb.Run", "example.com/x.(*T).Go", "example.com/x.Each", "example.com/x.init"} {
+	for _, name := range []string{"example.com/a%2eb.Run", "example.com/x.(*T).Go", "example.com/x.Each", "example.com/x.(*Set).Add", "example.com/x.init"} {
 		if !linked[name] {
 			t.Errorf("%s is not linked", name)
 		}

@@ -1,8 +1,10 @@
 package wasmcmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -75,6 +77,48 @@ func TestAWorkerBuildKeepsTheProjectsConfig(t *testing.T) {
 	}
 }
 
+// TestABuildReplacesOnlyWhatABuildWrote puts the project's files where each
+// build writes, beside an earlier build and without one.
+func TestABuildReplacesOnlyWhatABuildWrote(t *testing.T) {
+	for _, own := range []struct{ target, name string }{
+		{"browser", "index.html"}, {"browser", "404.html"}, {"browser", "sw.js"}, {"cloudflare", "worker.mjs"}, {"cloudflare", "app.wasm"},
+	} {
+		c := compiled(t, own.target, "one")
+		if err := os.MkdirAll(c.Output, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(c.Output, own.name)
+		if err := os.WriteFile(path, []byte("\x00asm mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, early := Preflight(c.Options)
+		_, err := c.Write()
+		got, readErr := os.ReadFile(path)
+		if early == nil || err == nil || !strings.Contains(err.Error(), own.name) || string(got) != "\x00asm mine" {
+			t.Errorf("%s holds %q, %v; Preflight: %v, Write: %v", own.name, got, readErr, early, err)
+		}
+		if len(names(t, c.Output)) != 1 {
+			t.Errorf("a refused build wrote %q", names(t, c.Output))
+		}
+	}
+}
+
+func TestABuildWritesThroughNoLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	c := compiled(t, "browser", "one")
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := errors.Join(os.WriteFile(outside, []byte("mine"), 0o600), os.MkdirAll(c.Output, 0o700),
+		os.Symlink(outside, filepath.Join(c.Output, "sw.js.new")), os.Symlink(outside, filepath.Join(c.Output, "index.html.new"))); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, c)
+	if got, err := os.ReadFile(outside); err != nil || string(got) != "mine" {
+		t.Errorf("the file a link names holds %q, %v", got, err)
+	}
+}
+
 func TestAWorkerOverTheLimitIsNotWritten(t *testing.T) {
 	c := compiled(t, "cloudflare", strings.Repeat("x", WorkerLimit))
 	if _, err := c.Write(); err == nil || !strings.Contains(err.Error(), "64.0 MiB") {
@@ -82,6 +126,29 @@ func TestAWorkerOverTheLimitIsNotWritten(t *testing.T) {
 	}
 	if _, err := os.Stat(c.Output); !os.IsNotExist(err) {
 		t.Errorf("it left %s: %v", c.Output, err)
+	}
+}
+
+// TestPreflightKnowsWhatABuildWrites compares its names with a build's files.
+func TestPreflightKnowsWhatABuildWrites(t *testing.T) {
+	for _, target := range Targets {
+		c := compiled(t, target, "one")
+		mustWrite(t, c)
+		if _, err := Preflight(c.Options); err != nil {
+			t.Errorf("a second build for %s is refused: %v", target, err)
+		}
+		for _, name := range names(t, c.Output) {
+			if name == "wrangler.jsonc" || builtName.MatchString(name) {
+				continue
+			}
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("mine"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Preflight(Options{Target: target, Output: dir}); err == nil {
+				t.Errorf("Preflight for %s misses %s", target, name)
+			}
+		}
 	}
 }
 

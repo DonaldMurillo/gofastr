@@ -31,7 +31,7 @@ async function gofastrBoot({host, app, sqliteModule, store, env, address, overri
     return buffer.length;
   };
 
-  let stopped = null, serving, failBoot;
+  let go, stopped = null, serving, failBoot;
   const booted = new Promise((resolve, reject) => ([serving, failBoot] = [resolve, reject]));
   const rejecters = new Set();
   function stop(err) {
@@ -40,6 +40,12 @@ async function gofastrBoot({host, app, sqliteModule, store, env, address, overri
     failBoot(err);
     for (const reject of rejecters) reject(err);
     rejecters.clear();
+    // Go runs only when a timer or a callback resumes it. A timer still set
+    // would hold on to the whole app, and Go may set one before it next yields.
+    go._resume = () => {
+      for (const timer of go._scheduledTimeouts.values()) clearTimeout(timer);
+    };
+    queueMicrotask(go._resume);
     onStop(err);
   }
 
@@ -69,7 +75,7 @@ async function gofastrBoot({host, app, sqliteModule, store, env, address, overri
     },
   });
 
-  const go = new (gofastrWasmExec(scope))();
+  go = new (gofastrWasmExec(scope))();
   go.argv = ["app"];
   go.env = {HOME: "/", TMPDIR: "/tmp", GOFASTR_REPLICAS: "1", GOFASTR_DISK: "persistent", GOFASTR_SCALE_TO_ZERO: "true", ...env, GOFASTR_WASM_HOST: host};
   let code = 0;

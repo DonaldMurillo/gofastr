@@ -32,6 +32,9 @@ type App struct {
 	WasmExec []byte
 }
 
+// Mark is in every text file a build writes and tells it from the project's.
+const Mark = "Written by gofastr build --target. The next build replaces this file."
+
 // script joins the parts every host needs with the host's own.
 func (a App) script(prelude, host string) []byte {
 	var b bytes.Buffer
@@ -88,8 +91,8 @@ func Browser(a App, env map[string]string) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	files["sw.js"] = a.script("\"use strict\";\nconst gofastrBuild = "+string(names)+";\n", body)
-	page := []byte(asset("js/boot.html"))
+	files["sw.js"] = a.script("// "+Mark+"\n\"use strict\";\nconst gofastrBuild = "+string(names)+";\n", body)
+	page := []byte(strings.Replace(asset("js/boot.html"), "<html", "<!-- "+Mark+" -->\n<html", 1))
 	maps.Copy(files, map[string][]byte{"index.html": page, "404.html": page})
 	return files, nil
 }
@@ -110,7 +113,7 @@ func Cloudflare(a App) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	imports := "import {DurableObject} from \"cloudflare:workers\";\n" +
+	imports := "// " + Mark + "\nimport {DurableObject} from \"cloudflare:workers\";\n" +
 		"import gofastrApp from \"./app.wasm\";\nimport gofastrSQLiteModule from \"./sqlite3.wasm\";\n"
 	return map[string][]byte{
 		"app.wasm":       a.Wasm,

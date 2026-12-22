@@ -34,11 +34,11 @@ func RunBuild(args []string) {
 		cli.OsExit(2)
 		return
 	}
-	if !opts.noGenerate && !opts.check && !generate() {
+	if !canWriteWasm(opts) || !opts.noGenerate && !opts.check && !generate() {
 		cli.OsExit(1)
 		return
 	}
-	if err := project.ValidateBuildTarget(context.Background(), opts.pkg); err != nil {
+	if err := project.ValidateBuildTarget(context.Background(), opts.pkg, opts.env()...); err != nil {
 		cli.Fail("Build target %q is invalid: %v", opts.pkg, err)
 		cli.OsExit(1)
 		return
@@ -83,8 +83,13 @@ type gate struct {
 func passesGates(opts buildOptions) bool {
 	for _, g := range []gate{
 		{
+			skip: opts.target == "", start: "Checking that every package compiles for WebAssembly...", passed: "every package compiles",
+			failed: "The app does not build for WebAssembly. See `gofastr docs wasm`",
+			run:    func() bool { return loadWasm(&opts) },
+		},
+		{
 			start: "Running go vet...", passed: "go vet passed", failed: "go vet found issues",
-			run: func() bool { return runGo("vet", "./...") },
+			run: func() bool { return vet(opts) },
 		},
 		{
 			skip: opts.noA11y, start: "Checking accessibility...", passed: "accessibility lint passed",
@@ -99,7 +104,7 @@ func passesGates(opts buildOptions) bool {
 		{
 			skip: opts.noEmbedCheck, start: "Checking embed surfaces for server actions...", passed: "no embeddable surface registers a server action",
 			failed: "check-embed failed: an embeddable surface registers a G.serverAction, which is refused inside a frame. Fix the findings above, or skip once with --no-embed-check",
-			run:    func() bool { return buildEmbedGate("./...", opts.allowUnverifiedEmbeds) },
+			run:    func() bool { return buildEmbedGate(opts.allowUnverifiedEmbeds, opts.env(), opts.packages()...) },
 		},
 		{
 			skip: opts.noContracts, start: "Verifying contracts...", passed: "contracts verified",
@@ -133,6 +138,13 @@ func compile(opts buildOptions) bool {
 	return true
 }
 
+func vet(opts buildOptions) bool {
+	if opts.project != nil {
+		return opts.project.Vet(context.Background(), os.Stderr) == nil
+	}
+	return runGo("vet", "./...")
+}
+
 func runGo(args ...string) bool {
 	cmd := exec.Command("go", args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -152,8 +164,8 @@ func buildContractsGate(root string) bool {
 	return report.Passed()
 }
 
-func buildEmbedGate(pattern string, allowUnverified bool) bool {
-	findings, unresolved, fset, err := embedcheck.CheckAll(pattern)
+func buildEmbedGate(allowUnverified bool, env []string, patterns ...string) bool {
+	findings, unresolved, fset, err := embedcheck.CheckAllIn(env, patterns...)
 	if err != nil {
 		cli.Fprintf(os.Stderr, "check-embed: %v\n", err)
 		return false

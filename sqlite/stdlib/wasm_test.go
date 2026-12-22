@@ -3,6 +3,7 @@
 package stdlib
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,10 +31,13 @@ func TestDriverInWebAssembly(t *testing.T) {
 		t.Fatal(err)
 	}
 	testinputs.Command(t, ".", wasmtest.Target...)
-	onBoth := []string{"TestDriverKeepsWhatItCommitted", "TestDriverWritersWaitForEachOther", "TestDriverReportsAFailureAfterTheFirstRow", "TestDriverKnowsTheHostsTimeZone"}
+	onBoth := []string{
+		"TestDriverKeepsWhatItCommitted", "TestDriverWritersWaitForEachOther", "TestDriverWaitsForALockWithoutStoppingTheApp",
+		"TestDriverReportsAFailureAfterTheFirstRow", "TestDriverRunsAStatementAgainWhileItsRowsAreRead", "TestDriverKnowsTheHostsTimeZone",
+	}
 	for disk, ran := range map[string][]string{"real": onBoth, "memory": append(onBoth, "TestDriverReturnsOnceItsChangeIsStored")} {
 		t.Run(disk, func(t *testing.T) {
-			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-v", "-exec", node+" "+runner, ".")
+			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-v", "-exec", fmt.Sprintf("'%s' '%s'", node, runner), ".")
 			cmd.Env = append(os.Environ(), "GOFLAGS=", "GOFASTR_WASM_DISK="+disk, "TZ=America/New_York")
 			cmd.Env = append(cmd.Env, wasmtest.Target...)
 			out, err := cmd.CombinedOutput()

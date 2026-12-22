@@ -4,25 +4,64 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/wasmcmd"
 )
 
-// compileWasm returns nil when a package stops the build.
+func (opts buildOptions) wasm() wasmcmd.Options {
+	return wasmcmd.Options{Pkg: opts.pkg, Target: opts.target, Output: opts.output, EnvFile: opts.envFile}
+}
+
+func (opts buildOptions) env() []string {
+	if opts.target == "" {
+		return nil
+	}
+	return wasmcmd.Env
+}
+
+func (opts buildOptions) packages() []string {
+	if opts.project == nil {
+		return nil
+	}
+	return opts.project.Packages
+}
+
+// loadWasm gives the later gates the packages to check.
+func loadWasm(opts *buildOptions) bool {
+	p, err := wasmcmd.LoadProject(context.Background(), opts.pkg)
+	if err != nil {
+		reportWasm(*opts, err)
+		return false
+	}
+	opts.project = p
+	return true
+}
+
+// canWriteWasm reports what would stop the build before its long steps run.
+func canWriteWasm(opts buildOptions) bool {
+	if opts.target == "" || opts.check {
+		return true
+	}
+	public, err := wasmcmd.Preflight(opts.wasm())
+	if err != nil {
+		cli.Fail("%v", err)
+		return false
+	}
+	if len(public) > 0 {
+		cli.Warn("sw.js will hold the values of %s, and anyone who opens the app can read them. Leave out every secret.", strings.Join(public, ", "))
+	}
+	return true
+}
+
+// compileWasm returns nil when a package or the app's size stops the build.
 func compileWasm(opts buildOptions) *wasmcmd.Compiled {
 	cli.Info("Compiling %s for %s and checking its packages...", opts.pkg, opts.target)
-	compiled, err := wasmcmd.Compile(context.Background(), wasmcmd.Options{
-		Pkg: opts.pkg, Target: opts.target, Output: opts.output, EnvFile: opts.envFile,
-	})
-	var broken *wasmcmd.Incompatible
+	compiled, err := wasmcmd.Compile(context.Background(), opts.wasm())
 	switch {
-	case errors.As(err, &broken):
-		cli.Fail("The app cannot be built for %s. %d of its packages do not compile for WebAssembly:", opts.target, len(broken.Findings))
-		printFindings(broken.Findings)
-		return nil
 	case err != nil:
-		cli.Fail("%v", err)
+		reportWasm(opts, err)
 		return nil
 	case len(compiled.Findings) == 0:
 		cli.Success("every package can work in a WebAssembly build (%s)", wasmcmd.Megabytes(compiled.Size()))
@@ -30,7 +69,21 @@ func compileWasm(opts buildOptions) *wasmcmd.Compiled {
 		cli.Warn("The app compiles (%s), but these packages call for what %s does not have. The calls fail when the app makes them:", wasmcmd.Megabytes(compiled.Size()), opts.target)
 		printFindings(compiled.Findings)
 	}
+	if err := compiled.Fits(); err != nil {
+		cli.Fail("%v", err)
+		return nil
+	}
 	return compiled
+}
+
+func reportWasm(opts buildOptions, err error) {
+	var broken *wasmcmd.Incompatible
+	if !errors.As(err, &broken) {
+		cli.Fail("%v", err)
+		return
+	}
+	cli.Fail("The app cannot be built for %s. %d of its packages do not compile for WebAssembly:", opts.target, len(broken.Findings))
+	printFindings(broken.Findings)
 }
 
 func printFindings(findings []wasmcmd.Finding) {

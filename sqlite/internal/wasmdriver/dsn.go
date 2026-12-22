@@ -36,26 +36,30 @@ var (
 		"datetime":            "2006-01-02 15:04:05",
 		"string_no_monotonic": "2006-01-02 15:04:05.999999999 -0700 MST",
 	}
+	switches = []string{"0", "1", "false", "true", "no", "yes", "off", "on"}
 	// pragmaParams are the DSN parameters that set a pragma, in the order
-	// modernc.org/sqlite applies them.
-	pragmaParams = []struct {
-		pragma string
-		names  []string
-	}{
-		{"auto_vacuum", []string{"_vacuum", "_auto_vacuum"}},
-		{"foreign_keys", []string{"_fk", "_foreign_keys"}},
-		{"journal_mode", []string{"_journal", "_journal_mode"}},
-		{"synchronous", []string{"_sync", "_synchronous"}},
-		{"query_only", []string{"_query_only"}},
+	// modernc.org/sqlite applies them. The values of _pragma come after the first.
+	pragmaParams = []pragmaParam{
+		{"auto_vacuum", "_auto_vacuum", "_vacuum", []string{"0", "none", "1", "full", "2", "incremental"}},
+		{"foreign_keys", "_foreign_keys", "_fk", switches},
+		{"journal_mode", "_journal_mode", "_journal", []string{"delete", "truncate", "persist", "memory", "wal", "off"}},
+		{"synchronous", "_synchronous", "_sync", []string{"0", "off", "1", "normal", "2", "full", "3", "extra"}},
+		{"query_only", "_query_only", "_query_only", switches},
 	}
 	ownParams = []string{
 		"_pragma", "_busy_timeout", "_timeout", "_time_format", "_time_integer_format",
 		"_inttotime", "_texttotime", "_timezone", "_txlock", "_error_rc",
 	}
-	pragmaValue = regexp.MustCompile(`^-?[A-Za-z0-9_]+$`)
 	// busyPragma is answered by the driver, which does the waiting itself.
 	busyPragma = regexp.MustCompile("(?i)^[\\s;]*PRAGMA\\s+[\"'`\\[]?busy_timeout[\"'`\\]]?\\s*(?:[(=]\\s*[\"']?(-?\\d+)[\"']?\\s*\\)?)?\\s*;?\\s*$")
 )
+
+// pragmaParam is a parameter that sets pragma to one of values. The alias wins
+// over the name, an empty one too.
+type pragmaParam struct {
+	pragma, name, alias string
+	values              []string
+}
 
 func parseDSN(dsn string) (*config, error) {
 	path, query, _ := strings.Cut(dsn, "?")
@@ -91,12 +95,7 @@ func (cfg *config) setName(path string, values url.Values) error {
 		switch {
 		case !strings.HasPrefix(key, "_"):
 			uri[key] = values[key]
-		case !slices.Contains(ownParams, key) && !slices.ContainsFunc(pragmaParams, func(p struct {
-			pragma string
-			names  []string
-		}) bool {
-			return slices.Contains(p.names, key)
-		}):
+		case !slices.Contains(ownParams, key) && !slices.ContainsFunc(pragmaParams, func(p pragmaParam) bool { return key == p.name || key == p.alias }):
 			return unsupported("the DSN parameter " + key)
 		}
 	}
@@ -155,7 +154,7 @@ func (cfg *config) setTimes(values url.Values) error {
 }
 
 func (cfg *config) setPragmas(values url.Values) error {
-	if busy := first(values, "_timeout", "_busy_timeout"); busy != "" {
+	if busy := pick(values, "_busy_timeout", "_timeout"); busy != "" {
 		ms, err := strconv.ParseInt(busy, 10, 32)
 		if err != nil || ms > math.MaxInt32 {
 			return fmt.Errorf("sqlite: invalid _busy_timeout %q", busy)
@@ -165,39 +164,38 @@ func (cfg *config) setPragmas(values url.Values) error {
 	// Two megabytes a connection, modernc's default, where this build's is
 	// sixteen: every connection's pages count against the worker's memory.
 	cfg.pragmas = []string{"cache_size(-2000)"}
-	for _, p := range pragmaParams {
-		v := first(values, p.names...)
-		if v == "" {
-			continue
+	for i, p := range pragmaParams {
+		v := pick(values, p.name, p.alias)
+		if v != "" && !slices.Contains(p.values, strings.ToLower(v)) {
+			return fmt.Errorf("sqlite: invalid %s %q, want one of %s", p.name, v, strings.Join(p.values, " "))
 		}
-		if !pragmaValue.MatchString(v) {
-			return fmt.Errorf("sqlite: invalid %s %q", p.names[0], v)
+		if v != "" {
+			cfg.pragmas = append(cfg.pragmas, p.pragma+"="+v)
 		}
-		cfg.pragmas = append(cfg.pragmas, p.pragma+"="+v)
-	}
-	// The timeout comes before the pragmas that may have to wait.
-	isBusy := func(p string) bool { return busyPragma.MatchString("PRAGMA " + p) }
-	for _, p := range values["_pragma"] {
-		if isBusy(p) {
-			cfg.pragmas = append(cfg.pragmas, p)
-		}
-	}
-	for _, p := range values["_pragma"] {
-		if !isBusy(p) {
-			cfg.pragmas = append(cfg.pragmas, p)
+		if i == 0 {
+			cfg.pragmas = append(cfg.pragmas, inOrder(values["_pragma"])...)
 		}
 	}
 	return nil
 }
 
-// first is the first value among names that is not empty.
-func first(values url.Values, names ...string) string {
-	for _, name := range names {
-		if v := values.Get(name); v != "" {
-			return v
+// inOrder sorts pragmas as modernc.org/sqlite does: the busy timeout before
+// those that may have to wait, the rest by name.
+func inOrder(pragmas []string) []string {
+	key := func(p string) string {
+		if busyPragma.MatchString("PRAGMA " + p) {
+			return ""
 		}
+		return strings.ToLower(strings.TrimSpace(p))
 	}
-	return ""
+	return slices.SortedStableFunc(slices.Values(pragmas), func(a, b string) int { return strings.Compare(key(a), key(b)) })
+}
+
+func pick(values url.Values, name, alias string) string {
+	if values.Has(alias) {
+		return values.Get(alias)
+	}
+	return values.Get(name)
 }
 
 func (cfg *config) connect(ctx context.Context) (*conn, error) {

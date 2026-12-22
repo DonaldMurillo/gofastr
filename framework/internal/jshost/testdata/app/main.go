@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework/internal/jshost"
 )
 
@@ -30,8 +31,22 @@ func main() {
 		w.Header().Add("Set-Cookie", "b=2; Expires=Wed, 23 Dec 2026 00:00:00 GMT")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"method": r.Method, "uri": r.URL.RequestURI(), "host": r.Host, "x": r.Header["X-Test"], "body": string(body),
-			"remote": r.RemoteAddr, "tls": r.TLS != nil, "encoding": r.Header.Get("Accept-Encoding"), "site": r.Header.Get("Sec-Fetch-Site"), "page": r.Header.Get("X-Gofastr-Page"), "length": r.ContentLength,
+			"remote": r.RemoteAddr, "tls": r.TLS != nil, "encoding": r.Header.Get("Accept-Encoding"), "page": r.Header.Get("X-Gofastr-Page"), "length": r.ContentLength,
+			"cookie": r.Header.Get("Cookie"), "origins": r.Header["Origin"],
+			"site": r.Header.Get("Sec-Fetch-Site"), //gofastr:allow(GOFASTR1411) shows the tests the header as it came, and decides nothing by it
 		})
+	})
+	mux.HandleFunc("/set", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", r.URL.Query().Get("cookie"))
+	})
+	mux.HandleFunc("/members", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if !strings.Contains(r.Header.Get("Cookie"), "strict=1") && handler.IsCrossSiteRequest(r) {
+			w.Header().Set("Refresh", "0;url="+r.URL.RequestURI())
+			_, _ = io.WriteString(w, `<meta name="referrer" content="no-referrer">once more`)
+			return
+		}
+		_, _ = fmt.Fprintf(w, "members %s", r.Header.Get("Cookie"))
 	})
 	mux.HandleFunc("/passed", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -95,6 +110,14 @@ func main() {
 		body, err := io.ReadAll(resp.Body)
 		_, _ = fmt.Fprintf(w, "%d %s %v", resp.StatusCode, body, err)
 	})
+	mux.HandleFunc("/background", func(http.ResponseWriter, *http.Request) {
+		go func() {
+			for range time.Tick(5 * time.Millisecond) {
+				fmt.Println("still running")
+			}
+		}()
+	})
+	mux.HandleFunc("/later", func(http.ResponseWriter, *http.Request) { time.AfterFunc(time.Hour, func() {}) })
 	mux.HandleFunc("/exit", func(http.ResponseWriter, *http.Request) {
 		fmt.Fprintln(os.Stderr, "the last words")
 		os.Exit(3)

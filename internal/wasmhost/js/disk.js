@@ -65,12 +65,13 @@ function gofastrDisk(store, {onFail = () => {}, now = Date.now} = {}) {
   }
   function touch(node) {
     if (!node.gone && !temporary(node.path)) changed.add(node);
+    else changed.delete(node);
   }
   function drop(node) {
+    nodes.delete(node.path); // Before its sectors are read, or evictClean takes them again.
     if (store.sectorSync && [...fds.values()].some((h) => h.node === node)) {
-      for (let i = 0; i < node.stored; i++) node.sectors.set(i, sector(node, i));
+      for (let i = 0; i < node.stored; i++) sector(node, i);
     }
-    nodes.delete(node.path);
     changed.delete(node);
     node.gone = true;
     if (node.saved) dropped.add(node.id);
@@ -149,15 +150,16 @@ function gofastrDisk(store, {onFail = () => {}, now = Date.now} = {}) {
       atimeMs: node.mtime, mtimeMs: node.mtime, ctimeMs: node.mtime, isDirectory: () => node.dir};
   }
 
-  // flush hands every change since the last flush to the store as one unit. It
+  // flush hands every change since the last flush to the store as one unit, the
+  // next one only once the store has the last: it was made on top of it. It
   // returns a promise while anything handed over is still being written.
   function flush() {
     if (failed) throw failed;
     if (!changed.size && !dropped.size) return writing || undefined;
-    const files = [];
+    const files = [], last = writing;
     for (const node of changed) {
       const sectors = [];
-      for (const i of node.dirty) sectors.push([i, node.sectors.get(i)]);
+      for (const i of node.dirty) sectors.push([i, last ? node.sectors.get(i).slice() : node.sectors.get(i)]);
       const keep = Math.ceil(node.size / GOFASTR_SECTOR);
       files.push({id: node.id, path: node.path, dir: node.dir, size: node.size, mode: node.mode, mtime: node.mtime,
         sectors, keep: node.shrunk ? keep : undefined});
@@ -186,7 +188,7 @@ function gofastrDisk(store, {onFail = () => {}, now = Date.now} = {}) {
     };
     let pending;
     try {
-      pending = store.write(change);
+      pending = last ? last.then(() => store.write(change)) : store.write(change);
     } catch (err) {
       broke(err);
     }
