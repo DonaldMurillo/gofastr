@@ -17,8 +17,7 @@ import (
 	"time"
 )
 
-// KindVisitors is the per-day non-reversible unique-user rollup file
-// (visitors-YYYYMMDD.jsonl), retained according to Config.Retention.
+// KindVisitors is the per-day pseudonymous unique-user rollup file.
 const KindVisitors = "visitors"
 
 const (
@@ -48,9 +47,7 @@ type traceVisitor struct {
 	hash1 uint64
 }
 
-// VisitorTracker counts unique users, new users, and affected users using
-// non-reversible keyed hashes, HyperLogLog sketches, and a fixed-size Bloom
-// filter. No user ID, email, IP, or session token is ever written to disk.
+// VisitorTracker counts unique, new, and affected users via pseudonymous sketches.
 type VisitorTracker struct {
 	root           *os.Root
 	key            [32]byte
@@ -83,30 +80,16 @@ type visitorMinute struct {
 
 // VisitorSummary is the merged unique-user picture over a time range.
 type VisitorSummary struct {
-	// Unique is total distinct humans (accounts + anonymous visitors).
-	// Anonymous visitor keys live only in RAM and rotate daily (and on restart),
-	// so multi-day windows sum per-day anonymous visitors rather than tracking
-	// anonymous browsers across days.
-	Unique int64
-	// Accounts is distinct authenticated accounts (pseudonymous HMAC sketches).
-	Accounts int64
-	// Anonymous is distinct anonymous visitors from RAM-only daily-rotating hashes.
-	Anonymous int64
-	// Services is distinct API/service callers (kept apart from human users).
-	Services int64
-	// NewUsers is newly seen accounts + new anonymous visitors in the window.
-	NewUsers int64
-	// NewAccounts is first-time-seen authenticated accounts.
-	NewAccounts int64
-	// NewVisitors is first-time anonymous browsers (stateless 1-bit flag or arrivals).
-	NewVisitors int64
-	// Arrivals is cross-origin/direct document navigations (Sec-Fetch-Site).
-	Arrivals int64
-	// Affected is distinct users who experienced a failed request in the window.
-	Affected int64
-	// ActiveNow is distinct humans active in the last 5 minutes.
-	ActiveNow int64
-	// DaysAvailable is how many days in the requested window had visitor data.
+	Unique        int64
+	Accounts      int64
+	Anonymous     int64
+	Services      int64
+	NewUsers      int64
+	NewAccounts   int64
+	NewVisitors   int64
+	Arrivals      int64
+	Affected      int64
+	ActiveNow     int64
 	DaysAvailable int
 }
 
@@ -118,11 +101,7 @@ type VisitorPoint struct {
 	Affected int64
 }
 
-// NewVisitorTracker opens or initializes the local pseudonymous HMAC key
-// (telemetry.key) and sliding seen-filter (visitors.bloom) inside dir.
-// Raw user IDs are never written, but anyone holding both dir/telemetry.key
-// and the sketches can test candidate IDs against them; treat dir as
-// operator-private pseudonymous data.
+// NewVisitorTracker opens or initializes telemetry.key and visitors.bloom in dir.
 func NewVisitorTracker(dir string) (*VisitorTracker, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -165,8 +144,7 @@ func (vt *VisitorTracker) loadOrCreateKey() error {
 	return errors.Join(werr, f.Close())
 }
 
-// Close persists the sliding Bloom filter for minutes that were successfully
-// written and closes the directory root.
+// Close persists any dirty Bloom state and closes the directory root.
 func (vt *VisitorTracker) Close() error {
 	vt.mu.Lock()
 	dirty := vt.persistedDirty
@@ -207,14 +185,12 @@ func hmacPair(key []byte, domain, value string) (uint64, uint64) {
 	return binary.LittleEndian.Uint64(sum[0:8]), binary.LittleEndian.Uint64(sum[8:16])
 }
 
-// HashAccount computes a non-reversible 64-bit keyed hash for an authenticated
-// account ID, used purely for in-memory HLL/Bloom updates.
+// HashAccount computes a pseudonymous 64-bit HMAC pair for an account ID.
 func (vt *VisitorTracker) HashAccount(accountID string) (uint64, uint64) {
 	return hmacPair(vt.key[:], "acct", accountID)
 }
 
-// HashAnonymous computes a daily-rotating ephemeral 64-bit hash (key lives in
-// RAM only and rotates at UTC midnight so it cannot correlate across days).
+// HashAnonymous computes a daily-rotating RAM-keyed ephemeral hash pair.
 func (vt *VisitorTracker) HashAnonymous(now time.Time, fingerprint string) (uint64, uint64) {
 	day := now.UTC().Unix() / 86400
 	vt.mu.Lock()
@@ -227,16 +203,15 @@ func (vt *VisitorTracker) HashAnonymous(now time.Time, fingerprint string) (uint
 	return hmacPair(k[:], "anon", fingerprint)
 }
 
-// VisitorEvent describes one qualifying user-facing request without storing
-// raw identity.
+// VisitorEvent describes one qualifying user-facing request.
 type VisitorEvent struct {
 	At         time.Time
 	Kind       VisitorKind
 	Hash1      uint64
 	Hash2      uint64
 	Failed     bool
-	NewBrowser bool // true when stateless 1-bit gf_seen cookie was absent
-	Arrival    bool // true on non-same-origin document navigation (Sec-Fetch-Site)
+	NewBrowser bool
+	Arrival    bool
 	Route      string
 	IssueID    string
 }
@@ -250,7 +225,7 @@ func newVisitorMinute() *visitorMinute {
 	}
 }
 
-// Observe folds one qualifying request into the minute's non-reversible sketches.
+// Observe folds one qualifying request into the minute's sketches.
 func (vt *VisitorTracker) Observe(ev VisitorEvent) (isNew bool) {
 	minute := ev.At.UTC().Unix() / 60
 	vt.mu.Lock()
@@ -270,9 +245,7 @@ func (vt *VisitorTracker) Observe(ev VisitorEvent) (isNew bool) {
 	return isNew
 }
 
-// BindTrace remembers the non-reversible visitor hash for an active root span
-// (keyed by traceID + spanID so concurrent requests sharing a W3C trace ID
-// cannot cross-contaminate) so the collector can attribute finalized issues.
+// BindTrace binds a visitor hash to (traceID, spanID) for issue attribution.
 func (vt *VisitorTracker) BindTrace(traceID, spanID string, kind VisitorKind, hash1 uint64) {
 	if vt == nil || traceID == "" || spanID == "" || hash1 == 0 || kind == VisitorService {
 		return
@@ -296,11 +269,7 @@ func (vt *VisitorTracker) BindTrace(traceID, spanID string, kind VisitorKind, ha
 	vt.traceVisitors[k] = vt.traceOrder.PushBack(entry)
 }
 
-// ObserveTraceIssue consumes any bound visitor hash for (traceID, spanID) and,
-// when issueID is non-empty, attributes the finalized failed trace to the
-// affected user. An empty issueID clears the binding for completed non-error
-// or dropped traces; an empty spanID clears all bindings for traceID when an
-// unfinished trace is evicted from the collector.
+// ObserveTraceIssue consumes (traceID, spanID) and attributes issueID when set.
 func (vt *VisitorTracker) ObserveTraceIssue(at time.Time, traceID, spanID, issueID string) {
 	if vt == nil || traceID == "" {
 		return
@@ -556,9 +525,7 @@ func (vt *VisitorTracker) persistBloomIfDirty() {
 	}
 }
 
-// Drop removes unpersisted minutes strictly older than before without marking
-// their accounts as persisted in the on-disk Bloom filter. Used when the disk
-// budget forces dropping stale backlog.
+// Drop removes unpersisted minutes older than before without updating persistedSeen.
 func (vt *VisitorTracker) Drop(before time.Time) int {
 	if vt == nil {
 		return 0
@@ -582,9 +549,7 @@ func (vt *VisitorTracker) Drop(before time.Time) int {
 	return dropped
 }
 
-// Take removes finished minutes before now (or all when all=true) and encodes
-// them as compact JSONL lines for visitors-YYYYMMDD.jsonl, and persists the
-// seen Bloom filter for the taken minutes.
+// Take removes finished minutes and encodes them as JSONL lines.
 func (vt *VisitorTracker) Take(now time.Time, all bool) []byte {
 	current := now.UTC().Unix() / 60
 	midnight := now.UTC().Truncate(24*time.Hour).Unix() / 60
@@ -616,11 +581,7 @@ func (vt *VisitorTracker) runlockFlush() {
 	}
 }
 
-// Flush stages finished minutes (or all when all=true) and passes them to
-// write while holding flushMu. If write returns an error, the staged batch
-// remains in pendingFlush for retry and stays visible to concurrent readers
-// until persistence succeeds, and unpersisted accounts are not written to the
-// on-disk Bloom filter.
+// Flush stages finished minutes and calls write under flushMu, retrying on error.
 func (vt *VisitorTracker) Flush(now time.Time, all bool, write func([]byte) error) error {
 	if vt == nil {
 		return nil
@@ -809,12 +770,7 @@ func countIssueHLLs(merged map[string]*HLL) map[string]int64 {
 	return out
 }
 
-// IssuesAffected returns the estimated distinct humans affected by each
-// requested issueID in a single scan over persisted visitor files plus live
-// in-memory minutes. Visitor sketches are aggregated in 1-minute UTC buckets,
-// so [from, to) includes every 1-minute bucket overlapping the requested range
-// (i.e. bucket start in [from.UTC().Truncate(time.Minute), to)). Zero from or
-// to leaves that bound open.
+// IssuesAffected estimates distinct affected users for issueIDs over [from, to).
 func (s *Store) IssuesAffected(from, to time.Time, issueIDs []string, live *VisitorTracker) (map[string]int64, error) {
 	if !from.IsZero() && !to.IsZero() && !to.After(from) {
 		return nil, nil
@@ -849,9 +805,7 @@ func (s *Store) IssuesAffected(from, to time.Time, issueIDs []string, live *Visi
 	return countIssueHLLs(merged), nil
 }
 
-// IssueAffected returns the estimated distinct humans affected by issueID
-// across every 1-minute UTC bucket overlapping [from, to). Zero from or to
-// leaves that bound open.
+// IssueAffected estimates distinct affected users for one issue over [from, to).
 func (s *Store) IssueAffected(from, to time.Time, issueID string, live *VisitorTracker) (int64, error) {
 	if issueID == "" {
 		return 0, nil
@@ -884,9 +838,7 @@ func foldIssueHLLs(line []byte, merged map[string]*HLL) {
 	}
 }
 
-// Visitors reads and merges non-reversible unique-user sketches over [from, to)
-// in step buckets, plus any live in-memory minutes from live without dropping
-// or double-counting across a concurrent flush or same-minute restart.
+// Visitors reads and merges pseudonymous visitor sketches over [from, to).
 func (s *Store) Visitors(from, to time.Time, step time.Duration, live *VisitorTracker) (VisitorSummary, []VisitorPoint, error) {
 	from, step, steps, err := visitorWindow(from, to, step)
 	if err != nil {

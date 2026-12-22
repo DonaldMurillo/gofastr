@@ -12,20 +12,13 @@ const (
 	hllP = 10
 	hllM = 1 << hllP
 	// alpha_m for m = 1024 (Flajolet et al.)
-	hllAlpha = 0.7213 / (1 + 1.079/float64(hllM))
-	// sparseCap promotes sparse representation to dense once distinct
-	// register updates exceed this count.
+	hllAlpha     = 0.7213 / (1 + 1.079/float64(hllM))
 	hllSparseCap = 96
 )
 
-// HLL is a mergeable distinct-count sketch (10-bit = 1024 registers).
-// It stores only leading-zero register heights of pre-hashed 64-bit digests,
-// never raw input identifiers. When fed keyed HMAC hashes whose key lives
-// alongside the sketch, treat the combined directory as pseudonymous data.
+// HLL is a mergeable 10-bit HyperLogLog distinct-count sketch (1024 registers).
 type HLL struct {
-	regs []uint8 // nil until promoted or populated
-	// sparse maps register index -> max rho when small, keeping tiny
-	// traffic windows to a few bytes on disk.
+	regs   []uint8
 	sparse map[uint16]uint8
 }
 
@@ -222,10 +215,7 @@ const (
 	bloomRotateBits = int(bloomGenBits * 2 / 5)
 )
 
-// SeenBloom is a fixed-size, two-generation sliding Bloom filter (64 KiB =
-// two 32 KiB generations, 4 hashes) that detects whether a pseudonymous keyed
-// hash has been seen recently without saturating as an app grows past tens of
-// thousands of accounts.
+// SeenBloom is a 64 KiB two-generation sliding Bloom filter (4 hashes) rotating at 40% fill.
 type SeenBloom struct {
 	active     [seenBloomGenBytes]byte
 	prev       [seenBloomGenBytes]byte

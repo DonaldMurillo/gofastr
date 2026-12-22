@@ -26,7 +26,7 @@ Quickest way to spin up a known-good target in this repo:
 ```bash
 ./scripts/dev-watch.sh   # examples/site on :8082, auto-rebuilds; tools auto-enable
 # or
-GOFASTR_DEV=1 go run ./examples/site   # :8083; plain go-run without the env has NO log tools
+GOFASTR_DEV=1 PORT=localhost:8083 go run ./examples/site   # no log tools without the env, or on an address other than localhost
 ```
 
 Then curl `http://localhost:8082/mcp` (or whatever port your app uses).

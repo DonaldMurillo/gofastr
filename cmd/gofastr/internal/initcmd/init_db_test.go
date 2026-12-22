@@ -53,6 +53,9 @@ func TestInitAcceptsDBDriverAliases(t *testing.T) {
 			if err != nil {
 				t.Fatalf("runInit %s did not scaffold main.go: %v (out=%q)", tc.flag, err, out)
 			}
+			if !strings.Contains(string(main), "tracing.OpenDB(driver") {
+				t.Errorf("%s: main.go does not open a traced database, so dev_request shows no SQL", tc.flag)
+			}
 			if !strings.Contains(string(main), tc.want) {
 				t.Fatalf("%s: main.go missing %q\n%s", tc.flag, tc.want, string(main)[:200])
 			}

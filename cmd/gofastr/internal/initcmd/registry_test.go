@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -33,8 +34,25 @@ func TestInitProjectRegistry(t *testing.T) {
 			checkAgentHooks(t, root, ".codex/hooks.json")
 			if tmpl.hasFrameworkOnboarding() {
 				checkAgentHooks(t, root, ".claude/settings.json")
+				checkAgentMCP(t, root)
 			}
 		})
+	}
+}
+
+func checkAgentMCP(t *testing.T, root string) {
+	t.Helper()
+	var config struct {
+		MCPServers map[string]struct {
+			Command string
+			Args    []string
+		}
+	}
+	if err := json.Unmarshal([]byte(clitest.ReadFile(t, root, ".mcp.json")), &config); err != nil {
+		t.Fatal(err)
+	}
+	if s := config.MCPServers["gofastr-dev"]; s.Command != "gofastr" || !slices.Equal(s.Args, []string{"dev", "mcp"}) {
+		t.Errorf(".mcp.json gofastr-dev = %+v, want gofastr dev mcp", s)
 	}
 }
 
@@ -808,7 +826,7 @@ func TestInitKeepsProjectRulesAndHooks(t *testing.T) {
 	runProjectCommand(t, root, true, "git", "init", "-q")
 	const custom = "version: 1\nprimitives:\n  strict: false\nisolation:\n  enabled: false\n"
 	clitest.WriteTestFile(t, filepath.Join(root, settings.FileName), custom)
-	paths := []string{"primitives/app/primitive.yml", ".codex/hooks.json", ".claude/settings.json", ".git/hooks/pre-commit"}
+	paths := []string{"primitives/app/primitive.yml", ".codex/hooks.json", ".claude/settings.json", ".mcp.json", ".git/hooks/pre-commit"}
 	for _, name := range paths {
 		clitest.WriteFileAll(t, filepath.Join(root, name), "mine\n")
 	}
@@ -920,7 +938,7 @@ func TestReinitLeavesOlderProjectsAlone(t *testing.T) {
 	if got := clitest.ReadFile(t, root, "go.mod"); got != module {
 		t.Errorf("reinit changed go.mod: %s", got)
 	}
-	for _, name := range []string{"primitives", ".git/hooks/pre-commit", ".claude/settings.json", ".codex/hooks.json"} {
+	for _, name := range []string{"primitives", ".git/hooks/pre-commit", ".claude/settings.json", ".mcp.json", ".codex/hooks.json"} {
 		if clitest.FileExists(root, name) {
 			t.Errorf("reinit created %s", name)
 		}
@@ -931,7 +949,7 @@ func TestInitPreflightsProjectRulesAndHooks(t *testing.T) {
 	for _, name := range []string{"primitives", ".codex"} {
 		t.Run(name, func(t *testing.T) { initRefusesLinkedOut(t, name) })
 	}
-	for _, name := range []string{"primitives/app", "primitives/northstars", settings.FileName, ".codex/hooks.json", ".claude/settings.json", "main_test.go"} {
+	for _, name := range []string{"primitives/app", "primitives/northstars", settings.FileName, ".codex/hooks.json", ".claude/settings.json", ".mcp.json", "main_test.go"} {
 		t.Run(name, func(t *testing.T) {
 			root := inPlaceDir(t, "linked")
 			checkLinkedDefault(t, root, name)

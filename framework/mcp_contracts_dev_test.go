@@ -55,15 +55,25 @@ func TestContractDevToolsRegisterInDevLoop(t *testing.T) {
 	}
 }
 
-// A binary built without the analyzers can check nothing, so the tools
-// stay off and the log says which build has them.
+// A binary built without the built-in analyzers would pass any app, so
+// the tools stay off and the log says which build has them. An app's own
+// rule brings an analyzer too, and it alone does not turn them on.
 func TestContractDevToolsNeedTheAnalyzersLinked(t *testing.T) {
+	for name, registered := range map[string][]*contracts.Analyzer{
+		"none":          nil,
+		"the app's own": {{Name: "acme", Rules: []string{"ACME101"}}},
+	} {
+		t.Run(name, func(t *testing.T) { contractDevToolsStayOff(t, registered) })
+	}
+}
+
+func contractDevToolsStayOff(t *testing.T, registered []*contracts.Analyzer) {
 	t.Setenv("GOFASTR_DEV", "1")
 	t.Setenv("GOFASTR_ENV", "development")
 	t.Setenv("GOFASTR_DEV_MCP", "")
-	linked := contractAnalyzersLinked
-	contractAnalyzersLinked = func() bool { return false }
-	t.Cleanup(func() { contractAnalyzersLinked = linked })
+	all := registeredAnalyzers
+	registeredAnalyzers = func() []*contracts.Analyzer { return registered }
+	t.Cleanup(func() { registeredAnalyzers = all })
 
 	var logs bytes.Buffer
 	app := NewApp(WithMCP(), WithMCPIntrospection(), WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
@@ -76,7 +86,7 @@ func TestContractDevToolsNeedTheAnalyzersLinked(t *testing.T) {
 	}
 	for _, off := range []string{"contracts_verify", "contracts_fix"} {
 		if hasTool(names, off) {
-			t.Errorf("%s is registered in a binary with no analyzers", off)
+			t.Errorf("%s is registered in a binary without the built-in analyzers", off)
 		}
 	}
 	if !strings.Contains(logs.String(), "-tags gofastr_dev") {

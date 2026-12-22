@@ -82,6 +82,7 @@ type RedisQueue struct {
 	deadLetterQueue string
 	delayedQueue    string
 	poppedQueue     string
+	replayingQueue  string
 
 	visibilityTimeout atomic.Int64
 
@@ -108,6 +109,7 @@ func NewRedisQueue(client RedisClient, queueName string) *RedisQueue {
 		deadLetterQueue: queueName + ":dead",
 		delayedQueue:    queueName + ":delayed",
 		poppedQueue:     queueName + ":popped",
+		replayingQueue:  queueName + ":replaying",
 		now:             time.Now,
 	}
 	q.visibilityTimeout.Store(int64(30 * time.Second))
@@ -141,7 +143,7 @@ func (q *RedisQueue) eraseUser(ctx context.Context, userID string, dryRun bool) 
 		dry = "1"
 	}
 	reply, err := runner.Eval(ctx, eraseScript,
-		[]string{q.poppedQueue, q.processingQueue, q.delayedQueue, q.queueName, q.deadLetterQueue},
+		[]string{q.poppedQueue, q.processingQueue, q.delayedQueue, q.queueName, q.deadLetterQueue, q.replayingQueue},
 		string(token), dry)
 	if err != nil {
 		return 0, fmt.Errorf("redis queue: erase: %w", err)
@@ -295,7 +297,7 @@ for i = 1, 2 do
     end
   end
 end
-for i = 3, 5 do
+for i = 3, 6 do
   local done = {}
   for _, raw in ipairs(redis.call('LRANGE', KEYS[i], 0, -1)) do
     if not done[raw] and names(raw) then
@@ -703,7 +705,8 @@ func (q *RedisQueue) Nack(ctx context.Context, claimed Job) error {
 	return nil
 }
 
-// Reclaim re-enqueues in-flight jobs whose visibility timeout has passed.
+// Reclaim re-enqueues in-flight jobs whose visibility timeout has passed, and
+// puts a job whose replay was interrupted back on the dead-letter list.
 func (q *RedisQueue) Reclaim(ctx context.Context) (reclaimed int, err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -737,7 +740,7 @@ func (q *RedisQueue) Reclaim(ctx context.Context) (reclaimed int, err error) {
 		}
 		reclaimed++
 	}
-	return reclaimed, nil
+	return reclaimed, q.reclaimReplays(ctx)
 }
 
 func (q *RedisQueue) reclaimPops(ctx context.Context) (int, error) {
@@ -753,28 +756,36 @@ func (q *RedisQueue) reclaimPops(ctx context.Context) (int, error) {
 		if popped, err := strconv.ParseInt(at, 10, 64); err == nil && popped > cutoff {
 			continue
 		}
-		var job Job
-		if json.Unmarshal([]byte(raw), &job) == nil {
-			cur, _, found, err := q.currentClaim(ctx, job.ID)
-			if err != nil {
-				continue
-			}
-			if found && subtle.ConstantTimeCompare([]byte(cur.ClaimToken), []byte(token)) == 1 {
-				if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
-					return reclaimed, fmt.Errorf("reclaim: drop pop record: %w", err)
-				}
-				continue
-			}
-		}
-		moved, _, err := q.moveField(ctx, q.poppedQueue, field, raw, q.queueName, raw)
-		if err != nil && !moved {
-			return reclaimed, fmt.Errorf("reclaim: put back a popped job: %w", err)
+		moved, err := q.reclaimPop(ctx, field, raw, token)
+		if err != nil {
+			return reclaimed, err
 		}
 		if moved {
 			reclaimed++
 		}
 	}
 	return reclaimed, nil
+}
+
+func (q *RedisQueue) reclaimPop(ctx context.Context, field, raw, token string) (bool, error) {
+	var job Job
+	if json.Unmarshal([]byte(raw), &job) == nil {
+		cur, _, found, err := q.currentClaim(ctx, job.ID)
+		if err != nil {
+			return false, nil
+		}
+		if found && subtle.ConstantTimeCompare([]byte(cur.ClaimToken), []byte(token)) == 1 {
+			if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
+				return false, fmt.Errorf("reclaim: drop pop record: %w", err)
+			}
+			return false, nil
+		}
+	}
+	moved, _, err := q.moveField(ctx, q.poppedQueue, field, raw, q.queueName, raw)
+	if err != nil && !moved {
+		return false, fmt.Errorf("reclaim: put back a popped job: %w", err)
+	}
+	return moved, nil
 }
 
 // Replay implements Replayable.
@@ -785,31 +796,224 @@ func (q *RedisQueue) Replay(ctx context.Context, jobID string) error {
 
 // ReplayJob implements ReplayReporter.
 func (q *RedisQueue) ReplayJob(ctx context.Context, jobID string) (bool, error) {
-	raw, job, found, err := q.findDead(ctx, jobID)
+	raw, job, found, err := q.findDead(ctx, func(_ string, j Job) bool { return j.ID == jobID })
 	if err != nil || !found {
 		return false, err
 	}
-	job.Attempts = 0
-	job.ClaimToken = ""
-	requeued, err := json.Marshal(job)
+	requeued, err := replayForm(job)
 	if err != nil {
 		return false, fmt.Errorf("replay: marshal job: %w", err)
 	}
-
 	if runner, ok := q.client.(ScriptRunner); ok {
-		moved, err := q.scriptMove(ctx, runner, q.deadLetterQueue, false, q.queueName, false, moveEntry{"", raw, "", string(requeued)})
+		moved, err := q.scriptMove(ctx, runner, q.deadLetterQueue, false, q.queueName, false, moveEntry{"", raw, "", requeued})
 		if err != nil {
 			return false, fmt.Errorf("replay: move job: %w", err)
 		}
+		if moved > 0 {
+			q.sweepReplays(ctx, "", raw)
+		}
 		return moved > 0, nil
 	}
+	return q.replayPlain(ctx, raw, job.UserID, requeued)
+}
+
+func replayForm(job Job) (string, error) {
+	job.Attempts = 0
+	job.ClaimToken = ""
+	b, err := json.Marshal(job)
+	return string(b), err
+}
+
+type replayRecord struct {
+	UserID string `json:"user_id,omitempty"`
+	At     int64  `json:"at"`
+	Token  string `json:"token"`
+	Job    string `json:"job"`
+}
+
+func (q *RedisQueue) replayPlain(ctx context.Context, raw, userID, requeued string) (replayed bool, err error) {
+	rec, err := q.recordReplay(ctx, raw, userID)
+	if err != nil {
+		return false, fmt.Errorf("replay: record the move: %w", err)
+	}
+	if listed, err := q.deadLists(ctx, raw); err != nil || !listed {
+		_, _ = q.dropReplay(ctx, rec)
+		return false, err
+	}
+	n, err := q.client.LRem(ctx, q.deadLetterQueue, 1, raw)
+	if err != nil {
+		return false, fmt.Errorf("replay: remove from dead-letter queue: %w", err)
+	}
+	if n == 0 {
+		return false, nil
+	}
+	pushed := false
+	defer func() {
+		if !pushed {
+			err = errors.Join(err, q.restoreReplay(ctx, []string{rec}, raw, userID))
+		}
+	}()
 	if err := q.client.LPush(ctx, q.queueName, requeued); err != nil {
 		return false, fmt.Errorf("replay: re-enqueue job: %w", err)
 	}
-	if _, err := q.client.LRem(ctx, q.deadLetterQueue, 1, raw); err != nil {
-		return false, fmt.Errorf("replay: remove from dead-letter queue: %w", err)
-	}
+	pushed = true
+	q.finishReplay(ctx, rec, raw)
 	return true, nil
+}
+
+func (q *RedisQueue) recordReplay(ctx context.Context, raw, userID string) (string, error) {
+	b, err := json.Marshal(replayRecord{UserID: userID, At: q.now().UnixNano(), Token: randomID(), Job: raw})
+	if err != nil {
+		return "", err
+	}
+	rec := string(b)
+	if err := q.recoveryPush(ctx, q.replayingQueue, rec); err != nil {
+		_, _ = q.dropReplay(ctx, rec)
+		return "", err
+	}
+	return rec, nil
+}
+
+func (q *RedisQueue) dropReplay(ctx context.Context, rec string) (int64, error) {
+	return q.recoveryRem(ctx, q.replayingQueue, maxSkipDrain, rec)
+}
+
+func (q *RedisQueue) recoveryRem(ctx context.Context, list string, count int64, value string) (int64, error) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
+	defer cancel()
+	return q.client.LRem(rctx, list, count, value)
+}
+
+func (q *RedisQueue) finishReplay(ctx context.Context, rec, raw string) {
+	q.sweepReplays(ctx, rec, raw)
+	n, err := q.dropReplay(ctx, rec)
+	if err != nil {
+		n, err = q.dropReplay(ctx, rec)
+	}
+	if err == nil && n == 0 {
+		_, _ = q.recoveryRem(ctx, q.deadLetterQueue, 1, raw)
+	}
+}
+
+func (q *RedisQueue) sweepReplays(ctx context.Context, keep, raw string) {
+	for range replaySweepTries {
+		if !q.sweepReplaysOnce(ctx, keep, raw) {
+			return
+		}
+	}
+}
+
+func (q *RedisQueue) sweepReplaysOnce(ctx context.Context, keep, raw string) (found bool) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
+	defer cancel()
+	recs, err := q.client.LRange(rctx, q.replayingQueue, -maxSkipDrain, -1)
+	if err != nil {
+		return false
+	}
+	for _, rec := range byJob(recs)[raw].recs {
+		if rec != keep {
+			found = true
+			_, _ = q.dropReplay(ctx, rec)
+		}
+	}
+	return found
+}
+
+func (q *RedisQueue) restoreReplay(ctx context.Context, recs []string, raw, userID string) error {
+	lease, err := q.recordReplay(ctx, raw, userID)
+	if err != nil {
+		return fmt.Errorf("record an interrupted replay: %w", err)
+	}
+	held, err := q.holdsReplay(ctx, recs[0])
+	if err != nil {
+		return fmt.Errorf("read interrupted replays: %w", err)
+	}
+	if !held {
+		_, err := q.dropReplay(ctx, lease)
+		return err
+	}
+	n, err := q.dropReplay(ctx, recs[0])
+	if err != nil {
+		return fmt.Errorf("claim an interrupted replay: %w", err)
+	}
+	if n == 0 {
+		return nil
+	}
+	if err := q.relistDead(ctx, raw); err != nil {
+		return fmt.Errorf("restore an interrupted replay: %w", err)
+	}
+	for _, twin := range recs[1:] {
+		if _, err := q.dropReplay(ctx, twin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (q *RedisQueue) holdsReplay(ctx context.Context, rec string) (bool, error) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
+	defer cancel()
+	recs, err := q.client.LRange(rctx, q.replayingQueue, 0, -1)
+	if errors.Is(err, ErrRedisEmpty) {
+		return false, nil
+	}
+	return slices.Contains(recs, rec), err
+}
+
+func (q *RedisQueue) relistDead(ctx context.Context, raw string) error {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
+	defer cancel()
+	listed, err := q.deadLists(rctx, raw)
+	if err != nil || listed {
+		return err
+	}
+	return q.recoveryPush(ctx, q.deadLetterQueue, raw)
+}
+
+func (q *RedisQueue) deadLists(ctx context.Context, raw string) (bool, error) {
+	_, _, listed, err := q.findDead(ctx, func(got string, _ Job) bool { return got == raw })
+	return listed, err
+}
+
+const replaySweepTries = 3
+
+type interruptedReplay struct {
+	userID string
+	recs   []string
+	newest int64
+}
+
+func (q *RedisQueue) reclaimReplays(ctx context.Context) error {
+	recs, err := q.client.LRange(ctx, q.replayingQueue, 0, -1)
+	if err != nil && !errors.Is(err, ErrRedisEmpty) {
+		return fmt.Errorf("reclaim: read interrupted replays: %w", err)
+	}
+	cutoff := q.now().Add(-time.Duration(q.visibilityTimeout.Load())).UnixNano()
+	for raw, held := range byJob(recs) {
+		if held.newest > cutoff {
+			continue
+		}
+		if err := q.restoreReplay(ctx, held.recs, raw, held.userID); err != nil && !errors.Is(err, errDeadListMoved) {
+			return fmt.Errorf("reclaim: %w", err)
+		}
+	}
+	return nil
+}
+
+func byJob(recs []string) map[string]interruptedReplay {
+	jobs := map[string]interruptedReplay{}
+	for _, rec := range slices.Backward(recs) {
+		var r replayRecord
+		if json.Unmarshal([]byte(rec), &r) != nil {
+			continue
+		}
+		held := jobs[r.Job]
+		held.userID = r.UserID
+		held.recs = append(held.recs, rec)
+		held.newest = max(held.newest, r.At)
+		jobs[r.Job] = held
+	}
+	return jobs
 }
 
 const deadScanTries = 4
@@ -818,10 +1022,10 @@ var errDeadListMoved = errors.New("replay: the dead-letter list kept changing wh
 
 const deadScanFirst = 32
 
-func (q *RedisQueue) findDead(ctx context.Context, jobID string) (raw string, job Job, found bool, err error) {
+func (q *RedisQueue) findDead(ctx context.Context, match func(string, Job) bool) (raw string, job Job, found bool, err error) {
 	for range deadScanTries {
 		var moved bool
-		raw, job, found, moved, err = q.scanDead(ctx, jobID)
+		raw, job, found, moved, err = q.scanDead(ctx, match)
 		if err != nil || !moved {
 			return raw, job, found, err
 		}
@@ -829,7 +1033,7 @@ func (q *RedisQueue) findDead(ctx context.Context, jobID string) (raw string, jo
 	return "", Job{}, false, errDeadListMoved
 }
 
-func (q *RedisQueue) scanDead(ctx context.Context, jobID string) (raw string, job Job, found, moved bool, err error) {
+func (q *RedisQueue) scanDead(ctx context.Context, match func(string, Job) bool) (raw string, job Job, found, moved bool, err error) {
 	anchor := ""
 	size := int64(deadScanFirst)
 	for start := int64(0); ; start, size = start+size, min(size*2, maxSkipDrain) {
@@ -843,17 +1047,24 @@ func (q *RedisQueue) scanDead(ctx context.Context, jobID string) (raw string, jo
 			}
 			page = page[1:]
 		}
-		for _, raw := range page {
-			var job Job
-			if json.Unmarshal([]byte(raw), &job) == nil && job.ID == jobID {
-				return raw, job, true, false, nil
-			}
+		if raw, job, ok := firstMatch(page, match); ok {
+			return raw, job, true, false, nil
 		}
 		if int64(len(page)) < size {
 			return "", Job{}, false, false, nil
 		}
 		anchor = page[len(page)-1]
 	}
+}
+
+func firstMatch(page []string, match func(string, Job) bool) (string, Job, bool) {
+	for _, raw := range page {
+		var job Job
+		if json.Unmarshal([]byte(raw), &job) == nil && match(raw, job) {
+			return raw, job, true
+		}
+	}
+	return "", Job{}, false
 }
 
 // ListJobs implements Browsable; it lists dead-letter jobs only.
