@@ -25,10 +25,10 @@ import (
 // This drives the whole loop: exercise some of the routes, flush the
 // manifest the real code writes, and let the real analyzer read it.
 func TestSemanticCoverageLoopFromRecordingToRule(t *testing.T) {
-	// cmd/affected sets it; this test records into and verifies dir.
-	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
-	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	// Recording starts from the manifest this names, else the checkout's,
+	// where an earlier run may have covered what this test leaves out.
 	dir := t.TempDir()
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", dir)
 	const source = `package main
 
 import (
@@ -70,7 +70,6 @@ func build() *framework.App {
 	t.Cleanup(semcov.Reset)
 	t.Cleanup(clearCoverageObservers)
 	app.installSemanticCoverage(func() {})
-	semcov.Enable(dir)
 
 	for _, path := range []string{"/covered", "/reports/7", "/files/a/b", "/teams/7"} {
 		rec := httptest.NewRecorder()

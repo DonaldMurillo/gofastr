@@ -402,7 +402,7 @@ var inputGuides = map[string]componentGuide{
 				Title:       "Fixed URL prefix, suffix, and disabled state",
 				Description: "Wrap a text Control with Prepend and Append to capture only the editable subdomain segment, or disable the inner Control to mute the whole group.",
 				Demo:        exampleInputGroupDomain,
-				Source:      []string{"exampleInputGroupDomain"},
+				Source:      []string{"subdomainPattern", "exampleInputGroupDomain"},
 			},
 		},
 	},
@@ -1640,6 +1640,9 @@ func exampleInputGroupAmount() render.HTML {
 		),
 	)
 }
+
+// subdomainPattern holds for the whole value: the browser anchors both ends.
+const subdomainPattern = "[a-z0-9]+(?:-+[a-z0-9]+)*"
 
 func exampleInputGroupDomain() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapSM},

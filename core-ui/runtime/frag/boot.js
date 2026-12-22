@@ -280,7 +280,7 @@
       await _warnModuleUnavailable('RPC');
       if (n.type === 'checkbox') n.checked = !n.checked;
       else if (!n.checked || !_conn(n)) return;
-      else [n, ...document.getElementsByName(n.name)].forEach((c) => { if (c.form === n.form) c.checked = c.defaultChecked; });
+      else for (const c of document.querySelectorAll('input[type=radio]')) if (c === n || n.name && c.name === n.name && c.form === n.form) c.checked = c.defaultChecked;
       n.dispatchEvent(new Event('change', { bubbles: true }));
     });
   };

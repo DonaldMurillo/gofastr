@@ -39,7 +39,7 @@ Because `battery/admin` reuses your app's `*entityui.UI` (passed via `Config.UI`
 | `<prefix>/modules` | Process module status and controls (when `Config.ProcessModules` is set) |
 | `<prefix>/emails` | Preview registered email templates with sample data (when `Config.EmailPreviews` is set) |
 
-The admin names who made a change by the email of the account `Config.Auth` holds, and by the raw id when `Config.Auth` is unset or has no such account. `UI.WithActorName` names actors on your own screens only. Setting `Config.Auth` also adds the User roles page, which lists every account in the store.
+The admin names who made a change by the email of the account `Config.Auth` holds, and by the raw id when `Config.Auth` is unset or has no such account. `UI.WithActorName` names actors on your own screens only. Setting `Config.Auth` also adds the User roles page, which lists every account in the store. The user store must implement `auth.UserLister` for that, as the built-in SQL store does; with any other store the page answers that it could not load the accounts.
 
 The audit page shows the changed fields only for entities the admin exposes (`Entities` or `AllEntities`); a change to any other entity shows its id and `—`.
 

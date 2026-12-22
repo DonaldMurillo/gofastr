@@ -191,7 +191,9 @@
   function _send(n, f, o, all, pick) {
     const m = new Map(), path = _ga(n, 'data-cui-rpc'), at = new Set([_key(n)]);
     const cs = f ? _ie(f, o) : [...document.querySelectorAll('input[type=radio]')].flatMap((c) => c.form ? [] : [c, c.checked]);
-    if (all) for (const c of cs) if (_cb.test(c?.type) && c.name && !c.matches(':disabled') && (f === n || _ga(c, 'data-cui-rpc') === path)) at.add(_key(c));
+    if (all) for (const c of cs) if (_cb.test(c?.type) && c.name && (f === n || _ga(c, 'data-cui-rpc') === path)) at.add(_key(c));
+    // The body leaves out a disabled choice, and with it a radio's group.
+    cs.forEach((c, i) => cs[i + 1] === true && c.matches(':disabled') && at.delete(_key(c)));
     cs.forEach((c, i) => _cb.test(c?.type) && at.has(_key(c)) && m.set(c, cs[i + 1]));
     if (pick) m.set(n, n.checked);
     const d = { s: ++_seq, m, n: pick && n, f, e: cs };

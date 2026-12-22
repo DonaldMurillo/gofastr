@@ -468,17 +468,31 @@ func TestLiveMutation(t *testing.T) {
 // mutation's write read as a server fault, a 500 logged as an error.
 func TestLiveMutationAnswersTheHooksStatus(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
-		for want, refusal := range map[int]error{
-			http.StatusBadRequest: errors.New("closed period"),
-			http.StatusConflict:   handler.Errorf(http.StatusConflict, "closed period"),
+		for name, tc := range map[string]struct {
+			refusal error
+			want    int
+			reason  string
+		}{
+			"plain error":               {errors.New("closed period"), http.StatusBadRequest, "<title>bad request<"},
+			"its own status":            {handler.Errorf(http.StatusConflict, "closed period"), http.StatusConflict, "<title>conflict<"},
+			"its own status over cause": {&handler.Error{Code: http.StatusConflict, Message: "closed period", Err: crud.ErrForbidden}, http.StatusConflict, "<title>conflict<"},
+			"forbidden":                 {crud.ErrForbidden, http.StatusForbidden, "<title>forbidden<"},
+			"a record it cannot read":   {fmt.Errorf("wrap: %w", sql.ErrNoRows), http.StatusBadRequest, "<title>bad request<"},
 		} {
+			refusal, want, reason := tc.refusal, tc.want, tc.reason
 			f := newLiveFixture(t, db)
 			n1 := f.create("u1", "a", "one")
 			f.app.HookRegistry(f.ent).RegisterHook(BeforeUpdate, func(context.Context, any) error { return refusal })
 			rec, _ := f.mutate(livehub.MutationPath(f.ent+"set"), map[string]any{"e": f.ent, "id": n1, "field": "title", "value": "two"}, nil)
 			if rec.Code != want {
-				t.Errorf("answered %d (%s), want the hook's %d", rec.Code, rec.Body, want)
+				t.Errorf("%s: answered %d (%s), want %d", name, rec.Code, rec.Body, want)
 			}
+			// No one else changed the record, so a form's page must not say so.
+			row, _ := f.ch.GetOne(liveAs("u1"), n1, nil)
+			req := httptest.NewRequest(http.MethodPost, f.title.Option(liveAs("u1"), row, f.set, "two")["formaction"], strings.NewReader("value=two"))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			page := f.send("u1", req)
+			assertFormRefusal(t, name, page, want, reason, `href="/"`)
 		}
 	})
 }
