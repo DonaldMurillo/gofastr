@@ -2,7 +2,7 @@
 
 GoFastr supports two complementary migration paths that share the same DDL type mapping:
 
-1. **Boot auto-migrate (`framework.AutoMigrate`):** Runs on `App.Start` to create missing tables (with their foreign keys), indexes, and columns (`ALTER TABLE ADD COLUMN`). A relation added to a table that already exists gets no foreign key at boot; `gofastr migrate generate` writes it. Strictly additive—boot never drops, renames, or retypes columns. Best for development and entity-driven apps.
+1. **Boot auto-migrate (`framework.AutoMigrate`):** Runs on `App.Start` to create missing tables (with their foreign keys), indexes, and columns (`ALTER TABLE ADD COLUMN`). A relation added to a table that already exists gets its column but no foreign key, at boot and from `gofastr migrate generate`; `migrate.DiffSchema`, which reads the live database, adds it, or write the `ALTER TABLE ... ADD FOREIGN KEY` by hand. Strictly additive—boot never drops, renames, or retypes columns. Best for development and entity-driven apps.
 2. **Versioned SQL migrations (`core/migrate`):** Runs numbered `.sql` files with checksums, locks, dirty-state tracking, and `Down` rollbacks. Best for data backfills, renames, destructive changes, and controlled production rollouts.
 
 Neither path migrates rows from another database; see [Data export & import](data-export.md#what-this-does-not-do) for one-off copy jobs.
@@ -165,6 +165,28 @@ Changing an entity's `PrimaryKey` (for example moving a join table from `id` to 
 - **Postgres:** Drops dependent declared foreign keys, drops the old primary key, clears old implicit `NOT NULL` flags (unless `Required`), adds the new `PRIMARY KEY`, and re-adds declared foreign keys. Hand-added undeclared foreign keys block the change until removed or run with `AllowDestructive`.
 - **SQLite:** Rebuilds the table (forward-only, no `Down`). Refused by boot and `migrate generate` if other tables reference the old key.
 - **Boot safety:** Auto-migrate only applies a primary-key change to an empty table; a populated table fails boot and directs you to `gofastr migrate generate`.
+
+### Tables that reference each other
+
+Two entities can each have a relation to the other, directly or through further entities. Postgres refuses a foreign key onto a table that does not exist yet, so boot, `DiffSchema` and `migrate generate` create all the tables first and then add the foreign keys between these entities:
+
+```sql
+CREATE TABLE IF NOT EXISTS teams (
+	id TEXT PRIMARY KEY DEFAULT gen_random_uuid(),
+	lead_id TEXT
+);
+CREATE TABLE IF NOT EXISTS people (
+	id TEXT PRIMARY KEY DEFAULT gen_random_uuid(),
+	team_id TEXT
+);
+ALTER TABLE teams ADD CONSTRAINT teams_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES people(id);
+ALTER TABLE people ADD CONSTRAINT people_team_id_fkey FOREIGN KEY (team_id) REFERENCES teams(id);
+```
+
+The next boot finds the tables and changes nothing. A relation from an entity to itself stays inside its `CREATE TABLE`, and so does every foreign key on SQLite, which does not check that the referenced table exists.
+
+- **Leave one of the columns nullable.** The database checks a foreign key on every write. If both are `Required`, the first create has no row to point at and is refused. Create the team without a lead, then the person, then set the lead.
+- **Removing them:** when no entity is left that references them, `migrate generate` drops them in one `DROP TABLE teams, people`, because Postgres refuses to drop either one alone.
 
 ### Generating programmatically (custom options)
 

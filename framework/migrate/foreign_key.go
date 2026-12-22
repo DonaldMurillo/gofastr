@@ -264,29 +264,55 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 	if err != nil {
 		return nil, false, err
 	}
+	missing, stale := foreignKeyDifference(declared, liveForeignKeys(ent, all, env, declared, renameNewByOld))
+	if len(missing) == 0 && len(stale) == 0 {
+		return nil, false, nil
+	}
+	if dialect != DialectPostgres {
+		return nil, true, nil
+	}
+	for _, d := range missing {
+		var replaced []liveFK
+		stale = slices.DeleteFunc(stale, func(l liveFK) bool {
+			same := strings.EqualFold(l.refTable, d.refTable) && sameColumnSet(l.cols, d.cols)
+			if same {
+				replaced = append(replaced, l)
+			}
+			return same
+		})
+		c := declareForeignKey(ent, qtable, d, replaced)
+		if inCircle(ent, d, all) {
+			env.deferred = append(env.deferred, c)
+			continue
+		}
+		changes = append(changes, c)
+	}
+	for _, l := range stale {
+		changes = append(changes, SchemaChange{
+			Summary:      fmt.Sprintf("%s: drop foreign key %s (destructive: no relation declares it)", ent.GetName(), describeFK(l.cols, l.refTable, l.refCols)),
+			SQL:          dropForeignKeySQL(qtable, l),
+			Destructive:  true,
+			irreversible: true,
+		})
+	}
+	return changes, true, nil
+}
+
+// liveForeignKeys lists the foreign keys of ent's table under the names its
+// columns and the tables it references will have. A key onto a table whose
+// key changes counts as the declared one, which that change re-adds.
+func liveForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, env *fkDiffEnv, declared []declaredFK, renameNewByOld map[string]string) []liveFK {
 	var live []liveFK
 	for _, fk := range lookupFKsCase(env.fks, ent.GetTable()) {
-		fk.cols = slices.Clone(fk.cols)
-		for i, c := range fk.cols {
-			if n, ok := renameNewByOld[strings.ToLower(c)]; ok {
-				fk.cols[i] = n
-			}
-		}
+		fk.cols = renamedColumns(fk.cols, renameNewByOld)
 		if ref := entityForTable(all, fk.refTable); ref != nil {
-			refRenames := renamesApplied(ref, lookupTableCols(env.tables, ref.GetTable()))
-			fk.refCols = slices.Clone(fk.refCols)
-			for i, c := range fk.refCols {
-				if n, ok := refRenames[strings.ToLower(c)]; ok {
-					fk.refCols[i] = n
-				}
-			}
+			fk.refCols = renamedColumns(fk.refCols, renamesApplied(ref, lookupTableCols(env.tables, ref.GetTable())))
 		}
-		if old, ok := env.keyChanged[strings.ToLower(fk.refTable)]; ok && sameColumnSet(fk.refCols, old) {
-			if slices.ContainsFunc(declared, func(d declaredFK) bool {
-				return strings.EqualFold(d.refTable, fk.refTable) && sameColumnSet(d.cols, fk.cols)
-			}) {
-				continue
-			}
+		old, ok := env.keyChanged[strings.ToLower(fk.refTable)]
+		if ok && sameColumnSet(fk.refCols, old) && slices.ContainsFunc(declared, func(d declaredFK) bool {
+			return strings.EqualFold(d.refTable, fk.refTable) && sameColumnSet(d.cols, fk.cols)
+		}) {
+			continue
 		}
 		live = append(live, fk)
 	}
@@ -295,65 +321,123 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 			live = append(live, liveFK{cols: d.cols, refTable: d.refTable, refCols: d.refCols, onDelete: canonicalOnDelete(string(d.onDelete))})
 		}
 	}
+	return live
+}
 
-	var missing []declaredFK
+func renamedColumns(cols []string, newByOld map[string]string) []string {
+	out := slices.Clone(cols)
+	for i, c := range out {
+		if n, ok := newByOld[strings.ToLower(c)]; ok {
+			out[i] = n
+		}
+	}
+	return out
+}
+
+func foreignKeyDifference(declared []declaredFK, live []liveFK) (missing []declaredFK, stale []liveFK) {
 	for _, d := range declared {
 		if !slices.ContainsFunc(live, func(l liveFK) bool { return sameForeignKey(l, d) }) {
 			missing = append(missing, d)
 		}
 	}
-	var stale []liveFK
 	for _, l := range live {
 		if !slices.ContainsFunc(declared, func(d declaredFK) bool { return sameForeignKey(l, d) }) {
 			stale = append(stale, l)
 		}
 	}
-	if len(missing) == 0 && len(stale) == 0 {
-		return nil, false, nil
+	return missing, stale
+}
+
+// declareForeignKey adds d to ent's existing table in place of replaced.
+func declareForeignKey(ent *entity.Entity, qtable string, d declaredFK, replaced []liveFK) SchemaChange {
+	var stmts, from []string
+	for _, l := range replaced {
+		stmts = append(stmts, dropForeignKeySQL(qtable, l))
+		from = append(from, describeFK(l.cols, l.refTable, l.refCols))
 	}
-	if dialect != DialectPostgres {
-		return nil, true, nil
+	stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qtable), d.clause(DialectPostgres)))
+	summary := addForeignKeySummary(ent, d)
+	if len(from) > 0 {
+		summary = fmt.Sprintf("%s: change foreign key %s → %s", ent.GetName(), strings.Join(from, ", "), d.describe())
 	}
-	replaced := map[int]bool{}
-	for _, d := range missing {
-		var drops []string
-		var from []string
-		for i, l := range stale {
-			if replaced[i] || !strings.EqualFold(l.refTable, d.refTable) || !sameColumnSet(l.cols, d.cols) {
-				continue
-			}
-			replaced[i] = true
-			//gofastr:allow(quoteident) l.name was read from pg_constraint with its case kept
-			drops = append(drops, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", ddlIdent(qtable), query.QuoteIdent(l.name)))
-			from = append(from, describeFK(l.cols, l.refTable, l.refCols))
-		}
-		stmts := append(drops, fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qtable), d.clause(DialectPostgres)))
-		summary := fmt.Sprintf("%s: add foreign key %s", ent.GetName(), describeFK(d.cols, d.refTable, d.refCols))
-		if len(from) > 0 {
-			summary = fmt.Sprintf("%s: change foreign key %s → %s", ent.GetName(), strings.Join(from, ", "), describeFK(d.cols, d.refTable, d.refCols))
-		}
-		if d.onDelete != "" {
-			summary += " ON DELETE " + string(d.onDelete)
-		}
-		changes = append(changes, SchemaChange{
-			Summary:      summary + " (fails if existing rows violate it)",
-			SQL:          strings.Join(stmts, ";\n"),
-			irreversible: len(from) > 0,
-		})
+	return SchemaChange{
+		Summary:      summary + " (fails if existing rows violate it)",
+		SQL:          strings.Join(stmts, ";\n"),
+		irreversible: len(from) > 0,
 	}
-	for i, l := range stale {
-		if replaced[i] {
+}
+
+func dropForeignKeySQL(qtable string, l liveFK) string {
+	//gofastr:allow(quoteident) l.name was read from pg_constraint with its case kept
+	return fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", ddlIdent(qtable), query.QuoteIdent(l.name))
+}
+
+func addForeignKeySummary(ent *entity.Entity, fk declaredFK) string {
+	return fmt.Sprintf("%s: add foreign key %s", ent.GetName(), fk.describe())
+}
+
+func (fk declaredFK) describe() string {
+	s := describeFK(fk.cols, fk.refTable, fk.refCols)
+	if fk.onDelete != "" {
+		s += " ON DELETE " + string(fk.onDelete)
+	}
+	return s
+}
+
+// inCircle reports whether the table fk references leads back to ent's, so
+// that neither table can be created holding its foreign key onto the other.
+func inCircle(ent *entity.Entity, fk declaredFK, all map[string]*entity.Entity) bool {
+	if fk.target == ent {
+		return false
+	}
+	reached := map[*entity.Entity]bool{}
+	for next := []*entity.Entity{fk.target}; len(next) > 0; next = next[1:] {
+		if next[0] == nil || reached[next[0]] {
 			continue
 		}
-		changes = append(changes, SchemaChange{
-			Summary: fmt.Sprintf("%s: drop foreign key %s (destructive: no relation declares it)", ent.GetName(), describeFK(l.cols, l.refTable, l.refCols)),
-			//gofastr:allow(quoteident) l.name was read from pg_constraint with its case kept
-			SQL:          fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", ddlIdent(qtable), query.QuoteIdent(l.name)),
-			Destructive:  true,
-			irreversible: true,
+		reached[next[0]] = true
+		for _, rel := range next[0].Config.Relations {
+			if rel.Type == entity.RelManyToOne {
+				next = append(next, all[rel.Entity])
+			}
+		}
+	}
+	return reached[ent]
+}
+
+// circleForeignKeys returns the foreign keys that ent's CREATE TABLE leaves
+// out on Postgres, each a change to make once every table is there.
+func circleForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) ([]SchemaChange, error) {
+	if dialect != DialectPostgres {
+		return nil, nil
+	}
+	fks, err := declaredForeignKeys(ent, all)
+	if err != nil {
+		return nil, err
+	}
+	var out []SchemaChange
+	for _, fk := range fks {
+		if !inCircle(ent, fk, all) {
+			continue
+		}
+		table := query.MustIdent(ent.GetTable())
+		out = append(out, SchemaChange{
+			Summary: addForeignKeySummary(ent, fk),
+			SQL:     addConstraintSQL(table, fk.cols, fk.clause(dialect)),
+			Down:    fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", ddlIdent(table), constraintName(table, fk.cols)),
 		})
 	}
-	return changes, true, nil
+	return out, nil
+}
+
+func addConstraintSQL(table string, cols []string, clause string) string {
+	return fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s %s", ddlIdent(table), constraintName(table, cols), clause)
+}
+
+// constraintName is what Postgres calls a foreign key on cols, hashed past
+// 63 bytes.
+func constraintName(table string, cols []string) string {
+	return ddlIdent(query.FitObjectName(tableBase(table), strings.Join(cols, "_"), "fkey"))
 }
 
 func hasColumns(set map[string]string, cols []string) bool {
