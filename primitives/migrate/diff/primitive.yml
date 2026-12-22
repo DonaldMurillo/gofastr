@@ -191,6 +191,10 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestKeyChangeReleasesRemovedRelation
       - test: framework/migrate.TestDroppedUniqueIndexKeepsForeignKeys
+  - id: released-keys-are-the-plans-own
+    rule: The foreign keys a generated file drops for kept-table-releases-the-key-it-sits-on belong to a generated pivot or to a managed entity with fields; the table of an unmanaged entity, or of one with no fields, keeps its foreign key, and Postgres refuses the parent's change.
+    enforced_by:
+      - test: framework/migrate.TestKeptKeysLeaveUnmanagedTablesAlone
   - id: down-unwinds-the-up
     rule: The Down runs the changes' inverses in reverse order, a statement repeated in the Up is written once, and a file holding an irreversible change has no Down.
     enforced_by:
