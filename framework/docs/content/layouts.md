@@ -37,7 +37,7 @@ Layer 0's `l.Primary()` renders the page's single `<main id="main-content">`; in
 | Static chrome (header, footer, sidebar) | Plain components in `build` | Only when the layer changes |
 | Persistent pane across sibling routes (list/detail) | `ScreenGroup` with its own layout | Only when the group prefix changes |
 
-Do not read route params or query state in static chrome outside a `RouteArea` closure—the `layoutfunc` analyzer flags stale reads at verify/vet time.
+Do not read route params or query state in static chrome outside a `RouteArea` closure: the value goes stale after the first navigation. `gofastr verify` reports it (the `layoutfunc` analyzer), including a read that only goes to a log. Where the read never reaches the markup, put `//gofastr:allow(layoutfunc) <reason>` on that line or the line above.
 
 ## Outlets, fills & route areas
 
@@ -398,7 +398,7 @@ All `w.WriteAttr` / `w.WriteAttrs` / `w.WriteEscaped` calls enforce the same `re
 ## Common mistakes
 
 - **Hand-rolling page shells in every screen.** Declare one `NewLayout` + `SetDefaultLayout` so sibling navigations never re-render shared chrome.
-- **Reading route state in static chrome.** The `layoutfunc` lint flags it because partials don't re-run static chrome; use `RouteArea`, `app.Route.*`, or an outlet.
+- **Reading route state in static chrome.** `gofastr verify` reports it, because partials don't re-run static chrome and the value goes stale; use `RouteArea`, `app.Route.*`, or an outlet.
 - **Putting persistent panes in an outlet.** Outlets re-render every navigation; persistent panes (like a kept project list) belong in a `ScreenGroup` layer.
 - **Filling an outlet outside the screen's layout chain, or overriding a group's layout on a screen that relies on group fills.** Both fail validation at render time.
 - **Setting both `FallbackNotFound` and `Default` on an outlet.** Refused by `NewLayout`.

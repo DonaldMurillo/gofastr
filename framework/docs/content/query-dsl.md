@@ -12,7 +12,7 @@ Pass column names directly for equality, or append an operator suffix (`<field>_
 | `_ne` | Not equal | `?status_ne=archived` |
 | `_gt`, `_gte` | Greater than / or equal | `?amount_gte=100` |
 | `_lt`, `_lte` | Less than / or equal | `?created_at_lt=2026-01-01T00:00:00Z` |
-| `_like` | Substring / pattern match (`LIKE`) | `?title_like=invoice` |
+| `_like` | Contains the text, ignoring case (`%` and `_` match themselves) | `?title_like=invoice` |
 | `_in` | Comma-separated set | `?status_in=draft,sent` |
 
 Multiple query parameters combine with `AND`. Repeating the same parameter or using `_in` matches any listed value. Unknown fields, `Hidden` fields, and `NoQuery` fields are rejected with `400`.
@@ -62,7 +62,7 @@ When cursor pagination is active, `?sort=` is validated and then ignored—curso
 
 - **Offset mode:** `?page=2&limit=20` or `?offset=40&limit=20`. `limit` defaults to `20` and clamps to `Pagination.MaxListLimit` (`100` when unset, max `1000`). Deep skips past `MaxOffset` return `400 offset_too_large`.
 - **Cursor mode:** `?cursor=<token>&limit=20` when `EntityConfig.Pagination.CursorFields` is configured.
-- **NDJSON streaming:** `?stream=true` streams rows as newline-delimited JSON instead of buffering the full page in memory, applying the same filters, scopes, and offset ceiling.
+- **Streaming:** `?stream=true` writes the usual JSON answer row by row instead of building the full page in memory, with the same filters, scopes, and offset ceiling.
 
 ## Sparse fieldsets (`?fields=`)
 
