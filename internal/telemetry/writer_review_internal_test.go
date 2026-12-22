@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -454,6 +456,33 @@ func TestScanPassesOverWhatItsListingLost(t *testing.T) {
 	})
 	if err != nil || n != 4 {
 		t.Errorf("scan read %d lines (err %v), want the 4 of the day that is left and no error", n, err)
+	}
+}
+
+// A listing that overlaps a sealing pass can hold neither file of the
+// day: the plain one is gone and the index came too late to be seen.
+// Here each listing misses the day packed during it.
+func TestDayPackedDuringItsListingIsListed(t *testing.T) {
+	dir := t.TempDir()
+	missed := []time.Time{day0, day0.Add(24 * time.Hour)}
+	for _, day := range missed {
+		dayOfLines(t, dir, day, 20)
+	}
+	calls := 0
+	list := func() ([]fs.DirEntry, error) {
+		day := missed[calls]
+		calls++
+		if err := SealDay(dir, KindTraces, day); err != nil {
+			return nil, err
+		}
+		entries, err := os.ReadDir(dir)
+		return slices.DeleteFunc(entries, func(e fs.DirEntry) bool {
+			return strings.HasPrefix(e.Name(), dayBase(KindTraces, day))
+		}), err
+	}
+	days, err := listDays(list, KindTraces, time.Time{}, time.Time{})
+	if err != nil || len(days) != 2 {
+		t.Fatalf("listing = %+v (err %v), want both days", days, err)
 	}
 }
 

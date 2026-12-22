@@ -22,7 +22,7 @@ import (
 )
 
 // The page-frame recipes the examples and the generator compose: the
-// tracker's app shell (a page-tall stack, a banner, the viewport
+// app shell (a page-tall stack, a banner, the viewport
 // content row) and the marketing column (banner, reading container,
 // footer). The banners here are stand-ins: a real site's header and
 // footer are its own packages, each with its own geometry test
@@ -33,10 +33,10 @@ import (
 // that shell within 1px at 1280 and 390 before it was deleted; these
 // are the invariants that equality stood for.)
 
-// trackerRecipe composes the tracker's app shell (header, sidebar,
-// toolbar, main, aside, viewport scrolling) from the pieces — the
-// spelling examples/site/tracker/main.go uses.
-func trackerRecipe(header, nav, toolbar, aside, main render.HTML) render.HTML {
+// appShellRecipe composes the app shell (header, sidebar, toolbar,
+// main, aside, viewport scrolling) from the pieces, the spelling
+// framework/docs/content/ui-composition-recipes.md gives.
+func appShellRecipe(header, nav, toolbar, aside, main render.HTML) render.HTML {
 	return ui.Stack(ui.StackConfig{Screen: true, Gap: ui.GapNone},
 		html.Header(html.HeaderConfig{Banner: true}, header),
 		ui.ContentRow(ui.ContentRowConfig{
@@ -86,7 +86,7 @@ type recipeSnapshot struct {
 // TestRecipeShapesKeepTheFrameGuarantees renders each recipe and asserts
 // the layout contract the page shell used to carry:
 //
-//   - tracker at 1280: the document does not scroll, and the nav, main
+//   - app shell at 1280: the document does not scroll, and the nav, main
 //     and aside columns each scroll on their own;
 //   - meridian at 1280 and 390: a short page's footer bottom equals the
 //     viewport bottom, and main is centered at the page measure.
@@ -112,12 +112,12 @@ func TestRecipeShapesKeepTheFrameGuarantees(t *testing.T) {
 		return recipeSnapshotAt(t, ctx, srv.URL, path, width, height, sels, cols)
 	}
 
-	// Tracker at 1280: the document does not scroll, each column does,
+	// App shell at 1280: the document does not scroll, each column does,
 	// and the header band's height is the token the row subtracts.
-	t.Run("tracker/viewport-scroll", func(t *testing.T) {
+	t.Run("app-shell/viewport-scroll", func(t *testing.T) {
 		cols := []string{`.fui-content-row__nav`, `.fui-content-row main`, `.fui-content-row__aside`}
-		s := snapshot("/tracker", 1280, 800, nil, cols)
-		checkTrackerScroll(t, s)
+		s := snapshot("/app-shell", 1280, 800, nil, cols)
+		checkAppShellScroll(t, s)
 	})
 
 	// Meridian at both sizes: a short page's footer anchors to the
@@ -136,7 +136,7 @@ func TestRecipeShapesKeepTheFrameGuarantees(t *testing.T) {
 
 }
 
-// recipePages renders the tracker and meridian recipes, each with
+// recipePages renders the app shell and meridian recipes, each with
 // enough content to test the frame.
 func recipePages(t *testing.T) map[string]render.HTML {
 	t.Helper()
@@ -161,7 +161,7 @@ func recipePages(t *testing.T) map[string]render.HTML {
 		paras[i] = html.Paragraph(html.TextConfig{}, render.Text(
 			fmt.Sprintf("Row %d: the quick brown fox jumps over the lazy dog.", i)))
 	}
-	trackerMain := html.Main(html.MainConfig{}, ui.Stack(ui.StackConfig{Gap: ui.GapMD}, paras...))
+	appShellMain := html.Main(html.MainConfig{}, ui.Stack(ui.StackConfig{Gap: ui.GapMD}, paras...))
 
 	toolbar := ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween},
 		ui.Breadcrumbs(ui.BreadcrumbsConfig{Label: "Trail"}, ui.Crumb{Text: "Inbox", Current: true}),
@@ -175,7 +175,7 @@ func recipePages(t *testing.T) map[string]render.HTML {
 	}
 	aside := ui.Stack(ui.StackConfig{Gap: ui.GapMD}, asideItems...)
 
-	trackerHeader := ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween},
+	appShellHeader := ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween},
 		html.Link(html.LinkConfig{Href: "/", Text: "Acme Tracker"}),
 		ui.SidebarDrawerTrigger(navCfg))
 
@@ -191,7 +191,7 @@ func recipePages(t *testing.T) map[string]render.HTML {
 
 	// ── the pages ──────────────────────────────────────────────────
 	pages := map[string]render.HTML{
-		"/tracker": trackerRecipe(trackerHeader, nav, toolbar, aside, trackerMain),
+		"/app-shell": appShellRecipe(appShellHeader, nav, toolbar, aside, appShellMain),
 		"/meridian": meridianRecipe(
 			meridianHeader, meridianMain, meridianFooter),
 	}
@@ -242,9 +242,9 @@ func recipeSnapshotAt(t *testing.T, ctx context.Context, base, path string, widt
 	return snap
 }
 
-// checkTrackerScroll checks that the tracker's document does not scroll
-// and that each of its columns does.
-func checkTrackerScroll(t *testing.T, s recipeSnapshot) {
+// checkAppShellScroll checks that the app shell's document does not
+// scroll and that each of its columns does.
+func checkAppShellScroll(t *testing.T, s recipeSnapshot) {
 	t.Helper()
 	if s.DocScroll > s.DocView+1 {
 		t.Errorf("document should not scroll at 1280 (scrollHeight=%v clientHeight=%v)", s.DocScroll, s.DocView)

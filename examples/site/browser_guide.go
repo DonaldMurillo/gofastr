@@ -36,6 +36,7 @@ func browserGuide(source string) render.HTML {
 		ui.Callout(ui.CalloutConfig{Title: "In this tab", Variant: ui.StatusNeutral},
 			html.Span(html.TextConfig{ExtraAttrs: html.Attrs{
 				"role": "status", "data-site-browser-guide": headless.DatePickerBehaviorName,
+				"data-site-browser-guide-rail": siteRailID,
 			}}, render.Text("Enable JavaScript to inspect module requests."))),
 		markdown(concepts),
 		ui.Stack(ui.StackConfig{Gap: ui.GapNone},
