@@ -447,7 +447,7 @@ func guideQuery(ctx context.Context) url.Values {
 func exampleCheckboxPayloads(ctx context.Context) render.HTML {
 	q := guideQuery(ctx)
 	submitted := q.Has("guide-digest")
-	digestChecked := !submitted || slices.Contains(q["guide-digest"], "true")
+	digestChecked := !submitted || q["guide-digest"][len(q["guide-digest"])-1] == "true"
 	marketingChecked := q.Has("guide-marketing")
 	readout := "Not submitted yet"
 	if submitted {
