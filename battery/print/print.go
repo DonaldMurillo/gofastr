@@ -99,6 +99,7 @@ type Battery struct {
 	docs    []*Document
 	byName  map[string]*Document
 	mounted bool
+	handler http.Handler // where File reads its documents
 
 	renderSem chan struct{}
 }
@@ -177,6 +178,7 @@ func (b *Battery) ReservedEmbedPrefixes() []string {
 
 // Init implements framework.Battery.
 func (b *Battery) Init(app *framework.App) error {
+	b.handler = app.InProcessHandler()
 	return b.RegisterRoutes(app.Router())
 }
 
@@ -195,6 +197,9 @@ func (b *Battery) RegisterRoutes(r *router.Router) error {
 	for _, doc := range b.docs {
 		r.Get(b.cfg.PathPrefix+doc.Path, hdr(b.serveHTML(doc)))
 		r.Get(b.cfg.PathPrefix+doc.Path+"/pdf", hdr(b.servePDF(doc)))
+	}
+	if b.handler == nil {
+		b.handler = r
 	}
 	b.mounted = true
 	return nil
@@ -264,7 +269,10 @@ func (b *Battery) build(w http.ResponseWriter, r *http.Request, doc *Document, f
 		ComponentCSS: componentCSS(body),
 		DocCSS:       doc.Stylesheet,
 	}
-	if b.cfg.AppCSSURL != "" {
+	css, file := r.Context().Value(fileKey{}).(string)
+	if file {
+		in.AppCSS = css
+	} else if b.cfg.AppCSSURL != "" {
 		switch {
 		case forPDF && b.cfg.BaseURL != "":
 			in.AppCSSHref = b.cfg.BaseURL + b.cfg.AppCSSURL
@@ -277,7 +285,7 @@ func (b *Battery) build(w http.ResponseWriter, r *http.Request, doc *Document, f
 			in.AppCSSHref = b.cfg.AppCSSURL
 		}
 	}
-	if doc.AutoPrint && !forPDF {
+	if doc.AutoPrint && !forPDF && !file {
 		in.AutoPrintSrc = b.cfg.PathPrefix + autoPrintSuffix
 	}
 
@@ -357,11 +365,7 @@ func (b *Battery) PrintLink(ctx context.Context, docName string, params map[stri
 	if label == "" {
 		label = printLabel.Text(ctx)
 	}
-	path := doc.Path
-	for k, v := range params {
-		path = strings.ReplaceAll(path, "{"+k+"}", url.PathEscape(v))
-	}
-	href := b.cfg.PathPrefix + path
+	href := b.path(doc, params)
 	return render.Tag("a", map[string]string{
 		"href":   href,
 		"target": "_blank",

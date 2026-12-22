@@ -52,6 +52,12 @@ pb.PrintLink(r.Context(), "invoice", map[string]string{"id": inv.ID}, "Print inv
 // → <a href="/print/invoice/42" target="_blank" rel="noopener">Print invoice</a>
 ```
 
+**A document as a file** (ZIP, mail attachment), styles inside, no script:
+```go
+html, err := pb.File(ctx, "invoice", map[string]string{"id": inv.ID})
+```
+The access policy decides for the user in `ctx`.
+
 **Why a `Build` closure (not a registered component):** a battery cannot
 reach the UI app's DI container or render pipeline (`framework.App` holds
 no core-ui app). The host already holds its services, so `Build` reads
