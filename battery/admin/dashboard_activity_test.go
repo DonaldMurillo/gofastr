@@ -116,6 +116,8 @@ func TestActorNamedByTheAppsUI(t *testing.T) {
 			panic("account store down")
 		case "crew-1":
 			return "<b>Kim</b> @ Depot"
+		case "desk-3":
+			return "dispatch@depot-3"
 		}
 		return "Dispatcher " + id
 	}
@@ -136,9 +138,10 @@ func TestActorNamedByTheAppsUI(t *testing.T) {
 		x.seedAudit("n2", "", "posts", "update", "p-1", "ghost-1", now.Add(-time.Minute))
 		x.seedAudit("n4", "", "posts", "update", "p-1", "boom-1", now.Add(-time.Minute))
 		x.seedAudit("n5", "", "posts", "update", "p-1", "crew-1", now.Add(-time.Minute))
+		x.seedAudit("n6", "", "posts", "update", "p-1", "desk-3", now.Add(-time.Minute))
 		for _, path := range []string{"/admin", "/admin/audit", "/admin/entities/posts/p-1?tab=activity"} {
 			body := get(x.as(theAdmin), path).Body.String()
-			for _, want := range []string{"Dispatcher emp-7", "ghost-1", "boom-1", "&lt;b&gt;Kim&lt;/b&gt; @ Depot<"} {
+			for _, want := range []string{"Dispatcher emp-7", "ghost-1", "boom-1", "&lt;b&gt;Kim&lt;/b&gt; @ Depot<", "dispatch@depot-3<"} {
 				if !strings.Contains(body, want) {
 					t.Errorf("%s: %s does not show %q", label, path, want)
 				}
