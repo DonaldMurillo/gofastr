@@ -204,7 +204,7 @@ func TestRTCNewConnectionGetsNoNewReplacements(t *testing.T) {
 		env := rtcSetup(t, "&broken=2&brokenFrom=3&hold=5000", "")
 		rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 		rtcMakeOffers(t, env.a, `pc !== first`)
-		rtcWantTried(t, env.a, "5", "two broken, the call, one for the offers and the last replacement")
+		rtcWantTried(t, env.a, "4", "two broken, the call and one for the offers; the next one waits")
 	})
 	// bravo's second connection makes an offer, and alpha's arrives right
 	// behind it.

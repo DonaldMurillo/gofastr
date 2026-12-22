@@ -77,9 +77,9 @@ func TestRTCAnswerFromAnOlderModuleIsTaken(t *testing.T) {
 }
 
 // rtcFarScript lets a test speak for bravo from alpha's tab. __far(i)
-// opens a connection and leaves its offer in __said; the video comes first
-// for an even i and last for an odd one, and a connection that took one
-// order refuses the other. __farAnswers has the last of them answer
+// opens a connection and leaves its offer in __said, with audio for an
+// even i and video for an odd one, and a connection that took one of them
+// refuses the other. __farAnswers has the last of them answer
 // alpha's own offer, and __newAnswers a new one. They try again when
 // Chrome hands out a connection that cannot make a description, as it
 // does now and then on a busy machine. __replaced counts the connections
@@ -99,9 +99,9 @@ const rtcFarScript = `(() => {
   };
   const chat = () => far.createDataChannel('chat', { negotiated: true, id: 0 });
   window.__far = (i) => open(async () => {
-    if (i % 2 === 0) far.addTransceiver('video');
     chat();
-    if (i % 2) { await far.setLocalDescription(); far.addTransceiver('video'); }
+    await far.setLocalDescription(); // so that the data channel comes first
+    far.addTransceiver(i % 2 ? 'video' : 'audio');
   });
   window.__farAnswers = async () => { await far.setRemoteDescription(mine); await say(); };
   window.__newAnswers = () => open(() => { chat(); return far.setRemoteDescription(mine); });
@@ -158,6 +158,12 @@ func TestRTCFourthReplacementWaits(t *testing.T) {
 				t.Errorf("%s replacements wait, want 1", got)
 			}
 		},
+		// As the polite side alpha gets no answer to offers of its own
+		// while bravo waits for one.
+		"alpha is polite and offers too": func(t *testing.T, env *rtcEnv, _ int) {
+			rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__room.peers.get('bravo').polite = false`))
+			rtcOffersTooMany(t, env)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := rtcSetup(t, "&hold=5000", "")
@@ -191,11 +197,10 @@ func TestRTCWaitingReplacementIsNotMade(t *testing.T) {
 		},
 		"the far side answers alpha's offer":                       answered(`window.__farAnswers()`),
 		"the far side answers alpha's offer from a new connection": answered(`window.__newAnswers()`),
-		// The thirteenth offer in five seconds opens a new connection, and
-		// that one takes the offer.
-		"alpha makes too many offers": func(t *testing.T, env *rtcEnv, _ int) {
-			rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`((pc) => { for (let i = 0; i < 13; i++) pc.onnegotiationneeded(); })(`+rtcAlphaPC+`)`))
-			rtcPollTrue(t, env.a, rtcTookOffer, 10*time.Second)
+		// The thirteenth offer in five seconds waits for a new connection.
+		// Once those are over alpha may offer again on the one it has.
+		"alpha made too many offers and may make them again": func(t *testing.T, env *rtcEnv, _ int) {
+			rtcOffersTooMany(t, env)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -209,4 +214,38 @@ func TestRTCWaitingReplacementIsNotMade(t *testing.T) {
 			}
 		})
 	}
+}
+
+// rtcOffers has alpha make n offers at once.
+func rtcOffers(n int) string {
+	return fmt.Sprintf(`((pc) => { for (let i = 0; i < %d; i++) pc.onnegotiationneeded(); })(`, n) + rtcAlphaPC + `)`
+}
+
+// rtcOffersTooMany has alpha make thirteen offers, one too many for five
+// seconds, which sets the timer of a replacement. Then the five seconds are
+// over and alpha makes one more offer, which it may.
+func rtcOffersTooMany(t *testing.T, env *rtcEnv) {
+	t.Helper()
+	sets := rtcEval(t, env.a, `String(window.__broken.sets)`)
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](rtcOffers(13)))
+	if got := rtcEval(t, env.a, `String(window.__broken.sets - `+sets+`)`); got != "1" {
+		t.Errorf("%s timers set, want 1", got)
+	}
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`((now) => { Date.now = () => now; })(Date.now() + 6000); `+rtcOffers(1)))
+	rtcPollTrue(t, env.a, rtcAlphaPC+`.signalingState === 'have-local-offer'`, 10*time.Second)
+}
+
+// A far side that refuses the data channel in every answer makes alpha
+// offer over and over. The connections alpha opens to leave that loop
+// count towards the limits.
+func TestRTCTooManyOffersWaitTheirTurn(t *testing.T) {
+	env := rtcSetup(t, "&hold=5000", "")
+	rtcFillWindow(t, env)
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__had = window.__replaced; `+rtcOffers(13)))
+	time.Sleep(200 * time.Millisecond)
+	if got := rtcEval(t, env.a, `window.__broken.held.length + ' waits, ' + (window.__replaced - window.__had) + ' opened'`); got != "1 waits, 0 opened" {
+		t.Errorf("%s, want 1 waits, 0 opened", got)
+	}
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.pass()`))
+	rtcPollTrue(t, env.a, `window.__replaced > window.__had`, 10*time.Second)
 }

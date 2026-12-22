@@ -88,7 +88,9 @@
   // never-negotiated pc and answers from a fresh one, which has no
   // transport to break. Mid-call collisions roll back as the pattern
   // says. Offers are also burst-limited per pc: more than twelve in
-  // five seconds is a loop, and the pc is rebuilt to leave it.
+  // five seconds is a loop, and the pc is replaced to leave it. The far
+  // side can cause the loop, by refusing the data channels in every
+  // answer, so that counts towards the limits below.
   //
   // Chrome sometimes hands out a pc that cannot make a description
   // ("Fingerprint provided but no identity available"). A pc that
@@ -165,7 +167,8 @@
       const offer = () => {
         const now = Date.now();
         if (now - st.win > 5000) { st.win = now; st.n = 0; }
-        if (++st.n > 12) { newPC(peer, st.tries); st.sigs.forEach(onSignal); return; }
+        // Still due while an offer waits: this may have taken its turn.
+        if (++st.n > 12) return replacePC(peer, pc, () => st.n > 12 || st.sigs[0]);
         st.offer = true;
         pc.setLocalDescription().then(() => {
           // The far side yields to an offer from the impolite side, and
