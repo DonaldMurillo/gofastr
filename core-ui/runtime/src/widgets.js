@@ -75,8 +75,7 @@
   // during the navigation now committing.
   // A registry read as an own property: an attribute-borne name like
   // "constructor" must not resolve to an Object.prototype member.
-  const pick = (o, n) => o && Object.hasOwn(o, n) ? o[n] : null;
-  const own = n => pick(NS._widgets, n);
+  const own = n => Object.hasOwn(NS._widgets, n) ? NS._widgets[n] : null;
   const stamp = (name, e, layer) => { const r = own(name); if (r) { r.ep = e; r.layer = layer; } };
   const layerCurrent = (layer, generation) => !layer || layer.isConnected && layer._cuiGen === generation;
 
@@ -84,7 +83,7 @@
     for (const name of [...NS._modalStack].reverse()) if (own(name)?.layer === layer) NS.closeWidget(name);
   };
 
-  const catalogEntry = n => pick(NS._widgetCatalog, n);
+  const catalogEntry = name => NS._widgetCatalog && Object.hasOwn(NS._widgetCatalog, name) && NS._widgetCatalog[name];
 
   NS.openWidget = async function (name, opts) {
     const entry = catalogEntry(name);
