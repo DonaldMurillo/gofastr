@@ -41,12 +41,29 @@ func TestEntityRouteByHand(t *testing.T) {
 func TestEntityRouteByHandLeavesCustomOperations(t *testing.T) {
 	for name, route := range map[string]string{
 		"deeper path":    `r.Handle("POST", "/posts/{id}/publish", nil)`,
+		"parent record":  `r.Handle("POST", "/users/{id}/posts", nil)`,
+		"webhook":        `r.Handle("POST", "/webhooks/stripe/posts", nil)`,
+		"other API":      `r.Handle("POST", "/backoffice/posts", nil)`,
 		"two parameters": `r.Handle("POST", "/posts/{id}/{action}", nil)`,
 		"read":           `r.Handle("GET", "/posts", nil)`,
 		"another record": `r.Handle("POST", "/orders", nil)`,
 	} {
 		ds := fixture(t, map[string]string{"main.go": routerFile("\t" + route), "entities.go": postsEntity("")})
 		assertNot(t, ds, contracts.RuleEntityRouteByHand, name)
+	}
+}
+
+func TestEntityRouteByHandUnderAnAPIPath(t *testing.T) {
+	for _, tc := range []struct{ setup, route string }{
+		{"", "/v2/api/posts"},
+		{`framework.WithAPIPrefix("/Backoffice/data/")`, "/backoffice/data/posts"},
+		{`framework.AppConfig{APIPrefix: "backoffice"}`, "/backoffice/posts/{id}"},
+	} {
+		files := map[string]string{"main.go": routerFile(`	r.Handle("POST", "` + tc.route + `", nil)`), "entities.go": postsEntity("")}
+		if tc.setup != "" {
+			files["app.go"] = "package main\n\nimport \"github.com/DonaldMurillo/gofastr/framework\"\n\nvar _ = " + tc.setup + "\n"
+		}
+		assertHas(t, fixture(t, files), contracts.RuleEntityRouteByHand)
 	}
 }
 
@@ -76,6 +93,10 @@ func TestSafeDefaultOff(t *testing.T) {
 		"framework.NewApp(framework.WithoutDefaultMiddleware())",
 		"_ = auth.AuthConfig{AllowInMemoryStores: true}",
 		"cfg.DevMode = true",
+		"made := auth.DefaultConfig()\n\tmade.DevMode = true",
+		"hidden := load()\n\thidden.DevMode = true",
+		"app.auth.DevMode = true",
+		"_ = []auth.AuthConfig{{DevMode: true}}",
 	} {
 		assertHas(t, fixture(t, map[string]string{"main.go": src(body)}), contracts.RuleSafeDefaultOff)
 	}
@@ -83,10 +104,21 @@ func TestSafeDefaultOff(t *testing.T) {
 		"false keeps the protection":  "_ = auth.AuthConfig{DevMode: false}",
 		"a variable can follow env":   "_ = auth.AuthConfig{DevMode: dev}",
 		"setup's option, not auth's":  "_ = other{DisableToken: true}",
+		"the app's own type":          "_ = options{DevMode: true}",
+		"another package's type":      "_ = tool.Options{DevMode: true}",
+		"the app's own variable":      "opts := &options{}\n\topts.DevMode = true",
+		"the app's own var":           "var opts options\n\topts.DevMode = true",
 		"a method of another package": "db.WithoutDefaultMiddleware()",
 	} {
 		assertNot(t, fixture(t, map[string]string{"main.go": src(body)}), contracts.RuleSafeDefaultOff, name)
 	}
+}
+
+func TestSafeDefaultOffByMethod(t *testing.T) {
+	const src = "package main\n\nimport \"github.com/DonaldMurillo/gofastr/battery/semantic\"\n\nvar _ = semantic.New(nil).WithInsecureNoAuth()\n"
+	assertHas(t, fixture(t, map[string]string{"main.go": src}), contracts.RuleSafeDefaultOff)
+	assertNot(t, fixture(t, map[string]string{"main.go": strings.Replace(src, "gofastr/battery", "other/battery", 1)}),
+		contracts.RuleSafeDefaultOff, "another package's method")
 }
 
 func uiFile(expr string) string {

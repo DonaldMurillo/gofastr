@@ -58,11 +58,11 @@ few lines, and link the PR or the docs page for the rest.
 - **`gofastr verify --report` asks why.** It prints what a project uses from
   GoFastr, what it writes by hand that GoFastr already has, which
   protections are off, and the reasons already in the code. It passes or
-  fails as `gofastr verify` does. Five new rules back it, all `info`, so no
-  build starts failing: `GOFASTR1007` (a second router), `GOFASTR1419` (a
-  protection turned off), `GOFASTR2004` (an entity's write routes by hand),
-  `GOFASTR2005` (a kit component by hand) and `GOFASTR2006` (JavaScript the
-  runtime does not manage). See
+  fails as `gofastr verify` does. Five new rules back it, all `info`, so
+  only a build with `fail_on: info` can start failing: `GOFASTR1007` (a
+  second router), `GOFASTR1419` (a protection turned off), `GOFASTR2004` (an
+  entity's write routes by hand), `GOFASTR2005` (a kit component by hand)
+  and `GOFASTR2006` (JavaScript the runtime does not manage). See
   [Contracts](framework/docs/content/contracts.md#ask-why).
 
 ### Changed

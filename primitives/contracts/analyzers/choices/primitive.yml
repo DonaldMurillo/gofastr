@@ -6,18 +6,20 @@ code:
 docs:
   - framework/docs/content/contracts.md
 on_change:
-  - A new exported option that turns a protection off is added to safeDefaultCalls or safeDefaultFields in the same change.
+  - A new exported option that turns a protection off is added to safeDefaultCalls, safeDefaultMethods or safeDefaultFields in the same change.
 invariants:
   - id: entity-route-is-the-entitys-own-verb
-    rule: GOFASTR2004 reports a create, update or delete registered by hand on an entity's collection or item path, by entity name or table name, whether its CRUD is on or off, and leaves a named operation under the item alone.
+    rule: GOFASTR2004 reports a create, update or delete registered by hand on an entity's collection or item path, by entity name or table name, whether its CRUD is on or off, at the root, under an APIPrefix the app sets or under a path made of api and version segments, and leaves a named operation under the item and any other path alone.
     enforced_by:
       - test: framework/contracts/analyzers.TestEntityRouteByHand
       - test: framework/contracts/analyzers.TestEntityRouteByHandLeavesCustomOperations
       - test: framework/contracts/analyzers.TestEntityRouteByHandMatchesTheTableName
+      - test: framework/contracts/analyzers.TestEntityRouteByHandUnderAnAPIPath
   - id: safe-default-needs-its-package
-    rule: GOFASTR1419 reports an option only when it is set to true, or called, in a file that imports the package that declares it.
+    rule: GOFASTR1419 reports an option only when it is set to true, or called, in a file that imports the package that declares it, and skips a field the file shows to belong to another type.
     enforced_by:
       - test: framework/contracts/analyzers.TestSafeDefaultOff
+      - test: framework/contracts/analyzers.TestSafeDefaultOffByMethod
   - id: registered-behaviour-is-not-handrolled
     rule: GOFASTR2006 skips a script a go:embed directive brings into a file that calls registry.RegisterBehavior.
     enforced_by:

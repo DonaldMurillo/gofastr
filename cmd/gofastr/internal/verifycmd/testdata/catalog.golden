@@ -1996,7 +1996,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "title": "Hand-written route where an entity serves its own",
       "capability": "ai",
       "severity": "info",
-      "summary": "A create, update or delete route is written by hand on a declared entity's own path (`/posts` or `/posts/{id}`). A deeper path such as `/posts/{id}/publish` is a custom operation and is not reported.",
+      "summary": "A create, update or delete route is written by hand on a declared entity's own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another parent such as `/users/{id}/posts` are not reported.",
       "why": "The entity already serves these verbs, with validation, hooks, owner and tenant scoping, events, OpenAPI and MCP tools. The hand-written route has only what its author remembered, and a scoping rule added to the entity later does not reach it.",
       "fix": "Leave the verb to auto-CRUD and move the custom part into a hook (`framework.OnBeforeCreate`), or declare a named operation in the entity's `Endpoints`. If the route has to stay, write why: `//gofastr:allow(GOFASTR2004) \u003cwhy\u003e`.",
       "examples": [
@@ -8075,8 +8075,9 @@ ai · ai/entity-route-by-hand · default severity: info
 
 What
   A create, update or delete route is written by hand on a declared entity's
-  own path (`/posts` or `/posts/{id}`). A deeper path such as
-  `/posts/{id}/publish` is a custom operation and is not reported.
+  own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path
+  such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another
+  parent such as `/users/{id}/posts` are not reported.
 
 Why
   The entity already serves these verbs, with validation, hooks, owner and
@@ -8118,7 +8119,7 @@ Relax project-wide
       "title": "Hand-written route where an entity serves its own",
       "capability": "ai",
       "severity": "info",
-      "summary": "A create, update or delete route is written by hand on a declared entity's own path (`/posts` or `/posts/{id}`). A deeper path such as `/posts/{id}/publish` is a custom operation and is not reported.",
+      "summary": "A create, update or delete route is written by hand on a declared entity's own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another parent such as `/users/{id}/posts` are not reported.",
       "why": "The entity already serves these verbs, with validation, hooks, owner and tenant scoping, events, OpenAPI and MCP tools. The hand-written route has only what its author remembered, and a scoping rule added to the entity later does not reach it.",
       "fix": "Leave the verb to auto-CRUD and move the custom part into a hook (`framework.OnBeforeCreate`), or declare a named operation in the entity's `Endpoints`. If the route has to stay, write why: `//gofastr:allow(GOFASTR2004) \u003cwhy\u003e`.",
       "examples": [

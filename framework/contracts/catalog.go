@@ -1361,7 +1361,7 @@ func aiRules() []Rule {
 	}, {
 		ID: RuleEntityRouteByHand, Slug: "ai/entity-route-by-hand",
 		Title: "Hand-written route where an entity serves its own", Severity: SeverityInfo,
-		Summary: "A create, update or delete route is written by hand on a declared entity's own path (`/posts` or `/posts/{id}`). A deeper path such as `/posts/{id}/publish` is a custom operation and is not reported.",
+		Summary: "A create, update or delete route is written by hand on a declared entity's own path: `/posts` or `/posts/{id}`, also under an `APIPrefix` or a path such as `/api/v1`. A deeper path such as `/posts/{id}/publish` and another parent such as `/users/{id}/posts` are not reported.",
 		Why: "The entity already serves these verbs, with validation, hooks, owner and tenant scoping, events, OpenAPI " +
 			"and MCP tools. The hand-written route has only what its author remembered, and a scoping rule added to " +
 			"the entity later does not reach it.",

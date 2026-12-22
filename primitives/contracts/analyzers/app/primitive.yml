@@ -90,7 +90,7 @@ invariants:
       - test: framework/contracts/analyzers.TestSweepAppOnlyALiteralFalseDisablesCRUD
       - test: framework/contracts/analyzers.TestSweepAppRelationColumnIsNotPII
   - id: crud-variable-is-settled
-    rule: CRUD given as &name is read only when every binding of and write to name, in the declaration holding the config and in the whole package when the package declares it, gives the same literal bool; a parameter, a computed value, an address taken anywhere but in a framework EntityConfig or ExposureConfig literal, an exported package variable or a name declared nowhere in sight leaves it unread.
+    rule: CRUD given as &name is read only when every binding of and write to name, in the declaration holding the config and in the whole package when the package declares it, gives the same literal bool; a parameter, a computed value, an address taken anywhere but in the framework config literal written directly in an Entity or GroupEntity call, an exported package variable or a name declared nowhere in sight leaves it unread.
     enforced_by:
       - test: framework/contracts/analyzers.TestCRUDFlagInALocalVariable
       - test: framework/contracts/analyzers.TestCRUDFlagInAPackageVariable

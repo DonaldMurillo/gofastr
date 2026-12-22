@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/token"
 	"path"
-	"slices"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 )
@@ -117,9 +116,9 @@ func (t *flagTrace) visit(n ast.Node) bool {
 		t.declare(v)
 	case *ast.AssignStmt:
 		t.assign(v)
-	case *ast.CompositeLit:
-		if t.isEntityConfig(v.Type) {
-			t.config(v)
+	case *ast.CallExpr:
+		if _, _, config := entityCall(v); t.isEntityConfig(config) {
+			t.registration(v, config)
 			return false
 		}
 	case *ast.UnaryExpr:
@@ -130,15 +129,33 @@ func (t *flagTrace) visit(n ast.Node) bool {
 	return true
 }
 
-// isEntityConfig reports a config type of the framework, which only reads
-// through the addresses its fields hold.
-func (t *flagTrace) isEntityConfig(typ ast.Expr) bool {
-	sel, ok := typ.(*ast.SelectorExpr)
+// isEntityConfig reports a literal of the framework's config types, which
+// only reads through the addresses its fields hold.
+func (t *flagTrace) isEntityConfig(e ast.Expr) bool {
+	lit := compositeOf(e)
+	if lit == nil {
+		return false
+	}
+	sel, ok := lit.Type.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "EntityConfig" && sel.Sel.Name != "ExposureConfig" {
 		return false
 	}
 	pkg, ok := sel.X.(*ast.Ident)
-	return ok && slices.Contains([]string{frameworkModule + "/framework", frameworkModule + "/framework/entity"}, t.aliases[pkg.Name])
+	return ok && (t.aliases[pkg.Name] == frameworkPkg || t.aliases[pkg.Name] == frameworkPkg+"/entity")
+}
+
+// registration visits an Entity call. A config literal written there has no
+// other name, so nothing can write through the addresses it holds; one kept
+// in a variable or passed elsewhere can be written through.
+func (t *flagTrace) registration(call *ast.CallExpr, config ast.Expr) {
+	ast.Inspect(call.Fun, t.visit)
+	for _, arg := range call.Args {
+		if arg == config {
+			t.config(compositeOf(config))
+			continue
+		}
+		ast.Inspect(arg, t.visit)
+	}
 }
 
 func (t *flagTrace) config(lit *ast.CompositeLit) {
@@ -146,7 +163,12 @@ func (t *flagTrace) config(lit *ast.CompositeLit) {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {
 			elt = kv.Value
 		}
-		if name, ok := addressedName(elt); !ok || name != t.name {
+		name, addressed := addressedName(elt)
+		switch {
+		case addressed && name == t.name:
+		case t.isEntityConfig(elt):
+			t.config(compositeOf(elt))
+		default:
 			ast.Inspect(elt, t.visit)
 		}
 	}

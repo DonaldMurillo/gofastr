@@ -185,6 +185,25 @@ func TestReportSaysWhatItLeftOut(t *testing.T) {
 	}
 }
 
+func TestReportAnswersAreScrubbed(t *testing.T) {
+	body := strings.Replace(choiceOnly, "func wire() {", "//gofastr:allow(GOFASTR1007) fi\x1b[2Jrst\nfunc wire() {", 1)
+	out, _ := captureVerify(t, []string{reportProject(t, map[string]string{"a.go": body}), "--report", "--no-vet"})
+	if !strings.Contains(out, "a.go:") || strings.Contains(out, "\x1b[2J") {
+		t.Errorf("a reason must be shown without its control characters: %q", out)
+	}
+}
+
+func TestReportAnswersAreInFileOrder(t *testing.T) {
+	var r choiceReport
+	at := func(file string, line int) contracts.Waiver {
+		return contracts.Waiver{Rule: contracts.RuleForeignRouter, File: file, Line: line}
+	}
+	r.ask(nil, []contracts.Waiver{at("b.go", 1), at("a.go", 9), at("a.go", 2)})
+	if len(r.Answered) != 3 || r.Answered[0].Waiver != at("a.go", 2) || r.Answered[2].Waiver != at("b.go", 1) {
+		t.Errorf("answers = %+v", r.Answered)
+	}
+}
+
 func TestReportJSONAddsOneField(t *testing.T) {
 	type document struct {
 		Schema int           `json:"schema"`
