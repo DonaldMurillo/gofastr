@@ -278,6 +278,8 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 		chromedp.EmulateViewport(1280, 900),
 		chromedp.Navigate(base+"/components/toolbar"), pageReady(),
 		waitFor(`document.querySelectorAll('#guide-toolbar-editor .fui-toolbar__group').length === 3`),
+		// The pinned group is first, so the plain bar reads the same at every width.
+		waitFor(`document.querySelector('#guide-toolbar-plain .fui-toolbar__group').getAttribute('aria-label') === 'Publish'`),
 		waitFor(`getComputedStyle(document.querySelector('#guide-toolbar-editor .fui-toolbar__group'), '::after').display !== 'none'`),
 		waitFor(`getComputedStyle(document.querySelector('#guide-toolbar-plain .fui-toolbar__group'), '::after').display === 'none'`),
 		chromedp.Click(chromedp.CSS(`#guide-toolbar-editor button[aria-label="Bold"]`)),
@@ -296,11 +298,13 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 		chromedp.Click(chromedp.CSS(`[data-hui-menu="guide-toolbar-doc-menu"] > summary`)),
 		waitFor(`document.querySelector('[data-hui-menu="guide-toolbar-doc-menu"]').open === true`),
 		chromedp.KeyEvent(kb.Escape),
-		// Shrink to phone width: pinned Text style stays on bar, trailing groups move into overflow popover.
+		// Shrink to phone width: Text style and Insert stay on the bar, the last group moves into the overflow popover.
 		chromedp.EmulateViewport(390, 844),
 		waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').hidden === false`),
 		waitFor(`document.querySelector('#guide-toolbar-editor > [aria-label="Text style"]') !== null`),
-		waitFor(`document.querySelector('#guide-toolbar-editor [data-hui-toolbar-overflow-panel] [aria-label="Insert"]') !== null`),
+		waitFor(`document.querySelector('#guide-toolbar-editor > [aria-label="Insert"]') !== null`),
+		waitFor(`document.querySelector('#guide-toolbar-editor [data-hui-toolbar-overflow-panel] [aria-label="Copy and export"]') !== null`),
+		waitFor(`document.querySelector('#guide-toolbar-plain .fui-toolbar__group').getAttribute('aria-label') === 'Publish'`),
 		chromedp.Click(chromedp.CSS(`#guide-toolbar-editor > [data-hui-toolbar-overflow-menu] > summary`)),
 		waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').open === true`),
 		chromedp.KeyEvent(kb.Escape),
@@ -317,7 +321,7 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 		// Widen back to desktop: all groups return to the bar and the overflow trigger hides again.
 		chromedp.EmulateViewport(1280, 900),
 		waitFor(`document.querySelector('#guide-toolbar-editor > [data-hui-toolbar-overflow-menu]').hidden === true`),
-		waitFor(`document.querySelector('#guide-toolbar-editor > [aria-label="Insert"]') !== null`),
+		waitFor(`document.querySelector('#guide-toolbar-editor > [aria-label="Copy and export"]') !== null`),
 	); err != nil {
 		t.Fatalf("toolbar guide e2e: %v", err)
 	}
@@ -359,13 +363,13 @@ func TestE2E_ShortcutHintGuide(t *testing.T) {
 		chromedp.EmulateViewport(1280, 900),
 		chromedp.Navigate(base+"/components/shortcuthint"), pageReady(),
 		waitFor(`document.getElementById('guide-shortcut-hint')?.getAttribute('data-hui-shortcut-click') === 'Mod+Shift+K'`),
-		waitFor(`document.getElementById('guide-shortcut-refresh')?.getAttribute('aria-keyshortcuts') === 'Alt+R'`),
+		waitFor(`document.getElementById('guide-shortcut-refresh')?.getAttribute('aria-keyshortcuts') === 'Alt+L'`),
 		// Bound Mod+Shift+K increments the counter via BindTarget.
 		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'K',code:'KeyK',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}))`),
 		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-hits"]')?.textContent?.trim() === '1'`),
-		// macOS Option+R (e.key="®", e.code="KeyR") triggers the Button.Shortcut handler.
-		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'®',code:'KeyR',altKey:true,bubbles:true,cancelable:true}))`),
-		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-status"]')?.textContent?.trim() === 'Refreshed via Alt+R'`),
+		// macOS Option+L (e.key="¬", e.code="KeyL") triggers the Button.Shortcut handler.
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'¬',code:'KeyL',altKey:true,bubbles:true,cancelable:true}))`),
+		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-status"]')?.textContent?.trim() === 'Latest loaded'`),
 		chromedp.Click(chromedp.ID(`guide-shortcut-reset`)),
 		waitFor(`document.querySelector('[data-cui-signal="guide-shortcut-status"]')?.textContent?.trim() === 'Idle'`),
 		// Platform CSS swaps both Mod (⌘/Ctrl) and Alt (⌥/Alt) via html[data-cui-os].
@@ -474,6 +478,10 @@ func TestE2E_TextFieldGuide(t *testing.T) {
 		waitFor(`getComputedStyle(document.querySelector('label[for="guide-tf-note"]')).width === '1px'`),
 		// Cross-links to both headless.Field and headless.Input.
 		waitFor(`document.querySelector('#headless a[href="/headless/field"]') !== null && document.querySelector('#headless a[href="/headless/input"]') !== null`),
+		// The page's own patterns refuse what the server refuses.
+		waitFor(`(() => { const ok = (id, v) => { const el = document.getElementById(id); el.value = v; return el.checkValidity(); };
+			return ok('guide-tf-slug', 'acme-ops') && !ok('guide-tf-slug', '12!@# ASDF^*()') &&
+				ok('guide-tf-domain', 'app.example.com') && !ok('guide-tf-domain', 'bad domain still bad'); })()`),
 		// Live submit echoes the note from Go.
 		chromedp.SendKeys(chromedp.ID(`guide-tf-note`), "Deployed v2"),
 		chromedp.Click(chromedp.CSS(`#guide-tf-quick-form button[type="submit"]`)),
@@ -934,6 +942,9 @@ func TestE2E_RemainingChoiceAndSliderGuides(t *testing.T) {
 		chromedp.Click(chromedp.CSS(`#guide-density-form button[type="submit"]`)),
 		waitFor(`document.querySelector('[data-guide-segmented-payload]')?.textContent?.includes('compact')`),
 		waitFor(`document.getElementById('guide-density--2')?.disabled === true`),
+		// The RPC demo posts on click, and the clicked option stays chosen.
+		chromedp.Click(chromedp.CSS(`label[for="guide-billing--1"]`)),
+		waitFor(`document.getElementById('guide-billing--1').checked === true`),
 		// Slider: keyboard ArrowRight steps by 2 (8 -> 10) and updates live <output> + submits.
 		chromedp.Navigate(base+"/components/slider"), pageReady(),
 		waitModule(`!!window.__gofastr?.loadedModules?.['headless-controls']`),

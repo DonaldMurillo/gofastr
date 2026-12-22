@@ -79,14 +79,14 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Rich text toolbar with toggles, menus, and responsive collapse",
-				Description: "Pair pressed-state toggle buttons (interactive.ToggleLocal + BindAttr on aria-pressed) with an Insert menu, copy button, and overflow menu. Collapsible: true keeps the pinned Text style group on the bar and moves trailing groups into a top-layer overflow popover on narrow viewports.",
+				Description: "Pair pressed-state toggle buttons (interactive.ToggleLocal + BindAttr on aria-pressed) with an Insert menu, a copy button and an Export menu. Collapsible: true moves whole groups, last first, into an overflow popover when the bar is too narrow, so keep a control that should stay in a small group of its own, as Insert is here.",
 				Demo:        exampleToolbarGrouped,
 				Source:      []string{"exampleToolbarGrouped", "toolbarToggleButton"},
 			},
 			{
 				ID:          "plain-between",
 				Title:       "Plain bar with split alignment and pinned publish actions",
-				Description: "Combine Plain: true, Align: \"between\", and Collapsible: true with Pin: true on the Publish group so Save draft and Publish stay visible while Destinations collapse into overflow on phones.",
+				Description: "Combine Plain: true, Align: \"between\", and Collapsible: true with Pin: true on the Publish group so Save draft and Publish stay visible while the other groups collapse into overflow on phones. The pinned group comes first, so the bar keeps the same order at every width.",
 				Demo:        exampleToolbarPlainBetween,
 				Source:      []string{"exampleToolbarPlainBetween"},
 			},
@@ -116,7 +116,7 @@ var inputGuides = map[string]componentGuide{
 	},
 	"shortcuthint": {
 		Use:     "Use ShortcutHint to render keyboard chords as platform-aware keycaps and optionally bind the chord to click a control on the page.",
-		Notes:   "Chord is required (for example \"Mod+K\", \"Alt+R\", \"Esc\", \"Space\", \"Up\", or \"?\"). Mod renders ⌘ on macOS and Ctrl elsewhere, and Alt renders ⌥ on macOS and Alt elsewhere, purely in CSS via html[data-cui-os]. Hints hide on coarse-pointer touch-only devices unless AlwaysShow: true is set (used by ShortcutList and docs). Setting BindTarget to a CSS selector wires headless-navigation to click that element on keydown; unmodified keys are ignored inside text fields, while Mod and Alt chords still fire (including macOS Option-composed keys via e.code). For a single button, ButtonConfig.Shortcut with ID wires both the hint and aria-keyshortcuts automatically.",
+		Notes:   "Chord is required (for example \"Mod+K\", \"Alt+R\", \"Esc\", \"Space\", \"Up\", or \"?\"). Mod renders ⌘ on macOS and Ctrl elsewhere, and Alt renders ⌥ on macOS and Alt elsewhere, purely in CSS via html[data-cui-os]. Hints hide on coarse-pointer touch-only devices unless AlwaysShow: true is set (used by ShortcutList and docs). Setting BindTarget to a CSS selector wires headless-navigation to click that element on keydown; unmodified keys are ignored inside text fields, while Mod and Alt chords still fire (including macOS Option-composed keys via e.code). For a single button, ButtonConfig.Shortcut with ID wires both the hint and aria-keyshortcuts automatically. A chord another program has claimed never reaches the page: the NVIDIA app, for one, takes Alt+R on Windows.",
 		Related: []string{"kbd", "button", "commandpalette", "globalsearch"},
 		Symbols: []string{"ShortcutHint", "ShortcutHintConfig", "ShortcutList", "ShortcutItem"},
 		Examples: []componentExample{
@@ -130,14 +130,14 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "on-button",
 				Title:       "Inline shortcut on a Button",
-				Description: "Pass Shortcut and ID directly on ButtonConfig to render the platform hint inside the button (⌥ R on macOS, Alt R on Windows/Linux) with aria-keyshortcuts; touch-only devices hide inline button hints automatically.",
+				Description: "Pass Shortcut and ID directly on ButtonConfig to render the platform hint inside the button (⌥ L on macOS, Alt L on Windows/Linux) with aria-keyshortcuts; touch-only devices hide inline button hints automatically.",
 				Demo:        exampleShortcutHintOnButton,
 				Source:      []string{"exampleShortcutHintOnButton"},
 			},
 			{
 				ID:          "chord-reference",
 				Title:       "Chord reference with ShortcutList",
-				Description: "Pair ui.ShortcutList with ShortcutItem rows for a cheat sheet; ShortcutList sets AlwaysShow: true so keycaps stay visible on phones and tablets.",
+				Description: "Pair ui.ShortcutList with ShortcutItem rows for a cheat sheet. The rows only describe chords and bind none of them, so pressing one here does nothing. ShortcutList sets AlwaysShow: true so keycaps stay visible on phones and tablets.",
 				Demo:        exampleShortcutHintChords,
 				Source:      []string{"exampleShortcutHintChords"},
 			},
@@ -225,7 +225,7 @@ var inputGuides = map[string]componentGuide{
 			{
 				ID:          "example",
 				Title:       "Help, required, server-error and disabled states",
-				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled field in one form.",
+				Description: "Compare a valid required field, a field carrying a server validation error, and a disabled field in one form. The browser checks the slug and the domain against their patterns, and the server checks both again on submit.",
 				Demo:        exampleTextFieldStates,
 				Source:      []string{"exampleTextFieldStates"},
 			},
@@ -521,7 +521,7 @@ func exampleButtonSubmit() render.HTML {
 				interactive.SetLocal(
 					ui.Button(ui.ButtonConfig{Label: "Check locally", Variant: ui.ButtonSecondary}),
 					"guide-btn-submit-result",
-					"Default type=\"button\" stayed local without posting.",
+					"The Check locally button ran in the browser. Nothing was posted.",
 				),
 				ui.Button(ui.ButtonConfig{Label: "Reset", Type: "reset", Variant: ui.ButtonGhost}),
 			),
@@ -669,7 +669,9 @@ func exampleToolbarGrouped() render.HTML {
 						ui.Menu(ui.MenuConfig{
 							ID:    "guide-toolbar-insert",
 							Label: "Insert",
-							Icon:  "plus",
+							// The glyph alone, named by its Label, so Insert fits beside
+							// Text style on a phone.
+							TriggerHTML: ui.Icon("plus", ui.IconConfig{Size: "18", AriaLabel: "Insert"}),
 							Items: []ui.MenuItem{
 								{Label: "Copy Markdown snippet", Icon: ui.Icon("code", ui.IconConfig{Size: "16"}), Copy: &ui.MenuCopy{Target: "guide-toolbar-snippet", Toast: "Copied Markdown"}},
 								{Separator: true},
@@ -677,6 +679,11 @@ func exampleToolbarGrouped() render.HTML {
 								{Label: "Link guide", Icon: ui.Icon("link", ui.IconConfig{Size: "16"}), Href: "/components/link"},
 							},
 						}),
+					},
+				},
+				{
+					Label: "Copy and export",
+					Children: []render.HTML{
 						ui.CopyButton(ui.CopyButtonConfig{
 							Target:      "guide-toolbar-snippet",
 							Label:       "Copy snippet",
@@ -685,11 +692,6 @@ func exampleToolbarGrouped() render.HTML {
 							ToastOnCopy: true,
 							ToastTitle:  "Copied snippet",
 						}),
-					},
-				},
-				{
-					Label: "Export",
-					Children: []render.HTML{
 						ui.Menu(ui.MenuConfig{
 							ID:       "guide-toolbar-more",
 							Label:    "Export",
@@ -697,6 +699,7 @@ func exampleToolbarGrouped() render.HTML {
 							Items: []ui.MenuItem{
 								{Label: "Formats", Children: []ui.MenuItem{
 									{Label: "Copy Markdown", Copy: &ui.MenuCopy{Target: "guide-toolbar-snippet", Toast: "Copied Markdown"}},
+									{Separator: true},
 									{Label: "Headless primitive", Href: "/headless/toolbar"},
 								}},
 								{Separator: true},
@@ -727,18 +730,18 @@ func exampleToolbarPlainBetween() render.HTML {
 				Collapsible: true,
 				Groups: []ui.ToolbarGroup{
 					{
-						Label: "Destinations",
-						Children: []render.HTML{
-							ui.LinkButton(ui.LinkButtonConfig{Label: "Components", Href: "/components/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
-							ui.LinkButton(ui.LinkButtonConfig{Label: "Docs", Href: "/docs/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
-						},
-					},
-					{
 						Label: "Publish",
 						Pin:   true,
 						Children: []render.HTML{
 							interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Save draft", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}), "guide-toolbar-doc", "Draft saved"),
 							interactive.SetLocal(ui.Button(ui.ButtonConfig{Label: "Publish", Variant: ui.ButtonPrimary, Size: ui.ButtonSizeSmall}), "guide-toolbar-doc", "Published"),
+						},
+					},
+					{
+						Label: "Destinations",
+						Children: []render.HTML{
+							ui.LinkButton(ui.LinkButtonConfig{Label: "Components", Href: "/components/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
+							ui.LinkButton(ui.LinkButtonConfig{Label: "Docs", Href: "/docs/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall}),
 						},
 					},
 					{
@@ -862,11 +865,11 @@ func exampleShortcutHintOnButton() render.HTML {
 		ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter},
 			interactive.SetLocal(ui.Button(ui.ButtonConfig{
 				ID:       "guide-shortcut-refresh",
-				Label:    "Refresh view",
+				Label:    "Load latest",
 				Icon:     "refresh-cw",
-				Shortcut: "Alt+R",
+				Shortcut: "Alt+L",
 				Variant:  ui.ButtonPrimary,
-			}), "guide-shortcut-status", "Refreshed via Alt+R"),
+			}), "guide-shortcut-status", "Latest loaded"),
 			interactive.SetLocal(ui.Button(ui.ButtonConfig{
 				ID:      "guide-shortcut-reset",
 				Label:   "Reset",
@@ -884,7 +887,7 @@ func exampleShortcutHintChords() render.HTML {
 	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD, Outlined: true},
 		ui.ShortcutList(context.Background(), []ui.ShortcutItem{
 			{Chord: "Mod+K", Label: "Open command search"},
-			{Chord: "Alt+R", Label: "Refresh current view"},
+			{Chord: "Alt+L", Label: "Load latest"},
 			{Chord: "Mod+Shift+Enter", Label: "Publish and close"},
 			{Chord: "Esc", Label: "Dismiss active dialog"},
 			{Chord: "Up", Label: "Previous result"},
@@ -1097,7 +1100,7 @@ func exampleTextFieldStates() render.HTML {
 		ID:          "guide-tf-form",
 		Action:      "/__gallery/demo-form?demo=textfield",
 		SubmitLabel: "Validate and save",
-		ExtraAttrs: interactive.Post("/__site/toggle/noop").
+		ExtraAttrs: interactive.Post("/__site/textfield/workspace").
 			OnSuccessToast("Workspace fields accepted").Attrs(),
 	},
 		ui.TextField(ui.TextFieldConfig{
@@ -1110,6 +1113,10 @@ func exampleTextFieldStates() render.HTML {
 			MinLength:    3,
 			MaxLength:    32,
 			AutoComplete: "off",
+			ExtraAttrs: html.Attrs{
+				"pattern": "[a-z]+(?:-[a-z]+)*",
+				"title":   "Use lowercase letters, with single hyphens between words",
+			},
 		}),
 		ui.TextField(ui.TextFieldConfig{
 			ID:       "guide-tf-domain",
@@ -1119,6 +1126,10 @@ func exampleTextFieldStates() render.HTML {
 			Help:     "Point a CNAME record before verifying.",
 			Error:    "Must be a valid hostname without spaces.",
 			Required: true,
+			ExtraAttrs: html.Attrs{
+				"pattern": "(?:[a-z0-9]+(?:-+[a-z0-9]+)*[.])+[a-z]{2,}",
+				"title":   "Use a hostname such as app.example.com",
+			},
 		}),
 		ui.TextField(ui.TextFieldConfig{
 			ID:       "guide-tf-region",
@@ -1636,7 +1647,7 @@ func exampleInputGroupDomain() render.HTML {
 				Label:    "Workspace URL",
 				For:      "guide-ig-subdomain",
 				Required: true,
-				Help:     "Enter only the subdomain segment.",
+				Help:     "Enter only the subdomain segment: lowercase letters, numbers, and hyphens.",
 				Input: func(c headless.FieldControl) render.HTML {
 					return ui.InputGroup(ui.InputGroupConfig{
 						Prepend: render.Text("https://"),
@@ -1645,7 +1656,12 @@ func exampleInputGroupDomain() render.HTML {
 							Type:         "text",
 							Name:         "message",
 							Value:        "acme",
+							MaxLength:    63,
 							NoSpellCheck: true,
+							ExtraAttrs: html.Attrs{
+								"pattern": "[a-z0-9]+(?:-+[a-z0-9]+)*",
+								"title":   "Use lowercase letters, numbers, and hyphens, starting and ending with a letter or number",
+							},
 						}),
 						Append: render.Text(".gofastr.app"),
 					})
