@@ -3224,7 +3224,6 @@
 21 kiln/live/delete_seeded_test.go TestDeleteSeededEntityFreezes
 21 kiln/live/docs_debug_test.go TestLiveDocsDebugRoutes
 16 kiln/live/field_drop_test.go TestDeleteUniqueFieldRebuildsTable
-16 kiln/live/live.go (*Live).convergeColumns
 18 kiln/live/live_test.go TestSSEHandlerStreamsEvents
 31 kiln/live/openapi_case_test.go TestLiveOpenAPIFollowsSnakeCaseWorld
 37 kiln/live/seed_refusal_test.go TestDropFieldStripsSeedRows

@@ -906,6 +906,9 @@ func (t *Tools) applyEntry(kind journal.Kind, op journal.Op, payload any) Result
 			return conflict("the app config changed while this edit was being applied: refetch and retry").
 				withHint("GET $KILN_URL/kiln/world to read the current app config, then send the edit again")
 		}
+		if r, ok := rowsRefusal(op, err); ok {
+			return r
+		}
 		return internalFailure("apply entry", err)
 	}
 	return Result{OK: true, Result: map[string]any{"entry_id": entry.ID}}

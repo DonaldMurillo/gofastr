@@ -6,9 +6,11 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -17,7 +19,7 @@ var ErrTableRestored = errors.New("kiln/db: the table was put back as it was")
 
 // DropColumns removes cols from table, falling back to RebuildTable when SQLite refuses DROP COLUMN.
 func DropColumns(d *sql.DB, registry *framework.Registry, table string, cols []string) error {
-	t, err := query.SafeIdent(table)
+	t, err := mainTable(table)
 	if err != nil {
 		return fmt.Errorf("kiln/db: drop columns: %w", err)
 	}
@@ -49,61 +51,184 @@ func DropColumns(d *sql.DB, registry *framework.Registry, table string, cols []s
 
 // RebuildTable recreates table from registry, copying shared columns and restoring on failure.
 func RebuildTable(d *sql.DB, registry *framework.Registry, table string) error {
+	return rebuildTables(d, registry, []tableMove{{from: table, to: table}}, nil)
+}
+
+type tableMove struct {
+	from, to string
+	loose    bool // a required column some row has no value for stays nullable
+	moved    bool
+	joined   bool
+	indexes  []string
+}
+
+func (m *tableMove) aside() string { return "_kiln_rebuild_" + m.from }
+
+func mainTable(table string) (string, error) {
 	t, err := query.SafeIdent(table)
 	if err != nil {
-		return fmt.Errorf("kiln/db: rebuild: %w", err)
+		return "", err
+	}
+	if schema, bare, ok := strings.Cut(t, "."); ok && strings.EqualFold(schema, "main") {
+		t = bare
 	}
 	if strings.Contains(t, ".") {
-		return fmt.Errorf("kiln/db: rebuild %s: a schema-qualified table is not rebuilt", t)
+		return "", fmt.Errorf("%s: a table outside the main schema is not rebuilt", t)
 	}
-	aside := "_kiln_rebuild_" + t
+	return t, nil
+}
+
+func (m *tableMove) resolve() (err error) {
+	if m.from, err = mainTable(m.from); err == nil {
+		m.to, err = mainTable(m.to)
+	}
+	return err
+}
+
+func rebuildTables(d *sql.DB, registry *framework.Registry, moves []tableMove, drops []string) error {
 	ctx := context.Background()
-	var indexes []string
-	var moved bool
-	err = onAlterConn(ctx, d, func(conn *sql.Conn) error {
-		var setErr error
-		indexes, moved, setErr = setAsideTable(ctx, conn, t, aside)
-		return setErr
-	})
+	err := setTablesAside(ctx, d, moves)
 	if err == nil {
-		if err = Migrate(d, registry); err != nil {
-			err = fmt.Errorf("kiln/db: rebuild %s: create: %w", t, err)
-		}
+		err = createTables(ctx, d, registry, moves)
 	}
 	if err == nil {
-		err = onAlterConn(ctx, d, func(conn *sql.Conn) error { return copyAcross(ctx, conn, t, aside) })
+		err = finishMoves(ctx, d, moves, drops)
 	}
-	if err == nil || !moved {
-		return err
+	if err == nil {
+		return nil
 	}
-	if perr := onAlterConn(ctx, d, func(conn *sql.Conn) error { return putBack(ctx, conn, t, aside, indexes) }); perr != nil {
+	if perr := putTablesBack(ctx, d, moves); perr != nil {
 		return errors.Join(err, perr)
 	}
 	return errors.Join(err, ErrTableRestored)
 }
 
-func setAsideTable(ctx context.Context, conn *sql.Conn, t, aside string) ([]string, bool, error) {
-	names, sqls, err := explicitIndexes(ctx, conn, t)
-	if err != nil {
-		return nil, false, err
-	}
-	if _, err := conn.ExecContext(ctx, "ALTER TABLE "+query.QuoteFolded(t)+" RENAME TO "+query.QuoteFolded(aside)); err != nil {
-		return sqls, false, fmt.Errorf("kiln/db: rebuild %s: set aside: %w", t, err)
-	}
-	for _, n := range names {
-		if _, err := conn.ExecContext(ctx, "DROP INDEX "+query.QuoteFolded(n)); err != nil {
-			return sqls, true, fmt.Errorf("kiln/db: rebuild %s: drop index %s: %w", t, n, err)
+func createTables(ctx context.Context, d *sql.DB, registry *framework.Registry, moves []tableMove) error {
+	for _, e := range registry.All() {
+		i := slices.IndexFunc(moves, func(m tableMove) bool {
+			t, err := mainTable(e.GetTable())
+			return err == nil && m.loose && strings.EqualFold(m.to, t)
+		})
+		if i < 0 {
+			continue
 		}
+		loosened, err := moves[i].loosen(ctx, d, e.GetFields())
+		if err != nil {
+			return err
+		}
+		declared := e.Config.Fields
+		defer func() { e.Config.Fields = declared }()
+		e.Config.Fields = loosened
 	}
-	return sqls, true, nil
+	if err := Migrate(d, registry); err != nil {
+		return fmt.Errorf("kiln/db: create tables: %w", err)
+	}
+	return nil
 }
 
-func copyAcross(ctx context.Context, conn *sql.Conn, t, aside string) error {
-	newCols, err := orderedColumns(ctx, conn, t)
+func (m *tableMove) loosen(ctx context.Context, d *sql.DB, declared []schema.Field) ([]schema.Field, error) {
+	cols, err := orderedColumns(ctx, d, m.aside())
+	if err != nil {
+		return nil, err
+	}
+	fields := slices.Clone(declared)
+	for i, f := range fields {
+		if !f.Required {
+			continue
+		}
+		without := ""
+		if indexFold(cols, f.Name) >= 0 {
+			without = " WHERE " + query.QuoteFolded(f.Name) + " IS NULL"
+		} else if f.Default != nil {
+			continue
+		}
+		var lacks bool
+		if err := d.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM "+query.QuoteFolded(m.aside())+without+")").Scan(&lacks); err != nil {
+			return nil, fmt.Errorf("kiln/db: rebuild %s: read %s: %w", m.from, f.Name, err)
+		}
+		fields[i].Required = !lacks
+	}
+	return fields, nil
+}
+
+func setTablesAside(ctx context.Context, d *sql.DB, moves []tableMove) error {
+	if len(moves) == 0 {
+		return nil
+	}
+	for i := range moves {
+		if err := moves[i].resolve(); err != nil {
+			return fmt.Errorf("kiln/db: rebuild: %w", err)
+		}
+	}
+	return onAlterConn(ctx, d, func(conn *sql.Conn) error {
+		for i := range moves {
+			if err := moves[i].setAside(ctx, conn); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (m *tableMove) setAside(ctx context.Context, conn *sql.Conn) error {
+	names, sqls, err := explicitIndexes(ctx, conn, m.from)
 	if err != nil {
 		return err
 	}
-	oldCols, err := orderedColumns(ctx, conn, aside)
+	if !strings.EqualFold(m.from, m.to) {
+		cols, err := orderedColumns(ctx, conn, m.to)
+		if err != nil {
+			return err
+		}
+		m.joined = len(cols) > 0
+	}
+	if err := renameTable(ctx, conn, m.from, m.aside()); err != nil {
+		return fmt.Errorf("kiln/db: rebuild %s: set aside: %w", m.from, err)
+	}
+	m.moved, m.indexes = true, sqls
+	for _, n := range names {
+		if _, err := conn.ExecContext(ctx, "DROP INDEX "+query.QuoteFolded(n)); err != nil {
+			return fmt.Errorf("kiln/db: rebuild %s: drop index %s: %w", m.from, n, err)
+		}
+	}
+	return nil
+}
+
+func finishMoves(ctx context.Context, d *sql.DB, moves []tableMove, drops []string) error {
+	if len(moves) == 0 && len(drops) == 0 {
+		return nil
+	}
+	return onAlterConn(ctx, d, func(conn *sql.Conn) error {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("kiln/db: rebuild: %w", err)
+		}
+		defer tx.Rollback()
+		if err := moveRows(ctx, tx, moves, drops); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("kiln/db: rebuild: %w", err)
+		}
+		return nil
+	})
+}
+
+func moveRows(ctx context.Context, tx *sql.Tx, moves []tableMove, drops []string) error {
+	for i := range moves {
+		if err := moves[i].copyAcross(ctx, tx); err != nil {
+			return err
+		}
+	}
+	return dropTables(ctx, tx, drops)
+}
+
+func (m *tableMove) copyAcross(ctx context.Context, tx *sql.Tx) error {
+	newCols, err := orderedColumns(ctx, tx, m.to)
+	if err != nil {
+		return err
+	}
+	oldCols, err := orderedColumns(ctx, tx, m.aside())
 	if err != nil {
 		return err
 	}
@@ -113,37 +238,54 @@ func copyAcross(ctx context.Context, conn *sql.Conn, t, aside string) error {
 			shared = append(shared, query.QuoteFolded(c))
 		}
 	}
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("kiln/db: rebuild %s: %w", t, err)
-	}
-	defer tx.Rollback()
 	list := strings.Join(shared, ", ")
-	if _, err := tx.ExecContext(ctx, "INSERT INTO "+query.QuoteFolded(t)+" ("+list+") SELECT "+list+" FROM "+query.QuoteFolded(aside)); err != nil {
-		return fmt.Errorf("kiln/db: rebuild %s: copy rows: %w", t, err)
+	if _, err := tx.ExecContext(ctx, "INSERT INTO "+query.QuoteFolded(m.to)+" ("+list+") SELECT "+list+" FROM "+query.QuoteFolded(m.aside())); err != nil {
+		return fmt.Errorf("kiln/db: rebuild %s: copy rows: %w", m.to, err)
 	}
-	if _, err := tx.ExecContext(ctx, "DROP TABLE "+query.QuoteFolded(aside)); err != nil {
-		return fmt.Errorf("kiln/db: rebuild %s: drop the old table: %w", t, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("kiln/db: rebuild %s: %w", t, err)
+	if err := dropTable(ctx, tx, m.aside()); err != nil {
+		return fmt.Errorf("kiln/db: rebuild %s: drop the old table: %w", m.to, err)
 	}
 	return nil
 }
 
-func putBack(ctx context.Context, conn *sql.Conn, t, aside string, indexes []string) error {
-	if _, err := conn.ExecContext(ctx, "DROP TABLE IF EXISTS "+query.QuoteFolded(t)); err != nil {
-		return fmt.Errorf("kiln/db: put %s back: %w", t, err)
+func putTablesBack(ctx context.Context, d *sql.DB, moves []tableMove) error {
+	if !slices.ContainsFunc(moves, func(m tableMove) bool { return m.moved }) {
+		return nil
 	}
-	if _, err := conn.ExecContext(ctx, "ALTER TABLE "+query.QuoteFolded(aside)+" RENAME TO "+query.QuoteFolded(t)); err != nil {
-		return fmt.Errorf("kiln/db: put %s back: %w", t, err)
+	return onAlterConn(ctx, d, func(conn *sql.Conn) error {
+		var errs []error
+		for i := range moves {
+			if err := moves[i].putBack(ctx, conn); err != nil {
+				errs = append(errs, fmt.Errorf("kiln/db: put %s back: %w", moves[i].from, err))
+			}
+		}
+		return errors.Join(errs...)
+	})
+}
+
+func (m *tableMove) putBack(ctx context.Context, conn *sql.Conn) error {
+	if !m.moved {
+		return nil
 	}
-	for _, s := range indexes {
+	if !m.joined {
+		if err := dropTable(ctx, conn, m.to); err != nil {
+			return err
+		}
+	}
+	if err := renameTable(ctx, conn, m.aside(), m.from); err != nil {
+		return err
+	}
+	for _, s := range m.indexes {
 		if _, err := conn.ExecContext(ctx, s); err != nil {
-			return fmt.Errorf("kiln/db: put %s back: index: %w", t, err)
+			return fmt.Errorf("index: %w", err)
 		}
 	}
 	return nil
+}
+
+func renameTable(ctx context.Context, conn *sql.Conn, from, to string) error {
+	_, err := conn.ExecContext(ctx, "ALTER TABLE "+query.QuoteFolded(from)+" RENAME TO "+query.QuoteFolded(to))
+	return err
 }
 
 func explicitIndexes(ctx context.Context, conn *sql.Conn, t string) (names, sqls []string, err error) {

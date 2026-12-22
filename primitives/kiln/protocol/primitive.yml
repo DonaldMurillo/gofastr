@@ -50,6 +50,10 @@ invariants:
     enforced_by:
       - test: kiln/live.TestSeedUnknownColumnIsValidation
       - test: kiln/protocol.TestLiveEditGapsAnswerValidation
+  - id: rows-refusal-names-the-column
+    rule: An edit the database's rows refuse answers kind validation with the table and column to change and a hint, never a row's value.
+    enforced_by:
+      - test: kiln/live.TestRowsRefusalTellsTheAgentWhatToChange
 decisions:
   - id: preserve-element-id-on-replace-subtree
     date: 2026-12-19
