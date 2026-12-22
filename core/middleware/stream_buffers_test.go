@@ -41,28 +41,27 @@ func TestIdempotencyOverCapBodyIsFreed(t *testing.T) {
 }
 
 func TestCompressStreamKeepsNoBuffer(t *testing.T) {
+	t.Run("passthrough", func(t *testing.T) { compressStreamKeepsNoBuffer(t, "text/event-stream") })
+	t.Run("gzip", func(t *testing.T) { compressStreamKeepsNoBuffer(t, "text/plain") })
+}
+
+func compressStreamKeepsNoBuffer(t *testing.T, contentType string) {
 	event := "data: " + strings.Repeat("x", 4096) + "\n\n"
-	for name, ct := range map[string]string{"passthrough": "text/event-stream", "gzip": "text/plain"} {
-		t.Run(name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			req.Header.Set("Accept-Encoding", "gzip")
-			Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", ct)
-				cw := w.(*compressWriter)
-				for _, part := range []string{event[:100], event[100:]} {
-					_, _ = w.Write([]byte(part))
-				}
-				if err := http.NewResponseController(w).Flush(); err != nil {
-					t.Fatalf("flush: %v", err)
-				}
-				if cw.buf.Cap() != 0 {
-					t.Errorf("the stream still holds a %d byte buffer", cw.buf.Cap())
-				}
-			})).ServeHTTP(rec, req)
-			if rec.Body.Len() == 0 {
-				t.Error("nothing reached the client")
-			}
-		})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		_, _ = w.Write([]byte(event[:100]))
+		_, _ = w.Write([]byte(event[100:]))
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Fatalf("flush: %v", err)
+		}
+		if held := w.(*compressWriter).buf.Cap(); held != 0 {
+			t.Errorf("the stream still holds a %d byte buffer", held)
+		}
+	})).ServeHTTP(rec, req)
+	if rec.Body.Len() == 0 {
+		t.Error("nothing reached the client")
 	}
 }
