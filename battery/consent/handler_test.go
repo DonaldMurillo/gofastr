@@ -1,17 +1,21 @@
 package consent
 
 import (
+	"bytes"
 	"context"
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"html"
+	"log"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -432,6 +436,55 @@ func jarOf(c *http.Cookie) string {
 		return c.Domain + " partitioned"
 	}
 	return c.Domain
+}
+
+// However many cookies or host labels a request names, the answer keeps the
+// choice, stays small and logs nothing.
+func TestRefusalAnswerIsBounded(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	cfg := testConfig()
+	cfg.Categories[0].Cookies = []string{"_ga_*"}
+	b := New(cfg)
+	names := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = "_ga_" + strconv.Itoa(i)
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		host     string
+		cookies  []string
+		min, max int
+	}{
+		"a visitor's cookies":  {"www.shop.example", names(12), 12 * 6, 12 * 6},
+		"many cookies":         {"www.shop.example", names(300), 60, 200},
+		"many labels":          {strings.Repeat("a.", 120) + "example", names(5), 20, 200},
+		"host too long":        {strings.Repeat("a.", 300) + "example", names(10), 20, 200},
+		"host no domain name":  {"a_b.shop.example", names(10), 40, 40},
+		"parent no domain":     {"shop.1.2", names(1), 4, 4},
+		"one long cookie name": {"www.shop.example", []string{"_ga_" + strings.Repeat("x", 20000)}, 0, 0},
+	} {
+		app, _ := consentSite(t, b, framework.WithoutDefaultMiddleware())
+		r := visitorPost(tc.host, url.Values{"choice": {"reject"}}, tc.cookies...)
+		rec := serve(app.Router(), r)
+		sent, size, saved := rec.Header().Values("Set-Cookie"), 0, false
+		for _, v := range sent {
+			size += len("Set-Cookie: \r\n") + len(v)
+			saved = saved || strings.HasPrefix(v, cookieNameFor(r)+"=")
+		}
+		if n := len(sent) - 1; n < tc.min || n > tc.max || size > maxDeleteBytes+512 {
+			t.Errorf("%s: %d deletions in %d bytes, want %d to %d in about %d", name, n, size, tc.min, tc.max, maxDeleteBytes)
+		}
+		if rec.Code != http.StatusSeeOther || !saved {
+			t.Errorf("%s: answer %d, choice saved %v", name, rec.Code, saved)
+		}
+	}
+	if logged.Len() > 0 {
+		t.Errorf("%d bytes logged, starting %.200q", logged.Len(), logged.String())
+	}
 }
 
 // Refusing a category deletes the cookies it names, partitioned or not, on
