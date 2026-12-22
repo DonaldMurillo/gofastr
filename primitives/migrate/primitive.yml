@@ -88,13 +88,16 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestAutoMigrateRejectsBadOnDelete
   - id: versions-migrate-as-their-union
-    rule: Migration, the snapshot and RunSeeds read the registry through UnionEntities, so a field, index, belongs_to, many_to_many or Seed declared on any version reaches the shared table once, a has_many on the belongs_to's column notwithstanding, and the base is the unversioned version when there is one.
+    rule: Migration, the snapshot and RunSeeds read the registry through UnionEntities, so a field, index, many_to_many or Seed declared on any version reaches the shared table once, and the base is the unversioned version when there is one.
     enforced_by:
       - test: framework/migrate.TestRunSeeds_PicksUpSeedFromNonRepresentative
       - test: framework/migrate.TestSweepCoreUnionDedupesUnnamedIndex
       - test: framework/migrate.TestSweepCoreUnionKeepsEveryManyToMany
-      - test: framework/migrate.TestUnionKeepsBelongsToBesideHasMany
       - test: framework/migrate.TestSweepCoreUnionBaseIsUnversioned
+  - id: union-keeps-belongs-to-beside-has-many
+    rule: The union tells two relations apart by type, target and foreign-key columns, so a belongs_to declared on any version keeps its foreign key, index and column type when a has_many names the same column.
+    enforced_by:
+      - test: framework/migrate.TestUnionKeepsBelongsToBesideHasMany
   - id: int-is-64-bit-on-postgres
     rule: An Int column is BIGINT on Postgres, BIGSERIAL when auto-incremented, and INTEGER on SQLite; a RawType is used as written.
     enforced_by:
