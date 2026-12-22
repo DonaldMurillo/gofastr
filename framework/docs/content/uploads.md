@@ -35,7 +35,13 @@ app.Entity("posts", framework.EntityConfig{
 })
 ```
 
-POST or PATCH the entity with `multipart/form-data`: GoFastr validates the file, writes it under a generated random key in storage, and saves that storage key in the database column. EntityUI and `battery/admin` automatically render file inputs and previews.
+POST or PATCH the entity with `multipart/form-data`: GoFastr validates the file, writes it under a generated random key in storage, and saves that storage key in the database column. EntityUI and `battery/admin` render the file inputs. To draw a stored file as a preview or a link they need the path your download route serves, so pass it as `entityui.Extensions.FilesURL`:
+
+```go
+screens := app.EntityUI(entityui.Extensions{FilesURL: "/files/"})
+```
+
+It must be a same-origin path that starts and ends with `/`. The screens link to `FilesURL` plus the stored key (`/files/uploads/job_files/file/photo.png`), so mount the route at `/files/{key...}` ([Security rules](#security-rules-enforced-by-default) shows one that checks the caller). With no `FilesURL`, a stored key is not linked.
 
 The key is `uploads/<entity>/<field>/<name>`, where `<name>` is `upload.UniqueFilename` of the client's filename: a name local storage cannot hold is reshaped (`report.` is stored as `report_<time>_<random>`, `con.tar.gz` as `con_.tar_<time>_<random>.gz`). The entity and field names come from your declaration, so `Validate` refuses, at registration, a file or image field whose entity or field name is a Windows device name such as `aux` or `con`, or ends in a dot or space (`upload.CheckKeySegment`).
 

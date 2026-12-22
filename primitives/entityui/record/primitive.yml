@@ -241,6 +241,14 @@ invariants:
       - test: framework/entityui.TestRelatedMixedAccessKeepsReadableSections
       - test: framework/entityui.TestRelatedRefusesUnreachable
       - test: framework/entityui.TestRelatedAtEmptyBaseDrawsNoLinks
+  - id: related-names-each-entity-once
+    rule: The Related tab draws one list per entity however often Related and RelatedAt name it, at RelatedAt's base when both do, in the place it was first named.
+    enforced_by:
+      - test: framework/entityui.TestRelatedNamesEachEntityOnce
+  - id: override-answers-the-hooks-status
+    rule: A state override a BeforeUpdate hook refuses answers the hook's status (crud.HookRefusalStatus), or 422 when the hook returned a crud.ValidationError, and leaves the record unchanged and unaudited.
+    enforced_by:
+      - test: framework/entityui.TestOverrideWriteRefusalStatus
   - id: file-href-stays-safe
     rule: A stored Image or File value links only as an http(s) URL with a host, a same-origin path or a storage key under FilesURL, never another scheme, a protocol-relative URL or a key with an empty, "." or ".." segment.
     enforced_by:

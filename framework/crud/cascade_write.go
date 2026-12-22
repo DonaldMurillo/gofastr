@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	fwdb "github.com/DonaldMurillo/gofastr/framework/db"
@@ -702,14 +703,23 @@ func (ch *CrudHandler) refuseUnwrittenLink(ctx context.Context, rel entity.Relat
 }
 
 // wrapCascadeChildError reports a failed child write under its relation
-// path ("notes", "notes.2"), prefixing a ValidationError's field names
-// rather than its message.
+// path ("notes", "notes.2"), prefixing field names rather than the message
+// when it has them. A child hook's refusal stays one, with its status.
 func wrapCascadeChildError(path string, err error) error {
-	var ve *ValidationError
-	if errors.As(err, &ve) {
-		return &ValidationError{fields: prefixValidationErrors(path, ve.fields)}
+	wrapped := fmt.Errorf("%s: %w", path, err)
+	if he, ok := errors.AsType[*handler.Error](err); ok {
+		if len(he.Violations) > 0 {
+			prefixed := *he
+			prefixed.Violations = prefixValidationErrors(path, he.Violations)
+			wrapped = &prefixed
+		}
+	} else if ve, ok := errors.AsType[*ValidationError](err); ok {
+		wrapped = &ValidationError{fields: prefixValidationErrors(path, ve.Fields())}
 	}
-	return fmt.Errorf("%s: %w", path, err)
+	if IsHookRefusal(err) {
+		return &beforeHookError{err: wrapped}
+	}
+	return wrapped
 }
 
 // cascadeChildUpdate guards the child row id with the cascade write

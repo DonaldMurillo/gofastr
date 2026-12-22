@@ -710,8 +710,9 @@ core-ui/live sends every field it holds of the record.
 
 A mutation that fails answers the status its error carries, 404 for a
 record the caller cannot read, 403 for `crud.ErrForbidden`, 400 for a
-CRUD validation error and 422 for a refused state transition, as the CRUD
-routes do; anything else is a 500 and is logged.
+CRUD validation error, 422 for a refused state transition and, when a
+`Before` hook refused the write, the hook's status, as the CRUD routes
+do; anything else is a 500 and is logged.
 
 `e` and `field`, in the body or the query, name the field the mutation
 writes. Either may be left out; one that names another entity or column
@@ -725,9 +726,9 @@ for the form post. Like any write, the answer carries its receipt in
 version, so the button works as a plain form post with scripting off. The
 server answers that post 303 to the same-origin page in `Referer`, else
 `/`, once the write commits. A refused post answers its error status with
-a short HTML page that names the reason, `Updated elsewhere` for a 409,
-and links back to that page, so a page without script never shows a
-refused write as done. `Option` also returns `data-cui-live-m` (the mutation),
+a short HTML page that names the reason, `Updated elsewhere` for a 409
+unless a hook refused the write, and links back to that page, so a page
+without script never shows a refused write as done. `Option` also returns `data-cui-live-m` (the mutation),
 `data-cui-live-set`, `data-cui-live-id`, `data-cui-live-value`,
 `data-cui-live-version` and `data-cui-live-html` (the field rendered with
 the new value), which the `live-write` browser module reads to post the

@@ -109,6 +109,10 @@ func (h *Hub) answerFailure(w http.ResponseWriter, r *http.Request, isForm bool,
 	if status >= 500 {
 		h.env.Logger.Error("live: mutation failed", "mutation", name, "err", err)
 	}
+	if isForm && crud.IsHookRefusal(err) {
+		formError(w, r, status, i18n.StatusPhrase(status))
+		return
+	}
 	h.answer(w, r, isForm, status, nil)
 }
 
@@ -134,6 +138,8 @@ func mutationStatus(err error) int {
 	switch {
 	case errors.As(err, &se) && se.StatusCode() >= 400 && se.StatusCode() < 600:
 		return se.StatusCode()
+	case crud.IsHookRefusal(err):
+		return crud.HookRefusalStatus(err)
 	case errors.Is(err, crud.ErrForbidden):
 		return http.StatusForbidden
 	case gone(err):
@@ -187,7 +193,11 @@ func (h *Hub) answer(w http.ResponseWriter, r *http.Request, isForm bool, status
 		return
 	}
 	if isForm {
-		formError(w, r, status)
+		reason := i18n.StatusPhrase(status)
+		if status == http.StatusConflict {
+			reason = reasonUpdatedElsewhere
+		}
+		formError(w, r, status, reason)
 		return
 	}
 	if out == nil {
@@ -197,12 +207,9 @@ func (h *Hub) answer(w http.ResponseWriter, r *http.Request, isForm bool, status
 	writeJSON(w, status, out)
 }
 
-func formError(w http.ResponseWriter, r *http.Request, status int) {
+func formError(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase) {
 	ctx := r.Context()
-	msg := i18n.StatusPhrase(status).Text(ctx)
-	if status == http.StatusConflict {
-		msg = reasonUpdatedElsewhere.Text(ctx)
-	}
+	msg := reason.Text(ctx)
 	if msg == "" {
 		msg = http.StatusText(status)
 	}

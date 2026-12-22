@@ -86,7 +86,6 @@ func readIndexRows(ctx context.Context, q queryer, tables []string, out map[stri
 	return rows.Err()
 }
 
-// liveNames gives names as liveIndexes returns them.
 func liveNames(dialect Dialect, names ...string) []string {
 	out := make([]string, len(names))
 	for i, n := range names {
@@ -97,13 +96,10 @@ func liveNames(dialect Dialect, names ...string) []string {
 	return out
 }
 
-// declaredIndexName is the name liveIndexes returns for idx of table.
 func declaredIndexName(dialect Dialect, table string, idx entity.Index) string {
 	return liveNames(dialect, parseIndexName(indexDDL(dialect, table, idx)))[0]
 }
 
-// uniquesAlone returns the columns that a non-partial unique index covers by
-// themselves.
 func uniquesAlone(indexes map[string]liveIndex) map[string]bool {
 	out := map[string]bool{}
 	for _, x := range indexes {
@@ -130,7 +126,6 @@ func (x liveIndex) enforces(dialect Dialect, idx entity.Index) bool {
 	return x.unique && (x.partial || x.hasExpression() || idx.Expression != "" || sameColumnSet(x.cols, liveNames(dialect, idx.Columns...)))
 }
 
-// declaration says what idx asks for: "unique (owner, code)".
 func declaration(idx entity.Index) string {
 	if idx.Expression != "" {
 		return uniqueness(idx.Unique) + "(" + idx.Expression + ")"

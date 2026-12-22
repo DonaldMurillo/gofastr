@@ -72,8 +72,6 @@ func (c indexClaims) addEntity(ent *entity.Entity) error {
 	return nil
 }
 
-// checkIndexNames refuses two different indexes with one name in one schema,
-// home being the schema of a table named without one.
 func checkIndexNames(ordered []*entity.Entity, all map[string]*entity.Entity, home string) error {
 	claims := indexClaims{home: home, held: map[string]indexClaim{}}
 	for _, ent := range ordered {
@@ -93,8 +91,6 @@ func checkIndexNames(ordered []*entity.Entity, all map[string]*entity.Entity, ho
 	return nil
 }
 
-// checkLiveIndexNames is checkIndexNames with the schema db puts an
-// unqualified table in.
 func checkLiveIndexNames(ctx context.Context, db *sql.DB, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect) error {
 	home := defaultSchema(dialect)
 	qualified := slices.ContainsFunc(declaredTableNames(all), func(t string) bool { return strings.Contains(t, ".") })
