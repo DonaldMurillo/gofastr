@@ -22,6 +22,7 @@ covers:
   - island
   - live
   - compute
+  - canvas
   - check
   - render
   - renderdiag

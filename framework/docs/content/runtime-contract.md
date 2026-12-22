@@ -167,7 +167,9 @@ The `data-fui-*` keys that remain are the framework's own modules'
 and hosts': `data-fui-lightbox*` and `data-fui-zoomed` (the kit's
 lightbox module), `data-fui-dropzone-preview*` (its dropzone module),
 `data-fui-local-*` (`framework/localentity`'s `localentity` and
-`localentity-form` behaviours), `data-fui-z-tier` (`ui.Sticky`'s sheet),
+`localentity-form` behaviours), `data-fui-canvas`
+(`framework/experimental/canvas`'s `canvas` behaviour: the recorded
+drawing, as JSON), `data-fui-z-tier` (`ui.Sticky`'s sheet),
 `data-fui-plugin*` (`framework/pluginhost`) and `data-fui-page-loading`
 (`framework/uihost`). (`PaneHost` and `NetworkRetryBanner` moved to
 `framework/headless` and use `data-hui-pane*` and `data-hui-network-retry`

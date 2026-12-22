@@ -1,0 +1,107 @@
+primitive: canvas
+summary: Experimental HTML canvas drawing from Go - Render records typed 2D context calls into a JSON drawing on the canvas element, and the canvas behaviour replays it at the screen's pixel ratio in the page's theme.
+code:
+  - framework/experimental/canvas/
+docs:
+  - framework/docs/content/canvas.md
+on_change:
+  - Screenshot a page with a drawing in light, dark and at a phone width, and look at it; the pixel tests read nine spots of one drawing.
+  - The browser tests run in Chromium only; try a change to how colors or fonts are resolved in Firefox and Safari by hand.
+invariants:
+  - id: every-call-exists-in-the-browser
+    rule: Every op a Context method records names a member of CanvasRenderingContext2D, and a drawing that calls each method once replays without an error.
+    enforced_by:
+      - test: framework/experimental/canvas.TestEveryMethodReplays
+  - id: drawing-wire
+    rule: A drawing names each op once with a letter per argument, keeps texts, colors, fonts and gradients in tables, and lists its calls as one flat run of numbers written with float32's shortest digits.
+    enforced_by:
+      - test: framework/experimental/canvas.TestDrawingWire
+      - test: framework/experimental/canvas.TestDrawingIsJSON
+  - id: non-finite-drops-the-call
+    rule: A Context call given a NaN, an infinity or a number past float32 adds no call to the drawing, as the browser draws nothing for it.
+    enforced_by:
+      - test: framework/experimental/canvas.TestNonFiniteDropsTheCall
+  - id: refused-calls-panic
+    rule: A call the browser would throw on or ignore for any other reason panics with a message that starts "canvas:" and names what is wrong, and so does a Config with no Label, no Draw or a size a browser cannot draw.
+    enforced_by:
+      - test: framework/experimental/canvas.TestRefusals
+  - id: rounding-is-not-a-refusal
+    rule: Color.Alpha holds its argument to 0 to 1 and reads NaN as 0, and a global alpha or gradient stop one rounding step past 1 is accepted as 1.
+    enforced_by:
+      - test: framework/experimental/canvas.TestAlphaIsHeldToItsRange
+  - id: one-unit-is-a-css-pixel
+    rule: The replay sizes the canvas by the device pixel ratio, follows a later change of it, and scales shadows by it, so a drawing keeps its CSS size and marks at every ratio and holds at most 16777216 pixels.
+    enforced_by:
+      - test: framework/experimental/canvas.TestReplayFollowsThePixelRatio
+      - test: framework/experimental/canvas.TestWideDrawingFitsThePage
+  - id: drawing-follows-the-page
+    rule: A canvas is replayed when the color scheme or the page theme changes, a web font arrives, one of its images loads or the browser restores its memory, and resolves theme tokens on the element itself past the app's transitions and forced colors.
+    enforced_by:
+      - test: framework/experimental/canvas.TestReplay
+      - test: framework/experimental/canvas.TestRedraws
+      - test: framework/experimental/canvas.TestForcedColorsKeepTheDrawing
+  - id: swapped-in-canvas-is-drawn
+    rule: A canvas that arrives in swapped HTML is drawn, whether or not the behaviour is already on the page.
+    enforced_by:
+      - test: framework/experimental/canvas.TestReplayOfSwappedMarkup
+  - id: drawing-has-words
+    rule: The canvas is an image named by Label, and without JavaScript the blank canvas is hidden and Fallback, or Label, is shown.
+    enforced_by:
+      - test: framework/experimental/canvas.TestMarkup
+      - test: framework/experimental/canvas.TestFallbackReplacesLabel
+      - test: framework/experimental/canvas.TestWithoutJavaScript
+      - test: framework/experimental/canvas.TestDrawingHasNoAxeViolations
+  - id: text-and-urls-stay-data
+    rule: Drawn text and labels are escaped, an image URL html.Image refuses never reaches the page, and ExtraAttrs cannot add a second drawing.
+    enforced_by:
+      - test: framework/experimental/canvas.TestMarkup
+  - id: tokens-are-in-the-theme
+    rule: Every Color and Family constant names a custom property the default theme declares.
+    enforced_by:
+      - test: framework/experimental/canvas.TestTokensAreInTheTheme
+decisions:
+  - id: record-on-the-server
+    date: 2026-12-22
+    status: accepted
+    decision: Draw runs once on the server and records its calls, and one generic module replays them.
+    rejected:
+      - option: Compile the drawing code to WebAssembly and call the canvas from Go in the browser.
+        why: Every page with a drawing would download a Go runtime, and the drawing would become client code outside the reactivity ladder.
+      - option: Draw a PNG on the server.
+        why: The picture would have one pixel ratio and one color scheme, and the server would need font files.
+    revisit_if: A drawing has to follow the pointer or run at the display's frame rate.
+    upholds: [every-call-exists-in-the-browser]
+  - id: drawing-names-its-ops
+    date: 2026-12-22
+    status: accepted
+    decision: Each drawing carries the names and argument letters of the ops it uses, so canvas.js knows how to read an argument and holds no list of ops.
+    rejected:
+      - option: Number the ops in one table in Go and the same table in canvas.js.
+        why: The two tables would be one job done twice, and a page rendered by another build could replay the wrong calls.
+    upholds: [drawing-wire]
+  - id: float32-coordinates
+    date: 2026-12-22
+    status: accepted
+    decision: Numbers are written with the shortest digits that read back as the same float32.
+    rejected:
+      - option: Write float64's shortest digits.
+        why: A computed coordinate takes about 17 digits instead of 8, which doubles a large drawing for a difference no pixel shows.
+    revisit_if: A drawing has to pan across coordinates past seven digits.
+    upholds: [drawing-wire]
+  - id: images-are-elements
+    date: 2026-12-22
+    status: accepted
+    decision: An image a drawing uses is an img element inside the canvas, and the drawing refers to it by position.
+    rejected:
+      - option: Put the image URLs in the drawing's JSON.
+        why: The code that checks and prefixes URLs in HTML reads src attributes, and would miss them.
+    upholds: [text-and-urls-stay-data]
+  - id: a-drawing-changes-as-html
+    date: 2026-12-22
+    status: accepted
+    decision: A drawing changes when an RPC, a poll or a navigation swaps in a new canvas.
+    rejected:
+      - option: Send new calls to a canvas on the page through a signal or an endpoint of its own.
+        why: It would add a second way to update the page, with state the server's HTML does not show.
+    revisit_if: A drawing has to change more often than polling allows.
+    upholds: [swapped-in-canvas-is-drawn]

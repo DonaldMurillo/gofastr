@@ -98,6 +98,7 @@ var docIntents = []docIntent{
 			{"site-search", "Site search", "Full-text search over rendered pages, live or in static exports."},
 			{"consent", "Cookie consent", "A cookie notice or opt-in banner, and scripts that load only after consent."},
 			{"image", "Image pipeline", "Pure-Go image resizing, variants, WebP, and BlurHash."},
+			{"canvas", "Canvas", "Experimental: draw on an HTML canvas from Go with typed 2D calls."},
 			{"print", "Print documents", "Print-friendly HTML documents and optional Chromium PDF rendering."},
 			{"porting", "Porting an existing frontend", "Serving an external design system or html/template pages."},
 			{"compute", "Background compute", "Content-addressed, CSP-safe Web Workers and WASM off the main thread."},

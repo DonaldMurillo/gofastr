@@ -177,6 +177,7 @@ FLOORS="
 ./framework/embed/ 87.0
 ./framework/entity/ 86.5
 ./framework/event/ 80.5
+./framework/experimental/canvas/ 97.5
 ./framework/experimental/harness/ 79.5
 ./framework/experimental/harness/client/tui/ 68.9
 ./framework/experimental/harness/context/ 78.2
