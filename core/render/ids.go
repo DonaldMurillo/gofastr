@@ -168,7 +168,6 @@ func matchToken[T ~string | ~[]byte](tr *tokenReplacer, s T, after int) (string,
 	return "", 0, false
 }
 
-// appendSettled appends s to dst with the replacer's tokens replaced; index finds a substring of T.
 func appendSettled[T ~string | ~[]byte](dst []byte, tr *tokenReplacer, s T, index func(s, sub T) int) []byte {
 	prefix := T(tr.prefix)
 	pos := 0
@@ -558,7 +557,6 @@ func (b *RegionBatch) ReserveRenderedBytes(i int, seg []byte) {
 	if b.regions == nil {
 		return
 	}
-	// The string shares seg's bytes, so each id is cloned before it is kept.
 	for _, id := range writtenIDs(unsafe.String(unsafe.SliceData(seg), len(seg))) {
 		b.reserveWritten(i, strings.Clone(id))
 	}
