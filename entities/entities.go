@@ -19,6 +19,14 @@ const (
 // JobStatuses lists every job state in board order.
 var JobStatuses = []string{StatusNew, StatusScheduled, StatusInProgress, StatusCompleted, StatusCancelled}
 
+// Delivery states of an email.
+const (
+	EmailQueued   = "queued"
+	EmailRetrying = "retrying"
+	EmailSent     = "sent"
+	EmailFailed   = "failed"
+)
+
 // Roles a member can hold in a company.
 const (
 	RoleAdmin      = "admin"
@@ -39,6 +47,7 @@ func RegisterAll(app *framework.App) {
 	app.Entity("invites", invites())
 	app.Entity("jobs", jobs())
 	app.Entity("job_notes", jobNotes())
+	app.Entity("emails", emails())
 }
 
 // companies are the tenants. No route or tool reads this table.
@@ -204,6 +213,33 @@ func jobNotes() entity.EntityConfig {
 			TitleFields: []string{"body"},
 			Columns:     []string{"body", "job_id", "created_at"},
 			Fields:      map[string]entity.FieldDisplay{"job_id": {Label: "Job"}, "body": {Label: "Note"}},
+		},
+	}
+}
+
+// emails is the record of what was sent to customers. The office can read it;
+// only server code writes it.
+func emails() entity.EntityConfig {
+	return entity.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "job_id", Type: schema.Relation, To: "jobs", Required: true},
+			{Name: "recipient", Type: schema.String, Required: true, Max: ptr(254)},
+			{Name: "subject", Type: schema.String, Required: true, Max: ptr(400)},
+			{Name: "text_body", Type: schema.Text},
+			{Name: "html_body", Type: schema.Text},
+			{Name: "status", Type: schema.Enum, Values: []string{EmailQueued, EmailRetrying, EmailSent, EmailFailed}, Default: EmailQueued},
+			{Name: "attempts", Type: schema.Int, Default: 0},
+			{Name: "last_error", Type: schema.Text},
+			{Name: "sent_at", Type: schema.Timestamp},
+		},
+		Relations: []entity.Relation{entity.BelongsTo("job", "jobs", "job_id")},
+		Scope:     perCompany(),
+		Exposure:  &entity.ExposureConfig{Access: entity.AccessControl{Read: "emails:read"}},
+		Display: &entity.DisplayConfig{
+			Singular: "Email", Plural: "Emails",
+			TitleFields: []string{"subject"},
+			Columns:     []string{"subject", "recipient", "status", "attempts", "sent_at"},
+			NoBulk:      true, NoDuplicate: true,
 		},
 	}
 }

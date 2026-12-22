@@ -19,7 +19,7 @@ export async function startApp(extraEnv = {}) {
   const port = await freePort();
   const env = {
     ...process.env, GOFASTR_DEV: '', GOFASTR_DOTENV: 'off', PORT: `localhost:${port}`,
-    DATABASE_URL: `file:${join(dir, 'app.db')}`, DATA_DIR: dir,
+    DATABASE_URL: `file:${join(dir, 'app.db')}`, DATA_DIR: dir, SMTP_HOST: '127.0.0.1', SMTP_PORT: '9',
     JWT_SECRET: randomBytes(32).toString('hex'), GOFASTR_SECRET: randomBytes(32).toString('hex'), ...extraEnv,
   };
   const proc = spawn(resolve('bin/fieldops'), [], { env });

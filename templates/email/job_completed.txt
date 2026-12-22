@@ -1,0 +1,7 @@
+Subject: {{.Job}} is complete
+
+Hello {{.Customer}},
+
+{{.Company}} has finished "{{.Job}}".
+
+Reply to your contact at {{.Company}} if anything still needs attention.
