@@ -3,6 +3,7 @@ package entity
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -243,6 +244,38 @@ func (c TimestampColumn) Lte(v any) Condition { return c.compare(" <= $1", v) }
 
 func (c TimestampColumn) compare(op string, v any) Condition {
 	return Condition{sql: c.name() + op, args: []any{schema.TimestampArg(v)}, timestamps: []string{string(c.rawColumn)}}
+}
+
+// DateColumn is a DATE column. A time.Time, *time.Time or RFC 3339 string
+// binds as the day its own clock shows; anything else binds as given.
+type DateColumn struct{ rawColumn }
+
+func NewDateColumn(name string) DateColumn { return DateColumn{rawColumn: rawColumn(name)} }
+
+func (c DateColumn) Eq(v any) Condition  { return c.compare(" = $1", v) }
+func (c DateColumn) Gt(v any) Condition  { return c.compare(" > $1", v) }
+func (c DateColumn) Gte(v any) Condition { return c.compare(" >= $1", v) }
+func (c DateColumn) Lt(v any) Condition  { return c.compare(" < $1", v) }
+func (c DateColumn) Lte(v any) Condition { return c.compare(" <= $1", v) }
+
+func (c DateColumn) compare(op string, v any) Condition {
+	return Condition{sql: c.name() + op, args: []any{dayArg(v)}}
+}
+
+func dayArg(v any) any {
+	switch t := v.(type) {
+	case time.Time:
+		return t.Format(time.DateOnly)
+	case *time.Time:
+		if t != nil {
+			return t.Format(time.DateOnly)
+		}
+	case string:
+		if parsed, err := time.Parse(time.RFC3339, t); err == nil {
+			return parsed.Format(time.DateOnly)
+		}
+	}
+	return v
 }
 
 // UUIDColumn is a UUID or text identity column.

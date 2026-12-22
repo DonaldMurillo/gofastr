@@ -214,6 +214,7 @@ Code generation (`gofastr generate`) emits a typed Go repository for each entity
 - `<Entity>` struct with typed fields and JSON tags matching the wire contract
 - `<Entity>Patch` struct with pointer fields for partial updates (omitting state-managed fields when `States` owns them — see [States](states.md))
 - Typed `Create`, `Get`, `List`, `Update`, `Delete`, and relation helpers that run through the same hooks and scopes
+- One typed column per filterable field for `Query().Where(...)`, such as `InvoicesDueOn.Lt(time.Now())`. A `date` field gets a `framework.DateColumn` (`framework.NewDateColumn`), which compares by day: a `time.Time` stands for the day its own clock shows. A `timestamp` field gets a `framework.TimestampColumn`, which compares to the microsecond in UTC
 
 See [Codegen](codegen.md) and [App specs](app-spec.md) for generating typed packages and hooks.
 

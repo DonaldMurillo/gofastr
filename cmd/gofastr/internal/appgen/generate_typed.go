@@ -68,8 +68,10 @@ func columnConstructor(value string) string {
 		return "framework.NewFloatColumn"
 	case "bool", "boolean":
 		return "framework.NewBoolColumn"
-	case "timestamp", "datetime", "date":
+	case "timestamp", "datetime":
 		return "framework.NewTimestampColumn"
+	case "date":
+		return "framework.NewDateColumn"
 	case "uuid", "relation":
 		return "framework.NewUUIDColumn"
 	default:

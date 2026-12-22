@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=0692d9635c65d236
+//gofastr:generated generator=app kind=scaffold version=dev sum=31a556d322846fe0
 
 package entities
 
@@ -75,8 +75,8 @@ var (
 	SubscriptionsPlanId     = framework.NewUUIDColumn("plan_id")
 	SubscriptionsStatus     = framework.NewEnumColumn[SubscriptionsStatusValue]("status")
 	SubscriptionsMrr        = framework.NewFloatColumn("mrr")
-	SubscriptionsStartedOn  = framework.NewTimestampColumn("started_on")
-	SubscriptionsRenewsOn   = framework.NewTimestampColumn("renews_on")
+	SubscriptionsStartedOn  = framework.NewDateColumn("started_on")
+	SubscriptionsRenewsOn   = framework.NewDateColumn("renews_on")
 	SubscriptionsUserId     = framework.NewStringColumn("user_id")
 )
 
