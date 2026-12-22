@@ -137,14 +137,17 @@ func TestReloadsEndWhenTwoServersTakeTurns(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "1")
 	t.Setenv("GOFASTR_DEV_SWAP", "0")
 	b := firstBuild()
-	// The page counts: a browser asks twice when a connection closes on it.
-	b.head = `<script>sessionStorage.setItem('loads', 1 + Number(sessionStorage.getItem('loads')))</script>`
 	servers := []http.Handler{b.handler(t), b.handler(t)}
 	var loads, streams atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case dev.LiveReloadStreamURL:
-			servers[streams.Add(1)%2].ServeHTTP(w, r)
+			// Cut the stream alone: a page cut off while it loads leaves the
+			// browser's error page.
+			ctx, end := context.WithTimeout(r.Context(), 250*time.Millisecond)
+			defer end()
+			servers[streams.Add(1)%2].ServeHTTP(w, r.WithContext(ctx))
+			panic(http.ErrAbortHandler)
 		case "/":
 			servers[loads.Add(1)%2].ServeHTTP(w, r)
 		default:
@@ -154,13 +157,12 @@ func TestReloadsEndWhenTwoServersTakeTurns(t *testing.T) {
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitReady(chromedp.CSS("#greeting")))
-	for range 12 {
-		srv.CloseClientConnections()
-		time.Sleep(250 * time.Millisecond)
+	for deadline := time.Now().Add(30 * time.Second); streams.Load() <= 12; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the page asked for %d streams in 30s, want more than 12", streams.Load())
+		}
 	}
-	var n int
-	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`Number(sessionStorage.getItem('loads'))`, &n))
-	if n < 2 || n > 3 {
+	if n := loads.Load(); n < 2 || n > 3 {
 		t.Errorf("the page loaded %d times, want the visit and one or two reloads, one for each server", n)
 	}
 }
