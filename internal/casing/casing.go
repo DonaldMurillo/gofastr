@@ -63,7 +63,6 @@ func ToCamel(s string) string { return camelCache.get(s) }
 // ToSnake converts camelCase to snake_case ("authorId" to "author_id").
 func ToSnake(s string) string { return snakeCache.get(s) }
 
-// UpperFirst returns s with its first letter, of any alphabet, capitalized.
 func UpperFirst(s string) string {
 	r, size := utf8.DecodeRuneInString(s)
 	if r == utf8.RuneError {

@@ -17,7 +17,6 @@ var UnreadableDSNs = []string{
 	`"postgres://u:hunter2@h/db"`,
 }
 
-// HidesUnreadableDSN checks text, the output for one of UnreadableDSNs.
 func HidesUnreadableDSN(t testing.TB, what, text string) {
 	t.Helper()
 	if strings.Contains(text, unreadablePassword) {
