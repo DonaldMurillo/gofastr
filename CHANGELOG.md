@@ -131,6 +131,9 @@ few lines, and link the PR or the docs page for the rest.
   `l.RouteArea`, or bind a `route.*` signal. For a read that never reaches
   the markup, add `//gofastr:allow(layoutfunc) <reason>` to its line. See
   [Layouts](framework/docs/content/layouts.md).
+- **A page left for another keeps its event stream closed.** A DOM change
+  still being scanned when the page was hidden could reopen the stream, so
+  a page in the back/forward cache held one of the browser's connections.
 - **An idle `/{table}/_events` stream sends a heartbeat comment** each time
   the caller's access is checked again, so proxies no longer drop a quiet
   connection.
