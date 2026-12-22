@@ -89,6 +89,7 @@ An edit is made for the record the server rendered there. If your script, a serv
 - the text, and the order of the elements
 - an element the page added that has text, or that took the place of another
 - an `id`, `href`, `src`, `srcset`, `poster`, `data`, `alt`, `title`, `action`, `method`, `data-cui-rpc` or `data-param-*` attribute, or a picture in a `style` attribute
+- a `data-` attribute of your own that ends in `id`, `key` or `slug`, such as `data-user-id`
 
 A part the page removed does not count, nor does a class or any other attribute. Three kinds of element may show something else, as long as your edit is not inside them:
 
