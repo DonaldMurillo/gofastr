@@ -155,7 +155,7 @@
     const n = at.size && [...el.querySelectorAll(P)].find((x) => at.has(name(x))), by = n ? n.getBoundingClientRect().top - at.get(name(n)) : 0;
     if (by) scrollBy({ top: by, behavior: 'instant' });
     if (words(el) && words(el) != said) say(words(el));
-    if (inside && !f.isConnected) (bar || to && el.querySelector(to))?.focus({ preventScroll: true });
+    if (inside && !f.isConnected) (bar || (to ? el.querySelector(to) : null))?.focus({ preventScroll: true });
     if (f === spent) spent = document.activeElement;
     // The scanners read again only what a bump passed.
     const M = NS._moduleScanners || {}, ok = fresh(p.run);

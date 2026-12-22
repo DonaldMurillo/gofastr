@@ -355,6 +355,19 @@ func TestLiveSwapKeepsFocusDetailsAndScroll(t *testing.T) {
 	}
 }
 
+// A focused control nothing names is not looked for again, and the regions after its own still swap.
+func TestLiveSwapGoesOnWithoutANameForTheFocusedControl(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("list", "list") })
+	a := open(t, f)
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`window.__failed = []; addEventListener('error', (e) => __failed.push(e.message)); addEventListener('unhandledrejection', (e) => __failed.push(String(e.reason)));
+window.__old = document.getElementById('focusme'); __old.removeAttribute('id'); __old.focus()`))
+	f.set("42", "priority", "urgent", true)
+	until(t, a, `!window.__old.isConnected`)
+	if got := eval[string](t, a, `[...document.querySelectorAll('[id=sum]')].map((s) => s.textContent).join() + '|' + window.__failed.join()`); got != "urgent: 1,urgent: 1|" {
+		t.Fatalf("both regions and any script error = %q", got)
+	}
+}
+
 // bumpIssues is a batch frame bumping "issues", unkeyed, with no commit id.
 const bumpIssues = `{"b":[{"k":"issues"}]}`
 

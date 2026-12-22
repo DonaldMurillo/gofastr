@@ -30,7 +30,7 @@ pb.Document(print.Document{
 app.RegisterBattery(pb)
 ```
 
-`Build` runs after the access check. Return `print.ErrNotFound` for a missing record and `print.ErrForbidden` when the caller may not see it: the battery answers a plain 404 or 403 page, never a stack trace. Set `Config.Refuse` to answer a 401, 403 or 404 yourself, for example with `uihost.ServeNotFound`, so a dead link shows the app's own page. It is unset by default.
+`Build` runs after the access check. Return `print.ErrNotFound` for a missing record and `print.ErrForbidden` when the caller may not see it: the battery answers a plain 404 or 403 page, never a stack trace. Set `Config.Refuse` to answer a 401, 403 or 404 yourself, for example with `uihost.ServeNotFound`, so a dead link shows the app's own page. It is unset by default. `File` never calls it and returns the error.
 
 This mounts `GET /print/invoice/{id}` (HTML) and `GET /print/invoice/{id}/pdf` (`501` for admitted callers until a `PDFRenderer` is wired). Link to printable pages in a new tab with `pb.PrintLink(ctx, "invoice", map[string]string{"id": inv.ID}, "Print invoice")` (set `Document.AutoPrint: true` to open the browser print dialog via a CSP-safe external script).
 
