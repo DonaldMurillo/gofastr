@@ -126,6 +126,10 @@ invariants:
     enforced_by:
       - test: core/migrate.TestDownChecksEveryTargetBeforeRollback
       - test: core/migrate.TestDownRefusesMigrationWithoutDown
+  - id: create-table-leaves-an-old-key
+    rule: CreateMigrationsTable takes no lock, so on a tracking table that already exists it adds a missing checksum or dirty column and leaves the group_name column and the key as they are, even for a runner with a named group.
+    enforced_by:
+      - test: core/migrate.TestRT_CreateTableLeavesPlainTableAlone
 decisions:
   - id: groups-only-when-used
     date: 2026-11-19

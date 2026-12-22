@@ -23,7 +23,7 @@ import (
 // ---- group-aware sqlmock helpers (Postgres dialect) ----
 
 // expectCreateTableGA expects the group-aware CREATE TABLE plus the three
-// backfill ALTERs ensureTrackingColumns emits in ga mode (checksum, dirty,
+// backfill ALTERs prepareTable emits in ga mode (checksum, dirty,
 // group_name), in that order.
 func expectCreateTableGA(mock sqlmock.Sqlmock) {
 	mock.ExpectExec("CREATE TABLE IF NOT EXISTS").WillReturnResult(sqlmock.NewResult(0, 0))
