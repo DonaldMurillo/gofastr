@@ -159,6 +159,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`/openapi.json` lists the refusals and read parameters its routes have.**
+  It left out the `400` of a refused delete or move, the `401` of the bulk,
+  export and pick routes, the `429` and `503` of `_events`, the `403` of a
+  public entity's reads and form posts, the error body of a refused `_batch`,
+  `?where=` on lists and `?trashed=` on a single read.
 - **`migrate generate` handles a rename hint whose old name is in use again.**
   A hint in `Renames` stays in the code after its rename has run. When a new
   column took the old name, every later file repeated the rename and failed to

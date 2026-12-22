@@ -104,6 +104,15 @@ invariants:
     rule: Each JSON-body write documents 413 and 415, and every status the routes answer appears on its operation.
     enforced_by:
       - test: framework.TestOpenAPI_DocumentsEveryRefusalTheRoutesAnswer
+  - id: refusals-outside-the-body-documented
+    rule: A delete and a move document 400, the bulk, export and pick routes the 401 they answer, a public entity's reads (when it has a relation to include) and form writes 403, _events 429 and 503, and a _batch 400 names the Error body beside the results.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsSiblingRefusals
+      - test: framework.TestOpenAPI_DocumentsEventStreamRefusals
+  - id: read-controls-documented
+    rule: The list operation documents where, and the single read of a soft-delete entity, and only of one, documents trashed.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsWhereAndTrashedReads
 decisions:
   - id: prefix-in-path-keys
     date: 2026-11-17
