@@ -19,6 +19,24 @@
     (el.matches(S) || el.querySelector(S)) && document.querySelector('[data-hui-sortable-item]:is(.is-grabbed,.is-dragging)') ||
     [...el.querySelectorAll('input,textarea')].some((i) => !/^(checkbox|radio|button|submit|reset|hidden|image|file|range|color)$/.test(i.type) && i.value != i.defaultValue);
 
+  // Content a swap brings is as old as the sync that asked for it, which
+  // a slow answer or an edit can put well behind the bumps heard since.
+  // hits holds the run (L.runs) of the last bump per address and tag: ''
+  // for either is any, '*' an unkeyed bump. floor is the run of the last
+  // one dropped past HM.
+  const hits = new Map(), HM = 4096;
+  let floor = -1;
+  L.log = (k, r) => {
+    for (const a of [k, '']) for (const t of ['', ...(r || ['*'])]) { const x = a + ' ' + t; hits.delete(x); hits.set(x, L.runs()); }
+    for (const [x, n] of hits) { if (hits.size <= HM) break; floor = n; hits.delete(x); }
+  };
+  // fresh says whether an element that run n read is still current: no
+  // bump since would have reached it. A field follows no address.
+  const fresh = (n) => (el) => {
+    const t = el.getAttribute('data-cui-live-rt');
+    return n > floor && !(el.hasAttribute('data-cui-live-field') ? [''] : L.chs(el)).some((a) => (t == null ? [''] : ['*', t]).some((x) => hits.get(a + ' ' + x) >= n));
+  };
+
   function flush() {
     for (const el of waiting) if (!el.isConnected) waiting.delete(el); else if (!busyIn(el)) { swap(el, later.get(el)); later.delete(el); waiting.delete(el); }
   }
@@ -53,10 +71,11 @@
   // says no clear raced it. New content waits in later until the region
   // is free.
   L.take = async (d, regs, ok) => {
+    const run = L.runs();
     for (const n of d.gone || []) for (const el of regs[n] || []) if (ok(el)) L.empty(el);
     const parts = Object.entries(d.regions || {}).flatMap(([n, p]) => typeof p?.html == 'string' ? (regs[+n] || []).map((el) => [el, p]) : []);
     if (parts.length) await NS._cssReady?.(parts.map((x) => x[1].html).join(''));
-    for (const [el, p] of parts) if (ok(el)) { later.set(el, p); waiting.add(el); }
+    for (const [el, p] of parts) if (ok(el)) { later.set(el, { ...p, run }); waiting.add(el); }
     flush();
   };
 
@@ -88,10 +107,9 @@
       if (n) { n.scrollTop = top; n.scrollLeft = left; }
     }
     if (to && !f.isConnected) el.querySelector(to)?.focus({ preventScroll: true });
-    // What the swap brought was rendered just now: the scanners take it
-    // as fresh, so it is not read again.
-    const M = NS._moduleScanners || {};
-    M['live-field']?.(el, 1); M['live-value']?.(el, 1); M.live?.(el, 1);
+    // The scanners read again only what a bump passed.
+    const M = NS._moduleScanners || {}, ok = fresh(p.run);
+    M['live-field']?.(el, ok); M['live-value']?.(el, ok); M.live?.(el, ok);
   }
 
   // An edit that ends lets a waiting region in: a key (Escape, or the
