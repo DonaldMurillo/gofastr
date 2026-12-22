@@ -128,6 +128,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A failed inbound webhook on Postgres is marked failed whatever its
+  error says.** An error quoting a NUL byte or invalid UTF-8 made Postgres
+  refuse the whole update, so the event stayed `processing` or `received`.
+  The new `textsafe.StorableText` rewrites such text for the outbox,
+  inbound events and stored delivery responses. A NUL in a stored delivery
+  response now reads as `U+FFFD`, not `%00`.
 - **The Replace form of a masked Decimal or Float field takes fractions.**
   The record screen drew the input without a step, so the browser accepted
   whole numbers only and refused `12.50`.

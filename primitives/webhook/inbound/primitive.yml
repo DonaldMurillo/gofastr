@@ -72,6 +72,11 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestIngestKeepsDedupeKeyWhenSenderHangsUp
       - test: battery/webhook.TestIngestMarksRefusedEnqueueWhenSenderHangsUp
+  - id: envelope-error-is-storable
+    rule: The LastError of a failed envelope, from the handler or a refused enqueue, goes through textsafe.StorableText, so an error quoting NUL or invalid UTF-8 cannot make Postgres refuse the failed status with it.
+    enforced_by:
+      - test: battery/webhook.TestInboundFailureWithUnstorableErrorIsRecorded
+      - test: battery/webhook.TestIngestRefusalWithUnstorableErrorIsRecorded
 decisions:
   - id: no-unique-dedupe-constraint
     date: 2026-11-20

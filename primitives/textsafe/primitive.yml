@@ -65,6 +65,15 @@ invariants:
       - test: core/textsafe.TestScrubControlBytesEncodesC1AndBidiRunes
       - test: core/textsafe.TestScrubControlBytesStrayHighBytes
       - test: core/textsafe.TestNeedsControlScrubIsSupersetOfEncoder
+  - id: one-storable-rewrite
+    rule: StorableText puts U+FFFD for each NUL and each run of invalid UTF-8 and passes the rest through ScrubControlBytes, so its result always satisfies Storable; the outbox's last_error, an inbound envelope's error and a delivery's stored response body go through it.
+    enforced_by:
+      - test: core/textsafe.TestStorableText
+    judge: Does this change make untrusted text safe for a database column with its own ToValidUTF8 or NUL replacement instead of textsafe.StorableText?
+    applies:
+      - framework/outbox/outbox.go
+      - battery/webhook/webhook.go
+      - battery/webhook/inbound.go
   - id: scrubs-share-lowercase-byte-encoding
     rule: The log scrub and SMTP header scrub emit a percent sign and two lowercase hexadecimal digits for each byte they escape.
     enforced_by:
