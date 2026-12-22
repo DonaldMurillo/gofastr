@@ -1,0 +1,127 @@
+// Package entities declares the data model.
+package entities
+
+import (
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+// RegisterAll registers every entity with the app.
+func RegisterAll(app *framework.App) {
+	app.Entity("customers", customers())
+	app.Entity("sites", sites())
+	app.Entity("technicians", technicians())
+	app.Entity("jobs", jobs())
+}
+
+func customers() framework.EntityConfig {
+	return framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "name", Type: schema.String, Required: true, Max: ptr(200.0)},
+			{Name: "email", Type: schema.String, Max: ptr(254.0)},
+			{Name: "phone", Type: schema.String, Max: ptr(40.0)},
+			{Name: "created_at", Type: schema.Timestamp, AutoGenerate: schema.AutoTimestamp},
+			{Name: "updated_at", Type: schema.Timestamp, AutoGenerate: schema.AutoTimestamp},
+		},
+		Relations: []framework.Relation{
+			{Type: framework.RelHasMany, Name: "sites", Entity: "sites", ForeignKey: []string{"customer_id"}},
+			{Type: framework.RelHasMany, Name: "jobs", Entity: "jobs", ForeignKey: []string{"customer_id"}},
+		},
+		SearchFields: []string{"name", "email", "phone"},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true)},
+		Display: &framework.DisplayConfig{
+			Singular: "Customer", Plural: "Customers",
+			TitleFields: []string{"name"},
+			Columns:     []string{"name", "email", "phone"},
+		},
+	}
+}
+
+func sites() framework.EntityConfig {
+	return framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "name", Type: schema.String, Required: true, Max: ptr(200.0)},
+			{Name: "address", Type: schema.String, Required: true, Max: ptr(400.0)},
+			{Name: "customer_id", Type: schema.Relation, To: "customers", Required: true},
+			{Name: "created_at", Type: schema.Timestamp, AutoGenerate: schema.AutoTimestamp},
+			{Name: "updated_at", Type: schema.Timestamp, AutoGenerate: schema.AutoTimestamp},
+		},
+		Relations: []framework.Relation{
+			{Type: framework.RelManyToOne, Name: "customer", Entity: "customers", ForeignKey: []string{"customer_id"}},
+			{Type: framework.RelHasMany, Name: "jobs", Entity: "jobs", ForeignKey: []string{"site_id"}},
+		},
+		SearchFields: []string{"name", "address"},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true)},
+		Display: &framework.DisplayConfig{
+			Singular: "Site", Plural: "Sites",
+			TitleFields: []string{"name"},
+			Columns:     []string{"name", "address", "customer_id"},
+		},
+	}
+}
+
+func technicians() framework.EntityConfig {
+	return framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "name", Type: schema.String, Required: true, Max: ptr(200.0)},
+			{Name: "phone", Type: schema.String, Max: ptr(40.0)},
+			{Name: "created_at", Type: schema.Timestamp, AutoGenerate: schema.AutoTimestamp},
+			{Name: "updated_at", Type: schema.Timestamp, AutoGenerate: schema.AutoTimestamp},
+		},
+		Relations: []framework.Relation{
+			{Type: framework.RelHasMany, Name: "jobs", Entity: "jobs", ForeignKey: []string{"technician_id"}},
+		},
+		SearchFields: []string{"name", "phone"},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true)},
+		Display: &framework.DisplayConfig{
+			Singular: "Technician", Plural: "Technicians",
+			TitleFields: []string{"name"},
+			Columns:     []string{"name", "phone"},
+		},
+	}
+}
+
+// JobStatuses lists every job status in board order.
+var JobStatuses = []string{"scheduled", "en_route", "in_progress", "completed", "cancelled"}
+
+func jobs() framework.EntityConfig {
+	return framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "title", Type: schema.String, Required: true, Max: ptr(200.0)},
+			{Name: "description", Type: schema.Text},
+			{Name: "status", Type: schema.Enum, Values: JobStatuses, Default: "scheduled"},
+			{Name: "customer_id", Type: schema.Relation, To: "customers", Required: true},
+			{Name: "site_id", Type: schema.Relation, To: "sites"},
+			{Name: "technician_id", Type: schema.Relation, To: "technicians"},
+			{Name: "scheduled_for", Type: schema.Date},
+			{Name: "completed_at", Type: schema.Timestamp},
+			{Name: "created_at", Type: schema.Timestamp, AutoGenerate: schema.AutoTimestamp},
+			{Name: "updated_at", Type: schema.Timestamp, AutoGenerate: schema.AutoTimestamp},
+		},
+		Relations: []framework.Relation{
+			{Type: framework.RelManyToOne, Name: "customer", Entity: "customers", ForeignKey: []string{"customer_id"}},
+			{Type: framework.RelManyToOne, Name: "site", Entity: "sites", ForeignKey: []string{"site_id"}},
+			{Type: framework.RelManyToOne, Name: "technician", Entity: "technicians", ForeignKey: []string{"technician_id"}},
+		},
+		SearchFields: []string{"title", "description"},
+		Exposure:     &framework.ExposureConfig{CRUD: ptr(true)},
+		States: &framework.StatesConfig{
+			Field:   "status",
+			Initial: []string{"scheduled"},
+			Transitions: []framework.Transition{
+				{Key: "dispatch", Label: "En route", From: []string{"scheduled"}, To: "en_route"},
+				{Key: "start", Label: "Start work", From: []string{"scheduled", "en_route"}, To: "in_progress"},
+				{Key: "complete", Label: "Complete", From: []string{"in_progress"}, To: "completed", Stamp: "completed_at"},
+				{Key: "cancel", Label: "Cancel job", From: []string{"scheduled", "en_route", "in_progress"}, To: "cancelled", Variant: "danger"},
+			},
+		},
+		Display: &framework.DisplayConfig{
+			Singular: "Job", Plural: "Jobs",
+			TitleFields: []string{"title"},
+			Columns:     []string{"title", "status", "customer_id", "technician_id", "scheduled_for"},
+			Facets:      []string{"status"},
+		},
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
