@@ -27,9 +27,12 @@ var agentShutdownWait = agentTurnWaitDelay + 3*time.Second
 
 const maxAgentStdout = 4 << 20
 
-func countToolsAndErrors(l *live.Live) (calls, errors int) {
+func countToolsAndErrors(l *live.Live, since time.Time) (calls, errors int) {
 	l.ReadSession(func(sess *journal.Session) {
 		for _, e := range sess.Chat {
+			if e.Timestamp.Before(since) {
+				continue
+			}
 			if e.Kind == journal.KindToolCall {
 				calls++
 			}
@@ -104,16 +107,8 @@ func runAgentWatcher(ctx context.Context, logger *log.Logger, l *live.Live, tool
 			if !ok {
 				return
 			}
-			if ev.Kind != string(journal.KindChatUser) {
-				continue
-			}
-			text, acpSession := chatTextByEntryID(l, ev.EntryID)
-			if text == "" || acpSession != "" {
-				continue
-			}
-
-			adapter := store.Get()
-			if adapter.BuildArgs == nil {
+			adapter, text := store.Get(), watchedMessage(l, ev)
+			if text == "" || adapter.BuildArgs == nil {
 				continue
 			}
 
@@ -121,23 +116,33 @@ func runAgentWatcher(ctx context.Context, logger *log.Logger, l *live.Live, tool
 			reg := store.SetTurnCancel(cancel)
 
 			turns.Add(1)
-			go func(turnCtx context.Context, cancel context.CancelCauseFunc, reg *turnCancel, text string, adapter Adapter) {
+			go func() {
 				defer turns.Done()
 				defer cancel(nil)
 				l.Notify("agent_turn_started", adapter.Name)
 				start := time.Now()
-				preToolCount, preErrCount := countToolsAndErrors(l)
 				runOneAgentTurn(turnCtx, logger, tools, adapter, kilnURL, text)
 				store.ClearTurnCancel(reg)
-				postToolCount, postErrCount := countToolsAndErrors(l)
+				calls, errors := countToolsAndErrors(l, start)
 				_ = tools.Chat(context.Background(), protocol.ChatArgs{
 					Role: "assistant",
-					Text: turnSummary(postToolCount-preToolCount, postErrCount-preErrCount, time.Since(start)),
+					Text: turnSummary(calls, errors, time.Since(start)),
 				})
 				l.Notify("agent_turn_ended", adapter.Name)
-			}(turnCtx, cancel, reg, text, adapter)
+			}()
 		}
 	}
+}
+
+func watchedMessage(l *live.Live, ev live.Event) string {
+	if ev.Kind != string(journal.KindChatUser) {
+		return ""
+	}
+	text, acpSession := chatTextByEntryID(l, ev.EntryID)
+	if acpSession != "" {
+		return ""
+	}
+	return text
 }
 
 func waitTurns(turns *sync.WaitGroup, limit time.Duration, logger *log.Logger) {

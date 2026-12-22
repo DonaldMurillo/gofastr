@@ -209,6 +209,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Kiln's chat no longer ends a turn with "-2 tools" when the agent reset the
+  session during it. The line counts the tools of that turn only.
 - `gofastr validate` refuses demo data whose relation names a row that is not
   there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
   value. It used to pass, and the generated app then stopped at its first start
