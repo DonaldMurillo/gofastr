@@ -61,6 +61,10 @@ type SecurityHeadersConfig struct {
 
 	// NoTrustedTypes drops require-trusted-types-for and trusted-types from the default policy.
 	NoTrustedTypes bool
+
+	// MediaSources names more sources the default policy lets audio and video load from, beside
+	// 'self'. Setting it beside ContentSecurityPolicy panics.
+	MediaSources []string
 }
 
 // TrustedTypesPolicy is the Trusted Types policy the runtime creates; the default policy
@@ -83,16 +87,20 @@ type resolvedSecurityHeaders struct {
 
 func resolveSecurityHeaders(cfg SecurityHeadersConfig) resolvedSecurityHeaders {
 	reportURI := strings.TrimSpace(cfg.CSPReportURI)
-	if reportURI != "" && !validCSPReportURI(reportURI) {
+	if reportURI != "" && !bareCSPValue(reportURI) {
 		panic("middleware: SecurityHeadersConfig.CSPReportURI " + strconv.Quote(reportURI) +
 			" is not a bare URL: it may not hold a space, quote, comma, semicolon, backslash or control byte")
 	}
 	csp, previewCSP := cfg.ContentSecurityPolicy, ""
+	if csp != "" && len(cfg.MediaSources) > 0 {
+		panic("middleware: SecurityHeadersConfig.MediaSources has no effect beside ContentSecurityPolicy: " +
+			"add the media-src directive to ContentSecurityPolicy or drop it to use the default policy")
+	}
 	if csp == "" {
-		csp = defaultCSP(reportURI, true, "")
+		csp = defaultCSP(reportURI, true, "", cfg.MediaSources)
 		if !cfg.NoTrustedTypes {
-			csp = defaultCSP(reportURI, false, TrustedTypesDirectives(cfg.TrustedTypesPolicies...))
-			previewCSP = defaultCSP(reportURI, false, previewTrustedTypes)
+			csp = defaultCSP(reportURI, false, TrustedTypesDirectives(cfg.TrustedTypesPolicies...), cfg.MediaSources)
+			previewCSP = defaultCSP(reportURI, false, previewTrustedTypes, cfg.MediaSources)
 		}
 	}
 	reportingEndpoints := ""
@@ -125,13 +133,16 @@ func defaultString(val, fallback string) string {
 	return val
 }
 
-func defaultCSP(reportURI string, noTrustedTypes bool, trustedTypes string) string {
+func defaultCSP(reportURI string, noTrustedTypes bool, trustedTypes string, mediaSources []string) string {
 	src := "'self'"
 	if reportURI != "" {
 		src += " 'report-sample'"
 	}
 	csp := "default-src " + src + "; img-src 'self' data:; object-src 'none'; worker-src 'self'; " +
 		"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	if media := MediaSrcDirective(mediaSources...); media != "" {
+		csp += "; " + media
+	}
 	if !noTrustedTypes {
 		csp += "; " + trustedTypes
 	}
@@ -192,7 +203,25 @@ func isLinkPreviewFetcher(ua string) bool {
 	return strings.Contains(ua, "facebookexternalhit/") || strings.Contains(ua, "Twitterbot/")
 }
 
-func validCSPReportURI(u string) bool {
+// MediaSrcDirective returns media-src 'self' then each source once, "" for none, and panics on a malformed source.
+func MediaSrcDirective(sources ...string) string {
+	if len(sources) == 0 {
+		return ""
+	}
+	list := []string{"'self'"}
+	for _, s := range sources {
+		if s == "" || !bareCSPValue(s) {
+			panic("middleware: media source " + strconv.Quote(s) +
+				" is not a bare CSP source: it may not be blank or hold a space, quote, comma, semicolon, backslash or control byte")
+		}
+		if !slices.Contains(list, s) {
+			list = append(list, s)
+		}
+	}
+	return "media-src " + strings.Join(list, " ")
+}
+
+func bareCSPValue(u string) bool {
 	for i := 0; i < len(u); i++ {
 		switch c := u[i]; {
 		case c <= ' ' || c == 0x7f, c == '"', c == '\'', c == ',', c == ';', c == '\\':

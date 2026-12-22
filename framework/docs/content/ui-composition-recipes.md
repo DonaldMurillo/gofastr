@@ -20,8 +20,9 @@ layout primitive (`app.NewLayout`, outlets, fills, route areas —
 see [layouts](layouts.md)), composed out of `framework/ui` components.
 **There is no layout constructor in `framework/ui`** and the framework
 ships no ready-made layouts: a page shape is your layout declared with
-the primitive, not an export. Real apps, not fixtures, carry each
-shape.
+the primitive, not an export. `examples/meridian` carries the app shell
+(`app.go`, `appLayout`) and the marketing site (`marketingLayout`);
+`internal/testapps/layoutlab` holds the test fixtures for every shape.
 
 ### App shell
 
@@ -34,7 +35,8 @@ are static chrome; a crumbs area follows the route server-side; a
 toolbar outlet and an aside outlet are the page's own regions; the
 primary slot is the route's screen.
 
-From `examples/site/tracker/tracker.go`:
+A shell with a toolbar outlet, a deferred aside outlet and a crumbs
+route area:
 
 <!-- gofastr:compile
 import "context"
@@ -90,11 +92,12 @@ func buildShell(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 ```
 
 `nav` is the rendered `ui.Sidebar`. `appBar` is the app's own package,
-not a framework component: `examples/site/tracker/appbar` is one Go file
-that renders the `html.Header` banner landmark (brand, search,
-notifications, theme toggle, the sidebar's drawer trigger) and an
-owned style sheet that holds the bar at `--size-header-height`, the
-token the row's viewport mode subtracts. `Aside` releases
+not a framework component: one Go file that renders the `html.Header`
+banner landmark (brand, search, notifications, theme toggle, the
+sidebar's drawer trigger) and an owned style sheet that holds the bar
+at `--size-header-height`, the token the row's viewport mode subtracts.
+`gofastr generate package siteheader` copies a canonical bar to start
+from. `Aside` releases
 its column when the outlet is empty. `Viewport` keeps desktop scroll
 inside the row's regions and returns to document flow on phones.
 
@@ -114,8 +117,8 @@ layer's primary. The layer key embeds the resolved value, so one
 project's list is kept across its pages and re-rendered when the
 entity changes.
 
-From `examples/site/tracker` (`screens.go`, `newProjectLayout` +
-`buildProject`):
+A project layer that keeps its issue list across the project's issue
+pages:
 
 <!-- gofastr:compile
 import "context"
@@ -171,9 +174,9 @@ func buildProject(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 ```
 
 The list scrolls independently and keeps its DOM across detail navigation.
-On phones the detail stacks above the list. Tracker adds a `FilterToolbar`
-GET form: Apply filters on the server; issue links retain the filter query.
-Tracker opts into `MobileSinglePane: true` and wraps its unselected index
+On phones the detail stacks above the list. A `FilterToolbar` GET form
+above the list filters on the server; the issue links keep the filter
+query. Opt into `MobileSinglePane: true` and wrap the unselected index
 in `ui.ListDetailPlaceholder`. That gives the phone journey: list on the
 project index, detail on an issue. `BackHref: "/projects/" + slug` and
 `BackLabel: "Back to issues"` add the way back: ListDetail renders the
@@ -182,8 +185,8 @@ it only on a phone with a selected detail. Setting `BackHref` without
 `MobileSinglePane` panics.
 
 `ui.ListDetail` fills the column the content row gives it, so the
-frame sets the panes' width. Tracker's row uses `Viewport: true` and
-leaves the aside outlet unfilled on screens without a context panel
+frame sets the panes' width. Set `Viewport: true` on the row and
+leave the aside outlet unfilled on screens without a context panel
 (an empty aside releases its column). With a sidebar, an aside, and no
 width opt-in the detail pane gets roughly 300px at 1280px. A
 marketing-measure page that needs the panes wide drops the reading

@@ -229,6 +229,53 @@ func TestE2E_LiveDashboard_ComputedStatusPill(t *testing.T) {
 	}
 }
 
+// TestE2E_LiveDashboard_StatusPillFollowsTheSignal proves the pill is a
+// ui.StatusPill whose label follows dash.status in the browser: the
+// first paint is the reducer's label for the SSR counts, a click on
+// "Open incident" re-texts the label, and the pill root keeps its
+// marker and live-region attributes through the update.
+func TestE2E_LiveDashboard_StatusPillFollowsTheSignal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	base := siteE2EServer(t)
+	ctx := siteBrowserCtx(t)
+
+	const labelSel = `[data-cui-comp="ui-status-pill"] > [data-cui-signal="dash.status"]`
+	const openBtnSel = `button[data-cui-signal-inc="dash.incidentsOpen:1"]`
+	want := dashStatusLabel(1, 0)
+
+	var before, after, live, atomic string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/examples/live-dashboard"),
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedp.Poll[chromedp.Void](
+			`window.__gofastr && window.__gofastr._reducers && `+
+				`typeof window.__gofastr._reducers['dash.status'] === 'function'`, chromedp.WithPollingInterval(50*1e6)),
+		chromedp.WaitVisible(chromedp.CSS(labelSel)),
+		chromedptest.Into(&before, chromedp.Text(chromedp.CSS(labelSel))),
+		chromedp.Click(chromedp.CSS(openBtnSel)),
+		chromedp.Poll[chromedp.Void](`(() => {
+			const el = document.querySelector('`+labelSel+`');
+			return el && el.textContent === `+strconv.Quote(want)+`;
+		})()`, chromedp.WithPollingInterval(50*1e6)),
+		chromedptest.Into(&after, chromedp.Text(chromedp.CSS(labelSel))),
+		chromedptest.AttrInto(&live, chromedp.AttributeValue(chromedp.CSS(`[data-cui-comp="ui-status-pill"]`), "aria-live")),
+		chromedptest.AttrInto(&atomic, chromedp.AttributeValue(chromedp.CSS(`[data-cui-comp="ui-status-pill"]`), "aria-atomic")),
+	); err != nil {
+		t.Fatalf("live-dashboard status pill run: %v", err)
+	}
+	if first := dashStatusLabel(0, 0); before != first {
+		t.Errorf("pill label before the click = %q, want %q", before, first)
+	}
+	if after != want {
+		t.Errorf("pill label after Open incident = %q, want %q", after, want)
+	}
+	if live != "polite" || atomic != "true" {
+		t.Errorf("pill root aria-live=%q aria-atomic=%q, want polite and true", live, atomic)
+	}
+}
+
 // TestE2E_LiveDashboard_RegionHeadingsSurviveSSEPush catches the
 // regression where the feed/jobs <h2> headings lived INSIDE the
 // data-island wrapper. The runtime does island.innerHTML = payload on

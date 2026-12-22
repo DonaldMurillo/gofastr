@@ -17,10 +17,14 @@ func (b *Builder) policy() string {
 	if p := strings.TrimSpace(b.ContentSecurityPolicy); p != "" {
 		return p
 	}
-	if b.NoTrustedTypes {
-		return staticExportBase
+	policy := staticExportBase
+	if media := middleware.MediaSrcDirective(b.MediaSources...); media != "" {
+		policy += "; " + media
 	}
-	return staticExportBase + "; " + middleware.TrustedTypesDirectives(b.TrustedTypesPolicies...)
+	if b.NoTrustedTypes {
+		return policy
+	}
+	return policy + "; " + middleware.TrustedTypesDirectives(b.TrustedTypesPolicies...)
 }
 
 func checkExportCSP(policy string) error {
