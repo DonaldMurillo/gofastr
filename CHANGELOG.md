@@ -86,6 +86,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr primitives check`, `judge` and `stop` no longer report files that
+  changed only on `origin/main` after your branch started. They compare from
+  the merge base, with `--base <ref>` too. `check --range <ref>` still
+  compares with the ref itself. See [CLI](framework/docs/content/cli.md).
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
 - **iMessage shows link cards.** Apple's preview creates its own

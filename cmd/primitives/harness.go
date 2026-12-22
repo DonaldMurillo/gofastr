@@ -106,7 +106,7 @@ type stopScope struct {
 }
 
 func resolveStopScope(c *primitives.Registry) (stopScope, bool) {
-	base := defaultBaseRef(c.Root)
+	base := changeBase(c.Root, defaultBaseRef(c.Root))
 	changed, err := changedFiles(c.Root, base)
 	if err != nil {
 		return stopScope{gitErr: err}, false

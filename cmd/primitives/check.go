@@ -97,11 +97,12 @@ func resolveCheckFiles(root string, opts primitives.CheckOptions, scope string) 
 	if opts.DiffSpec != "" {
 		return gitNameOnly(root, "diff", "--relative", "--no-renames", "--name-only", "-z", opts.DiffSpec, "--")
 	}
-	files, err := changedFiles(root, scope)
+	base := changeBase(root, scope)
+	files, err := changedFiles(root, base)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(files, func(file string) bool { return commentOnly(root, scope, file) }), nil
+	return slices.DeleteFunc(files, func(file string) bool { return commentOnly(root, base, file) }), nil
 }
 
 func defaultBaseRef(root string) string {
@@ -165,7 +166,7 @@ func readRuleVersions(root string, opts primitives.CheckOptions, scope, file str
 	}
 	beforeRef := scope
 	if opts.DiffSpec == "" {
-		beforeRef = gitMergeBase(root, scope, "HEAD")
+		beforeRef = changeBase(root, scope)
 	}
 	before = read(beforeRef)
 	dir, err := os.OpenRoot(root)
@@ -198,8 +199,19 @@ func defaultHead(ref string) string {
 	return ref
 }
 
-func gitMergeBase(root, a, b string) string {
-	cmd := exec.Command("git", "merge-base", a, b)
+// changeBase returns the commit this change starts from: where HEAD left ref,
+// or, while a merge is open, where the merge commit to come will have left it.
+func changeBase(root, ref string) string {
+	tips := []string{"HEAD"}
+	if exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").Run() == nil {
+		tips = append(tips, "MERGE_HEAD")
+	}
+	return gitMergeBase(root, ref, tips...)
+}
+
+// gitMergeBase returns a itself when it shares no commit with tips.
+func gitMergeBase(root, a string, tips ...string) string {
+	cmd := exec.Command("git", append([]string{"merge-base", a}, tips...)...)
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {

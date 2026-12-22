@@ -12,6 +12,7 @@ code:
   - cmd/primitives/assurance_test.go
   - cmd/primitives/check_test.go
   - cmd/primitives/project_test.go
+  - cmd/primitives/base_test.go
 docs:
   - primitives/README.md
 invariants:
@@ -44,6 +45,12 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestCheckBeforeFirstCommit
       - test: cmd/gofastr/internal/initcmd.TestProjectCommitHookChecksIndex
+  - id: changes-start-at-the-merge-base
+    rule: Check, judge and stop report what changed since the merge base of the base ref and HEAD, committed, staged, unstaged and untracked, and read each file's old side from that commit, so a commit made only on the base ref is not this change. While a merge is uncommitted, MERGE_HEAD counts as merged. A base that shares no commit with HEAD is compared with directly, which reports too much rather than nothing.
+    enforced_by:
+      - test: cmd/primitives.TestChangesStartWhereTheBranchDid
+      - test: cmd/primitives.TestAnOpenMergeOfTheBaseIsNotThisChange
+      - test: cmd/primitives.TestUnrelatedBaseComparesWithTheBaseItself
   - id: project-tool-and-local-hook
     rule: A project that declares the tool gets runnable gofastr primitives hints. Install-hooks installs the staged check only in that checkout and respects existing hooks and core.hooksPath.
     enforced_by:
