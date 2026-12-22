@@ -208,6 +208,29 @@ func TestMarkup(t *testing.T) {
 	}
 }
 
+func TestAWholeTurnGoesItsOwnWay(t *testing.T) {
+	const whole = 2 * math.Pi
+	for _, tc := range []struct {
+		from, to float64
+		turn     canvas.Turn
+		want     float64
+	}{
+		{1, 1 + whole, canvas.Clockwise, 1 + whole},
+		{1, 1 - whole, canvas.Clockwise, 1 + whole},
+		{1, 1 + whole, canvas.Counterclockwise, 1 - whole},
+		{1, 1 - whole, canvas.Counterclockwise, 1 - whole},
+		{1, 1 + math.Pi, canvas.Counterclockwise, 1 + math.Pi},
+		{1, 0, canvas.Clockwise, 0},
+	} {
+		calls := canvas.Record(canvas.Config{Width: 100, Height: 50, Label: "x", Draw: func(c *canvas.Context) {
+			c.Arc(10, 10, 5, tc.from, tc.to, tc.turn)
+		}})
+		if got := calls[0].Args[4].(float64); math.Abs(got-tc.want) > 1e-6 {
+			t.Errorf("an arc from %v to %v, turn %v, ends at %v, want %v", tc.from, tc.to, tc.turn, got, tc.want)
+		}
+	}
+}
+
 func TestMarkupWithNothingExtra(t *testing.T) {
 	got := string(draw(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 10}) }))
 	if strings.Contains(got, "aria-describedby") || !strings.Contains(html.UnescapeString(got), `"font":["400 10px var(--font-body)"]`) {
