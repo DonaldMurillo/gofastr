@@ -52,6 +52,19 @@ func circle(pixels float64) polygon {
 	return out
 }
 
+// along gives the places from 0 to 1 that the lines of a curve go to. The first
+// and the last line are so short that they have the curve's own direction there,
+// for its caps and corners.
+func along(steps int, to func(t float64)) {
+	const short = 1.0 / 4096
+	to(short)
+	for i := 1; i < steps; i++ {
+		to(float64(i) / float64(steps))
+	}
+	to(1 - short)
+	to(1)
+}
+
 func curveSteps(bend float64) int {
 	return int(min(max(math.Ceil(math.Sqrt(bend/(8*flatness))), 8), 1024))
 }
@@ -59,6 +72,8 @@ func curveSteps(bend float64) int {
 type subpath struct {
 	points polygon
 	closed bool
+	// after is set on the one that ClosePath starts.
+	after bool
 }
 
 // path is a list of shapes in picture pixels, curves already made of lines.
@@ -80,10 +95,15 @@ func (p *path) close() {
 		return
 	}
 	last := &p.subs[len(p.subs)-1]
-	if len(last.points) > 1 {
-		last.closed = true
-		p.moveTo(last.points[0])
+	if len(last.points) == 1 {
+		if last.after {
+			return
+		}
+		// The browser draws a dot for a point that is closed.
+		last.points = append(last.points, last.points[0])
 	}
+	last.closed = true
+	p.subs = append(p.subs, subpath{points: last.points[:1:1], after: true})
 }
 
 func (p *path) pen() (at point, ok bool) {
@@ -101,15 +121,13 @@ func (p *path) curveTo(c1, c2, to point) {
 		from = c1
 	}
 	bend := max(math.Hypot(from.x-2*c1.x+c2.x, from.y-2*c1.y+c2.y), math.Hypot(c1.x-2*c2.x+to.x, c1.y-2*c2.y+to.y))
-	steps := curveSteps(6 * bend)
-	for i := 1; i <= steps; i++ {
-		t := float64(i) / float64(steps)
+	along(curveSteps(6*bend), func(t float64) {
 		u := 1 - t
 		p.lineTo(point{
 			u*u*u*from.x + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*to.x,
 			u*u*u*from.y + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*to.y,
 		})
-	}
+	})
 }
 
 func (p *path) quadTo(c, to point) {
@@ -139,12 +157,11 @@ func (p *path) ellipse(m matrix, start, end float64, counterclockwise bool) {
 	if counterclockwise {
 		sweep = -sweep
 	}
-	// A wide line shows the corners of a small arc, so no step turns far.
+	// No step turns further than what a line's join takes for a curve.
 	steps := max(arcSteps(m.size(), sweep), int(math.Ceil(math.Abs(sweep)/0.13)))
-	for i := range steps + 1 {
-		angle := start + sweep*float64(i)/float64(steps)
-		p.lineTo(m.at(math.Cos(angle), math.Sin(angle)))
-	}
+	to := func(t float64) { p.lineTo(m.at(math.Cos(start+sweep*t), math.Sin(start+sweep*t))) }
+	to(0)
+	along(steps, to)
 }
 
 // arcTo rounds the corner at b, between a and c, with a circle of radius r.
@@ -169,26 +186,34 @@ func (p *path) arcTo(m matrix, a, b, c point, r float64) {
 
 func (p *path) rect(m matrix, x, y, w, h float64) {
 	p.moveTo(m.at(x, y))
+	if w == 0 && h == 0 {
+		return
+	}
 	p.lineTo(m.at(x+w, y))
 	p.lineTo(m.at(x+w, y+h))
 	p.lineTo(m.at(x, y+h))
 	p.close()
 }
 
+// roundRect starts at the top left whatever the signs of w and h, and goes the
+// other way round when one of them is negative.
 func (p *path) roundRect(m matrix, x, y, w, h, r float64) {
-	m = m.mul(matrix{math.Copysign(1, w), 0, 0, math.Copysign(1, h), x, y})
-	w, h = math.Abs(w), math.Abs(h)
-	r = min(r, w/2, h/2)
-	if r == 0 {
-		p.rect(m, 0, 0, w, h)
-		return
-	}
+	to := upright(x, y, w, h)
+	m = m.mul(matrix{1, 0, 0, 1, to.X, to.Y})
+	r = min(r, to.W/2, to.H/2)
 	p.moveTo(m.at(r, 0))
-	for i, corner := range []point{{w - r, r}, {w - r, h - r}, {r, h - r}, {r, r}} {
-		start := float64(i-1) * math.Pi / 2
-		p.ellipse(m.mul(matrix{r, 0, 0, r, corner.x, corner.y}), start, start+math.Pi/2, false)
+	first := 0
+	if (w < 0) != (h < 0) {
+		m, to.W, to.H, first = m.mul(matrix{0, 1, 1, 0, 0, 0}), to.H, to.W, 3
+	}
+	for i := range 4 {
+		corner := (first + i) % 4
+		center := [4]point{{to.W - r, r}, {to.W - r, to.H - r}, {r, to.H - r}, {r, r}}[corner]
+		start := float64(corner-1) * math.Pi / 2
+		p.ellipse(m.mul(matrix{r, 0, 0, r, center.x, center.y}), start, start+math.Pi/2, false)
 	}
 	p.close()
+	p.moveTo(m.at(0, 0))
 }
 
 func (p *path) polyline(m matrix, xs, ys []float64) {
@@ -216,4 +241,5 @@ func (p path) polygons() []polygon {
 	return out
 }
 
-func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+// finite is false for a number past float32 too, which is a gap on the page.
+func finite(v float64) bool { return math.Abs(v) <= math.MaxFloat32 }

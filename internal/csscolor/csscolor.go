@@ -13,7 +13,7 @@ import (
 // and an alpha, each from 0 to 1. It reads no color name, var() or
 // color-mix().
 func Parse(s string) (r, g, b, a float64, ok bool) {
-	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.ToLower(strings.Trim(s, space))
 	if strings.HasPrefix(s, "#") {
 		return Hex(s)
 	}
@@ -21,11 +21,12 @@ func Parse(s string) (r, g, b, a float64, ok bool) {
 	if open < 0 || !strings.HasSuffix(s, ")") {
 		return 0, 0, 0, 0, false
 	}
-	comps, alpha, ok := colorArgs(s[open+1 : len(s)-1])
-	if !ok || len(comps) != 3 {
+	name := s[:open]
+	comps, alpha, commas, ok := colorArgs(s[open+1 : len(s)-1])
+	if !ok || len(comps) != 3 || commas && !takesCommas(name, comps) {
 		return 0, 0, 0, 0, false
 	}
-	switch s[:open] {
+	switch name {
 	case "rgb", "rgba":
 		r, g, b, ok = rgb(comps)
 	case "hsl", "hsla":
@@ -76,28 +77,52 @@ func oklch(comps []string) (r, g, b float64, ok bool) {
 	return r, g, b, okL && okC && okH
 }
 
+// takesCommas reports whether the function has the older way of writing its
+// parts, with commas, and these parts keep that way's rules.
+func takesCommas(name string, comps []string) bool {
+	percents := 0
+	for _, c := range comps {
+		if c == "none" {
+			return false
+		}
+		if strings.HasSuffix(c, "%") {
+			percents++
+		}
+	}
+	switch name {
+	case "rgb", "rgba":
+		return percents == 0 || percents == 3
+	case "hsl", "hsla":
+		return percents == 2
+	}
+	return false
+}
+
+// space is what CSS reads as one. Go's strings functions read more.
+const space = " \t\n\r\f"
+
 // colorArgs splits "1, 2, 3, 0.5" or "1 2 3 / 0.5". The two ways do not mix.
-func colorArgs(args string) (comps []string, alpha float64, ok bool) {
+func colorArgs(args string) (comps []string, alpha float64, commas, ok bool) {
 	var alphaPart string
 	var hasAlpha bool
-	if strings.Contains(args, ",") {
+	if commas = strings.Contains(args, ","); commas {
 		comps = strings.Split(args, ",")
 		if hasAlpha = len(comps) == 4; hasAlpha {
 			alphaPart, comps = comps[3], comps[:3]
 		}
 		for i, c := range comps {
-			comps[i] = strings.TrimSpace(c)
+			comps[i] = strings.Trim(c, space)
 		}
 	} else {
 		args, alphaPart, hasAlpha = strings.Cut(args, "/")
-		comps = strings.Fields(args)
+		comps = strings.FieldsFunc(args, func(r rune) bool { return strings.ContainsRune(space, r) })
 	}
-	alpha = 1
-	if hasAlpha {
-		alpha, ok = cssNumber(strings.TrimSpace(alphaPart), 1)
-		return comps, alpha, ok
+	if !hasAlpha {
+		return comps, 1, commas, true
 	}
-	return comps, alpha, true
+	alphaPart = strings.Trim(alphaPart, space)
+	alpha, ok = cssNumber(alphaPart, 1)
+	return comps, alpha, commas, ok && !(commas && alphaPart == "none")
 }
 
 // number is how CSS writes one: Go also reads "nan", "1_000" and "1.".
@@ -119,6 +144,9 @@ func cssNumber(s string, full float64) (float64, bool) {
 }
 
 func cssHue(s string) (float64, bool) {
+	if s == "none" {
+		return 0, true
+	}
 	scale := 1.0
 	switch {
 	case strings.HasSuffix(s, "%"):
@@ -133,7 +161,7 @@ func cssHue(s string) (float64, bool) {
 		s, scale = strings.TrimSuffix(s, "rad"), 180/math.Pi
 	}
 	v, ok := cssNumber(s, 360)
-	return v * scale, ok
+	return v * scale, ok && s != "none"
 }
 
 func clamp01(v float64) float64 { return math.Max(0, math.Min(1, v)) }

@@ -32,6 +32,14 @@ const (
 
 func run(js string) chromedp.Action[chromedp.Void] { return chromedp.Evaluate[chromedp.Void](js) }
 
+// focusOn makes a page that nobody looks at report where its focus goes.
+var focusOn = chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true})
+
+// hover moves the pointer with no button down.
+func hover(x, y float64) chromedp.Action[chromedp.Void] {
+	return chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: moved, X: x, Y: y, Button: input.MouseButtonNone})
+}
+
 func ask(t *testing.T, tab context.Context, js string) string {
 	t.Helper()
 	var got string
@@ -80,6 +88,103 @@ func TestAnUnsentBoxSurvivesAnUpdate(t *testing.T) {
 	if after := ask(t, tab, markJS); before != "42% 40% 20% 20%" || after != before {
 		t.Errorf("the box moved from %s to %s before it was sent", before, after)
 	}
+}
+
+// Its box is the reader's while they are at it. When they leave it for a
+// button that takes it away, the answer does.
+func TestAnUnsentBoxGoesWhenTheReaderLeaves(t *testing.T) {
+	tab := slideTab(t, focusOn)
+	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), run(`document.querySelector('main a').focus()`))
+	if got := ask(t, tab, markJS); got != "40% 40% 20% 20%" {
+		t.Errorf("the box went to %s when the focus left it", got)
+	}
+	chromedptest.MustDo(t, tab, swapSlide(slide(0, "", canvas.Rect{})), run(focusArea), chromedp.KeyEvent(kb.Enter), chromedp.Sleep(200*time.Millisecond))
+	if got := ask(t, tab, markJS+` + ' ' + `+rowsJS); got != "none " {
+		t.Errorf("after an update the box and the rows are %q", got)
+	}
+}
+
+// The server marks another area while the reader has the button down, and the
+// drag ends without a box.
+func TestAPressLeavesTheServersArea(t *testing.T) {
+	area := func(x float64) render.HTML { return slide(0, "", canvas.Rect{X: x, Y: 10, W: 40, H: 40}) }
+	for name, tc := range map[string]struct {
+		before, after []chromedp.Action[chromedp.Void]
+	}{
+		"no move":            {nil, []chromedp.Action[chromedp.Void]{mouse(released, 150, 80)}},
+		"a release not seen": {[]chromedp.Action[chromedp.Void]{mouse(moved, 170, 90)}, []chromedp.Action[chromedp.Void]{hover(180, 90)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tab := slideTab(t, focusOn)
+			chromedptest.MustDo(t, tab, run(`document.querySelector('#region').style.cssText = 'position:fixed;left:0;top:0'`), swapSlide(area(20)), mouse(pressed, 150, 80))
+			chromedptest.MustDo(t, tab, append(append(tc.before, swapSlide(area(100))), tc.after...)...)
+			if got := ask(t, tab, markJS); got != "50% 10% 20% 40%" {
+				t.Errorf("the box is at %s, the server's is at 50%%", got)
+			}
+			chromedptest.MustDo(t, tab, swapSlide(area(120)), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '124 10 40 40'`))
+		})
+	}
+}
+
+func TestALostDragLeavesTheUnsentBox(t *testing.T) {
+	tab := slideTab(t, focusOn)
+	x, y := origin(t, tab)
+	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), mouse(pressed, x+60, y+80), mouse(moved, x+100, y+90), hover(x+120, y+90),
+		swapSlide(slide(0, "", canvas.Rect{})))
+	if got := ask(t, tab, markJS); got != "40% 40% 20% 20%" {
+		t.Errorf("the box is at %s", got)
+	}
+}
+
+// Each box that is sent leaves one form in the page, not one more.
+func TestOneFormWaits(t *testing.T) {
+	tab := slideTab(t)
+	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`),
+		chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '84 40 40 20'`))
+	if got := ask(t, tab, `document.querySelectorAll('form').length`); got != "2" {
+		t.Errorf("the page has %s forms after two boxes, want the drawing's and one more", got)
+	}
+}
+
+// The keys that work the box do nothing else, and the rest stay the page's.
+func TestOnlyItsKeysAreTaken(t *testing.T) {
+	tab := slideTab(t)
+	got := ask(t, tab, `(() => {
+		const area = document.querySelector('.fui-canvas__area');
+		const taken = (key, more) => +!area.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
+		return [taken('Escape'), taken('Enter'), taken('a'), taken('Tab'), taken('ArrowUp', { ctrlKey: true }), taken('ArrowUp', { metaKey: true }), taken('ArrowUp', { altKey: true }),
+			taken('ArrowUp', { isComposing: true }), taken('ArrowUp', { keyCode: 229 }), `+markJS+`,
+			taken('ArrowUp'), taken('ArrowDown'), taken('ArrowLeft'), taken('ArrowRight'), taken('Enter'), taken('Escape')].join(' ');
+	})()`)
+	if want := "0 0 0 0 0 0 0 0 0 none 1 1 1 1 1 1"; got != want {
+		t.Errorf("the page lost %s, want %s", got, want)
+	}
+}
+
+// A press, a drag over an update and an Escape for the box are not a click
+// outside or an Escape for what holds the drawing. The next Escape is.
+func TestAPopoverStaysOpen(t *testing.T) {
+	const open = `!!document.querySelector('#region')?.checkVisibility()`
+	base := startHost(t)
+	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	chromedptest.MustDo(t, tab, focusOn, chromedp.Navigate(base+"/popover"), poll(`!!window.__gofastr?.openWidget`), chromedp.Click(chromedp.CSS("#open")),
+		poll(`!!document.querySelector('#slide canvas')?.style.width && !!window.__gofastr._moduleScanners['canvas-select'] && `+open),
+		run(`window.clicks = []; addEventListener('click', (e) => clicks.push(e.target.id))`))
+	expect := func(after, want string) {
+		t.Helper()
+		if got := ask(t, tab, open+` + ' ' + `+markJS+` + ' ' + clicks`); got != want {
+			t.Errorf("after %s the popover, the box and the clicks are %q, want %q", after, got, want)
+		}
+	}
+	x, y := origin(t, tab)
+	chromedptest.MustDo(t, tab, mouse(pressed, x+60, y+80), mouse(released, x+60, y+80), chromedp.Sleep(100*time.Millisecond))
+	expect("a press", "true none slide-select")
+	chromedptest.MustDo(t, tab, mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40), swapSlide(slide(0, "", canvas.Rect{})),
+		mouse(moved, x+140, y+30), mouse(released, x+140, y+30), poll(rowsJS+` === 'chart 60 30 80 50'`), run(`clicks.length = 0`))
+	expect("a drag", "true 30% 30% 40% 50% ")
+	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.Escape), poll(rowsJS+` === 'chart 0 0 0 0'`))
+	expect("Escape", "true none ")
+	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.Escape), poll(`!`+open))
 }
 
 func TestAFlatDragMarksAThinArea(t *testing.T) {
@@ -134,9 +239,9 @@ func TestKeysSayWhereTheBoxIs(t *testing.T) {
 // on text outside <main> focuses nothing, and the update must not take the
 // focus back.
 func TestFocusStaysWhereTheReaderPutIt(t *testing.T) {
-	tab := slideTab(t, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}))
+	tab := slideTab(t, focusOn)
 	const focus = `document.activeElement.id || document.activeElement.tagName`
-	chromedptest.MustDo(t, tab, run(focusArea), swapSlide(slide(0, "", canvas.Rect{})))
+	chromedptest.MustDo(t, tab, run(focusArea), run(`document.querySelector('#region').textContent = ''`), chromedp.Sleep(50*time.Millisecond), swapSlide(slide(0, "", canvas.Rect{})))
 	if got := ask(t, tab, focus); got != "slide-select" {
 		t.Errorf("an update put the focus on %s", got)
 	}
@@ -163,18 +268,27 @@ func TestABoxStaysOnItsPage(t *testing.T) {
 	}
 }
 
-// Only one drawing on a page has a box that was not sent.
+// Only one drawing on a page has a box that was not sent, and to pass through
+// another with Tab does not start one.
 func TestASecondDrawingTakesTheBox(t *testing.T) {
 	tab := slideTab(t)
-	second := canvas.Render(canvas.Config{
-		Width: 200, Height: 100, Label: "Second", ID: "second", Draw: func(*canvas.Context) {},
-		Select: &canvas.Select{Label: "Choose others", Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal("rows"))},
-	})
-	both := ui.Stack(ui.StackConfig{}, slide(0, "", canvas.Rect{}), html.Div(html.DivConfig{}, second))
+	both := func(area canvas.Rect) render.HTML {
+		return ui.Stack(ui.StackConfig{}, slide(0, "", area), html.Div(html.DivConfig{}, canvas.Render(canvas.Config{
+			Width: 200, Height: 100, Label: "Second", ID: "second", Draw: func(*canvas.Context) {},
+			Select: &canvas.Select{Label: "Choose others", Area: area, Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal("rows"))},
+		})))
+	}
 	const hidden = `[...document.querySelectorAll('.fui-canvas__area > span')].map((s) => s.hidden).join(' ')`
-	chromedptest.MustDo(t, tab, swapSlide(both), run(focusArea), chromedp.KeyEvent(kb.ArrowRight), poll(hidden+` === 'false true'`),
-		run(`document.querySelector('#second-select').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(hidden+` === 'true false'`),
-		chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`))
+	focusSecond := run(`document.querySelector('#second-select').focus()`)
+	chromedptest.MustDo(t, tab, swapSlide(both(canvas.Rect{})), run(focusArea), chromedp.KeyEvent(kb.ArrowRight), focusSecond, chromedp.KeyEvent(kb.Shift), poll(hidden+` === 'false true'`),
+		chromedp.KeyEvent(kb.ArrowDown), poll(hidden+` === 'true false'`),
+		chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`),
+		// The server's area shows again when the reader leaves a box that moved it.
+		swapSlide(both(canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), run(focusArea), chromedp.KeyEvent(kb.ArrowRight), poll(markJS+` === '12% 10% 20% 40%'`),
+		focusSecond, chromedp.KeyEvent(kb.ArrowDown), poll(markJS+` === '10% 10% 20% 40%'`),
+		// Enter in a drawing with no box is not a box.
+		swapSlide(both(canvas.Rect{})), run(focusArea), chromedp.KeyEvent(kb.ArrowRight), focusSecond, chromedp.KeyEvent(kb.Enter),
+		swapSlide(both(canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), poll(hidden+` === 'false false'`))
 }
 
 func touch(kind input.DispatchTouchEventType, at ...float64) chromedp.Action[chromedp.Void] {
@@ -204,6 +318,24 @@ func TestTouch(t *testing.T) {
 	chromedptest.MustDo(t, tab, touch(input.DispatchTouchEventTypeTouchEnd), poll(`scrollY > 0 && ended.length > 0`))
 	if got, want := ask(t, tab, `ended + ' ' + `+markJS+` + ' ' + `+rowsJS), "pointercancel "+before+" 60 30 80 50"; got != want {
 		t.Errorf("a scroll over the drawing left %q, want %q", got, want)
+	}
+}
+
+// The finger that is on the page already is the one that works.
+func TestASecondFingerMarksNothing(t *testing.T) {
+	tab := slideTab(t, chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true, MaxTouchPoints: 2}))
+	x, y := origin(t, tab)
+	fingers := func(kind input.DispatchTouchEventType, points ...*input.TouchPoint) chromedp.Action[chromedp.Void] {
+		return chromedptest.Send(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: kind, TouchPoints: points})
+	}
+	first := &input.TouchPoint{X: x + 60, Y: y + 300, ID: new(1.0)}
+	chromedptest.MustDo(t, tab, run(`window.marks = new Set(); addEventListener('pointermove', (e) => e.isPrimary || marks.add(`+markJS+`))`),
+		fingers(input.DispatchTouchEventTypeTouchStart, first),
+		fingers(input.DispatchTouchEventTypeTouchStart, first, &input.TouchPoint{X: x + 60, Y: y + 30, ID: new(2.0)}),
+		fingers(input.DispatchTouchEventTypeTouchMove, first, &input.TouchPoint{X: x + 100, Y: y + 32, ID: new(2.0)}),
+		fingers(input.DispatchTouchEventTypeTouchMove, first, &input.TouchPoint{X: x + 140, Y: y + 34, ID: new(2.0)}))
+	if got := ask(t, tab, `[...marks]`); got != "none" {
+		t.Errorf("a second finger marked %q", got)
 	}
 }
 

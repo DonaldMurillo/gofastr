@@ -53,6 +53,12 @@ func TestE2E_CanvasDemo(t *testing.T) {
 		waitFor(`!!document.querySelector('#latency-rows')`),
 		chromedp.Click(chromedp.CSS(`button[data-cui-rpc="/__site/canvas/latency/select"]`)),
 		waitFor(`!document.querySelector('#latency-rows') && document.activeElement.textContent === 'Clear the box'`),
+		// A box that was not sent goes too.
+		chromedp.Focus(chromedp.CSS("#latency-select")),
+		chromedp.KeyEvent(kb.ArrowUp),
+		waitFor(`!document.querySelector('#latency-select > span').hidden`),
+		chromedp.Click(chromedp.CSS(`button[data-cui-rpc="/__site/canvas/latency/select"]`)),
+		waitFor(`document.querySelector('#latency-select > span').hidden`),
 	); err != nil {
 		t.Fatal(err)
 	}

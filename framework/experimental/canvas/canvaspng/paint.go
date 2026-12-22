@@ -166,14 +166,13 @@ type picture struct {
 	img  *image.RGBA
 }
 
-// newPicture draws the part of img inside from into to, a rectangle of m's
-// units.
-func newPicture(img image.Image, from, to canvas.Rect, m matrix) (source, bool) {
-	b := img.Bounds()
+// newPicture draws the part of an image inside from into to.
+func (p *painter) newPicture(url canvas.ImageURL, from, to canvas.Rect) source {
+	b := p.images[url].Bounds()
 	part := image.Rect(int(math.Floor(from.X)), int(math.Floor(from.Y)), int(math.Ceil(from.X+from.W)), int(math.Ceil(from.Y+from.H))).Add(b.Min).Intersect(b)
-	back, ok := m.mul(matrix{to.W / from.W, 0, 0, to.H / from.H, to.X, to.Y}).inverse()
+	back, ok := p.m.mul(matrix{to.W / from.W, 0, 0, to.H / from.H, to.X, to.Y}).inverse()
 	if part.Empty() || !ok {
-		return nil, false
+		return solid{}
 	}
 	// A picture shrunk to less than half is averaged down first, so no pixel
 	// of it is skipped.
@@ -184,11 +183,37 @@ func newPicture(img image.Image, from, to canvas.Rect, m matrix) (source, bool) 
 		}
 		return size
 	}
-	small := image.NewRGBA(image.Rect(0, 0, shrink(w, back.a, back.c), shrink(h, back.b, back.d)))
-	draw.BiLinear.Scale(small, small.Rect, img, part, draw.Src, nil)
+	small := p.resized.get(p.images[url], imageSize{url, part, shrink(w, back.a, back.c), shrink(h, back.b, back.d)})
 	sx, sy := float64(small.Rect.Dx())/float64(w), float64(small.Rect.Dy())/float64(h)
 	local := matrix{sx, 0, 0, sy, (from.X - float64(part.Min.X-b.Min.X)) * sx, (from.Y - float64(part.Min.Y-b.Min.Y)) * sy}
-	return picture{back: local.mul(back), img: small}, true
+	return picture{back: local.mul(back), img: small}
+}
+
+// imageSize is a part of an image at a width and height in pixels.
+type imageSize struct {
+	url  canvas.ImageURL
+	part image.Rectangle
+	w, h int
+}
+
+// resized keeps what it made for an image that is drawn again, up to
+// maxPixels.
+type resized struct {
+	kept   map[imageSize]*image.RGBA
+	pixels int
+}
+
+func (r *resized) get(img image.Image, size imageSize) *image.RGBA {
+	if small := r.kept[size]; small != nil {
+		return small
+	}
+	small := image.NewRGBA(image.Rect(0, 0, size.w, size.h))
+	draw.BiLinear.Scale(small, small.Rect, img, size.part, draw.Src, nil)
+	if r.pixels += size.w * size.h; r.kept == nil || r.pixels > maxPixels {
+		r.kept, r.pixels = map[imageSize]*image.RGBA{}, size.w*size.h
+	}
+	r.kept[size] = small
+	return small
 }
 
 func (p picture) at(x, y int) rgba {

@@ -41,7 +41,7 @@ invariants:
       - test: framework/experimental/canvas.TestRefusals
       - test: framework/experimental/canvas.TestFontFamilies
   - id: rounding-is-not-a-refusal
-    rule: Color.Alpha holds its argument to 0 to 1 and reads NaN as 0, SetGlobalAlpha holds its argument to 0 to 1, and a gradient stop one rounding step past 1 is accepted as 1. An arc given against its direction by a whole turn is a whole circle, however the browser rounds its angles.
+    rule: Color.Alpha holds its argument to 0 to 1 and reads NaN as 0, SetGlobalAlpha holds its argument to 0 to 1, and a gradient stop a rounding step outside 0 to 1 is held to it. An arc given against its direction by a whole turn is a whole circle, however the browser rounds its angles.
     enforced_by:
       - test: framework/experimental/canvas.TestAlphaIsHeldToItsRange
       - test: framework/experimental/canvas.TestAWholeTurnGoesItsOwnWay
@@ -89,30 +89,40 @@ invariants:
       - test: framework/experimental/canvas.TestPointsAreCopied
       - test: framework/experimental/canvas.TestColumnsReplay
   - id: marks-move-between-like-drawings
-    rule: A drawing with a Transition moves numbers from what its predecessor of the same ID shows at that moment, with a Transition or without, to its own, and shows at once when the calls differ or the reader asked for less motion.
+    rule: A drawing with a Transition moves numbers from what its predecessor of the same ID shows at that moment, with a Transition or without, to its own, and shows at once when the calls differ or the reader asked for less motion. The page lets go of a drawing that left it.
     enforced_by:
       - test: framework/experimental/canvas.TestTransitionMovesMarksAndLinks
       - test: framework/experimental/canvas.TestTransitionStartsFromWhatIsShown
       - test: framework/experimental/canvas.TestTransitionStartsFromADrawingWithNone
+      - test: framework/experimental/canvas.TestADrawingThatLeftIsFreed
       - test: framework/experimental/canvas.TestTransitionJumps
   - id: marking-survives-an-update
-    rule: A box a reader is dragging or has not sent, and the keyboard focus that moves one, stay when an update replaces the drawing, and so does the answer to a box on its way; a box already sent is the server's, which says it in Select.Area. A box ends with its page, and one still unsent when the reader starts another.
+    rule: A box a reader is dragging, and one they have not sent while its drawing has the keyboard focus, stay when an update replaces the drawing, and so do that focus and the answer to a box on its way; any other box is the server's, which says it in Select.Area. A box ends with its page, and one still unsent when the reader starts another.
     enforced_by:
       - test: framework/experimental/canvas.TestDragSelectsAcrossAnUpdate
       - test: framework/experimental/canvas.TestTheServersAreaIsShown
       - test: framework/experimental/canvas.TestKeysMoveTheServersArea
       - test: framework/experimental/canvas.TestKeysSelect
       - test: framework/experimental/canvas.TestAnUnsentBoxSurvivesAnUpdate
+      - test: framework/experimental/canvas.TestAnUnsentBoxGoesWhenTheReaderLeaves
+      - test: framework/experimental/canvas.TestAPressLeavesTheServersArea
       - test: framework/experimental/canvas.TestAnAnswerSurvivesAnUpdate
+      - test: framework/experimental/canvas.TestOneFormWaits
       - test: framework/experimental/canvas.TestFocusStaysWhereTheReaderPutIt
       - test: framework/experimental/canvas.TestABoxStaysOnItsPage
       - test: framework/experimental/canvas.TestASecondDrawingTakesTheBox
   - id: escape-takes-the-box-away
-    rule: Escape ends a drag and clears the box, and tells the server with four empty fields when the server has a box.
+    rule: Escape ends a drag and clears the box, tells the server with four empty fields when the server has a box, and closes what holds the drawing only when there is no box.
     enforced_by:
       - test: framework/experimental/canvas.TestEscapeEndsADrag
       - test: framework/experimental/canvas.TestEscapeClearsWhatWasSent
+      - test: framework/experimental/canvas.TestAPopoverStaysOpen
       - test: framework/experimental/canvas.TestSelectedArea
+  - id: only-the-keys-of-the-box-are-taken
+    rule: On the marking area an arrow key, and Enter or Escape when there is a box, do nothing else on the page; any other key, one pressed with Ctrl, Meta or Alt and one from an input method stay the page's.
+    enforced_by:
+      - test: framework/experimental/canvas.TestOnlyItsKeysAreTaken
+      - test: framework/experimental/canvas.TestKeysSelect
   - id: keys-say-where-the-box-is
     rule: A key that moves the box writes its place to a status region in the language of Select.Ctx.
     enforced_by:
@@ -123,11 +133,14 @@ invariants:
       - test: framework/experimental/canvas.TestWhatIsOverADrawingStaysOnIt
       - test: framework/experimental/canvas.TestLabelsSitWhereTheyAreAligned
   - id: a-drag-keeps-the-pointer
-    rule: A drag that started on the drawing with the main button or a finger keeps the pointer until it ends, over an iframe too, and one the browser cancels leaves the box as it was. A finger that moves up or down scrolls the page.
+    rule: A drag that started on the drawing with the main button or a finger keeps the pointer until it ends, over an iframe and an update too. One that the browser cancels, or whose release the page did not see, leaves the box as it was. The click that ends it is on the drawing, so a popover around it stays open. A finger that moves up or down scrolls the page.
     enforced_by:
       - test: framework/experimental/canvas.TestDragCrossesAFrame
+      - test: framework/experimental/canvas.TestALostDragLeavesTheUnsentBox
+      - test: framework/experimental/canvas.TestAPopoverStaysOpen
       - test: framework/experimental/canvas.TestTouch
       - test: framework/experimental/canvas.TestOnlyTheMainButtonMarks
+      - test: framework/experimental/canvas.TestASecondFingerMarksNothing
       - test: framework/experimental/canvas.TestWhatIsOverADrawingStaysOnIt
   - id: marking-is-not-a-press
     rule: A press without a drag marks nothing and still follows a link under the pointer.

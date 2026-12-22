@@ -179,9 +179,6 @@
   // What a drawing reads from the page: the theme, its fonts, the pixel ratio.
   new MutationObserver(redrawAll).observe(document.documentElement, { attributeFilter: ['class', 'data-color-scheme'] });
   document.fonts?.addEventListener('loadingdone', redrawAll);
-  window.addEventListener('gofastr:navigate', () => {
-    for (const [id, s] of shown) if (!s.el.isConnected) shown.delete(id);
-  });
   (function watchRatio() {
     matchMedia('(resolution: ' + window.devicePixelRatio + 'dppx)').addEventListener('change', () => {
       redrawAll();
@@ -193,6 +190,10 @@
     const scope = root && root.querySelectorAll ? root : document;
     if (scope.matches && scope.matches(SEL)) mount(scope);
     for (const el of scope.querySelectorAll(SEL)) mount(el);
+    // One answer can replace several drawings, and scans them one by one.
+    setTimeout(() => {
+      for (const [id, s] of shown) if (!s.el.isConnected) shown.delete(id);
+    });
   }
   scan(document);
   NS._moduleScanners = NS._moduleScanners || {};

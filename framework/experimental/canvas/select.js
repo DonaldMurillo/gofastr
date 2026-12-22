@@ -10,7 +10,6 @@
   NS.loadedModules[NAME] = true;
 
   const SEL = '[data-fui-canvas-select]';
-  const page = document.documentElement;
   const hold = (v) => Math.min(1, Math.max(0, v));
   // The area the reader works on, by its root's id, because an update can swap
   // the drawing while they drag: its box, as shares of the drawing, whether
@@ -63,11 +62,12 @@
   }
   function start(f) {
     turnPage();
-    const next = f.parentElement.id;
+    const next = f.parentElement.id, left = form();
     if (next === id) return;
-    if (unsent) set(null);
+    if (left) show(left, sent(left));
     id = next;
     box = sent(f);
+    unsent = false;
   }
   // submit sends the box, or four empty fields for none. A side is at least a
   // pixel: a drag straight across marks a thin area. The runtime drops an
@@ -102,10 +102,20 @@
     if (!f || e.button || !e.isPrimary) return;
     start(f);
     drag = { pointer: e.pointerId, x: e.clientX, y: e.clientY, from: at(e), was: box, unsent };
-    page.setPointerCapture(e.pointerId);
+    f.firstElementChild.setPointerCapture(e.pointerId);
   });
+  function cancel(e) {
+    if (drag?.pointer !== e.pointerId) return;
+    const f = form();
+    set(drag.unsent || !f ? drag.was : sent(f));
+    unsent = drag.unsent;
+    drag = null;
+  }
+  document.addEventListener('pointercancel', cancel);
   document.addEventListener('pointermove', (e) => {
     if (drag?.pointer !== e.pointerId || !form()) return;
+    // The button came up where the page could not see it.
+    if (!e.buttons) return cancel(e);
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.moved = true;
     set([...drag.from, ...at(e)]);
@@ -115,12 +125,6 @@
     const { moved } = drag;
     drag = null;
     if (moved) submit();
-  });
-  document.addEventListener('pointercancel', (e) => {
-    if (drag?.pointer !== e.pointerId) return;
-    set(drag.was);
-    unsent = drag.unsent;
-    drag = null;
   });
 
   // An update that removes the focused area leaves it out of the page, and one
@@ -135,9 +139,11 @@
   const STEP = 0.02;
   document.addEventListener('keydown', (e) => {
     const f = e.target.closest?.(SEL), by = KEYS[e.key];
-    if (!f || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!f || !by && e.key !== 'Enter' && e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     start(f);
     if (e.key === 'Escape' && (box || drag)) {
+      // What holds the drawing closes at the next Escape.
+      e.stopPropagation();
       drag = null;
       set(null);
       say(f);
@@ -156,7 +162,7 @@
       say(f);
     } else return;
     e.preventDefault();
-  });
+  }, true);
 
   function scan(root) {
     turnPage();
@@ -165,9 +171,13 @@
       if (!f.matches?.(SEL) || seen.has(f)) continue;
       seen.add(f);
       const mine = f.parentElement.id === id;
-      if (mine && !unsent && !drag) box = sent(f);
+      if (mine && !drag?.moved && !(unsent && focused === id)) {
+        box = sent(f);
+        unsent = false;
+      }
       show(f, mine ? box : sent(f));
       if (f.parentElement.id === focused && document.activeElement === document.body) f.firstElementChild.focus({ preventScroll: true });
+      if (mine && drag) f.firstElementChild.setPointerCapture(drag.pointer);
     }
   }
   scan(document);

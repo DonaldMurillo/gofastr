@@ -9,8 +9,11 @@ import (
 	"testing"
 	"time"
 
+	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
@@ -18,7 +21,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/testkit/nojstest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/heapprofiler"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -61,10 +66,14 @@ func slide(x float64, extra string, area canvas.Rect) render.HTML {
 
 func slideRegion() render.HTML {
 	return ui.Stack(ui.StackConfig{},
-		html.Div(html.DivConfig{ID: "region"}, slide(0, "", canvas.Rect{})),
-		html.Div(html.DivConfig{ID: "rows", ExtraAttrs: html.Attrs{"data-cui-signal": "rows", "data-cui-signal-mode": "html"}}))
+		html.Div(html.DivConfig{ID: "region"}, slide(0, "", canvas.Rect{})), rows())
 }
 
+func rows() render.HTML {
+	return html.Div(html.DivConfig{ID: "rows", ExtraAttrs: html.Attrs{"data-cui-signal": "rows", "data-cui-signal-mode": "html"}})
+}
+
+// mountSlide serves the rows, with the widget that asked in front.
 func mountSlide(app *framework.App) {
 	app.Router().Get("/rows", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		area, err := canvas.SelectedArea(r)
@@ -73,8 +82,12 @@ func mountSlide(app *framework.App) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, "<p>%.0f %.0f %.0f %.0f</p>", area.X, area.Y, area.W, area.H)
+		_, _ = fmt.Fprintf(w, "<p>%s %.0f %.0f %.0f %.0f</p>", r.Header.Get("X-FUI-Widget"), area.X, area.Y, area.W, area.H)
 	}))
+	widget.MountBuilder(app.Router(), preset.Popover("chart").Pages("/popover").LabelledBy("chart-title").Hidden().
+		Slot("body", uiapp.NewStaticComponent(ui.Stack(ui.StackConfig{},
+			html.Heading(html.HeadingConfig{Level: 2, ID: "chart-title"}, render.Text("Chart")),
+			html.Div(html.DivConfig{ID: "region"}, slide(0, "", canvas.Rect{}))))))
 }
 
 // swapSlide puts a drawing in the page the way a poll's answer goes in.
@@ -153,6 +166,18 @@ func TestTransitionStartsFromADrawingWithNone(t *testing.T) {
 		chromedptest.EvalInto(`(() => { `+swapJS(slide(60, "", canvas.Rect{}))+`; return `+leftJS+`; })()`, &left))
 	if left < 85 {
 		t.Errorf("the link moves from %v%%, it was shown at 90%%", left)
+	}
+}
+
+// The page lets go of a drawing that left it, so one with a new ID for each
+// update does not fill the memory.
+func TestADrawingThatLeftIsFreed(t *testing.T) {
+	tab := slideTab(t)
+	chromedptest.MustDo(t, tab, run(`window.left = new WeakRef(document.querySelector('#slide canvas'))`),
+		swapSlide(canvas.Render(canvas.Config{Width: 20, Height: 20, Label: "Another", ID: "another", Draw: func(*canvas.Context) {}})),
+		chromedp.Sleep(100*time.Millisecond), chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
+	if got := ask(t, tab, `left.deref() === undefined`); got != "true" {
+		t.Error("the page still holds the drawing")
 	}
 }
 
@@ -241,7 +266,8 @@ func TestDragSelectsAcrossAnUpdate(t *testing.T) {
 	}
 }
 
-// A page's iframe would take the pointer from a drag that crosses it.
+// A page's iframe would take the pointer from a drag that crosses it, after an
+// update too.
 func TestDragCrossesAFrame(t *testing.T) {
 	tab := slideTab(t)
 	x, y := origin(t, tab)
@@ -250,6 +276,7 @@ func TestDragCrossesAFrame(t *testing.T) {
 		Object.assign(frame.style, { position: 'fixed', left: '%vpx', top: '%vpx', width: '300px', height: '100px' });
 	})()`, x+120, y)),
 		mouse(input.DispatchMouseEventTypeMousePressed, x+60, y+80), mouse(input.DispatchMouseEventTypeMouseMoved, x+100, y+40),
+		swapSlide(slide(0, "", canvas.Rect{})),
 		mouse(input.DispatchMouseEventTypeMouseMoved, x+140, y+30), mouse(input.DispatchMouseEventTypeMouseReleased, x+140, y+30),
 		poll(rowsJS+` === '60 30 80 50'`))
 }

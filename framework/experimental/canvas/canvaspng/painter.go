@@ -3,6 +3,7 @@ package canvaspng
 import (
 	"image"
 	"math"
+	"slices"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
 )
@@ -39,6 +40,7 @@ type painter struct {
 	faces  faces
 	image  func(string) (image.Image, error)
 	images map[canvas.ImageURL]image.Image
+	resized
 }
 
 // args are a call's arguments, the numbers also on their own.
@@ -112,7 +114,7 @@ var does = map[string]func(p *painter, a args) error{
 	"roundRect": plain(func(p *painter, a args) { p.path.roundRect(p.m, a.n[0], a.n[1], a.n[2], a.n[3], a.n[4]) }),
 	"polyline":  plain(func(p *painter, a args) { p.path.polyline(p.m, arg[[]float64](a, 0), arg[[]float64](a, 1)) }),
 
-	"fill":        plain(func(p *painter, a args) { p.draw(p.path.polygons(), arg[string](a, 0) == "evenodd", p.fill.under(p.m)) }),
+	"fill":        plain((*painter).fillPath),
 	"stroke":      func(p *painter, _ args) error { return p.strokePath(p.path) },
 	"clip":        plain((*painter).clipTo),
 	"fillRect":    plain(func(p *painter, a args) { p.draw(p.rect(a).polygons(), false, p.fill.under(p.m)) }),
@@ -187,15 +189,28 @@ func (p *painter) arcTo(a args) {
 
 func (p *painter) rect(a args) path {
 	var out path
-	out.rect(p.m, a.n[0], a.n[1], a.n[2], a.n[3])
+	to := upright(a.n[0], a.n[1], a.n[2], a.n[3])
+	out.rect(p.m, to.X, to.Y, to.W, to.H)
 	return out
 }
 
-func (p *painter) strokePath(shape path) error {
-	// What is out of sight can have a shadow in it.
+func (p *painter) fillPath(a args) {
+	if p.path.hasSize() {
+		p.draw(p.path.polygons(), arg[string](a, 0) == "evenodd", p.fill.under(p.m))
+	}
+}
+
+// views are where a shape shows, or its shadow does.
+func (p *painter) views() []box {
 	sigma, x, y := p.shadowPlace()
-	views := []box{boxAt(p.out.Rect, 0, 0), boxAt(p.out.Rect.Inset(-blurReach(sigma)), -x, -y)}
-	lines, err := shape.outline(p.m, p.pen, views)
+	return []box{boxAt(p.out.Rect, 0, 0), boxAt(p.out.Rect.Inset(-blurReach(sigma)), -x, -y)}
+}
+
+func (p *painter) strokePath(shape path) error {
+	if !shape.hasSize() {
+		return nil
+	}
+	lines, err := shape.outline(p.m, p.pen, p.views())
 	if err == nil {
 		p.draw(lines, false, p.stroke.under(p.m))
 	}
@@ -230,21 +245,29 @@ func (p *painter) clearRect(a args) {
 func (p *painter) fillCircles(a args) {
 	xs, ys, r := arg[[]float64](a, 0), arg[[]float64](a, 1), a.n[0]
 	unit := circle(r * p.m.size())
+	shape := make(polygon, len(unit))
 	p.path = path{}
+	last := -1
 	for i := range xs {
 		if !finite(xs[i]) || !finite(ys[i]) {
 			continue
 		}
-		p.path = path{}
-		for _, q := range unit {
-			p.path.lineTo(p.m.at(xs[i]+r*q.x, ys[i]+r*q.y))
+		last = i
+		for k, q := range unit {
+			shape[k] = p.m.at(xs[i]+r*q.x, ys[i]+r*q.y)
 		}
-		p.draw(p.path.polygons(), false, p.fill.under(p.m))
+		p.draw([]polygon{shape}, false, p.fill.under(p.m))
+	}
+	if last >= 0 {
+		p.path.ellipse(p.m.mul(matrix{r, 0, 0, r, xs[last], ys[last]}), 0, 2*math.Pi, false)
 	}
 }
 
 // draw fills the shapes, after their shadow.
 func (p *painter) draw(shapes []polygon, evenOdd bool, src source) {
+	if _, ok := p.m.inverse(); !ok {
+		return
+	}
 	if p.hasShadow() {
 		p.drawShadow(shapes, evenOdd, src)
 	}
@@ -335,6 +358,9 @@ type label struct {
 
 // writeLabels puts the labels over the finished drawing, as the page does.
 func (p *painter) writeLabels(first state) error {
+	if len(p.labels) == 0 {
+		return nil
+	}
 	muted, err := p.tokens.color(canvas.TextMuted)
 	if err != nil {
 		return err
@@ -368,16 +394,24 @@ func (p *painter) drawImage(a args) error {
 	if from.W == 0 || from.H == 0 || to.W == 0 || to.H == 0 {
 		return nil
 	}
-	src, ok := newPicture(img, from, to, p.m)
-	if !ok {
-		return nil
-	}
 	// Outside the image there is nothing to draw.
 	x0, y0 := max(from.X, 0), max(from.Y, 0)
 	x1, y1 := min(from.X+from.W, float64(size.X)), min(from.Y+from.H, float64(size.Y))
 	sx, sy := to.W/from.W, to.H/from.H
 	var shape path
 	shape.rect(p.m, to.X+(x0-from.X)*sx, to.Y+(y0-from.Y)*sy, (x1-x0)*sx, (y1-y0)*sy)
+	corners := shape.subs[0].points
+	place := boxOf(corners)
+	if p.m.b == 0 && p.m.c == 0 && place.hi.x-place.lo.x >= 1 && place.hi.y-place.lo.y >= 1 {
+		// Browsers put a level image on whole pixels, but for a thin one.
+		for i, q := range corners {
+			corners[i] = point{math.Floor(q.x + 0.5), math.Floor(q.y + 0.5)}
+		}
+	}
+	src := source(solid{})
+	if slices.ContainsFunc(p.views(), place.meets) {
+		src = p.newPicture(arg[canvas.ImageURL](a, 0), from, to)
+	}
 	p.draw(shape.polygons(), false, src)
 	return nil
 }

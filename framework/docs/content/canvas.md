@@ -188,11 +188,11 @@ func main() {
 | `Area` | The area already marked. What is outside the drawing is cut off. |
 | `Ctx` | The request's context, which picks the language of what screen readers say. The default is English. The catalog keys are `canvas.select_help`, which names the keys, and `canvas.select_box`, which says where the box is after a key moves it. |
 
-Escape takes the box away. When the server has the box, Escape also calls your handler, and `SelectedArea` returns the zero `Rect`. It returns an error for an area that is missing, empty or not made of finite numbers. The numbers come from the browser, so a reader can send an area outside the drawing.
+Escape takes the box away; press it again to close a popover or a modal around the drawing. When the server has the box, Escape also calls your handler, and `SelectedArea` returns the zero `Rect`. It returns an error for an area that is missing, empty or not made of finite numbers. The numbers come from the browser, so a reader can send an area outside the drawing.
 
 On a touch screen, dragging sideways marks an area and dragging up or down scrolls the page.
 
-A box the reader is dragging stays while a poll replaces the drawing. After it is sent, the box stays only when the next drawing sets `Area`, so on a chart that moves on, send your values back in the poll's address and compute `Area` from them. The requests chart in the live examples does this.
+A box the reader is dragging, or moving with the keys, stays while a poll replaces the drawing. After it is sent, the box stays only when the next drawing sets `Area`, so on a chart that moves on, send your values back in the poll's address and compute `Area` from them. The requests chart in the live examples does this.
 
 ## Change a drawing
 
@@ -259,9 +259,9 @@ func main() {
 
 `Encode` returns an error instead of leaving something out: text with no font file, a letter the font does not have, an image with no `Image` function, or a color it cannot read. It lays text out left to right with kerning and without ligatures. Arabic, Hebrew, Hindi and other scripts whose letters join, stack or run right to left are an error. HTML from `Place` and `Link` is left out of the picture; `Label` is drawn.
 
-The picture is close to the browser's and not identical. In our seven test drawings, at one and two pixels to a CSS pixel, the average color difference from Chromium is at most 0.12%, and at most 0.8% in any part of 50 by 50 CSS pixels. Text differs most.
+The picture is close to the browser's and not identical. In our eight test drawings, at one and two pixels to a CSS pixel, the average color difference from Chromium is at most 0.12%, and at most 0.8% in any part of 50 by 50 CSS pixels. Text differs most.
 
-A 1600 by 800 picture of text took about 0.1 seconds on the same server, and one with 100,000 circles about 1.3 seconds. A line that crosses the picture between every two points takes longest: 10,000 such points in an 800 by 300 picture took about 0.5 seconds. One `Stroke` whose outline has more than 4 million corners in the picture is an error; a line of 500,000 points has about that many. Keep the PNG instead of drawing it for every request.
+A 1600 by 800 picture of text took about 0.1 seconds on the same server, and one with 100,000 circles about 1.3 seconds. A line that crosses the picture between every two points takes longest, and its time grows with the number of points times the height of the picture: in an 800 by 300 picture, 10,000 such points took about 0.4 seconds and 200,000 about 11 seconds. One `Stroke` whose outline has more than 4 million corners in the picture is an error; a line of 500,000 points has about that many. Keep the PNG instead of drawing it for every request.
 
 ## Test a drawing
 
@@ -281,7 +281,7 @@ for _, call := range canvas.Record(chart(readings)) {
 - `Color.Alpha` and `SetGlobalAlpha` hold their number to 0 to 1, so an opacity computed from data needs no check. `Color.Alpha` reads `NaN` as 0.
 - A call the browser would throw on or ignore panics in Go and names the method or property: a negative radius, a line width of 0, a word outside its constants, a color that is not CSS, a font `Family` that is not a CSS list of names, a `Restore` with no `Save`, or a gradient position or font size that is not a finite number.
 
-Go does not check what is inside a color function: the browser draws `color-mix(in oklab, nonsense)` in the page's text color. In a `Family`, put a name with a digit or punctuation in quotes: `"Exo 2", sans-serif`. Drawings that come out empty are not refused: `FillTextWithin` with no room, or a rectangle with no width.
+Go does not check what is inside a color function: the browser draws `color-mix(in oklab, nonsense)` in the page's text color. In a `Family`, put a name with a digit or punctuation in quotes: `"Exo 2", sans-serif`. `inherit`, `initial`, `unset`, `revert`, `revert-layer` and `default` are not names: with one of them the browser ignores the whole font. Drawings that come out empty are not refused: `FillTextWithin` with no room, or a rectangle with no width.
 
 A panic while a screen renders gives the reader the site's error page with status 500, and the log has the message. Check a size or radius that comes from data before you draw with it.
 
