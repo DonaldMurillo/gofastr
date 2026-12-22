@@ -184,6 +184,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A `null` in a decimal column of a seed row no longer stops a generated app
+  from starting.
 - A database address that cannot be read, for example because of a `#` in its
   password, no longer puts the password in the error that `gofastr migrate` or
   a starting app prints or logs. The message says what to change in the

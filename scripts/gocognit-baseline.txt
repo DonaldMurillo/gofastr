@@ -579,7 +579,6 @@
 28 cmd/gofastr/internal/appgen/appspec_screens.go writeScreenImportBlock
 23 cmd/gofastr/internal/appgen/appspec_secrets_test.go TestAppSpecNeverInlinesSecrets
 16 cmd/gofastr/internal/appgen/appspec_seed_parity_security_test.go TestSeedComplexValueEmittedNotNulled
-52 cmd/gofastr/internal/appgen/appspec_stubs.go RenderAppSpecStubs
 20 cmd/gofastr/internal/appgen/appspec_stubs_imports_test.go TestStubsImportOnlyWhatTheEmittedStubsUse
 69 cmd/gofastr/internal/appgen/appspec_type_spelled_test.go TestTypeSpelledCatalogBlockGeneratesAsKind
 48 cmd/gofastr/internal/appgen/catalog_textprops_test.go TestCatalogTextPropsCoverGenerator
