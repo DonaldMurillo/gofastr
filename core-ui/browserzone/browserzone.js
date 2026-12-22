@@ -17,7 +17,8 @@
     if (!el || !tz || tz === tried) return;
     tried = tz;
     const had = document.cookie.split('; ').includes('gofastr_tz=' + encodeURIComponent(tz));
-    document.cookie = 'gofastr_tz=' + encodeURIComponent(tz) + '; Path=/; Max-Age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
+    if (location.protocol === 'https:') document.cookie = 'gofastr_tz=' + encodeURIComponent(tz) + '; Path=/; Max-Age=31536000; SameSite=Lax; Secure';
+    else document.cookie = 'gofastr_tz=' + encodeURIComponent(tz) + '; Path=/; Max-Age=31536000; SameSite=Lax';
     if (!had && el.getAttribute('data-cui-browser-zone') !== tz) NS.refresh?.();
   }
   (NS._moduleScanners ||= {}).browserzone = sync;
