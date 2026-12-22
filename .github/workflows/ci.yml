@@ -130,7 +130,7 @@ jobs:
       # The deterministic test step's scope, shared with the replay gate
       # after it. The Test step's comment says why each one runs in
       # browser-e2e instead.
-      TEST_EXCLUDE: 'gofastr/(examples/site|examples/meridian|examples/site/tracker|internal/testapps/layoutlab|kiln/integration|core-ui/runtime(/hosttest)?|core-ui/widget|evals/ui-quality/internal/evalrunner|framework/headless)$'
+      TEST_EXCLUDE: 'gofastr/(examples/site|examples/meridian|internal/testapps/layoutlab|kiln/integration|core-ui/runtime(/hosttest)?|core-ui/widget|evals/ui-quality/internal/evalrunner|framework/headless)$'
       TEST_SKIP: 'TestAppSpecCLIGeneratesEntireWorkingAppE2E|TestE2E_HotReload_BrowserAutoRefreshes|TestLivereloadSameBuildIDDoesNotReload|TestE2E_DevLoop_Examples'
     services:
       # pgvector/pgvector:pg16 is stock Postgres 16 plus the `vector`
@@ -310,9 +310,9 @@ jobs:
         #     Chrome-contention class as core-ui/runtime)
         #   - evals/ui-quality/internal/evalrunner (its capture tests drive
         #     a real headless Chrome; same class)
-        #   - examples/site/tracker, internal/testapps/layoutlab (chromedp e2e suites,
-        #     3 and 2 minutes each; they filled a -p 2 slot here for the
-        #     whole step and belong with the other browser suites)
+        #   - internal/testapps/layoutlab (a chromedp e2e suite of about
+        #     2 minutes; it filled a -p 2 slot here for the whole step and
+        #     belongs with the other browser suites)
         #   - cmd/gofastr browser tests via -skip (the rest of the
         #     package stays blocking). These drive a real Chrome over a
         #     livereload websocket; beside every other package they
@@ -1031,11 +1031,8 @@ jobs:
           - suite: site-axe 2 of 2
             pkg: examples/site$
             run: GOFASTR_AXE_SHARD=1/2 go test -count=1 -timeout=30m -run 'TestAxe_AllPagesAreClean' ./examples/site/
-          # Moved out of the blocking job's Test step (2026-10): both are
-          # chromedp e2e suites and filled one of its two package slots.
-          - suite: tracker
-            pkg: examples/site/tracker$
-            run: go test -count=1 -timeout=10m ./examples/site/tracker/
+          # Moved out of the blocking job's Test step (2026-10): a chromedp
+          # e2e suite that filled one of its two package slots.
           - suite: layoutlab
             pkg: internal/testapps/layoutlab$
             run: go test -count=1 -timeout=10m ./internal/testapps/layoutlab/

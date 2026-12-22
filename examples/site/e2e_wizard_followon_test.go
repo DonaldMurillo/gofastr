@@ -2,12 +2,12 @@ package main
 
 import (
 	"encoding/json"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	cdnetwork "github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
 
@@ -22,10 +22,11 @@ import (
 //   - SearchInput clears its value on Escape
 //   - FormRepeater Add button is disabled at MaxItems
 //
-// The wizard demo lives at /forms/wizard (wizardDemoPath). Each step
-// posts the full form; the handler accumulates values via hidden
-// fields and re-renders. On final Submit it stores the payload to
-// a package var exposed by wizardDemoLast().
+// The wizard demo lives at /forms/wizard (wizardDemoPath). With the
+// runtime each step is an island RPC that swaps the wizard region; the
+// handler accumulates values via hidden fields and re-renders. On final
+// Submit the region shows the confirmation (#wd-done) listing what the
+// server received, which is what these tests read.
 
 // ─── Wizard: happy-path full flow ──────────────────────────────────
 
@@ -36,13 +37,15 @@ func TestE2E_Wizard_HappyPath(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
-	wizardDemoReset()
-
 	var raw string
 	err := chromedp.Do(ctx,
 		// Navigate to /forms/wizard (site route).
 		chromedp.Navigate(base+"/forms/wizard"),
 		chromedp.WaitVisible(chromedp.CSS(`#wd-name`)),
+		pageReady(),
+		// A marker on window survives an island swap and dies with a
+		// document load, so it proves every step stayed on this page.
+		chromedptest.EvalInto(`window.__wdSamePage = true`, new(bool)),
 		// Step 1: fill name + email then Continue.
 		chromedp.SetValue(chromedp.CSS(`#wd-name`), "Ada Lovelace"),
 		chromedp.SetValue(chromedp.CSS(`#wd-email`), "ada@example.com"),
@@ -121,27 +124,106 @@ func TestE2E_Wizard_HappyPath(t *testing.T) {
 	err = chromedp.Do(ctx,
 		chromedp.SetValue(chromedp.CSS(`#wd-comments`), "Looks good!"),
 		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
-		chromedp.WaitVisible(chromedp.CSS(`body[data-wizard-confirm="true"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#wd-done`)),
+		chromedptest.EvalInto(wizardConfirmationJS, &raw),
 	)
 	if err != nil {
 		t.Fatalf("chromedp submit: %v", err)
 	}
+	var got struct {
+		SamePage bool
+		Location string
+		Values   map[string]string
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	if !got.SamePage {
+		t.Error("a step reloaded the document; with the runtime each step must be an island swap")
+	}
+	if got.Location != base+wizardDemoPath {
+		t.Errorf("the address moved to %q; the steps must not put values in the URL", got.Location)
+	}
+	want := map[string]string{"Full name": "Ada Lovelace", "Email": "ada@example.com", "Theme": "dark", "Comments": "Looks good!"}
+	for label, v := range want {
+		if got.Values[label] != v {
+			t.Errorf("confirmation %s: want %q, got %q (all: %v)", label, v, got.Values[label], got.Values)
+		}
+	}
+}
 
-	got := wizardDemoLast()
-	if got == nil {
-		t.Fatal("expected wizard submission payload to be recorded; got nil")
+// wizardConfirmationJS reads the confirmation's label/value pairs, the
+// address, and the same-page marker the happy path sets.
+const wizardConfirmationJS = `JSON.stringify((() => {
+	var values = {};
+	document.querySelectorAll('#wd-done dt').forEach(dt => {
+		var dd = dt.nextElementSibling;
+		values[dt.textContent.trim()] = dd ? dd.textContent.trim() : '';
+	});
+	return {samePage: window.__wdSamePage === true, location: location.href, values: values};
+})())`
+
+// ─── Wizard: the whole flow without script ─────────────────────────
+// With the runtime blocked, each step is a native POST the handler
+// answers with the whole page from the host's document pipeline. The
+// address stays /forms/wizard: no value rides in a URL.
+func TestE2E_Wizard_NoScriptFlow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
 	}
-	if got.Get("wd-name") != "Ada Lovelace" {
-		t.Errorf("payload wd-name: want %q, got %q", "Ada Lovelace", got.Get("wd-name"))
+	base := startE2EServer(t)
+	ctx := newE2EBrowserCtx(t)
+
+	var raw, afterEmpty string
+	var emptySummary bool
+	err := chromedp.Do(ctx,
+		chromedptest.Send(cdnetwork.Enable, cdnetwork.EnableParams{}),
+		chromedptest.Send(cdnetwork.SetBlockedURLs, cdnetwork.SetBlockedURLsParams{URLPatterns: []*cdnetwork.BlockPattern{
+			{URLPattern: "*://*:*/*runtime.js*", Block: true},
+			{URLPattern: "*://*:*/*__gofastr/runtime/*", Block: true},
+		}}),
+		chromedp.Navigate(base+wizardDemoPath),
+		chromedp.WaitVisible(chromedp.CSS(`#wd-name`)),
+		// An empty Continue comes back as step one with the summary.
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
+		chromedp.WaitVisible(chromedp.ID(`wd-form-errors`)),
+		chromedptest.Into(&afterEmpty, chromedp.Location()),
+		chromedptest.EvalInto(`!!document.getElementById('wd-form-errors')`, &emptySummary),
+		chromedp.SetValue(chromedp.CSS(`#wd-name`), "Grace Hopper"),
+		chromedp.SetValue(chromedp.CSS(`#wd-email`), "grace@example.com"),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
+		chromedp.WaitVisible(chromedp.CSS(`input[name="wd-theme"][value="light"]`)),
+		chromedp.Click(chromedp.CSS(`input[name="wd-theme"][value="light"]`)),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
+		chromedp.WaitVisible(chromedp.CSS(`#wd-comments`)),
+		chromedp.SetValue(chromedp.CSS(`#wd-comments`), "No script"),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
+		chromedp.WaitVisible(chromedp.CSS(`#wd-done`)),
+		chromedptest.EvalInto(wizardConfirmationJS, &raw),
+	)
+	if err != nil {
+		t.Fatalf("chromedp: %v", err)
 	}
-	if got.Get("wd-email") != "ada@example.com" {
-		t.Errorf("payload wd-email: want %q, got %q", "ada@example.com", got.Get("wd-email"))
+	if !emptySummary {
+		t.Error("no-script empty submit: the error summary never rendered")
 	}
-	if got.Get("wd-theme") != "dark" {
-		t.Errorf("payload wd-theme: want %q, got %q", "dark", got.Get("wd-theme"))
+	var got struct {
+		Location string
+		Values   map[string]string
 	}
-	if got.Get("wd-comments") != "Looks good!" {
-		t.Errorf("payload wd-comments: want %q, got %q", "Looks good!", got.Get("wd-comments"))
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	for _, loc := range []string{afterEmpty, got.Location} {
+		if loc != base+wizardDemoPath {
+			t.Errorf("no-script submit landed on %q, want %s with no query", loc, base+wizardDemoPath)
+		}
+	}
+	want := map[string]string{"Full name": "Grace Hopper", "Email": "grace@example.com", "Theme": "light", "Comments": "No script"}
+	for label, v := range want {
+		if got.Values[label] != v {
+			t.Errorf("no-script confirmation %s: want %q, got %q (all: %v)", label, v, got.Values[label], got.Values)
+		}
 	}
 }
 
@@ -156,7 +238,6 @@ func TestE2E_Wizard_EmptySubmitStaysOnStepOne(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
-	wizardDemoReset()
 	var raw string
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/forms/wizard"),
@@ -169,9 +250,8 @@ func TestE2E_Wizard_EmptySubmitStaysOnStepOne(t *testing.T) {
 		t.Fatalf("chromedp empty submit: %v", err)
 	}
 
-	// The click is a full-page POST, and an evaluate that starts
-	// mid-navigation dies with "target navigated": waitFor counts that
-	// as false and polls on until the failed step's summary renders.
+	// With the runtime the click is an island swap; waitFor polls until
+	// the failed step's summary arrives.
 	if err := chromedp.Do(ctx, waitFor(
 		`document.readyState === 'complete' && document.getElementById('wd-form-errors') !== null`,
 	)); err != nil {
@@ -224,8 +304,12 @@ func TestE2E_Wizard_EmptySubmitStaysOnStepOne(t *testing.T) {
 	if !got.NameInvalid {
 		t.Error("the name control is not marked aria-invalid after the failed submit")
 	}
-	if last := wizardDemoLast(); last != nil {
-		t.Errorf("an empty submit recorded a payload: %v", last)
+	var confirmed bool
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`!!document.getElementById('wd-done')`, &confirmed)); err != nil {
+		t.Fatalf("chromedp probe of the confirmation: %v", err)
+	}
+	if confirmed {
+		t.Error("an empty submit reached the confirmation")
 	}
 }
 
@@ -237,8 +321,6 @@ func TestE2E_Wizard_BackPreservesState(t *testing.T) {
 	}
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
-
-	wizardDemoReset()
 
 	var raw string
 	err := chromedp.Do(ctx,
@@ -300,8 +382,6 @@ func TestE2E_Wizard_FinalStepNoOverflow(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
-	wizardDemoReset()
-
 	// Drive to step 3, then simulate a stale POST with step=3 and wizard_action=next.
 	// Step one is filled: the handler validates before advancing, so an
 	// empty submit would (correctly) stay on step one.
@@ -355,11 +435,11 @@ func TestE2E_Wizard_FinalStepNoOverflow(t *testing.T) {
 	// at the final step, never advances to a non-existent step 4.
 	err = chromedp.Do(ctx,
 		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
-		waitFor(`!!document.querySelector('[data-wizard-confirm]')`),
+		waitFor(`!!document.getElementById('wd-done')`),
 		pageReady(),
 		chromedptest.EvalInto(`JSON.stringify((() => {
 			// After submit, either confirmation page or still wizard step 2.
-			var confirm = document.querySelector('[data-wizard-confirm]');
+			var confirm = document.getElementById('wd-done');
 			var dots = document.querySelectorAll('.fui-step-wizard__step-dot');
 			var current = -1;
 			dots.forEach((d, i) => { if (d.getAttribute('data-state') === 'current') current = i; });
@@ -493,6 +573,3 @@ func TestE2E_SearchInputClearOnEsc(t *testing.T) {
 func containsAny(haystack []string, needle string) bool {
 	return slices.Contains(haystack, needle)
 }
-
-// Compile-time hint: wizardDemoReset / wizardDemoLast are in screen_wizard.go.
-var _ = url.Values(nil)

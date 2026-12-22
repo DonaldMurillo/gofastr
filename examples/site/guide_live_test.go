@@ -1463,7 +1463,7 @@ func TestE2E_FeedbackAndLoadingGuides(t *testing.T) {
 		chromedp.Click(chromedp.ID("guide-bell-mark-read")),
 		waitFor(`document.getElementById('guide-bell-trigger')?.getAttribute('aria-label')?.includes('0') === true`),
 		chromedp.Click(chromedp.ID("guide-bell-trigger")),
-		waitFor(`document.querySelector('[data-cui-widget="tracker-bell"]')?.getAttribute('data-open') === 'true' || document.querySelector('[data-cui-widget="tracker-bell"]')?.matches(':popover-open, :modal')`),
+		waitFor(`document.querySelector('[data-cui-widget="guide-bell"]')?.getAttribute('data-open') === 'true' || document.querySelector('[data-cui-widget="guide-bell"]')?.matches(':popover-open, :modal')`),
 	)
 	run("toast",
 		chromedp.Navigate(base+"/components/toast"), pageReady(),
