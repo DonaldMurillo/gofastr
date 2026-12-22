@@ -69,3 +69,36 @@ func TestNumberKeysReadEveryNumberSpelling(t *testing.T) {
 		}
 	}
 }
+
+func TestFieldBoundsNoValueFitsAreRefused(t *testing.T) {
+	field := func(keys ...string) string {
+		return numberApp + "entities:\n  - name: plans\n    fields:\n      - name: size\n        " + strings.Join(keys, "\n        ") + "\n"
+	}
+	for want, keys := range map[string][]string{
+		"length of at least 0 and at most -5":    {"type: string", "max: -5"},
+		"length of at least 10 and at most 3":    {"type: text", "min: 10", "max: 3"},
+		"length of at least 2 and at most 1":     {"type: string", "min: 1.2", "max: 1.8"},
+		"length of at least 1 and at most 0":     {"type: string", "required: true", "max: 0"},
+		"value of at least 10 and at most 3":     {"type: int", "min: 10", "max: 3"},
+		"value of at least 3 and at most 2":      {"type: int", "min: 2.2", "max: 2.8"},
+		"value of at least 0.5 and at most 0.25": {"type: float", "min: 0.5", "max: 0.25"},
+		"value of at least 2 and at most 1":      {"type: decimal", "min: 2", "max: 1"},
+	} {
+		if _, err := decodeSpecString(t, field(keys...)); err == nil || !strings.Contains(err.Error(), "size") || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: error = %v, want one naming size and %q", keys, err, want)
+		}
+	}
+	for _, keys := range [][]string{
+		{"type: string", "min: -1", "max: 5"},
+		{"type: string", "max: 0"},
+		{"type: string", "min: 4", "max: 4"},
+		{"type: int", "min: -8", "max: -5"},
+		{"type: int", "min: 3", "max: 3"},
+		{"type: float", "min: 2.2", "max: 2.8"},
+		{"type: date", "min: 5", "max: 1"},
+	} {
+		if _, err := decodeSpecString(t, field(keys...)); err != nil {
+			t.Errorf("%v: refused bounds some value fits: %v", keys, err)
+		}
+	}
+}

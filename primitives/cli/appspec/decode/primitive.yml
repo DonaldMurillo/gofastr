@@ -22,6 +22,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestNumberKeysRefuseWhatIsNoNumber
       - test: cmd/gofastr/internal/appspec.TestNumberKeysReadEveryNumberSpelling
+  - id: field-bounds-leave-a-value
+    rule: A string, text, int, float or decimal field whose min and max no value fits is refused with its name and line; text is judged by its length, never below 0, or below 1 when required, and whole-number types by the whole numbers between the two.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestFieldBoundsNoValueFitsAreRefused
   - id: dev-mode-defaults-on
     rule: app.auth.dev_mode is true when omitted and otherwise accepts only true or false.
     enforced_by:

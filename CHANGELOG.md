@@ -184,6 +184,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr validate` refuses a field whose `min` and `max` no value fits, such
+  as a negative `max` on a string. The app used to start and then refuse every
+  value sent for that field.
 - A `null` in a decimal column of a seed row no longer stops a generated app
   from starting.
 - A database address that cannot be read, for example because of a `#` in its
