@@ -233,7 +233,9 @@ These are the guide's Hard rules 10 to 13 in full.
 
 **Merge labels.** The labels say whose turn it is. Each agent harness runs
 `scripts/merge-gate.sh` before a tool call and refuses to merge a PR until
-they allow it and every review thread is resolved (`tools.mergegate`).
+they allow it and every review thread is resolved (`tools.mergegate`). Only
+sessions started in this repository load that hook; in any other, check both
+yourself.
 
 | Label | Set by | Meaning |
 |---|---|---|
