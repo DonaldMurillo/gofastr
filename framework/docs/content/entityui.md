@@ -93,7 +93,7 @@ When a field's `ShowWhen` condition refers to the entity's state, the create scr
 - **Header:** title, current state badge, timestamps, non-danger state transition buttons, primary Save button (`Mod+S`, idle until dirty), and an overflow menu (Copy link, Copy API URL, danger transitions with confirm dialog, Duplicate, Create another, Delete). Copy links trust `X-Forwarded-Proto` only from `AppConfig.TrustedProxies`.
 - **Tabs:**
   - **Edit:** form generated from `Display.Form`, plus a Details sidebar (ID with copy button, timestamps, transition stamps).
-  - **Related:** embedded lists for related entities, each gated by the related entity's own read scope and offering prefilled Add links.
+  - **Related:** embedded lists for related entities, each gated by the related entity's own read scope and offering prefilled Add links. The related entity must hold the foreign key to this record: a `belongs_to`, or a relation to itself. An entity that only declares a `has_many` to this one shows a section that could not load, and the log names it.
   - **Activity** (opt-in): newest-first audit timeline using `ui.ChangeList`, omitting `Hidden`, `NoQuery`, and `AfterGet`-masked fields.
   - **API** (opt-in): raw JSON view of the record.
   - Custom tabs added via `Extensions`.

@@ -33,6 +33,10 @@ invariants:
     rule: New opens as a drawer over the list and over the record of each entity it belongs to.
     enforced_by:
       - test: battery/admin.TestCreateOpensOverRelatedRecord
+  - id: has-many-is-not-a-parent
+    rule: Which records list an entity on their Related tab, and which records its New opens over, both come from entity.ForeignKeyTo, so a has_many declared on the parent never makes the child a parent or the parent a related list of the child.
+    enforced_by:
+      - test: battery/admin.TestHasManyIsNoParentOrRelatedList
   - id: count-fragment-reads-elevated
     rule: The count fragment reads under the admin's elevation in the caller's scope, reads "—" for a refused or failed count, and stops being exact at manyRows.
     enforced_by:

@@ -159,6 +159,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A record's Related tab lists only entities that hold a key to it.** With
+  `HasMany` and `BelongsTo` declared on both sides, the admin gave each child
+  record a section that could not load, and opened the parent's New form over
+  it. `entity.ForeignKeyTo` answers which columns an entity holds for another.
 - **`CreateMigrationsTable` leaves an older tracking table usable.** Called
   from a runner with migration groups, it added the group column without its
   key, so `Force` from a runner without groups failed.
