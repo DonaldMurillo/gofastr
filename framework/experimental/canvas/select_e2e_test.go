@@ -216,13 +216,21 @@ func TestTheRequestModuleComesWithTheDrawing(t *testing.T) {
 	chromedptest.MustDo(t, slideTab(t), poll(`!!window.__gofastr.loadedModules.rpc`))
 }
 
-// The answer to a box is dropped when it finds no drawing.
+// The answer to a box is dropped when it finds no drawing: the rows, the
+// address and all.
 func TestAFormGoesWithItsDrawing(t *testing.T) {
 	tab := slideTab(t)
 	const mark = `;for (const key of ['ArrowRight', 'Enter']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
-	chromedptest.MustDo(t, tab, run(focusArea+mark+swapJS("")), chromedp.Sleep(300*time.Millisecond))
-	if got := ask(t, tab, `document.querySelectorAll('form').length + ' ' + `+rowsJS); got != "0 " {
-		t.Errorf("without the drawing the forms and the rows are %q", got)
+	chart := canvas.Render(canvas.Config{Width: 200, Height: 100, Label: "Chart", ID: "chart", Draw: func(*canvas.Context) {},
+		Select: &canvas.Select{Label: "Choose", Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal("rows"), interactive.PushState("/pushed"))}})
+	const state = `[document.querySelectorAll('form').length, location.pathname, ` + rowsJS + `].join(' ')`
+	chromedptest.MustDo(t, tab, swapSlide(chart), run(focusArea+mark+`document.querySelector('#region').textContent = ''`), chromedp.Sleep(300*time.Millisecond))
+	if got := ask(t, tab, state); got != "0 /slide " {
+		t.Errorf("without the drawing the forms, the address and the rows are %q", got)
+	}
+	chromedptest.MustDo(t, tab, swapSlide(chart), run(focusArea+mark), poll(rowsJS+` === '80 40 40 20'`))
+	if got := ask(t, tab, state); got != "1 /pushed 80 40 40 20" {
+		t.Errorf("with the drawing the forms, the address and the rows are %q", got)
 	}
 }
 
@@ -406,7 +414,14 @@ const othersJS = `document.querySelector('#others').textContent.trim()`
 func TestEachDrawingGetsItsAnswer(t *testing.T) {
 	tab := slideTab(t)
 	const mark = `;for (const key of ['ArrowRight', 'Enter']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
-	chromedptest.MustDo(t, tab, swapSlide(both(canvas.Rect{})), run(focusArea+mark+`document.querySelector('#second-select').focus()`+mark), poll(othersJS+` === '80 40 40 20'`), poll(rowsJS+` === '80 40 40 20'`))
+	second := `;document.querySelector('#second-select').focus()` + mark
+	answered := []chromedp.Action[chromedp.Void]{poll(othersJS + ` === '80 40 40 20'`), poll(rowsJS + ` === '80 40 40 20'`)}
+	chromedptest.MustDo(t, tab, swapSlide(both(canvas.Rect{})), run(focusArea+mark+second), answered[0], answered[1])
+	// The first drawing is out of the page while the second asks.
+	chromedptest.MustDo(t, tab, run(`document.querySelector('#rows').textContent = ''`), swapSlide(both(canvas.Rect{})), chromedp.Evaluate[chromedp.Void](`(async () => {
+		const drawing = document.querySelector('#slide'), place = drawing.parentElement;
+		`+focusArea+mark+`await 0; drawing.remove(); await 0`+second+`await 0; place.prepend(drawing);
+	})()`), answered[0], answered[1])
 }
 
 // The keys take the box to the second drawing while the button is down on the
