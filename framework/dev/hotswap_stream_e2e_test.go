@@ -1,6 +1,7 @@
 package dev_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -378,6 +379,86 @@ func TestLiveReloadSaysItIsWaiting(t *testing.T) {
 	s.wait(waiting + ` === false`)
 }
 
+// Two saves close together: the stream drops again while the first swap loads
+// its stylesheet, and gofastr dev sends nothing while it builds.
+func TestLiveReloadWaitsForTheSecondOfTwoSaves(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	b.greeting, b.primary = "second", "#b00020"
+	asked := make(chan struct{}, 9)
+	b.css = func(http.ResponseWriter) bool {
+		asked <- struct{}{}
+		time.Sleep(time.Second)
+		return false
+	}
+	h := b.handler(t)
+	var streams atomic.Int32
+	drop := make(chan struct{})
+	s.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path != dev.LiveReloadStreamURL:
+			h.ServeHTTP(w, r)
+		case streams.Add(1) == 1:
+			ctx, cancel := context.WithCancel(r.Context())
+			go func() { <-drop; cancel() }()
+			h.ServeHTTP(w, r.WithContext(ctx))
+		default:
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}
+	}))
+	<-asked
+	close(drop)
+	s.wait(`document.querySelector('#greeting').textContent === 'second'`)
+	s.do("let the swap end", chromedp.Sleep(500*time.Millisecond))
+	s.want(`window.__gofastrLiveReload.waiting`, "true")
+}
+
+// The app stops answering in the middle of a swap, and its stream has not
+// dropped yet.
+func TestLiveReloadWaitsWhenTheAppGoesDuringASwap(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	h, held := b.handler(t), heldBuild("building", "")
+	var gone atomic.Bool
+	s.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gone.Load() && r.URL.Path != dev.LiveReloadStreamURL {
+			held.ServeHTTP(w, r)
+			return
+		}
+		gone.CompareAndSwap(false, r.URL.Path == "/")
+		h.ServeHTTP(w, r)
+	}))
+	s.wait(`performance.getEntriesByName(location.origin + '/__livereload.js').length > 1`)
+	s.do("let the swap end", chromedp.Sleep(300*time.Millisecond))
+	s.want(`window.__gofastrLiveReload.waiting + '/' + window.__kept`, "true/true")
+}
+
+// Off this machine the app serves no stream, so nothing is to come.
+func TestLiveReloadWaitsForNoStreamItWasRefused(t *testing.T) {
+	b := firstBuild()
+	s := newSwapSite(t, b)
+	h := b.handler(t)
+	var asked atomic.Int32
+	s.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == dev.LiveReloadStreamURL {
+			http.NotFound(w, r)
+			if r.Referer() != s.srv.URL+"/" {
+				asked.Add(1)
+			}
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	s.do("open a page", chromedp.Navigate(s.srv.URL+"/other"), chromedp.WaitReady(chromedp.CSS("#panel")))
+	for deadline := time.Now().Add(5 * time.Second); asked.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	s.do("let the tab hear of it", chromedp.Sleep(300*time.Millisecond))
+	s.want(`window.__gofastrLiveReload.waiting`, "false")
+}
+
 func TestHotSwapReloadsUnderAnOverlay(t *testing.T) {
 	b := firstBuild()
 	b.over = true
@@ -559,6 +640,22 @@ func TestFailurePanelByKeyboard(t *testing.T) {
 	s.want(`document.querySelector('#quick-in').closest('dialog').matches(':modal')`, "true")
 	key(s, esc)
 	s.wait(`!document.querySelector('#quick-in')`)
+}
+
+// One more broken build does not take the focus off the report, and a screen
+// reader hears its title.
+func TestFailurePanelWhileItIsRead(t *testing.T) {
+	s := newSwapSite(t, firstBuild())
+	fail := func(out string) {
+		t.Helper()
+		s.serve(heldBuild("build-failed", out))
+		s.wait(`document.querySelector('fui-dev-failure')?.shadowRoot.querySelector('pre')?.textContent === '` + out + `'`)
+	}
+	fail("boom.go:3:1")
+	s.do("read the output", chromedp.Evaluate[chromedp.Void](`document.querySelector('fui-dev-failure').shadowRoot.querySelector('pre').focus()`))
+	fail("boom.go:4:1")
+	s.want(`document.activeElement.shadowRoot?.activeElement.localName`, "pre")
+	s.want(`(() => { const p = document.querySelector('fui-dev-failure'), said = p.shadowRoot.querySelector('[role=alert]').textContent; return said !== '' && said === p.getAttribute('aria-label'); })()`, "true")
 }
 
 func TestFailurePanelOverAPopover(t *testing.T) {

@@ -381,8 +381,7 @@ func (b *devBridge) settledWhen(ctx context.Context, wanted func(devstate.State)
 		if err != nil || s.Phase == devstate.Stopped {
 			return s, err == nil, false
 		}
-		moving := s.Phase == devstate.Building || (s.Phase == devstate.Running && !devstate.Listening(s.Addr))
-		if wanted(s) && !moving {
+		if wanted(s) && !moving(s) {
 			return s, true, s.Phase == devstate.Running
 		}
 		if time.Now().After(deadline) {
@@ -394,6 +393,10 @@ func (b *devBridge) settledWhen(ctx context.Context, wanted func(devstate.State)
 		case <-time.After(bridgePoll):
 		}
 	}
+}
+
+func moving(s devstate.State) bool {
+	return s.Phase == devstate.Building || (s.Phase == devstate.Running && !devstate.Listening(s.Addr))
 }
 
 func (b *devBridge) awaitLoop(ctx context.Context) {

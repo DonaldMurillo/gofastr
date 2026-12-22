@@ -350,6 +350,31 @@ func TestBridgeSaysWhyTheAppIsDown(t *testing.T) {
 	}
 }
 
+func TestBrowserToolsWaitForTheBuild(t *testing.T) {
+	var calls atomic.Int32
+	project := t.TempDir()
+	record := newRecord(t, project, appAddr(fakeApp(t, &calls)))
+	c := startBridge(t, project)
+	for tool, args := range map[string]map[string]any{
+		"browser_page": nil, "browser_eval": {"js": "1"}, "browser_screenshot": nil, "browser_audit": nil,
+		"browser_act": {"steps": []any{map[string]any{"do": "click", "target": "h1"}}},
+	} {
+		record.Phase(devstate.Building, "")
+		if got, isErr := c.call(tool, args); !isErr || !strings.Contains(got, tool+" did not run: it needs the app") {
+			t.Errorf("%s in a build that goes on = %s, isError %v", tool, got, isErr)
+		}
+		began := time.Now()
+		time.AfterFunc(100*time.Millisecond, func() { record.Started(1) })
+		if got, _ := c.call(tool, args); !strings.Contains(got, "browser_open first") || time.Since(began) < 100*time.Millisecond {
+			t.Errorf("%s during a build = %s after %v", tool, got, time.Since(began))
+		}
+	}
+	record.Phase(devstate.BuildFailed, "main.go:7: undefined: nope")
+	if got, _ := c.call("browser_page", nil); !strings.Contains(got, "browser_open first") {
+		t.Errorf("browser_page after a failed build = %s", got)
+	}
+}
+
 func TestBridgeStatusWaitsForTheNextBuild(t *testing.T) {
 	project := t.TempDir()
 	record := newRecord(t, project, "127.0.0.1:1")

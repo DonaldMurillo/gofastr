@@ -27,16 +27,24 @@ When you run `gofastr dev`, GoFastr watches your source files, rebuilds and rest
 
 On a new build the tab asks for its own address again, compares that HTML with what the last build rendered, and changes only what differs. Typed text, focus, scroll position, signals and open dialogs stay. An edit inside an open modal or panel shows up in it. Changed stylesheets load before the old ones are dropped, and if you save again while they load, the tab keeps the old ones until the next build is up.
 
-When an edit replaces a form field, for example because you wrapped its form in a `<div>`, what you typed moves to the field that took its place: the same kind of field, with the same `name`, `id` and label, in the row of the same record. If the new build has no such field, the console names the field whose text it dropped.
+When an edit replaces a form field, for example because you wrapped its form in a `<div>`, what you typed moves to the field that took its place: the same kind of field, with the same `name` and `id`, in the row of the same record. If the new build has no such field, the console names the field whose text it dropped.
 
-What you typed stays only while its form sends it to the same place. The tab resets the form, and the console names the fields, when the edit changes:
+What you typed stays only where you typed it for. Without this, a reply typed for record 7 could be sent to record 8. The tab does a full reload, and the console names the field, when the edit changes:
 
 - an address in the form (`action`, `formaction`, `data-cui-rpc`), its method, or a `data-param-*` value
-- the value of a hidden field, a `readonly` field or a button with a `name`
+- the value of a hidden field, a `readonly` field or a button with a `name`. A hidden field with a new value on every render, such as a CSRF token, does not count.
+- the value the server puts in the field, unless it is what you typed
+- the field's label, to one that another field had
+- a number in a heading above the field or in its label, as from `Ticket 12` to `Ticket 13`
+- an `id` or a `data-` attribute of your own on something the field is in
 
-A hidden field with a new value on every render, such as a CSRF token, does not count. Without this, a reply typed for record 7 could be sent to record 8. When the edit changes the value the server puts in the field you typed in, only that field is cleared. A field is also cleared when the heading above it changes only in its number, as from `Ticket 12` to `Ticket 13`. When only the words of a heading change, the tab cannot tell another record from an edit, and the text stays.
+When only the words of a heading or of a single card change, the tab cannot tell another record from an edit, and the text stays.
 
-In a row, a card or any other repeated part, the text stays with its record. The tab knows a record by what the parts beside it do not have: words, links, ids, pictures, `data-` attributes of your own, and the names and values of fields. A class does not count. When the new build shows the record in another place, the text goes there. When the record is gone, the text is cleared and the console names the field.
+In a row, a card or any other repeated part, the text stays with its record. The tab knows a record by what the parts beside it do not have: words, links, ids, pictures, `data-` attributes of your own, and the names and values of fields. A class does not count. When the new build shows the record in another place, the text goes there. When the record is gone, the text is cleared and the console names the field. The text is cleared as well when the tab cannot tell whether it is the same record:
+
+- the list has one row, and its words changed
+- the name of the field has its place in the list, such as `lines[1].qty`, and that place changed
+- the row was renamed
 
 A row that shows another record in the new build is a new element. A listener that your script added to each row when the page loaded is not on it. Add the listener to the list instead.
 
@@ -54,7 +62,7 @@ The browser console says which one happened, and why:
 
 A tab does a full reload when:
 
-- a script changed: the runtime, one of its modules, or a file you serve from `WithExtraScripts`, or an attribute on its tag such as `type="module"`
+- a script changed: the runtime, one of its modules, a file you serve from `WithExtraScripts` or the file of a worker, or an attribute on its tag such as `type="module"`
 - an image, a font or a file behind a CSS `@import` changed at the same address, or the page got it just before the restart and the tab could not check it in time. A file the tab can never read, such as a redirect to a file store on another host, does not count.
 - a security header of the page changed (`Content-Security-Policy`, `Permissions-Policy`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`), or a `<meta http-equiv>`
 - a screen, server action or runtime module was added, renamed or removed
@@ -63,7 +71,9 @@ A tab does a full reload when:
 - your edit replaces or removes an element, and the page has changed or added something inside it, or a dialog or popover inside it is open
 - CSS changed for a component the page only got through a client navigation, or a `<style>` block changed
 - the page links another stylesheet than before
-- an inline event handler (`onclick`) or a shadow root changed
+- an inline event handler (`onclick`), the `srcdoc` of a frame or a shadow root changed
+- the `<base>` address changed
+- a field that shows or hides a part of the page (`ui.ConditionalField`) starts with another value
 - an open widget's own configuration changed, or it is gone from the new build
 - a page is open over another one (`app.InterceptFrom`)
 - a changed stylesheet fails to load, or takes more than 10 seconds
@@ -167,7 +177,7 @@ New apps are set up for Claude Code. `gofastr init` writes this `.mcp.json` (eve
 
 **To use it in an app you already have,** add that file, or add the `gofastr-dev` entry to the one you have. Claude Code asks once before it starts a project's MCP server. For another client, register the command `gofastr dev mcp` as a stdio server, with `--dir <path>` when the client does not start in the project.
 
-The client runs `gofastr dev mcp`; you never type it. It stays connected while the app builds, fails, crashes and restarts, and works before you start `gofastr dev`. While the app is up it also offers the app's own MCP tools. The browser tools need Chrome, Chromium or Edge on the machine, or `GOFASTR_BROWSER_PATH`. A call made during a build waits up to 30 seconds for the app. If the app is down, the call returns the reason. The browser tools wait up to five more seconds for the open page to show the new build, and leave the tab's own `/__livereload` stream out of what they report. After a save, `dev_status` with `after_build` set to the last build number waits for the rebuild. The app's tools need an app on a loopback address.
+The client runs `gofastr dev mcp`; you never type it. It stays connected while the app builds, fails, crashes and restarts, and works before you start `gofastr dev`. While the app is up it also offers the app's own MCP tools. The browser tools need Chrome, Chromium or Edge on the machine, or `GOFASTR_BROWSER_PATH`. A call made during a build waits up to 30 seconds for the app. If the app is down, the call returns the reason. The browser tools wait up to five more seconds for the open page to show the new build. If it still shows the last one then, the page's outline comes with a `note` that says so. They leave the tab's own `/__livereload` stream out of what they report. After a save, `dev_status` with `after_build` set to the last build number waits for the rebuild. The app's tools need an app on a loopback address.
 
 **To turn it off,** run `gofastr dev --no-mcp`, or set `GOFASTR_DEV_MCP=0`. The app then starts with no dev tools and nothing is recorded. An app that calls `framework.WithMCP` keeps its own `/mcp`. Shared previews (`--share`) and an address on port 0 record nothing either.
 

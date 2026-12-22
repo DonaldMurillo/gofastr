@@ -11,6 +11,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
 // swapCase is one edit: a page rendered by one build, what happens in the tab,
@@ -26,8 +27,10 @@ type swapCase struct {
 
 func runSwapCases(t *testing.T, cases []swapCase) {
 	t.Helper()
+	devEnv(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			b := firstBuild()
 			tc.first(&b)
 			s := newSwapSite(t, b)
@@ -79,7 +82,22 @@ func TestHotSwapEditsTheRightRow(t *testing.T) {
 	redraw := func(markup string) string {
 		return `document.querySelector('#people').innerHTML = ` + fmt.Sprintf("%q", markup) + `;`
 	}
+	const kept = `window.__node = document.querySelector('.keep');`
 	runSwapCases(t, []swapCase{
+		{
+			name:   "an element with an id, after another like it",
+			first:  markup(`<p class="keep" id="keep">one</p>`),
+			script: kept,
+			next:   markup(`<p class="keep" id="new">one</p><p id="keep">two</p>`),
+			want:   map[string]string{`window.__node === document.querySelector('#keep')`: "true"},
+		},
+		{
+			name:   "a form with the same fields, after another",
+			first:  markup(`<form class="keep"><input name="q"></form>`),
+			script: kept,
+			next:   markup(`<form class="keep"><input name="nick"></form><form class="wide"><input name="q"></form>`),
+			want:   map[string]string{`window.__node === document.querySelector('form.wide')`: "true"},
+		},
 		{
 			name:   "a paged list gets a link in each row",
 			first:  markup(people(name, "ann", "bob")),
@@ -374,7 +392,7 @@ func TestHotSwapKeepsWhatWasTyped(t *testing.T) {
 }
 
 // Text typed for one record is not left in a form that now sends it to another.
-func TestHotSwapClearsTextTypedForAnotherTarget(t *testing.T) {
+func TestHotSwapReloadsForTextTypedForAnotherTarget(t *testing.T) {
 	const field = `<input id="nm" name="nm"><input type="checkbox" id="c"><select id="s"><option>one</option><option>two</option></select>`
 	form := func(attrs, more string) string {
 		return `<form id="f"` + attrs + `>` + field + more + `<button name="reset">x</button></form>`
@@ -389,6 +407,7 @@ func TestHotSwapClearsTextTypedForAnotherTarget(t *testing.T) {
 		"a hidden field":          {hidden("7"), hidden("8")},
 		"a wrapped form":          {hidden("7"), `<div>` + hidden("8") + `</div>`},
 		"a button's request":      {button("7"), button("8")},
+		"a field for a component": {form(` action="/t/7"`, string(ui.TagInput(ui.TagInputConfig{Name: "tags", Label: "Tags"}))), form(` action="/t/8"`, string(ui.TagInput(ui.TagInputConfig{Name: "tags", Label: "Tags"})))},
 		"a removed button":        {form("", `<button formaction="/t/7">Go</button>`), form("", "")},
 		"a part with one request": {`<div data-cui-rpc="/t">` + field + `<input type="hidden" name="id" value="7"></div>`, `<div data-cui-rpc="/t">` + field + `<input type="hidden" name="id" value="8"></div>`},
 	} {
@@ -396,28 +415,64 @@ func TestHotSwapClearsTextTypedForAnotherTarget(t *testing.T) {
 			b := firstBuild()
 			b.raw = fixed(builds[0])
 			s := newSwapSite(t, b)
-			s.do("type", chromedp.Evaluate[chromedp.Void](hearWarnings+`document.querySelector('#nm').value = 'for seven'; document.querySelector('#c').checked = true; document.querySelector('#s').value = 'two'; document.querySelector('#note').value = 'kept'; undefined`))
+			s.do("type", chromedp.Evaluate[chromedp.Void](`document.querySelector('#nm').value = 'for seven'; document.querySelector('#c').checked = true; document.querySelector('#s').value = 'two'; undefined`))
 			b.raw = fixed(builds[1])
-			s.swapTo(b)
-			s.wait(`window.__warned`)
-			s.want(`window.__warned`, "[gofastr] cleared what you had typed, since an address or a value that the server puts in its form changed: nm, c, s")
-			s.want(`[document.querySelector('#nm').value, document.querySelector('#c').checked, document.querySelector('#s').value, document.querySelector('#note').value].join()`, ",false,one,kept")
+			s.reloadTo(b, "you had typed in nm"+newTarget)
+			s.want(`[document.querySelector('#nm').value, document.querySelector('#c').checked, document.querySelector('#s').value].join()`, ",false,one")
 		})
 	}
-	t.Run("a reset that a module hears, and no word about a field left empty", func(t *testing.T) {
+	// A value that a component keeps, and what is written outside a field.
+	for name, tc := range map[string][2]string{
+		"a tag":         {string(ui.TagInput(ui.TagInputConfig{Name: "tags", Label: "Tags"})), `const i = document.querySelector('[data-hui-tag-input-field]'); i.focus(); i.value = 'red'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));`},
+		"a rich editor": {`<div contenteditable></div>`, `document.querySelector('#f [contenteditable]').textContent = 'for seven';`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := firstBuild()
+			b.raw = fixed(form(` action="/t/7"`, tc[0]))
+			s := newSwapSite(t, b)
+			s.do("wait for the module", chromedp.Sleep(700*time.Millisecond))
+			s.do("write", chromedp.Evaluate[chromedp.Void](`(() => { `+tc[1]+` })()`))
+			b.raw = fixed(form(` action="/t/8"`, tc[0]))
+			s.reloadTo(b, "the page has changed what is inside form#f, and the edit changes what it sends, or where")
+		})
+	}
+	// Another form's value differs in every render, under the same name.
+	t.Run("a value of the same name that every render draws", func(t *testing.T) {
+		var renders atomic.Int64
+		page := func(id string) func() string {
+			return func() string {
+				return fmt.Sprintf(`<form><input type="hidden" name="id" value="%d"></form>`, renders.Add(1)) + hidden(id)
+			}
+		}
+		b := firstBuild()
+		b.raw = page("t7")
+		s := newSwapSite(t, b)
+		s.do("type", chromedp.Evaluate[chromedp.Void](`document.querySelector('#nm').value = 'for seven'; undefined`))
+		b.raw = page("t8")
+		s.reloadTo(b, "you had typed in nm"+newTarget)
+	})
+	t.Run("a field left empty", func(t *testing.T) {
 		b := firstBuild()
 		b.raw = fixed(form(` action="/t/7"`, ""))
 		s := newSwapSite(t, b)
-		s.do("focus", chromedp.Evaluate[chromedp.Void](hearWarnings+`document.querySelector('#nm').focus(); document.querySelector('#f').addEventListener('reset', () => { window.__reset = true; })`))
+		s.do("focus", chromedp.Evaluate[chromedp.Void](`document.querySelector('#nm').focus()`))
 		b.raw = fixed(form(` action="/t/8"`, ""))
 		s.swapTo(b)
-		s.want(`[document.activeElement.id, window.__reset, window.__warned].join()`, "nm,,")
-		s.do("type", chromedp.Evaluate[chromedp.Void](`document.querySelector('#nm').value = 'for eight'; undefined`))
-		b.raw = fixed(form(` action="/t/9"`, ""))
-		s.swapTo(b)
-		s.want(`[document.querySelector('#nm').value, window.__reset].join()`, ",true")
+		s.want(`document.activeElement.id`, "nm")
 	})
 	// A page's own token and a panel's are drawn for every render.
+	t.Run("a token that went", func(t *testing.T) {
+		var renders atomic.Int64
+		b := firstBuild()
+		b.raw = func() string {
+			return form("", fmt.Sprintf(`<input type="hidden" name="csrf" value="t%d">`, renders.Add(1)))
+		}
+		s := newSwapSite(t, b)
+		s.do("type", chromedp.Evaluate[chromedp.Void](`document.querySelector('#nm').value = 'hello'; undefined`))
+		b.raw = fixed(form("", ""))
+		s.swapTo(b)
+		s.want(`document.querySelector('#nm').value`, "hello")
+	})
 	t.Run("a token", func(t *testing.T) {
 		var renders atomic.Int64
 		token := func(name string) string {
@@ -439,7 +494,12 @@ func TestHotSwapClearsTextTypedForAnotherTarget(t *testing.T) {
 		for i, want := range []string{"", "eight", ""} {
 			b.raw = fixed(form("", fmt.Sprintf(`<input type="hidden" name="page" value="%d">`, 8+i/2)))
 			b.greeting = fmt.Sprint(i)
-			s.swapTo(b)
+			if want == "" {
+				s.reloadTo(b, "you had typed in nm"+newTarget)
+				s.mark()
+			} else {
+				s.swapTo(b)
+			}
 			s.want(`document.querySelector('#nm').value`, want)
 			s.do("type", chromedp.Evaluate[chromedp.Void](`document.querySelector('#nm').value = 'eight'; undefined`))
 		}
@@ -691,6 +751,10 @@ func TestHotSwapMarkup(t *testing.T) {
 		{name: "a style block in the body", first: markup(`<style>#tip { color: red }</style>`), next: markup(`<style>#tip { color: blue }</style>`), reload: "a <style> in the page body changed"},
 		{name: "a style block new to the body", first: markup(`<div id="box"></div>`), next: markup(`<div id="box"><section><style>#tip { color: blue }</style></section></div>`), reload: "a <style> in the page body changed"},
 		{name: "a stricter policy", first: func(b *swapBuild) {}, next: func(b *swapBuild) { b.header = http.Header{"Content-Security-Policy": {"img-src 'none'"}} }, reload: "the page's security headers changed"},
+		{name: "what a frame shows", first: markup(`<iframe title="x" srcdoc="one"></iframe>`), next: markup(`<iframe title="x" srcdoc="two"></iframe>`), reload: "srcdoc on iframe changed"},
+		{name: "another permissions policy", first: func(b *swapBuild) {}, next: func(b *swapBuild) { b.header = http.Header{"Permissions-Policy": {"camera=(self)"}} }, reload: "the page's security headers changed"},
+		{name: "another opener policy", first: func(b *swapBuild) {}, next: func(b *swapBuild) { b.header = http.Header{"Cross-Origin-Opener-Policy": {"unsafe-none"}} }, reload: "the page's security headers changed"},
+		{name: "another embedder policy", first: func(b *swapBuild) {}, next: func(b *swapBuild) { b.header = http.Header{"Cross-Origin-Embedder-Policy": {"credentialless"}} }, reload: "the page's security headers changed"},
 		{name: "another referrer policy", first: func(b *swapBuild) {}, next: func(b *swapBuild) { b.header = http.Header{"Referrer-Policy": {"no-referrer"}} }, reload: "the page's security headers changed"},
 		{name: "a policy with a nonce and a hash", first: policy("a"), next: policy("b"),
 			// Another policy in the head would count beside the first.
@@ -878,8 +942,16 @@ func TestHotSwapChangesAnIDAfterOneLikeItWent(t *testing.T) {
 	feed := func(id, inner string) string {
 		return `<i id="` + id + `">x</i><div data-cui-poll="60s" data-cui-poll-src="/feed">` + inner + `</div>`
 	}
+	// The poll's region holds something else on every render, so the edit
+	// beside it goes in.
+	var renders atomic.Int64
 	b := firstBuild()
-	b.raw = afterTheLoad(feed("row-1", `<b id="row-2">y</b>`), feed("row-1", ""))
+	b.raw = func() string {
+		if n := renders.Add(1); n > 1 {
+			return feed("row-1", fmt.Sprintf("visit %d", n))
+		}
+		return feed("row-1", `<b id="row-2">y</b>`)
+	}
 	s := newSwapSite(t, b)
 	for _, id := range []string{"row-5", "row-6"} {
 		b.raw = fixed(feed(id, ""))

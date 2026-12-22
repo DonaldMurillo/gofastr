@@ -44,32 +44,41 @@ type Report struct {
 	Outline  string `json:"-"`
 }
 
-func caughtUp(ctx context.Context) {
+func caughtUp(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, swapBudget)
 	defer cancel()
 	for {
 		behind, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!!window.__gofastrLiveReload?.waiting`))
 		if err == nil && !behind {
-			return
+			return true
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(quietPoll):
 		}
 	}
+}
+
+func (b *Browser) read(ctx context.Context, fn func(tab context.Context) error) error {
+	return b.use(ctx, callBudget, func(tab context.Context) error {
+		caughtUp(tab)
+		return fn(tab)
+	})
 }
 
 // settle waits for the page to load, hydrate and stop asking for more. A page that never does is reported with why.
 func (b *Browser) settle(tab context.Context) (note string) {
 	ctx, cancel := context.WithTimeout(tab, settleBudget)
 	defer cancel()
-	caughtUp(ctx)
+	current := caughtUp(ctx)
 	err := chromedp.Do(ctx, axetest.WaitReady())
 	quiet := b.log.waitQuiet(ctx)
 	switch {
 	case tab.Err() != nil:
 		return ""
+	case !current:
+		return "the page still shows the last build: it waits for the next one, see dev_status"
 	case err != nil:
 		return "the page did not settle: " + err.Error()
 	case !quiet:
@@ -99,6 +108,9 @@ type Step struct{ Do, Target, Value string }
 func (b *Browser) Act(ctx context.Context, steps []Step) (Report, error) {
 	var out Report
 	err := b.use(ctx, callBudget, func(tab context.Context) error {
+		if len(steps) > 0 {
+			caughtUp(tab)
+		}
 		for i, s := range steps {
 			if err := s.run(tab); err != nil {
 				return fmt.Errorf("step %d (%s %s): %w", i+1, s.Do, s.Target, err)
@@ -306,7 +318,7 @@ func findRef(ctx context.Context, id cdp.BackendNodeID) (chromedp.NodeIDs, error
 
 // HTML returns the markup of target, or of the whole page, cut to 64 KiB.
 func (b *Browser) HTML(ctx context.Context, target string) (html string, cut bool, err error) {
-	err = b.use(ctx, callBudget, func(tab context.Context) error {
+	err = b.read(ctx, func(tab context.Context) error {
 		if target == "" {
 			target = "html"
 		}
@@ -329,7 +341,7 @@ func (b *Browser) Read(ctx context.Context) (Report, error) { return b.Act(ctx, 
 
 // Traffic returns every console line and request since the page was opened.
 func (b *Browser) Traffic(ctx context.Context) (console []string, requests []Request, err error) {
-	err = b.use(ctx, callBudget, func(context.Context) error {
+	err = b.read(ctx, func(context.Context) error {
 		console, requests = b.log.all()
 		return nil
 	})
@@ -368,7 +380,7 @@ func (b *Browser) Screenshot(ctx context.Context, target string, fullPage bool) 
 
 // Eval runs js in the page, waits for a promise it returns, and returns its value, or an error for one over 64 KiB.
 func (b *Browser) Eval(ctx context.Context, js string) (value any, err error) {
-	err = b.use(ctx, callBudget, func(tab context.Context) error {
+	err = b.read(ctx, func(tab context.Context) error {
 		res, err := chromedp.Call(tab, runtime.Evaluate, runtime.EvaluateParams{
 			Expression: js, ReturnByValue: new(true), AwaitPromise: new(true), ReplMode: new(true), UserGesture: new(true),
 		})
