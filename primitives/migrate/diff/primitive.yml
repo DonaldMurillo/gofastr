@@ -215,6 +215,10 @@ invariants:
     rule: A new migration's number is one past the highest numeric prefix among the directory's .sql files, whatever their padding.
     enforced_by:
       - test: framework/migrate.TestSweepDiffNextVersionIsPastTheHighest
+  - id: file-number-is-its-leading-digits
+    rule: The number of a file in the migrations directory is the digits its name starts with, whatever follows them, so 0007.sql and 0007-backfill.sql count for the next version like 0007_backfill.sql.
+    enforced_by:
+      - test: framework/migrate.TestGenerateMigrationFileCountsBareNumbers
 decisions:
   - id: snapshot-records-removal-order
     date: 2026-11-16

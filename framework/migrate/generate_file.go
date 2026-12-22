@@ -170,6 +170,18 @@ func writeMigrationFile(dir, filename, path, content string) error {
 // creating the file.
 var afterVersionScan func(dir, filename string)
 
+// fileVersion is the number a migration file's name starts with, whatever
+// follows it.
+func fileVersion(e os.DirEntry) (uint64, bool) {
+	name := e.Name()
+	if e.IsDir() || !strings.HasSuffix(name, ".sql") {
+		return 0, false
+	}
+	rest := strings.TrimLeft(name, "0123456789")
+	v, err := strconv.ParseUint(name[:len(name)-len(rest)], 10, 64)
+	return v, err == nil
+}
+
 func nextMigrationVersion(dir string) uint64 {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -177,14 +189,7 @@ func nextMigrationVersion(dir string) uint64 {
 	}
 	var max uint64
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		prefix := e.Name()
-		if i := strings.IndexByte(prefix, '_'); i > 0 {
-			prefix = prefix[:i]
-		}
-		if v, err := strconv.ParseUint(prefix, 10, 64); err == nil && v > max {
+		if v, ok := fileVersion(e); ok && v > max {
 			max = v
 		}
 	}
@@ -199,15 +204,8 @@ func lastCommittedSections(dir string) (up, down string, ok bool) {
 	var best uint64
 	var bestName string
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		prefix := e.Name()
-		if i := strings.IndexByte(prefix, '_'); i > 0 {
-			prefix = prefix[:i]
-		}
-		v, err := strconv.ParseUint(prefix, 10, 64)
-		if err != nil || v < best || (v == best && e.Name() <= bestName && bestName != "") {
+		v, numbered := fileVersion(e)
+		if !numbered || v < best || (v == best && e.Name() <= bestName && bestName != "") {
 			continue
 		}
 		best, bestName = v, e.Name()

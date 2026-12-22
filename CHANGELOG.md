@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr migrate generate` counts hand-written files such as `0007.sql`
+  and `0007-backfill.sql`.** It gave their number out again, and
+  `gofastr migrate up` then refused the directory.
 - **`gofastr migrate force` works on a tracking table an older build left
   half upgraded.** The table had the group column but still a key on the
   version alone, so a dirty migration could not be cleared.
