@@ -148,7 +148,7 @@ const printBaseCSS = registry.CSSLayerOrder + `
 :root { color-scheme: light; }
 html, body { margin: 0; padding: 0; }
 body.print-doc {
-  font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  font-family: var(--font-body, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
   font-size: 12pt;
   line-height: var(--leading-normal, 1.5);
   color: var(--color-text, #09090B);

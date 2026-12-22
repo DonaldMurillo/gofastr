@@ -55,7 +55,7 @@ var (
 	TableNoResults = i18n.Define("ui.table.noResults", "No results")
 	TableLoading   = i18n.Define("ui.table.loading", "Loading…")
 
-	FileUploadDrop   = i18n.Define("ui.fileUpload.dropzone", "Drop files here, or click to browse")
+	FileUploadDrop   = i18n.Define("ui.fileUpload.dropzone", "Choose files, or drop them here")
 	FileUploadBrowse = i18n.Define("ui.fileUpload.browse", "Browse")
 	FileUploadRemove = i18n.Define("ui.fileUpload.remove", "Remove")
 
@@ -189,12 +189,12 @@ var (
 
 	SignOut = i18n.Define("ui.auth.signOut", "Sign out")
 
-	DropzoneDropFiles     = i18n.Define("ui.dropzone.promptMultiple", "Drop files here or click to browse")
-	DropzoneDropFile      = i18n.Define("ui.dropzone.promptSingle", "Drop a file here or click to browse")
+	DropzoneDropFiles     = i18n.Define("ui.dropzone.promptMultiple", "Choose files, or drop them here")
+	DropzoneDropFile      = i18n.Define("ui.dropzone.promptSingle", "Choose a file, or drop it here")
 	DropzoneMaxSize       = i18n.Define("ui.dropzone.maxSize", "Max {{n}} MB.")
 	DropzoneMaxSizeSuffix = i18n.Define("ui.dropzone.maxSizeSuffix", " (max {{n}} MB)")
 
-	FileUploadDropSingle = i18n.Define("ui.fileUpload.dropzoneSingle", "Drop a file here, or click to browse")
+	FileUploadDropSingle = i18n.Define("ui.fileUpload.dropzoneSingle", "Choose a file, or drop it here")
 	FileMaxSize          = i18n.Define("ui.fileUpload.maxSize", "Max {{n}} MB")
 
 	SkipToMain = i18n.Define("ui.skipLink.toMain", "Skip to main content")
