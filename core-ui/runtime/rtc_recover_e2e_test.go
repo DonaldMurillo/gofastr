@@ -220,12 +220,16 @@ func TestRTCFallbackOfferIsTheLastResort(t *testing.T) {
 		offers              string
 	}{
 		"nothing came":       {alpha: silent, until: `true`, offers: "1"},
-		"alpha's offer came": {until: `window.__rtc.chanOpen.length === 1`, offers: "0"},
+		"alpha's offer came": {alpha: "&crossOffer=1", until: `window.__rtc.chanOpen.length === 1`, offers: "0"},
 		"the room closed":    {alpha: silent, until: `true`, first: `window.__room.close();`, offers: "0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := rtcSetup(t, tc.alpha, "&holdFallback=1")
-			rtcPollTrue(t, env.b, `window.__broken.fallbacks.length === 1 && `+tc.until, 20*time.Second)
+			// bravo sets no timer once alpha's offer has come, so the
+			// server holds that offer until the timer is set.
+			rtcPollTrue(t, env.b, `window.__broken.fallbacks.length === 1`, 20*time.Second)
+			env.room.releaseCrossed("bravo")
+			rtcPollTrue(t, env.b, tc.until, 20*time.Second)
 			if got := rtcEval(t, env.b, `(() => {
       const P = RTCPeerConnection.prototype, local = P.setLocalDescription;
       let made = 0;
