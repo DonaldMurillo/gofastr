@@ -151,14 +151,14 @@ func TestRefusals(t *testing.T) {
 }
 
 func TestFontFamilies(t *testing.T) {
-	for _, family := range []canvas.Family{"", canvas.MonoFont, "serif", "Open Sans", "Inherit Me", `"a, inherit, b"`, "var(--x, inherit)", `"Exo 2"`, `'Exo 2', "Noto Sans" , sans-serif`, "var(--brand, Georgia), -apple-system", "ヒラギノ角ゴ"} {
+	for _, family := range []canvas.Family{"", canvas.MonoFont, "serif", "Open Sans", "Inherit Me", `"a, inherit, b"`, "var(--x, inherit)", `"Exo 2"`, `'Exo 2', "Noto Sans" , sans-serif`, "var(--brand, Georgia), -apple-system", "ヒラギノ角ゴ", "Noto Serif", "ui-serif, math", "serif , Times"} {
 		page := payload(t, draw(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Family: family}) }))
 		if !strings.Contains(page, `"font":["400 1px `) {
 			t.Errorf("%q is drawn as %s", family, page)
 		}
 	}
 	// With one of these the browser ignores the size and the weight too.
-	for _, family := range []canvas.Family{"inherit", "Exo, INITIAL", "revert-layer , serif", "\"a\rb\"", "'a\fb'", "var(--x, a;b)", "var(--x, })", "var(--x, a!b)"} {
+	for _, family := range []canvas.Family{"inherit", "Exo, INITIAL", "revert-layer , serif", "revert-rule", "Serif Gothic", "Georgia, system-ui condensed", "\"a\rb\"", "'a\fb'", "var(--x, a;b)", "var(--x, })", "var(--x, a!b)"} {
 		func() {
 			defer func() {
 				if recover() == nil {

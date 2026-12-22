@@ -541,10 +541,26 @@ func TestHugeScalesFinish(t *testing.T) {
 			c.Scale(5/math.MaxFloat64, 1)
 			c.Stroke()
 		},
+		"dashes thinner than a pixel and as tall as the picture": func(c *canvas.Context) {
+			c.SetLineWidth(300)
+			c.SetLineDash(90, 90)
+			c.Scale(1e-5, 1)
+			c.MoveTo(0, 150)
+			c.LineTo(1.2e8, 150)
+			c.Stroke()
+		},
+		"a line that hardly turns at its 450,000 points": func(c *canvas.Context) {
+			const n = 450_000
+			for i := range n {
+				c.LineTo(float64(i)*800/n, 150+float64(i%2)*1e-5)
+			}
+			c.Stroke()
+		},
 	} {
+		cfg := canvas.Config{Width: 800, Height: 300, Label: name, Draw: draw}
 		done := make(chan error, 1)
 		go func() {
-			_, err := canvaspng.Render(small(draw), canvaspng.Options{})
+			_, err := canvaspng.Render(cfg, canvaspng.Options{})
 			done <- err
 		}()
 		select {

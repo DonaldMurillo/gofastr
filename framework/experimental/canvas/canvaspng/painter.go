@@ -115,10 +115,10 @@ var does = map[string]func(p *painter, a args) error{
 	"polyline":  plain(func(p *painter, a args) { p.path.polyline(p.m, arg[[]float64](a, 0), arg[[]float64](a, 1)) }),
 
 	"fill":        plain((*painter).fillPath),
-	"stroke":      func(p *painter, _ args) error { return p.strokePath(p.path) },
+	"stroke":      func(p *painter, _ args) error { return p.strokeShape(p.path) },
 	"clip":        plain((*painter).clipTo),
 	"fillRect":    plain(func(p *painter, a args) { p.draw(p.rect(a).polygons(), false, p.fill.under(p.m)) }),
-	"strokeRect":  func(p *painter, a args) error { return p.strokePath(p.rect(a)) },
+	"strokeRect":  func(p *painter, a args) error { return p.strokeShape(p.rect(a)) },
 	"clearRect":   plain((*painter).clearRect),
 	"fillCircles": plain((*painter).fillCircles),
 	"fillText": func(p *painter, a args) error {
@@ -207,14 +207,18 @@ func (p *painter) views() []box {
 }
 
 func (p *painter) strokePath(shape path) error {
-	if !shape.hasSize() {
-		return nil
-	}
 	lines, err := shape.outline(p.m, p.pen, p.views())
 	if err == nil {
 		p.draw(lines, false, p.stroke.under(p.m))
 	}
 	return err
+}
+
+func (p *painter) strokeShape(shape path) error {
+	if !shape.hasSize() {
+		return nil
+	}
+	return p.strokePath(shape)
 }
 
 func boxAt(r image.Rectangle, x, y float64) box {
@@ -391,12 +395,12 @@ func (p *painter) drawImage(a args) error {
 		a.n = a.n[4:]
 	}
 	to := upright(a.n[0], a.n[1], a.n[2], a.n[3])
-	if from.W == 0 || from.H == 0 || to.W == 0 || to.H == 0 {
-		return nil
-	}
 	// Outside the image there is nothing to draw.
 	x0, y0 := max(from.X, 0), max(from.Y, 0)
 	x1, y1 := min(from.X+from.W, float64(size.X)), min(from.Y+from.H, float64(size.Y))
+	if x0 >= x1 || y0 >= y1 || to.W == 0 || to.H == 0 {
+		return nil
+	}
 	sx, sy := to.W/from.W, to.H/from.H
 	var shape path
 	shape.rect(p.m, to.X+(x0-from.X)*sx, to.Y+(y0-from.Y)*sy, (x1-x0)*sx, (y1-y0)*sy)

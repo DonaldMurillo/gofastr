@@ -281,7 +281,7 @@ for _, call := range canvas.Record(chart(readings)) {
 - `Color.Alpha` and `SetGlobalAlpha` hold their number to 0 to 1, so an opacity computed from data needs no check. `Color.Alpha` reads `NaN` as 0.
 - A call the browser would throw on or ignore panics in Go and names the method or property: a negative radius, a line width of 0, a word outside its constants, a color that is not CSS, a font `Family` that is not a CSS list of names, a `Restore` with no `Save`, or a gradient position or font size that is not a finite number.
 
-Go does not check what is inside a color function: the browser draws `color-mix(in oklab, nonsense)` in the page's text color. In a `Family`, put a name with a digit or punctuation in quotes: `"Exo 2", sans-serif`. `inherit`, `initial`, `unset`, `revert`, `revert-layer` and `default` are not names: with one of them the browser ignores the whole font. Drawings that come out empty are not refused: `FillTextWithin` with no room, or a rectangle with no width.
+Go does not check what is inside a color function: the browser draws `color-mix(in oklab, nonsense)` in the page's text color. In a `Family`, put a name with a digit or punctuation in quotes: `"Exo 2", sans-serif`. `inherit`, `initial`, `unset`, `revert`, `revert-layer`, `revert-rule` and `default` are not names, and a name without quotes cannot start with the word of a family CSS has, as `Serif Gothic` does: with one of these the browser ignores the whole font. Drawings that come out empty are not refused: `FillTextWithin` with no room, or a rectangle with no width.
 
 A panic while a screen renders gives the reader the site's error page with status 500, and the log has the message. Check a size or radius that comes from data before you draw with it.
 

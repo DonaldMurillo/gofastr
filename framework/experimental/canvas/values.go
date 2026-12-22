@@ -151,12 +151,13 @@ func (g *Gradient) set(c *Context, property string) {
 type Family string
 
 // families matches such a list, and keywords one with a name that is a word of
-// CSS, for which the browser ignores the whole font.
+// CSS or starts with a family CSS names, for which the browser ignores the
+// whole font.
 var families, keywords = func() (*regexp.Regexp, *regexp.Regexp) {
 	const word = `-?[\pL_][\pL\pN_-]*`
 	const one = `(?:"[^"\\\n\r\f]+"|'[^'\\\n\r\f]+'|var\(--[\w-]+(?:,[^(){}\[\];!]*)?\)|` + word + `(?: +` + word + `)*)`
 	return regexp.MustCompile(`^` + one + `(?: *, *` + one + `)*$`),
-		regexp.MustCompile(`(?i)^(?:` + one + ` *, *)*(?:inherit|initial|unset|revert|revert-layer|default) *(?:,|$)`)
+		regexp.MustCompile(`(?i)^(?:` + one + ` *, *)*(?:(?:inherit|initial|unset|revert|revert-layer|revert-rule|default) *(?:,|$)|(?:serif|sans-serif|cursive|fantasy|monospace|system-ui|math) +[^ ,])`)
 }()
 
 // The theme's font tokens.
